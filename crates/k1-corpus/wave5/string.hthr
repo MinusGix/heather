@@ -17,7 +17,7 @@ struct String {
     chars: List<Char>,
 }
 fn append(s, t: String) -> String {
-    MkString(List::append(s.chars, t.chars))
+    String::mk(List::append(s.chars, t.chars))
 }
 fn string_len(s: String) -> Nat {
     List::len(s.chars)
@@ -29,15 +29,15 @@ namespace String {
 }
 theorem chars_injective(s, t: String): s.chars == t.chars -> s == t {
     match s {
-        MkString(xs) => match t {
-            MkString(ys) => |p: xs == ys| J(|zs: List<Char>, q: xs == zs| MkString(xs) == MkString(zs), Refl(), p),
+        String::mk(xs) => match t {
+            String::mk(ys) => |p: xs == ys| J(|zs: List<Char>, q: xs == zs| String::mk(xs) == String::mk(zs), Refl(), p),
         },
     }
 }
 theorem cong_chars(s, t: String, p: s == t): s.chars == t.chars {
     by rw_then(p, Refl(t.chars))
 }
-theorem len_nil: string_len(MkString(Nil<Char>)) == 0 {
+theorem len_nil: string_len(String::mk(Nil<Char>)) == 0 {
     Refl()
 }
 theorem append_step(x, y, z: Nat, h: x == y + z): Succ(x) == Succ(y) + z {

@@ -43,10 +43,10 @@ struct And<P, Q> { left: P, right: Q }
 // The two fields are *transposed*, and at `P = Q` no type would catch a
 // mistake — so the argument names say which is which
 // (docs/language/named-arguments-design.md).
-theorem and_swap<P, Q>(h: And<P, Q>): And<Q, P> { MkAnd(left = h.right, right = h.left) }
+theorem and_swap<P, Q>(h: And<P, Q>): And<Q, P> { And::mk(left = h.right, right = h.left) }
 
 theorem and_curry<P, Q, R>(f: And<P, Q> → R): P → Q → R {
-    |p: P, q: Q| f(MkAnd(p, q))
+    |p: P, q: Q| f(And::mk(p, q))
 }
 
 theorem and_uncurry<P, Q, R>(f: P → Q → R): And<P, Q> → R {
@@ -144,51 +144,51 @@ struct Iff<P, Q> { mp: P → Q, mpr: Q → P }
 // *same* type, so a swap there would typecheck; `iff_sym`'s are transposed on
 // purpose; and `iff_trans`'s are two lambdas long enough that "which one is
 // `mp`" stops being obvious from position alone.
-theorem iff_refl<P>(): Iff<P, P> { MkIff(mp = |p: P| p, mpr = |p: P| p) }
+theorem iff_refl<P>(): Iff<P, P> { Iff::mk(mp = |p: P| p, mpr = |p: P| p) }
 
-theorem iff_sym<P, Q>(h: Iff<P, Q>): Iff<Q, P> { MkIff(mp = h.mpr, mpr = h.mp) }
+theorem iff_sym<P, Q>(h: Iff<P, Q>): Iff<Q, P> { Iff::mk(mp = h.mpr, mpr = h.mp) }
 
 theorem iff_trans<P, Q, R>(h1: Iff<P, Q>, h2: Iff<Q, R>): Iff<P, R> {
-    MkIff(mp = |p: P| h2.mp(h1.mp(p)), mpr = |r: R| h1.mpr(h2.mpr(r)))
+    Iff::mk(mp = |p: P| h2.mp(h1.mp(p)), mpr = |r: R| h1.mpr(h2.mpr(r)))
 }
 
 // The record from its two directions, positionally: what a generated proof
 // calls, with the sides as type arguments.
-theorem iff_of<P, Q>(mp: P → Q, mpr: Q → P): Iff<P, Q> { MkIff(mp = mp, mpr = mpr) }
+theorem iff_of<P, Q>(mp: P → Q, mpr: Q → P): Iff<P, Q> { Iff::mk(mp = mp, mpr = mpr) }
 
 // `↔` is a congruence for every connective: what lets a law `P ↔ Q` rewrite
 // an occurrence of `P` inside a statement (`simp_only`, docs/tactics/simp-design.md
 // §12). One lemma per former, each taking both operands' steps; an operand
 // that does not change takes `iff_refl()`.
 theorem iff_and_congr<P, Q, R, S>(h1: Iff<P, Q>, h2: Iff<R, S>): Iff<And<P, R>, And<Q, S>> {
-    MkIff(mp = |h: And<P, R>| MkAnd(h1.mp(h.left), h2.mp(h.right)),
-        mpr = |h: And<Q, S>| MkAnd(h1.mpr(h.left), h2.mpr(h.right)))
+    Iff::mk(mp = |h: And<P, R>| And::mk(h1.mp(h.left), h2.mp(h.right)),
+        mpr = |h: And<Q, S>| And::mk(h1.mpr(h.left), h2.mpr(h.right)))
 }
 
 theorem iff_or_congr<P, Q, R, S>(h1: Iff<P, Q>, h2: Iff<R, S>): Iff<Or<P, R>, Or<Q, S>> {
-    MkIff<Or<P, R>, Or<Q, S>>(mp = |h: Or<P, R>| match h { Inl(p) => Inl(h1.mp(p)), Inr(r) => Inr(h2.mp(r)) },
+    Iff::mk<Or<P, R>, Or<Q, S>>(mp = |h: Or<P, R>| match h { Inl(p) => Inl(h1.mp(p)), Inr(r) => Inr(h2.mp(r)) },
         mpr = |h: Or<Q, S>| match h { Inl(q) => Inl(h1.mpr(q)), Inr(s) => Inr(h2.mpr(s)) })
 }
 
 // The premise's step is used the other way round from the conclusion's.
 theorem iff_imp_congr<P, Q, R, S>(h1: Iff<P, Q>, h2: Iff<R, S>): Iff<P → R, Q → S> {
-    MkIff<P → R, Q → S>(mp = |f: P → R, q: Q| h2.mp(f(h1.mpr(q))),
+    Iff::mk<P → R, Q → S>(mp = |f: P → R, q: Q| h2.mp(f(h1.mpr(q))),
         mpr = |g: Q → S, p: P| h2.mpr(g(h1.mp(p))))
 }
 
 theorem iff_not_congr<P, Q>(h: Iff<P, Q>): Iff<Not(P), Not(Q)> {
-    MkIff<Not(P), Not(Q)>(mp = |n: Not(P), q: Q| n(h.mpr(q)),
+    Iff::mk<Not(P), Not(Q)>(mp = |n: Not(P), q: Q| n(h.mpr(q)),
         mpr = |n: Not(Q), p: P| n(h.mp(p)))
 }
 
 theorem iff_iff_congr<P, Q, R, S>(h1: Iff<P, Q>, h2: Iff<R, S>): Iff<Iff<P, R>, Iff<Q, S>> {
-    MkIff(mp = |h: Iff<P, R>| iff_trans(iff_trans(iff_sym(h1), h), h2),
+    Iff::mk(mp = |h: Iff<P, R>| iff_trans(iff_trans(iff_sym(h1), h), h2),
         mpr = |h: Iff<Q, S>| iff_trans(iff_trans(h1, h), iff_sym(h2)))
 }
 
 // Below a `∀` the step is pointwise.
 theorem iff_forall_congr<A>(P, Q: A → Sort, h: Pi(|x: A| Iff<P(x), Q(x)>)): Iff::<Pi(|x: A| P(x)), Pi(|x: A| Q(x))> {
-    MkIff::<Pi(|x: A| P(x)), Pi(|x: A| Q(x))>(mp = |f: Pi(|x: A| P(x)), x: A| h(x).mp(f(x)),
+    Iff::mk::<Pi(|x: A| P(x)), Pi(|x: A| Q(x))>(mp = |f: Pi(|x: A| P(x)), x: A| h(x).mp(f(x)),
         mpr = |g: Pi(|x: A| Q(x)), x: A| h(x).mpr(g(x)))
 }
 
@@ -219,8 +219,8 @@ theorem exists_elim<A, G>({P: A → Sort}, e: Exists<A>(P), k: Pi(|x: A| P(x) �
 // Below an `∃` a step of `↔` is pointwise, as below a `∀`
 // (`iff_forall_congr`).
 theorem iff_exists_congr<A>(P, Q: A → Sort, h: Pi(|x: A| Iff<P(x), Q(x)>)): Iff<Exists<A>(P), Exists<A>(Q)> {
-    MkIff<Exists<A>(P), Exists<A>(Q)>(mp = |e: Exists<A>(P)| MkExists(witness = e.witness, proof = h(e.witness).mp(e.proof)),
-        mpr = |e: Exists<A>(Q)| MkExists(witness = e.witness, proof = h(e.witness).mpr(e.proof)))
+    Iff::mk<Exists<A>(P), Exists<A>(Q)>(mp = |e: Exists<A>(P)| Exists::mk(witness = e.witness, proof = h(e.witness).mp(e.proof)),
+        mpr = |e: Exists<A>(Q)| Exists::mk(witness = e.witness, proof = h(e.witness).mpr(e.proof)))
 }
 
 // ---------------------------------------------------------------------------
@@ -234,7 +234,7 @@ theorem iff_exists_congr<A>(P, Q: A → Sort, h: Pi(|x: A| Iff<P(x), Q(x)>)): If
 // doing real work.
 
 fn squash_map<A, B>(q: Squash(A), f: A → B) → Squash(B) {
-    ElimSquash(|z: Squash(A)| B, |x: A| MkSquash(f(x)), q)
+    ElimSquash(|z: Squash(A)| B, |x: A| Squash::mk(f(x)), q)
 }
 
 fn squash_bind<A, B>(q: Squash(A), f: A → Squash(B)) → Squash(B) {
@@ -264,14 +264,14 @@ namespace Squash { theorem recover_with_inl<P>(q: Squash(P), p: P): Squash::reco
 // irrelevant after both sides normalize.
 
 theorem squash_map_intro<A, B>(a: A, f: A → B):
-    squash_map<A, B>(MkSquash(a), f) = MkSquash(f(a))
+    squash_map<A, B>(Squash::mk(a), f) = Squash::mk(f(a))
 { Refl() }
 
 theorem squash_bind_intro<A, B>(a: A, f: A → Squash(B)):
-    squash_bind<A, B>(MkSquash(a), f) = f(a)
+    squash_bind<A, B>(Squash::mk(a), f) = f(a)
 { Refl() }
 
-theorem squash_join_intro<A>(q: Squash(A)): squash_join<A>(MkSquash(q)) = q { Refl() }
+theorem squash_join_intro<A>(q: Squash(A)): squash_join<A>(Squash::mk(q)) = q { Refl() }
 
 theorem squash_unique<A>(x, y: Squash(A)): x == y { Refl() }
 
@@ -288,11 +288,11 @@ theorem squash_map_comp<A, B, C>(q: Squash(A), f: A → B, g: B → C):
 }
 
 theorem squash_bind_left_id<A, B>(a: A, f: A → Squash(B)):
-    squash_bind<A, B>(MkSquash(a), f) = f(a)
+    squash_bind<A, B>(Squash::mk(a), f) = f(a)
 { Refl() }
 
 theorem squash_bind_right_id<A>(q: Squash(A)):
-    squash_bind<A, A>(q, |x: A| MkSquash(x)) = q
+    squash_bind<A, A>(q, |x: A| Squash::mk(x)) = q
 { Refl(q) }
 
 theorem squash_bind_assoc<A, B, C>(q: Squash(A), f: A → Squash(B), g: B → Squash(C)):

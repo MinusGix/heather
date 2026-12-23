@@ -46,7 +46,7 @@ namespace Nucleus { fn frame<A: Sort(1)>(le: A → A → Sort, meet: A → A →
         sup: (I: Sort) → (I → A) → A, fr: Frame<A>(le, meet, sup), c: A → A, n: Nucleus<A>(le, meet, c))
     → Frame<A>(NucleusLe(le, c), meet, sup)
 {
-    MkFrame(
+    Frame::mk(
         n.infl,
         λ x y z (h1: le(x, c(y))) (h2: le(y, c(z))) =>
             fr.le_trans(x, c(y), c(z), h1, fr.le_trans(c(y), c(c(z)), c(z), n.mono(y, c(z), h2), n.idem(z))),
@@ -71,7 +71,7 @@ namespace Nucleus { fn inclusion<A: Sort(1)>(le: A → A → Sort, meet: A → A
         sup: (I: Sort) → (I → A) → A, fr: Frame<A>(le, meet, sup), c: A → A, n: Nucleus<A>(le, meet, c))
     → LocaleMap<A, A>(NucleusLe(le, c), meet, fr.top, sup, le, meet, fr.top, sup)
 {
-    MkLocaleMap(λ x => x, MkFrameHom(
+    LocaleMap::mk(λ x => x, FrameHom::mk(
         λ x y h => fr.le_trans(x, y, c(y), h, n.infl(y)),
         λ x y => n.infl(meet(x, y)),
         n.infl(fr.top),
@@ -85,5 +85,5 @@ namespace Nucleus { theorem closure_same<A: Sort(1)>(le: A → A → Sort, meet:
         le_refl: (x: A) → le(x, x), le_trans: (x, y, z: A) → le(x, y) → le(y, z) → le(x, z), c: A → A,
         n: Nucleus<A>(le, meet, c), x: A): And::<NucleusLe(le, c, x, c(x)), NucleusLe(le, c, c(x), x)>
 {
-    MkAnd(le_trans(x, c(x), c(c(x)), n.infl(x), n.infl(c(x))), le_refl(c(x)))
+    And::mk(le_trans(x, c(x), c(c(x)), n.infl(x), n.infl(c(x))), le_refl(c(x)))
 } }

@@ -25,13 +25,13 @@ fn key<V>(slot: Option<Pair<Nat, V>>) -> Option<Nat> {
 fn slot_key<V>(slots: List<Option<Pair<Nat, V>>>, i: Nat) -> Option<Nat> {
     key(get_slot(slots, i))
 }
-theorem key_some<V>(slot: Option<Pair<Nat, V>>, k: Nat, v: V, hg: slot == Some(MkPair(k, v))): key(slot) == Some(k) {
+theorem key_some<V>(slot: Option<Pair<Nat, V>>, k: Nat, v: V, hg: slot == Some(Pair::mk(k, v))): key(slot) == Some(k) {
     by rewrite(hg, Refl(Some(k)))
 }
 theorem key_none<V>(slot: Option<Pair<Nat, V>>, hg: slot == None): key(slot) == None {
     by rewrite(hg, Refl(None<Nat>))
 }
-theorem slot_key_of_get_slot_some<V>(slots: List<Option<Pair<Nat, V>>>, i, k: Nat, v: V, hg: get_slot(slots, i) == Some(MkPair(k, v))): slot_key(slots, i) == Some(k) {
+theorem slot_key_of_get_slot_some<V>(slots: List<Option<Pair<Nat, V>>>, i, k: Nat, v: V, hg: get_slot(slots, i) == Some(Pair::mk(k, v))): slot_key(slots, i) == Some(k) {
     key_some(get_slot(slots, i), k, v, hg)
 }
 theorem slot_key_of_get_slot_none<V>(slots: List<Option<Pair<Nat, V>>>, i: Nat, hg: get_slot(slots, i) == None): slot_key(slots, i) == None {

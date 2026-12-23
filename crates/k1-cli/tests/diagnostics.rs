@@ -53,6 +53,46 @@ fn errors_point_into_the_file_with_and_without_imports() {
     assert!(text.ends_with("Pass `--root lib` to import Heather's library from a checkout\n"), "{text}");
 }
 
+/// A struct's constructor is `Type::mk`. It used to be `MkType`, which says so.
+#[test]
+fn constructors_have_one_name() {
+    let dir = Dir::new("constructors");
+    let boxed = "struct Box { x: Nat }\nstruct Two<A, B> { fst: A, snd: B }\n";
+    dir.write("main.hthr", &format!("{boxed}namespace Deep {{ struct In {{ x: Nat }} fn one -> In {{ In::mk(1) }} }}
+        fn nested(b: Two<Box, Box>) -> Nat {{ match b {{ Two::mk(Box::mk(x), Box::mk(_)) => x }} }}
+        theorem same: Deep::one == Deep::In::mk(1) {{ Refl() }}"));
+    let (ok, text) = dir.check(&["main.hthr", "--cache", "cache"]);
+    assert!(ok, "{text}");
+    let text = dir.refused(&format!("{boxed}fn f -> Box {{ MkBox(1) }}"));
+    assert!(text.contains("unknown name `MkBox`. The constructor of a struct `Box` is `Box::mk`"), "{text}");
+    let text = dir.refused(&format!("{boxed}fn f(b: Box) -> Nat {{ match b {{ Box::make(x) => x }} }}"));
+    assert!(text.contains("`Box::make` isn't a constructor of `Box`"), "{text}");
+}
+
+/// `(a, b)` is the library's `Pair` with or without an expected type, and
+/// waits for the type of an argument that isn't known yet.
+#[test]
+fn tuples_are_library_pairs() {
+    let dir = Dir::new("tuples");
+    dir.write("main.hthr", "import std::core;
+theorem inferred(a, b: Nat): (a, b) = Pair::mk(a, b) { Refl() }
+theorem nested(a: Nat): ((a, a), (a, true)).fst.snd = a { Refl() }
+theorem listed(a: Nat): [(a, a)] = Cons(Pair::mk(a, a), Nil) { Refl() }
+fn dependent(x: Nat, h: (n: Nat) → n = n) → Option<Sigma(λ (n: Nat) => n = n)> { Some((x, h(x))) }
+theorem both(P, Q, R: Sort(0), h: P ∧ (Q ∧ R)): R ∧ (Q ∧ P) { match h { ⟨p, q, r⟩ => ⟨r, q, p⟩ } }
+fn swap(p: Pair<Nat, Nat>) → Pair<Nat, Nat> { match p { (a, b) => (b, a) } }
+theorem open(stop: Bool, a, b: Nat): (match stop { true => (a, b), false => (b, a) }).fst = (match stop { true => a, false => b }) {
+    match stop { true => Refl(), false => Refl() }
+}
+");
+    let library = ["--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")];
+    let (ok, text) = dir.check(&[&["main.hthr"], &library[..]].concat());
+    assert!(ok, "{text}");
+    dir.write("main.hthr", "import std::core;\nfn f(a: Nat) → Nat { (a, a) }\n");
+    let (ok, text) = dir.check(&[&["main.hthr"], &library[..]].concat());
+    assert!(!ok && text.contains("expected: Nat\n   found: Pair<Nat, Nat>"), "{text}");
+}
+
 /// A failed proof is tried again with the arithmetic library. Whatever happens
 /// to that attempt, the message is about the proof.
 #[test]
@@ -338,7 +378,7 @@ fn ownership_words_are_refused() {
         dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")])
     };
     let twice = |word: &str| run(&format!(
-        "import std::core;\nimport std::data::list::core;\n{word}fn twice(xs: List<Nat>) → Pair<List<Nat>, List<Nat>> {{ MkPair(xs, xs) }}"));
+        "import std::core;\nimport std::data::list::core;\n{word}fn twice(xs: List<Nat>) → Pair<List<Nat>, List<Nat>> {{ Pair::mk(xs, xs) }}"));
     for word in ["owned", "runtime"] {
         let (ok, text) = twice(&format!("{word} "));
         assert!(!ok && text.starts_with(&format!("main.hthr:3:1: error: `{word} fn` is not supported: ownership is not checked yet. Write `fn`")), "{text}");
@@ -536,7 +576,7 @@ fn two_names_of_a_type_meet_in_the_plainer_one() {
         for (one, other) in [(one, other), (other, one)] {
             dir.write("main.hthr", &format!("import std::core;\nimport std::num;\nimport std::data::bitvec;\nimport std::data::list::list;
                 fn Word -> Type {{ BitVec(64) }}\nfn Address -> Type {{ BitVec(64) }}\nfn Words -> Type {{ List<Word> }}
-                fn two<A>(x: A, y: A) -> Pair<A, A> {{ MkPair(x, y) }}
+                fn two<A>(x: A, y: A) -> Pair<A, A> {{ Pair::mk(x, y) }}
                 fn t(z: {one}, w: {other}) -> Nat {{ let r = two(z, w); ?goal }}"));
             let (_, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
             assert!(text.contains(&format!("  r: Pair<{met}, {met}>\n")), "{one} and {other}: {text}");

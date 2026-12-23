@@ -13,8 +13,8 @@ theorem compose_right_id<A, B>(r: A -> B -> Sort, a: A, b: B, h: Compose<A, B, B
     by rewrite(-h.proof.snd, h.proof.fst)
 }
 theorem compose_left_intro<A, B>(r: A -> B -> Sort, a: A, b: B, h: r(a, b)): Compose<A, A, B>(|x: A, y: A| x == y, r, a, b) {
-    MkExists(a, MkPair(Refl(a), h))
+    Exists::mk(a, Pair::mk(Refl(a), h))
 }
 theorem compose_right_intro<A, B>(r: A -> B -> Sort, a: A, b: B, h: r(a, b)): Compose<A, B, B>(r, |x: B, y: B| x == y, a, b) {
-    MkExists(b, MkPair(h, Refl(b)))
+    Exists::mk(b, Pair::mk(h, Refl(b)))
 }

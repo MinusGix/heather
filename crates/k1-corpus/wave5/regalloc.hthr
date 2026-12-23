@@ -32,17 +32,17 @@ theorem select_false<A>(b: Bool, x, y: A, h: b == False): select(b, x, y) == y {
     by rw_then(h, Refl(y))
 }
 fn retain<A>(x: A, r: Pair<A, List<A>>) -> Pair<A, List<A>> {
-    MkPair(r.fst, Cons(x, r.snd))
+    Pair::mk(r.fst, Cons(x, r.snd))
 }
 fn extract_max_hi(best: Pair<LiveRange, Nat>, xs: List<Pair<LiveRange, Nat>>) -> Pair<Pair<LiveRange, Nat>, List<Pair<LiveRange, Nat>>> {
     match xs generalizing (best) {
-        Nil => MkPair(best, Nil),
+        Nil => Pair::mk(best, Nil),
         Cons(x, rest) with (ih) => select(Nat::leb(x.fst.iv.hi, best.fst.iv.hi), retain(x, ih(best)), retain(best, ih(x))),
     }
 }
-theorem extract_max_hi_cons_true(best, x: Pair<LiveRange, Nat>, rest: List<Pair<LiveRange, Nat>>, h: Nat::leb(x.fst.iv.hi, best.fst.iv.hi) == True): extract_max_hi(best, Cons(x, rest)) == MkPair((extract_max_hi(best, rest)).fst, Cons(x, (extract_max_hi(best, rest)).snd)) {
+theorem extract_max_hi_cons_true(best, x: Pair<LiveRange, Nat>, rest: List<Pair<LiveRange, Nat>>, h: Nat::leb(x.fst.iv.hi, best.fst.iv.hi) == True): extract_max_hi(best, Cons(x, rest)) == Pair::mk((extract_max_hi(best, rest)).fst, Cons(x, (extract_max_hi(best, rest)).snd)) {
     select_true(Nat::leb(x.fst.iv.hi, best.fst.iv.hi), retain(x, extract_max_hi(best, rest)), retain(best, extract_max_hi(x, rest)), h)
 }
-theorem extract_max_hi_cons_false(best, x: Pair<LiveRange, Nat>, rest: List<Pair<LiveRange, Nat>>, h: Nat::leb(x.fst.iv.hi, best.fst.iv.hi) == False): extract_max_hi(best, Cons(x, rest)) == MkPair((extract_max_hi(x, rest)).fst, Cons(best, (extract_max_hi(x, rest)).snd)) {
+theorem extract_max_hi_cons_false(best, x: Pair<LiveRange, Nat>, rest: List<Pair<LiveRange, Nat>>, h: Nat::leb(x.fst.iv.hi, best.fst.iv.hi) == False): extract_max_hi(best, Cons(x, rest)) == Pair::mk((extract_max_hi(x, rest)).fst, Cons(best, (extract_max_hi(x, rest)).snd)) {
     select_false(Nat::leb(x.fst.iv.hi, best.fst.iv.hi), retain(x, extract_max_hi(best, rest)), retain(best, extract_max_hi(x, rest)), h)
 }

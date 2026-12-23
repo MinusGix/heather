@@ -14,4 +14,4 @@ fn equivalent(a, b: Fraction) -> Sort {
 }
 theorem same_refl(a: Fraction): equivalent(a, a) = Refl();
 theorem same_sym(a, b: Fraction, h: equivalent(a, b)): equivalent(b, a) = reverse_eq(times_nat(a.num, Succ(b.pred_den)), times_nat(b.num, Succ(a.pred_den)), h);
-theorem half_scaled: equivalent(MkFraction(1, 1), MkFraction(2, 3)) = Refl();
+theorem half_scaled: equivalent(Fraction::mk(1, 1), Fraction::mk(2, 3)) = Refl();

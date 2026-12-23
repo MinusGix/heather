@@ -84,7 +84,7 @@ are scoped to quotation and cannot be used as ambient handles. Use
 - `Procedure::Ring` dispatches literal `rSame` applications to
   `Simp::rat_ring`. It expects the ring fixture's Nat laws and the globals
   named by `RatIds`. A module with different names can supply `NatLemmas`
-  and `RatIds` directly. Each side must be a MkRat with an OfNat numerator
+  and `RatIds` directly. Each side must be a Rat::mk with an OfNat numerator
   on both sides or a NegSucc numerator on both sides. Denominators are
   successors of the stored indices. The final check uses the original
   target. Arbitrary signed numerator variables need additional Int laws.

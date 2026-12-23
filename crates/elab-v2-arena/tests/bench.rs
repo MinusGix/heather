@@ -44,11 +44,11 @@ fn sources(n: usize) -> (String, String) {
         source.push_str(&format!(r#"
         theorem ext{i}(a: P{i}): (b: P{i}) -> (a.x == b.x) -> (a.y == b.y) -> a == b {{
             match a : |r: P{i}| (s: P{i}) -> (r.x == s.x) -> (r.y == s.y) -> r == s {{
-                MkP{i}(x, y) => |b: P{i}|
-                    match b : |s: P{i}| (x == s.x) -> (y == s.y) -> MkP{i}(x,y) == s {{
-                        MkP{i}(u, v) => |p: x == u, q: y == v|
-                            J(|z: Nat, h: y == z| MkP{i}(x,y) == MkP{i}(u,z),
-                              J(|w: Nat, g: x == w| MkP{i}(x,y) == MkP{i}(w,y), Refl(), p), q)
+                P::mk{i}(x, y) => |b: P{i}|
+                    match b : |s: P{i}| (x == s.x) -> (y == s.y) -> P::mk{i}(x,y) == s {{
+                        P::mk{i}(u, v) => |p: x == u, q: y == v|
+                            J(|z: Nat, h: y == z| P::mk{i}(x,y) == P::mk{i}(u,z),
+                              J(|w: Nat, g: x == w| P::mk{i}(x,y) == P::mk{i}(w,y), Refl(), p), q)
                     }}
             }}
         }}

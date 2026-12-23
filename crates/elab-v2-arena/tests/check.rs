@@ -108,13 +108,13 @@ fn let_values_survive_shadowing_and_binders() {
 #[test]
 fn structs_and_dependent_projections() {
     run("struct Result(A: Sort) { value: A, below: value == value }
-        fn make(n: Nat) -> Result(Nat) { MkResult(n, Refl()) }
+        fn make(n: Nat) -> Result(Nat) { Result::mk(n, Refl()) }
         fn proof(pf: Result(Nat)) -> pf.value == pf.value { pf.below }
         theorem value: make(9).value == 9 = Refl();
         theorem computed: make(9).below == Refl(9) = Refl();
         struct Point { value: Nat }
-        theorem point: MkPoint(2).value == 2 = Refl();
-        fn unbox(p: Point) -> Nat { match p { MkPoint(x) => x } }")
+        theorem point: Point::mk(2).value == 2 = Refl();
+        fn unbox(p: Point) -> Nat { match p { Point::mk(x) => x } }")
     .unwrap();
 }
 
@@ -184,7 +184,7 @@ fn block_failure_preserves_checked_prefix() {
     assert_eq!((seen, m.len()), (1, 3));
     assert!(m.arena().decl_type(3).is_err());
     m.extend_with(
-        &parse_file("inductive Bad { Mk } theorem ok: MkP(4).x == 4 = Refl();"),
+        &parse_file("inductive Bad { Mk } theorem ok: P::mk(4).x == 4 = Refl();"),
         drop,
     )
     .unwrap();
@@ -291,7 +291,7 @@ fn kernel_input_rollback_keeps_ids() {
         }
     }
     m.extend_with(
-        &parse_file("fn reuse -> Sort(7) { high } theorem good: MkP(8).x == 8 = Refl();"),
+        &parse_file("fn reuse -> Sort(7) { high } theorem good: P::mk(8).x == 8 = Refl();"),
         drop,
     )
     .unwrap();
@@ -997,7 +997,7 @@ fn linked_operators_use_dictionary_search() {
         let err = m.extend(&parse_file(&call)).unwrap_err();
         assert!(err.message.contains("no instance"), "{err:?}");
         assert!(m.registry_reads().classes.contains("Pick"));
-        m.extend(&parse_file("inst fn left -> Pick(Nat) { MkPick(|x: Nat, y: Nat| x) }")).unwrap();
+        m.extend(&parse_file("inst fn left -> Pick(Nat) { Pick::mk(|x: Nat, y: Nat| x) }")).unwrap();
         m.extend(&parse_file(&call)).unwrap();
         m.extend(&parse_file("theorem ok: Id(Nat, chosen, 2) = Refl();")).unwrap();
         let delta = m.registry_delta();
@@ -1028,10 +1028,10 @@ fn nominal_eta_matches_and_projects_without_recursors() {
     use heather_k1::{Kind, wire};
     let ast = parse_file("
         struct D(A: Sort) { x: A, p: x == x }
-        theorem eta(s: D(Nat)): s == MkD(s.x, s.p) = Refl();
-        theorem eta_fn(f: Nat -> D(Nat)): f == (|n: Nat| MkD(f(n).x, f(n).p)) = Refl();
-        fn proof(s: D(Nat)) -> s.x == s.x { match s { MkD(x, p) => p } }
-        theorem compute: proof(MkD(2, Refl())) == Refl(2) = Refl();
+        theorem eta(s: D(Nat)): s == D::mk(s.x, s.p) = Refl();
+        theorem eta_fn(f: Nat -> D(Nat)): f == (|n: Nat| D::mk(f(n).x, f(n).p)) = Refl();
+        fn proof(s: D(Nat)) -> s.x == s.x { match s { D::mk(x, p) => p } }
+        theorem compute: proof(D::mk(2, Refl())) == Refl(2) = Refl();
         struct Nothing {}
         theorem empty(a: Nothing, b: Nothing): a == b = Refl();
         struct Proofs { a: Unit, b: Squash(Nat), c: SEq(Nat, 0, 0), d: Nothing }
@@ -1049,7 +1049,7 @@ fn nominal_eta_matches_and_projects_without_recursors() {
     assert_eq!(k1_arena::replay(&bytes, Default::default()).unwrap().0, env.len());
     for src in [
         "struct P { x: Nat } theorem bad(a: P, b: P): a == b = Refl();",
-        "inductive P { MkP(x: Nat) } theorem bad(a: P): a == MkP(0) = Refl();",
+        "inductive P { mk(x: Nat) } theorem bad(a: P): a == P::mk(0) = Refl();",
         "struct Loop { next: Loop }",
     ] {
         assert!(Module::default().extend(&parse_file(src)).is_err());

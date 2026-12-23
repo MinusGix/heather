@@ -27,6 +27,6 @@ fn clear(a, b: Bool) -> Bool {
     }
 }
 inst fn mask_difference -> Difference(Bool) {
-    MkDifference(clear)
+    Difference::mk(clear)
 }
 designation - := Difference::minus;

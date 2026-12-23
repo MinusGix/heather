@@ -82,7 +82,7 @@ fn rat_dispatch() {
             }
         }
         fn rSame(x,y: Rat) -> Sort { cross(x,y) == cross(y,x) }
-        theorem fraction(x: Nat): rSame(MkRat(OfNat(x),0), MkRat(OfNat(x + x),1)) { by ring() }
+        theorem fraction(x: Nat): rSame(Rat::mk(OfNat(x),0), Rat::mk(OfNat(x + x),1)) { by ring() }
     ");
 }
 

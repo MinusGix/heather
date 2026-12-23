@@ -55,8 +55,8 @@ namespace Dfa {
     }
     theorem choose_bounds(b: Bool, n, best: Nat, le: best <= n + 1): Pair<(best <= choose(b, n + 2, best)), (choose(b, n + 2, best) <= n + 2)> {
         match b {
-            True => MkPair(advance(n, best, le), reflexive(n + 2)),
-            False => MkPair(reflexive(best), advance(n, best, le)),
+            True => Pair::mk(advance(n, best, le), reflexive(n + 2)),
+            False => Pair::mk(reflexive(best), advance(n, best, le)),
         }
     }
     theorem next_best_le<S>(d: Dfa<S>, s: S, c, n, best: Nat, le: best <= n + 1): Pair<(best <= next_best(d, s, c, n, best)), (next_best(d, s, c, n, best) <= n + 2)> {

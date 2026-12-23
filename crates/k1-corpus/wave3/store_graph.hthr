@@ -6,7 +6,7 @@ import option;
 struct GraphNode { value: Nat, next: List<Key> }
 
 namespace GraphNode {
-    fn bumped(n: GraphNode) → GraphNode { MkGraphNode(n.value + 1, n.next) }
+    fn bumped(n: GraphNode) → GraphNode { GraphNode::mk(n.value + 1, n.next) }
 }
 
 namespace Graph {

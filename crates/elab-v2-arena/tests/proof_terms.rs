@@ -26,7 +26,7 @@ fn a_later_part_fills_a_hole() {
     accept("theorem t(P: Nat -> Sort, h: P(3)): Sigma(|n: Nat| P(n)) { (_, h) }");
     accept("struct Is(n: Nat) { value: Nat, same: value == n }
         fn double(n: Nat) -> Nat { n + n }
-        fn four -> Is(double(2)) { MkIs(_, Refl()) }
+        fn four -> Is(double(2)) { Is::mk(_, Refl()) }
         theorem t: four.value == 4 { Refl() }");
 }
 
@@ -47,7 +47,7 @@ fn a_hole_can_be_known_by_its_fields() {
     accept(&format!("{DOT}{}", "theorem same({ d: Dot }, P: Nat -> Nat -> Sort, h: P(d.at, d.name)): P(d.at, d.name) { h }
         theorem t(P: Nat -> Nat -> Sort, h: P(3, 4)): P(3, 4) { same(P, h) }"));
     accept(&format!("{DOT}{}", "theorem same({ d: Dot }, P: Dot -> Sort, h: P(d)): P(d) { h }
-        theorem t(P: Dot -> Sort, d: Dot, h: P(MkDot(d.at, d.name))): P(d) { same(P, h) }"));
+        theorem t(P: Dot -> Sort, d: Dot, h: P(Dot::mk(d.at, d.name))): P(d) { same(P, h) }"));
 }
 
 #[test]

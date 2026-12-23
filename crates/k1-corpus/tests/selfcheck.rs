@@ -610,7 +610,7 @@ impl Reader<'_> {
         case("Squash sort", s.clone(), sq.clone(), true);
         case("Squash universe", Sort(L::constant(1)).expr(), sq.clone(), false);
         case("Squash non-type", s, Squash(z.clone()).expr(), false);
-        case("MkSquash witness", sq.clone(), pack(n.clone()), false);
+        case("Squash::mk witness", sq.clone(), pack(n.clone()), false);
         case("Squash irrelevance", Id(sq.clone(), packed.clone(), pack(one)).expr(),
             Refl(sq.clone(), packed.clone()).expr(), true);
         case("ElimSquash", sq.clone(), elim(m.clone(), b.clone(), packed.clone()), true);

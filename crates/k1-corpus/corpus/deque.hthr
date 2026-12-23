@@ -64,15 +64,15 @@ theorem reverseTwice(implicit A: Sort, xs: List(A)): rev(rev(xs)) == xs {
 }
 
 struct Deque(A: Sort) { front: List(A), back: List(A) }
-fn empty(A: Sort) -> Deque(A) { MkDeque(Nil, Nil) }
-fn fromList(implicit A: Sort, xs: List(A)) -> Deque(A) { MkDeque(xs, Nil) }
+fn empty(A: Sort) -> Deque(A) { Deque::mk(Nil, Nil) }
+fn fromList(implicit A: Sort, xs: List(A)) -> Deque(A) { Deque::mk(xs, Nil) }
 fn model(implicit A: Sort, d: Deque(A)) -> List(A) { cat(d.front, rev(d.back)) }
-fn flip(implicit A: Sort, d: Deque(A)) -> Deque(A) { MkDeque(d.back, d.front) }
+fn flip(implicit A: Sort, d: Deque(A)) -> Deque(A) { Deque::mk(d.back, d.front) }
 fn pushFront(implicit A: Sort, x: A, d: Deque(A)) -> Deque(A) {
-    MkDeque(Cons(x, d.front), d.back)
+    Deque::mk(Cons(x, d.front), d.back)
 }
 fn pushBack(implicit A: Sort, x: A, d: Deque(A)) -> Deque(A) {
-    MkDeque(d.front, Cons(x, d.back))
+    Deque::mk(d.front, Cons(x, d.back))
 }
 theorem fromSpec(implicit A: Sort, xs: List(A)): model(fromList(xs)) == xs =
     unit(xs);
@@ -100,7 +100,7 @@ fn unpack(implicit A: Sort, xs: List(A)) -> View(A) {
 fn take(implicit A: Sort, xs: List(A), ys: List(A)) -> View(A) {
     match xs {
         Nil => unpack(transfer(ys, Nil)),
-        Cons(x, t) => @Found(A, x, MkDeque(t, ys))
+        Cons(x, t) => @Found(A, x, Deque::mk(t, ys))
     }
 }
 fn popFront(implicit A: Sort, d: Deque(A)) -> View(A) { take(d.front, d.back) }
@@ -155,14 +155,14 @@ theorem popBackSpec(implicit A: Sort, d: Deque(A)):
 // A stronger law for a same-end push followed by a pop. These operations
 // preserve the split point as well as the logical sequence.
 theorem cancelFront(implicit A: Sort, x: A, l: List(A), r: List(A)):
-    popFront(pushFront(x, MkDeque(l, r))) == @Found(A, x, MkDeque(l, r)) = Refl();
+    popFront(pushFront(x, Deque::mk(l, r))) == @Found(A, x, Deque::mk(l, r)) = Refl();
 theorem cancelBack(implicit A: Sort, x: A, l: List(A), r: List(A)):
-    popBack(pushBack(x, MkDeque(l, r))) == @Found(A, x, MkDeque(l, r)) = Refl();
+    popBack(pushBack(x, Deque::mk(l, r))) == @Found(A, x, Deque::mk(l, r)) = Refl();
 
 // Move the first deque into the prefix of the second. The right stack of
 // the second is shared and neither input is normalized before the join.
 fn concat(implicit A: Sort, a: Deque(A), b: Deque(A)) -> Deque(A) {
-    MkDeque(cat(a.front, transfer(a.back, b.front)), b.back)
+    Deque::mk(cat(a.front, transfer(a.back, b.front)), b.back)
 }
 theorem concatSpec(implicit A: Sort, a: Deque(A), b: Deque(A)):
     model(concat(a, b)) == cat(model(a), model(b)) {
@@ -183,7 +183,7 @@ fn map(implicit A: Sort, implicit B: Sort, f: A -> B, xs: List(A)) -> List(B) {
     }
 }
 fn transform(implicit A: Sort, implicit B: Sort, f: A -> B, d: Deque(A)) -> Deque(B) {
-    MkDeque(map(f, d.front), map(f, d.back))
+    Deque::mk(map(f, d.front), map(f, d.back))
 }
 theorem mapCat(implicit A: Sort, implicit B: Sort, f: A -> B, xs: List(A), ys: List(A)):
     map(f, cat(xs, ys)) == cat(map(f, xs), map(f, ys)) {

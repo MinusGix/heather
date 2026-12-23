@@ -3,7 +3,7 @@ class Len(A: Sort) {
     size: A -> Nat,
 }
 inst fn list_len -> Len(List<Nat>) {
-    MkLen(|xs: List<Nat>| len(xs))
+    Len::mk(|xs: List<Nat>| len(xs))
 }
 fn seq_get(xs: List<Nat>, n: Nat) -> Option<Nat> {
     match xs generalizing (n) {

@@ -98,8 +98,8 @@ fn sample(root: &Path, dir: &Path, all: bool) -> ([u128; 5], [u64; 2]) {
         ),
         (
             "quotation",
-            "== Accepted(Some(MkCaptures(Nil))) = Refl()",
-            "== Accepted(Some(MkCaptures(Nil))) = sym(Accepted(Some(MkCaptures(Nil))), Accepted(Some(MkCaptures(Nil))), Refl())",
+            "== Accepted(Some(Captures::mk(Nil))) = Refl()",
+            "== Accepted(Some(Captures::mk(Nil))) = sym(Accepted(Some(Captures::mk(Nil))), Accepted(Some(Captures::mk(Nil))), Refl())",
         ),
         (
             "tactic_same",

@@ -88,7 +88,7 @@ fn isort() {
 fn binary() {
     let m = module(
         include_str!("../../k1-corpus/corpus/binary.hthr"),
-        "fn certified -> Code(13) { MkCode(sum(count(5), count(8)), Refl()) }
+        "fn certified -> Code(13) { Code::mk(sum(count(5), count(8)), Refl()) }
          fn result -> Nat { value(certified.bits) }",
     );
     // encode reaches opaque equality theorems via digitStep. Exercise the

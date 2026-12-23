@@ -9,14 +9,14 @@ theorem parse_leaf: Parser::run_start(complete(token<Tree<Nat>>(7), 8), [Leaf(3)
 
 // The second edge names the same slot with a stale generation.
 fn sample_graph(value: Nat := 0x2a) → Store<GraphNode> {
-    MkStore([Live(0, MkGraphNode(3, [MkKey(1, 1), MkKey(1, 0)])),
-             Live(1, MkGraphNode(value, []))])
+    Store::mk([Live(0, GraphNode::mk(3, [Key::mk(1, 1), Key::mk(1, 0)])),
+             Live(1, GraphNode::mk(value, []))])
 }
 
-theorem live_edge: Option::ok_or(Graph::follow(sample_graph(), MkKey(0, 0), 0), 7) =
-    Ok<GraphNode, Nat>(MkGraphNode(0b101010, [])) { Refl() }
+theorem live_edge: Option::ok_or(Graph::follow(sample_graph(), Key::mk(0, 0), 0), 7) =
+    Ok<GraphNode, Nat>(GraphNode::mk(0b101010, [])) { Refl() }
 
-theorem stale_edge: Option::ok_or(Graph::follow(sample_graph(), MkKey(0, 0), 1), 7) =
+theorem stale_edge: Option::ok_or(Graph::follow(sample_graph(), Key::mk(0, 0), 1), 7) =
     Err<GraphNode, Nat>(0o7) { Refl() }
 
 theorem missing_key<K, V>(Valid: K → V → Sort,

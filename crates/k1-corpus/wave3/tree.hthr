@@ -85,5 +85,5 @@ theorem tree_fold_node<A, B>(alg: TreeAlg<A, B>, left, right: Tree<A>):
 { Refl() }
 
 fn tree_size<A>(tree: Tree<A>) → Nat {
-    tree_fold(MkTreeAlg<A, Nat>(λ a => 1, λ left right => left + right + 1), tree)
+    tree_fold(TreeAlg::mk<A, Nat>(λ a => 1, λ left right => left + right + 1), tree)
 }

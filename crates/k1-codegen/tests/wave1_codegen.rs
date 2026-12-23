@@ -28,7 +28,7 @@ fn root(m: &Module, name: &str) -> Expr {
 fn pair() {
     check(
         include_str!("../../k1-corpus/wave1/pair.hthr"),
-        "fn swapped -> Pair<Nat, Nat> { Pair::swap(MkPair(2, 7)) }",
+        "fn swapped -> Pair<Nat, Nat> { Pair::swap(Pair::mk(2, 7)) }",
         &[("swapped", "3[7,2]")],
     );
 }
@@ -39,9 +39,9 @@ fn erased() {
     // Erased as nominal data; the runtime fn convention is a separate pass.
     check(
         include_str!("../../k1-corpus/wave1/erased.hthr"),
-        "fn generation -> Erased<Nat> { MkErased(8) }
+        "fn generation -> Erased<Nat> { Erased::mk(8) }
          fn projected -> Nat { generation.value }
-         fn evidence -> Erased<Squash(Nat)> { MkErased(MkSquash(8)) }",
+         fn evidence -> Erased<Squash(Nat)> { Erased::mk(Squash::mk(8)) }",
         &[("generation", "2[8]"), ("projected", "8"), ("evidence", "2[]")],
     );
 }
@@ -52,10 +52,10 @@ fn location() {
     check(
         include_str!("../../k1-corpus/wave1/location.hthr"),
         "fn lens -> Location<Nat, Nat> {
-             MkLocation(|s: Nat| Succ(s), |s: Nat, v: Nat| Succ(v))
+             Location::mk(|s: Nat| Succ(s), |s: Nat, v: Nat| Succ(v))
          }
          fn inner -> Location<Nat, Nat> {
-             MkLocation(|s: Nat| Succ(Succ(s)), |s: Nat, v: Nat|
+             Location::mk(|s: Nat| Succ(Succ(s)), |s: Nat, v: Nat|
                  match v { Zero => s, Succ(p) => p })
          }
          fn composed -> Location<Nat, Nat> { compose_location(lens, inner) }
@@ -94,11 +94,11 @@ fn certified_lookup() {
         include_str!("../../k1-corpus/wave1/certified_lookup.hthr"),
         "fn valid(k: Unit, v: Nat) -> Sort { v == v }
          fn equal(x, y: Unit) -> Or::<x == y, x == y → Empty> { Inl::<x == y, x == y → Empty>(Refl()) }
-         fn row -> CertifiedEntry<Unit, Nat>(valid) { MkCertifiedEntry(Triv, 5, Refl(5)) }
-         fn other -> CertifiedEntry<Unit, Nat>(valid) { MkCertifiedEntry(Triv, 8, Refl(8)) }
+         fn row -> CertifiedEntry<Unit, Nat>(valid) { CertifiedEntry::mk(Triv, 5, Refl(5)) }
+         fn other -> CertifiedEntry<Unit, Nat>(valid) { CertifiedEntry::mk(Triv, 8, Refl(8)) }
          fn hit -> Option<Nat> { lookup(valid, equal, Triv, Cons(row, Cons(other, Nil))) }
          fn data(k: Unit, v: Nat) -> Sort { Nat }
-         fn live -> CertifiedEntry<Unit, Nat>(data) { MkCertifiedEntry(Triv, 6, 2) }
+         fn live -> CertifiedEntry<Unit, Nat>(data) { CertifiedEntry::mk(Triv, 6, 2) }
          fn live_hit -> Option<Nat> { lookup(data, equal, Triv, Cons(live, Nil)) }
          fn miss -> Option<Nat> { lookup(valid, equal, Triv, Nil) }
          fn found -> Nat { lookup_option_payload(9, hit) }
@@ -126,13 +126,13 @@ fn logic() {
          fn payload -> Nat { Or::left_or(Inl<Nat, Nat>(3), 8) }
          fn defaulted -> Nat { Or::right_or(Inl<Nat, Nat>(3), 8) }
          fn proof -> Squash(Nat) {
-             squash_join(squash_map(MkSquash(2), |x: Nat| MkSquash(x)))
+             squash_join(squash_map(Squash::mk(2), |x: Nat| Squash::mk(x)))
          }
          fn plain(n: Nat) -> Nat { eq_succ_fn(n) }
          fn keep(p: 3 == 3, q: Squash(Nat), n: Nat) -> Nat { eq_succ_fn(n) }
          fn applied -> Nat -> Nat { keep(Refl(), proof) }
          fn checked -> Nat { keep(Refl(), proof, 7) }
-         fn hidden(q: Squash(Empty)) -> Squash(Empty) { MkSquash(UnsquashEmpty(q)) }
+         fn hidden(q: Squash(Empty)) -> Squash(Empty) { Squash::mk(UnsquashEmpty(q)) }
          fn impossible(q: Squash(Empty)) -> Nat {
              ElimEmpty(|e: Empty| Nat, UnsquashEmpty(q))
          }

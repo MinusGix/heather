@@ -175,29 +175,29 @@ fn an_actions_type_picks_its_bind() {
     const TWO: &str = r#"struct Box<A> { val: A }
         struct Tag<A> { val: A, tag: Nat }
         fn bind(a, b: Nat) -> Nat { a }
-        namespace Box { fn bind<A, B>(m: Box<A>, f: A -> Box<B>) -> Box<B> { f(m.val) } fn one -> Box<Nat> { MkBox(1) } }
-        namespace Tag { fn bind<A, B>(m: Tag<A>, f: A -> Tag<B>) -> Tag<B> { MkTag(f(m.val).val, Succ(m.tag)) } fn two -> Tag<Nat> { MkTag(2, 0) } }"#;
+        namespace Box { fn bind<A, B>(m: Box<A>, f: A -> Box<B>) -> Box<B> { f(m.val) } fn one -> Box<Nat> { Box::mk(1) } }
+        namespace Tag { fn bind<A, B>(m: Tag<A>, f: A -> Tag<B>) -> Tag<B> { Tag::mk(f(m.val).val, Succ(m.tag)) } fn two -> Tag<Nat> { Tag::mk(2, 0) } }"#;
     accept(&format!("{TWO}{}", r#"
-        fn f -> Box<Nat> { let x <- Box::one; MkBox(Succ(x)) }
-        fn g -> Tag<Nat> { let x <- Tag::two; let y <- Tag::two; MkTag(Succ(y), 0) }
+        fn f -> Box<Nat> { let x <- Box::one; Box::mk(Succ(x)) }
+        fn g -> Tag<Nat> { let x <- Tag::two; let y <- Tag::two; Tag::mk(Succ(y), 0) }
         fn h(m: Tag<Nat>) -> Tag<Nat> { let x <- m; Tag::two }
-        theorem t: f == MkBox(2) { Refl() }
+        theorem t: f == Box::mk(2) { Refl() }
         theorem u: g.tag == 1 { Refl() }
         theorem v(m: Tag<Nat>): h(m).tag == Succ(m.tag) { Refl() }"#));
     // A `bind` declared nearer still wins.
     accept(&format!("{TWO}{}", r#"
         namespace Mine {
             fn bind<A, B>(m: Box<A>, f: A -> Box<B>) -> Nat { 7 }
-            fn k -> Nat { let x <- Box::one; MkBox(x) }
+            fn k -> Nat { let x <- Box::one; Box::mk(x) }
         }
         theorem t: Mine::k == 7 { Refl() }"#));
     // One that takes something else has nothing to do with the action.
     accept(&format!("{TWO}{}", r#"
         namespace Laws {
             theorem bind(a: Nat, h: a == 1): a == 1 { h }
-            theorem k: { let x <- Box::one; MkBox(Succ(x)) } == MkBox(2) { Refl() }
+            theorem k: { let x <- Box::one; Box::mk(Succ(x)) } == Box::mk(2) { Refl() }
         }"#));
-    refuse(&format!("{TWO} fn f -> Box<Nat> {{ let x <- 3; MkBox(x) }}"), "expected function");
+    refuse(&format!("{TWO} fn f -> Box<Nat> {{ let x <- 3; Box::mk(x) }}"), "expected function");
 }
 
 #[test]
@@ -211,9 +211,9 @@ fn arguments_wait_for_their_types() {
         fn later -> L<P> -> L<Nat> { map(|x| x.b) }
         fn both(xs: L<P>) -> Nat { let ys = map(|x| x.a, xs); 3 }
         fn chain -> P -> Nat { compose(|p: P| p.a, |n| Succ(n)) }
-        theorem t: firsts(cons(MkP(4, 5), nil)) == cons(4, nil) { Refl() }
-        theorem u: reset(cons(MkP(4, 5), nil)) == cons(MkP(3, 5), nil) { Refl() }
-        theorem v: chain(MkP(4, 5)) == 5 { Refl() }"#));
+        theorem t: firsts(cons(P::mk(4, 5), nil)) == cons(4, nil) { Refl() }
+        theorem u: reset(cons(P::mk(4, 5), nil)) == cons(P::mk(3, 5), nil) { Refl() }
+        theorem v: chain(P::mk(4, 5)) == 5 { Refl() }"#));
     refuse(&format!("{MAP} fn f(xs: L<P>) -> L<Nat> {{ map(|x| x.c, xs) }}"), "unknown field or method `c`");
     refuse(&format!("{MAP} fn f(xs: L<P>) -> L<Nat> {{ map(|x| x, xs) }}"), "type mismatch");
     refuse(&format!("{MAP} fn f -> Nat {{ let g = compose(|x| x, |y| y); 3 }}"), "unsolved universe");
@@ -261,23 +261,23 @@ fn actions_inside_an_expression_run_first() {
         inductive Two { one, two }
         namespace Sem {
             fn go<A>(m: Sem<A>, s: L) -> Out<A> { match m { run(f) => f(s) } }
-            fn pure<A>(a: A) -> Sem<A> { run(|s| MkOut(a, s)) }
+            fn pure<A>(a: A) -> Sem<A> { run(|s| Out::mk(a, s)) }
             fn bind<A, B>(m: Sem<A>, f: A -> Sem<B>) -> Sem<B> { run(|s| go(f(go(m, s).val), go(m, s).log)) }
-            fn say(n: Nat) -> Sem<Nat> { run(|s| MkOut(n, cons(n, s))) }
-            fn pick(n: Nat) -> Sem<Out<Nat>> { pure(MkOut(n, nil)) }
+            fn say(n: Nat) -> Sem<Nat> { run(|s| Out::mk(n, cons(n, s))) }
+            fn pick(n: Nat) -> Sem<Out<Nat>> { pure(Out::mk(n, nil)) }
         }
         fn sum(a, b: Nat) -> Nat { match a { 0 => b, Succ(k) => Succ(sum(k, b)) } }"#;
     accept(&format!("{LOG}\n{}", r#"
         fn f -> Sem<Nat> { Sem::pure(sum((<- Sem::say(1)), (<- Sem::say(2)))) }
-        theorem in_order: Sem::go(f, nil) == MkOut(3, cons(2, cons(1, nil))) { Refl() }
+        theorem in_order: Sem::go(f, nil) == Out::mk(3, cons(2, cons(1, nil))) { Refl() }
         fn g -> Sem<Nat> { let x = (<- Sem::say(1)); <- Sem::say(5); let y <- Sem::say(Succ((<- Sem::say(x)))); Sem::pure(y) }
-        theorem statements: Sem::go(g, nil) == MkOut(2, cons(2, cons(1, cons(5, cons(1, nil))))) { Refl() }
+        theorem statements: Sem::go(g, nil) == Out::mk(2, cons(2, cons(1, cons(5, cons(1, nil))))) { Refl() }
         fn h(t: Two) -> Sem<Nat> { match t { one => Sem::pure((<- Sem::say(1))), two => Sem::say(Succ((<- Sem::say(3)))) } }
-        theorem only_its_arm: Sem::go(h(one), nil) == MkOut(1, cons(1, nil)) { Refl() }
+        theorem only_its_arm: Sem::go(h(one), nil) == Out::mk(1, cons(1, nil)) { Refl() }
         fn k -> Sem<Nat> { Sem::pure((<- Sem::pick((<- Sem::say(4)))).val) }
-        theorem inside_out: Sem::go(k, nil) == MkOut(4, cons(4, nil)) { Refl() }
+        theorem inside_out: Sem::go(k, nil) == Out::mk(4, cons(4, nil)) { Refl() }
         fn l -> Sem<Nat> { Sem::bind(Sem::say(1), |x| Sem::pure((<- Sem::say(x)))) }
-        theorem under_a_lambda: Sem::go(l, nil) == MkOut(1, cons(1, cons(1, nil))) { Refl() }"#));
+        theorem under_a_lambda: Sem::go(l, nil) == Out::mk(1, cons(1, cons(1, nil))) { Refl() }"#));
     refuse(&format!("{LOG}\nfn f -> Nat {{ Succ((<- Sem::say(1))) }}"), "type mismatch");
     refuse("axiom a: f((<- b));", "a block, arm or lambda around this action");
     refuse("fn f -> M { while (<- c) { g; } x }", "a loop condition without actions");
@@ -487,7 +487,7 @@ fn a_general_theorem_fits_the_functions_an_instance_names() {
         theorem keep<K: Magma>({ x, y, z: K }, h: x + y == z): x + y == z { h }
         fn f(a, b: Nat) -> Nat { match a { 0 => b, Succ(n) => Succ(f(n, b)) } }
         fn g(a, b: Nat) -> Nat { match a { 0 => 0, Succ(n) => Succ(g(n, b)) } }
-        inst fn natMagma -> Magma<Nat> { MkMagma(MkAdd(f), λ x y => Refl()) }";
+        inst fn natMagma -> Magma<Nat> { Magma::mk(Add::mk(f), λ x y => Refl()) }";
     accept(&format!("{ring}
         theorem at(x, y, z: Nat, h: f(x, y) == z): f(x, y) == z {{ keep(h) }}"));
     refuse(&format!("{ring}
@@ -649,7 +649,7 @@ fn section_parameters_go_in_front_of_every_declaration() {
         theorem three<K: Ring>(d: K -> Sort, all: ∀ x: K, d(x)): d(0) {{ at(all, 0) }}"));
 }
 
-const EXISTS: &str = "inductive Exists<A>(P: A -> Sort) { MkExists(x: A, h: P(x)) }\n";
+const EXISTS: &str = "inductive Exists<A>(P: A -> Sort) { mk(x: A, h: P(x)) }\n";
 
 #[test]
 fn angle_brackets_build_and_take_apart_a_single_constructor() {

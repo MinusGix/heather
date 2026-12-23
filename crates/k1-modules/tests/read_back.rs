@@ -46,12 +46,10 @@ fn statements(files: &[files::Source], dir: &str) -> Found {
 /// Statements whose text says something else, or nothing. The kernel decides
 /// that, so another spelling of the same statement is not here. Shorten this
 /// list, never extend it: a new entry means that errors now show a wrong term.
-const EXCEPTIONS: [(&str, &str); 4] = [
+const EXCEPTIONS: [(&str, &str); 2] = [
     // The type of a finished call no longer has holes, so a later argument
     // can't give it a plainer name (issues/type-names-in-finished-calls.md).
     ("x86::Thread::Machine::Words::some_bytes", "`Byte` instead of `Bits(8)`"),
-    ("x86::Thread::Memory::InHalf::address", "`Linear` instead of `Bits(64)`"),
-    ("x86::Thread::Memory::InHalf::aligned", "`Linear` instead of `Bits(64)`"),
     // No arm of the `match` gives both parameters of its type.
     ("k1::kernel::laws::Kernel::expect_bit", "blocked conversion"),
 ];
@@ -112,14 +110,14 @@ axiom of_pair(p: Sigma(|n: Nat| n == 3)): p.snd == p.snd;
 axiom hypothesis(n: Nat): (match n { 0 => 1, Succ(k) with (ih) => ih + k }) == n;
 axiom two_hypotheses(s: Shape): (match s { Dot => 1, Line(n) => n, Join(a, b) with (l, r) => l + r }) == 0;
 axiom dependent(n: Nat): (match n as |m: Nat| m == m { 0 => Refl(), Succ(k) => Refl() }) == Refl(n);
-axiom taken_apart(c: Counter): (match c { MkCounter(l, o) => o + len(l) }) == 0;
+axiom taken_apart(c: Counter): (match c { Counter::mk(l, o) => o + len(l) }) == 0;
 axiom bytes(xs: List<BitVec(8)>): append(b"ab\n\"", xs) == b"\\x";
 axiom characters(c: Char): c != 'a' -> c != '\'' -> c == '\n';
 axiom text(s: String): s != "a\tb\"\\é" -> s == "";
 axiom with_fact(a, b: Nat): (if h: a < b { a } else { b }) == 0;
 axiom conditions(a, b: Nat, c: Bool): (if a != b && !(c || a <= b) { 1 } else if c { 2 } else { 3 }) == 0;
 axiom changed(c: Counter): c with { log = Cons(1, c.log) } == c;
-axiom changed_type(p: Pair<Nat, Nat>): MkPair(p.fst, true) == MkPair(p.fst, false);
+axiom changed_type(p: Pair<Nat, Nat>): Pair::mk(p.fst, true) == Pair::mk(p.fst, false);
 axiom nested(f: (Nat -> Nat) -> Nat -> Nat, g: Nat -> Nat): f(|x| f(g, x), 3) == f(f(g), 2);
 axiom functions: (|x: Nat, y: Nat| x - y - (x - 1)) == |x: Nat, y: Nat| x * (y + 1) * 2;
 axiom applied(n: Nat): (|x: Nat| x + 1)(n) == n;
@@ -164,7 +162,7 @@ fn other_forms_read_back() {
     shows("bytes", r#"(x: List<BitVec(8)>): append(b"ab\n\"", x) == b"\\x""#);
     shows("conditions", "(n: Nat, m: Nat, x: Bool): (if n != m && !(x || n <= m) { 1 } else if x { 2 } else { 3 }) == 0");
     shows("changed", "(x: Counter): x with { log = Cons(1, x.log) } == x");
-    shows("changed_type", "(x: Pair<Nat, Nat>): MkPair(x.fst, true) == MkPair(x.fst, false)");
+    shows("changed_type", "(x: Pair<Nat, Nat>): (x.fst, true) == (x.fst, false)");
     shows("functions", ": (|n: Nat, m: Nat| n - m - (n - 1)) == (|n, m| n * (m + 1) * 2)");
     shows("words", "(x: u64, y: u64, n: Nat): x + y * 3 - x / y % 7 == (x & y | x ^ 12) << n >> y");
     shows("word_first", "(x: u8, n: Nat, y: BitVec(n), h: 3 == x, h1: 0 - x == -x): y + 0 == y");

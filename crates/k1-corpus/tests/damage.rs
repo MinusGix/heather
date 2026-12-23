@@ -229,41 +229,41 @@ fn near_misses_get_no_shortcut() {
         (false, "fn pow_until(a, n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => select(leb(1000000, k), ih, mul(ih, a)) } }"),
         (false, "fn mul_off(a, b: Nat) -> Nat { match a { Zero => 0, Succ(k) with (ih) => Succ(b + ih) } }
          fn pow_off(a, n: Nat) -> Nat { match n { Zero => 1, Succ(k) with (ih) => mul_off(ih, a) } }"),
-        (true, "fn divmod_again(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
-            match d { Zero => MkDivMod(0, Succ(k)), Succ(p) => divmod_step(p, ih) } } }"),
-        (false, "fn divmod_late(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
-            match d { Zero => MkDivMod(0, Succ(k)), Succ(p) => divmod_step(Succ(p), ih) } } }"),
-        (false, "fn divmod_by_zero(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
-            match d { Zero => MkDivMod(Succ(k), 0), Succ(p) => divmod_step(p, ih) } } }"),
-        (false, "fn divmod_swapped(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
-            match d { Zero => MkDivMod(0, Succ(k)), Succ(p) =>
-                select(leb(rem(ih), p), MkDivMod(Succ(quot(ih)), 0), MkDivMod(quot(ih), Succ(rem(ih)))) } } }"),
-        (false, "fn divmod_until(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
-            match d { Zero => MkDivMod(0, Succ(k)), Succ(p) => select(leb(1000000, k), ih, divmod_step(p, ih)) } } }"),
+        (true, "fn divmod_again(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) => divmod_step(p, ih) } } }"),
+        (false, "fn divmod_late(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) => divmod_step(Succ(p), ih) } } }"),
+        (false, "fn divmod_by_zero(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => DivMod::mk(Succ(k), 0), Succ(p) => divmod_step(p, ih) } } }"),
+        (false, "fn divmod_swapped(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
+                select(leb(rem(ih), p), DivMod::mk(Succ(quot(ih)), 0), DivMod::mk(quot(ih), Succ(rem(ih)))) } } }"),
+        (false, "fn divmod_until(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) => select(leb(1000000, k), ih, divmod_step(p, ih)) } } }"),
         // Each breaks one of the equations for the comparison inside.
-        (false, "fn divmod_same(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
-            match d { Zero => MkDivMod(0, Succ(k)), Succ(p) =>
-                select(same(p, rem(ih)), MkDivMod(Succ(quot(ih)), 0), MkDivMod(quot(ih), Succ(rem(ih)))) } } }"),
+        (false, "fn divmod_same(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
+                select(same(p, rem(ih)), DivMod::mk(Succ(quot(ih)), 0), DivMod::mk(quot(ih), Succ(rem(ih)))) } } }"),
         (false, "fn early(p, r: Nat) -> Bool { match p generalizing (r) { Zero => true, Succ(k) with (ih) =>
             match r { Zero => leb(1, k), Succ(j) => ih(j) } } }
-         fn divmod_early(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
-            match d { Zero => MkDivMod(0, Succ(k)), Succ(p) =>
-                select(early(p, rem(ih)), MkDivMod(Succ(quot(ih)), 0), MkDivMod(quot(ih), Succ(rem(ih)))) } } }"),
-        (false, "fn divmod_double(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
-            match d { Zero => MkDivMod(0, Succ(k)), Succ(p) =>
-                select(leb(p + p, rem(ih)), MkDivMod(Succ(quot(ih)), 0), MkDivMod(quot(ih), Succ(rem(ih)))) } } }"),
+         fn divmod_early(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
+                select(early(p, rem(ih)), DivMod::mk(Succ(quot(ih)), 0), DivMod::mk(quot(ih), Succ(rem(ih)))) } } }"),
+        (false, "fn divmod_double(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
+                select(leb(p + p, rem(ih)), DivMod::mk(Succ(quot(ih)), 0), DivMod::mk(quot(ih), Succ(rem(ih)))) } } }"),
         // Right, but a step has an answer before it knows the last one.
-        (false, "fn divmod_apart(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
-            match d { Zero => MkDivMod(0, Succ(k)), Succ(p) =>
-                MkDivMod(select(leb(p, rem(ih)), Succ(quot(ih)), quot(ih)), select(leb(p, rem(ih)), 0, Succ(rem(ih)))) } } }"),
-        (false, "fn digit_up(x: Nat) -> Pair<Nat, Bool> { match x { Zero => MkPair(0, false), Succ(k) with (ih) =>
-            select(ih.snd, MkPair(ih.fst, false), MkPair(Succ(ih.fst), true)) } }"),
-        (false, "fn digit_stuck(x: Nat) -> Pair<Nat, Bool> { match x { Zero => MkPair(0, false), Succ(k) with (ih) => ih } }"),
-        (false, "fn digit_until(x: Nat) -> Pair<Nat, Bool> { match x { Zero => MkPair(0, false), Succ(k) with (ih) =>
+        (false, "fn divmod_apart(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
+                DivMod::mk(select(leb(p, rem(ih)), Succ(quot(ih)), quot(ih)), select(leb(p, rem(ih)), 0, Succ(rem(ih)))) } } }"),
+        (false, "fn digit_up(x: Nat) -> Pair<Nat, Bool> { match x { Zero => Pair::mk(0, false), Succ(k) with (ih) =>
+            select(ih.snd, Pair::mk(ih.fst, false), Pair::mk(Succ(ih.fst), true)) } }"),
+        (false, "fn digit_stuck(x: Nat) -> Pair<Nat, Bool> { match x { Zero => Pair::mk(0, false), Succ(k) with (ih) => ih } }"),
+        (false, "fn digit_until(x: Nat) -> Pair<Nat, Bool> { match x { Zero => Pair::mk(0, false), Succ(k) with (ih) =>
             select(leb(1000000, k), ih, BitVec::advance_digit(ih)) } }"),
         // Says "even" for odd numbers, which is just another name for the bit.
-        (true, "fn digit_flipped(x: Nat) -> Pair<Nat, Bool> { match x { Zero => MkPair(0, true), Succ(k) with (ih) =>
-            select(ih.snd, MkPair(ih.fst, false), MkPair(Succ(ih.fst), true)) } }"),
+        (true, "fn digit_flipped(x: Nat) -> Pair<Nat, Bool> { match x { Zero => Pair::mk(0, true), Succ(k) with (ih) =>
+            select(ih.snd, Pair::mk(ih.fst, false), Pair::mk(Succ(ih.fst), true)) } }"),
     ] {
         assert_eq!(fast(src), fits, "{src}");
     }
@@ -277,9 +277,9 @@ fn stuck_divisions_agree() {
         (true, "divmod(40 + x, 7)", "divmod(Succ(39 + x), 7)"),
         (true, "divmod(40 + x, 7)", "divmod_step(6, divmod(39 + x, 7))"),
         (true, "divmod(3 + x, 7)", "divmod_step(6, divmod_step(6, divmod_step(6, divmod(x, 7))))"),
-        (true, "divmod(3 + x, 1)", "MkDivMod(Succ(quot(divmod(2 + x, 1))), 0)"),
+        (true, "divmod(3 + x, 1)", "DivMod::mk(Succ(quot(divmod(2 + x, 1))), 0)"),
         (true, "divmod(3 + x, Succ(Succ(y)))", "divmod_step(Succ(y), divmod(2 + x, Succ(Succ(y))))"),
-        (true, "divmod(3 + x, 0)", "MkDivMod(0, 3 + x)"),
+        (true, "divmod(3 + x, 0)", "DivMod::mk(0, 3 + x)"),
         (true, "rem(divmod(quot(divmod(40 + x, 7)), 7))", "rem(divmod(quot(divmod(Succ(39 + x), 7)), 7))"),
         (false, "divmod(40 + x, 7)", "divmod(39 + x, 7)"),
         (false, "divmod(40 + x, 7)", "divmod(40 + y, 7)"),

@@ -30,10 +30,10 @@ const JOINS: &str = "
     theorem lt_lt(a, b, c: Nat, p: a < b, q: b < c): a < c { by omega }
     fn Le(a, b: Nat) → Sort { a <= b }
     fn Lt(a, b: Nat) → Sort { a < b }
-    inst fn nat_le_le() → Trans<Nat>(Le, Le, Le) { MkTrans(le_le) }
-    inst fn nat_le_lt() → Trans<Nat>(Le, Lt, Lt) { MkTrans(le_lt) }
-    inst fn nat_lt_le() → Trans<Nat>(Lt, Le, Lt) { MkTrans(lt_le) }
-    inst fn nat_lt_lt() → Trans<Nat>(Lt, Lt, Lt) { MkTrans(lt_lt) }
+    inst fn nat_le_le() → Trans<Nat>(Le, Le, Le) { Trans::mk(le_le) }
+    inst fn nat_le_lt() → Trans<Nat>(Le, Lt, Lt) { Trans::mk(le_lt) }
+    inst fn nat_lt_le() → Trans<Nat>(Lt, Le, Lt) { Trans::mk(lt_le) }
+    inst fn nat_lt_lt() → Trans<Nat>(Lt, Lt, Lt) { Trans::mk(lt_lt) }
 ";
 
 /// `x = x`, with the order that `linarith` works on.
@@ -350,7 +350,7 @@ fn rw_reads_an_operation_as_the_function_an_instance_names() {
         axiom f: Nat -> Nat -> Nat;
         axiom f_comm(x, y: Nat): f(x, y) == f(y, x);
         axiom twice(x: Nat): f(x, x) == x;
-        inst fn natMagma -> Magma<Nat> { MkMagma(MkAdd(f), f_comm) }
+        inst fn natMagma -> Magma<Nat> { Magma::mk(Add::mk(f), f_comm) }
         theorem swap<K: Magma>(x, y: K): x + y == y + x { K.law(x, y) }
         theorem in_general<K: Magma>(g: K -> K, x, y: K): g(x + y) == g(y + x) { by rw(swap(x, y)) }
         theorem rule_has_the_symbol(g: Nat -> Nat, x, y: Nat): g(f(x, y)) == g(f(y, x)) { by rw(swap(x, y)) }
@@ -662,9 +662,9 @@ fn steps_use_the_operators_of_a_class() {
             le_same: (x, y, z: K) → le(x, y) → same(y, z) → le(x, z),
             le_lt: (x, y, z: K) → le(x, y) → lt(y, z) → lt(x, z),
         }
-        inst fn turns<K>(inst d: Ordered<K>) → Symmetric<K>(d.same) { MkSymmetric(d.turn) }
-        inst fn then_same<K>(inst d: Ordered<K>) → Trans<K>(d.le, d.same, d.le) { MkTrans(d.le_same) }
-        inst fn then_lt<K>(inst d: Ordered<K>) → Trans<K>(d.le, d.lt, d.lt) { MkTrans(d.le_lt) }
+        inst fn turns<K>(inst d: Ordered<K>) → Symmetric<K>(d.same) { Symmetric::mk(d.turn) }
+        inst fn then_same<K>(inst d: Ordered<K>) → Trans<K>(d.le, d.same, d.le) { Trans::mk(d.le_same) }
+        inst fn then_lt<K>(inst d: Ordered<K>) → Trans<K>(d.le, d.lt, d.lt) { Trans::mk(d.le_lt) }
         theorem mixed<K>(inst d: Ordered<K>, a, b, c, e: K, p: a <= b + c, q: b + c ≈ c + b, r: c + b < e): a < e {
             calc { a <= b + c := p, ≈ c + b := q, < e := r }
         }

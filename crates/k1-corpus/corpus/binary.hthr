@@ -90,10 +90,10 @@ theorem incEq(implicit x: Nat, implicit y: Nat, p: x == y):
     J(|z: Nat, e: x == z| Succ(x) == Succ(z), Refl(), p);
 
 fn prependOne(q: Nat, c: Code(q)) -> Code(Succ(twice(q))) {
-    MkCode(One(c.bits), incEq(doubleEq(c.decodes)))
+    Code::mk(One(c.bits), incEq(doubleEq(c.decodes)))
 }
 fn prependTwo(q: Nat, c: Code(q)) -> Code(Succ(Succ(twice(q)))) {
-    MkCode(Two(c.bits), incEq(incEq(doubleEq(c.decodes))))
+    Code::mk(Two(c.bits), incEq(incEq(doubleEq(c.decodes))))
 }
 fn emit(n: Nat, h: Half(n), rec: Below(Lt, Code, Succ(n))) -> Code(Succ(n)) {
     match h generalizing (rec) {
@@ -103,7 +103,7 @@ fn emit(n: Nat, h: Half(n), rec: Below(Lt, Code, Succ(n))) -> Code(Succ(n)) {
 }
 fn digitStep(n: Nat) -> Below(Lt, Code, n) -> Code(n) {
     match n {
-        Zero => |rec: Below(Lt, Code, 0)| MkCode(End, Refl()),
+        Zero => |rec: Below(Lt, Code, 0)| Code::mk(End, Refl()),
         Succ(k) => emit(k, split(k))
     }
 }

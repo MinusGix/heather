@@ -56,7 +56,7 @@ fn Places<A>(ts, us: List<A>) → Sort {
 fn read(ts, us: List<Ty>) → Places<Ty>(ts, us) → Vals(ts) → Vals(us) {
     match us {
         Nil => |_, e| (),
-        Cons(u, _) with (ih) => |xs, e| MkPair(look(ts, u, xs.fst, e), ih(xs.snd, e))
+        Cons(u, _) with (ih) => |xs, e| (look(ts, u, xs.fst, e), ih(xs.snd, e))
     }
 }
 
@@ -70,7 +70,7 @@ fn both(us, ts: List<Ty>) → List<Ty> {
 fn beside(us, ts: List<Ty>) → Vals(us) → Vals(ts) → Vals(both(us, ts)) {
     match us {
         Nil => |s, e| e,
-        Cons(u, _) with (ih) => |s, e| MkPair(s.fst, ih(s.snd, e))
+        Cons(u, _) with (ih) => |s, e| (s.fst, ih(s.snd, e))
     }
 }
 
@@ -188,7 +188,7 @@ fn After<V, R>(x: Or<V, R>, then: V → Sort, r: R) → Sort {
 fn Goes(outs: List<List<Ty>>, ts: List<Ty>, c: Code(outs, ts)) → Vals(ts) → Left(outs) → Sort {
     match c {
         jump(outs, ts, us, l, xs) => |e, r| leave(outs, us, l, read(ts, us, xs, e)) == r,
-        set(outs, ts, us, t, o, xs, _) with (rest) => |e, r| Pair<Fine(us, t, o, read(ts, us, xs, e)), rest(MkPair(compute(us, t, o, read(ts, us, xs, e)), e), r)>,
+        set(outs, ts, us, t, o, xs, _) with (rest) => |e, r| Pair<Fine(us, t, o, read(ts, us, xs, e)), rest((compute(us, t, o, read(ts, us, xs, e)), e), r)>,
         branch(outs, ts, c, _, _) with (yes, no) => |e, r| Taken(look(ts, Ty::bit, c, e), yes(e, r), no(e, r)),
         block(outs, ts, us, _, _) with (first, then) => |e, r| Exists<Or::<Vals(us), Left(outs)>>(|x| Pair<first(e, x), After(x, |v| then(beside(us, ts, v, e), r), r)>),
         repeat(outs, ts, us, start, _) with (body) => |e, r| Rounds::<Vals(us), Left(outs)>(|s, x| body(beside(us, ts, s, e), x), read(ts, us, start, e), r)
@@ -227,7 +227,7 @@ theorem loop_goes<S, R, T, Q>(l: Loop<S, R>, put: S → T, out: R → Q, round: 
 theorem first_round<S, R>(round: S → Or<S, R> → Sort, s: S, r: R, h: Rounds<S, R>(round, s, r)): Or::<round(s, Inr(r)), Exists<S>(|t| Pair<round(s, Inl(t)), Rounds<S, R>(round, t, r)>)> {
     match h {
         last(s, r, h) => Inl(h),
-        next(s, t, r, h, rest) => Inr(MkExists(t, MkPair(h, rest)))
+        next(s, t, r, h, rest) => Inr(Exists::mk(t, (h, rest)))
     }
 }
 
@@ -261,7 +261,7 @@ theorem taken_agree<R>(c: Bool, r, q: R, yes, no: R → Sort, a: yes(r) → yes(
 theorem one_way(outs: List<List<Ty>>, ts: List<Ty>, c: Code(outs, ts)): (e: Vals(ts)) → (r, q: Left(outs)) → Goes(outs, ts, c, e, r) → Goes(outs, ts, c, e, q) → r == q {
     match c {
         jump(outs, ts, us, l, xs) => |e, r, q, h, g| chain(flip(h), g),
-        set(outs, ts, us, t, o, xs, _) with (rest) => |e, r, q, h, g| rest(MkPair(compute(us, t, o, read(ts, us, xs, e)), e), r, q, h.snd, g.snd),
+        set(outs, ts, us, t, o, xs, _) with (rest) => |e, r, q, h, g| rest((compute(us, t, o, read(ts, us, xs, e)), e), r, q, h.snd, g.snd),
         branch(outs, ts, c, a, b) with (yes, no) => |e, r, q| taken_agree(look(ts, Ty::bit, c, e), r, q, |r| Goes(outs, ts, a, e, r), |r| Goes(outs, ts, b, e, r), yes(e, r, q), no(e, r, q)),
         block(outs, ts, us, a, b) with (first, then) => |e, r, q, h, g| {
             let here = first(e, h.witness, g.witness, h.proof.fst, g.proof.fst);
@@ -313,14 +313,14 @@ fn find_pass(xs: List<BitVec(8)>, n: Word(), c: BitVec(8), i: Word(), more: Test
         Inr(_) => Done(n),
         Inl(h) => match found {
             Inl(_) => Done(i),
-            Inr(_) => Again(MkLower(BitVec::add(i, BitVec::one()), MkSquash(nearer(BitVec::toNat(i), BitVec::toNat(BitVec::add(i, BitVec::one())), BitVec::toNat(n), one_more(i, n, h), below_means(i, n, h)))))
+            Inr(_) => Again(Lower::mk(BitVec::add(i, BitVec::one()), Squash::mk(nearer(BitVec::toNat(i), BitVec::toNat(BitVec::add(i, BitVec::one())), BitVec::toNat(n), one_more(i, n, h), below_means(i, n, h)))))
         }
     }
 }
 
 fn find_step(xs: List<BitVec(8)>, n: Word(), c: BitVec(8), i: Word()) → Pass<Word(), Word()>(|i| sub(BitVec::toNat(n), BitVec::toNat(i)), i) { find_pass(xs, n, c, i, split(below_bit(64, i, n)), split(hit(xs, c, i))) }
 
-fn find_loop(xs: List<BitVec(8)>, n: Word(), c: BitVec(8)) → Loop<Word(), Word()> { MkLoop(|i| sub(BitVec::toNat(n), BitVec::toNat(i)), find_step(xs, n, c)) }
+fn find_loop(xs: List<BitVec(8)>, n: Word(), c: BitVec(8)) → Loop<Word(), Word()> { Loop::mk(|i| sub(BitVec::toNat(n), BitVec::toNat(i)), find_step(xs, n, c)) }
 
 fn find(xs: List<BitVec(8)>, n: Word(), c: BitVec(8)) → Word() { Loop::run(find_loop(xs, n, c), BitVec::zero()) }
 
@@ -341,7 +341,7 @@ fn v5<A>({ ts: List<A> }, { t, a, b, c, d, f: A }) → In<A>(Cons(a, Cons(b, Con
 
 fn v6<A>({ ts: List<A> }, { t, a, b, c, d, f, g: A }) → In<A>(Cons(a, Cons(b, Cons(c, Cons(d, Cons(f, Cons(g, Cons(t, ts))))))), t) { In::there(_, _, a, v5()) }
 
-fn one_var(ts: List<Ty>, t: Ty, x: In<Ty>(ts, t)) → Places<Ty>(ts, [t]) { MkPair(x, ()) }
+fn one_var(ts: List<Ty>, t: Ty, x: In<Ty>(ts, t)) → Places<Ty>(ts, [t]) { (x, ()) }
 
 // In scope: the bytes, how many, and the byte to look for. The one way out takes the place.
 fn find_scope → List<Ty> { [Ty::bytes, Ty::word(64), Ty::word(8)] }
@@ -349,29 +349,29 @@ fn find_scope → List<Ty> { [Ty::bytes, Ty::word(64), Ty::word(8)] }
 fn find_outs → List<List<Ty>> { [[Ty::word(64)]] }
 
 // if i < n { if xs[i] == c { return i } else { again(i + 1) } } else { return n }
-fn find_body → Code(Cons([Ty::word(64)], find_outs()), both([Ty::word(64)], Cons(Ty::word(64), find_scope()))) { Code::set(_, _, _, _, Op::below(64), MkPair(v0(), MkPair(v3(), ())), Code::branch(_, _, v0(), Code::set(_, _, _, _, Op::load, MkPair(v3(), MkPair(v1(), ())), Code::set(_, _, _, _, Op::same(8), MkPair(v0(), MkPair(v6(), ())), Code::branch(_, _, v0(), Code::jump(_, _, _, v1(), one_var(_, _, v3())), Code::set(_, _, _, _, Op::word(64, BitVec::one()), (), Code::set(_, _, _, _, Op::plus(64), MkPair(v4(), MkPair(v0(), ())), Code::jump(_, _, _, v0(), one_var(_, _, v0()))))))), Code::jump(_, _, _, v1(), one_var(_, _, v4())))) }
+fn find_body → Code(Cons([Ty::word(64)], find_outs()), both([Ty::word(64)], Cons(Ty::word(64), find_scope()))) { Code::set(_, _, _, _, Op::below(64), (v0(), (v3(), ())), Code::branch(_, _, v0(), Code::set(_, _, _, _, Op::load, (v3(), (v1(), ())), Code::set(_, _, _, _, Op::same(8), (v0(), (v6(), ())), Code::branch(_, _, v0(), Code::jump(_, _, _, v1(), one_var(_, _, v3())), Code::set(_, _, _, _, Op::word(64, BitVec::one()), (), Code::set(_, _, _, _, Op::plus(64), (v4(), (v0(), ())), Code::jump(_, _, _, v0(), one_var(_, _, v0()))))))), Code::jump(_, _, _, v1(), one_var(_, _, v4())))) }
 
 fn find_code → Code(find_outs(), find_scope()) { Code::set(_, _, _, _, Op::word(64, BitVec::zero()), (), Code::repeat(_, _, [Ty::word(64)], one_var(_, _, v0()), find_body())) }
 
-fn held(w: Word()) → Vals([Ty::word(64)]) { MkPair(w, ()) }
+fn held(w: Word()) → Vals([Ty::word(64)]) { (w, ()) }
 
-fn answer(w: Word()) → Left(find_outs()) { Inl(MkPair(w, ())) }
+fn answer(w: Word()) → Left(find_outs()) { Inl((w, ())) }
 
-fn find_env(xs: List<BitVec(8)>, n: Word(), c: BitVec(8)) → Vals(find_scope()) { MkPair(xs, MkPair(n, MkPair(c, ()))) }
+fn find_env(xs: List<BitVec(8)>, n: Word(), c: BitVec(8)) → Vals(find_scope()) { (xs, (n, (c, ()))) }
 
-fn round_env(xs: List<BitVec(8)>, n: Word(), c: BitVec(8), s: Vals([Ty::word(64)])) → Vals(both([Ty::word(64)], Cons(Ty::word(64), find_scope()))) { beside([Ty::word(64)], Cons(Ty::word(64), find_scope()), s, MkPair(BitVec::zero(), find_env(xs, n, c))) }
+fn round_env(xs: List<BitVec(8)>, n: Word(), c: BitVec(8), s: Vals([Ty::word(64)])) → Vals(both([Ty::word(64)], Cons(Ty::word(64), find_scope()))) { beside([Ty::word(64)], Cons(Ty::word(64), find_scope()), s, (BitVec::zero(), find_env(xs, n, c))) }
 
 theorem find_round(xs: List<BitVec(8)>, n: Word(), c: BitVec(8), fits: BitVec::toNat(n) <= size(xs), i: Word(), more: Tested(below_bit(64, i, n)), found: Tested(hit(xs, c, i))): Goes(_, _, find_body(), round_env(xs, n, c, held(i)), turn(|i| sub(BitVec::toNat(n), BitVec::toNat(i)), i, held, answer, find_pass(xs, n, c, i, more, found))) {
     match more {
-        Inr(h) => MkPair((), take_no(_, _, _, h, Refl())),
-        Inl(h) => MkPair((), take_yes(_, _, _, h, MkPair(le_trans(_, _, _, below_means(i, n, h), fits), MkPair((), match found {
+        Inr(h) => ((), take_no(_, _, _, h, Refl())),
+        Inl(h) => ((), take_yes(_, _, _, h, (le_trans(_, _, _, below_means(i, n, h), fits), ((), match found {
             Inl(g) => take_yes(_, _, _, g, Refl()),
-            Inr(g) => take_no(_, _, _, g, MkPair((), MkPair((), Refl())))
+            Inr(g) => take_no(_, _, _, g, ((), ((), Refl())))
         }))))
     }
 }
 
-theorem find_goes(xs: List<BitVec(8)>, n: Word(), c: BitVec(8), fits: BitVec::toNat(n) <= size(xs)): Goes(_, _, find_code(), find_env(xs, n, c), answer(find(xs, n, c))) { MkPair((), loop_goes(find_loop(xs, n, c), held, answer, |s, x| Goes(_, _, find_body(), round_env(xs, n, c, s), x), |i| find_round(xs, n, c, fits, i, split(below_bit(64, i, n)), split(hit(xs, c, i))), BitVec::zero())) }
+theorem find_goes(xs: List<BitVec(8)>, n: Word(), c: BitVec(8), fits: BitVec::toNat(n) <= size(xs)): Goes(_, _, find_code(), find_env(xs, n, c), answer(find(xs, n, c))) { ((), loop_goes(find_loop(xs, n, c), held, answer, |s, x| Goes(_, _, find_body(), round_env(xs, n, c, s), x), |i| find_round(xs, n, c, fits, i, split(below_bit(64, i, n)), split(hit(xs, c, i))), BitVec::zero())) }
 
 // ## Moving code to another scope
 fn pick<A>(ts, us: List<A>, t: A, x: In<A>(us, t)) → Places<A>(ts, us) → In<A>(ts, t) {
@@ -384,7 +384,7 @@ fn pick<A>(ts, us: List<A>, t: A, x: In<A>(us, t)) → Places<A>(ts, us) → In<
 fn picks<A>(ts, us: List<A>, m: Places<A>(ts, us), vs: List<A>) → Places<A>(us, vs) → Places<A>(ts, vs) {
     match vs {
         Nil => |_| (),
-        Cons(v, _) with (ih) => |xs| MkPair(pick(ts, us, v, xs.fst, m), ih(xs.snd))
+        Cons(v, _) with (ih) => |xs| (pick(ts, us, v, xs.fst, m), ih(xs.snd))
     }
 }
 
@@ -392,11 +392,11 @@ fn picks<A>(ts, us: List<A>, m: Places<A>(ts, us), vs: List<A>) → Places<A>(us
 fn shift<A>(ts: List<A>, a: A, us: List<A>) → Places<A>(ts, us) → Places<A>(Cons(a, ts), us) {
     match us {
         Nil => |_| (),
-        Cons(u, _) with (ih) => |xs| MkPair(In::there(ts, u, a, xs.fst), ih(xs.snd))
+        Cons(u, _) with (ih) => |xs| (In::there(ts, u, a, xs.fst), ih(xs.snd))
     }
 }
 
-fn under_one<A>(ts, us: List<A>, a: A, m: Places<A>(ts, us)) → Places<A>(Cons(a, ts), Cons(a, us)) { MkPair(In::here(ts, a), shift(ts, a, us, m)) }
+fn under_one<A>(ts, us: List<A>, a: A, m: Places<A>(ts, us)) → Places<A>(Cons(a, ts), Cons(a, us)) { (In::here(ts, a), shift(ts, a, us, m)) }
 
 fn under_all(vs, ts, us: List<Ty>, m: Places<Ty>(ts, us)) → Places<Ty>(both(vs, ts), both(vs, us)) {
     match vs {
@@ -412,7 +412,7 @@ theorem pick_look(ts, us: List<Ty>, t: Ty, x: In<Ty>(us, t)): (m: Places<Ty>(ts,
     }
 }
 
-theorem pair_same<A, B>({ a, b: A }, { x, y: B }, p: a == b, q: x == y): MkPair(a, x) == MkPair(b, y) { by rw(p, q) }
+theorem pair_same<A, B>({ a, b: A }, { x, y: B }, p: a == b, q: x == y): (a, x) == (b, y) { by rw(p, q) }
 
 theorem picks_read(ts, us: List<Ty>, m: Places<Ty>(ts, us), e: Vals(ts), vs: List<Ty>): (xs: Places<Ty>(us, vs)) → read(ts, vs, picks(ts, us, m, vs, xs), e) == read(us, vs, xs, read(ts, us, m, e)) {
     match vs {
@@ -421,7 +421,7 @@ theorem picks_read(ts, us: List<Ty>, m: Places<Ty>(ts, us), e: Vals(ts), vs: Lis
     }
 }
 
-theorem shift_read(ts: List<Ty>, a: Ty, v: Val(a), e: Vals(ts), us: List<Ty>): (m: Places<Ty>(ts, us)) → read(Cons(a, ts), us, shift(ts, a, us, m), MkPair(v, e)) == read(ts, us, m, e) {
+theorem shift_read(ts: List<Ty>, a: Ty, v: Val(a), e: Vals(ts), us: List<Ty>): (m: Places<Ty>(ts, us)) → read(Cons(a, ts), us, shift(ts, a, us, m), (v, e)) == read(ts, us, m, e) {
     match us {
         Nil => |m| Refl(),
         Cons(_, _) with (ih) => |m| pair_same(Refl(), ih(m.snd))
@@ -476,10 +476,10 @@ theorem move_goes(outs: List<List<Ty>>, us: List<Ty>, c: Code(outs, us)): (ts: L
         jump(outs, us, vs, l, xs) => |ts, m, e, d, p, r, h| chain(under(|v| leave(outs, vs, l, v), args(ts, us, m, e, d, p, vs, xs)), h),
         set(outs, us, vs, t, o, xs, _) with (rest) => |ts, m, e, d, p, r, h| {
             let q = args(ts, us, m, e, d, p, vs, xs);
-            MkPair(along(Fine(vs, t, o), flip(q), h.fst), rest(Cons(t, ts), under_one(ts, us, t, m), MkPair(compute(vs, t, o, read(ts, vs, picks(ts, us, m, vs, xs), e)), e), MkPair(compute(vs, t, o, read(us, vs, xs, d)), d), pair_same(under(compute(vs, t, o), q), chain(shift_read(ts, t, _, e, us, m), p)), r, h.snd))
+            (along(Fine(vs, t, o), flip(q), h.fst), rest(Cons(t, ts), under_one(ts, us, t, m), (compute(vs, t, o, read(ts, vs, picks(ts, us, m, vs, xs), e)), e), (compute(vs, t, o, read(us, vs, xs, d)), d), pair_same(under(compute(vs, t, o), q), chain(shift_read(ts, t, _, e, us, m), p)), r, h.snd))
         },
         branch(outs, us, c, _, _) with (yes, no) => |ts, m, e, d, p, r| taken_maps(_, _, _, _, _, _, chain(pick_look(ts, us, Ty::bit, c, m, e), under(look(us, Ty::bit, c), p)), yes(ts, m, e, d, p, r), no(ts, m, e, d, p, r)),
-        block(outs, us, vs, _, b) with (first, then) => |ts, m, e, d, p, r, h| MkExists(h.witness, MkPair(first(ts, m, e, d, p, h.witness, h.proof.fst), after_maps(h.witness, _, _, r, |v| then(both(vs, ts), under_all(vs, ts, us, m), beside(vs, ts, v, e), beside(vs, us, v, d), chain(under_all_read(ts, us, m, e, vs, v), under(beside(vs, us, v), p)), r), h.proof.snd))),
+        block(outs, us, vs, _, b) with (first, then) => |ts, m, e, d, p, r, h| Exists::mk(h.witness, (first(ts, m, e, d, p, h.witness, h.proof.fst), after_maps(h.witness, _, _, r, |v| then(both(vs, ts), under_all(vs, ts, us, m), beside(vs, ts, v, e), beside(vs, us, v, d), chain(under_all_read(ts, us, m, e, vs, v), under(beside(vs, us, v), p)), r), h.proof.snd))),
         repeat(outs, us, vs, start, b) with (body) => |ts, m, e, d, p, r, h| along(|s| Rounds<Vals(vs), Left(outs)>(|s, x| Goes(Cons(vs, outs), both(vs, ts), move(Cons(vs, outs), both(vs, us), b, both(vs, ts), under_all(vs, ts, us, m)), beside(vs, ts, s, e), x), s, r), flip(args(ts, us, m, e, d, p, vs, start)), rounds_map(_, _, |s, x| body(both(vs, ts), under_all(vs, ts, us, m), beside(vs, ts, s, e), beside(vs, us, s, d), chain(under_all_read(ts, us, m, e, vs, s), under(beside(vs, us, s), p)), x), _, r, h))
     }
 }
@@ -506,10 +506,10 @@ record Knowledge {
     nothing_right: (ts: List<Ty>) → (e: Vals(ts)) → Holds(ts, nothing(ts), e),
     // A value comes into scope about which nothing is known.
     fresh: (ts: List<Ty>) → (t: Ty) → About(ts) → About(Cons(t, ts)),
-    fresh_right: (ts: List<Ty>) → (t: Ty) → (k: About(ts)) → (e: Vals(ts)) → (v: Val(t)) → Holds(ts, k, e) → Holds(Cons(t, ts), fresh(ts, t, k), MkPair(v, e)),
+    fresh_right: (ts: List<Ty>) → (t: Ty) → (k: About(ts)) → (e: Vals(ts)) → (v: Val(t)) → Holds(ts, k, e) → Holds(Cons(t, ts), fresh(ts, t, k), (v, e)),
     // The result of an operation comes into scope.
     learn: (ts, us: List<Ty>) → (t: Ty) → (o: Op(us, t)) → Places<Ty>(ts, us) → About(ts) → About(Cons(t, ts)),
-    learn_right: (ts, us: List<Ty>) → (t: Ty) → (o: Op(us, t)) → (xs: Places<Ty>(ts, us)) → (k: About(ts)) → (e: Vals(ts)) → Holds(ts, k, e) → Holds(Cons(t, ts), learn(ts, us, t, o, xs, k), MkPair(compute(us, t, o, read(ts, us, xs, e)), e)),
+    learn_right: (ts, us: List<Ty>) → (t: Ty) → (o: Op(us, t)) → (xs: Places<Ty>(ts, us)) → (k: About(ts)) → (e: Vals(ts)) → Holds(ts, k, e) → Holds(Cons(t, ts), learn(ts, us, t, o, xs, k), (compute(us, t, o, read(ts, us, xs, e)), e)),
     // A test came out this way.
     told: (ts: List<Ty>) → In<Ty>(ts, Ty::bit) → Bool → About(ts) → About(ts),
     told_right: (ts: List<Ty>) → (c: In<Ty>(ts, Ty::bit)) → (b: Bool) → (k: About(ts)) → (e: Vals(ts)) → look(ts, Ty::bit, c, e) == b → Holds(ts, k, e) → Holds(ts, told(ts, c, b, k), e),
@@ -534,7 +534,7 @@ theorem fresh_all_right(w: Knowledge, ts: List<Ty>, k: w.About(ts), e: Vals(ts),
 
 fn set_better(w: Knowledge, outs: List<List<Ty>>, ts, us, vs: List<Ty>, t: Ty, o: Op(vs, t), xs: Places<Ty>(ts, vs), m: Places<Ty>(ts, us), k: w.About(ts), rest: (ts: List<Ty>) → Places<Ty>(ts, Cons(t, us)) → w.About(ts) → Code(outs, ts), b: Better(ts, w.Holds(ts, k), vs, t, o, xs)) → Code(outs, ts) {
     match b {
-        reuse(x, _) => rest(ts, MkPair(x, m), k),
+        reuse(x, _) => rest(ts, (x, m), k),
         make(ws, p, ys, _) => Code::set(outs, ts, ws, t, p, ys, rest(Cons(t, ts), under_one(ts, us, t, m), w.learn(ts, ws, t, p, ys, k)))
     }
 }
@@ -583,12 +583,12 @@ theorem told_both(c: Bool, a, b, p, q: Sort): (c == true → a → p) → (c == 
     }
 }
 
-theorem set_better_goes(w: Knowledge, outs: List<List<Ty>>, ts, us, vs: List<Ty>, t: Ty, o: Op(vs, t), xs: Places<Ty>(ts, vs), m: Places<Ty>(ts, us), k: w.About(ts), rest: (ts: List<Ty>) → Places<Ty>(ts, Cons(t, us)) → w.About(ts) → Code(outs, ts), b: Better(ts, w.Holds(ts, k), vs, t, o, xs), e: Vals(ts), d: Vals(us), v: Val(t), r: Left(outs), p: read(ts, us, m, e) == d, known: w.Holds(ts, k, e), fine: Fine(vs, t, o, read(ts, vs, xs, e)), same: compute(vs, t, o, read(ts, vs, xs, e)) == v, ih: (ts: List<Ty>) → (m: Places<Ty>(ts, Cons(t, us))) → (k: w.About(ts)) → (e: Vals(ts)) → read(ts, Cons(t, us), m, e) == MkPair(v, d) → w.Holds(ts, k, e) → Goes(outs, ts, rest(ts, m, k), e, r)): Goes(outs, ts, set_better(w, outs, ts, us, vs, t, o, xs, m, k, rest, b), e, r) {
+theorem set_better_goes(w: Knowledge, outs: List<List<Ty>>, ts, us, vs: List<Ty>, t: Ty, o: Op(vs, t), xs: Places<Ty>(ts, vs), m: Places<Ty>(ts, us), k: w.About(ts), rest: (ts: List<Ty>) → Places<Ty>(ts, Cons(t, us)) → w.About(ts) → Code(outs, ts), b: Better(ts, w.Holds(ts, k), vs, t, o, xs), e: Vals(ts), d: Vals(us), v: Val(t), r: Left(outs), p: read(ts, us, m, e) == d, known: w.Holds(ts, k, e), fine: Fine(vs, t, o, read(ts, vs, xs, e)), same: compute(vs, t, o, read(ts, vs, xs, e)) == v, ih: (ts: List<Ty>) → (m: Places<Ty>(ts, Cons(t, us))) → (k: w.About(ts)) → (e: Vals(ts)) → read(ts, Cons(t, us), m, e) == (v, d) → w.Holds(ts, k, e) → Goes(outs, ts, rest(ts, m, k), e, r)): Goes(outs, ts, set_better(w, outs, ts, us, vs, t, o, xs, m, k, rest, b), e, r) {
     match b {
-        reuse(x, right) => ih(ts, MkPair(x, m), k, e, pair_same(chain(right(e, known, fine), same), p), known),
+        reuse(x, right) => ih(ts, (x, m), k, e, pair_same(chain(right(e, known, fine), same), p), known),
         make(ws, o2, ys, right) => {
             let new = right(e, known, fine);
-            MkPair(new.fst, ih(Cons(t, ts), under_one(ts, us, t, m), w.learn(ts, ws, t, o2, ys, k), MkPair(compute(ws, t, o2, read(ts, ws, ys, e)), e), pair_same(chain(new.snd, same), chain(shift_read(ts, t, _, e, us, m), p)), w.learn_right(ts, ws, t, o2, ys, k, e, known)))
+            (new.fst, ih(Cons(t, ts), under_one(ts, us, t, m), w.learn(ts, ws, t, o2, ys, k), (compute(ws, t, o2, read(ts, ws, ys, e)), e), pair_same(chain(new.snd, same), chain(shift_read(ts, t, _, e, us, m), p)), w.learn_right(ts, ws, t, o2, ys, k, e, known)))
         }
     }
 }
@@ -608,7 +608,7 @@ theorem walk_goes(w: Knowledge, outs: List<List<Ty>>, us: List<Ty>, c: Code(outs
             let no2 = walk(w, outs, us, b, ts, m, w.told(ts, x, false, k));
             branch_better_goes(outs, ts, x, w.Holds(ts, k), yes2, no2, w.decide(ts, x, k), e, known, r, told_both(look(ts, Ty::bit, x, e), Goes(outs, us, a, d, r), Goes(outs, us, b, d, r), Goes(outs, ts, yes2, e, r), Goes(outs, ts, no2, e, r))(|s, h| yes(ts, m, w.told(ts, x, true, k), e, d, p, w.told_right(ts, x, true, k, e, s, known), r, h), |s, h| no(ts, m, w.told(ts, x, false, k), e, d, p, w.told_right(ts, x, false, k, e, s, known), r, h), along(|v| Taken(v, Goes(outs, us, a, d, r), Goes(outs, us, b, d, r)), flip(q), h)))
         },
-        block(outs, us, vs, _, b) with (first, then) => |ts, m, k, e, d, p, known, r, h| MkExists(h.witness, MkPair(first(ts, m, k, e, d, p, known, h.witness, h.proof.fst), after_maps(h.witness, _, _, r, |v| then(both(vs, ts), under_all(vs, ts, us, m), fresh_all(w, vs, ts, k), beside(vs, ts, v, e), beside(vs, us, v, d), chain(under_all_read(ts, us, m, e, vs, v), under(beside(vs, us, v), p)), fresh_all_right(w, ts, k, e, known, vs, v), r), h.proof.snd))),
+        block(outs, us, vs, _, b) with (first, then) => |ts, m, k, e, d, p, known, r, h| Exists::mk(h.witness, (first(ts, m, k, e, d, p, known, h.witness, h.proof.fst), after_maps(h.witness, _, _, r, |v| then(both(vs, ts), under_all(vs, ts, us, m), fresh_all(w, vs, ts, k), beside(vs, ts, v, e), beside(vs, us, v, d), chain(under_all_read(ts, us, m, e, vs, v), under(beside(vs, us, v), p)), fresh_all_right(w, ts, k, e, known, vs, v), r), h.proof.snd))),
         repeat(outs, us, vs, start, b) with (body) => |ts, m, k, e, d, p, known, r, h| along(|s| Rounds<Vals(vs), Left(outs)>(|s, x| Goes(Cons(vs, outs), both(vs, ts), walk(w, Cons(vs, outs), both(vs, us), b, both(vs, ts), under_all(vs, ts, us, m), fresh_all(w, vs, ts, k)), beside(vs, ts, s, e), x), s, r), flip(args(ts, us, m, e, d, p, vs, start)), rounds_map(_, _, |s, x| body(both(vs, ts), under_all(vs, ts, us, m), fresh_all(w, vs, ts, k), beside(vs, ts, s, e), beside(vs, us, s, d), chain(under_all_read(ts, us, m, e, vs, s), under(beside(vs, us, s), p)), fresh_all_right(w, ts, k, e, known, vs, s), x), _, r, h))
     }
 }
@@ -677,46 +677,46 @@ theorem about_right(p: Property, ts: List<Ty>, t: Ty, x: In<Ty>(ts, t)): (k: Eac
 fn abouts(p: Property, ts: List<Ty>, k: Each(p, ts), us: List<Ty>) → Places<Ty>(ts, us) → Each(p, us) {
     match us {
         Nil => |_| (),
-        Cons(u, _) with (ih) => |xs| MkPair(about(p, ts, u, xs.fst, k), ih(xs.snd))
+        Cons(u, _) with (ih) => |xs| (about(p, ts, u, xs.fst, k), ih(xs.snd))
     }
 }
 
 theorem abouts_right(p: Property, ts: List<Ty>, k: Each(p, ts), e: Vals(ts), h: EachIs(p, ts, k, e), us: List<Ty>): (xs: Places<Ty>(ts, us)) → EachIs(p, us, abouts(p, ts, k, us, xs), read(ts, us, xs, e)) {
     match us {
         Nil => |_| (),
-        Cons(u, _) with (ih) => |xs| MkPair(about_right(p, ts, u, xs.fst, k, e, h), ih(xs.snd))
+        Cons(u, _) with (ih) => |xs| (about_right(p, ts, u, xs.fst, k, e, h), ih(xs.snd))
     }
 }
 
 fn nothing_known(p: Property, ts: List<Ty>) → Each(p, ts) {
     match ts {
         Nil => (),
-        Cons(t, _) with (ih) => MkPair(p.unknown(t), ih)
+        Cons(t, _) with (ih) => (p.unknown(t), ih)
     }
 }
 
 theorem nothing_known_right(p: Property, ts: List<Ty>): (e: Vals(ts)) → EachIs(p, ts, nothing_known(p, ts), e) {
     match ts {
         Nil => |_| (),
-        Cons(t, _) with (ih) => |e| MkPair(p.unknown_right(t, e.fst), ih(e.snd))
+        Cons(t, _) with (ih) => |e| (p.unknown_right(t, e.fst), ih(e.snd))
     }
 }
 
 fn note(p: Property, ts: List<Ty>, t: Ty, x: In<Ty>(ts, t)) → p.About(t) → Each(p, ts) → Each(p, ts) {
     match x {
-        here(_, _) => |a, k| MkPair(a, k.snd),
-        there(_, _, _, _) with (ih) => |a, k| MkPair(k.fst, ih(a, k.snd))
+        here(_, _) => |a, k| (a, k.snd),
+        there(_, _, _, _) with (ih) => |a, k| (k.fst, ih(a, k.snd))
     }
 }
 
 theorem note_right(p: Property, ts: List<Ty>, t: Ty, x: In<Ty>(ts, t)): (a: p.About(t)) → (k: Each(p, ts)) → (e: Vals(ts)) → p.Is(t, a, look(ts, t, x, e)) → EachIs(p, ts, k, e) → EachIs(p, ts, note(p, ts, t, x, a, k), e) {
     match x {
-        here(_, _) => |a, k, e, q, h| MkPair(q, h.snd),
-        there(_, _, _, _) with (ih) => |a, k, e, q, h| MkPair(h.fst, ih(a, k.snd, e.snd, q, h.snd))
+        here(_, _) => |a, k, e, q, h| (q, h.snd),
+        there(_, _, _, _) with (ih) => |a, k, e, q, h| (h.fst, ih(a, k.snd, e.snd, q, h.snd))
     }
 }
 
-fn unchanged(ts: List<Ty>, Known: Vals(ts) → Sort, us: List<Ty>, t: Ty, o: Op(us, t), xs: Places<Ty>(ts, us)) → Better(ts, Known, us, t, o, xs) { Better::make(us, o, xs, |e, _, fine| MkPair(fine, Refl())) }
+fn unchanged(ts: List<Ty>, Known: Vals(ts) → Sort, us: List<Ty>, t: Ty, o: Op(us, t), xs: Places<Ty>(ts, us)) → Better(ts, Known, us, t, o, xs) { Better::make(us, o, xs, |e, _, fine| (fine, Refl())) }
 
 fn placed(p: Property, ts, us: List<Ty>, t: Ty, o: Op(us, t), xs: Places<Ty>(ts, us), k: Each(p, ts), i: Instead(p, us, t, o, abouts(p, ts, k, us, xs))) → Better(ts, EachIs(p, ts, k), us, t, o, xs) {
     match i {
@@ -742,7 +742,7 @@ fn settle(p: Property, ts: List<Ty>, c: In<Ty>(ts, Ty::bit), k: Each(p, ts), s: 
     }
 }
 
-fn pieces(p: Property, d: Derives(p), rules: List<Local(p)>) → Knowledge { Knowledge(About = Each(p), Holds = EachIs(p), nothing = nothing_known(p), nothing_right = nothing_known_right(p), fresh = |ts, t, k| MkPair(p.unknown(t), k), fresh_right = |ts, t, k, e, v, h| MkPair(p.unknown_right(t, v), h), learn = |ts, us, t, o, xs, k| MkPair(d.result(us, t, o, abouts(p, ts, k, us, xs)), k), learn_right = |ts, us, t, o, xs, k, e, h| MkPair(d.right(us, t, o, abouts(p, ts, k, us, xs), read(ts, us, xs, e), abouts_right(p, ts, k, e, h, us, xs)), h), told = |ts, c, b, k| note(p, ts, Ty::bit, c, p.came_out(b), k), told_right = |ts, c, b, k, e, q, h| note_right(p, ts, Ty::bit, c, p.came_out(b), k, e, along(p.Is(Ty::bit, p.came_out(b)), flip(q), p.came_out_right(b)), h), improve = |ts, us, t, o, xs, k| first_that_fits(p, rules, ts, us, t, o, xs, k), decide = |ts, c, k| settle(p, ts, c, k, p.settled(about(p, ts, Ty::bit, c, k)))) }
+fn pieces(p: Property, d: Derives(p), rules: List<Local(p)>) → Knowledge { Knowledge(About = Each(p), Holds = EachIs(p), nothing = nothing_known(p), nothing_right = nothing_known_right(p), fresh = |ts, t, k| (p.unknown(t), k), fresh_right = |ts, t, k, e, v, h| (p.unknown_right(t, v), h), learn = |ts, us, t, o, xs, k| (d.result(us, t, o, abouts(p, ts, k, us, xs)), k), learn_right = |ts, us, t, o, xs, k, e, h| (d.right(us, t, o, abouts(p, ts, k, us, xs), read(ts, us, xs, e), abouts_right(p, ts, k, e, h, us, xs)), h), told = |ts, c, b, k| note(p, ts, Ty::bit, c, p.came_out(b), k), told_right = |ts, c, b, k, e, q, h| note_right(p, ts, Ty::bit, c, p.came_out(b), k, e, along(p.Is(Ty::bit, p.came_out(b)), flip(q), p.came_out_right(b)), h), improve = |ts, us, t, o, xs, k| first_that_fits(p, rules, ts, us, t, o, xs, k), decide = |ts, c, k| settle(p, ts, c, k, p.settled(about(p, ts, Ty::bit, c, k)))) }
 
 // ### The pieces themselves
 fn Agrees<A>(known: Option<A>, v: A) → Sort {
@@ -756,9 +756,9 @@ theorem agrees_pair<A, B>(p: Option<A>, q: Option<B>, a: A, b: B): Agrees(p, a) 
     None => None,
     Some(v) => match q {
         None => None,
-        Some(w) => Some(MkPair(v, w))
+        Some(w) => Some((v, w))
     }
-}, MkPair(a, b)) {
+}, (a, b)) {
     match p {
         None => |_, _| (),
         Some(v) => match q {
@@ -812,7 +812,7 @@ fn all_of(us: List<Ty>) → Each(constant(), us) → Option<Vals(us)> {
             None => None,
             Some(v) => match ih(k.snd) {
                 None => None,
-                Some(vs) => Some(MkPair(v, vs))
+                Some(vs) => Some((v, vs))
             }
         }
     }
@@ -820,11 +820,9 @@ fn all_of(us: List<Ty>) → Each(constant(), us) → Option<Vals(us)> {
 
 theorem all_of_right(us: List<Ty>): (k: Each(constant(), us)) → (v: Vals(us)) → EachIs(constant(), us, k, v) → Agrees(all_of(us, k), v) {
     match us {
-        Nil => |k, v, _| match v {
-            MkUnit => Refl()
-        },
+        Nil => |k, v, _| Refl(),
         Cons(_, _) with (ih) => |k, v| match v {
-            MkPair(a, b) => |h| agrees_pair(k.fst, _, a, b, h.fst, ih(k.snd, b, h.snd))
+            (a, b) => |h| agrees_pair(k.fst, _, a, b, h.fst, ih(k.snd, b, h.snd))
         }
     }
 }
@@ -836,7 +834,7 @@ fn written_out(us: List<Ty>, t: Ty, o: Op(us, t), k: Each(constant(), us), vs: O
         None => |_| None,
         Some(vs) => |right| match literal_of(t, compute(us, t, o, vs)) {
             no_literal => None,
-            literal(q, free, gives) => Some(Instead::operation([], q, (), |v, h, _| MkPair(free, chain(gives, under(compute(us, t, o), flip(right(v, h)))))))
+            literal(q, free, gives) => Some(Instead::operation([], q, (), |v, h, _| (free, chain(gives, under(compute(us, t, o), flip(right(v, h)))))))
         }
     }
 }
@@ -874,28 +872,28 @@ fn simple → Knowledge { pieces(constant(), computing(), [plus_nought(), write_
 
 // A test whose answer is known goes away, and so does the arithmetic before it:
 // if 2 + 2 < 5 { return x } else { return 0 }
-fn silly → Code([[Ty::word(8)]], [Ty::word(8)]) { Code::set(_, _, _, _, Op::word(8, BitVec::ofNat(2)), (), Code::set(_, _, _, _, Op::plus(8), MkPair(v0(), MkPair(v0(), ())), Code::set(_, _, _, _, Op::word(8, BitVec::ofNat(5)), (), Code::set(_, _, _, _, Op::below(8), MkPair(v1(), MkPair(v0(), ())), Code::branch(_, _, v0(), Code::jump(_, _, _, v0(), one_var(_, _, v4())), Code::jump(_, _, _, v0(), one_var(_, _, v3()))))))) }
+fn silly → Code([[Ty::word(8)]], [Ty::word(8)]) { Code::set(_, _, _, _, Op::word(8, BitVec::ofNat(2)), (), Code::set(_, _, _, _, Op::plus(8), (v0(), (v0(), ())), Code::set(_, _, _, _, Op::word(8, BitVec::ofNat(5)), (), Code::set(_, _, _, _, Op::below(8), (v1(), (v0(), ())), Code::branch(_, _, v0(), Code::jump(_, _, _, v0(), one_var(_, _, v4())), Code::jump(_, _, _, v0(), one_var(_, _, v3()))))))) }
 
 fn steps(outs: List<List<Ty>>, ts: List<Ty>, c: Code(outs, ts)) → Pair<Nat, Nat> {
     match c {
-        jump(_, _, _, _, _) => MkPair(0, 0),
-        set(_, _, _, _, _, _, _) with (n) => MkPair(Succ(n.fst), n.snd),
-        branch(_, _, _, _, _) with (n, m) => MkPair(n.fst + m.fst, Succ(n.snd + m.snd)),
-        block(_, _, _, _, _) with (n, m) => MkPair(n.fst + m.fst, n.snd + m.snd),
+        jump(_, _, _, _, _) => (0, 0),
+        set(_, _, _, _, _, _, _) with (n) => (Succ(n.fst), n.snd),
+        branch(_, _, _, _, _) with (n, m) => (n.fst + m.fst, Succ(n.snd + m.snd)),
+        block(_, _, _, _, _) with (n, m) => (n.fst + m.fst, n.snd + m.snd),
         repeat(_, _, _, _, _) with (n) => n
     }
 }
 
-fn less_silly → Code([[Ty::word(8)]], [Ty::word(8)]) { walk(simple(), _, _, silly(), [Ty::word(8)], MkPair(v0(), ()), MkPair(None, ())) }
+fn less_silly → Code([[Ty::word(8)]], [Ty::word(8)]) { walk(simple(), _, _, silly(), [Ty::word(8)], (v0(), ()), (None, ())) }
 
 theorem no_test_left: steps(_, _, less_silly()).snd == 0 { Refl() }
 
-theorem still_right(x: BitVec(8), r: Left([[Ty::word(8)]]), h: Goes(_, _, silly(), MkPair(x, ()), r)): Goes(_, _, less_silly(), MkPair(x, ()), r) { walk_goes(simple(), _, _, silly(), [Ty::word(8)], MkPair(v0(), ()), MkPair(None, ()), MkPair(x, ()), MkPair(x, ()), Refl(), MkPair((), ()), r, h) }
+theorem still_right(x: BitVec(8), r: Left([[Ty::word(8)]]), h: Goes(_, _, silly(), (x, ()), r)): Goes(_, _, less_silly(), (x, ()), r) { walk_goes(simple(), _, _, silly(), [Ty::word(8)], (v0(), ()), (None, ()), (x, ()), (x, ()), Refl(), ((), ()), r, h) }
 
 // return x + 0
-fn idle → Code([[Ty::word(8)]], [Ty::word(8)]) { Code::set(_, _, _, _, Op::word(8, BitVec::ofNat(0)), (), Code::set(_, _, _, _, Op::plus(8), MkPair(v1(), MkPair(v0(), ())), Code::jump(_, _, _, v0(), one_var(_, _, v0())))) }
+fn idle → Code([[Ty::word(8)]], [Ty::word(8)]) { Code::set(_, _, _, _, Op::word(8, BitVec::ofNat(0)), (), Code::set(_, _, _, _, Op::plus(8), (v1(), (v0(), ())), Code::jump(_, _, _, v0(), one_var(_, _, v0())))) }
 
-theorem sum_gone: steps(_, _, walk(simple(), _, _, idle(), [Ty::word(8)], MkPair(v0(), ()), nothing_known(constant(), [Ty::word(8)]))).fst == 1 { Refl() }
+theorem sum_gone: steps(_, _, walk(simple(), _, _, idle(), [Ty::word(8)], (v0(), ()), nothing_known(constant(), [Ty::word(8)]))).fst == 1 { Refl() }
 
 // ### Knowing two things at once
 fn both_settled(p, q: Bool → Sort, a: Settled(p), b: Settled(q)) → Settled(|v| Pair<p(v), q(v)>) {
@@ -908,7 +906,7 @@ fn both_settled(p, q: Bool → Sort, a: Settled(p), b: Settled(q)) → Settled(|
     }
 }
 
-fn and_also(p, q: Property) → Property { Property(About = |t| Pair<p.About(t), q.About(t)>, Is = |t, k, v| Pair<p.Is(t, k.fst, v), q.Is(t, k.snd, v)>, unknown = |t| MkPair(p.unknown(t), q.unknown(t)), unknown_right = |t, v| MkPair(p.unknown_right(t, v), q.unknown_right(t, v)), came_out = |b| MkPair(p.came_out(b), q.came_out(b)), came_out_right = |b| MkPair(p.came_out_right(b), q.came_out_right(b)), settled = |k| both_settled(|v| p.Is(Ty::bit, k.fst, v), |v| q.Is(Ty::bit, k.snd, v), p.settled(k.fst), q.settled(k.snd))) }
+fn and_also(p, q: Property) → Property { Property(About = |t| Pair<p.About(t), q.About(t)>, Is = |t, k, v| Pair<p.Is(t, k.fst, v), q.Is(t, k.snd, v)>, unknown = |t| (p.unknown(t), q.unknown(t)), unknown_right = |t, v| (p.unknown_right(t, v), q.unknown_right(t, v)), came_out = |b| (p.came_out(b), q.came_out(b)), came_out_right = |b| (p.came_out_right(b), q.came_out_right(b)), settled = |k| both_settled(|v| p.Is(Ty::bit, k.fst, v), |v| q.Is(Ty::bit, k.snd, v), p.settled(k.fst), q.settled(k.snd))) }
 
 // ## Moving work out of a loop
 // A value from outside, seen from inside the loop.
@@ -922,7 +920,7 @@ fn over(us, ts: List<Ty>, t: Ty, x: In<Ty>(ts, t)) → In<Ty>(both(us, ts), t) {
 fn overs(us, ts, vs: List<Ty>) → Places<Ty>(ts, vs) → Places<Ty>(both(us, ts), vs) {
     match vs {
         Nil => |_| (),
-        Cons(v, _) with (ih) => |xs| MkPair(over(us, ts, v, xs.fst), ih(xs.snd))
+        Cons(v, _) with (ih) => |xs| (over(us, ts, v, xs.fst), ih(xs.snd))
     }
 }
 
@@ -949,19 +947,17 @@ fn all(ts: List<Ty>) → Places<Ty>(ts, ts) {
 
 theorem all_read(ts: List<Ty>): (e: Vals(ts)) → read(ts, ts, all(ts), e) == e {
     match ts {
-        Nil => |e| match e {
-            MkUnit => Refl()
-        },
+        Nil => |e| Refl(),
         Cons(t, rest) with (ih) => |e| match e {
-            MkPair(v, e) => pair_same(Refl(), chain(shift_read(rest, t, v, e, rest, all(rest)), ih(e)))
+            (v, e) => pair_same(Refl(), chain(shift_read(rest, t, v, e, rest, all(rest)), ih(e)))
         }
     }
 }
 
 // The hoisted value moves from inside the loop's own values to outside them.
-fn exchange(us, ts: List<Ty>, t: Ty) → Places<Ty>(both(us, Cons(t, ts)), Cons(t, both(us, ts))) { MkPair(over(us, Cons(t, ts), t, v0()), under_all(us, Cons(t, ts), ts, shift(ts, t, ts, all(ts)))) }
+fn exchange(us, ts: List<Ty>, t: Ty) → Places<Ty>(both(us, Cons(t, ts)), Cons(t, both(us, ts))) { (over(us, Cons(t, ts), t, v0()), under_all(us, Cons(t, ts), ts, shift(ts, t, ts, all(ts)))) }
 
-theorem exchange_read(us, ts: List<Ty>, t: Ty, v: Val(t), s: Vals(us), e: Vals(ts)): read(both(us, Cons(t, ts)), Cons(t, both(us, ts)), exchange(us, ts, t), beside(us, Cons(t, ts), s, MkPair(v, e))) == MkPair(v, beside(us, ts, s, e)) { pair_same(over_look(Cons(t, ts), t, v0(), MkPair(v, e), us, s), chain(under_all_read(Cons(t, ts), ts, shift(ts, t, ts, all(ts)), MkPair(v, e), us, s), under(beside(us, ts, s), chain(shift_read(ts, t, v, e, ts, all(ts)), all_read(ts, e))))) }
+theorem exchange_read(us, ts: List<Ty>, t: Ty, v: Val(t), s: Vals(us), e: Vals(ts)): read(both(us, Cons(t, ts)), Cons(t, both(us, ts)), exchange(us, ts, t), beside(us, Cons(t, ts), s, (v, e))) == (v, beside(us, ts, s, e)) { pair_same(over_look(Cons(t, ts), t, v0(), (v, e), us, s), chain(under_all_read(Cons(t, ts), ts, shift(ts, t, ts, all(ts)), (v, e), us, s), under(beside(us, ts, s), chain(shift_read(ts, t, v, e, ts, all(ts)), all_read(ts, e))))) }
 
 // loop { let v = op(outside); rest }  becomes  let v = op(outside); loop { rest }
 fn inside(outs: List<List<Ty>>, ts, us, vs: List<Ty>, start: Places<Ty>(ts, us), t: Ty, o: Op(vs, t), xs: Places<Ty>(ts, vs), rest: Code(Cons(us, outs), Cons(t, both(us, ts)))) → Code(outs, ts) { Code::repeat(outs, ts, us, start, Code::set(_, _, vs, t, o, overs(us, ts, vs, xs), rest)) }
@@ -974,14 +970,14 @@ theorem hoist_right(outs: List<List<Ty>>, ts, us, vs: List<Ty>, start: Places<Ty
         Inl(g) => along(Fine(vs, t, o), overs_read(us, ts, read(ts, us, start, e), e, vs, xs), g.fst),
         Inr(g) => along(Fine(vs, t, o), overs_read(us, ts, read(ts, us, start, e), e, vs, xs), g.proof.fst.fst)
     };
-    MkPair(fine, along(|s| Rounds<Vals(us), Left(outs)>(|s, x| Goes(Cons(us, outs), both(us, Cons(t, ts)), move(_, _, rest, both(us, Cons(t, ts)), exchange(us, ts, t)), beside(us, Cons(t, ts), s, MkPair(v, e)), x), s, r), flip(shift_read(ts, t, v, e, us, start)), rounds_map(_, _, |s, x, g| move_goes(_, _, rest, both(us, Cons(t, ts)), exchange(us, ts, t), beside(us, Cons(t, ts), s, MkPair(v, e)), MkPair(compute(vs, t, o, read(both(us, ts), vs, overs(us, ts, vs, xs), beside(us, ts, s, e))), beside(us, ts, s, e)), chain(exchange_read(us, ts, t, v, s, e), pair_same(under(compute(vs, t, o), flip(overs_read(us, ts, s, e, vs, xs))), Refl())), x, g.snd), _, r, h)))
+    (fine, along(|s| Rounds<Vals(us), Left(outs)>(|s, x| Goes(Cons(us, outs), both(us, Cons(t, ts)), move(_, _, rest, both(us, Cons(t, ts)), exchange(us, ts, t)), beside(us, Cons(t, ts), s, (v, e)), x), s, r), flip(shift_read(ts, t, v, e, us, start)), rounds_map(_, _, |s, x, g| move_goes(_, _, rest, both(us, Cons(t, ts)), exchange(us, ts, t), beside(us, Cons(t, ts), s, (v, e)), (compute(vs, t, o, read(both(us, ts), vs, overs(us, ts, vs, xs), beside(us, ts, s, e))), beside(us, ts, s, e)), chain(exchange_read(us, ts, t, v, s, e), pair_same(under(compute(vs, t, o), flip(overs_read(us, ts, s, e, vs, xs))), Refl())), x, g.snd), _, r, h)))
 }
 
 // ## Leaving two loops at once
 // loop { loop { return x } }
 fn both_left → Code([[Ty::word(8)]], [Ty::word(8)]) { Code::repeat(_, _, [], (), Code::repeat(_, _, [], (), Code::jump(_, _, _, v2(), one_var(_, _, v0())))) }
 
-theorem leaves_both(x: BitVec(8)): Goes(_, _, both_left(), MkPair(x, ()), Inl(MkPair(x, ()))) { Rounds::last(_, _, Rounds::last(_, _, Refl())) }
+theorem leaves_both(x: BitVec(8)): Goes(_, _, both_left(), (x, ()), Inl((x, ()))) { Rounds::last(_, _, Rounds::last(_, _, Refl())) }
 
 // ## Results that carry their proofs
 // New code, and the proof that it leaves as the old code did.
@@ -1303,10 +1299,10 @@ fn all_older(ts: List<Ty>, a: Ty, known: List<Entry(ts)>) → List<Entry(Cons(a,
     }
 }
 
-theorem all_older_right(ts: List<Ty>, a: Ty, known: List<Entry(ts)>, e: Vals(ts), v: Val(a)): AllTrue(ts, known, e) → AllTrue(Cons(a, ts), all_older(ts, a, known), MkPair(v, e)) {
+theorem all_older_right(ts: List<Ty>, a: Ty, known: List<Entry(ts)>, e: Vals(ts), v: Val(a)): AllTrue(ts, known, e) → AllTrue(Cons(a, ts), all_older(ts, a, known), (v, e)) {
     match known {
         Nil => |_| (),
-        Cons(n, _) with (ih) => |h| MkPair(chain(h.fst, under(compute(n.args, n.result, n.op), flip(shift_read(ts, a, v, e, n.args, n.from)))), ih(h.snd))
+        Cons(n, _) with (ih) => |h| (chain(h.fst, under(compute(n.args, n.result, n.op), flip(shift_read(ts, a, v, e, n.args, n.from)))), ih(h.snd))
     }
 }
 
@@ -1325,7 +1321,7 @@ fn no_rule → Rule() { |ts, us, t, o, xs| Nil }
 
 fn swapped → Rule() {
     |ts, us, t, o| match o {
-        plus(n) => |xs| [Form(args = two(n), op = Op::plus(n), from = MkPair(xs.snd.fst, MkPair(xs.fst, ())), right = |e| BitVec::add_comm(_, _))],
+        plus(n) => |xs| [Form(args = two(n), op = Op::plus(n), from = (xs.snd.fst, (xs.fst, ())), right = |e| BitVec::add_comm(_, _))],
         _ => |xs| Nil
     }
 }
@@ -1337,10 +1333,10 @@ fn entries(ts, us: List<Ty>, t: Ty, o: Op(us, t), xs: Places<Ty>(ts, us), forms:
     }
 }
 
-theorem entries_right(ts, us: List<Ty>, t: Ty, o: Op(us, t), xs: Places<Ty>(ts, us), forms: List<Form(ts, us, t, o, xs)>, rest: List<Entry(Cons(t, ts))>, e: Vals(ts), h: AllTrue(Cons(t, ts), rest, MkPair(compute(us, t, o, read(ts, us, xs, e)), e))): AllTrue(Cons(t, ts), entries(ts, us, t, o, xs, forms, rest), MkPair(compute(us, t, o, read(ts, us, xs, e)), e)) {
+theorem entries_right(ts, us: List<Ty>, t: Ty, o: Op(us, t), xs: Places<Ty>(ts, us), forms: List<Form(ts, us, t, o, xs)>, rest: List<Entry(Cons(t, ts))>, e: Vals(ts), h: AllTrue(Cons(t, ts), rest, (compute(us, t, o, read(ts, us, xs, e)), e))): AllTrue(Cons(t, ts), entries(ts, us, t, o, xs, forms, rest), (compute(us, t, o, read(ts, us, xs, e)), e)) {
     match forms {
         Nil => h,
-        Cons(f, _) with (ih) => MkPair(chain(f.right(e), under(compute(f.args, t, f.op), flip(shift_read(ts, t, compute(us, t, o, read(ts, us, xs, e)), e, f.args, f.from)))), ih)
+        Cons(f, _) with (ih) => (chain(f.right(e), under(compute(f.args, t, f.op), flip(shift_read(ts, t, compute(us, t, o, read(ts, us, xs, e)), e, f.args, f.from)))), ih)
     }
 }
 
@@ -1384,7 +1380,7 @@ fn seek(ts, us: List<Ty>, t: Ty, o: Op(us, t), xs: Places<Ty>(ts, us), known: Li
 fn equations(rule: Rule()) → Knowledge { Knowledge(About = |ts| List<Entry(ts)>, Holds = AllTrue, nothing = |ts| Nil, nothing_right = |ts, e| (), fresh = all_older, fresh_right = |ts, t, k, e, v, h| all_older_right(ts, t, k, e, v, h), learn = |ts, us, t, o, xs, k| entries(ts, us, t, o, xs, Cons(itself(ts, us, t, o, xs), rule(ts, us, t, o, xs)), all_older(ts, t, k)), learn_right = |ts, us, t, o, xs, k, e, h| entries_right(ts, us, t, o, xs, Cons(itself(ts, us, t, o, xs), rule(ts, us, t, o, xs)), all_older(ts, t, k), e, all_older_right(ts, t, k, e, _, h)), told = |ts, c, b, k| k, told_right = |ts, c, b, k, e, p, h| h, improve = seek, decide = |ts, c, k| Answer::unknown) }
 
 // let a = x + y; let b = y + x; return a + b
-fn twice → Code([[Ty::word(8)]], [Ty::word(8), Ty::word(8)]) { Code::set(_, _, _, _, Op::plus(8), MkPair(v0(), MkPair(v1(), ())), Code::set(_, _, _, _, Op::plus(8), MkPair(v2(), MkPair(v1(), ())), Code::set(_, _, _, _, Op::plus(8), MkPair(v1(), MkPair(v0(), ())), Code::jump(_, _, _, v0(), one_var(_, _, v0()))))) }
+fn twice → Code([[Ty::word(8)]], [Ty::word(8), Ty::word(8)]) { Code::set(_, _, _, _, Op::plus(8), (v0(), (v1(), ())), Code::set(_, _, _, _, Op::plus(8), (v2(), (v1(), ())), Code::set(_, _, _, _, Op::plus(8), (v1(), (v0(), ())), Code::jump(_, _, _, v0(), one_var(_, _, v0()))))) }
 
 fn shared(rule: Rule()) → Improved([[Ty::word(8)]], [Ty::word(8), Ty::word(8)], twice()) { knowing(equations(rule), [[Ty::word(8)]], [Ty::word(8), Ty::word(8)])(twice()) }
 

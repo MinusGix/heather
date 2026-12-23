@@ -1,12 +1,12 @@
 import support;
 fn assoc_set<K, V>(xs: List<Pair<K, V>>, k: K, v: V) -> List<Pair<K, V>> {
-    Cons(MkPair(k, v), xs)
+    Cons(Pair::mk(k, v), xs)
 }
 fn assoc_get<V>(xs: List<Pair<Nat, V>>, k: Nat) -> Option<V> {
     match xs {
         Nil => None,
         Cons(row, t) with (ih) => match row {
-            MkPair(key, v) => match same(k, key) {
+            Pair::mk(key, v) => match same(k, key) {
                 True => Some(v),
                 False => ih,
             },
