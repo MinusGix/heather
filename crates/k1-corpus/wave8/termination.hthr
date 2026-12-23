@@ -10,9 +10,8 @@ theorem measured_correct(begin, n: Nat): measured(begin, n) == repeat_at(begin, 
     match n {
         Zero => Refl(),
         Succ(k) with (ih) => calc {
-            measured(begin, Succ(k))
-            = Succ(measured(begin, k)) := measured_step(begin, k),
-            = Succ(repeat_at(begin, k)) := lift_succ(measured(begin, k), repeat_at(begin, k), ih),
+            measured(begin, Succ(k)) == Succ(measured(begin, k)) := measured_step(begin, k),
+            == Succ(repeat_at(begin, k)) := lift_succ(measured(begin, k), repeat_at(begin, k), ih),
         },
     }
 }

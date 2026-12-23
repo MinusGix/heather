@@ -102,7 +102,7 @@ fn project(entry: &str) -> Vec<u8> {
         }
         expected.sort_unstable();
         assert_eq!(ports, expected);
-        assert_eq!(decls.len(), 215);
+        assert_eq!(decls.len(), 206);
         assert!(module.lookup("measured_eq").is_some());
         let text = sources.iter().map(|f| f.text.as_str()).collect::<String>();
         for form in [
@@ -130,7 +130,7 @@ fn project(entry: &str) -> Vec<u8> {
                 ("termination", 4)
             ]
         );
-        assert_eq!(decls.len(), 108);
+        assert_eq!(decls.len(), 99);
         let text = &sources.last().unwrap().text;
         for form in ["decreases n", "= measured_eq("] {
             assert!(text.contains(form), "lost coverage of {form}");

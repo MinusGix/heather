@@ -49,3 +49,12 @@ fn len<A>(xs: List<A>) -> Nat {
 theorem next_larger(n: Nat): n < n + 1 = by omega;
 theorem order_refl(n: Nat): n == n = Refl();
 theorem lift_succ(a, b: Nat, h: a == b): Succ(a) == Succ(b) = by rw(h);
+class Trans(A: Sort, R: A -> A -> Sort, S: A -> A -> Sort, T: A -> A -> Sort) {
+    rel_chain: Pi(|x, y, z: A| R(x, y) -> S(y, z) -> T(x, z)),
+}
+inst fn below_below -> Trans(Nat, |a, b: Nat| a < b, |a, b: Nat| a < b, |a, b: Nat| a < b) {
+    MkTrans(|x, y, z: Nat, p: x < y, q: y < z| omega())
+}
+inst fn at_most_below -> Trans(Nat, |a, b: Nat| a <= b, |a, b: Nat| a < b, |a, b: Nat| a < b) {
+    MkTrans(|x, y, z: Nat, p: x <= y, q: y < z| omega())
+}

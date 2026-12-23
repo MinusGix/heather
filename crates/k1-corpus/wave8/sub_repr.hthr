@@ -3,9 +3,8 @@ theorem of_model_to_model<C, M>(to: C -> M, back: M -> C, x: C, inj: Pi(|a: C| P
 theorem model_eq<C, M>(to: C -> M, a, b: C, h: a == b): to(a) == to(b) = by rw(h);
 theorem flip<A>(x, y: A, h: x == y): y == x = by rw(h);
 theorem reflect_steps<A>(x, y, a, b: A, p: x == a, q: y == b, h: x == y): a == b = by calc {
-    a
-    = x := flip(x, a, p),
-    = y := h,
-    = b := q,
+    a == x := flip(x, a, p),
+    == y := h,
+    == b := q,
 };
 theorem reflect_eq<C, M>(to: C -> M, back: M -> C, a, b: C, p: back(to(a)) == a, q: back(to(b)) == b, h: to(a) == to(b)): a == b = reflect_steps(back(to(a)), back(to(b)), a, b, p, q, model_eq(back, to(a), to(b), h));
