@@ -1,7 +1,7 @@
 //! Import-scoped registry dependencies for the segment cache.
 use heather_k1::hash::{HashMap, HashSet};
 use super::registry::*;
-use super::{Hash, Modules, Symbol, Unit, digest, field, invalid};
+use super::{Finished, Hash, Symbol, Unit, digest, field, invalid};
 use std::{collections::BTreeMap, io::Result};
 
 type Hashes = BTreeMap<String, Hash>;
@@ -15,7 +15,7 @@ pub(super) struct Imports<'a> {
 }
 
 impl<'a> Imports<'a> {
-    pub fn collect(order: &[String], done: &'a Modules, slots: &[Symbol], unit: &Unit<'_>,
+    pub fn collect(order: &[String], done: &'a impl Finished, slots: &[Symbol], unit: &Unit<'_>,
         context: &mut Vec<u8>) -> Result<Self>
     {
         let mut deltas = Vec::new();
@@ -23,7 +23,7 @@ impl<'a> Imports<'a> {
         let mut classes = BTreeMap::<String, Vec<u8>>::new();
         let mut ids = HashMap::default();
         for name in order {
-            let seg = &done[name];
+            let seg = &done[name.as_str()];
             if seg.registry_delta.is_empty() { continue }
             if ids.is_empty() {
                 ids.extend(slots.iter().enumerate().map(|(i, sym)| (sym, i as u32)));

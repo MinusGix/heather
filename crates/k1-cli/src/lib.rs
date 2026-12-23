@@ -99,7 +99,7 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
         "check" => {
             let args = Args::parse(
                 rest,
-                &["--json", "--deny-axioms"],
+                &["--json", "--deny-axioms", "--timings"],
                 &["--root", "--wire-out", "--cache"],
             )
             .map_err(usage)?;

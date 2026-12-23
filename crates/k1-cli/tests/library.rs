@@ -1,0 +1,115 @@
+//! The whole library, checked by the small kernel too, one that shares no code
+//! with the fast one (docs/trust-base.md).
+use heather_k1::{Decl, wire};
+use heather_k1_modules::{Build, build_files, files};
+use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}, process::Command};
+
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+fn binary() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    exe.ancestors().nth(2).unwrap().join(format!("heather{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// Every module under these paths, with what it imports.
+fn build(paths: &[&str], skip: &[&str]) -> Build {
+    fn collect(path: PathBuf, found: &mut Vec<PathBuf>) {
+        if path.is_dir() {
+            for entry in fs::read_dir(path).unwrap() { collect(entry.unwrap().path(), found) }
+        } else if path.extension().is_some_and(|x| x == "hthr") { found.push(path) }
+    }
+    let lib = Path::new(ROOT).join("lib");
+    let mut entries = vec![];
+    // `std/num` is the folder and `std/num.hthr`.
+    for path in paths {
+        collect(lib.join(path), &mut entries);
+        entries.extend(Some(lib.join(format!("{path}.hthr"))).filter(|file| file.exists()));
+    }
+    entries.retain(|path| !skip.iter().any(|skip| path.with_extension("").starts_with(lib.join(skip))));
+    entries.sort();
+    let mut sources = BTreeMap::new();
+    for entry in entries {
+        let text = fs::read_to_string(&entry).unwrap();
+        for file in files::discover(&entry, Some(&lib), text).unwrap() { sources.entry(file.name.clone()).or_insert(file); }
+    }
+    build_files(&Path::new(ROOT).join("target/k1-cache"), &sources.into_values().collect::<Vec<_>>()).unwrap()
+}
+
+/// Replay these modules. `slow` proofs, and no more, may need over `steps`
+/// steps or too deep a term. Those rest on the fast kernel alone.
+fn replay(name: &str, build: &Build, steps: u64, slow: usize) {
+    let linked = build.link(build.batches.iter().flatten().map(String::as_str)).unwrap();
+    assert!(!linked.decls.iter().any(|d| matches!(d, Decl::Axiom { .. })), "{name} has an axiom");
+    let path = std::env::temp_dir().join(format!("heather-library-{}-{name}.k1", std::process::id()));
+    fs::write(&path, wire::encode(&linked.decls).unwrap()).unwrap();
+    let out = Command::new(binary()).arg("replay").arg(&path)
+        .args(["--json", "--partial", "--fuel", &steps.to_string()]).output().unwrap();
+    fs::remove_file(&path).unwrap();
+    let text = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+    assert!(out.status.success(), "{name}: {text}");
+    let list = text.split("\"unfinished\":[").nth(1).unwrap().split(']').next().unwrap();
+    let unfinished: Vec<_> = list.split(", ").filter(|id| !id.is_empty())
+        .map(|id| linked.symbols[id.parse::<usize>().unwrap()]).map(|s| format!("{}::{}", s.module, s.name)).collect();
+    eprintln!("{name}: {} declarations, unfinished: {unfinished:#?}", linked.decls.len());
+    assert!(text.contains(&format!("\"entries\":{},\"axioms\":0,", linked.symbols.len())), "{text}");
+    assert!(unfinished.len() <= slow, "{name}: {} unfinished, at most {slow} expected", unfinished.len());
+}
+
+/// Results that others build on, by group and area. A library still checks
+/// without them, so the loss of one would go unnoticed.
+const RESULTS: &[(&str, &str, &str)] = &[
+    ("mathematics", "std::analysis", "UnifContOn::ivt_nonconst Contraction::fixed_point DerivOn::mul DerivOn::poly \
+        CReal::exp_rat_strict_mono CReal::atanh_strict_mono CReal::log_image_mono Deriv::quotient \
+        DerivOn::mean_value DerivOn::mono DerivOn::zero_const taylor_remainder exp_taylor_remainder \
+        taylor_polynomial_remainder reciprocal_taylor_remainder uniform_integral HasIntegral::bound \
+        integral_derivative derivative_integral HasIntegral::adjacent derivative_of_integral rat_uniform_integral"),
+    ("mathematics", "std::float", "nearest_even_same rounds_unique rounds_real_unique two_sum_in_range two_product_in_range \
+        p3109_encode_decode p3109_decode_encode series_enclose_auto_has round_signed_correct round_at_correct \
+        round_real_correct round_quot_correct round_rat_correct fproject_correct op_add_projects op_mul_projects \
+        op_fma_projects op_div_projects"),
+    ("category", "std::category", "op_op recover_unit recover_forth interchange pullback_cancel_right inverse_unique \
+        functor_preserves_inverse BZ2::loop_ne_refl path_assoc Yoneda::fully_faithful Yoneda::eta Yoneda::beta \
+        Yoneda::natural_obj Yoneda::natural_functor curry_adjunction product_associativity pullback_pasting \
+        list_join_assoc option_join_assoc nat_comp_example"),
+    ("std", "std::data", "XorFilter::no_false_negatives uf_find_is_root uf_find_compress_valid uf_union_parents \
+        eg_close_agrees eg_preview_spec eg_winner_minimum eg_advance_exact cc_undo_restore cc_close_connected_sound \
+        cc_rollback_close fenwick_range_sum_spec seg_lookup_modify_other seg_query_modify wb_insert_spec \
+        rh_lookup_some_iff finite_image_union tree_image_composition tree_of_list_image span_minus_has"),
+];
+
+fn check(name: &str, paths: &[&str], skip: &[&str], steps: u64, slow: usize) {
+    heather_k1::nesting::deep(|| {
+        let build = build(paths, skip);
+        for (_, area, names) in RESULTS.iter().filter(|(group, ..)| *group == name) {
+            let proved: BTreeSet<_> = build.modules.iter().filter(|(module, _)| module.starts_with(area))
+                .flat_map(|(_, module)| module.declarations()).filter(|d| d.proof.is_some()).map(|d| d.name.as_str()).collect();
+            let missing: Vec<_> = names.split_whitespace().filter(|name| !proved.contains(name)).collect();
+            assert!(missing.is_empty(), "{area} no longer proves {missing:?}");
+        }
+        replay(name, &build, steps, slow);
+    })
+}
+
+const MATHEMATICS: [&str; 9] = ["std/algebra", "std/analysis", "std/codata", "std/core", "std/float",
+    "std/num", "std/order", "std/topology", "std/sys/os/linux/base"];
+const ALL_STEPS: u64 = 100_000_000;
+
+#[test]
+fn mathematics_in_the_small_kernel() { check("mathematics", &MATHEMATICS, &[], ALL_STEPS, 0) }
+
+/// Its records carry the proofs of their laws, which the small kernel checks
+/// one record after another. So this runs beside the rest.
+#[test]
+fn category_theory_in_the_small_kernel() { check("category", &["std/category"], &[], ALL_STEPS, 0) }
+
+#[test]
+fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEPS, 0) }
+
+/// Proofs about words rely on the arithmetic of the fast kernel, and the small
+/// one counts in unary. A few steps are enough to tell which they are. Some of
+/// these would finish with more.
+#[test]
+fn the_rest_of_std_in_the_small_kernel() {
+    let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category"]).collect();
+    check("std", &["std"], &done, 5_000_000, 186)
+}

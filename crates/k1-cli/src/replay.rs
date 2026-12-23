@@ -2,14 +2,19 @@
 //! arithmetic, so it can run out on proofs the fast one finishes. Those are
 //! listed, along with everything that rests on them. Nothing here is trusted
 //! to accept a proof: an unfinished one enters the kernel as an axiom.
+//!
+//! A proof is used by later declarations only through its statement. So the
+//! statements and the definitions are checked first, in order, and then the
+//! proofs, on every core. By then the kernel also knows later declarations,
+//! and a proof that mentions one is refused.
 use heather_k1::hash::HashSet;
 use super::ms;
-use heather_k1::{Decl, Env, Error, Expr, FieldDecl, Kind, wire};
-use std::{fs, time::Instant};
+use heather_k1::{Decl, Env, Error, Expr, FieldDecl, wire};
+use std::{fs, sync::{OnceLock, atomic::{AtomicUsize, Ordering}}, thread, time::Instant};
 
 #[derive(Default)]
 struct Report {
-    env: Env,
+    entries: usize,
     axioms: usize,
     /// First slot of each declaration whose proof the kernel didn't finish.
     unfinished: Vec<u32>,
@@ -19,45 +24,94 @@ struct Report {
 
 /// `fuel` applies to each declaration separately.
 fn reference(decls: &[Decl], fuel: u64) -> Result<Report, (usize, Error)> {
-    let mut r = Report::default();
-    let mut tainted = HashSet::default();
-    // A definition that never finished no longer unfolds. A later mismatch
-    // may only reflect that, so it isn't reported as a wrong proof.
+    let mut env = Env::default();
+    // Where each declaration starts, and what came of checking it.
+    let mut starts = vec![];
+    let mut results: Vec<OnceLock<Result<(), Error>>> = vec![];
+    let mut proofs = vec![];
+    // What rests on a definition that never finished, and so no longer unfolds.
+    // A mismatch there may only reflect that, so it isn't reported as wrong.
     let mut stuck = HashSet::default();
+    let uses = |d: &Decl, set: &HashSet<u32>| !set.is_empty() && mentions(d, |id| set.contains(&id));
     for (i, d) in decls.iter().enumerate() {
-        let start = r.env.len() as u32;
-        let uses = |set: &HashSet<u32>| !set.is_empty() && mentions(d, set);
-        let mut finished = true;
-        if let Err(e) = r.env.add(d, fuel) {
-            let Decl::Def { univ_params, ty, reducible, .. } = d else { return Err((i, e)) };
-            if !matches!(e, Error::Fuel | Error::Depth) && !uses(&stuck) {
+        let start = env.len() as u32;
+        starts.push(start);
+        results.push(OnceLock::new());
+        let rests = uses(d, &stuck);
+        let excused = |e: &Error| matches!(e, Error::Fuel | Error::Depth) || rests;
+        let proof = matches!(d, Decl::Def { reducible: false, .. });
+        let mut failed = if proof { None } else { env.add(d, fuel).err() };
+        if let Decl::Def { univ_params, ty, .. } = d
+            && (proof || failed.as_ref().is_some_and(excused))
+        {
+            // The statement is checked even where the rest never finished.
+            let statement = Decl::Axiom { univ_params: *univ_params, ty: ty.clone() };
+            match env.add(&statement, fuel) {
+                Ok(_) if proof => proofs.push(i),
+                Ok(_) => {}
+                // It can't be assumed, so whatever mentions it fails too.
+                Err(e) if excused(&e) => {
+                    env.leave(start as usize + 1);
+                    failed = Some(e);
+                }
+                Err(e) => {
+                    env.truncate(start as usize);
+                    failed = Some(e);
+                }
+            }
+        }
+        if rests || failed.is_some() {
+            stuck.extend(start..env.len() as u32);
+        }
+        let refused = failed.is_some() && env.len() as u32 == start;
+        if !proof || failed.is_some() {
+            let _ = results[i].set(failed.map_or(Ok(()), Err));
+        }
+        // An earlier proof may still be wrong, and is then reported instead.
+        if refused { break }
+    }
+    let next = AtomicUsize::new(0);
+    let width = thread::available_parallelism().map_or(1, usize::from).min(proofs.len());
+    thread::scope(|scope| {
+        for _ in 0..width {
+            heather_k1::nesting::spawn(scope, || {
+                while let Some(&i) = proofs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let result = if mentions(&decls[i], |id| id >= starts[i]) {
+                        Err(Error::Unknown(starts[i]))
+                    } else {
+                        env.check_decl(&decls[i], fuel).map(|_| ())
+                    };
+                    let _ = results[i].set(result);
+                }
+            });
+        }
+    });
+    let mut r = Report { entries: env.len(), ..Report::default() };
+    let mut tainted = HashSet::default();
+    for (i, (d, result)) in decls.iter().zip(results).enumerate() {
+        let slots = starts[i]..starts.get(i + 1).copied().unwrap_or(env.len() as u32);
+        match result.into_inner().expect("every declaration was checked") {
+            Ok(()) => {
+                r.axioms += usize::from(matches!(d, Decl::Axiom { .. }));
+                if uses(d, &tainted) {
+                    r.dependent.push(slots.start);
+                    tainted.extend(slots);
+                }
+            }
+            Err(e) if slots.is_empty() || !matches!(e, Error::Fuel | Error::Depth) && !uses(d, &stuck) => {
                 return Err((i, e));
             }
-            // Still check the statement itself. Report the original failure.
-            let assumed = Decl::Axiom { univ_params: *univ_params, ty: ty.clone() };
-            r.env.add(&assumed, fuel).map_err(|_| (i, e))?;
-            finished = false;
-            if *reducible {
-                stuck.insert(start);
+            Err(_) => {
+                r.unfinished.push(slots.start);
+                tainted.insert(slots.start);
             }
-        }
-        let slots = start..r.env.len() as u32;
-        r.axioms += usize::from(matches!(d, Decl::Axiom { .. }));
-        if !finished {
-            r.unfinished.push(start);
-            tainted.insert(start);
-        } else if uses(&tainted) {
-            r.dependent.push(start);
-            tainted.extend(slots.clone());
-        }
-        if finished && uses(&stuck) {
-            stuck.extend(slots);
         }
     }
     Ok(r)
 }
 
-fn mentions(d: &Decl, ids: &HashSet<u32>) -> bool {
+/// Whether a declaration uses a constant that `wanted` accepts.
+fn mentions(d: &Decl, wanted: impl Fn(u32) -> bool) -> bool {
     let mut todo: Vec<&Expr> = vec![];
     fn fields<'a>(fs: &'a [FieldDecl], todo: &mut Vec<&'a Expr>) {
         for f in fs {
@@ -92,7 +146,7 @@ fn mentions(d: &Decl, ids: &HashSet<u32>) -> bool {
             continue;
         }
         if let heather_k1::Node::Const(id, _) = &*e
-            && ids.contains(id)
+            && wanted(*id)
         {
             return true;
         }
@@ -122,8 +176,7 @@ pub fn run(
     } else {
         let decls = wire::decode(&bytes).map_err(|e| failed(e, ""))?;
         let r = reference(&decls, limits.fuel).map_err(|(i, e)| failed(e, &format!(" at declaration {}", i + 1)))?;
-        debug_assert_eq!(count_axioms(&r.env), r.axioms + r.unfinished.len());
-        (r.env.len(), r.axioms, r.unfinished, r.dependent)
+        (r.entries, r.axioms, r.unfinished, r.dependent)
     };
     if json {
         let mode = if arena { "arena" } else { "ref" };
@@ -152,12 +205,6 @@ pub fn run(
         ));
     }
     Ok(())
-}
-
-fn count_axioms(env: &Env) -> usize {
-    (0..env.len() as u32)
-        .filter(|&id| matches!(env.decl(id).unwrap().kind, Kind::Axiom))
-        .count()
 }
 
 #[cfg(test)]
@@ -207,5 +254,33 @@ mod tests {
         let sort = Sort(LevelExpr::zero()).expr();
         let bad = def(Id(sort, lit(0), slow(100_000)).expr(), lit(0), false);
         assert!(reference(&[bad], 10_000).is_err());
+    }
+
+    #[test]
+    fn an_unfinished_statement_is_never_assumed() {
+        let (zero, refl) = zero_is(slow(100_000));
+        let slow_statement = def(Id(zero, refl.clone(), refl).expr(), lit(0), false);
+        let (ty, proof) = zero_is(lit(0));
+        // One declaration uses it, and one doesn't.
+        let ds = [slow_statement, def(ty.clone(), id(0), false), def(ty, proof, false)];
+        let r = reference(&ds, 10_000).unwrap();
+        assert_eq!((r.unfinished, r.dependent, r.entries), (vec![0, 1], vec![], 3));
+        assert_eq!(reference(&ds, 100_000_000).err().unwrap().0, 0);
+    }
+
+    #[test]
+    fn a_proof_uses_only_what_came_before_it() {
+        let (ty, proof) = zero_is(lit(0));
+        // Two proofs that use each other, and one that uses itself.
+        for (first, second) in [(1, 0), (0, 0)] {
+            let ds = [def(ty.clone(), id(first), false), def(ty.clone(), id(second), false)];
+            assert_eq!(reference(&ds, 10_000).err(), Some((0, Error::Unknown(0))));
+        }
+        // The first wrong proof is reported, even before a wrong statement.
+        let (wrong, refl) = zero_is(lit(1));
+        let nonsense = def(lit(0), lit(0), false);
+        let ds = [def(ty, proof, false), def(wrong, refl, false), nonsense];
+        assert_eq!(reference(&ds, 10_000).err(), Some((1, Error::Mismatch)));
+        assert_eq!(reference(&ds[2..], 10_000).err().unwrap().0, 0);
     }
 }

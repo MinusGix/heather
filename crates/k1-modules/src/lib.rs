@@ -8,7 +8,7 @@ use heather_k1::hash::HashMap;
 use heather_elab_v2_arena::{Access, BlockForm, Form, Module, Lends, derive_wire};
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
-use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::Path, thread};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::Path, time::Duration};
 pub mod files;
 mod nominal;
 mod lazy;
@@ -19,11 +19,13 @@ pub use lazy::{Client, Statements};
 pub use heather_elab_v2_arena::registry;
 mod registry_cache;
 use heather_elab_v2_arena::sha;
+mod schedule;
 mod storage;
 #[allow(unused_imports)]
 pub use registry::{
     DesignationRow, InstanceRow, RegistryDelta, RegistryReads, RegistryRow, RegistryView,
 };
+use schedule::Finished;
 use sha::{Sha256, digest};
 #[allow(unused_imports)] // k1-bench also includes this file as a private module.
 pub use storage::{Segment, prune_registry_sidecars};
@@ -37,6 +39,8 @@ pub struct Build {
     /// Only misses enter the elaborator. Hits are the complement.
     pub checked: BTreeSet<String>,
     pub batches: Vec<Vec<String>>,
+    /// How long each module took, whether checked or read from the cache.
+    pub times: BTreeMap<String, Duration>,
 }
 
 #[derive(Debug)]
@@ -732,8 +736,8 @@ type Project<'a> = BTreeMap<String, Unit<'a>>;
 
 // Selecting a carrier also selects its constructors and own members.
 // Use the origin block even when the selection crosses another facade.
-fn select_family(done: &Modules, sym: &Symbol, selected: &mut BTreeSet<Symbol>) {
-    let Some(owner) = done.get(&sym.module) else { return };
+fn select_family(done: &impl Finished, sym: &Symbol, selected: &mut BTreeSet<Symbol>) {
+    let owner = &done[sym.module.as_str()];
     for (&start, block) in &owner.blocks {
         let Decl::IndBlock(b) = block else { continue };
         let mut ctor = start + b.members.len();
@@ -753,7 +757,7 @@ fn select_family(done: &Modules, sym: &Symbol, selected: &mut BTreeSet<Symbol>) 
 
 // An explicit facade forwards only its export edges. Union paths by
 // original symbol so a direct import can widen a diamond's selected view.
-fn visibility(unit: &Unit<'_>, done: &Modules, slots: &[Symbol])
+fn visibility(unit: &Unit<'_>, done: &impl Finished, slots: &[Symbol])
     -> Result<(Option<BTreeSet<Symbol>>, BTreeSet<Symbol>)>
 {
     let facade = unit.filters.iter().any(|f| f.export);
@@ -764,7 +768,7 @@ fn visibility(unit: &Unit<'_>, done: &Modules, slots: &[Symbol])
     let shadowed = || slots.iter().filter(source).filter(|s| own.contains(s.name.as_str())).cloned();
     let mut names = BTreeSet::new();
     if !facade && unit.filters.iter().all(|f| f.selection.is_none())
-        && unit.imports.iter().all(|dep| done[dep].hidden.is_empty() && done[dep].scope.is_none())
+        && unit.imports.iter().all(|dep| done[dep.as_str()].hidden.is_empty() && done[dep.as_str()].scope.is_none())
         && slots.iter().filter(source).all(|s| names.insert(s.name.as_str()))
     { return Ok((None, shadowed().collect())) }
     let mut chosen = BTreeSet::new();
@@ -772,7 +776,7 @@ fn visibility(unit: &Unit<'_>, done: &Modules, slots: &[Symbol])
     let mut hidden: BTreeSet<_> = slots.iter().cloned().collect();
     let mut globs = BTreeSet::new();
     for ((dep, filter), &span) in unit.imports.iter().zip(&unit.filters).zip(&unit.import_spans) {
-        let parent = &done[dep];
+        let parent = &done[dep.as_str()];
         let mut missing = filter.selection.clone().unwrap_or_default();
         let public = parent.slots.iter().filter(|s| !parent.hidden.contains(*s));
         let mut family = BTreeSet::new();
@@ -821,13 +825,13 @@ fn visibility(unit: &Unit<'_>, done: &Modules, slots: &[Symbol])
     Ok((Some(scope), hidden))
 }
 
-fn import_plan<'a>(order: &[String], project: &'a Project<'a>, done: &'a Modules)
+fn import_plan<'a>(order: &[String], project: &'a Project<'a>, done: &'a impl Finished)
     -> Result<(Vec<Symbol>, Vec<Import<'a>>)>
 {
     let mut slots = Vec::new();
     let mut deps = Vec::new();
     for module in order {
-        imports(&project[module], &done[module], &mut deps);
+        imports(&project[module], &done[module.as_str()], &mut deps);
     }
     deps.sort_by_key(|part| part.phase);
     let mut helpers = BTreeSet::new();
@@ -844,7 +848,7 @@ fn import_plan<'a>(order: &[String], project: &'a Project<'a>, done: &'a Modules
     Ok((slots, deps))
 }
 
-fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
+fn build_one(name: &str, project: &Project<'_>, done: &impl Finished, dir: &Path,
     prefix: Option<Module>) -> Result<(Segment, Option<Module>)>
 {
     let unit = &project[name];
@@ -860,7 +864,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
             context.extend((names.len() as u64).to_le_bytes());
             for name in names { field(&mut context, name.as_bytes()); }
         }
-        let seg = &done[dep];
+        let seg = &done[dep.as_str()];
         field(&mut context, dep.as_bytes());
         for module in seg.dependencies.iter().chain([dep]) {
             if seen.insert(module) { order.push(module.clone()) }
@@ -880,7 +884,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
                 && (seg.import_count() == 0 || seg.declarations().is_empty())
         });
     let mut forwarded = Vec::new();
-    for dep in &unit.imports { forwarded.extend(done[dep].interface()); }
+    for dep in &unit.imports { forwarded.extend(done[dep.as_str()].interface()); }
     context.push(selective as u8);
     if selective { field(&mut context, b"flat-reads/v1"); }
     else { context.extend(&forwarded); }
@@ -923,7 +927,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
         if unit.rows.iter().any(|row| row.0 == req.target) { continue }
         if let Some(sym) = slots.iter().find(|s| s.name == req.target
             && scope.as_ref().is_none_or(|open| open.contains(s))) {
-            let seg = &done[&sym.module];
+            let seg = &done[sym.module.as_str()];
             let local = seg.declarations().iter().position(|s| s.name == sym.name)
                 .ok_or_else(|| invalid("missing derivation target"))?;
             let block = seg.blocks.get(&local).ok_or_else(|| invalid("expected inductive target"))?;
@@ -938,7 +942,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
     // Only inherit a sole parent's complete namespace, including
     // directives with no slots. Siblings require fresh resolution.
     let prefix = prefix.filter(|_| !selective && matches!(unit.imports.as_slice(),
-        [parent] if done[parent].slots == slots && !done[parent].rows_opaque()));
+        [parent] if done[parent.as_str()].slots == slots && !done[parent.as_str()].rows_opaque()));
     let (mut seg, checked) = storage::materialize(dir, name, unit, context, slots, (order, registry, targets),
         |slots, view| compile(name, unit, &deps, slots, prefix, view, scope.as_ref()))?;
     hidden.extend(unit.private.iter().map(|n| symbol(name, n)));
@@ -1018,43 +1022,7 @@ fn build_project(cache: &Path, project: &Project<'_>) -> Result<Build> {
     if !blocked.is_empty() { return Err(invalid(("import cycle blocks", blocked))) }
     let dir = cache.join("segments");
     fs::create_dir_all(&dir)?;
-    let width = thread::available_parallelism().map_or(2, usize::from).clamp(2, 16);
-    // Move a freshly checked arena down a chain, at most once. A single
-    // import always becomes ready in the very next batch. Cache hits
-    // never produce an arena and still require replay on a later miss.
-    let mut prefixes = HashMap::default();
-    for batch in &result.batches {
-        let mut next = HashMap::default();
-        for chunk in batch.chunks(width) {
-            let jobs = thread::scope(|scope| {
-                let done = &result.modules;
-                let handles: Vec<_> = chunk.iter().map(|name| {
-                    let prefix = match project[name].imports.as_slice() {
-                        [parent] => prefixes.remove(parent),
-                        _ => None,
-                    };
-                    let dir = &dir;
-                    heather_k1::nesting::spawn(scope, move || build_one(name, project, done, dir, prefix))
-                }).collect();
-                handles.into_iter().map(|h| h.join()).collect::<Vec<_>>()
-            });
-            for (name, job) in chunk.iter().zip(jobs) {
-                let (segment, checked) = job.map_err(|_| invalid((name, "worker panic")))?
-                    .map_err(|e| render(name, e, project))?;
-                if let Some(module) = checked {
-                    result.checked.insert(name.clone());
-                    // Bound retained arenas even on very wide graphs.
-                    if segment.import_count() == 0 && next.len() < width && users.get(name.as_str()).is_some_and(|us|
-                        us.iter().any(|u| project[*u].imports.len() == 1))
-                    {
-                        next.insert(name.clone(), module);
-                    }
-                }
-                result.modules.insert(name.clone(), segment);
-            }
-        }
-        prefixes = next;
-    }
+    schedule::run(&mut result, project, &dir)?;
     Ok(result)
 }
 

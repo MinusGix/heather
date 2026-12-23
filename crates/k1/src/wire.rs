@@ -25,9 +25,10 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            nodes: 1_000_000,
-            elements: 2_000_000,
-            offsets: 1_000_000,
+            // All of std is over a million nodes.
+            nodes: 8_000_000,
+            elements: 16_000_000,
+            offsets: 8_000_000,
             declarations: 100_000,
             fuel: 100_000_000,
         }

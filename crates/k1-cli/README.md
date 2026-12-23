@@ -12,6 +12,9 @@ heather-k1 gc .k1-cache --dry-run
 `check` and `fmt` accept files and directories together. Directories select
 `.hthr` files recursively in sorted order, skipping nested symlinks. Each
 entry resolves imports from its own directory unless you supply `--root`.
+With `--root`, all inputs are one graph, and each module is checked once, as
+soon as its imports are. `--timings` prints the slowest modules and the
+longest chain of imports, which no number of cores can shorten.
 A wire output requires one entry and includes its imports. A denied
 axiom anywhere in the import graph prevents publication. Without `--cache`,
 each module is still checked in its own scope, in a temporary directory.
@@ -24,7 +27,8 @@ Check JSON reports numeric `checked_decls` (source declarations), `files`,
 `cache_hits`, `cache_misses`, `axioms` and `elapsed_ms`. Shared files count
 once. Both cache counts are zero when caching is disabled. Replay JSON
 reports `entries`, `axioms`, `elapsed_ms` and `mode` (`ref` or `arena`).
-Replay accepts `--fuel N` in either mode.
+Replay accepts `--fuel N` in either mode. The reference kernel checks
+statements and definitions in order, then all proofs at once.
 
 Formatting prints by default and discards comments. `--check` exits 1
 if any file needs changes. `--quiet` suppresses formatted text and
