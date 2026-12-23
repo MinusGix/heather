@@ -158,3 +158,19 @@ record Choice(Q: Dot → Sort, P: Nat → Nat → Sort) {
 theorem same_dot(Q: Dot → Sort, p: Sigma(|d: Dot| Q(d))): Sigma(|d: Dot| Q(d)) { p }
 
 theorem claim_about_a_part(P: Nat → Nat → Sort, Q: Dot → Sort, p: Sigma(|d: Dot| Q(d)), a: Nat, c: Color, y: Choice(Q, P), s: same_dot(Q, p).fst == Dot(at = a, color = c, name = None)): P(y.choose(same_dot(Q, p).fst, same_dot(Q, p).snd).fst, a) { by ground(s, y.choose(same_dot(Q, p).fst, same_dot(Q, p).snd).snd) }
+
+// A call can leave a value to `ground`, if a fact says it inside something else.
+fn after(c: Color) → Option<Color> {
+    match c {
+        red => Some(green),
+        green => Some(blue),
+        blue => None
+    }
+}
+
+theorem comes_after(c, next: Color, h: after(c) == Some(next)): Some(next) == after(c) { by ground(h) }
+
+theorem finds_a_value(c: Color, h: c == Color::red): Some(Color::green) == after(c) {
+    let found := comes_after(c, _, by ground(h, after));
+    by ground(found)
+}
