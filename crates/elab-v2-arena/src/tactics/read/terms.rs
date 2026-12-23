@@ -25,12 +25,19 @@ const PLACES: &[(&str, &[&str])] = &[
 /// What the reader uses of the standard library.
 const BASICS: &[&str] = &["Bool", "List", "BitVec", "BitVec::toNat", "false_elim", "Or", "Option", "Some"];
 
+/// The full name of one of them. The compiler's own library has its names in
+/// `Native`, where they aren't in the way of a file that imports it.
+fn full(module: &str, name: &str) -> String {
+    let scope = if module.starts_with("native::") { "Native::" } else { "" };
+    format!("{module}::{scope}{name}")
+}
+
 impl crate::Module {
     /// The names that `read` looks up in any use, to load them from the start.
     pub fn read_names() -> impl Iterator<Item = String> {
         // Constructors and fields come with their type.
         PLACES.iter().flat_map(|&(module, names)| names.iter().flat_map(move |name| {
-            [Some(*name), name.rsplit_once("::").map(|n| n.0)].into_iter().flatten().map(move |name| format!("{module}::{name}"))
+            [Some(*name), name.rsplit_once("::").map(|n| n.0)].into_iter().flatten().map(move |name| full(module, name))
         })).chain(BASICS.iter().map(|&name| name.to_owned()))
     }
 }
@@ -97,16 +104,16 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         let (mut globals, mut missing) = (HashMap::default(), None);
         for &(module, names) in PLACES {
             for &name in names {
-                let found = el.module.lookup(&format!("{module}::{name}")).or_else(|| {
+                let found = el.module.lookup(&full(module, name)).or_else(|| {
                     let (owner, part) = name.rsplit_once("::")?;
-                    let owner = el.module.lookup(&format!("{module}::{owner}"))?;
+                    let owner = el.module.lookup(&full(module, owner))?;
                     let family = el.module.families.get(&owner)?;
                     family.named_constructor(part)
                         .or_else(|| family.projections.iter().position(|p| p.rsplit("::").next() == Some(part)).map(|i| owner + 2 + i as u32))
                 });
                 match found {
                     Some(id) => { globals.insert(name, id); }
-                    None => { missing.get_or_insert_with(|| format!("{module}::{name}")); }
+                    None => { missing.get_or_insert_with(|| full(module, name)); }
                 }
             }
         }
