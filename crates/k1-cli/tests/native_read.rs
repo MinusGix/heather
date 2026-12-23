@@ -4,7 +4,7 @@ use std::{fs, path::{Path, PathBuf}, process::Command, thread};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const IMPORTS: &str = "import std::core;\nimport std::core::loop;\nimport std::num::nat;\nimport std::data::bitvec::core;\nimport std::data::bitvec::order;\n\
-    import std::data::list::words;\nimport native::native;\nimport native::forms;\nimport native::examples::counting;\n";
+    import std::data::list::words;\nimport native::native;\nimport native::forms;\n";
 
 fn binary() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
