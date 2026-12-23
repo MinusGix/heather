@@ -65,15 +65,37 @@ namespace Native {
         // An address that a register holds, with a constant distance.
         theorem moved_is(x, d: Bits(64)): Act::moved(x, d) = BitVec::add(x, d) { by bv_decide }
 
-        // Memory at a register, with a distance.
-        fn near(g: Gpr, d: Bits(64)) → Address { Address::mk(Seg::ss, AddrOrigin::regs(Some(g), None), d, Size16Up::b64) }
+        // The segment that the processor takes for a base register if the instruction
+        // doesn't say. Naming another one costs a byte, and programs here never do.
+        fn seg_by(g: Gpr) → Seg {
+            match g {
+                rsp => Seg::ss,
+                rbp => Seg::ss,
+                _ => Seg::ds
+            }
+        }
 
-        theorem near_address({ own: Rights }, g: Gpr, d, x: Bits(64), v: View, Q: Linear → View → Sort, is_: Gprs::get(v.gpr, g) = Some(x), h: Q(BitVec::add(x, d), v)): Does(own, Act::address(near(g, d)), v, Q) { bind(Act::gpr(g), _, v, Q, gpr(g, x, v, _, is_, ((), eq_subst_l(λ(a: Bits(64)) => Q(a, v), moved_is(x, d), h)))) }
+        theorem seg_flat(g: Gpr): Act::flat(seg_by(g)) = true {
+            match g {
+                rsp => Refl(),
+                rbp => Refl(),
+                _ => Refl()
+            }
+        }
+
+        theorem flat_address({ own: Rights }, a: Address, v: View, Q: Linear → View → Sort, flat: Act::flat(a.seg) = true, h: Does(own, Act::offset(a), v, Q)): Does(own, Act::address(a), v, Q) { eq_subst_l(λ(b: Bool) => Does(own, Act::addressOf(b, a), v, Q), flat, h) }
+
+        // Memory at a register, with a distance.
+        fn near(g: Gpr, d: Bits(64)) → Address { Address::mk(seg_by(g), AddrOrigin::regs(Some(g), None), d, Size16Up::b64) }
+
+        theorem near_offset({ own: Rights }, g: Gpr, d, x: Bits(64), v: View, Q: Linear → View → Sort, is_: Gprs::get(v.gpr, g) = Some(x), h: Q(BitVec::add(x, d), v)): Does(own, Act::offset(near(g, d)), v, Q) { bind(Act::gpr(g), _, v, Q, gpr(g, x, v, _, is_, ((), eq_subst_l(λ(a: Bits(64)) => Q(a, v), moved_is(x, d), h)))) }
+
+        theorem near_address({ own: Rights }, g: Gpr, d, x: Bits(64), v: View, Q: Linear → View → Sort, is_: Gprs::get(v.gpr, g) = Some(x), h: Q(BitVec::add(x, d), v)): Does(own, Act::address(near(g, d)), v, Q) { flat_address(near(g, d), v, Q, seg_flat(g), near_offset(g, d, x, v, Q, is_, h)) }
 
         // Memory at a register plus a scaled other one, with a distance.
-        fn scaled(g, i: Gpr, s: Scale, d: Bits(64)) → Address { Address::mk(Seg::ds, AddrOrigin::regs(Some(g), Some(Index::mk(i, s))), d, Size16Up::b64) }
+        fn scaled(g, i: Gpr, s: Scale, d: Bits(64)) → Address { Address::mk(seg_by(g), AddrOrigin::regs(Some(g), Some(Index::mk(i, s))), d, Size16Up::b64) }
 
-        theorem scaled_address({ own: Rights }, g, i: Gpr, s: Scale, d, x, y: Bits(64), v: View, Q: Linear → View → Sort, is_x: Gprs::get(v.gpr, g) = Some(x), is_y: Gprs::get(v.gpr, i) = Some(y), h: Q(BitVec::add(BitVec::add(x, Act::scaled(y, s)), d), v)): Does(own, Act::address(scaled(g, i, s, d)), v, Q) { bind(Act::bind(Act::gpr(g), λ x => Act::bind(Act::gpr(i), λ y => Act::pure(BitVec::add(x, Act::scaled(y, s))))), _, v, Q, bind(Act::gpr(g), _, v, _, gpr(g, x, v, _, is_x, bind(Act::gpr(i), _, v, _, gpr(i, y, v, _, is_y, ((), ((), eq_subst_l(λ(a: Bits(64)) => Q(a, v), moved_is(_, d), h)))))))) }
+        theorem scaled_address({ own: Rights }, g, i: Gpr, s: Scale, d, x, y: Bits(64), v: View, Q: Linear → View → Sort, is_x: Gprs::get(v.gpr, g) = Some(x), is_y: Gprs::get(v.gpr, i) = Some(y), h: Q(BitVec::add(BitVec::add(x, Act::scaled(y, s)), d), v)): Does(own, Act::address(scaled(g, i, s, d)), v, Q) { flat_address(scaled(g, i, s, d), v, Q, seg_flat(g), bind(Act::bind(Act::gpr(g), λ x => Act::bind(Act::gpr(i), λ y => Act::pure(BitVec::add(x, Act::scaled(y, s))))), _, v, Q, bind(Act::gpr(g), _, v, _, gpr(g, x, v, _, is_x, bind(Act::gpr(i), _, v, _, gpr(i, y, v, _, is_y, ((), ((), eq_subst_l(λ(a: Bits(64)) => Q(a, v), moved_is(_, d), h))))))))) }
     }
 
     // One instruction whose lines are at `la`: what it does, then on to the next line.
