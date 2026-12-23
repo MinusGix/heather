@@ -36,6 +36,8 @@ import self::does;
 import self::ins;
 import self::words;
 import self::facts;
+import self::divide;
+import self::dividing;
 import self::select;
 import self::shows;
 
@@ -410,6 +412,70 @@ namespace Native {
         }
     }
 
+    // ## Division
+    fn division_value(k: Divide, wide: Bool, x, y: Bits(64)) → Bits(64) { grown(wide, part_of(takes_rest(k), sign_of(k), Act::low(long(wide), x), Act::low(long(wide), y))) }
+
+    fn CanDivideWords(k: Divide, wide: Bool, x, y: Bits(64)) → Sort { CanDivide(sign_of(k), Act::low(long(wide), x), Act::low(long(wide), y)) }
+
+    theorem ran_division({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, k: Divide, wide: Bool, x, y: Arg, s: Mach, can: CanDivideWords(k, wide, arg_value(s, x), arg_value(s, y))): Ran(own, f, may, A, n, [division(k, wide, n, x, y)], n + 1, Nil, s) { Ran::mk((can, ()), by omega, λ j low => put_other(s.at, n, j, _, above(j, n, low)), wrote_none(A, Nil, s.mem), none_may(may)) }
+
+    theorem whole_division({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, now: Versions(), ok: Bool, k: Divide, wide: Bool, w: Width, x, y: Arg, v: BitVec(bits(w)), s: Mach, can: CanDivideWords(k, wide, arg_value(s, x), arg_value(s, y)), is_: low_part(w, division_value(k, wide, arg_value(s, x), arg_value(s, y))) = v): ChosenRight(own, f, may, A, n, now, Chosen::mk(ok, [division(k, wide, n, x, y)], Desc::word(Arg::at_(n)), n + 1, Nil), Ty::word(w), v, s) { ChosenRight::mk(ran_division(A, n, k, wide, x, y, s, can), λ at' below => chain(map_eq(low_part(w), _, _, chain(below(n, by omega), put_same(s.at, n, _))), is_), ()) }
+
+    fn extended(sign: Sign, from: Size32Down, x: Bits(64)) → Bits(64) { Sign::extend(64, Act::low(Size32Down::size(from), x), sign) }
+
+    theorem short_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, now: Versions(), ok: Bool, k: Divide, from: Size32Down, w: Width, x, y: Arg, v: BitVec(bits(w)), s: Mach, can: CanDivideWords(k, false, extended(sign_of(k), from, arg_value(s, x)), extended(sign_of(k), from, arg_value(Mach::set(s, n, extended(sign_of(k), from, arg_value(s, x))), y))), is_: low_part(w, division_value(k, false, extended(sign_of(k), from, arg_value(s, x)), extended(sign_of(k), from, arg_value(Mach::set(s, n, extended(sign_of(k), from, arg_value(s, x))), y)))) = v): ChosenRight(own, f, may, A, n, now, short_division(ok, k, from, x, y, n), Ty::word(w), v, s) {
+        let a := extended(sign_of(k), from, arg_value(s, x));
+        let s1 := Mach::set(s, n, a);
+        let b := extended(sign_of(k), from, arg_value(s1, y));
+        let s2 := Mach::set(s1, n + 1, b);
+        have p: s2.at(n) = a := chain(put_other(s1.at, n + 1, n, b, λ e => by omega), put_same(s.at, n, a));
+        have q: s2.at(n + 1) = b := put_same(s1.at, n + 1, b);
+        have can': CanDivideWords(k, false, s2.at(n), s2.at(n + 1)) := eq_subst_l(λ(x: Bits(64)) => CanDivideWords(k, false, x, s2.at(n + 1)), p, eq_subst_l(λ(y: Bits(64)) => CanDivideWords(k, false, a, y), q, can));
+        let last := whole_division(A, n + 1 + 1, now, ok, k, false, w, Arg::at_(n), Arg::at_(n + 1), v, s2, can', chain(cong_args(λ(x: Bits(64))(y: Bits(64)) => low_part(w, division_value(k, false, x, y)), p, q), is_));
+        ChosenRight::mk(ran_then(ran_def(A, n, WordOp::extend(sign_of(k), from, x), s, ()), ran_then(ran_def(A, n + 1, WordOp::extend(sign_of(k), from, y), s1, ()), last.ran)), last.shows, last.old)
+    }
+
+    theorem short_right8({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, now: Versions(), ok: Bool, k: Divide, x, y: Arg, v, u: Bits(8), s: Mach, p: Act::low(Size::b8, arg_value(s, x)) = v, q: (z: Bits(64)) → (Act::low(Size::b8, arg_value(Mach::set(s, n, z), y)) = u), some: BitVec::eq_bit(u, BitVec::zero()) = false): ChosenRight(own, f, may, A, n, now, short_division(ok, k, Size32Down::b8, x, y, n), Ty::word(Width::w8), divide_of(k, v, u), s) {
+        let sign := sign_of(k);
+        let a := extended(sign, Size32Down::b8, arg_value(s, x));
+        let b := extended(sign, Size32Down::b8, arg_value(Mach::set(s, n, a), y));
+        have p': Act::low(Size::b32, a) = longer(sign, v) := chain(extended8(sign, _), map_eq(λ(x: Bits(8)) => longer(sign, x), _, _, p));
+        have q': Act::low(Size::b32, b) = longer(sign, u) := chain(extended8(sign, _), map_eq(λ(x: Bits(8)) => longer(sign, x), _, _, q(a)));
+        have can: CanDivideWords(k, false, a, b) := eq_subst_l(λ(a: Bits(32)) => CanDivide(sign, a, Act::low(Size::b32, b)), p', eq_subst_l(λ(b: Bits(32)) => CanDivide(sign, longer(sign, v), b), q', longer_fine8(sign, v, u, some)));
+        short_right(A, n, now, ok, k, Size32Down::b8, Width::w8, x, y, _, s, can, chain(low_low8(_), chain(cong_args(λ(a: Bits(32))(b: Bits(32)) => BitVec::resize(part_of(takes_rest(k), sign, a, b), 8), p', q'), chain(shorter8(sign, takes_rest(k), v, u), same_division(k, v, u)))))
+    }
+
+    theorem short_right16({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, now: Versions(), ok: Bool, k: Divide, x, y: Arg, v, u: Bits(16), s: Mach, p: Act::low(Size::b16, arg_value(s, x)) = v, q: (z: Bits(64)) → (Act::low(Size::b16, arg_value(Mach::set(s, n, z), y)) = u), some: BitVec::eq_bit(u, BitVec::zero()) = false): ChosenRight(own, f, may, A, n, now, short_division(ok, k, Size32Down::b16, x, y, n), Ty::word(Width::w16), divide_of(k, v, u), s) {
+        let sign := sign_of(k);
+        let a := extended(sign, Size32Down::b16, arg_value(s, x));
+        let b := extended(sign, Size32Down::b16, arg_value(Mach::set(s, n, a), y));
+        have p': Act::low(Size::b32, a) = longer(sign, v) := chain(extended16(sign, _), map_eq(λ(x: Bits(16)) => longer(sign, x), _, _, p));
+        have q': Act::low(Size::b32, b) = longer(sign, u) := chain(extended16(sign, _), map_eq(λ(x: Bits(16)) => longer(sign, x), _, _, q(a)));
+        have can: CanDivideWords(k, false, a, b) := eq_subst_l(λ(a: Bits(32)) => CanDivide(sign, a, Act::low(Size::b32, b)), p', eq_subst_l(λ(b: Bits(32)) => CanDivide(sign, longer(sign, v), b), q', longer_fine16(sign, v, u, some)));
+        short_right(A, n, now, ok, k, Size32Down::b16, Width::w16, x, y, _, s, can, chain(low_low16(_), chain(cong_args(λ(a: Bits(32))(b: Bits(32)) => BitVec::resize(part_of(takes_rest(k), sign, a, b), 16), p', q'), chain(shorter16(sign, takes_rest(k), v, u), same_division(k, v, u)))))
+    }
+
+    theorem divide_words_ok(ok: Bool, k: Divide, w: Width, x, y: Arg, n: Nat): (divide_words(ok, k, w, x, y, n)).ok = ok {
+        match w {
+            w8 => Refl(),
+            w16 => Refl(),
+            w32 => Refl(),
+            w64 => Refl()
+        }
+    }
+
+    theorem division_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, now: Versions(), ok: Bool, k: Divide, w: Width, x, y: Arg, v, u: BitVec(bits(w)), s: Mach, p: low_part(w, arg_value(s, x)) = v, q: (at': Nat → Bits(64)) → Below(n, s.at, at') → low_part(w, arg_value(Mach::mk(at', s.mem), y)) = u, h: divides(k, v, u)): ChosenRight(own, f, may, A, n, now, divide_words(ok, k, w, x, y, n), Ty::word(w), divide_of(k, v, u), s) {
+        have q0: low_part(w, arg_value(s, y)) = u := q(s.at, λ _ _ => Refl());
+        have qn: ((z: Bits(64)) → low_part(w, arg_value(Mach::set(s, n, z), y)) = u) := λ z => q((Mach::set(s, n, z)).at, λ j low => put_other(s.at, n, j, z, above(j, n, low)));
+        have can: CanDivide(sign_of(k), v, u) := division_fine(k, v, u, h);
+        match w generalizing (v, u, p, q, q0, qn, h, can) {
+            w8 => short_right8(A, n, now, ok, k, x, y, v, u, s, p, qn, not_by_zero(_, v, u, can)),
+            w16 => short_right16(A, n, now, ok, k, x, y, v, u, s, p, qn, not_by_zero(_, v, u, can)),
+            w32 => whole_division(A, n, now, ok, k, false, Width::w32, x, y, _, s, eq_subst_l(λ(a: Bits(32)) => CanDivide(sign_of(k), a, Act::low(Size::b32, arg_value(s, y))), p, eq_subst_l(λ(b: Bits(32)) => CanDivide(sign_of(k), v, b), q0, can)), chain(low_low32(_), chain(cong_args(λ(a: Bits(32))(b: Bits(32)) => part_of(takes_rest(k), sign_of(k), a, b), p, q0), same_division(k, v, u)))),
+            w64 => whole_division(A, n, now, ok, k, true, Width::w64, x, y, _, s, eq_subst_l(λ(a: Bits(64)) => CanDivide(sign_of(k), a, arg_value(s, y)), p, eq_subst_l(λ(b: Bits(64)) => CanDivide(sign_of(k), v, b), q0, can)), chain(cong_args(λ(a: Bits(64))(b: Bits(64)) => part_of(takes_rest(k), sign_of(k), a, b), p, q0), same_division(k, v, u)))
+        }
+    }
+
     // ## Every operation
     theorem choose_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, now: Versions(), o: Op, v: Vals(takes(o)), at_: Nat → Desc, s: Mach, h: ArgsShown(A, n, takes(o))(v)(at_)(s), fine: Fine(o)(v), ok: (choose_op(may, o, at_, now, n)).ok = true): ChosenRight(own, f, may, A, n, now, choose_op(may, o, at_, now, n), gives(o), compute(o)(v), s) {
         match o generalizing (v, h, fine, ok) {
@@ -442,7 +508,10 @@ namespace Native {
                 let b := both_true(_, _, ok);
                 shifted_right(A, n, now, _, k, w, word_arg(at_(0)), word_arg(at_(1)), _, _, s, word_right(A, n, w, _, _, s, h.fst, b.fst), word_right(A, n, w, _, _, s, h.snd.fst, b.snd), fine)
             },
-            divide(_, _) => impossible_ft(ok),
+            divide(k, w) => {
+                let b := both_true(is_word(at_(0)), is_word(at_(1)), chain(flip(divide_words_ok(_, k, w, _, _, n)), ok));
+                division_right(A, n, now, _, k, w, _, _, _, _, s, word_right(A, n, w, _, _, s, h.fst, b.fst), λ at' below => word_stays(A, n, w, _, _, s, h.snd.fst, b.snd)(at', below), fine)
+            },
             logic(k) => {
                 let b := both_true(_, _, ok);
                 two_bits_right(A, n, now, k, at_(0), at_(1), v.fst, v.snd.fst, s, h.fst, h.snd.fst, b.fst, b.snd)

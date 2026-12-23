@@ -19,6 +19,7 @@ import x86::Base::Size;
 import x86::Std::BitVec;
 import x86::Syntax::General;
 import x86::Syntax::General::{ Sign };
+import x86::Thread::Act;
 import native::table;
 import self::laid;
 
@@ -258,5 +259,13 @@ namespace Native {
     theorem quotient_fits(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide)), can: CanDivide(sign, x, y)): Sign::overflows(sign, long_bits(wide), long_quotient(sign, wide, x, y)) = false {
         let pos := divisor_there(sign, wide, x, y, can);
         chain(map_eq(λ(q: Bits(between_(wide))) => Sign::overflows(sign, long_bits(wide), q), _, _, quotient_is(sign, wide, x, y, pos)), cut_fits(sign, wide, x, y, can, pos))
+    }
+
+    // A result of these sizes is all there is to see of the word it was put in.
+    theorem low_merged(wide: Bool, old: Bits(64), x: Bits(long_bits(wide))): Act::low(long(wide), Act::merged(long(wide), old, x)) = x {
+        match wide generalizing (x) {
+            true => Refl(),
+            false => by bv_decide
+        }
     }
 }

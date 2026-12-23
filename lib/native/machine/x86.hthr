@@ -33,6 +33,7 @@ import self::laid;
 import self::place;
 import self::frame;
 import self::does;
+import self::divide;
 import self::ins;
 
 namespace Native {
@@ -65,6 +66,23 @@ namespace Native {
     theorem two_run({ own: Rights }, f: Frame(own), v: View, la: Linear, q: Test, in_: TestIn(f, q), i: Instr, plain: Instr::branches(i) = false, s, t: Mach, at_: v.rip = la, h: Holds(own, f, s, v), there: Lines(own, la, lines_of([compare_code(q), i])), does: (v: View) → Compared(f, q, s, v) → InsDoes(f, v, i, t)): Gets(own, frame_shown(f), v, past_lines(la, lines_of([compare_code(q), i])), t) {
         let two := first_line(own, la, _, _, there);
         Eventually::then(compare_runs(f, q, la, s, v, in_, h, at_, two.fst), λ w g => line_does(own, f.sound, _, w, _, _, i, plain, g.fst.snd, two.snd, λ u => does(_, ((frame_shown(f)).moved(s, w, _, g.fst.fst), g.snd), u)))
+    }
+
+    theorem raise_plain(sign: Sign, wide: Bool): Instr::branches(raise_code(sign, wide)) = false {
+        match sign {
+            unsigned => Refl(),
+            signed => Refl()
+        }
+    }
+
+    theorem zero_not_two(e: 2 = 0): Empty { by omega }
+
+    // The upper half, and the division.
+    theorem divide_runs({ own: Rights }, f: Frame(own), v: View, la: Linear, sign: Sign, wide: Bool, l: Nat, s: Mach, ok: ins_ok(f.slots, Ins::divide(sign, wide, l)) = true, can: CanDivide(sign, Act::low(long(wide), s.at(0)), Act::low(long(wide), s.at(l))), at_: v.rip = la, h: Holds(own, f, s, v), there: Lines(own, la, lines_of(ins_code(Ins::divide(sign, wide, l))))): Gets(own, frame_shown(f), v, past_lines(la, lines_of(ins_code(Ins::divide(sign, wide, l)))), ins_after(Ins::divide(sign, wide, l), s)) {
+        let two := first_line(own, la, _, _, there);
+        let b := both_true(_, _, ok);
+        let up := raised(sign, wide, s);
+        Eventually::then(one_runs(f, v, la, _, raise_plain(sign, wide), s, up, at_, h, two.fst, λ v h => raise_does(h, sign, wide)), λ w g => one_runs(f, w, _, _, Refl(), up, _, g.snd, g.fst, two.snd, λ v h => div_does(h, sign, wide, l, frame_ok(f, l, b.fst), _, _, low_merged(wide, _, _), map_eq(Act::low(long(wide)), _, _, put_other(s.at, 2, 0, _, λ e => zero_not_two(e))), map_eq(Act::low(long(wide)), _, _, put_other(s.at, 2, l, _, λ e => ne_of_same(l, 2, Bool::not_true_split(_, b.snd))(flip(e)))), can)))
     }
 
     theorem load_plain(size: Size, d: Nat, a: Address): Instr::branches(load_code(size, d, a)) = false {
@@ -133,7 +151,8 @@ namespace Native {
             store(size, r, l) => {
                 let ok := both_true(_, _, fine.fst);
                 one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => store_does(h, size, r, l, reg_ok(l, ok.fst), ref_is_ok(r, ok.snd), fine.snd))
-            }
+            },
+            divide(sign, wide, l) => divide_runs(f, v, la, sign, wide, l, s, fine.fst, fine.snd, at_, h, there)
         }
     }
 

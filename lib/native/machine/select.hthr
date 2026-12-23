@@ -34,6 +34,8 @@ import self::does;
 import self::ins;
 import self::words;
 import self::facts;
+import self::divide;
+import self::dividing;
 
 namespace Native {
     // A buffer in memory: where it starts, and how many words it has. Every buffer lies
@@ -231,6 +233,20 @@ namespace Native {
         }
     }
 
+    fn division(k: Divide, wide: Bool, d: Nat, x, y: Arg) → WordIns { WordIns::divide(takes_rest(k), sign_of(k), wide, d, x, y) }
+
+    // Narrow words are made longer first.
+    fn short_division(ok: Bool, k: Divide, from: Size32Down, x, y: Arg, n: Nat) → Chosen { Chosen::mk(ok, [WordIns::def(n, WordOp::extend(sign_of(k), from, x)), WordIns::def(n + 1, WordOp::extend(sign_of(k), from, y)), division(k, false, n + 1 + 1, Arg::at_(n), Arg::at_(n + 1))], Desc::word(Arg::at_(n + 1 + 1)), n + 1 + 1 + 1, Nil) }
+
+    fn divide_words(ok: Bool, k: Divide, w: Width, x, y: Arg, n: Nat) → Chosen {
+        match w {
+            w8 => short_division(ok, k, Size32Down::b8, x, y, n),
+            w16 => short_division(ok, k, Size32Down::b16, x, y, n),
+            w32 => Chosen::mk(ok, [division(k, false, n, x, y)], Desc::word(Arg::at_(n)), n + 1, Nil),
+            w64 => Chosen::mk(ok, [division(k, true, n, x, y)], Desc::word(Arg::at_(n)), n + 1, Nil)
+        }
+    }
+
     // `may` says which areas can be written to.
     fn choose_op(may: Nat → Bool, o: Op, at_: Nat → Desc, now: Versions(), n: Nat) → Chosen {
         let x := word_arg(at_(0));
@@ -252,7 +268,7 @@ namespace Native {
             },
             compare(k, w) => just(two, Desc::asked(Ask::mk(cond_of(k), size_of(w), x, y)), n),
             shift(k, w) => word_is(two, n, shift_for(k, w, x, y)),
-            divide(_, _) => just(false, Desc::gone, n),
+            divide(k, w) => divide_words(two, k, w, x, y, n),
             logic(k) => two_bits(k, at_(0), at_(1), n),
             invert => just(is_bit(at_(0)), invert_desc(at_(0)), n),
             select(w) => {

@@ -345,6 +345,31 @@ namespace Native {
         })
     }
 
+    // ## Division
+    // The words that are needed later move out of a register that the instruction uses.
+    // `other` is the second one that it uses, so a copy there doesn't help.
+    fn clear(hs: Know(), p, other: Nat, later, needs: Needs(), taken: List<Nat>) → Moved {
+        way(free(dropped(hs, other), later, p), Moved::mk(Nil, hs, p), {
+            let away := some_register(hs, needs, taken, None);
+            and_copies(away, copy_to(away.hs, away.at_, Arg::at_(p)))
+        })
+    }
+
+    // The number goes to register 0, and what it is divided by stays out of registers 0
+    // and 2.
+    fn ready_to_divide(x, y: Arg, hs: Know(), later: Needs()) → Ready {
+        let needs := arg_needs([x, y], later);
+        let by_ := match find_first(places(hs, y), λ p => Bool::not(within(p, [0, 2]))) {
+            Some(p) => Moved::mk(Nil, hs, p),
+            None => bring(hs, y, needs, [0, 2], None)
+        };
+        let taken := [0, 2, by_.at_];
+        let a := clear(by_.hs, 0, 2, later, needs, taken);
+        let b := way(has(a.hs, 0, x), a, and_copies(a, copy_to(a.hs, 0, source(a.hs, x))));
+        let c := clear(b.hs, 2, 0, later, needs, taken);
+        Ready::mk(append(by_.cs, append(b.cs, c.cs)), [Arg::at_(0), Arg::at_(by_.at_)], 0, c.hs)
+    }
+
     // ## Getting words to where a label wants them
     fn missing(want, hs: Know()) → Know() {
         match want {
@@ -552,6 +577,16 @@ namespace Native {
                             Made_::mk(m.hints, λ hs => {
                                 let x := set_up([Want::in_reg, Want::in_reg, Want::in_reg])(xs)(hs)(needs)(Nil);
                                 Plan::run(x.cs, x.xs, 0, m.plan(only(x.hs, r.needs)))
+                            })
+                        })
+                    },
+                    divide(rest, _, _, d, x, y) => {
+                        let later := without(r.needs, d);
+                        Later::mk(arg_needs([x, y], later), λ ends => {
+                            let m := r.given_(ends);
+                            Made_::mk(λ k => or_else(m.hints(k), way(owns(x, k), Some(0), None)), λ hs => {
+                                let z := ready_to_divide(x, y, hs, later);
+                                Plan::run(z.cs, z.xs, 0, m.plan(only(Cons((way(rest, 2, 0), Arg::at_(d)), renewed(dropped(z.hs, way(rest, 0, 2)), d, way(rest, 2, 0))), r.needs)))
                             })
                         })
                     }
