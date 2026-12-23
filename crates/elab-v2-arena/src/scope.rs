@@ -3,10 +3,12 @@
 //!
 //! This only looks at holes that matching left open, so it can't change what a
 //! term means that is complete without it. What it finds is always a name that
-//! could have been written there. It uses no lemmas and no tactics.
+//! could have been written there. It uses no lemmas, and no tactics but the one
+//! that a parameter names for itself, as `h: 0 < n := by omega` does.
 use super::*;
 use heather_k1::hash::HashSet;
 use solve::MetaId;
+use std::rc::Rc;
 
 /// How many hypotheses to try for statements that depend on each other.
 const TRIES: usize = 200;
@@ -22,6 +24,9 @@ pub(super) struct Unfilled {
     pub proof: bool,
     pub ctx: Vec<(Option<SymId>, E)>,
     pub lets: Vec<(Option<SymId>, usize, E, E)>,
+    pub locals: Vec<usize>,
+    /// What to run if nothing in scope fits.
+    pub tactic: Option<Rc<str>>,
 }
 
 /// A name in scope, with what it stands for and its type.
@@ -41,20 +46,32 @@ struct Search<'s> {
     stated: bool,
     /// Look for an answer that differs from this one.
     other: Option<Vec<E>>,
+    /// Where a tactic failed, and why.
+    failed: Option<(usize, String)>,
+    /// The declaration has to begin again, with what a tactic needs.
+    again: Option<Box<Error>>,
 }
 
 enum Found {
     One,
-    None,
+    None(Option<(usize, String)>),
     /// Two hypotheses for one of the holes, which say different things.
     Many(usize, SymId, SymId),
 }
 
 impl Elab<'_, '_> {
     /// Remember a hole that nothing filled so far.
-    pub(super) fn leave_open(&mut self, source: Index, ty: E, hole: E, proof: bool) {
+    pub(super) fn leave_open(&mut self, source: Index, ty: E, hole: E, proof: bool, tactic: Option<Rc<str>>) {
         if self.open_holes { return }
-        self.unfilled.push(Unfilled { source, ty, hole, proof, ctx: self.ctx.clone(), lets: self.lets.clone() });
+        self.unfilled.push(Unfilled { source, ty, hole, proof, tactic, ctx: self.ctx.clone(), lets: self.lets.clone(), locals: self.locals.clone() });
+    }
+
+    /// An argument that the call at `source` leaves to a tactic.
+    pub(super) fn proved_later(&mut self, source: Index, (ty, rest): (E, E), tactic: Rc<str>) -> Result<E> {
+        let hole = self.implicit(ty)?;
+        let proof = self.proving && !self.gives_data(rest);
+        self.leave_open(source, ty, hole, proof, Some(tactic));
+        Ok(hole)
     }
 
     /// Fill the proofs that are still open at the end of a declaration, and
@@ -65,7 +82,7 @@ impl Elab<'_, '_> {
         for group in self.groups()? {
             match self.fill(&group, false)? {
                 Found::One => {}
-                Found::None => return Err(self.missing(&group)?),
+                Found::None(why) => return Err(self.missing(&group, why)?),
                 Found::Many(i, a, b) => return Err(self.both_fit(&group[i], a, b)),
             }
         }
@@ -90,7 +107,7 @@ impl Elab<'_, '_> {
             let needed = holes.iter().any(|m| wanted.contains(m));
             match self.fill(&group, true)? {
                 Found::Many(i, a, b) if needed => return Err(self.both_fit(&group[i], a, b)),
-                Found::None if needed => return Err(self.missing(&group)?),
+                Found::None(why) if needed => return Err(self.missing(&group, why)?),
                 Found::Many(i, a, b) => open = Some(self.both_fit(&group[i], a, b).message),
                 _ => {}
             }
@@ -138,24 +155,30 @@ impl Elab<'_, '_> {
     }
 
     fn fill_here(&mut self, open: &[Unfilled], stated: bool) -> Result<Found> {
-        let start = || Search { open, picked: vec![None; open.len()], tries: 0, stated, other: None };
+        let start = || Search { open, picked: vec![None; open.len()], tries: 0, stated, other: None, failed: None, again: None };
         let mut first = start();
         // Where the choice shows, look for another one before keeping it.
         if stated || open.iter().any(|x| !x.proof) {
-            let Some(outcome) = self.peeked(|el| {
+            let undo = |r: &Result<_>| !matches!(r, Ok(Some((_, false))));
+            let found = self.undoing(undo, |el| {
                 if !el.search(&mut first)? { return Ok(None) }
-                Ok(Some(el.outcome(&first)?))
-            })? else { return Ok(Found::None) };
+                Ok(Some((el.outcome(&first)?, first.picked.iter().any(Option::is_some))))
+            })??;
+            if let Some(e) = first.again { return Err(e) }
+            let Some((outcome, chosen)) = found else { return Ok(Found::None(first.failed)) };
+            if !chosen { return Ok(Found::One) }
             let mut second = Search { other: Some(outcome), ..start() };
             if self.peeked(|el| el.search(&mut second))? {
-                let differs = |i: &usize| first.picked[*i] != second.picked[*i];
-                let i = (0..open.len()).find(differs).ok_or("two proofs with one name")?;
-                let (Some(a), Some(b)) = (first.picked[i], second.picked[i]) else { return Ok(Found::None) };
-                return Ok(Found::Many(i, a, b))
+                let differs = |i: &usize| first.picked[*i].is_some() && second.picked[*i].is_some() && first.picked[*i] != second.picked[*i];
+                if let Some(i) = (0..open.len()).find(differs) && let (Some(a), Some(b)) = (first.picked[i], second.picked[i]) {
+                    return Ok(Found::Many(i, a, b))
+                }
             }
             first = start();
         }
-        Ok(if self.search(&mut first)? { Found::One } else { Found::None })
+        let found = self.search(&mut first)?;
+        if let Some(e) = first.again { return Err(e) }
+        Ok(if found { Found::One } else { Found::None(first.failed) })
     }
 
     /// Everything that a choice of hypotheses can change.
@@ -177,7 +200,7 @@ impl Elab<'_, '_> {
             if !self.a.open_head(found) { continue }
             left = true;
             *self.ctx = x.ctx.clone();
-            if !self.is_statement(x)? { continue }
+            if x.tactic.is_none() && !self.is_statement(x)? { continue }
             let unknown = self.a.unsolved(x.ty)?;
             if best.is_none_or(|(least, _)| unknown < least) { best = Some((unknown, i)); }
         }
@@ -193,8 +216,9 @@ impl Elab<'_, '_> {
             return Ok(differs)
         };
         let x = &s.open[i];
-        let known = self.known_names(x)?;
+        let known = if self.is_statement(x)? { self.known_names(x)? } else { vec![] };
         let goal = self.a.zonk(x.ty)?;
+        let mut fits = false;
         // The same relation first. Another name for it is only looked through
         // when the statement is known in full.
         for same in [true, false] {
@@ -207,14 +231,42 @@ impl Elab<'_, '_> {
                 let result = self.tried(|el| {
                     el.equate(k.ty, goal)?;
                     el.equate(x.hole, k.value)?;
+                    fits = true;
                     s.picked[i] = Some(k.name);
                     ensure(el.search(s)?, "type mismatch")
                 })?;
                 if result.is_ok() { return Ok(true) }
+                if s.again.is_some() { return Ok(false) }
             }
         }
         s.picked[i] = None;
-        Ok(false)
+        let Some(tactic) = x.tactic.as_deref().filter(|_| unknown == 0 && !fits) else { return Ok(false) };
+        let result = self.tried(|el| {
+            let proof = el.run_default(x, goal, tactic).inspect_err(|e| {
+                if e.message == tactics::SYNC || e.message == hooks::SYNC || e.message == omega::MISSING_ARITHMETIC {
+                    s.again = Some(e.clone());
+                } else {
+                    s.failed = Some((i, e.shown.as_deref().unwrap_or(&e.message).to_owned()));
+                }
+            })?;
+            *el.ctx = x.ctx.clone();
+            el.equate(x.hole, proof)?;
+            ensure(el.search(s)?, "type mismatch")
+        })?;
+        Ok(result.is_ok())
+    }
+
+    /// Run the tactic of a parameter where the call was.
+    fn run_default(&mut self, x: &Unfilled, goal: E, tactic: &str) -> Result<E> {
+        self.module.asked.set(true);
+        // It works where the call was, and none of the other holes matter.
+        let open = std::mem::take(&mut self.unfilled);
+        let outer = (std::mem::replace(self.ctx, x.ctx.clone()), std::mem::replace(&mut self.lets, x.lets.clone()),
+            std::mem::replace(&mut self.locals, x.locals.clone()), std::mem::take(&mut self.splits), std::mem::take(&mut self.moved));
+        let proof = self.by_call(tactic, &[], goal, 0);
+        (*self.ctx, self.lets, self.locals, self.splits, self.moved) = outer;
+        self.unfilled = open;
+        proof
     }
 
     fn same_relation(&self, x: E, y: E) -> bool {
@@ -378,9 +430,14 @@ impl Elab<'_, '_> {
         // A name can stand for a function too, so try that first.
         if matches!(self.a.get(shape), Pi(..)) && self.peeked(|el| Ok(el.equate(ty, goal).is_ok()))? { return Ok((x, ty)) }
         ty = self.a.zonk(ty)?;
+        let (head, given) = self.a.head_args(x);
+        let tactics = if let Global(id, _) = head { self.module.defaults.get(&id) } else { None };
+        let mut at = given.len();
         while let Pi(dom, rest) = self.a.get(ty) {
             let hole = self.implicit(dom)?;
-            self.leave_open(i, dom, hole, true);
+            let tactic = tactics.and_then(|ps| ps.get(at)).and_then(|p| p.tactic.as_deref()).map(Rc::from);
+            at += 1;
+            self.leave_open(i, dom, hole, true, tactic);
             x = self.a.put(App(x, hole))?;
             let next = self.a.sub(rest, hole)?;
             ty = self.a.zonk(next)?;
@@ -389,7 +446,14 @@ impl Elab<'_, '_> {
     }
 
     /// What is missing, for the first of these holes that is a statement.
-    fn missing(&mut self, open: &[Unfilled]) -> Result<Box<Error>> {
+    fn missing(&mut self, open: &[Unfilled], why: Option<(usize, String)>) -> Result<Box<Error>> {
+        if let Some((i, why)) = why {
+            let x = &open[i];
+            (*self.ctx, self.lets) = (x.ctx.clone(), x.lets.clone());
+            let (ty, name) = (self.format_local(x.ty, x.ctx.len()), self.head_text(x.source));
+            let tactic = x.tactic.as_deref().unwrap_or("");
+            return Ok(tactics::err(format!("`{name}` needs `{ty}`. Nothing in scope proves it, nor does `by {tactic}`:\n{why}")).at(self.ast[x.source].span))
+        }
         let mut first = None;
         let mut wanted = vec![];
         for (i, x) in open.iter().enumerate() {

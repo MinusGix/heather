@@ -738,7 +738,7 @@ impl Module {
         if !values.is_empty() {
             field_defaults.extend(h.params.iter().map(|p| ast[p.kind.name.kind])
                 .chain(projections.iter().map(String::as_str))
-                .map(|name| defaults::DefaultArg { name: name.into(), value: None }));
+                .map(defaults::DefaultArg::none));
             for (i, term) in values {
                 field_defaults[i].value = Some(export(term)?);
             }

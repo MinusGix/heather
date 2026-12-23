@@ -383,7 +383,7 @@ impl Elab<'_, '_> {
                     && !self.children.is_empty()
                 {
                     ensure(!decorated, "recursive calls inherit universes")?;
-                    return self.recursive_call(header, args, types, d);
+                    return self.recursive_call(h, header, args, types, d);
                 } else if let Some(mut id) = self.module.call_head(&name, types.len(), args.len()).or_else(|| self.owned_constructor(p)) {
                     let literal = named && self.ast.tokens.get(self.ast.tokens.partition_point(|t| t.span.start < end))
                         .is_some_and(|t| t.kind == s::Kind::LBrace);
@@ -515,7 +515,7 @@ impl Elab<'_, '_> {
             if inputs.len() == 0 { self.aim_at(t, aim)?; }
             return self.positional(x, t, inputs.as_slice(), &[], d);
         }
-        let (x, t) = self.arrange((x, t), receiver, (types, args), defaults.map(Vec::as_slice), aim.is_some(), d)?;
+        let (x, t) = self.arrange((x, t), receiver, (types, args), defaults.map(Vec::as_slice), aim.is_some(), h, d)?;
         self.aim_at(t, aim)?;
         Ok((x, t))
     }
@@ -568,6 +568,7 @@ impl Elab<'_, '_> {
 
     fn recursive_call(
         &mut self,
+        at: Index,
         header: &s::Header,
         args: &[s::Node<s::Arg>],
         types: &[s::Node<s::Arg>],
@@ -584,9 +585,14 @@ impl Elab<'_, '_> {
             let value = if let Some(arg) = input {
                 self.check(arg, dom, d)?
             } else if matches!(param.kind.mode, Mode::Explicit | Mode::Mut) {
-                let &(_, default) = self.recursive_defaults.iter().find(|(j, _)| *j == i)
-                    .ok_or("missing recursive argument")?;
-                self.a.apply(default, &values)?
+                match self.recursive_defaults.iter().find(|(j, _)| *j == i).ok_or("missing recursive argument")?.1.clone() {
+                    defaults::Given::Value(default) => self.a.apply(default, &values)?,
+                    defaults::Given::Tactic(name) => {
+                        let hole = self.implicit(dom)?;
+                        self.leave_open(at, dom, hole, self.proving, Some(name));
+                        hole
+                    }
+                }
             } else {
                 let offset = (self.ctx.len() - i) as u32;
                 let ty = self.a.shift(self.ctx[i].1, offset)?;
@@ -673,6 +679,7 @@ impl Elab<'_, '_> {
         (types, args): (&[s::Node<s::Arg>], &[s::Node<s::Arg>]),
         defaults: Option<&[defaults::DefaultArg]>,
         late: bool,
+        at: Index,
         d: usize,
     ) -> Result<(E, E)> {
         let Global(id, ls) = self.a.get(x) else { unreachable!() };
@@ -710,6 +717,7 @@ impl Elab<'_, '_> {
         for i in 0.. {
             let mode = modes.get(i).map_or(Mode::Explicit, |p| p.mode);
             let value = defaults.and_then(|ps| ps.get(i)).and_then(|p| p.value);
+            let tactic = defaults.and_then(|ps| ps.get(i)).and_then(|p| p.tactic.as_deref());
             let input = if let Some(a) = types.get(i) {
                 Some(a.kind.value)
             } else if let Some(j) = supplied.iter().position(|&(pos, _)| pos == i) {
@@ -726,6 +734,7 @@ impl Elab<'_, '_> {
                 && receiver.is_none()
                 && args.peek().is_none()
                 && value.is_none()
+                && tactic.is_none()
             {
                 break;
             }
@@ -741,6 +750,8 @@ impl Elab<'_, '_> {
                 v
             } else if let Some(arg) = args.next() {
                 if late { self.leave(arg.kind.value, (a, b), d)? } else { self.argument(arg.kind.value, (a, b), d)? }
+            } else if let Some(tactic) = tactic {
+                self.proved_later(at, (a, b), tactic.into())?
             } else {
                 let default = self.a.import(self.module, value.ok_or("missing argument")?, ls, d)?;
                 self.a.apply(default, &prefix)?

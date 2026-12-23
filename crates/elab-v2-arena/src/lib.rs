@@ -17,6 +17,7 @@ mod hooks;
 pub mod tac_host;
 pub use read_back::ReadBack;
 pub use hooks::TacticProducer;
+pub use defaults::default_tactic;
 mod omega;
 mod defaults;
 mod bounds;
@@ -290,6 +291,8 @@ pub struct Module {
     /// Whether a hole was filled by taking the arguments of two calls as equal,
     /// and whether that is allowed. See [Self::retry_certain].
     presumed: std::cell::Cell<bool>,
+    /// Whether a default ran a tactic, which the source here doesn't mention.
+    asked: std::cell::Cell<bool>,
     certain: bool,
 }
 impl Default for Module {
@@ -349,6 +352,7 @@ impl Module {
             steps: 0,
             forward: false,
             presumed: std::cell::Cell::new(false),
+            asked: std::cell::Cell::new(false),
             certain: false,
         }
     }
@@ -548,6 +552,7 @@ impl Module {
             }
             self.guesses.get_mut().clear();
             self.presumed.set(false);
+            self.asked.set(false);
             let expansion = self.expand_bounds(ast, root);
             let first = self.count as u32;
             let outer = trace::watched();
@@ -904,7 +909,7 @@ struct Elab<'a, 'b> {
     function: Option<(&'a s::Header, Index)>,
     // Whether it calls itself on parts of parts.
     deep: bool,
-    recursive_defaults: &'b [(usize, E)],
+    recursive_defaults: &'b [(usize, defaults::Given)],
     recursive_parent: Option<u32>,
     late: Vec<Late>,
     /// Whether the goal around this place still has to say what is unknown in it.
@@ -1298,7 +1303,7 @@ impl<'a> Elab<'a, '_> {
                 // those aside and try it again.
                 let holes: Vec<_> = self.late.extract_if(base.., |l| matches!(self.ast[l.source].kind, X::Hole(_))).collect();
                 if !holes.is_empty() {
-                    for l in holes { self.leave_open(l.source, l.ty, l.hole, l.proof); }
+                    for l in holes { self.leave_open(l.source, l.ty, l.hole, l.proof, None); }
                     self.late.push(Late { source, ty, hole, depth, proof, failed: None });
                     continue;
                 }
@@ -1320,7 +1325,7 @@ impl<'a> Elab<'a, '_> {
             ensure(depth == self.ctx.len(), "argument left open under a binder")?;
             if matches!(self.ast[source].kind, X::Hole(_)) {
                 let found = self.a.whnf(self.module, hole, d)?;
-                if self.a.open_head(found) { self.leave_open(source, ty, hole, proof); }
+                if self.a.open_head(found) { self.leave_open(source, ty, hole, proof, None); }
                 continue;
             }
             // The others may still find what is unknown in this type.

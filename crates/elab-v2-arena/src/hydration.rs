@@ -55,6 +55,9 @@ pub struct Form {
     pub generic: usize,
     pub lends: Option<Lends>,
     pub instance: bool,
+    /// The tactics that prove parameters which a call leaves out. All of the
+    /// parameters are listed then.
+    pub tactics: Vec<(usize, String)>,
 }
 
 /// The same for a nominal declaration, and its names.
@@ -245,6 +248,13 @@ impl Module {
             if form.instance {
                 let key = m.head_key(ty, modes.len(), false, arity)?;
                 m.instances.insert(key, id, modes.iter().map(|p| p.mode).collect());
+            }
+            if !form.tactics.is_empty() {
+                let bounds = modes.len() - form.params.len();
+                let mut defaults: Vec<_> = form.params.iter().map(|p| defaults::DefaultArg::none(&p.1)).collect();
+                for (i, tactic) in &form.tactics { defaults[*i].tactic = Some(tactic.clone()); }
+                defaults.splice(form.generic..form.generic, (0..bounds).map(|_| defaults::DefaultArg::none("$bound")));
+                m.defaults.insert(id, defaults);
             }
             m.register(name, id, modes);
             if let Some(lends) = &form.lends { m.lends.insert(id, lends.clone()); }

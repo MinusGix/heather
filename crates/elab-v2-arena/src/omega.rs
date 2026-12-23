@@ -104,6 +104,7 @@ impl Module {
             steps: self.steps,
             forward: self.forward,
             presumed: self.presumed.clone(),
+            asked: self.asked.clone(),
             certain: self.certain,
         }
     }
@@ -284,7 +285,8 @@ impl Module {
         // Install arithmetic so an unfinished proof can still show its goal.
         let hole = cold && ast.exprs.iter().any(|n| matches!(n.kind, X::Hole(Some(_)))
             && n.span.start >= span.start && n.span.end <= span.end);
-        let (by,omega) = (by || loops || hole,omega || loops || hole);
+        let asked = self.asked.replace(false);
+        let (by,omega) = (by || loops || hole || asked,omega || loops || hole || asked);
         if !by && original.message != hooks::SYNC { return Err(original) }
         // `linarith` has its own order of `Nat`, which `omega` can't read. In a
         // proof about another type both mean the usual one.
