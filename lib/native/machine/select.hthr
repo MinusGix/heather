@@ -569,7 +569,7 @@ namespace Native {
     }
 
     // The area `a` of the argument with this number is the area of no other one.
-    fn alone(a: Nat, areas: List<Nat>) → Nat → Bool {
+    fn only_there(a: Nat, areas: List<Nat>) → Nat → Bool {
         match areas {
             Nil => λ _ => true,
             Cons(b, others) with (rest) => λ i => match i {
@@ -579,10 +579,10 @@ namespace Native {
         }
     }
 
-    fn all_alone(areas, wrote: List<Nat>) → Bool {
+    fn all_apart(areas, wrote: List<Nat>) → Bool {
         match wrote {
             Nil => true,
-            Cons(i, _) with (rest) => and_then(alone(nth_place(areas)(i), areas)(i), rest)
+            Cons(i, _) with (rest) => and_then(only_there(nth_place(areas)(i), areas)(i), rest)
         }
     }
 
@@ -590,7 +590,7 @@ namespace Native {
     // lies in the same area.
     fn call_fits(may: Nat → Bool, sums: Routine → Summary, c: Call) → Bool {
         let wrote := (sums(c.f)).wrote;
-        and_then(same(len(c.areas), len(own_areas(c.f.params)(0))), and_then(all_may(may, as_called(c.areas, wrote)), all_alone(c.areas, wrote)))
+        and_then(same(len(c.areas), len(own_areas(c.f.params)(0))), and_then(all_may(may, as_called(c.areas, wrote)), all_apart(c.areas, wrote)))
     }
 
     // `n` is the first word that is still free, and `ways` says where each label wants
