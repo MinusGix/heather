@@ -39,6 +39,10 @@ impl Workspace {
     fn build(&self, files: &[files::Source]) -> Result<heather_k1_modules::Build, String> {
         heather_k1_modules::build_files(&self.dir, files).map_err(|e| e.to_string())
     }
+
+    fn check(&self, files: &[files::Source]) -> Result<heather_k1_modules::Build, String> {
+        heather_k1_modules::check_files(&self.dir, files).map_err(|e| e.to_string())
+    }
 }
 
 pub fn entry() -> ExitCode {
@@ -100,7 +104,7 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
             let args = Args::parse(
                 rest,
                 &["--json", "--deny-axioms", "--timings"],
-                &["--root", "--wire-out", "--cache"],
+                &["--root", "--wire-out", "--cache", "--profile"],
             )
             .map_err(usage)?;
             check::run(&args, args.get("--wire-out"))

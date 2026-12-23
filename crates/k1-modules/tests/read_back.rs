@@ -19,13 +19,8 @@ fn read_back(root: &Path, dir: &str) -> Found {
     let mut paths = vec![];
     sources(&root.join(dir), &mut paths);
     paths.sort();
-    let mut files = BTreeMap::new();
-    for path in paths {
-        if files.values().any(|f: &files::Source| f.path == path) { continue }
-        let text = fs::read_to_string(&path).unwrap();
-        for file in files::discover(&path, Some(root), text).unwrap() { files.entry(file.name.clone()).or_insert(file); }
-    }
-    statements(&files.into_values().collect::<Vec<_>>(), dir)
+    let files = files::discover_all(&paths.iter().map(|p| p.as_path()).collect::<Vec<_>>(), root).unwrap();
+    statements(&files, dir)
 }
 
 fn statements(files: &[files::Source], dir: &str) -> Found {

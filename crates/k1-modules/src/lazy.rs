@@ -392,6 +392,7 @@ impl Loaded<'_, '_> {
 
     /// Load what the source is known to use.
     fn begin(&mut self, m: &mut Module, name: &str, wanted: &[usize], links: &[(&DesignationRow, usize)], mut registered: RegistryDelta) -> Result<()> {
+        let _phase = trace::phase("load imports");
         let index = self.index;
         let mut new = self.close(wanted)?;
         let mut all = vec![];
@@ -417,6 +418,7 @@ impl Loaded<'_, '_> {
 
     /// Load what the module asked for. Tells whether that was anything.
     fn supply(&mut self, m: &mut Module, published: bool) -> Result<bool> {
+        let _phase = trace::phase_of("load imports", "later");
         let wanted: Vec<_> = m.take_wanted().into_iter().map(|i| i as usize).collect();
         if wanted.is_empty() { return Ok(false) }
         let new = self.close(&wanted)?;
@@ -451,10 +453,8 @@ impl Build {
         let seg = self.modules.get(name).ok_or_else(|| invalid("missing client"))?;
         let original = Unit::parse(&seg.source)?;
         if original.filters.iter().any(|f| f.export) { return Err(invalid("expected non-exporting client")) }
-        let mut project = Project::new();
-        for module in &seg.dependencies {
-            project.insert(module.clone(), Unit::parse(&self.modules[module].source)?);
-        }
+        let project = seg.dependencies.iter()
+            .map(|module| Ok((module.clone(), Unit::parse(&self.modules[module].source)?))).collect::<Result<_>>()?;
         let (slots, deps) = import_plan(&seg.dependencies, &project, &self.modules)?;
         if slots != seg.slots[..seg.import_count()] { return Err(invalid("stale import plan")) }
         let index = Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?;

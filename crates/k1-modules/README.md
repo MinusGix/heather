@@ -62,6 +62,19 @@ its own relocated registry view and records the tables it reads.
 
 ## Incremental builds
 
+`check_files`, which `heather check` uses, opens nothing that did not change.
+Each checked module leaves a receipt in `receipts/`: a hash of its text, a
+hash of what its imports offered, what it offers itself, and how many
+declarations and axioms it has. If both hashes are the same as before, the
+module is still correct and offers the same, so it is neither parsed nor
+opened. An edit of a proof or a comment therefore stops at the edited module.
+A module that has to be checked again needs the declarations of its imports,
+so those are opened from their segments. What a module offers includes its
+proofs only if there is an axiom among them or their imports.
+`src/receipt.rs` says what goes into each hash.
+
+`build_file` and `build_files` open every module, for callers that link them.
+
 For flat functions, theorems, axioms, inductives (including mutual blocks),
 structs and coinductive records, call
 `heather_k1_modules::build_file(cache, entry, root)`. It uses the same
@@ -106,7 +119,7 @@ unfold to. Other graphs retain aggregate interface dependencies
 and registry read stamps. A live tactic client with imported axioms also
 pins opaque proof hashes to prevent stale assumption audits.
 
-The `K1DB/modules10/elab39` cache key covers the linked slot order and spacing that affects
+The `K1DB/modules10/elab40` cache key covers the linked slot order and spacing that affects
 generic arguments or bind arrows. Nominal interfaces include
 the declaration tokens without trivia, the canonical K1 block and generated
 signatures. Each constant has a slot. Families precede constructors and
