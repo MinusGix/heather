@@ -99,14 +99,18 @@ namespace Native {
         Edges::mk(first, out, own_areas(params)(0), from_word(append(v.kept, v.args))(out)(0), |l| append(from_word(v.kept)(first)(0), from_word(v.results)(after_params(nth_way(ways)(l))(0))(out)))
     }
 
-    fn all_areas(_: Nat) → Bool { true }
+    // The buffers with these numbers may change.
+    fn changing(areas: List<Nat>) → Nat → Bool { |i| within(i, areas) }
 
     fn param_descs(x: Edges, params: List<Ty>) → Table<Desc> { push_params(params, Nil)(Table::empty(), x.first, x.areas) }
 
     // Where each way to return has its words, and the areas of the buffers it gives back.
     fn ways_back(x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Nat → Way { |l| Way::mk(x.out, sent_to((see(code)(param_descs(x, params))).sent, l)) }
 
-    fn select_all(x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Picked { select_code(all_areas, code)(x.out + most_words(ways), param_descs(x, params), Nil, ways_back(x, params, ways, code)) }
+    // The buffers that the code changes.
+    fn changes(x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → List<Nat> { (see(code)(param_descs(x, params))).wrote }
+
+    fn select_all(may: Nat → Bool, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Picked { select_code(may, code)(x.out + most_words(ways), param_descs(x, params), Nil, ways_back(x, params, ways, code)) }
 
     // The flow for a routine, with its plan tested.
     struct Finished {

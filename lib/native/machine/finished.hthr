@@ -72,7 +72,7 @@ namespace Native {
 
     // From the state `s` the flow leaves by way `l`, in the state `t`. `w` has the words
     // of the results.
-    struct Finishes(own: Rights, f: Frame(own), A: Areas(own, f, all_areas), x: Edges, ways: Ways(), back: Nat → Way, d: Finished, wrote: List<Nat>, r: Left(ways), first: Mach, s: Mach) {
+    struct Finishes(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), x: Edges, ways: Ways(), back: Nat → Way, d: Finished, wrote: List<Nat>, r: Left(ways), first: Mach, s: Mach) {
         l: Nat,
         t: Mach,
         w: Mach,
@@ -86,9 +86,9 @@ namespace Native {
 
     theorem at_most_sum(n, m: Nat): n <= n + m { by omega }
 
-    theorem finish_right({ own: Rights }, f: Frame(own), A: Areas(own, f, all_areas), D: native::code::Native::Does(), v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params)), plan: Plan, vs: Vals(params), r: Left(ways), s: Mach, slots: f.slots == plan_slots(plan)(0), ok: (finish_with(plan, v, params, ways, select_all(edges(v, params, ways), params, ways, code))).ok == true, given: ParamsAt(A, params)(vs)((edges(v, params, ways)).first)((edges(v, params, ways)).areas)(first_words(append(v.kept, v.args), s)), goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r)): Finishes(own, f, A, edges(v, params, ways), ways, ways_back(edges(v, params, ways), params, ways, code), finish_with(plan, v, params, ways, select_all(edges(v, params, ways), params, ways, code)), (select_all(edges(v, params, ways), params, ways, code)).wrote, r, first_words(append(v.kept, v.args), s), s) {
+    theorem finish_right({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), D: native::code::Native::Does(), v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params)), plan: Plan, vs: Vals(params), r: Left(ways), s: Mach, slots: f.slots == plan_slots(plan)(0), ok: (finish_with(plan, v, params, ways, select_all(may, edges(v, params, ways), params, ways, code))).ok == true, given: ParamsAt(A, params)(vs)((edges(v, params, ways)).first)((edges(v, params, ways)).areas)(first_words(append(v.kept, v.args), s)), goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r)): Finishes(own, f, may, A, edges(v, params, ways), ways, ways_back(edges(v, params, ways), params, ways, code), finish_with(plan, v, params, ways, select_all(may, edges(v, params, ways), params, ways, code)), (select_all(may, edges(v, params, ways), params, ways, code)).wrote, r, first_words(append(v.kept, v.args), s), s) {
         let x = edges(v, params, ways);
-        let picked = select_all(x, params, ways, code);
+        let picked = select_all(may, x, params, ways, code);
         let b = both_true(_, _, (both_true(_, _, ok)).snd);
         let w = first_words(append(v.kept, v.args), s);
         let n = x.out + most_words(ways);
@@ -239,7 +239,7 @@ namespace Native {
 
     // The thread is at the first byte of the routine, and the caller left `to` on the stack
     // as the address to return to. The caller's buffers aren't on that part of the stack.
-    struct Entry(own: Rights, f: Frame(own), A: Areas(own, f, all_areas), base, to: Linear, lines: List<AsmLine>, regs: Nat → Bits(64), v: View) {
+    struct Entry(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), base, to: Linear, lines: List<AsmLine>, regs: Nat → Bits(64), v: View) {
         at_: v.rip == base,
         there: Lines(own, base, lines),
         low: Low(after_bytes(base, code_size(lines))),
@@ -255,7 +255,7 @@ namespace Native {
 
     theorem slot_back(j: Nat): sub(15 + j, 15) == j { by omega }
 
-    theorem entered_called({ own: Rights }, f: Frame(own), A: Areas(own, f, all_areas), base, to: Linear, lines: List<AsmLine>, regs: Nat → Bits(64), v: View, h: Entry(own, f, A, base, to, lines, regs, v)): Called(own, f, base, lines, entered(f, regs, v.mem), v) {
+    theorem entered_called({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), base, to: Linear, lines: List<AsmLine>, regs: Nat → Bits(64), v: View, h: Entry(own, f, may, A, base, to, lines, regs, v)): Called(own, f, base, lines, entered(f, regs, v.mem), v) {
         let m = v.mem;
         Called::mk(h.at_, h.there, h.low, h.sp, |l, small| chain(h.regs(l, small), map_eq(|b: Bool| Some(way(b, regs(l), Bytewise::word(m, 64, 8, slot_at(f, sub(l, 15))))), _, _, flip(leb_true(Succ(l), 15, small)))), |j, small| flip(chain(map_eq(|b: Bool| way(b, regs(15 + j), Bytewise::word(m, 64, 8, slot_at(f, sub(15 + j, 15)))), _, _, leb_false(Succ(15 + j), 15, below_next_le(15, 15 + j, slot_first(j)))), map_eq(|j: Nat| Bytewise::word(m, 64, 8, slot_at(f, j)), _, _, slot_back(j)))), Refl(), h.kept)
     }
@@ -263,7 +263,7 @@ namespace Native {
     // The routine has returned by way `l`, with the values that `r` says: they are in the
     // places for results. The registers that a routine keeps are as before, and so is all
     // memory but the areas in `wrote`. `t` has what the registers hold now.
-    struct Came(own: Rights, f: Frame(own), A: Areas(own, f, all_areas), v: Convention, ways: Ways(), back: Nat → List<Nat>, wrote: List<Nat>, r: Left(ways), s: Mach, to: Linear, w: View, l: Nat, t: Mach) {
+    struct Came(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), v: Convention, ways: Ways(), back: Nat → List<Nat>, wrote: List<Nat>, r: Left(ways), s: Mach, to: Linear, w: View, l: Nat, t: Mach) {
         home: Home(own, f, t, to, w),
         results: AtLabel(A, ways)(r)(|l| Way::mk(0, back(l)))(l)(first_words(v.results, t)),
         way_: many_ways(ways) == true → t.at(0) == way_number(l),
@@ -311,9 +311,9 @@ namespace Native {
 
     // The central theorem of this part of the compiler. If the program leaves by `r`, and
     // the tests passed, then a call of the machine code comes back with `r`.
-    theorem routine_right({ own: Rights }, f: Frame(own), A: Areas(own, f, all_areas), D: native::code::Native::Does(), v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params)), plan: Plan, vs: Vals(params), r: Left(ways), base, to: Linear, regs: Nat → Bits(64), x: View, slots: f.slots == plan_slots(plan)(0), ok: (finish_with(plan, v, params, ways, select_all(edges(v, params, ways), params, ways, code))).ok == true, h: Entry(own, f, A, base, to, routine_lines(finish_with(plan, v, params, ways, select_all(edges(v, params, ways), params, ways, code)), ways), regs, x), given: ParamsAt(A, params)(vs)((edges(v, params, ways)).first)((edges(v, params, ways)).areas)(first_words(append(v.kept, v.args), entered(f, regs, x.mem))), goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r)): Eventually(own, |w| Exists<Nat>(|l| Exists<Mach>(|t| Came(own, f, A, v, ways, back_areas(v, params, ways, code), (select_all(edges(v, params, ways), params, ways, code)).wrote, r, entered(f, regs, x.mem), to, w, l, t))), x) {
+    theorem routine_right({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), D: native::code::Native::Does(), v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params)), plan: Plan, vs: Vals(params), r: Left(ways), base, to: Linear, regs: Nat → Bits(64), x: View, slots: f.slots == plan_slots(plan)(0), ok: (finish_with(plan, v, params, ways, select_all(may, edges(v, params, ways), params, ways, code))).ok == true, h: Entry(own, f, may, A, base, to, routine_lines(finish_with(plan, v, params, ways, select_all(may, edges(v, params, ways), params, ways, code)), ways), regs, x), given: ParamsAt(A, params)(vs)((edges(v, params, ways)).first)((edges(v, params, ways)).areas)(first_words(append(v.kept, v.args), entered(f, regs, x.mem))), goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r)): Eventually(own, |w| Exists<Nat>(|l| Exists<Mach>(|t| Came(own, f, may, A, v, ways, back_areas(v, params, ways, code), (select_all(may, edges(v, params, ways), params, ways, code)).wrote, r, entered(f, regs, x.mem), to, w, l, t))), x) {
         let e = edges(v, params, ways);
-        let picked = select_all(e, params, ways, code);
+        let picked = select_all(may, e, params, ways, code);
         let d = finish_with(plan, v, params, ways, picked);
         let s = entered(f, regs, x.mem);
         let many = many_ways(ways);

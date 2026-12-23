@@ -44,22 +44,24 @@ namespace Native {
         bytes: List<Byte>,
         // The room that the routine takes on the stack, in words of eight bytes.
         slots: Nat,
-        // The buffers that it may change, and the ones that each way to return gives back.
+        // The numbers of the buffers that it may change, and of the ones that each way to
+        // return gives back. The buffers among the parameters are numbered in order.
         wrote: List<Nat>,
         back: Nat → List<Nat>
     }
 
     fn compile_with(plan: Plan, v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Compiled {
-        let picked = select_all(edges(v, params, ways), params, ways, code);
+        let wrote = changes(edges(v, params, ways), params, ways, code);
+        let picked = select_all(changing(wrote), edges(v, params, ways), params, ways, code);
         let d = finish_with(plan, v, params, ways, picked);
         let lines = routine_lines(d, ways);
-        Compiled::mk(and_then(d.ok, and_then(well_encoded(lines), leb(Succ(8 * d.slots), pow(2, 31)))), bytes_of_lines(lines), d.slots, picked.wrote, back_areas(v, params, ways, code))
+        Compiled::mk(and_then(d.ok, and_then(well_encoded(lines), and_then(all_may(changing(wrote), picked.wrote), leb(Succ(8 * d.slots), pow(2, 31))))), bytes_of_lines(lines), d.slots, wrote, back_areas(v, params, ways, code))
     }
 
     // A plan for the registers. Nothing is proved of it: `compile_with` tests it.
     fn choose_plan(v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Plan {
         let x = edges(v, params, ways);
-        plan_flow((select_all(x, params, ways, code)).code)(|l| wanted(x.ends(l))).given_(x.ends).plan(x.start)
+        plan_flow((select_all(changing(changes(x, params, ways, code)), x, params, ways, code)).code)(|l| wanted(x.ends(l))).given_(x.ends).plan(x.start)
     }
 
     fn compile(v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Compiled { compile_with(choose_plan(v, params, ways, code), v, params, ways, code) }
@@ -67,7 +69,7 @@ namespace Native {
     // The thread is at the first byte of the routine, in the lower half of the addresses.
     // The caller left `to` on the stack as the address to return to, and its buffers aren't
     // on the part of the stack that is the routine's.
-    struct Start(own: Rights, f: Frame(own), A: Areas(own, f, all_areas), base, to: Linear, bytes: List<Byte>, regs: Nat → Bits(64), v: View) {
+    struct Start(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), base, to: Linear, bytes: List<Byte>, regs: Nat → Bits(64), v: View) {
         at_: v.rip == base,
         there: Rights::Holds(own, base, bytes),
         low: Low(after_bytes(base, List::length(bytes))),
@@ -96,22 +98,27 @@ namespace Native {
     }
 
     // The arguments are where the convention says.
-    fn Given({ own: Rights }, { f: Frame(own) }, A: Areas(own, f, all_areas), v: Convention, params: List<Ty>, vs: Vals(params), s: Mach) → Sort { ParamsAt(A, params)(vs)(len(v.kept))(own_areas(params)(0))(first_words(append(v.kept, v.args), s)) }
+    fn Given({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), v: Convention, params: List<Ty>, vs: Vals(params), s: Mach) → Sort { ParamsAt(A, params)(vs)(len(v.kept))(own_areas(params)(0))(first_words(append(v.kept, v.args), s)) }
 
-    // The central theorem of the way down. If the program leaves by `r`, a call of the
+    // A call of the bytes with these arguments comes back with `r`, wherever the bytes and
+    // the stack are.
+    fn Answers(v: Convention, params: List<Ty>, ways: Ways(), c: Compiled, vs: Vals(params), r: Left(ways)) → Sort(1) { (own: Rights) → (f: Frame(own)) → (A: Areas(own, f, changing(c.wrote))) → f.slots == c.slots → (base, to: Linear) → (regs: Nat → Bits(64)) → (x: View) → Start(own, f, changing(c.wrote), A, base, to, c.bytes, regs, x) → Given(A, v, params, vs, entered(f, regs, x.mem)) → Eventually(own, |w| Exists<Nat>(|l| Exists<Mach>(|t| Came(own, f, changing(c.wrote), A, v, ways, c.back, c.wrote, r, entered(f, regs, x.mem), to, w, l, t))), x) }
+
+    // The central theorem of the way down: if the program leaves by `r`, a call of the
     // bytes comes back with `r`.
-    theorem compiled_right({ own: Rights }, f: Frame(own), A: Areas(own, f, all_areas), D: native::code::Native::Does(), v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params)), ok: (compile(v, params, ways, code)).ok == true, slots: f.slots == (compile(v, params, ways, code)).slots, vs: Vals(params), r: Left(ways), goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r), base, to: Linear, regs: Nat → Bits(64), x: View, h: Start(own, f, A, base, to, (compile(v, params, ways, code)).bytes, regs, x), given: Given(A, v, params, vs, entered(f, regs, x.mem))): Eventually(own, |w| Exists<Nat>(|l| Exists<Mach>(|t| Came(own, f, A, v, ways, (compile(v, params, ways, code)).back, (compile(v, params, ways, code)).wrote, r, entered(f, regs, x.mem), to, w, l, t))), x) {
+    theorem compiled_right(D: native::code::Native::Does(), v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params)), ok: (compile(v, params, ways, code)).ok == true, vs: Vals(params), r: Left(ways), goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r)): Answers(v, params, ways, compile(v, params, ways, code), vs, r) {
         let b = both_true(_, _, ok);
         let c = both_true(_, _, b.snd);
-        routine_right(f, A, D, v, params, ways, code, choose_plan(v, params, ways, code), vs, r, base, to, regs, x, slots, b.fst, Entry::mk(h.at_, code_there(own, base, _, c.fst, h.there), low_at(_, _, map_eq(after_bytes(base), _, _, flip(size_bytes(_))), h.low), h.sp, h.regs, h.kept, h.caller, h.back, h.apart), given, goes)
+        let d = both_true(_, _, c.snd);
+        let wrote = changes(edges(v, params, ways), params, ways, code);
+        have only: AllMay(changing(wrote), (select_all(changing(wrote), edges(v, params, ways), params, ways, code)).wrote) = all_may_right(_, _, d.fst);
+        |own, f, A, slots, base, to, regs, x, h, given| Eventually::weaken(routine_right(f, A, D, v, params, ways, code, choose_plan(v, params, ways, code), vs, r, base, to, regs, x, slots, b.fst, Entry::mk(h.at_, code_there(own, base, _, c.fst, h.there), low_at(_, _, map_eq(after_bytes(base), _, _, flip(size_bytes(_))), h.low), h.sp, h.regs, h.kept, h.caller, h.back, h.apart), given, goes), |w, g| match g {
+            ⟨l, t, came⟩ => ⟨l, t, Came::mk(came.home, came.results, came.way_, came.kept, |a, out| came.mem(a, |i, in_, has| out(i, only(i, in_), has)))⟩
+        })
     }
 
     // ## Functions
     fn compile_native({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Compiled { compile(system_v(n.routine.ways), n.routine.params, n.routine.ways, n.code) }
-
-    // A call of the bytes with these arguments comes back with `r`, wherever the bytes and
-    // the stack are.
-    fn Answers(v: Convention, params: List<Ty>, ways: Ways(), c: Compiled, vs: Vals(params), r: Left(ways)) → Sort(1) { (own: Rights) → (f: Frame(own)) → (A: Areas(own, f, all_areas)) → f.slots == c.slots → (base, to: Linear) → (regs: Nat → Bits(64)) → (x: View) → Start(own, f, A, base, to, c.bytes, regs, x) → Given(A, v, params, vs, entered(f, regs, x.mem)) → Eventually(own, |w| Exists<Nat>(|l| Exists<Mach>(|t| Came(own, f, A, v, ways, c.back, c.wrote, r, entered(f, regs, x.mem), to, w, l, t))), x) }
 
     theorem once_goes(D: native::code::Native::Does(), f: Routine, body: Option<Native::Code(f.ways, Table::of_list(f.params))>, c: Native::Code(f.ways, Table::of_list(f.params)), p: body == Some(c), vs: Vals(f.params), r: Left(f.ways), h: RunsOnce(D, f, body, vs, r)): Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r) { eq_subst_r(|b: Option<Native::Code(f.ways, Table::of_list(f.params))>| RunsOnce(D, f, b, vs, r), p, h) }
 
@@ -120,7 +127,7 @@ namespace Native {
         |own, f, A, slots, base, to, regs, x, start_, given| match h {
             ⟨depth, runs_⟩ => match depth generalizing (runs_) {
                 Zero => false_elim(runs_),
-                Succ(depth) => compiled_right(f, A, RunsTo(p, depth), system_v(n.routine.ways), n.routine.params, n.routine.ways, n.code, ok, slots, vs, r, once_goes(RunsTo(p, depth), n.routine, _, n.code, found, vs, r, runs_), base, to, regs, x, start_, given)
+                Succ(depth) => compiled_right(RunsTo(p, depth), system_v(n.routine.ways), n.routine.params, n.routine.ways, n.code, ok, vs, r, once_goes(RunsTo(p, depth), n.routine, _, n.code, found, vs, r, runs_))(own, f, A, slots, base, to, regs, x, start_, given)
             }
         }
     }
