@@ -57,9 +57,11 @@ namespace Native {
 
     // The meaning of calls, when `D` is what the routines do, and `sums` says of each which
     // buffers it changes and gives back.
-    fn calls_of({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), D: native::code::Native::Does(), sums: Routine → Summary) → Calls { Calls::mk(λ c xs m Q => Pair<call_fits(may, sums, c) = true, Exists<Vals(c.f.params)>(λ vs => Exists<Left(c.f.ways)>(λ r => MayCall(own, f, may, A, D, sums(c.f), c, xs, m, Q, vs, r)))>, λ c xs m P Q h g => match g.snd {
-        ⟨vs, r, go⟩ => (g.fst, ⟨vs, r, MayCall::mk(go.does, go.given, λ ys m' l back => h(ys, m', go.then(ys, m', l, back)))⟩)
-    }) }
+    fn calls_of({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), D: native::code::Native::Does(), sums: Routine → Summary) → Calls {
+        Calls::mk(λ c xs m Q => Pair<call_fits(may, sums, c) = true, Exists<Vals(c.f.params)>(λ vs => Exists<Left(c.f.ways)>(λ r => MayCall(own, f, may, A, D, sums(c.f), c, xs, m, Q, vs, r)))>, λ c xs m P Q h g => match g.snd {
+            ⟨vs, r, go⟩ => (g.fst, ⟨vs, r, MayCall::mk(go.does, go.given, λ ys m' l back => h(ys, m', go.then(ys, m', l, back)))⟩)
+        })
+    }
 
     // ## The results
     theorem descs_shown({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, s: Mach, us: List<Ty>): (vs: Vals(us)) → (base: Nat) → (areas: List<Nat>) → after_params(us)(base) <= n → ParamsAt(A, us)(vs)(base)(areas)(s) → ArgsShown(A, n, us)(vs)(descs_from(us)(base, areas))(s) {

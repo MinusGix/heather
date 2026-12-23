@@ -249,8 +249,8 @@ namespace Native {
             repeat(_) with (body) => λ k to next => body(k, _, next_in(next))
         }
     }
-    theorem place_size<I, C, S>(own: Rights, base: Linear, { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) }, z: Sizes<I, C, S>(own, base, m, w), f: Native::Flow<I, C>): SizeIs(place(z.ins, z.test, z.lines, w.test, w.cond, f), flow_size(z.ins, z.test, f)) { lines_sized(z.ins, z.test, z.lines, w.test, w.cond, z.ins_right, z.test_right, f) }
 
+    theorem place_size<I, C, S>(own: Rights, base: Linear, { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) }, z: Sizes<I, C, S>(own, base, m, w), f: Native::Flow<I, C>): SizeIs(place(z.ins, z.test, z.lines, w.test, w.cond, f), flow_size(z.ins, z.test, f)) { lines_sized(z.ins, z.test, z.lines, w.test, w.cond, z.ins_right, z.test_right, f) }
 
     // ## The parts are joined
     fn NextAt(next: Option<Nat>, to: Nat → Nat, end: Nat) → Sort {
