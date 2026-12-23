@@ -289,8 +289,6 @@ struct About {
     /// can change it.
     holes: bool,
 }
-/// From this many terms on, equal ones have equal IDs.
-const SHARED: usize = 128;
 
 /// What [Arena::aside] keeps.
 pub(super) struct Aside {
@@ -550,10 +548,6 @@ impl Arena {
         }
     }
 
-    #[inline]
-    pub(super) fn sharing(&self) -> bool {
-        self.nodes.len() >= SHARED
-    }
     pub fn small(&self) -> bool {
         self.nodes.capacity() <= 1024 && self.watches.capacity() <= 1024
     }
@@ -684,6 +678,8 @@ impl Arena {
         };
         self.put(n)
     }
+    /// The ID of a term. Equal terms have equal IDs, from the first one on, so
+    /// what is found doesn't depend on how many there are.
     pub fn put(&mut self, node: Node) -> Result<ExprId> {
         match node {
             Nat => return Ok(ExprId::NAT),
@@ -696,10 +692,8 @@ impl Arena {
                 .try_into()
                 .map_err(|_| "expression overflow")?,
         );
-        if self.sharing() {
-            let old = self.share(node, id);
-            if old != id { return Ok(old); }
-        }
+        let old = self.share(node, id);
+        if old != id { return Ok(old); }
         let (loose, free) = if let Var(i) = node { (i.saturating_add(1), 1 << i.min(63)) } else { (0, 0) };
         let mut about = About { free, loose, holes: matches!(node, Meta(_)) };
         node.map(|x, bind| {
@@ -729,7 +723,7 @@ impl Arena {
     #[inline(never)]
     fn share(&mut self, node: Node, id: ExprId) -> ExprId {
         if self.shared_used * 2 >= self.shared.len() {
-            let size = (self.nodes.len() * 4).next_power_of_two().max(1 << 10);
+            let size = (self.nodes.len() * 4).next_power_of_two().max(1 << 8);
             self.shared.clear();
             self.shared.resize(size, (0, ExprId(0)));
             self.shared_used = 0;
@@ -741,8 +735,7 @@ impl Arena {
     /// is the first to go, so nothing was put further along because of it, and
     /// its slot is simply free again.
     fn unshare(&mut self, n: usize) {
-        if n < SHARED {
-            // The next few terms won't be in it, so it has to be made again.
+        if n == 0 {
             self.shared.clear();
             self.shared_used = 0;
             return
@@ -819,14 +812,6 @@ impl Arena {
         self.normal.clear();
         Ok(())
     }
-    /// From here on, equal terms made by [Self::put] have equal IDs.
-    pub fn share_from_here(&mut self) {
-        while !self.sharing() {
-            self.nodes.push(Nat);
-            self.about.push(About::default());
-        }
-    }
-
     /// Put several terms in for variables, or rename variables. What that does
     /// to a part is only remembered until it is done, unlike for a single term.
     fn rewrite(&mut self, x: ExprId, d: usize, op: Op<'_>) -> Result<ExprId> {
@@ -856,7 +841,7 @@ impl Arena {
         }
         let original = self.get(x);
         // Looking up what a variable became takes longer than doing it.
-        let sharing = self.sharing() && !matches!(original, Var(_));
+        let sharing = !matches!(original, Var(_));
         let at = |kind: u64, n: u32| Some((kind << 32 | u64::from(n), u64::from(x.0) << 32 | u64::from(cut)));
         let key = match op {
             Op::Shift(n) if sharing => at(0, n),
@@ -1426,7 +1411,7 @@ impl Arena {
         Ok(Some(seen.len()))
     }
     /// Whether two terms are written the same, seeing through solved
-    /// metavariables. Copies of a term needn't share an ID, and unfolding
+    /// metavariables. Those give one term several IDs, and unfolding
     /// both can cost millions of steps. Gives up on very large terms.
     pub(super) fn alike(&mut self, a: ExprId, b: ExprId) -> Result<bool> {
         const VISITS: usize = 4096;
@@ -1956,11 +1941,13 @@ mod tests {
         let nat = a.put(Nat)?;
         let ty = a.put(Pi(nat, nat))?;
         let f = a.fresh(&[], ty)?;
-        let x = a.put(Var(0))?;
-        let y = a.put(Var(0))?;
+        let x = a.put(Zero)?;
+        assert_eq!(x, a.put(Zero)?);
+        // Only a filled hole gives the same term another ID.
+        let y = a.fresh(&[], nat)?;
+        a.unify(y, x)?;
         let lhs = a.put(App(f, x))?;
         let rhs = a.put(App(f, y))?;
-        assert_ne!(x, y);
         assert_ne!(lhs, rhs);
         a.unify(lhs, rhs)?;
         assert_eq!(a.zonk(f)?, f);
@@ -2220,23 +2207,28 @@ mod scaling {
     fn copies_are_equal_without_unfolding() -> Result<()> {
         let mut a = Arena::default();
         a.reset();
-        let copy = |a: &mut Arena, n| {
+        let count = |a: &mut Arena, n| {
             let nat = a.put(Nat)?;
             let motive = a.put(Lam(nat, nat))?;
             let zero = a.put(Zero)?;
             let ih = a.put(Var(0))?;
             let step = a.put(Lam(nat, ih))?;
             let step = a.put(Lam(nat, step))?;
-            let n = a.put(Lit(n))?;
             a.put(ElimNat(motive, zero, step, n))
         };
-        // Evaluating either would take a million steps.
-        let (x, y) = (copy(&mut a, 1_000_000)?, copy(&mut a, 1_000_000)?);
+        // Evaluating either would take a million steps. A filled hole makes
+        // the second a copy with another ID.
+        let (nat, n) = (a.put(Nat)?, a.put(Lit(1_000_000))?);
+        let hole = a.fresh(&[], nat)?;
+        a.unify(hole, n)?;
+        let (x, y) = (count(&mut a, n)?, count(&mut a, hole)?);
+        assert_eq!(x, count(&mut a, n)?);
         assert_ne!(x, y);
         a.levels.fuel = 100;
         a.unify(x, y)?;
         // Terms written differently are still evaluated.
-        let (x, y) = (copy(&mut a, 3)?, copy(&mut a, 4)?);
+        let (three, four) = (a.put(Lit(3))?, a.put(Lit(4))?);
+        let (x, y) = (count(&mut a, three)?, count(&mut a, four)?);
         a.levels.fuel = 1000;
         a.unify(x, y)
     }

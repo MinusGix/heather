@@ -69,9 +69,7 @@ impl Arena {
         }
         let node = self.get(x);
         let y = match node {
-            // Keep small declarations contiguous. Large telescopes reuse
-            // the same indices across many projections and applications.
-            Var(i) if self.sharing() && (i as usize) < module.vars.len() => return Ok(module.vars[i as usize]),
+            Var(i) if (i as usize) < module.vars.len() => return Ok(module.vars[i as usize]),
             Var(i) => module.db.get_mut().var(i),
             Global(i, 0) => module.db.get_mut().constant(i, &[]),
             Global(i, args) | Rec(i, args) => {
