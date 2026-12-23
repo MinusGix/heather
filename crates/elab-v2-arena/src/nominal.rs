@@ -1178,6 +1178,50 @@ impl Elab<'_, '_> {
         Ok(changed)
     }
 
+    // The value among several that every recursive call takes a part of, which
+    // the tests start with. Tests in another order could not give the result.
+    fn descending(&self, positions: &[usize], arms: &[s::Node<s::Arm>]) -> Result<Option<usize>> {
+        let (Some((h, scrutinee)), Some(last)) = (self.function, arms.last()) else { return Ok(None) };
+        let nodes = &self.ast.exprs[scrutinee.0 as usize + 1..=last.kind.body.0 as usize];
+        let is = |id: Index, sym| matches!(&self.ast[id].kind, X::Path(path) if path.len() == 1 && path[0].kind == sym);
+        let calls: Vec<_> = nodes.iter().filter_map(|n| match &n.kind {
+            X::Call(f, args) if is(*f, h.name.kind) => Some((n.span, args)),
+            _ => None,
+        }).collect();
+        if calls.is_empty() { return Ok(None) }
+        for (column, &pos) in positions.iter().enumerate() {
+            let mut all = true;
+            for &(span, args) in &calls {
+                let arm = arms.iter().find(|a| {
+                    let body = self.ast[a.kind.body].span;
+                    body.start <= span.start && span.end <= body.end
+                });
+                let Some(Pattern::Tuple(ps)) = arm.map(|a| &self.ast[a.kind.pat].kind) else { all = false; break };
+                let mut todo = match ps.get(column).map(|&p| &self.ast[p].kind) {
+                    Some(Pattern::Path(_, Some(fields))) => fields.clone(),
+                    _ => vec![],
+                };
+                let mut parts = vec![];
+                while let Some(p) = todo.pop() {
+                    match &self.ast[p].kind {
+                        Pattern::Path(_, Some(fields)) | Pattern::Tuple(fields) => todo.extend(fields),
+                        Pattern::Path(path, None) if let [name] = path.as_slice() => parts.push(name.kind),
+                        _ => {}
+                    }
+                }
+                let (inputs, _) = self.recursive_inputs(h, args)?;
+                all &= inputs.get(pos).copied().flatten().is_some_and(|x| {
+                    let mut x = strip_wrappers(self.ast, x);
+                    // A part that is a function gives a part at each argument.
+                    while let X::Call(f, _) = &self.ast[x].kind { x = strip_wrappers(self.ast, *f) }
+                    parts.iter().any(|&p| is(x, p))
+                });
+            }
+            if all { return Ok(Some(pos)) }
+        }
+        Ok(None)
+    }
+
     // `match (a, b) { (p, q) => e, _ => f }` tests the values together, in
     // the order of the arms. A value that is not a local variable is bound
     // first, so every column of the matrix is a context position.
@@ -1246,6 +1290,7 @@ impl Elab<'_, '_> {
         };
         let first = rows.first().and_then(|r| r.columns.iter().find(|c| !open.contains(&c.0))).map(|c| c.0);
         if let (None, Some(e)) = (first, unsettled) { return Err(e) }
+        let first = if matrix.recursive && first.is_some() { self.descending(&positions, arms)?.or(first) } else { first };
         let mut result = if let Some(pos) = first {
             self.split_together(scrutinee, pos, rows, inner, &mut matrix, d)?
         } else {

@@ -63,7 +63,10 @@ fn matches_on_several_values() {
 fn several_values_are_still_checked() {
     refuse(&format!("{COLOR}{}", r#"fn f(a, b: C) -> Nat { match (a, b) { (_, _) => 1, (red, red) => 2 } }"#), "duplicate arm or unreachable pattern");
     refuse(&format!("{COLOR}{}", r#"fn f(a, b: C) -> Nat { match (a, b) { (red, _) => 1, (_, red) => 2 } }"#), "missing arm");
-    refuse(&format!("{LIST}{}", r#"fn f(xs, ys: L<Nat>) -> Nat { match (xs, ys) { (cons(_, _), cons(_, r)) => f(xs, r), _ => 0 } }"#), "expected recursive child");
+    // It is enough that one of the values gets smaller.
+    accept(&format!("{LIST}{}", r#"fn f(xs, ys: L<Nat>) -> Nat { match (xs, ys) { (cons(_, _), cons(_, r)) => Succ(f(xs, r)), _ => 0 } }
+        theorem t(a, b: Nat, xs, ys: L<Nat>): f(cons(a, xs), cons(b, ys)) == Succ(f(cons(a, xs), ys)) { Refl() }"#));
+    refuse(&format!("{LIST}{}", r#"fn f(xs, ys: L<Nat>) -> Nat { match (xs, ys) { (cons(_, _), cons(_, r)) => f(xs, ys), _ => 0 } }"#), "expected recursive child");
 }
 
 #[test]
