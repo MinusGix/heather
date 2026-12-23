@@ -44,6 +44,12 @@ button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--s1); o
 .flag { color: var(--bad); } svg { display: block; width: 100%; height: auto; overflow: visible; } svg text { fill: var(--ink-2); font-size: 11px; }
 #tip { position: fixed; pointer-events: none; background: var(--surface); border: 1px solid var(--ring); box-shadow: 0 4px 16px rgba(0,0,0,.16); border-radius: 8px; padding: 8px 11px; font-size: 12.5px; max-width: 360px; z-index: 9; display: none; }
 #tip b { font-weight: 600; } #tip td { border: 0; padding: 1px 10px 1px 0; }
+.link { border: 0; background: none; padding: 0; color: inherit; font: inherit; text-align: left; text-decoration: underline; text-decoration-color: var(--axis); text-underline-offset: 3px; cursor: pointer; }
+.link:hover { text-decoration-color: currentColor; }
+.crumbs { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; margin: 0 0 12px; font-size: 15px; } .crumbs > :last-child { font-weight: 600; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; align-items: start; }
+.tree td { white-space: nowrap; padding: 3px 14px 3px 0; } .tree td.what { width: 100%; max-width: 0; overflow: hidden; text-overflow: ellipsis; font: 12.5px ui-monospace, "SF Mono", Menlo, Consolas, monospace; } .tree .fold { display: inline-block; width: 16px; border: 0; background: none; padding: 0; color: var(--ink-2); }
+input[type=search] { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--ring); border-radius: 7px; padding: 4px 10px; min-width: 240px; }
 .note { border-left: 3px solid var(--s4); padding: 6px 12px; margin: 12px 0; background: var(--surface); }
 </style>
 </head>
@@ -75,7 +81,7 @@ const GROUPS = ["read files", "parse", "imports", "elaborate", "tactics", "kerne
 const colour = g => `var(--s${GROUPS.indexOf(g) + 1})`;
 const group = (name, detail) => name === "read files" || name === "parse" || name === "write cache" ? name
   : name === "tactic" || name === "copy for tactics" ? "tactics"
-  : name === "kernel" ? (detail === "imports" ? "imports" : "kernel")
+  : name === "kernel" ? (detail === "imports" ? "imports" : "kernel") : name === "kernel imports" ? "imports"
   : /import|read cache|copy for a helper/.test(name) ? "imports" : "elaborate";
 const phaseName = (name, detail) => name === "tactic" ? "by " + detail : name === "kernel" ? "kernel: " + detail : name + (detail ? ": " + detail : "");
 function groups(profile) { const out = Object.fromEntries(GROUPS.map(g => [g, 0])); for (const [, name, detail, , own] of profile.phases) out[group(name, detail)] += own / 1e9; return out; }
@@ -94,7 +100,7 @@ function tile(label, value, key, part, sub) {
 }
 tile("Standard library, cold", seconds(std.cold.wall), "std, cold", "wall", `${std.lines.toLocaleString("en")} lines`);
 tile("Nothing changed", seconds(std.warm.wall), "std, warm", "wall", "should be next to nothing");
-if (std["edit a leaf"]) tile("After an edit to one file", seconds(std["edit a leaf"].wall), "std, edit a leaf", "wall", "that nothing imports");
+if (std["edit one file"]) tile("After an edit to one file", seconds(std["edit one file"].wall), "std, edit one file", "wall", `that almost nothing imports: ${std["edit one file"].modules} modules checked`);
 if (std["one core"]) tile("Cold on one core", seconds(std["one core"].wall), "std, one core", "wall", `${Math.round(std.lines / std["one core"].wall).toLocaleString("en")} lines a second`);
 if (std.cold.instructions) tile("Instructions for one line", big(std.cold.instructions / std.lines), "std, cold", "instructions", "of source, on average");
 tile("Memory, cold", memory(std.cold.peak), "std, cold", "peak", "at its highest");
@@ -102,7 +108,7 @@ tile("Memory, cold", memory(std.cold.peak), "std, cold", "peak", "at its highest
 // ---- How long things take.
 el(`<h2>How long things take</h2>`);
 el(`<p class="quiet">Cold means an empty cache, warm that nothing changed. The core is <code>std/num/nat</code>, which nearly everything imports.</p>`);
-const waits = el(`<div></div>`), MODES = ["cold", "one core", "warm", "edit a comment", "edit a leaf", "edit the core"];
+const waits = el(`<div></div>`), MODES = ["cold", "one core", "warm", "edit a comment", "edit one file", "edit the core"];
 const UNITS = { Seconds: c => seconds(c.wall), "CPU time": c => seconds(c.cpu), Instructions: c => big(c.instructions), Memory: c => memory(c.peak) };
 let waitTable; choices(waits, Object.keys(UNITS), unit => {
   waitTable?.remove(); const show = UNITS[unit], modes = MODES.filter(m => Object.values(run.parts).some(p => p[m]));
@@ -115,6 +121,8 @@ let waitTable; choices(waits, Object.keys(UNITS), unit => {
 // ---- Where the time goes.
 el(`<h2>Where the time goes</h2>`);
 el(`<p class="quiet">The time of all threads together. Each phase counts without the phases inside it: a tactic that asks the kernel doesn't include the kernel's answer.</p>`);
+const againOf = p => p?.again?.[1] ? `${(100 * p.again[0] / p.again[1]).toFixed(0)}%` : null;
+if (againOf(std["cold profile"])) el(`<p class="quiet">A declaration that finds something missing is started again. What came before took ${againOf(std["cold profile"])} of the time for declarations in a cold check of the standard library${againOf(std["edit profile"]) ? `, and ${againOf(std["edit profile"])} after an edit to one file` : ""}.</p>`);
 const where = el(`<div class="card"></div>`);
 el(`<div class="legend">${GROUPS.map(g => `<span><i style="background:${colour(g)}"></i>${g}</span>`).join("")}</div>`, where);
 const rows = el(`<div class="rowed"></div>`, where);
@@ -151,6 +159,101 @@ function timeline(box, p, n, mode) {
     tip.innerHTML = `<b>${esc(i.name)}</b>${i.helps ? ", another thread helping" : ""}<br>${seconds((i.e - i.s) / 1e9)}<table>${Object.entries(i.own).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${seconds(v / 1e9)}</td></tr>`).join("")}</table>`;
     tip.style.display = "block"; tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px"; tip.style.top = Math.min(e.clientY + 16, innerHeight - tip.offsetHeight - 8) + "px"; });
   svg.addEventListener("pointerleave", () => tip.style.display = "none");
+}
+
+// ---- From a part of the library down to one declaration.
+const table = (head, lines, parent, more = "") => el(`<div class="card scroll ${more}"><table><thead><tr>${head.map(([h, n]) => `<th${n ? ' class="n"' : h ? "" : ' style="width:22%;min-width:90px"'}>${h}</th>`).join("")}</tr></thead><tbody>${lines.map(r => `<tr>${r.map((c, i) => `<td${head[i]?.[1] ? ' class="n"' : head[i]?.[2] ? ` class="${head[i][2]}"` : ""}>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`, parent);
+const barOf = (x, top, g) => `<span class="bar" style="width:${Math.max(0, 100 * x / (top || 1)).toFixed(1)}%;min-width:1px;background:${g ? colour(g) : "var(--s1)"}"></span>`;
+const link = (at, text) => `<button class="link" data-at="${esc(JSON.stringify(at))}">${text}</button>`;
+el(`<h2 id="apart">Down to one declaration</h2>`);
+el(`<p class="quiet">Pick a part of the library, then a module, then a declaration. All of it is from the cold check.</p>`);
+const apart = el(`<div></div>`);
+// For each part, its modules: what each took by group, with the threads that helped.
+const modulesOf = Object.fromEntries(Object.entries(run.parts).map(([n, p]) => { const q = p["cold profile"], out = {};
+  for (const [name, s, e, own] of [...q.modules, ...q.helped]) { const m = out[name] ??= { name, by: {}, own: {}, total: 0, count: 0 };
+    for (const [k, v] of Object.entries(own)) if (!k.startsWith("wait")) { m.own[k] = (m.own[k] ?? 0) + v; m.by[group(k)] = (m.by[group(k)] ?? 0) + v; m.total += v; } }
+  for (const d of q.declarations) if (out[d[2]]) out[d[2]].count++;
+  for (const [k, r] of Object.entries(q.rest ?? {})) if (out[k]) out[k].count += r[0];
+  return [n, out]; }));
+let wanted = "everything", filter = "";
+function open(at, scroll) {
+  apart.replaceChildren(); const [part, module, declaration] = at, p = run.parts[part]["cold profile"];
+  const crumbs = el(`<div class="crumbs"></div>`, apart);
+  [part, module, declaration].filter(x => x).forEach((x, i, all) => { if (i) el(`<span class="quiet">›</span>`, crumbs); el(i + 1 < all.length ? link(at.slice(0, i + 1), esc(x)) : `<span>${esc(x)}</span>`, crumbs); });
+  if (declaration) showDeclaration(part, module, declaration, p); else if (module) showModule(part, module, p); else showPart(part);
+  if (scroll) document.getElementById("apart").scrollIntoView();
+}
+function showPart(part) {
+  const bar = el(`<div class="controls"></div>`, apart);
+  for (const n of Object.keys(run.parts)) { const b = el(`<button aria-pressed="${n === part}">${n}</button>`, bar); b.onclick = () => go([n]); }
+  const find = el(`<input type="search" placeholder="Find a module or declaration" aria-label="Find a module or declaration" value="${esc(filter)}">`, bar);
+  let body; choices(apart, ["everything", ...GROUPS], g => { wanted = g; draw(); }, wanted);
+  find.oninput = () => { filter = find.value; draw(); };
+  function draw() {
+    body?.remove(); body = el(`<div></div>`, apart); const all = Object.values(modulesOf[part]), cost = m => wanted === "everything" ? m.total : m.by[wanted] ?? 0, words = filter.toLowerCase();
+    const list = all.filter(m => m.name.toLowerCase().includes(words) && cost(m)).sort((a, b) => cost(b) - cost(a)), top = cost(list[0] ?? { by: {} }), total = sum(all.map(cost));
+    const found = words ? run.parts[part]["cold profile"].declarations.filter(d => d[3].toLowerCase().includes(words)).slice(0, 25) : [];
+    if (found.length) { declarations(part, found, body); el(`<div style="height:12px"></div>`, body); }
+    if (!list.length) return el(`<p class="quiet">${found.length ? "" : "Nothing here has that in its name, among modules and all but the quickest declarations."}</p>`, body);
+    table([["Module"], [""], [wanted === "everything" ? "Time" : `In ${wanted}`, 1], ["Share", 1], ["Declarations", 1], ["Mostly"]], list.slice(0, 40).map(m => [link([part, m.name], esc(m.name)), barOf(cost(m), top, wanted === "everything" ? null : wanted), seconds(cost(m) / 1e9), (100 * cost(m) / total).toFixed(1) + "%", m.count.toLocaleString("en"),
+      Object.entries(m.own).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${esc(k)} ${seconds(v / 1e9)}`).join(", ")]), body);
+    if (list.length > 40) el(`<p class="quiet" style="margin-top:8px">The first 40 of ${list.length} modules. Type to find others.</p>`, body);
+  }
+}
+const hasTree = (part, m, d) => (run.parts[part].trees ?? []).find(t => t.module === m && t.name === d);
+function declarations(part, rows, parent, rest) {
+  table([["Declaration"], ["Time", 1], ["Kernel", 1], ["Elaborator steps", 1], ["Kernel steps", 1], ["Tree"]], [...rows.map(([t, k, m, d, es, ks]) => [link([part, m, d], `<code>${esc(d)}</code>`), seconds(t / 1e9), seconds(k / 1e9), big(es), big(ks), hasTree(part, m, d) ? "yes" : ""]),
+    ...(rest ? [[`<span class="quiet">${rest[0].toLocaleString("en")} more, each quick</span>`, seconds(rest[1] / 1e9), seconds(rest[2] / 1e9), big(rest[3]), big(rest[4]), ""]] : [])], parent);
+}
+function showModule(part, module, p) {
+  const m = modulesOf[part][module], own = Object.entries(m.own).sort((a, b) => b[1] - a[1]).filter(([, v]) => v > .003 * m.total);
+  el(`<p class="quiet">${seconds(m.total / 1e9)} of work, in <code>${esc((part === "c0" ? "lib/c0/" : "lib/") + module.replaceAll("::", "/") + ".hthr")}</code>.</p>`, apart);
+  table([["Phase"], [""], ["Time", 1], ["Share", 1]], own.map(([k, v]) => [esc(k), barOf(v, own[0][1], group(k)), seconds(v / 1e9), (100 * v / m.total).toFixed(0) + "%"]), apart);
+  el(`<div style="height:12px"></div>`, apart);
+  declarations(part, p.declarations.filter(d => d[2] === module), apart, p.rest?.[module]);
+}
+function showDeclaration(part, module, name, p) {
+  const t = hasTree(part, module, name), d = p.declarations.find(d => d[2] === module && d[3] === name), file = (part === "c0" ? "lib/c0/" : "lib/") + module.replaceAll("::", "/") + ".hthr";
+  if (d) el(`<p class="quiet">${seconds(d[0] / 1e9)} in the cold check, ${seconds(d[1] / 1e9)} of it in the kernel. ${big(d[4])} steps of the elaborator, ${big(d[5])} of the kernel.</p>`, apart);
+  if (!t) return el(`<div class="note">Only the slowest declarations are taken apart in advance. For this one, run <code>scripts/perf why '${esc(name)}' ${esc(file)}</code></div>`, apart);
+  const pct = x => (100 * x / t.time).toFixed(0) + "%";
+  el(`<p>Checked again alone, it took ${seconds(t.time / 1e9)}. <b>${pct(t.lost[1])}</b> went to ${t.lost[0].toLocaleString("en")} parts that failed or were undone.${t.asked ? ` The kernel was asked ${t.asked.toLocaleString("en")} questions, <b>${t.again[0].toLocaleString("en")}</b> of them again, which took ${pct(t.again[1])}.` : ""}</p>`, apart);
+  const box = el(`<div class="card scroll tree" style="margin-bottom:12px"><table><thead><tr><th>What was done</th><th class="n">Time</th><th class="n">Its own</th><th class="n">Steps: elaborator</th><th class="n">kernel</th></tr></thead><tbody></tbody></table></div>`, apart).querySelector("tbody"), closed = new Set();
+  const heavy = t.rows.map(r => r[2]), parents = t.rows.map((r, i) => { for (let j = i - 1; j >= 0; j--) if (t.rows[j][0] < r[0]) return j; return -1; });
+  // Open what leads to a tenth of the time.
+  t.rows.forEach((r, i) => { if (parents.includes(i) && !t.rows.some((q, j) => parents[j] === i && heavy[j] >= .1 * t.time)) closed.add(i); });
+  const draw = () => { box.replaceChildren(); t.rows.forEach(([depth, text, time, own, es, ks], i) => {
+    for (let j = parents[i]; j >= 0; j = parents[j]) if (closed.has(j)) return;
+    const has = parents.includes(i), bad = /— (FAILED|undone)/.test(text), tr = document.createElement("tr");
+    tr.innerHTML = `<td class="what" title="${esc(text)}" style="padding-left:${depth * 14}px">${has ? `<button class="fold" aria-expanded="${!closed.has(i)}" aria-label="${closed.has(i) ? "Open" : "Close"}">${closed.has(i) ? "▸" : "▾"}</button>` : `<span class="fold"></span>`}${esc(text).replace(/— (FAILED.*|undone)$/, `<span class="${bad ? "flag" : ""}">— $1</span>`)}</td><td class="n">${seconds(time / 1e9)} <span class="quiet">${pct(time)}</span></td><td class="n">${own == null ? "" : seconds(own / 1e9)}</td><td class="n">${es ? big(es) : ""}</td><td class="n">${ks ? big(ks) : ""}</td>`;
+    if (has) tr.querySelector("button").onclick = () => { closed.has(i) ? closed.delete(i) : closed.add(i); draw(); };
+    box.append(tr); }); };
+  draw();
+  const all = sum(t.opened.map(o => o[1]));
+  if (all) { el(`<h3 style="margin:16px 0 4px">What the kernel opened</h3>`, apart); el(`<p class="quiet">The steps from opening a definition until it opened the next one.</p>`, apart);
+    table([["Definition"], [""], ["Steps", 1], ["Times", 1], ["For"]], t.opened.map(([n, s, k, doing]) => [`<code>${esc(n)}</code>`, barOf(s, t.opened[0][1], "kernel"), big(s), k.toLocaleString("en"), Object.entries(doing).sort((a, b) => b[1] - a[1]).map(([w, v]) => esc(w) + (Object.keys(doing).length > 1 ? ` ${(100 * v / (s || 1)).toFixed(0)}%` : "")).join(", ")]), apart); }
+}
+// The address says what is shown, so that "back" works and a view can be linked.
+const parsed = () => { const at = decodeURIComponent(location.hash.slice(1)).split("|"); return modulesOf[at[0]] && (!at[1] || modulesOf[at[0]][at[1]]) ? at : null; };
+const go = at => { const h = "#" + encodeURIComponent(at.join("|")); if (location.hash === h) open(at, true); else location.hash = h; };
+addEventListener("hashchange", () => { const at = parsed(); if (at) open(at, true); });
+document.addEventListener("click", e => { const b = e.target.closest?.("[data-at]"); if (b) go(JSON.parse(b.dataset.at)); });
+open(parsed() ?? [Object.keys(run.parts)[0]]);
+
+// ---- The Rust functions.
+if (run.functions?.length) {
+  el(`<h2>Which functions</h2>`);
+  el(`<p class="quiet">Where the processor was, sampled in all threads. Pick a function to see who calls it and where its time goes. Of a function that calls itself, only the outermost call counts.</p>`);
+  const box = el(`<div></div>`); let body, sort = "Its own time";
+  choices(box, run.functions.map(f => f.what), what => {
+    body?.remove(); body = el(`<div></div>`, box); const f = run.functions.find(f => f.what === what), of = Object.fromEntries(f.functions.map(r => [r[0], r])), share = x => (100 * x).toFixed(1) + "%", fn = n => of[n] ? `<button class="link" data-fn="${esc(n)}"><code>${esc(n)}</code></button>` : `<code>${esc(n)}</code>`;
+    const one = el(`<div></div>`, body), all = el(`<div></div>`, body); let listed;
+    choices(all, ["Its own time", "With what it calls"], how => { sort = how; listed?.remove(); const k = how === "Its own time" ? 1 : 2, ours = f.functions.filter(r => k === 1 || /^(elab|kernel|modules|syntax|store|omega|tactics|k1|cli|trace)::/.test(r[0])).sort((a, b) => b[k] - a[k]).slice(0, 40);
+      listed = table([["Function"], [""], ["Its own", 1], ["With what it calls", 1]], ours.map(r => [fn(r[0]), barOf(r[k], ours[0][k]), share(r[1]), share(r[2])]), all); }, sort);
+    const pick = n => { one.replaceChildren(); const r = of[n]; el(`<h3 style="margin:4px 0"><code>${esc(n)}</code></h3>`, one); el(`<p class="quiet">${share(r[2])} of the time with what it calls, ${share(r[1])} itself.</p>`, one); const two = el(`<div class="pair" style="margin-bottom:16px"></div>`, one);
+      for (const [title, rows] of [["Called by", f.callers[n]], ["Where it goes", f.callees[n]]].map(([t, rows]) => [t, rows.filter(r => r[1] >= .0005)])) table([[title], [""], ["Share of all", 1]], rows.map(([k, v]) => [k === "(itself)" ? `<span class="quiet">itself</span>` : fn(k), barOf(v, r[2]), share(v)]), two); };
+    body.addEventListener("click", e => { const b = e.target.closest("[data-fn]"); if (b) { pick(b.dataset.fn); one.scrollIntoView({ block: "nearest" }); } });
+  });
 }
 
 // ---- Slopes.
@@ -200,7 +303,7 @@ const list = (head, lines) => el(`<div class="card scroll"><table><thead><tr>${h
 const profiles = Object.entries(run.parts).map(([n, p]) => [n, p["cold profile"]]);
 choices(slow, ["Declarations", "Modules", "Tactics", ...(run.tests ? ["Tests"] : [])], what => {
   slowTable?.remove();
-  if (what === "Declarations") slowTable = list([["Declaration"], ["Module"], ["Time", 1], ["Kernel", 1]], profiles.flatMap(([, p]) => p.declarations).sort((a, b) => b[0] - a[0]).slice(0, 40).map(([t, k, m, d]) => [`<code>${esc(d)}</code>`, esc(m), seconds(t / 1e9), seconds(k / 1e9)]));
+  if (what === "Declarations") slowTable = list([["Declaration"], ["Module"], ["Time", 1], ["Kernel", 1]], profiles.flatMap(([, p]) => p.declarations).sort((a, b) => b[0] - a[0]).slice(0, 40).map(([t, k, m, d]) => [link([profiles.find(([, p]) => p.declarations.some(x => x[2] === m && x[3] === d))[0], m, d], `<code>${esc(d)}</code>`), esc(m), seconds(t / 1e9), seconds(k / 1e9)]));
   if (what === "Modules") slowTable = list([["Module"], ["Time", 1], ["Mostly"]], profiles.flatMap(([, p]) => p.modules).sort((a, b) => (b[2] - b[1]) - (a[2] - a[1])).slice(0, 40).map(([m, s, e, own]) => [esc(m), seconds((e - s) / 1e9), Object.entries(own).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${esc(k)} ${seconds(v / 1e9)}`).join(", ")]));
   if (what === "Tactics") { const by = {}; for (const [, p] of profiles) for (const [, name, d, count, own, total] of p.phases) if (name === "tactic") { const r = by[d] ??= [0, 0, 0]; r[0] += count; r[1] += own; r[2] += total; }
     slowTable = list([["Tactic"], ["Uses", 1], ["Its own time", 1], ["With what it calls", 1], ["Each", 1]], Object.entries(by).sort((a, b) => b[1][1] - a[1][1]).map(([d, [c, o, t]]) => [`<code>by ${esc(d)}</code>`, c.toLocaleString("en"), seconds(o / 1e9), seconds(t / 1e9), seconds(t / c / 1e9)])); }

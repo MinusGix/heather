@@ -6,8 +6,13 @@
     scripts/perf --record           also add the main numbers to perf/history.jsonl
     scripts/perf compare [OLD NEW]  what moved between two runs (default: the last two)
     scripts/perf ab REV             is this checkout faster than REV? Runs both in turns
+    scripts/perf diff [REV]         which phases, modules and declarations cost more or
+                                    less than in REV (default: master)?
     scripts/perf page [RUN]         write the page again, from the last run or RUN
     scripts/perf why NAME [FILE]    what one declaration spends its time on
+    scripts/perf functions [WHAT]   which Rust functions take the time, for a part of
+                                    the library or a file (default: std)
+    scripts/perf functions --of F   who calls F, and what F calls, in the last recording
 
 A run checks each part of the library from an empty cache (cold), with nothing
 changed (warm), and after edits. `heather check --profile` says where the time
@@ -20,6 +25,7 @@ See perf/README.md for how to read the page.
 
 import argparse
 import collections
+import concurrent.futures
 import datetime
 import json
 import os
@@ -51,7 +57,8 @@ PARTS = {
 ALONE = ["c0"]  # its imports start at its own directory
 QUICK = ["std"]
 CORE = "std/num/nat.hthr"  # nearly everything imports it
-LEAF = "std/analysis/calculus/derivative.hthr"  # almost nothing does
+LEAF = "std/algebra/hurwitz.hthr"  # only std::algebra does, to pass it on
+RULES = "std/analysis/calculus/derivative.hthr"
 MEMORY = 24 << 30
 
 
@@ -69,16 +76,17 @@ def counts_instructions():
 COUNTING = None
 
 
-def run(command, cpus=None, check=True):
+def run(command, cpus=None, check=True, counted=True):
     """Run a command alone. Returns its costs, and what it printed."""
     global COUNTING
     if COUNTING is None:
         COUNTING = counts_instructions()
     command = [str(c) for c in command]
-    with tempfile.NamedTemporaryFile("r", suffix=".perf") as counted:
+    with tempfile.NamedTemporaryFile("r", suffix=".perf") as log:
         full = command
-        if COUNTING:
-            full = ["perf", "stat", "-x,", "-e", "instructions:u", "-o", counted.name, "--", *full]
+        counting = COUNTING and counted
+        if counting:
+            full = ["perf", "stat", "-x,", "-e", "instructions:u", "-o", log.name, "--", *full]
         if cpus:
             full = ["taskset", "-c", cpus, *full]
         # The same cap as scripts/capped, since a runaway check can take everything.
@@ -91,7 +99,7 @@ def run(command, cpus=None, check=True):
         process.returncode = os.waitstatus_to_exitcode(status)
         if check and process.returncode:
             sys.exit(f"{' '.join(command)}\nfailed:\n{output[-3000:]}")
-        found = re.search(r"^(\d+),", counted.read(), re.M) if COUNTING else None
+        found = re.search(r"^(\d+),", log.read(), re.M) if counting else None
     return {
         "wall": wall,
         "cpu": usage.ru_utime + usage.ru_stime,
@@ -105,12 +113,20 @@ def best(runs):
     return {k: min((r[k] for r in runs), default=None) if all(r[k] is not None for r in runs) else None for k in runs[0]}
 
 
-def summary(path):
-    """What the page needs of a profile."""
+def summary(path, least=1_000_000):
+    """What the page needs of a profile. Declarations that took less than
+    `least` ns are only counted, except for the slowest ones of each module."""
     jobs = json.loads(path.read_text())["jobs"]
     phases = collections.defaultdict(lambda: [0, 0, 0])
-    modules, helped, declarations = [], [], []
+    modules, helped, found = [], [], {}
+    spent = again = 0
     for job in jobs:
+        # A thread that has a declaration twice has started it again.
+        starts = collections.defaultdict(list)
+        for name, time, *_ in job.get("declarations", []):
+            starts[name].append(time)
+        spent += sum(map(sum, starts.values()))
+        again += sum(sum(times) - max(times) for times in starts.values())
         own = collections.Counter()
         for name, detail, count, mine, total in job["phases"]:
             if job["kind"] == "main" and name == "build":
@@ -121,25 +137,38 @@ def summary(path):
             row = phases[(job["kind"] == "main", name, detail)]
             for i, x in enumerate((count, mine, total)):
                 row[i] += x
-            own[name] += mine
+            own["kernel imports" if (name, detail) == ("kernel", "imports") else name] += mine
         if job["kind"] == "module":
             modules.append([job["name"], job["start"], job["end"], dict(own)])
         # Other threads can help with a module. They take most of it as stated.
         if job["kind"] == "proofs":
             helped.append([job["name"], job["start"], job["end"], dict(own)])
         if job["kind"] in ("module", "proofs"):
-            declarations += [[time, kernel, job["name"], name] for name, time, kernel in job["declarations"]]
-    main = next(j for j in jobs if j["kind"] == "main")
-    at, alone = main["start"], []
-    declarations.sort(reverse=True)
+            for name, time, kernel, *steps in job["declarations"]:
+                # Several threads can work on one, but only one of them does the
+                # proof. How many others there are varies from run to run.
+                row = found.setdefault((job["name"], name), [0, 0, 0, 0])
+                row[:] = [row[0] + time, row[1] + kernel, *map(max, row[2:], steps or (0, 0))]
+    declarations = sorted(([time, kernel, module, name, *steps] for (module, name), (time, kernel, *steps) in found.items()), reverse=True)
+    kept, rank, rest = [], collections.Counter(), collections.defaultdict(lambda: [0, 0, 0, 0, 0])
+    for row in declarations:
+        module = row[2]
+        rank[module] += 1
+        if row[0] >= least or rank[module] <= 5:
+            kept.append(row)
+        else:
+            rest[module] = [x + y for x, y in zip(rest[module], (1, row[0], row[1], row[4], row[5]))]
     return {
         "phases": [[alone_, name, detail, *row] for (alone_, name, detail), row in phases.items()],
         "modules": modules,
         "helped": helped,
         "parsing": [[j["start"], j["end"]] for j in jobs if j["kind"] == "parse"],
         "end": max(j["end"] for j in jobs),
-        "declarations": declarations[:150],
+        "declarations": kept,
+        "rest": rest,
         "declared": len(declarations),
+        "again": [again, spent],
+        "steps": [sum(d[4] for d in declarations), sum(d[5] for d in declarations)],
         "half": halfway([d[0] for d in declarations]),
     }
 
@@ -171,28 +200,34 @@ def measure_part(name, work, heather, quick):
     profile = work / "profile.json"
 
     def check(*more, **options):
-        return run([heather, "check", "--root", root, "--cache", cache, "--json", *more, where], **options)[0]
+        cost, output = run([heather, "check", "--root", root, "--cache", cache, "--json", *more, where], **options)
+        # How many modules it had to check. What an edit costs depends on that
+        # first, and it changes when someone adds an import.
+        return {**cost, "modules": int(re.search(r'"cache_misses":(\d+)', output)[1])}
 
     part = {"what": PARTS[name], **size(sorted(where.rglob("*.hthr")))}
     say(f"{name}: cold")
     part["cold"] = check("--profile", profile)
     part["cold profile"] = summary(profile)
+    say(f"{name}: the slowest declarations")
+    part["trees"] = slowest_apart(part, name, work / "lib", heather, cache, 6 if quick else 12)
     say(f"{name}: warm and edits")
     runs = [check("--profile", profile) for _ in range(3)]
     part["warm"], part["warm profile"] = best(runs), summary(profile)
 
-    def edited(file, text, times=2):
+    def edited(file, text, times=2, *more):
         path, runs = work / "lib" / file, []
         before = path.read_text()
         for i in range(times):
             path.write_text(before + text.format(i))
-            runs.append(check())
+            runs.append(check(*more))
         path.write_text(before)
         return best(runs)
 
     if name == "std":
         part["edit a comment"] = edited(CORE, "// Edited {}.\n")
-        part["edit a leaf"] = edited(LEAF, "fn edited_{}(x: Nat) → Nat {{ x }}\n")
+        part["edit one file"] = edited(LEAF, "fn edited_{}(x: Nat) → Nat {{ x }}\n", 2, "--profile", profile)
+        part["edit profile"] = summary(profile)
         part["edit the core"] = edited(CORE, "theorem edited_{}(x: Nat): x == x {{ Refl() }}\n", 1)
         if not quick:
             say(f"{name}: cold on one core")
@@ -213,7 +248,7 @@ def commands(work, heather):
         ("one theorem, no imports", ["check", one]),
         ("the first example, no cache", ["check", "--root", lib, first / "sums.hthr"]),
         ("format all of the library", ["fmt", "--check", "--quiet", lib]),
-        ("write the derivative rules as declarations", ["wire", "--root", lib, lib / LEAF, "-o", wire]),
+        ("write the derivative rules as declarations", ["wire", "--root", lib, lib / RULES, "-o", wire]),
         ("replay them in the fast kernel", ["replay", wire, "--arena"]),
         ("replay them in the small kernel", ["replay", wire, "--partial"]),
     ]
@@ -248,7 +283,7 @@ def values(record):
     """The main numbers of a run, by name. These go into the history."""
     out = {}
     for name, part in record["parts"].items():
-        for mode in ("cold", "one core", "warm", "edit a comment", "edit a leaf", "edit the core"):
+        for mode in ("cold", "one core", "warm", "edit a comment", "edit one file", "edit the core"):
             if mode in part:
                 out[f"{name}, {mode}"] = {k: v if v is None else round(v, 3) for k, v in part[mode].items()}
     for what, cost in record["commands"].items():
@@ -288,6 +323,8 @@ def measure(args):
             sys.exit(f"the slopes failed:\n{slopes.stderr[-3000:]}")
         record["slopes"] = json.loads(slopes.stdout)
     record["load after"] = busy_threads()
+    # Where `perf stat` doesn't work, `perf record` won't either.
+    record["functions"] = [recorded(what)[1] for what in (QUICK if args.quick else ["std", "x86"]) if COUNTING]
     record["tests"] = tests()
     RUNS.mkdir(parents=True, exist_ok=True)
     name = f"{record['at'].replace(':', '')}-{record['commit'][:9]}.json"
@@ -351,18 +388,266 @@ def compare(old, new):
                 print(f"{case['name'] + ', ' + str(y['n']):44}{x['steps'][i]:>10} → {y['steps'][i]} {what} steps")
 
 
-def ab(args):
-    """The same work with two programs in turns, so that a busy machine disturbs both alike."""
-    revision = git("rev-parse", "--verify", args.revision + "^{commit}")
-    if not revision:
-        sys.exit(f"no commit {args.revision}")
+def seconds(ns):
+    return f"{ns / 1e9:.1f} s" if abs(ns) >= 1e10 else f"{ns / 1e9:.2f} s" if abs(ns) >= 1e9 else f"{ns / 1e6:.1f} ms"
+
+
+def change(x, y):
+    return "new" if not x else "gone" if not y else f"{y / x - 1:+.0%}"
+
+
+def moved(old, new, everything=False):
+    """What costs more or less, from two summaries of the same part."""
+    def phases(p):
+        found = collections.Counter()
+        for _, name, detail, _, own, _ in p["phases"]:
+            found[name + (f" {detail}" if detail else "")] += own
+        return found
+
+    top = 40 if everything else 12
+    a, b = phases(old), phases(new)
+    total = sum(a.values()), sum(b.values())
+    print(f"\n{'time of all threads':44}{seconds(total[0]):>10} → {seconds(total[1]):>9} {change(*total):>7}")
+    # Seconds always differ a little.
+    rows = sorted(((abs(b[k] - a[k]), k) for k in a | b), reverse=True)
+    for size, k in rows[:top]:
+        if size > 0.003 * total[0]:
+            print(f"  {short(k, 41):42}{seconds(a[k]):>10} → {seconds(b[k]):>9} {change(a[k], b[k]):>7}")
+
+    if old.get("instructions") and new.get("instructions"):
+        x, y = old["instructions"], new["instructions"]
+        print(f"{'instructions':44}{x / 1e9:>8.1f} G → {y / 1e9:>7.1f} G {y / x - 1:>+7.1%}")
+    before, after = ({(d[2], d[3]): d for d in p["declarations"]} for p in (old, new))
+    if not (old.get("steps") and any(old["steps"]) and any(new["steps"])):
+        print("One of them has no steps for declarations, since Heather didn't record them yet.")
+        return
+    for i, what in enumerate(("steps of the elaborator", "steps of the kernel")):
+        x, y = old["steps"][i], new["steps"][i]
+        print(f"{what:44}{count(x):>10} → {count(y):>9} {change(x, y):>7}")
+    # Steps say what really changed, and this what they are worth.
+    all_ = list(after.values())
+    worth = [sum(d[0] - d[1] for d in all_) / max(new["steps"][0], 1), sum(d[1] for d in all_) / max(new["steps"][1], 1)]
+    value = lambda d: worth[0] * d[4] + worth[1] * d[5] if d else 0
+    names = [k for k in before | after if value(before.get(k)) != value(after.get(k))]
+    modules = collections.defaultdict(lambda: [0, 0])
+    for k in names:
+        modules[k[0]][0] += value(before.get(k))
+        modules[k[0]][1] += value(after.get(k))
+    if not names:
+        print("\nEvery declaration takes the same steps.")
+        return
+    gone, more = sum(k not in after for k in names), sum(k not in before for k in names)
+    print(f"\n{len(names)} of {len(before | after)} declarations take other steps." + (f" {more} are new and {gone} are gone." if gone or more else "")
+          + "\nTimes here are the steps at the average speed, so that noise doesn't count.")
+    print(f"\n{'modules':66}{'before':>10} {'after':>10}")
+    for k, (x, y) in sorted(modules.items(), key=lambda m: -abs(m[1][1] - m[1][0]))[:top]:
+        print(f"  {short(k, 63):64}{seconds(x):>10} {seconds(y):>10} {change(x, y):>7}")
+    print(f"\n{'declarations':66}{'before':>10} {'after':>10} {'':7} {'elaborator':>16} {'kernel':>16}")
+    for k in sorted(names, key=lambda k: -abs(value(after.get(k)) - value(before.get(k))))[: 5 * top if everything else 20]:
+        x, y = before.get(k), after.get(k)
+        steps = [f"{count(x[i]) if x else '–':>7} → {count(y[i]) if y else '–':<6}" for i in (4, 5)]
+        print(f"  {short(k[1] + '  ' + k[0], 63):64}{seconds(value(x)):>10} {seconds(value(y)):>10} {change(value(x), value(y)):>7} {steps[0]:>16} {steps[1]:>16}")
+
+
+CRATES = {"heather_elab_v2_arena": "elab", "k1_arena": "kernel", "heather_k1_arena": "kernel", "heather_k1_modules": "modules",
+          "heather_syntax_v2": "syntax", "heather_k1_store": "store", "heather_k1_omega": "omega", "heather_k1_tactics": "tactics",
+          "heather_k1": "k1", "heather_k1_cli": "cli", "heather_trace": "trace"}
+OURS = tuple(c + "::" for c in CRATES.values())
+
+
+def plain(symbol):
+    """The name of a function without its generic arguments. A closure counts as its function."""
+    drop = "core::ptr::drop_glue::<"
+    if symbol.startswith(drop):
+        return f"drop {plain(symbol[len(drop):-1])}"
+    if symbol.startswith("<"):
+        depth, cut = 0, None
+        for i, c in enumerate(symbol):
+            depth += (c == "<") - (c == ">" and symbol[i - 1] != "-")
+            if depth == 1 and cut is None and symbol.startswith(" as ", i):
+                cut = i
+            if depth == 0:
+                symbol = plain(symbol[1 : cut or i]) + symbol[i + 1 :]
+                break
+    out, depth = [], 0
+    for i, c in enumerate(symbol):
+        if c == "<":
+            depth += 1
+        elif c == ">" and symbol[i - 1] != "-":
+            depth -= 1
+        elif not depth:
+            out.append(c)
+    parts = [p for p in "".join(out).strip("&").split("::") if p and not p.startswith("{closure")]
+    return "::".join([CRATES.get(parts[0], parts[0].removeprefix("heather_")), *parts[1:]]) if parts else symbol
+
+
+def stacks(data):
+    """Each sample of a recording: its weight, and the functions from the innermost out."""
+    known, stack, weight = {}, [], 0
+    process = subprocess.Popen(["perf", "script", "-i", data, "-F", "period,ip,sym"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    for line in process.stdout:
+        words = line.split(None, 1)
+        if not words:
+            if stack:
+                yield weight, stack
+            stack = []
+        elif len(words) == 1:
+            weight = int(words[0].rstrip(":"))
+        else:
+            name = known.get(words[1])
+            if name is None:
+                name = known[words[1]] = plain(words[1].strip())
+            if not stack or stack[-1] != name:
+                stack.append(name)
+    if stack:
+        yield weight, stack
+    process.wait()
+
+
+def recorded(what, rate=None):
+    """Record where the processor is while Heather checks this from an empty cache."""
+    part = what in PARTS
+    path = ROOT / "lib" / what if part else Path(what).resolve()
+    if not path.exists():
+        sys.exit(f"{what} is neither a part of the library ({', '.join(PARTS)}) nor a file")
+    alone = [ROOT / "lib" / a for a in ALONE]
+    root = next((r for r in alone if r == path or r in path.parents), ROOT / "lib" if ROOT / "lib" in path.parents else path.parent)
+    # Callers are found through frame pointers, which the usual build leaves out.
+    build = OUT / "build"
+    say("building with frame pointers")
+    flags = "-C force-frame-pointers=yes -C link-arg=-fuse-ld=mold"
+    subprocess.run(["cargo", "build", "--quiet", "--release", "-p", "heather-k1-cli"], cwd=ROOT, check=True,
+                   env={**os.environ, "CARGO_TARGET_DIR": str(build), "RUSTFLAGS": flags})
+    program, data = build / "release" / "heather", OUT / "functions.data"
+    with tempfile.TemporaryDirectory(dir=OUT, prefix="record-") as cache:
+        command = [program, "check", "--root", root, "--cache", cache]
+        if part and what != "std" and what not in ALONE:
+            say("std, without recording")
+            run([*command, ROOT / "lib" / "std"])
+        say(f"recording {what}")
+        rate = rate or (997 if what == "std" or not part else 199)
+        run(["perf", "record", "--quiet", "-e", "cycles:u", "-F", rate, "--call-graph", "fp", "--user-callchains", "-o", data, "--", *command, path], counted=False)
+    about = {"what": what, "commit": git("rev-parse", "HEAD"), "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    found = {**about, **tables(data)}
+    (OUT / "functions.json").write_text(json.dumps(found, separators=(",", ":")))
+    return data, found
+
+
+def tables(data):
+    """Of a recording: each function's own share and its share with what it
+    calls, and for the larger ones who calls them and what they call."""
+    own, inside = collections.Counter(), collections.Counter()
+    callers, callees = collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter)
+    samples = 0
+    for weight, stack in stacks(data):
+        samples += 1
+        own[stack[0]] += weight
+        # Of a function that calls itself, only the outermost call counts.
+        outermost = {name: i for i, name in enumerate(stack)}
+        for name, i in outermost.items():
+            inside[name] += weight
+            if i + 1 < len(stack):
+                callers[name][stack[i + 1]] += weight
+            callees[name][stack[i - 1] if i else "(itself)"] += weight
+    total = sum(own.values()) or 1
+    share = lambda n: round(n / total, 5)
+    large = [n for n, w in inside.most_common() if w >= 0.002 * total]
+    return {"samples": samples, "functions": [[n, share(own[n]), share(inside[n])] for n in large],
+            "callers": {n: [[k, share(w)] for k, w in callers[n].most_common(12)] for n in large},
+            "callees": {n: [[k, share(w)] for k, w in callees[n].most_common(16)] for n in large}}
+
+
+def functions(args):
+    data = OUT / "functions.data"
+    if not (args.of and not args.what and (OUT / "functions.json").exists()):
+        recorded(args.what or "std", args.rate)
+    found = json.loads((OUT / "functions.json").read_text())
+    print(f"\n{found['what']} at {found['commit'][:9]}, {found['samples']} samples. Shares of the time of all threads.")
+    if args.of:
+        return one_function(found, data, args.of)
+    ours = [f for f in found["functions"] if f[0].startswith(OURS)]
+    left = sorted(found["functions"], key=lambda f: -f[1])[:35]
+    print(f"\n{'its own time':56}   with what it calls")
+    for i in range(35):
+        a, b = left[i : i + 1], ours[i : i + 1]
+        cell = lambda f, k: f"{f[0][k]:6.1%} {short(f[0][0], 46):47}" if f else ""
+        print(f"{cell(a, 1):56}  {cell(b, 2)}")
+
+
+def one_function(found, data, name):
+    matches = [f for f in found["functions"] if f[0] == name or f[0].endswith("::" + name)] or [f for f in found["functions"] if name in f[0]]
+    if len(matches) != 1:
+        sys.exit("\n".join([f"{len(matches)} functions match {name}, of those with at least 0.2% of the time:", *(f"  {f[2]:6.1%} {f[0]}" for f in matches[:20])]))
+    [(name, own, inside)] = matches
+    print(f"\n{name}: {inside:.1%} with what it calls, {own:.1%} itself")
+    for title, rows in (("called by", found["callers"][name]), ("where it goes", found["callees"][name])):
+        print(f"\n  {title}")
+        for k, share in rows:
+            print(f"    {share:6.1%}  {k}")
+    ways, total = collections.Counter(), 0
+    for weight, stack in stacks(data):
+        total += weight
+        if name in stack:
+            i = len(stack) - 1 - stack[::-1].index(name)
+            ways[" < ".join(stack[i + 1 : i + 6])] += weight
+    print("\n  the ways to it, nearest caller first")
+    for way, weight in ways.most_common(12):
+        print(f"    {weight / total:6.1%}  {way}")
+
+
+def checkout_of(revision):
+    """This revision in a checkout of its own, built. Returns its place."""
     tree = OUT / "base"
     OUT.mkdir(parents=True, exist_ok=True)
     if not tree.exists():
         subprocess.run(["git", "-C", ROOT, "worktree", "add", "--detach", tree, revision], check=True)
     subprocess.run(["git", "-C", tree, "checkout", "--quiet", "--detach", revision], check=True)
-    for where in (tree, ROOT):
-        subprocess.run(["cargo", "build", "--release", "-p", "heather-k1-cli"], cwd=where, check=True)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "-p", "heather-k1-cli"], cwd=tree, check=True)
+    return tree
+
+
+def diff(args):
+    """Check the same parts of the library with each version, and compare in detail."""
+    revision = git("rev-parse", "--verify", args.revision + "^{commit}")
+    if not revision:
+        sys.exit(f"no commit {args.revision}")
+    kept = OUT / "profiles"
+    kept.mkdir(parents=True, exist_ok=True)
+
+    def profiles(tree, names):
+        found = {}
+        with tempfile.TemporaryDirectory(dir=OUT, prefix="diff-") as work:
+            for name in names:
+                path = Path(work) / "profile.json"
+                root = tree / "lib" / name if name in ALONE else tree / "lib"
+                say(f"{name} in {'this checkout' if tree == ROOT else revision[:9]}")
+                cost, _ = run([tree / "target/release/heather", "check", "--root", root, "--cache", Path(work) / name, "--profile", path, tree / "lib" / name])
+                found[name] = {**summary(path, 0), "instructions": cost["instructions"]}
+        return found
+
+    subprocess.run(["cargo", "build", "--quiet", "--release", "-p", "heather-k1-cli"], cwd=ROOT, check=True)
+    parts = args.part or ["std", "x86"]
+    # A commit doesn't change, so its profile can be used again.
+    files = {name: kept / f"{revision}-{name}.json" for name in parts}
+    missing = [name for name in parts if not files[name].exists()]
+    if missing:
+        for name, found in profiles(checkout_of(revision), missing).items():
+            files[name].write_text(json.dumps(found, separators=(",", ":")))
+    now = profiles(ROOT, parts)
+    if (busy := busy_threads()) > 2:
+        print(f"\nThe machine is busy ({busy} threads), so don't trust the seconds. Instructions and steps are still right.")
+    for name in parts:
+        print(f"\n==== {name}: {PARTS[name]}, {revision[:9]} → this checkout")
+        moved(json.loads(files[name].read_text()), now[name], args.all)
+
+
+def ab(args):
+    """The same work with two programs in turns, so that a busy machine disturbs both alike."""
+    revision = git("rev-parse", "--verify", args.revision + "^{commit}")
+    if not revision:
+        sys.exit(f"no commit {args.revision}")
+    tree = checkout_of(revision)
+    subprocess.run(["cargo", "build", "--quiet", "--release", "-p", "heather-k1-cli"], cwd=ROOT, check=True)
     programs = {revision[:9]: tree / "target/release/heather", "this checkout": HEATHER}
     costs = {(p, m): [] for p in programs for m in ("cold", "warm")}
     with tempfile.TemporaryDirectory(dir=OUT, prefix="ab-") as work:
@@ -416,16 +701,12 @@ def why(args):
     if ROOT / "lib" not in file.parents:
         root = file.parent
     _, output = run([args.program or HEATHER, "check", "--root", root, "--cache", OUT / "why-cache", "--profile", out, "--watch", args.name, file], check=False)
-    jobs = json.loads(out.read_text())["jobs"] if out.exists() else []
-    trees = [tree for job in jobs for tree in job.get("trees", [])]
+    trees, tree = trees_of(out) if out.exists() else ([], None)
     if not trees:
         sys.exit(f"{output[-2000:]}\n{args.name} was not elaborated in {file}")
-    # Threads that share a file each elaborate all statements, but one of them
-    # the proof. Only that one gets to the kernel with it.
     names = {t["name"] for t in trees}
     if len(names) > 1:
         sys.exit("several declarations match. Say more of the name:" + "".join(f"\n  {n}" for n in sorted(names)))
-    tree = max(trees, key=lambda t: (t["spans"][0][8], t["spans"][0][6] - t["spans"][0][5]))
     print(explain(tree, file.read_bytes(), os.path.relpath(file), args.all))
     others = [t["spans"][0] for t in trees if t is not tree]
     if others:
@@ -446,8 +727,9 @@ def short(text, width):
     return text if len(text) <= width else text[: width - 1] + "…"
 
 
-def explain(tree, source, place, everything=False):
-    """The tree of one declaration as text."""
+def taken_apart(tree, source, small):
+    """What there is to say about the tree of one declaration. Parts below the
+    share `small` of its time are only counted."""
     Span = collections.namedtuple("Span", "parent name detail first last start end steps kernel outcome key brief")
     spans = [Span(*s) for s in tree["spans"]]
     inside = collections.defaultdict(list)
@@ -476,19 +758,17 @@ def explain(tree, source, place, everything=False):
             lost.append(i)
             continue
         todo.extend(reversed(inside[i]))
-    first = next((s.first for s in spans if s.first >= 0), None)
-    share = lambda t: f"{t / 1e6:.0f} ms ({t / all_:.0%})"
-    text = [f"{tree['name']}  {place}" + (f":{line(first)}" if first is not None else ""),
-            f"{all_ / 1e6:.0f} ms. The elaborator took {count(steps[0])} steps, the kernel {count(spans[0].kernel)}.",
-            f"Thrown away: {share(sum(map(took, lost)))} in {len(lost)} parts that failed or were undone."]
-    if asked:
-        text.append(f"The kernel was asked {asked} questions, {len(again)} of them again, which took {share(sum(map(took, again)))}.")
 
-    text += ["", f"{'time':>9} {'':>5} {'own':>8} {'steps':>6} {'kernel':>6}"]
-    small = 0 if everything else 0.05
-    label = {"check": "", "infer": "", "the whole declaration": "elaborate the whole declaration"}
-
-    def show(i, depth):
+    # Each row: how deep, what it is, its time, its own time, both steps.
+    # A long proof can nest a thousand deep, so this keeps its own stack.
+    # `alone` counts the steps before this one that each took nearly all of the
+    # last one's time. After a dozen of those the next ones are only counted.
+    rows, todo = [], [(0, 0, 0)]
+    while todo:
+        i, depth, alone = todo.pop()
+        if isinstance(i, list):
+            rows.append([depth, f"{len(i)} smaller parts", sum(map(took, i)), None, None, None])
+            continue
         s = spans[i]
         parts = [j for j in inside[i] if took(j) >= small * all_]
         if not parts and took(i) >= 0.1 * all_:
@@ -496,40 +776,97 @@ def explain(tree, source, place, everything=False):
             parts = sorted(sorted(inside[i], key=took)[-3:])
             parts = [j for j in parts if took(j) >= 0.005 * all_]
         # Leave out a step that only leads to the next one.
-        place = s.name in ("check", "infer", "attempt")
-        if not everything and place and not s.outcome and len(parts) == 1 and took(parts[0]) >= 0.95 * took(i):
-            return show(parts[0], depth)
-        own = took(i) - sum(map(took, inside[i]))
-        words = [label.get(s.name, s.name), short(s.detail, 90)]
-        if s.first >= 0:
-            words = [f"{line(s.first)}:", short(source[s.first : s.last].decode(errors="replace"), 70)]
-        words.append(["", "— FAILED", "— undone"][s.outcome])
+        if small and s.name in ("check", "infer", "attempt") and len(parts) == 1 and s.outcome == spans[parts[0]].outcome and took(parts[0]) >= 0.95 * took(i):
+            todo.append((parts[0], depth, alone))
+            continue
+        outcome = ["", "FAILED", "undone"][s.outcome]
+        words, detail = {"check": "", "infer": "", "the whole declaration": "elaborate the whole declaration"}.get(s.name, s.name), short(s.detail, 90)
         if s.name == "the whole declaration" and s.outcome:
-            words = [label[s.name], "— FAILED:", short(s.detail, 90)]
-        text.append(f"{took(i) / 1e6:7.1f}ms {took(i) / all_:5.0%} {own / 1e6:6.1f}ms {count(steps[i]):>6} {count(s.kernel):>6}  {'  ' * depth}{' '.join(filter(None, words))}")
-        for j in parts:
-            show(j, depth + 1)
+            outcome, detail = f"FAILED: {detail}", ""
+        if s.first >= 0:
+            words, detail = f"{line(s.first)}:", short(source[s.first : s.last].decode(errors="replace"), 70)
+        text = " ".join(filter(None, [words, detail, f"— {outcome}" if outcome else ""]))
+        leads = small and len(parts) == 1 and took(parts[0]) >= 0.95 * took(i)
+        if leads and alone >= 12:
+            if alone == 12:
+                rows.append([depth, "", took(i), None, None, None])
+            rows[-1][1] = f"{alone - 11} more steps, each leading to the next"
+            todo.append((parts[0], depth, alone + 1))
+            continue
+        depth += alone > 12
+        rows.append([depth, text, took(i), took(i) - sum(map(took, inside[i])), steps[i], s.kernel])
         rest = [j for j in inside[i] if j not in parts]
         if rest and sum(map(took, rest)) >= small * all_:
-            text.append(f"{sum(map(took, rest)) / 1e6:7.1f}ms {sum(map(took, rest)) / all_:5.0%} {'':>23}  {'  ' * (depth + 1)}{len(rest)} smaller parts")
+            todo.append((rest, depth + 1, 0))
+        todo.extend((j, depth + 1, alone + 1 if leads else 0) for j in reversed(parts))
 
-    show(0, 0)
+    opened = collections.defaultdict(lambda: [0, 0, collections.Counter()])
+    for doing, name, times, n in tree["opened"]:
+        row = opened[name]
+        row[0], row[1], row[2][doing] = row[0] + n, row[1] + times, row[2][doing] + n
+    return {
+        "name": tree["name"], "line": next((line(s.first) for s in spans if s.first >= 0), None),
+        "time": all_, "steps": steps[0], "kernel": spans[0].kernel,
+        "lost": [len(lost), sum(map(took, lost))], "asked": asked, "again": [len(again), sum(map(took, again))],
+        "rows": rows,
+        "opened": [[name, n, times, dict(doing)] for name, (n, times, doing) in sorted(opened.items(), key=lambda r: (-r[1][0], r[0]))],
+    }
 
-    total = sum(o[3] for o in tree["opened"])
+
+def explain(tree, source, place, everything=False):
+    """The tree of one declaration as text."""
+    found = taken_apart(tree, source, 0 if everything else 0.05)
+    all_ = found["time"]
+    share = lambda t: f"{t / 1e6:.0f} ms ({t / all_:.0%})"
+    text = [f"{found['name']}  {place}" + (f":{found['line']}" if found["line"] else ""),
+            f"{all_ / 1e6:.0f} ms. The elaborator took {count(found['steps'])} steps, the kernel {count(found['kernel'])}.",
+            f"Thrown away: {share(found['lost'][1])} in {found['lost'][0]} parts that failed or were undone."]
+    if found["asked"]:
+        text.append(f"The kernel was asked {found['asked']} questions, {found['again'][0]} of them again, which took {share(found['again'][1])}.")
+    text += ["", f"{'time':>9} {'':>5} {'own':>8} {'steps':>6} {'kernel':>6}"]
+    for depth, words, time_, own, steps, kernel in found["rows"]:
+        costs = f"{own / 1e6:6.1f}ms {count(steps):>6} {count(kernel):>6}" if own is not None else ""
+        text.append(f"{time_ / 1e6:7.1f}ms {time_ / all_:5.0%} {costs:22}  {'  ' * depth}{words}")
+    total = sum(o[1] for o in found["opened"])
     if total:
         text += ["", "Definitions that the kernel opened. Steps are those until it opened the next one.",
                  f"{'steps':>7} {'':>5} {'times':>7}"]
-        merged = collections.defaultdict(lambda: [0, 0, collections.Counter()])
-        for doing, name, times, n in tree["opened"]:
-            row = merged[name]
-            row[0] += n
-            row[1] += times
-            row[2][doing] += n
-        rows = sorted(merged.items(), key=lambda r: (-r[1][0], r[0]))
-        for name, (n, times, doing) in rows if everything else rows[:15]:
-            parts = ", ".join(f"{k} {v / max(n, 1):.0%}" for k, v in doing.most_common()) if len(doing) > 1 else next(iter(doing))
+        for name, n, times, doing in found["opened"] if everything else found["opened"][:15]:
+            parts = ", ".join(f"{k} {v / max(n, 1):.0%}" for k, v in sorted(doing.items(), key=lambda d: -d[1])) if len(doing) > 1 else next(iter(doing))
             text.append(f"{count(n):>7} {n / total:5.0%} {times:7}  {short(name, 70)}  ({parts})")
     return "\n".join(text)
+
+
+def file_of(module, name, lib):
+    """Where a module of this part of the library is written."""
+    return (lib / name if name in ALONE else lib) / (module.replace("::", "/") + ".hthr")
+
+
+def trees_of(profile):
+    """The trees in a profile, and the one that has the proof."""
+    trees = [tree for job in json.loads(profile.read_text())["jobs"] for tree in job.get("trees", [])]
+    # Threads that share a file each elaborate all statements, but one of them
+    # the proof. Only that one gets to the kernel with it.
+    return trees, max(trees, key=lambda t: (t["spans"][0][8], t["spans"][0][6] - t["spans"][0][5]), default=None)
+
+
+def slowest_apart(part, name, lib, heather, cache, many):
+    """The trees of the slowest declarations, for the page."""
+    def one(row):
+        module, declaration = row[2], row[3]
+        file = file_of(module, name, lib)
+        with tempfile.NamedTemporaryFile(dir=cache.parent, suffix=".json") as out:
+            run([heather, "check", "--root", lib / name if name in ALONE else lib, "--cache", cache, "--profile", out.name, "--watch", declaration, file], check=False)
+            path = Path(out.name)
+            tree = trees_of(path)[1] if path.stat().st_size else None
+        if not tree:
+            return None
+        found = taken_apart(tree, file.read_bytes(), 0.02)
+        return {**found, "module": module, "rows": found["rows"][:300], "opened": found["opened"][:20]}
+    rows = [d for d in part["cold profile"]["declarations"] if d[3] != "(other)"][:many]
+    # Each needs little of the machine, and shares say more here than seconds.
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        return [t for t in pool.map(one, rows) if t]
 
 
 def page(record):
@@ -558,11 +895,19 @@ def main():
     p.add_argument("revision")
     p.add_argument("--what", default="lib/std")
     p.add_argument("--times", type=int, default=3)
+    p = sub.add_parser("diff")
+    p.add_argument("revision", nargs="?", default="master")
+    p.add_argument("--part", action="append", choices=list(PARTS), help="which part of the library (default: std and x86)")
+    p.add_argument("--all", action="store_true", help="longer lists")
     p = sub.add_parser("why")
     p.add_argument("name", help="its full name, or the end of it")
     p.add_argument("file", nargs="?")
     p.add_argument("--all", action="store_true", help="also the small parts")
     p.add_argument("--program", help="use this heather instead of building it")
+    p = sub.add_parser("functions")
+    p.add_argument("what", nargs="?", help="a part of the library, or a file")
+    p.add_argument("--of", metavar="FUNCTION", help="only this one, with its callers and what it calls")
+    p.add_argument("--rate", type=int, help="samples a second, of each thread")
     args = parser.parse_args()
     load = lambda p: json.loads(Path(p).read_text())
     if args.command == "compare":
@@ -574,6 +919,10 @@ def main():
         page(load(args.run or runs()[-1]))
     elif args.command == "ab":
         ab(args)
+    elif args.command == "diff":
+        diff(args)
+    elif args.command == "functions":
+        functions(args)
     elif args.command == "why":
         why(args)
     else:

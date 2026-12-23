@@ -550,7 +550,8 @@ impl Module {
             let expansion = self.expand_bounds(ast, root);
             let first = self.count as u32;
             let outer = trace::watched();
-            let _timed = (!self.importing).then(|| trace::declaration(|| self.title(ast, root)));
+            let mut timed = (!self.importing).then(|| trace::declaration(|| self.title(ast, root)));
+            let steps = (scratch.arena.levels.steps(), self.db.get_mut().steps);
             let watched = !outer && trace::watched();
             if watched { k1_arena::tally::start() }
             let result = self.item(ast, root, &mut emit, scratch)
@@ -559,6 +560,9 @@ impl Module {
                 .or_else(|e| self.retry_certain(ast, root, &mut emit, scratch, e))
                 .or_else(|e| self.explain(ast, root, &mut emit, scratch, e));
             if watched { self.count_opened("other"); k1_arena::tally::stop() }
+            if let Some(timed) = &mut timed {
+                timed.steps(scratch.arena.levels.steps() - steps.0, self.db.get_mut().steps.saturating_sub(steps.1));
+            }
             self.scope.truncate(start);
             expansion.undo(ast);
             result.map_err(|e| e.at(ast[root].span))?;

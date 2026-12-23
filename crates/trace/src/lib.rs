@@ -27,11 +27,19 @@ pub struct Job {
     pub start: u64,
     pub end: u64,
     pub phases: Vec<Phase>,
-    /// Each declaration that was elaborated, with its time and how much of
-    /// that the kernel took.
-    pub declarations: Vec<(String, u64, u64)>,
+    /// Each declaration that was elaborated.
+    pub declarations: Vec<Declaration>,
     /// What the watched declaration did, once for each time it was elaborated.
     pub trees: Vec<Tree>,
+}
+#[derive(Clone, Debug, Default)]
+pub struct Declaration {
+    pub name: String,
+    pub time: u64,
+    /// How much of the time the kernel took.
+    pub kernel: u64,
+    /// Steps of the elaborator and of the kernel. They don't depend on the machine.
+    pub steps: (u64, u64),
 }
 #[derive(Clone, Debug)]
 pub struct Phase {
@@ -125,32 +133,41 @@ impl Drop for PhaseGuard {
 }
 
 #[must_use]
-pub struct DeclarationGuard(Option<(String, u64, u64)>, bool);
+pub struct DeclarationGuard {
+    /// Its name, and when it started on both clocks.
+    begun: Option<(String, u64, u64)>,
+    watching: bool,
+    steps: (u64, u64),
+}
+impl DeclarationGuard {
+    /// Say what it took, before this is dropped.
+    pub fn steps(&mut self, elaborator: u64, kernel: u64) { self.steps = (elaborator, kernel) }
+}
 /// Record the time of one declaration, next to the phases.
 pub fn declaration(name: impl FnOnce() -> String) -> DeclarationGuard {
-    if !on() { return DeclarationGuard(None, false) }
+    if !on() { return DeclarationGuard { begun: None, watching: false, steps: (0, 0) } }
     let name = name();
     let job = CURRENT.with_borrow(|all| all.last().map(|r| r.job.name.clone()));
     let watching = job.is_some_and(|job| watch::begin(&job, &name));
-    DeclarationGuard(Some((name, now(), kernel_time())), watching)
+    DeclarationGuard { begun: Some((name, now(), kernel_time())), watching, steps: (0, 0) }
 }
 fn kernel_time() -> u64 {
     CURRENT.with_borrow(|all| all.last().map_or(0, |r| r.job.phases.iter().filter(|p| p.name == KERNEL).map(|p| p.total).sum()))
 }
 impl Drop for DeclarationGuard {
     fn drop(&mut self) {
-        let Some((name, start, kernel)) = self.0.take() else { return };
+        let Some((name, start, kernel)) = self.begun.take() else { return };
         let (time, kernel) = (now() - start, kernel_time() - kernel);
-        let tree = if self.1 { watch::end() } else { None };
+        let (steps, tree) = (self.steps, if self.watching { watch::end() } else { None });
         CURRENT.with_borrow_mut(|all| if let Some(run) = all.last_mut() {
-            run.job.declarations.push((name, time, kernel));
+            run.job.declarations.push(Declaration { name, time, kernel, steps });
             run.job.trees.extend(tree);
         });
     }
 }
 
 /// `{"jobs": [{"kind", "name", "start", "end", "phases": [[name, detail, count, own, total]],
-/// "declarations": [[name, time, kernel]]}]}`, and for a watched declaration
+/// "declarations": [[name, time, kernel, steps, kernel steps]]}]}`, and for a watched declaration
 /// also "trees". See [Tree::json].
 pub fn json(jobs: &[Job]) -> String {
     let mut out = String::from("{\"jobs\":[");
@@ -165,10 +182,10 @@ pub fn json(jobs: &[Job]) -> String {
             write!(out, ",{},{},{}]", p.count, p.own, p.total).unwrap();
         }
         out.push_str("],\"declarations\":[");
-        for (i, (name, time, kernel)) in job.declarations.iter().enumerate() {
+        for (i, Declaration { name, time, kernel, steps }) in job.declarations.iter().enumerate() {
             out.push_str(if i == 0 { "[" } else { ",[" });
             text(&mut out, name);
-            write!(out, ",{time},{kernel}]").unwrap();
+            write!(out, ",{time},{kernel},{},{}]", steps.0, steps.1).unwrap();
         }
         out.push(']');
         for (i, tree) in job.trees.iter().enumerate() {
@@ -203,7 +220,8 @@ fn phases_add_up() {
         let _job = job("module", || "a\"b".into());
         let _outer = phase("outer");
         for _ in 0..2 {
-            let _d = declaration(|| "d".into());
+            let mut d = declaration(|| "d".into());
+            d.steps(7, 5);
             let _tactic = phase_of("tactic", "omega");
             sleep(ms(2));
             let _again = phase_of("tactic", "omega");
@@ -220,6 +238,7 @@ fn phases_add_up() {
     assert!(find("tactic").total <= find("outer").total);
     let own: u64 = job.phases.iter().map(|p| p.own).sum();
     assert!(own <= job.end - job.start && own * 10 > (job.end - job.start) * 9, "{job:?}");
-    assert!(job.declarations.iter().all(|d| d.2 >= 3_000_000 && d.1 >= d.2 + 2_000_000), "{job:?}");
+    assert!(job.declarations.iter().all(|d| d.kernel >= 3_000_000 && d.time >= d.kernel + 2_000_000), "{job:?}");
+    assert!(json(&jobs).contains(",7,5]"));
     assert!(json(&jobs).contains(r#""name":"a\"b""#));
 }
