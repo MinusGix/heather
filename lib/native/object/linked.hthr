@@ -1,0 +1,96 @@
+// What a linker and a loader make of an object file, and where a function's code is then.
+// docs/native/compiler-design.md, section 12, explains it.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::bitvec::signed;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Fetch;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
+import native::machine::place;
+import native::machine::encoded;
+import self::format;
+import self::write;
+
+namespace Elf {
+    // The bytes are in memory from `la` on, the thread may run them, and they are in the lower
+    // half of the addresses, where Linux puts programs.
+    struct Loaded(own: Rights, la: Linear, code: List<Byte>) {
+        there: Rights::Holds(own, la, code),
+        low: BitVec::toNat(la) + len(code) < pow(2, 47)
+    }
+
+    // This is an assumption about the linker and the loader: they follow the format. Each
+    // section that the program runs gets a place, and a function's address is the place of its
+    // section plus its value. `Elf::read` says which sections and symbols a file has, and
+    // nothing is assumed about a file that it refuses.
+    struct Linked(file: List<Byte>, own: Rights, address: List<Byte> → Linear) {
+        object: Object,
+        says: read(file) = Some(object),
+        // Where section number `k` is.
+        place: Nat → Linear,
+        loaded: (k: Nat) → (s: Section) → numbered(object.sections, k) = Some(s) → s.use_ = Use::code → Loaded(own, place(k), s.content),
+        symbols: (y: Symbol) → Mem(y, object.symbols) → address(y.name) = BitVec::add(place(y.section), BitVec::ofNat(y.value))
+    }
+
+    theorem length_same(xs: List<Byte>): List::length(xs) = len(xs) {
+        match xs {
+            Nil => Refl(),
+            Cons(_, _) with (ih) => map_eq(λ(n: Nat) => Succ(n), _, _, ih)
+        }
+    }
+
+    theorem in_reach(a, m, n, k, top: Nat, h: a + k < top, g: k = m + n): a + m < top { by omega }
+
+    theorem after_reach(a, m, n, k, top: Nat, h: a + k < top, g: k = m + n): (a + m) + n < top { by omega }
+
+    theorem second_small(a, n, p, q: Nat, h: a + n < p, g: p <= q): n < q { by omega }
+
+    theorem place_number(la: Linear, n: Nat, h: BitVec::toNat(la) + n < pow(2, 47)): BitVec::toNat(BitVec::add(la, BitVec::ofNat(n))) = BitVec::toNat(la) + n { chain(BitVec::toNat_add_mod(la, BitVec::ofNat(n)), chain(map_eq(λ(m: Nat) => mod(BitVec::toNat(la) + m, bv_limit(64)), _, _, BitVec::toNat_ofNat(64, n, second_small(_, _, _, _, h, le_of_leb(pow(2, 47), pow(2, 64), Refl())))), mod_of_lt(_, _, lt_of_lt_of_le(_, _, _, h, le_of_leb(pow(2, 47), pow(2, 64), Refl()))))) }
+
+    theorem loaded_parts(own: Rights, la: Linear, xs, ys: List<Byte>, h: Loaded(own, la, append(xs, ys))): Pair<Loaded(own, la, xs), Loaded(own, BitVec::add(la, BitVec::ofNat(len(xs))), ys)> {
+        let two := Native::held_parts(own, xs, ys)(la, h.there);
+        have reach: BitVec::toNat(la) + len(xs) < pow(2, 47) := in_reach(_, _, _, _, _, h.low, len_append(xs, ys));
+        (Loaded::mk(two.fst, reach), Loaded::mk(eq_subst_r(λ(n: Nat) => Rights::Holds(own, BitVec::add(la, BitVec::ofNat(n)), ys), length_same(xs), two.snd), eq_subst_l(λ(n: Nat) => n + len(ys) < pow(2, 47), place_number(la, len(xs), reach), after_reach(_, _, _, _, _, h.low, len_append(xs, ys)))))
+    }
+
+    // Each function is at its symbol's address, when the section starts at `la`.
+    theorem functions_there(own: Rights, address: List<Byte> → Linear, la: Linear, fs: List<Function>): (value: Nat) → Loaded(own, BitVec::add(la, BitVec::ofNat(value)), all_code(fs)) → ((y: Symbol) → Mem(y, symbols_of(fs)(value)) → address(y.name) = BitVec::add(la, BitVec::ofNat(y.value))) → (f: Function) → Mem(f, fs) → Loaded(own, address(f.name), f.code) {
+        match fs {
+            Nil => λ _ _ _ f no => false_elim(no),
+            Cons(g, fs) with (ih) => λ value code symbols f in_ => {
+                let two := loaded_parts(own, _, g.code, all_code(fs), code);
+                match in_ {
+                    Inl(same_) => eq_subst_l(λ(f: Function) => Loaded(own, address(f.name), f.code), same_, eq_subst_l(λ(a: Linear) => Loaded(own, a, g.code), symbols(_, Inl(Refl())), two.fst)),
+                    Inr(later) => ih(value + len(g.code), eq_subst_r(λ(a: Linear) => Loaded(own, a, all_code(fs)), Linear::plus_plus(la, value, len(g.code)), two.snd), λ y y_in => symbols(y, Inr(y_in)), f, later)
+                }
+            }
+        }
+    }
+
+    theorem symbols_section(fs: List<Function>): (value: Nat) → (y: Symbol) → Mem(y, symbols_of(fs)(value)) → y.section = 2 {
+        match fs {
+            Nil => λ _ _ no => false_elim(no),
+            Cons(f, _) with (ih) => λ value y in_ => match in_ {
+                Inl(same_) => eq_subst_l(λ(y: Symbol) => y.section = 2, same_, Refl()),
+                Inr(later) => ih(value + len(f.code), y, later)
+            }
+        }
+    }
+
+    // **Whoever links and loads a file that we write finds the code of each function at the
+    // address of its name.**
+    theorem function_there({ fs: List<Function> }, { file: List<Byte> }, written: object(fs) = Some(file), { own: Rights }, { address: List<Byte> → Linear }, l: Linked(file, own, address), f: Function, in_: Mem(f, fs)): Loaded(own, address(f.name), f.code) {
+        have is_: l.object = object_of(fs) := Option::some_inj(_, _, chain(flip(l.says), object_reads(fs, file, written)));
+        have code: Loaded(own, l.place(2), all_code(fs)) := l.loaded(2, Section::mk(b".text", Use::code, all_code(fs)), map_eq(λ(o: Object) => numbered(o.sections, 2), _, _, is_), Refl());
+        have symbols: ((y: Symbol) → Mem(y, symbols_of(fs)(0)) → address(y.name) = BitVec::add(l.place(2), BitVec::ofNat(y.value))) := λ y y_in => chain(l.symbols(y, eq_subst_l(λ(o: Object) => Mem(y, o.symbols), is_, y_in)), map_eq(λ(k: Nat) => BitVec::add(l.place(k), BitVec::ofNat(y.value)), _, _, symbols_section(fs)(0, y, y_in)));
+        functions_there(own, address, l.place(2), fs)(0, eq_subst_l(λ(a: Linear) => Loaded(own, a, all_code(fs)), Linear::plus_zero(l.place(2)), code), symbols, f, in_)
+    }
+}
