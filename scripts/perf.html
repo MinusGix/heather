@@ -76,7 +76,7 @@ const colour = g => `var(--s${GROUPS.indexOf(g) + 1})`;
 const group = (name, detail) => name === "read files" || name === "parse" || name === "write cache" ? name
   : name === "tactic" || name === "copy for tactics" ? "tactics"
   : name === "kernel" ? (detail === "imports" ? "imports" : "kernel")
-  : /import|read cache/.test(name) ? "imports" : "elaborate";
+  : /import|read cache|copy for a helper/.test(name) ? "imports" : "elaborate";
 const phaseName = (name, detail) => name === "tactic" ? "by " + detail : name === "kernel" ? "kernel: " + detail : name + (detail ? ": " + detail : "");
 function groups(profile) { const out = Object.fromEntries(GROUPS.map(g => [g, 0])); for (const [, name, detail, , own] of profile.phases) out[group(name, detail)] += own / 1e9; return out; }
 

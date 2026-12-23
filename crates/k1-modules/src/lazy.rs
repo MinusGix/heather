@@ -236,12 +236,12 @@ impl<'a> Index<'a> {
             && (self.slots.iter().any(|s| phase_of(&s.name) == 2) || !Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX }));
         let theorems: Vec<_> = ast.roots.iter()
             .map(|&root| together && matches!(ast[leaf(&ast, root).1].kind.item, Item::Theorem(..))).collect();
-        let (mut passes, owners) = together::run(crew, name, &theorems, |walker|
-            self.within(name, unit, |m, load| pass(unit, unit.ast(), m, load, Some(walker))))?;
+        let (mut passes, owners) = together::run(crew, name, &theorems, |walker, fork|
+            self.within(name, unit, fork, |first, m, load| pass(unit, first, m, load, Some(walker))))?;
         let others = passes.split_off(1);
         let mut first = passes.pop().unwrap();
-        let agreed = others.iter().all(|o| o.value.prints.iter().zip(&first.value.prints).all(|(a, b)| a == b));
-        if !agreed { first = self.within(name, unit, |m, load| pass::<()>(unit, unit.ast(), m, load, None))?; }
+        let agreed = others.iter().all(|o| o.value.prints.iter().zip(&first.value.prints[o.value.first..]).all(|(a, b)| a == b));
+        if !agreed { first = self.within(name, unit, None, |first, m, load| pass::<()>(unit, first, m, load, None))?; }
         let mut touched: BTreeSet<_> = first.touched.into_iter().collect();
         for (other, mine) in others.into_iter().zip(1..).filter(|_| agreed) {
             for ((rows, owner), all) in other.value.roots.into_iter().zip(&owners).zip(&mut first.value.roots) {
@@ -255,8 +255,9 @@ impl<'a> Index<'a> {
         Ok((assemble(unit, first.value, Some(touched.into_iter().collect()), first.restarts)?, first.module))
     }
 
-    /// Run something in a module that has just the imports it asks for.
-    fn within<T>(&self, name: &str, unit: &Unit<'_>, run: impl Fn(&mut Module, &mut Load<'_>) -> Result<T>) -> Result<Found<T>> {
+    /// Run something in a module that has just the imports it asks for. It
+    /// begins at the fork, or at the first declaration.
+    fn within<T>(&self, name: &str, unit: &Unit<'_>, mut fork: Option<Fork>, run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<Found<T>> {
         let view = self.view;
         let ast = unit.ast();
         let mut wanted = BTreeSet::new();
@@ -305,9 +306,15 @@ impl<'a> Index<'a> {
         let mut restarts = 0;
         loop {
             let mut loaded = Loaded { index: self, sources: HashMap::default(), slots: vec![false; self.slots.len()], live, grind: uses("grind"), restart: None };
-            let mut m = Module::with_interning(true);
-            loaded.begin(&mut m, name, &wanted, &links, registered.clone())?;
-            let result = run(&mut m, &mut |m, published| loaded.supply(m, published));
+            let (first, mut m) = if let Some(Fork { module, slots, next }) = fork.take() {
+                loaded.slots = slots;
+                (next, module)
+            } else {
+                let mut m = Module::with_interning(true);
+                loaded.begin(&mut m, name, &wanted, &links, registered.clone())?;
+                (0, m)
+            };
+            let result = run(first, &mut m, &mut loaded);
             let touched = (0..self.slots.len()).filter(|&i| loaded.slots[i]).collect();
             if let Some(more) = loaded.restart {
                 wanted = [touched, more].concat();
@@ -461,7 +468,11 @@ impl Loaded<'_, '_> {
         m.import_registrations(&RegistryView::merge(&[&registered])).map_err(invalid)
     }
 
-    /// Load what the module asked for. Tells whether that was anything.
+}
+
+impl Load for Loaded<'_, '_> {
+    fn slots(&self) -> &[bool] { &self.slots }
+
     fn supply(&mut self, m: &mut Module, published: bool) -> Result<bool> {
         let _phase = trace::phase_of("load imports", "later");
         let wanted: Vec<_> = m.take_wanted().into_iter().map(|i| i as usize).collect();
@@ -537,7 +548,7 @@ impl Statements<'_> {
         if !ast.roots.iter().any(|&root| states(&ast, root)) { return Ok(vec![]) }
         let mut parts = vec![];
         imports(unit, seg, &mut parts);
-        let run = |m: &mut Module, load: &mut Load<'_>| {
+        let run = |m: &mut Module, load: &mut dyn Load| {
             let mut ast = unit.ast();
             let roots = std::mem::take(&mut ast.roots);
             let mut rows = seg.declarations().iter().peekable();
@@ -565,8 +576,8 @@ impl Statements<'_> {
         };
         // As when compiling, load everything where the short way fails.
         let scope = seg.scope.as_ref();
-        if !slots.is_empty() && let Ok(found) = Index::new(&deps, &slots, scope, &seg.registry_view)?.within(name, unit, run) { return Ok(found.value) }
-        run(&mut with_imports(name, &deps, &slots, None, false, &seg.registry_view, scope)?, &mut |_, _| Ok(false))
+        if !slots.is_empty() && let Ok(found) = Index::new(&deps, &slots, scope, &seg.registry_view)?.within(name, unit, None, |_, m, load| run(m, load)) { return Ok(found.value) }
+        run(&mut with_imports(name, &deps, &slots, None, false, &seg.registry_view, scope)?, &mut Everything)
     }
 }
 

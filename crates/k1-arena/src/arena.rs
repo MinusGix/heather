@@ -160,6 +160,29 @@ fn wide(lo: u32, hi: u32) -> u64 {
 }
 
 impl Arena {
+    /// Another arena with the same terms and declarations. It has no
+    /// checkpoint, and none of this one's is good for it.
+    pub fn copy(&self) -> Self {
+        Self {
+            nodes: self.nodes.clone(),
+            prefix: self.prefix.clone(),
+            context: vec![],
+            rows: Default::default(),
+            kinds: self.kinds.clone(),
+            steps: self.steps,
+            fast: self.fast.clone(),
+            words: self.words.clone(),
+            checkpoint: None,
+            undo: None,
+            skip_hashes: self.skip_hashes,
+            hashes: self.hashes.clone(),
+            levels: self.levels.clone(),
+            offsets: self.offsets,
+            args: self.args.clone(),
+            level_ids: self.level_ids.clone(),
+            intern: self.intern.clone(),
+        }
+    }
     pub fn new(intern: bool) -> Self {
         Self {
             intern: intern.then(HashMap::default),

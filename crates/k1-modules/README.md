@@ -114,10 +114,11 @@ rows. Full project verification still replays the closed graph.
 
 Modules are checked side by side, and one starts as soon as its imports are done. A
 long chain of slow modules would still leave most threads without work. So a thread
-with nothing to do helps with a module that takes much longer than loading its imports
-([`together.rs`](src/together.rs)). Each one goes over the whole module in order. It
-claims every theorem that no other has claimed and proves it. The others are taken as
-they are stated, which is enough, since nothing can depend on a proof:
+with nothing to do helps with a module that takes longer than loading its imports
+([`together.rs`](src/together.rs)). It gets a copy of the module as it is between two
+declarations, and goes on from there. Each one claims every theorem that no other has
+claimed and proves it. The others are taken as they are stated, which is enough, since
+nothing can depend on a proof:
 
 ```heather
 fn double(n: Nat) -> Nat { n + n }                      // everyone

@@ -6,7 +6,7 @@
 //! nothing can refer to a slot while it is vacant.
 use super::*;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Prefix(Vec<Option<check::Entry>>);
 
 impl Prefix {

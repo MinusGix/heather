@@ -75,13 +75,13 @@ pub enum Decl {
 }
 
 /// Checked entries cannot be inserted directly.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Entry {
     pub univ_params: u16,
     pub ty: Expr,
     pub kind: Kind,
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Kind {
     Axiom,
     Opaque,
@@ -116,7 +116,7 @@ pub enum Kind {
 
 /// Checked entries by ID. An ID can be left vacant and filled later, where the
 /// declaration is still checked against the IDs before its own only.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct Env(Vec<Option<Entry>>);
 impl Env {
     pub fn decl(&self, id: u32) -> Result<&Entry> {

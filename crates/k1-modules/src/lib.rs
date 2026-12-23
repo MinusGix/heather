@@ -538,6 +538,8 @@ fn phase_of(name: &str) -> u8 {
 /// What one pass over a module found, by its roots. A walker that left early
 /// has fewer.
 struct Pass {
+    /// The first root that it went over. There is nothing for the ones before.
+    first: usize,
     roots: Vec<Output>,
     delta: RegistryDelta,
     reads: RegistryReads,
@@ -650,7 +652,7 @@ fn compile_full(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbo
     let live = view.table("tactic").iter().any(|row| row.tactic()
         .is_some_and(|(_, name)| ast.symbols.contains(&name.rsplit("::").next().unwrap())));
     let mut m = with_imports(name, deps, slots, prefix.filter(|_| !live), live, view, scope)?;
-    let pass = pass::<()>(unit, ast, &mut m, &mut |_, _| Ok(false), None)?;
+    let pass = pass::<()>(unit, 0, &mut m, &mut Everything, None)?;
     Ok((assemble(unit, pass, None, 0)?, m))
 }
 
@@ -678,29 +680,59 @@ fn with_imports(name: &str, deps: &[Import<'_>], slots: &[Symbol], prefix: Optio
     Ok(m)
 }
 
-/// Loads what the module asked for, and tells whether that was anything. The
-/// flag tells whether the module published something in spite of it.
-type Load<'a> = dyn FnMut(&mut Module, bool) -> Result<bool> + 'a;
+/// What loads the imports of a module.
+trait Load {
+    /// Load what the module asked for, and tell whether that was anything. The
+    /// flag tells whether the module published something in spite of it.
+    fn supply(&mut self, m: &mut Module, published: bool) -> Result<bool>;
+    /// Which imports are loaded, as far as that matters.
+    fn slots(&self) -> &[bool];
+}
+
+/// All of them are there.
+struct Everything;
+impl Load for Everything {
+    fn supply(&mut self, _: &mut Module, _: bool) -> Result<bool> { Ok(false) }
+    fn slots(&self) -> &[bool] { &[] }
+}
+
+/// A module on the way through its declarations, for another walker.
+struct Fork {
+    module: Module,
+    slots: Vec<bool>,
+    /// The root that comes next.
+    next: usize,
+}
 
 /// Do one step. If it asked for more imports, do just that step again.
-fn attempt<T>(m: &mut Module, load: &mut Load<'_>, mut step: impl FnMut(&mut Module) -> Result<T>) -> Result<T> {
+fn attempt<T>(m: &mut Module, load: &mut dyn Load, mut step: impl FnMut(&mut Module) -> Result<T>) -> Result<T> {
     let (start, reads) = (m.len(), m.registry_reads());
     loop {
         let result = step(m);
-        if !load(m, m.len() != start)? { return result }
+        if !load.supply(m, m.len() != start)? { return result }
         m.restore_reads(reads.clone());
     }
 }
 
-/// Go over the declarations of a module, perhaps with others.
-fn pass<T: Send>(unit: &Unit<'_>, mut ast: s::Ast<'_>, m: &mut Module, load: &mut Load<'_>, walker: Option<&Walker<'_, '_, T>>) -> Result<Pass> {
+/// Go over the declarations of a module from one on, perhaps with others.
+fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn Load, walker: Option<&Walker<'_, '_, Fork, T>>) -> Result<Pass> {
+    let mut ast = unit.ast();
+    let tactics = Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX });
     let mut roots = Vec::with_capacity(unit.widths.len());
-    for (i, root) in std::mem::take(&mut ast.roots).into_iter().enumerate() {
+    roots.resize_with(first, Vec::new);
+    for (i, root) in std::mem::take(&mut ast.roots).into_iter().enumerate().skip(first) {
         let turn = walker.map_or(Ok(Turn::Check), |w| w.turn(i))?;
         if turn == Turn::Leave { break }
         ast.roots.push(root);
         let (_, id) = leaf(&ast, root);
         let open = walker.filter(|_| infers_universe(&ast, id));
+        // Another one would have to wait for what an open theorem states.
+        if turn == Turn::Check && open.is_none() && let Some(w) = walker {
+            w.hire(|| {
+                if tactics { m.prepare_tactics(); }
+                Fork { module: m.copy(), slots: load.slots().to_vec(), next: i }
+            })
+        }
         if turn == Turn::State {
             let known = open.map(|w| w.statement(i)).transpose()?;
             state(&mut ast, id, known.as_ref().map(|(params, ty)| (*params, ty)));
@@ -718,9 +750,9 @@ fn pass<T: Send>(unit: &Unit<'_>, mut ast: s::Ast<'_>, m: &mut Module, load: &mu
     let (delta, reads) = m.take_registry();
     let prints = if walker.is_none_or(Walker::alone) { vec![] } else {
         let _phase = trace::phase("compare walkers");
-        roots.iter().map(print).collect::<Result<_>>()?
+        roots[first..].iter().map(print).collect::<Result<_>>()?
     };
-    Ok(Pass { roots, delta, reads, prints })
+    Ok(Pass { first, roots, delta, reads, prints })
 }
 
 /// What a root declares, without how its theorem is proved.

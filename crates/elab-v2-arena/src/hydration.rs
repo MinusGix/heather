@@ -24,6 +24,7 @@ pub trait Imports: Send + Sync {
     fn access(&self, slot: u32) -> Access;
 }
 
+#[derive(Clone)]
 pub(super) struct Demand {
     offer: Arc<dyn Imports>,
     loaded: Vec<bool>,

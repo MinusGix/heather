@@ -21,6 +21,7 @@ pub(super) struct State {
     pub assumptions: std::cell::RefCell<heather_k1_tactics::live::Assumptions>,
     pub live: std::cell::RefCell<Option<heather_k1_tactics::live::CompiledTacticLib<k1_arena::Arena>>>,
 }
+#[derive(Clone)]
 pub(super) struct Order {
     start: u32,
     pub laws: NatOrder,
@@ -39,7 +40,72 @@ impl From<k::Error> for Box<Error> {
     }
 }
 
+impl State {
+    /// The same declarations and lemmas, without what was built from them.
+    fn copy(&self) -> Self {
+        let Self { env, late, omega, decreases, order, ring, pending, use_order, dispatching, assumptions: _, live: _ } = self;
+        Self { env: env.clone(), late: *late, omega: omega.clone(), decreases: *decreases, order: order.clone(), ring: ring.clone(),
+            pending: pending.clone(), use_order: *use_order, dispatching: *dispatching, assumptions: Default::default(), live: Default::default() }
+    }
+}
+
 impl Module {
+    /// Give the tactics the declarations so far, which the first one to run
+    /// would do otherwise.
+    pub fn prepare_tactics(&mut self) {
+        let mut state = self.tactics.take().unwrap_or_default();
+        // Whatever is wrong will be found again by the first that needs it.
+        let _ = self.sync_tactics_env(&mut state);
+        self.tactics = Some(state);
+    }
+
+    /// Another module at the same point, between two declarations. It saves
+    /// loading the imports and going over the declarations so far again.
+    pub fn copy(&self) -> Self {
+        Self {
+            grind: self.grind.clone(),
+            registrations: self.registrations.clone(),
+            producers: self.producers.clone(),
+            late: self.late.clone(),
+            derivations: self.derivations.clone(),
+            tactics: self.tactics.as_ref().map(|state| Box::new(state.copy())),
+            guesses: self.guesses.clone(),
+            intern: self.intern,
+            auto_intern: self.auto_intern,
+            scratch: None,
+            db: self.db.borrow().copy().into(),
+            nat: self.nat,
+            vars: self.vars,
+            arities: self.arities.clone(),
+            names: self.names.clone(),
+            importing: self.importing,
+            scope: self.scope.clone(),
+            defaults: self.defaults.clone(),
+            lends: self.lends.clone(),
+            constructors: self.constructors.clone(),
+            modes: self.modes.clone(),
+            count: self.count,
+            definitions: self.definitions.clone(),
+            families: self.families.clone(),
+            has_parents: self.has_parents,
+            recursors: self.recursors.clone(),
+            observations: self.observations.clone(),
+            instances: self.instances.clone(),
+            delta: self.delta.clone(),
+            reads: self.reads.clone(),
+            head_names: self.head_names.clone(),
+            links: self.links.clone(),
+            unlinked: self.unlinked.clone(),
+            operator_classes: self.operator_classes.clone(),
+            hidden_classes: self.hidden_classes.clone(),
+            explaining: self.explaining,
+            steps: self.steps,
+            forward: self.forward,
+            presumed: self.presumed.clone(),
+            certain: self.certain,
+        }
+    }
+
     /// Import replay must preserve tactic dispatch, including inline calls
     /// which can select a different arithmetic signature for the whole root.
     pub fn uses_tactics(ast: &s::Ast<'_>, span: Span) -> bool {

@@ -27,6 +27,7 @@ pub enum Decl {
     Def(E, E),
     Theorem(E, E),
 }
+#[derive(Clone)]
 pub(super) struct Entry {
     params: u16,
     ty: E,

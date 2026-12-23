@@ -50,7 +50,7 @@ fn error(e: builder::Error) -> Box<Error> {
 
 // Index the original accepted blocks without materializing generated terms.
 // A reference prefix is needed only for field types requiring normalization.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Prefix {
     /// By first slot, in order.
     pub(super) pending: Vec<(u32, Checked)>,

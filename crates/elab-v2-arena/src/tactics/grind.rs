@@ -2,7 +2,7 @@ use heather_k1::hash::{HashMap, HashSet};
 use super::*;
 use k1_arena::Tag;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Index {
     previous: Option<(s::DeclId, s::Span)>,
     start: usize,

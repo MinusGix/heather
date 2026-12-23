@@ -94,6 +94,7 @@ impl Module {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Family {
     pub(super) class: bool,
     pub(super) parents: Vec<u32>,
@@ -209,6 +210,7 @@ impl KnownIndex {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Shape {
     pub(super) name: String,
     // Published as `Type::name` alone.

@@ -12,12 +12,12 @@ pub(super) enum Head {
     Any,
 }
 type Key = Vec<Head>;
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Branch {
     edges: HashMap<Head, u32>,
     entries: Vec<usize>,
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Trie {
     nodes: Vec<Branch>,
     // (decl_id, modes, priority, specificity)

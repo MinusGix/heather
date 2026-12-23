@@ -2,7 +2,7 @@
 use super::*;
 use registry::{RegistryRow, RegistryView, TacticEntry};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Entries {
     pub tactics: HashMap<String, (TacticEntry, u32)>,
     // Imported modules may register different tactics under one name.
