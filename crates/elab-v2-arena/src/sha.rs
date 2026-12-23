@@ -1,4 +1,5 @@
 //! Portable SHA-256 from crates/cache/src/sha256.rs, scalar path only.
+#[derive(Clone)]
 pub struct Sha256 {
     state: [u32; 8],
     /// Bytes not yet absorbed into a full 64-byte block.

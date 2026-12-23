@@ -473,8 +473,12 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
     }
     // Local names are already bound by the token hash. Instance names
     // participate through per-class hashes instead of the public context.
-    let mut input = Sha256::new();
-    input.update(&context);
+    // The interface starts with the same names. There are many of them, so
+    // they are only hashed here.
+    let mut visible = Sha256::new();
+    visible.update(&context);
+    drop(context);
+    let mut input = visible.clone();
     input.update(&unit.tokens);
     let key = input.finish();
     let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
@@ -497,8 +501,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
         let layout = data.to_vec();
         let (schema, slots) = expand(unit, data, name, &original)?;
         if db.len() != schema.len() + 1 { return Err(invalid("row count")) }
-        let mut exported = Sha256::new();
-        exported.update(&context);
+        let mut exported = visible.clone();
         if let Some((forwarded, _)) = &imports.flat { exported.update(forwarded); }
         exported.update(&imports.stamp(&registry_reads));
         let instance_ids: BTreeSet<_> = delta.instances.iter().map(|r| r.decl_id as usize).collect();
