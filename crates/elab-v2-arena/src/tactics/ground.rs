@@ -179,6 +179,8 @@ struct Ground<'e, 'a, 'b> {
     /// The test for equal numbers, once it was looked for.
     number_test: Option<Option<Local>>,
     splits: usize,
+    /// What the current branch has been split on.
+    path: Vec<Local>,
     steps: usize,
     stuck: Option<String>,
 }
@@ -349,7 +351,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
             universes: HashMap::default(), lists: HashMap::default(), known_lists: HashMap::default(), bodies: HashMap::default(), starts: HashMap::default(), masks: Table::default(), rooted: Table::default(),
             values: Table::default(), small: HashMap::default(), folds: HashMap::default(), sizes: Table::default(),
             open: Table::default(), claims: Table::default(), lawful: HashMap::default(),
-            blocked: Table::default(), blocker: None, opening: false, less: vec![], hopeless: HashSet::default(), gaps: HashSet::default(), gap: false, doubts: vec![], models: VecDeque::new(), given: HashSet::default(), plain: HashSet::default(), near: None, lemmas: vec![], sums: HashMap::default(), scope: vec![], assumed: HashMap::default(), cases: Table::default(), truth, boolean, number_test: None, splits: 0, steps: 0, stuck: None,
+            blocked: Table::default(), blocker: None, opening: false, less: vec![], hopeless: HashSet::default(), gaps: HashSet::default(), gap: false, doubts: vec![], models: VecDeque::new(), given: HashSet::default(), plain: HashSet::default(), near: None, lemmas: vec![], sums: HashMap::default(), scope: vec![], assumed: HashMap::default(), cases: Table::default(), truth, boolean, number_test: None, splits: 0, path: vec![], steps: 0, stuck: None,
         })
     }
 
@@ -1118,7 +1120,12 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     fn split(&mut self, s: State, wait: Wait) -> Result<Option<Local>> {
         let term = wait.term;
-        self.traced("split on", |g| g.shown(term), |g| g.try_cases(s, wait))
+        // If its value doesn't help here, asking for it again won't either.
+        if self.path.contains(&term) { return self.fail(&s) }
+        self.path.push(term);
+        let proof = self.traced("split on", |g| g.shown(term), |g| g.try_cases(s, wait));
+        self.path.pop();
+        proof
     }
 
     /// Try each constructor of what a computation waits for.
