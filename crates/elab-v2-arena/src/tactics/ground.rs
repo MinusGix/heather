@@ -10,7 +10,7 @@
 //! Everything here is untrusted: the kernel checks that proof.
 use super::*;
 use crate::solve::Node as N;
-use crate::side::{Table, Walks};
+use crate::side::{Seen, Table, Walks};
 use heather_k1::hash::{HashMap, HashSet};
 use std::collections::VecDeque;
 
