@@ -201,7 +201,7 @@ fn section_parameters_are_spliced() {
         ("namespace N<A> { struct T { a: A } }", "only `fn`, `theorem`"),
         ("section<A>(x: A) { theorem t(x: A): P { p } }", "doesn't already use"),
         ("section<A>(x: A) { section(x: A) { fn f → A { x } } }", "doesn't already use"),
-        ("section<A>({ d: A → Sort }) { fn f(x: A) → A { x } }", "uses every parameter"),
+        ("section<A>({ d: A → Sort }) { theorem t(x: A): x = x { p(d) } }", "mentions every section parameter"),
         ("section<A>(x: A) { struct T { a: A } }", "only `fn`, `theorem`"),
     ] {
         let a = splice(src);

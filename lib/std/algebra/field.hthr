@@ -23,6 +23,10 @@ namespace OrderedField<K: OrderedField> {
 
     theorem half_add_half(x: K): half(x) + half(x) ≈ x { by ring(K.mul_inv(1 + 1, Inr(K.two_pos))) }
 
+    theorem quarter({ x: K }, h: 0 < x): ∃ q: K, 0 < q ∧ q + q + q + q ≈ x {
+        ⟨half(half(x)), K.half_pos(K.half_pos(h)), by linarith(K.half_add_half(half(x)), K.half_add_half(x))⟩
+    }
+
     // However large `c` is, some positive `v` keeps `c * v` below `e`.
     theorem small_factor({ c, e: K }, hc: 0 <= c, he: 0 < e): ∃ v: K, 0 < v ∧ c * v <= e {
         have pos: 0 < c + 1 := K.add_one_pos(hc);
@@ -38,5 +42,13 @@ namespace OrderedField<K: OrderedField> {
             Inl(low) => ⟨half(x), K.half_pos(hx), by linarith, by linarith⟩,
             Inr(low) => ⟨y, hy, by linarith, by linarith⟩,
         }
+    }
+
+    // What holds with any `e` to spare holds.
+    theorem le_of_close({ x, y: K }, h: ∀ e: K, 0 < e → x <= y + e): x <= y {
+        K.le_of_not_lt(λ gap => {
+            have pos: 0 < half(x - y) := K.half_pos(K.sub_pos(gap));
+            by linarith(h(_, pos), K.half_add_half(x - y))
+        })
     }
 }

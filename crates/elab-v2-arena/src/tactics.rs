@@ -535,6 +535,9 @@ impl Elab<'_, '_> {
             && let Some(proof) = self.generic_algebra(name, expected)? {
             return Ok(proof);
         }
+        if name == "ring" && args.is_empty() && let Some(proof) = self.relation_ring(expected, args, d)? {
+            return Ok(proof);
+        }
         if name == "decide" {
             if !args.is_empty() { return Err(err("decide takes no arguments")) }
             let goal = self.kernel_term(expected)?;
@@ -546,6 +549,7 @@ impl Elab<'_, '_> {
             return self.grind(expected, args);
         }
         if matches!(name,"linarith_chain"|"linarith") {
+            if !self.state().use_order { return Err(err(super::omega::NAT_LINARITH)) }
             return self.linarith(name,expected,args,d)
         }
         // Fold names denote declarations, without implicit argument insertion.
@@ -569,7 +573,7 @@ impl Elab<'_, '_> {
                 rest
             }
             "ring" if !args.is_empty() => return Err(err(
-                "`ring` can use equations for a type with a `RingLaws` instance, and there is none here").at(args[0].span)),
+                "`ring` can use equations for a type with a `CommRing` instance, and there is none here").at(args[0].span)),
             "ext_pi"|"omega" if !args.is_empty() =>
                 return Err(err(format!("{name} takes no arguments")).at(args[0].span)),
             "ext_pi"|"ext_sigma"|"omega"|"ring"|"abel"|"rw"|"rw_then"|"rewrite"|

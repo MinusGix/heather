@@ -1328,14 +1328,14 @@ impl<'a> Elab<'a, '_> {
                 if let Some((make, first)) = self.library_pair(goal)? {
                     let Pi(a, rest) = self.a.get(first) else { return Err("expected a pair".into()) };
                     let x = self.component_of(xs[0], (a, rest), d + 1)?;
-                    let rest = self.a.sub(rest, x)?;
+                    let rest = self.a.supply(self.module, rest, x)?;
                     let Pi(b, last) = self.a.get(rest) else { return Err("expected a pair".into()) };
                     let y = self.component_of(xs[1], (b, last), d + 1)?;
                     return self.a.apply(make, &[x, y]);
                 }
                 let Sigma(a, b) = self.a.get(goal) else { return Err("expected Sigma or Pair".into()) };
                 let x = self.component_of(xs[0], (a, b), d + 1)?;
-                let b = self.a.sub(b, x)?;
+                let b = self.a.supply(self.module, b, x)?;
                 let y = self.component_of(xs[1], (b, t), d + 1)?;
                 return self.a.put(Pair(t, x, y));
             }

@@ -2373,6 +2373,26 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         Ok(self.push(start, Expr::Match(value, vec![], None, vec![arm])))
     }
 
+    /// `have ⟨x, h⟩ := v; …` gives `v` a name that source text can't use, and
+    /// takes that apart. So `v` is there once, however often `x` and `h` are used.
+    fn have_parts(&mut self, start: u32) -> Parsed<ExprId> {
+        let at = self.start();
+        let pat = self.binding_pattern()?;
+        if !self.eat(Define) { self.need(Assign, "`:=`")?; }
+        let value = self.expr()?;
+        self.need(Semi, ";")?;
+        let body = self.nested(|p| p.statements(p.start()))?;
+        let arm = self.node(at, Arm { pat, ih: None, body });
+        let name = self.intern_name(self.ast[pat].span, "#whole");
+        self.ast.stmts.push(self.node(start, Stmt::Bind { binding: Binding::Have, name, ty: None, value }));
+        let bind = StmtId(self.ast.stmts.len() as u32 - 1);
+        let whole = self.push_node(Node { span: name.span, kind: Expr::Path(vec![name]) });
+        let parts = self.push(start, Expr::Match(whole, vec![], None, vec![arm]));
+        let id = self.push(start, Expr::Block(vec![bind], Some(parts)));
+        self.ast.syntax.push(Surface::HaveParts(id));
+        Ok(id)
+    }
+
     fn binding_match(&mut self, start: u32, value: ExprId, names: Vec<Name>,
         motive: Option<ExprId>, arms: Vec<Node<Arm>>, equation: Option<Name>) -> ExprId
     {
@@ -2578,13 +2598,17 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
                 k if matches!(k, Let | Const | Var) || (k == Ident
                     && &self.source[self.ast[self.pos].span] == "have"
-                    && self.ast[TokId(self.pos.0+1)].kind == Ident) => {
+                    && matches!(self.ast[TokId(self.pos.0+1)].kind, Ident | LAngle)) => {
                     let binding = match self.bump().kind {
                         Let if self.eat(Mut) => Binding::Var,
-                        Let | Ident => Binding::Let, Const => Binding::Const, _ => Binding::Var,
+                        Let => Binding::Let, Ident => Binding::Have, Const => Binding::Const, _ => Binding::Var,
                     };
                     if k == Let && matches!(self.kind(), LParen | LAngle) {
                         tail = Some(self.destructure(start)?);
+                        break;
+                    }
+                    if k == Ident && self.kind() == LAngle {
+                        tail = Some(self.have_parts(start)?);
                         break;
                     }
                     let name = if k == Let && matches!(self.kind(), Hole | Fn | By | Inductive | Where | Theorem) { self.symbol() } else { self.name()? };

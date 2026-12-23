@@ -37,7 +37,7 @@ theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Der
 | Lambdas | `λ x => e` only. `\|x\| e` and `fun x => e` go. |
 | Theorems | `theorem t(…): P { proof }` only. `= proof;` goes. |
 | Equality in a statement | `a = b`. `a == b` is then only the test that gives a `Bool`. |
-| `let` and `have` | `:=` only. |
+| `let` and `have` | `:=` only. `let` keeps the value. `have` keeps only the statement, so its proof is checked once however often the name is used. |
 | Assigning in a loop | `:=` too. |
 | Propositions | `∧ ∨ ¬ ↔ ∃`. `&& \|\| !` are for `Bool`. |
 | Long signatures | `{` on its own line when the signature is broken over lines. A signature on one line keeps `{` at its end. |
@@ -88,13 +88,13 @@ started) or **discuss**.
 
 | Piece | State | Issue |
 |---|---|---|
-| One hierarchy from `Add` and `Setoid` to `OrderedField`, with the operations in the class | done, see [the design](algebra-hierarchy-design.md). The files that use `RingOps` still have to move | [[one-algebra-hierarchy]] |
+| One hierarchy from `Add` and `Setoid` to `OrderedField`, with the operations in the class | done, see [the design](algebra-hierarchy-design.md). Nothing uses `RingOps` any more | [[one-algebra-hierarchy]] |
 | A class's laws can use its own operators, and leave arguments out | done | [[classes-share-parents]] |
 | Two parents share what they have in common | done, by [needing a `Setoid`](algebra-hierarchy-design.md#parts-share-one-) | [[classes-share-parents]] |
 | `OrderedField { zero: …, add: … }` gives the fields of the parents too | done | [[one-algebra-hierarchy]] |
 | `K.half_pos(h)` for a theorem about the class, like a law | done | [[one-algebra-hierarchy]] |
 | A class bound no longer copies the whole file | next, being looked at with the import work | [[class-bounds-copy-the-file]] |
-| Library theorems over a class bound | the pilot is done, ten files to go | [[class-bounds-in-the-library]] |
+| Library theorems over a class bound | done | [[class-bounds-in-the-library]] |
 | `section<K: OrderedField> { … }` shares parameters, and `namespace Bound<K: OrderedRing> { … }` does so under a name | done | [[k1-section-parameters]], [[parameters-on-a-namespace]] |
 | A theorem's name where a `∀` is expected, also when calls leave some of its arguments out | done | |
 | Method calls on a hypothesis: `hf.add(hg)` where `hf: Deriv(…)` | open | [[method-calls-on-propositions]] |
@@ -125,7 +125,7 @@ The verdict: a lot better, and still clearly work to do. What came out of it:
 
 | Note | State |
 |---|---|
-| `RingOps` and `RingLaws` go, also inside `ring`, which should read `CommRing` itself | agreed, [[one-algebra-hierarchy]] |
+| `RingOps` and `RingLaws` go, also inside `ring`, which should read `CommRing` itself | done, [[one-algebra-hierarchy]] |
 | `MkThing` goes everywhere in one move, and structs stop generating it | agreed, [[constructors-without-mk]] |
 | One indentation level for a namespace with parameters | done: `namespace Bound<K: OrderedRing> { … }` |
 | `x⁻¹` and `a / b` find the proof that the number is apart from zero, in statements too. The previous library did, in `field_division.hthr` | agreed, [[k1-math-notation]] |
@@ -146,8 +146,8 @@ The verdict: a lot better, and still clearly work to do. What came out of it:
 1. Operators for any class, `≈`, and `∧ ∨ ↔`.
 2. `calc` (done).
 3. The pilot: `lib/std/analysis/calculus/derivative.hthr`, over the new classes and
-   with sections. Bounds are in `lib/std/algebra/bound.hthr`. The other ten files
-   wait until Minus has read it.
+   with sections. Bounds are in `lib/std/algebra/bound.hthr`. The other files
+   of the analysis and the algebra followed on 2026-12-23.
 4. The formatter pass over the library, once the pilot looks right. It touches
    nearly every file, so it needs a moment when no other branch is open. It is
    one commit that changes only the spelling, and every file must elaborate to
@@ -161,6 +161,6 @@ Names can move at any time, a family at a time, with the `rename` tool.
   declarations. `lib/std/algebra/pcm.hthr` passes `same, op, valid, d` to 19.
   Which of these are one thing with a name?
 - **Long parameter lists.** 329 of about 15,000 declarations take 12 or more.
-  `DerivOn::chain_close` takes 41. Its proof probably needs a new shape, not a
-  struct.
+  `DerivOn::chain_close` took 41. Its proof needed a new shape and not a struct: as
+  `Deriv::chain` it takes 12.
 - **`camelCase`.** About 450 names in `lib/std`.

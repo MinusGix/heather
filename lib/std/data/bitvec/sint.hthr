@@ -237,21 +237,21 @@ namespace BitVec {
         let z = iadd(toInt(x), toInt(y));
         let a = ofInt(toInt(x), n := Succ(k));
         let b = ofInt(toInt(y), n := Succ(k));
-        toInt_of_rep(k, add(x, y), z, h, trans(ofInt(z), add(a, b), add(x, y), ofInt_add(Succ(k), toInt(x), toInt(y)), semiring_cong(|u, v: BitVec(Succ(k))| add(u, v), a, x, b, y, ofInt_toInt(k, x), ofInt_toInt(k, y))))
+        toInt_of_rep(k, add(x, y), z, h, trans(ofInt(z), add(a, b), add(x, y), ofInt_add(Succ(k), toInt(x), toInt(y)), binary(|u, v: BitVec(Succ(k))| add(u, v), a, x, b, y, ofInt_toInt(k, x), ofInt_toInt(k, y))))
     }
 
     theorem toInt_sub_of_fits(k: Nat, x, y: BitVec(Succ(k)), h: signed_range(k, isub(toInt(x), toInt(y)))): toInt(sub(x, y)) == isub(toInt(x), toInt(y)) {
         let z = isub(toInt(x), toInt(y));
         let a = ofInt(toInt(x), n := Succ(k));
         let b = ofInt(toInt(y), n := Succ(k));
-        toInt_of_rep(k, sub(x, y), z, h, trans(ofInt(z), sub(a, b), sub(x, y), ofInt_sub(Succ(k), toInt(x), toInt(y)), semiring_cong(|u, v: BitVec(Succ(k))| sub(u, v), a, x, b, y, ofInt_toInt(k, x), ofInt_toInt(k, y))))
+        toInt_of_rep(k, sub(x, y), z, h, trans(ofInt(z), sub(a, b), sub(x, y), ofInt_sub(Succ(k), toInt(x), toInt(y)), binary(|u, v: BitVec(Succ(k))| sub(u, v), a, x, b, y, ofInt_toInt(k, x), ofInt_toInt(k, y))))
     }
 
     theorem toInt_mul_of_fits(k: Nat, x, y: BitVec(Succ(k)), h: signed_range(k, imul(toInt(x), toInt(y)))): toInt(mul(x, y)) == imul(toInt(x), toInt(y)) {
         let z = imul(toInt(x), toInt(y));
         let a = ofInt(toInt(x), n := Succ(k));
         let b = ofInt(toInt(y), n := Succ(k));
-        toInt_of_rep(k, mul(x, y), z, h, trans(ofInt(z), mul(a, b), mul(x, y), ofInt_mul(Succ(k), toInt(x), toInt(y)), semiring_cong(|u, v: BitVec(Succ(k))| mul(u, v), a, x, b, y, ofInt_toInt(k, x), ofInt_toInt(k, y))))
+        toInt_of_rep(k, mul(x, y), z, h, trans(ofInt(z), mul(a, b), mul(x, y), ofInt_mul(Succ(k), toInt(x), toInt(y)), binary(|u, v: BitVec(Succ(k))| mul(u, v), a, x, b, y, ofInt_toInt(k, x), ofInt_toInt(k, y))))
     }
 }
 

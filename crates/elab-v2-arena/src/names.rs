@@ -371,6 +371,7 @@ impl Module {
 
     /// Say which declarations a rejected name could have meant.
     pub(super) fn withheld(&self, name: &str) -> Option<Box<Error>> {
+        if primitive::is_builtin(name) { return None }
         let entries = self.names.hidden.get(name)?;
         let mut message = format!("name `{name}` is private or not exported");
         if let Some(&(id, _)) = entries.iter().find(|h| h.1 != Access::Private)

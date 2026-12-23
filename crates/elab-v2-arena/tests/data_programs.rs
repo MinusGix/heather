@@ -638,6 +638,10 @@ fn section_parameters_go_in_front_of_every_declaration() {
             namespace Deep<B>(b: B) {{ fn first<C>(c: C) -> K {{ x }} }}
         }}
         section<K: Ring>({{ d: K -> Sort }}, all: ∀ x: K, d(x)) {{ theorem at(x: K): d(x) {{ all(x) }} }}
+        section<K: Ring>({{ y: K }}) {{ theorem unused(x: K): 0 + x ≈ x {{ K.zero_add(x) }} }}
+        struct Under<K: Ring>(x, y: K) {{ below: x ≈ y }}
+        theorem under<K: Ring>({{ x, y: K }}, h: Under(x, y)): x ≈ y {{ h.below }}
+        theorem written<K: Ring>({{ x, y: K }}, h: Under<K>(x, y)): x ≈ y {{ under(h) }}
         fn twiceOut<K: Ring>(x: K) -> K {{ x + x }}
         fn firstOut<K: Ring, B, C>(x: K, b: B, c: C) -> K {{ x }}
         theorem one<K: Ring>(x: K): twice(x) == twiceOut(x) {{ Refl() }}
@@ -673,4 +677,23 @@ fn iff_is_a_pair_of_implications() {
 fn deeply_nested_type_arguments() {
     let nested = (0..40).fold("Nat".to_string(), |t, _| format!("Two<Nat, {t}>"));
     accept(&format!("inductive Two<A, B> {{ both(a: A, b: B) }} fn f(x: {nested}) -> {nested} {{ x }}"));
+}
+
+/// After `have`, its name stands for a proof of the statement and no more.
+/// `let` keeps the value.
+#[test]
+fn have_forgets_the_value() {
+    accept("theorem t: 3 == 3 { let n: Nat := 3; let h: n == 3 := Refl(); h }");
+    refuse("theorem t: 3 == 3 { have n: Nat := 3; let h: n == 3 := Refl(); h }", "rejected");
+    accept("theorem t(a, b: Nat, h: a == b): b == a { have g: a == b := h; have back: b == a := J(|x, _| x == a, Refl(), g); back }");
+    // The statement of a later one can mention an earlier one.
+    accept("theorem t(P: Nat -> Type, a: Nat, h: P(a)): P(a) { have n: P(a) := h; have m: n == n := Refl(); n }");
+    // Taking the value apart hides it too.
+    let some = "struct Some(P: Nat -> Type) { of: Nat, proof: P(of) }
+        fn one -> Some(λ n => n == 3) { ⟨3, Refl()⟩ }";
+    accept(&format!("{some} theorem t: Some(λ n => n == 3) {{ have ⟨n, h⟩ := one(); ⟨n, h⟩ }}"));
+    refuse(&format!("{some} theorem t: 3 == 3 {{ have ⟨n, h⟩ := one(); let k: n == 3 := Refl(); k }}"), "rejected");
+    // Without a type to prove, the value takes the place of the name again.
+    accept("fn f(a: Nat) -> Nat { have n: Nat := a; let m := { have k: Nat := n; k }; m }
+        theorem t(a: Nat): f(a) == a { Refl() }");
 }

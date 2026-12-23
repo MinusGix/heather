@@ -70,6 +70,39 @@ namespace Deriv<K: OrderedField>({ d: K → Sort }) {
             Bound::weaken(near.left, K.refl(_), K.le_trans(K.le_congr(K.mul_le(near.right, hm), by ring, by ring), hv)))
     }
 
+    // The error of `g` at `f(x)`, and `q(f(x))` times the error of `f`.
+    theorem chain(
+        { u: K → Sort },
+        { f, g, p, q: K → K },
+        { m, n: K },
+        hf: Deriv(d, f, p),
+        hg: Deriv(u, g, q),
+        maps: ∀ x: K, d(x) → u(f(x)),
+        bp: Bounded(d, p, m),
+        bq: Bounded(u, q, n),
+    ): Deriv(d, λ x => g(f(x)), λ x => q(f(x)) * p(x))
+    {
+        λ e he => {
+            have hl: 0 <= 1 + m := by linarith;
+            let ⟨a, pa, ha⟩ := K.small_factor(hl, K.half_pos(he));
+            let ⟨b, pb, hb⟩ := K.small_factor(bq.left, K.half_pos(he));
+            let ⟨t, ht, error⟩ := hg(a, pa);
+            let ⟨v, pv, hv⟩ := K.small_factor(hl, ht);
+            Nearby::map(Nearby::and(hf(b, pb), Nearby::and(steep(hf, bp), Nearby::within(pv))), λ x y h dx dy hxy near => {
+                let ⟨ef, steep, small⟩ := near;
+                let eg := error(f(x), f(y), (1 + m) * h, maps(x, dx), maps(y, dy), steep, by linarith(K.mul_le(small, hl)));
+                have hh: 0 <= h := Bound::nonneg(hxy);
+                by linarith(
+                    eg,
+                    Bound::mul(bq.right(f(x), maps(x, dx)), ef),
+                    K.mul_le(ha, hh),
+                    K.mul_le(hb, hh),
+                    K.mul_congr(K.half_add_half(e), K.refl(h)),
+                )
+            })
+        }
+    }
+
     // The error is `f(x)` times the error of `g`, `g(x)` times the error of
     // `f`, and the product of the two changes.
     theorem mul(
@@ -227,12 +260,12 @@ fn Interval<K: OrderedField>(a, b, x: K) → Sort { a <= x ∧ x <= b }
 theorem Bounded::interval<K: OrderedField>(a, b: K): Bounded(Interval(a, b), λ x => x, (a * a + 1) + (b * b + 1)) {
     have ha: Bound(a, a * a + 1) := Bound::square_add_one(a);
     have hb: Bound(b, b * b + 1) := Bound::square_add_one(b);
-    ⟨by linarith, λ x hx => ⟨by linarith, by linarith⟩⟩
+    ⟨by linarith, λ x hx => by linarith⟩
 }
 
 namespace Deriv<K: OrderedField> {
     theorem on_interval({ a, b, a2, b2: K }, { f, p: K → K }, hf: Deriv(Interval(a, b), f, p), ha: a <= a2, hb: b2 <= b): Deriv(Interval(a2, b2), f, p) {
-        on_part(hf, λ x hx => ⟨by linarith, by linarith⟩)
+        on_part(hf, λ x hx => by linarith)
     }
 
     theorem pow_on_interval(a, b: K, n: Nat): Deriv(Interval(a, b), λ x => K.pow(x, n), λ x => pow_slope(x, n)) {

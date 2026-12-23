@@ -298,6 +298,7 @@ impl Checker<'_> {
                 (App(f, x), App(g, y)) | (Lam(f, x), Lam(g, y)) | (Pi(f, x), Pi(g, y)) => {
                     todo.extend([(f, g), (x, y)])
                 }
+                (Const(i, l), Const(j, r)) if i == j && l == r => {}
                 _ => return Ok(false),
             }
         }

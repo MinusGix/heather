@@ -200,6 +200,14 @@ not determine is refused at that member, naming the binder and suggesting
 it move out of the section. This is the mention rule turned into an error. It
 never quietly drops or adds a binder.
 
+> **Changed on 2026-12-23.** A generic or implicit binder that the statement doesn't
+> determine is now left out of that member. The trap was a call that can't find the
+> argument, and leaving it out removes the trap. In a namespace such as
+> `namespace Patch<K: OrderedField>({ f, g: K → K }, { e, a, b: K })` nearly every
+> theorem misses one of the names, so the error asked for a new namespace every two
+> theorems. The statement alone decides. A body that uses a binder which its statement
+> doesn't mention is an error, and says so. Explicit binders are always there.
+
 ### 4.2 Call shape: real parameters everywhere
 
 Coq, Agda modules, Idris and Isabelle fix the block's binders inside it, so a

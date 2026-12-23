@@ -152,20 +152,23 @@ type parameters and parameters are put in front of each enclosed `fn` and
 `theorem`'s own, in order, exactly as if they were written there:
 
 ```text
-section<A: StrictOrder(≈, <, <=)> {
-    theorem StrictOrder::le_refl(x: A): x <= x { ... }
-    theorem StrictOrder::le_of_lt(x, y: A, h: x < y): x <= y { ... }
+section<K: Order>({ x, y: K }) {
+    theorem Order::le_of_lt(h: x < y): x <= y { ... }
+    theorem Order::le_refl(z: K): z <= z { ... }
 }
 ```
 
-means `theorem StrictOrder::le_refl<A: StrictOrder(≈, <, <=)>(x: A): ...`
+means `theorem Order::le_of_lt<K: Order>({ x, y: K }, h: x < y): x <= y { ... }`
 and so on. Callers, inside the section and outside, pass the same arguments
 they would to the written-out declaration. Sections nest, outermost head
-first. Every member gets every binder, so a member cannot rebind a section's
-name, and a section type parameter or `{}` implicit that a member's head does
-not mention is refused at that member (no call could infer it). Only `fn`,
-`theorem` and nested sections may be inside. Members are conventionally not
-indented. See `docs/language/sections-design.md`.
+first. A member can't use a section's name for a parameter of its own.
+
+A type parameter, or one in braces, is left out of a member whose statement doesn't
+mention it, such as `x` and `y` above in the second theorem. No call could find it.
+A proof that needs one all the same is refused, with a message that says so.
+Only `fn`, `theorem`, `instance` and nested sections may be inside. A namespace takes
+parameters in the same way: `namespace Bound<K: OrderedRing> { … }`. See
+`docs/language/sections-design.md`.
 
 ## Modules and names
 

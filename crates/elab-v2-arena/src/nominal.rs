@@ -913,7 +913,9 @@ impl Arena {
         {
             y = field;
         } else if let App(f, _) = node && matches!(self.get(f), Lam(..)) {
-            y = self.beta(y)?;
+            // Only now does `λ r => P(r.x)` have the record.
+            let inside = self.beta(y)?;
+            y = self.given_fields(module, inside, memo, d + 1)?;
         }
         memo.insert(x, y);
         Ok(y)
@@ -2608,7 +2610,7 @@ impl Elab<'_, '_> {
         let ty = self.a.whnf(self.module, goal, d)?;
         if let Sigma(a, b) = self.a.get(ty) && args.len() > 1 {
             let x = self.check(args[0].kind.value, a, d + 1)?;
-            let b = self.a.sub(b, x)?;
+            let b = self.a.supply(self.module, b, x)?;
             let y = if args.len() == 2 { self.check(args[1].kind.value, b, d + 1)? } else { self.anonymous(&args[1..], b, d + 1)? };
             return self.a.put(Pair(goal, x, y))
         }

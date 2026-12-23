@@ -83,7 +83,7 @@ inst fn group_as_monoid<A>(implicit op: A → A → A, inst d: Group<A>(op)) →
 
 inst fn monoid_as_semigroup<A>(implicit op: A → A → A, inst d: Monoid<A>(op)) → Semigroup<A>(op) {
     let m = d.laws;
-    MkSemigroup(MkSemigroupRel(MkEquiv(m.refl, m.sym, m.trans), m.cong, m.assoc))
+    MkSemigroup(MkSemigroupRel(Equivalence { rel_refl: m.refl, rel_sym: m.sym, rel_trans: m.trans }, m.cong, m.assoc))
 }
 
 fn mconcat<A>(op: A → A → A, m: Monoid<A>(op), xs: List<A>) → A { MonoidRel::fold(RelId<A>, op, m.laws, xs) }

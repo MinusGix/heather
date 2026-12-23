@@ -1,4 +1,13 @@
-import self::arithmetic;
+// What `by ring` rests on, for any commutative ring.
+//
+// Both sides are read as expressions over a list of atoms, and an expression
+// has a normal form: a sorted sum of coefficients times monomials. What is
+// proved here is that the normal form has the value of the expression. So two
+// expressions with one normal form are equal, and the kernel sees that they
+// have one by computing both.
+import std::algebra::ring::integers;
+import std::data::list::core;
+import std::num::int;
 
 inductive RingExpr {
     RAtom(index: Nat),
@@ -9,804 +18,453 @@ inductive RingExpr {
     RNeg(inner: RingExpr),
 }
 
+// A monomial is the list of its exponents, for the atoms in order.
 inductive RingPoly {
     PZero,
     PTerm(coeff: Int, mono: List<Nat>, rest: RingPoly)
 }
 
-// Explicit operation dictionary for the relative interpreter.
-struct RingOps<A> {
-    zero: A,
-    one: A,
-    ofInt: Int → A,
-    inv: A → A,
-    add: A → A → A,
-    mul: A → A → A
-}
-
-fn head_rel<A>(r: RingOps<A>, xs: List<A>) → A {
-    match xs {
-        Nil => r.zero,
-        Cons(x, _) => x
-    }
-}
-
-fn tail_rel<A>(xs: List<A>) → List<A> {
-    match xs {
-        Nil => Nil,
-        Cons(_, t) => t
-    }
-}
-
-fn atom_rel<A>(r: RingOps<A>, i: Nat, xs: List<A>) → A {
-    match i generalizing (xs) {
-        Zero => head_rel(r, xs),
-        Succ(j) with (ih) => ih(tail_rel(xs))
-    }
-}
-
-fn expr_eval_rel<A>(r: RingOps<A>, e: RingExpr, xs: List<A>) → A {
-    match e {
-        RAtom(i) => atom_rel(r, i, xs),
-        RConst(c) => r.ofInt(c),
-        RAdd(a, b) with (u, v) => r.add(u, v),
-        RSub(a, b) with (u, v) => r.add(u, r.inv(v)),
-        RMul(a, b) with (u, v) => r.mul(u, v),
-        RNeg(a) with (u) => r.inv(u)
-    }
-}
-
-fn pow_rel<A>(r: RingOps<A>, x: A, k: Nat) → A {
-    match k {
-        Zero => r.one,
-        Succ(j) with (ih) => r.mul(x, ih)
-    }
-}
-
-fn mono_rel<A>(r: RingOps<A>, m: List<Nat>, xs: List<A>) → A {
-    match m generalizing (xs) {
-        Nil => r.one,
-        Cons(k, rest) with (ih) => r.mul(pow_rel(r, head_rel(r, xs), k), ih(tail_rel(xs)))
-    }
-}
-
-fn poly_eval_rel<A>(r: RingOps<A>, p: RingPoly, xs: List<A>) → A {
-    match p {
-        PZero => r.zero,
-        PTerm(c, m, rest) with (ih) => r.add(r.mul(r.ofInt(c), mono_rel(r, m, xs)), ih)
-    }
-}
-
-fn integerOps → RingOps<Int> { MkRingOps(OfNat(0), OfNat(1), |x: Int| x, ineg, engine_iadd, engine_imul) }
-
-fn intRelation(x, y: Int) → Sort { x == y }
-
-// Specialize both interpreters to the same concrete operations.
-fn engine_head(xs: List<Int>) → Int { head_rel(integerOps, xs) }
-
-fn engine_tail(xs: List<Int>) → List<Int> { tail_rel(xs) }
-
-fn atom(i: Nat, xs: List<Int>) → Int { atom_rel(integerOps, i, xs) }
-
-fn expr_eval(e: RingExpr, xs: List<Int>) → Int { expr_eval_rel(integerOps, e, xs) }
-
-fn engine_pow(x: Int, k: Nat) → Int { pow_rel(integerOps, x, k) }
-
-fn mono(m: List<Nat>, xs: List<Int>) → Int { mono_rel(integerOps, m, xs) }
-
-fn poly_eval(p: RingPoly, xs: List<Int>) → Int { poly_eval_rel(integerOps, p, xs) }
-
-// Monomial order: lexicographic on exponent vectors, a shorter vector first.
-// With no trailing zeros that is the order of the vectors padded with zeros,
-// which multiplying by a fixed monomial preserves; `scale` relies on it.
 inductive RingOrder {
     RLess,
     RSame,
     RMore
 }
 
-fn cmp_nat(a: Nat) → Nat → RingOrder {
-    match a {
-        Zero => |b: Nat| match b {
-            Zero => RSame,
-            Succ(_) => RLess
-        },
-        Succ(x) with (ih) => |b: Nat| match b {
-            Zero => RMore,
-            Succ(y) => ih(y)
-        },
+// Monomials are in the order of a dictionary, and a shorter one comes first.
+// Without zeros at the end that is the order of the lists filled up with zeros,
+// and multiplying by a monomial keeps it, which `RingPoly::scale` relies on.
+namespace RingOrder {
+    fn of_nats(a, b: Nat) → RingOrder {
+        match a generalizing (b) {
+            0 => match b {
+                0 => RSame,
+                Succ(_) => RLess,
+            },
+            Succ(x) with (ih) => match b {
+                0 => RMore,
+                Succ(y) => ih(y),
+            },
+        }
     }
-}
 
-fn then(o: RingOrder, next: RingOrder) → RingOrder {
-    match o {
-        RLess => RLess,
-        RSame => next,
-        RMore => RMore
+    fn then(first, next: RingOrder) → RingOrder {
+        match first {
+            RLess => RLess,
+            RSame => next,
+            RMore => RMore,
+        }
     }
-}
 
-fn cmp(m: List<Nat>) → List<Nat> → RingOrder {
-    match m {
-        Nil => |n: List<Nat>| match n {
-            Nil => RSame,
-            Cons(_, _) => RLess
-        },
-        Cons(a, ms) with (ih) => |n: List<Nat>| match n {
-            Nil => RMore,
-            Cons(b, ns) => then(cmp_nat(a, b), ih(ns)),
-        },
+    fn of_monos(m, n: List<Nat>) → RingOrder {
+        match m generalizing (n) {
+            Nil => match n {
+                Nil => RSame,
+                Cons(_, _) => RLess,
+            },
+            Cons(a, ms) with (ih) => match n {
+                Nil => RMore,
+                Cons(b, ns) => then(of_nats(a, b), ih(ns)),
+            },
+        }
     }
-}
 
-// What a comparison promises: only `RSame` promises anything. The other two
-// cases are a trivially true equation, so no case needs constructor
-// disjointness.
-fn SameNat(o: RingOrder, a, b: Nat) → Sort {
-    match o {
-        RLess => a == a,
-        RSame => a == b,
-        RMore => a == a
+    // `P`, if the order is `RSame`. The other two say nothing.
+    fn IfSame(o: RingOrder, P: Sort) → Sort {
+        match o {
+            RLess => ∀ n: Nat, n = n,
+            RSame => P,
+            RMore => ∀ n: Nat, n = n,
+        }
     }
-}
 
-fn EngineSame(o: RingOrder, m, n: List<Nat>) → Sort {
-    match o {
-        RLess => m == m,
-        RSame => m == n,
-        RMore => m == m
+    theorem same_map({ P, Q: Sort }, o: RingOrder, h: IfSame(o, P), f: P → Q): IfSame(o, Q) {
+        match o generalizing (h) {
+            RLess => h,
+            RSame => f(h),
+            RMore => h,
+        }
     }
-}
 
-// The coefficient's zero test: a zero coefficient drops its monomial.
-fn engine_term(c: Int, m: List<Nat>, rest: RingPoly) → RingPoly {
-    match c {
-        OfNat(n) => match n {
-            Zero => rest,
-            Succ(_) => PTerm(c, m, rest)
-        },
-        NegSucc(_) => PTerm(c, m, rest),
+    theorem same_then({ P, Q, R: Sort }, o, next: RingOrder, h: IfSame(o, P), g: IfSame(next, Q), both: P → Q → R): IfSame(then(o, next), R) {
+        match o generalizing (h) {
+            RLess => h,
+            RSame => same_map(next, g, both(h)),
+            RMore => h,
+        }
     }
-}
 
-// Merging two sorted polynomials. The second list is walked by `add_into`,
-// with the first one's tail already merged into `rec`, so both recursions
-// are structural.
-fn add_step(o: RingOrder, c: Int, m: List<Nat>, d: Int, n: List<Nat>, less, more, same: RingPoly) → RingPoly {
-    match o {
-        RLess => PTerm(c, m, less),
-        RSame => engine_term(engine_iadd(c, d), m, same),
-        RMore => PTerm(d, n, more),
+    theorem same_nats(a, b: Nat): IfSame(of_nats(a, b), (a = b)) {
+        match a generalizing (b) {
+            0 => match b {
+                0 => Refl(),
+                Succ(_) => λ _ => Refl(),
+            },
+            Succ(x) with (ih) => match b {
+                0 => λ _ => Refl(),
+                Succ(y) => same_map(of_nats(x, y), ih(y), λ h => by rw(h)),
+            },
+        }
     }
-}
 
-fn add_into(c: Int, m: List<Nat>, rest: RingPoly, rec: RingPoly → RingPoly, q: RingPoly) → RingPoly {
-    match q {
-        PZero => PTerm(c, m, rest),
-        PTerm(d, n, qs) with (ih) => add_step(cmp(m, n), c, m, d, n, rec(PTerm(d, n, qs)), ih, rec(qs)),
-    }
-}
-
-fn poly_add(p: RingPoly) → RingPoly → RingPoly {
-    match p {
-        PZero => |q: RingPoly| q,
-        PTerm(c, m, rest) with (ih) => |q: RingPoly| add_into(c, m, rest, ih, q),
-    }
-}
-
-fn poly_neg(p: RingPoly) → RingPoly {
-    match p {
-        PZero => PZero,
-        PTerm(c, m, rest) with (ih) => PTerm(ineg(c), m, ih)
-    }
-}
-
-fn mul_mono(m: List<Nat>) → List<Nat> → List<Nat> {
-    match m {
-        Nil => |n: List<Nat>| n,
-        Cons(a, ms) with (ih) => |n: List<Nat>| match n {
-            Nil => Cons(a, ms),
-            Cons(b, ns) => Cons(plus(a, b), ih(ns)),
-        },
-    }
-}
-
-// `c·m` times a polynomial. Nonzero coefficients stay nonzero and the order
-// is preserved, so the result is a normal form again.
-fn scale(c: Int, m: List<Nat>, q: RingPoly) → RingPoly {
-    match q {
-        PZero => PZero,
-        PTerm(d, n, rest) with (ih) => PTerm(engine_imul(c, d), mul_mono(m, n), ih),
-    }
-}
-
-fn poly_mul(p: RingPoly, q: RingPoly) → RingPoly {
-    match p {
-        PZero => PZero,
-        PTerm(c, m, rest) with (ih) => poly_add(scale(c, m, q), ih),
-    }
-}
-
-fn basis(i: Nat) → List<Nat> {
-    match i {
-        Zero => [1],
-        Succ(j) with (ih) => Cons(0, ih)
-    }
-}
-
-fn norm(e: RingExpr) → RingPoly {
-    match e {
-        RAtom(i) => PTerm(OfNat(1), basis(i), PZero),
-        RConst(c) => engine_term(c, Nil, PZero),
-        RAdd(a, b) with (l, r) => poly_add(l, r),
-        RSub(a, b) with (l, r) => poly_add(l, poly_neg(r)),
-        RMul(a, b) with (l, r) => poly_mul(l, r),
-        RNeg(a) with (ih) => poly_neg(ih),
-    }
-}
-
-inductive RingNat {
-    NAtom(index: Nat),
-    NConst(value: Nat),
-    NAdd(left: RingNat, right: RingNat),
-    NMul(left: RingNat, right: RingNat),
-}
-
-fn nat_head(ys: List<Nat>) → Nat {
-    match ys {
-        Nil => 0,
-        Cons(y, _) => y
-    }
-}
-
-fn nat_tail(ys: List<Nat>) → List<Nat> {
-    match ys {
-        Nil => Nil,
-        Cons(_, rest) => rest
-    }
-}
-
-fn nat_atom(i: Nat) → List<Nat> → Nat {
-    match i {
-        Zero => |ys: List<Nat>| nat_head(ys),
-        Succ(j) with (ih) => |ys: List<Nat>| ih(nat_tail(ys)),
-    }
-}
-
-fn nat_eval(e: RingNat, ys: List<Nat>) → Nat {
-    match e {
-        NAtom(i) => nat_atom(i, ys),
-        NConst(n) => n,
-        NAdd(a, b) with (l, r) => plus(l, r),
-        NMul(a, b) with (l, r) => times(l, r),
-    }
-}
-
-fn lift(e: RingNat) → RingExpr {
-    match e {
-        NAtom(i) => RAtom(i),
-        NConst(n) => RConst(OfNat(n)),
-        NAdd(a, b) with (l, r) => RAdd(l, r),
-        NMul(a, b) with (l, r) => RMul(l, r),
-    }
-}
-
-fn lift_atoms(ys: List<Nat>) → List<Int> {
-    match ys {
-        Nil => Nil,
-        Cons(y, rest) with (ih) => Cons(OfNat(y), ih)
-    }
-}
-
-theorem norm_atom(i: Nat): norm(RAtom(i)) == PTerm(OfNat(1), basis(i), PZero) = Refl();
-
-theorem cmp_nat_succ(o: RingOrder, x, y: Nat): SameNat(o, x, y) → SameNat(o, Succ(x), Succ(y)) {
-    match o {
-        RLess => |h: x == x| Refl(),
-        RSame => |h: x == y| cong(|z: Nat| Succ(z), x, y, h),
-        RMore => |h: x == x| Refl()
-    }
-}
-
-theorem cmp_nat_same(a, b: Nat): SameNat(cmp_nat(a, b), a, b) {
-    match a generalizing (b) {
-        Zero => match b {
-            Zero => Refl(),
-            Succ(_) => Refl()
-        },
-        Succ(x) with (ih) => match b {
-            Zero => Refl(),
-            Succ(y) => cmp_nat_succ(cmp_nat(x, y), x, y, ih(y))
+    theorem same_monos(m, n: List<Nat>): IfSame(of_monos(m, n), (m = n)) {
+        match m generalizing (n) {
+            Nil => match n {
+                Nil => Refl(),
+                Cons(_, _) => λ _ => Refl(),
+            },
+            Cons(a, ms) with (ih) => match n {
+                Nil => λ _ => Refl(),
+                Cons(b, ns) => same_then(of_nats(a, b), of_monos(ms, ns), same_nats(a, b), ih(ns), λ h t => by rw(h, t)),
+            },
         }
     }
 }
 
-theorem cons_equal(a, b: Nat, ms, ns: List<Nat>, h: a == b, t: ms == ns): Cons(a, ms) == Cons(b, ns) { trans(Cons(a, ms), Cons(b, ms), Cons(b, ns), cong(|x: Nat| Cons(x, ms), a, b, h), cong(|xs: List<Nat>| Cons(b, xs), ms, ns, t)) }
-
-theorem then_same(o, next: RingOrder, a, b: Nat, ms, ns: List<Nat>): SameNat(o, a, b) → EngineSame(next, ms, ns) → EngineSame(then(o, next), Cons(a, ms), Cons(b, ns)) {
-    match o {
-        RLess => |h: a == a, t: EngineSame(next, ms, ns)| Refl(),
-        RSame => |h: a == b| match next {
-            RLess => |t: ms == ms| Refl(),
-            RSame => |t: ms == ns| cons_equal(a, b, ms, ns, h, t),
-            RMore => |t: ms == ms| Refl()
-        },
-        RMore => |h: a == a, t: EngineSame(next, ms, ns)| Refl()
+namespace RingPoly {
+    // A term whose coefficient is zero is left out.
+    fn term(c: Int, m: List<Nat>, rest: RingPoly) → RingPoly {
+        match c {
+            OfNat(n) => match n {
+                0 => rest,
+                Succ(_) => PTerm(c, m, rest),
+            },
+            NegSucc(_) => PTerm(c, m, rest),
+        }
     }
-}
 
-theorem cmp_same(m, n: List<Nat>): EngineSame(cmp(m, n), m, n) {
-    match m generalizing (n) {
-        Nil => match n {
-            Nil => Refl(),
-            Cons(_, _) => Refl()
-        },
-        Cons(a, ms) with (ih) => match n {
-            Nil => Refl(),
-            Cons(b, ns) => then_same(cmp_nat(a, b), cmp(ms, ns), a, b, ms, ns, cmp_nat_same(a, b), ih(ns))
+    fn add_step(o: RingOrder, c: Int, m: List<Nat>, d: Int, n: List<Nat>, less, more, same: RingPoly) → RingPoly {
+        match o {
+            RLess => PTerm(c, m, less),
+            RSame => term(iadd(c, d), m, same),
+            RMore => PTerm(d, n, more),
+        }
+    }
+
+    // Merge `c * m + p` into `q`, where `add_p` adds `p` to a polynomial.
+    fn add_into(c: Int, m: List<Nat>, p: RingPoly, add_p: RingPoly → RingPoly, q: RingPoly) → RingPoly {
+        match q {
+            PZero => PTerm(c, m, p),
+            PTerm(d, n, r) with (ih) => add_step(RingOrder::of_monos(m, n), c, m, d, n, add_p(PTerm(d, n, r)), ih, add_p(r)),
+        }
+    }
+
+    fn add(p: RingPoly) → RingPoly → RingPoly {
+        match p {
+            PZero => λ q => q,
+            PTerm(c, m, r) with (ih) => λ q => add_into(c, m, r, ih, q),
+        }
+    }
+
+    fn neg(p: RingPoly) → RingPoly {
+        match p {
+            PZero => PZero,
+            PTerm(c, m, _) with (ih) => PTerm(int_neg(c), m, ih),
+        }
+    }
+
+    fn mul_mono(m, n: List<Nat>) → List<Nat> {
+        match m generalizing (n) {
+            Nil => n,
+            Cons(a, ms) with (ih) => match n {
+                Nil => Cons(a, ms),
+                Cons(b, ns) => Cons(a + b, ih(ns)),
+            },
+        }
+    }
+
+    // `c * m` times a polynomial. Its terms stay in order and none is zero, so
+    // the result is a normal form again.
+    fn scale(c: Int, m: List<Nat>, q: RingPoly) → RingPoly {
+        match q {
+            PZero => PZero,
+            PTerm(d, n, _) with (ih) => PTerm(imul(c, d), mul_mono(m, n), ih),
+        }
+    }
+
+    fn mul(p, q: RingPoly) → RingPoly {
+        match p {
+            PZero => PZero,
+            PTerm(c, m, _) with (ih) => add(scale(c, m, q), ih),
+        }
+    }
+
+    // The exponents of the atom `i` alone.
+    fn single(i: Nat) → List<Nat> {
+        match i {
+            0 => [1],
+            Succ(_) with (ih) => Cons(0, ih),
         }
     }
 }
 
-theorem atom_lift(i: Nat, ys: List<Nat>): OfNat(nat_atom(i, ys)) == atom(i, lift_atoms(ys)) {
-    match i generalizing (ys) {
-        Zero => match ys {
-            Nil => Refl(),
-            Cons(_, _) => Refl()
-        },
-        Succ(j) with (ih) => match ys {
-            Nil => ih(Nil),
-            Cons(y, rest) => ih(rest)
+fn RingExpr::norm(e: RingExpr) → RingPoly {
+    match e {
+        RAtom(i) => PTerm(OfNat(1), RingPoly::single(i), PZero),
+        RConst(c) => RingPoly::term(c, Nil, PZero),
+        RAdd(_, _) with (p, q) => RingPoly::add(p, q),
+        RSub(_, _) with (p, q) => RingPoly::add(p, RingPoly::neg(q)),
+        RMul(_, _) with (p, q) => RingPoly::mul(p, q),
+        RNeg(_) with (p) => RingPoly::neg(p),
+    }
+}
+
+// The values, where the atom `i` stands for the entry `i` of `xs`, and past the
+// end of `xs` for 0.
+namespace RingExpr<K: CommRing> {
+    fn first(xs: List<K>) → K {
+        match xs {
+            Nil => 0,
+            Cons(x, _) => x,
+        }
+    }
+
+    fn rest(xs: List<K>) → List<K> {
+        match xs {
+            Nil => Nil,
+            Cons(_, t) => t,
+        }
+    }
+
+    fn atom(i: Nat, xs: List<K>) → K {
+        match i generalizing (xs) {
+            0 => first(xs),
+            Succ(_) with (ih) => ih(rest(xs)),
+        }
+    }
+
+    fn value(e: RingExpr, xs: List<K>) → K {
+        match e {
+            RAtom(i) => atom(i, xs),
+            RConst(c) => K.of_int(c),
+            RAdd(_, _) with (x, y) => x + y,
+            RSub(_, _) with (x, y) => x - y,
+            RMul(_, _) with (x, y) => x * y,
+            RNeg(_) with (x) => -x,
         }
     }
 }
 
-theorem int_cong(f: Int → Int → Int, x, y, u, v: Int, h: x == u, g: y == v): f(x, y) == f(u, v) { trans(f(x, y), f(u, y), f(u, v), cong(|z: Int| f(z, y), x, u, h), cong(f(u), y, v, g)) }
-
-theorem eval_lift(ys: List<Nat>, e: RingNat): OfNat(nat_eval(e, ys)) == expr_eval(lift(e), lift_atoms(ys)) {
-    match e {
-        NAtom(i) => atom_lift(i, ys),
-        NConst(n) => Refl(),
-        NAdd(a, b) with (l, r) => int_cong(engine_iadd, OfNat(nat_eval(a, ys)), OfNat(nat_eval(b, ys)), expr_eval(lift(a), lift_atoms(ys)), expr_eval(lift(b), lift_atoms(ys)), l, r),
-        NMul(a, b) with (l, r) => int_cong(engine_imul, OfNat(nat_eval(a, ys)), OfNat(nat_eval(b, ys)), expr_eval(lift(a), lift_atoms(ys)), expr_eval(lift(b), lift_atoms(ys)), l, r)
+namespace RingPoly<K: CommRing> {
+    fn power(x: K, n: Nat) → K {
+        match n {
+            0 => 1,
+            Succ(_) with (ih) => x * ih,
+        }
     }
-}
 
-fn to_nat(x: Int) → Nat {
-    match x {
-        OfNat(n) => n,
-        NegSucc(_) => 0
+    fn mono_value(m: List<Nat>, xs: List<K>) → K {
+        match m generalizing (xs) {
+            Nil => 1,
+            Cons(n, _) with (ih) => power(RingExpr::first(xs), n) * ih(RingExpr::rest(xs)),
+        }
     }
-}
 
-theorem engine_lower(ys: List<Nat>, a, b: RingNat, h: expr_eval(lift(a), lift_atoms(ys)) == expr_eval(lift(b), lift_atoms(ys))): nat_eval(a, ys) == nat_eval(b, ys) {
-    let x := expr_eval(lift(a), lift_atoms(ys));
-    let y := expr_eval(lift(b), lift_atoms(ys));
-    let u := OfNat(nat_eval(a, ys));
-    let v := OfNat(nat_eval(b, ys));
-    cong(to_nat, u, v, trans(u, x, v, eval_lift(ys, a), trans(x, y, v, h, sym(v, y, eval_lift(ys, b)))))
-}
-
-theorem dropped_term(x, y: Int): y == engine_iadd(engine_imul(OfNat(0), x), y) { sym(engine_iadd(engine_imul(OfNat(0), x), y), y, trans(engine_iadd(engine_imul(OfNat(0), x), y), engine_iadd(OfNat(0), y), y, cong(|z: Int| engine_iadd(z, y), engine_imul(OfNat(0), x), OfNat(0), int_zero_mul(x)), int_zero_add(y))) }
-
-theorem term_eval(c: Int, m: List<Nat>, rest: RingPoly, xs: List<Int>): poly_eval(engine_term(c, m, rest), xs) == engine_iadd(engine_imul(c, mono(m, xs)), poly_eval(rest, xs)) {
-    match c {
-        OfNat(n) => match n {
-            Zero => dropped_term(mono(m, xs), poly_eval(rest, xs)),
-            Succ(_) => Refl()
-        },
-        NegSucc(_) => Refl()
+    fn value(p: RingPoly, xs: List<K>) → K {
+        match p {
+            PZero => 0,
+            PTerm(c, m, _) with (ih) => K.of_int(c) * mono_value(m, xs) + ih,
+        }
     }
-}
 
-theorem mono_basis(i: Nat, xs: List<Int>): mono(basis(i), xs) == atom(i, xs) {
-    match i generalizing (xs) {
-        Zero => trans(mono(basis(0), xs), engine_imul(engine_head(xs), OfNat(1)), engine_head(xs), int_mul_one(engine_imul(engine_head(xs), OfNat(1))), int_mul_one(engine_head(xs))),
-        Succ(k) with (ih) => trans(mono(basis(Succ(k)), xs), mono(basis(k), engine_tail(xs)), atom(k, engine_tail(xs)), int_one_mul(mono(basis(k), engine_tail(xs))), ih(engine_tail(xs)))
+    theorem mul_mul_comm(x, y, z, w: K): (x * y) * (z * w) ≈ (x * z) * (y * w) {
+        calc {
+            (x * y) * (z * w) ≈ x * (y * (z * w)) := K.mul_assoc(x, y, z * w),
+            ≈ x * ((y * z) * w) := K.mul_congr(K.refl(x), K.symm(K.mul_assoc(y, z, w))),
+            ≈ x * ((z * y) * w) := K.mul_congr(K.refl(x), K.mul_congr(K.mul_comm(y, z), K.refl(w))),
+            ≈ x * (z * (y * w)) := K.mul_congr(K.refl(x), K.mul_assoc(z, y, w)),
+            ≈ (x * z) * (y * w) := K.symm(K.mul_assoc(x, z, y * w)),
+        }
     }
-}
 
-theorem hyp(xs: List<Int>, c, a, b: RingExpr, h: expr_eval(a, xs) == expr_eval(b, xs)): expr_eval(RMul(c, RSub(a, b)), xs) == OfNat(0) {
-    let u := expr_eval(c, xs);
-    let y := expr_eval(b, xs);
-    let x := expr_eval(a, xs);
-    let sub := trans(engine_iadd(x, ineg(y)), engine_iadd(y, ineg(y)), OfNat(0), cong(|z: Int| engine_iadd(z, ineg(y)), x, y, h), engine_sub_self(y));
-    trans(engine_imul(u, engine_iadd(x, ineg(y))), engine_imul(u, OfNat(0)), OfNat(0), cong(engine_imul(u), engine_iadd(x, ineg(y)), OfNat(0), sub), int_mul_zero(u))
-}
-
-theorem hyp_add(xs: List<Int>, u, v: RingExpr, hu: expr_eval(u, xs) == OfNat(0), hv: expr_eval(v, xs) == OfNat(0)): expr_eval(RAdd(u, v), xs) == OfNat(0) { int_cong(engine_iadd, expr_eval(u, xs), expr_eval(v, xs), OfNat(0), OfNat(0), hu, hv) }
-
-theorem nat_hyp(ys: List<Nat>, c: RingExpr, a, b: RingNat, h: nat_eval(a, ys) == nat_eval(b, ys)): expr_eval(RMul(c, RSub(lift(a), lift(b))), lift_atoms(ys)) == OfNat(0) {
-    let x = expr_eval(lift(a), lift_atoms(ys));
-    let y = expr_eval(lift(b), lift_atoms(ys));
-    let m = OfNat(nat_eval(a, ys));
-    let n = OfNat(nat_eval(b, ys));
-    hyp(lift_atoms(ys), c, lift(a), lift(b), trans(x, m, y, sym(m, x, eval_lift(ys, a)), trans(m, n, y, cong(OfNat, nat_eval(a, ys), nat_eval(b, ys), h), eval_lift(ys, b))))
-}
-
-// The relative section takes the laws of the caller's ring as local
-// arguments. Separate the common monoid reasoning from the ring operations.
-struct Equiv<A>(rel: A → A → Sort) {
-    selfRel: (x: A) → rel(x, x),
-    swap: (x: A) → (y: A) → rel(x, y) → rel(y, x),
-    join: (x: A) → (y: A) → (z: A) → rel(x, y) → rel(y, z) → rel(x, z),
-}
-
-struct MonoidLaws<A>(rel: A → A → Sort, op: A → A → A, unit: A) {
-    respect: (x: A) → (y: A) → (z: A) → (w: A) → rel(x, y) → rel(z, w) → rel(op(x, z), op(y, w)),
-    assoc: (x: A) → (y: A) → (z: A) → rel(op(op(x, y), z), op(x, op(y, z))),
-    comm: (x: A) → (y: A) → rel(op(x, y), op(y, x)),
-    leftUnit: (x: A) → rel(op(unit, x), x),
-    rightUnit: (x: A) → rel(op(x, unit), x),
-}
-
-struct RingLaws<A>(r: RingOps<A>, rel: A → A → Sort) {
-    distrib: (x: A) → (y: A) → (z: A) → rel(r.mul(r.add(x, y), z), r.add(r.mul(x, z), r.mul(y, z))),
-    eqv: Equiv<A>(rel),
-    sum: MonoidLaws<A>(rel, r.add, r.zero),
-    product: MonoidLaws<A>(rel, r.mul, r.one),
-    invRight: (x: A) → rel(r.add(x, r.inv(x)), r.zero),
-    zeroLeft: (x: A) → rel(r.mul(r.zero, x), r.zero),
-    zeroRight: (x: A) → rel(r.mul(x, r.zero), r.zero),
-    castZero: rel(r.ofInt(OfNat(0)), r.zero),
-    castOne: rel(r.ofInt(OfNat(1)), r.one),
-    castAdd: (x: Int) → (y: Int) → rel(r.ofInt(engine_iadd(x, y)), r.add(r.ofInt(x), r.ofInt(y))),
-    castMul: (x: Int) → (y: Int) → rel(r.ofInt(engine_imul(x, y)), r.mul(r.ofInt(x), r.ofInt(y))),
-}
-
-theorem swapLeft<A>(rel: A → A → Sort, op: A → A → A, unit: A, e: Equiv<A>(rel), m: MonoidLaws<A>(rel, op, unit), a, b, c: A): rel(op(a, op(b, c)), op(b, op(a, c))) {
-    let x = op(a, op(b, c));
-    let y = op(op(a, b), c);
-    let z = op(op(b, a), c);
-    let w = op(b, op(a, c));
-    e.join(x, y, w, e.swap(y, x, m.assoc(a, b, c)), e.join(y, z, w, m.respect(op(a, b), op(b, a), c, c, m.comm(a, b), e.selfRel(c)), m.assoc(b, a, c)))
-}
-
-theorem add_left_comm_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), a, b, c: A): rel(r.add(a, r.add(b, c)), r.add(b, r.add(a, c))) { swapLeft(rel, r.add, r.zero, l.eqv, l.sum, a, b, c) }
-
-theorem mul_left_comm_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), a, b, c: A): rel(r.mul(a, r.mul(b, c)), r.mul(b, r.mul(a, c))) { swapLeft(rel, r.mul, r.one, l.eqv, l.product, a, b, c) }
-
-theorem of_nat_add<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), a, b: Nat): rel(r.ofInt(OfNat(plus(a, b))), r.add(r.ofInt(OfNat(a)), r.ofInt(OfNat(b)))) { l.castAdd(OfNat(a), OfNat(b)) }
-
-theorem of_nat_mul<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), a, b: Nat): rel(r.ofInt(OfNat(times(a, b))), r.mul(r.ofInt(OfNat(a)), r.ofInt(OfNat(b)))) { l.castMul(OfNat(a), OfNat(b)) }
-
-theorem of_nat_succ<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), a: Nat): rel(r.ofInt(OfNat(plus(a, 1))), r.add(r.ofInt(OfNat(a)), r.ofInt(OfNat(1)))) { of_nat_add(r, rel, l, a, 1) }
-
-theorem hyp_add_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), xs: List<A>, u, v: RingExpr, hu: rel(expr_eval_rel(r, u, xs), r.zero), hv: rel(expr_eval_rel(r, v, xs), r.zero)): rel(expr_eval_rel(r, RAdd(u, v), xs), r.zero) {
-    let x = expr_eval_rel(r, u, xs);
-    let y = expr_eval_rel(r, v, xs);
-    l.eqv.join(r.add(x, y), r.add(r.zero, r.zero), r.zero, l.sum.respect(x, r.zero, y, r.zero, hu, hv), l.sum.leftUnit(r.zero))
-}
-
-theorem hyp_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), xs: List<A>, c, a, b: RingExpr, h: rel(expr_eval_rel(r, a, xs), expr_eval_rel(r, b, xs))): rel(expr_eval_rel(r, RMul(c, RSub(a, b)), xs), r.zero) {
-    let x = expr_eval_rel(r, a, xs);
-    let y = expr_eval_rel(r, b, xs);
-    let z = expr_eval_rel(r, c, xs);
-    let u = r.add(x, r.inv(y));
-    let diffZero = l.eqv.join(u, r.add(y, r.inv(y)), r.zero, l.sum.respect(x, y, r.inv(y), r.inv(y), h, l.eqv.selfRel(r.inv(y))), l.invRight(y));
-    l.eqv.join(r.mul(z, u), r.mul(z, r.zero), r.zero, l.product.respect(z, z, u, r.zero, l.eqv.selfRel(z), diffZero), l.zeroRight(z))
-}
-
-theorem mono_basis_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), i: Nat, xs: List<A>): rel(mono_rel(r, basis(i), xs), atom_rel(r, i, xs)) {
-    match i generalizing (xs) {
-        Zero => {
-            let x = head_rel(r, xs);
-            let y = r.mul(x, r.one);
-            l.eqv.join(r.mul(y, r.one), y, x, l.product.rightUnit(y), l.product.rightUnit(x))
-        },
-        Succ(k) with (ih) => {
-            let ys = tail_rel(xs);
-            let y = mono_rel(r, basis(k), ys);
-            l.eqv.join(r.mul(r.one, y), y, atom_rel(r, k, ys), l.product.leftUnit(y), ih(ys))
-        },
+    theorem power_add(x: K, a, b: Nat): power(x, a + b) ≈ power(x, a) * power(x, b) {
+        let y := power(x, b);
+        match a {
+            0 => K.symm(K.one_mul(y)),
+            Succ(k) with (ih) => K.trans(K.mul_congr(K.refl(x), ih), K.symm(K.mul_assoc(x, power(x, k), y))),
+        }
     }
-}
 
-theorem pow_add_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), x: A, a, b: Nat): rel(pow_rel(r, x, plus(a, b)), r.mul(pow_rel(r, x, a), pow_rel(r, x, b))) {
-    let y = pow_rel(r, x, b);
-    match a {
-        Zero => l.eqv.swap(r.mul(r.one, y), y, l.product.leftUnit(y)),
-        Succ(k) with (ih) => {
-            let u = pow_rel(r, x, k);
-            let v = pow_rel(r, x, plus(k, b));
-            let w = r.mul(x, r.mul(u, y));
-            let z = r.mul(r.mul(x, u), y);
-            l.eqv.join(r.mul(x, v), w, z, l.product.respect(x, x, v, r.mul(u, y), l.eqv.selfRel(x), ih), l.eqv.swap(z, w, l.product.assoc(x, u, y)))
-        },
+    theorem value_single(i: Nat, xs: List<K>): mono_value(single(i), xs) ≈ RingExpr::atom(i, xs) {
+        match i generalizing (xs) {
+            0 => K.trans(K.mul_one(_), K.mul_one(_)),
+            Succ(_) with (ih) => K.trans(K.one_mul(_), ih(RingExpr::rest(xs))),
+        }
     }
-}
 
-// Cancel the inverse of y by adding y to both sides.
-theorem rel_of_sub_unit<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), x, y: A, h: rel(r.add(x, r.inv(y)), r.zero)): rel(x, y) {
-    let a = r.add(x, r.zero);
-    let b = r.add(x, r.add(y, r.inv(y)));
-    let c = r.add(y, r.add(x, r.inv(y)));
-    let d = r.add(y, r.zero);
-    let e = l.eqv;
-    e.join(x, a, y, e.swap(a, x, l.sum.rightUnit(x)), e.join(a, b, y, l.sum.respect(x, x, r.zero, r.add(y, r.inv(y)), e.selfRel(x), e.swap(r.add(y, r.inv(y)), r.zero, l.invRight(y))), e.join(b, c, y, add_left_comm_rel(r, rel, l, x, y, r.inv(y)), e.join(c, d, y, l.sum.respect(y, y, r.add(x, r.inv(y)), r.zero, e.selfRel(y), h), l.sum.rightUnit(y)))))
-}
-
-theorem inverseUnique<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), x, y: A, h: rel(r.add(x, y), r.zero)): rel(y, r.inv(x)) {
-    let a = r.add(y, r.zero);
-    let b = r.add(y, r.add(x, r.inv(x)));
-    let c = r.add(r.add(y, x), r.inv(x));
-    let d = r.add(r.zero, r.inv(x));
-    let e = l.eqv;
-    let v = e.join(r.add(y, x), r.add(x, y), r.zero, l.sum.comm(y, x), h);
-    e.join(y, a, r.inv(x), e.swap(a, y, l.sum.rightUnit(y)), e.join(a, b, r.inv(x), l.sum.respect(y, y, r.zero, r.add(x, r.inv(x)), e.selfRel(y), e.swap(r.add(x, r.inv(x)), r.zero, l.invRight(x))), e.join(b, c, r.inv(x), e.swap(c, b, l.sum.assoc(y, x, r.inv(x))), e.join(c, d, r.inv(x), l.sum.respect(r.add(y, x), r.zero, r.inv(x), r.inv(x), v, e.selfRel(r.inv(x))), l.sum.leftUnit(r.inv(x))))))
-}
-
-theorem of_int_neg<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), c: Int): rel(r.ofInt(ineg(c)), r.inv(r.ofInt(c))) {
-    let x = r.ofInt(c);
-    let y = r.ofInt(ineg(c));
-    let z = r.ofInt(engine_iadd(c, ineg(c)));
-    let h = J(|u: Int, p: engine_iadd(c, ineg(c)) == u| rel(z, r.ofInt(u)), l.eqv.selfRel(z), engine_sub_self(c));
-    inverseUnique(r, rel, l, x, y, l.eqv.join(r.add(x, y), z, r.zero, l.eqv.swap(z, r.add(x, y), l.castAdd(c, ineg(c))), l.eqv.join(z, r.ofInt(OfNat(0)), r.zero, h, l.castZero)))
-}
-
-theorem interchange<A>(rel: A → A → Sort, op: A → A → A, u: A, e: Equiv<A>(rel), m: MonoidLaws<A>(rel, op, u), a, b, c, d: A): rel(op(op(a, b), op(c, d)), op(op(a, c), op(b, d))) {
-    let x = op(a, op(b, op(c, d)));
-    let y = op(a, op(c, op(b, d)));
-    let z = op(op(a, c), op(b, d));
-    e.join(op(op(a, b), op(c, d)), x, z, m.assoc(a, b, op(c, d)), e.join(x, y, z, m.respect(a, a, op(b, op(c, d)), op(c, op(b, d)), e.selfRel(a), swapLeft(rel, op, u, e, m, b, c, d)), e.swap(z, y, m.assoc(a, c, op(b, d)))))
-}
-
-theorem inv_add_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), a, b: A): rel(r.add(r.inv(a), r.inv(b)), r.inv(r.add(a, b))) {
-    let x = r.add(a, b);
-    let y = r.add(r.inv(a), r.inv(b));
-    let u = r.add(a, r.inv(a));
-    let v = r.add(b, r.inv(b));
-    inverseUnique(r, rel, l, x, y, l.eqv.join(r.add(x, y), r.add(u, v), r.zero, interchange(rel, r.add, r.zero, l.eqv, l.sum, a, b, r.inv(a), r.inv(b)), l.eqv.join(r.add(u, v), r.add(r.zero, r.zero), r.zero, l.sum.respect(u, r.zero, v, r.zero, l.invRight(a), l.invRight(b)), l.sum.leftUnit(r.zero))))
-}
-
-theorem neg_mul_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), x, y: A): rel(r.mul(r.inv(x), y), r.inv(r.mul(x, y))) {
-    let a = r.mul(x, y);
-    let b = r.mul(r.inv(x), y);
-    let c = r.mul(r.add(x, r.inv(x)), y);
-    inverseUnique(r, rel, l, a, b, l.eqv.join(r.add(a, b), c, r.zero, l.eqv.swap(c, r.add(a, b), l.distrib(x, r.inv(x), y)), l.eqv.join(c, r.mul(r.zero, y), r.zero, l.product.respect(r.add(x, r.inv(x)), r.zero, y, y, l.invRight(x), l.eqv.selfRel(y)), l.zeroLeft(y))))
-}
-
-theorem term_eval_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), c: Int, m: List<Nat>, p: RingPoly, xs: List<A>): rel(poly_eval_rel(r, engine_term(c, m, p), xs), r.add(r.mul(r.ofInt(c), mono_rel(r, m, xs)), poly_eval_rel(r, p, xs))) {
-    let x = mono_rel(r, m, xs);
-    let y = poly_eval_rel(r, p, xs);
-    match c {
-        NegSucc(i) => l.eqv.selfRel(r.add(r.mul(r.ofInt(NegSucc(i)), x), y)),
-        OfNat(n) => match n {
-            Succ(i) => l.eqv.selfRel(r.add(r.mul(r.ofInt(OfNat(Succ(i))), x), y)),
-            Zero => {
-                let z = r.mul(r.ofInt(OfNat(0)), x);
-                let h = l.eqv.join(z, r.mul(r.zero, x), r.zero, l.product.respect(r.ofInt(OfNat(0)), r.zero, x, x, l.castZero, l.eqv.selfRel(x)), l.zeroLeft(x));
-                l.eqv.swap(r.add(z, y), y, l.eqv.join(r.add(z, y), r.add(r.zero, y), y, l.sum.respect(z, r.zero, y, y, h, l.eqv.selfRel(y)), l.sum.leftUnit(y)))
+    theorem value_mul_mono(m, n: List<Nat>, xs: List<K>): mono_value(mul_mono(m, n), xs) ≈ mono_value(m, xs) * mono_value(n, xs) {
+        match m generalizing (n, xs) {
+            Nil => K.symm(K.one_mul(mono_value(n, xs))),
+            Cons(a, ms) with (ih) => match n {
+                Nil => K.symm(K.mul_one(mono_value(Cons(a, ms), xs))),
+                Cons(b, ns) => {
+                    let x := RingExpr::first(xs);
+                    let ys := RingExpr::rest(xs);
+                    K.trans(
+                        K.mul_congr(power_add(x, a, b), ih(ns, ys)),
+                        mul_mul_comm(power(x, a), power(x, b), mono_value(ms, ys), mono_value(ns, ys)),
+                    )
+                },
             },
-        },
+        }
     }
 }
 
-theorem neg_eval_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), xs: List<A>, p: RingPoly): rel(poly_eval_rel(r, poly_neg(p), xs), r.inv(poly_eval_rel(r, p, xs))) {
-    match p {
-        PZero => inverseUnique(r, rel, l, r.zero, r.zero, l.sum.leftUnit(r.zero)),
-        PTerm(c, m, t) with (ih) => {
-            let x = r.ofInt(c);
-            let y = mono_rel(r, m, xs);
-            let z = poly_eval_rel(r, t, xs);
-            let w = poly_eval_rel(r, poly_neg(t), xs);
-            let a = r.mul(r.ofInt(ineg(c)), y);
-            let b = r.mul(r.inv(x), y);
-            let h = l.eqv.join(a, b, r.inv(r.mul(x, y)), l.product.respect(r.ofInt(ineg(c)), r.inv(x), y, y, of_int_neg(r, rel, l, c), l.eqv.selfRel(y)), neg_mul_rel(r, rel, l, x, y));
-            l.eqv.join(r.add(a, w), r.add(r.inv(r.mul(x, y)), r.inv(z)), r.inv(r.add(r.mul(x, y), z)), l.sum.respect(a, r.inv(r.mul(x, y)), w, r.inv(z), h, ih), inv_add_rel(r, rel, l, r.mul(x, y), z))
-        },
-    }
-}
-
-// The two recursive merges supply the smaller and larger cases. Equal
-// monomials combine coefficients and may cancel via engine_term.
-theorem equalRel<A>(rel: A → A → Sort, e: Equiv<A>(rel), x, y: A, h: x == y): rel(x, y) { J(|z: A, p: x == z| rel(x, z), e.selfRel(x), h) }
-
-theorem combineCoeff<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), c, d: Int, x, y: A, h: x == y): rel(r.mul(r.ofInt(engine_iadd(c, d)), x), r.add(r.mul(r.ofInt(c), x), r.mul(r.ofInt(d), y))) {
-    let u = r.ofInt(c);
-    let v = r.ofInt(d);
-    let a = r.mul(r.ofInt(engine_iadd(c, d)), x);
-    let b = r.mul(r.add(u, v), x);
-    let t = r.add(r.mul(u, x), r.mul(v, x));
-    let g = l.eqv.join(a, b, t, l.product.respect(r.ofInt(engine_iadd(c, d)), r.add(u, v), x, x, l.castAdd(c, d), l.eqv.selfRel(x)), l.distrib(u, v, x));
-    let f = |z: A| r.add(r.mul(u, x), r.mul(v, z));
-    let k = equalRel(rel, l.eqv, f(x), f(y), cong(f, x, y, h));
-    l.eqv.join(a, t, f(y), g, k)
-}
-
-theorem add_step_eval_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), o: RingOrder, c: Int, m: List<Nat>, d: Int, n: List<Nat>, less, more, eq: RingPoly, xs: List<A>, u, v: A, hl: rel(poly_eval_rel(r, less, xs), r.add(u, r.add(r.mul(r.ofInt(d), mono_rel(r, n, xs)), v))), hm: rel(poly_eval_rel(r, more, xs), r.add(r.add(r.mul(r.ofInt(c), mono_rel(r, m, xs)), u), v)), he: rel(poly_eval_rel(r, eq, xs), r.add(u, v))): EngineSame(o, m, n) → rel(poly_eval_rel(r, add_step(o, c, m, d, n, less, more, eq), xs), r.add(r.add(r.mul(r.ofInt(c), mono_rel(r, m, xs)), u), r.add(r.mul(r.ofInt(d), mono_rel(r, n, xs)), v))) {
-    let x = r.mul(r.ofInt(c), mono_rel(r, m, xs));
-    let y = r.mul(r.ofInt(d), mono_rel(r, n, xs));
-    let a = r.add(x, u);
-    let b = r.add(y, v);
-    let z = r.add(a, b);
-    let ev = |p: RingPoly| poly_eval_rel(r, p, xs);
-    match o {
-        RLess => |h: m == m| l.eqv.join(r.add(x, ev(less)), r.add(x, r.add(u, b)), z, l.sum.respect(x, x, ev(less), r.add(u, b), l.eqv.selfRel(x), hl), l.eqv.swap(z, r.add(x, r.add(u, b)), l.sum.assoc(x, u, b))),
-        RMore => |h: m == m| l.eqv.join(r.add(y, ev(more)), r.add(y, r.add(a, v)), z, l.sum.respect(y, y, ev(more), r.add(a, v), l.eqv.selfRel(y), hm), add_left_comm_rel(r, rel, l, y, a, v)),
-        RSame => |h: m == n| {
-            let k = r.mul(r.ofInt(engine_iadd(c, d)), mono_rel(r, m, xs));
-            let t = r.add(k, ev(eq));
-            let w = r.add(r.add(x, y), r.add(u, v));
-            let g = combineCoeff(r, rel, l, c, d, mono_rel(r, m, xs), mono_rel(r, n, xs), cong(|ms: List<Nat>| mono_rel(r, ms, xs), m, n, h));
-            l.eqv.join(ev(engine_term(engine_iadd(c, d), m, eq)), t, z, term_eval_rel(r, rel, l, engine_iadd(c, d), m, eq, xs), l.eqv.join(t, w, z, l.sum.respect(k, r.add(x, y), ev(eq), r.add(u, v), g, he), interchange(rel, r.add, r.zero, l.eqv, l.sum, x, y, u, v)))
-        },
-    }
-}
-
-theorem add_into_eval_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), c: Int, m: List<Nat>, p: RingPoly, rec: RingPoly → RingPoly, xs: List<A>, ih: (t: RingPoly) → rel(poly_eval_rel(r, rec(t), xs), r.add(poly_eval_rel(r, p, xs), poly_eval_rel(r, t, xs))), q: RingPoly): rel(poly_eval_rel(r, add_into(c, m, p, rec, q), xs), r.add(poly_eval_rel(r, PTerm(c, m, p), xs), poly_eval_rel(r, q, xs))) {
-    let x = poly_eval_rel(r, PTerm(c, m, p), xs);
-    match q {
-        PZero => l.eqv.swap(r.add(x, r.zero), x, l.sum.rightUnit(x)),
-        PTerm(d, n, t) with (sub) => add_step_eval_rel(r, rel, l, cmp(m, n), c, m, d, n, rec(PTerm(d, n, t)), add_into(c, m, p, rec, t), rec(t), xs, poly_eval_rel(r, p, xs), poly_eval_rel(r, t, xs), ih(PTerm(d, n, t)), sub, ih(t), cmp_same(m, n)),
-    }
-}
-
-theorem add_eval_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), xs: List<A>, p: RingPoly): (q: RingPoly) → rel(poly_eval_rel(r, poly_add(p, q), xs), r.add(poly_eval_rel(r, p, xs), poly_eval_rel(r, q, xs))) {
-    match p {
-        PZero => |q: RingPoly| {
-            let y = poly_eval_rel(r, q, xs);
-            l.eqv.swap(r.add(r.zero, y), y, l.sum.leftUnit(y))
-        },
-        PTerm(c, m, t) with (ih) => |q: RingPoly| add_into_eval_rel(r, rel, l, c, m, t, poly_add(t), xs, ih, q),
-    }
-}
-
-theorem mono_mul_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), m, n: List<Nat>, xs: List<A>): rel(mono_rel(r, mul_mono(m, n), xs), r.mul(mono_rel(r, m, xs), mono_rel(r, n, xs))) {
-    match m generalizing (n, xs) {
-        Nil => {
-            let y = mono_rel(r, n, xs);
-            l.eqv.swap(r.mul(r.one, y), y, l.product.leftUnit(y))
-        },
-        Cons(a, ms) with (ih) => match n {
-            Nil => {
-                let x = mono_rel(r, Cons(a, ms), xs);
-                l.eqv.swap(r.mul(x, r.one), x, l.product.rightUnit(x))
+namespace RingPoly<K: CommRing>({ xs: List<K> }) {
+    theorem value_term(c: Int, m: List<Nat>, p: RingPoly): value(term(c, m, p), xs) ≈ K.of_int(c) * mono_value(m, xs) + value(p, xs) {
+        let y := value(p, xs);
+        match c {
+            OfNat(n) => match n {
+                0 => K.symm(K.trans(K.add_congr(K.zero_mul(mono_value(m, xs)), K.refl(y)), K.zero_add(y))),
+                Succ(_) => K.refl(_),
             },
-            Cons(b, ns) => {
-                let z = head_rel(r, xs);
-                let ys = tail_rel(xs);
-                let x = pow_rel(r, z, a);
-                let y = pow_rel(r, z, b);
-                let u = mono_rel(r, ms, ys);
-                let v = mono_rel(r, ns, ys);
-                let s = pow_rel(r, z, plus(a, b));
-                let t = mono_rel(r, mul_mono(ms, ns), ys);
-                l.eqv.join(r.mul(s, t), r.mul(r.mul(x, y), r.mul(u, v)), r.mul(r.mul(x, u), r.mul(y, v)), l.product.respect(s, r.mul(x, y), t, r.mul(u, v), pow_add_rel(r, rel, l, z, a, b), ih(ns, ys)), interchange(rel, r.mul, r.one, l.eqv, l.product, x, y, u, v))
+            NegSucc(_) => K.refl(_),
+        }
+    }
+
+    theorem value_same(c, d: Int, m: List<Nat>, { p: RingPoly }, { u, v: K }, h: value(p, xs) ≈ u + v):
+        value(term(iadd(c, d), m, p), xs) ≈ (K.of_int(c) * mono_value(m, xs) + u) + (K.of_int(d) * mono_value(m, xs) + v)
+    {
+        let a := K.of_int(c);
+        let b := K.of_int(d);
+        let w := mono_value(m, xs);
+        calc {
+            value(term(iadd(c, d), m, p), xs) ≈ K.of_int(iadd(c, d)) * w + value(p, xs) := value_term(iadd(c, d), m, p),
+            ≈ (a + b) * w + (u + v) := K.add_congr(K.mul_congr(K.of_int_add(c, d), K.refl(w)), h),
+            ≈ (a * w + b * w) + (u + v) := K.add_congr(K.add_mul(a, b, w), K.refl(u + v)),
+            ≈ (a * w + u) + (b * w + v) := K.add_add_comm(a * w, b * w, u, v),
+        }
+    }
+
+    theorem value_add_step(
+        o: RingOrder,
+        c: Int,
+        m: List<Nat>,
+        d: Int,
+        n: List<Nat>,
+        { less, more, same: RingPoly },
+        { u, v: K },
+        hl: value(less, xs) ≈ u + (K.of_int(d) * mono_value(n, xs) + v),
+        hm: value(more, xs) ≈ (K.of_int(c) * mono_value(m, xs) + u) + v,
+        hs: value(same, xs) ≈ u + v,
+        mn: RingOrder::IfSame(o, (m = n)),
+    ): value(add_step(o, c, m, d, n, less, more, same), xs) ≈ (K.of_int(c) * mono_value(m, xs) + u) + (K.of_int(d) * mono_value(n, xs) + v)
+    {
+        let x := K.of_int(c) * mono_value(m, xs);
+        let y := K.of_int(d) * mono_value(n, xs);
+        match o generalizing (mn) {
+            RLess => K.trans(K.add_congr(K.refl(x), hl), K.symm(K.add_assoc(x, u, y + v))),
+            RSame => {
+                have mn: m = n := mn;
+                K.trans(value_same(c, d, m, hs), K.same_of_eq(map_eq(λ k => (x + u) + (K.of_int(d) * mono_value(k, xs) + v), m, n, mn)))
             },
-        },
+            RMore => K.trans(K.add_congr(K.refl(y), hm), K.add_left_comm(y, x + u, v)),
+        }
+    }
+
+    theorem value_add_into(
+        c: Int,
+        m: List<Nat>,
+        p: RingPoly,
+        add_p: RingPoly → RingPoly,
+        ih: ∀ q: RingPoly, value(add_p(q), xs) ≈ value(p, xs) + value(q, xs),
+        q: RingPoly,
+    ): value(add_into(c, m, p, add_p, q), xs) ≈ value(PTerm(c, m, p), xs) + value(q, xs)
+    {
+        match q {
+            PZero => K.symm(K.add_zero(_)),
+            PTerm(d, n, r) with (more) =>
+                value_add_step(RingOrder::of_monos(m, n), c, m, d, n, ih(PTerm(d, n, r)), more, ih(r), RingOrder::same_monos(m, n)),
+        }
+    }
+
+    theorem value_add(p, q: RingPoly): value(add(p, q), xs) ≈ value(p, xs) + value(q, xs) {
+        match p generalizing (q) {
+            PZero => K.symm(K.zero_add(value(q, xs))),
+            PTerm(c, m, r) with (ih) => value_add_into(c, m, r, add(r), ih, q),
+        }
+    }
+
+    theorem value_neg(p: RingPoly): value(neg(p), xs) ≈ -value(p, xs) {
+        match p {
+            PZero => K.symm(K.neg_zero()),
+            PTerm(c, m, r) with (ih) => {
+                let a := K.of_int(c);
+                let w := mono_value(m, xs);
+                calc {
+                    K.of_int(int_neg(c)) * w + value(neg(r), xs) ≈ -a * w + -value(r, xs) := K.add_congr(K.mul_congr(K.of_int_neg(c), K.refl(w)), ih),
+                    ≈ -(a * w) + -value(r, xs) := K.add_congr(K.neg_mul(a, w), K.refl(_)),
+                    ≈ -(a * w + value(r, xs)) := K.symm(K.neg_add(a * w, value(r, xs))),
+                }
+            },
+        }
+    }
+
+    theorem value_scale(c: Int, m: List<Nat>, q: RingPoly): value(scale(c, m, q), xs) ≈ (K.of_int(c) * mono_value(m, xs)) * value(q, xs) {
+        let x := K.of_int(c) * mono_value(m, xs);
+        match q {
+            PZero => K.symm(K.mul_zero(x)),
+            PTerm(d, n, r) with (ih) => {
+                let y := K.of_int(d) * mono_value(n, xs);
+                have head: K.of_int(imul(c, d)) * mono_value(mul_mono(m, n), xs) ≈ x * y :=
+                    K.trans(K.mul_congr(K.of_int_mul(c, d), value_mul_mono(m, n, xs)), mul_mul_comm(_, _, _, _));
+                K.trans(K.add_congr(head, ih), K.symm(K.mul_add(x, y, value(r, xs))))
+            },
+        }
+    }
+
+    theorem value_mul(p, q: RingPoly): value(mul(p, q), xs) ≈ value(p, xs) * value(q, xs) {
+        let z := value(q, xs);
+        match p {
+            PZero => K.symm(K.zero_mul(z)),
+            PTerm(c, m, r) with (ih) => {
+                let x := K.of_int(c) * mono_value(m, xs);
+                calc {
+                    value(add(scale(c, m, q), mul(r, q)), xs) ≈ value(scale(c, m, q), xs) + value(mul(r, q), xs) := value_add(_, _),
+                    ≈ x * z + value(r, xs) * z := K.add_congr(value_scale(c, m, q), ih),
+                    ≈ (x + value(r, xs)) * z := K.symm(K.add_mul(x, value(r, xs), z)),
+                }
+            },
+        }
     }
 }
 
-theorem distributeLeft<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), x, y, z: A): rel(r.add(r.mul(x, y), r.mul(x, z)), r.mul(x, r.add(y, z))) {
-    let a = r.add(r.mul(x, y), r.mul(x, z));
-    let b = r.add(r.mul(y, x), r.mul(z, x));
-    let c = r.mul(r.add(y, z), x);
-    let d = r.mul(x, r.add(y, z));
-    l.eqv.join(a, b, d, l.sum.respect(r.mul(x, y), r.mul(y, x), r.mul(x, z), r.mul(z, x), l.product.comm(x, y), l.product.comm(x, z)), l.eqv.join(b, c, d, l.eqv.swap(c, b, l.distrib(y, z, x)), l.product.comm(r.add(y, z), x)))
-}
+namespace RingExpr<K: CommRing>({ xs: List<K> }) {
+    theorem value_norm(e: RingExpr): RingPoly::value(norm(e), xs) ≈ value(e, xs) {
+        match e {
+            RAtom(i) => calc {
+                1 * RingPoly::mono_value(RingPoly::single(i), xs) + 0 ≈ 1 * RingPoly::mono_value(RingPoly::single(i), xs) := K.add_zero(_),
+                ≈ RingPoly::mono_value(RingPoly::single(i), xs) := K.one_mul(_),
+                ≈ atom(i, xs) := RingPoly::value_single(i, xs),
+            },
+            RConst(c) => K.trans(RingPoly::value_term(c, Nil, PZero), K.trans(K.add_zero(_), K.mul_one(K.of_int(c)))),
+            RAdd(a, b) with (ha, hb) => K.trans(RingPoly::value_add(norm(a), norm(b)), K.add_congr(ha, hb)),
+            RSub(a, b) with (ha, hb) => K.trans(
+                RingPoly::value_add(norm(a), RingPoly::neg(norm(b))),
+                K.add_congr(ha, K.trans(RingPoly::value_neg(norm(b)), K.neg_congr(hb))),
+            ),
+            RMul(a, b) with (ha, hb) => K.trans(RingPoly::value_mul(norm(a), norm(b)), K.mul_congr(ha, hb)),
+            RNeg(a) with (ha) => K.trans(RingPoly::value_neg(norm(a)), K.neg_congr(ha)),
+        }
+    }
 
-theorem scale_eval_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), c: Int, m: List<Nat>, xs: List<A>, q: RingPoly): rel(poly_eval_rel(r, scale(c, m, q), xs), r.mul(r.mul(r.ofInt(c), mono_rel(r, m, xs)), poly_eval_rel(r, q, xs))) {
-    let x = r.ofInt(c);
-    let u = mono_rel(r, m, xs);
-    let a = r.mul(x, u);
-    match q {
-        PZero => l.eqv.swap(r.mul(a, r.zero), r.zero, l.zeroRight(a)),
-        PTerm(d, n, t) with (ih) => {
-            let y = r.ofInt(d);
-            let v = mono_rel(r, n, xs);
-            let b = r.mul(y, v);
-            let z = poly_eval_rel(r, t, xs);
-            let w = poly_eval_rel(r, scale(c, m, t), xs);
-            let i = r.ofInt(engine_imul(c, d));
-            let j = mono_rel(r, mul_mono(m, n), xs);
-            let k = r.mul(i, j);
-            let h = l.eqv.join(k, r.mul(r.mul(x, y), r.mul(u, v)), r.mul(a, b), l.product.respect(i, r.mul(x, y), j, r.mul(u, v), l.castMul(c, d), mono_mul_rel(r, rel, l, m, n, xs)), interchange(rel, r.mul, r.one, l.eqv, l.product, x, y, u, v));
-            l.eqv.join(r.add(k, w), r.add(r.mul(a, b), r.mul(a, z)), r.mul(a, r.add(b, z)), l.sum.respect(k, r.mul(a, b), w, r.mul(a, z), h, ih), distributeLeft(r, rel, l, a, b, z))
-        },
+    // `by ring` is one of these two.
+    theorem same_of_norm(a, b: RingExpr, h: norm(a) = norm(b)): value(a, xs) ≈ value(b, xs) {
+        K.trans(K.symm(value_norm(a)), K.trans(K.same_of_eq(by rw(h)), value_norm(b)))
+    }
+
+    // `d` is known to be 0, and `a - b` has the same normal form.
+    theorem same_with(a, b, d: RingExpr, hd: value(d, xs) ≈ 0, h: norm(RSub(a, b)) = norm(d)): value(a, xs) ≈ value(b, xs) {
+        K.eq_of_sub(K.trans(same_of_norm(RSub(a, b), d, h), hd))
+    }
+
+    // Given equations give such a `d`: a sum of multiples of their differences.
+    theorem zero_of_same(c, a, b: RingExpr, h: value(a, xs) ≈ value(b, xs)): value(RMul(c, RSub(a, b)), xs) ≈ 0 {
+        let y := value(b, xs);
+        have zero: value(a, xs) - y ≈ 0 := K.trans(K.add_congr(h, K.refl(-y)), K.add_neg(y));
+        K.trans(K.mul_congr(K.refl(value(c, xs)), zero), K.mul_zero(_))
+    }
+
+    theorem zero_add_zero(a, b: RingExpr, ha: value(a, xs) ≈ 0, hb: value(b, xs) ≈ 0): value(RAdd(a, b), xs) ≈ 0 {
+        K.trans(K.add_congr(ha, hb), K.zero_add(0))
     }
 }
-
-theorem mul_eval_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), xs: List<A>, p, q: RingPoly): rel(poly_eval_rel(r, poly_mul(p, q), xs), r.mul(poly_eval_rel(r, p, xs), poly_eval_rel(r, q, xs))) {
-    let ev = |t: RingPoly| poly_eval_rel(r, t, xs);
-    let z = ev(q);
-    match p {
-        PZero => l.eqv.swap(r.mul(r.zero, z), r.zero, l.zeroLeft(z)),
-        PTerm(c, m, t) with (ih) => {
-            let x = r.mul(r.ofInt(c), mono_rel(r, m, xs));
-            let y = ev(t);
-            let a = scale(c, m, q);
-            let b = poly_mul(t, q);
-            let u = r.add(ev(a), ev(b));
-            let v = r.add(r.mul(x, z), r.mul(y, z));
-            let w = r.mul(r.add(x, y), z);
-            l.eqv.join(ev(poly_add(a, b)), u, w, add_eval_rel(r, rel, l, xs, a, b), l.eqv.join(u, v, w, l.sum.respect(ev(a), r.mul(x, z), ev(b), r.mul(y, z), scale_eval_rel(r, rel, l, c, m, xs, q), ih), l.eqv.swap(w, v, l.distrib(x, y, z))))
-        },
-    }
-}
-
-theorem invRespect<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), x, y: A, h: rel(x, y)): rel(r.inv(x), r.inv(y)) { inverseUnique(r, rel, l, y, r.inv(x), l.eqv.join(r.add(y, r.inv(x)), r.add(x, r.inv(x)), r.zero, l.sum.respect(y, x, r.inv(x), r.inv(x), l.eqv.swap(x, y, h), l.eqv.selfRel(r.inv(x))), l.invRight(x))) }
-
-theorem norm_eval_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), xs: List<A>, e: RingExpr): rel(poly_eval_rel(r, norm(e), xs), expr_eval_rel(r, e, xs)) {
-    let ev = |p: RingPoly| poly_eval_rel(r, p, xs);
-    let val = |a: RingExpr| expr_eval_rel(r, a, xs);
-    let v = |a: RingExpr| ev(norm(a));
-    match e {
-        RAtom(i) => {
-            let x = mono_rel(r, basis(i), xs);
-            let y = atom_rel(r, i, xs);
-            let a = r.ofInt(OfNat(1));
-            let b = r.mul(a, x);
-            let c = r.mul(r.one, y);
-            l.eqv.join(r.add(b, r.zero), b, y, l.sum.rightUnit(b), l.eqv.join(b, c, y, l.product.respect(a, r.one, x, y, l.castOne, mono_basis_rel(r, rel, l, i, xs)), l.product.leftUnit(y)))
-        },
-        RConst(c) => {
-            let x = r.ofInt(c);
-            let y = r.mul(x, r.one);
-            l.eqv.join(v(RConst(c)), r.add(y, r.zero), x, term_eval_rel(r, rel, l, c, Nil, PZero, xs), l.eqv.join(r.add(y, r.zero), y, x, l.sum.rightUnit(y), l.product.rightUnit(x)))
-        },
-        RAdd(a, b) with (x, y) => l.eqv.join(v(RAdd(a, b)), r.add(v(a), v(b)), val(RAdd(a, b)), add_eval_rel(r, rel, l, xs, norm(a), norm(b)), l.sum.respect(v(a), val(a), v(b), val(b), x, y)),
-        RMul(a, b) with (x, y) => l.eqv.join(v(RMul(a, b)), r.mul(v(a), v(b)), val(RMul(a, b)), mul_eval_rel(r, rel, l, xs, norm(a), norm(b)), l.product.respect(v(a), val(a), v(b), val(b), x, y)),
-        RNeg(a) with (x) => l.eqv.join(v(RNeg(a)), r.inv(v(a)), r.inv(val(a)), neg_eval_rel(r, rel, l, xs, norm(a)), invRespect(r, rel, l, v(a), val(a), x)),
-        RSub(a, b) with (x, y) => {
-            let z = ev(poly_neg(norm(b)));
-            let h = l.eqv.join(z, r.inv(v(b)), r.inv(val(b)), neg_eval_rel(r, rel, l, xs, norm(b)), invRespect(r, rel, l, v(b), val(b), y));
-            l.eqv.join(v(RSub(a, b)), r.add(v(a), z), val(RSub(a, b)), add_eval_rel(r, rel, l, xs, norm(a), poly_neg(norm(b))), l.sum.respect(v(a), val(a), z, r.inv(val(b)), x, h))
-        },
-    }
-}
-
-theorem sound_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), xs: List<A>, a, b: RingExpr, h: norm(a) == norm(b)): rel(expr_eval_rel(r, a, xs), expr_eval_rel(r, b, xs)) {
-    let ev = |p: RingPoly| poly_eval_rel(r, p, xs);
-    let x = expr_eval_rel(r, a, xs);
-    let y = expr_eval_rel(r, b, xs);
-    let u = ev(norm(a));
-    let v = ev(norm(b));
-    l.eqv.join(x, u, y, l.eqv.swap(u, x, norm_eval_rel(r, rel, l, xs, a)), l.eqv.join(u, v, y, equalRel(rel, l.eqv, u, v, cong(ev, norm(a), norm(b), h)), norm_eval_rel(r, rel, l, xs, b)))
-}
-
-theorem sound_with_rel<A>(r: RingOps<A>, rel: A → A → Sort, l: RingLaws<A>(r, rel), xs: List<A>, a, b, d: RingExpr, hd: rel(expr_eval_rel(r, d, xs), r.zero), h: norm(RSub(a, b)) == norm(d)): rel(expr_eval_rel(r, a, xs), expr_eval_rel(r, b, xs)) { rel_of_sub_unit(r, rel, l, expr_eval_rel(r, a, xs), expr_eval_rel(r, b, xs), l.eqv.join(expr_eval_rel(r, RSub(a, b), xs), expr_eval_rel(r, d, xs), r.zero, sound_rel(r, rel, l, xs, RSub(a, b), d, h), hd)) }
-
-// The concrete instantiation discharges every premise of the relative
-// theorems. No algebraic laws are required of the certificate caller.
-theorem intRightZero(x: Int): engine_iadd(x, OfNat(0)) == x { trans(engine_iadd(x, OfNat(0)), engine_iadd(OfNat(0), x), x, addCommInt(x, OfNat(0)), int_zero_add(x)) }
-
-theorem intReflexive(x: Int): x == x { Refl() }
-
-theorem intRespect(op: Int → Int → Int, x, y, z, w: Int, h: x == y, g: z == w): op(x, z) == op(y, w) { int_cong(op, x, z, y, w, h, g) }
-
-theorem integerLaws: RingLaws<Int>(integerOps, intRelation) { MkRingLaws(distribInt, MkEquiv(intReflexive, sym<Int>, trans<Int>), MkMonoidLaws(intRespect(engine_iadd), addAssocInt, addCommInt, int_zero_add, intRightZero), MkMonoidLaws(intRespect(engine_imul), mulAssocInt, mulCommInt, int_one_mul, int_mul_one), engine_sub_self, int_zero_mul, int_mul_zero, Refl(), Refl(), |x, y: Int| Refl(), |x, y: Int| Refl()) }
-
-theorem engine_add_left_comm(x, y, z: Int): engine_iadd(x, engine_iadd(y, z)) == engine_iadd(y, engine_iadd(x, z)) { add_left_comm_rel(integerOps, intRelation, integerLaws, x, y, z) }
-
-theorem engine_add_swap_middle(a, b, c, d: Int): engine_iadd(engine_iadd(a, b), engine_iadd(c, d)) == engine_iadd(engine_iadd(a, c), engine_iadd(b, d)) { interchange(intRelation, engine_iadd, OfNat(0), integerLaws.eqv, integerLaws.sum, a, b, c, d) }
-
-theorem mul_left_comm(x, y, z: Int): engine_imul(x, engine_imul(y, z)) == engine_imul(y, engine_imul(x, z)) { mul_left_comm_rel(integerOps, intRelation, integerLaws, x, y, z) }
-
-theorem engine_pow_add(x: Int, a, b: Nat): engine_pow(x, plus(a, b)) == engine_imul(engine_pow(x, a), engine_pow(x, b)) { pow_add_rel(integerOps, intRelation, integerLaws, x, a, b) }
-
-theorem add_step_eval(o: RingOrder, c: Int, m: List<Nat>, d: Int, n: List<Nat>, less, more, eq: RingPoly, xs: List<Int>, u, v: Int, hl: poly_eval(less, xs) == engine_iadd(u, engine_iadd(engine_imul(d, mono(n, xs)), v)), hm: poly_eval(more, xs) == engine_iadd(engine_iadd(engine_imul(c, mono(m, xs)), u), v), he: poly_eval(eq, xs) == engine_iadd(u, v), h: EngineSame(o, m, n)): poly_eval(add_step(o, c, m, d, n, less, more, eq), xs) == engine_iadd(engine_iadd(engine_imul(c, mono(m, xs)), u), engine_iadd(engine_imul(d, mono(n, xs)), v)) { add_step_eval_rel(integerOps, intRelation, integerLaws, o, c, m, d, n, less, more, eq, xs, u, v, hl, hm, he, h) }
-
-theorem add_into_eval(c: Int, m: List<Nat>, p: RingPoly, rec: RingPoly → RingPoly, xs: List<Int>, ih: (t: RingPoly) → poly_eval(rec(t), xs) == engine_iadd(poly_eval(p, xs), poly_eval(t, xs)), q: RingPoly): poly_eval(add_into(c, m, p, rec, q), xs) == engine_iadd(poly_eval(PTerm(c, m, p), xs), poly_eval(q, xs)) { add_into_eval_rel(integerOps, intRelation, integerLaws, c, m, p, rec, xs, ih, q) }
-
-theorem add_eval(xs: List<Int>, p, q: RingPoly): poly_eval(poly_add(p, q), xs) == engine_iadd(poly_eval(p, xs), poly_eval(q, xs)) { add_eval_rel(integerOps, intRelation, integerLaws, xs, p, q) }
-
-theorem neg_eval(xs: List<Int>, p: RingPoly): poly_eval(poly_neg(p), xs) == ineg(poly_eval(p, xs)) { neg_eval_rel(integerOps, intRelation, integerLaws, xs, p) }
-
-theorem mono_mul(m, n: List<Nat>, xs: List<Int>): mono(mul_mono(m, n), xs) == engine_imul(mono(m, xs), mono(n, xs)) { mono_mul_rel(integerOps, intRelation, integerLaws, m, n, xs) }
-
-theorem scale_eval(c: Int, m: List<Nat>, xs: List<Int>, q: RingPoly): poly_eval(scale(c, m, q), xs) == engine_imul(engine_imul(c, mono(m, xs)), poly_eval(q, xs)) { scale_eval_rel(integerOps, intRelation, integerLaws, c, m, xs, q) }
-
-theorem mul_eval(xs: List<Int>, p, q: RingPoly): poly_eval(poly_mul(p, q), xs) == engine_imul(poly_eval(p, xs), poly_eval(q, xs)) { mul_eval_rel(integerOps, intRelation, integerLaws, xs, p, q) }
-
-theorem norm_eval(xs: List<Int>, e: RingExpr): poly_eval(norm(e), xs) == expr_eval(e, xs) { norm_eval_rel(integerOps, intRelation, integerLaws, xs, e) }
-
-theorem ring_sound(xs: List<Int>, a, b: RingExpr, h: norm(a) == norm(b)): expr_eval(a, xs) == expr_eval(b, xs) { sound_rel(integerOps, intRelation, integerLaws, xs, a, b, h) }
-
-theorem eq_of_sub_zero(x, y: Int, h: engine_iadd(x, ineg(y)) == OfNat(0)): x == y { rel_of_sub_unit(integerOps, intRelation, integerLaws, x, y, h) }
-
-theorem sound_with(xs: List<Int>, a, b, d: RingExpr, hd: expr_eval(d, xs) == OfNat(0), h: norm(RSub(a, b)) == norm(d)): expr_eval(a, xs) == expr_eval(b, xs) { sound_with_rel(integerOps, intRelation, integerLaws, xs, a, b, d, hd, h) }
-
-theorem nat_sound(ys: List<Nat>, a, b: RingNat, h: norm(lift(a)) == norm(lift(b))): nat_eval(a, ys) == nat_eval(b, ys) { engine_lower(ys, a, b, ring_sound(lift_atoms(ys), lift(a), lift(b), h)) }
-
-theorem nat_sound_with(ys: List<Nat>, a, b: RingNat, d: RingExpr, hd: expr_eval(d, lift_atoms(ys)) == OfNat(0), h: norm(RSub(lift(a), lift(b))) == norm(d)): nat_eval(a, ys) == nat_eval(b, ys) { engine_lower(ys, a, b, sound_with(lift_atoms(ys), lift(a), lift(b), d, hd, h)) }

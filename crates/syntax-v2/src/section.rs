@@ -1,9 +1,10 @@
 //! `section<K: Ring>(x: K) { … }` means that every `fn` and `theorem` inside
-//! has these parameters in front of its own, as if they were written there.
+//! has these parameters in front of its own, as if they were written there. One
+//! that calls find out by themselves is left out where nothing mentions it.
 //! `namespace Bound<K: Ring> { … }` does that too, and is also a namespace.
 use crate::*;
 
-const UNUSED: &str = "a statement that uses every parameter that its section leaves for calls to fill in";
+const HIDDEN: &str = "a statement that mentions every section parameter in braces or angle brackets that its body uses";
 const REPEATED: &str = "a name that the section doesn't already use for a parameter";
 const OTHER: &str = "only `fn`, `theorem` and `instance` inside a section with parameters";
 
@@ -59,10 +60,15 @@ impl Ast<'_> {
                 }
                 _ if around.is_empty() => {}
                 Item::Fn(h, _, body) | Item::Theorem(h, _, body) => {
-                    let (name, body) = (h.name, *body);
+                    let (name, body) = (h.name, self.exprs[body.0 as usize].span);
                     let own = std::mem::take(&mut h.params);
-                    self.check_section(name, Span { start: span.start, end: self[body].span.start }, around, &own, sections);
-                    let params = joined(around, &own);
+                    let unused = self.unused(Span { start: span.start, end: body.start }, around, sections);
+                    self.check_names(around, &own);
+                    if sections.names(body).iter().any(|n| unused.contains(&n.1)) {
+                        self.errors.push(Error { span: name.span, expected: HIDDEN, found: Kind::Ident });
+                    }
+                    let kept: Vec<_> = around.iter().filter(|p| !unused.contains(&p.kind.name.kind)).cloned().collect();
+                    let params = joined(&kept, &own);
                     let (Item::Fn(h, ..) | Item::Theorem(h, ..)) = &mut self.decls[id.0 as usize].kind.item else { unreachable!() };
                     h.params = params;
                 }
@@ -73,10 +79,9 @@ impl Ast<'_> {
         out
     }
 
-    // A parameter that calls leave out has to occur in the statement, or in the
-    // type of a parameter that calls do give.
-    fn check_section(&mut self, name: Name, head: Span, around: &[Node<Param>], own: &[Node<Param>], sections: &Sections) {
-        self.check_names(around, own);
+    // Of the parameters that calls leave out, those that occur neither in the
+    // statement nor in the type of a parameter that calls do give.
+    fn unused(&self, head: Span, around: &[Node<Param>], sections: &Sections) -> Vec<SymId> {
         let mut todo = vec![head];
         let mut missing = Vec::new();
         for p in around {
@@ -91,7 +96,7 @@ impl Ast<'_> {
                 !used
             });
         }
-        if !missing.is_empty() { self.errors.push(Error { span: name.span, expected: UNUSED, found: Kind::Ident }); }
+        missing.into_iter().map(|m| m.0).collect()
     }
 
     fn check_names(&mut self, around: &[Node<Param>], own: &[Node<Param>]) {

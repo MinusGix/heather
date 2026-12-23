@@ -72,6 +72,8 @@ namespace OrderedRing<K: OrderedRing> {
 
     theorem sub_nonneg({ x, y: K }, h: x <= y): 0 <= y - x { by linarith }
 
+    theorem sub_pos({ x, y: K }, h: x < y): 0 < y - x { by linarith }
+
     theorem le_of_sub_nonneg({ x, y: K }, h: 0 <= y - x): x <= y { by linarith }
 
     theorem add_nonneg({ x, y: K }, hx: 0 <= x, hy: 0 <= y): 0 <= x + y { by linarith }
@@ -110,6 +112,28 @@ namespace OrderedRing<K: OrderedRing> {
         match n {
             0 => K.le_of_lt(K.zero_lt_one),
             Succ(m) => K.mul_nonneg(pow_nonneg(hx, m), hx),
+        }
+    }
+
+    theorem pow_le({ x, y: K }, hx: 0 <= x, h: x <= y, n: Nat): K.pow(x, n) <= K.pow(y, n) {
+        match n {
+            0 => K.le_refl(1),
+            Succ(m) with (ih) => by linarith(K.mul_le(ih, hx), K.mul_le(h, K.pow_nonneg(K.le_trans(hx, h), m))),
+        }
+    }
+
+    // Powers of a number below one get smaller.
+    theorem pow_add_le({ x: K }, hx: 0 <= x, h1: x <= 1, m, d: Nat): K.pow(x, d + m) <= K.pow(x, m) {
+        match d {
+            0 => K.le_refl(_),
+            Succ(e) with (ih) => by linarith(K.mul_le(h1, K.pow_nonneg(hx, e + m))),
+        }
+    }
+
+    theorem pow_le_one({ x: K }, hx: 0 <= x, h1: x <= 1, n: Nat): K.pow(x, n) <= 1 {
+        match n {
+            0 => K.le_refl(1),
+            Succ(m) with (ih) => by linarith(K.mul_le(h1, K.pow_nonneg(hx, m))),
         }
     }
 }

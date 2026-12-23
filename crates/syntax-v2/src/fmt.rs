@@ -64,7 +64,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 Character(_) => {} // Literal symbols include their quotes.
                 DotHole(id) | BorrowMut(id) | PrefixCapture(id) | WithinFor(id, _, _) |
                 Obligations(id, _) | Decreasing(id, _) | Induction(id) | CodeBlock(id) |
-                CodeMatch(id) | Injection(id, _) | RestUpdate(id) | WithinUntyped(id, _) |
+                CodeMatch(id) | Injection(id, _) | RestUpdate(id) | HaveParts(id) | WithinUntyped(id, _) |
                 QuestionHole(id) | OpenRange(id, _) | ArgumentMode(id) | AllGoals(id) |
                 View(id) | NamedResult(id, _) | Index(id) | Splice(id, _) | Range(id, _) => {
                     a.extra.insert(id, entry);
@@ -423,7 +423,7 @@ impl<'a> Printer<'a> {
         match self.ast[id].kind {
             Bind { binding, name, ty, value } => {
                 self.text(match binding {
-                    Binding::Let => "let ", Binding::Var => "var ", Binding::Const => "const ",
+                    Binding::Let => "let ", Binding::Have => "have ", Binding::Var => "var ", Binding::Const => "const ",
                 });
                 if matches!(self.notes.statements.get(&id), Some(Surface::CodeBind(_))) { self.text("code "); }
                 self.name(name); self.annotation(ty); self.text(" := "); self.expr(value);
@@ -530,6 +530,17 @@ impl<'a> Printer<'a> {
                 self.line(); self.text("<- "); self.expr(value); self.text(";");
             }
             (id, inside) = (body, true);
+        }
+        if matches!(self.notes.extra.get(&id), Some(Surface::HaveParts(_)))
+            && let Expr::Block(stmts, Some(parts)) = &self.ast[id].kind
+            && let Stmt::Bind { value, .. } = self.ast[stmts[0]].kind
+            && let Expr::Match(_, _, _, arms) = &self.ast[*parts].kind
+            && let Pattern::Tuple(xs) = &self.ast[arms[0].kind.pat].kind
+        {
+            self.line(); self.text("have ⟨"); self.list(xs, ", ", |p, &x| p.pattern(x));
+            self.text("⟩ := "); self.expr(value); self.text(";");
+            (id, inside) = (arms[0].kind.body, true);
+            if !matches!(self.ast[id].kind, Expr::Block(..)) || self.notes.extra.contains_key(&id) { return self.rest(id) }
         }
         if inside && let Expr::Block(stmts, tail) = &self.ast[id].kind {
             for &s in stmts { self.line(); self.stmt(s); }

@@ -995,6 +995,28 @@ fn laws_and_sections_reach_importers() {
     assert!(build(&c.0, &[("app", &app), ("class", &more)]).is_err());
 }
 
+/// A struct applied without its types can stand in a statement that others use.
+#[test]
+fn structs_without_their_types_reach_importers() {
+    let c = Cache::new();
+    let base = "struct Fixed<K>(f: K -> K, x: K) { same: f(x) == x }
+        theorem back<K>({ f: K -> K }, { x: K }, h: Fixed(f, x)): f(x) == x { h.same }";
+    let app = "import base; theorem again<K>(f: K -> K, x: K, h: Fixed(f, x)): f(x) == x { back(h) }";
+    checked(&build(&c.0, &[("app", app), ("base", base)]).unwrap(), &["base", "app"]);
+}
+
+/// The instance for `<K: Eqv>` comes before parameters in braces. An importer
+/// that looks for it after them has to compile the whole file again.
+#[test]
+fn bounds_before_hidden_parameters_reach_importers() {
+    let c = Cache::new();
+    let eqv = "class Eqv<A> { same as ≈: A -> A -> Sort, symm: ∀ { x, y: A }, x ≈ y -> y ≈ x }
+        theorem turn<K: Eqv>({ x, y: K }, h: x ≈ y): y ≈ x { K.symm(h) }";
+    let app = "import eqv; theorem use<K: Eqv>(x, y: K, h: x ≈ y): y ≈ x { turn(h) }";
+    let built = build(&c.0, &[("app", app), ("eqv", eqv)]).unwrap();
+    assert_eq!(built.modules["app"].restarts, 0);
+}
+
 /// A class that needs another one brings it along, from the cache too.
 #[test]
 fn needs_of_a_class_reach_importers() {
@@ -1345,7 +1367,7 @@ fn std_client(cache: &Cache) -> Build {
 fn std_cache() {
     let cache = Cache::new();
     let cold = std_client(&cache);
-    assert_eq!(cold.modules.len(), 67);
+    assert_eq!(cold.modules.len(), 70);
     // Nothing that was elaborated is thrown away.
     for (name, segment) in &cold.modules { assert_eq!(segment.restarts, 0, "{name}"); }
     assert_eq!(cold.checked, cold.modules.keys().cloned().collect());

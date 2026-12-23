@@ -1,22 +1,9 @@
-// Ring and order dictionaries for rational, natural, integer and Boolean arithmetic.
-import std::algebra::ordered_field;
-import std::num::rat;
-
-// Rat stores unreduced fractions. For example, adding a half to its
-// inverse gives 0/4. Its ring and order therefore use rSame throughout.
-fn rationalOps → RingOps<Rat> { MkRingOps(rzero(), rone(), ofInt, rneg, radd, rmul) }
-
-inst fn rationalCommRing → CommRing<Rat>(rationalOps, rSame) { MkCommRing(MkRing(MkSemiring(MkEquiv(same_refl, same_sym, same_trans), MkMonoidLaws(radd_respects, radd_assoc, radd_comm, rzero_add, radd_zero), rmul_respects, rmul_assoc, rone_mul, rmul_one, rzero_mul, rmul_zero, MkSemiringDistributes(rmul_add_distr, radd_mul_distr)), radd_neg), rmul_comm) }
-
-inst fn rationalOrderedCommRing → OrderedRing<Rat>(rationalOps, rSame, rLt, rLe) {
-    let sr = rationalCommRing.ring.semiring;
-    let order: StrictOrder<Rat>(rSame, rLt, rLe) = MkStrictOrder(sr.eqv, rlt_irrefl, rlt_trans, rlt_respects, same_of_not_lt, |x, y: Rat| rle_of_not_lt(y, x), not_lt_of_le);
-    MkOrderedRing(MkOrderedSemiring(MkLocatedAddMonoid(MkOrderedAddMonoid(order, sr.sum, add_lt_mono_r, lt_of_add_lt_add_r), MkCotransitive(lt_cotrans)), MkCommSemiring(sr, rationalCommRing.comm), zero_lt_one(), rmul_lt_mono_l, rlt_of_mul_lt_mul_l), radd_neg)
-}
+// Structures over kernel equality, with instances for natural numbers, integers
+// and Booleans. What has its own `≈` uses `std::algebra::ring` instead.
+import std::num::int;
+import std::core::bool;
 
 namespace Algebra {
-    // Dictionaries for operations respecting kernel equality. For carriers
-    // with a separate equivalence relation see std::algebra::semiring.
     class AddSemigroup<A> {
         add: A → A → A,
         add_assoc: (x, y, z: A) → add(add(x, y), z) == add(x, add(y, z)),
@@ -117,9 +104,9 @@ namespace Algebra {
     instance CommSemiring<Nat> {
         base := {
             let sg = MkAddSemigroup(add, add_assoc);
-            let mon = @MkAddMonoid(Nat, sg, 0, nat_add_right_zero, add_left_zero);
+            let mon = @MkAddMonoid(Nat, sg, 0, λ x => by omega, add_left_zero);
             let sum = @MkAddCommMonoid(Nat, mon, add_comm);
-            @MkSemiring(Nat, sum, mul, 1, mul_assoc, nat_mul_right_one, mul_zero, mul_left_one, mul_left_zero, add_mul_distr, mul_add_distr)
+            @MkSemiring(Nat, sum, mul, 1, mul_assoc, λ x => trans(mul(x, 1), mul(1, x), x, mul_comm(x, 1), mul_left_one(x)), mul_zero, mul_left_one, mul_left_zero, add_mul_distr, mul_add_distr)
         },
         mul_comm := mul_comm
     }

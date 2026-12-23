@@ -85,7 +85,7 @@ theorem MeetSemilattice::le_iff_meet<A>(same, le: A → A → Sort, meet: A → 
 
 fn MeetSemilattice::mergeable<A>(same, le: A → A → Sort, meet: A → A → A, d: MeetSemilattice<A>(same, le, meet)) → Mergeable<A>(same, meet) {
     let p = d.order;
-    MkMergeable(MkSemigroupRel(MkEquiv(p.rel_refl, p.rel_sym, p.rel_trans), MeetSemilattice::meet_respects(same, le, meet, d), MeetSemilattice::meet_assoc(same, le, meet, d)), MeetSemilattice::meet_comm(same, le, meet, d), MeetSemilattice::meet_idem(same, le, meet, d))
+    MkMergeable(MkSemigroupRel(Equivalence { rel_refl: p.rel_refl, rel_sym: p.rel_sym, rel_trans: p.rel_trans }, MeetSemilattice::meet_respects(same, le, meet, d), MeetSemilattice::meet_assoc(same, le, meet, d)), MeetSemilattice::meet_comm(same, le, meet, d), MeetSemilattice::meet_idem(same, le, meet, d))
 }
 
 theorem JoinSemilattice::join_le_iff<A>(same, le: A → A → Sort, join: A → A → A, d: JoinSemilattice<A>(same, le, join), x, y, z: A): Iff<le(join(x, y), z), And<le(x, z), le(y, z)>> { MkIff(mp = λ(h: le(join(x, y), z)) => MkAnd(PartialOrderRel::le_trans(same, le, d.order, x, join(x, y), z, d.le_join_l(x, y), h), PartialOrderRel::le_trans(same, le, d.order, y, join(x, y), z, d.le_join_r(x, y), h)), mpr = λ(h: And<le(x, z), le(y, z)>) => d.join_le(x, y, z, h.left, h.right)) }
@@ -112,7 +112,7 @@ theorem JoinSemilattice::le_iff_join<A>(same, le: A → A → Sort, join: A → 
 
 fn JoinSemilattice::mergeable<A>(same, le: A → A → Sort, join: A → A → A, d: JoinSemilattice<A>(same, le, join)) → Mergeable<A>(same, join) {
     let p = d.order;
-    MkMergeable(MkSemigroupRel(MkEquiv(p.rel_refl, p.rel_sym, p.rel_trans), JoinSemilattice::join_respects(same, le, join, d), JoinSemilattice::join_assoc(same, le, join, d)), JoinSemilattice::join_comm(same, le, join, d), JoinSemilattice::join_idem(same, le, join, d))
+    MkMergeable(MkSemigroupRel(Equivalence { rel_refl: p.rel_refl, rel_sym: p.rel_sym, rel_trans: p.rel_trans }, JoinSemilattice::join_respects(same, le, join, d), JoinSemilattice::join_assoc(same, le, join, d)), JoinSemilattice::join_comm(same, le, join, d), JoinSemilattice::join_idem(same, le, join, d))
 }
 
 theorem Lattice::meet_join_absorb<A>(same, le: A → A → Sort, meet, join: A → A → A, d: Lattice<A>(same, le, meet, join), x, y: A): same(meet(x, join(x, y)), x) { MeetSemilattice::meet_same_of_le(same, le, meet, d.lower, x, join(x, y), d.upper.le_join_l(x, y)) }
@@ -145,22 +145,22 @@ inst fn nat_bot() → OrderBot<Nat>(Le) { MkOrderBot(0, le_base) }
 // operation as meet. All equations are relative to the supplied equivalence.
 fn MergeLe<A>(same: A → A → Sort, meet: A → A → A, x, y: A) → Sort { same(meet(x, y), x) }
 
-theorem Mergeable::meet_cong_l<A>(same: A → A → Sort, meet: A → A → A, d: Mergeable<A>(same, meet), x, x2, y: A, h: same(x, x2)): same(meet(x, y), meet(x2, y)) { d.semi.cong(x, x2, y, y, h, d.semi.eqv.selfRel(y)) }
+theorem Mergeable::meet_cong_l<A>(same: A → A → Sort, meet: A → A → A, d: Mergeable<A>(same, meet), x, x2, y: A, h: same(x, x2)): same(meet(x, y), meet(x2, y)) { d.semi.cong(x, x2, y, y, h, d.semi.eqv.rel_refl(y)) }
 
-theorem Mergeable::meet_cong_r<A>(same: A → A → Sort, meet: A → A → A, d: Mergeable<A>(same, meet), x, y, y2: A, h: same(y, y2)): same(meet(x, y), meet(x, y2)) { d.semi.cong(x, x, y, y2, d.semi.eqv.selfRel(x), h) }
+theorem Mergeable::meet_cong_r<A>(same: A → A → Sort, meet: A → A → A, d: Mergeable<A>(same, meet), x, y, y2: A, h: same(y, y2)): same(meet(x, y), meet(x, y2)) { d.semi.cong(x, x, y, y2, d.semi.eqv.rel_refl(x), h) }
 
 theorem merge_le_trans<A>(same: A → A → Sort, meet: A → A → A, d: Mergeable<A>(same, meet), x, y, z: A, h: same(meet(x, y), x), k: same(meet(y, z), y)): same(meet(x, z), x) {
     let e = d.semi.eqv;
     let xy = meet(x, y);
     let yz = meet(y, z);
-    e.join(meet(x, z), meet(xy, z), x, Mergeable::meet_cong_l(same, meet, d, x, xy, z, e.swap(xy, x, h)), e.join(meet(xy, z), meet(x, yz), x, d.semi.assoc(x, y, z), e.join(meet(x, yz), xy, x, Mergeable::meet_cong_r(same, meet, d, x, yz, y, k), h)))
+    e.rel_trans(meet(x, z), meet(xy, z), x, Mergeable::meet_cong_l(same, meet, d, x, xy, z, e.rel_sym(xy, x, h)), e.rel_trans(meet(xy, z), meet(x, yz), x, d.semi.assoc(x, y, z), e.rel_trans(meet(x, yz), xy, x, Mergeable::meet_cong_r(same, meet, d, x, yz, y, k), h)))
 }
 
 fn Mergeable::meet_semilattice<A>(same: A → A → Sort, meet: A → A → A, d: Mergeable<A>(same, meet)) → MeetSemilattice<A>(same, MergeLe(same, meet), meet) {
     let e = d.semi.eqv;
     let left = Mergeable::meet_cong_l(same, meet, d);
     let right = Mergeable::meet_cong_r(same, meet, d);
-    MkMeetSemilattice(MkPartialOrderRel(e.selfRel, e.swap, e.join, MkPreorder(d.idem, merge_le_trans(same, meet, d)), MkTrans(λ x y z p h => e.join(meet(x, z), meet(y, z), x, left(x, y, z, p), e.join(meet(y, z), y, x, h, e.swap(x, y, p)))), MkTrans(λ x y z h p => e.join(meet(x, z), meet(x, y), x, right(x, z, y, e.swap(y, z, p)), h)), λ x y h k => e.join(x, meet(x, y), y, e.swap(meet(x, y), x, h), e.join(meet(x, y), meet(y, x), y, d.comm(x, y), k))), λ x y => e.join(meet(meet(x, y), x), meet(x, meet(x, y)), meet(x, y), d.comm(meet(x, y), x), e.join(meet(x, meet(x, y)), meet(meet(x, x), y), meet(x, y), e.swap(meet(meet(x, x), y), meet(x, meet(x, y)), d.semi.assoc(x, x, y)), left(meet(x, x), x, y, d.idem(x)))), merge_twice(same, meet, d), λ x y z h k => e.join(meet(z, meet(x, y)), meet(meet(z, x), y), z, e.swap(meet(meet(z, x), y), meet(z, meet(x, y)), d.semi.assoc(z, x, y)), e.join(meet(meet(z, x), y), meet(z, y), z, left(meet(z, x), z, y, h), k)))
+    MkMeetSemilattice(MkPartialOrderRel(e.rel_refl, e.rel_sym, e.rel_trans, MkPreorder(d.idem, merge_le_trans(same, meet, d)), MkTrans(λ x y z p h => e.rel_trans(meet(x, z), meet(y, z), x, left(x, y, z, p), e.rel_trans(meet(y, z), y, x, h, e.rel_sym(x, y, p)))), MkTrans(λ x y z h p => e.rel_trans(meet(x, z), meet(x, y), x, right(x, z, y, e.rel_sym(y, z, p)), h)), λ x y h k => e.rel_trans(x, meet(x, y), y, e.rel_sym(meet(x, y), x, h), e.rel_trans(meet(x, y), meet(y, x), y, d.comm(x, y), k))), λ x y => e.rel_trans(meet(meet(x, y), x), meet(x, meet(x, y)), meet(x, y), d.comm(meet(x, y), x), e.rel_trans(meet(x, meet(x, y)), meet(meet(x, x), y), meet(x, y), e.rel_sym(meet(meet(x, x), y), meet(x, meet(x, y)), d.semi.assoc(x, x, y)), left(meet(x, x), x, y, d.idem(x)))), merge_twice(same, meet, d), λ x y z h k => e.rel_trans(meet(z, meet(x, y)), meet(meet(z, x), y), z, e.rel_sym(meet(meet(z, x), y), meet(z, meet(x, y)), d.semi.assoc(z, x, y)), e.rel_trans(meet(meet(z, x), y), meet(z, y), z, left(meet(z, x), z, y, h), k)))
 }
 
 fn ProductOp<A, B>(f: A → A → A, g: B → B → B, x, y: Pair<A, B>) → Pair<A, B> { MkPair(f(x.fst, y.fst), g(x.snd, y.snd)) }

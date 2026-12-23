@@ -51,11 +51,12 @@ fn replay(name: &str, build: &Build, steps: u64, slow: usize) {
 /// Results that others build on, by group and area. A library still checks
 /// without them, so the loss of one would go unnoticed.
 const RESULTS: &[(&str, &str, &str)] = &[
-    ("mathematics", "std::analysis", "UnifContOn::ivt_nonconst Contraction::fixed_point DerivOn::mul DerivOn::poly \
+    ("mathematics", "std::analysis", "UnifCont::ivt_nonconst Contraction::fixed_point Deriv::mul Deriv::chain Deriv::poly \
         CReal::exp_rat_strict_mono CReal::atanh_strict_mono CReal::log_image_mono Deriv::quotient \
-        DerivOn::mean_value DerivOn::mono DerivOn::zero_const taylor_remainder exp_taylor_remainder \
+        Deriv::mean_value Deriv::mono Deriv::zero_const taylor_remainder exp_taylor_remainder \
         taylor_polynomial_remainder reciprocal_taylor_remainder uniform_integral HasIntegral::bound \
-        integral_derivative derivative_integral HasIntegral::adjacent derivative_of_integral rat_uniform_integral"),
+        integral_derivative derivative_integral HasIntegral::adjacent derivative_of_integral Rat::integral \
+        IsSup::located"),
     ("mathematics", "std::float", "nearest_even_same rounds_unique rounds_real_unique two_sum_in_range two_product_in_range \
         p3109_encode_decode p3109_decode_encode series_enclose_auto_has round_signed_correct round_at_correct \
         round_real_correct round_quot_correct round_rat_correct fproject_correct op_add_projects op_mul_projects \

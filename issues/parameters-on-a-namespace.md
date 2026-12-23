@@ -18,6 +18,7 @@ namespace Deriv<K: OrderedField>({ d: K → Sort }) { … }
 
 It means exactly what the two together mean.
 
-Built on 2026-12-23. The algebra and calculus files use it.
+Built on 2026-12-23. The algebra and calculus files use it. A parameter in braces or
+angle brackets that a statement doesn't mention is left out of it.
 
 Tracked in `docs/library/surface-plan.md`.

@@ -1,4 +1,5 @@
 import self::big_operator;
+import self::ring::sums;
 import std::core::fin;
 import std::core::perm;
 
@@ -132,32 +133,35 @@ theorem fold_over_swap<A, I, K>(rel: A → A → Sort, op: A → A → A, c: Com
 
 theorem over_swap<A, I, K>(rel: A → A → Sort, op: A → A → A, c: CommMonoidRel<A>(rel, op), d: Fintype<I>, e: Fintype<K>, f: I → K → A): rel(over(rel, op, c.monoid, d, |x: I| over(rel, op, c.monoid, e, f(x))), over(rel, op, c.monoid, e, |y: K| over(rel, op, c.monoid, d, |x: I| f(x, y)))) { fold_over_swap(rel, op, c, d.elems, e, f) }
 
-theorem mul_fold_map_l<A, I>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), a: A, xs: List<I>, f: I → A): rel(r.mul(a, MonoidRel::fold(rel, r.add, sumMonoid(r, rel, s), map(xs, f))), MonoidRel::fold(rel, r.add, sumMonoid(r, rel, s), map(xs, |i: I| r.mul(a, f(i))))) {
-    let fold = MonoidRel::fold(rel, r.add, sumMonoid(r, rel, s));
-    match xs {
-        Nil => s.mul_zero(a),
-        Cons(i, t) with (ih) => {
-            let x = fold(map(t, f));
-            let y = fold(map(t, |j: I| r.mul(a, f(j))));
-            let z = r.mul(a, f(i));
-            s.eqv.join(r.mul(a, r.add(f(i), x)), r.add(z, r.mul(a, x)), r.add(z, y), s.dist.distrib_l(a, f(i), x), s.sum.respect(z, z, r.mul(a, x), y, s.eqv.selfRel(z), ih))
-        },
+// A factor goes into and out of a sum.
+namespace Semiring<K: Semiring, I> {
+    theorem mul_fold(c: K, xs: List<I>, f: I → K):
+        c * MonoidRel::fold(K.same, K.add, K.monoid.monoid, map(xs, f)) ≈ MonoidRel::fold(K.same, K.add, K.monoid.monoid, map(xs, λ i => c * f(i)))
+    {
+        match xs {
+            Nil => K.mul_zero(c),
+            Cons(x, t) with (ih) => K.trans(K.mul_add(c, f(x), _), K.add_congr(K.refl(c * f(x)), ih)),
+        }
+    }
+
+    theorem fold_mul(xs: List<I>, f: I → K, c: K):
+        MonoidRel::fold(K.same, K.add, K.monoid.monoid, map(xs, f)) * c ≈ MonoidRel::fold(K.same, K.add, K.monoid.monoid, map(xs, λ i => f(i) * c))
+    {
+        match xs {
+            Nil => K.zero_mul(c),
+            Cons(x, t) with (ih) => K.trans(K.add_mul(f(x), _, c), K.add_congr(K.refl(f(x) * c), ih)),
+        }
+    }
+
+    theorem mul_over(c: K, d: Fintype<I>, f: I → K):
+        c * over(K.same, K.add, K.monoid.monoid, d, f) ≈ over(K.same, K.add, K.monoid.monoid, d, λ i => c * f(i))
+    {
+        mul_fold(c, d.elems, f)
+    }
+
+    theorem over_mul(d: Fintype<I>, f: I → K, c: K):
+        over(K.same, K.add, K.monoid.monoid, d, f) * c ≈ over(K.same, K.add, K.monoid.monoid, d, λ i => f(i) * c)
+    {
+        fold_mul(d.elems, f, c)
     }
 }
-
-theorem mul_over_l<A, I>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), a: A, d: Fintype<I>, f: I → A): rel(r.mul(a, over(rel, r.add, sumMonoid(r, rel, s), d, f)), over(rel, r.add, sumMonoid(r, rel, s), d, |i: I| r.mul(a, f(i)))) { mul_fold_map_l(r, rel, s, a, d.elems, f) }
-
-theorem fold_map_mul_r<A, I>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), a: A, xs: List<I>, f: I → A): rel(r.mul(MonoidRel::fold(rel, r.add, sumMonoid(r, rel, s), map(xs, f)), a), MonoidRel::fold(rel, r.add, sumMonoid(r, rel, s), map(xs, |i: I| r.mul(f(i), a)))) {
-    let fold = MonoidRel::fold(rel, r.add, sumMonoid(r, rel, s));
-    match xs {
-        Nil => s.zero_mul(a),
-        Cons(i, t) with (ih) => {
-            let x = fold(map(t, f));
-            let y = fold(map(t, |j: I| r.mul(f(j), a)));
-            let z = r.mul(f(i), a);
-            s.eqv.join(r.mul(r.add(f(i), x), a), r.add(z, r.mul(x, a)), r.add(z, y), s.dist.distrib_r(f(i), x, a), s.sum.respect(z, z, r.mul(x, a), y, s.eqv.selfRel(z), ih))
-        },
-    }
-}
-
-theorem over_mul_r<A, I>(r: RingOps<A>, rel: A → A → Sort, s: Semiring<A>(r, rel), a: A, d: Fintype<I>, f: I → A): rel(r.mul(over(rel, r.add, sumMonoid(r, rel, s), d, f), a), over(rel, r.add, sumMonoid(r, rel, s), d, |i: I| r.mul(f(i), a))) { fold_map_mul_r(r, rel, s, a, d.elems, f) }

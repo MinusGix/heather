@@ -489,8 +489,10 @@ impl Elab<'_, '_> {
                     Err(e) => failed = Some(e),
                 }
             }
+            let mut left_out = self.left_out((id, t), args, d)?;
             for param in modes {
-                let mode = param.mode;
+                let mut mode = param.mode;
+                if left_out > 0 && mode == Mode::Explicit { (mode, left_out) = (Mode::Implicit, left_out - 1) }
                 let (a, b) = self.a.function(self.module, t, d)?;
                 let arg = match mode {
                     Mode::Implicit => {
@@ -517,6 +519,24 @@ impl Elab<'_, '_> {
         let (x, t) = self.arrange((x, t), receiver, (types, args), defaults.map(Vec::as_slice), aim.is_some(), d)?;
         self.aim_at(t, aim)?;
         Ok((x, t))
+    }
+
+    /// How many types a call such as `Reciprocal(f, g)` of a struct leaves for
+    /// its arguments to say. `Vec(A)` still waits for a length.
+    fn left_out(&mut self, (id, mut t): (u32, E), args: &[s::Node<s::Arg>], d: usize) -> Result<usize> {
+        let (Some(f), Some(first)) = (self.module.families.get(&id), args.first()) else { return Ok(0) };
+        let params = self.module.modes.get(&id).map_or(0, |ps| ps.iter().filter(|p| p.mode == Mode::Explicit).count());
+        let whole = params + f.indices;
+        if args.len() >= whole { return Ok(0) }
+        let mut types = 0;
+        while let Pi(a, b) = self.a.get(t) && matches!(self.a.get(a), Sort(_)) { (t, types) = (b, types + 1) }
+        if args.len() + types != whole { return Ok(0) }
+        let is_type = self.undoing(|_| true, |el| {
+            let (_, ty) = el.infer(first.kind.value, d)?;
+            let ty = el.a.whnf(el.module, ty, d)?;
+            Ok(matches!(el.a.get(ty), Sort(_)))
+        })?.unwrap_or(false);
+        Ok(if is_type { 0 } else { types })
     }
 
     // Use the same parameter order for accumulator discovery and checking.

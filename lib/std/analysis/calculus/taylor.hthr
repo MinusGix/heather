@@ -1,5 +1,6 @@
 import std::float::elementary::core;
-import std::analysis::calculus::mean_value;
+import std::algebra::ring::sums;
+export import std::analysis::calculus::mean_value;
 
 // For exp, the normalized powers x^k/k! are exactly series_term.
 // Beyond the contraction index, twice the first omitted term bounds
@@ -94,168 +95,86 @@ theorem reciprocal_taylor_remainder(x: Rat, n: Nat, h: Apart(rsub(rone(), x), rz
     same_trans(rsub(v, a), rsub(radd(a, t), a), t, rsub_respects(v, radd(a, t), a, a, same_trans(v, rdiv(u, q, h), radd(a, t), j, e), same_refl(a)), add_sub_cancel_l(a, t))
 }
 
-// Normalization avoids a separate natural factorial cast. Every divisor
-// is positive, and each differentiation cancels exactly one division.
-fn taylor_factor<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), n: Nat) → A {
-    match n {
-        Zero => o.one,
-        Succ(i) with (ih) => OrderedField::div(o, eq, lt, le, k, ih, k.of_nat(Succ(i)), Inr(OrderedField::of_nat_pos(o, eq, lt, le, k, i))),
+// `1 / i!`. Dividing one step at a time needs no factorial.
+fn inv_factorial<K: OrderedField>(i: Nat) → K {
+    match i {
+        0 => 1,
+        Succ(m) with (ih) => ih * K.inv(K.of_nat(Succ(m)), Inr(K.of_nat_succ_pos(m))),
     }
 }
 
-fn taylor_basis<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a: A, i: Nat, x: A) → A { o.mul(taylor_factor(o, eq, lt, le, k, i), OrderedField::npow(o, Ring::sub(o, x, a), i)) }
+// `(x - a)^i / i!`.
+fn taylor_term<K: OrderedField>(a: K, i: Nat, x: K) → K { inv_factorial<K>(i) * K.pow(x - a, i) }
 
-theorem taylor_basis_center<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a: A, i: Nat): eq(taylor_basis(o, eq, lt, le, k, a, Succ(i), a), o.zero) {
-    let s = k.ring.sem.sr.semiring;
-    let t = taylor_factor(o, eq, lt, le, k, Succ(i));
-    let x = Ring::sub(o, a, a);
-    let p = OrderedField::npow(o, x, i);
-    let h = s.eqv.join(o.mul(p, x), o.mul(p, o.zero), o.zero, s.productRespect(p, p, x, o.zero, s.eqv.selfRel(p), k.ring.inv_r(a)), s.mul_zero(p));
-    s.eqv.join(o.mul(t, o.mul(p, x)), o.mul(t, o.zero), o.zero, s.productRespect(t, t, o.mul(p, x), o.zero, s.eqv.selfRel(t), h), s.mul_zero(t))
-}
+// The sum of `f_i(a) * (x - a)^i / i!` for `i` below `n`, where `f_i` is the
+// `i`-th derivative of `f_0`.
+fn taylor_polynomial<K: OrderedField>(f: Nat → K → K, a: K, n: Nat, x: K) → K { K.sum(n, λ i => f(i, a) * taylor_term(a, i, x)) }
 
-theorem taylor_shift<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, a: A): DerivOn(o, lt, le, d, |x: A| Ring::sub(o, x, a), |x: A| o.one) {
-    let s = k.ring.sem.sr.semiring;
-    let f = |x: A| Ring::sub(o, x, a);
-    DerivOn::congr(o, eq, lt, le, k, d, f, f, |x: A| o.add(o.one, o.zero), |x: A| o.one, |x: A, dx: d(x)| s.eqv.selfRel(f(x)), |x: A, dx: d(x)| s.sum.rightUnit(o.one), DerivOn::add(o, eq, lt, le, k, d, |x: A| x, |x: A| o.inv(a), |x: A| o.one, |x: A| o.zero, DerivOn::id(o, eq, lt, le, k, d), DerivOn::constant(o, eq, lt, le, k, d, o.inv(a))))
-}
+namespace taylor_term<K: OrderedField>({ a: K }) {
+    theorem center(i: Nat): taylor_term(a, Succ(i), a) ≈ 0 {
+        have zero: K.pow(a - a, i) * (a - a) ≈ 0 := by ring;
+        by ring(zero)
+    }
 
-theorem taylor_basis_deriv<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, a, r: A, b: BoundedOn(o, le, d, |x: A| Ring::sub(o, x, a), r), i: Nat): DerivOn(o, lt, le, d, taylor_basis(o, eq, lt, le, k, a, Succ(i)), taylor_basis(o, eq, lt, le, k, a, i)) {
-    let s = k.ring.sem.sr.semiring;
-    let u = |x: A| AbsLe(o, le, x, r);
-    let f = |x: A| Ring::sub(o, x, a);
-    let g = |x: A| OrderedField::npow(o, x, Succ(i));
-    let q = |x: A| OrderedField::npow_deriv(o, eq, lt, le, k, x, Succ(i));
-    let w: BoundedOn(o, le, u, |x: A| x, r) = MkAnd(b.left, |x: A, dx: u(x)| dx);
-    let h = DerivOn::chain(o, eq, lt, le, k, d, u, f, g, |x: A| o.one, q, o.add(o.mul(o.one, o.one), o.one), q(r), b.right, taylor_shift(o, eq, lt, le, k, d, a), DerivOn::pow(o, eq, lt, le, k, u, r, w, Succ(i)), BoundedOn::constant(o, eq, lt, le, k, d, o.one), BoundedOn::npow_deriv(o, eq, lt, le, k, u, r, w, Succ(i)));
-    let j = taylor_factor(o, eq, lt, le, k, i);
-    let t = taylor_factor(o, eq, lt, le, k, Succ(i));
-    let m = k.of_nat(Succ(i));
-    let v = taylor_basis(o, eq, lt, le, k, a, Succ(i));
-    let p = |x: A| o.mul(q(f(x)), o.one);
-    DerivOn::congr(o, eq, lt, le, k, d, v, v, |x: A| o.mul(t, p(x)), taylor_basis(o, eq, lt, le, k, a, i), |x: A, dx: d(x)| s.eqv.selfRel(v(x)), |x: A, dx: d(x)| {
-        let y = OrderedField::npow(o, f(x), i);
-        let z = q(f(x));
-        s.eqv.join(o.mul(t, p(x)), o.mul(t, z), o.mul(j, y), s.productRespect(t, t, p(x), z, s.eqv.selfRel(t), s.mul_one(z)), s.eqv.join(o.mul(t, z), o.mul(o.mul(t, m), y), o.mul(j, y), s.eqv.swap(o.mul(o.mul(t, m), y), o.mul(t, z), s.productAssoc(t, m, y)), s.productRespect(o.mul(t, m), j, y, y, OrderedField::div_mul_cancel(o, eq, lt, le, k, j, m, Inr(OrderedField::of_nat_pos(o, eq, lt, le, k, i))), s.eqv.selfRel(y))))
-    }, DerivOn::scale(o, eq, lt, le, k, d, t, |x: A| g(f(x)), p, h))
-}
-
-// f(i) is the i-th derivative, including f(0) itself.
-fn taylor_poly<A>(o: RingOps<A>, b: Nat → A → A, f: Nat → A → A, a: A, n: Nat, x: A) → A {
-    match n {
-        Zero => f(0, a),
-        Succ(i) with (ih) => o.add(ih, o.mul(f(Succ(i), a), b(Succ(i), x))),
+    theorem deriv({ d: K → Sort }, { m: K }, small: Bounded(d, λ x => x - a, m), i: Nat): Deriv(d, taylor_term(a, Succ(i)), taylor_term(a, i)) {
+        have shift: Deriv(d, λ x => x - a, λ _ => 1) := Deriv::linear(λ x y => by ring);
+        have cancel: K.of_nat(Succ(i)) * K.inv(K.of_nat(Succ(i)), Inr(K.of_nat_succ_pos(i))) ≈ 1 := K.mul_inv(_, _);
+        let u: K → Sort := λ x => Bound(x, m);
+        have power: Deriv(u, λ x => K.pow(x, Succ(i)), λ x => pow_slope(x, Succ(i))) := Deriv::pow(⟨small.left, λ x hx => hx⟩, Succ(i));
+        have size: Bounded(u, λ x => pow_slope(x, Succ(i)), pow_slope(m, Succ(i))) := Bounded::pow_slope(⟨small.left, λ x hx => hx⟩, Succ(i));
+        let whole := Deriv::chain(shift, power, small.right, Bounded::constant(1), size);
+        Deriv::congr(Deriv::scale(inv_factorial(Succ(i)), whole), λ x _ => K.refl(_), λ x _ => by ring(cancel))
     }
 }
 
-fn taylor_next<A>(f: Nat → A → A, i: Nat) → A → A { f(Succ(i)) }
+namespace taylor_polynomial<K: OrderedField>({ a: K }, f: Nat → K → K, n: Nat) {
+    // At `a` only the first term is left.
+    theorem center: taylor_polynomial(f, a, Succ(n), a) ≈ f(0, a) {
+        have rest: K.sum(n, λ i => f(Succ(i), a) * taylor_term(a, Succ(i), a)) ≈ 0 := K.sum_zero(n, λ i _ => by ring(taylor_term::center(a = a, i)));
+        by ring(K.sum_first(n, λ i => f(i, a) * taylor_term(a, i, a)), rest)
+    }
 
-fn taylor_envelope<A>(o: RingOps<A>, b, f: Nat → A → A, a, m: A, n: Nat, x: A) → A { o.add(taylor_poly(o, b, f, a, n, x), o.mul(m, b(Succ(n), x))) }
-
-theorem taylor_envelope_center<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), b, f: Nat → A → A, a: A, hb: Pi(|i: Nat| eq(b(Succ(i), a), o.zero)), n: Nat): Pi(|m: A| eq(taylor_envelope(o, b, f, a, m, n, a), f(0, a))) {
-    let s = k.ring.sem.sr.semiring;
-    let step = |p, m: A, i: Nat, e: eq(p, f(0, a))| {
-        let z = b(Succ(i), a);
-        let h = s.eqv.join(o.mul(m, z), o.mul(m, o.zero), o.zero, s.productRespect(m, m, z, o.zero, s.eqv.selfRel(m), hb(i)), s.mul_zero(m));
-        s.eqv.join(o.add(p, o.mul(m, z)), o.add(f(0, a), o.zero), f(0, a), s.sum.respect(p, f(0, a), o.mul(m, z), o.zero, e, h), s.sum.rightUnit(f(0, a)))
-    };
-    match n {
-        Zero => |m: A| step(f(0, a), m, 0, s.eqv.selfRel(f(0, a))),
-        Succ(i) with (ih) => |m: A| step(taylor_poly(o, b, f, a, Succ(i), a), m, Succ(i), ih(f(Succ(i), a))),
+    // Its derivative is the polynomial of the derivative, one term shorter.
+    theorem deriv({ d: K → Sort }, { r: K }, small: Bounded(d, λ x => x - a, r)):
+        Deriv(d, taylor_polynomial(f, a, Succ(n)), taylor_polynomial(λ i => f(Succ(i)), a, n))
+    {
+        match n {
+            0 => Deriv::linear(λ x y => by ring),
+            Succ(m) with (ih) => Deriv::add(ih, Deriv::scale(f(Succ(m), a), taylor_term::deriv(small, m))),
+        }
     }
 }
 
-fn TaylorBasis<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, d: A → Sort, a: A, b: Nat → A → A) → Sort { And::<Pi(|x: A| eq(b(0, x), o.one)), And::<Pi(|i: Nat| eq(b(Succ(i), a), o.zero)), Pi(|i: Nat| DerivOn(o, lt, le, d, b(Succ(i)), b(i)))>> }
-
-theorem taylor_envelope_linear<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, b, f: Nat → A → A, a, m: A, hb: TaylorBasis(o, eq, lt, le, d, a, b)): DerivOn(o, lt, le, d, taylor_envelope(o, b, f, a, m, 0), |x: A| m) {
-    let s = k.ring.sem.sr.semiring;
-    let g = taylor_envelope(o, b, f, a, m, 0);
-    DerivOn::congr(o, eq, lt, le, k, d, g, g, |x: A| o.add(o.zero, o.mul(m, b(0, x))), |x: A| m, |x: A, dx: d(x)| s.eqv.selfRel(g(x)), |x: A, dx: d(x)| {
-        let z = b(0, x);
-        s.eqv.join(o.add(o.zero, o.mul(m, z)), o.mul(m, z), m, s.sum.leftUnit(o.mul(m, z)), s.eqv.join(o.mul(m, z), o.mul(m, o.one), m, s.productRespect(m, m, z, o.one, s.eqv.selfRel(m), hb.left(x)), s.mul_one(m)))
-    }, DerivOn::add(o, eq, lt, le, k, d, |x: A| f(0, a), |x: A| o.mul(m, b(1, x)), |x: A| o.zero, |x: A| o.mul(m, b(0, x)), DerivOn::constant(o, eq, lt, le, k, d, f(0, a)), DerivOn::scale(o, eq, lt, le, k, d, m, b(1), b(0), hb.right.right(0))))
-}
-
-theorem taylor_envelope_deriv<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, b, f: Nat → A → A, a: A, hb: TaylorBasis(o, eq, lt, le, d, a, b), n: Nat): Pi(|m: A| DerivOn(o, lt, le, d, taylor_envelope(o, b, f, a, m, Succ(n)), taylor_envelope(o, b, taylor_next(f), a, m, n))) {
-    let step = |i: Nat, m: A, h: DerivOn(o, lt, le, d, taylor_poly(o, b, f, a, Succ(i)), taylor_poly(o, b, taylor_next(f), a, i))| DerivOn::add(o, eq, lt, le, k, d, taylor_poly(o, b, f, a, Succ(i)), |x: A| o.mul(m, b(Succ(Succ(i)), x)), taylor_poly(o, b, taylor_next(f), a, i), |x: A| o.mul(m, b(Succ(i), x)), h, DerivOn::scale(o, eq, lt, le, k, d, m, b(Succ(Succ(i))), b(Succ(i)), hb.right.right(Succ(i))));
-    match n {
-        Zero => |m: A| step(0, m, taylor_envelope_linear(o, eq, lt, le, k, d, b, f, a, f(1, a), hb)),
-        Succ(i) with (ih) => |m: A| step(Succ(i), m, ih(f(Succ(Succ(i)), a))),
+// How far the polynomial with `n` terms is off, if `f_n` stays within `m`: at
+// most `m * (x - a)^n / n!`. No point in between is needed. The derivative of
+// the error is the error of the derivative, so this goes up one step at a time.
+theorem taylor_remainder<K: OrderedField + Archimedean>(
+    n: Nat,
+    { f: Nat → K → K },
+    { a, z, m: K },
+    jet: ∀ i: Nat, i < n → Deriv(Interval(a, z), f(i), f(Succ(i))),
+    last: Bounded(Interval(a, z), f(n), m),
+    { x: K },
+    dx: Interval(a, z, x),
+): Bound(f(0, x) - taylor_polynomial(f, a, n, x), m * taylor_term(a, n, x))
+{
+    match n generalizing (f, jet, last, x, dx) {
+        0 => by linarith(last.right(x, dx)),
+        Succ(k) with (ih) => {
+            have da: Interval(a, z, a) := by linarith;
+            have size: Bounded(Interval(a, z), λ y => y - a, z - a) := ⟨by linarith, λ y dy => by linarith⟩;
+            let next: Nat → K → K := λ i => f(Succ(i));
+            have before: ∀ y: K, Interval(a, z, y) → Bound(f(1, y) - taylor_polynomial(next, a, k, y), m * taylor_term(a, k, y)) := λ y dy =>
+                ih(next, λ i hi => jet(Succ(i), by omega), last, y, dy);
+            let poly := taylor_polynomial::deriv(f, k, size);
+            let error := Deriv::scale(m, taylor_term::deriv(size, k));
+            let start := taylor_polynomial::center(a = a, f, k);
+            have none: m * taylor_term(a, Succ(k), a) ≈ 0 := by ring(taylor_term::center(a = a, k));
+            let cv := Interval::convex(a, z);
+            let hf := jet(0, by omega);
+            let high := Deriv::compare(cv, hf, Deriv::add(poly, error), λ y dy => by linarith(before(y, dy)), da, dx, dx.left, by linarith);
+            let low := Deriv::compare(cv, Deriv::sub(poly, error), hf, λ y dy => by linarith(before(y, dy)), da, dx, dx.left, by linarith);
+            by linarith(high, low)
+        },
     }
 }
-
-// The comparison principle is used on each initial segment. It needs no
-// choice of an intermediate point and therefore also handles x = a.
-fn TaylorCompare<A>(o: RingOps<A>, lt, le: A → A → Sort, d: A → Sort, a: A) → Sort { Pi(|f, g, p, q: A → A| DerivOn(o, lt, le, d, f, p) → DerivOn(o, lt, le, d, g, q) → le(f(a), g(a)) → Pi(|x: A| d(x) → le(p(x), q(x))) → Pi(|x: A| d(x) → le(f(x), g(x)))) }
-
-fn TaylorJet<A>(o: RingOps<A>, lt, le: A → A → Sort, d: A → Sort, f: Nat → A → A, n: Nat) → Sort { Pi(|i: Nat| i <= n → DerivOn(o, lt, le, d, f(i), f(Succ(i)))) }
-
-fn TaylorBracket<A>(o: RingOps<A>, le: A → A → Sort, d: A → Sort, b, f: Nat → A → A, a, m: A, n: Nat) → Sort { Pi(|x: A| d(x) → Within(le, taylor_envelope(o, b, f, a, o.inv(m), n, x), f(0, x), taylor_envelope(o, b, f, a, m, n, x))) }
-
-theorem taylor_zero_le(n: Nat): 0 <= n { by omega }
-
-theorem taylor_next_le(i, n: Nat, h: i <= n): Succ(i) <= Succ(n) { by omega }
-
-theorem taylor_bracket_step<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, b, f: Nat → A → A, a, m: A, hb: TaylorBasis(o, eq, lt, le, d, a, b), cmp: TaylorCompare(o, lt, le, d, a), n: Nat, hf: TaylorJet(o, lt, le, d, f, n), p: A → A → A, hp: Pi(|v: A| DerivOn(o, lt, le, d, taylor_envelope(o, b, f, a, v, n), p(v))), h: Pi(|x: A| d(x) → Within(le, p(o.inv(m), x), f(1, x), p(m, x)))): TaylorBracket(o, le, d, b, f, a, m, n) {
-    let s = k.ring.sem.located.add.strict;
-    let v = o.inv(m);
-    let u = taylor_envelope(o, b, f, a, v, n);
-    let w = taylor_envelope(o, b, f, a, m, n);
-    let c = taylor_envelope_center(o, eq, lt, le, k, b, f, a, hb.right.left, n);
-    let g = hf(0, taylor_zero_le(n));
-    let l = cmp(u, f(0), p(v), f(1), hp(v), g, StrictOrder::le_of_same(eq, lt, le, s, u(a), f(0, a), c(v)), |x: A, dx: d(x)| h(x, dx).left);
-    let r = cmp(f(0), w, f(1), p(m), g, hp(m), StrictOrder::le_of_same(eq, lt, le, s, f(0, a), w(a), s.eqv.swap(w(a), f(0, a), c(m))), |x: A, dx: d(x)| h(x, dx).right);
-    |x: A, dx: d(x)| MkAnd(l(x, dx), r(x, dx))
-}
-
-theorem taylor_bracket<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, b: Nat → A → A, a, m: A, hb: TaylorBasis(o, eq, lt, le, d, a, b), cmp: TaylorCompare(o, lt, le, d, a), n: Nat): Pi(|f: Nat → A → A| TaylorJet(o, lt, le, d, f, n) → BoundedOn(o, le, d, f(Succ(n)), m) → TaylorBracket(o, le, d, b, f, a, m, n)) {
-    match n {
-        Zero => |f: Nat → A → A, hf: TaylorJet(o, lt, le, d, f, 0), h: BoundedOn(o, le, d, f(1), m)| taylor_bracket_step(o, eq, lt, le, k, d, b, f, a, m, hb, cmp, 0, hf, |v, x: A| v, |v: A| taylor_envelope_linear(o, eq, lt, le, k, d, b, f, a, v, hb), h.right),
-        Succ(i) with (ih) => |f: Nat → A → A, hf: TaylorJet(o, lt, le, d, f, Succ(i)), h: BoundedOn(o, le, d, f(Succ(Succ(i))), m)| taylor_bracket_step(o, eq, lt, le, k, d, b, f, a, m, hb, cmp, Succ(i), hf, |v: A| taylor_envelope(o, b, taylor_next(f), a, v, i), taylor_envelope_deriv(o, eq, lt, le, k, d, b, f, a, hb, i), ih(taylor_next(f), |j: Nat, hj: j <= i| hf(Succ(j), taylor_next_le(j, i, hj)), h)),
-    }
-}
-
-theorem taylor_abs_error<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), y, p, m, t: A, h: Within(le, o.add(p, o.mul(o.inv(m), t)), y, o.add(p, o.mul(m, t)))): AbsLe(o, le, Ring::sub(o, y, p), o.mul(m, t)) {
-    let g = analysis_group(o, eq, lt, le, k).group;
-    let s = g.add.strict;
-    let e = o.mul(m, t);
-    let v = o.mul(o.inv(m), t);
-    let z = Ring::sub(o, y, p);
-    let q = s.eqv.swap(o.add(z, p), y, OrderedAddGroup::sub_add_cancel(o, eq, lt, le, g, y, p));
-    let r = Ring::neg_mul(o, eq, MkRing(k.ring.sem.sr.semiring, k.ring.inv_r), m, t);
-    MkAnd(OrderedAddMonoid::add_le_cancel_r(o, eq, lt, le, g.add, o.inv(e), z, p, StrictOrder::le_respects(eq, lt, le, s, o.add(p, v), o.add(o.inv(e), p), y, o.add(z, p), s.eqv.join(o.add(p, v), o.add(v, p), o.add(o.inv(e), p), g.add.sum.comm(p, v), g.add.sum.respect(v, o.inv(e), p, p, r, s.eqv.selfRel(p))), q, h.left)), OrderedAddMonoid::add_le_cancel_r(o, eq, lt, le, g.add, z, e, p, StrictOrder::le_respects(eq, lt, le, s, y, o.add(z, p), o.add(p, e), o.add(e, p), q, g.add.sum.comm(p, e), h.right)))
-}
-
-fn taylor_polynomial<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), f: Nat → A → A, a: A, n: Nat, x: A) → A { taylor_poly(o, taylor_basis(o, eq, lt, le, k, a), f, a, n, x) }
-
-theorem taylor_interval_basis<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, z: A, az: le(a, z)): TaylorBasis(o, eq, lt, le, |x: A| Within(le, a, x, z), a, taylor_basis(o, eq, lt, le, k, a)) {
-    let d = |x: A| Within(le, a, x, z);
-    let g = analysis_group(o, eq, lt, le, k);
-    let s = k.ring.sem.sr.semiring;
-    let r = Ring::sub(o, z, a);
-    let hr = LocatedAddGroup::abs_le_nonneg(o, eq, lt, le, g, r, r, LocatedAddGroup::abs_le_self(o, eq, lt, le, g, a, z, az));
-    let b: BoundedOn(o, le, d, |x: A| Ring::sub(o, x, a), r) = MkAnd(hr, |x: A, dx: d(x)| {
-        let t = Ring::sub(o, x, a);
-        LocatedAddGroup::abs_le_weaken(o, eq, lt, le, g, t, t, t, r, LocatedAddGroup::abs_le_self(o, eq, lt, le, g, a, x, dx.left), s.eqv.selfRel(t), OrderedAddMonoid::add_le_mono_r(o, eq, lt, le, g.group.add, x, z, o.inv(a), dx.right))
-    });
-    MkAnd(|x: A| s.mul_one(o.one), MkAnd(taylor_basis_center(o, eq, lt, le, k, a), taylor_basis_deriv(o, eq, lt, le, k, d, a, r, b)))
-}
-
-// At any point to the right of a, repeated comparison with the two
-// polynomial envelopes gives M (x-a)^(n+1)/(n+1)! without a Rolle witness.
-theorem taylor_remainder_of_compare<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, z, m: A, az: le(a, z), n: Nat, f: Nat → A → A, hf: TaylorJet(o, lt, le, |x: A| Within(le, a, x, z), f, n), h: BoundedOn(o, le, |x: A| Within(le, a, x, z), f(Succ(n)), m), cmp: TaylorCompare(o, lt, le, |x: A| Within(le, a, x, z), a), x: A, dx: Within(le, a, x, z)): AbsLe(o, le, Ring::sub(o, f(0, x), taylor_polynomial(o, eq, lt, le, k, f, a, n, x)), o.mul(m, taylor_basis(o, eq, lt, le, k, a, Succ(n), x))) {
-    let b = taylor_basis(o, eq, lt, le, k, a);
-    let d = |y: A| Within(le, a, y, z);
-    let hb = taylor_interval_basis(o, eq, lt, le, k, a, z, az);
-    taylor_abs_error(o, eq, lt, le, k, f(0, x), taylor_poly(o, b, f, a, n, x), m, b(Succ(n), x), taylor_bracket(o, eq, lt, le, k, d, b, a, m, hb, cmp, n, f, hf, h, x, dx))
-}
-
-theorem taylor_compare_interval<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, z: A): TaylorCompare(o, lt, le, |x: A| Within(le, a, x, z), a) {
-    let d = |x: A| Within(le, a, x, z);
-    let s = k.ring.sem.located.add.strict;
-    let aa = StrictOrder::le_refl(eq, lt, le, s, a);
-    let u: PseudoOrder<A>(eq, lt, le) = MkPseudoOrder(s, k.ring.sem.located.cotrans);
-    |f, g, p, q: A → A, hf: DerivOn(o, lt, le, d, f, p), hg: DerivOn(o, lt, le, d, g, q), ha: le(f(a), g(a)), hp: Pi(|y: A| d(y) → le(p(y), q(y))), x: A, dx: d(x)| DerivOn::compare(o, eq, lt, le, k, a, x, f, g, p, q, dx.left, DerivOn::subinterval(o, eq, lt, le, k, a, z, a, x, f, p, aa, dx.right, hf), DerivOn::subinterval(o, eq, lt, le, k, a, z, a, x, g, q, aa, dx.right, hg), ha, |y: A, dy: Within(le, a, y, x)| hp(y, MkAnd(dy.left, PseudoOrder::le_trans(eq, lt, le, u, y, x, z, dy.right, dx.right))))
-}
-
-theorem taylor_remainder<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, z, m: A, az: le(a, z), n: Nat, f: Nat → A → A, hf: TaylorJet(o, lt, le, |x: A| Within(le, a, x, z), f, n), h: BoundedOn(o, le, |x: A| Within(le, a, x, z), f(Succ(n)), m), x: A, dx: Within(le, a, x, z)): AbsLe(o, le, Ring::sub(o, f(0, x), taylor_polynomial(o, eq, lt, le, k, f, a, n, x)), o.mul(m, taylor_basis(o, eq, lt, le, k, a, Succ(n), x))) { taylor_remainder_of_compare(o, eq, lt, le, k, a, z, m, az, n, f, hf, h, taylor_compare_interval(o, eq, lt, le, k, a, z), x, dx) }

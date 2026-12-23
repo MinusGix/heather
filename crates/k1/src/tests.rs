@@ -1181,3 +1181,16 @@ fn a_vacant_id_is_unknown_until_it_is_filled() {
     assert_eq!(env.len(), 3);
     assert_eq!(env.def_eq(0, &Const(0, vec![]).expr(), &Const(1, vec![]).expr(), GAS), Ok(true));
 }
+
+#[test]
+fn equal_spellings_with_universes_are_not_evaluated() {
+    let mut env = Env::default();
+    // `count.{u}` counts its argument down.
+    let count = lam(nat(), ElimNat(lam(nat(), nat()), zero(), lam(nat(), lam(nat(), succ(var(0)))), var(0)).expr());
+    add(&mut env, Decl::Def { univ_params: 1, ty: pi(nat(), nat()), body: count, reducible: true });
+    add(&mut env, axiom(pi(nat(), ty())));
+    let at = |level: L| con(1).app(Const(0, vec![level]).expr().app(lit(100_000)));
+    assert_eq!(env.def_eq(0, &at(z()), &at(z()), 200), Ok(true));
+    // Another universe is another spelling, so this has to count.
+    assert_eq!(env.def_eq(0, &at(z()), &at(L::constant(1)), 200), Err(Error::Fuel));
+}

@@ -1,0 +1,172 @@
+// Rings, from the operations up. Each class owns its operations and its own
+// equality `≈`, so `x + 0 ≈ x` in a law means what it says for any `<K: Ring>`.
+//
+// A second ring on a type that has one already is a named value of the class.
+// Structures that a type has several of, like `Monoid`, take the operation as a
+// parameter instead (docs/library/algebra-hierarchy-design.md).
+export import std::core::logic;
+import std::core::relation::equivalence;
+
+class Zero<A> {
+    zero as 0: A
+}
+
+class One<A> {
+    one as 1: A
+}
+
+class Add<A> {
+    add as +: A → A → A
+}
+
+class Neg<A> {
+    neg as -: A → A
+}
+
+class Mul<A> {
+    mul as *: A → A → A
+}
+
+class Setoid<A> {
+    same as ≈: A → A → Sort,
+    refl: ∀ x: A, x ≈ x,
+    symm: ∀ { x, y: A }, x ≈ y → y ≈ x,
+    trans: ∀ { x, y, z: A }, x ≈ y → y ≈ z → x ≈ z,
+}
+
+// So `≈` has everything that the library proves about equivalences, and `calc`.
+inst fn Setoid::equivalence<K: Setoid> → Equivalence<K>(K.same) {
+    Equivalence { rel_refl: K.refl, rel_sym: λ x y h => K.symm(h), rel_trans: λ x y z h g => K.trans(h, g) }
+}
+
+theorem Setoid::same_of_eq<K: Setoid>({ x, y: K }, h: x = y): x ≈ y { by rw_then(h, K.refl(y)) }
+
+// The laws of `+` alone, for a type that has an equality.
+class AddCommMonoid<A: Setoid> extends Zero<A>, Add<A> {
+    add_congr: ∀ { x, x2, y, y2: A }, x ≈ x2 → y ≈ y2 → x + y ≈ x2 + y2,
+    add_assoc: ∀ x, y, z: A, (x + y) + z ≈ x + (y + z),
+    add_comm: ∀ x, y: A, x + y ≈ y + x,
+    zero_add: ∀ x: A, 0 + x ≈ x,
+}
+
+namespace AddCommMonoid<K: AddCommMonoid> {
+    theorem add_zero(x: K): x + 0 ≈ x { K.trans(K.add_comm(x, 0), K.zero_add(x)) }
+
+    theorem add_left_comm(x, y, z: K): x + (y + z) ≈ y + (x + z) {
+        calc {
+            x + (y + z) ≈ (x + y) + z := K.symm(K.add_assoc(x, y, z)),
+            ≈ (y + x) + z := K.add_congr(K.add_comm(x, y), K.refl(z)),
+            ≈ y + (x + z) := K.add_assoc(y, x, z),
+        }
+    }
+
+    theorem add_add_comm(x, y, z, w: K): (x + y) + (z + w) ≈ (x + z) + (y + w) {
+        calc {
+            (x + y) + (z + w) ≈ x + (y + (z + w)) := K.add_assoc(x, y, z + w),
+            ≈ x + (z + (y + w)) := K.add_congr(K.refl(x), K.add_left_comm(y, z, w)),
+            ≈ (x + z) + (y + w) := K.symm(K.add_assoc(x, z, y + w)),
+        }
+    }
+}
+
+// The laws of `*` alone. It may depend on the order of its arguments.
+class MulMonoid<A: Setoid> extends One<A>, Mul<A> {
+    mul_congr: ∀ { x, x2, y, y2: A }, x ≈ x2 → y ≈ y2 → x * y ≈ x2 * y2,
+    mul_assoc: ∀ x, y, z: A, (x * y) * z ≈ x * (y * z),
+    one_mul: ∀ x: A, 1 * x ≈ x,
+    mul_one: ∀ x: A, x * 1 ≈ x,
+}
+
+// How `*` goes over `+`, from both sides.
+class Distrib<A: Setoid + Add + Mul> {
+    add_mul: ∀ x, y, z: A, (x + y) * z ≈ x * z + y * z,
+    mul_add: ∀ x, y, z: A, x * (y + z) ≈ x * y + x * z,
+}
+
+class Semiring<A> extends Setoid<A>, AddCommMonoid<A>, MulMonoid<A>, Distrib<A> {
+    zero_mul: ∀ x: A, 0 * x ≈ 0,
+    mul_zero: ∀ x: A, x * 0 ≈ 0,
+}
+
+namespace Semiring<K: Semiring> {
+    // The number `1 + … + 1`, the power `x * … * x`, and `f(0) + … + f(n - 1)`.
+    fn of_nat(n: Nat) → K {
+        match n {
+            0 => 0,
+            Succ(m) => of_nat(m) + 1
+        }
+    }
+
+    fn pow(x: K, n: Nat) → K {
+        match n {
+            0 => 1,
+            Succ(m) => pow(x, m) * x
+        }
+    }
+
+    fn sum(n: Nat, f: Nat → K) → K {
+        match n {
+            0 => 0,
+            Succ(m) => sum(m, f) + f(m)
+        }
+    }
+}
+
+class Ring<A> extends Semiring<A>, Neg<A> {
+    add_neg: ∀ x: A, x + -x ≈ 0,
+}
+
+class CommRing<A> extends Ring<A> {
+    mul_comm: ∀ x, y: A, x * y ≈ y * x,
+}
+
+// `by ring` proves all of these and rests on them, so here they are by hand.
+namespace Ring<K: Ring> {
+    theorem neg_add_cancel(x: K): -x + x ≈ 0 { K.trans(K.add_comm(-x, x), K.add_neg(x)) }
+
+    theorem eq_neg({ x, y: K }, h: x + y ≈ 0): y ≈ -x {
+        calc {
+            y ≈ 0 + y := K.symm(K.zero_add(y)),
+            ≈ (-x + x) + y := K.add_congr(K.symm(K.neg_add_cancel(x)), K.refl(y)),
+            ≈ -x + (x + y) := K.add_assoc(-x, x, y),
+            ≈ -x + 0 := K.add_congr(K.refl(-x), h),
+            ≈ -x := K.add_zero(-x),
+        }
+    }
+
+    theorem neg_congr({ x, y: K }, h: x ≈ y): -x ≈ -y {
+        K.eq_neg(K.trans(K.add_congr(K.symm(h), K.refl(-x)), K.add_neg(x)))
+    }
+
+    theorem neg_zero: -(0: K) ≈ 0 { K.symm(K.eq_neg(K.zero_add(0))) }
+
+    theorem neg_neg(x: K): -(-x) ≈ x { K.symm(K.eq_neg(K.neg_add_cancel(x))) }
+
+    theorem eq_of_sub({ x, y: K }, h: x - y ≈ 0): x ≈ y {
+        K.trans(K.eq_neg(K.trans(K.add_comm(-y, x), h)), K.neg_neg(y))
+    }
+
+    theorem neg_add(x, y: K): -(x + y) ≈ -x + -y {
+        K.symm(K.eq_neg(calc {
+            (x + y) + (-x + -y) ≈ (x + -x) + (y + -y) := K.add_add_comm(x, y, -x, -y),
+            ≈ 0 + 0 := K.add_congr(K.add_neg(x), K.add_neg(y)),
+            ≈ 0 := K.zero_add(0),
+        }))
+    }
+
+    theorem neg_mul(x, y: K): -x * y ≈ -(x * y) {
+        K.eq_neg(calc {
+            x * y + -x * y ≈ (x + -x) * y := K.symm(K.add_mul(x, -x, y)),
+            ≈ 0 * y := K.mul_congr(K.add_neg(x), K.refl(y)),
+            ≈ 0 := K.zero_mul(y),
+        })
+    }
+
+    theorem mul_neg(x, y: K): x * -y ≈ -(x * y) {
+        K.eq_neg(calc {
+            x * y + x * -y ≈ x * (y + -y) := K.symm(K.mul_add(x, y, -y)),
+            ≈ x * 0 := K.mul_congr(K.refl(x), K.add_neg(y)),
+            ≈ 0 := K.mul_zero(x),
+        })
+    }
+}

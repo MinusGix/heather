@@ -142,23 +142,4 @@ impl Elab<'_, '_> {
         let term = self.a.put(ElimNat(motive, z, step, x))?;
         Ok((self.a.whnf(self.module, term, d)?, E::NAT))
     }
-
-    pub(super) fn arithmetic_field(&mut self, carrier: E, field: &str) -> Result<Option<(E, E)>> {
-        // Rat's canonical dictionary uses rSame. Keep its operation heads
-        // visible to the setoid producers, without changing the meaning of ==.
-        if let Global(id, _) = self.a.get(carrier)
-            && self.module.known("Rat") == Some(id)
-            && self.module.known("rationalCommRing").is_some()
-        {
-            let name = match field {
-                "le" => "rLe", "lt" => "rLt", "neg" => "rneg", "sub" => "rsub",
-                "add" => "radd", "mul" => "rmul", "one" => "rone", "zero" => "rzero",
-                _ => return Ok(None),
-            };
-            if let Some(op) = self.module.known(name) {
-                return self.global(op, None).map(Some);
-            }
-        }
-        self.algebra_op(carrier, field)
-    }
 }
