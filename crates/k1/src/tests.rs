@@ -113,6 +113,40 @@ fn canonical_floors_and_offsets() {
     assert_eq!(p1.subst(&[]), Err(Error::Level));
 }
 
+/// Levels are compared by their written form. That must be the same as
+/// comparing their values for every choice of the parameters. Both kernels
+/// share this code, so comparing them with each other can't find a mistake.
+#[test]
+fn levels_mean_what_they_compute() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut below = |n: u64| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; (seed >> 11) % n };
+    let mut level = || (0..below(4)).fold(L::constant(below(4)), |l, _| {
+        l.max(&L::param(below(3) as u16).add(below(4)).unwrap())
+    });
+    // Offsets are at most 3 and floors at most 6, so 8 tells any two apart.
+    let points: Vec<[u64; 3]> = (0..729).map(|i| [i % 9, i / 9 % 9, i / 81]).collect();
+    let value = |l: &L, at: &[u64; 3]| l.offsets().iter().fold(l.floor(), |n, &(p, k)| n.max(at[p as usize] + k));
+    let (mut below_or_equal, mut same) = (0, 0);
+    for _ in 0..3000 {
+        let (a, b, args) = (level(), level(), [level(), level(), level()]);
+        assert!(a.validate(3).is_ok());
+        let holds = |f: &dyn Fn(u64, u64) -> bool| points.iter().all(|at| f(value(&a, at), value(&b, at)));
+        assert_eq!(a.is_leq(&b), holds(&|x, y| x <= y), "{a:?} <= {b:?}");
+        assert_eq!(a == b, holds(&|x, y| x == y), "{a:?} = {b:?}");
+        below_or_equal += u32::from(a.is_leq(&b));
+        same += u32::from(a == b);
+        let (max, next, other) = (a.max(&b), a.succ().unwrap(), a.subst(&args).unwrap());
+        for at in &points {
+            assert_eq!(value(&max, at), value(&a, at).max(value(&b, at)));
+            assert_eq!(value(&next, at), value(&a, at) + 1);
+            let inner = [0, 1, 2].map(|i| value(&args[i], at));
+            assert_eq!(value(&other, at), value(&a, &inner), "{a:?} at {args:?}");
+        }
+        assert!(max.validate(3).is_ok() && next.validate(3).is_ok() && other.validate(3).is_ok());
+    }
+    assert!(below_or_equal > 300 && same > 30);
+}
+
 #[test]
 fn polymorphic_identity_and_absolute_globals() {
     let mut env = Env::default();
