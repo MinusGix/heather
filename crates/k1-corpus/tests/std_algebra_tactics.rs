@@ -48,7 +48,7 @@ fn check() {
         theorem ld_monoid<A>(d: AddCommMonoid<A>, x, y: A): x + (y + 0) == y + x { by abel }
         theorem ld_group<A>(d: AddCommGroup<A>, x, y: A): x + (y - x) == y = abel();
         theorem ld_semi<A>(d: CommSemiring<A>, x, y: A): (x + 1) * y == y + y * x = ring();
-        theorem ld_ring<R>(inst: CommRing<R>, x, y, z: R):
+        theorem ld_ring<R>(inst: Algebra::CommRing<R>, x, y, z: R):
             (x + y) * (x - y) == x * x - y * y { by ring }
         theorem ld_order<R>(d: OrderedCommRing<R>, x, y, z: R, h: x <= y, k: y < z):
             x < z { by linarith }

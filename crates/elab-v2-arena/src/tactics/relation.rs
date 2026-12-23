@@ -165,12 +165,17 @@ impl Elab<'_, '_> {
         }
     }
 
+    /// Whether this is generated arithmetic that the module only gets along with
+    /// the proof, like `<` on `Nat` at its first use. No class has it.
+    pub(super) fn unpublished(&self, id: u32) -> bool { id as usize >= self.module.len() }
+
     /// The ring whose `≈` this relation is.
     fn ring_of(&mut self, relation: Local) -> Result<Option<(Local, Typed)>> {
         let (S::Global(own, ls), args) = self.a.head_args(relation) else {
             let S::Lam(carrier, _) = self.a.get(relation) else { return Ok(None) };
             return self.ring_on(carrier, relation)
         };
+        if self.unpublished(own) { return Ok(None) }
         let ty = self.a.fields(self.module, own, ls, &args)?;
         let ty = self.a.whnf(self.module, ty, 0)?;
         let S::Pi(carrier, _) = self.a.get(ty) else { return Ok(None) };

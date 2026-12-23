@@ -172,6 +172,7 @@ impl Elab<'_, '_> {
     /// The ordered ring that has this relation.
     fn order_of(&mut self, relation: Local) -> Result<Option<Order>> {
         let (S::Global(own, ls), args) = self.a.head_args(relation) else { return Ok(None) };
+        if self.unpublished(own) { return Ok(None) }
         let ty = self.a.fields(self.module, own, ls, &args)?;
         let ty = self.a.whnf(self.module, ty, 0)?;
         let S::Pi(carrier, _) = self.a.get(ty) else { return Ok(None) };
