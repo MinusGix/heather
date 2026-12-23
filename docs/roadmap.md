@@ -95,6 +95,15 @@ through `milestone:`; the list of issues is `scripts/issue list --milestone
 <!-- milestones -->
 | milestone | area | status | done when | parent |
 |---|---|---|---|---|
+| `native-compiler` | heather-in-heather | open | An ordinary Heather function, exported to C, becomes a file whose exact bytes are proved to do what the function says on the x86 model (`docs/native/compiler-design.md` §4). Its submilestones are parts A to H of that document's §16. |  |
+| `nc-machine` | heather-in-heather | done | Part A. Hand-written `memchr` and `memcpy` are short proofs against the full x86 model, through views of one thread. | native-compiler |
+| `nc-reader` | heather-in-heather | open | Part B. The library's own list, string and number functions are read into the compiler's language by `by read`, with no proof by hand. | native-compiler |
+| `nc-optimizer` | heather-in-heather | open | Part C. On the test programs the optimizer finds everything that `gcc -O2` does without vectors, and a rule in a user's file works. | native-compiler |
+| `nc-way-down` | heather-in-heather | open | Part D. Every program from part B compiles to an object file, with no way to fail, and choices follow the processor model. | native-compiler |
+| `nc-ownership` | heather-in-heather | open | Part E. An in-place sort, a hash table and a growable buffer compile to code that changes memory in place, and their callers are checked. | native-compiler |
+| `nc-numbers` | heather-in-heather | open | Part F. One generic routine at `u8`, `u64` and `Nat` is each as good as if written for it. | native-compiler |
+| `nc-programs` | heather-in-heather | open | Part G. `wc` and `grep` are static programs, each with a theorem about `main`. | native-compiler |
+| `nc-itself` | heather-in-heather | open | Part H. The compiler compiles the compiler. | native-compiler |
 | `hih-program-logic` | heather-in-heather | open | Native code's meaning is stated against interaction trees through one program logic, and a compiler from an effectful source to x86-64 is proved correct against it once, replacing the hand-proved per-program stack. |  |
 | `hih-pl-source` | heather-in-heather | open | An effectful source denotes Linux trees, compiles to x86-64 by a Heather function, and the compiler's correctness theorem is proved once. | hih-program-logic |
 | `hih-pl-first-program` | heather-in-heather | done | `tr` is built through the verified compiler with no per-program proof (the per-function certificate path was retired in B2, 2026-10-24). | hih-program-logic |

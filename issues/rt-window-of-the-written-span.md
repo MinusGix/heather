@@ -8,7 +8,7 @@ created: 2026-11-24
 updated: 2026-11-25
 ---
 
-FunctionIR now lowers views of one buffer, any of them written, where the path knows them apart ([[views-of-one-buffer-apart]]: `views_apart`, `ViewsApart`, `Loan::view_windows_reads`). The `rt` side does not reach it: `rt_file_viewed` (`lib/native/runtime/rt_file_reflect.hthr`) refuses "a window to read of the span the call writes", and an `FTm` computation writes one span, so `split_at_mut` with both halves written cannot be said in a `runtime fn` at all ([[rung2-spans-design]] §6).
+FunctionIR now lowers views of one buffer, any of them written, where the path knows them apart ([[views-of-one-buffer-apart]]: `views_apart`, `ViewsApart`, `Loan::view_windows_reads`). The `rt` side does not reach it: `rt_file_viewed` (`lib/native/runtime/rt_file_reflect.hthr`) refuses "a window to read of the span the call writes", and an `FTm` computation writes one span, so `split_at_mut` with both halves written cannot be said in a `runtime fn` at all (`docs/native/rung2-spans-design.md` §6).
 
 ## What it takes
 

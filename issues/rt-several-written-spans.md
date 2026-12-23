@@ -19,7 +19,7 @@ Found by [[rt-window-of-the-written-span]], whose step 2 this was: its step 1 (a
 - **Every consumer of `FTm::Sem` moves with it**: `rt_file_lower` (the once-proofs), `rt_file_loop`, `rt_bytes`, `rt_bytes_loop`, `rt_held`, `rt_held_loop`, the generator (`runtime.hthr`, `runtime_file.hthr`) and its statements (`runs_over`, `FTm::end_of`). Keeping `w = 1` definitionally the old type (a `Spans(1)` that reduces to one list) keeps the existing statements, but every proof at an open signature sees the change.
 - **The reflector** reads a function with several `mut` spans (or a `Mutated` of a tuple of spans), each threaded through its own chain.
 
-This crosses the loop modules [[loops-on-one-combinator]] is moving and the generator, so it waits for those to settle; rung 2 does not need it ([[rung2-spans-design]] §6: every customer fits one written span).
+This crosses the loop modules [[loops-on-one-combinator]] is moving and the generator, so it waits for those to settle; rung 2 does not need it (`docs/native/rung2-spans-design.md` §6: every customer fits one written span).
 
 ## Done when
 
