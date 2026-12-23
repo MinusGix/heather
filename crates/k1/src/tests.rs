@@ -1251,3 +1251,13 @@ fn large_atoms_cost_more_fuel() {
     assert_eq!(env.def_eq(0, &big(1600), &big(1600), 200), Err(Error::Fuel));
     assert_eq!(env.def_eq(0, &big(1600), &big(1600), 2000), Ok(true));
 }
+
+/// The context of a reduction is checked like everything else.
+#[test]
+fn reduction_needs_a_context_of_types() {
+    let env = Env::default();
+    assert_eq!(env.whnf_in(0, &[nat()], &Succ(var(0)).expr(), 1000), Ok(Succ(var(0)).expr()));
+    for ctx in [vec![NatLit(0).expr()], vec![nat(), var(0)], vec![Sort(L::param(0)).expr()], vec![var(0)]] {
+        assert!(matches!(env.whnf_in(0, &ctx, &nat(), 1000), Err(Error::Mismatch | Error::Expected(_) | Error::Level | Error::Unbound(0))), "{ctx:?}");
+    }
+}

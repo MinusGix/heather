@@ -334,6 +334,74 @@ fn parts_without_a_type() {
     w.k.takes("the same with a type", &def(nat(), lam(a, lit(5)).app(x)));
 }
 
+/// Families that are constants, over another type than what is eliminated.
+/// They always give `Nat`, so everything else fits.
+#[test]
+fn families_over_another_type() {
+    let w = &mut world();
+    let mut family = |t: Expr| w.k.add(def(pi(t.clone(), sort(0)), lam(t, nat())));
+    let (n, e, se, sq) = (|| con(w.n), || con(w.e), || con(w.se), || con(w.sq));
+    let squash = || Squash(nat()).expr();
+    let of = [con(w.a), nat(), empty(0), SEmpty(L::zero()).expr(), squash()].map(&mut family);
+    let path = |k: &mut Kernels, t: Expr, x: Expr| {
+        let over = id(t.clone(), x, v(0));
+        k.add(def(pi(t.clone(), pi(over.clone(), sort(0))), lam(t, lam(over, nat()))))
+    };
+    let paths = [path(&mut w.k, nat(), n()), path(&mut w.k, nat(), lit(0)), path(&mut w.k, con(w.a), con(w.x))];
+    let keep = || lam(nat(), lam(nat(), v(0)));
+    let pack = || lam(nat(), MkSquash(nat(), v(0)).expr());
+    for (i, f) in of.into_iter().enumerate() {
+        for (name, right, term, ty) in [
+            ("ElimNat", 1, ElimNat(con(f), lit(0), keep(), n()).expr(), nat()),
+            ("ElimEmpty", 2, ElimEmpty(con(f), e()).expr(), nat()),
+            ("ElimSEmpty", 3, ElimSEmpty(con(f), se()).expr(), nat()),
+            ("ElimSquash", 4, ElimSquash(con(f), pack(), sq()).expr(), squash()),
+        ] {
+            let d = def(ty, term);
+            if i == right { w.k.takes(name, &d) } else { w.k.refuses(name, "another type", &d, Mismatch) }
+        }
+    }
+    for (i, f) in paths.into_iter().enumerate() {
+        let d = def(nat(), J(con(f), lit(0), con(w.h)).expr());
+        if i == 0 { w.k.takes("J", &d) } else { w.k.refuses("J", "another start or type", &d, Mismatch) }
+    }
+    // The first domain fits, and the second doesn't, or the other way round.
+    let under = lam(nat(), con(of[1]));
+    w.k.refuses("J", "no path", &def(nat(), J(under, lit(0), con(w.h)).expr()), Mismatch);
+}
+
+/// The same spelling means something else where a variable has another type.
+/// What a kernel remembers about it must not leave its context.
+#[test]
+fn the_same_spelling_in_two_contexts() {
+    let w = &world();
+    let (a, sum) = (|| con(w.a), |a: Expr, b: Expr| Sigma(a, b).expr());
+    let arrow = || pi(nat(), nat());
+    // Each is right for a number `v0`, and not for one of `A`.
+    for (name, term, ty) in [
+        ("variable", v(0), nat()),
+        ("successor", succ(v(0)), nat()),
+        ("λ", lam(nat(), v(1)), arrow()),
+        ("λ in λ", lam(nat(), lam(nat(), v(2))), pi(nat(), arrow())),
+        ("λ with an unused argument", lam(nat(), lam(id(nat(), v(1), v(1)), lit(0)).app(refl(nat(), v(1)))), arrow()),
+        ("application", con(w.f).app(v(0)), nat()),
+        ("equality", id(nat(), v(0), v(0)), sort(0)),
+        ("Refl", refl(nat(), v(0)), id(nat(), v(0), v(0))),
+        ("pair", Pair(sum(nat(), nat()), v(0), v(0)).expr(), sum(nat(), nat())),
+        ("MkSquash", MkSquash(nat(), v(0)).expr(), Squash(nat()).expr()),
+        ("recursion", ElimNat(lam(nat(), nat()), v(0), lam(nat(), lam(nat(), v(0))), v(0)).expr(), nat()),
+    ] {
+        let both = |x: Expr, y: Expr| {
+            let ty = |x: Expr| pi(x, ty.clone());
+            let all = sum(ty(x.clone()), ty(y.clone()));
+            def(all.clone(), Pair(all, lam(x, term.clone()), lam(y, term.clone())).expr())
+        };
+        w.k.takes(name, &both(nat(), nat()));
+        w.k.refuses(name, "the second at another type", &both(nat(), a()), Mismatch);
+        w.k.refuses(name, "the first", &both(a(), nat()), Mismatch);
+    }
+}
+
 /// `lam(x: T, Refl x)` proves `x = y` at `T` when they are convertible.
 #[test]
 fn conversion() {
@@ -403,6 +471,22 @@ fn conversion() {
         bad("another argument", same(con(w.f).app(n()), con(w.f).app(lit(0)))),
         // J computes on `Refl` only, even where both ends are the same.
         bad("J on an unknown path", { let (t, u) = under(id(nat(), n(), n()), nat(), loops(v(0)), lit(0)); (t, u) }),
+    ]);
+    // Along an unknown loop at `n`. The families only agree at its end, and
+    // taking them as the same would make the loop trivial, which is K.
+    let p = |x: Expr| con(w.family).app(x);
+    let turn = |at: Expr, base: u32, path: u32| J(lam(nat(), lam(id(nat(), con(w.n), v(0)), p(at))), v(base), v(path)).expr();
+    let around = |l: Expr, r: Expr| {
+        let tele = [id(nat(), n(), n()), id(nat(), n(), n()), p(n()), p(n())];
+        let close = |x: Expr, wrap: fn(Expr, Expr) -> Expr| tele.iter().rev().fold(x, |x, t| wrap(t.clone(), x));
+        (close(refl(p(n()), l.clone()), lam), close(id(p(n()), l, r), pi))
+    };
+    rule(w, "J along a loop", vec![around(turn(v(1), 1, 3), turn(v(1), 1, 3))], vec![
+        bad("families that agree at the end only", around(turn(v(1), 1, 3), turn(n(), 1, 3))),
+        bad("the other way round", around(turn(n(), 1, 3), turn(v(1), 1, 3))),
+        bad("another loop", around(turn(v(1), 1, 3), turn(v(1), 1, 2))),
+        bad("another base", around(turn(v(1), 1, 3), turn(v(1), 0, 3))),
+        bad("no loop at all", around(turn(v(1), 1, 3), v(1))),
     ]);
     let (alpha, beta) = (at(w.poly, &[0]).apps([a(), x()]), x());
     rule(w, "definitions", vec![(refl(a(), alpha.clone()), id(a(), alpha.clone(), beta))], vec![

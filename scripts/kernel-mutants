@@ -57,13 +57,14 @@ def changes(file):
                 if not bare.startswith("impl"):
                     yield "compare", i, code[:m.start()] + new + code[m.end():]
 
-# The random comparison takes most of the time, so it runs on what the rest misses.
-STAGES = [["-p", "heather-k1", "-p", "heather-k1-arena", "--no-fail-fast", "--", "--skip", "random_"],
+# What catches the most for its time comes first. Later ones run on what the rest misses.
+STAGES = [["-p", "heather-k1-arena", "--lib", "--test", "rules"],
+          ["-p", "heather-k1-arena", "--tests", "--", "--skip", "random_"],
           ["-p", "heather-k1-arena", "--test", "agree"]]
-
+SMALL = [["-p", "heather-k1"]]
 LIBRARY = ["-p", "heather-k1-corpus", "--test", "damage"]
 
-def run(copy, stages=STAGES):
+def run(copy, stages):
     """Whether the tests pass on a copy, and what failed. None when it doesn't compile."""
     env = dict(os.environ, RUST_TEST_THREADS="2", CARGO_BUILD_JOBS="2", CARGO_PROFILE_DEV_DEBUG="0", CARGO_TARGET_DIR=str(copy / "target"))
     for args in stages:
@@ -106,7 +107,7 @@ def main():
         with lock:
             if copy.exists(): subprocess.run(["git", "checkout", "-qf", "--detach", head], cwd=copy, check=True)
             else: subprocess.run(["git", "worktree", "add", "-q", "--detach", str(copy), head], cwd=ROOT, check=True)
-        ok, why = run(copy, stages)
+        ok, why = run(copy, SMALL + stages)
         if not ok:
             broken.append(f"the tests fail without any change: {why}")
             return
@@ -120,7 +121,7 @@ def main():
             path.write_text("\n".join(lines) + "\n")
             started = time.time()
             try:
-                ok, why = run(copy, stages)
+                ok, why = run(copy, (SMALL if "/k1/" in file else []) + stages)
             finally: path.write_text(source)
             result = {None: "invalid", True: "MISSED", False: "caught"}[ok]
             with lock:
