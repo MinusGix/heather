@@ -1,0 +1,129 @@
+// What a call passes and where: the convention, a call as an instruction of the
+// compiler's machines, and what those machines assume about the routines they call.
+// docs/native/compiler-design.md, section 10, explains it.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Thread::Act;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import native::table;
+import native::value;
+import native::scope;
+import native::code;
+import self::flow;
+import self::laid;
+import self::frame;
+
+namespace Native {
+    // ## The convention
+    // Which registers a routine is called with, and which it returns in. The ways to
+    // return are numbered. With more than one, the number comes back in register 0.
+    struct Convention {
+        args: List<Nat>,
+        results: List<Nat>,
+        // These have their old values when the routine returns.
+        kept: List<Nat>
+    }
+
+    // The one that C uses on Linux and macOS: rdi, rsi, rdx, rcx, r8, r9.
+    fn system_v(ways: Ways()) → Convention {
+        Convention::mk([4, 3, 2, 1, 5, 6], match ways {
+            Cons(_, Nil) => [0, 2, 1, 3, 4, 5, 6, 7, 8],
+            _ => [2, 1, 3, 4, 5, 6, 7, 8]
+        }, [9, 10, 11, 12, 13, 14])
+    }
+
+    // ## How many words
+    fn words_in(t: Ty) → Nat {
+        match t {
+            buffer(_) => 2,
+            _ => 1
+        }
+    }
+
+    fn after_params(us: List<Ty>) → Nat → Nat {
+        match us {
+            Nil => λ n => n,
+            Cons(u, _) with (rest) => λ n => rest(n + words_in(u))
+        }
+    }
+
+    fn nth_way(ways: Ways()) → Nat → List<Ty> {
+        match ways {
+            Nil => λ _ => Nil,
+            Cons(w, _) with (rest) => λ k => match k {
+                Zero => w,
+                Succ(k) => rest(k)
+            }
+        }
+    }
+
+    fn most_words(ways: Ways()) → Nat {
+        match ways {
+            Nil => 0,
+            Cons(w, _) with (rest) => way(leb(Succ(rest), after_params(w)(0)), after_params(w)(0), rest)
+        }
+    }
+
+    fn many_ways(ways: Ways()) → Bool {
+        match ways {
+            Cons(_, Cons(_, _)) => true,
+            _ => false
+        }
+    }
+
+    fn nth_place(ps: List<Nat>) → Nat → Nat {
+        match ps {
+            Nil => λ _ => 0,
+            Cons(p, _) with (rest) => λ k => match k {
+                Zero => p,
+                Succ(k) => rest(k)
+            }
+        }
+    }
+
+    fn within(a: Nat, xs: List<Nat>) → Bool {
+        match xs {
+            Nil => false,
+            Cons(x, _) with (rest) => way(same(x, a), true, rest)
+        }
+    }
+
+    // ## Calls
+    // The arguments in words of their own, one after another.
+    fn args_count(f: Routine) → Nat { after_params(f.params)(0) }
+
+    // What comes back: first the number of the way, if there is more than one, and then the
+    // results. A way with fewer words than others leaves the last ones open.
+    fn results_from(ways: Ways()) → Nat { way(many_ways(ways), 1, 0) }
+
+    fn results_count(f: Routine) → Nat { results_from(f.ways) + most_words(f.ways) }
+
+    fn result_places(v: Convention, ways: Ways()) → List<Nat> { way(many_ways(ways), Cons(0, v.results), v.results) }
+
+    // There are places for all that the routine takes and gives back.
+    fn fits(v: Convention, f: Routine) → Bool { way(leb(args_count(f), len(v.args)), leb(results_count(f), len(result_places(v, f.ways))), false) }
+
+    // `areas` says for each buffer among the arguments in which area of the caller it lies.
+    struct Call {
+        f: Routine,
+        areas: List<Nat>
+    }
+
+    // An instruction, or a call.
+    inductive Step<I, C> {
+        simple(i: I),
+        call(c: C)
+    }
+
+    // What is assumed about the routines. `Runs(c, xs, m)(Q)` says that the call may be made
+    // with the words `xs` and the memory `m`, and that `Q` holds of the words and the memory
+    // that come back.
+    struct Calls {
+        Runs: Call → (Nat → Bits(64)) → Bytewise → ((Nat → Bits(64)) → Bytewise → Sort) → Sort,
+        weaken: (c: Call) → (xs: Nat → Bits(64)) → (m: Bytewise) → (P, Q: (Nat → Bits(64)) → Bytewise → Sort) → ((ys: Nat → Bits(64)) → (m': Bytewise) → P(ys)(m') → Q(ys)(m')) → Runs(c, xs, m)(P) → Runs(c, xs, m)(Q)
+    }
+}

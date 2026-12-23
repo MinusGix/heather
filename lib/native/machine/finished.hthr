@@ -26,6 +26,7 @@ import native::code;
 import self::flow;
 import self::laid;
 import self::frame;
+import self::convention;
 import self::ins;
 import self::words;
 import self::facts;
@@ -39,16 +40,6 @@ import self::routine;
 import self::called;
 
 namespace Native {
-    fn nth_place(ps: List<Nat>) → Nat → Nat {
-        match ps {
-            Nil => λ _ => 0,
-            Cons(p, _) with (rest) => λ k => match k {
-                Zero => p,
-                Succ(k) => rest(k)
-            }
-        }
-    }
-
     // The words that a routine starts with, one for each of these places.
     fn first_words(ps: List<Nat>, s: Mach) → Mach { Mach::mk(λ k => s.at(nth_place(ps)(k)), s.mem) }
 

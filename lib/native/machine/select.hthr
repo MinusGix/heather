@@ -30,6 +30,7 @@ import native::code;
 import self::flow;
 import self::laid;
 import self::frame;
+import self::convention;
 import self::does;
 import self::ins;
 import self::words;
@@ -301,20 +302,6 @@ namespace Native {
         areas: List<Nat>
     }
 
-    fn words_in(t: Ty) → Nat {
-        match t {
-            buffer(_) => 2,
-            _ => 1
-        }
-    }
-
-    fn after_params(us: List<Ty>) → Nat → Nat {
-        match us {
-            Nil => λ n => n,
-            Cons(u, _) with (rest) => λ n => rest(n + words_in(u))
-        }
-    }
-
     fn first_area(areas: List<Nat>) → Nat {
         match areas {
             Nil => 0,
@@ -435,13 +422,6 @@ namespace Native {
                 Zero => rest,
                 Succ(l) => Cons((l, x.snd), rest)
             }
-        }
-    }
-
-    fn within(a: Nat, xs: List<Nat>) → Bool {
-        match xs {
-            Nil => false,
-            Cons(x, _) with (rest) => way(same(x, a), true, rest)
         }
     }
 

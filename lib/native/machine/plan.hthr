@@ -18,6 +18,7 @@ import x86::Thread::Act;
 import native::table;
 import self::flow;
 import self::frame;
+import self::convention;
 import self::does;
 import self::ins;
 import self::words;

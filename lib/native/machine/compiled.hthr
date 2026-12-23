@@ -25,6 +25,7 @@ import self::flow;
 import self::laid;
 import self::place;
 import self::frame;
+import self::convention;
 import self::ins;
 import self::select;
 import self::shows;

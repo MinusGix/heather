@@ -32,6 +32,7 @@ import self::flow;
 import self::laid;
 import self::place;
 import self::frame;
+import self::convention;
 import self::does;
 import self::divide;
 import self::ins;
@@ -50,7 +51,7 @@ namespace Native {
 
     fn line_of(i: Instr) → AsmLine { AsmLine::mk(or_none(encoded(i)), i) }
 
-    fn lines_of(is_: List<Instr>) → Code {
+    fn lines_of(is_: List<Instr>) → List<AsmLine> {
         match is_ {
             Nil => Nil,
             Cons(i, _) with (rest) => Cons(line_of(i), rest)
@@ -156,7 +157,7 @@ namespace Native {
         }
     }
 
-    theorem gets_written({ own: Rights }, f: Frame(own), i: Ins, la: Linear, ls: Code, is_: ls = lines_of(ins_code(i)), s: Mach, v: View, can: InsFine(f, i, s), h: Holds(own, f, s, v), at_: v.rip = la, there: Lines(own, la, ls)): Gets(own, frame_shown(f), v, past_lines(la, ls), ins_after(i, s)) { gets_same(own, frame_shown(f), _, v, _, _, map_eq(past_lines(la), _, _, flip(is_)), ins_runs(f, i, la, s, v, can, h, at_, eq_subst_r(λ(ls: Code) => Lines(own, la, ls), is_, there))) }
+    theorem gets_written({ own: Rights }, f: Frame(own), i: Ins, la: Linear, ls: List<AsmLine>, is_: ls = lines_of(ins_code(i)), s: Mach, v: View, can: InsFine(f, i, s), h: Holds(own, f, s, v), at_: v.rip = la, there: Lines(own, la, ls)): Gets(own, frame_shown(f), v, past_lines(la, ls), ins_after(i, s)) { gets_same(own, frame_shown(f), _, v, _, _, map_eq(past_lines(la), _, _, flip(is_)), ins_runs(f, i, la, s, v, can, h, at_, eq_subst_r(λ(ls: List<AsmLine>) => Lines(own, la, ls), is_, there))) }
 
     fn written({ own: Rights }, f: Frame(own)) → Written<Ins, Test, Mach>(own, machine(f)) { Written::mk(frame_shown(f), λ i _ ls => ls = lines_of(ins_code(i)), λ t => lines_of([compare_code(t)]), λ t => t.cond, λ i la ls is_ s v Q can h at_ there => Eventually::weaken(gets_written(f, i, la, ls, is_, s, v, can.fst, h, at_, there), λ w g => ⟨ins_after(i, s), (can.snd, g)⟩), λ t la s b v is_ h at_ there => Eventually::weaken(compare_runs(f, t, la, s, v, test_is_ok(f, t, is_.fst), h, at_, there), λ w g => (g.fst, chain(g.snd, is_.snd)))) }
 

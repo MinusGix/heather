@@ -41,6 +41,7 @@ import self::flow;
 import self::laid;
 import self::place;
 import self::frame;
+import self::convention;
 import native::machine::does::{ Native::Does };
 import self::does;
 import self::ins;

@@ -24,6 +24,7 @@ import native::table;
 import self::flow;
 import self::laid;
 import self::frame;
+import self::convention;
 import self::does;
 import self::divide;
 import self::ins;

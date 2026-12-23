@@ -41,6 +41,8 @@ import native::table;
 import self::flow;
 import self::laid;
 import self::frame;
+import self::convention;
+import native::machine::does::{ Native::Does };
 import self::does;
 import self::divide;
 
@@ -302,7 +304,7 @@ namespace Native {
             negate(size, d) => [Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, size, Ndd::inPlace(RmwDest::reg(at_reg(size, d))), FlagEffect::set))],
             flag(t, d) => [compare_code(t), Instr::bitOps(BitOps::setcc(t.cond, RegMem::reg(at_reg(Size::b8, d))))],
             choose(t, d, l) => [compare_code(t), Instr::move(Move::cmovcc(t.cond, Size16Up::b64, Ndd::inPlace(reg(d)), place_operand(Size::b64, l)))],
-            shift(o, size, d, k) => [Instr::shift(Shift::shift(o, size, Ndd::inPlace(RegMem::reg(at_reg(size, d))), count_of(k), FlagEffect::set))],
+            shift(o, size, d, k) => [Instr::shift(x86::Syntax::General::Shift::shift(o, size, Ndd::inPlace(RegMem::reg(at_reg(size, d))), count_of(k), FlagEffect::set))],
             extend(sign, from, d, l) => [extend_code(sign, from, d, l)],
             sum(d, l, a) => [Instr::move(Move::lea(Size16Up::b64, reg(d), Does::near(reg(l), a)))],
             load(size, d, r) => [load_code(size, d, ref_of(r))],
@@ -363,7 +365,7 @@ namespace Native {
 
     theorem shift_by_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), u: Undefined, o: ShiftOp, size: Size, d: Nat, k: Option<Bits(8)>, n: Nat, below_: d < 15): Does(own, shift_by(u, o, size, d, k, n), v, λ _ w => Holds(own, f, over(s, size, d, ShiftOp::apply(Act::low(size, s.at(d)), n, o)), w)) { Does::bind(_, _, v, _, Does::bind(_, _, v, _, read_reg(h, size, d, below_, _, Does::bind(_, _, v, _, write_reg(h, size, d, below_, _, _, λ w g => ((), either_does(beq(n, 0), _, w, g))))))) }
 
-    theorem shift_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), o: ShiftOp, size: Size, d: Nat, k: Option<Bits(8)>, below_: d < 15): InsDoes(f, v, Instr::shift(Shift::shift(o, size, Ndd::inPlace(RegMem::reg(at_reg(size, d))), count_of(k), FlagEffect::set)), ins_after(Ins::shift(o, size, d, k), s)) { λ u => Does::bind(Act::count(count_of(k)), λ c => shift_by(u, o, size, d, k, Bits::field(c, 0, Scalar::countBits(size))), v, _, count_does(h, size, k, λ n w => Does(own, shift_by(u, o, size, d, k, n), w, λ _ w => Holds(own, f, ins_after(Ins::shift(o, size, d, k), s), w)), shift_by_does(h, u, o, size, d, k, shift_count(size, s, k), below_))) }
+    theorem shift_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), o: ShiftOp, size: Size, d: Nat, k: Option<Bits(8)>, below_: d < 15): InsDoes(f, v, Instr::shift(x86::Syntax::General::Shift::shift(o, size, Ndd::inPlace(RegMem::reg(at_reg(size, d))), count_of(k), FlagEffect::set)), ins_after(Ins::shift(o, size, d, k), s)) { λ u => Does::bind(Act::count(count_of(k)), λ c => shift_by(u, o, size, d, k, Bits::field(c, 0, Scalar::countBits(size))), v, _, count_does(h, size, k, λ n w => Does(own, shift_by(u, o, size, d, k, n), w, λ _ w => Holds(own, f, ins_after(Ins::shift(o, size, d, k), s), w)), shift_by_does(h, u, o, size, d, k, shift_count(size, s, k), below_))) }
 
     // ## Tests
     theorem compare_free({ n: Nat }, a, b: Bits(n), f, g: Flags, c: Cond): Cond::holds(Scalar::compareFlags(a, b)(f), c) = Cond::holds(Scalar::compareFlags(a, b)(g), c) {
