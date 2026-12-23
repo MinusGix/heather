@@ -36,6 +36,7 @@ impl Arena {
                 if module.recursors.contains_key(&i) { Rec(i, ls) } else { Global(i, ls) }
             }
             tag => {
+                if let Some(y) = self.imported(x, args) { return Ok(y) }
                 let level = if i < 2 || !solve::Node::at_level(tag) {
                     i
                 } else {
@@ -49,7 +50,9 @@ impl Arena {
                 solve::Node::from_tag(tag, level, || self.import(module, kids.next().unwrap(), args, d + 1))?
             }
         };
-        self.put(node)
+        let y = self.put(node)?;
+        if n.children().next().is_some() { self.remember_import(x, args, y); }
+        Ok(y)
     }
     pub fn export(
         &mut self,

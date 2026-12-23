@@ -20,11 +20,15 @@ impl Arena {
         if module.lacks_import() { self.levels.leave(LAST) }
         let original = self.zonk(x)?;
         match self.get(original) {
-            App(..) | Global(..) | Fst(_) | Snd(_) | ElimNat(..) | J(..) | ElimSquash(..) | UnsquashEmpty(_) =>
-                self.reduce_head(module, original, d).or_else(|e| match &*e.message {
+            App(..) | Global(..) | Fst(_) | Snd(_) | ElimNat(..) | J(..) | ElimSquash(..) | UnsquashEmpty(_) => {
+                if let Some(found) = self.head_found(original) { return Ok(found) }
+                let found = self.reduce_head(module, original, d).or_else(|e| match &*e.message {
                     "depth" => self.ask_head(module, original)?.ok_or(e),
                     _ => Err(e),
-                }),
+                })?;
+                self.remember_head(original, found);
+                Ok(found)
+            }
             _ => Ok(original),
         }
     }
