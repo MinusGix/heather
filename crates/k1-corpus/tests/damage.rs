@@ -814,12 +814,35 @@ fn near_misses_get_no_word_shortcut() {
             BNil => 1, BCons(k, b, _) with (ih) => (ih + ih) + of_bit(b) } }".into()),
         (false, "fn bit_until({ n: Nat }, x: BitVec(n), i: Nat) -> Bool { match x {
             BNil => false, BCons(_, b, t) => match i { 0 => b, Succ(j) => select(same(j, 1000), false, BitVec::bit_at(t, j)) } } }".into()),
+        (false, "fn bit_flipped({ n: Nat }, x: BitVec(n), i: Nat) -> Bool { match x generalizing (i) {
+            BNil => false, BCons(_, b, _) with (ih) => match i { 0 => Bool::not(b), Succ(j) => ih(j) } } }".into()),
         (false, "fn gate_one_side({ n: Nat }, f: Bool → Bool → Bool, x, y: BitVec(n)) -> BitVec(n) { BitVec::zip_with(|a, b| f(a, a), x, y) }".into()),
         (false, "fn gate_backwards({ n: Nat }, f: Bool → Bool → Bool, x, y: BitVec(n)) -> BitVec(n) { BitVec::zip_with(f, y, x) }".into()),
         (false, "fn of_nat_reversed({ n: Nat }, x: Nat) -> BitVec(n) { match n {
             0 => BNil, Succ(k) with (ih) => BCons(k, BitVec::odd_bit(BitVec::high_bits(x)), ih) } }".into()),
         (false, "fn add_no_carry({ n: Nat }, a, b: BitVec(n), c: Bool) -> BitVec(n) { match a generalizing (b, c) {
             BNil => BNil, BCons(k, d, _) with (ih) => BCons(k, Bool::xor(d, BitVec::head_bit(b)), ih(BitVec::tail_bits(b), BitVec::get_or_zero(BitVec::tail_bits(b), 0))) } }".into()),
+        // Without an axiom, an empty word can only be `BNil`. With one, each of
+        // these is an operation except that it ends in a word nobody knows.
+        (false, "axiom end: BitVec(0);
+            fn of_nat_end({ n: Nat }, x: Nat) -> BitVec(n) { match n generalizing (x) {
+                0 => end, Succ(k) with (ih) => BCons(k, BitVec::odd_bit(x), ih(BitVec::high_bits(x))) } }".into()),
+        (false, "fn invert_end({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match x {
+            BNil => end, BCons(k, b, _) with (ih) => BCons(k, Bool::not(b), ih) } }".into()),
+        (false, "fn zip_end({ n: Nat }, f: Bool → Bool → Bool, x, y: BitVec(n)) -> BitVec(n) { match x generalizing (y) {
+            BNil => end, BCons(k, b, _) with (ih) => BCons(k, f(b, BitVec::head_bit(y)), ih(BitVec::tail_bits(y))) } }".into()),
+        (false, "fn add_end({ n: Nat }, a, b: BitVec(n), c: Bool) -> BitVec(n) { match a generalizing (b, c) {
+            BNil => end, BCons(k, d, _) with (ih) => BCons(k, BitVec::sum_bit(d, BitVec::head_bit(b), c),
+                ih(BitVec::tail_bits(b), BitVec::carry_majority(d, BitVec::head_bit(b), c))) } }".into()),
+        (false, "fn list_end(n: Nat, f: Nat → Bool) -> BitVec(n) { match n generalizing (f) {
+                0 => end, Succ(k) with (ih) => BCons(k, f(0), ih(|i: Nat| f(Succ(i)))) } }
+            fn up_end({ n: Nat }, x: BitVec(n)) -> BitVec(n) { list_end(n, |i| match i { 0 => false, Succ(k) => BitVec::bit_at(x, k) }) }".into()),
+        (false, "fn down_end({ n: Nat }, x: BitVec(n)) -> BitVec(n) { list_end(n, |i| BitVec::bit_at(x, Succ(i))) }".into()),
+        // Here only the words that aren't empty end like that.
+        (false, "fn up_late({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
+            0 => BNil, Succ(k) => BCons(k, false, list_end(k, |i| BitVec::bit_at(x, i))) } }".into()),
+        (false, "fn down_late({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
+            0 => BNil, Succ(k) => BCons(k, BitVec::bit_at(x, 1), list_end(k, |i| BitVec::bit_at(x, Succ(Succ(i))))) } }".into()),
     ] {
         assert_eq!(fast(&src), fits, "{src}");
     }
