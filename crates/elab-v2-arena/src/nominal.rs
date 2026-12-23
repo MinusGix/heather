@@ -2572,26 +2572,34 @@ impl Elab<'_, '_> {
         Ok(x)
     }
 
-    /// `Ring { zero: 0, add: plus, … }`, where some fields come from parents.
-    /// Each parent is built from its own fields, or found if none are given.
-    pub(super) fn inherited_literal(&mut self, h: Index, args: &[s::Node<s::Arg>], goal: E, d: usize) -> Result<Option<E>> {
+    /// `Ring { zero: 0, add: plus, … }`, where the expected type says which
+    /// `Ring`. Some fields may come from parents: each parent is built from its
+    /// own fields, or found if none are given.
+    pub(super) fn known_literal(&mut self, h: Index, args: &[s::Node<s::Arg>], goal: E, d: usize) -> Result<Option<E>> {
         let X::Path(path) = &self.ast[h].kind else { return Ok(None) };
         let name = path.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
         let Some(id) = self.module.lookup(&name) else { return Ok(None) };
-        let Some(f) = self.module.families.get(&id).filter(|f| f.eta && !f.parents.is_empty()) else { return Ok(None) };
+        let Some(f) = self.module.families.get(&id).filter(|f| f.eta) else { return Ok(None) };
         let inherits = |a: &s::Node<s::Arg>| a.kind.name.is_some_and(|n| {
             let key = self.ast[n.kind];
             !f.projections.iter().chain(&f.params).any(|p| p == key) && self.module.parent_with(f, key).is_some()
         });
-        if !args.iter().any(inherits) || args.iter().any(|a| a.kind.name.is_none()) { return Ok(None) }
+        if args.iter().any(|a| a.kind.name.is_none()) { return Ok(None) }
+        let own = |a: &s::Node<s::Arg>| a.kind.name.is_some_and(|n| f.projections.iter().any(|p| p == self.ast[n.kind]));
+        if !args.iter().any(inherits) && !(f.class && args.iter().all(own) && self.a.unsolved(goal)? == 0) { return Ok(None) }
         let ty = self.a.whnf(self.module, goal, d)?;
         if !matches!(self.a.head_args(ty).0, Global(found, _) if found == id) { return Ok(None) }
+        self.fields_of(args, ty, d).map(Some)
+    }
+
+    /// A value of a structure from its fields, all of them named.
+    pub(super) fn fields_of(&mut self, args: &[s::Node<s::Arg>], ty: E, d: usize) -> Result<E> {
         let mut seen = heather_k1::hash::HashSet::default();
         for n in args.iter().filter_map(|a| a.kind.name) {
             ensure(seen.insert(self.ast[n.kind]), "duplicate field")
                 .map_err(|_| tactics::err(format!("duplicate field `{}`", self.ast[n.kind])).at(n.span))?;
         }
-        self.fill_fields(&args.iter().collect::<Vec<_>>(), ty, d).map(Some)
+        self.fill_fields(&args.iter().collect::<Vec<_>>(), ty, d)
     }
 
     fn fill_fields(&mut self, args: &[&s::Node<s::Arg>], ty: E, d: usize) -> Result<E> {

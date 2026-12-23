@@ -566,6 +566,24 @@ fn parts_of_a_class_share_what_they_need() {
     refuse(&own, "`Semi` and `Order` each bring their own `Setoid`");
 }
 
+/// `f` can stand for the function of all its arguments, also of those that
+/// calls of `f` leave out.
+#[test]
+fn a_name_stands_for_the_function_of_all_arguments() {
+    let steps = format!("{PARTS}
+        class Steps<A>(R, S, T: A → A → Sort) {{ chain: ∀ x, y, z: A, R(x, y) → S(y, z) → T(x, z) }}
+        theorem step<K: Order>({{ x, y, z: K }}, h: x < y, e: y ≈ z): x < z {{ raise(h, e) }}
+        fn all<K: Order>(f: ∀ x, y, z: K, x < y → y ≈ z → x < z) → Nat {{ 0 }}\n");
+    accept(&format!("{steps}
+        instance<K: Order> Steps<K>(K.lt, K.same, K.lt) {{ chain := step }}
+        inst fn named<K: Order> → Steps<K>(K.same, K.same, K.same) {{ Steps {{ chain: K.trans }} }}
+        theorem given<K: Order>: ∀ x, y, z: K, x < y → y ≈ z → x < z {{ step }}
+        theorem less<K: Order>(x: K): ∀ y, z: K, x < y → y ≈ z → x < z {{ step }}
+        fn passed<K: Order> → Nat {{ all<K>(step) }}"));
+    refuse(&format!("{steps}theorem bad<K: Order>: ∀ x, y, z: K, x < y → y ≈ z → z < x {{ step }}"), "type mismatch");
+    refuse(&format!("{steps}instance<K: Order> Steps<K>(K.lt, K.same, K.same) {{ chain := step }}"), "type mismatch");
+}
+
 /// A literal gives all the fields in one list, and each part gets its own.
 #[test]
 fn a_literal_of_a_class_in_parts_is_flat() {
@@ -617,7 +635,7 @@ fn section_parameters_go_in_front_of_every_declaration() {
         section<K: Ring>(x: K) {{
             fn twice -> K {{ x + x }}
             theorem keep({{ y: K }}, h: x ≈ y): x ≈ y {{ h }}
-            namespace Deep {{ section<B>(b: B) {{ fn first<C>(c: C) -> K {{ x }} }} }}
+            namespace Deep<B>(b: B) {{ fn first<C>(c: C) -> K {{ x }} }}
         }}
         section<K: Ring>({{ d: K -> Sort }}, all: ∀ x: K, d(x)) {{ theorem at(x: K): d(x) {{ all(x) }} }}
         fn twiceOut<K: Ring>(x: K) -> K {{ x + x }}

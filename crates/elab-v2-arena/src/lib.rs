@@ -1310,7 +1310,7 @@ impl<'a> Elab<'a, '_> {
             X::Call(h, args) if matches!(self.ast[*h].kind, X::Hole(None)) && args.iter().any(|a| a.kind.name.is_some()) =>
                 return self.expected_record(args, t, d + 1),
             X::Call(h, args) if args.iter().any(|a| a.kind.name.is_some())
-                && let Some(value) = self.inherited_literal(*h, args, t, d)? => return Ok(value),
+                && let Some(value) = self.known_literal(*h, args, t, d)? => return Ok(value),
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "SRefl") => {
                 let goal = self.a.whnf(self.module, t, d)?;
                 let SEq(a, x, _) = self.a.get(goal) else { return Err("expected strict equality".into()) };
@@ -1407,6 +1407,64 @@ impl<'a> Elab<'a, '_> {
             }
             _ => (),
         }
+        if matches!(self.ast[i].kind, X::Path(_) | X::Project(..)) && matches!(self.a.get(t), Pi(..)) && self.is_known(t)? {
+            // What calls leave out stays open when the comparison didn't get
+            // to it, and K1 would refuse the term.
+            let mut left_out = 0;
+            let first = self.tried(|el| {
+                let x = el.check_inferred(i, t, d, body)?;
+                left_out = el.open_arguments(x)?;
+                ensure(left_out == 0, "type mismatch")?;
+                Ok(x)
+            })?;
+            let e = match first { Ok(x) => return Ok(x), Err(e) => e };
+            if left_out == 0 { left_out = self.peeked(|el| { let (x, _) = el.infer_open(i, d + 1)?; el.open_arguments(x) }).unwrap_or(0); }
+            if let Some(x) = self.with_left_out(i, t, left_out, d)? { return Ok(x) }
+            if left_out == 0 { return Err(e) }
+        }
+        self.check_inferred(i, t, d, body)
+    }
+
+    /// Whether a type has no holes, once the instances that it asks for are found.
+    fn is_known(&mut self, t: E) -> Result<bool> {
+        if self.a.unsolved(t)? != 0 && !self.pending.is_empty() { self.resolve_known()?; }
+        Ok(self.a.unsolved(t)? == 0)
+    }
+
+    fn open_arguments(&mut self, x: E) -> Result<usize> {
+        let mut n = 0;
+        for arg in self.a.head_args(x).1 { n += usize::from(self.a.unsolved(arg)? != 0); }
+        Ok(n)
+    }
+
+    /// `f` where a function of all its arguments is expected, also of those
+    /// that calls of `f` leave out: `λ x y => f`, with these filled in.
+    fn with_left_out(&mut self, i: Index, t: E, left_out: usize, d: usize) -> Result<Option<E>> {
+        let (start, mut goal) = (self.ctx.len(), t);
+        let mut found = None;
+        for _ in 0..left_out {
+            goal = self.a.whnf(self.module, goal, d)?;
+            let Pi(dom, rest) = self.a.get(goal) else { break };
+            if self.ctx.len() >= 63 { break }
+            self.ctx.push((None, dom));
+            goal = rest;
+            let filled = self.tried(|el| {
+                let x = el.check_inferred(i, goal, d, false)?;
+                ensure(el.open_arguments(x)? == 0, "type mismatch")?;
+                Ok(x)
+            })?;
+            if let Ok(mut x) = filled {
+                for &(_, dom) in self.ctx[start..].iter().rev() { x = self.a.put(Lam(dom, x))?; }
+                found = Some(x);
+                break
+            }
+        }
+        self.ctx.truncate(start);
+        Ok(found)
+    }
+
+    /// Infer what this is, and compare it with what is expected.
+    fn check_inferred(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         if self.module.forward && matches!(self.ast[i].kind, X::Call(..)) { self.aim = Some(t); }
         let (x, u) = self.infer_open(i, d + 1)?;
         // A solved declaration body is checked against this exact signature
