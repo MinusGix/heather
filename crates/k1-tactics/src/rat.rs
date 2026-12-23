@@ -26,9 +26,10 @@ impl Simp<'_> {
     /// denominator indices. K1 must convert the lifted path to the exact
     /// original rSame target, including both denominator successors.
     ///
-    /// The target computes to an equality of products. If the `mul` of `laws`
-    /// doesn't compute, `computing` is the multiplication that does and a
-    /// proof that it equals `mul` as a function.
+    /// The target computes to an equality of products. They may use the `mul`
+    /// of `laws`, or a recursive multiplication that `mul` doesn't compute to.
+    /// `computing` is then that one, and a proof that it equals `mul` as a
+    /// function.
     pub fn rat_ring(&self, goal: &Expr, ids: RatIds, laws: &NatLemmas, computing: Option<(u32, &Expr)>) -> Result<Expr> {
         let [x, y] = args(goal, ids.same)?;
         let [a, b] = args(&x, ids.mk_rat)?;
@@ -51,7 +52,9 @@ impl Simp<'_> {
         let mul = Const(laws.mul, vec![]).expr();
         let mut path = self.nat_ring_candidate(&cross(products(&mul, 0)?), laws)?;
         let mut sides = products(&mul, 0)?;
-        if let Some((raw, same)) = computing {
+        let [int, wrap] = [ids.int, wrap].map(|id| Const(id, vec![]).expr());
+        let direct = Id(int.clone(), wrap.app(sides[0].clone()), wrap.app(sides[1].clone())).expr();
+        if let Some((raw, same)) = computing && !self.convertible(goal, &direct)? {
             // Carry `lhs = rhs` from `mul` back to `raw`.
             let raw = Const(raw, vec![]).expr();
             let binary = Pi(Nat.expr(), Pi(Nat.expr(), Nat.expr()).expr()).expr();
@@ -64,8 +67,8 @@ impl Simp<'_> {
         let [lhs, rhs] = sides;
         let proof = cong(
             Nat.expr(),
-            Const(ids.int, vec![]).expr(),
-            Const(wrap, vec![]).expr(),
+            int,
+            wrap,
             lhs,
             rhs,
             path,
