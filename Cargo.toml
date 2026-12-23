@@ -73,3 +73,7 @@ opt-level = 2
 
 [profile.dev.package.heather-sat]
 opt-level = 2
+
+# Tests that run Heather's own checker have an interpreter for it.
+[profile.dev.package.heather-k1-corpus]
+opt-level = 2
