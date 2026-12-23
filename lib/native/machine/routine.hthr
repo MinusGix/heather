@@ -56,12 +56,12 @@ namespace Native {
     fn param_descs(x: Edges, params: List<Ty>) → Table<Desc> { push_params(params, Nil)(Table::empty(), x.first, x.areas) }
 
     // Where each way to return has its words, and the areas of the buffers it gives back.
-    fn ways_back(x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Nat → Way { λ l => Way::mk(x.out, sent_to((see(code)(param_descs(x, params))).sent, l)) }
+    fn ways_back(sums: Routine → Summary, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Nat → Way { λ l => Way::mk(x.out, sent_to((see(sums, code)(param_descs(x, params))).sent, l)) }
 
     // The buffers that the code changes.
-    fn changes(x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → List<Nat> { (see(code)(param_descs(x, params))).wrote }
+    fn changes(sums: Routine → Summary, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → List<Nat> { (see(sums, code)(param_descs(x, params))).wrote }
 
-    fn select_all(may: Nat → Bool, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Picked { select_code(may, code)(x.out + most_words(ways), param_descs(x, params), Nil, ways_back(x, params, ways, code)) }
+    fn select_all(sums: Routine → Summary, may: Nat → Bool, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Picked { select_code(sums, may, code)(x.out + most_words(ways), param_descs(x, params), Nil, ways_back(sums, x, params, ways, code)) }
 
     // The flow for a routine, with its plan tested.
     struct Finished {
@@ -82,10 +82,10 @@ namespace Native {
     // way the routine returned.
     fn has_places(v: Convention, params: List<Ty>, ways: Ways()) → Bool { and_then(leb(after_params(params)(0), len(v.args)), and_then(leb(most_words(ways), len(v.results)), and_then(clear_of(0, v.kept), way(many_ways(ways), clear_of(0, v.results), true)))) }
 
-    fn finish_with(p: Plan, v: Convention, params: List<Ty>, ways: Ways(), picked: Picked) → Finished {
+    fn finish_with(conv: Routine → Convention, p: Plan, v: Convention, params: List<Ty>, ways: Ways(), picked: Picked) → Finished {
         let x := edges(v, params, ways);
         let n := plan_slots(p)(0);
-        let done := assign(n, picked.code)(p, x.ends, x.start);
+        let done := assign(n, conv, picked.code)(p, x.ends, x.start);
         Finished::mk(and_then(has_places(v, params, ways), and_then(picked.ok, done.ok)), picked.code, done.code, n)
     }
 
@@ -121,15 +121,15 @@ namespace Native {
     }
 
     // How long the flow is, when the first return comes after it.
-    fn flow_length(flow: PlaceFlow()) → Nat { flow_size(λ i => code_size(lines_of(ins_code(i))), λ t => code_size(lines_of([compare_code(t)])), flow)(Some(0)) }
+    fn flow_length(flow: PlaceFlow()) → Nat { flow_size(step_size, λ t => code_size(lines_of([compare_code(t)])), flow)(Some(0)) }
 
     // The room on the stack, the flow, and then the returns, one for each way.
-    fn whole_lines(n: Nat, flow: PlaceFlow(), many: Bool, count: Nat) → List<AsmLine> {
+    fn whole_lines(at_: Site, n: Nat, flow: PlaceFlow(), many: Bool, count: Nat) → List<AsmLine> {
         let start := lines_of(stack_by(AluOp::sub, n));
         let size := code_size(start);
         let rs := returns(n, many, count)(0);
-        append(start, append(flow_lines(flow)(size, starts(rs)(size + flow_length(flow)), Some(0)), all_lines(rs)))
+        append(start, append(flow_lines(at_, flow)(size, starts(rs)(size + flow_length(flow)), Some(0)), all_lines(rs)))
     }
 
-    fn routine_lines(f: Finished, ways: Ways()) → List<AsmLine> { whole_lines(f.slots, f.flow, many_ways(ways), len(ways)) }
+    fn routine_lines(at_: Site, f: Finished, ways: Ways()) → List<AsmLine> { whole_lines(at_, f.slots, f.flow, many_ways(ways), len(ways)) }
 }

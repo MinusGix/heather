@@ -59,23 +59,23 @@ namespace Native {
         mem: Wrote(A, wrote, s.mem, t.mem)
     }
 
-    theorem finish_right({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), D: native::code::Native::Does(), v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params)), plan: Plan, vs: Vals(params), r: Left(ways), s: Mach, slots: f.slots = plan_slots(plan)(0), ok: (finish_with(plan, v, params, ways, select_all(may, edges(v, params, ways), params, ways, code))).ok = true, given: ParamsAt(A, params)(vs)((edges(v, params, ways)).first)((edges(v, params, ways)).areas)(first_words(append(v.kept, v.args), s)), goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r)): Ends(machine(f), (finish_with(plan, v, params, ways, select_all(may, edges(v, params, ways), params, ways, code))).flow)(Finishes(own, f, may, A, edges(v, params, ways), ways, ways_back(edges(v, params, ways), params, ways, code), (select_all(may, edges(v, params, ways), params, ways, code)).wrote, r, first_words(append(v.kept, v.args), s), s))(s) {
+    theorem finish_right({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), D: native::code::Native::Does(), conv: Routine → Convention, sums: Routine → Summary, v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params)), plan: Plan, vs: Vals(params), r: Left(ways), s: Mach, slots: f.slots = plan_slots(plan)(0), ok: (finish_with(conv, plan, v, params, ways, select_all(sums, may, edges(v, params, ways), params, ways, code))).ok = true, given: ParamsAt(A, params)(vs)((edges(v, params, ways)).first)((edges(v, params, ways)).areas)(first_words(append(v.kept, v.args), s)), goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r)): Ends(machine(f, conv, calls_of(A, D, sums)), (finish_with(conv, plan, v, params, ways, select_all(sums, may, edges(v, params, ways), params, ways, code))).flow)(Finishes(own, f, may, A, edges(v, params, ways), ways, ways_back(sums, edges(v, params, ways), params, ways, code), (select_all(sums, may, edges(v, params, ways), params, ways, code)).wrote, r, first_words(append(v.kept, v.args), s), s))(s) {
         let x := edges(v, params, ways);
-        let picked := select_all(may, x, params, ways, code);
+        let picked := select_all(sums, may, x, params, ways, code);
         let b := both_true(_, _, (both_true(_, _, ok)).snd);
         let w := first_words(append(v.kept, v.args), s);
         let n := x.out + most_words(ways);
-        let k := code_right(A, D, code)(n, param_descs(x, params), Nil, ways_back(x, params, ways, code), start(params, vs), r, w, b.fst, λ _ => at_most_sum(x.out, most_words(ways)), rel_params(A, n, Nil, w, params)(Table::empty(), Table::empty(), x.first, x.areas, no_values(), vs, nothing_yet(A, n, w), given, at_most_sum(x.out, most_words(ways))), goes);
+        let k := code_right(A, D, sums, code)(n, param_descs(x, params), Nil, ways_back(sums, x, params, ways, code), start(params, vs), r, w, b.fst, λ _ => at_most_sum(x.out, most_words(ways)), rel_params(A, n, Nil, w, params)(Table::empty(), Table::empty(), x.first, x.areas, no_values(), vs, nothing_yet(A, n, w), given, at_most_sum(x.out, most_words(ways))), goes);
         let begun: Known(x.start, w, s) := from_word_known(append(v.kept, v.args), w, s)(x.out, 0, λ i _ => map_eq(λ(j: Nat) => s.at(nth_place(append(v.kept, v.args))(j)), _, _, from_zero(i)));
-        let tested: (assign(f.slots, picked.code)(plan, x.ends, x.start)).ok = true := eq_subst_l(λ(n: Nat) => (assign(n, picked.code)(plan, x.ends, x.start)).ok = true, slots, b.snd);
-        let Q := Lands(A, ways, r, ways_back(x, params, ways, code), picked.wrote, w);
-        let E := Finishes(own, f, may, A, x, ways, ways_back(x, params, ways, code), picked.wrote, r, w, s);
-        have done: Ends(machine(f), (assign(f.slots, picked.code)(plan, x.ends, x.start)).code)(E)(s) := ends_weaken(machine(f), _, Landed(x.ends, Q), E, λ l t g => {
+        let tested: (assign(f.slots, conv, picked.code)(plan, x.ends, x.start)).ok = true := eq_subst_l(λ(n: Nat) => (assign(n, conv, picked.code)(plan, x.ends, x.start)).ok = true, slots, b.snd);
+        let Q := Lands(A, ways, r, ways_back(sums, x, params, ways, code), picked.wrote, w);
+        let E := Finishes(own, f, may, A, x, ways, ways_back(sums, x, params, ways, code), picked.wrote, r, w, s);
+        have done: Ends(machine(f, conv, calls_of(A, D, sums)), (assign(f.slots, conv, picked.code)(plan, x.ends, x.start)).code)(E)(s) := ends_weaken(machine(f, conv, calls_of(A, D, sums)), _, Landed(x.ends, Q), E, λ l t g => {
             let e := g.proof.fst;
             let mem_ := g.proof.snd.snd;
             Finishes::mk(g.witness, e.fst, g.proof.snd.fst, e.snd.fst, mem_, eq_subst_l(λ(m: Bytewise) => Wrote(A, picked.wrote, s.mem, m), mem_, e.snd.snd))
-        }, s, assign_right(f, picked.code)(Q, w, k, plan, x.ends, x.start, s, tested, begun, Refl()));
-        eq_subst_r(λ(n: Nat) => Ends(machine(f), (assign(n, picked.code)(plan, x.ends, x.start)).code)(E)(s), slots, done)
+        }, s, assign_right(f, conv, calls_of(A, D, sums), picked.code)(Q, w, k, plan, x.ends, x.start, s, tested, begun, Refl()));
+        eq_subst_r(λ(n: Nat) => Ends(machine(f, conv, calls_of(A, D, sums)), (assign(n, conv, picked.code)(plan, x.ends, x.start)).code)(E)(s), slots, done)
     }
 
     // ## What holds at the end
@@ -173,23 +173,23 @@ namespace Native {
     theorem kept_first(ps, qs: List<Nat>, s: Mach, i: Nat, small: i < len(ps)): (first_words(append(ps, qs), s)).at(i) = s.at(nth_place(ps)(i)) { map_eq(s.at, _, _, place_first(ps, qs)(i, small)) }
 
     // Which areas a way to return gives back.
-    fn back_areas(v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Nat → List<Nat> { λ l => (ways_back(edges(v, params, ways), params, ways, code)(l)).areas }
+    fn back_areas(sums: Routine → Summary, v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Nat → List<Nat> { λ l => (ways_back(sums, edges(v, params, ways), params, ways, code)(l)).areas }
 
     // The central theorem of this part of the compiler. If the program leaves by `r`, and
     // the tests passed, then a call of the machine code comes back with `r`.
-    theorem routine_right({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), D: native::code::Native::Does(), v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params)), plan: Plan, vs: Vals(params), r: Left(ways), base, to: Linear, regs: Nat → Bits(64), x: View, slots: f.slots = plan_slots(plan)(0), ok: (finish_with(plan, v, params, ways, select_all(may, edges(v, params, ways), params, ways, code))).ok = true, h: Entry(own, f, may, A, base, to, routine_lines(finish_with(plan, v, params, ways, select_all(may, edges(v, params, ways), params, ways, code)), ways), regs, x), given: ParamsAt(A, params)(vs)((edges(v, params, ways)).first)((edges(v, params, ways)).areas)(first_words(append(v.kept, v.args), entered(f, regs, x.mem))), goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r)): Eventually(own, λ w => Exists<Nat>(λ l => Exists<Mach>(λ t => Came(own, f, may, A, v, ways, back_areas(v, params, ways, code), (select_all(may, edges(v, params, ways), params, ways, code)).wrote, r, entered(f, regs, x.mem), to, w, l, t))), x) {
+    theorem routine_right({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), D: native::code::Native::Does(), conv: Routine → Convention, sums: Routine → Summary, at_: Site, v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params)), plan: Plan, vs: Vals(params), r: Left(ways), base, to: Linear, calls: CallsRun(f, conv, calls_of(A, D, sums), base, at_), regs: Nat → Bits(64), x: View, slots: f.slots = plan_slots(plan)(0), ok: (finish_with(conv, plan, v, params, ways, select_all(sums, may, edges(v, params, ways), params, ways, code))).ok = true, h: Entry(own, f, may, A, base, to, routine_lines(at_, finish_with(conv, plan, v, params, ways, select_all(sums, may, edges(v, params, ways), params, ways, code)), ways), regs, x), given: ParamsAt(A, params)(vs)((edges(v, params, ways)).first)((edges(v, params, ways)).areas)(first_words(append(v.kept, v.args), entered(f, regs, x.mem))), goes: Goes(D, ways, Table::of_list(params), code)(start(params, vs), r)): Eventually(own, λ w => Exists<Nat>(λ l => Exists<Mach>(λ t => Came(own, f, may, A, v, ways, back_areas(sums, v, params, ways, code), (select_all(sums, may, edges(v, params, ways), params, ways, code)).wrote, r, entered(f, regs, x.mem), to, w, l, t))), x) {
         let e := edges(v, params, ways);
-        let picked := select_all(may, e, params, ways, code);
-        let d := finish_with(plan, v, params, ways, picked);
+        let picked := select_all(sums, may, e, params, ways, code);
+        let d := finish_with(conv, plan, v, params, ways, picked);
         let s := entered(f, regs, x.mem);
         let many := many_ways(ways);
         let places := both_true(_, _, (both_true(_, _, ok)).fst);
         let room := both_true(_, _, places.snd);
         let clear := both_true(_, _, room.snd);
-        let g := finish_right(f, A, D, v, params, ways, code, plan, vs, r, s, slots, ok, given, goes);
+        let g := finish_right(f, A, D, conv, sums, v, params, ways, code, plan, vs, r, s, slots, ok, given, goes);
         let c := entered_called(f, A, base, to, _, regs, x, h);
-        let Q := Finishes(own, f, may, A, e, ways, ways_back(e, params, ways, code), picked.wrote, r, first_words(append(v.kept, v.args), s), s);
-        Eventually::weaken(whole_runs(f, to, h.caller, d.flow, many, len(ways), base, s, x, eq_subst_l(λ(n: Nat) => Called(own, f, base, whole_lines(n, d.flow, many, len(ways)), s, x), slots, c), Q, g, λ l t g => (label_small(A, g.w, ways)(r, _, l, g.arrives), chain(Bytewise::same_word(_, _, 64, 8, _, λ a in_ => g.mem(a, λ i _ has => h.apart(i, a, in_, has))), h.back))), λ w found => match found {
+        let Q := Finishes(own, f, may, A, e, ways, ways_back(sums, e, params, ways, code), picked.wrote, r, first_words(append(v.kept, v.args), s), s);
+        Eventually::weaken(whole_runs(f, conv, calls_of(A, D, sums), at_, to, h.caller, d.flow, many, len(ways), base, calls, s, x, eq_subst_l(λ(n: Nat) => Called(own, f, base, whole_lines(at_, n, d.flow, many, len(ways)), s, x), slots, c), Q, g, λ l t g => (label_small(A, g.w, ways)(r, _, l, g.arrives), chain(Bytewise::same_word(_, _, 64, 8, _, λ a in_ => g.mem(a, λ i _ has => h.apart(i, a, in_, has))), h.back))), λ w found => match found {
             ⟨l, t, both⟩ => {
                 let g := both.fst;
                 let home := both.snd;
@@ -205,7 +205,7 @@ namespace Native {
                 };
                 have same_mem: t'.mem = g.w.mem := chain(tagged_mem(many, l, t), g.same_mem);
                 have mem: Wrote(A, picked.wrote, s.mem, t'.mem) := eq_subst_l(λ(m: Bytewise) => Wrote(A, picked.wrote, s.mem, m), tagged_mem(many, l, t), g.mem);
-                ⟨l, t', Came::mk(home, at_label_moved(A, g.w, first_words(v.results, t'), same_mem, e.out, 0, ways)(r, back_areas(v, params, ways, code), l, moved, g.arrives), λ m => tagged_way(many, l, t, m), λ i i_small => chain(tagged_clear(many, l, _, t, λ _ => clear_there(0, v.kept)(clear.fst, i, i_small)), chain(old(i, i_small), chain(map_eq(g.w.at, _, _, flip(from_zero(i))), chain(g.kept(i, lt_of_lt_of_le(_, _, _, i_small, after_least(params)(e.first))), kept_first(v.kept, v.args, s, i, i_small))))), mem)⟩
+                ⟨l, t', Came::mk(home, at_label_moved(A, g.w, first_words(v.results, t'), same_mem, e.out, 0, ways)(r, back_areas(sums, v, params, ways, code), l, moved, g.arrives), λ m => tagged_way(many, l, t, m), λ i i_small => chain(tagged_clear(many, l, _, t, λ _ => clear_there(0, v.kept)(clear.fst, i, i_small)), chain(old(i, i_small), chain(map_eq(g.w.at, _, _, flip(from_zero(i))), chain(g.kept(i, lt_of_lt_of_le(_, _, _, i_small, after_least(params)(e.first))), kept_first(v.kept, v.args, s, i, i_small))))), mem)⟩
             }
         })
     }

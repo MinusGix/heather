@@ -18,6 +18,7 @@ import x86::Syntax::General::{ Sign };
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Thread::Act;
+import x86::Thread::Asm;
 import x86::Thread::Ends::{ Views };
 import x86::Thread::Follow;
 import x86::Thread::Path;
@@ -157,13 +158,71 @@ namespace Native {
         }
     }
 
-    theorem gets_written({ own: Rights }, f: Frame(own), i: Ins, la: Linear, ls: List<AsmLine>, is_: ls = lines_of(ins_code(i)), s: Mach, v: View, can: InsFine(f, i, s), h: Holds(own, f, s, v), at_: v.rip = la, there: Lines(own, la, ls)): Gets(own, frame_shown(f), v, past_lines(la, ls), ins_after(i, s)) { gets_same(own, frame_shown(f), _, v, _, _, map_eq(past_lines(la), _, _, flip(is_)), ins_runs(f, i, la, s, v, can, h, at_, eq_subst_r(λ(ls: List<AsmLine>) => Lines(own, la, ls), is_, there))) }
+    // ## Calls
+    fn call_line(by_: Bits(64)) → AsmLine { AsmLine::mk(Cons(BitVec::ofNat(232), distance(by_)), Asm::call(by_)) }
 
-    fn written({ own: Rights }, f: Frame(own)) → Written<Ins, Test, Mach>(own, machine(f)) { Written::mk(frame_shown(f), λ i _ ls => ls = lines_of(ins_code(i)), λ t => lines_of([compare_code(t)]), λ t => t.cond, λ i la ls is_ s v Q can h at_ there => Eventually::weaken(gets_written(f, i, la, ls, is_, s, v, can.fst, h, at_, there), λ w g => ⟨ins_after(i, s), (can.snd, g)⟩), λ t la s b v is_ h at_ there => Eventually::weaken(compare_runs(f, t, la, s, v, test_is_ok(f, t, is_.fst), h, at_, there), λ w g => (g.fst, chain(g.snd, is_.snd)))) }
+    // Where a routine lies in its program: `here` bytes from the start. `to` says where each
+    // routine that it calls starts, counted in the same way.
+    struct Site {
+        here: Nat,
+        to: Routine → Nat
+    }
 
-    fn sizes({ own: Rights }, f: Frame(own), base: Linear) → Sizes<Ins, Test, Mach>(own, base, machine(f), written(f)) { Sizes::mk(λ _ i => lines_of(ins_code(i)), λ i => code_size(lines_of(ins_code(i))), λ t => code_size(lines_of([compare_code(t)])), λ i k => Refl(), λ i k => Refl(), λ t => Refl()) }
+    fn call_from(at_: Site, k: Nat, c: Call) → List<AsmLine> { [call_line(from_to(at_.here + k, 5, at_.to(c.f)))] }
+
+    // The lines of an instruction that is `k` bytes into the routine.
+    fn code_of_step(at_: Site, k: Nat, i: PlaceStep()) → List<AsmLine> {
+        match i {
+            simple(i) => lines_of(ins_code(i)),
+            call(c) => call_from(at_, k, c)
+        }
+    }
+
+    fn step_size(i: PlaceStep()) → Nat {
+        match i {
+            simple(i) => code_size(lines_of(ins_code(i))),
+            call(_) => 5
+        }
+    }
+
+    // What the thread gets to from the address `la`, when `Q` holds afterwards.
+    fn Goes_past({ own: Rights }, f: Frame(own), Q: Mach → Sort, to: Linear, v: View) → Sort(1) { Eventually(own, λ w => Exists<Mach>(λ t => Pair<Q(t), Pair<Holds(own, f, t, w), w.rip = to>>), v) }
+
+    // The routines that are called are there, and do what `K` says. `base` is where the
+    // caller starts.
+    fn CallsRun({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site) → Sort(1) { (c: Call) → (k: Nat) → (s: Mach) → (v: View) → (Q: Mach → Sort) → call_runs(K, conv(c.f), c, s, Q) → Holds(own, f, s, v) → v.rip = after_bytes(base, k) → Lines(own, after_bytes(base, k), call_from(at_, k, c)) → Goes_past(f, Q, past_lines(after_bytes(base, k), call_from(at_, k, c)), v) }
+
+    // These lines are the instruction, for the place in the routine that the address `la` is.
+    fn Writes(base: Linear, at_: Site, i: PlaceStep(), la: Linear, ls: List<AsmLine>) → Sort { Exists<Nat>(λ k => Pair<la = after_bytes(base, k), ls = code_of_step(at_, k, i)>) }
+
+    theorem step_does({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site, calls: CallsRun(f, conv, K, base, at_), i: PlaceStep(), k: Nat, s: Mach, v: View, Q: Mach → Sort, can: step_runs(f, conv, K, i, s)(Q), h: Holds(own, f, s, v), here: v.rip = after_bytes(base, k), there: Lines(own, after_bytes(base, k), code_of_step(at_, k, i))): Goes_past(f, Q, past_lines(after_bytes(base, k), code_of_step(at_, k, i)), v) {
+        match i generalizing (can, there) {
+            simple(i) => Eventually::weaken(ins_runs(f, i, _, s, v, can.fst, h, here, there), λ w g => ⟨ins_after(i, s), (can.snd, g)⟩),
+            call(c) => calls(c, k, s, v, Q, can, h, here, there)
+        }
+    }
+
+    theorem step_written({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site, calls: CallsRun(f, conv, K, base, at_), i: PlaceStep(), la: Linear, ls: List<AsmLine>, is_: Writes(base, at_, i, la, ls), s: Mach, v: View, Q: Mach → Sort, can: step_runs(f, conv, K, i, s)(Q), h: Holds(own, f, s, v), here: v.rip = la, there: Lines(own, la, ls)): Goes_past(f, Q, past_lines(la, ls), v) {
+        let k := is_.witness;
+        let p := is_.proof;
+        have goal: Goes_past(f, Q, past_lines(after_bytes(base, k), code_of_step(at_, k, i)), v) := step_does(f, conv, K, base, at_, calls, i, k, s, v, Q, can, h, chain(here, p.fst), eq_subst_r(λ(a: Linear) => Lines(own, a, code_of_step(at_, k, i)), p.fst, eq_subst_r(λ(ls: List<AsmLine>) => Lines(own, la, ls), p.snd, there)));
+        Eventually::weaken(goal, λ w g => match g {
+            ⟨t, g⟩ => ⟨t, (g.fst, (g.snd.fst, chain(g.snd.snd, cong_args(λ(a: Linear)(ls: List<AsmLine>) => past_lines(a, ls), flip(p.fst), flip(p.snd)))))⟩
+        })
+    }
+
+    fn written({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site, calls: CallsRun(f, conv, K, base, at_)) → Written<PlaceStep(), Test, Mach>(own, machine(f, conv, K)) { Written::mk(frame_shown(f), Writes(base, at_), λ t => lines_of([compare_code(t)]), λ t => t.cond, step_written(f, conv, K, base, at_, calls), λ t la s b v is_ h at_ there => Eventually::weaken(compare_runs(f, t, la, s, v, test_is_ok(f, t, is_.fst), h, at_, there), λ w g => (g.fst, chain(g.snd, is_.snd)))) }
+
+    theorem step_sized(at_: Site, i: PlaceStep(), k: Nat): code_size(code_of_step(at_, k, i)) = step_size(i) {
+        match i {
+            simple(_) => Refl(),
+            call(_) => Refl()
+        }
+    }
+
+    fn sizes({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site, calls: CallsRun(f, conv, K, base, at_)) → Sizes<PlaceStep(), Test, Mach>(own, base, machine(f, conv, K), written(f, conv, K, base, at_, calls)) { Sizes::mk(code_of_step(at_), step_size, λ t => code_size(lines_of([compare_code(t)])), λ i k => ⟨k, (Refl(), Refl())⟩, step_sized(at_), λ t => Refl()) }
 
     // The whole program for a flow: its lines, when it starts the program. `end` is
     // where the code for each label is, counted from the start.
-    fn flow_lines(f: PlaceFlow()) → Placing() { place(λ i => code_size(lines_of(ins_code(i))), λ t => code_size(lines_of([compare_code(t)])), λ _ i => lines_of(ins_code(i)), λ t => lines_of([compare_code(t)]), λ t => t.cond, f) }
+    fn flow_lines(at_: Site, f: PlaceFlow()) → Placing() { place(step_size, λ t => code_size(lines_of([compare_code(t)])), code_of_step(at_), λ t => lines_of([compare_code(t)]), λ t => t.cond, f) }
 }
