@@ -97,8 +97,8 @@ started) or **discuss**.
 | Library theorems over a class bound | done | [[class-bounds-in-the-library]] |
 | `section<K: OrderedField> { … }` shares parameters, and `namespace Bound<K: OrderedRing> { … }` does so under a name | done | [[k1-section-parameters]], [[parameters-on-a-namespace]] |
 | A theorem's name where a `∀` is expected, also when calls leave some of its arguments out | done | |
-| Method calls on a hypothesis: `hf.add(hg)` where `hf: Deriv(…)` | open | [[method-calls-on-propositions]] |
-| Structs for arguments that travel together | discuss, with examples | [[structs-for-repeated-arguments]] |
+| Method calls on a hypothesis: `hf.add(hg)` where `hf: Deriv(…)` | designed and tried, waits for Minus: [the design](../language/calls-and-bundles-design.md) | [[method-calls-on-propositions]] |
+| Structs for arguments that travel together | examples in [the design](../language/calls-and-bundles-design.md), waits for Minus | [[structs-for-repeated-arguments]] |
 
 ### Names
 
@@ -132,14 +132,14 @@ The verdict: a lot better, and still clearly work to do. What came out of it:
 | `x ^ n`, `∑`, `e / 2` | agreed, [[k1-math-notation]] |
 | Most of these proofs should be one tactic: `linarith` and an order tactic for any `Order` | `linarith` done, the order tactic is open: [[ring-for-any-class]] |
 | `calc` over `<=`, `<` and `≈` of a class. It only needs eight instances of `Trans`, such as `instance Trans<K>(K.lt, K.le, K.lt) { rel_chain := K.lt_of_lt_of_le }` | done |
-| `hx.add(hy)` on a `Bound` and a `Nearby` | agreed, [[method-calls-on-propositions]] |
+| `hx.add(hy)` on a `Bound` and a `Nearby` | agreed and tried, [the design](../language/calls-and-bundles-design.md) |
 | `m + 1` as a pattern | agreed, not started |
 | A theorem that joins `Bound(x, e)` to `\|x\|` | agreed. `Bound` itself can stay |
 | Files about `Rat` in `lib/std/num/rat/` | begun, with `rat/field.hthr` |
 | The part of `Semiring` that is only about `+`, and the order apart from the ring | done, [parts share one `≈`](algebra-hierarchy-design.md#parts-share-one-) |
-| The bounds bundled into the derivative | discuss, tried and works |
-| One name for the seven arguments of a step in `Nearby` | discuss |
-| `f * g` for functions | discuss, [[functions-written-pointwise]] |
+| The bounds bundled into the derivative | tried as a layer over `Deriv`, [the design](../language/calls-and-bundles-design.md) |
+| One name for the seven arguments of a step in `Nearby` | tried as `Step`, [the design](../language/calls-and-bundles-design.md) |
+| `f * g` for functions | tried, [the design](../language/calls-and-bundles-design.md), [[functions-written-pointwise]] |
 
 ## Order
 
@@ -159,7 +159,8 @@ Names can move at any time, a family at a time, with the `rename` tool.
 
 - **Structs.** `lib/std/data/hash/swiss_table.hthr` passes `m, p, c, s, n, e` to 42
   declarations. `lib/std/algebra/pcm.hthr` passes `same, op, valid, d` to 19.
-  Which of these are one thing with a name?
+  Which of these are one thing with a name? Answers are proposed in
+  [the design](../language/calls-and-bundles-design.md).
 - **Long parameter lists.** 329 of about 15,000 declarations take 12 or more.
   `DerivOn::chain_close` took 41. Its proof needed a new shape and not a struct: as
   `Deriv::chain` it takes 12.

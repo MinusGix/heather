@@ -21,3 +21,9 @@ The previous toolchain also had `·` for an argument, `-f(·)` for `λ x => -f(x
 ([[argument-slot-sections]]). K1 doesn't have it: `twice(· + 2, 1)` says `unsolved hole`.
 
 To discuss: one of the two, or both. Tracked in `docs/library/surface-plan.md`.
+
+## Log
+
+- 2026-12-23: Designed in `docs/language/calls-and-bundles-design.md` §2, with a
+  prototype on the branch `claude/design-calls`. `f * g` gives the same kernel term
+  as the lambda. It recommends not to bring `·` back. Decisions 4 to 7 there are open.
