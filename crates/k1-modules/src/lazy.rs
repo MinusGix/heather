@@ -279,6 +279,9 @@ impl<'a> Index<'a> {
         if uses("ring") || uses("linarith") { for name in Module::ring_names() { seed(&name) } }
         if uses("linarith") { for name in Module::order_names() { seed(&name) } }
         let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &unit.source[t.span]).collect();
+        for (token, name) in [("^", "Semiring::pow"), ("^", "pow"), ("^", "Operator::Bits"), ("∑", "Semiring::sum"), ("∏", "Semiring::prod"), ("|", "Bound")] {
+            if tokens.contains(token) { seed(name); }
+        }
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
             if tokens.contains(op) { seed(class); }
         }

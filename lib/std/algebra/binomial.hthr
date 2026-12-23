@@ -63,7 +63,7 @@ namespace Semiring<K: Semiring> {
     }
 }
 
-theorem CommRing::pow_add<K: CommRing>(x, y: K, n: Nat): K.pow(x + y, n) ≈ K.binomial(n, Succ(n), λ i => K.pow(x, i) * K.pow(y, sub(n, i))) {
+theorem CommRing::add_pow<K: CommRing>(x, y: K, n: Nat): K.pow(x + y, n) ≈ K.binomial(n, Succ(n), λ i => K.pow(x, i) * K.pow(y, sub(n, i))) {
     match n {
         0 => by ring,
         Succ(m) with (ih) => {

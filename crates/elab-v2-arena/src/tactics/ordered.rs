@@ -251,12 +251,12 @@ impl Elab<'_, '_> {
         let mut text = match goal {
             Goal::Never => "linarith failed: these don't contradict each other".to_owned(),
             Goal::Lt(x, y) | Goal::Le(x, y) => {
-                let [x, y] = [x, y].map(|x| self.format_local(x, self.ctx.len()));
+                let [x, y] = [x, y].map(|x| self.format_number(x));
                 format!("linarith failed: no sum of these gives {x} {} {y}", if matches!(goal, Goal::Lt(..)) { "<" } else { "<=" })
             }
         };
         for f in facts.iter().take(12) {
-            let [left, right] = [f.left, f.right].map(|x| self.format_local(x, self.ctx.len()));
+            let [left, right] = [f.left, f.right].map(|x| self.format_number(x));
             text += &format!("\n  {left} {} {right}", if f.strict { "<" } else { "<=" });
         }
         if facts.len() > 12 { text += &format!("\n  and {} more", facts.len() - 12); }
@@ -394,7 +394,7 @@ impl Elab<'_, '_> {
     }
 
     /// A theorem about all types of a class, at this type. The instance is next.
-    pub(super) fn law_at(&mut self, (home, name): (&str, &str), carrier: Local) -> Result<(Local, Local)> {
+    pub(crate) fn law_at(&mut self, (home, name): (&str, &str), carrier: Local) -> Result<(Local, Local)> {
         let id = self.module.library(home, name).ok_or_else(|| err(format!("this needs `{name}` from `{home}`")))?;
         let (f, ty) = self.global(id, None)?;
         let S::Pi(sort, rest) = self.a.get(ty) else { return Err(err(format!("`{name}` arity"))) };

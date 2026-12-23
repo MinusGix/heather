@@ -66,7 +66,7 @@ impl Elab<'_, '_> {
     /// second one is a count with a type of its own.
     pub(super) fn number_operator(&self, i: Index) -> Option<(bool, Index, Index)> {
         if let X::Binary(op, a, b) = self.ast[i].kind { return arithmetic(op).filter(|(s, _)| !s.starts_with('<')).map(|_| (false, a, b)) }
-        self.bit_operator(i).map(|(s, a, b)| (s.len() == 2, a, b))
+        self.bit_operator(i).map(|(s, a, b)| (s.len() == 2 || s == "^", a, b))
     }
 
     pub(super) fn has_numbers(&mut self, t: E) -> Result<bool> { Ok(self.operator_instance("Literal", &[t])?.is_some()) }
@@ -184,8 +184,15 @@ impl Elab<'_, '_> {
     pub(super) fn arithmetic(&mut self, op: Binary, a: Index, b: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
         let (symbol, swap) = arithmetic(op).ok_or("unsupported expression")?;
         let relation = symbol.starts_with('<');
+        let (low, high) = if swap { (b, a) } else { (a, b) };
+        if symbol == "<=" && let Some(x) = self.bars(low) { return self.within(x, high, d) }
         if self.module.operations().is_none() && !self.has_algebra() && !self.has_declared() && matches!(symbol, "*" | "<" | "<=") {
             return Err(omega::MISSING_ARITHMETIC.into())
+        }
+        if relation && self.only_numbers(a) && self.only_numbers(b) && let Some(ty) = self.numbers_of(symbol)? {
+            let first = match self.ast[a].kind { X::Nat(n) => self.ast[n], _ => "1" };
+            return Err(tactics::err(format!("nothing here says whether these numbers are in `{ty}` or in `Nat`. Write `({first}: {ty})` or `({first}: Nat)`"))
+                .at(self.ast[a].span))
         }
         let (x, y, carrier) = self.operands(a, b, expected.filter(|_| !relation), d)?;
         let given = if swap { [y, x] } else { [x, y] };
@@ -255,11 +262,83 @@ impl Elab<'_, '_> {
 
     /// `x & y`, `x | y`, `x ^ y`, `x << n` and `x >> n`.
     pub(super) fn bitwise(&mut self, symbol: &'static str, a: Index, b: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
+        if symbol == "^" && let Some(found) = self.power(a, b, expected, d)? { return Ok(found) }
         let (x, y, carrier) = if symbol.len() == 2 {
             let (x, t) = if self.only_numbers(a) && let Some(t) = expected { (self.check(a, t, d)?, t) } else { self.infer(a, d)? };
             (x, self.position(b, d)?, t)
         } else { self.operands(a, b, expected, d)? };
         self.operated(symbol, carrier, [x, y], d).map(|x| (x, carrier))
+    }
+
+    /// `x ^ n` in a type with a multiplication. On words `^` is the exclusive or.
+    fn power(&mut self, a: Index, b: Index, expected: Option<E>, d: usize) -> Result<Option<(E, E)>> {
+        let (x, t) = if self.only_numbers(a) { let t = expected.unwrap_or(E::NAT); (self.check(a, t, d)?, t) } else { self.infer(a, d)? };
+        let t = self.a.zonk(t)?;
+        if self.operator_instance("Bits", &[t])?.is_some() { return Ok(None) }
+        let n = self.check(b, E::NAT, d)?;
+        if self.is_nat(t, d)? {
+            let id = self.module.library(NAT, "pow").ok_or_else(|| tactics::err("`x ^ n` on `Nat` needs `std::num::nat`"))?;
+            let f = self.a.put(Global(id, 0))?;
+            return Ok(Some((self.a.apply(f, &[x, n])?, E::NAT)))
+        }
+        let f = self.notation("^", "Semiring::pow", t)?;
+        Ok(Some((self.a.apply(f, &[x, n])?, t)))
+    }
+
+    /// A function of the library that a symbol stands for, at this type.
+    fn notation(&mut self, symbol: &str, name: &str, carrier: E) -> Result<E> {
+        const CLASSES: &str = "std::algebra::ring::classes";
+        if self.module.library(CLASSES, name).is_none() { return Err(tactics::err(format!("`{symbol}` needs `{name}` from `{CLASSES}`"))) }
+        let (f, ty) = self.law_at((CLASSES, name), carrier)?;
+        let Pi(class, _) = self.a.get(ty) else { return Err("notation arity".into()) };
+        match self.algebra_instance(class) {
+            Ok(instance) => Ok(self.a.put(App(f, instance))?),
+            Err(e) if e.is_resource_error() => Err(e),
+            Err(_) => {
+                let ty = self.format_local(carrier, self.ctx.len());
+                Err(tactics::err(format!("`{symbol}` needs a type with an instance of `Semiring`, and `{ty}` has none here")))
+            }
+        }
+    }
+
+    /// `∑ i < n, f(i)` and `∏ i < n, f(i)`.
+    pub(super) fn repeated(&mut self, i: Index, d: usize) -> Result<Option<(E, E)>> {
+        let X::Call(h, args) = &self.ast[i].kind else { return Ok(None) };
+        let X::Path(path) = &self.ast[*h].kind else { return Ok(None) };
+        let [_, bound, body] = args.as_slice() else { return Ok(None) };
+        if self.ast[path[0].kind] != "MonoidRel" { return Ok(None) }
+        let Some(op) = self.ast.syntax.iter().find_map(|s| match s { s::Surface::Range(x, op) if *x == i => Some(self.ast[op.kind]), _ => None })
+            else { return Ok(None) };
+        let (bound, body) = (bound.kind.value, body.kind.value);
+        let n = self.check(bound, E::NAT, d)?;
+        let (f, ty) = self.infer(body, d)?;
+        let ty = self.a.zonk(ty)?;
+        let Pi(_, item) = self.a.get(ty) else { return Err("the term of a sum".into()) };
+        let zero = self.a.put(Lit(0))?;
+        let item = self.a.sub(item, zero)?;
+        let g = self.notation(op, if op == "∑" { "Semiring::sum" } else { "Semiring::prod" }, item)?;
+        Ok(Some((self.a.apply(g, &[n, f])?, item)))
+    }
+
+    /// `|x|` was written here.
+    fn bars(&self, i: Index) -> Option<Index> {
+        let X::Call(h, args) = &self.ast[i].kind else { return None };
+        let [x] = args.as_slice() else { return None };
+        (self.name(*h)? == "|x|").then_some(x.kind.value)
+    }
+
+    /// `|x| <= e`, which is `Bound(x, e)`.
+    fn within(&mut self, x: Index, e: Index, d: usize) -> Result<(E, E)> {
+        const HOME: (&str, &str) = ("std::algebra::bound", "Bound");
+        if self.module.library(HOME.0, HOME.1).is_none() { return Err(tactics::err("`|x| <= e` needs `Bound` from `std::algebra::bound`")) }
+        let (x, e, carrier) = self.operands(x, e, None, d)?;
+        let (f, ty) = self.law_at(HOME, carrier)?;
+        let Pi(class, _) = self.a.get(ty) else { return Err("notation arity".into()) };
+        let Ok(instance) = self.algebra_instance(class) else {
+            let ty = self.format_local(carrier, self.ctx.len());
+            return Err(tactics::err(format!("`|x| <= e` needs an ordered ring, and `{ty}` isn't one here")))
+        };
+        Ok((self.a.apply(f, &[instance, x, e])?, self.a.put(Sort(0))?))
     }
 
     /// A count: a number, or a value that has a `Position`.
@@ -362,6 +441,12 @@ impl Elab<'_, '_> {
             && let Some((v, ty)) = self.algebra_op(t, if text == "0" { "zero" } else { "one" })? {
             self.a.attempt(self.module, ty, t, true)?;
             return Ok(Some(v))
+        }
+        // A type variable is no number type unless a class says so.
+        if matches!(self.a.get(head), Var(_)) && self.has_declared() {
+            let ty = self.format_local(t, self.ctx.len());
+            let class = match text { "0" => "Zero", "1" => "One", _ => "Semiring" };
+            return Err(tactics::err(format!("`{ty}` has no number {text}: that takes an instance of `{class}`")))
         }
         Ok(None)
     }

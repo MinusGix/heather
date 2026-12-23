@@ -29,6 +29,8 @@ pub(super) struct Reader {
     /// `+`, `*`, `-` of one argument, and the functions from `Int` and `Nat`.
     operations: [Local; 5],
     zero: Local, one: Local,
+    /// The powers of this ring, as a function.
+    pow: Local,
     pub atoms: Vec<Local>,
     /// Whether to look inside definitions for operations.
     pub unfold: bool,
@@ -48,7 +50,8 @@ impl crate::Module {
     /// What `ring` takes from the library, for a driver that loads on demand.
     pub fn ring_names() -> impl Iterator<Item = String> {
         NAMES.iter().map(|name| format!("{HOME}::{name}"))
-            .chain([CLASS, OF_INT, (OF_INT.0, "Semiring::of_nat_add"), (OF_INT.0, "Semiring::of_nat_mul"), (OF_INT.0, "Semiring::of_nat_one")]
+            .chain([CLASS, OF_INT, (OF_INT.0, "Semiring::of_nat_add"), (OF_INT.0, "Semiring::of_nat_mul"), (OF_INT.0, "Semiring::of_nat_one"),
+                (OF_INT.0, "Semiring::pow_zero"), (OF_INT.0, "Semiring::pow_succ"), (OF_INT.0, "Semiring::pow_add"), (OF_INT.0, "Semiring::pow_mul")]
                 .map(|(home, name)| format!("{home}::{name}")))
             .chain(["std::data::list::core::List", "std::num::int::Int"].map(str::to_owned))
     }
@@ -253,9 +256,14 @@ impl Elab<'_, '_> {
         let S::Global(wanted, _) = self.a.head_args(class).0 else { return Err(err("ring laws arity")) };
         let part = self.a.inherited(self.module, ring.0, ring.1, |id, _| id == wanted)?.ok_or_else(|| err("expected a ring"))?.0;
         let of_int = self.a.put(S::App(f, part))?;
+        let (pow, ty) = self.law_at((CLASS.0, "Semiring::pow"), carrier)?;
+        let S::Pi(class, _) = self.a.get(ty) else { return Err(err("ring laws arity")) };
+        let S::Global(wanted, _) = self.a.head_args(class).0 else { return Err(err("ring laws arity")) };
+        let part = self.a.inherited(self.module, ring.0, ring.1, |id, _| id == wanted)?.ok_or_else(|| err("expected a ring"))?.0;
+        let pow = self.a.put(S::App(pow, part))?;
         let of_nat = self.class_field(ring, "of_nat")?.0;
         let of_nat = self.a.whnf(self.module, of_nat, 0)?;
-        Ok(Some(Reader { carrier, ring, relation, operations: [add, mul, neg, of_int, of_nat], zero, one, atoms: vec![], unfold: false, expand: false,
+        Ok(Some(Reader { carrier, ring, relation, operations: [add, mul, neg, of_int, of_nat], zero, one, pow, atoms: vec![], unfold: false, expand: false,
             seen: HashMap::default(), known: vec![] }))
     }
 
@@ -273,6 +281,10 @@ impl Elab<'_, '_> {
                     let (name, poly) = if i == 0 { ("RAdd", p.add(&q)) } else { ("RMul", p.mul(&q)) };
                     return Ok((self.ring_node(name, &[a, b])?, poly.ok_or_else(large)?))
                 }
+                // A number as the exponent is a product, once definitions are read.
+                if let Some(x) = self.power_of(r, f)? && let Some(law) = self.power_law(r, x, y)? {
+                    return self.lawful(r, t, law, d)
+                }
                 match self.ring_field(r, f)? {
                     Some(2) => {
                         let (a, p) = self.read_ring(r, y, d + 1)?;
@@ -287,15 +299,10 @@ impl Elab<'_, '_> {
                             if matches!(self.a.get(known), S::Lit(_) | S::Zero | S::Succ(_)) { n = known }
                         }
                         if let S::Lit(n) = self.a.get(n) && n > 1 { return Ok((self.ring_number(n.into())?, Poly::constant(n.into()))) }
-                        let law = self.number_law(r, n)?;
-                        if r.expand && let Some((_, ty)) = law {
-                            let Some((_, _, y)) = self.sides(ty)? else { return Err(err("ring laws arity")) };
-                            return self.read_ring(r, y, d + 1)
+                        return match self.number_law(r, n)? {
+                            Some(law) => self.lawful(r, t, law, d),
+                            None => self.ring_leaf(r, t),
                         }
-                        let atoms = r.atoms.len();
-                        let leaf = self.ring_leaf(r, t)?;
-                        if r.atoms.len() > atoms { r.known.extend(law); }
-                        return Ok(leaf)
                     }
                     _ => {}
                 }
@@ -313,20 +320,54 @@ impl Elab<'_, '_> {
         self.ring_leaf(r, x)
     }
 
+    /// A term that a law of the ring says more about.
+    fn lawful(&mut self, r: &mut Reader, t: Local, law: Typed, d: usize) -> Result<Read> {
+        if r.expand {
+            let Some((_, _, y)) = self.sides(law.1)? else { return Err(err("ring laws arity")) };
+            return self.read_ring(r, y, d + 1)
+        }
+        let atoms = r.atoms.len();
+        let leaf = self.ring_leaf(r, t)?;
+        if r.atoms.len() > atoms { r.known.push(law); }
+        Ok(leaf)
+    }
+
+    /// The `x` of a function that takes `n` to `x ^ n` in this ring.
+    fn power_of(&mut self, r: &Reader, f: Local) -> Result<Option<Local>> {
+        let S::App(f, x) = self.a.get(f) else { return Ok(None) };
+        let (S::Global(id, _), S::Global(pow, _)) = (self.a.head_args(f).0, self.a.head_args(r.pow).0) else { return Ok(None) };
+        Ok((id == pow && self.same(f, r.pow)?).then_some(x))
+    }
+
+    /// What `x ^ n` is, by the shape of `n`, unless `n` is a number.
+    fn power_law(&mut self, r: &Reader, x: Local, n: Local) -> Result<Option<Typed>> {
+        let n = self.a.zonk(n)?;
+        let (law, mut args) = match self.a.get(n) {
+            S::Succ(m) => ("pow_succ", vec![m]),
+            S::Zero | S::Lit(0) => ("pow_zero", vec![]),
+            _ => match self.nat_sum(n) { Some((0, args)) => ("pow_add", args), Some((_, args)) => ("pow_mul", args), None => return Ok(None) },
+        };
+        args.insert(0, x);
+        self.semiring_law(r, law, &args).map(Some)
+    }
+
+    /// `m + n` (0) or `mul(m, n)` (1) in `Nat`.
+    fn nat_sum(&mut self, n: Local) -> Option<(usize, Vec<Local>)> {
+        let (S::Global(id, _), args) = self.a.head_args(n) else { return None };
+        let i = [("+", "add"), ("*", "mul")].iter()
+            .position(|&(op, name)| self.module.arith_op(id) == Some(op) || self.module.library("std::num::nat", name) == Some(id))?;
+        Some((i, args.to_vec()))
+    }
+
     /// What `K.of_nat(n)` is, by the shape of `n`.
     fn number_law(&mut self, r: &Reader, n: Local) -> Result<Option<Typed>> {
-        let (S::Global(id, _), args) = self.a.head_args(n) else {
-            let (law, args) = match self.a.get(n) {
-                S::Succ(m) => ("of_nat_succ", vec![m]),
-                S::Zero | S::Lit(0) => ("of_nat_zero", vec![]),
-                S::Lit(1) => ("of_nat_one", vec![]),
-                _ => return Ok(None),
-            };
-            return self.semiring_law(r, law, &args).map(Some)
+        let (law, args) = match self.a.get(n) {
+            S::Succ(m) => ("of_nat_succ", vec![m]),
+            S::Zero | S::Lit(0) => ("of_nat_zero", vec![]),
+            S::Lit(1) => ("of_nat_one", vec![]),
+            _ => match self.nat_sum(n) { Some((0, args)) => ("of_nat_add", args), Some((_, args)) => ("of_nat_mul", args), None => return Ok(None) },
         };
-        let Some(i) = [("+", "add"), ("*", "mul")].iter()
-            .position(|&(op, name)| self.module.arith_op(id) == Some(op) || self.module.library("std::num::nat", name) == Some(id)) else { return Ok(None) };
-        match i { 0 => self.semiring_law(r, "of_nat_add", &args).map(Some), 1 => self.semiring_law(r, "of_nat_mul", &args).map(Some), _ => Ok(None) }
+        self.semiring_law(r, law, &args).map(Some)
     }
 
     fn semiring_law(&mut self, r: &Reader, name: &str, args: &[Local]) -> Result<Typed> {

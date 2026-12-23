@@ -150,6 +150,20 @@ impl Elab<'_, '_> {
         Ok(None)
     }
 
+    /// A type in the context that has its own numbers and gives this operator a
+    /// meaning, so that `0 < 2` could be about it.
+    pub(super) fn numbers_of(&mut self, op: &str) -> Result<Option<String>> {
+        for i in 0..self.ctx.len() as u32 {
+            let ty = self.ctx[self.ctx.len() - 1 - i as usize].1;
+            let (Global(id, _), args) = self.a.head_args(ty) else { continue };
+            let (Some(&a), true) = (args.first(), self.module.families.get(&id).is_some_and(|f| f.class)) else { continue };
+            let a = self.a.shift(a, i + 1)?;
+            if !matches!(self.a.get(a), Var(_)) { continue }
+            if self.declared_here(op, a)?.is_some() && self.declared_here(NUMERAL, a)?.is_some() { return Ok(Some(self.format_local(a, self.ctx.len()))) }
+        }
+        Ok(None)
+    }
+
     // From an instance. The result is the function that the instance names, so
     // `x + y` on `Rat` is `radd(x, y)`, as if it had been written that way.
     fn declared_instance(&mut self, op: &str, carrier: E) -> Result<Option<(E, E)>> {

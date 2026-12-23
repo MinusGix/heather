@@ -1857,6 +1857,8 @@ impl<'a> Elab<'a, '_> {
                 }
             }
             X::Call(..) if let Some((symbol, a, b)) = self.bit_operator(i) => return self.bitwise(symbol, a, b, None, d),
+            X::Call(..) if let Some(found) = self.repeated(i, d)? => return Ok(found),
+            X::Call(h, _) if self.name(*h) == Some("|x|") => return Err(tactics::err("`|x|` alone has no meaning here. `|x| <= e` says that `-e <= x` and `x <= e`")),
             X::Call(..) if let Some((xs, at)) = self.element(i) => return self.indexed(xs, at, d),
             X::Call(h, args) => return self.call(*h, args, true, d),
             _ => return Err("unsupported expression".into()),

@@ -102,6 +102,13 @@ namespace Semiring<K: Semiring> {
         }
     }
 
+    fn prod(n: Nat, f: Nat → K) → K {
+        match n {
+            0 => 1,
+            Succ(m) => prod(m, f) * f(m)
+        }
+    }
+
     fn sum(n: Nat, f: Nat → K) → K {
         match n {
             0 => 0,

@@ -87,6 +87,13 @@ impl Elab<'_, '_> {
         self.format_named(t, names, LENGTH)
     }
 
+    /// A term whose type is plain, so that a numeral can stand for itself.
+    pub(super) fn format_number(&mut self, t: E) -> String {
+        let names = self.context_names(self.ctx.len());
+        let t = self.a.zonk(t).unwrap_or(t);
+        Printer::new(self.module, self.a, Some(self.ast), names).show_as(t, LENGTH, true)
+    }
+
     /// The same, with these names for the context, innermost last.
     pub(super) fn format_named(&mut self, t: E, names: Vec<String>, length: usize) -> String {
         let t = self.a.zonk(t).unwrap_or(t);
@@ -187,13 +194,15 @@ impl<'a> Printer<'a> {
 
     /// The text of a term. If it is longer than `length`, leave out what is
     /// deepest inside it.
-    pub(super) fn show(&mut self, t: E, length: usize) -> String {
+    pub(super) fn show(&mut self, t: E, length: usize) -> String { self.show_as(t, length, false) }
+
+    fn show_as(&mut self, t: E, length: usize, known: bool) -> String {
         let outer = (self.a.levels.fuel, self.a.next_ask);
         (self.a.levels.fuel, self.a.next_ask) = (FUEL, usize::MAX);
         let mut text = String::new();
         for max in [k::nesting::limit(), 16, 12, 9, 7, 5, 4, 3, 2, 1] {
             (self.left, self.deep, self.max) = (length, 0, max);
-            text = self.term(t, 0, false);
+            text = self.term(t, 0, known);
             if self.left > 0 { break }
         }
         (self.a.levels.fuel, self.a.next_ask) = outer;
@@ -473,6 +482,8 @@ impl<'a> Printer<'a> {
         if let Some((op, args)) = self.operation(t).filter(|x| x.0 != declared::NUMERAL)
             && (known || !args.is_empty())
         {
+            // A sign doesn't hide what type a number has.
+            if known && let [x] = args[..] && op == "-" { return (PREFIX, format!("-{}", self.term(x, PREFIX, true))) }
             return self.infix(op, &args);
         }
         let (head, args) = self.a.head_args(t);
@@ -507,6 +518,28 @@ impl<'a> Printer<'a> {
                     let body = self.term(body, 0, false);
                     self.scope.pop();
                     return (0, format!("∃ {name}: {ty_text}, {body}"))
+                }
+                if !self.full && let [_, _, x, y] = args[..] {
+                    const CLASSES: &str = "std::algebra::ring::classes";
+                    if self.is(id, CLASSES, "Semiring::pow") && self.m.library(CLASSES, "Semiring::pow") == Some(id) {
+                        let (own, l, r) = powers("^");
+                        // `-x ^ 2` is `-(x ^ 2)`.
+                        let (x, y) = (self.term(x, l + 1, false), self.term(y, r, true));
+                        return (own, format!("{x} ^ {y}"))
+                    }
+                    if self.is(id, "std::algebra::bound", "Bound") {
+                        let (x, y) = (self.term(x, 0, false), self.term(y, COMPARE + 1, true));
+                        return (COMPARE, format!("|{x}| <= {y}"))
+                    }
+                    if let Lam(_, body) = self.a.get(y) && let Some(op) = [("Semiring::sum", "∑"), ("Semiring::prod", "∏")].into_iter()
+                        .find(|(name, _)| self.is(id, CLASSES, name)).map(|x| x.1) {
+                        let bound = self.term(x, COMPARE + 1, true);
+                        let used = self.mentions(body, 0);
+                        let name = self.bind(self.hint(y), E::NAT, used);
+                        let body = self.term(body, COMPARE + 1, false);
+                        self.scope.pop();
+                        return (NOT, format!("{op} {name} < {bound}, {body}"))
+                    }
                 }
                 (ATOM, self.call(id, ls, &args, known))
             }
@@ -890,7 +923,12 @@ impl<'a> Printer<'a> {
 
     /// Whether this is only a number, so that its text doesn't tell its type.
     fn is_number(&mut self, x: E) -> bool {
-        matches!(self.a.get(x), Lit(_) | Big(_)) || self.word(x).is_some() || self.operation(x).is_some_and(|(_, args)| args.is_empty())
+        matches!(self.a.get(x), Lit(_) | Big(_)) || self.word(x).is_some() || match self.operation(x) {
+            Some((declared::NUMERAL, args)) => matches!(self.a.get(args[0]), Lit(2..) | Big(_)),
+            Some(("-", args)) if let [x] = args[..] => self.is_number(x),
+            Some((_, args)) => args.is_empty(),
+            None => false,
+        }
     }
 
     // The number of a word that could be written as one.
