@@ -91,7 +91,6 @@ impl Arena {
                 Global(id, _) | Rec(id, _) if stop(id) => break,
                 Lam(_, body) if !args.is_empty() => self.sub(body, args.pop().unwrap())?,
                 Global(id, ls) => {
-                    module.request_body(id);
                     if let Some(&Some(body)) = module.definitions.get(id as usize) {
                         self.import(module, body, ls, 0)?
                     } else if let Some(&observation) = module.observations.get(&id)
@@ -139,7 +138,6 @@ impl Arena {
                         asked = true;
                         if let Some(x) = self.ask_head(module, original)? { return Ok(x); }
                     }
-                    module.request_body(id);
                     if let Some(&Some(body)) = module.definitions.get(id as usize) {
                         head = self.import(module, body, ls, 0)?;
                     } else if let Some(&observation) = module.observations.get(&id) {

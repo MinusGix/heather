@@ -205,14 +205,23 @@ fn indexed_rules() {
 
 #[test]
 fn lazy_method_demand() {
+    use heather_elab_v2_arena::{Access, Imports};
+    // The key takes the first three slots.
+    struct Offer;
+    impl Imports for Offer {
+        fn named(&self, name: &str, found: &mut dyn FnMut(u32)) { if name == "Key::read" { found(3) } }
+        fn instances(&self, _: &[String], _: &mut dyn FnMut(u32)) {}
+        fn access(&self, _: u32) -> Access { Access::Open }
+    }
     let mut m = Module::default();
-    m.extend_import(&parse_file("struct Key { n: Nat }"), drop)
-        .unwrap();
-    m.track_imports();
+    m.expect("client", vec![(0, "base".into())], 4, std::sync::Arc::new(Offer));
+    let import = |m: &mut Module, slot, src: &str| m.import_source(slot, "base", |_| Access::Open, &parse_file(src), drop).unwrap();
+    import(&mut m, 0, "struct Key { n: Nat }");
+    m.begin();
     let client = parse_file("fn get(k: Key) -> Nat { k.read() }");
     assert!(m.extend(&client).is_err());
-    assert!(m.missing_imports().contains("Key::read"));
-    m.extend_import(&parse_file("fn Key::read(k: Key) -> Nat { k.n }"), drop)
-        .unwrap();
+    assert_eq!((m.len(), m.take_wanted().into_iter().collect::<Vec<_>>()), (4, vec![3]));
+    import(&mut m, 3, "fn Key::read(k: Key) -> Nat { k.n }");
     m.extend(&client).unwrap();
+    assert_eq!(m.len(), 5);
 }

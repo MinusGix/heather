@@ -8,6 +8,8 @@ pub(super) const MISSING_ARITHMETIC: &str = "this Nat operation needs the arithm
 #[derive(Default)]
 pub(super) struct State {
     pub env: k::Env,
+    /// How many late imports `env` has.
+    late: usize,
     pub omega: Option<NatArithLemmas>,
     pub decreases: Option<decreases::Support>,
     pub order: Option<Order>,
@@ -94,13 +96,8 @@ impl Module {
         Ok(())
     }
 
-    /// Reconstruct one deterministic generated installation at the compact
-    /// offset. The segment loader checks this batch against the pinned rows.
-    pub fn import_support(&mut self, name: &str) -> std::result::Result<Vec<Checked>, Error> {
-        self.load_support(name).map_err(|e| *e)
-    }
-
-    fn load_support(&mut self, name: &str) -> Result<Vec<Checked>> {
+    /// Reconstruct one deterministic generated installation.
+    pub(super) fn load_support(&mut self, name: &str) -> Result<Vec<Checked>> {
         let mut state = self.tactics.take().unwrap_or_default();
         self.sync_tactics_env(&mut state)?;
         match name {
@@ -111,6 +108,7 @@ impl Module {
             _ => return Err("unexpected installation".into()),
         }
         let mut batch = Vec::new();
+        let first = self.count as u32;
         for d in state.pending.drain(..) {
             if let k::Decl::IndBlock(b) = d {
                 let block = decreases::import_ind_block(self.db.get_mut(), &b)?;
@@ -120,19 +118,55 @@ impl Module {
                 let decl = term(self.db.get_mut(), &d)?;
                 let id = self.db.get_mut().add(0, decl, GAS)?;
                 self.count = id as usize + 1;
-                if let Decl::Def(_, body) = decl {
-                    self.definitions.resize(id as usize, None);
-                    self.definitions.push(Some(body));
-                }
+                if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
                 batch.push(Checked::Term(CheckedTerm { decl, univ_params: 0 }));
             }
         }
-        self.derivations.pending.extend(batch.iter().cloned());
+        self.derivations.append(first, &mut batch.clone());
         self.tactics = Some(state);
         Ok(batch)
     }
 
+    /// A slot was filled after later ones. Copies of the prefix have to follow.
+    pub(super) fn arrived_late(&mut self, slot: u32) {
+        self.late.push(slot);
+        if let Some(state) = &mut self.tactics {
+            state.assumptions.take();
+            state.live.take();
+        }
+    }
+
+    /// Add a slot to a copy of the checked prefix. Returns the next slot.
+    pub(super) fn mirror(&self, db: &mut k1_arena::Arena, id: u32) -> k::Result<u32> {
+        if self.is_vacant(id) { db.leave(id + 1); return Ok(id + 1) }
+        replay(db, &self.entry(id)?)
+    }
+
+    /// A disposable copy of the checked prefix.
+    pub(super) fn replica(&self) -> k::Result<k1_arena::Arena> {
+        let mut db = k1_arena::Arena::new(self.intern);
+        let mut id = 0;
+        while id < self.count as u32 { id = self.mirror(&mut db, id)?; }
+        Ok(db)
+    }
+
     pub(super) fn sync_tactics_env(&self, state: &mut State) -> Result<()> {
+        // The fast kernel has checked each definition and checks the finished
+        // proof. Tactics can work without a body that costs too much here.
+        let add = |id, add: &mut dyn FnMut(&k::Decl) -> k::Result<std::ops::Range<u32>>| -> Result<()> {
+            let entry = self.entry(id)?;
+            match add(&entry) {
+                Err(k::Error::Fuel) if let k::Decl::Def { univ_params, ty, .. } = entry => {
+                    add(&k::Decl::Axiom { univ_params, ty })?;
+                }
+                added => { added?; }
+            }
+            Ok(())
+        };
+        for &id in &self.late[state.late..] {
+            if (id as usize) < state.env.len() && state.env.is_vacant(id) { add(id, &mut |d| state.env.fill(id, d, GAS))?; }
+        }
+        state.late = self.late.len();
         while state.env.len() < self.count {
             let id = state.env.len() as u32;
             // Producers distinguish their sealed theorems from axioms
@@ -143,16 +177,10 @@ impl Module {
                 NatArithLemmas::install(&mut state.env)?;
             } else if state.decreases.as_ref().is_some_and(|d| d.acc == id) {
                 state.env.add(&decreases::acc_decl(), GAS)?;
+            } else if self.is_vacant(id) {
+                state.env.leave(id as usize + 1);
             } else {
-                let entry = self.entry(id)?;
-                match state.env.add(&entry, GAS) {
-                    // The fast kernel has checked this definition and checks
-                    // the finished proof. Tactics can work without its body.
-                    Err(k::Error::Fuel) if let k::Decl::Def { univ_params, ty, .. } = entry => {
-                        state.env.add(&k::Decl::Axiom { univ_params, ty }, GAS)?;
-                    }
-                    added => { added?; }
-                }
+                add(id, &mut |d| state.env.add(d, GAS))?;
             }
         }
         Ok(())
@@ -167,6 +195,8 @@ impl Module {
             || decreases::measure_for(ast,root).is_some() { return Err(original) }
         // The proof was found and was too long. Finding it again won't help.
         if original.resource && original.message == LONG_CERTIFICATE { return Err(original) }
+        // It starts again anyway, with what it asked for.
+        if self.settled().is_err() { return Err(original) }
         let cold = self.operations().is_none() && original.message == MISSING_ARITHMETIC;
         let (by, omega, order) = requested(ast, ast[root].span, cold);
         let span = ast[root].span;
@@ -197,7 +227,7 @@ impl Module {
         state.use_order = false;
         state.dispatching = false;
         if result.is_err() && (new_omega || new_order) {
-            state.env = k::Env::default();
+            state.env.truncate(self.count);
             state.pending.clear();
             if new_omega { state.omega = None }
             if new_order { state.order = None }
@@ -211,11 +241,7 @@ impl Module {
         accept: &mut dyn FnMut(Checked)) -> k::Result<std::ops::Range<u32>> {
         // A published arena prefix cannot be rewound. Preflight the entire
         // batch in a disposable arena before touching the checked prefix.
-        let mut db = k1_arena::Arena::new(self.intern);
-        let mut id = 0;
-        while id < self.count as u32 {
-            id = replay(&mut db, &self.entry(id)?)?;
-        }
+        let mut db = self.replica()?;
         let mut inputs = vec![];
         for d in self.tactics.iter().flat_map(|s| &s.pending) {
             replay(&mut db, d)?;
@@ -236,10 +262,7 @@ impl Module {
                 _ => unreachable!(),
             };
             let id = self.db.get_mut().add(params, d, GAS.max(fuel))?;
-            if let Decl::Def(_, body) = d {
-                self.definitions.resize(id as usize, None);
-                self.definitions.push(Some(body));
-            }
+            if let Decl::Def(_, body) = d { self.unfolds(id, body); }
         }
         let range = match decl {
             Checked::Term(d) => {
@@ -266,41 +289,49 @@ pub(super) fn term(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<Decl> {
     })
 }
 
-pub(super) fn replay(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<u32> {
-    use k1_arena::check::{CtorDecl, FieldDecl, IndDecl};
-    fn list(db: &mut k1_arena::Arena, xs: &[k::Expr]) -> k::Result<Vec<k1_arena::ExprId>> {
-        xs.iter().map(|x| db.import(x)).collect()
+/// Bring a declaration into the arena, with other slots for its constants.
+pub(super) fn input(db: &mut k1_arena::Arena, d: &k::Decl, slot: &mut dyn FnMut(u32) -> k::Result<u32>) -> k::Result<Checked> {
+    use k1_arena::{ExprId, check::{CtorDecl, FieldDecl, IndDecl}};
+    type Slot<'a> = &'a mut dyn FnMut(u32) -> k::Result<u32>;
+    fn list(db: &mut k1_arena::Arena, xs: &[k::Expr], slot: Slot<'_>) -> k::Result<Vec<ExprId>> {
+        xs.iter().map(|x| db.import_at(x, slot)).collect()
     }
-    fn fields(db: &mut k1_arena::Arena, fs: &[k::FieldDecl]) -> k::Result<Vec<FieldDecl>> {
+    fn fields(db: &mut k1_arena::Arena, fs: &[k::FieldDecl], slot: Slot<'_>) -> k::Result<Vec<FieldDecl>> {
         fs.iter().map(|f| Ok(match f {
-            k::FieldDecl::Plain(t) => FieldDecl::Plain(db.import(t)?),
+            k::FieldDecl::Plain(t) => FieldDecl::Plain(db.import_at(t, slot)?),
             k::FieldDecl::Rec { member,tele,indices } => FieldDecl::Rec {
-                member: *member, tele: list(db,tele)?, indices: list(db,indices)?,
+                member: *member, tele: list(db,tele,slot)?, indices: list(db,indices,slot)?,
             },
         })).collect()
     }
     Ok(match d {
-        k::Decl::Axiom { univ_params,.. } | k::Decl::Def { univ_params,.. } => {
-            let t = term(db,d)?;
-            // Declarations before this one can have certificates.
-            db.add(*univ_params,t,CERTIFICATE_GAS)? + 1
+        k::Decl::Axiom { univ_params, ty } => Checked::Term(CheckedTerm { decl: Decl::Axiom(db.import_at(ty, slot)?), univ_params: *univ_params }),
+        k::Decl::Def { univ_params, ty, body, reducible } => {
+            let (t, b) = (db.import_at(ty, slot)?, db.import_at(body, slot)?);
+            Checked::Term(CheckedTerm { decl: if *reducible { Decl::Def(t, b) } else { Decl::Theorem(t, b) }, univ_params: *univ_params })
         }
-        k::Decl::CoInd(b) => {
-            let block = CoIndDecl { univ_params: b.univ_params, params: list(db,&b.params)?,
-                indices: list(db,&b.indices)?, sort: b.sort.clone(), fields: fields(db,&b.fields)? };
-            db.add_coind(&block,GAS)?.end
-        }
+        k::Decl::CoInd(b) => Checked::Coind(Box::new(CoIndDecl { univ_params: b.univ_params, params: list(db,&b.params,slot)?,
+            indices: list(db,&b.indices,slot)?, sort: b.sort.clone(), fields: fields(db,&b.fields,slot)? })),
         k::Decl::IndBlock(b) => {
-            let mut block = IndBlock { eta: b.eta, univ_params: b.univ_params, params: list(db,&b.params)?, members: vec![] };
+            let mut block = IndBlock { eta: b.eta, univ_params: b.univ_params, params: list(db,&b.params,slot)?, members: vec![] };
             for m in &b.members {
                 let mut ctors = vec![];
                 for c in &m.ctors {
-                    ctors.push(CtorDecl { fields: fields(db,&c.fields)?, result_indices: list(db,&c.result_indices)? });
+                    ctors.push(CtorDecl { fields: fields(db,&c.fields,slot)?, result_indices: list(db,&c.result_indices,slot)? });
                 }
-                block.members.push(IndDecl { indices: list(db,&m.indices)?, sort: m.sort.clone(), ctors });
+                block.members.push(IndDecl { indices: list(db,&m.indices,slot)?, sort: m.sort.clone(), ctors });
             }
-            db.add_ind(&block,GAS)?.end
+            Checked::Block(block)
         }
+    })
+}
+
+pub(super) fn replay(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<u32> {
+    Ok(match input(db, d, &mut Ok)? {
+        // Declarations before this one can have certificates.
+        Checked::Term(t) => db.add(t.univ_params,t.decl,CERTIFICATE_GAS)? + 1,
+        Checked::Coind(b) => db.add_coind(&b,GAS)?.end,
+        Checked::Block(b) => db.add_ind(&b,GAS)?.end,
     })
 }
 

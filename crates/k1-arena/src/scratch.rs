@@ -61,7 +61,7 @@ impl Arena {
         self.context = checker.ctx;
         reset(&mut self.context, 0);
         let result = result.and_then(|value| {
-            for entry in &self.prefix[base..] {
+            for entry in self.prefix.since(base) {
                 if entry.ty.0 as usize >= self.nodes.len()
                     || entry.body.is_some_and(|b| b.0 as usize >= start)
                 {
@@ -112,9 +112,9 @@ impl Arena {
         // Save the live suffix in topological order. Ordinary declarations
         // already point into the permanent prefix and skip this pass.
         let mut live = Vec::new();
-        if self.prefix[base..].iter().any(|e| e.ty.0 as usize >= start) {
+        if self.prefix.since(base).any(|e| e.ty.0 as usize >= start) {
             let mut needed = vec![false; self.nodes.len() - start];
-            for entry in &self.prefix[base..] {
+            for entry in self.prefix.since(base) {
                 if let Some(i) = (entry.ty.0 as usize).checked_sub(start) {
                     needed[i] = true;
                 }
@@ -189,7 +189,7 @@ impl Arena {
             }
             moved[old.0 as usize - start] = Some(self.push(n.tag, n.operands, &args)?);
         }
-        for entry in &mut self.prefix[base..] {
+        for entry in self.prefix.since_mut(base) {
             if entry.ty.0 as usize >= start {
                 entry.ty = moved[entry.ty.0 as usize - start].ok_or(Error::InvalidBlock)?;
                 if entry.ty.0 as usize >= self.nodes.len() {
