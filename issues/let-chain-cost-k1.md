@@ -1,10 +1,10 @@
 ---
 title: Checking a block of n lets costs far more than n
-status: open
+status: closed
 labels: [elaborator,performance,sharing]
 area: language
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 A block with many `let`s costs far more than its length. Each value here is used twice by later ones:
@@ -33,14 +33,21 @@ exponential.
 
 ## What was at fault
 
+Four walks, all fixed on 2026-12-23:
+
 - The fast kernel remembered the types of closed terms only, so it checked the value of a `let` again at each use.
-  Fixed on 2026-12-23: `infer_value` also remembers open terms, by the environment they are in. A block where each
-  `let` uses the last one twice went from ×62 to ×2.6 for twice the length.
-- Still there: `closed_block` wraps the rest of the block in `(λ _: T. rest)(value)` for each `let`, so everything
-  after it is one binder deeper and is copied. That makes all measures quadratic (`lets in a row` in
-  `crates/k1-corpus/tests/growth.rs`). [[discarded-let-values-nest-binders]] fixed the same thing in the previous
-  toolchain with `(λ _: T. λ b: B. b)(value)(rest)`.
-- The small kernel is [[small-kernel-repeats-shared-terms]].
+  `infer_value` now remembers open terms too, by the environment they are in.
+- `spell_in`, which numbers terms so that the kernel can compare them, did the same. This one made a chain of
+  `match`es cost twice as much with every `let`.
+- `closed_block` wrapped the rest of the block in `(λ _: T. rest)(value)` for each `let`, so everything after it was
+  one binder deeper and was copied. It now writes `(λ _: T. λ x: B. x)(value)(rest)`, which
+  [[discarded-let-values-nest-binders]] did in the previous toolchain.
+- The value of a `let` kept its solved holes, and each use filled them in again, through all the values before it.
+  They are now filled in when the `let` is made.
+
+100 to 800 `let`s of either kind above now cost in proportion to their number. `crates/k1-corpus/tests/growth.rs`
+has them as `word arithmetic` and `choices in a row`. The small kernel still checks a shared part once per use:
+[[small-kernel-repeats-shared-terms]].
 
 [[let-sharing-workarounds-remeasure]] is about the previous kernel, where a `let` became one node.
 

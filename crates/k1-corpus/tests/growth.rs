@@ -62,7 +62,7 @@ const CASES: &[Case] = &[
         join(n, ", ", |i| format!("x{i}: Nat")), join(n, ", ", |_| "y".into()))),
     case("implicit arguments", 10, |n| format!("fn same<A>(x: A, y: A) → A {{ x }}\nfn nest(x: Nat) → Nat {{ {}x{} }}",
         "same(".repeat(n), ", x)".repeat(n))),
-    case("lets in a row", 10, |n| format!("fn lets(x0: Nat) → Nat {{ {} x{n} }}",
+    case("lets in a row", 200, |n| format!("fn lets(x0: Nat) → Nat {{ {} x{n} }}",
         join(n, " ", |i| format!("let x{} = Succ(x{i});", i + 1)))),
     Case { issue: Some(("small-kernel-repeats-shared-terms", &[2])), ..case("lets used twice", 3, |n| format!("fn pair(x: Nat, y: Nat) → Nat {{ x }}\nfn lets(x0: Nat) → Nat {{ {} x{n} }}",
         join(n, " ", |i| format!("let x{} = pair(x{i}, x{i});", i + 1)))) },
@@ -98,8 +98,10 @@ const CASES: &[Case] = &[
     Case { import: "std/order.hthr", ..case("calc", 4, |n| format!("axiom a(n: Nat): Nat;\ntheorem t({}): a(0) == a({n}) {{ calc {{ {} }} }}",
         join(n, ", ", |i| format!("h{i}: a({i}) == a({})", i + 1)),
         join(n, ", ", |i| match i { 0 => "a(0) == a(1) := h0".into(), _ => format!("== a({}) := h{i}", i + 1) }))) },
-    Case { import: "std/data/bitvec/core.hthr", ..case("word arithmetic", 10, |n| format!("fn f(a0, a1: BitVec(64)) → BitVec(64) {{ {} a{} }}",
+    Case { import: "std/data/bitvec/core.hthr", ..case("word arithmetic", 50, |n| format!("fn f(a0, a1: BitVec(64)) → BitVec(64) {{ {} a{} }}",
         join(n, " ", |i| format!("let a{} = BitVec::add(a{}, a{i});", i + 2, i + 1)), n + 1)) },
+    Case { import: "std/data/bitvec/core.hthr", ..case("choices in a row", 50, |n| format!("fn f(a0, a1: BitVec(64)) → BitVec(64) {{ {} a{} }}",
+        join(n, " ", |i| format!("let a{2} = match BitVec::unsigned_lt_bit(a{1}, a{0}) {{ true => BitVec::add(a{0}, a{1}), false => a{0} }};", i, i + 1, i + 2)), n + 1)) },
     Case { import: "std/tactic/bv_decide.hthr", ..case("bv_decide", 4, |n|
         format!("theorem t(x, y: BitVec({n})): BitVec::add(x, y) == BitVec::add(y, x) {{ by bv_decide }}")) },
 ];
@@ -127,6 +129,7 @@ fn measure(case: &Case) -> [Cost; 3] {
             match env.check_metered(d, &mut left) {
                 Ok(_) => { env.add(d, SMALL).unwrap(); }
                 Err(Error::Fuel) => {
+                    left = 0;
                     let Decl::Def { univ_params, ty, .. } = d else { fail("a data type takes too long".into()) };
                     env.add(&Decl::Axiom { univ_params: *univ_params, ty: ty.clone() }, SMALL).unwrap();
                 }

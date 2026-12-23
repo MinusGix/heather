@@ -25,19 +25,26 @@ impl Elab<'_, '_> {
     /// Whether a slot is still what its name means here.
     pub(super) fn shown(&self, id: usize) -> bool { self.lets[id].0.is_some_and(|name| self.visible(name) == Some(id)) }
 
-    fn close_block(&mut self, start: usize, x: E) -> Result<E> {
-        let x = self.closed_block(start, x);
+    fn close_block(&mut self, start: usize, x: E, ty: E) -> Result<E> {
+        let x = self.closed_block(start, x, ty);
         self.lets.truncate(start);
         x
     }
 
-    pub(super) fn closed_block(&mut self, start: usize, mut x: E) -> Result<E> {
+    /// The value `x` of type `ty` after the block's `let`s.
+    pub(super) fn closed_block(&mut self, start: usize, mut x: E, ty: E) -> Result<E> {
+        if self.lets.len() == start { return Ok(x) }
         // Uses share the actual value. Keep even discarded versions and
-        // unused proofs in the term so K1 checks deferred conversions.
-        for &(_, _, v, ty) in self.lets[start..].iter().rev() {
-            let body = self.a.shift(x, 1)?;
-            let f = self.a.put(Lam(ty, body))?;
-            x = self.a.put(App(f, v))?;
+        // unused proofs in the term so K1 checks deferred conversions. In
+        // `(λ _: T. λ x: ty. x)(v)(x)` the rest of the block is under no
+        // binder. Otherwise each `let` would copy everything after it.
+        let after = self.a.shift(ty, 1)?;
+        let same = self.a.put(Var(0))?;
+        let same = self.a.put(Lam(after, same))?;
+        for &(_, _, v, t) in self.lets[start..].iter().rev() {
+            let f = self.a.put(Lam(t, same))?;
+            let f = self.a.put(App(f, v))?;
+            x = self.a.put(App(f, x))?;
         }
         Ok(x)
     }
@@ -63,7 +70,7 @@ impl Elab<'_, '_> {
             }
         };
         self.guessed.truncate(guesses);
-        Ok((self.close_block(start, x)?, ty))
+        Ok((self.close_block(start, x, ty)?, ty))
     }
 
     pub(super) fn statements(&mut self, ss: &[s::StmtId], slots: &mut Vec<usize>, tail: Option<(Index, E)>,
@@ -80,6 +87,9 @@ impl Elab<'_, '_> {
                         else { tail.filter(|&(i, _)| j + 1 == ss.len()
                             && self.name(i) == Some(self.ast[name.kind])).map(|t| t.1) };
                     let (v, t) = self.right_side(value, expected, slots, d)?;
+                    // Each use would fill in the solved holes of the value again,
+                    // and of the values before it.
+                    let (v, t) = (self.a.zonk(v)?, self.a.zonk(t)?);
                     self.note_guess(id, name.kind, expected.is_some(), value);
                     let id = self.define(name.kind, v, t);
                     if binding == s::Binding::Var { slots.push(id); self.vars.push(name.kind); }

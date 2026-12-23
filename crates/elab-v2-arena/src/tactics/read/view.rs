@@ -170,7 +170,8 @@ impl Reader<'_, '_, '_> {
                         }
                     }
                     let Some(arg) = e.args.pop() else { let x = self.t.term(&head)?; return Ok(View::Opaque(x)) };
-                    e.head = self.open(&head, ty, body, &arg, line)?;
+                    // What comes after a `let` is given back as it is.
+                    e.head = if self.t.el.a.get(body) == N::Var(0) { arg } else { self.open(&head, ty, body, &arg, line)? };
                 }
                 N::Var(i) => {
                     let x = self.t.stands_for(&head, i as usize)?;

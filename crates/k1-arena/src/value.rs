@@ -155,7 +155,10 @@ pub(super) struct Values {
     pub partial: HashSet<T>,
     pub gates: HashMap<T, [T; 4]>,
     keys: HashMap<Key, u32>,
-    spelled: HashMap<(E, Ls), u32>,
+    /// The numbers of terms, by environment and by how many of their variables
+    /// are bound inside the term being numbered. One that doesn't mention its
+    /// environment is under the empty one.
+    spelled: HashMap<(E, N, u32), u32>,
     /// Induction hypotheses and corecursive observations as terms over the
     /// eliminator's arguments, by constructor or projection.
     templates: HashMap<u32, Arc<[Option<E>]>>,
@@ -967,8 +970,8 @@ impl Checker<'_> {
             return self.spell(t);
         }
         let ls = self.vm.envs[env.0 as usize].ls;
-        let shared = n.loose_bvars <= cut;
-        if shared && let Some(&k) = self.vm.spelled.get(&(e, ls)) { return Ok(k); }
+        let place = if n.loose_bvars <= cut { (e, self.vm.root(ls), 0) } else { (e, env, cut) };
+        if let Some(&k) = self.vm.spelled.get(&place) { return Ok(k); }
         self.f.tick()?;
         if self.f.enter().is_err() {
             // Unique, and never reused for another occurrence.
@@ -995,7 +998,7 @@ impl Checker<'_> {
         };
         self.f.leave();
         let key = self.vm.key(key)?;
-        if shared { self.vm.spelled.insert((e, ls), key); }
+        self.vm.spelled.insert(place, key);
         Ok(key)
     }
 
