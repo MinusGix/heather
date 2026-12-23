@@ -12,8 +12,6 @@ class Archimedean<A: OrderedField> {
     below_nat: ∀ x: A, ∃ n: Nat, x < A.of_nat(n),
 }
 
-fn half<K: OrderedField>(x: K) → K { x * K.inv(1 + 1, Inr(K.two_pos)) }
-
 namespace OrderedField<K: OrderedField> {
     // The next three hold for an inverse with any proof.
     theorem inv_pos({ x: K }, { h: x < 0 ∨ 0 < x }, hx: 0 < x): 0 < K.inv(x, h) {
@@ -36,39 +34,6 @@ namespace OrderedField<K: OrderedField> {
     theorem inv_congr({ x, y: K }, { hx: x < 0 ∨ 0 < x }, { hy: y < 0 ∨ 0 < y }, same: x ≈ y): K.inv(x, hx) ≈ K.inv(y, hy) {
         by ring(K.mul_inv(x, hx), K.mul_inv(y, hy), same)
     }
-
-    theorem half_pos({ x: K }, h: 0 < x): 0 < half(x) { K.mul_pos(h, K.inv_pos(K.two_pos)) }
-
-    theorem half_add_half(x: K): half(x) + half(x) ≈ x { by ring(K.mul_inv(1 + 1, Inr(K.two_pos))) }
-
-    theorem quarter({ x: K }, h: 0 < x): ∃ q: K, 0 < q ∧ q + q + q + q ≈ x {
-        ⟨half(half(x)), K.half_pos(K.half_pos(h)), by linarith(K.half_add_half(half(x)), K.half_add_half(x))⟩
-    }
-
-    // However large `c` is, some positive `v` keeps `c * v` below `e`.
-    theorem small_factor({ c, e: K }, hc: 0 <= c, he: 0 < e): ∃ v: K, 0 < v ∧ c * v <= e {
-        have pos: 0 < c + 1 := K.add_one_pos(hc);
-        let v := e * K.inv(c + 1, Inr(pos));
-        have pv: 0 < v := K.mul_pos(he, K.inv_pos(pos));
-        have total: (c + 1) * v ≈ e := by ring(K.mul_inv(c + 1, Inr(pos)));
-        ⟨v, pv, by linarith⟩
-    }
-
-    theorem below_both({ x, y: K }, hx: 0 < x, hy: 0 < y): ∃ v: K, 0 < v ∧ v <= x ∧ v <= y {
-        have less: half(x) < x := by linarith(K.half_pos(hx), K.half_add_half(x));
-        match K.lt_split(less, y) {
-            Inl(low) => ⟨half(x), K.half_pos(hx), by linarith, by linarith⟩,
-            Inr(low) => ⟨y, hy, by linarith, by linarith⟩,
-        }
-    }
-
-    // What holds with any `e` to spare holds.
-    theorem le_of_close({ x, y: K }, h: ∀ e: K, 0 < e → x <= y + e): x <= y {
-        K.le_of_not_lt(λ gap => {
-            have pos: 0 < half(x - y) := K.half_pos(K.sub_pos(gap));
-            by linarith(h(_, pos), K.half_add_half(x - y))
-        })
-    }
 }
 
 register sign OrderedField::inv_pos;
@@ -76,3 +41,29 @@ register sign OrderedField::inv_pos;
 register sign OrderedField::inv_neg;
 
 register sign OrderedField::inv_apart;
+
+namespace OrderedField<K: OrderedField> {
+    // However large `c` is, some positive `v` keeps `c * v` below `e`.
+    theorem small_factor(c, e: K, hc: 0 <= c := by sign, he: 0 < e := by sign): ∃ v: K, 0 < v ∧ c * v <= e {
+        let v := e / (c + 1);
+        have pv: 0 < v := by sign;
+        have total: (c + 1) * v ≈ e := by ring;
+        ⟨v, pv, by linarith⟩
+    }
+
+    theorem below_both({ x, y: K }, hx: 0 < x, hy: 0 < y): ∃ v: K, 0 < v ∧ v <= x ∧ v <= y {
+        have less: x / (1 + 1) < x := by linarith;
+        match K.lt_split(less, y) {
+            Inl(low) => ⟨x / (1 + 1), by sign, by linarith, by linarith⟩,
+            Inr(low) => ⟨y, hy, by linarith, by linarith⟩,
+        }
+    }
+
+    // What holds with any `e` to spare holds.
+    theorem le_of_close({ x, y: K }, h: ∀ e: K, 0 < e → x <= y + e): x <= y {
+        K.le_of_not_lt(λ gap => {
+            have pos: 0 < (x - y) / (1 + 1) := by sign;
+            by linarith(h(_, pos))
+        })
+    }
+}

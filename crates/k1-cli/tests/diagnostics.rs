@@ -163,7 +163,7 @@ fn linarith_adds_up_inequalities_of_any_ordered_ring() {
         theorem beside({ x, y: K }, { m, n: Nat }, h: x < y, g: m < n): x <= y ∧ m <= n { ⟨by linarith, by omega⟩ }
         theorem local({ x, y: K }, h: x < y): x < y + 1 { have g: y < y + 1 := by linarith; by linarith }
     }
-    theorem half_way<K: OrderedField>({ e, x, y: K }, h: x <= half(e), g: y < half(e)): x + y < e { by linarith(K.half_add_half(e)) }");
+    theorem half_way<K: OrderedField>({ e, x, y: K }, h: x <= e / (1 + 1), g: y < e / (1 + 1)): x + y < e { by linarith }");
     assert!(ok, "{text}");
     for (theorem, reason) in [
         ("theorem a<K: OrderedRing>({ x, y, z: K }, h: x < y, g: y <= z): z < x { by linarith }",
@@ -248,23 +248,24 @@ fn a_call_can_leave_out_proofs_that_are_in_scope() {
     let dir = Dir::new("scope");
     let lib = format!("{ROOT}/lib");
     let run = |source: &str| {
-        dir.write("main.hthr", &format!("import std::algebra::field;\nimport std::algebra::field::{{half}};\nimport std::core;\nimport std::tactic::ground;\n{source}"));
+        dir.write("main.hthr", &format!("import std::algebra::field;\nimport std::core;\nimport std::tactic::ground;\n{source}"));
         dir.check(&["main.hthr", "--root", &lib, "--cache", &format!("{ROOT}/target/k1-cache")])
     };
     let numbers = "inductive Has(x: Nat): List<Nat> → Sort { Here(xs: List<Nat>): Has(x, Cons(x, xs)), There(y: Nat, xs: List<Nat>, h: Has(x, xs)): Has(x, Cons(y, xs)) }
         fn at(x: Nat, xs: List<Nat>, h: Has(x, xs)) → Nat { x }
         fn takes(n: Nat, h: 0 < n) → Nat { n }
         fn plus(n, m: Nat) → Nat { n + m }
+        theorem factor<K: OrderedField>({ c, e: K }, hc: 0 <= c, he: 0 < e): ∃ v: K, 0 < v ∧ c * v <= e { K.small_factor(c, e) }
         theorem both_sides(n: Nat, h, g: 0 < n): 0 < n + 1 { by omega }
         ";
     let (ok, text) = run(&format!("{numbers}section<K: OrderedField> {{
-        theorem name({{ x: K }}, h: 0 < x): 0 < half(x) {{ K.half_pos }}
-        theorem nested({{ x: K }}, h: 0 < x): 0 < half(half(x)) {{ K.half_pos(K.half_pos) }}
-        theorem taken_apart({{ x, y: K }}, h: 0 < x ∧ y < 1): 0 < half(x) {{ have ⟨pos, small⟩ := h; K.half_pos }}
+        theorem name({{ x: K }}, h: x < 0): 0 < -x {{ K.neg_pos }}
+        theorem nested({{ x: K }}, h: 0 < x): 0 < -(-x) {{ K.neg_pos(K.neg_below) }}
+        theorem taken_apart({{ x, y: K }}, h: x < 0 ∧ y < 1): 0 < -x {{ have ⟨neg, small⟩ := h; K.neg_pos }}
         // `a` starts at `x` too, but nothing goes on from `w`.
         theorem middle({{ x, y, z, w: K }}, a: x < w, h: x < y, g: y < z, b: x < z): x < z {{ K.lt_trans }}
         theorem all_of_it({{ x, y: K }}, h: 0 < x, near: ∀ z: K, 0 < z → z < y): x < y {{ near }}
-        theorem before_a_tactic({{ m, u: K }}, hm: 0 <= m, hu: 0 < u): ∃ v: K, m * v <= u {{ let ⟨v, pv, hv⟩ := K.small_factor(_, _); ⟨v, by linarith⟩ }}
+        theorem before_a_tactic({{ m, u: K }}, hm: 0 <= m, hu: 0 < u): ∃ v: K, m * v <= u {{ let ⟨v, pv, hv⟩ := factor(_, _); ⟨v, by linarith⟩ }}
         fn inverse(x: K, h: x < 0 ∨ 0 < x) → K {{ K.inv(x, _) }}
     }}
     // Any proof will do in a theorem.
@@ -280,7 +281,7 @@ fn a_call_can_leave_out_proofs_that_are_in_scope() {
             "error: `_` stands for a proof of `0 < y`, and nothing in scope proves it\n"),
         ("theorem t<K: OrderedField>({ x, y, z: K }, h: x < y, g: y <= z): x < z { K.lt_trans }", "and nothing in scope proves them together"),
         // `v` depends on which of the two it is.
-        ("theorem t<K: OrderedField>({ m, u: K }, hm: 0 <= m, hu: 0 < u, hw: 0 < m): ∃ v: K, m * v <= u { let ⟨v, pv, hv⟩ := K.small_factor(_, _); ⟨v, by linarith⟩ }",
+        ("theorem t<K: OrderedField>({ m, u: K }, hm: 0 <= m, hu: 0 < u, hw: 0 < m): ∃ v: K, m * v <= u { let ⟨v, pv, hv⟩ := factor(_, _); ⟨v, by linarith⟩ }",
             "both `hw` and `hu` fit `_`, and what follows depends on which it is"),
         // The proof is a part of what the function returns.
         ("fn two(n: Nat, h, g: 0 < n) → Nat { takes(n, _) }", "both `g` and `h` fit `_`, and the proof is a part of this value"),

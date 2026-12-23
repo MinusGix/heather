@@ -15,7 +15,7 @@ namespace Deriv<K: OrderedField + Archimedean>({ d: K → Sort }, { f, p: K → 
             }, λ x y _ _ _ left right => by linarith(left, right), da, db, ab)
         };
         Bound::of_close(λ e he => {
-            let ⟨v, pv, hv⟩ := K.small_factor(K.sub_nonneg(ab), he);
+            let ⟨v, pv, hv⟩ := K.small_factor(b - a, e);
             by linarith(near(v, pv))
         })
     }
@@ -32,7 +32,7 @@ namespace Deriv<K: OrderedField + Archimedean>({ d: K → Sort }, { f, p: K → 
 
     theorem mono(cv: Convex(d), hf: Deriv(d, f, p), hp: ∀ x: K, d(x) → 0 <= p(x), { a, b: K }, da: d(a), db: d(b), ab: a <= b): f(a) <= f(b) {
         K.le_of_close(λ e he => {
-            let ⟨v, pv, hv⟩ := K.small_factor(K.sub_nonneg(ab), he);
+            let ⟨v, pv, hv⟩ := K.small_factor(b - a, e);
             let ⟨t, ht, error⟩ := hf(v, pv);
             have drop: f(a) <= f(b) + v * (b - a) := by_halves(λ x y => f(x) <= f(y) + v * (y - x), ht, cv, λ x y dx dy xy short =>
                 by linarith(error(x, y, y - x, dx, dy, by linarith, short), K.mul_nonneg(hp(x, dx), K.sub_nonneg(xy))),

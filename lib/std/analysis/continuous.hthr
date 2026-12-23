@@ -26,7 +26,7 @@ namespace UnifCont<K: OrderedField>({ d: K → Sort }, { f: K → K }) {
 
     theorem of_lipschitz({ l: K }, hf: Lipschitz(d, f, l)): UnifCont(d, f) {
         λ e he => {
-            let ⟨v, pv, hv⟩ := K.small_factor(hf.left, he);
+            let ⟨v, pv, hv⟩ := K.small_factor(l, e);
             Nearby::map(Nearby::within(pv), λ x y h dx dy hxy small => by linarith(hf.right(x, y, h, dx, dy, hxy), K.mul_le(small, hf.left)))
         }
     }

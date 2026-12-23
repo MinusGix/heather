@@ -61,12 +61,11 @@ theorem UnifCont::zero_of_nested<K: OrderedField + CauchyComplete>(
     have dx: Interval(a, b, x) := SeqConverges::inside(hx, λ n => (inside(n)).left);
     have zero: Bound(f(x), 0) := Bound::of_close(λ e he => {
         let ⟨t, ht, near⟩ := hf(e, he);
-        let ⟨i, near_x⟩ := hx(half(t), K.half_pos(ht));
-        let ⟨j, narrow⟩ := close(half(t), K.half_pos(ht));
+        let ⟨i, near_x⟩ := hx(t / (1 + 1), by sign);
+        let ⟨j, narrow⟩ := close(t / (1 + 1), by sign);
         let n := i + j;
         let near_lo := near_x(n, by omega);
         let near_hi := narrow(n, by omega);
-        have sum: half(t) + half(t) ≈ t := K.half_add_half(t);
         let from_lo := near(lo(n), x, t, (inside(n)).left, dx, by linarith(near_lo, near_hi), K.le_refl(t));
         let from_hi := near(hi(n), x, t, (inside(n)).right, dx, by linarith(near_lo, near_hi), K.le_refl(t));
         by linarith(from_lo, from_hi, signs(n))
@@ -92,7 +91,7 @@ namespace Bracket<K: OrderedField>({ a, b: K }, { f: K → K }, { c: K }) {
     {
         let ⟨lo, hi, inside, signs, narrow⟩ := h;
         have wide: 0 < hi - lo := by linarith;
-        have ⟨q, pos, quarter⟩ := K.quarter(wide);
+        let q := (hi - lo) / K.of_nat(4);
         have ⟨z, near, apart⟩ := hf(lo + q, hi - q, 0, by linarith, by linarith, by linarith);
         let less := K.mul_congr(hc, K.refl(K.pow(c, n) * (b - a)));
         match apart {
@@ -128,8 +127,8 @@ theorem UnifCont::ivt_nonconst<K: OrderedField + Archimedean + CauchyComplete>(
     high: 0 <= f(b),
 ): ∃ x: K, Interval(a, b, x) ∧ f(x) ≈ 0
 {
-    have three: 0 < K.one + 1 + 1 := by linarith;
-    have ⟨c, pos, hc⟩ := K.quarter(three);
+    have some: ∃ c: K, 0 < c ∧ c + c + c + c ≈ 1 + 1 + 1 := ⟨(1 + 1 + 1) / K.of_nat(4), by sign, by ring⟩;
+    have ⟨c, pos, hc⟩ := some;
     have small: c < 1 := by linarith;
     have first: Bracket(a, b, f, c, 0) := Bracket { lo: a, hi: b, inside: by linarith, signs: by linarith, narrow: by linarith };
     let g := Bracket::after(apart, hc, first);

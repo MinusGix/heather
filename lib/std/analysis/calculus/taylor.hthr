@@ -99,7 +99,7 @@ theorem reciprocal_taylor_remainder(x: Rat, n: Nat, h: Apart(rsub(rone(), x), rz
 fn inv_factorial<K: OrderedField>(i: Nat) → K {
     match i {
         0 => 1,
-        Succ(m) with (ih) => ih * K.inv(K.of_nat(Succ(m)), Inr(K.of_nat_succ_pos(m))),
+        Succ(m) with (ih) => ih / K.of_nat(Succ(m)),
     }
 }
 
@@ -118,12 +118,11 @@ namespace taylor_term<K: OrderedField>({ a: K }) {
 
     theorem deriv({ d: K → Sort }, { m: K }, small: Bounded(d, λ x => x - a, m), i: Nat): Deriv(d, taylor_term(a, Succ(i)), taylor_term(a, i)) {
         have shift: Deriv(d, λ x => x - a, λ _ => 1) := Deriv::linear(λ x y => by ring);
-        have cancel: K.of_nat(Succ(i)) * K.inv(K.of_nat(Succ(i)), Inr(K.of_nat_succ_pos(i))) ≈ 1 := K.mul_inv(_, _);
         let u: K → Sort := λ x => Bound(x, m);
         have power: Deriv(u, λ x => K.pow(x, Succ(i)), λ x => pow_slope(x, Succ(i))) := Deriv::pow(⟨small.left, λ x hx => hx⟩, Succ(i));
         have size: Bounded(u, λ x => pow_slope(x, Succ(i)), pow_slope(m, Succ(i))) := Bounded::pow_slope(⟨small.left, λ x hx => hx⟩, Succ(i));
         let whole := Deriv::chain(shift, power, small.right, Bounded::constant(1), size);
-        Deriv::congr(Deriv::scale(inv_factorial(Succ(i)), whole), λ x _ => K.refl(_), λ x _ => by ring(cancel))
+        Deriv::congr(Deriv::scale(inv_factorial(Succ(i)), whole), λ x _ => K.refl(_), λ x _ => by ring)
     }
 }
 

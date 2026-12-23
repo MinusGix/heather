@@ -54,8 +54,8 @@ namespace SeqConverges<K: OrderedField> {
 
     theorem cauchy({ xs: Nat → K }, { x: K }, h: SeqConverges(xs, x)): CauchySeq(xs) {
         λ e he => {
-            let ⟨j, near⟩ := h(half(e), K.half_pos(he));
-            ⟨j, λ m n hm hn => by linarith(near(m, hm), near(n, hn), K.half_add_half(e))⟩
+            let ⟨j, near⟩ := h(e / (1 + 1), by sign);
+            ⟨j, λ m n hm hn => by linarith(near(m, hm), near(n, hn))⟩
         }
     }
 
@@ -65,15 +65,15 @@ namespace SeqConverges<K: OrderedField> {
 
     theorem add({ xs, ys: Nat → K }, { x, y: K }, hx: SeqConverges(xs, x), hy: SeqConverges(ys, y)): SeqConverges(λ n => xs(n) + ys(n), x + y) {
         λ e he => {
-            let near := Eventually::and(hx(half(e), K.half_pos(he)), hy(half(e), K.half_pos(he)));
-            Eventually::map(near, λ n near => by linarith(K.half_add_half(e)))
+            let near := Eventually::and(hx(e / (1 + 1), by sign), hy(e / (1 + 1), by sign));
+            Eventually::map(near, λ n near => by linarith)
         }
     }
 
     theorem scale({ xs: Nat → K }, { x: K }, c: K, hx: SeqConverges(xs, x)): SeqConverges(λ n => c * xs(n), c * x) {
         λ e he => {
             have hc: Bound(c, c * c + 1) := Bound::square_add_one(c);
-            let ⟨v, pv, hv⟩ := K.small_factor(Bound::nonneg(hc), he);
+            let ⟨v, pv, hv⟩ := K.small_factor(c * c + 1, e);
             Eventually::map(hx(v, pv), λ n near => by linarith(Bound::mul(hc, near)))
         }
     }
@@ -88,8 +88,8 @@ namespace SeqConverges<K: OrderedField> {
 
     theorem le({ xs, ys: Nat → K }, { x, y: K }, hx: SeqConverges(xs, x), hy: SeqConverges(ys, y), h: ∀ n: Nat, xs(n) <= ys(n)): x <= y {
         K.le_of_close(λ e he => {
-            let ⟨j, near⟩ := Eventually::and(hx(half(e), K.half_pos(he)), hy(half(e), K.half_pos(he)));
-            by linarith(near(j, by omega), h(j), K.half_add_half(e))
+            let ⟨j, near⟩ := Eventually::and(hx(e / (1 + 1), by sign), hy(e / (1 + 1), by sign));
+            by linarith(near(j, by omega), h(j))
         })
     }
 
@@ -135,10 +135,10 @@ theorem OrderedField::pow_mul_le<K: OrderedField>({ c, e, w: K }, hc: 0 <= c, h1
 
 theorem OrderedField::small_power<K: OrderedField + Archimedean>({ c, e: K }, w: K, hc: 0 <= c, h1: c < 1, he: 0 < e): ∃ n: Nat, K.pow(c, n) * w <= e {
     have hd: 0 < e - c * e := by linarith(K.mul_pos(K.sub_pos(h1), he));
-    let ⟨n, hn⟩ := K.below_nat(w * K.inv(e - c * e, Inr(hd)));
+    let ⟨n, hn⟩ := K.below_nat(w / (e - c * e));
     have enough: w <= K.of_nat(n) * (e - c * e) := by linarith(
         K.mul_le(K.le_of_lt(hn), K.le_of_lt(hd)),
-        K.mul_congr(K.refl(w), K.mul_inv(e - c * e, Inr(hd))),
+        (by ring: w / (e - c * e) * (e - c * e) ≈ w),
     );
     ⟨n, OrderedField::pow_mul_le(hc, h1, he, n, by linarith)⟩
 }
@@ -156,7 +156,7 @@ namespace Contraction<K: OrderedField>({ f: K → K }, { c: K }) {
 
     theorem converges({ xs: Nat → K }, { x: K }, hf: Contraction(f, c), hx: SeqConverges(xs, x)): SeqConverges(λ n => f(xs(n)), f(x)) {
         λ e he => {
-            let ⟨v, pv, hv⟩ := K.small_factor(hf.nonneg, he);
+            let ⟨v, pv, hv⟩ := K.small_factor(c, e, hf.nonneg);
             Eventually::map(hx(v, pv), λ n near => by linarith(hf.closer(near)))
         }
     }
@@ -189,17 +189,16 @@ theorem Contraction::cauchy<K: OrderedField + Archimedean>({ f: K → K }, { c: 
     let xs := Contraction::orbit(f, x);
     let d := (f(x) - x) * (f(x) - x) + 1;
     have first: Bound(f(x) - x, d) := Bound::square_add_one(f(x) - x);
-    have rest: 0 < 1 - c := K.sub_pos(hf.lt_one);
-    let r := K.inv(1 - c, Inr(rest));
-    let w := d * r;
-    have total: c * w + d ≈ w := by ring(K.mul_inv(1 - c, Inr(rest)));
-    have hw: 0 <= w := K.mul_nonneg(Bound::nonneg(first), K.le_of_lt(K.inv_pos(rest)));
+    have small: c < 1 := hf.lt_one;
+    let w := d / (1 - c);
+    have total: c * w + d ≈ w := by ring;
+    have hw: 0 <= w := by sign;
     λ e he => {
-        let ⟨j, small⟩ := OrderedField::small_power(w, hf.nonneg, hf.lt_one, K.half_pos(he));
+        let ⟨j, small⟩ := OrderedField::small_power(w, hf.nonneg, hf.lt_one, (by sign: 0 < e / (1 + 1)));
         let inside := Contraction::tail(hf, Contraction::ball(hf, first, hw, total), j);
-        have near: ∀ n: Nat, j <= n → Bound(xs(n) - xs(j), half(e)) :=
-            λ n hn => Eventually::at(λ n => Bound(xs(n) - xs(j), half(e)), hn, λ k => by linarith(inside(k)));
-        ⟨j, λ m n hm hn => by linarith(near(m, hm), near(n, hn), K.half_add_half(e))⟩
+        have near: ∀ n: Nat, j <= n → Bound(xs(n) - xs(j), e / (1 + 1)) :=
+            λ n hn => Eventually::at(λ n => Bound(xs(n) - xs(j), e / (1 + 1)), hn, λ k => by linarith(inside(k)));
+        ⟨j, λ m n hm hn => by linarith(near(m, hm), near(n, hn))⟩
     }
 }
 

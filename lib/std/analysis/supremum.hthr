@@ -62,10 +62,9 @@ namespace EventuallyBelow<K: OrderedField>({ xs: Nat → K }, { d: K }, { n: Nat
 theorem EventuallyBelow::located<K: OrderedField>({ xs: Nat → K }, h: CauchySeq(xs)): UpperLocated(EventuallyBelow(xs)) {
     λ a b ab => {
         // A quarter of the gap on each side of one member.
-        let d := half(half(b - a));
-        have pos: 0 < d := K.half_pos(K.half_pos(K.sub_pos(ab)));
+        let d := (b - a) / K.of_nat(4);
+        have pos: 0 < d := by sign;
         let ⟨n, near⟩ := h(d, pos);
-        have quarter: d + d + d + d ≈ b - a := by linarith(K.half_add_half(half(b - a)), K.half_add_half(b - a));
         have inside: a + d < b - d := by linarith;
         match K.lt_split(inside, xs(n)) {
             Inl(low) => Inr(⟨xs(n) - d, EventuallyBelow::member(n, by omega, near), by linarith⟩),

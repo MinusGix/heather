@@ -76,9 +76,9 @@ namespace SumNear<K: OrderedField + Archimedean>({ d: K → Sort }, { f: K → K
 
     theorem cauchy(cv: Convex(d), hf: UnifCont(d, f), { x, y: K }, dx: d(x), dy: d(y), xy: x <= y): CauchySeq(λ n => riemann_sum(f, n, x, y)) {
         λ e he => {
-            let ⟨u, pu, hu⟩ := K.small_factor(K.sub_nonneg(xy), K.half_pos(he));
+            let ⟨u, pu, hu⟩ := K.small_factor(y - x, e / (1 + 1));
             let ⟨c, j, near⟩ := SumNear::exists(cv, hf, pu, dx, dy, xy);
-            ⟨j, λ m n hm hn => by linarith(near(m, hm), near(n, hn), K.half_add_half(e))⟩
+            ⟨j, λ m n hm hn => by linarith(near(m, hm), near(n, hn))⟩
         }
     }
 }
@@ -164,7 +164,7 @@ namespace HasIntegral<K: OrderedField>({ f: K → K }, { a, b, u: K }) {
     // The sums up to a multiple of the width give the integral.
     theorem of_near(ab: a <= b, h: ∀ e: K, 0 < e → SumNear(f, e, a, b, u)): HasIntegral(f, a, b, u) {
         λ e he => {
-            let ⟨v, pv, hv⟩ := K.small_factor(K.sub_nonneg(ab), he);
+            let ⟨v, pv, hv⟩ := K.small_factor(b - a, e);
             Eventually::map(h(v, pv), λ n near => by linarith)
         }
     }
@@ -276,12 +276,10 @@ theorem HasIntegral::adjacent<K: OrderedField + Archimedean + Max>(
 ): HasIntegral(f, a, b, l + r)
 {
     λ e he => {
-        let d := half(half(e));
-        have pd: 0 < d := K.half_pos(K.half_pos(he));
-        have quarter: d + d + d + d ≈ e := by linarith(K.half_add_half(half(e)), K.half_add_half(e));
+        let d := e / K.of_nat(4);
+        have pd: 0 < d := by sign;
         have ab: a <= b := K.le_trans(az, zb);
-        have width: 0 <= (b - a) + (b - a) := by linarith;
-        let ⟨u, pu, hu⟩ := K.small_factor(width, pd);
+        let ⟨u, pu, hu⟩ := K.small_factor((b - a) + (b - a), d);
         let ⟨g, near⟩ := SumNear::everywhere(hf, pu, ab);
         let parts := Eventually::and(near(a, z, K.le_refl(a), az, zb), near(z, b, az, zb, K.le_refl(b)));
         let whole := near(a, b, K.le_refl(a), ab, K.le_refl(b));
