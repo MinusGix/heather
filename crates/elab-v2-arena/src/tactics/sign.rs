@@ -479,6 +479,12 @@ impl Elab<'_, '_> {
         self.missing_sign(s, sign, x, d, 0).map(err)
     }
 
+    fn negates(&mut self, s: &Signs, x: Local) -> Result<bool> {
+        let S::App(f, _) = self.a.get(x) else { return Ok(false) };
+        let neg = self.order_field(&s.o, "neg")?.0;
+        Ok(self.a.equal_within(self.module, f, neg))
+    }
+
     fn missing_sign(&mut self, s: &mut Signs, sign: Sign, x: Local, d: usize, depth: usize) -> Result<String> {
         // A rule that ends with just this says it best, and of those the one
         // that got furthest.
@@ -493,6 +499,8 @@ impl Elab<'_, '_> {
                 }
                 let Some(ty) = missing else { return Ok(None) };
                 let rank = (own == sign, known);
+                // In `1 - c` it isn't the sign of `c` that somebody forgot.
+                if let Some((_, part)) = el.sign_of(s, ty)? && el.negates(s, part)? && !el.negates(s, x)? { return Ok(None) }
                 if best.as_ref().is_some_and(|b| b.0 >= rank) { return Ok(None) }
                 let text = if let Some((sign, x)) = el.sign_of(s, ty)? { el.missing_sign(s, sign, x, d, depth + 1)? } else {
                     let ty = el.format_local(ty, el.ctx.len());

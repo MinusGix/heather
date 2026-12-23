@@ -224,6 +224,8 @@ fn division_finds_out_that_a_number_is_apart_from_zero() {
         ("theorem t<K: OrderedField>(x, y: K, h: ¬(y ≈ 0)): x / y ≈ x / y { K.refl(_) }", "nothing here says that `y` is above or below 0\n"),
         ("fn f<K: OrderedField>(a, b, c: K, ha: 0 < a, hb: 0 <= b) → K { c / (a * b) }",
             "nothing here says that `b` is above or below 0, only that it is not below 0\n"),
+        // It isn't the sign of `c` that is missing.
+        ("fn f<K: OrderedField>(c: K, h: 0 <= c) → K { 1 / (1 - c) }", "nothing here says that `1 + -c` is above or below 0\n"),
         ("fn f<K: OrderedField>(x: K) → K { x / 0 }", "this is 0, and 0 has no inverse\n"),
         ("fn f<K: OrderedField>(n: Nat) → K { 1 / K.of_nat(n) }", "nothing here proves `0 < n`\n"),
         ("fn f<K: OrderedRing>(x: K, h: 0 < x) → K { x⁻¹ }", "no class gives `⁻¹` a meaning for `K`"),
