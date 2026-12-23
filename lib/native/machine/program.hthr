@@ -1,0 +1,283 @@
+// From a program to bytes: what each routine changes, its code, and where each one lies.
+// docs/native/compiler-design.md, section 10, explains it.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import std::num::nat::{ sub };
+import std::data::bitvec::core;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Act;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import self::flow;
+import self::laid;
+import self::frame;
+import self::convention;
+import self::ins;
+import self::words;
+import self::facts;
+import self::select;
+import self::shows;
+import self::chosen;
+import self::landed;
+import self::across;
+import self::selected;
+import self::know;
+import self::calling;
+import self::assign;
+import self::plan;
+import self::routine;
+import self::called;
+import self::finished;
+import x86::Thread::Calls;
+import x86::Thread::Placed;
+import x86::Std::BitVec;
+import x86::Std::List;
+import self::callee;
+import self::x86;
+import native::machine::does::{ Native::Does };
+import self::place;
+import x86::Thread::Asm;
+import x86::Thread::Follow;
+import x86::Thread::Path;
+import x86::Std::Nat;
+import std::data::list::list::{ map, nth_map_some };
+import native::program;
+import native::native;
+import self::target;
+import self::encoded;
+import self::parts;
+import self::called_back;
+
+namespace Native {
+    // ## What each routine changes
+    fn listed(n: Nat) → (Nat → List<Nat>) → List<List<Nat>> {
+        match n {
+            Zero => λ _ => Nil,
+            Succ(_) with (rest) => λ f => Cons(f(0), rest(λ i => f(Succ(i))))
+        }
+    }
+
+    fn nth_list(xs: List<List<Nat>>) → Nat → List<Nat> {
+        match xs {
+            Nil => λ _ => Nil,
+            Cons(x, _) with (rest) => λ i => match i {
+                Zero => x,
+                Succ(i) => rest(i)
+            }
+        }
+    }
+
+    // Those of the `n` numbers from `k` on that are in `xs`, each once.
+    fn numbers_in(xs: List<Nat>, n: Nat) → Nat → List<Nat> {
+        match n {
+            Zero => λ _ => Nil,
+            Succ(_) with (rest) => λ k => way(within(k, xs), Cons(k, rest(Succ(k))), rest(Succ(k)))
+        }
+    }
+
+    // `sums` says what is known of the routines that `x` calls.
+    fn summary_of(conv: Routine → Convention, sums: Routine → Summary, x: Part) → Summary {
+        let e := edges(conv(x.f), x.f.params, x.f.ways);
+        let seen := see(sums, x.code)(param_descs(e, x.f.params));
+        let back := listed(len(x.f.ways))(λ l => sent_to(seen.sent, l));
+        Summary::mk(numbers_in(seen.wrote, len(e.areas))(0), nth_list(back))
+    }
+
+    fn nothing_known → Summary { Summary::mk(Nil, λ _ => Nil) }
+
+    fn sums_from(parts: List<Part>, known: List<Summary>) → Routine → Summary { λ f => if_there(nth(known, part_number(parts)(f)), nothing_known) }
+
+    fn same_nats(xs: List<Nat>) → List<Nat> → Bool {
+        match xs {
+            Nil => λ ys => match ys {
+                Nil => true,
+                Cons(_, _) => false
+            },
+            Cons(x, _) with (rest) => λ ys => match ys {
+                Nil => false,
+                Cons(y, ys) => and_then(same(x, y), rest(ys))
+            }
+        }
+    }
+
+    // For the first `n` ways.
+    fn same_backs(n: Nat) → (a, b: Nat → List<Nat>) → Bool {
+        match n {
+            Zero => λ _ _ => true,
+            Succ(_) with (rest) => λ a b => and_then(same_nats(a(0))(b(0)), rest(λ i => a(Succ(i)), λ i => b(Succ(i))))
+        }
+    }
+
+    fn same_summaries(parts: List<Part>) → (a, b: List<Summary>) → Bool {
+        match parts {
+            Nil => λ _ _ => true,
+            Cons(x, _) with (rest) => λ a b => match a {
+                Nil => false,
+                Cons(s, a) => match b {
+                    Nil => false,
+                    Cons(t, b) => and_then(and_then(same_nats(s.wrote)(t.wrote), same_backs(len(x.f.ways))(s.back, t.back)), rest(a, b))
+                }
+            }
+        }
+    }
+
+    // Each round looks at every routine once more, until nothing new comes out.
+    fn settle(conv: Routine → Convention, parts: List<Part>, rounds: Nat) → List<Summary> → List<Summary> {
+        match rounds {
+            Zero => λ known => known,
+            Succ(_) with (rest) => λ known => {
+                let next := map(parts, summary_of(conv, sums_from(parts, known)));
+                way(same_summaries(parts)(known, next), known, rest(next))
+            }
+        }
+    }
+
+    fn any_calls(parts: List<Part>) → Bool {
+        match parts {
+            Nil => false,
+            Cons(x, _) with (rest) => match calls_in(x.code) {
+                Nil => rest,
+                Cons(_, _) => true
+            }
+        }
+    }
+
+    // Without calls, one look is enough. With them, each round but the last finds a buffer
+    // that some routine changes, or goes one call further.
+    fn all_buffers(parts: List<Part>) → Nat {
+        match parts {
+            Nil => 2,
+            Cons(x, _) with (rest) => Succ(len(own_areas(x.f.params)(0)) + rest)
+        }
+    }
+
+    fn summaries(conv: Routine → Convention, parts: List<Part>) → List<Summary> {
+        let first := map(parts, summary_of(conv, λ _ => nothing_known));
+        way(any_calls(parts), settle(conv, parts, all_buffers(parts))(first), first)
+    }
+
+    // ## Each routine
+    struct Made {
+        ok: Bool,
+        f: Routine,
+        done: Finished,
+        calls: List<Routine>
+    }
+
+    fn not_made → Made { Made::mk(false, Routine::mk(0, Nil, Nil), Finished::mk(false, Native::Flow::go(0), Native::Flow::go(0), 0), Nil) }
+
+    // The word code of a routine.
+    fn pick(conv: Routine → Convention, sums: Routine → Summary, x: Part) → Picked { select_all(sums, changing((sums(x.f)).wrote), edges(conv(x.f), x.f.params, x.f.ways), x.f.params, x.f.ways, x.code) }
+
+    fn finish(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, x: Part) → Finished { finish_with(conv, plans(x, pick(conv, sums, x)), conv(x.f), x.f.params, x.f.ways, pick(conv, sums, x)) }
+
+    // The tests that belong to one routine: its plan, its convention, that it changes and
+    // gives back what its callers think, and that its slots are less than 2 GiB.
+    fn made_ok(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, x: Part) → Bool {
+        let it := sums(x.f);
+        let done := finish(conv, sums, plans, x);
+        and_then(done.ok, and_then(of_regs(conv(x.f)), and_then(all_may(changing(it.wrote), (pick(conv, sums, x)).wrote), and_then(same_backs(len(x.f.ways))(back_areas(sums, conv(x.f), x.f.params, x.f.ways, x.code), it.back), leb(Succ(8 * done.slots), pow(2, 31))))))
+    }
+
+    fn make(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, x: Part) → Made { Made::mk(made_ok(conv, sums, plans, x), x.f, finish(conv, sums, plans, x), calls_in(x.code)) }
+
+    fn all_made(ms: List<Made>) → Bool {
+        match ms {
+            Nil => true,
+            Cons(m, _) with (rest) => and_then(m.ok, rest)
+        }
+    }
+
+    // ## The whole program
+    fn made_size(m: Made) → Nat { routine_size(m.done, m.f.ways) }
+
+    // Where the routine with this number starts, when the first one is at `at_`.
+    fn start_from(ms: List<Made>) → Nat → Nat → Nat {
+        match ms {
+            Nil => λ at_ _ => at_,
+            Cons(m, _) with (rest) => λ at_ i => match i {
+                Zero => at_,
+                Succ(i) => rest(at_ + made_size(m), i)
+            }
+        }
+    }
+
+    // The routines one after another. `to` says where each one is.
+    fn lines_from(to: Routine → Nat, ms: List<Made>) → Nat → List<AsmLine> {
+        match ms {
+            Nil => λ _ => Nil,
+            Cons(m, _) with (rest) => λ at_ => append(routine_lines(Site::mk(at_, to), m.done, m.f.ways), rest(at_ + made_size(m)))
+        }
+    }
+
+    fn made_at(parts: List<Part>, ms: List<Made>, f: Routine) → Made { if_there(nth(ms, part_number(parts)(f)), not_made) }
+
+    fn layout_of(conv: Routine → Convention, sums: Routine → Summary, parts: List<Part>, ms: List<Made>) → Layout { Layout::mk(conv, sums, λ f => (made_at(parts, ms, f)).done.slots, λ f => start_from(ms)(0, part_number(parts)(f))) }
+
+    // What the compiler makes of a program. If `ok` is false, a test didn't pass, and the
+    // bytes mean nothing.
+    struct Compiled {
+        ok: Bool,
+        // The processors that the bytes are for.
+        target: Target,
+        bytes: List<Byte>,
+        // For each routine: its convention, the buffers that it changes and gives back, its
+        // words of stack, and where it starts in the bytes.
+        layout: Layout,
+        // The routines that each one calls.
+        calls: Routine → List<Routine>
+    }
+
+    // `plans` chooses the registers. Nothing is assumed of it: each plan is tested. So a
+    // plan may come from anywhere.
+    fn compile_with(target: Target, conv: Routine → Convention, plans: Part → Picked → Plan, parts: List<Part>) → Compiled {
+        let sums := sums_from(parts, summaries(conv, parts));
+        let ms := map(parts, make(conv, sums, plans));
+        let layout := layout_of(conv, sums, parts, ms);
+        let lines := lines_from(layout.start, ms)(0);
+        Compiled::mk(and_then(all_made(ms), well_encoded(target, lines)), target, bytes_of_lines(lines), layout, λ f => (made_at(parts, ms, f)).calls)
+    }
+
+    // Our own choice of registers.
+    fn choose_plan(conv: Routine → Convention, x: Part, picked: Picked) → Plan {
+        let e := edges(conv(x.f), x.f.params, x.f.ways);
+        plan_flow(conv, picked.code)(λ l => wanted(e.ends(l))).given_(e.ends).plan(e.start)
+    }
+
+    fn compile(target: Target, conv: Routine → Convention, parts: List<Part>) → Compiled { compile_with(target, conv, choose_plan(conv), parts) }
+
+    // The convention that every routine has if nobody says otherwise.
+    fn usual_convention(f: Routine) → Convention { system_v(f.ways) }
+
+    fn compile_native(target: Target, parts: List<Part>) → Compiled { compile(target, usual_convention, parts) }
+
+    // The words of stack that a call of a routine needs below its own slots, when calls go
+    // this many levels deep.
+    fn room(c: Compiled, depth: Nat) → Routine → Nat { room_below(c.calls, c.layout.slots, depth) }
+
+    // The routines call each other, but none can call itself. So the room is the same however
+    // deep one looks.
+    fn no_recursion(c: Compiled, parts: List<Part>) → Bool {
+        let n := len(parts);
+        let once := room(c, n);
+        let again := room(c, Succ(n));
+        match parts {
+            Nil => true,
+            Cons(x, _) with (rest) => and_then(same(again(x.f), once(x.f)), rest)
+        }
+    }
+}

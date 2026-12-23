@@ -132,4 +132,13 @@ namespace Native {
     }
 
     fn routine_lines(at_: Site, f: Finished, ways: Ways()) → List<AsmLine> { whole_lines(at_, f.slots, f.flow, many_ways(ways), len(ways)) }
+
+    // How long it is, wherever it lies.
+    fn routine_size(f: Finished, ways: Ways()) → Nat { code_size(lines_of(stack_by(AluOp::sub, f.slots))) + (flow_length(f.flow) + code_size(all_lines(returns(f.slots, many_ways(ways), len(ways))(0)))) }
+
+    theorem routine_sized(at_: Site, f: Finished, ways: Ways()): code_size(routine_lines(at_, f, ways)) = routine_size(f, ways) {
+        let size := code_size(lines_of(stack_by(AluOp::sub, f.slots)));
+        let rs := returns(f.slots, many_ways(ways), len(ways))(0);
+        chain(size_append(_, _), map_eq(λ(n: Nat) => size + n, _, _, both_sums(_, _, _, _, lines_sized(step_size, λ t => code_size(lines_of([compare_code(t)])), code_of_step(at_), λ t => lines_of([compare_code(t)]), λ t => t.cond, λ i k => step_sized(at_, i, k), λ t => Refl(), f.flow)(size, starts(rs)(size + flow_length(f.flow)), Some(0)), Refl())))
+    }
 }

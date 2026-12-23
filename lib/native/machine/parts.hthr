@@ -51,7 +51,7 @@ namespace Native {
     }
 
     // Which part a routine is, counted from 0. For one that isn't there it is one too far.
-    fn place_of(parts: List<Part>) → Routine → Nat {
+    fn part_number(parts: List<Part>) → Routine → Nat {
         match parts {
             Nil => λ _ => 0,
             Cons(x, _) with (rest) => λ f => match the_code(x, f) {
@@ -102,12 +102,12 @@ namespace Native {
         }
     }
 
-    theorem place_right(parts: List<Part>, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), h: program_of(parts)(f) = Some(c)): nth(parts, place_of(parts)(f)) = Some(Part::mk(f, c)) {
+    theorem place_right(parts: List<Part>, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), h: program_of(parts)(f) = Some(c)): nth(parts, part_number(parts)(f)) = Some(Part::mk(f, c)) {
         match parts generalizing (h) {
             Nil => false_elim(none_is_some(_, h)),
             Cons(x, parts) with (ih) => {
                 have by_code: ((o: Option<Native::Code(f.ways, Table::of_list(f.params))>) → the_code(x, f) = o → or_later(o, program_of(parts)(f)) = Some(c) → nth(Cons(x, parts), match o {
-                    None => Succ(place_of(parts)(f)),
+                    None => Succ(part_number(parts)(f)),
                     Some(_) => 0
                 }) = Some(Part::mk(f, c))) := λ o => match o {
                     None => λ _ h => ih(h),

@@ -240,15 +240,17 @@ namespace Native {
         }
     }
 
-    theorem place_size<I, C, S>(own: Rights, base: Linear, { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) }, z: Sizes<I, C, S>(own, base, m, w), f: Native::Flow<I, C>): SizeIs(place(z.ins, z.test, z.lines, w.test, w.cond, f), flow_size(z.ins, z.test, f)) {
+    theorem lines_sized<I, C>(ins: I → Nat, test: C → Nat, lines: Nat → I → Code, test_lines: C → Code, cond: C → Cond, ins_right: (i: I) → (k: Nat) → code_size(lines(k, i)) = ins(i), test_right: (c: C) → code_size(test_lines(c)) = test(c), f: Native::Flow<I, C>): SizeIs(place(ins, test, lines, test_lines, cond, f), flow_size(ins, test, f)) {
         match f {
             go(l) => λ k to next => way_size(is_next(next, l), _, _, _, _, Refl(), Refl()),
-            run(i, _) with (rest) => λ k to next => both_sums(_, _, _, _, z.ins_right(i, k), rest(_, to, next)),
-            branch(c, a, b) with (yes, no) => λ k to next => chain(both_sums(_, _, _, _, z.test_right(c), arms_size_right(_, w.cond(c), _, _, _, _, yes, no, _, to, next)), add_assoc_r(_, _, _)),
+            run(i, _) with (rest) => λ k to next => both_sums(_, _, _, _, ins_right(i, k), rest(_, to, next)),
+            branch(c, a, b) with (yes, no) => λ k to next => chain(both_sums(_, _, _, _, test_right(c), arms_size_right(_, cond(c), _, _, _, _, yes, no, _, to, next)), add_assoc_r(_, _, _)),
             block(_, _) with (first, then) => λ k to next => both_sums(_, _, _, _, first(k, _, Some(0)), then(_, to, next)),
             repeat(_) with (body) => λ k to next => body(k, _, next_in(next))
         }
     }
+    theorem place_size<I, C, S>(own: Rights, base: Linear, { m: Machine<I, C, S> }, { w: Written<I, C, S>(own, m) }, z: Sizes<I, C, S>(own, base, m, w), f: Native::Flow<I, C>): SizeIs(place(z.ins, z.test, z.lines, w.test, w.cond, f), flow_size(z.ins, z.test, f)) { lines_sized(z.ins, z.test, z.lines, w.test, w.cond, z.ins_right, z.test_right, f) }
+
 
     // ## The parts are joined
     fn NextAt(next: Option<Nat>, to: Nat → Nat, end: Nat) → Sort {
