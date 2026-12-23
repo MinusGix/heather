@@ -34,7 +34,8 @@ statement and then checks the proof against it. Four things follow.
   neighbouring steps can't disagree about it, and nothing compares them.
 - The relation comes from the elaborated statement and not from the symbol. If
   `<=` means `rLe` on the rationals, the relation of the step is `rLe`.
-- A relation without a symbol can be used by name. `_` stands for the end above:
+- A relation without a symbol can be used by name. In every step after the
+  first, `_` in the statement stands for the end above:
 
   ```heather
   theorem same_rest(m, a, b, c: Nat, h: ModEq(m, a, b), g: ModEq(m, b, c)): ModEq(m, a, c) {
