@@ -364,7 +364,7 @@ fn build_object() {
     assert_eq!(result.status.code(), Some(1));
     assert!(String::from_utf8(result.stderr).unwrap().contains("install cc or gcc"));
     assert!(run(&["build", &source.0, "--obj", &obj.0, "--export", "missing"], false)
-        .contains("unknown export"));
+        .contains("has no function"));
     assert!(run(&["build", &source.0, "--obj", &obj.0, "--header", &obj.0, "--export", "add"], false)
         .contains("distinct"));
     assert!(run(&["build", &source.0, "--obj", &source.0, "--export", "add"], false)
