@@ -127,6 +127,7 @@ own types: `Init`, `Init/Basic`, `Std/Nat`, `Std/Int`, `Std/Fin`, `Std/BitVec`,
 | `deriving DecidableEq` | a written-out comparison | see `DecidableEq` above |
 | `-` and `?` in names | `_` and `_opt` | Heather's names don't allow them |
 | names that are Heather keywords | `_` added | the same |
+| a table joined as `(a ++ b) ++ c` | `append(a, append(b, c))` | the same list, without taking each element through every `append` |
 | `Σ` types, `Set₁` | `Sigma(\|x: A\| …)`, `Sort(1)` | Heather's spelling |
 | `&&` and `\|\|` without brackets | brackets as upstream's Lean groups them | to be sure of the grouping |
 | arguments that upstream infers from a hidden type | `_` | the same |
