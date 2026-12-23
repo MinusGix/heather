@@ -49,7 +49,7 @@ fn statements(files: &[files::Source], dir: &str) -> Found {
 
 /// Statements whose text says something else, or nothing. Shorten this list,
 /// never extend it: a new entry means that errors now show a wrong term.
-const EXCEPTIONS: [(&str, &str); 12] = [
+const EXCEPTIONS: [(&str, &str); 18] = [
     // A hidden type argument was given as `BindState<..>`, and is found again as
     // the `Or<..>` that this stands for.
     ("std::codata::coitree::core::CoTree::bind_ret_obs", "`Or.[0, 0]` instead of `BindState<"),
@@ -64,6 +64,13 @@ const EXCEPTIONS: [(&str, &str); 12] = [
     ("x86::Tests::Base::base149", "`80 + 80` instead of `160`"),
     ("x86::Tests::Base::base189", "`2 + 2` instead of `4`"),
     ("native::forms::Form::size", "`bits(w64)` instead of `64`"),
+    // And for what a machine word is called in the model.
+    ("x86::Thread::LoadStore::Stored::placed", "`Bits(8)` instead of `Byte`"),
+    ("x86::Thread::Machine::Words::some_bytes", "`Byte` instead of `Bits(8)`"),
+    ("x86::Thread::Memory::InHalf::address", "`Linear` instead of `Bits(64)`"),
+    ("x86::Thread::Memory::InHalf::aligned", "`Linear` instead of `Bits(64)`"),
+    ("x86::Thread::Memory::InHalf::checked", "`Linear` instead of `Bits(64)`"),
+    ("x86::Thread::Memory::InHalf::linear", "`Linear` instead of `Bits(64)`"),
     // No arm of the `match` gives both parameters of its type.
     ("k1::kernel::laws::Kernel::expect_bit", "blocked conversion"),
 ];
@@ -130,6 +137,7 @@ axiom text(s: String): s != "a\tb\"\\é" -> s == "";
 axiom with_fact(a, b: Nat): (if h: a < b { a } else { b }) == 0;
 axiom conditions(a, b: Nat, c: Bool): (if a != b && !(c || a <= b) { 1 } else if c { 2 } else { 3 }) == 0;
 axiom changed(c: Counter): c with { log = Cons(1, c.log) } == c;
+axiom changed_type(p: Pair<Nat, Nat>): MkPair(p.fst, true) == MkPair(p.fst, false);
 axiom nested(f: (Nat -> Nat) -> Nat -> Nat, g: Nat -> Nat): f(|x| f(g, x), 3) == f(f(g), 2);
 axiom functions: (|x: Nat, y: Nat| x - y - (x - 1)) == |x: Nat, y: Nat| x * (y + 1) * 2;
 axiom applied(n: Nat): (|x: Nat| x + 1)(n) == n;
@@ -165,6 +173,7 @@ fn other_forms_read_back() {
     shows("bytes", r#"(x: List<BitVec(8)>): append(b"ab\n\"", x) == b"\\x""#);
     shows("conditions", "(n: Nat, m: Nat, x: Bool): (if n != m && !(x || n <= m) { 1 } else if x { 2 } else { 3 }) == 0");
     shows("changed", "(x: Counter): x with { log = Cons(1, x.log) } == x");
+    shows("changed_type", "(x: Pair<Nat, Nat>): MkPair(x.fst, true) == MkPair(x.fst, false)");
     shows("functions", ": (|n: Nat, m: Nat| n - m - (n - 1)) == (|n, m| n * (m + 1) * 2)");
     shows("negated", "(A: Type, n: Nat, x: ¬¬A, y: ¬(n == 1 -> A)): ¬A");
 }

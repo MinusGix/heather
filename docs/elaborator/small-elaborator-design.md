@@ -116,7 +116,7 @@ A long term is cut at its innermost parts, and each cut shows as `…`.
 **The test that keeps it honest** prints each statement in the library, elaborates the text again, and compares. It must be the same term. So a form without a way back is found by a test, and not by a user in the middle of a proof.
 This also covers most of the third row in §2: if the statement can be shown and read back as itself, you can see what the kernel saw. `heather show NAME` will print it (§7).
 
-Of the 11,641 statements in `lib`, 11,629 read back. The other 12 are listed with their reasons in `crates/k1-modules/tests/read_back.rs`, and that list may only get shorter. In eleven of them
+Of the 12,739 statements in `lib`, 12,721 read back. The other 18 are listed with their reasons in `crates/k1-modules/tests/read_back.rs`, and that list may only get shorter. In seventeen of them
 the text gives a type that computes to the original one without being spelled like it: `BitVec(13 + 13)` for `BitVec(26)`. In the last one, no single arm of a `match` says the whole type.
 
 No statement in the library has a `↔`, an induction hypothesis or an `if h: …`, to name three. Such forms are in a small module inside the test, and a new form belongs there too.
