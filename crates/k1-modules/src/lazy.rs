@@ -352,6 +352,7 @@ impl<'a> Index<'a> {
                 let slot = slot + j as u32;
                 let form = Form {
                     params: if main || left == 1 { form.params.clone() } else { vec![] },
+                    generic: if main || left == 1 { form.generic } else { 0 },
                     lends: form.lends.clone().filter(|_| main),
                     instance: form.instance,
                 };

@@ -186,7 +186,7 @@ fn lazy_bound_signature_and_registry() {
         let Decl::Def { univ_params, ty, body, .. } = d else { panic!() };
         client.import_term(slot, name, &form, |db| Ok((*univ_params, k1_arena::check::Decl::Def(db.import(ty)?, db.import(body)?)))).unwrap();
     };
-    term(&mut client, 4, "fallback", &rows[2], Form { params, ..Form::default() });
+    term(&mut client, 4, "fallback", &rows[2], Form { params, generic: 1, ..Form::default() });
     client.begin();
     let theorem = "theorem imported: fallback(2) == 0 = Refl();";
     let start = client.len();
