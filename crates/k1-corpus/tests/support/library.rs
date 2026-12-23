@@ -1,4 +1,4 @@
-use heather_syntax_v2::{Ast, DeclId, Item};
+use heather_syntax_v2::{Ast, DeclId, Item, Surface};
 use std::collections::BTreeSet;
 
 // Count the promoted declarations and theorems, including K1 helpers.
@@ -28,7 +28,13 @@ pub fn named_items<'a>(ast: &'a Ast<'_>) -> Vec<(String, &'a Item)> {
                 Item::Axiom(..) => panic!("axiom in library"),
                 _ => panic!("unexpected declaration"),
             };
-            out.push((format!("{prefix}{}", ast[header.name.kind]), item));
+            // `fn A::f` is `f` in the namespace `A`.
+            let owner = ast.syntax.iter().find_map(|s| match s {
+                Surface::Qualifier(n, path) if *n == header.name => Some(path.as_slice()),
+                _ => None,
+            }).unwrap_or_default();
+            let name = owner.iter().chain([&header.name]).map(|n| ast[n.kind]).collect::<Vec<_>>().join("::");
+            out.push((format!("{prefix}{name}"), item));
         }
     }
     let mut items = Vec::new();
