@@ -7,25 +7,29 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 
 ## Evidence
 - `sum` over a list of bytes is 92 bytes of machine code, and `sum_right` says that calling them returns `sum(xs)`, wherever the code, the stack and the buffer are.
-- 57 of the 69 routines in `lib/native/examples` compile.
-- `sum`, `memchr`, `memcmp`, `memcpy`, binary search and division at every width were each called 200,000 times from C, with the same answers and with all registers that C wants back unchanged.
+- `twice_right` says the same for a routine that calls another, and `fibonacci_room` how much stack a recursive one needs: two words for each level.
+- 62 of the 69 routines in `lib/native/examples` compile, among them all five with calls.
+- `sum`, `memchr`, `memcmp`, `memcpy`, binary search, division at every width and `twice` were each called 200,000 times from C, with the same answers and with all registers that C wants back unchanged. `fibonacci`, `side` and `add_up` ran for all small arguments.
 - For the byte loops the code takes 1.5 to 3 times as long as gcc `-O2` without vectors, and for binary search 5.6 times. Most of the difference is in the code that arrives: loops are there two or three times.
 
 ## Remaining
-- Refused: calls (5 routines), counting bits (3), tables of constants (2), and `sort` and `planned`, which the reader reads twice.
+- Refused: counting bits (3), tables of constants (2), and `sort` and `planned`, which the reader reads twice.
+- The reader also makes a call for each result, so a callee that changes a buffer and gives back a word can't be called.
 - More than six words of arguments, or eight of results.
 - No theorem yet that there is always a plan for the registers. All refusals of the examples have one of the reasons above.
-- No object file. The bytes were loaded by a test program.
+- Words that live across a call always go to the stack, and a last call isn't a jump.
 - Nothing follows the processor model yet.
+- Object files are written in a session of their own.
 
 ## Decision
-Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md), each with a recommendation. The one that helps most now is 12: the reader should make one loop for all values of a loop.
+None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-Calls. "How calls fit in" in section 10 of the [design](../docs/native/compiler-design.md) has the plan. Start with `Frame` and `Home` in `lib/native/machine/frame.hthr` and `called.hthr`: let a routine use room below its frame, and prove `sum_right` again. Then the call as a word instruction.
+One loop, and one call, for all results: `lib/native/read.hthr`, with the [issue](../issues/native-reader-one-loop-for-all-values.md). Done when `sort_native` and `planned_native` compile and `sum` has one loop. Then measure again.
 
 ## Handoff
-- `lib/native/machine/`: `select` and `selected` (words), `plan` (guess), `assign` (test and proof), `place` and `laid` (jumps), `encoded` (bytes), `called` (the frame and the return), `finished` and `compiled` (the whole).
-- After that: the slot plan that always passes, as theorem. Then tables, object files.
+- `lib/native/machine/`: `select` and `selected` (words), `plan` (guess), `assign` (test and proof), `place` and `laid` (jumps), `encoded` (bytes), `called` (the frame and the return), `finished` (one routine).
+- Calls: `convention` (what a routine changes and keeps), `across` (what a call means to the caller), `callee` and `called_back` (that the call instruction does this), `parts` (a program and its stack), `program` (`compile`) and `compiled` (the theorem).
+- After the reader: the slot plan that always passes, as theorem. Then tables.
 - [[native-reader-one-loop-for-all-values]], [[x86-import-changes-number-operators]] and [[constructor-pattern-depends-on-loaded-modules]] came up on the way.
 - To see bytes or listings, write a definition and print it: `scripts/capped target/release/examples/print lib target/k1-cache FILE NAME,NAME` (`crates/k1-bench/examples/print.rs`).
