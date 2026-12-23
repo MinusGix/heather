@@ -56,6 +56,10 @@ theorem part_le(a, b, x: Nat, e: a + b == x): a <= x { by omega }
 namespace BitVec {
     theorem below(n: Nat, x: BitVec(n)): toNat(x) < std::num::nat::pow(2, n) { toNat_lt_pow(x) }
 
+    // What a literal holds, without computing with powers of two: the value
+    // of a word as a sum doubles the work for every bit.
+    theorem literal_value(j, n, x: Nat, small: leb(Succ(x), std::num::nat::pow(2, j)) == true, fits: leb(j, n) == true): x == toNat(ofNat(x, n := n)) { nflip(toNat_ofNat(n, x, le_trans(Succ(x), std::num::nat::pow(2, j), std::num::nat::pow(2, n), le_of_leb(Succ(x), std::num::nat::pow(2, j), small), Nat::large_power(j, n, fits)))) }
+
     theorem literal_known(n, k: Nat): Or::<And::<k < std::num::nat::pow(2, n), toNat(ofNat(k, n := n)) == k>, std::num::nat::pow(2, n) <= k> { fits_or_not(k, std::num::nat::pow(2, n), toNat(ofNat(k, n := n)), toNat_ofNat_mod(n, k)) }
 
     theorem add_known(n: Nat, x, y: BitVec(n)): Or::<And::<toNat(x) + toNat(y) < std::num::nat::pow(2, n), toNat(add(x, y)) == toNat(x) + toNat(y)>, And::<std::num::nat::pow(2, n) <= toNat(x) + toNat(y), toNat(add(x, y)) + std::num::nat::pow(2, n) == toNat(x) + toNat(y)>> { sum_known(toNat(add(x, y)), std::num::nat::pow(2, n), toNat(x), toNat(y), overflow_weight(n, carry_out(x, y, false)), carry_out(x, y, false), toNat_lt_pow(add(x, y)), toNat_add_bits(x, y, false), Refl()) }

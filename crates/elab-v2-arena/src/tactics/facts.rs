@@ -26,10 +26,16 @@ const CASES: usize = 64;
 /// Steps for reducing a term to arithmetic. Most terms that take more aren't.
 const SHORT: u64 = 50_000;
 const ROUNDS: usize = 256;
+/// How many definitions deep to look for arithmetic.
+const NAMES: usize = 8;
 /// Unknown `i` is `Const(FIRST - i)` while the problem is read.
 const FIRST: u32 = u32::MAX;
 /// Stands for the proof of a case while the case is read.
 const CASE: u32 = FIRST - (1 << 21);
+
+/// Literal `i` whose value a theorem gives is `Const(VALUE - i)` until the
+/// proof is done.
+const VALUE: u32 = FIRST - (1 << 22);
 
 /// What makes a theorem apply.
 #[derive(Clone, Copy, PartialEq)]
@@ -175,6 +181,10 @@ struct Unknown {
     literal: Option<Vec<u64>>,
 }
 
+/// A term with a small value, and the proof of `value == term`. The kernel
+/// would take long to compute it.
+struct Value { term: E, value: u64, proof: E }
+
 /// A linear relation between the unknowns, and its proof.
 #[derive(Clone)]
 struct Known { claim: E, proof: E }
@@ -195,6 +205,7 @@ struct Problem<'a> {
     domains: &'a [E],
     universes: u16,
     unknowns: Vec<Unknown>,
+    values: Vec<Value>,
     module: &'a super::super::Module,
     fields: [Option<u32>; 2],
     cases: usize,
@@ -239,21 +250,115 @@ impl Problem<'_> {
     /// The value of a closed number, from the kernel that computes with
     /// literals of any size.
     fn value(&self, t: &E) -> Option<E> {
-        let value = self.module.db.borrow_mut().evaluate(self.universes, t, &mut k::Fuel::new(GAS)).ok()?;
-        matches!(*value, Zero | Succ(_) | NatLit(_) | NatBig(_)).then_some(value)
+        let (mut t, mut over, mut fuel) = (t.clone(), 0u64, k::Fuel::new(GAS));
+        // It can come one successor at a time, as the length of a list does.
+        loop {
+            let value = self.module.db.borrow_mut().evaluate(self.universes, &t, &mut fuel).ok()?;
+            match &*value {
+                Succ(x) => (t, over) = (x.clone(), over + 1),
+                Zero => return Some(NatLit(over).expr()),
+                NatLit(n) => return n.checked_add(over).map(|n| NatLit(n).expr()),
+                NatBig(_) if over == 0 => return Some(value),
+                _ => return None,
+            }
+        }
+    }
+
+    /// A word's literal, for which a theorem says what it holds.
+    fn stated_value(&mut self, t: &E, value: u64) -> Option<E> {
+        let at = self.values.iter().position(|v| v.term == *t).or_else(|| {
+            let [to_nat, of_nat] = ["BitVec::toNat", "BitVec::ofNat"].map(|name| self.module.library("std::data::bitvec::core", name));
+            let law = self.module.library("std::data::bitvec::facts", "BitVec::literal_value")?;
+            let (width, word) = self.signature.pair(t, to_nat)?;
+            let (_, x) = self.signature.pair(word, of_nat)?;
+            let written = matches!(**x, NatLit(m) if m == value) || matches!(**x, Zero);
+            let (NatLit(n), true) = (&**width, written) else { return None };
+            let j = u64::from(u64::BITS - value.leading_zeros());
+            if j > *n { return None }
+            let yes = truth(&self.env.decl(law).ok()?.ty)?;
+            let proof = Const(law, vec![]).expr().apps([NatLit(j).expr(), width.clone(), x.clone(), yes.clone(), yes]);
+            self.values.push(Value { term: t.clone(), value, proof });
+            Some(self.values.len() - 1)
+        })?;
+        Some(Const(VALUE - at as u32, vec![]).expr())
+    }
+
+    /// The value that stands for a term, if `t` is one of `values`.
+    fn valued(&self, t: &E) -> Option<&Value> {
+        if let Const(i, _) = **t { VALUE.checked_sub(i).and_then(|i| self.values.get(i as usize)) } else { None }
+    }
+
+    /// A relation with literals for those terms.
+    fn plain(&self, t: &E) -> k::Result<E> {
+        if let Some(v) = self.valued(t) { return Ok(NatLit(v.value).expr()) }
+        Ok(t.map(&mut (), |_, x, _| self.plain(x), |_, l| Ok(l.clone()))?.expr())
+    }
+
+    /// From a proof about the values to one about the terms, one at a time.
+    fn along_values(&self, mut proof: E, claim: &E) -> k::Result<E> {
+        // `at` picks what to show for each value that occurs.
+        fn show(p: &Problem<'_>, t: &E, depth: u32, at: &dyn Fn(usize, u32) -> E) -> k::Result<E> {
+            if let Const(i, _) = **t && p.valued(t).is_some() { return Ok(at((VALUE - i) as usize, depth)) }
+            Ok(t.map(&mut (), |_, x, d| show(p, x, depth + d, at), |_, l| Ok(l.clone()))?.expr())
+        }
+        for (i, v) in self.values.iter().enumerate() {
+            let there = std::cell::Cell::new(false);
+            let goal = show(self, &up(claim, 2)?, 0, &|j, depth| match j.cmp(&i) {
+                std::cmp::Ordering::Less => self.values[j].term.clone(),
+                std::cmp::Ordering::Equal => { there.set(true); var(1 + depth as usize) }
+                std::cmp::Ordering::Greater => NatLit(self.values[j].value).expr(),
+            })?;
+            if !there.get() { continue }
+            let same = Id(Nat.expr(), NatLit(v.value).expr(), var(0)).expr();
+            proof = J(Lam(Nat.expr(), Lam(same, goal).expr()).expr(), proof, v.proof.clone()).expr();
+        }
+        Ok(proof)
+    }
+
+    /// What a definition says for these arguments.
+    fn unfolded(&self, t: &E) -> Result<Option<E>> {
+        let (head, args) = t.spine();
+        let Const(id, ls) = &**head else { return Ok(None) };
+        let k::Kind::Def(body) = &self.env.decl(*id)?.kind else { return Ok(None) };
+        let mut fuel = k::Fuel::new(GAS);
+        let mut t = fuel.levels(body, ls)?;
+        for (i, x) in args.iter().enumerate() {
+            let Lam(_, b) = &*t else { return Ok(Some(t.apps(args[i..].iter().cloned()))) };
+            t = fuel.sub(b, x)?;
+        }
+        Ok(Some(t))
+    }
+
+    /// Whether this is arithmetic or a term that a theorem is about, maybe
+    /// after some more names.
+    fn about(&mut self, t: &E, d: usize) -> Result<bool> {
+        let mut t = t.clone();
+        for _ in 0..NAMES {
+            if self.linear(&t, d)?.is_some() || self.applied(Use::Term, &t, None)?.is_some() { return Ok(true) }
+            match self.unfolded(&t)? { Some(next) => t = next, None => return Ok(false) }
+        }
+        Ok(false)
     }
 
     fn number(&mut self, t: &E, d: usize) -> Result<E> {
         if d > 200 { return Err(Error::kernel(k::Error::Fuel, "omega: exhausted fuel or structural limit")) }
-        if let Some(t) = self.linear(t, d)? { return Ok(t) }
-        if t.loose_bvars() == 0 && let Some(value) = self.value(t) {
+        if t.loose_bvars() == 0 && !matches!(**t, Zero | NatLit(_) | NatBig(_)) && let Some(value) = self.value(t) {
             // A large one keeps its spelling. Few proofs need its value.
-            let large = match &*value { NatLit(n) if *n > LARGE => vec![*n], NatBig(n) => n.clone(), _ => return self.number(&value, d + 1) };
+            let large = match &*value {
+                NatLit(n) if *n > LARGE => vec![*n],
+                NatBig(n) => n.clone(),
+                NatLit(n) if let Some(x) = self.stated_value(t, *n) => return Ok(x),
+                _ => return self.number(&value, d + 1),
+            };
             return Ok(self.unknown(t.clone(), None, Some(large)))
         }
+        if let Some(t) = self.linear(t, d)? { return Ok(t) }
         if self.unknowns.iter().any(|u| u.term == *t) || self.applied(Use::Term, t, None)?.is_some() {
             return Ok(self.unknown(t.clone(), None, None))
         }
+        // A name for something known, such as a measure. Reducing it all the
+        // way would unfold what is known as well.
+        if let Some(t) = self.unfolded(t)? && self.about(&t, d)? { return self.number(&t, d + 1) }
         let reduced = match self.env.whnf_in(self.universes, self.domains, t, SHORT) {
             Ok(x) => super::super::omega::predecessors(&x, self.env, &mut k::Fuel::new(GAS))?,
             Err(k::Error::Fuel | k::Error::Depth) => t.clone(),
@@ -270,7 +375,7 @@ impl Problem<'_> {
         }
         if let Some((a, b)) = self.signature.pair(t, Some(self.signature.mul)) {
             let (a, b) = (self.number(a, d + 1)?, self.number(b, d + 1)?);
-            let literal = |t: &E| matches!(**t, Zero | NatLit(_));
+            let literal = |t: &E| matches!(**t, Zero | NatLit(_)) || self.valued(t).is_some();
             return Ok(if literal(&a) || literal(&b) { Some(binary(self.signature.mul, a, b)) } else { None })
         }
         Ok(Some(match &**t {
@@ -392,11 +497,13 @@ impl Problem<'_> {
         let mut telescope = vec![Nat.expr(); n];
         for (i, x) in known.iter().enumerate() { telescope.push(numbered(&x.claim, &used, i)?) }
         let goal = numbered(goal, &used, known.len())?;
-        match self.laws.prove(&telescope, &goal, GAS) {
+        let plain = telescope.iter().map(|t| self.plain(t)).collect::<k::Result<Vec<_>>>()?;
+        match self.laws.prove(&plain, &self.plain(&goal)?, GAS) {
             Ok(k::Decl::Def { body, .. }) => {
                 let mut args = used.iter().map(|&i| up(&self.unknowns[i].term, under)).collect::<k::Result<Vec<_>>>()?;
                 args.extend(known.iter().map(|x| x.proof.clone()));
-                Ok(needed(&body, args)?)
+                let (proof, claim, args) = needed(&body, &telescope, &goal, args)?;
+                Ok(self.along_values(proof, &claim)?.apps(args))
             }
             Ok(_) => Err(err("omega expected a proof").into()),
             Err(OmegaError::Unproved(values)) => Err(Failure::Fits(values.into_iter().flatten()
@@ -410,22 +517,27 @@ impl Problem<'_> {
     }
 }
 
-/// A function of all these arguments, applied only to those that it uses.
-fn needed(f: &E, args: Vec<E>) -> k::Result<E> {
-    let (mut doms, mut body) = (vec![], f.clone());
+/// A proof of `goal` over a telescope, over only those entries that it uses,
+/// with what it proves and the arguments for them.
+fn needed(f: &E, telescope: &[E], goal: &E, args: Vec<E>) -> k::Result<(E, E, Vec<E>)> {
+    let (mut doms, mut body, mut claim) = (vec![], f.clone(), goal.clone());
     for _ in &args {
         let Lam(a, b) = &*body else { return Err(k::Error::Mismatch) };
         doms.push(a.clone());
         body = b.clone();
     }
     let mut kept = vec![];
-    for (dom, x) in doms.into_iter().zip(args).rev() {
-        if mentions(&body, 0) {
-            body = Lam(dom, body).expr();
+    for ((dom, shown), x) in doms.into_iter().zip(telescope).zip(args).rev() {
+        if mentions(&body, 0) || mentions(&claim, 0) {
+            (body, claim) = (Lam(dom, body).expr(), Pi(shown.clone(), claim).expr());
             kept.push(x);
-        } else { body = k::Fuel::new(GAS).sub(&body, &Zero.expr())? }
+        } else {
+            let drop = |t: &E| k::Fuel::new(GAS).sub(t, &Zero.expr());
+            (body, claim) = (drop(&body)?, drop(&claim)?);
+        }
     }
-    Ok(body.apps(kept.into_iter().rev()))
+    kept.reverse();
+    Ok((body, claim, kept))
 }
 
 /// A proof read outside of a case, `under` earlier ones and its own binder.
@@ -533,7 +645,7 @@ impl Elab<'_, '_> {
                 .find(|(_, kind)| matches!(kind, k::Kind::StructProj { field, .. } if *field == i)).map(|(id, _)| id)
         }));
         let mut p = Problem { laws, env, signature, rules, domains, universes: el.a.levels.tactic_params(),
-            unknowns: vec![], module: el.module, fields, cases: 0 };
+            unknowns: vec![], values: vec![], module: el.module, fields, cases: 0 };
         let Some(wanted) = p.relation(goal, el)? else {
             return Err(err("omega: unsupported goal or hypothesis (expected linear Nat arithmetic)"))
         };
@@ -579,6 +691,7 @@ impl Elab<'_, '_> {
         large.sort_by(|(a, _), (b, _)| a.len().cmp(&b.len()).then_with(|| a.iter().rev().cmp(b.iter().rev())));
         let mut most = 16;
         for t in known.iter().map(|x| &x.claim).chain(choices.iter().map(|x| &x.claim)).chain([&wanted]) { largest(t, &mut most) }
+        most = p.values.iter().fold(most, |most, v| most.max(v.value));
         let j = u64::from((8 * most).ilog2());
         let mut last: Option<(Vec<u64>, E, E)> = None;
         for (n, i) in large {
