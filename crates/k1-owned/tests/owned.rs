@@ -101,6 +101,7 @@ fn binding() {
 }
 #[test]
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[ignore = "needs GCC 14.2.0; goes with the C path"]
 fn native() {
     if !gcc() {
         return;
@@ -269,6 +270,7 @@ fn mutable_contracts() {
 }
 
 #[test]
+#[ignore = "needs GCC 14.2.0; goes with the C path"]
 fn mutable_native() {
     let dir = std::env::temp_dir().join(format!("owned-mut-{}", std::process::id()));
     let native = gcc();

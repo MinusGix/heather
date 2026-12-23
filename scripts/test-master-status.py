@@ -106,10 +106,10 @@ class Report(unittest.TestCase):
             helper.chmod(0o755)
             for code in (0, 23):
                 wrapper.write_text(prefix + f"echo '{GREEN['suite']}'\nexit {code}\n")
-                result = subprocess.run(["bash", wrapper, "--pr", "-p", "example"], capture_output=True, text=True)
+                result = subprocess.run(["bash", wrapper, "-p", "example"], capture_output=True, text=True)
                 self.assertEqual(result.returncode, code)
                 self.assertEqual(result.stdout.strip(), GREEN["suite"])
-                self.assertIn(f"(focused pr) exited {code}", result.stderr)
+                self.assertIn(f"(focused) exited {code}", result.stderr)
                 self.assertIn("offline --cached", result.stderr)
 
 

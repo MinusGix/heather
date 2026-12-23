@@ -4,7 +4,7 @@
 > `function_ir_operation*.hthr` and `runtime_ports_tests.hthr` cite §5.1 /
 > §5.3a. For current native state and `bytes_level` consolidation, see
 > [`docs/native/architecture.md`](../native/architecture.md) and
-> [`docs/research-tree-map.md`](../research-tree-map.md).
+> `docs/research-tree-map.md` (removed on 2026-12-23).
 
 Status: **a proposal, 2026-11-19**, written at Minus's request ("drastically
 make compilation + proofs effective so we can start actually porting notable
