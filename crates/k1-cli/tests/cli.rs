@@ -262,7 +262,7 @@ fn symlink_aliases_share_a_module_and_cannot_escape_root() {
     let entry = p.put("src/app.hthr", "import base; import alias;");
     let base = p.put("src/base.hthr", "fn one -> Nat { 1 }");
     symlink(base, p.0.join("src/alias.hthr")).unwrap();
-    assert!(run(&["check", &entry], true).contains("checked 1 declarations in 2 files"));
+    assert!(run(&["check", &entry], true).contains("checked 1 declaration in 2 files"));
     let outside = p.put("outside.hthr", "fn outside -> Nat { 2 }");
     symlink(outside, p.0.join("src/link.hthr")).unwrap();
     p.put("src/app.hthr", "import link;");
@@ -364,7 +364,7 @@ fn build_object() {
     assert_eq!(result.status.code(), Some(1));
     assert!(String::from_utf8(result.stderr).unwrap().contains("install cc or gcc"));
     assert!(run(&["build", &source.0, "--obj", &obj.0, "--export", "missing"], false)
-        .contains("unknown export"));
+        .contains("has no function"));
     assert!(run(&["build", &source.0, "--obj", &obj.0, "--header", &obj.0, "--export", "add"], false)
         .contains("distinct"));
     assert!(run(&["build", &source.0, "--obj", &source.0, "--export", "add"], false)

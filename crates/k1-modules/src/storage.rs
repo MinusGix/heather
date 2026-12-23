@@ -659,6 +659,53 @@ pub struct Linked {
     pub symbols: Vec<Symbol>,
 }
 
+impl Linked {
+    /// Put a placeholder where these constants need nothing, in types, bodies
+    /// or proofs. The numbering stays. A kernel then goes over a fraction of
+    /// a library, and still over every proof that the constants rest on.
+    pub fn keep(&mut self, roots: impl IntoIterator<Item = u32>) -> Result<()> {
+        let mut starts = Vec::with_capacity(self.decls.len());
+        let mut next = 0;
+        for decl in &self.decls {
+            starts.push(next);
+            next += nominal::layout(decl).map_or(1, |(_, width)| width as u32);
+        }
+        let mut pending: Vec<_> = roots.into_iter().collect();
+        let mut kept = vec![false; self.decls.len()];
+        let mut terms: Vec<Expr> = Vec::new();
+        let mut seen = HashSet::default();
+        while let Some(id) = pending.pop() {
+            let i = starts.partition_point(|&start| start <= id).checked_sub(1).ok_or_else(|| invalid(id))?;
+            if std::mem::replace(&mut kept[i], true) { continue }
+            let decl = &self.decls[i];
+            match decl {
+                Decl::Def { ty, body, .. } => terms.extend([ty.clone(), body.clone()]),
+                Decl::Axiom { ty, .. } => terms.push(ty.clone()),
+                block => { nominal::map(block, |term| { terms.push(term.clone()); Ok(term.clone()) })?; }
+            }
+            // A measured function is followed by two theorems that say what it
+            // computes. Code generation looks for them there.
+            if matches!(decl, Decl::Def { reducible: true, .. }) {
+                pending.extend((starts[i] + 1..=starts[i] + 2).filter(|&id| id < next
+                    && self.symbols[id as usize].name.starts_with(&self.symbols[starts[i] as usize].name)))
+            }
+            while let Some(term) = terms.pop() {
+                if !seen.insert(term.clone()) { continue }
+                if let Node::Const(id, _) = &*term { pending.push(*id) }
+                term.map(&mut terms, |terms, part, _| { terms.push(part.clone()); Ok(part.clone()) },
+                    |_, level| Ok(level.clone())).map_err(invalid)?;
+            }
+        }
+        let decls = std::mem::take(&mut self.decls);
+        for (decl, kept) in decls.into_iter().zip(kept) {
+            if kept { self.decls.push(decl); continue }
+            let width = nominal::layout(&decl).map_or(1, |(_, width)| width);
+            self.decls.extend((0..width).map(|_| Decl::Axiom { univ_params: 0, ty: Node::Nat.expr() }))
+        }
+        Ok(())
+    }
+}
+
 struct ReplayRow<'a> {
     module: &'a str,
     block: Option<&'a Decl>,

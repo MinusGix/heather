@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 heather-elab-v2-arena = { path = "../elab-v2-arena" }
 heather-k1 = { path = "../k1" }
+k1_arena = { package = "heather-k1-arena", path = "../k1-arena" }
 heather-k1-modules = { path = "../k1-modules" }
 heather-syntax-v2 = { path = "../syntax-v2" }
 heather-trace = { path = "../trace" }

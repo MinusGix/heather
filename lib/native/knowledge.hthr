@@ -92,7 +92,7 @@ namespace Native {
             set(outs, us, o, xs, _) with (rest) => |ts, m, k| set_better(w, outs, us, ts, o, move_places(m, takes(o))(xs), m, k, rest, w.improve(ts, o, move_places(m, takes(o))(xs), k)),
             branch(outs, us, c, _, _) with (yes, no) => |ts, m, k| branch_better(outs, ts, move_place(m, c), w.Holds(ts, k), yes(ts, m, w.told(ts, move_place(m, c), true, k)), no(ts, m, w.told(ts, move_place(m, c), false, k)), w.decide(ts, move_place(m, c), k)),
             block(outs, us, vs, _, _) with (first, then) => |ts, m, k| Code::block(outs, ts, vs, first(ts, m, k), then(Table::push_all(vs)(ts), lift_all(vs)(us, ts, m), fresh_all(w, vs)(ts, k))),
-            repeat(outs, us, vs, start, _) with (body) => |ts, m, k| Code::repeat(outs, ts, vs, move_places(m, vs)(start), body(Table::push_all(vs)(ts), lift_all(vs)(us, ts, m), fresh_all(w, vs)(ts, k))),
+            repeat(outs, us, vs, begin_, _) with (body) => |ts, m, k| Code::repeat(outs, ts, vs, move_places(m, vs)(begin_), body(Table::push_all(vs)(ts), lift_all(vs)(us, ts, m), fresh_all(w, vs)(ts, k))),
             call(outs, us, f, xs, ls) => |ts, m, k| Code::call(outs, ts, f, move_places(m, f.params)(xs), ls)
         }
     }

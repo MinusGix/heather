@@ -73,6 +73,7 @@ version = "0.0.1"
 dependencies = [
  "heather-elab-v2-arena",
  "heather-k1",
+ "heather-k1-arena",
  "heather-k1-modules",
  "heather-syntax-v2",
  "heather-trace",

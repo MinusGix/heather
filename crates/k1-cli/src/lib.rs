@@ -5,7 +5,12 @@ mod build;
 mod check;
 mod gc;
 mod help;
+mod library;
+mod new;
+mod project;
 mod replay;
+mod run;
+mod watch;
 use args::Args;
 use files::diagnostic;
 use heather_k1::wire;
@@ -76,6 +81,10 @@ fn run(args: &[&str]) -> Result<(), String> {
         "-h" | "--help" | "help" => rest.first().copied(),
         "-V" | "--version" if rest.is_empty() => {
             println!("heather {}", env!("CARGO_PKG_VERSION"));
+            match library::find() {
+                Ok(dir) => println!("library: {}", dir.display()),
+                Err(e) => eprintln!("{e}"),
+            }
             return Ok(());
         }
         _ if rest.iter().take_while(|a| **a != "--").any(|a| asks(&a)) => Some(command),
@@ -83,12 +92,16 @@ fn run(args: &[&str]) -> Result<(), String> {
     };
     let text = match topic {
         Some(name) => help::page(name)
-            .ok_or_else(|| format!("unknown command {name}\n\n{}", help::overview()))?,
+            .ok_or_else(|| help::unknown(name))?,
         None => help::overview(),
     };
     println!("{text}");
     Ok(())
 }
+
+/// The switches and options of `check`, which `watch` passes on.
+const CHECK: (&[&str], &[&str]) = (&["--json", "--deny-axioms", "--timings"],
+    &["--root", "--wire-out", "--cache", "--profile", "--watch"]);
 
 fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
     let usage = |message: String| help::hint(command, &message);
@@ -96,17 +109,29 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
         "build" if rest.first() == Some(&"--owned") => build::owned::build(&rest[1..]),
         "verify-cert" => build::owned::verify(rest),
         "build" => build::run(rest),
+        "new" => match Args::parse(rest, &[], &[]).map_err(usage)?.paths[..] {
+            [path] => new::new(path),
+            _ => Err(usage("expected one name for the project, as in `heather new hello`".into())),
+        },
+        "init" => match rest {
+            [] => new::init(),
+            _ => Err(usage("`heather init` takes nothing: it works on this folder. `heather new <name>` makes a folder.".into())),
+        },
+        "run" => match rest {
+            [function, args @ ..] if !function.starts_with('-') => run::run(function, args),
+            _ => Err(usage("expected a function, as in `heather run main::sum 10,20,12`".into())),
+        },
+        "watch" => {
+            let args = Args::parse(rest, CHECK.0, CHECK.1).map_err(usage)?;
+            watch::run(rest, args.get("--root"))
+        }
         "wire" => {
             let args = Args::parse(rest, &[], &["-o", "--root"]).map_err(usage)?;
+            args.one()?;
             check::run(&args, Some(args.get("-o").ok_or("missing -o")?))
         }
         "check" => {
-            let args = Args::parse(
-                rest,
-                &["--json", "--deny-axioms", "--timings"],
-                &["--root", "--wire-out", "--cache", "--profile", "--watch"],
-            )
-            .map_err(usage)?;
+            let args = Args::parse(rest, CHECK.0, CHECK.1).map_err(usage)?;
             check::run(&args, args.get("--wire-out"))
         }
         "gc" => {
@@ -122,8 +147,8 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
             if args.has("--check") && args.has("--write") {
                 return Err("--check and --write conflict".into());
             }
-            let mut errors: Vec<_> = args
-                .files()?
+            let files = if args.paths.is_empty() { Args::collect(&project::current()?.src())? } else { args.files()? };
+            let mut errors: Vec<_> = files
                 .iter()
                 .filter_map(|file| process_file(file, Some(&args)).err())
                 .collect();
@@ -154,7 +179,7 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
                 Instant::now(),
             )
         }
-        _ => Err(format!("unknown command {command}\n\n{}", help::overview())),
+        _ => Err(help::unknown(command)),
     }
 }
 
