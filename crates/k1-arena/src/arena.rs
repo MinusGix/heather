@@ -113,7 +113,6 @@ enum Probe {
 
 #[path = "slots.rs"]
 mod slots;
-pub use slots::Later;
 #[path = "rewind.rs"]
 mod rewind;
 pub use rewind::Checkpoint;

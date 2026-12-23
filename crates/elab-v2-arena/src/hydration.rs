@@ -212,12 +212,12 @@ impl Module {
     /// Do something that publishes at `slot`, which is vacant or comes next.
     fn at<T>(&mut self, slot: u32, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         let end = self.count;
-        let later = if (slot as usize) < end { Some(self.db.get_mut().open(slot).map_err(|e| Error::kernel(e, "import slot"))?) }
-            else { self.db.get_mut().leave(slot); None };
+        let within = (slot as usize) < end;
+        if within { self.db.get_mut().open(slot).map_err(|e| Error::kernel(e, "import slot"))? } else { self.db.get_mut().leave(slot) }
         self.count = slot as usize;
         let result = f(self);
         let next = std::mem::replace(&mut self.count, end);
-        if let Some(later) = later { self.db.get_mut().close(later).map_err(|e| Error::kernel(e, "import slot"))?; }
+        if within { self.db.get_mut().close().map_err(|e| Error::kernel(e, "import slot"))?; }
         self.count = end.max(next);
         let result = result?;
         if next < self.count { self.arrived_late(slot) }
