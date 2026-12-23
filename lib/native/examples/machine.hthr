@@ -5,6 +5,7 @@ import native::native;
 import native::program;
 import native::examples::buffers;
 import native::examples::buffers::{ sum };
+import native::examples::division;
 import native::machine::routine;
 import native::machine::compiled;
 
@@ -17,6 +18,14 @@ namespace Native {
     theorem memcmp_compiles: (compile_native(memcmp_native)).ok = true { Refl() }
 
     theorem memcpy_compiles: (compile_native(memcpy_native)).ok = true { Refl() }
+
+    // Narrow words, and several divisions. `lower_bound` and `divided_often` compile as
+    // well, but take more steps than the kernel allows for one theorem.
+    theorem quotient_8_compiles: (compile_native(quotient_8_native)).ok = true { Refl() }
+
+    theorem remainder_16_compiles: (compile_native(remainder_16_native)).ok = true { Refl() }
+
+    theorem divided_mix_compiles: (compile_native(divided_mix_native)).ok = true { Refl() }
 
     // A program with one routine.
     fn sum_only → Program() { Program::with_native(Program::empty(), sum_native) }
