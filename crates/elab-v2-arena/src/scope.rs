@@ -108,7 +108,7 @@ impl Elab<'_, '_> {
     /// An argument that the call at `source` leaves to a tactic.
     pub(super) fn proved_later(&mut self, source: Index, (ty, rest): (E, Rest<'_>), tactic: Rc<str>) -> Result<E> {
         let hole = self.implicit(ty)?;
-        let proof = self.proving && !self.gives_data(rest)?;
+        let proof = self.proving && !self.gives_data(rest);
         self.leave_open(source, ty, hole, proof, Some(tactic));
         Ok(hole)
     }
@@ -484,14 +484,16 @@ impl Elab<'_, '_> {
 
     /// Whether what is left of a call's type ends in a type of data, like that
     /// of `K.inv(x, _)`.
-    pub(super) fn gives_data(&mut self, rest: Rest<'_>) -> Result<bool> {
-        let mut rest = if rest.given.is_empty() { rest.rest } else { self.a.instantiate_inside(rest.rest, rest.given)? };
+    pub(super) fn gives_data(&self, Rest { mut rest, mut given }: Rest<'_>) -> bool {
+        let mut binders = 1;
         loop {
             rest = self.a.solved(rest);
             match self.a.get(rest) {
-                Pi(_, next) => rest = next,
-                Nat | Sort(_) | Var(_) => return Ok(true),
-                _ => return Ok(false),
+                Pi(_, next) => (rest, binders) = (next, binders + 1),
+                // One of the arguments before.
+                Var(i) if i >= binders && let Some(&arg) = given.iter().rev().nth((i - binders) as usize) => (rest, given) = (arg, &[]),
+                Nat | Sort(_) | Var(_) => return true,
+                _ => return false,
             }
         }
     }

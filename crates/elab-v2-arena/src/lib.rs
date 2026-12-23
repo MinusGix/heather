@@ -1113,7 +1113,7 @@ impl<'a> Elab<'a, '_> {
                 Err(e) => return self.postpone(i, t, e),
             },
         };
-        let proof = self.proving && !self.gives_data(rest)?;
+        let proof = self.proving && !self.gives_data(rest);
         self.late.push(Late { source: i, ty: t, hole, depth: self.ctx.len(), proof, failed: None });
         Ok(hole)
     }
@@ -1124,7 +1124,7 @@ impl<'a> Elab<'a, '_> {
         while let X::Group(x) = self.ast[source].kind { source = x; }
         if self.a.unsolved(ty)? == 0 { return self.argument(source, (ty, rest), d) }
         let hole = if matches!(self.ast[source].kind, X::Hole(None)) { self.implicit(ty)? } else { self.a.fresh(self.ctx, ty)? };
-        let proof = self.proving && !self.gives_data(rest)?;
+        let proof = self.proving && !self.gives_data(rest);
         self.late.push(Late { source, ty, hole, depth: self.ctx.len(), proof, failed: None });
         Ok(hole)
     }

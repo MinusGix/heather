@@ -116,7 +116,8 @@ macro_rules! nodes {
             pub fn open_holes(&mut self, root: ExprId) -> Result<Vec<MetaId>> {
                 // A solution can mention more than the term it stands for.
                 let mut todo = vec![self.zonk(root)?];
-                let mut seen = HashSet::default();
+                let mut seen = std::mem::take(&mut self.seen);
+                seen.start();
                 let mut found = vec![];
                 while let Some(x) = todo.pop() {
                     if !self.about[x.index()].holes || !seen.insert(x) { continue; }
@@ -126,6 +127,7 @@ macro_rules! nodes {
                         $($tag($($x),+) => { $(todo.push($x);)+ })*
                     }
                 }
+                self.seen = seen;
                 Ok(found)
             }
             /// A key for a zonked term, with every child node and the resolved
@@ -295,7 +297,7 @@ pub(super) struct Aside {
     mark: Mark,
     fuel: (usize, usize),
     parts: Vec<(usize, heather_syntax_v2::SymId)>,
-    normal: Vec<Option<ExprId>>,
+    normal: super::side::Filled,
     decided: HashMap<(ExprId, ExprId), Option<usize>>,
     abandoned: HashSet<(ExprId, ExprId)>,
 }
@@ -373,6 +375,7 @@ pub(super) struct Arena {
     pub(super) questions: super::ask::Questions,
     /// The same for the current [Arena::rewrite] alone.
     rewritten: super::side::Rewritten,
+    seen: super::side::Marks,
     /// Calls whose arguments couldn't be compared.
     pub(super) abandoned: HashSet<(ExprId, ExprId)>,
     /// What the source called some binders, for printing. In node order.
@@ -391,7 +394,7 @@ pub(super) struct Arena {
     /// Holes before this one belong to a finished statement, whose proof must
     /// not change what it says.
     stated: usize,
-    normal: Vec<Option<ExprId>>,
+    normal: super::side::Filled,
     stack: Vec<ExprId>,
     domains: Vec<ExprId>,
     pub levels: super::levels::Levels,
@@ -445,7 +448,7 @@ impl Arena {
         self.about.truncate(n);
         while self.labels.last().is_some_and(|l| l.0.index() >= n) { self.labels.pop(); }
         self.parts.clear();
-        self.normal.clear();
+        self.normal.undone();
         self.forget(found);
         // These name nodes and depend on solutions.
         self.decided.clear();
@@ -489,7 +492,7 @@ impl Arena {
         let steps = self.nodes.split_off(n);
         self.about.truncate(n);
         let labels = self.labels.split_off(self.labels.partition_point(|l| l.0.index() < n));
-        self.normal.clear();
+        self.normal.undone();
         self.forget(found);
         self.decided.clear();
         self.abandoned.clear();
@@ -809,7 +812,7 @@ impl Arena {
         if self.slots[m.0 as usize].solution.is_some() { return Ok(()) }
         self.slots[m.0 as usize].solution = Some(self.put(Triv(0))?);
         self.trail.push(m);
-        self.normal.clear();
+        self.normal.more();
         Ok(())
     }
     /// Put several terms in for variables, or rename variables. What that does
@@ -832,9 +835,9 @@ impl Arena {
         };
         self.tick(d)?;
         if matches!(op, Op::Zonk)
-            && let Some(Some(y)) = self.normal.get(x.0 as usize)
+            && let Some(y) = self.filled_before(x)
         {
-            return Ok(*y);
+            return Ok(y);
         }
         if matches!(op, Op::Zonk) && matches!(self.get(x), App(..) | Meta(_)) {
             return self.spine(x, d);
@@ -896,10 +899,10 @@ impl Arena {
         Ok(y)
     }
     fn remember(&mut self, x: ExprId, y: ExprId) {
-        self.normal.resize(self.nodes.len(), None);
-        self.normal[x.index()] = Some(y);
-        self.normal[y.index()] = Some(y);
+        self.normal.insert(x, y);
+        self.normal.insert(y, y);
     }
+    fn filled_before(&self, x: ExprId) -> Option<ExprId> { self.normal.get(x, |y| self.about[y.index()].holes) }
     // Follow both kinds of function edge on one explicit stack. Cache a
     // bare solution before consuming any of its caller's arguments.
     fn spine(&mut self, x: ExprId, d: usize) -> Result<ExprId> {
@@ -911,9 +914,7 @@ impl Arena {
     fn reduce_spine(&mut self, mut x: ExprId, d: usize, start: usize) -> Result<ExprId> {
         let mut y = loop {
             self.tick(d)?;
-            if let Some(Some(y)) = self.normal.get(x.index()) {
-                break *y;
-            }
+            if let Some(y) = self.filled_before(x) { break y; }
             let next = match self.get(x) {
                 App(f, _) => f,
                 Meta(m) => match self.slots[m.0 as usize].solution {
@@ -1009,11 +1010,6 @@ impl Arena {
     /// The body of a function of several arguments, with those put in. Other
     /// variables move down.
     pub(super) fn instantiate(&mut self, body: ExprId, args: &[ExprId]) -> Result<ExprId> { self.rewrite(body, 0, Op::Apply(args)) }
-    /// The same under one more binder, which stays.
-    pub(super) fn instantiate_inside(&mut self, body: ExprId, args: &[ExprId]) -> Result<ExprId> {
-        self.rewritten.start();
-        self.walk(body, 1, 0, Op::Apply(args))
-    }
 
     pub fn sub(&mut self, x: ExprId, a: ExprId) -> Result<ExprId> {
         match self.get(x) {
@@ -1081,7 +1077,7 @@ impl Arena {
         self.occurs(m, body)?;
         self.slots[m.0 as usize].solution = Some(body);
         self.trail.push(m);
-        self.normal.clear();
+        self.normal.more();
         Ok(true)
     }
     /// The variable that `x` is a field of. `Some(None)` for a record without
@@ -1147,7 +1143,7 @@ impl Arena {
         let done = self.assign(module, x, value);
         // It was in the trail before.
         self.trail.truncate(solved);
-        if matches!(done, Ok(true)) { self.renamed.push((m, old)); return Ok(()) }
+        if matches!(done, Ok(true)) { self.normal.undone(); self.renamed.push((m, old)); return Ok(()) }
         self.slots[m.0 as usize].solution = Some(old);
         done.map(|_| ())
     }
@@ -1208,7 +1204,7 @@ impl Arena {
         for &a in domains.iter().rev() { body = self.put(Lam(a, body))?; }
         self.slots[m.0 as usize].solution = Some(body);
         self.trail.push(m);
-        self.normal.clear();
+        self.normal.more();
         Ok(true)
     }
 
@@ -1277,7 +1273,7 @@ impl Arena {
         for &(_, a) in ctx.iter().rev() { body = self.put(Lam(a, body))?; }
         self.slots[m.0 as usize].solution = Some(body);
         self.trail.push(m);
-        self.normal.clear();
+        self.normal.more();
         Ok(true)
     }
 
