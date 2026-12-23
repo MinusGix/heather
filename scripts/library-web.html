@@ -137,17 +137,26 @@ function card(path, d) {
   const key = path + "#" + d.name, [head, body] = parts(d.text), space = d.name.split("::").slice(0, -1).join("::");
   const data = !/theorem|fn|instance|axiom/.test(d.kind);
   const a = el("article", { id: d.name });
-  const bar = el("div", { className: "bar" }, el("span", { className: "where", textContent: `line ${d.line}` }), ...d.hints.map(h => el("span", { className: "hint", textContent: h })), el("span", { className: "grow" }));
+  const at = `${path}:${d.line}`, source = el("button", { textContent: `source: ${path.split("/").at(-1)}:${d.line}`, title: "Show where this is in the source" });
+  const copy = el("button", { textContent: "copy" }), open = el("button", { textContent: "open in editor" }), place = el("div", { className: "bar", hidden: true }, el("code", { textContent: at }), copy, open);
+  source.setAttribute("aria-expanded", "false");
+  source.onclick = () => { place.hidden = !place.hidden; source.setAttribute("aria-expanded", !place.hidden); };
+  copy.onclick = async () => { await navigator.clipboard.writeText(at); $("#say").textContent = "Copied " + at; };
+  open.onclick = async () => {
+    const r = await fetch("/api/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, line: d.line }) });
+    $("#say").textContent = r.ok ? (await r.json()).error || "Opened " + at : "Couldn't open it";
+  };
+  const bar = el("div", { className: "bar" }, source, ...d.hints.map(h => el("span", { className: "hint", textContent: h })), el("span", { className: "grow" }));
   for (const kind of KINDS) { const b = el("button", { textContent: kind }); b.dataset.kind = kind; b.onclick = () => mark(key, { kind: marks[key]?.kind === kind ? "" : kind }, a); bar.append(b); }
   const note = el("input", { className: "note", placeholder: "What is wrong, or what it should be", value: marks[key]?.note || "" });
   note.setAttribute("aria-label", "Note"); note.onchange = () => mark(key, { note: note.value.trim() }, a);
   const pre = el("pre", {}, code(data ? d.text : spread(head), space));
-  a.append(bar); if (d.doc.length) a.append(el("p", { className: "doc", textContent: d.doc.join("\n") })); a.append(pre);
+  a.append(bar, place); if (d.doc.length) a.append(el("p", { className: "doc", textContent: d.doc.join("\n") })); a.append(pre);
   if (body && !data) {
     const rest = el("pre", { hidden: !proofs }), b = el("button", { textContent: proofs ? "hide body" : "body" });
     const fill = () => { if (!rest.firstChild) rest.append(code(body, space)); }; if (proofs) fill();
     b.onclick = () => { fill(); rest.hidden = !rest.hidden; b.textContent = rest.hidden ? "body" : "hide body"; };
-    bar.insertBefore(b, bar.querySelector("button")); a.append(rest);
+    bar.insertBefore(b, bar.querySelector("button[data-kind]")); a.append(rest);
   }
   a.append(note); paint(key, a); return a;
 }
