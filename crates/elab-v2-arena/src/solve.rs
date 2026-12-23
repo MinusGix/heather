@@ -1009,6 +1009,11 @@ impl Arena {
     /// The body of a function of several arguments, with those put in. Other
     /// variables move down.
     pub(super) fn instantiate(&mut self, body: ExprId, args: &[ExprId]) -> Result<ExprId> { self.rewrite(body, 0, Op::Apply(args)) }
+    /// The same under one more binder, which stays.
+    pub(super) fn instantiate_inside(&mut self, body: ExprId, args: &[ExprId]) -> Result<ExprId> {
+        self.rewritten.start();
+        self.walk(body, 1, 0, Op::Apply(args))
+    }
 
     pub fn sub(&mut self, x: ExprId, a: ExprId) -> Result<ExprId> {
         match self.get(x) {
