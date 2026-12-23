@@ -1049,6 +1049,21 @@ impl<'a> Printer<'a> {
             self.scope.pop();
             return (0, format!("{{ let _ = {value}; {body} }}"));
         }
+        // Several of them, as `closed_block` writes them.
+        if let (Lam(_, inner), &[mut before, last]) = (self.a.get(head), args) && let Lam(_, body) = self.a.get(inner)
+            && self.a.earlier_let(before).is_some() && !self.mentions(inner, 0) && !self.mentions(body, 0)
+        {
+            let mut values = vec![];
+            while let Some((_, value, rest)) = self.a.earlier_let(before) { values.push(value); before = rest; }
+            if let Triv(_) = self.a.get(before) {
+                values.push(last);
+                let lets: String = values.into_iter().map(|x| format!("let _ = {}; ", self.term(x, 0, false))).collect();
+                self.scope.extend(["_".into(), "_".into()]);
+                let body = self.term(body, 0, known);
+                self.scope.truncate(self.scope.len() - 2);
+                return (0, format!("{{ {lets}{body} }}"));
+            }
+        }
         // A record taken apart.
         if let (Global(id, _), of) = self.a.head_args(args[0]) && let Some((family, 0)) = self.projection(id)
             && let f = &self.m.families[&family] && f.eta && args.len() == f.projections.len()

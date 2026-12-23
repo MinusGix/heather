@@ -129,6 +129,7 @@ axiom nested(f: (Nat -> Nat) -> Nat -> Nat, g: Nat -> Nat): f(|x| f(g, x), 3) ==
 axiom functions: (|x: Nat, y: Nat| x - y - (x - 1)) == |x: Nat, y: Nat| x * (y + 1) * 2;
 axiom applied(n: Nat): (|x: Nat| x + 1)(n) == n;
 axiom ignored(n: Nat): { let _ = n + 1; n } == n;
+axiom ignored_all(n: Nat): { let _ = n + 1; let _ = n + 2; let _ = Succ(n); n } == n;
 axiom choice(b: Bool, f: Nat -> Nat, g: Nat -> Nat): (if b { f } else { g })(3) == 3;
 axiom squashed(P: Type, x: ∥P∥): x == x;
 axiom transported(P: Nat -> Type, a, b: Nat, p: a == b, x: P(a)): J(|c, _| P(c), x, p) == J(|c, _| P(c), x, p);
