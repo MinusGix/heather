@@ -1,18 +1,17 @@
-// The rational numbers are an Archimedean ordered field.
+// The rational numbers are an ordered field. There is an instance for
+// each step on the way, since one literal for the whole field takes the
+// reference kernel far too long to check.
 export import std::num::rat;
 export import std::algebra::field;
 
-inst fn Rat::field → OrderedField<Rat> {
-    OrderedField {
+inst fn Rat::comm_ring → CommRing<Rat> {
+    CommRing {
         zero: rzero(),
         one: rone(),
         add: radd,
         neg: rneg,
         mul: rmul,
         same: rSame,
-        lt: rLt,
-        le: rLe,
-        inv: λ x _ => recip(x),
         refl: same_refl,
         symm: λ x y h => same_sym(x, y, h),
         trans: λ x y z h g => same_trans(x, y, z, h, g),
@@ -30,6 +29,14 @@ inst fn Rat::field → OrderedField<Rat> {
         mul_add: rmul_add_distr,
         add_neg: radd_neg,
         mul_comm: rmul_comm,
+    }
+}
+
+inst fn Rat::ordered_ring → OrderedRing<Rat> {
+    OrderedRing {
+        CommRing: Rat::comm_ring,
+        lt: rLt,
+        le: rLe,
         lt_congr: λ x x2 y y2 h hx hy => rlt_respects(x, x2, y, y2, hx, hy, h),
         lt_irrefl: rlt_irrefl,
         lt_trans: λ x y z h g => rlt_trans(x, y, z, h, g),
@@ -41,6 +48,13 @@ inst fn Rat::field → OrderedField<Rat> {
         add_lt: λ x y h z => add_lt_mono_r(x, y, z, h),
         mul_pos: λ x y hx hy => rlt_respects(rmul(x, rzero()), rzero(), rmul(x, y), rmul(x, y), rmul_zero(x), same_refl(rmul(x, y)), rmul_lt_mono_l(rzero(), y, x, hy, hx)),
         pos_of_mul_pos: λ x y hx h => rlt_of_mul_lt_mul_l(rzero(), y, x, hx, rlt_respects(rzero(), rmul(x, rzero()), rmul(x, y), rmul(x, y), same_sym(rmul(x, rzero()), rzero(), rmul_zero(x)), same_refl(rmul(x, y)), h)),
+    }
+}
+
+inst fn Rat::field → OrderedField<Rat> {
+    OrderedField {
+        OrderedRing: Rat::ordered_ring,
+        inv: λ x _ => recip(x),
         mul_inv: λ x h => mul_recip(x, nonzero_of_apart(x, h)),
     }
 }
