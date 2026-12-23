@@ -72,6 +72,8 @@ give.** The rationals have `Trans<Rat>(rLe, rLt, rLt)`, so `<=` and then `<` is
 - **A type of your own.** Declare `inst fn … → Trans<Word>(Prefix, Prefix, Prefix)`
   and `Prefix(_, w)` works as a step. A relation that has `RelTransitive`,
   `Preorder` or `LinearOrder` already needs nothing more.
+  If a class declares the relation's operator, as in `le as <=: K → K → Sort`,
+  a step can be written with it.
 - **An abstract carrier.** `PseudoOrder<A>(rel, lt, le)` supplies all the pairs
   of `≈`, `<=` and `<`, and `OrderedField` leads to its `PseudoOrder`. A
   `StrictOrder` alone has no law for `<=` next to `<=` or `<`. `calc`

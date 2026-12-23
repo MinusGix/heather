@@ -64,7 +64,7 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
 - State lemmas about words for any size `n`, and use them at 64, unless
   `by bv_decide` proves them there. With `n` left open,
   terms are compared as written. At 64, two words that differ are unfolded bit by
-  bit, and `by rw(…)` or `calc` can run out of steps.
+  bit, and `by rw(…)` can run out of steps.
 - `"Hi"` is a `String` and `'é'` a `Char`, with `import std::text::string;`. `b"Hi\n"` is a list of
   bytes, `List<BitVec(8)>`, and `b'H'` one byte, with `import std::data::bitvec::core;`.
 - `designation & := Class::method;` lets an operator work on your own types. It
