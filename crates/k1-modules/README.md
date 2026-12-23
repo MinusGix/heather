@@ -90,7 +90,7 @@ read validation. Other graphs retain aggregate interface dependencies
 and registry read stamps. A live tactic client with imported axioms also
 pins opaque proof hashes to prevent stale assumption audits.
 
-The `K1DB/modules10/elab22` cache key covers the linked slot order and spacing that affects
+The `K1DB/modules10/elab23` cache key covers the linked slot order and spacing that affects
 generic arguments or bind arrows. Nominal interfaces include
 the declaration tokens without trivia, the canonical K1 block and generated
 signatures. Each constant has a slot. Families precede constructors and
