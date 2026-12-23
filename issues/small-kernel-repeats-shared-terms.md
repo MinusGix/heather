@@ -22,6 +22,8 @@ The fast kernel remembers the type of each open term with the environment it was
 be worth its lines. `heather replay` gives up on a declaration that takes too many steps, so nothing wrong is
 accepted either way.
 
+The other large cost in this kernel is [[proofs-in-definitions-as-theorems]].
+
 ## Done when
 
 The two cases in `growth.rs` no longer carry this issue, or we decide that the cost is acceptable and say so in the

@@ -1,0 +1,28 @@
+---
+title: Make the proofs inside a definition theorems of their own
+status: open
+labels: [elaborator,kernel,performance]
+area: language
+created: 2026-12-23
+updated: 2026-12-23
+---
+
+A record of a category, functor or adjunction holds its laws as proofs, and they are part of the definition's term:
+
+    fn prod_functor(…) → Functor(…) { Functor { obj: …, map: …, map_id: { calc … }, map_comp: { calc … } } }
+
+A definition can be unfolded, so whatever unfolds `prod_functor` carries those proofs along, and compares or copies
+them even where only `obj` matters. The four slowest declarations of the library in the small kernel are of this
+kind: `adj_to_hom`, `Yoneda::embedding`, `prod_functor` and `adjunction_monad`, all in `std::category`. A theorem's
+proof is never unfolded, and the kernels can check it on another core, after the statements.
+
+The elaborator could make each proof in a definition a theorem of its own, over the variables that it uses, and put
+a call of it in the definition. A field counts as a proof if its type is a proposition. Then printing and
+`--deny-axioms` need names for them, such as `prod_functor::map_id`, which a reader could also cite.
+
+This changes what the elaborator produces, so it needs a new cache key and a full run.
+
+## Done when
+
+The proofs of a record value are theorems, `tests/library.rs` still passes with no higher limit, and the steps that
+the small kernel takes for `std::category` are recorded here before and after.
