@@ -2,7 +2,7 @@ import k0_5_conv_sound;
 
 // Bytes represented by their natural values. The two 24-bit sizes share
 // the same little-endian triple. Inline the fixed ELF64 header slices.
-fn k0_5_bss_phdrPart48 → List<Nat> { Cons(0, Cons(16, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Nil)))))))) }
+fn k0_5_bss_phdrPart48 → List<Nat> { [0, 16, 0, 0, 0, 0, 0, 0] }
 
 fn k0_5_bss_phdrPart32 → List<Nat> { Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(0, Cons(128, Cons(0, Cons(0, Cons(0, Cons(0, k0_5_bss_phdrPart48)))))))))))))))) }
 
@@ -425,13 +425,13 @@ fn exitOp<A>(op: ElfOp, s: ExitState<A>) → Option<ExitState<A>> {
     match op {
         MoveReg(dst, src) => match dst {
             DI => match src {
-                AX => Some(MkExitState(s.ax, s.ax, s.frame)),
+                AX => Some(s with { di = s.ax }),
                 _ => None
             },
             _ => None,
         },
         MovImm(dst, n) => match dst {
-            AX => Some(MkExitState(n, s.di, s.frame)),
+            AX => Some(s with { ax = n }),
             _ => None,
         },
         _ => None,

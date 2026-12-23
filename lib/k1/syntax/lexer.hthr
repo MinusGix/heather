@@ -29,13 +29,13 @@ fn lexEnd(state: LexState) → List<Token> {
     match state {
         LexStart => Nil,
         LexComment => Nil,
-        LexSlash => Cons(SlashToken, Nil),
-        LexColon => Cons(Colon, Nil),
-        LexMinus => Cons(MinusToken, Nil),
-        LexEquals => Cons(Assign, Nil),
-        LexWord(xs) => Cons(wordToken(rev(xs)), Nil),
-        LexNum(n) => Cons(NumberToken(n), Nil),
-        LexSep(_) => Cons(InvalidToken, Nil),
+        LexSlash => [SlashToken],
+        LexColon => [Colon],
+        LexMinus => [MinusToken],
+        LexEquals => [Assign],
+        LexWord(xs) => [wordToken(rev(xs))],
+        LexNum(n) => [NumberToken(n)],
+        LexSep(_) => [InvalidToken],
     }
 }
 
@@ -53,7 +53,7 @@ fn lexSpace(c: Nat) → Bool { Bool::or(same(c, 32), Bool::or(same(c, 9), Bool::
 
 fn lexStart(c: Nat, next: LexState → List<Token>) → List<Token> {
     match lexLetter(c) {
-        true => next(LexWord(Cons(c, Nil))),
+        true => next(LexWord([c])),
         false => match lexSpace(c) {
             true => next(LexStart),
             false => match lexDigit(c) {

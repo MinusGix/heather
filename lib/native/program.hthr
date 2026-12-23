@@ -1,0 +1,205 @@
+// The loop theorem, and programs: routines that call each other and themselves.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import self::table;
+import self::value;
+import self::scope;
+import self::op;
+import self::code;
+import self::move;
+
+namespace Native {
+    // ## Loops
+    // What a pass of the source loop is in the code, when `put` says how the code
+    // holds a state and `out` how it hands over the result.
+    fn turn<S, R, T, Q>(m: S → Nat, s: S, put: S → T, out: R → Q, p: Pass<S, R>(m, s)) → Or<T, Q> {
+        match p {
+            Again(b) => Inl(put(b.next)),
+            Done(r) => Inr(out(r))
+        }
+    }
+
+    // `I` is what the code has to know about a state, such as that a length fits in
+    // a word. It is true at the start, and every pass keeps it.
+    theorem loop_rounds<S, R, T, Q>(l: Loop<S, R>, put: S → T, out: R → Q, round: T → Or<T, Q> → Sort, I: S → Sort, keeps: (s: S) → I(s) → Pass::Keeps(l.measure, s, l.step(s), I, |_| Unit), same: (s: S) → I(s) → round(put(s), turn(l.measure, s, put, out, l.step(s))), k: Nat): (s: S) → l.measure(s) < k → I(s) → Rounds<T, Q>(round, put(s), out(Loop::run(l, s))) {
+        match k {
+            Zero => |s, h| false_elim(below_zero(l.measure(s), h)),
+            Succ(j) with (ih) => |s, h, now| {
+                let go: (p: Pass<S, R>(l.measure, s)) → Pass::Keeps(l.measure, s, p, I, |_| Unit) → round(put(s), turn(l.measure, s, put, out, p)) → Rounds<T, Q>(round, put(s), out(Pass::fold(l.measure, s, p, |t, q| Loop::run(l, t)))) = |p| match p {
+                    Again(b) => |later, g| Rounds::next(put(s), put(b.next), _, g, ih(b.next, descend(l.measure(b.next), l.measure(s), j, recover_less(l.measure(b.next), l.measure(s), b.less), h), later)),
+                    Done(r) => |_, g| Rounds::last(put(s), out(r), g)
+                };
+                along(|r| Rounds<T, Q>(round, put(s), out(r)), flip(Loop::run_unfold(l, s)), go(l.step(s), keeps(s, now), same(s, now)))
+            }
+        }
+    }
+
+    theorem loop_goes<S, R, T, Q>(l: Loop<S, R>, put: S → T, out: R → Q, round: T → Or<T, Q> → Sort, I: S → Sort, keeps: (s: S) → I(s) → Pass::Keeps(l.measure, s, l.step(s), I, |_| Unit), same: (s: S) → I(s) → round(put(s), turn(l.measure, s, put, out, l.step(s))), s: S, first: I(s)): Rounds<T, Q>(round, put(s), out(Loop::run(l, s))) { loop_rounds(l, put, out, round, I, keeps, same, Succ(l.measure(s)), s, below_next(l.measure(s)), first) }
+
+    // ## More routines, more outcomes
+    fn Within(D, E: Does()) → Sort { (f: Routine) → (v: Vals(f.params)) → (x: Left(f.ways)) → D(f, v, x) → E(f, v, x) }
+
+    theorem goes_within(D, E: Does(), w: Within(D, E), outs: Ways(), ts: Scope(), c: Code(outs, ts)): (e: Env(ts)) → (r: Left(outs)) → Goes(D, outs, ts, c)(e, r) → Goes(E, outs, ts, c)(e, r) {
+        match c {
+            jump(_, _, _, _, _) => |e, r, h| h,
+            set(outs, ts, o, xs, _) with (rest) => |e, r, h| MkPair(h.fst, rest(_, r, h.snd)),
+            branch(outs, ts, c, _, _) with (yes, no) => |e, r| taken_maps(_, _, _, _, _, _, Refl(), yes(e, r), no(e, r)),
+            block(outs, ts, us, _, _) with (first, then) => |e, r, h| MkExists(h.witness, MkPair(first(e, h.witness, h.proof.fst), after_same(h.witness, _, _, r, |v| then(push_vals(us)(ts, e, v), r))(h.proof.snd))),
+            repeat(outs, ts, us, start, _) with (body) => |e, r, h| rounds_same(_, _, |s, x| body(push_vals(us)(ts, e, s), x), _, r, h),
+            call(outs, ts, f, xs, ls) => |e, r, h| MkExists(h.witness, MkPair(w(f, _, h.witness, h.proof.fst), h.proof.snd))
+        }
+    }
+
+    // ## Programs
+    // The code of each routine, where there is one.
+    fn Program → Sort { (f: Routine) → Option<Code(f.ways, Table::of_list(f.params))> }
+
+    fn RunsOnce(D: Does(), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, v: Vals(f.params), x: Left(f.ways)) → Sort {
+        match body {
+            None => Empty,
+            Some(c) => Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, v), x)
+        }
+    }
+
+    // What the routines do when calls go at most this deep. So this also says how
+    // much stack a call needs.
+    fn RunsTo(p: Program(), depth: Nat) → Does() {
+        match depth {
+            Zero => |f, v, x| Empty,
+            Succ(_) with (ih) => |f, v, x| RunsOnce(ih, f, p(f), v, x)
+        }
+    }
+
+    theorem once_within(D, E: Does(), w: Within(D, E), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, v: Vals(f.params), x: Left(f.ways)): RunsOnce(D, f, body, v, x) → RunsOnce(E, f, body, v, x) {
+        match body {
+            None => |h| h,
+            Some(c) => goes_within(D, E, w, f.ways, Table::of_list(f.params), c)(start(f.params, v), x)
+        }
+    }
+
+    theorem runs_next(p: Program(), n: Nat): Within(RunsTo(p, n), RunsTo(p, Succ(n))) {
+        match n {
+            Zero => |f, v, x, h| false_elim(h),
+            Succ(k) with (ih) => |f, v, x| once_within(RunsTo(p, k), RunsTo(p, Succ(k)), ih, f, p(f), v, x)
+        }
+    }
+
+    theorem runs_more(p: Program(), n, k: Nat): Within(RunsTo(p, n), RunsTo(p, k + n)) {
+        match k {
+            Zero => |f, v, x, h| h,
+            Succ(k) with (ih) => |f, v, x, h| runs_next(p, k + n)(f, v, x, ih(f, v, x, h))
+        }
+    }
+
+    theorem once_one_way(D: Does(), one: OneWay(D), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, v: Vals(f.params), x, y: Left(f.ways)): RunsOnce(D, f, body, v, x) → RunsOnce(D, f, body, v, y) → x == y {
+        match body {
+            None => |h, _| false_elim(h),
+            Some(c) => one_way(D, one, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, y)
+        }
+    }
+
+    theorem runs_one_way(p: Program(), n: Nat): OneWay(RunsTo(p, n)) {
+        match n {
+            Zero => |f, v, x, y, h, _| false_elim(h),
+            Succ(k) with (ih) => |f, v, x, y| once_one_way(RunsTo(p, k), ih, f, p(f), v, x, y)
+        }
+    }
+
+    theorem first_le(a, b: Nat): a <= a + b { by omega }
+
+    // What the routines do, however deep their calls go.
+    fn Returns(p: Program()) → Does() { |f, v, x| Exists<Nat>(|n| RunsTo(p, n)(f, v, x)) }
+
+    theorem runs_up_to(p: Program(), n, m: Nat, le: n <= m): Within(RunsTo(p, n), RunsTo(p, m)) { carry(|k: Nat| Within(RunsTo(p, n), RunsTo(p, k)), sub(m, n) + n, m, sub_add_cancel(n, m, le), runs_more(p, n, sub(m, n))) }
+
+    theorem returns_one_way(p: Program()): OneWay(Returns(p)) {
+        |f, v, x, y, h, g| {
+            let deep = g.witness + h.witness;
+            runs_one_way(p, deep)(f, v, x, y, runs_more(p, h.witness, g.witness)(f, v, x, h.proof), runs_up_to(p, g.witness, deep, first_le(g.witness, h.witness))(f, v, y, g.proof))
+        }
+    }
+
+    // ## One depth for a whole run
+    fn Within_depth(p: Program(), outs: Ways(), ts: Scope(), c: Code(outs, ts), e: Env(ts), r: Left(outs)) → Sort { Exists<Nat>(|n| Goes(RunsTo(p, n), outs, ts, c)(e, r)) }
+
+    theorem deeper(p: Program(), n, m: Nat, le: n <= m, outs: Ways(), ts: Scope(), c: Code(outs, ts), e: Env(ts), r: Left(outs), h: Goes(RunsTo(p, n), outs, ts, c)(e, r)): Goes(RunsTo(p, m), outs, ts, c)(e, r) { goes_within(RunsTo(p, n), RunsTo(p, m), runs_up_to(p, n, m, le), outs, ts, c)(e, r, h) }
+
+    theorem last_le(a, b: Nat): b <= a + b { by omega }
+
+    theorem after_depth(p: Program(), V: Sort, outs: Ways(), ts: Scope(), c: Code(outs, ts), at_: V → Env(ts), r: Left(outs), D: Does(), ih: (v: V) → Goes(D, outs, ts, c)(at_(v), r) → Within_depth(p, outs, ts, c, at_(v), r), x: Or<V, Left(outs)>): After(x, |v| Goes(D, outs, ts, c)(at_(v), r), r) → Exists<Nat>(|n| After(x, |v| Goes(RunsTo(p, n), outs, ts, c)(at_(v), r), r)) {
+        match x {
+            Inl(v) => |h| MkExists(ih(v, h).witness, ih(v, h).proof),
+            Inr(_) => |h| MkExists(0, h)
+        }
+    }
+
+    theorem after_deeper(p: Program(), V: Sort, n, m: Nat, le: n <= m, outs: Ways(), ts: Scope(), c: Code(outs, ts), at_: V → Env(ts), r: Left(outs), x: Or<V, Left(outs)>): After(x, |v| Goes(RunsTo(p, n), outs, ts, c)(at_(v), r), r) → After(x, |v| Goes(RunsTo(p, m), outs, ts, c)(at_(v), r), r) {
+        match x {
+            Inl(v) => deeper(p, n, m, le, outs, ts, c, at_(v), r),
+            Inr(_) => |h| h
+        }
+    }
+
+    theorem taken_depth(P, Q: Nat → Sort, c: Bool, yes, no: Sort, y: yes → Exists<Nat>(P), n: no → Exists<Nat>(Q)): Taken(c, yes, no) → Exists<Nat>(|k| Taken(c, P(k), Q(k))) {
+        match c {
+            true => |h| MkExists(y(h).witness, y(h).proof),
+            false => |h| MkExists(n(h).witness, n(h).proof)
+        }
+    }
+
+    theorem rounds_depth<S, R>(a: S → Or<S, R> → Sort, b: Nat → S → Or<S, R> → Sort, up: (n, m: Nat) → n <= m → (s: S) → (x: Or<S, R>) → b(n, s, x) → b(m, s, x), f: (s: S) → (x: Or<S, R>) → a(s, x) → Exists<Nat>(|n| b(n, s, x)), s: S, r: R, h: Rounds<S, R>(a, s, r)): Exists<Nat>(|n| Rounds<S, R>(b(n), s, r)) {
+        match h {
+            last(s, r, h) => {
+                let one = f(s, Inr(r), h);
+                MkExists(one.witness, Rounds::last(s, r, one.proof))
+            },
+            next(s, t, r, h, _) with (ih) => {
+                let one = f(s, Inl(t), h);
+                let deep = one.witness + ih.witness;
+                MkExists(deep, Rounds::next(s, t, r, up(one.witness, deep, first_le(_, _), s, Inl(t), one.proof), rounds_same(b(ih.witness), b(deep), up(ih.witness, deep, last_le(_, _)), t, r, ih.proof)))
+            }
+        }
+    }
+
+    theorem goes_depth(p: Program(), outs: Ways(), ts: Scope(), c: Code(outs, ts)): (e: Env(ts)) → (r: Left(outs)) → Goes(Returns(p), outs, ts, c)(e, r) → Within_depth(p, outs, ts, c, e, r) {
+        match c {
+            jump(_, _, _, _, _) => |e, r, h| MkExists(0, h),
+            set(outs, ts, o, xs, _) with (rest) => |e, r, h| {
+                let more = rest(_, r, h.snd);
+                MkExists(more.witness, MkPair(h.fst, more.proof))
+            },
+            branch(outs, ts, c, a, b) with (yes, no) => |e, r| taken_depth(|n| Goes(RunsTo(p, n), outs, ts, a)(e, r), |n| Goes(RunsTo(p, n), outs, ts, b)(e, r), look(e, c), _, _, yes(e, r), no(e, r)),
+            block(outs, ts, us, a, b) with (first, then) => |e, r, h| {
+                let one = first(e, h.witness, h.proof.fst);
+                let two = after_depth(p, Vals(us), outs, Table::push_all(us)(ts), b, push_vals(us)(ts, e), r, Returns(p), |v| then(push_vals(us)(ts, e, v), r), h.witness)(h.proof.snd);
+                let deep = one.witness + two.witness;
+                MkExists(deep, MkExists(h.witness, MkPair(deeper(p, one.witness, deep, first_le(_, _), Cons(us, outs), ts, a, e, h.witness, one.proof), after_deeper(p, Vals(us), two.witness, deep, last_le(_, _), outs, Table::push_all(us)(ts), b, push_vals(us)(ts, e), r, h.witness)(two.proof))))
+            },
+            repeat(outs, ts, us, start, b) with (body) => |e, r, h| rounds_depth(_, |n, s, x| Goes(RunsTo(p, n), Cons(us, outs), Table::push_all(us)(ts), b)(push_vals(us)(ts, e, s), x), |n, m, le, s, x| deeper(p, n, m, le, Cons(us, outs), Table::push_all(us)(ts), b, push_vals(us)(ts, e, s), x), |s, x| body(push_vals(us)(ts, e, s), x), _, r, h),
+            call(outs, ts, f, xs, ls) => |e, r, h| MkExists(h.proof.fst.witness, MkExists(h.witness, MkPair(h.proof.fst.proof, h.proof.snd)))
+        }
+    }
+
+    theorem once_at(D: Does(), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, c: Code(f.ways, Table::of_list(f.params)), found: body == Some(c), v: Vals(f.params), x: Left(f.ways), h: Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, v), x)): RunsOnce(D, f, body, v, x) { along(|b| RunsOnce(D, f, b, v, x), flip(found), h) }
+
+    // A routine returns what its code leaves with. The code's proof can use what the
+    // routines that it calls return, and itself for smaller arguments.
+    theorem returns_right(p: Program(), f: Routine, c: Code(f.ways, Table::of_list(f.params)), found: p(f) == Some(c), v: Vals(f.params), x: Left(f.ways), h: Goes(Returns(p), f.ways, Table::of_list(f.params), c)(start(f.params, v), x)): Returns(p)(f, v, x) {
+        let run = goes_depth(p, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, h);
+        MkExists(Succ(run.witness), once_at(RunsTo(p, run.witness), f, p(f), c, found, v, x, run.proof))
+    }
+
+    theorem smaller_below(m: Nat, h: m < 0): Empty { by omega }
+
+    theorem by_measure<V>(m: V → Nat, P: V → Sort, step: (v: V) → ((w: V) → m(w) < m(v) → P(w)) → P(v), k: Nat): (v: V) → m(v) < k → P(v) {
+        match k {
+            Zero => |v, h| false_elim(smaller_below(m(v), h)),
+            Succ(j) with (ih) => |v, h| step(v, |w, less| ih(w, descend(m(w), m(v), j, less, h)))
+        }
+    }
+
+    // Recursion: the routine is right when its code is, given that the calls with a
+    // smaller measure are.
+    theorem recursion_right<V>(p: Program(), f: Routine, c: Code(f.ways, Table::of_list(f.params)), found: p(f) == Some(c), m: V → Nat, put: V → Vals(f.params), want: V → Left(f.ways), step: (v: V) → ((w: V) → m(w) < m(v) → Returns(p)(f, put(w), want(w))) → Goes(Returns(p), f.ways, Table::of_list(f.params), c)(start(f.params, put(v)), want(v)), v: V): Returns(p)(f, put(v), want(v)) { by_measure(m, |v| Returns(p)(f, put(v), want(v)), |v, smaller| returns_right(p, f, c, found, put(v), want(v), step(v, smaller)), Succ(m(v)))(v, below_next(m(v))) }
+}

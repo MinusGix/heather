@@ -110,7 +110,7 @@ theorem wpath_endpoints(g: WGraph, s, v, c: Nat, p: WPath(g, s, v, c)): Pair<s <
 
 theorem wpath_single(g: WGraph, u, v, w: Nat, hu: u < g.n, edge: Mem(MkWEdge(v, w), g.adj(u))): WPath(g, u, v, w) { WPathSnoc(g, u, u, v, w, 0, WPathNil(g, u, hu), edge) }
 
-theorem wpath_reindex(g: WGraph, s, u, v, d, c: Nat, p: WPath(g, s, u, d), eu: v == u, ed: d == c): WPath(g, s, v, c) { J(|a: Nat, h: d == a| WPath(g, s, v, a), J(|x: Nat, q: u == x| WPath(g, s, x, d), p, sym(v, u, eu)), ed) }
+theorem wpath_reindex(g: WGraph, s, u, v, d, c: Nat, p: WPath(g, s, u, d), eu: v == u, ed: d == c): WPath(g, s, v, c) = by rw_then(-ed, eu, p);
 
 theorem wpath_zero_sum(d, c: Nat, eq: c == 0): d == d + c { by omega }
 
@@ -249,7 +249,7 @@ theorem dijk_known_set(g: WGraph, s: Nat, st: DijkInv(g, s), u, d: Nat, opt: Dij
     match eq_dec(u, v) {
         Inl(eq) => {
             let get = J(|i: Nat, q: u == i| nat_map_get(nd, i) == Some(d), nat_map_get_set_same(st.dist, u, d), eq);
-            let dc = Option_some_inj(d, c, trans(Some(d), nat_map_get(nd, v), Some(c), sym(nat_map_get(nd, v), Some(d), get), h));
+            let dc = Option::some_inj(d, c, trans(Some(d), nat_map_get(nd, v), Some(c), sym(nat_map_get(nd, v), Some(d), get), h));
             J(|a: Nat, q: d == a| DijkOpt(g, s, v, a), J(|i: Nat, z: u == i| DijkOpt(g, s, i, d), opt, eq), dc)
         },
         Inr(ne) => st.known(v, c, trans(nat_map_get(st.dist, v), nat_map_get(nd, v), Some(c), sym(nat_map_get(nd, v), nat_map_get(st.dist, v), nat_map_get_set_other(st.dist, u, d, v, ne)), h)),
@@ -279,7 +279,7 @@ fn dijk_step(g: WGraph, s: Nat, st: DijkInv(g, s), r: DijkBest(st.settled, st.fr
     MkDijkInv(bit_insert(st.settled, u), nat_map_set(st.dist, u, d), relax_edges(d, g.adj(u), st.frontier), |h: s < g.n| mem_append_r(MkWEdge(s, 0), map(g.adj(u), relax_edge(d)), st.frontier, st.seed(h)), relax_edges_entry(g, s, st, u, d, opt.path), dijk_known_set(g, s, st, u, d, opt), dijk_closed_set(g, s, st, u, d))
 }
 
-theorem dijk_seed_sound(g: WGraph, s: Nat, h: s < g.n, e: WEdge, m: Mem(e, Cons(MkWEdge(s, 0), Nil))): WPath(g, s, e.to, e.weight) {
+theorem dijk_seed_sound(g: WGraph, s: Nat, h: s < g.n, e: WEdge, m: Mem(e, [MkWEdge(s, 0)])): WPath(g, s, e.to, e.weight) {
     match m {
         Inl(eq) => J(|a: WEdge, q: MkWEdge(s, 0) == a| WPath(g, s, a.to, a.weight), WPathNil(g, s, h), sym(e, MkWEdge(s, 0), eq)),
         Inr(no) => false_elim(no),
@@ -288,12 +288,12 @@ theorem dijk_seed_sound(g: WGraph, s: Nat, h: s < g.n, e: WEdge, m: Mem(e, Cons(
 
 theorem dijk_empty_known(g: WGraph, s, v, d: Nat, h: nat_map_get(nat_map_empty<Nat>(), v) == Some(d)): DijkOpt(g, s, v, d) {
     let a = nat_map_get(nat_map_empty<Nat>(), v);
-    Option_none_ne_some(d, trans(None<Nat>, a, Some(d), sym(a, None<Nat>, nat_map_get_empty<Nat>(v)), h), DijkOpt(g, s, v, d))
+    Option::none_ne_some(d, trans(None<Nat>, a, Some(d), sym(a, None<Nat>, nat_map_get_empty<Nat>(v)), h), DijkOpt(g, s, v, d))
 }
 
 fn dijk_init(g: WGraph, s: Nat) → DijkInv(g, s) {
     match le_decb(Succ(s), g.n) {
-        Inl(h) => MkDijkInv(bit_empty(), nat_map_empty<Nat>(), Cons(MkWEdge(s, 0), Nil), |p: s < g.n| mem_head(MkWEdge(s, 0), Nil), dijk_seed_sound(g, s, h), dijk_empty_known(g, s), |v: Nat, done: bit_Has(bit_empty(), v)| false_elim(bit_not_has_empty(v, done))),
+        Inl(h) => MkDijkInv(bit_empty(), nat_map_empty<Nat>(), [MkWEdge(s, 0)], |p: s < g.n| mem_head(MkWEdge(s, 0), Nil), dijk_seed_sound(g, s, h), dijk_empty_known(g, s), |v: Nat, done: bit_Has(bit_empty(), v)| false_elim(bit_not_has_empty(v, done))),
         Inr(no) => MkDijkInv(bit_empty(), nat_map_empty<Nat>(), Nil, |p: s < g.n| no(p), |e: WEdge, m: Empty| false_elim(m), dijk_empty_known(g, s), |v: Nat, done: bit_Has(bit_empty(), v)| false_elim(bit_not_has_empty(v, done))),
     }
 }
@@ -352,7 +352,7 @@ theorem dijkstra_unreachable(g: WGraph, s, v, c: Nat, hs: s < g.n, h: nat_map_ge
     |p: WPath(g, s, v, c)| {
         let a = dijkstra_complete(g, s, v, c, hs, p);
         let o = nat_map_get(dijkstra(g, s), v);
-        Option_none_ne_some(a.witness, trans(None<Nat>, o, Some(a.witness), sym(o, None<Nat>, h), a.proof.fst), Empty)
+        Option::none_ne_some(a.witness, trans(None<Nat>, o, Some(a.witness), sym(o, None<Nat>, h), a.proof.fst), Empty)
     }
 }
 
@@ -381,9 +381,9 @@ theorem dijkstra_oob_none(g: WGraph, s, v: Nat, h: g.n <= s): nat_map_get(dijkst
 // second edge, leaving the original stale entry in the frontier.
 fn dijk_demo_adj(u: Nat) → List<WEdge> {
     match u {
-        Zero => Cons(MkWEdge(2, 5), Cons(MkWEdge(1, 1), Nil)),
+        Zero => [MkWEdge(2, 5), MkWEdge(1, 1)],
         Succ(i) => match i {
-            Zero => Cons(MkWEdge(2, 2), Nil),
+            Zero => [MkWEdge(2, 2)],
             Succ(j) => Nil
         },
     }

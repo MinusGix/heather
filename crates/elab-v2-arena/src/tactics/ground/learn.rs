@@ -21,6 +21,10 @@ pub(super) enum Compared { Different, Parts(Parts), Unknown }
 /// An inductive type at its parameters.
 pub(super) struct Shape { family: u32, levels: u32, params: Vec<Local>, pub constructors: usize }
 
+/// A value, the binders for its parts with their types, and how many of them
+/// are fields.
+type Built = (Local, Vec<(Local, Local)>, usize);
+
 impl Ground<'_, '_, '_> {
     // Types.
 
@@ -50,7 +54,7 @@ impl Ground<'_, '_, '_> {
     /// minor premise has for it: its fields, whose number comes last, then the
     /// recursive results, of type `ih`.
     pub(super) fn fields(&mut self, shape: &Shape, ctor: usize, of: Option<(Local, Local)>, mut ih: impl FnMut(&mut Self, Local) -> Result<Local>)
-        -> Result<(Local, Vec<(Local, Local)>, usize)> {
+        -> Result<Built> {
         // The fields of one value are the same variables in every branch.
         let new = |g: &mut Self, at: usize, field: Local| match of {
             Some((term, ty)) => g.assume((term, ctor, at, field), Some(ty)),

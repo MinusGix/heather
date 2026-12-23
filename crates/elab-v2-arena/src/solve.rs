@@ -89,6 +89,7 @@ macro_rules! nodes {
                 Ok(x)
             }
             pub fn is_ground(&self, root: ExprId) -> bool {
+                if self.holes[root.index()] { return false; }
                 let mut todo = vec![root];
                 let mut seen = HashSet::default();
                 while let Some(x) = todo.pop() {
@@ -109,7 +110,7 @@ macro_rules! nodes {
                 let mut seen = HashSet::default();
                 let mut found = vec![];
                 while let Some(x) = todo.pop() {
-                    if !seen.insert(x) { continue; }
+                    if !self.holes[x.index()] || !seen.insert(x) { continue; }
                     match self.get(x) {
                         Meta(m) => if !found.contains(&m) { found.push(m) },
                         Var(_) | Lit(_) | Big(_) | Global(..) | Rec(..) $(| $atom)* $(| $level(_))* => {}
@@ -118,19 +119,12 @@ macro_rules! nodes {
                 }
                 Ok(found.len())
             }
-            /// Canonical ground term key including resolved universe levels and every
-            /// child node. Returns `None` on metas, unresolved levels, or >4,096 nodes.
-            pub fn ground_term_key(&mut self, root: ExprId) -> Option<Vec<u64>> {
-                fn push_level(levels: &mut super::levels::Levels, l: u32, out: &mut Vec<u64>) -> Option<()> {
-                    let v = levels.tactic_level(l).ok()?;
-                    out.push(v.floor());
-                    out.push(v.offsets().len() as u64);
-                    for &(p, o) in v.offsets() {
-                        out.push(p as u64);
-                        out.push(o);
-                    }
-                    Some(())
-                }
+            /// A key for a zonked term, with every child node and the resolved
+            /// universe levels. Unsolved metas and levels are numbered in order, so
+            /// terms that differ only in their choice have the same key. Includes
+            /// what is known about the levels. Returns `None` above 4,096 nodes.
+            pub fn pattern_key(&mut self, root: ExprId) -> Option<Vec<u64>> {
+                let (mut metas, mut open) = (Vec::new(), Vec::new());
                 let mut out = Vec::new();
                 let mut todo = vec![root];
                 let mut steps = 0usize;
@@ -138,9 +132,10 @@ macro_rules! nodes {
                     steps += 1;
                     if steps > 4096 { return None; }
                     let node = self.get(x);
-                    out.push(node.tag()? as u64);
+                    // Only a meta has no tag.
+                    out.push(node.tag().map_or(u64::MAX, |t| t as u64));
                     match node {
-                        Meta(_) => return None,
+                        Meta(m) => out.push(super::levels::number(&mut metas, m.0) as u64),
                         Var(i) => out.push(i as u64),
                         Lit(n) => out.push(n),
                         Big(i) => {
@@ -153,14 +148,15 @@ macro_rules! nodes {
                             out.push(n as u64);
                             for j in 0..n {
                                 let l = self.levels.args(args)[j];
-                                push_level(&mut self.levels, l, &mut out)?;
+                                self.levels.pattern(l, &mut open, &mut out)?;
                             }
                         }
                         $($atom => {},)*
-                        $($level(l) => push_level(&mut self.levels, l, &mut out)?,)*
+                        $($level(l) => self.levels.pattern(l, &mut open, &mut out)?,)*
                         $($tag($($x),+) => { $(todo.push($x);)+ })*
                     }
                 }
+                self.levels.waiting(&mut open, &mut out)?;
                 Some(out)
             }
         }
@@ -241,11 +237,24 @@ struct Watch {
     equation: usize,
     previous: Option<usize>,
 }
+/// Terms taken out of the arena, from the node `first` on, with the names of
+/// their binders.
+struct Steps {
+    first: usize,
+    nodes: Vec<Node>,
+    labels: Vec<(ExprId, heather_syntax_v2::SymId)>,
+}
 #[derive(Default)]
 pub(super) struct Arena {
     nodes: Vec<Node>,
     /// For each node, a bound on the variables it mentions from outside.
     loose: Vec<u32>,
+    /// Bit `i` says that variable `i` is free in the term. The top bit stands
+    /// for every variable from 63 on.
+    free: Vec<u64>,
+    /// For each node, whether a metavariable is written anywhere in it. If
+    /// not, no solution can change it.
+    holes: Vec<bool>,
     // Kept across declarations. Source and tactics mention few of these.
     big: Vec<Vec<u64>>,
     shared: Vec<ExprId>,
@@ -276,11 +285,30 @@ pub(super) struct Arena {
     decided: HashMap<(ExprId, ExprId), Option<usize>>,
     /// Whether equations stay asleep when their holes are filled.
     held: bool,
+    /// Terms after a shift or a substitution: which one, the term, and the
+    /// binders above it. A value put under a binder is copied, and without
+    /// this once for every path to each of its parts.
+    moved: HashMap<(u8, u32, ExprId, u32), ExprId>,
+    /// The number of the last [Arena::rewrite].
+    rewrites: u32,
     /// Calls whose arguments couldn't be compared.
     pub(super) abandoned: HashSet<(ExprId, ExprId)>,
+    /// What the source called some binders, for printing. In node order.
+    labels: Vec<(ExprId, heather_syntax_v2::SymId)>,
+    /// The same for the parts that a pattern named, by context position, until
+    /// their arm is a function.
+    pub(super) parts: Vec<(usize, heather_syntax_v2::SymId)>,
     pub(super) leaves: Vec<(k1_arena::ExprId, heather_k1::Expr)>,
     slots: Vec<Slot>,
     trail: Vec<MetaId>,
+    /// Solutions that got a plainer name since, and what they were.
+    renamed: Vec<(MetaId, ExprId)>,
+    /// Equal terms with a filled hole on both sides. A new name for one side
+    /// is also one for the other.
+    pub(super) links: Vec<(ExprId, ExprId)>,
+    /// Holes before this one belong to a finished statement, whose proof must
+    /// not change what it says.
+    stated: usize,
     normal: Vec<Option<ExprId>>,
     stack: Vec<ExprId>,
     domains: Vec<ExprId>,
@@ -298,6 +326,7 @@ pub(super) struct Mark(
     usize,
     super::levels::Mark,
     (usize, usize, usize),
+    (usize, usize),
 );
 
 impl Arena {
@@ -308,9 +337,12 @@ impl Arena {
             self.trail.len(),
             self.levels.mark(),
             (self.waiting.len(), self.watches.len(), self.retired.len()),
+            (self.renamed.len(), self.links.len()),
         )
     }
-    pub fn rollback(&mut self, Mark(n, s, t, levels, waiting): Mark) {
+    pub fn rollback(&mut self, Mark(n, s, t, levels, waiting, (renamed, links)): Mark) {
+        self.links.truncate(links);
+        for (m, old) in self.renamed.drain(renamed..).rev() { self.slots[m.0 as usize].solution = Some(old); }
         self.levels.rollback(levels);
         let (eq, edges, done) = waiting;
         for i in self.retired.drain(done..) {
@@ -326,7 +358,12 @@ impl Arena {
         self.slots.truncate(s);
         self.nodes.truncate(n);
         self.loose.truncate(n);
+        self.free.truncate(n);
+        self.holes.truncate(n);
+        while self.labels.last().is_some_and(|l| l.0.index() >= n) { self.labels.pop(); }
+        self.parts.clear();
         self.normal.clear();
+        self.moved.clear();
         // These name nodes and depend on solutions.
         self.decided.clear();
         self.abandoned.clear();
@@ -335,43 +372,58 @@ impl Arena {
     /// of evaluating a table. Terms are kept by the holes that were filled and
     /// the equations that wait. The caller must hold no other new ones.
     pub(super) fn discard_steps(&mut self, mark: &Mark) -> Result<()> {
-        let &Mark(n, slots, trail, _, (waiting, ..)) = mark;
+        let &Mark(n, slots, trail, _, (waiting, ..), (renamed, links)) = mark;
         if self.nodes.len() - n < 1 << 12 { return Ok(()) }
         let steps = self.nodes.split_off(n);
         self.loose.truncate(n);
+        self.free.truncate(n);
+        self.holes.truncate(n);
+        let labels = self.labels.split_off(self.labels.partition_point(|l| l.0.index() < n));
         self.normal.clear();
+        self.moved.clear();
         self.decided.clear();
         self.abandoned.clear();
         // The table of shared terms names the ones that are gone.
         self.shared.clear();
         self.shared_used = 0;
-        let mut kept = vec![None; steps.len()];
-        for i in trail..self.trail.len() {
-            let m = self.trail[i].0 as usize;
+        let steps = Steps { first: n, nodes: steps, labels };
+        let mut kept = vec![None; steps.nodes.len()];
+        // A hole that got a plainer name can have been filled before.
+        let mut filled: Vec<_> = self.trail[trail..].iter().chain(self.renamed[renamed..].iter().map(|r| &r.0)).map(|m| m.0 as usize).collect();
+        filled.sort_unstable();
+        filled.dedup();
+        for m in filled {
             let x = self.slots[m].solution.ok_or("missing solution")?;
-            self.slots[m].solution = Some(self.keep(x, n, &steps, &mut kept)?);
+            self.slots[m].solution = Some(self.keep(x, &steps, &mut kept)?);
         }
-        for i in slots..self.slots.len() { self.slots[i].ty = self.keep(self.slots[i].ty, n, &steps, &mut kept)?; }
+        for i in renamed..self.renamed.len() { self.renamed[i].1 = self.keep(self.renamed[i].1, &steps, &mut kept)?; }
+        for i in links..self.links.len() {
+            let (x, y) = self.links[i];
+            self.links[i] = (self.keep(x, &steps, &mut kept)?, self.keep(y, &steps, &mut kept)?);
+        }
+        for i in slots..self.slots.len() { self.slots[i].ty = self.keep(self.slots[i].ty, &steps, &mut kept)?; }
         for i in waiting..self.waiting.len() {
             let eq = &self.waiting[i];
             let (lhs, rhs, mut scope) = (eq.lhs, eq.rhs, eq.scope.clone());
-            for x in &mut scope { *x = self.keep(*x, n, &steps, &mut kept)?; }
-            let (lhs, rhs) = (self.keep(lhs, n, &steps, &mut kept)?, self.keep(rhs, n, &steps, &mut kept)?);
+            for x in &mut scope { *x = self.keep(*x, &steps, &mut kept)?; }
+            let (lhs, rhs) = (self.keep(lhs, &steps, &mut kept)?, self.keep(rhs, &steps, &mut kept)?);
             let eq = &mut self.waiting[i];
             (eq.lhs, eq.rhs, eq.scope) = (lhs, rhs, scope);
         }
         Ok(())
     }
-    fn keep(&mut self, x: ExprId, base: usize, steps: &[Node], kept: &mut [Option<ExprId>]) -> Result<ExprId> {
+    fn keep(&mut self, x: ExprId, steps: &Steps, kept: &mut [Option<ExprId>]) -> Result<ExprId> {
+        let base = steps.first;
         // Children come first, so a stack of what is still missing will do.
         let mut todo = vec![x];
         while let Some(&y) = todo.last() {
             let Some(i) = y.index().checked_sub(base).filter(|&i| kept[i].is_none()) else { todo.pop(); continue };
             let missing = todo.len();
-            todo.extend(steps[i].children().filter(|c| c.index().checked_sub(base).is_some_and(|c| kept[c].is_none())));
+            todo.extend(steps.nodes[i].children().filter(|c| c.index().checked_sub(base).is_some_and(|c| kept[c].is_none())));
             if todo.len() > missing { continue }
-            let node = steps[i].map(|c, _| Ok(c.index().checked_sub(base).map_or(c, |c| kept[c].unwrap())))?;
-            kept[i] = Some(self.put(node)?);
+            let node = steps.nodes[i].map(|c, _| Ok(c.index().checked_sub(base).map_or(c, |c| kept[c].unwrap())))?;
+            let name = steps.labels.binary_search_by_key(&y.0, |l| l.0.0).ok().map(|l| steps.labels[l].1);
+            kept[i] = Some(self.binder(node, name)?);
         }
         Ok(x.index().checked_sub(base).map_or(x, |i| kept[i].unwrap()))
     }
@@ -397,8 +449,10 @@ impl Arena {
         self.nodes.capacity() <= 1024 && self.watches.capacity() <= 1024
     }
     pub fn reset(&mut self) {
-        self.rollback(Mark(0, 0, 0, Default::default(), Default::default()));
+        self.rollback(Mark(0, 0, 0, Default::default(), Default::default(), (0, 0)));
         self.leaves.clear();
+        self.stated = 0;
+        self.rewrites = 0;
         // A declaration's cost must not depend on the ones before it.
         self.shared.clear();
         self.shared.shrink_to(1 << 12);
@@ -407,10 +461,19 @@ impl Arena {
         // Canonical closed atoms share their zonk and export entries.
         self.nodes.extend([Nat, Sort(0)]);
         self.loose.extend([0, 0]);
+        self.free.extend([0, 0]);
+        self.holes.extend([false, false]);
         self.levels.reset();
         self.fuel = super::GAS;
         self.next_ask = usize::MAX;
     }
+    /// Keep the names in what is elaborated so far.
+    pub(super) fn finish_statement(&mut self, module: &Module) -> Result<()> {
+        self.settle_links(module)?;
+        self.stated = self.slots.len();
+        Ok(())
+    }
+    pub(super) fn renames(&self) -> usize { self.renamed.len() }
     pub fn solved_since(&self, mark: &Mark) -> bool {
         self.slots[mark.1..].iter().all(|s| s.solution.is_some())
     }
@@ -530,14 +593,30 @@ impl Arena {
             let old = self.share(node, id);
             if old != id { return Ok(old); }
         }
-        let mut loose = if let Var(i) = node { i.saturating_add(1) } else { 0 };
+        let (mut loose, mut free) = if let Var(i) = node { (i.saturating_add(1), 1 << i.min(63)) } else { (0, 0) };
+        let mut holes = matches!(node, Meta(_));
         node.map(|x, bind| {
             loose = loose.max(self.loose[x.index()].saturating_sub(bind));
+            let inner = self.free[x.index()];
+            free |= inner >> bind | inner & 1 << 63;
+            holes |= self.holes[x.index()];
             Ok(x)
         })?;
         self.nodes.push(node);
         self.loose.push(loose);
+        self.free.push(free);
+        self.holes.push(holes);
         Ok(id)
+    }
+    /// Make a binder that the source gives a name.
+    pub fn binder(&mut self, node: Node, name: Option<heather_syntax_v2::SymId>) -> Result<ExprId> {
+        let x = self.put(node)?;
+        // An older node can be shared, and keeps the name it has.
+        if let Some(name) = name && self.labels.last().is_none_or(|l| l.0.0 < x.0) { self.labels.push((x, name)) }
+        Ok(x)
+    }
+    pub fn labelled(&self, x: ExprId) -> Option<heather_syntax_v2::SymId> {
+        self.labels.binary_search_by_key(&x.0, |l| l.0.0).ok().map(|i| self.labels[i].1)
     }
     // Large dependent substitutions rebuild the same spines. This table of IDs
     // finds every earlier copy, so a term's cost doesn't depend on which
@@ -615,14 +694,28 @@ impl Arena {
         while !self.sharing() {
             self.nodes.push(Nat);
             self.loose.push(0);
+            self.free.push(0);
+            self.holes.push(false);
         }
+    }
+
+    /// Put several terms in for variables, or rename variables. What that does
+    /// to a part is remembered under a number, unlike for a single term.
+    fn rewrite(&mut self, x: ExprId, d: usize, op: Op<'_>) -> Result<ExprId> {
+        self.rewrites += 1;
+        self.walk(x, 0, d, op)
     }
 
     // One traversal for shifting, substitution, pattern inversion and zonking.
     fn walk(&mut self, x: ExprId, cut: u32, d: usize, op: Op<'_>) -> Result<ExprId> {
         // Nothing here can change. Without this, a term with much sharing is
         // copied once for every path to it.
-        if !matches!(op, Op::Zonk) && self.loose[x.index()] <= cut { return Ok(x) }
+        if if matches!(op, Op::Zonk) { !self.holes[x.index()] } else { self.loose[x.index()] <= cut } { return Ok(x) }
+        // If the variable isn't here, it doesn't matter what it stands for.
+        let op = match op {
+            Op::Sub(_) if cut < 63 && self.free[x.index()] >> cut & 1 == 0 => Op::Drop,
+            op => op,
+        };
         self.tick(d)?;
         if matches!(op, Op::Zonk)
             && let Some(Some(y)) = self.normal.get(x.0 as usize)
@@ -632,6 +725,14 @@ impl Arena {
         if matches!(op, Op::Zonk) && matches!(self.get(x), App(..) | Meta(_)) {
             return self.spine(x, d);
         }
+        let key = match op {
+            Op::Shift(n) if self.sharing() => Some((0, n, x, cut)),
+            Op::Sub(a) if self.sharing() => Some((1, a.0, x, cut)),
+            Op::Drop if self.sharing() => Some((2, 0, x, cut)),
+            Op::Prefix(_) | Op::Apply(_) | Op::Invert(_) | Op::Abstract(_) if self.sharing() => Some((3, self.rewrites, x, cut)),
+            _ => None,
+        };
+        if let Some(&y) = key.and_then(|k| self.moved.get(&k)) { return Ok(y); }
         let original = self.get(x);
         let mut go = |y, c| self.walk(y, c, d + 1, op);
         let node = match original {
@@ -639,11 +740,16 @@ impl Arena {
                 Op::Shift(n) => Var(i.checked_add(n).ok_or("index overflow")?),
                 Op::Sub(a) if i == cut && cut == 0 => return Ok(a),
                 Op::Sub(a) if i == cut => return self.walk(a, 0, d + 1, Op::Shift(cut)),
-                Op::Sub(_) => Var(i - 1),
+                Op::Sub(_) | Op::Drop => Var(i - 1),
                 Op::Prefix(args) => {
-                    let value = args.iter().rev().nth((i - cut) as usize).ok_or("invalid parameter index")?;
-                    return self.shift(*value, cut);
+                    let value = *args.iter().rev().nth((i - cut) as usize).ok_or("invalid parameter index")?;
+                    return if cut == 0 { Ok(value) } else { self.walk(value, 0, d + 1, Op::Shift(cut)) };
                 }
+                Op::Apply(args) => match args.iter().rev().nth((i - cut) as usize) {
+                    Some(&value) if cut == 0 => return Ok(value),
+                    Some(&value) => return self.walk(value, 0, d + 1, Op::Shift(cut)),
+                    None => Var(i - args.len() as u32),
+                },
                 Op::Invert(xs) => Var(cut + xs.lookup(i - cut).ok_or("scope escape")?),
                 Op::Abstract(vars) => Var(match vars.iter().rev().position(|&v| v == Some(i - cut)) {
                     Some(j) => cut + j as u32,
@@ -653,10 +759,14 @@ impl Arena {
             },
             n => n.map(|y, bind| go(y, cut + bind))?,
         };
-        let y = if original == node { x } else { self.put(node)? };
+        let y = if original == node { x } else {
+            let name = if !self.labels.is_empty() && matches!(node, Pi(..) | Lam(..) | Sigma(..)) { self.labelled(x) } else { None };
+            self.binder(node, name)?
+        };
         if matches!(op, Op::Zonk) {
             self.remember(x, y)
         }
+        if let Some(k) = key { self.moved.insert(k, y); }
         Ok(y)
     }
     fn remember(&mut self, x: ExprId, y: ExprId) {
@@ -691,13 +801,23 @@ impl Arena {
         };
         self.remember(x, y);
         while self.stack.len() > start {
-            let id = self.stack.pop().unwrap();
+            let mut id = self.stack.pop().unwrap();
             if let App(f, arg) = self.get(id) {
                 let a = self.walk(arg, 0, d + 1, Op::Zonk)?;
                 y = if let Lam(_, body) = self.get(y)
                     && !matches!(self.get(f), Lam(..))
                 {
-                    let r = self.walk(body, 0, d + 1, Op::Sub(a))?;
+                    // A solution takes every name in scope. Give it all of
+                    // them at once, or each one rewrites the types of the rest.
+                    let (mut body, mut args) = (body, vec![a]);
+                    while let Lam(_, rest) = self.get(body) && self.stack.len() > start
+                        && let next = self.stack[self.stack.len() - 1] && let App(_, arg) = self.get(next)
+                    {
+                        self.stack.pop();
+                        args.push(self.walk(arg, 0, d + 1, Op::Zonk)?);
+                        (id, body) = (next, rest);
+                    }
+                    let r = self.rewrite(body, d + 1, Op::Apply(&args))?;
                     self.walk(r, 0, d + 1, Op::Zonk)?
                 } else if f == y && a == arg {
                     id
@@ -709,6 +829,8 @@ impl Arena {
         }
         Ok(y)
     }
+    /// A bound on the variables a term mentions, except through metavariables.
+    pub fn bound(&self, x: ExprId) -> u32 { self.loose[x.index()] }
     /// Whether a term mentions no variables, except through metavariables.
     pub fn is_closed(&self, x: ExprId) -> bool { self.loose[x.index()] == 0 }
 
@@ -723,13 +845,23 @@ impl Arena {
         Ok(found)
     }
 
+    /// Whether the type of a later argument mentions the one before `rest`.
+    pub fn arguments_need(&mut self, mut rest: ExprId, d: usize) -> Result<bool> {
+        let mut index = 0;
+        while let Pi(domain, after) = self.get(rest) {
+            if self.depends_on(domain, index, d)? { return Ok(true) }
+            (rest, index) = (after, index + 1);
+        }
+        Ok(false)
+    }
+
     // Abstract indices and the scrutinee simultaneously, respecting inner binders.
     pub fn abstract_vars(&mut self, body: ExprId, targets: &[ExprId]) -> Result<ExprId> {
         let vars: Vec<_> = targets.iter().map(|&t| match self.get(t) {
             Var(i) => Some(i),
             _ => None,
         }).collect();
-        self.walk(body, 0, 0, Op::Abstract(&vars))
+        self.rewrite(body, 0, Op::Abstract(&vars))
     }
 
     pub fn shift(&mut self, x: ExprId, n: u32) -> Result<ExprId> {
@@ -740,7 +872,7 @@ impl Arena {
     }
     // Parameter domains are open over exactly the preceding telescope.
     pub fn instantiate_domain(&mut self, dom: ExprId, args: &[ExprId]) -> Result<ExprId> {
-        self.walk(dom, 0, 0, Op::Prefix(args))
+        self.rewrite(dom, 0, Op::Prefix(args))
     }
 
     pub fn sub(&mut self, x: ExprId, a: ExprId) -> Result<ExprId> {
@@ -751,9 +883,7 @@ impl Arena {
         }
     }
     pub fn zonk(&mut self, x: ExprId) -> Result<ExprId> {
-        if self.trail.is_empty() || matches!(self.get(x), Var(_) | Nat | Sort(_) | Global(..) | Lit(_) | Big(_) | Zero) {
-            return Ok(x);
-        }
+        if self.trail.is_empty() || !self.holes[x.index()] { return Ok(x); }
         self.walk(x, 0, 0, Op::Zonk)
     }
 
@@ -794,10 +924,10 @@ impl Arena {
             domains.push(a);
             ty = b;
         }
-        let mut body = match self.walk(rhs, 0, 0, Op::Invert(&vars)) {
+        let mut body = match self.rewrite(rhs, 0, Op::Invert(&vars)) {
             Err(e) if e.message == "scope escape" && self.prune(module, &vars, rhs)? => {
                 let rhs = self.zonk(rhs)?;
-                self.walk(rhs, 0, 0, Op::Invert(&vars))?
+                self.rewrite(rhs, 0, Op::Invert(&vars))?
             }
             Err(e) if e.message == "scope escape" && !whole.is_empty() => { self.domains = domains; return Ok(false) }
             body => body?,
@@ -853,6 +983,29 @@ impl Arena {
         Ok(y)
     }
 
+    /// The hole that a term is, what fills it, and the hole on its variables.
+    /// One hole can be filled by another.
+    pub(super) fn filled(&self, mut x: ExprId) -> Option<(MetaId, ExprId, ExprId)> {
+        loop {
+            let m = self.flex(x)?;
+            let solution = self.slots[m.0 as usize].solution?;
+            if !matches!(self.get(solution), Meta(_)) { return Some((m, solution, x)) }
+            x = solution;
+        }
+    }
+    /// Whether a hole belongs to a finished statement.
+    pub(super) fn finished_name(&self, m: MetaId) -> bool { (m.0 as usize) < self.stated }
+    /// Fill a hole again, with an equal value. `x` is the hole on its variables.
+    pub(super) fn rename(&mut self, module: &Module, m: MetaId, old: ExprId, x: ExprId, value: ExprId) -> Result<()> {
+        self.slots[m.0 as usize].solution = None;
+        let solved = self.trail.len();
+        let done = self.assign(module, x, value);
+        // It was in the trail before.
+        self.trail.truncate(solved);
+        if matches!(done, Ok(true)) { self.renamed.push((m, old)); return Ok(()) }
+        self.slots[m.0 as usize].solution = Some(old);
+        done.map(|_| ())
+    }
     /// An unknown made under more binders than `vars` may not depend on the
     /// extra ones if it is to equal something from outside them. Replace each
     /// such unknown in `x` by one that sees less. Tells whether any was.
@@ -893,7 +1046,7 @@ impl Arena {
             let mut others = Inverse::default();
             for i in 1..=k as u32 { others.push(i); }
             ty = self.zonk(ty)?;
-            ty = match self.walk(ty, 0, 0, Op::Invert(&others)) {
+            ty = match self.rewrite(ty, 0, Op::Invert(&others)) {
                 Err(e) if e.message == "scope escape" => return Ok(false),
                 ty => ty?,
             };
@@ -1072,6 +1225,7 @@ impl Arena {
         while self.stack.len() > start {
             self.tick(0)?;
             let e = self.stack.pop().unwrap();
+            if !self.holes[e.index()] { continue }
             if let Meta(id) = self.get(e) {
                 ensure(id != m, "occurs check")?;
                 self.stack.extend(self.slots[id.0 as usize].solution);
@@ -1081,7 +1235,7 @@ impl Arena {
         }
         Ok(())
     }
-    fn same(&mut self, a: ExprId, b: ExprId) -> Result<bool> {
+    pub(super) fn same(&mut self, a: ExprId, b: ExprId) -> Result<bool> {
         let mut todo = vec![(a, b)];
         while let Some((x, y)) = todo.pop() {
             self.tick(0)?;
@@ -1097,6 +1251,24 @@ impl Arena {
             todo.extend(x.children().zip(y.children()));
         }
         Ok(true)
+    }
+    /// `x`, or `y` if `x` is large and `y` has fewer distinct parts.
+    pub(super) fn shorter(&mut self, x: ExprId, y: ExprId) -> Result<ExprId> {
+        if self.parts(x, 256)?.is_some() { return Ok(x); }
+        let Some(n) = self.parts(y, 4096)? else { return Ok(x) };
+        Ok(if self.parts(x, n)?.is_some() { x } else { y })
+    }
+    /// How many distinct parts a term has, if at most `limit`.
+    fn parts(&mut self, x: ExprId, limit: usize) -> Result<Option<usize>> {
+        let (mut todo, mut seen) = (vec![x], HashSet::default());
+        while let Some(e) = todo.pop() {
+            self.tick(0)?;
+            let e = self.solved(e);
+            if !seen.insert(e) { continue; }
+            if seen.len() > limit { return Ok(None); }
+            todo.extend(self.get(e).children());
+        }
+        Ok(Some(seen.len()))
     }
     /// Whether two terms are written the same, seeing through solved
     /// metavariables. Copies of a term needn't share an ID, and unfolding
@@ -1196,10 +1368,22 @@ impl Arena {
 
     /// Give up early, for terms that can be compared in another way.
     fn attempt_within(&mut self, module: &Module, a: ExprId, b: ExprId, defer: bool) -> Result<()> {
+        self.within(|this| this.attempt_once(module, a, b, defer))
+    }
+
+    /// Whether two terms are equal, as far as a few steps tell. Fills nothing.
+    pub(super) fn equal_within(&mut self, module: &Module, a: ExprId, b: ExprId) -> bool {
+        let mark = self.mark();
+        let equal = self.within(|this| this.compare(module, a, b, 0, false)).is_ok();
+        self.rollback(mark);
+        equal
+    }
+
+    fn within(&mut self, f: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
         let rest = self.levels.fuel.saturating_sub(super::calls::TRIAL);
         self.levels.fuel -= rest;
         self.next_ask = self.next_ask.saturating_sub(rest);
-        let result = self.attempt_once(module, a, b, defer);
+        let result = f(self);
         self.levels.fuel += rest;
         self.next_ask = self.next_ask.saturating_add(rest);
         result
@@ -1246,13 +1430,39 @@ impl Arena {
                     let scope = std::mem::replace(&mut self.scope, scope);
                     let before = (self.patient, self.proving);
                     (self.patient, self.proving) = (true, proof);
-                    let result = self.compare(module, a, b, 0, true);
+                    let mark = self.mark();
+                    let mut result = self.compare(module, a, b, 0, true).and_then(|()| self.settle_names(module, a, b));
+                    if result.as_ref().is_err_and(|e| e.message == "type mismatch") {
+                        // It can look like this while another hole is open, such
+                        // as the instance of an inner operation.
+                        self.rollback(mark);
+                        let (a, b) = (self.zonk(a)?, self.zonk(b)?);
+                        if self.holes[a.index()] || self.holes[b.index()] { result = self.wait(a, b, [None; 2]); }
+                    }
                     (self.patient, self.proving) = before;
                     self.waiting[j].scope = std::mem::replace(&mut self.scope, scope);
                     result?;
                 }
             }
         }
+        Ok(())
+    }
+    /// Nothing else will fill the holes that equations still wait for, so
+    /// compare each one now.
+    pub(super) fn match_waiting(&mut self, module: &Module) -> Result<()> {
+        for j in 0..self.waiting.len() {
+            let eq = &mut self.waiting[j];
+            if !eq.active { continue }
+            eq.active = false;
+            self.retired.push(j);
+            self.scope = eq.scope.clone();
+            let (a, b) = (eq.lhs, eq.rhs);
+            self.eager = !module.certain;
+            let guess = self.attempt_once(module, a, b, true);
+            self.eager = false;
+            if guess.is_err() { self.attempt_once(module, a, b, true)?; }
+        }
+        self.scope.clear();
         Ok(())
     }
     /// Fill holes, and only then look at the equations that waited for them.
@@ -1272,7 +1482,7 @@ impl Arena {
             return Ok(());
         }
         let mark = self.mark();
-        let mut result = self.compare(module, a, b, 0, defer);
+        let mut result = self.compare(module, a, b, 0, defer).and_then(|()| self.settle_names(module, a, b));
         if result.is_ok() && !self.held { result = self.wake(module, mark.2); }
         if result.is_err() {
             self.rollback(mark)
@@ -1313,10 +1523,46 @@ impl Arena {
         self.scope.pop();
         result
     }
+    /// Compare these once one of their holes is filled, or once one of the
+    /// `blockers` is, if there are any.
+    fn wait(&mut self, a: ExprId, b: ExprId, blockers: [Option<MetaId>; 2]) -> Result<()> {
+        let equation = self.waiting.len();
+        self.waiting.push(Equation {
+            scope: self.scope.clone(),
+            proof: self.proving,
+            lhs: a,
+            rhs: b,
+            active: true,
+        });
+        // An argument can become a pattern variable before the head
+        // itself is assigned, so watch the whole zonked equation.
+        let mut todo = vec![];
+        for m in blockers.into_iter().flatten() { todo.push(self.put(Meta(m))?); }
+        if todo.is_empty() { todo.extend([a, b]); }
+        while let Some(x) = todo.pop() {
+            self.tick(0)?;
+            if !self.holes[x.index()] { continue }
+            let x = self.solved(x);
+            if let Meta(meta) = self.get(x) {
+                let previous = self.slots[meta.0 as usize]
+                    .watch
+                    .replace(self.watches.len());
+                self.watches.push(Watch {
+                    meta,
+                    equation,
+                    previous,
+                });
+            } else {
+                todo.extend(self.get(x).children())
+            }
+        }
+        Ok(())
+    }
     // Two successors leave their predecessors to compare. Those come back to
     // the loop above, since a number can have thousands of them.
     fn compare_heads(&mut self, module: &Module, a: ExprId, b: ExprId, start: usize, d: usize, defer: bool) -> Result<Option<(ExprId, ExprId)>> {
         self.tick(d)?;
+        // As written, which is what a hole takes below.
         let original = (a,b);
         // `|x| f(?a, x)` against `f(b)`: apply the call as it is written, so
         // that it can still be compared by its arguments.
@@ -1329,6 +1575,33 @@ impl Arena {
                 let (a, b) = if function == a { (body, applied) } else { (applied, body) };
                 self.beneath(ty, |s| s.compare(module, a, b, d + 1, defer))?;
                 return Ok(None)
+            }
+        }
+        let (a, wait_a) = self.settle(module, a, d)?;
+        let (b, wait_b) = self.settle(module, b, d)?;
+        if self.alike(a, b)? { return Ok(None) }
+        // The other side may be the function that the instance will name, so
+        // don't unfold it before the instance is found.
+        let differ = |x: Node, y: Node| !matches!((x, y), (Global(i, _), Global(j, _)) if i == j);
+        if (defer || self.trying) && wait_a.is_some() != wait_b.is_some() && self.flex(a).is_none() && self.flex(b).is_none()
+            && differ(self.head_args(a).0, self.head_args(b).0)
+        {
+            ensure(!self.trying, super::calls::UNDECIDED)?;
+            self.wait(a, b, [None; 2])?;
+            return Ok(None);
+        }
+        // A hole takes a call as written below, so don't compute it first.
+        if !self.trying && self.flex(a).is_some() != self.flex(b).is_some() {
+            let (hole, value) = if self.flex(a).is_some() { (a, original.1) } else { (b, original.0) };
+            let value = self.zonk(value)?;
+            if matches!(self.head_args(value).0, Global(..)) {
+                let mark = self.mark();
+                let hole = self.zonk(hole)?;
+                match self.assign(module, hole, value) {
+                    Ok(true) => return Ok(None),
+                    Err(e) if e.is_resource_error() => return Err(e),
+                    _ => self.rollback(mark),
+                }
             }
         }
         if self.eager && !self.trying && self.agree_by_arguments(module, a, b, d, defer)? { return Ok(None) }
@@ -1384,35 +1657,7 @@ impl Arena {
             ensure(defer, "non-pattern")?;
             // Calls are easiest to compare as they were written.
             let (a, b) = (self.zonk(original.0)?, self.zonk(original.1)?);
-            let equation = self.waiting.len();
-            self.waiting.push(Equation {
-                scope: self.scope.clone(),
-                proof: self.proving,
-                lhs: a,
-                rhs: b,
-                active: true,
-            });
-            // An argument can become a pattern variable before the head
-            // itself is assigned, so watch the whole zonked equation. A
-            // blocked one can only go on once what blocks it is known.
-            let mut todo = vec![];
-            for m in blockers.into_iter().flatten() { todo.push(self.put(Meta(m))?); }
-            if !blocked { todo = vec![a, b]; }
-            while let Some(x) = todo.pop() {
-                self.tick(0)?;
-                if let Meta(meta) = self.get(x) {
-                    let previous = self.slots[meta.0 as usize]
-                        .watch
-                        .replace(self.watches.len());
-                    self.watches.push(Watch {
-                        meta,
-                        equation,
-                        previous,
-                    });
-                } else {
-                    todo.extend(self.get(x).children())
-                }
-            }
+            self.wait(a, b, blockers)?;
             return Ok(None);
         }
         match pair {
@@ -1484,7 +1729,11 @@ impl Inverse {
 enum Op<'a> {
     Shift(u32),
     Sub(ExprId),
+    /// Lower the variables past one that doesn't occur.
+    Drop,
     Prefix(&'a [ExprId]),
+    /// Several arguments at once, the last one for the innermost variable.
+    Apply(&'a [ExprId]),
     Invert(&'a Inverse),
     Abstract(&'a [Option<u32>]),
     Zonk,
@@ -1782,6 +2031,27 @@ mod scaling {
         let (x, y) = (copy(&mut a, 3)?, copy(&mut a, 4)?);
         a.levels.fuel = 1000;
         a.unify(x, y)
+    }
+    /// A term with 60 nodes and 2^60 paths to its variable.
+    #[test]
+    fn rewrites_visit_a_shared_part_once() -> Result<()> {
+        let mut a = Arena::default();
+        a.reset();
+        let f = a.put(Global(0, 0))?;
+        let build = |a: &mut Arena, leaf| (0..60).try_fold(leaf, |x, _| {
+            let half = a.put(App(f, x))?;
+            a.put(App(half, x))
+        });
+        let (v0, v1, nat) = (a.put(Var(0))?, a.put(Var(1))?, a.put(Nat)?);
+        let (x, up, at) = (build(&mut a, v0)?, build(&mut a, v1)?, build(&mut a, nat)?);
+        let before = a.levels.fuel;
+        assert_eq!(a.shift(x, 1)?, up);
+        assert_eq!(a.sub(x, nat)?, at);
+        // Under a binder, the shift of what is put in depends on the depth.
+        let inner = a.put(Lam(nat, up))?;
+        assert_eq!(a.sub(inner, v0)?, inner);
+        assert!(before - a.levels.fuel < 10_000);
+        Ok(())
     }
     #[test]
     fn descending_shared_spines_are_linear() -> Result<()> {

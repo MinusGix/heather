@@ -57,13 +57,13 @@ theorem cong<A, B>(f: A → B, x, y: A, h: x == y): f(x) == f(y) = by rw(h);
 
 theorem data_sym<A>(x, y: A, h: x == y): y == x = by rw(h);
 
-theorem data_trans<A>(x, y, z: A, h: x == y, g: y == z): x == z { J(|u: A, p: y == u| x == u, h, g) }
+theorem data_trans<A>(x, y, z: A, h: x == y, g: y == z): x == z = by rw_then(-g, h);
 
 theorem binary<A, B, C>(op: A → B → C, x, y: A, a, b: B, h: x == y, k: a == b): op(x, a) == op(y, b) { trans(op(x, a), op(y, a), op(y, b), cong(|v: A| op(v, a), x, y, h), cong(op(y), a, b, k)) }
 
 fn split_onto<A>(cut: Bool, x: A, pieces: List<List<A>>) → List<List<A>> {
     choose(cut, Cons(Nil, pieces), match pieces {
-        Nil => Cons(Cons(x, Nil), Nil),
+        Nil => [[x]],
         Cons(p, rest) => Cons(Cons(x, p), rest),
     })
 }

@@ -7,10 +7,7 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const WORDS: &str = "import std::tactic::bv_decide;\nimport std::num::nat;\nimport std::data::bitvec;\n";
 const X86: &str = "import x86::Arith::Scalar;\nimport x86::Base::Bits;\nimport x86::Std::BitVec;\nimport x86::State::Control;\n";
 
-fn binary() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    exe.ancestors().nth(2).unwrap().join(format!("heather{}", std::env::consts::EXE_SUFFIX))
-}
+fn binary() -> PathBuf { env!("CARGO_BIN_EXE_heather").into() }
 
 /// Check these sources together, and give the output for each.
 fn check(name: &str, sources: &[String]) -> Vec<(bool, String)> {
@@ -20,7 +17,7 @@ fn check(name: &str, sources: &[String]) -> Vec<(bool, String)> {
         let file = dir.join(format!("goal{i}.hthr"));
         fs::write(&file, source).unwrap();
         let out = Command::new(binary()).args(["check", "--deny-axioms", "--root"]).arg(format!("{ROOT}/lib"))
-            .arg("--cache").arg(dir.join("cache")).arg(&file).output().unwrap();
+            .arg("--cache").arg(format!("{ROOT}/target/k1-cache")).arg(&file).output().unwrap();
         (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
     }).collect();
     fs::remove_dir_all(&dir).unwrap();

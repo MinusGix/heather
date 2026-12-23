@@ -2,7 +2,7 @@ import self::index;
 
 fn cc_set_apart<R>(s: IncrementalCC<R>, w: CCApart) → IncrementalCC<R> {
     let t := s.tables;
-    MkIncrementalCC(s.forest, MkCCTables(t.apps, t.uses, t.signatures, t.pending, w), s.saved)
+    s with { tables = t with { apart = w } }
 }
 
 fn cc_watch_pair<R>(s: IncrementalCC<R>, a, b, id: Nat) → IncrementalCC<R> {

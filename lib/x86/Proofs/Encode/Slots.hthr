@@ -105,7 +105,47 @@ namespace Slot {
         }
     }
 
-    fn code_inj_decode(n: Nat) → Slots::Slot { List::getD([Slots::Slot::size, Slots::Slot::addr, Slots::Slot::seg, Slots::Slot::rep, Slots::Slot::low, Slots::Slot::reg, Slots::Slot::vvvv, Slots::Slot::rm, Slots::Slot::length, Slots::Slot::rounding, Slots::Slot::mask, Slots::Slot::w, Slots::Slot::lock, Slots::Slot::noTrack, Slots::Slot::zeroing, Slots::Slot::broadcast, Slots::Slot::nd, Slots::Slot::recorded, Slots::Slot::imm, Slots::Slot::immFirst, Slots::Slot::modrm, Slots::Slot::operand, Slots::Slot::memory, Slots::Slot::notReg, Slots::Slot::vsib, Slots::Slot::loose, Slots::Slot::low2, Slots::Slot::even, Slots::Slot::odd, Slots::Slot::low8, Slots::Slot::low16, Slots::Slot::static, Slots::Slot::noLength, Slots::Slot::vexOnly, Slots::Slot::split, Slots::Slot::isReg, Slots::Slot::long], n, Slots::Slot::fails) }
+    fn code_inj_decode(n: Nat) → Slots::Slot {
+        List::getD([
+            Slots::Slot::size,
+            Slots::Slot::addr,
+            Slots::Slot::seg,
+            Slots::Slot::rep,
+            Slots::Slot::low,
+            Slots::Slot::reg,
+            Slots::Slot::vvvv,
+            Slots::Slot::rm,
+            Slots::Slot::length,
+            Slots::Slot::rounding,
+            Slots::Slot::mask,
+            Slots::Slot::w,
+            Slots::Slot::lock,
+            Slots::Slot::noTrack,
+            Slots::Slot::zeroing,
+            Slots::Slot::broadcast,
+            Slots::Slot::nd,
+            Slots::Slot::recorded,
+            Slots::Slot::imm,
+            Slots::Slot::immFirst,
+            Slots::Slot::modrm,
+            Slots::Slot::operand,
+            Slots::Slot::memory,
+            Slots::Slot::notReg,
+            Slots::Slot::vsib,
+            Slots::Slot::loose,
+            Slots::Slot::low2,
+            Slots::Slot::even,
+            Slots::Slot::odd,
+            Slots::Slot::low8,
+            Slots::Slot::low16,
+            Slots::Slot::static,
+            Slots::Slot::noLength,
+            Slots::Slot::vexOnly,
+            Slots::Slot::split,
+            Slots::Slot::isReg,
+            Slots::Slot::long
+        ], n, Slots::Slot::fails)
+    }
 
     theorem code_inj_back(s: Slots::Slot): code_inj_decode(code(s)) == s {
         match s {
@@ -226,7 +266,28 @@ instance LawfulEq<Slots::Slot> {
 fn Slots → Sort { List<Slots::Slot> }
 
 namespace Slots {
-    fn fieldSlots → Slots { [Slot::size, Slot::addr, Slot::seg, Slot::rep, Slot::low, Slot::reg, Slot::vvvv, Slot::rm, Slot::length, Slot::rounding, Slot::mask, Slot::w, Slot::lock, Slot::noTrack, Slot::zeroing, Slot::broadcast, Slot::nd, Slot::recorded] }
+    fn fieldSlots → Slots {
+        [
+            Slot::size,
+            Slot::addr,
+            Slot::seg,
+            Slot::rep,
+            Slot::low,
+            Slot::reg,
+            Slot::vvvv,
+            Slot::rm,
+            Slot::length,
+            Slot::rounding,
+            Slot::mask,
+            Slot::w,
+            Slot::lock,
+            Slot::noTrack,
+            Slot::zeroing,
+            Slot::broadcast,
+            Slot::nd,
+            Slot::recorded
+        ]
+    }
 
     fn sizeSlots → Slots { [Slot::size, Slot::w] }
 
@@ -245,7 +306,30 @@ namespace Slots {
     fn keep<α>(T: Slots, s: Slot, x, empty: α) → α { if List::contains(T, s) { x } else { empty } }
 
     // The fields in `T`.
-    fn fields(T: Slots, o: Operands) → Operands { Operands(size = keep(T, Slot::size, o.size, None), addressSize = keep(T, Slot::addr, o.addressSize, None), seg = keep(T, Slot::seg, o.seg, None), rep = keep(T, Slot::rep, o.rep, None), low = keep(T, Slot::low, o.low, 0), reg = keep(T, Slot::reg, o.reg, None), vvvv = keep(T, Slot::vvvv, o.vvvv, None), rm = keep(T, Slot::rm, o.rm, None), length = keep(T, Slot::length, o.length, None), rounding = keep(T, Slot::rounding, o.rounding, None), mask = keep(T, Slot::mask, o.mask, None), w = keep(T, Slot::w, o.w, false), lock = keep(T, Slot::lock, o.lock, false), noTrack = keep(T, Slot::noTrack, o.noTrack, false), zeroing = keep(T, Slot::zeroing, o.zeroing, false), broadcast = keep(T, Slot::broadcast, o.broadcast, false), nd = keep(T, Slot::nd, o.nd, false), recorded = keep(T, Slot::recorded, o.recorded, None), imm = Nil, needs = Nil) }
+    fn fields(T: Slots, o: Operands) → Operands {
+        Operands(
+            size = keep(T, Slot::size, o.size, None),
+            addressSize = keep(T, Slot::addr, o.addressSize, None),
+            seg = keep(T, Slot::seg, o.seg, None),
+            rep = keep(T, Slot::rep, o.rep, None),
+            low = keep(T, Slot::low, o.low, 0),
+            reg = keep(T, Slot::reg, o.reg, None),
+            vvvv = keep(T, Slot::vvvv, o.vvvv, None),
+            rm = keep(T, Slot::rm, o.rm, None),
+            length = keep(T, Slot::length, o.length, None),
+            rounding = keep(T, Slot::rounding, o.rounding, None),
+            mask = keep(T, Slot::mask, o.mask, None),
+            w = keep(T, Slot::w, o.w, false),
+            lock = keep(T, Slot::lock, o.lock, false),
+            noTrack = keep(T, Slot::noTrack, o.noTrack, false),
+            zeroing = keep(T, Slot::zeroing, o.zeroing, false),
+            broadcast = keep(T, Slot::broadcast, o.broadcast, false),
+            nd = keep(T, Slot::nd, o.nd, false),
+            recorded = keep(T, Slot::recorded, o.recorded, None),
+            imm = Nil,
+            needs = Nil
+        )
+    }
 
     fn lows(T: Slots) → List<Nat> { if List::contains(T, Slot::low16) { List::range(16) } else if List::contains(T, Slot::low8) { List::range(8) } else if List::contains(T, Slot::low2) { [0, 1] } else if List::contains(T, Slot::odd) { [1] } else { [0] } }
 
@@ -532,11 +616,15 @@ namespace Only {
 
     theorem both({ T, U: Slots }, { a, b: Operands }, x: Only(T, a), y: Only(U, b), k: Slots::apart(T, U) == true): Only(Slots::seq(T, U), Operands::merge(a, b)) {
         let marked = both_or(_, _, _, _, _, x.marked, y.marked, both_marks(T, U, a, b, x, y, k));
-        Only(formed = Slots::formed_seq(T, U, x.formed, y.formed), within = Slots::within_of(_, _, both_out(T, U, a, b, x, y), |e| {
-            let left: a.imm == Nil = imm(x, both_left(T, U, Slots::Slot::imm, e));
-            let right: b.imm == Nil = imm(y, both_right(T, U, Slots::Slot::imm, Refl(), e));
-            Path::then(Path::along(|l: List<Byte>| append(l, b.imm), left), right)
-        }), marked = Path::carry(|s: Bool| (s || Slots::marked(Slots::seq(T, U), Operands::merge(a, b))) == true, Path::back(Slots::any_append(a.needs, b.needs, Need::never)), marked))
+        Only(
+            formed = Slots::formed_seq(T, U, x.formed, y.formed),
+            within = Slots::within_of(_, _, both_out(T, U, a, b, x, y), |e| {
+                let left: a.imm == Nil = imm(x, both_left(T, U, Slots::Slot::imm, e));
+                let right: b.imm == Nil = imm(y, both_right(T, U, Slots::Slot::imm, Refl(), e));
+                Path::then(Path::along(|l: List<Byte>| append(l, b.imm), left), right)
+            }),
+            marked = Path::carry(|s: Bool| (s || Slots::marked(Slots::seq(T, U), Operands::merge(a, b))) == true, Path::back(Slots::any_append(a.needs, b.needs, Need::never)), marked)
+        )
     }
 
     theorem merge({ T, U: Slots }, { a, b: Operands }, x: Only(T, a), y: Only(U, b), k: Slots::follows(T, U) == true): Only(Slots::seq(T, U), Operands::merge(a, b)) { both(x, y, Basics::and_left(Slots::apart(T, U), _, k)) }
@@ -600,7 +688,11 @@ namespace Only {
     }
 
     theorem need({ T: Slots }, { a: Operands }, n: Need, x: Only(T, a), k: Need::steady(T, n) == true): Only(T, Operands::merge(Field::needing(n), a)) {
-        let after: Only(T, a with { needs = Cons(n, a.needs) }) = Only(formed = x.formed, within = Path::along(|o: Operands| o with { needs = Cons(n, a.needs) }, x.within), marked = need_marks(_, _, _, _, _, _, _, _, _, x.marked, k));
+        let after: Only(T, a with { needs = Cons(n, a.needs) }) = Only(
+            formed = x.formed,
+            within = Path::along(|o: Operands| o with { needs = Cons(n, a.needs) }, x.within),
+            marked = need_marks(_, _, _, _, _, _, _, _, _, x.marked, k)
+        );
         Path::carry(Only(T), Path::back(Slots::need_merge(n, a)), after)
     }
 }

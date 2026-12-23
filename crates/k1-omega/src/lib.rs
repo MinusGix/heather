@@ -3,9 +3,10 @@
 //!
 //! A problem is a k1 telescope and a goal in its scope. Terms use Zero,
 //! NatLit, Succ, Nat variables, addition and multiplication by a closed
-//! constant. [nat_sub] supports one distinct truncated difference per
-//! problem. Pair projections, beta redexes and Nat matches on known
-//! constructors reduce before extraction. Relations are Id Nat, Le, Lt and Pi (Id Nat a b) (Empty 0).
+//! constant. [nat_sub] supports up to four distinct truncated differences
+//! per problem. Pair projections, beta redexes and Nat matches on known
+//! constructors reduce before extraction. Relations are Id Nat, Le, Lt and
+//! their negations into Empty 0.
 //! Use Empty 0 as the goal for contradiction.
 //!
 //! Strict bounds use successors. If rational elimination leaves a
@@ -115,7 +116,8 @@ struct Work<'a> {
     largest: u64,
     l: &'a NatArithLemmas,
     ctx: &'a [Expr],
-    diff: Option<(Expr, Expr, Expr)>,
+    // Truncated differences d = a - b, each after those inside it.
+    diffs: Vec<(Expr, Expr, Expr)>,
     local_nats: Vec<u32>,
     f: k1::Fuel,
     remaining: usize,
@@ -141,6 +143,8 @@ enum Relation {
     Le(Expr, Expr),
     Eq(Expr, Expr),
     Ne(Expr, Expr),
+    NotLe(Expr, Expr),
+    NotLt(Expr, Expr),
     False,
 }
 use Relation::*;
@@ -160,6 +164,11 @@ impl Work<'_> {
             {
                 Ok(Ne(a.clone(), b.clone()))
             }
+            Pi(d, e) if *e == bot() => match split(d) {
+                Some((i, a, b)) if i == self.l.le => Ok(NotLe(a.clone(), b.clone())),
+                Some((i, a, b)) if i == self.l.lt => Ok(NotLt(a.clone(), b.clone())),
+                _ => Err(Unsupported),
+            },
             _ if *t == bot() => Ok(False),
             _ => match split(t) {
                 Some((i, a, b)) if i == self.l.le => Ok(Le(a.clone(), b.clone())),
@@ -167,6 +176,19 @@ impl Work<'_> {
                 _ => Err(Unsupported),
             },
         }
+    }
+    // Order is decidable, so a refuted bound is the opposite one.
+    fn reversed(&mut self, a: Expr, b: Expr, p: Expr) -> Result<Bound> {
+        let (sa, sb) = (s(a.clone()), s(b.clone()));
+        let le = |x, y| c(self.l.le).apps([x, y]);
+        // x, y, S x <= S y
+        let ctx = [n(), n(), le(s(v(1)), s(v(0)))];
+        let lowered = self.l.prove_with_limit(&ctx, &le(v(2), v(1)), 100_000, 8, self.largest)?;
+        let Decl::Def { body: lowered, .. } = lowered else { unreachable!() };
+        let mut up = |t: &Expr| self.f.shift(t, 1, 0);
+        let h = up(&p)?.app(lowered.apps([up(&a)?, up(&b)?, v(0)]));
+        let p = c(self.l.total).apps([a.clone(), sb.clone(), lam(le(sa, sb.clone()), h)]);
+        Ok(Bound { a: sb, b: a, p })
     }
     fn equality(&self, a: Expr, b: Expr, p: Expr) -> [Bound; 2] {
         let q = c(self.l.sym).apps([a.clone(), b.clone(), p.clone()]);
@@ -231,11 +253,11 @@ impl Work<'_> {
             return Err(Fuel);
         }
         self.remaining = self.remaining.checked_sub(1).ok_or(Fuel)?;
-        if let Some((d, a, b)) = self.diff.take() {
+        if let Some((d, a, b)) = self.diffs.pop() {
             let mut shift = |t: &Expr| self.f.shift(t, depth as usize, 0);
             let (term, x, y) = (shift(&d)?, shift(&a)?, shift(&b)?);
             let result = self.cases(bs, ne, depth, &term, &x, &y);
-            self.diff = Some((d, a, b));
+            self.diffs.push((d, a, b));
             return result;
         }
         // Try the linear solver, including its integer retries, before
@@ -294,7 +316,7 @@ impl NatArithLemmas {
             largest,
             remaining,
             ctx,
-            diff: None,
+            diffs: vec![],
             local_nats: vec![],
             f: k1::Fuel::new(fuel.min(10_000_000)),
         };
@@ -314,6 +336,11 @@ impl NatArithLemmas {
                 Le(a, b) => bs.push(Bound { a, b, p }),
                 Eq(a, b) => bs.extend(w.equality(a, b, p)),
                 Ne(a, b) => ne.push(Bound { a, b, p }),
+                NotLe(a, b) => bs.push(w.reversed(a, b, p)?),
+                NotLt(a, b) => {
+                    let p = c(w.l.total).apps([a.clone(), b.clone(), p]);
+                    bs.push(Bound { a: b, b: a, p });
+                }
                 False => return Err(Unsupported),
             }
         }
@@ -327,6 +354,17 @@ impl NatArithLemmas {
                 let y = w.f.shift(&b, 1, 0)?;
                 next.extend(w.equality(x, y, v(0)));
                 lam(eq(a, b), w.refute(&next, &rest, 1)?)
+            }
+            r @ (NotLe(..) | NotLt(..)) => {
+                let (i, a, b, low) = match r {
+                    NotLe(a, b) => (w.l.le, a.clone(), b, a),
+                    NotLt(a, b) => (w.l.lt, a.clone(), b, s(a)),
+                    _ => unreachable!(),
+                };
+                let mut next = w.under(&bs)?;
+                let rest = w.under(&ne)?;
+                next.push(Bound { a: w.f.shift(&low, 1, 0)?, b: w.f.shift(&b, 1, 0)?, p: v(0) });
+                lam(c(i).apps([a, b]), w.refute(&next, &rest, 1)?)
             }
             False => w.refute(&bs, &ne, 0)?,
         };

@@ -69,11 +69,7 @@ theorem annotation_facts<A, B>(xs: List<A>, read: A → Option<B>): ResultFacts(
 
 theorem annotate_success<A, B>(xs: List<A>, read: A → Option<B>, ys: List<Pair<A, B>>, h: annotate(xs, read) == Some(ys)): Facts(xs, read, ys) { J(|o: Option<List<Pair<A, B>>>, e: annotate(xs, read) == o| ResultFacts(xs, read, o), annotation_facts(xs, read), h) }
 
-theorem pair_eta<A, B>(p: Pair<A, B>): MkPair(p.fst, p.snd) == p {
-    match p {
-        MkPair(x, y) => Refl()
-    }
-}
+theorem pair_eta<A, B>(p: Pair<A, B>): MkPair(p.fst, p.snd) == p = Refl();
 
 theorem attach_ok<A, B>(p: Pair<A, B>, t: List<Pair<A, B>>, first: Option<B>, rest: Option<List<Pair<A, B>>>, h: first == Some(p.snd), k: rest == Some(t)): attach(p.fst, first, rest) == Some(Cons(p, t)) { trans(attach(p.fst, first, rest), Some(Cons(MkPair(p.fst, p.snd), t)), Some(Cons(p, t)), binary(attach<A, B>(p.fst), first, Some(p.snd), rest, Some(t), h, k), cong(|v: Pair<A, B>| Some(Cons(v, t)), MkPair(p.fst, p.snd), p, pair_eta(p))) }
 

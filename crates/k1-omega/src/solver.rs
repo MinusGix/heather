@@ -51,9 +51,9 @@ impl Linear {
         self.constant = plus(self.constant, times(other.constant, k)?)?;
         merge(&mut self.coeff, &other.coeff, k)
     }
-    fn opposite(&self, other: &Self) -> bool {
+    fn opposes(&self, other: &Self) -> bool {
         self.constant.checked_neg() == Some(other.constant) && self.coeff.len() == other.coeff.len()
-            && self.coeff.iter().zip(&other.coeff).all(|((i, x), (j, y))| i == j && x.checked_neg() == Some(*y))
+            && self.coeff.iter().zip(&other.coeff).all(|((i, a), (j, b))| i == j && a.checked_neg() == Some(*b))
     }
     fn at(&self, i: u32) -> i128 {
         self.coeff.get(&i).copied().unwrap_or(0)
@@ -175,20 +175,22 @@ impl Work<'_> {
                     _ => {}
                 }
             }
-            // An equality gives the variable's value, so the other rows only
-            // have to be combined with it and not with each other.
-            let mut equality: Option<(usize, usize)> = None;
-            for (j, p) in pos.iter().enumerate() {
-                for (k, q) in neg.iter().enumerate() {
+            // An equation gives the variable's value, so the other rows only
+            // have to be combined with it and not with each other. Combining
+            // everything can find a shorter proof if there isn't much. With
+            // cuts, the extra rows get in the way of the ones that matter.
+            let mut given: Option<(usize, usize)> = None;
+            for (x, p) in pos.iter().enumerate().filter(|_| cuts || pos.len() * neg.len() > 64) {
+                for (y, q) in neg.iter().enumerate() {
                     self.f.tick()?;
-                    if p.lin.opposite(&q.lin) && equality.is_none_or(|(b, _)| p.lin.at(i) < pos[b].lin.at(i)) {
-                        equality = Some((j, k));
+                    if p.lin.opposes(&q.lin) && given.is_none_or(|(b, _)| p.lin.at(i) < pos[b].lin.at(i)) {
+                        given = Some((x, y));
                     }
                 }
             }
-            for (j, p) in pos.iter().enumerate() {
-                for (k, q) in neg.iter().enumerate() {
-                    if equality.is_some_and(|(a, b)| (j == a) == (k == b)) { continue }
+            for (x, p) in pos.iter().enumerate() {
+                for (y, q) in neg.iter().enumerate() {
+                    if given.is_some_and(|g| (x == g.0) == (y == g.1)) { continue }
                     self.f.charge(
                         1 + p.lin.coeff.len()
                             + q.lin.coeff.len()

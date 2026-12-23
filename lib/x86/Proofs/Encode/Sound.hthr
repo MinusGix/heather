@@ -43,6 +43,7 @@ import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Syntax::System;
+import x86::Init::Basic::{ Option::map };
 
 namespace Sound {
     fn shapeOf(E: Slots, v: Variant) → Select::Shape { if List::contains(E, Slots::Slot::operand) { Select::Shape::operand } else if Option::isSome(Complete::rmOf(v)) { Select::Shape::fixed } else { Select::Shape::bare } }
@@ -131,19 +132,27 @@ namespace Sound {
         let unset: f.operands.seg == None → Form::segOverride(f) == None = |e| by ground(e, Form::valid, Form::segmentFits, Form::broadcastFits, Form::roundingFits, Option::isNone, Option::all, Option::isSome, List::all, Form::segOverride, Option::filter, DecodeM::usualSeg);
         {
             let c = eight(_, _, _, _, _, _, _, _, c.valid);
-            Valid(head = c.fst, meets = c.snd.fst, grants = c.snd.snd.fst, track = {
-                let c = c.snd.snd.snd.snd.snd.fst;
-                by ground(Form::valid, Form::segmentFits, Form::broadcastFits, Form::roundingFits, Option::isNone, Option::all, Option::isSome, List::all)
-            }, broadcast = {
-                let c = c.snd.snd.snd.snd.snd.snd.fst;
-                by ground(Form::valid, Form::segmentFits, Form::broadcastFits, Form::roundingFits, Option::isNone, Option::all, Option::isSome, List::all)
-            }, rounding = {
-                let c = c.snd.snd.snd.snd.snd.snd.snd;
-                by ground(Form::valid, Form::segmentFits, Form::broadcastFits, Form::roundingFits, Option::isNone, Option::all, Option::isSome, List::all)
-            }, longest = {
-                let c = c.snd.snd.snd.snd.snd.snd.snd;
-                by ground(Form::valid, Form::segmentFits, Form::broadcastFits, Form::roundingFits, Option::isNone, Option::all, Option::isSome, List::all)
-            })
+            Valid(
+                head = c.fst,
+                meets = c.snd.fst,
+                grants = c.snd.snd.fst,
+                track = {
+                    let c = c.snd.snd.snd.snd.snd.fst;
+                    by ground(Form::valid, Form::segmentFits, Form::broadcastFits, Form::roundingFits, Option::isNone, Option::all, Option::isSome, List::all)
+                },
+                broadcast = {
+                    let c = c.snd.snd.snd.snd.snd.snd.fst;
+                    by ground(Form::valid, Form::segmentFits, Form::broadcastFits, Form::roundingFits, Option::isNone, Option::all, Option::isSome, List::all)
+                },
+                rounding = {
+                    let c = c.snd.snd.snd.snd.snd.snd.snd;
+                    by ground(Form::valid, Form::segmentFits, Form::broadcastFits, Form::roundingFits, Option::isNone, Option::all, Option::isSome, List::all)
+                },
+                longest = {
+                    let c = c.snd.snd.snd.snd.snd.snd.snd;
+                    by ground(Form::valid, Form::segmentFits, Form::broadcastFits, Form::roundingFits, Option::isNone, Option::all, Option::isSome, List::all)
+                }
+            )
         }
     }
 }
@@ -165,7 +174,21 @@ record Clear(E: Slots, o: Operands) {
 namespace Sound {
     theorem kept<α>(E: Slots, s: Slots::Slot, { x, empty: α }, e: Slots::keep(E, s, x, empty) == x, k: Off(E, s)): x == empty { by ground(k, e, Slots::keep, List::contains, List::any) }
 
-    theorem clear({ E: Slots }, { o: Operands }, l: Only(E, o)): Clear(E, o) { Clear(size = kept(_, _, by ground(l.within, Slots::fields)), rep = kept(_, _, by ground(l.within, Slots::fields)), low = kept(_, _, by ground(l.within, Slots::fields)), reg = kept(_, _, by ground(l.within, Slots::fields)), vvvv = kept(_, _, by ground(l.within, Slots::fields)), rm = kept(_, _, by ground(l.within, Slots::fields)), length = kept(_, _, by ground(l.within, Slots::fields)), rounding = kept(_, _, by ground(l.within, Slots::fields)), w = kept(_, _, by ground(l.within, Slots::fields)), lock = kept(_, _, by ground(l.within, Slots::fields)), imm = kept(_, _, by ground(l.within, Slots::fields))) }
+    theorem clear({ E: Slots }, { o: Operands }, l: Only(E, o)): Clear(E, o) {
+        Clear(
+            size = kept(_, _, by ground(l.within, Slots::fields)),
+            rep = kept(_, _, by ground(l.within, Slots::fields)),
+            low = kept(_, _, by ground(l.within, Slots::fields)),
+            reg = kept(_, _, by ground(l.within, Slots::fields)),
+            vvvv = kept(_, _, by ground(l.within, Slots::fields)),
+            rm = kept(_, _, by ground(l.within, Slots::fields)),
+            length = kept(_, _, by ground(l.within, Slots::fields)),
+            rounding = kept(_, _, by ground(l.within, Slots::fields)),
+            w = kept(_, _, by ground(l.within, Slots::fields)),
+            lock = kept(_, _, by ground(l.within, Slots::fields)),
+            imm = kept(_, _, by ground(l.within, Slots::fields))
+        )
+    }
 }
 
 record Marked(E: Slots, o: Operands) {
@@ -181,11 +204,22 @@ record Marked(E: Slots, o: Operands) {
 
 namespace Ctx {
     // By hand.
-    theorem marked_split(a, b, c, d, e, f, g, h, i: Bool, k: (a && b && c && d && e && f && g && h && i) == true): Pair::<a == true, Pair::<b == true, Pair::<c == true, Pair::<d == true, Pair::<f == true, Pair::<g == true, Pair::<h == true, i == true>>>>>>> { by ground(k) }
+    theorem marked_split(a, b, c, d, e, f, g, h, i: Bool, k: (a && b && c && d && e && f && g && h && i) == true): Pair::<a == true, Pair::<b == true, Pair::<c == true, Pair::<d == true, Pair::<f == true, Pair::<g == true, Pair::<h == true, i == true>>>>>>> {
+        by ground(k)
+    }
 
     theorem marked_of(E: Slots, o: Operands, k: Slots::marked(E, o) == true): Marked(E, o) {
         let p = marked_split(List::contains(Slots::lows(E), o.low), beq(List::contains(E, Slots::Slot::operand), Option::any(|x| ! RmField::bare(x), o.rm)), List::contains(E, Slots::Slot::memory) || (! Option::any(|x1| RmField::isMemory(x1), o.rm)), (! List::contains(E, Slots::Slot::notReg)) || Option::any(|x2| RmField::isMemory(x2), o.rm), List::contains(E, Slots::Slot::vsib) || Option::all(|x3| Option::isNone(RmField::vectorIndex(x3)), o.rm), List::contains(E, Slots::Slot::static) || (! Option::any(Slots::isStatic, o.rounding)), (! List::contains(E, Slots::Slot::length)) || Option::isSome(o.length) || List::any(o.needs, Need::legacy), List::all(o.needs, Need::steady(E)), ! (Option::isSome(o.size) && o.w), k);
-        Marked(low = p.fst, operand = Basics::eq_of_beq(_, _, p.snd.fst), memory = |h| by ground(h, p.snd.snd.fst), notReg = |h| by ground(h, p.snd.snd.snd.fst), static = |h| by ground(h, p.snd.snd.snd.snd.fst), size = |h| by ground(h, p.snd.snd.snd.snd.snd.snd.snd, Option::isSome), length = |h, z| by ground(h, z, p.snd.snd.snd.snd.snd.fst, Option::isSome), steady = p.snd.snd.snd.snd.snd.snd.fst)
+        Marked(
+            low = p.fst,
+            operand = Basics::eq_of_beq(_, _, p.snd.fst),
+            memory = |h| by ground(h, p.snd.snd.fst),
+            notReg = |h| by ground(h, p.snd.snd.snd.fst),
+            static = |h| by ground(h, p.snd.snd.snd.snd.fst),
+            size = |h| by ground(h, p.snd.snd.snd.snd.snd.snd.snd, Option::isSome),
+            length = |h, z| by ground(h, z, p.snd.snd.snd.snd.snd.fst, Option::isSome),
+            steady = p.snd.snd.snd.snd.snd.snd.fst
+        )
     }
 
     theorem marked({ E: Slots }, { f: Form }, c: Ctx(f), l: Only(E, f.operands)): Marked(E, f.operands) {
@@ -258,30 +292,49 @@ namespace Sound {
             let whole = (0x100 * List::getD([0, 15, 0xF38, 0xF3A], map, map)) + (Form::opcodeKey(f) % 0x100);
             {
                 let e = eight(beq(whole, Form::opcodeKey(f)), _, _, _, _, _, _, _, e);
-                OpcodeOk(whole = Basics::eq_of_beq(_, _, e.fst), small = ({
-                    let e = e.snd.fst;
-                    by ground(opcodeOk, List::contains, List::any)
-                }, ({
-                    let e = e.snd.snd.fst;
-                    by ground(opcodeOk, List::contains, List::any)
-                }, {
-                    let e = e.snd.snd.snd.fst;
-                    by ground(opcodeOk, List::contains, List::any)
-                })), starts = |s| by ground(s, e.snd.snd.snd.snd.fst, opcodeOk, List::contains, List::any), ud = {
-                    let e = e.snd.snd.snd.snd.snd.fst;
-                    by ground(opcodeOk, List::contains, List::any)
-                }, clwb = {
-                    let e = e.snd.snd.snd.snd.snd.snd.fst;
-                    by ground(opcodeOk, List::contains, List::any)
-                }, scalar = {
-                    let e = e.snd.snd.snd.snd.snd.snd.snd;
-                    by ground(opcodeOk, List::contains, List::any)
-                })
+                OpcodeOk(
+                    whole = Basics::eq_of_beq(_, _, e.fst),
+                    small = ({
+                        let e = e.snd.fst;
+                        by ground(opcodeOk, List::contains, List::any)
+                    }, ({
+                        let e = e.snd.snd.fst;
+                        by ground(opcodeOk, List::contains, List::any)
+                    }, {
+                        let e = e.snd.snd.snd.fst;
+                        by ground(opcodeOk, List::contains, List::any)
+                    })),
+                    starts = |s| by ground(s, e.snd.snd.snd.snd.fst, opcodeOk, List::contains, List::any),
+                    ud = {
+                        let e = e.snd.snd.snd.snd.snd.fst;
+                        by ground(opcodeOk, List::contains, List::any)
+                    },
+                    clwb = {
+                        let e = e.snd.snd.snd.snd.snd.snd.fst;
+                        by ground(opcodeOk, List::contains, List::any)
+                    },
+                    scalar = {
+                        let e = e.snd.snd.snd.snd.snd.snd.snd;
+                        by ground(opcodeOk, List::contains, List::any)
+                    }
+                )
             }
         }
     }
 
-    theorem suited(E: Slots, f: Form, e: suits(E, f.opcode, f.operands.low, f.variant) == true): Suits(E, f) { Suits(modrm = by ground(suits, Form::opcodeKey, List::contains, List::any), immFirst = by ground(suits, Form::opcodeKey, List::contains, List::any), rm = by ground(suits, Form::opcodeKey, List::contains, List::any), size = by ground(suits, Form::opcodeKey, List::contains, List::any), low = by ground(suits, Form::opcodeKey, List::contains, List::any), rep = by ground(suits, Form::opcodeKey, List::contains, List::any), noLength = by ground(suits, Form::opcodeKey, List::contains, List::any), vsib = by ground(suits, Form::opcodeKey, List::contains, List::any), long = by ground(suits, Form::opcodeKey, List::contains, List::any)) }
+    theorem suited(E: Slots, f: Form, e: suits(E, f.opcode, f.operands.low, f.variant) == true): Suits(E, f) {
+        Suits(
+            modrm = by ground(suits, Form::opcodeKey, List::contains, List::any),
+            immFirst = by ground(suits, Form::opcodeKey, List::contains, List::any),
+            rm = by ground(suits, Form::opcodeKey, List::contains, List::any),
+            size = by ground(suits, Form::opcodeKey, List::contains, List::any),
+            low = by ground(suits, Form::opcodeKey, List::contains, List::any),
+            rep = by ground(suits, Form::opcodeKey, List::contains, List::any),
+            noLength = by ground(suits, Form::opcodeKey, List::contains, List::any),
+            vsib = by ground(suits, Form::opcodeKey, List::contains, List::any),
+            long = by ground(suits, Form::opcodeKey, List::contains, List::any)
+        )
+    }
 
     // By hand.
     theorem tidy_head_never<A>(h: false == true): A { false_elim(Ground::differ(h)) }
@@ -320,14 +373,15 @@ namespace Sound {
             let top = max(R, max(B, I));
             let rex2 = l && (ble(16, top) || c);
             Pair::<(if l { MandatoryPrefix::np } else if other { MandatoryPrefix::p66 } else { p }) == MandatoryPrefix::np, Pair::<(beq(map, 4) || rex2 || (l && (w || ble(8, top) || m || n))) == false → Pair::<w == false, Pair::<Form::upper(R) == 0, Pair::<(8 * Prefixes::bit3(I)) == 0, Form::upper(B) == 0>>>, rex2 == false → Pair::<Lt(Form::upper(R), 16), Pair::<Lt(Form::upper(B), 16), (16 * Prefixes::bit4(I)) == 0>>>>
-        }, (Refl(), (|h| {
-            let q = tidy_head_plain(_, _, w, ble(8, max(R, max(B, I))), m, n, h);
-            let t = tidy_head_top(8, R, B, I, q.snd);
-            (q.fst, ((tidy_head_low(R, t.fst)).fst, ((tidy_head_low(I, t.snd.snd)).snd, (tidy_head_low(B, t.snd.fst)).fst)))
-        }, |h| {
-            let t = tidy_head_top(16, R, B, I, tidy_head_either(_, c, h));
-            ((tidy_head_mid(R, t.fst)).fst, ((tidy_head_mid(B, t.snd.fst)).fst, (tidy_head_mid(I, t.snd.snd)).snd))
-        })), Path::back(k))
+        },
+            (Refl(), (|h| {
+                let q = tidy_head_plain(_, _, w, ble(8, max(R, max(B, I))), m, n, h);
+                let t = tidy_head_top(8, R, B, I, q.snd);
+                (q.fst, ((tidy_head_low(R, t.fst)).fst, ((tidy_head_low(I, t.snd.snd)).snd, (tidy_head_low(B, t.snd.fst)).fst)))
+            }, |h| {
+                let t = tidy_head_top(16, R, B, I, tidy_head_either(_, c, h));
+                ((tidy_head_mid(R, t.fst)).fst, ((tidy_head_mid(B, t.snd.fst)).fst, (tidy_head_mid(I, t.snd.snd)).snd))
+            })), Path::back(k))
     }
 
     theorem tidy_head_map4(l, a, z, y, other: Bool, p: MandatoryPrefix, o: Rep, n: l == false, m: a == true): {
@@ -365,10 +419,23 @@ namespace Sound {
         let I = RmField::indexNumber(Form::rm(f));
         let V = RegField::number(Form::vvvv(f));
         let other: ¬(e == Encoding::legacy) → beq(e, Encoding::legacy) == false = |n| Basics::beq_false_of_ne(_, _, n);
-        Tidy(r = tidy_head_small(R), x = tidy_head_bit3(I), b = tidy_head_small(B), x4 = tidy_head_bit4(I), vvvv = Native::mod_lt(V, tidy_head_positive), v4 = tidy_head_bit4(V), map = small.fst, rex2 = |h| (tidy_head_rex2(_, _, _, _, h), Basics::eq_of_beq(_, _, Basics::and_left(_, _, h))), legacy = |k| {
-            let q = tidy_head_legacy(e, map, _, _, _, _, _, _, R, B, I, k);
-            (q.fst, (small.snd.fst(k), q.snd))
-        }, vex = small.snd.snd, map4 = |m| tidy_head_map4(_, _, _, _, _, _, _, other(|k| tidy_head_four(map, m, small.snd.fst(k))), Path::along(|z: Nat| beq(z, 4), m)), vector = |n, m| tidy_head_vector(_, _, _, _, _, _, _, other(n), Basics::beq_false_of_ne(_, _, m)))
+        Tidy(
+            r = tidy_head_small(R),
+            x = tidy_head_bit3(I),
+            b = tidy_head_small(B),
+            x4 = tidy_head_bit4(I),
+            vvvv = Native::mod_lt(V, tidy_head_positive),
+            v4 = tidy_head_bit4(V),
+            map = small.fst,
+            rex2 = |h| (tidy_head_rex2(_, _, _, _, h), Basics::eq_of_beq(_, _, Basics::and_left(_, _, h))),
+            legacy = |k| {
+                let q = tidy_head_legacy(e, map, _, _, _, _, _, _, R, B, I, k);
+                (q.fst, (small.snd.fst(k), q.snd))
+            },
+            vex = small.snd.snd,
+            map4 = |m| tidy_head_map4(_, _, _, _, _, _, _, other(|k| tidy_head_four(map, m, small.snd.fst(k))), Path::along(|z: Nat| beq(z, 4), m)),
+            vector = |n, m| tidy_head_vector(_, _, _, _, _, _, _, other(n), Basics::beq_false_of_ne(_, _, m))
+        )
     }
 
     // By hand.
@@ -392,7 +459,19 @@ namespace Sound {
         let rb: RmBytes = RmBytes(modBits = 3, rm = RegField::number(r) % 8, rest = Nil);
         {
             let h = modrm_holds(f, rb, by ground(Ctx::bytes, RmField::isMemory, modrmOf, recordedIn, pos, Option::all), by ground(Ctx::bytes, RmField::isMemory, modrmOf, recordedIn, pos, Option::all));
-            (Ctx(d = d, m = modrmOf(f, rb), rest = Nil, found = None, valid = v, digit = modrm_digit(f, rb, by ground(Ctx::bytes, RmField::isMemory, modrmOf, recordedIn, pos, Option::all)), recorded = |e| records(d, f, v, _, rec(e)), notMem = |_| (h.fst, (by ground(k, h.snd, Ctx::bytes, RmField::isMemory, modrmOf, recordedIn, pos, Option::all), (Refl(), Refl()))), notReg = |e| by ground(Ctx::bytes, RmField::isMemory, modrmOf, recordedIn, pos, Option::all), mem = |_, _, _, e| by ground(e, n, Ctx::bytes, RmField::isMemory, modrmOf, recordedIn, pos, Option::all), vsib = |_, _, _, _, e| by ground(e, n, Ctx::bytes, RmField::isMemory, modrmOf, recordedIn, pos, Option::all)), (Refl(), |xs| by ground(is, Ctx::bytes, RmField::isMemory, modrmOf, recordedIn, pos, Option::all)))
+            (Ctx(
+                d = d,
+                m = modrmOf(f, rb),
+                rest = Nil,
+                found = None,
+                valid = v,
+                digit = modrm_digit(f, rb, by ground(Ctx::bytes, RmField::isMemory, modrmOf, recordedIn, pos, Option::all)),
+                recorded = |e| records(d, f, v, _, rec(e)),
+                notMem = |_| (h.fst, (by ground(k, h.snd, Ctx::bytes, RmField::isMemory, modrmOf, recordedIn, pos, Option::all), (Refl(), Refl()))),
+                notReg = |e| by ground(Ctx::bytes, RmField::isMemory, modrmOf, recordedIn, pos, Option::all),
+                mem = |_, _, _, e| by ground(e, n, Ctx::bytes, RmField::isMemory, modrmOf, recordedIn, pos, Option::all),
+                vsib = |_, _, _, _, e| by ground(e, n, Ctx::bytes, RmField::isMemory, modrmOf, recordedIn, pos, Option::all)
+            ), (Refl(), |xs| by ground(is, Ctx::bytes, RmField::isMemory, modrmOf, recordedIn, pos, Option::all)))
         }
     }
 
@@ -427,30 +506,50 @@ namespace Sound {
 
     theorem context_clash(b: Bool, x: b == false, y: b == true): Empty { by ground(x, y) }
 
-    theorem context_memory(d: Dialect, f: Form, v: Form::valid(d, f) == true, rb: RmBytes, low: Lt(rb.rm, 8), small: Lt(rb.modBits, 3), A: ModrmAddress, mem: context_mem(d, f, modrmOf(f, rb), rb.rest, A, Form::rm(f)), vsib: context_vsib(d, f, modrmOf(f, rb), rb.rest, A, Form::rm(f)), memory: RmField::isMemory(Form::rm(f)) == true, bare: RmField::bare(Form::rm(f)) == false, ops: List<Byte>, is: Cons(modrmOf(f, rb), rb.rest) == ops, rec: recordedIn(d, f, ops) == true): Starts(d, f, ops) {
+    theorem context_memory(d: Dialect, f: Form, v: Form::valid(d, f) == true, rb: RmBytes, low: Lt(rb.rm, 8), small: Lt(rb.modBits, 3), A: ModrmAddress,
+        mem: context_mem(d, f, modrmOf(f, rb), rb.rest, A, Form::rm(f)), vsib: context_vsib(d, f, modrmOf(f, rb), rb.rest, A, Form::rm(f)),
+        memory: RmField::isMemory(Form::rm(f)) == true, bare: RmField::bare(Form::rm(f)) == false,
+        ops: List<Byte>, is: Cons(modrmOf(f, rb), rb.rest) == ops, rec: recordedIn(d, f, ops) == true): Starts(d, f, ops)
+    {
         let m = modrmOf(f, rb);
         let h = modrm_holds(f, rb, (context_small(rb.modBits, small)).fst, low);
         let one: recordedIn(d, f, [m]) == true = Path::carry(|x: List<Byte>| recordedIn(d, f, x) == true, Path::back(is), rec);
-        let c: Ctx(f) = Ctx(d = d, m = m, rest = rb.rest, found = Some(A), valid = v, digit = modrm_digit(f, rb, low), recorded = |_, x, e| records(d, f, v, m, one, x, e), notMem = |n| false_elim(context_clash(_, n, memory)), notReg = |_, q| (context_small(rb.modBits, small)).snd(Path::then(Path::back(h.fst), q)), mem = |origin, disp, sib, q| {
-            let r: context_mem(d, f, m, rb.rest, A, RmField::mem(origin, disp, sib)) = Path::carry(context_mem(d, f, m, rb.rest, A), q, mem);
-            (r.fst, (A, (Refl(), r.snd)))
-        }, vsib = |base, index, scale, disp, q| Path::carry(context_vsib(d, f, m, rb.rest, A), q, vsib));
+        let c: Ctx(f) = Ctx(
+            d = d,
+            m = m,
+            rest = rb.rest,
+            found = Some(A),
+            valid = v,
+            digit = modrm_digit(f, rb, low),
+            recorded = |_, x, e| records(d, f, v, m, one, x, e),
+            notMem = |n| false_elim(context_clash(_, n, memory)),
+            notReg = |_, q| (context_small(rb.modBits, small)).snd(Path::then(Path::back(h.fst), q)),
+            mem = |origin, disp, sib, q| {
+                let r: context_mem(d, f, m, rb.rest, A, RmField::mem(origin, disp, sib)) = Path::carry(context_mem(d, f, m, rb.rest, A), q, mem);
+                (r.fst, (A, (Refl(), r.snd)))
+            },
+            vsib = |base, index, scale, disp, q| Path::carry(context_vsib(d, f, m, rb.rest, A), q, vsib)
+        );
         (c, (Refl(), |xs| Path::then(Path::along(|b: Bool| append(append(Prefixes::byteIf(! b, m), rb.rest), xs), bare), Path::along(|x: List<Byte>| append(x, xs), is))))
     }
 
-    theorem context_index(i, n: Nat, x: Nat, h: x == (8 * Prefixes::bit3(n)), k: n == (i % 16)): x == (8 * Prefixes::bit3(i)) { by ground(h, k, Prefixes::bit3) }
+    theorem context_index(i, n: Nat, x: Nat, h: x == (8 * Prefixes::bit3(n)), k: n == (i % 16)): x == (8 * Prefixes::bit3(i)) {
+        by ground(h, k, Prefixes::bit3)
+    }
 
     theorem context_plain(d: Dialect, f: Form, v: Form::valid(d, f) == true, least: Nat, r: RegField, k: Form::rm(f) == RmField::inOpcode(r), ops: List<Byte>, e: context_bytes(least, d, f, RmField::inOpcode(r)) == Some(ops)): Starts(d, f, ops) {
         let bare: RmField::bare(Form::rm(f)) == true = Path::along(RmField::bare, k);
         let m = modrmOf(f, RmBytes(modBits = 3, rm = RegField::number(r) % 8, rest = Nil));
-        direct(d, f, v, r, Path::along(RmField::register, k), Path::along(RmField::isMemory, k), |b| false_elim(context_clash(_, b, bare)), ops, Path::then(Path::along(|b: Bool| append(Prefixes::byteIf(! b, m), Nil), bare), Feed::some_inj(e)))
+        direct(d, f, v, r, Path::along(RmField::register, k), Path::along(RmField::isMemory, k), |b| false_elim(context_clash(_, b, bare)), ops,
+            Path::then(Path::along(|b: Bool| append(Prefixes::byteIf(! b, m), Nil), bare), Feed::some_inj(e)))
     }
 
     theorem context_register(d: Dialect, f: Form, v: Form::valid(d, f) == true, least: Nat, r: RegField, k: Form::rm(f) == RmField::reg(r), ops: List<Byte>, e: context_bytes(least, d, f, RmField::reg(r)) == Some(ops), rec: recordedIn(d, f, ops) == true): Starts(d, f, ops) {
         let bare: RmField::bare(Form::rm(f)) == false = Path::along(RmField::bare, k);
         let m = modrmOf(f, RmBytes(modBits = 3, rm = RegField::number(r) % 8, rest = Nil));
         let is: [m] == ops = Feed::some_inj(e);
-        direct(d, f, v, r, Path::along(RmField::register, k), Path::along(RmField::isMemory, k), |_| Path::carry(|x: List<Byte>| recordedIn(d, f, x) == true, Path::back(is), rec), ops, Path::then(Path::along(|b: Bool| append(Prefixes::byteIf(! b, m), Nil), bare), is))
+        direct(d, f, v, r, Path::along(RmField::register, k), Path::along(RmField::isMemory, k), |_| Path::carry(|x: List<Byte>| recordedIn(d, f, x) == true, Path::back(is), rec), ops,
+            Path::then(Path::along(|b: Bool| append(Prefixes::byteIf(! b, m), Nil), bare), is))
     }
 
     theorem context_address(d: Dialect, f: Form, v: Form::valid(d, f) == true, least: Nat, origin: AddrOrigin, disp: Bits(64), sib: Bool, k: Form::rm(f) == RmField::mem(origin, disp, sib), ops: List<Byte>, e: context_bytes(least, d, f, RmField::mem(origin, disp, sib)) == Some(ops), rec: recordedIn(d, f, ops) == true): Starts(d, f, ops) {
@@ -460,14 +559,17 @@ namespace Sound {
         let how = Form::writing(least, d, f, sib);
         let size = Option::getD(f.operands.addressSize, Mode::codeSize(d.mode));
         let H = Form::head(d, f) with { modrm = Some(m) };
-        let s = Address::address_sound(d, H, m, how, disp, rb, Refl(), modrm_holds(f, rb), size, origin, sib, some.snd.fst, Path::along(|x: RmField| Form::upper(RmField::baseNumber(x)), k), Path::along(|x: RmField| 8 * Prefixes::bit3(RmField::indexNumber(x)), k), Path::along(|x: RmField| 16 * Prefixes::bit4(RmField::indexNumber(x)), k));
+        let s = Address::address_sound(d, H, m, how, disp, rb, Refl(), modrm_holds(f, rb), size, origin, sib, some.snd.fst,
+            Path::along(|x: RmField| Form::upper(RmField::baseNumber(x)), k), Path::along(|x: RmField| 8 * Prefixes::bit3(RmField::indexNumber(x)), k), Path::along(|x: RmField| 16 * Prefixes::bit4(RmField::indexNumber(x)), k));
         let low = s.fst;
         let small = s.snd.fst;
         let four = s.snd.snd.fst;
         let found = s.snd.snd.snd;
         let A = found.fst;
         let h = modrm_holds(f, rb, (context_small(rb.modBits, small)).fst, low);
-        let mem: context_mem(d, f, m, rb.rest, A, RmField::mem(origin, disp, sib)) = (|n, y| Path::then(h.snd, four(n, Path::along(|b: Bool| b || beq(Bits::field(Option::getD(f.operands.recorded, bv(0, 11)), 0, 3), 4), y))), (found.snd.fst, (found.snd.snd.fst, (found.snd.snd.snd.fst, |o, u, bs| found.snd.snd.snd.snd(f.variant.tuple, o, u, bs, Refl())))));
+        let mem: context_mem(d, f, m, rb.rest, A, RmField::mem(origin, disp, sib)) =
+            (|n, y| Path::then(h.snd, four(n, Path::along(|b: Bool| b || beq(Bits::field(Option::getD(f.operands.recorded, bv(0, 11)), 0, 3), 4), y))),
+                (found.snd.fst, (found.snd.snd.fst, (found.snd.snd.snd.fst, |o, u, bs| found.snd.snd.snd.snd(f.variant.tuple, o, u, bs, Refl())))));
         context_memory(d, f, v, rb, low, small, A, Path::carry(context_mem(d, f, m, rb.rest, A), Path::back(k), mem), Path::carry(context_vsib(d, f, m, rb.rest, A), Path::back(k), ()), Path::along(RmField::isMemory, k), Path::along(RmField::bare, k), ops, some.snd.snd, rec)
     }
 
@@ -478,12 +580,14 @@ namespace Sound {
         let how = Form::writing(least, d, f, true);
         let H = Form::head(d, f) with { modrm = Some(m) };
         let wide: ¬(Size16Up::b32 == Size16Up::b16) = |q| by ground(q);
-        let s = Address::vsib_sound(d, H, m, how, disp, rb, Refl(), modrm_holds(f, rb), Size16Up::b32, scale, index, base, wide, some.snd.fst, Path::along(|x: RmField| Form::upper(RmField::baseNumber(x)), k), context_index(index, RmField::indexNumber(Form::rm(f)), H.x, Refl(), Path::along(RmField::indexNumber, k)));
+        let s = Address::vsib_sound(d, H, m, how, disp, rb, Refl(), modrm_holds(f, rb), Size16Up::b32, scale, index, base, wide, some.snd.fst,
+            Path::along(|x: RmField| Form::upper(RmField::baseNumber(x)), k), context_index(index, RmField::indexNumber(Form::rm(f)), H.x, Refl(), Path::along(RmField::indexNumber, k)));
         let low = context_four(rb.rm, s.fst);
         let small = s.snd.fst;
         let A = Address::parts(false, base, Some(index % 16), scale, disp);
         let h = modrm_holds(f, rb, (context_small(rb.modBits, small)).fst, low);
-        let vsib: context_vsib(d, f, m, rb.rest, A, RmField::vsib(base, index, scale, disp)) = (Path::then(h.snd, s.fst), (Refl(), |o, u, bs| s.snd.snd(f.variant.tuple, o, u, bs, Refl())));
+        let vsib: context_vsib(d, f, m, rb.rest, A, RmField::vsib(base, index, scale, disp)) =
+            (Path::then(h.snd, s.fst), (Refl(), |o, u, bs| s.snd.snd(f.variant.tuple, o, u, bs, Refl())));
         context_memory(d, f, v, rb, low, small, A, Path::carry(context_mem(d, f, m, rb.rest, A), Path::back(k), ()), Path::carry(context_vsib(d, f, m, rb.rest, A), Path::back(k), vsib), Path::along(RmField::isMemory, k), Path::along(RmField::bare, k), ops, some.snd.snd, rec)
     }
 
@@ -521,7 +625,9 @@ namespace Sound {
         match v generalizing (b, e) {
             true => {
                 let c: Select::test(d, h, m, y) == true = Basics::eq_of_beq(_, _, b);
-                Basics::by_cases(Select::excludes(vex, y, x), |k| Select::test_excludes(d, h, m, y, x, vex, pp, k, (c, a)), |k| Select::test_excludes(d, h, m, x, y, vex, pp, Path::carry(|z: Bool| (z || Select::excludes(vex, x, y)) == true, k, e), (a, c)))
+                Basics::by_cases(Select::excludes(vex, y, x),
+                    |k| Select::test_excludes(d, h, m, y, x, vex, pp, k, (c, a)),
+                    |k| Select::test_excludes(d, h, m, x, y, vex, pp, Path::carry(|z: Bool| (z || Select::excludes(vex, x, y)) == true, k, e), (a, c)))
             },
             false => {
                 let c: Select::test(d, h, m, y) == false = Basics::eq_of_beq(_, _, b);
@@ -616,7 +722,9 @@ namespace Sound {
     fn firstFit_run_by<α>(a, b, c, d: Bool, y: α, later: Option<List<α>>) → Option<List<α>> { if a { None } else if b { later } else if c { None } else if d { Some([y]) } else { Option::map(|x| Cons(y, x), later) } }
 
     // The first line is passed over, or is the last to try, or is the first of several.
-    theorem firstFit_run_split<α, R>(a, b, c, d: Bool, x, y: α, later: Option<List<α>>, e: Same(x, firstFit_run_by(a, b, c, d, y, later)), skip: a == false → b == true → Same(x, later) → R, last: a == false → c == false → d == true → y == x → R, more: a == false → c == false → y == x → Same(x, later) → R): R {
+    theorem firstFit_run_split<α, R>(a, b, c, d: Bool, x, y: α, later: Option<List<α>>, e: Same(x, firstFit_run_by(a, b, c, d, y, later)),
+        skip: a == false → b == true → Same(x, later) → R, last: a == false → c == false → d == true → y == x → R, more: a == false → c == false → y == x → Same(x, later) → R): R
+    {
         match a generalizing (e, skip, last, more) {
             true => Feed::none_ne(e.snd),
             false => match b generalizing (e, skip, last, more) {
@@ -646,7 +754,9 @@ namespace Sound {
     }
 
     // A line that is taken has read ModRM if the opcode fixes its value.
-    theorem firstFit_run_read(shape: Select::Shape, a, reads: Bool, q, ph: Phase, k: (beq(shape, Select::Shape::fixed) && (! reads)) == false, m: q == Phase::start → Pair::<ph == Phase::start, (a && reads) == false>, h: a == true, fixed: shape == Select::Shape::fixed): ¬(q == Phase::start) { |start| firstFit_run_clash(reads, Ground::not_false(_, firstFit_run_not(_, _, k, Path::along(|z: Select::Shape| beq(z, Select::Shape::fixed), fixed))), firstFit_run_not(_, _, (m(start)).snd, h)) }
+    theorem firstFit_run_read(shape: Select::Shape, a, reads: Bool, q, ph: Phase, k: (beq(shape, Select::Shape::fixed) && (! reads)) == false, m: q == Phase::start → Pair::<ph == Phase::start, (a && reads) == false>, h: a == true, fixed: shape == Select::Shape::fixed): ¬(q == Phase::start) {
+        |start| firstFit_run_clash(reads, Ground::not_false(_, firstFit_run_not(_, _, k, Path::along(|z: Select::Shape| beq(z, Select::Shape::fixed), fixed))), firstFit_run_not(_, _, (m(start)).snd, h))
+    }
 
     theorem firstFit_run({ f: Form }, c: Ctx(f), xs: List<Byte>, facts: Select::Facts, vex, one: Bool, shape: Select::Shape, read: DecodeM(Instr), P: Instr → Sort, hf: Hold(c.d, Ctx::h(c), c.m, facts), pp: vex == false → Ctx::h(c).rep == Rep::none → MandatoryPrefix::rep(Ctx::h(c).pp) == Rep::none, two: one == true → (cs: List<When>) → Select::twoSizes(cs) == true → List::all(cs, Select::test(c.d, Ctx::h(c), c.m)) == false, bare: RmField::bare(Form::rm(f)) == true → shape == Select::Shape::bare, rd: (ph: Phase) → (shape == Select::Shape::fixed → ¬(ph == Phase::start)) → Takes(c, xs, read, P, f.variant.tuple, ph), cands: List<Pair::<Variant, DecodeM(Instr)>>, ph: Phase, e: Same((f.variant.tuple, read), Select::possible(facts, vex, one, shape, cands))): Takes(c, xs, Decoder::firstFit(cands), P, TupleType::unscaled, ph) {
         match cands generalizing (ph, e) {
@@ -655,8 +765,12 @@ namespace Sound {
                 let t = Select::test(c.d, Ctx::h(c), c.m);
                 let m = |k: (beq(shape, Select::Shape::bare) && List::any(v.conditions, Select::readsModrm(false))) == false| allHold_run(c, xs, v.conditions, ph, |q| firstFit_run_not(_, _, k, Path::along(|z: Select::Shape| beq(z, Select::Shape::bare), bare(q))));
                 let later = |q: Phase, z: Same((f.variant.tuple, read), Select::possible(facts, vex, one, shape, rest))| firstFit_run(c, xs, facts, vex, one, shape, read, P, hf, pp, two, bare, rd, rest, q, z);
-                let take = |k: (beq(shape, Select::Shape::bare) && List::any(v.conditions, Select::readsModrm(false))) == false, k3: (beq(shape, Select::Shape::fixed) && (! List::any(v.conditions, Select::readsModrm(false)))) == false, q: MkPair(v.tuple, r) == MkPair(f.variant.tuple, read), a: List::all(v.conditions, t) == true| taken(c, xs, P, v, r, rest, ph, _, _, m(k), a, Path::carry(|x: Pair::<TupleType, DecodeM(Instr)>| Takes(c, xs, x.snd, P, x.fst, (m(k)).fst), Path::back(q), rd((m(k)).fst, firstFit_run_read(shape, _, _, (m(k)).fst, ph, k3, (m(k)).snd.snd, a))));
-                firstFit_run_split(α = Pair::<TupleType, DecodeM(Instr)>, R = Takes(c, xs, Decoder::firstFit(Cons(MkPair(v, r), rest)), P, TupleType::unscaled, ph), beq(shape, Select::Shape::bare) && List::any(v.conditions, Select::readsModrm(false)), (! Select::leads(v.conditions, facts)) && (List::any(v.conditions, Select::never(vex, facts)) || (one && Select::twoSizes(v.conditions))), beq(shape, Select::Shape::fixed) && (! List::any(v.conditions, Select::readsModrm(false))), List::all(v.conditions, Select::surely(facts)), (f.variant.tuple, read), (v.tuple, r), Select::possible(facts, vex, one, shape, rest), e, |k, n, z| skipped(c, xs, P, v, r, rest, ph, _, _, m(k), firstFit_run_never(_, _, _, _, n, refuted(c.d, _, c.m, facts, vex, v.conditions, hf, pp), |a, b| two(a, v.conditions, b)), later((m(k)).fst, z)), |k, k3, s, q| take(k, k3, q, Basics::all_mono(v.conditions, Select::surely(facts), t, firstFit_run_sure(facts, t, hf), s)), |k, k3, q, z| Basics::by_cases(List::all(v.conditions, t), take(k, k3, q), |a| skipped(c, xs, P, v, r, rest, ph, _, _, m(k), a, later((m(k)).fst, z))))
+                let take = |k: (beq(shape, Select::Shape::bare) && List::any(v.conditions, Select::readsModrm(false))) == false, k3: (beq(shape, Select::Shape::fixed) && (! List::any(v.conditions, Select::readsModrm(false)))) == false, q: MkPair(v.tuple, r) == MkPair(f.variant.tuple, read), a: List::all(v.conditions, t) == true|
+                    taken(c, xs, P, v, r, rest, ph, _, _, m(k), a, Path::carry(|x: Pair::<TupleType, DecodeM(Instr)>| Takes(c, xs, x.snd, P, x.fst, (m(k)).fst), Path::back(q), rd((m(k)).fst, firstFit_run_read(shape, _, _, (m(k)).fst, ph, k3, (m(k)).snd.snd, a))));
+                firstFit_run_split(α = Pair::<TupleType, DecodeM(Instr)>, R = Takes(c, xs, Decoder::firstFit(Cons(MkPair(v, r), rest)), P, TupleType::unscaled, ph), beq(shape, Select::Shape::bare) && List::any(v.conditions, Select::readsModrm(false)), (! Select::leads(v.conditions, facts)) && (List::any(v.conditions, Select::never(vex, facts)) || (one && Select::twoSizes(v.conditions))), beq(shape, Select::Shape::fixed) && (! List::any(v.conditions, Select::readsModrm(false))), List::all(v.conditions, Select::surely(facts)), (f.variant.tuple, read), (v.tuple, r), Select::possible(facts, vex, one, shape, rest), e,
+                    |k, n, z| skipped(c, xs, P, v, r, rest, ph, _, _, m(k), firstFit_run_never(_, _, _, _, n, refuted(c.d, _, c.m, facts, vex, v.conditions, hf, pp), |a, b| two(a, v.conditions, b)), later((m(k)).fst, z)),
+                    |k, k3, s, q| take(k, k3, q, Basics::all_mono(v.conditions, Select::surely(facts), t, firstFit_run_sure(facts, t, hf), s)),
+                    |k, k3, q, z| Basics::by_cases(List::all(v.conditions, t), take(k, k3, q), |a| skipped(c, xs, P, v, r, rest, ph, _, _, m(k), a, later((m(k)).fst, z))))
             }
         }
     }
@@ -748,7 +862,9 @@ namespace Sound {
     }
 
     // By hand.
-    theorem plainFacts_hold_both(p: Pair::<When, Bool> → Bool, xs, ys: Select::Facts, a: List::all(xs, p) == true, b: List::all(ys, p) == true): List::all(append(xs, ys), p) == true { Path::then(Slots::all_append(xs, ys, p), Path::then(Path::along(|z: Bool| z && List::all(ys, p), a), b)) }
+    theorem plainFacts_hold_both(p: Pair::<When, Bool> → Bool, xs, ys: Select::Facts, a: List::all(xs, p) == true, b: List::all(ys, p) == true): List::all(append(xs, ys), p) == true {
+        Path::then(Slots::all_append(xs, ys, p), Path::then(Path::along(|z: Bool| z && List::all(ys, p), a), b))
+    }
 
     theorem plainFacts_hold_one(t: When → Bool, b: Bool, x: When, value: Bool, n: Complete::isPrefix(x) == false, h: b == true → t(x) == value): List::all(factIf(b, x, value), |x| (! Complete::isPrefix(x.fst)) && beq(t(x.fst), x.snd)) == true {
         match b generalizing (h) {
@@ -757,7 +873,11 @@ namespace Sound {
         }
     }
 
-    theorem plainFacts_hold_all(t: When → Bool, cs: Select::Facts, w, lock, rm, memory, notReg, reg, sets: Bool, n: Nat, a: List::all(cs, |x| (! Complete::isPrefix(x.fst)) && beq(t(x.fst), x.snd)) == true, s: Pair::<w == false → sets == false → t(When::w(WBit::w0)) == true, Pair::<lock == false → t(When::locked) == false, Pair::<rm == false → t(When::rexB) == false, Pair::<memory == false → t(When::register) == true, Pair::<notReg == true → t(When::memory) == true, reg == false → t(When::digit(n)) == true>>>>>): List::all(append(append(append(append(append(append(cs, factIf((! w) && (! sets), When::w(WBit::w0), true)), factIf(! lock, When::locked, false)), factIf(! rm, When::rexB, false)), factIf(! memory, When::register, true)), factIf(notReg, When::memory, true)), factIf(! reg, When::digit(n), true)), |x| (! Complete::isPrefix(x.fst)) && beq(t(x.fst), x.snd)) == true {
+    theorem plainFacts_hold_all(t: When → Bool, cs: Select::Facts, w, lock, rm, memory, notReg, reg, sets: Bool, n: Nat,
+        a: List::all(cs, |x| (! Complete::isPrefix(x.fst)) && beq(t(x.fst), x.snd)) == true,
+        s: Pair::<w == false → sets == false → t(When::w(WBit::w0)) == true, Pair::<lock == false → t(When::locked) == false, Pair::<rm == false → t(When::rexB) == false, Pair::<memory == false → t(When::register) == true, Pair::<notReg == true → t(When::memory) == true, reg == false → t(When::digit(n)) == true>>>>>):
+        List::all(append(append(append(append(append(append(cs, factIf((! w) && (! sets), When::w(WBit::w0), true)), factIf(! lock, When::locked, false)), factIf(! rm, When::rexB, false)), factIf(! memory, When::register, true)), factIf(notReg, When::memory, true)), factIf(! reg, When::digit(n), true)), |x| (! Complete::isPrefix(x.fst)) && beq(t(x.fst), x.snd)) == true
+    {
         let p = |x: Pair::<When, Bool>| (! Complete::isPrefix(x.fst)) && beq(t(x.fst), x.snd);
         let h1 = plainFacts_hold_both(p, _, _, a, plainFacts_hold_one(t, (! w) && (! sets), When::w(WBit::w0), true, Refl(), |k| s.fst(Ground::not_true(_, Basics::and_left(_, _, k)), Ground::not_true(_, Basics::and_right(! w, _, k)))));
         let h2 = plainFacts_hold_both(p, _, _, h1, plainFacts_hold_one(t, ! lock, When::locked, false, Refl(), |k| s.snd.fst(Ground::not_true(_, k))));
@@ -799,13 +919,24 @@ namespace Sound {
     }
 
     theorem carries({ E: Slots }, { f: Form }, c: Ctx(f), l: Only(E, f.operands), su: Suits(E, f)): Carries(_, c, E, f.operands) {
-        Carries(same = Refl(), needs = |n, m| Complete::all_mem(Form::grants(c.d, f), m, valid(c).grants), modrm = {
-            let su' = su.modrm;
-            by ground(Ctx::shape(c, l, su).bare)
-        }, size = su.size, low = su.low, rep = su.rep, noLength = short(c, l, su), vsib = {
-            let su' = su.vsib;
-            by ground(clear(l).vvvv)
-        }, long = su.long, seg = |_| Reads::form_base(f))
+        Carries(
+            same = Refl(),
+            needs = |n, m| Complete::all_mem(Form::grants(c.d, f), m, valid(c).grants),
+            modrm = {
+                let su' = su.modrm;
+                by ground(Ctx::shape(c, l, su).bare)
+            },
+            size = su.size,
+            low = su.low,
+            rep = su.rep,
+            noLength = short(c, l, su),
+            vsib = {
+                let su' = su.vsib;
+                by ground(clear(l).vvvv)
+            },
+            long = su.long,
+            seg = |_| Reads::form_base(f)
+        )
     }
 
     // By hand.
@@ -818,7 +949,9 @@ namespace Sound {
         }
     }
 
-    theorem one_size_other(leg, four, other: Bool, p: MandatoryPrefix, r: Rep, np: bne(p, MandatoryPrefix::p66) == true, m: beq(one_size_prefix(leg, four, other, p, r), MandatoryPrefix::p66) == true): other == true { by ground(np, m, one_size_prefix, MandatoryPrefix::rep) }
+    theorem one_size_other(leg, four, other: Bool, p: MandatoryPrefix, r: Rep, np: bne(p, MandatoryPrefix::p66) == true, m: beq(one_size_prefix(leg, four, other, p, r), MandatoryPrefix::p66) == true): other == true {
+        by ground(np, m, one_size_prefix, MandatoryPrefix::rep)
+    }
 
     theorem one_size_some<A>(p: A → Bool, o: Option<A>, h: Option::any(p, o) == true): ¬(o == None) {
         match o generalizing (h) {
@@ -848,12 +981,22 @@ namespace Sound {
     // By hand.
     theorem read_run_bare({ f: Form }, E: Slots, sh: Shaped(E, f), a: Off(E, Slots::Slot::operand), no: ¬(shapeOf(E, f.variant) == Select::Shape::fixed)): RmField::bare(Form::rm(f)) == true {
         let shape: shapeOf(E, f.variant) == (if Option::isSome(Complete::rmOf(f.variant)) { Select::Shape::fixed } else { Select::Shape::bare }) = Path::along(|z: Bool| if z { Select::Shape::operand } else if Option::isSome(Complete::rmOf(f.variant)) { Select::Shape::fixed } else { Select::Shape::bare }, a);
-        Basics::by_cases(Option::isSome(Complete::rmOf(f.variant)), |s| by ground(no(Path::then(shape, Path::along(|z: Bool| if z { Select::Shape::fixed } else { Select::Shape::bare }, s)))), |s| Path::then(sh.bare, Path::along(|z: Select::Shape| beq(z, Select::Shape::bare), Path::then(shape, Path::along(|z: Bool| if z { Select::Shape::fixed } else { Select::Shape::bare }, s)))))
+        Basics::by_cases(Option::isSome(Complete::rmOf(f.variant)),
+            |s| by ground(no(Path::then(shape, Path::along(|z: Bool| if z { Select::Shape::fixed } else { Select::Shape::bare }, s)))),
+            |s| Path::then(sh.bare, Path::along(|z: Select::Shape| beq(z, Select::Shape::bare), Path::then(shape, Path::along(|z: Bool| if z { Select::Shape::fixed } else { Select::Shape::bare }, s)))))
     }
 
-    theorem read_run_ready({ f: Form }, E: Slots, sh: Shaped(E, f), a: Off(E, Slots::Slot::operand), q: Pos, fx: shapeOf(E, f.variant) == Select::Shape::fixed → q.phase == Phase::address): Ready(f, q) { Basics::by_cases(beq(q.phase, Phase::address), |s| Path::along(|z: Bool| z || RmField::bare(Form::rm(f)), s), |s| Path::then(Path::along(|z: Bool| beq(q.phase, Phase::address) || z, read_run_bare(E, sh, a, |e| Native::ne_of_beq_false(_, _, s, fx(e)))), Basics::or_true(_))) }
+    theorem read_run_ready({ f: Form }, E: Slots, sh: Shaped(E, f), a: Off(E, Slots::Slot::operand), q: Pos, fx: shapeOf(E, f.variant) == Select::Shape::fixed → q.phase == Phase::address): Ready(f, q) {
+        Basics::by_cases(beq(q.phase, Phase::address),
+            |s| Path::along(|z: Bool| z || RmField::bare(Form::rm(f)), s),
+            |s| Path::then(Path::along(|z: Bool| beq(q.phase, Phase::address) || z, read_run_bare(E, sh, a, |e| Native::ne_of_beq_false(_, _, s, fx(e)))), Basics::or_true(_)))
+    }
 
-    theorem read_run_after({ f: Form }, E: Slots, sh: Shaped(E, f), ph: Phase, q: Pos, fx: shapeOf(E, f.variant) == Select::Shape::fixed → ph == Phase::address, go: (beq(ph, Phase::address) || List::contains(E, Slots::Slot::operand)) == true → q.phase == Phase::address): Ready(f, q) { Basics::by_cases(List::contains(E, Slots::Slot::operand), |s| Path::along(|z: Phase| beq(z, Phase::address) || RmField::bare(Form::rm(f)), go(Path::then(Path::along(|z: Bool| beq(ph, Phase::address) || z, s), Basics::or_true(_)))), |s| read_run_ready(E, sh, s, q, |e| go(Path::along(|z: Phase| beq(z, Phase::address) || List::contains(E, Slots::Slot::operand), fx(e))))) }
+    theorem read_run_after({ f: Form }, E: Slots, sh: Shaped(E, f), ph: Phase, q: Pos, fx: shapeOf(E, f.variant) == Select::Shape::fixed → ph == Phase::address, go: (beq(ph, Phase::address) || List::contains(E, Slots::Slot::operand)) == true → q.phase == Phase::address): Ready(f, q) {
+        Basics::by_cases(List::contains(E, Slots::Slot::operand),
+            |s| Path::along(|z: Phase| beq(z, Phase::address) || RmField::bare(Form::rm(f)), go(Path::then(Path::along(|z: Bool| beq(ph, Phase::address) || z, s), Basics::or_true(_)))),
+            |s| read_run_ready(E, sh, s, q, |e| go(Path::along(|z: Phase| beq(z, Phase::address) || List::contains(E, Slots::Slot::operand), fx(e)))))
+    }
 
     theorem read_run({ E: Slots }, { f: Form }, c: Ctx(f), l: Only(E, f.operands), su: Suits(E, f), read: DecodeM(Instr), P: Instr → Sort, h: Finds(E, read, P, f.operands), ph: Phase, fx: shapeOf(E, f.variant) == Select::Shape::fixed → ph == Phase::address): Takes(c, f.operands.imm, read, P, f.variant.tuple, ph) {
         let sh = Ctx::shape(c, l, su);
@@ -896,15 +1039,18 @@ namespace Sound {
         let p = Form::prefixIn(v.conditions);
         let pp: vex == false → Ctx::h(c).rep == Rep::none → MandatoryPrefix::rep(Ctx::h(c).pp) == Rep::none = byLine_run_rep(beq(v.encoding, Encoding::legacy), beq(Form::mapOf(Form::opcodeKey(f)), 4), other, p, Option::getD(f.operands.rep, MandatoryPrefix::rep(p)));
         let bare: RmField::bare(Form::rm(f)) == true → shape == Select::Shape::bare = |e| Basics::eq_of_beq(_, _, Path::then(Path::back(sh.bare), e));
-        let rd: (ph: Phase) → (shape == Select::Shape::fixed → ¬(ph == Phase::start)) → Takes(c, f.operands.imm, read, P, v.tuple, ph) = |ph, fx| Basics::by_cases(beq(shape, Select::Shape::fixed), |k| {
-            let k = Basics::eq_of_beq(_, _, k);
-            let fixed = sh.fixed(k);
-            settle(c, f.operands.imm, read, P, v.tuple, ph, fixed.fst, fixed.snd, fx(k), read_run(c, l, su, read, P, h, Phase::address, |_| Refl()))
-        }, |k| read_run(c, l, su, read, P, h, ph, |e| false_elim(byLine_run_apart(shape, Select::Shape::fixed, k, e))));
+        let rd: (ph: Phase) → (shape == Select::Shape::fixed → ¬(ph == Phase::start)) → Takes(c, f.operands.imm, read, P, v.tuple, ph) = |ph, fx| Basics::by_cases(beq(shape, Select::Shape::fixed),
+            |k| {
+                let k = Basics::eq_of_beq(_, _, k);
+                let fixed = sh.fixed(k);
+                settle(c, f.operands.imm, read, P, v.tuple, ph, fixed.fst, fixed.snd, fx(k), read_run(c, l, su, read, P, h, Phase::address, |_| Refl()))
+            },
+            |k| read_run(c, l, su, read, P, h, ph, |e| false_elim(byLine_run_apart(shape, Select::Shape::fixed, k, e))));
         let r = firstFit_run(c, f.operands.imm, facts, vex, List::contains(E, Slots::Slot::size), shape, read, P, held, pp, one_size(c, l, su), bare, rd, Select::linesAt(Form::opcodeKey(f), v.encoding), ph, sel);
         let s = Ctx::stateWith(c, TupleType::unscaled, pos(ph, f.operands.imm));
         let bs = Ctx::bytes(c, pos(ph, f.operands.imm));
-        let same: Decoder::byLine(s) == Decoder::firstFit(Select::linesAt(Form::opcodeKey(f), v.encoding), s) = Path::then(Complete::byLine_eq(s), Path::along(|n: Nat| Decoder::firstFit(Select::linesAt(n, v.encoding), s), key_head(c.d, f, ok)));
+        let same: Decoder::byLine(s) == Decoder::firstFit(Select::linesAt(Form::opcodeKey(f), v.encoding), s) =
+            Path::then(Complete::byLine_eq(s), Path::along(|n: Nat| Decoder::firstFit(Select::linesAt(n, v.encoding), s), key_head(c.d, f, ok)));
         (r.fst, (r.snd.fst, (r.snd.snd.fst, (Path::then(Path::along(|q: Parser<Pair::<Instr, DecodeState>>| Parser::feed(q, bs), same), r.snd.snd.snd.fst), r.snd.snd.snd.snd))))
     }
 }
@@ -955,16 +1101,19 @@ namespace Sound {
     }
 
     theorem patient_amd_with(s: DecodeState, a, e: Bool, bs: List<Byte>, ha: CpuModel::hasQuirk(s.dialect.cpu, Quirk::amdEncodings) == a, he: s.head.evexB == e): Decoder::onSomeAmd(s) == (if a { if e { Decoder::withoutBroadcast(s) } else { Decoder::withoutPrefix(s) } } else { Parser::invalid }) {
-        let first: Decoder::onSomeAmd(s) == Parser::bind(DecodeM::require(a, s), |x| (if x.snd.head.evexB { Decoder::withoutBroadcast } else { Decoder::withoutPrefix })(x.snd)) = Path::along(|q: Bool| Parser::bind(DecodeM::require(q, s), |x| (if x.snd.head.evexB { Decoder::withoutBroadcast } else { Decoder::withoutPrefix })(x.snd)), ha);
-        let second: (if s.head.evexB { Decoder::withoutBroadcast } else { Decoder::withoutPrefix })(s) == (if e { Decoder::withoutBroadcast(s) } else { Decoder::withoutPrefix(s) }) = Path::then(Path::along(|q: Bool| (if q { Decoder::withoutBroadcast } else { Decoder::withoutPrefix })(s), he), match e {
-            true => Refl(),
-            false => Refl()
-        });
+        let first: Decoder::onSomeAmd(s) == Parser::bind(DecodeM::require(a, s), |x| (if x.snd.head.evexB { Decoder::withoutBroadcast } else { Decoder::withoutPrefix })(x.snd)) =
+            Path::along(|q: Bool| Parser::bind(DecodeM::require(q, s), |x| (if x.snd.head.evexB { Decoder::withoutBroadcast } else { Decoder::withoutPrefix })(x.snd)), ha);
+        let second: (if s.head.evexB { Decoder::withoutBroadcast } else { Decoder::withoutPrefix })(s) == (if e { Decoder::withoutBroadcast(s) } else { Decoder::withoutPrefix(s) }) =
+            Path::then(Path::along(|q: Bool| (if q { Decoder::withoutBroadcast } else { Decoder::withoutPrefix })(s), he), match e {
+                true => Refl(),
+                false => Refl()
+            });
         patient_amd_cases(s, a, e, first, second)
     }
 
     theorem patient_amd_plain(s: DecodeState, t: Bool, h: (beq(Head::opcodeKey(s.head), 0xF01) && bne(Head::mandatory(s.head), MandatoryPrefix::np)) == t): Decoder::withoutPrefix(s) == (if t { Decoder::byLine(s with { head = unprefixed(s.head, s.head.modrm) }) } else { Parser::invalid }) {
-        let first: Decoder::withoutPrefix(s) == Parser::bind(DecodeM::require(t, s), |x| Decoder::byLine(x.snd with { head = unprefixed(x.snd.head, x.snd.head.modrm) })) = Path::along(|q: Bool| Parser::bind(DecodeM::require(q, s), |x| Decoder::byLine(x.snd with { head = unprefixed(x.snd.head, x.snd.head.modrm) })), h);
+        let first: Decoder::withoutPrefix(s) == Parser::bind(DecodeM::require(t, s), |x| Decoder::byLine(x.snd with { head = unprefixed(x.snd.head, x.snd.head.modrm) })) =
+            Path::along(|q: Bool| Parser::bind(DecodeM::require(q, s), |x| Decoder::byLine(x.snd with { head = unprefixed(x.snd.head, x.snd.head.modrm) })), h);
         Path::then(first, match t {
             true => Refl(),
             false => Refl()
@@ -973,7 +1122,14 @@ namespace Sound {
 
     theorem patient_amd(s: DecodeState, bs: List<Byte>, b: s.head.evexB == true → Parser::patient(Decoder::withoutBroadcast(s), bs) == true, k: CpuModel::hasQuirk(s.dialect.cpu, Quirk::amdEncodings) == true → Head::opcodeKey(s.head) == 0xF01 → ¬(Head::mandatory(s.head) == MandatoryPrefix::np) → Parser::patient(Decoder::byLine(s with { head = unprefixed(s.head, s.head.modrm) }), bs) == true): Parser::patient(Decoder::onSomeAmd(s), bs) == true {
         let P = |q: Parser<Pair::<Instr, DecodeState>>| Parser::patient(q, bs) == true;
-        Basics::by_cases(CpuModel::hasQuirk(s.dialect.cpu, Quirk::amdEncodings), |a| Basics::by_cases(s.head.evexB, |e| Path::carry(P, Path::back(patient_amd_with(s, true, true, bs, a, e)), b(e)), |e| Path::carry(P, Path::back(patient_amd_with(s, true, false, bs, a, e)), Basics::by_cases(beq(Head::opcodeKey(s.head), 0xF01) && bne(Head::mandatory(s.head), MandatoryPrefix::np), |t| Path::carry(P, Path::back(patient_amd_plain(s, true, t)), k(a, Basics::eq_of_beq(_, _, Basics::and_left(_, _, t)), patient_amd_other(_, Basics::and_right(_, _, t)))), |t| Path::carry(P, Path::back(patient_amd_plain(s, false, t)), patient_invalid(bs))))), |a| Path::carry(P, Path::back(patient_amd_with(s, false, s.head.evexB, bs, a, Refl())), patient_invalid(bs)))
+        Basics::by_cases(CpuModel::hasQuirk(s.dialect.cpu, Quirk::amdEncodings),
+            |a| Basics::by_cases(s.head.evexB,
+                |e| Path::carry(P, Path::back(patient_amd_with(s, true, true, bs, a, e)), b(e)),
+                |e| Path::carry(P, Path::back(patient_amd_with(s, true, false, bs, a, e)),
+                    Basics::by_cases(beq(Head::opcodeKey(s.head), 0xF01) && bne(Head::mandatory(s.head), MandatoryPrefix::np),
+                        |t| Path::carry(P, Path::back(patient_amd_plain(s, true, t)), k(a, Basics::eq_of_beq(_, _, Basics::and_left(_, _, t)), patient_amd_other(_, Basics::and_right(_, _, t)))),
+                        |t| Path::carry(P, Path::back(patient_amd_plain(s, false, t)), patient_invalid(bs))))),
+            |a| Path::carry(P, Path::back(patient_amd_with(s, false, s.head.evexB, bs, a, Refl())), patient_invalid(bs)))
     }
 
     theorem ret_of_feed<α>(p: Parser<α>, { a: α }, e: Parser::feed(p, Nil) == Some((a, Nil))): p == Parser::ret(a) {
@@ -1025,14 +1181,21 @@ namespace Sound {
         }
     }
 
-    theorem registers_fit(s: DecodeState, v: Variant, read: DecodeM(Instr), rest: List<Pair::<Variant, DecodeM(Instr)>>, b: Bool, h: Decoder::allHold(v.conditions, s) == Parser::ret((b, s))): Decoder::firstFit(Cons((v, read), rest), s) == registers_go(v, read, rest, b, s) { Path::along(|p: Parser<Pair::<Bool, DecodeState>>| Parser::bind(p, |x| registers_go(v, read, rest, x.fst, x.snd)), h) }
+    theorem registers_fit(s: DecodeState, v: Variant, read: DecodeM(Instr), rest: List<Pair::<Variant, DecodeM(Instr)>>, b: Bool, h: Decoder::allHold(v.conditions, s) == Parser::ret((b, s))): Decoder::firstFit(Cons((v, read), rest), s) == registers_go(v, read, rest, b, s) {
+        Path::along(|p: Parser<Pair::<Bool, DecodeState>>| Parser::bind(p, |x| registers_go(v, read, rest, x.fst, x.snd)), h)
+    }
 
     theorem registers_held(s: DecodeState, m: Byte, r: Bool, k: beq(Bits::field(m, 6, 2), 3) == r, cs: List<When>): List::all(append(cs, [When::register]), Select::test(s.dialect, s.head, m)) == (List::all(cs, Select::test(s.dialect, s.head, m)) && r) {
         let one: List::all([When::register], Select::test(s.dialect, s.head, m)) == r = by ground(k, List::all, Select::test);
         by ground(Slots::all_append(cs, [When::register], Select::test(s.dialect, s.head, m)), one)
     }
 
-    theorem registers_join(s: DecodeState, v: Variant, read: DecodeM(Instr), rest: List<Pair::<Variant, DecodeM(Instr)>>, cs: List<When>, a, r: Bool, ih: Decoder::firstFit(List::map(Decoder::onRegister, rest), s) == (if r { Decoder::firstFit(rest, s) } else { Parser::invalid }), plain: Decoder::firstFit(Cons((v, read), rest), s) == registers_go(v, read, rest, a, s), full: Decoder::firstFit(Cons((v with { conditions = cs }, read), List::map(Decoder::onRegister, rest)), s) == registers_go(v with { conditions = cs }, read, List::map(Decoder::onRegister, rest), a && r, s)): Decoder::firstFit(Cons((v with { conditions = cs }, read), List::map(Decoder::onRegister, rest)), s) == (if r { Decoder::firstFit(Cons((v, read), rest), s) } else { Parser::invalid }) {
+    theorem registers_join(s: DecodeState, v: Variant, read: DecodeM(Instr), rest: List<Pair::<Variant, DecodeM(Instr)>>, cs: List<When>, a, r: Bool,
+        ih: Decoder::firstFit(List::map(Decoder::onRegister, rest), s) == (if r { Decoder::firstFit(rest, s) } else { Parser::invalid }),
+        plain: Decoder::firstFit(Cons((v, read), rest), s) == registers_go(v, read, rest, a, s),
+        full: Decoder::firstFit(Cons((v with { conditions = cs }, read), List::map(Decoder::onRegister, rest)), s) == registers_go(v with { conditions = cs }, read, List::map(Decoder::onRegister, rest), a && r, s)):
+        Decoder::firstFit(Cons((v with { conditions = cs }, read), List::map(Decoder::onRegister, rest)), s) == (if r { Decoder::firstFit(Cons((v, read), rest), s) } else { Parser::invalid })
+    {
         match a generalizing (plain, full) {
             true => match r generalizing (ih, full) {
                 true => Path::then(full, Path::back(plain)),
@@ -1056,7 +1219,8 @@ namespace Sound {
                 let cs = append(v.conditions, [When::register]);
                 let a = List::all(v.conditions, T);
                 let plain = registers_fit(s, v, read, rest, a, ret_of_feed(_, allHold_read(s, m, e, v.conditions)));
-                let full = registers_fit(s, v with { conditions = cs }, read, List::map(Decoder::onRegister, rest), a && r, Path::then(ret_of_feed(_, allHold_read(s, m, e, cs)), Path::along(|b: Bool| Parser::ret((b, s)), registers_held(s, m, r, k, v.conditions))));
+                let full = registers_fit(s, v with { conditions = cs }, read, List::map(Decoder::onRegister, rest), a && r,
+                    Path::then(ret_of_feed(_, allHold_read(s, m, e, cs)), Path::along(|b: Bool| Parser::ret((b, s)), registers_held(s, m, r, k, v.conditions))));
                 registers_join(s, v, read, rest, cs, a, r, ih, plain, full)
             }
         }
@@ -1103,9 +1267,12 @@ namespace Sound {
         let R = |z: Bool, o: Option<Byte>| passed_then(cs, (z, Complete::withModrm(s, o)));
         let same = passed_same(s, b, x, r);
         Basics::by_cases(Select::test(s.dialect, s.head, bv(0, 8), x), |t| match later {
-            inl(a) => Sum::inl(Path::carry(|F: Option<Byte> → Parser<Pair::<Bool, DecodeState>>| Parser::bind(F(None), passed_then(cs)) == Parser::next(|m| Parser::bind(F(Some(m)), passed_then(cs))), Path::back(same), Path::carry(|z: Bool| R(z, None) == Parser::next(|m| R(z, Some(m))), Path::back(t), a))),
-            inr(a) => Sum::inr((a.fst, |o| Path::carry(|F: Option<Byte> → Parser<Pair::<Bool, DecodeState>>| Parser::bind(F(o), passed_then(cs)) == Parser::ret((a.fst, Complete::withModrm(s, o))), Path::back(same), Path::carry(|z: Bool| R(z, o) == Parser::ret((a.fst, Complete::withModrm(s, o))), Path::back(t), a.snd(o)))))
-        }, |t| Sum::inr((false, |o| Path::carry(|F: Option<Byte> → Parser<Pair::<Bool, DecodeState>>| Parser::bind(F(o), passed_then(cs)) == Parser::ret((false, Complete::withModrm(s, o))), Path::back(same), Path::carry(|z: Bool| R(z, o) == Parser::ret((false, Complete::withModrm(s, o))), Path::back(t), Refl())))))
+            inl(a) => Sum::inl(Path::carry(|F: Option<Byte> → Parser<Pair::<Bool, DecodeState>>| Parser::bind(F(None), passed_then(cs)) == Parser::next(|m| Parser::bind(F(Some(m)), passed_then(cs))), Path::back(same),
+                Path::carry(|z: Bool| R(z, None) == Parser::next(|m| R(z, Some(m))), Path::back(t), a))),
+            inr(a) => Sum::inr((a.fst, |o| Path::carry(|F: Option<Byte> → Parser<Pair::<Bool, DecodeState>>| Parser::bind(F(o), passed_then(cs)) == Parser::ret((a.fst, Complete::withModrm(s, o))), Path::back(same),
+                Path::carry(|z: Bool| R(z, o) == Parser::ret((a.fst, Complete::withModrm(s, o))), Path::back(t), a.snd(o)))))
+        }, |t| Sum::inr((false, |o| Path::carry(|F: Option<Byte> → Parser<Pair::<Bool, DecodeState>>| Parser::bind(F(o), passed_then(cs)) == Parser::ret((false, Complete::withModrm(s, o))), Path::back(same),
+            Path::carry(|z: Bool| R(z, o) == Parser::ret((false, Complete::withModrm(s, o))), Path::back(t), Refl())))))
     }
 
     theorem allHold_fresh(s: DecodeState, b: s.head.evexB == false, cs: List<When>): Fresh(s, b, cs) {
@@ -1144,7 +1311,9 @@ namespace Sound {
     }
 
     // Heather has no function extensionality, so these are equations of functions of the ModRM byte.
-    fn registers_fresh_Answers(s: DecodeState, m: DecodeM(Bool), a: Bool) → Sort { (|o: Option<Byte>| m(Complete::withModrm(s, o))) == (|o: Option<Byte>| Parser::ret((a, Complete::withModrm(s, o)))) }
+    fn registers_fresh_Answers(s: DecodeState, m: DecodeM(Bool), a: Bool) → Sort {
+        (|o: Option<Byte>| m(Complete::withModrm(s, o))) == (|o: Option<Byte>| Parser::ret((a, Complete::withModrm(s, o))))
+    }
 
     fn registers_fresh_Fresh<α>(s: DecodeState, g: Option<Byte> → Parser<α>) → Sort { g(None) == Parser::next(|m| g(Some(m))) }
 
@@ -1179,7 +1348,11 @@ namespace Sound {
         }
     }
 
-    theorem registers_fresh_after(s: DecodeState, x: When, cs: List<When>, a: Bool, step: (|o: Option<Byte>| Decoder::allHold(Cons(x, cs), Complete::withModrm(s, o))) == (|o: Option<Byte>| registers_fresh_rest(cs, a, Complete::withModrm(s, o))), later: Sum::<registers_fresh_Fresh(s, |o| Decoder::allHold(cs, Complete::withModrm(s, o))), Sigma(|a: Bool| registers_fresh_Answers(s, Decoder::allHold(cs), a))>): Sum::<registers_fresh_Fresh(s, |o| Decoder::allHold(Cons(x, cs), Complete::withModrm(s, o))), Sigma(|a: Bool| registers_fresh_Answers(s, Decoder::allHold(Cons(x, cs)), a))> {
+    theorem registers_fresh_after(s: DecodeState, x: When, cs: List<When>, a: Bool,
+        step: (|o: Option<Byte>| Decoder::allHold(Cons(x, cs), Complete::withModrm(s, o))) == (|o: Option<Byte>| registers_fresh_rest(cs, a, Complete::withModrm(s, o))),
+        later: Sum::<registers_fresh_Fresh(s, |o| Decoder::allHold(cs, Complete::withModrm(s, o))), Sigma(|a: Bool| registers_fresh_Answers(s, Decoder::allHold(cs), a))>):
+        Sum::<registers_fresh_Fresh(s, |o| Decoder::allHold(Cons(x, cs), Complete::withModrm(s, o))), Sigma(|a: Bool| registers_fresh_Answers(s, Decoder::allHold(Cons(x, cs)), a))>
+    {
         match a generalizing (step) {
             true => match later {
                 inl(n) => Sum::inl(Path::carry(registers_fresh_Fresh(s), Path::back(step), n)),
@@ -1189,12 +1362,18 @@ namespace Sound {
         }
     }
 
-    theorem registers_fresh_past(s: DecodeState, x: When, cs: List<When>, a: Bool, h: registers_fresh_Answers(s, When::holds(x), a), later: Sum::<registers_fresh_Fresh(s, |o| Decoder::allHold(cs, Complete::withModrm(s, o))), Sigma(|a: Bool| registers_fresh_Answers(s, Decoder::allHold(cs), a))>): Sum::<registers_fresh_Fresh(s, |o| Decoder::allHold(Cons(x, cs), Complete::withModrm(s, o))), Sigma(|a: Bool| registers_fresh_Answers(s, Decoder::allHold(Cons(x, cs)), a))> {
-        let step: (|o: Option<Byte>| Decoder::allHold(Cons(x, cs), Complete::withModrm(s, o))) == (|o: Option<Byte>| registers_fresh_rest(cs, a, Complete::withModrm(s, o))) = Path::along(|g: Option<Byte> → Parser<Pair::<Bool, DecodeState>>| |o: Option<Byte>| Parser::bind(g(o), |y| registers_fresh_rest(cs, y.fst, y.snd)), h);
+    theorem registers_fresh_past(s: DecodeState, x: When, cs: List<When>, a: Bool, h: registers_fresh_Answers(s, When::holds(x), a),
+        later: Sum::<registers_fresh_Fresh(s, |o| Decoder::allHold(cs, Complete::withModrm(s, o))), Sigma(|a: Bool| registers_fresh_Answers(s, Decoder::allHold(cs), a))>):
+        Sum::<registers_fresh_Fresh(s, |o| Decoder::allHold(Cons(x, cs), Complete::withModrm(s, o))), Sigma(|a: Bool| registers_fresh_Answers(s, Decoder::allHold(Cons(x, cs)), a))>
+    {
+        let step: (|o: Option<Byte>| Decoder::allHold(Cons(x, cs), Complete::withModrm(s, o))) == (|o: Option<Byte>| registers_fresh_rest(cs, a, Complete::withModrm(s, o))) =
+            Path::along(|g: Option<Byte> → Parser<Pair::<Bool, DecodeState>>| |o: Option<Byte>| Parser::bind(g(o), |y| registers_fresh_rest(cs, y.fst, y.snd)), h);
         registers_fresh_after(s, x, cs, a, step, later)
     }
 
-    theorem registers_fresh_lines(s: DecodeState, b: s.head.evexB == false, cs: List<When>): Sum::<registers_fresh_Fresh(s, |o| Decoder::allHold(cs, Complete::withModrm(s, o))), Sigma(|a: Bool| registers_fresh_Answers(s, Decoder::allHold(cs), a))> {
+    theorem registers_fresh_lines(s: DecodeState, b: s.head.evexB == false, cs: List<When>):
+        Sum::<registers_fresh_Fresh(s, |o| Decoder::allHold(cs, Complete::withModrm(s, o))), Sigma(|a: Bool| registers_fresh_Answers(s, Decoder::allHold(cs), a))>
+    {
         match cs {
             Nil => Sum::inr((true, Refl())),
             Cons(x, rest) with (ih) => match x {
@@ -1223,7 +1402,9 @@ namespace Sound {
         }
     }
 
-    fn registers_fresh_Goal(g: Option<Byte> → Parser<Pair::<Instr, DecodeState>>) → Sort { Sum::<g(None) == Parser::invalid, g(None) == Parser::next(|m| g(Some(m)))> }
+    fn registers_fresh_Goal(g: Option<Byte> → Parser<Pair::<Instr, DecodeState>>) → Sort {
+        Sum::<g(None) == Parser::invalid, g(None) == Parser::next(|m| g(Some(m)))>
+    }
 
     theorem registers_fresh(s: DecodeState, b: s.head.evexB == false, cands: List<Pair::<Variant, DecodeM(Instr)>>): Sum::<Decoder::firstFit(List::map(Decoder::onRegister, cands), Complete::withModrm(s, None)) == Parser::invalid, Decoder::firstFit(List::map(Decoder::onRegister, cands), Complete::withModrm(s, None)) == Parser::next(|m| Decoder::firstFit(List::map(Decoder::onRegister, cands), Complete::withModrm(s, Some(m))))> {
         match cands {
@@ -1236,8 +1417,10 @@ namespace Sound {
                     inl(a) => Sum::inr(Path::along(|p: Parser<Pair::<Bool, DecodeState>>| Parser::bind(p, K), a)),
                     inr(a) => {
                         let no: a.fst == false = refused(s, b, v.conditions, a.fst, Path::along(|g: Option<Byte> → Parser<Pair::<Bool, DecodeState>>| g(Some(bv(0, 8))), a.snd));
-                        let skip: (|o: Option<Byte>| Decoder::firstFit(Cons((v with { conditions = cs }, read), more), Complete::withModrm(s, o))) == (|o: Option<Byte>| registers_fresh_go(v, read, more, a.fst, Complete::withModrm(s, o))) = Path::along(|g: Option<Byte> → Parser<Pair::<Bool, DecodeState>>| |o: Option<Byte>| Parser::bind(g(o), K), a.snd);
-                        let skip': (|o: Option<Byte>| Decoder::firstFit(Cons((v with { conditions = cs }, read), more), Complete::withModrm(s, o))) == (|o: Option<Byte>| Decoder::firstFit(more, Complete::withModrm(s, o))) = Path::then(skip, Path::along(|q: Bool| |o: Option<Byte>| registers_fresh_go(v, read, more, q, Complete::withModrm(s, o)), no));
+                        let skip: (|o: Option<Byte>| Decoder::firstFit(Cons((v with { conditions = cs }, read), more), Complete::withModrm(s, o))) == (|o: Option<Byte>| registers_fresh_go(v, read, more, a.fst, Complete::withModrm(s, o))) =
+                            Path::along(|g: Option<Byte> → Parser<Pair::<Bool, DecodeState>>| |o: Option<Byte>| Parser::bind(g(o), K), a.snd);
+                        let skip': (|o: Option<Byte>| Decoder::firstFit(Cons((v with { conditions = cs }, read), more), Complete::withModrm(s, o))) == (|o: Option<Byte>| Decoder::firstFit(more, Complete::withModrm(s, o))) =
+                            Path::then(skip, Path::along(|q: Bool| |o: Option<Byte>| registers_fresh_go(v, read, more, q, Complete::withModrm(s, o)), no));
                         Path::carry(registers_fresh_Goal, Path::back(skip'), ih)
                     }
                 }
@@ -1246,7 +1429,9 @@ namespace Sound {
     }
 
     // By hand.
-    fn patient_broadcast_rest(x: Pair::<Instr, DecodeState>) → Parser<Pair::<Instr, DecodeState>> { Parser::bind(DecodeM::require(Option::isSome(DecodeM::broadcastBytes(x.snd.tuple)), x.snd), |y| Parser::ret((x.fst, y.snd))) }
+    fn patient_broadcast_rest(x: Pair::<Instr, DecodeState>) → Parser<Pair::<Instr, DecodeState>> {
+        Parser::bind(DecodeM::require(Option::isSome(DecodeM::broadcastBytes(x.snd.tuple)), x.snd), |y| Parser::ret((x.fst, y.snd)))
+    }
 
     theorem patient_broadcast_line(s: DecodeState): Decoder::byLine(s) == Decoder::firstFit(Decoder::candidates(s.head, List::getD(Decoder::linesByByte, Bits::toNat(s.head.opcode), Nil)), s) { Refl() }
 
@@ -1261,7 +1446,10 @@ namespace Sound {
         let line: Decoder::byLine(t) == Decoder::firstFit(cands, t) = Path::then(patient_broadcast_line(t), Path::along(|cs: List<Pair::<Variant, DecodeM(Instr)>>| Decoder::firstFit(cs, t), Path::back(patient_broadcast_same(s.head, Some(m), List::getD(Decoder::linesByByte, Bits::toNat(h.opcode), Nil)))));
         match registers_fresh(s, Refl(), cands) {
             inl(a) => Path::carry(P, Path::back(a), Refl()),
-            inr(a) => Path::carry(P, Path::back(a), Basics::by_cases(beq(Bits::field(m, 6, 2), 3), |e| Path::carry(Q, Path::back(registers(Complete::withModrm(s, Some(m)), m, Refl(), true, e, cands)), Path::carry(Q, line, k(Basics::eq_of_beq(_, _, e), patient_broadcast_rest))), |e| Path::carry(Q, Path::back(registers(Complete::withModrm(s, Some(m)), m, Refl(), false, e, cands)), patient_invalid(r))))
+            inr(a) => Path::carry(P, Path::back(a),
+                Basics::by_cases(beq(Bits::field(m, 6, 2), 3),
+                    |e| Path::carry(Q, Path::back(registers(Complete::withModrm(s, Some(m)), m, Refl(), true, e, cands)), Path::carry(Q, line, k(Basics::eq_of_beq(_, _, e), patient_broadcast_rest))),
+                    |e| Path::carry(Q, Path::back(registers(Complete::withModrm(s, Some(m)), m, Refl(), false, e, cands)), patient_invalid(r))))
         }
     }
 
@@ -1345,7 +1533,9 @@ namespace Sound {
     }
 
     // By hand.
-    fn decodeLenient_run_rest(b: Bool, x: Pair::<Instr, DecodeState>) → Parser<Pair::<Instr, DecodeState>> { Parser::bind(DecodeM::reservedIf(Choice::scalarVexLength, b, x.snd), |y| Parser::ret((x.fst, y.snd))) }
+    fn decodeLenient_run_rest(b: Bool, x: Pair::<Instr, DecodeState>) → Parser<Pair::<Instr, DecodeState>> {
+        Parser::bind(DecodeM::reservedIf(Choice::scalarVexLength, b, x.snd), |y| Parser::ret((x.fst, y.snd)))
+    }
 
     fn decodeLenient_run_clwb(b: Bool, s: DecodeState) → Parser<Pair::<Instr, DecodeState>> {
         Parser::bind(DecodeM::require(b, s), |x| {
@@ -1364,20 +1554,27 @@ namespace Sound {
     theorem decodeLenient_run(s: DecodeState, bs: List<Byte>, i: Instr, t: DecodeState, ls: Head::isLongScalar(t.head) == false, intel: (beq(Head::opcodeKey(s.head), 0xFAE) && beq(s.head.pp, MandatoryPrefix::p66)) == false, hi: (Dialect::is64Bit(s.dialect) || beq(s.head.v4, 0)) == true, fit: Address::run(Decoder::byLine, s, bs) == Some(((i, t), Nil)), amd: Parser::patient(Decoder::onSomeAmd(s), bs) == true): Parser::feed(Decoder::decodeLenient(s), bs) == Some(((i, t), Nil)) {
         let K = |x: Pair::<Instr, DecodeState>| decodeLenient_run_rest(Head::isLongScalar(x.snd.head), x);
         let one: Decoder::onSomeIntel(s) == Parser::invalid = Path::along(|b: Bool| decodeLenient_run_clwb(b, s), intel);
-        let two: Decoder::decodeLenient(s) == Parser::bind(Parser::orLenient(Choice::clwbUnderVex, Complete::chosen(s), Decoder::onSomeIntel(s)), K) = Path::along(|b: Bool| Parser::bind(Parser::orLenient(Choice::clwbUnderVex, Parser::bind(decodeLenient_run_high(b, s), |x| Complete::chosen(x.snd)), Decoder::onSomeIntel(s)), K), hi);
+        let two: Decoder::decodeLenient(s) == Parser::bind(Parser::orLenient(Choice::clwbUnderVex, Complete::chosen(s), Decoder::onSomeIntel(s)), K) =
+            Path::along(|b: Bool| Parser::bind(Parser::orLenient(Choice::clwbUnderVex, Parser::bind(decodeLenient_run_high(b, s), |x| Complete::chosen(x.snd)), Decoder::onSomeIntel(s)), K), hi);
         let q = Parser::orLenient(Choice::clwbUnderVex, Complete::chosen(s), Parser::invalid);
         let three: Decoder::decodeLenient(s) == Parser::bind(q, K) = Path::then(two, Path::along(|o: Parser<Pair::<Instr, DecodeState>>| Parser::bind(Parser::orLenient(Choice::clwbUnderVex, Complete::chosen(s), o), K), one));
         let four: Parser::feed(q, bs) == Some(((i, t), Nil)) = Parser::feed_orLenient(Choice::clwbUnderVex, Complete::chosen(s), Parser::invalid, bs, (i, t), run_choice(s, bs, (i, t), fit, amd), patient_invalid(bs));
         let last: Parser::feed(K((i, t)), Nil) == Some(((i, t), Nil)) = Path::along(|b: Bool| Parser::feed(decodeLenient_run_rest(b, (i, t)), Nil), ls);
-        Path::then(Path::along(|p: Parser<Pair::<Instr, DecodeState>>| Parser::feed(p, bs), three), Path::then(Parser::feed_bind(q, K, bs), Path::then(Path::along(|o: Option<Pair::<Pair::<Instr, DecodeState>, List<Byte>>>| Option::bind(o, |x| Parser::feed(K(x.fst), x.snd)), four), last)))
+        Path::then(Path::along(|p: Parser<Pair::<Instr, DecodeState>>| Parser::feed(p, bs), three),
+            Path::then(Parser::feed_bind(q, K, bs),
+                Path::then(Path::along(|o: Option<Pair::<Pair::<Instr, DecodeState>, List<Byte>>>| Option::bind(o, |x| Parser::feed(K(x.fst), x.snd)), four), last)))
     }
 
     fn opening(d: Dialect, h: Head, o: Option<Byte>) → DecodeState { Address::stateOf(d, h with { modrm = o }, TupleType::unscaled, None, List::filter(|_| true, Head::setFields(h))) }
 
     // By hand.
-    theorem afterHead_run_if<α>(b: Bool, p, q: Parser<α>, bs: List<Byte>, { r: Option<Pair::<α, List<Byte>>> }, e: b == false, h: Parser::feed(q, bs) == r): Parser::feed(if b { p } else { q }, bs) == r { Path::carry(|z: Bool| Parser::feed(if z { p } else { q }, bs) == r, Path::back(e), h) }
+    theorem afterHead_run_if<α>(b: Bool, p, q: Parser<α>, bs: List<Byte>, { r: Option<Pair::<α, List<Byte>>> }, e: b == false, h: Parser::feed(q, bs) == r): Parser::feed(if b { p } else { q }, bs) == r {
+        Path::carry(|z: Bool| Parser::feed(if z { p } else { q }, bs) == r, Path::back(e), h)
+    }
 
-    theorem afterHead_run_last(o: Bool, p: Parser<Pair::<Instr, DecodeState>>, bs: List<Byte>, i: Instr, t: DecodeState, e: Parser::feed(p, bs) == Some(((i, t), Nil))): Parser::feed(Parser::bind(Unmodelled::unlessOmitted(o, p), |x| Parser::ret(x.fst)), bs) == Some((i, Nil)) { Path::then(Parser::feed_bind(_, _, bs), Path::along(|z: Option<Pair::<Pair::<Instr, DecodeState>, List<Byte>>>| Option::bind(z, |x| Parser::feed(Parser::ret(x.fst.fst), x.snd)), Path::then(Parser::feed_unlessOmitted(o, p, bs), e))) }
+    theorem afterHead_run_last(o: Bool, p: Parser<Pair::<Instr, DecodeState>>, bs: List<Byte>, i: Instr, t: DecodeState, e: Parser::feed(p, bs) == Some(((i, t), Nil))): Parser::feed(Parser::bind(Unmodelled::unlessOmitted(o, p), |x| Parser::ret(x.fst)), bs) == Some((i, Nil)) {
+        Path::then(Parser::feed_bind(_, _, bs), Path::along(|z: Option<Pair::<Pair::<Instr, DecodeState>, List<Byte>>>| Option::bind(z, |x| Parser::feed(Parser::ret(x.fst.fst), x.snd)), Path::then(Parser::feed_unlessOmitted(o, p, bs), e)))
+    }
 
     theorem afterHead_run(d: Dialect, h: Head, o: Option<Byte>, bs: List<Byte>, i: Instr, t: DecodeState, ud: Head::isUdWithOperand(h) == false, ls: Head::isLongScalar(t.head) == false, intel: (beq(Head::opcodeKey(h), 0xFAE) && beq(h.pp, MandatoryPrefix::p66)) == false, hi: (Dialect::is64Bit(d) || beq(h.v4, 0)) == true, fit: Address::run(Decoder::byLine, opening(d, h, o), bs) == Some(((i, t), Nil)), amd: Parser::patient(Decoder::onSomeAmd(opening(d, h, o)), bs) == true): Parser::feed(Decoder::afterHead(d, h with { modrm = o }), bs) == Some((i, Nil)) {
         let k = h with { modrm = o };
@@ -1485,13 +1682,15 @@ namespace Sound {
             let scalar: List::contains(scalarOpcodes(Ctx::h(c).pp), Bits::toNat(Prefixes::byte(key))) == true = p.snd.snd.snd;
             let pp: Ctx::h(c).pp == Form::prefixIn(f.variant.conditions) = vector_prefix(c, l, ok, su, |q| not_long_never(Path::along(|z: Encoding| beq(z, Encoding::legacy), Path::then(Path::back(vex), q))), |q| not_long_never(Path::along(|z: Nat| beq(z, 4), Path::then(Path::back(map), q))));
             let own = ok.scalar(vex, map, Path::carry(|n: Nat| List::contains(scalarOpcodes(Form::prefixIn(f.variant.conditions)), n) == true, Native::toNat_ofNat(8, key), Path::carry(|q: MandatoryPrefix| List::contains(scalarOpcodes(q), Bits::toNat(Prefixes::byte(key))) == true, pp, scalar)));
-            Basics::by_cases(Option::isSome(f.operands.rounding), |r| {
-                let b: Ctx::h(c).evexB == true = Path::then(Path::along(|z: Bool| f.operands.broadcast || z, r), Basics::or_true(_));
-                not_long_never(Path::along(|z: Encoding| beq(z, Encoding::evex), Path::then(Path::back(vex), head_valid(_, _, valid(c).head).evexB(b))))
-            }, |r| {
-                let none: f.operands.rounding == None = not_long_none(_, r);
-                not_long_never(Path::then(Path::back(long), Path::then(Path::along(|z: Bits(2)| beq(z, bv(0, 2)), not_long_bits(f, none, clear(l).length(own.fst), own.snd)), Refl())))
-            })
+            Basics::by_cases(Option::isSome(f.operands.rounding),
+                |r| {
+                    let b: Ctx::h(c).evexB == true = Path::then(Path::along(|z: Bool| f.operands.broadcast || z, r), Basics::or_true(_));
+                    not_long_never(Path::along(|z: Encoding| beq(z, Encoding::evex), Path::then(Path::back(vex), head_valid(_, _, valid(c).head).evexB(b))))
+                },
+                |r| {
+                    let none: f.operands.rounding == None = not_long_none(_, r);
+                    not_long_never(Path::then(Path::back(long), Path::then(Path::along(|z: Bits(2)| beq(z, bv(0, 2)), not_long_bits(f, none, clear(l).length(own.fst), own.snd)), Refl())))
+                })
         })
     }
 
@@ -1529,19 +1728,24 @@ namespace Sound {
         let K = |o: Option<Pair::<Head, List<Byte>>>| Option::bind(o, |x| Parser::feed(Decoder::afterHead(c.d, x.fst), x.snd));
         let short: List::contains(v.conditions, When::not64) == true → (! Dialect::is64Bit(c.d)) == true = |q| Slots::all_has(v.conditions, Form::meets(c.d, f), When::not64, valid(c).meets, q);
         let seg = Ctx::segment(c);
-        Basics::by_cases(Head::startsOpcode(List::contains(v.conditions, When::not64), v.encoding, Form::mapOf(key), key % 0x100), |s| {
-            let byte: Bits::toNat(h.opcode) == key % 0x100 = Native::toNat_ofNat(8, key);
-            let o: Head::startsOpcode(! Dialect::is64Bit(c.d), h.encoding, h.map, Bits::toNat(h.opcode)) == true = Path::carry(|n: Nat| Head::startsOpcode(! Dialect::is64Bit(c.d), v.encoding, Form::mapOf(key), n) == true, Path::back(byte), startsOpcode_short(_, _, _, _, _, short, s));
-            Path::then(Path::along(K, Head::parse_headBytes(c.d, h, bs, t, valid(c).head, o, seg.fst, seg.snd, Refl())), after(c, l, ok, su, i, go, None, Phase::start, Refl(), amd))
-        }, |s| {
-            let far = far_load(E, key, v, ok.starts(s));
-            let mem = Ctx::shape(c, l, su).notReg(far.snd.snd.fst);
-            let rest = Ctx::bytes(c, pos(Phase::modrm, imm));
-            let first: bs == Cons(c.m, rest) = Ctx::first(c, imm, head_parsed_memory(_, mem));
-            let read = Head::parse_les(c.d, h, rest, c.m, t, valid(c).head, head_parsed_not64(_, short(far.snd.fst)), far.fst, far.snd.snd.snd.snd.fst, far.snd.snd.snd.snd.snd, seg.fst, seg.snd, c.notReg(mem));
-            let calm: Patient(c, Phase::modrm) = patient_amd(Ctx::stateWith(c, TupleType::unscaled, pos(Phase::modrm, imm)), rest, |b| false_elim(head_parsed_legacy(v.encoding, far.fst, head_valid(_, _, valid(c).head).evexB(b))), |_, k, _| false_elim(far.snd.snd.snd.fst(Path::then(Path::back(key_head(c.d, f, ok)), k))));
-            Path::then(Path::along(|x: List<Byte>| K(Parser::feed(Head::parse(c.d, Head::maxLength, Head::empty), append(Prefixes::headBytes(h), x))), first), Path::then(Path::along(K, read), after(c, l, ok, su, i, go, Some(c.m), Phase::modrm, Refl(), calm)))
-        })
+        Basics::by_cases(Head::startsOpcode(List::contains(v.conditions, When::not64), v.encoding, Form::mapOf(key), key % 0x100),
+            |s| {
+                let byte: Bits::toNat(h.opcode) == key % 0x100 = Native::toNat_ofNat(8, key);
+                let o: Head::startsOpcode(! Dialect::is64Bit(c.d), h.encoding, h.map, Bits::toNat(h.opcode)) == true = Path::carry(|n: Nat| Head::startsOpcode(! Dialect::is64Bit(c.d), v.encoding, Form::mapOf(key), n) == true, Path::back(byte), startsOpcode_short(_, _, _, _, _, short, s));
+                Path::then(Path::along(K, Head::parse_headBytes(c.d, h, bs, t, valid(c).head, o, seg.fst, seg.snd, Refl())), after(c, l, ok, su, i, go, None, Phase::start, Refl(), amd))
+            },
+            |s| {
+                let far = far_load(E, key, v, ok.starts(s));
+                let mem = Ctx::shape(c, l, su).notReg(far.snd.snd.fst);
+                let rest = Ctx::bytes(c, pos(Phase::modrm, imm));
+                let first: bs == Cons(c.m, rest) = Ctx::first(c, imm, head_parsed_memory(_, mem));
+                let read = Head::parse_les(c.d, h, rest, c.m, t, valid(c).head, head_parsed_not64(_, short(far.snd.fst)), far.fst, far.snd.snd.snd.snd.fst, far.snd.snd.snd.snd.snd, seg.fst, seg.snd, c.notReg(mem));
+                let calm: Patient(c, Phase::modrm) = patient_amd(Ctx::stateWith(c, TupleType::unscaled, pos(Phase::modrm, imm)), rest,
+                    |b| false_elim(head_parsed_legacy(v.encoding, far.fst, head_valid(_, _, valid(c).head).evexB(b))),
+                    |_, k, _| false_elim(far.snd.snd.snd.fst(Path::then(Path::back(key_head(c.d, f, ok)), k))));
+                Path::then(Path::along(|x: List<Byte>| K(Parser::feed(Head::parse(c.d, Head::maxLength, Head::empty), append(Prefixes::headBytes(h), x))), first),
+                    Path::then(Path::along(K, read), after(c, l, ok, su, i, go, Some(c.m), Phase::modrm, Refl(), calm)))
+            })
     }
 }
 
@@ -1559,26 +1763,30 @@ namespace Sound {
         let fine = |ops: List<Byte>| Form::valid(d, f) && recordedIn(d, f, ops) && ble(List::length(all(ops)), Head::maxLength);
         let found = Feed::of_bind(Form::operandBytes(n, d, f), |ops| if fine(ops) { Some(all(ops)) } else { None }, e);
         let ops = found.fst;
-        Basics::by_cases(fine(ops), |v| {
-            let both = Basics::and_left(Form::valid(d, f) && recordedIn(d, f, ops), _, v);
-            let good: Form::valid(d, f) == true = Basics::and_left(_, _, both);
-            let rec: recordedIn(d, f, ops) == true = Basics::and_right(Form::valid(d, f), _, both);
-            let start = context(d, f, good, n, _, Refl(), ops, found.snd.fst, rec);
-            let c = start.fst;
-            let is: d == c.d = Path::back(start.snd.fst);
-            let go = selected(c, h.only, extra, read, |x| x == i, h.finds, sel, ex(c));
-            let w: Ctx::Written(c) = (ops, ((n, Path::carry(|d: Dialect| Form::operandBytes(n, d, f) == Some(ops), is, found.snd.fst)), (Path::carry(|d: Dialect| recordedIn(d, f, ops) == true, is, rec), start.snd.snd)));
-            let parsed = head_parsed(c, h.only, go.fst, go.snd.fst, i, go.snd.snd, amd(c, w, go.fst, go.snd.fst));
-            let Q = |d: Dialect, x: List<Byte>| Option::bind(Parser::feed(Head::parse(d, Head::maxLength, Head::empty), append(Prefixes::headBytes(Form::head(d, f)), x)), |x| Parser::feed(Decoder::afterHead(d, x.fst), x.snd)) == Some((i, Nil));
-            let here: Q(d, append(ops, imm)) = Path::carry(|d: Dialect| Q(d, append(ops, imm)), start.snd.fst, Path::carry(|x: List<Byte>| Q(c.d, x), start.snd.snd(imm), parsed));
-            let whole = |x: List<Byte>| Option::bind(Parser::feed(Head::parse(d, Head::maxLength, Head::empty), x), |x| Parser::feed(Decoder::afterHead(d, x.fst), x.snd)) == Some((i, Nil));
-            let there: whole(all(ops)) = Path::carry(whole, Path::back(append_assoc(Prefixes::headBytes(Form::head(d, f)), ops, imm)), here);
-            let first = Unmodelled::unlessOmitted(CpuModel::hasLaterAvx10(d.cpu), Head::parse(d, Head::maxLength, Head::empty));
-            let fed: Parser::feed(Parser::bind(first, Decoder::afterHead(d)), all(ops)) == Some((i, Nil)) = Path::then(Parser::feed_bind(first, Decoder::afterHead(d), all(ops)), Path::then(Path::along(|o: Option<Pair::<Head, List<Byte>>>| Option::bind(o, |x| Parser::feed(Decoder::afterHead(d, x.fst), x.snd)), Parser::feed_unlessOmitted(CpuModel::hasLaterAvx10(d.cpu), Head::parse(d, Head::maxLength, Head::empty), all(ops))), there));
-            let ran: Encodable::decodeBytes(d, all(ops)) == Some(i) = Parser::run_upTo(_, _, _, i).snd((Parser::run_iff(_, _, i).snd(fed), Native::leb_iff(_, _).fst(Basics::and_right(_, _, v))));
-            let same: all(ops) == bs = Feed::some_inj(Path::then(Path::back(Path::along(|b: Bool| if b { Some(all(ops)) } else { None }, v)), found.snd.snd));
-            Path::carry(|x: List<Byte>| Encodable::decodeBytes(d, x) == Some(i), same, ran)
-        }, |v| Feed::none_ne(Path::then(Path::back(Path::along(|b: Bool| if b { Some(all(ops)) } else { None }, v)), found.snd.snd)))
+        Basics::by_cases(fine(ops),
+            |v| {
+                let both = Basics::and_left(Form::valid(d, f) && recordedIn(d, f, ops), _, v);
+                let good: Form::valid(d, f) == true = Basics::and_left(_, _, both);
+                let rec: recordedIn(d, f, ops) == true = Basics::and_right(Form::valid(d, f), _, both);
+                let start = context(d, f, good, n, _, Refl(), ops, found.snd.fst, rec);
+                let c = start.fst;
+                let is: d == c.d = Path::back(start.snd.fst);
+                let go = selected(c, h.only, extra, read, |x| x == i, h.finds, sel, ex(c));
+                let w: Ctx::Written(c) = (ops, ((n, Path::carry(|d: Dialect| Form::operandBytes(n, d, f) == Some(ops), is, found.snd.fst)), (Path::carry(|d: Dialect| recordedIn(d, f, ops) == true, is, rec), start.snd.snd)));
+                let parsed = head_parsed(c, h.only, go.fst, go.snd.fst, i, go.snd.snd, amd(c, w, go.fst, go.snd.fst));
+                let Q = |d: Dialect, x: List<Byte>| Option::bind(Parser::feed(Head::parse(d, Head::maxLength, Head::empty), append(Prefixes::headBytes(Form::head(d, f)), x)), |x| Parser::feed(Decoder::afterHead(d, x.fst), x.snd)) == Some((i, Nil));
+                let here: Q(d, append(ops, imm)) = Path::carry(|d: Dialect| Q(d, append(ops, imm)), start.snd.fst, Path::carry(|x: List<Byte>| Q(c.d, x), start.snd.snd(imm), parsed));
+                let whole = |x: List<Byte>| Option::bind(Parser::feed(Head::parse(d, Head::maxLength, Head::empty), x), |x| Parser::feed(Decoder::afterHead(d, x.fst), x.snd)) == Some((i, Nil));
+                let there: whole(all(ops)) = Path::carry(whole, Path::back(append_assoc(Prefixes::headBytes(Form::head(d, f)), ops, imm)), here);
+                let first = Unmodelled::unlessOmitted(CpuModel::hasLaterAvx10(d.cpu), Head::parse(d, Head::maxLength, Head::empty));
+                let fed: Parser::feed(Parser::bind(first, Decoder::afterHead(d)), all(ops)) == Some((i, Nil)) =
+                    Path::then(Parser::feed_bind(first, Decoder::afterHead(d), all(ops)),
+                        Path::then(Path::along(|o: Option<Pair::<Head, List<Byte>>>| Option::bind(o, |x| Parser::feed(Decoder::afterHead(d, x.fst), x.snd)), Parser::feed_unlessOmitted(CpuModel::hasLaterAvx10(d.cpu), Head::parse(d, Head::maxLength, Head::empty), all(ops))), there));
+                let ran: Encodable::decodeBytes(d, all(ops)) == Some(i) = Parser::run_upTo(_, _, _, i).snd((Parser::run_iff(_, _, i).snd(fed), Native::leb_iff(_, _).fst(Basics::and_right(_, _, v))));
+                let same: all(ops) == bs = Feed::some_inj(Path::then(Path::back(Path::along(|b: Bool| if b { Some(all(ops)) } else { None }, v)), found.snd.snd));
+                Path::carry(|x: List<Byte>| Encodable::decodeBytes(d, x) == Some(i), same, ran)
+            },
+            |v| Feed::none_ne(Path::then(Path::back(Path::along(|b: Bool| if b { Some(all(ops)) } else { None }, v)), found.snd.snd)))
     }
 
     theorem test_plain(d: Dialect, h: Head, o: Option<Byte>, m: Byte, x: When, e: (! Complete::isPrefix(x)) == true): Select::test(d, unprefixed(h, o), m, x) == Select::test(d, h, m, x) {
@@ -1603,10 +1811,14 @@ namespace Sound {
     }
 
     theorem calm_parts_why(m, i, s, r, n, o, l: Bool, e: (((! m) && (! i)) || ((! s) && (! r) && (n || (o && l)))) == true): Sum::<Pair::<m == false, i == false>, Sum::<Pair::<r == false, Pair::<s == false, n == true>>, Pair::<o == true, l == true>>> {
-        Basics::by_cases((! m) && (! i), |a| Sum::inl((by ground(a), by ground(a))), |a| {
-            let b: ((! s) && (! r) && (n || (o && l))) == true = by ground(e, a);
-            Sum::inr(Basics::by_cases(n, |c| Sum::inl((by ground(b), (by ground(b), c))), |c| Sum::inr((by ground(b, c), by ground(b, c)))))
-        })
+        Basics::by_cases((! m) && (! i),
+            |a| Sum::inl((by ground(a), by ground(a))),
+            |a| {
+                let b: ((! s) && (! r) && (n || (o && l))) == true = by ground(e, a);
+                Sum::inr(Basics::by_cases(n,
+                    |c| Sum::inl((by ground(b), (by ground(b), c))),
+                    |c| Sum::inr((by ground(b, c), by ground(b, c)))))
+            })
     }
 
     theorem calm_parts_round(r, i, x: Bool, e: ((! r) || (! i) || (! x)) == true, a: x == true, b: r == true): i == false { by ground(e, a, b) }
@@ -1615,18 +1827,20 @@ namespace Sound {
         |lt, z| {
             let has = |s: Slots::Slot| List::contains(E, s);
             let one: ((! has(Slots::Slot::rounding)) || (! has(Slots::Slot::imm)) || (! beq(v.encoding, Encoding::evex))) == true = Basics::and_left(_, _, e);
-            (|a, b| calm_parts_round(has(Slots::Slot::rounding), has(Slots::Slot::imm), beq(v.encoding, Encoding::evex), one, by ground(a), b), |k| {
-                let np = beq(Form::prefixIn(v.conditions), MandatoryPrefix::np);
-                let lines = List::all(Select::linesAt(0xF01, Encoding::legacy), Unfit(E, v));
-                let first = (! has(Slots::Slot::memory)) && (! has(Slots::Slot::imm));
-                let second = (! has(Slots::Slot::size)) && (! has(Slots::Slot::rep)) && (np || (has(Slots::Slot::operand) && lines));
-                let two = calm_parts_row(code, low, has(Slots::Slot::low), beq(v.encoding, Encoding::legacy), first, second, Basics::and_right(_, _, e), lt, z, k);
-                (Basics::eq_of_beq(_, _, two.fst), match calm_parts_why(has(Slots::Slot::memory), has(Slots::Slot::imm), has(Slots::Slot::size), has(Slots::Slot::rep), np, has(Slots::Slot::operand), lines, two.snd) {
-                    inl(a) => Sum::inl(a),
-                    inr(inl(a)) => Sum::inr(Sum::inl((a.fst, (a.snd.fst, Basics::eq_of_beq(_, _, a.snd.snd))))),
-                    inr(inr(a)) => Sum::inr(Sum::inr(a))
+            (|a, b| calm_parts_round(has(Slots::Slot::rounding), has(Slots::Slot::imm), beq(v.encoding, Encoding::evex), one, by ground(a), b),
+                |k| {
+                    let np = beq(Form::prefixIn(v.conditions), MandatoryPrefix::np);
+                    let lines = List::all(Select::linesAt(0xF01, Encoding::legacy), Unfit(E, v));
+                    let first = (! has(Slots::Slot::memory)) && (! has(Slots::Slot::imm));
+                    let second = (! has(Slots::Slot::size)) && (! has(Slots::Slot::rep)) && (np || (has(Slots::Slot::operand) && lines));
+                    let two = calm_parts_row(code, low, has(Slots::Slot::low), beq(v.encoding, Encoding::legacy), first, second, Basics::and_right(_, _, e), lt, z, k);
+                    (Basics::eq_of_beq(_, _, two.fst),
+                        match calm_parts_why(has(Slots::Slot::memory), has(Slots::Slot::imm), has(Slots::Slot::size), has(Slots::Slot::rep), np, has(Slots::Slot::operand), lines, two.snd) {
+                            inl(a) => Sum::inl(a),
+                            inr(inl(a)) => Sum::inr(Sum::inl((a.fst, (a.snd.fst, Basics::eq_of_beq(_, _, a.snd.snd))))),
+                            inr(inr(a)) => Sum::inr(Sum::inr(a))
+                        })
                 })
-            })
         }
     }
 
@@ -1654,12 +1868,17 @@ namespace Sound {
         let other = Option::any(|s| bne(beq(s, Size16To32::b16), beq(Mode::codeSize(c.d.mode), Size16Up::b16)), f.operands.size);
         let pp: h.pp == MandatoryPrefix::np = Path::along(|e: Encoding| if beq(e, Encoding::legacy) { MandatoryPrefix::np } else if other { MandatoryPrefix::p66 } else { Form::prefixIn(f.variant.conditions) }, leg);
         let np: beq(Select::test(c.d, h, c.m, When::mandatory(MandatoryPrefix::np)), true) == true = Path::along(|q: MandatoryPrefix| beq(beq(q, MandatoryPrefix::np), true), pp);
-        let plain: List::all(plainFacts(E, f.variant), |y| beq(Select::test(c.d, h, c.m, y.fst), y.snd)) == true = Basics::all_mono(plainFacts(E, f.variant), |y| (! Complete::isPrefix(y.fst)) && beq(T(y.fst), y.snd), |y| beq(Select::test(c.d, h, c.m, y.fst), y.snd), |y, k| Path::then(Path::along(|b: Bool| beq(b, y.snd), test_plain(c.d, Ctx::h(c), Some(c.m), c.m, y.fst, Basics::and_left(_, _, k))), Basics::and_right(! Complete::isPrefix(y.fst), beq(T(y.fst), y.snd), k)), plainFacts_hold(c, l, su));
+        let plain: List::all(plainFacts(E, f.variant), |y| beq(Select::test(c.d, h, c.m, y.fst), y.snd)) == true =
+            Basics::all_mono(plainFacts(E, f.variant), |y| (! Complete::isPrefix(y.fst)) && beq(T(y.fst), y.snd), |y| beq(Select::test(c.d, h, c.m, y.fst), y.snd),
+                |y, k| Path::then(Path::along(|b: Bool| beq(b, y.snd), test_plain(c.d, Ctx::h(c), Some(c.m), c.m, y.fst, Basics::and_left(_, _, k))), Basics::and_right(! Complete::isPrefix(y.fst), beq(T(y.fst), y.snd), k)),
+                plainFacts_hold(c, l, su));
         refuted(c.d, h, c.m, Cons((When::mandatory(MandatoryPrefix::np), true), plainFacts(E, f.variant)), false, x.fst.conditions, unfit_two(_, _, np, plain), |_, _| Path::along(MandatoryPrefix::rep, pp))
     }
 
     // By hand.
-    theorem patient_calm_bytes({ f: Form }, c: Ctx(f), b: Bool, imm: List<Byte>, r: c.rest == Nil, i: imm == Nil): append(append(Prefixes::byteIf(b, c.m), c.rest), imm) == append(append(Prefixes::byteIf(b, c.m), Nil), Nil) { Path::then(Path::along(|x: List<Byte>| append(append(Prefixes::byteIf(b, c.m), x), imm), r), Path::along(|x: List<Byte>| append(append(Prefixes::byteIf(b, c.m), Nil), x), i)) }
+    theorem patient_calm_bytes({ f: Form }, c: Ctx(f), b: Bool, imm: List<Byte>, r: c.rest == Nil, i: imm == Nil): append(append(Prefixes::byteIf(b, c.m), c.rest), imm) == append(append(Prefixes::byteIf(b, c.m), Nil), Nil) {
+        Path::then(Path::along(|x: List<Byte>| append(append(Prefixes::byteIf(b, c.m), x), imm), r), Path::along(|x: List<Byte>| append(append(Prefixes::byteIf(b, c.m), Nil), x), i))
+    }
 
     theorem patient_calm({ E: Slots }, { f: Form }, c: Ctx(f), l: Only(E, f.operands), ok: KeyOk(E, f), su: Suits(E, f), k: calm(E, (f.opcode, f.variant)) == true): Patient(c, Phase::start) {
         let imm = f.operands.imm;
@@ -1670,25 +1889,30 @@ namespace Sound {
         let s = S with { head = unprefixed(Ctx::h(c), None) };
         let lines = Select::linesAt(0xF01, Encoding::legacy);
         let J = |m: Byte| Decoder::firstFit(lines, s with { head = unprefixed(Ctx::h(c), Some(m)) });
-        patient_amd(S, bs, |b| Path::carry(|x: List<Byte>| Parser::patient(Decoder::withoutBroadcast(S), x) == true, Path::back(Ctx::first(c, imm, Ctx::evexB(c, b))), patient_broadcast(c.d, Ctx::h(c), S.unused, c.m, Ctx::bytes(c, pos(Phase::modrm, imm)), |r, j| {
-            let on = rounds(c, l, ok, su, b, r);
-            let none: imm == Nil = clear(l).imm(parts.fst(head_valid(_, _, valid(c).head).evexB(b), on.fst));
-            let empty: Ctx::bytes(c, pos(Phase::modrm, imm)) == Nil = Path::then(Path::along(|x: List<Byte>| append(x, imm), on.snd), none);
-            Path::carry(|x: List<Byte>| Parser::patient(Parser::bind(Decoder::byLine(Address::stateOf(c.d, Ctx::h(c) with { evexB = false, modrm = Some(c.m) }, TupleType::unscaled, None, List::filter(|x| bne(x, PrefixField::evexB), S.unused))), j), x) == true, Path::back(empty), Refl())
-        })), |_, key, pre| {
-            let why = parts.snd(Path::then(Path::back(key_head(c.d, f, ok)), key));
-            let next: Decoder::byLine(s) == Parser::next(J) = Path::then(Complete::byLine_eq(s), Path::then(Path::along(|n: Nat| Decoder::firstFit(Select::linesAt(n, v.encoding), s), key), Path::then(Path::along(|e: Encoding| Decoder::firstFit(Select::linesAt(0xF01, e), s), why.fst), Complete::firstFit_next(s, lines, Complete::group7))));
-            let sh = Ctx::shape(c, l, su);
-            Path::carry(|q: Parser<Pair::<Instr, DecodeState>>| Parser::patient(q, bs) == true, Path::back(next), match why.snd {
-                inl(a) => Path::carry(|x: List<Byte>| Parser::patient(Parser::next(J), x) == true, Path::back(patient_calm_bytes(c, ! RmField::bare(Form::rm(f)), imm, c.notMem(sh.memory(a.fst)).snd.snd.fst, clear(l).imm(a.snd))), patient_next(J, ! RmField::bare(Form::rm(f)), c.m)),
-                inr(inl(a)) => false_elim(pre(Path::then(own_prefix(c, l, su, a.fst, a.snd.fst), a.snd.snd))),
-                inr(inr(a)) => {
-                    let bare: RmField::bare(Form::rm(f)) == false = Path::then(sh.bare, Path::along(|b: Bool| beq(if b { Select::Shape::operand } else if Option::isSome(Complete::rmOf(v)) { Select::Shape::fixed } else { Select::Shape::bare }, Select::Shape::bare), a.fst));
-                    let none = firstFit_none(s with { head = unprefixed(Ctx::h(c), Some(c.m)) }, c.m, Refl(), Unfit(E, v), unfit(c, l, ok, su, why.fst), lines, a.snd);
-                    Path::carry(|x: List<Byte>| Parser::patient(Parser::next(J), x) == true, Path::back(Ctx::first(c, imm, bare)), Path::carry(|q: Parser<Pair::<Instr, DecodeState>>| Parser::patient(q, Ctx::bytes(c, pos(Phase::modrm, imm))) == true, Path::back(none), patient_invalid(_)))
-                }
+        patient_amd(S, bs,
+            |b| Path::carry(|x: List<Byte>| Parser::patient(Decoder::withoutBroadcast(S), x) == true, Path::back(Ctx::first(c, imm, Ctx::evexB(c, b))),
+                patient_broadcast(c.d, Ctx::h(c), S.unused, c.m, Ctx::bytes(c, pos(Phase::modrm, imm)), |r, j| {
+                    let on = rounds(c, l, ok, su, b, r);
+                    let none: imm == Nil = clear(l).imm(parts.fst(head_valid(_, _, valid(c).head).evexB(b), on.fst));
+                    let empty: Ctx::bytes(c, pos(Phase::modrm, imm)) == Nil = Path::then(Path::along(|x: List<Byte>| append(x, imm), on.snd), none);
+                    Path::carry(|x: List<Byte>| Parser::patient(Parser::bind(Decoder::byLine(Address::stateOf(c.d, Ctx::h(c) with { evexB = false, modrm = Some(c.m) }, TupleType::unscaled, None, List::filter(|x| bne(x, PrefixField::evexB), S.unused))), j), x) == true, Path::back(empty), Refl())
+                })),
+            |_, key, pre| {
+                let why = parts.snd(Path::then(Path::back(key_head(c.d, f, ok)), key));
+                let next: Decoder::byLine(s) == Parser::next(J) =
+                    Path::then(Complete::byLine_eq(s), Path::then(Path::along(|n: Nat| Decoder::firstFit(Select::linesAt(n, v.encoding), s), key), Path::then(Path::along(|e: Encoding| Decoder::firstFit(Select::linesAt(0xF01, e), s), why.fst), Complete::firstFit_next(s, lines, Complete::group7))));
+                let sh = Ctx::shape(c, l, su);
+                Path::carry(|q: Parser<Pair::<Instr, DecodeState>>| Parser::patient(q, bs) == true, Path::back(next), match why.snd {
+                    inl(a) => Path::carry(|x: List<Byte>| Parser::patient(Parser::next(J), x) == true, Path::back(patient_calm_bytes(c, ! RmField::bare(Form::rm(f)), imm, c.notMem(sh.memory(a.fst)).snd.snd.fst, clear(l).imm(a.snd))), patient_next(J, ! RmField::bare(Form::rm(f)), c.m)),
+                    inr(inl(a)) => false_elim(pre(Path::then(own_prefix(c, l, su, a.fst, a.snd.fst), a.snd.snd))),
+                    inr(inr(a)) => {
+                        let bare: RmField::bare(Form::rm(f)) == false = Path::then(sh.bare, Path::along(|b: Bool| beq(if b { Select::Shape::operand } else if Option::isSome(Complete::rmOf(v)) { Select::Shape::fixed } else { Select::Shape::bare }, Select::Shape::bare), a.fst));
+                        let none = firstFit_none(s with { head = unprefixed(Ctx::h(c), Some(c.m)) }, c.m, Refl(), Unfit(E, v), unfit(c, l, ok, su, why.fst), lines, a.snd);
+                        Path::carry(|x: List<Byte>| Parser::patient(Parser::next(J), x) == true, Path::back(Ctx::first(c, imm, bare)),
+                            Path::carry(|q: Parser<Pair::<Instr, DecodeState>>| Parser::patient(q, Ctx::bytes(c, pos(Phase::modrm, imm))) == true, Path::back(none), patient_invalid(_)))
+                    }
+                })
             })
-        })
     }
 
     fn relaxed(f: Form) → Form { f with { operands = Reads::relax(f.operands) } }
@@ -1778,7 +2002,9 @@ namespace Sound {
 
     theorem relaxes_parts(E: Slots, code, low: Nat, v: Variant, e: relaxes(E, (code, v)) == true, k: Lt(low, 16)): Sum::<Pair::<Off(E, Slots::Slot::rounding), Pair::<Off(E, Slots::Slot::rep), Pair::<Off(E, Slots::Slot::split), Pair::<v.encoding == Encoding::legacy, Pair::<List::any(v.conditions, Complete::isPrefix) == false, Off(E, Slots::Slot::length)>>>>>, Pair::<¬((code + low) == 0xF01), Pair::<Off(E, Slots::Slot::size), Pair::<Off(E, Slots::Slot::static), Pair::<Off(E, Slots::Slot::low), Pair::<Complete::firstLength(v) == Length::v128, alone((code, v)) == true>>>>>> {
         let h: relaxes_parts_if(E, code, v, beq(code, 0xF01)) == true = e;
-        Basics::by_cases(beq(code, 0xF01), |y| Sum::inl(relaxes_parts_yes(E, code, v, Path::carry(|z: Bool| relaxes_parts_if(E, code, v, z) == true, y, h))), |n| Sum::inr(relaxes_parts_no(E, code, low, v, k, Path::carry(|z: Bool| relaxes_parts_if(E, code, v, z) == true, n, h))))
+        Basics::by_cases(beq(code, 0xF01),
+            |y| Sum::inl(relaxes_parts_yes(E, code, v, Path::carry(|z: Bool| relaxes_parts_if(E, code, v, z) == true, y, h))),
+            |n| Sum::inr(relaxes_parts_no(E, code, low, v, k, Path::carry(|z: Bool| relaxes_parts_if(E, code, v, z) == true, n, h))))
     }
 
     theorem same_bytes(d: Dialect, f: Form, x: RmField, e: Form::rm(f) == x, k: RmField::isRegister(x) == true, n: Nat): Form::operandBytes(n, d, relaxed(f)) == Form::operandBytes(n, d, f) {
@@ -1807,18 +2033,20 @@ namespace Sound {
         let k = start.fst;
         let bytes: Ctx::bytes(c, pos(Phase::start, imm)) == Ctx::bytes(k, pos(Phase::start, imm)) = Path::then(w.snd.snd.snd(imm), Path::back(start.snd.snd(imm)));
         let go = selected(k, t.only, |_| Nil, read, |_| Unit, t.finds, sel, Refl()).snd.snd;
-        let at: (o: Option<Byte>) → opening(k.d, Form::head(k.d, g), o) == opening(c.d, cleared(Ctx::h(c), a), o) = |o| Path::then(Path::along(|d: Dialect| opening(d, Form::head(d, g), o), start.snd.fst), Path::along(|h: Head| opening(c.d, h, o), hd));
+        let at: (o: Option<Byte>) → opening(k.d, Form::head(k.d, g), o) == opening(c.d, cleared(Ctx::h(c), a), o) = |o|
+            Path::then(Path::along(|d: Dialect| opening(d, Form::head(d, g), o), start.snd.fst), Path::along(|h: Head| opening(c.d, h, o), hd));
         let one: Fed(opening(k.d, Form::head(k.d, g), None), Ctx::bytes(k, pos(Phase::start, imm))) = {
             let r = go(Phase::start);
             (_, r.snd.snd.snd.fst)
         };
-        (Path::carry(|x: List<Byte>| Fed(opening(c.d, cleared(Ctx::h(c), a), None), x), Path::back(bytes), Path::carry(|s: DecodeState| Fed(s, Ctx::bytes(k, pos(Phase::start, imm))), at(None), one)), |b| {
-            let two: Fed(opening(k.d, Form::head(k.d, g), Some(k.m)), Ctx::bytes(k, pos(Phase::modrm, imm))) = {
-                let r = go(Phase::modrm);
-                (_, r.snd.snd.snd.fst)
-            };
-            (k.m, (Ctx::bytes(k, pos(Phase::modrm, imm)), (Path::then(bytes, Ctx::first(k, imm, b)), Path::carry(|s: DecodeState| Fed(s, Ctx::bytes(k, pos(Phase::modrm, imm))), at(Some(k.m)), two))))
-        })
+        (Path::carry(|x: List<Byte>| Fed(opening(c.d, cleared(Ctx::h(c), a), None), x), Path::back(bytes), Path::carry(|s: DecodeState| Fed(s, Ctx::bytes(k, pos(Phase::start, imm))), at(None), one)),
+            |b| {
+                let two: Fed(opening(k.d, Form::head(k.d, g), Some(k.m)), Ctx::bytes(k, pos(Phase::modrm, imm))) = {
+                    let r = go(Phase::modrm);
+                    (_, r.snd.snd.snd.fst)
+                };
+                (k.m, (Ctx::bytes(k, pos(Phase::modrm, imm)), (Path::then(bytes, Ctx::first(k, imm, b)), Path::carry(|s: DecodeState| Fed(s, Ctx::bytes(k, pos(Phase::modrm, imm))), at(Some(k.m)), two))))
+            })
     }
 
     theorem unprefixed_run_go(f: Form, c: Ctx(f), r: f.operands.rounding == None, len: f.operands.length == None, x: When, a: (! Complete::isPrefix(x)) == true, k: Form::meets(c.d, f, x) == true): Form::meets(c.d, relaxed(f), x) == true {
@@ -1832,21 +2060,29 @@ namespace Sound {
     }
 
     // By hand.
-    fn unprefixed_run_form(f: Form, e: Encoding, r: Option<Rounding>, len: Option<Length>, b: Bool, rep: Option<Rep>) → Form { f with { variant = f.variant with { encoding = e }, operands = f.operands with { rounding = r, length = len, broadcast = b, rep = rep } } }
+    fn unprefixed_run_form(f: Form, e: Encoding, r: Option<Rounding>, len: Option<Length>, b: Bool, rep: Option<Rep>) → Form {
+        f with { variant = f.variant with { encoding = e }, operands = f.operands with { rounding = r, length = len, broadcast = b, rep = rep } }
+    }
 
     theorem unprefixed_run_same(f: Form, e: f.variant.encoding == Encoding::legacy, r: f.operands.rounding == None, len: f.operands.length == None, b: f.operands.broadcast == false, rep: f.operands.rep == None): f == unprefixed_run_form(f, Encoding::legacy, None, None, false, None) {
         let o = f.operands;
-        Path::then(Path::along(|x: Encoding| unprefixed_run_form(f, x, o.rounding, o.length, o.broadcast, o.rep), e), Path::then(Path::along(|x: Option<Rounding>| unprefixed_run_form(f, Encoding::legacy, x, o.length, o.broadcast, o.rep), r), Path::then(Path::along(|x: Option<Length>| unprefixed_run_form(f, Encoding::legacy, None, x, o.broadcast, o.rep), len), Path::then(Path::along(|x: Bool| unprefixed_run_form(f, Encoding::legacy, None, None, x, o.rep), b), Path::along(|x: Option<Rep>| unprefixed_run_form(f, Encoding::legacy, None, None, false, x), rep)))))
+        Path::then(Path::along(|x: Encoding| unprefixed_run_form(f, x, o.rounding, o.length, o.broadcast, o.rep), e),
+            Path::then(Path::along(|x: Option<Rounding>| unprefixed_run_form(f, Encoding::legacy, x, o.length, o.broadcast, o.rep), r),
+                Path::then(Path::along(|x: Option<Length>| unprefixed_run_form(f, Encoding::legacy, None, x, o.broadcast, o.rep), len),
+                    Path::then(Path::along(|x: Bool| unprefixed_run_form(f, Encoding::legacy, None, None, x, o.rep), b),
+                        Path::along(|x: Option<Rep>| unprefixed_run_form(f, Encoding::legacy, None, None, false, x), rep)))))
     }
 
-    theorem unprefixed_run_facts(d: Dialect, f: Form, np: Form::prefixIn(f.variant.conditions) == MandatoryPrefix::np): {
-        let g = unprefixed_run_form(f, Encoding::legacy, None, None, false, None);
-        Pair::<Form::head(d, relaxed(g)) == cleared(Form::head(d, g), false), Pair::<cleared(Form::head(d, g), false) == unprefixed(Form::head(d, g), None), (n: Nat) → Form::operandBytes(n, d, relaxed(g)) == Form::operandBytes(n, d, g)>>
-    } {
-        let g = unprefixed_run_form(f, Encoding::legacy, None, None, false, None);
-        let h = cleared(Form::head(d, g), false);
-        (Path::along(|p: MandatoryPrefix| h with { prefix66 = beq(p, MandatoryPrefix::p66) }, np), (Path::along(|p: MandatoryPrefix| h with { rep = MandatoryPrefix::rep(p) }, np), |n| Refl()))
-    }
+    theorem unprefixed_run_facts(d: Dialect, f: Form, np: Form::prefixIn(f.variant.conditions) == MandatoryPrefix::np):
+        {
+            let g = unprefixed_run_form(f, Encoding::legacy, None, None, false, None);
+            Pair::<Form::head(d, relaxed(g)) == cleared(Form::head(d, g), false), Pair::<cleared(Form::head(d, g), false) == unprefixed(Form::head(d, g), None), (n: Nat) → Form::operandBytes(n, d, relaxed(g)) == Form::operandBytes(n, d, g)>>
+        } {
+            let g = unprefixed_run_form(f, Encoding::legacy, None, None, false, None);
+            let h = cleared(Form::head(d, g), false);
+            (Path::along(|p: MandatoryPrefix| h with { prefix66 = beq(p, MandatoryPrefix::p66) }, np),
+                (Path::along(|p: MandatoryPrefix| h with { rep = MandatoryPrefix::rep(p) }, np), |n| Refl()))
+        }
 
     theorem unprefixed_run({ E: Slots }, { f: Form }, c: Ctx(f), l: Only(E, f.operands), w: Ctx::Written(c), read: DecodeM(Instr), t: Twin<_>(E, read, f.operands), sel: Selected(E, |_| Nil, read, (f.opcode, f.variant)), r: f.operands.rounding == None, rep: f.operands.rep == None, s: Off(E, Slots::Slot::split), e: f.variant.encoding == Encoding::legacy, p: List::any(f.variant.conditions, Complete::isPrefix) == false, len: f.operands.length == None): Fed(opening(c.d, unprefixed(Ctx::h(c), None), None), Ctx::bytes(c, pos(Phase::start, f.operands.imm))) {
         let vc = f.variant.conditions;
@@ -1884,7 +2120,9 @@ namespace Sound {
         }
     }
 
-    theorem unmoved({ E: Slots }, { f: Form }, c: Ctx(f), l: Only(E, f.operands), w: Ctx::Written(c), read: DecodeM(Instr), t: Twin<_>(E, read, f.operands), sel: Selected(E, |_| Nil, read, (f.opcode, f.variant)), r: Option::isSome(f.operands.rounding) == true, y: Pair::<When, Bool>, e: ((! aboutLength(y.fst)) && beq(Select::test(c.d, Ctx::h(c), c.m, y.fst), y.snd)) == true): beq(Select::test(c.d, seen(c, l, w, read, t, sel, r), c.m, y.fst), y.snd) == true { unmoved_each(c.d, Ctx::h(c), c.m, y.fst, y.snd, e) }
+    theorem unmoved({ E: Slots }, { f: Form }, c: Ctx(f), l: Only(E, f.operands), w: Ctx::Written(c), read: DecodeM(Instr), t: Twin<_>(E, read, f.operands), sel: Selected(E, |_| Nil, read, (f.opcode, f.variant)), r: Option::isSome(f.operands.rounding) == true, y: Pair::<When, Bool>, e: ((! aboutLength(y.fst)) && beq(Select::test(c.d, Ctx::h(c), c.m, y.fst), y.snd)) == true): beq(Select::test(c.d, seen(c, l, w, read, t, sel, r), c.m, y.fst), y.snd) == true {
+        unmoved_each(c.d, Ctx::h(c), c.m, y.fst, y.snd, e)
+    }
 
     // By hand.
     theorem no_line_or(a, b: Bool, h: a == false, e: (a || b) == true): b == true { by ground(h, e) }
@@ -1896,8 +2134,12 @@ namespace Sound {
         let held = Basics::all_mono(facts, _, _, unmoved(c, l, w, read, t, sel, r), all_held(Select::test(c.d, Ctx::h(c), c.m), |y| ! aboutLength(y), f.variant.conditions, Basics::all_mono(f.variant.conditions, _, _, meets_test(c), valid(c).meets)));
         let plain: Form::opcodeKey(f) == f.opcode = by ground(low, Form::opcodeKey);
         let key: Head::opcodeKey(s.head) == f.opcode = Path::then(key_head(c.d, f, ok), plain);
-        let fails: (x: Pair::<Variant, DecodeM(Instr)>) → (beq(x.fst.conditions, f.variant.conditions) || List::any(x.fst.conditions, Select::never(true, facts))) == true → List::all(x.fst.conditions, Select::test(c.d, h, c.m)) == false = |x, e| Basics::by_cases(beq(x.fst.conditions, f.variant.conditions), |q| Path::then(Path::along(|cs: List<When>| List::all(cs, Select::test(c.d, h, c.m)), Basics::eq_of_beq(x.fst.conditions, f.variant.conditions, q)), fits), |q| refuted(c.d, h, c.m, facts, true, x.fst.conditions, held, |n| false_elim(Ground::differ(Path::back(n))), no_line_or(_, _, q, e)));
-        Path::then(Complete::byLine_eq(s), Path::then(Path::along(|n: Nat| Decoder::firstFit(Select::linesAt(n, f.variant.encoding), s), key), firstFit_none(s, c.m, Refl(), |x| beq(x.fst.conditions, f.variant.conditions) || List::any(x.fst.conditions, Select::never(true, facts)), fails, _, k)))
+        let fails: (x: Pair::<Variant, DecodeM(Instr)>) → (beq(x.fst.conditions, f.variant.conditions) || List::any(x.fst.conditions, Select::never(true, facts))) == true → List::all(x.fst.conditions, Select::test(c.d, h, c.m)) == false = |x, e|
+            Basics::by_cases(beq(x.fst.conditions, f.variant.conditions),
+                |q| Path::then(Path::along(|cs: List<When>| List::all(cs, Select::test(c.d, h, c.m)), Basics::eq_of_beq(x.fst.conditions, f.variant.conditions, q)), fits),
+                |q| refuted(c.d, h, c.m, facts, true, x.fst.conditions, held, |n| false_elim(Ground::differ(Path::back(n))), no_line_or(_, _, q, e)));
+        Path::then(Complete::byLine_eq(s), Path::then(Path::along(|n: Nat| Decoder::firstFit(Select::linesAt(n, f.variant.encoding), s), key),
+            firstFit_none(s, c.m, Refl(), |x| beq(x.fst.conditions, f.variant.conditions) || List::any(x.fst.conditions, Select::never(true, facts)), fails, _, k)))
     }
 
     // By hand.
@@ -1942,11 +2184,13 @@ namespace Sound {
         let zero: Form::lengthBits(f) == bv(0, 2) = unrounded_run_bits(f, r, (Ctx::marked(c, l)).static(s));
         let ll: Form::lengthBits(f) == Form::lengthBits(relaxed(f)) = Path::then(zero, Path::back(Path::along(|n: Length| Bits::ofNat(2, Length::code(n)), len)));
         let hd: Form::head(c.d, relaxed(f)) == (Ctx::h(c) with { evexB = false }) = unrounded_run_head(c.d, f, size, b, ll);
-        Basics::by_cases(List::all(f.variant.conditions, Select::test(c.d, seen(c, l, w, read, t, sel, r), c.m)), |fits| {
-            let run = relaxed_run(c, l, w, read, t, sel, Ctx::h(c).prefix66, hd, Sum::inl(Refl()), all_both(Select::test(c.d, seen(c, l, w, read, t, sel, r), c.m), Form::meets(c.d, f), Form::meets(c.d, relaxed(f)), f.variant.conditions, unrounded_meets(c, l, w, read, t, sel, r, hd, len, zero), fits, v.meets), same_bytes(c.d, f, _, Refl(), reg));
-            let p = run.snd(bare);
-            (p.fst, (p.snd.fst, (p.snd.snd.fst, |j| (patient_bind(_, j, p.snd.fst, p.snd.snd.snd.snd)).snd)))
-        }, |fits| (c.m, (Ctx::bytes(c, pos(Phase::modrm, f.operands.imm)), (Ctx::first(c, f.operands.imm, bare), |j| Path::then(Path::along(|p: Parser<Pair::<Instr, DecodeState>>| Parser::patient(Parser::bind(p, j), Ctx::bytes(c, pos(Phase::modrm, f.operands.imm))), no_line(c, l, w, read, t, sel, r, ok, low, k, fits)), patient_invalid(_))))))
+        Basics::by_cases(List::all(f.variant.conditions, Select::test(c.d, seen(c, l, w, read, t, sel, r), c.m)),
+            |fits| {
+                let run = relaxed_run(c, l, w, read, t, sel, Ctx::h(c).prefix66, hd, Sum::inl(Refl()), all_both(Select::test(c.d, seen(c, l, w, read, t, sel, r), c.m), Form::meets(c.d, f), Form::meets(c.d, relaxed(f)), f.variant.conditions, unrounded_meets(c, l, w, read, t, sel, r, hd, len, zero), fits, v.meets), same_bytes(c.d, f, _, Refl(), reg));
+                let p = run.snd(bare);
+                (p.fst, (p.snd.fst, (p.snd.snd.fst, |j| (patient_bind(_, j, p.snd.fst, p.snd.snd.snd.snd)).snd)))
+            },
+            |fits| (c.m, (Ctx::bytes(c, pos(Phase::modrm, f.operands.imm)), (Ctx::first(c, f.operands.imm, bare), |j| Path::then(Path::along(|p: Parser<Pair::<Instr, DecodeState>>| Parser::patient(Parser::bind(p, j), Ctx::bytes(c, pos(Phase::modrm, f.operands.imm))), no_line(c, l, w, read, t, sel, r, ok, low, k, fits)), patient_invalid(_))))))
     }
 
     // By hand.
@@ -1955,21 +2199,32 @@ namespace Sound {
     theorem patient_twin_plain({ f: Form }, c: Ctx(f), x: Fed(opening(c.d, unprefixed(Ctx::h(c), None), None), Ctx::bytes(c, pos(Phase::start, f.operands.imm)))): {
         let s = Ctx::stateWith(c, TupleType::unscaled, pos(Phase::start, f.operands.imm));
         Parser::patient(Decoder::byLine(s with { head = unprefixed(s.head, s.head.modrm) }), Ctx::bytes(c, pos(Phase::start, f.operands.imm))) == true
-    } { (patient_bind(Decoder::byLine(opening(c.d, unprefixed(Ctx::h(c), None), None)), |y: Pair::<Instr, DecodeState>| Parser::ret(y), Ctx::bytes(c, pos(Phase::start, f.operands.imm)), x.snd)).fst }
+    } {
+        (patient_bind(Decoder::byLine(opening(c.d, unprefixed(Ctx::h(c), None), None)), |y: Pair::<Instr, DecodeState>| Parser::ret(y), Ctx::bytes(c, pos(Phase::start, f.operands.imm)), x.snd)).fst
+    }
 
     theorem patient_twin_broadcast({ f: Form }, c: Ctx(f), m: Byte, rest: List<Byte>, e: Ctx::bytes(c, pos(Phase::start, f.operands.imm)) == Cons(m, rest), k: Bits::field(m, 6, 2) == 3 → (j: Pair::<Instr, DecodeState> → Parser<Pair::<Instr, DecodeState>>) → Parser::patient(Parser::bind(Decoder::byLine(opening(c.d, Ctx::h(c) with { evexB = false }, Some(m))), j), rest) == true): Parser::patient(Decoder::withoutBroadcast(Ctx::stateWith(c, TupleType::unscaled, pos(Phase::start, f.operands.imm))), Ctx::bytes(c, pos(Phase::start, f.operands.imm))) == true {
         let h = Ctx::h(c);
         let u = List::filter(|_| true, Head::setFields(h));
-        Path::carry(|bs: List<Byte>| Parser::patient(Decoder::withoutBroadcast(Address::stateOf(c.d, h with { modrm = None }, TupleType::unscaled, None, u)), bs) == true, Path::back(e), patient_broadcast(c.d, h, u, m, rest, |r, j| Path::carry(|u: List<PrefixField>| Parser::patient(Parser::bind(Decoder::byLine(Address::stateOf(c.d, h with { evexB = false, modrm = Some(m) }, TupleType::unscaled, None, u)), j), rest) == true, setFields_evexB(h), k(r, j))))
+        Path::carry(|bs: List<Byte>| Parser::patient(Decoder::withoutBroadcast(Address::stateOf(c.d, h with { modrm = None }, TupleType::unscaled, None, u)), bs) == true, Path::back(e),
+            patient_broadcast(c.d, h, u, m, rest, |r, j| Path::carry(|u: List<PrefixField>| Parser::patient(Parser::bind(Decoder::byLine(Address::stateOf(c.d, h with { evexB = false, modrm = Some(m) }, TupleType::unscaled, None, u)), j), rest) == true, setFields_evexB(h), k(r, j))))
     }
 
-    theorem patient_twin_bare({ f: Form }, c: Ctx(f), e: f.variant.encoding == Encoding::legacy, x: Fed(opening(c.d, unprefixed(Ctx::h(c), None), None), Ctx::bytes(c, pos(Phase::start, f.operands.imm)))): Patient(c, Phase::start) { patient_amd(Ctx::stateWith(c, TupleType::unscaled, pos(Phase::start, f.operands.imm)), Ctx::bytes(c, pos(Phase::start, f.operands.imm)), |b| patient_twin_never(_, Path::along(|z: Encoding| beq(z, Encoding::evex), (head_valid(_, _, (valid(c)).head)).evexB(b)), Path::along(|z: Encoding| beq(z, Encoding::evex), e)), |_, _, _| patient_twin_plain(c, x)) }
+    theorem patient_twin_bare({ f: Form }, c: Ctx(f), e: f.variant.encoding == Encoding::legacy, x: Fed(opening(c.d, unprefixed(Ctx::h(c), None), None), Ctx::bytes(c, pos(Phase::start, f.operands.imm)))): Patient(c, Phase::start) {
+        patient_amd(Ctx::stateWith(c, TupleType::unscaled, pos(Phase::start, f.operands.imm)), Ctx::bytes(c, pos(Phase::start, f.operands.imm)),
+            |b| patient_twin_never(_, Path::along(|z: Encoding| beq(z, Encoding::evex), (head_valid(_, _, (valid(c)).head)).evexB(b)), Path::along(|z: Encoding| beq(z, Encoding::evex), e)),
+            |_, _, _| patient_twin_plain(c, x))
+    }
 
     theorem patient_twin_wide({ E: Slots }, { f: Form }, c: Ctx(f), ok: KeyOk(E, f), far: ¬((f.opcode + f.operands.low) == 0xF01), x: Option::isSome(f.operands.rounding) == true → Sigma(|m: Byte| Sigma(|rest: List<Byte>| Pair::<Ctx::bytes(c, pos(Phase::start, f.operands.imm)) == Cons(m, rest), (j: Pair::<Instr, DecodeState> → Parser<Pair::<Instr, DecodeState>>) → Parser::patient(Parser::bind(Decoder::byLine(opening(c.d, Ctx::h(c) with { evexB = false }, Some(m))), j), rest) == true>))): Patient(c, Phase::start) {
-        patient_amd(Ctx::stateWith(c, TupleType::unscaled, pos(Phase::start, f.operands.imm)), Ctx::bytes(c, pos(Phase::start, f.operands.imm)), |b| Basics::by_cases(f.operands.broadcast, |e| patient_twin_broadcast(c, c.m, Ctx::bytes(c, pos(Phase::modrm, f.operands.imm)), Ctx::first(c, f.operands.imm, Ctx::evexB(c, b)), |r, _| false_elim(c.notReg((valid(c)).broadcast(e), r))), |e| {
-            let g = x(Path::then(Path::back(Path::along(|z: Bool| z || Option::isSome(f.operands.rounding), e)), b));
-            patient_twin_broadcast(c, g.fst, g.snd.fst, g.snd.snd.fst, |_, j| g.snd.snd.snd(j))
-        }), |_, key, _| false_elim(far(Path::then(Path::back(key_head(c.d, f, ok)), key))))
+        patient_amd(Ctx::stateWith(c, TupleType::unscaled, pos(Phase::start, f.operands.imm)), Ctx::bytes(c, pos(Phase::start, f.operands.imm)),
+            |b| Basics::by_cases(f.operands.broadcast,
+                |e| patient_twin_broadcast(c, c.m, Ctx::bytes(c, pos(Phase::modrm, f.operands.imm)), Ctx::first(c, f.operands.imm, Ctx::evexB(c, b)), |r, _| false_elim(c.notReg((valid(c)).broadcast(e), r))),
+                |e| {
+                    let g = x(Path::then(Path::back(Path::along(|z: Bool| z || Option::isSome(f.operands.rounding), e)), b));
+                    patient_twin_broadcast(c, g.fst, g.snd.fst, g.snd.snd.fst, |_, j| g.snd.snd.snd(j))
+                }),
+            |_, key, _| false_elim(far(Path::then(Path::back(key_head(c.d, f, ok)), key))))
     }
 
     theorem patient_twin({ E: Slots }, { f: Form }, c: Ctx(f), l: Only(E, f.operands), w: Ctx::Written(c), read: DecodeM(Instr), t: Twin<_>(E, read, f.operands), sel: Selected(E, |_| Nil, read, (f.opcode, f.variant)), ok: KeyOk(E, f), k: relaxes(E, (f.opcode, f.variant)) == true): Patient(c, Phase::start) {

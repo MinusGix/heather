@@ -33,8 +33,7 @@ impl Checkout {
             copy(&Path::new(REPO).join(path), &dir.join(path));
         }
         fs::create_dir_all(dir.join("target/release")).unwrap();
-        let exe = std::env::current_exe().unwrap();
-        std::os::unix::fs::symlink(exe.ancestors().nth(2).unwrap().join("heather"), dir.join("target/release/heather")).unwrap();
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_heather"), dir.join("target/release/heather")).unwrap();
         Self(dir)
     }
 
@@ -114,7 +113,8 @@ fn documented_commands_work() {
 fn working_examples_check() {
     let checkout = Checkout::new("examples");
     let mut files = vec!["book/src/examples/language_tour.hthr".to_owned(), "web/worlds/propositions.hthr".into(),
-        "examples/compiler-sketch/sketch.hthr".into()];
+        "examples/compiler-sketch/sketch.hthr".into(), "examples/compiler-sketch/world.hthr".into(),
+        "examples/compiler-sketch/in_place.hthr".into()];
     for entry in fs::read_dir(checkout.0.join("examples/first-steps")).unwrap() {
         let name = entry.unwrap().file_name().into_string().unwrap();
         if name.ends_with(".hthr") { files.push(format!("examples/first-steps/{name}")); }
@@ -139,7 +139,7 @@ fn printed_code_is_checked_code() {
         let code = blocks(&read(doc), &["heather"]);
         assert!(!code.is_empty(), "{doc}");
         for block in code {
-            if examples.iter().any(|e| *e == block) { continue }
+            if examples.contains(&block) { continue }
             fs::write(checkout.0.join("printed.hthr"), &block).unwrap();
             let (ok, output) = checkout.check("printed.hthr");
             assert!(ok, "{doc}: {output}\n{block}");

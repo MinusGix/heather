@@ -35,7 +35,7 @@ theorem path_sym<A>({ x, y: A }, h: x == y): y == x { sym(x, y, h) }
 
 theorem path_trans<A>({ x, y, z: A }, h: x == y, k: y == z): x == z { trans(x, y, z, h, k) }
 
-theorem path_none_some<A, P>({ x: A }, h: None<A> == Some(x)): P { Option_none_ne_some(x, h, P) }
+theorem path_none_some<A, P>({ x: A }, h: None<A> == Some(x)): P { Option::none_ne_some(x, h, P) }
 
 // A part of an `S` that is a `V`, which may be absent: what it reads, and
 // the owner with it written.
@@ -57,7 +57,7 @@ struct PathLaws<S, V>(p: Path<S, V>) {
 fn Path::Valid<S, V>(p: Path<S, V>, s: S) → Sort { Exists<V>(λ a => p.get(s) == Some(a)) }
 
 // The verdict, and that it decides `Valid` both ways.
-fn Path::valid<S, V>(p: Path<S, V>, s: S) → Bool { Option_is_some(p.get(s)) }
+fn Path::valid<S, V>(p: Path<S, V>, s: S) → Bool { Option::is_some(p.get(s)) }
 
 theorem Path::valid_of<S, V>(p: Path<S, V>, s: S): (o: Option<V>) → p.get(s) == o → Or<Path::Valid(p, s), ¬Path::Valid(p, s)> {
     λ o => match o {
@@ -68,16 +68,16 @@ theorem Path::valid_of<S, V>(p: Path<S, V>, s: S): (o: Option<V>) → p.get(s) =
 
 theorem Path::valid_dec<S, V>(p: Path<S, V>, s: S): Or<Path::Valid(p, s), ¬Path::Valid(p, s)> { Path::valid_of(p, s, p.get(s), Refl()) }
 
-theorem Path::valid_sound_of<S, V>(p: Path<S, V>, s: S): (o: Option<V>) → p.get(s) == o → Bool_IsTrue(Option_is_some(o)) → Path::Valid(p, s) {
+theorem Path::valid_sound_of<S, V>(p: Path<S, V>, s: S): (o: Option<V>) → p.get(s) == o → Bool::IsTrue(Option::is_some(o)) → Path::Valid(p, s) {
     λ o => match o {
         Some(a) => λ e _ => MkExists(a, e),
         None => λ e no => false_elim(no),
     }
 }
 
-theorem Path::valid_sound<S, V>(p: Path<S, V>, s: S, h: Bool_IsTrue(Path::valid(p, s))): Path::Valid(p, s) { Path::valid_sound_of(p, s, p.get(s), Refl(), h) }
+theorem Path::valid_sound<S, V>(p: Path<S, V>, s: S, h: Bool::IsTrue(Path::valid(p, s))): Path::Valid(p, s) { Path::valid_sound_of(p, s, p.get(s), Refl(), h) }
 
-theorem Path::valid_complete<S, V>(p: Path<S, V>, s: S, v: Path::Valid(p, s)): Bool_IsTrue(Path::valid(p, s)) { eq_subst_l(|o: Option<V>| Bool_IsTrue(Option_is_some(o)), v.proof, Triv) }
+theorem Path::valid_complete<S, V>(p: Path<S, V>, s: S, v: Path::Valid(p, s)): Bool::IsTrue(Path::valid(p, s)) { eq_subst_l(|o: Option<V>| Bool::IsTrue(Option::is_some(o)), v.proof, Triv) }
 
 // A path that is not valid reads nothing.
 theorem Path::none_of_invalid<S, V>(p: Path<S, V>, s: S): (o: Option<V>) → p.get(s) == o → ¬Path::Valid(p, s) → p.get(s) == None {
@@ -98,7 +98,7 @@ theorem PathLaws::set_invalid<S, V>({ p: Path<S, V> }, laws: PathLaws<S, V>(p), 
 // Locations: the paths that always answer
 fn Path::of_location<S, A>(l: Location<S, A>) → Path<S, A> { MkPath<S, A>(get = |s: S| Some(l.read(s)), set = l.write) }
 
-theorem Path::of_location_laws<S, A>(l: Location<S, A>, laws: LocationLaws<S, A>(l)): PathLaws<S, A>(Path::of_location(l)) { MkPathLaws(λ s a v _ => cong_fn(|x: A| Some(x), laws.put_get(s, v)), λ s a h => path_trans(cong_fn(|x: A| l.write(s, x), path_sym(Option_some_inj(l.read(s), a, h))), laws.get_put(s)), λ s v w => laws.put_put(s, v, w), λ s v h => Option_none_ne_some(l.read(s), sym(Some(l.read(s)), None, h), l.write(s, v) == s),) }
+theorem Path::of_location_laws<S, A>(l: Location<S, A>, laws: LocationLaws<S, A>(l)): PathLaws<S, A>(Path::of_location(l)) { MkPathLaws(λ s a v _ => cong_fn(|x: A| Some(x), laws.put_get(s, v)), λ s a h => path_trans(cong_fn(|x: A| l.write(s, x), path_sym(Option::some_inj(l.read(s), a, h))), laws.get_put(s)), λ s v w => laws.put_put(s, v, w), λ s v h => Option::none_ne_some(l.read(s), sym(Some(l.read(s)), None, h), l.write(s, v) == s),) }
 
 theorem Path::of_location_valid<S, A>(l: Location<S, A>, s: S): Path::Valid(Path::of_location(l), s) { MkExists(l.read(s), Refl(Some(l.read(s)))) }
 
@@ -121,7 +121,7 @@ struct PathTotal<S, V>(p: Path<S, V>) {
 
 fn Path::location<S, V>(p: Path<S, V>, total: PathTotal<S, V>(p)) → Location<S, V> { MkLocation<S, V>(read = total.read, write = p.set) }
 
-theorem Path::location_laws<S, V>(p: Path<S, V>, laws: PathLaws<S, V>(p), total: PathTotal<S, V>(p)): LocationLaws<S, V>(Path::location(p, total)) { MkLocationLaws(λ s => laws.get_set(s, total.read(s), total.reads(s)), λ s v => Option_some_inj(total.read(p.set(s, v)), v, path_trans(path_sym(total.reads(p.set(s, v))), laws.set_get(s, total.read(s), v, total.reads(s)))), λ s v w => laws.set_set(s, v, w),) }
+theorem Path::location_laws<S, V>(p: Path<S, V>, laws: PathLaws<S, V>(p), total: PathTotal<S, V>(p)): LocationLaws<S, V>(Path::location(p, total)) { MkLocationLaws(λ s => laws.get_set(s, total.read(s), total.reads(s)), λ s v => Option::some_inj(total.read(p.set(s, v)), v, path_trans(path_sym(total.reads(p.set(s, v))), laws.set_get(s, total.read(s), v, total.reads(s)))), λ s v w => laws.set_set(s, v, w),) }
 
 fn Path::of_location_total<S, A>(l: Location<S, A>) → PathTotal<S, A>(Path::of_location(l)) { MkPathTotal(l.read, λ s => Refl()) }
 
@@ -135,15 +135,15 @@ fn Path::then_set<S, A, B>(p: Path<S, A>, q: Path<A, B>, s: S, o: Option<A>, b: 
     }
 }
 
-fn Path::then<S, A, B>(p: Path<S, A>, q: Path<A, B>) → Path<S, B> { MkPath<S, B>(get = |s: S| Option_and_then(p.get(s), q.get), set = |s: S| |b: B| Path::then_set(p, q, s, p.get(s), b),) }
+fn Path::then<S, A, B>(p: Path<S, A>, q: Path<A, B>) → Path<S, B> { MkPath<S, B>(get = |s: S| Option::and_then(p.get(s), q.get), set = |s: S| |b: B| Path::then_set(p, q, s, p.get(s), b),) }
 
 // Through an outer part that reads `a`, the composed path is the inner one
 // at `a`.
-theorem Path::then_get_at<S, A, B>(p: Path<S, A>, q: Path<A, B>, s: S, a: A, at: p.get(s) == Some(a)): Path::then(p, q).get(s) == q.get(a) { cong_fn(|o: Option<A>| Option_and_then(o, q.get), at) }
+theorem Path::then_get_at<S, A, B>(p: Path<S, A>, q: Path<A, B>, s: S, a: A, at: p.get(s) == Some(a)): Path::then(p, q).get(s) == q.get(a) { cong_fn(|o: Option<A>| Option::and_then(o, q.get), at) }
 
 theorem Path::then_set_at<S, A, B>(p: Path<S, A>, q: Path<A, B>, s: S, a: A, at: p.get(s) == Some(a), b: B): Path::then(p, q).set(s, b) == p.set(s, q.set(a, b)) { cong_fn(|o: Option<A>| Path::then_set(p, q, s, o, b), at) }
 
-theorem Path::then_get_none<S, A, B>(p: Path<S, A>, q: Path<A, B>, s: S, none: p.get(s) == None): Path::then(p, q).get(s) == None { cong_fn(|o: Option<A>| Option_and_then(o, q.get), none) }
+theorem Path::then_get_none<S, A, B>(p: Path<S, A>, q: Path<A, B>, s: S, none: p.get(s) == None): Path::then(p, q).get(s) == None { cong_fn(|o: Option<A>| Option::and_then(o, q.get), none) }
 
 theorem Path::then_set_none<S, A, B>(p: Path<S, A>, q: Path<A, B>, s: S, none: p.get(s) == None, b: B): Path::then(p, q).set(s, b) == s { cong_fn(|o: Option<A>| Path::then_set(p, q, s, o, b), none) }
 
@@ -233,7 +233,7 @@ theorem Apart::symm<S, A, B>({ p: Path<S, A> }, { q: Path<S, B> }, apart: PathAp
 theorem Apart::of_disjoint<S, A, B>(l: Location<S, A>, r: Location<S, B>, d: Disjoint<S, A, B>(l, r)): PathApart<S, A, B>(Path::of_location(l), Path::of_location(r)) { MkPathApart(λ s v => cong_fn(|x: A| Some(x), d.left_after_right(s, v)), λ s v => cong_fn(|x: B| Some(x), d.right_after_left(s, v)), d.writes_commute,) }
 
 // Two total paths apart are disjoint as locations.
-theorem Apart::disjoint<S, A, B>({ p: Path<S, A> }, { q: Path<S, B> }, apart: PathApart<S, A, B>(p, q), tp: PathTotal<S, A>(p), tq: PathTotal<S, B>(q)): Disjoint<S, A, B>(Path::location(p, tp), Path::location(q, tq)) { MkDisjoint(λ s v => Option_some_inj(tp.read(q.set(s, v)), tp.read(s), path_trans(path_sym(tp.reads(q.set(s, v))), path_trans(apart.left_after_right(s, v), tp.reads(s)))), λ s v => Option_some_inj(tq.read(p.set(s, v)), tq.read(s), path_trans(path_sym(tq.reads(p.set(s, v))), path_trans(apart.right_after_left(s, v), tq.reads(s)))), apart.writes_commute,) }
+theorem Apart::disjoint<S, A, B>({ p: Path<S, A> }, { q: Path<S, B> }, apart: PathApart<S, A, B>(p, q), tp: PathTotal<S, A>(p), tq: PathTotal<S, B>(q)): Disjoint<S, A, B>(Path::location(p, tp), Path::location(q, tq)) { MkDisjoint(λ s v => Option::some_inj(tp.read(q.set(s, v)), tp.read(s), path_trans(path_sym(tp.reads(q.set(s, v))), path_trans(apart.left_after_right(s, v), tp.reads(s)))), λ s v => Option::some_inj(tq.read(p.set(s, v)), tq.read(s), path_trans(path_sym(tq.reads(p.set(s, v))), path_trans(apart.right_after_left(s, v), tq.reads(s)))), apart.writes_commute,) }
 
 // Apart paths' writes in either order give one owner, which reads back both
 // values where both paths were valid.
@@ -335,7 +335,7 @@ theorem Apart::respects<S, A, B>({ p, p2: Path<S, A> }, { q, q2: Path<S, B> }, a
 // parts apart inside one part.) Nothing about the steps' laws is used.
 theorem Apart::then_read<S, A, B, C, D>({ p: Path<S, A> }, { q: Path<S, B> }, apart: PathApart<S, A, B>(p, q), r: Path<A, C>, t: Path<B, D>, s: S, v: D): (o: Option<B>) → q.get(s) == o → Path::then(p, r).get(Path::then(q, t).set(s, v)) == Path::then(p, r).get(s) {
     λ o => match o {
-        Some(b) => λ e => path_trans(cong_fn(|u: S| Path::then(p, r).get(u), Path::then_set_at(q, t, s, b, e, v)), cong_fn(|x: Option<A>| Option_and_then(x, r.get), apart.left_after_right(s, t.set(b, v)))),
+        Some(b) => λ e => path_trans(cong_fn(|u: S| Path::then(p, r).get(u), Path::then_set_at(q, t, s, b, e, v)), cong_fn(|x: Option<A>| Option::and_then(x, r.get), apart.left_after_right(s, t.set(b, v)))),
         None => λ e => cong_fn(|u: S| Path::then(p, r).get(u), Path::then_set_none(q, t, s, e, v)),
     }
 }
@@ -379,8 +379,8 @@ theorem Apart::then_both<S, A, B, C, D>({ p: Path<S, A> }, { q: Path<S, B> }, ap
 // Regrouping a composition
 theorem Path::then_assoc_get<S, A, B, C>(p: Path<S, A>, q: Path<A, B>, r: Path<B, C>, s: S): (o: Option<A>) → p.get(s) == o → Path::then(Path::then(p, q), r).get(s) == Path::then(p, Path::then(q, r)).get(s) {
     λ o => match o {
-        Some(_) => λ e => path_trans(cong_fn(|x: Option<A>| Option_and_then(Option_and_then(x, q.get), r.get), e), path_sym(cong_fn(|x: Option<A>| Option_and_then(x, Path::then(q, r).get), e))),
-        None => λ e => path_trans(cong_fn(|x: Option<A>| Option_and_then(Option_and_then(x, q.get), r.get), e), path_sym(cong_fn(|x: Option<A>| Option_and_then(x, Path::then(q, r).get), e))),
+        Some(_) => λ e => path_trans(cong_fn(|x: Option<A>| Option::and_then(Option::and_then(x, q.get), r.get), e), path_sym(cong_fn(|x: Option<A>| Option::and_then(x, Path::then(q, r).get), e))),
+        None => λ e => path_trans(cong_fn(|x: Option<A>| Option::and_then(Option::and_then(x, q.get), r.get), e), path_sym(cong_fn(|x: Option<A>| Option::and_then(x, Path::then(q, r).get), e))),
     }
 }
 
@@ -482,8 +482,8 @@ theorem Path::guard_valid_inner<S, V>(ok: S → Bool, p: Path<S, V>, s: S, valid
 // A composition after a guard is the guarded composition.
 theorem Path::guard_then_get<S, A, B>(ok: S → Bool, p: Path<S, A>, q: Path<A, B>, s: S): (c: Bool) → ok(s) == c → Path::then(Path::guard(ok, p), q).get(s) == Path::guard(ok, Path::then(p, q)).get(s) {
     λ c => match c {
-        true => λ on => path_trans(cong_fn(|o: Option<A>| Option_and_then(o, q.get), Path::guard_get_on(ok, p, s, on)), path_sym(Path::guard_get_on(ok, Path::then(p, q), s, on))),
-        false => λ off => path_trans(cong_fn(|o: Option<A>| Option_and_then(o, q.get), Path::guard_get_off(ok, p, s, off)), path_sym(Path::guard_get_off(ok, Path::then(p, q), s, off))),
+        true => λ on => path_trans(cong_fn(|o: Option<A>| Option::and_then(o, q.get), Path::guard_get_on(ok, p, s, on)), path_sym(Path::guard_get_on(ok, Path::then(p, q), s, on))),
+        false => λ off => path_trans(cong_fn(|o: Option<A>| Option::and_then(o, q.get), Path::guard_get_off(ok, p, s, off)), path_sym(Path::guard_get_off(ok, Path::then(p, q), s, off))),
     }
 }
 

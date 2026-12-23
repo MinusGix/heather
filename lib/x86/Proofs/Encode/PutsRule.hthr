@@ -333,7 +333,17 @@ namespace Ctx {
 
     theorem facts({ f: Form }, c: Ctx(f)): PutsRule::Valid(c.d, f) {
         let t = facts_parts(Prefixes::headValid(c.d, Ctx::h(c)), _, _, RegField::fits(c.d, Ctx::h(c), Form::reg(f)), RegField::fits(c.d, Ctx::h(c), RmField::register(Form::rm(f))), RegField::fits(c.d, Ctx::h(c), Form::vvvv(f)), _, _, _, _, c.valid);
-        PutsRule::Valid(head = t.fst, conditions = t.snd.fst, reg = t.snd.snd.fst, rm = t.snd.snd.snd.fst, vvvv = t.snd.snd.snd.snd.fst, index = t.snd.snd.snd.snd.snd.fst, noTrack = t.snd.snd.snd.snd.snd.snd.fst, broadcast = t.snd.snd.snd.snd.snd.snd.snd.fst, rounding = t.snd.snd.snd.snd.snd.snd.snd.snd)
+        PutsRule::Valid(
+            head = t.fst,
+            conditions = t.snd.fst,
+            reg = t.snd.snd.fst,
+            rm = t.snd.snd.snd.fst,
+            vvvv = t.snd.snd.snd.snd.fst,
+            index = t.snd.snd.snd.snd.snd.fst,
+            noTrack = t.snd.snd.snd.snd.snd.snd.fst,
+            broadcast = t.snd.snd.snd.snd.snd.snd.snd.fst,
+            rounding = t.snd.snd.snd.snd.snd.snd.snd.snd
+        )
     }
 }
 
@@ -357,5 +367,7 @@ namespace PutsRule {
         }
     }
 
-    theorem seg_is({ f: Form }, c: Ctx(f), s: Seg, base: Option<Gpr>, e: f.operands.seg == Some(s), k: RmField::base(Form::rm(f)) == base): Option::getD(Ctx::h(c).seg, if beq(base, Some(Gpr::rsp)) || beq(base, Some(Gpr::rbp)) { Seg::ss } else { Seg::ds }) == s { seg_is_all(s, f.operands.noTrack, c.d.allSegments || (! Dialect::is64Bit(c.d)), f.operands.seg, RmField::base(Form::rm(f)), base, e, k, Ctx::facts(c).noTrack) }
+    theorem seg_is({ f: Form }, c: Ctx(f), s: Seg, base: Option<Gpr>, e: f.operands.seg == Some(s), k: RmField::base(Form::rm(f)) == base): Option::getD(Ctx::h(c).seg, if beq(base, Some(Gpr::rsp)) || beq(base, Some(Gpr::rbp)) { Seg::ss } else { Seg::ds }) == s {
+        seg_is_all(s, f.operands.noTrack, c.d.allSegments || (! Dialect::is64Bit(c.d)), f.operands.seg, RmField::base(Form::rm(f)), base, e, k, Ctx::facts(c).noTrack)
+    }
 }

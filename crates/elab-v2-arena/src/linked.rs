@@ -12,7 +12,7 @@ pub const OPERATOR_PRELUDE: &str = "
 ";
 
 // The parser turns these into calls headed by the symbol.
-const BIT_OPERATORS: [&str; 5] = ["&", "|", "^", "<<", ">>"];
+pub(super) const BIT_OPERATORS: [&str; 5] = ["&", "|", "^", "<<", ">>"];
 
 impl Module {
     pub(super) fn operator(&self, symbol: &str) -> Option<(u32, &str)> {
@@ -32,10 +32,14 @@ impl Module {
     /// beside others that may have given `+` a meaning it never saw.
     pub fn scope_operators(&mut self, known: impl Fn(u32) -> bool) {
         self.unlinked = self.links.iter().filter(|(_, (class, _))| !known(*class)).map(|(op, _)| op.clone()).collect();
+        self.scope_operator_classes(known);
     }
 
     pub fn registry_delta(&self) -> &RegistryDelta { &self.delta }
     pub fn registry_reads(&self) -> RegistryReads { self.reads.borrow().clone() }
+
+    /// Forget the reads of an attempt that is made again.
+    pub fn restore_reads(&mut self, reads: RegistryReads) { *self.reads.get_mut() = reads; }
 
     /// Begin a new export boundary without dropping the imported scope.
     pub fn take_registry(&mut self) -> (RegistryDelta, RegistryReads) {
@@ -59,7 +63,9 @@ impl Module {
         let head = self.global_name(id);
         let table = ast[table.kind].to_owned();
         if self.register_typed(&table, &head, id)? { return Ok(()) }
+        self.settled()?;
         let payload_hash = sha::digest(head.as_bytes());
+        if table == "native" { self.registrations.native.push(id); }
         self.delta.entries.push(RegistryRow { table, head, decl_id: id, priority: 0, payload_hash });
         Ok(())
     }
@@ -79,6 +85,7 @@ impl Module {
         let method_sym = format!("{class_sym}::{method}");
         ensure(self.links.get(op).is_none_or(|(c, m)| *c == class && m == method),
             "conflicting designation")?;
+        self.settled()?;
         self.links.insert(op.into(), (class, method.into()));
         self.delta.designations.push(DesignationRow { op: op.into(), class_sym, method_sym });
         Ok(())
@@ -153,43 +160,5 @@ impl Elab<'_, '_> {
             }
         }
         self.algebra_op(carrier, field)
-    }
-
-    // Designations take precedence. Otherwise the first nonliteral operand
-    // determines the dictionary, including when the dictionary is a binder.
-    pub(super) fn algebra_binary(&mut self, op: Binary, a: Index, b: Index, d: usize)
-        -> Result<(E, E)>
-    {
-        let (x, y, carrier) = if matches!(self.ast[a].kind, X::Nat(_)) {
-            let (y, ty) = self.infer(b, d)?;
-            (self.check(a, ty, d)?, y, ty)
-        } else {
-            let (x, ty) = self.infer(a, d)?;
-            (x, self.check(b, ty, d)?, ty)
-        };
-        let (field, slot) = match op {
-            Binary::Add => ("add", 0),
-            Binary::Mul => ("mul", 1),
-            Binary::Le | Binary::Ge => ("le", 2),
-            Binary::Lt | Binary::Gt => ("lt", 3),
-            Binary::Sub => ("sub", 4),
-            _ => unreachable!(),
-        };
-        let carrier = self.a.zonk(carrier)?;
-        let (x, y) = if matches!(op, Binary::Gt | Binary::Ge) { (y, x) } else { (x, y) };
-        // Preserve the exact operation heads installed by omega and NatOrder.
-        let f = if carrier == E::NAT && slot < 4 && let Some(ops) = self.module.operations() {
-            self.a.put(Global(ops[slot], 0))?
-        } else if carrier == E::NAT && op == Binary::Sub
-            && matches!(self.ast[b].kind, X::Nat(n) if self.ast[n] == "1")
-        {
-            return self.predecessor(x, d);
-        } else if carrier == E::NAT && op == Binary::Sub && let Some(sub) = self.module.known("sub") {
-            self.a.put(Global(sub, 0))?
-        } else {
-            self.arithmetic_field(carrier, field)?.ok_or("missing algebra instance for operator")?.0
-        };
-        let ty = if matches!(slot, 2 | 3) { self.a.put(Sort(0))? } else { carrier };
-        Ok((self.a.apply(f, &[x, y])?, ty))
     }
 }

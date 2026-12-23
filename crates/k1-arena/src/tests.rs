@@ -60,8 +60,7 @@ fn all_formers() {
                 ty: e.clone(),
             }])
             .unwrap();
-            let slots: Vec<_> = (0..12).collect();
-            let (15, check::Decl::Axiom(decoded)) = db.decode_local(&bytes, &slots).unwrap() else {
+            let (15, check::Decl::Axiom(decoded)) = db.decode_local(&bytes, &mut Ok).unwrap() else {
                 panic!("wrong declaration")
             };
             assert_eq!(db.export(decoded).unwrap(), e);

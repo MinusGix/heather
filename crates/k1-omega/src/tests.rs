@@ -464,6 +464,22 @@ check!(nested_remainder, t, 7, [
     eq(t.add(t.m(lit(2), v(3)), v(4)), v(2)), t.lt(v(4), lit(2)),
     eq(t.add(t.m(lit(2), v(5)), v(6)), v(1)), t.lt(v(6), lit(2))],
     eq(v(4), v(6)));
+// Bit 2 of a byte and of its complement, with each product and quotient as a
+// variable of its own, and some facts twice, as `ground` finds them.
+#[test]
+fn bit_of_complement() {
+    let mut t = Fixture::new();
+    let split = |t: &Fixture, x, y, r, q, k| [
+        eq(t.add(v(y), v(r)), v(x)), t.lt(v(r), lit(k)), eq(v(y), t.m(lit(k), v(q)))];
+    let mut hs = vec![eq(v(1), lit(1)), eq(v(2), lit(1)), t.lt(v(0), lit(256))];
+    for _ in 0..2 {
+        for (x, y, r, q, k) in [(4, 3, 1, 7, 2), (6, 5, 2, 10, 2), (0, 8, 9, 4, 4), (13, 11, 12, 6, 4)] {
+            hs.extend(split(&t, x, y, r, q, k));
+        }
+    }
+    hs.extend([t.le(v(13), lit(256)), eq(t.add(v(13), s(v(0))), lit(256))]);
+    t.run(14, &hs, bot()).unwrap();
+}
 reject!(nested_remainder_not_dividing, t, 7, [
     eq(t.add(t.m(lit(256), v(0)), v(1)), v(2)),
     eq(t.add(t.m(lit(32), v(3)), v(4)), v(2)), t.lt(v(4), lit(32)),
@@ -479,7 +495,20 @@ check!(sub_contradiction, t, 2, [t.lt(v(1), nat_sub(v(1), v(0)))], bot());
 reject!(sub_no_order, t, 2, [], eq(t.add(v(0), nat_sub(v(1), v(0))), v(1)),
     Unproved(Some(_)));
 reject!(sub_consistent, t, 2, [t.lt(z(), nat_sub(v(1), v(0)))], bot(), Unproved(Some(_)));
-reject!(sub_multiple, t, 2, [], eq(nat_sub(v(0), v(1)), nat_sub(v(1), v(0))), Unsupported);
+reject!(sub_multiple, t, 2, [], eq(nat_sub(v(0), v(1)), nat_sub(v(1), v(0))), Unproved(Some(_)));
+
+// The measure of a loop that counts up: n - (i + 1) < n - i when i < n.
+check!(sub_counts_up, t, 2, [t.lt(v(1), v(0))],
+    t.lt(nat_sub(v(0), s(v(1))), nat_sub(v(0), v(1))));
+check!(sub_nested, t, 3, [],
+    eq(nat_sub(nat_sub(v(0), v(1)), v(2)), nat_sub(v(0), t.add(v(1), v(2)))));
+reject!(sub_too_many, t, 6, [], eq((1..6).fold(z(), |x, i| t.add(x, nat_sub(v(0), v(i)))), z()), Unsupported);
+
+check!(not_le, t, 2, [pi(t.le(v(1), v(0)), bot())], t.lt(v(0), v(1)));
+check!(not_lt, t, 2, [pi(t.lt(v(1), v(0)), bot())], t.le(v(0), v(1)));
+check!(not_le_goal, t, 2, [t.lt(v(0), v(1))], pi(t.le(v(1), v(0)), bot()));
+check!(not_lt_goal, t, 2, [t.le(v(0), v(1))], pi(t.lt(v(1), v(0)), bot()));
+reject!(not_le_weak, t, 2, [pi(t.lt(v(1), v(0)), bot())], t.lt(v(0), v(1)), Unproved(Some(_)));
 
 #[test]
 fn sub_budget_and_model() {
@@ -577,4 +606,18 @@ fn arithmetic_latency() {
         times.sort();
         println!("{name} median {:?} p95 {:?}",times[14],times[28]);
     }
+}
+
+/// Words give many equations with a shared unknown. Combining all their rows
+/// with each other would be too much.
+#[test]
+fn equations_are_substituted() {
+    let mut t = Fixture::new();
+    // [low, high, half, twice, middle, top, bits]: the middle of a range.
+    let hs = [
+        t.lt(v(6), v(5)), eq(t.add(v(4), v(6)), v(5)), t.le(v(3), v(4)), t.lt(v(4), t.add(v(3), lit(2))),
+        eq(v(3), t.add(v(2), v(2))), eq(v(1), t.add(v(6), v(2))), t.lt(v(5), v(0)), t.lt(v(1), v(0)), t.lt(v(4), v(0)),
+    ];
+    let goal = t.lt(nat_sub(v(5), s(v(1))), nat_sub(v(5), v(6)));
+    t.run(7, &hs, goal).unwrap();
 }

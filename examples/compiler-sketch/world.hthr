@@ -1,0 +1,730 @@
+// Programs that talk to the outside world: they are lent things, and get no world.
+// docs/language/outside-world-design.md explains it. Nothing imports this.
+import std::core;
+import std::core::loop;
+import std::data::list::list;
+import std::data::bitvec::core;
+
+fn Text → Sort { List<BitVec(8)> }
+
+// # Things
+class Write<W> {
+    write: &mut W → Text() → Unit
+}
+
+// `None` is the end. A terminal may never get there.
+class Read<R> {
+    next: &mut R → Option<Text()>
+}
+
+inst fn in_memory → Write<Text()> { MkWrite(|w, t| append(w, t)) }
+
+fn greet<W>(inst to: Write<W>, w: &mut W, name: Text()) {
+    w.write(b"Hi ");
+    w.write(name);
+}
+
+// A statement can lend too. The claim is about `out` as it is afterwards.
+theorem greets: let mut out = b"> "; greet(&mut out, b"Ada"); out == b"> Hi Ada" { Refl() }
+
+// Without `&mut`, the same call gives the new value.
+theorem greets_plainly: greet(b"> ", b"Ada") == b"> Hi Ada" { Refl() }
+
+fn after_next(got: Option<Text()>, rest: List<Text()>) → List<Text()> {
+    match got {
+        None => Nil,
+        Some(t) => Cons(t, rest)
+    }
+}
+
+// An input that ends. Only proofs may look at `coming`, which is all that it will give.
+class Ends<R>(from: Read<R>) {
+    coming: R → List<Text()>,
+    gives: (r: R) → coming(r) == after_next(from.next(r).fst, coming(from.next(r).snd))
+}
+
+// # What a program does
+// A theorem can say which operations happen, and leave open what they mean.
+fn each<W>(inst to: Write<W>, ts: List<Text()>, w: &mut W) {
+    match ts {
+        Nil => {},
+        Cons(t, rest) => {
+            w.write(t);
+            each(rest, &mut w);
+        }
+    }
+}
+
+// Whatever `W` is, `greet` writes these two.
+theorem greet_does<W>(inst to: Write<W>, w: W, name: Text()): let before = w; greet(&mut w, name); w == each([b"Hi ", name], before) { Refl() }
+
+// `left` only says when to stop. What it writes is what it reads.
+fn cat_over<R, W>(inst from: Read<R>, inst to: Write<W>, left: List<Text()>, r: &mut R, w: &mut W) {
+    match left {
+        Nil => {},
+        Cons(_, rest) => match r.next() {
+            None => {},
+            Some(t) => {
+                w.write(t);
+                cat_over(rest, &mut r, &mut w);
+            }
+        }
+    }
+}
+
+fn cat<R, W>(inst from: Read<R>, ends: Ends<R>(from), inst to: Write<W>, r: &mut R, w: &mut W) {
+    cat_over(ends.coming(r), &mut r, &mut w);
+}
+
+fn head_or(d: Text(), ts: List<Text()>) → Text() {
+    match ts {
+        Nil => d,
+        Cons(t, _) => t
+    }
+}
+
+fn rest_of(ts: List<Text()>) → List<Text()> {
+    match ts {
+        Nil => Nil,
+        Cons(_, ts) => ts
+    }
+}
+
+fn some_left(ts: List<Text()>) → Sort {
+    match ts {
+        Nil => Empty,
+        Cons(_, _) => Unit
+    }
+}
+
+theorem cat_on_does<R, W>(inst from: Read<R>, ends: Ends<R>(from), inst to: Write<W>, t0: Text(), left: List<Text()>, ih: (r: R) → (w: W) → ends.coming(r) == left → cat_over(left, r, w).snd == each(left, w), got: Option<Text()>, r: R, w: W): after_next(got, ends.coming(r)) == Cons(t0, left) → (match got {
+    None => MkPair(r, w),
+    Some(t) => cat_over(left, r, to.write(w, t))
+}).snd == each(Cons(t0, left), w) {
+    match got {
+        None => |p| false_elim(eq_subst_l(some_left, p, ())),
+        Some(t) => |p| chain(ih(r, to.write(w, t), map_eq(rest_of, _, _, p)), map_eq(|x: Text()| each(left, to.write(w, x)), _, _, map_eq(head_or(Nil), _, _, p)))
+    }
+}
+
+theorem cat_over_does<R, W>(inst from: Read<R>, ends: Ends<R>(from), inst to: Write<W>, left: List<Text()>): (r: R) → (w: W) → ends.coming(r) == left → cat_over(left, r, w).snd == each(left, w) {
+    match left {
+        Nil => |r, w, _| Refl(),
+        Cons(t0, left) with (ih) => |r, w, p| cat_on_does(ends, t0, left, ih, from.next(r).fst, from.next(r).snd, w, chain(flip(ends.gives(r)), p))
+    }
+}
+
+// It writes each thing that comes, in order. Nothing is said about what writing means.
+theorem cat_does<R, W>(inst from: Read<R>, inst to: Write<W>, ends: Ends<R>(from), r: R, w: W): cat(ends, r, w).snd == each(ends.coming(r), w) { cat_over_does(ends, ends.coming(r), r, w, Refl()) }
+
+// # What it means
+// is up to the thing, and is applied afterwards.
+record Means<W, M>(to: Write<W>) {
+    seen: W → M,
+    add: M → Text() → M,
+    adds: (w: W) → (t: Text()) → seen(to.write(w, t)) == add(seen(w), t)
+}
+
+fn adding<M>(add: M → Text() → M, ts: List<Text()>) → M → M {
+    match ts {
+        Nil => |m| m,
+        Cons(t, _) with (ih) => |m| ih(add(m, t))
+    }
+}
+
+theorem each_means<W, M>(inst to: Write<W>, k: Means<W, M>(to), ts: List<Text()>): (w: W) → k.seen(each(ts, w)) == adding(k.add, ts, k.seen(w)) {
+    match ts {
+        Nil => |w| Refl(),
+        Cons(t, ts) with (ih) => |w| chain(ih(to.write(w, t)), map_eq(adding(k.add, ts), _, _, k.adds(w, t)))
+    }
+}
+
+// For most things: the text that has been written.
+fn joined(ts: List<Text()>) → Text() {
+    match ts {
+        Nil => Nil,
+        Cons(t, _) with (ih) => append(t, ih)
+    }
+}
+
+theorem adding_text(ts: List<Text()>): (m: Text()) → adding(|m, t| append(m, t), ts, m) == append(m, joined(ts)) {
+    match ts {
+        Nil => |m| flip(append_nil(m)),
+        Cons(t, ts) with (ih) => |m| chain(ih(append(m, t)), append_assoc(m, t, joined(ts)))
+    }
+}
+
+record Writes<W>(c: Write<W>) {
+    text: W → Text(),
+    adds: (w: W) → (t: Text()) → text(c.write(w, t)) == append(text(w), t)
+}
+
+theorem each_writes<W>(inst to: Write<W>, k: Writes<W>(to), ts: List<Text()>, w: W): k.text(each(ts, w)) == append(k.text(w), joined(ts)) { chain(each_means(Means(seen = k.text, add = |m, t| append(m, t), adds = k.adds), ts, w), adding_text(ts, k.text(w))) }
+
+// ## A buffer in front of any other
+record Buffered<W> {
+    inner: W,
+    pending: Text()
+}
+
+fn keep<W: Write>(b: &mut Buffered<W>, t: Text()) {
+    if leb(len(b.pending), 4096) {
+        b = b with { pending = append(b.pending, t) };
+    } else {
+        b.inner.write(b.pending);
+        b = b with { pending = t };
+    }
+}
+
+inst fn buffered<W>(inst c: Write<W>) → Write<Buffered<W>> { MkWrite(|b, t| keep(b, t)) }
+
+// Ends the buffer, and gives back what it was in front of.
+fn flush<W>(inst c: Write<W>, b: Buffered<W>) → W {
+    let mut w = b.inner;
+    w.write(b.pending);
+    w
+}
+
+fn buffered_text<W>(c: Write<W>, k: Writes<W>(c), b: Buffered<W>) → Text() { append(k.text(b.inner), b.pending) }
+
+theorem buffered_adds<W>(c: Write<W>, k: Writes<W>(c), b: Buffered<W>, t: Text(), room: Bool): buffered_text(c, k, if room { Buffered(inner = b.inner, pending = append(b.pending, t)) } else { Buffered(inner = c.write(b.inner, b.pending), pending = t) }) == append(buffered_text(c, k, b), t) {
+    match room {
+        true => flip(append_assoc(k.text(b.inner), b.pending, t)),
+        false => map_eq(|x: Text()| append(x, t), _, _, k.adds(b.inner, b.pending))
+    }
+}
+
+// Whoever writes to it can't tell the difference.
+fn buffered_writes<W>(c: Write<W>, k: Writes<W>(c)) → Writes<Buffered<W>>(buffered(c := c)) { Writes(text = buffered_text(c, k), adds = |b, t| buffered_adds(c, k, b, t, leb(len(b.pending), 4096))) }
+
+theorem flushed<W>(c: Write<W>, k: Writes<W>(c), b: Buffered<W>): k.text(flush(b, c := c)) == buffered_text(c, k, b) { k.adds(b.inner, b.pending) }
+
+// `cat` through a buffer. Nothing new is said about `cat`.
+theorem buffered_cat<R, W>(inst from: Read<R>, inst to: Write<W>, ends: Ends<R>(from), k: Writes<W>(to), r: R, w: W): k.text(flush(cat(ends, r, Buffered(inner = w, pending = Nil), to := buffered(c := to)).snd)) == append(k.text(w), joined(ends.coming(r))) { chain(flushed(to, k, _), chain(map_eq(buffered_text(to, k), _, _, cat_does(ends, r, Buffered(inner = w, pending = Nil), to := buffered(c := to))), chain(each_writes(buffered_writes(to, k), ends.coming(r), Buffered(inner = w, pending = Nil), to := buffered(c := to)), map_eq(|x: Text()| append(x, joined(ends.coming(r))), _, _, append_nil(k.text(w)))))) }
+
+// ## Writes that fail
+// A real write may do only a part, and says so. `left` is the part it didn't do.
+class Attempt<W> {
+    attempt: W → Text() → Pair<Bool, W>
+}
+
+record Attempts<W>(c: Attempt<W>) {
+    text: W → Text(),
+    left: W → Text() → Text(),
+    adds: (w: W) → (t: Text()) → append(text(c.attempt(w, t).snd), left(w, t)) == append(text(w), t),
+    all: (w: W) → (t: Text()) → c.attempt(w, t).fst == true → left(w, t) == Nil
+}
+
+// Remembers a failure, and writes nothing after it. Only proofs look at `missing`.
+record Careful<W> {
+    inner: W,
+    failed: Bool,
+    missing: Text(),
+    fine: failed == false → missing == Nil
+}
+
+fn only_false(b: Bool) → Sort {
+    match b {
+        true => Empty,
+        false => Unit
+    }
+}
+
+theorem never(p: true == false): Empty { eq_subst_l(only_false, p, ()) }
+
+fn settle<W>(w: W, left: Text(), went: Bool) → (went == true → left == Nil) → Careful<W> {
+    match went {
+        true => |all| Careful(inner = w, failed = false, missing = left, fine = |_| all(Refl())),
+        false => |all| Careful(inner = w, failed = true, missing = left, fine = |p| false_elim(never(p)))
+    }
+}
+
+fn put<W>(c: Attempt<W>, k: Attempts<W>(c), w: W, missing: Text(), t: Text(), failed: Bool) → Careful<W> {
+    match failed {
+        true => Careful(inner = w, failed = true, missing = append(missing, t), fine = |p| false_elim(never(p))),
+        false => settle(c.attempt(w, t).snd, k.left(w, t), c.attempt(w, t).fst, k.all(w, t))
+    }
+}
+
+fn careful<W>(c: Attempt<W>, k: Attempts<W>(c)) → Write<Careful<W>> { MkWrite(|b, t| put(c, k, b.inner, b.missing, t, b.failed)) }
+
+// What it was asked to write.
+fn asked<W>(c: Attempt<W>, k: Attempts<W>(c), b: Careful<W>) → Text() { append(k.text(b.inner), b.missing) }
+
+theorem settle_asked<W>(c: Attempt<W>, k: Attempts<W>(c), w: W, left: Text(), went: Bool): (all: went == true → left == Nil) → asked(c, k, settle(w, left, went, all)) == append(k.text(w), left) {
+    match went {
+        true => |all| Refl(),
+        false => |all| Refl()
+    }
+}
+
+theorem put_asked<W>(c: Attempt<W>, k: Attempts<W>(c), w: W, missing: Text(), t: Text(), failed: Bool): (failed == false → missing == Nil) → asked(c, k, put(c, k, w, missing, t, failed)) == append(append(k.text(w), missing), t) {
+    match failed {
+        true => |fine| flip(append_assoc(k.text(w), missing, t)),
+        false => |fine| chain(settle_asked(c, k, c.attempt(w, t).snd, k.left(w, t), c.attempt(w, t).fst, k.all(w, t)), chain(k.adds(w, t), map_eq(|x: Text()| append(x, t), _, _, flip(chain(map_eq(|m: Text()| append(k.text(w), m), _, _, fine(Refl())), append_nil(k.text(w)))))))
+    }
+}
+
+fn careful_writes<W>(c: Attempt<W>, k: Attempts<W>(c)) → Writes<Careful<W>>(careful(c, k)) { Writes(text = asked(c, k), adds = |b, t| put_asked(c, k, b.inner, b.missing, t, b.failed, b.fine)) }
+
+fn try_cat<R, W>(inst from: Read<R>, c: Attempt<W>, k: Attempts<W>(c), ends: Ends<R>(from), r: R, w: W) → Careful<W> { cat(ends, r, Careful(inner = w, failed = false, missing = Nil, fine = |_| Refl()), to := careful(c, k)).snd }
+
+// What came out is a beginning of what should have, and all of it if no failure is reported.
+theorem try_cat_beginning<R, W>(inst from: Read<R>, c: Attempt<W>, k: Attempts<W>(c), ends: Ends<R>(from), r: R, w: W): append(k.text(try_cat(c, k, ends, r, w).inner), try_cat(c, k, ends, r, w).missing) == append(k.text(w), joined(ends.coming(r))) { chain(map_eq(asked(c, k), _, _, cat_does(ends, r, Careful(inner = w, failed = false, missing = Nil, fine = |_| Refl()), to := careful(c, k))), chain(each_writes(careful_writes(c, k), ends.coming(r), Careful(inner = w, failed = false, missing = Nil, fine = |_| Refl()), to := careful(c, k)), map_eq(|x: Text()| append(x, joined(ends.coming(r))), _, _, append_nil(k.text(w))))) }
+
+theorem try_cat_all<R, W>(inst from: Read<R>, c: Attempt<W>, k: Attempts<W>(c), ends: Ends<R>(from), r: R, w: W, ok: try_cat(c, k, ends, r, w).failed == false): k.text(try_cat(c, k, ends, r, w).inner) == append(k.text(w), joined(ends.coming(r))) { chain(flip(chain(map_eq(|m: Text()| append(k.text(try_cat(c, k, ends, r, w).inner), m), _, _, try_cat(c, k, ends, r, w).fine(ok)), append_nil(_))), try_cat_beginning(c, k, ends, r, w)) }
+
+// ## Asking whether it worked
+// To get the file back, one has to look at the answer. Only `complete` says that nothing is missing.
+inductive Finished<W>(c: Attempt<W>, k: Attempts<W>(c), asked: Text()) {
+    complete(w: W, all: k.text(w) == asked),
+    failed(w: W, missing: Text(), some: append(k.text(w), missing) == asked)
+}
+
+fn finish_as<W>(c: Attempt<W>, k: Attempts<W>(c), w: W, missing: Text(), failed: Bool) → (failed == false → missing == Nil) → Finished<W>(c, k, append(k.text(w), missing)) {
+    match failed {
+        true => |_| Finished::failed(w, missing, Refl()),
+        false => |fine| Finished::complete(w, flip(chain(map_eq(|m: Text()| append(k.text(w), m), _, _, fine(Refl())), append_nil(k.text(w)))))
+    }
+}
+
+fn finish<W>(c: Attempt<W>, k: Attempts<W>(c), b: Careful<W>) → Finished<W>(c, k, asked(c, k, b)) { finish_as(c, k, b.inner, b.missing, b.failed, b.fine) }
+
+// # Two things and one order
+// Who needs the order holds both. `order` is only for proofs, newest first.
+inductive Did {
+    logged(t: Text()),
+    sent(t: Text())
+}
+
+record Both<A, B> {
+    log: A,
+    out: B,
+    order: List<Did>
+}
+
+fn on_log<A, B>(inst a: Write<A>) → Write<Both<A, B>> { MkWrite(|b, t| Both(log = a.write(b.log, t), out = b.out, order = Cons(Did::logged(t), b.order))) }
+
+fn on_out<A, B>(inst o: Write<B>) → Write<Both<A, B>> { MkWrite(|b, t| Both(log = b.log, out = o.write(b.out, t), order = Cons(Did::sent(t), b.order))) }
+
+// `note` and `greet` know nothing about `Both`.
+fn note<W>(inst to: Write<W>, w: &mut W, line: Text()) {
+    w.write(b"got ");
+    w.write(line);
+}
+
+fn serve<A, B>(inst a: Write<A>, inst o: Write<B>, b: &mut Both<A, B>, name: Text()) {
+    note(&mut b, name, to := on_log());
+    greet(&mut b, name, to := on_out());
+}
+
+theorem log_first<A, B>(inst a: Write<A>, inst o: Write<B>, b: Both<A, B>, name: Text()): let before = b.order; serve(&mut b, name); b.order == append([Did::sent(name), Did::sent(b"Hi "), Did::logged(name), Did::logged(b"got ")], before) { Refl() }
+
+theorem note_leaves_out<A, B>(inst a: Write<A>, b: Both<A, B>, name: Text()): let before = b.out; note(&mut b, name, to := on_log()); b.out == before { Refl() }
+
+// cat into the log: it logs all that comes, and sends nothing.
+theorem cat_into_log<R, A, B>(inst from: Read<R>, inst a: Write<A>, ends: Ends<R>(from), r: R, b: Both<A, B>): cat(ends, r, b, to := on_log()).snd.order == adding(|h: List<Did>, t| Cons(Did::logged(t), h), ends.coming(r), b.order) { chain(map_eq(|x: Both<A, B>| x.order, _, _, cat_does(ends, r, b, to := on_log())), each_means(Means(seen = |x: Both<A, B>| x.order, add = |h, t| Cons(Did::logged(t), h), adds = |_, _| Refl()), ends.coming(r), b, to := on_log())) }
+
+// # Programs that may not end
+// A run is what one sees while it goes: a state now, and more later.
+coinductive Run(S: Sort) {
+    now: S,
+    later: Run(S)
+}
+
+// `while more(s) { body }`, whether or not it ends. After the end nothing changes.
+fn step_of<S>(more: S → Bool, body: S → S, s: S) → S { if more(s) { body(s) } else { s } }
+
+fn running<S>(more: S → Bool, body: S → S, s: S) → Run(S) { corec Run s { now => |s: S| s, later => |s: S| step_of(more, body, s) } }
+
+fn at<S>(n: Nat) → Run(S) → S {
+    match n {
+        Zero => |r| r.now,
+        Succ(_) with (ih) => |r| ih(r.later)
+    }
+}
+
+// ## An ordinary loop is the one that ends
+// `f` is any function that obeys the loop's equation. Where the run stops, it has f's answer.
+theorem step_keeps_at<S>(body: S → S, f: S → S, s: S, b: Bool): f(s) == (if b { f(body(s)) } else { s }) → f(if b { body(s) } else { s }) == f(s) {
+    match b {
+        true => |p| flip(p),
+        false => |p| Refl()
+    }
+}
+
+theorem step_keeps<S>(more: S → Bool, body: S → S, f: S → S, goes: (s: S) → f(s) == if more(s) { f(body(s)) } else { s }, s: S): f(step_of(more, body, s)) == f(s) { step_keeps_at(body, f, s, more(s), goes(s)) }
+
+theorem ends_with<S>(more: S → Bool, body: S → S, f: S → S, goes: (s: S) → f(s) == if more(s) { f(body(s)) } else { s }, n: Nat): (s: S) → more(at(n, running(more, body, s))) == false → at(n, running(more, body, s)) == f(s) {
+    match n {
+        Zero => |s, stop| flip(chain(goes(s), map_eq(|b: Bool| if b { f(body(s)) } else { s }, _, _, stop))),
+        Succ(_) with (ih) => |s, stop| chain(ih(step_of(more, body, s), stop), step_keeps(more, body, f, goes, s))
+    }
+}
+
+// ## What holds at every moment
+// The coinductive way to say it: something that holds now, says what we want, and keeps holding.
+record Always<S>(P: S → Sort, r: Run(S)) {
+    Keeps: Run(S) → Sort,
+    here: Keeps(r),
+    good: (r: Run(S)) → Keeps(r) → P(r.now),
+    goes_on: (r: Run(S)) → Keeps(r) → Keeps(r.later)
+}
+
+// The other way is to count. They say the same.
+theorem always_at<S>(P: S → Sort, n: Nat): (r: Run(S)) → Always<S>(P, r) → P(at(n, r)) {
+    match n {
+        Zero => |r, a| a.good(r, a.here),
+        Succ(_) with (ih) => |r, a| ih(r.later, Always(Keeps = a.Keeps, here = a.goes_on(r, a.here), good = a.good, goes_on = a.goes_on))
+    }
+}
+
+fn at_always<S>(P: S → Sort, r: Run(S), all: (n: Nat) → P(at(n, r))) → Always<S>(P, r) { Always(Keeps = |r: Run(S)| (n: Nat) → P(at(n, r)), here = all, good = |r, k| k(0), goes_on = |r, k| |n| k(Succ(n))) }
+
+theorem kept_step<S>(P: S → Sort, body: S → S, one: (s: S) → P(s) → P(body(s)), s: S, h: P(s), b: Bool): P(if b { body(s) } else { s }) {
+    match b {
+        true => one(s, h),
+        false => h
+    }
+}
+
+// So a loop is proved as always: one step at a time.
+theorem kept<S>(P: S → Sort, more: S → Bool, body: S → S, one: (s: S) → P(s) → P(body(s)), n: Nat): (s: S) → P(s) → P(at(n, running(more, body, s))) {
+    match n {
+        Zero => |s, h| h,
+        Succ(_) with (ih) => |s, h| ih(step_of(more, body, s), kept_step(P, body, one, s, h, more(s)))
+    }
+}
+
+// ## cat on a terminal
+// The same loop, without a reason to end.
+record Copying<R, W> {
+    r: R,
+    w: W,
+    going: Bool
+}
+
+fn copied<R, W>(to: Write<W>, got: Option<Text()>, r: R, w: W) → Copying<R, W> {
+    match got {
+        None => Copying(r = r, w = w, going = false),
+        Some(t) => Copying(r = r, w = to.write(w, t), going = true)
+    }
+}
+
+fn copy_one<R, W>(from: Read<R>, to: Write<W>, s: Copying<R, W>) → Copying<R, W> { copied(to, from.next(s.r).fst, from.next(s.r).snd, s.w) }
+
+fn copying<R, W>(from: Read<R>, to: Write<W>, r: R, w: W) → Run(Copying<R, W>) { running(|s| s.going, copy_one(from, to), Copying(r = r, w = w, going = true)) }
+
+fn taken<R>(from: Read<R>, n: Nat) → R → List<Text()> {
+    match n {
+        Zero => |_| Nil,
+        Succ(_) with (ih) => |r| after_next(from.next(r).fst, ih(from.next(r).snd))
+    }
+}
+
+theorem stopped<S>(more: S → Bool, body: S → S, n: Nat, s: S, stop: more(s) == false): at(n, running(more, body, s)) == s {
+    match n {
+        Zero => Refl(),
+        Succ(n) with (ih) => chain(map_eq(|x: S| at(n, running(more, body, x)), _, _, map_eq(|b: Bool| if b { body(s) } else { s }, _, _, stop)), ih)
+    }
+}
+
+theorem copied_does<R, W>(from: Read<R>, inst to: Write<W>, n: Nat, ih: (r: R) → (w: W) → at(n, copying(from, to, r, w)).w == each(taken(from, n, r), w), got: Option<Text()>, r: R, w: W): at(n, running(|s| s.going, copy_one(from, to), copied(to, got, r, w))).w == each(after_next(got, taken(from, n, r)), w) {
+    match got {
+        None => map_eq(|s: Copying<R, W>| s.w, _, _, stopped(|s: Copying<R, W>| s.going, copy_one(from, to), n, Copying(r = r, w = w, going = false), Refl())),
+        Some(t) => ih(r, to.write(w, t))
+    }
+}
+
+// At every moment, it has written exactly what it has read. It needn't end for that.
+theorem copying_does<R, W>(from: Read<R>, inst to: Write<W>, n: Nat): (r: R) → (w: W) → at(n, copying(from, to, r, w)).w == each(taken(from, n, r), w) {
+    match n {
+        Zero => |r, w| Refl(),
+        Succ(n) with (ih) => |r, w| copied_does(from, n, ih, from.next(r).fst, from.next(r).snd, w)
+    }
+}
+
+// ## A server
+// It never ends, and it writes to its log before it answers.
+record Server<R, A, B> {
+    from: R,
+    both: Both<A, B>
+}
+
+fn respond<R, A, B>(inst a: Write<A>, inst o: Write<B>, got: Option<Text()>, r: R, b: Both<A, B>) → Server<R, A, B> {
+    match got {
+        None => Server(from = r, both = b),
+        Some(name) => Server(from = r, both = serve(b, name))
+    }
+}
+
+fn one_round<R, A, B>(inst from: Read<R>, inst a: Write<A>, inst o: Write<B>, s: Server<R, A, B>) → Server<R, A, B> { respond(from.next(s.from).fst, from.next(s.from).snd, s.both) }
+
+inductive LogFirst: List<Did> → Sort {
+    nothing: LogFirst(Nil),
+    served(h: List<Did>, name: Text(), before: LogFirst(h)): LogFirst(append([Did::sent(name), Did::sent(b"Hi "), Did::logged(name), Did::logged(b"got ")], h))
+}
+
+theorem respond_logs_first<R, A, B>(inst a: Write<A>, inst o: Write<B>, got: Option<Text()>, r: R, b: Both<A, B>, before: LogFirst(b.order)): LogFirst(respond(got, r, b).both.order) {
+    match got {
+        None => before,
+        Some(name) => LogFirst::served(b.order, name, before)
+    }
+}
+
+fn serving<R, A, B>(inst from: Read<R>, inst a: Write<A>, inst o: Write<B>, s: Server<R, A, B>) → Run(Server<R, A, B>) { running(|_: Server<R, A, B>| true, |s: Server<R, A, B>| one_round(s), s) }
+
+theorem round_logs_first<R, A, B>(inst from: Read<R>, inst a: Write<A>, inst o: Write<B>, s: Server<R, A, B>, before: LogFirst(s.both.order)): LogFirst(one_round(s).both.order) { respond_logs_first(from.next(s.from).fst, from.next(s.from).snd, s.both, before) }
+
+theorem server_logs_first<R, A, B>(inst from: Read<R>, inst a: Write<A>, inst o: Write<B>, n: Nat, s: Server<R, A, B>, before: LogFirst(s.both.order)): LogFirst(at(n, serving(s)).both.order) { kept(|s: Server<R, A, B>| LogFirst(s.both.order), |_: Server<R, A, B>| true, |s: Server<R, A, B>| one_round(s), |s: Server<R, A, B>, h| round_logs_first(s, h), n, s, before) }
+
+// # A function that takes a function
+// A callback that changes something is a function that is also given it. `map`
+// is the case where nothing changes.
+fn map_with<A, B, S>(xs: List<A>, f: S → A → Pair<B, S>) → S → Pair<List<B>, S> {
+    match xs {
+        Nil => |s| MkPair(Nil, s),
+        Cons(x, _) with (ih) => |s| {
+            let one = f(s, x);
+            let rest = ih(one.snd);
+            MkPair(Cons(one.fst, rest.fst), rest.snd)
+        }
+    }
+}
+
+theorem map_with_nothing<A, B, S>(g: A → B, xs: List<A>, s: S): map_with(xs, |s: S, x: A| MkPair(g(x), s), s) == MkPair(map(xs, g), s) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, _) with (ih) => map_eq(|r: Pair<List<B>, S>| MkPair(Cons(g(x), r.fst), r.snd), _, _, ih)
+    }
+}
+
+// What each call keeps, the whole `map` keeps. The author of `map` proves this once.
+theorem map_keeps<A, B, S>(P: S → Sort, f: S → A → Pair<B, S>, one: (s: S) → (x: A) → P(s) → P(f(s, x).snd), xs: List<A>): (s: S) → P(s) → P(map_with(xs, f, s).snd) {
+    match xs {
+        Nil => |s, h| h,
+        Cons(x, _) with (ih) => |s, h| ih(f(s, x).snd, one(s, x, h))
+    }
+}
+
+// `map(names, |name| { greet(&mut w, name); len(name) })`: the state is what the callback lends.
+fn greet_all<W>(inst to: Write<W>, names: List<Text()>, w: W) → Pair<List<Nat>, W> { map_with(names, |w: W, name: Text()| MkPair(len(name), greet(w, name)), w) }
+
+theorem greeted: greet_all([b"Ada", b"Bo"], b"") == MkPair([3, 2], b"Hi AdaHi Bo") { Refl() }
+
+// ## Closures are a type
+// What a function carries with it, and what it does. `S` is found from the lambda.
+record Closure<S, A, B> {
+    state: S,
+    call: S → A → Pair<B, S>
+}
+
+fn map_closure<S, A, B>(xs: List<A>, f: Closure<S, A, B>) → Pair<List<B>, S> { map_with(xs, f.call, f.state) }
+
+// Its kinds are properties. This one only reads what it carries.
+record Reads<S, A, B>(f: Closure<S, A, B>) {
+    keeps: (s: S) → (x: A) → f.call(s, x).snd == s
+}
+
+// Then it is a plain function, and fits wherever one is wanted.
+fn plain<S, A, B>(f: Closure<S, A, B>, r: Reads<S, A, B>(f)) → A → B { |x| f.call(f.state, x).fst }
+
+theorem reading_from<S, A, B>(f: Closure<S, A, B>, r: Reads<S, A, B>(f), s: S, xs: List<A>): map_with(xs, f.call, s) == MkPair(map(xs, |x: A| f.call(s, x).fst), s) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, xs) with (ih) => chain(map_eq(|z: S| MkPair(Cons(f.call(s, x).fst, map_with(xs, f.call, z).fst), map_with(xs, f.call, z).snd), _, _, r.keeps(s, x)), map_eq(|p: Pair<List<B>, S>| MkPair(Cons(f.call(s, x).fst, p.fst), p.snd), _, _, ih))
+    }
+}
+
+theorem reading_is_plain<S, A, B>(f: Closure<S, A, B>, r: Reads<S, A, B>(f), xs: List<A>): map_closure(xs, f) == MkPair(map(xs, plain(f, r)), f.state) { reading_from(f, r, f.state, xs) }
+
+// And one of our own: its calls may trade places, as when it counts. A parallel `map` would ask for this.
+record AnyOrder<S, A, B>(f: Closure<S, A, B>) {
+    state: (s: S) → (x, y: A) → f.call(f.call(s, x).snd, y).snd == f.call(f.call(s, y).snd, x).snd,
+    answer: (s: S) → (x, y: A) → f.call(f.call(s, y).snd, x).fst == f.call(s, x).fst
+}
+
+theorem neighbours<S, A, B>(f: Closure<S, A, B>, o: AnyOrder<S, A, B>(f), x, y: A, xs: List<A>): map_closure(Cons(x, Cons(y, xs)), f).snd == map_closure(Cons(y, Cons(x, xs)), f).snd { map_eq(|s: S| map_with(xs, f.call, s).snd, _, _, o.state(f.state, x, y)) }
+
+// Adds `n` to each, and carries `n`. That it only reads is seen by looking.
+fn adds(n: Nat) → Closure<Nat, Nat, Nat> { Closure(state = n, call = |n, x| MkPair(x + n, n)) }
+
+fn adds_reads(n: Nat) → Reads<Nat, Nat, Nat>(adds(n)) { Reads(keeps = |s, x| Refl()) }
+
+// Greets, and carries the file.
+fn greets_into<W>(inst to: Write<W>, w: W) → Closure<W, Text(), Nat> { Closure(state = w, call = |w, name| MkPair(len(name), greet(w, name))) }
+
+// # May things be separate values?
+// Every program that uses any number of things `I`, as a tree of what it asks for.
+inductive Asks<I, R> {
+    done(r: R),
+    say(who: I, line: Text(), then: Asks(I, R)),
+    ask(who: I, then: Option<Text()> → Asks(I, R))
+}
+
+inductive Event<I> {
+    wrote(who: I, line: Text()),
+    got(who: I, line: Option<Text()>)
+}
+
+// The outside: whom you ask, and all that has happened with anyone, decide the answer.
+fn Outside<I> → Sort { List<Event<I>> → I → Option<Text()> }
+
+fn together<I, R>(p: Asks<I, R>) → Outside<I>() → List<Event<I>> → Pair<List<Event<I>>, R> {
+    match p {
+        done(r) => |world, h| MkPair(h, r),
+        say(who, line, _) with (ih) => |world, h| ih(world, Cons(Event::wrote(who, line), h)),
+        ask(who, _) with (ih) => |world, h| ih(world(h, who), world, Cons(Event::got(who, world(h, who)), h))
+    }
+}
+
+fn first_of(xs: List<Option<Text()>>) → Option<Text()> {
+    match xs {
+        Nil => None,
+        Cons(x, _) => x
+    }
+}
+
+fn after_first<A>(xs: List<A>) → List<A> {
+    match xs {
+        Nil => Nil,
+        Cons(_, xs) => xs
+    }
+}
+
+// Each thing is a value of its own. Using one leaves the others as they were.
+fn apart<I, R>(same: I → I → Bool, p: Asks<I, R>) → (I → List<Option<Text()>>) → (I → List<Text()>) → Pair<I → List<Text()>, R> {
+    match p {
+        done(r) => |input, out| MkPair(out, r),
+        say(who, line, _) with (ih) => |input, out| ih(input, |i| if same(i, who) { Cons(line, out(i)) } else { out(i) }),
+        ask(who, _) with (ih) => |input, out| ih(first_of(input(who)), |i| if same(i, who) { after_first(input(i)) } else { input(i) }, out)
+    }
+}
+
+// What `i` answers in that run.
+fn heard<I, R>(same: I → I → Bool, i: I, p: Asks<I, R>) → Outside<I>() → List<Event<I>> → List<Option<Text()>> {
+    match p {
+        done(_) => |world, h| Nil,
+        say(who, line, _) with (ih) => |world, h| ih(world, Cons(Event::wrote(who, line), h)),
+        ask(who, _) with (ih) => |world, h| if same(i, who) { Cons(world(h, who), ih(world(h, who), world, Cons(Event::got(who, world(h, who)), h))) } else { ih(world(h, who), world, Cons(Event::got(who, world(h, who)), h)) }
+    }
+}
+
+theorem less_of(b: Bool, x: Option<Text()>, rest, given: List<Option<Text()>>): given == (if b { Cons(x, rest) } else { rest }) → (if b { after_first(given) } else { given }) == rest {
+    match b {
+        true => |p| map_eq(after_first, _, _, p),
+        false => |p| p
+    }
+}
+
+theorem first_is(b: Bool, yes: b == true, x: Option<Text()>, rest, given: List<Option<Text()>>, p: given == if b { Cons(x, rest) } else { rest }): first_of(given) == x { map_eq(first_of, _, _, chain(p, map_eq(|b: Bool| if b { Cons(x, rest) } else { rest }, _, _, yes))) }
+
+// Any program, any number of things, any outside: the answer is the same.
+theorem apart_is_enough<I, R>(same: I → I → Bool, itself: (i: I) → same(i, i) == true, p: Asks<I, R>): (world: Outside<I>()) → (h: List<Event<I>>) → (input: I → List<Option<Text()>>) → (out: I → List<Text()>) → ((i: I) → input(i) == heard(same, i, p, world, h)) → apart(same, p, input, out).snd == together(p, world, h).snd {
+    match p {
+        done(r) => |world, h, input, out, _| Refl(),
+        say(who, line, _) with (ih) => |world, h, input, out, gave| ih(world, Cons(Event::wrote(who, line), h), input, |i| if same(i, who) { Cons(line, out(i)) } else { out(i) }, gave),
+        ask(who, then) with (ih) => |world, h, input, out, gave| {
+            let h2 = Cons(Event::got(who, world(h, who)), h);
+            let less = |i: I| if same(i, who) { after_first(input(i)) } else { input(i) };
+            chain(map_eq(|x: Option<Text()>| apart(same, then(x), less, out).snd, _, _, first_is(same(who, who), itself(who), world(h, who), heard(same, who, then(world(h, who)), world, h2), input(who), gave(who))), ih(world(h, who), world, h2, less, out, |i| less_of(same(i, who), world(h, who), heard(same, i, then(world(h, who)), world, h2), input(i), gave(i))))
+        }
+    }
+}
+
+// And each thing was sent the same, in the same order.
+fn sent_to<I>(same: I → I → Bool, i: I, h: List<Event<I>>) → List<Text()> {
+    match h {
+        Nil => Nil,
+        Cons(e, _) with (ih) => match e {
+            wrote(who, line) => if same(i, who) { Cons(line, ih) } else { ih },
+            got(_, _) => ih
+        }
+    }
+}
+
+theorem sent_apart<I, R>(same: I → I → Bool, itself: (i: I) → same(i, i) == true, i: I, p: Asks<I, R>): (world: Outside<I>()) → (h: List<Event<I>>) → (input: I → List<Option<Text()>>) → (out: I → List<Text()>) → ((i: I) → input(i) == heard(same, i, p, world, h)) → out(i) == sent_to(same, i, h) → apart(same, p, input, out).fst(i) == sent_to(same, i, together(p, world, h).fst) {
+    match p {
+        done(r) => |world, h, input, out, _, sent| sent,
+        say(who, line, _) with (ih) => |world, h, input, out, gave, sent| ih(world, Cons(Event::wrote(who, line), h), input, |i| if same(i, who) { Cons(line, out(i)) } else { out(i) }, gave, map_eq(|x: List<Text()>| if same(i, who) { Cons(line, x) } else { x }, _, _, sent)),
+        ask(who, then) with (ih) => |world, h, input, out, gave, sent| {
+            let h2 = Cons(Event::got(who, world(h, who)), h);
+            let less = |i: I| if same(i, who) { after_first(input(i)) } else { input(i) };
+            chain(map_eq(|x: Option<Text()>| apart(same, then(x), less, out).fst(i), _, _, first_is(same(who, who), itself(who), world(h, who), heard(same, who, then(world(h, who)), world, h2), input(who), gave(who))), ih(world(h, who), world, h2, less, out, |i| less_of(same(i, who), world(h, who), heard(same, i, then(world(h, who)), world, h2), input(i), gave(i)), sent))
+        }
+    }
+}
+
+// # An outside that may answer anything
+class Files<F> {
+    save: F → Text() → Text() → F,
+    load: F → Text() → Pair<Option<Text()>, F>
+}
+
+// An assumption with a name. It isn't part of `Files`, because it isn't true of every system.
+class Undisturbed<F>(files: Files<F>) {
+    kept: (f: F) → (name: Text()) → (text: Text()) → files.load(files.save(f, name, text), name).fst == Some(text)
+}
+
+// A disk where someone else always writes last.
+record Shared {
+    theirs: Text()
+}
+
+fn shared → Files<Shared> { MkFiles(|f, _, _| f, |f, _| MkPair(Some(f.theirs), f)) }
+
+fn text_or(otherwise: Text(), got: Option<Text()>) → Text() {
+    match got {
+        None => otherwise,
+        Some(t) => t
+    }
+}
+
+fn is_b(t: Text()) → Sort {
+    match t {
+        Nil => Empty,
+        Cons(_, _) => Unit
+    }
+}
+
+// So nobody can prove the assumption for all systems, and none can use it by accident.
+theorem not_everywhere(all: (F: Sort) → (files: Files<F>) → Undisturbed<F>(files)): Empty { eq_subst_l(is_b, map_eq(text_or(Nil), _, _, all(Shared, shared()).kept(Shared(theirs = Nil), b"a", b"b")), ()) }
+
+// What works everywhere: look, and act on what was seen.
+fn load_or<F>(inst files: Files<F>, f: F, name: Text(), otherwise: Text()) → Pair<Text(), F> {
+    let got = files.load(f, name);
+    MkPair(text_or(otherwise, got.fst), got.snd)
+}
+
+theorem saved_and_loaded<F>(inst files: Files<F>, quiet: Undisturbed<F>(files), f: F, name, text, otherwise: Text()): load_or(files.save(f, name, text), name, otherwise).fst == text { map_eq(text_or(otherwise), _, _, quiet.kept(f, name, text)) }
+
+// # Opening while running
+// `H` is what an open file is. Nothing is said about what will be read from it.
+class Opens<F, H> {
+    open: F → Text() → Pair<Option<H>, F>
+}
+
+fn show_opened<H, W>(inst from: Read<H>, inst to: Write<W>, ends: Ends<H>(from), got: Option<H>, w: W) → W {
+    match got {
+        None => to.write(w, b"no such file"),
+        Some(h) => cat(ends, h, w).snd
+    }
+}
+
+fn show<F, H, W>(inst files: Opens<F, H>, inst from: Read<H>, inst to: Write<W>, ends: Ends<H>(from), f: F, name: Text(), w: W) → W { show_opened(ends, files.open(f, name).fst, w) }
+
+fn opened<H, W>(inst from: Read<H>, inst to: Write<W>, ends: Ends<H>(from), got: Option<H>, w: W) → W {
+    match got {
+        None => to.write(w, b"no such file"),
+        Some(h) => each(ends.coming(h), w)
+    }
+}
+
+theorem shown<H, W>(inst from: Read<H>, inst to: Write<W>, ends: Ends<H>(from), got: Option<H>, w: W): show_opened(ends, got, w) == opened(ends, got, w) {
+    match got {
+        None => Refl(),
+        Some(h) => cat_does(ends, h, w)
+    }
+}
+
+theorem show_does<F, H, W>(inst files: Opens<F, H>, inst from: Read<H>, inst to: Write<W>, ends: Ends<H>(from), f: F, name: Text(), w: W): show(ends, f, name, w, files := files) == opened(ends, files.open(f, name).fst, w) { shown(ends, files.open(f, name).fst, w) }

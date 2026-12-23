@@ -102,15 +102,16 @@ fn lowercase() {
     "#);
 }
 
-#[path = "../../k1-modules/src/files.rs"]
-mod files;
+use heather_k1_modules::files;
+#[path = "support/scopes.rs"]
+mod scopes;
 
 use std::{fs, path::Path, time::Instant};
 
-fn replay(module: &mut Module, env: &mut Env, name: &str, text: &str, imports: usize) {
+fn replay(module: &mut Module, env: &mut Env, scopes: &mut scopes::Scopes, name: &str, text: &str, imports: &[String]) {
     let mut ast = parse_file(text);
     assert!(ast.errors.is_empty(), "{name}: {:?}", ast.errors.first());
-    ast.roots.drain(..imports);
+    scopes.enter(module, name, imports, &mut ast);
     let start = module.len();
     let mut batch = Vec::new();
     module
@@ -133,31 +134,34 @@ fn algebra_bounds() {
     assert!(sources.iter().any(|f| f.name == "std::algebra::classes"));
     let mut module = Module::with_interning(true);
     let mut env = Env::default();
-    for f in sources {
-        replay(
-            &mut module,
-            &mut env,
-            &f.path.display().to_string(),
-            &f.text,
-            f.imports.len(),
-        );
-    }
+    let mut scopes = scopes::Scopes::default();
+    for f in &sources { replay(&mut module, &mut env, &mut scopes, &f.name, &f.text, &f.imports) }
+    // The examples use the classes over kernel equality.
+    let imports = ["std::algebra::classes".to_owned()];
     let start = Instant::now();
     replay(
         &mut module,
         &mut env,
+        &mut scopes,
         "algebra examples",
         r#"
         theorem ring_sq<A: CommRing>(x, y: A):
             (x + y) * (x - y) == x * x - y * y = by ring;
         theorem commute<A: CommRing>(x, y: A): x + y == y + x = by abel;
-    "#, 0);
+    "#, &imports);
     eprintln!("both kernels checked algebra in {:?}", start.elapsed());
 }
 
 #[test]
 fn lazy_bound_signature_and_registry() {
-    use heather_elab_v2_arena::RegistryDelta;
+    use heather_elab_v2_arena::{Access, Form, Imports, RegistryDelta};
+    // The class takes the first three slots, then the instance.
+    struct Offer;
+    impl Imports for Offer {
+        fn named(&self, _: &str, _: &mut dyn FnMut(u32)) {}
+        fn instances(&self, key: &[String], found: &mut dyn FnMut(u32)) { if key[0] == "Default" { found(3) } }
+        fn access(&self, _: u32) -> Access { Access::Open }
+    }
     let base = "class Default<A> { default: A }";
     let instance = "instance Default<Nat> { default := 0 }";
     let function = "fn fallback<A: Default>(x: A) → A { A.default }";
@@ -170,18 +174,26 @@ fn lazy_bound_signature_and_registry() {
     assert_eq!(registry.instances.len(), 1);
     assert_eq!(registry.instances[0].class_sym, "Default");
 
-    // Mirror K1DB's compact import path. Nominals and instance rows are
-    // replayed from source. Flat definitions use the original header labels.
+    // Mirror K1DB's compact import path. The class is replayed from source.
+    // The function has its original header labels. The instance comes later.
     let mut client = Module::default();
-    client.track_imports();
-    client.extend_import(&parse_file(&format!("{base} {instance}")), drop).unwrap();
+    client.expect("client", vec![(0, "base".into())], 5, std::sync::Arc::new(Offer));
+    client.import_source(0, "base", |_| Access::Open, &mut parse_file(base), drop).unwrap();
     let ast = parse_file(function);
     let heather_syntax_v2::Item::Fn(h, ..) = &ast[ast.roots[0]].kind.item else { panic!() };
     let params: Vec<_> = h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].into())).collect();
-    client.import_flat("fallback", rows.last().unwrap(), &params, false).unwrap();
+    let term = |client: &mut Module, slot, name: &str, d: &Decl, form: Form| {
+        let Decl::Def { univ_params, ty, body, .. } = d else { panic!() };
+        client.import_term(slot, name, &form, |db| Ok((*univ_params, k1_arena::check::Decl::Def(db.import(ty)?, db.import(body)?)))).unwrap();
+    };
+    term(&mut client, 4, "fallback", &rows[2], Form { params, ..Form::default() });
+    client.begin();
     let theorem = "theorem imported: fallback(2) == 0 = Refl();";
     let start = client.len();
     let mut proof = vec![];
+    assert!(client.extend_with(&parse_file(theorem), drop).is_err());
+    assert_eq!((client.len(), client.take_wanted().into_iter().collect::<Vec<_>>()), (start, vec![3]));
+    term(&mut client, 3, "$instance3", &rows[1], Form { instance: true, ..Form::default() });
     client.extend_with(&parse_file(theorem), |d| proof.push(d)).unwrap();
     let mut env = Env::default();
     for d in rows.into_iter().chain(client.reference_batch(start, &proof).unwrap()) {
@@ -189,5 +201,4 @@ fn lazy_bound_signature_and_registry() {
         env.add(&d, wire::Limits::default().fuel).unwrap();
     }
     assert_eq!(env.len(), client.len());
-    assert!(client.import_requests().1.iter().any(|key| key[0] == "Default"));
 }

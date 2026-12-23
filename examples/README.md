@@ -17,15 +17,19 @@ target/release/heather check --root lib --cache target/k1-cache examples/first-s
 | [`omega_fixed.hthr`](first-steps/omega_fixed.hthr) | The same claim with the missing hypothesis |
 | [`hole.hthr`](first-steps/hole.hthr) | An unfinished proof, refused with its goal |
 | [`sums.hthr`](first-steps/sums.hthr) | 0 + 1 + … + n, with `ring` and rewriting |
+| [`recursion.hthr`](first-steps/recursion.hthr) | Recursion with a measure, and how to prove things about it |
+| [`loops.hthr`](first-steps/loops.hthr) | `while` and `for`, and three ways to prove things about them |
 | [`sum.hthr`](first-steps/sum.hthr), [`main.c`](first-steps/main.c) | A function built to an object and called from C |
 
 [`language_tour.hthr`](../book/src/examples/language_tour.hthr) and the
 [propositions world](../web/worlds/propositions.hthr) also check.
 
 [`compiler-sketch`](compiler-sketch/sketch.hthr) is the design of the new native
-compiler in 300 lines: a small language, proofs that its code computes a Heather
-loop, and optimizations that carry their proofs. [The design](../docs/native/compiler-design.md)
-explains it.
+compiler in 1,400 lines: a small language, a proof that its code finds a byte in a
+buffer as a Heather loop does, and optimizations that carry their proofs. [`world.hthr`](compiler-sketch/world.hthr) has
+programs that talk to [the outside world](../docs/language/outside-world-design.md) without effects.
+[`in_place.hthr`](compiler-sketch/in_place.hthr) is the compiler's step that changes a file instead of making a new value.
+[The compiler's design](../docs/native/compiler-design.md) explains the first.
 
 ## Needing the previous toolchain
 

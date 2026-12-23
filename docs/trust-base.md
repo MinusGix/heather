@@ -60,14 +60,16 @@ heather check lib/std/std.hthr --root lib --wire-out std.k1
 heather replay std.k1
 ```
 
-On 2026-12-21 the small kernel accepted **all 6,424 entries of `std`, with no
-axioms,** in 8 seconds.
+The tests do this for all of `lib/std` and `lib/k1` (`crates/k1-cli/tests/library.rs`).
+On 2026-12-23 the small kernel accepted **all of the mathematics, category theory and
+the kernel written in Heather, with no axioms** and nothing left over.
 
-Some libraries outside `std` have proofs that are too slow for it. `heather replay`
-lists each proof it couldn't finish, and everything that rests on one, then fails.
-`--partial` accepts that result. Of seven such libraries, holding 27,385 entries, the
-small kernel refused nothing and couldn't finish 121. Those 121 rest on the fast
-kernel alone.
+Proofs about machine words are too slow for it. `heather replay` lists each proof it
+couldn't finish, and everything that rests on one, then fails. `--partial` accepts
+that result. In the rest of `std` the test allows 186 of 13,360 declarations to stay
+unfinished after 5 million steps each. The ones that no limit finishes rest on the
+fast kernel alone. So do the libraries outside `std` that work on words, `native` and
+`x86`, which this test leaves out.
 
 **They are not fully independent.** The fast kernel borrows the small one's code for
 universe levels, so a bug there would affect both. The same project wrote both, so
@@ -229,8 +231,27 @@ It needs GCC 14.2.0, and refuses output it doesn't recognise.
 
 The previous toolchain had a proved optimizing compiler. It's archived under the tag
 `legacy-final-2026-12` and doesn't run on K1. The
-[plan to rebuild it](native/rattle-x86-model-design.md) would leave one named
-assumption about the hardware: that the processor behaves as the model says.
+[plan to rebuild it](native/compiler-design.md) replaces the hand-written instruction
+meanings with [Rattle's model of the processor](native/rattle-x86-port.md).
+
+### Proofs about machine code in `lib/x86/Thread`
+
+These are for the compiler that's being built. `heather build` doesn't use them yet.
+They prove what given bytes do on Rattle's full model, in every run that meets the
+assumptions. They use no axioms. They rest on:
+
+- **The processor behaves as the model says.** Real ones agreed in
+  [12,257 cases](native/rattle-x86-port.md#checking-it-against-real-processors), and 29 more are
+  undecided. Those are single instructions. Page tables, store buffers and interrupts, which these
+  proofs also rely on, were not compared with a processor.
+- **The program starts as the proof says**: its bytes, its registers and its memory are in
+  place (`Shows`).
+- **The system leaves the thread undisturbed** (`Undisturbed`). Nobody else writes its memory
+  or page tables while it runs, and the kernel brings it back as it was after each interrupt.
+
+The last two are hypotheses in the theorem, so you can read them there. The last one isn't quite true of
+Linux, which may change page tables while a thread runs, and nobody has proved that any
+run meets all of them. [In detail](native/compiler-design.md#11-the-machine-underneath).
 
 ## What Heather doesn't promise
 
@@ -246,8 +267,8 @@ assumption about the hardware: that the processor behaves as the model says.
 3. Neither Rust kernel is proved to follow the rules.
 4. Nothing shows you the exact statement the kernel checked.
 5. `--deny-axioms` reads the source instead of asking the kernel.
-6. The tests run the small kernel on parts of the library, but nothing automatic
-   runs it on all of `std`. The run above was done by hand.
+6. The tests run the small kernel on `std` and `k1`, but not on `native` and `x86`,
+   and it leaves some proofs about words unfinished.
 7. The two kernels share their universe-level code.
 
 ## Check it yourself

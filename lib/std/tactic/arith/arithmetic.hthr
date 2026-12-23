@@ -223,17 +223,17 @@ theorem natSum(i, j: Nat): plus(i, j) == i + j {
     }
 }
 
+theorem zeroProduct(j: Nat): 0 == 0 * j = ring();
+
 theorem productStep(k, j, x: Nat, h: x == k * j): plus(j, x) == Succ(k) * j {
     let a = natSum(j, x);
     let b: j + (k * j) == Succ(k) * j = ring();
     trans(plus(j, x), j + x, Succ(k) * j, a, trans(j + x, j + (k * j), Succ(k) * j, cong(|y: Nat| j + y, x, k * j, h), b))
 }
 
-// Outside ring proofs, use num's transparent mul so induction can
-// reduce products even when omega's opaque multiplication is installed.
-theorem natProduct(i, j: Nat): times(i, j) == mul(i, j) {
+theorem natProduct(i, j: Nat): times(i, j) == i * j {
     match i {
-        Zero => Refl(),
+        Zero => zeroProduct(j),
         Succ(k) with (ih) => productStep(k, j, times(k, j), ih),
     }
 }
@@ -242,7 +242,7 @@ theorem natRightZero(i: Nat): i + 0 == i = ring();
 
 theorem nnNext(i, j: Nat): Succ(Succ(i + j)) + 0 == Succ(i) + Succ(j) = ring();
 
-theorem adjustRep(x: Int, p, n, u, v: Nat, h: Represents(x, p, n), a: u == p, b: v == n): Represents(x, u, v) { J(|j: Nat, q: n == j| Represents(x, u, j), J(|i: Nat, q: p == i| Represents(x, i, n), h, sym(u, p, a)), sym(v, n, b)) }
+theorem adjustRep(x: Int, p, n, u, v: Nat, h: Represents(x, p, n), a: u == p, b: v == n): Represents(x, u, v) = by rw_then(b, a, h);
 
 theorem succRight(a, b: Nat): a + Succ(b) == Succ(a + b) = ring();
 
@@ -303,9 +303,9 @@ theorem negativeRep(i: Nat): Represents(engine_negative(i), 0, i) {
     }
 }
 
-fn mulPos(p, n, u, v: Nat) → Nat { mul(p, u) + mul(n, v) }
+fn mulPos(p, n, u, v: Nat) → Nat { p * u + n * v }
 
-fn mulNeg(p, n, u, v: Nat) → Nat { mul(p, v) + mul(n, u) }
+fn mulNeg(p, n, u, v: Nat) → Nat { p * v + n * u }
 
 theorem productP00(a, b, k: Nat, h: k == a * b): (a * b) + (0 * 0) == k {
     let t: (a * b) + (0 * 0) == a * b = ring();
@@ -446,13 +446,13 @@ theorem sumRep(x, y: Int, a, b, c, d: Nat, h: Represents(x, a, b), g: Represents
     balanceChain(positivePart(engine_iadd(x, y)), negativePart(engine_iadd(x, y)), p + u, n + v, a + c, b + d, repSum(x, y), sumBalance(p, n, a, b, u, v, c, d, h, g))
 }
 
-theorem productRep(x, y: Int, a, b, c, d: Nat, h: Represents(x, a, b), g: Represents(y, c, d)): Represents(engine_imul(x, y), mul(a, c) + mul(b, d), mul(a, d) + mul(b, c)) {
+theorem productRep(x, y: Int, a, b, c, d: Nat, h: Represents(x, a, b), g: Represents(y, c, d)): Represents(engine_imul(x, y), a * c + b * d, a * d + b * c) {
     let p = positivePart(x);
     let n = negativePart(x);
     let u = positivePart(y);
     let v = negativePart(y);
-    let k = balanceChain(mul(p, u) + mul(n, v), mul(p, v) + mul(n, u), mul(a, u) + mul(b, v), mul(a, v) + mul(b, u), mul(a, c) + mul(b, d), mul(a, d) + mul(b, c), productBalance(p, n, a, b, u, v, h), productRight(u, v, c, d, a, b, g));
-    balanceChain(positivePart(engine_imul(x, y)), negativePart(engine_imul(x, y)), mul(p, u) + mul(n, v), mul(p, v) + mul(n, u), mul(a, c) + mul(b, d), mul(a, d) + mul(b, c), repProduct(x, y), k)
+    let k = balanceChain(p * u + n * v, p * v + n * u, a * u + b * v, a * v + b * u, a * c + b * d, a * d + b * c, productBalance(p, n, a, b, u, v, h), productRight(u, v, c, d, a, b, g));
+    balanceChain(positivePart(engine_imul(x, y)), negativePart(engine_imul(x, y)), p * u + n * v, p * v + n * u, a * c + b * d, a * d + b * c, repProduct(x, y), k)
 }
 
 theorem naturalComm(a, b: Nat): a + b == b + a = ring();
@@ -488,7 +488,7 @@ theorem mulCommInt(x, y: Int): engine_imul(x, y) == engine_imul(y, x) {
     let xn = negativePart(x);
     let yp = positivePart(y);
     let yn = negativePart(y);
-    equalRep(engine_imul(x, y), engine_imul(y, x), (mul(xp, yp) + mul(xn, yn)), (mul(xp, yn) + mul(xn, yp)), (mul(yp, xp) + mul(yn, xn)), (mul(yp, xn) + mul(yn, xp)), productRep(x, y, positivePart(x), negativePart(x), positivePart(y), negativePart(y), canonicalRep(x), canonicalRep(y)), productRep(y, x, positivePart(y), negativePart(y), positivePart(x), negativePart(x), canonicalRep(y), canonicalRep(x)), mulCommIntBalance(xp, xn, yp, yn))
+    equalRep(engine_imul(x, y), engine_imul(y, x), (xp * yp + xn * yn), (xp * yn + xn * yp), (yp * xp + yn * xn), (yp * xn + yn * xp), productRep(x, y, positivePart(x), negativePart(x), positivePart(y), negativePart(y), canonicalRep(x), canonicalRep(y)), productRep(y, x, positivePart(y), negativePart(y), positivePart(x), negativePart(x), canonicalRep(y), canonicalRep(x)), mulCommIntBalance(xp, xn, yp, yn))
 }
 
 theorem swapComponents(x, y, z, w: Nat, h: x == w, g: z == y): x + y == z + w {

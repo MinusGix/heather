@@ -137,7 +137,28 @@ namespace Picks {
 }
 
 namespace Done {
-    theorem given({ w: Seen }, { fs: List<Form> }, c: Need, g: Granted(w, [Slots::Slot::fails], c), l: Only([Slots::Slot::fails], Field::needing(c)), h: Done(w, [Slots::Slot::fails], fs, Field::needing(c))): Done(w, Nil, fs, Operands::blank) { Done(out = |n, seen, _, ok| h.out(n, seen, l, Ok(size = ok.size, addr = ok.addr, seg = ok.seg, rep = ok.rep, low = ok.low, reg = ok.reg, vvvv = ok.vvvv, rm = ok.rm, length = ok.length, rounding = ok.rounding, mask = ok.mask, wide = ok.wide, lock = ok.lock, noTrack = ok.noTrack, broadcast = ok.broadcast, nd = ok.nd, recorded = ok.recorded, needs = |x, m| by ground(Rows::only(m), g, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Field::needing, Operands::blank, List::all, List::contains, Option::any, List::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range')))) }
+    theorem given({ w: Seen }, { fs: List<Form> }, c: Need, g: Granted(w, [Slots::Slot::fails], c), l: Only([Slots::Slot::fails], Field::needing(c)), h: Done(w, [Slots::Slot::fails], fs, Field::needing(c))): Done(w, Nil, fs, Operands::blank) {
+        Done(out = |n, seen, _, ok| h.out(n, seen, l, Ok(
+            size = ok.size,
+            addr = ok.addr,
+            seg = ok.seg,
+            rep = ok.rep,
+            low = ok.low,
+            reg = ok.reg,
+            vvvv = ok.vvvv,
+            rm = ok.rm,
+            length = ok.length,
+            rounding = ok.rounding,
+            mask = ok.mask,
+            wide = ok.wide,
+            lock = ok.lock,
+            noTrack = ok.noTrack,
+            broadcast = ok.broadcast,
+            nd = ok.nd,
+            recorded = ok.recorded,
+            needs = |x, m| by ground(Rows::only(m), g, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Field::needing, Operands::blank, List::all, List::contains, Option::any, List::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range')
+        )))
+    }
 }
 
 namespace Rows {
@@ -161,9 +182,17 @@ namespace Covers {
 
     // By hand.
     // Stated for any `f`, so that no line is looked up.
-    theorem Row_skinit_move(f: Nat → Variant → Bool, k, n: Nat, v, u: Variant, a: k == n, b: v == u, c: f(n, u) == true): f(k, v) == true { Path::then(Path::along(|x: Nat| f(x, v), a), Path::then(Path::along(f(n), b), c)) }
+    theorem Row_skinit_move(f: Nat → Variant → Bool, k, n: Nat, v, u: Variant, a: k == n, b: v == u, c: f(n, u) == true): f(k, v) == true {
+        Path::then(Path::along(|x: Nat| f(x, v), a), Path::then(Path::along(f(n), b), c))
+    }
 
-    theorem Row_skinit: Covers(Encoder::forms, Line(first = 0xF01, count = 1, variants = [Variant(encoding = Encoding::legacy, conditions = [When::mandatory(MandatoryPrefix::np), When::modrm(0xDE), When::has(Feature::svm)], tuple = TupleType::unscaled)], read = DecodeM::pure(Instr::svm(SvmOp::skinit)))) {
+    theorem Row_skinit: Covers(Encoder::forms, Line(
+        first = 0xF01,
+        count = 1,
+        variants = [Variant(encoding = Encoding::legacy, conditions = [When::mandatory(MandatoryPrefix::np), When::modrm(0xDE), When::has(Feature::svm)], tuple = TupleType::unscaled)],
+        read = DecodeM::pure(Instr::svm(SvmOp::skinit))
+    ))
+    {
         let u = Rows::variant(Encoding::legacy, Rows::skinit(Feature::svm));
         Covers::gets(E = Nil, |w, p| {
             let one = Picks::one(p);
@@ -190,7 +219,13 @@ namespace Covers {
 
     theorem Row_tdcall_last(a, b, c, d: Bool, x: a == true, y: b == true, z: c == true, e: (a && (b && (c && (d && true)))) == false): d == false { by ground(GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Complete::allows, Complete::entry, Yields::lasting, Encoder::forms, Confidential::confidentialForms, Form::op, Operands::join, Operands::merge, Operands::blank, Field::needing, Option::or, TupleType::unscaled, List::contains, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range') }
 
-    theorem Row_tdcall: Covers(Encoder::forms, Line(first = 0xF01, count = 1, variants = [Variant(encoding = Encoding::legacy, conditions = [When::mandatory(MandatoryPrefix::p66), When::modrm(0xCC), When::has(Feature::vmx)], tuple = TupleType::unscaled)], read = DecodeM::pure(Instr::confidential(Confidential::tdcall)))) {
+    theorem Row_tdcall: Covers(Encoder::forms, Line(
+        first = 0xF01,
+        count = 1,
+        variants = [Variant(encoding = Encoding::legacy, conditions = [When::mandatory(MandatoryPrefix::p66), When::modrm(0xCC), When::has(Feature::vmx)], tuple = TupleType::unscaled)],
+        read = DecodeM::pure(Instr::confidential(Confidential::tdcall))
+    ))
+    {
         Covers::gets(E = Nil, |w, p| {
             let u = Rows::variant(Encoding::legacy, Rows::tdcall(Feature::vmx));
             {
@@ -228,9 +263,21 @@ namespace Covers {
 
     theorem movrs_low(first, a, b, key: Nat, e: (a + (0 + (b + 0))) == (key % 0x100 % 2), x: b == 0, y: key == first): a == (first % 2) { by ground(GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Complete::allows, Rows::movrsRead, Encoder::forms, Move::moveForms, Operands::join, Operands::merge, Operands::blank, x86::Encode::Field::Field::reg, Field::inReg, Field::mem, Option::or, Size32Down::size, List::contains, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range') }
 
-    theorem movrs({ first: Nat }, { u: Variant }, k: (w: Seen) → Picks(w, first, 1, [u]) → (sz: Size, r: Reg(sz), a: Address) → Field::opSizeOrByte(sz).low == (first % 2) → Done(w, Slots::seq(GetsParts::byteSlots, Slots::seq(Slots::regSlots, Slots::seq(Slots::memSlots, Nil))), x86::Encode::Map::Move::Move::movrs(sz, [Field::opSizeOrByte(sz), x86::Encode::Field::Field::reg(sz = sz, r), Field::mem(a)]), Operands::join([Field::opSizeOrByte(sz), x86::Encode::Field::Field::reg(sz = sz, r), Field::mem(a)]))): Covers(Encoder::forms, Line(first = first, count = 1, variants = [u], read = Rows::movrsRead)) { Covers::gets(E = Rows::movrsSlots, |w, p| Gets::step(_, Undoes::opSizeOrByte, |sz| Gets::step(_, Undoes::reg, |r| Gets::step(_, Undoes::mem, |a| Gets::pure(_, Done::low(|e| k(w, p, sz, r, a, movrs_low(first, Field::opSizeOrByte(sz).low, Field::addressSize(a.addressSize).low, Head::opcodeKey(w.h), e, movrs_plain(a.addressSize), Picks::one(p).fst)))), Refl()), Refl()), Refl()), Refl()) }
+    theorem movrs({ first: Nat }, { u: Variant }, k: (w: Seen) → Picks(w, first, 1, [u]) → (sz: Size, r: Reg(sz), a: Address) → Field::opSizeOrByte(sz).low == (first % 2) → Done(w, Slots::seq(GetsParts::byteSlots, Slots::seq(Slots::regSlots, Slots::seq(Slots::memSlots, Nil))), x86::Encode::Map::Move::Move::movrs(sz, [Field::opSizeOrByte(sz), x86::Encode::Field::Field::reg(sz = sz, r), Field::mem(a)]), Operands::join([Field::opSizeOrByte(sz), x86::Encode::Field::Field::reg(sz = sz, r), Field::mem(a)]))): Covers(Encoder::forms, Line(
+        first = first,
+        count = 1,
+        variants = [u],
+        read = Rows::movrsRead
+    ))
+    { Covers::gets(E = Rows::movrsSlots, |w, p| Gets::step(_, Undoes::opSizeOrByte, |sz| Gets::step(_, Undoes::reg, |r| Gets::step(_, Undoes::mem, |a| Gets::pure(_, Done::low(|e| k(w, p, sz, r, a, movrs_low(first, Field::opSizeOrByte(sz).low, Field::addressSize(a.addressSize).low, Head::opcodeKey(w.h), e, movrs_plain(a.addressSize), Picks::one(p).fst)))), Refl()), Refl()), Refl()), Refl()) }
 
-    theorem Row_movrsWide: Covers(Encoder::forms, Line(first = 0x48B, count = 1, variants = [Variant(encoding = Encoding::evex, conditions = [When::lengthIn([Length::v128]), When::only64, When::noRep, When::has(Feature::movrs)], tuple = TupleType::unscaled)], read = Rows::movrsRead)) {
+    theorem Row_movrsWide: Covers(Encoder::forms, Line(
+        first = 0x48B,
+        count = 1,
+        variants = [Variant(encoding = Encoding::evex, conditions = [When::lengthIn([Length::v128]), When::only64, When::noRep, When::has(Feature::movrs)], tuple = TupleType::unscaled)],
+        read = Rows::movrsRead
+    ))
+    {
         movrs(|_, p| |case| match case {
             b8 => |_, _, e| by ground(Complete::entry, x86::Encode::Map::Move::Move::movrs, Form::op, Form::map4, Form::onlyIf, GeneralField::wide, Field::opSizeOrByte, Operands::blank, TupleType::unscaled, Rows::movrs, Rows::variant),
             _ => |_, _, _| Done::right([_], Done::entry([(0x48A, Rows::movrs(Nil))], p, Rows::checked.snd.snd.snd))
@@ -273,11 +320,14 @@ namespace Rows {
 
 namespace Done {
     // By hand.
-    theorem withRax_bytes({ w: Seen }, { E: Slots }, { o: Operands }, parts: List<Operands>, r: Operands::join(parts).rep == None, b: ¬(Form::head(w.d, Form(opcode = 0x90, variant = Rows::variant(Encoding::legacy, Nil), operands = Operands::join(parts))).b == 0), h: Done(w, E, Form::op(0x90, Nil, parts), o)): Done(w, E, Form::op(0x90, [When::noRep, When::rexB], parts), o) {
+    theorem withRax_bytes({ w: Seen }, { E: Slots }, { o: Operands }, parts: List<Operands>, r: Operands::join(parts).rep == None, b: ¬(Form::head(w.d, Form(opcode = 0x90, variant = Rows::variant(Encoding::legacy, Nil), operands = Operands::join(parts))).b == 0),
+        h: Done(w, E, Form::op(0x90, Nil, parts), o)): Done(w, E, Form::op(0x90, [When::noRep, When::rexB], parts), o)
+    {
         let f: Form = Form(opcode = 0x90, variant = Variant(encoding = Encoding::legacy, conditions = [When::noRep, When::rexB], tuple = TupleType::unscaled), operands = Operands::join(parts));
         Done(out = |k, seen, x, y, z, t| {
             let pair = h.out(k, seen, x, y, z, t);
-            (f, (Member::head(_), Path::then(Path::along(|x: Option<List<Byte>>| Option::isSome(x), Rows::bytes_rexB(w.d, 0x90, Operands::join(parts), r, b)), Path::carry(|g: Form| Option::isSome(Form::bytes(0, w.d, g)) == true, Rows::only(pair.snd.fst), pair.snd.snd))))
+            (f, (Member::head(_), Path::then(Path::along(|x: Option<List<Byte>>| Option::isSome(x), Rows::bytes_rexB(w.d, 0x90, Operands::join(parts), r, b)),
+                Path::carry(|g: Form| Option::isSome(Form::bytes(0, w.d, g)) == true, Rows::only(pair.snd.fst), pair.snd.snd))))
         })
     }
 
@@ -286,7 +336,9 @@ namespace Done {
         let parts: List<Operands> = [Field::opSize(s), Field::opcodeReg(sz = Size16Up::size(s), r)];
         let sh = Rows::shape(s, r);
         let forms: Bool → Sort = |b| Done(w, E, Form::op(0x90, if b { [When::noRep, When::rexB] } else { Nil }, parts), o);
-        let found: forms(beq(number % 8, 0)) = Basics::by_cases(beq(number % 8, 0), |c| Path::carry(forms, Path::back(c), withRax_bytes(parts, sh.snd.fst, |q| Rows::high(number, n, lt, c, Path::then(Path::back(sh.snd.snd.fst(w.d)), q)), h)), |c| Path::carry(forms, Path::back(c), h));
+        let found: forms(beq(number % 8, 0)) = Basics::by_cases(beq(number % 8, 0),
+            |c| Path::carry(forms, Path::back(c), withRax_bytes(parts, sh.snd.fst, |q| Rows::high(number, n, lt, c, Path::then(Path::back(sh.snd.snd.fst(w.d)), q)), h)),
+            |c| Path::carry(forms, Path::back(c), h));
         Path::carry(|fs: List<Form>| Done(w, E, fs, o), Path::back(sh.fst), found)
     }
 }
@@ -336,7 +388,13 @@ namespace Covers {
     }
 
     // By hand.
-    theorem Row_xchg({ first, count: Nat }, { us: List<Variant> }, n: Rows::notRax(first, count, us) == true, k: Complete::covers(Rows::xchgSlots, first, count, us, Sound::opRows(0x90, Nil)) == true): Covers(Encoder::forms, Line(first = first, count = count, variants = us, read = Rows::xchgRead)) { Covers::gets(E = Slots::seq(Slots::sizeSlots, Slots::seq(GetsParts::opcodeSlots, Nil)), |w, p| Gets::step(_, Undoes::opSize, |s| Gets::bind(_, Gets::Row_numbered(|r, e| Gets::pure(_, Done::left(_, Done::withRax(s, r, |q| Picks::notRax(p, n, Path::then(Path::back(e), q)), Path::carry(|z: Nat| Lt(z, 32), Path::back(e), (GetsParts::joined(w.h.opcode, 0, w.h.b, w.parsed.tidy.b)).fst), Done::entry([(0x90, Rows::variant(Encoding::legacy, Nil))], p, k))))), Refl()), Refl()), Row_xchg_allowed(us)) }
+    theorem Row_xchg({ first, count: Nat }, { us: List<Variant> }, n: Rows::notRax(first, count, us) == true, k: Complete::covers(Rows::xchgSlots, first, count, us, Sound::opRows(0x90, Nil)) == true): Covers(Encoder::forms, Line(
+        first = first,
+        count = count,
+        variants = us,
+        read = Rows::xchgRead
+    ))
+    { Covers::gets(E = Slots::seq(Slots::sizeSlots, Slots::seq(GetsParts::opcodeSlots, Nil)), |w, p| Gets::step(_, Undoes::opSize, |s| Gets::bind(_, Gets::Row_numbered(|r, e| Gets::pure(_, Done::left(_, Done::withRax(s, r, |q| Picks::notRax(p, n, Path::then(Path::back(e), q)), Path::carry(|z: Nat| Lt(z, 32), Path::back(e), (GetsParts::joined(w.h.opcode, 0, w.h.b, w.parsed.tidy.b)).fst), Done::entry([(0x90, Rows::variant(Encoding::legacy, Nil))], p, k))))), Refl()), Refl()), Row_xchg_allowed(us)) }
 }
 
 namespace Rows {

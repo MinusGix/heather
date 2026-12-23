@@ -3,10 +3,7 @@ use std::{fs, path::PathBuf, process::Command};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
-fn binary() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    exe.ancestors().nth(2).unwrap().join(format!("heather{}", std::env::consts::EXE_SUFFIX))
-}
+fn binary() -> PathBuf { env!("CARGO_BIN_EXE_heather").into() }
 
 struct Dir(PathBuf);
 impl Dir {
@@ -62,9 +59,40 @@ fn errors_point_into_the_file_with_and_without_imports() {
 fn a_mistake_in_a_proof_is_named_when_the_library_is_imported() {
     let dir = Dir::new("retry");
     dir.write("main.hthr", "import std::core;\ntheorem t(a, b: Nat): b == a { by rw(nonsense) }\n");
-    let (ok, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", "cache"]);
+    let (ok, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
     assert!(!ok, "{text}");
     assert!(text.starts_with("main.hthr:2:38: error: unknown name `nonsense`"), "{text}");
+}
+
+#[test]
+fn ring_says_how_the_sides_differ() {
+    let dir = Dir::new("ring");
+    let class = "import std::tactic::arith::ring;
+class Number<K> {
+    zero as 0: K, one as 1: K, ofInt: Int → K, neg as -: K → K, add as +: K → K → K, mul as *: K → K → K,
+    same as ≈: K → K → Sort, lt as <: K → K → Sort,
+    laws: RingLaws<K>(MkRingOps(zero, one, ofInt, neg, add, mul), same),
+}
+inst fn number_laws<K: Number>() → RingLaws<K>(MkRingOps(K.zero, K.one, K.ofInt, K.neg, K.add, K.mul), K.same) { K.laws }
+";
+    let lib = format!("{ROOT}/lib");
+    let run = |theorem: &str| {
+        dir.write("main.hthr", &format!("{class}{theorem}"));
+        dir.check(&["main.hthr", "--root", &lib, "--cache", &format!("{ROOT}/target/k1-cache")])
+    };
+    let (ok, text) = run("theorem a<K: Number>(x, y: K): (x + y) * (x - y) ≈ x * x - y * y { by ring }
+        theorem b<K: Number>(a, b, x, y: K, h: a * x ≈ 1, g: b * y ≈ 1): b * a * (x - y) ≈ b - a { by ring(h, g) }
+        theorem c<K: Number>(x, y, z: K, h: x ≈ y, g: x ≈ z): y ≈ z { by ring(h, g) }
+        theorem d<K: Number>(x: K, f: K → K): f(x) * x + 0 ≈ x * f(x) { by ring }");
+    assert!(ok, "{text}");
+    for (theorem, reason) in [
+        ("theorem a<K: Number>(x, y: K): x * y ≈ y { by ring }", "the two sides differ by x * y - y"),
+        ("theorem a<K: Number>(x, y: K, h: x ≈ y): x * x ≈ y { by ring(h) }", "the two sides differ by"),
+        ("theorem a<K: Number>(x, y: K, h: x < y): x ≈ y { by ring(h) }", "ring takes proofs of equations like the goal, and this proves `x < y`"),
+    ] {
+        let (ok, text) = run(theorem);
+        assert!(!ok && text.contains(reason), "{theorem}: {text}");
+    }
 }
 
 #[test]
@@ -124,11 +152,11 @@ fn running_out_of_fuel_is_not_a_rejection() {
 #[test]
 fn omega_and_holes_use_source_names() {
     let dir = Dir::new("omega");
-    let cache = dir.0.join("cache");
+    let cache = format!("{ROOT}/target/k1-cache");
     let root = format!("{ROOT}/lib");
     let run = |source: &str| {
         dir.write("main.hthr", source);
-        let (ok, text) = dir.check(&["main.hthr", "--root", &root, "--cache", cache.to_str().unwrap()]);
+        let (ok, text) = dir.check(&["main.hthr", "--root", &root, "--cache", &cache]);
         assert!(!ok);
         assert!(!text.contains('#'), "{text}");
         text
@@ -139,6 +167,27 @@ fn omega_and_holes_use_source_names() {
     assert!(text.ends_with("goal: low < high + 1\ncontext:\n  low: Nat\n  high: Nat\n  h: low < high\n"), "{text}");
     let text = run("import std::num;\ntheorem t: 2 * 3 == 6 = Refl();");
     assert!(text.contains("goal: 2 * 3 == 6\nNat `*` does not compute here. Use `by ring`"), "{text}");
+}
+
+#[test]
+fn a_bad_literal_says_what_is_wrong() {
+    let dir = Dir::new("literals");
+    let cache = format!("{ROOT}/target/k1-cache");
+    let root = format!("{ROOT}/lib");
+    for (literal, reason) in [
+        (r#""a\q""#, "unknown escape in this literal"),
+        (r#""\xff""#, r"`\x` above 7F is a byte and not a character: write `\u{..}`"),
+        (r#""\u{D800}""#, "this code is not a character"),
+        ("b'é'", r"a byte literal holds ASCII characters and `\x` escapes"),
+        (r#"b"\u{41}""#, "unknown escape in this literal"),
+    ] {
+        dir.write("main.hthr", &format!("import std::text::string;\nimport std::data::bitvec::core;\nfn x → String {{ {literal} }}"));
+        let (ok, text) = dir.check(&["main.hthr", "--root", &root, "--cache", &cache]);
+        assert!(!ok && text.starts_with(&format!("main.hthr:3:17: error: {reason}\n")), "{text}");
+    }
+    dir.write("main.hthr", "fn x → Unit { \"a\" }");
+    let (ok, text) = dir.check(&["main.hthr", "--root", &root, "--cache", &cache]);
+    assert!(!ok && text.contains("this literal needs the library's `Char`: import std::text::string"), "{text}");
 }
 
 #[test]
@@ -160,4 +209,342 @@ fn help_covers_every_command() {
     }
     let (code, text) = run(&["check", "--frobnicate", "x.hthr"]);
     assert!(code != Some(0) && text.contains("--frobnicate") && text.contains("heather check --help"), "{text}");
+}
+
+#[test]
+fn a_measure_says_why_it_was_refused() {
+    let dir = Dir::new("measure");
+    let run = |source: &str| {
+        dir.write("main.hthr", source);
+        let (ok, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+        assert!(!ok, "{source}: {text}");
+        text
+    };
+    for (body, reason) in [
+        // The arm without the call is the one that knows `0 < i`.
+        ("if 0 < i { 0 } else { f(i - 1) }", "decreases proof failed for `f`: omega: counterexample to "),
+        // The test is about something else.
+        ("if i == 3 { 0 } else { f(i - 1) }", "decreases proof failed for `f`: omega: counterexample to "),
+        ("if i == 3 || 5 < i || i < 2 { f(i - 1) } else { 0 }", "decreases proof failed for `f`: omega: counterexample to "),
+        ("let g = f; 0", "recursive reference to `f` must be directly called"),
+        ("if i != 0 { f() } else { 0 }", "recursive call to `f` is missing the argument `i`"),
+    ] {
+        let text = run(&format!("import std::core;\nfn f(i: Nat) → Nat decreases i {{ {body} }}"));
+        assert!(text.starts_with("main.hthr:2:") && text.contains(reason), "{body}: {text}");
+    }
+    let text = run("import std::core;\naxiom P: Sort;\nfn f(i: Nat) → Nat decreases i { if P { f(i - 1) } else { 0 } }");
+    assert!(text.contains("this proposition has no `Decide` instance, so it can't be tested: P"), "{text}");
+    dir.write("bare.hthr", "fn f(i: Nat) → Nat decreases i { if 0 < i { f(i - 1) } else { 0 } }");
+    let text = dir.check(&["bare.hthr", "--cache", "cache"]);
+    assert!(!text.0 && text.1.contains("Add `import std::core;`"), "{}", text.1);
+}
+
+#[test]
+fn loops_compute_and_have_equations() {
+    let dir = Dir::new("loops");
+    dir.write("main.hthr", include_str!("loops.hthr"));
+    let (ok, text) = dir.check(&["main.hthr", "--deny-axioms", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+    assert!(ok, "{text}");
+}
+
+#[test]
+fn a_loop_says_why_it_was_refused() {
+    let dir = Dir::new("loop");
+    let library = [&format!("{ROOT}/lib"), &format!("{ROOT}/target/k1-cache")];
+    let run = |source: &str| {
+        dir.write("main.hthr", source);
+        let (ok, text) = dir.check(&["main.hthr", "--root", library[0], "--cache", library[1]]);
+        assert!(!ok, "{source}: {text}");
+        text
+    };
+    for (body, reason) in [
+        // The measure goes up, or the test doesn't bound it.
+        ("while x != 0 decreasing x { x = Succ(x); }", "while decrease proof failed: omega: counterexample to "),
+        ("while x == 3 decreasing y { x = x - 1; }", "while decrease proof failed: omega: counterexample to "),
+        // One arm leaves the measure as it was.
+        ("while 0 < x decreasing x { if y == 0 { x = x - 1; } else { y = 0; } }", "while decrease proof failed: omega: counterexample to "),
+        // The distance is found, and doesn't go down.
+        ("while 0 < x { x = x + 1; }", "nothing shows that this loop ends: counterexample to "),
+        ("while x < y { }", "nothing shows that this loop ends: counterexample to "),
+        ("while x == 3 { x = x - 1; }", "nothing in this condition is a distance that could go down"),
+        ("while f(x) decreasing x { x = x - 1; }", "no `Decide` instance"),
+        ("for i in 3 { i = 1; }", "local var"),
+        ("for i in true { x = i; }", "`for` can't go over `Bool`. It takes a number, a list, or a type with an instance of `Operator::Count`"),
+        ("for i in 2 { let wrong: i == 0 = Refl(); }", "`Refl()` proves an equality only when both sides compute to the same value"),
+    ] {
+        let source = format!("import std::core;\naxiom f(n: Nat): Sort;\nfn g(a, b: Nat) → Nat {{\n    var x = a; var y = b;\n    {body}\n    x\n}}");
+        let text = run(&source);
+        assert!(text.starts_with("main.hthr:5:") && text.contains(reason), "{body}: {text}");
+    }
+    // A loop in a function with a measure.
+    for (body, reason) in [
+        ("while f > 0 decreasing x { x = x - 1; }", "recursive reference to `f` must be directly called"),
+        ("while x > 0 decreasing f { x = x - 1; }", "recursive reference to `f` must be directly called"),
+        ("while x > 0 decreasing x { x = f; }", "recursive reference to `f` must be directly called"),
+        ("for f in f { x = f; }", "recursive reference to `f` must be directly called"),
+        ("for i in n { x = f(i); }", "this loop calls `f` with a value that changes in the loop, so the equation `f_eq` can't be proved."),
+        ("for i in n { x = f(n); }", "decreases proof failed for `f`: omega: counterexample to "),
+    ] {
+        let text = run(&format!("import std::core;\nfn f(n: Nat) → Nat decreases n {{ var x = n; {body} x }}"));
+        assert!(text.starts_with("main.hthr:2:") && text.contains(reason), "{body}: {text}");
+    }
+    let text = run("import std::core;\nnamespace f { fn loop() → Nat { 0 } }\nfn f(n: Nat) → Nat { for i in n { } n }");
+    assert!(text.contains("main.hthr:3:") && text.contains("the loop here is declared as `f::loop`, but this module already declares that name"), "{text}");
+    dir.write("bare.hthr", "fn f(n: Nat) → Nat { var x = 0; for i in n { x = i; } x }");
+    let text = dir.check(&["bare.hthr", "--cache", "cache"]);
+    assert!(!text.0 && text.1.contains("Add `import std::"), "{}", text.1);
+}
+
+#[test]
+fn ownership_words_are_refused() {
+    let dir = Dir::new("ownership");
+    let run = |source: &str| {
+        dir.write("main.hthr", source);
+        dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")])
+    };
+    let twice = |word: &str| run(&format!(
+        "import std::core;\nimport std::data::list::core;\n{word}fn twice(xs: List<Nat>) → Pair<List<Nat>, List<Nat>> {{ MkPair(xs, xs) }}"));
+    for word in ["owned", "runtime"] {
+        let (ok, text) = twice(&format!("{word} "));
+        assert!(!ok && text.starts_with(&format!("main.hthr:3:1: error: `{word} fn` is not supported: ownership is not checked yet. Write `fn`")), "{text}");
+        // Also with a measure, and in a namespace.
+        let (ok, text) = run(&format!("namespace A {{\n{word} fn f(n: Nat) → Nat decreases n {{ match n {{ Zero => 0, Succ(k) => f(k) }} }}\n}}"));
+        assert!(!ok && text.starts_with(&format!("main.hthr:2:1: error: `{word} fn` is not supported")), "{text}");
+    }
+    let (ok, text) = twice("");
+    assert!(ok, "{text}");
+}
+
+#[test]
+fn lending_computes() {
+    let dir = Dir::new("lending");
+    dir.write("main.hthr", include_str!("lending.hthr"));
+    let (ok, text) = dir.check(&["main.hthr", "--deny-axioms", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+    assert!(ok, "{text}");
+}
+
+/// Each refusal names its reason, at the place in the source that has to change.
+#[test]
+fn lending_says_why_it_was_refused() {
+    let known = "import std::core;
+struct App { log: Nat, out: Nat }
+struct Deep { app: App, n: Nat }
+record Even { n: Nat, twice: Nat, even: twice == n + n }
+class Write<W> { write: &mut W → Nat → Unit }
+fn bump(x: &mut Nat) { x = x + 1; }
+fn next(x: &mut Nat) → Nat { let old = x; x = x + 1; old }
+fn both(x: &mut Nat, k: Nat, y: &mut Nat) { x = x + k; y = y + k; }
+fn mixed(a: &mut App, n: &mut Nat) { }
+fn plain(n: Nat) → Nat { n }
+fn App::note(self: &mut App) { bump(&mut self.log); }
+";
+    // The source, where the message points, and what it says.
+    let refused = [
+        // Places that overlap.
+        ("fn f(n: &mut Nat) { both(&mut n, 1, &mut n); }", "n); }", "one call can't lend `n` twice"),
+        ("fn f(d: &mut Deep) { mixed(&mut d.app, &mut d.app.log); }", "d.app.log", "can't lend both `d.app` and `d.app.log`, since `d.app.log` is part of `d.app`"),
+        ("fn f(d: &mut Deep) { mixed(n = &mut d.app.log, a = &mut d.app); }", "d.app.log", "can't lend both `d.app` and `d.app.log`"),
+        // What isn't a place, or can't change.
+        ("fn f(n: Nat) { bump(&mut n); }", "n); }", "`n` can't be lent, since it isn't `mut`. Copy it with `let mut n = n;`"),
+        ("fn f(n: Nat) { let m = n; bump(&mut m); }", "m); }", "Declare it with `let mut m`"),
+        ("fn f(n: Nat) { bump(&mut 5); }", "5", "only a variable or a field of one can be lent"),
+        ("fn f(xs: &mut List<Nat>) { bump(&mut xs[0]); }", "xs[0]", "an element can't be lent yet"),
+        ("fn f(n: &mut Nat) { bump(&mut n.nope); }", "nope", "`nope` can't be lent: only a record has fields that can change"),
+        ("fn f(a: &mut App) { bump(&mut a.nope); }", "nope", "unknown field `nope` on `App`"),
+        ("fn f(p: &mut Sigma(|n: Nat| n == 3)) { bump(&mut p.fst); }", "p.fst", "the first part can't be lent by itself, since the type of the second depends on it"),
+        ("fn f(e: &mut Even) { bump(&mut e.twice); }", "e.twice", "`twice` can't be lent by itself, since `even` of `Even` says something about it"),
+        ("fn f(n: Nat) { bump(&mut nope); }", "nope", "unknown name `nope`"),
+        ("fn f(n: &mut Nat) { nope(&mut n); }", "nope", "unknown name `nope`"),
+        ("fn f(n: &mut Nat) → Nat { let p = &mut n; 1 }", "&mut n; 1", "`&mut` goes on an argument of a call"),
+        // The call and the function have to agree.
+        ("fn f(n: &mut Nat) { both(&mut n, 1, n); }", "n); }", "`both` changes `y`, so lend it: write `&mut n`"),
+        ("fn f(n: &mut Nat) { both(&mut n, 1, 2); }", "2", "`both` changes `y`, so this has to be a variable or a field of one"),
+        ("fn f(n: &mut Nat) { both(&mut n, &mut n, &mut n); }", "&mut n, &mut n); }", "`both` doesn't change `k`. Write it without `&mut`"),
+        ("fn f(n: &mut Nat) → Nat { plain(&mut n) }", "&mut n) }", "`plain` takes nothing as `&mut`"),
+        ("fn f(g: Nat → Nat) { let mut n = 1; g(&mut n); }", "&mut n); }", "`g` is a value here, and only a `fn` or a field says what it changes"),
+        ("fn f(n: &mut Nat) { both(&mut n, 1); }", "both(", "this call of `both` lends nothing for `y`"),
+        ("inductive Unit { one } fn f(n: &mut Nat) → Unit { }", "fn f", "`Unit` as the result of a function with `&mut` has to be the built-in one"),
+        // Nothing that comes back is lost.
+        ("fn f(n: &mut Nat) { bump(n); }", "bump(n)", "this call returns the new value of `x`, which would be lost here"),
+        ("fn f(n: &mut Nat) { next(&mut n); }", "next(", "`next` also gives an answer, which would be lost here"),
+        ("fn f(n: &mut Nat) { plain(n); }", "plain(", "`plain` changes nothing that is lent to it"),
+        // When it runs.
+        ("fn f(n: &mut Nat) → Nat { n + next(&mut n) }", "n + next", "`n` is read here before a call in the same statement changes it"),
+        ("fn f(n: &mut Nat, b: Bool) → Bool { b && next(&mut n) == 0 }", "n) == 0", "`n` can't be changed here, since this may run later, more than once or not at all"),
+        ("fn f(n: &mut Nat) → Nat → Nat { |k| next(&mut n) }", "n) }", "`n` can't be changed here"),
+        ("fn f(n: &mut Nat) { while 0 < next(&mut n) decreases n { n = n - 1; } }", "0 < next", "the condition of a loop can't change `n`"),
+        ("fn f(b: Bool, n: &mut Nat) → Nat { let r = if b { next(&mut n) } else { 0 }; r + 1 }", "if b", "this gives a value and also changes `n`. Write the type of the value"),
+        // Methods.
+        ("fn f(a: App) { a.note(); }", "a.note", "`a` can't be lent, since it isn't `mut`"),
+        ("fn f(a: App) { App(log = 1, out = 2).note(); }", "App(log", "`note` changes the value before the dot, so that has to be a variable or a field of one"),
+        ("fn f<W: Write>(w: W) { w.write(3); }", "w.write", "`w` can't be lent, since it isn't `mut`"),
+        ("fn f<W>(inst to: Write<W>, w: &mut W) { to.write(w, 3); }", "to.write", "this call returns the new value of what it takes"),
+        // Where `&mut` may stand.
+        ("fn f(mut n: &mut Nat) { }", "&mut Nat", "leave out the `mut` before it"),
+        ("fn f(n: &mut Nat := 3) { }", "n: &mut", "a `&mut` parameter has no default"),
+        ("fn f(implicit n: &mut Nat) { }", "&mut Nat", "only an explicit parameter can be `&mut`"),
+        ("theorem f(n: &mut Nat): n == n { Refl() }", "&mut Nat", "only a `fn` takes `&mut`"),
+        ("axiom f(n: &mut Nat): n == n;", "&mut Nat", "only a `fn` takes `&mut`"),
+        ("fn f(n: Nat) → &mut Nat { n }", "&mut Nat", "`&mut` isn't part of a type here"),
+        ("fn f(g: (&mut Nat) → Nat) { }", "(&mut Nat)", "`&mut` isn't part of a type here"),
+        ("fn f(n: Nat) → Nat { let g = |m: &mut Nat| m; n }", "&mut Nat", "`&mut` goes on a parameter of a `fn`"),
+        // Statements and proofs of theorems go by the same rules.
+        ("theorem f(n: Nat): both(&mut n, 1, &mut n); n == n { Refl() }", "n); n == n", "one call can't lend `n` twice"),
+        ("theorem f(n: Nat): next(&mut n); n == n { Refl() }", "next(", "`next` also gives an answer"),
+        ("theorem f(n: Nat): let m = n; bump(&mut m); m == n { Refl() }", "m); m", "Declare it with `let mut m`"),
+        ("theorem f(n: Nat): n == next(&mut n) { Refl() }", "n == next", "`n` is read here before"),
+        ("theorem f(n: Nat): n == n → next(&mut n) == 1 { |_| Refl() }", "n) == 1", "`n` can't be changed here"),
+        ("theorem f(a: App): bump(&mut a.log); bump(a.out); a == a { Refl() }", "bump(a.out)", "this call returns the new value of `x`"),
+        ("theorem f(n: Nat): n == n { both(&mut n, 1, &mut n); Refl() }", "n); Refl", "one call can't lend `n` twice"),
+        ("theorem f(n: Nat): n == n { let m = n; bump(&mut m); Refl() }", "m); Refl", "Declare it with `let mut m`"),
+        ("theorem f(n: Nat): { bump(&mut n); } { Refl() }", "{ bump", "expected a claim after these statements"),
+        ("theorem f(n: Nat): bump(&mut n);", "", "expected a proof in place of `;`, or a claim after it"),
+    ];
+    let dir = Dir::new("lend");
+    let line = known.lines().count() + 1;
+    std::thread::scope(|scope| for part in 0..4 {
+        let (dir, refused) = (&dir, &refused);
+        scope.spawn(move || for (i, (source, at, reason)) in refused.iter().enumerate().filter(|(i, _)| i % 4 == part) {
+            let file = format!("refused{i}.hthr");
+            dir.write(&file, &format!("{known}{source}"));
+            let (ok, text) = dir.check(&[&file, "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+            assert!(!ok && text.contains(reason), "{source}: {text}");
+            // From the end, since the text can come before the place too.
+            let column = source.rfind(at).map(|at| source[..at].chars().count() + 1).unwrap();
+            assert!(text.starts_with(&format!("{file}:{line}:{column}: error: ")), "{source}: {column}: {text}");
+        });
+    });
+}
+
+/// A caller in another file has only the interface to go by, fresh or from the cache.
+#[test]
+fn a_module_says_what_it_lends() {
+    let dir = Dir::new("lends");
+    let library = "struct App { log: Nat, out: Nat }
+class Write<W> { write: &mut W → Nat → Unit }
+fn bump(x: &mut Nat) { x = Succ(x); }
+fn App::note(self: &mut App) { bump(&mut self.log); }
+fn twice<W>(inst to: Write<W>, w: &mut W) { w.write(3); w.write(4); }
+";
+    dir.write("lib.hthr", library);
+    dir.write("main.hthr", "import lib;
+fn use<W: Write>(app: &mut App) { app.note(); bump(&mut app.out); }
+fn more<W: Write>(w: &mut W) { twice(&mut w); w.write(5); }
+theorem used<W>(inst to: Write<W>, w: W): let was = w; more(&mut w); w == to.write(to.write(to.write(was, 3), 4), 5) { Refl() }
+");
+    for _ in 0..2 {
+        let (ok, text) = dir.check(&["main.hthr", "--cache", "cache"]);
+        assert!(ok, "{text}");
+    }
+    // The type of `bump` stays the same, but what it says about callers doesn't.
+    dir.write("lib.hthr", &library.replace("fn bump(x: &mut Nat) { x = Succ(x); }", "fn bump(x: Nat) → Nat { Succ(x) }").replace("bump(&mut self.log)", "self = App(log = bump(self.log), out = self.out)"));
+    let (ok, text) = dir.check(&["main.hthr", "--cache", "cache"]);
+    assert!(!ok && text.contains("`bump` takes nothing as `&mut`"), "{text}");
+}
+
+/// Goals look like the source they came from. The left column of the table in
+/// `docs/elaborator/small-elaborator-design.md` §5 is what they looked like.
+#[test]
+fn goals_print_as_source() {
+    let dir = Dir::new("goals");
+    let shows = |params: &str, statement: &str, goal: &str| {
+        dir.write("main.hthr", &format!("import std::core;\nimport std::num::nat;\nimport std::data::list::list;\nimport std::text::string;\nimport std::word;
+            struct App {{ log: Nat, out: Nat }}
+            fn twice(a: App) -> App {{ a with {{ log = a.log + a.log }} }}
+            fn sum(n: Nat) -> Nat {{ let mut t = 0; let mut i = 0; while i < n decreases n - i {{ t = t + i; i = i + 1; }} t }}
+            theorem t({params}): {statement} {{ ?goal }}"));
+        let (ok, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+        assert!(!ok, "{text}");
+        let shown = text.lines().find_map(|line| line.strip_prefix("goal: ")).unwrap_or_else(|| panic!("{statement}: {text}"));
+        assert_eq!(shown, goal, "{statement}");
+    };
+    // Each is written as it should be shown, except where a goal says more.
+    for (params, statement) in [
+        ("a: App", "twice(a).log == 7"),
+        ("a: App", "(a with { log = 3 }).out == a.out"),
+        ("n: Nat", "(if n < 3 { 1 } else { 2 }) == 1"),
+        ("a, b: Nat", r#"(if a == b && !(a <= b) { "x" } else { "y" }) == "x""#),
+        ("n: Nat", "(match n { 0 => 1, Succ(k) with (ih) => ih + k }) == n"),
+        ("s: String", r#"s == "Hi""#),
+        ("s: String", r#"s == "a\n\"b\"" -> 'x' == '\''"#),
+        ("n, i, t: Nat", "Loop::run(sum::loop(n), (t, i)) == Loop::run(sum::loop(n), (i, t))"),
+        ("xs: List<Nat>", "append([1, 2, 3], xs) == Nil"),
+        ("a, b: Nat", "(a, b) == (b, a)"),
+        ("P: Nat -> Type, Q: Nat -> Type", "(P(3) ↔ Q(3)) -> (∃ x: Nat, P(x)) -> 1 != 2"),
+        ("a, b, c: Nat", "a * (b + c) - 1 <= a - (b - c)"),
+        ("b: Bool", "(if false { 1 } else { 2 }) == 1"),
+        ("a, b: Nat", "mul(a, b) == a * b"),
+        ("a, b: u8", "a + 1 == b * 2 - 3"),
+        ("a, b: u64", "a & 255 == b >> 8"),
+        ("n: u64", "n.toNat() < 9 -> n < 9"),
+        ("xs: List<u8>, i: u64, h: i.toNat() < len(xs), b: u8", "(if xs[i] < b { 1 } else { 2 }) == 1"),
+    ] { shows(params, statement, statement) }
+    shows("xs: List<Nat>", "(match xs { Nil => 0, Cons(x, r) => x }) == 0", "(match xs { Nil => 0, Cons(x, _) => x }) == 0");
+    shows("n: Nat", "(|x: Nat| x + 1) == (|x: Nat| 1 + x)", "(|x: Nat| x + 1) == (|x| 1 + x)");
+    // A cut is visible.
+    let long = (100..400).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
+    shows("xs: List<Nat>", &format!("xs == [{long}]"), "xs == [100, 101, 102, 103, 104, 105, 106, 107, …]");
+}
+
+/// A type found in two places is called what both agree on, in either order.
+#[test]
+fn two_names_of_a_type_meet_in_the_plainer_one() {
+    let dir = Dir::new("plainer");
+    for (one, other, met) in [
+        ("Word", "Word", "Word"),
+        ("Word", "BitVec(64)", "BitVec(64)"),
+        ("Word", "Address", "BitVec(64)"),
+        ("Words", "List<Word>", "List<Word>"),
+        ("Words", "List<BitVec(64)>", "List<BitVec(64)>"),
+        ("List<Address>", "Words", "List<BitVec(64)>"),
+    ] {
+        for (one, other) in [(one, other), (other, one)] {
+            dir.write("main.hthr", &format!("import std::core;\nimport std::num;\nimport std::data::bitvec;\nimport std::data::list::list;
+                fn Word -> Type {{ BitVec(64) }}\nfn Address -> Type {{ BitVec(64) }}\nfn Words -> Type {{ List<Word> }}
+                fn two<A>(x: A, y: A) -> Pair<A, A> {{ MkPair(x, y) }}
+                fn t(z: {one}, w: {other}) -> Nat {{ let r = two(z, w); ?goal }}"));
+            let (_, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+            assert!(text.contains(&format!("  r: Pair<{met}, {met}>\n")), "{one} and {other}: {text}");
+        }
+    }
+}
+
+/// A rule applies whatever a type is called, but not to another type.
+#[test]
+fn a_rule_for_another_type_does_not_apply() {
+    let dir = Dir::new("other-type");
+    let refused = |tactic: &str| {
+        dir.write("main.hthr", &format!("import std::core;\nimport std::num;\nimport std::data::bitvec;
+            fn Word -> Type {{ BitVec(64) }}\nfn Half -> Type {{ BitVec(32) }}
+            axiom size(A: Type): Nat;\ntheorem t(h: size(Word) == 3): Succ(size(Half)) == 4 {{ by {tactic} }}"));
+        let (ok, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+        assert!(!ok, "{text}");
+        text
+    };
+    let text = refused("rw(h)");
+    assert!(text.contains("left residual Succ(size(Half)) == 4"), "{text}");
+    let text = refused("simp(h)");
+    assert!(text.contains("simp could not prove the equality (Succ(size(Half)) == 4)"), "{text}");
+}
+
+/// Terms that differ only in a hidden argument are printed with it.
+#[test]
+fn what_differs_is_shown() {
+    let dir = Dir::new("differs");
+    let same = "inductive Tag<A> { Mark }\nfn weigh<A>(x: Tag<A>) -> Nat { 0 }\ninductive Bool { True, False }\n";
+    let text = dir.refused(&format!("{same}fn f -> weigh::<Nat>(Mark) == weigh::<Bool>(Mark) {{ ?goal }}"));
+    assert!(text.contains("goal: weigh(Mark<Nat>) == weigh(Mark<Bool>)\n"), "{text}");
+    let text = dir.refused("inductive Bool { True, False }\naxiom size<A>: Nat;\naxiom P(n: Nat): Type;\naxiom p: P(size<Nat>);\nfn f -> P(size<Bool>) { p }");
+    assert!(text.contains("expected: P(size<Bool>)\n   found: P(size<Nat>)\n"), "{text}");
+}
+
+/// Two variables with one name can't be told apart by it.
+#[test]
+fn a_hidden_name_is_marked() {
+    let dir = Dir::new("hidden");
+    let text = dir.refused("fn f(n: Nat, p: Id(Nat, n, 0)) -> Id(Nat, n, 0) { let n = p; ?goal }");
+    assert!(text.ends_with("goal: n✝ == 0\ncontext:\n  n✝: Nat\n  p: n✝ == 0\n  n: n✝ == 0\n"), "{text}");
+    // One that nothing shown is about is left out.
+    let text = dir.refused("fn f(n: Nat) -> Nat { let n = 1; ?goal }");
+    assert!(text.ends_with("goal: Nat\ncontext:\n  n: Nat\n"), "{text}");
 }

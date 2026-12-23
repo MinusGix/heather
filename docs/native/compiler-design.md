@@ -1,17 +1,18 @@
 # The native compiler
 
 This is the main reference for Heather's compiler to x86-64. Part 1 is the whole
-design on two pages. Part 2 has a section for each piece, to be filled in as we
-settle it. Part 3 has the order of work and the open questions.
+design in short. Part 2 has a section for each piece. Part 3 has the order of work
+and the open questions.
 
 Each section in Part 2 is marked:
 
 - **Agreed**: Minus has decided it.
-- **Proposed**: my recommendation, not yet discussed in detail.
+- **Proposed**: a recommendation that is still to be discussed.
 - **Open**: needs a decision or an experiment first.
 
-Status on 2026-12-22: nothing here is built yet, except the machine model, `bv_decide`
-and a [checked sketch](../../examples/compiler-sketch/sketch.hthr) of the central ideas.
+Status on 2026-12-22: the machine model and `bv_decide` are done. The central ideas are
+checked in Heather in [a sketch](../../examples/compiler-sketch/sketch.hthr) of about
+1,400 lines. The compiler itself isn't built yet.
 
 ---
 
@@ -33,7 +34,7 @@ There is **one path**. Every program takes all of it.
 
 ```
   a Heather function
-        │   reading it: tied to the function by proof
+        │   reading it: tied to the function by proof (§7)
         ▼
   the intermediate language (§6)  ◀──┐
         │                            │ optimizations (§9)
@@ -41,15 +42,16 @@ There is **one path**. Every program takes all of it.
         ├────────────────────────────┘
         │   choosing registers, stack slots and instructions (§10)
         ▼
-  x86-64 instructions
-        │   Rattle's encoder (§11)
+  x86-64 instructions (§11)
+        │   Rattle's encoder
         ▼
   the bytes in the file (§12)
 ```
 
 The previous compiler had two front ends and two intermediate languages, and one of
 each stayed long after it should have gone. We don't start a second one here. A new
-kind of program extends this path, or it waits.
+kind of program extends this path, or it waits. Small languages for one purpose, such as
+regular expressions, end in this one (§15).
 
 ## 3. The ideas that carry it
 
@@ -61,30 +63,28 @@ means or which compiler it goes through.
 for each program, and no part of the compiler is trusted because it is written in Rust.
 
 **Every result carries its proof.** A pass doesn't return a new program. It returns a
-new program *together with* a proof that it computes whatever the old one did. The
-next stage never has to ask whether to believe it.
-
-**There are two ways to get that proof, and one type for both.**
+new program *together with* a proof that it does what the old one did. The next stage never
+has to ask whether to believe it. There are two ways to get that proof, and one type for both:
 
 | | Proved algorithm | Tested suggestion |
 | --- | --- | --- |
-| How | prove once that the algorithm's result is always right | anything suggests a result, and a proved test accepts or refuses it |
+| How | prove once that the algorithm is always right | anything suggests a result, and a proved test accepts or refuses it |
 | Test on each program | none | yes |
 | Can it fail? | no, that is part of what is proved | yes, and then the old program is kept |
-| Good for | what we ship: rewriting, removing dead code, register choice | solvers, experiments, expensive searches |
+| Good for | what we ship | solvers, experiments, expensive searches |
 
-The rest of the compiler can't tell them apart. A tested pass can become a proved one
-later without changing anything around it. A guess about *speed* never needs a proof
-in either case: a bad cost estimate gives slower code, not wrong code.
+A test at run time is one more kind of proof. We want most methods simply proved.
 
 **An optimization is a theorem.** Someone who knows a type's algebra states an equation,
 proves it, and marks it. The compiler then uses it everywhere, including in other
-people's programs. Many of them are one line, with `bv_decide` as the proof.
+people's programs.
 
-**The intermediate language means what the source says, by computing.** Its meaning is
-a Heather function that reduces to the original. Relating the two should then need no
-real proof. This is the part that was most painful before, and
-[the sketch shows it working](#7-reading-a-function).
+**Values, not addresses.** A buffer is a value in the intermediate language, and so is the
+outside world. Addresses appear where the program meets the machine, or inside a data
+representation that someone designed to use them.
+
+**Representation is separate from proof.** A `Nat` can be a machine word, or many. A tree can
+be packed into tagged pointers. The proofs about the function don't change.
 
 ## 4. What a user can rely on
 
@@ -97,8 +97,10 @@ For a function `f` that is exported to C, the final theorem should say:
 
 "Every" matters. Rattle's machine is a relation: several outcomes may be allowed at
 one step, for example for a flag that the manuals leave undefined. The previous
-theorem said that a good run *exists*. That was enough for a machine with one possible
-run, and would be too weak here.
+theorem said that a good run *exists*, which would be too weak here.
+
+A function that needs memory without a known limit, such as one on large `Nat`s, gets one more
+outcome: it may stop because memory ran out. That is visible in its theorem (§5).
 
 What still has to be trusted is [listed in one place](../trust-base.md): the kernel,
 the machine model, the statement itself, and whatever loads the file. The compiler,
@@ -108,147 +110,331 @@ its optimizer, the solver and GCC aren't on that list.
 
 # Part 2: the pieces
 
-## 5. The source
+## 5. The source, and numbers
 
-**Agreed:** ordinary functions, one front end.
+**Agreed:** ordinary functions, one front end, and the four ways to use numbers below.
 
 **Which functions compile.** Any function whose types have a machine representation and
 whose recursion the compiler can turn into loops or calls. Proofs and types are erased.
 A function outside that is refused, and the message names the first expression at fault.
 
-**Asking for code (open).** The simplest answer is that nothing in the source changes, and
+**Asking for code (agreed for the first version).** Nothing in the source changes, and
 `heather build file.hthr --export f` works for any function. A library also wants to
-publish code that others call. I lean towards a value `Compiled(f)` that a library can
-export like any other definition, and no new kind of `fn`.
+publish code that others call. I lean towards a value `Compiled(f)` that a library can export
+like any other definition, and no new kind of `fn`.
 
-**Representations (proposed).** A spec type and its layout in memory stay separate, as
-in [the earlier design](datarepr-design.md). `Nat` is the important case, since no
-register holds every number. There are three honest ways out:
+**Numbers.** `Nat` has no largest value, and no register holds every number. There are four
+ways to write a program, and the compiler never silently wraps in any of them:
 
-- The source uses `u64` or another word type.
-- The source uses `Nat` and there is a proof that the values fit.
-- `Nat` is given a multi-word representation.
+| You write | You get |
+| --- | --- |
+| `u64` and the like. **Most code should.** | machine words |
+| `Nat`, with a proof that the values fit | machine words. Theorems about `Nat` apply without translation |
+| any type that behaves like a number | words or `Nat`, chosen by the caller, with one proof for all |
+| `Nat`, with no limit | our own large numbers, which may run out of memory |
 
-The compiler never silently wraps.
+*The second and fourth are one mechanism.* A value has a representation: a layout, and a
+relation between what is stored and what it means. The compiler starts from the general one for
+`Nat` and uses a word wherever a range fact allows it (§9). So a proof that a value fits is
+not special syntax. It is a fact that the optimizer finds, like any other.
 
-**What the elaborator must do first.** Trying ordinary code for the sketch turned these up:
+*The first* works. With `import std::word;` this is a program, and [`by read`](#7-reading-a-function) makes code for it with no proof
+about the code:
 
-- `while`, and recursion that is really a loop, should become the library's one loop
-  ([`Loop`](../../lib/std/core/loop.hthr), [issue](../../issues/while-to-library-loop.md)).
-  It already has an unfolding equation and an invariant rule. Today `while` becomes something else, with neither available by name.
-- A function with `decreases` can't use a plain `if` in its body
-  ([issue](../../issues/decreases-plain-if-body.md)).
-- `owned fn` and `runtime fn` are accepted and ignored. They should be refused until
-  they mean something ([issue](../../issues/owned-fn-ignored.md)).
+```heather
+fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut i = 0;
+    while i < n && xs[i] != c { i := i + 1; }
+    i
+}
+```
+
+`x + y` is `BitVec::add(x, y)` and wraps as that is defined. A number that doesn't fit its width is refused. That `xs[i]` is in
+range and that the loop ends are found by `omega`, which gets facts about words from theorems (`register omega`).
+The operators come from small classes ([operators.hthr](../../lib/std/num/operators.hthr)), one or a few operators each. The term that is left is what the
+instance says, so neither the reader nor a proof meets the class. A user's own type can have the same operators, numbers, `xs[i]` and `for`.
+
+*The third* has two halves. The operator classes are the first: a program over any type that has them. The second is
+one proof for all of them. [`NatArith`](../../lib/std/num/bounded.hthr) describes that: a type that maps into `Nat`, with
+operations that are right when the result fits. It is still a record that callers pass by hand. We looked at making it
+the class behind `+`, and it is the wrong home: its operations take a proof that the result fits, and `+` on words
+has none and wraps. It should become a class again for *proofs* about such types, when the first library needs it.
+
+*Large numbers* keep a small value in the word itself, with a one-bit tag, and only otherwise
+point to memory. They need multiplication and division that change method with size. Their rules
+are ordinary rule theorems: `(a + b) + c` in one pass, `a * b % m` without the full product, a
+sum into a buffer that is about to be dropped.
+
+**What a function arrives as.** The compiler reads the elaborated function and never the source, so there is only [one meaning](../elaborator/small-elaborator-design.md#2-can-the-elaborator-be-wrong).
+This is how the elaborator hands over ordinary code:
+
+- `while` and `for` in `f` are the library's one loop
+  ([`Loop`](../../lib/std/core/loop.hthr)), named `f::loop`, with the equation `f::loop_eq`.
+  A loop inside a loop is a `Loop` in the other one's step.
+- `for i in w` over a word counts with a word ([`Loop::count_by`](../../lib/std/core/range.hthr)), so the code has the counter in a register.
+- Recursion with `decreases` keeps its own form, even if it is really a loop. As a `Loop`
+  it would cost the kernel over twice as much per step, and it would prove no more by `Refl()`.
+  Its equation `f_eq` is enough to show that it equals a loop: `Loop::repeat_unique` for a
+  body that is one `if`, `Loop::unique` for any other. So the reader needs one theorem for
+  both ([loops.hthr](../../examples/first-steps/loops.hthr) has such a proof).
+- `owned fn` and `runtime fn` are refused until ownership is checked.
+
+Two problems are left: [a `match` arm doesn't know how its test came out](../../issues/match-arm-equation-k1.md), as an `if` in a function with a measure now does, and
+[constructors hide functions of the same name](../../issues/constructors-shadow-functions.md).
+
+Reading real functions (§7) added more. They are about the source, not about code:
+
+- [A block of many `let`s](../../issues/let-chain-cost-k1.md) costs the elaborator far more than its length, and 200 don't check.
+- [A recursive call inside a function argument](../../issues/decreases-call-inside-function-argument.md) has no equation.
 
 ## 6. The intermediate language
 
-**Proposed**, with a small version checked in the sketch.
+**Agreed** in its main lines: typed, scoped, buffers as values, labels. **Built** in
+[`lib/native`](../../lib/native/entry.hthr), with everything below proved for all code.
 
-**Typed and scoped by construction.** A variable is a pointer into the list of values in
-scope, with its type. A program that reads a missing value, or a flag as a word, can't
-be written down. So no pass has to prove that it didn't create one.
-
-```heather
-inductive Var: List<Ty> → Ty → Sort {
-    here(ts: List<Ty>, t: Ty): Var(Cons(t, ts), t),
-    there(ts: List<Ty>, t, u: Ty, x: Var(ts, t)): Var(Cons(u, ts), t)
-}
-```
-
-**A routine is one round.** Its body names values, branches, and ends in one of two ways:
-answer, or go round again with new values. Straight-line code is a routine that never goes
-round again, so a loop needs no separate form and no separate proofs.
+**Six forms of code.**
 
 ```heather
-inductive Body(state: List<Ty>, answer: Ty): List<Ty> → Sort {
-    done(…),      // answer with this value
-    again(…),     // start the next round with these
+inductive Code: List<List<Ty>> → List<Ty> → Sort {
+    jump(…),      // leave to a label, with values
     set(…),       // name the result of one operation, then go on
-    branch(…)     // two ways on
+    branch(…),    // two ways on
+    block(…),     // run the first part, and come back here when it jumps to the new label
+    repeat(…),    // a loop: a jump to its own label is the next round
+    call(…)       // run a routine by name, and leave to a label for each way it returns
 }
 ```
 
-**Loops inside loops (open).** With that form, an inner loop is a call of another routine.
-It should not cost a real call. I lean towards placing a routine that is used once inside
-its caller, with registers chosen for both together. The alternative is a loop form that
-nests. Compare them on `memmem` or a sort before deciding.
+A type `Code(outs, ts)` lists the ways out and the values in scope. Code that reads a missing value,
+reads a flag as a word, or jumps to a label with the wrong values can't be written down. So no pass has
+to prove that it didn't create any.
 
-**Memory (proposed).** A buffer is a value: the meaning takes a list of bytes and gives
-back a list of bytes, and never mentions an address. An address appears only in the
-theorem that ties the language to the machine. This is the earlier design's best idea
-about memory, and it should stay.
+**Labels settle several questions at once.** The first sketch had only "answer" and "go round again".
+That was too little: two `if`s in a row had to copy everything after them. With labels:
 
-**Meaning.** A Heather function by recursion on the body. A round is total. Going round
-is counted, and a program computes `f` when some number of rounds gives `f`'s answer
-(`Computes` in the sketch). Effects, partial programs and calls that may not return need
-more than that. See §14.
+- An `if` comes back together through a block.
+- Returning is a jump. So is `break`, `continue`, and leaving three loops at once. None of them is a
+  special case in any proof.
+- Loops nest (below).
+
+They are the *join points* of [GHC's Core](https://www.microsoft.com/en-us/research/publication/compiling-without-continuations/),
+and close to WebAssembly's structured control. They keep the program a tree, which is what makes proofs by
+induction short.
+
+**Loops inside loops: the comparison.** The two options were an inner loop as its own routine placed inside
+its caller, or loops that nest.
+
+| | Own routine | Nested |
+| --- | --- | --- |
+| Reads the outer loop's values | only those passed in | directly |
+| Moving work outwards | changes the inner routine's interface | moves one line |
+| Leaving both loops | return a code, test it, leave again | one jump |
+| Registers for both together | needs a special case | falls out |
+| Proving a loop on its own | easy | easy: outer values are just in scope |
+| The same loop used twice | shared | copied, unless made a routine |
+
+**Nesting wins**, and routines stay for what they are good at: sharing, recursion and separate compilation.
+Placing a routine inside its caller is then a `block` around its moved code.
+
+**Operations are names.** An operation is only a name with the types it takes and gives. Its arguments are
+one list of places, the same for all. The first version gave each operation its own variables, and then every
+structural proof needed a case per operation. Now none does: adding an instruction means saying what it
+computes and when it is allowed, and no pass changes.
+
+**Meaning.** `Goes(code, values, exit)` is defined by recursion on the code, and says that the code, started with
+these values, leaves in this way. For everything except loops it computes away. A loop is a chain of rounds. Two
+things follow:
+
+- An operation that isn't always allowed, such as a load, has to be allowed *as part of the
+  meaning*. Proving what a program computes also proves that every access is in bounds.
+- Code has exactly one outcome (`one_way`, proved for all code).
+
+**How it is to work with.** Minus's worry was that a typed and scoped language becomes too intricate in proofs.
+The sketch is the test:
+
+| Proved for all code | Main proof | Helped by |
+| --- | --- | --- |
+| It has one outcome | 12 lines | 3 lemmas about loops and choices |
+| Moved to another scope, it does the same | 12 lines | the same 3, and lemmas about places |
+| Rewritten with any kind of knowledge (§9), it does the same | 18 lines | the two above |
+| Work moved out of a loop, it does the same | 8 lines | the ones above |
+
+The proofs are short, but not yet pleasant: some lines are over 500 characters, because arguments that could be worked
+out are spelled out. That is the elaborator and missing tactics, not the language. So the typed form stays, with a tactic for
+"move this through that" and better inference on the list. The one place where types cost something real was comparing two
+typed operations for equality. It took about 200 lines, once.
+
+**Elegant and fast (agreed).** Work on a program should grow like the program, in the kernel too.
+
+*Places are numbers.* A place is a number, counted from the outside in, with a proof of its type. It never changes when
+something new comes into scope. The sketch counted a place in steps from the inside, and the kernel then did
+quadratic work: 400 operations ran out of steps.
+
+*Values are in a table.* [`Table`](../../lib/native/table.hthr) is a list of trees whose sizes double, so adding takes a constant number
+of steps and looking up takes as many as the size has digits. The values in scope are one, and what a pass knows about
+them is another. Folding constants takes 4,000 kernel steps for each operation, the same for a hundred operations and for 10,000.
+
+*Two things were needed for that.* The proofs in a scope are squashed, so comparing two scopes never opens them. And the kernel
+compared two written-out structs by evaluating each of their fields. It now compares the fields as they are written.
+That made a proof about 100 operations go from 94 million steps to 1.6 million, and helps every user of structs.
+
+**Routines.** A program is a function from a routine's name and types to its code. A call says which routine it wants, and
+never holds its code. Running has a call depth, and `Returns(p)` says that some depth is enough. A routine returns in one way.
+`by_measure` proves recursion: if each call with a smaller measure is right, all are.
+
+**Memory** stays a value: an operation takes a list of bytes and gives a list of bytes.
+
+**Code that cares about addresses (agreed in outline).** Most code is ignorant of addresses on purpose. Some isn't: tagged pointers
+as in V8, small strings, an allocator. I propose the same language with one type fewer hidden:
+
+- In ordinary code, a buffer or a tree is a value of its own type.
+- Below that, there is one value, `memory`, and addresses are words. It is the *same* language, with the same
+  passes and the same theorems. Only the types in use differ.
+- A **representation** connects the two for one type. It says what it means for some words and some memory to
+  *represent* a value, gives code for each operation, and proves that code right.
+
+A clever packing is then written once, as a representation, by whoever designs it. Its users see an ordinary
+type. Minus's example is the pattern to aim for: a plain record with two fields, a small value and a pointer.
+
+- **Everywhere** it can be stored as two words. That representation needs no conditions.
+- **Where addresses leave bits free**, it can be one word, with the value in the free bits. This representation asks for a
+  fact: every address we are given is below 2^47.
+- The compiler picks the second when it has the fact, and the first otherwise. The program and its proofs are the same.
+
+The fact comes from the platform's description (§11), or from a test when memory is handed out. Either way it shows in the
+final theorem of exactly those programs that use it.
+
+**Style.** Types start with a capital and constructors with a small letter. `jump` and `branch` read as the
+operations they are.
 
 ## 7. Reading a function
 
-**Proposed**, and the result I was least sure of beforehand.
-
-An untrusted reader turns the elaborated function into a body, along with the proof that
-the body computes the function. The previous compiler needed dozens of library files for
-such proofs, by code shape: a file for windows, one for guarded arrays, one for heaps. The
-aim here is **one theorem per control form, and `Refl()` for everything else**.
-
-In the sketch, the whole proof for a loop with a test, a subtraction and an addition is:
+**Built.** `by read` proves `Native(f)`, for an ordinary function `f`:
 
 ```heather
-theorem code_is_step(s: Vals(state())): once(…, code(), s) == next_of(…, step(s)) {
-    match s {
-        MkPair(i, rest) => match i {
-            Zero => Refl(),
-            Succ(j) => Refl()
-        }
-    }
-}
+fn mix(a, b: BitVec(64)) → BitVec(64) { BitVec::bxor(BitVec::add(a, b), b) }
 
-theorem code_computes: Computes(…, code(), Loop_run(adding())) { loop_computes(…, code_is_step) }
+fn mix_native → Native(mix) { by read }
 ```
 
-`loop_computes` is proved once, for every loop and every body. A wrong body is refused at
-the case where it goes wrong.
+`Native(f)` holds a routine, how arguments and results are passed, the code, what the code needs of the program it is in, and a proof
+that the routine returns what `f` returns, for all arguments. The
+[examples](../../lib/native/examples) are `sum`, `memchr`, `memcmp`, `memcpy`, CRC-32 with its table, insertion sort, and
+functions that call each other. None has a proof about code written by hand.
 
-What the sketch does not show: words instead of `Nat`, memory, calls, loops inside loops,
-and tests that the source writes as a proposition. The first two are the next experiment.
-If the proofs stop being `Refl()` there, we change the language's meaning and not the proofs.
+**It can't produce wrong code and find out later (agreed).** "The compiler generated bad code, so it failed" is a miserable
+message even when nothing unsound happened. So the reader never makes code first and looks for a proof
+second. What it has at every point is code together with the proof that it computes the source expression, and one theorem
+for each form of control joins them:
+
+| Source | Theorem |
+| --- | --- |
+| the end: a result, the next round, a value for what follows | `read_jump` |
+| one operation | `read_set`, with the theorem that is the form for that operation |
+| a test | `read_if` |
+| something that is computed first and then used | `read_block` |
+| a `match` on a choice that other code makes | `read_split`: each constructor is a label |
+| a loop | `read_loop` |
+| a call | `read_call`, with the callee's theorem and not its code |
+| a function that calls itself | induction on the number that goes down |
+
+**The reader is a tactic in Rust that applies these theorems.** It has to look inside a function's definition,
+which a Heather function can't do. A reader in Heather would work on a description of the source. Something would have to make
+that description and prove that it means the source, and that is the reader's own problem again. The tactic isn't
+trusted: a mistake in it gives a proof that the kernel refuses.
+
+**Three things keep it linear.** The first is the kernel's comparison of structs (§6). Then, every value, scope and proof that the reader makes is a closed function of its context, and the kernel
+infers the type of a closed term once. And a value that has been computed is found again by what it is, so a `let` that the elaborator
+copied to each use is computed once.
+
+**What it reads.** The parameters and results that are there at run time are words of 8, 16, 32 or 64 bits, `Bool`, lists of such words, and
+structs of these. Proofs, types, and a `Nat` that is only there for the proofs can be anywhere, and aren't passed.
+
+- *Results* can also be a choice between constructors, such as `Option`. Each constructor is a way for the routine to return.
+- *Control:* tests, matches on structs and on choices, arms that get a proof of how the test came out, arms that nothing reaches, the library's `Loop`, loops inside
+  each other with exits from several at once, and `decreases`. The test that `if` and `while` make (`Decide`) is one of these.
+- *Calls:* a function without a loop of its own is read in place. One with `register native` is called.
+- *Operations:* the theorems in [forms.hthr](../../lib/native/forms.hthr). A `Nat` that a word holds can be compared and used as an index:
+  `at(xs, BitVec::toNat(i), h)` is a load.
+
+**A library adds a form by proving a theorem**, and `register native name;`. There are three kinds:
+
+- `Computes(o, xs, e)`: the operation `o` computes `e`.
+- `BitVec::toNat(x) == n`: the word `x` holds the number `n`.
+- `e == e2`: read `e2` in place of `e`. This is how a library says how its own combinator is to be read. Division, which has an answer for zero
+  that no processor gives, is an example. `for` is another: `counts_by_word` turns a count to a number that a word holds into
+  one with a word, and `each_counts` turns a loop over a list into one over its places. Rust knows neither.
+
+**What it refuses**, at the expression in the source, with a [test](../../crates/k1-cli/tests/native_read.rs) for the most common reasons:
+
+| Expression | Reason |
+| --- | --- |
+| A result that no register or buffer holds, such as a `Nat`, a function or a 24-bit word | the code would leave it out, and the theorem would say nothing about it |
+| A match on a `Nat`, or a `Nat` as an index without a word for it | no word holds it |
+| A list taken apart one item at a time, or built that way | it is a buffer. Use a loop over its places |
+| A choice as a parameter, or in a loop's state | nothing stores which constructor it is |
+| A call of a function that is a parameter | the code to call isn't known |
+| A call of a function that calls itself | read it on its own first |
+
+The first row was a real mistake in the reader, found by the test. Such a function was *accepted*, with a true theorem that
+said nothing about the missing part. "No wrong code" is only as good as what the theorem says, so the reader now checks
+that the theorem covers the whole result.
+
+**How it grows**, in milliseconds for the reader and the kernel together, on top of the function itself:
+
+| Size | Operations in a row | Tests in a row | Calls of a small function |
+| ---: | ---: | ---: | ---: |
+| 25 | 94 | 123 | 78 |
+| 50 | 58 | 146 | 94 |
+| 100 | 120 | 271 | 179 |
+
+(2026-12-22, the least CPU time of six runs on a machine doing other work, so single numbers are off by up to a third.) The kernel's own count
+of steps is steadier. Before recursion was added, it was 15,000 to 16,000 for each operation and 39,000 to 41,000 for each test, at all three sizes. At 100 tests, checking the
+source function costs more than reading it.
+
+**What it doesn't do yet:**
+
+- Two functions that call each other. Nobody has tried it.
+- Leave two loops at once with a value from the inner one, unless the source names the `Loop`s
+  ([shapes.hthr](../../lib/native/examples/shapes.hthr)). `while` and `for` can't say it.
+
+**What turned out differently.** We expected one theorem for each form of control, and `Refl()` for the rest. The forms for plain
+operations are indeed proved by `Refl()`. But the reader names the form instead of leaving the kernel to find out what the operation
+computes. Two forms of control were missing from the design: a `match` on a choice that other code makes, and arms
+that nothing reaches. The language's meaning stayed as it was.
 
 ## 8. Results that carry their proofs
 
-**Agreed** in principle. The types below are checked in the sketch.
+**Agreed**, and built for optimizations in [knowledge.hthr](../../lib/native/knowledge.hthr).
 
 ```heather
-// A new body, and the proof that it computes whatever the old one did.
-record Improved(state, answer, old) {
-    body: Body(state, answer, state),
-    keeps: (f) → Computes(state, answer, old, f) → Computes(state, answer, body, f)
+// New code, and the proof that it leaves as the old code did.
+record Improved(outs, ts, old) {
+    code: Code(outs, ts),
+    keeps: (e) → (r) → Goes(outs, ts, old, e, r) → Goes(outs, ts, code, e, r)
 }
 ```
 
-A pass takes a body and gives an `Improved` one. From that alone:
+`after` joins two passes, and their proofs with them. `best` takes whichever result some measure prefers, and
+there is nothing to prove about the measure. `searched` turns any search with a proved test into a pass.
 
-- **`after`** runs one pass and then another. The proofs join by themselves.
-- **`best`** tries two passes and keeps the result that some measure prefers. The measure
-  can be anything, and there is nothing to prove about it.
-- **`searched`** turns any search and a proved test into a pass. A bad suggestion, or none,
-  leaves the body alone.
+The same shape everywhere else:
 
-Choices that a later stage relies on have the same shape:
-
-```heather
-// A register assignment, a frame layout or a branch size, with the proof that it is legal.
-record Chosen<W>(Legal: W → Sort) { value: W, legal: Legal(value) }
-```
-
-The stage that writes instructions takes a `Chosen` register assignment. A proved allocator
-builds one directly. A graph-colouring solver goes through a test. The stage itself holds
-one proof and performs no check.
+| Stage | It returns | with a proof that |
+| --- | --- | --- |
+| Optimization | code | it leaves as the old code did |
+| Representation | code on memory | its memory represents the old values |
+| Placing a routine in its caller | code | it does what the call did |
+| Registers | a place for each value | values needed together have different places |
+| Stack frame | offsets | they don't overlap and fit the frame |
+| Instruction choice | instructions | they compute the operation, and which registers they change |
+| Order of instructions | an order | nothing moved past something it depends on |
+| Branch sizes | short or long for each | every target is in reach |
+| Constant data | bytes and where they are | reading there gives the constants |
+| Encoding | bytes | they decode to the instructions |
 
 **A proof saves the test, not the computation.** To say that a file holds these particular
-bytes, someone has to work out what the compiler returns, and today that is the kernel.
-So there are two separate costs, and a proved algorithm can still choose the cheaper way:
+bytes, someone has to work out what the compiler returns. So there are two separate costs:
 
 | | Kernel runs it | Something else runs it, the kernel tests the result |
 | --- | --- | --- |
@@ -256,107 +442,231 @@ So there are two separate costs, and a proved algorithm can still choose the che
 | Heather search without a proof | allowed, and then tests as well | allowed |
 | Outside program, such as a solver | not possible | the only way |
 
-A rewriting pass is cheap to run, so run it. An allocator that tries many orders may be much
-cheaper to test. In both cases, having the proof means that the compiler **can't fail** at
-that stage, which a test alone never gives. Later, once the compiler can compile itself,
-running it natively is a third way, with its own [trust question](#12-the-bytes-in-the-file).
+A proof also means that the stage **can't fail**, which a test alone never gives. Once the compiler is
+compiled, running it natively removes most of the cost as well (§12).
 
-**Succeeding is part of the claim.** For the stages we ship, we also want: every program in
-the supported set gets code. "Supported" has to be something a user can see in the
-program. It can't mean "the compiler didn't refuse".
+**Succeeding is part of the claim.** Every program in the supported set gets code. "Supported" has to be
+something a user can see in the program. It can't mean "the compiler didn't refuse".
 [The earlier note](proving-the-compiler-design.md) argues this well.
+
+**Putting functions together.** `Native(f)` says what it `needs`: a `Linked` for each function that it calls. A program that is written
+out finds each routine by computing, so linking is checked by `Refl()`:
+
+```heather
+theorem twice_runs: Native::Runs(twice_native, both_of) { … Native::link(…, Refl(), …) … }
+```
+
+No theorem about a caller looks into the code of what it calls. A program with one routine missing can't be linked.
 
 ## 9. Optimizations
 
-**Agreed:** they are theorems, and anyone can add them. The interface is proposed.
+**Agreed:** they are theorems, anyone can add them, and we go to e-graphs directly. **Proposed:** the rest.
 
-**Rules.** The usual kind is an equation, with conditions if it needs any:
+### Small pieces
+
+Most optimizations are simple and local, and should be written that way. **Proposed**, and working in the sketch: nobody writes
+a whole pass. There are three small kinds of piece.
+
+| Piece | It says | It sees |
+| --- | --- | --- |
+| **Property** | something that can be known about *one value*: it is a constant, it lies in a range | one value |
+| **Derivation** | what an operation's result is like, given what its arguments are like | one operation |
+| **Rule** | the same value, computed in another way | one operation, and what is known about its arguments |
+
+```heather
+// x + 0 is x.
+fn plus_nought → Local(constant()) { … Instead::argument(v0(), …BitVec::add_zero…) … }
+
+fn simple → Knowledge { pieces(constant(), computing(), [plus_nought(), write_out()]) }
+```
+
+None of them mentions scopes, labels, loops or the rest of the program. A rule names only the operation's own arguments: "the first
+one", "the two swapped". `pieces` lifts any list of them to a pass, by one proof for all. A property has a second benefit: `and_also`
+combines any two into one, and a rule can then use both. That is an old idea
+([Lerner, Grove and Chambers, 2002](https://doi.org/10.1145/503272.503298)) with a proof attached.
+
+| Optimization | Pieces |
+| --- | --- |
+| Constant folding, dead branches (*in the sketch*) | a property and one rule |
+| `x + 0`, `x * 8` (*the first is in the sketch*) | a rule each |
+| `x - x` | a rule, once rules can ask whether two arguments are the same value. The e-graph knows |
+| Bounds checks, `Nat` to words, narrower words | a property (ranges) and a few rules |
+| Skipping a second null or tag test | a property (which constructor) |
+| Common subexpressions (*in the sketch*) | nothing to write: the e-graph does it |
+
+**Underneath is one general interface**, `Knowledge`: what can be known about all values in scope together, how an
+operation or a test adds to it, and what it improves. One theorem, `walk_goes`, says that walking through code with *any* knowledge
+gives code that does the same. Only a few things need it directly. The e-graph is one, since an equation is about several values, and memory
+(which bytes of which buffer were written) is another. Whoever adds an optimization doesn't see it.
+
+**Rules are safe for values, but buffers and the world need one more thing.** A pass that preserves every value could still bring
+an *old* buffer back to life, since its value is known. That would force a copy, and for the outside world it would be impossible. GHC has
+[had trouble](https://mail.haskell.org/pipermail/ghc-devs/2016-January/011211.html) of this kind with its world token. So operations on
+things that are used once stay in the code in their order, outside the e-graph, and a pass has to show that it uses them once too.
+
+### Rules
 
 ```heather
 rule theorem clear_bits(x, y: BitVec(64)): x - (x & y) == x & (x ^ y) { by bv_decide }
 ```
 
-This theorem checks today. The word `rule` doesn't exist in K1 yet. The author sees an ordinary
-theorem, and the compiler reads both sides into its own operations. A hypothesis, such as
-`k < 64`, is a condition that needs a proof wherever the rule is used.
+This theorem checks today. The word `rule` doesn't exist in K1 yet. The author states a fact about
+*values*. The reader turns both sides into operations, once, when the rule is declared, and refuses there if it
+can't. So nobody writes rules about the intermediate language, unless they want to.
 
-In the sketch, `everywhere` turns *any* rule into a pass, by one proof about all rules. Its rules
-look at one operation at a time. A real rule, like the one above, has to look through several,
-so the pass must also carry what each name in scope is known to equal.
+A hypothesis, such as `k < 64`, becomes a question to the knowledge at the place where the rule is tried.
 
-**Facts.** Many rules need something to be true here: this index is below that length, this
-word is below 2^32, these two buffers don't overlap. A fact is a proposition with a proof.
-It can come from:
+### Finding facts
 
-1. what the program has already tested on the way here
-2. an analysis that is proved once, such as ranges
-3. a theorem that the programmer or a library has marked
-4. a tactic with a limited budget: `omega`, `bv_decide`
+Minus's wish: write `h: i < n := by …` and have what is known found, including rule theorems. The optimizer and
+the person proving something ask the same question, so there should be one answerer. It tries, in order:
 
-If none has it, the optimization doesn't happen, and the compiler can say which fact would
-have allowed it. That report was one of the best things in the old design. It turns "why is
+1. what the context says: hypotheses, and tests on the way here
+2. analyses, such as ranges
+3. theorems marked for it, `rule theorem`s included, applied up to a limited depth
+4. `omega` and `bv_decide`, with a limit on work
+
+What it finds is kept, with its proof, for as long as its context lasts. "Not found" is kept too. In a source
+proof this is a tactic. In the compiler it is part of the knowledge. Since code means what the source says, a
+fact about source values is a fact about the values in the code.
+
+When an optimization doesn't happen for lack of a fact, the compiler can say which. That turns "why is
 this slow?" into a statement that you can go and prove.
 
-**Loops.** Moving work out of a loop, keeping memory in registers, strength reduction and
-unrolling are one theorem with different choices: the new loop's state is *related* to the
-old one's, and each round keeps the relation.
-[The table in the earlier design](optimizer-design.md) still applies.
+### Rewriting or e-graphs
 
-**Order and cost.** Which rules to try, and in what order, is a plain Heather function with
-no proof. Two things to settle by experiment: rewriting until nothing changes against
-keeping all variants at once (e-graphs), and how much of the old
-[processor cost model](performance-models-design.md) to bring back.
+An e-graph keeps all the equal forms of a value and picks the best at the end. Plain rewriting picks as it goes.
 
-**Whole functions.** "Use this fast version instead of that clear one" is also a theorem:
-`fast == clear`. It should go through the same mechanism.
+*The best evidence I found against* is [Cranelift's own report](https://www.cfallin.org/blog/2026/04/09/aegraph) from
+April 2026. Its e-graph gave about 2% faster code for 7–8% more compile time. A value had 1.13 forms on
+average, and keeping several forms was worth only about 0.1%. Most of the gain came from applying all rules in one
+pass as values are created.
+
+*Why ours is a different case:*
+
+- **Their rules are written by a few experts who make sure they don't fight.** Ours come from anyone.
+  With plain rewriting, one library's rule can undo another's, or hide the form a third one needs. An
+  e-graph makes the order of rules irrelevant, and that is worth more to us than the 2%.
+- **We have more to choose between.** Conditional rules with real proofs, several representations, and
+  large steps such as `fast == clear`, not only small local rules.
+- **Proof costs little.** What the e-graph must keep true is short: every equation in it holds for all
+  values in scope that fit what is known. With the engine proved, no explanation has to be produced or
+  replayed. Provers that do replay them [work hard to keep them small](https://arxiv.org/pdf/2209.03398).
+
+So I agree: **e-graph from the start**, as the main `Knowledge`, with the small rules above feeding it. Built like Cranelift's: a value enters the graph when it
+is created, rules apply then, and loops and memory stay in the code around it. We add a
+second round of full search where the cost model says that it matters, with a limit on work.
+
+*What the sketch has:* the core of one, as a `Knowledge`. A value can have several forms, and rules made from theorems add
+them. `x + y` and `y + x` become one value because of the library's `add_comm`. The same rule for
+subtraction is refused where it is stated.
+
+*What it doesn't have:* the small rules above as its input (its rules still mention scopes), rules that match through several operations, choosing by cost, and joining two values that turn
+out equal later. It also searches a plain list, so the kernel managed 40 operations in 0.2 s and ran out of steps at 80. A real one needs
+an index, and places as numbers (§6). The library already has [an e-graph](../../lib/std/data/egraph.hthr) with proofs about
+choosing the cheapest form. It has no statement yet that its equations are true.
+
+*What no e-graph does:* loops, order, registers. Loops also need care, because a value differs from round
+to round, and `x == x + 0` makes a cycle. Our scopes help, since each round's values are new.
+
+### Loops
+
+One theorem covers most: a loop may be replaced by another whose state is *related* to its own, if each
+round keeps the relation and both leave together.
+
+| Optimization | The new loop has | The relation says |
+| --- | --- | --- |
+| Buffer fields in registers | those fields as values | writing them back gives the buffer |
+| Strength reduction | one more value `j` | `j = 4 * i` |
+| Work moved out (*in the sketch*) | one more value outside | it is what the round would compute |
+| A check moved out | nothing | a fact, such as `i <= n` |
+| Unrolling | nothing | one round here is two there |
+| Vectors | wider values | each lane is one round |
+| Two loops into one | both states | each is where it was |
+| Recursion with a result to build | the partial result | joined with the rest, it is the answer |
+
+A user can give their own relation. It is an invariant, which is what people prove about loops anyway.
+
+### How the common passes are written
+
+| Pass | In this design |
+| --- | --- |
+| Constants, copies, common subexpressions, algebra | small pieces, or nothing at all |
+| Dead code | walk backwards with the values still needed. One theorem |
+| Placing calls inside | a `block` around moved code (§6). *Whether* to is a guess and needs no proof |
+| Jumping over a test whose answer is known | knowledge about a label's arguments, then a direct jump |
+| Specializing to a known argument | read the function again with the argument filled in. Heather already computes |
+| Loops | the relation above |
+| Memory: reads after writes, dead writes | knowledge, with facts about which ranges are apart (§13) |
+| Choosing instructions | rules whose right side is an instruction (§10) |
+| `fast == clear` | a rule on whole functions |
+
+### What a cost model can prove
+
+A guess about speed never needs a proof to be safe. But we can prove things *relative to a model*,
+without claiming that the model is the hardware:
+
+- "Under this model, the new code never costs more."
+- "It costs less, except when the loop runs fewer than four times."
+
+`Cost(model, code, values)` is a function by recursion, like the meaning. The second kind of statement is
+useful in itself: its exception is exactly the test to put in front of the fast version. Choosing the cheapest form in an
+e-graph can be proved optimal for the model, with one known limit: when forms share parts, finding the
+optimum is hard, and we settle for good.
+
+**The earlier processor model comes back (agreed).** [It](performance-models-design.md) described ports, latencies and dependencies
+for real processors, and it was good. It returns as one such model as soon as part D gives it instructions to look at (§16).
 
 ## 10. Registers, stack and instructions
 
-**Proposed.**
+**Agreed.**
 
-**Register choice** produces a `Chosen` assignment (§8). *Legal* means that two values
-needed at the same time never share a place. We ship a proved allocator. The library
-already has [one](../../lib/std/sys/regalloc.hthr), and it shows a useful middle way: a scan
+**Register choice** produces an assignment with its proof (§8). *Legal* means that two values
+needed at the same time never share a place. The library
+already has [an allocator](../../lib/std/sys/regalloc.hthr), and it shows a useful middle way: a scan
 suggests places, then a proved *repair* moves any clash to the stack. The result is proved free
 of clashes whatever the scan suggested, so it can't fail. What is still missing is a proof that
 the scan never needs the repair, which would let us drop it. Better scans can go in front of the
 same repair at once.
 
 **Instruction choice** goes from language operations to x86 instructions. Each choice is a
-small theorem about that instruction, so it extends the way rules do. Which instructions may
+small theorem about that instruction, so it extends the way rules do, and it can take part in the
+e-graph: an address with a scaled index is one more equal form. Which instructions may
 be used depends on the processor: a proof that the target has BMI2 is a fact like any other.
 
 **The stack.** Frame sizes are computed. A program without recursion has a known maximum, and
-a caller's promise of enough stack is a condition in the contract. Recursion of unknown depth
-needs a guard and a defined way to stop, as [before](../language/ownership-design.md).
+a caller's promise of enough stack is a condition in the contract. For recursion, see §14.
 
-**Vector instructions** are in the machine model from the start. The language should leave room
-for vector values, even though the first version won't have them.
+**Vector instructions** are in the machine model from the start, and a vector is one more type of value.
 
 ## 11. The machine underneath
 
-**Agreed:** all of [Rattle's model](rattle-x86-model-design.md), never a reduced copy.
-The layers are proposed.
+**Agreed:** all of [Rattle's model](rattle-x86-model-design.md), never a reduced copy, with views on top. It
+[matched real processors](rattle-x86-port.md#checking-it-against-real-processors) on 12,257 cases, with no difference
+found and 29 cases undecided.
 
 The full model has several processors, store buffers, page tables, interrupts and guests. A
-compiler proof can't mention all that at every step. So there are layers, each proved from
+compiler proof can't mention all that at every step. So there are views, each proved from
 the one below:
 
-| Layer | What it says | Proved |
+| View | What it says | Proved |
 | --- | --- | --- |
 | Full machine | Rattle's model | given |
-| One thread's view | registers, and bytes at addresses. A load sees this thread's own latest store | once |
-| Instructions | what each instruction we emit does to that view | once per instruction form |
-| Blocks and loops | how those combine | once |
+| One thread | registers, and bytes at addresses. A load sees this thread's own latest store | once |
+| A region | only the registers and bytes that a piece of code was given. The rest stays as it was | once |
+| Instructions | what each instruction we emit does to a region | once per instruction form |
+| Code | what blocks, loops and calls do | once |
 
-**The second layer is the first thing to build.** Its assumptions have to be stated openly:
+**The region view does most of the work.** A function is proved against only what it was lent, and the theorem
+holds inside any larger memory. Two functions on separate regions need no argument about each other.
 
-- the pages the program uses are mapped, and stay mapped
-- no other processor or device writes this thread's memory
-- an interrupt returns with everything as it was
+**Built, in `lib/x86/Thread`:** all five views, for every run of the full machine. `memchr`, `memcpy` and `sum` are proved
+from their bytes to the full machine, and so is a function that calls `sum`.
 
-A program for one thread is then a program under those assumptions. Threads later mean a
-weaker assumption and another layer, not another machine.
+**What the one-thread theorem says.** `one_thread` in [`Theorem`](../../lib/x86/Thread/Theorem.hthr): take any run of the full
+machine in which the thread is undisturbed. If the thread shows a view `v`, and its instructions lead from `v` to
+`Q`, then the run gets to a moment where the thread shows a view in `Q`. No processor that runs it is stuck or
+stopped on the way. So it's about every allowed run, and it says that the run gets there.
 
 **Encoding.** We use Rattle's own encoder and decoder. That they agree
 [is proved](rattle-x86-port.md#the-encoder-and-the-decoder-agree): `encode_decodes` in
@@ -364,64 +674,206 @@ weaker assumption and another layer, not another machine.
 to it. So the compiler can work with instructions, and the kernel doesn't have to decode the
 bytes that we emit.
 
-**Tactics.** Each layer needs a tactic to match: stepping through an instruction, reading memory
-after writes, deciding whether two ranges overlap, and `bv_decide` for the words.
+**What it assumes:**
+
+- *At the start* ([`Shows`](../../lib/x86/Thread/Shows.hthr)): the thread's bytes are in ordinary cached memory, different bytes
+  in different places, below 2^47, and none in its page tables. It can't write its own code. No other processor has
+  a store waiting for those bytes. The processor is in ordinary 64-bit user mode, with no debugger, alignment
+  checks, shadow stack, indirect-branch tracking, address tags or user interrupts, and isn't in a virtual
+  machine that the model knows of.
+- *During the run* ([`Undisturbed`](../../lib/x86/Thread/Assumptions.hthr)):
+  - No other processor or device writes the thread's memory or its page tables while it runs, except to mark an entry
+    accessed or dirty.
+  - After an interrupt or a page fault the kernel brings the thread back with the same view. It may be on another
+    processor, in other physical memory, with other page tables.
+  - The kernel doesn't interrupt the same instruction forever.
+  - Processors keep running.
+
+**How this fits a real Linux process:**
+
+- *Pages don't have to stay mapped.* We had planned to assume that they do, which is false for ordinary processes. A page fault
+  on an access that the thread is allowed counts as a visit to the kernel, so lazily mapped and swapped pages are covered.
+- *Page tables that another processor changes while the thread runs aren't covered*, and Linux does that when it takes a page
+  away or moves it. [The issue](../../issues/x86-thread-assumptions-on-linux.md) says what would cover it.
+- *Two addresses with the same physical memory aren't covered.* Linux maps every page that was read and never written to one
+  shared page of zeros, so a program that reads two such pages breaks the assumption. So does one that maps a file twice.
+- *Signals, debuggers and shared memory* break the assumptions. So does code that writes code, and a shadow stack, which
+  some distributions turn on.
+- *No run is shown to meet the assumptions.* Nobody has proved that they don't contradict each other.
+
+**What the back end builds on:**
+
+| To | Use |
+| --- | --- |
+| show that bytes are these instructions | `Code::decoded`, which computes ([`Decoded`](../../lib/x86/Thread/Decoded.hthr)) |
+| prove a piece of code without a loop | `Program::run`. It computes from the code what has to be shown: each access is allowed, and the result holds. A conditional jump gives one case for each way, and says how the test came out ([`Program`](../../lib/x86/Thread/Program.hthr)) |
+| prove a loop | `Eventually::loop`, with an invariant for each number of turns left ([`Rules`](../../lib/x86/Thread/Rules.hthr)) |
+| put pieces one after another | `Eventually::then` |
+| call a function that's already proved | `View::calls` and `View::resumes` ([`Calls`](../../lib/x86/Thread/Calls.hthr), and [an example](../../lib/x86/Thread/Programs/Call.hthr)) |
+| say that ranges don't overlap, and read memory after a write | `Range::Apart`, `Bytewise::word_written`, `write_elsewhere` ([`Ranges`](../../lib/x86/Thread/Ranges.hthr)) |
+| use a proof about some memory inside more memory | `Eventually::inside`. What wasn't given for writing stays as it was ([`Inside`](../../lib/x86/Thread/Inside.hthr)) |
+| get to the full machine | `Eventually::on_machine` ([`Machine`](../../lib/x86/Thread/Programs/Machine.hthr)) |
+| know what an instruction can change | `Touches` ([`Touches`](../../lib/x86/Thread/Touches.hthr)) |
+
+**Instructions.** One function, [`Act`](../../lib/x86/Thread/Act.hthr), says what each instruction does to a view, using the model's own
+arithmetic. One theorem says that the full model does the same (`Insn/Run`). It covers the 64-bit integer
+instructions in all four sizes: moves, extensions, LEA, CMOV, the ALU operations, multiply and divide, shifts and
+rotates, bit scans and counts, SETcc, push, pop to a register, jumps, calls and returns.
+
+It doesn't cover: BSWAP, the BT family, ANDN, BEXTR, BZHI, BLSR, PDEP and PEXT, CRC32, MULX, ADCX and ADOX, double shifts,
+rotates through the carry, LEAVE, pop to memory, locked forms, XCHG, FS and GS, 32-bit addresses, the APX forms, string
+instructions, or anything with vectors. If the code generator uses one of these, the proof asks for something false.
+[The issue](../../issues/x86-view-more-instructions.md) says how to add one.
+
+**What an instruction leaves undefined** is chosen anew at each step, so a proof can't use it.
+
+**No special tactic was needed.** `Program::run` computes the steps, and `bv_decide` and `omega` do the words
+and the counting. The proofs of a loop's turn are still 10 to 20 lines each, mostly about indexes. That part should come from the
+compiler.
+
+**Wrong programs.** `memchr` without the right to read its buffer, `memchr` that reads one byte too far, and `memcpy` that
+returns the wrong register: for each, what `Program::run` asks for is
+[proved false](../../lib/x86/Thread/Programs/Wrong.hthr). That says the rule can't be used on them. It doesn't say
+that no proof exists by another way.
+
+**Checking time grows with the length of the code**, for code without jumps:
+
+| Instructions | Elaborator steps, registers only | Kernel time | Steps, every 4th a load | Kernel time |
+| --- | --- | --- | --- | --- |
+| 32 | 0.79 million | 3 ms | 0.80 million | 10 ms |
+| 64 | 1.56 million | 6 ms | 1.59 million | 22 ms |
+| 128 | 3.11 million | 10 ms | 3.21 million | 110 ms |
+
+The steps are exact. The times are from a busy machine, where the last one was 24 ms on another run. Checking that 128
+instructions' bytes decode takes 32,000 steps.
+
+A path is one declaration, and one declaration may take 10 million steps. So about 400 instructions fit in
+a path. Longer code needs a stop in between. The code after an `if` is followed once for each way,
+so several `if`s in a row need stops where they meet.
+
+Threads later mean a weaker assumption and another view, not another machine.
+
+**Encoding.** We use Rattle's own encoder and decoder, and port upstream's proof that they agree. That is
+about 32,000 lines of proof upstream, and it is under way.
+
+**The operating system.** We want a small model of Unix in pieces, not one model of Linux:
+
+- Each call is a *capability* with a contract: `Reads`, `Maps`, `HasIoUring`. `Posix`, `Linux` and
+  `OpenBsd` are bundles of them.
+- A program's theorem takes the capabilities it uses as assumptions. Whether it would run on OpenBSD is then a question
+  about its type.
+- A test at run time gives a capability: `detect_io_uring: … → Option<HasIoUring>`. That such an answer can be
+  believed is an assumption of its own, listed as one.
+
+Rattle also has a detailed model of Linux 6.18 processes (`x86-user`, 22,344 lines). A bundle can be proved against
+it later, and the programs above don't notice.
 
 ## 12. The bytes in the file
 
-**Open**, and more interesting than it looks.
+**Agreed:** the kernel gets the compiler off the ground, and then the compiler does the work.
 
-The theorem should name the literal bytes. There are three ways to get there from "the compiler
-is correct":
+The theorem names the literal bytes, so someone has to evaluate the compiler. In stages:
 
-1. **The kernel runs the compiler.** Simple, with nothing new to trust. The cost is the kernel's
-   speed. This is where to start.
-2. **The kernel tests each stage's result**, which an untrusted evaluator worked out first. The old
-   compiler did this. It was faster than running everything, but it produced large certificates:
-   more than 7 MB of source for one of them.
-3. **The compiler, compiled by itself, just runs.** Fast enough for daily use. The claim then
-   rests on the correctness theorem and on having compiled the compiler correctly the first time.
-   It needs its own entry in the trust base.
+1. **The kernel runs the compiler, or tests a stage's result**, whichever is cheaper for that stage. The old
+   compiler tested everything, with more than 7 MB of generated source for one of its certificates. Test only
+   where running is too slow, and with a measurement.
+2. **The compiler compiles itself**, checked by the kernel that way, once. If that is too slow, a simpler compiler goes
+   first and builds the full one. Only if needed.
+3. **From then on the compiled compiler runs.** It compiles programs, tactics, and a faster kernel written
+   in Heather.
 
-I'd use 1 everywhere it's fast enough, and 2 for single stages where it isn't, one at a time and
-with a measurement. 3 comes with self-hosting.
+*What is trusted at stage 3?* The first compiled compiler has the full theorem: these bytes compute `compile`. So
+when it runs and prints some bytes, they are `compile(p)`, provided that the processor followed the model on that run and
+nothing disturbed it. That is one more thing than before, but the same thing that we already assume about every compiled
+program. It gets its own entry in the trust base. Anyone who doubts one output can have the kernel recompute that one.
+
+What the *kernel itself* accepts doesn't change. A compiled tactic only suggests proofs. A compiled kernel is a
+separate checker with its own theorem.
 
 The rest of the file (sections, symbols, start-up code) belongs to the claim too. The first target is
-an object file with one exported C function, then a static program for Linux.
+an object file with an exported C function, then a static program for Linux.
 
 ## 13. Ownership
 
-**Agreed:** one compiler, with ownership as a source of facts. The details are proposed.
+**Agreed:** automatic as in Rust, with room for your own proofs, and the checker itself proved. The details
+are proposed.
+[A worked example](../language/outside-world-design.md#6-how-the-compiler-changes-things-in-place) follows one program through this step, and
+[`in_place.hthr`](../../examples/compiler-sketch/in_place.hthr) proves it for straight-line code.
 
 In Heather, updating a list gives a new list. The machine wants to change the buffer in place. That
 is correct when nobody looks at the old value again. So "in place" isn't a different meaning. It is
 an optimization that needs a fact.
 
 - **Inside a function** the compiler can usually see for itself that the old value isn't used again.
-  No annotation is needed.
-- **At a boundary** it can't, so the signature says it: this argument is lent to be changed, that one
+- **At a boundary** the signature says it: this argument is lent to be changed, that one
   is only read. `owned` checks that callers and body keep to it, and gives both sides the fact.
 - **If the fact is missing**, the compiler refuses and names the second use. It doesn't silently copy.
 
-The old checker has a [soundness proof](../language/ownership-design.md) that took a long time to get
-right. Port its rules and its local invariant, and use its list of found bugs as tests. Its roughly
-sixty `owned_pin_*` files tied code shapes to their source, and §7 should make them unnecessary.
+**Two makers of the same fact.** The checker proves `Unique(xs)` or `Apart(a, b)` by its rules. Where the rules can't
+see it, as with two indices into one array, you prove it yourself and the checker takes it. Rust has only `unsafe`
+there. We lose nothing by going outside the rules, because the fact is what counts and not who found it.
+
+**One logic for three users.** The ownership checker, the optimizer's memory rules and the machine's region view
+all ask when two pieces of memory are apart. They should share one small library of such facts. If the checker and
+the optimizer each grow their own, one of them is wrong.
+
+**Proved first.** A checker built by adding cases breaks in new cases. The old one went through this: its
+[soundness proof](../language/ownership-design.md) found real bugs and led to simpler rules. Port the rules, the
+local invariant and the list of bugs. Its roughly sixty `owned_pin_*` files tied code shapes to their source,
+and §7 replaces them.
+
+**Others have parts of this.** [Aeneas](https://arxiv.org/abs/2206.07185) shows that safe Rust *is* a pure function,
+which is our direction backwards. [FP²](https://www.microsoft.com/en-us/research/?p=953625) gives rules under which a pure
+function needs no allocation at all. Both suggest that the rules can be smaller than Rust's.
 
 ## 14. Effects, calls and recursion
 
-**Open.** The first targets are pure functions over memory they are lent, so this can wait, but §6
-shouldn't rule it out.
+### Do we need effects?
 
-- A routine that calls another needs the other's contract, not its body.
-- Recursion that isn't a loop needs a stack bound or a stop (§10).
-- A program that reads and writes files means an interaction tree. The library has those, and
-  the old compiler proved `wc`, `tr` and others against them.
+**Agreed: no.** A program is lent *things* that it can write to and read from, with `&mut`. It doesn't get a world.
+[Programs and the outside world](../language/outside-world-design.md) has the options, the proofs and the open questions. For the
+compiler it means:
 
-## 15. Other languages later
+- **A thing is a value with a representation (§6).** A file may be a descriptor in a register. Standard output may be no register at all.
+- **Used once is a condition of compiling** and not a rule of the kernel. Changing a thing in place is correct if each old value is used at most once and
+  none is lost. Part E proves that. Until then a small check has to refuse other programs.
+- **Order inside one thing is part of the function's value**, so no correct pass can change it. Between separate things the value doesn't show the order. We keep that
+  of the source. A program that needs a theorem holds both in one value. Operations on things stay out of the e-graph (§9).
+- **The theorem about `main` speaks of every moment**, counted in system calls. So it covers programs that never end or are killed. It names the assumptions
+  about Linux that it uses.
+- **A loop without a reason to end is a `Run`**: a coinductive list of states.
 
-The [compilation vision](../compilation-vision.md) wants regular expressions, parsers and restricted
-dialects to have their own compilers. They fit here as programs that *produce* the intermediate
-language, with a proof, just as §7 does. They share everything below it.
+### Calls
+
+A routine that calls another uses the other's theorem, never its code. So `Goes` takes one more argument: what
+each callee does. That makes routines separate for proving, compiling and publishing.
+
+### Recursion
+
+This should be strong, not only tolerated. Four ways to run it, best first:
+
+| When | What it becomes |
+| --- | --- |
+| Every call is the last thing done | a loop |
+| Something small remains after it, like `+ 1` or `Cons(x, …)` | a loop that carries the partial result (§9) |
+| A bound on the depth is known | real calls, and the bound becomes the stack the contract asks for |
+| No bound | real calls with a test for room. Running out is a visible outcome, like running out of memory |
+
+The third row is where we can do better than others. The measure that proves that a function ends often bounds its depth,
+such as the height of a tree. *To prove once:* if the body is right whenever its calls with a smaller measure are, the
+routine is right. That is the loop theorem again, one level up. It is the next thing to try in the sketch.
+
+## 15. Small languages on top
+
+**Agreed.** A regular expression, a parser or a table lookup can have its own small compiler that ends in the intermediate
+language. It returns code with a proof, as §7 does, and shares everything below.
+
+Such a language may have a form of its own in between. A state machine is the natural place to merge states, and doing that
+in general code would be much harder. The rule from §2 still holds, because it *ends* in the one path.
+
+Since the compiler is an ordinary function, **known data can become code**: a regular expression, a schema, a routing table.
+For a regular expression known when compiling, that is specialization (§9). For one that arrives while the program runs, it
+means running the compiler inside the program, which needs memory that may be executed, and waits.
 
 ---
 
@@ -429,29 +881,37 @@ language, with a proof, just as §7 does. They share everything below it.
 
 ## 16. Order of work
 
-| | Step | Done when |
-| --- | --- | --- |
-| 1 | **One thread's view of the machine**, with its assumptions, and a few instructions on it | a hand-written `memchr` is proved against the full model |
-| 2 | **The language and its reader**, for words and one lent buffer | `sum` and `memchr` are read from ordinary Heather, and their proofs stay as small as §7's |
-| 3 | **Down to bytes**: a proved linear scan, instruction choice, an object file | `sum` and `memchr` run from C, with the theorem in §4 about the file's bytes |
-| 4 | **Rules**: `rule theorem`, facts, and the report of missing facts | a rule in a user's own file improves their code, and a wrong one is refused |
-| 5 | **Writes and ownership** | CRC-32 with its table, and an in-place sort |
-| 6 | **Loops and cost** | within 10% of `gcc -O2` on those programs, without vector instructions |
-| 7 | **Calls, effects, programs** | `wc` as a static Linux program |
+**We make one thing strong, then use it, then improve it.** Not the thinnest slice through everything. The sketch has
+fixed what the parts say to each other, so several can be made strong at the same time.
 
-Steps 1 and 2 don't depend on each other and can run at the same time. Before step 3 we should
-stop and read this document again.
+| | Part | Strong when |
+| --- | --- | --- |
+| A | **Machine views** (§11): one thread, regions, integer instructions, and how code composes. **Built** | hand-written `memchr` and `memcpy` are short proofs against the full model |
+| B | **The language and its reader** (§6, §7): numbers as places, all word sizes, buffers with writes, nested loops, calls, recursion | the library's own list, string and number functions are read, without a proof by hand |
+| C | **The optimizer** (§9): e-graph, rules, facts, loops, the report of missing facts | on the test programs it finds everything that `gcc -O2` does without vectors, and a rule in a user's file works |
+| D | **The way down** (§10, §12): registers, frames, instruction choice, layout, object files, and the processor model back | every program from B compiles, with no failure branch, and choices follow the model |
+| E | **Ownership** (§13), with the shared facts about memory | an in-place sort, a hash table and a growable buffer, with callers checked |
+| F | **Numbers** (§5): the class, ranges, large numbers | one generic routine at `u8`, `u64` and `Nat`, each as good as if written for it |
+| G | **Programs** (§11, §14): the world, capabilities, start-up | `wc` and `grep` as static programs |
+| H | **Itself** (§12) | the compiler compiles the compiler |
+
+A and B can start now. C needs B's language but not its reader. D needs A and the language. E, F and G follow B.
+Two pieces are already under way: the encoder's proof, and the elaborator's loops.
+
+**The programs that decide it:** `sum`, `memchr`, CRC-32 with its table, an in-place sort, a hash table lookup, and SHA-256. We
+compare their speed with `gcc -O2` and with the old compiler.
 
 ## 17. Keeping it small
 
 The old native code was about 252,000 lines, and ownership another 117,000. Much of that was the same
-idea proved again for another shape of code. These are my suggestions for noticing it early:
+idea proved again for another shape of code. Warnings to act on:
 
-- **A second file that does the same job for another shape is a warning.** Stop and find the
-  general statement.
-- **One language, one front end.** An experiment that needs its own lives on a branch.
-- **A stage is replaced, not joined by another.** The change that adds the new one removes the old.
-- **Stop and rethink at 25,000 lines** for steps 1 to 5 together.
+- **A second file that does the same job for another shape.** Stop and find the
+  general statement. The sketch did this for operations and for knowledge, and each time many cases became one.
+- **A second path.** An experiment that needs its own lives on a branch.
+- **A stage beside the one it replaces.** The change that adds the new one removes the old.
+
+Being ambitious and being small go together here. A strong general theorem is what removes the thousand special ones.
 
 ## 18. What we take from the old compiler
 
@@ -461,11 +921,12 @@ and measure against.
 | Take | From |
 | --- | --- |
 | Buffers as values, addresses only at the machine | [compilation vision](../compilation-vision.md) §2.5 |
-| A result paired with its proof, rules as theorems, facts on request, one law for loops | [optimizer design](optimizer-design.md) §4–6, §12 |
+| Results paired with proofs, rules as theorems, facts on request, one law for loops | [optimizer design](optimizer-design.md) §4–6, §12 |
 | Register choice as a suggestion that is tested | [register allocation](native-register-allocation-design.md) |
 | Success as part of the claim | [proving the compiler](proving-the-compiler-design.md) |
 | The ownership rules, the invariant, and the bugs found | [ownership design](../language/ownership-design.md) |
 | The processor cost model | [performance models](performance-models-design.md) |
+| Separation of a type from its layout | [data representations](datarepr-design.md) |
 
 | Leave behind | Why |
 | --- | --- |
@@ -476,13 +937,18 @@ and measure against.
 
 ## 19. Open questions
 
-In the order they start to matter. My preference comes first.
+Mine first where I have a preference.
 
-1. **How is code requested?** `build --export` for any function, and `Compiled(f)` for libraries (§5).
-2. **How do loops nest?** Routines used once are placed inside their caller (§6).
-3. **What exactly may we assume about the operating system** in the single-thread layer (§11)?
-4. **Port the proof that Rattle's encoder and decoder agree, or decode in the kernel?** Settled: the proof is ported (§11).
-5. **What is a rule allowed to look at?** Operations on values first, memory after that (§9).
-6. **Rewriting to a fixed point, or e-graphs?** Start with rewriting and keep the interface neutral (§9).
-7. **How is a stage's result named in the theorem?** The kernel runs it, until that is too slow (§12).
-8. **When does ownership become visible in signatures?** At step 5, not before (§13).
+1. **How do loops without an end compose** (§14)? The [design](../language/outside-world-design.md#11-the-open-questions-one-by-one) has this and
+   others.
+2. **How does a rule on several operations enter the walk** (§9)? A `Local` rule returns one operation today and should
+   return a short piece of code.
+3. **How does the e-graph join two values** that turn out equal later (§9)? Each scope can see only some of them.
+4. **Does a representation get its own proof style** (§6), or is "memory represents this value" one more fact in the shared
+   library of §13?
+5. **What does a published `Compiled(f)` contain** (§5): bytes, code, or both, so that callers can place it inside?
+6. **What may we assume about the operating system** in the one-thread view (§11)?
+7. **How far can the third row of §14 go?** Which measures give a useful bound on depth?
+
+Settled on 2026-12-22: no new kind of `fn` for asking for code, loops nest, the encoder's proof is ported, e-graphs from the start,
+and the kernel starts the compiler, which then runs by itself.

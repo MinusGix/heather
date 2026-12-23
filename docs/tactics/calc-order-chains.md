@@ -1,5 +1,7 @@
 # calc over `<=`, `<` and mixed relations
 
+> This describes the toolchain before K1. See [calc](calc-design.md) for what works now.
+
 Date: 2026-10-15. Closes
 [calc-over-order-relations](../../issues/calc-over-order-relations.md), whose
 trigger was hit by the rational order round

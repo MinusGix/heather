@@ -62,21 +62,33 @@ namespace GetsParts {
 
     // By hand.
     theorem evex_of(w: Seen, e: Sum::<¬(w.h.aaa == bv(0, 3)), Sum::<w.h.z == true, w.h.evexB == true>>): w.h.encoding == Encoding::evex {
-        Basics::by_cases(beq(w.h.encoding, Encoding::evex), |c| Basics::eq_of_beq(_, _, c), |c| {
-            let none = Yields::evexOnly(w, |q| Ground::differ(Path::then(Path::back(c), Path::along(|x: Encoding| beq(x, Encoding::evex), q))));
-            match e {
-                inl(a) => false_elim(a(none.fst)),
-                inr(r) => match r {
-                    inl(z) => false_elim(Ground::differ(Path::then(Path::back(none.snd.fst), z))),
-                    inr(b) => false_elim(Ground::differ(Path::then(Path::back(none.snd.snd.fst), b)))
+        Basics::by_cases(beq(w.h.encoding, Encoding::evex),
+            |c| Basics::eq_of_beq(_, _, c),
+            |c| {
+                let none = Yields::evexOnly(w, |q| Ground::differ(Path::then(Path::back(c), Path::along(|x: Encoding| beq(x, Encoding::evex), q))));
+                match e {
+                    inl(a) => false_elim(a(none.fst)),
+                    inr(r) => match r {
+                        inl(z) => false_elim(Ground::differ(Path::then(Path::back(none.snd.fst), z))),
+                        inr(b) => false_elim(Ground::differ(Path::then(Path::back(none.snd.snd.fst), b)))
+                    }
                 }
-            }
-        })
+            })
     }
 }
 
 namespace RmOk {
-    theorem reg({ w: Seen }, { r: RegField }, { l: Bool }, { s: Size16Up }, f: RegField::fits(w.d, w.h, r) == true, b: Within(RmField::baseNumber(RmField::reg(r)), w.h.b), x: Within(RmField::indexNumber(RmField::reg(r)), w.h.x + w.h.x4), k: l == false → Pair::<OnRegister(w), (RegField::number(r) % 8) == Bits::field(w.m, 0, 3)>): RmOk(w, l, s, RmField::reg(r), 0) { RmOk(fits = f, base = b, index = x, vector = |_| Feed::none_ne, short = (_, (Refl(), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'))), kind = |e, _| by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, k(e).fst, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'), exact = |e, _| (_, (Refl(), (by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'), (by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, k(e).fst, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'), k(e).snd))))) }
+    theorem reg({ w: Seen }, { r: RegField }, { l: Bool }, { s: Size16Up }, f: RegField::fits(w.d, w.h, r) == true, b: Within(RmField::baseNumber(RmField::reg(r)), w.h.b), x: Within(RmField::indexNumber(RmField::reg(r)), w.h.x + w.h.x4), k: l == false → Pair::<OnRegister(w), (RegField::number(r) % 8) == Bits::field(w.m, 0, 3)>): RmOk(w, l, s, RmField::reg(r), 0) {
+        RmOk(
+            fits = f,
+            base = b,
+            index = x,
+            vector = |_| Feed::none_ne,
+            short = (_, (Refl(), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'))),
+            kind = |e, _| by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, k(e).fst, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'),
+            exact = |e, _| (_, (Refl(), (by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'), (by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, k(e).fst, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'), k(e).snd))))
+        )
+    }
 
     theorem small({ w: Seen }, { n: Nat }, { l: Bool }, { s: Size16Up }, lt: Lt(n, 8), k: l == false → Pair::<OnRegister(w), n == Bits::field(w.m, 0, 3)>): RmOk(w, l, s, RmField::reg(RegField::plain(n)), 0) { reg(Refl(), Address::within_low(n, lt, _), Address::within_low(0, by ground(RegField::number, RegField::fits, RmField::baseNumber, RmField::indexNumber), _), |e| (k(e).fst, by ground(k(e).snd, RegField::number, RegField::fits, RmField::baseNumber, RmField::indexNumber))) }
 }
@@ -113,7 +125,17 @@ namespace RmOk {
 
     theorem anyRsp({ w: Seen }, { l: Bool }, { s: Size16Up }, k: OnRegister(w), e: 4 == (Bits::field(w.m, 0, 3) + w.h.b), v: w.h.encoding == Encoding::evex, x: ¬(w.h.x == 0)): RmOk(w, l, s, RmField::reg(RegField::vec(20)), 0) { reg(by ground(v, Prefixes::bit3, Prefixes::bit4, RegField::fits, RegField::number, RmField::baseNumber, RmField::indexNumber), Address::within_low(4, by ground(Prefixes::bit3, Prefixes::bit4, RegField::fits, RegField::number, RmField::baseNumber, RmField::indexNumber), _), by ground(w.parsed.tidy.x, w.parsed.tidy.x4, Prefixes::bit3, Prefixes::bit4, RegField::fits, RegField::number, RmField::baseNumber, RmField::indexNumber), |_| (k, by ground(w.parsed.tidy.b, Prefixes::bit3, Prefixes::bit4, RegField::fits, RegField::number, RmField::baseNumber, RmField::indexNumber))) }
 
-    theorem opcode({ w: Seen }, { r: RegField }, { l: Bool }, { s: Size16Up }, f: RegField::fits(w.d, w.h, r) == true, b: Within(RegField::number(r), w.h.b)): RmOk(w, l, s, RmField::inOpcode(r), 0) { RmOk(fits = f, base = b, index = Address::within_low(0, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, RmField::baseNumber, RmField::indexNumber, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'), _), vector = |_| Feed::none_ne, short = (_, (Refl(), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, RmField::baseNumber, RmField::indexNumber, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'))), kind = |_, e| by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, RmField::baseNumber, RmField::indexNumber, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'), exact = |_, e| by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, RmField::baseNumber, RmField::indexNumber, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range')) }
+    theorem opcode({ w: Seen }, { r: RegField }, { l: Bool }, { s: Size16Up }, f: RegField::fits(w.d, w.h, r) == true, b: Within(RegField::number(r), w.h.b)): RmOk(w, l, s, RmField::inOpcode(r), 0) {
+        RmOk(
+            fits = f,
+            base = b,
+            index = Address::within_low(0, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, RmField::baseNumber, RmField::indexNumber, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'), _),
+            vector = |_| Feed::none_ne,
+            short = (_, (Refl(), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, RmField::baseNumber, RmField::indexNumber, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'))),
+            kind = |_, e| by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, RmField::baseNumber, RmField::indexNumber, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'),
+            exact = |_, e| by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, RmField::baseNumber, RmField::indexNumber, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range')
+        )
+    }
 
     theorem anyMemory_short(w: Seen, s: Size16Up): Address::addressBytes(Dialect::is64Bit(w.d), s, Writing(dispUnit = DecodeM::dispScale(w.h, w.v.tuple), least = 0, sib = false), bv(0, 64), AddrOrigin::regs(Some(Gpr::rbx), None)) == Some(RmBytes(modBits = 0, rm = if beq(s, Size16Up::b16) { 7 } else { 3 }, rest = Nil)) {
         match s {
@@ -122,7 +144,17 @@ namespace RmOk {
         }
     }
 
-    theorem anyMemory({ w: Seen }, { s: Size16Up }): RmOk(w, true, s, RmField::mem(AddrOrigin::regs(Some(Gpr::rbx), None), bv(0, 0x40), false), 0) { RmOk(fits = Refl(), base = Address::within_low(3, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::base, RmField::baseNumber, RmField::indexNumber, Gpr::number, Address::baseOf, Address::indexOf, Address::addressBytes, Address::address16, Address::address32, Address::rm16, Address::displaced, Prefixes::flag, Bits::toNat, Bits::ofNat, Option::any, Option::bind, Option::or, List::contains, Length::code, List::any, List::all, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', DecodeM::dispScale), _), index = Address::within_low(0, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::base, RmField::baseNumber, RmField::indexNumber, Gpr::number, Address::baseOf, Address::indexOf, Address::addressBytes, Address::address16, Address::address32, Address::rm16, Address::displaced, Prefixes::flag, Bits::toNat, Bits::ofNat, Option::any, Option::bind, Option::or, List::contains, Length::code, List::any, List::all, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', DecodeM::dispScale), _), vector = |_| Feed::none_ne, short = (_, (anyMemory_short(w, s), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::base, RmField::baseNumber, RmField::indexNumber, Gpr::number, Address::baseOf, Address::indexOf, Address::addressBytes, Address::address16, Address::address32, Address::rm16, Address::displaced, Prefixes::flag, Bits::toNat, Bits::ofNat, Option::any, Option::bind, Option::or, List::contains, Length::code, List::any, List::all, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', DecodeM::dispScale))), kind = |e| by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::base, RmField::baseNumber, RmField::indexNumber, Gpr::number, Address::baseOf, Address::indexOf, Address::addressBytes, Address::address16, Address::address32, Address::rm16, Address::displaced, Prefixes::flag, Bits::toNat, Bits::ofNat, Option::any, Option::bind, Option::or, List::contains, Length::code, List::any, List::all, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', DecodeM::dispScale), exact = |e| by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::base, RmField::baseNumber, RmField::indexNumber, Gpr::number, Address::baseOf, Address::indexOf, Address::addressBytes, Address::address16, Address::address32, Address::rm16, Address::displaced, Prefixes::flag, Bits::toNat, Bits::ofNat, Option::any, Option::bind, Option::or, List::contains, Length::code, List::any, List::all, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', DecodeM::dispScale)) }
+    theorem anyMemory({ w: Seen }, { s: Size16Up }): RmOk(w, true, s, RmField::mem(AddrOrigin::regs(Some(Gpr::rbx), None), bv(0, 0x40), false), 0) {
+        RmOk(
+            fits = Refl(),
+            base = Address::within_low(3, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::base, RmField::baseNumber, RmField::indexNumber, Gpr::number, Address::baseOf, Address::indexOf, Address::addressBytes, Address::address16, Address::address32, Address::rm16, Address::displaced, Prefixes::flag, Bits::toNat, Bits::ofNat, Option::any, Option::bind, Option::or, List::contains, Length::code, List::any, List::all, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', DecodeM::dispScale), _),
+            index = Address::within_low(0, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::base, RmField::baseNumber, RmField::indexNumber, Gpr::number, Address::baseOf, Address::indexOf, Address::addressBytes, Address::address16, Address::address32, Address::rm16, Address::displaced, Prefixes::flag, Bits::toNat, Bits::ofNat, Option::any, Option::bind, Option::or, List::contains, Length::code, List::any, List::all, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', DecodeM::dispScale), _),
+            vector = |_| Feed::none_ne,
+            short = (_, (anyMemory_short(w, s), by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::base, RmField::baseNumber, RmField::indexNumber, Gpr::number, Address::baseOf, Address::indexOf, Address::addressBytes, Address::address16, Address::address32, Address::rm16, Address::displaced, Prefixes::flag, Bits::toNat, Bits::ofNat, Option::any, Option::bind, Option::or, List::contains, Length::code, List::any, List::all, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', DecodeM::dispScale))),
+            kind = |e| by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::base, RmField::baseNumber, RmField::indexNumber, Gpr::number, Address::baseOf, Address::indexOf, Address::addressBytes, Address::address16, Address::address32, Address::rm16, Address::displaced, Prefixes::flag, Bits::toNat, Bits::ofNat, Option::any, Option::bind, Option::or, List::contains, Length::code, List::any, List::all, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', DecodeM::dispScale),
+            exact = |e| by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Yields::rmBytes, RmField::register, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Prefixes::bit3, Prefixes::bit4, RegField::number, RegField::fits, RegField::needsRex, RmField::base, RmField::baseNumber, RmField::indexNumber, Gpr::number, Address::baseOf, Address::indexOf, Address::addressBytes, Address::address16, Address::address32, Address::rm16, Address::displaced, Prefixes::flag, Bits::toNat, Bits::ofNat, Option::any, Option::bind, Option::or, List::contains, Length::code, List::any, List::all, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', DecodeM::dispScale)
+        )
+    }
 }
 
 namespace RegOk {
@@ -161,14 +193,18 @@ namespace RegOk {
                 (vec_fits(v, _, k), (vec_wide(v, k), (three, four)))
             },
             false => {
-                let fits: RegField::fits(w.d, w.h, RegField::vec(n)) == true = Basics::by_cases(beq(w.h.encoding, Encoding::evex), |c| Path::carry(|b: Bool| (blt(n, 16) || b) == true, Path::back(c), Basics::or_true(_)), |c| vec_fits(n, _, vec_top(n, w.h.r, x.fst, x.snd.snd, GetsParts::lower(w, |q| Ground::differ(Path::then(Path::back(c), Path::along(|x: Encoding| beq(x, Encoding::evex), q))), e))));
+                let fits: RegField::fits(w.d, w.h, RegField::vec(n)) == true = Basics::by_cases(beq(w.h.encoding, Encoding::evex),
+                    |c| Path::carry(|b: Bool| (blt(n, 16) || b) == true, Path::back(c), Basics::or_true(_)),
+                    |c| vec_fits(n, _, vec_top(n, w.h.r, x.fst, x.snd.snd, GetsParts::lower(w, |q| Ground::differ(Path::then(Path::back(c), Path::along(|x: Encoding| beq(x, Encoding::evex), q))), e))));
                 let own: RegOk(w, RegField::vec(n)) = (fits, x);
                 Path::carry(|z: Nat| RegOk(w, RegField::vec(z)), Path::back(vec_same(n, x.fst)), own)
             }
         }
     }
 
-    theorem vec(w: Seen, n: Nat, x: Within(n, w.h.r)): RegOk(w, RegField::vec(Bits::toNat(Bits::ofNat(5, n % (if w.h.rex2 { 16 } else { 32 }))))) { Path::carry(|z: Nat| RegOk(w, RegField::vec(z)), Path::back(Native::toNat_ofNat(5, n % (if w.h.rex2 { 16 } else { 32 }))), vec_ok(w, n, x, w.h.rex2, Refl())) }
+    theorem vec(w: Seen, n: Nat, x: Within(n, w.h.r)): RegOk(w, RegField::vec(Bits::toNat(Bits::ofNat(5, n % (if w.h.rex2 { 16 } else { 32 }))))) {
+        Path::carry(|z: Nat| RegOk(w, RegField::vec(z)), Path::back(Native::toNat_ofNat(5, n % (if w.h.rex2 { 16 } else { 32 }))), vec_ok(w, n, x, w.h.rex2, Refl()))
+    }
 }
 
 namespace VvvvOk {
@@ -188,11 +224,13 @@ namespace VvvvOk {
     }
 
     theorem read_fits(d: Dialect, h: Head, v: Nat, k: beq(h.encoding, Encoding::evex) == false → v < 16): RegField::fits(d, h, RegField::vec(v)) == true {
-        Basics::by_cases(beq(h.encoding, Encoding::evex), |c| Path::carry(|b: Bool| (blt(v, 16) || b) == true, Path::back(c), Basics::or_true(_)), |c| {
-            let l: v < 16 = k(c);
-            let b: blt(v, 16) == true = (Native::ltb_iff(v, 16)).snd(l);
-            Path::carry(|x: Bool| (x || beq(h.encoding, Encoding::evex)) == true, Path::back(b), Refl())
-        })
+        Basics::by_cases(beq(h.encoding, Encoding::evex),
+            |c| Path::carry(|b: Bool| (blt(v, 16) || b) == true, Path::back(c), Basics::or_true(_)),
+            |c| {
+                let l: v < 16 = k(c);
+                let b: blt(v, 16) == true = (Native::ltb_iff(v, 16)).snd(l);
+                Path::carry(|x: Bool| (x || beq(h.encoding, Encoding::evex)) == true, Path::back(b), Refl())
+            })
     }
 
     theorem read_wide(m: Nat, k: m < 16): m < 32 { by ground(k) }
@@ -237,7 +275,9 @@ namespace VvvvOk {
     theorem index_own(w: Seen): VvvvOk(w, RegField::vec(w.h.v4)) {
         let v: Nat = w.h.v4;
         let mod: v % 16 == 0 = index_mod(v, w.parsed.tidy.v4);
-        let fits: RegField::fits(w.d, w.h, RegField::vec(v)) == true = Basics::by_cases(beq(w.h.encoding, Encoding::evex), |c| Path::carry(|b: Bool| (blt(v, 16) || b) == true, Path::back(c), Basics::or_true(_)), |c| index_small(v, w.parsed.v4(|q| Ground::differ(Path::then(Path::back(c), Path::along(|x: Encoding| beq(x, Encoding::evex), q)))), w.d, w.h));
+        let fits: RegField::fits(w.d, w.h, RegField::vec(v)) == true = Basics::by_cases(beq(w.h.encoding, Encoding::evex),
+            |c| Path::carry(|b: Bool| (blt(v, 16) || b) == true, Path::back(c), Basics::or_true(_)),
+            |c| index_small(v, w.parsed.v4(|q| Ground::differ(Path::then(Path::back(c), Path::along(|x: Encoding| beq(x, Encoding::evex), q)))), w.d, w.h));
         (fits, (std::num::nat::le_refl(_), (|_| mod, (|_| Path::carry(|z: Nat| Lt(z, 8), Path::back(mod), by omega), Refl()))))
     }
 
@@ -269,14 +309,16 @@ namespace Gives {
     // By hand.
     theorem size({ w: Seen }, s: Size16To32, k: bne(beq(s, Size16To32::b16), beq(Mode::codeSize(w.d.mode), Size16Up::b16)) == true → w.h.prefix66 == true): Gives(w, Slots::sizeSlots, Field::opSize16or32(s), 0) {
         let base = GetsParts::empty(w, Slots::sizeSlots, 0, Refl());
-        let sized: (t: Size16To32) → Some(s) == Some(t) → bne(beq(t, Size16To32::b16), beq(Mode::codeSize(w.d.mode), Size16Up::b16)) == true → w.h.prefix66 == true = GetsParts::the(a = s, |t: Size16To32| bne(beq(t, Size16To32::b16), beq(Mode::codeSize(w.d.mode), Size16Up::b16)) == true → w.h.prefix66 == true, k);
+        let sized: (t: Size16To32) → Some(s) == Some(t) → bne(beq(t, Size16To32::b16), beq(Mode::codeSize(w.d.mode), Size16Up::b16)) == true → w.h.prefix66 == true =
+            GetsParts::the(a = s, |t: Size16To32| bne(beq(t, Size16To32::b16), beq(Mode::codeSize(w.d.mode), Size16Up::b16)) == true → w.h.prefix66 == true, k);
         Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = sized, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = base.rounding, mask = base.mask, wide = base.wide, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = base.needs))
     }
 
     // By hand.
     theorem wide({ w: Seen }, a: Dialect::is64Bit(w.d) == true, b: w.h.w == true): Gives(w, [Slots::Slot::w], Field::opSize(Size16Up::b64), 0) {
         let base = GetsParts::empty(w, [Slots::Slot::w], 0, Refl());
-        Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = base.rounding, mask = base.mask, wide = |_| b, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded, needs = Yields::all_one(Granted(w, [Slots::Slot::w]), a = Need::holds(When::only64), (Refl(), a))))
+        Gives(only = Only(formed = Refl(), within = Refl(), marked = Refl()), ok = Ok(size = base.size, addr = base.addr, seg = base.seg, rep = base.rep, low = base.low, reg = base.reg, vvvv = base.vvvv, rm = base.rm, length = base.length, rounding = base.rounding, mask = base.mask, wide = |_| b, lock = base.lock, noTrack = base.noTrack, broadcast = base.broadcast, nd = base.nd, recorded = base.recorded,
+            needs = Yields::all_one(Granted(w, [Slots::Slot::w]), a = Need::holds(When::only64), (Refl(), a))))
     }
 
     theorem lowBit({ w: Seen }): Gives(w, [Slots::Slot::low, Slots::Slot::low2], Operands::blank with { low = Prefixes::flag(Bits::bit(w.h.opcode, 0)) }, 0) { Gives(only = Basics::by_cases(Bits::bit(w.h.opcode, 0), |e| by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Prefixes::flag, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range'), |e| by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, e, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Prefixes::flag, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range')), ok = Ok::start(by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, GetsParts::byteSlots, GetsParts::opcodeSlots, GetsParts::roundSlots, Slots::fieldSlots, Slots::keep, Slots::fields, Slots::lows, Slots::align, Slots::implies, Slots::wellFormed, RmField::bare, Need::legacy, Need::never, Slots::isStatic, Slots::stable, Need::steady, Slots::marked, Slots::seq, Slots::apart, Slots::follows, Slots::widens, Yields::lasting, Select::test, Operands::blank, Operands::merge, Operands::join, RmField::isMemory, RmField::isRegister, RmField::vectorIndex, Field::needing, Prefixes::flag, Option::or, Bits::toNat, List::contains, Length::code, List::any, List::all, Option::any, List::filter, Option::all, Option::isNone, Option::isSome, List::range, List::range', Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat))) }
@@ -287,52 +329,68 @@ namespace GetsParts {
     theorem cond_code_at(n: Nat, k: n < 16): Field::condCode(Field::condOf(n)) == n {
         match n generalizing (k) {
             0 => Refl(),
-            Succ(n1) => match n1 generalizing (k) {
-                0 => Refl(),
-                Succ(n2) => match n2 generalizing (k) {
+            Succ(n1) =>
+                match n1 generalizing (k) {
                     0 => Refl(),
-                    Succ(n3) => match n3 generalizing (k) {
-                        0 => Refl(),
-                        Succ(n4) => match n4 generalizing (k) {
+                    Succ(n2) =>
+                        match n2 generalizing (k) {
                             0 => Refl(),
-                            Succ(n5) => match n5 generalizing (k) {
-                                0 => Refl(),
-                                Succ(n6) => match n6 generalizing (k) {
+                            Succ(n3) =>
+                                match n3 generalizing (k) {
                                     0 => Refl(),
-                                    Succ(n7) => match n7 generalizing (k) {
-                                        0 => Refl(),
-                                        Succ(n8) => match n8 generalizing (k) {
+                                    Succ(n4) =>
+                                        match n4 generalizing (k) {
                                             0 => Refl(),
-                                            Succ(n9) => match n9 generalizing (k) {
-                                                0 => Refl(),
-                                                Succ(n10) => match n10 generalizing (k) {
+                                            Succ(n5) =>
+                                                match n5 generalizing (k) {
                                                     0 => Refl(),
-                                                    Succ(n11) => match n11 generalizing (k) {
-                                                        0 => Refl(),
-                                                        Succ(n12) => match n12 generalizing (k) {
+                                                    Succ(n6) =>
+                                                        match n6 generalizing (k) {
                                                             0 => Refl(),
-                                                            Succ(n13) => match n13 generalizing (k) {
-                                                                0 => Refl(),
-                                                                Succ(n14) => match n14 generalizing (k) {
+                                                            Succ(n7) =>
+                                                                match n7 generalizing (k) {
                                                                     0 => Refl(),
-                                                                    Succ(n15) => match n15 generalizing (k) {
-                                                                        0 => Refl(),
-                                                                        Succ(n16) => by ground(k)
-                                                                    }
+                                                                    Succ(n8) =>
+                                                                        match n8 generalizing (k) {
+                                                                            0 => Refl(),
+                                                                            Succ(n9) =>
+                                                                                match n9 generalizing (k) {
+                                                                                    0 => Refl(),
+                                                                                    Succ(n10) =>
+                                                                                        match n10 generalizing (k) {
+                                                                                            0 => Refl(),
+                                                                                            Succ(n11) =>
+                                                                                                match n11 generalizing (k) {
+                                                                                                    0 => Refl(),
+                                                                                                    Succ(n12) =>
+                                                                                                        match n12 generalizing (k) {
+                                                                                                            0 => Refl(),
+                                                                                                            Succ(n13) =>
+                                                                                                                match n13 generalizing (k) {
+                                                                                                                    0 => Refl(),
+                                                                                                                    Succ(n14) =>
+                                                                                                                        match n14 generalizing (k) {
+                                                                                                                            0 => Refl(),
+                                                                                                                            Succ(n15) =>
+                                                                                                                                match n15 generalizing (k) {
+                                                                                                                                    0 => Refl(),
+                                                                                                                                    Succ(n16) =>
+                                                                                                                                        by ground(k)
+                                                                                                                                }
+                                                                                                                        }
+                                                                                                                }
+                                                                                                        }
+                                                                                                }
+                                                                                        }
+                                                                                }
+                                                                        }
                                                                 }
-                                                            }
                                                         }
-                                                    }
                                                 }
-                                            }
                                         }
-                                    }
                                 }
-                            }
                         }
-                    }
                 }
-            }
         }
     }
 
@@ -340,7 +398,9 @@ namespace GetsParts {
 
     theorem cond_code_lt(c: Nat): c % 16 < 16 { by ground() }
 
-    theorem cond_code(c: Byte): Field::condCode(Field::condOf(Bits::field(c, 0, 4))) == (Bits::toNat(c) % 16) { Path::then(Path::along(|z: Nat| Field::condCode(Field::condOf(z)), Path::then(Feed::field_eq(c, 0, 4), cond_code_low(Bits::toNat(c)))), cond_code_at(_, cond_code_lt(Bits::toNat(c)))) }
+    theorem cond_code(c: Byte): Field::condCode(Field::condOf(Bits::field(c, 0, 4))) == (Bits::toNat(c) % 16) {
+        Path::then(Path::along(|z: Nat| Field::condCode(Field::condOf(z)), Path::then(Feed::field_eq(c, 0, 4), cond_code_low(Bits::toNat(c)))), cond_code_at(_, cond_code_lt(Bits::toNat(c))))
+    }
 }
 
 namespace Gives {
@@ -508,7 +568,8 @@ namespace Gives {
         let low: (n % 8) == (Bits::toNat(w.h.opcode) % 8) = Path::then(Path::along(|z: Nat| z % 8, e), Path::then(GetsParts::low_bits(w.h.opcode, w.h.b, w.parsed.tidy.b).fst, field));
         let start: Ok(w, GetsParts::opcodeSlots, Operands::blank with { low = n % 8 }, 0) = Ok::start(low);
         let k: RmOk(w, false, Mode::codeSize(w.d.mode), RmField::inOpcode(r), 0) = RmOk::opcode(f, Path::carry(|z: Nat| Within(z, w.h.b), Path::back(e), GetsParts::joined(w.h.opcode, 0, w.h.b, w.parsed.tidy.b)));
-        Gives(only = Only(formed = Refl(), within = Refl(), marked = inOpcode_listed(n)), ok = Ok(size = start.size, addr = start.addr, seg = start.seg, rep = start.rep, low = start.low, reg = start.reg, vvvv = start.vvvv, rm = GetsParts::room(k), length = start.length, rounding = start.rounding, mask = start.mask, wide = start.wide, lock = start.lock, noTrack = start.noTrack, broadcast = |u| false_elim(Ground::differ(u)), nd = start.nd, recorded = start.recorded, needs = start.needs))
+        Gives(only = Only(formed = Refl(), within = Refl(), marked = inOpcode_listed(n)),
+            ok = Ok(size = start.size, addr = start.addr, seg = start.seg, rep = start.rep, low = start.low, reg = start.reg, vvvv = start.vvvv, rm = GetsParts::room(k), length = start.length, rounding = start.rounding, mask = start.mask, wide = start.wide, lock = start.lock, noTrack = start.noTrack, broadcast = |u| false_elim(Ground::differ(u)), nd = start.nd, recorded = start.recorded, needs = start.needs))
     }
 
     // An operand in memory.

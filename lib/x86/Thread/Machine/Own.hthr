@@ -1,0 +1,153 @@
+// The thread's own loads, stores and fetches: what they answer, and the memory they leave. This file is
+// ours.
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Table;
+import x86::Config::Choice;
+import x86::Config::Profile;
+import x86::Init::Basic;
+import x86::Machine::Memory;
+import x86::Machine::PageEntry;
+import x86::Std::BitVec;
+import x86::Std::Fin::{ Fin };
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Thread::Machine::Arith;
+import x86::Thread::Machine::Bytes;
+import x86::Thread::Machine::Drains;
+import x86::Thread::Machine::Entries;
+import x86::Thread::Machine::Foreign;
+import x86::Thread::Machine::Landing;
+import x86::Thread::Machine::Lists;
+import x86::Thread::Machine::Others;
+import x86::Thread::Machine::Shared;
+import x86::Thread::Machine::Words;
+import x86::Thread::Shows;
+import x86::Thread::Tree;
+import x86::Thread::View;
+
+theorem same_key<A>({ n: Nat }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): Table::get(Table::set(t, a, q), a) == q { eq_subst_l(|b: Bool| (if b { q } else { Table::get(t, a) }) == q, Agent::self(a), Refl()) }
+
+theorem self_word({ n: Nat }, x: Bits(n)): beq(x, x) == true { self_nat(BitVec::toNat(x)) }
+
+namespace Each {
+    theorem of<A>({ P: A → Sort }, { x: A }, xs: List<A>, h: Each(P, xs), held: Member<_>(x, xs)): P(x) {
+        match xs generalizing (h, held) {
+            Nil => Member::none(held),
+            Cons(y, rest) => match Member::cases(held) {
+                Inl(here) => eq_subst_l(P, here, h.fst),
+                Inr(held) => of(rest, h.snd, held)
+            }
+        }
+    }
+}
+
+namespace Placed {
+    // The thread's bytes are told apart by their places.
+    theorem same_place({ own: Rights }, { f: Frames }, { t: Tables }, placed: Placed(own, f, t), la, lb: Linear, a: Rights::Owned(own, la), b: Rights::Owned(own, lb)): beq(Frames::place(f, la), Frames::place(f, lb)) == beq(la, lb) {
+        match Bool::decide(beq(la, lb)) {
+            Inl(same) => {
+                have one: la == lb = same_word(same);
+                chain(eq_subst_r(|lb: Linear| beq(Frames::place(f, la), Frames::place(f, lb)) == true, one, self_nat(Frames::place(f, la))), flip(same))
+            },
+            Inr(other) => match Bool::decide(beq(Frames::place(f, la), Frames::place(f, lb))) {
+                Inr(apart) => chain(apart, flip(other)),
+                Inl(same) => {
+                    have one: la == lb = placed.apart(la, lb, a, b, same_nat(Frames::place(f, la), Frames::place(f, lb), same));
+                    impossible_tf(chain(flip(eq_subst_r(|lb: Linear| beq(la, lb) == true, one, self_word(la))), other))
+                }
+            }
+        }
+    }
+
+    // A store changes a byte of the thread as its view says.
+    theorem stored({ own: Rights }, { f: Frames }, { t: Tables }, placed: Placed(own, f, t), la: Linear, a: Rights::Owned(own, la), s: Stored, b: Byte, may: Each(|x| own.writes(x.fst) == true, s)): Address::byteAfter(Frames::place(f, la), b, Stored::at(Frames::place(f), s)) == List::foldl(|b, x| if beq(la, x.fst) { x.snd } else { b }, b, s) {
+        match s generalizing (b, may) {
+            Nil => Refl(),
+            Cons(x, rest) => {
+                have first: (if beq(Frames::place(f, la), Frames::place(f, x.fst)) { x.snd } else { b }) == (if beq(la, x.fst) { x.snd } else { b }) = same_image(|c: Bool| if c { x.snd } else { b }, same_place(placed, la, x.fst, a, Inl(Inr(may.fst))));
+                chain(same_image(|b| Address::byteAfter(Frames::place(f, la), b, Stored::at(Frames::place(f), rest)), first), stored(placed, la, a, rest, if beq(la, x.fst) { x.snd } else { b }, may.snd))
+            }
+        }
+    }
+
+    // A byte it may write isn't in a page table or in the code.
+    theorem not_private({ own: Rights }, { f: Frames }, { t: Tables }, placed: Placed(own, f, t), la: Linear, writes: own.writes(la) == true, a: PAddr, at: a == Frames::place(f, la), private: Private(Rights::fixed(own), f, t, a)): Empty {
+        match private {
+            entry(b, has, from', below') => placed.outside(la, b, Inl(Inr(writes)), has, eq_subst_r(|a: PAddr| Le(b, a), at, from'), eq_subst_r(|a: PAddr| Lt(a, b + 8), at, below')),
+            byte(lb, mine, here) => match mine {
+                Inl(readable) => match readable {
+                    Inl(h) => impossible_ft(h),
+                    Inr(h) => impossible_ft(h)
+                },
+                Inr(code) => {
+                    have one: lb == la = placed.apart(lb, la, Inr(code), Inl(Inr(writes)), chain(here, at));
+                    have none: own.code(lb) == None = eq_subst_l(|lb: Linear| own.code(lb) == None, one, placed.sound.fixedCode(la, writes));
+                    impossible_tf(same_image(Option::isSome, chain(flip(code.snd), none)))
+                }
+            }
+        }
+    }
+
+    theorem store_avoids({ own: Rights }, { f: Frames }, { t: Tables }, placed: Placed(own, f, t), s: Stored, may: Each(|x| own.writes(x.fst) == true, s)): Avoids(Rights::fixed(own), f, t, Stored::at(Frames::place(f), s)) {
+        |a, b, held, private| {
+            let w = Member::of_map(|x| MkPair(Frames::place(f, x.fst), x.snd), s, held);
+            not_private(placed, w.from.fst, Each::of(s, may, w.held), a, same_image(|z| z.fst, w.is), private)
+        }
+    }
+}
+
+namespace Holding {
+    // The thread's code stays what it was after its store.
+    theorem code_stays({ own: Rights }, { f: Frames }, { t: Tables }, placed: Placed(own, f, t), la: Linear, c: Byte, code: own.code(la) == Some(c), s: Stored, b: Byte, may: Each(|x| own.writes(x.fst) == true, s)): Address::byteAfter(Frames::place(f, la), b, Stored::at(Frames::place(f), s)) == b { Bytes::missed(Stored::at(Frames::place(f), s), Frames::place(f, la), b, |b, held| Placed::store_avoids(placed, s, may)(Frames::place(f, la), b, held, Private::byte(la, Inr((c, code)), Refl()))) }
+
+    // What `j` sees once it has stored: the store over what it saw.
+    theorem through_store(m: Contents, q: List<BufferEntry>, e: BufferEntry, a: PAddr): through(m, append(q, [e]), a) == Address::byteAfter(a, through(m, q, a), BufferEntry::bytes(e)) { chain(same_image(|q| List::foldl(Address::byteAfter(a), Table::get(m, a), q), List::map_append(BufferEntry::bytes, q, [e])), List::foldl_append(Address::byteAfter(a), Table::get(m, a), List::map(BufferEntry::bytes, q), [BufferEntry::bytes(e)])) }
+
+    theorem fewer_below(x: Prefetched, kind: StoreKind, loc: Loc, z: Pair<PAddr, Byte>, held: Member<_>(z, Prefetched::bytes(Prefetched::note(x, kind, loc)))): Member<_>(z, Prefetched::bytes(x)) {
+        match Member::cases(held) {
+            Inl(first) => Member::here(x.below, first),
+            Inr(rest) => {
+                have by_test: (b: Bool) → Member<_>(z, if b { Nil } else { x.below }) → Member<_>(z, x.below) = |b, h| match b generalizing (h) {
+                    true => Member::none(h),
+                    false => h
+                };
+                Member::tail(MkPair(x.addr, x.val), x.below, by_test(Address::overlap(loc, Bytes::loc(x.below)), rest))
+            }
+        }
+    }
+
+    // The copies of code know of the store, and hold the same bytes or fewer.
+    theorem noted({ own: Rights }, { f: Frames }, { xs: List<Prefetched> }, h: RightCopies(own, f, xs), kind: StoreKind, loc: Loc): RightCopies(own, f, List::map(|x| Prefetched::note(x, kind, loc), xs)) {
+        |x, a, b, la, c, held, byte, code, here| {
+            let w = Member::of_map(|x| Prefetched::note(x, kind, loc), xs, held);
+            have before: Member<_>(MkPair(a, b), Prefetched::bytes(w.from)) = fewer_below(w.from, kind, loc, MkPair(a, b), eq_subst_r(|x: Prefetched| Member<_>(MkPair(a, b), Prefetched::bytes(x)), w.is, byte));
+            h(w.from, a, b, la, c, w.held, before, code, here)
+        }
+    }
+
+    theorem make({ n: Nat }, own: Rights, f: Frames, t: Tables, j: Fin(n), m: Memory<Fin(n)>, mem: Bytewise, entries: (a: PAddr, e: PageEntry) → t(a) == Some(e) → Memory::Says(m.contents, a, e), data: (la: Linear) → Rights::Readable(own, la) → seenAt(m, j, f, la) == mem(la), code: (la: Linear, b: Byte) → own.code(la) == Some(b) → seenAt(m, j, f, la) == b, others: (a: Agent<Fin(n)>) → beq(a, Agent::processor(j)) == false → AllAvoid(own, f, t, Table::get(m.buffer, a)), pending: AllAvoid(Rights::fixed(own), f, t, Table::get(m.buffer, Agent::processor(j))), copies: RightCopies(own, f, Table::get(m.prefetched, Agent::processor(j)))): Holding(_, own, f, t, j, m, mem) { Holding(entries = entries, data = data, code = code, others = others, pending = pending, copies = copies) }
+
+    theorem after_same(s: Stored, mem: Bytewise, la: Linear, b: Byte, h: b == mem(la)): List::foldl(|b, x| if beq(la, x.fst) { x.snd } else { b }, b, s) == Stored::after(s, mem)(la) { same_image(|b: Byte| List::foldl(|b, x| if beq(la, x.fst) { x.snd } else { b }, b, s), h) }
+
+    // Processor `j` stores.
+    theorem stores({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, placed: Placed(own, f, t), h: Holding(_, own, f, t, j, m, mem), s: Stored, may: Each(|x| own.writes(x.fst) == true, s)): Holding(_, own, f, t, j, Memory::noteWrites(Memory::enqueue(m, Agent::processor(j), BufferEntry::write(StoreKind::plain, Stored::at(Frames::place(f), s))), Agent::processor(j), StoreKind::plain, Bytes::loc(Stored::at(Frames::place(f), s))), Stored::after(s, mem)) {
+        let me = Agent::processor(j);
+        let e = BufferEntry::write(StoreKind::plain, Stored::at(Frames::place(f), s));
+        let q = Table::get(m.buffer, me);
+        have waiting: Table::get(Table::set(m.buffer, me, append(q, [e])), me) == append(q, [e]) = same_key(m.buffer, me, append(q, [e]));
+        have seen: (la: Linear) → through(m.contents, Table::get(Table::set(m.buffer, me, append(q, [e])), me), Frames::place(f, la)) == Address::byteAfter(Frames::place(f, la), seenAt(m, j, f, la), Stored::at(Frames::place(f), s)) = |la| chain(same_image(|q| through(m.contents, q, Frames::place(f, la)), waiting), through_store(m.contents, q, e, Frames::place(f, la)));
+        let m' = Memory::noteWrites(Memory::enqueue(m, me, e), me, StoreKind::plain, Bytes::loc(Stored::at(Frames::place(f), s)));
+        make(own, f, t, j, m', Stored::after(s, mem), h.entries, |la, r| chain(seen(la), chain(Placed::stored(placed, la, Inl(r), s, seenAt(m, j, f, la), may), after_same(s, mem, la, seenAt(m, j, f, la), h.data(la, r)))), |la, b, c| chain(seen(la), chain(code_stays(placed, la, b, c, s, seenAt(m, j, f, la), may), h.code(la, b, c))), |a, other| eq_subst_l(AllAvoid(own, f, t), other_key(m.buffer, me, append(q, [e]), a, other), h.others(a, other)), eq_subst_l(AllAvoid(Rights::fixed(own), f, t), waiting, |x, held| match Member::split(q, [e], held) {
+            Inl(old) => h.pending(x, old),
+            Inr(new) => match Member::cases(new) {
+                Inl(here) => eq_subst_l(|x: BufferEntry| Avoids(Rights::fixed(own), f, t, BufferEntry::bytes(x)), here, Placed::store_avoids(placed, s, may)),
+                Inr(more) => Member::none(more)
+            }
+        }), eq_subst_l(RightCopies(own, f), same_key(m.prefetched, me, List::map(|x| Prefetched::note(x, StoreKind::plain, Bytes::loc(Stored::at(Frames::place(f), s))), Table::get(m.prefetched, me))), noted(h.copies, StoreKind::plain, Bytes::loc(Stored::at(Frames::place(f), s)))))
+    }
+}

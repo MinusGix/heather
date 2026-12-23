@@ -289,7 +289,6 @@ impl Elab<'_, '_> {
         let X::Path(p) = &self.ast[i].kind else { return None };
         if self.local(p[0].kind).is_some() || self.lets.iter().any(|l| l.0 == Some(p[0].kind)) { return None }
         let id = self.module.lookup(&p.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::"))?;
-        self.module.request_body(id);
         matches!(self.module.definitions.get(id as usize), Some(Some(_))).then_some(id)
     }
 }
@@ -573,7 +572,6 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     /// claim about another, so that neither can change alone.
     fn is_opaque(&self, x: Local) -> bool {
         let N::Global(id, _) = self.el.a.head_args(x).0 else { return false };
-        self.el.module.request_body(id);
         if self.known.contains_key(&id) || self.el.module.observations.contains_key(&id) { return false }
         let m = &self.el.module;
         !matches!(m.definitions.get(id as usize), Some(Some(_))) && !m.families.contains_key(&id) && m.built_by(id).is_none()
@@ -711,7 +709,6 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     /// A name at the lowest universes.
     fn global(&mut self, id: u32) -> Result<Local> {
-        self.el.module.request_body(id);
         let levels = self.lowest(id)?;
         self.el.a.put(N::Global(id, levels))
     }
@@ -724,7 +721,6 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     /// A name whose universes are all that of `ty`.
     fn global_for(&mut self, id: u32, ty: Local) -> Result<Local> {
-        self.el.module.request_body(id);
         let level = self.level(ty)?;
         let levels = self.el.a.levels.list(vec![level; self.el.module.arity(id).into()])?;
         let levels = self.levels(levels)?;

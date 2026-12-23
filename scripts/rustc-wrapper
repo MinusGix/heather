@@ -16,12 +16,12 @@
 #
 # Cargo's `lto` is a profile-wide setting and the kernel must keep the pass:
 # its hot paths cross its modules, and its own edits stay cheap. So the flag is
-# given here, to the two crates compiled from crates/elab/src, and only when
-# the build is incremental, which a release build is not.
+# given here, to the elaborator and its unit tests, and only when the build is
+# incremental, which a release build is not.
 rustc="$1"
 shift
 case " $* " in
-*" --crate-name heather_elab "*" -C incremental="* | *" --crate-name heather_elab_unit "*" -C incremental="*)
+*" --crate-name heather_elab_v2_arena "*" -C incremental="*)
     exec "$rustc" "$@" -C lto=off
     ;;
 esac

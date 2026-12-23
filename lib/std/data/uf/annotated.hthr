@@ -14,7 +14,7 @@ fn auf_get<R, V>(s: AnnotatedUnionFind<R, V>, x: Nat) → Option<V> {
     choose(uf_inside(f, x), nth(s.values, uf_find(f, x)), None)
 }
 
-fn auf_push<R, V>(s: AnnotatedUnionFind<R, V>, v: V) → AnnotatedUnionFind<R, V> { MkAnnotatedUnionFind(buf_push(s.forest), append(s.values, Cons(v, Nil)), s.saved) }
+fn auf_push<R, V>(s: AnnotatedUnionFind<R, V>, v: V) → AnnotatedUnionFind<R, V> { MkAnnotatedUnionFind(buf_push(s.forest), append(s.values, [v]), s.saved) }
 
 fn auf_checkpoint<R, V>(s: AnnotatedUnionFind<R, V>) → AnnotatedUnionFind<R, V> { MkAnnotatedUnionFind(buf_checkpoint(s.forest), s.values, Cons(s.values, s.saved)) }
 
@@ -35,7 +35,7 @@ fn auf_commit<R, V>(s: AnnotatedUnionFind<R, V>) → AnnotatedUnionFind<R, V> {
 fn auf_set_value<R, V>(s: AnnotatedUnionFind<R, V>, x: Nat, v: V) → AnnotatedUnionFind<R, V> {
     let f := s.forest.current.forest;
     let vs := update(s.values, uf_find(f, x), |old: V| v);
-    choose(uf_inside(f, x), MkAnnotatedUnionFind(s.forest, vs, s.saved), s)
+    choose(uf_inside(f, x), s with { values = vs }, s)
 }
 
 struct ClassMergeResult<R, V, E> {
@@ -47,7 +47,7 @@ fn auf_finish<R, V, E>(s: AnnotatedUnionFind<R, V>, e: UfEdge<R>, decision: Resu
     match decision {
         Err(c) => MkClassMergeResult(s, Err(c)),
         Ok(v) => {
-            let t := MkAnnotatedUnionFind(buf_union(s.forest, e.a, e.b, e.reason), s.values, s.saved);
+            let t := s with { forest = buf_union(s.forest, e.a, e.b, e.reason) };
             MkClassMergeResult(auf_set_value(t, e.a, v), Ok(true))
         },
     }

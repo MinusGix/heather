@@ -1,7 +1,7 @@
 import self::round::core;
 
 // Keep c + 1 consecutive binades, beginning j steps above emin.
-fn fwindow(F: Format, j, c: Nat) → Format { MkFormat(F.frac, iadd(F.emin, OfNat(j)), c, F.cut, F.specials, F.cut_ok) }
+fn fwindow(F: Format, j, c: Nat) → Format { F with { emin = iadd(F.emin, OfNat(j)), span = c } }
 
 fn flead(F: Format, b: Nat, le: b <= F.span) → Finite(F) { MkFinite(false, fhalf(F), b, canonical_intro(F, fhalf(F), b, flow_lt(fhalf(F), fhalf(F), ftop(F), le_refl(fhalf(F)), fhalf_pos(F), top_double(F)), le, for_r(same(b, 0), leb(fhalf(F), fhalf(F)), leb_complete(fhalf(F), fhalf(F), le_refl(fhalf(F)))), max_mag_bounds(F).left)) }
 
@@ -43,7 +43,7 @@ theorem window_qmin(F: Format, j, c: Nat): qmin(fwindow(F, j, c)) == iadd(qmin(F
 
 theorem window_q(F: Format, j, c, b: Nat): iadd(qmin(fwindow(F, j, c)), OfNat(b)) == iadd(qmin(F), OfNat(b + j)) = int_chain(under(|v: Int| iadd(v, OfNat(b)), window_qmin(F, j, c)), int_chain(win_add_swap(qmin(F), OfNat(j), OfNat(b)), iadd_assoc(qmin(F), OfNat(b), OfNat(j))));
 
-theorem win_same(m, e, k: Int, h: e == k): rSame(drat(MkDyadic(m, e)), drat(MkDyadic(m, k))) = J(|v: Int, p: e == v| rSame(drat(MkDyadic(m, e)), drat(MkDyadic(m, v))), same_refl(drat(MkDyadic(m, e))), h);
+theorem win_same(m, e, k: Int, h: e == k): rSame(drat(MkDyadic(m, e)), drat(MkDyadic(m, k))) = by rw_then(-h, same_refl(drat(MkDyadic(m, e))));
 
 theorem win_up_val(F: Format, j, c: Nat, g: Finite(fwindow(F, j, c)), ok: Truth(canonical(F, g.mag, g.bexp + j))): rSame(fval(F, win_up(F, j, c, g, ok)), fval(fwindow(F, j, c), g)) = win_same(fsigned(fwindow(F, j, c), g), fq(F, win_up(F, j, c, g, ok)), fq(fwindow(F, j, c), g), int_flip(window_q(F, j, c, g.bexp)));
 

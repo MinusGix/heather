@@ -100,7 +100,7 @@ struct Printer<'a> {
     indent: usize,
 }
 
-impl Printer<'_> {
+impl<'a> Printer<'a> {
     fn text(&mut self, s: &str) { self.out.push_str(s); }
     fn name(&mut self, n: Name) {
         if let Some(&prefix) = self.notes.qualifiers.get(&n.span.start) {
@@ -294,7 +294,13 @@ impl Printer<'_> {
                 self.text(" "); self.expr(*body);
             }
             Theorem(h, ty, proof) => {
-                self.header("theorem ", h); self.annotation(Some(*ty)); self.measure(id);
+                self.header("theorem ", h);
+                if let Some((stmts, claim)) = self.claim(*ty) {
+                    self.text(": ");
+                    for &s in stmts { self.stmt(s); self.text(" "); }
+                    self.expr(claim);
+                } else { self.annotation(Some(*ty)); }
+                self.measure(id);
                 if let Some(Surface::Unfolding(_, path)) = form { self.text(" unfolding "); self.path(path); }
                 if matches!(self.ast[*proof].kind, Expr::Block(..))
                     && self.ascription(*proof).is_none()
@@ -373,7 +379,9 @@ impl Printer<'_> {
         self.braces(|p| for f in fs {
             p.line();
             if !p.method(f.kind.name) {
-                p.name(f.kind.name); p.text(sep); p.expr(f.kind.value);
+                p.name(f.kind.name);
+                if let Some(&op) = p.notes.aliases.get(&f.kind.name.span.start) { p.text(" as "); p.name(op); }
+                p.text(sep); p.expr(f.kind.value);
             }
             if let Some(&e) = p.defaults.get(&f.kind.value) { p.text(" := "); p.expr(e); }
             p.text(",");
@@ -482,6 +490,19 @@ impl Printer<'_> {
         self.text(";");
     }
 
+    // The statements that lead up to what a theorem says, where they need no
+    // braces.
+    fn claim(&self, id: ExprId) -> Option<(&'a [StmtId], ExprId)> {
+        let Expr::Block(stmts, Some(claim)) = &self.ast[id].kind else { return None };
+        let plain = |&s: &StmtId| !self.notes.statements.contains_key(&s) && match self.ast[s].kind {
+            Stmt::Bind { binding, .. } => binding != Binding::Const,
+            Stmt::Eval(x) => matches!(self.ast[x].kind, Expr::Call(..)),
+            _ => false,
+        };
+        (!stmts.is_empty() && stmts.iter().all(plain) && self.ascription(id).is_none()
+            && self.run_first(*claim).is_none() && !self.notes.extra.contains_key(&id)).then_some((stmts.as_slice(), *claim))
+    }
+
     // The parser reserves the colon name for the scoped let in (e : T).
     fn ascription(&self, id: ExprId) -> Option<(ExprId, ExprId)> {
         let Expr::Block(stmts, Some(_)) = &self.ast[id].kind else { return None };
@@ -534,6 +555,7 @@ impl Printer<'_> {
             } else { (id, None) };
             match &self.ast[id].kind {
                 Path(_) if let Some(&value) = self.notes.actions.get(&id) => todo.extend([S("<- "), E(value)]),
+                Path(path) if let [end] = path.as_slice() && self.ast[end.kind] == ":end" => self.text("_"),
                 Path(path) => self.path(path),
                 Nat(s) | Str(s) => self.text(self.ast[*s]),
                 Hole(None) if matches!(self.notes.extra.get(&id), Some(Surface::DotHole(_))) => self.text("·"),
@@ -646,13 +668,21 @@ impl Printer<'_> {
                         _ => todo.extend([x, S(" "), S(op), S(" "), E(args[1].kind.value)]),
                     }
                 }
+                Call(f, args) if let [a, b] = args.as_slice() && let Path(path) = &self.ast[*f].kind
+                    && let [op] = path.as_slice() && self.ast[op.kind] == "Same"
+                    && self.ast[a.kind.value].span.end <= op.span.start => {
+                    todo.extend([E(a.kind.value), S(" ≈ "), E(b.kind.value)]);
+                }
                 Call(_, args) if self.notes.calculations.contains(&id) => {
                     self.text("calc ");
                     self.braces(|p| {
-                        p.line(); p.expr(args[0].kind.value);
-                        for step in args[1..].as_chunks::<2>().0 {
-                            p.line(); p.name(step[0].kind.name.unwrap()); p.text(" ");
-                            p.expr(step[0].kind.value); p.text(" := ");
+                        for step in args.as_chunks::<2>().0 {
+                            p.line();
+                            let start = p.out.len();
+                            p.expr(step[0].kind.value);
+                            // A step that starts with its relation continues from there.
+                            if p.out[start..].starts_with("_ ") { p.out.drain(start..start + 2); }
+                            p.text(" := ");
                             p.expr(step[1].kind.value); p.text(",");
                         }
                     });
@@ -741,7 +771,7 @@ impl Printer<'_> {
 fn operator(op: Binary) -> &'static str {
     use Binary::*;
     match op {
-        Arrow => " -> ", Iff => " ↔ ", Or => " || ", And => " && ",
+        Arrow => " -> ", Iff => " ↔ ", Or => " || ", And => " && ", Disj => " ∨ ", Conj => " ∧ ",
         Eq => " == ", Ne => " != ", Lt => " < ", Le => " <= ", Gt => " > ", Ge => " >= ",
         Add => " + ", Sub => " - ", Mul => " * ", Div => " / ", Rem => " % ",
         Then => " ≫ ", Compose => " ∘ ",
@@ -765,7 +795,7 @@ fn logical_sugar(source: &str, ast: &Ast<'_>) -> Option<String> {
         match &expr.kind {
             Expr::Binary(op, l, _) => {
                 left.insert(ast[*l].span.end);
-                if !matches!(op, Binary::Arrow | Binary::Iff | Binary::And | Binary::Or) {
+                if !matches!(op, Binary::Arrow | Binary::Iff | Binary::And | Binary::Or | Binary::Conj | Binary::Disj) {
                     tight.insert(ast[*l].span.end);
                 }
             }
@@ -843,7 +873,10 @@ fn logical_sugar(source: &str, ast: &Ast<'_>) -> Option<String> {
 }
 
 /// Format a complete file, retaining comments and optional delimiters.
-pub fn format_source(source: &str) -> Result<String, Error> {
+pub fn format_source(source: &str) -> Result<String, Error> { format_width(source, None, false) }
+
+/// An experiment: also break lines that are wider than `width`.
+pub fn format_width(source: &str, width: Option<usize>, pack: bool) -> Result<String, Error> {
     let ast = parse_file(source);
     if let Some(error) = ast.errors.first() {
         return Err(error.clone());
@@ -852,37 +885,58 @@ pub fn format_source(source: &str) -> Result<String, Error> {
     let source = rewritten.as_deref().unwrap_or(source);
     let ast = if rewritten.is_some() { parse_file(source) } else { ast };
     if let Some(error) = ast.errors.first() { return Err(error.clone()) }
-    let layout = source_layout(source, &ast);
+    let mut layout = source_layout(source, &ast);
+    let tokens = &ast.tokens;
+    let gap = |i: usize| &source[if i == 0 { 0 } else { tokens[i-1].span.end as usize }..tokens[i].span.start as usize];
+    let text = |t: Token| if t.kind == Kind::Arrow { "→" } else { &source[t.span] };
+    let space = |i: usize, style: Layout| i > 0
+        && style.space.unwrap_or_else(|| space_between(source, tokens[i-1], tokens[i]));
+    let mut at = indentation(tokens, &layout);
+    if let Some(width) = width {
+        let mut end = 0;
+        let mut flat = Vec::with_capacity(tokens.len());
+        for (i, &t) in tokens.iter().enumerate() {
+            if !gap(i).trim().is_empty() { layout[i].lines = layout[i].lines.max(1); }
+            let start = end + usize::from(space(i, layout[i]));
+            end = start + text(t).chars().count();
+            flat.push((start, end));
+        }
+        crate::wrap::Wrap::new(&ast, tokens, &mut layout, &mut at, flat, width, pack).run();
+    }
     let mut out = String::with_capacity(source.len());
-    let mut indent = 0;
-    let mut end = 0;
-    for (i, (&token, style)) in ast.tokens.iter().zip(layout).enumerate() {
-        let gap = &source[end..token.span.start as usize];
+    for (i, (&token, style)) in tokens.iter().zip(layout).enumerate() {
+        // A closing bracket's comments stand inside it.
+        let inside = at[i] + usize::from(style.dedent);
         let mut lines = style.lines;
+        let edge = i == 0 || matches!(tokens[i-1].kind, Kind::LParen | Kind::LBracket | Kind::LBrace);
+        let mut first = true;
+        let mut blank = false;
         // Only gaps can contain comments. In particular, never scan inside
         // strings, byte strings or character literals.
-        for (n, line) in gap.split(['\r', '\n']).enumerate() {
+        let mut rest = gap(i).split('\n').enumerate().peekable();
+        while let Some((n, line)) = rest.next() {
             let comment = line.trim();
-            if comment.is_empty() { continue; }
+            if comment.is_empty() {
+                // The author's blank lines become one, except next to a bracket.
+                blank |= n > 0 && rest.peek().is_some() && !(first && edge);
+                continue;
+            }
+            if std::mem::take(&mut blank) { lines = 2; }
+            first = false;
             if n == 0 && i != 0 {
                 out.push(' ');
             } else {
-                line_break(&mut out, lines.max(1), indent);
+                line_break(&mut out, lines.max(1), inside);
                 lines = 1;
             }
             out.push_str(comment);
             lines = lines.max(1);
         }
         if token.kind == Kind::Eof { break; }
-        if style.dedent { indent -= 1; }
-        if lines > 0 {
-            line_break(&mut out, lines, indent);
-        } else if i > 0 && style.space.unwrap_or_else(|| space_between(source, ast.tokens[i-1], token)) {
-            out.push(' ');
-        }
-        out.push_str(if token.kind == Kind::Arrow { "→" } else { &source[token.span] });
-        if style.indent { indent += 1; }
-        end = token.span.end as usize;
+        if blank && lines > 0 && !style.dedent { lines = 2; }
+        if lines > 0 { line_break(&mut out, lines, at[i]); }
+        else if space(i, style) { out.push(' '); }
+        out.push_str(text(token));
     }
     out.push('\n');
     Ok(out)
@@ -896,11 +950,31 @@ fn line_break(out: &mut String, lines: usize, indent: usize) {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Layout {
-    lines: usize,
+pub(crate) struct Layout {
+    pub(crate) lines: usize,
     space: Option<bool>,
     indent: bool,
     dedent: bool,
+    /// A line that goes on with what the line above it began.
+    goes_on: bool,
+}
+
+/// How far each token would be indented if it started a line.
+fn indentation(tokens: &[Token], layout: &[Layout]) -> Vec<usize> {
+    use Kind::*;
+    // For each open bracket, the indentation of what is in it, and whether the
+    // current line goes on with the one above.
+    let mut open = vec![(0, false)];
+    let mut at = Vec::with_capacity(tokens.len());
+    for (token, style) in tokens.iter().zip(layout) {
+        if matches!(token.kind, RParen | RBracket | RBrace) { open.pop(); }
+        else if style.lines > 0 { open.last_mut().unwrap().1 = style.goes_on; }
+        let &(base, goes_on) = open.last().unwrap();
+        let here = base + usize::from(goes_on);
+        at.push(here);
+        if matches!(token.kind, LParen | LBracket | LBrace) { open.push((here + usize::from(style.indent), false)); }
+    }
+    at
 }
 
 fn source_layout(source: &str, ast: &Ast<'_>) -> Vec<Layout> {
@@ -939,8 +1013,25 @@ fn source_layout(source: &str, ast: &Ast<'_>) -> Vec<Layout> {
             && let Expr::Call(_, fields) = &ast[body].kind {
             for field in fields { mark(field.span, 1); }
         }
+        if let Surface::Calculation(id) = note && let Expr::Call(_, steps) = &ast[*id].kind {
+            for [claim, _] in steps.as_chunks::<2>().0 { mark(claim.span, 1); }
+        }
     }
     for stmt in &ast.stmts { mark(stmt.span, 1); }
+    // A loop ends without a semicolon, so nothing else begins a line after it.
+    for expr in &ast.exprs {
+        if let Expr::Block(stmts, Some(tail)) = &expr.kind && !stmts.is_empty() {
+            let span = ast[*tail].span;
+            if tokens[index(span.start) - 1].kind == RBrace { mark(span, 1); }
+        }
+    }
+    // Those that lead up to the claim of a theorem stay on its line.
+    for decl in &ast.decls {
+        if let Item::Theorem(_, ty, _) = decl.kind.item && let Expr::Block(stmts, _) = &ast[ty].kind
+            && tokens[index(ast[ty].span.start)].kind != LBrace {
+            for &s in stmts { mark(ast[s].span, 0); }
+        }
+    }
     for expr in &ast.exprs {
         match &expr.kind {
             // The parser also lowers if-let and destructuring into matches.
@@ -966,6 +1057,8 @@ fn source_layout(source: &str, ast: &Ast<'_>) -> Vec<Layout> {
             _ => {}
         }
     }
+
+    keep_breaks(source, ast, &mut layout);
 
     // Propagate breaks outwards so a nested match or comment also opens
     // the enclosing block. Semicolons in array types stay inline.
@@ -1002,6 +1095,54 @@ fn source_layout(source: &str, ast: &Ast<'_>) -> Vec<Layout> {
         }
     }
     layout
+}
+
+/// Keep the line breaks that the author made inside a header or an expression.
+fn keep_breaks(source: &str, ast: &Ast<'_>, layout: &mut [Layout]) {
+    use Kind::*;
+    let tokens = &ast.tokens;
+    let index = |start| tokens.partition_point(|t| t.span.start < start);
+    let blocks: HashSet<usize> = ast.exprs.iter().filter(|e| matches!(e.kind, Expr::Block(..)))
+        .map(|e| index(e.span.start)).collect();
+    let mut bodies = HashMap::default();
+    for decl in &ast.decls {
+        if let Item::Fn(_, _, body) | Item::Theorem(_, _, body) = decl.kind.item
+            && matches!(ast[body].kind, Expr::Block(..)) {
+            bodies.insert(index(ast[body].span.start), index(decl.span.start));
+        }
+    }
+    let mut open: Vec<usize> = Vec::new();
+    // The last token that a break was kept before, and the brace around it.
+    let mut last = (0, 0);
+    for i in 0..tokens.len() {
+        let kind = tokens[i].kind;
+        let closes = matches!(kind, RParen | RBracket | RBrace);
+        if closes { open.pop(); }
+        if let Some(&start) = bodies.get(&i) && kind == LBrace {
+            // The brace after a header on several lines stands alone, unless
+            // only a block within the header has them.
+            if last.0 > start && last.1 <= start { layout[i].lines = 1; }
+        } else if i > 0 && layout[i].lines == 0 && !closes && !matches!(kind, Else | Eof) {
+            let before = tokens[i-1];
+            let gap = &source[before.span.end as usize..tokens[i].span.start as usize];
+            if gap.contains('\n') && !gap.contains('/') {
+                last = (i, open.iter().copied().rfind(|&o| tokens[o].kind == LBrace).unwrap_or(0));
+                if matches!(before.kind, LParen | LBracket | LBrace) {
+                    layout[i-1].indent = true;
+                } else {
+                    layout[i].lines = 1;
+                    // The next statement, or the next item of an open list.
+                    layout[i].goes_on = !match before.kind {
+                        Semi => true,
+                        RBrace => open.last().is_some_and(|o| blocks.contains(o)),
+                        Comma => open.last().is_some_and(|o| layout[*o].indent && !blocks.contains(o)),
+                        _ => false,
+                    };
+                }
+            }
+        }
+        if matches!(kind, LParen | LBracket | LBrace) { open.push(i); }
+    }
 }
 
 fn space_between(source: &str, a: Token, b: Token) -> bool {

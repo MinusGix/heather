@@ -323,7 +323,9 @@ namespace Above {
     }
 
     // By hand.
-    theorem needs_by({ f: Form }, { d, c: Dialect }, p: Need → Bool, h: (n: Need) → p(n) == true → Need::lasts(n) == true → Form::grants(c, f, n) == true → Form::grants(d, f, n) == true, s: List::all(f.operands.needs, p) == true, l: List::all(f.operands.needs, Need::lasts) == true): List::all(f.operands.needs, Form::grants(c, f)) == true → List::all(f.operands.needs, Form::grants(d, f)) == true { Portable::all_both(|n| p(n) && Need::lasts(n), Form::grants(c, f), Form::grants(d, f), f.operands.needs, |n, k| h(n, Basics::and_left(_, _, k), Basics::and_right(_, _, k)), Portable::all_both(p, Need::lasts, |n| p(n) && Need::lasts(n), f.operands.needs, |n, x, y| by ground(x, y), s, l)) }
+    theorem needs_by({ f: Form }, { d, c: Dialect }, p: Need → Bool, h: (n: Need) → p(n) == true → Need::lasts(n) == true → Form::grants(c, f, n) == true → Form::grants(d, f, n) == true, s: List::all(f.operands.needs, p) == true, l: List::all(f.operands.needs, Need::lasts) == true): List::all(f.operands.needs, Form::grants(c, f)) == true → List::all(f.operands.needs, Form::grants(d, f)) == true {
+        Portable::all_both(|n| p(n) && Need::lasts(n), Form::grants(c, f), Form::grants(d, f), f.operands.needs, |n, k| h(n, Basics::and_left(_, _, k), Basics::and_right(_, _, k)), Portable::all_both(p, Need::lasts, |n| p(n) && Need::lasts(n), f.operands.needs, |n, x, y| by ground(x, y), s, l))
+    }
 
     theorem needs({ f: Form }, { d, c: Dialect }, a: Above(f, d, c), l: List::all(f.operands.needs, Need::lasts) == true): List::all(f.operands.needs, Form::grants(c, f)) == true → List::all(f.operands.needs, Form::grants(d, f)) == true {
         match a.vendor {
@@ -409,7 +411,15 @@ namespace Portable {
         }
     }
 
-    theorem above_variation(d, base: Dialect, x: Dialect::Extends(d, base)): Sigma(|c: Dialect| Pair::<Member<_>(c, Portable::variations(base)), (f: Form) → Above(f, d, c)>) { (vary(base, d.cpu.vendor, d.allSegments), (listed(base, d.cpu.vendor, d.allSegments), |_| Above(more = Dialect::Extends(codeSize = x.codeSize, vex = x.vex, features = x.features, avx10 = x.avx10, apx = x.apx), vendor = Sum::inl(Refl()), segments = Sum::inl(Refl())))) }
+    theorem above_variation(d, base: Dialect, x: Dialect::Extends(d, base)): Sigma(|c: Dialect| Pair::<Member<_>(c, Portable::variations(base)), (f: Form) → Above(f, d, c)>) {
+        (vary(base, d.cpu.vendor, d.allSegments), (listed(base, d.cpu.vendor, d.allSegments), |_| Above(more = Dialect::Extends(
+            codeSize = x.codeSize,
+            vex = x.vex,
+            features = x.features,
+            avx10 = x.avx10,
+            apx = x.apx
+        ), vendor = Sum::inl(Refl()), segments = Sum::inl(Refl()))))
+    }
 
     theorem encodings_of_portable({ d, base: Dialect }, i: Instr, bs: List<Byte>, x: Dialect::Extends(d, base), m: Member<_>(bs, Portable::portableEncodings(base, i))): Member<_>(bs, Encoder::encodings(d, i)) {
         let pair = of_flatMap(|w| List::filterMap(Portable::portableBytes(base, i, w), Portable::lastingForms(i)), bs, [0, 1, 2], m);
@@ -437,7 +447,15 @@ namespace Portable {
         }
     }
 
-    fn extends_vary(base: Dialect, v, w: Vendor, s, t: Bool) → Dialect::Extends(vary(base, v, s), vary(base, w, t)) { Dialect::Extends(codeSize = Refl(), vex = |k| k, features = |_, k| k, avx10 = by ground(CpuModel::has, CpuModel::avx10Version, vary), apx = |k| k) }
+    fn extends_vary(base: Dialect, v, w: Vendor, s, t: Bool) → Dialect::Extends(vary(base, v, s), vary(base, w, t)) {
+        Dialect::Extends(
+            codeSize = Refl(),
+            vex = |k| k,
+            features = |_, k| k,
+            avx10 = by ground(CpuModel::has, CpuModel::avx10Version, vary),
+            apx = |k| k
+        )
+    }
 }
 
 fn Lasts(f: Form) → Sort { List::all(f.operands.needs, Need::lasts) == true }
@@ -560,7 +578,9 @@ namespace Somewhere {
     }
 
     // A form that `d` has is one whose needs it grants.
-    theorem fuller_grants(d: Dialect, { f, g: Form }, s: f == g, { bs: List<Byte> }, e: Form::bytes(0, d, f) == Some(bs)): List::all(g.operands.needs, Form::grants(d, g)) == true { Path::carry(|x: Form| List::all(x.operands.needs, Form::grants(d, x)) == true, s, Portable::needs_of_valid(d, f, Portable::valid_of_bytes(0, d, f, bs, e))) }
+    theorem fuller_grants(d: Dialect, { f, g: Form }, s: f == g, { bs: List<Byte> }, e: Form::bytes(0, d, f) == Some(bs)): List::all(g.operands.needs, Form::grants(d, g)) == true {
+        Path::carry(|x: Form| List::all(x.operands.needs, Form::grants(d, x)) == true, s, Portable::needs_of_valid(d, f, Portable::valid_of_bytes(0, d, f, bs, e)))
+    }
 
     theorem skinit(base: Dialect, h: Somewhere(base, Instr::svm(SvmOp::skinit))): Everywhere(base, Instr::svm(SvmOp::skinit)) {
         let d = fuller(base, Feature::svmLock);

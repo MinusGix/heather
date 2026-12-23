@@ -176,12 +176,7 @@ impl Module {
         let mut out = Vec::with_capacity(batch.len());
         for decl in batch {
             let exported = self.reference_input(decl, self.arity(id))?;
-            let slots = match decl {
-                Checked::Term(_) => 1,
-                Checked::Coind(b) => 2 + b.fields.len(),
-                Checked::Block(b) => if b.eta { 2 + b.members[0].ctors[0].fields.len() } else { b.members.iter().map(|m| 2 + m.ctors.len()).sum() },
-            };
-            id = id.checked_add(u32::try_from(slots).map_err(|_| k::Error::Overflow)?)
+            id = id.checked_add(u32::try_from(decl.width()).map_err(|_| k::Error::Overflow)?)
                 .filter(|&n| n as usize <= self.len()).ok_or(k::Error::InvalidBlock)?;
             out.push(exported);
         }

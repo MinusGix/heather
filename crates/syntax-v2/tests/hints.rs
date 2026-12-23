@@ -14,7 +14,7 @@ fn legacy_boundaries_and_recovery() {
         ("record BitVec(n: Nat) { bits: }", "}", RBrace, "expression"),
         ("struct Point { x = Nat }", "=", Assign, ":"),
         ("theorem t: T { have h := p; h }", ":=", Define, "typed `have`"),
-        ("theorem t: T { calc { x } }", "calc", Ident, "by { ... }"),
+        ("theorem t: T { calc { x ] }", "]", RBracket, "a proof after this step of `calc`"),
     ] {
         let err = parse_decl(bad).unwrap_err();
         let start = bad.find(token).unwrap() as u32;

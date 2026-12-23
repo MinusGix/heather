@@ -1,0 +1,185 @@
+// What the compiler's language can hold: machine words, single bits, and
+// buffers of words.
+import std::core;
+import std::core::loop;
+import std::data::bitvec::core;
+import self::table;
+
+namespace Native {
+    // The word sizes that a processor has.
+    inductive Width {
+        w8,
+        w16,
+        w32,
+        w64
+    }
+
+    fn bits(w: Width) → Nat {
+        match w {
+            w8 => 8,
+            w16 => 16,
+            w32 => 32,
+            w64 => 64
+        }
+    }
+
+    inductive Ty {
+        word(w: Width),
+        bit,
+        buffer(w: Width)
+    }
+
+    fn Val(t: Ty) → Sort {
+        match t {
+            word(w) => BitVec(bits(w)),
+            bit => Bool,
+            buffer(w) => List<BitVec(bits(w))>
+        }
+    }
+
+    // ## Comparing types
+    // The answer computes, so a value that is carried along it isn't stuck.
+    fn same_width(a, b: Width) → Option<a == b> {
+        match a {
+            w8 => match b {
+                w8 => Some(Refl()),
+                _ => None
+            },
+            w16 => match b {
+                w16 => Some(Refl()),
+                _ => None
+            },
+            w32 => match b {
+                w32 => Some(Refl()),
+                _ => None
+            },
+            w64 => match b {
+                w64 => Some(Refl()),
+                _ => None
+            }
+        }
+    }
+
+    fn at_width(t: Width → Ty, a, b: Width, p: Option<a == b>) → Option<t(a) == t(b)> {
+        match p {
+            None => None,
+            Some(p) => Some(J(|x: Width, _: a == x| t(a) == t(x), Refl(), p))
+        }
+    }
+
+    fn same_ty(t, u: Ty) → Option<t == u> {
+        match t {
+            word(a) => match u {
+                word(b) => at_width(Ty::word, a, b, same_width(a, b)),
+                _ => None
+            },
+            bit => match u {
+                bit => Some(Refl()),
+                _ => None
+            },
+            buffer(a) => match u {
+                buffer(b) => at_width(Ty::buffer, a, b, same_width(a, b)),
+                _ => None
+            }
+        }
+    }
+
+    theorem same_width_self(a: Width): same_width(a, a) == Some(Refl()) {
+        match a {
+            w8 => Refl(),
+            w16 => Refl(),
+            w32 => Refl(),
+            w64 => Refl()
+        }
+    }
+
+    theorem same_ty_self(t: Ty): same_ty(t, t) == Some(Refl()) {
+        match t {
+            word(a) => cong(at_width(Ty::word, a, a), same_width(a, a), Some(Refl()), same_width_self(a)),
+            bit => Refl(),
+            buffer(a) => cong(at_width(Ty::buffer, a, a), same_width(a, a), Some(Refl()), same_width_self(a))
+        }
+    }
+
+    // ## A value with its type
+    struct Value {
+        ty: Ty,
+        val: Val(ty)
+    }
+
+    fn carry<A>(P: A → Sort, a, b: A, p: a == b, h: P(a)) → P(b) { J(|x: A, _: a == x| P(x), h, p) }
+
+    fn carried(t: Ty, v: Value, p: Option<v.ty == t>) → Option<Val(t)> {
+        match p {
+            None => None,
+            Some(p) => Some(carry(Val, v.ty, t, p, v.val))
+        }
+    }
+
+    namespace Value {
+        // The value inside, if it has this type.
+        fn as_ty(v: Value, t: Ty) → Option<Val(t)> { carried(t, v, same_ty(v.ty, t)) }
+
+        theorem as_own(t: Ty, x: Val(t)): as_ty(MkValue(t, x), t) == Some(x) { cong(carried(t, MkValue(t, x)), same_ty(t, t), Some(Refl()), same_ty_self(t)) }
+
+        theorem inj(t: Ty, x, y: Val(t), p: MkValue(t, x) == MkValue(t, y)): x == y { Option::some_inj(x, y, chain(flip(as_own(t, x)), chain(cong(|v: Value| as_ty(v, t), MkValue(t, x), MkValue(t, y), p), as_own(t, y)))) }
+    }
+
+    // ## Several values
+    fn Vals(ts: List<Ty>) → Sort {
+        match ts {
+            Nil => Unit,
+            Cons(t, _) with (ih) => Pair<Val(t), ih>
+        }
+    }
+
+    // ## Facts that only have to hold
+    // `Squash` keeps a fact out of the way of comparisons. Two places with the same
+    // number are equal, whatever their proofs look like.
+    fn known<A>(o: Option<A>) → Squash(Has(o)) → A {
+        match o {
+            None => |h| false_elim(UnsquashEmpty(h)),
+            Some(x) => |_| x
+        }
+    }
+
+    theorem known_right<A>(o: Option<A>): (h: Squash(Has(o))) → o == Some(known(o, h)) {
+        match o {
+            None => |h| false_elim(UnsquashEmpty(h)),
+            Some(_) => |_| Refl()
+        }
+    }
+
+    theorem has_some<A>(o: Option<A>, x: A, p: o == Some(x)): Has(o) { carry(Has<A>, Some(x), o, flip(p), ()) }
+
+    theorem known_is<A>(o: Option<A>, h: Squash(Has(o)), x: A, p: o == Some(x)): known(o, h) == x { Option::some_inj(known(o, h), x, chain(flip(known_right(o, h)), p)) }
+
+    theorem same_ty_found(t, u: Ty, p: t == u): Has(same_ty(t, u)) { J(|u: Ty, _: t == u| Has(same_ty(t, u)), has_some(same_ty(t, t), Refl(), same_ty_self(t)), p) }
+
+    // Types can be compared, so a hidden proof that two are equal can be found again.
+    fn found_ty(t, u: Ty, q: Squash(t == u)) → t == u { known(same_ty(t, u), squash_map(q, same_ty_found(t, u))) }
+
+    fn found_some(o: Option<Ty>, t: Ty) → Squash(o == Some(t)) → o == Some(t) {
+        match o {
+            None => |q| false_elim(UnsquashEmpty(squash_map(q, has_some(None, t)))),
+            Some(u) => |q| cong(|x: Ty| Some(x), u, t, found_ty(u, t, squash_map(q, Option::some_inj(u, t))))
+        }
+    }
+
+    theorem held_own(t: Ty, x: Val(t), u: Ty, q: t == u): (v: Val(u)) → Value::as_ty(MkValue(t, x), u) == Some(v) → MkValue(t, x) == MkValue(u, v) { J(|u: Ty, _: t == u| (v: Val(u)) → Value::as_ty(MkValue(t, x), u) == Some(v) → MkValue(t, x) == MkValue(u, v), |v, p| cong(|v: Val(t)| MkValue(t, v), x, v, Option::some_inj(x, v, chain(flip(Value::as_own(t, x)), p))), q) }
+
+    theorem held_typed(w: Value, u: Ty, q: w.ty == u): (v: Val(u)) → Value::as_ty(w, u) == Some(v) → w == MkValue(u, v) {
+        match w generalizing (q) {
+            MkValue(t, x) => held_own(t, x, u, q)
+        }
+    }
+
+    fn same_of(w: Value, u: Ty, q: Option<w.ty == u>, v: Val(u)) → carried(u, w, q) == Some(v) → w.ty == u {
+        match q {
+            None => |p| Option::none_ne_some(v, p, _),
+            Some(q) => |_| q
+        }
+    }
+
+    theorem held_value(w: Value, u: Ty, v: Val(u), p: Value::as_ty(w, u) == Some(v)): w == MkValue(u, v) { held_typed(w, u, same_of(w, u, same_ty(w.ty, u), v)(p))(v, p) }
+}

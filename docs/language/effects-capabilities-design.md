@@ -1,5 +1,8 @@
 # Effects as capabilities: `Io`, `mut self`, and the tree reading
 
+[Programs and the outside world](outside-world-design.md) (2026-12-22) proposes a different shape for K1 and
+reopens some decisions made here. This document describes the toolchain before the cutover.
+
 Status: **built, first slice (2026-11-02)**, the first round of
 `effects-uniqueness-surface` (R6 of `docs/native/compiler-milestones-proposal.md`,
 milestone `nh-effects`). It extends `docs/language/sequencing-surface-design.md` §8

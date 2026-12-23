@@ -117,9 +117,9 @@ and retains the recursor motive level.
 | Input batch | Declarations | Slots | Encoded bytes |
 | --- | ---: | ---: | ---: |
 | logic through `or_resolve` | 15 | 21 | 2097 |
-| bool through `Bool_and_comm` | 10 | 13 | 1375 |
-| option through `Option_unwrap_or_of_none` | 7 | 10 | 1273 |
-| pair including `Pair_ext` | 3 | 6 | 1053 |
+| bool through `Bool::and_comm` | 10 | 13 | 1375 |
+| option through `Option::unwrap_or_of_none` | 7 | 10 | 1273 |
+| pair including `Pair::ext` | 3 | 6 | 1053 |
 | `Bind`, `Pointed` and all result definitions | 12 | 19 | 2291 |
 | List with len, map, append, four equations, rev_acc and rev_fast | 10 | 13 | 1751 |
 | level with Digits, wire_digit, LevelExpr, Levels, map_levels and arity | 6 | 17 | 885 |

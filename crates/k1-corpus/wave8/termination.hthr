@@ -10,18 +10,16 @@ theorem measured_correct(begin, n: Nat): measured(begin, n) == repeat_at(begin, 
     match n {
         Zero => Refl(),
         Succ(k) with (ih) => calc {
-            measured(begin, Succ(k))
-            = Succ(measured(begin, k)) := measured_step(begin, k),
-            = Succ(repeat_at(begin, k)) := lift_succ(measured(begin, k), repeat_at(begin, k), ih),
+            measured(begin, Succ(k)) == Succ(measured(begin, k)) := measured_step(begin, k),
+            == Succ(repeat_at(begin, k)) := lift_succ(measured(begin, k), repeat_at(begin, k), ih),
         },
     }
 }
-fn repeat_loop(mut pos: Nat, mut n: Nat) -> Nat {
-    while n > 0 decreasing n {
-        pos = Succ(pos);
-        n = n - 1;
+fn repeat_loop(pos, n: Nat) -> Nat decreases n {
+    match n {
+        Zero => pos,
+        Succ(k) => repeat_loop(Succ(pos), k),
     }
-    pos
 }
 theorem empty_loop(pos: Nat): repeat_loop(pos, 0) == repeat_at(pos, 0) = Refl();
 theorem three_loop(pos: Nat): repeat_loop(pos, 3) == repeat_at(pos, 3) = Refl();

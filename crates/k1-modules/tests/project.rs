@@ -610,13 +610,13 @@ fn wave6_entry() {
 const TACTIC_A: &str = "
     fn keep(x: Nat) -> Nat { x }
     theorem start(x: Nat): x == x = by omega;
-    theorem chain(x: Nat): x == x = by calc(x);
+    theorem chain(x: Nat): x == x { have low: x <= x := by linarith; Refl() }
     theorem witness(): 1 == 1 = Refl(1);
 ";
 const TACTIC_B: &str = "
     import a;
     theorem again(x: Nat): x + 0 == x = by omega;
-    theorem order(x: Nat): x == x = by calc(x);
+    theorem order(x: Nat): x == x { have low: x <= x := by linarith; Refl() }
     theorem use_a(): 1 == 1 = witness;
 ";
 
@@ -656,7 +656,7 @@ fn shared_tactics_and_opaque_edits() {
     load(&a, &b, &[]);
 
     // Removing both producers from A transfers installation to B.
-    let plain = a.replace("by omega", "Refl(x)").replace("by calc(x)", "Refl(x)");
+    let plain = a.replace("by omega", "Refl(x)").replace("have low: x <= x := by linarith; ", "");
     let moved = load(&plain, &b, &["a", "b", "app"]);
     assert_eq!(moved.modules["a"].declarations().len(), 4);
     assert_eq!(moved.modules["b"].declarations().len(), 59 + 12 + 3);
@@ -726,10 +726,10 @@ fn missing_entire_omega_installation_rebuilds() {
 
 #[test]
 fn independent_sibling_tactic_orders() {
-    let a = "theorem a(x: Nat): x == x = by omega; theorem ac(x: Nat): x == x = by calc(x);";
-    let b = "theorem bc(x: Nat): x == x = by calc(x); theorem b(x: Nat): x == x = by omega;";
+    let a = "theorem a(x: Nat): x == x = by omega; theorem ac(x: Nat): x == x { have low: x <= x := by linarith; Refl() }";
+    let b = "theorem bc(x: Nat): x == x { have low: x <= x := by linarith; Refl() } theorem b(x: Nat): x == x = by omega;";
     let edit_a = a.replace("= by omega;", "{ have same: x == x := by omega; same }");
-    let edit_b = b.replace("= by calc(x);", "{ have same: x == x := by calc(x); same }");
+    let edit_b = b.replace("Refl() }", "low }").replace("x == x { have low: x <= x := by linarith; low", "x == x { have low: x <= x := by linarith; have same: x == x := Refl(); same");
     for imports in ["import A; import B;", "import B; import A;"] {
         let c = Cache::new();
         let app = format!("{imports} theorem left(x: Nat): x == x = a(x);
@@ -914,15 +914,15 @@ fn termination_helpers_across_siblings() {
     let project = |proof: &str| build(&cache.0, &[
         ("app", "import loops; import measured;
             theorem use_step(k: Nat): f(Succ(k)) == f(k) = f_eq(Succ(k));"),
-        ("loops", "fn drain(mut n: Nat) -> Nat {
-            while n > 0 decreasing n { n = n - 1; } n
+        ("loops", "fn drain(n: Nat) -> Nat decreases n {
+            match n { Zero => 0, Succ(k) => drain(k) }
         }"),
         ("measured", &format!("fn f(n: Nat) -> Nat decreases n {{
             match n {{ Zero => 0, Succ(k) => f(k) }}
         }}
         theorem step(k: Nat): f(Succ(k)) == f(k) = f_eq(Succ(k));
-        fn run(mut n: Nat) -> Nat {{
-            while n > 0 decreasing n {{ n = n - 1; }} f(n)
+        fn run(n, m: Nat) -> Nat decreases n {{
+            match n {{ Zero => f(m), Succ(k) => run(k, m) }}
         }}
         theorem result(): 0 == 0 = {proof};")),
     ]).unwrap();
@@ -975,9 +975,24 @@ fn edit_proof(source: &str) -> Option<String> {
 fn aggregate_imports_when() {
     let c = Cache::new();
     let b = std_project(&c, "aggregate", "import std::core::when;");
-    assert_eq!(b.modules.len(), 14);
-    assert_eq!(b.modules.values().map(|m| m.registry_delta.instances.len()).sum::<usize>(), 38);
+    assert_eq!(b.modules.len(), 19);
+    assert_eq!(b.modules.values().map(|m| m.registry_delta.instances.len()).sum::<usize>(), 50);
     assert_eq!(b.modules["std::core::when"].registry_delta.entries.len(), 11);
+}
+
+/// What calls leave out of a law, and the parameters of a section, reach
+/// importers, from the cache too.
+#[test]
+fn laws_and_sections_reach_importers() {
+    let c = Cache::new();
+    let class = "class Eqv<A> { same as ≈: A -> A -> Sort, flip: ∀ { x, y: A }, x ≈ y -> y ≈ x }
+        section<K: Eqv>(x: K) { theorem again({ y: K }, h: x ≈ y): x ≈ y { K.flip(K.flip(h)) } }";
+    let app = "import class; theorem use<K: Eqv>({ x, y: K }, h: x ≈ y): y ≈ x { K.flip(again(x, h)) }";
+    checked(&build(&c.0, &[("app", app), ("class", class)]).unwrap(), &["class", "app"]);
+    let app = format!("{app} theorem more<K: Eqv>({{ x, y: K }}, h: x ≈ y): y ≈ x {{ K.flip(h) }}");
+    checked(&build(&c.0, &[("app", &app), ("class", class)]).unwrap(), &["app"]);
+    let more = class.replace("section<K: Eqv>(x: K)", "section<K: Eqv>({ x: K })");
+    assert!(build(&c.0, &[("app", &app), ("class", &more)]).is_err());
 }
 
 #[test]
@@ -1137,6 +1152,8 @@ fn imported_numeric_carriers() {
     let run = || std_project(&cache, "proof", "import std::num::rat;
         theorem signed(x,y,z: Int, h: iLe(x,y), k: iLe(y,z)): iLe(x,z) { by omega() }
         theorem linear(x: Int): iLe(x,x) { by linarith() }
+        theorem products(n, k: Nat): rSame(MkRat(OfNat(n * k), k), MkRat(OfNat(k * (2 * n)), 2 * k + 1)) { by ring }
+        theorem below(x: Nat): rSame(MkRat(NegSucc(x), 0), MkRat(NegSucc(x + x + 1), 1)) { by ring }
         theorem fractions(x: Nat): rSame(MkRat(OfNat(x),0), MkRat(OfNat(x+x),1)) { by ring() }");
     run().verify_project_k1(10_000_000).unwrap();
     checked(&run(), &[]);
@@ -1304,7 +1321,7 @@ fn std_client(cache: &Cache) -> Build {
     std_project(cache, "client", "import std::std;
         fn combined() -> Pair<Option<Bool>, Bool> {
             let xs = Cons(units(), Nil);
-            Pair_swap(MkPair(default_selected(), nth(Cons(same(len(xs), 1), Nil), 0)))
+            Pair::swap(MkPair(default_selected(), nth(Cons(same(len(xs), 1), Nil), 0)))
         }
         theorem combined_ok(): combined().fst == Some(true) = Refl();")
 }
@@ -1316,7 +1333,9 @@ fn std_client(cache: &Cache) -> Build {
 fn std_cache() {
     let cache = Cache::new();
     let cold = std_client(&cache);
-    assert_eq!(cold.modules.len(), 64);
+    assert_eq!(cold.modules.len(), 67);
+    // Nothing that was elaborated is thrown away.
+    for (name, segment) in &cold.modules { assert_eq!(segment.restarts, 0, "{name}"); }
     assert_eq!(cold.checked, cold.modules.keys().cloned().collect());
     let rebuild = || heather_k1_modules::build_file(
         &cache.0, &cache.0.join("client.hthr"), Some(&cache.0)
@@ -1351,10 +1370,9 @@ fn std_cache() {
         assert!(old.declarations().iter().zip(new.declarations())
             .any(|(a, b)| a.proof != b.proof), "{name}");
     }
-    for build in [&cold, &changed] {
-        build.verify_project_k1(100_000_000).unwrap();
-        build.verify_project_arena(100_000_000).unwrap();
-    }
+    // The library test in k1-cli has the reference kernel check `cold`.
+    changed.verify_project_k1(100_000_000).unwrap();
+    for build in [&cold, &changed] { build.verify_project_arena(100_000_000).unwrap(); }
 }
 
 #[test]
@@ -1378,8 +1396,9 @@ fn sparse_facade_preserves_wire_and_tracks_unfolding_reads() {
     assert_eq!(seg.id("client", "check"), Some(5102));
     assert_eq!(seg.hydrated, 2);
     edited.with_client("client", |session| {
-        assert_eq!(session.check("import api; fn copy -> Nat { used }")?, 1);
-        assert_eq!(session.check("import api; theorem t: used == 0 = sealed;")?, 2);
+        // What a definition unfolds to always comes with it.
+        assert_eq!(session.check("import api; fn copy -> Nat { used }")?, 2);
+        assert_eq!(session.check("import api; theorem t: used == 0 = sealed;")?, 3);
         assert!(session.check("import api; theorem bad: used == 1 = Refl();").is_err());
         Ok(())
     }).unwrap();
@@ -1426,6 +1445,69 @@ fn compact_registry_and_nominal_imports() {
         b.verify_project_arena(FUEL).unwrap();
         b.verify_project_k1(FUEL).unwrap();
     }
+}
+
+// None of these imports show in the tokens of the client. Each one is found
+// while a declaration is elaborated, after others are finished.
+#[test]
+fn late_imports_keep_finished_work() {
+    let cache = Cache::new();
+    let steps: String = (0..40).map(|i| format!("fn Key::go{i}(k: Key) -> Key {{ Key::mk(k.n) }}\n")).collect();
+    let base = format!("struct Key {{ n: Nat }}
+        {steps}
+        class Size<A> {{ size: A -> Nat }}
+        class Pick(A: Sort) {{ pick: A -> A -> A }}
+        inst fn left -> Pick(Nat) {{ MkPick(|x: Nat, y: Nat| x) }}
+        designation + := Pick::pick;
+        struct Box<A> {{ item: A }}
+        struct Tag {{ at: Nat }}
+        instance<A: Size> Size<Box<A>> {{ size := |b: Box<A>| A.size(b.item) }}
+        instance Size<Tag> {{ size := |t: Tag| t.at + 5 }}
+        fn tagged(n: Nat) -> Box<Box<Tag>> {{ MkBox(MkBox(MkTag(n))) }}
+        fn sized<A: Size>(a: A) -> Nat {{ A.size(a) }}
+        fn unused -> Nat {{ 0 }}
+        fn opaque(n: Nat) -> Nat {{ n }}
+        fn over(n: Nat) -> Nat {{ opaque(n) }}");
+    let calls: String = (0..40).map(|i| format!("fn use{i}(k: Key) -> Key {{ k.go{i}() }}
+        theorem same{i}(k: Key): use{i}(k).n == k.n = Refl();\n")).collect();
+    let app = format!("import base; {calls}
+        theorem chain(n: Nat): sized(tagged(n)) == n = Refl();
+        theorem seen(n: Nat): over(n) == n = by decide;");
+    // A new dependency would hand all of its declarations to the client.
+    build(&cache.0, &[("base", &base)]).unwrap();
+    let b = build(&cache.0, &[("base", &base), ("app", &app)]).unwrap();
+    checked(&b, &["app"]);
+    let seg = &b.modules["app"];
+    assert_eq!((seg.restarts, seg.hydrated), (0, b.modules["base"].declarations().len() - 1));
+    b.verify_project_arena(FUEL).unwrap();
+    b.verify_project_k1(FUEL).unwrap();
+}
+
+// A declaration with a default argument is elaborated from its source, so it
+// can't come late. One restart has to be enough for it.
+#[test]
+fn late_defaults_restart_once() {
+    let cache = Cache::new();
+    let base = "struct Key { n: Nat } fn Key::plus(k: Key, by: Nat := 0) -> Nat { k.n }";
+    let app = "import base; fn first -> Nat { 1 } fn get(k: Key) -> Nat { k.plus() }";
+    build(&cache.0, &[("base", base)]).unwrap();
+    let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
+    assert_eq!(b.modules["app"].restarts, 1);
+    b.verify_project_k1(FUEL).unwrap();
+}
+
+// The client can load either meaning of a name first. It still has to be told
+// about the other one.
+#[test]
+fn late_homonyms_stay_ambiguous() {
+    let cache = Cache::new();
+    let key = "struct Key { n: Nat }";
+    let read = "import key; fn Key::read(k: Key) -> Nat { k.n }";
+    let run = |app: &str| build(&cache.0, &[("key", key), ("one", read), ("two", read), ("app", app)]);
+    run("import key; import one; import two;").unwrap();
+    let error = run("import key; import one; import two; fn get(k: Key) -> Nat { k.read() }").err().unwrap();
+    assert!(format!("{error}").contains("ambiguous"), "{error}");
+    run("import key; import one; fn get(k: Key) -> Nat { k.read() }").unwrap().verify_project_k1(FUEL).unwrap();
 }
 
 #[test]
@@ -1567,4 +1649,46 @@ fn shared_constructor_names_cross_modules() {
     }
     let e = build(&c.0, &[sizes, ("app", "import sizes; fn f -> T { S::b16 }")]).err().unwrap();
     assert!(e.to_string().contains("type mismatch"), "{e}");
+}
+
+// The loader asks for these names by text. A renamed one would just not be
+// loaded, and a loop, a condition or `by read` would fail without it.
+#[test]
+fn names_that_the_elaborator_loads_are_in_the_library() {
+    fn declared(dir: &std::path::Path, out: &mut std::collections::BTreeSet<String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() { declared(&path, out); continue }
+            if path.extension().is_none_or(|e| e != "hthr") { continue }
+            let text = fs::read_to_string(&path).unwrap();
+            let mut space = String::new();
+            for line in text.lines() {
+                if let Some(rest) = line.strip_prefix("namespace ") { space = format!("{}::", rest.trim_end_matches(" {")); }
+                if line == "}" { space.clear() }
+                for keyword in ["fn ", "theorem ", "record ", "struct ", "inductive ", "class "] {
+                    let Some((_, rest)) = line.split_once(keyword) else { continue };
+                    let name = rest.split(|c: char| !c.is_alphanumeric() && !"_:".contains(c)).next().unwrap();
+                    out.insert(format!("{space}{}", name.trim_end_matches(':')));
+                }
+            }
+        }
+    }
+    let mut names = std::collections::BTreeSet::new();
+    let lib = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    declared(&lib, &mut names);
+    let missing: Vec<_> = heather_elab_v2_arena::Module::condition_names(|_| true).map(str::to_owned)
+        .chain(heather_elab_v2_arena::Module::library_names())
+        .filter(|name| !names.contains(name) && !name.strip_prefix("Mk").is_some_and(|n| names.contains(n))).collect();
+    assert_eq!(missing, [""; 0]);
+    // These have their module in front. They may be constructors or fields, so
+    // look for the last word in the module's file. The rest has no module.
+    let missing: Vec<_> = heather_elab_v2_arena::Module::read_names().filter(|path| {
+        let last = path.rsplit("::").next().unwrap();
+        let word = last.strip_prefix("Mk").unwrap_or(last);
+        let file = path.match_indices("::").map(|(i, _)| lib.join(path[..i].replace("::", "/")).with_extension("hthr")).filter(|f| f.is_file()).last();
+        let Some(file) = file else { return !names.contains(path) && path != "Some" };
+        let text = fs::read_to_string(file).unwrap();
+        !text.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == word)
+    }).collect();
+    assert_eq!(missing, [""; 0]);
 }

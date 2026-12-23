@@ -16,15 +16,6 @@ fn countdown(n: Nat) -> Nat decreases n {
     match n { Zero => 0, Succ(k) => countdown(k) }
 }
 theorem step(k: Nat): countdown(Succ(k)) == countdown(k) = countdown_eq(Succ(k));
-
-fn count(mut x: Nat) -> Nat {
-    var total := 0;
-    while x > 0 decreasing x {
-        x = x - 1;
-        total = Succ(total);
-    }
-    total
-}
 ```
 
 * [Equation generation](../../crates/elab-v2-arena/src/decreases/equation.rs)
@@ -33,12 +24,9 @@ fn count(mut x: Nat) -> Nat {
   the other prove equality of the computed results. Cases on `nat_lt_wf`
   then expose one recursor step. If a call depends on a binder that would
   require function extensionality, the entire declaration fails atomically.
-* [Block lowering](../../crates/elab-v2-arena/src/block.rs) closes the local
-  helper over its environment and passes each visible mutable slot separately.
-  Nat guards test positivity. Comparisons with literal zero support `x > 0`,
-  `0 < x` and disequality. A Bool guard must compute to False at measure zero.
-  The successor branch retains an equality for `omega()`. Both `decreasing`
-  and `decreases` introduce the measure.
+* A `while` or `for` is not lowered this way. It is the library's `Loop`
+  ([loops.rs](../../crates/elab-v2-arena/src/loops.rs)), so section 4 is
+  not how loops work now.
 * [Strict code generation](../../crates/k1-codegen/src/decreases.rs) uses
   `erase_decls` with the checked declaration stream so it can audit opaque
   proofs. For unary Nat functions such as `halve` and `countdown`, it matches

@@ -1,0 +1,1124 @@
+//! `read` turns an ordinary function into native code, for a goal `Native(f)`.
+//!
+//! Every part of the source is read into code together with the proof that the
+//! code computes that part. The two are only ever made by a theorem of
+//! `lib/native/read.hthr` that joins readings of smaller parts, so there is no
+//! code whose proof could be missing. What has no theorem is refused by name.
+//!
+//! A reading also has the value itself, put together again from the pieces that
+//! were read. The steps mention those pieces, and only the whole is compared
+//! with the source, once. docs/native/compiler-design.md, section 7, says more.
+use super::*;
+use crate::{ensure, solve::Node as N};
+use heather_k1::hash::HashMap;
+use std::rc::Rc;
+
+mod forms;
+mod native;
+mod terms;
+mod view;
+use forms::{Reason, Rule};
+use terms::{Exp, Fun, Scope, Src, Terms, Ty, Width};
+use view::{Callee, Cases, View};
+
+/// What a value is known by, whatever the context.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Key { Var(usize), Fun(Fun) }
+
+/// A value that is in scope: as a term, and where each of its parts is.
+#[derive(Clone, Debug)]
+struct Held { term: Key, at: Vec<(usize, Ty)> }
+
+/// Where a value goes when code is done with it.
+#[derive(Clone)]
+struct Dest {
+    /// The ways out here, from the inside out.
+    outs: Rc<Vec<Vec<Ty>>>,
+    ways: Local,
+    /// The function that says how a value leaves.
+    out: Fun,
+    to: To,
+}
+
+#[derive(Clone)]
+enum To {
+    /// To one label, with all its parts.
+    Label(usize),
+    /// To one label for each constructor.
+    Each(Rc<Vec<usize>>),
+    /// The value is a pass of a loop: around again, or out with a result.
+    Turn { again: usize, state: Fun, done: Rc<Dest> },
+}
+
+/// Code, the proof that it computes `value`, and what it leaves with.
+#[derive(Clone, Copy)]
+struct Read { code: Local, proof: Fun, value: Fun, left: Fun }
+
+/// Where a value is, and which value.
+type Place = ((usize, Ty), Key);
+/// A type with several constructors: which one and its levels, what it is given,
+/// and the constructors.
+type Choices = (u32, u32, Vec<Local>, Vec<u32>);
+/// One way to make such a value: the constructor, and what it hands over.
+type Way = (Local, Vec<Local>, Vec<Ty>);
+
+/// A step before the rest of the code.
+enum Step {
+    Set { op: Local, xs: Vec<Place>, value: Fun, reason: Reason, before: Scope },
+    Block { first: Read, us: Vec<Ty>, values: Fun, before: Scope },
+}
+
+/// Code that is being read from the start on.
+struct Line { scope: Scope, steps: Vec<Step>, outs: Rc<Vec<Vec<Ty>>> }
+
+struct Reader<'e, 'a, 'b> {
+    t: Terms<'e, 'a, 'b>,
+    /// The values in scope. `log` is what to take back when a scope ends.
+    known: HashMap<Key, Held>,
+    log: Vec<(Key, Option<Held>)>,
+    /// What each place holds, up to the last one that was filled.
+    placed: Vec<Key>,
+    /// Rules by the function whose applications they read.
+    rules: HashMap<u32, Vec<Rc<Rule>>>,
+    /// The functions with native code, and the declaration that has it.
+    natives: HashMap<u32, u32>,
+    /// The native functions that were called.
+    called: Vec<u32>,
+    /// The function being read, if it calls itself.
+    recursion: Option<native::Recursion>,
+    /// The function being read, for messages.
+    inside: terms::Of,
+    boolean: u32,
+    list: u32,
+    word: u32,
+    to_nat: u32,
+    /// `false_elim`, which is a theorem and so has no definition to open.
+    no_case: u32,
+}
+
+impl Elab<'_, '_> {
+    pub(super) fn read(&mut self, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
+        ensure(args.is_empty(), "`read` takes no arguments")?;
+        self.resolve()?;
+        self.a.fuel = crate::CERTIFICATE_GAS;
+        let goal = self.a.zonk(goal)?;
+        let mut called = vec![];
+        loop {
+            let mut reader = Reader::new(self, d)?;
+            reader.called.clone_from(&called);
+            let out = reader.function(goal)?;
+            // What the calls need is part of the context, so it has to be
+            // known before anything is read.
+            if reader.called == called { return Ok(out) }
+            called = reader.called;
+        }
+    }
+}
+
+impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
+    fn new(el: &'e mut Elab<'a, 'b>, d: usize) -> Result<Self> {
+        let mut t = Terms::new(el, d)?;
+        let (boolean, list, word, to_nat) = (t.known("Bool")?, t.known("List")?, t.known("BitVec")?, t.known("BitVec::toNat")?);
+        let no_case = t.known("false_elim")?;
+        let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
+            called: vec![], recursion: None, inside: None, boolean, list, word, to_nat, no_case };
+        reader.load()?;
+        Ok(reader)
+    }
+
+    fn refuse<T>(&mut self, x: Local, why: &str) -> Result<T> {
+        let mut out = format!("`read` can't make code for `{}`: {why}", self.t.show(x));
+        let mut of = self.inside.clone();
+        for (i, said) in [" (in `", ", used by `"].iter().chain(std::iter::repeat(&", used by `")).take(8).enumerate() {
+            let Some(link) = of else { if i > 0 { out.push(')'); } break };
+            out.push_str(&format!("{said}{}`", self.t.el.module.display_name(link.id).unwrap_or_else(|| "?".into())));
+            of = link.by.clone();
+            if i == 7 { out.push(')'); }
+        }
+        Err(err(out))
+    }
+
+    // Types.
+
+    /// The machine's type for a source type, if it is one value.
+    fn machine(&mut self, ty: Local) -> Result<Option<Ty>> {
+        let ty = self.t.whnf(ty)?;
+        let (head, args) = self.t.el.a.head_args(ty);
+        let N::Global(id, _) = head else { return Ok(None) };
+        Ok(if id == self.boolean { Some(Ty::Bit) }
+        else if id == self.word { self.width(args[0])?.map(Ty::Word) }
+        else if id == self.list {
+            match self.machine(args[0])? { Some(Ty::Word(w)) => Some(Ty::Buffer(w)), _ => None }
+        } else { None })
+    }
+
+    fn width(&mut self, n: Local) -> Result<Option<Width>> {
+        let n = self.t.whnf(n)?;
+        let n = self.literal(n)?;
+        Ok(Width::ALL.into_iter().find(|w| n == Some(w.bits())))
+    }
+
+    /// The number that a term computes to, if it is a small one.
+    fn literal(&mut self, n: Local) -> Result<Option<u64>> {
+        let (mut n, mut more) = (self.t.whnf(n)?, 0);
+        loop {
+            match self.t.el.a.get(n) {
+                N::Zero => return Ok(Some(more)),
+                N::Lit(k) => return Ok(k.checked_add(more)),
+                N::Succ(m) if more < 4096 => { more += 1; n = self.t.whnf(m)?; }
+                _ => return Ok(None),
+            }
+        }
+    }
+
+    /// The fields of a struct type: how to take each out, and its type.
+    fn fields(&mut self, ty: Local, x: Local) -> Result<Option<Vec<(Local, Local)>>> {
+        let ty = self.t.whnf(ty)?;
+        if let N::Sigma(a, b) = self.t.el.a.get(ty) {
+            let (fst, snd) = (self.t.put(N::Fst(x))?, self.t.put(N::Snd(x))?);
+            let b = self.t.sub(b, fst)?;
+            return Ok(Some(vec![(fst, a), (snd, b)]))
+        }
+        let (N::Global(id, ls), args) = self.t.el.a.head_args(ty) else { return Ok(None) };
+        let Some(family) = self.t.el.module.families.get(&id).filter(|f| f.eta) else { return Ok(None) };
+        let count = family.projections.len();
+        let mut out = vec![];
+        for i in 0..count as u32 {
+            let proj = self.t.put(N::Global(id + 2 + i, ls))?;
+            let mut inputs = args.clone();
+            inputs.push(x);
+            let part = self.t.apply(proj, &inputs)?;
+            let ty = self.t.el.a.fields(self.t.el.module, id + 2 + i, ls, &inputs)?;
+            out.push((part, self.t.copy(ty)?));
+        }
+        Ok(Some(out))
+    }
+
+    /// The parts of a value that are there at run time.
+    fn parts(&mut self, ty: Local, x: Local) -> Result<Vec<(Local, Ty)>> {
+        if let Some(t) = self.machine(ty)? { return Ok(vec![(x, t)]) }
+        let mut out = vec![];
+        for (x, ty) in self.fields(ty, x)?.unwrap_or_default() { out.extend(self.parts(ty, x)?); }
+        Ok(out)
+    }
+
+    fn parts_types(&mut self, ty: Local) -> Result<Vec<Ty>> {
+        // No part's machine type depends on the value.
+        let x = self.t.put(N::Triv(0))?;
+        Ok(self.parts(ty, x)?.into_iter().map(|p| p.1).collect())
+    }
+
+    /// The first part of a type that no register or buffer holds, though it may
+    /// say something at run time. Proofs and types say nothing then.
+    fn lost(&mut self, ty: Local) -> Result<Option<Local>> { self.speaks(ty, true) }
+
+    /// The first part of a type that may say something at run time. With `held`,
+    /// parts that a register or buffer holds don't count.
+    fn speaks(&mut self, ty: Local, held: bool) -> Result<Option<Local>> {
+        if self.machine(ty)?.is_some() { return Ok(if held { None } else { Some(ty) }) }
+        // An order between words or other numbers comes down to one of `Nat`.
+        let orders: Vec<u32> = self.t.el.orders();
+        let ty = self.t.el.a.expose(self.t.el.module, ty, &|id| orders.contains(&id), self.t.d)?;
+        if let N::Global(id, _) = self.t.el.a.head_args(ty).0 && orders.contains(&id) { return Ok(None) }
+        let ty = self.t.whnf(ty)?;
+        if let N::Global(id, _) = self.t.el.a.head_args(ty).0 && (id == self.word || id == self.list) { return Ok(Some(ty)) }
+        match self.t.el.a.get(ty) {
+            N::Sort(_) | N::Unit(_) | N::Empty(_) | N::SEmpty(_) | N::Id(..) | N::SEq(..) | N::Squash(_) => return Ok(None),
+            N::Pi(a, b) => {
+                // No register holds a function, whatever it gives.
+                self.t.ctx.push(a);
+                let says = self.speaks(b, false)?;
+                self.t.ctx.pop();
+                return Ok(says.map(|_| ty))
+            }
+            _ => {}
+        }
+        // No field's type matters by its value.
+        let x = self.t.put(N::Triv(0))?;
+        let Some(fields) = self.fields(ty, x)? else { return Ok(Some(ty)) };
+        for (_, ty) in fields { if let Some(part) = self.speaks(ty, held)? { return Ok(Some(part)) } }
+        Ok(None)
+    }
+
+    /// Constructors of a type with several of them, or with none.
+    fn choices(&mut self, ty: Local) -> Result<Option<Choices>> {
+        let ty = self.t.whnf(ty)?;
+        let (N::Global(id, ls), args) = self.t.el.a.head_args(ty) else { return Ok(None) };
+        if id == self.boolean || id == self.list || id == self.word { return Ok(None) }
+        let Some(family) = self.t.el.module.families.get(&id) else { return Ok(None) };
+        if family.eta || family.indices != 0 { return Ok(None) }
+        let Some(ctors) = family.plain_constructors() else { return Ok(None) };
+        Ok(Some((id, ls, args, ctors)))
+    }
+
+    /// `out` for a value that leaves as one tuple.
+    fn put_all(&mut self, ty: Local) -> Result<(Vec<Ty>, Local)> {
+        self.t.ctx.push(ty);
+        let x = self.t.var(0)?;
+        let inner = self.t.shift(ty, 1)?;
+        let parts = self.parts(inner, x)?;
+        let (xs, us): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+        let body = self.t.tuple(&us, &xs)?;
+        self.t.ctx.pop();
+        Ok((us, self.t.lam(ty, body)?))
+    }
+
+    // Values in scope.
+
+    fn key(&mut self, x: Local) -> Result<Key> {
+        if let N::Var(i) = self.t.el.a.get(x) { return Ok(Key::Var(self.t.level() - 1 - i as usize)) }
+        // The parameters of a field's type can have names of their own.
+        let x = if self.is_path(x) { self.t.written(x, &mut HashMap::default())? } else { x };
+        Ok(Key::Fun(self.t.name(x)?))
+    }
+
+    fn held(&mut self, key: Key) -> Result<Local> {
+        match key {
+            Key::Var(i) => self.t.var(self.t.level() - 1 - i),
+            Key::Fun(v) => {
+                // Fields of a variable are written out, so that a field of one
+                // of them has one spelling, however it was reached.
+                let mut body = v.f;
+                for _ in 0..v.level { let N::Lam(_, b) = self.t.el.a.get(body) else { return self.t.at(v) }; body = b; }
+                if !self.is_path(body) { return self.t.at(v) }
+                self.t.term(&Src { x: body, env: None, level: v.level, of: None })
+            }
+        }
+    }
+
+    /// Whether `x` is a variable or a field of a field … of one.
+    fn is_path(&self, mut x: Local) -> bool {
+        loop {
+            x = match self.t.el.a.get(x) {
+                N::Var(_) => return true,
+                N::Fst(y) | N::Snd(y) => y,
+                N::App(_, y) => {
+                    let (N::Global(id, _), args) = self.t.el.a.head_args(x) else { return false };
+                    let Some(&(of, _)) = self.t.el.module.observations.get(&id) else { return false };
+                    if args.len() != self.t.el.module.modes.get(&of).map_or(0, Vec::len) + 1 { return false }
+                    y
+                }
+                _ => return false,
+            };
+        }
+    }
+
+    /// Note where `x` is, and each part of it that has parts at run time.
+    fn hold(&mut self, x: Local, ty: Local, at: &[(usize, Ty)]) -> Result<Held> {
+        let key = self.key(x)?;
+        let held = Held { term: key, at: at.to_vec() };
+        self.note(key, held.clone());
+        if self.machine(ty)?.is_none() {
+            // Its fields are looked up as fields of what it is held as.
+            let x = self.held(key)?;
+            let mut from = 0;
+            for (x, ty) in self.fields(ty, x)?.unwrap_or_default() {
+                let count = self.parts(ty, x)?.len();
+                if count > 0 { self.hold(x, ty, &at[from..from + count])?; }
+                from += count;
+            }
+        }
+        Ok(held)
+    }
+
+    fn look(&mut self, x: Local) -> Result<Option<Held>> {
+        let key = self.key(x)?;
+        Ok(self.known.get(&key).cloned())
+    }
+
+    fn forget(&mut self, mark: usize) {
+        while self.log.len() > mark {
+            let (key, old) = self.log.pop().unwrap();
+            match old { Some(held) => self.known.insert(key, held), None => self.known.remove(&key) };
+        }
+    }
+
+    // Single values.
+
+    /// Have the code compute a value, and say where its parts are.
+    fn value(&mut self, e: &Exp, ty: Local, line: &mut Line) -> Result<Held> {
+        if let Some(held) = self.constant(e, ty, line)? { return Ok(held) }
+        // A `let` leaves its value written out at every use. Remember it as it
+        // was written, to recognise it there without reading it again.
+        let x = self.t.whole(e)?;
+        let key = self.key(x)?;
+        if let Some(held) = self.known.get(&key) { return Ok(held.clone()) }
+        let view = self.view(e.clone(), line)?;
+        let held = self.value_of(view, ty, line)?;
+        self.note(key, held.clone());
+        Ok(held)
+    }
+
+    fn note(&mut self, key: Key, held: Held) {
+        let old = self.known.insert(key, held);
+        self.log.push((key, old));
+    }
+
+    fn constant(&mut self, e: &Exp, ty: Local, line: &mut Line) -> Result<Option<Held>> {
+        if !e.args.iter().chain([&e.head]).all(|s| self.t.el.a.is_closed(s.x)) { return Ok(None) }
+        let Some(t) = self.machine(ty)? else { return Ok(None) };
+        let x = self.t.whole(e)?;
+        if let Some(held) = self.look(x)? { return Ok(Some(held)) }
+        self.constant_of(x, t, line).map(Some)
+    }
+
+    fn constant_of(&mut self, x: Local, t: Ty, line: &mut Line) -> Result<Held> {
+        let (rule, args) = match t {
+            Ty::Bit => ("Form::flag", vec![x]),
+            Ty::Word(w) => ("Form::word", vec![self.t.width(w)?, x]),
+            Ty::Buffer(w) => {
+                let small = self.small_data()?;
+                ("Form::data", vec![self.t.width(w)?, x, small])
+            }
+        };
+        let op = match t { Ty::Bit => "Op::flag", Ty::Word(_) => "Op::word", Ty::Buffer(_) => "Op::data" };
+        let op = self.t.call(op, &args[..args.len().min(2)])?;
+        let proof = self.t.call(rule, &args)?;
+        let proof = self.t.name(proof)?;
+        self.set(op, vec![], x, t, Reason::Is(proof), line)
+    }
+
+    /// `b == true` for a test that the kernel evaluates.
+    fn small_data(&mut self) -> Result<Local> {
+        let (ty, yes) = (self.t.global_id(self.boolean)?, self.bit(true)?);
+        self.t.refl(ty, yes)
+    }
+
+    fn bit(&mut self, b: bool) -> Result<Local> {
+        let ctor = self.t.el.module.families[&self.boolean].named_constructor(if b { "true" } else { "false" }).unwrap();
+        self.t.global_id(ctor)
+    }
+
+    fn set(&mut self, op: Local, xs: Vec<Place>, x: Local, gives: Ty, reason: Reason, line: &mut Line) -> Result<Held> {
+        if let Some(held) = self.look(x)? { return Ok(held) }
+        let value = self.t.name(x)?;
+        let before = line.scope.clone();
+        line.scope = self.grow(&line.scope, gives, x)?;
+        line.steps.push(Step::Set { op, xs, value, reason, before });
+        let key = self.key(x)?;
+        let held = Held { term: key, at: vec![(line.scope.size - 1, gives)] };
+        self.note(key, held.clone());
+        Ok(held)
+    }
+
+    fn value_of(&mut self, view: View, ty: Local, line: &mut Line) -> Result<Held> {
+        match view {
+            View::Held(held) => Ok(held),
+            View::Op(rule, found) => self.operation(&rule, found, line),
+            View::Make { head, params, fields } => {
+                let x = self.t.apply(head, &params)?;
+                if let Some(t) = self.machine(ty)? {
+                    // `true`, or a list or word whose parts are written out.
+                    let args = fields.iter().map(|f| self.t.term(f)).collect::<Result<Vec<_>>>()?;
+                    let x = self.t.apply(x, &args)?;
+                    if self.t.el.a.is_closed(x) { return self.constant_of(x, t, line) }
+                    return self.refuse(x, "this builds a buffer or word one piece at a time")
+                }
+                let N::Global(id, ls) = self.t.el.a.get(head) else {
+                    // The variables that a loop or an `if` changes, together.
+                    let ty = self.t.whnf(ty)?;
+                    let N::Sigma(a, b) = self.t.el.a.get(ty) else { return self.refuse(x, "there is no form for a pair of this kind") };
+                    let (x, first) = self.field_value(&fields[0], a, line)?;
+                    let b = self.t.sub(b, x)?;
+                    let (y, second) = self.field_value(&fields[1], b, line)?;
+                    let x = self.t.put(N::Pair(ty, x, y))?;
+                    return self.hold(x, ty, &[first, second].concat())
+                };
+                let (x, at) = self.made(id, ls, head, params, &fields, line)?;
+                self.hold(x, ty, &at)
+            }
+            View::Opaque(x) => {
+                if !self.runs(ty)? {
+                    return Ok(Held { term: self.key(x)?, at: vec![] })
+                }
+                let called = matches!(self.t.el.a.head_args(x), (N::Var(_), args) if !args.is_empty());
+                self.refuse(x, if called { "the function that is called here isn't known" } else { "this is not there at run time" })
+            }
+            other => {
+                // Something with control flow of its own.
+                let (us, put) = self.put_all(ty)?;
+                if us.is_empty() || self.choices(ty)?.is_some() {
+                    let x = self.view_term(&other)?;
+                    return self.refuse(x, "a value of this type is used where it has to be stored, and it has no form in registers")
+                }
+                let mut outs = vec![us.clone()];
+                outs.extend(line.outs.iter().cloned());
+                let dest = self.dest(outs, To::Label(0), ty, put)?;
+                let first = self.tail_of(other, ty, line.scope.clone(), &dest)?;
+                let x = self.t.at(first.value)?;
+                let before = line.scope.clone();
+                let mut at = vec![];
+                for (part, t) in self.parts(ty, x)? {
+                    at.push((line.scope.size, t));
+                    line.scope = self.grow(&line.scope, t, part)?;
+                }
+                let parts: Vec<_> = self.parts(ty, x)?.into_iter().map(|p| p.0).collect();
+                let values = self.t.tuple(&us, &parts)?;
+                line.steps.push(Step::Block { first, us, values: self.t.name(values)?, before });
+                self.hold(x, ty, &at)
+            }
+        }
+    }
+
+    /// Whether a value of this type has a part that is there at run time.
+    fn runs(&mut self, ty: Local) -> Result<bool> { Ok(!self.parts_types(ty)?.is_empty()) }
+
+    fn grow(&mut self, scope: &Scope, t: Ty, x: Local) -> Result<Scope> {
+        let key = self.key(x)?;
+        self.placed.truncate(scope.size);
+        self.placed.push(key);
+        let x = self.held(key)?;
+        self.t.grow(scope, t, x)
+    }
+
+    // Ways out.
+
+    /// `values` leaving to label `k`.
+    fn leaving(&mut self, outs: &[Vec<Ty>], k: usize, values: Local) -> Result<Local> {
+        let or = self.t.known("Or")?;
+        let family = &self.t.el.module.families[&or];
+        let (inl, inr) = (family.named_constructor("Inl").unwrap(), family.named_constructor("Inr").unwrap());
+        let (inl, inr) = (self.t.global_id(inl)?, self.t.global_id(inr)?);
+        let mut x = values;
+        for i in (0..=k).rev() {
+            let (us, rest) = (self.t.vals(&outs[i])?, self.t.ways(outs[i + 1..].iter())?);
+            let rest = self.t.left(rest)?;
+            x = self.t.apply(if i == k { inl } else { inr }, &[us, rest, x])?;
+        }
+        Ok(x)
+    }
+
+    /// A destination for values of type `ty`. `put` gives what is handed over.
+    fn dest(&mut self, outs: Vec<Vec<Ty>>, to: To, ty: Local, put: Local) -> Result<Dest> {
+        let To::Label(k) = to else { unreachable!() };
+        self.t.ctx.push(ty);
+        let (x, put) = (self.t.var(0)?, self.t.shift(put, 1)?);
+        let values = self.t.el.a.put(N::App(put, x))?;
+        let values = self.t.el.a.beta(values)?;
+        let values = self.t.copy(values)?;
+        let body = self.leaving(&outs, k, values)?;
+        let out = self.t.leave(body)?;
+        self.dest_of(outs, to, out)
+    }
+
+    fn dest_of(&mut self, outs: Vec<Vec<Ty>>, to: To, out: Local) -> Result<Dest> {
+        let ways = self.t.ways(outs.iter())?;
+        Ok(Dest { outs: outs.into(), ways, out: self.t.name(out)?, to })
+    }
+
+    /// The type of a choice, and what each constructor hands over.
+    fn choice(&mut self, ty: Local) -> Result<Option<(Local, Vec<Way>)>> {
+        let Some((id, ls, params, ctors)) = self.choices(ty)? else { return Ok(None) };
+        let ty = self.t.put(N::Global(id, ls))?;
+        let ty = self.t.apply(ty, &params)?;
+        let mut out = vec![];
+        for c in ctors {
+            let rest = self.t.el.a.fields(self.t.el.module, c, ls, &params)?;
+            let mut rest = self.t.copy(rest)?;
+            let head = self.t.put(N::Global(c, ls))?;
+            let head = self.t.apply(head, &params)?;
+            // Each domain is in the context of the fields before it.
+            let (mut domains, mut us) = (vec![], vec![]);
+            while let N::Pi(a, b) = self.t.el.a.get(rest) {
+                us.extend(self.parts_types(a)?);
+                self.t.ctx.push(a);
+                domains.push(a);
+                rest = b;
+            }
+            for _ in &domains { self.t.ctx.pop(); }
+            out.push((head, domains, us));
+        }
+        Ok(Some((ty, out)))
+    }
+
+    /// A function of a choice, from what it is for each constructor, given the
+    /// fields as terms.
+    fn by_choice(&mut self, ty: Local, result: Local, arms: &[(Local, Vec<Local>, Vec<Ty>)], mut arm: impl FnMut(&mut Self, usize, &[Local]) -> Result<Local>) -> Result<Local> {
+        let (N::Global(id, ls), params) = self.t.el.a.head_args(ty) else { unreachable!() };
+        let motive = self.t.shift(result, 1)?;
+        let motive = self.t.lam(ty, motive)?;
+        let mut x = self.recursor(id, ls, &params)?;
+        x = self.t.apply(x, &[motive])?;
+        for (k, (_, domains, _)) in arms.iter().enumerate() {
+            for &a in domains { self.t.ctx.push(a); }
+            let fields = (0..domains.len()).rev().map(|i| self.t.var(i)).collect::<Result<Vec<_>>>()?;
+            let mut body = arm(self, k, &fields)?;
+            for _ in domains { body = self.t.leave(body)?; }
+            x = self.t.apply(x, &[body])?;
+        }
+        self.t.ctx.push(ty);
+        let (x, v) = (self.t.shift(x, 1)?, self.t.var(0)?);
+        let x = self.t.apply(x, &[v])?;
+        self.t.leave(x)
+    }
+
+    fn recursor(&mut self, id: u32, ls: u32, params: &[Local]) -> Result<Local> {
+        let rec = self.t.el.module.families[&id].rec;
+        let rec = self.t.el.a.levels.rec(rec, ls, 0)?;
+        let rec = self.t.put(rec)?;
+        self.t.apply(rec, params)
+    }
+
+    /// All that a constructor hands over, given its fields. The domains start
+    /// `by` entries before the end of the context.
+    fn handed(&mut self, domains: &[Local], fields: &[Local], by: usize) -> Result<Vec<Local>> {
+        let mut out = vec![];
+        let base = self.t.level() - by;
+        for (i, &ty) in domains.iter().enumerate() {
+            let ty = self.t.term(&Src { x: ty, env: None, level: base + i, of: None })?;
+            out.extend(self.parts(ty, fields[i])?.into_iter().map(|p| p.0));
+        }
+        Ok(out)
+    }
+
+    /// The same destination, seen from inside a block or loop.
+    fn inner(&mut self, dest: &Dest, new: &[Vec<Ty>]) -> Result<Dest> {
+        if new.is_empty() { return Ok(dest.clone()) }
+        let mut outs = new.to_vec();
+        outs.extend(dest.outs.iter().cloned());
+        let out = self.t.at(dest.out)?;
+        let ty = self.type_of_out(dest)?;
+        self.t.ctx.push(ty);
+        let (out, x) = (self.t.shift(out, 1)?, self.t.var(0)?);
+        let mut x = self.t.apply(out, &[x])?;
+        let or = self.t.known("Or")?;
+        let inr = self.t.el.module.families[&or].named_constructor("Inr").unwrap();
+        let inr = self.t.global_id(inr)?;
+        for i in (0..new.len()).rev() {
+            let (us, rest) = (self.t.vals(&outs[i])?, self.t.ways(outs[i + 1..].iter())?);
+            let rest = self.t.left(rest)?;
+            x = self.t.apply(inr, &[us, rest, x])?;
+        }
+        let out = self.t.leave(x)?;
+        let by = new.len();
+        let to = match &dest.to {
+            To::Label(k) => To::Label(k + by),
+            To::Each(ks) => To::Each(ks.iter().map(|k| k + by).collect::<Vec<_>>().into()),
+            To::Turn { again, state, done } => To::Turn { again: again + by, state: *state, done: Rc::new(self.inner(done, new)?) },
+        };
+        self.dest_of(outs, to, out)
+    }
+
+    /// `out` is a function, whose parameter has the type of what leaves.
+    fn type_of_out(&mut self, dest: &Dest) -> Result<Local> {
+        let mut f = dest.out.f;
+        for _ in 0..dest.out.level { let N::Lam(_, b) = self.t.el.a.get(f) else { unreachable!() }; f = b; }
+        let N::Lam(ty, _) = self.t.el.a.get(f) else { unreachable!() };
+        self.t.term(&Src { x: ty, env: None, level: dest.out.level, of: None })
+    }
+
+    fn out(&mut self, dest: &Dest, x: Local) -> Result<Local> {
+        let out = self.t.at(dest.out)?;
+        self.t.apply(out, &[x])
+    }
+
+    fn program(&mut self) -> Result<Local> { self.t.var(self.t.level() - 1) }
+
+    fn done(&mut self, code: Local, proof: Local, value: Local, dest: &Dest) -> Result<Read> {
+        let left = self.out(dest, value)?;
+        let r = Read { code, proof: self.t.name(proof)?, value: self.t.name(value)?, left: self.t.name(left)? };
+        Ok(r)
+    }
+
+    // Code that ends by leaving.
+
+    fn tail(&mut self, e: Exp, ty: Local, scope: Scope, dest: &Dest) -> Result<Read> {
+        let mark = self.log.len();
+        let mut line = Line { scope, steps: vec![], outs: dest.outs.clone() };
+        let view = match (self.machine(ty)?.is_some()).then(|| self.constant(&e, ty, &mut line)).transpose()?.flatten() {
+            Some(held) => View::Held(held),
+            None => self.view(e, &mut line)?,
+        };
+        let end = self.end(view, ty, &mut line, dest)?;
+        self.finish(line, end, dest, mark)
+    }
+
+    fn tail_of(&mut self, view: View, ty: Local, scope: Scope, dest: &Dest) -> Result<Read> {
+        let mark = self.log.len();
+        let mut line = Line { scope, steps: vec![], outs: dest.outs.clone() };
+        let end = self.end(view, ty, &mut line, dest)?;
+        self.finish(line, end, dest, mark)
+    }
+
+    fn finish(&mut self, line: Line, mut end: Read, dest: &Dest, mark: usize) -> Result<Read> {
+        self.forget(mark);
+        if line.steps.is_empty() { return Ok(end) }
+        // Each proof is used once, by the step before it. Closing it there would
+        // have the kernel start over with new variables at every step.
+        let mut h = self.t.at(end.proof)?;
+        for step in line.steps.into_iter().rev() {
+            let (p, r) = (self.program()?, self.t.at(end.left)?);
+            (end.code, h) = match step {
+                Step::Set { op, xs, value, reason, before } => {
+                    let (at, vs): (Vec<_>, Vec<_>) = xs.into_iter().unzip();
+                    let vs = vs.into_iter().map(|v| self.held(v)).collect::<Result<Vec<_>>>()?;
+                    let (env, x, places) = (self.t.at(before.env)?, self.t.at(value)?, self.t.places(before.ts, &at)?);
+                    let us: Vec<_> = at.iter().map(|x| x.1).collect();
+                    let (given, has) = (self.t.tuple(&us, &vs)?, self.t.has_all(before.ts, env, &at, &vs)?);
+                    let small = self.t.call("Small", &[before.ts, env])?;
+                    self.t.ctx.push(small);
+                    let s = self.t.var(0)?;
+                    let is = self.reason(&reason, &before, s)?;
+                    let is = self.t.leave(is)?;
+                    (self.t.call("Code::set", &[dest.ways, before.ts, op, places, end.code])?,
+                        self.t.call("read_set", &[p, dest.ways, before.ts, op, places, end.code, env, given, x, r, has, is, h])?)
+                }
+                Step::Block { first, us, values, before } => {
+                    let (env, values, us_) = (self.t.at(before.env)?, self.t.at(values)?, self.t.tys(&us)?);
+                    let g = self.t.at(first.proof)?;
+                    (self.t.call("Code::block", &[dest.ways, before.ts, us_, first.code, end.code])?,
+                        self.t.call("read_block", &[p, dest.ways, before.ts, us_, first.code, end.code, env, values, r, g, h])?)
+                }
+            };
+        }
+        end.proof = self.t.name(h)?;
+        Ok(end)
+    }
+
+    fn end(&mut self, view: View, ty: Local, line: &mut Line, dest: &Dest) -> Result<Read> {
+        match (view, &dest.to) {
+            (View::Cases(cases), _) if cases.family == self.boolean => self.branch(*cases, ty, line, dest),
+            (View::Cases(cases), _) => self.split(*cases, ty, line, dest),
+            (View::Loop { s, r, l, start }, To::Label(_) | To::Each(_)) => self.repeat(s, r, l, start, line, dest),
+            (View::Never(h, value), _) => {
+                let (p, env) = (self.program()?, self.t.at(line.scope.env)?);
+                let r = self.out(dest, value)?;
+                let code = self.t.call("never", &[dest.ways, line.scope.ts])?;
+                let proof = self.t.call("read_never", &[p, dest.ways, line.scope.ts, env, r, h])?;
+                self.done(code, proof, value, dest)
+            }
+            (View::Same(rule, found), _) => {
+                let [ty_, x, y, is] = self.equation(&rule, found, line)?;
+                let e = self.t.exp(y);
+                let ty1 = self.t.shift(ty, 1)?;
+                let rest = self.tail(e, ty1, line.scope.clone(), dest)?;
+                let (p, env, out, h, y) = (self.program()?, self.t.at(line.scope.env)?, self.t.at(dest.out)?, self.t.at(rest.proof)?, self.t.at(rest.value)?);
+                let proof = self.t.call("read_same", &[ty_, p, dest.ways, line.scope.ts, rest.code, env, out, x, y, is, h])?;
+                // The source doesn't mention that proof.
+                let x = self.t.without(x)?;
+                let h = self.t.leave(proof)?;
+                let (p, env, r) = (self.program()?, self.t.at(line.scope.env)?, self.out(dest, x)?);
+                let proof = self.t.call("with_small", &[p, dest.ways, line.scope.ts, rest.code, env, r, h])?;
+                self.done(rest.code, proof, x, dest)
+            }
+            (View::Call { f, by, args }, To::Label(_) | To::Each(_)) => self.call(f, by, args, line, dest),
+            (View::Make { head, params, fields }, To::Each(labels)) => {
+                let N::Global(id, ls) = self.t.el.a.get(head) else { unreachable!() };
+                let family = self.t.el.module.built_by(id).unwrap();
+                let k = labels[(id - self.t.el.module.families[&family].first_constructor()) as usize];
+                let (x, at) = self.made(id, ls, head, params, &fields, line)?;
+                self.jump(k, &at, x, line, dest)
+            }
+            (View::Make { head, params, fields }, To::Turn { again, state, done }) => {
+                let N::Global(id, _) = self.t.el.a.get(head) else { unreachable!() };
+                let mut x = self.t.apply(head, &params)?;
+                let field = Exp { head: fields[0].clone(), args: vec![] };
+                if id == self.t.id("Done") {
+                    let rest = self.tail(field, params[1], line.scope.clone(), done)?;
+                    let y = self.t.at(rest.value)?;
+                    x = self.t.apply(x, &[y])?;
+                    let proof = self.t.at(rest.proof)?;
+                    return self.done(rest.code, proof, x, dest)
+                }
+                let state = self.t.at(*state)?;
+                // The next state, whatever the proof is that it is smaller.
+                let next = match self.view(field, line)? {
+                    View::Make { head, params, fields } => {
+                        let held = self.value(&Exp { head: fields[0].clone(), args: vec![] }, state, line)?;
+                        let (s, less) = (self.held(held.term)?, self.t.term(&fields[1])?);
+                        let next = self.t.apply(head, &params)?;
+                        (self.t.apply(next, &[s, less])?, held.at)
+                    }
+                    other => { let x = self.view_term(&other)?; return self.refuse(x, "the next state of this loop isn't written out") }
+                };
+                x = self.t.apply(x, &[next.0])?;
+                self.jump(*again, &next.1, x, line, dest)
+            }
+            (view, To::Label(k)) => {
+                let held = self.value_of(view, ty, line)?;
+                let x = self.held(held.term)?;
+                self.jump(*k, &held.at, x, line, dest)
+            }
+            (view, _) => {
+                let x = self.view_term(&view)?;
+                self.refuse(x, "there is no code that decides which constructor this is")
+            }
+        }
+    }
+
+    /// Hand over values that are in scope.
+    fn jump(&mut self, k: usize, at: &[(usize, Ty)], x: Local, line: &Line, dest: &Dest) -> Result<Read> {
+        let us: Vec<_> = at.iter().map(|p| p.1).collect();
+        let (ts, env, us_) = (line.scope.ts, self.t.at(line.scope.env)?, self.t.tys(&us)?);
+        let (label, places, p) = (self.t.label(&dest.outs, k)?, self.t.places(ts, at)?, self.program()?);
+        let (r, left) = (self.out(dest, x)?, self.t.left(dest.ways)?);
+        let is = self.t.refl(left, r)?;
+        let vs = at.iter().map(|p| self.held(self.placed[p.0])).collect::<Result<Vec<_>>>()?;
+        let (given, has) = (self.t.tuple(&us, &vs)?, self.t.has_all(ts, env, at, &vs)?);
+        let code = self.t.call("Code::jump", &[dest.ways, ts, us_, label, places])?;
+        let proof = self.t.call("read_jump", &[p, dest.ways, ts, us_, label, places, env, given, r, has, is])?;
+        self.done(code, proof, x, dest)
+    }
+
+    /// `if`, and any other match on a bit.
+    fn branch(&mut self, cases: Cases, ty: Local, line: &mut Line, dest: &Dest) -> Result<Read> {
+        let bool_ = self.t.global_id(self.boolean)?;
+        let held = self.value_of(cases.on, bool_, line)?;
+        let b = self.held(held.term)?;
+        let facts = self.facts(cases.motive, bool_, b, &cases.extra)?;
+        let mut arms = vec![];
+        let mut minors = vec![];
+        for (k, arm) in cases.arms.iter().enumerate() {
+            let c = self.bit(k == 1)?;
+            let fact = self.t.put(N::Id(bool_, b, c))?;
+            self.t.ctx.push(fact);
+            let q = self.t.var(0)?;
+            let q = self.t.src(q);
+            let args = cases.extra.iter().zip(&facts).map(|(x, &fact)| if fact { q.clone() } else { x.clone() }).collect();
+            let ty = self.t.shift(ty, 1)?;
+            let read = self.tail(Exp { head: arm.clone(), args }, ty, line.scope.clone(), dest)?;
+            let proof = self.t.at(read.proof)?;
+            let value = self.t.at(read.value)?;
+            let proof = self.t.leave(proof)?;
+            minors.push(match facts[..] {
+                [] => self.t.without(value)?,
+                [true] => self.t.lam(fact, value)?,
+                _ => self.t.term(arm)?,
+            });
+            arms.push((read.code, proof));
+        }
+        let matched = |me: &mut Self, by: usize, c: Local, q: Option<Local>| -> Result<Local> {
+            let mut x = me.t.shift(cases.head, by)?;
+            for &m in &minors { let m = me.t.shift(m, by)?; x = me.t.apply(x, &[m])?; }
+            x = me.t.apply(x, &[c])?;
+            for (e, &fact) in cases.extra.iter().zip(&facts) {
+                let e = match q { Some(q) if fact => q, _ => me.t.term(e)? };
+                x = me.t.apply(x, &[e])?;
+            }
+            Ok(x)
+        };
+        let value = matched(self, 0, b, None)?;
+        // What the code leaves with, for either way that the test comes out.
+        self.t.ctx.push(bool_);
+        let (b1, c) = (self.t.shift(b, 1)?, self.t.var(0)?);
+        let fact = self.t.put(N::Id(bool_, b1, c))?;
+        self.t.ctx.push(fact);
+        let (c, q) = (self.t.var(1)?, self.t.var(0)?);
+        let x = matched(self, 2, c, Some(q))?;
+        let x = self.out(dest, x)?;
+        let x = self.t.leave(x)?;
+        let either = self.t.leave(x)?;
+        let (p, ts, env) = (self.program()?, line.scope.ts, self.t.at(line.scope.env)?);
+        let place = self.t.place(ts, held.at[0])?;
+        let is = self.t.holds_at(Ty::Bit, b)?;
+        let ((no, n), (yes, y)) = (arms[0], arms[1]);
+        let code = self.t.call("Code::branch", &[dest.ways, ts, place, yes, no])?;
+        let proof = self.t.call("read_if", &[p, dest.ways, ts, place, yes, no, env, b, is, either, y, n])?;
+        self.done(code, proof, value, dest)
+    }
+
+    /// Which further arguments of a match say what the matched value is. Others
+    /// may not depend on it.
+    fn facts(&mut self, motive: Local, ty: Local, on: Local, extra: &[Src]) -> Result<Vec<bool>> {
+        self.t.ctx.push(ty);
+        let (m, c) = (self.t.shift(motive, 1)?, self.t.var(0)?);
+        let mut rest = self.t.apply(m, &[c])?;
+        let mut out = vec![];
+        for x in extra {
+            rest = self.t.whnf(rest)?;
+            let N::Pi(dom, cod) = self.t.el.a.get(rest) else { return Err(err("`read`: a match has too many arguments")) };
+            let term = self.t.term(x)?;
+            let fact = self.t.el.a.depends_on(dom, 0, 0)?;
+            if fact {
+                let dom = self.t.whnf(dom)?;
+                let on = self.t.shift(on, 1)?;
+                let good = match self.t.el.a.get(dom) {
+                    N::Id(_, a, b) => b == c && !self.t.el.a.depends_on(a, 0, 0)? && self.t.el.a.attempt(self.t.el.module, a, on, false).is_ok(),
+                    _ => false,
+                };
+                let proof = self.t.whnf(term)?;
+                if !good || !matches!(self.t.el.a.get(proof), N::Refl(..)) {
+                    self.t.ctx.pop();
+                    return self.refuse(on, "the arms of this match are given something whose type depends on it, other than what it is equal to")
+                }
+            }
+            out.push(fact);
+            rest = self.t.sub(cod, term)?;
+        }
+        self.t.ctx.pop();
+        Ok(out)
+    }
+
+    /// A field, and where its parts are if it is there at run time.
+    fn field_value(&mut self, f: &Src, ty: Local, line: &mut Line) -> Result<(Local, Vec<(usize, Ty)>)> {
+        if !self.runs(ty)? { return Ok((self.t.term(f)?, vec![])) }
+        let held = self.value(&Exp { head: f.clone(), args: vec![] }, ty, line)?;
+        Ok((self.held(held.term)?, held.at))
+    }
+
+    /// A constructor with its run-time fields in scope.
+    fn made(&mut self, id: u32, ls: u32, head: Local, params: Vec<Local>, fields: &[Src], line: &mut Line) -> Result<(Local, Vec<(usize, Ty)>)> {
+        let (mut x, mut at, mut inputs) = (self.t.apply(head, &params)?, vec![], params);
+        for f in fields {
+            let rest = self.t.el.a.fields(self.t.el.module, id, ls, &inputs)?;
+            let N::Pi(dom, _) = self.t.el.a.get(rest) else { return Err(err("missing field")) };
+            let dom = self.t.copy(dom)?;
+            let (arg, more) = self.field_value(f, dom, line)?;
+            at.extend(more);
+            x = self.t.apply(x, &[arg])?;
+            inputs.push(arg);
+        }
+        Ok((x, at))
+    }
+
+    /// `Loop::run(l, start)`. The body is read once, for any state.
+    fn repeat(&mut self, s: Local, r: Local, l: Src, start: Src, line: &mut Line, dest: &Dest) -> Result<Read> {
+        let (us, put) = self.put_all(s)?;
+        let first = self.value(&Exp { head: start, args: vec![] }, s, line)?;
+        let View::Make { head, params, fields } = self.view(Exp { head: l, args: vec![] }, line)? else {
+            let x = self.held(first.term)?;
+            return self.refuse(x, "the body of the loop that starts here isn't written out")
+        };
+        let measure = self.t.term(&fields[0])?;
+        let measure = self.t.name(measure)?;
+        // One pass, from any state.
+        let mark = self.log.len();
+        self.t.ctx.push(s);
+        let state = self.t.var(0)?;
+        let s1 = self.t.shift(s, 1)?;
+        let mut scope = line.scope.clone();
+        let mut at = vec![];
+        for (x, t) in self.parts(s1, state)? { at.push((scope.size, t)); scope = self.grow(&scope, t, x)?; }
+        self.hold(state, s1, &at)?;
+        let done = self.inner(dest, std::slice::from_ref(&us))?;
+        let (r1, m) = (self.t.shift(r, 1)?, self.t.at(measure)?);
+        let pass = self.t.call("Pass", &[s1, r1, m, state])?;
+        self.t.ctx.push(pass);
+        let (values, ways) = (self.t.vals(&us)?, self.t.left(dest.ways)?);
+        let (s2, r2, put2, m, state2, x) = (self.t.shift(s, 2)?, self.t.shift(r, 2)?, self.t.shift(put, 2)?, self.t.at(measure)?, self.t.var(1)?, self.t.var(0)?);
+        let out = self.t.at(dest.out)?;
+        let turn = self.t.call("turn", &[s2, r2, values, ways, m, state2, put2, out, x])?;
+        let turn = self.t.leave(turn)?;
+        let to = To::Turn { again: 0, state: self.t.name(s1)?, done: Rc::new(done) };
+        let mut outs = vec![us.clone()];
+        outs.extend(dest.outs.iter().cloned());
+        let turning = self.dest_of(outs, to, turn)?;
+        let step = Exp { head: fields[1].clone(), args: vec![self.t.src(state)] };
+        let body = self.tail(step, pass, scope, &turning)?;
+        let (h, v) = (self.t.at(body.proof)?, self.t.at(body.value)?);
+        let (h, v) = (self.t.leave(h)?, self.t.lam(s, v)?);
+        self.forget(mark);
+        let m = self.t.at(measure)?;
+        let l = self.t.apply(head, &params)?;
+        let l = self.t.apply(l, &[m, v])?;
+        let l = self.t.name(l)?;
+        let l = self.t.at(l)?;
+        let from = self.held(first.term)?;
+        let value = self.t.call("Loop::run", &[s, r, l, from])?;
+        let (p, ts, env, us_, out) = (self.program()?, line.scope.ts, self.t.at(line.scope.env)?, self.t.tys(&us)?, self.t.at(dest.out)?);
+        let places = self.t.places(ts, &first.at)?;
+        let vs: Vec<_> = self.parts(s, from)?.into_iter().map(|p| p.0).collect();
+        let is = self.t.has_all(ts, env, &first.at, &vs)?;
+        let code = self.t.call("Code::repeat", &[dest.ways, ts, us_, places, body.code])?;
+        let proof = self.t.call("read_loop", &[s, r, p, dest.ways, ts, us_, places, body.code, env, l, put, out, from, is, h])?;
+        self.done(code, proof, value, dest)
+    }
+
+    /// `match e { … }`, where the code for `e` leaves in one of several ways.
+    fn split(&mut self, cases: Cases, ty: Local, line: &mut Line, dest: &Dest) -> Result<Read> {
+        let on_ty = self.scrutinee(cases.motive)?;
+        let Some((on_ty, ctors)) = self.choice(on_ty)? else {
+            let x = self.view_term(&cases.on)?;
+            return self.refuse(x, "there is no form for a match on this type")
+        };
+        let n = ctors.len();
+        let new: Vec<_> = ctors.iter().map(|c| c.2.clone()).collect();
+        let mut outs = new.clone();
+        outs.extend(dest.outs.iter().cloned());
+        // Read what is matched on. It leaves to a label for each constructor.
+        let ways = self.t.ways(outs.iter())?;
+        let left = self.t.left(ways)?;
+        let out = self.by_choice(on_ty, left, &ctors, |me, k, fields| {
+            let xs = me.handed(&ctors[k].1, fields, fields.len())?;
+            let xs = me.t.tuple(&new[k], &xs)?;
+            me.leaving(&outs, k, xs)
+        })?;
+        let to = self.dest_of(outs.clone(), To::Each((0..n).collect::<Vec<_>>().into()), out)?;
+        let first = self.tail_of(cases.on, on_ty, line.scope.clone(), &to)?;
+        let on = self.t.at(first.value)?;
+        let facts = self.facts(cases.motive, on_ty, on, &cases.extra)?;
+        // Read the arms, each with the fields of its constructor in scope.
+        let mut arms = vec![];
+        let mut minors = vec![];
+        for (k, (ctor, domains, _)) in ctors.iter().enumerate() {
+            let mark = self.log.len();
+            let mut scope = line.scope.clone();
+            let mut made = *ctor;
+            for &a in domains {
+                self.t.ctx.push(a);
+                let (x, a) = (self.t.var(0)?, self.t.shift(a, 1)?);
+                made = self.t.shift(made, 1)?;
+                made = self.t.apply(made, &[x])?;
+                let mut at = vec![];
+                for (x, t) in self.parts(a, x)? { at.push((scope.size, t)); scope = self.grow(&scope, t, x)?; }
+                if !at.is_empty() { self.hold(x, a, &at)?; }
+            }
+            let (on, on_ty) = (self.t.shift(on, domains.len())?, self.t.shift(on_ty, domains.len())?);
+            let fact = self.t.put(N::Id(on_ty, on, made))?;
+            self.t.ctx.push(fact);
+            let mut args = vec![];
+            for i in (0..domains.len()).rev() { let x = self.t.var(i + 1)?; args.push(self.t.src(x)); }
+            let q = self.t.var(0)?;
+            for (x, &fact) in cases.extra.iter().zip(&facts) { args.push(if fact { self.t.src(q) } else { x.clone() }); }
+            let to = self.inner(dest, &new[k + 1..])?;
+            let ty = self.t.shift(ty, domains.len() + 1)?;
+            let read = self.tail(Exp { head: cases.arms[k].clone(), args }, ty, scope, &to)?;
+            self.forget(mark);
+            let value = self.t.at(read.value)?;
+            let minor = match facts[..] {
+                [] => self.t.without(value)?,
+                _ => self.t.lam(fact, value)?,
+            };
+            self.t.ctx.pop();
+            let mut minor = minor;
+            for _ in domains { minor = self.t.leave(minor)?; }
+            minors.push(if facts.len() > 1 || facts == [false] { self.t.term(&cases.arms[k])? } else { minor });
+            arms.push(read);
+        }
+        let mut value = self.t.apply(cases.head, &minors)?;
+        value = self.t.apply(value, &[on])?;
+        for x in &cases.extra { let x = self.t.term(x)?; value = self.t.apply(value, &[x])?; }
+        // `x(k)` is what the code leaves with once the first `k` are dealt with.
+        let on_named = on;
+        let mut steps = vec![];
+        for k in 0..=n {
+            let ways = self.t.ways(outs[k..].iter())?;
+            let left = self.t.left(ways)?;
+            // (e: T) → on == e → Left(…)
+            self.t.ctx.push(on_ty);
+            let (on1, ty1, e) = (self.t.shift(on_named, 1)?, self.t.shift(on_ty, 1)?, self.t.var(0)?);
+            let fact = self.t.put(N::Id(ty1, on1, e))?;
+            if k == 0 || k == n {
+                // Before and after, it is written as the code's own proof and
+                // the whole match have it.
+                self.t.ctx.push(fact);
+                let (e, q) = (self.t.var(1)?, self.t.var(0)?);
+                let x = if k == 0 { self.out(&to, e)? } else {
+                    let mut x = self.t.shift(cases.head, 2)?;
+                    for &m in &minors { let m = self.t.shift(m, 2)?; x = self.t.apply(x, &[m])?; }
+                    x = self.t.apply(x, &[e])?;
+                    for (y, &fact) in cases.extra.iter().zip(&facts) {
+                        let y = if fact { q } else { self.t.term(y)? };
+                        x = self.t.apply(x, &[y])?;
+                    }
+                    self.out(dest, x)?
+                };
+                let x = self.t.leave(x)?;
+                let x = self.t.leave(x)?;
+                steps.push((self.t.name(x)?, ways, left));
+                continue
+            }
+            self.t.ctx.pop();
+            let motive = self.t.put(N::Pi(fact, left))?;
+            let motive = self.t.lam(on_ty, motive)?;
+            let mut x = self.recursor_of(on_ty, motive)?;
+            for (j, (ctor, domains, _)) in ctors.iter().enumerate() {
+                let fact = self.enter_arm(*ctor, domains, on_named, on_ty)?;
+                self.t.ctx.push(fact);
+                let m = domains.len();
+                let fields = (0..m).rev().map(|i| self.t.var(i + 1)).collect::<Result<Vec<_>>>()?;
+                let body = if j < k {
+                    let v = self.t.at(arms[j].value)?;
+                    let to = self.inner(dest, &new[k..])?;
+                    self.out(&to, v)?
+                } else {
+                    let xs = self.handed(domains, &fields, m + 1)?;
+                    let xs = self.t.tuple(&new[j], &xs)?;
+                    self.leaving(&outs[k..], j - k, xs)?
+                };
+                let mut body = self.t.leave(body)?;
+                for _ in domains { body = self.t.leave(body)?; }
+                x = self.t.apply(x, &[body])?;
+            }
+            steps.push((self.t.name(x)?, ways, left));
+        }
+        let (p, ts, env) = (self.program()?, line.scope.ts, self.t.at(line.scope.env)?);
+        let same = self.t.refl(on_ty, on)?;
+        let mut code = first.code;
+        let mut proof = self.t.at(first.proof)?;
+        for k in 0..n {
+            let (us, ways, left) = (self.t.tys(&new[k])?, steps[k + 1].1, steps[k + 1].2);
+            let (x, y) = (self.t.at(steps[k].0)?, self.t.at(steps[k + 1].0)?);
+            let (x0, y0) = (self.t.apply(x, &[on, same])?, self.t.apply(y, &[on, same])?);
+            // What is left to do, whichever constructor it is.
+            let goal = |me: &mut Self, by: usize, x: Local, y: Local| -> Result<Local> {
+                let (vals, p, env) = (me.t.vals(&new[k])?, me.t.shift(p, by)?, me.t.shift(env, by)?);
+                let (p, env, y1) = (me.t.shift(p, 1)?, me.t.shift(env, 1)?, me.t.shift(y, 1)?);
+                let v = me.t.var(0)?;
+                let more = me.t.push_all(us, ts)?;
+                let env = me.t.call("push_vals", &[us, ts, env, v])?;
+                let then = me.t.call("Reads", &[p, ways, more, arms[k].code, env, y1])?;
+                let then = me.t.lam(vals, then)?;
+                me.t.call("After", &[vals, left, x, then, y])
+            };
+            self.t.ctx.push(on_ty);
+            let (on1, ty1, e) = (self.t.shift(on, 1)?, self.t.shift(on_ty, 1)?, self.t.var(0)?);
+            let fact = self.t.put(N::Id(ty1, on1, e))?;
+            self.t.ctx.push(fact);
+            let (e, q) = (self.t.var(1)?, self.t.var(0)?);
+            let (xs, ys) = (self.t.shift(x, 2)?, self.t.shift(y, 2)?);
+            let (xe, ye) = (self.t.apply(xs, &[e, q])?, self.t.apply(ys, &[e, q])?);
+            let body = goal(self, 2, xe, ye)?;
+            self.t.ctx.pop();
+            let motive = self.t.put(N::Pi(fact, body))?;
+            let motive = self.t.leave(motive)?;
+            let mut after = self.recursor_of(on_ty, motive)?;
+            for (j, (ctor, domains, _)) in ctors.iter().enumerate() {
+                let fact = self.enter_arm(*ctor, domains, on, on_ty)?;
+                self.t.ctx.push(fact);
+                let body = if j == k { self.t.at(arms[k].proof)? } else {
+                    let m = domains.len();
+                    let mut e = self.t.shift(*ctor, m + 1)?;
+                    for i in (0..m).rev() { let x = self.t.var(i + 1)?; e = self.t.apply(e, &[x])?; }
+                    let (q, y) = (self.t.var(0)?, self.t.shift(y, m + 1)?);
+                    let y = self.t.apply(y, &[e, q])?;
+                    self.t.refl(left, y)?
+                };
+                let mut body = self.t.leave(body)?;
+                for _ in domains { body = self.t.leave(body)?; }
+                after = self.t.apply(after, &[body])?;
+            }
+            after = self.t.apply(after, &[on, same])?;
+            proof = self.t.call("read_split", &[p, ways, ts, us, code, arms[k].code, env, x0, y0, proof, after])?;
+            let named = self.t.name(proof)?;
+            proof = self.t.at(named)?;
+            code = self.t.call("Code::block", &[ways, ts, us, code, arms[k].code])?;
+        }
+        self.done(code, proof, value, dest)
+    }
+
+    /// Enter the fields of a constructor. Gives the type of `on == ctor(…)`.
+    fn enter_arm(&mut self, ctor: Local, domains: &[Local], on: Local, on_ty: Local) -> Result<Local> {
+        let mut made = ctor;
+        for &a in domains {
+            self.t.ctx.push(a);
+            let x = self.t.var(0)?;
+            made = self.t.shift(made, 1)?;
+            made = self.t.apply(made, &[x])?;
+        }
+        let (on, on_ty) = (self.t.shift(on, domains.len())?, self.t.shift(on_ty, domains.len())?);
+        self.t.put(N::Id(on_ty, on, made))
+    }
+
+    fn scrutinee(&mut self, motive: Local) -> Result<Local> {
+        let motive = self.t.whnf(motive)?;
+        let N::Lam(ty, _) = self.t.el.a.get(motive) else { return Err(err("`read`: a match without a written motive")) };
+        Ok(ty)
+    }
+
+    fn recursor_of(&mut self, ty: Local, motive: Local) -> Result<Local> {
+        let (N::Global(id, ls), params) = self.t.el.a.head_args(ty) else { unreachable!() };
+        let rec = self.recursor(id, ls, &params)?;
+        self.t.apply(rec, &[motive])
+    }
+}

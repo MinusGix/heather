@@ -29,9 +29,9 @@ fn IdentityRow(k, v: Nat) → Sort { k == v }
 
 fn row(k: Nat) → CertifiedEntry<Nat, Nat>(IdentityRow) { MkCertifiedEntry(k, k, Refl()) }
 
-fn rows() → List<CertifiedEntry<Nat, Nat>(IdentityRow)> { Cons(row(2), Cons(row(4), Cons(row(6), Cons(row(8), Nil)))) }
+fn rows() → List<CertifiedEntry<Nat, Nat>(IdentityRow)> { [row(2), row(4), row(6), row(8)] }
 
-fn numbers() → List<Nat> { Cons(1, Cons(2, Cons(3, Cons(4, Cons(5, Cons(6, Cons(7, Cons(8, Nil)))))))) }
+fn numbers() → List<Nat> { [1, 2, 3, 4, 5, 6, 7, 8] }
 
 fn observed(o: Option<Nat>, n: Nat) → Bool {
     match o {
@@ -50,7 +50,7 @@ fn membership() → Bool { member(numbers(), 9) }
 
 fn count_matches() → Bool { same(count(numbers(), |i: Nat| neg(same(i, 4))), 7) }
 
-fn sample_graph() → Store<GraphNode> { MkStore(|i: Nat| Some(2), |i: Nat| MkGraphNode(i, Cons(MkKey(3, 2), Nil))) }
+fn sample_graph() → Store<GraphNode> { MkStore(|i: Nat| Some(2), |i: Nat| MkGraphNode(i, [MkKey(3, 2)])) }
 
 fn after_write(g: Nat) → Bool {
     match follow(bump_checked(sample_graph(), MkKey(3, g)), MkKey(1, 2), 0) {
@@ -92,7 +92,7 @@ theorem true_equal(a, b: Nat, e: same(a, b) == false, h: a == b): Empty { confli
 
 fn agreement() → Bool { agree(finite_bool(), MkDataDecEq(same, same_sound, true_equal), |b: Bool| choose(b, 1, 0), |b: Bool| choose(neg(b), 0, 1)) }
 
-fn list_reverse() → Bool { same(head_or(rev_fast(Cons(1, Cons(2, Nil))), 0), 2) }
+fn list_reverse() → Bool { same(head_or(rev_fast([1, 2]), 0), 2) }
 
 fn duplicate_image() → Bool { present(finite_collision(finite_bool(), MkDataDecEq(same, same_sound, true_equal), |b: Bool| 1)) }
 
@@ -113,14 +113,14 @@ fn table_delete() → Bool { table_sample().remove(2).has(2) }
 fn list_prefix_zip() → Bool { same(len(zip(take(numbers(), 3), drop(numbers(), 6))), 2) }
 
 fn list_equal_roundtrip() → Bool {
-    let xs = Cons(1, Cons(2, Cons(3, Nil)));
+    let xs = [1, 2, 3];
     list_eq_bit(MkDataDecEq(same, same_sound, true_equal), xs, append(take(xs, 1), drop(xs, 1)))
 }
 
 fn packed_boundary() → Bool { same(position(64).block, 1) }
 
 fn table_scan_hit() → Bool {
-    let s = Cons(SwissEntry { key: 4, val: 1 }, Cons(SwissEntry { key: 5, val: 2 }, Nil));
+    let s = [SwissEntry { key: 4, val: 1 }, SwissEntry { key: 5, val: 2 }];
     let w = CtrlWord::empty().set_byte(0, 2).set_byte(1, 2);
     same(SwissTable::scan_group(s, 0, w, 2, 5, 8), 1)
 }
@@ -138,7 +138,7 @@ theorem small_tag(): 2 < 128 { by omega }
 theorem single_laws(): ProbeLaws(0, single_probe()) { MkProbeLaws(|k: Nat| small_tag(), |k, i, j: Nat, h: i < 1, q: j < 1, eq: 0 == 0| data_chain(backward(single_group(i, h)), single_group(j, q))) }
 
 fn table_physical() → Bool {
-    let c = Cons(CtrlWord::empty(), Nil);
+    let c = [CtrlWord::empty()];
     let s = replicate(8, SwissEntry { key: 0, val: 0 });
     let p = single_probe();
     let r = SwissTable::probe_insert(0, p, c, s, 4, Refl());

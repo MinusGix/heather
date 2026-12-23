@@ -7,8 +7,8 @@ Import `std::category` for the library or a module such as
 import std::category;
 
 theorem twice_around():
-    BZ2().eqv(Triv,Triv,BZ2().comp(Triv,Triv,Triv,BZ2_loop(),BZ2_loop()),BZ2().ident(Triv)) {
-    BZ2_groupoid().inv_retr(Triv,Triv,BZ2_loop())
+    BZ2().eqv(Triv,Triv,BZ2().comp(Triv,Triv,Triv,BZ2::loop(),BZ2::loop()),BZ2().ident(Triv)) {
+    BZ2::groupoid().inv_retr(Triv,Triv,BZ2::loop())
 }
 ```
 
@@ -39,7 +39,7 @@ The thin category `discrete(A)` has paths for arrows and relates every pair
 of parallel arrows by `Unit`. In `path_category(A)` the comparison itself
 is an identity between paths. Path induction proves the groupoid laws,
 without equating arbitrary loops. `BZ2()` has one object, Boolean arrows
-and XOR composition. `BZ2_loop_ne_refl` separates the two arrows in this
+and XOR composition. `BZ2::loop_ne_refl` separates the two arrows in this
 hom setoid. It makes no claim about nontrivial identity proofs in `Unit`.
 
 `examples.hthr` builds a discrete category on `DataFin(n)` and two views
@@ -70,10 +70,9 @@ Run from the repository root after building the release CLI.
 
 ```sh
 target/release/heather check --root lib --deny-axioms --cache /tmp/k1-lf-cache --json lib/std/category.hthr
-cargo test -p heather-k1-corpus --test std_category
+scripts/test -p heather-k1-cli --test library category
 ```
 
-The corpus test checks the full import closure in the arena, encodes
+The test checks the full import closure in the arena, encodes
 a single wire artifact and replays it in the reference kernel. It rejects
 axioms throughout the graph, including in imports.
-It counts source declarations separately from generated kernel entries.

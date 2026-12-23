@@ -1,0 +1,112 @@
+// The model runs multiplication and division as `Act` says. This file is ours.
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::Choice::{ Choice };
+import x86::Config::Config;
+import x86::Init::Basic;
+import x86::Arith::Scalar;
+import x86::Config::ChipResult::{ ChipResult };
+import x86::Insn::General::Arithmetic;
+import x86::Insn::General::BitOps;
+import x86::Insn::General::FlagChange;
+import x86::Insn::General::Move;
+import x86::Insn::General::Shift;
+import x86::Insn::ReadWrite;
+import x86::Machine::Prog;
+import x86::Machine::Memory;
+import x86::Sem::Access;
+import x86::Sem::Fault;
+import x86::Sem::Physical;
+import x86::Sem::Registers;
+import x86::Sem::Segmentation;
+import x86::Sem::Sem;
+import x86::State::Control;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::State::Virt;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::General::{ Sign };
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+import x86::Thread::Act;
+import x86::Thread::Ends::{ Ends, Refused, Views };
+import x86::Thread::Flags;
+import x86::Thread::Follows;
+import x86::Thread::LoadStore;
+import x86::Thread::Locate;
+import x86::Thread::Low;
+import x86::Thread::Machine::Lists;
+import x86::Thread::Memory;
+import x86::Thread::Modify;
+import x86::Thread::Operands;
+import x86::Thread::Pieces;
+import x86::Thread::Quiet;
+import x86::Thread::Tree;
+import x86::Thread::Update;
+import x86::Thread::View::{ View };
+import x86::Thread::Insn::Common;
+
+namespace Follows {
+    theorem low_product(cx: Running, sz: Size, dst: Gpr, a, b: Bits(Size::bits(sz)), e: FlagEffect): Follows(cx, false, false, Sem::bind(Arithmetic::lowProduct(e, a, b), |x| ReadWrite::writeGpr(sz, dst, x)), |u| Act::lowProduct(u, sz, dst, a, b, e)) {
+        let product = Sign::product(Sign::signed, a, b);
+        let change = Arithmetic::productFlags(ChipResult::imul, a, b, Sign::overflows(Sign::signed, Size::bits(sz), product));
+        let low = Bits::slice(product, 0, Size::bits(sz));
+        let known = |u: Undefined| Act::bind(Act::effect(u.flags, change, e), |_| Act::pure(low));
+        have first: Follows(cx, false, false, Arithmetic::lowProduct(e, a, b), known) = then_known(cx := cx, a := false, b := false, c := false, FlagEffect::write(change, e), |_| Sem::pure(low), |u| Act::effect(u.flags, change, e), |_| Act::pure(low), effect(cx := cx, b := false, change, e), |_| pure(cx := cx, b := false, low));
+        covered(cx := cx, a := false, b := false, Sem::bind(Arithmetic::lowProduct(e, a, b), |x| ReadWrite::writeGpr(sz, dst, x)), |u| Act::bind(known(u), Act::writeGpr(sz, dst)), |u| Act::lowProduct(u, sz, dst, a, b, e), |u, v| covers(Act::bind(known(u), Act::writeGpr(sz, dst))(v), Act::lowProduct(u, sz, dst, a, b, e)(v), Refl(), Refl(), |met| met), then_known(cx := cx, a := false, b := false, c := false, Arithmetic::lowProduct(e, a, b), |x| ReadWrite::writeGpr(sz, dst, x), known, Act::writeGpr(sz, dst), first, |x| write_gpr(cx := cx, b := false, sz, dst, x)))
+    }
+
+    theorem imul(cx: Running, size: Size16Up, dst: Gpr, src: RegMem(Size16Up::size(size)), e: FlagEffect): Follows(cx, false, false, Arithmetic::run(Arithmetic::imul(size, Ndd::inPlace(dst), src, e)), |u| Act::arithmetic(u, Arithmetic::imul(size, Ndd::inPlace(dst), src, e))) {
+        let sz = Size16Up::size(size);
+        then(cx := cx, a := false, b := false, c := false, ReadWrite::readGpr(sz, dst), |a| Sem::bind(RegMem::read(src), |b| Sem::bind(Arithmetic::lowProduct(e, a, b), |x| ReadWrite::writeGpr(sz, dst, x))), Act::readGpr(sz, dst), |a, u| Act::bind(Act::readRegMem(src), |b| Act::lowProduct(u, sz, dst, a, b, e)), read_gpr(cx := cx, b := false, sz, dst), |a| then(cx := cx, a := false, b := false, c := false, RegMem::read(src), |b| Sem::bind(Arithmetic::lowProduct(e, a, b), |x| ReadWrite::writeGpr(sz, dst, x)), Act::readRegMem(src), |b, u| Act::lowProduct(u, sz, dst, a, b, e), read_reg_mem(cx, src), |b| low_product(cx, sz, dst, a, b, e)))
+    }
+
+    theorem imul_imm(cx: Running, size: Size16Up, dst: Gpr, src: RegMem(Size16Up::size(size)), k: Bits(Size::bits(Size16Up::size(size))), e: FlagEffect): Follows(cx, false, false, Arithmetic::run(Arithmetic::imulImm(size, dst, src, k, e)), |u| Act::arithmetic(u, Arithmetic::imulImm(size, dst, src, k, e))) {
+        let sz = Size16Up::size(size);
+        then(cx := cx, a := false, b := false, c := false, RegMem::read(src), |a| Sem::bind(Arithmetic::lowProduct(e, a, k), |x| ReadWrite::writeGpr(sz, dst, x)), Act::readRegMem(src), |a, u| Act::lowProduct(u, sz, dst, a, k, e), read_reg_mem(cx, src), |a| low_product(cx, sz, dst, a, k, e))
+    }
+
+    // MUL and DIV write two registers and then the flags.
+    theorem write_halves(cx: Running, sz: Size, low, high: Bits(Size::bits(sz)), c: FlagChange, e: FlagEffect): Follows(cx, false, false, Sem::bind(ReadWrite::writeGpr(sz, Gpr::rax, low), |_| Sem::bind(ReadWrite::writeReg(Arithmetic::upperHalf(sz), high), |_| FlagEffect::write(c, e))), |u| Act::bind(Act::writeGpr(sz, Gpr::rax, low), |_| Act::bind(Act::writeReg(Arithmetic::upperHalf(sz), high), |_| Act::effect(u.flags, c, e)))) { then(cx := cx, a := false, b := false, c := false, ReadWrite::writeGpr(sz, Gpr::rax, low), |_| Sem::bind(ReadWrite::writeReg(Arithmetic::upperHalf(sz), high), |_| FlagEffect::write(c, e)), Act::writeGpr(sz, Gpr::rax, low), |_, u| Act::bind(Act::writeReg(Arithmetic::upperHalf(sz), high), |_| Act::effect(u.flags, c, e)), write_gpr(cx := cx, b := false, sz, Gpr::rax, low), |_| then(cx := cx, a := false, b := false, c := false, ReadWrite::writeReg(Arithmetic::upperHalf(sz), high), |_| FlagEffect::write(c, e), Act::writeReg(Arithmetic::upperHalf(sz), high), |_, u| Act::effect(u.flags, c, e), write_reg(cx := cx, b := false, Arithmetic::upperHalf(sz), high), |_| effect(cx := cx, b := false, c, e))) }
+
+    theorem mul(cx: Running, sign: Sign, sz: Size, src: RegMem(sz), e: FlagEffect): Follows(cx, false, false, Arithmetic::run(Arithmetic::mul(sign, sz, src, e)), |u| Act::arithmetic(u, Arithmetic::mul(sign, sz, src, e))) {
+        let n = Size::bits(sz);
+        let low = |a, b: Bits(n)| Bits::slice(Sign::product(sign, a, b), 0, n);
+        let high = |a, b: Bits(n)| Bits::slice(Sign::product(sign, a, b), n, n);
+        let change = |a, b: Bits(n)| Arithmetic::productFlags(Sign::pick(ChipResult::mul, ChipResult::imul, sign), a, b, Sign::overflows(sign, n, Sign::product(sign, a, b)));
+        let code = |a, b: Bits(n)| Sem::bind(ReadWrite::writeGpr(sz, Gpr::rax, low(a, b)), |_| Sem::bind(ReadWrite::writeReg(Arithmetic::upperHalf(sz), high(a, b)), |_| FlagEffect::write(change(a, b), e)));
+        let does = |a, b: Bits(n)| |u: Undefined| Act::bind(Act::writeGpr(sz, Gpr::rax, low(a, b)), |_| Act::bind(Act::writeReg(Arithmetic::upperHalf(sz), high(a, b)), |_| Act::effect(u.flags, change(a, b), e)));
+        then(cx := cx, a := false, b := false, c := false, ReadWrite::readGpr(sz, Gpr::rax), |a| Sem::bind(RegMem::read(src), code(a)), Act::readGpr(sz, Gpr::rax), |a, u| Act::bind(Act::readRegMem(src), |b| does(a, b)(u)), read_gpr(cx := cx, b := false, sz, Gpr::rax), |a| then(cx := cx, a := false, b := false, c := false, RegMem::read(src), code(a), Act::readRegMem(src), |b| does(a, b), read_reg_mem(cx, src), |b| write_halves(cx, sz, low(a, b), high(a, b), change(a, b), e)))
+    }
+
+    theorem raise_if({ cx: Running }, { b: Bool }, c: Bool, e: Exception): Follows(cx, b, b, Sem::raiseIf(c, e), |_| Act::need(Need::holds(! c))) {
+        match c {
+            true => |v| unmet(cx := cx, a := b, c := b, v, Sem::raiseIf(true, e), |_| Act::need(Need::holds(false)), |met| impossible_ft(met.fst)),
+            false => covered(cx := cx, a := b, b := b, Sem::pure(()), |_| Act::pure(()), |_| Act::need(Need::holds(true)), |_, v| covers(Act::pure(())(v), Act::need(Need::holds(true))(v), Refl(), Refl(), |_| ()), pure(cx := cx, b := b, ()))
+        }
+    }
+
+    theorem div(cx: Running, sign: Sign, sz: Size, src: RegMem(sz), e: FlagEffect): Follows(cx, false, false, Arithmetic::run(Arithmetic::div(sign, sz, src, e)), |u| Act::arithmetic(u, Arithmetic::div(sign, sz, src, e))) {
+        let n = Size::bits(sz);
+        let up = Arithmetic::upperHalf(sz);
+        let all = |high, low: Bits(n)| BitVec::append(high, low);
+        let quotient = |h, l, b: Bits(n)| Scalar::negateIf(bne(Sign::negative(all(h, l), sign), Sign::negative(b, sign)), Sign::magnitude(sign, (2 * n) + 1, all(h, l)) / Sign::magnitude(sign, (2 * n) + 1, b));
+        let remainder = |h, l, b: Bits(n)| Scalar::negateIf(Sign::negative(all(h, l), sign), Sign::magnitude(sign, (2 * n) + 1, all(h, l)) % Sign::magnitude(sign, (2 * n) + 1, b));
+        let bad = |h, l, b: Bits(n)| beq(Bits::toNat(b), 0) || Sign::overflows(sign, n, quotient(h, l, b));
+        let change = |h, l, b: Bits(n)| FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [all(h, l), Bits::zext(n + n, b)]);
+        let code = |h, l, b: Bits(n)| Sem::bind(ReadWrite::writeGpr(sz, Gpr::rax, Bits::zext(n, quotient(h, l, b))), |_| Sem::bind(ReadWrite::writeReg(up, Bits::zext(n, remainder(h, l, b))), |_| FlagEffect::write(change(h, l, b), e)));
+        let does = |h, l, b: Bits(n)| |u: Undefined| Act::bind(Act::writeGpr(sz, Gpr::rax, Bits::zext(n, quotient(h, l, b))), |_| Act::bind(Act::writeReg(up, Bits::zext(n, remainder(h, l, b))), |_| Act::effect(u.flags, change(h, l, b), e)));
+        have known: (h, l, b: Bits(n)) → Follows(cx, false, false, Sem::bind(Sem::raiseIf(bad(h, l, b), Exception::divideError), |_| code(h, l, b)), |u| Act::bind(Act::need(Need::holds(! bad(h, l, b))), |_| does(h, l, b)(u))) = |h, l, b| then(cx := cx, a := false, b := false, c := false, Sem::raiseIf(bad(h, l, b), Exception::divideError), |_| code(h, l, b), Act::need(Need::holds(! bad(h, l, b))), |_, u| does(h, l, b)(u), raise_if(cx := cx, b := false, bad(h, l, b), Exception::divideError), |_| write_halves(cx, sz, Bits::zext(n, quotient(h, l, b)), Bits::zext(n, remainder(h, l, b)), change(h, l, b), e));
+        then(cx := cx, a := false, b := false, c := false, ReadWrite::readReg(up), |h| Sem::bind(ReadWrite::readGpr(sz, Gpr::rax), |l| Sem::bind(RegMem::read(src), |b| Sem::bind(Sem::raiseIf(bad(h, l, b), Exception::divideError), |_| code(h, l, b)))), Act::readReg(up), |h, u| Act::bind(Act::readGpr(sz, Gpr::rax), |l| Act::bind(Act::readRegMem(src), |b| Act::bind(Act::need(Need::holds(! bad(h, l, b))), |_| does(h, l, b)(u)))), read_reg(cx := cx, b := false, up), |h| then(cx := cx, a := false, b := false, c := false, ReadWrite::readGpr(sz, Gpr::rax), |l| Sem::bind(RegMem::read(src), |b| Sem::bind(Sem::raiseIf(bad(h, l, b), Exception::divideError), |_| code(h, l, b))), Act::readGpr(sz, Gpr::rax), |l, u| Act::bind(Act::readRegMem(src), |b| Act::bind(Act::need(Need::holds(! bad(h, l, b))), |_| does(h, l, b)(u))), read_gpr(cx := cx, b := false, sz, Gpr::rax), |l| then(cx := cx, a := false, b := false, c := false, RegMem::read(src), |b| Sem::bind(Sem::raiseIf(bad(h, l, b), Exception::divideError), |_| code(h, l, b)), Act::readRegMem(src), |b, u| Act::bind(Act::need(Need::holds(! bad(h, l, b))), |_| does(h, l, b)(u)), read_reg_mem(cx, src), |b| known(h, l, b))))
+    }
+}

@@ -38,6 +38,49 @@ impl Arena {
         Ok(Some((x, y)))
     }
 
+    /// An operation of a known instance is the function that the instance
+    /// names: at `Int`, `x + y` from a theorem about any ring is `iadd(x, y)`.
+    /// Also the instance's hole, if that is still to be found.
+    pub(super) fn settle(&mut self, module: &Module, x: E, d: usize) -> Result<(E, Option<solve::MetaId>)> {
+        let mut now = x;
+        loop {
+            self.tick(d)?;
+            let (Global(proj, _), args) = self.head_args(now) else { return Ok((now, None)) };
+            let Some(&(id, _)) = module.observations.get(&proj) else { return Ok((now, None)) };
+            let family = &module.families[&id];
+            let at = family.params.len();
+            if !family.class || !family.eta || args.len() <= at { return Ok((now, None)) }
+            let instance = self.whnf(module, args[at], d + 1)?;
+            let (head, fields) = self.head_args(instance);
+            if !matches!(head, Global(c, _) if c == id + 1) {
+                // A parent of an instance that is still to be found waits for it too.
+                let mut root = instance;
+                loop {
+                    match self.head_args(root) {
+                        (Meta(m), _) => return Ok((now, Some(m))),
+                        (Global(p, _), xs) if let Some(&(id, _)) = module.observations.get(&p)
+                            && let Some(&x) = xs.get(module.families[&id].params.len()) => root = self.zonk(x)?,
+                        _ => return Ok((now, None)),
+                    }
+                }
+            }
+            let Some(&value) = fields.get(at + (proj - id - 2) as usize) else { return Ok((now, None)) };
+            let next = self.apply(value, &args[at + 1..])?;
+            now = self.beta(next)?;
+        }
+    }
+
+    /// [Self::settle] everywhere in a term.
+    pub(super) fn settle_all(&mut self, module: &Module, x: E, memo: &mut heather_k1::hash::HashMap<E, E>, d: usize) -> Result<E> {
+        self.tick(d)?;
+        if let Some(&y) = memo.get(&x) { return Ok(y) }
+        let y = self.settle(module, x, d)?.0;
+        let node = self.get(y).map(|c, _| self.settle_all(module, c, memo, d + 1))?;
+        let y = if node == self.get(y) { y } else { self.put(node)? };
+        memo.insert(x, y);
+        Ok(y)
+    }
+
     /// The definition at the head of `x`, and `x` with functions written out
     /// in place applied.
     fn call(&mut self, module: &Module, x: E) -> Result<Option<(u32, E)>> {
@@ -55,7 +98,6 @@ impl Arena {
     }
     pub(super) fn unfold(&mut self, module: &Module, x: E) -> Result<E> {
         let (Global(id, ls), args) = self.head_args(x) else { return Ok(x) };
-        module.request_body(id);
         let Some(&Some(body)) = module.definitions.get(id as usize) else { return Ok(x) };
         let f = self.import(module, body, ls, 0)?;
         let x = self.apply(f, &args)?;
@@ -116,7 +158,7 @@ impl Arena {
         self.levels.fuel += rest;
         self.next_ask = self.next_ask.saturating_add(rest);
         if matches!(result, Ok(true)) && self.open_count() <= open {
-            module.guessed.set(true);
+            module.presumed.set(true);
             return Ok(true)
         }
         self.rollback(mark);

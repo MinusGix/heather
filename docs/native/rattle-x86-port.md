@@ -50,7 +50,10 @@ scripts/rattle-import/translate.py RATTLE_CHECKOUT OUTPUT_FOLDER \
 
 From that output, copy only the `Proofs` folder. The other files in it have just what the
 proofs need. `Proofs/{Native,Laws,Members,Published}.hthr` are ours and aren't written by
-the script, so keep them. On 2026-12-23 both commands gave exactly the files that are here. **Don't edit a file marked "Translated from"**: change the script. When
+the script, so keep them. Format twice, because
+[one pass isn't always enough](../../issues/fmt-type-starting-with-a-block.md). On 2026-12-23
+both commands gave the files that are here. The definitions differ in line breaks, since the
+formatter now splits long records and they were last formatted before that. **Don't edit a file marked "Translated from"**: change the script. When
 the script meets something it can't express, it stops and says where.
 
 ## The encoder and the decoder agree
@@ -298,11 +301,11 @@ and later ones a few milliseconds. Checking the definitions from nothing takes a
 80 s, and a few seconds when nothing changed. Most of those few seconds go into
 [sorting out names](../../issues/many-imports-rescope-names.md).
 
-The proofs take much longer: about 25 minutes from nothing on 16 cores. That is 28 minutes
-of work for one core, so nearly all of the cores wait
-([why](../../issues/modules-build-in-waves.md)). The slowest file is `Encode/Head`, with
-about 2 minutes. `entry.hthr` imports the proofs. To check the definitions alone, name the
-files that you need, such as `Theory/Theorems.hthr`.
+With the proofs it takes about two and a half minutes from nothing on 16 cores, or eight
+minutes of work for one core. More cores wouldn't help: the longest chain of imports takes
+as long as the whole. The slowest file is `Encode/GetsBase`, with 45 s. `entry.hthr`
+imports the proofs. To check the definitions alone, name the files that you need, such as
+`Theory/Theorems.hthr`.
 
 Repeated string instructions may prepare as many elements as RCX says, so running one
 with a large RCX is slow, in Lean too.

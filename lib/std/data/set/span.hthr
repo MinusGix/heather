@@ -38,7 +38,7 @@ fn span_meet(s, t: Span) → Span {
 
 fn span_cut(s, t: Span) → List<Span> {
     let hi := max(s.base, span_end(t));
-    Cons(MkSpan(s.base, sub(min(span_end(s), t.base), s.base)), Cons(MkSpan(hi, sub(span_end(s), hi)), Nil))
+    [MkSpan(s.base, sub(min(span_end(s), t.base), s.base)), MkSpan(hi, sub(span_end(s), hi))]
 }
 
 struct SpanSet {
@@ -49,7 +49,7 @@ fn span_set_has(a: SpanSet, x: Nat) → Bool { list_any_bit(a.spans, |s: Span| s
 
 fn span_set_empty → SpanSet { MkSpanSet(Nil) }
 
-fn span_set_of(s: Span) → SpanSet { MkSpanSet(Cons(s, Nil)) }
+fn span_set_of(s: Span) → SpanSet { MkSpanSet([s]) }
 
 fn span_set_union(a, b: SpanSet) → SpanSet { MkSpanSet(append(a.spans, b.spans)) }
 
@@ -90,7 +90,7 @@ theorem span_union_has(a, b: SpanSet, x: Nat): span_set_has(span_set_union(a, b)
 
 fn span_union_law → SetUnion<SpanSet, Nat>(span_set_has, span_set_union) { MkSetUnion(span_union_has) }
 
-theorem span_cut_middle: span_set_minus(span_set_of(MkSpan(1, 5)), span_set_of(MkSpan(2, 2))) == MkSpanSet(Cons(MkSpan(1, 1), Cons(MkSpan(4, 2), Nil))) { Refl() }
+theorem span_cut_middle: span_set_minus(span_set_of(MkSpan(1, 5)), span_set_of(MkSpan(2, 2))) == MkSpanSet([MkSpan(1, 1), MkSpan(4, 2)]) { Refl() }
 
 theorem span_adjacent: span_set_disjoint(span_set_of(MkSpan(2, 3)), span_set_of(MkSpan(5, 1))) == true { Refl() }
 
@@ -402,7 +402,7 @@ theorem span_cut_has(s, t: Span, x: Nat): span_any(span_cut(s, t), x) == both(sp
     let b := leb(Succ(x), span_end(s));
     let c := leb(t.base, x);
     let d := leb(Succ(x), span_end(t));
-    trans(span_any(span_cut(s, t), x), either(span_has(l, x), span_any(Cons(r, Nil), x)), both(span_has(s, x), neg(span_has(t, x))), span_any_cons(l, Cons(r, Nil), x), trans(either(span_has(l, x), span_any(Cons(r, Nil), x)), either(both(a, both(b, neg(c))), both(both(a, neg(d)), b)), both(span_has(s, x), neg(span_has(t, x))), binary(either, span_has(l, x), both(a, both(b, neg(c))), span_any(Cons(r, Nil), x), both(both(a, neg(d)), b), span_cut_low(s, t, x), trans(span_any(Cons(r, Nil), x), span_has(r, x), both(both(a, neg(d)), b), span_of_has(r, x), span_cut_high(s, t, x))), span_cut_bits(a, b, c, d)))
+    trans(span_any(span_cut(s, t), x), either(span_has(l, x), span_any([r], x)), both(span_has(s, x), neg(span_has(t, x))), span_any_cons(l, [r], x), trans(either(span_has(l, x), span_any([r], x)), either(both(a, both(b, neg(c))), both(both(a, neg(d)), b)), both(span_has(s, x), neg(span_has(t, x))), binary(either, span_has(l, x), both(a, both(b, neg(c))), span_any([r], x), both(both(a, neg(d)), b), span_cut_low(s, t, x), trans(span_any([r], x), span_has(r, x), both(both(a, neg(d)), b), span_of_has(r, x), span_cut_high(s, t, x))), span_cut_bits(a, b, c, d)))
 }
 
 theorem span_any_cut_all(ss: List<Span>, t: Span, x: Nat): span_any(span_cut_all(ss, t), x) == both(span_any(ss, x), neg(span_has(t, x))) {

@@ -10,13 +10,13 @@ struct Cursor<T>(source: List<T>) {
 }
 
 // Start at offset zero, with the entire source remaining.
-fn Cursor_start<T>(source: List<T>) → Cursor<T>(source) { MkCursor(Refl(), 0, nonneg(len(source))) }
+fn Cursor::start<T>(source: List<T>) → Cursor<T>(source) { MkCursor(Refl(), 0, nonneg(len(source))) }
 
 // Return the source suffix beginning at this cursor.
 fn rest<T>(source: List<T>, c: Cursor<T>(source)) → List<T> { drop(source, c.offset) }
 
 // Step one token forwards using evidence that this cursor is not at the end.
-fn Cursor_advance<T>(source: List<T>, c: Cursor<T>(source), room: c.offset < len(source)) → Cursor<T>(source) { MkCursor(Refl(), Succ(c.offset), room) }
+fn Cursor::advance<T>(source: List<T>, c: Cursor<T>(source), room: c.offset < len(source)) → Cursor<T>(source) { MkCursor(Refl(), Succ(c.offset), room) }
 
 // A parsed value and ending cursor, with evidence that parsing moved forwards or stayed put.
 struct Success<T, A>(source: List<T>, begin: Cursor<T>(source)) {
@@ -49,7 +49,7 @@ struct ErrorView {
 fn ParserReply<T, A>(source: List<T>, begin: Cursor<T>(source)) → Sort { Result<Success<T, A>(source, begin), ParserFailure<T>(source)> }
 
 // Project a failure to its reportable offset, expectations, and retry status.
-fn Failure_error_view<T>(source: List<T>, error: ParserFailure<T>(source)) → ErrorView { MkErrorView(error.at.offset, error.expected, error.retry) }
+fn ParserFailure::error_view<T>(source: List<T>, error: ParserFailure<T>(source)) → ErrorView { MkErrorView(error.at.offset, error.expected, error.retry) }
 
 // A parser that can start at any valid cursor over any source of tokens T.
 struct Parser<T, A> {
@@ -58,26 +58,26 @@ struct Parser<T, A> {
 
 // Parse from the start and report the value or diagnostic; trailing input is allowed.
 // Use complete(p,expected) before run when the whole input must be consumed.
-fn Parser_run_start<T, A>(p: Parser<T, A>, source: List<T>) → Result<A, ErrorView> {
-    match p.run(source, Cursor_start(source)) {
+fn Parser::run_start<T, A>(p: Parser<T, A>, source: List<T>) → Result<A, ErrorView> {
+    match p.run(source, Cursor::start(source)) {
         Ok(s) => Ok(s.value),
-        Err(e) => Err(Failure_error_view(source, e))
+        Err(e) => Err(ParserFailure::error_view(source, e))
     }
 }
 
 // Apply the transformation at the same source and starting cursor.
-fn Parser_transform<T, A, B>(p: Parser<T, A>, f: (source: List<T>) → (begin: Cursor<T>(source)) → ParserReply<T, A>(source, begin) → ParserReply<T, B>(source, begin)) → Parser<T, B> { MkParser(|source: List<T>, begin: Cursor<T>(source)| f(source, begin, p.run(source, begin))) }
+fn Parser::transform<T, A, B>(p: Parser<T, A>, f: (source: List<T>) → (begin: Cursor<T>(source)) → ParserReply<T, A>(source, begin) → ParserReply<T, B>(source, begin)) → Parser<T, B> { MkParser(|source: List<T>, begin: Cursor<T>(source)| f(source, begin, p.run(source, begin))) }
 
 // Equality observes the result and position, not the forward witness.
 fn observe<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)) → Result<Pair<A, Nat>, ErrorView> {
     match r {
         Ok(s) => Ok(MkPair(s.value, s.end.offset)),
-        Err(e) => Err(Failure_error_view(source, e))
+        Err(e) => Err(ParserFailure::error_view(source, e))
     }
 }
 
 // The initial cursor's remainder is the original source, including open lists.
-theorem initial_rest<T>(source: List<T>): rest(source, Cursor_start(source)) == source { drop_zero(source) }
+theorem initial_rest<T>(source: List<T>): rest(source, Cursor::start(source)) == source { drop_zero(source) }
 
 // A stored remainder with evidence that it agrees with the source and cursor.
 struct CachedCursor<T>(source: List<T>) {

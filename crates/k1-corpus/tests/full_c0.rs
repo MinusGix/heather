@@ -2,11 +2,13 @@
 
 #[path = "support/arena.rs"]
 pub mod arena;
-#[path = "../../k1-modules/src/files.rs"]
-mod files;
+#[path = "support/statements.rs"]
+mod library;
 
-use heather_k1::{Decl, Kind, wire};
+use heather_k1::{Decl, wire};
+use heather_k1_modules::{files, reference};
 use heather_syntax_v2::{Item, parse_file};
+use library::{LIMITS, statements};
 use std::collections::BTreeMap;
 use std::{fs, path::Path};
 
@@ -63,29 +65,26 @@ fn project(bench: bool) {
     coverage(actual);
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
-    // Wire replay shares one budget across all 25 modules.
-    let env = wire::replay(
-        &bytes,
-        wire::Limits {
-            fuel: 400_000_000,
-            ..wire::Limits::default()
-        },
-    )
-    .unwrap();
+    // The small kernel checks every proof. Evaluation needs only definitions.
+    let decls = wire::decode(&bytes).unwrap();
+    let report = reference(&decls, 400_000_000).unwrap();
+    assert_eq!((report.entries, report.axioms), (3196, 0));
+    assert!(report.unfinished.is_empty() && report.dependent.is_empty(), "{report:?}");
+    let env = wire::replay(&statements(&decls), LIMITS).unwrap();
     assert_eq!(env.len(), module.env().len());
-    assert_eq!(env.len(), 3196);
-    assert!((0..env.len() as u32).all(|i| !matches!(env.decl(i).unwrap().kind, Kind::Axiom)));
     eprintln!("{} globals {} bytes", env.len(), bytes.len());
     decisions(&module, &env, bench);
 
-    let dir = std::env::temp_dir().join(format!("k1-full-c0-{}-{bench}", std::process::id()));
+    // Editing proofs in a cached project is tested on std, in k1-modules.
+    if !bench { return }
+    let dir = std::env::temp_dir().join(format!("k1-full-c0-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     fs::write(dir.join("entry.k1w"), bytes).unwrap();
     let status = std::process::Command::new("bash")
         .arg("tests/support/full_c0_cache.sh")
         .arg(ROOT)
         .arg(&dir)
-        .arg(if bench { "bench" } else { "test" })
+        .arg("bench")
         .status()
         .unwrap();
     fs::remove_dir_all(dir).unwrap();

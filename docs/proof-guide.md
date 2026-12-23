@@ -13,9 +13,18 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
 - `Refl()` proves an equality whose sides compute to the same value. Nat `*`
   does not compute this way. Use `by ring`.
 - `by omega` proves linear Nat arithmetic from the hypotheses in scope.
-- `by ring` proves polynomial identities. It takes no arguments and does not
-  accept function applications such as `f(n)` as unknowns. State the identity
+- `by ring` proves polynomial identities. For `=` it takes no arguments and does
+  not accept function applications such as `f(n)` as unknowns. State the identity
   for a variable and apply it, as `sums.hthr` does.
+- `by ring` also proves `a ≈ b` when the library has `RingLaws` for `≈`. There
+  `f(n)` can be an unknown, and `by ring(h, g)` uses the equations `h` and `g`:
+  from `h: a * x ≈ 1` it proves `b * a * x ≈ b`. If it fails, it says by how much
+  the sides differ. The rings and ordered fields in `std::algebra::field` are such classes.
+- `⟨a, b, c⟩` builds a value of the one constructor its type has, such as `∃` or
+  `∧`, and `let ⟨x, hx, hy⟩ := h;` takes one apart. What is left over for the last
+  field builds that field, so `∃ x: Nat, P(x) ∧ Q(x)` takes three values. `(a, b)`
+  is for plain pairs.
+- `∀ x, y: Nat, P(x, y)` and `∃ x, y: Nat, P(x, y)` bind several names of one type.
 - `by bv_decide` proves claims about words of a known size and about single bits:
   arithmetic, masks, shifts, slices, carries, signed and unsigned comparisons. It uses
   the hypotheses in scope and shows values for a false claim. Put
@@ -26,13 +35,31 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
   unfold and the lemmas that it needs. If it fails, it shows the case that is left. Put
   `import std::tactic::ground;` in the file. See
   [how it works and what it can't do](tactics/ground-design.md).
-- `by rw(h, k)` rewrites the goal with equations.
-- `calc { a = b := p, = c := q, }` chains proof terms. A step cannot be a
-  bare `by ...`. Name it with `have` first.
-- `?goal` prints what is left to prove and the hypotheses in scope.
+- `by read` proves `Native(f)`: it finds code for an ordinary function `f`, with the proof that the code computes
+  it. Import `native::native` and `native::forms`. Their helpers are under `Native::`, so your own
+  names stay free. See
+  [what it reads and what it refuses](native/compiler-design.md#7-reading-a-function).
+- `by rw(h, k)` rewrites the goal with equations. What a type is called doesn't matter: a fact
+  about `Byte` also rewrites `Bits(8)`.
+- `calc { a = b := p, <= c := by omega, }` chains statements. A step takes any
+  proof, and the next one continues from its right end. `=`, `≈`, `<=` and `<`
+  mix, and so does your own relation, `Prefix(_, c) := q`, once it has an
+  instance of `Trans` from `std::core::relation::laws`. Along `>=` and `>` a
+  chain goes down. See [what it joins and what it refuses](tactics/calc-design.md).
+- `?goal` prints what is left to prove and the hypotheses in scope. Goals and
+  errors show terms the way you write them (`s.a`, `if`, `match`, `s with { … }`,
+  `"Hi"`), and nothing is computed first, so a goal can be pasted into a `have`.
+  Four things you may meet there:
+  - `…` stands for a part that was left out because the term is long.
+  - `n✝` is a variable whose name a later `n` hides. You can't write it. Rename one.
+  - `Nil<Nat>` or `@f(…)` shows an argument you normally leave out, because the
+    text around it doesn't say what it is.
+  - `?3` is something the elaborator still has to find.
 - `match` on an argument is induction. Call the theorem on the smaller value. A part
   of a part is smaller too: `Cons(a, Cons(b, rest))` may recurse on `rest`.
-- `a ↔ b` is a pair of functions: `h.fst` goes from left to right, `h.snd` back.
+- `P ∧ Q`, `P ∨ Q` and `P ↔ Q` are `And<P, Q>`, `Or<P, Q>` and `Iff<P, Q>`. With
+  `h: P ↔ Q`, `h.mp` goes from left to right and `h.mpr` back. `&&` and `||` are
+  for `Bool`.
 - Arms that the type rules out aren't needed, such as a constructor for 8-bit registers
   when the value is a 16-bit one.
 - `match (a, b) { (red, y) => …, (_, blue) => …, other => … }` tests several
@@ -48,14 +75,135 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
 - `map(|x| x.name, people)` needs no annotation: a lambda waits for the other
   arguments and the expected type to say what `x` is. `_` as an argument is
   filled in the same way, as in `VCons(_, 7, rest)`.
-- `record Regs extends User as user { … }` keeps a `user` field. `r.rip` and
-  `r with { rip = v }` reach through it.
+- `record Regs extends User as user { … }` keeps a `user` field. `r.rip`,
+  `r with { rip = v }` and `Regs { rip: v, … }` reach through it. An instance of a
+  class gives the fields of its parents the same way.
+- With `<K: OrderedField>`, `K.half_pos(h)` is the theorem `OrderedField::half_pos`,
+  written like the laws of the class.
+- `match h {}` proves anything from `h: Empty`.
 - State lemmas about words for any size `n`, and use them at 64, unless
   `by bv_decide` proves them there. With `n` left open,
   terms are compared as written. At 64, two words that differ are unfolded bit by
-  bit, and `by rw(…)` or `calc` can run out of steps.
+  bit, and `by rw(…)` can run out of steps.
+- `"Hi"` is a `String` and `'é'` a `Char`, with `import std::text::string;`. `b"Hi\n"` is a list of
+  bytes, `List<BitVec(8)>`, and `b'H'` one byte, with `import std::data::bitvec::core;`.
 - `designation & := Class::method;` lets an operator work on your own types. It
   accepts `+ - * / % & | ^ << >> < <= ! && ||` and a few more.
+
+### Lending with `&mut`
+
+```heather
+struct App { log: Nat, out: Nat }
+
+fn bump(x: &mut Nat) { x = x + 1; }
+fn next(x: &mut Nat) → Nat { let old = x; x = x + 1; old }
+
+fn both(app: &mut App) → Nat {
+    bump(&mut app.log);
+    next(&mut app.out)
+}
+
+theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log == was + 1 { Refl() }
+```
+
+- A function with `x: &mut A` is an ordinary function that takes an `A`. It returns its answer, and then the new value of each
+  lent parameter: `next : Nat → Pair<Nat, Nat>`. With two of them it is `Pair<B, Pair<A1, A2>>`. If the result is `Unit` or left out, only the new
+  values come back: `bump : Nat → Nat`. `Pair` needs `import std::core;`.
+- `f(&mut x)` puts the new value into `x`, and stands for the answer. One can lend a `let mut`, a `&mut` or `mut` parameter, a field of one, or
+  a field of a field. Several places in one call must not overlap.
+- A call without any `&mut` is the plain function: `next(3) == MkPair(3, 4)`. Goals show calls this way, and you can write them back like that.
+- A method with `self: &mut T` lends what stands before the dot: `app.note()`. `T::note(x)` is the plain function.
+- A class field can lend too: `class Write<W> { write: &mut W → Text → Unit }`. Its type is `W → Text → W`, so an instance is still
+  `MkWrite(|w, t| …)`. With `W: Write`, one calls `w.write(t)`.
+- It works in `if`, `match`, `while` and `for`, and with recursion of both kinds. A value from a branch that lends needs its type:
+  `let r: Nat = if b { next(&mut x) } else { 0 };`.
+- **Theorems use the same step.** Statements can stand before the claim, as above. They may change the theorem's parameters, and the claim is about the values at the
+  end. Name an old value first. The goal has only the claim, with everything put in. An assignment needs braces:
+  `theorem t(n: Nat): { n = n + 1; … } { proof }`.
+- The calls in a statement run before the rest of it, from left to right. So `x + next(&mut x)` is refused. Name `x` first.
+- A lambda can't take or change what is lent. Pass the value, and return the new one.
+- `xs[i]` can't be lent. Copy the element, lend the copy, and put it back.
+
+[lending.hthr](../crates/k1-cli/tests/lending.hthr) has each of these with what it computes.
+
+### Recursion with a measure, and loops
+
+[recursion.hthr](../examples/first-steps/recursion.hthr) and
+[loops.hthr](../examples/first-steps/loops.hthr) have each of these as a checked proof.
+
+- `fn f(…) → T decreases m { … }` may call itself wherever `m` goes down. `omega` finds
+  that from the hypotheses in scope, and each arm of an `if`, `&&`, `||`, `!` or `match`
+  knows how its test came out.
+- `f_eq(args)` proves that a call equals the body. After it, `Condition::taken(h)` and
+  `Condition::skipped(h)` pick the side of an `if` whose test holds or fails:
+  `chain(f_eq(i, s), Condition::taken(h))`. `Refl()` can take a step only while the measure
+  is a known number.
+- `while` and `for` need `import std::core;`. The first loop in `f` is the
+  definition `f::loop`, the next is `f::loop2`, counted from the top of the source. If a
+  loop uses parameters of `f` or other locals from outside, it takes them as arguments:
+  `f::loop(n)`. So does its equation, before the variables.
+- The state of a loop is a tuple of the variables that its body assigns, in the order of
+  their declarations. One variable is the state by itself. A `for` puts the round's
+  number, or the rest of the list, in front: `MkPair(i, state)`.
+- `f::loop_eq(i, total)` says what one round does, for any values of the variables:
+  `Loop::run(f::loop, (i, total))` is a choice between the next round and the result.
+  Use it as you use `f_eq`, usually in an induction.
+- An invariant often needs no induction. The rules take the loop and `Refl()`, then what holds
+  before each round, with proofs that a round keeps it and that it holds at the start:
+
+  | Loop | Rule | The invariant is about |
+  |---|---|---|
+  | `while` | `Loop::repeat_rule` | the state. It also takes what to conclude, and why it follows once the test fails |
+  | `for i in n` | `Loop::count_rule` | the number of the round and the state. It holds for `n` at the end |
+  | `for i in w`, with a word `w` | `Loop::count_by_rule` | the same: a number, which the word holds |
+  | `for x in xs` | `Loop::each_rule` | the rest of the list and the state. It holds for `Nil` at the end |
+
+- In a loop without `decreases`, the elaborator takes the distance from the test: `i < n`, `i <= n`,
+  `i != n`, or one of the parts of an `&&` or `||`. If it doesn't go down, write
+  `while test decreases m { … }`. `m` can be a word, and so can the `m` of a function.
+- `Loop::repeat_unique` proves from `f_eq` that a function whose recursive calls all come
+  last equals a loop.
+
+### Machine words
+
+`import std::word;` brings what a program on words needs. [words.hthr](../crates/k1-cli/tests/words.hthr)
+has each of these with what it computes, and [lib/native/examples](../lib/native/examples) has programs that
+`by read` turns into code.
+
+```heather
+fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut i = 0;
+    while i < n && xs[i] != c { i := i + 1; }
+    i
+}
+```
+
+- `u8`, `u16`, `u32` and `u64` are names for `BitVec(8)` and so on. `x.toNat()` is the number that a word holds.
+- `+ - * / %`, `-x`, `& | ^`, `<<`, `>>` and the comparisons work on words, without signs. `x + y` *is*
+  `BitVec::add(x, y)`, so theorems about one are about the other. Arithmetic wraps, `x / 0` is the largest word, and
+  `x % 0` is `x`. The count of a shift can be a number or a word.
+- **A number takes the type that is expected**, also inside `Some(0)`, `Cons(1, xs)` or `[1, 2]`. In `x + 1` it is the
+  type of `x`. After `let mut i = 0`, the first use of `i` that needs another type decides. With nothing to tell, it
+  is a `Nat`. A number that doesn't fit is an error, and never cut off. In a call inside another generic call, write the
+  type, as in `f(g((1: u8)))` ([issue](../issues/number-in-a-nested-generic-call-k1.md)).
+- Nothing is converted silently. `x + n` with a word and a `Nat` is a type error. Write `x.toNat() + n`.
+- **`xs[i]`** takes a number or a word, reads, and with `xs[i] := v;` writes. `omega` finds that `i` is in range from
+  the tests around it and the hypotheses. If it can't, the error shows values for which it isn't: `counterexample to
+  i.toNat() < len(xs)`. In `a && xs[i] == 0`, the second part knows that `a` holds.
+- `omega` knows how words count: that `i < n` keeps `i + 1` from wrapping, what `/`, `%`, `&` and shifts bound, and that
+  words with the same number are equal. It also uses what you proved before with `have h: i.toNat() < len(xs) := …;`.
+- `for i in n` counts from 0 to a number or a word. In the body it knows `i < n`. `for x in xs` goes over a list.
+- `Buffer(A, n)` is a list with room for `n` elements. Use it for a list that a loop writes to: the bound of `out[i]` is
+  `i < n` in every round, whatever was stored before.
+
+**Your own type** gets these from an instance of a class in [operators.hthr](../lib/std/num/operators.hthr), such as
+`Operator::Add`, `Operator::Literal`, `Operator::Index`, `Operator::Position` for a type that counts something, and
+`Operator::Count` for `for`. The term is what the instance says, with no sign of the class. An operator without one is
+an error that names the class.
+
+**To teach `omega` a fact** about a function of yours, prove a theorem and write `register omega name;`. If its conclusion is
+about `f(x)`, `omega` uses it wherever `f(…)` occurs in the goal or a hypothesis. A last assumption between numbers can also say when. It is
+proved first, and the theorem is left out if it doesn't hold. [facts.hthr](../lib/std/data/bitvec/facts.hthr) has those for words.
 
 [num.hthr](../lib/std/num.hthr) has more small proofs. See the
 [CLI guide](../crates/k1-cli/README.md) for the commands and
@@ -102,10 +250,8 @@ with Lean/Rocq/Rust and highlights Heather's spellings and non-obvious features.
 - **Return tuples:** `fn f(…) → (lo: u64, hi: u64, f: &{line[lo..hi]} List<u8>)`
   (later components may mention earlier ones; `→ (A, B)` is the unnamed form)
   returns a record generated beside `f`: read `f(x).lo`, build `(a, b, c)`,
-  destructure `let (lo, hi, v) = f(x);`. A `fn` with several `&mut`
-  parameters returns the same flat tuple, values after then `value`:
-  `swap(x, y) = (y, x, y + x)`, `swap(x, y).b` (one `&mut` stays `Mutated`,
-  `.after`/`.value`).
+  destructure `let (lo, hi, v) = f(x);`. What a `fn` with `&mut` returns is
+  described under [Lending](#lending-with-mut).
 - **Record update & η:** `s with { f = v, g = w }` updates non-depended-on fields,
   and at another instance of an indexed invariant (`st with { j4 = …, steps = … }`
   where `Inv(…, jn, ln)` is expected) frames every field you do not write,
@@ -562,7 +708,7 @@ Checking-position tactics need an expected type (e.g. `let h: T = omega;`).
 | `Bool` identities over atoms | `by bool_taut()` | Reflected truth table (zero-axiom `BExpr::sound`) over `&&`/`||`/`!`/`xor`/`same`; any other `Bool` subterm is an atom; a non-identity fails with the falsifying valuation; ≤ 12 atoms |
 | Large closed arithmetic | `by norm_num()`, `by intervals()` | Fast past unary `Nat` (`Nat`/`Int`/`Rat`/`Dyadic`/`Finite`); `intervals(p := 4, tries := 3)` for `Rat`/`CReal` bounds |
 | `Nat`/`Int` linear + Bool guards | `omega` / `omega(h₁, …)` | Reads truncated `-`, closed calls, `&&`/`||`/`!`/`leb` guards, and named `Exists.proof`; goals and facts may be `∨`/`∧`/`¬`/`→`/`↔` of relations (`a2 < a ∨ (a2 <= a ∧ b2 < b)`, `x < y ∨ y <= x`) |
-| Bitvectors | `bv_omega`, `by bv_decide()` | `bv_omega` handles low masks `(x & (2^k - 1))` and `toNat < 2^n`, constant shifts `x << k` / `x >> k`, packed fields `(g << 3) \| lane` under `lane < 8`, `xs.len_u64()`, `x ≠ 0`, and bounds stated as `n.fits(64)` or against `U64_MOD` (so `cs_grind` closes these too, through `bv_mod`; no hand-written `.toNat()` glue), word guard goals (`(x.unsigned_lt_bit(q) && q.unsigned_lt_bit(n)) = True` from `x < q`, `q < n`), and reads `if e:` binders and record fields (`v.len`); `bv_decide` handles bitwise/shifts/slices/Bool+BV |
+| Bitvectors | `bv_omega`, `by bv_decide()` | `bv_omega` handles low masks `(x & (2^k - 1))` and `toNat < 2^n`, constant shifts `x << k` / `x >> k`, packed fields `(g << 3) \| lane` under `lane < 8`, `xs.len_u64()`, `x ≠ 0`, and bounds stated as `n.fits(64)` or against `U64::MOD` (so `cs_grind` closes these too, through `bv_mod`; no hand-written `.toNat()` glue), word guard goals (`(x.unsigned_lt_bit(q) && q.unsigned_lt_bit(n)) = True` from `x < q`, `q < n`), and reads `if e:` binders and record fields (`v.len`); `bv_decide` handles bitwise/shifts/slices/Bool+BV |
 | Polynomials | `ring` / `ring(h₁, …)` | Works on `Nat`, `Int`, `BitVec`, and up to `≈` on `Rat`/`CReal`; `ring(h)` substitutes/cross-multiplies |
 | Ordered fields (`Rat`/`CReal`) | `linarith`, `nlinarith`, `positivity`, `by mono()` | `linarith` clears positive denominators (`0 < d`); `by mono_with([…])` adds facts for monotonicity leaves |
 | Sets & list membership | `by sets()` | Truth-table solver over `DecSet` (`Mem`, `.has`, `++`, `filter`, `SpanSet`, `within`, `disjoint`, inclusions) |

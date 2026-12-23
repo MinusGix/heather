@@ -1,0 +1,72 @@
+// Loops over a buffer: add up, search, compare and copy.
+import std::word;
+import std::data::list::buffer;
+import native::native;
+import native::forms;
+
+fn sum(xs: List<u8>) → u8 {
+    let mut total = 0;
+    for x in xs {
+        total := total + x;
+    }
+    total
+}
+
+fn sum_native → Native(sum) { by read }
+
+// The first place of a byte.
+fn memchr(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)) → Option<u64> {
+    let mut i = 0;
+    while i < n && xs[i] != c {
+        i := i + 1;
+    }
+    if i < n { Some(i) } else { None }
+}
+
+fn memchr_native → Native(memchr) { by read }
+
+// The first place in a sorted table that isn't below `c`. The test says
+// `hi <= n` in each round, since nothing else keeps it for `omega`.
+fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut lo = 0;
+    let mut hi = n;
+    while lo < hi && hi <= n {
+        let m = lo + (hi - lo) / 2;
+        if xs[m] < c {
+            lo := m + 1;
+        } else {
+            hi := m;
+        }
+    }
+    lo
+}
+
+fn lower_bound_native → Native(lower_bound) { by read }
+
+inductive Order {
+    less,
+    same,
+    more
+}
+
+fn compare(a, b: u8) → Order { if a < b { Order::less } else { if b < a { Order::more } else { Order::same } } }
+
+fn memcmp(xs, ys: List<u8>, n: u64, p: n.toNat() <= len(xs), q: n.toNat() <= len(ys)) → Order {
+    let mut i = 0;
+    while i < n && xs[i] == ys[i] {
+        i := i + 1;
+    }
+    if i < n { compare(xs[i], ys[i]) } else { Order::same }
+}
+
+fn memcmp_native → Native(memcmp) { by read }
+
+fn memcpy(to, from: List<u8>, n: u64, room: n.toNat() <= len(to), fits: n.toNat() <= len(from)) → List<u8> {
+    let mut out = MkBuffer(to, room);
+    for i in n {
+        out[i] := from[i];
+    }
+    out.items
+}
+
+fn memcpy_native → Native(memcpy) { by read }

@@ -136,20 +136,41 @@ namespace GetsBase {
 
     theorem is4_bits(b: Byte, long: Bool): Pair::<blt(Bits::toNat(Bits::ofNat(5, if long { Bits::field(b, 4, 4) } else { Bits::field(b, 4, 4) % 8 })), 16) == true, blt(Bits::toNat(Bits::ofNat(5, if long { Bits::field(b, 4, 4) } else { Bits::field(b, 4, 4) % 8 })), 8) == false → long == true> { by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Bits::ofNat, Bits::toNat) }
 
-    theorem locked_control(n: Nat, a: Lt(n, 8), c: ControlReg, a': List::lookup(n + 8, [(0, ControlReg::cr0), (2, ControlReg::cr2), (3, ControlReg::cr3), (4, ControlReg::cr4), (8, ControlReg::cr8)]) == Some(c)): c == ControlReg::cr8 { by ground(List::lookup) }
+    theorem locked_control(n: Nat, a: Lt(n, 8), c: ControlReg, a': List::lookup(n + 8, [
+        (0, ControlReg::cr0),
+        (2, ControlReg::cr2),
+        (3, ControlReg::cr3),
+        (4, ControlReg::cr4),
+        (8, ControlReg::cr8)
+    ]) == Some(c)): c == ControlReg::cr8
+    { by ground(List::lookup) }
 }
 
 namespace Gives {
     theorem controlReg_numbered(w: Seen, n: Nat, x: Within(n, w.h.r), k: Nat, q: n == k): Gives(w, Slots::regSlots, Field::inReg(RegField::plain(k)), 0) { Gives::reg(_, (Refl(), by ground(q, x, SystemField::controlReg, RegField::fits, RegField::number))) }
 
-    theorem controlReg_go(w: Seen, n: Nat, x: Within(n, w.h.r), c: ControlReg, e: List::lookup(n, [(0, ControlReg::cr0), (2, ControlReg::cr2), (3, ControlReg::cr3), (4, ControlReg::cr4), (8, ControlReg::cr8)]) == Some(c)): Gives(w, Slots::regSlots, SystemField::controlReg(c), 0) {
+    theorem controlReg_go(w: Seen, n: Nat, x: Within(n, w.h.r), c: ControlReg, e: List::lookup(n, [
+        (0, ControlReg::cr0),
+        (2, ControlReg::cr2),
+        (3, ControlReg::cr3),
+        (4, ControlReg::cr4),
+        (8, ControlReg::cr8)
+    ]) == Some(c)): Gives(w, Slots::regSlots, SystemField::controlReg(c), 0)
+    {
         match c generalizing (e) {
             cr0 => controlReg_numbered(w, n, x, _, by ground(SystemField::controlReg, RegField::fits, RegField::number)),
             _ => controlReg_numbered(w, n, x, _, by ground(SystemField::controlReg, RegField::fits, RegField::number))
         }
     }
 
-    theorem controlReg({ w: Seen }, n: Nat, { c: ControlReg }, x: Within(n, w.h.r), e: List::lookup(n, [(0, ControlReg::cr0), (2, ControlReg::cr2), (3, ControlReg::cr3), (4, ControlReg::cr4), (8, ControlReg::cr8)]) == Some(c)): Gives(w, Slots::regSlots, SystemField::controlReg(c), 0) { controlReg_go(w, n, x, c, e) }
+    theorem controlReg({ w: Seen }, n: Nat, { c: ControlReg }, x: Within(n, w.h.r), e: List::lookup(n, [
+        (0, ControlReg::cr0),
+        (2, ControlReg::cr2),
+        (3, ControlReg::cr3),
+        (4, ControlReg::cr4),
+        (8, ControlReg::cr8)
+    ]) == Some(c)): Gives(w, Slots::regSlots, SystemField::controlReg(c), 0)
+    { controlReg_go(w, n, x, c, e) }
 }
 
 namespace Gets {
@@ -234,8 +255,38 @@ namespace Gets {
 
     theorem minmaxOp({ w: Seen }, { R: FloatBinaryOp → Operands → Sort }, k: (a: RangeOp, b: RangeSign, c: NanRule) → R(FloatBinaryOp::minmax(a, b, c), SimdField::minmaxOp(a, b, c))): Gets<_>(w, Slots::immSlots, x86::Decode::SimdField::SimdField::minmaxOp, R) { Gets::map(_, control(_, _, |_| (_, k(_, _, _)))) }
 
-    theorem strControl_k(R: StrCompare → Operands → Sort, l: StrLength, x, y: StrOutput, a: (c: Size16Down, g: Aggregation, p: Polarity) → R(StrCompare(char = c, length = l, aggregation = g, polarity = p, output = x), SimdField::strControl(StrCompare(char = c, length = l, aggregation = g, polarity = p, output = x))), b: (c1: Size16Down, g1: Aggregation, p1: Polarity) → R(StrCompare(char = c1, length = l, aggregation = g1, polarity = p1, output = y), SimdField::strControl(StrCompare(char = c1, length = l, aggregation = g1, polarity = p1, output = y))), e: Bool): (c: Size16Down) → (g: Aggregation) → (p: Polarity) → {
-        let s: StrCompare = StrCompare(char = c, length = l, aggregation = g, polarity = p, output = if e { y } else { x });
+    theorem strControl_k(R: StrCompare → Operands → Sort, l: StrLength, x, y: StrOutput, a: (c: Size16Down, g: Aggregation, p: Polarity) → R(StrCompare(
+        char = c,
+        length = l,
+        aggregation = g,
+        polarity = p,
+        output = x
+    ), SimdField::strControl(StrCompare(
+        char = c,
+        length = l,
+        aggregation = g,
+        polarity = p,
+        output = x
+    ))), b: (c1: Size16Down, g1: Aggregation, p1: Polarity) → R(StrCompare(
+        char = c1,
+        length = l,
+        aggregation = g1,
+        polarity = p1,
+        output = y
+    ), SimdField::strControl(StrCompare(
+        char = c1,
+        length = l,
+        aggregation = g1,
+        polarity = p1,
+        output = y
+    ))), e: Bool): (c: Size16Down) → (g: Aggregation) → (p: Polarity) → {
+        let s: StrCompare = StrCompare(
+            char = c,
+            length = l,
+            aggregation = g,
+            polarity = p,
+            output = if e { y } else { x }
+        );
         R(s, SimdField::strControl(s))
     } {
         match e {
@@ -244,7 +295,32 @@ namespace Gets {
         }
     }
 
-    theorem strControl({ w: Seen }, l: StrLength, x, y: StrOutput, { R: StrCompare → Operands → Sort }, a: (c: Size16Down, g: Aggregation, p: Polarity) → R(StrCompare(char = c, length = l, aggregation = g, polarity = p, output = x), SimdField::strControl(StrCompare(char = c, length = l, aggregation = g, polarity = p, output = x))), b: (c1: Size16Down, g1: Aggregation, p1: Polarity) → R(StrCompare(char = c1, length = l, aggregation = g1, polarity = p1, output = y), SimdField::strControl(StrCompare(char = c1, length = l, aggregation = g1, polarity = p1, output = y)))): Gets<_>(w, Slots::immSlots, x86::Decode::SimdField::SimdField::strControl(l, x, y), R) { Gets::map(_, anyByte(_, |c| strControl_k(R, l, x, y, a, b, Bits::bit(c, 6), _, _, _))) }
+    theorem strControl({ w: Seen }, l: StrLength, x, y: StrOutput, { R: StrCompare → Operands → Sort }, a: (c: Size16Down, g: Aggregation, p: Polarity) → R(StrCompare(
+        char = c,
+        length = l,
+        aggregation = g,
+        polarity = p,
+        output = x
+    ), SimdField::strControl(StrCompare(
+        char = c,
+        length = l,
+        aggregation = g,
+        polarity = p,
+        output = x
+    ))), b: (c1: Size16Down, g1: Aggregation, p1: Polarity) → R(StrCompare(
+        char = c1,
+        length = l,
+        aggregation = g1,
+        polarity = p1,
+        output = y
+    ), SimdField::strControl(StrCompare(
+        char = c1,
+        length = l,
+        aggregation = g1,
+        polarity = p1,
+        output = y
+    )))): Gets<_>(w, Slots::immSlots, x86::Decode::SimdField::SimdField::strControl(l, x, y), R)
+    { Gets::map(_, anyByte(_, |c| strControl_k(R, l, x, y, a, b, Bits::bit(c, 6), _, _, _))) }
 
     // For XCHG, where the number selects the form.
     theorem Row_numbered({ sz: Size }, { w: Seen }, { R: Reg(sz) → Operands → Sort }, k: (r: Reg(sz)) → RegField::number(Field::register(sz = sz, r)) == (Bits::field(w.h.opcode, 0, 3) + w.h.b) → R(r, Field::opcodeReg(sz = sz, r))): Gets<_>(w, GetsParts::opcodeSlots, x86::Decode::Field::Field::opcodeReg(sz = sz), R) { Gets(out = |x, _| Yields::register(Yields::opcodeNumber((GetsParts::joined(w.h.opcode, 0, w.h.b, w.parsed.tidy.b).fst, |g, e, f| Arrives::same(x, R, g, k(g, e), Gives::inOpcode(Field::register(sz = sz, g), f, e), Refl()))))) }
@@ -363,7 +439,9 @@ namespace Undoes {
     theorem rowInReg({ w: Seen }): Undoes<_>(w, [Slots::Slot::vvvv], x86::Decode::SimdField::SimdField::rowInReg, SimdField::rowInReg) { GetsBase::undo(|_, _| Yields::bind(_, Yields::gpr(Yields::vvvvNumber(|n, lt, x| (lt, |g, e, f| Yields::bind(_, Yields::head(|_| Yields::bind(_, Yields::mayRejectUnless(_, |c| Yields::pure(_, GetsBase::same(Gives::merge(Gives::vvvv(Field::gpr(g), (f, (Path::carry(|n| VvvvOk(w, RegField::vec(n)), Path::back(e), x)).snd)), Gives::merge(Gives::require(GetsBase::lower(_, n, w.h.v4, e, lt, x.snd.fst, c)), Gives::blank, Refl()), Refl()), Refl()))))))))))) }
 
     // By hand.
-    theorem dfv_own(w: Seen, n: Nat, x: VvvvOk(w, RegField::vec(n))): Gives(w, [Slots::Slot::vvvv, Slots::Slot::mask], Field::inVvvv(RegField::plain(n)) with { mask = Some(w.h.aaa) }, 0) { Gives::merge(Gives::vvvv(RegField::plain(n), (Refl(), x.snd)), Gives::maskBits(x = Some(w.h.aaa), |x| x), Refl()) }
+    theorem dfv_own(w: Seen, n: Nat, x: VvvvOk(w, RegField::vec(n))): Gives(w, [Slots::Slot::vvvv, Slots::Slot::mask], Field::inVvvv(RegField::plain(n)) with { mask = Some(w.h.aaa) }, 0) {
+        Gives::merge(Gives::vvvv(RegField::plain(n), (Refl(), x.snd)), Gives::maskBits(x = Some(w.h.aaa), |x| x), Refl())
+    }
 
     theorem dfv_gives(w: Seen, n: Nat, x: VvvvOk(w, RegField::vec(n)), g: Guard, code: Nat, e: GeneralField::sourceCode(g.cond) == Some(code), low: Bits::ofNat(3, code) == w.h.aaa, all: (31 - ((16 * (code / 8)) + ((8 * Prefixes::flag(g.of)) + (4 * Prefixes::flag(g.sf)) + (2 * Prefixes::flag(g.zf)) + Prefixes::flag(g.cf)))) == n): Gives(w, [Slots::Slot::vvvv, Slots::Slot::mask], GeneralField::dfv(g), 0) {
         let flags: Nat = (8 * Prefixes::flag(g.of)) + (4 * Prefixes::flag(g.sf)) + (2 * Prefixes::flag(g.zf)) + Prefixes::flag(g.cf);
@@ -440,7 +518,18 @@ namespace GetsBase {
         }
     }
 
-    theorem origin(P: Address → Sort, x: (g: Seg, d: Bits(64), s: Size16Up) → P(Address(seg = g, origin = AddrOrigin::rip, disp = d, addressSize = s)), y: (b: Option<Gpr>, i: Option<Index>, g: Seg, d: Bits(64), s: Size16Up) → P(Address(seg = g, origin = AddrOrigin::regs(b, i), disp = d, addressSize = s)), a: Address): P(a) { origin_parts(P, x, y, a.seg, a.origin, a.disp, a.addressSize) }
+    theorem origin(P: Address → Sort, x: (g: Seg, d: Bits(64), s: Size16Up) → P(Address(
+        seg = g,
+        origin = AddrOrigin::rip,
+        disp = d,
+        addressSize = s
+    )), y: (b: Option<Gpr>, i: Option<Index>, g: Seg, d: Bits(64), s: Size16Up) → P(Address(
+        seg = g,
+        origin = AddrOrigin::regs(b, i),
+        disp = d,
+        addressSize = s
+    )), a: Address): P(a)
+    { origin_parts(P, x, y, a.seg, a.origin, a.disp, a.addressSize) }
 }
 
 namespace Undoes {
@@ -466,7 +555,11 @@ namespace Undoes {
         GetsBase::indexed(Seen::size(w), v, wide, Gives::address(T = Cons(Slots::Slot::vsib, Slots::memSlots), s = Seen::size(w), x = RmField::vsib(v.base, Bits::toNat(v.index), v.scale, v.disp), b = false, Refl(), Found::vsib(x, not16, four), |c| false_elim(Ground::differ(c)), Refl()))
     }
 
-    theorem vsib({ w: Seen }): Undoes<_>(w, Cons(Slots::Slot::vsib, Slots::memSlots), DecodeM::vsib, Field::vsib) { GetsBase::undo(|p, a| Yields::bind(_, Yields::addressSize(Yields::bind(_, Yields::peek(a.modrm(Refl()), Yields::bind(_, Yields::require(|e| Yields::bind(_, Yields::modrmAddress(a.early(Refl(), Refl()), |A, n, x| Yields::bind(_, Yields::consume(_, Yields::bind(_, Yields::head(|_| Yields::bind(_, Yields::segFor(_, Yields::map(_, Yields::addressSize(Arrives::address(|v: Vsib, o: Operands| o == Field::vsib(v), _, Refl(), vsib_gives(w, A, n, x, e), Refl())))))))))))))))))) }
+    theorem vsib({ w: Seen }): Undoes<_>(w, Cons(Slots::Slot::vsib, Slots::memSlots), DecodeM::vsib, Field::vsib) {
+        GetsBase::undo(|p, a| Yields::bind(_, Yields::addressSize(Yields::bind(_, Yields::peek(a.modrm(Refl()), Yields::bind(_, Yields::require(|e| Yields::bind(_, Yields::modrmAddress(a.early(Refl(), Refl()), |A, n, x| Yields::bind(_, Yields::consume(_, Yields::bind(_, Yields::head(|_| Yields::bind(_, Yields::segFor(_, Yields::map(_, Yields::addressSize(
+            Arrives::address(|v: Vsib, o: Operands| o == Field::vsib(v), _, Refl(), vsib_gives(w, A, n, x, e), Refl())
+        )))))))))))))))))
+    }
 
     theorem flagEffect({ w: Seen }): Undoes<_>(w, [Slots::Slot::mask], x86::Decode::Field::Field::flagEffect, Field::flagEffect) { Undoes(gets = Gets::ifNf(_, |g| Gets::give(_, Refl(), g, Refl()), Gets::widen(Gets::pure(_, Refl()), Refl()))) }
 
@@ -500,7 +593,9 @@ namespace Undoes {
         Ground::differ(Path::carry(|m: Nat| (! (true && beq(m, 3))) == true, y, f))
     }
 
-    theorem bf16Sae({ w: Seen }): Undoes<_>(w, GetsParts::roundSlots, x86::Decode::SimdField::SimdField::bf16Sae, SimdField::bf16Sae) { GetsBase::undo(|p, a| Yields::bind(_, Yields::hasEmbeddedRounding(|_| a.modrm(Refl()), Yields::bind(_, Yields::mayRejectUnless(_, |e| Yields::embedded(|_| Rounding::sae, a.modrm(Refl()), |r, _| false_elim(bf16Sae_never(_, _, e, r.fst, r.snd)), GetsBase::same(Gives::up(Gives::blank, Refl()), Refl()))))))) }
+    theorem bf16Sae({ w: Seen }): Undoes<_>(w, GetsParts::roundSlots, x86::Decode::SimdField::SimdField::bf16Sae, SimdField::bf16Sae) {
+        GetsBase::undo(|p, a| Yields::bind(_, Yields::hasEmbeddedRounding(|_| a.modrm(Refl()), Yields::bind(_, Yields::mayRejectUnless(_, |e| Yields::embedded(|_| Rounding::sae, a.modrm(Refl()), |r, _| false_elim(bf16Sae_never(_, _, e, r.fst, r.snd)), GetsBase::same(Gives::up(Gives::blank, Refl()), Refl())))))))
+    }
 
     theorem unsigned({ w: Seen }, { n: Nat }): Undoes<_>(w, Slots::immSlots, x86::Decode::Field::Field::unsigned(n), Field::unsigned(n = n)) { GetsBase::undo(|_, _| Yields::map(_, Yields::unsigned(n, |x, _| GetsBase::constant(Gives::unsigned(Bits::zext(n, x)))))) }
 
@@ -572,7 +667,9 @@ namespace Undoes {
         }
     }
 
-    theorem signedPredicate({ w: Seen }): Undoes<_>(w, Slots::immSlots, x86::Decode::SimdField::SimdField::signedPredicate, SimdField::signedPredicate) { Undoes(gets = Gets::map(_, Gets::control(Choice::vpcmpImmediate, 3, |b| signedPredicate_at(Bits::field(b, 0, 3))))) }
+    theorem signedPredicate({ w: Seen }): Undoes<_>(w, Slots::immSlots, x86::Decode::SimdField::SimdField::signedPredicate, SimdField::signedPredicate) {
+        Undoes(gets = Gets::map(_, Gets::control(Choice::vpcmpImmediate, 3, |b| signedPredicate_at(Bits::field(b, 0, 3)))))
+    }
 
     // By hand.
     theorem unsignedPredicate_at(n: Nat): Sigma(|c: Byte| Field::imm8(c) == SimdField::unsignedPredicate(List::getD([IntPredicate::equal, IntPredicate::below, IntPredicate::belowOrEqual, IntPredicate::never, IntPredicate::notEqual, IntPredicate::aboveOrEqual, IntPredicate::above], n, IntPredicate::always))) {
@@ -600,7 +697,9 @@ namespace Undoes {
         }
     }
 
-    theorem unsignedPredicate({ w: Seen }): Undoes<_>(w, Slots::immSlots, x86::Decode::SimdField::SimdField::unsignedPredicate, SimdField::unsignedPredicate) { Undoes(gets = Gets::map(_, Gets::control(Choice::vpcmpImmediate, 3, |b| unsignedPredicate_at(Bits::field(b, 0, 3))))) }
+    theorem unsignedPredicate({ w: Seen }): Undoes<_>(w, Slots::immSlots, x86::Decode::SimdField::SimdField::unsignedPredicate, SimdField::unsignedPredicate) {
+        Undoes(gets = Gets::map(_, Gets::control(Choice::vpcmpImmediate, 3, |b| unsignedPredicate_at(Bits::field(b, 0, 3)))))
+    }
 
     theorem guarded({ w: Seen }, { b: Bool }, c: Need, v: Byte, k: b == false → Gives(w, Nil, Field::needing(c), 0)): Gives(w, Slots::immSlots, Operands::join([if b { Operands::blank } else { Field::needing(c) }, Field::imm8(v)]), 1) { Gives::merge(Gives::needUnless(c, k), Gives::merge(Gives::unsigned(v), Gives::blank, Refl()), Refl()) }
 

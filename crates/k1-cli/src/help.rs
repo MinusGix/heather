@@ -18,6 +18,7 @@ const PAGES: &[Page] = &[
   --deny-axioms      Fail if any checked file declares an axiom
   --wire-out <file>  Also write the checked declarations (one input only)
   --json             Print the summary as JSON
+  --timings          Print the slowest modules and the longest chain of imports
 
 Directories select .hthr files recursively. `self::` and `super::` import
 relative to the importing file. The first error is printed as

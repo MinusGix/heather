@@ -67,30 +67,46 @@ structs and coinductive records, call
 `heather_k1_modules::build_file(cache, entry, root)`. It uses the same
 discovery and resolves relative names before the K1DB batch build.
 `Build::checked` lists segment misses. For a cached dependency, the builder
-indexes its symbols and registry entries. The client checks in a dense arena.
-`Segment::hydrated` counts the imported slots in the successful arena on a
+indexes its symbols and registry entries, and loads the ones that the client
+uses. Every import has its slot in the complete project numbering from the
+start, and the slots of the others stay vacant. So the result doesn't depend
+on what was loaded, or when. `Segment::hydrated` counts the loaded slots on a
 miss. A cache hit reports zero. Nominal families include their generated
-slots. The exported segment still uses complete project slot numbering.
+slots.
 
 The initial selection comes from the client's symbols and operators. The
-loader follows constants in signatures and whole nominal blocks. When
-conversion requests a deferred body or instance search probes a dictionary,
-the driver discards the provisional result and retries with the requested
-rows. Kernel conversion can also require the selected transparent closure.
+loader follows the constants in signatures, whole nominal blocks and the
+bodies that can unfold. While a declaration is elaborated, the module asks
+`Imports` about each name and each instance search. If a slot that could
+answer is vacant, the declaration isn't published. The driver fills the slot
+and elaborates that one declaration again, after everything that it finished
+already. This is also how an ambiguous name is found when just one of its
+meanings was loaded.
+
+A theorem from `register omega` counts as asked for when `omega` needs facts
+and every name in the term that it is about is loaded.
+
+Some imports can't come late: a declaration with default arguments, which is
+elaborated from source among the names before it, the generated arithmetic
+helpers, and `grind` rules, whose order matters. Then the driver begins the
+module again with everything that it had asked for. `Segment::restarts` counts
+these, and a full replay after a failed selection. No module of `std` needs one.
 Imported tactics audit original proofs for assumptions. Other checks keep
 proofs and module-local unfoldings opaque. The arena checks all published
 rows. Full project verification still replays the closed graph.
 
-The loader reconstructs source metadata for selected nominal blocks,
-instances, defaults and measured functions. Generated derivations and
-compact checks that cannot reconstruct a valid prefix use full replay.
+The loader takes what a checked declaration doesn't say, such as labels and
+parameter modes, from the syntax of its module. It elaborates source again only
+for default arguments. Generated derivations and compact checks that fail use
+full replay, which also reports the errors.
 An already checked root arena can transfer to one child. Independent
 flat dependencies and their empty forwarding facades support per-slot
-read validation. Other graphs retain aggregate interface dependencies
+read validation. The slots that a client reads include all that its imports can
+unfold to. Other graphs retain aggregate interface dependencies
 and registry read stamps. A live tactic client with imported axioms also
 pins opaque proof hashes to prevent stale assumption audits.
 
-The `K1DB/modules10/elab14` cache key covers the linked slot order and spacing that affects
+The `K1DB/modules10/elab38` cache key covers the linked slot order and spacing that affects
 generic arguments or bind arrows. Nominal interfaces include
 the declaration tokens without trivia, the canonical K1 block and generated
 signatures. Each constant has a slot. Families precede constructors and
@@ -127,6 +143,17 @@ cache, warm retains it, and edit changes only the base theorem proof.
 Set `K1_NOMINAL=1` on the same release command to add a parameterized list
 and stream to every arm and use full arena replay. In this mode throughput
 counts published constant slots, including generated ones.
+
+## Reading statements back
+
+`build.statements()?.read_back(name)` prints each theorem and axiom of a module the way an error there would show it, and elaborates the text in the same place. It returns the text and,
+if that isn't the same term, where the two differ. `tests/read_back.rs` does this for the whole library:
+
+```sh
+scripts/test -p heather-k1-modules --test read_back -- --nocapture
+```
+
+`READ_BACK_ONLY=std::num` limits it to some modules. `READ_BACK_REPORT=/tmp/statements` writes every text to `/tmp/statements.std` and so on, which is a quick way to see what a change to the printer does.
 
 ## Repeated client edits
 

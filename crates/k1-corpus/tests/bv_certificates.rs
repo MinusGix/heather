@@ -6,9 +6,7 @@
 //! works on the bits of a word one at a time.
 #![forbid(unsafe_code)]
 
-#[path = "../../k1-modules/src/files.rs"]
-#[allow(dead_code)]
-mod files;
+use heather_k1_modules::files;
 
 use heather_elab_v2_arena::Module;
 use heather_k1::{Decl, Error, Expr, Node::*, hash::HashMap, wire};

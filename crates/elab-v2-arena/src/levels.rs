@@ -16,6 +16,9 @@ pub(super) struct Levels {
     pending: Vec<(u32, u32)>,
     // Shared declaration budget, including term traversal in Arena::tick.
     pub fuel: usize,
+    /// What `fuel` was at first, and what was spent before that.
+    given: usize,
+    spent: u64,
     trail: Vec<u16>,
 }
 struct Slot {
@@ -23,6 +26,10 @@ struct Slot {
     name: Option<SymId>,
     value: Option<L>,
     cache: Option<(u64, L)>,
+}
+/// The position of `x` in `seen`, which it joins if it is new.
+pub(super) fn number<T: PartialEq>(seen: &mut Vec<T>, x: T) -> usize {
+    seen.iter().position(|y| *y == x).unwrap_or_else(|| { seen.push(x); seen.len() - 1 })
 }
 pub(super) type Mark = (usize, usize, usize, usize, usize);
 impl Levels {
@@ -117,8 +124,15 @@ impl Levels {
     pub fn reset(&mut self) {
         self.generic.clear();
         self.rigid = 0;
-        self.fuel = GAS as usize;
+        self.spent += self.given.saturating_sub(self.fuel) as u64;
+        (self.given, self.fuel) = (GAS as usize, GAS as usize);
         self.exprs.extend([L::zero(), L::constant(1)]);
+    }
+    /// Steps spent since this was last asked.
+    pub fn take_steps(&mut self) -> u64 {
+        let last = self.given.saturating_sub(self.fuel) as u64;
+        self.given = self.fuel;
+        std::mem::take(&mut self.spent) + last
     }
     pub fn mark(&self) -> Mark {
         (self.exprs.len(), self.slots.len(), self.trail.len(), self.pending.len(), self.lists.len())
@@ -251,6 +265,29 @@ impl Levels {
 
     // A tactic may use open header parameters as rigid constants. Leave
     // their original slot numbers in proofs for subsequent inference.
+    /// Append `a` to a key. The levels in `open` have no value yet, and are
+    /// known by their position there.
+    pub fn pattern(&mut self, a: u32, open: &mut Vec<u16>, out: &mut Vec<u64>) -> Option<()> {
+        let value = self.resolve(a).ok()?;
+        out.extend([value.floor(), value.offsets().len() as u64]);
+        for &(p, o) in value.offsets() {
+            let fixed = (p as usize) < self.rigid;
+            let p = if fixed { p as usize } else { self.rigid + number(open, p) };
+            out.extend([p as u64, o]);
+        }
+        Some(())
+    }
+    /// Append the equations that wait for a level in `open`.
+    pub fn waiting(&mut self, open: &mut Vec<u16>, out: &mut Vec<u64>) -> Option<()> {
+        for i in 0..self.pending.len() {
+            let (a, b) = self.pending[i];
+            let sides = [self.resolve(a).ok()?, self.resolve(b).ok()?];
+            if sides.iter().any(|l| l.offsets().iter().any(|(p, _)| open.contains(p))) {
+                for l in [a, b] { self.pattern(l, open, out)?; }
+            }
+        }
+        Some(())
+    }
     pub fn tactic_level(&mut self, a: u32) -> Result<L> {
         let value = self.resolve(a)?;
         for &(p, _) in value.offsets() {
@@ -305,6 +342,15 @@ impl Levels {
         Ok(self.resolve(a)?.offsets().iter().all(|&(p, _)| (p as usize) < self.rigid))
     }
     pub fn tactic_params(&self) -> u16 { self.slots.len() as u16 }
+    /// Take the first `n` parameters as given, without names.
+    pub fn assume(&mut self, n: u16) {
+        self.rigid = n.into();
+        self.slots.resize_with(self.rigid, || Slot { site: None, name: None, value: None, cache: None });
+    }
+    /// A level as it was written, without what is known about its parameters.
+    pub fn written(&self, a: u32) -> &L { &self.exprs[a as usize] }
+    /// The source name of a parameter.
+    pub fn label(&self, p: u16) -> Option<SymId> { self.params.get(p as usize).copied() }
 
     pub fn closed(&mut self, a: u32) -> Result<L> {
         let l = self.resolve(a)?;

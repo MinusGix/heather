@@ -2,8 +2,7 @@
 
 #[path = "support/arena.rs"]
 pub mod arena;
-#[path = "../../k1-modules/src/files.rs"]
-mod files;
+use heather_k1_modules::files;
 
 use heather_k1::{Decl, Kind, wire};
 use heather_syntax_v2::{Item, Surface, format_ast, parse_file};
@@ -62,7 +61,6 @@ fn project() -> Vec<u8> {
         assert_eq!(
             format_ast(&ast),
             file.text
-                .replace("while m > 0 decreasing", "while m > 0 decreases")
         );
         for forbidden in ["sorry", "defer("] {
             assert!(!file.text.contains(forbidden), "{}", file.name);
@@ -121,7 +119,7 @@ fn project() -> Vec<u8> {
     expected.sort_unstable();
     assert_eq!(ports, expected);
 
-    assert_eq!(decls.len(), 256);
+    assert_eq!(decls.len(), 248);
     assert!(module.lookup("stride_eq").is_some());
     let entry_text = &sources.iter().find(|f| f.name == "entry").unwrap().text;
     let text = sources.iter().map(|f| f.text.as_str()).collect::<String>();
@@ -138,7 +136,7 @@ fn project() -> Vec<u8> {
     ] {
         assert!(text.contains(form), "lost coverage of {form}");
     }
-    for form in ["decreases n", "while m > 0 decreasing m", "= stride_eq("] {
+    for form in ["decreases n", "= stride_eq("] {
         assert!(entry_text.contains(form), "lost entry coverage of {form}");
     }
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
@@ -157,7 +155,7 @@ fn project() -> Vec<u8> {
 
 #[test]
 fn wave10() {
-    // Leave stack space for conversion of open while-loop examples.
+    // Leave stack space for conversion of open recursive examples.
     std::thread::Builder::new()
         .stack_size(32 << 20)
         .spawn(|| {

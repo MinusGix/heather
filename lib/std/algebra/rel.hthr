@@ -62,32 +62,32 @@ class GroupRel<A>(rel: A → A → Sort, op: A → A → A) {
     inv_respects: (x, y: A) → rel(x, y) → rel(inv(x), inv(y))
 }
 
-fn MonoidRel_fold<A>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), xs: List<A>) → A {
+fn MonoidRel::fold<A>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), xs: List<A>) → A {
     match xs {
         Nil => m.unit,
         Cons(x, t) with (ih) => op(x, ih)
     }
 }
 
-theorem MonoidRel_fold_single<A>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), x: A): rel(MonoidRel_fold(rel, op, m, Cons(x, Nil)), x) = m.unit_r(x);
+theorem MonoidRel::fold_single<A>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), x: A): rel(MonoidRel::fold(rel, op, m, [x]), x) = m.unit_r(x);
 
-theorem MonoidRel_fold_append<A>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), xs, ys: List<A>): rel(MonoidRel_fold(rel, op, m, append(xs, ys)), op(MonoidRel_fold(rel, op, m, xs), MonoidRel_fold(rel, op, m, ys))) {
-    let fold = MonoidRel_fold(rel, op, m);
+theorem MonoidRel::fold_append<A>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), xs, ys: List<A>): rel(MonoidRel::fold(rel, op, m, append(xs, ys)), op(MonoidRel::fold(rel, op, m, xs), MonoidRel::fold(rel, op, m, ys))) {
+    let fold = MonoidRel::fold(rel, op, m);
     match xs {
         Nil => m.sym(op(m.unit, fold(ys)), fold(ys), m.unit_l(fold(ys))),
         Cons(x, t) with (ih) => m.trans(op(x, fold(append(t, ys))), op(x, op(fold(t), fold(ys))), op(op(x, fold(t)), fold(ys)), m.cong(x, x, fold(append(t, ys)), op(fold(t), fold(ys)), m.refl(x), ih), m.sym(op(op(x, fold(t)), fold(ys)), op(x, op(fold(t), fold(ys))), m.assoc(x, fold(t), fold(ys))))
     }
 }
 
-theorem CommMonoidRel_interchange<A>(rel: A → A → Sort, op: A → A → A, c: CommMonoidRel<A>(rel, op), a, b, x, y: A): rel(op(op(a, b), op(x, y)), op(op(a, x), op(b, y))) {
+theorem CommMonoidRel::interchange<A>(rel: A → A → Sort, op: A → A → A, c: CommMonoidRel<A>(rel, op), a, b, x, y: A): rel(op(op(a, b), op(x, y)), op(op(a, x), op(b, y))) {
     let m = c.monoid;
     let middle = m.trans(op(b, op(x, y)), op(op(b, x), y), op(x, op(b, y)), m.sym(op(op(b, x), y), op(b, op(x, y)), m.assoc(b, x, y)), m.trans(op(op(b, x), y), op(op(x, b), y), op(x, op(b, y)), m.cong(op(b, x), op(x, b), y, y, c.comm(b, x), m.refl(y)), m.assoc(x, b, y)));
     m.trans(op(op(a, b), op(x, y)), op(a, op(b, op(x, y))), op(op(a, x), op(b, y)), m.assoc(a, b, op(x, y)), m.trans(op(a, op(b, op(x, y))), op(a, op(x, op(b, y))), op(op(a, x), op(b, y)), m.cong(a, a, op(b, op(x, y)), op(x, op(b, y)), m.refl(a), middle), m.sym(op(op(a, x), op(b, y)), op(a, op(x, op(b, y))), m.assoc(a, x, op(b, y)))))
 }
 
-theorem CommMonoidRel_fold_map_op<A, B>(rel: A → A → Sort, op: A → A → A, c: CommMonoidRel<A>(rel, op), xs: List<B>, f, g: B → A): rel(MonoidRel_fold(rel, op, c.monoid, map(xs, |x: B| op(f(x), g(x)))), op(MonoidRel_fold(rel, op, c.monoid, map(xs, f)), MonoidRel_fold(rel, op, c.monoid, map(xs, g)))) {
+theorem CommMonoidRel::fold_map_op<A, B>(rel: A → A → Sort, op: A → A → A, c: CommMonoidRel<A>(rel, op), xs: List<B>, f, g: B → A): rel(MonoidRel::fold(rel, op, c.monoid, map(xs, |x: B| op(f(x), g(x)))), op(MonoidRel::fold(rel, op, c.monoid, map(xs, f)), MonoidRel::fold(rel, op, c.monoid, map(xs, g)))) {
     let m = c.monoid;
-    let fold = MonoidRel_fold(rel, op, m);
+    let fold = MonoidRel::fold(rel, op, m);
     match xs {
         Nil => m.sym(op(m.unit, m.unit), m.unit, m.unit_l(m.unit)),
         Cons(x, t) with (ih) => {
@@ -95,21 +95,21 @@ theorem CommMonoidRel_fold_map_op<A, B>(rel: A → A → Sort, op: A → A → A
             let b = fold(map(t, g));
             let z = fold(map(t, |y: B| op(f(y), g(y))));
             let h = op(f(x), g(x));
-            m.trans(op(h, z), op(h, op(a, b)), op(op(f(x), a), op(g(x), b)), m.cong(h, h, z, op(a, b), m.refl(h), ih), CommMonoidRel_interchange(rel, op, c, f(x), g(x), a, b))
+            m.trans(op(h, z), op(h, op(a, b)), op(op(f(x), a), op(g(x), b)), m.cong(h, h, z, op(a, b), m.refl(h), ih), CommMonoidRel::interchange(rel, op, c, f(x), g(x), a, b))
         }
     }
 }
 
-theorem CommMonoidRel_unit_r_of_comm<A>(rel: A → A → Sort, op: A → A → A, c: CommMonoidRel<A>(rel, op), x: A): rel(op(x, c.monoid.unit), x) {
+theorem CommMonoidRel::unit_r_of_comm<A>(rel: A → A → Sort, op: A → A → A, c: CommMonoidRel<A>(rel, op), x: A): rel(op(x, c.monoid.unit), x) {
     let m = c.monoid;
     m.trans(op(x, m.unit), op(m.unit, x), x, c.comm(x, m.unit), m.unit_l(x))
 }
 
-theorem GroupRel_inv_unique<A>(rel: A → A → Sort, op: A → A → A, g: GroupRel<A>(rel, op), x, y: A, h: rel(op(x, y), g.monoid.unit)): rel(y, g.inv(x)) {
+theorem GroupRel::inv_unique<A>(rel: A → A → Sort, op: A → A → A, g: GroupRel<A>(rel, op), x, y: A, h: rel(op(x, y), g.monoid.unit)): rel(y, g.inv(x)) {
     let m = g.monoid;
     let z = g.inv(x);
     let e = m.unit;
     m.trans(y, op(e, y), z, m.sym(op(e, y), y, m.unit_l(y)), m.trans(op(e, y), op(op(z, x), y), z, m.cong(e, op(z, x), y, y, m.sym(op(z, x), e, g.inv_l(x)), m.refl(y)), m.trans(op(op(z, x), y), op(z, op(x, y)), z, m.assoc(z, x, y), m.trans(op(z, op(x, y)), op(z, e), z, m.cong(z, z, op(x, y), e, m.refl(z), h), m.unit_r(z)))))
 }
 
-theorem GroupRel_inv_inv<A>(rel: A → A → Sort, op: A → A → A, g: GroupRel<A>(rel, op), x: A): rel(g.inv(g.inv(x)), x) { g.monoid.sym(x, g.inv(g.inv(x)), GroupRel_inv_unique(rel, op, g, g.inv(x), x, g.inv_l(x))) }
+theorem GroupRel::inv_inv<A>(rel: A → A → Sort, op: A → A → A, g: GroupRel<A>(rel, op), x: A): rel(g.inv(g.inv(x)), x) { g.monoid.sym(x, g.inv(g.inv(x)), GroupRel::inv_unique(rel, op, g, g.inv(x), x, g.inv_l(x))) }

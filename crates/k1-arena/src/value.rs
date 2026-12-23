@@ -58,7 +58,7 @@ struct Thunk {
     /// The number of its spelling, or zero before it is needed.
     key: u32,
 }
-/// A definition applied to delayed arguments.
+/// A constant applied to delayed arguments.
 #[derive(Clone)]
 pub(super) struct Call {
     pub id: u32,
@@ -155,13 +155,19 @@ pub(super) struct Values {
     pub partial: HashSet<T>,
     pub gates: HashMap<T, [T; 4]>,
     keys: HashMap<Key, u32>,
-    spelled: HashMap<(E, Ls), u32>,
+    /// The numbers of terms, by environment and by how many of their variables
+    /// are bound inside the term being numbered. One that doesn't mention its
+    /// environment is under the empty one.
+    spelled: HashMap<(E, N, u32), u32>,
     /// Induction hypotheses and corecursive observations as terms over the
     /// eliminator's arguments, by constructor or projection.
     templates: HashMap<u32, Arc<[Option<E>]>>,
     vars: Vec<T>,
     pub ctx: Vec<Local>,
-    pub inferred: HashMap<E, T>,
+    /// Types so far. Closed terms are under environment 0. An open one has the
+    /// same type wherever its environment is the same, and no number for an
+    /// environment is used twice.
+    pub inferred: HashMap<(E, N), T>,
     /// Closed functions, with the spelling of a type each was checked at.
     pub checked: HashSet<(E, u32)>,
     pub converted: HashSet<(V, V)>,
@@ -401,9 +407,13 @@ impl Checker<'_> {
         }
     }
 
-    /// Read a delayed term as a call of a definition that can unfold. This
-    /// applies functions written out in place, and evaluates nothing.
+    /// Read a delayed term as a call of a definition that can unfold.
     pub(super) fn as_call(&mut self, t: T) -> Result<Option<Call>> {
+        Ok(self.as_applied(t)?.filter(|c| self.db.prefix.get(c.id as usize).is_some_and(|c| c.body.is_some())))
+    }
+    /// Read a delayed term as a constant and its arguments. This applies
+    /// functions written out in place, and evaluates nothing.
+    pub(super) fn as_applied(&mut self, t: T) -> Result<Option<Call>> {
         if let Some(c) = self.vm.calls.get(&t) { return Ok(c.clone()); }
         // The next argument is last.
         let (mut at, mut args) = (t, vec![]);
@@ -426,7 +436,7 @@ impl Checker<'_> {
                         env = self.vm.extend(env, x)?;
                         e = b;
                     }
-                    Const if self.db.prefix.get(a.0 as usize).is_some_and(|c| c.body.is_some()) => {
+                    Const => {
                         let levels = self.db.arguments(n).to_vec();
                         let ls = if levels.is_empty() { 0 } else { self.list_in(levels, self.vm.envs[env.0 as usize].ls)? };
                         args.reverse();
@@ -960,8 +970,8 @@ impl Checker<'_> {
             return self.spell(t);
         }
         let ls = self.vm.envs[env.0 as usize].ls;
-        let shared = n.loose_bvars <= cut;
-        if shared && let Some(&k) = self.vm.spelled.get(&(e, ls)) { return Ok(k); }
+        let place = if n.loose_bvars <= cut { (e, self.vm.root(ls), 0) } else { (e, env, cut) };
+        if let Some(&k) = self.vm.spelled.get(&place) { return Ok(k); }
         self.f.tick()?;
         if self.f.enter().is_err() {
             // Unique, and never reused for another occurrence.
@@ -988,7 +998,7 @@ impl Checker<'_> {
         };
         self.f.leave();
         let key = self.vm.key(key)?;
-        if shared { self.vm.spelled.insert((e, ls), key); }
+        self.vm.spelled.insert(place, key);
         Ok(key)
     }
 

@@ -17,7 +17,7 @@ struct IndexedMinHeap {
 
 fn iheap_new(c: Nat) → IndexedMinHeap { MkIndexedMinHeap(c, 0, MkHeapArrays(|i: Nat| 0, |k: Nat| 0), |k: Nat| 0) }
 
-fn iheap_clear(h: IndexedMinHeap) → IndexedMinHeap { MkIndexedMinHeap(h.capacity, 0, h.slots, h.priority) }
+fn iheap_clear(h: IndexedMinHeap) → IndexedMinHeap { h with { size = 0 } }
 
 fn iheap_has(h: IndexedMinHeap, k: Nat) → Bool { both(leb(Succ(h.slots.pos(k)), h.size), same(h.slots.key(h.slots.pos(k)), k)) }
 
@@ -71,14 +71,14 @@ fn iheap_repair(p: Nat → Nat, size: Nat, a: HeapArrays, i: Nat) → HeapArrays
 
 fn iheap_place(h: IndexedMinHeap, k, v: Nat, active: Bool) → IndexedMinHeap {
     match active {
-        true => MkIndexedMinHeap(h.capacity, h.size, iheap_repair(override(h.priority, k, v), h.size, h.slots, h.slots.pos(k)), override(h.priority, k, v)),
+        true => h with { slots = iheap_repair(override(h.priority, k, v), h.size, h.slots, h.slots.pos(k)), priority = override(h.priority, k, v) },
         false => MkIndexedMinHeap(h.capacity, Succ(h.size), iheap_sift_up(override(h.priority, k, v), iheap_assign(h.slots, h.size, k), h.size, h.size), override(h.priority, k, v)),
     }
 }
 
 fn iheap_put(h: IndexedMinHeap, k, v: Nat) → IndexedMinHeap { choose(leb(Succ(k), h.capacity), iheap_place(h, k, v, iheap_has(h, k)), h) }
 
-fn iheap_remove_at(h: IndexedMinHeap, i: Nat) → IndexedMinHeap { MkIndexedMinHeap(h.capacity, Nat::pred(h.size), choose(same(i, Nat::pred(h.size)), h.slots, iheap_repair(h.priority, Nat::pred(h.size), iheap_swap(h.slots, i, Nat::pred(h.size)), i)), h.priority) }
+fn iheap_remove_at(h: IndexedMinHeap, i: Nat) → IndexedMinHeap { h with { size = Nat::pred(h.size), slots = choose(same(i, Nat::pred(h.size)), h.slots, iheap_repair(h.priority, Nat::pred(h.size), iheap_swap(h.slots, i, Nat::pred(h.size)), i)) } }
 
 fn iheap_remove(h: IndexedMinHeap, k: Nat) → IndexedMinHeap { choose(iheap_has(h, k), iheap_remove_at(h, h.slots.pos(k)), h) }
 

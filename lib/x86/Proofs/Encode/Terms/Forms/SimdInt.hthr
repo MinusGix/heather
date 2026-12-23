@@ -46,7 +46,14 @@ namespace SimdInt {
         }
     }
 
-    theorem decodes_simdCompare_pcmpstr_mk(encoding: Encoding, left: VReg, right: VecMem, char: Size16Down, length: StrLength, aggregation: Aggregation, polarity: Polarity, output: StrOutput): Decodes(Instr::simdCompare(x86::Syntax::Simd::SimdCompare::pcmpstr(encoding, left, right, StrCompare(char = char, length = length, aggregation = aggregation, polarity = polarity, output = output)))) {
+    theorem decodes_simdCompare_pcmpstr_mk(encoding: Encoding, left: VReg, right: VecMem, char: Size16Down, length: StrLength, aggregation: Aggregation, polarity: Polarity, output: StrOutput): Decodes(Instr::simdCompare(x86::Syntax::Simd::SimdCompare::pcmpstr(encoding, left, right, StrCompare(
+        char = char,
+        length = length,
+        aggregation = aggregation,
+        polarity = polarity,
+        output = output
+    ))))
+    {
         match (length, output) {
             (implicit_, firstIndex) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::strControl(StrOutput::firstIndex, StrOutput::lastIndex, Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),
             (implicit_, lastIndex) => Tactic::good(Tactic::vector(_), Puts::bind(_, Puts::encoding, Puts::bind(_, Puts::vecReg, Puts::bind(_, Puts::vecMem, Puts::bind(_, Puts::strControl(StrOutput::firstIndex, StrOutput::lastIndex, Refl()), Tactic::end, Refl()), Refl()), Refl()), Refl()), Refl(), Refl(), Refl()),

@@ -5,7 +5,7 @@ import self::result;
 // the two imports the other.
 // The `Option` as a `Result`, `None` becoming the error `e`: how a checked
 // call propagates in a function returning a `Result`, `xs.at?(i).ok_or(e)?`.
-fn Option_ok_or<A, E>(o: Option<A>, e: E) → Result<A, E> {
+fn Option::ok_or<A, E>(o: Option<A>, e: E) → Result<A, E> {
     match o {
         None => Err(e),
         Some(v) => Ok(v)
@@ -13,6 +13,6 @@ fn Option_ok_or<A, E>(o: Option<A>, e: E) → Result<A, E> {
 }
 
 // Its value is the `Option`'s.
-theorem Option_ok_or_some<A, E>(v: A, e: E): Option_ok_or(Some(v), e) = Ok<A, E>(v) { Refl() }
+theorem Option::ok_or_some<A, E>(v: A, e: E): Option::ok_or(Some(v), e) = Ok<A, E>(v) { Refl() }
 
-theorem Option_ok_or_none<A, E>(e: E): Option_ok_or(None<A>, e) = Err<A, E>(e) { Refl() }
+theorem Option::ok_or_none<A, E>(e: E): Option::ok_or(None<A>, e) = Err<A, E>(e) { Refl() }

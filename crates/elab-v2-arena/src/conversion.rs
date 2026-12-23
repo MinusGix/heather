@@ -3,12 +3,20 @@ use super::*;
 
 impl Arena {
     #[inline]
+    /// The type of a call's next argument, and of the rest. A filled hole in
+    /// them stays, since a later argument can still give it a plainer name.
+    pub(super) fn function(&mut self, module: &Module, t: E, d: usize) -> Result<(E, E)> {
+        if let Pi(a, b) = self.get(t) { return Ok((a, b)) }
+        let head = self.whnf(module, t, d)?;
+        let Pi(a, b) = self.get(head) else { return Err("expected function".into()) };
+        Ok((a, b))
+    }
     pub(super) fn whnf(&mut self, module: &Module, x: E, d: usize) -> Result<E> {
         let original = self.zonk(x)?;
         match self.get(original) {
             App(..) | Global(..) | Fst(_) | Snd(_) | ElimNat(..) | J(..) | ElimSquash(..) | UnsquashEmpty(_) =>
                 self.reduce_head(module, original, d).or_else(|e| match &*e.message {
-                    "depth" => self.ask_head(module, original, true)?.ok_or(e),
+                    "depth" => self.ask_head(module, original)?.ok_or(e),
                     _ => Err(e),
                 }),
             _ => Ok(original),
@@ -91,7 +99,6 @@ impl Arena {
                 Global(id, _) | Rec(id, _) if stop(id) => break,
                 Lam(_, body) if !args.is_empty() => self.sub(body, args.pop().unwrap())?,
                 Global(id, ls) => {
-                    module.request_body(id);
                     if let Some(&Some(body)) = module.definitions.get(id as usize) {
                         self.import(module, body, ls, 0)?
                     } else if let Some(&observation) = module.observations.get(&id)
@@ -125,7 +132,7 @@ impl Arena {
             self.tick(d)?;
             if !asked && self.impatient(start, d) {
                 asked = true;
-                if let Some(x) = self.ask_head(module, original, true)? { return Ok(x); }
+                if let Some(x) = self.ask_head(module, original)? { return Ok(x); }
             }
             match self.get(head) {
                 App(f, x) => {
@@ -134,12 +141,14 @@ impl Arena {
                     continue;
                 }
                 Global(id, ls) => {
-                    // Known numbers go straight to the kernel's arithmetic.
-                    if !asked && !args.is_empty() && module.db.borrow().shortcut(id) {
+                    // Known numbers go straight to the kernel's arithmetic. They
+                    // can be known although they mention variables, as when they
+                    // come from a table, and finding that out here could take
+                    // many steps.
+                    if !asked && !args.is_empty() && module.db.borrow().counts(id) {
                         asked = true;
-                        if let Some(x) = self.ask_head(module, original, false)? { return Ok(x); }
+                        if let Some(x) = self.ask_head(module, original)? { return Ok(x); }
                     }
-                    module.request_body(id);
                     if let Some(&Some(body)) = module.definitions.get(id as usize) {
                         head = self.import(module, body, ls, 0)?;
                     } else if let Some(&observation) = module.observations.get(&id) {

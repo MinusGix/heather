@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use heather_k1::wire;
-use heather_k1_modules::build_file;
+use heather_k1_modules::{Segment, build_file};
 use std::{env, fs, path::Path, process::Command, time::Instant};
 
 fn peak_kib() -> u128 {
@@ -17,19 +17,26 @@ fn peak_kib() -> u128 {
         .unwrap()
 }
 
+const FUEL: u64 = 100_000_000;
+
 // A separate process for every phase makes VmHWM attributable to the phase.
-// Check the resulting project with both kernels after stopping the timer.
+// `verify` checks the cold project with both kernels. An edit's phase checks
+// the one module that it rechecked, after stopping the timer. Every other
+// module is still the segment checked before, which its snapshot shows: the
+// same interface, and the same hash of each proof.
 fn build(dir: &Path, phase: &str) {
     let start = Instant::now();
     let b = build_file(&dir.join("cache"), &dir.join("entry.hthr"), Some(dir)).unwrap();
     let ns = start.elapsed().as_nanos();
     let rss = peak_kib();
-    b.verify_project_k1(100_000_000).unwrap();
-    b.verify_project_arena(100_000_000).unwrap();
     match phase {
         "cold" => assert_eq!(b.checked, b.modules.keys().cloned().collect()),
         "warm" => assert!(b.checked.is_empty()),
-        name => assert_eq!(b.checked, [name.to_owned()].into()),
+        name => {
+            assert_eq!(b.checked, [name.to_owned()].into());
+            b.verify_segment(name, FUEL).unwrap();
+            b.verify_segment_arena(name, FUEL).unwrap();
+        }
     }
     let mut slots = 0;
     let mut segments = 0;
@@ -42,12 +49,7 @@ fn build(dir: &Path, phase: &str) {
             registry += fs::metadata(m.registry_path()).unwrap().len();
         }
         let state = dir.join(format!("{name}.snapshot"));
-        let mut snapshot = format!("{:?}\n", m.interface());
-        for d in m.declarations() {
-            if let Some(hash) = d.proof {
-                snapshot.push_str(&format!("{} {hash:?}\n", d.name));
-            }
-        }
+        let snapshot = snapshot(m);
         if phase != "cold" {
             let old = fs::read_to_string(&state).unwrap();
             assert_eq!(old.lines().next(), snapshot.lines().next());
@@ -66,6 +68,34 @@ fn build(dir: &Path, phase: &str) {
         "{ns} {rss} {segments} {registry} {slots} {}",
         b.modules.len()
     );
+}
+
+// Check every declaration of the project that a directory's last phase left.
+// The edits stay in place, so a worker's last project links all of its edited
+// proofs. The k1 kernel takes many times longer than the arena for a whole
+// project. It checks the cold one here, and each edited module in its phase.
+fn verify(dir: &Path, k1: bool) {
+    let b = build_file(&dir.join("cache"), &dir.join("entry.hthr"), Some(dir)).unwrap();
+    assert!(b.checked.is_empty());
+    for (name, m) in &b.modules {
+        let state = fs::read_to_string(dir.join(format!("{name}.snapshot"))).unwrap();
+        assert_eq!(state, snapshot(m), "{name}");
+    }
+    b.verify_project_arena(FUEL).unwrap();
+    if k1 {
+        b.verify_project_k1(FUEL).unwrap();
+    }
+}
+
+// The interface of a module on one line, then the hash of each proof.
+fn snapshot(m: &Segment) -> String {
+    let mut out = format!("{:?}\n", m.interface());
+    for d in m.declarations() {
+        if let Some(hash) = d.proof {
+            out.push_str(&format!("{} {hash:?}\n", d.name));
+        }
+    }
+    out
 }
 
 fn replay(path: &Path) {
@@ -262,10 +292,14 @@ fn sample(root: &Path, dir: &Path, all: bool) -> [u128; 15] {
         }
         row
     };
-    let edit = if all {
+    let wire = dir.parent().unwrap().join("entry.k1w");
+    let (edit, replay) = if all {
         // Each worker starts with its own warm cache and proof snapshots.
         // Within a worker each change is compared to the preceding build.
+        // The cold project stays as it is, so check it at the same time.
         std::thread::scope(|scope| {
+            scope.spawn(|| phase(dir, "verify"));
+            let replay = scope.spawn(|| phase(&wire, "replay"));
             let mut workers = Vec::new();
             for (i, group) in edits.chunks(edits.len().div_ceil(4)).enumerate() {
                 let copy = dir.with_file_name(format!("edits-{i}"));
@@ -279,20 +313,23 @@ fn sample(root: &Path, dir: &Path, all: bool) -> [u128; 15] {
                             lift = Some(row);
                         }
                     }
+                    phase(&copy, "verify-edits");
                     lift
                 }));
             }
-            workers
+            let edit = workers
                 .into_iter()
                 .filter_map(|w| w.join().unwrap())
                 .collect::<Vec<_>>()
                 .pop()
-                .unwrap()
+                .unwrap();
+            (edit, replay.join().unwrap())
         })
     } else {
-        run_edit(dir, edits.into_iter().find(|e| e.0 == "k0_lift").unwrap())
+        phase(dir, "verify");
+        let lift = edits.into_iter().find(|e| e.0 == "k0_lift").unwrap();
+        (run_edit(dir, lift), phase(&wire, "replay"))
     };
-    let replay = phase(&dir.parent().unwrap().join("entry.k1w"), "replay");
     assert_eq!(cold[4], replay[3]);
     let mut row = [0; 15];
     for (i, stats) in [&cold, &warm, &edit].into_iter().enumerate() {
@@ -307,10 +344,12 @@ fn run() {
     if args[1] == "--phase" {
         let dir = Path::new(&args[2]);
         let name = args[3].to_str().unwrap();
-        if name == "replay" {
-            return replay(dir);
-        }
-        return build(dir, name);
+        return match name {
+            "replay" => replay(dir),
+            "verify" => verify(dir, true),
+            "verify-edits" => verify(dir, false),
+            _ => build(dir, name),
+        };
     }
     let root = Path::new(&args[1]);
     let work = Path::new(&args[2]);

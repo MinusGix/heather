@@ -38,7 +38,7 @@ fn rh_find<V>(m: RobinHoodMap<V>, k: Nat) → Option<Nat> { rh_search(m, k, rh_h
 fn rh_lookup<V>(m: RobinHoodMap<V>, k: Nat) → Option<V> {
     match rh_find(m, k) {
         None => None,
-        Some(i) => Option_map(m.slots(i), |e: Pair<Nat, V>| e.snd),
+        Some(i) => Option::map(m.slots(i), |e: Pair<Nat, V>| e.snd),
     }
 }
 
@@ -90,19 +90,19 @@ theorem rh_set_empty<V>(n, k: Nat, v: V): rh_set(rh_empty<V>(Succ(n)), k, v) == 
 
 theorem rh_set_zero<V>(k: Nat, v: V): rh_set(rh_empty<V>(0), k, v) == None<RobinHoodMap<V>> { Refl() }
 
-fn rh_collision<V>(a, b, c: V) → Option<RobinHoodMap<V>> { Option_and_then(rh_set(rh_empty<V>(3), 0, a), |m: RobinHoodMap<V>| Option_and_then(rh_set(m, 1, b), |t: RobinHoodMap<V>| rh_set(t, 3, c))) }
+fn rh_collision<V>(a, b, c: V) → Option<RobinHoodMap<V>> { Option::and_then(rh_set(rh_empty<V>(3), 0, a), |m: RobinHoodMap<V>| Option::and_then(rh_set(m, 1, b), |t: RobinHoodMap<V>| rh_set(t, 3, c))) }
 
-theorem rh_displaced<V>(a, b, c: V): Option_and_then(rh_collision(a, b, c), |m: RobinHoodMap<V>| m.slots(2)) == Some(MkPair(1, b)) { Refl() }
+theorem rh_displaced<V>(a, b, c: V): Option::and_then(rh_collision(a, b, c), |m: RobinHoodMap<V>| m.slots(2)) == Some(MkPair(1, b)) { Refl() }
 
-theorem rh_backshift<V>(a, b, c: V): Option_and_then(rh_collision(a, b, c), |m: RobinHoodMap<V>| rh_lookup(rh_remove(m, 0), 1)) == Some(b) { Refl() }
+theorem rh_backshift<V>(a, b, c: V): Option::and_then(rh_collision(a, b, c), |m: RobinHoodMap<V>| rh_lookup(rh_remove(m, 0), 1)) == Some(b) { Refl() }
 
-theorem rh_full<V>(a, b, c, d: V): Option_and_then(rh_collision(a, b, c), |m: RobinHoodMap<V>| rh_set(m, 4, d)) == None<RobinHoodMap<V>> { Refl() }
+theorem rh_full<V>(a, b, c, d: V): Option::and_then(rh_collision(a, b, c), |m: RobinHoodMap<V>| rh_set(m, 4, d)) == None<RobinHoodMap<V>> { Refl() }
 
 // A successful search is bounded and identifies an actual slot for the requested key.
 fn RHHit<V>(m: RobinHoodMap<V>, k: Nat, result: Option<Nat>) → Sort {
     match result {
         None => Unit,
-        Some(j) => Pair<j < m.cap, Option_map(m.slots(j), |e: Pair<Nat, V>| e.fst) == Some(k)>,
+        Some(j) => Pair<j < m.cap, Option::map(m.slots(j), |e: Pair<Nat, V>| e.fst) == Some(k)>,
     }
 }
 
@@ -125,7 +125,7 @@ theorem rh_probe_some<V>(m: RobinHoodMap<V>, k, i: Nat, slot: Option<Pair<Nat, V
         None => Triv,
         Some(e) => {
             let b = leb(rh_distance(m.cap, k, i), rh_distance(m.cap, e.fst, i));
-            rh_hit_choose(m, k, i, same(k, e.fst), choose(b, rest, None), |p: same(k, e.fst) == true| MkPair(bound, trans(Option_map(m.slots(i), |a: Pair<Nat, V>| a.fst), Some(e.fst), Some(k), cong_fn(|s: Option<Pair<Nat, V>>| Option_map(s, |a: Pair<Nat, V>| a.fst), eq), cong_fn(|x: Nat| Some(x), sym(k, e.fst, same_sound(k, e.fst, p))))), rh_hit_guard(m, k, b, rest, later))
+            rh_hit_choose(m, k, i, same(k, e.fst), choose(b, rest, None), |p: same(k, e.fst) == true| MkPair(bound, trans(Option::map(m.slots(i), |a: Pair<Nat, V>| a.fst), Some(e.fst), Some(k), cong_fn(|s: Option<Pair<Nat, V>>| Option::map(s, |a: Pair<Nat, V>| a.fst), eq), cong_fn(|x: Nat| Some(x), sym(k, e.fst, same_sound(k, e.fst, p))))), rh_hit_guard(m, k, b, rest, later))
         },
     }
 }
@@ -137,7 +137,7 @@ theorem rh_find_loop_some<V>(m: RobinHoodMap<V>, k, i, fuel: Nat, pos: 0 < m.cap
     }
 }
 
-theorem rh_find_some<V>(m: RobinHoodMap<V>, k, i: Nat, pos: 0 < m.cap, eq: rh_find(m, k) == Some(i)): Pair<i < m.cap, Option_map(m.slots(i), |e: Pair<Nat, V>| e.fst) == Some(k)> { J(|s: Option<Nat>, p: rh_find(m, k) == s| RHHit(m, k, s), rh_find_loop_some(m, k, rh_home(m.cap, k), m.cap, pos, rh_home_lt(m.cap, k, pos)), eq) }
+theorem rh_find_some<V>(m: RobinHoodMap<V>, k, i: Nat, pos: 0 < m.cap, eq: rh_find(m, k) == Some(i)): Pair<i < m.cap, Option::map(m.slots(i), |e: Pair<Nat, V>| e.fst) == Some(k)> { J(|s: Option<Nat>, p: rh_find(m, k) == s| RHHit(m, k, s), rh_find_loop_some(m, k, rh_home(m.cap, k), m.cap, pos, rh_home_lt(m.cap, k, pos)), eq) }
 
 // A probe path to j has no hole, duplicate key or shorter-distance barrier before j.
 fn RHPathStep<V>(cap, k, i, j: Nat, slot: Option<Pair<Nat, V>>, rest: Sort) → Sort {
@@ -176,18 +176,18 @@ theorem rh_find_loop_of_present<V>(m: RobinHoodMap<V>, k, i, j, fuel: Nat): RHPa
     }
 }
 
-fn RHStored<V>(m: RobinHoodMap<V>, k: Nat, v: V) → Sort { ∃ i: Nat, Pair<i < m.cap, Pair<Option_map(m.slots(i), |e: Pair<Nat, V>| e.fst) == Some(k), Option_map(m.slots(i), |e: Pair<Nat, V>| e.snd) == Some(v)>> }
+fn RHStored<V>(m: RobinHoodMap<V>, k: Nat, v: V) → Sort { ∃ i: Nat, Pair<i < m.cap, Pair<Option::map(m.slots(i), |e: Pair<Nat, V>| e.fst) == Some(k), Option::map(m.slots(i), |e: Pair<Nat, V>| e.snd) == Some(v)>> }
 
-fn RHInvariant<V>(m: RobinHoodMap<V>) → Sort { (k: Nat) → (j: Nat) → j < m.cap → Option_map(m.slots(j), |e: Pair<Nat, V>| e.fst) == Some(k) → RHPath(m, k, rh_home(m.cap, k), j, m.cap) }
+fn RHInvariant<V>(m: RobinHoodMap<V>) → Sort { (k: Nat) → (j: Nat) → j < m.cap → Option::map(m.slots(j), |e: Pair<Nat, V>| e.fst) == Some(k) → RHPath(m, k, rh_home(m.cap, k), j, m.cap) }
 
-theorem rh_inv_empty<V>(cap: Nat): RHInvariant(rh_empty<V>(cap)) { |k, j: Nat, bound: j < cap, h: None<Nat> == Some(k)| Option_none_ne_some(k, h, RHPath(rh_empty<V>(cap), k, rh_home(cap, k), j, cap)) }
+theorem rh_inv_empty<V>(cap: Nat): RHInvariant(rh_empty<V>(cap)) { |k, j: Nat, bound: j < cap, h: None<Nat> == Some(k)| Option::none_ne_some(k, h, RHPath(rh_empty<V>(cap), k, rh_home(cap, k), j, cap)) }
 
 theorem rh_lookup_of_stored<V>(m: RobinHoodMap<V>, k: Nat, v: V, inv: RHInvariant(m), h: RHStored(m, k, v)): rh_lookup(m, k) == Some(v) {
     let j = h.witness;
     let p = rh_find_loop_of_present(m, k, rh_home(m.cap, k), j, m.cap, inv(k, j, h.proof.fst, h.proof.snd.fst));
-    trans(rh_lookup(m, k), Option_map(m.slots(j), |e: Pair<Nat, V>| e.snd), Some(v), cong_fn(|s: Option<Nat>| match s {
+    trans(rh_lookup(m, k), Option::map(m.slots(j), |e: Pair<Nat, V>| e.snd), Some(v), cong_fn(|s: Option<Nat>| match s {
         None => None<V>,
-        Some(i) => Option_map(m.slots(i), |e: Pair<Nat, V>| e.snd),
+        Some(i) => Option::map(m.slots(i), |e: Pair<Nat, V>| e.snd),
     }, p), h.proof.snd.snd)
 }
 
@@ -205,10 +205,10 @@ theorem rh_search_from_home<V>(m: RobinHoodMap<V>, k, cap: Nat, eq: cap == m.cap
 
 theorem rh_stored_of_hit<V>(m: RobinHoodMap<V>, k: Nat, v: V, result: Option<Nat>, hit: RHHit(m, k, result), value: (match result {
     None => None<V>,
-    Some(i) => Option_map(m.slots(i), |e: Pair<Nat, V>| e.snd),
+    Some(i) => Option::map(m.slots(i), |e: Pair<Nat, V>| e.snd),
 }) == Some(v)): RHStored(m, k, v) {
     match result generalizing (hit, value) {
-        None => Option_none_ne_some(v, value, RHStored(m, k, v)),
+        None => Option::none_ne_some(v, value, RHStored(m, k, v)),
         Some(i) => MkExists(i, MkPair(hit.fst, MkPair(hit.snd, value))),
     }
 }

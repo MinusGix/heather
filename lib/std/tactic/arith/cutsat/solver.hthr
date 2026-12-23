@@ -1280,19 +1280,19 @@ fn partition_var(v: Nat, rows: List<Row>, p: VarPart) → VarPart {
             CLe(poly) => {
                 let c = poly_var_coeff(poly.terms, v);
                 match c {
-                    OfNat(Succ(_)) => ih(MkVarPart(p.los, Cons(MkPair(r, poly), p.his), p.others, p.dvds_v)),
-                    NegSucc(_) => ih(MkVarPart(Cons(MkPair(r, poly), p.los), p.his, p.others, p.dvds_v)),
-                    OfNat(Zero) => ih(MkVarPart(p.los, p.his, Cons(r, p.others), p.dvds_v)),
+                    OfNat(Succ(_)) => ih(p with { his = Cons(MkPair(r, poly), p.his) }),
+                    NegSucc(_) => ih(p with { los = Cons(MkPair(r, poly), p.los) }),
+                    OfNat(Zero) => ih(p with { others = Cons(r, p.others) }),
                 }
             },
             CDvd(d, poly) => {
                 let c = poly_var_coeff(poly.terms, v);
                 match izero(c) {
-                    true => ih(MkVarPart(p.los, p.his, Cons(r, p.others), p.dvds_v)),
-                    false => ih(MkVarPart(p.los, p.his, p.others, Cons(MkPair(r, MkPair(d, poly)), p.dvds_v))),
+                    true => ih(p with { others = Cons(r, p.others) }),
+                    false => ih(p with { dvds_v = Cons(MkPair(r, MkPair(d, poly)), p.dvds_v) }),
                 }
             },
-            _ => ih(MkVarPart(p.los, p.his, Cons(r, p.others), p.dvds_v)),
+            _ => ih(p with { others = Cons(r, p.others) }),
         },
     }
 }

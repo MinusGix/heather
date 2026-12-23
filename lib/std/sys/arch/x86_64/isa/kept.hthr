@@ -1,7 +1,7 @@
 import self::block;
 import std::core::loop;
 
-fn Instruction_writes(instruction: Instruction) → Option<Gpr> {
+fn Instruction::writes(instruction: Instruction) → Option<Gpr> {
     match instruction {
         MovRR(destination, _) => Some(destination),
         MovRI(destination, _) => Some(destination),
@@ -42,14 +42,14 @@ fn Instruction_writes(instruction: Instruction) → Option<Gpr> {
         Alu32Low(op, destination, _) => match op {
             Cmp32 => None,
             Test32 => None,
-            _ => Some(Gpr32Low_gpr(destination)),
+            _ => Some(Gpr32Low::gpr(destination)),
         },
-        MovRI32Low(destination, _) => Some(Gpr32Low_gpr(destination)),
+        MovRI32Low(destination, _) => Some(Gpr32Low::gpr(destination)),
         TestRI32(_, _) => None,
         Test32RI(_, _) => None,
         TestRI8(_, _) => None,
         ExtendRex(_, _, destination, _) => Some(destination),
-        ExtendLow(_, destination, _) => Some(Gpr32Low_gpr(destination)),
+        ExtendLow(_, destination, _) => Some(Gpr32Low::gpr(destination)),
         Movsxd(destination, _) => Some(destination),
         Alu32Rex(op, destination, _) => match op {
             Cmp32 => None,
@@ -59,43 +59,43 @@ fn Instruction_writes(instruction: Instruction) → Option<Gpr> {
         Nop(_) => None,
         Alu32RI8(op, destination, _) => match op {
             ImmCmp => None,
-            _ => Some(Reg32_gpr(destination)),
+            _ => Some(Reg32::gpr(destination)),
         },
         Alu32RI32(op, destination, _) => match op {
             ImmCmp => None,
-            _ => Some(Reg32_gpr(destination)),
+            _ => Some(Reg32::gpr(destination)),
         },
-        Shift32(_, destination, _) => Some(Reg32_gpr(destination)),
-        Unary32(_, destination) => Some(Reg32_gpr(destination)),
+        Shift32(_, destination, _) => Some(Reg32::gpr(destination)),
+        Unary32(_, destination) => Some(Reg32::gpr(destination)),
         Byte8RR(_, _) => None,
         CmpR8I(_, _) => None,
-        Imul32RI(operands, _) => Some(Reg32_gpr(Regs32_reg(operands))),
+        Imul32RI(operands, _) => Some(Reg32::gpr(Regs32::reg(operands))),
     }
 }
 
 fn spares(written: Option<Gpr>, query: Gpr) → Bool {
     match written {
         None => true,
-        Some(register) => Bool::not(Gpr_same(register, query)),
+        Some(register) => Bool::not(Gpr::beq(register, query)),
     }
 }
 
-fn Instruction_leaves_gpr(instruction: Instruction, query: Gpr) → Bool {
+fn Instruction::leaves_gpr(instruction: Instruction, query: Gpr) → Bool {
     match instruction {
-        MulR(_) => Bool::and(Bool::not(Gpr_same(Rax, query)), Bool::not(Gpr_same(Rdx, query))),
-        DivR(_) => Bool::and(Bool::not(Gpr_same(Rax, query)), Bool::not(Gpr_same(Rdx, query))),
-        _ => spares(Instruction_writes(instruction), query),
+        MulR(_) => Bool::and(Bool::not(Gpr::beq(Rax, query)), Bool::not(Gpr::beq(Rdx, query))),
+        DivR(_) => Bool::and(Bool::not(Gpr::beq(Rax, query)), Bool::not(Gpr::beq(Rdx, query))),
+        _ => spares(Instruction::writes(instruction), query),
     }
 }
 
 fn leaves(instructions: List<Instruction>, query: Gpr) → Bool {
     match instructions {
         Nil => true,
-        Cons(instruction, rest) with (ih) => Bool::and(Instruction_leaves_gpr(instruction, query), ih),
+        Cons(instruction, rest) with (ih) => Bool::and(Instruction::leaves_gpr(instruction, query), ih),
     }
 }
 
-fn callee_saved → List<Gpr> { Cons(Rbx, Cons(Rbp, Cons(Rsp, Cons(R12, Cons(R13, Cons(R14, Cons(R15, Nil))))))) }
+fn callee_saved → List<Gpr> { [Rbx, Rbp, Rsp, R12, R13, R14, R15] }
 
 fn leaves_all(instructions: List<Instruction>, registers: List<Gpr>) → Bool {
     match registers {
@@ -111,35 +111,35 @@ fn Kept(registers: List<Gpr>, before, after: Gprs) → Sort {
     }
 }
 
-fn List_spare(registers: List<Gpr>, query: Gpr) → Bool {
+fn List::spare(registers: List<Gpr>, query: Gpr) → Bool {
     match registers {
         Nil => true,
-        Cons(r, rs) with (ih) => Bool::and(Bool::not(Gpr_same(r, query)), ih),
+        Cons(r, rs) with (ih) => Bool::and(Bool::not(Gpr::beq(r, query)), ih),
     }
 }
 
-theorem Kept_refl(registers: List<Gpr>, g: Gprs): Kept(registers, g, g) {
+theorem Kept::refl(registers: List<Gpr>, g: Gprs): Kept(registers, g, g) {
     match registers {
         Nil => Triv,
         Cons(r, rs) with (ih) => MkAnd(Refl(), ih),
     }
 }
 
-theorem Kept_trans(registers: List<Gpr>, a, b, c: Gprs): Kept(registers, a, b) → Kept(registers, b, c) → Kept(registers, a, c) {
+theorem Kept::trans(registers: List<Gpr>, a, b, c: Gprs): Kept(registers, a, b) → Kept(registers, b, c) → Kept(registers, a, c) {
     match registers {
         Nil => |p: _, q: _| Triv,
         Cons(r, rs) with (ih) => |p: _, q: _| MkAnd(chain(q.left, p.left), ih(p.right, q.right)),
     }
 }
 
-theorem write_spares(register, query: Gpr, value: BitVec(64), g: Gprs, h: Gpr_same(register, query) == false): read_gpr(query, write_gpr(register, value, g)) == read_gpr(query, g) {
+theorem write_spares(register, query: Gpr, value: BitVec(64), g: Gprs, h: Gpr::beq(register, query) == false): read_gpr(query, write_gpr(register, value, g)) == read_gpr(query, g) {
     chain(read_gpr_write(register, query, value, g), cong_fn(|b: Bool| match b {
         false => read_gpr(query, g),
         true => value,
     }, h))
 }
 
-theorem mul_writes_high(r: Gpr): Instruction_leaves_gpr(MulR(r), Rdx) == false { Refl() }
+theorem mul_writes_high(r: Gpr): Instruction::leaves_gpr(MulR(r), Rdx) == false { Refl() }
 
 fn block_end(instructions: List<Instruction>, rip: BitVec(64)) → BitVec(64) {
     match instructions generalizing (rip) {
@@ -168,23 +168,23 @@ theorem execute_block_rip<M>(instructions: List<Instruction>, s: MachineState<M>
 
 // Separating the per-instruction preservation law from the list induction
 // permits the same checker to apply to interpreters with different flag policies.
-fn SparesGpr(step: Instruction → Gprs → Gprs) → Sort { (i: Instruction) → (g: Gprs) → (r: Gpr) → Bool_IsTrue(Instruction_leaves_gpr(i, r)) → read_gpr(r, step(i, g)) == read_gpr(r, g) }
+fn SparesGpr(step: Instruction → Gprs → Gprs) → Sort { (i: Instruction) → (g: Gprs) → (r: Gpr) → Bool::IsTrue(Instruction::leaves_gpr(i, r)) → read_gpr(r, step(i, g)) == read_gpr(r, g) }
 
-theorem execute_block_leaves(step: Instruction → Gprs → Gprs, sound: SparesGpr(step), xs: List<Instruction>, r: Gpr, g: Gprs): Bool_IsTrue(leaves(xs, r)) → read_gpr(r, execute_block_with(step, xs, g)) == read_gpr(r, g) {
+theorem execute_block_leaves(step: Instruction → Gprs → Gprs, sound: SparesGpr(step), xs: List<Instruction>, r: Gpr, g: Gprs): Bool::IsTrue(leaves(xs, r)) → read_gpr(r, execute_block_with(step, xs, g)) == read_gpr(r, g) {
     match xs generalizing (g) {
         Nil => λ h => Refl(),
         Cons(i, t) with (ih) => λ h => {
-            let both = Bool_is_true_and(Instruction_leaves_gpr(i, r), leaves(t, r), h);
+            let both = Bool::is_true_and(Instruction::leaves_gpr(i, r), leaves(t, r), h);
             chain(ih(step(i, g), both.right), sound(i, g, r, both.left))
         },
     }
 }
 
-theorem execute_block_kept(step: Instruction → Gprs → Gprs, sound: SparesGpr(step), xs: List<Instruction>, g: Gprs, rs: List<Gpr>): Bool_IsTrue(leaves_all(xs, rs)) → Kept(rs, g, execute_block_with(step, xs, g)) {
+theorem execute_block_kept(step: Instruction → Gprs → Gprs, sound: SparesGpr(step), xs: List<Instruction>, g: Gprs, rs: List<Gpr>): Bool::IsTrue(leaves_all(xs, rs)) → Kept(rs, g, execute_block_with(step, xs, g)) {
     match rs {
         Nil => λ h => Triv,
         Cons(r, t) with (ih) => λ h => {
-            let both = Bool_is_true_and(leaves(xs, r), leaves_all(xs, t), h);
+            let both = Bool::is_true_and(leaves(xs, r), leaves_all(xs, t), h);
             MkAnd(execute_block_leaves(step, sound, xs, r, g, both.left), ih(both.right))
         },
     }

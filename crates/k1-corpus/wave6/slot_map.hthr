@@ -21,12 +21,14 @@ fn occupancy<V>(e: SlotEntry<V>) -> Nat {
         Occupied(_, _) => 1,
     }
 }
-fn count_occ<V>(xs: List<SlotEntry<V>>) -> Nat {
-    var n := 0;
-    for xs |e| {
-        n = n + occupancy(e);
+fn count_onto<V>(xs: List<SlotEntry<V>>, n: Nat) -> Nat {
+    match xs generalizing (n) {
+        Nil => n,
+        Cons(e, _) with (ih) => ih(n + occupancy(e)),
     }
-    n
+}
+fn count_occ<V>(xs: List<SlotEntry<V>>) -> Nat {
+    count_onto(xs, 0)
 }
 theorem clear_bumps<V>(g: Nat, v: V): generation(clear_entry(Occupied(g, v))) == g + 1 {
     Refl()

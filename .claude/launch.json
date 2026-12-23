@@ -12,6 +12,12 @@
       "runtimeExecutable": "scripts/perf",
       "runtimeArgs": ["serve", "--port", "8766"],
       "port": 8766
+    },
+    {
+      "name": "library",
+      "runtimeExecutable": "scripts/library",
+      "runtimeArgs": ["serve", "--port", "8767"],
+      "port": 8767
     }
   ]
 }

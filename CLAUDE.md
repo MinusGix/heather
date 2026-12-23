@@ -59,8 +59,9 @@ These exist because violating them breaks the machine or the repo:
   fails with `mold: cannot reserve … bytes of virtual memory`.
 - **Never run `cargo fmt`** (at any scope): the Rust code is intentionally not
   rustfmt-formatted (`issues/fmt-not-enforced-decision.md`). Match surrounding
-  style by hand. Do not run `heather fmt --write` over `lib/` either. Most of
-  it is not in that form, so a pass would bury real changes.
+  style by hand. Do not change what `heather fmt` writes and run it over `lib/`
+  without agreeing on a moment with Minus: `lib/` passes `fmt --check` today, and
+  a pass touches nearly every file that other branches are editing.
 - **Never share `CARGO_TARGET_DIR` across worktrees**: Cargo's mtime checks
   will clobber/rebuild the other worktree. Give each checkout its own
   `--cache` directory too (`target/k1-cache` is the one `scripts/test` uses).
@@ -85,8 +86,12 @@ Useful mechanics:
   library and workspace checks as plain `scripts/test`. Arguments after them
   (or on their own) go to `cargo test` and make the run focused.
   `scripts/test --isolate PACKAGE TARGET TEST` runs one integration test.
+  A full run starts several test binaries at once, as far as free memory
+  allows. `HEATHER_TEST_JOBS=2` leaves more of the machine to other work.
 - **Reading suite output**: check the exit status and the `== suite: N passed, … ==`
   line. `INCOMPLETE` or a missing summary means the suite did not finish.
+  A full run also prints one `[done n/m] <target>: PASS|FAIL|INCOMPLETE` line
+  per binary, with its time, CPU time and peak memory.
   The footer names this checkout's scope and shows master records from disk.
   `scripts/master-status` refreshes the two small public records on GitHub.
   For failures independently reproduced on master between sentinel runs,

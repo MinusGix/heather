@@ -184,9 +184,9 @@ namespace Layout {
 namespace Field {
     theorem apart_from_nth(f: Field, others: List<Field>): ApartFrom(f, others) → (i: Nat) → (g: Field) → nth(others, i) == Some(g) → Apart(f, g) {
         match others {
-            Nil => |h: Unit, i: Nat, g: Field, e: None<Field> == Some(g)| Option_none_ne_some(g, e, Apart(f, g)),
+            Nil => |h: Unit, i: Nat, g: Field, e: None<Field> == Some(g)| Option::none_ne_some(g, e, Apart(f, g)),
             Cons(a, rest) with (ih) => |h: ApartFrom(f, Cons(a, rest)), i: Nat| match i {
-                Zero => |g: Field, e: Some(a) == Some(g)| J(|x: Field, p: a == x| Apart(f, x), h.left, Option_some_inj(a, g, e)),
+                Zero => |g: Field, e: Some(a) == Some(g)| J(|x: Field, p: a == x| Apart(f, x), h.left, Option::some_inj(a, g, e)),
                 Succ(k) => ih(h.right, k),
             },
         }
@@ -204,7 +204,7 @@ namespace Field {
     fn within_bit(f: Field, whole: Layout) → Bool { Bool::and(leb(end(f), whole.size), Bool::and(leb(mod(f.offset, Layout::align(f.layout)), 0), leb(f.layout.align_log, whole.align_log))) }
 
     theorem apart_of_bit(f, g: Field, bit: apart_bit(f, g) == true): Apart(f, g) {
-        match Bool_or_true_split(leb(end(f), g.offset), leb(end(g), f.offset), bit) {
+        match Bool::or_true_split(leb(end(f), g.offset), leb(end(g), f.offset), bit) {
             Inl(before) => Inl(le_of_leb(end(f), g.offset, before)),
             Inr(after) => Inr(le_of_leb(end(g), f.offset, after)),
         }
@@ -214,7 +214,7 @@ namespace Field {
         match others {
             Nil => |h: true == true| Triv,
             Cons(g, rest) with (ih) => |h: apart_from_bit(f, Cons(g, rest)) == true| {
-                let parts := Bool_and_true_split(apart_bit(f, g), apart_from_bit(f, rest), h);
+                let parts := Bool::and_true_split(apart_bit(f, g), apart_from_bit(f, rest), h);
                 MkAnd(apart_of_bit(f, g, parts.left), ih(parts.right))
             },
         }
@@ -223,8 +223,8 @@ namespace Field {
     theorem within_of_bit(f: Field, whole: Layout, bit: within_bit(f, whole) == true): Within(f, whole) {
         let r := mod(f.offset, Layout::align(f.layout));
         let log := leb(f.layout.align_log, whole.align_log);
-        let parts := Bool_and_true_split(leb(end(f), whole.size), Bool::and(leb(r, 0), log), bit);
-        let rest := Bool_and_true_split(leb(r, 0), log, parts.right);
+        let parts := Bool::and_true_split(leb(end(f), whole.size), Bool::and(leb(r, 0), log), bit);
+        let rest := Bool::and_true_split(leb(r, 0), log, parts.right);
         MkAnd(le_of_leb(end(f), whole.size, parts.left), MkAnd(le_antisym(r, 0, le_of_leb(r, 0, rest.left), nonneg(r)), le_of_leb(f.layout.align_log, whole.align_log, rest.right)))
     }
 }
@@ -242,8 +242,8 @@ namespace Layout {
             Nil => |h: true == true| Triv,
             Cons(f, rest) with (ih) => |h: fits_bit(whole, Cons(f, rest)) == true| {
                 let apart := Field::apart_from_bit(f, rest);
-                let parts := Bool_and_true_split(Field::within_bit(f, whole), Bool::and(apart, fits_bit(whole, rest)), h);
-                let tail := Bool_and_true_split(apart, fits_bit(whole, rest), parts.right);
+                let parts := Bool::and_true_split(Field::within_bit(f, whole), Bool::and(apart, fits_bit(whole, rest)), h);
+                let tail := Bool::and_true_split(apart, fits_bit(whole, rest), parts.right);
                 MkAnd(Field::within_of_bit(f, whole, parts.left), MkAnd(Field::apart_from_of_bit(f, rest, tail.left), ih(tail.right)))
             },
         }
@@ -251,9 +251,9 @@ namespace Layout {
 
     theorem fits_within(whole: Layout, fields: List<Field>): Fits(whole, fields) → (i: Nat) → (f: Field) → nth(fields, i) == Some(f) → Field::Within(f, whole) {
         match fields {
-            Nil => |h: Unit, i: Nat, f: Field, e: None<Field> == Some(f)| Option_none_ne_some(f, e, Field::Within(f, whole)),
+            Nil => |h: Unit, i: Nat, f: Field, e: None<Field> == Some(f)| Option::none_ne_some(f, e, Field::Within(f, whole)),
             Cons(a, rest) with (ih) => |h: Fits(whole, Cons(a, rest)), i: Nat| match i {
-                Zero => |f: Field, e: Some(a) == Some(f)| J(|x: Field, p: a == x| Field::Within(x, whole), h.left, Option_some_inj(a, f, e)),
+                Zero => |f: Field, e: Some(a) == Some(f)| J(|x: Field, p: a == x| Field::Within(x, whole), h.left, Option::some_inj(a, f, e)),
                 Succ(k) => ih(h.right.right, k),
             },
         }
@@ -261,9 +261,9 @@ namespace Layout {
 
     theorem fits_apart_ordered(whole: Layout, fields: List<Field>): Fits(whole, fields) → (i, d: Nat) → (f, g: Field) → nth(fields, i) == Some(f) → nth(fields, Succ(i) + d) == Some(g) → Field::Apart(f, g) {
         match fields {
-            Nil => |h: Unit, i, d: Nat, f, g: Field, e: None<Field> == Some(f), p: None<Field> == Some(g)| Option_none_ne_some(f, e, Field::Apart(f, g)),
+            Nil => |h: Unit, i, d: Nat, f, g: Field, e: None<Field> == Some(f), p: None<Field> == Some(g)| Option::none_ne_some(f, e, Field::Apart(f, g)),
             Cons(a, rest) with (ih) => |h: Fits(whole, Cons(a, rest)), i: Nat| match i {
-                Zero => |d: Nat, f, g: Field, e: Some(a) == Some(f), p: nth(rest, d) == Some(g)| J(|x: Field, q: a == x| Field::Apart(x, g), Field::apart_from_nth(a, rest, h.right.left, d, g, p), Option_some_inj(a, f, e)),
+                Zero => |d: Nat, f, g: Field, e: Some(a) == Some(f), p: nth(rest, d) == Some(g)| J(|x: Field, q: a == x| Field::Apart(x, g), Field::apart_from_nth(a, rest, h.right.left, d, g, p), Option::some_inj(a, f, e)),
                 Succ(k) => ih(h.right.right, k),
             },
         }

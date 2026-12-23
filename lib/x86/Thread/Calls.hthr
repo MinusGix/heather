@@ -1,0 +1,106 @@
+// What a function may assume when it is called, and what it owes when it returns. This is the
+// convention of System V, as far as the view knows it. This file is ours.
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Thread::Act;
+import x86::Thread::Arith;
+import x86::Thread::Compare;
+import x86::Thread::Count;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::View::{ View };
+import x86::Thread::Words;
+
+// The registers that a function has to keep.
+record Saved {
+    rbx: Bits(64),
+    rbp: Bits(64),
+    r12: Bits(64),
+    r13: Bits(64),
+    r14: Bits(64),
+    r15: Bits(64)
+}
+
+namespace View {
+    fn saved(v: View) → Saved { Saved(rbx = v.gpr.rbx, rbp = v.gpr.rbp, r12 = v.gpr.r12, r13 = v.gpr.r13, r14 = v.gpr.r14, r15 = v.gpr.r15) }
+
+    // The address on top of the stack, where a function returns to.
+    fn returnTo(v: View) → Linear { Bytewise::word(v.mem, 64, 8, v.gpr.rsp) }
+
+    // The bytes that hold it.
+    fn top(v: View) → Range { MkRange(v.gpr.rsp, 8) }
+}
+
+// The return address is there to be read, and is an address of ordinary code.
+record Called(own: Rights, v: View) {
+    readable: Rights::Reads(own, View::top(v)),
+    lands: Lt(Bits::toNat(View::returnTo(v)), pow(2, 47))
+}
+
+// `w` is `v` after the function returned.
+record HasReturned(v, w: View) {
+    rip: w.rip == View::returnTo(v),
+    rsp: w.gpr.rsp == v.gpr.rsp + bv(8, 64),
+    saved: View::saved(w) == View::saved(v),
+    kept: w.kept == v.kept
+}
+
+namespace Bits {
+    // A number that is at most some word's is itself a word.
+    theorem small(i: Nat, x: Bits(64), h: Le(i, toNat(x))): toNat(bv(i, 64)) == i { BitVec::toNat_ofNat(64, i, within(i, toNat(x), _, h, BitVec::toNat_lt_pow(x))) }
+
+    theorem counted(i: Nat, x: Bits(64), h: Le(i, toNat(x)), e: bv(i, 64) == x): i == toNat(x) { chain(flip(small(i, x, h)), map_eq(|y: Bits(64)| toNat(y), _, _, e)) }
+
+    theorem count_up(i: Nat): bv(i, 64) + bv(1, 64) == bv(Succ(i), 64) { chain(flip(BitVec::ofNat_add(64, i, 1)), map_eq(|k: Nat| bv(k, 64), _, _, plus_one(i))) }
+}
+
+namespace Bytewise {
+    theorem one_byte(m: Bytewise, la: Linear): word(m, 8, 1, la) == m(la) { chain(flip(Bits::only_lane(word(m, 8, 1, la))), chain(word_lane(m, 8, 1, la, Refl(), 0, le_refl(1)), map_eq(m, _, _, Linear::plus_zero(la)))) }
+}
+
+theorem eight_fits: Le(8, pow(2, 64)) { le_of_leb(8, pow(2, 64), Refl()) }
+
+// A stored word is what a load at the same place reads.
+theorem Bytewise::word_kept(m: Bytewise, la: Linear, x: Bits(64)): Bytewise::word(Bytewise::write(m, 8, la, x), 64, 8, la) == x { Bytewise::word_written(m, 64, 8, la, x, Refl(), eight_fits()) }
+
+theorem Bits::down_up(x: Bits(64)): (x + BitVec::neg(bv(8, 64))) + bv(8, 64) == x { by bv_decide }
+
+namespace View {
+    // The view after `x` was pushed at `sp` and the code went to `la`.
+    fn pushed(v: View, sp: Linear, x, la: Linear) → View { v with { gpr = v.gpr with { rsp = sp }, rip = la, mem = Bytewise::write(v.mem, 8, sp, x) } }
+
+    // The place that a call pushes its return address to.
+    fn down(v: View) → Linear { v.gpr.rsp + BitVec::neg(bv(8, 64)) }
+
+    // The view in which a function begins that was called from `v`, to return to `back`.
+    fn called(v: View, back, to: Linear) → View { pushed(v, down(v), back, to) }
+
+    theorem called_returns(v: View, back, to: Linear): returnTo(called(v, back, to)) == back { Bytewise::word_kept(v.mem, down(v), back) }
+
+    // Pushing the return address leaves the bytes apart from it.
+    theorem called_keeps(v: View, back, to: Linear, r: Range, h: Range::Apart(MkRange(down(v), 8), r)): Bytewise::Agree((called(v, back, to)).mem, v.mem, r) { Bytewise::write_elsewhere(v.mem, 8, down(v), back, r, h) }
+}
+
+// `w` is back from a call that `v` made: at `back`, with the stack and the kept registers as before.
+record Resumed(v: View, back: Linear, w: View) {
+    rip: w.rip == back,
+    rsp: w.gpr.rsp == v.gpr.rsp,
+    saved: View::saved(w) == View::saved(v),
+    kept: w.kept == v.kept
+}
+
+namespace View {
+    // A caller that may write the 8 bytes below its stack gives its function what `Called` says.
+    theorem calls({ own: Rights }, v: View, back, to: Linear, room: Rights::Writes(own, MkRange(down(v), 8)), lands: Lt(Bits::toNat(back), pow(2, 47))): Called(own, called(v, back, to)) { Called(readable = |a, at| Inr(room(a, at)), lands = eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), flip(called_returns(v, back, to)), lands)) }
+
+    theorem resumes(v: View, back, to: Linear, w: View, h: HasReturned(called(v, back, to), w)): Resumed(v, back, w) { Resumed(rip = chain(h.rip, called_returns(v, back, to)), rsp = chain(h.rsp, Bits::down_up(v.gpr.rsp)), saved = h.saved, kept = h.kept) }
+}

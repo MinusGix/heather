@@ -160,7 +160,7 @@ fn diagnose_wrap() → Bool {
 // Verify that failure retains the first unresolved law and its owning set.
 fn resolution_error() → Bool {
     let h := test_host();
-    let bad := MkHost(h.infer, h.view, h.openBody, h.arms, h.lookup, |law: Nat| choose(same(law, 18), EngineRefused(1, Nil), EngineAccepted(law)), h.simplify, h.check);
+    let bad := h with { resolve = |law: Nat| choose(same(law, 18), EngineRefused(1, Nil), EngineAccepted(law)) };
     match simp_check(bad, [simp_nat_arith(), simp_list_shape()]) {
         Unresolved(s, l, w) => both(same(s, 5), same(l, 18)),
         EngineRefused(_, _) => false,

@@ -1,7 +1,7 @@
 import self::contracts;
 
 // Mark a diagnostic committed while keeping its position and expectations.
-fn committed<T>(source: List<T>, error: ParserFailure<T>(source)) → ParserFailure<T>(source) { MkParserFailure(error.at, error.expected, Committed) }
+fn committed<T>(source: List<T>, error: ParserFailure<T>(source)) → ParserFailure<T>(source) { error with { retry = Committed } }
 
 fn commit_decision<T>(source: List<T>, a, b: Nat, error: ParserFailure<T>(source), d: Or::<a < b, (a < b) → Empty>) → ParserFailure<T>(source) {
     match d {
@@ -19,17 +19,17 @@ fn commit_after<T>(source: List<T>, begin, middle: Cursor<T>(source), error: Par
 // Make a failure retryable while preserving its diagnostic; preserve successful replies.
 fn attempt_at<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)) → ParserReply<T, A>(source, begin) {
     match r {
-        Err(e) => Err(MkParserFailure(e.at, e.expected, Retryable)),
+        Err(e) => Err(e with { retry = Retryable }),
         Ok(s) => Ok(s)
     }
 }
 
 // Allow an enclosing choice to retry after p fails, including after consumed input.
 // For example, choice(attempt(word), identifier) can fall back after a partial word match.
-fn attempt<T, A>(p: Parser<T, A>) → Parser<T, A> { Parser_transform(p, attempt_at) }
+fn attempt<T, A>(p: Parser<T, A>) → Parser<T, A> { Parser::transform(p, attempt_at) }
 
 // Mark a failed reply committed and preserve successful replies.
-fn Parser_commit_at<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)) → ParserReply<T, A>(source, begin) {
+fn ParserReply::commit_at<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)) → ParserReply<T, A>(source, begin) {
     match r {
         Err(e) => Err(committed(source, e)),
         Ok(s) => Ok(s)
@@ -38,12 +38,12 @@ fn Parser_commit_at<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserRe
 
 // Make p's failures committed so an enclosing choice cannot retry them.
 // A successful commit(p) does not commit a later failure; this is not a persistent cut.
-fn commit<T, A>(p: Parser<T, A>) → Parser<T, A> { Parser_transform(p, Parser_commit_at) }
+fn commit<T, A>(p: Parser<T, A>) → Parser<T, A> { Parser::transform(p, ParserReply::commit_at) }
 
 // Append a missing expected-token code, preserving the order of existing codes.
 fn insert_expected(code: Nat, expected: List<Nat>) → List<Nat> {
     match expected {
-        Nil => Cons(code, Nil),
+        Nil => [code],
         Cons(head, tail) with (ih) => match same(code, head) {
             true => Cons(head, tail),
             false => Cons(head, ih),
@@ -51,7 +51,7 @@ fn insert_expected(code: Nat, expected: List<Nat>) → List<Nat> {
     }
 }
 
-theorem insert_expected_present_deeper(): insert_expected(2, Cons(1, Cons(2, Cons(3, Nil)))) == Cons(1, Cons(2, Cons(3, Nil))) { Refl() }
+theorem insert_expected_present_deeper(): insert_expected(2, [1, 2, 3]) == [1, 2, 3] { Refl() }
 
 // Add the right-hand expectations to the left, suppressing newly introduced duplicates.
 fn merge_expected(left, right: List<Nat>) → List<Nat> {
@@ -67,8 +67,8 @@ fn merge_error<T>(source: List<T>, left, right: ParserFailure<T>(source)) → Pa
     match nat_le_dec(Succ(left.at.offset), right.at.offset) {
         Inl(_) => right,
         Inr(_) => match nat_le_dec(Succ(right.at.offset), left.at.offset) {
-            Inl(_) => MkParserFailure(left.at, left.expected, right.retry),
-            Inr(_) => MkParserFailure(right.at, merge_expected(left.expected, right.expected), right.retry),
+            Inl(_) => left with { retry = right.retry },
+            Inr(_) => right with { expected = merge_expected(left.expected, right.expected) },
         },
     }
 }
@@ -93,7 +93,7 @@ theorem attempt_idempotent<T, A>(source: List<T>, begin: Cursor<T>(source), r: P
 }
 
 // Explicit commitment preserves consumption bounds on successes.
-theorem commit_bound<T, A>(source: List<T>, begin: Cursor<T>(source), amount: Nat, r: ParserReply<T, A>(source, begin)): ParserBound(source, begin, amount, r) → ParserBound(source, begin, amount, Parser_commit_at(source, begin, r)) {
+theorem commit_bound<T, A>(source: List<T>, begin: Cursor<T>(source), amount: Nat, r: ParserReply<T, A>(source, begin)): ParserBound(source, begin, amount, r) → ParserBound(source, begin, amount, ParserReply::commit_at(source, begin, r)) {
     match r {
         Err(_) => |h: Unit| Triv,
         Ok(s) => |h: begin.offset + amount <= s.end.offset| h

@@ -89,8 +89,7 @@ The comparison reports the median peak.
   Both are now in the entry closure and also replayed in isolation.
 - syntax-v2 represents generation with an axiom placeholder and a
   `Surface::Generate` marker. The AST check exempts only marked directives.
-  Exported declarations and replayed globals have no exemption. The
-  formatter normalizes `while n > 0 decreasing n` to `decreases n`.
+  Exported declarations and replayed globals have no exemption.
 - Direct `omega()` on the indexed Fin branches and the tree size
   expression reported unsupported arithmetic. Explicit Nat lemmas work.
   For free-store injectivity the local let proofs did not suffice for

@@ -8,11 +8,15 @@ pub(super) const MISSING_ARITHMETIC: &str = "this Nat operation needs the arithm
 #[derive(Default)]
 pub(super) struct State {
     pub env: k::Env,
+    /// How many late imports `env` has.
+    late: usize,
     pub omega: Option<NatArithLemmas>,
     pub decreases: Option<decreases::Support>,
     pub order: Option<Order>,
+    /// What `ring` knows about the operations of `omega`.
+    pub ring: std::sync::OnceLock<Vec<k::Expr>>,
     pub pending: Vec<k::Decl>,
-    use_order: bool,
+    pub(super) use_order: bool,
     pub dispatching: bool,
     pub assumptions: std::cell::RefCell<heather_k1_tactics::live::Assumptions>,
     pub live: std::cell::RefCell<Option<heather_k1_tactics::live::CompiledTacticLib<k1_arena::Arena>>>,
@@ -21,7 +25,6 @@ pub(super) struct Order {
     start: u32,
     pub laws: NatOrder,
     pub ops: [u32; 4],
-    pub ring: std::sync::OnceLock<Vec<k::Expr>>,
 }
 
 impl From<k::Error> for Box<Error> {
@@ -89,18 +92,13 @@ impl Module {
                 laws.le(z.clone(),z.clone()), laws.lt(z.clone(),z)]
                 .map(|t| crate::tactics::constant(&t).ok_or(k::Error::Mismatch));
             state.pending.extend(block);
-            state.order = Some(Order { start, laws, ring: Default::default(), ops: [add?,mul?,le?,lt?] });
+            state.order = Some(Order { start, laws, ops: [add?,mul?,le?,lt?] });
         }
         Ok(())
     }
 
-    /// Reconstruct one deterministic generated installation at the compact
-    /// offset. The segment loader checks this batch against the pinned rows.
-    pub fn import_support(&mut self, name: &str) -> std::result::Result<Vec<Checked>, Error> {
-        self.load_support(name).map_err(|e| *e)
-    }
-
-    fn load_support(&mut self, name: &str) -> Result<Vec<Checked>> {
+    /// Reconstruct one deterministic generated installation.
+    pub(super) fn load_support(&mut self, name: &str) -> Result<Vec<Checked>> {
         let mut state = self.tactics.take().unwrap_or_default();
         self.sync_tactics_env(&mut state)?;
         match name {
@@ -111,6 +109,7 @@ impl Module {
             _ => return Err("unexpected installation".into()),
         }
         let mut batch = Vec::new();
+        let first = self.count as u32;
         for d in state.pending.drain(..) {
             if let k::Decl::IndBlock(b) = d {
                 let block = decreases::import_ind_block(self.db.get_mut(), &b)?;
@@ -120,19 +119,64 @@ impl Module {
                 let decl = term(self.db.get_mut(), &d)?;
                 let id = self.db.get_mut().add(0, decl, GAS)?;
                 self.count = id as usize + 1;
-                if let Decl::Def(_, body) = decl {
-                    self.definitions.resize(id as usize, None);
-                    self.definitions.push(Some(body));
-                }
+                if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
                 batch.push(Checked::Term(CheckedTerm { decl, univ_params: 0 }));
             }
         }
-        self.derivations.pending.extend(batch.iter().cloned());
+        self.derivations.append(first, &mut batch.clone());
         self.tactics = Some(state);
         Ok(batch)
     }
 
+    /// A slot was filled after later ones. Copies of the prefix have to follow.
+    pub(super) fn arrived_late(&mut self, slot: u32) {
+        self.late.push(slot);
+        if let Some(state) = &mut self.tactics {
+            state.assumptions.take();
+            state.live.take();
+        }
+    }
+
+    /// Add a slot to a copy of the checked prefix. Returns the next slot.
+    pub(super) fn mirror(&self, db: &mut k1_arena::Arena, id: u32) -> k::Result<u32> {
+        if self.is_vacant(id) { db.leave(id + 1); return Ok(id + 1) }
+        replay(db, &self.entry(id)?)
+    }
+
+    /// A disposable copy of the checked prefix.
+    pub(super) fn replica(&self) -> k::Result<k1_arena::Arena> {
+        let mut db = k1_arena::Arena::new(self.intern);
+        let mut id = 0;
+        while id < self.count as u32 { id = self.mirror(&mut db, id)?; }
+        Ok(db)
+    }
+
     pub(super) fn sync_tactics_env(&self, state: &mut State) -> Result<()> {
+        // The fast kernel has checked each definition and checks the finished
+        // proof. Tactics can work without a body that takes long here, and
+        // without what needs such a body to check. Code with its proof always
+        // takes long, and no tactic opens it.
+        let native = self.names.imported("native::native", "Native");
+        let add = |id, add: &mut dyn FnMut(&k::Decl, u64) -> k::Result<std::ops::Range<u32>>| -> Result<()> {
+            let entry = self.entry(id)?;
+            let univ_params = match &entry {
+                k::Decl::Def { univ_params, .. } | k::Decl::Axiom { univ_params, .. } => *univ_params,
+                _ => { add(&entry, GAS)?; return Ok(()) }
+            };
+            let (k::Decl::Def { ty, .. } | k::Decl::Axiom { ty, .. }) = &entry else { unreachable!() };
+            let code = native.is_some() && matches!(**ty.spine().0, k::Node::Const(id, _) if Some(id) == native);
+            if !code && add(&entry, VIEW_GAS).is_ok() { return Ok(()) }
+            let (k::Decl::Def { ty, .. } | k::Decl::Axiom { ty, .. }) = entry else { unreachable!() };
+            if add(&k::Decl::Axiom { univ_params, ty }, GAS).is_ok() { return Ok(()) }
+            // Even its type needs one. Proofs that name it aren't found.
+            let ty = k::Node::Unit(k::LevelExpr::zero()).expr();
+            add(&k::Decl::Axiom { univ_params, ty }, GAS)?;
+            Ok(())
+        };
+        for &id in &self.late[state.late..] {
+            if (id as usize) < state.env.len() && state.env.is_vacant(id) { add(id, &mut |d, gas| state.env.fill(id, d, gas))?; }
+        }
+        state.late = self.late.len();
         while state.env.len() < self.count {
             let id = state.env.len() as u32;
             // Producers distinguish their sealed theorems from axioms
@@ -143,21 +187,10 @@ impl Module {
                 NatArithLemmas::install(&mut state.env)?;
             } else if state.decreases.as_ref().is_some_and(|d| d.acc == id) {
                 state.env.add(&decreases::acc_decl(), GAS)?;
+            } else if self.is_vacant(id) {
+                state.env.leave(id as usize + 1);
             } else {
-                let entry = self.entry(id)?;
-                match state.env.add(&entry, GAS) {
-                    // The fast kernel has checked this definition and checks
-                    // the finished proof. Tactics can work without its body.
-                    Err(k::Error::Fuel) => {
-                        let (k::Decl::Def { univ_params, ty, .. } | k::Decl::Axiom { univ_params, ty }) = entry else { return Err(k::Error::Fuel.into()) };
-                        if state.env.add(&k::Decl::Axiom { univ_params, ty }, GAS) == Err(k::Error::Fuel) {
-                            // Even the claim takes this kernel too long. Leave
-                            // the name out of reach of tactics.
-                            state.env.add(&k::Decl::Axiom { univ_params, ty: k::Node::Nat.expr() }, GAS)?;
-                        }
-                    }
-                    added => { added?; }
-                }
+                add(id, &mut |d, gas| state.env.add(d, gas))?;
             }
         }
         Ok(())
@@ -168,15 +201,21 @@ impl Module {
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>) -> Result<()> {
         // A decreases declaration already synchronized and staged its own
         // arithmetic. Never start a second transaction on its failure.
-        if matches!(ast[root].kind.item, Item::Namespace(..))
-            || decreases::measure_for(ast,root).is_some() { return Err(original) }
+        if decreases::measure_for(ast,root).is_some() { return Err(original) }
         // The proof was found and was too long. Finding it again won't help.
         if original.resource && original.message == LONG_CERTIFICATE { return Err(original) }
+        // It starts again anyway, with what it asked for.
+        if self.settled().is_err() { return Err(original) }
         let cold = self.operations().is_none() && original.message == MISSING_ARITHMETIC;
         let (by, omega, order) = requested(ast, ast[root].span, cold);
         let span = ast[root].span;
-        let loops = ast.syntax.iter().any(|item| matches!(*item, s::Surface::LoopMeasure(id,_)
-            if ast[id].span.start >= span.start && ast[id].span.end <= span.end));
+        let within = |at: Span| at.start >= span.start && at.end <= span.end;
+        let loops = ast.syntax.iter().any(|item| match *item {
+            s::Surface::LoopMeasure(id, _) => within(ast[id].span),
+            s::Surface::Index(id) => within(ast[id].span),
+            _ => false,
+        });
+        let loops = loops || ast.stmts.iter().any(|s| matches!(s.kind, s::Stmt::While(..)) && within(s.span));
         // Install arithmetic so an unfinished proof can still show its goal.
         let hole = cold && ast.exprs.iter().any(|n| matches!(n.kind, X::Hole(Some(_)))
             && n.span.start >= span.start && n.span.end <= span.end);
@@ -184,13 +223,12 @@ impl Module {
         if !by && original.message != hooks::SYNC { return Err(original) }
         let mut state = self.tactics.take().unwrap_or_default();
         let new_omega = omega && state.omega.is_none();
-        let new_acc = loops && state.decreases.is_none();
         let new_order = order && state.order.is_none();
         state.use_order = order;
         state.dispatching = true;
         let prepared = (|| -> Result<()> {
             self.sync_tactics_env(&mut state)?;
-            Self::stage(&mut state, new_omega, new_acc, new_order)?;
+            Self::stage(&mut state, new_omega, false, new_order)?;
             Ok(())
         })();
         self.tactics = Some(state);
@@ -202,28 +240,24 @@ impl Module {
         let state = self.tactics.as_mut().unwrap();
         state.use_order = false;
         state.dispatching = false;
-        if result.is_err() && (new_omega || new_order || new_acc) {
-            state.env = k::Env::default();
+        if result.is_err() && (new_omega || new_order) {
+            state.env.truncate(self.count);
             state.pending.clear();
-            if new_omega { state.omega = None }
+            if new_omega { state.omega = None; state.ring = Default::default() }
             if new_order { state.order = None }
-            if new_acc { state.decreases = None }
         }
         result
     }
 
     #[cold]
-    pub(super) fn publish(&mut self, params: u16, decl: &Checked, fuel: u64,
+    /// Add a declaration after the helpers and loops it uses, or nothing.
+    pub(super) fn publish(&mut self, params: u16, before: &[Decl], decl: &Checked, fuel: u64,
         accept: &mut dyn FnMut(Checked)) -> k::Result<std::ops::Range<u32>> {
         // A published arena prefix cannot be rewound. Preflight the entire
         // batch in a disposable arena before touching the checked prefix.
-        let mut db = k1_arena::Arena::new(self.intern);
-        let mut id = 0;
-        while id < self.count as u32 {
-            id = replay(&mut db, &self.entry(id)?)?;
-        }
+        let mut db = self.replica()?;
         let mut inputs = vec![];
-        for d in &self.tactics.as_ref().unwrap().pending {
+        for d in self.tactics.iter().flat_map(|s| &s.pending) {
             replay(&mut db, d)?;
             inputs.push(if let k::Decl::IndBlock(b) = d {
                 Checked::Block(decreases::import_ind_block(self.db.get_mut(),b).map_err(|_| k::Error::InvalidBlock)?)
@@ -231,18 +265,18 @@ impl Module {
                 Checked::Term(CheckedTerm { decl: term(self.db.get_mut(),d)?, univ_params: 0 })
             });
         }
+        let helpers = inputs.len();
+        inputs.extend(before.iter().map(|&decl| Checked::Term(CheckedTerm { decl, univ_params: params })));
+        for input in &inputs[helpers..] { replay(&mut db, &self.reference_input(input,params)?)?; }
         replay(&mut db, &self.reference_input(decl,params)?)?;
         for input in &inputs {
-            let d = match input {
+            let (d, params) = match input {
                 Checked::Block(b) => { self.db.get_mut().add_ind(b,GAS)?; continue }
-                Checked::Term(t) => t.decl,
+                Checked::Term(t) => (t.decl, t.univ_params),
                 _ => unreachable!(),
             };
-            let id = self.db.get_mut().add(0, d, GAS)?;
-            if let Decl::Def(_, body) = d {
-                self.definitions.resize(id as usize, None);
-                self.definitions.push(Some(body));
-            }
+            let id = self.db.get_mut().add(params, d, GAS.max(fuel))?;
+            if let Decl::Def(_, body) = d { self.unfolds(id, body); }
         }
         let range = match decl {
             Checked::Term(d) => {
@@ -252,7 +286,7 @@ impl Module {
             Checked::Block(b) => self.db.get_mut().add_ind(b,GAS)?,
             Checked::Coind(b) => self.db.get_mut().add_coind(b,GAS)?,
         };
-        self.tactics.as_mut().unwrap().pending.clear();
+        if let Some(s) = &mut self.tactics { s.pending.clear() }
         inputs.into_iter().for_each(accept);
         Ok(range)
     }
@@ -269,55 +303,52 @@ pub(super) fn term(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<Decl> {
     })
 }
 
-pub(super) fn replay(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<u32> {
-    use k1_arena::check::{CtorDecl, FieldDecl, IndDecl};
-    fn list(db: &mut k1_arena::Arena, xs: &[k::Expr]) -> k::Result<Vec<k1_arena::ExprId>> {
-        xs.iter().map(|x| db.import(x)).collect()
+/// Bring a declaration into the arena, with other slots for its constants.
+pub(super) fn input(db: &mut k1_arena::Arena, d: &k::Decl, slot: &mut dyn FnMut(u32) -> k::Result<u32>) -> k::Result<Checked> {
+    use k1_arena::{ExprId, check::{CtorDecl, FieldDecl, IndDecl}};
+    type Slot<'a> = &'a mut dyn FnMut(u32) -> k::Result<u32>;
+    fn list(db: &mut k1_arena::Arena, xs: &[k::Expr], slot: Slot<'_>) -> k::Result<Vec<ExprId>> {
+        xs.iter().map(|x| db.import_at(x, slot)).collect()
     }
-    fn fields(db: &mut k1_arena::Arena, fs: &[k::FieldDecl]) -> k::Result<Vec<FieldDecl>> {
+    fn fields(db: &mut k1_arena::Arena, fs: &[k::FieldDecl], slot: Slot<'_>) -> k::Result<Vec<FieldDecl>> {
         fs.iter().map(|f| Ok(match f {
-            k::FieldDecl::Plain(t) => FieldDecl::Plain(db.import(t)?),
+            k::FieldDecl::Plain(t) => FieldDecl::Plain(db.import_at(t, slot)?),
             k::FieldDecl::Rec { member,tele,indices } => FieldDecl::Rec {
-                member: *member, tele: list(db,tele)?, indices: list(db,indices)?,
+                member: *member, tele: list(db,tele,slot)?, indices: list(db,indices,slot)?,
             },
         })).collect()
     }
     Ok(match d {
-        k::Decl::Axiom { univ_params,.. } | k::Decl::Def { univ_params,.. } => {
-            let t = term(db,d)?;
-            // Declarations before this one can have certificates.
-            db.add(*univ_params,t,CERTIFICATE_GAS)? + 1
+        k::Decl::Axiom { univ_params, ty } => Checked::Term(CheckedTerm { decl: Decl::Axiom(db.import_at(ty, slot)?), univ_params: *univ_params }),
+        k::Decl::Def { univ_params, ty, body, reducible } => {
+            let (t, b) = (db.import_at(ty, slot)?, db.import_at(body, slot)?);
+            Checked::Term(CheckedTerm { decl: if *reducible { Decl::Def(t, b) } else { Decl::Theorem(t, b) }, univ_params: *univ_params })
         }
-        k::Decl::CoInd(b) => {
-            let block = CoIndDecl { univ_params: b.univ_params, params: list(db,&b.params)?,
-                indices: list(db,&b.indices)?, sort: b.sort.clone(), fields: fields(db,&b.fields)? };
-            db.add_coind(&block,GAS)?.end
-        }
+        k::Decl::CoInd(b) => Checked::Coind(Box::new(CoIndDecl { univ_params: b.univ_params, params: list(db,&b.params,slot)?,
+            indices: list(db,&b.indices,slot)?, sort: b.sort.clone(), fields: fields(db,&b.fields,slot)? })),
         k::Decl::IndBlock(b) => {
-            let mut block = IndBlock { eta: b.eta, univ_params: b.univ_params, params: list(db,&b.params)?, members: vec![] };
+            let mut block = IndBlock { eta: b.eta, univ_params: b.univ_params, params: list(db,&b.params,slot)?, members: vec![] };
             for m in &b.members {
                 let mut ctors = vec![];
                 for c in &m.ctors {
-                    ctors.push(CtorDecl { fields: fields(db,&c.fields)?, result_indices: list(db,&c.result_indices)? });
+                    ctors.push(CtorDecl { fields: fields(db,&c.fields,slot)?, result_indices: list(db,&c.result_indices,slot)? });
                 }
-                block.members.push(IndDecl { indices: list(db,&m.indices)?, sort: m.sort.clone(), ctors });
+                block.members.push(IndDecl { indices: list(db,&m.indices,slot)?, sort: m.sort.clone(), ctors });
             }
-            db.add_ind(&block,GAS)?.end
+            Checked::Block(block)
         }
     })
 }
 
-impl Elab<'_, '_> {
-    pub(super) fn nat_operation(&mut self, i: usize, a: Index, b: Index, d: usize) -> Result<(E,E)> {
-        let ops = self.module.operations().ok_or(MISSING_ARITHMETIC)?;
-        let x = self.check(a, E::NAT, d)?;
-        let y = self.check(b, E::NAT, d)?;
-        let op = self.a.put(Global(ops[i],0))?;
-        let f = self.a.put(App(op,x))?;
-        let ty = if i < 2 { E::NAT } else { self.a.put(Sort(0))? };
-        Ok((self.a.put(App(f,y))?,ty))
-    }
+pub(super) fn replay(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<u32> {
+    Ok(match input(db, d, &mut Ok)? {
+        // Declarations before this one can have certificates.
+        Checked::Term(t) => db.add(t.univ_params,t.decl,CERTIFICATE_GAS)? + 1,
+        Checked::Coind(b) => db.add_coind(&b,GAS)?.end,
+        Checked::Block(b) => db.add_ind(&b,GAS)?.end,
+    })
 }
+
 // Parser nodes are emitted in closing-token order. Inspect only this
 // declaration, including nested proofs, before elaborating its signature.
 pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,bool) {
@@ -325,6 +356,12 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
     let mut rewrite = false;
     let mut requested = (false,false);
     let start = ast.exprs.partition_point(|n| n.span.end <= span.start);
+    let mut need = |name: &str| match name {
+        "omega" | "cutsat" | "le_unique" | "ring" | "abel" | "ground" => requested.0 = true,
+        "rw_then" | "rewrite" => rewrite = true,
+        "linarith_chain" | "linarith" => requested.1 = true,
+        _ => {}
+    };
     ast.exprs[start..].iter().take_while(|n| n.span.end <= span.end).for_each(|n| {
         let mut i = match n.kind {
             X::By(i) => i,
@@ -336,12 +373,7 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
                     let name = ast[p[0].kind];
                     if !matches!(name, "defer" | "apply") {
                         by = true;
-                        match name {
-                            "omega" | "cutsat" | "le_unique" | "ground" => requested.0 = true,
-                            "rw_then" | "rewrite" => rewrite = true,
-                            "calc" | "linarith_chain" | "linarith" | "ring" | "abel" => requested.1 = true,
-                            _ => {}
-                        }
+                        need(name);
                     }
                 }
                 return;
@@ -354,12 +386,7 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
             let name = ast[p[0].kind];
             if !matches!(name, "defer" | "apply") {
                 by = true;
-                match name {
-                    "omega" | "cutsat" | "le_unique" | "ground" => requested.0 = true,
-                    "rw_then" | "rewrite" => rewrite = true,
-                    "calc" | "linarith_chain" | "linarith" | "ring" | "abel" => requested.1 = true,
-                    _ => {}
-                }
+                need(name);
             }
         } else {
             by = true;
@@ -372,15 +399,112 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
         .any(|n| matches!(&n.kind, X::Path(p) if p.last().is_some_and(|n| ast[n.kind] == "iLe"))) {
         requested.0 = true;
     }
-    if requested.0 && ast.exprs[start..].iter().take_while(|n| n.span.end <= span.end)
-        .any(|n| matches!(&n.kind, X::Path(p) if p.last().is_some_and(|n| ast[n.kind] == "rSame"))) {
-        requested.1 = true;
-    }
     (by, requested.0, requested.1)
 }
 
-// Only translate a computational predecessor. In particular, a declaration
-// called pred supplies no evidence that it computes truncated subtraction.
+/// The terms that linear arithmetic can't read, as unknown numbers. Two of
+/// them are the same number if they are convertible.
+pub(super) struct Atoms<'a> {
+    env: &'a k::Env,
+    laws: &'a heather_k1_omega::NatArithLemmas,
+    universes: u16,
+    ctx: &'a [k::Expr],
+    fuel: k::Fuel,
+    /// Each reduced term, and how it was first written.
+    found: Vec<(k::Expr, k::Expr)>,
+}
+
+/// Unknown `i` is `Const(FIRST - i)` until their number is known.
+const FIRST: u32 = u32::MAX;
+
+impl<'a> Atoms<'a> {
+    pub fn new(env: &'a k::Env, laws: &'a heather_k1_omega::NatArithLemmas, universes: u16, ctx: &'a [k::Expr]) -> Self {
+        Self { env, laws, universes, ctx, fuel: k::Fuel::new(GAS), found: vec![] }
+    }
+
+    pub fn relation(&mut self, t: &k::Expr) -> k::Result<k::Expr> {
+        use k::Node::*;
+        Ok(match &**t {
+            Pi(p, never) => Pi(self.relation(p)?, never.clone()).expr(),
+            Id(ty, a, b) => Id(ty.clone(), self.number(a)?, self.number(b)?).expr(),
+            Empty(_) => t.clone(),
+            App(f, b) if let App(f, a) = &**f && matches!(**f, Const(i, _) if i == self.laws.lt || i == self.laws.le) =>
+                f.apps([self.number(a)?, self.number(b)?]),
+            _ => return Err(k::Error::Mismatch),
+        })
+    }
+
+    fn number(&mut self, t: &k::Expr) -> k::Result<k::Expr> {
+        self.fuel.enter()?;
+        let known = match self.linear(t)? {
+            Some(x) => x,
+            None => {
+                let reduced = self.env.whnf_in(self.universes, self.ctx, t, GAS)?;
+                let reduced = predecessors(&reduced, self.env, &mut self.fuel)?;
+                match if reduced == *t { None } else { self.linear(&reduced)? } {
+                    Some(x) => x,
+                    None => {
+                        let i = self.found.iter().position(|(r, _)| *r == reduced).or_else(|| self.convertible(&reduced)).unwrap_or_else(|| {
+                            self.found.push((reduced, t.clone()));
+                            self.found.len() - 1
+                        });
+                        k::Node::Const(FIRST - i as u32, vec![]).expr()
+                    }
+                }
+            }
+        };
+        self.fuel.leave();
+        Ok(known)
+    }
+
+    /// A known term with equal arguments. Give up on a hard comparison.
+    fn convertible(&self, t: &k::Expr) -> Option<usize> {
+        let head = t.spine().0.clone();
+        let close = |t: &k::Expr| self.ctx.iter().rev().fold(t.clone(), |b, a| k::Node::Lam(a.clone(), b).expr());
+        self.found.iter().position(|(r, _)| *r.spine().0 == head
+            && self.env.def_eq(self.universes, &close(r), &close(t), 100_000) == Ok(true))
+    }
+
+    fn linear(&mut self, t: &k::Expr) -> k::Result<Option<k::Expr>> {
+        use k::Node::*;
+        let constant = |x: &k::Expr| {
+            let mut x = x;
+            while let Succ(y) = &**x { x = y }
+            matches!(**x, Zero | NatLit(_))
+        };
+        Ok(Some(match &**t {
+            Zero | NatLit(_) => t.clone(),
+            Succ(x) => Succ(self.number(x)?).expr(),
+            App(f, b) if let App(f, a) = &**f && matches!(**f, Const(i, _) if i == self.laws.add
+                || i == self.laws.mul && (constant(a) || constant(b))) => f.apps([self.number(a)?, self.number(b)?]),
+            App(f, a) if let ElimNat(_, _, _, b) = &**f && heather_k1_omega::nat_sub(a.clone(), b.clone()) == *t =>
+                heather_k1_omega::nat_sub(self.number(a)?, self.number(b)?),
+            // An addition that reduction unfolded, and that is stuck on `n`.
+            ElimNat(_, base, step, n) if matches!(&**step, Lam(_, x) if matches!(&**x, Lam(_, x)
+                if matches!(&**x, Succ(x) if matches!(**x, Var(0))))) =>
+                Const(self.laws.add, vec![]).expr().apps([self.number(n)?, self.number(base)?]),
+            _ => return Ok(None),
+        }))
+    }
+
+    /// The unknowns, the telescope of them and the hypotheses, and the goal.
+    pub fn telescope(self, hyps: Vec<k::Expr>, goal: k::Expr) -> k::Result<(Vec<k::Expr>, Vec<k::Expr>, k::Expr)> {
+        fn bind(t: &k::Expr, n: usize, depth: usize) -> k::Result<k::Expr> {
+            if let k::Node::Const(id, _) = **t && let i = (FIRST - id) as usize && i < n {
+                return Ok(k::Node::Var((depth + n - 1 - i) as u32).expr());
+            }
+            Ok(t.map(&mut (), |_, x, d| bind(x, n, depth + d as usize), |_, l| Ok(l.clone()))?.expr())
+        }
+        let n = self.found.len();
+        let mut telescope = vec![k::Node::Nat.expr(); n];
+        for (i, h) in hyps.iter().enumerate() { telescope.push(bind(h, n, i)?); }
+        let goal = bind(&goal, n, hyps.len())?;
+        Ok((self.found.into_iter().map(|(_, t)| t).collect(), telescope, goal))
+    }
+}
+
+// Translate the predecessor and truncated subtraction by what they compute.
+// A declaration's name supplies no evidence of that.
 pub(super) fn predecessors(t: &k::Expr, env: &k::Env, fuel: &mut k::Fuel) -> k::Result<k::Expr> {
     use k::Node::*;
     let is_pred = |f: &k::Expr| {
@@ -391,10 +515,25 @@ pub(super) fn predecessors(t: &k::Expr, env: &k::Env, fuel: &mut k::Fuel) -> k::
         let sub = heather_k1_omega::nat_sub(Var(0).expr(), NatLit(1).expr());
         env.def_eq(0, f, &Lam(Nat.expr(), sub).expr(), 10_000).unwrap_or(false)
     };
+    let is_sub = |f: &k::Expr| {
+        let Const(id, ls) = &**f else { return false };
+        let Ok(entry) = env.decl(*id) else { return false };
+        if !ls.is_empty() || !matches!(&entry.kind, k::Kind::Def(body)
+            if matches!(&**body, Lam(_, b) if matches!(&**b, Lam(_, b)
+                if matches!(&**b, App(f, _) if matches!(**f, ElimNat(..)))))) { return false }
+        let sub = heather_k1_omega::nat_sub(Var(1).expr(), Var(0).expr());
+        env.def_eq(0, f, &Lam(Nat.expr(), Lam(Nat.expr(), sub).expr()).expr(), 10_000).unwrap_or(false)
+    };
     fuel.tick()?;
     fuel.enter()?;
     let t = match &**t {
+        App(f, y) if let App(f, x) = &**f && is_sub(f) =>
+            heather_k1_omega::nat_sub(predecessors(x, env, fuel)?, predecessors(y, env, fuel)?),
         App(f, x) if is_pred(f) =>
+            heather_k1_omega::nat_sub(predecessors(x, env, fuel)?, NatLit(1).expr()),
+        // `x - 1`, as the elaborator writes it.
+        ElimNat(_, base, step, x) if matches!(**base, Zero | NatLit(0))
+            && matches!(&**step, Lam(_, b) if matches!(&**b, Lam(_, b) if matches!(**b, Var(1)))) =>
             heather_k1_omega::nat_sub(predecessors(x, env, fuel)?, NatLit(1).expr()),
         App(..) | Id(..) | Succ(_) | Pi(..) =>
             t.map(fuel, |f, x, _| predecessors(x, env, f), |_, l| Ok(l.clone()))?.expr(),

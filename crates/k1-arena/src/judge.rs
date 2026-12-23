@@ -83,12 +83,13 @@ impl Checker<'_> {
     pub(super) fn infer_value(&mut self, e: E) -> Result<T> {
         self.f.tick()?;
         let n = self.db.node(e);
-        let cache = n.loose_bvars == 0 && n.tag.arity() > 0;
-        if cache && let Some(&t) = self.vm.inferred.get(&e) { return Ok(t); }
+        let cache = n.tag.arity() > 0;
+        let key = (e, if n.loose_bvars == 0 { self.vm.root(0) } else { self.vm.env() });
+        if cache && let Some(&t) = self.vm.inferred.get(&key) { return Ok(t); }
         self.f.enter()?;
         let t = self.infer_node(n)?;
         self.f.leave();
-        if cache { self.vm.inferred.insert(e, t); }
+        if cache { self.vm.inferred.insert(key, t); }
         Ok(t)
     }
 
@@ -366,12 +367,19 @@ impl Checker<'_> {
             let (_, cod, env) = self.expect_bind(tail, Pi)?;
             tail = self.close(cod, env, arg)?;
         }
+        // A field that is written out is compared as it is written. Its
+        // projection would have to be evaluated.
+        let made = [self.as_made(x, id + 1)?, self.as_made(y, id + 1)?];
         for j in 0..fields {
             self.f.charge(args.len() + 1)?;
             let (dom, cod, env) = self.expect_bind(tail, Pi)?;
             let mut proj = self.vm.done(Val::Const(id + 2 + j as u32, ls))?;
             for &arg in args { proj = self.vm.apply(proj, arg)?; }
-            let (l, r) = (self.vm.apply(proj, x)?, self.vm.apply(proj, y)?);
+            let field = |k: &mut Self, i: usize, of: T| match &made[i] {
+                Some(xs) => xs.get(args.len() + j).copied().ok_or(Error::InvalidBlock),
+                None => k.vm.apply(proj, of),
+            };
+            let (l, r) = (field(self, 0, x)?, field(self, 1, y)?);
             if !self.same_term(l, r, dom)? { return Ok(false); }
             tail = self.close(cod, env, l)?;
         }

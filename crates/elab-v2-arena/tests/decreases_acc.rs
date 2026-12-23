@@ -268,29 +268,6 @@ fn decreases_rollback_preserves_prior_omega_and_module_state() {
 }
 
 #[test]
-fn while_decreasing_replays_live_slots() {
-    let ast = parse_file("
-        fn count(mut x: Nat) -> Nat {
-            var total := 0;
-            while x > 0 decreasing x {
-                x = x - 1;
-                total = Succ(total);
-            }
-            total
-        }
-        theorem empty: count(0) == 0 = Refl();
-        theorem three: count(3) == 3 = Refl();
-    ");
-    assert!(ast.errors.is_empty(), "{:?}",ast.errors);
-    let mut m = Module::default();
-    let mut batch = vec![];
-    m.extend_with(&ast, |d| batch.push(d)).unwrap();
-    let decls = m.reference_batch(0,&batch).unwrap();
-    let bytes = wire::encode(&decls).unwrap();
-    assert_eq!(wire::replay(&bytes,wire::Limits::default()).unwrap().len(),m.len());
-}
-
-#[test]
 fn unfolding_is_usable_on_open_arguments_without_axioms() {
     let ast = parse_file("
         inductive Bool { False, True }
@@ -308,7 +285,8 @@ fn unfolding_is_usable_on_open_arguments_without_axioms() {
     let mut m = Module::default();
     let mut batch = vec![];
     m.extend_with(&ast, |d| batch.push(d)).unwrap();
-    assert_eq!(m.lookup("build_eq"),m.lookup("build").map(|i| i+1));
+    // `build#agrees` comes between.
+    assert_eq!(m.lookup("build_eq"),m.lookup("build").map(|i| i+2));
     let decls = m.reference_batch(0,&batch).unwrap();
     assert!(!decls.iter().any(|d| matches!(d,heather_k1::Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
@@ -316,45 +294,17 @@ fn unfolding_is_usable_on_open_arguments_without_axioms() {
 }
 
 #[test]
-fn failed_while_and_equation_collision_are_atomic() {
+fn an_equation_collision_is_atomic() {
     let mut m = Module::default();
     m.extend(&parse_file("fn keep_eq -> Nat { 0 }")).unwrap();
     let before = m.len();
-    let bad = parse_file("fn bad(mut n: Nat) -> Nat {
-        while n != 0 decreasing n { n = Succ(n); } n
-    }");
     let mut batch = vec![];
-    let err = m.extend_with(&bad,|d| batch.push(d)).unwrap_err();
-    assert!(err.message.contains("while decrease proof failed"),"{err:?}");
     let dup = parse_file("fn keep(n: Nat) -> Nat decreases n { n }");
     let err = m.extend_with(&dup,|d| batch.push(d)).unwrap_err();
     assert!(err.message.contains("generates the equation `keep_eq`"),"{err:?}");
     assert!(batch.is_empty());
     assert_eq!(m.len(),before);
     assert!(m.lookup("keep#step").is_none());
-    m.extend(&parse_file("fn bad(mut n: Nat) -> Nat {
-        while 0 < n decreases n { n = n - 1; } n
-    } theorem ok: bad(2) == 0 = Refl();")).unwrap();
-}
-
-#[test]
-fn boolean_guard_stops_before_measure_zero() {
-    let src = "
-        inductive Bool { True, False }
-        fn more(n: Nat) -> Bool {
-            match n { Zero => False, Succ(k) => match k { Zero => False, Succ(j) => True } }
-        }
-        fn shrink(n: Nat) -> Nat {
-            var x := n;
-            while more(x) decreasing x {
-                x = match x { Zero => 0, Succ(k) => k };
-            }
-            x
-        }
-        theorem stops: shrink(3) == 1 = Refl();
-    ";
-    let mut m = Module::default();
-    m.extend(&parse_file(src)).unwrap();
 }
 
 #[test]
@@ -381,39 +331,11 @@ fn equation_failure_does_not_publish_the_step_or_prelude() {
 }
 
 #[test]
-fn header_and_for_capture_shadow_recursive_name() {
+fn a_parameter_hides_the_recursive_name() {
     let ast = parse_file("
         fn f(f: Nat, n: Nat) -> Nat decreases n { f }
-        fn count(n: Nat) -> Nat decreases n {
-            match n {
-                Zero => 1,
-                Succ(k) => {
-                    var x := 0;
-                    for count(k) |count| { x = Succ(count); }
-                    x
-                }
-            }
-        }
         theorem parameter: f(7, 0) == 7 = Refl();
     ");
     assert!(ast.errors.is_empty(), "{:?}", ast.errors);
     Module::default().extend(&ast).unwrap();
-}
-
-#[test]
-fn recursive_references_in_loop_children_are_checked() {
-    for stmt in [
-        "while f > 0 decreasing x { x = x - 1; }",
-        "while x > 0 decreasing f { x = x - 1; }",
-        "while x > 0 decreasing x { x = f; }",
-        "for f |f| { x = f; }",
-        "for n |i| { x = f; }",
-        "for n |f| { x = f; } x = f;",
-    ] {
-        let src = format!("fn f(n: Nat) -> Nat decreases n {{ var x := n; {stmt} x }}");
-        let ast = parse_file(&src);
-        assert!(ast.errors.is_empty(), "{:?}", ast.errors);
-        let err = Module::default().extend(&ast).unwrap_err();
-        assert!(err.message.contains("must be directly called"), "{stmt}: {err:?}");
-    }
 }

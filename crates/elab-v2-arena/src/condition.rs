@@ -1,0 +1,809 @@
+//! The condition of an `if` or `while`. It is a `Bool`, or a proposition with
+//! a `Decide` instance, or several of these joined by `!`, `&&` and `||`.
+//! Each arm can use what the condition told: the proposition or its negation,
+//! taken apart where it is a compound.
+use super::*;
+
+const HOME: &str = "std::core::condition";
+const BOOL: &str = "std::core::bool";
+
+#[derive(Clone)]
+enum Shape {
+    /// A `Bool`, which claims that it is `true`.
+    Bit,
+    /// A proposition decided by an instance.
+    Claim,
+    Not(Box<Condition>),
+    And(Box<Condition>, Box<Condition>),
+    Or(Box<Condition>, Box<Condition>),
+    /// `a && b` (or `a || b`, if false) where `b` uses what `a` says when it is
+    /// true (false). `b` is under a proof that `a`'s bit has that value.
+    Then(Box<Condition>, Box<Condition>, bool),
+}
+
+impl Condition {
+    pub(super) fn is_bit(&self) -> bool { matches!(self.shape, Shape::Bit) }
+
+    /// The computed answer, and its type.
+    pub(super) fn answer(&self) -> (E, E) { (self.bit, self.bool) }
+}
+
+#[derive(Clone)]
+pub(super) struct Condition {
+    /// The computed answer, and its type.
+    bit: E,
+    bool: E,
+    shape: Shape,
+    /// The proposition and its `Decide` dictionary. A plain `Bool` works
+    /// without the library, so it leaves them out.
+    claim: Option<(E, E)>,
+}
+
+impl Module {
+    /// The library names that conditions use, given the tokens of a file. A
+    /// driver that loads imports on demand can load them together.
+    pub fn condition_names<'a>(has: impl Fn(&str) -> bool + 'a) -> impl Iterator<Item = &'static str> + 'a {
+        [
+            (&["if", "while"][..], &["Decide", "Condition::bit", "Condition::yes", "Condition::no", "Condition::is_false",
+                "Nat::le_decide", "Nat::eq_decide"][..]),
+            (&["&&"], &["Condition::also", "Condition::also_left", "Condition::also_right", "Condition::is_false"]),
+            (&["||"], &["Condition::unless", "Condition::unless_left", "Condition::unless_right", "Condition::is_false"]),
+            (&["while", "for"], &["Loop::run", "MkPair"]),
+            (&["while"], &["sub"]),
+            (&["while"], &["Loop::repeat", "Loop::repeat_unfold", "Loop::repeat_next", "Condition::positive_if", "Condition::positive_unless"]),
+            (&["mut"], &["Pair", "MkPair"]),
+            (&["for"], &["Loop::count", "Loop::count_unfold", "Loop::count_next", "Loop::count_by", "Loop::count_by_unfold", "Loop::count_by_next", "Operator::Count", "Nat::le_decide", "Loop::each", "Loop::each_unfold", "List"]),
+            (&["!", "!="], &["Bool::not", "Condition::not", "Condition::not_not"]),
+            (&["&&"], &["Bool::and", "Condition::and", "Condition::left", "Condition::right", "Condition::not_both", "Or"]),
+            (&["||"], &["Or", "Bool::or", "Condition::or", "Condition::not_left", "Condition::not_right"]),
+            (&["-"], &["sub"]),
+        ].into_iter().filter(move |(tokens, _)| tokens.iter().any(|t| has(t))).flat_map(|(_, names)| names.iter().copied())
+    }
+
+    /// The other library names that this crate looks up by text. Without one of
+    /// them, what it is for stops working or `omega` finds less, in silence.
+    pub fn library_names() -> impl Iterator<Item = String> {
+        let classes = operators::OPERATORS.iter().map(|o| o.1).chain(["Literal", "Position", "Index", "Store", "Count"]);
+        classes.map(|class| format!("Operator::{class}")).chain([
+            "Bool", "And", "Or", "Exists", "Not", "sub", "div", "mod", "mul", "pow", "le_of_leb", "Nat::large_power", "Nat::power_gap",
+            "BitVec::toNat", "BitVec::ofNat", "Word::literal_value",
+        ].map(str::to_owned))
+    }
+}
+
+/// The expressions directly inside an expression, and its statements.
+pub(super) fn parts(ast: &s::Ast<'_>, i: Index, out: &mut Vec<Index>, stmts: &mut Vec<s::StmtId>) {
+    match &ast[i].kind {
+        X::Group(x) | X::Unary(_, x) | X::Project(x, _) | X::Try(x) | X::By(x) | X::Lambda(_, x) => out.push(*x),
+        X::Binary(_, a, b) => out.extend([*a, *b]),
+        X::Tuple(xs) => out.extend(xs),
+        X::Generic(f, args, _) | X::Call(f, args) => {
+            out.push(*f);
+            out.extend(args.iter().map(|a| a.kind.value));
+        }
+        X::Universes(f, xs) => { out.push(*f); out.extend(xs) }
+        X::If { cond, yes, no, .. } => out.extend([*cond, *yes, *no]),
+        X::Match(x, _, motive, arms) => {
+            out.push(*x);
+            out.extend(motive);
+            out.extend(arms.iter().map(|a| a.kind.body));
+        }
+        X::Corec { init, fields, .. } => {
+            out.push(*init);
+            out.extend(fields.iter().map(|f| f.kind.value));
+        }
+        X::Block(ss, tail) => {
+            for &id in ss {
+                stmts.push(id);
+                out.extend(decreases::loop_measure(ast, id));
+                match ast[id].kind {
+                    s::Stmt::Bind { value, .. } => out.push(value),
+                    s::Stmt::Assign(a, b) => out.extend([a, b]),
+                    s::Stmt::While(a, b) => out.extend([a, b]),
+                    s::Stmt::For { iter, body, .. } => out.extend([iter, body]),
+                    s::Stmt::Return(x) => out.extend(x),
+                    s::Stmt::Eval(x) => out.push(x),
+                }
+            }
+            out.extend(tail);
+        }
+        X::Path(_) | X::Nat(_) | X::Str(_) | X::Hole(_) | X::InferredSort | X::Sort(_) => {}
+    }
+}
+
+/// Every statement inside these expressions, inner ones before those around them.
+pub(super) fn statements(ast: &s::Ast<'_>, mut todo: Vec<Index>) -> Vec<s::StmtId> {
+    let mut found = vec![];
+    while let Some(i) = todo.pop() { parts(ast, i, &mut todo, &mut found); }
+    // The parser stores a statement after those inside it.
+    found.sort_unstable_by_key(|id| id.0);
+    found
+}
+
+pub(super) fn is_loop(ast: &s::Ast<'_>, id: s::StmtId) -> bool {
+    matches!(ast[id].kind, s::Stmt::While(..) | s::Stmt::For { .. })
+}
+
+impl Elab<'_, '_> {
+    /// Whether an arm contains a proof to find, which could use its facts.
+    pub(super) fn wants_facts(&self, arm: Index) -> bool {
+        let (mut todo, mut stmts) = (vec![arm], vec![]);
+        while let Some(i) = todo.pop() {
+            if matches!(self.ast[i].kind, X::By(_) | X::Hole(_)) || self.unbound_tactic(i).is_some() || self.element(i).is_some() { return true }
+            if let (X::Path(p), Some(m)) = (&self.ast[i].kind, self.measured)
+                && let [name] = p.as_slice() && name.kind == m.header.name.kind { return true }
+            parts(self.ast, i, &mut todo, &mut stmts);
+            if stmts.iter().any(|&id| matches!(self.ast[id].kind, s::Stmt::While(..))) { return true }
+        }
+        false
+    }
+
+    /// A declaration of the library that a language form stands for. A file
+    /// checked without module boundaries can declare it itself.
+    pub(super) fn library(&self, home: &str, name: &str) -> Result<u32> {
+        self.module.library(home, name)
+            .ok_or_else(|| tactics::err(format!("this needs `{name}` from `{home}`. Add `import std::core;`")))
+    }
+
+    /// Apply a library declaration to its explicit arguments.
+    pub(super) fn known_call(&mut self, home: &str, name: &str, given: &[(E, E)]) -> Result<(E, E)> {
+        let id = self.library(home, name)?;
+        let (mut x, mut t) = self.global(id, None)?;
+        let modes = self.module.modes.get(&id);
+        let mut given = given.iter();
+        for i in 0.. {
+            if given.as_slice().is_empty() { break }
+            t = self.a.whnf(self.module, t, 0)?;
+            let Pi(dom, cod) = self.a.get(t) else { return Err("library arity".into()) };
+            let arg = if modes.and_then(|m| m.get(i)).is_none_or(|p| p.mode == Mode::Explicit) {
+                let &(value, ty) = given.next().unwrap();
+                if let Err(e) = self.a.attempt(self.module, ty, dom, true) { return Err(self.mismatch(e, dom, ty)) }
+                value
+            } else { self.implicit(dom)? };
+            x = self.a.put(App(x, arg))?;
+            t = self.a.sub(cod, arg)?;
+        }
+        Ok((self.a.zonk(x)?, self.a.zonk(t)?))
+    }
+
+    /// The proposition, from a proof `Var(0)` that the bit is true.
+    pub(super) fn yes(&mut self, c: &Condition, claim: (E, E)) -> Result<E> {
+        let says = self.says(c, true)?;
+        let e = (self.a.put(Var(0))?, self.a.shift(says, 1)?);
+        self.ctx.push((None, says));
+        let claim = (self.a.shift(claim.0, 1)?, self.a.shift(claim.1, 1)?);
+        let decision = self.decided(claim)?;
+        let h = self.known_call(HOME, "Condition::yes", &[decision, e]);
+        self.ctx.pop();
+        Ok(h?.0)
+    }
+
+    fn truth(&mut self, bool: E, yes: bool) -> Result<E> {
+        let (Global(id, ls), _) = self.a.head_args(bool) else { return Err("expected Bool".into()) };
+        let ctor = self.module.families[&id].two_valued(yes);
+        self.a.put(Global(ctor, ls))
+    }
+
+    fn says(&mut self, c: &Condition, yes: bool) -> Result<E> {
+        let value = self.truth(c.bool, yes)?;
+        self.a.put(Id(c.bool, c.bit, value))
+    }
+
+    /// The proposition that the condition stands for, and its decision.
+    pub(super) fn claim(&mut self, c: &Condition) -> Result<(E, E)> {
+        if let Some(claim) = c.claim { return Ok(claim) }
+        let (d, _) = self.known_call(HOME, "Condition::bit", &[(c.bit, c.bool)])?;
+        Ok((self.says(c, true)?, d))
+    }
+
+    pub(super) fn decided(&mut self, (claim, d): (E, E)) -> Result<(E, E)> {
+        let class = self.library(BOOL, "Decide")?;
+        let (class, ty) = self.global(class, None)?;
+        let Pi(dom, _) = self.a.get(ty) else { return Err("library arity".into()) };
+        let level = self.carrier_level(claim, 0)?;
+        let sort = self.a.put(Sort(level))?;
+        self.a.attempt(self.module, sort, dom, true)?;
+        Ok((d, self.a.put(App(class, claim))?))
+    }
+
+    fn joined(&mut self, name: &str, parts: &[&Condition], shape: Shape) -> Result<Condition> {
+        let (mut bits, mut decisions) = (vec![], vec![]);
+        for c in parts {
+            bits.push((c.bit, c.bool));
+            let claim = self.claim(c)?;
+            decisions.push(self.decided(claim)?);
+        }
+        let (bit, bool) = self.known_call(BOOL, &format!("Bool::{name}"), &bits)?;
+        let (d, ty) = self.known_call(HOME, &format!("Condition::{name}"), &decisions)?;
+        let App(_, claim) = self.a.get(ty) else { return Err("library arity".into()) };
+        Ok(Condition { bit, bool, shape, claim: Some((claim, d)) })
+    }
+
+    pub(super) fn condition(&mut self, i: Index, d: usize) -> Result<Condition> {
+        self.condition_inner(i, d).map_err(|e| e.at(self.ast[i].span))
+    }
+
+    fn condition_inner(&mut self, i: Index, d: usize) -> Result<Condition> {
+        self.a.tick(d)?;
+        match self.ast[i].kind {
+            X::Group(x) => return self.condition(x, d + 1),
+            X::Unary(s::Unary::Not, x) if self.module.operator("!").is_none() => {
+                let c = self.condition(x, d + 1)?;
+                return self.joined("not", &[&c], Shape::Not(Box::new(c.clone())));
+            }
+            X::Binary(op @ (Binary::And | Binary::Or), x, y) if self.module.designated(&op).is_none() => {
+                let first = self.condition(x, d + 1)?;
+                if self.wants_facts(y) { return self.then(first, y, op == Binary::And, d) }
+                let (x, y) = (first, self.condition(y, d + 1)?);
+                let parts = (Box::new(x.clone()), Box::new(y.clone()));
+                return if op == Binary::And { self.joined("and", &[&x, &y], Shape::And(parts.0, parts.1)) }
+                    else { self.joined("or", &[&x, &y], Shape::Or(parts.0, parts.1)) };
+            }
+            _ => {}
+        }
+        let (x, ty) = self.infer(i, d + 1)?;
+        self.tested(x, ty, d)
+    }
+
+    /// `x && y` or `x || y`, where `y` is only asked if `x` came out as `yes`.
+    fn then(&mut self, x: Condition, y: Index, yes: bool, d: usize) -> Result<Condition> {
+        let says = self.says(&x, yes)?;
+        self.ctx.push((None, says));
+        let inner = self.lifted(&x, 1)?;
+        let e = (self.a.put(Var(0))?, self.a.shift(says, 1)?);
+        let mut facts = vec![];
+        self.facts_of_bit(&inner, yes, e, &mut facts)?;
+        let mut found = None;
+        let terms = self.assuming_terms(&facts, None, |el| {
+            let c = el.condition(y, d + 1)?;
+            let mut terms = vec![];
+            el.over(&c, &mut |_, t| { terms.push(t); Ok(t) })?;
+            found = Some(c);
+            Ok(terms)
+        })?;
+        self.ctx.pop();
+        let mut used = false;
+        for &t in &terms { used |= self.a.depends_on(t, 0, d)?; }
+        let mut terms = terms.into_iter();
+        let y = self.over(&found.unwrap(), &mut |_, _| Ok(terms.next().unwrap()))?;
+        if !used {
+            let y = self.over(&y, &mut |el, t| el.a.sub(t, E::NAT))?;
+            let parts = (Box::new(x.clone()), Box::new(y.clone()));
+            return if yes { self.joined("and", &[&x, &y], Shape::And(parts.0, parts.1)) }
+                else { self.joined("or", &[&x, &y], Shape::Or(parts.0, parts.1)) }
+        }
+        let next = self.continued(&x, &y, yes)?;
+        let (bit, bool) = self.known_call(HOME, if yes { "Condition::also" } else { "Condition::unless" }, &[(x.bit, x.bool), next])?;
+        Ok(Condition { bit, bool, shape: Shape::Then(Box::new(x), Box::new(y), yes), claim: None })
+    }
+
+    /// The second part of `Shape::Then` as a function of the proof about the first.
+    fn continued(&mut self, x: &Condition, y: &Condition, yes: bool) -> Result<(E, E)> {
+        let says = self.says(x, yes)?;
+        Ok((self.a.put(Lam(says, y.bit))?, self.a.put(Pi(says, y.bool))?))
+    }
+
+    pub(super) fn tested(&mut self, x: E, ty: E, d: usize) -> Result<Condition> {
+        let found = self.a.whnf(self.module, ty, d)?;
+        let claim = match self.a.get(found) {
+            // A negation, written `¬P` or `x != y`.
+            Sort(_) if let shown = self.a.whnf(self.module, x, d)? && let Pi(p, never) = self.a.get(shown)
+                && !self.a.depends_on(never, 0, d)?
+                && let never = self.a.whnf(self.module, never, d)? && matches!(self.a.get(never), Empty(_)) => {
+                let c = self.tested(p, ty, d + 1)?;
+                return self.joined("not", &[&c], Shape::Not(Box::new(c.clone())));
+            }
+            Sort(_) => x,
+            // A number is true when it is positive.
+            Nat => {
+                let zero = self.a.put(Zero)?;
+                let lt = self.module.operations().ok_or(omega::MISSING_ARITHMETIC)?[3];
+                let lt = self.a.put(Global(lt, 0))?;
+                self.a.apply(lt, &[zero, x])?
+            }
+            _ => {
+                self.state_shape(found, false)?;
+                return Ok(Condition { bit: x, bool: found, shape: Shape::Bit, claim: None });
+            }
+        };
+        let (_, goal) = self.decided((claim, claim))?;
+        let decision = self.algebra_instance(goal).map_err(|e| {
+            if e.is_resource_error() { return e }
+            let claim = self.format_local(claim, self.ctx.len());
+            tactics::err(format!("this proposition has no `Decide` instance, so it can't be tested: {claim}"))
+        })?;
+        let (mut bit, bool) = self.project(decision, goal, "bit")?;
+        let bool = self.a.whnf(self.module, bool, d)?;
+        // Show the comparison that an instance uses, not the way to it.
+        let built = self.a.whnf(self.module, decision, d)?;
+        if let (Global(id, _), fields) = self.a.head_args(built) && self.module.built_by(id).is_some()
+            && let [.., _, found, _] = fields[..] { bit = found }
+        Ok(Condition { bit, bool, shape: Shape::Claim, claim: Some((claim, decision)) })
+    }
+
+    /// `!`, `&&` and `||` as the operations of `Bool`.
+    pub(super) fn bits(&mut self, i: Index, d: usize) -> Result<(E, E)> {
+        if let Some(found) = self.tested_bit(i, None, d)? { return Ok(found) }
+        let (name, parts) = match self.ast[i].kind {
+            X::Unary(_, x) => ("Bool::not", vec![x]),
+            X::Binary(op, x, y) => (if op == Binary::And { "Bool::and" } else { "Bool::or" }, vec![x, y]),
+            _ => return Err("unsupported expression".into()),
+        };
+        let given = parts.into_iter().map(|x| self.infer(x, d)).collect::<Result<Vec<_>>>()?;
+        self.known_call(BOOL, name, &given)
+    }
+
+    /// What a proof about the bit of a condition says.
+    fn facts_of_bit(&mut self, c: &Condition, yes: bool, e: (E, E), out: &mut Vec<(E, E)>) -> Result<()> {
+        if c.is_bit() { out.push(e); return Ok(()) }
+        let claim = self.claim(c)?;
+        let decision = self.decided(claim)?;
+        let h = self.known_call(HOME, if yes { "Condition::yes" } else { "Condition::no" }, &[decision, e])?;
+        self.facts(c, yes, h, out)
+    }
+
+    /// What an arm knows, given a proof `h` that the condition held or didn't.
+    pub(super) fn facts(&mut self, c: &Condition, yes: bool, h: (E, E), out: &mut Vec<(E, E)>) -> Result<()> {
+        match (&c.shape, yes) {
+            (Shape::Bit, false) => {
+                let fact = self.known_call(HOME, "Condition::is_false", &[(c.bit, c.bool), h])?;
+                out.push(fact);
+            }
+            (Shape::Bit | Shape::Claim, _) => out.push(h),
+            (Shape::Not(x), true) => self.facts(x, false, h, out)?,
+            (Shape::Not(x), false) => {
+                let claim = self.claim(x)?;
+                let decision = self.decided(claim)?;
+                let h = self.known_call(HOME, "Condition::not_not", &[decision, h])?;
+                self.facts(x, true, h, out)?;
+            }
+            (Shape::And(x, y), true) => {
+                let l = self.known_call(HOME, "Condition::left", &[h])?;
+                self.facts(x, true, l, out)?;
+                let r = self.known_call(HOME, "Condition::right", &[h])?;
+                self.facts(y, true, r, out)?;
+            }
+            (Shape::Or(x, y), false) => {
+                let l = self.known_call(HOME, "Condition::not_left", &[h])?;
+                self.facts(x, false, l, out)?;
+                let r = self.known_call(HOME, "Condition::not_right", &[h])?;
+                self.facts(y, false, r, out)?;
+            }
+            // One part decided it, and which is not known.
+            (Shape::And(x, _), false) => {
+                let claim = self.claim(x)?;
+                let decision = self.decided(claim)?;
+                let fact = self.known_call(HOME, "Condition::not_both", &[decision, h])?;
+                out.push(fact);
+            }
+            (Shape::Or(..), true) => out.push(h),
+            (Shape::Then(x, y, both), _) if *both == yes => {
+                let h = if yes { h } else { self.known_call(HOME, "Condition::is_false", &[(c.bit, c.bool), h])? };
+                let given = [(x.bit, x.bool), self.continued(x, y, yes)?, h];
+                let [left, right] = if yes { ["Condition::also_left", "Condition::also_right"] } else { ["Condition::unless_left", "Condition::unless_right"] };
+                let first = (self.known_call(HOME, left, &given)?.0, self.says(x, yes)?);
+                self.facts_of_bit(x, yes, first, out)?;
+                let y = self.over(y, &mut |el, t| el.a.sub(t, first.0))?;
+                let second = (self.known_call(HOME, right, &given)?.0, self.says(&y, yes)?);
+                self.facts_of_bit(&y, yes, second, out)?;
+            }
+            // Which part decided it is not known.
+            (Shape::Then(..), _) => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn lifted(&mut self, c: &Condition, by: u32) -> Result<Condition> {
+        self.over(c, &mut |el, x| el.a.shift(x, by))
+    }
+
+    /// The condition with each of its terms replaced. One under a binder is
+    /// given as a function.
+    fn over(&mut self, c: &Condition, f: &mut dyn FnMut(&mut Self, E) -> Result<E>) -> Result<Condition> {
+        let (bit, bool) = (f(self, c.bit)?, f(self, c.bool)?);
+        let claim = if let Some((p, d)) = c.claim { Some((f(self, p)?, f(self, d)?)) } else { None };
+        let mut part = |x: &Condition| self.over(x, f).map(Box::new);
+        let shape = match &c.shape {
+            Shape::Bit => Shape::Bit,
+            Shape::Claim => Shape::Claim,
+            Shape::Not(x) => Shape::Not(part(x)?),
+            Shape::And(x, y) => Shape::And(part(x)?, part(y)?),
+            Shape::Or(x, y) => Shape::Or(part(x)?, part(y)?),
+            Shape::Then(x, y, yes) => Shape::Then(part(x)?, Box::new(self.over(y, &mut |el, t| {
+                let t = el.a.put(Lam(E::NAT, t))?;
+                let t = f(el, t)?;
+                let Lam(_, t) = el.a.get(t) else { return Err("expected a function".into()) };
+                Ok(t)
+            })?), *yes),
+        };
+        Ok(Condition { bit, bool, shape, claim })
+    }
+
+    /// Elaborate with facts in scope, and give the result in terms of their
+    /// proofs. A fact is a binder, so that tactics and `match` can see it.
+    pub(super) fn assuming(&mut self, facts: &[(E, E)], name: Option<SymId>,
+        body: impl FnOnce(&mut Self) -> Result<E>) -> Result<E>
+    {
+        self.assuming_all(facts, name, |el| body(el).map(|x| [x])).map(|[x]| x)
+    }
+
+    pub(super) fn assuming_all<const N: usize>(&mut self, facts: &[(E, E)], name: Option<SymId>,
+        body: impl FnOnce(&mut Self) -> Result<[E; N]>) -> Result<[E; N]>
+    {
+        let xs = self.assuming_terms(facts, name, |el| Ok(body(el)?.to_vec()))?;
+        Ok(xs.try_into().unwrap_or_else(|_| unreachable!()))
+    }
+
+    fn assuming_terms(&mut self, facts: &[(E, E)], name: Option<SymId>,
+        body: impl FnOnce(&mut Self) -> Result<Vec<E>>) -> Result<Vec<E>>
+    {
+        let (start, known, before) = (self.ctx.len(), self.facts.len(), self.choices.len());
+        for (i, &(_, ty)) in facts.iter().enumerate() {
+            let ty = self.a.shift(ty, i as u32)?;
+            self.facts.push(self.ctx.len());
+            self.ctx.push((name.filter(|_| i == 0), ty));
+        }
+        let mut xs = body(self)?;
+        for x in &mut xs {
+            *x = self.a.zonk(*x)?;
+            // An open hole can still turn out to use a fact.
+            let open = self.a.unsolved(*x)? != 0;
+            for (i, &(proof, _)) in facts.iter().enumerate().rev() {
+                let (_, dom) = self.ctx[start + i];
+                let proof = self.a.shift(proof, i as u32)?;
+                *x = if open {
+                    let f = self.a.put(Lam(dom, *x))?;
+                    self.a.put(App(f, proof))?
+                } else { self.a.sub(*x, proof)? };
+            }
+        }
+        // Outside, the terms have the proofs in place of the facts. A choice in
+        // them has to be recognised there.
+        if !facts.is_empty() {
+            for i in before..self.choices.len() {
+                let (ctx, c) = self.choices[i].clone();
+                if ctx.len() < start + facts.len() { continue }
+                let inner = &ctx[start + facts.len()..];
+                let put = |el: &mut Self, count: usize, x: E| -> Result<E> {
+                    let mut x = x;
+                    for &t in inner[..count].iter().rev() { x = el.a.put(Lam(t, x))? }
+                    for (i, &(proof, _)) in facts.iter().enumerate().rev() {
+                        let proof = el.a.shift(proof, i as u32)?;
+                        x = el.a.sub(x, proof)?;
+                    }
+                    for _ in 0..count { let Lam(_, b) = el.a.get(x) else { return Err("expected a function".into()) }; x = b; }
+                    Ok(x)
+                };
+                let mut types = ctx[..start].to_vec();
+                for (k, &t) in inner.iter().enumerate() { let t = put(self, k, t)?; types.push(t) }
+                let c = self.over(&c, &mut |el, x| put(el, inner.len(), x))?;
+                self.choices[i] = (types.into(), c);
+            }
+        }
+        self.ctx.truncate(start);
+        self.facts.truncate(known);
+        Ok(xs)
+    }
+
+    /// One arm, under a proof that the bit has this value.
+    fn arm(&mut self, c: &Condition, yes: bool, name: Option<SymId>, goal: E,
+        body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>) -> Result<E>
+    {
+        let says = self.says(c, yes)?;
+        let level = self.ctx.len();
+        self.ctx.push((None, says));
+        let c = self.lifted(c, 1)?;
+        let e = (self.a.put(Var(0))?, self.a.shift(says, 1)?);
+        let mut facts = vec![];
+        if matches!(c.shape, Shape::Bit) {
+            facts.push(e);
+            if let Some(m) = self.measured {
+                let m = self.a.shift(m.measure, (self.ctx.len() - m.header.params.len()) as u32)?;
+                facts.extend(self.positive_measure(&c, yes, e, m)?);
+            }
+        } else {
+            let claim = self.claim(&c)?;
+            let decision = self.decided(claim)?;
+            let h = self.known_call(HOME, if yes { "Condition::yes" } else { "Condition::no" }, &[decision, e])?;
+            if name.is_some() { facts.push(h) }
+            self.facts(&c, yes, h, &mut facts)?;
+        }
+        let lift = 1 + facts.len() as u32;
+        let goal = self.a.shift(goal, lift)?;
+        let x = self.assuming(&facts, name, |el| body(el, yes, goal))?;
+        self.ctx.truncate(level);
+        Ok(x)
+    }
+
+    /// One arm under a binder for its proof about the bit. An arm that needs
+    /// no facts is elaborated outside it.
+    fn side(&mut self, c: &Condition, yes: bool, wants: bool, name: Option<SymId>, goal: E,
+        body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>) -> Result<E>
+    {
+        if wants || name.is_some() { return self.arm(c, yes, name, goal, body) }
+        let x = body(self, yes, goal)?;
+        self.a.shift(x, 1)
+    }
+
+    /// Choose between two arms, elaborated by `body`.
+    pub(super) fn choose(&mut self, c: &Condition, goal: E, arms: [Index; 2], name: Option<SymId>,
+        body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E>
+    {
+        let [yes, no] = arms.map(|i| self.wants_facts(i));
+        let yes = self.side(c, true, yes, name, goal, body)?;
+        let no = self.side(c, false, no, name, goal, body)?;
+        self.chosen(c, goal, [yes, no], d)
+    }
+
+    pub(super) fn conditional(&mut self, (cond, name, yes, no): (Index, Option<s::Name>, Index, Index),
+        expected: Option<E>, d: usize) -> Result<(E, E)>
+    {
+        let c = self.condition(cond, d)?;
+        let name = name.map(|n| n.kind);
+        let arm = |i| move |el: &mut Self, _: bool, goal: E| el.check(i, goal, d);
+        if let Some(goal) = expected {
+            let x = self.choose(&c, goal, [yes, no], name, &mut |el, b, goal| arm(if b { yes } else { no })(el, b, goal), d)?;
+            return Ok((x, goal));
+        }
+        // The first arm gives the type, which can't mention its facts.
+        let outer = self.ctx.len();
+        let mut goal = None;
+        let wants = self.wants_facts(yes);
+        let first = self.side(&c, true, wants, name, E::NAT, &mut |el, _, _| {
+            let (x, t) = el.infer(yes, d)?;
+            let mut t = el.a.zonk(t)?;
+            for _ in outer..el.ctx.len() {
+                ensure(!el.a.depends_on(t, 0, d)?, "the type of this `if` depends on its condition. Give it a type")?;
+                t = el.a.sub(t, E::NAT)?;
+            }
+            goal = Some(t);
+            Ok(x)
+        })?;
+        let goal = goal.unwrap();
+        let wants = self.wants_facts(no);
+        let second = self.side(&c, false, wants, name, goal, &mut arm(no))?;
+        let goal = self.a.zonk(goal)?;
+        Ok((self.chosen(&c, goal, [first, second], d)?, goal))
+    }
+
+    /// The choice itself, on arms under their proofs. If no arm uses its
+    /// proof the term is a plain choice on the bit.
+    pub(super) fn chosen(&mut self, c: &Condition, goal: E, mut arms: [E; 2], d: usize) -> Result<E> {
+        self.choices.push((self.ctx.iter().map(|x| x.1).collect(), c.clone()));
+        let used = self.a.depends_on(arms[0], 0, d)? || self.a.depends_on(arms[1], 0, d)?;
+        let shape = self.state_shape(c.bool, false)?;
+        if !used {
+            let unit = self.a.put(Triv(0))?;
+            for x in &mut arms { *x = self.a.sub(*x, unit)?; }
+            let elim = self.state_elim(c.bool, goal, d)?;
+            return self.a.apply(elim, &if shape.base_first { [arms[1], arms[0], c.bit] } else { [arms[0], arms[1], c.bit] });
+        }
+        for (x, yes) in arms.iter_mut().zip([true, false]) {
+            let says = self.says(c, yes)?;
+            *x = self.a.put(Lam(says, *x))?;
+        }
+        // Under the compared bit.
+        let [bit, bool] = [self.a.shift(c.bit, 1)?, self.a.shift(c.bool, 1)?];
+        let v = self.a.put(Var(0))?;
+        let says = self.a.put(Id(bool, bit, v))?;
+        let result = self.a.shift(goal, 2)?;
+        let motive = self.a.put(Pi(says, result))?;
+        let level = self.carrier_level(goal, d)?;
+        let elim = self.state_elim_over(c.bool, motive, level)?;
+        let refl = self.a.put(Refl(c.bool, c.bit))?;
+        self.a.apply(elim, &if shape.base_first { [arms[1], arms[0], c.bit, refl] } else { [arms[0], arms[1], c.bit, refl] })
+    }
+
+    /// Prove that a measure went down. Where the new measure comes from an
+    /// `if`, prove it for each arm, with what the condition says there.
+    pub(super) fn decrease(&mut self, goal: E, d: usize) -> Result<E> { self.decrease_in(goal, 6, d) }
+
+    fn decrease_in(&mut self, goal: E, splits: usize, d: usize) -> Result<E> {
+        self.a.tick(d)?;
+        let goal = self.a.zonk(goal)?;
+        let Some(c) = (if splits == 0 { None } else { self.choice_in(goal)? }) else { return self.by_call("omega", &[], goal, d) };
+        let outer = self.ctx.len();
+        let mut arms = [E::NAT; 2];
+        for (x, yes) in arms.iter_mut().zip([true, false]) {
+            let says = self.says(&c, yes)?;
+            let proof = self.arm(&c, yes, None, goal, &mut |el, yes, goal| {
+                let by = (el.ctx.len() - outer) as u32;
+                let bit = el.a.shift(c.bit, by)?;
+                let e = el.a.put(Var(by - 1))?;
+                let first = el.state_shape(c.bool, false)?.base_first;
+                let goal = el.chose(goal, bit, &mut |el, arms, rest| {
+                    let mut x = arms[usize::from(yes == first)];
+                    if rest { x = el.a.put(App(x, e))? }
+                    el.a.beta(x)
+                }, d)?;
+                el.decrease_in(goal, splits - 1, d + 1)
+            })?;
+            *x = self.a.put(Lam(says, proof))?;
+        }
+        // The goal for a bit `b` and a proof that it is the condition's.
+        let [bit, bool] = [self.a.shift(c.bit, 1)?, self.a.shift(c.bool, 1)?];
+        let v = self.a.put(Var(0))?;
+        let says = self.a.put(Id(bool, bit, v))?;
+        let (inside, bit) = (self.a.shift(goal, 2)?, self.a.shift(bit, 1)?);
+        let (b, e) = (self.a.put(Var(1))?, self.a.put(Var(0))?);
+        let shape = self.state_shape(c.bool, false)?;
+        let result = self.replaced(inside, bit, &mut |el, elim, rest| {
+            let x = el.a.put(App(elim, b))?;
+            if rest { el.a.put(App(x, e)) } else { Ok(x) }
+        }, d)?;
+        let motive = self.a.put(Pi(says, result))?;
+        let level = self.carrier_level(goal, d)?;
+        let elim = self.state_elim_over(c.bool, motive, level)?;
+        let refl = self.a.put(Refl(c.bool, c.bit))?;
+        self.a.apply(elim, &if shape.base_first { [arms[1], arms[0], c.bit, refl] } else { [arms[0], arms[1], c.bit, refl] })
+    }
+
+    /// The outermost condition that a term chooses by.
+    fn choice_in(&mut self, x: E) -> Result<Option<Condition>> {
+        let mut bits = vec![];
+        let (mut todo, mut seen) = (vec![x], heather_k1::hash::HashSet::default());
+        while let Some(x) = todo.pop() {
+            if !seen.insert(x) { continue }
+            match self.a.get(x) {
+                Lam(..) | Pi(..) | Sigma(..) => {}
+                node => {
+                    if let App(_, bit) = node { bits.push(bit) }
+                    todo.extend(node.children());
+                }
+            }
+        }
+        for i in (0..self.choices.len()).rev() {
+            let (ctx, c) = &self.choices[i];
+            if ctx.len() > self.ctx.len() || !ctx.iter().zip(self.ctx.iter()).all(|(a, b)| *a == b.1) { continue }
+            let (by, c) = ((self.ctx.len() - ctx.len()) as u32, c.clone());
+            let bit = self.a.shift(c.bit, by)?;
+            for &x in &bits { if self.a.alike(x, bit)? { return self.lifted(&c, by).map(Some) } }
+        }
+        Ok(None)
+    }
+
+    /// Put another term for each choice by this bit, given its two arms.
+    #[allow(clippy::type_complexity)]
+    fn chose(&mut self, x: E, bit: E, with: &mut dyn FnMut(&mut Self, [E; 2], bool) -> Result<E>, d: usize) -> Result<E> {
+        self.replaced(x, bit, &mut |el, elim, rest| {
+            let App(f, second) = el.a.get(elim) else { return Err("expected a choice".into()) };
+            let App(_, first) = el.a.get(f) else { return Err("expected a choice".into()) };
+            with(el, [first, second], rest)
+        }, d)
+    }
+
+    /// Put another term for each eliminator applied to this bit. The flag
+    /// says whether it is also applied to `Refl()`, for arms with facts.
+    fn replaced(&mut self, x: E, bit: E, with: &mut dyn FnMut(&mut Self, E, bool) -> Result<E>, d: usize) -> Result<E> {
+        self.a.tick(d)?;
+        let node = self.a.get(x);
+        match node {
+            Lam(..) | Pi(..) | Sigma(..) => return Ok(x),
+            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.a.alike(b, bit)? => return with(self, f, true),
+            App(f, b) if self.a.alike(b, bit)? => return with(self, f, false),
+            _ => {}
+        }
+        let node = node.map(|child, _| self.replaced(child, bit, with, d + 1))?;
+        Ok(match node {
+            Fst(p) if let Pair(_, a, _) = self.a.get(p) => a,
+            Snd(p) if let Pair(_, _, b) = self.a.get(p) => b,
+            node => self.a.put(node)?,
+        })
+    }
+
+    /// Numbers that a loop with this test could count down, the likely ones first.
+    pub(super) fn distances(&mut self, c: &Condition, d: usize) -> Result<Vec<E>> {
+        let mut found = vec![];
+        self.distances_in(c, true, &mut found, d)?;
+        if found.len() > 1 {
+            let add = self.module.operations().ok_or(omega::MISSING_ARITHMETIC)?[0];
+            let add = self.a.put(Global(add, 0))?;
+            let mut sum = found[0];
+            for &x in &found[1..] { sum = self.a.apply(add, &[sum, x])?; }
+            found.push(sum);
+        }
+        Ok(found)
+    }
+
+    fn distances_in(&mut self, c: &Condition, yes: bool, out: &mut Vec<E>, d: usize) -> Result<()> {
+        match &c.shape {
+            Shape::Bit => {}
+            Shape::Not(x) => self.distances_in(x, !yes, out, d)?,
+            Shape::And(x, y) | Shape::Or(x, y) => {
+                self.distances_in(x, yes, out, d)?;
+                self.distances_in(y, yes, out, d)?;
+            }
+            Shape::Then(x, y, _) => {
+                self.distances_in(x, yes, out, d)?;
+                // What is compared can't mention the proof about `x`.
+                let mut inner = vec![];
+                self.ctx.push((None, E::NAT));
+                let result = self.distances_in(y, yes, &mut inner, d);
+                self.ctx.pop();
+                result?;
+                for x in inner { if !self.a.depends_on(x, 0, d)? { out.push(self.a.sub(x, E::NAT)?) } }
+            }
+            Shape::Claim => {
+                let Some((claim, _)) = c.claim else { return Ok(()) };
+                let Some((below, a, b)) = self.compared(claim, d)? else { return Ok(()) };
+                let sub = self.module.library("std::num::nat", "sub").ok_or(omega::MISSING_ARITHMETIC)?;
+                let sub = self.a.put(Global(sub, 0))?;
+                let mut left = |el: &mut Self, a: E, b: E| -> Result<()> { out.push(el.a.apply(sub, &[b, a])?); Ok(()) };
+                match (below, yes) {
+                    (Some(true), true) => left(self, a, b)?,
+                    (Some(false), true) => { let b = self.a.put(Succ(b))?; left(self, a, b)? }
+                    (Some(true), false) => { let a = self.a.put(Succ(a))?; left(self, b, a)? }
+                    (Some(false), false) => left(self, b, a)?,
+                    (None, false) => {
+                        left(self, b, a)?;
+                        left(self, a, b)?;
+                        self.around(claim, out, d)?
+                    }
+                    (None, true) => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `x - y` and `y - x` as they are in the type itself, for a claim `x == y`.
+    /// On words they wrap, so `while i != n` ends wherever `i` starts.
+    fn around(&mut self, claim: E, out: &mut Vec<E>, d: usize) -> Result<()> {
+        let claim = self.a.whnf(self.module, claim, d)?;
+        let Id(ty, x, y) = self.a.get(claim) else { return Ok(()) };
+        if self.is_nat(ty, d)? { return Ok(()) }
+        for given in [[y, x], [x, y]] {
+            let Some(left) = self.operator_at("Sub", "sub", ty, &given, d)? else { return Ok(()) };
+            out.extend(self.operator_at("Position", "position", ty, &[left], d)?);
+        }
+        Ok(())
+    }
+
+    /// The two numbers that a claim compares: `<` if true, `<=` if false, or `==`.
+    fn compared(&mut self, claim: E, d: usize) -> Result<Option<(Option<bool>, E, E)>> {
+        let Some([_, _, le, lt]) = self.module.operations() else { return Ok(None) };
+        let mut claim = claim;
+        for _ in 0..16 {
+            self.a.tick(d)?;
+            let (head, args) = self.a.head_args(claim);
+            match (head, args.as_slice()) {
+                (Global(i, _), &[a, b]) if i == lt || i == le => return Ok(Some((Some(i == lt), a, b))),
+                (Global(i, _), _) => {
+                    if !matches!(self.module.definitions.get(i as usize), Some(Some(_))) { return Ok(None) }
+                    claim = self.a.unfold(self.module, claim)?;
+                }
+                (Id(ty, a, b), _) => {
+                    if self.is_nat(ty, d)? { return Ok(Some((None, a, b))) }
+                    let mut sides = [a, b];
+                    for x in &mut sides {
+                        let Some(n) = self.operator_at("Position", "position", ty, &[*x], d)? else { return Ok(None) };
+                        *x = n;
+                    }
+                    return Ok(Some((None, sides[0], sides[1])))
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(None)
+    }
+
+    /// A `Bool` that is no comparison can still bound a measure: where the
+    /// measure is zero it has the other value, so here it is positive.
+    pub(super) fn positive_measure(&mut self, c: &Condition, yes: bool, e: (E, E), m: E) -> Result<Option<(E, E)>> {
+        let name = if yes { "Condition::positive_if" } else { "Condition::positive_unless" };
+        if self.module.library(HOME, name).is_none() { return Ok(None) }
+        let family = self.a.abstract_vars(c.bit, &[m])?;
+        if !self.a.depends_on(family, 0, 0)? { return Ok(None) }
+        let zero = self.a.put(Zero)?;
+        let at_zero = self.a.sub(family, zero)?;
+        let at_zero = self.a.whnf(self.module, at_zero, 0)?;
+        let other = self.truth(c.bool, !yes)?;
+        if !self.a.alike(at_zero, other)? { return Ok(None) }
+        let refl = self.a.put(Refl(c.bool, other))?;
+        let same = self.a.put(Id(c.bool, other, other))?;
+        let function = self.a.shift(c.bool, 1)?;
+        let function = self.a.put(Pi(E::NAT, function))?;
+        let family = self.a.put(Lam(E::NAT, family))?;
+        self.known_call(HOME, name, &[(family, function), (m, E::NAT), (refl, same), e]).map(Some)
+    }
+}

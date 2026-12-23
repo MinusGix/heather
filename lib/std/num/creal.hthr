@@ -1,4 +1,5 @@
 import self::creal_lipschitz;
+import std::core::relation::laws;
 
 // Use the regular rational sequences of the Lipschitz library. The two
 // presentations of equality are mutual order and the Bishop sample bounds.
@@ -115,7 +116,7 @@ theorem cneg_neg(x: CReal): RealSame(real_neg(real_neg(x)), x) {
 
 theorem cneg_respects(x, y: CReal, h: RealSame(x, y)): RealSame(real_neg(x), real_neg(y)) = real_equal(real_neg(x), real_neg(y), neg_near(x, y, rzero(), equal_near(x, y, h)));
 
-theorem cneg_at(x: CReal, n: Nat): rSame(real_neg(x).at(n), rneg(x.at(n))) = J(|q: Rat, p: rneg(x.at(n)) == q| rSame(q, rneg(x.at(n))), same_refl(rneg(x.at(n))), real_neg_at(x, n));
+theorem cneg_at(x: CReal, n: Nat): rSame(real_neg(x).at(n), rneg(x.at(n))) = by rw_then(-real_neg_at(x, n), same_refl(rneg(x.at(n))));
 
 theorem cgap(x, y: CReal, k, s: Nat, p: Pi(|n: Nat| s <= n → rLe(radd(x.at(n), inv_succ(k)), y.at(n)))): cLt(x, y) = MkGap(k, s, p);
 
@@ -713,3 +714,24 @@ theorem cproduct_cancel_pair(x, y, z: CReal, p: CProductData(x, y), q: CProductD
     let b = cmul_data(x, cone());
     csame_trans(r.value, a.value, x, cmul_assoc(x, y, z, p, q, r, a), csame_trans(a.value, b.value, x, cproduct_respects(x, x, q.value, cone(), a, b, csame_refl(x), h), cmul_one(x, b)))
 }
+
+// What two steps of `calc` give together.
+inst fn creal_same_same() → RelTransitive<CReal>(RealSame) { MkRelTransitive(csame_trans) }
+
+inst fn creal_same_back() → Symmetric<CReal>(RealSame) { MkSymmetric(csame_sym) }
+
+inst fn creal_same_le() → Trans<CReal>(RealSame, cLe, cLe) { MkTrans(λ x y z h g => cle_respects(y, x, z, z, csame_sym(x, y, h), csame_refl(z), g)) }
+
+inst fn creal_le_same() → Trans<CReal>(cLe, RealSame, cLe) { MkTrans(λ x y z h g => cle_respects(x, x, y, z, csame_refl(x), g, h)) }
+
+inst fn creal_same_lt() → Trans<CReal>(RealSame, cLt, cLt) { MkTrans(λ x y z h g => clt_respects(y, x, z, z, csame_sym(x, y, h), csame_refl(z), g)) }
+
+inst fn creal_lt_same() → Trans<CReal>(cLt, RealSame, cLt) { MkTrans(λ x y z h g => clt_respects(x, x, y, z, csame_refl(x), g, h)) }
+
+inst fn creal_le_le() → RelTransitive<CReal>(cLe) { MkRelTransitive(cle_trans) }
+
+inst fn creal_lt_lt() → RelTransitive<CReal>(cLt) { MkRelTransitive(clt_trans) }
+
+inst fn creal_le_lt() → Trans<CReal>(cLe, cLt, cLt) { MkTrans(point_le_lt) }
+
+inst fn creal_lt_le() → Trans<CReal>(cLt, cLe, cLt) { MkTrans(point_lt_le) }

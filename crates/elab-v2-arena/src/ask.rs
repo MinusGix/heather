@@ -33,10 +33,10 @@ impl Arena {
         (start - self.levels.fuel >= PATIENCE || d >= DEEP) && self.levels.fuel <= self.next_ask
     }
 
-    /// The weak head normal form of `x`, if the kernel can tell. With `open`,
-    /// it may mention local variables and holes, which stand for themselves.
-    pub(super) fn ask_head(&mut self, module: &Module, x: E, open: bool) -> Result<Option<E>> {
-        let Some((ctx, t, unknowns)) = self.finished(module, &[x], open)? else { return Ok(None) };
+    /// The weak head normal form of `x`, if the kernel can tell. Local
+    /// variables and holes in it stand for themselves.
+    pub(super) fn ask_head(&mut self, module: &Module, x: E) -> Result<Option<E>> {
+        let Some((ctx, t, unknowns)) = self.finished(&[x])? else { return Ok(None) };
         let params = self.levels.tactic_params();
         let Some(t) = self.lend(|fuel| module.db.borrow_mut().evaluate(params, &ctx, &t[0], fuel)) else { return Ok(None) };
         let head = self.proof(module, &t, &mut HashMap::default(), 0)?;
@@ -50,7 +50,7 @@ impl Arena {
     }
     /// Whether `x` and `y` are equal, if the kernel can tell.
     pub(super) fn ask_same(&mut self, module: &Module, x: E, y: E) -> Result<Option<bool>> {
-        let Some((ctx, t, unknowns)) = self.finished(module, &[x, y], true)? else { return Ok(None) };
+        let Some((ctx, t, unknowns)) = self.finished(&[x, y])? else { return Ok(None) };
         // Terms that differ may still agree once their holes are filled.
         if unknowns.iter().any(|u| matches!(u, Unknown::Hole(_))) { return Ok(None); }
         let params = self.levels.tactic_params();
@@ -68,15 +68,14 @@ impl Arena {
     }
 
     /// Export terms, with the types of the variables and holes they mention.
-    /// None if they mention any and `open` is false.
-    fn finished(&mut self, module: &Module, roots: &[E], open: bool) -> Result<Option<Export>> {
+    fn finished(&mut self, roots: &[E]) -> Result<Option<Export>> {
         let start = self.levels.fuel;
         let base = self.scope.len() as u32;
         let mut seen = HashSet::default();
         let mut unknowns = vec![];
         let mut known = true;
         for &x in roots {
-            known = known && self.collect(x, base, open, &mut seen, &mut unknowns)?;
+            known = known && self.collect(x, base, &mut seen, &mut unknowns)?;
         }
         // Looking may cost at most a quarter of the work done in between, and
         // small terms are quicker to evaluate than to send.
@@ -94,11 +93,6 @@ impl Arena {
             let Some(t) = self.send(root, base, &unknowns)? else { return Ok(None) };
             out.push(t);
         }
-        // The kernel may unfold any of these. If a cached import left out its
-        // body, the file has to be checked again with it.
-        for (x, ..) in seen {
-            if let Global(id, _) = self.get(x) { module.request_body(id); }
-        }
         Ok(Some((ctx, out, unknowns)))
     }
 
@@ -112,7 +106,7 @@ impl Arena {
 
     /// Add the variables and holes of `root` to `out`, each after those that
     /// its type mentions. `root` stands under the first `base` variables.
-    fn collect(&mut self, root: E, base: u32, open: bool, seen: &mut HashSet<(E, u32, u32)>, out: &mut Vec<Unknown>) -> Result<bool> {
+    fn collect(&mut self, root: E, base: u32, seen: &mut HashSet<(E, u32, u32)>, out: &mut Vec<Unknown>) -> Result<bool> {
         let mut todo = vec![(root, 0)];
         while let Some((x, depth)) = todo.pop() {
             let x = self.solved(x);
@@ -131,10 +125,9 @@ impl Arena {
                     continue;
                 }
             };
-            if !open { return Ok(false); }
             if out.contains(&unknown) { continue; }
             let (ty, base) = self.type_of_unknown(unknown);
-            if !self.collect(ty, base, open, seen, out)? { return Ok(false); }
+            if !self.collect(ty, base, seen, out)? { return Ok(false); }
             out.push(unknown);
         }
         Ok(true)

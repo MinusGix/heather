@@ -114,11 +114,39 @@ pub enum Kind {
     },
 }
 
+/// Checked entries by ID. An ID can be left vacant and filled later, where the
+/// declaration is still checked against the IDs before its own only.
 #[derive(Default, Debug)]
-pub struct Env(Vec<Entry>);
+pub struct Env(Vec<Option<Entry>>);
 impl Env {
     pub fn decl(&self, id: u32) -> Result<&Entry> {
-        self.0.get(id as usize).ok_or(Error::Unknown(id))
+        self.0.get(id as usize).and_then(Option::as_ref).ok_or(Error::Unknown(id))
+    }
+    pub fn is_vacant(&self, id: u32) -> bool {
+        self.decl(id).is_err()
+    }
+    /// Leave the IDs before `end` vacant.
+    pub fn leave(&mut self, end: usize) {
+        self.0.resize_with(end.max(self.len()), || None);
+    }
+    /// Forget the entries from `end` on.
+    pub fn truncate(&mut self, end: usize) {
+        self.0.truncate(end);
+    }
+    /// Add a declaration at a vacant ID. It must fit in vacant IDs.
+    pub fn fill(&mut self, id: u32, d: &Decl, fuel: u64) -> Result<std::ops::Range<u32>> {
+        let from = (id as usize).min(self.len());
+        let mut later = self.0.split_off(from);
+        let added = self.add(d, fuel).and_then(|ids| {
+            if ids.len() <= later.len() && later[..ids.len()].iter().all(Option::is_none) {
+                later.drain(..ids.len());
+                return Ok(ids);
+            }
+            self.0.truncate(from);
+            Err(Error::InvalidBlock)
+        });
+        self.0.append(&mut later);
+        added
     }
     fn lookup<'a>(&'a self, pending: &'a [Entry], id: u32) -> Result<&'a Entry> {
         if let Some(i) = (id as usize).checked_sub(self.len()) {
@@ -146,7 +174,8 @@ impl Env {
     pub fn check_decl(&self, d: &Decl, mut fuel: u64) -> Result<Vec<Entry>> {
         self.check_metered(d, &mut fuel)
     }
-    fn check_metered(&self, d: &Decl, fuel: &mut u64) -> Result<Vec<Entry>> {
+    /// [Self::check_decl], leaving in `fuel` what wasn't needed.
+    pub fn check_metered(&self, d: &Decl, fuel: &mut u64) -> Result<Vec<Entry>> {
         let mut c = self.checker(0, *fuel);
         match d {
             Decl::Def {
@@ -185,7 +214,7 @@ impl Env {
     fn add_metered(&mut self, d: &Decl, fuel: &mut u64) -> Result<std::ops::Range<u32>> {
         let start = self.len() as u32;
         let entries = self.check_metered(d, fuel)?;
-        self.0.extend(entries);
+        self.0.extend(entries.into_iter().map(Some));
         Ok(start..self.len() as u32)
     }
     pub fn infer(&self, universes: u16, e: &Expr, fuel: u64) -> Result<Expr> {

@@ -63,9 +63,9 @@ round trip uses generated extensionality.
 
 The measured recursive stride advances by a five-byte instruction.
 Induction via its generated equation proves agreement with repeated
-layout for every count. A separate `while m > 0 decreasing m` loop
+layout for every count. A separate version with the result in an argument
 agrees with two instructions for arbitrary initial addresses via a
-`calc` expression. The loop itself has no general invariant proof here.
+`calc` expression.
 
 ## Release measurements
 
@@ -121,4 +121,3 @@ Invalidation of a queried grind rule remains unmeasured.
 - A bare `Refl()` in the walk calculation reported an arity error.
   In the doubling calculation `by rw(scale_once)` needed an expected
   type. A named equality and explicit transport respectively worked.
-  The formatter still prints loop `decreasing` as `decreases`.

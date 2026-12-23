@@ -1,27 +1,36 @@
 #![forbid(unsafe_code)]
 
-#[path = "../../k1-modules/src/files.rs"]
-mod files;
+use heather_k1_modules::files;
 
 use heather_elab_v2_arena::Module;
-use heather_k1::{Decl, Env, Error, Expr, Node, wire};
+use heather_k1::{Decl, Env, Expr, Node, wire};
 use heather_syntax_v2::{Header, Item, Surface, parse_file};
 use std::{fs, path::Path};
 
 #[test]
-fn k1_in_k1() {
-    std::thread::Builder::new()
-        .stack_size(512 << 20)
-        .spawn(exercise)
-        .unwrap()
-        .join()
-        .unwrap();
+fn decoder_replays_alone() {
+    heather_k1::nesting::deep(|| {
+        let (kernel, reference) = load("k1/kernel/decoder.hthr", 4, (200, 9));
+        assert_eq!(kernel.len(), reference.env.len());
+    });
+}
+
+#[test]
+fn pipeline_agrees_with_rust() {
+    heather_k1::nesting::deep(exercise);
+}
+
+#[test]
+fn real_modules_elaborate_alike() {
+    heather_k1::nesting::deep(|| {
+        let (entry, replay) = load("k1/entry.hthr", 23, (669, 157));
+        real_modules(&Rc::new(replay.runner), &entry);
+    });
 }
 
 #[derive(Default)]
 struct Replay {
     env: Env,
-    exhausted: bool,
     runner: Runner,
 }
 
@@ -29,23 +38,20 @@ impl Replay {
     fn add(&mut self, decl: &Decl, name: &str) {
         self.runner.add(decl);
         assert!(!matches!(decl, Decl::Axiom { .. }), "axiom in {name}");
-        if self.exhausted {
-            return;
-        }
-        match self.env.add(decl, wire::Limits::default().fuel) {
-            Ok(_) => {}
-            Err(Error::Depth)
-                if matches!(
-                    (name, self.env.len()),
-                    ("std::text::char", 871) | ("k1::syntax::parser", 2456)
-                ) =>
-            {
-                // Subsequent global indices require this declaration.
-                eprintln!("reference depth exhausted in {name} at {}", self.env.len());
-                self.exhausted = true;
-            }
-            Err(e) => panic!("reference replay in {name} at {}: {e:?}", self.env.len()),
-        }
+        self.env
+            .add(decl, wire::Limits::default().fuel)
+            .unwrap_or_else(|e| panic!("reference replay in {name} at {}: {e:?}", self.env.len()));
+    }
+
+    /// Take a proof of the library as given. `tests/library.rs` in k1-cli has
+    /// the reference kernel check them all.
+    fn add_library(&mut self, decl: &Decl, name: &str) {
+        let Decl::Def { univ_params, ty, reducible: false, .. } = decl else { return self.add(decl, name) };
+        self.runner.add(decl);
+        let statement = Decl::Axiom { univ_params: *univ_params, ty: ty.clone() };
+        self.env
+            .add(&statement, wire::Limits::default().fuel)
+            .unwrap_or_else(|e| panic!("statement in {name} at {}: {e:?}", self.env.len()));
     }
 }
 
@@ -85,7 +91,7 @@ fn load(relative: &str, expected_files: usize, expected: (usize, usize)) -> (Mod
                 )
             });
         for decl in module.reference_batch(start, &batch).unwrap() {
-            replay.add(&decl, &file.name);
+            replay.add_library(&decl, &file.name);
         }
     }
     assert_eq!(local_files, expected_files);
@@ -113,8 +119,6 @@ fn quote(ty: &Expr) -> String {
 }
 
 fn exercise() {
-    let (kernel, reference) = load("k1/kernel/decoder.hthr", 4, (200, 9));
-    assert_eq!(kernel.len(), reference.env.len());
     let (mut module, mut replay) = load("k1/elab/pipeline.hthr", 17, (424, 62));
     // Rust supplies both the parser outcome and the size of the checked
     // signature. None and Some(0) distinguish rejection from an empty file.
@@ -212,8 +216,6 @@ fn exercise() {
             }
         }
     }
-    let (entry, replay) = load("k1/entry.hthr", 23, (669, 157));
-    real_modules(&Rc::new(replay.runner), &entry);
 }
 
 // A small call-by-need runner for the *already arena-checked* functions.
@@ -546,16 +548,16 @@ fn real_modules(vm: &Rc<Runner>, module: &Module) {
     ]));
     run("bool", &core("bool", &[
         "Bool", "namespace Bool",
-        "Bool_and_assoc", "Bool_and_true_l", "Bool_and_true_r", "Bool_and_comm",
+        "Bool::and_assoc", "Bool::and_true_l", "Bool::and_true_r", "Bool::and_comm",
     ]));
     run("option", &core("option", &[
-        "Option", "Option_map", "Option_and_then", "Option_unwrap_or",
-        "Option_unwrap_or_some", "Option_unwrap_or_of_some", "Option_unwrap_or_of_none",
+        "Option", "Option::map", "Option::and_then", "Option::unwrap_or",
+        "Option::unwrap_or_some", "Option::unwrap_or_of_some", "Option::unwrap_or_of_none",
     ]));
     run("pair", include_str!("../../../lib/std/core/pair.hthr"));
     run("result", &format!("{}\n{}", core("logic", &["Bind", "Pointed"]), core("result", &[
-        "Result", "Result_map", "Result_and_then", "Result_map_err", "Result_unwrap_or",
-        "Result_fold", "Result_fold_ok", "Result_fold_err", "Result_bind", "Result_pointed",
+        "Result", "Result::map", "Result::and_then", "Result::map_err", "Result::unwrap_or",
+        "Result::fold", "Result::fold_ok", "Result::fold_err", "bind_result", "pointed_result",
     ])));
     let list = [
         select("std/data/list/core.hthr", &["List"]),
@@ -618,12 +620,7 @@ fn real_modules(vm: &Rc<Runner>, module: &Module) {
 // after the preceding records. Rust repacks the stream into one DAG.
 #[test]
 fn core_in_order() {
-    std::thread::Builder::new()
-        .stack_size(512 << 20)
-        .spawn(check_core)
-        .unwrap()
-        .join()
-        .unwrap();
+    heather_k1::nesting::deep(check_core);
 }
 
 fn check_core() {

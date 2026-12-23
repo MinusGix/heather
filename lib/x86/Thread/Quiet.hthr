@@ -1,0 +1,227 @@
+// Request trees that only look: they translate addresses, load and ask for choices, but change
+// neither memory nor registers. Running several of these in any order or mixture gives the same
+// results. This file is ours.
+import std::core::loop::{ chain, flip };
+import std::core::logic;
+import std::num;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Choice;
+import x86::Init::Basic;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Sem::Interleave;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Thread::Machine::Lists;
+import x86::Thread::Tree;
+
+namespace Prog {
+    // Every way to run `t` with memory `m` only looks, and gives a result for which `done` holds or
+    // an exception for which `fault` holds.
+    fn Quiet<α>(own: Rights, place: Placement, m: Bytewise, fault: Exception → Sort, done: α → Sort, t: Prog<α>) → Sort {
+        match t {
+            ret(a) => done(a),
+            exit(x) => match x {
+                raise(e) => fault(e),
+                _ => Empty
+            },
+            ask(q, k) with (rec) => match q generalizing (k, rec) {
+                any(bound) => (n: Nat) → Le(n, bound) → rec(n),
+                choice(_) => (b: Bool) → rec(b),
+                translate(la, acc) => Pair<Pair<acc == Access(kind = acc.kind, privilege = Privilege::user, width = Size32Up::b64), Rights::Permits(own, acc.kind, la)>, Pair<rec(Translation::ok(place(la))), (c: PageFaultCause) → rec(Translation::pageFault(c))>>,
+                load(loc) => Sigma(|las: List<Linear>| Pair<Pair<loc == List::map(place, las), Each(Rights::Readable(own), las)>, rec(Bits::ofBytes(8 * List::length(loc), List::map(m, las)))>),
+                _ => Empty
+            }
+        }
+    }
+
+    theorem quiet_runs<α>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, { done: α → Sort }, { done': α → Regs → Bytewise → Sort }, { fault': Exception → Regs → Bytewise → Sort }, r: Regs, onDone: (a: α) → done(a) → done'(a, r, m), onFault: (e: Exception) → fault(e) → fault'(e, r, m), t: Prog<α>, h: Quiet(own, place, m, fault, done, t)): Runs(own, place, done', fault', t, r, m) {
+        match t generalizing (h) {
+            ret(a) => onDone(a, h),
+            exit(x) => match x generalizing (h) {
+                raise(e) => onFault(e, h),
+                _ => h
+            },
+            ask(q, k) with (rec) => match q generalizing (k, rec, h) {
+                any(bound) => |n, le| rec(n, h(n, le)),
+                choice(_) => |b| rec(b, h(b)),
+                translate(la, acc) => MkPair(h.fst, MkPair(rec(_, h.snd.fst), |c| rec(_, h.snd.snd(c)))),
+                load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, h.snd.snd))),
+                _ => false_elim(h)
+            }
+        }
+    }
+
+    theorem quiet_mono<α>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, { done, done': α → Sort }, onDone: (a: α) → done(a) → done'(a), t: Prog<α>, h: Quiet(own, place, m, fault, done, t)): Quiet(own, place, m, fault, done', t) {
+        match t generalizing (h) {
+            ret(a) => onDone(a, h),
+            exit(x) => match x generalizing (h) {
+                raise(e) => h,
+                _ => h
+            },
+            ask(q, k) with (rec) => match q generalizing (k, rec, h) {
+                any(bound) => |n, le| rec(n, h(n, le)),
+                choice(_) => |b| rec(b, h(b)),
+                translate(la, acc) => MkPair(h.fst, MkPair(rec(_, h.snd.fst), |c| rec(_, h.snd.snd(c)))),
+                load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, h.snd.snd))),
+                _ => h
+            }
+        }
+    }
+
+    theorem quiet_bind<α, β>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, { done: β → Sort }, f: α → Prog<β>, t: Prog<α>, h: Quiet(own, place, m, fault, |a| Quiet(own, place, m, fault, done, f(a)), t)): Quiet(own, place, m, fault, done, bind(t, f)) {
+        match t generalizing (h) {
+            ret(a) => h,
+            exit(x) => match x generalizing (h) {
+                raise(e) => h,
+                _ => h
+            },
+            ask(q, k) with (rec) => match q generalizing (k, rec, h) {
+                any(bound) => |n, le| rec(n, h(n, le)),
+                choice(_) => |b| rec(b, h(b)),
+                translate(la, acc) => MkPair(h.fst, MkPair(rec(_, h.snd.fst), |c| rec(_, h.snd.snd(c)))),
+                load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, h.snd.snd))),
+                _ => h
+            }
+        }
+    }
+
+    // The step rule: first `t`, whose results `mid` describes, then `f`.
+    theorem quiet_then<α, β>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, { mid: α → Sort }, { done: β → Sort }, f: α → Prog<β>, t: Prog<α>, first: Quiet(own, place, m, fault, mid, t), next: (a: α) → mid(a) → Quiet(own, place, m, fault, done, f(a))): Quiet(own, place, m, fault, done, bind(t, f)) { quiet_bind(f, t, quiet_mono(next, t, first)) }
+
+    theorem quiet_anyUpTo({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, { done: Nat → Sort }, bound: Nat, h: (n: Nat) → Le(n, bound) → done(n)): Quiet(own, place, m, fault, done, anyUpTo(bound)) {
+        match bound generalizing (h) {
+            Zero => h(0, le_refl(0)),
+            Succ(b) => h
+        }
+    }
+
+    theorem quiet_anyBool({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, { done: Bool → Sort }, h: (b: Bool) → done(b)): Quiet(own, place, m, fault, done, anyBool) { |n, _| h(bne(n, 0)) }
+
+    // The results of a list of trees are those of a list, one by one.
+    theorem quiet_mapM<α, β>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, f: α → Prog<β>, value: α → β, xs: List<α>, each: (x: α) → Member<_>(x, xs) → Quiet(own, place, m, fault, |b| b == value(x), f(x))): Quiet(own, place, m, fault, |ys| ys == List::map(value, xs), mapM(f, xs)) {
+        match xs generalizing (each) {
+            Nil => Refl(),
+            Cons(x, rest) => quiet_then(_, f(x), each(x, Member::head(rest)), |b, hb| quiet_then(_, mapM(f, rest), quiet_mapM(f, value, rest, |y, hy| each(y, Member::tail(x, rest, hy))), |bs, hbs| by rw(hb, hbs)))
+        }
+    }
+
+    // Look first, then go on.
+    theorem runs_look<α, β>({ own: Rights }, { place: Placement }, { m: Bytewise }, { mid: α → Sort }, { done: β → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, r: Regs, f: α → Prog<β>, t: Prog<α>, look: Quiet(own, place, m, |e| fault(e, r, m), mid, t), next: (a: α) → mid(a) → Runs(own, place, done, fault, f(a), r, m)): Runs(own, place, done, fault, bind(t, f), r, m) { runs_bind(f, t, r, m, quiet_runs(r, next, |e, h| h, t, look)) }
+
+    // ## Mixtures
+    theorem quiet_overtake<β, γ>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, { mid: β → Sort }, { done: γ → Sort }, resume: Prog<β> → Prog<γ>, later: (u: Prog<β>) → Quiet(own, place, m, fault, mid, u) → Quiet(own, place, m, fault, done, resume(u)), u: Prog<β>, h: Quiet(own, place, m, fault, mid, u)): Quiet(own, place, m, fault, done, overtake(resume, u)) {
+        match u generalizing (h) {
+            ret(b) => later(Prog::ret(b), h),
+            exit(x) => match x generalizing (h) {
+                raise(e) => |n, _| match n {
+                    Zero => later(Prog::exit(Exit::raise(e)), h),
+                    Succ(_) => h
+                },
+                _ => false_elim(h)
+            },
+            ask(q, k) with (rec) => |n, _| match n {
+                Zero => later(Prog::ask(q, k), h),
+                Succ(_) => match q generalizing (k, rec, h) {
+                    any(bound) => |n, le| rec(n, h(n, le)),
+                    choice(_) => |b| rec(b, h(b)),
+                    translate(la, acc) => MkPair(h.fst, MkPair(rec(_, h.snd.fst), |c| rec(_, h.snd.snd(c)))),
+                    load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, h.snd.snd))),
+                    _ => false_elim(h)
+                }
+            }
+        }
+    }
+
+    theorem quiet_interleave<α, β>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, { left: α → Sort }, { right: β → Sort }, t: Prog<α>, u: Prog<β>, h: Quiet(own, place, m, fault, left, t), g: Quiet(own, place, m, fault, right, u)): Quiet(own, place, m, fault, |p| Pair<left(p.fst), right(p.snd)>, interleave(t, u)) {
+        match t generalizing (u, h, g) {
+            ret(a) => quiet_then(_, u, g, |b, hb| MkPair(h, hb)),
+            exit(x) => match x generalizing (h) {
+                raise(e) => quiet_overtake(|_| Prog::exit(Exit::raise(e)), |_, _| h, u, g),
+                _ => false_elim(h)
+            },
+            ask(q, k) with (rec) => quiet_overtake(|rest| Prog::ask(q, |a| interleave(k(a), rest)), |u, g| match q generalizing (k, rec, h) {
+                any(bound) => |n, le| rec(n, u, h(n, le), g),
+                choice(_) => |b| rec(b, u, h(b), g),
+                translate(la, acc) => MkPair(h.fst, MkPair(rec(_, u, h.snd.fst, g), |c| rec(_, u, h.snd.snd(c), g))),
+                load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, u, h.snd.snd, g))),
+                _ => false_elim(h)
+            }, u, g)
+        }
+    }
+
+    theorem cons_eq<α>({ x, a: α }, { xs, ys: List<α> }, h: x == a, g: xs == ys): Cons(x, xs) == Cons(a, ys) { by rw(h, g) }
+
+    // Two trees with known results, in any mixture or in sequence.
+    theorem quiet_parAll2<α>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, d: Choice, { a, b: α }, t, u: Prog<α>, h: Quiet(own, place, m, fault, |x| x == a, t), g: Quiet(own, place, m, fault, |x| x == b, u)): Quiet(own, place, m, fault, |xs| xs == [a, b], parAll(d, [t, u])) {
+        have inTurn: Quiet(own, place, m, fault, |xs| xs == [b], mapM(|t| t, [u])) = quiet_then(_, u, g, |y, hy| cons_eq(hy, Refl()));
+        have mixed: Quiet(own, place, m, fault, |xs| xs == [b], interleaveAll([u])) = quiet_then(_, interleave(u, pure(Nil)), quiet_interleave(right := |xs| xs == Nil, u, pure(Nil), g, Refl()), |p, hp| cons_eq(hp.fst, hp.snd));
+        |b| match b {
+            false => quiet_then(_, t, h, |x, hx| quiet_then(_, mapM(|t| t, [u]), inTurn, |ys, hys| cons_eq(hx, hys))),
+            true => quiet_then(_, interleave(t, interleaveAll([u])), quiet_interleave(t, interleaveAll([u]), h, mixed), |p, hp| cons_eq(hp.fst, hp.snd))
+        }
+    }
+
+    // ## Orders
+    // The two lists have the same elements, some perhaps more often.
+    fn SameMembers<α>(xs, ys: List<α>) → Sort { (x: α) → Iff::<Member<_>(x, xs), Member<_>(x, ys)> }
+
+    theorem member_insert<α>(x, a: α, i: Nat, xs: List<α>): Iff::<Member<_>(x, append(List::take(i, xs), Cons(a, List::drop(i, xs)))), Member<_>(x, Cons(a, xs))> {
+        match i generalizing (xs) {
+            Zero => MkIff(|h| h, |h| h),
+            Succ(j) => match xs {
+                Nil => MkIff(|h| h, |h| h),
+                Cons(y, rest) => MkIff(|h| match Member::cases(h) {
+                    Inl(e) => Member::tail(a, Cons(y, rest), Member::here(rest, e)),
+                    Inr(h) => match Member::cases(member_insert(x, a, j, rest).mp(h)) {
+                        Inl(e) => Member::here(Cons(y, rest), e),
+                        Inr(h) => Member::tail(a, Cons(y, rest), Member::tail(y, rest, h))
+                    }
+                }, |h| match Member::cases(h) {
+                    Inl(e) => Member::tail(y, _, member_insert(x, a, j, rest).mpr(Member::here(rest, e))),
+                    Inr(h) => match Member::cases(h) {
+                        Inl(e) => Member::here(_, e),
+                        Inr(h) => Member::tail(y, _, member_insert(x, a, j, rest).mpr(Member::tail(a, rest, h)))
+                    }
+                })
+            }
+        }
+    }
+
+    theorem same_members_cons<α>(a: α, { xs, ys: List<α> }, h: SameMembers(xs, ys)): SameMembers(Cons(a, xs), Cons(a, ys)) {
+        |x| MkIff(|g| match Member::cases(g) {
+            Inl(e) => Member::here(ys, e),
+            Inr(g) => Member::tail(a, ys, h(x).mp(g))
+        }, |g| match Member::cases(g) {
+            Inl(e) => Member::here(xs, e),
+            Inr(g) => Member::tail(a, xs, h(x).mpr(g))
+        })
+    }
+
+    theorem quiet_reorder<α>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, passes: (later, earlier: α) → Bool, xs: List<α>): Quiet(own, place, m, fault, |ys| SameMembers(ys, xs), reorder(passes, xs)) {
+        match xs {
+            Nil => |x| MkIff(|h| h, |h| h),
+            Cons(a, rest) => quiet_then(_, reorder(passes, rest), quiet_reorder(passes, rest), |later, h| quiet_then(_, anyUpTo(List::length(List::takeWhile(|x| passes(x, a), later))), quiet_anyUpTo(done := |_| Unit, _, |_, _| ()), |i, _| |x| MkIff(|g| same_members_cons(a, h)(x).mp(member_insert(x, a, i, later).mp(g)), |g| member_insert(x, a, i, later).mpr(same_members_cons(a, h)(x).mpr(g)))))
+        }
+    }
+
+    theorem quiet_shuffle<α>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, d: Choice, xs: List<α>): Quiet(own, place, m, fault, |ys| SameMembers(ys, xs), shuffle(d, xs)) {
+        have mixed: Quiet(own, place, m, fault, |ys| SameMembers(ys, xs), permute(xs)) = quiet_reorder(own := own, place := place, m := m, fault := fault, |later: α, earlier: α| true, xs);
+        have pick: (b: Bool) → Quiet(own, place, m, fault, |ys| SameMembers(ys, xs), if b { permute(xs) } else { pure(xs) }) = |b| match b {
+            true => mixed,
+            false => |x| MkIff(|h| h, |h| h)
+        };
+        have asks: (b: Bool) → Quiet(own, place, m, fault, |_| Unit, if b { pure(false) } else { shows(d) }) = |b| match b {
+            true => (),
+            false => |_| ()
+        };
+        have asked: Quiet(own, place, m, fault, |_| Unit, reorders(d, xs)) = asks(ble(List::length(xs), 1));
+        quiet_then(_, reorders(d, xs), asked, |b, _| pick(b))
+    }
+}

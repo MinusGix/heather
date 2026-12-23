@@ -1621,6 +1621,9 @@ class Emitter:
             header.append(f"// What says \"{OURS}\" isn't upstream's proof. It comes from the script's folder `by-hand`.")
         me = "x86::" + "::".join(self.module.split(".")[1:])
         imports = [f"import {m};" for m in sorted(self.imports) if m != me]
+        # Heather's library has one too, which proofs see through the tactics.
+        if "Proofs" in self.module.split(".") and any(re.search(r"(?<![\w:])Option::map\b", text) for _, text in blocks):
+            self.chosen["Option::map"] = "x86::Init::Basic"
         for home in sorted(set(self.chosen.values())):
             names = ", ".join(sorted(p for p, h in self.chosen.items() if h == home))
             imports.append(f"import {home}::{{{names}}};")

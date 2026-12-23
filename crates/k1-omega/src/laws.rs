@@ -70,6 +70,7 @@ pub struct NatArithIds {
 pub struct NatArithLemmas {
     ids: NatArithIds,
     unique: u32,
+    product: (u32, Expr),
     block: std::sync::Arc<[ExpectedDef]>,
 }
 
@@ -194,6 +195,13 @@ impl NatArithLemmas {
     /// ID of le_unique x y p q : Id (x <= y) p q.
     pub fn le_unique(&self) -> u32 { self.unique }
 
+    /// The recursive multiplication, and a proof that it equals `mul` as a
+    /// function. A law about the first carries over to the second along it.
+    pub fn product(&self) -> (u32, &Expr) { (self.product.0, &self.product.1) }
+
+    /// ID of `(x y: Nat): x * y == raw(x, y)`, with a transparent `raw`.
+    pub fn eval_mul(&self) -> u32 { self.lt + Aux::EvalMul as u32 }
+
     /// Append the checked, axiom-free block and return its read-only IDs.
     pub fn install(env: &mut Env) -> k1::Result<Self> {
         Self::append(env, None)
@@ -201,8 +209,8 @@ impl NatArithLemmas {
 
     fn append(env: &mut Env, decls: Option<&mut Vec<Decl>>) -> k1::Result<Self> {
         let mut dst = Installer { kernel: env, block: Vec::new(), decls };
-        let (ids, unique) = NatArithIds::build(&mut dst)?;
-        Ok(Self { ids, unique, block: dst.block.into() })
+        let (ids, unique, product) = NatArithIds::build(&mut dst)?;
+        Ok(Self { ids, unique, product, block: dst.block.into() })
     }
 
     /// Also return every installed definition in insertion order, including
@@ -233,7 +241,7 @@ impl NatArithLemmas {
 }
 
 impl NatArithIds {
-    fn build(env: &mut Installer<'_>) -> k1::Result<(Self, u32)> {
+    fn build(env: &mut Installer<'_>) -> k1::Result<(Self, u32, (u32, Expr))> {
         let two = [n(), n()];
         let three = [n(), n(), n()];
         let add = def(env, &two, n(), rec(n(), v(0), s(v(0)), v(1)), true)?;
@@ -662,6 +670,6 @@ impl NatArithIds {
             total: order.lift(env, total)?,
             antisymm: order.lift(env, antisymm)?,
         };
-        Ok((ids, order.lift(env, unique)?))
+        Ok((ids, order.lift(env, unique)?, (mult.raw, mult.path.clone())))
     }
 }

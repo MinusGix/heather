@@ -13,7 +13,7 @@ fn case_names(ns: STerm) → Option<List<List<Nat>>> {
     match ns {
         SEnd => Some(Nil),
         SField(n, ty, _) with (_, rest) => match ty {
-            SEnd => Option_map(rest, |xs: List<List<Nat>>| Cons(n, xs)),
+            SEnd => Option::map(rest, |xs: List<List<Nat>>| Cons(n, xs)),
             _ => None,
         },
         _ => None,
@@ -25,7 +25,7 @@ fn case_names(ns: STerm) → Option<List<List<Nat>>> {
 fn case_order(locals, requested, acc: List<List<Nat>>) → List<List<Nat>> {
     match locals generalizing (acc) {
         Nil => acc,
-        Cons(n, _) with (go) => match both(Option_is_some(name_index(requested, n)), Option_is_none(name_index(acc, n))) {
+        Cons(n, _) with (go) => match both(Option::is_some(name_index(requested, n)), Option::is_none(name_index(acc, n))) {
             true => go(Cons(n, acc)),
             false => go(acc),
         },
@@ -38,7 +38,7 @@ fn case_generalizing(s: LocalScope, x, ns: STerm) → Option<List<List<Nat>>> {
         Some(requested) => {
             let ordered = case_order(s.locals, requested, Nil);
             let valid = match x {
-                SName(n) => Option_is_none(name_index(ordered, n)),
+                SName(n) => Option::is_none(name_index(ordered, n)),
                 _ => true
             };
             match both(valid, same(len(ordered), len(requested))) {
@@ -63,7 +63,7 @@ fn generalize_goal(s: LocalScope, names: List<List<Nat>>, t: Expr) → Option<Ca
             None => None,
             Some(i) => match ctx_lookup(s.ctx, i) {
                 Err(_) => None,
-                Ok(a) => Option_map(rest, |g: CaseGoal| MkCaseGoal(Pi(a, abstract_local(g.target, Var(i))), CBind(Var(i), g.actuals))),
+                Ok(a) => Option::map(rest, |g: CaseGoal| MkCaseGoal(Pi(a, abstract_local(g.target, Var(i))), CBind(Var(i), g.actuals))),
             },
         },
     }
@@ -141,8 +141,8 @@ fn take_case(arms: STerm, accepts_name: List<Nat> → Bool, fields, count: Nat, 
                         _ => None,
                     },
                     false => match accepts_name(q.head) {
-                        true => Option_map(case_fields(q, ih, fields, count, nat_step), |names: List<List<Nat>>| MkCaseArm(names, body, rest)),
-                        false => Option_map(later, |a: CaseArm| MkCaseArm(a.names, a.body, SArm(p, body, a.others))),
+                        true => Option::map(case_fields(q, ih, fields, count, nat_step), |names: List<List<Nat>>| MkCaseArm(names, body, rest)),
+                        false => Option::map(later, |a: CaseArm| a with { others = SArm(p, body, a.others) }),
                     },
                 },
             }
@@ -173,7 +173,7 @@ fn case_body(s: LocalScope, names: List<List<Nat>>, t: Expr, body: STerm, go: Te
     match names generalizing (s, t) {
         Nil => go(s, body, Some(case_beta(t))),
         Cons(n, _) with (next) => match case_beta(t) {
-            Pi(a, b) => Option_map(next(extend_scope(s, n, a), b), |x: Expr| Lam(a, x)),
+            Pi(a, b) => Option::map(next(extend_scope(s, n, a), b), |x: Expr| Lam(a, x)),
             _ => None,
         },
     }
@@ -188,7 +188,7 @@ fn nat_cases(s: LocalScope, major, motive: Expr, arms: STerm, gens: List<List<Na
                 false => None,
                 true => match case_body(s, gens, App(motive, EZero), base.body, go) {
                     None => None,
-                    Some(b) => Option_map(case_body(s, append(step.names, gens), step_type(motive), step.body, go), |r: Expr| ElimNat(motive, b, r, major)),
+                    Some(b) => Option::map(case_body(s, append(step.names, gens), step_type(motive), step.body, go), |r: Expr| ElimNat(motive, b, r, major)),
                 },
             },
         },

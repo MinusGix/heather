@@ -1,26 +1,28 @@
 //! A slot points at the latest immutable let for a mutable local. Branches
 //! copy the indices, then return only the slots they inherited.
-use super::*;
+use super::{lend::Ending, *};
 use s::Stmt;
 
-impl Elab<'_, '_> {
-    pub(super) fn check_body(&mut self, i: Index, ty: E, params: &[s::Node<s::Param>]) -> Result<E> {
-        if let X::Block(ss, tail) = &self.ast[i].kind
-            && !ss.is_empty() && params.iter().any(|p| p.kind.mode == Mode::Mut)
-        {
-            return self.local_block(ss, *tail, Some(ty), params, 1)
-                .map(|r| r.0).map_err(|e| e.at(self.ast[i].span));
-        }
-        self.check_at(i, ty, 0, true)
+impl Arena {
+    /// A `let` in front of others in a block, as `closed_block` writes it:
+    /// the function `λ _: T. λ u: Unit. u`, the value, and the others.
+    pub(super) fn earlier_let(&self, x: E) -> Option<(E, E, E)> {
+        let App(f, rest) = self.get(x) else { return None };
+        let App(f, value) = self.get(f) else { return None };
+        let Lam(_, body) = self.get(f) else { return None };
+        let Lam(unit, same) = self.get(body) else { return None };
+        (matches!(self.get(unit), Unit(_)) && self.get(same) == Var(0)).then_some((f, value, rest))
     }
+}
 
-    fn define(&mut self, name: SymId, value: E, ty: E) -> usize {
+impl Elab<'_, '_> {
+    pub(super) fn define(&mut self, name: SymId, value: E, ty: E) -> usize {
         let id = self.lets.len();
         self.lets.push((Some(name), self.ctx.len(), value, ty));
         id
     }
 
-    fn read_slot(&mut self, id: usize) -> Result<(E, E)> {
+    pub(super) fn read_slot(&mut self, id: usize) -> Result<(E, E)> {
         let (_, depth, value, ty) = self.lets[id];
         let lift = (self.ctx.len() - depth) as u32;
         Ok((self.a.shift(value, lift)?, self.a.shift(ty, lift)?))
@@ -32,44 +34,67 @@ impl Elab<'_, '_> {
         (!self.ctx[depth..].iter().any(|x| x.0 == Some(name))).then_some(id)
     }
 
-    fn close_block(&mut self, start: usize, mut x: E) -> Result<E> {
-        // Uses share the actual value. Keep even discarded versions and
-        // unused proofs in the term so K1 checks deferred conversions.
-        for (_, _, v, ty) in self.lets.drain(start..).rev() {
-            let body = self.a.shift(x, 1)?;
-            let f = self.a.put(Lam(ty, body))?;
-            x = self.a.put(App(f, v))?;
-        }
-        Ok(x)
+    /// Whether a slot is still what its name means here.
+    pub(super) fn shown(&self, id: usize) -> bool { self.lets[id].0.is_some_and(|name| self.visible(name) == Some(id)) }
+
+    fn close_block(&mut self, start: usize, x: E) -> Result<E> {
+        let x = self.closed_block(start, x);
+        self.lets.truncate(start);
+        x
     }
 
-    pub(super) fn local_block(&mut self, ss: &[s::StmtId], tail: Option<Index>, goal: Option<E>,
-        params: &[s::Node<s::Param>], d: usize) -> Result<(E, E)>
-    {
-        let start = self.lets.len();
-        let mut slots = vec![];
-        for (j, p) in params.iter().enumerate() {
-            if p.kind.mode == Mode::Mut {
-                let i = (self.ctx.len() - j) as u32;
-                let v = self.a.put(Var(i - 1))?;
-                let ty = self.a.shift(self.ctx[j].1, i)?;
-                slots.push(self.define(p.kind.name.kind, v, ty));
+    /// The value `x` after the block's `let`s: `(λ _: T. x)(v)`. If there are
+    /// earlier ones, it is `(λ _: Unit. λ _: T. x)(before)(v)`, where `before`
+    /// is `(λ _: T1. λ u: Unit. u)(v1)(…)` and ends with `triv`. So no value is
+    /// under a binder, and no type is written twice. If each `let` had a
+    /// binder over the rest, everything after it would be copied.
+    pub(super) fn closed_block(&mut self, start: usize, x: E) -> Result<E> {
+        // Uses share the actual value. Keep even discarded versions and
+        // unused proofs in the term so K1 checks deferred conversions.
+        let Some((&(_, _, value, ty), before)) = self.lets[start..].split_last() else { return Ok(x) };
+        let mut f = self.a.shift(x, 1)?;
+        f = self.a.put(Lam(ty, f))?;
+        if !before.is_empty() {
+            let (unit, same) = (self.a.put(Unit(0))?, self.a.put(Var(0))?);
+            let same = self.a.put(Lam(unit, same))?;
+            let mut all = self.a.put(Triv(0))?;
+            for &(_, _, v, t) in before.iter().rev() {
+                let g = self.a.put(Lam(t, same))?;
+                let g = self.a.put(App(g, v))?;
+                all = self.a.put(App(g, all))?;
             }
+            f = self.a.shift(f, 1)?;
+            f = self.a.put(Lam(unit, f))?;
+            f = self.a.put(App(f, all))?;
         }
+        self.a.put(App(f, value))
+    }
+
+    /// A block with a value. The parameters at `own` may change in it.
+    pub(super) fn local_block(&mut self, ss: &[s::StmtId], tail: Option<Index>, goal: Option<E>,
+        own: &[usize], d: usize) -> Result<(E, E)>
+    {
+        let (start, guesses) = (self.lets.len(), self.guessed.len());
+        let mut slots = own.iter().map(|&j| self.variable(j)).collect::<Result<Vec<_>>>()?;
         self.statements(ss, &mut slots, tail.zip(goal), d)?;
         let (x, ty) = match (tail, goal) {
+            (Some(i), Some(t)) if !self.assigned(vec![i], &slots)?.is_empty() => {
+                let end = Ending { slots, count: 0, answers: true, inside: true };
+                (self.ending(i, t, &end, d)?, t)
+            }
             (Some(i), Some(t)) => (self.check(i, t, d)?, t),
-            (Some(i), None) => self.infer(i, d)?,
+            (Some(i), None) => self.lending(i, &mut slots, d, |el, _| el.infer(i, d))?,
             (None, _) => {
                 let unit = self.a.put(Unit(0))?;
                 if let Some(t) = goal { self.a.attempt(self.module, unit, t, true)?; }
                 (self.a.put(Triv(0))?, unit)
             }
         };
+        self.guessed.truncate(guesses);
         Ok((self.close_block(start, x)?, ty))
     }
 
-    fn statements(&mut self, ss: &[s::StmtId], slots: &mut Vec<usize>, tail: Option<(Index, E)>,
+    pub(super) fn statements(&mut self, ss: &[s::StmtId], slots: &mut Vec<usize>, tail: Option<(Index, E)>,
         d: usize) -> Result<()>
     {
         for (j, &id) in ss.iter().enumerate() {
@@ -77,56 +102,107 @@ impl Elab<'_, '_> {
             let stmt = &self.ast[id];
             match stmt.kind {
                 Stmt::Bind { binding, name, ty, value } => {
+                    let guessed = if ty.is_none() { self.guessed_type(id, d)? } else { None };
                     let expected = if let Some(i) = ty { Some(self.ty(i, d)?.0) }
+                        else if guessed.is_some() { guessed }
                         else { tail.filter(|&(i, _)| j + 1 == ss.len()
                             && self.name(i) == Some(self.ast[name.kind])).map(|t| t.1) };
-                    let (v, t) = if let Some(t) = expected { (self.check(value, t, d)?, t) }
-                        else { self.infer(value, d)? };
+                    let (v, t) = self.right_side(value, expected, slots, d)?;
+                    // Each use would fill in the solved holes of the value again,
+                    // and of the values before it.
+                    let (v, t) = (self.a.zonk(v)?, self.a.zonk(t)?);
+                    self.note_guess(id, name.kind, expected.is_some(), value);
                     let id = self.define(name.kind, v, t);
-                    if binding == s::Binding::Var { slots.push(id); }
+                    if binding == s::Binding::Var { slots.push(id); self.vars.push(name.kind); }
                 }
                 Stmt::Assign(lhs, rhs) => {
-                    let invalid = || Box::<Error>::from("assignment requires a local var in this block")
-                        .at(self.ast[lhs].span);
-                    let X::Path(path) = &self.ast[lhs].kind else { return Err(invalid()) };
-                    let [name] = path.as_slice() else { return Err(invalid()) };
-                    let id = self.visible(name.kind).ok_or_else(invalid)?;
-                    let slot = slots.iter_mut().find(|s| **s == id).ok_or_else(invalid)?;
-                    let ty = self.read_slot(id)?.1;
-                    let v = self.check(rhs, ty, d)?;
-                    *slot = self.define(name.kind, v, ty);
+                    let op = self.ast.syntax.iter().find_map(|x| match x { s::Surface::CompoundAssign(at, op) if *at == id => Some(self.ast[op.kind]), _ => None });
+                    self.assign(lhs, &mut |el, ty, slots| match op {
+                        Some(op) => el.lending(rhs, slots, d, |el, _| el.compound(op, lhs, rhs, ty, d)),
+                        None => if let Some(x) = el.telling(lhs, rhs, d)? { Ok(x) } else { el.right_side(rhs, Some(ty), slots, d).map(|v| v.0) },
+                    }, slots, d)?;
                 }
-                Stmt::While(..) if decreases::loop_measure(self.ast,id).is_none() => return Err(Box::<Error>::from(
-                    "K1 requires a bound, fuel or decreasing measure for while. Use for over Nat or List."
-                ).at(stmt.span)),
                 Stmt::Return(_) => return Err(Box::<Error>::from("use a block tail expression instead of return").at(stmt.span)),
-                Stmt::While(..) | Stmt::For { .. } | Stmt::Eval(_) => {
-                    let visible: Vec<_> = slots.iter().copied().filter(|&id| {
-                        let name = self.lets[id].0.unwrap();
-                        self.visible(name) == Some(id)
-                            && !matches!(stmt.kind, Stmt::For { capture, .. } if name == capture.kind)
-                    }).collect();
-                    let initial = self.pack(&visible)?;
-                    let state = match stmt.kind {
-                        Stmt::While(cond,body) => self.while_loop(cond,body,
-                            decreases::loop_measure(self.ast,id).unwrap(),&visible,initial.1,d+1),
-                        Stmt::For { iter, capture, body } =>
-                            self.for_loop(iter, capture.kind, body, &visible, initial, d + 1),
-                        Stmt::Eval(i) => self.conditional(i, &visible, initial.1, d + 1),
-                        _ => unreachable!(),
-                    }.map_err(|e| e.at(stmt.span))?;
-                    if visible.is_empty() {
-                        // Even an empty state must check both branches.
-                        self.lets.push((None, self.ctx.len(), state, initial.1));
+                Stmt::While(cond, body) => {
+                    let measure = decreases::loop_measure(self.ast, id);
+                    if let Some(&x) = self.assigned(vec![cond], slots)?.first() {
+                        return Err(tactics::err(format!("the condition of a loop can't change `{}`. Change it in the body",
+                            self.ast[self.lets[x].0.unwrap()])).at(self.ast[cond].span))
                     }
-                    self.unpack(state, &visible, slots)?;
+                    self.update(slots, vec![body], None, |el, inner, _| el
+                        .library_loop(id, loops::Head::While(cond, measure), body, inner, d + 1)
+                        .map_err(|e| e.at(stmt.span)))?;
                 }
+                Stmt::For { iter, capture, body } => {
+                    self.lending(iter, slots, d, |el, slots| el.update(slots, vec![body], Some(capture.kind),
+                        |el, inner, _| el.counted(iter, capture.kind, d + 1)
+                            .and_then(|head| el.library_loop(id, head, body, inner, d + 1))
+                            .map_err(|e| e.at(stmt.span))))?;
+                }
+                Stmt::Eval(i) => self.effect(i, slots, false, d)?,
             }
         }
         Ok(())
     }
 
-    fn pack(&mut self, slots: &[usize]) -> Result<(E, E)> {
+    /// Give a place its new value: a variable, a field of one, or an element of
+    /// either, as in `to.bytes[i] := v`.
+    #[allow(clippy::type_complexity)]
+    fn assign(&mut self, lhs: Index, value: &mut dyn FnMut(&mut Self, E, &mut [usize]) -> Result<E>, slots: &mut [usize], d: usize) -> Result<()> {
+        self.a.tick(d)?;
+        if let Some((xs, i)) = self.element(lhs) {
+            let new = self.stored(xs, i, &mut |el, ty| value(el, ty, slots), d)?;
+            return self.assign(xs, &mut |_, _, _| Ok(new), slots, d + 1)
+        }
+        let place = self.place(lhs, slots, d, true)?;
+        let ty = self.place_type(&place, slots, d)?;
+        let v = value(self, ty, slots)?;
+        self.give(&place, v, slots, d)
+    }
+
+    /// `x op= v`.
+    fn compound(&mut self, op: &str, lhs: Index, rhs: Index, ty: E, d: usize) -> Result<E> {
+        let op = match op { "+" => Binary::Add, "-" => Binary::Sub, "*" => Binary::Mul, "/" => Binary::Div, _ => return Err("unsupported operator".into()) };
+        let (x, found) = self.arithmetic(op, lhs, rhs, Some(ty), d)?;
+        self.a.attempt(self.module, found, ty, true)?;
+        Ok(x)
+    }
+
+    /// The value of a variable, after the calls in it that lend.
+    fn right_side(&mut self, i: Index, expected: Option<E>, slots: &mut [usize], d: usize) -> Result<(E, E)> {
+        if let Some(found) = self.joined_value(i, expected, slots, d)? { return Ok(found) }
+        // What a `let` binds has to make sense by itself, unless it has a type
+        // with something unknown in it.
+        let waiting = self.waiting && if let Some(t) = expected { self.a.unsolved(t)? != 0 } else { false };
+        self.lending(i, slots, d, |el, _| el.while_waiting(waiting, |el| match expected {
+            Some(t) => Ok((el.check(i, t, d)?, t)),
+            None => el.infer(i, d),
+        }))
+    }
+
+    /// An `if` as a statement.
+    pub(super) fn if_statement(&mut self, i: Index, slots: &mut [usize], d: usize) -> Result<()> {
+        let span = self.ast[i].span;
+        let X::If { cond, .. } = self.ast[i].kind else { unreachable!() };
+        self.lending(cond, slots, d, |el, slots| el.update(slots, vec![i], None,
+            |el, inner, ty| el.branches(i, inner, ty, d + 1).map_err(|e| e.at(span))))
+    }
+
+    /// Give the variables that `inside` assigns new values, from a term for
+    /// all of them together. One named `hidden` is another variable there.
+    pub(super) fn update(&mut self, slots: &mut [usize], inside: Vec<Index>, hidden: Option<SymId>,
+        state: impl FnOnce(&mut Self, &[usize], E) -> Result<E>) -> Result<()>
+    {
+        let mut inner = self.assigned(inside, slots)?;
+        inner.retain(|&id| self.shown(id) && self.lets[id].0 != hidden);
+        let ty = self.pack(&inner)?.1;
+        let state = state(self, &inner, ty)?;
+        // Even an empty state must check both branches.
+        if inner.is_empty() { self.lets.push((None, self.ctx.len(), state, ty)); }
+        self.unpack(state, &inner, slots)
+    }
+
+    pub(super) fn pack(&mut self, slots: &[usize]) -> Result<(E, E)> {
         let Some((&last, rest)) = slots.split_last() else {
             return Ok((self.a.put(Triv(0))?, self.a.put(Unit(0))?))
         };
@@ -140,7 +216,7 @@ impl Elab<'_, '_> {
         Ok((value, ty))
     }
 
-    fn unpack(&mut self, mut state: E, visible: &[usize], slots: &mut [usize]) -> Result<()> {
+    pub(super) fn unpack(&mut self, mut state: E, visible: &[usize], slots: &mut [usize]) -> Result<()> {
         let mut remaining = visible.iter().peekable();
         for slot in slots {
             if remaining.peek().copied() != Some(&*slot) { continue }
@@ -155,242 +231,12 @@ impl Elab<'_, '_> {
         Ok(())
     }
 
-    fn state_body(&mut self, block: Index, input: &[usize], loop_body: bool, d: usize) -> Result<E> {
-        self.a.tick(d)?;
-        let X::Block(ss, tail) = &self.ast[block].kind else { return Err("expected block".into()) };
-        let start = self.lets.len();
-        let mut slots = input.to_vec();
-        if loop_body {
-            let state = self.a.put(Var(0))?;
-            self.unpack(state, input, &mut slots)?;
-        }
-        self.statements(ss, &mut slots, None, d)?;
-        let mut result = self.pack(&slots[..input.len()])?.0;
-        if let Some(i) = tail {
-            let unit = self.a.put(Unit(0))?;
-            let v = self.check(*i, unit, d)?;
-            let body = self.a.shift(result, 1)?;
-            let f = self.a.put(Lam(unit, body))?;
-            result = self.a.put(App(f, v))?;
-        }
-        self.close_block(start, result)
-    }
-
-    fn conditional(&mut self, i: Index, slots: &[usize], ty: E, d: usize) -> Result<E> {
-        let X::If { cond, capture: None, yes, no } = self.ast[i].kind else {
-            return Err(Box::<Error>::from("expected if without a capture").at(self.ast[i].span))
+    fn branches(&mut self, i: Index, slots: &[usize], ty: E, d: usize) -> Result<E> {
+        let X::If { cond, capture, yes, no } = self.ast[i].kind else {
+            return Err(Box::<Error>::from("expected an `if` statement").at(self.ast[i].span))
         };
-        let (x, t) = self.infer(cond, d)?;
-        let t = self.a.whnf(self.module, t, d)?;
-        let (elim, false_first, _, _) = self.state_elim(t, ty, false, d)
-            .map_err(|e| e.at(self.ast[cond].span))?;
-        let a = self.state_body(yes, slots, false, d)?;
-        let b = self.state_body(no, slots, false, d)?;
-        self.a.apply(elim, &if false_first { [b, a, x] } else { [a, b, x] })
-    }
-
-    // Nat order is propositional. Decide positivity by Nat elimination.
-    // For a Bool guard, split on the measure and retain the actual guard
-    // in the successor arm. The zero arm may stop only if it computes False.
-    fn loop_guard(&mut self, cond: Index, old: E, d: usize) -> Result<(E,Option<(E,E)>)> {
-        let zero = |i: Index| matches!(self.ast[i].kind, X::Nat(s) if self.ast[s] == "0")
-            || self.unbound(i,"Zero");
-        let guard = match self.ast[strip_wrappers(self.ast,cond)].kind {
-            X::Binary(op @ (Binary::Gt | Binary::Ne),x,y)
-                if zero(y) && self.module.designated(&op).is_none() => Some(x),
-            X::Binary(op @ (Binary::Lt | Binary::Ne),y,x)
-                if zero(y) && self.module.designated(&op).is_none() => Some(x),
-            _ => None,
-        };
-        if let Some(x) = guard {
-            return Ok((self.check(x,E::NAT,d)?,None))
-        }
-        let (test,ty) = self.infer(cond,d)?;
-        let ty = self.a.whnf(self.module,ty,d)?;
-        if self.a.get(ty) == Nat { return Ok((test,None)) }
-        let m = self.a.shift(old,1)?;
-        let (elim,false_first,_,_) = self.state_elim(ty,E::NAT,false,d)
-            .map_err(|e| e.at(self.ast[cond].span))?;
-        let z = self.a.put(Zero)?;
-        let one = self.a.put(Succ(z))?;
-        let decision = self.a.apply(elim,&if false_first { [z,one,test] } else { [one,z,test] })?;
-        let family = self.a.abstract_vars(decision,&[m])?;
-        let at_zero = self.a.sub(family,z)?;
-        let reduced = self.a.whnf(self.module,at_zero,d)?;
-        ensure(matches!(self.a.get(reduced),Zero | Lit(0)),
-            "while guard must reduce to False at measure zero").map_err(|e| e.at(self.ast[cond].span))?;
-        Ok((m,Some((test,ty))))
-    }
-
-    // Close the local step over the enclosing telescope and one fresh
-    // variable per visible slot. Only the slots change on a back edge.
-    fn while_loop(&mut self, cond: Index, body: Index, measure: Index, slots: &[usize],
-        ty: E, d: usize) -> Result<E>
-    {
-        let state = self.module.tactics.as_ref().filter(|s| s.dispatching)
-            .ok_or("decreasing while needs arithmetic")?;
-        let sup = state.decreases.ok_or("decreasing while needs Acc")?;
-        let lt = state.omega.as_ref().unwrap().lt;
-        let outer = self.ctx.len();
-        let start = self.lets.len();
-        let n = outer + slots.len();
-        ensure(n + 4 < 64, "telescope too long")?;
-        let mut initial = (0..outer).rev().map(|i| self.a.put(Var(i as u32))).collect::<Result<Vec<_>>>()?;
-        let mut live = vec![];
-        for &slot in slots {
-            let (x,t) = self.read_slot(slot)?;
-            initial.push(x);
-            live.push((self.lets[slot].0.unwrap(),t));
-        }
-        let mut input = vec![];
-        for (i,&(name,t)) in live.iter().enumerate() {
-            let dom = self.a.shift(t,i as u32)?;
-            self.ctx.push((None,dom));
-            let value = self.a.put(Var(0))?;
-            let lifted = self.a.shift(dom,1)?;
-            input.push(self.define(name,value,lifted));
-        }
-        let old = self.check(measure,E::NAT,d)?;
-        let result = self.a.shift(ty,slots.len() as u32)?;
-        self.resolve()?;
-        let kernel = |a: &mut Arena, x| {
-            let x = a.zonk(x)?;
-            a.kernel_expr(x,&mut Default::default(),0)
-        };
-        let doms = self.ctx.iter().map(|&(_,t)| kernel(self.a,t)).collect::<Result<Vec<_>>>()?;
-        let level = self.carrier_level(result,d)?;
-        let level = self.a.levels.tactic_level(level)?;
-        let ret = kernel(self.a,result)?;
-        let m = kernel(self.a,old)?;
-        let callback = decreases::callback_ty(&doms,&ret,&m,lt)?;
-        let rec = self.a.proof(self.module,&callback,&mut Default::default(),d)?;
-        self.ctx.push((None,rec));
-
-        let (x,condition) = self.loop_guard(cond,old,d)?;
-        let unchanged = self.pack(&input)?.0;
-        let v = self.a.put(Var(0))?;
-        let lifted = self.a.shift(x,1)?;
-        let eq = self.a.put(Id(E::NAT,lifted,v))?;
-        let output = self.a.shift(result,3)?;
-        let family = self.a.put(Pi(eq,output))?;
-        let motive = self.a.put(Lam(E::NAT,family))?;
-        let z = self.a.put(Zero)?;
-        let stop = self.a.put(Id(E::NAT,x,z))?;
-        let initial_state = self.a.shift(unchanged,1)?;
-        let base = self.a.put(Lam(stop,initial_state))?;
-        self.ctx.push((None,E::NAT));
-        let succ = self.a.put(Succ(v))?;
-        let hypothesis = self.a.put(Id(E::NAT,lifted,succ))?;
-        self.ctx.push((None,hypothesis));
-        let mut next = input.clone();
-        let test = self.a.shift(x,2)?;
-        for (slot,&(name,t)) in next.iter_mut().zip(&live) {
-            let (value,_) = self.read_slot(*slot)?;
-            if self.a.get(value) == self.a.get(test) {
-                let value = self.a.shift(succ,1)?;
-                let t = self.a.shift(t,(slots.len()+3) as u32)?;
-                *slot = self.define(name,value,t);
-            }
-        }
-        let X::Block(ss,tail) = &self.ast[body].kind else { return Err("expected loop block".into()) };
-        let block = self.lets.len();
-        self.statements(ss,&mut next,None,d+1)?;
-        if let Some(i) = tail {
-            let unit = self.a.put(Unit(0))?;
-            let v = self.check(*i,unit,d)?;
-            self.lets.push((None,self.ctx.len(),v,unit));
-        }
-        let values = next[..slots.len()].iter().map(|&id| self.read_slot(id)).collect::<Result<Vec<_>>>()?;
-        // Body-local bindings must not shadow the measure at the back edge.
-        let locals = self.lets.split_off(block);
-        for (&(name,_),&(v,t)) in live.iter().zip(&values) { self.define(name,v,t); }
-        let new = self.check(measure,E::NAT,d)?;
-        // Expose a predecessor defined by a match or a local function.
-        // Preserve the arithmetic symbols consumed by omega.
-        let (head,_) = self.a.head_args(new);
-        let new = if matches!(head,Global(id,_) if self.module.operations().is_some_and(|ops| ops.contains(&id))) {
-            new
-        } else { self.a.whnf(self.module,new,d)? };
-        self.lets.truncate(block);
-        self.lets.extend(locals);
-        let old = self.a.shift(old,3)?;
-        let op = self.a.put(Global(lt,0))?;
-        let goal = self.a.apply(op,&[new,old])?;
-        let proof = self.by_call("omega",&[],goal,d).map_err(|mut e| {
-            e.message = format!("while decrease proof failed: {}",e.message);
-            e.at(self.ast[measure].span)
-        })?;
-        let mut args = (slots.len()+3..n+3).rev().map(|i| self.a.put(Var(i as u32))).collect::<Result<Vec<_>>>()?;
-        args.extend(values.iter().map(|v| v.0));
-        args.push(proof);
-        let callback = self.a.put(Var(2))?;
-        let call = self.a.apply(callback,&args)?;
-        let call = self.close_block(block,call)?;
-        self.ctx.truncate(n+1);
-        let call = if let Some((test,ty)) = condition {
-            let out = self.a.shift(result,1)?;
-            let (elim,false_first,_,_) = self.state_elim(ty,out,false,d)?;
-            let elim = self.a.shift(elim,2)?;
-            let test = self.a.shift(test,2)?;
-            let stop = self.a.shift(unchanged,2)?;
-            self.a.apply(elim,&if false_first { [stop,call,test] } else { [call,stop,test] })?
-        } else { call };
-        let arm = self.a.put(Lam(hypothesis,call))?;
-        let ih = self.a.shift(motive,1)?;
-        let ih = self.a.put(App(ih,v))?;
-        let arm = self.a.shift(arm,1)?;
-        let arm = self.a.put(Lam(ih,arm))?;
-        let step = self.a.put(Lam(E::NAT,arm))?;
-        let fold = self.a.put(ElimNat(motive,base,step,x))?;
-        let refl = self.a.put(Refl(E::NAT,x))?;
-        let body = self.a.put(App(fold,refl))?;
-        self.lets.truncate(start);
-        let step = self.a.bind(self.ctx,body)?;
-        let step = kernel(self.a,step)?;
-        self.ctx.truncate(outer);
-        let (wrapper,_) = decreases::wrapper(sup,lt,level,&doms,&ret,&m,step)?;
-        let wrapper = doms.into_iter().rev().fold(wrapper,|b,a| k::Node::Lam(a,b).expr());
-        let f = self.a.proof(self.module,&wrapper,&mut Default::default(),d)?;
-        self.a.apply(f,&initial)
-    }
-
-    fn for_loop(&mut self, iter: Index, capture: SymId, body: Index, slots: &[usize],
-        (initial, ty): (E, E), d: usize) -> Result<E>
-    {
-        let (x, t) = self.infer(iter, d)?;
-        let t = self.a.whnf(self.module, t, d)?;
-        let n = self.ctx.len();
-        ensure(n + 4 < 64, "telescope too long")?;
-        let lifted = self.a.shift(ty, 1)?;
-        if self.a.get(t) == Nat {
-            let motive = self.a.put(Lam(t, lifted))?;
-            self.ctx.push((Some(capture), t));
-            self.ctx.push((None, lifted));
-            let next = self.state_body(body, slots, true, d)?;
-            let step = self.a.bind(&self.ctx[n..], next)?;
-            self.ctx.truncate(n);
-            return self.a.put(ElimNat(motive, initial, step, x))
-        }
-
-        // Fold into S -> S. The tail consumes the updated head state.
-        let transform = self.a.put(Pi(ty, lifted))?;
-        let (elim, empty_first, element, option) = self.state_elim(t, transform, true, d)
-            .map_err(|e| e.at(self.ast[iter].span))?;
-        let v = self.a.put(Var(0))?;
-        let base = self.a.put(Lam(ty, v))?;
-        self.ctx.push((Some(capture), element.unwrap()));
-        if !option {
-            self.ctx.push((None, self.a.shift(t, 1)?));
-            self.ctx.push((None, self.a.shift(transform, 2)?));
-        }
-        self.ctx.push((None, self.a.shift(ty, (self.ctx.len() - n) as u32)?));
-        let mut next = self.state_body(body, slots, true, d)?;
-        if !option {
-            let ih = self.a.put(Var(1))?;
-            next = self.a.put(App(ih, next))?;
-        }
-        let step = self.a.bind(&self.ctx[n..], next)?;
-        self.ctx.truncate(n);
-        self.a.apply(elim, &if empty_first { [base, step, x, initial] } else { [step, base, x, initial] })
+        let c = self.condition(cond, d)?;
+        self.choose(&c, ty, [yes, no], capture.map(|n| n.kind),
+            &mut |el, b, goal| el.ending(if b { yes } else { no }, goal, &Ending::state(slots), d), d)
     }
 }

@@ -193,15 +193,15 @@ namespace Algebra {
         }
     }
 
-    theorem zmodTwo_add_mul(x, y, z: Bool): Bool::and(Bool::xor(x, y), z) == Bool::xor(Bool::and(x, z), Bool::and(y, z)) { by rw(Bool_and_comm(Bool::xor(x, y), z), zmodTwo_mul_add(z, x, y), Bool_and_comm(z, x), Bool_and_comm(z, y)) }
+    theorem zmodTwo_add_mul(x, y, z: Bool): Bool::and(Bool::xor(x, y), z) == Bool::xor(Bool::and(x, z), Bool::and(y, z)) { by rw(Bool::and_comm(Bool::xor(x, y), z), zmodTwo_mul_add(z, x, y), Bool::and_comm(z, x), Bool::and_comm(z, y)) }
 
     instance CommRing<Bool> {
         base := {
-            let semigroup = MkAddSemigroup(Bool::xor, Bool_xor_assoc);
-            let monoid = @MkAddMonoid(Bool, semigroup, false, Bool_xor_false_r, |x: Bool| Refl());
+            let semigroup = MkAddSemigroup(Bool::xor, Bool::xor_assoc);
+            let monoid = @MkAddMonoid(Bool, semigroup, false, Bool::xor_false_r, |x: Bool| Refl());
             let sum = @MkAddCommMonoid(Bool, monoid, zmodTwo_add_comm);
-            let semiring = @MkSemiring(Bool, sum, Bool::and, true, Bool_and_assoc, Bool_and_true_r, Bool_and_false_r, Bool_and_true_l, |x: Bool| Refl(), zmodTwo_add_mul, zmodTwo_mul_add);
-            let base = @MkCommSemiring(Bool, semiring, Bool_and_comm);
+            let semiring = @MkSemiring(Bool, sum, Bool::and, true, Bool::and_assoc, Bool::and_true_r, Bool::and_false_r, Bool::and_true_l, |x: Bool| Refl(), zmodTwo_add_mul, zmodTwo_mul_add);
+            let base = @MkCommSemiring(Bool, semiring, Bool::and_comm);
             @MkRing(Bool, base, |x: Bool| x, Bool::xor, zmodTwo_add_self, |x, y: Bool| Refl(), |x, y: Bool| Refl(), |x: Bool| Refl(), |x, y: Bool| Refl())
         }
     }

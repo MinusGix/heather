@@ -1,0 +1,643 @@
+//! Replace the recursive calls in a step, one place at a time, and prove that
+//! the result is equal. A call can sit in an arm and use what the arm knows,
+//! so the walk follows eliminators into their arms.
+use super::*;
+
+/// A callback in scope, by context level, and the proof that `f(ys, less)`
+/// equals the function being defined at `ys`.
+#[derive(Clone)]
+struct Call {
+    f: usize,
+    same: usize,
+}
+
+/// An eliminator applied to its value, and that to further arguments.
+struct Elim {
+    /// The recursor, its universes and its parameters. `Nat` has its own form.
+    rec: Option<(u32, Vec<KL>, Vec<KE>)>,
+    motive: KE,
+    minors: Vec<KE>,
+    /// The indices, then the value.
+    at: Vec<KE>,
+    args: Vec<KE>,
+}
+
+impl Elim {
+    fn build(&self, motive: KE, level: Option<&KL>, minors: Vec<KE>, at: Vec<KE>, by: usize) -> Result<KE> {
+        let Some((id, ls, params)) = &self.rec else {
+            let [base, step] = <[KE; 2]>::try_from(minors).map_err(|_| "Nat arms")?;
+            return Ok(ElimNat(motive, base, step, at[0].clone()).expr());
+        };
+        let mut ls = ls.clone();
+        if let Some(l) = level { *ls.last_mut().ok_or("recursor universes")? = l.clone() }
+        let params = params.iter().map(|p| kshift(p, by)).collect::<Result<Vec<_>>>()?;
+        Ok(Const(*id, ls).expr().apps(params).app(motive).apps(minors).apps(at))
+    }
+}
+
+/// The arguments of an eliminator as binders. A callback becomes a new one,
+/// together with its own proof.
+struct Tele {
+    doms: Vec<KE>,
+    /// Where the binder for each argument is, and whether it is a callback.
+    values: Vec<(usize, bool)>,
+    ty: KE,
+    calls: Vec<Call>,
+}
+
+struct Arm {
+    fields: Vec<KE>,
+    tele: Tele,
+    right: KE,
+    proof: KE,
+}
+
+/// A proof that calls decrease, over the variables that it uses.
+struct Shared {
+    ty: KE,
+    proof: KE,
+}
+
+/// Shared proof `i` is `Const(SHARED - i)` until their number is known.
+const SHARED: u32 = u32::MAX - 1;
+
+/// What a proof is applied to where its call stands.
+enum Given {
+    Level(usize),
+    /// The result of another call, which a fact is about. The proof takes any
+    /// number for it, so that the fact can change with the call.
+    Value(KE),
+}
+
+enum Unit {
+    Call(KE, usize),
+    Elim(KE),
+}
+
+pub(super) struct Walk<'a> {
+    pub env: &'a k::Env,
+    pub lt: u32,
+    pub universes: u16,
+    /// The number of arguments, before the proof that they are smaller.
+    pub n: usize,
+    /// The result type, under the parameters.
+    pub ret: &'a KE,
+    pub function: KE,
+    pub fuel: k::Fuel,
+}
+
+fn vars(n: usize, offset: usize) -> impl Iterator<Item = KE> {
+    (offset..offset + n).rev().map(kv)
+}
+
+pub(super) fn head_beta(t: &KE) -> Result<KE> {
+    let mut fuel = k::Fuel::new(GAS);
+    let (mut head, mut args) = (t.clone(), vec![]);
+    loop {
+        fuel.tick()?;
+        match &*head {
+            App(f, x) => { args.push(x.clone()); head = f.clone() }
+            Lam(_, b) if !args.is_empty() => head = fuel.sub(b, &args.pop().unwrap())?,
+            _ => return Ok(head.apps(args.into_iter().rev())),
+        }
+    }
+}
+
+/// Whether any child satisfies `test`, which also gets the binders crossed.
+fn any(t: &KE, mut test: impl FnMut(&KE, usize) -> bool) -> bool {
+    t.map(&mut (), |_, x, d| if test(x, d as usize) { Err(k::Error::Mismatch) } else { Ok(x.clone()) },
+        |_, l| Ok(l.clone())).is_err()
+}
+
+/// Whether a variable in this range occurs.
+fn within(t: &KE, low: usize, high: usize) -> bool {
+    if low == high || t.loose_bvars() <= low as u64 { return false }
+    if let Var(i) = **t { return (low..high).contains(&(i as usize)) }
+    any(t, |x, d| within(x, low + d, high + d))
+}
+
+fn uses(t: &KE, i: usize) -> bool { within(t, i, i + 1) }
+
+/// Turn every occurrence of `unit` into a new innermost variable.
+fn abstract_all(t: &KE, unit: &KE) -> Result<KE> {
+    // `units` has the unit under each number of binders.
+    fn go(t: &KE, depth: usize, units: &mut Vec<KE>, fuel: &mut k::Fuel) -> k::Result<KE> {
+        if t.loose_bvars() <= depth as u64 && units[0].loose_bvars() != 0 { return Ok(t.clone()) }
+        fuel.tick()?;
+        while units.len() <= depth { units.push(fuel.shift(units.last().unwrap(), 1, 0)?) }
+        if *t == units[depth] { return Ok(Var(depth as u32).expr()) }
+        Ok(t.map(fuel, |f, x, d| go(x, depth + d as usize, units, f), |_, l| Ok(l.clone()))?.expr())
+    }
+    Ok(go(&kshift(t, 1)?, 0, &mut vec![kshift(unit, 1)?], &mut k::Fuel::new(GAS))?)
+}
+
+impl Walk<'_> {
+    fn at(ctx: &[KE], level: usize) -> KE { kv(ctx.len() - 1 - level) }
+
+    fn calls_in(t: &KE, len: usize, calls: &[Call]) -> bool {
+        calls.iter().any(|c| uses(t, len - 1 - c.f))
+    }
+    fn callback(t: &KE, len: usize, calls: &[Call]) -> bool {
+        matches!(**t, Var(i) if calls.iter().any(|c| len - 1 - c.f == i as usize))
+    }
+
+    fn pi(&self, ctx: &[KE], t: &KE) -> Result<(KE, KE)> {
+        let mut t = head_beta(t)?;
+        if !matches!(*t, Pi(..)) { t = self.env.whnf_in(self.universes, ctx, &t, GAS)? }
+        let Pi(a, b) = &*t else { return Err("expected an eliminator's arguments".into()) };
+        Ok((a.clone(), b.clone()))
+    }
+
+    /// Bind a callback of this type and the proof that it is the function.
+    fn bind_callback(&self, ctx: &mut Vec<KE>, ty: &KE) -> Result<Call> {
+        let f = ctx.len();
+        let mut out = kshift(ty, 1)?;
+        let mut doms = vec![];
+        for _ in 0..=self.n {
+            let Pi(a, b) = &*head_beta(&out)? else { return Err("expected a callback".into()) };
+            doms.push(a.clone());
+            out = b.clone();
+        }
+        let left = kv(self.n + 1).apps(vars(self.n + 1, 0));
+        let same = Id(out, left, self.function.apps(vars(self.n, 1))).expr();
+        ctx.extend([ty.clone(), kbind(&doms, same, false)]);
+        Ok(Call { f, same: f + 1 })
+    }
+
+    /// Move the proofs that calls decrease out of the body. The walk copies
+    /// the body, and these proofs can be much larger than the rest of it.
+    /// Return the types of the proofs, the proofs, and the body under a
+    /// binder for each of them.
+    fn share(&mut self, scope: &[KE], body: &KE) -> Result<(Vec<KE>, Vec<KE>, KE)> {
+        fn bind(t: &KE, n: usize, depth: usize) -> k::Result<KE> {
+            if let Const(id, _) = **t && let Some(i) = SHARED.checked_sub(id) && (i as usize) < n {
+                return Ok(kv(depth + n - 1 - i as usize));
+            }
+            Ok(t.map(&mut (), |_, x, d| bind(x, n, depth + d as usize), |_, l| Ok(l.clone()))?.expr())
+        }
+        let mut found = vec![];
+        let body = self.share_in(&mut scope.to_vec(), body, &mut found)?;
+        let body = bind(&body, found.len(), scope.len())?;
+        let (types, proofs) = found.into_iter().map(|p| (p.ty, p.proof)).unzip();
+        Ok((types, proofs, body))
+    }
+    fn share_in(&mut self, ctx: &mut Vec<KE>, t: &KE, found: &mut Vec<Shared>) -> Result<KE> {
+        self.fuel.tick()?;
+        if t.loose_bvars() == 0 { return Ok(t.clone()) }
+        let (head, args) = t.spine();
+        if let Var(i) = **head && args.len() == self.n + 1 && self.is_callback(&ctx[ctx.len() - 1 - i as usize]) {
+            let mut ty = kshift(&ctx[ctx.len() - 1 - i as usize], i as usize + 1)?;
+            for a in &args[..self.n] {
+                let Pi(_, b) = &*ty else { return Err("expected a callback".into()) };
+                let next = self.fuel.sub(b, a)?;
+                ty = next;
+            }
+            let Pi(ty, _) = &*ty else { return Err("expected a callback".into()) };
+            let (shared, given) = self.closed(ctx, ty, &args[self.n])?;
+            let i = found.iter().position(|p| p.ty == shared.ty && p.proof == shared.proof).unwrap_or_else(|| {
+                found.push(shared);
+                found.len() - 1
+            });
+            let mut out = head.clone();
+            for a in &args[..self.n] { out = out.app(self.share_in(ctx, a, found)?) }
+            let mut proof = kc(SHARED - i as u32);
+            for g in given {
+                proof = proof.app(match g {
+                    Given::Level(l) => Self::at(ctx, l),
+                    Given::Value(x) => self.share_in(ctx, &x, found)?,
+                });
+            }
+            return Ok(out.app(proof));
+        }
+        if let Lam(a, b) | Pi(a, b) | Sigma(a, b) = &**t {
+            let dom = self.share_in(ctx, a, found)?;
+            ctx.push(a.clone());
+            let r = self.share_in(ctx, b, found);
+            ctx.pop();
+            let b = r?;
+            return Ok(match &**t { Lam(..) => Lam(dom, b), Pi(..) => Pi(dom, b), _ => Sigma(dom, b) }.expr());
+        }
+        let mut failed = None;
+        let r = t.map(&mut (), |_, x, d| {
+            debug_assert!(d == 0);
+            self.share_in(ctx, x, found).map_err(|e| { failed = Some(e); k::Error::Mismatch })
+        }, |_, l| Ok(l.clone()));
+        match failed { Some(e) => Err(e), None => Ok(r?.expr()) }
+    }
+    /// Close a proof over the variables that it or a type needs.
+    fn closed(&mut self, ctx: &[KE], ty: &KE, proof: &KE) -> Result<(Shared, Vec<Given>)> {
+        let mut scope: Vec<_> = ctx.iter().enumerate().map(|(i, t)| (Given::Level(i), t.clone())).collect();
+        let (mut ty, mut proof) = (ty.clone(), proof.clone());
+        loop {
+            let len = scope.len();
+            let mut used = vec![false; len];
+            for i in (0..len).rev() {
+                used[i] = uses(&ty, len - 1 - i) || uses(&proof, len - 1 - i)
+                    || (i + 1..len).any(|j| used[j] && uses(&scope[j].1, j - 1 - i));
+            }
+            let callbacks: Vec<_> = (0..len).filter(|&i| used[i] && self.is_callback(&scope[i].1)).collect();
+            let mut call = None;
+            if !callbacks.is_empty() {
+                // First as the facts have it, which is how the body has it.
+                for j in (0..len).filter(|&j| used[j]) {
+                    if call.is_none() && let Some(c) = self.known_call(&scope[j].1, j, 0, &callbacks)? {
+                        call = Some(kshift(&c, len - j)?);
+                    }
+                }
+                if call.is_none() { call = self.known_call(&ty, len, 0, &callbacks)? }
+                if call.is_none() { call = self.known_call(&proof, len, 0, &callbacks)? }
+            }
+            let Some(call) = call else {
+                let narrow = |t: &KE, n: usize| -> Result<KE> {
+                    let kept = used[..n].iter().filter(|u| **u).count();
+                    let mut rank = 0;
+                    let subst: Vec<_> = used[..n].iter().map(|&u| if u { rank += 1; kv(kept - rank) } else { Zero.expr() }).collect();
+                    Ok(k::Fuel::new(GAS).replace(t, &subst, 0, 0)?)
+                };
+                let doms = (0..len).filter(|&i| used[i]).map(|i| narrow(&scope[i].1, i)).collect::<Result<Vec<_>>>()?;
+                let shared = Shared {
+                    ty: kbind(&doms, narrow(&ty, len)?, false), proof: kbind(&doms, narrow(&proof, len)?, true),
+                };
+                let given = scope.into_iter().zip(used).filter_map(|((g, _), u)| u.then_some(g)).collect();
+                return Ok((shared, given));
+            };
+            let site: Vec<_> = scope.iter().map(|(g, _)| match g {
+                Given::Level(i) => kv(ctx.len() - 1 - i),
+                Given::Value(x) => x.clone(),
+            }).collect();
+            let value = self.fuel.replace(&call, &site, 0, 0)?;
+            // The same call can be written in another way.
+            let mut same = None;
+            for (i, (g, _)) in scope.iter().enumerate() {
+                if let Given::Value(x) = g && self.same_call(ctx, x, &value)? { same = Some(i); break }
+            }
+            if let Some(at) = same {
+                let change = |t: &KE, len: usize| -> Result<KE> {
+                    if within(&call, 0, scope.len() - len) { return Ok(t.clone()) }
+                    let call = k::Fuel::new(GAS).replace(&call, &vec![Zero.expr(); scope.len() - len], 0, 0)?;
+                    Ok(k::Fuel::new(GAS).sub(&abstract_all(t, &call)?, &kv(len - 1 - at))?)
+                };
+                let types = (at + 1..len).map(|j| change(&scope[j].1, j)).collect::<Result<Vec<_>>>()?;
+                (ty, proof) = (change(&ty, len)?, change(&proof, len)?);
+                for (s, t) in scope[at + 1..].iter_mut().zip(types) { s.1 = t }
+                continue;
+            }
+            // Bind the result of this call right after what its type needs.
+            let args = &call.spine().1[..self.n];
+            let at = (0..len).rev().find(|&i| args.iter().any(|a| uses(a, len - 1 - i))).map_or(0, |i| i + 1);
+            let lower = |t: &KE, by: usize| k::Fuel::new(GAS).replace(t, &vec![Zero.expr(); by], 0, 0);
+            let args = args.iter().map(|a| lower(a, len - at)).collect::<k::Result<Vec<_>>>()?;
+            let result = self.fuel.replace(self.ret, &args, 0, 0)?;
+            let change = |t: &KE, j: usize| -> Result<KE> {
+                let raise = |t: &KE| k::Fuel::new(GAS).shift(t, 1, j - at);
+                let t = raise(t)?;
+                if within(&call, 0, len - j) { return Ok(t) }
+                let t = abstract_all(&t, &raise(&lower(&call, len - j)?)?)?;
+                Ok(k::Fuel::new(GAS).sub(&t, &kv(j - at))?)
+            };
+            for (j, s) in scope.iter_mut().enumerate().skip(at) { s.1 = change(&s.1, j)? }
+            (ty, proof) = (change(&ty, len)?, change(&proof, len)?);
+            scope.insert(at, (Given::Value(value), result));
+        }
+    }
+    fn same_call(&self, ctx: &[KE], a: &KE, b: &KE) -> Result<bool> {
+        let ((f, xs), (g, ys)) = (a.spine(), b.spine());
+        if f != g { return Ok(false) }
+        for (x, y) in xs.iter().zip(&ys) {
+            if x != y && !self.env.def_eq(self.universes, &kbind(ctx, x.clone(), true), &kbind(ctx, y.clone(), true), GAS)? {
+                return Ok(false)
+            }
+        }
+        Ok(true)
+    }
+    /// A call whose arguments mention no callback, outside of local binders.
+    fn known_call(&mut self, t: &KE, len: usize, depth: usize, callbacks: &[usize]) -> Result<Option<KE>> {
+        self.fuel.tick()?;
+        let inside = |t: &KE| callbacks.iter().any(|&c| c < len && uses(t, len + depth - 1 - c));
+        if !inside(t) { return Ok(None) }
+        let (head, args) = t.spine();
+        if args.len() == self.n + 1 && matches!(**head, Var(_)) && inside(head)
+            && !within(t, 0, depth) && !args[..self.n].iter().any(&inside)
+        {
+            return Ok(Some(k::Fuel::new(GAS).replace(t, &vec![Zero.expr(); depth], 0, 0)?));
+        }
+        let mut children = vec![];
+        any(t, |x, d| { children.push((x.clone(), d)); false });
+        for (x, d) in children {
+            if let Some(c) = self.known_call(&x, len, depth + d, callbacks)? { return Ok(Some(c)) }
+        }
+        Ok(None)
+    }
+    fn is_callback(&self, ty: &KE) -> bool {
+        let mut ty = ty;
+        for _ in 0..self.n {
+            let Pi(_, b) = &**ty else { return false };
+            ty = b;
+        }
+        matches!(&**ty, Pi(a, _) if matches!(**a.spine().0, Const(i, _) if i == self.lt) && a.spine().1.len() == 2)
+    }
+
+    /// For any callback with a proof that it is the function, `body` equals
+    /// a term without it. Give that term, under `doms`, and a closed proof.
+    pub fn step(&mut self, doms: &[KE], callback: &KE, body: &KE) -> Result<(KE, KE)> {
+        let mut scope = doms.to_vec();
+        scope.push(callback.clone());
+        let (mut ctx, proofs, body) = self.share(&scope, body)?;
+        // Each type is closed, so it needs no shift under the ones before.
+        let shared = ctx.len();
+        ctx.extend(doms.iter().cloned());
+        let call = self.bind_callback(&mut ctx, callback)?;
+        let (body, ty) = (kshift(&body, 1)?, kshift(self.ret, 2)?);
+        let (right, proof) = self.prove(&mut ctx, &body, &ty, &[call])?;
+        ensure(!within(&right, 0, 2) && right.loose_bvars() <= (doms.len() + 2) as u64,
+            "recursive call under unsupported binder")?;
+        let right = self.fuel.replace(&right, &[Zero.expr(), Zero.expr()], 0, 0)?;
+        debug_assert!(ctx.len() == shared + doms.len() + 2);
+        Ok((right, kbind(&ctx, proof, true).apps(proofs)))
+    }
+
+    fn elim(&mut self, t: &KE) -> Result<Option<Elim>> {
+        let (head, mut args) = t.spine();
+        Ok(match &**head {
+            ElimNat(m, b, s, x) => Some(Elim {
+                rec: None, motive: m.clone(), minors: vec![b.clone(), s.clone()], at: vec![x.clone()], args,
+            }),
+            Const(id, ls) => {
+                let k::Kind::Rec { params, prefix, indices, .. } = self.env.decl(*id)?.kind else { return Ok(None) };
+                if args.len() <= prefix + indices { return Ok(None) }
+                let rest = args.split_off(prefix + indices + 1);
+                let at = args.split_off(prefix);
+                let minors = args.split_off(params + 1);
+                let motive = args.pop().ok_or("recursor motive")?;
+                Some(Elim { rec: Some((*id, ls.clone(), args)), motive, minors, at, args: rest })
+            }
+            _ => None,
+        })
+    }
+
+    /// What each arm has to give, under a variable for the motive.
+    fn minor_types(&mut self, e: &Elim) -> Result<Vec<KE>> {
+        let Some((id, ls, params)) = &e.rec else {
+            let step = Pi(kv(1).app(kv(0)), kv(2).app(Succ(kv(1)).expr())).expr();
+            return Ok(vec![kv(0).app(Zero.expr()), Pi(Nat.expr(), step).expr()]);
+        };
+        let mut ty = self.fuel.levels(&self.env.decl(*id)?.ty, ls)?;
+        for p in params {
+            let Pi(_, b) = &*ty else { return Err("recursor parameters".into()) };
+            ty = self.fuel.sub(b, p)?;
+        }
+        let Pi(_, b) = &*ty else { return Err("recursor motive".into()) };
+        let mut ty = b.clone();
+        let mut out = vec![];
+        for _ in &e.minors {
+            let Pi(a, b) = &*ty else { return Err("recursor arms".into()) };
+            let mut end = a;
+            while let Pi(_, b) = &**end { end = b }
+            ensure(!matches!(**end, Sort(_)), "recursive call inside a mutual match")?;
+            out.push(a.clone());
+            let next = self.fuel.sub(b, &Zero.expr())?;
+            ty = next;
+        }
+        Ok(out)
+    }
+
+    fn tele(&self, ctx: &mut Vec<KE>, mut ty: KE, args: &[KE], calls: &[Call]) -> Result<Tele> {
+        let start = ctx.len();
+        let (mut values, mut inner) = (vec![], calls.to_vec());
+        for a in args {
+            let (dom, rest) = self.pi(ctx, &ty)?;
+            let level = ctx.len();
+            let callback = Self::callback(a, start, calls);
+            if callback {
+                let c = self.bind_callback(ctx, &dom)?;
+                inner.push(c);
+            } else { ctx.push(dom) }
+            values.push((level - start, callback));
+            ty = kshift(&rest, ctx.len() - level - 1)?;
+        }
+        Ok(Tele { doms: ctx[start..].to_vec(), values, ty: head_beta(&ty)?, calls: inner })
+    }
+
+    /// The type of an eliminator with all its arguments.
+    fn result_type(&self, ctx: &[KE], e: &Elim) -> Result<KE> {
+        let mut ty = head_beta(&e.motive.apps(e.at.iter().cloned()))?;
+        for a in &e.args {
+            let (_, b) = self.pi(ctx, &ty)?;
+            ty = k::Fuel::new(GAS).sub(&b, a)?;
+        }
+        head_beta(&ty)
+    }
+
+    /// A call or a smaller eliminator that can be replaced where it stands,
+    /// because it uses no variable bound between here and there.
+    fn unit(&mut self, t: &KE, len: usize, depth: usize, calls: &[Call], root: bool) -> Result<Option<Unit>> {
+        if !Self::calls_in(t, len + depth, calls) { return Ok(None) }
+        self.fuel.tick()?;
+        let free = !within(t, 0, depth);
+        let outside = |t: &KE| k::Fuel::new(GAS).replace(t, &vec![Zero.expr(); depth], 0, 0);
+        let (head, args) = t.spine();
+        if free && args.len() == self.n + 1
+            && let Some(i) = calls.iter().position(|c| **head == Var((len + depth - 1 - c.f) as u32)) {
+            return Ok(Some(Unit::Call(outside(t)?, i)));
+        }
+        if let Some(e) = self.elim(t)? {
+            let params = e.rec.iter().flat_map(|r| &r.2);
+            for x in params.chain([&e.motive]).chain(&e.at).chain(&e.args) {
+                if Self::callback(x, len + depth, calls) { continue }
+                if let Some(u) = self.unit(x, len, depth, calls, false)? { return Ok(Some(u)) }
+            }
+            if root { return Ok(None) }
+            if free { return Ok(Some(Unit::Elim(outside(t)?))) }
+        }
+        let mut children = vec![];
+        any(t, |x, d| { children.push((x.clone(), d)); false });
+        for (x, d) in children {
+            if let Some(u) = self.unit(&x, len, depth + d, calls, false)? { return Ok(Some(u)) }
+        }
+        Ok(None)
+    }
+
+    fn prove(&mut self, ctx: &mut Vec<KE>, t: &KE, ty: &KE, calls: &[Call]) -> Result<(KE, KE)> {
+        self.fuel.enter()?;
+        let start = head_beta(t)?;
+        let len = ctx.len();
+        let mut now = start.clone();
+        let mut proof = None;
+        // Continue a proof of `start == left` with one of `left == right`,
+        // where `left` is a part of what `start` has become.
+        let link = |proof: Option<KE>, ty_part: &KE, left: &KE, hole: &KE, same: KE| -> Result<KE> {
+            let before = proof.unwrap_or_else(|| Refl(ty.clone(), start.clone()).expr());
+            let eq = Id(kshift(ty_part, 1)?, kshift(left, 1)?, kv(0)).expr();
+            let goal = Id(kshift(ty, 2)?, kshift(&start, 2)?, kshift(hole, 1)?).expr();
+            Ok(J(Lam(ty_part.clone(), Lam(eq, goal).expr()).expr(), before, same).expr())
+        };
+        while let Some(unit) = self.unit(&now, len, 0, calls, true)? {
+            self.fuel.enter()?; // Each step nests one more J.
+            let (left, part, right, same) = match unit {
+                Unit::Call(t, i) => {
+                    let args = t.spine().1;
+                    let right = self.function.apps(args[..self.n].iter().cloned());
+                    let part = self.fuel.replace(self.ret, &args[..self.n], 0, 0)?;
+                    (t, part, right, Self::at(ctx, calls[i].same).apps(args))
+                }
+                Unit::Elim(t) => {
+                    let e = self.elim(&t)?.unwrap();
+                    let part = self.result_type(ctx, &e)?;
+                    let (right, same) = self.arms(ctx, &e, calls)?;
+                    (t, part, right, same)
+                }
+            };
+            let hole = abstract_all(&now, &left)?;
+            proof = Some(link(proof, &part, &left, &hole, same)?);
+            now = self.fuel.sub(&hole, &right)?;
+        }
+        if Self::calls_in(&now, len, calls) {
+            let e = self.elim(&now)?.ok_or("recursive call under unsupported binder")?;
+            let (right, same) = self.arms(ctx, &e, calls)?;
+            proof = Some(if proof.is_none() { same } else { link(proof, ty, &now, &kv(0), same)? });
+            now = right;
+        }
+        ensure(!Self::calls_in(&now, len, calls), "recursive call under unsupported binder")?;
+        self.fuel.leave();
+        let proof = proof.unwrap_or_else(|| Refl(ty.clone(), now.clone()).expr());
+        Ok((now, proof))
+    }
+
+    /// The value of an induction hypothesis: the fold on a smaller value. Its
+    /// type is under a variable for the motive and `j` fields.
+    fn hypothesis(&mut self, e: &Elim, ty: &KE, j: usize, fields: usize) -> Result<KE> {
+        let (mut end, mut doms) = (ty, vec![]);
+        while let Pi(a, b) = &**end {
+            doms.push(self.fuel.replace(a, &[Zero.expr()], 0, j + doms.len())?);
+            end = b;
+        }
+        let by = j + doms.len();
+        let at = end.spine().1.iter().map(|a| self.fuel.replace(a, &[Zero.expr()], 0, by)).collect::<k::Result<_>>()?;
+        let minors = e.minors.iter().map(|m| kshift(m, by)).collect::<Result<_>>()?;
+        let fold = e.build(kshift(&e.motive, by)?, None, minors, at, by)?;
+        kshift(&kbind(&doms, fold, true), fields - j)
+    }
+
+    /// Replace the calls in the arms. An argument that only served the
+    /// proofs of the calls, such as what a condition said, goes with them.
+    fn arms(&mut self, ctx: &mut Vec<KE>, e: &Elim, calls: &[Call]) -> Result<(KE, KE)> {
+        let len = ctx.len();
+        let fixed = e.rec.iter().flat_map(|r| &r.2).chain([&e.motive]).chain(&e.at)
+            .chain(e.args.iter().filter(|a| !Self::callback(a, len, calls)));
+        for x in fixed { ensure(!Self::calls_in(x, len, calls), "recursive call under unsupported binder")? }
+        let mut arms = vec![];
+        for (minor, mut ty) in e.minors.iter().zip(self.minor_types(e)?) {
+            let mut fields = vec![];
+            while let Pi(a, b) = &*ty {
+                let j = fields.len();
+                ctx.push(self.fuel.replace(a, std::slice::from_ref(&e.motive), 0, j)?);
+                fields.push(a.clone());
+                let next = b.clone();
+                ty = next;
+            }
+            let q = fields.len();
+            let body = head_beta(&kshift(minor, q)?.apps(vars(q, 0)))?;
+            let at = ty.spine().1.iter().map(|a| self.fuel.replace(a, &[Zero.expr()], 0, q))
+                .collect::<k::Result<Vec<_>>>()?;
+            let family = kshift(&e.motive, q)?.apps(at);
+            let args = e.args.iter().map(|a| kshift(a, q)).collect::<Result<Vec<_>>>()?;
+            let tele = self.tele(ctx, family, &args, calls)?;
+            let m = tele.doms.len();
+            let body = kshift(&body, m)?.apps(tele.values.iter().map(|&(i, _)| kv(m - 1 - i)));
+            let result = self.prove(ctx, &body, &tele.ty, &tele.calls);
+            ctx.truncate(len);
+            let (right, proof) = result?;
+            // An inner match can hand an induction hypothesis on, unused.
+            for (j, a) in fields.iter().enumerate() {
+                ensure(!uses(a, j) || !uses(&right, m + q - 1 - j), "recursive call inside a structural recursion")?;
+            }
+            arms.push(Arm { fields, tele, right, proof });
+        }
+
+        // The result type for any value, and which arguments the new arms use.
+        let (mut family, k) = (&e.motive, e.at.len());
+        for _ in 0..k {
+            let Lam(a, b) = &**family else { return Err("expected an eliminator's motive".into()) };
+            ctx.push(a.clone());
+            family = b;
+        }
+        let args = e.args.iter().map(|a| kshift(a, k)).collect::<Result<Vec<_>>>()?;
+        let tele = self.tele(ctx, family.clone(), &args, calls);
+        let at_doms = ctx[len..len + k].to_vec();
+        ctx.truncate(len);
+        let tele = tele?;
+        let m = tele.doms.len();
+        let mut keep: Vec<usize> = vec![];
+        for &(i, callback) in tele.values.iter().rev() {
+            if callback { continue }
+            let needed = uses(&tele.ty, m - 1 - i)
+                || arms.iter().any(|a| uses(&a.right, m - 1 - i))
+                || keep.iter().any(|&j| uses(&tele.doms[j], j - 1 - i));
+            if needed { keep.push(i) }
+        }
+        keep.reverse();
+        // Leave out the other binders. `n` of them are in scope.
+        let narrow = |t: &KE, n: usize| -> Result<KE> {
+            let kept = keep.iter().filter(|&&i| i < n).count();
+            let mut rank = 0;
+            let subst: Vec<_> = (0..n).map(|i| if keep.contains(&i) {
+                rank += 1;
+                kv(kept - rank)
+            } else { Zero.expr() }).collect();
+            for i in (0..n).filter(|i| !keep.contains(i)) {
+                ensure(!uses(t, n - 1 - i), "recursive function used outside a call")?;
+            }
+            Ok(k::Fuel::new(GAS).replace(t, &subst, kept, 0)?)
+        };
+        let kept_doms = |t: &Tele| keep.iter().map(|&i| narrow(&t.doms[i], i)).collect::<Result<Vec<_>>>();
+
+        let result = kbind(&kept_doms(&tele)?, narrow(&tele.ty, m)?, false);
+        let level = if e.rec.is_some() && keep.len() < m {
+            let mut scope = ctx.clone();
+            scope.extend(at_doms.iter().cloned());
+            Some(sort_of(self.env, self.universes, &scope, &result)?)
+        } else { None };
+        let motive = kbind(&at_doms, result, true);
+        let mut minors = vec![];
+        for a in &arms {
+            let fields = a.fields.iter().enumerate()
+                .map(|(j, d)| self.fuel.replace(d, std::slice::from_ref(&motive), 0, j)).collect::<k::Result<Vec<_>>>()?;
+            let body = kbind(&kept_doms(&a.tele)?, narrow(&a.right, m)?, true);
+            minors.push(kbind(&fields, body, true));
+        }
+
+        // For any value and arguments, the old choice equals the new one.
+        let up = |ts: &[KE]| ts.iter().map(|t| kshift(t, k + m)).collect::<Result<Vec<_>>>();
+        let at: Vec<_> = vars(k, m).collect();
+        let old = e.build(kshift(&e.motive, k + m)?, None, up(&e.minors)?, at.clone(), k + m)?
+            .apps(tele.values.iter().map(|&(i, _)| kv(m - 1 - i)));
+        let new = e.build(kshift(&motive, k + m)?, level.as_ref(), up(&minors)?, at, k + m)?
+            .apps(keep.iter().map(|&i| kv(m - 1 - i)));
+        let goal = Id(tele.ty.clone(), old, new).expr();
+        let family = kbind(&at_doms, kbind(&tele.doms, goal, false), true);
+        let mut proofs = vec![];
+        for a in &arms {
+            let fields = a.fields.iter().enumerate()
+                .map(|(j, d)| self.fuel.replace(d, std::slice::from_ref(&family), 0, j)).collect::<k::Result<Vec<_>>>()?;
+            // The proof holds for any hypothesis, so also for what it computes.
+            let q = fields.len();
+            let hyps = a.fields.iter().enumerate().map(|(j, d)| if uses(d, j) { self.hypothesis(e, d, j, q) }
+                else { Ok(kv(q - 1 - j)) }).collect::<Result<Vec<_>>>()?;
+            let body = self.fuel.replace(&kbind(&a.tele.doms, a.proof.clone(), true), &hyps, q, 0)?;
+            proofs.push(kbind(&fields, body, true));
+        }
+
+        let mut given = vec![];
+        for (a, &(_, callback)) in e.args.iter().zip(&tele.values) {
+            given.push(a.clone());
+            if callback {
+                let c = calls.iter().find(|c| *a == Self::at(ctx, c.f)).unwrap();
+                given.push(Self::at(ctx, c.same));
+            }
+        }
+        let right = e.build(motive, level.as_ref(), minors, e.at.clone(), 0)?
+            .apps(keep.iter().map(|&i| given[i].clone()));
+        let proof = e.build(family, None, proofs, e.at.clone(), 0)?.apps(given);
+        Ok((right, proof))
+    }
+}

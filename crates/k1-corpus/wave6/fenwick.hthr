@@ -8,19 +8,20 @@ fn at0(xs: List<Nat>, i: Nat) -> Nat {
         },
     }
 }
-fn list_sum(xs: List<Nat>) -> Nat {
-    var total := 0;
-    for xs |v| {
-        total = total + v;
+fn sum_onto(xs: List<Nat>, total: Nat) -> Nat {
+    match xs generalizing (total) {
+        Nil => total,
+        Cons(v, _) with (ih) => ih(total + v),
     }
-    total
+}
+fn list_sum(xs: List<Nat>) -> Nat {
+    sum_onto(xs, 0)
 }
 fn sum_prefix(vals: List<Nat>, k: Nat) -> Nat {
-    var total := 0;
-    for k |i| {
-        total = total + at0(vals, i);
+    match k {
+        Zero => 0,
+        Succ(i) with (total) => total + at0(vals, i),
     }
-    total
 }
 fn sum_range(vals: List<Nat>, l, r: Nat) -> Nat {
     nat_sub(sum_prefix(vals, r), sum_prefix(vals, l))

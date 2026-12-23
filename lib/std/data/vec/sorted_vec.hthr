@@ -160,7 +160,7 @@ fn insert_step(x, y: Nat, t, rest: List<Nat>, h: Order3(x, y)) → List<Nat> {
 
 fn sorted_insert(xs: List<Nat>, x: Nat) → List<Nat> {
     match xs {
-        Nil => Cons(x, Nil),
+        Nil => [x],
         Cons(y, t) with (ih) => insert_step(x, y, t, ih, order3(x, y))
     }
 }

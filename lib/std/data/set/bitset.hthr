@@ -218,7 +218,7 @@ fn word_at(ws: List<BitWord(64)>, i: Nat) → BitWord(64) { or_pad(nth(ws, i), z
 fn words_or_at(ws: List<BitWord(64)>, i: Nat, mask: BitWord(64)) → List<BitWord(64)> {
     match i generalizing (ws) {
         Zero => match ws {
-            Nil => Cons(mask, Nil),
+            Nil => [mask],
             Cons(w, t) => Cons(word_or(64, w, mask), t)
         },
         Succ(k) with (ih) => match ws {

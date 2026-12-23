@@ -19,7 +19,7 @@ fn scatter_return() → List<BitVec(8)> { canonical_bytes(MovRR(Rax, Rbx)) }
 
 fn scatter_close() → List<BitVec(8)> { canonical_bytes(AddRI8(Rsp, stack_byte(16))) }
 
-fn scatter_back() → List<BitVec(8)> { append(scatter_close(), StackForm_bytes(ReturnNear)) }
+fn scatter_back() → List<BitVec(8)> { append(scatter_close(), StackForm::bytes(ReturnNear)) }
 
 fn scatter_save() → StackStore { MkStackStore(Rbx, stack_byte(0)) }
 
@@ -29,14 +29,14 @@ fn scatter_restore() → StackLoad { MkStackLoad(Rbx, stack_byte(0)) }
 
 fn scatter_tail_to(rs: List<Gpr>, close: List<BitVec(8)>) → List<BitVec(8)> {
     match rs {
-        Nil => append(StackLoad_bytes(scatter_restore()), close),
+        Nil => append(StackLoad::bytes(scatter_restore()), close),
         Cons(r, rest) with (ih) => append(scatter_next(), append(scatter_store(r), ih)),
     }
 }
 
 fn scatter_tail(rs: List<Gpr>) → List<BitVec(8)> { scatter_tail_to(rs, scatter_back()) }
 
-fn scatter_head() → List<BitVec(8)> { append(sysv_open(), append(StackStore_bytes(scatter_save()), append(StackLoad_bytes(scatter_load()), append(scatter_store(Rax), scatter_return())))) }
+fn scatter_head() → List<BitVec(8)> { append(sysv_open(), append(StackStore::bytes(scatter_save()), append(StackLoad::bytes(scatter_load()), append(scatter_store(Rax), scatter_return())))) }
 
 fn scatter_bytes(rs: List<Gpr>) → List<BitVec(8)> { append(scatter_head(), scatter_tail(rs)) }
 
@@ -44,4 +44,4 @@ fn scatter_cursor(g: Gprs, sp, dst: BitVec(64), k: Nat) → Gprs { write_gpr(Rbx
 
 theorem scatter_result(g: Gprs, sp, dst: BitVec(64), k: Nat): scatter_cursor(g, sp, dst, k).rax == dst { Refl() }
 
-theorem scatter_restore_rbx<M>(s: MachineState<M>, v: BitVec(64)): StackLoad_after(scatter_restore(), v, s).gprs.rbx == v { Refl() }
+theorem scatter_restore_rbx<M>(s: MachineState<M>, v: BitVec(64)): StackLoad::after(scatter_restore(), v, s).gprs.rbx == v { Refl() }

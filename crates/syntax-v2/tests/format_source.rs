@@ -117,6 +117,7 @@ y }
 // end"#;
     let expected = r#"// module
 import a;
+
 import b; // here
 
 // divider
@@ -153,6 +154,73 @@ namespace N { // scope
 "#;
     assert_eq!(format_source(src).unwrap(), expected);
     assert_eq!(format_source(expected).unwrap(), expected);
+}
+
+#[test]
+fn the_authors_breaks_stay() {
+    // A header on several lines has its brace on a line of its own.
+    let kept = "theorem long(
+    x, y: Nat,
+    h: x == y,
+): y == x
+{
+    let a := x;
+
+    // why
+    foo(a,
+        y)
+        + bar(λ z => {
+            let b := z;
+            b
+        })
+}
+
+theorem claim(x: Nat):
+    x == x
+{
+    Refl()
+}
+
+fn short(x: Nat) → Nat {
+    match x {
+        Zero => 0,
+
+        Succ(n) =>
+            n
+    }
+}
+
+theorem block: {
+    let n := 1;
+    n
+} == 1 { Refl() }
+";
+    assert_eq!(format_source(kept).unwrap(), kept);
+    for (src, expected) in [
+        // Indentation and the place of the brace are up to the formatter.
+        ("fn f(\n x: Nat,\n      y: Nat) → Nat {\n\n\nx\n\n}", "fn f(\n    x: Nat,\n    y: Nat\n) → Nat\n{\n    x\n}\n"),
+        ("fn f(x: Nat) → Nat\n{ x }", "fn f(x: Nat) → Nat { x }\n"),
+        ("fn f(x: Nat) → Nat { let a := x;\n\n\n\na }", "fn f(x: Nat) → Nat {\n    let a := x;\n\n    a\n}\n"),
+        ("// about\n\n\nimport a;\nimport b;", "// about\n\nimport a;\nimport b;\n"),
+    ] {
+        assert_eq!(format_source(src).unwrap(), expected);
+        assert_eq!(format_source(expected).unwrap(), expected);
+    }
+}
+
+#[test]
+fn a_result_after_a_loop_begins_a_line() {
+    let source = "fn sum(xs: List<u64>) → u64 { let mut t = 0; for x in xs { t := t + x; } t }\n";
+    let formatted = "fn sum(xs: List<u64>) → u64 {
+    let mut t = 0;
+    for x in xs {
+        t := t + x;
+    }
+    t
+}
+";
+    assert_eq!(format_source(source).unwrap(), formatted);
+    assert_eq!(format_source(formatted).unwrap(), formatted);
 }
 
 #[test]
@@ -225,4 +293,18 @@ instance<A> C<A> requires D<A> { v := A.v }
     let b = parse_file(&printed);
     assert!(b.errors.is_empty(), "{printed} {:?}", b.errors);
     assert_eq!(shape::snapshot(&ast), shape::snapshot(&b));
+}
+
+#[test]
+fn every_calculation_step_has_a_line() {
+    let expected = "theorem t(h: a <= b): a < c {
+    calc {
+        a <= b := h,
+        < c := by omega,
+    }
+}
+";
+    for src in [expected, "theorem t(h: a <= b): a < c { calc { a <= b := h, < c := by omega, } }"] {
+        assert_eq!(format_source(src).unwrap(), expected);
+    }
 }

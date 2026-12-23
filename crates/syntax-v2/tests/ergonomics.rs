@@ -17,3 +17,30 @@ fn binding_and_pattern_round_trips() {
         assert!(parse_decl(&format!("fn f -> T {{ {bad} }}")).is_err());
     }
 }
+
+/// Statements can lead up to what a theorem says. They mean the same as a block.
+#[test]
+fn a_claim_can_follow_statements() {
+    use heather_syntax_v2::{format_source, parse_file};
+    let plain = "theorem t(a: App): let mut b = a; bump(&mut b.log); let r = b; r == b { Refl() }\n";
+    let braced = "theorem t(a: App): { let mut b = a; bump(&mut b.log); let r = b; r == b } { Refl() }\n";
+    let printed = |src: &str| {
+        let ast = parse_file(src);
+        assert!(ast.errors.is_empty(), "{src}: {:?}", ast.errors);
+        format_ast(&ast)
+    };
+    assert_eq!(printed(plain), printed(braced));
+    assert_eq!(printed(&printed(plain)), printed(plain));
+    assert!(printed(plain).contains("): var b := a; bump(&mut b.log); let r := b; r == b {"), "{}", printed(plain));
+    assert_eq!(format_source(plain).unwrap(), plain);
+    // `=` starts a proof here, so an assignment needs the braces.
+    let assigns = "theorem t(n: Nat): { n = Succ(n); n == n } { Refl() }";
+    assert_eq!(printed(&printed(assigns)), printed(assigns));
+    for (src, reason) in [
+        ("theorem t(n: Nat): bump(&mut n);", "a proof in place of `;`, or a claim after it"),
+        ("theorem t(n: Nat): n == n; theorem u: 0 == 0 { Refl() }", "a proof in place of `;`, or a claim after it"),
+    ] {
+        let ast = parse_file(src);
+        assert!(ast.errors[0].expected.contains(reason), "{src}: {:?}", ast.errors);
+    }
+}

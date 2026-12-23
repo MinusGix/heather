@@ -2,8 +2,7 @@
 
 #[path = "support/arena.rs"]
 pub mod arena;
-#[path = "../../k1-modules/src/files.rs"]
-mod files;
+use heather_k1_modules::files;
 
 use heather_k1::{Decl, Kind, wire};
 use heather_syntax_v2::{Item, parse_file};
@@ -64,16 +63,21 @@ fn project() {
             ("std::core::bool", 150, 110),
             ("std::core::clone", 22, 6),
             ("std::core::common", 0, 0),
+            ("std::core::condition", 32, 17),
             ("std::core::erased", 2, 1),
             ("std::core::logic", 67, 50),
-            ("std::core::loop", 81, 49),
+            ("std::core::loop", 115, 75),
             ("std::core::option", 29, 16),
             ("std::core::option_result", 3, 2),
             ("std::core::pair", 3, 1),
+            ("std::core::relation::laws", 9, 0),
             ("std::core::result", 10, 2),
             ("std::core::when", 34, 22),
             ("std::core::world", 60, 13),
-            ("std::data::list::core", 1, 0)
+            ("std::data::list::core", 1, 0),
+            ("std::data::store::support", 24, 10),
+            ("std::num::nat", 473, 386),
+            ("std::num::sub_repr", 16, 7)
         ]
     );
     eprintln!("{entry}: {loc} lines, {declarations} source declarations, {theorems} theorems");

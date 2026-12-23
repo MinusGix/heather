@@ -111,6 +111,9 @@ enum Probe {
     Expr(u64),
 }
 
+#[path = "slots.rs"]
+mod slots;
+pub use slots::Later;
 #[path = "rewind.rs"]
 mod rewind;
 pub use rewind::Checkpoint;
@@ -118,10 +121,12 @@ pub use rewind::Checkpoint;
 #[derive(Default)]
 pub struct Arena {
     nodes: Vec<Node>,
-    prefix: Vec<check::Entry>,
+    prefix: slots::Prefix,
     // Empty between transactions. Keep small allocations across declarations.
     context: Vec<ExprId>,
     kinds: HashMap<u32, check::Kind>,
+    /// Steps taken since the arena was made. They don't depend on the machine.
+    pub steps: u64,
     // Definitions whose equations were checked. See `fast.rs`.
     fast: HashMap<u32, check::Op>,
     // Data types that are chains of bits. See `words.rs`.

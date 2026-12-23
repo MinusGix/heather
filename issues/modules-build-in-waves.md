@@ -1,6 +1,6 @@
 ---
 title: Checking many modules waits for the slowest one in each batch
-status: open
+status: closed
 labels: [performance,modules]
 created: 2026-12-23
 updated: 2026-12-23
@@ -19,6 +19,10 @@ Starting a module as soon as its last import is done would fix this. What is in 
 borrows the map of finished modules for as long as it runs, and a batch hands a freshly checked arena
 down a chain (`prefixes`). Which error is reported when several modules fail should stay the same from
 run to run.
+
+**Fixed** on 2026-12-23 by d367edc45: a module starts as soon as its imports are done. The whole of
+`lib/x86/entry.hthr` now takes 143 s from an empty cache on 16 cores, and its longest chain of imports
+takes 142 s. (The proofs themselves also got cheaper: 499 s of CPU time.)
 
 To reproduce: `CPU_SECONDS=9000 MEMORY_GIB=20 scripts/capped target/release/heather check --root lib
 --cache EMPTY_FOLDER lib/x86/entry.hthr` and compare user time with wall time.

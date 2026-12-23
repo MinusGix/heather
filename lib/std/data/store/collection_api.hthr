@@ -40,14 +40,14 @@ struct CollectionLookup<C, K, V>(h: CollectionHasKey<C, K>) {
 
 struct CollectionMapSet<C, K, V>(h: CollectionHasKey<C, K>, r: CollectionLookup<C, K, V>(h)) {
     set: C → K → V → C,
-    hit: (c: C) → (k: K) → (v: V) → When_option(r.at(set(c, k, v), k)) == Some(v),
-    other: (c: C) → (k: K) → (j: K) → (v: V) → ((j == k) → Empty) → When_option(r.at(set(c, k, v), j)) == When_option(r.at(c, j)),
+    hit: (c: C) → (k: K) → (v: V) → When::option(r.at(set(c, k, v), k)) == Some(v),
+    other: (c: C) → (k: K) → (j: K) → (v: V) → ((j == k) → Empty) → When::option(r.at(set(c, k, v), j)) == When::option(r.at(c, j)),
 }
 
 struct CollectionMapRemove<C, K, V>(h: CollectionHasKey<C, K>, r: CollectionLookup<C, K, V>(h)) {
     remove: C → K → C,
     gone: (c: C) → (k: K) → h.has(remove(c, k), k) → Empty,
-    other: (c: C) → (k: K) → (j: K) → ((j == k) → Empty) → When_option(r.at(remove(c, k), j)) == When_option(r.at(c, j)),
+    other: (c: C) → (k: K) → (j: K) → ((j == k) → Empty) → When::option(r.at(remove(c, k), j)) == When::option(r.at(c, j)),
 }
 
 struct CollectionSetRemove<C, E>(m: CollectionMember<C, E>) {
@@ -80,6 +80,6 @@ fn collection_list_len<A>() → CollectionLen<List<A>> { MkCollectionLen(len<A>)
 
 fn collection_list_read<A>() → SeqRead<List<A>, A>(collection_list_len<A>()) { MkSeqRead(list_at<A>) }
 
-fn collection_list_push<A>() → SeqPush<List<A>, A>(collection_list_len<A>(), collection_list_read<A>()) { MkSeqPush(|xs: List<A>, v: A| append(xs, Cons(v, Nil)), |xs: List<A>, v: A| len_append(xs, Cons(v, Nil)), |xs: List<A>, v: A, h: len(xs) < len(append(xs, Cons(v, Nil)))| at_of_nth(append(xs, Cons(v, Nil)), len(xs), h, v, list_nth_snoc_here(xs, v)), |xs: List<A>, v: A, i: Nat, p: i < len(append(xs, Cons(v, Nil))), q: i < len(xs)| at_of_nth_eq(append(xs, Cons(v, Nil)), xs, i, i, p, q, nth_append_lt(xs, Cons(v, Nil), i, q))) }
+fn collection_list_push<A>() → SeqPush<List<A>, A>(collection_list_len<A>(), collection_list_read<A>()) { MkSeqPush(|xs: List<A>, v: A| append(xs, [v]), |xs: List<A>, v: A| len_append(xs, [v]), |xs: List<A>, v: A, h: len(xs) < len(append(xs, [v]))| at_of_nth(append(xs, [v]), len(xs), h, v, list_nth_snoc_here(xs, v)), |xs: List<A>, v: A, i: Nat, p: i < len(append(xs, [v])), q: i < len(xs)| at_of_nth_eq(append(xs, [v]), xs, i, i, p, q, nth_append_lt(xs, [v], i, q))) }
 
 fn collection_list_put<A>() → SeqPut<List<A>, A>(collection_list_len<A>(), collection_list_read<A>()) { MkSeqPut(|xs: List<A>, i: Nat, v: A, p: i < len(xs)| update(xs, i, |x: A| v), |xs: List<A>, i: Nat, v: A, p: i < len(xs)| len_update(xs, i, |x: A| v), |xs: List<A>, i: Nat, v: A, p: i < len(xs), q: i < len(update(xs, i, |x: A| v))| at_update_same(xs, i, |x: A| v, q, p), |xs: List<A>, i, j: Nat, v: A, p: i < len(xs), q: j < len(update(xs, i, |x: A| v)), s: j < len(xs), ne: (j == i) → Empty| at_update_other(xs, i, |x: A| v, j, q, s, ne)) }

@@ -39,7 +39,7 @@ impl Work<'_> {
             Id(k, a, b) if matches!(**k, Nat) => {
                 return Ok(eq(self.lower(a, next)?, self.lower(b, next)?));
             }
-            Pi(d, e) if *e == bot() && matches!(**d, Id(..)) => {
+            Pi(d, e) if *e == bot() && (matches!(**d, Id(..)) || split(d).is_some()) => {
                 return Ok(pi(self.lower(d, next)?, bot()));
             }
             App(h, x) => {
@@ -49,10 +49,10 @@ impl Work<'_> {
                     let a = self.lower(x, next)?;
                     let b = self.lower(b, next)?;
                     let d = nat_sub(a.clone(), b.clone());
-                    if self.diff.as_ref().is_some_and(|(old, _, _)| *old != d) {
-                        return Err(Unsupported);
+                    if !self.diffs.iter().any(|(old, _, _)| *old == d) {
+                        if self.diffs.len() == 4 { return Err(Unsupported) }
+                        self.diffs.push((d.clone(), a, b));
                     }
-                    self.diff = Some((d.clone(), a, b));
                     return Ok(d);
                 }
                 let head = self.lower(h, next)?;
@@ -134,6 +134,7 @@ impl Work<'_> {
             h.b = self.abstract_diff(&h.b, &shifted)?;
         }
         // d, b+d=a
+        let outer = self.local_nats.len();
         self.local_nats.push(depth + 1);
         let sum = add(self.f.shift(b, 1, 0)?, v(0));
         let exact = eq(sum.clone(), self.f.shift(a, 1, 0)?);
@@ -145,6 +146,7 @@ impl Work<'_> {
         let first = lam(exact, self.refute(&left, &other, depth + 2)?);
 
         // d, k, a+k=b, d=0
+        self.local_nats.truncate(outer + 1);
         self.local_nats.push(depth + 2);
         let gap = eq(add(self.f.shift(a, 2, 0)?, v(0)), self.f.shift(b, 2, 0)?);
         for _ in 0..3 {
@@ -157,7 +159,7 @@ impl Work<'_> {
         bounds.extend(self.equality(v(3), z(), v(0)));
         let second = lam(n(), lam(gap, lam(eq(v(2), z()),
             self.refute(&bounds, &rest, depth + 4)?)));
-        self.local_nats.clear();
+        self.local_nats.truncate(outer);
         Ok(difference_cases(self.l, &mut self.f)?.apps([b.clone(), a.clone(),
             self.f.sub(&first, d)?, self.f.sub(&second, d)?]))
     }

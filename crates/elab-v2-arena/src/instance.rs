@@ -44,7 +44,7 @@ impl Trie {
         self.entries.push((id, modes, priority, specificity));
         (priority, specificity)
     }
-    fn candidates(&self, key: Key) -> impl Iterator<Item = &(u32, Vec<Mode>, i32, u8)> {
+    pub(super) fn candidates(&self, key: Key) -> impl Iterator<Item = &(u32, Vec<Mode>, i32, u8)> {
         let mut frontier: Vec<u32> = (0..u32::from(!self.nodes.is_empty())).collect();
         let mut next = vec![];
         for h in key {
@@ -59,16 +59,17 @@ impl Trie {
             }
             std::mem::swap(&mut frontier, &mut next);
         }
+        // The latest declaration goes first, whenever it was loaded.
         let mut heap = BinaryHeap::new();
         for i in frontier {
             let entries = &self.nodes[i as usize].entries;
             for &id in entries {
-                let (_, _, prio, spec) = self.entries[id];
-                heap.push((prio, spec, id));
+                let (decl, _, prio, spec) = self.entries[id];
+                heap.push((prio, spec, decl, id));
             }
         }
         std::iter::from_fn(move || {
-            let (_, _, id) = heap.pop()?;
+            let (.., id) = heap.pop()?;
             Some(&self.entries[id])
         })
     }
@@ -146,7 +147,7 @@ impl Elab<'_, '_> {
     pub fn implicit(&mut self, ty: E) -> Result<E> {
         let term = self.a.fresh(self.ctx, ty)?;
         if let Sort(level) = self.a.get(ty) && (level != 0 || self.a.levels.any()) {
-            self.inferred.push(InferredType { term, level, ctx: self.ctx.clone() });
+            self.inferred.push(InferredType { term, level, ctx: std::rc::Rc::new(self.ctx.clone()) });
         }
         Ok(term)
     }
@@ -179,10 +180,11 @@ impl Elab<'_, '_> {
         self.a.fill(self.module, &found)?;
         // Type holes can be solved after leaving the binder that created
         // them. Recover their universe in the original context.
-        while let Some(mut goal) = self.inferred.pop() {
-            std::mem::swap(self.ctx, &mut goal.ctx);
+        while let Some(goal) = self.inferred.pop() {
+            let mut ctx = std::rc::Rc::unwrap_or_clone(goal.ctx);
+            std::mem::swap(self.ctx, &mut ctx);
             let level = self.carrier_level(goal.term, 0);
-            std::mem::swap(self.ctx, &mut goal.ctx);
+            std::mem::swap(self.ctx, &mut ctx);
             self.a.levels.unify(goal.level, level?)?;
         }
         Ok(())
@@ -232,7 +234,7 @@ impl Search<'_> {
                 }
             }
         }
-        let memo_key = a.ground_term_key(ty);
+        let memo_key = a.pattern_key(ty);
         if let Some(ref mk) = memo_key && failed.contains(mk) {
             return Err("no instance".into());
         }

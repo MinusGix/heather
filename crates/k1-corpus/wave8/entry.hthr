@@ -24,8 +24,7 @@ theorem both_same(a: Bool): both(a, a) == a = meet_idem(a);
 theorem first_token(begin: Nat): repeat_at(begin, 1) == Succ(begin) = simp();
 theorem consume_two(begin, end: Nat, p: begin + 2 <= end): begin < end = omega();
 theorem parse_end(begin, n, end: Nat, p: n + begin == end): repeat_at(begin, n) == end := calc {
-    repeat_at(begin, n)
-    = n + begin := repeat_end(begin, n),
-    = end := p,
+    repeat_at(begin, n) == n + begin := repeat_end(begin, n),
+    == end := p,
 };
 theorem repeat_progress(begin, n: Nat): begin + n <= repeat_at(begin, n) = bound_on_success(begin, n, repeat_at(begin, n), repeat_bound(begin, n));

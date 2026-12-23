@@ -23,7 +23,7 @@ theorem of_model_to_model<C, M>(f: C → M, fits: M → Sort, r: SubRepr<C, M>(f
 
 theorem eq_iff_model<C, M>(f: C → M, fits: M → Sort, r: SubRepr<C, M>(f, fits), a, b: C): NumIff::<a == b, f(a) == f(b)>() = MkIff(map_eq(f, a, b), r.inj(a, b));
 
-theorem trans<A>(x, y, z: A, h: x == y, g: y == z): x == z { J(|u: A, p: y == u| x == u, h, g) }
+theorem trans<A>(x, y, z: A, h: x == y, g: y == z): x == z = by rw_then(-g, h);
 
 // Range models store erased evidence. The value determines the element.
 struct Restricted<M>(F: M → Sort) {

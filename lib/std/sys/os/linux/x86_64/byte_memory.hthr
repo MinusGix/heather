@@ -3,15 +3,15 @@ import std::sys::arch::x86_64::mem::byte_memory;
 import std::sys::machine::memory;
 import std::sys::os::linux::calls;
 
-fn X86Profile_linux(x: X86Profile) → LinuxIo<X86Memory(x)> { MkLinuxIo(X86Profile_fetch(x), X86Profile_data(x), X86Profile_writes(x).writable, X86Profile_writes(x).store) }
+fn X86Profile::linux(x: X86Profile) → LinuxIo<X86Memory(x)> { MkLinuxIo(X86Profile::fetch(x), X86Profile::data(x), X86Profile::writes(x).writable, X86Profile::writes(x).store) }
 
-fn DataRegion_buffer(r: DataRegion, cells: Nat → BitVec(8)) → Memory<Nat, BitVec(8)> { MkMemory(Nat::space(), cells, Perm::below(r.size)) }
+fn DataRegion::buffer(r: DataRegion, cells: Nat → BitVec(8)) → Memory<Nat, BitVec(8)> { MkMemory(Nat::space(), cells, Perm::below(r.size)) }
 
-fn DataRegion_Holds(r: DataRegion, v: Nat → BitVec(8), m: X86Memory(r.profile)) → Sort { (p: Nat) → p < r.size → m.cells(advance_rip(r.low, p)) == v(p) }
+fn DataRegion::Holds(r: DataRegion, v: Nat → BitVec(8), m: X86Memory(r.profile)) → Sort { (p: Nat) → p < r.size → m.cells(advance_rip(r.low, p)) == v(p) }
 
-theorem DataRegion_holds_span(r: DataRegion, v: Nat → BitVec(8), m: X86Memory(r.profile), holds: DataRegion_Holds(r, v, m)): Memory::get_span(X86Profile_at(r.profile, m), r.low, r.size) == Memory::get_span(DataRegion_buffer(r, v), 0, r.size) { Memory::get_span_agree(X86Profile_at(r.profile, m), DataRegion_buffer(r, v), r.low, 0, r.size, |p: Nat, inside: p < r.size| trans(m.cells(advance_rip(r.low, p)), v(p), v(0 + p), holds(p, inside), map_eq(v, p, 0 + p, sym(0 + p, p, add_left_zero(p))))) }
+theorem DataRegion::holds_span(r: DataRegion, v: Nat → BitVec(8), m: X86Memory(r.profile), holds: DataRegion::Holds(r, v, m)): Memory::get_span(X86Profile::at(r.profile, m), r.low, r.size) == Memory::get_span(DataRegion::buffer(r, v), 0, r.size) { Memory::get_span_agree(X86Profile::at(r.profile, m), DataRegion::buffer(r, v), r.low, 0, r.size, |p: Nat, inside: p < r.size| trans(m.cells(advance_rip(r.low, p)), v(p), v(0 + p), holds(p, inside), map_eq(v, p, 0 + p, sym(0 + p, p, add_left_zero(p))))) }
 
-fn Memory_x86_word(v: Memory<Nat, BitVec(8)>, q: Nat) → BitVec(64) { load_le64(v.cells(q), v.cells(q + 1), v.cells(q + 2), v.cells(q + 3), v.cells(q + 4), v.cells(q + 5), v.cells(q + 6), v.cells(q + 7)) }
+fn Memory::x86_word(v: Memory<Nat, BitVec(8)>, q: Nat) → BitVec(64) { load_le64(v.cells(q), v.cells(q + 1), v.cells(q + 2), v.cells(q + 3), v.cells(q + 4), v.cells(q + 5), v.cells(q + 6), v.cells(q + 7)) }
 
 // Each operation names an index in the buffer. A call must be justified
 // for every concrete memory compatible with the caller's knowledge.
@@ -23,27 +23,27 @@ struct View<M, V> {
     Asks: V → MachineState<M> → LinuxCmd<Nat> → Sort,
 }
 
-fn DataRegion_buffer_view(r: DataRegion) → View<X86Memory(r.profile), Nat → BitVec(8)> { MkView(DataRegion_Holds(r), |v: Nat → BitVec(8), a: BitVec(64), then: BitVec(64) → Sort| ∃ q: Nat, And::<q + 8 <= r.size, And::<a == advance_rip(r.low, q), then(Memory_x86_word(DataRegion_buffer(r, v), q))>>, |v: Nat → BitVec(8), a: BitVec(64), then: BitVec(8) → Sort| ∃ q: Nat, And::<q < r.size, And::<a == advance_rip(r.low, q), then(v(q))>>, |v: Nat → BitVec(8), a: BitVec(64), bytes: List<BitVec(8)>, then: (Nat → BitVec(8)) → Sort| ∃ q: Nat, And::<q + len(bytes) <= r.size, And::<a == advance_rip(r.low, q), then(Memory::store(DataRegion_buffer(r, v), q, 0, bytes).cells)>>, |v: Nat → BitVec(8), state: MachineState<X86Memory(r.profile)>, c: LinuxCmd<Nat>| (m: X86Memory(r.profile)) → DataRegion_Holds(r, v, m) → LinuxRequests<X86Memory(r.profile)>(X86Profile_linux(r.profile), MkMachineState(state.gprs, state.flags, state.rip, m), c)) }
+fn DataRegion::buffer_view(r: DataRegion) → View<X86Memory(r.profile), Nat → BitVec(8)> { MkView(DataRegion::Holds(r), |v: Nat → BitVec(8), a: BitVec(64), then: BitVec(64) → Sort| ∃ q: Nat, And::<q + 8 <= r.size, And::<a == advance_rip(r.low, q), then(Memory::x86_word(DataRegion::buffer(r, v), q))>>, |v: Nat → BitVec(8), a: BitVec(64), then: BitVec(8) → Sort| ∃ q: Nat, And::<q < r.size, And::<a == advance_rip(r.low, q), then(v(q))>>, |v: Nat → BitVec(8), a: BitVec(64), bytes: List<BitVec(8)>, then: (Nat → BitVec(8)) → Sort| ∃ q: Nat, And::<q + len(bytes) <= r.size, And::<a == advance_rip(r.low, q), then(Memory::store(DataRegion::buffer(r, v), q, 0, bytes).cells)>>, |v: Nat → BitVec(8), state: MachineState<X86Memory(r.profile)>, c: LinuxCmd<Nat>| (m: X86Memory(r.profile)) → DataRegion::Holds(r, v, m) → LinuxRequests<X86Memory(r.profile)>(X86Profile::linux(r.profile), state with { memory = m }, c)) }
 
-theorem X86Profile_linux_empty(x: X86Profile): ByteWrites_EmptyRange(linux_writes(X86Profile_linux(x))) { X86Profile_writes_empty(x) }
+theorem X86Profile::linux_empty(x: X86Profile): ByteWrites::EmptyRange(linux_writes(X86Profile::linux(x))) { X86Profile::writes_empty(x) }
 
-theorem DataRegion_buffer_read(r: DataRegion, v: Nat → BitVec(8), m: X86Memory(r.profile), holds: DataRegion_Holds(r, v, m), q: Nat, inside: q < r.size, readable: X86Profile_perm(r.profile, m, advance_rip(r.low, q)).read == true): X86Profile_read(r.profile, m, advance_rip(r.low, q)) == Some(v(q)) { chain(X86Profile_read_at(r.profile, m, advance_rip(r.low, q), readable), cong_fn(Some<BitVec(8)>, holds(q, inside))) }
+theorem DataRegion::buffer_read(r: DataRegion, v: Nat → BitVec(8), m: X86Memory(r.profile), holds: DataRegion::Holds(r, v, m), q: Nat, inside: q < r.size, readable: X86Profile::perm(r.profile, m, advance_rip(r.low, q)).read == true): X86Profile::read(r.profile, m, advance_rip(r.low, q)) == Some(v(q)) { chain(X86Profile::read_at(r.profile, m, advance_rip(r.low, q), readable), cong_fn(Some<BitVec(8)>, holds(q, inside))) }
 
 // Preserve the operation rules and strengthen the invariant at every
 // instruction boundary with the residency of the program's bytes.
-fn View_with_code<M, V>(view: View<M, V>, fetch: X86FetchAccess<M>, code: List<BitVec(8)>, at: BitVec(64)) → View<M, V> { MkView(|v: V, m: M| And<view.Holds(v, m), CodeResident(fetch, m, code, at)>, view.Word, view.Byte, view.Stores, view.Asks) }
+fn View::with_code<M, V>(view: View<M, V>, fetch: X86FetchAccess<M>, code: List<BitVec(8)>, at: BitVec(64)) → View<M, V> { MkView(|v: V, m: M| And<view.Holds(v, m), CodeResident(fetch, m, code, at)>, view.Word, view.Byte, view.Stores, view.Asks) }
 
-fn DataRegion_program_view(r: DataRegion, code: List<BitVec(8)>, at: BitVec(64)) → View<X86Memory(r.profile), Nat → BitVec(8)> { View_with_code(DataRegion_buffer_view(r), X86Profile_fetch(r.profile), code, at) }
+fn DataRegion::program_view(r: DataRegion, code: List<BitVec(8)>, at: BitVec(64)) → View<X86Memory(r.profile), Nat → BitVec(8)> { View::with_code(DataRegion::buffer_view(r), X86Profile::fetch(r.profile), code, at) }
 
 theorem io_data_read(p: MemPerm, h: p == Perm::data()): p.read == true { cong_fn(Perm::reads, h) }
 
 // Discharge the view's existential byte rule using the region's profile.
 // The canonical address guard is the only machine-side permission check.
-theorem DataRegion_byte_sound(r: DataRegion, v: Nat → BitVec(8), m: X86Memory(r.profile), holds: DataRegion_Holds(r, v, m), a: BitVec(64), then: BitVec(8) → Sort, read: DataRegion_buffer_view(r).Byte(v, a, then), canonical: (p: Nat) → p < r.size → X86Profile_perm(r.profile, m, advance_rip(r.low, p)) == m.perms(advance_rip(r.low, p))): ∃ b: BitVec(8), And::<X86Profile_read(r.profile, m, a) == Some(b), then(b)> {
+theorem DataRegion::byte_sound(r: DataRegion, v: Nat → BitVec(8), m: X86Memory(r.profile), holds: DataRegion::Holds(r, v, m), a: BitVec(64), then: BitVec(8) → Sort, read: DataRegion::buffer_view(r).Byte(v, a, then), canonical: (p: Nat) → p < r.size → X86Profile::perm(r.profile, m, advance_rip(r.low, p)) == m.perms(advance_rip(r.low, p))): ∃ b: BitVec(8), And::<X86Profile::read(r.profile, m, a) == Some(b), then(b)> {
     let q = read.witness;
     let inside = read.proof.left;
     let addr = read.proof.right.left;
     let data = chain(canonical(q, inside), r.data(m.perms, m.relied, q, inside));
-    let ok = DataRegion_buffer_read(r, v, m, holds, q, inside, io_data_read(X86Profile_perm(r.profile, m, advance_rip(r.low, q)), data));
-    MkExists(v(q), MkAnd(chain(cong_fn(X86Profile_read(r.profile, m), addr), ok), read.proof.right.right))
+    let ok = DataRegion::buffer_read(r, v, m, holds, q, inside, io_data_read(X86Profile::perm(r.profile, m, advance_rip(r.low, q)), data));
+    MkExists(v(q), MkAnd(chain(cong_fn(X86Profile::read(r.profile, m), addr), ok), read.proof.right.right))
 }

@@ -6,7 +6,7 @@ Use `--root lib` for both entry points. Run these commands from the repository r
 cargo build --release -p heather-k1-cli
 target/release/heather check --root lib --deny-axioms --cache /tmp/k1-kt-cache --json lib/std/sys/arch/x86_64.hthr
 target/release/heather check --root lib --deny-axioms --cache /tmp/k1-kt-cache --json lib/std/sys/os/linux.hthr
-cargo test -p heather-k1-corpus --test std_arch_os
+scripts/test -p heather-k1-cli --test library
 ```
 
 ## Where to start
@@ -45,13 +45,13 @@ describe the checked K1 interfaces.
   General decoder completeness, prefix decoding with trailing bytes, the remaining
   indexed word and comparison laws, and instruction-wide flag proofs remain open.
 * `relative_fits` handles arbitrary signed widths. `short_rel_fits` covers
-  displacements from −128 through +127 using `seven_bit_factor()` at width 8. `Prog_selected_gaps` bounds both
+  displacements from −128 through +127 using `seven_bit_factor()` at width 8. `Prog::selected_gaps` bounds both
   directions for a branch shortened to two bytes. `short_gap_lands` and
   `relative_gap_lands` give local landing rules. Whole-program safety still
   needs the assembly item cases, label and layout invariants, and a proof
   that the selection policy establishes each branch's bounds.
-* `Injected_kept` transports the heap, references and arena under byte
-  agreement. `Loan_injected_through` preserves injection through stack-only
+* `Injected::kept` transports the heap, references and arena under byte
+  agreement. `Loan::injected_through` preserves injection through stack-only
   stores. Copy proofs cover plain readable spans and word-store addresses.
   Heap mutation, pointer relocation and full pair execution remain open.
 * `stack_pop_push` proves stack address cancellation. `stack_form_step`
@@ -59,7 +59,7 @@ describe the checked K1 interfaces.
   advances and normalization states. Guard, sret and wide proofs cover
   register blocks including the sixth argument reload. Full fetched adapter
   runs, call tracking, frame storage and scatter proofs remain open.
-* `X86Memory_loaded_resident` uses an explicit `ImageWindow`. Deriving that
+* `X86Memory::loaded_resident` uses an explicit `ImageWindow`. Deriving that
   window from ELF bounds remains open. The byte view and stack-growth proofs
   use permission and separation hypotheses. Full word and store soundness
   and execution of the generated probes remain open. Both entries still
@@ -75,7 +75,7 @@ describe the checked K1 interfaces.
 ## Source inventory
 
 Before means `origin/master` at `b89daf563`, including the KP port.
-After means this KT branch. Counts follow `std_arch_os` and include each
+After means this KT branch. Counts include each
 theorem in the declaration total. Import-only entries count as files.
 The CLI also counts transitive dependencies. The two directories together
 grew from **1,347 declarations and 328 theorems** to **1,470 and 441**.

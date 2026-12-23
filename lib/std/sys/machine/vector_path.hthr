@@ -138,7 +138,7 @@ theorem Path::under_window_at<A, V>(lo, n: Nat, pad: A, q: Path<List<A>, V>, sha
 }
 
 theorem PathIn::under_window_frame<A, V>(lo, n: Nat, pad: A, { q: Path<List<A>, V> }, { s: Span }, qin: PathIn<A, V>(q, s), within: s.base + s.len <= n, xs: List<A>, x: V, k: Nat, out: ¬(span_has(MkSpan(lo + s.base, s.len), k) == true)): nth(Path::under_window(lo, n, pad, q).set(xs, x), k) == nth(xs, k) {
-    match Bool_eq_dec(span_has(MkSpan(lo, n), k), true) {
+    match Bool::eq_dec(span_has(MkSpan(lo, n), k), true) {
         Inr(outside) => PathIn::then(Path::window_in<A>(lo, n), Path::in_vector(n, pad, q)).frame(xs, x, k, outside),
         Inl(inside) => match lt_or_ge(len(xs), lo + n) {
             Inl(past) => cong_fn(|zs: List<A>| nth(zs, k), Path::under_window_set_past(lo, n, pad, q, xs, past, x)),

@@ -51,7 +51,6 @@ impl Ground<'_, '_, '_> {
 
     fn body(&mut self, id: u32, levels: u32) -> Result<Option<Local>> {
         if let Some(&body) = self.bodies.get(&(id, levels)) { return Ok(Some(body)) }
-        self.el.module.request_body(id);
         let Some(&Some(body)) = self.el.module.definitions.get(id as usize) else { return Ok(None) };
         let body = self.el.a.import(self.el.module, body, levels, 0)?;
         let body = self.copy(body)?;

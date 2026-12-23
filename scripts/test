@@ -2,6 +2,8 @@
 # scripts/test [--fast|--pr|--long] [cargo test arguments...]
 # scripts/test --isolate PACKAGE TARGET TEST
 # All unfiltered lanes now run the same K1 workspace and library checks.
+# They run several test binaries at once (scripts/run-test-binaries, which
+# HEATHER_TEST_JOBS bounds). Focused runs go through cargo alone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -27,11 +29,12 @@ case "${1:-}" in
 esac
 report_checkout() {
   local code=$?
-  if [[ -n ${counts:-} ]]; then rm -f "$counts"; fi
+  if [[ -n $library ]]; then kill "$library" 2>/dev/null || true; fi
+  rm -f ${counts:+"$counts"} ${library_log:+"$library_log"}
   printf '\n== Checkout %s (%s) exited %d ==\n' "$checkout" "$scope" "$code" >&2
   scripts/master-status --cached >&2 || echo 'Master verification unavailable.' >&2
 }
-counts=
+counts= library= library_log=
 trap report_checkout EXIT
 suite_started=$SECONDS
 
@@ -40,29 +43,31 @@ export CARGO_TARGET_DIR="$(realpath -m "${CARGO_TARGET_DIR:-target}")"
 export RUST_TEST_THREADS="${RUST_TEST_THREADS:-4}"
 if (( $# == 0 )); then
   python3 scripts/test-master-status.py
+  python3 scripts/test-run-test-binaries.py
   cargo build --release -p heather-k1-cli --bin heather
   "$CARGO_TARGET_DIR/release/heather" fmt --check lib
-  check=("$CARGO_TARGET_DIR/release/heather" check --deny-axioms --cache "$CARGO_TARGET_DIR/k1-cache")
-  # Keep the core facade small and check each promoted import graph separately.
-  for entry in \
-    std core num float data data/tier2 data/bitvec data/set data/egraph data/graph \
-    order algebra category analysis topology codata text parse crypto tactic tactic/bv/tests \
-    sys/machine sys/regalloc sys/os/linux/base sys/arch/x86_64 sys/os/linux sys
-  do
-    "${check[@]}" --root lib "lib/std/$entry.hthr"
-  done
-  # Any two areas can be imported together, even where they share names.
+  # The library is checked beside the build of the tests. Neither keeps every
+  # core busy for long. All areas are one graph of modules, so each module is
+  # checked once, as soon as its imports are. `std_together` imports every area
+  # of std, which shows that they can be, even where they share names.
   together="$CARGO_TARGET_DIR/std_together.hthr"
   for module in lib/std/*.hthr; do
     module=${module##*/}
     echo "import std::${module%.hthr};"
   done > "$together"
-  "${check[@]}" --root lib "$together"
-  "${check[@]}" --root lib lib/k1/entry.hthr
-  "${check[@]}" --root lib lib/x86/entry.hthr
+  check=(scripts/capped "$CARGO_TARGET_DIR/release/heather" check --deny-axioms --cache "$CARGO_TARGET_DIR/k1-cache")
+  library_log=$(mktemp)
   # C0 still uses unqualified imports relative to its own directory.
   "${check[@]}" --root lib/c0 lib/c0/entry.hthr
-  set -- --workspace --no-fail-fast
+  MEMORY_GIB=16 CPU_SECONDS=1500 "${check[@]}" --timings --root lib \
+    lib/std lib/k1/entry.hthr lib/native/entry.hthr lib/x86/entry.hthr "$together" > "$library_log" 2>&1 &
+  library=$!
+  cargo test --workspace --no-run
+  library_status=0
+  wait "$library" || library_status=$?
+  library=
+  cat "$library_log"
+  if (( library_status != 0 )); then exit "$library_status"; fi
 fi
 
 # Allow room for mold's 8 GiB virtual reservation during nested release builds.
@@ -70,15 +75,20 @@ ulimit -v 12582912
 ulimit -t 1800
 counts=$(mktemp)
 set +e
-cargo test "$@" 2>&1 | awk -v out="$counts" '
+if (( $# == 0 )); then
+  scripts/run-test-binaries
+else
+  cargo test "$@"
+fi 2>&1 | awk -v out="$counts" '
   { print; fflush() }
   /^test result:/ { passed += $4; failed += $6; ignored += $8 }
   END { printf "%d %d %d\n", passed, failed, ignored > out }'
 status=$?
 set -e
 read -r passed failed ignored < "$counts"
-if (( status != 0 && failed == 0 )); then
-  echo "== suite: INCOMPLETE (exit $status, $passed passed before failure) =="
+# 102: a test binary ended without results, whatever the others reported.
+if (( status == 102 || (status != 0 && failed == 0) )); then
+  echo "== suite: INCOMPLETE (exit $status, $passed passed, $failed failed) =="
   exit "$status"
 fi
 if $isolate && (( passed + failed != 1 )); then

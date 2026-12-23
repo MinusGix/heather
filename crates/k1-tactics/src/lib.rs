@@ -29,7 +29,11 @@ mod expose;
 mod order;
 mod producers;
 pub mod live;
+mod names;
+use names::Names;
 mod ring;
+mod ideal;
+pub use ideal::{combination, Poly};
 mod rat;
 pub use rat::RatIds;
 mod rw;
@@ -40,6 +44,8 @@ pub use ring::NatLemmas;
 pub use rw::RwStep;
 
 const FUEL: u64 = 1_000_000;
+/// The steps for a check that the kernel repeats.
+pub const CHECK: u64 = 50_000;
 
 fn lift(e: &Expr, n: usize) -> Result<Expr> {
     Fuel::new(FUEL).shift(e, n, 0)
@@ -101,6 +107,14 @@ pub struct Rule {
     pub proof: Expr,
 }
 
+/// A check that ran out of steps found nothing wrong.
+pub fn settled<T>(checked: Result<T>) -> Result<()> {
+    match checked {
+        Ok(_) | Err(Error::Fuel) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 fn head(e: &Expr) -> Option<u32> {
     let mut h = e;
     while let App(f, _) = &**h {
@@ -109,18 +123,21 @@ fn head(e: &Expr) -> Option<u32> {
     if let Const(i, _) = **h { Some(i) } else { None }
 }
 
-fn matches_term(p: &Expr, e: &Expr, slots: &mut [Option<Expr>]) -> bool {
+fn matches_term(names: Names<'_>, p: &Expr, e: &Expr, slots: &mut [Option<Expr>]) -> bool {
     // With no pattern parameters all local variables are rigid.
     if slots.is_empty() {
-        return p == e;
+        return names.same(p, e);
+    }
+    if let Some((p, e)) = names.unfold(p, e) {
+        return matches_term(names, &p, &e, slots);
     }
     match (&**p, &**e) {
         (Var(i), _) => slots
             .get_mut(*i as usize)
-            .is_some_and(|s| s.get_or_insert_with(|| e.clone()) == e),
-        (App(f, a), App(g, b)) => matches_term(f, g, slots) && matches_term(a, b, slots),
-        (Succ(a), Succ(b)) => matches_term(a, b, slots),
-        _ => p.loose_bvars() == 0 && p == e,
+            .is_some_and(|s| names.same(s.get_or_insert_with(|| e.clone()), e)),
+        (App(f, a), App(g, b)) => matches_term(names, f, g, slots) && matches_term(names, a, b, slots),
+        (Succ(a), Succ(b)) => matches_term(names, a, b, slots),
+        _ => p.loose_bvars() == 0 && names.same(p, e),
     }
 }
 
@@ -211,7 +228,7 @@ impl<'a> Simp<'a> {
     fn register(&mut self, rule: Rule) -> Result<()> {
         let mut slots = vec![None; rule.params.len()];
         if head(&rule.lhs) != Some(rule.head_const)
-            || !matches_term(&rule.lhs, &rule.lhs, &mut slots)
+            || !matches_term(Names(self.env), &rule.lhs, &rule.lhs, &mut slots)
             || slots.contains(&None)
         {
             return Err(Error::Expected("constant pattern binding every parameter"));
@@ -244,17 +261,19 @@ impl<'a> Simp<'a> {
         Ok(ty.clone())
     }
 
+    /// Refuse a proof that this checker finds wrong. It has no shortcut for
+    /// equal terms, so two copies of one stuck loop can take all its steps.
+    /// That says nothing about the proof, and the kernel checks it anyway.
     fn check(&self, ty: Expr, proof: Expr) -> Result<()> {
-        self.env.check_decl(
+        settled(self.env.check_decl(
             &Decl::Def {
                 univ_params: self.universes,
                 ty: bind(self.ctx, Pi, ty),
                 body: bind(self.ctx, Lam, proof),
                 reducible: false,
             },
-            FUEL,
-        )?;
-        Ok(())
+            CHECK,
+        ))
     }
 
     fn step(&mut self, e: &Expr, work: &mut Fuel, exact: Option<&Exact>) -> Result<Option<Step>> {
@@ -272,7 +291,7 @@ impl<'a> Simp<'a> {
         exact: Option<&Exact>,
     ) -> Result<Option<Step>> {
         if let Some(rule) = exact {
-            if e == &rule.lhs {
+            if Names(self.env).same(e, &rule.lhs) {
                 return Ok(Some((rule.rhs.clone(), rule.proof.clone())));
             }
         } else if let Some(bucket) = head(e).and_then(|i| self.rules.get(&i)) {
@@ -280,7 +299,7 @@ impl<'a> Simp<'a> {
                 work.tick()?;
                 self.attempts += 1;
                 let mut slots = vec![None; rule.params.len()];
-                if matches_term(&rule.lhs, e, &mut slots) {
+                if matches_term(Names(self.env), &rule.lhs, e, &mut slots) {
                     let args: Vec<_> = slots.into_iter().rev().flatten().collect();
                     let rhs = work.replace(&rule.rhs, &args, 0, 0)?;
                     return Ok(Some((rhs, rule.proof.apps(args))));

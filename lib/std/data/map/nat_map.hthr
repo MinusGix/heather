@@ -2,7 +2,7 @@ import std::data::vec::array_dense;
 
 fn route_next(p: List<Bool>) → List<Bool> {
     match p {
-        Nil => Cons(false, Nil),
+        Nil => [false],
         Cons(b, t) with (ih) => choose(b, Cons(false, ih), Cons(true, t)),
     }
 }

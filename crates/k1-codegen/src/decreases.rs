@@ -14,16 +14,9 @@ fn variables(n: usize, offset: usize) -> impl Iterator<Item = Expr> {
     (offset..offset + n).rev().map(|i| Var(i as u32).expr())
 }
 
-fn lambdas(mut e: &Expr, n: usize) -> Option<&Expr> {
-    for _ in 0..n {
-        let Lam(_, inner) = &**e else { return None };
-        e = inner;
-    }
-    Some(e)
-}
-
-// Adjacency is only a lookup convention. Require a checked opaque equation
-// f(xs) = step(xs, λ ys proof. f(ys)) and the same step in the Acc minor.
+// Adjacency is only a lookup convention: `f`, `f#agrees`, then `f_eq`. Require a checked opaque equation
+// f(xs) = body, where the body calls f. The calls that it can compile take a
+// smaller argument each time, so the equation says what f is.
 pub(super) fn equation(env: &Env, id: u32, body: &Expr) -> Option<(u32, Step)> {
     let mut wrapper = body;
     let mut n = 0;
@@ -42,7 +35,7 @@ pub(super) fn equation(env: &Env, id: u32, body: &Expr) -> Option<(u32, Step)> {
     }
     let Var(index) = *w[4] else { return None };
     let measure = n.checked_sub(index as usize + 1)?;
-    let eq = id.checked_add(1)?;
+    let eq = id.checked_add(2)?;
     let entry = env.decl(eq).ok()?;
     if !matches!(entry.kind, Kind::Opaque) || entry.univ_params != 0 {
         return None;
@@ -58,45 +51,13 @@ pub(super) fn equation(env: &Env, id: u32, body: &Expr) -> Option<(u32, Step)> {
     if **b != Nat || *lhs != f.apps(variables(n, 0)) {
         return None;
     }
-    let (head, args) = rhs.spine();
-    let Const(step, ls) = &**head else { return None };
-    if !ls.is_empty() || args.len() != n + 1
-        || !args[..n].iter().cloned().eq(variables(n, 0))
-    {
-        return None;
-    }
-    let mut callback = &args[n];
-    for _ in 0..n {
-        let Lam(domain, inner) = &**callback else { return None };
-        if **domain != Nat { return None }
-        callback = inner;
-    }
-    if *lambdas(callback, 1)? != f.apps(variables(n, 1)) {
-        return None;
-    }
-    // Under z, inv, ih, xs and equality evidence, the minor must
-    // forward xs to step. Its callback must pass ys unchanged to ih.
-    let (minor, inputs) = lambdas(&w[3], n + 4)?.spine();
-    if minor != head || inputs.len() != n + 1
-        || !inputs[..n].iter().cloned().eq(variables(n, 1))
-    {
-        return None;
-    }
-    let (ih, forwarded) = lambdas(&inputs[n], n + 1)?.spine();
-    if **ih != Var((2*n + 2) as u32) || forwarded.len() != n + 3
-        || !forwarded[2..2+n].iter().cloned().eq(variables(n, 1))
-    {
-        return None;
-    }
-    let Kind::Def(step_body) = &env.decl(*step).ok()?.kind else { return None };
-    let body = lambdas(step_body, n + 1)?.clone();
-    Some((eq, Step { id, arity: n, measure, body }))
+    if *rhs.spine().0 == f { return None }
+    Some((eq, Step { id, arity: n, measure, body: rhs.clone() }))
 }
 
 #[derive(Clone, Copy)]
 enum Binding {
     Data(usize),
-    Callback,
     Unused,
 }
 
@@ -105,9 +66,9 @@ fn binding(ctx: &[Binding], x: &Expr) -> Option<Binding> {
     ctx.iter().rev().nth(i as usize).copied()
 }
 
-// Generalized matches pass the callback through each branch, sometimes
-// preceded by IHs from enclosing pattern matches. Track those aliases,
-// rejecting any computational use of an IH or an unsaturated callback.
+// Matches can pass IHs from enclosing pattern matches through each branch.
+// Track those aliases, rejecting any computational use of an IH or an
+// unsaturated call.
 impl Step {
     fn lower(
         &self,
@@ -160,14 +121,14 @@ impl Step {
             NatBig(_) => return Err(Error::Unsupported("number of 2^64 or more")),
             Succ(x) => Ir::Succ(self.lower(x, ctx, depth, smaller, &[], fuel)?),
             Var(_) if let Some(Data(i)) = binding(ctx, term) => Ir::Local(depth - 1 - i),
-            App(..) if matches!(binding(ctx, head), Some(Callback)) && inputs.len() == self.arity + 1 => {
+            App(..) if matches!(**head, Const(id, _) if id == self.id) && inputs.len() == self.arity => {
                 // Only the measured argument must be a strict subterm. Evaluate
-                // every data argument in the old context, dropping just the proof.
+                // every argument in the old context.
                 let Some(Data(i)) = binding(ctx, &inputs[self.measure]) else { return Err(unsupported) };
                 if !smaller.contains(&i) {
                     return Err(unsupported);
                 }
-                let values = inputs[..self.arity].iter()
+                let values = inputs.iter()
                     .map(|x| self.lower(x, ctx, depth, smaller, &[], fuel).map(|t| *t))
                     .collect::<Result<_>>()?;
                 Ir::Recur(self.id, values)
@@ -177,8 +138,7 @@ impl Step {
     }
 
     pub(super) fn compile(&self, fuel: &mut Fuel) -> Result<Term> {
-        let mut ctx: Vec<_> = (0..self.arity).map(Binding::Data).collect();
-        ctx.push(Binding::Callback);
+        let ctx: Vec<_> = (0..self.arity).map(Binding::Data).collect();
         let mut term = self.lower(&self.body, &ctx, self.arity, &Default::default(), &[], fuel)?;
         // The global itself supplies the outermost lambda.
         for _ in 1..self.arity {

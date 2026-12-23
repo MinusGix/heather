@@ -24,10 +24,10 @@ struct IncClosed(g: CCGraph, u: IncrementalCC<ProofEdge>) {
 
 theorem inc_connected(f: UnionFind, a, b: Nat, live: both(uf_inside(f, a), uf_inside(f, b)) == true, eq: uf_find(f, a) == uf_find(f, b)): uf_connected(f, a, b) == true { binary(both, both(uf_inside(f, a), uf_inside(f, b)), true, same(uf_find(f, a), uf_find(f, b)), true, live, hg_same_true(uf_find(f, a), uf_find(f, b), eq)) }
 
-theorem inc_map_miss<A, B>(o: Option<A>, f: A → B): Option_map(o, f) == None<B> → o == None<A> {
+theorem inc_map_miss<A, B>(o: Option<A>, f: A → B): Option::map(o, f) == None<B> → o == None<A> {
     match o {
         None => |h: _| Refl(),
-        Some(x) => |h: _| Option_none_ne_some(f(x), sym(Some(f(x)), None<B>, h), Some(x) == None<A>),
+        Some(x) => |h: _| Option::none_ne_some(f(x), sym(Some(f(x)), None<B>, h), Some(x) == None<A>),
     }
 }
 

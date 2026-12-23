@@ -95,10 +95,14 @@ namespace RoundTrip {
             Nil => by ground(e, Encoder::leastBytes),
             Cons(x, rest) => {
                 let here: x == bs → Member<_>(bs, Cons(x, rest)) = |s| Path::carry(|z| Member<_>(z, Cons(x, rest)), s, Member::head(_));
-                Basics::by_option(Encoder::leastBytes(rest), |k| here(by ground(e, k, Encoder::leastBytes, Option::filter, List::length)), |y, k| Basics::by_cases(blt(List::length(y), List::length(x)), |b| {
-                    let s: y == bs = by ground(e, k, b, Encoder::leastBytes, Option::filter, List::length);
-                    Member::tail(_, _, Path::carry(|z| Member<_>(z, rest), s, least_mem(rest, y, k)))
-                }, |b| here(by ground(e, k, b, Encoder::leastBytes, Option::filter, List::length))))
+                Basics::by_option(Encoder::leastBytes(rest),
+                    |k| here(by ground(e, k, Encoder::leastBytes, Option::filter, List::length)),
+                    |y, k| Basics::by_cases(blt(List::length(y), List::length(x)),
+                        |b| {
+                            let s: y == bs = by ground(e, k, b, Encoder::leastBytes, Option::filter, List::length);
+                            Member::tail(_, _, Path::carry(|z| Member<_>(z, rest), s, least_mem(rest, y, k)))
+                        },
+                        |b| here(by ground(e, k, b, Encoder::leastBytes, Option::filter, List::length))))
             }
         }
     }

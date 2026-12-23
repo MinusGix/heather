@@ -111,7 +111,7 @@ fn fLt(F: Format, x, y: Finite(F)) → Sort { rLt(fval(F, x), fval(F, y)) }
 
 fn fle_dec(F: Format, x, y: Finite(F)) → Or::<fLe(F, x, y), fLe(F, x, y) → Empty> { rle_dec(fval(F, x), fval(F, y)) }
 
-fn fneg(F: Format, x: Finite(F)) → Finite(F) { MkFinite(Bool::not(x.neg), x.mag, x.bexp, x.ok) }
+fn fneg(F: Format, x: Finite(F)) → Finite(F) { x with { neg = Bool::not(x.neg) } }
 
 inductive Float(F: Format) {
     FFin(x: Finite(F)),
@@ -265,7 +265,7 @@ theorem flt_of_lt_of_le(F: Format, x, y, z: Finite(F), p: fLt(F, x, y), q: fLe(F
 
 theorem flt_of_le_of_lt(F: Format, x, y, z: Finite(F), p: fLe(F, x, y), q: fLt(F, y, z)): fLt(F, x, z) = rlt_of_le_of_lt(fval(F, x), fval(F, y), fval(F, z), p, q);
 
-theorem fneg_neg(F: Format, x: Finite(F)): fneg(F, fneg(F, x)) == x = J(|s: Bool, e: x.neg == s| MkFinite(s, x.mag, x.bexp, x.ok) == x, Refl(), sym(Bool::not(Bool::not(x.neg)), x.neg, Bool_not_not(x.neg)));
+theorem fneg_neg(F: Format, x: Finite(F)): fneg(F, fneg(F, x)) == x = J(|s: Bool, e: x.neg == s| x with { neg = s } == x, Refl(), sym(Bool::not(Bool::not(x.neg)), x.neg, Bool::not_not(x.neg)));
 
 theorem fsigned_neg(n: Bool, m: Nat): of_sign(Bool::not(n), m) == int_neg(of_sign(n, m)) {
     match n {
@@ -310,7 +310,7 @@ theorem ftruth_unique(b: Bool): (p, q: Truth(b)) → p == q {
     }
 }
 
-theorem feta_parts(F: Format, x: Finite(F), n: Bool, m, b: Nat, hn: x.neg == n, hm: x.mag == m, hb: x.bexp == b): (v: Truth(canonical(F, m, b))) → x == MkFinite(n, m, b, v) = J(|s: Bool, ps: x.neg == s| (v: Truth(canonical(F, m, b))) → x == MkFinite(s, m, b, v), J(|a: Nat, pa: x.mag == a| (v: Truth(canonical(F, a, b))) → x == MkFinite(x.neg, a, b, v), J(|j: Nat, pj: x.bexp == j| (v: Truth(canonical(F, x.mag, j))) → x == MkFinite(x.neg, x.mag, j, v), |v: Truth(canonical(F, x.mag, x.bexp))| J(|w: Truth(canonical(F, x.mag, x.bexp)), h: x.ok == w| x == MkFinite(x.neg, x.mag, x.bexp, w), Refl(), ftruth_unique(canonical(F, x.mag, x.bexp), x.ok, v)), hb), hm), hn);
+theorem feta_parts(F: Format, x: Finite(F), n: Bool, m, b: Nat, hn: x.neg == n, hm: x.mag == m, hb: x.bexp == b): (v: Truth(canonical(F, m, b))) → x == MkFinite(n, m, b, v) = J(|s: Bool, ps: x.neg == s| (v: Truth(canonical(F, m, b))) → x == MkFinite(s, m, b, v), J(|a: Nat, pa: x.mag == a| (v: Truth(canonical(F, a, b))) → x == MkFinite(x.neg, a, b, v), J(|j: Nat, pj: x.bexp == j| (v: Truth(canonical(F, x.mag, j))) → x == x with { bexp = j, ok = v }, |v: Truth(canonical(F, x.mag, x.bexp))| J(|w: Truth(canonical(F, x.mag, x.bexp)), h: x.ok == w| x == x with { ok = w }, Refl(), ftruth_unique(canonical(F, x.mag, x.bexp), x.ok, v)), hb), hm), hn);
 
 theorem finite_ext(F: Format, x, y: Finite(F), hn: x.neg == y.neg, hm: x.mag == y.mag, hb: x.bexp == y.bexp): x == y = feta_parts(F, x, y.neg, y.mag, y.bexp, hn, hm, hb, y.ok);
 
@@ -376,7 +376,7 @@ theorem lsb_cases(k, m, e: Nat): Or::<And::<k == 0, And::<pow(2, k) == 1, lsb_at
 
 fn OppParity(a, b: Nat) → Sort { And::<(Even(a) → Empty) → Even(b), Even(a) → Even(b) → Empty> }
 
-theorem parity_step(a, b: Nat, st: b == Succ(a)): OppParity(a, b) = J(|v: Nat, h: Succ(a) == v| OppParity(a, v), MkAnd(even_succ_of_not_even(a), not_even_succ_of_even(a)), nflip(st));
+theorem parity_step(a, b: Nat, st: b == Succ(a)): OppParity(a, b) = by rw_then(-nflip(st), MkAnd(even_succ_of_not_even(a), not_even_succ_of_even(a)));
 
 theorem flsb_no_room(m: Nat, h: m + 2 <= 2, p: 1 <= m): Empty = by omega;
 

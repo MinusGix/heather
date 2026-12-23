@@ -15,7 +15,7 @@ fn wide_sixth() → StackLoad { MkStackLoad(R9, stack_byte(16)) }
 
 fn wide_fourth(four: Bool) → List<BitVec(8)> { Bool::select(four, append(sret_next(), append(sret_out(Rsi), sysv_back())), sysv_back()) }
 
-fn wide_reload(six: Bool) → List<BitVec(8)> { Bool::select(six, StackLoad_bytes(wide_sixth()), Nil) }
+fn wide_reload(six: Bool) → List<BitVec(8)> { Bool::select(six, StackLoad::bytes(wide_sixth()), Nil) }
 
 fn wide_gap(six: Bool) → Nat { Bool::select(six, 8, 0) }
 
@@ -36,6 +36,6 @@ fn wide_moves() → List<Instruction> { [MovRR(Rdx, Rcx), MovRR(Rcx, R8), MovRR(
 
 theorem wide_moves_bytes(): canonical_block_bytes(wide_moves()) == wide_shift() { Refl() }
 
-theorem wide_shift_effect<M>(s: MachineState<M>): execute_block_normal(wide_moves(), s) == MkMachineState(wide_shifted(s.gprs), s.flags, advance_rip(s.rip, 9), s.memory) { Refl() }
+theorem wide_shift_effect<M>(s: MachineState<M>): execute_block_normal(wide_moves(), s) == s with { gprs = wide_shifted(s.gprs), rip = advance_rip(s.rip, 9) } { Refl() }
 
-theorem wide_reload_effect<M>(s: MachineState<M>, x: BitVec(64)): StackLoad_after(wide_sixth(), x, execute_block_normal(wide_moves(), execute_block_normal(sret_moves(), s))).gprs == wide_registers(true, s.gprs, s.gprs.rsp, x) { Refl() }
+theorem wide_reload_effect<M>(s: MachineState<M>, x: BitVec(64)): StackLoad::after(wide_sixth(), x, execute_block_normal(wide_moves(), execute_block_normal(sret_moves(), s))).gprs == wide_registers(true, s.gprs, s.gprs.rsp, x) { Refl() }

@@ -2,8 +2,7 @@
 
 #[path = "support/arena.rs"]
 pub mod arena;
-#[path = "../../k1-modules/src/files.rs"]
-mod files;
+use heather_k1_modules::files;
 
 #[path = "support/library.rs"]
 mod library;
@@ -50,7 +49,7 @@ fn project(bench: bool) {
                 )
             });
     }
-    assert_eq!(counts, (1429, 1116));
+    assert_eq!(counts, (1448, 1117));
     assert!(!decls.iter().any(|d| matches!(d, Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();
     let env = wire::replay(&bytes, wire::Limits::default()).unwrap();

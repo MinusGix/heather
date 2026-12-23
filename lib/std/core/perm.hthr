@@ -207,7 +207,7 @@ theorem perm_update<A>(xs: List<A>, i: Nat, x, v: A): nth(xs, i) == Some(x) → 
     match xs generalizing (i) {
         Nil => λ e => false_elim(lookup_none_ne_some(x, e)),
         Cons(y, t) with (ih) => match i {
-            Zero => λ e => J(|a: A, q: y == a| Perm(A, Cons(a, Cons(v, t)), Cons(v, Cons(y, t))), PSwap(y, v, t), Option_some_inj(y, x, e)),
+            Zero => λ e => J(|a: A, q: y == a| Perm(A, Cons(a, Cons(v, t)), Cons(v, Cons(y, t))), PSwap(y, v, t), Option::some_inj(y, x, e)),
             Succ(j) => λ e => {
                 let u = update(t, j, |z: A| v);
                 PTrans(Cons(x, Cons(y, u)), Cons(y, Cons(x, u)), Cons(v, Cons(y, t)), PSwap(x, y, u), PTrans(Cons(y, Cons(x, u)), Cons(y, Cons(v, t)), Cons(v, Cons(y, t)), PCons(y, Cons(x, u), Cons(v, t), ih(j, e)), PSwap(y, v, t)))

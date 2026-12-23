@@ -142,9 +142,9 @@ theorem k0_nat_lt_dec(a, b: Nat): Or::<a < b, b <= a> { lt_or_ge(a, b) }
 
 theorem toNext(i: Nat): i <= Succ(i) = omega();
 
-theorem k0_env_take_push_lt(env: K0Env, slot: Option<K0Decl>, i: Nat, h: i < len(env)): take(k0_env_push(env, slot), i) == take(env, i) { k0_list_take_append_le(env, Cons(slot, Nil), i, below(i, Succ(i), len(env), toNext(i), h)) }
+theorem k0_env_take_push_lt(env: K0Env, slot: Option<K0Decl>, i: Nat, h: i < len(env)): take(k0_env_push(env, slot), i) == take(env, i) { k0_list_take_append_le(env, [slot], i, below(i, Succ(i), len(env), toNext(i), h)) }
 
-theorem k0_env_take_push_eq(env: K0Env, slot: Option<K0Decl>): take(k0_env_push(env, slot), len(env)) == env { trans<K0Env>(k0_list_take_append_le(env, Cons(slot, Nil), len(env), sameLe(len(env))), k0_list_take_all(env)) }
+theorem k0_env_take_push_eq(env: K0Env, slot: Option<K0Decl>): take(k0_env_push(env, slot), len(env)) == env { trans<K0Env>(k0_list_take_append_le(env, [slot], len(env), sameLe(len(env))), k0_list_take_all(env)) }
 
 theorem k0_option_some_inj<A>(a, b: A, h: Some(a) == Some(b)): a == b {
     cong_fn<Option<A>, A>(|o: Option<A>| match o {

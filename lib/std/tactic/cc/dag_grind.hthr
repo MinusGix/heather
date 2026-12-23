@@ -13,7 +13,7 @@ fn dag_put<A>(t: DagTable<A>, a, b: Nat, value: A, i, j: Nat) → Option<A> {
     }
 }
 
-fn dag_known<A>(t: DagTable<A>, a, b: Nat) → Bool { either(same(a, b), either(Option_is_some(t(a, b)), Option_is_some(t(b, a)))) }
+fn dag_known<A>(t: DagTable<A>, a, b: Nat) → Bool { either(same(a, b), either(Option::is_some(t(a, b)), Option::is_some(t(b, a)))) }
 
 inductive DagRule {
     DagGiven(index: Nat),
@@ -180,7 +180,7 @@ fn dag_use(t: DagTable<Bool>, a, b: Nat) → DagTable<Bool> {
     match same(a, b) {
         true => t,
         false => {
-            let again = Option_is_some(t(a, b));
+            let again = Option::is_some(t(a, b));
             dag_put(dag_put(t, a, b, again), b, a, again)
         },
     }
@@ -200,7 +200,7 @@ fn dag_uses(ps: List<DagLine>, g: CCGraph) → DagTable<Bool> {
     }
 }
 
-fn dag_endpoints(g: CCGraph, a, b: Nat) → Bool { both(Option_is_some(node_at(g, a)), Option_is_some(node_at(g, b))) }
+fn dag_endpoints(g: CCGraph, a, b: Nat) → Bool { both(Option::is_some(node_at(g, a)), Option::is_some(node_at(g, b))) }
 
 fn dag_read(r: HGRefs, g: CCGraph, t: DagTable<HGExpr>, a, b: Nat) → Option<HGExpr> {
     match dag_endpoints(g, a, b) {

@@ -104,7 +104,7 @@ impl Elab<'_, '_> {
             }
             ("Concat", _) => return Err("define Concat in scope to use ++".into()),
             ("Not", _) => return Err("define Not in scope to use ¬".into()),
-            ("AnonCtor", _) => return Err("define AnonCtor in scope to use ⟨…⟩".into()),
+            ("AnonCtor", _) => return Err("`⟨…⟩` needs a type here that says what it builds".into()),
             ("Same", _) => return Err("define Same in scope to use ≈".into()),
             ("Vec", _) => return Err("define Vec in scope to use [T; n]".into()),
             ("Add" | "Mul" | "Le" | "Lt", [x, y]) => {
@@ -159,8 +159,8 @@ impl Elab<'_, '_> {
                 let n = self.ctx.len();
                 let l = self.params(ps, d)?;
                 let (mut t, r) = self.ty(*b, d)?;
-                for &(_, a) in self.ctx[n..].iter().rev() {
-                    t = self.a.put(if name == "Pi" { Pi(a, t) } else { Sigma(a, t) })?;
+                for &(x, a) in self.ctx[n..].iter().rev() {
+                    t = self.a.binder(if name == "Pi" { Pi(a, t) } else { Sigma(a, t) }, x)?;
                 }
                 self.locals.retain(|&i| i < n);
                 self.ctx.truncate(n);

@@ -99,7 +99,7 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
         "check" => {
             let args = Args::parse(
                 rest,
-                &["--json", "--deny-axioms"],
+                &["--json", "--deny-axioms", "--timings"],
                 &["--root", "--wire-out", "--cache"],
             )
             .map_err(usage)?;
@@ -132,7 +132,10 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
         }
         "replay" => {
             let args = Args::parse(rest, &["--arena", "--partial", "--json"], &["--fuel"]).map_err(usage)?;
-            let mut limits = wire::Limits::default();
+            // A file can hold a whole library. All of std is over a million nodes.
+            let mut limits = wire::Limits {
+                nodes: 8_000_000, elements: 16_000_000, offsets: 8_000_000, ..wire::Limits::default()
+            };
             if let Some(n) = args.get("--fuel") {
                 limits.fuel = n
                     .parse()

@@ -39,60 +39,6 @@ struct Search<'a> {
     expansions: usize,
 }
 
-fn same_literal(a: &Expr, b: &Expr) -> bool {
-    // Compare shared subterms once, without recursing on the Rust stack.
-    let mut pending = vec![(a, b)];
-    let mut seen = k1::hash::HashSet::default();
-    while let Some((a, b)) = pending.pop() {
-        let (a, b) = (&**a, &**b);
-        if std::ptr::eq(a, b) || matches!((a, b), (Zero, NatLit(0)) | (NatLit(0), Zero)) {
-            continue;
-        }
-        if std::mem::discriminant(a) != std::mem::discriminant(b) {
-            return false;
-        }
-        if !seen.insert((std::ptr::from_ref(a), std::ptr::from_ref(b))) {
-            continue;
-        }
-        match (a, b) {
-            (Fst(x), Fst(y)) | (Snd(x), Snd(y)) | (Succ(x), Succ(y))
-            | (Squash(x), Squash(y)) | (UnsquashEmpty(x), UnsquashEmpty(y)) =>
-                pending.push((x, y)),
-            (Pi(f, x), Pi(g, y)) | (Lam(f, x), Lam(g, y)) | (App(f, x), App(g, y))
-            | (Sigma(f, x), Sigma(g, y)) | (ElimEmpty(f, x), ElimEmpty(g, y))
-            | (ElimSEmpty(f, x), ElimSEmpty(g, y)) | (Refl(f, x), Refl(g, y))
-            | (SRefl(f, x), SRefl(g, y)) | (MkSquash(f, x), MkSquash(g, y)) =>
-                pending.extend([(f, g), (x, y)]),
-            (Pair(t, f, x), Pair(u, g, y)) | (Id(t, f, x), Id(u, g, y))
-            | (SEq(t, f, x), SEq(u, g, y)) | (J(t, f, x), J(u, g, y))
-            | (ElimSquash(t, f, x), ElimSquash(u, g, y)) =>
-                pending.extend([(t, u), (f, g), (x, y)]),
-            (ElimNat(m, z, f, x), ElimNat(n, w, g, y)) =>
-                pending.extend([(m, n), (z, w), (f, g), (x, y)]),
-            _ if a != b => return false,
-            _ => (),
-        }
-    }
-    true
-}
-
-// Only telescope variables are flexible. Variables from the caller's
-// context are rigid even when they head an application.
-fn matches(p: &Expr, e: &Expr, slots: &mut [Option<Expr>]) -> bool {
-    match (&**p, &**e) {
-        (Var(i), _) if (*i as usize) < slots.len() => {
-            same_literal(slots[*i as usize].get_or_insert_with(|| e.clone()), e)
-        }
-        (Var(i), Var(j)) => *i as usize - slots.len() == *j as usize,
-        (App(f, a), App(g, b)) => matches(f, g, slots) && matches(a, b, slots),
-        (Succ(a), Succ(b)) | (Fst(a), Fst(b)) | (Snd(a), Snd(b)) => matches(a, b, slots),
-        (Pair(t, a, b), Pair(u, x, y)) => {
-            matches(t, u, slots) && matches(a, x, slots) && matches(b, y, slots)
-        }
-        _ => same_literal(p, e),
-    }
-}
-
 impl Search<'_> {
     fn candidate(
         &self,
@@ -104,20 +50,21 @@ impl Search<'_> {
         fuel.charge(self.params)?;
         let mut slots = vec![None; self.params];
         let pat = fuel.shift(&self.pattern, depth, self.params)?;
-        if !matches(&pat, e, &mut slots) {
+        let names = Names(local.env);
+        if !names.matches(&pat, e, &mut slots) {
             return Ok(None);
         }
         // A type argument can occur only in the equality carrier.
         if slots.contains(&None) {
             let ty = fuel.shift(&self.carrier, depth, self.params)?;
-            if !matches(&ty, &local.infer(e)?, &mut slots) || slots.contains(&None) {
+            if !names.matches(&ty, &local.infer(e)?, &mut slots) || slots.contains(&None) {
                 return Ok(None);
             }
         }
         let proof = fuel
             .shift(&self.step.proof, depth, 0)?
             .apps(slots.into_iter().rev().flatten());
-        let law = match local.infer(&proof) {
+        let law = match local.stated(&proof, fuel) {
             Ok(t) => local.whnf(&t)?,
             Err(Error::Mismatch | Error::Expected(_)) => return Ok(None),
             Err(err) => return Err(err),
@@ -216,6 +163,20 @@ impl Search<'_> {
 }
 
 impl Simp<'_> {
+    /// What a rule proves. In `(λ h: T. h)(p)` that is `T`, as the caller
+    /// states and has checked, which `p` may only prove by computing.
+    fn stated(&self, proof: &Expr, fuel: &mut Fuel) -> Result<Expr> {
+        let (head, args) = proof.spine();
+        let (Lam(ty, h), Some((_, args))) = (&**head, args.split_first()) else { return self.infer(proof) };
+        if !matches!(**h, Var(0)) { return self.infer(proof) }
+        let mut ty = ty.clone();
+        for arg in args {
+            let Pi(_, rest) = &*self.whnf(&ty)? else { return Err(Error::Expected("Pi")) };
+            ty = fuel.sub(rest, arg)?;
+        }
+        Ok(ty)
+    }
+
     /// Rewrite one occurrence per step, then close the residual Id by
     /// conversion. Under binders the instantiated proof must be independent
     /// of the crossed binders unless the edit itself computes.
@@ -256,7 +217,7 @@ impl Simp<'_> {
         let mut ctx = self.ctx.to_vec();
         for (step, s) in steps.iter().enumerate() {
             fuel.tick()?;
-            let mut law = self.whnf(&self.infer(&s.proof)?)?;
+            let mut law = self.whnf(&self.stated(&s.proof, &mut fuel)?)?;
             while let Pi(a, b) = &*law {
                 ctx.push(a.clone());
                 law = Simp::in_context(self.env, self.universes, &ctx).whnf(b)?;
@@ -367,6 +328,6 @@ fn repeated_pattern_variable_compares_nested_zero_literals() {
     let pair = |x, y| Pair(ty.clone(), x, y).expr();
     let pattern = pair(Var(0).expr(), Var(0).expr());
     let target = |n| pair(Succ(Zero.expr()).expr(), Succ(NatLit(n).expr()).expr());
-    assert!(matches(&pattern, &target(0), &mut [None]));
-    assert!(!matches(&pattern, &target(1), &mut [None]));
+    assert!(Names(&Env::default()).matches(&pattern, &target(0), &mut [None]));
+    assert!(!Names(&Env::default()).matches(&pattern, &target(1), &mut [None]));
 }

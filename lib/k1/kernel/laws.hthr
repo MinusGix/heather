@@ -103,7 +103,7 @@ namespace Kernel {
                 true => either_from(covers(a, p, k), covers(b, p, k), true, h),
                 false => either_from(covers(a, p, k), covers(b, p, k), false, h),
             },
-            Max(l, r) with (f, g) => both_true(level_le(l, Max(a, b)), level_le(r, Max(a, b)), f(Bool_and_true_split(level_le(l, choose(side, a, b)), level_le(r, choose(side, a, b)), h).left), g(Bool_and_true_split(level_le(l, choose(side, a, b)), level_le(r, choose(side, a, b)), h).right)),
+            Max(l, r) with (f, g) => both_true(level_le(l, Max(a, b)), level_le(r, Max(a, b)), f(Bool::and_true_split(level_le(l, choose(side, a, b)), level_le(r, choose(side, a, b)), h).left), g(Bool::and_true_split(level_le(l, choose(side, a, b)), level_le(r, choose(side, a, b)), h).right)),
         }
     }
 

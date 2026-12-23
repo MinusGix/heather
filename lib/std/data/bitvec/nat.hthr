@@ -148,11 +148,13 @@ namespace BitVec {
     theorem eq_of_eq_bit(n: Nat, a, b: BitVec(n), h: eq_bit(a, b) == true): a == b { toNat_inj(a, b, same_sound(toNat(a), toNat(b), h)) }
 
     theorem ne_of_eq_bit(n: Nat, a, b: BitVec(n), h: eq_bit(a, b) == false): ¬(a == b) { |e: a == b| ne_of_same(toNat(a), toNat(b), h, map_eq(|x: BitVec(n)| toNat(x), a, b, e)) }
+
+    inst fn eq_decide(implicit n: Nat, implicit x: BitVec(n), implicit y: BitVec(n)) → Decide::<x == y> { MkDecide(dec_of_reflects(eq_bit(x, y), MkAnd(eq_of_eq_bit(n, x, y), ne_of_eq_bit(n, x, y))), eq_bit(x, y), MkAnd(eq_of_eq_bit(n, x, y), ne_of_eq_bit(n, x, y))) }
 }
 
 // Reduction modulo the width is precisely the equivalence induced by ofNat.
 namespace BitVec {
-    theorem toNat_ofNat_le(n, x: Nat): toNat(ofNat(x, n := n)) <= x { J(|v: Nat, p: mod(x, bv_limit(n)) == v| v <= x, mod_le(x, bv_limit(n)), nflip(toNat_ofNat_mod(n, x))) }
+    theorem toNat_ofNat_le(n, x: Nat): toNat(ofNat(x, n := n)) <= x = by rw_then(-nflip(toNat_ofNat_mod(n, x)), mod_le(x, bv_limit(n)));
 
     theorem ofNat_modeq(n, x, y: Nat, h: mod(x, bv_limit(n)) == mod(y, bv_limit(n))): ofNat(x, n := n) == ofNat(y, n := n) { toNat_inj(ofNat(x, n := n), ofNat(y, n := n), nchain(toNat_ofNat_mod(n, x), nchain(h, nflip(toNat_ofNat_mod(n, y))))) }
 

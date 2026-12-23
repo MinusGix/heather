@@ -39,7 +39,7 @@ fn deque_peek_back<A>(d: Deque<A>) → Option<A> { deque_peek_front(deque_revers
 
 theorem deque_list_push_front<A>(d: Deque<A>, x: A): deque_to_list(deque_push_front(d, x)) == Cons(x, deque_to_list(d)) { Refl() }
 
-theorem deque_list_push_back<A>(d: Deque<A>, x: A): deque_to_list(deque_push_back(d, x)) == append(deque_to_list(d), Cons(x, Nil)) { sym(append(deque_to_list(d), Cons(x, Nil)), deque_to_list(deque_push_back(d, x)), append_assoc(d.front, rev(d.back), Cons(x, Nil))) }
+theorem deque_list_push_back<A>(d: Deque<A>, x: A): deque_to_list(deque_push_back(d, x)) == append(deque_to_list(d), [x]) { sym(append(deque_to_list(d), [x]), deque_to_list(deque_push_back(d, x)), append_assoc(d.front, rev(d.back), [x])) }
 
 theorem deque_list_reverse<A>(d: Deque<A>): rev(deque_to_list(d)) == deque_to_list(deque_reverse(d)) { trans(rev(deque_to_list(d)), append(rev(rev(d.back)), rev(d.front)), deque_to_list(deque_reverse(d)), rev_append(d.front, rev(d.back)), cong_append_l(rev(rev(d.back)), d.back, rev(d.front), rev_involutive(d.back))) }
 

@@ -1,0 +1,254 @@
+// What the machine can do in one step. An operation is a name with the types it
+// takes and gives. It says nothing about where its arguments are.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::data::bitvec::core;
+import std::data::bitvec::div;
+import std::data::bitvec::count;
+import std::data::bitvec::resize;
+import std::data::list::words;
+import self::value;
+
+namespace Native {
+    inductive Arith {
+        plus,
+        minus,
+        times,
+        both,
+        either,
+        differ
+    }
+
+    inductive Unary {
+        flip_bits,
+        negate,
+        count_ones,
+        leading_zeros,
+        trailing_zeros
+    }
+
+    inductive Compare {
+        equal,
+        below,
+        at_most,
+        signed_below
+    }
+
+    inductive Shift {
+        left,
+        right,
+        signed_right
+    }
+
+    inductive Divide {
+        quotient,
+        remainder,
+        signed_quotient,
+        signed_remainder
+    }
+
+    inductive Logic {
+        and,
+        or,
+        xor
+    }
+
+    inductive Op {
+        // Constants.
+        word(w: Width, v: BitVec(bits(w))),
+        flag(b: Bool),
+        data(w: Width, xs: List<BitVec(bits(w))>),
+        // Words.
+        arith(k: Arith, w: Width),
+        unary(k: Unary, w: Width),
+        compare(k: Compare, w: Width),
+        shift(k: Shift, w: Width),
+        divide(k: Divide, w: Width),
+        // Single bits.
+        logic(k: Logic),
+        invert,
+        select(w: Width),
+        // From one type to another.
+        resize(v, w: Width),
+        signed_resize(v, w: Width),
+        word_of_bit(w: Width),
+        bit_of_word(w: Width),
+        // Buffers. `size` is how many words one has.
+        load(w: Width),
+        store(w: Width),
+        size(w: Width)
+    }
+
+    fn two(w: Width) → List<Ty> { [Ty::word(w), Ty::word(w)] }
+
+    fn takes(o: Op) → List<Ty> {
+        match o {
+            word(_, _) => [],
+            flag(_) => [],
+            data(_, _) => [],
+            arith(_, w) => two(w),
+            unary(_, w) => [Ty::word(w)],
+            compare(_, w) => two(w),
+            shift(_, w) => two(w),
+            divide(_, w) => two(w),
+            logic(_) => [Ty::bit, Ty::bit],
+            invert => [Ty::bit],
+            select(w) => [Ty::bit, Ty::word(w), Ty::word(w)],
+            resize(v, _) => [Ty::word(v)],
+            signed_resize(v, _) => [Ty::word(v)],
+            word_of_bit(_) => [Ty::bit],
+            bit_of_word(w) => two(w),
+            load(w) => [Ty::buffer(w), Ty::word(Width::w64)],
+            store(w) => [Ty::buffer(w), Ty::word(Width::w64), Ty::word(w)],
+            size(w) => [Ty::buffer(w)]
+        }
+    }
+
+    fn gives(o: Op) → Ty {
+        match o {
+            word(w, _) => Ty::word(w),
+            flag(_) => Ty::bit,
+            data(w, _) => Ty::buffer(w),
+            arith(_, w) => Ty::word(w),
+            unary(_, w) => Ty::word(w),
+            compare(_, _) => Ty::bit,
+            shift(_, w) => Ty::word(w),
+            divide(_, w) => Ty::word(w),
+            logic(_) => Ty::bit,
+            invert => Ty::bit,
+            select(w) => Ty::word(w),
+            resize(_, w) => Ty::word(w),
+            signed_resize(_, w) => Ty::word(w),
+            word_of_bit(w) => Ty::word(w),
+            bit_of_word(_) => Ty::bit,
+            load(w) => Ty::word(w),
+            store(w) => Ty::buffer(w),
+            size(_) => Ty::word(Width::w64)
+        }
+    }
+
+    // ## What they compute
+    fn arith_of({ n: Nat }, k: Arith, x, y: BitVec(n)) → BitVec(n) {
+        match k {
+            plus => BitVec::add(x, y),
+            minus => BitVec::sub(x, y),
+            times => BitVec::mul(x, y),
+            both => BitVec::band(x, y),
+            either => BitVec::bor(x, y),
+            differ => BitVec::bxor(x, y)
+        }
+    }
+
+    fn unary_of({ n: Nat }, k: Unary, x: BitVec(n)) → BitVec(n) {
+        match k {
+            flip_bits => BitVec::complement(x),
+            negate => BitVec::neg(x),
+            count_ones => BitVec::popcount(x),
+            leading_zeros => BitVec::clz(x),
+            trailing_zeros => BitVec::ctz(x)
+        }
+    }
+
+    fn compare_of({ n: Nat }, k: Compare, x, y: BitVec(n)) → Bool {
+        match k {
+            equal => BitVec::eq_bit(x, y),
+            below => BitVec::unsigned_lt_bit(x, y),
+            at_most => BitVec::unsigned_le_bit(x, y),
+            signed_below => BitVec::signed_lt_bit(x, y)
+        }
+    }
+
+    fn shift_of({ n: Nat }, k: Shift, x, by_: BitVec(n)) → BitVec(n) {
+        match k {
+            left => BitVec::shift_left(x, BitVec::toNat(by_)),
+            right => BitVec::shift_right(x, BitVec::toNat(by_)),
+            signed_right => BitVec::arithmetic_shift_right(x, BitVec::toNat(by_))
+        }
+    }
+
+    fn divide_of({ n: Nat }, k: Divide, x, y: BitVec(n)) → BitVec(n) {
+        match k {
+            quotient => BitVec::udiv(x, y),
+            remainder => BitVec::urem(x, y),
+            signed_quotient => BitVec::sdiv(x, y),
+            signed_remainder => BitVec::srem(x, y)
+        }
+    }
+
+    fn logic_of(k: Logic, a, b: Bool) → Bool {
+        match k {
+            and => Bool::and(a, b),
+            or => Bool::or(a, b),
+            xor => Bool::xor(a, b)
+        }
+    }
+
+    fn word_of({ n: Nat }, b: Bool) → BitVec(n) { BitVec::ofNat(of_bit(b)) }
+
+    fn or_zero({ n: Nat }, o: Option<BitVec(n)>) → BitVec(n) {
+        match o {
+            None => BitVec::zero(),
+            Some(x) => x
+        }
+    }
+
+    // The word at a place, and zero past the end. A load is only allowed before it.
+    fn word_at({ n: Nat }, xs: List<BitVec(n)>, i: Nat) → BitVec(n) { or_zero(nth(xs, i)) }
+
+    fn compute(o: Op) → Vals(takes(o)) → Val(gives(o)) {
+        match o {
+            word(_, v) => |_| v,
+            flag(b) => |_| b,
+            data(_, xs) => |_| xs,
+            arith(k, _) => |v| arith_of(k, v.fst, v.snd.fst),
+            unary(k, _) => |v| unary_of(k, v.fst),
+            compare(k, _) => |v| compare_of(k, v.fst, v.snd.fst),
+            shift(k, _) => |v| shift_of(k, v.fst, v.snd.fst),
+            divide(k, _) => |v| divide_of(k, v.fst, v.snd.fst),
+            logic(k) => |v| logic_of(k, v.fst, v.snd.fst),
+            invert => |v| Bool::not(v.fst),
+            select(_) => |v| Bool::select(v.fst, v.snd.fst, v.snd.snd.fst),
+            resize(_, w) => |v| BitVec::resize(v.fst, bits(w)),
+            signed_resize(_, w) => |v| BitVec::sresize(v.fst, bits(w)),
+            word_of_bit(_) => |v| word_of(v.fst),
+            bit_of_word(_) => |v| BitVec::bit_at(v.fst, BitVec::toNat(v.snd.fst)),
+            load(_) => |v| word_at(v.fst, BitVec::toNat(v.snd.fst)),
+            store(_) => |v| replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst),
+            size(_) => |v| BitVec::ofNat(len(v.fst))
+        }
+    }
+
+    // ## When they are allowed
+    // The tests here are the ones that code can make, so a program that tests first
+    // has the fact in the right form.
+    fn in_word({ n: Nat }, count: BitVec(n)) → Sort { BitVec::unsigned_lt_bit(count, BitVec::ofNat(n)) == true }
+
+    fn lowest({ n: Nat }) → BitVec(n) { BitVec::shift_left(BitVec::one(), sub(n, 1)) }
+
+    // The one signed division whose result doesn't fit.
+    fn overflows({ n: Nat }, x, y: BitVec(n)) → Bool { Bool::and(BitVec::eq_bit(x, lowest()), BitVec::eq_bit(y, BitVec::complement(BitVec::zero()))) }
+
+    fn divides({ n: Nat }, k: Divide, x, y: BitVec(n)) → Sort {
+        match k {
+            signed_quotient => Pair<BitVec::eq_bit(y, BitVec::zero()) == false, overflows(x, y) == false>,
+            signed_remainder => Pair<BitVec::eq_bit(y, BitVec::zero()) == false, overflows(x, y) == false>,
+            _ => BitVec::eq_bit(y, BitVec::zero()) == false
+        }
+    }
+
+    fn Fine(o: Op) → Vals(takes(o)) → Sort {
+        match o {
+            shift(_, _) => |v| in_word(v.snd.fst),
+            divide(k, _) => |v| divides(k, v.fst, v.snd.fst),
+            bit_of_word(_) => |v| in_word(v.snd.fst),
+            load(_) => |v| BitVec::toNat(v.snd.fst) < len(v.fst),
+            store(_) => |v| BitVec::toNat(v.snd.fst) < len(v.fst),
+            size(_) => |v| len(v.fst) < pow(2, 64),
+            data(_, xs) => |_| len(xs) < pow(2, 64),
+            _ => |_| Unit
+        }
+    }
+
+    theorem word_at_right({ n: Nat }, xs: List<BitVec(n)>, i: Nat, h: i < len(xs)): word_at(xs, i) == at(xs, i, h) { cong(or_zero::<n>, nth(xs, i), Some(at(xs, i, h)), read_index(xs, i, h).found) }
+}

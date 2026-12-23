@@ -63,6 +63,10 @@ impl Arena {
     pub fn shortcut(&self, id: u32) -> bool { self.fast.get(&id).is_some_and(|op| !matches!(op, Op::Word(..))) }
     /// Whether this definition has a shortcut on machine words.
     pub fn word_shortcut(&self, id: u32) -> bool { matches!(self.fast.get(&id), Some(Op::Word(..))) }
+    /// Whether this definition has a shortcut that ends in a number or a bit.
+    pub fn counts(&self, id: u32) -> bool {
+        self.fast.get(&id).is_some_and(|op| matches!(op, Op::Word(_, WordOp::ToNat | WordOp::Get)) || !matches!(op, Op::Word(..)))
+    }
     /// The operation a definition could be: a recursion on its first number,
     /// or for a power on its second.
     fn candidate(&self, id: u32) -> Option<Op> {

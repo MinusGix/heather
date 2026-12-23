@@ -1,0 +1,170 @@
+// What a computation of the model does to one thread, whatever the machine answers. This file is
+// ours.
+//
+// An instruction is a tree of requests (`Prog`). `Runs` says that every answer the machine may give
+// leads to the wanted end. The machine may refuse a translation with a page fault at any time, and
+// then nothing has been stored yet.
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Table;
+import x86::Config::Choice;
+import x86::Init::Basic;
+import x86::Machine::Memory;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Paging;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Std::List;
+import std::num;
+
+fn Linear → Sort { Bits(64) }
+
+// The bytes of a thread's memory, by linear address.
+fn Bytewise → Sort { Linear → Byte }
+
+// What a thread may do with each byte of its address space. A byte it may write may also be read.
+record Rights {
+    reads: Linear → Bool,
+    writes: Linear → Bool,
+    // The program, which never changes.
+    code: Linear → Option<Byte>
+}
+
+namespace Rights {
+    fn Readable(own: Rights, la: Linear) → Sort { Or::<own.reads(la) == true, own.writes(la) == true> }
+
+    // The thread may make an access of this kind to the byte.
+    fn Permits(own: Rights, acc: AccessKind, la: Linear) → Sort {
+        match acc {
+            read => Readable(own, la),
+            write => own.writes(la) == true,
+            execute => Sigma(|b: Byte| own.code(la) == Some(b)),
+            _ => Empty
+        }
+    }
+}
+
+// Where each byte of the thread is in physical memory.
+fn Placement → Sort { Linear → PAddr }
+
+// The frame of physical memory that holds each page. It may change whenever the kernel runs.
+record Frames {
+    base: Nat → PAddr
+}
+
+namespace Frames {
+    fn place(f: Frames, la: Linear) → PAddr { f.base(Bits::toNat(la) / Address::pageBytes) + Bits::toNat(la) % Address::pageBytes }
+}
+
+// A byte to store, by linear address.
+fn Stored → Sort { List<Pair<Linear, Byte>> }
+
+namespace Stored {
+    fn at(place: Placement, s: Stored) → Bytes { List::map(|x| MkPair(place(x.fst), x.snd), s) }
+
+    // The memory after the store.
+    fn after(s: Stored, m: Bytewise) → Bytewise { |a| List::foldl(|b, x| if beq(a, x.fst) { x.snd } else { b }, m(a), s) }
+}
+
+fn Each<A>(P: A → Sort, xs: List<A>) → Sort {
+    match xs {
+        Nil => Unit,
+        Cons(x, rest) => Pair<P(x), Each(P, rest)>
+    }
+}
+
+namespace Prog {
+    // Every way to run `t` ends well: with a result for which `done` holds, or with an exception for
+    // which `fault` holds. `r` is the saved registers and `m` the thread's memory.
+    fn Runs<α>(own: Rights, place: Placement, done: α → Regs → Bytewise → Sort, fault: Exception → Regs → Bytewise → Sort, t: Prog<α>, r: Regs, m: Bytewise) → Sort {
+        match t generalizing (r, m) {
+            ret(a) => done(a, r, m),
+            exit(x) => match x {
+                raise(e) => fault(e, r, m),
+                _ => Empty
+            },
+            ask(q, k) with (rec) => match q generalizing (k, rec) {
+                any(bound) => (n: Nat) → Le(n, bound) → rec(n, r, m),
+                choice(_) => (b: Bool) → rec(b, r, m),
+                translate(la, acc) => Pair<Pair<acc == Access(kind = acc.kind, privilege = Privilege::user, width = Size32Up::b64), Rights::Permits(own, acc.kind, la)>, Pair<rec(Translation::ok(place(la)), r, m), (c: PageFaultCause) → rec(Translation::pageFault(c), r, m)>>,
+                fetch(loc) => Sigma(|bytes: Stored| Pair<Pair<loc == Bytes::loc(Stored::at(place, bytes)), Each(|x| own.code(x.fst) == Some(x.snd), bytes)>, rec(Some(List::map(|x| x.snd, bytes)), r, m)>),
+                load(loc) => Sigma(|las: List<Linear>| Pair<Pair<loc == List::map(place, las), Each(Rights::Readable(own), las)>, rec(Bits::ofBytes(8 * List::length(loc), List::map(m, las)), r, m)>),
+                store(kind, bytes) => Sigma(|s: Stored| Pair<Pair<Pair<kind == StoreKind::plain, bytes == Stored::at(place, s)>, Each(|x| own.writes(x.fst) == true, s)>, rec((), r, Stored::after(s, m))>),
+                persist(f) => Pair<Regs::paging(f(r)) == Regs::paging(r), rec((), f(r), m)>,
+                // Every near jump asks for this one.
+                fence(f) => Pair<f == Fence::discardRewritten, rec((), r, m)>,
+                _ => Empty
+            }
+        }
+    }
+
+    // A step in the middle of a proof about `Runs`: the same requests, with a weaker end.
+    theorem runs_mono<α>({ own: Rights }, { place: Placement }, { done, done': α → Regs → Bytewise → Sort }, { fault, fault': Exception → Regs → Bytewise → Sort }, onDone: (a: α, r: Regs, m: Bytewise) → done(a, r, m) → done'(a, r, m), onFault: (e: Exception, r: Regs, m: Bytewise) → fault(e, r, m) → fault'(e, r, m), t: Prog<α>, r: Regs, m: Bytewise, h: Runs(own, place, done, fault, t, r, m)): Runs(own, place, done', fault', t, r, m) {
+        match t generalizing (r, m, h) {
+            ret(a) => onDone(a, r, m, h),
+            exit(x) => match x generalizing (h) {
+                raise(e) => onFault(e, r, m, h),
+                _ => h
+            },
+            ask(q, k) with (rec) => match q generalizing (k, rec, h) {
+                any(bound) => |n, le| rec(n, r, m, h(n, le)),
+                choice(_) => |b| rec(b, r, m, h(b)),
+                translate(la, acc) => MkPair(h.fst, MkPair(rec(_, r, m, h.snd.fst), |c| rec(_, r, m, h.snd.snd(c)))),
+                fetch(loc) => (h.fst, MkPair(h.snd.fst, rec(_, r, m, h.snd.snd))),
+                load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, r, m, h.snd.snd))),
+                store(kind, bytes) => (h.fst, MkPair(h.snd.fst, rec(_, r, _, h.snd.snd))),
+                persist(f) => MkPair(h.fst, rec(_, f(r), m, h.snd)),
+                fence(f) => MkPair(h.fst, rec(_, r, m, h.snd)),
+                _ => h
+            }
+        }
+    }
+
+    theorem runs_bind<α, β>({ own: Rights }, { place: Placement }, { done: β → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, f: α → Prog<β>, t: Prog<α>, r: Regs, m: Bytewise, h: Runs(own, place, |a, r, m| Runs(own, place, done, fault, f(a), r, m), fault, t, r, m)): Runs(own, place, done, fault, bind(t, f), r, m) {
+        match t generalizing (r, m, h) {
+            ret(a) => h,
+            exit(x) => match x generalizing (h) {
+                raise(e) => h,
+                _ => h
+            },
+            ask(q, k) with (rec) => match q generalizing (k, rec, h) {
+                any(bound) => |n, le| rec(n, r, m, h(n, le)),
+                choice(_) => |b| rec(b, r, m, h(b)),
+                translate(la, acc) => MkPair(h.fst, MkPair(rec(_, r, m, h.snd.fst), |c| rec(_, r, m, h.snd.snd(c)))),
+                fetch(loc) => (h.fst, MkPair(h.snd.fst, rec(_, r, m, h.snd.snd))),
+                load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, r, m, h.snd.snd))),
+                store(kind, bytes) => (h.fst, MkPair(h.snd.fst, rec(_, r, _, h.snd.snd))),
+                persist(f) => MkPair(h.fst, rec(_, f(r), m, h.snd)),
+                fence(f) => MkPair(h.fst, rec(_, r, m, h.snd)),
+                _ => h
+            }
+        }
+    }
+
+    // A fault that is caught is a result.
+    theorem runs_attempt<α>({ own: Rights }, { place: Placement }, { done: Sum<Exception, α> → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, t: Prog<α>, r: Regs, m: Bytewise, h: Runs(own, place, |a| done(Sum::inr(a)), |e| done(Sum::inl(e)), t, r, m)): Runs(own, place, done, fault, attempt(t), r, m) {
+        match t generalizing (r, m, h) {
+            ret(a) => h,
+            exit(x) => match x generalizing (h) {
+                raise(e) => h,
+                _ => h
+            },
+            ask(q, k) with (rec) => match q generalizing (k, rec, h) {
+                any(bound) => |n, le| rec(n, r, m, h(n, le)),
+                choice(_) => |b| rec(b, r, m, h(b)),
+                translate(la, acc) => MkPair(h.fst, MkPair(rec(_, r, m, h.snd.fst), |c| rec(_, r, m, h.snd.snd(c)))),
+                fetch(loc) => (h.fst, MkPair(h.snd.fst, rec(_, r, m, h.snd.snd))),
+                load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, r, m, h.snd.snd))),
+                store(kind, bytes) => (h.fst, MkPair(h.snd.fst, rec(_, r, _, h.snd.snd))),
+                persist(f) => MkPair(h.fst, rec(_, f(r), m, h.snd)),
+                fence(f) => MkPair(h.fst, rec(_, r, m, h.snd)),
+                _ => h
+            }
+        }
+    }
+}

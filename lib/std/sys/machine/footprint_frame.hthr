@@ -19,7 +19,7 @@ namespace Footprint {
     fn Valid(f: Footprint) → Sort { Pi(|x: Nat| f.clash(x) == false) }
 
     theorem apart_of_valid(f, g: Footprint, h: Valid(join(f, g)), x: Nat, hf: span_set_has(f.spans, x) == true, hg: span_set_has(g.spans, x) == true): Empty {
-        let clear := Bool_or_false_parts(either(f.clash(x), g.clash(x)), both(span_set_has(f.spans, x), span_set_has(g.spans, x)), h(x));
+        let clear := Bool::or_false_parts(either(f.clash(x), g.clash(x)), both(span_set_has(f.spans, x), span_set_has(g.spans, x)), h(x));
         impossible_tf(chain(flip(cong_args(both, hf, hg)), clear.right))
     }
 

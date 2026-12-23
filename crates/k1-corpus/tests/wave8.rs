@@ -2,8 +2,7 @@
 
 #[path = "support/arena.rs"]
 pub mod arena;
-#[path = "../../k1-modules/src/files.rs"]
-mod files;
+use heather_k1_modules::files;
 
 use heather_k1::{Decl, Kind, wire};
 use heather_syntax_v2::{Item, Surface, format_ast, parse_file};
@@ -51,7 +50,6 @@ fn project(entry: &str) -> Vec<u8> {
         assert_eq!(
             format_ast(&ast),
             file.text
-                .replace("while n > 0 decreasing", "while n > 0 decreases")
         );
         for forbidden in ["sorry", "defer("] {
             assert!(!file.text.contains(forbidden), "{}", file.name);
@@ -103,12 +101,11 @@ fn project(entry: &str) -> Vec<u8> {
         }
         expected.sort_unstable();
         assert_eq!(ports, expected);
-        assert_eq!(decls.len(), 213);
+        assert_eq!(decls.len(), 208);
         assert!(module.lookup("measured_eq").is_some());
         let text = sources.iter().map(|f| f.text.as_str()).collect::<String>();
         for form in [
             "decreases n",
-            "while n > 0 decreasing n",
             "= measured_eq(",
             "= omega()",
             "= simp()",
@@ -132,9 +129,9 @@ fn project(entry: &str) -> Vec<u8> {
                 ("termination", 4)
             ]
         );
-        assert_eq!(decls.len(), 106);
+        assert_eq!(decls.len(), 101);
         let text = &sources.last().unwrap().text;
-        for form in ["decreases n", "while n > 0 decreasing n", "= measured_eq("] {
+        for form in ["decreases n", "= measured_eq("] {
             assert!(text.contains(form), "lost coverage of {form}");
         }
         assert!(module.lookup("measured_eq").is_some());
@@ -155,7 +152,7 @@ fn project(entry: &str) -> Vec<u8> {
 
 #[test]
 fn wave8() {
-    // Leave stack space for conversion of open while-loop examples.
+    // Leave stack space for conversion of open recursive examples.
     std::thread::Builder::new()
         .stack_size(32 << 20)
         .spawn(|| {

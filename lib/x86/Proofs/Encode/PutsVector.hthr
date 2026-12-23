@@ -186,9 +186,18 @@ namespace Puts {
     theorem merged<α, β>({ T, D, S: Slots }, { m: DecodeM(α) }, w: α → Operands, { d: DecodeM(VReg) }, wd: VReg → Operands, { s: DecodeM(β) }, ws: β → Operands, mask: (a: α) → Puts<_>(T, m, a, w(a)), dst: (a1: VReg) → Puts<_>(D, d, a1, wd(a1)), src: (a2: β) → Puts<_>(S, s, a2, ws(a2)), k₁: PutsRule::fit(Some(Encoding::legacy), [D, S], append(append(Cons(Slots::Slot::vvvv, T), D), S)) == true, k₂: PutsRule::fit(Some(Encoding::vex), [D, [Slots::Slot::vvvv], S], append(append(Cons(Slots::Slot::vvvv, T), D), S)) == true, k₃: PutsRule::fit(Some(Encoding::evex), [T, D, [Slots::Slot::vvvv], S], append(append(Cons(Slots::Slot::vvvv, T), D), S)) == true, { x: Merged<α, β> }): Puts<_>(append(append(Cons(Slots::Slot::vvvv, T), D), S), Field::merged(m, d, s), x, x86::Encode::Field::Field::merged(w, wd, ws, x)) {
         let vvvv = x86::Decode::Field::Field::vvvvVec;
         match x {
-            legacy(dst1, src1) => Steps::legacy(_, _, Puts::next(|a| DecodeM::bind(s, |b| DecodeM::pure(Merged::legacy(a, b))), dst(dst1), Puts::next(|b| DecodeM::pure(Merged::legacy(dst1, b)), src(src1), Steps::done)), k₁),
-            vex(dst2, left, src2) => Steps::vex(_, _, Puts::next(|a| DecodeM::bind(vvvv, |b| DecodeM::bind(s, |c| DecodeM::pure(Merged::vex(a, b, c)))), dst(dst2), Puts::next(|b| DecodeM::bind(s, |c| DecodeM::pure(Merged::vex(dst2, b, c))), Puts::vvvvVec, Puts::next(|c| DecodeM::pure(Merged::vex(dst2, left, c)), src(src2), Steps::done))), k₂),
-            evex(mask1, dst3, left1, src3) => Steps::evex(_, _, Puts::next(|a| DecodeM::bind(d, |b| DecodeM::bind(vvvv, |c| DecodeM::bind(s, |e| DecodeM::pure(Merged::evex(a, b, c, e))))), mask(mask1), Puts::next(|b| DecodeM::bind(vvvv, |c| DecodeM::bind(s, |e| DecodeM::pure(Merged::evex(mask1, b, c, e)))), dst(dst3), Puts::next(|c| DecodeM::bind(s, |e| DecodeM::pure(Merged::evex(mask1, dst3, c, e))), Puts::vvvvVec, Puts::next(|e| DecodeM::pure(Merged::evex(mask1, dst3, left1, e)), src(src3), Steps::done)))), k₃)
+            legacy(dst1, src1) => Steps::legacy(_, _,
+                Puts::next(|a| DecodeM::bind(s, |b| DecodeM::pure(Merged::legacy(a, b))), dst(dst1),
+                    Puts::next(|b| DecodeM::pure(Merged::legacy(dst1, b)), src(src1), Steps::done)), k₁),
+            vex(dst2, left, src2) => Steps::vex(_, _,
+                Puts::next(|a| DecodeM::bind(vvvv, |b| DecodeM::bind(s, |c| DecodeM::pure(Merged::vex(a, b, c)))), dst(dst2),
+                    Puts::next(|b| DecodeM::bind(s, |c| DecodeM::pure(Merged::vex(dst2, b, c))), Puts::vvvvVec,
+                        Puts::next(|c| DecodeM::pure(Merged::vex(dst2, left, c)), src(src2), Steps::done))), k₂),
+            evex(mask1, dst3, left1, src3) => Steps::evex(_, _,
+                Puts::next(|a| DecodeM::bind(d, |b| DecodeM::bind(vvvv, |c| DecodeM::bind(s, |e| DecodeM::pure(Merged::evex(a, b, c, e))))), mask(mask1),
+                    Puts::next(|b| DecodeM::bind(vvvv, |c| DecodeM::bind(s, |e| DecodeM::pure(Merged::evex(mask1, b, c, e)))), dst(dst3),
+                        Puts::next(|c| DecodeM::bind(s, |e| DecodeM::pure(Merged::evex(mask1, dst3, c, e))), Puts::vvvvVec,
+                            Puts::next(|e| DecodeM::pure(Merged::evex(mask1, dst3, left1, e)), src(src3), Steps::done)))), k₃)
         }
     }
 
@@ -243,7 +252,14 @@ namespace Puts {
 
     theorem convertFromGpr_plain({ g: Sign }, { p: IeeePrecision }, { s: Size32Up }, { x: Merged<Unit, GprMem> }): Puts<_>(Cons(Slots::Slot::w, Cons(Slots::Slot::rounding, Cons(Slots::Slot::static, Cons(Slots::Slot::reg, Cons(Slots::Slot::vvvv, Slots::rmSlots))))), SimdField::convertFromGpr(g, p), x86::Syntax::Simd::SimdConvert::fromGpr(g, s, p, x), Operands::join([Field::opSize32or64(s), x86::Encode::Field::Field::mergeInto(Field::gprMem, x)])) { Steps::to(Puts::next(_, Puts::opSize32or64, Puts::over(_, fromGprRounding_none(s, p), Puts::next(_, mergeInto(Field::gprMem, |_| Puts::gprMem), Steps::done))), Refl()) }
 
-    theorem convertFromGpr_static({ g: Sign }, { p: IeeePrecision }, { s: Size32Up }, { r: RoundMode }, { dst, left: VReg }, { src: GprMem }): Puts<_>(Cons(Slots::Slot::w, Cons(Slots::Slot::rounding, Cons(Slots::Slot::static, Cons(Slots::Slot::reg, Cons(Slots::Slot::vvvv, Slots::inRmSlots))))), SimdField::convertFromGpr(g, p), SimdConvert::fromGprStatic(g, s, p, r, dst, left, src), Operands::join([Field::opSize32or64(s), x86::Encode::SimdField::SimdField::fromGprRounding(s, p, Rounding::static(r)), Field::vecReg(dst), Field::vvvvVec(left), Field::vectorGpr(src)])) { Steps::to(Puts::next(_, Puts::opSize32or64, Puts::next(_, fromGprRounding(s, p), Puts::next(_, Puts::vecReg, Puts::next(_, Puts::vvvvVec, Puts::next(_, Puts::vectorGpr, Steps::done))))), Refl()) }
+    theorem convertFromGpr_static({ g: Sign }, { p: IeeePrecision }, { s: Size32Up }, { r: RoundMode }, { dst, left: VReg }, { src: GprMem }): Puts<_>(Cons(Slots::Slot::w, Cons(Slots::Slot::rounding, Cons(Slots::Slot::static, Cons(Slots::Slot::reg, Cons(Slots::Slot::vvvv, Slots::inRmSlots))))), SimdField::convertFromGpr(g, p), SimdConvert::fromGprStatic(g, s, p, r, dst, left, src), Operands::join([
+        Field::opSize32or64(s),
+        x86::Encode::SimdField::SimdField::fromGprRounding(s, p, Rounding::static(r)),
+        Field::vecReg(dst),
+        Field::vvvvVec(left),
+        Field::vectorGpr(src)
+    ]))
+    { Steps::to(Puts::next(_, Puts::opSize32or64, Puts::next(_, fromGprRounding(s, p), Puts::next(_, Puts::vecReg, Puts::next(_, Puts::vvvvVec, Puts::next(_, Puts::vectorGpr, Steps::done))))), Refl()) }
 }
 
 namespace PutsVector {
@@ -257,7 +273,16 @@ namespace Puts {
     theorem convertToHalves_plain({ x: VecDest }, { r: Option<RoundMode> }): Puts<_>(Cons(Slots::Slot::rounding, Cons(Slots::Slot::imm, PutsVector::unarySlots(Slots::rmSlots))), SimdField::convertToHalves, SimdConvert::vcvtps2ph(x, r), Operands::join([x86::Encode::Field::Field::vecDest(x), x86::Encode::Field::Field::imm8(Field::modeByte(r))])) { Steps::to(Puts::over(_, Puts::sae(r = Rounding::mxcsr), Puts::next(_, vecDest, PutsVector::mode(SimdConvert::vcvtps2ph(x), r))), Refl()) }
 
     // By hand.
-    theorem convertToHalves_sae({ k: Masking }, { dst, src: VReg }, { r: Option<RoundMode> }): Puts<_>(Cons(Slots::Slot::rounding, Cons(Slots::Slot::imm, PutsVector::unarySlots(Slots::inRmSlots))), SimdField::convertToHalves, SimdConvert::vcvtps2phSae(k, dst, src, r), Operands::join([Field::sae(Rounding::sae), Field::encoding(Encoding::evex), Field::length(Length::v512), Field::masking(k), Field::vecRm(dst), Field::vecReg(src), x86::Encode::Field::Field::imm8(Field::modeByte(r))])) { Steps::to(Puts::next(_, Puts::sae, PutsVector::unread(T = Nil, Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), PutsVector::unread(T = [Slots::Slot::length], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), Puts::next(_, Puts::masking, Puts::next(_, Puts::vecRm, Puts::next(_, Puts::vecReg, PutsVector::mode(SimdConvert::vcvtps2phSae(k, dst, src), r))))))), Refl()) }
+    theorem convertToHalves_sae({ k: Masking }, { dst, src: VReg }, { r: Option<RoundMode> }): Puts<_>(Cons(Slots::Slot::rounding, Cons(Slots::Slot::imm, PutsVector::unarySlots(Slots::inRmSlots))), SimdField::convertToHalves, SimdConvert::vcvtps2phSae(k, dst, src, r), Operands::join([
+        Field::sae(Rounding::sae),
+        Field::encoding(Encoding::evex),
+        Field::length(Length::v512),
+        Field::masking(k),
+        Field::vecRm(dst),
+        Field::vecReg(src),
+        x86::Encode::Field::Field::imm8(Field::modeByte(r))
+    ]))
+    { Steps::to(Puts::next(_, Puts::sae, PutsVector::unread(T = Nil, Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), PutsVector::unread(T = [Slots::Slot::length], Only(formed = Refl(), within = Refl(), marked = Refl()), Refl(), Puts::next(_, Puts::masking, Puts::next(_, Puts::vecRm, Puts::next(_, Puts::vecReg, PutsVector::mode(SimdConvert::vcvtps2phSae(k, dst, src), r))))))), Refl()) }
 }
 
 namespace Twin {
@@ -351,7 +376,16 @@ namespace PutsVector {
 }
 
 namespace Twin {
-    theorem convertToHalves_sae(k: Masking, dst, src: VReg, r: Option<RoundMode>): Twin<_>(Cons(Slots::Slot::rounding, Cons(Slots::Slot::imm, PutsVector::unarySlots(Slots::inRmSlots))), SimdField::convertToHalves, Operands::join([Field::sae(Rounding::sae), Field::encoding(Encoding::evex), Field::length(Length::v512), Field::masking(k), Field::vecRm(dst), Field::vecReg(src), x86::Encode::Field::Field::imm8(Field::modeByte(r))])) {
+    theorem convertToHalves_sae(k: Masking, dst, src: VReg, r: Option<RoundMode>): Twin<_>(Cons(Slots::Slot::rounding, Cons(Slots::Slot::imm, PutsVector::unarySlots(Slots::inRmSlots))), SimdField::convertToHalves, Operands::join([
+        Field::sae(Rounding::sae),
+        Field::encoding(Encoding::evex),
+        Field::length(Length::v512),
+        Field::masking(k),
+        Field::vecRm(dst),
+        Field::vecReg(src),
+        x86::Encode::Field::Field::imm8(Field::modeByte(r))
+    ]))
+    {
         match k {
             none => Twin::other(PutsVector::to_register(VecForm::evex(Length::v128, Masking::none), dst, src, r)),
             _ => Twin::other(PutsVector::to_register(VecForm::evex(Length::v128, k), dst, src, r))

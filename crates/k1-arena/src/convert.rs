@@ -37,7 +37,10 @@ macro_rules! conversions {
     ($($simple:ident),* ; $($tag:ident($($v:ident),+)),*) => {
         impl Arena {
             /// Preserve Arc sharing even with interning disabled.
-            pub fn import(&mut self, root: &Expr) -> Result<ExprId> {
+            pub fn import(&mut self, root: &Expr) -> Result<ExprId> { self.import_at(root, &mut Ok) }
+
+            /// Import a term whose constants have other slots here.
+            pub fn import_at(&mut self, root: &Expr, slot: &mut dyn FnMut(u32) -> Result<u32>) -> Result<ExprId> {
                 let mut ids = HashMap::<*const K, ExprId>::default();
                 let mut stack = vec![root];
                 while let Some(&e) = stack.last() {
@@ -48,7 +51,7 @@ macro_rules! conversions {
                         K::Const(i, ls) => {
                             word(ls.len())?;
                             let args = ls.iter().map(|l| Ok(self.intern_level(l)?.0)).collect::<Result<Vec<_>>>()?;
-                            self.push(Const, [*i, 0, 0, 0], &args)
+                            self.push(Const, [slot(*i)?, 0, 0, 0], &args)
                         }
                         K::NatLit(n) => self.literal(*n),
                         K::NatBig(n) if n.len() < 2 => Err(Error::Wire),

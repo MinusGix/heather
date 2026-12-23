@@ -127,14 +127,13 @@ an unused registration, leaving invalidation of queried rules open.
   with large constants on the left of addition. Putting the variable
   first worked. These Nat models do not establish word overflow behavior.
 - The measured countdown proof uses its generated equation for all counts.
-  The separate decreasing loop is checked at zero and three iterations
-  for arbitrary starting values. No general imperative-loop invariant is claimed.
-  The formatter normalizes `decreasing` to `decreases` on the loop.
+  The separate version with the result in an argument is checked at zero and
+  three iterations for arbitrary starting values.
 - A temporary nested probe in entry failed with
   `cannot prove nested_probe_eq: recursive call under unsupported binder`.
   A mutable parameter instead of the local variable was rejected earlier
-  with `mut parameter with decreases is not supported yet`. This reproducer
-  remains outside the passing corpus. Both original termination proofs
+  with `mut parameter with decreases is not supported yet`. It works
+  since `while` is the library loop (`crates/k1-cli/tests/loops.hthr`). Both original termination proofs
   are unchanged.
 
 ```text

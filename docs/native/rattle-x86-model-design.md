@@ -293,7 +293,7 @@ Each step has a check that says it is finished.
 | 3 | Packed `BitVec` in the kernel (**done**), and `bv_decide` ported (§4, **done**) | 64- and 512-bit arithmetic checks at once, and `bv_decide` proves `(x ^ y) ^ y == x` at 64 bits |
 | 4 | Translate the whole model (§6): **done**, 6,745 definitions. Of upstream's 12 theorems, the 6 about the encoder are proved | all definitions check, with an empty or explained list of differences |
 | 5 | Compare with Lean and with real processors: **done** for single instructions in user mode, [no difference](rattle-x86-port.md#checking-it-against-real-processors) | no unexplained difference |
-| 6 | Program logic and single-thread theorem | a hand-written `memchr` proved against the full model |
+| 6 | Program logic and single-thread theorem: **done** ([what was built](compiler-design.md#11-the-machine-underneath)) | a hand-written `memchr` proved against the full model |
 | 7 | The compiler, retargeted | `sum`, `memchr` and CRC-32 compile from a user's file to an object whose proof names its exact bytes |
 | 8 | Retire `lib/std/sys`'s x86 model and the 16 GCC-matched kernels | nothing imports them |
 

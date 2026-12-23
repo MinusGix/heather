@@ -254,11 +254,11 @@ namespace BitVec {
         })
     }
 
-    theorem band_assoc(n: Nat, x, y, z: BitVec(n)): band(band(x, y), z) == band(x, band(y, z)) { zip_assoc(n, Bool::and, Bool_and_assoc, x, y, z) }
+    theorem band_assoc(n: Nat, x, y, z: BitVec(n)): band(band(x, y), z) == band(x, band(y, z)) { zip_assoc(n, Bool::and, Bool::and_assoc, x, y, z) }
 
-    theorem bor_assoc(n: Nat, x, y, z: BitVec(n)): bor(bor(x, y), z) == bor(x, bor(y, z)) { zip_assoc(n, Bool::or, Bool_or_assoc, x, y, z) }
+    theorem bor_assoc(n: Nat, x, y, z: BitVec(n)): bor(bor(x, y), z) == bor(x, bor(y, z)) { zip_assoc(n, Bool::or, Bool::or_assoc, x, y, z) }
 
-    theorem bxor_assoc(n: Nat, x, y, z: BitVec(n)): bxor(bxor(x, y), z) == bxor(x, bxor(y, z)) { zip_assoc(n, Bool::xor, Bool_xor_assoc, x, y, z) }
+    theorem bxor_assoc(n: Nat, x, y, z: BitVec(n)): bxor(bxor(x, y), z) == bxor(x, bxor(y, z)) { zip_assoc(n, Bool::xor, Bool::xor_assoc, x, y, z) }
 }
 
 // The final carry or borrow is exactly the missing multiple of 2^n.
@@ -324,8 +324,8 @@ namespace BitVec {
 namespace BitVec {
     theorem xor_bit_comm(a, b: Bool): Bool::xor(a, b) == Bool::xor(b, a) {
         match a {
-            false => sym(Bool::xor(b, false), b, Bool_xor_false_r(b)),
-            true => sym(Bool::xor(b, true), Bool::not(b), Bool_xor_true_r(b)),
+            false => sym(Bool::xor(b, false), b, Bool::xor_false_r(b)),
+            true => sym(Bool::xor(b, true), Bool::not(b), Bool::xor_true_r(b)),
         }
     }
 
@@ -368,7 +368,7 @@ namespace BitVec {
         ext_bit_at(n, band(x, y), band(y, x), λ i h => {
             let a = bit_at_band(n, x, y, i);
             let b = bit_at_band(n, y, x, i);
-            let c = Bool_and_comm(bit_at(x, i), bit_at(y, i));
+            let c = Bool::and_comm(bit_at(x, i), bit_at(y, i));
             by rw(a, b, c)
         })
     }
@@ -409,7 +409,7 @@ namespace BitVec {
     theorem band_self(n: Nat, x: BitVec(n)): band(x, x) == x {
         ext_bit_at(n, band(x, x), x, λ i h => {
             let a = bit_at_band(n, x, x, i);
-            let b = Bool_and_self(bit_at(x, i));
+            let b = Bool::and_self(bit_at(x, i));
             by rw(a, b)
         })
     }
@@ -435,7 +435,7 @@ namespace BitVec {
         ext_bit_at(n, band(x, zero(n := n)), zero(n := n), λ i h => {
             let a = bit_at_band(n, x, zero(n := n), i);
             let b = bit_at_zero(n, i);
-            let c = Bool_and_false_r(bit_at(x, i));
+            let c = Bool::and_false_r(bit_at(x, i));
             by rw(a, b, c, b)
         })
     }
@@ -446,7 +446,7 @@ namespace BitVec {
         ext_bit_at(n, bor(x, zero(n := n)), x, λ i h => {
             let a = bit_at_bor(n, x, zero(n := n), i);
             let b = bit_at_zero(n, i);
-            let c = Bool_or_false_r(bit_at(x, i));
+            let c = Bool::or_false_r(bit_at(x, i));
             by rw(a, b, c)
         })
     }
@@ -457,7 +457,7 @@ namespace BitVec {
         ext_bit_at(n, bxor(x, zero(n := n)), x, λ i h => {
             let a = bit_at_bxor(n, x, zero(n := n), i);
             let b = bit_at_zero(n, i);
-            let c = Bool_xor_false_r(bit_at(x, i));
+            let c = Bool::xor_false_r(bit_at(x, i));
             by rw(a, b, c)
         })
     }
@@ -468,7 +468,7 @@ namespace BitVec {
         ext_bit_at(n, complement(complement(x)), x, λ i h => {
             let a = bit_at_complement(n, complement(x), i, h);
             let b = bit_at_complement(n, x, i, h);
-            let c = Bool_not_not(bit_at(x, i));
+            let c = Bool::not_not(bit_at(x, i));
             by rw(a, b, c)
         })
     }
@@ -487,7 +487,7 @@ namespace BitVec {
         ext_bit_at(n, band(x, all_ones(n := n)), x, λ i h => {
             let a = bit_at_band(n, x, all_ones(n := n), i);
             let b = bit_at_all_ones(n, i, h);
-            let c = Bool_and_true_r(bit_at(x, i));
+            let c = Bool::and_true_r(bit_at(x, i));
             by rw(a, b, c)
         })
     }
@@ -496,7 +496,7 @@ namespace BitVec {
         ext_bit_at(n, bxor(x, all_ones(n := n)), complement(x), λ i h => {
             let a = bit_at_bxor(n, x, all_ones(n := n), i);
             let b = bit_at_all_ones(n, i, h);
-            let c = Bool_xor_true_r(bit_at(x, i));
+            let c = Bool::xor_true_r(bit_at(x, i));
             let d = bit_at_complement(n, x, i, h);
             by rw(a, b, c, d)
         })
@@ -591,7 +591,7 @@ namespace BitVec {
                     let d = leb_true(Succ(i), k, p);
                     let e = bit_at_shift_left_lt(n, y, k, i, h, p);
                     let u = mask_not_set();
-                    let f = Bool_and_false_r(bit_at(x, i));
+                    let f = Bool::and_false_r(bit_at(x, i));
                     by rw(a, b, c, d, e, u, f)
                 },
                 Inr(p) => {
@@ -600,7 +600,7 @@ namespace BitVec {
                     let f = bit_at_shift_right(n, x, k, unshift_index(i, k));
                     let g = shift_read_cong(n, x, k + unshift_index(i, k), i, le_add(k, i, p));
                     let u = mask_not_clear();
-                    let j = Bool_and_true_r(bit_at(x, i));
+                    let j = Bool::and_true_r(bit_at(x, i));
                     by rw(a, b, c, d, e, f, g, u, j)
                 },
             }

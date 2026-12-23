@@ -93,7 +93,7 @@ theorem series_sum_growth(s: Series, h: Pi(|i: Nat| NonNeg(series_term(s, i))), 
     }
 }
 
-theorem series_sum_bound(s: Series, h: Pi(|i: Nat| NonNeg(series_term(s, i))), k, n: Nat, p: k <= n): rLe(series_sum(s, k), series_sum(s, n)) = J(|v: Nat, e: sub(n, k) + k == v| rLe(series_sum(s, k), series_sum(s, v)), series_sum_growth(s, h, k, sub(n, k)), sub_add_cancel(k, n, p));
+theorem series_sum_bound(s: Series, h: Pi(|i: Nat| NonNeg(series_term(s, i))), k, n: Nat, p: k <= n): rLe(series_sum(s, k), series_sum(s, n)) = by rw_then(-sub_add_cancel(k, n, p), series_sum_growth(s, h, k, sub(n, k)));
 
 theorem series_sum_le_real(s: Series, h: Pi(|i: Nat| NonNeg(series_term(s, i))), k: Nat): cLe(ofRat(series_sum(s, k)), series_real(s)) { series_eventual_le(ofRat(series_sum(s, k)), series_real(s), k, |i: Nat, g: k <= i| series_sum_bound(s, h, k, series_index(s, i), series_index_le(s, k, i, g))) }
 

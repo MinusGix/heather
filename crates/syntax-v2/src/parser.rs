@@ -27,6 +27,23 @@ pub fn parse_file(source: &str) -> Ast<'_> {
     parse_with::<true>(source)
 }
 
+/// The imports at the start of a file, and any error in them or in the first
+/// declaration after them. The rest is not parsed.
+pub fn parse_imports(source: &str) -> Ast<'_> {
+    let mut p = Parser::<true>::new(source);
+    while p.kind() != Eof {
+        match p.declaration(true) {
+            Ok(id) if matches!(p.ast[id].kind.item, Item::Import(_)) => p.ast.roots.push(id),
+            Ok(_) => break,
+            Err(error) => {
+                p.ast.errors.push(error);
+                break;
+            }
+        }
+    }
+    p.ast
+}
+
 // The release comparison instantiates the same parser without angle lookahead.
 fn parse_with<const ANGLES: bool>(source: &str) -> Ast<'_> {
     let mut p = Parser::<ANGLES>::new(source);
@@ -56,6 +73,12 @@ struct Parser<'s, const ANGLES: bool> {
     angles: Vec<usize>,
     // Actions written inside the expression being read, in the order they run.
     lifts: Vec<Lift>,
+    // The left operand of the next expression, where the source leaves it out.
+    given: Option<ExprId>,
+    // What `_` is in a step of a calculation: the end of the step above.
+    end_above: bool,
+    // Where the type of a field starts, or goes on after a leading `∀`.
+    leading: Option<TokId>,
 }
 
 /// An action `(<- value)` inside an expression, and the name of its result.
@@ -119,7 +142,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             decls: Vec::with_capacity(items),
             tokens, ..Ast::default()
         };
-        Self { source, ast, frames: Vec::new(), angles: Vec::new(), ascii: [None; 128], recent: [None; 128], intern: HashMap::with_capacity_and_hasher(items, Default::default()),
+        Self { source, ast, frames: Vec::new(), angles: Vec::new(), given: None, end_above: false, leading: None, ascii: [None; 128], recent: [None; 128], intern: HashMap::with_capacity_and_hasher(items, Default::default()),
             pos: TokId(0), depth: 0, no_gt_end: 0, namespaces: 0, last_close: None, lifts: Vec::new() }
     }
 
@@ -260,6 +283,30 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             }
         };
         Node { span, kind }
+    }
+
+    /// The variables of `∀ x, y: A, P`, up to the comma before `P`.
+    fn quantified(&mut self, colon: &'static str) -> Parsed<Vec<Node<Param>>> {
+        let leading = self.leading.is_some_and(|t| t.0 + 1 == self.pos.0);
+        if leading && self.eat(LBrace) {
+            // `∀ { x, y: A }, …` in a field: calls leave `x` and `y` out.
+            let mut params = Vec::new();
+            self.param_list(RBrace, false, &mut params)?;
+            for p in &mut params { (p.kind.mode, p.kind.braced) = (Mode::Implicit, true); }
+            self.need(Comma, ", after the bound variables")?;
+            self.leading = Some(self.pos);
+            return Ok(params)
+        }
+        let mut names = vec![self.name()?];
+        while self.eat(Comma) { names.push(self.name()?); }
+        self.need(Colon, colon)?;
+        let ty = self.type_expr()?;
+        let params = names.into_iter().map(|name| self.node(name.span.start, Param {
+            generic: false, braced: false, mode: Mode::Explicit, name, ty,
+        })).collect();
+        self.need(Comma, ", after the type of the bound variables")?;
+        if leading { self.leading = Some(self.pos); }
+        Ok(params)
     }
 
     fn head(&mut self, span: Span, text: &'static str) -> ExprId {
@@ -459,7 +506,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         }
         let k = self.kind();
         if !matches!(k, Plus | Minus | Star | Slash | Percent | Then | Compose | Approx | Concat | Lt | Le |
-            Gt | Ge | Bang | Pipe | Eq | Ne | And | Or)
+            Gt | Ge | Bang | Pipe | Eq | Ne | And | Or | Conj | Disj)
             && !matches!(&self.source[self.ast[self.pos].span], "∙" | "⊓" | "⊔" | "⊕" | "^" | "&" | "~")
         { return self.error("operator"); }
         let first = self.bump().span;
@@ -784,6 +831,35 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         Ok(id)
     }
 
+    // What a theorem says. Statements can lead up to the claim, as in
+    // `greet(&mut app, name); app.log == …`. They are the block
+    // `{ greet(&mut app, name); app.log == … }`, and only that form has
+    // assignments, since `=` starts a proof here.
+    fn claim(&mut self) -> Parsed<ExprId> {
+        let (open, mut stmts) = (self.start(), vec![]);
+        loop {
+            let start = self.start();
+            let stmt = if matches!(self.kind(), Let | Var) {
+                let var = self.bump().kind == Var || self.eat(Mut);
+                let name = if self.kind() == Hole { self.symbol() } else { self.name()? };
+                let ty = if self.eat(Colon) { Some(self.nested(|p| p.pratt(Context::Binding))?) } else { None };
+                if !self.eat(Define) { self.need(Assign, "`:=` or `=`")?; }
+                let value = self.type_expr()?;
+                self.need(Semi, ";")?;
+                Stmt::Bind { binding: if var { Binding::Var } else { Binding::Let }, name, ty, value }
+            } else {
+                let x = self.nested(|p| p.pratt(Context::Goal))?;
+                if !self.eat(Semi) {
+                    return Ok(if stmts.is_empty() { x } else { self.push(open, Expr::Block(stmts, Some(x))) })
+                }
+                if matches!(self.kind(), Eof | Theorem | Fn | Axiom | RBrace) { return self.error("a proof in place of `;`, or a claim after it") }
+                Stmt::Eval(x)
+            };
+            self.ast.stmts.push(self.node(start, stmt));
+            stmts.push(StmtId(self.ast.stmts.len() as u32 - 1));
+        }
+    }
+
     fn decreases(&mut self) -> Parsed<()> {
         if self.keyword("decreases") {
             let value = self.expr()?;
@@ -806,7 +882,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             }
             Axiom | Theorem => {
                 self.need(Colon, ":")?;
-                let ty = if head == Theorem { self.nested(|p| p.pratt(Context::Goal))? }
+                let ty = if head == Theorem { self.claim()? }
                     else { self.type_expr()? };
                 if head == Axiom {
                     self.need(Semi, ";")?;
@@ -889,7 +965,12 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             }
             let name = if matches!(self.kind(), Var | Const | Implicit | By) { self.symbol() } else { self.name()? };
             if spec { self.ast.syntax.push(Surface::SpecField(name)); }
+            if sep == Colon && self.keyword("as") {
+                let op = if self.kind() == Nat { self.symbol() } else { self.operator_name()? };
+                self.ast.syntax.push(Surface::Alias(name, op));
+            }
             self.need(sep, match sep { Colon => ":", Define => ":=", _ => "=>" })?;
+            if sep == Colon { self.leading = Some(self.pos); }
             let value = if sep == Colon { self.type_expr()? } else { self.expr()? };
             if sep == Colon && self.eat(Define) {
                 let default = self.expr()?;
@@ -902,14 +983,16 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
     }
 }
 
-// Binding powers of the operator and its right operand. Only arrows
+// Binding powers of the operator and its right operand. Arrows, `∧` and `∨`
 // associate to the right. Postfix operators always bind first.
 fn infix(k: Kind) -> Option<(Binary, u8, u8)> {
     use Binary as B;
     let (op, power) = match k {
         Arrow => return Some((B::Arrow, 1, 1)),
         Iff => (B::Iff, 2),
+        Disj => return Some((B::Disj, 3, 3)),
         Or => (B::Or, 3),
+        Conj => return Some((B::Conj, 4, 4)),
         And => (B::And, 4),
         Eq => (B::Eq, 5), Ne => (B::Ne, 5),
         Lt => (B::Lt, 5), Le => (B::Le, 5),
@@ -948,7 +1031,7 @@ enum Frame {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Context { WhileGuard, Requirement, Index, LambdaType, Capture, Statement, Value, Type, Signature, Fields, Bound, Goal, Binding, Calculation }
+enum Context { WhileGuard, Requirement, Index, LambdaType, Capture, Statement, Value, Type, Signature, Fields, Bound, Goal, Binding }
 
 impl<const ANGLES: bool> Parser<'_, ANGLES> {
     const NESTING_LIMIT: usize = 112;
@@ -1131,7 +1214,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 Colon | Pipe => {}
                 Semi if brackets > 0 => {}
                 Ident | Nat | Str | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus | Exists | Star | Minus | Slash | Percent |
-                Not | Squash | Assign | Eq | Then | Compose | Approx | Concat | Ge | Le | Ne | And | Or | Iff => {}
+                Not | Squash | Assign | Eq | Then | Compose | Approx | Concat | Ge | Le | Ne | And | Or | Conj | Disj | Iff => {}
                 _ => return None,
             }
         }
@@ -1329,29 +1412,19 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             }
             Invalid if &self.source[self.ast[self.pos].span] == "∀" => {
                 let span = self.bump().span;
-                let name = self.name()?;
-                self.need(Colon, ": after universal binder")?;
-                let ty = self.type_expr()?;
-                let param = self.node(name.span.start, Param {
-                    generic: false, braced: false, mode: Mode::Explicit, name, ty,
-                });
-                self.need(Comma, ", after universal domain")?;
-                stack.push(Frame::Binder(start, vec![param], Some(self.head(span, "Pi"))));
+                let params = self.quantified(": after universal binder")?;
+                stack.push(Frame::Binder(start, params, Some(self.head(span, "Pi"))));
                 return Ok(Operand::More);
             }
             Exists => {
                 let span = self.bump().span;
-                let name = self.name()?;
-                self.need(Colon, ": after existential binder")?;
-                let ty = self.type_expr()?;
-                let param = self.node(name.span.start, Param {
-                    generic: false, braced: false, mode: Mode::Explicit, name, ty,
-                });
-                let head = self.head(span, "Exists");
-                let arg = Node { span: self.ast[ty].span, kind: Arg { name: None, value: ty } };
-                let f = self.push(start, Expr::Generic(head, vec![arg], false));
-                self.need(Comma, ", after existential domain")?;
-                stack.push(Frame::Binder(start, vec![param], Some(f)));
+                for param in self.quantified(": after existential binder")? {
+                    let ty = param.kind.ty;
+                    let head = self.head(span, "Exists");
+                    let arg = Node { span: self.ast[ty].span, kind: Arg { name: None, value: ty } };
+                    let f = self.push(start, Expr::Generic(head, vec![arg], false));
+                    stack.push(Frame::Binder(start, vec![param], Some(f)));
+                }
                 return Ok(Operand::More);
             }
             Lt | LeftArrow if self.bind_arrow()
@@ -1696,10 +1769,11 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         let mut angle_depths = std::mem::take(&mut self.angles);
         let mut delimiters = 0usize;
         let mut stack = std::mem::take(&mut self.frames);
+        let mut given = self.given.take();
         'operand: loop {
             // Recursive prefix operands keep the binder and parameter parser
             // active as well. Count that frame only while reading the prefix.
-            let mut lhs = if self.kind() == Ident && match self.ast[TokId(self.pos.0+1)].kind {
+            let mut lhs = if let Some(lhs) = given.take() { lhs } else if self.kind() == Ident && match self.ast[TokId(self.pos.0+1)].kind {
                 Ident | Hole | By | Pub | Turnstile | LBrace | LBracket | Assign | Define => false,
                 LParen => !matches!(self.word(), "λ" | "fun"),
                 _ => true,
@@ -1837,8 +1911,6 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     Arrow if context == Context::Requirement && stack.is_empty() => Eof,
                     Plus | Minus | Star | Slash if context == Context::Statement && delimiters == 0
                         && self.ast[TokId(self.pos.0+1)].kind == Assign => Eof,
-                    Assign | Eq | Ne | Le | Ge | Lt | Gt | Approx | Iff if context == Context::Calculation
-                        && delimiters == 0 && angle_depths.is_empty() => Eof,
                     Lt if context == Context::Binding && delimiters == 0 && self.bind_arrow() => Eof,
                     Gt if angle_depths.last() == Some(&delimiters) || (context == Context::Bound && delimiters == 0) => Eof,
                     Assign if min > 5 => Assign,
@@ -1994,6 +2066,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
                 Expr::Str(literal.kind)
             }
+            Hole if self.end_above => { let span = self.bump().span; return Ok(self.head(span, ":end")) }
             Hole => { self.bump(); Expr::Hole(None) }
             Question => {
                 self.bump();
@@ -2120,27 +2193,31 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         Ok(self.push(start, kind))
     }
 
-    // A calculation is a call with an initial term followed by pairs of
-    // relation-labelled endpoints and proofs. Keep each endpoint only once.
+    /// A calculation is a call with a statement and a proof for each step. A
+    /// step that starts with its relation continues from `:end`, the end above.
     fn calculation(&mut self) -> Parsed<ExprId> {
-        let token = self.ast[self.pos];
         let start = self.start();
-        let name = self.symbol();
-        let head = self.push(start, Expr::Path(vec![name]));
+        let word = self.bump().span;
+        let head = self.head(word, ":calc");
         self.need(LBrace, "{")?;
-        let at = self.start();
-        let first = self.nested(|p| p.pratt(Context::Calculation))?;
-        let mut args = vec![self.node(at, Arg { name: None, value: first })];
+        let mut args = Vec::new();
         loop {
-            if !matches!(self.kind(), Assign | Eq | Ne | Le | Ge | Lt | Gt | Approx | Iff) {
-                return error_at(token, "a calculation step or a tactic block `by { ... }`");
-            }
-            let op = self.symbol();
-            let value = self.expr()?;
-            args.push(self.node(op.span.start, Arg { name: Some(op), value }));
-            self.need(Define, ":= before calculation proof")?;
             let at = self.start();
-            let value = self.expr()?;
+            let above = !args.is_empty();
+            if above && matches!(self.kind(), Assign | Eq | Ne | Le | Ge | Lt | Gt | Approx | Iff | Arrow) {
+                self.given = Some(self.head(Span { start: at, end: at }, ":end"));
+            }
+            let outer = std::mem::replace(&mut self.end_above, above);
+            let value = self.type_expr();
+            self.end_above = outer;
+            let value = value?;
+            args.push(self.node(at, Arg { name: None, value }));
+            self.need(Define, "`:=` and a proof after this step of `calc`")?;
+            let at = self.start();
+            let outer = std::mem::take(&mut self.end_above);
+            let value = self.expr();
+            self.end_above = outer;
+            let value = value?;
             args.push(self.node(at, Arg { name: None, value }));
             if !self.eat(Comma) || self.kind() == RBrace { break; }
         }
