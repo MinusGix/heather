@@ -198,6 +198,13 @@ namespace Native {
 
     fn InsFine({ own: Rights }, f: Frame(own), i: Ins, s: Mach) → Sort { Pair<ins_ok(f.slots, i) == true, InsMem(f, i, s)> }
 
+    theorem bool_dec(b: Bool): Or<b == true, b == false> {
+        match b {
+            true => Inl(Refl()),
+            false => Inr(Refl())
+        }
+    }
+
     theorem both_true(a, b: Bool, h: and_then(a, b) == true): Pair<a == true, b == true> {
         match a generalizing (h) {
             true => (Refl(), h),

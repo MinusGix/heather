@@ -134,12 +134,6 @@ namespace Native {
         Finished::mk(and_then(has_places(v, params, ways), and_then(picked.ok, done.ok)), picked.code, done.code, n)
     }
 
-    fn finish(v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Finished {
-        let x = edges(v, params, ways);
-        let picked = select_all(x, params, ways, code);
-        finish_with(plan_flow(picked.code)(|l| wanted(x.ends(l))).given_(x.ends).plan(x.start), v, params, ways, picked)
-    }
-
     // ## Bytes
     fn stack_by(o: AluOp, n: Nat) → List<Instr> { way(same(n, 0), Nil, [Instr::arithmetic(Arithmetic::alu(o, Size::b64, Ndd::inPlace(RmwOperands::reg(Reg::low(Size::b64, Gpr::rsp), RegMemImm::imm(BitVec::ofNat(8 * n)))), FlagEffect::set))]) }
 
@@ -183,22 +177,4 @@ namespace Native {
     }
 
     fn routine_lines(f: Finished, ways: Ways()) → List<AsmLine> { whole_lines(f.slots, f.flow, many_ways(ways), len(ways)) }
-
-    fn bytes_of_lines(ls: List<AsmLine>) → List<Byte> {
-        match ls {
-            Nil => Nil,
-            Cons(l, _) with (rest) => append(l.bytes, rest)
-        }
-    }
-
-    // Every instruction has an encoding.
-    fn all_encoded(ls: List<AsmLine>) → Bool {
-        match ls {
-            Nil => true,
-            Cons(l, _) with (rest) => and_then(match l.bytes {
-                Nil => false,
-                Cons(_, _) => true
-            }, rest)
-        }
-    }
 }

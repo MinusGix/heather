@@ -224,13 +224,6 @@ namespace Native {
 
     theorem le_of_eq_nat(a, b: Nat, h: a == b): a <= b { by omega }
 
-    theorem bool_dec(b: Bool): Or<b == true, b == false> {
-        match b {
-            true => Inl(Refl()),
-            false => Inr(Refl())
-        }
-    }
-
     theorem too_new(v, a, b: Nat, h: a < b, g: v <= a, e: v == b): Empty { by omega }
 
     theorem newer_le(now, now': Versions(), areas: List<Nat>, h: Newer(now, now', areas), i: Nat): version_of(now, i) <= version_of(now', i) {
