@@ -32,7 +32,7 @@ use receipt::Receipt;
 use schedule::Finished;
 use sha::{Sha256, digest};
 use together::{Crew, Turn, Walker};
-pub use storage::{Segment, prune_registry_sidecars};
+pub use storage::{Linked, Segment, prune_registry_sidecars};
 
 pub type Hash = [u8; 32];
 type Modules = BTreeMap<String, Segment>;
