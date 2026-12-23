@@ -111,12 +111,12 @@ namespace Native {
 
     // A call of the bytes with these arguments comes back with `r`, wherever the bytes and
     // the stack are.
-    fn Computes(v: Convention, params: List<Ty>, ways: Ways(), c: Compiled, vs: Vals(params), r: Left(ways)) → Sort(1) { (own: Rights) → (f: Frame(own)) → (A: Areas(own, f, all_areas)) → f.slots == c.slots → (base, to: Linear) → (regs: Nat → Bits(64)) → (x: View) → Start(own, f, A, base, to, c.bytes, regs, x) → Given(A, v, params, vs, entered(f, regs, x.mem)) → Eventually(own, |w| Exists<Nat>(|l| Exists<Mach>(|t| Came(own, f, A, v, ways, c.back, c.wrote, r, entered(f, regs, x.mem), to, w, l, t))), x) }
+    fn Answers(v: Convention, params: List<Ty>, ways: Ways(), c: Compiled, vs: Vals(params), r: Left(ways)) → Sort(1) { (own: Rights) → (f: Frame(own)) → (A: Areas(own, f, all_areas)) → f.slots == c.slots → (base, to: Linear) → (regs: Nat → Bits(64)) → (x: View) → Start(own, f, A, base, to, c.bytes, regs, x) → Given(A, v, params, vs, entered(f, regs, x.mem)) → Eventually(own, |w| Exists<Nat>(|l| Exists<Mach>(|t| Came(own, f, A, v, ways, c.back, c.wrote, r, entered(f, regs, x.mem), to, w, l, t))), x) }
 
     theorem once_goes(D: native::code::Native::Does(), f: Routine, body: Option<Native::Code(f.ways, Table::of_list(f.params))>, c: Native::Code(f.ways, Table::of_list(f.params)), p: body == Some(c), vs: Vals(f.params), r: Left(f.ways), h: RunsOnce(D, f, body, vs, r)): Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r) { eq_subst_r(|b: Option<Native::Code(f.ways, Table::of_list(f.params))>| RunsOnce(D, f, b, vs, r), p, h) }
 
     // What the routine returns in the compiler's language, its bytes return.
-    theorem native_computes({ A: Sort }, { f: A }, n: NativeCode(A, f), ok: (compile_native(n)).ok == true, p: Program(), found: p(n.routine) == Some(n.code), vs: Vals(n.routine.params), r: Left(n.routine.ways), h: Returns(p)(n.routine, vs, r)): Computes(system_v(n.routine.ways), n.routine.params, n.routine.ways, compile_native(n), vs, r) {
+    theorem native_answers({ A: Sort }, { f: A }, n: NativeCode(A, f), ok: (compile_native(n)).ok == true, p: Program(), found: p(n.routine) == Some(n.code), vs: Vals(n.routine.params), r: Left(n.routine.ways), h: Returns(p)(n.routine, vs, r)): Answers(system_v(n.routine.ways), n.routine.params, n.routine.ways, compile_native(n), vs, r) {
         |own, f, A, slots, base, to, regs, x, start_, given| match h {
             ⟨depth, runs_⟩ => match depth generalizing (runs_) {
                 Zero => false_elim(runs_),
