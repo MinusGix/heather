@@ -44,7 +44,7 @@ impl Elab<'_, '_> {
     /// The steps of a calculation, if this call is one. The name is one that
     /// only the parser gives.
     pub(in super::super) fn steps<'c>(&self, head: Index, args: &'c [Node<Arg>]) -> Option<&'c [[Node<Arg>; 2]]> {
-        (self.name(head) == Some(":calc")).then(|| args.as_chunks().0)
+        (self.name(head) == Some(":calc")).then_some(args.as_chunks().0)
     }
 
     #[cold]

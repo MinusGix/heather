@@ -475,7 +475,7 @@ impl Elab<'_, '_> {
                     Ok(x)
                 };
                 let mut types = ctx[..start].to_vec();
-                for k in 0..inner.len() { let t = put(self, k, inner[k])?; types.push(t) }
+                for (k, &t) in inner.iter().enumerate() { let t = put(self, k, t)?; types.push(t) }
                 let c = self.over(&c, &mut |el, x| put(el, inner.len(), x))?;
                 self.choices[i] = (types.into(), c);
             }

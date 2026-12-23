@@ -740,7 +740,7 @@ fn select_family(done: &Modules, sym: &Symbol, selected: &mut BTreeSet<Symbol>) 
         for (i, member) in b.members.iter().enumerate() {
             let end = ctor + member.ctors.len();
             if owner.local_symbol(start + i) == sym {
-                selected.extend((ctor..end).map(|i| owner.local_symbol(i).clone()));
+                selected.extend((ctor..end).map(|i| *owner.local_symbol(i)));
                 let prefix = format!("{}::", sym.name);
                 selected.extend(owner.slots[owner.import_count()..].iter()
                     .filter(|s| s.name.starts_with(&prefix)).cloned());
@@ -791,7 +791,7 @@ fn visibility(unit: &Unit<'_>, done: &Modules, slots: &[Symbol])
                 continue
             }
             if filter.selection.is_some() { chosen.insert(sym); }
-            scope.insert(sym.clone());
+            scope.insert(*sym);
             if !facade || filter.export { hidden.remove(sym); }
         }
         if let Some(name) = missing.first() {
@@ -802,7 +802,7 @@ fn visibility(unit: &Unit<'_>, done: &Modules, slots: &[Symbol])
     let selected: BTreeSet<_> = chosen.iter().map(|s| s.name.as_str()).collect();
     scope.retain(|s| {
         let keep = !selected.contains(s.name.as_str()) || chosen.contains(s);
-        if !keep { hidden.insert(s.clone()); }
+        if !keep { hidden.insert(*s); }
         keep
     });
     // A glob loses to an explicit name or another origin with that name.
@@ -814,7 +814,7 @@ fn visibility(unit: &Unit<'_>, done: &Modules, slots: &[Symbol])
     for sym in globs {
         if !clashes.contains(&sym.name) || scope.contains(sym) {
             hidden.remove(sym);
-            scope.insert(sym.clone());
+            scope.insert(*sym);
         }
     }
     hidden.extend(shadowed());
@@ -838,7 +838,7 @@ fn import_plan<'a>(order: &[String], project: &'a Project<'a>, done: &'a Modules
             let name = &seg.declarations()[i].name;
             !name.starts_with('#') || helpers.insert(name)
         });
-        slots.extend(part.rows.iter().map(|&i| seg.local_symbol(i).clone()));
+        slots.extend(part.rows.iter().map(|&i| *seg.local_symbol(i)));
     }
     u32::try_from(slots.len()).map_err(invalid)?;
     Ok((slots, deps))
