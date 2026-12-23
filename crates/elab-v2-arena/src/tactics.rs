@@ -58,7 +58,7 @@ impl Elab<'_, '_> {
         result
     }
     fn call_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
-        let open = self.fill_for_tactic(goal)?;
+        let open = self.fill_for_tactic(&[goal])?;
         let mut result = self.run_tactic(name, args, goal, d);
         if let (Err(e), Some(open)) = (&mut result, open) && !e.is_resource_error() {
             // The message itself can ask for a second run.
@@ -443,6 +443,7 @@ impl Elab<'_, '_> {
     // Producers may discard any input. Check deferred conversions (notably
     // Refl endpoints) before dispatch, under the locals used by term or type.
     fn checked_argument(&mut self, i: Index, x: Local, ty: Local) -> Result<(E,E)> {
+        self.fill_for_tactic(&[x, ty])?;
         self.resolve()?;
         let term = self.kernel_term(x)?;
         let ty = self.kernel_term(ty)?;

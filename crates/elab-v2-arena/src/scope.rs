@@ -45,18 +45,48 @@ struct Search<'s> {
     /// Whether the statements matter, and not only the values in functions.
     stated: bool,
     /// Look for an answer that differs from this one.
-    other: Option<Vec<E>>,
+    other: Option<Vec<Print>>,
     /// Where a tactic failed, and why.
     failed: Option<(usize, String)>,
     /// The declaration has to begin again, with what a tactic needs.
     again: Option<Box<Error>>,
 }
 
+/// Tells terms apart, also after they were undone. It leaves out universes.
+type Print = [u64; 2];
+
 enum Found {
     One,
     None(Option<(usize, String)>),
     /// Two hypotheses for one of the holes, which say different things.
     Many(usize, SymId, SymId),
+}
+
+impl Arena {
+    fn fingerprint(&mut self, x: E, memo: &mut HashMap<E, Print>, d: usize) -> Result<Print> {
+        use std::hash::{Hash, Hasher};
+        if let Some(&found) = memo.get(&x) { return Ok(found) }
+        self.tick(d)?;
+        let node = self.get(x);
+        let mut parts = vec![];
+        for y in node.children() { parts.push(self.fingerprint(y, memo, d + 1)?); }
+        let found = [1u64, 2].map(|seed| {
+            let mut h = heather_k1::hash::Fixed::default();
+            seed.hash(&mut h);
+            std::mem::discriminant(&node).hash(&mut h);
+            match node {
+                Var(i) | Global(i, _) | solve::Node::Rec(i, _) => i.hash(&mut h),
+                Meta(m) => m.index().hash(&mut h),
+                Lit(n) => n.hash(&mut h),
+                solve::Node::Big(i) => self.big_number(i).hash(&mut h),
+                _ => {}
+            }
+            parts.hash(&mut h);
+            h.finish()
+        });
+        memo.insert(x, found);
+        Ok(found)
+    }
 }
 
 impl Elab<'_, '_> {
@@ -77,13 +107,19 @@ impl Elab<'_, '_> {
     /// Fill the proofs that are still open at the end of a declaration, and
     /// report the first hole that is left.
     pub(super) fn all_filled(&mut self) -> Result<()> {
+        // What waits for a proof can't be compared before it is found.
+        let mut stuck = false;
+        if !self.unfilled.is_empty() {
+            for group in self.groups()? { stuck |= !matches!(self.fill(&group, false)?, Found::One); }
+        }
         if self.a.open_count() != 0 { self.a.match_waiting(self.module)?; }
-        if self.unfilled.is_empty() { return Ok(()) }
-        for group in self.groups()? {
-            match self.fill(&group, false)? {
-                Found::One => {}
-                Found::None(why) => return Err(self.missing(&group, why)?),
-                Found::Many(i, a, b) => return Err(self.both_fit(&group[i], a, b)),
+        if stuck {
+            for group in self.groups()? {
+                match self.fill(&group, false)? {
+                    Found::One => {}
+                    Found::None(why) => return Err(self.missing(&group, why)?),
+                    Found::Many(i, a, b) => return Err(self.both_fit(&group[i], a, b)),
+                }
             }
         }
         self.unfilled.clear();
@@ -93,12 +129,17 @@ impl Elab<'_, '_> {
     /// A tactic needs finished statements. Fill the holes in its goal and in
     /// the hypotheses, where only one choice is possible. Returns why a
     /// hypothesis stays open, if one does. The tactic can do without it.
-    pub(super) fn fill_for_tactic(&mut self, goal: E) -> Result<Option<String>> {
+    pub(super) fn fill_for_tactic(&mut self, needs: &[E]) -> Result<Option<String>> {
         if self.unfilled.is_empty() || self.open_holes { return Ok(None) }
-        let wanted: HashSet<_> = self.a.open_holes(goal)?.into_iter().collect();
+        let mut wanted = HashSet::default();
+        for &x in needs { wanted.extend(self.a.open_holes(x)?); }
         let mut near = wanted.clone();
         for i in 0..self.ctx.len() { near.extend(self.a.open_holes(self.ctx[i].1)?); }
-        for i in 0..self.lets.len() { near.extend(self.a.open_holes(self.lets[i].3)?); }
+        for i in 0..self.lets.len() {
+            let (.., value, ty) = self.lets[i];
+            near.extend(self.a.open_holes(value)?);
+            near.extend(self.a.open_holes(ty)?);
+        }
         if near.is_empty() { return Ok(None) }
         let mut open = None;
         for group in self.groups()? {
@@ -182,11 +223,14 @@ impl Elab<'_, '_> {
     }
 
     /// Everything that a choice of hypotheses can change.
-    fn outcome(&mut self, s: &Search<'_>) -> Result<Vec<E>> {
-        let mut out = vec![];
+    fn outcome(&mut self, s: &Search<'_>) -> Result<Vec<Print>> {
+        let (mut out, mut memo) = (vec![], HashMap::default());
         for x in s.open {
-            if s.stated { out.push(self.a.zonk(x.ty)?); }
-            if !x.proof { out.push(self.a.zonk(x.hole)?); }
+            for (term, shows) in [(x.ty, s.stated), (x.hole, !x.proof)] {
+                if !shows { continue }
+                let term = self.a.zonk(term)?;
+                out.push(self.a.fingerprint(term, &mut memo, 0)?);
+            }
         }
         Ok(out)
     }
@@ -207,13 +251,8 @@ impl Elab<'_, '_> {
         let Some((unknown, i)) = best else {
             // Data is only ever found by matching.
             if left { return Ok(false) }
-            if self.a.open_count() != 0 { self.a.match_waiting(self.module)?; }
-            let Some(other) = s.other.take() else { return Ok(true) };
-            let now = self.outcome(s)?;
-            let mut differs = false;
-            for (&x, &y) in now.iter().zip(&other) { differs = differs || !self.a.alike(x, y)?; }
-            s.other = Some(other);
-            return Ok(differs)
+            let now = if s.other.is_some() { Some(self.outcome(s)?) } else { None };
+            return Ok(now.is_none() || now != s.other)
         };
         let x = &s.open[i];
         let known = if self.is_statement(x)? { self.known_names(x)? } else { vec![] };
@@ -311,6 +350,11 @@ impl Elab<'_, '_> {
 
     /// Whether a type of this context mentions a value.
     pub(super) fn says_something(&mut self, ty: E) -> Result<bool> {
+        // `Void` is only a name for the empty type.
+        if let Global(..) = self.a.get(ty) {
+            let shape = self.a.whnf(self.module, ty, 0)?;
+            if matches!(self.a.get(shape), Empty(_)) { return Ok(true) }
+        }
         let mut todo = vec![(ty, 0)];
         let mut first = true;
         while let Some((x, depth)) = todo.pop() {
