@@ -2,6 +2,8 @@
 # scripts/test [--fast|--pr|--long] [cargo test arguments...]
 # scripts/test --isolate PACKAGE TARGET TEST
 # All unfiltered lanes now run the same K1 workspace and library checks.
+# They run several test binaries at once (scripts/run-test-binaries, which
+# HEATHER_TEST_JOBS bounds). Focused runs go through cargo alone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -27,11 +29,12 @@ case "${1:-}" in
 esac
 report_checkout() {
   local code=$?
-  if [[ -n ${counts:-} ]]; then rm -f "$counts"; fi
+  if [[ -n $x86 ]]; then kill "$x86" 2>/dev/null || true; fi
+  rm -f ${counts:+"$counts"} ${x86_log:+"$x86_log"}
   printf '\n== Checkout %s (%s) exited %d ==\n' "$checkout" "$scope" "$code" >&2
   scripts/master-status --cached >&2 || echo 'Master verification unavailable.' >&2
 }
-counts=
+counts= x86= x86_log=
 trap report_checkout EXIT
 suite_started=$SECONDS
 
@@ -40,13 +43,20 @@ export CARGO_TARGET_DIR="$(realpath -m "${CARGO_TARGET_DIR:-target}")"
 export RUST_TEST_THREADS="${RUST_TEST_THREADS:-4}"
 if (( $# == 0 )); then
   python3 scripts/test-master-status.py
+  python3 scripts/test-run-test-binaries.py
   cargo build --release -p heather-k1-cli --bin heather
   "$CARGO_TARGET_DIR/release/heather" fmt --check lib
   check=("$CARGO_TARGET_DIR/release/heather" check --deny-axioms --cache "$CARGO_TARGET_DIR/k1-cache")
+  # The x86 library is the longest, so it is checked beside the others.
+  # Builders may share a cache: a segment is named by its contents and
+  # published by a rename, and each builder keeps reading the file it opened.
+  x86_log=$(mktemp)
+  "${check[@]}" --root lib lib/x86/entry.hthr > "$x86_log" 2>&1 &
+  x86=$!
   # Keep the core facade small and check each promoted import graph separately.
   for entry in \
     std core num float data data/tier2 data/bitvec data/set data/egraph data/graph \
-    order algebra category analysis topology codata text parse crypto tactic tactic/bv/tests \
+    order algebra category analysis topology codata text parse crypto tactic tactic/bv/tests tactic/names/tests \
     sys/machine sys/regalloc sys/os/linux/base sys/arch/x86_64 sys/os/linux sys
   do
     "${check[@]}" --root lib "lib/std/$entry.hthr"
@@ -59,11 +69,14 @@ if (( $# == 0 )); then
   done > "$together"
   "${check[@]}" --root lib "$together"
   "${check[@]}" --root lib lib/k1/entry.hthr
-  "${check[@]}" --root lib lib/x86/entry.hthr
   "${check[@]}" --root lib lib/native/entry.hthr
   # C0 still uses unqualified imports relative to its own directory.
   "${check[@]}" --root lib/c0 lib/c0/entry.hthr
-  set -- --workspace --no-fail-fast
+  x86_status=0
+  wait "$x86" || x86_status=$?
+  x86=
+  cat "$x86_log"
+  if (( x86_status != 0 )); then exit "$x86_status"; fi
 fi
 
 # Allow room for mold's 8 GiB virtual reservation during nested release builds.
@@ -71,15 +84,20 @@ ulimit -v 12582912
 ulimit -t 1800
 counts=$(mktemp)
 set +e
-cargo test "$@" 2>&1 | awk -v out="$counts" '
+if (( $# == 0 )); then
+  cargo test --workspace --no-run && scripts/run-test-binaries
+else
+  cargo test "$@"
+fi 2>&1 | awk -v out="$counts" '
   { print; fflush() }
   /^test result:/ { passed += $4; failed += $6; ignored += $8 }
   END { printf "%d %d %d\n", passed, failed, ignored > out }'
 status=$?
 set -e
 read -r passed failed ignored < "$counts"
-if (( status != 0 && failed == 0 )); then
-  echo "== suite: INCOMPLETE (exit $status, $passed passed before failure) =="
+# 102: a test binary ended without results, whatever the others reported.
+if (( status == 102 || (status != 0 && failed == 0) )); then
+  echo "== suite: INCOMPLETE (exit $status, $passed passed, $failed failed) =="
   exit "$status"
 fi
 if $isolate && (( passed + failed != 1 )); then

@@ -26,6 +26,14 @@ impl Lends {
         params.iter().any(|p| p.1).then(|| Self { params, answers: !is_unit(ast, result) })
     }
 
+    /// The same for a field that is a function.
+    pub fn of_field(ast: &s::Ast<'_>, ty: Index) -> Option<Self> {
+        let (domains, end) = domains(ast, ty);
+        let params: Vec<_> = domains.into_iter()
+            .map(|(name, ty)| (name.map_or_else(|| "_".into(), |n| ast[n].to_owned()), marked(ast, ty).is_some())).collect();
+        params.iter().any(|p| p.1).then(|| Self { params, answers: !is_unit(ast, end) })
+    }
+
     /// For the interface of a module: what a caller can tell.
     pub fn facts(&self) -> Vec<u8> {
         self.params.iter().map(|p| p.1 as u8).chain([2 + self.answers as u8]).collect()
@@ -34,6 +42,25 @@ impl Lends {
     pub(super) fn answers(&self) -> bool { self.answers }
 
     fn lent(&self, i: usize) -> bool { self.params.get(i).is_some_and(|p| p.1) }
+}
+
+/// The explicit domains of a function type, and what follows them.
+fn domains(ast: &s::Ast<'_>, mut end: Index) -> (Vec<(Option<SymId>, Index)>, Index) {
+    let mut domains = vec![];
+    loop {
+        match &ast[end].kind {
+            X::Group(x) => end = *x,
+            X::Binary(Binary::Arrow, a, b) => { domains.push((None, *a)); end = *b }
+            X::Call(f, args) if matches!(&ast[*f].kind, X::Path(p) if matches!(p.as_slice(), [n] if ast[n.kind] == "Pi"))
+                && let [arg] = args.as_slice() && let X::Lambda(ps, body) = &ast[arg.kind.value].kind
+                && ps.iter().all(|p| p.kind.mode == Mode::Explicit) =>
+            {
+                domains.extend(ps.iter().map(|p| (Some(p.kind.name.kind), p.kind.ty)));
+                end = *body;
+            }
+            _ => return (domains, end),
+        }
+    }
 }
 
 /// The place or type after `&mut`.
@@ -179,21 +206,7 @@ impl<'a> Elab<'a, '_> {
     /// The type of a field. In `write: &mut W → Text → Unit` the function
     /// takes a `W` and returns the new one, like a `fn` with that header.
     pub(super) fn field_type(&mut self, i: Index) -> Result<(E, u32, Option<Lends>)> {
-        let (mut end, mut domains) = (i, vec![]);
-        loop {
-            match &self.ast[end].kind {
-                X::Group(x) => end = *x,
-                X::Binary(Binary::Arrow, a, b) => { domains.push((None, *a)); end = *b }
-                X::Call(f, args) if self.name(*f) == Some("Pi") && let [arg] = args.as_slice()
-                    && let X::Lambda(ps, body) = &self.ast[arg.kind.value].kind
-                    && ps.iter().all(|p| p.kind.mode == Mode::Explicit) =>
-                {
-                    domains.extend(ps.iter().map(|p| (Some(p.kind.name.kind), p.kind.ty)));
-                    end = *body;
-                }
-                _ => break,
-            }
-        }
+        let (domains, end) = domains(self.ast, i);
         if !domains.iter().any(|&(_, t)| self.marked(t).is_some()) { return self.ty(i, 0).map(|(t, l)| (t, l, None)) }
         let start = self.ctx.len();
         let (mut params, mut lent, mut level) = (vec![], vec![], 0);

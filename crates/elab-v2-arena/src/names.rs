@@ -22,7 +22,10 @@ pub enum Access {
 // roots for conversion. The length byte distinguishes all byte strings.
 #[derive(Default)]
 pub(super) struct Names {
-    pub missing: Option<std::cell::RefCell<std::collections::BTreeSet<String>>>,
+    pub demand: Option<hydration::Demand>,
+    // The module that is speaking, unless it is the last one in `origins`.
+    current: Option<Box<str>>,
+    visiting: bool,
     short: HashMap<[u8; 12], u32>,
     long: HashMap<Box<str>, u32>,
     // Open names with several imported origins, sorted by slot.
@@ -58,7 +61,7 @@ impl Names {
 
     pub fn get(&self, name: &str) -> Option<u32> {
         let found = self.peek(name);
-        if found.is_none() && let Some(set) = &self.missing { set.borrow_mut().insert(name.to_owned()); }
+        if let Some(d) = &self.demand { d.name(name) }
         found
     }
 
@@ -85,11 +88,18 @@ impl Names {
 
     /// Without module boundaries every slot belongs to one flat module.
     pub fn own(&self, id: u32) -> bool {
-        self.origins.last().is_none_or(|(_, current)| self.origin(id) == Some(current))
+        self.current.as_ref().or(self.origins.last().map(|(_, name)| name)).is_none_or(|current| self.origin(id) == Some(current))
     }
 
     /// A local declaration takes precedence over any import of that name.
     pub fn insert(&mut self, name: &str, id: u32) {
+        if !self.visiting && let Some(access) = self.demand.as_ref().and_then(|d| d.access(id)) {
+            match access {
+                Access::Open => self.admit(name, id),
+                other => self.hide(name, id, other),
+            }
+            return
+        }
         if let Some(old) = self.put(name, id) { self.hide(name, old, Access::Shadowed) }
         if !self.clashes.is_empty() && let Some(ids) = self.clashes.remove(name) {
             for old in ids { self.hide(name, old, Access::Shadowed) }
@@ -143,6 +153,38 @@ impl Names {
                 other => self.hide(&name, id, other),
             }
         }
+    }
+
+    pub fn expect(&mut self, module: &str, runs: Vec<(u32, String)>, demand: hydration::Demand) {
+        self.origins = runs.into_iter().map(|(first, name)| (first, name.into())).collect();
+        self.current = Some(module.into());
+        self.demand = Some(demand);
+    }
+
+    /// The module that expects imports starts its own slots.
+    pub fn begin(&mut self, first: u32) {
+        if let Some(name) = self.current.take() { self.origins.push((first, name)) }
+    }
+
+    /// See the imports as another module does, until [Self::leave].
+    pub fn visit(&mut self, module: &str, scope: impl Fn(u32) -> Access) -> Option<Box<str>> {
+        self.visiting = true;
+        self.rescope(scope);
+        self.current.replace(module.into())
+    }
+
+    pub fn leave(&mut self, current: Option<Box<str>>) {
+        self.visiting = false;
+        self.current = current;
+        if let Some(d) = self.demand.take() {
+            self.rescope(|id| d.access(id).unwrap_or(Access::Open));
+            self.demand = Some(d);
+        }
+    }
+
+    /// A declaration of another module, if it is loaded.
+    pub fn imported(&self, home: &str, name: &str) -> Option<u32> {
+        self.reachable(name).find(|&id| self.origin(id) == Some(home))
     }
 
     // Every slot with this name that the module may mention in some form.
@@ -268,7 +310,7 @@ impl Module {
     /// A declaration of one library module, whether or not its name is in
     /// scope. A program without module boundaries can declare it itself.
     pub(super) fn library(&self, home: &str, name: &str) -> Option<u32> {
-        self.names.reachable(name).find(|&id| self.origin(id) == Some(home))
+        self.names.imported(home, name)
             .or_else(|| self.names.get(name).filter(|&id| self.origin(id).is_none()))
     }
 

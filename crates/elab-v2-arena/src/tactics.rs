@@ -163,7 +163,7 @@ impl Elab<'_, '_> {
 
     #[cold]
     pub(super) fn mismatch(&mut self, mut e: Box<Error>, expected: Local, found: Local) -> Box<Error> {
-        if e.message == "type mismatch" && self.module.demand.is_none() {
+        if e.message == "type mismatch" && !self.module.on_demand() {
             let found = self.a.beta(found).unwrap_or(found);
             let [expected, found] = self.format_both(expected, found);
             e.shown = Some(format!("type mismatch\nexpected: {expected}\n   found: {found}").into());
@@ -576,7 +576,7 @@ impl Elab<'_, '_> {
         let goal = self.kernel_term(expected)?;
         if name=="omega" {
             // Numbers alone first. Then with what is known about other terms.
-            if self.module.registrations.facts.is_empty() && !self.module.offers_facts() { return self.omega(&goal, &[]) }
+            if !self.module.has_facts() { return self.omega(&goal, &[]) }
             let domains = self.domains()?;
             if let Ok(proof) = self.omega_in(&domains, &goal, &[], true) { return Ok(proof) }
             return self.omega_facts(&goal)
@@ -654,7 +654,7 @@ impl Elab<'_, '_> {
                     group: None,
                     product: None,
                 };
-                simp.abel(&goal, &laws).map_err(ProofError::from)
+                simp.with_names(&goal, |s, g| s.abel(g, &laws)).map_err(ProofError::from)
             }
             "nat_ring"|"ring" => {
                 let [add,mul,add_zero,zero_add,add_succ,add_assoc,add_comm,
@@ -669,9 +669,10 @@ impl Elab<'_, '_> {
                     left_distrib: left_distrib.clone(),
                 };
                 if self.rat_goal(&goal) {
-                    simp.rat_ring(&goal, self.rat_ids()?, &laws)
+                    let ids = self.rat_ids()?;
+                    simp.with_names(&goal, |s, g| s.rat_ring(g, ids, &laws))
                 } else {
-                    simp.nat_ring(&goal,&laws)
+                    simp.with_names(&goal, |s, g| s.nat_ring(g, &laws))
                 }.map_err(ProofError::from)
             }
             "finite_cases" => {

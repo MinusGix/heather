@@ -126,9 +126,9 @@ impl Reader<'_, '_, '_> {
         for i in 0..count { let x = self.t.var(count - 1 - i)?; e.args.push(self.t.src(x)); }
         let whole = self.t.whole(&e)?;
         let mut values = vec![];
-        for i in 0..count {
+        for (i, &param) in shape.params.iter().enumerate() {
             let x = self.t.var(count - 1 - i)?;
-            let ty = self.t.shift(shape.params[i], count - i)?;
+            let ty = self.t.shift(param, count - i)?;
             let mut at = vec![];
             for (x, t) in self.parts(ty, x)? {
                 at.push((scope.size, t));
@@ -312,9 +312,9 @@ impl Reader<'_, '_, '_> {
         let dest = self.results(&shape)?;
         let routine = self.routine(f, &shape, &dest)?;
         let (mut whole, mut values) = (f, vec![]);
-        for i in 0..count {
+        for (i, &param) in shape.params.iter().enumerate() {
             let x = self.t.var(count - 1 - i)?;
-            let ty = self.t.shift(shape.params[i], count - i)?;
+            let ty = self.t.shift(param, count - i)?;
             values.extend(self.parts(ty, x)?.into_iter().map(|p| p.0));
             whole = self.t.apply(whole, &[x])?;
         }

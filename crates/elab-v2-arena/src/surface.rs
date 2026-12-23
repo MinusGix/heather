@@ -448,8 +448,11 @@ impl Elab<'_, '_> {
                             let actual = self.carrier_level(ty, d)?;
                             self.a.levels.unify(actual, level)?;
                         }
-                        x = self.a.apply(x, &[ty, v])?;
-                        let tail = self.a.sub(body, ty)?;
+                        // Later arguments may call this type something else.
+                        let hole = self.a.fresh(self.ctx, sort)?;
+                        self.a.attempt(self.module, hole, ty, false)?;
+                        x = self.a.apply(x, &[hole, v])?;
+                        let tail = self.a.sub(body, hole)?;
                         let Pi(_, cod) = self.a.get(tail) else { return Err("expected function".into()) };
                         t = self.a.sub(cod, v)?;
                         inputs.next();
@@ -460,8 +463,7 @@ impl Elab<'_, '_> {
             }
             for param in modes {
                 let mode = param.mode;
-                let head = self.a.whnf(self.module, t, d)?;
-                let Pi(a, b) = self.a.get(head) else { return Err("expected function".into()) };
+                let (a, b) = self.a.function(self.module, t, d)?;
                 let arg = match mode {
                     Mode::Implicit => {
                         let x = self.implicit(a)?;
@@ -674,8 +676,7 @@ impl Elab<'_, '_> {
             {
                 break;
             }
-            let head = self.a.whnf(self.module, t, d)?;
-            let Pi(a, b) = self.a.get(head) else { return Err("expected function".into()) };
+            let (a, b) = self.a.function(self.module, t, d)?;
             let arg = if let Some(input) = input {
                 self.argument(input, (a, b), d)?
             } else if mode == Mode::Inst {
@@ -766,8 +767,7 @@ impl Elab<'_, '_> {
     ) -> Result<(E, E)> {
         for arg in types.iter().chain(args) {
             ensure(arg.kind.name.is_none(), "unexpected named argument")?;
-            let head = self.a.whnf(self.module, t, d)?;
-            let Pi(a, b) = self.a.get(head) else { return Err("expected function".into()) };
+            let (a, b) = self.a.function(self.module, t, d)?;
             let v = self.argument(arg.kind.value, (a, b), d)?;
             x = self.a.put(App(x, v))?;
             t = self.a.sub(b, v)?;

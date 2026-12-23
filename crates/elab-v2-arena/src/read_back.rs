@@ -80,6 +80,31 @@ impl Module {
         Ok(if text.starts_with('(') && matches!(a.get(ty), Pi(..)) { text } else { format!(": {text}") })
     }
 
+    /// The definitions in a term that stand for types, and those behind them.
+    fn type_names(&self, a: &Arena, x: E) -> std::collections::BTreeSet<u32> {
+        let (mut seen, mut todo, mut found, mut behind) = (HashSet::default(), vec![x], std::collections::BTreeSet::new(), vec![]);
+        while let Some(x) = todo.pop() {
+            if !seen.insert(x) { continue }
+            match a.get(x) {
+                Global(id, _) => if self.names_type(id) && found.insert(id) { behind.push(id); },
+                node => todo.extend(node.children()),
+            }
+        }
+        let db = self.arena();
+        while let Some(id) = behind.pop() {
+            let Some(&Some(body)) = self.definitions.get(id as usize) else { continue };
+            let (mut seen, mut todo) = (HashSet::default(), vec![body]);
+            while let Some(x) = todo.pop() {
+                if !seen.insert(x) { continue }
+                let Some(node) = db.view(x) else { continue };
+                let id = node.operands[0];
+                if node.tag == k1_arena::Tag::Const && self.names_type(id) && found.insert(id) { behind.push(id); }
+                todo.extend(node.children());
+            }
+        }
+        found
+    }
+
     fn reread(&self, id: u32, text: &str) -> Result<Option<String>> {
         let source = format!("{}{text};", self.preamble(id));
         let ast = s::parse_file(&source);
@@ -93,22 +118,34 @@ impl Module {
         let mut el = Elab::new(&ast, self, &mut a, &mut ctx, &mut children);
         el.params(&h.params, 0)?;
         let (mut found, _) = el.ty(*t, 0)?;
+        el.a.finish_statement(self)?;
         el.resolve()?;
         for (_, ty) in std::mem::take(el.ctx).into_iter().rev() { found = el.a.put(Pi(ty, found))?; }
         a.levels.generalize()?;
         a.finish()?;
         let found = a.zonk(found)?;
         let given = self.statement(id, &mut a)?;
-        let Some((x, y, names)) = differing(&mut a, given, found) else { return Ok(None) };
+        let places = differing(&mut a, given, found);
+        let Some(first) = places.first() else { return Ok(None) };
+        // Another way to write the same statement is fine, such as a sum for its
+        // value, or what a type name stands for. A type name that the
+        // statement doesn't have in that place is not.
+        let place = if a.ask_same(self, given, found)? != Some(true) { first } else {
+            let Some(named) = places.iter().find(|(x, y, _)| !self.type_names(&a, *y).is_subset(&self.type_names(&a, *x)))
+                else { return Ok(None) };
+            named
+        };
+        let (x, y, depth) = *place;
+        let names: Vec<_> = (0..depth).map(|i| format!("v{i}")).collect();
         let mut show = |t| print::Printer::new(self, &mut a, Some(&ast), names.clone()).show(t, 200);
         let (x, y) = (show(x), show(y));
         Ok(Some(if x == y { format!("another `{x}`") } else { format!("`{y}` instead of `{x}`") }))
     }
 }
 
-/// The first place where two terms differ, with names for its variables.
-fn differing(a: &mut Arena, x: E, y: E) -> Option<(E, E, Vec<String>)> {
-    let mut seen = HashSet::default();
+/// The places where two terms differ, and how many variables each is under.
+fn differing(a: &mut Arena, x: E, y: E) -> Vec<(E, E, u32)> {
+    let (mut seen, mut found) = (HashSet::default(), vec![]);
     let mut todo = vec![(x, y, 0)];
     while let Some((x, y, depth)) = todo.pop() {
         if !seen.insert((x, y)) { continue }
@@ -123,13 +160,13 @@ fn differing(a: &mut Arena, x: E, y: E) -> Option<(E, E, Vec<String>)> {
             _ if l.children().len() == 0 => l == r,
             _ => std::mem::discriminant(&l) == std::mem::discriminant(&r),
         };
-        if !same { return Some((x, y, (0..depth).map(|i| format!("v{i}")).collect())) }
+        if !same { found.push((x, y, depth)); continue }
         let mut parts = vec![];
         let mut others = r.children();
         let _ = l.map(|x, by| { parts.push((x, others.next().unwrap(), depth + by)); Ok(x) });
         todo.extend(parts.into_iter().rev());
     }
-    None
+    found
 }
 
 fn equal(a: &mut Arena, x: u32, y: u32) -> bool {

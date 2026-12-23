@@ -216,7 +216,6 @@ impl<'e, 'a, 'b> Front<'e, 'a, 'b> {
         for &(name, op) in OPS {
             if let Some(id) = el.module.known(name) { ops.insert(id, op); }
         }
-        for &(name, _) in NAMED { el.module.request_body(el.module.known(name).unwrap()); }
         for &(name, op) in NAMED {
             let id = el.module.known(name).unwrap();
             let Some(&Some(body)) = el.module.definitions.get(id as usize) else { return Err(err(missing)) };
@@ -313,7 +312,6 @@ impl<'e, 'a, 'b> Front<'e, 'a, 'b> {
             None => {
                 debug_assert!(LIBRARY.contains(&name) || OPS.iter().any(|(op, _)| *op == name), "{name} isn't listed");
                 let id = self.el.module.known(name).ok_or_else(|| err(format!("bv_decide: `{name}` is missing from the library")))?;
-                self.el.module.request_body(id);
                 self.globals.insert(name, id);
                 id
             }

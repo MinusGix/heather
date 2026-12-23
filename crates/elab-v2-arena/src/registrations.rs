@@ -119,6 +119,7 @@ impl Module {
         };
         let payload_hash = sha::digest(head.as_bytes());
         let row = RegistryRow { table: table.into(), head, decl_id: id, priority: 0, payload_hash };
+        self.settled()?;
         // A registration in this module replaces imported ones.
         if let Some((_, target)) = row.tactic() {
             let name = target.rsplit("::").next().unwrap();

@@ -19,7 +19,7 @@ impl Elab<'_, '_> {
         if rat_order {
             let simp = Simp::in_context(&self.state().env, levels, &ctx);
             return Ok(Some(
-                simp.rat_linarith(&goal, |name| self.module.known(name))?,
+                simp.with_names(&goal, |s, g| s.rat_linarith(g, |name| self.module.known(name)))?,
             ));
         }
         let carrier = match &*goal {
@@ -71,7 +71,7 @@ impl Elab<'_, '_> {
             le_antisymm: law("leAntisymm")?,
         };
         let simp = Simp::in_context(&self.state().env, levels, &ctx);
-        match simp.linarith(&goal, &laws) {
+        match simp.with_names(&goal, |s, g| s.linarith(g, &laws)) {
             Ok(proof) => Ok(Some(proof)),
             // The native Int solver also handles constructor arithmetic.
             Err(_)

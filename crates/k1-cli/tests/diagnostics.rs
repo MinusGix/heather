@@ -458,6 +458,47 @@ fn goals_print_as_source() {
     shows("xs: List<Nat>", &format!("xs == [{long}]"), "xs == [100, 101, 102, 103, 104, 105, 106, 107, …]");
 }
 
+/// A type found in two places is called what both agree on, in either order.
+#[test]
+fn two_names_of_a_type_meet_in_the_plainer_one() {
+    let dir = Dir::new("plainer");
+    for (one, other, met) in [
+        ("Word", "Word", "Word"),
+        ("Word", "BitVec(64)", "BitVec(64)"),
+        ("Word", "Address", "BitVec(64)"),
+        ("Words", "List<Word>", "List<Word>"),
+        ("Words", "List<BitVec(64)>", "List<BitVec(64)>"),
+        ("List<Address>", "Words", "List<BitVec(64)>"),
+    ] {
+        for (one, other) in [(one, other), (other, one)] {
+            dir.write("main.hthr", &format!("import std::core;\nimport std::num;\nimport std::data::bitvec;\nimport std::data::list::list;
+                fn Word -> Type {{ BitVec(64) }}\nfn Address -> Type {{ BitVec(64) }}\nfn Words -> Type {{ List<Word> }}
+                fn two<A>(x: A, y: A) -> Pair<A, A> {{ MkPair(x, y) }}
+                fn t(z: {one}, w: {other}) -> Nat {{ let r = two(z, w); ?goal }}"));
+            let (_, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+            assert!(text.contains(&format!("  r: Pair<{met}, {met}>\n")), "{one} and {other}: {text}");
+        }
+    }
+}
+
+/// A rule applies whatever a type is called, but not to another type.
+#[test]
+fn a_rule_for_another_type_does_not_apply() {
+    let dir = Dir::new("other-type");
+    let refused = |tactic: &str| {
+        dir.write("main.hthr", &format!("import std::core;\nimport std::num;\nimport std::data::bitvec;
+            fn Word -> Type {{ BitVec(64) }}\nfn Half -> Type {{ BitVec(32) }}
+            axiom size(A: Type): Nat;\ntheorem t(h: size(Word) == 3): Succ(size(Half)) == 4 {{ by {tactic} }}"));
+        let (ok, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+        assert!(!ok, "{text}");
+        text
+    };
+    let text = refused("rw(h)");
+    assert!(text.contains("left residual Succ(size(Half)) == 4"), "{text}");
+    let text = refused("simp(h)");
+    assert!(text.contains("simp could not prove the equality (Succ(size(Half)) == 4)"), "{text}");
+}
+
 /// Terms that differ only in a hidden argument are printed with it.
 #[test]
 fn what_differs_is_shown() {

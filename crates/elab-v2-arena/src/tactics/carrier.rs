@@ -53,7 +53,7 @@ impl Elab<'_, '_> {
             if !explicit {
                 let (ctx, levels) = self.tactic_ctx(&goal, &[])?;
                 let simp = Simp::in_context(&self.state().env, levels, &ctx);
-                return simp.rat_algebra(&goal, name != "abel", |n| self.module.known(n))
+                return simp.with_names(&goal, |s, g| s.rat_algebra(g, name != "abel", |n| self.module.known(n)))
                     .map(Some).map_err(|e| err(format!("{name} failed on rSame: {e:?}")));
             }
             if !matches!(name, "ring" | "abel") {

@@ -584,9 +584,9 @@ impl Elab<'_, '_> {
     /// Prove a goal that needs to know more about its terms than arithmetic.
     pub(super) fn omega_facts(&mut self, goal: &E) -> Result<E> {
         self.module.reads.borrow_mut().record_table("omega");
-        if self.module.request_facts() { return Err(err("omega needs what is known about these terms")) }
+        let ids = self.module.facts();
+        self.module.settled()?;
         let signature = Signature::of(self.module).ok_or_else(|| err(super::super::omega::MISSING_ARITHMETIC))?;
-        let ids = self.module.registrations.facts.clone();
         let mut rules = vec![];
         for id in ids {
             let db = self.module.db.borrow();

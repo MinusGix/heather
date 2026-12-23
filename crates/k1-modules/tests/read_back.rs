@@ -47,30 +47,15 @@ fn statements(files: &[files::Source], dir: &str) -> Found {
     found.into_inner().unwrap()
 }
 
-/// Statements whose text says something else, or nothing. Shorten this list,
-/// never extend it: a new entry means that errors now show a wrong term.
-const EXCEPTIONS: [(&str, &str); 18] = [
-    // A hidden type argument was given as `BindState<..>`, and is found again as
-    // the `Or<..>` that this stands for.
-    ("std::codata::coitree::core::CoTree::bind_ret_obs", "`Or.[0, 0]` instead of `BindState<"),
-    ("std::codata::coitree::core::CoTree::bind_return_step", "`Or.[0, 0]` instead of `BindState<"),
-    ("std::codata::coitree::core::CoTree::iter_next_obs", "`Or.[0, 0]` instead of `BindState<"),
-    ("std::codata::coitree::core::CoTree::iter_depth_step", "`Continuation.[0]` instead of `@IterState`"),
-    ("std::codata::coitree::rec::CoTree::safe_call_bind", "`Events::sum(v1, v2)` instead of `v1`"),
-    // The same for a width: the text gives the sum before it is computed.
-    ("x86::Tests::Base::base29", "`13 + 13` instead of `26`"),
-    ("x86::Tests::Base::base69", "`1 + 1` instead of `2`"),
-    ("x86::Tests::Base::base109", "`13 + 13` instead of `26`"),
-    ("x86::Tests::Base::base149", "`80 + 80` instead of `160`"),
-    ("x86::Tests::Base::base189", "`2 + 2` instead of `4`"),
-    ("native::forms::Native::Form::size", "`Native::bits(Native::w64)` instead of `64`"),
-    // And for what a machine word is called in the model.
-    ("x86::Thread::LoadStore::Stored::placed", "`Bits(8)` instead of `Byte`"),
+/// Statements whose text says something else, or nothing. The kernel decides
+/// that, so another spelling of the same statement is not here. Shorten this
+/// list, never extend it: a new entry means that errors now show a wrong term.
+const EXCEPTIONS: [(&str, &str); 4] = [
+    // The type of a finished call no longer has holes, so a later argument
+    // can't give it a plainer name (issues/type-names-in-finished-calls.md).
     ("x86::Thread::Machine::Words::some_bytes", "`Byte` instead of `Bits(8)`"),
     ("x86::Thread::Memory::InHalf::address", "`Linear` instead of `Bits(64)`"),
     ("x86::Thread::Memory::InHalf::aligned", "`Linear` instead of `Bits(64)`"),
-    ("x86::Thread::Memory::InHalf::checked", "`Linear` instead of `Bits(64)`"),
-    ("x86::Thread::Memory::InHalf::linear", "`Linear` instead of `Bits(64)`"),
     // No arm of the `match` gives both parameters of its type.
     ("k1::kernel::laws::Kernel::expect_bit", "blocked conversion"),
 ];

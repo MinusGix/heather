@@ -6,6 +6,7 @@ use k1_arena::Tag;
 pub(crate) struct Index {
     previous: Option<(s::DeclId, s::Span)>,
     start: usize,
+    count: usize,
     rules: HashMap<u32, Vec<u32>>,
 }
 
@@ -16,6 +17,10 @@ impl Index {
         let Some(&first) = ast.roots.first() else {
             return;
         };
+        // Nothing was published since: the driver tries this root again.
+        let id = (first, ast[first].span);
+        if self.previous == Some(id) && self.count == count { return }
+        self.count = count;
         let continued = self.previous.is_some_and(|(id, span)| {
             span.end <= ast[first].span.start
                 && ast

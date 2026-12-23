@@ -1164,3 +1164,20 @@ fn empty_eliminators_skip_proof_inference() {
         assert_eq!(env.checker(0, 100).equal(&a, &b, &nat()), Ok(true));
     }
 }
+
+#[test]
+fn a_vacant_id_is_unknown_until_it_is_filled() {
+    let axiom = |ty: Expr| Decl::Axiom { univ_params: 0, ty };
+    let alias = |id| Decl::Def { univ_params: 0, ty: Nat.expr(), body: Const(id, vec![]).expr(), reducible: true };
+    let mut env = Env::default();
+    env.leave(2);
+    assert_eq!(env.add(&alias(0), GAS), Err(Error::Unknown(0)));
+    // An entry sees the IDs before its own, and not itself or a later one.
+    assert_eq!(env.add(&axiom(Nat.expr()), GAS), Ok(2..3));
+    for id in [1, 2] { assert_eq!(env.fill(1, &alias(id), GAS), Err(Error::Unknown(id))); }
+    assert_eq!(env.fill(0, &axiom(Nat.expr()), GAS), Ok(0..1));
+    assert_eq!(env.fill(1, &alias(0), GAS), Ok(1..2));
+    assert_eq!(env.fill(1, &axiom(Nat.expr()), GAS), Err(Error::InvalidBlock));
+    assert_eq!(env.len(), 3);
+    assert_eq!(env.def_eq(0, &Const(0, vec![]).expr(), &Const(1, vec![]).expr(), GAS), Ok(true));
+}

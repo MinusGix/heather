@@ -117,7 +117,6 @@ impl Reader<'_, '_, '_> {
     }
 
     fn definition(&mut self, id: u32, ls: u32) -> Result<Option<Local>> {
-        self.t.el.module.request_body(id);
         let Some(&Some(body)) = self.t.el.module.definitions.get(id as usize) else { return Ok(None) };
         let body = self.t.el.a.import(self.t.el.module, body, ls, 0)?;
         self.t.copy(body).map(Some)

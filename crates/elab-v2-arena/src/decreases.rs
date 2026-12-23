@@ -380,11 +380,8 @@ impl Module {
             )?;
             // Arena rejection must take the same rollback path as K1
             // rejection, before any declaration reaches the callback.
-            let mut db = k1_arena::Arena::new(self.intern);
-            let mut id = 0;
-            while id < self.count as u32 {
-                id = omega::replay(&mut db, &self.entry(id)?)?;
-            }
+            self.settled()?;
+            let mut db = self.replica()?;
             for decl in &self.tactics.as_ref().unwrap().pending {
                 omega::replay(&mut db, decl)?;
             }
@@ -402,7 +399,7 @@ impl Module {
             Err(e) => {
                 // Full atomic rollback so failed decreases decls never leak
                 // into state.env, state.pending, or self.db.get_mut().
-                state.env = k::Env::default();
+                state.env.truncate(self.count);
                 state.pending.clear();
                 if new_omega { state.omega = None; }
                 if new_decreases { state.decreases = None; }
@@ -435,10 +432,7 @@ impl Module {
                     let id = self.db.get_mut().add(*univ_params, decl, GAS)
                         .map_err(|e| Error::kernel(e, "K1 rejected prelude def"))?;
                     self.count = id as usize + 1;
-                    if let Decl::Def(_, body) = decl {
-                        self.definitions.resize(id as usize, None);
-                        self.definitions.push(Some(body));
-                    }
+                    if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
                     accept(Checked::Term(CheckedTerm { decl, univ_params: *univ_params }));
                 }
                 k::Decl::CoInd(_) => return Err("unexpected CoInd in decreases prelude".into()),
@@ -448,7 +442,7 @@ impl Module {
         // The generated equation is checked above in the open owner view.
         // Rebuild tactic conversion from the same sealed entries as the arena.
         let sealed = self.importing && matches!(Self::modifier(ast, root), Some("interface" | "priv"));
-        if sealed { state.env = k::Env::default(); }
+        if sealed { self.tactics.as_mut().unwrap().env = k::Env::default(); }
 
         // Commit the loops, f#step, f, f#agrees and the opaque equations. A proof of
         // an equation unfolds what it is about, which a sealed one can't.
@@ -465,8 +459,7 @@ impl Module {
                 .map_err(|e| Error::kernel(e, "K1 rejected decreases decl"))?;
             debug_assert_eq!(id, expected_id);
             self.count = id as usize + 1;
-            self.definitions.resize(id as usize, None);
-            self.definitions.push(matches!(d, Decl::Def(..)).then_some(b));
+            if let Decl::Def(..) = d { self.unfolds(id, b); }
             accept(Checked::Term(CheckedTerm { decl: d, univ_params: universes }));
         }
 
