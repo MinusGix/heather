@@ -13,7 +13,7 @@ use k1_arena::check::{FieldDecl, IndDecl};
 
 /// How a table row says that a class declares an operator.
 const DECLARED: &str = "as ";
-const NEGATE: &str = "unary -";
+pub(super) const NEGATE: &str = "unary -";
 
 fn binary(op: Binary) -> Option<&'static str> {
     Some(match op {
@@ -223,9 +223,15 @@ impl Elab<'_, '_> {
         Ok((self.a.apply(f, &[x, y])?, t))
     }
 
+    /// Whether this is written as a number, such as `1` or `-1`.
+    pub(super) fn is_number(&self, mut x: Index) -> bool {
+        while let X::Unary(heather_syntax_v2::Unary::Neg, y) | X::Group(y) = self.ast[x].kind { x = y; }
+        matches!(self.ast[x].kind, X::Nat(_))
+    }
+
     /// Two operands of one type. A number takes the type of the other side.
     pub(super) fn operands(&mut self, a: Index, b: Index, d: usize) -> Result<(E, E, E)> {
-        Ok(if matches!(self.ast[a].kind, X::Nat(_)) {
+        Ok(if self.is_number(a) {
             let (y, ty) = self.infer(b, d)?;
             (self.check(a, ty, d)?, y, ty)
         } else {
@@ -241,7 +247,7 @@ impl Elab<'_, '_> {
         let mut read = false;
         let mut missing = None;
         let result = self.tried(|el| {
-            let (left, right) = if matches!(el.ast[a].kind, X::Nat(_)) { (b, a) } else { (a, b) };
+            let (left, right) = if el.is_number(a) { (b, a) } else { (a, b) };
             let (x, carrier) = el.infer(left, d)?;
             read = true;
             let Some((f, t)) = el.declared("≈", carrier)? else {

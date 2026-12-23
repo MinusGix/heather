@@ -445,6 +445,31 @@ fn a_class_declares_operators_it_can_have() {
 }
 
 #[test]
+fn numbers_take_the_type_of_the_other_side() {
+    accept(&format!("{FIELD}
+        fn half<K: Field>(x: K) -> K {{ x }}
+        theorem a<K: Field>({{ x: K }}, h: 0 < half(x)): K.lt(0, x) {{ h }}
+        theorem b<K: Field>(x: K): -1 * x ≈ K.mul(K.neg(K.one), x) {{ K.refl(_) }}
+        theorem c<K: Field>(f: K -> K, h: f(-1) ≈ 0): f(K.neg(K.one)) ≈ 0 {{ h }}"));
+}
+
+const EXISTS: &str = "inductive Exists<A>(P: A -> Sort) { MkExists(x: A, h: P(x)) }\n";
+
+#[test]
+fn angle_brackets_build_and_take_apart_a_single_constructor() {
+    accept(&format!("{LOGIC}{EXISTS}
+        fn swap(P, Q: Sort, h: P ∧ Q) -> Q ∧ P {{ let ⟨p, q⟩ := h; ⟨q, p⟩ }}
+        fn turn(P, Q, R: Sort, h: P ∧ Q ∧ R) -> R ∧ P ∧ Q {{ let ⟨p, q, r⟩ := h; ⟨r, p, q⟩ }}
+        fn pick(P, Q, R: Sort, h: (P ∧ Q) ∧ R) -> Q {{ match h {{ ⟨⟨_, q⟩, _⟩ => q }} }}
+        fn some(P, Q: Nat -> Sort, h: ∃ n: Nat, P(n) ∧ Q(n)) -> ∃ n: Nat, Q(n) ∧ P(n) {{ let ⟨n, p, q⟩ := h; ⟨n, q, p⟩ }}
+        fn two(P: Nat -> Nat -> Sort, h: ∀ x, y: Nat, P(x, y)) -> ∃ x, y: Nat, P(x, y) {{ ⟨0, 1, h(0, 1)⟩ }}"));
+    refuse(&format!("{LOGIC}fn f(P, Q: Sort, h: P ∨ Q) -> P {{ let ⟨p, q⟩ := h; p }}"), "a type with one constructor apart");
+    refuse(&format!("{LOGIC}fn f(P, Q: Sort, p: P) -> P ∨ Q {{ ⟨p, p⟩ }}"), "builds a type with one constructor");
+    refuse(&format!("{LOGIC}fn f(P, Q: Sort, p: P) -> P ∧ Q {{ ⟨p⟩ }}"), "wrong number of values");
+    refuse(&format!("{LOGIC}fn f(P, Q: Sort, h: P ∧ Q) -> P {{ let ⟨p, q, r⟩ := h; p }}"), "one constructor");
+}
+
+#[test]
 fn iff_is_a_pair_of_implications() {
     accept("fn Same(a: Nat) -> Sort { a == 1 ↔ 1 == a }
         fn there(a: Nat, h: Same(a), x: a == 1) -> 1 == a { h.fst(x) }

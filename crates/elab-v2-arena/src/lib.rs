@@ -990,9 +990,9 @@ impl<'a> Elab<'a, '_> {
     fn check_inner(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         self.a.tick(d)?;
         match &self.ast[i].kind {
-            X::Nat(n) if t != E::NAT && self.has_operators()
-                && matches!(self.ast[*n], "0" | "1") && self.a.is_ground(t) => {
-                if let Some((v, ty)) = self.operator_at(self.ast[*n], t)? {
+            X::Nat(n) if t != E::NAT && self.has_operators() && matches!(self.ast[*n], "0" | "1") => {
+                let t = self.a.zonk(t)?;
+                if self.a.is_ground(t) && let Some((v, ty)) = self.operator_at(self.ast[*n], t)? {
                     self.a.attempt(self.module, ty, t, true)?;
                     return Ok(v);
                 }
@@ -1000,6 +1000,13 @@ impl<'a> Elab<'a, '_> {
             &X::If { cond, capture, yes, no } => return self.conditional((cond, capture, yes, no), Some(t), d + 1).map(|r| r.0),
             X::Path(_) if let Some(name) = self.unbound_tactic(i)
                 && self.module.producers.contains_key(name) => return self.by_call(name, &[], t, d + 1),
+            X::Unary(s::Unary::Neg, x) if self.is_number(*x) && self.has_operators() => {
+                let t = self.a.zonk(t)?;
+                if self.a.is_ground(t) && let Some((neg, _)) = self.operator_at(operators::NEGATE, t)? {
+                    let x = self.check(*x, t, d + 1)?;
+                    return self.a.put(App(neg, x))
+                }
+            }
             X::By(block) => return self.by(*block, t, d + 1),
             X::Hole(name) => return Err(self.hole(name.map(|n| n.kind), t)),
             // This call ran before its statement.
@@ -1019,6 +1026,7 @@ impl<'a> Elab<'a, '_> {
                 let y = self.check(xs[1], b, d + 1)?;
                 return self.a.put(Pair(t, x, y));
             }
+            X::Call(h, args) if !args.is_empty() && self.unbound(*h, "AnonCtor") => return self.anonymous(args, t, d),
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "SRefl") => {
                 let goal = self.a.whnf(self.module, t, d)?;
                 let SEq(a, x, _) = self.a.get(goal) else { return Err("expected strict equality".into()) };

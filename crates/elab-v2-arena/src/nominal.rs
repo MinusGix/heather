@@ -83,6 +83,8 @@ pub(super) struct Family {
 #[derive(Clone, Copy)]
 enum Test {
     Path(s::PatId),
+    /// `⟨a, b, …⟩`, from the pattern at this position on.
+    Tuple(s::PatId, usize),
     Nat(u64),
 }
 
@@ -1115,7 +1117,7 @@ impl Elab<'_, '_> {
                     Some(Test::Nat(natural(self.ast[*n])?))
                 }
                 Pattern::Path(..) => Some(Test::Path(pat)),
-                _ => return Err("expected constructor".into()),
+                Pattern::Tuple(_) => Some(Test::Tuple(pat, 0)),
             };
             rows.push(Row { arm: i, test, columns: vec![], bindings: vec![] });
         }
@@ -1222,7 +1224,7 @@ impl Elab<'_, '_> {
                                 }
                             }
                             Pattern::Path(..) => row.columns.push((pos, Test::Path(p))),
-                            _ => return Err("expected binder or constructor".into()),
+                            Pattern::Tuple(_) => row.columns.push((pos, Test::Tuple(p, 0))),
                         }
                     }
                 }
@@ -1456,6 +1458,14 @@ impl Elab<'_, '_> {
                     ensure(path.len() == 2 && matches!(head, Global(id, _)
                         if self.module.denotes(self.ast[path[0].kind], id)),
                         "unexpected qualified constructor")?;
+                }
+                Some(Test::Tuple(pat, _)) => {
+                    let single = matches!(self.a.head_args(ty).0, Global(id, _)
+                        if self.module.families.get(&id).is_some_and(|f| f.ctors.len() == 1));
+                    if !single {
+                        let ty = self.format_local(ty, self.ctx.len());
+                        return Err(tactics::err(format!("this pattern takes a type with one constructor apart, and `{ty}` isn't one")).at(self.ast[pat].span))
+                    }
                 }
                 _ => {}
             }
@@ -1880,8 +1890,9 @@ impl Elab<'_, '_> {
                     if let Ok(i) = pending.binary_search(pos) { *pos = rebound + i; }
                 }
             }
-            let pat = match row.test {
-                Some(Test::Path(pat)) => pat,
+            let (pat, from) = match row.test {
+                Some(Test::Path(pat)) => (pat, 0),
+                Some(Test::Tuple(pat, from)) => (pat, from),
                 Some(Test::Nat(n)) => {
                     if n == 0 && name == "Zero" {
                         selected.push(row);
@@ -1896,14 +1907,28 @@ impl Elab<'_, '_> {
                     continue;
                 }
             };
-            let Pattern::Path(path, ps) = &self.ast[pat].kind else { return Err("pattern".into()) };
-            if self.ast[path.last().unwrap().kind] != name { continue }
-            let ps = ps.as_deref().unwrap_or_default();
+            let mut rest = None;
+            let ps = match &self.ast[pat].kind {
+                Pattern::Path(path, ps) => {
+                    if self.ast[path.last().unwrap().kind] != name { continue }
+                    ps.as_deref().unwrap_or_default()
+                }
+                // In `⟨x, hx, hy⟩` the last field is itself `⟨hx, hy⟩`.
+                Pattern::Tuple(ps) if fields > 0 && ps.len() - from > fields => {
+                    rest = Some((start + fields - 1, Test::Tuple(pat, from + fields - 1)));
+                    &ps[from..from + fields - 1]
+                }
+                Pattern::Tuple(ps) => {
+                    ensure(ps.len() - from == fields, "pattern arity")?;
+                    &ps[from..]
+                }
+                _ => return Err("pattern".into()),
+            };
             let arm = &matrix.arms[row.arm].kind;
             let separate = if arm.pat == pat { arm.ih.as_deref() } else { None };
             if let Some(hs) = separate {
                 ensure(ps.len() == fields && hs.len() == ih, "IH arity")?;
-            } else {
+            } else if rest.is_none() {
                 ensure(ps.len() == fields || ps.len() == fields + ih, "pattern arity")?;
             }
             // Finish specializing this field before its dependent suffix.
@@ -1925,9 +1950,11 @@ impl Elab<'_, '_> {
                             row.columns.push((start + i, Test::Path(p)));
                         }
                     }
+                    Pattern::Tuple(_) if i < fields => row.columns.push((start + i, Test::Tuple(p, 0))),
                     _ => return Err("expected binder or constructor".into()),
                 }
             }
+            row.columns.extend(rest);
             row.columns.rotate_left(pending_columns);
             selected.push(row);
         }
@@ -2115,6 +2142,39 @@ impl Elab<'_, '_> {
     }
     pub(super) fn project(&mut self, x: E, ty: E, name: &str) -> Result<(E, E)> {
         self.a.projection(self.module, x, ty, name)
+    }
+
+    /// `⟨a, b, c⟩`, a value of a type with one constructor. What is left over
+    /// for the last field builds that field in the same way.
+    pub(super) fn anonymous(&mut self, args: &[s::Node<s::Arg>], goal: E, d: usize) -> Result<E> {
+        self.a.tick(d)?;
+        let ty = self.a.whnf(self.module, goal, d)?;
+        if let Sigma(a, b) = self.a.get(ty) && args.len() > 1 {
+            let x = self.check(args[0].kind.value, a, d + 1)?;
+            let b = self.a.sub(b, x)?;
+            let y = if args.len() == 2 { self.check(args[1].kind.value, b, d + 1)? } else { self.anonymous(&args[1..], b, d + 1)? };
+            return self.a.put(Pair(goal, x, y))
+        }
+        let (head, params) = self.a.head_args(ty);
+        let family = if let Global(id, _) = head { self.module.families.get(&id) } else { None };
+        let (Global(_, ls), Some(family)) = (head, family.filter(|f| f.ctors.len() == 1 && f.indices == 0)) else {
+            let ty = self.format_local(ty, self.ctx.len());
+            return Err(tactics::err(format!("`⟨…⟩` builds a type with one constructor, and `{ty}` isn't one")))
+        };
+        let (ctor, fields) = (family.first_ctor, family.ctors[0].fields);
+        ensure(args.len() == fields || fields > 0 && args.len() > fields, "wrong number of values in `⟨…⟩`")?;
+        let mut rest = self.a.fields(self.module, ctor, ls, &params)?;
+        let head = self.a.put(Global(ctor, ls))?;
+        let mut x = self.a.apply(head, &params)?;
+        for i in 0..fields {
+            rest = self.a.whnf(self.module, rest, d)?;
+            let Pi(dom, cod) = self.a.get(rest) else { return Err("missing field".into()) };
+            let field = if i + 1 == fields && args.len() > fields { self.anonymous(&args[i..], dom, d + 1)? }
+                else { self.argument(args[i].kind.value, dom, d + 1)? };
+            x = self.a.put(App(x, field))?;
+            rest = self.a.sub(cod, field)?;
+        }
+        Ok(x)
     }
 }
 

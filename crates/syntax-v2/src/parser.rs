@@ -262,6 +262,19 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         Node { span, kind }
     }
 
+    /// The variables of `∀ x, y: A, P`, up to the comma before `P`.
+    fn quantified(&mut self, colon: &'static str) -> Parsed<Vec<Node<Param>>> {
+        let mut names = vec![self.name()?];
+        while self.eat(Comma) { names.push(self.name()?); }
+        self.need(Colon, colon)?;
+        let ty = self.type_expr()?;
+        let params = names.into_iter().map(|name| self.node(name.span.start, Param {
+            generic: false, braced: false, mode: Mode::Explicit, name, ty,
+        })).collect();
+        self.need(Comma, ", after the type of the bound variables")?;
+        Ok(params)
+    }
+
     fn head(&mut self, span: Span, text: &'static str) -> ExprId {
         let name = self.intern_name(span, text);
         self.push_node(Node { span, kind: Expr::Path(vec![name]) })
@@ -1364,29 +1377,19 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             }
             Invalid if &self.source[self.ast[self.pos].span] == "∀" => {
                 let span = self.bump().span;
-                let name = self.name()?;
-                self.need(Colon, ": after universal binder")?;
-                let ty = self.type_expr()?;
-                let param = self.node(name.span.start, Param {
-                    generic: false, braced: false, mode: Mode::Explicit, name, ty,
-                });
-                self.need(Comma, ", after universal domain")?;
-                stack.push(Frame::Binder(start, vec![param], Some(self.head(span, "Pi"))));
+                let params = self.quantified(": after universal binder")?;
+                stack.push(Frame::Binder(start, params, Some(self.head(span, "Pi"))));
                 return Ok(Operand::More);
             }
             Exists => {
                 let span = self.bump().span;
-                let name = self.name()?;
-                self.need(Colon, ": after existential binder")?;
-                let ty = self.type_expr()?;
-                let param = self.node(name.span.start, Param {
-                    generic: false, braced: false, mode: Mode::Explicit, name, ty,
-                });
-                let head = self.head(span, "Exists");
-                let arg = Node { span: self.ast[ty].span, kind: Arg { name: None, value: ty } };
-                let f = self.push(start, Expr::Generic(head, vec![arg], false));
-                self.need(Comma, ", after existential domain")?;
-                stack.push(Frame::Binder(start, vec![param], Some(f)));
+                for param in self.quantified(": after existential binder")? {
+                    let ty = param.kind.ty;
+                    let head = self.head(span, "Exists");
+                    let arg = Node { span: self.ast[ty].span, kind: Arg { name: None, value: ty } };
+                    let f = self.push(start, Expr::Generic(head, vec![arg], false));
+                    stack.push(Frame::Binder(start, vec![param], Some(f)));
+                }
                 return Ok(Operand::More);
             }
             Lt | LeftArrow if self.bind_arrow()

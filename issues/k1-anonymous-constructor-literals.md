@@ -13,14 +13,12 @@ The library writes `MkPair(a, b)`, `MkAnd(p, q)` and `MkExists(x, h)` about
 - `(a, b)` is checked against a `Sigma` only. For `Pair<A, B>` it says
   `expected Sigma`, and a pattern `(a, b)` says `expected constructor`.
 - `(a, b, c)` is `unsupported expression`.
-- `⟨a, b⟩` parses to a call of `AnonCtor` and says `define AnonCtor in scope to
-  use ⟨…⟩`.
 
 `match (a, b) { (x, y) => … }` does work, so the pattern reads as if the
 expression would too.
 
-`⟨…⟩` could select the only constructor of the expected type, flattening to
-the right, as the previous toolchain did ([[conjunction-introduction-syntax]]),
-and `(a, b)` could do the same at `Pair`. After that the library's calls can be
+`⟨a, b⟩` does work since 2026-12-22, as a value and as a pattern. It means the only
+constructor of its type and flattens to the right, as in the previous toolchain
+([[conjunction-introduction-syntax]]). `(a, b)` could do the same at `Pair`. After that the library's calls can be
 rewritten by a script: `docs/library/program-and-proof-style.md` §4 has the
 rule they fall short of.

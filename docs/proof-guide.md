@@ -13,9 +13,18 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
 - `Refl()` proves an equality whose sides compute to the same value. Nat `*`
   does not compute this way. Use `by ring`.
 - `by omega` proves linear Nat arithmetic from the hypotheses in scope.
-- `by ring` proves polynomial identities. It takes no arguments and does not
-  accept function applications such as `f(n)` as unknowns. State the identity
+- `by ring` proves polynomial identities. For `=` it takes no arguments and does
+  not accept function applications such as `f(n)` as unknowns. State the identity
   for a variable and apply it, as `sums.hthr` does.
+- `by ring` also proves `a ≈ b` when the library has `RingLaws` for `≈`. There
+  `f(n)` can be an unknown, and `by ring(h, g)` uses the equations `h` and `g`:
+  from `h: a * x ≈ 1` it proves `b * a * x ≈ b`. If it fails, it says by how much
+  the sides differ. `std::analysis::field` has such a class, `RealField`.
+- `⟨a, b, c⟩` builds a value of the one constructor its type has, such as `∃` or
+  `∧`, and `let ⟨x, hx, hy⟩ := h;` takes one apart. What is left over for the last
+  field builds that field, so `∃ x: Nat, P(x) ∧ Q(x)` takes three values. `(a, b)`
+  is for plain pairs.
+- `∀ x, y: Nat, P(x, y)` and `∃ x, y: Nat, P(x, y)` bind several names of one type.
 - `by bv_decide` proves claims about words of a known size and about single bits:
   arithmetic, masks, shifts, slices, carries, signed and unsigned comparisons. It uses
   the hypotheses in scope and shows values for a false claim. Put
