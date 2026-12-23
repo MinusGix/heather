@@ -76,6 +76,13 @@ namespace Native {
         }
     }
 
+    fn many_ways(ways: Ways()) → Bool {
+        match ways {
+            Cons(_, Cons(_, _)) => true,
+            _ => false
+        }
+    }
+
     // The words of a routine are first what the kept registers hold, then the arguments,
     // and from `out` on the results.
     struct Edges {
@@ -109,16 +116,28 @@ namespace Native {
         slots: Nat
     }
 
-    fn finish_with(p: Plan, x: Edges, picked: Picked) → Finished {
+    fn clear_of(p: Nat, ps: List<Nat>) → Bool {
+        match ps {
+            Nil => true,
+            Cons(q, _) with (rest) => and_then(Bool::not(same(p, q)), rest)
+        }
+    }
+
+    // There are places for all arguments and results, and `rax` is free for saying which
+    // way the routine returned.
+    fn has_places(v: Convention, params: List<Ty>, ways: Ways()) → Bool { and_then(leb(after_params(params)(0), len(v.args)), and_then(leb(most_words(ways), len(v.results)), and_then(clear_of(0, v.kept), way(many_ways(ways), clear_of(0, v.results), true)))) }
+
+    fn finish_with(p: Plan, v: Convention, params: List<Ty>, ways: Ways(), picked: Picked) → Finished {
+        let x = edges(v, params, ways);
         let n = plan_slots(p)(0);
         let done = assign(n, picked.code)(p, x.ends, x.start);
-        Finished::mk(and_then(picked.ok, done.ok), picked.code, done.code, n)
+        Finished::mk(and_then(has_places(v, params, ways), and_then(picked.ok, done.ok)), picked.code, done.code, n)
     }
 
     fn finish(v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Finished {
         let x = edges(v, params, ways);
         let picked = select_all(x, params, ways, code);
-        finish_with(plan_flow(picked.code)(|l| wanted(x.ends(l))).given_(x.ends).plan(x.start), x, picked)
+        finish_with(plan_flow(picked.code)(|l| wanted(x.ends(l))).given_(x.ends).plan(x.start), v, params, ways, picked)
     }
 
     // ## Bytes
@@ -126,13 +145,6 @@ namespace Native {
 
     // The end of the routine for each way to return.
     fn return_code(n: Nat, many: Bool, k: Nat) → List<Instr> { append(way(many, [Instr::move(Move::mov(Size::b32, TwoOperands::reg(Reg::low(Size::b32, Gpr::rax), RegMemImm::imm(BitVec::ofNat(k)))))], Nil), append(stack_by(AluOp::add, n), [Asm::ret])) }
-
-    fn many_ways(ways: Ways()) → Bool {
-        match ways {
-            Cons(_, Cons(_, _)) => true,
-            _ => false
-        }
-    }
 
     // The returns from way `k` on, for this many ways.
     fn returns(n: Nat, many: Bool, count: Nat) → Nat → List<List<AsmLine>> {
