@@ -171,31 +171,31 @@ namespace Native {
     }
 
     // ## Each routine
-    struct Made {
+    struct Built {
         ok: Bool,
         f: Routine,
         done: Finished,
         calls: List<Routine>
     }
 
-    fn not_made → Made { Made::mk(false, Routine::mk(0, Nil, Nil), Finished::mk(false, Native::Flow::go(0), Native::Flow::go(0), 0), Nil) }
+    fn not_built → Built { Built::mk(false, Routine::mk(0, Nil, Nil), Finished::mk(false, Native::Flow::go(0), Native::Flow::go(0), 0), Nil) }
 
     // The word code of a routine.
-    fn pick(conv: Routine → Convention, sums: Routine → Summary, x: Part) → Picked { select_all(sums, changing((sums(x.f)).wrote), edges(conv(x.f), x.f.params, x.f.ways), x.f.params, x.f.ways, x.code) }
+    fn pick_code(conv: Routine → Convention, sums: Routine → Summary, x: Part) → Picked { select_all(sums, changing((sums(x.f)).wrote), edges(conv(x.f), x.f.params, x.f.ways), x.f.params, x.f.ways, x.code) }
 
-    fn finish(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, x: Part) → Finished { finish_with(conv, plans(x, pick(conv, sums, x)), conv(x.f), x.f.params, x.f.ways, pick(conv, sums, x)) }
+    fn finish(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, x: Part) → Finished { finish_with(conv, plans(x, pick_code(conv, sums, x)), conv(x.f), x.f.params, x.f.ways, pick_code(conv, sums, x)) }
 
     // The tests that belong to one routine: its plan, its convention, that it changes and
     // gives back what its callers think, and that its slots are less than 2 GiB.
-    fn made_ok(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, x: Part) → Bool {
+    fn built_ok(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, x: Part) → Bool {
         let it := sums(x.f);
         let done := finish(conv, sums, plans, x);
-        and_then(done.ok, and_then(of_regs(conv(x.f)), and_then(all_may(changing(it.wrote), (pick(conv, sums, x)).wrote), and_then(same_backs(len(x.f.ways))(back_areas(sums, conv(x.f), x.f.params, x.f.ways, x.code), it.back), leb(Succ(8 * done.slots), pow(2, 31))))))
+        and_then(done.ok, and_then(of_regs(conv(x.f)), and_then(all_may(changing(it.wrote), (pick_code(conv, sums, x)).wrote), and_then(same_backs(len(x.f.ways))(back_areas(sums, conv(x.f), x.f.params, x.f.ways, x.code), it.back), leb(Succ(8 * done.slots), pow(2, 31))))))
     }
 
-    fn make(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, x: Part) → Made { Made::mk(made_ok(conv, sums, plans, x), x.f, finish(conv, sums, plans, x), calls_in(x.code)) }
+    fn build(conv: Routine → Convention, sums: Routine → Summary, plans: Part → Picked → Plan, x: Part) → Built { Built::mk(built_ok(conv, sums, plans, x), x.f, finish(conv, sums, plans, x), calls_in(x.code)) }
 
-    fn all_made(ms: List<Made>) → Bool {
+    fn all_built(ms: List<Built>) → Bool {
         match ms {
             Nil => true,
             Cons(m, _) with (rest) => and_then(m.ok, rest)
@@ -203,30 +203,30 @@ namespace Native {
     }
 
     // ## The whole program
-    fn made_size(m: Made) → Nat { routine_size(m.done, m.f.ways) }
+    fn built_size(m: Built) → Nat { routine_size(m.done, m.f.ways) }
 
     // Where the routine with this number starts, when the first one is at `at_`.
-    fn start_from(ms: List<Made>) → Nat → Nat → Nat {
+    fn start_from(ms: List<Built>) → Nat → Nat → Nat {
         match ms {
             Nil => λ at_ _ => at_,
             Cons(m, _) with (rest) => λ at_ i => match i {
                 Zero => at_,
-                Succ(i) => rest(at_ + made_size(m), i)
+                Succ(i) => rest(at_ + built_size(m), i)
             }
         }
     }
 
     // The routines one after another. `to` says where each one is.
-    fn lines_from(to: Routine → Nat, ms: List<Made>) → Nat → List<AsmLine> {
+    fn lines_from(to: Routine → Nat, ms: List<Built>) → Nat → List<AsmLine> {
         match ms {
             Nil => λ _ => Nil,
-            Cons(m, _) with (rest) => λ at_ => append(routine_lines(Site::mk(at_, to), m.done, m.f.ways), rest(at_ + made_size(m)))
+            Cons(m, _) with (rest) => λ at_ => append(routine_lines(Site::mk(at_, to), m.done, m.f.ways), rest(at_ + built_size(m)))
         }
     }
 
-    fn made_at(parts: List<Part>, ms: List<Made>, f: Routine) → Made { if_there(nth(ms, part_number(parts)(f)), not_made) }
+    fn built_at(parts: List<Part>, ms: List<Built>, f: Routine) → Built { if_there(nth(ms, part_number(parts)(f)), not_built) }
 
-    fn layout_of(conv: Routine → Convention, sums: Routine → Summary, parts: List<Part>, ms: List<Made>) → Layout { Layout::mk(conv, sums, λ f => (made_at(parts, ms, f)).done.slots, λ f => start_from(ms)(0, part_number(parts)(f))) }
+    fn layout_of(conv: Routine → Convention, sums: Routine → Summary, parts: List<Part>, ms: List<Built>) → Layout { Layout::mk(conv, sums, λ f => (built_at(parts, ms, f)).done.slots, λ f => start_from(ms)(0, part_number(parts)(f))) }
 
     // What the compiler makes of a program. If `ok` is false, a test didn't pass, and the
     // bytes mean nothing.
@@ -246,10 +246,10 @@ namespace Native {
     // plan may come from anywhere.
     fn compile_with(target: Target, conv: Routine → Convention, plans: Part → Picked → Plan, parts: List<Part>) → Compiled {
         let sums := sums_from(parts, summaries(conv, parts));
-        let ms := map(parts, make(conv, sums, plans));
+        let ms := map(parts, build(conv, sums, plans));
         let layout := layout_of(conv, sums, parts, ms);
         let lines := lines_from(layout.start, ms)(0);
-        Compiled::mk(and_then(all_made(ms), well_encoded(target, lines)), target, bytes_of_lines(lines), layout, λ f => (made_at(parts, ms, f)).calls)
+        Compiled::mk(and_then(all_built(ms), well_encoded(target, lines)), target, bytes_of_lines(lines), layout, λ f => (built_at(parts, ms, f)).calls)
     }
 
     // Our own choice of registers.

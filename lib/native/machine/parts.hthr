@@ -102,7 +102,7 @@ namespace Native {
         }
     }
 
-    theorem place_right(parts: List<Part>, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), h: program_of(parts)(f) = Some(c)): nth(parts, part_number(parts)(f)) = Some(Part::mk(f, c)) {
+    theorem part_right(parts: List<Part>, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), h: program_of(parts)(f) = Some(c)): nth(parts, part_number(parts)(f)) = Some(Part::mk(f, c)) {
         match parts generalizing (h) {
             Nil => false_elim(none_is_some(_, h)),
             Cons(x, parts) with (ih) => {
