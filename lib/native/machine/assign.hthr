@@ -572,7 +572,7 @@ namespace Native {
             Nil => λ s ok mem h => h,
             Cons(i, is_) with (ih) => λ s ok mem h => {
                 let b := both_true(_, _, ok);
-                ((b.fst, mem.fst), λ u step => eq_subst_l(Ends(machine(f), run_all(is_, rest))(Q), step, ih(_, b.snd, mem.snd, h)))
+                ((b.fst, mem.fst), ih(_, b.snd, mem.snd, h))
             }
         }
     }
@@ -619,7 +619,7 @@ namespace Native {
                 lost => not_ok(ok)
             },
             run(i, _) with (rest) => λ Q w h p ends hs s ok k mem => match p generalizing (ok) {
-                run(cs, xs, d, p) => made_right(f, copies(cs)(hs), _, _, w, s, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => made_right(f, make(i, xs, d, copies(cs)(hs).know), _, _, word_after(i, w), t, ok, λ ok => make_right(f, i, xs, d, copies(cs)(hs).know, w, t, ok, h.fst, k, mem), λ ok t k mem => rest(Q, word_after(i, w), h.snd(_, Refl()), p, ends, _, t, ok, k, mem))),
+                run(cs, xs, d, p) => made_right(f, copies(cs)(hs), _, _, w, s, ok, λ ok => copies_right(f, cs, w)(hs, s, ok, k, mem), λ ok t k mem => made_right(f, make(i, xs, d, copies(cs)(hs).know), _, _, word_after(i, w), t, ok, λ ok => make_right(f, i, xs, d, copies(cs)(hs).know, w, t, ok, h.fst, k, mem), λ ok t k mem => rest(Q, word_after(i, w), h.snd, p, ends, _, t, ok, k, mem))),
                 go(_) => not_ok(ok),
                 branch(_, _, _, _) => not_ok(ok),
                 block(_, _, _) => not_ok(ok),

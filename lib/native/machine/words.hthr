@@ -153,7 +153,7 @@ namespace Native {
 
     // Word code runs on the same kind of machine as the instructions. The frame only
     // says which memory isn't the program's.
-    fn word_machine({ own: Rights }, f: Frame(own)) → Machine<WordIns, Ask, Mach> { Machine::mk(λ i s => WordFine(f, i, s), λ i s t => t = word_after(i, s), λ q s b => ask_holds(q, s) = b) }
+    fn word_machine({ own: Rights }, f: Frame(own)) → Machine<WordIns, Ask, Mach> { Machine::mk(λ i s Q => Pair<WordFine(f, i, s), Q(word_after(i, s))>, λ i s P Q h r => (r.fst, h(_, r.snd)), λ q s b => ask_holds(q, s) = b) }
 
     // ## Operands in places
     // The same operation with the operand at each position given by `at_`.
