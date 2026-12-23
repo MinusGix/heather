@@ -1209,6 +1209,11 @@ fn matching_says_what_the_holes_must_agree_with() {
     let double = |x: Expr| ElimNat(lam(nat(), nat()), zero(), lam(nat(), lam(nat(), succ(succ(var(0))))), x).expr();
     assert_eq!(ask(&one, &[0], double(var(0)), lit(4)), Some(vec![(0, double(var(0)), lit(4))]));
     assert_eq!(ask(&[nat(), nat()], &[0], double(var(0)), lit(4)), None);
+    // Any two terms of this type are equal, and the hole still gets one.
+    let some = MkSquash(nat(), lit(3)).expr();
+    let squash = [Squash(nat()).expr()];
+    assert_eq!(ask(&squash, &[0], var(0), some.clone()), Some(vec![(0, var(0), some.clone())]));
+    assert_eq!(ask(&squash, &[], var(0), some), Some(vec![]));
 }
 
 /// A pair that waits for a hole is refused inside an attempt to compare two

@@ -145,3 +145,76 @@ fn recursion_too_deep() {
     assert_eq!(insert(&mut Arena::new(true), &d, 1 << 34), Err(Error::Depth));
     assert_eq!(Env::default().add(&d, 1 << 34).err(), Some(Error::Depth));
 }
+
+/// A loop that never ends, and keeps something new in every round.
+#[test]
+#[ignore = "fills 2 GB"]
+fn memory_runs_out() {
+    let arrow = || pi(nat(), nat());
+    let next = rec(lit(1), lit(1), v(0));
+    let step = lam(nat(), lam(arrow(), lam(nat(), v(1).app(next))));
+    let rounds = ElimNat(lam(nat(), arrow()), lam(nat(), v(0)), step, lit(1 << 40)).expr().app(lit(0));
+    let (ty, proof) = eq(rounds, lit(1));
+    assert_eq!(insert(&mut Arena::new(true), &theorem(ty, proof), 1 << 34), Err(Error::Overflow));
+}
+
+/// Two calls are compared by their arguments first, with a share of the steps.
+/// When those run out, the answer is still open: it must not become a yes, and
+/// comparing them in full can still find one.
+#[test]
+fn an_attempt_that_runs_out_decides_nothing() {
+    let mut db = Arena::new(true);
+    let mut small = Env::default();
+    for d in [def(pi(nat(), nat()), lam(nat(), v(0))), def(pi(nat(), nat()), lam(nat(), lit(7)))] {
+        insert(&mut db, &d, GAS).unwrap();
+        small.add(&d, GAS).unwrap();
+    }
+    // `out`, after counting down from `n` and looking at every answer.
+    let slow = |n: u64, out: u64| rec(lit(0), rec(lit(out), lit(out), v(0)), lit(n));
+    let mut most = 0;
+    for gas in (1..60).map(|k| k * 5_000) {
+        let claim = |f: u32, a: Expr, b: Expr| {
+            let (ty, proof) = eq(con(f).app(a), con(f).app(b));
+            insert(&mut db.copy(), &theorem(ty, proof), gas).map(|_| ())
+        };
+        // The first ignores what it isn't asked for, the second never holds.
+        let (id, constant) = (0, 1);
+        let same = claim(id, slow(1000, 1), slow(1001, 1));
+        assert!(matches!(same, Ok(()) | Err(Error::Fuel)), "{gas}: {same:?}");
+        assert!(matches!(claim(constant, slow(1000, 1), slow(1000, 2)), Ok(()) | Err(Error::Fuel)), "{gas}");
+        let other = claim(id, slow(1000, 1), slow(1000, 2));
+        assert!(matches!(other, Err(Error::Mismatch | Error::Fuel)), "{gas}: {other:?}");
+        most += usize::from(other == Err(Error::Mismatch));
+    }
+    assert!(most > 10, "{most}");
+}
+
+/// A term of another arena, by its ID, is refused where it is outside this one.
+#[test]
+fn terms_of_another_arena() {
+    use k1_arena::check::{CoIndDecl, CtorDecl, FieldDecl::{self, Plain, Rec}, IndBlock, IndDecl};
+    use k1::LevelExpr as L;
+    let mut other = Arena::new(false);
+    for i in 0..100 { other.literal(i).unwrap(); }
+    let bad = other.literal(100).unwrap();
+    let ind = |params, indices, fields: Vec<FieldDecl>, result_indices| IndBlock { eta: false, univ_params: 0, params,
+        members: vec![IndDecl { indices, sort: L::zero(), ctors: vec![CtorDecl { fields, result_indices }] }] };
+    let co = |params, indices, fields| CoIndDecl { univ_params: 0, params, indices, sort: L::zero(), fields };
+    let within = |tele, indices| Rec { member: 0, tele, indices };
+    let db = Arena::new(true);
+    for (i, b) in [ind(vec![bad], vec![], vec![], vec![]), ind(vec![], vec![bad], vec![], vec![]), ind(vec![], vec![], vec![Plain(bad)], vec![]),
+        ind(vec![], vec![], vec![within(vec![bad], vec![])], vec![]), ind(vec![], vec![], vec![within(vec![], vec![bad])], vec![]),
+        ind(vec![], vec![], vec![], vec![bad])].iter().enumerate() {
+        assert_eq!(db.copy().add_ind(b, GAS), Err(Error::InvalidBlock), "{i}");
+    }
+    for (i, b) in [co(vec![bad], vec![], vec![]), co(vec![], vec![bad], vec![]), co(vec![], vec![], vec![Plain(bad)]),
+        co(vec![], vec![], vec![within(vec![bad], vec![])]), co(vec![], vec![], vec![within(vec![], vec![bad])])].iter().enumerate() {
+        assert_eq!(db.copy().add_coind(b, GAS), Err(Error::InvalidBlock), "{i}");
+    }
+    assert_eq!(db.copy().whnf(0, bad, GAS), Err(Error::InvalidBlock));
+    let mut mine = db.copy();
+    let zero = mine.literal(0).unwrap();
+    assert_eq!(mine.whnf_in(0, &[bad], zero, GAS), Err(Error::InvalidBlock));
+    assert_eq!(mine.whnf_in(0, &[zero], zero, GAS), Err(Error::Mismatch));
+    assert_eq!(mine.def_eq(0, zero, bad, GAS), Err(Error::InvalidBlock));
+}
