@@ -90,7 +90,10 @@ impl Elab<'_, '_> {
     /// The same, with these names for the context, innermost last.
     pub(super) fn format_named(&mut self, t: E, names: Vec<String>, length: usize) -> String {
         let t = self.a.zonk(t).unwrap_or(t);
-        Printer::new(self.module, self.a, Some(self.ast), names).show(t, length)
+        let t = self.a.beta_inside(t, &mut HashMap::default(), 0).unwrap_or(t);
+        let mut printer = Printer::new(self.module, self.a, Some(self.ast), names);
+        printer.message = true;
+        printer.show(t, length)
     }
 
     /// Two terms that differ. Where their texts don't, a hidden argument does,
@@ -178,11 +181,13 @@ pub(super) struct Printer<'a> {
     max: usize,
     /// Show the hidden arguments too.
     full: bool,
+    /// For a message: `f * g` for `λ x => f(x) * g(x)`, and `x - y` for `x + -y`.
+    message: bool,
 }
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, types: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, meanings: None, left: 0, deep: 0, max: 0, full: false }
+        Self { m, a, ast, scope, types: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -278,7 +283,15 @@ impl<'a> Printer<'a> {
             Snd(p) => format!("{}.snd", self.term(p, ATOM, false)),
             Pi(a, b) => return self.arrow(t, a, b),
             Sigma(a, b) => return self.sigma(t, a, b),
-            Lam(..) => return (0, self.lambda(t, known)),
+            Lam(_, body) => {
+                if self.message && let Some((op, _)) = self.operation(body) && !matches!(op, "0" | "1") && self.by_points(body) {
+                    self.scope.push("_".into());
+                    let text = self.pointwise(body);
+                    self.scope.pop();
+                    return text
+                }
+                return (0, self.lambda(t, known))
+            }
             ElimNat(motive, base, step, x) => return self.number_match([motive, base, step, x], known),
             Global(..) | Rec(..) | App(..) => return self.spine(t, known),
         };
@@ -425,6 +438,39 @@ impl<'a> Printer<'a> {
         (ATOM, format!("Sigma(|{name}: {domain}| {body})"))
     }
 
+    /// Whether the body of a function is operators on functions at its argument,
+    /// and on values that don't mention it.
+    fn by_points(&mut self, body: E) -> bool {
+        if !self.mentions(body, 0) { return true }
+        if let App(f, x) = self.a.get(body) && self.a.get(x) == Var(0) && !self.mentions(f, 0) { return true }
+        match self.operation(body) {
+            Some(("+" | "-" | "*" | "/" | "%", given)) => given.into_iter().all(|x| self.by_points(x)),
+            _ => false,
+        }
+    }
+
+    fn pointwise(&mut self, body: E) -> (u8, String) {
+        if self.mentions(body, 0) {
+            if let App(f, x) = self.a.get(body) && self.a.get(x) == Var(0) && !self.mentions(f, 0) { return (ATOM, self.term(f, ATOM, false)) }
+            if let Some((op, given)) = self.operation(body) {
+                let (op, given) = self.difference(op, given);
+                let (own, l, r) = if given.len() == 1 { (PREFIX, PREFIX, PREFIX) } else { powers(op) };
+                let texts: Vec<_> = given.into_iter().zip([l, r]).map(|(x, level)| {
+                    let (own, text) = self.pointwise(x);
+                    if own < level { format!("({text})") } else { text }
+                }).collect();
+                return (own, if let [x] = &texts[..] { format!("{op}{x}") } else { texts.join(&format!(" {op} ")) })
+            }
+        }
+        (ATOM, self.term(body, ATOM, true))
+    }
+
+    /// `x - y` for `x + -y`.
+    fn difference(&mut self, op: &'static str, given: Vec<E>) -> (&'static str, Vec<E>) {
+        if self.message && op == "+" && let [x, y] = given[..] && let Some(("-", ys)) = self.operation(y) && let [y] = ys[..] { return ("-", vec![x, y]) }
+        (op, given)
+    }
+
     fn lambda(&mut self, mut t: E, known: bool) -> String {
         let start = self.scope.len();
         let mut binders = vec![];
@@ -469,6 +515,7 @@ impl<'a> Printer<'a> {
         if let Some((op, args)) = self.operation(t)
             && (known || !args.is_empty())
         {
+            let (op, args) = self.difference(op, args);
             return self.infix(op, &args);
         }
         let (head, args) = self.a.head_args(t);
@@ -1343,4 +1390,20 @@ fn escaped(codes: &[u32], quote: char, bytes: bool, most: usize) -> String {
     text.push(quote);
     if codes.len() > most { text += " ++ …" }
     text
+}
+
+impl Arena {
+    /// Apply every function that is written out where it is called.
+    fn beta_inside(&mut self, x: E, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
+        if let Some(&y) = memo.get(&x) { return Ok(y) }
+        self.tick(d)?;
+        let node = self.get(x).map(|c, _| self.beta_inside(c, memo, d + 1))?;
+        let mut y = self.put(node)?;
+        if let App(f, _) = node && matches!(self.get(f), Lam(..)) {
+            let done = self.beta(y)?;
+            y = self.beta_inside(done, memo, d + 1)?;
+        }
+        memo.insert(x, y);
+        Ok(y)
+    }
 }

@@ -255,15 +255,24 @@ impl Elab<'_, '_> {
         };
         let decorated = explicit || levels.is_some();
         let mut receiver = None;
+        let mut slot = None;
         let mut global = None;
         let (with_carrier, mut types) = (std::cell::OnceCell::new(), types);
         let named = args.iter().any(|a| a.kind.name.is_some());
         let (mut x, mut t) = match &self.ast[h].kind {
             X::Project(obj, f) => {
-                let (mut v, ty) = self.infer(*obj, d)?;
-                let mut ty = self.a.whnf(self.module, ty, d)?;
                 let field = self.ast[f.kind];
+                let (mut v, written) = self.before_dot(*obj, d)?;
+                let found = self.named_method(written, field, d)?;
+                let mut ty = if found.is_some() { written } else { self.a.whnf(self.module, written, d)? };
                 let mut bound = false;
+                if let Some(methods::Method { id, ty, slot: at }) = found {
+                    self.may_change(whole, id)?;
+                    slot = Some(at);
+                    receiver = Some((v, ty));
+                    global = Some(id);
+                    self.global(id, levels)?
+                } else {
                 if matches!(self.a.get(ty), Sort(_)) && matches!(self.a.get(v), Var(_))
                     && let Some(pair) = self.bound_receiver(v, field)? {
                     (v, ty) = pair;
@@ -297,7 +306,7 @@ impl Elab<'_, '_> {
                 let receiver_type = if let Global(id, _) = head { Some(id) } else { None };
                 let owner = match head {
                     Global(id, _) => {
-                        let family = self.module.families.get(&id).ok_or("unknown receiver")?;
+                        let Some(family) = self.module.families.get(&id) else { return Err(self.no_method((v, written), field).at(f.span)) };
                         if family.projections.iter().any(|s| s == field) {
                             ensure(!decorated, "expected global")?;
                             return self.field_call((v, ty), field, args, types, d);
@@ -312,7 +321,7 @@ impl Elab<'_, '_> {
                     }
                     Nat => "Nat",
                     Squash(_) => "Squash",
-                    _ => return Err("unknown observation or method".into()),
+                    _ => return Err(self.no_method((v, written), field).at(f.span)),
                 };
                 let key = format!("{owner}::{field}");
                 let id = self.module.method(receiver_type, &key).ok_or_else(|| self.module.ambiguity(&key)
@@ -325,9 +334,11 @@ impl Elab<'_, '_> {
                     types = with_carrier.get_or_init(|| [&[first], types].concat());
                 } else {
                     receiver = Some((v, ty));
+                    slot = receiver_type.and_then(|owner| self.module.receiver_slot(id, owner));
                 }
                 global = Some(id);
                 self.global(id, levels)?
+                }
             }
             &X::Known(id) => {
                 global = Some(id);
@@ -515,7 +526,7 @@ impl Elab<'_, '_> {
             if inputs.len() == 0 { self.aim_at(t, aim)?; }
             return self.positional(x, t, inputs.as_slice(), &[], d);
         }
-        let (x, t) = self.arrange((x, t), receiver, (types, args), defaults.map(Vec::as_slice), aim.is_some(), h, d)?;
+        let (x, t) = self.arrange((x, t), receiver.map(|r| (r, slot)), (types, args), defaults.map(Vec::as_slice), aim.is_some(), h, d)?;
         self.aim_at(t, aim)?;
         Ok((x, t))
     }
@@ -675,7 +686,7 @@ impl Elab<'_, '_> {
     fn arrange(
         &mut self,
         (mut x, mut t): (E, E),
-        mut receiver: Option<(E, E)>,
+        mut receiver: Option<((E, E), Option<usize>)>,
         (types, args): (&[s::Node<s::Arg>], &[s::Node<s::Arg>]),
         defaults: Option<&[defaults::DefaultArg]>,
         late: bool,
@@ -745,13 +756,18 @@ impl Elab<'_, '_> {
                 self.defer(a)?
             } else if mode == Mode::Implicit {
                 self.implicit(a)?
-            } else if let Some((v, ty)) = receiver.take() {
+            } else if let Some(((v, ty), _)) = receiver.take_if(|r| r.1.is_none_or(|at| at == i)) {
                 self.equate(ty, a)?;
                 v
             } else if let Some(arg) = args.next() {
                 if late { self.leave(arg.kind.value, (a, b), d)? } else { self.argument(arg.kind.value, (a, b), d)? }
             } else if let Some(tactic) = tactic {
                 self.proved_later(at, (a, b), tactic.into())?
+            } else if value.is_none() && receiver.is_some() && self.proving {
+                // What stands before the receiver is found by matching, or in scope.
+                let hole = self.implicit(a)?;
+                self.leave_open(at, a, hole, true, None);
+                hole
             } else {
                 let default = self.a.import(self.module, value.ok_or("missing argument")?, ls, d)?;
                 self.a.apply(default, &prefix)?

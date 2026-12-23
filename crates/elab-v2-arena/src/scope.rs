@@ -337,7 +337,9 @@ impl Elab<'_, '_> {
         }
         (*self.ctx, self.lets) = (kept, lets);
         found.into_iter().map(|(name, value, ty, by)| {
-            Ok(Known { name, value: self.a.shift(value, by)?, ty: self.a.shift(ty, by)? })
+            // What comes out of `∃ m, P(m)` has the type `(λ m => P(m))(m)`.
+            let ty = self.a.shift(ty, by)?;
+            Ok(Known { name, value: self.a.shift(value, by)?, ty: self.a.beta(ty)? })
         }).collect()
     }
 
@@ -457,15 +459,10 @@ impl Elab<'_, '_> {
 
     /// `K.half_pos` where `0 < half(x)` is expected: give a theorem the
     /// arguments that it still takes. Tells whether there were any.
-    pub(super) fn with_rest(&mut self, i: Index, goal: E, (mut x, mut ty): (E, E), d: usize) -> Result<(E, E)> {
+    pub(super) fn with_rest(&mut self, i: Index, goal: E, (x, ty): (E, E), d: usize) -> Result<(E, E)> {
         if self.open_holes || !matches!(self.ast[i].kind, X::Path(_) | X::Project(..) | X::Call(..)) { return Ok((x, ty)) }
         if !matches!(self.a.get(self.a.solved(ty)), Pi(..)) { return Ok((x, ty)) }
-        // `len` never means `len(_)`.
-        if let Global(id, _) = self.a.head_of(x) {
-            let m = self.module;
-            if m.families.contains_key(&id) || m.built_by(id).is_some()
-                || !m.observations.contains_key(&id) && matches!(m.definitions.get(id as usize), Some(Some(_))) { return Ok((x, ty)) }
-        }
+        if !self.leaves_out(x) { return Ok((x, ty)) }
         let written = self.a.solved(goal);
         if matches!(self.a.get(written), Pi(..)) { return Ok((x, ty)) }
         let shape = self.a.whnf(self.module, goal, d)?;
@@ -474,6 +471,19 @@ impl Elab<'_, '_> {
         if !self.says_something(goal)? { return Ok((x, ty)) }
         // A name can stand for a function too, so try that first.
         if matches!(self.a.get(shape), Pi(..)) && self.peeked(|el| Ok(el.equate(ty, goal).is_ok()))? { return Ok((x, ty)) }
+        self.fill_rest(i, (x, ty))
+    }
+
+    /// Whether this may stand for a call of it: `len` never means `len(_)`.
+    pub(super) fn leaves_out(&self, x: E) -> bool {
+        let Global(id, _) = self.a.head_of(x) else { return true };
+        let m = self.module;
+        !(m.families.contains_key(&id) || m.built_by(id).is_some()
+            || !m.observations.contains_key(&id) && matches!(m.definitions.get(id as usize), Some(Some(_))))
+    }
+
+    /// Give a theorem the arguments that it still takes, to be found in scope.
+    pub(super) fn fill_rest(&mut self, i: Index, (mut x, mut ty): (E, E)) -> Result<(E, E)> {
         ty = self.a.zonk(ty)?;
         let (head, given) = self.a.head_args(x);
         let tactics = if let Global(id, _) = head { self.module.defaults.get(&id) } else { None };
