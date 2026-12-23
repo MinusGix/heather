@@ -522,7 +522,18 @@ struct Import<'a> {
     segment: &'a Segment,
     roots: std::ops::Range<usize>,
     rows: Vec<usize>,
+    /// Rows that it would have too, if another import didn't have them already.
+    dropped: Vec<usize>,
     phase: u8,
+}
+impl Import<'_> {
+    fn new<'a>(unit: &'a Unit<'a>, segment: &'a Segment, roots: std::ops::Range<usize>, rows: std::ops::Range<usize>, phase: u8) -> Import<'a> {
+        Import { unit, segment, roots, rows: rows.collect(), dropped: vec![], phase }
+    }
+    fn range(&self) -> std::ops::Range<usize> {
+        let ends = |f: fn(&[usize]) -> Option<&usize>| [f(&self.rows), f(&self.dropped)].into_iter().flatten().copied();
+        ends(|rows| rows.first()).min().unwrap_or(0)..ends(|rows| rows.last()).max().map_or(0, |i| i + 1)
+    }
 }
 
 // Before either installation, + elaborates to structural recursion. Order
@@ -542,7 +553,7 @@ fn imports<'a>(unit: &'a Unit<'a>, segment: &'a Segment, plan: &mut Vec<Import<'
         }
         if new != phase {
             if first != root {
-                plan.push(Import { unit, segment, roots: first..root, rows: (start..before).collect(), phase });
+                plan.push(Import::new(unit, segment, first..root, start..before, phase));
             }
             first = root;
             start = before;
@@ -550,7 +561,7 @@ fn imports<'a>(unit: &'a Unit<'a>, segment: &'a Segment, plan: &mut Vec<Import<'
         }
         row += width;
     }
-    plan.push(Import { unit, segment, roots: first..unit.widths.len(), rows: (start..row).collect(), phase });
+    plan.push(Import::new(unit, segment, first..unit.widths.len(), start..row, phase));
 }
 
 fn phase_of(name: &str) -> u8 {
@@ -866,7 +877,7 @@ fn canonical_hash(slots: &[Symbol],
 
 /// Part of every key in the cache. It changes when the elaborator may
 /// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules10/elab58";
+const KEY: &[u8] = b"K1DB/modules11/elab58";
 
 /// The files of a project. Each is parsed when it is first needed.
 struct Project<'a>(BTreeMap<String, File<'a>>);
@@ -1004,7 +1015,9 @@ fn import_plan<'a>(order: &[String], project: &'a Project<'_>, done: &'a impl Fi
         let seg = part.segment;
         part.rows.retain(|&i| {
             let name = &seg.declarations()[i].name;
-            !name.starts_with('#') || helpers.insert(name)
+            let new = !name.starts_with('#') || helpers.insert(name);
+            if !new { part.dropped.push(i) }
+            new
         });
         slots.extend(part.rows.iter().map(|&i| *seg.local_symbol(i)));
     }
@@ -1036,6 +1049,8 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
         }
     }
     let (slots, deps) = import_plan(&order, project, done)?;
+    context.extend((deps.len() as u64).to_le_bytes());
+    for part in &deps { part.segment.offer(part.range(), &part.dropped, &mut context); }
     // Ordinary flat imports have no implicit registrations, generated
     // blocks or default arguments. Pin only the rows consulted by the
     // consumer. Keep aggregate dependencies for changes in a forwarded

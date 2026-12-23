@@ -40,6 +40,7 @@ pub struct Segment {
     pub(super) hidden: HashSet<Symbol>,
     pub(super) scope: Option<HashSet<Symbol>>,
     rows: Vec<Signature>,
+    names: OnceLock<Hash>,
     pub(super) blocks: BTreeMap<usize, Decl>,
     interface: Hash,
     // Packed one-axiom envelopes for direct replay, independent of Signature.ty.
@@ -55,6 +56,34 @@ impl Segment {
         &self.slots[self.slots.len() - self.rows.len() + i]
     }
     pub(super) fn import_count(&self) -> usize { self.slots.len() - self.rows.len() }
+    /// Its own rows that are instances, in order.
+    fn instance_rows(&self) -> BTreeSet<usize> {
+        self.registry_delta.instances.iter().filter_map(|r| (r.decl_id as usize).checked_sub(self.import_count())).collect()
+    }
+    /// The part of an importer's key for the names that it gets from here: the
+    /// rows in `range` without the `dropped` ones. Its instances don't count.
+    /// Those have hashes for each class, so that one more changes only the
+    /// modules that look for it.
+    pub(super) fn offer(&self, range: std::ops::Range<usize>, dropped: &[usize], context: &mut Vec<u8>) {
+        let instances = self.instance_rows();
+        // One hash for all of them, or every importer would read every name
+        // that it can see.
+        context.extend(self.names.get_or_init(|| {
+            let mut all = Vec::new();
+            for i in (0..self.rows.len()).filter(|i| !instances.contains(i)) {
+                let sym = self.local_symbol(i);
+                field(&mut all, sym.module.as_bytes());
+                field(&mut all, sym.name.as_bytes());
+            }
+            digest(&all)
+        }));
+        let mut place = |i: usize| context.extend(((i - instances.range(..i).count()) as u64).to_le_bytes());
+        place(range.start);
+        place(range.end);
+        let dropped: Vec<_> = dropped.iter().filter(|i| !instances.contains(i)).collect();
+        for &&i in &dropped { place(i); }
+        context.extend((dropped.len() as u64).to_le_bytes());
+    }
     /// Everything here that importers see, except for its proofs and for what
     /// its own imports offer.
     pub(super) fn outline(&self) -> Vec<u8> {
@@ -459,22 +488,14 @@ fn rebase(seg: &Segment, imports: &[Symbol], layout: Vec<u8>) -> Result<Compiled
     Ok(Compiled { output, layout, delta, reads: seg.registry_reads.clone(), touched: None, restarts: 0 })
 }
 
-pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: Vec<u8>,
+pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<u8>,
     slots: Vec<Symbol>, (dependencies, imports, targets): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>),
     compile: impl FnOnce(&[Symbol], &RegistryView) -> Result<(Compiled, Module)>)
     -> Result<(Segment, Option<Module>)>
 {
     let reading = trace::phase("read cache");
-    context.extend(((slots.len() - imports.instances.len()) as u64).to_le_bytes());
-    for (i, sym) in slots.iter().enumerate() {
-        if imports.instances.contains_key(&(i as u32)) { continue }
-        field(&mut context, sym.module.as_bytes());
-        field(&mut context, sym.name.as_bytes());
-    }
-    // Local names are already bound by the token hash. Instance names
-    // participate through per-class hashes instead of the public context.
-    // The interface starts with the same names. There are many of them, so
-    // they are only hashed here.
+    // Local names are already bound by the token hash. The interface starts
+    // with the same context.
     let mut visible = Sha256::new();
     visible.update(&context);
     drop(context);
@@ -579,7 +600,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
         }
         let phase = slots[..slots.len() - rows.len()].iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
         Ok((Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone(),
-            imports: unit.imports.clone(), hidden: HashSet::default(), scope: None, slots, phase, rows, blocks, interface: exported.finish(), signatures,
+            imports: unit.imports.clone(), hidden: HashSet::default(), scope: None, slots, phase, rows, names: OnceLock::new(), blocks, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout))
     };
     let kept = if trace::rechecks(name) { Err(invalid("watched")) } else { File::open(&path).and_then(open) };
