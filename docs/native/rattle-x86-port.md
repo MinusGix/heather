@@ -212,6 +212,9 @@ stepping 1, under KVM. That model number is the hypervisor's. CPUID also reports
 AMX-FP16, which of the chips in the model only Granite Rapids has, so the model runs
 as `graniteRapids` with the features that CPUID reported.
 
+On a processor without AVX-512 it reports differences that aren't real
+([issue](../../issues/x86-hardware-check-without-avx512.md)).
+
 **No difference was found.** Results on 2026-12-22:
 
 | | x86-hol's recording | This run |
