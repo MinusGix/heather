@@ -217,8 +217,6 @@ impl Module {
         (self.find(name), Cow::Owned(name.to_owned()))
     }
 
-    pub(super) fn names_exactly(&self, name: &str) -> bool { self.names.get(name).is_some() }
-
     /// The type that a constructor builds.
     pub(super) fn built_by(&self, id: u32) -> Option<u32> {
         let end = self.constructors.partition_point(|&(first, _)| first <= id);

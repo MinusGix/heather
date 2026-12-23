@@ -3,14 +3,14 @@
 use super::*;
 
 impl Module {
-    /// Whether an enclosing namespace declares its own `bind`.
-    fn binds_here(&self) -> bool {
+    /// The `bind` that an enclosing namespace declares.
+    fn bind_here(&self) -> Option<u32> {
         let mut scope = self.scope.as_str();
         while let Some(outer) = scope.strip_suffix("::") {
-            if self.names_exactly(&format!("{scope}bind")) { return true }
+            if let Some(id) = self.lookup_exact(&format!("{scope}bind")) { return Some(id) }
             scope = &outer[..outer.rfind("::").map_or(0, |i| i + 2)];
         }
-        false
+        None
     }
 
     pub(super) fn qualified<'a>(&self, name: &'a str) -> Cow<'a, str> {
@@ -94,6 +94,21 @@ impl Elab<'_, '_> {
     fn own_bind(&mut self, action: Index, d: usize) -> Result<Option<String>> {
         // Only a name comes out.
         self.peeked(|el| el.action_bind(action, d))
+    }
+
+    /// Whether a `bind` can take an action whose type has this name.
+    fn takes_action(&mut self, bind: u32, owner: &str) -> Result<bool> {
+        let at = self.module.modes.get(&bind).map_or(0, |m| m.iter().take_while(|p| p.mode != Mode::Explicit).count());
+        self.peeked(|el| {
+            let mut ty = el.global(bind, None)?.1;
+            for _ in 0..at { let Pi(_, rest) = el.a.get(ty) else { return Ok(false) }; ty = rest; }
+            let Pi(first, _) = el.a.get(ty) else { return Ok(false) };
+            Ok(match el.a.head_args(first).0 {
+                Global(id, _) => el.module.display_name(id).as_deref() == Some(owner),
+                Var(_) => true,
+                _ => false,
+            })
+        })
     }
 
     /// The nearest name for an action's type that has a `bind`. A type that is
@@ -305,10 +320,16 @@ impl Elab<'_, '_> {
                     .chain(self.lets.iter().filter_map(|l| l.0))
                     .find(|&s| self.ast[s] == "bind")).flatten();
                 // An action's own type says which `bind` is meant, unless one is
-                // declared nearer.
-                let own = if sequence && lexical.is_none() && !self.module.binds_here()
-                    && let Some(action) = args.first()
-                { self.own_bind(action.kind.value, d)? } else { None };
+                // declared nearer that takes such an action.
+                let own = if sequence && lexical.is_none() && let Some(action) = args.first() {
+                    match self.module.bind_here() {
+                        None => self.own_bind(action.kind.value, d)?,
+                        Some(near) => match self.own_bind(action.kind.value, d) {
+                            Ok(Some(own)) if !self.takes_action(near, own.trim_end_matches("::bind"))? => Some(own),
+                            _ => None,
+                        },
+                    }
+                } else { None };
                 let sym = lexical.unwrap_or(p[0].kind);
                 let simple = p.len() == 1 || lexical.is_some();
                 let name = if simple {

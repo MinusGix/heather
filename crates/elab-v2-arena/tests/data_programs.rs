@@ -188,6 +188,12 @@ fn an_actions_type_picks_its_bind() {
             fn k -> Nat { let x <- Box::one; MkBox(x) }
         }
         theorem t: Mine::k == 7 { Refl() }"#));
+    // One that takes something else has nothing to do with the action.
+    accept(&format!("{TWO}{}", r#"
+        namespace Laws {
+            theorem bind(a: Nat, h: a == 1): a == 1 { h }
+            theorem k: { let x <- Box::one; MkBox(Succ(x)) } == MkBox(2) { Refl() }
+        }"#));
     refuse(&format!("{TWO} fn f -> Box<Nat> {{ let x <- 3; MkBox(x) }}"), "expected function");
 }
 
