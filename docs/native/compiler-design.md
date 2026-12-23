@@ -849,6 +849,22 @@ goes from the theorem. It needs a store in the frame for each step of a parallel
 For Heather's recursive functions the depth is known: `add_up(n)` has depth `n + 1`. A program's theorem then has a condition such as "the stack has 16 bytes for each element", which can be seen and discharged. A processor
 wouldn't tell us: it only stops at a page that isn't there.
 
+### The target
+
+`compile` takes a `Target`, which says on which processors the bytes have to run. There is one so far, and it is the default, `Target::usual`: **x86-64, also called
+x86-64-v1**. That is what every 64-bit processor of AMD and Intel has, from the first ones in 2003 on. Rust, GCC and Clang have the same default.
+
+| Level | Processors since about | Adds, as far as we would use it |
+| --- | --- | --- |
+| x86-64-v1 | 2003 | the base |
+| x86-64-v2 | 2008 (Intel), 2011 (AMD) | `popcnt` for counting bits |
+| x86-64-v3 | 2013 (Intel), 2015 (AMD) | `lzcnt` and `tzcnt` for zeros, shifts by any register, 256-bit vectors |
+| x86-64-v4 | 2017 (Intel), 2022 (AMD) | 512-bit vectors, on some processors only |
+
+That nothing needs more than the target isn't a promise but a test: `well_encoded` asks for each line whether its bytes are ones that a processor with the base and no single
+feature more can read. The theorem holds for every processor, so it doesn't mention the target. For a newer level it would have to say what the processor has.
+A command that compiles has to print `Target::assumed`, one line that names the level. The rest is in [an issue](../../issues/native-processor-levels.md).
+
 ### The processor model
 
 Nothing here is guided by a model yet. The choices are fixed ones that are good on every processor since 2013 or so. [The tables from
@@ -1239,8 +1255,7 @@ Mine first where I have a preference.
 6. **What may we assume about the operating system** in the one-thread view (§11)?
 7. **How far can the third row of §14 go?** Which measures give a useful bound on depth?
 
-**From the way down** (§10). Minus answered 8, 9 and 11 on 2026-12-23. 10, 12 and 13 are still open, and until there is an answer each works in the way that
-it says here.
+**From the way down** (§10). Minus answered all of these on 2026-12-23. New ones go on from 14.
 
 8. **How is a buffer passed?** *Settled:* a buffer is a pointer and a length, as two words in that order. Dropping a parameter that nobody reads is the optimizer's
    work. Arrays of a fixed size on the stack may come later. They are another thing than `List` and `Vec`: their length is in the type, so it takes no word, and they need room in the
@@ -1249,13 +1264,14 @@ it says here.
    more is promised. Heather code can look it up, as the compiler is written in Heather. The C convention is for functions that are declared external in C's style, as with
    `extern "C"` in Rust. So `Convention` stays a parameter, also for each routine that is called, and no limit of the C one may be built into calls between our own routines. The number of the
    way to return is in `rax` today, with the values in `rdx`, `rcx` and so on. Flags or two return addresses would be faster, and are a later change to the convention.
-10. **Which processors do we compile for?** Now: code that runs on every x86-64 processor, and it stays that way until there is an answer. *Recommended:* keep that as the default, and make the list of newer
-   instructions that may be used a parameter of `compile`, as it already is for the encoder. Counting bits then has a form for old processors and a shorter one with `popcnt`, `lzcnt` and `tzcnt`.
+10. **Which processors do we compile for?** *Settled:* the default is the common one, the same as Rust's: `x86-64`, also called x86-64-v1, so every 64-bit x86 processor since 2003.
+   It is a named value, `Target`, that `compile` takes, and a command that compiles prints which level it assumed (§10). Newer levels, single features and other processors are
+   [worked out in an issue](../../issues/native-processor-levels.md) and not built.
 11. **What if a routine is too large?** *Settled:* code and frames over 2 GiB stay refused, by a test. So "every program compiles" has the condition "if it is
    smaller than 2 GiB". Lifting it is [something to think about later](../../issues/native-code-over-two-gib.md).
-12. **Who removes the double loops** (§10): the reader, or the optimizer? *Recommended:* the reader. `sort` can't be compiled without it, so it isn't an optimization, and the reader
-   knows that both values come from one loop. The optimizer would have to find out again.
-13. **Do we take a plan from outside?** `compile_with` accepts any plan, so an allocator that runs natively could suggest one. *Recommended:* not yet. The kernel runs ours fast enough.
+12. **Who removes the double loops** (§10)? *Settled:* the reader. It makes [one loop for all the results of a loop](../../issues/native-reader-one-loop-for-all-values.md).
+13. **Do we take a plan from outside?** *Settled:* not now. `compile_with` stays open for one. What is wanted first is a proof about our own planner: a program that the compiler supports
+   always gets a plan that passes. The conditions that remain, such as the size limit and the number of words of arguments, should be things that one can see in the program.
 
 Settled on 2026-12-22: no new kind of `fn` for asking for code, loops nest, the encoder's proof is ported, e-graphs from the start,
 and the kernel starts the compiler, which then runs by itself.
