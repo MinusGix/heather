@@ -11,8 +11,8 @@ Each section in Part 2 is marked:
 - **Open**: needs a decision or an experiment first.
 
 Status on 2026-12-23: the machine model and `bv_decide` are done. The path from a Heather function
-to bytes exists, with one theorem over all of it, for functions that don't call others, divide, or use tables of constants (§10).
-`sum`, `memchr`, `memcmp` and `memcpy` run as machine code. The optimizer isn't started.
+to bytes exists, with one theorem over all of it, for functions that don't call others, count bits, or use tables of constants (§10).
+`sum`, `memchr`, `memcmp`, `memcpy`, `lower_bound` and tests of division run as machine code. The optimizer isn't started.
 
 ---
 
@@ -781,6 +781,24 @@ The bytes have run: `sum`, `memchr`, `memcmp` and `memcpy` were each called 200,
 results compared to C and all kept registers compared. There was no difference. (One thing is left out above: the
 real output has the loop twice. That is the reader's doing, see [below](#what-the-optimizer-should-send).)
 
+`lower_bound` (a search in a sorted table) and division at every width, signed and unsigned, ran 200,000 times too, without a difference. Two routines there divide four
+and seven times and use all of the results at the end, so that words have to go to the stack.
+
+### Division, an instruction that takes registers of its own
+
+On the processor, `div` divides the number in `rdx:rax`, and puts the quotient in `rax` and the remainder in `rdx`. In the word code that is hidden: `w9 := w6 divided by w7`. It appears when places are
+assigned, in three parts:
+
+- *The meaning.* `quotient_right` and `remainder_right` say that the processor gives the `udiv`, `sdiv`, `urem` and `srem` of the
+  language. The upper half is set in the same step, to zeros or to copies of the sign, and `quotient_fits` shows that the processor doesn't stop with an error. For that
+  it needs what the source has proved: the divisor isn't zero, and it isn't the smallest number divided by -1.
+- *The places.* `assign` asks for the first operand in `rax`, and then **forgets** what was in the register that the result isn't in (`dropped`). If a word was only there and is needed later, a later test
+  fails. So the plan must have moved it away before, and this needs no rule of its own.
+- *Narrow words.* 8 and 16 bits are made 32 bits long first, and the low part of the result is proved right.
+
+Counting on `rdx` to be free is how the plan went wrong at first: it moved a word to a register whose own word had just been copied to `rax`, which the division was about to use up.
+The test refused it. That is what the test is for.
+
 ### A program that is refused
 
 The in-place `sort` of the examples has this inner loop, which moves larger words up, and gives back two values, the buffer and the place
@@ -801,14 +819,15 @@ in the first pass of the optimizer. Copying the buffer would also make it compil
 ### What isn't compiled yet
 
 `compile` says `ok = false` for these. For everything else, a plan that doesn't pass is a mistake in the allocator, not in the
-program. We haven't yet *proved* that there is always a plan that passes.
+program. We haven't yet *proved* that there is always a plan that passes. Of the 69 routines in
+[examples](../../lib/native/examples), 57 compile. The other 12 are five with calls, three that count bits, `crc32` and `table`
+(tables of constants), and `sort` and `planned`, where the reader reads an old buffer.
 
 | Missing | What it needs |
 | --- | --- |
-| division and remainder | `rax` and `rdx` are fixed for it. An instruction that changes more than one place needs a list of the places that `assign` then forgets |
 | counting bits, leading and trailing zeros | instructions of newer processors, or longer code for older ones (§19) |
 | tables of constants | bytes after the code, an area that can be read, and an address relative to the instruction |
-| calls | the same list of places to forget as for division, and the callee's `Answers` as the meaning of the call. The stack below must be large enough |
+| calls | `assign` forgets every register that the callee may change, as division does for one, and the callee's `Answers` as the meaning of the call. The stack below must be large enough |
 | more than six words of arguments, or more than eight of results | places in the caller's frame |
 
 **How a plan can never fail.** Give each word its own slot, and compute through two or three registers that hold nothing in between.
@@ -840,6 +859,7 @@ six repetitions, on one Xeon of a cloud machine. gcc is version 13 with `-O2` an
 | `memchr` | 1.60 | 0.64 | the test is made twice, and turned into a 0 or 1 and back |
 | `memcmp` | 1.91 | 0.64 | the same |
 | `memcpy` | 0.64 | 0.43 | |
+| `lower_bound`, 4,096 entries, random keys, ticks for a call | 800 | 144 | the loop is there three times, and `/ 2` is a real `div` in each round |
 
 By hand, `sum` with one loop and without the two copies of the index takes 0.64, the same as gcc. A loop with its test at the bottom made no
 difference on this processor. **So instruction choice and registers are close to what we want, and the rest is in the code that arrives.** In order of what it brings:
@@ -878,7 +898,7 @@ processors in the tables, and the counts are what this stage makes of the operat
 | load | 1, with a latency of 4 or 5 | |
 | store | 1 | |
 | `select` | 2, with a latency of 2 | a branch that is guessed right is cheaper, a wrong guess costs 13 to 17 |
-| divide | a latency of 17 to 102 | |
+| divide | a latency of 17 to 102 | takes `rax` and `rdx`, and one or two instructions before it. 8 and 16 bits take two more |
 | a value more than fit in registers | 2 for each use, times the rounds of the loop | |
 
 **Vector instructions** are in the machine model from the start. A vector will be one more type of value, with its own row of 16 places. Nothing here
@@ -1017,7 +1037,9 @@ it later, and the programs above don't notice.
 
 **Built** up to the bytes of one routine: `compile` (§10) returns them, and `ok = true` is checked by the kernel with `Refl()`, in
 [examples/machine.hthr](../../lib/native/examples/machine.hthr). That is stage 1 below, and it is cheap: evaluating `compile` for one of the four functions there takes
-between 1.4 and 3.4 million kernel steps, less than a tenth of a second. So there is no need for a test of a stage in place of running it.
+between 2.0 and 5.3 million kernel steps, about a tenth of a second. The cost grows with the length of the code, at about 40,000 steps for a byte. Two
+thirds of it is encoding, where each instruction is encoded once for its bytes and again for the test. `encodePortablyDecodes` can replace the test. As one theorem may take 10 million steps, `Refl()` does for
+about 250 bytes: `lower_bound` (451 bytes, 19 million steps, half a second) is past that until its loop is there once. So there is no need for a test of a stage in place of running it.
 
 **Not built:** the object file. It needs a second small language for the file format, with the claim that a loader which follows the format puts these bytes
 at some address in the lower half, so that `Answers` applies. `Answers` holds for every address, and the code has no relocations as long as it has no calls and tables, so the bytes of
@@ -1142,7 +1164,7 @@ fixed what the parts say to each other, so several can be made strong at the sam
 | A | **Machine views** (§11): one thread, regions, integer instructions, and how code composes. **Built** | hand-written `memchr` and `memcpy` are short proofs against the full model |
 | B | **The language and its reader** (§6, §7): numbers as places, all word sizes, buffers with writes, nested loops, calls, recursion | the library's own list, string and number functions are read, without a proof by hand |
 | C | **The optimizer** (§9): e-graph, rules, facts, loops, the report of missing facts | on the test programs it finds everything that `gcc -O2` does without vectors, and a rule in a user's file works |
-| D | **The way down** (§10, §12): registers, frames, instruction choice, layout, object files, and the processor model back. **Built** for one routine without calls, division and tables. Open: those, a plan that always passes, the model, object files | every program from B compiles, with no failure branch, and choices follow the model |
+| D | **The way down** (§10, §12): registers, frames, instruction choice, layout, object files, and the processor model back. **Built** for one routine without calls, counting bits and tables. Open: those, a plan that always passes, the model, object files | every program from B compiles, with no failure branch, and choices follow the model |
 | E | **Ownership** (§13), with the shared facts about memory | an in-place sort, a hash table and a growable buffer, with callers checked |
 | F | **Numbers** (§5): the class, ranges, large numbers | one generic routine at `u8`, `u64` and `Nat`, each as good as if written for it |
 | G | **Programs** (§11, §14): the world, capabilities, start-up | `wc` and `grep` as static programs |
