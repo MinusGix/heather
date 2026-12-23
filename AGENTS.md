@@ -1,5 +1,11 @@
 # Agent instructions
 
+Read [CLAUDE.md](CLAUDE.md) first, whichever agent you are. Its hard rails
+(§1) hold for everyone: Rust tests only through `scripts/test`, every direct
+`heather` run through `scripts/capped`, builds before the cap, no `cargo fmt`,
+and no target folder shared between checkouts. Breaking the first two has taken
+down the whole machine.
+
 At session start, run `scripts/master-status` after fetching upstream.
 Report the last verified green master commit and its age, or say when that
 record is unavailable. A cache refresh alone says nothing about test results.
@@ -28,5 +34,5 @@ the previous crate notes and authoring workflows.
 For the living capability and research-tree map across Heather-in-Heather,
 Verified Linux / drop-in `.o` replacement, Tactics, and downstream horizons,
 see `docs/research-tree-map.md` — keep it updated and organized as waves and
-milestones land. For the kernel's current type formers, subsumption map, and
-open type-theory rule issues, see `docs/kernel/type-theory-ledger.md`.
+milestones land. For the kernel's rules see `docs/kernel/k1-spec.md` and
+`docs/trust-base.md`.

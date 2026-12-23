@@ -170,10 +170,10 @@ checks that the edited modules alone are rebuilt.
 Run from the repository root with the workspace Rust toolchain active.
 
 ```sh
-cargo test -p heather-k1-corpus --test full_data -- --test-threads=4
-cargo test -p heather-k1-modules --test project std_facade_opaque_edits
+scripts/test -p heather-k1-corpus --test full_data -- --test-threads=4
+scripts/test -p heather-k1-modules --test project std_facade_opaque_edits
 cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
-cargo test --release -p heather-k1-corpus --test full_data full_data_bench -- --ignored --exact --nocapture
+scripts/test --release -p heather-k1-corpus --test full_data full_data_bench -- --ignored --exact --nocapture
 ```
 
 The ordinary suite checks 33 closed evaluations. The two new observations

@@ -51,8 +51,7 @@ These exist because violating them breaks the machine or the repo:
   check ...` applies 8 GiB of address space, 120 CPU-s and no core file.
   Loosen it deliberately per run (`MEMORY_GIB=16 CPU_SECONDS=600
   scripts/capped ...`), never run uncapped. The K1 CLI has no `--limits`
-  option and does not read `.heather/config.toml` or `HEATHER_LIMITS`, so
-  nothing else applies a limit. Keep the wrapper out of user-facing docs.
+  option, and nothing else applies a limit. Keep the wrapper out of user-facing docs.
   Other binaries (like `cargo run`) need the same cap.
 - **Build before applying a cap**: `.cargo/config.toml` links with `mold`,
   which reserves ~8 GiB virtual address space per link. Under a cap, linking
@@ -103,7 +102,8 @@ Useful mechanics:
 - **The module cache**: `--cache` reuses a module when its source and the
   interfaces it read are unchanged. A change to what the elaborator produces
   needs a new key in `crates/k1-modules/src/lib.rs` (`K1DB/modules…`), or old
-  segments hide it.
+  segments hide it. Two branches that choose the same key merge without a
+  conflict, so take a new one after merging both.
 - **Unfinished proofs**: `?goal` prints the goal and the hypotheses in scope.
   Errors print as `path:line:column` with the source line.
 - **Cloud prebuild**: `scripts/session-start` may be prebuilding in the
@@ -120,7 +120,7 @@ Useful mechanics:
 | **Choosing work / priorities** | `scripts/issue queue`, `work/README.md`, `docs/roadmap.md`, `scripts/issue areas`, `docs/agent-policy.md` |
 | **Native code** | `docs/native/compiler-design.md` (the design and order of work), `docs/compilation-vision.md` (principles), `crates/k1-cli/README.md` (what `heather build` does today) |
 | **Elaborator schemas / lowerings / generated terms** | `docs/testing-generated-terms.md` (vary literal vs. neutral scrutinee, open type, checking position, negative control) |
-| **Type theory & kernel** | `docs/delam/README.md` (ch. 04–06 are target; 01–03 are warm-up), `docs/kernel/k1-spec.md` |
+| **Type theory & kernel** | `docs/kernel/k1-spec.md` (the rules), `docs/kernel/k1-metatheory.md`, `docs/trust-base.md`. K1 has no layers or boxes. `docs/delam/` and `docs/kernel/type-theory-ledger.md` describe the kernel before it |
 | **Repo doc map** | `docs/README.md` |
 
 ---
@@ -152,8 +152,10 @@ specific situation gives a clear reason not to:
   extend existing docs rather than multiplying them, delete or archive
   (`docs/archive/`) docs in the same change when their code is removed, and
   keep `docs/research-tree-map.md` updated as waves or milestones land.
-- **`owned fn` and `runtime fn` do not exist in K1.** `heather build` compiles
-  ordinary functions through C. `owned fn` remains the intended surface for
-  compiled Heather code when native compilation returns, not `runtime fn`.
+- **`owned fn` and `runtime fn` do not exist in K1.** Ordinary functions are
+  compiled. `heather build` goes through C, and the new compiler in
+  `lib/native` proves x86-64 bytes for functions on words and buffers
+  (`docs/native/compiler-design.md`). Whether `owned` comes back, as a check
+  on ordinary functions, is being designed. `runtime fn` doesn't.
 - **Commits**: keep verified changes in narrowly scoped, descriptive commits
   so work is easy to review and resume.

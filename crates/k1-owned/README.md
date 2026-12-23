@@ -9,7 +9,7 @@ runtime. The owned functions use scalar locals and caller memory.
 From the workspace root with stable Rust, GCC and GNU binutils on PATH, run
 
 ```sh
-cargo test -p heather-k1-owned -p heather-k1-cli -- --test-threads=4
+scripts/test -p heather-k1-owned -p heather-k1-cli -- --test-threads=4
 cargo clippy --no-deps --all-targets -p heather-k1-owned -p heather-k1-cli -- -D warnings
 cargo run --release -p heather-k1-owned --example bench
 ```

@@ -6,7 +6,7 @@ Use the unified import root. From the repository root run
 ```sh
 cargo build --release --bin heather
 target/release/heather check --root lib --deny-axioms --cache /tmp/k1-lg-cache --json lib/k1/entry.hthr
-cargo test -p heather-k1-corpus --test k1_in_k1 --test selfcheck
+scripts/test -p heather-k1-corpus --test k1_in_k1 --test selfcheck
 ```
 
 ## Try a program

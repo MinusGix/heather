@@ -102,7 +102,7 @@ request limit includes intermediate checked reductions.
 Run from the repository root.
 
 ```sh
-cargo test --release -p heather-elab-v2-arena --test live latency -- --ignored --nocapture
+scripts/test --release -p heather-elab-v2-arena --test live latency -- --ignored --nocapture
 ```
 
 Each of 30 fresh modules receives a first theorem and then a second
