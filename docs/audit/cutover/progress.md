@@ -24,7 +24,7 @@ Not found on `origin`:
 |---:|---|---:|---:|---|---|---|
 | 1 | Language | 112 | 147,306 | `01-language.md` | pending | pending |
 | 2 | Tactics & automation | 30 | 47,492 | `02-tactics.md` | pending | pending |
-| 3 | Messages | 12 | 11,105 | `03-messages.md` | pending | pending |
+| 3 | Messages | 12 | 11,105 | `03-messages.md` | **done** (12/12) | **done** (0 removed, 2 reclass, 9 conf) |
 | 4 | Library | 1,053 | 813,718 | `04-library.md` | pending | pending |
 | 5 | Tests | 1,191 | 266,788 | `05-tests.md` | pending | pending |
 | 6 | Kernel & trust | 55 | 64,309 | `06-kernel-trust.md` | pending | pending |

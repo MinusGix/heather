@@ -212,7 +212,7 @@ crates/elab/src/codata.rs	3107	01-language	none	unread
 crates/elab/src/codata/node.rs	217	01-language	none	unread			
 crates/elab/src/codata/upto.rs	2183	01-language	none	unread			
 crates/elab/src/code.rs	260	01-language	none	unread			
-crates/elab/src/codes.rs	269	03-messages	none	unread			
+crates/elab/src/codes.rs	269	03-messages	none	compared	A	M-01	All family/name diagnostic codes & kernel_phrase gone; 25 docs/diagnostics pages orphaned
 crates/elab/src/constructor.rs	1298	01-language	none	unread			
 crates/elab/src/context.rs	625	01-language	none	unread			
 crates/elab/src/counterexample.rs	1532	02-tactics	none	unread			
@@ -224,7 +224,7 @@ crates/elab/src/declarations.rs	3437	01-language	none	unread
 crates/elab/src/defaults.rs	377	01-language	none	unread			
 crates/elab/src/demand.rs	895	09-performance	none	unread			
 crates/elab/src/demand_index.rs	2131	09-performance	none	unread			
-crates/elab/src/diagnostics.rs	196	03-messages	none	unread			
+crates/elab/src/diagnostics.rs	196	03-messages	crates/elab-v2-arena/src/lib.rs	compared	C	M-01,M-02,M-06,M-07,M-08,M-09	Flat Error + single-hole report_goal + 3-line diagnostic; lost Warning/LintFix/KernelSite/Resolution trace/multi-goal/gutter
 crates/elab/src/dispatch.rs	18	01-language	none	unread			
 crates/elab/src/dispatch/carrier.rs	244	01-language	none	unread			
 crates/elab/src/dispatch/cast.rs	276	01-language	none	unread			
@@ -233,7 +233,7 @@ crates/elab/src/dispatch/member.rs	1473	01-language	none	unread
 crates/elab/src/dispatch/operator.rs	843	01-language	none	unread			
 crates/elab/src/dispatch/projection.rs	557	01-language	none	unread			
 crates/elab/src/dispatch/receiver.rs	761	01-language	none	unread			
-crates/elab/src/display.rs	2609	03-messages	none	unread			
+crates/elab/src/display.rs	2609	03-messages	crates/elab-v2-arena/src/print.rs	compared	B,C	M-11	Strong K1 printer + format_both + plainer + read_back; old spellings (B) and no deferred rough-type preview (C)
 crates/elab/src/emission_walk.rs	607	01-language	none	unread			
 crates/elab/src/expr.rs	1915	01-language	none	unread			
 crates/elab/src/function_induction.rs	1192	02-tactics	none	unread			
@@ -252,12 +252,12 @@ crates/elab/src/host/sat.rs	669	02-tactics	none	unread
 crates/elab/src/hypothesis_cases.rs	201	02-tactics	none	unread			
 crates/elab/src/hypothesis_invert.rs	517	02-tactics	none	unread			
 crates/elab/src/import_graph.rs	65	01-language	none	unread			
-crates/elab/src/import_usage.rs	1632	03-messages	none	unread			
+crates/elab/src/import_usage.rs	1632	03-messages	none	compared	A	M-03	Semantic import usage tracking, UnusedImport lint+autofix, and ImportExplanation absent
 crates/elab/src/indexed.rs	2296	01-language	none	unread			
 crates/elab/src/inductive.rs	8300	01-language	none	unread			
 crates/elab/src/inference.rs	2704	01-language	none	unread			
 crates/elab/src/infinitary.rs	1253	01-language	none	unread			
-crates/elab/src/info.rs	262	03-messages	none	unread			
+crates/elab/src/info.rs	262	03-messages	none	compared	F	M-04	InfoTree/goal_at/type_at absent on master; design notes only on origin/claude/editor (431efaa7c)
 crates/elab/src/interfaces.rs	500	01-language	none	unread			
 crates/elab/src/iwf_confusion.rs	343	01-language	none	unread			
 crates/elab/src/iwf_family.rs	1988	01-language	none	unread			
@@ -268,7 +268,7 @@ crates/elab/src/lgg.rs	1712	02-tactics	none	unread
 crates/elab/src/lib.rs	4785	01-language	none	unread			
 crates/elab/src/lifetimes.rs	1053	01-language	none	unread			
 crates/elab/src/linarith.rs	2202	02-tactics	none	unread			
-crates/elab/src/lint.rs	2622	03-messages	none	unread			
+crates/elab/src/lint.rs	2622	03-messages	none	compared	A	M-02	20-lint warning engine, --review semantic lints, and LintFix autofixes absent
 crates/elab/src/literals.rs	1002	01-language	none	unread			
 crates/elab/src/loops.rs	3469	01-language	none	unread			
 crates/elab/src/matching.rs	2010	01-language	none	unread			
@@ -279,7 +279,7 @@ crates/elab/src/measure_context.rs	565	01-language	none	unread
 crates/elab/src/measure_inference.rs	174	01-language	none	unread			
 crates/elab/src/measure_lex.rs	1085	01-language	none	unread			
 crates/elab/src/metaprograms.rs	157	02-tactics	none	unread			
-crates/elab/src/mismatch_notes.rs	747	03-messages	none	unread			
+crates/elab/src/mismatch_notes.rs	747	03-messages	crates/elab-v2-arena/src/tactics.rs	compared	C	M-06	mismatch/unequal/format_both present; lost differing_middle, slot_clash_note, check_sides, opaque_stuck_note, fuel_note, kept_field
 crates/elab/src/module_delta.rs	2123	09-performance	none	unread			
 crates/elab/src/module_image.rs	5285	09-performance	none	unread			
 crates/elab/src/module_pass.rs	4271	09-performance	none	unread			
@@ -300,15 +300,15 @@ crates/elab/src/path_calls.rs	331	01-language	none	unread
 crates/elab/src/patterns.rs	1620	01-language	none	unread			
 crates/elab/src/pool.rs	673	09-performance	none	unread			
 crates/elab/src/prelude.hthr	85	01-language	none	unread			
-crates/elab/src/provenance.rs	281	03-messages	none	unread			
+crates/elab/src/provenance.rs	281	03-messages	crates/k1-modules/src/lib.rs	compared	C	M-05	Degraded from per-decl transitive shortest-path graph to flat file-wide Item::Axiom AST list
 crates/elab/src/quote.rs	1586	01-language	none	unread			
 crates/elab/src/range_sum.rs	115	01-language	none	unread			
-crates/elab/src/readback.rs	1268	03-messages	none	unread			
+crates/elab/src/readback.rs	1268	03-messages	crates/elab-v2-arena/src/ask.rs	compared	D	-	DeLaM NbE W/Wf/IWf readback superseded by K1 nominal kernel
 crates/elab/src/readings.rs	476	01-language	none	unread			
 crates/elab/src/record_extends.rs	636	01-language	none	unread			
 crates/elab/src/recursion.rs	1975	01-language	none	unread			
 crates/elab/src/refold.rs	377	01-language	none	unread			
-crates/elab/src/refusals.rs	530	03-messages	none	unread			
+crates/elab/src/refusals.rs	530	03-messages	crates/elab-v2-arena/src/lib.rs	compared	C	M-06	Re-elab explain + resource error present; lost 8x-fuel retry, kernel locate_refusal, refused_decide/trivial
 crates/elab/src/registered.rs	234	02-tactics	none	unread			
 crates/elab/src/registered/tactic_quote.rs	110	02-tactics	none	unread			
 crates/elab/src/relational_context.rs	489	02-tactics	none	unread			
@@ -326,10 +326,10 @@ crates/elab/src/rewrite/statement.rs	689	02-tactics	none	unread
 crates/elab/src/ring.rs	3224	02-tactics	none	unread			
 crates/elab/src/sealing.rs	217	01-language	none	unread			
 crates/elab/src/session.rs	261	01-language	none	unread			
-crates/elab/src/shown.rs	275	03-messages	none	unread			
+crates/elab/src/shown.rs	275	03-messages	crates/k1-cli/src/run.rs	compared	A	M-10	Generic WHNF closed-value printer lost; heather run only prints U64/Bool/U64Slice
 crates/elab/src/slots.rs	433	01-language	none	unread			
 crates/elab/src/solution_check.rs	272	02-tactics	none	unread			
-crates/elab/src/spelling.rs	414	03-messages	none	unread			
+crates/elab/src/spelling.rs	414	03-messages	none	compared	D	M-12	DeLaM checked-spelling @-reader superseded by K1 nominal kernel (typo gaps tracked in M-12)
 crates/elab/src/spine.rs	595	01-language	none	unread			
 crates/elab/src/statements.rs	1577	01-language	none	unread			
 crates/elab/src/stats.rs	1267	09-performance	none	unread			
