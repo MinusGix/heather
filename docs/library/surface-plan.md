@@ -65,7 +65,8 @@ started) or **discuss**.
 | The library's own classes declare their operators, and no class names are built into the elaborator | with the pilot | [[operators-for-any-class]] |
 | `[a] ++ xs` | open | [[list-literal-left-of-append]] |
 | `⟨a, b⟩` for a witness or a conjunction, as a value and as a pattern | done | [[k1-anonymous-constructor-literals]] |
-| `x ^ n`, `∑ i < n, f(i)`, `x / 2`, `2` and `\|x\|` for any class | open | [[k1-math-notation]] |
+| `x ^ n`, `∑ i < n, f(i)`, `2` and `\|x\| <= e` for any class | designed, with a prototype: [the design](../language/class-notation-design.md) has the questions for Minus | [[k1-math-notation]] |
+| `x / y` and `x⁻¹` for any field | open | [[k1-math-notation]] |
 | `(a, b)` for `Pair<A, B>` | open | [[k1-anonymous-constructor-literals]] |
 | `∃ x, P(x)` without writing the type | open | [[proposition-operators]] |
 
@@ -133,7 +134,7 @@ The verdict: a lot better, and still clearly work to do. What came out of it:
 | Most of these proofs should be one tactic: `linarith` and an order tactic for any `Order` | `linarith` done, the order tactic is open: [[ring-for-any-class]] |
 | `calc` over `<=`, `<` and `≈` of a class. It only needs eight instances of `Trans`, such as `instance Trans<K>(K.lt, K.le, K.lt) { rel_chain := K.lt_of_lt_of_le }` | done |
 | `hx.add(hy)` on a `Bound` and a `Nearby` | agreed, [[method-calls-on-propositions]] |
-| `m + 1` as a pattern | agreed, not started |
+| `m + 1` as a pattern | agreed, in the prototype of [the notation design](../language/class-notation-design.md#m--1) |
 | A theorem that joins `Bound(x, e)` to `\|x\|` | agreed. `Bound` itself can stay |
 | Files about `Rat` in `lib/std/num/rat/` | begun, with `rat/field.hthr` |
 | The part of `Semiring` that is only about `+`, and the order apart from the ring | done, [parts share one `≈`](algebra-hierarchy-design.md#parts-share-one-) |

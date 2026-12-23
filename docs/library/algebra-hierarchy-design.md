@@ -200,7 +200,8 @@ library had no second ring. That library was young, so it is weak evidence.
   `constructive-ordered-field-design.md` stand.
 - **A theorem has the name of the weakest class it needs.**
 - **The map from the integers is defined from `0`, `1`, `+` and `-`**, and is not a
-  field.
+  field. [Numerals for any class](../language/class-notation-design.md) proposes that the map from
+  `Nat` becomes one.
 
 ## Cost
 

@@ -1,5 +1,8 @@
 # Carrier-directed numerals: design record
 
+A newer proposal, [numerals for any class](class-notation-design.md), would replace the class
+`Numeral<A>` below with a field of `Semiring`. It is not decided.
+
 ## Decision
 
 A written numeral is one syntax form, `ExprKind::Num(n)`. It is never an
