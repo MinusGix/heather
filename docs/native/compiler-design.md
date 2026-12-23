@@ -814,7 +814,7 @@ moved the words in the only copy there is.
 
 So the second loop reads a buffer with an old version, its description is `gone`, and the test fails. This is the right answer: the
 bytes would have returned something wrong. The missing piece isn't here. One loop has to give back both values, in the reader or
-in the first pass of the optimizer. Copying the buffer would also make it compile, and nobody would want that.
+in the first pass of the optimizer ([issue](../../issues/native-reader-one-loop-for-all-values.md)). Copying the buffer would also make it compile, and nobody would want that.
 
 ### What isn't compiled yet
 
@@ -834,6 +834,20 @@ program. We haven't yet *proved* that there is always a plan that passes. Of the
 Such a plan passes for a simple reason: each word is always where its number says. So the work is one theorem, "`assign` accepts the
 slot plan", by the same recursion as `assign_right`. `compile` then takes the good plan if it passes, and otherwise this one, and the word `ok`
 goes from the theorem. It needs a store in the frame for each step of a parallel move, which exists.
+
+**How calls fit in** (proposed, not built). The three languages need little, since a call can already be an instruction of a `Machine`: `Step` is a relation.
+
+- *In words*, `w7, w8 := call f(w1, w2)`. Its step says: `D` gives this answer for these arguments. `D` is the same assumption about routines that the reader's language has (`Goes(D, …)`),
+  and the buffers that `f` changes get a new version. A routine with several ways to return leaves its way number in a word, and tests follow.
+- *In places*, the arguments must be where the convention says. Afterwards `assign` forgets every place that `kept` doesn't list, and learns where the results are. The planner should
+  prefer kept registers for words that live across a call. If it doesn't, the test fails, as for `rdx` in a division.
+- *In lines*, `call` with a distance, like a jump to a label of the whole program. Routines lie one after another, and a list gives each one its start. This is one more sum of lengths, like the one for the returns.
+- *The theorem goes by the depth of the calls.* `RunsTo(p, depth)` already says "with calls at most this deep". The claim for `depth + 1` uses `Answers` for `depth` as the meaning of each call.
+  **What changes in the statement is the stack:** a run of depth `d` needs `d` times (the largest frame + 8 bytes) below the return address, the caller must own that much, and it comes back with other contents.
+  `Frame` has to say so, and `Home` too, which today promises that only the routine's own frame changed.
+
+For Heather's recursive functions the depth is known: `add_up(n)` has depth `n + 1`. A program's theorem then has a condition such as "the stack has 16 bytes for each element", which can be seen and discharged. A processor
+wouldn't tell us: it only stops at a page that isn't there.
 
 ### The processor model
 
