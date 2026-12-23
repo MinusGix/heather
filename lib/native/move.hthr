@@ -101,7 +101,7 @@ namespace Native {
             set(os, us, o, xs, _) with (rest) => |outs, ts, ls, m| Code::set(outs, ts, o, move_places(m, takes(o))(xs), rest(outs, Table::push(ts, gives(o)), ls, lift(m))),
             branch(os, us, c, _, _) with (yes, no) => |outs, ts, ls, m| Code::branch(outs, ts, move_place(m, c), yes(outs, ts, ls, m), no(outs, ts, ls, m)),
             block(os, us, vs, _, _) with (first, then) => |outs, ts, ls, m| Code::block(outs, ts, vs, first(Cons(vs, outs), ts, under_label(vs, outs, os, ls), m), then(outs, Table::push_all(vs)(ts), ls, lift_all(vs)(us, ts, m))),
-            repeat(os, us, vs, start, _) with (body) => |outs, ts, ls, m| Code::repeat(outs, ts, vs, move_places(m, vs)(start), body(Cons(vs, outs), Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m))),
+            repeat(os, us, vs, begin_, _) with (body) => |outs, ts, ls, m| Code::repeat(outs, ts, vs, move_places(m, vs)(begin_), body(Cons(vs, outs), Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m))),
             call(os, us, f, xs, ks) => |outs, ts, ls, m| Code::call(outs, ts, f, move_places(m, f.params)(xs), both_routes(outs, os, ls, f.ways)(ks))
         }
     }
@@ -147,9 +147,9 @@ namespace Native {
             },
             branch(os, us, c, _, _) with (yes, no) => |outs, ts, ls, m, e, d, p, r| taken_maps(_, _, _, _, _, _, p(Ty::bit, c), yes(outs, ts, ls, m, e, d, p, r), no(outs, ts, ls, m, e, d, p, r)),
             block(os, us, vs, a, b) with (first, then) => |outs, ts, ls, m, e, d, p, r, h| ⟨past(route(outs, os)(ls), h.witness), (along(Goes(D, Cons(vs, outs), ts, move(Cons(vs, os), us, a)(Cons(vs, outs), ts, under_label(vs, outs, os, ls), m))(e), route_under(vs, outs, os, ls, h.witness), first(Cons(vs, outs), ts, under_label(vs, outs, os, ls), m, e, d, p, h.witness, h.proof.fst)), after_maps(route(outs, os)(ls), h.witness, _, _, r, |v| then(outs, Table::push_all(vs)(ts), ls, lift_all(vs)(us, ts, m), push_vals(vs)(ts, e, v), push_vals(vs)(us, d, v), same_lift_all(vs)(us, ts, m, e, d, p, v), r))(h.proof.snd))⟩,
-            repeat(os, us, vs, start, b) with (body) => |outs, ts, ls, m, e, d, p, r, h| {
+            repeat(os, us, vs, begin_, b) with (body) => |outs, ts, ls, m, e, d, p, r, h| {
                 let new = move(Cons(vs, os), Table::push_all(vs)(us), b)(Cons(vs, outs), Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m));
-                along(|s| Rounds<Vals(vs), Left(outs)>(|s, x| Goes(D, Cons(vs, outs), Table::push_all(vs)(ts), new)(push_vals(vs)(ts, e, s), x), s, route(outs, os)(ls, r)), flip(same_read(m, e, d, p, vs)(start)), rounds_map(route(outs, os)(ls), _, _, |s, x, h| along(Goes(D, Cons(vs, outs), Table::push_all(vs)(ts), new)(push_vals(vs)(ts, e, s)), route_under(vs, outs, os, ls, x), body(Cons(vs, outs), Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m), push_vals(vs)(ts, e, s), push_vals(vs)(us, d, s), same_lift_all(vs)(us, ts, m, e, d, p, s), x, h)), _, r, h))
+                along(|s| Rounds<Vals(vs), Left(outs)>(|s, x| Goes(D, Cons(vs, outs), Table::push_all(vs)(ts), new)(push_vals(vs)(ts, e, s), x), s, route(outs, os)(ls, r)), flip(same_read(m, e, d, p, vs)(begin_)), rounds_map(route(outs, os)(ls), _, _, |s, x, h| along(Goes(D, Cons(vs, outs), Table::push_all(vs)(ts), new)(push_vals(vs)(ts, e, s)), route_under(vs, outs, os, ls, x), body(Cons(vs, outs), Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m), push_vals(vs)(ts, e, s), push_vals(vs)(us, d, s), same_lift_all(vs)(us, ts, m, e, d, p, s), x, h)), _, r, h))
             },
             call(os, us, f, xs, ks) => |outs, ts, ls, m, e, d, p, r, h| ⟨h.witness, (along(|v| D(f, v, h.witness), flip(same_read(m, e, d, p, f.params)(xs)), h.proof.fst), chain(route_both(outs, os, ls, f.ways)(ks, h.witness), mapped(route(outs, os)(ls), h.proof.snd)))⟩
         }

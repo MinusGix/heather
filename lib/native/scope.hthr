@@ -72,7 +72,7 @@ namespace Native {
     // A number that was given out is the newest or an older one.
     fn split(n, m: Nat, h: n < m + 1) → Split(n, m) {
         match below_or_ge(n, m) {
-            Inl(yes) => Split::before(yes),
+            Inl(h) => Split::before(h),
             Inr(g) => Split::last(no_other(n, m, h, g))
         }
     }

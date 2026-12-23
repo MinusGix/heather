@@ -1,0 +1,235 @@
+// Showing what one instruction does, a part at a time. `Does(own, x, v, Q)` says that
+// from the view `v` everything `x` needs is there, and that `Q` holds of what it
+// gives and of the view after. There is one rule for each thing an instruction does
+// to a register, a slot, or memory, for any register, slot or address.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::num::nat::{ sub };
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::State::Control;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Act;
+import x86::Thread::Arith;
+import x86::Thread::Bytes;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Fetch;
+import x86::Thread::Follow;
+import x86::Thread::Follows::{ Meets };
+import x86::Thread::LoadStore;
+import x86::Thread::Memory;
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steady;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View;
+import native::table;
+import self::flow;
+import self::laid;
+import self::frame;
+
+namespace Native {
+    fn Does<α>(own: Rights, x: Act(α), v: View, Q: α → View → Sort) → Sort { Pair<Meets(own, (x(v)).needs), Q((x(v)).value, (x(v)).view)> }
+
+    namespace Does {
+        theorem bind<α, β>({ own: Rights }, x: Act(α), y: α → Act(β), v: View, Q: β → View → Sort, h: Does(own, x, v, λ a w => Does(own, y(a), w, Q))): Does(own, Act::bind(x, y), v, Q) { (Follows::each_join(_, _, h.fst, h.snd.fst), h.snd.snd) }
+
+        theorem weaken<α>({ own: Rights }, x: Act(α), v: View, P, Q: α → View → Sort, h: Does(own, x, v, P), up: (a: α) → (w: View) → P(a, w) → Q(a, w)): Does(own, x, v, Q) { (h.fst, up(_, _, h.snd)) }
+
+        // ## Registers
+        theorem gpr({ own: Rights }, g: Gpr, x: Bits(64), v: View, Q: Bits(64) → View → Sort, is_: Gprs::get(v.gpr, g) = Some(x), h: Q(x, v)): Does(own, Act::gpr(g), v, Q) { eq_subst_l(λ(o: Option<Bits(64)>) => Pair<Meets(own, (Act::gprOf(o, v)).needs), Q((Act::gprOf(o, v)).value, (Act::gprOf(o, v)).view)>, is_, ((), h)) }
+
+        theorem set_gpr({ own: Rights }, g: Gpr, x, old: Bits(64), v: View, Q: Unit → View → Sort, is_: Gprs::get(v.gpr, g) = Some(old), h: Q((), v with { gpr = Gprs::set(v.gpr, g, x) })): Does(own, Act::setGpr(g, x), v, Q) { eq_subst_l(λ(o: Option<Bits(64)>) => Pair<Meets(own, (Act::setGprOf(o, g, x, v)).needs), Q((Act::setGprOf(o, g, x, v)).value, (Act::setGprOf(o, g, x, v)).view)>, is_, ((), h)) }
+
+        theorem read_gpr({ own: Rights }, sz: Size, g: Gpr, x: Bits(64), v: View, Q: Bits(Size::bits(sz)) → View → Sort, is_: Gprs::get(v.gpr, g) = Some(x), h: Q(Act::low(sz, x), v)): Does(own, Act::readGpr(sz, g), v, Q) { bind(Act::gpr(g), _, v, Q, gpr(g, x, v, _, is_, ((), h))) }
+
+        theorem write_gpr({ own: Rights }, sz: Size, g: Gpr, x: Bits(Size::bits(sz)), old: Bits(64), v: View, Q: Unit → View → Sort, is_: Gprs::get(v.gpr, g) = Some(old), h: Q((), v with { gpr = Gprs::set(v.gpr, g, Act::merged(sz, old, x)) })): Does(own, Act::writeGpr(sz, g, x), v, Q) { bind(Act::gpr(g), _, v, Q, gpr(g, old, v, _, is_, set_gpr(g, Act::merged(sz, old, x), old, v, Q, is_, h))) }
+
+        // ## Memory
+        theorem load({ own: Rights }, sz: Size, la: Linear, v: View, Q: Bits(Size::bits(sz)) → View → Sort, may: Rights::Reads(own, Range::mk(la, Size::bytes(sz))), h: Q(Bytewise::word(v.mem, Size::bits(sz), Size::bytes(sz), la), v)): Does(own, Act::load(sz, la), v, Q) { ((Rights::reading(la, _, may), ()), h) }
+
+        theorem store({ own: Rights }, sz: Size, la: Linear, x: Bits(Size::bits(sz)), v: View, Q: Unit → View → Sort, may: Rights::Writes(own, Range::mk(la, Size::bytes(sz))), h: Q((), v with { mem = Bytewise::write(v.mem, Size::bytes(sz), la, x) })): Does(own, Act::store(sz, la, x), v, Q) { ((Rights::writing(la, _, may), ()), h) }
+
+        // An address that a register holds, with a constant distance.
+        theorem moved_is(x, d: Bits(64)): Act::moved(x, d) = BitVec::add(x, d) { by bv_decide }
+
+        // The segment that the processor takes for a base register if the instruction
+        // doesn't say. Naming another one costs a byte, and programs here never do.
+        fn seg_by(g: Gpr) → Seg {
+            match g {
+                rsp => Seg::ss,
+                rbp => Seg::ss,
+                _ => Seg::ds
+            }
+        }
+
+        theorem seg_flat(g: Gpr): Act::flat(seg_by(g)) = true {
+            match g {
+                rsp => Refl(),
+                rbp => Refl(),
+                _ => Refl()
+            }
+        }
+
+        theorem flat_address({ own: Rights }, a: Address, v: View, Q: Linear → View → Sort, flat: Act::flat(a.seg) = true, h: Does(own, Act::offset(a), v, Q)): Does(own, Act::address(a), v, Q) { eq_subst_l(λ(b: Bool) => Does(own, Act::addressOf(b, a), v, Q), flat, h) }
+
+        // Memory at a register, with a distance.
+        fn near(g: Gpr, d: Bits(64)) → Address { Address::mk(seg_by(g), AddrOrigin::regs(Some(g), None), d, Size16Up::b64) }
+
+        theorem near_offset({ own: Rights }, g: Gpr, d, x: Bits(64), v: View, Q: Linear → View → Sort, is_: Gprs::get(v.gpr, g) = Some(x), h: Q(BitVec::add(x, d), v)): Does(own, Act::offset(near(g, d)), v, Q) { bind(Act::gpr(g), _, v, Q, gpr(g, x, v, _, is_, ((), eq_subst_l(λ(a: Bits(64)) => Q(a, v), moved_is(x, d), h)))) }
+
+        theorem near_address({ own: Rights }, g: Gpr, d, x: Bits(64), v: View, Q: Linear → View → Sort, is_: Gprs::get(v.gpr, g) = Some(x), h: Q(BitVec::add(x, d), v)): Does(own, Act::address(near(g, d)), v, Q) { flat_address(near(g, d), v, Q, seg_flat(g), near_offset(g, d, x, v, Q, is_, h)) }
+
+        // Memory at a register plus a scaled other one, with a distance.
+        fn scaled(g, i: Gpr, s: Scale, d: Bits(64)) → Address { Address::mk(seg_by(g), AddrOrigin::regs(Some(g), Some(Index::mk(i, s))), d, Size16Up::b64) }
+
+        theorem scaled_address({ own: Rights }, g, i: Gpr, s: Scale, d, x, y: Bits(64), v: View, Q: Linear → View → Sort, is_x: Gprs::get(v.gpr, g) = Some(x), is_y: Gprs::get(v.gpr, i) = Some(y), h: Q(BitVec::add(BitVec::add(x, Act::scaled(y, s)), d), v)): Does(own, Act::address(scaled(g, i, s, d)), v, Q) { flat_address(scaled(g, i, s, d), v, Q, seg_flat(g), bind(Act::bind(Act::gpr(g), λ x => Act::bind(Act::gpr(i), λ y => Act::pure(BitVec::add(x, Act::scaled(y, s))))), _, v, Q, bind(Act::gpr(g), _, v, _, gpr(g, x, v, _, is_x, bind(Act::gpr(i), _, v, _, gpr(i, y, v, _, is_y, ((), ((), eq_subst_l(λ(a: Bits(64)) => Q(a, v), moved_is(_, d), h))))))))) }
+    }
+
+    // One instruction whose lines are at `la`: what it does, then on to the next line.
+    theorem line_does(own: Rights, sound: Rights::Sound(own), P: Views, v: View, la: Linear, bytes: List<Byte>, i: Instr, plain: Instr::branches(i) = false, at_: v.rip = la, there: Lines(own, la, [AsmLine::mk(bytes, i)]), h: (u: Undefined) → Does(own, Act::run(u, i), View::at(v, past_line(v.rip, bytes)), λ _ w => P(w))): Eventually(own, λ w => Pair<P(w), w.rip = past_line(la, bytes)>, v) { step_lines(own, sound, _, v, la, bytes, i, at_, there, λ u => ((h(u)).fst, Eventually::now(_, ((h(u)).snd, chain(Steady::instr(u, i, plain)(View::at(v, past_line(v.rip, bytes))), map_eq(λ(a: Linear) => past_line(a, bytes), _, _, at_)))))) }
+}
+
+namespace Native {
+    // ## Words at numbered places
+    theorem word_bit(m: Bytewise, w, n: Nat, la: Linear, b, c: Nat, small: c < 8, inside: b < n, fits: 8 * b + c < w): Bits::bit(Bytewise::word(m, w, n, la), 8 * b + c) = Bits::bit(m(BitVec::add(la, BitVec::ofNat(b))), c) { chain(Bits::ofBytes_bit(w, List::map(m, Linear::span(la, n)), b, c, small, fits), map_eq(λ(x: Byte) => Bits::bit(x, c), _, _, Linear::span_get(m, BitVec::ofNat(0), la, n, b, inside))) }
+
+    theorem byte_inside(i, b, c, w, n: Nat, is_: i = 8 * b + c, g: i < w, wide: w = 8 * n): b < n { by omega }
+
+    theorem within_eight(b, n: Nat, h: b < n, few: n <= 8): b < 8 { by omega }
+
+    theorem at_eight(b, c, i: Nat, is_: i = 8 * b + c, small: c < 8, h: b < 8): 8 * b + c < 64 { by omega }
+
+    // A smaller word in memory is the low part of the larger one there.
+    theorem word_part(m: Bytewise, la: Linear, w, n: Nat, wide: w = 8 * n, few: n <= 8): Bytewise::word(m, w, n, la) = Bits::zext(w, Bytewise::word(m, 64, 8, la)) {
+        BitVec::ext_bit_at(w, _, _, λ i g => {
+            let c := in_byte(i);
+            have b: c.byte < n := byte_inside(i, c.byte, c.bit, w, n, c.is, g, wide);
+            have fits: 8 * c.byte + c.bit < w := eq_subst_r(λ(k: Nat) => k < w, c.is, g);
+            have same_: Bits::bit(Bytewise::word(m, w, n, la), 8 * c.byte + c.bit) = Bits::bit(Bits::zext(w, Bytewise::word(m, 64, 8, la)), 8 * c.byte + c.bit) := chain(word_bit(m, w, n, la, c.byte, c.bit, c.small, b, fits), flip(chain(Bits::zext_bit(w, Bytewise::word(m, 64, 8, la), _, fits), word_bit(m, 64, 8, la, c.byte, c.bit, c.small, within_eight(_, n, b, few), at_eight(c.byte, c.bit, i, c.is, c.small, within_eight(_, n, b, few))))));
+            eq_subst_l(λ(k: Nat) => Bits::bit(Bytewise::word(m, w, n, la), k) = Bits::bit(Bits::zext(w, Bytewise::word(m, 64, 8, la)), k), c.is, same_)
+        })
+    }
+
+    theorem word_low(m: Bytewise, sz: Size, la: Linear): Bytewise::word(m, Size::bits(sz), Size::bytes(sz), la) = Act::low(sz, Bytewise::word(m, 64, 8, la)) {
+        match sz {
+            b8 => word_part(m, la, 8, 1, Refl(), le_of_leb(1, 8, Refl())),
+            b16 => word_part(m, la, 16, 2, Refl(), le_of_leb(2, 8, Refl())),
+            b32 => word_part(m, la, 32, 4, Refl(), le_of_leb(4, 8, Refl())),
+            b64 => Refl()
+        }
+    }
+
+    // ## Operands
+    // A number is good if it is a register or a slot that the frame has.
+    fn Within({ own: Rights }, f: Frame(own), l: Nat) → Sort { l < 15 + f.slots }
+
+    fn is_reg(l: Nat) → Bool { leb(Succ(l), 15) }
+
+    fn slot_address(l: Nat) → Address { Does::near(Gpr::rsp, BitVec::ofNat(8 * sub(l, 15))) }
+
+    fn at_reg(sz: Size, l: Nat) → Reg(sz) { Reg::low(sz, reg(l)) }
+
+    inductive Spot(own: Rights, f: Frame(own), l: Nat) {
+        in_reg(is_: is_reg(l) = true, h: l < 15),
+        on_stack(is_: is_reg(l) = false, h: sub(l, 15) < f.slots, p: 15 + sub(l, 15) = l)
+    }
+
+    theorem slot_number(l, n, k: Nat, p: k + 15 = l, h: l < 15 + n): Pair<k < n, 15 + k = l> { (by omega, by omega) }
+
+    theorem spot({ own: Rights }, f: Frame(own), l: Nat, h: Within(f, l)): Spot(own, f, l) {
+        match below_or_ge(l, 15) {
+            Inl(g) => Spot::in_reg(leb_true(Succ(l), 15, g), g),
+            Inr(g) => {
+                let n := slot_number(l, f.slots, sub(l, 15), sub_add_cancel(15, l, g), h);
+                Spot::on_stack(leb_false(Succ(l), 15, below_next_le(15, l, g)), n.fst, n.snd)
+            }
+        }
+    }
+
+    theorem few_bytes_8(sz: Size): Size::bytes(sz) <= 8 {
+        match sz {
+            b8 => le_of_leb(1, 8, Refl()),
+            b16 => le_of_leb(2, 8, Refl()),
+            b32 => le_of_leb(4, 8, Refl()),
+            b64 => le_of_leb(8, 8, Refl())
+        }
+    }
+
+    theorem inside_first(la: Linear, n, m: Nat, h: n <= m): Range::Inside(Range::mk(la, n), Range::mk(la, m)) { λ a in_ => lt_of_lt_of_le(_, n, m, in_, h) }
+
+    theorem slot_reads({ own: Rights }, f: Frame(own), sz: Size, j: Nat, h: j < f.slots): Rights::Reads(own, Range::mk(slot_at(f, j), Size::bytes(sz))) { λ a in_ => Inr(f.writes(a, slot_inside(f, j, h, a, inside_first(_, _, 8, few_bytes_8(sz), a, in_)))) }
+
+    theorem read_slot({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sz: Size, l: Nat, below: sub(l, 15) < f.slots, p: 15 + sub(l, 15) = l, Q: Bits(Size::bits(sz)) → View → Sort, then: Q(Act::low(sz, s.at(l)), v)): Does(own, Act::readMem(sz, slot_address(l)), v, Q) {
+        have word: Act::low(sz, s.at(l)) = Bytewise::word(v.mem, Size::bits(sz), Size::bytes(sz), slot_at(f, sub(l, 15))) := flip(chain(word_low(v.mem, sz, _), map_eq(Act::low(sz), _, _, chain(h.slots(sub(l, 15), below), map_eq(s.at, _, _, p)))));
+        Does::bind(Act::address(slot_address(l)), Act::load(sz), v, Q, Does::near_address(Gpr::rsp, _, f.sp, v, _, map_eq(λ(x: Bits(64)) => Some(x), _, _, h.sp), Does::load(sz, slot_at(f, sub(l, 15)), v, Q, slot_reads(f, sz, _, below), eq_subst_r(λ(x: Bits(Size::bits(sz))) => Q(x, v), word, then))))
+    }
+
+    // A place as an operand, and a place or a constant.
+    fn place_operand(sz: Size, l: Nat) → RegMem(sz) { way(is_reg(l), RegMem::reg(at_reg(sz, l)), RegMem::mem(slot_address(l))) }
+
+    fn place_source(sz: Size, l: Nat) → RegMemImm(sz) { way(is_reg(l), RegMemImm::reg(at_reg(sz, l)), RegMemImm::mem(slot_address(l))) }
+
+    inductive Arg {
+        at_(l: Nat),
+        imm(c: Bits(64))
+    }
+
+    fn arg_value(s: Mach, a: Arg) → Bits(64) {
+        match a {
+            at_(l) => s.at(l),
+            imm(c) => c
+        }
+    }
+
+    fn arg_source(sz: Size, a: Arg) → RegMemImm(sz) {
+        match a {
+            at_(l) => place_source(sz, l),
+            imm(c) => RegMemImm::imm(Act::low(sz, c))
+        }
+    }
+
+    fn ArgIn({ own: Rights }, f: Frame(own), a: Arg) → Sort {
+        match a {
+            at_(l) => Within(f, l),
+            imm(_) => Unit
+        }
+    }
+
+    theorem read_reg({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sz: Size, l: Nat, below: l < 15, Q: Bits(Size::bits(sz)) → View → Sort, then: Q(Act::low(sz, s.at(l)), v)): Does(own, Act::readReg(at_reg(sz, l)), v, Q) { Does::read_gpr(sz, reg(l), s.at(l), v, Q, holds_reg(h, l, below), then) }
+
+    theorem read_place({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sz: Size, l: Nat, in_: Within(f, l), Q: Bits(Size::bits(sz)) → View → Sort, then: Q(Act::low(sz, s.at(l)), v)): Does(own, Act::readRegMem(place_operand(sz, l)), v, Q) {
+        match spot(f, l, in_) {
+            in_reg(is_, g) => eq_subst_l(λ(b: Bool) => Does(own, Act::readRegMem(way(b, RegMem::reg(at_reg(sz, l)), RegMem::mem(slot_address(l)))), v, Q), is_, read_reg(h, sz, l, g, Q, then)),
+            on_stack(is_, g, p) => eq_subst_l(λ(b: Bool) => Does(own, Act::readRegMem(way(b, RegMem::reg(at_reg(sz, l)), RegMem::mem(slot_address(l)))), v, Q), is_, read_slot(h, sz, l, g, p, Q, then))
+        }
+    }
+
+    theorem read_source({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sz: Size, a: Arg, in_: ArgIn(f, a), Q: Bits(Size::bits(sz)) → View → Sort, then: Q(Act::low(sz, arg_value(s, a)), v)): Does(own, Act::readRegMemImm(arg_source(sz, a)), v, Q) {
+        match a generalizing (in_, then) {
+            imm(c) => ((), then),
+            at_(l) => match spot(f, l, in_) {
+                in_reg(is_, g) => eq_subst_l(λ(b: Bool) => Does(own, Act::readRegMemImm(way(b, RegMemImm::reg(at_reg(sz, l)), RegMemImm::mem(slot_address(l)))), v, Q), is_, read_reg(h, sz, l, g, Q, then)),
+                on_stack(is_, g, p) => eq_subst_l(λ(b: Bool) => Does(own, Act::readRegMemImm(way(b, RegMemImm::reg(at_reg(sz, l)), RegMemImm::mem(slot_address(l)))), v, Q), is_, read_slot(h, sz, l, g, p, Q, then))
+            }
+        }
+    }
+
+    // A result in a register. A 32-bit one clears the upper half, and a narrower one
+    // keeps the other bits.
+    theorem write_reg({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sz: Size, l: Nat, below: l < 15, x: Bits(Size::bits(sz)), Q: Unit → View → Sort, then: (w: View) → Holds(own, f, Mach::set(s, l, Act::merged(sz, s.at(l), x)), w) → Q((), w)): Does(own, Act::writeGpr(sz, reg(l), x), v, Q) { Does::write_gpr(sz, reg(l), x, s.at(l), v, Q, holds_reg(h, l, below), then(_, holds_set(h, l, below, _))) }
+
+    theorem set_flags({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), g: Flags → Flags): Does(own, Act::setFlags(g), v, λ _ w => Holds(own, f, s, w)) { ((), holds_flags(h, _)) }
+}
