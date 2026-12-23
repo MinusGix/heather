@@ -42,6 +42,7 @@ import self::flow;
 import self::laid;
 import self::frame;
 import self::does;
+import self::divide;
 
 namespace Native {
     // Compare a register with a place or a constant, and see whether `cond` holds.
@@ -79,7 +80,10 @@ namespace Native {
         extend(sign: Sign, from: Size32Down, d, l: Nat),
         sum(d, l: Nat, a: Bits(64)),
         load(size: Size, d: Nat, r: Ref),
-        store(size: Size, r: Ref, l: Nat)
+        store(size: Size, r: Ref, l: Nat),
+        // Register 0 by the word at `l`. The quotient goes to register 0 and the
+        // remainder to register 2.
+        divide(sign: Sign, wide: Bool, l: Nat)
     }
 
     // ## What they do
@@ -108,6 +112,11 @@ namespace Native {
 
     fn product_low(size: Size, x, y: Bits(Size::bits(size))) → Bits(Size::bits(size)) { Bits::slice(Sign::product(Sign::signed, x, y), 0, Size::bits(size)) }
 
+    // First the upper half of the number in register 2, then the two results.
+    fn raised(sign: Sign, wide: Bool, s: Mach) → Mach { over(s, long(wide), 2, upper(sign, wide, Act::low(long(wide), s.at(0)))) }
+
+    fn divided(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide)), s: Mach) → Mach { over(over(s, long(wide), 0, quotient_of(sign, x, y)), long(wide), 2, remainder_of(sign, x, y)) }
+
     fn ins_after(i: Ins, s: Mach) → Mach {
         match i {
             copy(d, a) => Mach::set(s, d, arg_value(s, a)),
@@ -122,7 +131,8 @@ namespace Native {
             extend(sign, from, d, l) => Mach::set(s, d, Sign::extend(64, Act::low(Size32Down::size(from), s.at(l)), sign)),
             sum(d, l, a) => Mach::set(s, d, BitVec::add(s.at(l), a)),
             load(size, d, r) => Mach::set(s, d, Bits::zext(64, Bytewise::word(s.mem, Size::bits(size), Size::bytes(size), ref_address(s, r)))),
-            store(size, r, l) => Mach::mk(s.at, Bytewise::write(s.mem, Size::bytes(size), ref_address(s, r), Act::low(size, s.at(l))))
+            store(size, r, l) => Mach::mk(s.at, Bytewise::write(s.mem, Size::bytes(size), ref_address(s, r), Act::low(size, s.at(l)))),
+            divide(sign, wide, l) => divided(sign, wide, Act::low(long(wide), s.at(0)), Act::low(long(wide), s.at(l)), raised(sign, wide, s))
         }
     }
 }
@@ -183,7 +193,8 @@ namespace Native {
             extend(_, _, d, l) => and_then(is_reg(d), in_frame(n, l)),
             sum(d, l, _) => and_then(is_reg(d), is_reg(l)),
             load(_, d, r) => and_then(is_reg(d), ref_ok(r)),
-            store(_, r, l) => and_then(is_reg(l), ref_ok(r))
+            store(_, r, l) => and_then(is_reg(l), ref_ok(r)),
+            divide(_, _, l) => and_then(in_frame(n, l), Bool::not(same(l, 2)))
         }
     }
 
@@ -192,6 +203,7 @@ namespace Native {
         match i {
             load(size, _, r) => CanRead(f, Range::mk(ref_address(s, r), Size::bytes(size))),
             store(size, r, _) => CanWrite(f, Range::mk(ref_address(s, r), Size::bytes(size))),
+            divide(sign, wide, l) => CanDivide(sign, Act::low(long(wide), s.at(0)), Act::low(long(wide), s.at(l))),
             _ => Unit
         }
     }
@@ -273,6 +285,13 @@ namespace Native {
         }
     }
 
+    fn raise_code(sign: Sign, wide: Bool) → Instr {
+        match sign {
+            unsigned => Instr::move(Move::mov(long(wide), TwoOperands::reg(at_reg(long(wide), 2), arg_source(long(wide), Arg::imm(BitVec::ofNat(0)))))),
+            signed => Instr::move(Move::cwd(way(wide, Size16Up::b64, Size16Up::b32)))
+        }
+    }
+
     fn ins_code(i: Ins) → List<Instr> {
         match i {
             copy(d, a) => [Instr::move(Move::mov(Size::b64, TwoOperands::reg(at_reg(Size::b64, d), arg_source(Size::b64, a))))],
@@ -287,7 +306,8 @@ namespace Native {
             extend(sign, from, d, l) => [extend_code(sign, from, d, l)],
             sum(d, l, a) => [Instr::move(Move::lea(Size16Up::b64, reg(d), Does::near(reg(l), a)))],
             load(size, d, r) => [load_code(size, d, ref_of(r))],
-            store(size, r, l) => [Instr::move(Move::mov(size, TwoOperands::mem(ref_of(r), RegImm::reg(at_reg(size, l)))))]
+            store(size, r, l) => [Instr::move(Move::mov(size, TwoOperands::mem(ref_of(r), RegImm::reg(at_reg(size, l)))))],
+            divide(sign, wide, l) => [raise_code(sign, wide), Instr::arithmetic(Arithmetic::div(sign, long(wide), place_operand(long(wide), l), FlagEffect::set))]
         }
     }
 }
@@ -420,6 +440,91 @@ namespace Native {
                 b16 => λ u => Does::bind(_, _, v, _, read_place(h, Size::b16, l, in_, _, write_reg(h, Size::b32, d, below_, _, _, λ w g => eq_subst_r(λ(x: Bits(64)) => Holds(own, f, Mach::set(s, d, x), w), widen16(_), g)))),
                 b32 => λ u => Does::bind(_, _, v, _, read_source(h, Size::b32, Arg::at_(l), in_, _, write_reg(h, Size::b32, d, below_, _, _, λ w g => g)))
             }
+        }
+    }
+
+    // ## Division
+    fn spread(s: Mach, size: Size16Up) → Mach { over(s, Size16Up::size(size), 2, Bits::sshiftRight(Act::low(Size16Up::size(size), s.at(0)), Size16Up::bits(size))) }
+
+    theorem spread_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size16Up): InsDoes(f, v, Instr::move(Move::cwd(size)), spread(s, size)) { λ u => Does::bind(Act::readGpr(Size16Up::size(size), Gpr::rax), λ x => Act::writeGpr(Size16Up::size(size), Gpr::rdx, Bits::sshiftRight(x, Size16Up::bits(size))), v, _, read_reg(h, Size16Up::size(size), 0, le_of_leb(1, 15, Refl()), _, write_reg(h, Size16Up::size(size), 2, le_of_leb(3, 15, Refl()), _, _, λ w g => g))) }
+
+    theorem spread_is(wide: Bool, s: Mach): spread(s, way(wide, Size16Up::b64, Size16Up::b32)) = raised(Sign::signed, wide, s) {
+        match wide {
+            true => map_eq(λ(x: Bits(64)) => over(s, Size::b64, 2, x), Bits::sshiftRight(s.at(0), Size16Up::bits(Size16Up::b64)), upper(Sign::signed, true, s.at(0)), Refl()),
+            false => map_eq(λ(x: Bits(32)) => over(s, Size::b32, 2, x), Bits::sshiftRight(Act::low(Size::b32, s.at(0)), Size16Up::bits(Size16Up::b32)), upper(Sign::signed, false, Act::low(Size::b32, s.at(0))), Refl())
+        }
+    }
+
+    theorem raise_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sign: Sign, wide: Bool): InsDoes(f, v, raise_code(sign, wide), raised(sign, wide, s)) {
+        match sign {
+            unsigned => match wide {
+                true => λ u => Does::bind(_, _, v, _, read_source(h, Size::b64, Arg::imm(BitVec::ofNat(0)), (), _, write_reg(h, Size::b64, 2, le_of_leb(3, 15, Refl()), _, _, λ w g => g))),
+                false => λ u => Does::bind(_, _, v, _, read_source(h, Size::b32, Arg::imm(BitVec::ofNat(0)), (), _, write_reg(h, Size::b32, 2, le_of_leb(3, 15, Refl()), _, _, λ w g => g)))
+            },
+            signed => eq_subst_r(λ(t: Mach) => InsDoes(f, v, raise_code(Sign::signed, wide), t), spread_is(wide, s), spread_does(h, way(wide, Size16Up::b64, Size16Up::b32)))
+        }
+    }
+
+    // How a division ends: the flags, the two results, and before them the test that
+    // the quotient fits.
+    fn div_flags(u: Undefined, sign: Sign, size: Size, a: Bits(Size::bits(size) + Size::bits(size)), b: Bits(Size::bits(size))) → Act(Unit) { Act::effect(u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(Size::bits(size) + Size::bits(size), b)]), FlagEffect::set) }
+
+    fn div_writes(u: Undefined, sign: Sign, size: Size, a: Bits(Size::bits(size) + Size::bits(size)), b: Bits(Size::bits(size)), q, r: Bits(Size::bits(size))) → Act(Unit) { Act::bind(Act::writeGpr(size, Gpr::rax, q), λ _ => Act::bind(Act::writeReg(Arithmetic::upperHalf(size), r), λ _ => div_flags(u, sign, size, a, b))) }
+
+    fn div_ends(u: Undefined, sign: Sign, size: Size, a: Bits(Size::bits(size) + Size::bits(size)), b: Bits(Size::bits(size)), quotient, remainder: Bits((2 * Size::bits(size)) + 1)) → Act(Unit) { Act::bind(Act::need(x86::Thread::Act::Need::holds(Bool::not(Bool::or(beq(Bits::toNat(b), 0), Sign::overflows(sign, Size::bits(size), quotient))))), λ _ => div_writes(u, sign, size, a, b, Bits::zext(Size::bits(size), quotient), Bits::zext(Size::bits(size), remainder))) }
+
+    // What `div` does with the three words that it reads.
+    fn div_by(u: Undefined, sign: Sign, size: Size, high, low, b: Bits(Size::bits(size))) → Act(Unit) {
+        let a := BitVec::append(high, low);
+        let dividend := Sign::magnitude(sign, (2 * Size::bits(size)) + 1, a);
+        let divisor := Sign::magnitude(sign, (2 * Size::bits(size)) + 1, b);
+        let quotient := Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), BitVec::div_nat(dividend, divisor));
+        let remainder := Scalar::negateIf(Sign::negative(a, sign), BitVec::mod_nat(dividend, divisor));
+        div_ends(u, sign, size, a, b, quotient, remainder)
+    }
+
+    theorem not_either(a, b: Bool, h: a = false, g: b = false): Bool::not(Bool::or(a, b)) = true { map_eq(Bool::not, _, _, chain(cong_args(Bool::or, h, g), Refl())) }
+
+    theorem zero_test(n: Nat, h: 0 < n): beq(n, 0) = false {
+        match n generalizing (h) {
+            Zero => false_elim(below_zero(0, h)),
+            Succ(n) => Refl()
+        }
+    }
+
+    theorem some_divisor(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide)), can: CanDivide(sign, x, y)): BitVec::eq_bit(y, BitVec::zero()) = false {
+        match sign generalizing (can) {
+            unsigned => can,
+            signed => can.fst
+        }
+    }
+
+    theorem can_run(sign: Sign, wide: Bool, x, y: Bits(long_bits(wide)), can: CanDivide(sign, x, y)): Bool::not(Bool::or(beq(Bits::toNat(y), 0), Sign::overflows(sign, long_bits(wide), long_quotient(sign, wide, x, y)))) = true { not_either(_, _, zero_test(_, positive(y, some_divisor(sign, wide, x, y, can))), quotient_fits(sign, wide, x, y, can)) }
+
+    theorem writes_do({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), u: Undefined, sign: Sign, wide: Bool, a: Bits(long_bits(wide) + long_bits(wide)), b, x, y: Bits(long_bits(wide))): Does(own, div_writes(u, sign, long(wide), a, b, x, y), v, λ _ w => Holds(own, f, over(over(s, long(wide), 0, x), long(wide), 2, y), w)) {
+        match wide generalizing (a, b, x, y) {
+            true => Does::bind(Act::writeGpr(Size::b64, Gpr::rax, x), _, v, _, write_reg(h, Size::b64, 0, le_of_leb(1, 15, Refl()), _, _, λ w g => Does::bind(Act::writeGpr(Size::b64, Gpr::rdx, y), _, w, _, write_reg(g, Size::b64, 2, le_of_leb(3, 15, Refl()), _, _, λ w g => set_flags(g, _))))),
+            false => Does::bind(Act::writeGpr(Size::b32, Gpr::rax, x), _, v, _, write_reg(h, Size::b32, 0, le_of_leb(1, 15, Refl()), _, _, λ w g => Does::bind(Act::writeGpr(Size::b32, Gpr::rdx, y), _, w, _, write_reg(g, Size::b32, 2, le_of_leb(3, 15, Refl()), _, _, λ w g => set_flags(g, _)))))
+        }
+    }
+
+    theorem ends_do({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), u: Undefined, sign: Sign, wide: Bool, a: Bits(long_bits(wide) + long_bits(wide)), b, x, y: Bits(long_bits(wide)), q, r: Bits(between_(wide)), can: Bool::not(Bool::or(beq(Bits::toNat(b), 0), Sign::overflows(sign, long_bits(wide), q))) = true, is_q: Bits::zext(long_bits(wide), q) = x, is_r: Bits::zext(long_bits(wide), r) = y): Does(own, div_ends(u, sign, long(wide), a, b, q, r), v, λ _ w => Holds(own, f, over(over(s, long(wide), 0, x), long(wide), 2, y), w)) { eq_subst_r(λ(t: Mach) => Does(own, div_ends(u, sign, long(wide), a, b, q, r), v, λ _ w => Holds(own, f, t, w)), cong_args(λ(x: Bits(long_bits(wide)))(y: Bits(long_bits(wide))) => over(over(s, long(wide), 0, x), long(wide), 2, y), is_q, is_r), Does::bind(Act::need(x86::Thread::Act::Need::holds(_)), _, v, _, ((can, ()), writes_do(h, u, sign, wide, a, b, _, _)))) }
+
+    theorem div_by_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), u: Undefined, sign: Sign, wide: Bool, x, y: Bits(long_bits(wide)), can: CanDivide(sign, x, y)): Does(own, div_by(u, sign, long(wide), upper(sign, wide, x), x, y), v, λ _ w => Holds(own, f, divided(sign, wide, x, y, s), w)) { ends_do(h, u, sign, wide, twice_of(sign, wide, x), y, _, _, long_quotient(sign, wide, x, y), long_remainder(sign, wide, x, y), can_run(sign, wide, x, y, can), quotient_right(sign, wide, x, y, divisor_there(sign, wide, x, y, can)), remainder_right(sign, wide, x, y)) }
+
+    theorem reads_three({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), u: Undefined, sign: Sign, wide: Bool, l: Nat, in_: Within(f, l), Q: Unit → View → Sort, goal: Does(own, div_by(u, sign, long(wide), Act::low(long(wide), s.at(2)), Act::low(long(wide), s.at(0)), Act::low(long(wide), s.at(l))), v, Q)): Does(own, Act::run(u, Instr::arithmetic(Arithmetic::div(sign, long(wide), place_operand(long(wide), l), FlagEffect::set))), v, Q) {
+        match wide generalizing (goal) {
+            true => Does::bind(_, _, v, _, read_reg(h, Size::b64, 2, le_of_leb(3, 15, Refl()), _, Does::bind(_, _, v, _, read_reg(h, Size::b64, 0, le_of_leb(1, 15, Refl()), _, Does::bind(_, _, v, _, read_place(h, Size::b64, l, in_, _, goal)))))),
+            false => Does::bind(_, _, v, _, read_reg(h, Size::b32, 2, le_of_leb(3, 15, Refl()), _, Does::bind(_, _, v, _, read_reg(h, Size::b32, 0, le_of_leb(1, 15, Refl()), _, Does::bind(_, _, v, _, read_place(h, Size::b32, l, in_, _, goal))))))
+        }
+    }
+
+    // The division itself, once the upper half is there.
+    theorem div_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sign: Sign, wide: Bool, l: Nat, in_: Within(f, l), x, y: Bits(long_bits(wide)), high: Act::low(long(wide), s.at(2)) = upper(sign, wide, x), low: Act::low(long(wide), s.at(0)) = x, by_: Act::low(long(wide), s.at(l)) = y, can: CanDivide(sign, x, y)): InsDoes(f, v, Instr::arithmetic(Arithmetic::div(sign, long(wide), place_operand(long(wide), l), FlagEffect::set)), divided(sign, wide, x, y, s)) {
+        λ u => {
+            let Q := λ(_: Unit)(w: View) => Holds(own, f, divided(sign, wide, x, y, s), w);
+            have goal: Does(own, div_by(u, sign, long(wide), Act::low(long(wide), s.at(2)), Act::low(long(wide), s.at(0)), Act::low(long(wide), s.at(l))), v, Q) := eq_subst_l(λ(z: Bits(long_bits(wide))) => Does(own, div_by(u, sign, long(wide), z, Act::low(long(wide), s.at(0)), Act::low(long(wide), s.at(l))), v, Q), high, eq_subst_l(λ(z: Bits(long_bits(wide))) => Does(own, div_by(u, sign, long(wide), upper(sign, wide, x), z, Act::low(long(wide), s.at(l))), v, Q), low, eq_subst_l(λ(z: Bits(long_bits(wide))) => Does(own, div_by(u, sign, long(wide), upper(sign, wide, x), x, z), v, Q), by_, div_by_does(h, u, sign, wide, x, y, can))));
+            reads_three(h, u, sign, wide, l, in_, Q, goal)
         }
     }
 }
