@@ -2305,6 +2305,44 @@ fn carry_up_native → Native(carry_up) { by read }
 
 theorem carry_up_checked: owns(carry_up_native(), Native::lends_first()) == None { Refl() }
 
+// ## Lent with `&mut`
+fn swap(xs: &mut List<u8>, i, j: u64, h: i.toNat() < len(xs), g: j.toNat() < len(xs)) {
+    let mut to = Buffer::mk(xs, (by omega: len(xs) <= len(xs)));
+    let x = to[i];
+    let y = to[j];
+    to[i] := y;
+    to[j] := x;
+    xs := to.items;
+}
+
+fn swap_native → Native(swap) { by read }
+
+theorem swap_checked: owns(swap_native(), Native::lends_first()) == None { Refl() }
+
+// Where `k` is in a table of `n` slots, looking from slot `start` on.
+fn lookup(keys, vals: List<u64>, n, start, k, missing: u64, room: n.toNat() <= len(keys), also: n.toNat() <= len(vals)) → u64 {
+    let mut i = 0;
+    while i < n && keys[i] != k {
+        i := i + 1;
+    }
+    if i < n { vals[i] } else { missing }
+}
+
+fn lookup_native → Native(lookup) { by read }
+
+theorem lookup_checked: owns(lookup_native(), Native::Deal::mk([], |_| [Native::Held::other])) == None { Refl() }
+
+fn put_in(keys, vals: &mut List<u64>, slot, k, v: u64, h: slot.toNat() < len(keys), g: slot.toNat() < len(vals)) {
+    keys[slot] := k;
+    vals[slot] := v;
+}
+
+fn put_in_native → Native(put_in) { by read }
+
+fn table_deal → Native::Deal { Native::Deal::mk([0, 1], |_| [Native::Held::is_(0), Native::Held::is_(1)]) }
+
+theorem put_in_checked: owns(put_in_native(), table_deal()) == None { Refl() }
+
 // ## Code written by hand
 // The reader can't produce these yet. The check and the theorem are about any code.
 namespace Native {
@@ -2374,6 +2412,33 @@ namespace Native {
     theorem push_many_right(room: Roomy(), vs: Vals(push_many().params), x: Left(push_many().ways), cs: Regs(), mem: Memory(), begins: Begins(push_many(), push_deal(), cs, mem), shown: AllShown(push_many().params)(vs)(param_holds(push_many().params))(cs)(mem), goes: Goes(Grows, push_many().ways, Table::of_list(push_many().params), push_many_code())(start(push_many().params, vs), x)): Kept(|_, _, _, x| Acts(Allocates, push_many().ways, Table::of_list(push_many().params), push_many_code())(State::mk(cs, mem), x), push_many(), push_deal(), cs, mem, x) { routine_right(Grows, Allocates, deals, |f, vs, x, cs, mem, _, _, h| grow_good(room, f, vs, x, h)(cs, mem), push_many(), push_many_code(), push_many_checked, vs, x, cs, mem, begins, shown, goes) }
 }
 
+// ## Insertion sort
+// `sort` in lib/native/examples/sort.hthr, with its inner loop read once. The reader makes one copy
+// of that loop for the buffer and one for the counter, and the second copy starts from a
+// buffer that is gone.
+namespace Native {
+    fn sort_code → Code([[bytes()]], Table::of_list([bytes(), count()])) {
+        // v2 = 0, and the outer loop has v3 = i and the buffer v4.
+        Code::set(_, _, Op::word(Width::w64, 0), (), Code::repeat(_, _, [count(), bytes()], (at_place(2, Refl()), (at_place(0, Refl()), ())), Code::set(_, _, Op::compare(Compare::below, Width::w64), (at_place(3, Refl()), (at_place(1, Refl()), ())), Code::branch(_, _, at_place(5, Refl()),
+            Code::block(
+                _, _, [bytes()],
+                // The inner loop has the place v6 of the byte that moves down, and the buffer v7.
+                Code::repeat(_, _, [count(), bytes()], (at_place(3, Refl()), (at_place(4, Refl()), ())), Code::set(_, _, Op::compare(Compare::below, Width::w64), (at_place(2, Refl()), (at_place(6, Refl()), ())), Code::branch(_, _, at_place(8, Refl()),
+                    Code::set(_, _, Op::word(Width::w64, 1), (), Code::set(_, _, Op::arith(Arith::minus, Width::w64), (at_place(6, Refl()), (at_place(9, Refl()), ())),
+                        Code::set(_, _, Op::load(Width::w8), (at_place(7, Refl()), (at_place(6, Refl()), ())), Code::set(_, _, Op::load(Width::w8), (at_place(7, Refl()), (at_place(10, Refl()), ())),
+                            Code::set(_, _, Op::compare(Compare::below, Width::w8), (at_place(11, Refl()), (at_place(12, Refl()), ())), Code::branch(_, _, at_place(13, Refl()),
+                                Code::set(_, _, Op::store(Width::w8), (at_place(7, Refl()), (at_place(6, Refl()), (at_place(12, Refl()), ()))), Code::set(_, _, Op::store(Width::w8), (at_place(14, Refl()), (at_place(10, Refl()), (at_place(11, Refl()), ()))),
+                                    Code::jump(_, _, _, In::here(_, _), (at_place(10, Refl()), (at_place(15, Refl()), ()))))),
+                                Code::jump(_, _, _, In::there(_, _, _, In::here(_, _)), (at_place(7, Refl()), ())))))))),
+                    Code::jump(_, _, _, In::there(_, _, _, In::here(_, _)), (at_place(7, Refl()), ()))))),
+                    Code::set(_, _, Op::word(Width::w64, 1), (), Code::set(_, _, Op::arith(Arith::plus, Width::w64), (at_place(3, Refl()), (at_place(7, Refl()), ())), Code::jump(_, _, _, In::here(_, _), (at_place(8, Refl()), (at_place(6, Refl()), ())))))
+            ),
+            Code::jump(_, _, _, In::there(_, _, _, In::here(_, _)), (at_place(4, Refl()), ()))))))
+    }
+
+    theorem sort_checked: check_routine(|_| lends_first(), push_many(), sort_code()) == None { Refl() }
+}
+
 // # Refused
 // ## By name, for functions that the reader reads
 // Reads `xs` after its place in memory was changed.
@@ -2413,6 +2478,19 @@ theorem given_twice: owns(twice_native(), Native::Deal::mk([0], |_| [Native::Hel
 
 // To read, both can be the same.
 theorem read_twice: owns(twice_native(), Native::Deal::mk([], |_| [Native::Held::is_(0), Native::Held::is_(0)])) == None { Refl() }
+
+// Marks the slot as taken, and then asks the old table what was there.
+fn replace(keys, vals: &mut List<u64>, slot, k, v: u64, h: slot.toNat() < len(keys), g: slot.toNat() < len(vals)) → u64 {
+    let before = keys;
+    keys[slot] := k;
+    vals[slot] := v;
+    before[slot]
+}
+
+fn replace_native → Native(replace) { by read }
+
+// `keys` (0) is read after the store (5) into it.
+theorem asks_the_old_table: owns(replace_native(), Native::Deal::mk([0, 1], |_| [Native::Held::other, Native::Held::is_(0), Native::Held::is_(1)])) == Some(Native::Refused::used_up(0, 5)) { Refl() }
 
 // ## Around calls, loops and joins
 namespace Native {
