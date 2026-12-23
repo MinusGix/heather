@@ -284,7 +284,7 @@ impl<'a> Printer<'a> {
             Pi(a, b) => return self.arrow(t, a, b),
             Sigma(a, b) => return self.sigma(t, a, b),
             Lam(_, body) => {
-                if self.message && let Some((op, _)) = self.operation(body) && !matches!(op, "0" | "1") && self.by_points(body) {
+                if self.message && let Some((op, _)) = self.operation(body) && !matches!(op, "0" | "1") && self.mentions(body, 0) && self.by_points(body) {
                     self.scope.push("_".into());
                     let text = self.pointwise(body);
                     self.scope.pop();
@@ -442,16 +442,15 @@ impl<'a> Printer<'a> {
     /// and on values that don't mention it.
     fn by_points(&mut self, body: E) -> bool {
         if !self.mentions(body, 0) { return true }
-        if let App(f, x) = self.a.get(body) && self.a.get(x) == Var(0) && !self.mentions(f, 0) { return true }
         match self.operation(body) {
             Some(("+" | "-" | "*" | "/" | "%", given)) => given.into_iter().all(|x| self.by_points(x)),
-            _ => false,
+            Some(_) => false,
+            None => matches!(self.a.get(body), App(f, x) if self.a.get(x) == Var(0) && !self.mentions(f, 0)),
         }
     }
 
     fn pointwise(&mut self, body: E) -> (u8, String) {
         if self.mentions(body, 0) {
-            if let App(f, x) = self.a.get(body) && self.a.get(x) == Var(0) && !self.mentions(f, 0) { return (ATOM, self.term(f, ATOM, false)) }
             if let Some((op, given)) = self.operation(body) {
                 let (op, given) = self.difference(op, given);
                 let (own, l, r) = if given.len() == 1 { (PREFIX, PREFIX, PREFIX) } else { powers(op) };
@@ -461,6 +460,7 @@ impl<'a> Printer<'a> {
                 }).collect();
                 return (own, if let [x] = &texts[..] { format!("{op}{x}") } else { texts.join(&format!(" {op} ")) })
             }
+            if let App(f, _) = self.a.get(body) { return (ATOM, self.term(f, ATOM, false)) }
         }
         (ATOM, self.term(body, ATOM, true))
     }
@@ -1397,8 +1397,10 @@ impl Arena {
     fn beta_inside(&mut self, x: E, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
         if let Some(&y) = memo.get(&x) { return Ok(y) }
         self.tick(d)?;
-        let node = self.get(x).map(|c, _| self.beta_inside(c, memo, d + 1))?;
-        let mut y = self.put(node)?;
+        let old = self.get(x);
+        let node = old.map(|c, _| self.beta_inside(c, memo, d + 1))?;
+        // A binder keeps the name that the source gave it.
+        let mut y = if node == old { x } else { let name = self.labelled(x); self.binder(node, name)? };
         if let App(f, _) = node && matches!(self.get(f), Lam(..)) {
             let done = self.beta(y)?;
             y = self.beta_inside(done, memo, d + 1)?;

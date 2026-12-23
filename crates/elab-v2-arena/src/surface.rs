@@ -273,71 +273,71 @@ impl Elab<'_, '_> {
                     global = Some(id);
                     self.global(id, levels)?
                 } else {
-                if matches!(self.a.get(ty), Sort(_)) && matches!(self.a.get(v), Var(_))
-                    && let Some(pair) = self.bound_receiver(v, field)? {
-                    (v, ty) = pair;
-                    bound = true;
-                }
-                if let Sigma(a, b) = self.a.get(ty) {
-                    ensure(!decorated, "expected global")?;
-                    let fst = self.a.put(Fst(v))?;
-                    let pair = match field {
-                        "fst" | "0" => (fst, a),
-                        "snd" | "1" => (self.a.put(Snd(v))?, self.a.sub(b, fst)?),
-                        _ => return Err("unknown projection".into()),
-                    };
-                    return self.positional(pair.0, pair.1, args, types, d);
-                }
-                // For a type that is a parameter, its bounds have the methods.
-                if matches!(self.a.get(ty), Var(_)) && let Some((class, of)) = self.bound_receiver(ty, field)?
-                    && let Global(id, _) = self.a.head_of(of)
-                    && let Some(i) = self.module.families[&id].projections.iter().position(|p| p == field)
-                {
-                    ensure(!decorated, "expected global")?;
-                    self.may_change(whole, id + 2 + i as u32)?;
-                    let (x, t) = self.project(class, of, field)?;
-                    let t = self.a.whnf(self.module, t, d)?;
-                    let Pi(dom, cod) = self.a.get(t) else { return Err(tactics::err(format!("`{field}` is not a method")).at(f.span)) };
-                    self.a.attempt(self.module, ty, dom, true).map_err(|e| self.mismatch(e, dom, ty))?;
-                    let (x, t) = (self.a.put(App(x, v))?, self.a.sub(cod, v)?);
-                    return self.positional(x, t, args, types, d);
-                }
-                let head = self.a.head_of(ty);
-                let receiver_type = if let Global(id, _) = head { Some(id) } else { None };
-                let owner = match head {
-                    Global(id, _) => {
-                        let Some(family) = self.module.families.get(&id) else { return Err(self.no_method((v, written), field).at(f.span)) };
-                        if family.projections.iter().any(|s| s == field) {
-                            ensure(!decorated, "expected global")?;
-                            return self.field_call((v, ty), field, args, types, d);
-                        }
-                        if !family.parents.is_empty()
-                            && let Some((parent, ty)) = self.a.inherited(self.module, v, ty,
-                                |_, f| f.projections.iter().any(|s| s == field))? {
-                            ensure(!decorated, "expected global")?;
-                            return self.field_call((parent, ty), field, args, types, d);
-                        }
-                        family.owner.as_str()
+                    if matches!(self.a.get(ty), Sort(_)) && matches!(self.a.get(v), Var(_))
+                        && let Some(pair) = self.bound_receiver(v, field)? {
+                        (v, ty) = pair;
+                        bound = true;
                     }
-                    Nat => "Nat",
-                    Squash(_) => "Squash",
-                    _ => return Err(self.no_method((v, written), field).at(f.span)),
-                };
-                let key = format!("{owner}::{field}");
-                let id = self.module.method(receiver_type, &key).ok_or_else(|| self.module.ambiguity(&key)
-                    .unwrap_or_else(|| tactics::err(format!("unknown field or method `{field}` on `{owner}`"))))?;
-                self.may_change(whole, id)?;
-                // `K.f(x)` is `Class::f<K>(x)` when `f` finds the class itself.
-                if bound && self.module.modes.get(&id).is_some_and(|ps| ps.iter().any(|p| p.mode == Mode::Inst)) {
-                    let carrier = s::Arg { name: None, value: *obj };
-                    let first = s::Node { span: self.ast[*obj].span, kind: carrier };
-                    types = with_carrier.get_or_init(|| [&[first], types].concat());
-                } else {
-                    receiver = Some((v, ty));
-                    slot = receiver_type.and_then(|owner| self.module.receiver_slot(id, owner));
-                }
-                global = Some(id);
-                self.global(id, levels)?
+                    if let Sigma(a, b) = self.a.get(ty) {
+                        ensure(!decorated, "expected global")?;
+                        let fst = self.a.put(Fst(v))?;
+                        let pair = match field {
+                            "fst" | "0" => (fst, a),
+                            "snd" | "1" => (self.a.put(Snd(v))?, self.a.sub(b, fst)?),
+                            _ => return Err("unknown projection".into()),
+                        };
+                        return self.positional(pair.0, pair.1, args, types, d);
+                    }
+                    // For a type that is a parameter, its bounds have the methods.
+                    if matches!(self.a.get(ty), Var(_)) && let Some((class, of)) = self.bound_receiver(ty, field)?
+                        && let Global(id, _) = self.a.head_of(of)
+                        && let Some(i) = self.module.families[&id].projections.iter().position(|p| p == field)
+                    {
+                        ensure(!decorated, "expected global")?;
+                        self.may_change(whole, id + 2 + i as u32)?;
+                        let (x, t) = self.project(class, of, field)?;
+                        let t = self.a.whnf(self.module, t, d)?;
+                        let Pi(dom, cod) = self.a.get(t) else { return Err(tactics::err(format!("`{field}` is not a method")).at(f.span)) };
+                        self.a.attempt(self.module, ty, dom, true).map_err(|e| self.mismatch(e, dom, ty))?;
+                        let (x, t) = (self.a.put(App(x, v))?, self.a.sub(cod, v)?);
+                        return self.positional(x, t, args, types, d);
+                    }
+                    let head = self.a.head_of(ty);
+                    let receiver_type = if let Global(id, _) = head { Some(id) } else { None };
+                    let owner = match head {
+                        Global(id, _) => {
+                            let Some(family) = self.module.families.get(&id) else { return Err(self.no_method((v, written), field).at(f.span)) };
+                            if family.projections.iter().any(|s| s == field) {
+                                ensure(!decorated, "expected global")?;
+                                return self.field_call((v, ty), field, args, types, d);
+                            }
+                            if !family.parents.is_empty()
+                                && let Some((parent, ty)) = self.a.inherited(self.module, v, ty,
+                                    |_, f| f.projections.iter().any(|s| s == field))? {
+                                ensure(!decorated, "expected global")?;
+                                return self.field_call((parent, ty), field, args, types, d);
+                            }
+                            family.owner.as_str()
+                        }
+                        Nat => "Nat",
+                        Squash(_) => "Squash",
+                        _ => return Err(self.no_method((v, written), field).at(f.span)),
+                    };
+                    let key = format!("{owner}::{field}");
+                    let id = self.module.method(receiver_type, &key).ok_or_else(|| self.module.ambiguity(&key)
+                        .unwrap_or_else(|| tactics::err(format!("unknown field or method `{field}` on `{owner}`"))))?;
+                    self.may_change(whole, id)?;
+                    // `K.f(x)` is `Class::f<K>(x)` when `f` finds the class itself.
+                    if bound && self.module.modes.get(&id).is_some_and(|ps| ps.iter().any(|p| p.mode == Mode::Inst)) {
+                        let carrier = s::Arg { name: None, value: *obj };
+                        let first = s::Node { span: self.ast[*obj].span, kind: carrier };
+                        types = with_carrier.get_or_init(|| [&[first], types].concat());
+                    } else {
+                        receiver = Some((v, ty));
+                        slot = receiver_type.and_then(|owner| self.module.receiver_slot(id, owner));
+                    }
+                    global = Some(id);
+                    self.global(id, levels)?
                 }
             }
             &X::Known(id) => {

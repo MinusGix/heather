@@ -68,6 +68,10 @@ impl Elab<'_, '_> {
     /// Nothing has this name, on the way from `ty` to what it stands for.
     pub(super) fn no_method(&mut self, (x, ty): (E, E), field: &str) -> Box<Error> {
         let n = self.ctx.len();
+        if matches!(self.a.get(ty), Sort(_)) {
+            let k = self.format_local(x, n);
+            return tactics::err(format!("no class of `{k}` has `{field}`"))
+        }
         let shown = self.format_local(ty, n);
         let mut names = vec![];
         let mut at = ty;

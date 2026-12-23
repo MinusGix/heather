@@ -606,7 +606,7 @@ fn functions_of_a_class_are_called_on_the_type() {
     accept(&format!("{RING}{twice}
         theorem at<K: Ring>(x: K): K.twice(x) == Ring::twice(x) {{ Refl() }}
         theorem back<K: Ring>({{ x, y: K }}, h: x ≈ y): y ≈ x {{ K.flip(h) }}"));
-    refuse(&format!("{RING}{twice}fn f<K: Ring>(x: K) -> K {{ K.thrice(x) }}"), "unknown observation or method");
+    refuse(&format!("{RING}{twice}fn f<K: Ring>(x: K) -> K {{ K.thrice(x) }}"), "no class of `K` has `thrice`");
 }
 
 /// `1 + 1` has the type that is expected, like `1`.
@@ -696,4 +696,50 @@ fn have_forgets_the_value() {
     // Without a type to prove, the value takes the place of the name again.
     accept("fn f(a: Nat) -> Nat { have n: Nat := a; let m := { have k: Nat := n; k }; m }
         theorem t(a: Nat): f(a) == a { Refl() }");
+}
+
+/// What the tests below calculate with: a class whose sums and products are its
+/// own, and propositions about functions that have a name.
+const CALC: &str = "class Calc<A> {
+        same as ≈: A -> A -> Sort, refl: ∀ x: A, x ≈ x,
+        neg as -: A -> A, add as +: A -> A -> A, mul as *: A -> A -> A,
+        add_congr: ∀ { x, x2, y, y2: A }, x ≈ x2 -> y ≈ y2 -> x + y ≈ x2 + y2,
+        neg_congr: ∀ { x, x2: A }, x ≈ x2 -> -x ≈ -x2,
+    }
+    fn Agree<K: Calc>(f, g: K -> K) -> Sort { ∀ x: K, f(x) ≈ g(x) }
+    theorem Agree::add<K: Calc>({ f, g, p, q: K -> K }, hf: Agree(f, p), hg: Agree(g, q)): Agree(f + g, p + q) { λ x => K.add_congr(hf(x), hg(x)) }
+    theorem Agree::neg<K: Calc>({ f, p: K -> K }, hf: Agree(f, p)): Agree(-f, -p) { λ x => K.neg_congr(hf(x)) }
+    theorem Agree::left<K: Calc>({ f, p: K -> K }, c: K, hf: Agree(f, p)): Agree(c + f, c + p) { λ x => K.add_congr(K.refl(c), hf(x)) }
+    theorem Agree::all<K: Calc>(f: K -> K): Agree(f, f) { λ x => K.refl(f(x)) }\n";
+
+/// `hf.add(hg)` is `Agree::add(hf, hg)`, where `Agree` stands for a `∀`.
+#[test]
+fn a_named_proposition_has_methods() {
+    let on = |statement: &str, proof: &str| format!("{CALC}theorem t<K: Calc>(c: K, f, g, p, q: K -> K, hf: Agree(f, p), hg: Agree(g, q)): {statement} {{ {proof} }}");
+    accept(&on("Agree(f + -g, p + -q)", "hf.add(hg.neg)"));
+    accept(&on("Agree(-(f + g), -(p + q))", "hf.add(hg).neg()"));
+    // The value before the dot fills the first parameter that is about `Agree`.
+    accept(&on("Agree(c + f, c + p)", "hf.left(c)"));
+    // It still is what the name stands for.
+    accept(&on("f(c) ≈ p(c)", "hf(c)"));
+    refuse(&on("Agree(f, p)", "hf.foo(hg)"), "`Agree(f, p)` has no `foo`, and there is no `Agree::foo`");
+    refuse(&on("Agree(f, p)", "hf.all(f)"), "`Agree::all` takes no `Agree`, so it can't follow a dot. Write `Agree::all(…)`");
+    refuse(&on("f(c) ≈ p(c)", "hf(c).refl()"), "It is a law of the class: `K.refl(hf(c))`");
+}
+
+/// `f * g` is the function that multiplies the values, and no other term.
+#[test]
+fn operators_work_on_functions() {
+    let on = |statement: &str| format!("{CALC}theorem t<K: Calc>(c: K, d: K -> Nat, f, g: K -> K, u, v: Nat -> K -> K): {statement} {{ Refl() }}");
+    for same in [
+        "f * g + -f == λ x => f(x) * g(x) + -f(x)",
+        "c * f + c == λ x => c * f(x) + c",
+        "u * v == λ n x => u(n, x) * v(n, x)",
+        "f ∘ g == λ x => f(g(x))",
+        "(f * λ x => x) == λ x => f(x) * x",
+    ] { accept(&on(same)) }
+    refuse(&on("u * f == u"), "type mismatch");
+    refuse(&on("(f + d) == f"), "type mismatch");
+    // A relation between functions has no meaning yet.
+    refuse(&on("f ≈ g"), "no class gives `≈` a meaning for `K -> K`");
 }
