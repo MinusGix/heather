@@ -45,9 +45,31 @@ opt-level = 2
 [profile.dev.package.heather-elab-v2-arena]
 opt-level = 2
 
-# The library tests parse, build and print every module.
+# The library tests parse, build and print every module. Tactics, the solvers
+# and the C back end run in most tests, and were several times slower without this.
 [profile.dev.package.heather-syntax-v2]
 opt-level = 2
 
 [profile.dev.package.heather-k1-modules]
+opt-level = 2
+
+[profile.dev.package.heather-k1-store]
+opt-level = 2
+
+[profile.dev.package.heather-k1-tactics]
+opt-level = 2
+
+[profile.dev.package.heather-k1-omega]
+opt-level = 2
+
+[profile.dev.package.heather-k1-derive]
+opt-level = 2
+
+[profile.dev.package.heather-k1-codegen]
+opt-level = 2
+
+[profile.dev.package.heather-k1-owned]
+opt-level = 2
+
+[profile.dev.package.heather-sat]
 opt-level = 2
