@@ -82,13 +82,13 @@ namespace Operator {
 
     inst fn nat_add → Add<Nat> { MkAdd(λ x y => x + y) }
 
-    inst fn nat_sub → Sub<Nat> { MkSub(λ x y => sub(x, y)) }
+    inst fn nat_sub → Sub<Nat> { MkSub(λ x y => x - y) }
 
-    inst fn nat_mul → Mul<Nat> { MkMul(λ x y => mul(x, y)) }
+    inst fn nat_mul → Mul<Nat> { MkMul(λ x y => x * y) }
 
-    inst fn nat_div → Div<Nat> { MkDiv(λ x y => div(x, y)) }
+    inst fn nat_div → Div<Nat> { MkDiv(λ x y => x / y) }
 
-    inst fn nat_rem → Rem<Nat> { MkRem(λ x y => mod(x, y)) }
+    inst fn nat_rem → Rem<Nat> { MkRem(λ x y => x % y) }
 
     inst fn nat_order → Order<Nat> { MkOrder(λ x y => x < y, λ x y => x <= y) }
 

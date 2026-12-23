@@ -273,9 +273,12 @@ namespace BitVec {
     // Words compare as the numbers they hold.
     inst fn op_order(implicit n: Nat) → Operator::Order<BitVec(n)> { Operator::MkOrder(λ x y => unsigned_lt(x, y), λ x y => unsigned_le(x, y)) }
 
-    inst fn op_literal(implicit n: Nat) → Operator::Literal<BitVec(n)> { Operator::MkLiteral(Some(std::num::nat::pow(2, n)), λ k => ofNat(k)) }
-
     inst fn op_position(implicit n: Nat) → Operator::Position<BitVec(n)> { Operator::MkPosition(λ x => toNat(x)) }
+}
+
+// Here `pow` is the one on `Nat`.
+namespace Operator {
+    inst fn word_literal(implicit n: Nat) → Literal<BitVec(n)> { MkLiteral(Some(pow(2, n)), λ k => BitVec::ofNat(k)) }
 }
 
 namespace BitVec {

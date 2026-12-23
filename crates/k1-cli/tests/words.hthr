@@ -141,3 +141,10 @@ namespace Seconds {
 theorem later(t: Seconds): t < t + 59 { by omega }
 
 fn at_second(xs: List<Nat>, t: Seconds, h: t.count < len(xs)) → Nat { xs[t] }
+
+// Code for any type with the operator. For each type it is what one writes there.
+fn squared<A>(inst m: Operator::Mul<A>, x: A) → A { x * x }
+
+theorem squared_word(x: u8): squared(x) == BitVec::mul(x, x) { Refl() }
+
+theorem squared_number(x: Nat): squared(x) == x * x { Refl() }

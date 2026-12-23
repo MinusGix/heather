@@ -420,7 +420,7 @@ theorem used<W>(inst to: Write<W>, w: W): let was = w; more(&mut w); w == to.wri
 fn goals_print_as_source() {
     let dir = Dir::new("goals");
     let shows = |params: &str, statement: &str, goal: &str| {
-        dir.write("main.hthr", &format!("import std::core;\nimport std::num::nat;\nimport std::data::list::list;\nimport std::text::string;
+        dir.write("main.hthr", &format!("import std::core;\nimport std::num::nat;\nimport std::data::list::list;\nimport std::text::string;\nimport std::word;
             struct App {{ log: Nat, out: Nat }}
             fn twice(a: App) -> App {{ a with {{ log = a.log + a.log }} }}
             fn sum(n: Nat) -> Nat {{ let mut t = 0; let mut i = 0; while i < n decreases n - i {{ t = t + i; i = i + 1; }} t }}
@@ -445,6 +445,11 @@ fn goals_print_as_source() {
         ("P: Nat -> Type, Q: Nat -> Type", "(P(3) ↔ Q(3)) -> (∃ x: Nat, P(x)) -> 1 != 2"),
         ("a, b, c: Nat", "a * (b + c) - 1 <= a - (b - c)"),
         ("b: Bool", "(if false { 1 } else { 2 }) == 1"),
+        ("a, b: Nat", "mul(a, b) == a * b"),
+        ("a, b: u8", "a + 1 == b * 2 - 3"),
+        ("a, b: u64", "a & 255 == b >> 8"),
+        ("n: u64", "n.toNat() < 9 -> n < 9"),
+        ("xs: List<u8>, i: u64, h: i.toNat() < len(xs), b: u8", "(if xs[i] < b { 1 } else { 2 }) == 1"),
     ] { shows(params, statement, statement) }
     shows("xs: List<Nat>", "(match xs { Nil => 0, Cons(x, r) => x }) == 0", "(match xs { Nil => 0, Cons(x, _) => x }) == 0");
     shows("n: Nat", "(|x: Nat| x + 1) == (|x: Nat| 1 + x)", "(|x: Nat| x + 1) == (|x| 1 + x)");

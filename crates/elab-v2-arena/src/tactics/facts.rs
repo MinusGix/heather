@@ -3,7 +3,7 @@
 //! about a term, and is used wherever that term is:
 //!
 //! ```text
-//! theorem BitVec::below(n: Nat, x: BitVec(n)): toNat(x) < pow(2, n)
+//! theorem Word::below(n: Nat, x: BitVec(n)): toNat(x) < pow(2, n)
 //! ```
 //!
 //! A theorem can also restate an assumption, or replace a goal:
@@ -268,7 +268,7 @@ impl Problem<'_> {
     fn stated_value(&mut self, t: &E, value: u64) -> Option<E> {
         let at = self.values.iter().position(|v| v.term == *t).or_else(|| {
             let [to_nat, of_nat] = ["BitVec::toNat", "BitVec::ofNat"].map(|name| self.module.library("std::data::bitvec::core", name));
-            let law = self.module.library("std::data::bitvec::facts", "BitVec::literal_value")?;
+            let law = self.module.library("std::data::bitvec::facts", "Word::literal_value")?;
             let (width, word) = self.signature.pair(t, to_nat)?;
             let (_, x) = self.signature.pair(word, of_nat)?;
             let written = matches!(**x, NatLit(m) if m == value) || matches!(**x, Zero);

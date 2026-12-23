@@ -84,9 +84,9 @@ fn check(package: &str, expected: Counts) {
                     Err(e @ (Error::Depth | Error::Fuel))
                         if matches!(
                             (file.name.as_str(), index + 1, &e),
-                            ("std::text::char", 28, &Error::Depth)
+                            ("std::text::char", 31, &Error::Depth)
                                 | ("std::crypto::sha2_stream", 28, &Error::Depth)
-                                | ("std::data::bitvec::div", 55, &Error::Fuel)
+                                | ("std::data::bitvec::div", 57, &Error::Fuel)
                         ) =>
                     {
                         eprintln!(
@@ -121,7 +121,7 @@ fn run(package: &'static str, expected: Counts) {
 
 #[test]
 fn bitvec() {
-    run("data/bitvec", (23, 936, 630));
+    run("data/bitvec", (24, 969, 649));
 }
 
 #[test]
