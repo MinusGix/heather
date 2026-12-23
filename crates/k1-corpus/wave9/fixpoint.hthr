@@ -12,9 +12,8 @@ theorem iterate_fixed(n: Nat, f: Nat -> Nat, x: Nat, h: f(x) == x): iterate(n, f
     match n {
         Zero => Refl(),
         Succ(k) with (ih) => calc {
-            iterate(Succ(k), f, x)
-            = f(x) := transport(f, iterate(k, f, x), x, ih),
-            = x := h,
+            iterate(Succ(k), f, x) == f(x) := transport(f, iterate(k, f, x), x, ih),
+            == x := h,
         },
     }
 }

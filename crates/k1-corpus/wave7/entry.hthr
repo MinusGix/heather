@@ -21,7 +21,6 @@ theorem clear_miss(a: Bool): remove_bit(a, False) == a = Refl();
 theorem low_mask(x: Nat): doubled(x, 0) == x = simp();
 theorem lane_end(g, l: Nat, h: l < 8): 8 * g + l < 8 * g + 8 = omega();
 theorem mask_width(w, k: Nat, xs: List<Bool>, h: w == k): len(resize(w, xs)) == k := calc {
-    len(resize(w, xs))
-    = w := resize_len(w, xs),
-    = k := h,
+    len(resize(w, xs)) == w := resize_len(w, xs),
+    == k := h,
 };

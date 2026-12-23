@@ -119,19 +119,12 @@ macro_rules! nodes {
                 }
                 Ok(found.len())
             }
-            /// Canonical ground term key including resolved universe levels and every
-            /// child node. Returns `None` on metas, unresolved levels, or >4,096 nodes.
-            pub fn ground_term_key(&mut self, root: ExprId) -> Option<Vec<u64>> {
-                fn push_level(levels: &mut super::levels::Levels, l: u32, out: &mut Vec<u64>) -> Option<()> {
-                    let v = levels.tactic_level(l).ok()?;
-                    out.push(v.floor());
-                    out.push(v.offsets().len() as u64);
-                    for &(p, o) in v.offsets() {
-                        out.push(p as u64);
-                        out.push(o);
-                    }
-                    Some(())
-                }
+            /// A key for a zonked term, with every child node and the resolved
+            /// universe levels. Unsolved metas and levels are numbered in order, so
+            /// terms that differ only in their choice have the same key. Includes
+            /// what is known about the levels. Returns `None` above 4,096 nodes.
+            pub fn pattern_key(&mut self, root: ExprId) -> Option<Vec<u64>> {
+                let (mut metas, mut open) = (Vec::new(), Vec::new());
                 let mut out = Vec::new();
                 let mut todo = vec![root];
                 let mut steps = 0usize;
@@ -139,9 +132,10 @@ macro_rules! nodes {
                     steps += 1;
                     if steps > 4096 { return None; }
                     let node = self.get(x);
-                    out.push(node.tag()? as u64);
+                    // Only a meta has no tag.
+                    out.push(node.tag().map_or(u64::MAX, |t| t as u64));
                     match node {
-                        Meta(_) => return None,
+                        Meta(m) => out.push(super::levels::number(&mut metas, m.0) as u64),
                         Var(i) => out.push(i as u64),
                         Lit(n) => out.push(n),
                         Big(i) => {
@@ -154,14 +148,15 @@ macro_rules! nodes {
                             out.push(n as u64);
                             for j in 0..n {
                                 let l = self.levels.args(args)[j];
-                                push_level(&mut self.levels, l, &mut out)?;
+                                self.levels.pattern(l, &mut open, &mut out)?;
                             }
                         }
                         $($atom => {},)*
-                        $($level(l) => push_level(&mut self.levels, l, &mut out)?,)*
+                        $($level(l) => self.levels.pattern(l, &mut open, &mut out)?,)*
                         $($tag($($x),+) => { $(todo.push($x);)+ })*
                     }
                 }
+                self.levels.waiting(&mut open, &mut out)?;
                 Some(out)
             }
         }

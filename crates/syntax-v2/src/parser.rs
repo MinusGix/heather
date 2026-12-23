@@ -56,6 +56,10 @@ struct Parser<'s, const ANGLES: bool> {
     angles: Vec<usize>,
     // Actions written inside the expression being read, in the order they run.
     lifts: Vec<Lift>,
+    // The left operand of the next expression, where the source leaves it out.
+    given: Option<ExprId>,
+    // What `_` is in a step of a calculation: the end of the step above.
+    end_above: bool,
 }
 
 /// An action `(<- value)` inside an expression, and the name of its result.
@@ -119,7 +123,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             decls: Vec::with_capacity(items),
             tokens, ..Ast::default()
         };
-        Self { source, ast, frames: Vec::new(), angles: Vec::new(), ascii: [None; 128], recent: [None; 128], intern: HashMap::with_capacity_and_hasher(items, Default::default()),
+        Self { source, ast, frames: Vec::new(), angles: Vec::new(), given: None, end_above: false, ascii: [None; 128], recent: [None; 128], intern: HashMap::with_capacity_and_hasher(items, Default::default()),
             pos: TokId(0), depth: 0, no_gt_end: 0, namespaces: 0, last_close: None, lifts: Vec::new() }
     }
 
@@ -996,7 +1000,7 @@ enum Frame {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Context { WhileGuard, Requirement, Index, LambdaType, Capture, Statement, Value, Type, Signature, Fields, Bound, Goal, Binding, Calculation }
+enum Context { WhileGuard, Requirement, Index, LambdaType, Capture, Statement, Value, Type, Signature, Fields, Bound, Goal, Binding }
 
 impl<const ANGLES: bool> Parser<'_, ANGLES> {
     const NESTING_LIMIT: usize = 112;
@@ -1734,10 +1738,11 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         let mut angle_depths = std::mem::take(&mut self.angles);
         let mut delimiters = 0usize;
         let mut stack = std::mem::take(&mut self.frames);
+        let mut given = self.given.take();
         'operand: loop {
             // Recursive prefix operands keep the binder and parameter parser
             // active as well. Count that frame only while reading the prefix.
-            let mut lhs = if self.kind() == Ident && match self.ast[TokId(self.pos.0+1)].kind {
+            let mut lhs = if let Some(lhs) = given.take() { lhs } else if self.kind() == Ident && match self.ast[TokId(self.pos.0+1)].kind {
                 Ident | Hole | By | Pub | Turnstile | LBrace | LBracket | Assign | Define => false,
                 LParen => !matches!(self.word(), "λ" | "fun"),
                 _ => true,
@@ -1875,8 +1880,6 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     Arrow if context == Context::Requirement && stack.is_empty() => Eof,
                     Plus | Minus | Star | Slash if context == Context::Statement && delimiters == 0
                         && self.ast[TokId(self.pos.0+1)].kind == Assign => Eof,
-                    Assign | Eq | Ne | Le | Ge | Lt | Gt | Approx | Iff if context == Context::Calculation
-                        && delimiters == 0 && angle_depths.is_empty() => Eof,
                     Lt if context == Context::Binding && delimiters == 0 && self.bind_arrow() => Eof,
                     Gt if angle_depths.last() == Some(&delimiters) || (context == Context::Bound && delimiters == 0) => Eof,
                     Assign if min > 5 => Assign,
@@ -2032,6 +2035,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
                 Expr::Str(literal.kind)
             }
+            Hole if self.end_above => { let span = self.bump().span; return Ok(self.head(span, ":end")) }
             Hole => { self.bump(); Expr::Hole(None) }
             Question => {
                 self.bump();
@@ -2158,27 +2162,31 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         Ok(self.push(start, kind))
     }
 
-    // A calculation is a call with an initial term followed by pairs of
-    // relation-labelled endpoints and proofs. Keep each endpoint only once.
+    /// A calculation is a call with a statement and a proof for each step. A
+    /// step that starts with its relation continues from `:end`, the end above.
     fn calculation(&mut self) -> Parsed<ExprId> {
-        let token = self.ast[self.pos];
         let start = self.start();
-        let name = self.symbol();
-        let head = self.push(start, Expr::Path(vec![name]));
+        let word = self.bump().span;
+        let head = self.head(word, ":calc");
         self.need(LBrace, "{")?;
-        let at = self.start();
-        let first = self.nested(|p| p.pratt(Context::Calculation))?;
-        let mut args = vec![self.node(at, Arg { name: None, value: first })];
+        let mut args = Vec::new();
         loop {
-            if !matches!(self.kind(), Assign | Eq | Ne | Le | Ge | Lt | Gt | Approx | Iff) {
-                return error_at(token, "a calculation step or a tactic block `by { ... }`");
-            }
-            let op = self.symbol();
-            let value = self.expr()?;
-            args.push(self.node(op.span.start, Arg { name: Some(op), value }));
-            self.need(Define, ":= before calculation proof")?;
             let at = self.start();
-            let value = self.expr()?;
+            let above = !args.is_empty();
+            if above && matches!(self.kind(), Assign | Eq | Ne | Le | Ge | Lt | Gt | Approx | Iff | Arrow) {
+                self.given = Some(self.head(Span { start: at, end: at }, ":end"));
+            }
+            let outer = std::mem::replace(&mut self.end_above, above);
+            let value = self.type_expr();
+            self.end_above = outer;
+            let value = value?;
+            args.push(self.node(at, Arg { name: None, value }));
+            self.need(Define, "`:=` and a proof after this step of `calc`")?;
+            let at = self.start();
+            let outer = std::mem::take(&mut self.end_above);
+            let value = self.expr();
+            self.end_above = outer;
+            let value = value?;
             args.push(self.node(at, Arg { name: None, value }));
             if !self.eat(Comma) || self.kind() == RBrace { break; }
         }

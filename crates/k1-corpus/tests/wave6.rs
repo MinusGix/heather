@@ -54,7 +54,7 @@ fn wave6() {
             "by rw_then(",
             "by omega",
             "nat_sub(",
-            "calc(",
+            "calc {",
             "linarith_chain(",
         ]
         .map(|pattern| file.text.matches(pattern).count());

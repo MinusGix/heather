@@ -34,8 +34,11 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
   it. Import `native::native` and `native::forms`. See
   [what it reads and what it refuses](native/compiler-design.md#7-reading-a-function).
 - `by rw(h, k)` rewrites the goal with equations.
-- `calc { a = b := p, = c := q, }` chains proof terms. A step cannot be a
-  bare `by ...`. Name it with `have` first.
+- `calc { a = b := p, <= c := by omega, }` chains statements. A step takes any
+  proof, and the next one continues from its right end. `=`, `≈`, `<=` and `<`
+  mix, and so does your own relation, `Prefix(_, c) := q`, once it has an
+  instance of `Trans` from `std::core::relation::laws`. Along `>=` and `>` a
+  chain goes down. See [what it joins and what it refuses](tactics/calc-design.md).
 - `?goal` prints what is left to prove and the hypotheses in scope. Goals and
   errors show terms the way you write them (`s.a`, `if`, `match`, `s with { … }`,
   `"Hi"`), and nothing is computed first, so a goal can be pasted into a `have`.
@@ -70,7 +73,7 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
 - State lemmas about words for any size `n`, and use them at 64, unless
   `by bv_decide` proves them there. With `n` left open,
   terms are compared as written. At 64, two words that differ are unfolded bit by
-  bit, and `by rw(…)` or `calc` can run out of steps.
+  bit, and `by rw(…)` can run out of steps.
 - `"Hi"` is a `String` and `'é'` a `Char`, with `import std::text::string;`. `b"Hi\n"` is a list of
   bytes, `List<BitVec(8)>`, and `b'H'` one byte, with `import std::data::bitvec::core;`.
 - `designation & := Class::method;` lets an operator work on your own types. It

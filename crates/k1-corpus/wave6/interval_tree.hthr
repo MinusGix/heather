@@ -23,7 +23,10 @@ theorem apart: overlaps_bool(point(0), point(2)) == False {
 }
 theorem point_bounds(x, y, z: Nat, p: x == y, q: y == z): (point(x)).lo == z {
     by {
-        calc(x, (Eq, y, p), (Eq, z, q))
+        calc {
+            x == y := p,
+            == z := q,
+        }
     }
 }
 theorem overlap_transport(a, b, c, d: Interval, p: a == c, q: b == d, h: overlaps_bool(c, d) == True): overlaps_bool(a, b) == True {

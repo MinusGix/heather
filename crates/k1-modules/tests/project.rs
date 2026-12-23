@@ -610,13 +610,13 @@ fn wave6_entry() {
 const TACTIC_A: &str = "
     fn keep(x: Nat) -> Nat { x }
     theorem start(x: Nat): x == x = by omega;
-    theorem chain(x: Nat): x == x = by calc(x);
+    theorem chain(x: Nat): x == x { have low: x <= x := by linarith; Refl() }
     theorem witness(): 1 == 1 = Refl(1);
 ";
 const TACTIC_B: &str = "
     import a;
     theorem again(x: Nat): x + 0 == x = by omega;
-    theorem order(x: Nat): x == x = by calc(x);
+    theorem order(x: Nat): x == x { have low: x <= x := by linarith; Refl() }
     theorem use_a(): 1 == 1 = witness;
 ";
 
@@ -656,7 +656,7 @@ fn shared_tactics_and_opaque_edits() {
     load(&a, &b, &[]);
 
     // Removing both producers from A transfers installation to B.
-    let plain = a.replace("by omega", "Refl(x)").replace("by calc(x)", "Refl(x)");
+    let plain = a.replace("by omega", "Refl(x)").replace("have low: x <= x := by linarith; ", "");
     let moved = load(&plain, &b, &["a", "b", "app"]);
     assert_eq!(moved.modules["a"].declarations().len(), 4);
     assert_eq!(moved.modules["b"].declarations().len(), 59 + 12 + 3);
@@ -726,10 +726,10 @@ fn missing_entire_omega_installation_rebuilds() {
 
 #[test]
 fn independent_sibling_tactic_orders() {
-    let a = "theorem a(x: Nat): x == x = by omega; theorem ac(x: Nat): x == x = by calc(x);";
-    let b = "theorem bc(x: Nat): x == x = by calc(x); theorem b(x: Nat): x == x = by omega;";
+    let a = "theorem a(x: Nat): x == x = by omega; theorem ac(x: Nat): x == x { have low: x <= x := by linarith; Refl() }";
+    let b = "theorem bc(x: Nat): x == x { have low: x <= x := by linarith; Refl() } theorem b(x: Nat): x == x = by omega;";
     let edit_a = a.replace("= by omega;", "{ have same: x == x := by omega; same }");
-    let edit_b = b.replace("= by calc(x);", "{ have same: x == x := by calc(x); same }");
+    let edit_b = b.replace("Refl() }", "low }").replace("x == x { have low: x <= x := by linarith; low", "x == x { have low: x <= x := by linarith; have same: x == x := Refl(); same");
     for imports in ["import A; import B;", "import B; import A;"] {
         let c = Cache::new();
         let app = format!("{imports} theorem left(x: Nat): x == x = a(x);
@@ -975,8 +975,8 @@ fn edit_proof(source: &str) -> Option<String> {
 fn aggregate_imports_when() {
     let c = Cache::new();
     let b = std_project(&c, "aggregate", "import std::core::when;");
-    assert_eq!(b.modules.len(), 18);
-    assert_eq!(b.modules.values().map(|m| m.registry_delta.instances.len()).sum::<usize>(), 40);
+    assert_eq!(b.modules.len(), 19);
+    assert_eq!(b.modules.values().map(|m| m.registry_delta.instances.len()).sum::<usize>(), 50);
     assert_eq!(b.modules["std::core::when"].registry_delta.entries.len(), 11);
 }
 
@@ -1137,6 +1137,8 @@ fn imported_numeric_carriers() {
     let run = || std_project(&cache, "proof", "import std::num::rat;
         theorem signed(x,y,z: Int, h: iLe(x,y), k: iLe(y,z)): iLe(x,z) { by omega() }
         theorem linear(x: Int): iLe(x,x) { by linarith() }
+        theorem products(n, k: Nat): rSame(MkRat(OfNat(n * k), k), MkRat(OfNat(k * (2 * n)), 2 * k + 1)) { by ring }
+        theorem below(x: Nat): rSame(MkRat(NegSucc(x), 0), MkRat(NegSucc(x + x + 1), 1)) { by ring }
         theorem fractions(x: Nat): rSame(MkRat(OfNat(x),0), MkRat(OfNat(x+x),1)) { by ring() }");
     run().verify_project_k1(10_000_000).unwrap();
     checked(&run(), &[]);
@@ -1316,7 +1318,7 @@ fn std_client(cache: &Cache) -> Build {
 fn std_cache() {
     let cache = Cache::new();
     let cold = std_client(&cache);
-    assert_eq!(cold.modules.len(), 65);
+    assert_eq!(cold.modules.len(), 66);
     assert_eq!(cold.checked, cold.modules.keys().cloned().collect());
     let rebuild = || heather_k1_modules::build_file(
         &cache.0, &cache.0.join("client.hthr"), Some(&cache.0)

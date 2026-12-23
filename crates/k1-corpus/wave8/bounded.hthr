@@ -3,13 +3,11 @@ fn fits_nat(n, limit: Nat) -> Sort {
     n < limit
 }
 theorem fits_of_lt(a, b, limit: Nat, p: a < b, q: b < limit): a < limit = by calc {
-    a
-    < b := p,
+    a < b := p,
     < limit := q,
 };
 theorem fits_mono(a, b, limit: Nat, p: a <= b, q: b < limit): a < limit = by calc {
-    a
-    <= b := p,
+    a <= b := p,
     < limit := q,
 };
 theorem inc_bound(x, lim, bound: Nat, p: x < lim, q: lim < bound): x + 1 < bound = omega();

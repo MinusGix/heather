@@ -76,7 +76,7 @@ fn project(entry: &str) -> Vec<u8> {
     if entry == "entry.hthr" {
         assert_eq!(ports, PORTS);
         assert_eq!(sources.len(), 21);
-        assert_eq!(decls.len(), 217);
+        assert_eq!(decls.len(), 207);
         assert!(module.lookup("measured_eq").is_some());
         let text = sources.iter().map(|f| f.text.as_str()).collect::<String>();
         for form in [
@@ -93,7 +93,7 @@ fn project(entry: &str) -> Vec<u8> {
         }
     } else {
         assert_eq!(ports, [("bitvec_concat", 2), ("bitvec_loop", 2)]);
-        assert_eq!(decls.len(), 104);
+        assert_eq!(decls.len(), 94);
         let text = &sources.last().unwrap().text;
         for form in ["decreases n", "= measured_eq("] {
             assert!(text.contains(form), "lost coverage of {form}");

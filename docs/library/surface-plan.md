@@ -73,7 +73,7 @@ started) or **discuss**.
 
 | Piece | State | Issue |
 |---|---|---|
-| `calc` with a tactic as a step, over any relation, mixing `=`, `≈`, `<=` and `<` | next | [[k1-calc-step-tactics]] |
+| `calc` with a tactic as a step, over any relation, mixing `=`, `≈`, `<=` and `<` | done | [[k1-calc-step-tactics]] |
 | `ring` over `≈`, for any class with the laws, using equations | done | [[ring-for-any-class]] |
 | `apply f; give a; b`, in proofs and programs | done, and hardly used | [[k1-open-goals]] |
 | Named goals filled later, and tactics over every goal | open, lost in the move to K1 | [[k1-open-goals]] |
@@ -116,7 +116,7 @@ started) or **discuss**.
 ## Order
 
 1. Operators for any class, `≈`, and `∧ ∨ ↔`.
-2. `calc`.
+2. `calc` (done).
 3. The pilot: `lib/std/analysis/calculus/derivative.hthr` over one class. Minus
    likes the result, but not the class under it. So next: shared parents and
    sections, then the hierarchy, then `field.hthr` again on top of it, with

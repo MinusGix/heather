@@ -95,7 +95,7 @@ fn check(package: &str, expected: (usize, usize, usize)) {
     eprintln!(
         "{package} {local_files} files, {counts:?} declarations and theorems, creal {creal:?}"
     );
-    assert_eq!(creal, (218, 168), "shared CReal declarations and theorems");
+    assert_eq!(creal, (228, 168), "shared CReal declarations and theorems");
     assert!(required.is_empty(), "missing {package} theorems {required:?}");
     assert_eq!((local_files, counts.0, counts.1), expected);
 }
