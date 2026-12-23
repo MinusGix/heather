@@ -364,7 +364,7 @@ namespace Native {
         }
     }
 
-    // Each goes to its own word, below `m`.
+    // Each goes to its own word, and none of these is below `base`.
     fn gives_arg(o: Option<Arg>, a: Arg) → Bool {
         match o {
             None => false,
@@ -372,10 +372,10 @@ namespace Native {
         }
     }
 
-    fn sorted_out(all, ms: List<Pair<Nat, Arg>>, m: Nat) → Bool {
+    fn sorted_out(all, ms: List<Pair<Nat, Arg>>, base: Nat) → Bool {
         match ms {
             Nil => true,
-            Cons(x, _) with (rest) => and_then(and_then(leb(Succ(x.fst), m), gives_arg(move_for(all, x.fst), x.snd)), rest)
+            Cons(x, _) with (rest) => and_then(and_then(leb(base, x.fst), gives_arg(move_for(all, x.fst), x.snd)), rest)
         }
     }
 
@@ -506,8 +506,16 @@ namespace Native {
 
     fn not_picked → Picked { Picked::mk(false, Native::Flow::go(0), Nil) }
 
-    // Jump to a label, or go into a loop. `m` is past the last parameter.
-    fn hand_over(x: Sent, m: Nat, rest: Picked) → Picked { Picked::mk(and_then(and_then(x.ok, sorted_out(x.moves, x.moves, m)), rest.ok), run_words(append(x.code, [WordIns::moves(x.moves)]), rest.code), rest.wrote) }
+    // Jump to a label, or go into a loop, with the parameters from `base` on.
+    fn hand_over(x: Sent, base: Nat, rest: Picked) → Picked { Picked::mk(and_then(and_then(x.ok, sorted_out(x.moves, x.moves, base)), rest.ok), run_words(append(x.code, [WordIns::moves(x.moves)]), rest.code), rest.wrote) }
+
+    // Only one of them if it is known which.
+    fn two_ways(d: Desc, a, b: Picked) → Picked {
+        match d {
+            known(c) => way(c, a, b),
+            _ => Picked::mk(and_then(is_bit(d), and_then(a.ok, b.ok)), Native::Flow::branch(ask_of(d), a.code, b.code), append(a.wrote, b.wrote))
+        }
+    }
 
     // `n` is the first word that is still free, and `ways` says where each label wants
     // its parameters.
@@ -515,31 +523,21 @@ namespace Native {
         match c {
             jump(outs, ts, us, l, xs) => |n, ds, now, ways| {
                 let to = ways(label_number(l));
-                hand_over(send(us)(place_descs(us, ds, now)(xs), to.base, to.areas, n), after_params(us)(to.base), Picked::mk(true, Native::Flow::go(label_number(l)), Nil))
+                hand_over(send(us)(place_descs(us, ds, now)(xs), to.base, to.areas, n), to.base, Picked::mk(true, Native::Flow::go(label_number(l)), Nil))
             },
             set(outs, ts, o, xs, _) with (rest) => |n, ds, now, ways| {
                 let x = choose_op(may, o, place_descs(takes(o), ds, now)(xs), now, n);
                 let r = rest(x.next, Table::push(ds, x.desc), bump_all(now, x.wrote), ways);
                 Picked::mk(and_then(x.ok, r.ok), run_words(x.code, r.code), append(x.wrote, r.wrote))
             },
-            branch(outs, ts, c, _, _) with (left_, right_) => |n, ds, now, ways| {
-                let d = desc_at(ds, now, c.n);
-                match d {
-                    known(b) => way(b, left_(n, ds, now, ways), right_(n, ds, now, ways)),
-                    _ => {
-                        let a = left_(n, ds, now, ways);
-                        let b = right_(n, ds, now, ways);
-                        Picked::mk(and_then(is_bit(d), and_then(a.ok, b.ok)), Native::Flow::branch(ask_of(d), a.code, b.code), append(a.wrote, b.wrote))
-                    }
-                }
-            },
+            branch(outs, ts, c, _, _) with (left_, right_) => |n, ds, now, ways| two_ways(desc_at(ds, now, c.n), left_(n, ds, now, ways), right_(n, ds, now, ways)),
             block(outs, ts, us, first, _) with (one, two) => |n, ds, now, ways| {
                 let m = after_params(us)(n);
                 let areas = sent_to(see(first)(ds).sent, 0);
                 let a = one(m, ds, now, with_way(Way::mk(n, areas), ways));
                 let later = bump_all(now, a.wrote);
                 let b = two(m, push_params(us, later)(ds, n, areas), later, ways);
-                Picked::mk(and_then(a.ok, b.ok), Native::Flow::block(a.code, b.code), append(a.wrote, b.wrote))
+                Picked::mk(and_then(and_then(all_may(may, a.wrote), a.ok), b.ok), Native::Flow::block(a.code, b.code), append(a.wrote, b.wrote))
             },
             repeat(outs, ts, us, begin_, body) with (round) => |n, ds, now, ways| {
                 let m = after_params(us)(n);
@@ -547,7 +545,7 @@ namespace Native {
                 let wrote = see(body)(push_params(us, now)(ds, n, areas)).wrote;
                 let later = bump_all(now, wrote);
                 let a = round(m, push_params(us, later)(ds, n, areas), later, with_way(Way::mk(n, areas), ways));
-                hand_over(send(us)(place_descs(us, ds, now)(begin_), n, areas, m), m, Picked::mk(and_then(and_then(all_may(may, wrote), all_within(a.wrote, wrote)), a.ok), Native::Flow::repeat(a.code), wrote))
+                hand_over(send(us)(place_descs(us, ds, now)(begin_), n, areas, m), n, Picked::mk(and_then(and_then(all_may(may, wrote), all_within(a.wrote, wrote)), a.ok), Native::Flow::repeat(a.code), wrote))
             },
             call(_, _, _, _, _) => |_, _, _, _| not_picked()
         }
