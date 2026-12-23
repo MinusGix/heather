@@ -1311,18 +1311,15 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         Ok(id)
     }
 
+    /// `apply f(x);` in a block, where the rest of the block proves what `f(x)`
+    /// leaves out. This reads to the end of the block.
     fn apply(&mut self, start: u32) -> Parsed<ExprId> {
-        let at = self.start();
-        let path = self.path()?;
-        let f = self.push(at, Expr::Path(path));
-        self.need(Semi, "; after apply target")?;
-        let mut args = Vec::new();
-        while self.keyword("give") {
-            args.push(self.expr()?);
-            self.need(Semi, "; after give argument")?;
-        }
-        args.push(self.type_expr()?);
-        Ok(self.call(start, f, &args))
+        let head = self.head(self.ast[TokId(self.pos.0-1)].span, ":apply");
+        let target = self.expr()?;
+        self.need(Semi, "; after apply")?;
+        if self.kind() == RBrace { return self.error("proof after apply"); }
+        let rest = self.nested(|p| p.statements(p.start()))?;
+        Ok(self.call(start, head, &[target, rest]))
     }
 
     fn view_type(&mut self, start: u32, span: Span, origin: ExprId) -> Parsed<ExprId> {
@@ -1551,13 +1548,17 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
                 self.push(start, Expr::Sort(None))
             }
-            // Only adjacent words start this form. Keep apply(x) and
-            // the bare name apply available as ordinary expressions.
-            Ident if self.ast[TokId(self.pos.0+1)].kind == Ident
-                && matches!(self.ast[TokId(self.pos.0+2)].kind, Scope | Semi)
-                && self.keyword("apply") =>
+            // `f(x, .. := by ring)`, at the end.
+            Dot if self.ast[TokId(self.pos.0+1)].kind == Dot && self.ast[TokId(self.pos.0+2)].kind == Define
+                && matches!(stack.last(), Some(Frame::Call(_, _, None))) =>
             {
-                self.apply(start)?
+                let span = self.bump().span;
+                self.bump();
+                self.bump();
+                let name = self.intern_name(span, "..");
+                let Some(Frame::Call(_, _, slot)) = stack.last_mut() else { unreachable!() };
+                *slot = Some(name);
+                return Ok(Operand::More);
             }
             Ident if self.ast[TokId(self.pos.0+1)].kind == LBrace && self.word() == "calc"
                 && !Self::record_fields(&self.ast.tokens[self.pos.0 as usize+1..])
@@ -1736,12 +1737,20 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 let at = name.map_or(start, |n| n.span.start);
                 args.push(self.node(at, Arg { name, value: lhs }));
                 if self.eat(Comma) && self.kind() != RParen {
+                    if name.is_some_and(|n| self.ast[n.kind] == "..") { return self.error(") after `.. :=`"); }
                     stack.push(Frame::Call(f, args, None));
                     return Ok(None);
                 }
                 *delimiters -= 1;
                 self.need(RParen, ")")?;
-                self.push(self.ast[f].span.start, Expr::Call(f, args))
+                let start = self.ast[f].span.start;
+                let rest = name.filter(|n| self.ast[n.kind] == "..").and_then(|_| args.pop());
+                let call = self.push(start, Expr::Call(f, args));
+                if let Some(rest) = rest {
+                    let head = self.head(rest.span, ":apply");
+                    let first = Node { span: self.ast[call].span, kind: Arg { name: None, value: call } };
+                    self.push(start, Expr::Call(head, vec![first, rest]))
+                } else { call }
             }
             Frame::Angles(f, mut args, scoped) => {
                 args.push(self.node(start, Arg { name:None, value:lhs }));
@@ -2596,6 +2605,10 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     tail = Some(self.call(start, f, &args));
                     break;
                 }
+                Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("apply") => {
+                    tail = Some(self.apply(start)?);
+                    break;
+                }
                 k if matches!(k, Let | Const | Var) || (k == Ident
                     && &self.source[self.ast[self.pos].span] == "have"
                     && matches!(self.ast[TokId(self.pos.0+1)].kind, Ident | LAngle)) => {
@@ -2660,6 +2673,36 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     let e = self.nested(|p| p.pratt(Context::Statement))?;
                     if self.eat(RBrace) {
                         tail = Some(e);
+                        break;
+                    }
+                    // `rw(h) in p;` changes a hypothesis: `p` is the new one below.
+                    if self.word() == "in" && let Expr::Call(f, args) = &self.ast[e].kind
+                        && matches!(&self.ast[*f].kind, Expr::Path(p) if p.len() == 1 && self.ast[p[0].kind] == "rw")
+                    {
+                        let mut args: Vec<_> = args.iter().map(|a| a.kind.value).collect();
+                        let word = self.ast[*f].span;
+                        self.bump();
+                        if self.kind() != Ident { return self.error("name of a hypothesis"); }
+                        let name = self.symbol();
+                        args.push(self.push(name.span.start, Expr::Path(vec![name])));
+                        let f = self.head(word, ":rw_in");
+                        let value = self.call(start, f, &args);
+                        self.need(Semi, "; after rw")?;
+                        stmts.push(StmtId(self.ast.stmts.len() as u32));
+                        self.ast.stmts.push(self.node(start, Stmt::Bind { binding: Binding::Have, name, ty: None, value }));
+                        continue
+                    }
+                    // `rw(h); rest` scopes over the remaining proof.
+                    if self.kind() == Semi && let Expr::Call(f, args) = &self.ast[e].kind
+                        && matches!(&self.ast[*f].kind, Expr::Path(p) if p.len() == 1 && self.ast[p[0].kind] == "rw")
+                    {
+                        let mut args: Vec<_> = args.iter().map(|a| a.kind.value).collect();
+                        let word = self.ast[*f].span;
+                        self.bump();
+                        if self.kind() == RBrace { return self.error("proof after rw"); }
+                        let f = self.head(word, ":rw");
+                        args.push(self.nested(|p| p.statements(p.start()))?);
+                        tail = Some(self.call(start, f, &args));
                         break;
                     }
                     if self.word() == "on" {

@@ -11,6 +11,7 @@ mod decreases;
 mod tactics;
 mod plainer;
 mod scope;
+mod goals;
 mod print;
 mod read_back;
 mod hooks;
@@ -77,6 +78,21 @@ impl PartialEq for Error {
 }
 impl Error {
     pub fn is_resource_error(&self) -> bool { self.resource }
+
+    /// The cases that one proof fails in, as one error.
+    fn each(by: &str, failed: Vec<(String, Box<Error>)>, of: usize, what: &str) -> Option<Box<Error>> {
+        let count = failed.len();
+        let text = |e: &Error| e.shown.as_deref().unwrap_or(&e.message).replace('\n', "\n    ");
+        let mut failed = failed.into_iter();
+        let (case, mut first) = failed.next()?;
+        let mut all = format!("{by} fails in {count} of {of} {what}\n  {case}\n    {}", text(&first));
+        for (case, e) in failed { all += &format!("\n  {case}\n    {}", text(&e)); }
+        first.shown = Some(all.into());
+        Some(first)
+    }
+
+    /// Whether the declaration has to begin again, with what a tactic needs.
+    fn wants_more(&self) -> bool { [tactics::SYNC, hooks::SYNC, omega::MISSING_ARITHMETIC].contains(&&*self.message) }
 
     fn kernel(e: k::Error, message: &'static str) -> Box<Self> {
         let resource = matches!(e, k::Error::Fuel | k::Error::Depth | k::Error::Overflow);
@@ -235,6 +251,12 @@ impl Parameter {
             Some(Label::Inline(key)) => Names::inline(name).as_ref() == Some(key),
             Some(Label::Long(s)) => &**s == name,
             None => false,
+        }
+    }
+    fn label(&self) -> Option<&str> {
+        match self.name.as_ref()? {
+            Label::Inline(key) => Some(Names::spelling(key)),
+            Label::Long(s) => Some(s),
         }
     }
 }
@@ -837,7 +859,7 @@ impl Module {
         }
         if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
         let modes: Vec<_> =
-            if instance || h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
+            if instance || matches!(item, Item::Theorem(..)) || h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
                 h.params.iter().map(|p| Parameter::named(p.kind.mode.calling(), ast[p.kind.name.kind])).collect()
             } else {
                 vec![]
@@ -1484,6 +1506,8 @@ impl<'a> Elab<'a, '_> {
                 self.locals.retain(|&i| i < start);
                 return Ok(x);
             }
+            X::Call(h, args) if self.name(*h) == Some(":apply") => return self.goals(args, t, d + 1),
+            X::Call(h, args) if self.name(*h) == Some(":rw") => return self.rw_step(args, t, d + 1),
             X::Call(h, args) if let Some(steps) = self.steps(*h, args) => {
                 let (x, u) = self.calculation(steps, d + 1)?;
                 return self.proved(x, u, t);
@@ -1846,6 +1870,9 @@ impl<'a> Elab<'a, '_> {
             }
             X::Path(_) => return self.call(i, &[], false, d),
             X::Call(h, args) if let Some(steps) = self.steps(*h, args) => return self.calculation(steps, d),
+            X::Call(h, args) if self.name(*h) == Some(":rw_in") => return self.rw_hypothesis(args, d + 1),
+            X::Call(h, _) if matches!(self.name(*h), Some(":apply" | ":rw")) =>
+                return Err(tactics::err(format!("`{}` works on a goal, and nothing here says what to prove", &self.name(*h).unwrap()[1..]))),
             X::Call(h, args) if let [a, b] = args.as_slice()
                 && let Some((class, method)) = self.module.designated_call(self.ast, *h) => {
                 return self.linked_call(class, method, [a.kind.value, b.kind.value], d);

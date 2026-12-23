@@ -12,6 +12,8 @@ pub(super) struct Entries {
     pub native: Vec<u32>,
     /// Theorems about terms that `omega` can use.
     pub facts: Vec<u32>,
+    /// Theorems that say what respects `≈`, for `rw`.
+    pub rewrites: Vec<u32>,
 }
 
 impl Entries {
@@ -28,6 +30,8 @@ impl Entries {
             if !self.rules.contains(row) { self.rules.push(row.clone()); }
         } else if row.table == "native" {
             if !self.native.contains(&row.decl_id) { self.native.push(row.decl_id); }
+        } else if row.table == "rw" {
+            if !self.rewrites.contains(&row.decl_id) { self.rewrites.push(row.decl_id); }
         } else if row.fact().is_some() {
             if !self.facts.contains(&row.decl_id) { self.facts.push(row.decl_id); }
         } else {
@@ -42,9 +46,9 @@ impl Module {
     pub fn import_registrations(&mut self, view: &RegistryView) -> std::result::Result<(), Error> {
         let mut entries = Entries::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|row| row.grind_rule().is_some())).chain(view.table("native")).chain(view.table("omega")) {
+            .chain(view.table("grind").iter().filter(|row| row.grind_rule().is_some())).chain(view.table("native")).chain(view.table("rw")).chain(view.table("omega")) {
             let target = row.tactic().map(|t| t.1).or_else(|| row.grind_rule().map(|r| r.lemma)).or_else(|| row.fact().map(|f| f.1))
-                .or_else(|| (row.table == "native").then_some(&*row.head));
+                .or_else(|| matches!(&*row.table, "native" | "rw").then_some(&*row.head));
             if !target.is_some_and(|s| self.has_name(s, row.decl_id)) {
                 return Err("invalid registered target".into());
             }

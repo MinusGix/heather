@@ -173,14 +173,14 @@ impl<'a> Index<'a> {
         let mut tactics = HashMap::<_, Vec<_>>::default();
         let mut rules = HashMap::<_, Vec<_>>::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("omega")) {
+            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("rw")).chain(view.table("omega")) {
             let target = if let Some((_, name)) = row.tactic() {
                 tactics.entry(name.rsplit("::").next().unwrap()).or_default().push(row);
                 name
             } else if let Some(rule) = row.grind_rule() {
                 rules.entry(rule.trigger).or_default().push(row);
                 rule.lemma
-            } else if row.table == "native" {
+            } else if matches!(&*row.table, "native" | "rw") {
                 row.head.as_str()
             } else if let Some((_, name)) = row.fact() {
                 name
@@ -294,6 +294,10 @@ impl<'a> Index<'a> {
         let live = !registered.entries.is_empty();
         // `read` takes whatever is registered for native code.
         if uses("read") { registered.entries.extend(view.table("native").iter().cloned()); }
+        if uses(":rw") || uses(":rw_in") {
+            registered.entries.extend(view.table("rw").iter().cloned());
+            wanted.extend(self.named("Setoid::same_of_eq"));
+        }
         wanted.extend(registered.entries.iter().map(|r| r.decl_id as usize));
         let arithmetic = ast.exprs.iter().any(|e| matches!(e.kind,
             s::Expr::Binary(s::Binary::Add | s::Binary::Mul | s::Binary::Lt | s::Binary::Le

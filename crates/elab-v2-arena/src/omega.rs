@@ -290,7 +290,7 @@ impl Module {
         if !by && original.message != hooks::SYNC { return Err(original) }
         // `linarith` has its own order of `Nat`, which `omega` can't read. In a
         // proof about another type both mean the usual one.
-        if order && self.has_ordered_rings() {
+        if order && self.has_orders() {
             match self.with_tactics(ast, root, accept, scratch, omega, false) {
                 Ok(true) => return Ok(()),
                 Err(e) if e.resource => return Err(e),

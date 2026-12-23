@@ -16,6 +16,7 @@ mod linear;
 mod ordered;
 mod read;
 mod relation;
+mod step;
 
 pub(super) fn err(message: impl Into<String>) -> Box<Error> {
     Box::new(Error { message: message.into(), .."tactic failed".into() })

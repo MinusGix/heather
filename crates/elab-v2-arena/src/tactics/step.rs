@@ -1,0 +1,411 @@
+//! `rw(h); p`: change the goal along `h: a = b` or `h: a ≈ b`, and prove what
+//! it says then by `p`. Every `a` in the goal becomes `b`.
+//!
+//! An equation works in any goal. Along `≈` each function around the place has
+//! to respect `≈`, which a theorem says that `register rw name;` adds:
+//!
+//! ```text
+//! theorem abs_congr({ x, y: K }, h: x ≈ y): abs(x) ≈ abs(y)
+//! theorem Order::le_congr({ x, x2, y, y2: K }, h: x <= y, hx: x ≈ x2, hy: y ≈ y2): x2 <= y2
+//! ```
+//!
+//! The first kind is about a value. The second is about a statement: it takes
+//! the statement itself, and how its parts change.
+use super::*;
+use crate::ensure;
+use crate::solve::Node as S;
+use heather_k1::hash::HashMap;
+
+const CLASSES: &str = "std::algebra::ring::classes";
+
+/// What changes: `from` becomes `to`, by `proof: from ~ to`.
+struct Rule { relation: Local, from: Local, to: Local, proof: Local, equation: bool }
+
+/// The changed term, and why it is related to the one before.
+type Changed = Option<(Local, Local)>;
+
+/// A changed statement, a hole for its proof, and the proof of the one before.
+/// With a proof of the one before, the last is a proof of the changed one.
+type Restated = Option<(Local, Local, Local)>;
+
+/// What says that something respects `≈`: a registered theorem, or an entry of
+/// the context, such as `∀ x, y: K, x ≈ y → f(x) ≈ f(y)`.
+#[derive(Clone, Copy)]
+enum Law { Known(u32), Given(usize) }
+
+struct Walk {
+    laws: Vec<Law>,
+    setoid: (Local, Local),
+    rule: Rule,
+    /// How long the context of the goal is. The parts can be under binders.
+    base: usize,
+    /// The proof of the statement, if it is a hypothesis.
+    given: Option<Local>,
+    /// The first part that nothing could change.
+    stuck: Option<String>,
+}
+
+impl crate::Arena {
+    /// `x` with the first variable in the place of each `part`.
+    fn abstracted(&mut self, x: Local, part: Local) -> Result<Local> { self.replaced(x, part, 0, &mut HashMap::default()) }
+
+    fn replaced(&mut self, x: Local, part: Local, depth: u32, memo: &mut HashMap<(Local, u32), Local>) -> Result<Local> {
+        if let Some(&y) = memo.get(&(x, depth)) { return Ok(y) }
+        self.tick(depth as usize)?;
+        // Equal terms need not be one node.
+        let own = self.shift(part, depth)?;
+        let y = if self.bound(x) == self.bound(own) && self.alike(x, own)? { self.put(S::Var(depth))? } else {
+            let node = match self.get(x) {
+                S::Var(i) if i >= depth => S::Var(i + 1),
+                node => node.map(|y, binds| self.replaced(y, part, depth + binds, memo))?,
+            };
+            self.put(node)?
+        };
+        memo.insert((x, depth), y);
+        Ok(y)
+    }
+
+    fn has_part(&mut self, part: Local, x: Local) -> Result<bool> {
+        let found = self.abstracted(x, part)?;
+        self.depends_on(found, 0, 0)
+    }
+
+    /// The parts that mention no variable of a binder inside, from the outside in.
+    fn places(&mut self, x: Local, out: &mut Vec<Local>) -> Result<()> {
+        let mut todo = vec![(x, 0)];
+        let mut seen = heather_k1::hash::HashSet::default();
+        while let Some((x, depth)) = todo.pop() {
+            self.tick(0)?;
+            if !seen.insert((x, depth)) { continue }
+            let mut free = true;
+            for i in 0..depth { free = free && !self.depends_on(x, i, 0)?; }
+            if free {
+                let mut own = x;
+                for _ in 0..depth { let v = self.put(S::Zero)?; own = self.sub(own, v)?; }
+                out.push(own);
+            }
+            let mut parts = vec![];
+            self.get(x).map(|y, binds| { parts.push((y, depth + binds)); Ok(y) })?;
+            todo.extend(parts.into_iter().rev());
+        }
+        Ok(())
+    }
+}
+
+impl Elab<'_, '_> {
+    #[cold]
+    pub(in super::super) fn rw_step(&mut self, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
+        let (rest, rules) = args.split_last().unwrap();
+        self.with_rules(rules, rest.kind.value, goal, d)
+    }
+
+    fn with_rules(&mut self, rules: &[Node<Arg>], rest: Index, goal: Local, d: usize) -> Result<Local> {
+        let Some((first, rules)) = rules.split_first() else { return self.while_waiting(false, |el| el.check(rest, goal, d)) };
+        let (next, hole, proof) = self.restated(first, goal, None, d)?;
+        let p = self.with_rules(rules, rest, next, d + 1)?;
+        self.equate(hole, p)?;
+        self.a.zonk(proof)
+    }
+
+    /// `rw(h) in p`: a proof of what `p` says then, and what that is.
+    #[cold]
+    pub(in super::super) fn rw_hypothesis(&mut self, args: &[Node<Arg>], d: usize) -> Result<(Local, Local)> {
+        let (p, rules) = args.split_last().unwrap();
+        let (mut proof, mut ty) = self.infer(p.kind.value, d)?;
+        for rule in rules { (ty, _, proof) = self.restated(rule, ty, Some(proof), d)?; }
+        Ok((self.a.zonk(proof)?, ty))
+    }
+
+    /// Change a statement by a rule. For a goal, this makes a hole for the
+    /// proof of the new one, and proves the old one by that. With a proof of the
+    /// old one it proves the new one.
+    fn restated(&mut self, first: &Node<Arg>, start: Local, given: Option<Local>, d: usize) -> Result<(Local, Local, Local)> {
+        self.fill_for_tactic(&[start])?;
+        self.resolve_known()?;
+        let start = self.a.zonk(start)?;
+        let start = self.a.beta(start)?;
+        let mut goal = start;
+        let (i, reverse) = match self.ast[first.kind.value].kind {
+            X::Unary(s::Unary::Neg, i) => (i, true),
+            _ => (first.kind.value, false),
+        };
+        let mut rule = self.rule_of(i, goal, reverse, d)?;
+        // The name of a statement hides what it says: first as it is written,
+        // then without the name.
+        for _ in 0..8 {
+            if self.a.has_part(rule.from, goal)? { break }
+            let inside = self.a.unfold(self.module, goal)?;
+            if inside == goal { goal = start; break }
+            goal = inside;
+            rule = self.rule_of(i, goal, reverse, d)?;
+        }
+        if !self.a.has_part(rule.from, goal)? {
+            let [from, goal] = [rule.from, start].map(|t| self.format_local(t, self.ctx.len()));
+            let place = if given.is_some() { "this hypothesis" } else { "the goal" };
+            return Err(err(format!("rw found no `{from}` in {place}\n  {goal}")).at(first.span))
+        }
+        if rule.equation {
+            let (body, ty) = (self.a.abstracted(goal, rule.from)?, self.neutral_type(rule.from, d)?);
+            let next = self.a.sub(body, rule.to)?;
+            // For a goal, from `P(to)` back to `P(from)`, along `to = from`.
+            let hole = match given { Some(p) => p, None => self.a.fresh(self.ctx, next)? };
+            let (path, begin) = if given.is_some() { (rule.proof, rule.from) } else { (self.turn_equation(ty, &rule)?, rule.to) };
+            let whole = self.a.put(S::Lam(ty, body))?;
+            let (whole, v) = (self.a.shift(whole, 2)?, self.a.put(S::Var(1))?);
+            let body = self.a.put(S::App(whole, v))?;
+            let body = self.a.beta(body)?;
+            let begin = self.a.shift(begin, 1)?;
+            let (own, v) = (self.a.shift(ty, 1)?, self.a.put(S::Var(0))?);
+            let equal = self.a.put(S::Id(own, begin, v))?;
+            let motive = self.a.put(S::Lam(equal, body))?;
+            let motive = self.a.put(S::Lam(ty, motive))?;
+            return Ok((next, hole, self.a.put(S::J(motive, hole, path))?))
+        }
+        let setoid = self.setoid_of(rule.relation)?;
+        let mut walk = Walk { laws: self.congruences()?, setoid, rule, base: self.ctx.len(), given, stuck: None };
+        loop {
+            if let Some(found) = self.statement(&mut walk, goal, d)? { return Ok(found) }
+            let inside = self.a.unfold(self.module, goal)?;
+            if inside == goal { break }
+            goal = inside;
+        }
+        let [start, from, to] = [start, walk.rule.from, walk.rule.to].map(|t| self.format_local(t, self.ctx.len()));
+        let stuck = walk.stuck.unwrap_or(start);
+        Err(err(format!("rw can't change `{from}` to `{to}` in `{stuck}`: no theorem says that this respects `≈`. One that does can be added with `register rw name;`")).at(first.span))
+    }
+
+    /// The rule, for the first place in the goal that it fits.
+    fn rule_of(&mut self, i: Index, goal: Local, reverse: bool, d: usize) -> Result<Rule> {
+        let span = self.ast[i].span;
+        let (mut proof, mut ty) = self.infer(i, d)?;
+        self.resolve_known()?;
+        let mut general = false;
+        loop {
+            ty = self.a.zonk(ty)?;
+            ty = self.a.beta(ty)?;
+            let S::Pi(dom, rest) = self.a.get(ty) else { break };
+            let x = self.implicit(dom)?;
+            general = true;
+            proof = self.a.put(S::App(proof, x))?;
+            ty = self.a.sub(rest, x)?;
+        }
+        let Some((relation, mut from, mut to)) = self.sides(ty)? else {
+            let ty = self.format_local(ty, self.ctx.len());
+            return Err(err(format!("rw takes proofs of equations and of `≈`, and this proves `{ty}`")).at(span))
+        };
+        let equation = matches!(self.a.get(ty), S::Id(..));
+        if reverse {
+            if equation {
+                let S::Id(own, ..) = self.a.get(ty) else { unreachable!() };
+                proof = self.turn_equation(own, &Rule { relation, from, to, proof, equation })?;
+            } else {
+                let setoid = self.setoid_of(relation)?;
+                proof = self.turn(setoid, from, to, proof)?;
+            }
+            (from, to) = (to, from);
+        }
+        if general {
+            let mut places = vec![];
+            self.a.places(goal, &mut places)?;
+            for x in places {
+                if self.a.open_head(x) || self.a.open_head(from) { continue }
+                if self.a.head_args(x).1.len() != self.a.head_args(from).1.len() { continue }
+                if self.tried(|el| el.equate(from, x))?.is_ok() { break }
+            }
+        }
+        Ok(Rule { relation: self.a.zonk(relation)?, from: self.a.zonk(from)?, to: self.a.zonk(to)?, proof: self.a.zonk(proof)?, equation })
+    }
+
+    /// `to = from`, for a rule `from = to`.
+    fn turn_equation(&mut self, ty: Local, rule: &Rule) -> Result<Local> {
+        let (own, from1) = (self.a.shift(ty, 2)?, self.a.shift(rule.from, 1)?);
+        let from2 = self.a.shift(rule.from, 2)?;
+        let (v1, v0) = (self.a.put(S::Var(1))?, self.a.put(S::Var(0))?);
+        let body = self.a.put(S::Id(own, v1, from2))?;
+        let ty1 = self.a.shift(ty, 1)?;
+        let path = self.a.put(S::Id(ty1, from1, v0))?;
+        let motive = self.a.put(S::Lam(path, body))?;
+        let motive = self.a.put(S::Lam(ty, motive))?;
+        let same = self.a.put(S::Refl(ty, rule.from))?;
+        self.a.put(S::J(motive, same, rule.proof))
+    }
+
+    /// The `Setoid` whose `≈` this is.
+    fn setoid_of(&mut self, relation: Local) -> Result<(Local, Local)> {
+        let ty = self.neutral_type(relation, 0)?;
+        let ty = self.a.whnf(self.module, ty, 0)?;
+        let S::Pi(carrier, _) = self.a.get(ty) else { return Err(err("rw expected a relation")) };
+        let (_, ty) = self.law_at((CLASSES, "Setoid::same_of_eq"), carrier)?;
+        let S::Pi(class, _) = self.a.get(ty) else { return Err(err("rw: the laws of `≈`")) };
+        if let Ok(found) = self.algebra_instance(class) {
+            let setoid = (found, self.a.zonk(class)?);
+            let own = self.class_field(setoid, "same")?.0;
+            if self.same(own, relation)? { return Ok(setoid) }
+        }
+        let text = self.format_local(relation, self.ctx.len());
+        Err(err(format!("rw works along `=` and `≈`, and `{text}` is neither")))
+    }
+
+    /// Those in scope come first.
+    fn congruences(&mut self) -> Result<Vec<Law>> {
+        let mut laws = vec![];
+        for at in (0..self.ctx.len()).rev() {
+            let ty = self.ctx[at].1;
+            let ty = self.a.zonk(ty)?;
+            if matches!(self.a.get(ty), S::Pi(..)) { laws.push(Law::Given(at)); }
+        }
+        laws.extend(self.module.registrations.rewrites.iter().map(|&id| Law::Known(id)));
+        Ok(laws)
+    }
+
+    fn turn(&mut self, setoid: (Local, Local), x: Local, y: Local, proof: Local) -> Result<Local> {
+        let law = self.class_field(setoid, "symm")?.0;
+        self.a.apply(law, &[x, y, proof])
+    }
+
+    /// The new statement, with a proof of the old one from it, or the other way
+    /// round for a hypothesis.
+    fn statement(&mut self, walk: &mut Walk, goal: Local, d: usize) -> Result<Restated> {
+        self.a.tick(d)?;
+        // `x ≈ y` of the same type.
+        if !matches!(self.a.get(goal), S::Id(..)) && let Some((relation, x, y)) = self.sides(goal)?
+            && self.same(relation, walk.rule.relation)?
+        {
+            let Some((x2, hx)) = self.value(walk, x, d + 1)? else { return Ok(None) };
+            let Some((y2, hy)) = self.value(walk, y, d + 1)? else { return Ok(None) };
+            let next = self.a.apply(relation, &[x2, y2])?;
+            let trans = self.class_field(walk.setoid, "trans")?.0;
+            if let Some(p) = walk.given {
+                let hx = self.turn(walk.setoid, x, x2, hx)?;
+                let right = self.a.apply(trans, &[x, y, y2, p, hy])?;
+                let all = self.a.apply(trans, &[x2, x, y2, hx, right])?;
+                return Ok(Some((next, p, all)))
+            }
+            let hole = self.a.fresh(self.ctx, next)?;
+            let hy = self.turn(walk.setoid, y, y2, hy)?;
+            let right = self.a.apply(trans, &[x2, y2, y, hole, hy])?;
+            let all = self.a.apply(trans, &[x, x2, y, hx, right])?;
+            return Ok(Some((next, hole, all)))
+        }
+        for law in walk.laws.clone() {
+            let found = self.tried(|el| {
+                let (next, proof, hole) = el.by_law(walk, law, goal, true, d)?;
+                Ok((next, hole.ok_or("rw law")?, proof))
+            })?;
+            match found { Ok(found) => return Ok(Some(found)), Err(e) if e.is_resource_error() => return Err(e), Err(_) => {} }
+        }
+        if walk.stuck.is_none() { walk.stuck = Some(self.format_local(goal, self.ctx.len())); }
+        Ok(None)
+    }
+
+    /// The new value, with `x ≈ new`.
+    fn value(&mut self, walk: &mut Walk, x: Local, d: usize) -> Result<Changed> {
+        self.a.tick(d)?;
+        let x = self.a.zonk(x)?;
+        let x = self.a.beta(x)?;
+        let from = self.a.shift(walk.rule.from, (self.ctx.len() - walk.base) as u32)?;
+        if self.a.alike(x, from)? {
+            let by = (self.ctx.len() - walk.base) as u32;
+            return Ok(Some((self.a.shift(walk.rule.to, by)?, self.a.shift(walk.rule.proof, by)?)))
+        }
+        if !self.a.has_part(from, x)? {
+            let refl = self.class_field(walk.setoid, "refl")?.0;
+            let refl = self.a.shift(refl, (self.ctx.len() - walk.base) as u32)?;
+            return Ok(Some((x, self.a.put(S::App(refl, x))?)))
+        }
+        for law in walk.laws.clone() {
+            let found = self.tried(|el| el.by_law(walk, law, x, false, d).map(|(new, proof, _)| (new, proof)))?;
+            match found { Ok(found) => return Ok(Some(found)), Err(e) if e.is_resource_error() => return Err(e), Err(_) => {} }
+        }
+        if walk.stuck.is_none() { walk.stuck = Some(self.format_local(x, self.ctx.len())); }
+        Ok(None)
+    }
+
+    /// Use a registered theorem at this term. What it says of the parts is
+    /// proved by changing those. A statement also gets a hole for the new one.
+    fn by_law(&mut self, walk: &mut Walk, law: Law, x: Local, statement: bool, d: usize) -> Result<(Local, Local, Option<Local>)> {
+        let (mut f, mut ty) = match law {
+            Law::Known(id) => self.global(id, None)?,
+            Law::Given(at) => {
+                let i = (self.ctx.len() - 1 - at) as u32;
+                (self.a.put(S::Var(i))?, self.a.shift(self.ctx[at].1, i + 1)?)
+            }
+        };
+        let mut holes = vec![];
+        loop {
+            ty = self.a.beta(ty)?;
+            let S::Pi(dom, rest) = self.a.get(ty) else { break };
+            let hole = self.a.fresh(self.ctx, dom)?;
+            holes.push((hole, dom));
+            f = self.a.put(S::App(f, hole))?;
+            ty = self.a.sub(rest, hole)?;
+        }
+        let forward = if statement { walk.given } else { None };
+        // About a value, `x` is the left side. About a statement, it is the end,
+        // or what the theorem takes if we have a proof of it.
+        let (old, new) = if forward.is_some() {
+            let i = holes.iter().position(|&(_, dom)| self.same_relation(dom, x)).ok_or("rw law")?;
+            self.equate(holes[i].1, x)?;
+            self.equate(holes[i].0, forward.unwrap())?;
+            (x, None)
+        } else if statement { (ty, None) } else {
+            let (_, left, right) = self.sides(ty)?.ok_or("rw law")?;
+            (left, Some(right))
+        };
+        ensure(self.same_relation(old, x), "rw law")?;
+        self.equate(old, x)?;
+        let mut before = None;
+        for (hole, dom) in holes {
+            let now = self.a.whnf(self.module, hole, d)?;
+            if !self.a.open_head(now) { continue }
+            let dom = self.a.zonk(dom)?;
+            let dom = self.a.beta(dom)?;
+            if let S::Global(id, _) = self.a.head_args(dom).0 && self.module.families.get(&id).is_some_and(|f| f.class) {
+                let found = self.algebra_instance(dom)?;
+                self.equate(hole, found)?;
+                continue
+            }
+            if statement && before.is_none() && self.same_relation(dom, x) { before = Some((hole, dom)); continue }
+            if self.is_sort(dom)? || !self.says_something(dom)? { continue }
+            let proof = self.changed_part(walk, dom, statement && forward.is_none(), d + 1)?.ok_or("rw: a part of this")?;
+            self.equate(hole, proof)?;
+        }
+        if let Some(new) = new {
+            return Ok((self.a.zonk(new)?, self.a.zonk(f)?, None))
+        }
+        if let Some(p) = forward {
+            let next = self.a.zonk(ty)?;
+            ensure(self.a.unsolved(next)? == 0, "rw law")?;
+            return Ok((next, self.a.zonk(f)?, Some(p)))
+        }
+        let (hole, dom) = before.ok_or("rw law")?;
+        let dom = self.a.zonk(dom)?;
+        ensure(self.a.unsolved(dom)? == 0, "rw law")?;
+        Ok((dom, f, Some(hole)))
+    }
+
+    /// Prove `x ≈ ?new` for a known `x`, or `?new ≈ x` for a statement. Also
+    /// for all arguments of a function.
+    fn changed_part(&mut self, walk: &mut Walk, ty: Local, back: bool, d: usize) -> Result<Option<Local>> {
+        let ty = self.a.beta(ty)?;
+        if let S::Pi(dom, rest) = self.a.get(ty) {
+            self.ctx.push((None, dom));
+            let found = self.changed_part(walk, rest, back, d + 1);
+            self.ctx.pop();
+            let Some(p) = found? else { return Ok(None) };
+            return self.a.put(S::Lam(dom, p)).map(Some)
+        }
+        let Some((relation, left, right)) = self.sides(ty)? else { return Ok(None) };
+        let own = self.a.shift(walk.rule.relation, (self.ctx.len() - walk.base) as u32)?;
+        if !self.same(relation, own)? { return Ok(None) }
+        let (x, new) = if back { (right, left) } else { (left, right) };
+        let Some((value, mut p)) = self.value(walk, x, d + 1)? else { return Ok(None) };
+        self.equate(new, value)?;
+        if back {
+            let by = (self.ctx.len() - walk.base) as u32;
+            let setoid = (self.a.shift(walk.setoid.0, by)?, self.a.shift(walk.setoid.1, by)?);
+            p = self.turn(setoid, x, value, p)?;
+        }
+        Ok(Some(p))
+    }
+}
