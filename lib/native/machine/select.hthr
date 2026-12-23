@@ -467,8 +467,8 @@ namespace Native {
                 let b = then(push_params(us, Nil)(ds, 0, sent_to(a.sent, 0)));
                 Seen::mk(joined_areas(a.wrote, b.wrote), append(sent_out(a.sent), b.sent))
             },
-            repeat(outs, ts, us, start, _) with (body) => |ds| {
-                let a = body(push_params(us, Nil)(ds, 0, areas_of(us, ds)(start)));
+            repeat(outs, ts, us, begin_, _) with (body) => |ds| {
+                let a = body(push_params(us, Nil)(ds, 0, areas_of(us, ds)(begin_)));
                 Seen::mk(a.wrote, sent_out(a.sent))
             },
             call(_, _, _, _, _) => |_| Seen::mk(Nil, Nil)
@@ -547,13 +547,13 @@ namespace Native {
                 let b = two(m, push_params(us, later)(ds, n, areas), later, ways);
                 Picked::mk(and_then(a.ok, b.ok), Native::Flow::block(a.code, b.code), append(a.wrote, b.wrote))
             },
-            repeat(outs, ts, us, start, body) with (round) => |n, ds, now, ways| {
+            repeat(outs, ts, us, begin_, body) with (round) => |n, ds, now, ways| {
                 let m = after_params(us)(n);
-                let areas = areas_of(us, ds)(start);
+                let areas = areas_of(us, ds)(begin_);
                 let wrote = see(body)(push_params(us, now)(ds, n, areas)).wrote;
                 let later = bump_all(now, wrote);
                 let a = round(m, push_params(us, later)(ds, n, areas), later, with_way(Way::mk(n, areas), ways));
-                hand_over(send(us)(place_descs(us, ds, now)(start), n, areas, m), m, Picked::mk(and_then(and_then(all_may(may, wrote), all_within(a.wrote, wrote)), a.ok), Native::Flow::repeat(a.code), wrote))
+                hand_over(send(us)(place_descs(us, ds, now)(begin_), n, areas, m), m, Picked::mk(and_then(and_then(all_may(may, wrote), all_within(a.wrote, wrote)), a.ok), Native::Flow::repeat(a.code), wrote))
             },
             call(_, _, _, _, _) => |_, _, _, _| not_picked()
         }

@@ -46,7 +46,7 @@ namespace Native {
             set(outs, ts, o, xs, _) with (rest) => |e, r, h| (h.fst, rest(_, r, h.snd)),
             branch(outs, ts, c, _, _) with (yes, no) => |e, r| taken_maps(_, _, _, _, _, _, Refl(), yes(e, r), no(e, r)),
             block(outs, ts, us, _, _) with (first, then) => |e, r, h| ⟨h.witness, (first(e, h.witness, h.proof.fst), after_same(h.witness, _, _, r, |v| then(push_vals(us)(ts, e, v), r))(h.proof.snd))⟩,
-            repeat(outs, ts, us, start, _) with (body) => |e, r, h| rounds_same(_, _, |s, x| body(push_vals(us)(ts, e, s), x), _, r, h),
+            repeat(outs, ts, us, begin_, _) with (body) => |e, r, h| rounds_same(_, _, |s, x| body(push_vals(us)(ts, e, s), x), _, r, h),
             call(outs, ts, f, xs, ls) => |e, r, h| ⟨h.witness, (w(f, _, h.witness, h.proof.fst), h.proof.snd)⟩
         }
     }
@@ -176,7 +176,7 @@ namespace Native {
                 let deep = one.witness + two.witness;
                 ⟨deep, h.witness, (deeper(p, one.witness, deep, first_le(_, _), Cons(us, outs), ts, a, e, h.witness, one.proof), after_deeper(p, Vals(us), two.witness, deep, last_le(_, _), outs, Table::push_all(us)(ts), b, push_vals(us)(ts, e), r, h.witness)(two.proof))⟩
             },
-            repeat(outs, ts, us, start, b) with (body) => |e, r, h| rounds_depth(_, |n, s, x| Goes(RunsTo(p, n), Cons(us, outs), Table::push_all(us)(ts), b)(push_vals(us)(ts, e, s), x), |n, m, le, s, x| deeper(p, n, m, le, Cons(us, outs), Table::push_all(us)(ts), b, push_vals(us)(ts, e, s), x), |s, x| body(push_vals(us)(ts, e, s), x), _, r, h),
+            repeat(outs, ts, us, begin_, b) with (body) => |e, r, h| rounds_depth(_, |n, s, x| Goes(RunsTo(p, n), Cons(us, outs), Table::push_all(us)(ts), b)(push_vals(us)(ts, e, s), x), |n, m, le, s, x| deeper(p, n, m, le, Cons(us, outs), Table::push_all(us)(ts), b, push_vals(us)(ts, e, s), x), |s, x| body(push_vals(us)(ts, e, s), x), _, r, h),
             call(outs, ts, f, xs, ls) => |e, r, h| ⟨h.proof.fst.witness, h.witness, (h.proof.fst.proof, h.proof.snd)⟩
         }
     }

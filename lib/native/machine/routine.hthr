@@ -1,0 +1,165 @@
+// A whole routine as machine code: where the arguments and results are, the frame,
+// and the bytes.
+// docs/native/compiler-design.md, section 12, explains it.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Std::BitVec;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Follow;
+import x86::Thread::Path;
+import x86::Thread::Asm;
+import native::table;
+import native::value;
+import native::scope;
+import native::code;
+import self::flow;
+import self::laid;
+import self::place;
+import self::frame;
+import self::does;
+import self::ins;
+import self::x86;
+import self::words;
+import self::select;
+import self::assign;
+import self::plan;
+
+namespace Native {
+    // Which registers a routine is called with, and which it returns in. The ways to
+    // return are numbered. With more than one, the number comes back in register 0.
+    struct Convention {
+        args: List<Nat>,
+        results: List<Nat>,
+        // These have their old values when the routine returns.
+        kept: List<Nat>
+    }
+
+    // The one that C uses on Linux and macOS: rdi, rsi, rdx, rcx, r8, r9.
+    fn system_v(ways: Ways()) → Convention {
+        Convention::mk([4, 3, 2, 1, 5, 6], match ways {
+            Cons(_, Nil) => [0, 2, 1, 3, 4, 5, 6, 7, 8],
+            _ => [2, 1, 3, 4, 5, 6, 7, 8]
+        }, [9, 10, 11, 12, 13, 14])
+    }
+
+    // These places hold the words from `k` on, one after another.
+    fn from_word(ps: List<Nat>) → Nat → Nat → Know() {
+        match ps {
+            Nil => |_, _| Nil,
+            Cons(p, _) with (rest) => |n, k| match n {
+                Zero => Nil,
+                Succ(n) => Cons((p, Arg::at_(k)), rest(n, Succ(k)))
+            }
+        }
+    }
+
+    fn nth_way(ways: Ways()) → Nat → List<Ty> {
+        match ways {
+            Nil => |_| Nil,
+            Cons(w, _) with (rest) => |k| match k {
+                Zero => w,
+                Succ(k) => rest(k)
+            }
+        }
+    }
+
+    fn most_words(ways: Ways()) → Nat {
+        match ways {
+            Nil => 0,
+            Cons(w, _) with (rest) => way(leb(Succ(rest), after_params(w)(0)), after_params(w)(0), rest)
+        }
+    }
+
+    // The flow for a routine, with its plan tested. The kept registers hold the first
+    // words, then come the arguments, and then what is returned.
+    struct Finished {
+        ok: Bool,
+        words: Native::Flow<WordIns, Ask>,
+        flow: Native::Flow<Ins, Test>,
+        slots: Nat
+    }
+
+    fn finish(v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Finished {
+        let first = len(v.kept);
+        let out = after_params(params)(first);
+        let areas = own_areas(params)(0);
+        let picked = select_code(|_| true, code)(out + most_words(ways), push_params(params, Nil)(Table::empty(), first, areas), Nil, |_| Way::mk(out, areas));
+        let held = from_word(v.kept)(first)(0);
+        let ends = |l: Nat| append(held, from_word(v.results)(after_params(nth_way(ways)(l))(0))(out));
+        let start = append(held, from_word(v.args)(after_params(params)(0))(first));
+        let plan = plan_flow(picked.code)(|l| wanted(ends(l))).given_(ends).plan(start);
+        let n = plan_slots(plan)(0);
+        let done = assign(n, picked.code)(plan, ends, start);
+        Finished::mk(and_then(picked.ok, done.ok), picked.code, done.code, n)
+    }
+
+    // ## Bytes
+    fn stack_by(o: AluOp, n: Nat) → List<Instr> { way(same(n, 0), Nil, [Instr::arithmetic(Arithmetic::alu(o, Size::b64, Ndd::inPlace(RmwOperands::reg(Reg::low(Size::b64, Gpr::rsp), RegMemImm::imm(BitVec::ofNat(8 * n)))), FlagEffect::set))]) }
+
+    // The end of the routine for each way to return.
+    fn return_code(n: Nat, many: Bool, k: Nat) → List<Instr> { append(way(many, [Instr::move(Move::mov(Size::b32, TwoOperands::reg(Reg::low(Size::b32, Gpr::rax), RegMemImm::imm(BitVec::ofNat(k)))))], Nil), append(stack_by(AluOp::add, n), [Asm::ret])) }
+
+    fn many_ways(ways: Ways()) → Bool {
+        match ways {
+            Cons(_, Cons(_, _)) => true,
+            _ => false
+        }
+    }
+
+    // The returns from way `k` on, for this many ways.
+    fn returns(n: Nat, many: Bool, count: Nat) → Nat → List<List<AsmLine>> {
+        match count {
+            Zero => |_| Nil,
+            Succ(_) with (rest) => |k| Cons(lines_of(return_code(n, many, k)), rest(Succ(k)))
+        }
+    }
+
+    fn starts(rs: List<List<AsmLine>>) → Nat → Nat → Nat {
+        match rs {
+            Nil => |at_, _| at_,
+            Cons(r, _) with (rest) => |at_, k| match k {
+                Zero => at_,
+                Succ(k) => rest(at_ + code_size(r), k)
+            }
+        }
+    }
+
+    fn all_lines(rs: List<List<AsmLine>>) → List<AsmLine> {
+        match rs {
+            Nil => Nil,
+            Cons(r, _) with (rest) => append(r, rest)
+        }
+    }
+
+    fn routine_lines(f: Finished, ways: Ways()) → List<AsmLine> {
+        let start = lines_of(stack_by(AluOp::sub, f.slots));
+        let rs = returns(f.slots, many_ways(ways), len(ways))(0);
+        let size = code_size(start);
+        let end = size + flow_size(|i| code_size(lines_of(ins_code(i))), |t| code_size(lines_of([compare_code(t)])), f.flow)(Some(0));
+        append(start, append(flow_lines(f.flow)(size, starts(rs)(end), Some(0)), all_lines(rs)))
+    }
+
+    fn bytes_of_lines(ls: List<AsmLine>) → List<Byte> {
+        match ls {
+            Nil => Nil,
+            Cons(l, _) with (rest) => append(l.bytes, rest)
+        }
+    }
+
+    // Every instruction has an encoding.
+    fn all_encoded(ls: List<AsmLine>) → Bool {
+        match ls {
+            Nil => true,
+            Cons(l, _) with (rest) => and_then(match l.bytes {
+                Nil => false,
+                Cons(_, _) => true
+            }, rest)
+        }
+    }
+}
