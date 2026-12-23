@@ -101,8 +101,34 @@ class did not, since `x + y` was still waiting for its instance. That is fixed
 (`Arena::settle` in `crates/elab-v2-arena/src/calls.rs`). It works for a goal, for
 a hypothesis and for `rw`.
 
-So the recommendation stands: rings own their operations. Look at it again if many
-theorems about a second ring have to name it.
+### What inferred parameters cost
+
+**Speed is not a reason against them.** Measured on K1: 40 uses of one theorem at
+`Pr<Int, Pr<Int, …>>`, CPU seconds for the whole check, about 0.1 of it fixed.
+
+| Depth of the pairs | Operations as parameters | Operations in the class |
+|---|---|---|
+| 1 | 0.12 | 0.12 |
+| 5 | 0.21 | 0.19 |
+| 10 | 0.40 | 0.25 |
+| 20 | 0.96 | 0.53 |
+
+The operations of a nested type are written into every use, so parameters grow
+faster, but at the depths we meet there is no difference. The test under "Cost"
+favours parameters, mostly because of a bug.
+
+**The cost is in what the goal does not say.** When no operation in the goal tells
+two structures apart, something has to guess. Operations in the class have the
+opposite cost: the second structure has to be named even when the goal does say.
+
+That second cost can be removed later. When `?ring.add` meets `bxor`, the
+elaborator could look for a ring declared for `bxor`. This is not built. It would
+be an addition: existing theorems would not change, and a goal that says nothing
+would still get the instance of the type. The first cost can't be removed, only
+settled by a default.
+
+So the recommendation stands, for this reason and not because the previous
+library had no second ring. That library was young, so it is weak evidence.
 
 ## Lessons to keep
 
