@@ -2,6 +2,8 @@
 
 #[path = "../../k1-modules/src/files.rs"]
 mod files;
+#[path = "support/scopes.rs"]
+mod scopes;
 
 use heather_elab_v2_arena::Module;
 use heather_k1::{Decl, Kind};
@@ -18,6 +20,7 @@ fn check(package: &str, expected: Counts) {
         files::discover(&entry, Some(&root), fs::read_to_string(&entry).unwrap()).unwrap();
     let mut module = Module::with_interning(true);
     let mut env = heather_k1::Env::default();
+    let mut scopes = scopes::Scopes::default();
     let mut counts = (0, 0, 0);
     let mut data = (0, 0, 0);
     let exact = format!("std::{}", package.replace('/', "::"));
@@ -30,7 +33,7 @@ fn check(package: &str, expected: Counts) {
             file.name,
             ast.errors.first()
         );
-        ast.roots.drain(..file.imports.len());
+        scopes.enter(&mut module, &file.name, &file.imports, &mut ast);
         let owned = if file.name == exact
             || file.name.starts_with(&prefix)
             || (package == "algebra" && file.name.starts_with("std::order::"))
@@ -116,7 +119,7 @@ fn relation() {
 
 #[test]
 fn algebra() {
-    run("algebra", (19, 821, 548));
+    run("algebra", (23, 883, 590));
 }
 
 #[test]

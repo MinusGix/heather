@@ -255,6 +255,8 @@ pub(super) struct Arena {
     /// binders above it. A value put under a binder is copied, and without
     /// this once for every path to each of its parts.
     moved: HashMap<(u8, u32, ExprId, u32), ExprId>,
+    /// The number of the last [Arena::rewrite].
+    rewrites: u32,
     /// Calls whose arguments couldn't be compared.
     pub(super) abandoned: HashSet<(ExprId, ExprId)>,
     /// What the source called some binders, for printing. In node order.
@@ -357,6 +359,7 @@ impl Arena {
         self.rollback(Mark(0, 0, 0, Default::default(), Default::default(), (0, 0)));
         self.leaves.clear();
         self.stated = 0;
+        self.rewrites = 0;
         // A declaration's cost must not depend on the ones before it.
         self.shared.clear();
         self.shared.shrink_to(1 << 12);
@@ -543,6 +546,13 @@ impl Arena {
         Ok(x)
     }
 
+    /// Put several terms in for variables, or rename variables. What that does
+    /// to a part is remembered under a number, unlike for a single term.
+    fn rewrite(&mut self, x: ExprId, d: usize, op: Op<'_>) -> Result<ExprId> {
+        self.rewrites += 1;
+        self.walk(x, 0, d, op)
+    }
+
     // One traversal for shifting, substitution, pattern inversion and zonking.
     fn walk(&mut self, x: ExprId, cut: u32, d: usize, op: Op<'_>) -> Result<ExprId> {
         // Nothing here can change. Without this, a term with much sharing is
@@ -566,6 +576,7 @@ impl Arena {
             Op::Shift(n) if self.sharing() => Some((0, n, x, cut)),
             Op::Sub(a) if self.sharing() => Some((1, a.0, x, cut)),
             Op::Drop if self.sharing() => Some((2, 0, x, cut)),
+            Op::Prefix(_) | Op::Apply(_) | Op::Invert(_) | Op::Abstract(_) if self.sharing() => Some((3, self.rewrites, x, cut)),
             _ => None,
         };
         if let Some(&y) = key.and_then(|k| self.moved.get(&k)) { return Ok(y); }
@@ -578,9 +589,14 @@ impl Arena {
                 Op::Sub(a) if i == cut => return self.walk(a, 0, d + 1, Op::Shift(cut)),
                 Op::Sub(_) | Op::Drop => Var(i - 1),
                 Op::Prefix(args) => {
-                    let value = args.iter().rev().nth((i - cut) as usize).ok_or("invalid parameter index")?;
-                    return self.shift(*value, cut);
+                    let value = *args.iter().rev().nth((i - cut) as usize).ok_or("invalid parameter index")?;
+                    return if cut == 0 { Ok(value) } else { self.walk(value, 0, d + 1, Op::Shift(cut)) };
                 }
+                Op::Apply(args) => match args.iter().rev().nth((i - cut) as usize) {
+                    Some(&value) if cut == 0 => return Ok(value),
+                    Some(&value) => return self.walk(value, 0, d + 1, Op::Shift(cut)),
+                    None => Var(i - args.len() as u32),
+                },
                 Op::Invert(xs) => Var(cut + xs.lookup(i - cut).ok_or("scope escape")?),
                 Op::Abstract(vars) => Var(match vars.iter().rev().position(|&v| v == Some(i - cut)) {
                     Some(j) => cut + j as u32,
@@ -632,13 +648,23 @@ impl Arena {
         };
         self.remember(x, y);
         while self.stack.len() > start {
-            let id = self.stack.pop().unwrap();
+            let mut id = self.stack.pop().unwrap();
             if let App(f, arg) = self.get(id) {
                 let a = self.walk(arg, 0, d + 1, Op::Zonk)?;
                 y = if let Lam(_, body) = self.get(y)
                     && !matches!(self.get(f), Lam(..))
                 {
-                    let r = self.walk(body, 0, d + 1, Op::Sub(a))?;
+                    // A solution takes every name in scope. Give it all of
+                    // them at once, or each one rewrites the types of the rest.
+                    let (mut body, mut args) = (body, vec![a]);
+                    while let Lam(_, rest) = self.get(body) && self.stack.len() > start
+                        && let next = self.stack[self.stack.len() - 1] && let App(_, arg) = self.get(next)
+                    {
+                        self.stack.pop();
+                        args.push(self.walk(arg, 0, d + 1, Op::Zonk)?);
+                        (id, body) = (next, rest);
+                    }
+                    let r = self.rewrite(body, d + 1, Op::Apply(&args))?;
                     self.walk(r, 0, d + 1, Op::Zonk)?
                 } else if f == y && a == arg {
                     id
@@ -666,13 +692,23 @@ impl Arena {
         Ok(found)
     }
 
+    /// Whether the type of a later argument mentions the one before `rest`.
+    pub fn arguments_need(&mut self, mut rest: ExprId, d: usize) -> Result<bool> {
+        let mut index = 0;
+        while let Pi(domain, after) = self.get(rest) {
+            if self.depends_on(domain, index, d)? { return Ok(true) }
+            (rest, index) = (after, index + 1);
+        }
+        Ok(false)
+    }
+
     // Abstract indices and the scrutinee simultaneously, respecting inner binders.
     pub fn abstract_vars(&mut self, body: ExprId, targets: &[ExprId]) -> Result<ExprId> {
         let vars: Vec<_> = targets.iter().map(|&t| match self.get(t) {
             Var(i) => Some(i),
             _ => None,
         }).collect();
-        self.walk(body, 0, 0, Op::Abstract(&vars))
+        self.rewrite(body, 0, Op::Abstract(&vars))
     }
 
     pub fn shift(&mut self, x: ExprId, n: u32) -> Result<ExprId> {
@@ -683,7 +719,7 @@ impl Arena {
     }
     // Parameter domains are open over exactly the preceding telescope.
     pub fn instantiate_domain(&mut self, dom: ExprId, args: &[ExprId]) -> Result<ExprId> {
-        self.walk(dom, 0, 0, Op::Prefix(args))
+        self.rewrite(dom, 0, Op::Prefix(args))
     }
 
     pub fn sub(&mut self, x: ExprId, a: ExprId) -> Result<ExprId> {
@@ -725,10 +761,10 @@ impl Arena {
             domains.push(a);
             ty = b;
         }
-        let mut body = match self.walk(rhs, 0, 0, Op::Invert(&vars)) {
+        let mut body = match self.rewrite(rhs, 0, Op::Invert(&vars)) {
             Err(e) if e.message == "scope escape" && self.prune(module, &vars, rhs)? => {
                 let rhs = self.zonk(rhs)?;
-                self.walk(rhs, 0, 0, Op::Invert(&vars))?
+                self.rewrite(rhs, 0, Op::Invert(&vars))?
             }
             body => body?,
         };
@@ -807,7 +843,7 @@ impl Arena {
             let mut others = Inverse::default();
             for i in 1..=k as u32 { others.push(i); }
             ty = self.zonk(ty)?;
-            ty = match self.walk(ty, 0, 0, Op::Invert(&others)) {
+            ty = match self.rewrite(ty, 0, Op::Invert(&others)) {
                 Err(e) if e.message == "scope escape" => return Ok(false),
                 ty => ty?,
             };
@@ -1166,6 +1202,8 @@ enum Op<'a> {
     /// Lower the variables past one that doesn't occur.
     Drop,
     Prefix(&'a [ExprId]),
+    /// Several arguments at once, the last one for the innermost variable.
+    Apply(&'a [ExprId]),
     Invert(&'a Inverse),
     Abstract(&'a [Option<u32>]),
     Zonk,
@@ -1463,6 +1501,27 @@ mod scaling {
         let (x, y) = (copy(&mut a, 3)?, copy(&mut a, 4)?);
         a.levels.fuel = 1000;
         a.unify(x, y)
+    }
+    /// A term with 60 nodes and 2^60 paths to its variable.
+    #[test]
+    fn rewrites_visit_a_shared_part_once() -> Result<()> {
+        let mut a = Arena::default();
+        a.reset();
+        let f = a.put(Global(0, 0))?;
+        let build = |a: &mut Arena, leaf| (0..60).try_fold(leaf, |x, _| {
+            let half = a.put(App(f, x))?;
+            a.put(App(half, x))
+        });
+        let (v0, v1, nat) = (a.put(Var(0))?, a.put(Var(1))?, a.put(Nat)?);
+        let (x, up, at) = (build(&mut a, v0)?, build(&mut a, v1)?, build(&mut a, nat)?);
+        let before = a.levels.fuel;
+        assert_eq!(a.shift(x, 1)?, up);
+        assert_eq!(a.sub(x, nat)?, at);
+        // Under a binder, the shift of what is put in depends on the depth.
+        let inner = a.put(Lam(nat, up))?;
+        assert_eq!(a.sub(inner, v0)?, inner);
+        assert!(before - a.levels.fuel < 10_000);
+        Ok(())
     }
     #[test]
     fn descending_shared_spines_are_linear() -> Result<()> {

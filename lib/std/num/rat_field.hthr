@@ -1,0 +1,62 @@
+// The rational numbers are an ordered field. There is an instance for
+// each step on the way, since one literal for the whole field takes the
+// reference kernel far too long to check.
+export import std::num::rat;
+export import std::algebra::field;
+
+inst fn Rat::comm_ring → CommRing<Rat> {
+    CommRing {
+        zero: rzero(),
+        one: rone(),
+        add: radd,
+        neg: rneg,
+        mul: rmul,
+        same: rSame,
+        refl: same_refl,
+        symm: λ x y h => same_sym(x, y, h),
+        trans: λ x y z h g => same_trans(x, y, z, h, g),
+        add_congr: λ x x2 y y2 h g => radd_respects(x, x2, y, y2, h, g),
+        add_assoc: radd_assoc,
+        add_comm: radd_comm,
+        zero_add: rzero_add,
+        mul_congr: λ x x2 y y2 h g => rmul_respects(x, x2, y, y2, h, g),
+        mul_assoc: rmul_assoc,
+        one_mul: rone_mul,
+        mul_one: rmul_one,
+        zero_mul: rzero_mul,
+        mul_zero: rmul_zero,
+        add_mul: radd_mul_distr,
+        mul_add: rmul_add_distr,
+        add_neg: radd_neg,
+        mul_comm: rmul_comm,
+    }
+}
+
+inst fn Rat::ordered_ring → OrderedRing<Rat> {
+    OrderedRing {
+        CommRing: Rat::comm_ring,
+        lt: rLt,
+        le: rLe,
+        lt_congr: λ x x2 y y2 h hx hy => rlt_respects(x, x2, y, y2, hx, hy, h),
+        lt_irrefl: rlt_irrefl,
+        lt_trans: λ x y z h g => rlt_trans(x, y, z, h, g),
+        lt_split: λ x y h z => lt_cotrans(x, y, z, h),
+        le_of_not_lt: λ x y h => rle_of_not_lt(y, x, h),
+        not_lt_of_le: λ x y h => not_lt_of_le(x, y, h),
+        le_antisymm: λ x y h g => le_antisymm(x, y, h, g),
+        zero_lt_one: zero_lt_one(),
+        add_lt: λ x y h z => add_lt_mono_r(x, y, z, h),
+        mul_pos: λ x y hx hy => rlt_respects(rmul(x, rzero()), rzero(), rmul(x, y), rmul(x, y), rmul_zero(x), same_refl(rmul(x, y)), rmul_lt_mono_l(rzero(), y, x, hy, hx)),
+        pos_of_mul_pos: λ x y hx h => rlt_of_mul_lt_mul_l(rzero(), y, x, hx, rlt_respects(rzero(), rmul(x, rzero()), rmul(x, y), rmul(x, y), same_sym(rmul(x, rzero()), rzero(), rmul_zero(x)), same_refl(rmul(x, y)), h)),
+    }
+}
+
+inst fn Rat::field → OrderedField<Rat> {
+    OrderedField {
+        OrderedRing: Rat::ordered_ring,
+        inv: λ x _ => recip(x),
+        mul_inv: λ x h => mul_recip(x, nonzero_of_apart(x, h)),
+    }
+}
+
+theorem Rat::square_sum(x, y: Rat): (x + y) * (x + y) ≈ x * x + (1 + 1) * (x * y) + y * y { by ring }

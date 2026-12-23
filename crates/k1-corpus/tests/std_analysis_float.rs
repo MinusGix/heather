@@ -4,6 +4,8 @@
 mod files;
 #[path = "support/library.rs"]
 mod library;
+#[path = "support/scopes.rs"]
+mod scopes;
 
 use heather_elab_v2_arena::Module;
 use heather_k1::{Decl, Env, wire::Limits};
@@ -19,6 +21,7 @@ fn check(package: &str, expected: (usize, usize, usize)) {
     let prefix = format!("{exact}::");
     let mut module = Module::with_interning(true);
     let mut reference = Env::default();
+    let mut scopes = scopes::Scopes::default();
     let mut counts = (0, 0);
     let mut local_files = 0;
     let mut creal = (0, 0);
@@ -51,7 +54,7 @@ fn check(package: &str, expected: (usize, usize, usize)) {
             file.name,
             ast.errors.first()
         );
-        ast.roots.drain(..file.imports.len());
+        scopes.enter(&mut module, &file.name, &file.imports, &mut ast);
         if file.name == exact || file.name.starts_with(&prefix) {
             local_files += 1;
             library::count(&ast, &mut counts);
@@ -116,7 +119,7 @@ fn float() {
 
 #[test]
 fn analysis() {
-    run("analysis", (18, 474, 370));
+    run("analysis", (18, 451, 356));
 }
 
 #[test]

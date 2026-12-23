@@ -104,13 +104,15 @@ fn lowercase() {
 
 #[path = "../../k1-modules/src/files.rs"]
 mod files;
+#[path = "support/scopes.rs"]
+mod scopes;
 
 use std::{fs, path::Path, time::Instant};
 
-fn replay(module: &mut Module, env: &mut Env, name: &str, text: &str, imports: usize) {
+fn replay(module: &mut Module, env: &mut Env, scopes: &mut scopes::Scopes, name: &str, text: &str, imports: &[String]) {
     let mut ast = parse_file(text);
     assert!(ast.errors.is_empty(), "{name}: {:?}", ast.errors.first());
-    ast.roots.drain(..imports);
+    scopes.enter(module, name, imports, &mut ast);
     let start = module.len();
     let mut batch = Vec::new();
     module
@@ -133,25 +135,21 @@ fn algebra_bounds() {
     assert!(sources.iter().any(|f| f.name == "std::algebra::classes"));
     let mut module = Module::with_interning(true);
     let mut env = Env::default();
-    for f in sources {
-        replay(
-            &mut module,
-            &mut env,
-            &f.path.display().to_string(),
-            &f.text,
-            f.imports.len(),
-        );
-    }
+    let mut scopes = scopes::Scopes::default();
+    for f in &sources { replay(&mut module, &mut env, &mut scopes, &f.name, &f.text, &f.imports) }
+    // The examples use the classes over kernel equality.
+    let imports = ["std::algebra::classes".to_owned()];
     let start = Instant::now();
     replay(
         &mut module,
         &mut env,
+        &mut scopes,
         "algebra examples",
         r#"
         theorem ring_sq<A: CommRing>(x, y: A):
             (x + y) * (x - y) == x * x - y * y = by ring;
         theorem commute<A: CommRing>(x, y: A): x + y == y + x = by abel;
-    "#, 0);
+    "#, &imports);
     eprintln!("both kernels checked algebra in {:?}", start.elapsed());
 }
 

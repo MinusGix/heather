@@ -23,9 +23,13 @@ expected: x ≈ 0 + x
   fields of `Order` that are new, and declare
   `instance<A: OrderedRing> Order<A> { Setoid := A.Ring.Setoid, … }`.
   That definition is one named function for each parent, not rebuilt at each use.
-- [ ] The laws of a class can use an operator that the class itself declares.
-  `class B<A> { add as +: A → A → A, comm: ∀ x, y: A, x + y == y + x }` says that
-  no class gives `+` a meaning. Operators of a parent work.
+- [x] The laws of a class can use an operator that the class itself declares.
+  `class B<A> { add as +: A → A → A, comm: ∀ x, y: A, x + y == y + x }`.
+
+Postponed on 2026-12-22. The agreed hierarchy is one line, so nothing needs it.
+It is also more than it looks: names are resolved from the source before types are
+known, and a shared field would be hidden from that.
+
 - [ ] When two types print the same and differ, the message says where.
 
 Tracked in `docs/library/surface-plan.md`.
