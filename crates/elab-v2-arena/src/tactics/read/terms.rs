@@ -384,13 +384,12 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     pub fn show(&mut self, x: Local) -> String {
         // Values with a name of their own are written out again.
         let y = self.written(x, &mut HashMap::default()).unwrap_or(x);
-        let (level, (before, count)) = (self.ctx.len(), self.parameters);
-        let named = |i: usize| {
-            let at = level.checked_sub(i + 1)?;
-            Some(match at.checked_sub(before) { Some(k) if k < count => format!("arg{}", k + 1), _ => format!("v{at}") })
-        };
-        let text = self.el.format_named(y, 0, &named);
-        if text.chars().count() > 160 { text.chars().take(157).chain("...".chars()).collect() } else { text }
+        let (before, count) = self.parameters;
+        let names = (0..self.ctx.len()).map(|at| match at.checked_sub(before) {
+            Some(k) if k < count => format!("arg{}", k + 1),
+            _ => format!("v{at}"),
+        }).collect();
+        self.el.format_named(y, names, 160)
     }
 
     pub fn written(&mut self, x: Local, memo: &mut HashMap<Local, Local>) -> Result<Local> {

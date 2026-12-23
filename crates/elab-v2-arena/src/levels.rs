@@ -261,6 +261,15 @@ impl Levels {
         Ok(value)
     }
     pub fn tactic_params(&self) -> u16 { self.slots.len() as u16 }
+    /// Take the first `n` parameters as given, without names.
+    pub fn assume(&mut self, n: u16) {
+        self.rigid = n.into();
+        self.slots.resize_with(self.rigid, || Slot { site: None, name: None, value: None, cache: None });
+    }
+    /// A level as it was written, without what is known about its parameters.
+    pub fn written(&self, a: u32) -> &L { &self.exprs[a as usize] }
+    /// The source name of a parameter.
+    pub fn label(&self, p: u16) -> Option<SymId> { self.params.get(p as usize).copied() }
 
     pub fn closed(&mut self, a: u32) -> Result<L> {
         let l = self.resolve(a)?;

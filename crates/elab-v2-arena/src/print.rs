@@ -1,0 +1,1082 @@
+//! Terms as source text, for goals and errors.
+//!
+//! The printer never computes: it shows the term it is given. Surface forms
+//! come back as they were written where the term says which form it was, and
+//! anything else is shown as a plain call. `tests/read_back.rs` in the module
+//! driver elaborates the text of every library statement again and compares.
+//!
+//! Hidden arguments stay hidden only where the text around them determines
+//! them. So each term is printed either for a place that knows its type
+//! (`known`), or for one that has to infer it from the text.
+use super::*;
+use heather_k1::hash::HashSet;
+use std::rc::Rc;
+
+/// How long a printed term may get. Beyond it, inner parts become `…`.
+const LENGTH: usize = 400;
+/// What analysing one term may cost, apart from the declaration's own budget.
+const FUEL: usize = 1 << 22;
+
+const BOUND: &str = "$bound of ";
+
+// Binding powers, as in the parser.
+const ARROW: u8 = 1;
+const IFF: u8 = 2;
+const NOT: u8 = 4;
+const COMPARE: u8 = 5;
+const PREFIX: u8 = 13;
+const UPDATE: u8 = 14;
+const ATOM: u8 = 15;
+
+/// The power of an operator, and those of its operands.
+fn powers(op: &str) -> (u8, u8, u8) {
+    let own = match op {
+        "||" => 3,
+        "&&" => 4,
+        "|" => 6,
+        "&" => 8,
+        "<<" | ">>" => 9,
+        "+" | "-" => 10,
+        "*" | "/" | "%" => 11,
+        "^" | "≫" | "∘" => return (12, PREFIX, PREFIX),
+        _ => return (COMPARE, COMPARE + 1, COMPARE + 1),
+    };
+    (own, own, own + 1)
+}
+
+const LINKED: [&str; 18] = ["+", "-", "*", "/", "%", "<", "<=", "==", "!", "&&", "||", "≫", "∘", "&", "|", "^", "<<", ">>"];
+
+impl Module {
+    /// The operator that stands for a function on `Nat`.
+    pub(super) fn arith_op(&self, id: u32) -> Option<&'static str> {
+        let state = self.tactics.as_ref()?;
+        let of = |ops: [u32; 4]| ops.iter().position(|&op| op == id).map(|i| ["+", "*", "<=", "<"][i]);
+        state.order.as_ref().and_then(|o| of(o.ops))
+            .or_else(|| state.omega.as_ref().and_then(|o| of([o.add, o.mul, o.le, o.lt])))
+    }
+
+    fn is_arithmetic(&self, class: u32) -> bool {
+        const CLASSES: [&str; 12] = ["AddSemigroup", "AddMonoid", "AddCommMonoid", "AddGroup", "AddCommGroup", "Semiring",
+            "CommSemiring", "Ring", "CommRing", "OrderedAddCommGroup", "OrderedCommRing", "AddZero"];
+        self.families.get(&class).is_some_and(|f| f.class && CLASSES.contains(&f.owner.rsplit("::").next().unwrap()))
+    }
+}
+
+impl Elab<'_, '_> {
+    /// A term over the first `depth` entries of the context.
+    pub(super) fn format_local(&mut self, t: E, depth: usize) -> String {
+        let names = self.context_names(depth);
+        self.format_named(t, names, LENGTH)
+    }
+
+    /// The same, with these names for the context, innermost last.
+    pub(super) fn format_named(&mut self, t: E, names: Vec<String>, length: usize) -> String {
+        let t = self.a.zonk(t).unwrap_or(t);
+        Printer::new(self.module, self.a, Some(self.ast), names).show(t, length)
+    }
+
+    /// Two terms that differ. Where their texts don't, a hidden argument does,
+    /// so they are printed with all of them.
+    pub(super) fn format_both(&mut self, x: E, y: E) -> [String; 2] {
+        let depth = self.ctx.len();
+        let texts = [x, y].map(|t| self.format_local(t, depth));
+        if texts[0] != texts[1] { return texts }
+        let names = self.context_names(depth);
+        [x, y].map(|t| {
+            let t = self.a.zonk(t).unwrap_or(t);
+            let mut printer = Printer::new(self.module, self.a, Some(self.ast), names.clone());
+            printer.full = true;
+            printer.show(t, 2 * LENGTH)
+        })
+    }
+
+    /// The same for a term of the tactics, which keep their own.
+    pub(super) fn tactic_term(&self, t: &k::Expr) -> String {
+        let mut a = Arena::default();
+        a.reset();
+        a.levels.assume(self.a.levels.tactic_params());
+        let Ok(t) = a.proof(self.module, t, &mut HashMap::default(), 0) else { return "…".into() };
+        let names = self.context_names(self.ctx.len());
+        Printer::new(self.module, &mut a, Some(self.ast), names).show(t, LENGTH)
+    }
+
+    // A name that a later one hides can't be written, so it is marked.
+    pub(super) fn context_names(&self, depth: usize) -> Vec<String> {
+        let ctx = &self.ctx[..];
+        ctx[..depth].iter().enumerate().map(|(i, &(name, _))| match name.map(|n| (n, self.ast[n])) {
+            // An unnamed bound is reached through the type it is on.
+            Some((_, "$bound")) if let App(_, x) = self.a.get(ctx[i].1) && let Var(of) = self.a.get(x)
+                && let Some((Some(n), _)) = ctx[..i].iter().rev().nth(of as usize) => format!("{BOUND}{}", self.ast[*n]),
+            None => format!("@{}", depth - 1 - i),
+            Some((_, "_")) => "_".into(),
+            Some((n, text)) => {
+                let later = ctx[i + 1..].iter().filter(|x| x.0 == Some(n)).count() + self.visible(n).is_some() as usize;
+                format!("{text}{}", "✝".repeat(later))
+            }
+        }).collect()
+    }
+}
+
+/// Parameters of a declaration, each type under the ones before it.
+struct Signature {
+    domains: Vec<E>,
+    result: E,
+    /// Which of its universes each of these types gives, and which all do.
+    levels: (Vec<u64>, u64),
+}
+
+/// Which arguments to write.
+enum Shown {
+    /// These, and whether the text around each one gives its type.
+    Some(Vec<(usize, bool)>),
+    /// The first few in angle brackets, then these.
+    Angles(usize, Vec<usize>),
+    /// All of them, as `@f(..)`.
+    All,
+}
+
+pub(super) struct Printer<'a> {
+    m: &'a Module,
+    a: &'a mut Arena,
+    ast: Option<&'a s::Ast<'a>>,
+    /// Names of the variables in scope, innermost last.
+    scope: Vec<String>,
+    signatures: HashMap<u32, Rc<Signature>>,
+    names: HashMap<u32, Option<Rc<str>>>,
+    decide: Option<Option<u32>>,
+    left: usize,
+    deep: usize,
+    max: usize,
+    /// Show the hidden arguments too.
+    full: bool,
+}
+
+impl<'a> Printer<'a> {
+    pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
+        Self { m, a, ast, scope, signatures: HashMap::default(), names: HashMap::default(), decide: None, left: 0, deep: 0, max: 0, full: false }
+    }
+
+    /// The text of a term. If it is longer than `length`, leave out what is
+    /// deepest inside it.
+    pub(super) fn show(&mut self, t: E, length: usize) -> String {
+        let outer = (self.a.levels.fuel, self.a.next_ask);
+        (self.a.levels.fuel, self.a.next_ask) = (FUEL, usize::MAX);
+        let mut text = String::new();
+        for max in [k::nesting::limit(), 16, 12, 9, 7, 5, 4, 3, 2, 1] {
+            (self.left, self.deep, self.max) = (length, 0, max);
+            text = self.term(t, 0, false);
+            if self.left > 0 { break }
+        }
+        (self.a.levels.fuel, self.a.next_ask) = outer;
+        text
+    }
+
+    /// A statement as the source writes it, with its parameters in front.
+    /// `instance` says which of them stand for an instance.
+    pub(super) fn statement(&mut self, mut t: E, instance: impl Fn(usize) -> bool) -> String {
+        (self.a.levels.fuel, self.a.next_ask) = (FUEL, usize::MAX);
+        (self.left, self.max) = (usize::MAX, k::nesting::limit());
+        let mut params = vec![];
+        while let Pi(a, b) = self.a.get(t) && (self.a.get(b) != Empty(0) || !matches!(self.a.get(a), Id(..))) {
+            let ty = self.term(a, 0, false);
+            let name = self.bind(self.hint(t), a, true);
+            params.push(format!("{}{name}: {ty}", if instance(params.len()) { "inst " } else { "" }));
+            t = b;
+        }
+        let goal = self.term(t, 0, false);
+        if params.is_empty() { goal } else { format!("({}): {goal}", params.join(", ")) }
+    }
+
+    fn write(&mut self, text: impl Into<String>) -> String {
+        let text = text.into();
+        self.left = self.left.saturating_sub(text.len());
+        text
+    }
+
+    fn term(&mut self, t: E, level: u8, known: bool) -> String {
+        if self.left == 0 { return "…".into() }
+        let leaf = self.a.get(t).children().len() == 0;
+        if self.deep >= self.max && !leaf { return self.write("…") }
+        self.deep += 1;
+        let (own, text) = self.node(t, known);
+        self.deep -= 1;
+        // Brackets and separators count too.
+        self.left = self.left.saturating_sub(1);
+        if own < level { format!("({text})") } else { text }
+    }
+
+    // The text and its binding power.
+    fn node(&mut self, t: E, known: bool) -> (u8, String) {
+        let node = self.a.get(t);
+        let text = match node {
+            Var(i) => {
+                let name = self.scope.len().checked_sub(i as usize + 1).map(|at| self.scope[at].clone());
+                self.write(name.unwrap_or_else(|| format!("@{i}")))
+            }
+            Nat => self.write("Nat"),
+            Zero | Lit(_) | Big(_) => {
+                let n = k1_arena::nat::decimal(&self.a.words(node).unwrap());
+                self.write(n)
+            }
+            Meta(m) => self.write(format!("?{}", m.index())),
+            Sort(l) => match self.level(l) {
+                l if l == "0" => self.write("Type"),
+                l => self.write(format!("Sort({l})")),
+            },
+            Unit(l) => self.at_level("Unit", l),
+            Empty(l) => self.at_level("Empty", l),
+            SEmpty(l) => self.at_level("SEmpty", l),
+            Triv(l) => if known || l == 0 { self.write("()") } else { self.at_level("Triv", l) },
+            Succ(x) => self.form("Succ", &[(x, true)]),
+            Id(carrier, x, y) => return self.equation(carrier, x, y, "=="),
+            SEq(a, x, y) => self.form("SEq", &[(a, false), (x, true), (y, true)]),
+            Refl(..) if known => self.write("Refl()"),
+            SRefl(..) if known => self.write("SRefl()"),
+            Refl(_, x) => self.form("Refl", &[(x, false)]),
+            SRefl(_, x) => self.form("SRefl", &[(x, false)]),
+            Squash(a) => self.form("Squash", &[(a, false)]),
+            MkSquash(_, x) => self.form("MkSquash", &[(x, false)]),
+            UnsquashEmpty(x) => self.form("UnsquashEmpty", &[(x, false)]),
+            ElimSquash(m, b, p) => self.form("ElimSquash", &[(m, true), (b, true), (p, false)]),
+            ElimEmpty(m, p) => self.form("ElimEmpty", &[(m, true), (p, false)]),
+            ElimSEmpty(m, p) => self.form("ElimSEmpty", &[(m, true), (p, false)]),
+            J(m, b, p) => self.form("J", &[(m, true), (b, true), (p, false)]),
+            Pair(_, x, y) => {
+                let (x, y) = (self.term(x, 0, known), self.term(y, 0, known));
+                format!("({x}, {y})")
+            }
+            Fst(p) => format!("{}.fst", self.term(p, ATOM, false)),
+            Snd(p) => format!("{}.snd", self.term(p, ATOM, false)),
+            Pi(a, b) => return self.arrow(t, a, b),
+            Sigma(a, b) => return self.sigma(t, a, b),
+            Lam(..) => return (0, self.lambda(t, known)),
+            ElimNat(motive, base, step, x) => return self.number_match([motive, base, step, x], known),
+            Global(..) | Rec(..) | App(..) => return self.spine(t, known),
+        };
+        (ATOM, text)
+    }
+
+    fn form(&mut self, name: &str, args: &[(E, bool)]) -> String {
+        let mut text = self.write(name);
+        text.push('(');
+        for (i, &(x, known)) in args.iter().enumerate() {
+            if i != 0 { text += ", " }
+            text += &self.term(x, 0, known);
+        }
+        text.push(')');
+        text
+    }
+
+    fn at_level(&mut self, name: &str, l: u32) -> String {
+        if l == 0 { return self.write(name) }
+        let l = self.level(l);
+        self.write(format!("{name}.[{l}]"))
+    }
+
+    fn level(&mut self, l: u32) -> String {
+        let Ok(l) = self.a.levels.tactic_level(l) else { return "_".into() };
+        let mut parts = vec![];
+        for &(p, n) in l.offsets() {
+            let name = self.ast.and_then(|ast| Some(ast[self.a.levels.label(p)?].to_owned())).unwrap_or_else(|| format!("u{p}"));
+            parts.push(if n == 0 { name } else { format!("{name} + {n}") });
+        }
+        // The constant counts only where it exceeds every offset.
+        if parts.is_empty() || l.floor() > l.offsets().iter().map(|x| x.1).max().unwrap_or(0) { parts.push(l.floor().to_string()) }
+        let last = parts.pop().unwrap();
+        parts.into_iter().rev().fold(last, |rest, l| format!("max({l}, {rest})"))
+    }
+
+    // Names
+
+    fn name(&mut self, id: u32) -> Option<Rc<str>> {
+        let m = self.m;
+        self.names.entry(id).or_insert_with(|| m.declared_name(id).map(Rc::from)).clone()
+    }
+
+    fn global(&mut self, id: u32) -> String {
+        let text = match self.name(id) {
+            Some(name) => self.m.spelling(id, &name, !name.contains("::") && self.scope.iter().any(|x| **x == *name)),
+            None => format!("#{id}"),
+        };
+        self.write(text)
+    }
+
+    fn is(&mut self, id: u32, home: &str, name: &str) -> bool {
+        self.name(id).is_some_and(|n| *n == *name) && self.m.origin(id).is_none_or(|m| m == home)
+    }
+
+    fn hint(&self, x: E) -> Option<String> {
+        let name = self.ast?[self.a.labelled(x)?].to_owned();
+        (!name.starts_with(['$', '_', ':'])).then_some(name)
+    }
+
+    /// Bring a variable into scope, under a name that nothing in scope has.
+    fn bind(&mut self, hint: Option<String>, ty: E, used: bool) -> String {
+        if !used {
+            // It is never printed, but keeps its place.
+            self.scope.push("_".into());
+            return "_".into();
+        }
+        let given = hint.is_some();
+        let claims = match self.a.get(ty) {
+            Pi(a, b) => self.a.get(b) == Empty(0) && matches!(self.a.get(a), Id(..)),
+            App(..) => self.operation(ty).is_some_and(|(op, _)| matches!(op, "<" | "<=")),
+            _ => false,
+        };
+        let choices: &[&str] = match self.a.get(ty) {
+            _ if claims => &["h", "h1", "h2"],
+            Nat => &["n", "m", "k", "i", "j"],
+            Sort(_) => &["A", "B", "C", "D"],
+            Id(..) | SEq(..) => &["h", "h1", "h2"],
+            Pi(_, mut cod) => {
+                while let Pi(_, next) = self.a.get(cod) { cod = next; }
+                if matches!(self.a.get(cod), Sort(_)) { &["P", "Q", "R"] } else { &["f", "g", "h"] }
+            }
+            _ => &["x", "y", "z", "u", "v", "w"],
+        };
+        let choices = hint.iter().map(String::as_str).chain(choices.iter().copied());
+        let free = |name: &str| !self.scope.iter().any(|x| x == name) && (given || !self.m.is_taken(name));
+        let name = choices.clone().find(|name| free(name)).map(str::to_owned).unwrap_or_else(|| {
+            let base = choices.clone().next().unwrap();
+            (1..).map(|i| format!("{base}{i}")).find(|name| free(name)).unwrap()
+        });
+        self.scope.push(name.clone());
+        name
+    }
+
+    fn mentions(&self, t: E, i: u32) -> bool {
+        let (mut todo, mut seen) = (vec![(t, i)], HashSet::default());
+        while let Some((t, i)) = todo.pop() {
+            if self.a.bound(t) <= i || !seen.insert((t, i)) { continue }
+            let node = self.a.get(t);
+            if node == Var(i) { return true }
+            let _ = node.map(|x, by| { todo.push((x, i + by)); Ok(x) });
+        }
+        false
+    }
+
+    fn same(&mut self, x: E, y: E) -> bool { self.a.alike(x, y).unwrap_or(false) }
+
+    // Types and functions
+
+    fn arrow(&mut self, t: E, a: E, b: E) -> (u8, String) {
+        if !self.mentions(b, 0) {
+            if let (Id(carrier, x, y), Empty(0)) = (self.a.get(a), self.a.get(b)) { return self.equation(carrier, x, y, "!=") }
+            let left = self.term(a, IFF + 1, false);
+            self.scope.push("_".into());
+            let right = self.term(b, ARROW, false);
+            self.scope.pop();
+            return (ARROW, format!("{left} -> {right}"));
+        }
+        let domain = self.term(a, 0, false);
+        let name = self.bind(self.hint(t), a, true);
+        let right = self.term(b, ARROW, false);
+        self.scope.pop();
+        (ARROW, format!("({name}: {domain}) -> {right}"))
+    }
+
+    fn sigma(&mut self, t: E, a: E, b: E) -> (u8, String) {
+        // Both directions of an equivalence.
+        if let (Pi(p, q), Pi(r, s)) = (self.a.get(a), self.a.get(b)) && !self.mentions(q, 0)
+            && let Ok(p) = self.a.shift(p, 2) && self.same(p, s) && self.same(q, r)
+        {
+            let Pi(p, _) = self.a.get(a) else { unreachable!() };
+            let left = self.term(p, IFF + 1, false);
+            self.scope.push("_".into());
+            let right = self.term(q, IFF + 1, false);
+            self.scope.pop();
+            return (IFF, format!("{left} ↔ {right}"));
+        }
+        let domain = self.term(a, 0, false);
+        let used = self.mentions(b, 0);
+        let name = self.bind(self.hint(t), a, used);
+        let body = self.term(b, 0, false);
+        self.scope.pop();
+        (ATOM, format!("Sigma(|{name}: {domain}| {body})"))
+    }
+
+    fn lambda(&mut self, mut t: E, known: bool) -> String {
+        let start = self.scope.len();
+        let mut binders = vec![];
+        while let Lam(ty, body) = self.a.get(t) {
+            let domain = if known { None } else { Some(self.term(ty, 0, false)) };
+            let used = self.mentions(body, 0);
+            let name = self.bind(self.hint(t), ty, used);
+            binders.push(domain.map_or(name.clone(), |ty| format!("{name}: {ty}")));
+            t = body;
+        }
+        let body = self.term(t, 0, known);
+        self.scope.truncate(start);
+        format!("|{}| {body}", binders.join(", "))
+    }
+
+    fn equation(&mut self, carrier: E, x: E, y: E, op: &str) -> (u8, String) {
+        if self.m.designated(&Binary::Eq).is_some() {
+            let text = self.form("Id", &[(carrier, false), (x, true), (y, true)]);
+            return if op == "==" { (ATOM, text) } else { (ARROW, format!("{text} -> Empty")) };
+        }
+        // The left side gives the type, unless it is a number.
+        let number = matches!(self.a.get(x), Lit(_) | Big(_)) || self.operation(x).is_some_and(|(_, args)| args.is_empty());
+        let (p, q) = (x, y);
+        let (mut x, mut y) = (self.term(p, COMPARE + 1, number), self.term(q, COMPARE + 1, !number));
+        // `x == x` would hide what is different.
+        if x == y && !self.full && self.left > 0 && !self.same(p, q) {
+            self.full = true;
+            (x, y) = (self.term(p, COMPARE + 1, number), self.term(q, COMPARE + 1, !number));
+            self.full = false;
+        }
+        (COMPARE, format!("{x} {op} {y}"))
+    }
+
+    // Calls
+
+    fn spine(&mut self, t: E, known: bool) -> (u8, String) {
+        if let Some(text) = self.literal(t) { return (ATOM, text) }
+        if let Some((op, args)) = self.operation(t)
+            && (known || !args.is_empty())
+        {
+            return self.infix(op, &args);
+        }
+        let (head, args) = self.a.head_args(t);
+        match head {
+            Rec(id, _) => {
+                if let Some(found) = self.recursor(id, &args, known) { return found }
+                let family = self.m.recursors.get(&id).and_then(|f| self.m.families.get(f));
+                let name = family.map_or_else(|| format!("rec#{id}"), |f| format!("{}::{}", f.owner, if f.co { "corec" } else { "rec" }));
+                let name = self.write(name);
+                (ATOM, self.applied(name, &args.iter().map(|&x| (x, false)).collect::<Vec<_>>()))
+            }
+            Global(id, ls) => {
+                if let Some(found) = self.record(id, &args).or_else(|| self.list(id, &args, known)) { return found }
+                if let [p] = args[..] && self.is(id, "std::core::logic", "Not") { 
+                    let text = self.term(p, COMPARE + 1, false);
+                    // `¬¬P` needs no brackets.
+                    let inner = text.strip_prefix("(¬").and_then(|x| x.strip_suffix(')')).filter(|_| matches!(self.a.head_args(p).0, Global(i, _) if i == id));
+                    return (NOT, inner.map_or_else(|| format!("¬{text}"), |x| format!("¬¬{x}")))
+                }
+                if let [ty, family] = args[..] && let Lam(_, body) = self.a.get(family) && self.is(id, "std::core::logic", "Exists") {
+                    let ty_text = self.term(ty, 0, false);
+                    let used = self.mentions(body, 0);
+                    let name = self.bind(self.hint(family), ty, used);
+                    let body = self.term(body, 0, false);
+                    self.scope.pop();
+                    return (0, format!("∃ {name}: {ty_text}, {body}"))
+                }
+                (ATOM, self.call(id, ls, &args, known))
+            }
+            Lam(..) => self.redex(t, &args, known),
+            Meta(m) => (ATOM, self.write(format!("?{}", m.index()))),
+            _ => {
+                let mut head = t;
+                while let App(f, _) = self.a.get(head) { head = f; }
+                let head = self.term(head, ATOM, false);
+                (ATOM, self.applied(head, &args.iter().map(|&x| (x, true)).collect::<Vec<_>>()))
+            }
+        }
+    }
+
+    fn applied(&mut self, head: String, args: &[(E, bool)]) -> String {
+        if args.is_empty() { return head }
+        let args: Vec<_> = args.iter().map(|&(x, known)| self.term(x, 0, known)).collect();
+        format!("{head}({})", args.join(", "))
+    }
+
+    fn call(&mut self, id: u32, ls: u32, args: &[E], known: bool) -> String {
+        let name = self.global(id) + &self.at_levels(id, ls, args.len(), known);
+        match self.shown(id, args, known) {
+            Shown::Some(shown) => self.applied(name, &shown.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>()),
+            Shown::All => self.applied(format!("@{name}"), &args.iter().map(|&x| (x, true)).collect::<Vec<_>>()),
+            Shown::Angles(n, rest) => {
+                let types: Vec<_> = args[..n].iter().map(|&x| self.term(x, 0, true)).collect();
+                let types = types.join(", ");
+                // Without `::` the parser takes only a list of plain types.
+                let plain = |c: char| c.is_alphanumeric() || "_:,.()[]<>".contains(c);
+                let open = if types.replace(" -> ", "").replace(", ", "").chars().all(plain) { "<" } else { "::<" };
+                self.applied(format!("{name}{open}{types}>"), &rest.into_iter().map(|i| (args[i], true)).collect::<Vec<_>>())
+            }
+        }
+    }
+
+    fn signature(&mut self, id: u32) -> Option<Rc<Signature>> {
+        if let Some(found) = self.signatures.get(&id) { return Some(found.clone()) }
+        let ty = self.m.arena().decl_type(id).ok()?;
+        let arity = self.m.arity(id);
+        let ls = (0..arity).map(|i| self.a.levels.put(k::LevelExpr::param(i))).collect::<Result<_>>().ok()?;
+        let ls = self.a.levels.list(ls).ok()?;
+        let mut result = self.a.import(self.m, ty, ls, 0).ok()?;
+        let mut domains = vec![];
+        while let Pi(a, b) = self.a.get(result) { domains.push(a); result = b; }
+        let levels = if arity == 0 { (vec![], 0) } else {
+            (domains.iter().chain([&result]).map(|&x| self.universes(x)).collect(), u64::MAX >> (64 - arity.min(64)))
+        };
+        let found = Rc::new(Signature { domains, result, levels });
+        self.signatures.insert(id, found.clone());
+        Some(found)
+    }
+
+    // The universe parameters that a type determines, as a set.
+    fn universes(&self, t: E) -> u64 {
+        let (mut todo, mut seen, mut found) = (vec![t], HashSet::default(), 0);
+        while let Some(t) = todo.pop() {
+            if !seen.insert(t) { continue }
+            let node = self.a.get(t);
+            let mut see = |l: u32| {
+                let l = self.a.levels.written(l);
+                if let &[(p, n)] = l.offsets() && l.floor() <= n && p < 64 { found |= 1 << p }
+            };
+            match node {
+                Sort(l) | Unit(l) | Empty(l) | SEmpty(l) => see(l),
+                Global(_, ls) | Rec(_, ls) => self.a.levels.args(ls).iter().for_each(|&l| see(l)),
+                _ => todo.extend(node.children()),
+            }
+        }
+        found
+    }
+
+    /// The universes of a global, where nothing else gives them.
+    fn at_levels(&mut self, id: u32, ls: u32, args: usize, known: bool) -> String {
+        if ls == 0 { return String::new() }
+        let Some(signature) = self.signature(id) else { return String::new() };
+        let (parts, all) = &signature.levels;
+        let given = parts.iter().take(args).fold(0, |x, y| x | y);
+        let rest = if known { parts.iter().skip(args).fold(0, |x, y| x | y) } else { 0 };
+        if (given | rest) & all == *all { return String::new() }
+        let levels: Vec<_> = self.a.levels.args(ls).to_vec().into_iter().map(|l| self.level(l)).collect();
+        self.write(format!(".[{}]", levels.join(", ")))
+    }
+
+    // Decide which arguments the reader, and the elaborator, can do without.
+    fn shown(&mut self, id: u32, args: &[E], known: bool) -> Shown {
+        let all = |known| (0..args.len()).map(|i| (i, known)).collect();
+        let modes = self.m.modes.get(&id).map_or(&[][..], Vec::as_slice);
+        let mode = |i: usize| modes.get(i).map_or(Mode::Explicit, |p| p.mode);
+        let family = self.m.families.get(&id);
+        if family.is_none() && modes.iter().all(|p| p.mode == Mode::Explicit) { return Shown::Some(all(true)) }
+        if self.full { return Shown::All }
+        // A call takes the hidden parameters along that come before the next
+        // argument, so without them it has to be written in full.
+        if args.len() < modes.len() && mode(args.len()) != Mode::Explicit { return Shown::All }
+        let Some(signature) = self.signature(id) else { return Shown::All };
+        if let Some(f) = family {
+            // Type parameters of a type are written in angle brackets.
+            let types = signature.domains.iter().take(f.params.len()).take_while(|&&a| matches!(self.a.get(a), Sort(_))).count();
+            let rest = |n| (n..args.len()).filter(|&i| mode(i) == Mode::Explicit);
+            if types == 0 || args.len() < types { return Shown::Some(rest(0).map(|i| (i, true)).collect()) }
+            return Shown::Angles(types, rest(types).collect());
+        }
+        let mut open: Vec<_> = (0..args.len()).filter(|&i| mode(i) == Mode::Implicit).collect();
+        if known {
+            let mut result = signature.result;
+            for &a in signature.domains.iter().skip(args.len()).rev() {
+                let Ok(x) = self.a.put(Pi(a, result)) else { return Shown::All };
+                result = x;
+            }
+            open.retain(|&i| !self.determines(result, (args.len() - 1 - i) as u32));
+        }
+        let mut shown = vec![];
+        for j in (0..args.len()).filter(|&j| mode(j) == Mode::Explicit) {
+            let Some(&domain) = signature.domains.get(j) else { shown.push((j, true)); continue };
+            let mentioned: Vec<_> = open.iter().copied().filter(|&i| i < j && self.mentions(domain, (j - 1 - i) as u32)).collect();
+            // `append(Nil, ys)`: a constructor waits for what a later argument says.
+            if !self.tells(args[j]) && mentioned.iter().all(|&i| (j + 1..args.len()).any(|k| mode(k) == Mode::Explicit && self.tells(args[k])
+                && signature.domains.get(k).is_some_and(|&domain| self.determines(domain, (k - 1 - i) as u32))))
+            {
+                shown.push((j, true));
+                continue
+            }
+            shown.push((j, mentioned.is_empty()));
+            open.retain(|i| !mentioned.contains(i) || !self.determines(domain, (j - 1 - i) as u32));
+        }
+        let Some(&last) = open.last() else { return Shown::Some(shown) };
+        if (0..=last).any(|i| mode(i) == Mode::Explicit) { return Shown::All }
+        Shown::Angles(last + 1, shown.into_iter().map(|x| x.0).collect())
+    }
+
+    /// Whether a term has its type from its own text, whatever it is.
+    fn tells(&self, x: E) -> bool {
+        match self.a.head_args(x).0 {
+            Var(_) => true,
+            Global(id, _) => self.m.built_by(id).is_none() && self.m.modes.get(&id).is_none_or(|modes| modes.iter().all(|p| p.mode == Mode::Explicit)),
+            _ => false,
+        }
+    }
+
+    /// Whether comparing something with this type always finds the variable.
+    fn determines(&self, t: E, i: u32) -> bool {
+        let (mut todo, mut seen) = (vec![(t, i, 0)], HashSet::default());
+        while let Some((t, i, under)) = todo.pop() {
+            if self.a.bound(t) <= i || !seen.insert((t, i)) { continue }
+            match self.a.get(t) {
+                Var(j) => if i == j { return true },
+                App(..) => {
+                    let (head, args) = self.a.head_args(t);
+                    match head {
+                        // As a function of bound variables only it is what stands there.
+                        Var(j) if i == j => {
+                            let mut vars: Vec<_> = args.iter().map(|&x| match self.a.get(x) { Var(v) if v < under => Some(v), _ => None }).collect();
+                            vars.sort_unstable();
+                            if vars.iter().all(Option::is_some) && vars.windows(2).all(|w| w[0] != w[1]) { return true }
+                        }
+                        Global(..) | Var(_) => todo.extend(args.into_iter().map(|x| (x, i, under))),
+                        _ => {}
+                    }
+                }
+                Fst(_) | Snd(_) | ElimNat(..) | J(..) | ElimSquash(..) => {}
+                node => { let _ = node.map(|x, by| { todo.push((x, i + by, under + by)); Ok(x) }); }
+            }
+        }
+        false
+    }
+
+    // Operators
+
+    /// The operator that a term applies, if writing it gives this term again.
+    fn operation(&mut self, t: E) -> Option<(&'static str, Vec<E>)> {
+        let (Global(id, _), args) = self.a.head_args(t) else { return None };
+        let m = self.m;
+        let plain = |op: Binary| m.designated(&op).is_none();
+        if let [x, y] = args[..] {
+            let found = if let Some(op) = m.arith_op(id) {
+                let kind = match op { "+" => Binary::Add, "*" => Binary::Mul, "<=" => Binary::Le, _ => Binary::Lt };
+                plain(kind).then_some(op)
+            } else if self.is(id, "std::num::nat", "sub") && plain(Binary::Sub) && !matches!(self.a.get(y), Lit(1)) {
+                Some("-")
+            } else if self.is(id, "std::core::bool", "Bool::and") && plain(Binary::And) {
+                Some("&&")
+            } else if self.is(id, "std::core::bool", "Bool::or") && plain(Binary::Or) {
+                Some("||")
+            } else { None };
+            if let Some(op) = found { return Some((op, vec![x, y])) }
+        }
+        if let [x] = args[..] && self.is(id, "std::core::bool", "Bool::not") && m.operator("!").is_none() { return Some(("!", vec![x])) }
+        // Rationals keep their own functions.
+        if args.len() <= 2 && let Some(name) = self.name(id) && let Some((op, n)) = match &*name {
+            "radd" => Some(("+", 2)), "rmul" => Some(("*", 2)), "rsub" => Some(("-", 2)), "rneg" => Some(("-", 1)),
+            "rLe" => Some(("<=", 2)), "rLt" => Some(("<", 2)), "rzero" => Some(("0", 0)), "rone" => Some(("1", 0)),
+            _ => None,
+        } && args.len() == n && m.is_taken("rationalCommRing") { return Some((op, args)) }
+        let (class, field) = self.projection(id)?;
+        let f = &m.families[&class];
+        if !f.class { return None }
+        let given = args.get(f.params.len() + 1..)?.to_vec();
+        let field = &f.projections[field];
+        let linked = LINKED.into_iter().find(|op| m.operator(op).is_some_and(|(c, name)| c == class && name == field));
+        if let Some(op) = linked { return (given.len() == if op == "!" { 1 } else { 2 }).then_some((op, given)) }
+        // For `Nat` the operators mean the functions above.
+        if !m.is_arithmetic(class) || self.a.get(*args.first()?) == Nat { return None }
+        let (op, n, kind) = match field.as_str() {
+            "add" => ("+", 2, Some(Binary::Add)), "mul" => ("*", 2, Some(Binary::Mul)), "sub" => ("-", 2, Some(Binary::Sub)),
+            "le" => ("<=", 2, Some(Binary::Le)), "lt" => ("<", 2, Some(Binary::Lt)), "neg" => ("-", 1, None),
+            "zero" => ("0", 0, None), "one" => ("1", 0, None),
+            _ => return None,
+        };
+        (given.len() == n && kind.is_none_or(plain)).then_some((op, given))
+    }
+
+    fn infix(&mut self, op: &str, args: &[E]) -> (u8, String) {
+        match *args {
+            [x] => (PREFIX, format!("{op}{}", self.term(x, PREFIX, false))),
+            [x, y] => {
+                let (own, l, r) = powers(op);
+                let number = self.operation(x).is_some_and(|(_, args)| args.is_empty());
+                let (x, y) = (self.term(x, l, number), self.term(y, r, !number));
+                (own, format!("{x} {op} {y}"))
+            }
+            _ => (ATOM, self.write(op)),
+        }
+    }
+
+    // Records
+
+    /// The record and the position of the field that a projection gives.
+    fn projection(&self, id: u32) -> Option<(u32, usize)> {
+        let &(family, _) = self.m.observations.get(&id)?;
+        // A record has its constructor before the projections.
+        Some((family, (id - family - if self.m.families[&family].co { 1 } else { 2 }) as usize))
+    }
+
+    fn record(&mut self, id: u32, args: &[E]) -> Option<(u8, String)> {
+        let m = self.m;
+        if let Some((family, field)) = self.projection(id) {
+            let f = &m.families[&family];
+            let at = f.params.len() + f.indices;
+            let base = *args.get(at)?;
+            // An instance without a name is found again from the arguments.
+            if let Global(instance, _) = self.a.head_args(base).0 && self.name(instance).is_some_and(|n| n.starts_with('$')) { return None }
+            let base = self.receiver(base, &f.projections[field]);
+            let text = format!("{base}.{}", f.projections[field]);
+            let rest: Vec<_> = args[at + 1..].iter().map(|&x| (x, true)).collect();
+            return Some((ATOM, self.applied(text, &rest)));
+        }
+        let family = m.built_by(id)?;
+        let f = &m.families[&family];
+        let fields = args.get(f.params.len()..)?;
+        if !f.eta || fields.len() != f.projections.len() { return None }
+        let (base, changes) = self.changes(family, fields)?;
+        let base = self.term(base, UPDATE, false);
+        let changes: Vec<_> = changes.into_iter().map(|(name, x)| format!("{name} = {}", self.term(x, 0, true))).collect();
+        Some((UPDATE, format!("{base} with {{ {} }}", changes.join(", "))))
+    }
+
+    // A field of a parent is written as if it were the record's own.
+    fn receiver(&mut self, mut x: E, field: &str) -> String {
+        while let (Global(id, _), args) = self.a.head_args(x)
+            && let Some((family, at)) = self.projection(id)
+            && let f = &self.m.families[&family]
+            && at < f.parents.len() && !f.projections.iter().any(|p| p == field)
+            && args.len() == f.params.len() + 1
+        { x = args[f.params.len()]; }
+        // An unnamed bound is reached through its type.
+        if let Var(i) = self.a.get(x) && let Some(name) = self.scope.len().checked_sub(i as usize + 1).map(|at| &self.scope[at])
+            && let Some(of) = name.strip_prefix(BOUND) {
+            let text = of.to_owned();
+            return self.write(text);
+        }
+        self.term(x, ATOM, false)
+    }
+
+    /// The record that a constructor call changes, and the fields it sets.
+    fn changes(&mut self, family: u32, fields: &[E]) -> Option<(E, Vec<(String, E)>)> {
+        let m = self.m;
+        let f = &m.families[&family];
+        let mut base = None;
+        for (i, &x) in fields.iter().enumerate() {
+            let found = self.kept(family, i, x).or_else(|| {
+                // A parent changed in place shows the record it belongs to.
+                let (parent, inner) = self.parent_fields(f, i, x)?;
+                let (old, _) = self.changes(parent, &inner)?;
+                self.kept(family, i, old)
+            });
+            if let Some(x) = found { base = Some(x); break }
+        }
+        let base = base?;
+        let mut changes = vec![];
+        for (i, &x) in fields.iter().enumerate() {
+            if let Some(old) = self.kept(family, i, x) && self.same(old, base) { continue }
+            if let Some((parent, inner)) = self.parent_fields(f, i, x)
+                && let Some((old, more)) = self.changes(parent, &inner)
+                && let Some(old) = self.kept(family, i, old) && self.same(old, base)
+            {
+                changes.extend(more);
+                continue
+            }
+            changes.push((f.projections[i].clone(), x));
+        }
+        (!changes.is_empty()).then_some((base, changes))
+    }
+
+    fn parent_fields(&self, f: &Family, i: usize, x: E) -> Option<(u32, Vec<E>)> {
+        let &parent = f.parents.get(i)?;
+        let (Global(ctor, _), args) = self.a.head_args(x) else { return None };
+        let p = self.m.families.get(&parent)?;
+        (self.m.built_by(ctor) == Some(parent) && args.len() == p.params.len() + p.projections.len())
+            .then(|| (parent, args[p.params.len()..].to_vec()))
+    }
+
+    // `s`, if this is field `i` of `s`.
+    fn kept(&self, family: u32, i: usize, x: E) -> Option<E> {
+        let (Global(id, _), args) = self.a.head_args(x) else { return None };
+        (self.projection(id)? == (family, i) && args.len() == self.m.families[&family].params.len() + 1).then(|| *args.last().unwrap())
+    }
+
+    // Text and lists
+
+    fn constructed(&self, t: E, owner: &str, name: &str) -> Option<Vec<E>> {
+        let (Global(id, _), args) = self.a.head_args(t) else { return None };
+        let f = &self.m.families[&self.m.built_by(id)?];
+        (f.owner == owner && f.named_constructor(name) == Some(id)).then(|| args[f.params.len().min(args.len())..].to_vec())
+    }
+
+    fn literal(&mut self, t: E) -> Option<String> {
+        if let Some(c) = self.character(t) { let text = escaped(&[c], '\'', false, usize::MAX); return Some(self.write(text)) }
+        if let Some(c) = self.byte(t) && (32..127).contains(&c) {
+            let text = format!("b{}", escaped(&[c], '\'', true, usize::MAX));
+            return Some(self.write(text));
+        }
+        let (items, bytes) = match self.constructed(t, "String", "MkString") {
+            Some(args) => (*args.first()?, false),
+            None => (t, true),
+        };
+        let mut codes = vec![];
+        let mut rest = items;
+        while let Some([x, tail]) = self.constructed(rest, "List", "Cons").as_deref() {
+            codes.push(if bytes { self.byte(*x)? } else { self.character(*x)? });
+            rest = *tail;
+        }
+        self.constructed(rest, "List", "Nil")?;
+        // An empty list has no bytes to tell what it is.
+        if bytes && codes.iter().filter(|c| (32..127).contains(*c)).count() * 2 <= codes.len() { return None }
+        let text = escaped(&codes, '"', bytes, if self.max < 16 { 24 } else { usize::MAX });
+        Some(self.write(if bytes { format!("b{text}") } else { text }))
+    }
+
+    fn character(&self, t: E) -> Option<u32> {
+        let args = self.constructed(t, "Char", "MkChar")?;
+        match (self.a.get(*args.first()?), self.a.get(*args.get(1)?)) {
+            (Lit(c), Triv(_)) => u32::try_from(c).ok(),
+            _ => None,
+        }
+    }
+
+    fn byte(&mut self, t: E) -> Option<u32> {
+        let (Global(id, _), args) = self.a.head_args(t) else { return None };
+        let [width, code] = args[..] else { return None };
+        match (self.a.get(width), self.a.get(code)) {
+            (Lit(8), Lit(c)) if c < 256 && self.name(id).is_some_and(|n| &*n == "BitVec::ofNat") => Some(c as u32),
+            _ => None,
+        }
+    }
+
+    fn list(&mut self, id: u32, args: &[E], known: bool) -> Option<(u8, String)> {
+        let f = &self.m.families[&self.m.built_by(id)?];
+        if f.owner != "List" || f.named_constructor("Cons") != Some(id) { return None }
+        let name = self.name(id)?;
+        if self.m.spelling(id, &name, false) != "Cons" { return None }
+        let [_, first, mut rest] = args[..] else { return None };
+        let mut items = vec![first];
+        while let Some([x, tail]) = self.constructed(rest, "List", "Cons").as_deref() { items.push(*x); rest = *tail; }
+        let closed = self.constructed(rest, "List", "Nil").is_some();
+        if items.len() == 1 && !closed { return None }
+        let mut parts = vec![];
+        for (i, x) in items.into_iter().enumerate() {
+            if self.left == 0 || self.max <= 16 && i == 8 { parts.push("…".into()); break }
+            parts.push(self.term(x, 0, known || i != 0));
+        }
+        if !closed { parts.push(format!("..{}", self.term(rest, 0, true))) }
+        Some((ATOM, format!("[{}]", parts.join(", "))))
+    }
+
+    // Choices
+
+    fn redex(&mut self, t: E, args: &[E], known: bool) -> (u8, String) {
+        let mut head = t;
+        while let App(f, _) = self.a.get(head) { head = f; }
+        // A statement whose value nothing uses.
+        if let (Lam(_, body), &[value]) = (self.a.get(head), args) && !self.mentions(body, 0) {
+            let value = self.term(value, 0, false);
+            self.scope.push("_".into());
+            let body = self.term(body, 0, known);
+            self.scope.pop();
+            return (0, format!("{{ let _ = {value}; {body} }}"));
+        }
+        // A record taken apart.
+        if let (Global(id, _), of) = self.a.head_args(args[0]) && let Some((family, 0)) = self.projection(id)
+            && let f = &self.m.families[&family] && f.eta && args.len() == f.projections.len()
+            && let Some(&base) = of.last() && args.iter().enumerate().all(|(i, &x)| self.kept(family, i, x).is_some_and(|x| self.same(x, base)))
+        {
+            let scrutinee = self.term(base, 1, false);
+            let (pattern, body) = self.arm(head, &f.ctors[0], known);
+            return (0, format!("match {scrutinee} {{ {pattern} => {body} }}"));
+        }
+        let head = self.lambda(head, false);
+        (ATOM, self.applied(format!("({head})"), &args.iter().map(|&x| (x, true)).collect::<Vec<_>>()))
+    }
+
+    /// Pattern and body of an arm, from the function that stands for it.
+    fn arm(&mut self, minor: E, shape: &nominal::Shape, known: bool) -> (String, String) {
+        self.case(minor, &shape.name, shape.fields, shape.children.len(), &shape.labels, known)
+    }
+
+    fn case(&mut self, mut body: E, name: &str, fields: usize, results: usize, labels: &[String], known: bool) -> (String, String) {
+        let start = self.scope.len();
+        let mut binders = vec![];
+        while binders.len() < fields + results && let Lam(ty, inner) = self.a.get(body) {
+            binders.push((self.hint(body), ty));
+            body = inner;
+        }
+        // A function that takes the parts itself.
+        let missing = fields + results - binders.len();
+        if missing != 0 {
+            let applied = (|| {
+                let mut x = self.a.shift(body, missing as u32)?;
+                for i in (0..missing).rev() {
+                    let v = self.a.put(Var(i as u32))?;
+                    x = self.a.put(App(x, v))?;
+                }
+                Ok::<_, Box<Error>>(x)
+            })();
+            let Ok(x) = applied else { return (self.write(name), "…".into()) };
+            body = x;
+            binders.resize(fields + results, (None, E::NAT));
+        }
+        let mut names = vec![];
+        for (i, (hint, ty)) in binders.into_iter().enumerate() {
+            let used = self.mentions(body, (fields + results - 1 - i) as u32);
+            let label = if i > fields { Some(format!("ih{}", i - fields)) } else if i == fields { Some("ih".into()) }
+                else { labels.get(i).filter(|l| *l != "_").cloned() };
+            names.push(self.bind(hint.or(label), ty, used));
+        }
+        let mut pattern = self.write(name);
+        if fields != 0 { pattern += &format!("({})", names[..fields].join(", ")) }
+        if names[fields..].iter().any(|n| n != "_") { pattern += &format!(" with ({})", names[fields..].join(", ")) }
+        let body = self.term(body, 0, known);
+        self.scope.truncate(start);
+        (pattern, body)
+    }
+
+    fn chosen(&mut self, scrutinee: E, motive: E, indices: usize, arms: Vec<(String, String)>, rest: &[E]) -> (u8, String) {
+        let mut result = motive;
+        let mut constant = true;
+        for _ in 0..=indices {
+            let Lam(_, body) = self.a.get(result) else { constant = false; break };
+            constant &= !self.mentions(body, 0);
+            result = body;
+        }
+        for i in 0..indices as u32 { constant &= !self.mentions(result, i + 1); }
+        let x = self.term(scrutinee, 1, false);
+        let motive = if constant { String::new() } else { format!(" as {}", self.term(motive, 1, false)) };
+        let arms: Vec<_> = arms.into_iter().map(|(p, body)| format!("{p} => {body}")).collect();
+        let text = format!("match {x}{motive} {{ {} }}", arms.join(", "));
+        if rest.is_empty() { return (0, text) }
+        (ATOM, self.applied(format!("({text})"), &rest.iter().map(|&x| (x, true)).collect::<Vec<_>>()))
+    }
+
+    fn number_match(&mut self, [motive, base, step, x]: [E; 4], known: bool) -> (u8, String) {
+        let to_nat = matches!(self.a.get(motive), Lam(_, ty) if self.a.get(ty) == Nat);
+        let inner = match self.a.get(step) { Lam(_, f) => match self.a.get(f) { Lam(_, body) => Some(self.a.get(body)), _ => None }, _ => None };
+        let stuck = !matches!(self.a.get(x), Zero | Lit(_) | Big(_) | Succ(_));
+        if to_nat && stuck && self.a.get(base) == Zero && inner == Some(Var(1)) && self.m.designated(&Binary::Sub).is_none() {
+            return (10, format!("{} - 1", self.term(x, 10, true)));
+        }
+        // Addition, in a file that has no other.
+        if to_nat && let Some(Succ(ih)) = inner && self.a.get(ih) == Var(0)
+            && self.m.operations().is_none() && !self.m.is_taken("Algebra::AddSemigroup") && !self.m.is_taken("AddSemigroup") && self.m.designated(&Binary::Add).is_none()
+        {
+            return (10, format!("{} + {}", self.term(base, 10, true), self.term(x, 11, true)));
+        }
+        let arms = vec![(self.write("0"), self.term(base, 0, known)), self.case(step, "Succ", 1, 1, &[], known)];
+        self.chosen(x, motive, 0, arms, &[])
+    }
+
+    fn recursor(&mut self, id: u32, args: &[E], known: bool) -> Option<(u8, String)> {
+        let f = self.m.families.get(self.m.recursors.get(&id)?)?;
+        if f.co || f.members != 1 { return None }
+        let motive = f.params.len();
+        let scrutinee = motive + 1 + f.ctors.len() + f.indices;
+        let &x = args.get(scrutinee)?;
+        let (minors, rest) = (&args[motive + 1..=motive + f.ctors.len()], &args[scrutinee + 1..]);
+        if let [a, b] = &f.ctors[..] && a.fields + b.fields == 0 && [&*a.name, &*b.name].iter().all(|n| ["true", "false", "True", "False"].contains(n)) {
+            let first = ["true", "True"].contains(&&*a.name);
+            let arms = if first { [minors[0], minors[1]] } else { [minors[1], minors[0]] };
+            if let Some(found) = self.conditional(x, args[motive], arms, rest, known) { return Some(found) }
+        }
+        let arms = minors.iter().zip(&f.ctors).map(|(&minor, shape)| self.arm(minor, shape, known)).collect();
+        Some(self.chosen(x, args[motive], f.indices, arms, rest))
+    }
+
+    fn conditional(&mut self, bit: E, motive: E, [yes, no]: [E; 2], rest: &[E], known: bool) -> Option<(u8, String)> {
+        let Lam(_, goal) = self.a.get(motive) else { return None };
+        let (arms, facts, rest) = if !self.mentions(goal, 0) { ([yes, no], false, rest) } else {
+            // Each arm takes a proof of what the condition said.
+            let (Pi(says, goal), [refl, rest @ ..]) = (self.a.get(goal), rest) else { return None };
+            if self.mentions(goal, 0) || self.mentions(goal, 1) || !matches!(self.a.get(says), Id(..)) || !matches!(self.a.get(*refl), Refl(..)) { return None }
+            let (Lam(_, yes), Lam(_, no)) = (self.a.get(yes), self.a.get(no)) else { return None };
+            ([yes, no], true, rest)
+        };
+        let condition = self.condition(bit, 1);
+        let mut name = None;
+        if facts {
+            let used = arms.iter().any(|&x| self.mentions(x, 0));
+            name = Some(self.bind(used.then(|| "h".into()), E::NAT, used)).filter(|_| used);
+        }
+        let yes = self.term(arms[0], 0, known);
+        let no = self.term(arms[1], 0, true);
+        if facts { self.scope.pop(); }
+        let capture = name.map_or(String::new(), |h| format!("{h}: "));
+        let no = if no.starts_with("if ") { no } else { format!("{{ {no} }}") };
+        let text = format!("if {capture}{condition} {{ {yes} }} else {no}");
+        if rest.is_empty() { return Some((0, text)) }
+        Some((ATOM, self.applied(format!("({text})"), &rest.iter().map(|&x| (x, true)).collect::<Vec<_>>())))
+    }
+
+    /// The test of an `if`. A proposition there stands for its decided bit.
+    fn condition(&mut self, bit: E, level: u8) -> String {
+        let (own, text) = if let Some((op @ ("!" | "&&" | "||"), args)) = self.operation(bit) && self.m.operator(op).is_none() {
+            match args[..] {
+                [x] => {
+                    if let Some(claim) = self.claim(x) && let Id(carrier, x, y) = self.a.get(claim) { self.equation(carrier, x, y, "!=") }
+                    else { (PREFIX, format!("!{}", self.condition(x, PREFIX))) }
+                }
+                [x, y] => {
+                    let (own, l, r) = powers(op);
+                    (own, format!("{} {op} {}", self.condition(x, l), self.condition(y, r)))
+                }
+                _ => unreachable!(),
+            }
+        } else if let Some(claim) = self.claim(bit) {
+            // `n < k` is another name for `Succ(n) <= k`.
+            let (head, args) = self.a.head_args(claim);
+            if let Global(id, _) = head && self.m.arith_op(id) == Some("<=") && self.m.designated(&Binary::Lt).is_none()
+                && let Succ(x) = self.a.get(args[0])
+            {
+                (COMPARE, format!("{} < {}", self.term(x, COMPARE + 1, true), self.term(args[1], COMPARE + 1, true)))
+            } else { return self.term(claim, level, false) }
+        } else { return self.term(bit, level, false) };
+        if own < level { format!("({text})") } else { text }
+    }
+
+    // Find the instance that answers with this bit, and what it decides.
+    fn claim(&mut self, bit: E) -> Option<E> {
+        let m = self.m;
+        if !matches!(self.a.head_args(bit).0, Global(..)) { return None }
+        let class = *self.decide.get_or_insert_with(|| m.families.iter().find(|(_, f)| f.class && f.owner == "Decide").map(|(&id, _)| id));
+        let ids: Vec<_> = m.instances.candidates(vec![instance::Head::Global(class?), instance::Head::Any]).map(|x| x.0).collect();
+        for id in ids {
+            let Some(&Some(body)) = m.definitions.get(id as usize) else { continue };
+            let ty = m.arena().decl_type(id).ok()?;
+            let ls = self.a.levels.list(vec![0; m.arity(id) as usize]).ok()?;
+            let mut body = self.a.import(m, body, ls, 0).ok()?;
+            let mut result = self.a.import(m, ty, ls, 0).ok()?;
+            let mut params = 0;
+            while let (Lam(_, inner), Pi(_, rest)) = (self.a.get(body), self.a.get(result)) { (body, result) = (inner, rest); params += 1; }
+            let (Global(ctor, _), fields) = self.a.head_args(body) else { continue };
+            let [.., _, pattern, _] = fields[..] else { continue };
+            // One for every `Bool`, or for a constant, says nothing about this one.
+            let constant = matches!(self.a.head_args(pattern).0, Global(id, _) if m.built_by(id).is_some());
+            if m.built_by(ctor) != class || constant || matches!(self.a.get(pattern), Var(_)) { continue }
+            let mut found = vec![None; params];
+            if !self.matches(pattern, bit, &mut found) { continue }
+            let Some(found) = found.into_iter().collect::<Option<Vec<_>>>() else { continue };
+            let App(_, claim) = self.a.get(result) else { continue };
+            return self.a.instantiate_domain(claim, &found).ok();
+        }
+        None
+    }
+
+    fn matches(&mut self, pattern: E, t: E, found: &mut [Option<E>]) -> bool {
+        match (self.a.get(pattern), self.a.get(t)) {
+            (Var(i), _) => {
+                let i = found.len() - 1 - i as usize;
+                match found[i] {
+                    Some(old) => self.same(old, t),
+                    None => { found[i] = Some(t); true }
+                }
+            }
+            (App(f, x), App(g, y)) => self.matches(f, g, found) && self.matches(x, y, found),
+            (Succ(x), Succ(y)) => self.matches(x, y, found),
+            (Global(i, _), Global(j, _)) => i == j,
+            (x, y) => self.a.is_closed(pattern) && x == y,
+        }
+    }
+}
+
+/// A literal between quotes. After `most` characters it stops, visibly.
+fn escaped(codes: &[u32], quote: char, bytes: bool, most: usize) -> String {
+    let mut text = String::from(quote);
+    for &c in codes.iter().take(most) {
+        match char::from_u32(c).filter(|_| !bytes || c < 128) {
+            Some('\n') => text += "\\n",
+            Some('\r') => text += "\\r",
+            Some('\t') => text += "\\t",
+            Some('\0') => text += "\\0",
+            Some('\\') => text += "\\\\",
+            Some(c) if c == quote => { text.push('\\'); text.push(c) }
+            Some(c) if !c.is_control() => text.push(c),
+            _ if c < 128 || bytes => text += &format!("\\x{c:02x}"),
+            _ => text += &format!("\\u{{{c:x}}}"),
+        }
+    }
+    text.push(quote);
+    if codes.len() > most { text += " ++ …" }
+    text
+}

@@ -502,33 +502,7 @@ impl Module {
         children.clear();
         arena.levels.bind(ast, h)?;
 
-        let mut el = Elab {
-            ast,
-            module: self,
-            function: None,
-            deep: false,
-            recursive_defaults: &[],
-            recursive_parent: None,
-            late: vec![],
-            children,
-            a: arena,
-            ctx,
-            lets: vec![],
-            pending: vec![],
-            inferred: vec![],
-            locals: vec![],
-            facts: vec![],
-            measured: None,
-            loops: vec![],
-            choices: vec![],
-            own: None,
-            ran: vec![],
-            open: vec![],
-            ends: vec![],
-            moved: vec![],
-            vars: vec![],
-            guessed: vec![],
-        };
+        let mut el = Elab::new(ast, self, arena, ctx, children);
 
         // The caller refused `mut`, so this only allows `&mut`.
         let _ = el.header(h, true)?;

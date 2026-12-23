@@ -12,7 +12,7 @@ pub(super) struct State {
     pub decreases: Option<decreases::Support>,
     pub order: Option<Order>,
     pub pending: Vec<k::Decl>,
-    use_order: bool,
+    pub(super) use_order: bool,
     pub dispatching: bool,
     pub assumptions: std::cell::RefCell<heather_k1_tactics::live::Assumptions>,
     pub live: std::cell::RefCell<Option<heather_k1_tactics::live::CompiledTacticLib<k1_arena::Arena>>>,

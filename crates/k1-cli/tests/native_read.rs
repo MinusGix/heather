@@ -45,7 +45,7 @@ const REFUSED: &[(&str, &str, &str)] = &[
     ("fn f(n: Nat) → Nat { n }", "Nat", "no register or buffer holds it"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "BitVec(24)", "no register or buffer holds it"),
     ("fn f(n: Nat, x: BitVec(n)) → BitVec(n) { x }", "BitVec(arg1)", "no register or buffer holds it"),
-    ("fn f(x: BitVec(8), xs: List<List<BitVec(8)>>) → Pair<BitVec(8), List<List<BitVec(8)>>> { MkPair(x, xs) }", "List(List(BitVec(8)))", "no register or buffer holds it"),
+    ("fn f(x: BitVec(8), xs: List<List<BitVec(8)>>) → Pair<BitVec(8), List<List<BitVec(8)>>> { MkPair(x, xs) }", "List<List<BitVec(8)>>", "no register or buffer holds it"),
     ("fn f(x: BitVec(8), n: Nat) → Option<Pair<Nat, BitVec(8)>> { Some(MkPair(n, x)) }", "Nat", "no register or buffer holds it"),
     ("fn f(x: BitVec(8), g: BitVec(8) → BitVec(8)) → Pair<BitVec(8), BitVec(8) → BitVec(8)> { MkPair(x, g) }", "BitVec(8) -> BitVec(8)", "no register or buffer holds it"),
     // Values that are not there at run time.
@@ -55,7 +55,7 @@ const REFUSED: &[(&str, &str, &str)] = &[
     ("fn f(g: BitVec(8) → BitVec(8), x: BitVec(8)) → BitVec(8) { g(x) }", "arg1(arg2)", "the function that is called here isn't known"),
     // Buffers and words are read whole.
     ("fn f(xs: List<BitVec(8)>) → BitVec(8) {\n    match xs {\n        Nil => BitVec::zero(),\n        Cons(x, _) with (rest) => BitVec::add(x, rest)\n    }\n}", "arg1", "Use a loop over its places"),
-    ("fn f(x: BitVec(8), xs: List<BitVec(8)>) → List<BitVec(8)> { Cons(x, xs) }", "Cons(BitVec(8), arg1, arg2)", "one piece at a time"),
+    ("fn f(x: BitVec(8), xs: List<BitVec(8)>) → List<BitVec(8)> { Cons(x, xs) }", "Cons(arg1, arg2)", "one piece at a time"),
     ("fn f(x: BitVec(24)) → Bool { BitVec::eq_bit(x, x) }", "24", "a word of this width has no register"),
 ];
 
