@@ -341,6 +341,24 @@ fn rw_selects_direction_and_occurrence_and_reports_residuals() {
     assert_eq!(e.message, "rw rewrite step 2 left residual y == y (occurrence 2)");
 }
 
+/// `x + y` and the function that an instance names for it, on either side.
+#[test]
+fn rw_reads_an_operation_as_the_function_an_instance_names() {
+    elaborate("
+        class Add<A> { add as +: A -> A -> A }
+        class Magma<A> extends Add<A> { law: (x, y: A) -> x + y == y + x }
+        axiom f: Nat -> Nat -> Nat;
+        axiom f_comm(x, y: Nat): f(x, y) == f(y, x);
+        axiom twice(x: Nat): f(x, x) == x;
+        inst fn natMagma -> Magma<Nat> { MkMagma(MkAdd(f), f_comm) }
+        theorem swap<K: Magma>(x, y: K): x + y == y + x { K.law(x, y) }
+        theorem in_general<K: Magma>(g: K -> K, x, y: K): g(x + y) == g(y + x) { by rw(swap(x, y)) }
+        theorem rule_has_the_symbol(g: Nat -> Nat, x, y: Nat): g(f(x, y)) == g(f(y, x)) { by rw(swap(x, y)) }
+        theorem goal_has_the_symbol(g: Nat -> Nat, x: Nat): g(natMagma.add(x, x)) == g(x) { by rw(twice(x)) }
+        theorem both_have_it(g: Nat -> Nat, x, y: Nat): g(natMagma.add(x, y)) == g(natMagma.add(y, x)) { by rw(swap(x, y)) }
+    ").unwrap();
+}
+
 #[test]
 fn by_unfold_and_extensionality() {
     elaborate("

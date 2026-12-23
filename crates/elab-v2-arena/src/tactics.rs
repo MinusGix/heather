@@ -364,18 +364,35 @@ impl Elab<'_, '_> {
 
     pub(super) fn rule(&mut self, i: Index, d: usize) -> Result<(E,E)> {
         let (x,t) = self.infer(i,d)?;
-        self.resolve()?;
-        let t = self.a.zonk(t)?;
-        let settled = self.a.settle_all(self.module, t, &mut Default::default(), d)?;
-        if settled != t {
-            let (term, ty) = self.checked_argument(i, x, settled)?;
-            return Ok((Lam(ty.clone(), var(0)).expr().app(term), ty))
-        }
+        self.typed_rule(i, x, t)
+    }
+
+    fn typed_rule(&mut self, i: Index, x: Local, t: Local) -> Result<(E,E)> {
         let (term, ty) = self.checked_argument(i, x, t)?;
         // A local proof says what its `have` says, not what its value does.
         let named = matches!(&self.ast[i].kind, X::Path(p) if p.len() == 1 && self.visible(p[0].kind).is_some());
         if named && !matches!(*term, Var(_)) { return Ok((Lam(ty.clone(), var(0)).expr().app(term), ty)) }
         Ok((term, ty))
+    }
+
+    /// The goal and the rules of a `rw` with each operation of a known instance
+    /// read as the function it names, or nothing if that changes none of them.
+    fn settled_rewrite(&mut self, expected: Local, stated: &[Local], proofs: &[E], d: usize) -> Result<Option<(E, Vec<E>)>> {
+        let mut memo = Default::default();
+        let goal = self.a.zonk(expected)?;
+        let settled = self.a.settle_all(self.module, goal, &mut memo, d)?;
+        let mut changed = settled != goal;
+        let goal = self.kernel_term(settled)?;
+        let mut proofs = proofs.to_vec();
+        for (proof, &t) in proofs.iter_mut().zip(stated) {
+            let t = self.a.zonk(t)?;
+            let settled = self.a.settle_all(self.module, t, &mut memo, d)?;
+            if settled != t {
+                changed = true;
+                *proof = Lam(self.kernel_term(settled)?, var(0)).expr().app(proof.clone());
+            }
+        }
+        Ok(changed.then_some((goal, proofs)))
     }
 
     pub(super) fn domains(&mut self) -> Result<Vec<E>> {
@@ -482,6 +499,7 @@ impl Elab<'_, '_> {
         };
         let mut options = Vec::new();
         let mut types = Vec::new();
+        let mut stated = Vec::new();
         let continuation = matches!(name,"rw_then"|"rewrite");
         let proofs = if name=="rw" || continuation {
             let (rules,body) = if continuation {
@@ -505,7 +523,9 @@ impl Elab<'_, '_> {
                     true
                 } else { false };
                 options.push((reverse,occ));
-                let (proof, ty) = self.rule(rule,d)?;
+                let (x, t) = self.infer(rule,d)?;
+                let (proof, ty) = self.typed_rule(rule,x,t)?;
+                stated.push(t);
                 proofs.push(proof);
                 types.push(ty);
             }
@@ -638,7 +658,7 @@ impl Elab<'_, '_> {
                 simp.frame(&goal,&proofs[2..],&proofs[0],&proofs[1])
             }
             "rw"|"rw_then"|"rewrite" => {
-                let rules = proofs.iter().zip(options).map(|(proof,(reverse,occ))|
+                let rules = proofs.iter().zip(&options).map(|(proof,&(reverse,occ))|
                     RwStep { proof:proof.clone(),reverse,occ }).collect::<Vec<_>>();
                 if continuation { simp.rw_then(&goal,&rules,&proofs[rules.len()]) }
                 else { simp.rw(&goal,&rules) }
@@ -666,6 +686,19 @@ impl Elab<'_, '_> {
                 else { simp.expose(&goal,&folds,64) }.map_err(ProofError::from)
             }
         };
+        // The rule or the goal may name the function where the other has the
+        // operation of a class.
+        if (name=="rw" || continuation) && let Err(e @ ProofError::Rewrite { .. }) = result {
+            let error = self.tactic_error(name,steps,&proofs,&goal,e);
+            let Some((goal,proofs)) = self.settled_rewrite(expected,&stated,&proofs,d)? else { return Err(error) };
+            let goal = if continuation { self.beta(&goal,false,&[])? } else { goal };
+            let rules = proofs.iter().zip(&options).map(|(proof,&(reverse,occ))|
+                RwStep { proof:proof.clone(),reverse,occ }).collect::<Vec<_>>();
+            let (ctx,levels) = self.tactic_ctx(&goal,&proofs)?;
+            let simp = Simp::in_context(&self.state().env,levels,&ctx);
+            return if continuation { simp.rw_then(&goal,&rules,&proofs[rules.len()]) }
+                else { simp.rw(&goal,&rules) }.map_err(|_| error)
+        }
         result.map_err(|e| {
             let mut error = self.tactic_error(name,steps,&proofs,&goal,e);
             if matches!(name,"simp"|"expose"|"nat_ring"|"ring"|"abel") && let Id(_,x,y) = &*goal {
