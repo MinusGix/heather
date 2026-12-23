@@ -1,7 +1,8 @@
 # The algebra hierarchy: which operations go in the class
 
-Status: proposed, 2026-12-22. Minus asked for a second look at the previous
-library before `RingOps` is replaced. Work: `issues/one-algebra-hierarchy.md`.
+Status: agreed and built, 2026-12-22. The classes are in `lib/std/algebra/ring.hthr`,
+`ordered_ring.hthr` and `field.hthr`, and `std::num::rat_field` is an instance. The
+rest of the library still uses `RingOps`. Work: `issues/one-algebra-hierarchy.md`.
 
 ## The question
 
@@ -54,7 +55,7 @@ theorem named(x, y: Bool): bxor(false, bxor(x, y)) == bxor(y, x) {
 When a second structure is used a lot, it gets a type of its own. That is how
 `SInt(n)`, the signed words, already works.
 
-## The proposal
+## The decision
 
 **A class owns its operations when a type has one that deserves the symbols. It
 takes the operation as a parameter when its theorems are used at several
@@ -73,6 +74,18 @@ Tested on K1: one theorem about `Monoid(op)` proves both `0 + x ≈ x` and
 A theorem over `<K: OrderedField>` reads the same in both designs. If this turns
 out wrong, the class declarations and the instances change, and most statements
 do not.
+
+The classes form one line, each extending the one before:
+
+```
+Setoid → Semiring → Ring → CommRing → OrderedRing → OrderedField
+```
+
+Properties that not every member has are classes over a class, such as
+`Archimedean<A: OrderedField>`. No class has two parents that overlap, so nothing
+has to be shared between parents. The compiler can't do that yet
+(`issues/classes-share-parents.md`), and a hierarchy with a fork, such as fields
+without an order beside ordered rings, needs it first.
 
 ## A third option: parameters with defaults
 

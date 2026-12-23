@@ -16,7 +16,7 @@ around it, and never a reason to keep a worse spelling.**
 
 ## Where we are going
 
-The same theorem, from `lib/std/analysis/calculus/derivative.hthr`. Today:
+One theorem from `lib/std/analysis/calculus/derivative.hthr`. Before the pilot:
 
 ```
 theorem DerivOn::sub<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, f, g, p, q: A → A, hf: DerivOn(o, lt, le, d, f, p), hg: DerivOn(o, lt, le, d, g, q)): DerivOn(o, lt, le, d, |x: A| Ring::sub(o, f(x), g(x)), |x: A| Ring::sub(o, p(x), q(x))) { DerivOn::add(o, eq, lt, le, k, d, f, |x: A| o.inv(g(x)), p, |x: A| o.inv(q(x)), hf, DerivOn::neg(o, eq, lt, le, k, d, g, q, hg)) }
@@ -86,11 +86,14 @@ started) or **discuss**.
 
 | Piece | State | Issue |
 |---|---|---|
-| One hierarchy from `Add` and `Setoid` to `OrderedField`, with the operations in the class. `RingOps` and `RealField` go | proposed, see [the design](algebra-hierarchy-design.md) | [[one-algebra-hierarchy]] |
-| Two parents share what they have in common, and a class's laws can use its own operators | next, the hierarchy needs it | [[classes-share-parents]] |
+| One hierarchy from `Add` and `Setoid` to `OrderedField`, with the operations in the class | done, see [the design](algebra-hierarchy-design.md). The files that use `RingOps` still have to move | [[one-algebra-hierarchy]] |
+| A class's laws can use its own operators, and leave arguments out | done | [[classes-share-parents]] |
+| Two parents share what they have in common | open, nothing needs it yet | [[classes-share-parents]] |
+| `OrderedField { zero: …, add: … }` gives the fields of the parents too | done | [[one-algebra-hierarchy]] |
+| `K.half_pos(h)` for a theorem about the class, like a law | done | [[one-algebra-hierarchy]] |
 | A class bound no longer copies the whole file | next, being looked at with the import work | [[class-bounds-copy-the-file]] |
-| Library theorems over a class bound | the pilot is written over `RealField`, ten files to go | [[class-bounds-in-the-library]] |
-| `section<K: OrderedField> { … }` shares parameters | next | [[k1-section-parameters]] |
+| Library theorems over a class bound | the pilot is done, ten files to go | [[class-bounds-in-the-library]] |
+| `section<K: OrderedField> { … }` shares parameters | done | [[k1-section-parameters]] |
 | Method calls on a hypothesis: `hf.add(hg)` where `hf: Deriv(…)` | open | [[method-calls-on-propositions]] |
 | Structs for arguments that travel together | discuss, with examples | [[structs-for-repeated-arguments]] |
 
@@ -117,10 +120,9 @@ started) or **discuss**.
 
 1. Operators for any class, `≈`, and `∧ ∨ ↔`.
 2. `calc` (done).
-3. The pilot: `lib/std/analysis/calculus/derivative.hthr` over one class. Minus
-   likes the result, but not the class under it. So next: shared parents and
-   sections, then the hierarchy, then `field.hthr` again on top of it, with
-   bounds in a file of their own. The other ten files wait for that.
+3. The pilot: `lib/std/analysis/calculus/derivative.hthr`, over the new classes and
+   with sections. Bounds are in `lib/std/algebra/bound.hthr`. The other ten files
+   wait until Minus has read it.
 4. The formatter pass over the library, once the pilot looks right. It touches
    nearly every file, so it needs a moment when no other branch is open. It is
    one commit that changes only the spelling, and every file must elaborate to
