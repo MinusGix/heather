@@ -720,8 +720,8 @@ impl Build {
         })
     }
 
-    /// Reference replay of the same pinned declarations using the k1 kernel.
-    /// Fuel costs differ between kernels.
+    /// Reference replay of the same pinned declarations. Fuel costs differ
+    /// between kernels.
     pub fn verify_project_k1(&self, fuel: u64) -> Result<()> {
         self.verify_project(fuel, Self::verify_k1)
     }
@@ -733,6 +733,7 @@ impl Build {
 
     fn verify_k1(&self, target: Option<&str>, fuel: u64) -> Result<()> {
         let mut env = k::Env::default();
+        let mut proofs = vec![];
         self.replay(target, |row| {
             if let Some(block) = row.block {
                 let ids = env.add(block, fuel).map_err(invalid)?;
@@ -741,8 +742,16 @@ impl Build {
                     Ok(entry.univ_params == arity && entry.ty == *ty)
                 })
             }
-            env.add(&row.decl()?, fuel).map_err(invalid)
-        })
+            let decl = row.decl()?;
+            let Decl::Def { univ_params, ty, reducible: false, .. } = &decl
+                else { return env.add(&decl, fuel).map_err(invalid) };
+            // Nothing later depends on the proof, so all proofs wait.
+            let ids = env.add(&Decl::Axiom { univ_params: *univ_params, ty: ty.clone() }, fuel).map_err(invalid)?;
+            proofs.push((ids.start, symbol(row.module, &row.rows[0].name), decl));
+            Ok(ids)
+        })?;
+        let checked = super::reference::check_proofs(&env, proofs.iter().map(|(id, _, d)| (*id, d)).collect(), fuel);
+        proofs.iter().zip(checked).try_for_each(|((_, name, _), r)| r.map_err(|e| invalid((name, e))))
     }
 
     /// Join the checked modules, listed with dependencies first, into one

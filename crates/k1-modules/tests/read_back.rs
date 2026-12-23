@@ -35,7 +35,8 @@ fn statements(files: &[files::Source], dir: &str) -> Found {
     let only = std::env::var("READ_BACK_ONLY").unwrap_or_default();
     let names: Vec<_> = build.modules.keys().filter(|name| name.starts_with(dir) && name.contains(&only)).collect();
     let (next, found) = (AtomicUsize::new(0), Mutex::new(BTreeMap::new()));
-    thread::scope(|scope| for _ in 0..4 {
+    let width = thread::available_parallelism().map_or(4, usize::from);
+    thread::scope(|scope| for _ in 0..width {
         heather_k1::nesting::spawn(scope, || while let Some(name) = names.get(next.fetch_add(1, Ordering::Relaxed)) {
             let rows = statements.read_back(name).unwrap_or_else(|e| panic!("{name}: {e}"));
             let mut found = found.lock().unwrap();

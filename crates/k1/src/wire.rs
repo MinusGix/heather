@@ -25,10 +25,10 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            // All of std is over a million nodes.
-            nodes: 8_000_000,
-            elements: 16_000_000,
-            offsets: 8_000_000,
+            // The checker in lib/k1 has the same limits for elements and offsets.
+            nodes: 1_000_000,
+            elements: 2_000_000,
+            offsets: 1_000_000,
             declarations: 100_000,
             fuel: 100_000_000,
         }
@@ -328,7 +328,7 @@ pub fn encode(decls: &[Decl]) -> Result<Vec<u8>> {
 /// Parse under default structural limits. The result remains untrusted,
 /// including universe arities, positivity and typing. Use [replay] to check it.
 pub fn decode(bytes: &[u8]) -> Result<Vec<Decl>> {
-    parse(bytes, Limits::default())
+    decode_within(bytes, Limits::default())
 }
 
 /// Check the entire file in order, returning no partial environment on error.
@@ -336,13 +336,14 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<Decl>> {
 pub fn replay(bytes: &[u8], limits: Limits) -> Result<Env> {
     let mut env = Env::default();
     let mut fuel = limits.fuel;
-    for decl in parse(bytes, limits)? {
+    for decl in decode_within(bytes, limits)? {
         env.add_metered(&decl, &mut fuel)?;
     }
     Ok(env)
 }
 
-fn parse(bytes: &[u8], limits: Limits) -> Result<Vec<Decl>> {
+/// [decode] under other limits.
+pub fn decode_within(bytes: &[u8], limits: Limits) -> Result<Vec<Decl>> {
     let mut r = Reader {
         limits,
         data: bytes.strip_prefix(MAGIC).ok_or(Error::Wire)?,

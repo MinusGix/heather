@@ -1370,10 +1370,9 @@ fn std_cache() {
         assert!(old.declarations().iter().zip(new.declarations())
             .any(|(a, b)| a.proof != b.proof), "{name}");
     }
-    for build in [&cold, &changed] {
-        build.verify_project_k1(100_000_000).unwrap();
-        build.verify_project_arena(100_000_000).unwrap();
-    }
+    // The library test in k1-cli has the reference kernel check `cold`.
+    changed.verify_project_k1(100_000_000).unwrap();
+    for build in [&cold, &changed] { build.verify_project_arena(100_000_000).unwrap(); }
 }
 
 #[test]

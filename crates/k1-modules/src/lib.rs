@@ -19,6 +19,9 @@ pub use lazy::{Client, Statements};
 pub use heather_elab_v2_arena::registry;
 mod registry_cache;
 use heather_elab_v2_arena::sha;
+mod reference;
+#[allow(unused_imports)] // k1-bench includes this file as a private module.
+pub use reference::{Report, reference};
 mod schedule;
 mod storage;
 #[allow(unused_imports)]
