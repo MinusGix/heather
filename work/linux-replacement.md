@@ -1,7 +1,7 @@
 ---
 title: Replace a Linux library routine with a proved Heather version
 reviewed: 2026-12-23
-milestone: hih-program-logic
+milestone: hih-foreign-code
 ---
 ## Done when
 You can link the same C program with either the original object file or Heather’s replacement. A proof about both files tells you why the caller gets the same result and what memory each routine can touch.

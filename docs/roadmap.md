@@ -104,42 +104,43 @@ through `milestone:`; the list of issues is `scripts/issue list --milestone
 | `nc-numbers` | heather-in-heather | open | Part F. One generic routine at `u8`, `u64` and `Nat` is each as good as if written for it. | native-compiler |
 | `nc-programs` | heather-in-heather | open | Part G. `wc` and `grep` are static programs, each with a theorem about `main`. | native-compiler |
 | `nc-itself` | heather-in-heather | open | Part H. The compiler compiles the compiler. | native-compiler |
-| `hih-program-logic` | heather-in-heather | open | Native code's meaning is stated against interaction trees through one program logic, and a compiler from an effectful source to x86-64 is proved correct against it once, replacing the hand-proved per-program stack. |  |
-| `hih-pl-source` | heather-in-heather | open | An effectful source denotes Linux trees, compiles to x86-64 by a Heather function, and the compiler's correctness theorem is proved once. | hih-program-logic |
-| `hih-pl-first-program` | heather-in-heather | done | `tr` is built through the verified compiler with no per-program proof (the per-function certificate path was retired in B2, 2026-10-24). | hih-program-logic |
-| `hih-tools` | heather-in-heather | done | Small GNU-compatible tools are built by `write-elf` through the verified compiler with no per-program proof, and pass tests against GNU under `LC_ALL=C`. Closed at nine (`cat`, `cat FILE…`, `head -c`, `head -n`, `yes`, `yes STR`, `echo`, `tr`, `wc`), which stay as a regression corpus; `grep -F`, `sort` and `tac` move to `nh-procedures` and `nh-heap` (2026-10-31, `docs/native/compiler-milestones-proposal.md` §8). | hih-program-logic |
-| `hih-memory` | heather-in-heather | open | A native program allocates on the heap, under a byte-addressed memory model whose certificates bound and track the allocation. |  |
-| `hih-memory-model` | heather-in-heather | open | Byte-addressed memory with explicit access outcomes is a library model that the native machine model and the program logic both use. | hih-memory |
-| `hih-alloc-metering` | heather-in-heather | open | Certificates state an allocation bound, over a platform model that meters allocation. | hih-memory |
-| `hih-first-alloc` | heather-in-heather | moved | Moved into `nh-heap` (2026-10-31): one native program allocates, frees or bounds its heap, and its theorem says so. | hih-memory |
-| `hih-passes` | heather-in-heather | open | A compiler pass (certificate emission or an optimisation) is a Heather metaprogram with its proof, and Rust only moves its output around. |  |
-| `hih-self` | heather-in-heather | open | A first component of Heather itself (candidate: the lexer, on the parser library) is written in Heather and compiled natively. |  |
-| `self-lexer` | heather-in-heather | open | Heather's lexer is a `runtime fn` compiled natively, and its token stream matches `crates/syntax/src/lexer.rs` on every file under `lib/` (`docs/native/compiler-milestones-proposal.md` §5). | hih-self |
-| `self-compiler` | heather-in-heather | open | `Source::compile` and its checks are compiled natively, and `write-elf` runs that binary in place of the fork's kernel evaluation, with the kernel's check of the emission unchanged. | hih-self |
-| `hih-native-heather` | heather-in-heather | open | An ordinary Heather function marked `runtime fn` compiles under a setup (a library generator that boxes it, checks a judgment over its code, and is proved sound once) with no per-program proof, and two setups exist: the default one, and one that gives the compiler facts the default cannot (`docs/native/compiler-milestones-proposal.md` §4). |  |
-| `nh-front` | heather-in-heather | open | The `runtime fn` generator is written in Heather, and the default setup compiles first-order pure functions (words of any width, `Bool`, flat records and enums, `match`, loops, byte arrays) with an agreement certificate; `compile-x86` runs on it instead of its Rust reflector. | hih-native-heather |
-| `nh-procedures` | heather-in-heather | open | Calls compile to procedures with frames on the process stack and contracts derived from their bodies: a helper's code is emitted once, a non-tail recursive function compiles, and `grep -F` passes its GNU tests. | hih-native-heather |
-| `nh-effects` | heather-in-heather | open | A `runtime fn` talks to the system through `uniq` capabilities in the sequencing surface, denoting trees through `Source`; `cat FILE…`, `wc` and `head -n` are rewritten in it and pass their GNU tests. | hih-native-heather |
-| `nh-heap` | heather-in-heather | open | A `runtime fn` builds and reads lists and trees in an arena through `datarepr`, with exhaustion a defined exit; `sort` and `tac` pass their GNU tests. | hih-native-heather |
-| `nh-ownership` | heather-in-heather | open | A second setup checks Rust-style ownership over reflected code, is proved sound once against the byte memory model, and the compiler uses its evidence for in-place updates and frees. | hih-native-heather |
-| `nh-library` | heather-in-heather | open | A `runtime fn` over buffers its caller owns is exported under a named contract (a System V subset plus a memory footprint), proved once, and linked into a Rust binary; the first exports are the lexer's scanner and SHA-256's compress (`docs/native/native-lexer-crypto-roadmap.md` §2). | hih-native-heather |
-| `hih-pl-spec` | heather-in-heather | open | Linux's calls and answers are a tree container, and `Sim` (the machine produces exactly a tree's traces) is bridged both ways to `LinuxRuns`, with `tr`'s spec written as a tree. | hih-native-heather |
-| `hih-pl-wp` | heather-in-heather | open | One computed weakest precondition over every `Asm` item (syscalls and proved pieces included) and one loop rule are sound once, probed for elaborator cost. | hih-native-heather |
-| `hih-crypto` | heather-in-heather | open | Cryptographic primitives have a specification in Heather, compiled code proved to implement it, a constant-time theorem under a named leakage contract, and native runs against published vectors (`docs/native/native-lexer-crypto-roadmap.md` §4). |  |
-| `crypto-hash` | heather-in-heather | open | SHA-2 is specified once for both word widths, its compress and streaming update are `runtime fn`s proved against the specification, and the compiled SHA-256 replaces the scalar path of `crates/cache/src/sha256.rs` with every cache key unchanged. | hih-crypto |
-| `hih-kernel-model` | heather-in-heather | open | A model of the kernel's reduction in Heather states the facts its accelerations rely on, and proves them, so that an optimisation checked nightly can be promoted to proven (`docs/kernel/kernel-model-design.md`). |  |
-| `hih-km-probe` | heather-in-heather | done | The fold classifier's probe is sound: a run that is not blocked on a probe variable is, at the same fuel, the run of every instance (`Tm::whnf_inst`, `Tm::whnf_inst_settled`). | hih-kernel-model |
-| `hih-km-runs` | heather-in-heather | done | Iterating an affine or synchronous fold class over a run is the unary fold, in the model with Σ, projections and runs (`Tm::fold_affine`, `Tm::fold_affine_peeled`, `Tm::fold_sync`). | hih-kernel-model |
-| `tac-in-heather` | tactics | done | A tactic is written in Heather through a host elaboration interface, and one tactic that lives in Rust today has a Heather counterpart. |  |
-| `tac-host-interface` | tactics | done | Heather code can read a goal, build a checked term, and report failure with its search state, through one scoped host interface. | tac-in-heather |
-| `tac-first-port` | tactics | done | One tactic that lives in Rust today (candidate: `split_all` or `monoid` normalisation) has a Heather implementation that closes the same goals. | tac-in-heather |
-| `tac-general` | tactics | open | A general-purpose rewriting and congruence-closure tactic (grind-like) closes the routine goals that today need hand `trans`/`cong` towers, and hands back its search state when it fails. |  |
-| `tac-arith` | tactics | open | Linear integer arithmetic is complete and certified (CutSat), and polynomial inequalities go through the ring normaliser. |  |
+| `hih-foreign-code` | heather-in-heather | open | An object file that a C compiler made is read into the x86 model, and a theorem says what one of its functions returns and which memory it touches. The previous toolchain could do this for hand-picked loops (`docs/native/verified-drop-in-equivalence-design.md`). |  |
+| `hih-program-logic` | heather-in-heather | moved | Moved on 2026-12-23, after the old compiler was removed: what a program does is now a theorem about the things it was lent, under `nc-programs`. Code that another compiler made is `hih-foreign-code`. |  |
+| `hih-pl-source` | heather-in-heather | moved | Moved on 2026-12-23, after the old compiler was removed: `nc-programs`. | hih-program-logic |
+| `hih-pl-first-program` | heather-in-heather | done | `tr` was built through the previous verified compiler with no per-program proof (2026-10-24). | hih-program-logic |
+| `hih-tools` | heather-in-heather | moved | Moved on 2026-12-23, after the old compiler was removed: nine small GNU-compatible tools were built by `write-elf` and tested against GNU (2026-10-31). None can be built today. `nc-programs` brings them back. | hih-program-logic |
+| `hih-memory` | heather-in-heather | open | A native program that asks for memory comes with a theorem that says how much it uses. |  |
+| `hih-memory-model` | heather-in-heather | moved | Moved on 2026-12-23, after the old compiler was removed: `nc-machine` has regions of memory in the x86 model, and the facts about them that the compiler and its ownership checker share belong to `nc-ownership`. | hih-memory |
+| `hih-alloc-metering` | heather-in-heather | open | The theorem about a compiled program states a bound on what it allocates, over a model of the platform that counts it. | hih-memory |
+| `hih-first-alloc` | heather-in-heather | moved | Moved into `nh-heap` (2026-10-31), and with that into `nc-ownership` (2026-12-23). | hih-memory |
+| `hih-passes` | heather-in-heather | moved | Moved on 2026-12-23, after the old compiler was removed: `nc-optimizer`. A pass is an ordinary Heather function whose result carries its proof. |  |
+| `hih-self` | heather-in-heather | open | A part of Heather itself, written in Heather, runs natively in daily use (`docs/kernel/k1-self-hosting-plan.md`). |  |
+| `self-lexer` | heather-in-heather | open | Heather's own lexer (`lib/k1/syntax`) runs natively, and gives the same tokens as `crates/syntax-v2` on every file under `lib/`. | hih-self |
+| `self-compiler` | heather-in-heather | open | `lib/k1` runs as a native program that checks all of `lib/k1` from source, and compiling it with itself gives the same declarations again (rung 2 of `docs/kernel/k1-self-hosting-plan.md`). | hih-self |
+| `hih-native-heather` | heather-in-heather | moved | Moved on 2026-12-23, after the old compiler was removed: `native-compiler`. There is one kind of `fn`, and no setups. |  |
+| `nh-front` | heather-in-heather | moved | Moved on 2026-12-23, after the old compiler was removed: `nc-reader`. | hih-native-heather |
+| `nh-procedures` | heather-in-heather | moved | Moved on 2026-12-23, after the old compiler was removed: reading calls and recursion is `nc-reader`, calls in machine code `nc-way-down`. | hih-native-heather |
+| `nh-effects` | heather-in-heather | moved | Moved on 2026-12-23, after the old compiler was removed: `nc-programs`. | hih-native-heather |
+| `nh-heap` | heather-in-heather | moved | Moved on 2026-12-23, after the old compiler was removed: `nc-ownership`, whose growable buffer needs memory first. | hih-native-heather |
+| `nh-ownership` | heather-in-heather | moved | Moved on 2026-12-23, after the old compiler was removed: `nc-ownership`. | hih-native-heather |
+| `nh-library` | heather-in-heather | moved | Moved on 2026-12-23, after the old compiler was removed: object files and what a caller may rely on are `nc-way-down`. | hih-native-heather |
+| `hih-pl-spec` | heather-in-heather | moved | Moved on 2026-12-23, after the old compiler was removed: `nc-programs`. The trees for Linux's calls are ported (`lib/std/sys/os/linux`). | hih-native-heather |
+| `hih-pl-wp` | heather-in-heather | moved | Moved on 2026-12-23, after the old compiler was removed: `nc-machine` and `hih-foreign-code`. | hih-native-heather |
+| `hih-crypto` | heather-in-heather | open | Cryptographic primitives have a specification in Heather, compiled code proved to implement it, a constant-time theorem under a named leakage contract, and native runs against published vectors. |  |
+| `crypto-hash` | heather-in-heather | open | SHA-2 is specified once for both word widths (`lib/std/crypto`, ported), its compress and streaming update compile to proved machine code that agrees with the specification, and Heather's cache can use it with every key unchanged. | hih-crypto |
+| `hih-kernel-model` | heather-in-heather | open | A model of today's kernel, in Heather or in Lean (`lean/k1`), states the facts its shortcuts rely on and proves them. |  |
+| `hih-km-probe` | heather-in-heather | done | About the previous kernel: the fold classifier's probe is sound. | hih-kernel-model |
+| `hih-km-runs` | heather-in-heather | done | About the previous kernel: iterating an affine or synchronous fold class over a run is the unary fold. | hih-kernel-model |
+| `tac-in-heather` | tactics | open | A user's file has a tactic written in Heather that reads a goal and closes it. Done on 2026-10-31 in the previous toolchain, reopened on 2026-12-23: today only tactics in Rust see a goal. |  |
+| `tac-host-interface` | tactics | open | Heather code can read a goal, build a checked term, and report failure with its search state. Reopened with its parent: `lib/std/tactic/core/requests.hthr` is ported, and nothing answers its requests on a live goal. | tac-in-heather |
+| `tac-first-port` | tactics | open | `split_all` is back, written in Heather. | tac-in-heather |
+| `tac-general` | tactics | open | `simp` and `grind` close the routine goals that otherwise need hand-written chains of equations, with lemmas they find themselves, and say where they got stuck. |  |
+| `tac-arith` | tactics | open | Linear integer arithmetic is complete, and polynomial inequalities are found without hints. (`omega`, `ring` and `linarith` work, and `omega` still gives up on some true claims about integers; `nlinarith`, `positivity` and `intervals` were lost.) |  |
 | `it-library` | interaction-trees | done | The container-event interaction-tree library exists: bind, iter, trace refinement, and the bridge to `converges`/`fuel_monotone`. |  |
 | `it-function-fields` | interaction-trees | done | A surface inductive can have a recursive function-typed field (`Vis(c, k: Resp(c) -> Tree)`), lowered through W, with match and recursion over it. | it-library |
 | `it-core` | interaction-trees | done | Events as containers, the fuel-cut tree, `bind`/`iter`/`mrec`, and the structural laws, with the definitional ones checked as such. | it-library |
 | `it-refinement` | interaction-trees | done | Trace refinement and depth-indexed equivalence, with the bridge to `converges`/`fuel_monotone` and one handler into world threading. | it-library |
-| `it-native` | interaction-trees | done | A native program's theorem says its run refines an interaction tree. |  |
+| `it-native` | interaction-trees | moved | Native programs refined interaction trees until 2026-12-21, when the old compiler was removed. A program's theorem is now part of `nc-programs`. Relating it to a tree is in `docs/language/outside-world-design.md` §9. |  |
 | `it-coinductive` | interaction-trees | done | Interaction trees diverge for real: a coinductive tree over container events with `bind` and `iter`, `approx` into the finite tree, and bisimilarity and eutt as `M` instances, bridged to the finite library's `Same` (`docs/kernel/kernel-coinduction-design.md` §6). |  |
 | `it-cotree` | interaction-trees | done | `CoTree<R>(E)` with `bind`, `map`, `translate` and fuel-free `iter`, its approximations as a `Program` (`spin` diverges with no fuel), and strong bisimilarity as indexed codata with reflexivity, symmetry, transitivity, the monad laws, a `bind` congruence and the bridge to `Same` (`docs/itrees/coitree-design.md`). | it-coinductive |
 | `it-eutt` | interaction-trees | done | Equivalence up to taus on `CoTree` as indexed codata with drop counts: reflexivity, symmetry, transitivity, `CTau(t) ≈ t`, the monad laws, and equivalent trees giving programs that refine each other (`docs/itrees/coitree-design.md` §7). | it-coinductive |
@@ -148,7 +149,7 @@ through `milestone:`; the list of issues is `scripts/issue list --milestone
 | `it-world-loops` | interaction-trees | done | Loops over a world have a fuel-free meaning: a `Source`'s `Repeat` has a fuel-free meaning over `CoTree::iter`, bridged to the fuelled one by `iter_refines`; `Io::cat`, `tac`, `sort` and `write_all` take no `passes`; the cat agreements state `Eutt` through the coinductive `Io::Reads` (`docs/language/effects-capabilities-design.md` §4). |  |
 | `math-classes` | mathematics | open | The algebra and order class hierarchy (semiring to ordered field, lattices) is settled, with a documented API that clients use without restating laws. |  |
 | `math-reals` | mathematics | open | Reals have their completeness interfaces and basic analysis (sequences, limits, continuity) on top of the regular Cauchy reals. |  |
-| `math-float` | mathematics | open | Binary floating point (formats as data, a relational rounding spec with one executable rounding, error bounds, arithmetic and the error-free transformations) is in `lib/std/num/float/`, proved over dyadics and transferable to any ordered field (`docs/library/floating-point-design.md`; rounds 1–5). |  |
+| `math-float` | mathematics | open | Binary floating point (formats as data, a relational rounding spec with one executable rounding, error bounds, arithmetic and the error-free transformations) is in `lib/std/float/`, proved over dyadics and transferable to any ordered field (`docs/library/floating-point-design.md`; rounds 1–5). |  |
 | `float-values` | mathematics | done | Formats, finite floats and floats, `Dyadic` with its ring and order, value order as a `StrictOrder`, successor and predecessor, and the standard constants proved canonical by evaluation. | math-float |
 | `float-rounding` | mathematics | done | `RoundsTo` for the five IEEE modes, one executable rounding on a dyadic plus sticky proved to satisfy it, its uniqueness, successor/predecessor with spacing, and the mode laws (landed, design §11–§12). | math-float |
 | `float-error` | mathematics | done | The standard model (relative error at most `u` in the normal range), the subnormal absolute bound, `ulp`, and γ-composition (landed, design §13). | math-float |
@@ -168,7 +169,7 @@ through `milestone:`; the list of issues is `scripts/issue list --milestone
 | `math-binding-syntax` | mathematics | open | A binding signature generates well-scoped terms whose renaming and substitution laws are proved once, with `kernel_model` and one reflected IR as instances, or a design note records why hand-rolled syntax stays (`issues/generic-binding-syntax.md`). |  |
 | `math-number-theory` | mathematics | open | `gcd` through the Chinese remainder theorem, `ZMod(n)` as a ring (a field at a prime, words at `2^w`) and univariate polynomials with division are in the library, with one cryptographic field's arithmetic and exact division by a constant stated over them. |  |
 | `math-formal-languages` | mathematics | open | Regular languages have a denotation, derivatives and a DFA proved once, cited by the regex compiler; Kleene algebra with tests has its relational model, and one control-flow rewrite over `StructuredRegion` is proved by an equation in it. |  |
-| `export-fragment` | heather-in-lean-coq | open | A closed, layer-free fragment of the library (Nat and List lemmas) is translated to Coq or Lean and rechecked there. |  |
+| `export-fragment` | heather-in-lean-coq | open | A closed fragment of the library (Nat and List lemmas) is translated to Coq or Lean and rechecked there. The exporter of the previous toolchain did this for most of the library and was removed with it. |  |
 | `ml-survey` | machine-learning | done | Wick is surveyed: what transfers, what must be redone better, and the mathematics and tooling it needs from Heather. |  |
 | `ml-layers` | machine-learning | open | A layer grammar (linear, pointwise activation, compose, fork, residual) over computed shapes, with reverse mode defined once and proved against the formal derivative on polynomial layers, and a two-layer network that evaluates at `Rat` (`docs/surveys/wick-survey.md` §6). |  |
 | `ml-float-forward` | machine-learning | open | One small network's forward pass runs at `Float(F)` and at `Rat`/`CReal`, with a composed error theorem between them, using `float-error`. |  |
@@ -177,8 +178,8 @@ through `milestone:`; the list of issues is `scripts/issue list --milestone
 | `gpu-model` | gpu | open | A design note fixes the GPU execution model and the kernel-language level (tile IR, Triton-like) to prove against, with what it needs from the other areas. |  |
 | `rust-design` | rust-in-heather | open | A design note fixes the Rust subset, the semantics source (MIR or surface), and what the translation needs from `hih-memory` and `it-library`. |  |
 | `lean-fragment` | lean-in-heather | open | A design note says which fragment of Lean translates into Heather and how impredicative `Prop` is handled. |  |
-| `lang-sequencing` | language | open | Blocks bind over any carrier with a `bind` (`let x <- e;`, `e;`), and pure functions have `let mut`, `:=`, `for`, `while` and early exit, lowered to folds with unfolding equations; `mono.hthr` has no `bind` towers (`docs/native/compiler-milestones-proposal.md` §3). |  |
-| `lang-proof-modularity` | language | open | Proofs compose against interfaces: opt-in interface definitions, lemma registries that automation reads, invariant and contract rules for loops and procedures, and large proofs that keep their sharing, each retiring rules from `docs/proof-patterns.md` (`docs/native/compiler-milestones-proposal.md` §6). |  |
+| `lang-sequencing` | language | open | Blocks bind over any carrier with a `bind`, and pure functions have `let mut`, `:=`, `for`, `while` and early exit, each with equations to prove things by. Everything works today except early exit: `break`, and `return` before the last expression. |  |
+| `lang-proof-modularity` | language | open | Proofs compose against interfaces: interface definitions, lemma registries that automation reads, invariant and contract rules for loops and calls, and large proofs that keep their sharing, each retiring rules from `docs/proof-patterns.md`. |  |
 <!-- /milestones -->
 
 ## Why these priorities
@@ -188,19 +189,19 @@ other areas, and what is ready to be worked on now.
 
 1. **Heather in Heather leads** because it is the project's stated goal (fast,
    broad, certified native code) and because it compounds: once passes are
-   Heather metaprograms, every later optimisation is dogfooded. It also
+   written in Heather, every later optimisation is dogfooded. It also
    decides what "a program" means for interaction trees, Rust and GPU.
 2. **Tactics are second** because they interweave with everything: they
    make writing complex code, not only proofs, faster and nicer, and with
    generated code a specialised tactic is cheap (see
    [Design principles](#design-principles)). The step that matters most is *writing tactics in
-   Heather* (`tac-in-heather`). It shares its meta-layer interface with
-   `hih-passes`, so the two focus areas pull the same enabling work.
-3. **Interaction trees are focus** because the native program logic
-   (`hih-program-logic`) is meant to be stated so that ITree refinement comes
-   out as a lemma, not a re-founding. Designing them late would mean redoing
-   that logic. Surface inductives with function-typed fields are part of this
-   area's own work (`it-function-fields`), not a wait on someone else.
+   Heather* (`tac-in-heather`). The move to K1 undid it, so it is open again.
+3. **Interaction trees are focus** because the old native program logic was
+   to be stated so that ITree refinement comes out as a lemma. That reason is
+   gone: since 2026-12-22 a program is lent *things*, and trees are one way to
+   compare programs (`docs/language/outside-world-design.md` §2). Whether the
+   area stays a focus is a question to Minus in the
+   [tracker review](infrastructure/issue-review-2026-12.md).
 4. **Mathematics is steady**, not focus: it runs all the time and is the
    main customer of tactics, but most of its fields are worth more after the
    class hierarchy settles. Floating point is ranked early inside it,
@@ -217,20 +218,17 @@ other areas, and what is ready to be worked on now.
    analysis, probability) and floating point, and a survey can start now.
    GPU needs those *and* a mature native story.
 8. **Rust in Heather and Lean in Heather are horizon.** Rust needs a memory
-   model and a program logic (`hih-memory`, `hih-program-logic`,
-   `it-library`). Lean import meets impredicative `Prop`, which a predicative
+   model and rules for ownership (`nc-machine`, `nc-ownership`). Lean import meets impredicative `Prop`, which a predicative
    Heather cannot host directly, so its first step is the design note
    (`lean-fragment`), not code.
 
 ## The areas
 
-> **Note (2026-12-05):** The "Where it stands" paragraphs below are the
-> original October 2026 snapshots (see `issues/area-notes-and-roadmap-map.md`).
-> For the current capability state across Heather-in-Heather, Verified Linux /
-> drop-in `.o` replacement, Tactics, and downstream horizons, read
-> [`docs/research-tree-map.md`](research-tree-map.md),
-> [`docs/native/architecture.md`](native/architecture.md), and
-> [`docs/kernel/type-theory-ledger.md`](kernel/type-theory-ledger.md).
+> **Note (2026-12-23):** On 2026-12-21 the project moved to a new kernel and
+> elaborator (K1), and the old toolchain, much of the library and all its tests
+> were deleted. "Where it stands" below describes today. The
+> [tracker review](infrastructure/issue-review-2026-12.md) lists what was lost.
+> The earlier text is in `git show legacy-final-2026-12:docs/roadmap.md`.
 
 ### Heather in Heather (`heather-in-heather`)
 
@@ -240,74 +238,30 @@ hold it. Parts of Heather itself are reimplemented in Heather so that
 specific optimisations are dogfooded. That needs more data-structure work,
 and above all a way to track allocations.
 
-**Where it stands.**
-- The native x86-64 path works end to end: reflect to FunctionIR, select and
-  lay out in Rust, emit a certificate as Heather source, and check it in the
-  kernel. It produces static ELF executables whose runs are stated against a
-  Linux trace model (`docs/native-compiler-architecture-review.md@4acf2fe`,
-  `docs/archive/native-architecture-review.md`). `wc` as a command and stream filters
-  (`tr`) are the clients (`docs/archive/native-wc-command-design.md`,
-  `docs/archive/native-stream-filter-design.md`).
-- Layout and jump computation moved from Rust into Heather in 2026-10,
-  proved by evaluation. Programs are stated over Runs, Straight and
-  stretches (`docs/native-runs-design.md@4acf2fe`, `docs/archive/native-straight-runs-design.md`).
-  The last list layouts are parked as uniformity work
-  ([list-layouts-onto-labels](../issues/list-layouts-onto-labels.md)).
-- Still in Rust: reflection, instruction selection, register placement, the
-  encoder, certificate emission (`crates/elab/src/heather_emit.rs`) and the
-  declaration generators. They are untrusted, but they are Rust.
-- Data structures for programs: List, Tree, bounded lists, finite sets,
-  strings, and a certified parser library (`lib/std/parser/`). Runtime
-  representation is not yet separated from the kernel's
-  ([datarepr-separation](../issues/datarepr-separation.md)).
+**Where it stands.** The [compiler's design](native/compiler-design.md) owns
+the details.
+- A function that `by read` accepts becomes x86-64 bytes, with a theorem that
+  calling them gives what the function gives. Of 69 example routines, 57
+  compile. The compiler is written in Heather and the kernel runs it.
+- The model of the processor is a port of Rattle's (`lib/x86`), much more
+  complete than the old one, and compared with recorded runs of real processors.
+- Not there yet: object files, calls, tables of constants, memory from the
+  system, the check that callers respect in-place changes, and programs with a
+  `main`. The old compiler had all of these.
+- `heather build` compiles simple functions through C, without a proof.
+- Heather's own front end and checker exist in Heather (`lib/k1`) and agree
+  with the Rust ones on five library files. Only the kernel can run them.
 
-**Blockers.**
-- *The assembly layer.* Code "runs" in five shapes, and nothing above a
-  fetched step holds a store or a syscall
-  ([native-one-program-logic](../issues/native-one-program-logic.md),
-  [native-stack-refactor](../issues/native-stack-refactor.md),
-  [x86-64-machine-model](../issues/x86-64-machine-model.md)). This is the
-  "kinda eugh" Minus named, and it should be redesigned before more programs
-  are written on it. The design is `docs/native/native-program-logic-design.md`.
-- *Memory and allocation.* There is no heap model and no allocation
-  accounting ([memory-bound-certificates](../issues/memory-bound-certificates.md),
-  [byte-memory-access-model](../issues/byte-memory-access-model.md),
-  [ownership-discipline-over-code](../issues/ownership-discipline-over-code.md)).
-- *A meta layer that can host passes.* Moving emission or a pass into
-  Heather needs the in-language routes
-  ([in-language-certificate-emission](../issues/in-language-certificate-emission.md),
-  [generators-in-the-language](../issues/generators-in-the-language.md)) and
-  the same host interface tactics need
-  ([host-elaboration-interface](../issues/host-elaboration-interface.md)).
-- *Certificate cost* grows with code size, and code quality is what makes
-  more code ([x86-certificate-per-declaration-constant](../issues/x86-certificate-per-declaration-constant.md),
-  [function-ir-x86-proof-scaling](../issues/function-ir-x86-proof-scaling.md)).
-
-**Milestones.** `hih-program-logic` first, since every later program is
-written on it (submilestones `hih-pl-source` and `hih-pl-first-program`;
-`hih-pl-spec` and `hih-pl-wp` moved under `hih-native-heather` on
-2026-11-01, as the spec and program logic its setups are proved against; it waits on `it-core` and burns the hand-proved
-process stack first; its `hih-tools` made native programs real tools,
-`docs/native/native-real-programs-plan.md`, and closed at nine of them). Since
-2026-10-31 the direction is `docs/native/compiler-milestones-proposal.md`:
-ordinary Heather compiles. `hih-native-heather` grows the compiler by
-language feature and by setup (`nh-front`, `nh-procedures`, `nh-effects`,
-`nh-heap`, `nh-ownership`; `hih-pl-spec` and `hih-pl-wp` are the Linux spec
-and weakest precondition it is proved against), with its rounds in that document's §7, and
-`hih-memory` (submilestones `hih-memory-model`, `hih-alloc-metering`; its
-first allocation is `nh-heap`) underneath. `hih-passes` can proceed in
-parallel because it is meta-layer work; its first round is
-[function-ir-pass-in-heather](../issues/function-ir-pass-in-heather.md). `hih-self` is `self-lexer` and then
-`self-compiler`, on the compiler `hih-native-heather` builds.
-Since 2026-11-10 `docs/native/native-lexer-crypto-roadmap.md` charts two
-targets through these milestones: the lexer linked into the compiler
-(`self-lexer`, through `nh-library`: exports over memory the caller owns) and
-cryptography (`hih-crypto`, first `crypto-hash`: SHA-2, with the cache's own
-SHA-256 as its customer).
-`hih-kernel-model` is independent of all of them: it models the kernel's
-reduction in Heather so that the kernel's own accelerations, and later the
-caches, can be proved rather than checked nightly
-([kernel-model](../issues/kernel-model.md)).
+**Milestones.** `native-compiler` follows the parts A to H of the design (§16):
+`nc-machine` is done, `nc-reader`, `nc-optimizer` and `nc-way-down` can go on
+side by side, `nc-ownership`, `nc-numbers` and `nc-programs` follow the reader,
+and `nc-itself` comes last. `hih-foreign-code` is the other half of replacing a
+Linux library routine: a proof about bytes that Heather didn't make. It needs
+only the model. `hih-memory` waits for `nc-ownership`. `hih-self` runs `lib/k1`
+natively, through C first. `hih-crypto` and `crypto-hash` are customers: SHA-256
+is one of the six programs that judge the compiler. `hih-kernel-model` is
+independent of all of them ([kernel-model](../issues/kernel-model.md)). The
+`hih-*` and `nh-*` milestones of the old compiler say where their work went.
 
 ### Tactics (`tactics`)
 
@@ -315,37 +269,25 @@ caches, can be proved rather than checked nightly
 more varied tactics: specialised ones are cheap with generated code, and a
 few general-purpose ones are worth real design.
 
-**Where it stands.** Certifying tactics exist for Presburger arithmetic
-(`omega`, with CutSat), bit-vectors (`bv_omega`), commutative rings (`ring`),
-case splitting (`split_all`), positivity, `decide`, relational congruence
-(`rel_cong`), and `calc` chains (`docs/certifying-arithmetic-automation-design.md@4acf2fe`,
-`docs/tactics/ring-normalization-design.md`, `docs/showcase/relational-context-round.md`).
-Tactics are also written in Heather, as request trees `Tac<A>` the
-elaborator answers through one host interface
-(`docs/metaprogramming/host-elaboration-interface-design.md`, `lib/std/tactic/tactic.hthr`):
-`split_all` (ported from Rust), `apply`, `first_of`, `mono`, `norm_num`,
-`intervals`, and `generate` for declaration groups (`derive.hthr`). The
-arithmetic deciders (`omega`, `ring`, `linarith`) keep their search in Rust
-with a Heather certificate.
+**Where it stands.** These work: `omega` (`Nat` and `Int`, with
+counterexamples), `ring`, `linarith`, `bv_decide` for words, `grind`
+(congruence, cases, named lemmas), `rw`, `calc`, `decide`, `ground` and a small
+`simp`. They are written in Rust (`crates/k1-tactics`, `crates/k1-omega`) and
+the kernel checks each result. Many others were lost in the move, among
+them conditional `simp`, `cases h`, `split_all`, `induct`, `positivity`,
+`nlinarith`, `mono` and `intervals`. The issues labelled `lost-in-cutover` in
+this area have them.
 
-**Blockers.** What the host interface still lacks is native oracles with
-checked certificates and `Tac` on the tree library's `ITree`
-([host-elaboration-interface](../issues/host-elaboration-interface.md)), and
-generators at open types and in sections
-([generator-ctors-open-types](../issues/generator-ctors-open-types.md),
-[generate-in-sections](../issues/generate-in-sections.md)). `grind`
-closes an equation by congruence closure over the goal's equations and hints
-given at their instances, and fails with its graph
-(`docs/tactics/grind-design.md`); until it instantiates lemmas itself
-([grind-e-matching](../issues/grind-e-matching.md)), routine equalities
-that need a lemma are still hand `trans`/`cong` towers or hint lists
-([grind-port](../issues/grind-port.md),
-[monoid-normalisation](../issues/monoid-normalisation.md)).
+**Blockers.** Tactics can't be written in Heather: the library has the types for
+it (`lib/std/tactic/core`), and nothing lets such a tactic see a goal
+([host-elaboration-interface](../issues/host-elaboration-interface.md)). So
+each tactic that comes back is more Rust, unless this is settled first. `grind`
+instantiates only lemmas that are named
+([grind-port](../issues/grind-port.md)).
 
 **Milestones.** `tac-in-heather` (submilestones `tac-host-interface`,
-`tac-first-port`), then `tac-general` (written in Heather if
-the first has landed), with `tac-arith` continuing as arithmetic clients
-need it.
+`tac-first-port`), open again, `tac-general`, and `tac-arith` as arithmetic
+clients need it.
 
 ### Interaction trees (`interaction-trees`)
 
@@ -353,43 +295,19 @@ need it.
 interaction trees will work. What is missing is more design, integration
 with Heather, and the library itself.
 
-**Where it stands.** The fit investigation is written
-(`docs/itrees/interaction-trees-fit.md`). It proposes container events
-(`Cmd`, `Resp`) over trees cut at fuel, with no kernel coinduction. Its key
-conjecture was answered yes in heather-coq: depth-indexed bisimilarity
-coincides with the greatest fixed point over container events
-([interaction-trees-container-model](../issues/interaction-trees-container-model.md)).
-The effects story is decided (2026-10-21): a uniqueness-threaded surface
-that denotes interaction trees
-([effects-direction](../issues/effects-direction.md)); building that surface
-is [effects-uniqueness-surface](../issues/effects-uniqueness-surface.md).
+**Where it stands.** The library is ported (`lib/std/codata`): finite trees over
+container events with `bind`, `iter` and traces, and infinite ones with
+equivalence up to silent steps and the bridge to fuelled programs. Trees for
+Linux's calls are in `lib/std/sys/os/linux`. `docs/itrees` has the designs. No
+native program refers to them any more. The design for programs
+(`docs/language/outside-world-design.md`) gives a program things instead of a
+tree, and uses trees to compare all programs of a kind and, as a coinductive
+list of states, for loops without an end.
 
-**First work.** The surface can write a tree: a continuation field
-`k: Resp(c) -> Tree` is a recursive function-typed field, lowered by the
-tier-2 (W) generator since 2026-10-20, with `match` and structural recursion
-through `k` (`docs/inductives/inductive-tier2-w-lowering.md`;
-[recursive-function-fields](../issues/recursive-function-fields.md); the
-tier scheme itself is owned by
-[inductive-compiler](../issues/inductive-compiler.md)). Events as a *value*
-parameter (`ITree<R>(E)`) lower since 2026-10-21
-([tier2-value-parameters](../issues/tier2-value-parameters.md),
-`docs/language/surface-value-parameters.md` §6). The core library is
-`lib/std/itree/itree.hthr` (`docs/itrees/itree-core-round.md`): events, the tree with a
-`Cut` leaf, `bind`/`iter`/`interp`/`mrec`, and the laws, the ones through `Vis`
-up to a structural equivalence `ITree::Same` (finite trees need no depth
-index; fuel plays its part). Traces, refinement across fuel, the bridge to
-`converges`/`fuel_monotone`, and a state handler that is world threading are
-`lib/std/itree/itree_trace.hthr` and `lib/std/itree/itree_state.hthr`
-(`docs/itrees/itree-refinement-round.md`), so `it-library` is done. Native code
-meets the trees through `Sim` (`lib/std/os/linux/linux_x86_64_sim.hthr`):
-every program `write-elf` builds has a theorem that its ELF simulates its
-source's tree at every fuel, so `it-native` is done
-([native-one-program-logic](../issues/native-one-program-logic.md),
-[native-elf-every-program](../issues/native-elf-every-program.md)).
-
-**Milestones.** `it-library` through its submilestones `it-function-fields`,
-`it-core` and `it-refinement`, then `it-native` together with
-`hih-program-logic`.
+**Milestones.** All are done or moved. The next one depends on the answer to
+the question under [Why these priorities](#why-these-priorities), and on how
+loops without an end compose (question 1 in §19 of the
+[compiler's design](native/compiler-design.md)).
 
 ### Mathematics (`mathematics`)
 
@@ -402,23 +320,19 @@ reasonable, measure and probability theory, locale theory, decidability,
 and good fundamental classes and APIs, with custom language extension points
 where a part is important enough.
 
-**Where it stands.** In `lib/std`: Nat, Int, Rat with a complete order
-theory, regular Cauchy reals (sum, product, inverse, order, Bishop bridge),
-relation-indexed algebra up to semiring and ring layers, orders, setoids and
-relations, finite sets with list and tree backends, bit-vectors, and
-`x⁻¹`/`xⁿ` notation without junk values (`docs/library/creal.md`,
-`docs/creal-*-round.md`, `docs/library/rational-order-round.md`), and point-free
-foundations: frames, locale maps, points, nuclei and formal-topology
-presentations over `Type<1>` carriers (`docs/library/frame-locale-design.md`), and the
-real line as a locale with Heine–Borel and Cauchy reals as its points
-(`docs/library/localic-reals-design.md`). Nothing
-yet for measure, probability, combinatorics, asymptotics or floating point.
-Open design for those that have issues:
-[inductive-formal-covers](../issues/inductive-formal-covers.md),
-[localic-real-numbers](../issues/localic-real-numbers.md),
-[real-completeness-interfaces](../issues/real-completeness-interfaces.md),
-[analysis foundations](library/analysis-foundations-design.md) (differential structure and dominance as the core, finite sums, asymptotics and expansions as first instances; its §13 orders the rounds),
-[decidable-relations-and-comparison](../issues/decidable-relations-and-comparison.md).
+**Where it stands.** In `lib/std`: `Nat`, `Int` and `Rat`; algebra from
+monoids to ordered fields, with finite sums; Cauchy reals with completeness,
+`exp` and `log`; continuity, derivatives, integrals and both directions of the
+fundamental theorem (`lib/std/analysis`); floating point with rounding, error
+bounds and elementary functions (`lib/std/float`); orders, lattices and fixed
+points; categories; frames, locales and the real line as a locale
+(`lib/std/topology`). A good part of the older theorems wasn't ported, most of
+all about words, data structures and algebra. Nothing yet for measure,
+probability, number theory beyond `div` and `mod`, combinatorics or asymptotics.
+Designs: [analysis foundations](library/analysis-foundations-design.md),
+[floating point](library/floating-point-design.md),
+[locales](library/frame-locale-design.md) and
+[the localic reals](library/localic-reals-design.md).
 
 **Order inside the area (proposal).** (1) Classes and APIs (`math-classes`),
 because every field after it states itself in them. (2) Reals and floating
@@ -428,12 +342,8 @@ fields where tactics pay most. (4) Measure and probability, which ML needs.
 Locales come in here too, since valuations on locales are one constructive
 road to measure. (5) Asymptotics and transseries, on the reals and orders.
 (6) The metatheory needed to restate heather-coq (`math-metatheory`):
-syntax with binders, substitution lemmas, logical relations. The IWf former
-landing in the kernel (`docs/kernel/iwf-former-design.md`) is what makes its
-inductive families writable; mutual families
-(`docs/inductives/mutual-inductive-design.md`) and families whose premises quantify
-over an argument (`docs/kernel/iwf-infinitary-design.md`, a logical relation's
-shape) lower onto it or onto `W` without a kernel change.
+syntax with binders, substitution lemmas, logical relations. Today's kernel has
+indexed and mutual inductive types directly (`docs/kernel/k1-spec.md`).
 
 **Constructive design** (a principle across this area, see
 [Design principles](#design-principles)). The kernel is predicative and has no axioms by default
@@ -459,11 +369,14 @@ the two is further off and needs more mathematical maturity in Heather.
 Export is wanted more than import: it is how Heather shows it can be
 trusted.
 
-**Where it stands.** Nothing is translated. heather-coq formalizes Heather's
-*metatheory* (logical relation, decidable conversion, the extension rules),
-which is not proof export, but it is the reference for what each kernel rule
-means. The likely first fragment is proofs that never use the DeLaM code
-layers or `sEq`.
+**Where it stands.** The previous toolchain exported most library theorems to
+Lean, and that exporter was removed with it
+(`docs/library/export-fragment-design.md` §7 has its results). Today
+`heather wire` writes a file as kernel declarations, which two kernels in this
+repository can replay, and nothing translates them. `lean/k1` has the rules of
+the new kernel in Lean, with models. That shows the rules are consistent and
+isn't an export. The new kernel's language is smaller and closer to Lean's, so
+a new exporter should be simpler.
 
 **Milestone.** `export-fragment`
 ([heather-proof-export](../issues/heather-proof-export.md)).
@@ -501,8 +414,8 @@ being done for CPU code. That brings the floating point formalization,
 numerics proofs and ML proofs to automated proofs of kernel accuracy and to
 optimisation.
 
-**Where it stands.** Nothing yet. It needs `hih-program-logic` (or its GPU
-analogue), `math-float`, and the ML mathematics.
+**Where it stands.** Nothing yet. It needs a model of a GPU, as `lib/x86` is one
+of a processor, `math-float`, and the ML mathematics.
 
 **Milestone.** `gpu-model`
 ([gpu-kernel-model-design](../issues/gpu-kernel-model-design.md)).
@@ -513,7 +426,8 @@ analogue), `math-float`, and the ML mathematics.
 
 **Where it stands.** Nothing yet. Prior art to read before designing:
 functional translations such as Aeneas (Rust to Lean through MIR), and
-separation-logic approaches. It needs `hih-memory` and a program logic.
+separation-logic approaches. It needs the
+rules of `nc-ownership`.
 
 **Milestone.** `rust-design`
 ([rust-translation-design](../issues/rust-translation-design.md)).
@@ -536,9 +450,9 @@ Which fragment translates, and through what model, is the first question.
 ### Enabling areas (`language`, `kernel`, `infrastructure`)
 
 Most open issues live here: the elaborator, surface syntax, classes,
-inductives, diagnostics and lints (`language`); the kernel, DeLaM extensions,
-metatheory and conversion cost (`kernel`); the test suite, module images,
-caches and perf tooling (`infrastructure`). They keep their own roadmap
+inductives, diagnostics and lints (`language`); the kernel, its models,
+metatheory and conversion cost (`kernel`); the test suite, caches, editors, the
+web page and perf tooling (`infrastructure`). They keep their own roadmap
 issues ([frontend-roadmap](../issues/frontend-roadmap.md),
 [lint-roadmap](../issues/lint-roadmap.md),
 [perf-dashboard](../issues/perf-dashboard.md)). When a direction's milestone
@@ -549,8 +463,7 @@ the enabling areas' own, judged by what they unlock, are proposed in
 [enabling-area-directions](../issues/enabling-area-directions.md).
 
 `language` has two milestones of its own, both pulled by
-`hih-native-heather` and the tactics (`docs/native/compiler-milestones-proposal.md`
-§3, §6): `lang-sequencing`, one sequencing surface for any carrier and for
+`native-compiler` and the tactics: `lang-sequencing`, one sequencing surface for any carrier and for
 pure imperative code, and `lang-proof-modularity`, proofs that compose
 against interfaces rather than code.
 
@@ -585,19 +498,19 @@ submilestone.
 
 | lane | main footprint |
 |---|---|
-| Native code (`heather-in-heather`) | `crates/cli/src/native*`, `crates/elab/src/function_ir*`, `heather_emit.rs`, `lib/native/`, `lib/certgen/`, `lib/std/arch/`, `lib/std/os/` |
-| Tactics | `crates/elab/src/{omega,omega_cert,cutsat,ring,bv_omega,goal_combinators,relational_context}*`, `lib/std/tactic/`; later the meta layer |
-| Kernel model (`heather-in-heather`) | `lib/kernel_model/`; it reads `crates/kernel/src/eval/` and changes it at most in comments |
-| Interaction trees | `lib/std/itree/`; `crates/elab/src/inductive.rs` and the W lowering for `it-function-fields`, shared with `language` |
-| Mathematics | `lib/std/{num,algebra,relation,data}/`, `docs/showcase/` |
+| Native code (`heather-in-heather`) | `lib/native/`, `lib/x86/`, `docs/native/`. The parts of the design are separate folders or files, so several can go on at once |
+| Heather in Heather's own language (`hih-self`) | `lib/k1/`, `crates/k1-codegen/`, `crates/k1-corpus/tests/` |
+| Tactics | `crates/k1-tactics/`, `crates/k1-omega/`, `crates/elab-v2-arena/src/tactics*`, `lib/std/tactic/` |
+| Kernel model (`heather-in-heather`) | `lean/k1/`. It reads `crates/k1/` and `crates/k1-arena/` and doesn't change them |
+| Interaction trees | `lib/std/codata/`, `lib/std/sys/os/linux/` |
+| Mathematics | `lib/std/{num,algebra,order,analysis,float,topology,category}/` |
 | Export, ML, GPU, Rust, Lean | new crates or scripts and design notes; nearly disjoint from everything |
-| Kernel | `crates/kernel/` |
-| Language, infrastructure | `crates/elab` core (`lib.rs`, `expr.rs`, `unification.rs`, `traits.rs`), `crates/cli`, `scripts/` |
+| Kernel | `crates/k1/`, `crates/k1-arena/`, `crates/core-kernel/` |
+| Language, infrastructure | `crates/syntax-v2/`, `crates/elab-v2-arena/` core, `crates/k1-derive/`, `crates/k1-modules/`, `crates/k1-cli/`, `scripts/`, `web/`, `editors/` |
 
 Shared hotspots that every lane can touch, and where parallel rounds do
-collide: the elaborator core files above, `crates/elab/src/prelude.hthr`,
-the native support lists (`read_command.rs` SUPPORT/IMPORTS and the test
-lists), `CLAUDE.md`, and this file's log. Issue files are one per issue and
+collide: the elaborator's core files, `lib/std/core`, the tables of names in
+`crates/k1-tactics/src/names.rs`, `CLAUDE.md`, and this file's log. Issue files are one per issue and
 merge cleanly. The suite's CPU rails are per process, so parallel agents on
 separate machines do not slow each other's tests.
 
@@ -723,3 +636,4 @@ separate machines do not slow each other's tests.
 - 2026-11-25: `p3109-projection` most of the way: saturation as a parameter, the unsigned projection, round to odd and the three stochastic variants (faithful), and Fast2Sum's exact overflow error landed (`docs/library/float-p3109-design.md` §6); open until round to odd and stochastic rounding go through the saturation modes and round to odd's exactness theorem lands.
 - 2026-11-25: `p3109-projection` done: round to odd's exactness inside the range (`round_odd_even_exact`) and round to odd and the stochastic variants through the saturation modes (`project_odd`, `project_sr_a/b/c`) landed (`docs/library/float-p3109-design.md` §6). The double-rounding theorem is `issues/float-double-rounding.md`; stochastic rounding's expectations stay with `issues/float-stochastic-rounding.md`.
 - 2026-11-25: `p3109-encoding` done, and with it `float-p3109`: `decode` is a bijection from the `2^K` codes onto the data for every P3109 format, and every code point of 19 formats matches the working group's value tables (`docs/library/float-p3109-design.md` §7). Residue: `issues/float-project-infinite-inputs.md`, `issues/float-double-rounding.md`, `issues/float-stochastic-rounding.md`; codes as `BitVec(K)` stay with `float-bits`.
+- 2026-12-23: Brought up to date after the move to K1 (2026-12-21), with every open issue read ([the review](infrastructure/issue-review-2026-12.md)). Proposed, for Minus's review: `native-compiler` with `nc-machine` to `nc-itself`, which follow parts A to H of `docs/native/compiler-design.md` §16, and `hih-foreign-code` for proofs about another compiler's bytes. The old compiler's milestones (`hih-program-logic`, `hih-passes`, `hih-native-heather`, `nh-*` and others) are `moved` and say where. `hih-self` follows `docs/kernel/k1-self-hosting-plan.md`. `tac-in-heather` is open again, since its result was lost. The areas, their order and their tiers are unchanged.

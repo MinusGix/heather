@@ -1,7 +1,7 @@
 ---
 title: Recognize the same C loop after the compiler rearranges it
 reviewed: 2026-12-23
-milestone: [tac-general, hih-program-logic]
+milestone: [tac-general, hih-foreign-code]
 ---
 ## Done when
 You can give Heather two builds of the same byte search and reuse the proof. If one actually looks for the wrong byte, Heather can show an input where the answers differ.
