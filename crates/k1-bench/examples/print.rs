@@ -5,10 +5,12 @@
 //!
 //!   print <root> <cache> <file.hthr> <name>[,<name>…] [out]
 //!
+//! The modules are checked before. So the theorems come without their proofs here.
+//!
 //! With several names, `out` is a folder that gets a file for each of them.
 use heather_k1::{Fuel, Node, wire};
 use k1_arena::Arena;
-use heather_k1_bench::library::{LIMITS, files};
+use heather_k1_bench::library::{LIMITS, files, statements};
 use std::{fs, io::Write, path::Path, time::Instant};
 
 fn main() { heather_k1::nesting::deep(run) }
@@ -20,7 +22,7 @@ fn run() {
     let built = heather_k1_modules::build_files(Path::new(cache), &files).unwrap_or_else(|e| panic!("{e}"));
     let linked = built.link(files.iter().map(|f| f.name.as_str())).unwrap();
     let limits = wire::Limits { nodes: 16_000_000, elements: 32_000_000, offsets: 16_000_000, ..LIMITS };
-    let mut kernel = Arena::from_wire(&wire::encode(&linked.decls).unwrap(), limits, true).unwrap();
+    let mut kernel = Arena::from_wire(&statements(&linked.decls), limits, true).unwrap();
     let names: Vec<&str> = name.split(',').collect();
     for name in &names {
         let symbol = built.resolve(&files.last().unwrap().name, name).unwrap().expect("no such name");

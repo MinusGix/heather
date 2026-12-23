@@ -1,0 +1,83 @@
+// The small pieces that optimizations are made of: what can be known about one
+// value, what an operation's result is like, and other ways to compute it.
+// docs/native/compiler-design.md, section 9, explains them.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import self::terms;
+
+namespace Native {
+    // If it is known, it is this.
+    fn Agrees<A>(known: Option<A>, v: A) → Sort {
+        match known {
+            None => Unit,
+            Some(w) => v == w
+        }
+    }
+
+    // Something that can be known about a single value.
+    record Property {
+        About: Ty → Sort,
+        Is: (t: Ty) → About(t) → Val(t) → Sort,
+        unknown: (t: Ty) → About(t),
+        unknown_right: (t: Ty) → (v: Val(t)) → Is(t, unknown(t), v),
+        // Two things known about the same value.
+        both: (t: Ty) → About(t) → About(t) → About(t),
+        both_right: (t: Ty) → (a, b: About(t)) → (v: Val(t)) → Is(t, a, v) → Is(t, b, v) → Is(t, both(t, a, b), v),
+        // The value, where only one is left.
+        only: (t: Ty) → About(t) → Option<Val(t)>,
+        only_right: (t: Ty) → (a: About(t)) → (v: Val(t)) → Is(t, a, v) → Agrees(only(t, a), v),
+        // All that can be known about a value that is written out.
+        exactly: (t: Ty) → Val(t) → About(t),
+        exactly_right: (t: Ty) → (v: Val(t)) → Is(t, exactly(t, v), v),
+        // Whether the first says more than the second. Nothing depends on it.
+        more: (t: Ty) → About(t) → About(t) → Bool
+    }
+
+    // What is known about several values.
+    fn Each(p: Property, us: List<Ty>) → Sort {
+        match us {
+            Nil => Unit,
+            Cons(u, _) with (ih) => Pair<p.About(u), ih>
+        }
+    }
+
+    fn EachIs(p: Property, us: List<Ty>) → Each(p, us) → Vals(us) → Sort {
+        match us {
+            Nil => |_, _| Unit,
+            Cons(u, _) with (ih) => |k, v| Pair<p.Is(u, k.fst, v.fst), ih(k.snd, v.snd)>
+        }
+    }
+
+    // What an operation's result is like, given what its arguments are like, and
+    // what its arguments are like, given what its result is like.
+    record Derivation(p: Property) {
+        result: (o: Op) → Each(p, takes(o)) → p.About(gives(o)),
+        result_right: (o: Op) → (k: Each(p, takes(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → Fine(o)(v) → p.Is(gives(o), result(o, k), compute(o)(v)),
+        tells: (o: Op) → Each(p, takes(o)) → p.About(gives(o)) → Each(p, takes(o)),
+        tells_right: (o: Op) → (k: Each(p, takes(o))) → (r: p.About(gives(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → p.Is(gives(o), r, compute(o)(v)) → EachIs(p, takes(o), tells(o, k, r), v)
+    }
+
+    // The new expression is allowed wherever the old one was, and gives the same.
+    fn Replaces({ vars: List<Ty> }, { t: Ty }, old, new: Terms(vars, [t]), v: Vals(vars)) → Sort { Allowed(old, v) → Pair<Allowed(new, v), worth(new, v) == worth(old, v)> }
+
+    record Instead(p: Property, vars: List<Ty>, t: Ty, old: Terms(vars, [t]), k: Each(p, vars)) {
+        new: Terms(vars, [t]),
+        right: (v: Vals(vars)) → EachIs(p, vars, k, v) → Replaces(old, new, v)
+    }
+
+    // The same value, computed in another way. `old` is found wherever the
+    // operations match, whatever its variables stand for. `new` can depend on what is
+    // known about them, or say that it isn't enough.
+    record Rule(p: Property) {
+        vars: List<Ty>,
+        top: Op,
+        args: Terms(vars, takes(top)),
+        new: (k: Each(p, vars)) → Option<Instead(p, vars, gives(top), Terms::op(top, Nil, args, Terms::none), k)>
+    }
+}
