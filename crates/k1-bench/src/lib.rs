@@ -85,6 +85,10 @@ pub const CASES: &[Case] = &[
     Case { import: "std/tactic/bv_decide.hthr", ..case("bv_decide", 4, |n|
         format!("theorem t(x, y: BitVec({n})): BitVec::add(x, y) == BitVec::add(y, x) {{ by bv_decide }}")) },
     case("evaluated recursion", 100, |n| format!("fn twice(n: Nat) → Nat {{ match n {{ Zero => 0, Succ(m) => Succ(Succ(twice(m))) }} }}\ntheorem t: twice({n}) == {} {{ Refl() }}", 2 * n)),
+    // Each number is one more than the one before, and two comparisons read it.
+    Case { import: "std/data/list/list.hthr", ..case("numbers of a range", 50, |n| format!("fn from(x, n: Nat) → List<Nat> {{ match n generalizing (x) {{ Zero => Nil, Succ(m) => Cons(x, from(Succ(x), m)) }} }}
+fn below(xs: List<Nat>) → Bool {{ match xs {{ Nil => true, Cons(x, ys) => leb(x, {n}) && leb(x, {n}) && below(ys) }} }}
+theorem t: below(from(0, {n})) == true {{ Refl() }}")) },
     case("nested calls", 20, |n| format!("fn f(x: Nat) → Nat {{ {}x{} }}", "Succ(".repeat(n), ")".repeat(n))),
     case("number patterns", 10, |n| format!("fn code(x: Nat) → Nat {{ match x {{ {}, _ => 0 }} }}", join(n, ", ", |i| format!("{i} => {}", n - i)))),
     case("nested patterns", 4, |n| format!("fn deep(x: Nat) → Nat {{ match x {{ {}, _ => 0 }} }}",

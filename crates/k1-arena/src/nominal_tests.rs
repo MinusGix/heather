@@ -1054,6 +1054,14 @@ fn paired_countdown_matches_unbatched_successors() {
     assert_eq!(env.whnf(0, &different, GAS), Ok(lit(2)));
     let open = compare(lit(3), var(0), ih.clone());
     env.open_head(nat(), open);
+    // A number made one successor at a time, as in a range, is added up once.
+    let add = |a, b| ElimNat(lam(nat(), nat()), b, lam(nat(), lam(nat(), succ(var(0)))), a).expr();
+    let sum = (0..50).fold(lit(7), |sum, _| add(compare(var(0), var(0), ih.clone()), sum));
+    let many = lam(nat(), sum).app((0..200).fold(lit(0), |n, _| succ(n)));
+    for db in &mut env.1 {
+        let e = db.import(&many).unwrap();
+        assert_eq!(db.transaction(0, 5000, |c| { let e = head(c, e)?; c.db.export(e) }), Ok(lit(7)));
+    }
     let huge = compare(lit(u64::MAX), lit(u64::MAX), ih);
     assert_eq!(env.whnf(0, &huge, 100), Err(Error::Fuel));
     // The fast kernel walks both down in one step.

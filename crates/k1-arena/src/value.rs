@@ -763,14 +763,15 @@ impl Checker<'_> {
                         return Ok(Return(self.sum(n, base)?));
                     }
                     if let Some(&Frame::Arg(y)) = stack.last() && self.db.paired_step(step) {
-                        let Some(m) = self.vm.known(y) else {
+                        if self.vm.known(y).is_none() {
                             // The step demands it next in any case.
                             stack.push(Frame::Elim(tag, xs));
                             stack.push(Frame::Then(xs[3]));
                             return Ok(Force(y));
-                        };
+                        }
                         // Skip to the end of the shorter.
-                        if let Some((m, other)) = self.vm.split(m) && m != ZERO {
+                        let (n, rest) = self.gathered(xs[3])?.unwrap_or((n, rest));
+                        if let Some((m, other)) = self.gathered(y)? && m != ZERO {
                             let k = if self.compare(n, m)?.is_lt() { n } else { m };
                             let (n, m) = (self.minus(n, k)?, self.minus(m, k)?);
                             let (x, y) = (self.vm.joined(n, rest)?, self.vm.joined(m, other)?);
@@ -790,6 +791,24 @@ impl Checker<'_> {
         stack.push(Frame::Arg(ih));
         stack.push(Frame::Arg(pred));
         Ok(Force(xs[2]))
+    }
+
+    /// A number as far as it is worked out: how many successors, and of what.
+    /// The sum is remembered. In `range(256)` each number is one more than the
+    /// one before, so otherwise a comparison counts down one by one, every time.
+    fn gathered(&mut self, x: T) -> Result<Option<(Num, Option<T>)>> {
+        let split = |vm: &Values, x| vm.known(x).and_then(|v| vm.split(v));
+        let Some((first, mut rest)) = split(&self.vm, x) else { return Ok(None) };
+        let mut n = first;
+        while let Some(y) = rest && let Some((m, next)) = split(&self.vm, y) {
+            self.f.tick()?;
+            (n, rest) = (self.plus(n, m)?, next);
+        }
+        if n != first {
+            let sum = self.vm.value(match rest { Some(y) => Val::Plus(n, y), None => Val::Lit(n) })?;
+            self.vm.replace(x, sum);
+        }
+        Ok(Some((n, rest)))
     }
 
     /// Arithmetic on large numbers pays by size before computing.
