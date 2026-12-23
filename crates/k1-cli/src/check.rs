@@ -1,8 +1,14 @@
 use heather_k1::hash::HashSet;
-use super::{Args, Workspace, check_output, files, ms, publish_wire};
+use super::{Args, Workspace, check_output, files, ms, project::{self, Work}, publish_wire};
 use heather_k1::wire;
 use heather_trace as trace;
 use std::{collections::BTreeMap, fs, path::Path, time::Instant};
+
+/// Declarations, and the files they are in.
+#[derive(Default)]
+struct Count { declarations: usize, files: usize }
+
+fn number(n: usize, what: &str) -> String { format!("{n} {what}{}", if n == 1 { "" } else { "s" }) }
 
 pub fn run(args: &Args, out: Option<&str>) -> Result<(), String> {
     let profile = args.get("--profile");
@@ -24,30 +30,25 @@ pub fn run(args: &Args, out: Option<&str>) -> Result<(), String> {
 
 fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
     let start = Instant::now();
-    let paths = args.files()?;
+    let work = project::work(args)?;
+    let paths: Vec<_> = work.iter().flat_map(|work| &work.files).cloned().collect();
     if out.is_some() && paths.len() != 1 {
         return Err("--wire-out requires exactly one input file".into());
     }
-    let root = args.get("--root").map(Path::new);
     let cache = args.get("--cache").map(Path::new);
+    // Shared by all files that are in no project.
     let workspace = Workspace::new(cache)?;
+    let cached = cache.is_some() || work.iter().any(|work| work.project.is_some());
     let mut seen = HashSet::default();
     let mut axioms = Vec::new();
-    let (mut count, mut hits, mut misses) = (0, 0, 0);
+    let (mut own, mut library) = (Count::default(), Count::default());
+    let (mut hits, mut misses) = (0, 0);
     let json = args.has("--json");
-    // Under one root a file has the same name in every input, so the inputs
-    // are checked together. Each list has imports before their users.
+    // Within a project a file has one name, so its files are checked
+    // together. Each list has imports before their users.
     let reading = trace::phase("read files");
-    let mut graphs: Vec<(&String, Vec<files::Source>)> = Vec::new();
-    if let (Some(root), Some(first)) = (root, paths.first()) {
-        let entries: Vec<_> = paths.iter().map(Path::new).collect();
-        graphs.push((first, files::discover_all(&entries, root)?))
-    } else {
-        for path in &paths {
-            let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-            graphs.push((path, files::discover(path.as_ref(), root, source)?))
-        }
-    }
+    let mut graphs: Vec<(&Work, Vec<files::Source>)> = Vec::new();
+    for work in &work { graphs.push((work, work.sources()?)) }
     drop(reading);
     if let Some(name) = args.get("--watch") {
         let [path] = &paths[..] else { return Err("--watch requires exactly one input file".into()) };
@@ -58,7 +59,10 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
         if args.get("--profile").is_none() { return Err("--watch requires --profile".into()) }
         trace::watch(&file.name, name)
     }
-    for (path, files) in graphs {
+    for (work, files) in graphs {
+        let path = &work.files[0];
+        let kept = work.cache().filter(|_| cache.is_none()).map(|dir| Workspace::new(Some(&dir))).transpose()?;
+        let workspace = kept.as_ref().unwrap_or(&workspace);
         if let Some(out) = out {
             check_output(out, files.iter().map(|f| f.path.as_path()))?
         }
@@ -71,7 +75,7 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
         }
         for file in &files {
             if seen.insert(file.path.clone()) {
-                if cache.is_some() {
+                if cached {
                     if build.checked.contains(&file.name) {
                         misses += 1
                     } else {
@@ -79,7 +83,9 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
                     }
                 }
                 let declared = &build.declared[&file.name];
-                count += declared.count;
+                let count = if work.roots.in_library(&file.path) { &mut library } else { &mut own };
+                count.declarations += declared.count;
+                count.files += 1;
                 axioms.extend(declared.axioms.iter().cloned());
             }
         }
@@ -98,6 +104,7 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
         }
     }
     let files = seen.len();
+    let count = own.declarations + library.declarations;
     if json {
         println!(
             r#"{{"checked_decls":{count},"files":{files},"cache_hits":{hits},"cache_misses":{misses},"axioms":{},"elapsed_ms":{:.3}}}"#,
@@ -105,16 +112,20 @@ fn check(args: &Args, out: Option<&str>) -> Result<(), String> {
             ms(start)
         );
     } else {
-        let label = if paths.len() == 1 {
-            paths[0].clone()
-        } else {
-            format!("{} inputs", paths.len())
+        let label = match (&work[..], &paths[..]) {
+            ([Work { project: Some(project), .. }], _) if args.paths.is_empty() => project.name.clone(),
+            (_, [path]) => path.clone(),
+            _ => format!("{} inputs", paths.len()),
+        };
+        let of_library = if library.files == 0 { String::new() } else {
+            format!(", and {} in {} of the library", library.declarations, number(library.files, "file"))
         };
         println!(
-            "{label}: checked {count} declarations in {files} files ({:.2} ms)",
+            "{label}: checked {} in {}{of_library} ({:.2} ms)",
+            number(own.declarations, "declaration"), number(own.files, "file"),
             ms(start)
         );
-        if cache.is_some() {
+        if cached {
             println!("cache: {hits} hits, {misses} misses")
         }
         if !axioms.is_empty() {

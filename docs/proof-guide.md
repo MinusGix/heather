@@ -7,7 +7,7 @@ Start with [Getting started](../book/src/getting-started.md) and the files in
 file for arithmetic and check it from the repository root:
 
 ```sh
-target/release/heather check --root lib --cache target/k1-cache --deny-axioms examples/first-steps/sums.hthr
+target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 ```
 
 - `Refl()` proves an equality whose sides compute to the same value. Nat `*`

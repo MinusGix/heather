@@ -19,19 +19,20 @@ From a checkout:
 ```sh
 cargo build --release -p heather-k1-cli
 target/release/heather check examples/first-steps/add.hthr
-target/release/heather check --root lib --cache target/k1-cache --deny-axioms lib/std/num.hthr
+target/release/heather check --deny-axioms lib/std/num.hthr
 ```
 
 The first check covers a small [program and its proofs](examples/first-steps/add.hthr).
-The second covers the [numeric library](lib/std/num.hthr). It takes longer the
-first time, and `--cache` keeps the result.
+The second covers the [numeric library](lib/std/num.hthr).
+`heather new hello` starts [a project of your own](book/src/getting-started.md#a-project-of-your-own)
+anywhere, with a function and a proof about it.
 
 Continue with [Getting started](book/src/getting-started.md), which writes a
 proof, finds a mistake with `omega` and calls a Heather function from C.
 [examples/first-steps](examples/first-steps) has the files. Most other
 [examples](examples/README.md) need the previous toolchain.
 
-The library is [`lib/std`](lib/std), imported with `--root lib`. Start with
+The library is [`lib/std`](lib/std), and every file can import it. Start with
 [core](lib/std/core.hthr), [num](lib/std/num.hthr), [data](lib/std/data.hthr)
 and [tactic](lib/std/tactic.hthr). `heather --help` describes the commands and
 the [CLI guide](crates/k1-cli/README.md) has more detail. `scripts/test` runs

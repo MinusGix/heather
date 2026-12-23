@@ -7,7 +7,7 @@
 walks through it. Run from the repository root:
 
 ```sh
-target/release/heather check --root lib --cache target/k1-cache examples/first-steps/sums.hthr
+target/release/heather check examples/first-steps/sums.hthr
 ```
 
 | File | Shows |

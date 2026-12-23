@@ -6,10 +6,12 @@ From the repository root, build the checker and check a file:
 ```console
 $ cargo build --release -p heather-k1-cli
 $ target/release/heather check examples/first-steps/add.hthr
-examples/first-steps/add.hthr: checked 4 declarations in 1 files (1.93 ms)
+examples/first-steps/add.hthr: checked 4 declarations in 1 file (1.93 ms)
 ```
 
 `heather --help` lists the commands, and `heather check --help` the options.
+This page uses the files of the repository. To write your own, start
+[a project](#a-project-of-your-own).
 
 ## A first file
 
@@ -55,10 +57,9 @@ functions and structs.
 
 ## Using the library
 
-`import std::num;` loads arithmetic on numbers. `--root lib` tells Heather
-where `std` is, and `--cache` keeps checked modules, so only the first run
-has to check the library. `omega` proves linear arithmetic from the
-hypotheses in scope. Here one is missing:
+`import std::num;` loads arithmetic on numbers. Every file can import `std`,
+wherever the file is. `omega` proves linear arithmetic from the hypotheses in
+scope. Here one is missing:
 
 ```heather
 import std::num;
@@ -73,7 +74,7 @@ theorem middle_is_inside(lo, hi, mid: Nat, h: 2 * mid <= lo + hi): mid <= hi {
 The error gives numbers that satisfy the hypotheses but not the goal:
 
 ```console
-$ target/release/heather check --root lib --cache target/k1-cache examples/first-steps/omega_broken.hthr
+$ target/release/heather check examples/first-steps/omega_broken.hthr
 examples/first-steps/omega_broken.hthr:6:5: error: omega: counterexample to mid <= hi [mid = 1, hi = 0, lo = 2]
     by omega
     ^^^^^^^^
@@ -82,14 +83,14 @@ examples/first-steps/omega_broken.hthr:6:5: error: omega: counterexample to mid 
 With `ordered: lo <= hi` as a hypothesis, it checks:
 
 ```console
-$ target/release/heather check --root lib --cache target/k1-cache examples/first-steps/omega_fixed.hthr
+$ target/release/heather check examples/first-steps/omega_fixed.hthr
 ```
 
 While writing a proof, put `?goal` where you are stuck. Heather prints what
 is left to prove and what you can use:
 
 ```console
-$ target/release/heather check --root lib --cache target/k1-cache examples/first-steps/hole.hthr
+$ target/release/heather check examples/first-steps/hole.hthr
 examples/first-steps/hole.hthr:5:5: error: unsolved hole `?goal`
     ?goal
     ^^^^^
@@ -104,16 +105,16 @@ context:
 is a longer proof. It shows that twice 0 + 1 + … + n is n(n + 1).
 
 ```console
-$ target/release/heather check --root lib --cache target/k1-cache examples/first-steps/sums.hthr
+$ target/release/heather check examples/first-steps/sums.hthr
 ```
 
 ## Imports and names
 
 Imports come before every declaration. A module is a `.hthr` file, named by
-its path below `--root`: `import std::num;` reads `lib/std/num.hthr`. Without
-`--root`, paths start from the directory of the file being checked.
-`self::helper` is a file next to the importing one, and `super::helper` is
-one directory up.
+its path. `std::num` is `std/num.hthr` in Heather's library. In a project,
+`shapes::circle` is `src/shapes/circle.hthr`. For a file that is in no project,
+paths start from its own directory. `self::helper` is a file next to the
+importing one, and `super::helper` is one directory up.
 
 An import makes the module's declarations available by name. If two imported
 modules declare the same name, using that name is an error that lists both.
@@ -147,3 +148,40 @@ $ target/release/heather fmt --check lib/std/core.hthr
 `fmt` prints the formatted file, and `fmt --write` replaces it. The repository
 contains a Zed extension under `editors/zed`. Comments begin with `//` and
 continue to the end of the line.
+
+## A project of your own
+
+Let your shell find `heather`, leave the repository, and make a project:
+
+```console
+$ export PATH="$PWD/target/release:$PATH"
+$ cd ..
+$ heather new hello
+Created hello. Next:
+
+  cd hello
+  heather check
+  heather run main::sum 10,20,12
+
+The program and its proof are in src/main.hthr.
+$ cd hello
+$ heather check
+$ heather run main::sum 10,20,12
+42
+```
+
+`src/main.hthr` has a function that adds up a list, and a theorem about it for
+all lists. Change either one, and `heather check` shows whether they still agree.
+It finds the project from any folder in it, checks every file under `src`, and
+keeps what it checked, so the next check is quick. `heather watch` checks again
+whenever you save. `heather init` makes a project of a folder you already have.
+
+`heather build` compiles the functions that `heather.toml` lists, for C:
+
+```console
+$ heather build
+wrote target/hello.o, target/hello.h (export sum)
+```
+
+A function can be proved correct and still be one that Heather can't compile yet,
+such as one that uses `*`. `heather build` and `heather run` say so.

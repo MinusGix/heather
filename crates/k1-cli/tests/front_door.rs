@@ -24,11 +24,12 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
-/// A checkout after `cargo build --release -p heather-k1-cli`.
+/// A checkout after `cargo build --release -p heather-k1-cli`, in a folder that
+/// has nothing else, since a reader leaves the checkout for a project.
 struct Checkout(PathBuf);
 impl Checkout {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("heather-front-door-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("heather-front-door-{}-{name}", std::process::id())).join("heather");
         for path in ["lib/std", "examples/first-steps", "examples/compiler-sketch", "book/src/examples", "web/worlds"] {
             copy(&Path::new(REPO).join(path), &dir.join(path));
         }
@@ -47,7 +48,7 @@ impl Checkout {
     }
 }
 impl Drop for Checkout {
-    fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    fn drop(&mut self) { let _ = fs::remove_dir_all(self.0.parent().unwrap()); }
 }
 
 /// Fenced blocks with one of these languages, in order.
@@ -95,12 +96,15 @@ fn documented_commands_work() {
     for doc in DOCS {
         let commands = commands(&read(doc));
         assert!(!commands.is_empty(), "{doc} shows no command");
+        // A reader stays in one shell, so these last for the rest of the page.
+        let mut before = String::new();
         for (command, shown) in commands {
             if command.starts_with("cargo ") {
                 assert_eq!(command, concat!("cargo build --release -p ", env!("CARGO_PKG_NAME")), "{doc}");
                 continue;
             }
-            let (ok, output) = checkout.run(&command);
+            let (ok, output) = checkout.run(&format!("{before}{command}"));
+            if command.starts_with("cd ") || command.starts_with("export ") { before += &command; before.push('\n') }
             assert_eq!(ok, !shown.contains(": error: "), "{doc}: {command}\n{output}");
             if !shown.is_empty() {
                 assert_eq!(stable(&output), stable(&shown), "{doc}: {command}");
