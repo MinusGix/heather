@@ -603,28 +603,28 @@ crates/elab/tests/warnings.rs	1102	05-tests	none	unread
 crates/elab/tests/x86_64.rs	933	05-tests	none	unread			
 crates/elab/tests/x86_64_byte_memory.rs	75	05-tests	none	unread			
 crates/elab/tests/x86_64_stack_runs.rs	21	05-tests	none	unread			
-crates/export/Cargo.toml	19	06-kernel-trust	none	unread			
-crates/export/prelude/Hx.lean	118	06-kernel-trust	none	unread			
-crates/export/prelude/Hx.v	134	06-kernel-trust	none	unread			
-crates/export/prelude/HxKernel.lean	142	06-kernel-trust	none	unread			
-crates/export/prelude/Import.lean	14	06-kernel-trust	none	unread			
-crates/export/prelude/Ndjson.lean	24	06-kernel-trust	none	unread			
-crates/export/probes/Definitional.lean	26	06-kernel-trust	none	unread			
-crates/export/probes/Definitional.v	17	06-kernel-trust	none	unread			
-crates/export/probes/WfBypass.v	49	06-kernel-trust	none	unread			
-crates/export/probes/WfNative.lean	45	06-kernel-trust	none	unread			
-crates/export/probes/WfPositivity.lean	9	06-kernel-trust	none	unread			
-crates/export/src/lib.rs	1943	06-kernel-trust	none	unread			
-crates/export/src/share.rs	349	06-kernel-trust	none	unread			
-crates/export/src/wf.rs	1008	06-kernel-trust	none	unread			
+crates/export/Cargo.toml	19	06-kernel-trust	none	compared	A	K-01	Lean/Coq/NDJSON proof exporter deleted with no K1 replacement
+crates/export/prelude/Hx.lean	118	06-kernel-trust	none	compared	A	K-01	Lean 4 export prelude removed
+crates/export/prelude/Hx.v	134	06-kernel-trust	none	compared	A	K-01	Rocq/Coq export prelude removed
+crates/export/prelude/HxKernel.lean	142	06-kernel-trust	none	compared	A	K-01	Lean 4 direct-kernel .hxk DAG importer removed
+crates/export/prelude/Import.lean	14	06-kernel-trust	none	compared	A	K-01	Lean 4 .hxk entrypoint removed; scripts/export-recheck still references it
+crates/export/prelude/Ndjson.lean	24	06-kernel-trust	none	compared	A	K-01	lean4export NDJSON dumper for third-party kernels removed
+crates/export/probes/Definitional.lean	26	06-kernel-trust	none	compared	A	K-01	Lean 4 definitional-equality probe removed
+crates/export/probes/Definitional.v	17	06-kernel-trust	none	compared	A	K-01	Rocq/Coq definitional-equality probe removed
+crates/export/probes/WfBypass.v	49	06-kernel-trust	none	compared	A	K-01	Rocq/Coq Wf guard bypass probe removed
+crates/export/probes/WfNative.lean	45	06-kernel-trust	none	compared	A	K-01	Lean 4 native Wf realization probe removed
+crates/export/probes/WfPositivity.lean	9	06-kernel-trust	none	compared	A	K-01	Lean 4 Wf positivity probe removed
+crates/export/src/lib.rs	1943	06-kernel-trust	none	compared	A	K-01	Target-neutral Hx translator & Lean/Coq/.hxk writers removed
+crates/export/src/share.rs	349	06-kernel-trust	none	compared	A	K-01	DAG subterm hoisting for Lean/Coq text export removed
+crates/export/src/wf.rs	1008	06-kernel-trust	none	compared	A	K-01	Native Lean/Coq inductive realization of Wf removed
 crates/export/tests/library_sweep.rs	188	05-tests	none	unread			
 crates/export/tests/library_wide.rs	76	05-tests	none	unread			
 crates/export/tests/nat_fragment.rs	117	05-tests	none	unread			
 crates/export/tests/support/mod.rs	20	05-tests	none	unread			
-crates/kernel-lib/Cargo.toml	35	06-kernel-trust	none	unread			
-crates/kernel/CLAUDE.md	15	06-kernel-trust	none	unread			
-crates/kernel/Cargo.toml	31	06-kernel-trust	none	unread			
-crates/kernel/DESIGN.md	1421	06-kernel-trust	none	unread			
+crates/kernel-lib/Cargo.toml	35	06-kernel-trust	crates/k1/Cargo.toml	compared	D	K-10	Opt-level-3 kernel shim crate retired with crates/kernel
+crates/kernel/CLAUDE.md	15	06-kernel-trust	none	compared	A	K-05,K-06	Legacy kernel guide (bounded Debug rule & SkipVerification notes not carried over)
+crates/kernel/Cargo.toml	31	06-kernel-trust	crates/k1/Cargo.toml	compared	D	K-06,K-10	Replaced by zero-dep k1 + k1-arena crates
+crates/kernel/DESIGN.md	1421	06-kernel-trust	docs/kernel/k1-spec.md	compared	D	K-10	DeLaM v0 kernel design replaced by k1-spec/k1-metatheory/trust-base
 crates/kernel/benches/baseline.tsv	681	09-performance	none	unread			
 crates/kernel/benches/kernel/fixtures/code.rs	193	09-performance	none	unread			
 crates/kernel/benches/kernel/fixtures/conv.rs	304	09-performance	none	unread			
@@ -640,43 +640,43 @@ crates/kernel/benches/kernel/fixtures/wf.rs	352	09-performance	none	unread
 crates/kernel/benches/kernel/harness.rs	677	09-performance	none	unread			
 crates/kernel/benches/kernel/main.rs	369	09-performance	none	unread			
 crates/kernel/benches/kernel/stack.rs	255	09-performance	none	unread			
-crates/kernel/src/bounds.rs	1495	06-kernel-trust	none	unread			
-crates/kernel/src/checks.rs	183	06-kernel-trust	none	unread			
-crates/kernel/src/conv.rs	5309	06-kernel-trust	none	unread			
-crates/kernel/src/conv/dom.rs	2333	06-kernel-trust	none	unread			
-crates/kernel/src/conv/dom/values.rs	2899	06-kernel-trust	none	unread			
-crates/kernel/src/conv/dom/values/closed_nat_depth_tests.rs	205	06-kernel-trust	none	unread			
-crates/kernel/src/conv/spelled_tests.rs	365	06-kernel-trust	none	unread			
-crates/kernel/src/eval.rs	4342	06-kernel-trust	none	unread			
-crates/kernel/src/eval/bits.rs	654	06-kernel-trust	none	unread			
-crates/kernel/src/eval/probe.rs	269	06-kernel-trust	none	unread			
-crates/kernel/src/eval/runs.rs	250	06-kernel-trust	none	unread			
-crates/kernel/src/eval/transduce.rs	2744	06-kernel-trust	none	unread			
-crates/kernel/src/eval/withheld.rs	241	06-kernel-trust	none	unread			
-crates/kernel/src/few_map.rs	146	06-kernel-trust	none	unread			
-crates/kernel/src/fmt.rs	815	06-kernel-trust	none	unread			
-crates/kernel/src/layer.rs	33	06-kernel-trust	none	unread			
-crates/kernel/src/level.rs	981	06-kernel-trust	none	unread			
-crates/kernel/src/lib.rs	30	06-kernel-trust	none	unread			
-crates/kernel/src/premises.rs	303	06-kernel-trust	none	unread			
-crates/kernel/src/rc.rs	454	06-kernel-trust	none	unread			
-crates/kernel/src/rec.rs	5740	06-kernel-trust	none	unread			
-crates/kernel/src/recording.rs	76	06-kernel-trust	none	unread			
-crates/kernel/src/reduce.rs	3284	06-kernel-trust	none	unread			
-crates/kernel/src/shape.rs	260	06-kernel-trust	none	unread			
-crates/kernel/src/stats.rs	415	06-kernel-trust	none	unread			
-crates/kernel/src/subst.rs	5584	06-kernel-trust	none	unread			
-crates/kernel/src/syntax_eq.rs	1079	06-kernel-trust	none	unread			
-crates/kernel/src/term.rs	4260	06-kernel-trust	none	unread			
-crates/kernel/src/typing.rs	6344	06-kernel-trust	none	unread			
-crates/kernel/src/typing/ity.rs	272	06-kernel-trust	none	unread			
-crates/kernel/src/unseal.rs	93	06-kernel-trust	none	unread			
-crates/kernel/src/value.rs	3834	06-kernel-trust	none	unread			
-crates/kernel/src/value/algebra.rs	816	06-kernel-trust	none	unread			
-crates/kernel/src/value/program.rs	1006	06-kernel-trust	none	unread			
-crates/kernel/src/value/shift.rs	791	06-kernel-trust	none	unread			
-crates/kernel/src/value/transducer.rs	892	06-kernel-trust	none	unread			
-crates/kernel/src/withheld.rs	113	06-kernel-trust	none	unread			
+crates/kernel/src/bounds.rs	1495	06-kernel-trust	crates/k1/src/expr.rs	compared	D	K-10	Replaced by loose_bvars on Expr/Node
+crates/kernel/src/checks.rs	183	06-kernel-trust	none	compared	C	K-06	Debug SkipVerification self-checks gone; replaced externally by differential/damage tests
+crates/kernel/src/conv.rs	5309	06-kernel-trust	crates/k1/src/check.rs	compared	D	K-10	DeLaM conversion replaced by K1 equal/rigid and k1-arena judge
+crates/kernel/src/conv/dom.rs	2333	06-kernel-trust	crates/k1/src/check.rs	compared	D	K-10	Generic Dom trait replaced by separate k1 and k1-arena checkers
+crates/kernel/src/conv/dom/values.rs	2899	06-kernel-trust	crates/k1-arena/src/judge.rs	compared	D	K-10	Replaced by k1-arena lazy value conversion
+crates/kernel/src/conv/dom/values/closed_nat_depth_tests.rs	205	06-kernel-trust	crates/k1/tests/depth.rs	compared	D	K-10	Replaced by K1 iterative Succ/depth tests
+crates/kernel/src/conv/spelled_tests.rs	365	06-kernel-trust	none	compared	D	K-10	Tarski El lockstep tests retired with Tarski split
+crates/kernel/src/eval.rs	4342	06-kernel-trust	crates/k1-arena/src/value.rs	compared	C	K-03,K-10	Replaced by k1-arena lazy VM; lost 2 GiB ARENA_BYTES_LIMIT byte cap (has row caps)
+crates/kernel/src/eval/bits.rs	654	06-kernel-trust	crates/k1-arena/src/words.rs	compared	D	K-10	Replaced by equation-justified WordType/WordOp
+crates/kernel/src/eval/probe.rs	269	06-kernel-trust	crates/k1-arena/src/fast.rs	compared	D	K-10	Heuristic Nat probe replaced by equation-justified shortcuts
+crates/kernel/src/eval/runs.rs	250	06-kernel-trust	crates/k1-arena/src/nat.rs	compared	D	K-10	Replaced by k1-arena Num/Total/fast ops
+crates/kernel/src/eval/transduce.rs	2744	06-kernel-trust	crates/k1-arena/src/words.rs	compared	D	K-10	Replaced by 8 equation-checked WordOps
+crates/kernel/src/eval/withheld.rs	241	06-kernel-trust	none	compared	D	K-07	Withheld closed-call gluing dropped per Decision #2 (zero kernel changes)
+crates/kernel/src/few_map.rs	146	06-kernel-trust	crates/k1-arena/src/arena.rs	compared	D	K-10	Replaced by RewriteMemo inline array
+crates/kernel/src/fmt.rs	815	06-kernel-trust	crates/k1/src/expr.rs	compared	A	K-05	Budget-bounded Debug (512 nodes, 64 depth) and write_exact lost on k1::Expr
+crates/kernel/src/layer.rs	33	06-kernel-trust	none	compared	D	K-10	DeLaM 4 layers intentionally removed
+crates/kernel/src/level.rs	981	06-kernel-trust	crates/k1/src/level.rs	compared	D	K-10	Replaced by canonical max-of-offsets LevelExpr (no Omega)
+crates/kernel/src/lib.rs	30	06-kernel-trust	crates/k1/src/lib.rs	compared	D	K-10	Replaced by k1 and k1-arena crate roots
+crates/kernel/src/premises.rs	303	06-kernel-trust	none	compared	D	K-10	Replaced by K1 iterative loops & nesting::deep
+crates/kernel/src/rc.rs	454	06-kernel-trust	crates/k1/src/expr.rs	compared	D	K-10	Replaced by Arc<Data> in k1 and flat 24B arena in k1-arena
+crates/kernel/src/rec.rs	5740	06-kernel-trust	none	compared	D	K-10	5,740-LOC 68-branch DeLaM code recursor permanently deleted
+crates/kernel/src/recording.rs	76	06-kernel-trust	none	compared	D	K-07	Thread-local unseal/withheld recorder retired
+crates/kernel/src/reduce.rs	3284	06-kernel-trust	crates/k1/src/reduce.rs	compared	D	K-10	Replaced by K1 CBN whnf/iota and k1-arena lazy evaluator
+crates/kernel/src/shape.rs	260	06-kernel-trust	crates/k1/src/expr.rs	compared	D	K-10	Replaced by Node::map and Tag::binds
+crates/kernel/src/stats.rs	415	06-kernel-trust	crates/k1-arena/src/tally.rs	compared	C	K-06	27 inert kernel counters replaced by opt-in tally unfold timer
+crates/kernel/src/subst.rs	5584	06-kernel-trust	crates/k1/src/expr.rs	compared	D	K-10	Three-namespace DeLaM subst replaced by Fuel::replace/levels
+crates/kernel/src/syntax_eq.rs	1079	06-kernel-trust	crates/k1/src/expr.rs	compared	D	K-10	Replaced by hash+ptr eq in k1 and interning in k1-arena
+crates/kernel/src/term.rs	4260	06-kernel-trust	crates/k1/src/nominal.rs	compared	C	K-08,K-10	Replaced by Russell Node + IndBlock + CoIndDecl; CoIndDecl lacks dependent/apomorphic M
+crates/kernel/src/typing.rs	6344	06-kernel-trust	crates/k1/src/check.rs	compared	C	K-06,K-09,K-10	Replaced by k1/k1-arena checkers; lost locate_refusal; active Class F slots.rs bug
+crates/kernel/src/typing/ity.rs	272	06-kernel-trust	none	compared	D	K-10	Deferred ITy for checked @-spellings retired
+crates/kernel/src/unseal.rs	93	06-kernel-trust	none	compared	A	K-07	Lazy sealed-proof unsealing removed with no explicit drop quote
+crates/kernel/src/value.rs	3834	06-kernel-trust	crates/k1-arena/src/value.rs	compared	C	K-03,K-10	Replaced by k1-arena Values tables (row caps, no byte cap)
+crates/kernel/src/value/algebra.rs	816	06-kernel-trust	crates/k1-arena/src/nat.rs	compared	D	K-10	Replaced by k1-arena nat.rs/fast.rs
+crates/kernel/src/value/program.rs	1006	06-kernel-trust	crates/k1-arena/src/value.rs	compared	D	K-10	Replaced by Num/Total big-int arithmetic
+crates/kernel/src/value/shift.rs	791	06-kernel-trust	none	compared	D	K-10	Outer L/Psi weakening retired with absolute Const
+crates/kernel/src/value/transducer.rs	892	06-kernel-trust	crates/k1-arena/src/words.rs	compared	D	K-10	Mealy transducer replaced by WordOp truth tables
+crates/kernel/src/withheld.rs	113	06-kernel-trust	none	compared	D	K-07	Withheld unfolding recorder dropped per Decision #2
 crates/kernel/tests/acc.rs	1084	05-tests	none	unread			
 crates/kernel/tests/bitvec_values.rs	756	05-tests	none	unread			
 crates/kernel/tests/ch05_06_lemmas.rs	753	05-tests	none	unread			
@@ -850,12 +850,12 @@ crates/linked/tests/sha512.rs	214	05-tests	none	unread
 crates/linked/tests/snapshot_order.rs	41	05-tests	none	unread			
 crates/linked/tests/spans.rs	748	05-tests	none	unread			
 crates/linked/tests/union_find.rs	202	05-tests	none	unread			
-crates/lsp/Cargo.toml	15	08-editors-web	none	unread			
-crates/lsp/src/code_actions.rs	344	08-editors-web	none	unread			
-crates/lsp/src/completions.rs	1051	08-editors-web	none	unread			
-crates/lsp/src/demand.rs	1329	08-editors-web	none	unread			
-crates/lsp/src/import_hover.rs	284	08-editors-web	none	unread			
-crates/lsp/src/main.rs	1478	08-editors-web	none	unread			
+crates/lsp/Cargo.toml	15	08-editors-web	none	compared	A	E-01	heather-lsp crate removed; design-only notes on origin/claude/editor
+crates/lsp/src/code_actions.rs	344	08-editors-web	none	compared	A	E-04	Unused-import LintFix quick-fixes removed
+crates/lsp/src/completions.rs	1051	08-editors-web	none	compared	A	E-03	MemberCatalog completions removed
+crates/lsp/src/demand.rs	1329	08-editors-web	crates/k1-modules/src/lazy.rs	compared	C	E-05	Read-only demand replay removed; partial Client::check in lazy.rs falls back to compile_full on error
+crates/lsp/src/import_hover.rs	284	08-editors-web	none	compared	A	E-04	ImportExplanation hover removed
+crates/lsp/src/main.rs	1478	08-editors-web	none	compared	A	E-01,E-02	JSON-RPC LSP server, overlays, symbols, hover, heather/goal, cancellation removed
 crates/lsp/tests/protocol.rs	1061	05-tests	none	unread			
 crates/numeral/Cargo.toml	13	01-language	none	unread			
 crates/numeral/src/lib.rs	272	01-language	none	unread			
@@ -887,36 +887,36 @@ crates/syntax/tests/record_universe_params.rs	29	05-tests	none	unread
 crates/syntax/tests/repeated_parameters.rs	81	05-tests	none	unread			
 crates/syntax/tests/result_propagation.rs	33	05-tests	none	unread			
 crates/syntax/tests/return_tuples.rs	114	05-tests	none	unread			
-crates/web/Cargo.toml	31	08-editors-web	none	unread			
-crates/web/src/exports.rs	137	08-editors-web	none	unread			
-crates/web/src/host.rs	249	08-editors-web	none	unread			
-crates/web/src/images.rs	184	08-editors-web	none	unread			
-crates/web/src/inventory.rs	281	08-editors-web	none	unread			
-crates/web/src/json.rs	99	08-editors-web	none	unread			
-crates/web/src/lib.rs	857	08-editors-web	none	unread			
-crates/web/src/world.rs	584	08-editors-web	none	unread			
+crates/web/Cargo.toml	31	08-editors-web	none	compared	A	E-06	heather-web wasm32-wasip1 crate removed
+crates/web/src/exports.rs	137	08-editors-web	none	compared	A	E-06	19 heather_* WASM exports removed
+crates/web/src/host.rs	249	08-editors-web	none	compared	A	E-06	Safe Rust WASM buffer host removed
+crates/web/src/images.rs	184	08-editors-web	none	compared	A	E-06	.hmi semantic image relocation/replay in WASM removed
+crates/web/src/inventory.rs	281	08-editors-web	none	compared	A	E-06	Per-level tutorial unlock inventory removed
+crates/web/src/json.rs	99	08-editors-web	none	compared	A	E-06	Zero-dep WASM JSON writer removed
+crates/web/src/lib.rs	857	08-editors-web	none	compared	A	E-02,E-06	In-memory Session, lazy manifest fetch, goal_at/type_at, check_level removed
+crates/web/src/world.rs	584	08-editors-web	none	compared	A	E-06	Tutorial world parser and anti-cheat word restriction checker removed
 crates/web/tests/info.rs	131	05-tests	none	unread			
 crates/web/tests/info_cost.rs	46	05-tests	none	unread			
 crates/web/tests/interrupt.rs	90	05-tests	none	unread			
 crates/web/tests/session.rs	173	05-tests	none	unread			
 crates/web/tests/worlds.rs	268	05-tests	none	unread			
-editors/vscode/.gitignore	2	08-editors-web	editors/vscode/.gitignore	unread			
-editors/vscode/.vscodeignore	2	08-editors-web	editors/vscode/.vscodeignore	unread			
-editors/vscode/README.md	34	08-editors-web	editors/vscode/README.md	unread			
-editors/vscode/language-configuration.json	40	08-editors-web	editors/vscode/language-configuration.json	unread			
-editors/vscode/package.json	37	08-editors-web	editors/vscode/package.json	unread			
-editors/vscode/syntaxes/heather.tmLanguage.json	307	08-editors-web	editors/vscode/syntaxes/heather.tmLanguage.json	unread			
-editors/zed/.gitignore	4	08-editors-web	editors/zed/.gitignore	unread			
-editors/zed/Cargo.toml	15	08-editors-web	editors/zed/Cargo.toml	unread			
-editors/zed/README.md	56	08-editors-web	editors/zed/README.md	unread			
-editors/zed/extension.toml	21	08-editors-web	editors/zed/extension.toml	unread			
-editors/zed/languages/heather/brackets.scm	4	08-editors-web	editors/zed/languages/heather/brackets.scm	unread			
-editors/zed/languages/heather/config.toml	12	08-editors-web	editors/zed/languages/heather/config.toml	unread			
-editors/zed/languages/heather/highlights.scm	110	08-editors-web	editors/zed/languages/heather/highlights.scm	unread			
-editors/zed/languages/heather/indents.scm	9	08-editors-web	editors/zed/languages/heather/indents.scm	unread			
-editors/zed/languages/heather/outline.scm	17	08-editors-web	editors/zed/languages/heather/outline.scm	unread			
-editors/zed/languages/heather/textobjects.scm	16	08-editors-web	editors/zed/languages/heather/textobjects.scm	unread			
-editors/zed/src/lib.rs	27	08-editors-web	editors/zed/src/lib.rs	unread			
+editors/vscode/.gitignore	2	08-editors-web	editors/vscode/.gitignore	compared		-	Unchanged; valid
+editors/vscode/.vscodeignore	2	08-editors-web	editors/vscode/.vscodeignore	compared		-	Unchanged; valid
+editors/vscode/README.md	34	08-editors-web	editors/vscode/README.md	compared	C	E-10	Unchanged; references drifted syntax-inventory.json
+editors/vscode/language-configuration.json	40	08-editors-web	editors/vscode/language-configuration.json	compared		-	Unchanged; valid
+editors/vscode/package.json	37	08-editors-web	editors/vscode/package.json	compared		-	Unchanged; syntax-only manifest
+editors/vscode/syntaxes/heather.tmLanguage.json	307	08-editors-web	editors/vscode/syntaxes/heather.tmLanguage.json	compared	C	E-10	Unchanged; misses 16 K1 keywords and keeps legacy codata/refl
+editors/zed/.gitignore	4	08-editors-web	editors/zed/.gitignore	compared		-	Unchanged; valid
+editors/zed/Cargo.toml	15	08-editors-web	editors/zed/Cargo.toml	compared	C	E-09	Unchanged; builds shim for deleted heather-lsp
+editors/zed/README.md	56	08-editors-web	editors/zed/README.md	compared	C	E-09,E-11	Unchanged; instructs cargo install --path crates/lsp and broken check-tree-sitter
+editors/zed/extension.toml	21	08-editors-web	editors/zed/extension.toml	compared	C	E-09	Unchanged; invokes deleted heather-lsp and pins stale pre-cutover tree-sitter rev
+editors/zed/languages/heather/brackets.scm	4	08-editors-web	editors/zed/languages/heather/brackets.scm	compared		-	Unchanged; valid
+editors/zed/languages/heather/config.toml	12	08-editors-web	editors/zed/languages/heather/config.toml	compared		-	Unchanged; valid
+editors/zed/languages/heather/highlights.scm	110	08-editors-web	editors/zed/languages/heather/highlights.scm	compared	C	E-10	Unchanged; misses 16 K1 keywords
+editors/zed/languages/heather/indents.scm	9	08-editors-web	editors/zed/languages/heather/indents.scm	compared	C	E-10	Unchanged; lacks K1 namespace/struct/coinductive block nodes
+editors/zed/languages/heather/outline.scm	17	08-editors-web	editors/zed/languages/heather/outline.scm	compared	C	E-10	Unchanged; omits K1 struct/coinductive/namespace
+editors/zed/languages/heather/textobjects.scm	16	08-editors-web	editors/zed/languages/heather/textobjects.scm	compared	C	E-10	Unchanged; omits K1 struct/coinductive
+editors/zed/src/lib.rs	27	08-editors-web	editors/zed/src/lib.rs	compared	C	E-09	Unchanged; searches for deleted heather-lsp
 examples/binary-search/README.md	135	10-native-programs	examples/binary-search/README.md	unread			
 examples/binary-search/main.c	53	10-native-programs	examples/binary-search/main.c	unread			
 examples/binary-search/search.hthr	102	10-native-programs	examples/binary-search/search.hthr	unread			
@@ -2988,28 +2988,28 @@ scripts/timings	359	11-docs-examples-scripts-ci	none	unread
 scripts/warm-release-cache	89	11-docs-examples-scripts-ci	scripts/warm-release-cache	unread			
 scripts/web-build	103	11-docs-examples-scripts-ci	scripts/web-build	unread			
 scripts/zed-dev-extension	86	11-docs-examples-scripts-ci	scripts/zed-dev-extension	unread			
-web/.gitignore	2	08-editors-web	web/.gitignore	unread			
-web/README.md	30	08-editors-web	web/README.md	unread			
-web/build.mjs	86	08-editors-web	web/build.mjs	unread			
-web/index.html	52	08-editors-web	web/index.html	unread			
-web/library-roots.txt	15	08-editors-web	web/library-roots.txt	unread			
-web/package-lock.json	656	08-editors-web	web/package-lock.json	unread			
-web/package.json	21	08-editors-web	web/package.json	unread			
-web/src/app.js	996	08-editors-web	web/src/app.js	unread			
-web/src/heather.js	367	08-editors-web	web/src/heather.js	unread			
-web/src/progress.js	84	08-editors-web	web/src/progress.js	unread			
-web/src/style.css	196	08-editors-web	web/src/style.css	unread			
-web/src/wasi.js	155	08-editors-web	web/src/wasi.js	unread			
-web/src/worker.js	84	08-editors-web	web/src/worker.js	unread			
-web/test/browser.mjs	230	08-editors-web	web/test/browser.mjs	unread			
-web/test/measure.mjs	61	08-editors-web	web/test/measure.mjs	unread			
-web/test/progress.mjs	70	08-editors-web	web/test/progress.mjs	unread			
-web/test/serve.mjs	47	08-editors-web	web/test/serve.mjs	unread			
-web/test/smoke.mjs	220	08-editors-web	web/test/smoke.mjs	unread			
-web/worlds/game.json	3	08-editors-web	web/worlds/game.json	unread			
-web/worlds/lists.hthr	154	08-editors-web	web/worlds/lists.hthr	unread			
-web/worlds/multiplication.hthr	149	08-editors-web	web/worlds/multiplication.hthr	unread			
-web/worlds/natural_numbers.hthr	136	08-editors-web	web/worlds/natural_numbers.hthr	unread			
-web/worlds/order.txt	7	08-editors-web	web/worlds/order.txt	unread			
-web/worlds/programs.hthr	171	08-editors-web	web/worlds/programs.hthr	unread			
-web/worlds/propositions.hthr	157	08-editors-web	web/worlds/propositions.hthr	unread			
+web/.gitignore	2	08-editors-web	web/.gitignore	compared		-	Unchanged; valid
+web/README.md	30	08-editors-web	web/README.md	compared	A	E-07,E-08	Unchanged; references deleted crates/web and broken scripts/web-build
+web/build.mjs	86	08-editors-web	web/build.mjs	compared	A	E-07	Unchanged; requires deleted heather.wasm
+web/index.html	52	08-editors-web	web/index.html	compared	A	E-07	Unchanged; shell for unbuildable web app
+web/library-roots.txt	15	08-editors-web	web/library-roots.txt	compared	A	E-07	Unchanged; 0/6 listed lib/std paths exist on master
+web/package-lock.json	656	08-editors-web	web/package-lock.json	compared	A	E-07	Unchanged; lockfile for unbuildable web shell
+web/package.json	21	08-editors-web	web/package.json	compared	A	E-07	Unchanged; scripts fail without crates/web WASM
+web/src/app.js	996	08-editors-web	web/src/app.js	compared	A	E-07,E-10	Unchanged; drives deleted WASM worker, uses legacy refl & stale syntax-inventory.json
+web/src/heather.js	367	08-editors-web	web/src/heather.js	compared	A	E-07	Unchanged; wraps 19 deleted WASM exports
+web/src/progress.js	84	08-editors-web	web/src/progress.js	compared		-	Unchanged; pure-JS gating logic still self-contained
+web/src/style.css	196	08-editors-web	web/src/style.css	compared	A	E-07	Unchanged; stylesheet for unbuildable web shell
+web/src/wasi.js	155	08-editors-web	web/src/wasi.js	compared	A	E-07	Unchanged; WASI shim for deleted heather.wasm
+web/src/worker.js	84	08-editors-web	web/src/worker.js	compared	A	E-07	Unchanged; loads deleted heather.wasm and web-bundle manifest
+web/test/browser.mjs	230	08-editors-web	web/test/browser.mjs	compared	A	E-07	Unchanged; blocked by missing heather.wasm
+web/test/measure.mjs	61	08-editors-web	web/test/measure.mjs	compared	A	E-07	Unchanged; blocked by missing heather.wasm
+web/test/progress.mjs	70	08-editors-web	web/test/progress.mjs	compared		-	Unchanged; standalone Node test for progress.js
+web/test/serve.mjs	47	08-editors-web	web/test/serve.mjs	compared	A	E-07	Unchanged; static server for unbuildable web/dist
+web/test/smoke.mjs	220	08-editors-web	web/test/smoke.mjs	compared	A	E-07	Unchanged; blocked by missing heather.wasm
+web/worlds/game.json	3	08-editors-web	web/worlds/game.json	compared		-	Unchanged; gating config
+web/worlds/lists.hthr	154	08-editors-web	web/worlds/lists.hthr	compared	C	E-08	Unchanged; fails on K1 (refl/sym/import) and unchecked
+web/worlds/multiplication.hthr	149	08-editors-web	web/worlds/multiplication.hthr	compared	C	E-08	Unchanged; fails on K1 (refl/import) and unchecked
+web/worlds/natural_numbers.hthr	136	08-editors-web	web/worlds/natural_numbers.hthr	compared	C	E-08	Unchanged; fails on K1 (refl/sym/rewrite stmt) and unchecked
+web/worlds/order.txt	7	08-editors-web	web/worlds/order.txt	compared		-	Unchanged; world DAG order
+web/worlds/programs.hthr	171	08-editors-web	web/worlds/programs.hthr	compared	C	E-08	Unchanged; fails on K1 (refl/import) and unchecked
+web/worlds/propositions.hthr	157	08-editors-web	web/worlds/propositions.hthr	compared	C	E-08	Unchanged; checks on K1 (self-contained) but unchecked and unplayable

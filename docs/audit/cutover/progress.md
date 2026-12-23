@@ -29,7 +29,7 @@ Not found on `origin`:
 | 5 | Tests | 1,191 | 266,788 | `05-tests.md` | pending | pending |
 | 6 | Kernel & trust | 55 | 64,309 | `06-kernel-trust.md` | pending | pending |
 | 7 | Commands | 52 | 58,652 | `07-commands.md` | pending | pending |
-| 8 | Editors & web | 56 | 11,785 | `08-editors-web.md` | pending | pending |
+| 8 | Editors & web | 56 | 11,785 | `08-editors-web.md` | **done** (56/56) | **done** (0 removed, 7 reclass, 12 conf) |
 | 9 | Performance | 132 | 342,093 | `09-performance.md` | pending | pending |
 | 10 | Native programs | 228 | 41,100 | `10-native-programs.md` | pending | pending |
 | 11 | Docs, examples, scripts & CI | 93 | 23,305 | `11-docs-examples-scripts-ci.md` | pending | pending |
