@@ -1,6 +1,6 @@
 // The instructions that the compiler uses. For each: what it does to the compiler's
 // machine, which processor instructions it is, and the proof that they do the same.
-// docs/native/compiler-design.md, section 12, explains it.
+// docs/native/compiler-design.md, section 10, explains it.
 import std::core;
 import std::core::bool::{ impossible_ft };
 import std::core::loop;

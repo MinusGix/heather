@@ -1,5 +1,5 @@
 // The code chosen for an operation gives a value that the new description shows.
-// docs/native/compiler-design.md, section 12, explains it.
+// docs/native/compiler-design.md, section 10, explains it.
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
@@ -313,13 +313,6 @@ namespace Native {
             asked(q) => λ at' below => turned(q)(Mach::mk(at', s.mem))(h(at', below)),
             held(a) => λ at' below => turned(ask_of(Desc::held(a)))(Mach::mk(at', s.mem))(ask_right(x, Desc::held(a), Mach::mk(at', s.mem), h(at', below), Refl())),
             _ => impossible_ft(is_)
-        }
-    }
-
-    theorem way_select<A>(b: Bool, x, y: A): way(b, x, y) = Bool::select(b, x, y) {
-        match b {
-            true => Refl(),
-            false => Refl()
         }
     }
 

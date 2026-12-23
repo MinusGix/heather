@@ -1,7 +1,7 @@
 // From the compiler's language to word code. Each value in scope has a description:
 // which words hold it, or what to compare to get it. Many operations need no
 // instruction, because the result can be described by the words that are there.
-// docs/native/compiler-design.md, section 12, explains it.
+// docs/native/compiler-design.md, section 10, explains it.
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;

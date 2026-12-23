@@ -1,7 +1,7 @@
 // Machine code before it has addresses: instructions one after another, and the
 // same few ways to go on that the compiler's own language has. This file knows
 // nothing about the instructions, so it serves any processor.
-// docs/native/compiler-design.md, section 12, explains it.
+// docs/native/compiler-design.md, section 10, explains it.
 import std::core;
 import std::core::loop;
 import std::num::nat;

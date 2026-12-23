@@ -1,7 +1,7 @@
 // Word code: the instructions are chosen, and the registers aren't yet. It works on
 // as many numbered 64-bit words as it likes. An operation says what it computes from
 // its operands, and `emit` which instructions do that once each operand has a place.
-// docs/native/compiler-design.md, section 12, explains it.
+// docs/native/compiler-design.md, section 10, explains it.
 import std::core;
 import std::core::bool::{ impossible_ft };
 import std::core::loop;

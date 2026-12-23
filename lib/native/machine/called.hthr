@@ -1,6 +1,6 @@
 // A routine as a whole, when it is called: it makes room on the stack, runs its flow,
 // gives the room back, and returns to the address that the caller left on the stack.
-// docs/native/compiler-design.md, section 12, explains it.
+// docs/native/compiler-design.md, section 10, explains it.
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;

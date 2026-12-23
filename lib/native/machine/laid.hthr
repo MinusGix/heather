@@ -2,7 +2,7 @@
 // each part follows the one before it, or a jump leads there. In which order the
 // parts come is open. `laid_runs` is the theorem that joins this stage to the next:
 // the processor gets to where `Ends` says, in a state that agrees.
-// docs/native/compiler-design.md, section 12, explains it.
+// docs/native/compiler-design.md, section 10, explains it.
 import std::core;
 import std::core::loop;
 import std::num::nat;

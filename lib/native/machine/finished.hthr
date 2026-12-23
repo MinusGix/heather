@@ -1,6 +1,6 @@
 // A routine whose plan passed the test does what its code says: called with arguments
 // in the places of the convention, it returns with the results in theirs.
-// docs/native/compiler-design.md, section 12, explains it.
+// docs/native/compiler-design.md, section 10, explains it.
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;

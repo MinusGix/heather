@@ -1,6 +1,6 @@
 // Every line of a routine is bytes that every 64-bit processor reads as its
 // instruction. A test says so, and the encoder's theorem says why that is enough.
-// docs/native/compiler-design.md, section 12, explains it.
+// docs/native/compiler-design.md, section 10, explains it.
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;

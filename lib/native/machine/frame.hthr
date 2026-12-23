@@ -1,7 +1,7 @@
 // The compiler's own machine for x86-64, and what a thread has when it is in one of
 // its states. The machine has numbered places for words: 0 to 14 are registers, and
 // from 15 on they are slots on the stack. The stack pointer isn't one of them.
-// docs/native/compiler-design.md, section 12, explains it.
+// docs/native/compiler-design.md, section 10, explains it.
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;

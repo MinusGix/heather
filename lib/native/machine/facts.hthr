@@ -283,8 +283,6 @@ namespace Native {
     }
 
     // ## Shifts
-    theorem count5(y: Bits(8), h: BitVec::unsigned_lt_bit(y, BitVec::ofNat(32)) = true): BitVec::resize(BitVec::resize(y, 5), 8) = y { by bv_decide }
-
     theorem count6(y: Bits(64), h: BitVec::unsigned_lt_bit(y, BitVec::ofNat(64)) = true): BitVec::resize(BitVec::resize(Act::low(Size::b8, y), 6), 64) = y { by bv_decide }
 
     theorem count16(y: Bits(64), h: BitVec::unsigned_lt_bit(Act::low(Size::b16, y), BitVec::ofNat(16)) = true): BitVec::resize(BitVec::resize(Act::low(Size::b8, y), 5), 16) = Act::low(Size::b16, y) { by bv_decide }

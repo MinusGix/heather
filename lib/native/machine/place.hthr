@@ -1,6 +1,6 @@
 // Where each part of the code goes, and the jumps between the parts. The theorem at
 // the end says that the parts are then joined as `Laid` wants.
-// docs/native/compiler-design.md, section 12, explains it.
+// docs/native/compiler-design.md, section 10, explains it.
 import std::core;
 import std::core::bool::{ impossible_ft };
 import std::core::loop;

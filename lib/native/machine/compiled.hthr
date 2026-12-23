@@ -1,5 +1,5 @@
 // From a program of the compiler's language to bytes, and the theorem about them.
-// docs/native/compiler-design.md, section 12, explains it.
+// docs/native/compiler-design.md, section 10, explains it.
 import std::core;
 import std::core::loop;
 import std::num::nat;

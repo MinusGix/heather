@@ -1,5 +1,5 @@
 // The word code for whole code: it leaves where the code does, with the same values.
-// docs/native/compiler-design.md, section 12, explains it.
+// docs/native/compiler-design.md, section 10, explains it.
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;

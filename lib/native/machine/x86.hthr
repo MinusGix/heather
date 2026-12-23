@@ -1,6 +1,6 @@
 // The compiler's machine written for the processor: the lines of each instruction,
 // and the theorem that a flow whose lines are in memory runs there as it should.
-// docs/native/compiler-design.md, section 12, explains it.
+// docs/native/compiler-design.md, section 10, explains it.
 import std::core;
 import std::core::loop;
 import std::num::nat;
