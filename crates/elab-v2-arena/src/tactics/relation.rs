@@ -26,14 +26,19 @@ type Typed = (Local, Local);
 /// A ring, and what is known about the terms seen so far.
 pub(super) struct Reader {
     carrier: Local, ring: Typed, relation: Local,
-    /// `+`, `*`, `-` of one argument, and the function from `Int`.
-    operations: [Local; 4],
+    /// `+`, `*`, `-` of one argument, and the functions from `Int` and `Nat`.
+    operations: [Local; 5],
     zero: Local, one: Local,
     pub atoms: Vec<Local>,
     /// Whether to look inside definitions for operations.
     pub unfold: bool,
+    /// Whether to count `K.of_nat(n + 1)` as `K.of_nat(n) + 1`, when only the
+    /// polynomial matters. Otherwise it is an atom, and the equation is in `known`.
+    pub expand: bool,
     /// Which of the operations a function is, for those seen so far.
     seen: HashMap<Local, Option<usize>>,
+    /// What is known about atoms such as `K.of_nat(n + 1)`: a proof and its type.
+    pub known: Vec<Typed>,
 }
 
 /// An expression as the library sees it, and the polynomial that it is.
@@ -43,7 +48,8 @@ impl crate::Module {
     /// What `ring` takes from the library, for a driver that loads on demand.
     pub fn ring_names() -> impl Iterator<Item = String> {
         NAMES.iter().map(|name| format!("{HOME}::{name}"))
-            .chain([CLASS, OF_INT].map(|(home, name)| format!("{home}::{name}")))
+            .chain([CLASS, OF_INT, (OF_INT.0, "Semiring::of_nat_add"), (OF_INT.0, "Semiring::of_nat_mul"), (OF_INT.0, "Semiring::of_nat_one")]
+                .map(|(home, name)| format!("{home}::{name}")))
             .chain(["std::data::list::core::List", "std::num::int::Int"].map(str::to_owned))
     }
 }
@@ -73,6 +79,7 @@ impl Elab<'_, '_> {
     pub(super) fn unfolding<T>(&mut self, r: &mut Reader, f: impl FnOnce(&mut Self, &mut Reader) -> Result<T>) -> Option<T> {
         r.unfold = true;
         r.atoms.clear();
+        r.known.clear();
         let limit = (self.a.levels.fuel / 8).min(1 << 20);
         let kept = self.a.levels.fuel - limit;
         self.a.levels.fuel = limit;
@@ -108,6 +115,14 @@ impl Elab<'_, '_> {
                 let ty = self.format_local(ty, self.ctx.len());
                 return Err(err(format!("ring takes proofs of equations like the goal, and this proves `{ty}`")).at(arg.span))
             };
+            let ((x, p), (y, q)) = (self.read_ring(r, x, d)?, self.read_ring(r, y, d)?);
+            given.push((x, y, (h, ty), p.sub(&q).ok_or_else(large)?));
+        }
+        // Reading one can find more of them.
+        let mut next = 0;
+        while !goal.is_zero() && let Some(&(h, ty)) = r.known.get(next) {
+            next += 1;
+            let Some((_, x, y)) = self.sides(ty)? else { return Err(err("ring laws arity")) };
             let ((x, p), (y, q)) = (self.read_ring(r, x, d)?, self.read_ring(r, y, d)?);
             given.push((x, y, (h, ty), p.sub(&q).ok_or_else(large)?));
         }
@@ -238,7 +253,10 @@ impl Elab<'_, '_> {
         let S::Global(wanted, _) = self.a.head_args(class).0 else { return Err(err("ring laws arity")) };
         let part = self.a.inherited(self.module, ring.0, ring.1, |id, _| id == wanted)?.ok_or_else(|| err("expected a ring"))?.0;
         let of_int = self.a.put(S::App(f, part))?;
-        Ok(Some(Reader { carrier, ring, relation, operations: [add, mul, neg, of_int], zero, one, atoms: vec![], unfold: false, seen: HashMap::default() }))
+        let of_nat = self.class_field(ring, "of_nat")?.0;
+        let of_nat = self.a.whnf(self.module, of_nat, 0)?;
+        Ok(Some(Reader { carrier, ring, relation, operations: [add, mul, neg, of_int, of_nat], zero, one, atoms: vec![], unfold: false, expand: false,
+            seen: HashMap::default(), known: vec![] }))
     }
 
     /// Read a term as a ring expression.
@@ -261,6 +279,24 @@ impl Elab<'_, '_> {
                         return Ok((self.ring_node("RNeg", &[a])?, Poly::default().sub(&p).ok_or_else(large)?))
                     }
                     Some(3) if let Some(n) = self.integer(y)? => return Ok((self.ring_number(n)?, Poly::constant(n))),
+                    Some(4) => {
+                        let mut n = self.a.zonk(y)?;
+                        // `choose(0, 0)` is a number once it is computed.
+                        if r.unfold {
+                            let known = self.a.whnf(self.module, n, 0)?;
+                            if matches!(self.a.get(known), S::Lit(_) | S::Zero | S::Succ(_)) { n = known }
+                        }
+                        if let S::Lit(n) = self.a.get(n) && n > 1 { return Ok((self.ring_number(n.into())?, Poly::constant(n.into()))) }
+                        let law = self.number_law(r, n)?;
+                        if r.expand && let Some((_, ty)) = law {
+                            let Some((_, _, y)) = self.sides(ty)? else { return Err(err("ring laws arity")) };
+                            return self.read_ring(r, y, d + 1)
+                        }
+                        let atoms = r.atoms.len();
+                        let leaf = self.ring_leaf(r, t)?;
+                        if r.atoms.len() > atoms { r.known.extend(law); }
+                        return Ok(leaf)
+                    }
                     _ => {}
                 }
             }
@@ -275,6 +311,39 @@ impl Elab<'_, '_> {
             if self.same(t, number)? { return Ok((self.ring_number(n)?, Poly::constant(n))) }
         }
         self.ring_leaf(r, x)
+    }
+
+    /// What `K.of_nat(n)` is, by the shape of `n`.
+    fn number_law(&mut self, r: &Reader, n: Local) -> Result<Option<Typed>> {
+        let (S::Global(id, _), args) = self.a.head_args(n) else {
+            let (law, args) = match self.a.get(n) {
+                S::Succ(m) => ("of_nat_succ", vec![m]),
+                S::Zero | S::Lit(0) => ("of_nat_zero", vec![]),
+                S::Lit(1) => ("of_nat_one", vec![]),
+                _ => return Ok(None),
+            };
+            return self.semiring_law(r, law, &args).map(Some)
+        };
+        let Some(i) = [("+", "add"), ("*", "mul")].iter()
+            .position(|&(op, name)| self.module.arith_op(id) == Some(op) || self.module.library("std::num::nat", name) == Some(id)) else { return Ok(None) };
+        match i { 0 => self.semiring_law(r, "of_nat_add", &args).map(Some), 1 => self.semiring_law(r, "of_nat_mul", &args).map(Some), _ => Ok(None) }
+    }
+
+    fn semiring_law(&mut self, r: &Reader, name: &str, args: &[Local]) -> Result<Typed> {
+        let (mut f, mut ty) = if matches!(name, "of_nat_succ" | "of_nat_zero") { self.class_field(r.ring, name)? } else {
+            let (f, ty) = self.law_at((OF_INT.0, &format!("Semiring::{name}")), r.carrier)?;
+            let S::Pi(class, rest) = self.a.get(ty) else { return Err(err("ring laws arity")) };
+            let S::Global(wanted, _) = self.a.head_args(class).0 else { return Err(err("ring laws arity")) };
+            let part = self.a.inherited(self.module, r.ring.0, r.ring.1, |id, _| id == wanted)?.ok_or_else(|| err("expected a ring"))?.0;
+            (self.a.put(S::App(f, part))?, self.a.sub(rest, part)?)
+        };
+        for &x in args {
+            ty = self.a.whnf(self.module, ty, 0)?;
+            let S::Pi(_, rest) = self.a.get(ty) else { return Err(err("ring laws arity")) };
+            f = self.a.put(S::App(f, x))?;
+            ty = self.a.sub(rest, x)?;
+        }
+        Ok((f, self.a.beta(ty)?))
     }
 
     /// A recursion on a number, such as `x^(n + 1)`, taken one step further.

@@ -16,6 +16,9 @@ inst fn Nat::semiring → Semiring<Nat> {
         refl: λ n => Refl(),
         symm: λ m n h => sym(m, n, h),
         trans: λ m n k h g => trans(m, n, k, h, g),
+        of_nat: λ n => n,
+        of_nat_zero: Refl(),
+        of_nat_succ: λ n => by omega,
         add_congr: λ m m2 n n2 h g => by rw(h, g),
         add_assoc,
         add_comm,
@@ -55,7 +58,7 @@ namespace Semiring<K: Semiring> {
     // All of a row: the last term on the right is zero.
     theorem pascal_row(n: Nat, f: Nat → K): K.binomial(Succ(n), Succ(Succ(n)), f) ≈ K.binomial(n, Succ(n), λ i => f(Succ(i))) + K.binomial(n, Succ(n), f) {
         have none: K.of_nat(nat_choose(n, Succ(n))) = K.of_nat(0) := by rw(choose_eq_zero(n, Succ(n), le_refl(Succ(n))));
-        have last: K.of_nat(nat_choose(n, Succ(n))) * f(Succ(n)) ≈ 0 := K.trans(K.mul_congr(K.same_of_eq(none), K.refl(f(Succ(n)))), K.zero_mul(_));
+        have last: K.of_nat(nat_choose(n, Succ(n))) * f(Succ(n)) ≈ 0 := K.trans(K.mul_congr(K.trans(K.same_of_eq(none), K.of_nat_zero), K.refl(f(Succ(n)))), K.zero_mul(_));
         K.trans(K.pascal(n, Succ(n), f), K.add_congr(K.refl(_), K.trans(K.add_congr(K.refl(_), last), K.add_zero(_))))
     }
 }
@@ -100,17 +103,10 @@ theorem CommRing::newton<K: CommRing>(n: Nat, f: Nat → K): f(n) ≈ K.binomial
     }
 }
 
-theorem Nat::of_nat_eq(n: Nat): Semiring::of_nat<Nat>(n) = n {
-    match n {
-        0 => Refl(),
-        Succ(m) with (ih) => trans(Semiring::of_nat<Nat>(m) + 1, m + 1, Succ(m), by rw(ih), by omega),
-    }
-}
-
 theorem Nat::binomial_choose(a, b, n: Nat): Semiring::binomial<Nat>(a, Succ(n), λ i => nat_choose(b, sub(n, i))) = nat_choose(a + b, n) {
     match a generalizing (n) {
         0 => {
-            let f := λ(i: Nat) => mul(Semiring::of_nat<Nat>(nat_choose(0, i)), nat_choose(b, sub(n, i)));
+            let f := λ(i: Nat) => mul(nat_choose(0, i), nat_choose(b, sub(n, i)));
             let c := nat_choose(b, n);
             have none: Semiring::sum<Nat>(n, λ i => f(Succ(i))) = 0 := Semiring::sum_zero<Nat>(n, λ i _ => Refl());
             calc {

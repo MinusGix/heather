@@ -350,6 +350,14 @@ impl Elab<'_, '_> {
                     Say how to make it, as in `BitVec::ofNat({text})`")))
             }
         }
+        // A numeral from 2 up is the class's function from `Nat`, used at it.
+        if !matches!(n[..], [] | [1]) && let Some((f, ty)) = self.declared(declared::NUMERAL, t)? {
+            let n = self.a.number(n)?;
+            let n = self.a.put(n)?;
+            let (x, ty) = self.apply_declared(f, ty, &[n])?;
+            self.a.attempt(self.module, ty, t, true)?;
+            return self.a.beta(x).map(Some)
+        }
         if self.has_algebra() && matches!(text, "0" | "1") && self.a.is_ground(t)
             && let Some((v, ty)) = self.algebra_op(t, if text == "0" { "zero" } else { "one" })? {
             self.a.attempt(self.module, ty, t, true)?;

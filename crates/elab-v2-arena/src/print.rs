@@ -466,7 +466,11 @@ impl<'a> Printer<'a> {
         if let Some(found) = self.joined(t) { return found }
         if let Some(found) = self.element(t) { return found }
         if let Some(text) = self.counted(t) { return (ATOM, text) }
-        if let Some((op, args)) = self.operation(t)
+        if known && let Some((declared::NUMERAL, args)) = self.operation(t)
+            && let Some(n) = self.a.words(self.a.get(args[0])) && !matches!(n[..], [] | [1]) {
+            return (ATOM, self.write(k1_arena::nat::decimal(&n)))
+        }
+        if let Some((op, args)) = self.operation(t).filter(|x| x.0 != declared::NUMERAL)
             && (known || !args.is_empty())
         {
             return self.infix(op, &args);
@@ -700,7 +704,7 @@ impl<'a> Printer<'a> {
         if let [x] = args[..] && self.is(id, "std::core::bool", "Bool::not") && m.operator("!").is_none() { return Some(("!", vec![x])) }
         // `x + y` of rationals computes to `radd(x, y)` where their field is known.
         if args.len() <= 2 && let Some(name) = self.name(id) && let Some((op, n)) = match &*name {
-            "radd" => Some(("+", 2)), "rmul" => Some(("*", 2)), "rsub" => Some(("-", 2)), "rneg" => Some(("-", 1)),
+            "Rat::of_nat" => Some((declared::NUMERAL, 1)), "radd" => Some(("+", 2)), "rmul" => Some(("*", 2)), "rsub" => Some(("-", 2)), "rneg" => Some(("-", 1)),
             "rLe" => Some(("<=", 2)), "rLt" => Some(("<", 2)), "rzero" => Some(("0", 0)), "rone" => Some(("1", 0)),
             _ => None,
         } && args.len() == n && m.is_taken("Rat::field") { return Some((op, args)) }

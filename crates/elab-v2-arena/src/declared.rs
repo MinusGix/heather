@@ -14,6 +14,8 @@ use k1_arena::check::{FieldDecl, IndDecl};
 /// How a table row says that a class declares an operator.
 const DECLARED: &str = "as ";
 pub(super) const NEGATE: &str = "unary -";
+/// `of_nat as 2: Nat → A` gives every numeral from 2 up its meaning.
+pub(super) const NUMERAL: &str = "2";
 
 impl Module {
     /// The operator that a field written `as op` has, and how many values it takes.
@@ -69,6 +71,7 @@ impl Module {
         let rows: &[&str] = match token {
             "+" => &["as +"], "-" => &["as -", "as unary -", "as +"], "*" => &["as *"], "/" => &["as /"], "%" => &["as %"],
             "<" | ">" => &["as <"], "<=" | ">=" | "≤" | "≥" => &["as <="], "≈" => &["as ≈"], "0" => &["as 0"], "1" => &["as 1"],
+            _ if token.starts_with(|c: char| c.is_ascii_digit()) => &["as 2"],
             _ => &[],
         };
         rows.iter().copied()
@@ -219,7 +222,7 @@ impl Elab<'_, '_> {
         Ok(None)
     }
 
-    fn apply_declared(&mut self, f: E, mut t: E, given: &[E]) -> Result<(E, E)> {
+    pub(super) fn apply_declared(&mut self, f: E, mut t: E, given: &[E]) -> Result<(E, E)> {
         for &v in given {
             t = self.a.whnf(self.module, t, 0)?;
             let Pi(_, rest) = self.a.get(t) else { return Err("operator arity".into()) };
@@ -289,7 +292,7 @@ impl Elab<'_, '_> {
 /// How an operator is written, and how many values it takes.
 pub(super) fn shown(op: &str) -> Option<(&'static str, usize)> {
     Some(match op {
-        NEGATE => ("-", 1), "0" => ("0", 0), "1" => ("1", 0),
+        NEGATE => ("-", 1), "0" => ("0", 0), "1" => ("1", 0), NUMERAL => (NUMERAL, 1),
         "+" => ("+", 2), "-" => ("-", 2), "*" => ("*", 2), "/" => ("/", 2), "%" => ("%", 2),
         "<" => ("<", 2), "<=" => ("<=", 2), "≈" => ("≈", 2),
         _ => return None,

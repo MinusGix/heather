@@ -2,6 +2,12 @@
 export import std::num::rat;
 export import std::algebra::field;
 
+fn Rat::of_nat(n: Nat) → Rat { ofInt(OfNat(n)) }
+
+theorem Rat::of_nat_succ(n: Nat): rSame(Rat::of_nat(Succ(n)), radd(Rat::of_nat(n), rone())) {
+    same_trans(_, _, _, ofInt_add(OfNat(1), OfNat(n)), radd_comm(rone(), Rat::of_nat(n)))
+}
+
 inst fn Rat::field → OrderedField<Rat> {
     OrderedField {
         zero: rzero(),
@@ -16,6 +22,9 @@ inst fn Rat::field → OrderedField<Rat> {
         refl: same_refl,
         symm: λ x y h => same_sym(x, y, h),
         trans: λ x y z h g => same_trans(x, y, z, h, g),
+        of_nat: Rat::of_nat,
+        of_nat_zero: same_refl(rzero()),
+        of_nat_succ: Rat::of_nat_succ,
         add_congr: λ x x2 y y2 h g => radd_respects(x, x2, y, y2, h, g),
         add_assoc: radd_assoc,
         add_comm: radd_comm,
@@ -55,22 +64,11 @@ theorem Rat::lt_add_nonneg({ x, y, z: Rat }, h: x < y, hz: 0 <= z): x < y + z {
     }
 }
 
-theorem Rat::of_nat_eq(n: Nat): Semiring::of_nat<Rat>(n) ≈ ofInt(OfNat(n)) {
-    match n {
-        0 => same_refl(rzero()),
-        Succ(m) with (ih) => calc {
-            Semiring::of_nat<Rat>(m) + 1 ≈ ofInt(OfNat(m)) + 1 := radd_respects(_, _, _, _, ih, same_refl(rone())),
-            _ ≈ 1 + ofInt(OfNat(m)) := radd_comm(ofInt(OfNat(m)), rone()),
-            _ ≈ ofInt(OfNat(Succ(m))) := same_sym(_, _, ofInt_add(OfNat(1), OfNat(m))),
-        },
-    }
-}
-
 inst fn Rat::archimedean → Archimedean<Rat> {
     Archimedean {
         below_nat: λ x => {
             let near := archimedean(x);
-            ⟨near.index, rlt_respects(x, x, ofInt(OfNat(near.index)), _, same_refl(x), same_sym(_, _, Rat::of_nat_eq(near.index)), near.proof)⟩
+            ⟨near.index, near.proof⟩
         },
     }
 }
