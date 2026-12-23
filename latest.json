@@ -1,6 +1,6 @@
 {
   "commit": "bb74b8ae7b127ea4fc8c7bb1e5916a42244a7505",
-  "phase": "fetch",
+  "phase": "suite",
   "master": true,
   "state": "running",
   "suite": null,
@@ -23,5 +23,5 @@
     "reason": "Sentinel stopped in audit. RuntimeError Relocation audit failed",
     "date": "2026-12-22T09:07:01Z"
   },
-  "date": "2026-12-23T08:38:52Z"
+  "date": "2026-12-23T08:38:55Z"
 }
