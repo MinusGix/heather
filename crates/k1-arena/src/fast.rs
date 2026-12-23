@@ -26,6 +26,10 @@ pub(in crate::arena) enum Op {
 }
 /// What trying a definition may cost. It isn't charged to the declaration.
 const BUDGET: u64 = 100_000;
+/// How many other shortcuts [Checker::parts] may go through, each on top of the
+/// last on the Rust stack. A definition that needs more gets no shortcut, so
+/// using one never needs more either.
+const CHAIN: u32 = 16;
 
 impl Op {
     pub fn arity(self) -> usize {
@@ -245,6 +249,15 @@ impl Checker<'_> {
     /// off the definition at 0 and 1, without the shortcut.
     pub(super) fn parts(&mut self, id: u32, op: Op) -> Result<(V, [T; 2])> {
         if let Some(&parts) = self.vm.parts.get(&id) { return Ok(parts); }
+        if self.vm.chain == CHAIN { return Err(Error::Depth); }
+        self.vm.chain += 1;
+        let parts = self.read_parts(id, op);
+        self.vm.chain -= 1;
+        let parts = parts?;
+        self.vm.parts.insert(id, parts);
+        Ok(parts)
+    }
+    fn read_parts(&mut self, id: u32, op: Op) -> Result<(V, [T; 2])> {
         let body = self.db.prefix[id as usize].body.ok_or(Error::InvalidBlock)?;
         let mut found = vec![];
         for n in 0..2 {
@@ -256,9 +269,7 @@ impl Checker<'_> {
             let Val::App { f: pack, .. } = self.vm.val(f) else { return Err(Error::Mismatch) };
             found.push((pack, x));
         }
-        let parts = (found[0].0, [found[0].1, found[1].1]);
-        self.vm.parts.insert(id, parts);
-        Ok(parts)
+        Ok((found[0].0, [found[0].1, found[1].1]))
     }
 
     /// `a` to the power `n`, which isn't 0, by squaring.
