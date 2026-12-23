@@ -428,3 +428,27 @@ fn calls_compare_by_their_arguments() {
     let (x, y) = (db.import(&endless(m)).unwrap(), db.import(&endless(n)).unwrap());
     assert_eq!(db.def_eq(0, x, y, 1_000_000), Err(k1::Error::Fuel));
 }
+
+#[test]
+fn asks_about_open_terms() {
+    let mut db = Arena::new(true);
+    let nat = || Nat.expr();
+    let var = |i| Var(i).expr();
+    let succ = |x| Succ(x).expr();
+    // The last type mentions the first variable, so a missing one shows.
+    let same = Id(nat(), var(0), var(0)).expr();
+    for (ctx, x, y, want) in [
+        (vec![nat()], var(0), var(0), true),
+        (vec![nat()], App(Lam(nat(), succ(var(0))).expr(), var(0)).expr(), succ(var(0)), true),
+        (vec![nat(), nat()], var(0), var(1), false),
+        (vec![nat(), same.clone()], var(0), var(0), true),
+        (vec![nat(), same], var(1), succ(var(1)), false),
+    ] {
+        assert_eq!(db.agree(0, &ctx, &x, &y, &mut Fuel::new(10_000)), Ok(want), "{x:?} and {y:?}");
+        let head = db.evaluate(0, &ctx, &x, &mut Fuel::new(10_000)).unwrap();
+        assert_eq!(db.agree(0, &ctx, &x, &head, &mut Fuel::new(10_000)), Ok(true), "{x:?} and its value {head:?}");
+    }
+    // Two terms of different types aren't compared, and a type has to be one.
+    assert_eq!(db.agree(0, &[nat()], &var(0), &nat(), &mut Fuel::new(10_000)), Err(k1::Error::Mismatch));
+    assert!(db.agree(0, &[Zero.expr()], &Zero.expr(), &Zero.expr(), &mut Fuel::new(10_000)).is_err());
+}

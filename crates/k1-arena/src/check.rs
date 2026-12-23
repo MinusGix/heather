@@ -132,7 +132,7 @@ impl Checker<'_> {
             self.sort_id(dom)?;
             self.ctx.push(dom);
         }
-        Ok(())
+        self.sync()
     }
     fn head(&mut self, e: E) -> Result<k1::Expr> {
         self.sync()?;
