@@ -24,11 +24,12 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
-/// A checkout after `cargo build --release -p heather-k1-cli`.
+/// A checkout after `cargo build --release -p heather-k1-cli`, in a folder that
+/// has nothing else, since a reader leaves the checkout for a project.
 struct Checkout(PathBuf);
 impl Checkout {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("heather-front-door-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("heather-front-door-{}-{name}", std::process::id())).join("heather");
         for path in ["lib/std", "examples/first-steps", "examples/compiler-sketch", "book/src/examples", "web/worlds"] {
             copy(&Path::new(REPO).join(path), &dir.join(path));
         }
@@ -47,7 +48,7 @@ impl Checkout {
     }
 }
 impl Drop for Checkout {
-    fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    fn drop(&mut self) { let _ = fs::remove_dir_all(self.0.parent().unwrap()); }
 }
 
 /// Fenced blocks with one of these languages, in order.

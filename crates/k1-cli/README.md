@@ -1,4 +1,44 @@
-# heather-k1
+# The `heather` command
+
+`heather --help` lists the commands, and `heather <command> --help` the options
+of one. The binaries `heather` and `heather-k1` are the same.
+
+## Projects
+
+```sh
+heather new hello
+cd hello
+heather check
+heather watch
+heather run main::sum 10,20,12
+heather build
+heather fmt --write
+```
+
+A project is a folder with a `heather.toml` and Heather files under `src`.
+Without files, these commands are about the project around the current folder.
+A file that you name belongs to the project it is in. `heather init` makes a
+project of a folder that exists. [The design](../../docs/infrastructure/projects-and-packaging-design.md)
+has the keys of `heather.toml`, a transcript, and the reasons.
+
+`std` and the other library folders are found from the program:
+`HEATHER_LIB_DIR`, then `../share/heather/lib` beside its `bin`, then `lib` in
+a folder above it, which is how a checkout works. `heather --version` prints the
+one in use. A project keeps its checked modules in `target/cache`.
+
+`run` prints the answer of one function. An argument is a number, `true` or
+`false`, or a list such as `10,20,12`. `watch` takes what `check` takes, looks
+for changed files five times a second, and checks again after a change to a
+file under `src` or to `heather.toml`.
+
+In the code, `src/project.rs` reads `heather.toml` and decides which files belong
+together, and `src/library.rs` finds the library. `tests/projects.rs` runs
+everything with a copy of the program and its library outside the checkout.
+
+## Without a project
+
+The options below say by hand where imports start and where checked modules go.
+Scripts in this repository use them.
 
 ```sh
 heather-k1 check src --root src --cache .k1-cache --deny-axioms --json
@@ -10,9 +50,11 @@ heather-k1 gc .k1-cache --dry-run
 ```
 
 `check` and `fmt` accept files and directories together. Directories select
-`.hthr` files recursively in sorted order, skipping nested symlinks. Each
-entry resolves imports from its own directory unless you supply `--root`.
-With `--root`, all inputs are one graph, and each module is checked once, as
+`.hthr` files recursively in sorted order, skipping nested symlinks. The files
+of one project are checked together, with imports from its `src`. A file in no
+project resolves imports from its own directory. Imports of `std` and the other
+library folders work in both. With `--root`, no project is looked for, imports
+start in that directory before the library is tried, all inputs are one graph, and each module is checked once, as
 soon as its imports are. `--timings` prints the slowest modules and the
 longest chain of imports, which no number of cores can shorten.
 `--profile FILE` writes what each phase and each declaration took as JSON,
@@ -23,8 +65,6 @@ axiom anywhere in the import graph prevents publication. Without `--cache`,
 each module is still checked in its own scope, in a temporary directory.
 
 Errors print as `path:line:column: error: message` with the source line.
-`heather --help` lists the commands and `heather <command> --help` the
-options of one. The binaries `heather` and `heather-k1` are the same.
 
 Check JSON reports numeric `checked_decls` (source declarations), `files`,
 `cache_hits`, `cache_misses`, `axioms` and `elapsed_ms`. Shared files count
@@ -33,7 +73,7 @@ reports `entries`, `axioms`, `elapsed_ms` and `mode` (`ref` or `arena`).
 Replay accepts `--fuel N` in either mode. The reference kernel checks
 statements and definitions in order, then all proofs at once.
 
-Formatting prints by default and discards comments. `--check` exits 1
+Formatting prints by default and keeps comments. `--check` exits 1
 if any file needs changes. `--quiet` suppresses formatted text and
 formatting differences while retaining errors. Commands exit 0 on
 success and 1 on failure.
@@ -58,6 +98,9 @@ fn sum_u64(xs: List<Nat>) -> Nat {
 heather-k1 build sum.hthr --export sum_u64 --obj sum.o --header sum.h --emit-c sum.c
 cc caller.c sum.o -o caller
 ```
+
+In a project, `heather build` without a file compiles the functions in `exports`
+of `heather.toml`, and writes the object and the header to `target`.
 
 The header and C source outputs are optional. The object uses the host
 `cc` or `gcc` calling convention. Use `--root <dir>` to set the import root.
@@ -85,7 +128,9 @@ the number of elements written as `size_t`.
 CLI exports trap on invalid spans, insufficient capacity, arithmetic overflow,
 or resource exhaustion. Simple scalar operations and recognized list length
 and sum folds run directly. Other programs use a private 4096-slot arena,
-including two slots per input list element plus call and fold storage.
+including two slots per input list element plus call and fold storage. `*` and
+most uses of `decreases` can't be compiled yet
+([both limits](../../issues/c-backend-multiplication-and-memory.md)).
 For recoverable faults and custom storage, use the Rust codegen API with
 `ExportSpec::arena` set to true.
 
