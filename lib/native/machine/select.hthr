@@ -578,6 +578,4 @@ namespace Native {
             }
         }
     }
-
-    fn select_routine(may: Nat → Bool, us: List<Ty>, ways: Ways(), c: Native::Code(ways, Table::of_list(us)), out: Nat → Way) → Picked { select_code(may, c)(after_params(us)(0), push_params(us, Nil)(Table::empty(), 0, own_areas(us)(0)), Nil, out) }
 }
