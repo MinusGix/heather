@@ -184,3 +184,46 @@ A small test with 400 theorems of 13 additions and 12 multiplications a side:
   and this is not tested.
 - **Finding `op` from a goal.** `Monoid` theorems need the operation written,
   `fold(+, xs)`. The previous unifier could often find it. K1 says `no instance`.
+
+## Compared with Lean
+
+Read from Mathlib's source: `Algebra/Ring/Defs.lean`, `Algebra/GroupWithZero/Defs.lean`,
+`Algebra/Field/Defs.lean` and `Algebra/Order/Ring/Defs.lean`.
+
+| Lean | Ours today |
+|---|---|
+| `Distrib`: `*` over `+`, both sides | two laws in `Semiring` |
+| `AddCommMonoid` | four laws in `Semiring` |
+| `Monoid`, `MulOneClass` | four laws in `Semiring` |
+| `MulZeroClass`: `0 * x = 0` and `x * 0 = 0` | two laws in `Semiring` |
+| `Semiring` extends all of those | one class with 12 laws |
+| `Ring` extends `Semiring`, `AddCommGroup` | `Ring` extends `Semiring`, `Neg` |
+| `CommRing` extends `Ring`, `CommMonoid` | `CommRing` extends `Ring` |
+| `PartialOrder`, `LinearOrder`, apart from any ring | seven laws in `OrderedRing` |
+| `IsStrictOrderedRing`: only the laws that join `+`, `*` and the order | four laws in `OrderedRing` |
+| `Field`, with `0⁻¹ = 0` | `OrderedField`, where an inverse takes a proof |
+| Everything is about `=` | Every class has its own `≈` |
+
+Three things differ for a reason. Lean has `≈` nowhere, because it has quotients. Its
+order is decidable by classical logic, and ours has `lt_split`. And Lean has versions of
+a ring without a one, without associativity, and so on, twelve in all. We have no type
+that needs one.
+
+What is worth taking is the split between the order and the ring, and the three
+parts of a semiring. Both need two parents to share an ancestor. Without that, this
+class has two unrelated equalities, and says so only where a proof fails:
+
+```
+class AddPart<A> extends Setoid<A>, Zero<A>, Add<A> { … }
+class MulPart<A> extends Setoid<A>, One<A>, Mul<A> { … }
+class Semiring<A> extends AddPart<A>, MulPart<A> { … }
+
+expected: 1 * x ≈ x
+   found: 1 * x ≈ x
+```
+
+So `issues/classes-share-parents.md` comes first.
+
+Lean also proves what follows from other laws once. In a `Ring`, `0 * x ≈ 0` follows,
+and in a `CommRing` so do `x * 1 ≈ x` and one side of `Distrib`. A class could give
+defaults for them. Then the literal for `Rat` has four laws fewer.

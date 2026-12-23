@@ -88,7 +88,7 @@ started) or **discuss**.
 |---|---|---|
 | One hierarchy from `Add` and `Setoid` to `OrderedField`, with the operations in the class | done, see [the design](algebra-hierarchy-design.md). The files that use `RingOps` still have to move | [[one-algebra-hierarchy]] |
 | A class's laws can use its own operators, and leave arguments out | done | [[classes-share-parents]] |
-| Two parents share what they have in common | open, nothing needs it yet | [[classes-share-parents]] |
+| Two parents share what they have in common | open, wanted for splitting `Semiring` and `OrderedRing` | [[classes-share-parents]] |
 | `OrderedField { zero: …, add: … }` gives the fields of the parents too | done | [[one-algebra-hierarchy]] |
 | `K.half_pos(h)` for a theorem about the class, like a law | done | [[one-algebra-hierarchy]] |
 | A class bound no longer copies the whole file | next, being looked at with the import work | [[class-bounds-copy-the-file]] |
@@ -115,6 +115,28 @@ started) or **discuss**.
 | A page for browsing the library and marking what is wrong: `scripts/library serve` | done | [[library-browser]] |
 | Examples and code in docs checked by the formatter | open | [[one-spelling-pass]] |
 | Comments that say what a file is for | discuss | [[stdlib-doc-comment-audit]] |
+
+## Minus's reading of the pilot, 2026-12-23
+
+The verdict: a lot better, and still clearly work to do. What came out of it:
+
+| Note | State |
+|---|---|
+| `RingOps` and `RingLaws` go, also inside `ring`, which should read `CommRing` itself | agreed, [[one-algebra-hierarchy]] |
+| `MkThing` goes everywhere in one move, and structs stop generating it | agreed, [[constructors-without-mk]] |
+| One indentation level for a namespace with parameters | agreed, spelling to pick: [[parameters-on-a-namespace]] |
+| `x⁻¹` and `a / b` find the proof that the number is apart from zero, in statements too. The previous library did, in `field_division.hthr` | agreed, [[k1-math-notation]] |
+| `x ^ n`, `∑`, `e / 2` | agreed, [[k1-math-notation]] |
+| Most of these proofs should be one tactic: `linarith` and an order tactic for any `OrderedRing` | agreed, [[ring-for-any-class]] |
+| `calc` over `<=`, `<` and `≈` of a class. It only needs seven instances of `Trans` | agreed, tried and works |
+| `hx.add(hy)` on a `Bound` and a `Nearby` | agreed, [[method-calls-on-propositions]] |
+| `m + 1` as a pattern | agreed, not started |
+| A theorem that joins `Bound(x, e)` to `\|x\|` | agreed. `Bound` itself can stay |
+| Files about `Rat` in `lib/std/num/rat/` | agreed |
+| The part of `Semiring` that is only about `+`, and the order apart from the ring | [compared with Lean](algebra-hierarchy-design.md#compared-with-lean), needs [[classes-share-parents]] |
+| The bounds bundled into the derivative | discuss, tried and works |
+| One name for the seven arguments of a step in `Nearby` | discuss |
+| `f * g` for functions | discuss, [[functions-written-pointwise]] |
 
 ## Order
 
