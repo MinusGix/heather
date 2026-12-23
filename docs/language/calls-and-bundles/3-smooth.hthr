@@ -1,6 +1,6 @@
 // Trial for docs/language/calls-and-bundles-design.md: a derivative that brings
 // its bounds, over the library's `Deriv`. The rules have no side conditions.
-import std::analysis::calculus::derivative;
+import std::analysis::calculus::taylor;
 
 // On `d`, `f` stays within some number.
 fn IsBounded<K: OrderedRing>(d: K → Sort, f: K → K) → Sort { ∃ m: K, Bounded(d, f, m) }
@@ -121,4 +121,16 @@ section<K: OrderedField>(a, b, c: K) {
         have small: IsBounded(Interval(a, b), λ x => x) := ⟨_, Bounded::interval(a, b)⟩;
         Smooth::pow(small, 3).add(Smooth::constant(c)).mul(Smooth::sub(Smooth::constant(1), Smooth::id(small)))
     }
+}
+
+// The caller in the library: `taylor_term::deriv` of taylor.hthr. There it
+// brings a bound for each of the three derivatives.
+theorem taylor_term_smooth<K: OrderedField>({ a: K }, { d: K → Sort }, small: IsBounded(d, λ x => x - a), i: Nat):
+    Smooth(d, taylor_term(a, Succ(i)), taylor_term(a, i))
+{
+    have shift: Smooth(d, λ x => x - a, λ _ => 1) := ⟨Deriv::linear(λ x y => by ring), small, IsBounded::constant(1)⟩;
+    have cancel: K.of_nat(Succ(i)) * K.inv(K.of_nat(Succ(i)), Inr(K.of_nat_succ_pos(i))) ≈ 1 := K.mul_inv(_, _);
+    let ⟨m, bound⟩ := small;
+    have power: Smooth(λ (x: K) => Bound(x, m), λ x => K.pow(x, Succ(i)), λ x => pow_slope(x, Succ(i))) := Smooth::pow(⟨m, bound.left, λ x hx => hx⟩, Succ(i));
+    shift.chain(power, bound.right).scale(inv_factorial(Succ(i))).congr(λ x => K.refl(_), λ x => by ring(cancel))
 }

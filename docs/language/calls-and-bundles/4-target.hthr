@@ -1,0 +1,35 @@
+// Trial for docs/language/calls-and-bundles-design.md: the five arguments that
+// say how a result of P3109 is rounded, in one struct.
+import std::float::p3109::ops;
+
+// The format of the result, and what happens to a value that it doesn't have.
+struct Target {
+    format: Format,
+    sign: Signedness,
+    has_nan: Truth(has_nan(format.specials)),
+    round: Rnd,
+    overflow: Saturation,
+}
+
+namespace Target {
+    fn project(to: Target, a: XReal) → Float(to.format) { project_x(to.format, to.sign, to.has_nan, to.round, to.overflow, a) }
+
+    fn add(to: Target, { F, G: Format }, x: Float(F), y: Float(G)) → Float(to.format) { to.project(xreal_add(xval(F, x), xval(G, y))) }
+
+    fn mul(to: Target, { F, G: Format }, x: Float(F), y: Float(G)) → Float(to.format) { to.project(xreal_mul(xval(F, x), xval(G, y))) }
+
+    fn fma(to: Target, { F, G, H: Format }, x: Float(F), y: Float(G), z: Float(H)) → Float(to.format) {
+        to.project(xreal_fma(xval(F, x), xval(G, y), xval(H, z)))
+    }
+
+    theorem project_datum(to: Target, a: XReal): DatumOf(to.format, to.sign, to.project(a)) {
+        project_x_datum(to.format, to.sign, to.has_nan, to.round, to.overflow, a)
+    }
+
+    // The same function as in the library.
+    theorem add_is_op_add(to: Target, { F, G: Format }, x: Float(F), y: Float(G)):
+        to.add(x, y) == op_add(to.format, to.sign, to.has_nan, to.round, to.overflow, F, x, G, y)
+    {
+        Refl()
+    }
+}
