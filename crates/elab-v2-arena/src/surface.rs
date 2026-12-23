@@ -462,7 +462,7 @@ impl Elab<'_, '_> {
                         x = self.a.apply(x, &[hole, v])?;
                         let tail = self.a.sub(body, hole)?;
                         let Pi(_, cod) = self.a.get(tail) else { return Err("expected function".into()) };
-                        t = self.a.sub(cod, v)?;
+                        t = self.a.supply(self.module, cod, v)?;
                         inputs.next();
                         modes = &modes[2..];
                     }
@@ -488,7 +488,7 @@ impl Elab<'_, '_> {
                     }
                 };
                 x = self.a.put(App(x, arg))?;
-                t = self.a.sub(b, arg)?;
+                t = self.a.supply(self.module, b, arg)?;
             }
             return self.positional(x, t, inputs.as_slice(), &[], d);
         }
@@ -704,7 +704,7 @@ impl Elab<'_, '_> {
                 prefix.push(arg)
             }
             x = self.a.put(App(x, arg))?;
-            t = self.a.sub(b, arg)?;
+            t = self.a.supply(self.module, b, arg)?;
         }
         ensure(supplied.is_empty(), "unreachable named argument")?;
         Ok((x, t))
@@ -801,7 +801,7 @@ impl Elab<'_, '_> {
             let (a, b) = self.a.function(self.module, t, d)?;
             let v = self.argument(arg.kind.value, (a, b), d)?;
             x = self.a.put(App(x, v))?;
-            t = self.a.sub(b, v)?;
+            t = self.a.supply(self.module, b, v)?;
         }
         Ok((x, t))
     }

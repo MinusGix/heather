@@ -1,6 +1,6 @@
 ---
 title: A class literal over many levels is very slow to check
-status: open
+status: closed
 labels: [k1,elaborator,performance]
 area: language
 milestone: [none]
@@ -20,6 +20,14 @@ the flat literal, and takes no measurable time over the three instances.
 A literal for `CommRing`, four levels, is cheap. The cost seems to grow with each
 level, since the type of a field names all the parents that the literal has built.
 
-- [ ] Find where the growth comes from.
-- [ ] A literal that gives inherited fields could declare its parents as
-  definitions of their own.
+The growth came from the types of the fields. In the laws of a class, `x + y` is
+the field `add` of the parent, so after the parent was given as a literal, each
+law named that whole literal, and so did each hypothesis of a `λ` that proves
+one. The laws of the next class then named a literal with all of those in it. As
+a term with sharing this stays small. The reference kernel walks it as a tree.
+
+Now the types of later fields say what the literal gives, `radd(x, y)`, and not
+the parent (`Arena::supply` in `crates/elab-v2-arena/src/nominal.rs`). One literal
+for `OrderedField<Rat>` costs the reference kernel no more than three instances,
+and `by ring` at `Rat` no more either. `lib/std/num/rat_field.hthr` is one literal
+again, and the corpus test `analysis` has it checked by the reference kernel.

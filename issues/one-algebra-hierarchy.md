@@ -19,7 +19,7 @@ Agreed, and the classes are built. The analysis is in
   `semiring.hthr`, `ordered_field.hthr` and `classes.hthr`. Until then two
   classes are called `CommRing`, and files that see both have to say which.
 - [ ] `ring` has its own record of laws, and `CommRing::ring_laws` leads there.
-- [ ] Instances with many levels need a step for each few: [[deep-class-literal-cost]].
+- [x] An instance over many levels can be one literal: [[deep-class-literal-cost]].
 
 The library has two hierarchies. `lib/std/algebra/classes.hthr` holds the
 operations but has laws only for kernel equality, and no file imports it.

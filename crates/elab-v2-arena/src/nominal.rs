@@ -786,6 +786,38 @@ impl Arena {
         args.reverse();
         (self.get(e), args)
     }
+    /// The rest of a function type after an argument. If that is a record given
+    /// by its fields, `r.x` in the rest becomes what `x` was given. Otherwise a
+    /// literal over several classes names each parent in full in every law of
+    /// the next one, and a term as a tree grows by that factor at each level.
+    pub(super) fn supply(&mut self, module: &Module, rest: E, arg: E) -> Result<E> {
+        let after = self.sub(rest, arg)?;
+        let arg = self.zonk(arg)?;
+        let Global(ctor, _) = self.head_args(arg).0 else { return Ok(after) };
+        if !module.built_by(ctor).is_some_and(|of| module.families[&of].eta) { return Ok(after) }
+        let after = self.zonk(after)?;
+        self.given_fields(module, after, &mut HashMap::default(), 0)
+    }
+
+    fn given_fields(&mut self, module: &Module, x: E, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
+        if let Some(&y) = memo.get(&x) { return Ok(y) }
+        self.tick(d)?;
+        let node = self.get(x).map(|child, _| self.given_fields(module, child, memo, d + 1))?;
+        let mut y = self.put(node)?;
+        if let App(f, record) = node && let (Global(id, _), params) = self.head_args(f)
+            && let Some(&(of, _)) = module.observations.get(&id) && let family = &module.families[&of]
+            && family.eta && params.len() == family.params.len()
+            && let (Global(ctor, _), given) = self.head_args(record) && module.built_by(ctor) == Some(of)
+            && let Some(&field) = given.get(params.len() + (id - of - 2) as usize)
+        {
+            y = field;
+        } else if let App(f, _) = node && matches!(self.get(f), Lam(..)) {
+            y = self.beta(y)?;
+        }
+        memo.insert(x, y);
+        Ok(y)
+    }
+
     pub(super) fn apply(&mut self, mut f: E, args: &[E]) -> Result<E> {
         self.levels.charge(args.len())?;
         for &x in args {
@@ -2256,7 +2288,7 @@ impl Elab<'_, '_> {
             let field = if i + 1 == fields && args.len() > fields { self.anonymous(&args[i..], dom, d + 1)? }
                 else { self.argument(args[i].kind.value, (dom, cod), d + 1)? };
             x = self.a.put(App(x, field))?;
-            rest = self.a.sub(cod, field)?;
+            rest = self.a.supply(self.module, cod, field)?;
         }
         Ok(x)
     }
@@ -2324,7 +2356,7 @@ impl Elab<'_, '_> {
                 return Err(tactics::err(format!("missing required field `{field}`")));
             };
             values.push(value);
-            rest = self.a.sub(cod, value)?;
+            rest = self.a.supply(self.module, cod, value)?;
         }
         let head = self.a.put(Global(ctor, ls))?;
         self.a.apply(head, &values)
