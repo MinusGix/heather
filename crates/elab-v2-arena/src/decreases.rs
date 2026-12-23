@@ -305,7 +305,7 @@ pub(super) fn install_support(state: &mut omega::State, laws: &NatArithLemmas) -
 
 /// What a function with a measure declares.
 struct Batch {
-    /// Each loop in it and its equation, then f#step, f and f_eq.
+    /// Each loop in it and its equation, then f#step, f, f#agrees and f_eq.
     decls: Vec<k::Decl>,
     first: u32,
     universes: u16,
@@ -450,7 +450,7 @@ impl Module {
         let sealed = self.importing && matches!(Self::modifier(ast, root), Some("interface" | "priv"));
         if sealed { state.env = k::Env::default(); }
 
-        // Commit the loops, f#step, f and the opaque equations. A proof of
+        // Commit the loops, f#step, f, f#agrees and the opaque equations. A proof of
         // an equation unfolds what it is about, which a sealed one can't.
         for (decl, expected_id) in decls.iter().zip(first..) {
             let k::Decl::Def { ty, body, reducible, .. } = decl else { unreachable!() };
@@ -472,10 +472,11 @@ impl Module {
 
         let step_id = first + 2 * loops.len() as u32;
         let fn_id = step_id + 1;
-        self.record_params(step_id..fn_id + 2, universes);
+        self.record_params(step_id..fn_id + 3, universes);
         self.register_loops(step_id, universes, loops);
         self.register(&step_name, step_id, vec![]);
-        self.register(&eq_name, fn_id + 1, modes.clone());
+        self.register(&format!("{name}#agrees"), fn_id + 1, vec![]);
+        self.register(&eq_name, fn_id + 2, modes.clone());
         self.register(&name, fn_id, modes);
         if let Some(lends) = Lends::of(ast, &h.params, ret_expr) { self.lends.insert(fn_id, lends); }
         Ok(())
@@ -626,7 +627,7 @@ impl Module {
         // The arena checks the step before anything is published. Tactics can
         // work without its body if their kernel can't compute that far.
         let view = &mut self.tactics.as_mut().unwrap().env;
-        let step_id = match view.add(&step_decl, GAS / 20) {
+        let step_id = match view.add(&step_decl, crate::VIEW_GAS) {
             Err(k::Error::Fuel | k::Error::Depth) if let k::Decl::Def { ty, .. } = &step_decl =>
                 view.add(&k::Decl::Axiom { univ_params: universes, ty: ty.clone() }, GAS),
             added => added,
@@ -644,16 +645,19 @@ impl Module {
             .map_err(|e| Error::kernel(e, "K1 rejected decreases wrapper definition").at(ast[body_expr].span))?
             .start;
 
-        let eq_decl = (|| -> Result<_> {
-            let eq = equation::Equation { env: &self.tactics.as_ref().unwrap().env, universes,
+        let equations = (|| -> Result<_> {
+            let equations = equation::Equation { env: &self.tactics.as_ref().unwrap().env, universes,
                 sup, lt: laws.lt, level: ret_level_k, whole, doms: &doms_k,
                 ret: &ret_k, measure: &measure_k, rec: &rec_ty_k, body: &step_body_k,
-                run, step: own(step_id), function: own(fn_id) }.build()?;
-            // The arena checks the proof before anything is published.
-            let k::Decl::Def { univ_params, ty, .. } = &eq else { unreachable!() };
-            let stated = k::Decl::Axiom { univ_params: *univ_params, ty: ty.clone() };
-            self.tactics.as_mut().unwrap().env.add(&stated, GAS)?;
-            Ok(eq)
+                run, step: own(step_id), function: own(fn_id),
+                agrees: own(fn_id + 1) }.build()?;
+            // The arena checks the proofs before anything is published.
+            for eq in &equations {
+                let k::Decl::Def { univ_params, ty, .. } = eq else { unreachable!() };
+                let stated = k::Decl::Axiom { univ_params: *univ_params, ty: ty.clone() };
+                self.tactics.as_mut().unwrap().env.add(&stated, GAS)?;
+            }
+            Ok(equations)
         })().map_err(|mut e| {
             e.message = format!("cannot prove {fn_str}_eq: {}", e.message);
             e.at(ast[body_expr].span)
@@ -669,7 +673,8 @@ impl Module {
         };
 
         let mut decls = named;
-        decls.extend([step_decl, fn_decl, eq_decl]);
+        decls.extend([step_decl, fn_decl]);
+        decls.extend(equations);
         Ok(Batch { decls, first, universes, modes, loops })
     }
 }

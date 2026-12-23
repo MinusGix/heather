@@ -333,12 +333,14 @@ impl<'a> Unit<'a> {
             if ast.syntax.iter().any(|s| matches!(s, s::Surface::Decreases(root, _) if *root == id)) {
                 if tag == MODULE_OPAQUE {
                     private.insert(format!("{name}#step"));
+                    private.insert(format!("{name}#agrees"));
                     private.insert(format!("{name}_eq"));
                 }
-                // These three slots belong to this function, unlike the shared Acc prelude.
-                widths.push(loops + 3);
+                // These four slots belong to this function, unlike the shared Acc prelude.
+                widths.push(loops + 4);
                 rows.push((format!("{name}#step"), tag, facts));
                 rows.push((name.clone(), tag, facts));
+                rows.push((format!("{name}#agrees"), 2, facts));
                 rows.push((format!("{name}_eq"), 2, facts));
             } else {
                 widths.push(loops + 1);

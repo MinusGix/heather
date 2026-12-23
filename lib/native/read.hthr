@@ -265,6 +265,9 @@ theorem read_call(p: Program(), outs: Ways(), ts: Scope(), f: Routine, xs: Place
 // Another way to write the same value.
 theorem read_same<A>(p: Program(), outs: Ways(), ts: Scope(), c: Code(outs, ts), e: Env(ts), P: A → Left(outs), x, y: A, is: x == y, h: Reads(p, outs, ts, c, e, P(y))): Reads(p, outs, ts, c, e, P(x)) { along(|x| Reads(p, outs, ts, c, e, P(x)), flip(is), h) }
 
+// A function is its step, if both give the same.
+theorem step_same<A>(x, step, y: A, f: x == y, s: step == y): x == step { chain(f, flip(s)) }
+
 // A reading may use that the buffers in scope fit in memory.
 theorem with_small(p: Program(), outs: Ways(), ts: Scope(), c: Code(outs, ts), e: Env(ts), r: Left(outs), h: Small(e) → Reads(p, outs, ts, c, e, r)): Reads(p, outs, ts, c, e, r) { |now| h(now)(now) }
 

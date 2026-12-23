@@ -311,6 +311,13 @@ impl Elab<'_, '_> {
         Ok(term)
     }
 
+    /// The orders of `Nat`, `<=` and `<`.
+    fn orders(&self) -> Vec<u32> {
+        let Some(state) = &self.module.tactics else { return vec![] };
+        let (order, omega) = (state.order.iter().flat_map(|o| [o.ops[2], o.ops[3]]), state.omega.iter().flat_map(|o| [o.le, o.lt]));
+        order.chain(omega).collect()
+    }
+
     fn arith_op(&self, id: u32) -> Option<&'static str> {
         let state = self.module.tactics.as_ref()?;
         if let Some(o) = &state.order
