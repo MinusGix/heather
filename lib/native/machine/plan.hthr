@@ -346,13 +346,38 @@ namespace Native {
     }
 
     // ## Division
-    // The words that are needed later move out of a register that the instruction uses.
-    // `other` is the second one that it uses, so a copy there doesn't help.
-    fn clear(hs: Know(), p, other: Nat, later, needs: Needs(), taken: List<Nat>) → Moved {
-        way(free(dropped(hs, other), later, p), Moved::mk(Nil, hs, p), {
-            let away := some_register(hs, needs, taken, None);
-            and_copies(away, copy_to(away.hs, away.at_, Arg::at_(p)))
-        })
+    fn after_copies(cs: List<Pair<Nat, Arg>>) → Know() → Know() {
+        match cs {
+            Nil => λ hs => hs,
+            Cons(c, _) with (rest) => λ hs => rest(copied(hs, c.fst, c.snd))
+        }
+    }
+
+    // What is still there after the registers 0 and 2 are used up.
+    fn outside(hs: Know()) → Know() { dropped(dropped(hs, 0), 2) }
+
+    // Words that are needed later get another place if they are only in those two. A
+    // register is free for this if what it has is in a place that stays, so a copy in
+    // register 0 doesn't count.
+    fn saved(ks: Needs(), needs: Needs(), taken: List<Nat>) → Know() → Moved {
+        match ks {
+            Nil => λ hs => Moved::mk(Nil, hs, 0),
+            Cons(k, _) with (rest) => λ hs => {
+                let kept := outside(hs);
+                match place_for(kept, Arg::at_(k)) {
+                    Some(_) => rest(hs),
+                    None => match place_for(hs, Arg::at_(k)) {
+                        None => rest(hs),
+                        Some(p) => {
+                            let to := some_register(kept, needs, taken, None);
+                            let cs := append(to.cs, [(to.at_, Arg::at_(p))]);
+                            let more := rest(after_copies(cs)(hs));
+                            Moved::mk(append(cs, more.cs), more.hs, 0)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // The number goes to register 0, and what it is divided by stays out of registers 0
@@ -363,11 +388,9 @@ namespace Native {
             Some(p) => Moved::mk(Nil, hs, p),
             None => bring(hs, y, needs, [0, 2], None)
         };
-        let taken := [0, 2, by_.at_];
-        let a := clear(by_.hs, 0, 2, later, needs, taken);
+        let a := saved(later, needs, [0, 2, by_.at_])(by_.hs);
         let b := way(has(a.hs, 0, x), a, and_copies(a, copy_to(a.hs, 0, source(a.hs, x))));
-        let c := clear(b.hs, 2, 0, later, needs, taken);
-        Ready::mk(append(by_.cs, append(b.cs, c.cs)), [Arg::at_(0), Arg::at_(by_.at_)], 0, c.hs)
+        Ready::mk(append(by_.cs, b.cs), [Arg::at_(0), Arg::at_(by_.at_)], 0, b.hs)
     }
 
     // ## Getting words to where a label wants them
@@ -392,40 +415,66 @@ namespace Native {
         }
     }
 
-    // A move whose target has nothing that is still needed.
-    fn next_move(todo, hs: Know(), needs: Needs()) → Option<Pair<Nat, Arg>> {
+    fn first_move(todo: Know(), test: Nat → Bool) → Option<Pair<Nat, Arg>> {
         match todo {
             Nil => None,
-            Cons(h, _) with (rest) => way(free(hs, needs, h.fst), Some(h), rest)
+            Cons(h, _) with (rest) => way(test(h.fst), Some(h), rest)
         }
     }
 
-    fn one_move(hs: Know(), needs: Needs(), taken: List<Nat>, h: Pair<Nat, Arg>) → Moved {
-        let a := source(hs, h.snd);
-        let direct := copy_to(hs, h.fst, a);
-        way(is_reg(h.fst), direct, match a {
-            at_(p) => way(is_reg(p), direct, {
-                let m := bring(hs, h.snd, needs, taken, None);
-                and_copies(m, copy_to(m.hs, h.fst, Arg::at_(m.at_)))
-            }),
-            imm(_) => {
-                let m := bring(hs, h.snd, needs, taken, None);
-                and_copies(m, copy_to(m.hs, h.fst, Arg::at_(m.at_)))
-            }
-        })
-    }
-
-    // A word that is needed and only here.
-    fn place_word(hs: Know(), p: Nat, needs: Needs()) → Option<Nat> {
-        match needs {
-            Nil => None,
-            Cons(k, _) with (rest) => way(has(hs, p, Arg::at_(k)), Some(k), rest)
+    // A move whose target has nothing that is still needed. Slots go first, while there are
+    // more registers to go through.
+    fn next_move(todo, hs: Know(), needs: Needs()) → Option<Pair<Nat, Arg>> {
+        let first := λ(test: Nat → Bool) => first_move(todo, λ p => and_then(test(p), free(hs, needs, p)));
+        match first(λ p => Bool::not(is_reg(p))) {
+            Some(h) => Some(h),
+            None => first(is_reg)
         }
     }
 
+    fn only_slots(ps: List<Nat>) → List<Nat> {
+        match ps {
+            Nil => Nil,
+            Cons(p, _) with (rest) => way(is_reg(p), rest, Cons(p, rest))
+        }
+    }
+
+    // A register that nothing wants and that has nothing that is needed.
+    fn idle(hs: Know(), needs: Needs(), wanted: List<Nat>) → Option<Nat> { find_first(registers(), λ p => and_then(Bool::not(within(p, wanted)), free(hs, needs, p))) }
+
+    // To a slot from a constant or another slot, through a register. If they are all in
+    // use, one is saved, and gets its word back by a later move. What the slot has now
+    // doesn't count as a copy, since it is written over.
+    fn through(hs: Know(), needs: Needs(), wanted: List<Nat>, p: Nat, a: Arg) → Moved {
+        let others := dropped(hs, p);
+        let r := match idle(others, needs, wanted) {
+            Some(r) => Moved::mk(Nil, others, r),
+            None => some_register(others, needs, Cons(p, only_slots(wanted)), None)
+        };
+        let m := and_copies(r, copy_to(r.hs, r.at_, a));
+        and_copies(m, copy_to(m.hs, p, Arg::at_(m.at_)))
+    }
+
+    fn one_move(hs: Know(), needs: Needs(), wanted: List<Nat>, p: Nat, a: Arg) → Moved {
+        let straight := way(is_reg(p), true, match a {
+            at_(q) => is_reg(q),
+            imm(_) => false
+        });
+        way(straight, copy_to(hs, p, a), through(hs, needs, wanted, p, a))
+    }
+
+    // The words wait for each other in a circle, so the one at `p` steps aside.
+    fn step_aside(hs: Know(), needs: Needs(), wanted: List<Nat>, p: Nat) → Moved {
+        match idle(hs, needs, wanted) {
+            Some(r) => copy_to(hs, r, Arg::at_(p)),
+            None => one_move(hs, needs, wanted, slot_for(hs, needs, wanted), Arg::at_(p))
+        }
+    }
+
+    // Each round puts one word where it is wanted, or frees such a place.
     fn arrange(want: Know()) → Nat → Know() → Moved {
         let needs := wanted(want);
-        let taken := wanted_places(want);
+        let ps := wanted_places(want);
         λ fuel => match fuel {
             Zero => λ hs => Moved::mk(Nil, hs, 0),
             Succ(_) with (more) => λ hs => {
@@ -434,12 +483,8 @@ namespace Native {
                     Nil => Moved::mk(Nil, hs, 0),
                     Cons(h, _) => {
                         let m := match next_move(todo, hs, needs) {
-                            Some(h) => one_move(hs, needs, taken, h),
-                            // They go round in a circle, so one steps aside.
-                            None => bring(hs, match place_word(hs, h.fst, needs) {
-                                None => h.snd,
-                                Some(k) => Arg::at_(k)
-                            }, needs, taken, None)
+                            Some(h) => one_move(hs, needs, ps, h.fst, source(hs, h.snd)),
+                            None => step_aside(hs, needs, ps, h.fst)
                         };
                         and_copies(m, more(m.hs))
                     }
