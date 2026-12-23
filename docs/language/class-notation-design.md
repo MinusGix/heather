@@ -1,11 +1,11 @@
 # Numerals, powers, sums and `|x|` for any class
 
-Status: decided by Minus on 2026-12-23, and being built on `claude/build-notation`.
-[What was decided](#decided) is at the end, and wins where the text above it says something
-else. "The prototype" is the branch `claude/design-notation`. Issue:
+Status: built on 2026-12-23, after Minus [decided](#decided) on it. [How it is
+built](#how-it-is-built) comes first. The rest is the design with its reasons, and "the
+prototype" in it is the branch `claude/design-notation`. Issue:
 [k1-math-notation](../../issues/k1-math-notation.md).
 
-The proposal in five lines, for a class `K` that is at least a `Semiring`:
+In five lines, for a class `K` that is at least a `Semiring`:
 
 - `2` is `K.of_nat(2)`, and every class says itself how it makes a number.
 - `x ^ n` is `K.pow(x, n)`. The exponent is always a `Nat`.
@@ -16,9 +16,65 @@ The proposal in five lines, for a class `K` that is at least a `Semiring`:
 In each case the symbol **is** the function that the library already has. There is
 no second operation, and no theorem that says the two are equal.
 
-The words "checked" and "refused" below mean that the prototype did it. The accepted
-examples are in [class-notation-examples.hthr](class-notation-examples.hthr). What is
-only an opinion or a guess says so.
+The accepted examples are in `crates/k1-cli/tests/notation.hthr`, and the refusals with
+their messages in `notation.rs` beside it.
+
+## How it is built
+
+**One mechanism for numerals.** A class says `as 2` beside the function from `Nat` that makes
+its numbers. Two classes do: `Semiring` with `of_nat as 2`, and `Operator::Literal`, which the
+words had already, with `literal as 2`. A written `300` looks for an instance of either, as
+`x + y` does for `as +`, and is that function used at `300`. A type can have both, as
+`BitVec(8)` has. They have to give the same function there, and otherwise the numeral is refused
+with "two meanings".
+
+`Operator::Literal` still has one thing of its own, the `limit`. If the type has an instance of it,
+the number is compared with the limit first. So the message about 300 in a `BitVec(8)` is the
+same whether the numeral came from a program or from a ring. A class can't say this: in
+a ring of bytes 300 is a perfectly good number, namely 44, and only the reader is surprised.
+`0` and `1` have their own `as 0` and `as 1`.
+
+**A symbol belongs to a function by `as`.** The library says
+
+```
+fn pow as ^<K: Semiring>(x: K, n: Nat) → K { … }
+fn sum as ∑<K: Semiring>(n: Nat, f: Nat → K) → K { … }
+fn prod as ∏<K: Semiring>(n: Nat, f: Nat → K) → K { … }
+fn Bound as |_| <=<K: OrderedRing>(x, e: K) → Sort { … }
+fn pow as ^(a, n: Nat) → Nat { … }        // in std::num::nat
+```
+
+and the elaborator knows none of these names. Another library can have its own power for its
+own type, and it needs an import like any other name. Several functions can have one
+symbol, and the type decides. A function about one type comes before one about a class, which
+is how `2 ^ 10` in `Nat` is `Nat`'s own. Two functions about classes that both fit are an error.
+These four symbols are the only ones, and each takes two values.
+
+**`ℕ`** is a builtin name of the same type as `Nat`. The formatter keeps the one that was written.
+`Nat::add_comm` has no second spelling. See [below](#ℕ-ℤ-and-ℚ) for what goals should print.
+
+**`(0: K)`** prints as it is written. Goals showed `({ let _ = K.zero; K.zero })`, which mattered
+little until a message told people to write it.
+
+**`ring` with numbers that compute.** In `Int` and in words, `ring` took `OfNat(1)` for an unknown, so
+`(x + 1) ^ 2 = x ^ 2 + 2 * x + 1` failed there and passed in `Rat`. It now compares with the ring's
+own `0` and `1` first.
+
+**`⊕`** groups to the left, as in Lean, where the generated files of `lib/x86` come from. `^` had grouped
+to the right, so `x ^ y ^ z` in a few of them was read differently from its source.
+`scripts/rattle-import` writes `⊕` now.
+
+### ℕ, ℤ and ℚ
+
+Recommendations, not decided:
+
+- **Goals keep printing `Nat`**, whatever was written. A goal is made from terms, which don't say how
+  they were spelled, and two spellings in the output would suggest two types. If the library is
+  converted to `ℕ` one day, the printer changes in the same commit.
+- **`ℤ` and `ℚ` should not be builtins.** `Nat` is a type of the kernel, but `Int` and `Rat` are declared in
+  the library. The declaration should give the symbol, as `fn pow as ^` does: `inductive Int as ℤ`.
+  That is a small addition to what is here. I would make it when somebody wants to write them, and
+  not before, since each is one more way to write a thing.
 
 ## What it looks like
 
@@ -139,13 +195,13 @@ is the row that matters most in use.
 | `∑ i < 2, f(i)` | a `Nat` | a range counts |
 | `2 + 2 = 4` | a `Nat` | nothing else is said |
 
-The last row has a trap. In the current compiler this is accepted:
+The last row has a trap. Before, this was accepted:
 
 ```
 theorem two_pos<K: OrderedField>: 0 < 2 { by linarith }
 ```
 
-It says nothing about `K`. It is a fact about `Nat`. The prototype refuses it:
+It says nothing about `K`. It is a fact about `Nat`. So it is refused:
 
 ```
 error: nothing here says whether these numbers are in `K` or in `Nat`. Write `(0: K)` or `(0: Nat)`
@@ -160,7 +216,7 @@ natural numbers alone, `0 < 2` stays as it is.
 **No statement in `lib/std` is refused**, so the rule costs nothing today. It covers `<` and
 `<=` only, not `≈` between numerals.
 
-Other refusals, all from the prototype:
+Other refusals:
 
 ```
 x < 2, for K: Order          `K` has no number 2: that takes an instance of `Semiring`
@@ -169,9 +225,7 @@ x + 300, in BitVec(8)        300 is too large for `BitVec(8)`: the largest is 25
                              Say how to make it, as in `BitVec::ofNat(2)`
 ```
 
-The two about words come from `Operator::Literal`, which exists already. I kept
-it: a word has a largest number, and a class has none. So words have two ways to
-make a number, and the literal one goes first.
+The two about words come from the limit of [`Operator::Literal`](#how-it-is-built).
 
 ## The `2` in `e / 2`
 
@@ -218,24 +272,11 @@ field, so there is nothing for an instance to get wrong. It uses only `MulMonoid
 in `Semiring`, where it is, and would move it down when something that has only `*`
 needs it. `sum` could move to `AddCommMonoid` in the same way.
 
-**How a symbol is tied to a function.** The prototype has the names built into the
-elaborator, which is not what I propose to keep. The same `as` that a class uses should
-work on a function:
-
-```
-fn pow as ^(x: K, n: Nat) → K { … }
-fn sum as ∑(n: Nat, f: Nat → K) → K { … }
-```
-
-Then the elaborator knows no names of the library. This is not built.
-
-**Exclusive or.** On words, `^` means exclusive or today, in about 60 lines, many of them in
-`lib/x86`. But words are also a `CommRing`, so `x ^ 2` in a theorem about every ring means a
-power. When that theorem is used on a word, the goal prints `x ^ 2`, and reading it back
-would give the exclusive or. One symbol should not do both. Minus decided this on 2026-11-12: exclusive or is `⊕` and `^`
-is a power ([fixed-width integers](../library/fixed-width-integers-design.md)). The move to K1 lost
-it. The parser still reads `⊕`, so what is left is its meaning on words and the 60 lines. The
-prototype leaves `^` on words alone.
+**Exclusive or.** On words, `^` meant exclusive or after the move to K1. But words are also a `CommRing`,
+so `x ^ 2` in a theorem about every ring means a power. When that theorem was used on a word, the
+goal printed `x ^ 2`, and reading it back would have given the exclusive or. One symbol should not do
+both. Exclusive or is `⊕`, as Minus decided on 2026-11-12
+([fixed-width integers](../library/fixed-width-integers-design.md)), and `^` is a power on words too.
 
 **A changed name.** `CommRing::pow_add` was the binomial theorem, while `Nat::pow_add` is
 `a ^ (b + c)`. The binomial theorem is now `add_pow`, and `pow_add` is the law of
@@ -243,8 +284,7 @@ exponents in both places.
 
 ## Sums and products
 
-`∑ i < n, f(i)` is `K.sum(n, λ i => f(i))`. The parser had it already, but it asked for a
-function that the library no longer has. The class comes from the type of the body.
+`∑ i < n, f(i)` is `K.sum(n, λ i => f(i))`. The class comes from the type of the body.
 
 ```
 theorem gauss<K: CommRing>(n: Nat): 2 * (∑ i <= n, K.of_nat(i)) ≈ K.of_nat(n) * (K.of_nat(n) + 1) {
@@ -279,8 +319,8 @@ such as `K.sum_add`.
 
 ## `m + 1`
 
-**As a pattern** it is `Succ(m)`, and `m + 2` is `Succ(Succ(m))`. The prototype does this,
-and 100 patterns in algebra and analysis use it. `1 + m` is refused.
+**As a pattern** it is `Succ(m)`, and `m + 2` is `Succ(Succ(m))`. The number is
+at most 64. `1 + m` is refused, with a message that says how to write it.
 
 **As an expression** it is still a sum. `+` on `Nat` works through its left side, so
 `m + 1` does not compute to `Succ(m)`, and `Refl()` fails for `m + 1 = Succ(m)`. After
@@ -338,7 +378,8 @@ recommend leaving `|x|` alone refused until then. When it comes, `|x| <= e` shou
 meaning `Bound(x, e)` in every type, so that one statement has one meaning.
 
 `|x| < e` would be `-e < x ∧ x < e`. The library has 11 places for it, so it can come
-later. It is not built, and gives a parse error, as does `|x| <= |y|`.
+later. It is not built, and gives a parse error, as does `|x| <= |y|`. There
+`<` can't get a better message yet, since `|x| <a, b>` is still a lambda in the old spelling.
 
 ## What `ring` and `linarith` learn
 
@@ -409,27 +450,16 @@ Only the 24 files of algebra and analysis were converted. The `Nat` powers were 
 
 ## What I tried, and what I didn't
 
-Checked, with the prototype after merging master, and from an empty cache:
-
-- all of `lib/std` with `--deny-axioms`, and `lib/x86`, `lib/native` and `lib/k1`;
-- all of `lib/std` again with the notation in algebra and analysis;
-- the examples file, and each refusal quoted here;
-- `heather fmt` keeps the new syntax as written.
-
-Tests that pass: all of `heather-syntax-v2`, `heather-elab-v2-arena` and `heather-k1-modules`, and
-`front_door` and `diagnostics` of `heather-k1-cli`. They found two mistakes in how the prototype
-prints terms, both fixed. One of the tests reads every printed statement of the library back, so
-the notation prints as something that can be read again.
+For the prototype: all of `lib/std` with the notation in 24 files of algebra and analysis, and the
+examples. The library itself is not converted yet. That is one later round, together with
+division, `rw` and method calls.
 
 Not done:
 
-- `as ^` and `as ∑` on a function. The names are built in.
 - `a <= i < b`, sums over a list, `|x| < e`, `|x|` alone.
-- The full run of `scripts/test`, and any test of speed.
-- New Rust tests. The examples file is the test for now, and no suite runs it.
-- The tree-sitter grammar, and the pages of the book.
-- `lib/c0` can't be checked by this compiler, before or after: `entry.hthr` imports a
-  module that isn't there.
+- The rows marked "to do" [for `ring` and `linarith`](#what-ring-and-linarith-learn).
+- The tree-sitter grammar, and the page of the book on operators, which describes the previous
+  toolchain.
 
 ## Decided
 
@@ -437,11 +467,11 @@ By Minus, 2026-12-23.
 
 1. **Numerals come from classes.** A written `2` has no type of its own. What is around it
    decides, and the class of that type says how the number is made. There should be one
-   mechanism. Whether words can use the same one is a question for the build, with the
-   condition that a number too large for a word keeps its message.
+   mechanism, if a number too large for a word keeps its message. Both hold.
 2. **`0 < 2` where nothing decides is an error** that asks for `(0: K)` or `(0: Nat)`.
 3. **`ℕ` is a second way to write the type `Nat`.** The formatter keeps what was written,
-   and the library isn't converted. How goals print it, and `ℤ` and `ℚ`, are open.
+   and the library isn't converted. How goals print it, and `ℤ` and `ℚ`, are
+   [open](#ℕ-ℤ-and-ℚ).
 4. **Exclusive or is `⊕`**, and `^` always means a power. The files in `lib/x86` that say
    "Translated from" are generated, so `scripts/rattle-import` changes with them.
 5. **`|x| <= e` is `Bound(x, e)` in every type**, and doesn't wait for the old lambdas to go.
