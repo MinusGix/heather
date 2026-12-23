@@ -1,6 +1,6 @@
 ---
 title: Accept a tactic as a calc step
-status: open
+status: closed
 labels: [k1,tactics,ergonomics]
 area: tactics
 milestone: [none]
@@ -23,3 +23,13 @@ equations checked at once. The steps were the ones in `next` in
 relation with a transitivity law, and chains that mix `=`, `≈`, `<=` and `<`.
 The library before K1 used `calc` about 460 times and now uses it once. Tracked
 in `docs/library/surface-plan.md`.
+
+**2026-12-22** — Done, see `docs/tactics/calc-design.md`. A step is an ordinary
+statement with any proof. `Trans` instances join steps, for Nat, Int, Rat, the
+reals and every ordered structure. The budget error came from checking each
+step's proof up to four times within one budget. Each proof is now checked once
+against its statement. Steps without a proof are refused, a step under a
+function is `:= by rw(h)`, and the goal is compared by ordinary conversion. Not
+part of it: `ring` still refuses `triangle(k)` as an unknown
+([[k1-ring-opaque-atoms]]), and `by rw` doesn't work along `≈`
+([[rewrite-on-any-goal]]).

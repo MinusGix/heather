@@ -70,7 +70,7 @@ started) or **discuss**.
 
 | Piece | State | Issue |
 |---|---|---|
-| `calc` with a tactic as a step, over any relation, mixing `=`, `≈`, `<=` and `<` | next | [[k1-calc-step-tactics]] |
+| `calc` with a tactic as a step, over any relation, mixing `=`, `≈`, `<=` and `<` | done | [[k1-calc-step-tactics]] |
 | `ring` over `≈`, and for any class with the laws | open | [[ring-for-any-class]] |
 | `linarith` for any ordered field | open | [[ring-for-any-class]] |
 | `rw` in goals that are not equations, and along `≈` | open | [[rewrite-on-any-goal]] |
@@ -106,7 +106,7 @@ started) or **discuss**.
 ## Order
 
 1. Operators for any class, `≈`, and `∧ ∨ ↔`.
-2. `calc`.
+2. `calc` (done).
 3. The pilot: rewrite `derivative.hthr` over one class, and look at it
    together.
 4. The formatter pass over the library, once the pilot looks right. It touches

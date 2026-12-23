@@ -15,9 +15,9 @@ theorem half_gap(a, b, c: Nat, h: a = 2 * b, g: b < c): a < c + c {
 }
 ```
 
-The first line gives the start, a relation and the next end. Every later line
-starts with a relation, and its left end is the right end of the line above.
-Each line is a statement of its own, and what follows `:=` proves it. The chain
+The first line is a whole statement. Every later line starts with a relation,
+and its left end is the right end of the line above. Each line is a statement of
+its own, and what follows `:=` proves it. The chain
 proves `a < c + c`, because `=`, `=` and `<` together give `<`.
 
 ## A step is an ordinary statement
@@ -46,7 +46,8 @@ statement and then checks the proof against it. Four things follow.
   ```
 
   The two ends are the last two arguments. What comes before them, here `m`,
-  belongs to the relation.
+  belongs to the relation. A step with a symmetric relation can also be written
+  from the other end, `ModEq(m, c, _)`, when the law at hand says it that way.
 
 ## Joining two steps
 
@@ -55,7 +56,7 @@ replacing `b`, and so does `R(a, b)` followed by `b = c`. This works for every
 `R`.
 
 For all other pairs, `calc` looks for an instance of one class from
-`std::core::relation::props`:
+`std::core::relation::laws`:
 
 ```heather
 class Trans<A>(R: A → A → Sort, S: A → A → Sort, T: A → A → Sort) {
@@ -70,8 +71,9 @@ give.** The rationals have `Trans<Rat>(rLe, rLt, rLt)`, so `<=` and then `<` is
 - **A type of your own.** Declare `inst fn … → Trans<Word>(Prefix, Prefix, Prefix)`
   and `Prefix(_, w)` works as a step. A relation that has `RelTransitive`,
   `Preorder` or `LinearOrder` already needs nothing more.
-- **An abstract carrier.** `StrictOrder<A>(rel, lt, le)` supplies all the pairs
-  of `≈`, `<=` and `<`, and `OrderedField` leads to its `StrictOrder`. `calc`
+- **An abstract carrier.** `PseudoOrder<A>(rel, lt, le)` supplies all the pairs
+  of `≈`, `<=` and `<`, and `OrderedField` leads to its `PseudoOrder`. A
+  `StrictOrder` alone has no law for `<=` next to `<=` or `<`. `calc`
   also uses a class that a theorem takes as an ordinary parameter,
   `k: OrderedField<A>(o, eq, lt, le)`.
 
@@ -95,17 +97,31 @@ theorem bad(a, b, c: Nat, h: a <= b, g: c < b): a < c {
 step:
 
 ```
-calc step 2: this step goes down and the steps before it go up
- before: a <= b
-   here: b > c
+calc step 2 goes down and the steps before it go up
+        > c := g,
+        ^^^
+ step 1: a <= b
+ step 2: c < b
 ```
 
-The other refusals name the step in the same way:
+A step whose proof fails is reported at the proof, like anywhere else, and the
+last line says which step it is:
+
+```
+error: type mismatch
+        <= d := h,
+                ^
+expected: b <= d
+   found: a <= b
+in calc step 2: b <= d
+```
+
+The other refusals:
 
 | The chain | What is said |
 |---|---|
-| A step's proof fails | the step, its statement, and the error of the proof, at the proof |
 | No `Trans` instance for a pair | the two statements, and the instance that is missing |
+| A step starts with another end than the one above | both ends |
 | The chain proves something else than the goal | both, at the whole chain |
 
 `a < b`, `<= c` proves `a < c`. If the goal is `a <= c`, that is refused, and
@@ -135,6 +151,10 @@ Steps are joined from the left. Two equations give `J`, and an equation next to
 `inst.rel_chain(x, y, z, p, q)`. A step's proof occurs once. The kernel checks it
 once, against the statement that it was elaborated for.
 
+Each pair of relations is looked up once in a chain. A failed search remembers
+goals up to renaming of their unknowns, since the way from `OrderedField` to its
+order passes the same classes many times.
+
 The first version for K1 worked differently, and this explains the budget error
 in `k1-calc-step-tactics`. It inferred the type of every step's proof in the
 tactic kernel, compared the ends by conversion, checked the composed proof, and
@@ -150,4 +170,5 @@ two could not be in one proof, and a lemma proved by `ring` could not be used in
 a theorem without `ring`: the error showed the same text twice. `ring` now works
 on the same operations as everything else. `*` and `<=` are sealed for `omega`,
 with a path to the recursive definitions, and the laws that `ring` uses are
-carried along that path.
+carried along that path. An equation between two fractions computes to one about
+the recursive `*`, so there `ring` carries its result back.

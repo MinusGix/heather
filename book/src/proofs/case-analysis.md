@@ -52,32 +52,34 @@ This resolves `Decide<P>` and matches on its `Or<P, ¬P>` result. `if let`
 performs positional pattern matching with an else branch. Neither construct
 adds a kernel rule.
 
-## Equational `calc`
+## Calculation
 
 ```heather
-calc {
-    start
-        = middle := first_step,
-        = finish := second_step,
+theorem half_gap(a, b, c: Nat, h: a = 2 * b, g: b < c): a < c + c {
+    calc {
+        a = 2 * b := h,
+        = b + b := by ring,
+        < c + c := by omega,
+    }
 }
 ```
 
-The chain proves `start = finish` and desugars to right-nested transitivity
-with explicit endpoints. A one-step chain is its proof. Step proofs can be
-`refl`, theorem calls, holes, or any other expression of the required
-equality.
+The first step is a whole statement. Each later one starts with a relation and
+continues from the end above. After `:=` comes any proof. The chain proves
+what its relations give together, here `a < c + c`.
 
-Homogeneous relation chains use `≈`:
+`_` stands for the end above, for relations without a symbol:
 
 ```heather
 calc {
-    a ≈ b := hab,
-      ≈ c := hbc,
+    ModEq(m, a, b) := hab,
+    ModEq(m, _, c) := hbc,
 }
 ```
 
-The selected relation and its transitivity support come from the surrounding
-relation setup. Do not mix `=` and `≈` within one chain.
+An instance of `Trans` says what two steps give. The
+[design](../../../docs/tactics/calc-design.md) shows how to declare one, and
+which chains are refused.
 
 ## Finite exhaustive goals
 

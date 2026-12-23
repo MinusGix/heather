@@ -25,8 +25,11 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
   it. Import `native::native` and `native::forms`. See
   [what it reads and what it refuses](native/compiler-design.md#7-reading-a-function).
 - `by rw(h, k)` rewrites the goal with equations.
-- `calc { a = b := p, = c := q, }` chains proof terms. A step cannot be a
-  bare `by ...`. Name it with `have` first.
+- `calc { a = b := p, <= c := by omega, }` chains statements. A step takes any
+  proof, and the next one continues from its right end. `=`, `≈`, `<=` and `<`
+  mix, and so does your own relation, `Prefix(_, c) := q`, once it has an
+  instance of `Trans` from `std::core::relation::laws`. Along `>=` and `>` a
+  chain goes down. See [what it joins and what it refuses](tactics/calc-design.md).
 - `?goal` prints what is left to prove and the hypotheses in scope. Goals and
   errors show terms the way you write them (`s.a`, `if`, `match`, `s with { … }`,
   `"Hi"`), and nothing is computed first, so a goal can be pasted into a `have`.
