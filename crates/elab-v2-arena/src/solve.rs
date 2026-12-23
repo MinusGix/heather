@@ -44,10 +44,19 @@ macro_rules! nodes {
         // directions so shared proof subtrees stay shared.
         impl Arena {
             pub fn kernel_expr(&mut self, x: ExprId, memo: &mut HashMap<ExprId, heather_k1::Expr>, depth: usize) -> Result<heather_k1::Expr> {
-                use heather_k1::Node as K;
                 self.tick(depth)?;
                 if let Some(t) = memo.get(&x) { return Ok(t.clone()) }
-                let t = match self.get(x) {
+                let node = self.get(x);
+                for y in node.children() { self.kernel_expr(y, memo, depth + 1)?; }
+                let t = self.kernel_node(node, |y, _| memo[&y].clone())?;
+                memo.insert(x, t.clone());
+                Ok(t)
+            }
+            /// The kernel's form of a node, given those of its children. `child`
+            /// also gets how many variables the node binds in that child.
+            pub(super) fn kernel_node(&mut self, node: Node, mut child: impl FnMut(ExprId, u32) -> heather_k1::Expr) -> Result<heather_k1::Expr> {
+                use heather_k1::Node as K;
+                Ok(match node {
                     Var(i) => K::Var(i),
                     Lit(n) => K::NatLit(n),
                     Big(i) => K::NatBig(self.big[i as usize].clone()),
@@ -61,10 +70,8 @@ macro_rules! nodes {
                     Meta(_) => return Err("tactic needs a fully resolved goal and rules".into()),
                     $($atom => K::$atom,)*
                     $($level(l) => K::$level(self.levels.tactic_level(l)?),)*
-                    $($tag($($x),+) => K::$tag($(self.kernel_expr($x, memo, depth+1)?),+),)*
-                }.expr();
-                memo.insert(x, t.clone());
-                Ok(t)
+                    $($tag($($x),+) => K::$tag($(child($x, $bind)),+),)*
+                }.expr())
             }
             pub fn proof(&mut self, module: &Module, t: &heather_k1::Expr, memo: &mut HashMap<*const heather_k1::Node, ExprId>, depth: usize) -> Result<ExprId> {
                 use heather_k1::Node as K;
@@ -252,13 +259,13 @@ pub(super) struct Aside {
 
 /// Results to find again, in the order they were found. Going back to a mark
 /// forgets the later ones, so the cost of a declaration only depends on it.
-struct Memo<K, V> { found: HashMap<K, V>, order: Vec<K> }
+pub(super) struct Memo<K, V> { found: HashMap<K, V>, order: Vec<K> }
 impl<K, V> Default for Memo<K, V> {
     fn default() -> Self { Self { found: HashMap::default(), order: vec![] } }
 }
-impl<K: Copy + Eq + std::hash::Hash, V: Copy> Memo<K, V> {
-    fn get(&self, key: K) -> Option<V> { self.found.get(&key).copied() }
-    fn insert(&mut self, key: K, value: V) {
+impl<K: Copy + Eq + std::hash::Hash, V: Clone> Memo<K, V> {
+    pub(super) fn get(&self, key: K) -> Option<V> { self.found.get(&key).cloned() }
+    pub(super) fn insert(&mut self, key: K, value: V) {
         if self.found.insert(key, value).is_none() { self.order.push(key); }
     }
     fn truncate(&mut self, len: usize) {
@@ -322,8 +329,11 @@ pub(super) struct Arena {
     /// The bodies of definitions and the types in signatures, at a list of
     /// universes. They are graphs, and unfolded again and again.
     imported: Memo<(k1_arena::ExprId, u32), ExprId>,
-    /// What terms without holes come to when their head is evaluated.
+    /// What terms come to when their head is evaluated. The holes in them are open.
     heads: Memo<ExprId, ExprId>,
+    /// Closed terms without holes, as the kernel has them.
+    pub(super) sent: Memo<ExprId, heather_k1::Expr>,
+    pub(super) questions: super::ask::Questions,
     /// The number of the last [Arena::rewrite].
     rewrites: u32,
     /// Calls whose arguments couldn't be compared.
@@ -362,7 +372,7 @@ pub(super) struct Mark(
     super::levels::Mark,
     (usize, usize, usize),
     (usize, usize),
-    [usize; 3],
+    [usize; 4],
 );
 
 impl Arena {
@@ -374,7 +384,7 @@ impl Arena {
             self.levels.mark(),
             (self.waiting.len(), self.watches.len(), self.retired.len()),
             (self.renamed.len(), self.links.len()),
-            [self.moved.order.len(), self.imported.order.len(), self.heads.order.len()],
+            [self.moved.order.len(), self.imported.order.len(), self.heads.order.len(), self.sent.order.len()],
         )
     }
     pub fn rollback(&mut self, Mark(n, s, t, levels, waiting, (renamed, links), found): Mark) {
@@ -422,19 +432,18 @@ impl Arena {
         (self.levels.fuel, self.next_ask) = fuel;
         (self.parts, self.normal, self.decided, self.abandoned) = (parts, normal, decided, abandoned);
     }
-    fn forget(&mut self, [moved, imported, heads]: [usize; 3]) {
+    fn forget(&mut self, [moved, imported, heads, sent]: [usize; 4]) {
         self.moved.truncate(moved);
         self.imported.truncate(imported);
         self.heads.truncate(heads);
+        self.sent.truncate(sent);
     }
     pub(super) fn imported(&self, x: k1_arena::ExprId, args: u32) -> Option<ExprId> { self.imported.get((x, args)) }
     pub(super) fn remember_import(&mut self, x: k1_arena::ExprId, args: u32, y: ExprId) { self.imported.insert((x, args), y); }
-    /// What evaluating the head of `x` gave before. With holes it could go
-    /// further once one is filled.
+    /// What evaluating the head of `x` gave before. Ask with the filled holes
+    /// put in: once another one is filled, that is a different term.
     pub(super) fn head_found(&self, x: ExprId) -> Option<ExprId> { self.heads.get(x) }
-    pub(super) fn remember_head(&mut self, x: ExprId, y: ExprId) {
-        if !self.holes[x.index()] { self.heads.insert(x, y); }
-    }
+    pub(super) fn remember_head(&mut self, x: ExprId, y: ExprId) { self.heads.insert(x, y); }
     /// Drop the terms made since `mark` that nothing kept, such as the steps
     /// of evaluating a table. Terms are kept by the holes that were filled and
     /// the equations that wait. The caller must hold no other new ones.
@@ -514,8 +523,9 @@ impl Arena {
         self.nodes.capacity() <= 1024 && self.watches.capacity() <= 1024
     }
     pub fn reset(&mut self) {
-        self.rollback(Mark(0, 0, 0, Default::default(), Default::default(), (0, 0), [0; 3]));
+        self.rollback(Mark(0, 0, 0, Default::default(), Default::default(), (0, 0), [0; 4]));
         self.leaves.clear();
+        self.questions.clear();
         self.stated = 0;
         self.rewrites = 0;
         // A declaration's cost must not depend on the ones before it.
@@ -1102,6 +1112,8 @@ impl Arena {
             x = solution;
         }
     }
+    /// Whether a term is the same everywhere: it mentions no variables and has no holes.
+    pub(super) fn stands_alone(&self, x: ExprId) -> bool { self.loose[x.index()] == 0 && !self.holes[x.index()] }
     /// Whether a term has holes, filled or not.
     pub(super) fn has_holes(&self, x: ExprId) -> bool { self.holes[x.index()] }
     pub(super) fn is_filled(&self, m: MetaId) -> bool { self.slots[m.0 as usize].solution.is_some() }
