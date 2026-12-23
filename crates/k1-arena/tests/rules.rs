@@ -1,0 +1,492 @@
+#![forbid(unsafe_code)]
+//! Every rule of the kernels, once as it should be used and then misused. Both
+//! kernels must take the first and refuse the others for the same reason.
+//!
+//! The rules are those of docs/kernel/k1-spec.md and k1-metatheory.md.
+mod build;
+use build::*;
+use k1::{CoIndDecl, CtorDecl, Decl, Env, Error::{self, *}, Expr, FieldDecl::{self, Plain}, IndBlock, IndDecl, LevelExpr as L, Node::*};
+use k1_arena::Arena;
+
+/// Why a kernel refuses. The small one says which former it expected, where the
+/// fast one only says `Mismatch`.
+fn reason(e: Error) -> String { if let Expected(_) = e { "Mismatch".into() } else { format!("{e:?}") } }
+
+struct Kernels(Env, [Arena; 2]);
+impl Kernels {
+    fn add(&mut self, d: Decl) -> u32 {
+        let at = self.0.add(&d, GAS).unwrap();
+        for db in &mut self.1 { assert_eq!(insert(db, &d, GAS), Ok(at.clone())); }
+        at.start
+    }
+    fn takes(&self, rule: &str, d: &Decl) {
+        let ids = self.0.check_decl(d, GAS).map(|x| x.len());
+        for db in &self.1 {
+            assert_eq!(insert(&mut db.copy(), d, GAS).map(|r| r.len()), ids, "{rule}: {d:?}");
+        }
+        if let Err(e) = ids { panic!("{rule}: {e:?} for {d:?}") }
+    }
+    fn refuses(&self, rule: &str, why: &str, d: &Decl, error: Error) {
+        let want = Err(reason(error));
+        assert_eq!(self.0.check_decl(d, GAS).map(|x| x.len()).map_err(reason), want, "{rule}, {why}: {d:?}");
+        for db in &self.1 {
+            assert_eq!(insert(&mut db.copy(), d, GAS).map(|r| r.len()).map_err(reason), want, "fast, {rule}, {why}: {d:?}");
+        }
+    }
+}
+fn sort(n: u64) -> Expr { Sort(L::constant(n)).expr() }
+fn at(id: u32, levels: &[u64]) -> Expr { Const(id, levels.iter().map(|&n| L::constant(n)).collect()).expr() }
+fn id(t: Expr, a: Expr, b: Expr) -> Expr { Id(t, a, b).expr() }
+fn refl(t: Expr, a: Expr) -> Expr { Refl(t, a).expr() }
+fn unit(n: u64) -> Expr { Unit(L::constant(n)).expr() }
+fn triv(n: u64) -> Expr { Triv(L::constant(n)).expr() }
+fn empty(n: u64) -> Expr { Empty(L::constant(n)).expr() }
+fn rec(member: u16, tele: Vec<Expr>, indices: Vec<Expr>) -> FieldDecl { FieldDecl::Rec { member, tele, indices } }
+
+struct World { k: Kernels, n: u32, f: u32, a: u32, x: u32, y: u32, family: u32, h: u32, e: u32, se: u32, sq: u32, none: u32, poly: u32, paths: u32,
+    of_empty: u32, of_squash: u32, big: u32, two: u32, three: u32, bit: u32, half: u32 }
+fn world() -> World {
+    let mut k = Kernels(Env::default(), [Arena::new(false), Arena::new(true)]);
+    let mut add = |d| k.add(d);
+    let bit = add(bits());
+    let half = add(block(true, vec![], vec![(vec![Plain(nat()), Plain(con(bit))], vec![])]));
+    let mut ax = |t| add(axiom(t));
+    let (n, f, a) = (ax(nat()), ax(pi(nat(), nat())), ax(sort(0)));
+    let (x, y, family) = (ax(con(a)), ax(con(a)), ax(pi(nat(), sort(0))));
+    let h = ax(id(nat(), con(n), con(f).app(con(n))));
+    let (e, se) = (ax(empty(0)), ax(SEmpty(L::zero()).expr()));
+    let (sq, none) = (ax(Squash(nat()).expr()), ax(Squash(empty(0)).expr()));
+    let paths = ax(pi(nat(), pi(id(nat(), con(n), v(0)), sort(0))));
+    let (of_empty, of_squash) = (ax(pi(empty(0), sort(0))), ax(pi(Squash(nat()).expr(), sort(0))));
+    let big = ax(pi(nat(), sort(1)));
+    let two = add(def(nat(), lit(2)));
+    let three = add(theorem(nat(), lit(3)));
+    let u = Sort(L::param(0)).expr();
+    let poly = add(Decl::Def { univ_params: 1, reducible: true, ty: pi(u.clone(), pi(v(0), v(1))), body: lam(u, lam(v(0), v(0))) });
+    World { k, n, f, a, x, y, family, h, e, se, sq, none, poly, paths, of_empty, of_squash, big, two, three, bit, half }
+}
+
+type Bad = (&'static str, Expr, Expr, Error);
+/// A rule: a term with its type, and misuses with the reason to refuse them.
+fn rule(w: &World, name: &str, good: Vec<(Expr, Expr)>, bad: Vec<Bad>) {
+    assert!(!good.is_empty() && !bad.is_empty(), "{name}");
+    for (term, ty) in good { w.k.takes(name, &def(ty, term)); }
+    for (why, term, ty, reason) in bad { w.k.refuses(name, why, &def(ty, term), reason); }
+}
+
+#[test]
+fn formers_and_eliminators() {
+    let w = &world();
+    let (n, f, x) = (|| con(w.n), || con(w.f), || con(w.x));
+    let a = || con(w.a);
+    let arrow = || pi(nat(), nat());
+    rule(w, "variables", vec![(lam(nat(), v(0)), arrow())], vec![
+        ("nothing is bound", v(0), nat(), Unbound(0)),
+        ("one too many", lam(nat(), v(1)), arrow(), Unbound(1)),
+    ]);
+    rule(w, "constants", vec![(con(w.two), nat()), (at(w.poly, &[0]).app(nat()), arrow())], vec![
+        ("not declared", con(999), nat(), Unknown(999)),
+        ("a universe too few", con(w.poly).app(nat()), arrow(), Level),
+        ("a universe too many", at(w.two, &[0]), nat(), Level),
+        ("another universe", at(w.poly, &[1]).app(nat()), arrow(), Mismatch),
+        ("a universe that isn't a parameter", Const(w.poly, vec![L::param(0)]).expr().app(nat()), arrow(), Level),
+    ]);
+    rule(w, "sorts", vec![(sort(0), sort(1)), (nat(), sort(0))], vec![
+        ("a sort in itself", sort(0), sort(0), Mismatch),
+        ("not cumulative", sort(0), sort(2), Mismatch),
+        ("not cumulative for a type", nat(), sort(1), Mismatch),
+        ("past the last one", Sort(L::constant(u64::MAX)).expr(), sort(0), Overflow),
+    ]);
+    rule(w, "function types", vec![(arrow(), sort(0)), (pi(sort(0), v(0)), sort(1)), (pi(nat(), sort(0)), sort(1))], vec![
+        ("impredicative", pi(sort(0), v(0)), sort(0), Mismatch),
+        ("a domain that isn't a type", pi(lit(0), nat()), sort(0), Mismatch),
+        ("a result that isn't a type", pi(nat(), lit(0)), sort(0), Mismatch),
+    ]);
+    rule(w, "functions", vec![(lam(nat(), succ(v(0))), arrow())], vec![
+        ("another domain", lam(a(), lit(0)), arrow(), Mismatch),
+        ("another result", lam(nat(), x()), arrow(), Mismatch),
+        ("not at a function type", lam(nat(), v(0)), nat(), Mismatch),
+        ("a domain that isn't a type", lam(lit(0), lit(0)), arrow(), Mismatch),
+        ("a domain that isn't a type, applied", lam(lit(0), lit(0)).app(lit(0)), nat(), Mismatch),
+    ]);
+    rule(w, "application", vec![(f().app(n()), nat())], vec![
+        ("not a function", n().app(n()), nat(), Mismatch),
+        ("another argument", f().app(x()), nat(), Mismatch),
+        ("the result depends on the argument", at(w.poly, &[0]).apps([a(), x()]), nat(), Mismatch),
+    ]);
+    let sum = || Sigma(sort(0), v(0)).expr();
+    rule(w, "pairs", vec![(Pair(sum(), nat(), lit(1)).expr(), sum()), (sum(), sort(1))], vec![
+        ("the second doesn't fit the first", Pair(sum(), nat(), x()).expr(), sum(), Mismatch),
+        ("the first doesn't fit", Pair(sum(), lit(1), lit(1)).expr(), sum(), Mismatch),
+        ("not at a pair type", Pair(nat(), lit(1), lit(1)).expr(), nat(), Mismatch),
+        ("impredicative", sum(), sort(0), Mismatch),
+        ("a part that isn't a type", Sigma(nat(), lit(0)).expr(), sort(0), Mismatch),
+    ]);
+    let pair = || Pair(sum(), nat(), lit(1)).expr();
+    rule(w, "projections", vec![(Fst(pair()).expr(), sort(0)), (Snd(pair()).expr(), nat()), (Snd(pair()).expr(), Fst(pair()).expr())], vec![
+        ("the first of no pair", Fst(n()).expr(), nat(), Mismatch),
+        ("the second of no pair", Snd(n()).expr(), nat(), Mismatch),
+        ("the type of the second", Snd(pair()).expr(), a(), Mismatch),
+    ]);
+    rule(w, "unit", vec![(triv(0), unit(0)), (unit(3), sort(3))], vec![
+        ("another universe", triv(1), unit(0), Mismatch),
+        ("the universe of the type", unit(3), sort(4), Mismatch),
+        ("a universe that isn't a parameter", Unit(L::param(0)).expr(), sort(0), Level),
+        ("the same for its value", Triv(L::param(0)).expr(), unit(0), Level),
+    ]);
+    let anything = |t: Expr| lam(empty(0), t);
+    rule(w, "empty", vec![(ElimEmpty(anything(nat()), con(w.e)).expr(), nat()), (empty(1), sort(1)),
+        (ElimEmpty(con(w.of_empty), con(w.e)).expr(), con(w.of_empty).app(con(w.e)))], vec![
+        ("not from something empty", ElimEmpty(lam(nat(), nat()), n()).expr(), nat(), Mismatch),
+        ("from the other empty type", ElimEmpty(lam(SEmpty(L::zero()).expr(), nat()), con(w.se)).expr(), nat(), Mismatch),
+        ("a family over another type", ElimEmpty(lam(nat(), nat()), con(w.e)).expr(), nat(), Mismatch),
+        ("the same without λ", ElimEmpty(con(w.family), con(w.e)).expr(), nat(), Mismatch),
+        ("not a family", ElimEmpty(con(w.e), con(w.e)).expr(), nat(), Mismatch),
+        ("a family of numbers", ElimEmpty(anything(lit(0)), con(w.e)).expr(), nat(), Mismatch),
+        ("the same without λ", ElimEmpty(lam(empty(0), nat()).app(con(w.e)), con(w.e)).expr(), nat(), Mismatch),
+    ]);
+    rule(w, "strict empty", vec![(ElimSEmpty(lam(SEmpty(L::zero()).expr(), nat()), con(w.se)).expr(), nat())], vec![
+        ("from the other empty type", ElimSEmpty(anything(nat()), con(w.e)).expr(), nat(), Mismatch),
+        ("a universe that isn't a parameter", SEmpty(L::param(0)).expr(), sort(0), Level),
+    ]);
+    rule(w, "equality", vec![(refl(nat(), lit(2)), id(nat(), con(w.two), succ(lit(1)))), (id(nat(), n(), lit(0)), sort(0)), (id(sort(0), nat(), a()), sort(1))], vec![
+        ("sides that differ", refl(nat(), lit(2)), id(nat(), lit(2), lit(3)), Mismatch),
+        ("sides of another type", id(nat(), n(), x()), sort(0), Mismatch),
+        ("the left as well", id(nat(), x(), n()), sort(0), Mismatch),
+        ("at no type", id(lit(0), n(), n()), sort(0), Mismatch),
+        ("a proof at another type", refl(a(), x()), id(nat(), n(), n()), Mismatch),
+        ("a proof about another type", refl(nat(), x()), id(nat(), n(), n()), Mismatch),
+        ("too small a universe", id(sort(0), nat(), a()), sort(0), Mismatch),
+        ("not up to a proof", refl(nat(), n()), id(nat(), n(), f().app(n())), Mismatch),
+        ("a theorem doesn't unfold", refl(nat(), lit(3)), id(nat(), con(w.three), lit(3)), Mismatch),
+    ]);
+}
+
+#[test]
+fn eliminators_over_families() {
+    let w = &world();
+    let (n, f, h) = (|| con(w.n), || con(w.f), || con(w.h));
+    let from_n = || id(nat(), n(), v(0));
+    let family = |body: Expr| lam(nat(), lam(from_n(), body));
+    let end = || con(w.family).app(f().app(n()));
+    let start = || con(w.family).app(n());
+    let given = |ty: Expr, body: Expr| (lam(ty.clone(), body), ty);
+    // From `P n` to `P (f n)`, by `n = f n`.
+    let moved = J(family(con(w.family).app(v(1))), v(0), h()).expr();
+    let (body, dom) = given(start(), moved);
+    let paths = |x: Expr, p: Expr| con(w.paths).apps([x, p]);
+    let (generic, base) = given(paths(n(), refl(nat(), n())), J(con(w.paths), v(0), h()).expr());
+    rule(w, "J", vec![(body, pi(dom, end())), (generic, pi(base, paths(f().app(n()), h())))], vec![
+        ("not a path", J(family(nat()), lit(0), n()).expr(), nat(), Mismatch),
+        // K: a family over loops only would make all of them trivial.
+        ("a family over loops", J(lam(id(nat(), n(), n()), nat()), lit(0), refl(nat(), n())).expr(), nat(), Mismatch),
+        ("a family that fixes the end", J(lam(nat(), lam(id(nat(), n(), n()), nat())), lit(0), refl(nat(), n())).expr(), nat(), Mismatch),
+        ("a family from another start", J(lam(nat(), lam(id(nat(), lit(0), v(0)), nat())), lit(0), h()).expr(), nat(), Mismatch),
+        ("a family over another type", J(lam(con(w.a), lam(id(con(w.a), con(w.x), v(0)), nat())), lit(0), h()).expr(), nat(), Mismatch),
+        ("a family without paths", J(con(w.family), lit(0), h()).expr(), nat(), Mismatch),
+        ("a constant family of another path", J(con(w.paths), lit(0), refl(nat(), lit(0))).expr(), nat(), Mismatch),
+        ("a base at another type", J(family(con(w.a)), lit(0), h()).expr(), con(w.a), Mismatch),
+        ("a base at the end", J(family(con(w.family).app(v(1))), con(w.e), h()).expr(), end(), Mismatch),
+        ("the result is at the end", lam(start(), J(family(con(w.family).app(v(1))), v(0), h()).expr()), pi(start(), start()), Mismatch),
+        ("a family of numbers", J(family(lit(0)), lit(0), h()).expr(), nat(), Mismatch),
+    ]);
+    let p = |x: Expr| con(w.family).app(x);
+    let step = || pi(nat(), pi(p(v(0)), p(succ(v(1)))));
+    let by = |m: Expr, x: Expr| ElimNat(m, v(1), v(0), x).expr();
+    let with = |b: Expr| lam(p(lit(0)), lam(step(), b));
+    let to = |t: Expr| pi(p(lit(0)), pi(step(), t));
+    let count = |b: Expr, s: Expr, x: Expr| ElimNat(lam(nat(), nat()), b, s, x).expr();
+    let keep = || lam(nat(), lam(nat(), v(0)));
+    rule(w, "recursion on numbers", vec![(with(by(con(w.family), n())), to(p(n()))), (with(by(lam(nat(), p(v(0))), n())), to(p(n()))),
+        (count(lit(1), keep(), n()), nat()), (ElimNat(lam(nat(), sort(0)), nat(), lam(nat(), lam(sort(0), v(0))), n()).expr(), sort(0))], vec![
+        ("the result is about the number", with(by(con(w.family), n())), to(p(lit(0))), Mismatch),
+        ("a base at another type", count(con(w.x), keep(), n()), nat(), Mismatch),
+        ("a step that takes no hypothesis", count(lit(1), lam(nat(), v(0)), n()), nat(), Mismatch),
+        ("a step that takes them in the other order", ElimNat(lam(nat(), con(w.a)), con(w.x), lam(con(w.a), lam(nat(), v(1))), n()).expr(), con(w.a), Mismatch),
+        ("a step for the same number", lam(p(lit(0)), ElimNat(con(w.family), v(0), lam(nat(), lam(p(v(0)), v(0))), n()).expr()), pi(p(lit(0)), p(n())), Mismatch),
+        ("not on a number", count(lit(1), keep(), con(w.x)), nat(), Mismatch),
+        ("a family over another type", ElimNat(lam(con(w.a), nat()), lit(1), keep(), n()).expr(), nat(), Mismatch),
+        ("the same without λ", ElimNat(con(w.of_empty), lit(1), keep(), n()).expr(), nat(), Mismatch),
+        ("not a family", ElimNat(con(w.f), lit(1), keep(), n()).expr(), nat(), Mismatch),
+    ]);
+    let squash = |t: Expr| Squash(t).expr();
+    let pack = |t: Expr, x: Expr| MkSquash(t, x).expr();
+    let over = |b: Expr| lam(squash(nat()), b);
+    rule(w, "squash", vec![(pack(nat(), n()), squash(nat())), (squash(sort(0)), sort(1)),
+        (ElimSquash(over(nat()), lam(nat(), pack(nat(), v(0))), con(w.sq)).expr(), squash(nat())),
+        (lam(pi(nat(), squash(con(w.of_squash).app(pack(nat(), v(0))))), ElimSquash(con(w.of_squash), v(0), con(w.sq)).expr()),
+            pi(pi(nat(), squash(con(w.of_squash).app(pack(nat(), v(0))))), squash(con(w.of_squash).app(con(w.sq))))),
+        (UnsquashEmpty(con(w.none)).expr(), empty(0))], vec![
+        ("something of another type", pack(nat(), con(w.x)), squash(nat()), Mismatch),
+        ("no way out", ElimSquash(over(nat()), lam(nat(), pack(nat(), v(0))), con(w.sq)).expr(), nat(), Mismatch),
+        ("a branch that shows the value", ElimSquash(over(nat()), lam(nat(), v(0)), con(w.sq)).expr(), squash(nat()), Mismatch),
+        ("a family over another type", ElimSquash(lam(nat(), nat()), lam(nat(), pack(nat(), v(0))), con(w.sq)).expr(), squash(nat()), Mismatch),
+        ("the same without λ", ElimSquash(con(w.family), lam(nat(), pack(nat(), v(0))), con(w.sq)).expr(), squash(nat()), Mismatch),
+        ("not from a squash", ElimSquash(over(nat()), lam(nat(), pack(nat(), v(0))), n()).expr(), squash(nat()), Mismatch),
+        ("only what is empty comes out", UnsquashEmpty(con(w.sq)).expr(), empty(0), Mismatch),
+        ("not from a squash", UnsquashEmpty(con(w.e)).expr(), empty(0), Mismatch),
+        ("not a type", squash(lit(0)), sort(0), Mismatch),
+        ("a universe lower", squash(sort(0)), sort(0), Mismatch),
+    ]);
+    let strict = |a: Expr, b: Expr| SEq(nat(), a, b).expr();
+    rule(w, "strict equality", vec![(SRefl(nat(), lit(2)).expr(), strict(con(w.two), lit(2))), (strict(n(), lit(0)), sort(0))], vec![
+        ("sides that differ", SRefl(nat(), lit(2)).expr(), strict(lit(2), lit(3)), Mismatch),
+        ("sides of another type", strict(n(), con(w.x)), sort(0), Mismatch),
+        ("a proof of the other equality", refl(nat(), n()), strict(n(), n()), Mismatch),
+        ("nothing is moved along it", J(family(nat()), lit(0), SRefl(nat(), n()).expr()).expr(), nat(), Mismatch),
+    ]);
+    rule(w, "numbers", vec![(lit(7), nat()), (NatBig(vec![0, 1]).expr(), nat()), (refl(nat(), NatBig(vec![0, 1]).expr()), id(nat(), succ(lit(u64::MAX)), NatBig(vec![0, 1]).expr()))], vec![
+        ("one more than something else", succ(con(w.x)), nat(), Mismatch),
+        ("at another type", lit(7), con(w.a), Mismatch),
+        ("equal to the next", refl(nat(), lit(7)), id(nat(), lit(7), lit(8)), Mismatch),
+        ("zero is no successor", refl(nat(), lit(0)), id(nat(), lit(0), succ(n())), Mismatch),
+        ("2^64 isn't 0", refl(nat(), NatBig(vec![0, 1]).expr()), id(nat(), NatBig(vec![0, 1]).expr(), lit(0)), Mismatch),
+    ]);
+}
+
+/// `lam(x: T, Refl x)` proves `x = y` at `T` when they are convertible.
+#[test]
+fn conversion() {
+    let w = &world();
+    let (n, x, y, a) = (|| con(w.n), || con(w.x), || con(w.y), || con(w.a));
+    let arrow = || pi(nat(), nat());
+    let under = |t: Expr, ty: Expr, l: Expr, r: Expr| (lam(t.clone(), refl(ty.clone(), l.clone())), pi(t, id(ty, l, r)));
+    let two = |t: Expr, ty: Expr, l: Expr, r: Expr| { let (b, c) = under(t.clone(), ty, l, r); (lam(t.clone(), b), pi(t, c)) };
+    let bad = |why, (term, ty): (Expr, Expr)| -> Bad { (why, term, ty, Mismatch) };
+    rule(w, "β and η for functions", vec![
+        under(arrow(), arrow(), v(0), lam(nat(), v(1).app(v(0)))),
+        under(nat(), nat(), lam(nat(), succ(v(0))).app(v(0)), succ(v(0)))], vec![
+        bad("another argument", under(arrow(), arrow(), v(0), lam(nat(), v(1).app(lit(0))))),
+        bad("two functions", two(arrow(), arrow(), v(0), v(1))),
+        bad("no extensionality", under(arrow(), arrow(), lam(nat(), v(0)), lam(nat(), ElimNat(lam(nat(), nat()), lit(0), lam(nat(), lam(nat(), succ(v(0)))), v(0)).expr()))),
+    ]);
+    let sum = || Sigma(nat(), a()).expr();
+    let pair = |l, r| Pair(sum(), l, r).expr();
+    let parts = |p: fn() -> Expr| (Fst(p()).expr(), Snd(p()).expr());
+    let (l, r) = parts(|| v(0));
+    rule(w, "β and η for pairs", vec![under(sum(), sum(), v(0), pair(l.clone(), r.clone())), under(sum(), nat(), Fst(pair(lit(1), x())).expr(), lit(1))], vec![
+        bad("another part", under(sum(), sum(), v(0), pair(succ(l), r.clone()))),
+        bad("another second part", under(sum(), sum(), v(0), pair(Fst(v(0)).expr(), x()))),
+        bad("two pairs", two(sum(), sum(), v(0), v(1))),
+    ]);
+    let half = || con(w.half);
+    let of = |p: Expr| con(w.half + 1).apps([con(w.half + 2).app(p.clone()), con(w.half + 3).app(p)]);
+    rule(w, "η for structures", vec![under(half(), half(), v(0), of(v(0)))], vec![
+        bad("another field", under(half(), half(), v(0), con(w.half + 1).apps([lit(0), con(w.half + 3).app(v(0))]))),
+        bad("the last field", under(half(), half(), v(0), con(w.half + 1).apps([con(w.half + 2).app(v(0)), con(w.bit + 1)]))),
+        bad("two of them", two(half(), half(), v(0), v(1))),
+    ]);
+    // Types where any two are equal, and ones close to them where they aren't.
+    let squash = || Squash(nat()).expr();
+    let strict = || SEq(nat(), n(), lit(0)).expr();
+    for t in [unit(0), empty(0), SEmpty(L::zero()).expr(), squash(), strict(), pi(nat(), unit(0)), pi(nat(), pi(nat(), squash()))] {
+        let (term, ty) = two(t.clone(), t.clone(), v(0), v(1));
+        w.k.takes("irrelevance", &def(ty, term));
+    }
+    for t in [nat(), a(), con(w.bit), id(nat(), n(), n()), pi(unit(0), nat()), Sigma(nat(), unit(0)).expr(), sort(0)] {
+        let (term, ty) = two(t.clone(), t.clone(), v(0), v(1));
+        w.k.refuses("irrelevance", "it matters which", &def(ty, term), Mismatch);
+    }
+    rule(w, "irrelevance", vec![(refl(squash(), MkSquash(nat(), lit(0)).expr()), id(squash(), MkSquash(nat(), lit(0)).expr(), con(w.sq)))], vec![
+        bad("the type that is squashed matters", (refl(sort(0), squash()), id(sort(0), squash(), Squash(a()).expr()))),
+        bad("the sides of an equality matter", (refl(sort(0), strict()), id(sort(0), strict(), SEq(nat(), n(), lit(1)).expr()))),
+        bad("a number isn't one", (refl(nat(), n()), id(nat(), n(), lit(0)))),
+    ]);
+    let nothing = |l: u64| SEq(sort(l), sort(0), sort(0)).expr();
+    rule(w, "types", vec![(refl(sort(1), pi(nat(), sort(0))), id(sort(1), pi(nat(), sort(0)), pi(nat(), sort(0))))], vec![
+        bad("another domain", (refl(sort(0), pi(nat(), a())), id(sort(0), pi(nat(), a()), pi(a(), a())))),
+        bad("another result", (refl(sort(0), pi(nat(), a())), id(sort(0), pi(nat(), a()), arrow()))),
+        bad("functions aren't pairs", (refl(sort(0), pi(nat(), a())), id(sort(0), pi(nat(), a()), sum()))),
+        bad("the two empty types", (refl(sort(0), empty(0)), id(sort(0), empty(0), SEmpty(L::zero()).expr()))),
+        bad("the two equalities", (refl(sort(0), id(nat(), n(), n())), id(sort(0), id(nat(), n(), n()), SEq(nat(), n(), n()).expr()))),
+        bad("another universe", (refl(sort(2), sort(1)), id(sort(2), sort(1), sort(0)))),
+        bad("an ill-typed side", (nothing(0), sort(1))),
+    ]);
+    // Terms that are stuck agree when all their parts do.
+    let stuck = |b: Expr, s: Expr, t: Expr| ElimNat(lam(nat(), nat()), b, lam(nat(), lam(nat(), s)), t).expr();
+    let same = |l: Expr, r: Expr| (refl(nat(), l.clone()), id(nat(), l, r));
+    let loops = |p: Expr| J(lam(nat(), lam(id(nat(), con(w.n), v(0)), nat())), lit(0), p).expr();
+    rule(w, "stuck terms", vec![same(stuck(lit(0), v(0), n()), stuck(lit(0), v(0), n())), same(con(w.f).app(con(w.two)), con(w.f).app(lit(2))), same(loops(refl(nat(), n())), lit(0))], vec![
+        bad("another base", same(stuck(lit(0), v(0), n()), stuck(lit(1), v(0), n()))),
+        bad("another step", same(stuck(lit(0), v(0), n()), stuck(lit(0), v(1), n()))),
+        bad("another number", same(stuck(lit(0), v(0), n()), stuck(lit(0), v(0), con(w.f).app(n())))),
+        bad("another argument", same(con(w.f).app(n()), con(w.f).app(lit(0)))),
+        // J computes on `Refl` only, even where both ends are the same.
+        bad("J on an unknown path", { let (t, u) = under(id(nat(), n(), n()), nat(), loops(v(0)), lit(0)); (t, u) }),
+    ]);
+    let (alpha, beta) = (at(w.poly, &[0]).apps([a(), x()]), x());
+    rule(w, "definitions", vec![(refl(a(), alpha.clone()), id(a(), alpha.clone(), beta))], vec![
+        bad("to something else", (refl(a(), alpha.clone()), id(a(), alpha, y()))),
+        bad("an axiom has no value", same(n(), con(w.two))),
+        bad("families of another universe", (con(w.big), pi(nat(), sort(0)))),
+    ]);
+}
+
+#[test]
+fn declarations() {
+    let w = &world();
+    let next = w.k.0.len() as u32;
+    let of = |univ_params, ty: Expr| Decl::Axiom { univ_params, ty };
+    w.k.takes("axioms", &of(2, Sort(L::param(1)).expr()));
+    w.k.refuses("axioms", "not a type", &axiom(lit(0)), Mismatch);
+    w.k.refuses("axioms", "a parameter too many", &of(2, Sort(L::param(2)).expr()), Level);
+    w.k.refuses("axioms", "itself", &axiom(con(next)), Unknown(next));
+    for transparent in [true, false] {
+        let of = |ty, body| Decl::Def { univ_params: 0, ty, body, reducible: transparent };
+        w.k.takes("definitions", &of(nat(), lit(0)));
+        w.k.refuses("definitions", "itself", &of(nat(), con(next)), Unknown(next));
+        w.k.refuses("definitions", "a later one", &of(nat(), con(next + 1)), Unknown(next + 1));
+        w.k.refuses("definitions", "at another type", &of(nat(), con(w.x)), Mismatch);
+        w.k.refuses("definitions", "at no type", &of(lit(0), lit(0)), Mismatch);
+        w.k.refuses("definitions", "an ill-typed type that would reduce", &of(lam(con(w.a), nat()).app(lit(0)), lit(0)), Mismatch);
+    }
+}
+
+fn family(params: Vec<Expr>, indices: Vec<Expr>, sort: u64, ctors: Vec<(Vec<FieldDecl>, Vec<Expr>)>) -> Decl {
+    let ctors = ctors.into_iter().map(|(fields, result_indices)| CtorDecl { fields, result_indices }).collect();
+    Decl::IndBlock(IndBlock { eta: false, univ_params: 0, params, members: vec![IndDecl { indices, sort: L::constant(sort), ctors }] })
+}
+
+#[test]
+fn inductive_types() {
+    let w = &world();
+    let next = w.k.0.len() as u32;
+    let plain = |fields: Vec<Expr>| family(vec![], vec![], 0, vec![(fields.into_iter().map(Plain).collect(), vec![])]);
+    let one = |fields| family(vec![], vec![], 0, vec![(fields, vec![])]);
+    let takes = |rule, d: Decl| w.k.takes(rule, &d);
+    let refuses = |rule, why, d: Decl, e| w.k.refuses(rule, why, &d, e);
+    let me = || con(next);
+
+    let r = "positivity";
+    takes(r, one(vec![rec(0, vec![nat()], vec![])]));
+    // A type that contains the functions out of it has a term of any type.
+    refuses(r, "left of an arrow", plain(vec![pi(me(), nat())]), InvalidBlock);
+    refuses(r, "left of an arrow in a recursive field", one(vec![rec(0, vec![me()], vec![])]), InvalidBlock);
+    refuses(r, "left of two arrows", plain(vec![pi(pi(me(), nat()), nat())]), InvalidBlock);
+    refuses(r, "inside another type", plain(vec![Squash(me()).expr()]), InvalidBlock);
+    refuses(r, "in an equality", plain(vec![id(sort(0), me(), nat())]), InvalidBlock);
+    refuses(r, "written as an ordinary field", plain(vec![me()]), InvalidBlock);
+    refuses(r, "its constructor", plain(vec![id(nat(), lit(0), con(next + 1))]), InvalidBlock);
+    refuses(r, "its recursor in a parameter", family(vec![con(next + 2)], vec![], 0, vec![]), InvalidBlock);
+    refuses(r, "in an index", family(vec![], vec![me()], 0, vec![]), InvalidBlock);
+    refuses(r, "in the result", family(vec![], vec![sort(0)], 1, vec![(vec![], vec![me()])]), InvalidBlock);
+    refuses(r, "a later field about a recursive one", one(vec![rec(0, vec![], vec![]), Plain(id(nat(), lit(0), v(0)))]), InvalidBlock);
+    refuses(r, "a recursive field in an index", family(vec![], vec![nat()], 0, vec![(vec![rec(0, vec![], vec![lit(0)]), rec(0, vec![], vec![v(0)])], vec![lit(0)])]), InvalidBlock);
+
+    let r = "universes of fields";
+    takes(r, family(vec![sort(3)], vec![], 0, vec![]));
+    takes(r, family(vec![], vec![], 1, vec![(vec![Plain(sort(0))], vec![])]));
+    refuses(r, "a field too large", plain(vec![sort(0)]), Level);
+    refuses(r, "functions from something too large", one(vec![rec(0, vec![sort(0)], vec![])]), Level);
+    refuses(r, "an index too large", family(vec![], vec![sort(0)], 0, vec![]), Level);
+    refuses(r, "a parameter as a field", family(vec![sort(1)], vec![], 0, vec![(vec![Plain(v(0))], vec![])]), Level);
+    let open = |sort: L| Decl::IndBlock(IndBlock { eta: false, univ_params: 2, params: vec![Sort(L::param(0)).expr()],
+        members: vec![IndDecl { indices: vec![], sort, ctors: vec![CtorDecl { fields: vec![Plain(v(0))], result_indices: vec![] }] }] });
+    takes(r, open(L::param(0)));
+    takes(r, open(L::param(0).max(&L::param(1))));
+    refuses(r, "levels that can't be compared", open(L::param(1)), Level);
+    refuses(r, "a parameter too many", open(L::param(2)), Level);
+
+    let r = "indices";
+    let vec_of = |fields, index| family(vec![], vec![nat()], 0, vec![(vec![], vec![lit(0)]), (fields, vec![index])]);
+    takes(r, vec_of(vec![Plain(nat()), rec(0, vec![], vec![v(0)])], succ(v(1))));
+    refuses(r, "of another type", vec_of(vec![], con(w.x)), Mismatch);
+    refuses(r, "of another type in a field", vec_of(vec![rec(0, vec![], vec![con(w.x)])], lit(0)), Mismatch);
+    refuses(r, "missing", family(vec![], vec![nat()], 0, vec![(vec![], vec![])]), InvalidBlock);
+    refuses(r, "one too many", family(vec![], vec![], 0, vec![(vec![], vec![lit(0)])]), InvalidBlock);
+    refuses(r, "missing in a field", vec_of(vec![rec(0, vec![], vec![])], lit(0)), InvalidBlock);
+    refuses(r, "one too many in a field", vec_of(vec![rec(0, vec![], vec![lit(0), lit(0)])], lit(0)), InvalidBlock);
+
+    let r = "the shape of a block";
+    refuses(r, "no such member", one(vec![rec(1, vec![], vec![])]), InvalidBlock);
+    refuses(r, "no member", Decl::IndBlock(IndBlock { eta: false, univ_params: 0, params: vec![], members: vec![] }), InvalidBlock);
+    refuses(r, "a parameter that isn't a type", family(vec![lit(0)], vec![], 0, vec![]), Mismatch);
+    refuses(r, "a field that isn't a type", plain(vec![lit(0)]), Mismatch);
+    refuses(r, "an index that isn't a type", family(vec![], vec![lit(0)], 0, vec![]), Mismatch);
+
+    let r = "structures with η";
+    let eta = |indices, ctors| { let Decl::IndBlock(b) = block(true, indices, ctors) else { unreachable!() }; b };
+    takes(r, Decl::IndBlock(eta(vec![], vec![(vec![Plain(nat())], vec![])])));
+    refuses(r, "two constructors", Decl::IndBlock(eta(vec![], vec![(vec![], vec![]), (vec![], vec![])])), InvalidBlock);
+    refuses(r, "no constructor", Decl::IndBlock(eta(vec![], vec![])), InvalidBlock);
+    refuses(r, "an index", Decl::IndBlock(eta(vec![nat()], vec![(vec![], vec![lit(0)])])), InvalidBlock);
+    refuses(r, "a recursive field", Decl::IndBlock(eta(vec![], vec![(vec![rec(0, vec![], vec![])], vec![])])), InvalidBlock);
+    let mut twice = eta(vec![], vec![(vec![], vec![])]);
+    twice.members.push(twice.members[0].clone());
+    refuses(r, "two members", Decl::IndBlock(twice), InvalidBlock);
+}
+
+/// Every recursor needs its cases, and cases for the right constructor.
+#[test]
+fn recursors() {
+    let w = &mut world();
+    let tail = vec![Plain(nat()), rec(0, vec![], vec![v(0)])];
+    let vector = w.k.add(family(vec![], vec![nat()], 0, vec![(vec![], vec![lit(0)]), (tail, vec![succ(v(1))])]));
+    let of = |n: Expr| con(vector).app(n);
+    let xs = w.k.add(axiom(of(con(w.n))));
+    let constant = |t: Expr| lam(nat(), lam(of(v(0)), t));
+    let count = || lam(nat(), lam(of(v(0)), lam(nat(), succ(v(0)))));
+    let elim = |m: Expr, base: Expr, step: Expr, n: Expr, x: Expr| at(vector + 3, &[0]).apps([m, base, step, n, x]);
+    let cons = con(vector + 2).apps([lit(0), con(vector + 1)]);
+    let length = |x: Expr, n: Expr| elim(constant(nat()), lit(0), count(), n, x);
+    rule(w, "recursors", vec![(length(con(xs), con(w.n)), nat()), (cons.clone(), of(lit(1))),
+        (refl(nat(), lit(1)), id(nat(), length(cons.clone(), lit(1)), lit(1)))], vec![
+        ("another index", length(con(xs), lit(0)), nat(), Mismatch),
+        ("another base", elim(constant(nat()), con(w.x), count(), con(w.n), con(xs)), nat(), Mismatch),
+        ("a step without a hypothesis", elim(constant(nat()), lit(0), lam(nat(), lam(of(v(0)), lit(0))), con(w.n), con(xs)), nat(), Mismatch),
+        ("a family over another type", elim(lam(nat(), lam(nat(), nat())), lit(0), count(), con(w.n), con(xs)), nat(), Mismatch),
+        ("a family in another universe", elim(constant(sort(0)), nat(), lam(nat(), lam(of(v(0)), lam(sort(0), nat()))), con(w.n), con(xs)), sort(0), Mismatch),
+        ("on another type", length(con(w.x), con(w.n)), nat(), Mismatch),
+        ("a wrong length", refl(nat(), lit(2)), id(nat(), length(cons, lit(1)), lit(2)), Mismatch),
+        ("a recursor's universe", con(vector + 3).apps([constant(nat())]), nat(), Level),
+        // An unknown vector of a known length still is unknown.
+        ("no computation without a constructor", refl(nat(), lit(0)), id(nat(), length(con(xs), con(w.n)), lit(0)), Mismatch),
+    ]);
+    // Constructors are different, but only by proof.
+    let truth = |x: Expr| at(w.bit + 3, &[1]).apps([lam(con(w.bit), sort(0)), unit(0), empty(0), x]);
+    rule(w, "constructors differ", vec![(triv(0), truth(con(w.bit + 1)))], vec![
+        ("the other one", triv(0), truth(con(w.bit + 2)), Mismatch),
+        ("as they are", refl(con(w.bit), con(w.bit + 1)), id(con(w.bit), con(w.bit + 1), con(w.bit + 2)), Mismatch),
+    ]);
+}
+
+#[test]
+fn coinductive_types() {
+    let w = &mut world();
+    let next = w.k.0.len() as u32;
+    let co = |indices, sort, fields| Decl::CoInd(CoIndDecl { univ_params: 0, params: vec![], indices, sort: L::constant(sort), fields });
+    let me = || rec(0, vec![], vec![]);
+    let r = "coinductive types";
+    let stream = co(vec![], 0, vec![Plain(nat()), me()]);
+    w.k.takes(r, &stream);
+    w.k.takes(r, &co(vec![nat()], 0, vec![rec(0, vec![nat()], vec![succ(v(1))])]));
+    for (why, d, e) in [
+        ("left of an arrow", co(vec![], 0, vec![Plain(pi(con(next), nat()))]), InvalidBlock),
+        ("left of an arrow in a recursive field", co(vec![], 0, vec![rec(0, vec![con(next)], vec![])]), InvalidBlock),
+        ("inside another type", co(vec![], 0, vec![Plain(Squash(con(next)).expr())]), InvalidBlock),
+        ("in an index", co(vec![con(next)], 0, vec![]), InvalidBlock),
+        ("no such member", co(vec![], 0, vec![rec(1, vec![], vec![])]), InvalidBlock),
+        ("a missing index", co(vec![nat()], 0, vec![me()]), InvalidBlock),
+        ("an index of another type", co(vec![nat()], 0, vec![rec(0, vec![], vec![con(w.x)])]), Mismatch),
+        ("a field too large", co(vec![], 0, vec![Plain(sort(0))]), Level),
+        ("an index too large", co(vec![sort(0)], 0, vec![]), Level),
+        ("a field that isn't a type", co(vec![], 0, vec![Plain(lit(0))]), Mismatch),
+    ] { w.k.refuses(r, why, &d, e); }
+
+    let s = w.k.add(stream);
+    let (head, tail) = (|x: Expr| con(s + 1).app(x), |x: Expr| con(s + 2).app(x));
+    let make = |h: Expr, t: Expr, x: Expr| at(s + 3, &[0]).apps([nat(), h, t, x]);
+    let from = |x: Expr| make(lam(nat(), v(0)), lam(nat(), succ(v(0))), x);
+    let (x, same) = (w.k.add(axiom(con(s))), |a: Expr, b: Expr| (refl(con(s), a.clone()), id(con(s), a, b)));
+    let bad = |why, (term, ty): (Expr, Expr)| -> Bad { (why, term, ty, Mismatch) };
+    rule(w, "corecursion", vec![(refl(nat(), lit(2)), id(nat(), head(tail(tail(from(lit(0))))), lit(2))), same(tail(from(lit(0))), from(lit(1)))], vec![
+        ("another number", refl(nat(), lit(2)), id(nat(), head(tail(from(lit(0)))), lit(2)), Mismatch),
+        ("a next state of another type", make(lam(nat(), v(0)), lam(nat(), con(w.x)), lit(0)), con(s), Mismatch),
+        ("a first state of another type", from(con(w.x)), con(s), Mismatch),
+        ("a field at another type", make(lam(nat(), con(w.x)), lam(nat(), v(0)), lit(0)), con(s), Mismatch),
+        bad("another state", same(from(lit(0)), from(lit(1)))),
+        // No η, and no unfolding unless something is observed.
+        bad("the same numbers from other steps", same(from(lit(0)), make(lam(nat(), v(0)), lam(nat(), succ(succ(v(0)))), lit(0)))),
+        bad("what it shows isn't what it is", same(con(x), make(lam(nat(), head(con(x))), lam(nat(), v(0)), lit(0)))),
+    ]);
+}
