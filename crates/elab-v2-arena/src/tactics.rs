@@ -58,6 +58,16 @@ impl Elab<'_, '_> {
         result
     }
     fn call_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
+        let open = self.fill_for_tactic(goal)?;
+        let mut result = self.run_tactic(name, args, goal, d);
+        if let (Err(e), Some(open)) = (&mut result, open) && !e.is_resource_error() {
+            // The message itself can ask for a second run.
+            let text = e.shown.as_deref().unwrap_or(&e.message);
+            e.shown = Some(format!("{text}\nnot all of the hypotheses are known: {open}").into());
+        }
+        result
+    }
+    fn run_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         if let Some(producer) = self.module.producers.get(name) {
             return self.produce(producer.as_ref(), args, goal, d);
         }
@@ -392,7 +402,7 @@ impl Elab<'_, '_> {
     }
 
     /// The orders of `Nat`, `<=` and `<`.
-    fn orders(&self) -> Vec<u32> {
+    pub(super) fn orders(&self) -> Vec<u32> {
         let Some(state) = &self.module.tactics else { return vec![] };
         let (order, omega) = (state.order.iter().flat_map(|o| [o.ops[2], o.ops[3]]), state.omega.iter().flat_map(|o| [o.le, o.lt]));
         order.chain(omega).collect()

@@ -220,7 +220,14 @@ impl Elab<'_, '_> {
         Ok((x, t))
     }
 
-    pub(super) fn call(
+    pub(super) fn call(&mut self, h: Index, args: &[s::Node<s::Arg>], call: bool, d: usize) -> Result<(E, E)> {
+        let outer = self.proving;
+        let result = self.call_with(h, args, call, d);
+        self.proving = outer;
+        result
+    }
+
+    fn call_with(
         &mut self,
         h: Index,
         args: &[s::Node<s::Arg>],
@@ -442,6 +449,7 @@ impl Elab<'_, '_> {
             return self.positional(x, t, args, types, d);
         }
         let id = global.unwrap();
+        self.proving = self.proves(id);
         let modes = self.module.modes.get(&id).map_or(&[][..], Vec::as_slice);
         let defaults =
             if call && !self.module.defaults.is_empty() { self.module.defaults.get(&id) } else { None };

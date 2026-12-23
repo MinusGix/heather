@@ -10,6 +10,7 @@ pub mod derive_wire;
 mod decreases;
 mod tactics;
 mod plainer;
+mod scope;
 mod print;
 mod read_back;
 mod hooks;
@@ -712,6 +713,7 @@ impl Module {
             el.own = Some((h.name.kind, lends.clone()));
         }
         el.a.finish_statement(el.module)?;
+        el.proving = matches!(item, Item::Theorem(..));
         // Only a direct match body can use its minors as the
         // function's recursive results. Nested computations cannot.
         if let Some(body) = b {
@@ -883,15 +885,6 @@ struct Child {
     below: Option<Vec<bool>>,
 }
 
-#[derive(Clone)]
-struct Unfilled {
-    source: Index,
-    ty: E,
-    hole: E,
-    ctx: Vec<(Option<SymId>, E)>,
-    lets: Vec<(Option<SymId>, usize, E, E)>,
-}
-
 /// An argument that waits for its type. The hole stands for it meanwhile.
 #[derive(Clone)]
 struct Late {
@@ -899,6 +892,8 @@ struct Late {
     ty: E,
     hole: E,
     depth: usize,
+    /// See [scope::Unfilled::proof].
+    proof: bool,
     // Why the first try failed, and how much of the type was unknown then.
     failed: Option<(Box<Error>, usize)>,
 }
@@ -921,7 +916,10 @@ struct Elab<'a, 'b> {
     guesses: Vec<(Vec<E>, E, E)>,
     /// Holes that nothing filled so far. A later argument of a call around
     /// them still can.
-    unfilled: Vec<Unfilled>,
+    unfilled: Vec<scope::Unfilled>,
+    /// Whether what is checked here is only there to prove something, so that
+    /// nothing can depend on which proof it is.
+    proving: bool,
     /// Whether `_` may stay open, for a tactic that takes it as a variable.
     open_holes: bool,
     /// Nothing else will say what is still unknown, so a tuple is a `Pair`.
@@ -985,6 +983,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             again: false,
             guesses: vec![],
             unfilled: vec![],
+            proving: false,
             open_holes: false,
             guessing: false,
             aim: None,
@@ -1052,7 +1051,10 @@ impl<'a> Elab<'a, '_> {
         if self.marked(i).is_some() {
             return Err(tactics::err("`&mut` isn't part of a type here. It goes on a parameter of a `fn`, or in the type of a field that is a function"))
         }
-        let (x, t) = self.infer(i, d + 1)?;
+        let outer = std::mem::replace(&mut self.proving, false);
+        let found = self.infer(i, d + 1);
+        self.proving = outer;
+        let (x, t) = found?;
         let t = self.a.whnf(self.module, t, d)?;
         let Sort(l) = self.a.get(t) else {
             return Err("expected type".into());
@@ -1106,7 +1108,8 @@ impl<'a> Elab<'a, '_> {
                 Err(e) => return self.postpone(i, t, e),
             },
         };
-        self.late.push(Late { source: i, ty: t, hole, depth: self.ctx.len(), failed: None });
+        let proof = self.proving && !self.gives_data(rest);
+        self.late.push(Late { source: i, ty: t, hole, depth: self.ctx.len(), proof, failed: None });
         Ok(hole)
     }
 
@@ -1116,7 +1119,8 @@ impl<'a> Elab<'a, '_> {
         while let X::Group(x) = self.ast[source].kind { source = x; }
         if self.a.unsolved(ty)? == 0 { return self.argument(source, (ty, rest), d) }
         let hole = if matches!(self.ast[source].kind, X::Hole(None)) { self.implicit(ty)? } else { self.a.fresh(self.ctx, ty)? };
-        self.late.push(Late { source, ty, hole, depth: self.ctx.len(), failed: None });
+        let proof = self.proving && !self.gives_data(rest);
+        self.late.push(Late { source, ty, hole, depth: self.ctx.len(), proof, failed: None });
         Ok(hole)
     }
 
@@ -1184,7 +1188,7 @@ impl<'a> Elab<'a, '_> {
     fn postpone(&mut self, source: Index, ty: E, failed: Box<Error>) -> Result<E> {
         let hole = self.a.fresh(self.ctx, ty)?;
         let failed = Some((failed, self.a.unsolved(ty)?));
-        self.late.push(Late { source, ty, hole, depth: self.ctx.len(), failed });
+        self.late.push(Late { source, ty, hole, depth: self.ctx.len(), proof: false, failed });
         Ok(hole)
     }
 
@@ -1286,15 +1290,23 @@ impl<'a> Elab<'a, '_> {
                 if rank == 0 { break; }
             }
             if leave && best.0 >= 2 { return Ok(()) }
-            let Late { source, ty, hole, depth, failed } = self.late.remove(best.1);
+            let Late { source, ty, hole, depth, proof, failed } = self.late.remove(best.1);
             let unknown = self.a.unsolved(ty)?;
             if let Some((e, before)) = failed && unknown >= before {
+                if self.waiting { return Err(e) }
+                // A tactic can look for the proofs that `_` stands for, so put
+                // those aside and try it again.
+                let holes: Vec<_> = self.late.extract_if(base.., |l| matches!(self.ast[l.source].kind, X::Hole(_))).collect();
+                if !holes.is_empty() {
+                    for l in holes { self.leave_open(l.source, l.ty, l.hole, l.proof); }
+                    self.late.push(Late { source, ty, hole, depth, proof, failed: None });
+                    continue;
+                }
                 // All that is left to try is to guess: first what the sides of
                 // equations are, and then that a tuple in here is a pair.
-                if self.waiting { return Err(e) }
                 if self.guesses.len() > guesses {
                     self.guess(guesses)?;
-                    self.late.push(Late { source, ty, hole, depth, failed: Some((e, before)) });
+                    self.late.push(Late { source, ty, hole, depth, proof, failed: Some((e, before)) });
                     continue;
                 }
                 if self.guessing { return Err(e) }
@@ -1308,9 +1320,7 @@ impl<'a> Elab<'a, '_> {
             ensure(depth == self.ctx.len(), "argument left open under a binder")?;
             if matches!(self.ast[source].kind, X::Hole(_)) {
                 let found = self.a.whnf(self.module, hole, d)?;
-                if !self.open_holes && self.a.open_head(found) {
-                    self.unfilled.push(Unfilled { source, ty, hole, ctx: self.ctx.clone(), lets: self.lets.clone() });
-                }
+                if self.a.open_head(found) { self.leave_open(source, ty, hole, proof); }
                 continue;
             }
             // The others may still find what is unknown in this type.
@@ -1318,7 +1328,7 @@ impl<'a> Elab<'a, '_> {
                 match self.while_waiting(self.waiting || self.late.len() > base, |el| el.first_tried(|el| el.check(source, ty, d + 1)))? {
                     Ok(value) => value,
                     Err(e) => {
-                        self.late.push(Late { source, ty, hole, depth, failed: Some((e, unknown)) });
+                        self.late.push(Late { source, ty, hole, depth, proof, failed: Some((e, unknown)) });
                         continue
                     }
                 }
@@ -1343,19 +1353,6 @@ impl<'a> Elab<'a, '_> {
         self.a.expectant = false;
         self.a.scope.clear();
         result
-    }
-
-    /// Report the first hole that nothing filled.
-    fn all_filled(&mut self) -> Result<()> {
-        if self.a.open_count() != 0 { self.a.match_waiting(self.module)?; }
-        for x in std::mem::take(&mut self.unfilled) {
-            let found = self.a.whnf(self.module, x.hole, 0)?;
-            if !self.a.open_head(found) { continue }
-            *self.ctx = x.ctx;
-            self.lets = x.lets;
-            return Err(self.hole(None, x.ty).at(self.ast[x.source].span));
-        }
-        Ok(())
     }
 
     fn check_inner(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
@@ -1569,7 +1566,8 @@ impl<'a> Elab<'a, '_> {
     /// Infer what this is, and compare it with what is expected.
     fn check_inferred(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         if self.module.forward && matches!(self.ast[i].kind, X::Call(..)) { self.aim = Some(t); }
-        let (x, u) = self.infer_open(i, d + 1)?;
+        let found = self.infer_open(i, d + 1)?;
+        let (x, u) = self.with_rest(i, t, found, d)?;
         // A solved declaration body is checked against this exact signature
         // by K1. Avoid normalizing both equality endpoints twice. Nested
         // checks and comparisons that could solve implicits still run here.

@@ -104,7 +104,9 @@ macro_rules! nodes {
                 true
             }
             /// How many unsolved variables a term has left.
-            pub fn unsolved(&mut self, root: ExprId) -> Result<usize> {
+            pub fn unsolved(&mut self, root: ExprId) -> Result<usize> { Ok(self.open_holes(root)?.len()) }
+            /// The holes that nothing filled.
+            pub fn open_holes(&mut self, root: ExprId) -> Result<Vec<MetaId>> {
                 // A solution can mention more than the term it stands for.
                 let mut todo = vec![self.zonk(root)?];
                 let mut seen = HashSet::default();
@@ -117,7 +119,7 @@ macro_rules! nodes {
                         $($tag($($x),+) => { $(todo.push($x);)+ })*
                     }
                 }
-                Ok(found.len())
+                Ok(found)
             }
             /// A key for a zonked term, with every child node and the resolved
             /// universe levels. Unsolved metas and levels are numbered in order, so

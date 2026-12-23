@@ -81,6 +81,7 @@ impl Family {
         ensure(!self.co && self.ctors.len() == 1, "expected record")?;
         Ok(self.first_ctor)
     }
+    pub(super) fn constructors(&self) -> std::ops::Range<u32> { self.first_ctor..self.first_ctor + self.ctors.len() as u32 }
 }
 
 impl Module {

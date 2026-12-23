@@ -1,0 +1,464 @@
+//! Proofs that a call leaves out, found among the hypotheses in scope. See
+//! `docs/language/proofs-from-scope-design.md`.
+//!
+//! This only looks at holes that matching left open, so it can't change what a
+//! term means that is complete without it. What it finds is always a name that
+//! could have been written there. It uses no lemmas and no tactics.
+use super::*;
+use heather_k1::hash::HashSet;
+use solve::MetaId;
+
+/// How many hypotheses to try for statements that depend on each other.
+const TRIES: usize = 200;
+
+/// An argument that was left out, or written as `_`.
+#[derive(Clone)]
+pub(super) struct Unfilled {
+    pub source: Index,
+    pub ty: E,
+    pub hole: E,
+    /// Whether only the statement matters, since this goes to a theorem. In a
+    /// function the proof is a part of the value.
+    pub proof: bool,
+    pub ctx: Vec<(Option<SymId>, E)>,
+    pub lets: Vec<(Option<SymId>, usize, E, E)>,
+}
+
+/// A name in scope, with what it stands for and its type.
+#[derive(Clone, Copy)]
+struct Known {
+    name: SymId,
+    value: E,
+    ty: E,
+}
+
+struct Search<'s> {
+    open: &'s [Unfilled],
+    /// The hypothesis that each of them got.
+    picked: Vec<Option<SymId>>,
+    tries: usize,
+    /// Whether the statements matter, and not only the values in functions.
+    stated: bool,
+    /// Look for an answer that differs from this one.
+    other: Option<Vec<E>>,
+}
+
+enum Found {
+    One,
+    None,
+    /// Two hypotheses for one of the holes, which say different things.
+    Many(usize, SymId, SymId),
+}
+
+impl Elab<'_, '_> {
+    /// Remember a hole that nothing filled so far.
+    pub(super) fn leave_open(&mut self, source: Index, ty: E, hole: E, proof: bool) {
+        if self.open_holes { return }
+        self.unfilled.push(Unfilled { source, ty, hole, proof, ctx: self.ctx.clone(), lets: self.lets.clone() });
+    }
+
+    /// Fill the proofs that are still open at the end of a declaration, and
+    /// report the first hole that is left.
+    pub(super) fn all_filled(&mut self) -> Result<()> {
+        if self.a.open_count() != 0 { self.a.match_waiting(self.module)?; }
+        if self.unfilled.is_empty() { return Ok(()) }
+        for group in self.groups()? {
+            match self.fill(&group, false)? {
+                Found::One => {}
+                Found::None => return Err(self.missing(&group)?),
+                Found::Many(i, a, b) => return Err(self.both_fit(&group[i], a, b)),
+            }
+        }
+        self.unfilled.clear();
+        Ok(())
+    }
+
+    /// A tactic needs finished statements. Fill the holes in its goal and in
+    /// the hypotheses, where only one choice is possible. Returns why a
+    /// hypothesis stays open, if one does. The tactic can do without it.
+    pub(super) fn fill_for_tactic(&mut self, goal: E) -> Result<Option<String>> {
+        if self.unfilled.is_empty() || self.open_holes { return Ok(None) }
+        let wanted: HashSet<_> = self.a.open_holes(goal)?.into_iter().collect();
+        let mut near = wanted.clone();
+        for i in 0..self.ctx.len() { near.extend(self.a.open_holes(self.ctx[i].1)?); }
+        for i in 0..self.lets.len() { near.extend(self.a.open_holes(self.lets[i].3)?); }
+        if near.is_empty() { return Ok(None) }
+        let mut open = None;
+        for group in self.groups()? {
+            let holes = self.holes_of(&group)?;
+            if !holes.iter().any(|m| near.contains(m)) { continue }
+            let needed = holes.iter().any(|m| wanted.contains(m));
+            match self.fill(&group, true)? {
+                Found::Many(i, a, b) if needed => return Err(self.both_fit(&group[i], a, b)),
+                Found::None if needed => return Err(self.missing(&group)?),
+                Found::Many(i, a, b) => open = Some(self.both_fit(&group[i], a, b).message),
+                _ => {}
+            }
+        }
+        Ok(open)
+    }
+
+    /// The holes that are still open, those together that depend on each other.
+    fn groups(&mut self) -> Result<Vec<Vec<Unfilled>>> {
+        let mut groups: Vec<(HashSet<MetaId>, Vec<Unfilled>)> = vec![];
+        for x in self.unfilled.clone() {
+            let found = self.a.whnf(self.module, x.hole, 0)?;
+            if !self.a.open_head(found) { continue }
+            let mut holes: HashSet<_> = self.holes_of(std::slice::from_ref(&x))?.into_iter().collect();
+            let mut all = vec![];
+            let mut at = groups.len();
+            for i in (0..groups.len()).rev() {
+                if groups[i].0.is_disjoint(&holes) { continue }
+                let (more, mut before) = groups.remove(i);
+                holes.extend(more);
+                before.append(&mut all);
+                (all, at) = (before, i);
+            }
+            all.push(x);
+            groups.insert(at, (holes, all));
+        }
+        Ok(groups.into_iter().map(|g| g.1).collect())
+    }
+
+    fn holes_of(&mut self, open: &[Unfilled]) -> Result<Vec<MetaId>> {
+        let mut holes = vec![];
+        for x in open {
+            holes.extend(self.a.open_holes(x.hole)?);
+            holes.extend(self.a.open_holes(x.ty)?);
+        }
+        Ok(holes)
+    }
+
+    /// Fill all of these, or none.
+    fn fill(&mut self, open: &[Unfilled], stated: bool) -> Result<Found> {
+        let kept = (self.ctx.clone(), self.lets.clone());
+        let found = self.fill_here(open, stated);
+        (*self.ctx, self.lets) = kept;
+        found
+    }
+
+    fn fill_here(&mut self, open: &[Unfilled], stated: bool) -> Result<Found> {
+        let start = || Search { open, picked: vec![None; open.len()], tries: 0, stated, other: None };
+        let mut first = start();
+        // Where the choice shows, look for another one before keeping it.
+        if stated || open.iter().any(|x| !x.proof) {
+            let Some(outcome) = self.peeked(|el| {
+                if !el.search(&mut first)? { return Ok(None) }
+                Ok(Some(el.outcome(&first)?))
+            })? else { return Ok(Found::None) };
+            let mut second = Search { other: Some(outcome), ..start() };
+            if self.peeked(|el| el.search(&mut second))? {
+                let differs = |i: &usize| first.picked[*i] != second.picked[*i];
+                let i = (0..open.len()).find(differs).ok_or("two proofs with one name")?;
+                let (Some(a), Some(b)) = (first.picked[i], second.picked[i]) else { return Ok(Found::None) };
+                return Ok(Found::Many(i, a, b))
+            }
+            first = start();
+        }
+        Ok(if self.search(&mut first)? { Found::One } else { Found::None })
+    }
+
+    /// Everything that a choice of hypotheses can change.
+    fn outcome(&mut self, s: &Search<'_>) -> Result<Vec<E>> {
+        let mut out = vec![];
+        for x in s.open {
+            if s.stated { out.push(self.a.zonk(x.ty)?); }
+            if !x.proof { out.push(self.a.zonk(x.hole)?); }
+        }
+        Ok(out)
+    }
+
+    /// Fill the hole whose statement is known best, and then the others. If
+    /// they can't be filled, go back and try the next hypothesis.
+    fn search(&mut self, s: &mut Search<'_>) -> Result<bool> {
+        let (mut best, mut left) = (None, false);
+        for (i, x) in s.open.iter().enumerate() {
+            let found = self.a.whnf(self.module, x.hole, 0)?;
+            if !self.a.open_head(found) { continue }
+            left = true;
+            *self.ctx = x.ctx.clone();
+            if !self.is_statement(x)? { continue }
+            let unknown = self.a.unsolved(x.ty)?;
+            if best.is_none_or(|(least, _)| unknown < least) { best = Some((unknown, i)); }
+        }
+        let Some((unknown, i)) = best else {
+            // Data is only ever found by matching.
+            if left { return Ok(false) }
+            if self.a.open_count() != 0 { self.a.match_waiting(self.module)?; }
+            let Some(other) = s.other.take() else { return Ok(true) };
+            let now = self.outcome(s)?;
+            let mut differs = false;
+            for (&x, &y) in now.iter().zip(&other) { differs = differs || !self.a.alike(x, y)?; }
+            s.other = Some(other);
+            return Ok(differs)
+        };
+        let x = &s.open[i];
+        let known = self.known_names(x)?;
+        let goal = self.a.zonk(x.ty)?;
+        // The same relation first. Another name for it is only looked through
+        // when the statement is known in full.
+        for same in [true, false] {
+            if !same && unknown != 0 { break }
+            for k in &known {
+                if self.same_relation(k.ty, goal) != same { continue }
+                if s.tries == TRIES { return Ok(false) }
+                s.tries += 1;
+                *self.ctx = x.ctx.clone();
+                let result = self.tried(|el| {
+                    el.equate(k.ty, goal)?;
+                    el.equate(x.hole, k.value)?;
+                    s.picked[i] = Some(k.name);
+                    ensure(el.search(s)?, "type mismatch")
+                })?;
+                if result.is_ok() { return Ok(true) }
+            }
+        }
+        s.picked[i] = None;
+        Ok(false)
+    }
+
+    fn same_relation(&self, x: E, y: E) -> bool {
+        match (self.a.head_of(self.a.solved(x)), self.a.head_of(self.a.solved(y))) {
+            (Global(i, _), Global(j, _)) => i == j,
+            (x, y) => std::mem::discriminant(&x) == std::mem::discriminant(&y),
+        }
+    }
+
+    /// What can be written at a hole, the nearest first.
+    fn known_names(&mut self, x: &Unfilled) -> Result<Vec<Known>> {
+        let n = x.ctx.len();
+        let kept = std::mem::replace(self.ctx, x.ctx.clone());
+        let lets = std::mem::replace(&mut self.lets, x.lets.clone());
+        let mut found = vec![];
+        for depth in (0..=n).rev() {
+            for id in (0..x.lets.len()).rev() {
+                let (Some(name), at, value, ty) = x.lets[id] else { continue };
+                if at == depth && self.visible(name) == Some(id) { found.push((name, value, ty, (n - depth) as u32)); }
+            }
+            if depth == 0 { break }
+            let (Some(name), ty) = x.ctx[depth - 1] else { continue };
+            let hidden = x.ctx[depth..].iter().any(|c| c.0 == Some(name)) || self.visible(name).is_some_and(|id| x.lets[id].1 >= depth);
+            let text = self.ast[name];
+            if hidden || text == "_" || text.starts_with('$') { continue }
+            let by = (n - depth) as u32;
+            found.push((name, self.a.put(Var(0))?, self.a.shift(ty, 1)?, by));
+        }
+        (*self.ctx, self.lets) = (kept, lets);
+        found.into_iter().map(|(name, value, ty, by)| {
+            Ok(Known { name, value: self.a.shift(value, by)?, ty: self.a.shift(ty, by)? })
+        }).collect()
+    }
+
+    /// Whether to look for a proof of this. A type that mentions no value, like
+    /// `List(A)`, is that of data. In a function that also goes for one that
+    /// says less than what it contains, like `Vec(A, n)`.
+    fn is_statement(&mut self, x: &Unfilled) -> Result<bool> {
+        let ty = self.a.zonk(x.ty)?;
+        Ok(self.says_something(ty)? && (x.proof || !self.holds_data(ty, &mut vec![], 0)?))
+    }
+
+    /// Whether a type of this context mentions a value.
+    pub(super) fn says_something(&mut self, ty: E) -> Result<bool> {
+        let mut todo = vec![(ty, 0)];
+        let mut first = true;
+        while let Some((x, depth)) = todo.pop() {
+            self.a.tick(0)?;
+            let node = self.a.get(x);
+            match node {
+                Sort(_) | Nat | Unit(_) => {}
+                Var(i) if i < depth => {}
+                Var(i) => {
+                    let of = self.ctx[self.ctx.len() - 1 - (i - depth) as usize].1;
+                    if !first && !self.is_sort(of)? { return Ok(true) }
+                }
+                Meta(m) => {
+                    let of = self.a.meta_type(m);
+                    if !first && !self.is_sort(of)? { return Ok(true) }
+                }
+                Global(id, ls) => {
+                    let of = self.module.db.borrow().decl_type(id).map_err(|_| "unknown declaration")?;
+                    let of = self.a.import(self.module, of, ls, 0)?;
+                    if !self.is_sort(of)? { return Ok(true) }
+                }
+                Pi(..) | Sigma(..) | App(..) | Lam(..) | Squash(_) => {
+                    node.map(|y, binds| { todo.push((y, depth + binds)); Ok(y) })?;
+                }
+                _ => return Ok(true),
+            }
+            first = false;
+        }
+        Ok(false)
+    }
+
+    /// Whether these are types, or functions to them.
+    fn is_sort(&mut self, mut ty: E) -> Result<bool> {
+        loop {
+            ty = self.a.solved(ty);
+            match self.a.get(ty) {
+                Sort(_) => return Ok(true),
+                Pi(_, rest) => ty = rest,
+                _ => return Ok(false),
+            }
+        }
+    }
+
+    /// Whether a value tells more than its type does.
+    fn holds_data(&mut self, ty: E, families: &mut Vec<u32>, d: usize) -> Result<bool> {
+        self.a.tick(d)?;
+        let orders = self.orders();
+        let ty = self.a.expose(self.module, ty, &|id| orders.contains(&id), d)?;
+        let (head, args) = self.a.head_args(ty);
+        Ok(match head {
+            Id(..) | SEq(..) | Empty(_) | Unit(_) | Squash(_) | Meta(_) => false,
+            Pi(_, rest) => self.holds_data(rest, families, d + 1)?,
+            Var(_) => args.is_empty(),
+            Global(id, _) if orders.contains(&id) => false,
+            Global(id, ls) => {
+                let Some(f) = self.module.families.get(&id) else { return Ok(false) };
+                if families.contains(&id) { return Ok(false) }
+                if f.co { return Ok(true) }
+                families.push(id);
+                for ctor in f.constructors() {
+                    let mut rest = self.a.fields(self.module, ctor, ls, &args[..args.len().min(f.params.len())])?;
+                    let mut data = vec![];
+                    while let Pi(field, next) = self.a.get(rest) {
+                        data.push(self.holds_data(field, families, d + 1)?);
+                        rest = next;
+                    }
+                    // What the type mentions, it tells.
+                    let n = data.len();
+                    for (i, _) in data.into_iter().enumerate().filter(|x| x.1) {
+                        if !self.a.depends_on(rest, (n - 1 - i) as u32, d)? { return Ok(true) }
+                    }
+                }
+                false
+            }
+            _ => true,
+        })
+    }
+
+    /// Whether the arguments of a call are only there to prove something.
+    pub(super) fn proves(&self, id: u32) -> bool {
+        if self.module.observations.contains_key(&id) || self.module.families.contains_key(&id) || self.module.built_by(id).is_some() {
+            return self.proving
+        }
+        !matches!(self.module.definitions.get(id as usize), Some(Some(_)))
+    }
+
+    /// Whether what is left of a call's type ends in a type of data, like that
+    /// of `K.inv(x, _)`.
+    pub(super) fn gives_data(&mut self, mut rest: E) -> bool {
+        loop {
+            rest = self.a.solved(rest);
+            match self.a.get(rest) {
+                Pi(_, next) => rest = next,
+                Nat | Sort(_) | Var(_) => return true,
+                _ => return false,
+            }
+        }
+    }
+
+    /// `K.half_pos` where `0 < half(x)` is expected: give a theorem the
+    /// arguments that it still takes. Tells whether there were any.
+    pub(super) fn with_rest(&mut self, i: Index, goal: E, (mut x, mut ty): (E, E), d: usize) -> Result<(E, E)> {
+        if self.open_holes || !matches!(self.ast[i].kind, X::Path(_) | X::Project(..) | X::Call(..)) { return Ok((x, ty)) }
+        if !matches!(self.a.get(self.a.solved(ty)), Pi(..)) { return Ok((x, ty)) }
+        // `len` never means `len(_)`.
+        if let Global(id, _) = self.a.head_of(x) {
+            let m = self.module;
+            if m.families.contains_key(&id) || m.built_by(id).is_some()
+                || !m.observations.contains_key(&id) && matches!(m.definitions.get(id as usize), Some(Some(_))) { return Ok((x, ty)) }
+        }
+        let written = self.a.solved(goal);
+        if matches!(self.a.get(written), Pi(..)) { return Ok((x, ty)) }
+        let shape = self.a.whnf(self.module, goal, d)?;
+        if self.a.open_head(shape) { return Ok((x, ty)) }
+        let goal = self.a.zonk(goal)?;
+        if !self.says_something(goal)? { return Ok((x, ty)) }
+        // A name can stand for a function too, so try that first.
+        if matches!(self.a.get(shape), Pi(..)) && self.peeked(|el| Ok(el.equate(ty, goal).is_ok()))? { return Ok((x, ty)) }
+        ty = self.a.zonk(ty)?;
+        while let Pi(dom, rest) = self.a.get(ty) {
+            let hole = self.implicit(dom)?;
+            self.leave_open(i, dom, hole, true);
+            x = self.a.put(App(x, hole))?;
+            let next = self.a.sub(rest, hole)?;
+            ty = self.a.zonk(next)?;
+        }
+        Ok((x, ty))
+    }
+
+    /// What is missing, for the first of these holes that is a statement.
+    fn missing(&mut self, open: &[Unfilled]) -> Result<Box<Error>> {
+        let mut first = None;
+        let mut wanted = vec![];
+        for (i, x) in open.iter().enumerate() {
+            (*self.ctx, self.lets) = (x.ctx.clone(), x.lets.clone());
+            if !self.is_statement(x)? { continue }
+            first = first.or(Some(i));
+            let text = self.format_local(x.ty, x.ctx.len());
+            wanted.push(format!("`{}`", text));
+        }
+        let x = &open[first.unwrap_or(0)];
+        (*self.ctx, self.lets) = (x.ctx.clone(), x.lets.clone());
+        let span = self.ast[x.source].span;
+        let written = matches!(self.ast[x.source].kind, X::Hole(_));
+        if first.is_none() {
+            if written { return Ok(self.hole(None, x.ty).at(span)) }
+            let ty = self.format_local(x.ty, x.ctx.len());
+            let name = self.head_text(x.source);
+            return Ok(tactics::err(format!("nothing here says what one argument of `{name}` is, a `{ty}`. Write it out")).at(span))
+        }
+        let who = if written { "`_`".to_owned() } else { format!("`{}`", self.head_text(x.source)) };
+        let needs = if written { "stands for a proof of" } else { "needs" };
+        let mut text = if let [one] = &wanted[..] {
+            format!("{who} {needs} {one}, and nothing in scope proves it")
+        } else {
+            format!("{who} {needs} {}, and nothing in scope proves them together", wanted.join(" and "))
+        };
+        // What was about the same things.
+        let goal = self.a.zonk(x.ty)?;
+        let mut near = vec![];
+        for k in self.known_names(x)? {
+            let ty = self.a.zonk(k.ty)?;
+            if !self.says_something(ty)? || !self.share_a_name(goal, ty)? { continue }
+            near.push((!self.same_relation(ty, goal), near.len(), k));
+        }
+        near.sort_by_key(|k| (k.0, k.1));
+        near.truncate(5);
+        if !near.is_empty() { text += "\nin scope:"; }
+        for (_, _, k) in near {
+            let ty = self.format_local(k.ty, x.ctx.len());
+            text += &format!("\n  {}: {ty}", self.ast[k.name]);
+        }
+        Ok(tactics::err(text).at(span))
+    }
+
+    /// Whether two statements mention a variable for a value that both know.
+    fn share_a_name(&mut self, x: E, y: E) -> Result<bool> {
+        for i in 0..self.ctx.len() as u32 {
+            let ty = self.ctx[self.ctx.len() - 1 - i as usize].1;
+            if self.is_sort(ty)? || self.ctx[self.ctx.len() - 1 - i as usize].0.is_none() { continue }
+            if let Global(id, _) = self.a.head_of(ty) && self.module.families.get(&id).is_some_and(|f| f.class) { continue }
+            if self.a.depends_on(x, i, 0)? && self.a.depends_on(y, i, 0)? { return Ok(true) }
+        }
+        Ok(false)
+    }
+
+    fn both_fit(&mut self, x: &Unfilled, a: SymId, b: SymId) -> Box<Error> {
+        let (a, b) = (self.ast[a], self.ast[b]);
+        let what = if matches!(self.ast[x.source].kind, X::Hole(_)) { "`_`".to_owned() } else { format!("what `{}` leaves out", self.head_text(x.source)) };
+        let why = if x.proof { "what follows depends on which it is" } else { "the proof is a part of this value" };
+        tactics::err(format!("both `{a}` and `{b}` fit {what}, and {why}. Write the one that you mean")).at(self.ast[x.source].span)
+    }
+
+    /// A callee as it is written.
+    fn head_text(&self, i: Index) -> String {
+        match &self.ast[i].kind {
+            X::Call(h, _) | X::Group(h) | X::Generic(h, ..) | X::Universes(h, _) | X::Unary(s::Unary::Explicit, h) => self.head_text(*h),
+            X::Path(p) => p.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::"),
+            X::Project(x, f) => format!("{}.{}", self.head_text(*x), self.ast[f.kind]),
+            _ => "this".to_owned(),
+        }
+    }
+}
