@@ -72,9 +72,9 @@ agrees with two instructions for arbitrary initial addresses via a
 Run from the repository root with Bash and Rust.
 
 ```sh
-cargo test -p heather-k1-corpus --test wave10
+scripts/test -p heather-k1-corpus --test wave10
 cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
-cargo test --release -p heather-k1-corpus --test wave10 wave10_bench -- --ignored --nocapture --test-threads=1
+scripts/test --release -p heather-k1-corpus --test wave10 wave10_bench -- --ignored --nocapture --test-threads=1
 ```
 
 Base `e6d198cbe`, Linux x86-64, Intel Xeon Platinum 8573C, four CPU

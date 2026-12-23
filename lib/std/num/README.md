@@ -107,9 +107,9 @@ None. All named starts in the eight files under `lib/std/num` on
 ## Verification and benchmark
 
 ```sh
-cargo test -p heather-k1-corpus --test full_num --test full_data -- --test-threads=4
+scripts/test -p heather-k1-corpus --test full_num --test full_data -- --test-threads=4
 cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
-cargo test --release -p heather-k1-corpus --test full_num full_num_bench -- --ignored --exact --nocapture
+scripts/test --release -p heather-k1-corpus --test full_num full_num_bench -- --ignored --exact --nocapture
 ```
 
 The ordinary test checks ten closed evaluations, including the midpoint

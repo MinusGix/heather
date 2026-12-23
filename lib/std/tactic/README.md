@@ -155,7 +155,7 @@ throughput estimate for large SAT instances.
 ## Reproduce from the repository root
 
 ```sh
-cargo test -p heather-k1-corpus --test full_tactic -- --test-threads=4
+scripts/test -p heather-k1-corpus --test full_tactic -- --test-threads=4
 cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
-cargo test --release -p heather-k1-corpus --test full_tactic full_tactic_bench -- --ignored --exact --nocapture
+scripts/test --release -p heather-k1-corpus --test full_tactic full_tactic_bench -- --ignored --exact --nocapture
 ```
