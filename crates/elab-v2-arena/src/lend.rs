@@ -140,7 +140,7 @@ fn sure_calls(ast: &s::Ast<'_>, i: Index) -> Vec<Index> {
 
 /// A variable of the block and the way from it to a part, with the name that
 /// each record itself has for the field.
-struct Place {
+pub(super) struct Place {
     slot: usize,
     fields: Vec<String>,
     at: Index,
@@ -318,7 +318,9 @@ impl<'a> Elab<'a, '_> {
                         match ast[id].kind {
                             Stmt::Bind { name, value, .. } => todo.extend([See(value), Hide(name.kind)]),
                             Stmt::Assign(lhs, rhs) => {
-                                if let Some((_, name, _)) = path(ast, lhs) { change(name.kind) }
+                                let mut root = lhs;
+                                while let Some((xs, at)) = self.element(root) { root = xs; todo.push(See(at)) }
+                                if let Some((_, name, _)) = path(ast, root) { change(name.kind) }
                                 todo.push(See(rhs));
                             }
                             Stmt::While(cond, body) => todo.extend([See(cond), See(body)]),
@@ -537,7 +539,7 @@ impl<'a> Elab<'a, '_> {
 
     fn lend(&mut self, call: Index, loans: Loans, slots: &mut [usize], d: usize) -> Result<()> {
         let ast = self.ast;
-        let places = loans.places.iter().map(|&at| self.place(at, slots, d).map_err(|e| e.at(ast[at].span)))
+        let places = loans.places.iter().map(|&at| self.place(at, slots, d, false).map_err(|e| e.at(ast[at].span)))
             .collect::<Result<Vec<_>>>()?;
         for (i, b) in places.iter().enumerate() {
             for a in &places[..i] {
@@ -561,11 +563,7 @@ impl<'a> Elab<'a, '_> {
             else { (self.a.put(Triv(0))?, self.a.put(Unit(0))?) };
         for (i, place) in places.iter().enumerate() {
             let new = if i + 1 == places.len() { rest.0 } else { self.next_part(&mut rest, d)?.0 };
-            let (old, ty) = self.read_slot(slots[place.slot])?;
-            let value = self.with_part((old, ty), &place.fields, new, d).map_err(|e| e.at(ast[place.at].span))?;
-            let name = self.lets[slots[place.slot]].0;
-            slots[place.slot] = self.lets.len();
-            self.lets.push((name, self.ctx.len(), value, ty));
+            self.give(place, new, slots, d)?;
         }
         self.ran.push((call, self.ctx.len(), answer));
         Ok(())
@@ -639,10 +637,13 @@ impl<'a> Elab<'a, '_> {
 
     // # Places
 
-    fn place(&mut self, at: Index, slots: &[usize], d: usize) -> Result<Place> {
-        let Some((_, name, fields)) = path(self.ast, at) else { return Err(self.unlendable(at)) };
+    pub(super) fn place(&mut self, at: Index, slots: &[usize], d: usize, assigned: bool) -> Result<Place> {
+        let fail = |el: &Self| if assigned {
+            Box::<Error>::from("assignment requires a local var in this block").at(el.ast[at].span)
+        } else { el.unlendable(at) };
+        let Some((_, name, fields)) = path(self.ast, at) else { return Err(fail(self)) };
         let slot = self.visible(name.kind).and_then(|id| slots.iter().position(|&s| s == id))
-            .ok_or_else(|| self.unlendable(at))?;
+            .ok_or_else(|| fail(self))?;
         let (mut v, mut ty) = self.read_slot(slots[slot])?;
         let mut names = vec![];
         for field in fields {
@@ -672,6 +673,22 @@ impl<'a> Elab<'a, '_> {
             }
         }
         Ok(Place { slot, fields: names, at })
+    }
+
+    pub(super) fn place_type(&mut self, place: &Place, slots: &[usize], d: usize) -> Result<E> {
+        let mut found = self.read_slot(slots[place.slot])?;
+        for field in &place.fields { found = self.part(found, field, d)?; }
+        Ok(found.1)
+    }
+
+    /// Give a place a new value.
+    pub(super) fn give(&mut self, place: &Place, new: E, slots: &mut [usize], d: usize) -> Result<()> {
+        let (old, ty) = self.read_slot(slots[place.slot])?;
+        let value = self.with_part((old, ty), &place.fields, new, d).map_err(|e| e.at(self.ast[place.at].span))?;
+        let name = self.lets[slots[place.slot]].0;
+        slots[place.slot] = self.lets.len();
+        self.lets.push((name, self.ctx.len(), value, ty));
+        Ok(())
     }
 
     /// A field of a value. One that was just put in comes out as it is.
@@ -761,7 +778,7 @@ impl<'a> Elab<'a, '_> {
 
     fn ending_inner(&mut self, i: Index, goal: E, end: &Ending, d: usize) -> Result<E> {
         self.a.tick(d)?;
-        let start = self.lets.len();
+        let (start, guesses) = (self.lets.len(), self.guessed.len());
         let mut slots = end.slots.clone();
         let within = |slots: &[usize]| Ending { slots: slots.to_vec(), ..end.clone() };
         let joins = end.answers || !end.inside;
@@ -798,6 +815,7 @@ impl<'a> Elab<'a, '_> {
         };
         let x = self.closed_block(start, x)?;
         self.lets.truncate(start);
+        self.guessed.truncate(guesses);
         Ok(x)
     }
 

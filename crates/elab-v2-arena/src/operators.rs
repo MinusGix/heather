@@ -1,333 +1,411 @@
-//! The operators that a class gives a meaning to:
-//!
-//! ```text
-//! class Ring<A> { zero as 0: A, neg as -: A → A, add as +: A → A → A, … }
-//! ```
-//!
-//! `x + y` takes its class from the type of `x`. A class given for that type
-//! in the context comes first, the innermost one before the others. For a type
-//! such as `Rat` it is the class that has an instance.
+//! What the operators, number literals and `xs[i]` mean. On `Nat` they are its
+//! arithmetic. On another type they come from an instance of a class in
+//! `std::num::operators`, and the term is what the instance says: `x + y` on
+//! words is `BitVec::add(x, y)`, with no sign of the instance. A class can also
+//! declare operators itself (`declared.rs`), and those come first. A type with
+//! neither can still have the operators of `std::algebra`.
 use super::*;
-use heather_syntax_v2::Kind;
-use k1_arena::check::{FieldDecl, IndDecl};
 
-/// How a table row says that a class declares an operator.
-const DECLARED: &str = "as ";
-pub(super) const NEGATE: &str = "unary -";
+pub(super) const HOME: &str = "std::num::operators";
+const NAT: &str = "std::num::nat";
+const BOOL: &str = "std::core::bool";
 
-fn binary(op: Binary) -> Option<&'static str> {
+/// The class and the method for a symbol.
+pub(super) const OPERATORS: [(&str, &str, &str); 13] = [
+    ("+", "Add", "add"), ("-", "Sub", "sub"), ("*", "Mul", "mul"), ("/", "Div", "div"), ("%", "Rem", "rem"),
+    ("<", "Order", "lt"), ("<=", "Order", "le"), ("&", "Bits", "both"), ("|", "Bits", "either"), ("^", "Bits", "differ"),
+    ("<<", "Shift", "left"), (">>", "Shift", "right"), ("neg", "Neg", "neg"),
+];
+
+fn meaning(symbol: &str) -> (&'static str, &'static str) {
+    let (_, class, method) = OPERATORS.iter().find(|o| o.0 == symbol).unwrap();
+    (class, method)
+}
+
+/// The symbol, and whether the operands trade places.
+fn arithmetic(op: Binary) -> Option<(&'static str, bool)> {
     Some(match op {
-        Binary::Add => "+", Binary::Sub => "-", Binary::Mul => "*", Binary::Div => "/", Binary::Rem => "%",
-        Binary::Lt | Binary::Gt => "<", Binary::Le | Binary::Ge => "<=",
+        Binary::Add => ("+", false), Binary::Sub => ("-", false), Binary::Mul => ("*", false),
+        Binary::Div => ("/", false), Binary::Rem => ("%", false),
+        Binary::Lt => ("<", false), Binary::Le => ("<=", false), Binary::Gt => ("<", true), Binary::Ge => ("<=", true),
         _ => return None,
     })
 }
 
-/// The method that `std::algebra` names for an operator.
-fn algebra_field(op: &str) -> Option<&'static str> {
-    Some(match op {
-        "+" => "add", "*" => "mul", "-" => "sub", "<" => "lt", "<=" => "le", NEGATE => "neg", "0" => "zero", "1" => "one",
-        _ => return None,
-    })
-}
-
-impl Module {
-    /// The operator that a field written `as op` has, and how many values it takes.
-    pub(super) fn field_operator<'a>(&self, op: &'a str, field: &FieldDecl) -> (&'a str, usize) {
-        let mut operands = 0;
-        if let FieldDecl::Plain(ty) = field {
-            let db = self.db.borrow();
-            let mut ty = *ty;
-            while let Some(n) = db.view(ty) && n.tag == k1_arena::Tag::Pi && let Some(rest) = n.children().nth(1) { operands += 1; ty = rest; }
-        }
-        (if (op, operands) == ("-", 1) { NEGATE } else { op }, operands)
-    }
-
-    /// The operators written beside a class's fields, as `add as +: A → A → A`.
-    pub(super) fn written_operators(&self, ast: &s::Ast<'_>, item: &Item, class: bool, projections: &[String], block: &IndDecl)
-        -> Result<Vec<(String, usize)>>
-    {
-        let Item::Struct(header, _, fields) = item else { return Ok(vec![]) };
-        let mut found: Vec<(String, usize)> = vec![];
-        for note in &ast.syntax {
-            let s::Surface::Alias(name, op) = note else { continue };
-            if !fields.iter().any(|f| f.kind.name.span == name.span) { continue }
-            let refuse = |e: &'static str| Err(Box::<Error>::from(e).at(op.span));
-            if !class { return refuse("only a class can give an operator a meaning") }
-            if header.params.len() != 1 { return refuse("a class with an operator has one type parameter") }
-            let position = projections.iter().position(|f| f == ast[name.kind]).ok_or("unknown field")?;
-            let op = match self.field_operator(ast[op.kind], &block.ctors[0].fields[position]) {
-                (NEGATE, _) => NEGATE,
-                (op, n) => match shown(op) {
-                    Some((_, m)) if m == n => op,
-                    Some(_) => return refuse("this field takes a different number of values than the operator"),
-                    None => return refuse("a class can't give this operator a meaning"),
-                }
-            };
-            if found.iter().any(|(o, _)| o == op) { return refuse("another field already has this operator") }
-            found.push((op.into(), position));
-        }
-        Ok(found)
-    }
-
-    /// Tell the modules that import this one.
-    pub(super) fn declare_operators(&mut self, class: &nominal::Member) {
-        for (op, field) in &class.operators {
-            self.delta.designations.push(registry::DesignationRow {
-                op: format!("{DECLARED}{op}"), class_sym: class.name.clone(),
-                method_sym: format!("{}::{}", class.name, class.projections[*field]),
-            });
-        }
-    }
-
-    /// The rows of the classes that the operators in a source can mean.
-    pub fn declared_rows<'a>(token: &str) -> impl Iterator<Item = &'a str> {
-        let rows: &[&str] = match token {
-            "+" => &["as +"], "-" => &["as -", "as unary -", "as +"], "*" => &["as *"], "/" => &["as /"], "%" => &["as %"],
-            "<" | ">" => &["as <"], "<=" | ">=" | "≤" | "≥" => &["as <="], "≈" => &["as ≈"], "0" => &["as 0"], "1" => &["as 1"],
-            _ => &[],
-        };
-        rows.iter().copied()
-    }
-
-    /// Whether a table row declares an operator with its class.
-    pub fn declares(row: &registry::DesignationRow) -> bool { row.op.starts_with(DECLARED) }
-
-    /// Keep the classes that the source knows. See [Module::scope_operators].
-    pub fn scope_operator_classes(&mut self, known: impl Fn(u32) -> bool) {
-        self.hidden_classes = self.operator_classes.iter().copied().filter(|&id| !known(id)).collect();
-    }
-
-    pub(super) fn has_operators(&self) -> bool { !self.operator_classes.is_empty() }
-}
+/// What `xs[i]` or `xs[i] := v` comes to, from an instance.
+struct Access { item: E, bound: E, run: E }
 
 impl Elab<'_, '_> {
-    pub(super) fn has_operators(&self) -> bool { self.has_declared() || self.has_algebra() }
-
-    pub(super) fn has_declared(&self) -> bool { !self.symbols.is_empty() || self.module.has_operators() }
-
-    /// Note that a field of the class being declared gives an operator its
-    /// meaning, once the field is in the context.
-    pub(super) fn declare_symbol(&mut self, field: s::Name) {
-        let Some(op) = self.ast.syntax.iter().find_map(|note| match note {
-            s::Surface::Alias(name, op) if name.span == field.span => Some(self.ast[op.kind]),
-            _ => None,
-        }) else { return };
-        let at = self.ctx.len() - 1;
-        let one = matches!(self.a.get(self.ctx[at].1), Pi(_, rest) if !matches!(self.a.get(rest), Pi(..)));
-        self.symbols.push((if op == "-" && one { NEGATE } else { op }.into(), at));
+    /// The operator that a call such as `x & y` was parsed from.
+    pub(super) fn bit_operator(&self, i: Index) -> Option<(&'static str, Index, Index)> {
+        let X::Call(h, args) = &self.ast[i].kind else { return None };
+        let [a, b] = args.as_slice() else { return None };
+        let name = self.name(*h)?;
+        let symbol = linked::BIT_OPERATORS.iter().find(|s| **s == name)?;
+        self.module.designated_call(self.ast, *h).is_none().then_some((symbol, a.kind.value, b.kind.value))
     }
 
-    /// Whether this call was written `x ≈ y`.
-    pub(super) fn written_approx(&self, head: Index) -> bool {
-        let start = self.ast[head].span.start;
-        let i = self.ast.tokens.partition_point(|t| t.span.start < start);
-        self.ast.tokens.get(i).is_some_and(|t| t.span.start == start && t.kind == Kind::Approx)
+    /// `xs[i]`, which a call of a declaration named `Index` is not.
+    pub(super) fn element(&self, i: Index) -> Option<(Index, Index)> {
+        let X::Call(h, args) = &self.ast[i].kind else { return None };
+        let [a, b] = args.as_slice() else { return None };
+        (self.name(*h)? == "Index" && self.ast.syntax.iter().any(|s| matches!(s, s::Surface::Index(x) if *x == i)))
+            .then_some((a.kind.value, b.kind.value))
     }
 
-    /// The operation that an operator names at a type, with its type.
-    fn declared(&mut self, op: &str, carrier: E) -> Result<Option<(E, E)>> {
-        if !self.has_declared() { return Ok(None) }
-        let carrier = self.a.zonk(carrier)?;
-        if !self.a.is_ground(carrier) { return Ok(None) }
-        // The class being declared is for its first parameter.
-        if let Some(&(_, at)) = self.symbols.iter().find(|s| s.0 == op)
-            && self.a.get(carrier) == Var(self.ctx.len() as u32 - 1)
+    /// Whether only numbers are written here, so that nothing tells their type.
+    pub(super) fn only_numbers(&self, i: Index) -> bool {
+        match self.ast[i].kind {
+            X::Nat(_) => true,
+            X::Group(x) | X::Unary(s::Unary::Neg, x) => self.only_numbers(x),
+            _ => self.number_operator(i).is_some_and(|(count, a, b)| self.only_numbers(a) && (count || self.only_numbers(b))),
+        }
+    }
+
+    /// The operands of an operator that gives a number. If the flag is set, the
+    /// second one is a count with a type of its own.
+    pub(super) fn number_operator(&self, i: Index) -> Option<(bool, Index, Index)> {
+        if let X::Binary(op, a, b) = self.ast[i].kind { return arithmetic(op).filter(|(s, _)| !s.starts_with('<')).map(|_| (false, a, b)) }
+        self.bit_operator(i).map(|(s, a, b)| (s.len() == 2, a, b))
+    }
+
+    pub(super) fn has_numbers(&mut self, t: E) -> Result<bool> { Ok(self.operator_instance("Literal", &[t])?.is_some()) }
+
+    /// Whether this is a proposition that could be asked for as a `Bool`.
+    fn compares(&self, i: Index) -> bool {
+        match self.ast[i].kind {
+            X::Group(x) | X::Unary(s::Unary::Not, x) => self.compares(x),
+            X::Binary(Binary::And | Binary::Or, a, b) => self.compares(a) || self.compares(b),
+            X::Binary(op, ..) => matches!(op, Binary::Eq | Binary::Ne | Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge),
+            _ => false,
+        }
+    }
+
+    /// A comparison where a `Bool` is expected is the test of it.
+    pub(super) fn tested_bit(&mut self, i: Index, expected: Option<E>, d: usize) -> Result<Option<(E, E)>> {
+        if !self.compares(i) { return Ok(None) }
+        if let Some(t) = expected {
+            let t = self.a.whnf(self.module, t, d)?;
+            let Global(id, _) = self.a.get(t) else { return Ok(None) };
+            if self.module.library(BOOL, "Bool") != Some(id) { return Ok(None) }
+        }
+        let c = self.condition(i, d)?;
+        Ok(Some(c.answer()))
+    }
+
+    /// An instance of one of the operator classes.
+    pub(super) fn operator_instance(&mut self, class: &str, args: &[E]) -> Result<Option<(E, E)>> {
+        let Some(id) = self.module.library(HOME, &format!("Operator::{class}")) else { return Ok(None) };
+        let head = self.a.put(Global(id, 0))?;
+        let goal = self.a.apply(head, args)?;
+        let mark = self.a.mark();
+        match self.algebra_instance(goal) {
+            Ok(found) => Ok(Some((found, self.a.zonk(goal)?))),
+            Err(e) if e.is_resource_error() => Err(e),
+            Err(_) => { self.a.rollback(mark); Ok(None) }
+        }
+    }
+
+    /// A field of an instance: what it was given, and not the way to it.
+    pub(super) fn revealed(&mut self, (instance, class): (E, E), field: &str, d: usize) -> Result<E> {
+        let (x, _) = self.project(instance, class, field)?;
+        self.opened(x, d)
+    }
+
+    /// Replace the fields of known instances by what they are.
+    fn opened(&mut self, x: E, d: usize) -> Result<E> {
+        self.a.tick(d)?;
+        let node = self.a.get(x);
+        if let App(f, instance) = node && let Global(id, _) = self.a.head_args(f).0
+            && let Some(&(of, _)) = self.module.observations.get(&id) && let family = &self.module.families[&of] && family.class && family.eta
+            && self.a.head_args(f).1.len() == family.params.len()
         {
-            let i = (self.ctx.len() - 1 - at) as u32;
-            return Ok(Some((self.a.put(Var(i))?, self.a.shift(self.ctx[at].1, i + 1)?)))
-        }
-        if let Some(found) = self.declared_here(op, carrier)? { return Ok(Some(found)) }
-        self.declared_instance(op, carrier)
-    }
-
-    // From a class in the context, or one that it extends.
-    fn declared_here(&mut self, op: &str, carrier: E) -> Result<Option<(E, E)>> {
-        let method = |f: &nominal::Family| f.operators.iter().find(|o| o.0 == op).map(|o| f.projections[o.1].clone());
-        for i in 0..self.ctx.len() as u32 {
-            let ty = self.ctx[self.ctx.len() - 1 - i as usize].1;
-            let (Global(id, _), args) = self.a.head_args(ty) else { continue };
-            let [a] = args[..] else { continue };
-            if !self.module.families.get(&id).is_some_and(|f| f.class) { continue }
-            let a = self.a.shift(a, i + 1)?;
-            match self.a.attempt(self.module, a, carrier, false) {
-                Ok(()) => {}
-                Err(e) if e.is_resource_error() => return Err(e),
-                Err(_) => continue,
+            let built = self.a.whnf(self.module, instance, d)?;
+            if let (Global(ctor, _), fields) = self.a.head_args(built) && self.module.built_by(ctor) == Some(of) {
+                let at = family.params.len() + (id - of - 2) as usize;
+                return self.opened(fields[at], d + 1);
             }
-            let (value, ty) = (self.a.put(Var(i))?, self.a.shift(ty, i + 1)?);
-            if let Some(field) = method(&self.module.families[&id]) { return self.project(value, ty, &field).map(Some) }
-            let Some((value, ty)) = self.a.inherited(self.module, value, ty, |_, f| method(f).is_some())? else { continue };
-            let Global(id, _) = self.a.head_args(ty).0 else { continue };
-            let field = method(&self.module.families[&id]).unwrap();
-            return self.project(value, ty, &field).map(Some)
         }
-        Ok(None)
+        let node = node.map(|child, _| self.opened(child, d + 1))?;
+        let x = self.a.put(node)?;
+        if matches!(node, App(..)) { self.a.beta(x) } else { Ok(x) }
     }
 
-    // From an instance. The result is the function that the instance names, so
-    // `x + y` on `Rat` is `radd(x, y)`, as if it had been written that way.
-    fn declared_instance(&mut self, op: &str, carrier: E) -> Result<Option<(E, E)>> {
-        let mut classes: Vec<_> = self.module.operator_classes.iter()
-            .filter(|id| !self.module.hidden_classes.contains(id))
-            .filter_map(|id| {
-                let f = &self.module.families[id];
-                let (_, field) = f.operators.iter().find(|o| o.0 == op)?;
-                Some((f.owner.clone(), *id, *field))
-            }).collect();
-        classes.sort();
-        let mut found: Option<(String, (E, E))> = None;
-        for (owner, id, field) in classes {
-            let mark = self.a.mark();
-            let levels = match self.module.arity(id) {
-                0 => vec![],
-                1 => vec![self.carrier_level(carrier, 0)?],
-                _ => continue,
-            };
-            let ls = self.a.levels.list(levels)?;
-            let head = self.a.put(Global(id, ls))?;
-            let ty = self.a.put(App(head, carrier))?;
-            let value = match self.algebra_instance(ty) {
-                Ok(value) => value,
-                Err(e) if e.is_resource_error() => return Err(e),
-                Err(_) => { self.a.rollback(mark); continue }
-            };
-            let name = self.module.families[&id].projections[field].clone();
-            let (mut method, ty) = self.project(value, ty, &name)?;
-            let built = self.a.whnf(self.module, value, 0)?;
-            let (head, args) = self.a.head_args(built);
-            if let Global(c, _) = head && self.module.built_by(c) == Some(id)
-                && let Some(&given) = args.get(1 + field)
-                && matches!(self.a.head_args(given).0, Global(..)) { method = given; }
-            match &found {
-                None => found = Some((owner, (method, ty))),
-                Some((other, (first, _))) => match self.a.attempt(self.module, *first, method, false) {
-                    Ok(()) => {}
-                    Err(e) if e.is_resource_error() => return Err(e),
-                    Err(_) => return Err(tactics::err(format!("`{}` has two meanings here, from `{other}` and `{owner}`", spelled(op)))),
+    /// `method` of `class` at this type, with the operands.
+    pub(super) fn operator_at(&mut self, class: &str, method: &str, carrier: E, operands: &[E], d: usize) -> Result<Option<E>> {
+        let Some(found) = self.operator_instance(class, &[carrier])? else { return Ok(None) };
+        let f = self.revealed(found, method, d)?;
+        let x = self.a.apply(f, operands)?;
+        self.a.beta(x).map(Some)
+    }
+
+    pub(super) fn is_nat(&mut self, t: E, d: usize) -> Result<bool> {
+        if t == E::NAT { return Ok(true) }
+        let t = self.a.whnf(self.module, t, d)?;
+        // Nothing has said what it is, so it is a number.
+        if self.a.open_head(t) { return Ok(self.a.attempt(self.module, t, E::NAT, true).is_ok()) }
+        Ok(self.a.get(t) == Nat)
+    }
+
+    /// Two operands of one type. The first that isn't only numbers tells it.
+    fn operands(&mut self, a: Index, b: Index, expected: Option<E>, d: usize) -> Result<(E, E, E)> {
+        let numbers = [a, b].map(|x| self.only_numbers(x));
+        if numbers == [true, true] {
+            let t = expected.unwrap_or(E::NAT);
+            return Ok((self.check(a, t, d)?, self.check(b, t, d)?, t))
+        }
+        let (first, second) = if numbers[0] { (b, a) } else { (a, b) };
+        // Some terms only elaborate for a type that is known. Nested operators
+        // would try all of this again.
+        let nested = matches!(self.ast[super::strip_groups(self.ast, first)].kind, X::Binary(..));
+        let (x, t) = if nested { self.infer(first, d)? } else {
+            match self.tried(|el| el.infer(first, d))? {
+                Ok(found) => found,
+                Err(e) => match self.tried(|el| el.check(first, expected.unwrap_or(E::NAT), d))? {
+                    Ok(x) => (x, expected.unwrap_or(E::NAT)),
+                    Err(_) => return Err(e),
                 }
             }
+        };
+        let t = self.a.zonk(t)?;
+        let t = if self.is_nat(t, d)? { E::NAT } else { t };
+        // The other operand can tell the type of a number.
+        let y = if t == E::NAT && self.guess_of(first).is_some() && !self.only_numbers(second) && self.guess_of(second).is_none()
+            && let Ok((y, other)) = self.tried(|el| el.infer(second, d))?
+        {
+            self.reconsider(first, other, d)?;
+            self.a.attempt(self.module, other, t, true).map_err(|e| e.at(self.ast[second].span))?;
+            y
+        } else { self.check(second, t, d)? };
+        Ok(if numbers[0] { (y, x, t) } else { (x, y, t) })
+    }
+
+    /// `+ - * / %` and the comparisons.
+    pub(super) fn arithmetic(&mut self, op: Binary, a: Index, b: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
+        let (symbol, swap) = arithmetic(op).ok_or("unsupported expression")?;
+        let relation = symbol.starts_with('<');
+        if self.module.operations().is_none() && !self.has_algebra() && !self.has_declared() && matches!(symbol, "*" | "<" | "<=") {
+            return Err(omega::MISSING_ARITHMETIC.into())
         }
-        Ok(found.map(|f| f.1))
+        let (x, y, carrier) = self.operands(a, b, expected.filter(|_| !relation), d)?;
+        let given = if swap { [y, x] } else { [x, y] };
+        let ty = if relation { self.a.put(Sort(0))? } else { carrier };
+        if carrier == E::NAT && let Some(x) = self.nat_arithmetic(symbol, given, b, d)? { return Ok((x, ty)) }
+        if carrier != E::NAT && let Some(found) = self.declared_operation(symbol, carrier, &given)? { return Ok(found) }
+        self.operated(symbol, carrier, given, d).map(|x| (x, ty))
     }
 
-    /// What `-x`, `0` or `1` means at a type.
-    pub(super) fn operator_at(&mut self, op: &str, carrier: E) -> Result<Option<(E, E)>> {
-        if let Some(found) = self.declared(op, carrier)? { return Ok(Some(found)) }
-        if !self.has_algebra() { return Ok(None) }
-        self.arithmetic_field(carrier, algebra_field(op).unwrap())
+    /// The operation on `Nat` with this place among the known ones.
+    pub(super) fn nat_operation(&mut self, i: usize, a: Index, b: Index, d: usize) -> Result<(E, E)> {
+        let ops = self.module.operations().ok_or(omega::MISSING_ARITHMETIC)?;
+        let (x, y) = (self.check(a, E::NAT, d)?, self.check(b, E::NAT, d)?);
+        let op = self.a.put(Global(ops[i], 0))?;
+        let ty = if i < 2 { E::NAT } else { self.a.put(Sort(0))? };
+        Ok((self.a.apply(op, &[x, y])?, ty))
     }
 
-    pub(super) fn negation(&mut self, x: Index, d: usize) -> Result<(E, E)> {
-        let (x, carrier) = self.infer(x, d)?;
-        let Some((neg, _)) = self.operator_at(NEGATE, carrier)? else { return Err(self.meaningless("-", carrier)) };
-        Ok((self.a.put(App(neg, x))?, carrier))
+    fn nat_arithmetic(&mut self, symbol: &str, [x, y]: [E; 2], b: Index, d: usize) -> Result<Option<E>> {
+        let id = match symbol {
+            "+" | "*" | "<=" | "<" => {
+                let i = ["+", "*", "<=", "<"].iter().position(|s| *s == symbol).unwrap();
+                match self.module.operations() {
+                    Some(ops) => Some(ops[i]),
+                    None if self.has_algebra() => None,
+                    // Structural addition, recursive in the right argument.
+                    None if symbol == "+" => {
+                        let motive = self.a.put(Lam(E::NAT, E::NAT))?;
+                        let ih = self.a.put(Var(0))?;
+                        let next = self.a.put(Succ(ih))?;
+                        let step = self.a.put(Lam(E::NAT, next))?;
+                        let step = self.a.put(Lam(E::NAT, step))?;
+                        return self.a.put(ElimNat(motive, x, step, y)).map(Some)
+                    }
+                    None => return Err(omega::MISSING_ARITHMETIC.into()),
+                }
+            }
+            "-" if matches!(self.ast[b].kind, X::Nat(n) if self.ast[n] == "1") => return self.predecessor(x, d).map(|p| Some(p.0)),
+            "-" => self.module.library(NAT, "sub").or_else(|| self.module.known("sub")),
+            "/" => self.module.library(NAT, "div"),
+            "%" => self.module.library(NAT, "mod"),
+            _ => None,
+        };
+        let Some(id) = id else { return Ok(None) };
+        let f = self.a.put(Global(id, 0))?;
+        self.a.apply(f, &[x, y]).map(Some)
     }
 
-    /// `x op y`, once both are known. `None` if no class declares `op` here.
-    pub(super) fn declared_binary(&mut self, op: Binary, x: E, y: E, carrier: E) -> Result<Option<(E, E)>> {
-        let symbol = binary(op).unwrap();
-        if let Some((f, t)) = self.declared(symbol, carrier)? { return self.apply_declared(f, t, x, y).map(Some) }
-        // A class with `+` and a prefix `-` has subtraction too.
-        if op == Binary::Sub && let Some((neg, _)) = self.declared(NEGATE, carrier)?
-            && let Some((add, t)) = self.declared("+", carrier)? {
-            let y = self.a.put(App(neg, y))?;
-            return self.apply_declared(add, t, x, y).map(Some)
+    /// An operator on a type other than `Nat`.
+    fn operated(&mut self, symbol: &str, carrier: E, given: [E; 2], d: usize) -> Result<E> {
+        let (class, method) = meaning(symbol);
+        if let Some(x) = self.operator_at(class, method, carrier, &given, d)? { return Ok(x) }
+        let field = if matches!(method, "add" | "mul" | "le" | "lt" | "sub") { Some(method) } else { None };
+        if self.has_algebra() && let Some(field) = field && let Some((f, _)) = self.arithmetic_field(carrier, field)? {
+            return self.a.apply(f, &given)
+        }
+        Err(self.no_operator(symbol, class, carrier))
+    }
+
+    fn no_operator(&mut self, symbol: &str, class: &str, carrier: E) -> Box<Error> {
+        let ty = self.format_local(carrier, self.ctx.len());
+        tactics::err(format!("`{symbol}` has no meaning on `{ty}`. Give it one with an instance of `Operator::{class}` from `{HOME}`"))
+    }
+
+    /// `x & y`, `x | y`, `x ^ y`, `x << n` and `x >> n`.
+    pub(super) fn bitwise(&mut self, symbol: &'static str, a: Index, b: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
+        let (x, y, carrier) = if symbol.len() == 2 {
+            let (x, t) = if self.only_numbers(a) && let Some(t) = expected { (self.check(a, t, d)?, t) } else { self.infer(a, d)? };
+            (x, self.position(b, d)?, t)
+        } else { self.operands(a, b, expected, d)? };
+        self.operated(symbol, carrier, [x, y], d).map(|x| (x, carrier))
+    }
+
+    /// A count: a number, or a value that has a `Position`.
+    pub(super) fn position(&mut self, i: Index, d: usize) -> Result<E> {
+        if self.only_numbers(i) { return self.check(i, E::NAT, d) }
+        let (x, t) = self.infer(i, d)?;
+        if self.is_nat(t, d)? { return Ok(x) }
+        if let Some(n) = self.operator_at("Position", "position", t, &[x], d)? { return Ok(n) }
+        let ty = self.format_local(t, self.ctx.len());
+        Err(tactics::err(format!("a number has to be here, and `{ty}` doesn't count as one. An instance of `Operator::Position` from `{HOME}` would say how"))
+            .at(self.ast[i].span))
+    }
+
+    /// What goes down in a recursion or a loop: a number, or a value that
+    /// counts as one.
+    pub(super) fn measure(&mut self, i: Index, d: usize) -> Result<E> {
+        let e = match self.tried(|el| el.check(i, E::NAT, d))? { Ok(x) => return Ok(x), Err(e) => e };
+        self.tried(|el| el.position(i, d))?.map_err(|_| e)
+    }
+
+    pub(super) fn negated(&mut self, a: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
+        let (x, t) = if self.only_numbers(a) && let Some(t) = expected { (self.check(a, t, d)?, t) } else { self.infer(a, d)? };
+        if let Some(found) = self.declared_operation(declared::NEGATE, t, &[x])? { return Ok(found) }
+        if let Some(x) = self.operator_at("Neg", "neg", t, &[x], d)? { return Ok((x, t)) }
+        if self.has_algebra() {
+            let (f, _) = self.arithmetic_field(t, "neg")?.ok_or("missing negation instance")?;
+            return Ok((self.a.put(App(f, x))?, t))
+        }
+        Err(self.no_operator("-", "Neg", t))
+    }
+
+    /// An operator on numbers alone, where the type is expected.
+    pub(super) fn numeric(&mut self, i: Index, t: E, d: usize) -> Result<Option<E>> {
+        if t == E::NAT || matches!(self.ast[i].kind, X::Nat(_) | X::Group(_)) || !self.only_numbers(i) { return Ok(None) }
+        let head = self.a.whnf(self.module, t, d)?;
+        if self.a.open_head(head) || self.a.get(head) == Nat { return Ok(None) }
+        let (x, _) = match self.ast[i].kind {
+            X::Unary(_, a) => self.negated(a, Some(t), d)?,
+            X::Binary(op, a, b) => self.arithmetic(op, a, b, Some(t), d)?,
+            _ => {
+                let (symbol, a, b) = self.bit_operator(i).unwrap();
+                self.bitwise(symbol, a, b, Some(t), d)?
+            }
+        };
+        Ok(Some(x))
+    }
+
+    /// A number written where a value of `t` is expected.
+    pub(super) fn literal_of(&mut self, text: &str, t: E, d: usize) -> Result<Option<E>> {
+        let head = self.a.whnf(self.module, t, d)?;
+        if self.a.open_head(head) || self.a.get(head) == Nat { return Ok(None) }
+        if matches!(text, "0" | "1") && let Some((x, ty)) = self.declared(text, t)? {
+            self.a.attempt(self.module, ty, t, true)?;
+            return Ok(Some(x))
+        }
+        let n = literal(text)?;
+        if let Some(found) = self.operator_instance("Literal", &[t])? {
+            let limit = self.revealed(found, "limit", d)?;
+            let limit = self.a.whnf(self.module, limit, d)?;
+            let small = match *self.a.head_args(limit).1 {
+                [_, most] => {
+                    let most = self.a.whnf(self.module, most, d)?;
+                    match self.a.words(self.a.get(most)) {
+                        // Nothing is below the limit of an empty type.
+                        Some(most) => if k1_arena::nat::sub(&most, &k1_arena::nat::add(&n, &[1])).is_some() { Some(true) } else {
+                            let ty = self.format_local(t, self.ctx.len());
+                            let text = match k1_arena::nat::sub(&most, &[1]) {
+                                Some(top) => format!("{text} is too large for `{ty}`: the largest is {}", k1_arena::nat::decimal(&top)),
+                                None => format!("`{ty}` has no numbers, so {text} isn't one"),
+                            };
+                            return Err(tactics::err(text))
+                        },
+                        None => None,
+                    }
+                }
+                _ => Some(true),
+            };
+            if small == Some(true) || n.is_empty() {
+                let f = self.revealed(found, "literal", d)?;
+                let n = self.a.number(n)?;
+                let n = self.a.put(n)?;
+                let x = self.a.put(App(f, n))?;
+                return self.a.beta(x).map(Some)
+            }
+            if n[..] != [1] || !self.has_algebra() {
+                let ty = self.format_local(t, self.ctx.len());
+                return Err(tactics::err(format!("whether {text} fits in `{ty}` depends on the size, which isn't known here. \
+                    Say how to make it, as in `BitVec::ofNat({text})`")))
+            }
+        }
+        if self.has_algebra() && matches!(text, "0" | "1") && self.a.is_ground(t)
+            && let Some((v, ty)) = self.arithmetic_field(t, if text == "0" { "zero" } else { "one" })? {
+            self.a.attempt(self.module, ty, t, true)?;
+            return Ok(Some(v))
         }
         Ok(None)
     }
 
-    fn apply_declared(&mut self, f: E, mut t: E, x: E, y: E) -> Result<(E, E)> {
-        for v in [x, y] {
-            t = self.a.whnf(self.module, t, 0)?;
-            let Pi(_, rest) = self.a.get(t) else { return Err("operator arity".into()) };
-            t = self.a.sub(rest, v)?;
+    /// The instance of `Index` or `Store` for this container and index.
+    fn access(&mut self, class: &str, names: [&str; 2], xs: (E, E), at: Index, i: Index, d: usize) -> Result<(Access, E)> {
+        if !self.pending.is_empty() { self.resolve_known()?; }
+        let (i, index) = if self.only_numbers(i) { (self.check(i, E::NAT, d)?, E::NAT) } else { self.infer(i, d)? };
+        let sort = self.a.put(Sort(0))?;
+        let item = self.implicit(sort)?;
+        let (carrier, index) = (self.a.zonk(xs.1)?, self.a.zonk(index)?);
+        let Some(found) = self.operator_instance(class, &[carrier, index, item])? else {
+            if self.module.library(HOME, "Operator::Index").is_none() {
+                return Err(tactics::err(format!("`xs[i]` needs `{HOME}`. Add `import std::word;`")))
+            }
+            let [xs, i] = [carrier, index].map(|t| self.format_local(t, self.ctx.len()));
+            return Err(tactics::err(format!("`{xs}` has no elements by a `{i}`. Give it some with an instance of `Operator::{class}`")).at(self.ast[at].span))
+        };
+        let mut parts = [E::NAT; 2];
+        for (part, name) in parts.iter_mut().zip(names) {
+            let f = self.revealed(found, name, d)?;
+            let x = self.a.apply(f, &[xs.0, i])?;
+            *part = self.a.beta(x)?;
         }
-        Ok((self.a.apply(f, &[x, y])?, t))
+        Ok((Access { item: self.a.zonk(item)?, bound: parts[0], run: parts[1] }, i))
     }
 
-    /// Whether this is written as a number, such as `1` or `-1`.
-    pub(super) fn is_number(&self, mut x: Index) -> bool {
-        while let X::Unary(heather_syntax_v2::Unary::Neg, y) | X::Group(y) = self.ast[x].kind { x = y; }
-        matches!(self.ast[x].kind, X::Nat(_))
+    /// `xs[i]`.
+    pub(super) fn indexed(&mut self, xs: Index, i: Index, d: usize) -> Result<(E, E)> {
+        let value = self.infer(xs, d)?;
+        let (found, _) = self.access("Index", ["within", "get"], value, xs, i, d)?;
+        let proof = self.in_range(found.bound, i, d)?;
+        let x = self.a.put(App(found.run, proof))?;
+        Ok((self.a.beta(x)?, found.item))
     }
 
-    /// Two operands of one type. A number takes the type of the other side.
-    pub(super) fn operands(&mut self, a: Index, b: Index, d: usize) -> Result<(E, E, E)> {
-        Ok(if self.is_number(a) {
-            let (y, ty) = self.infer(b, d)?;
-            (self.check(a, ty, d)?, y, ty)
-        } else {
-            let (x, ty) = self.infer(a, d)?;
-            (x, self.check(b, ty, d)?, ty)
+    /// The new value of `xs` after `xs[i] := v`, for `v` of the type it takes.
+    pub(super) fn stored(&mut self, xs: Index, i: Index, v: &mut dyn FnMut(&mut Self, E) -> Result<E>, d: usize) -> Result<E> {
+        let names = ["room", "put"];
+        let old = self.infer(xs, d)?;
+        let (mut found, _) = self.access("Store", names, old, xs, i, d)?;
+        let v = v(self, found.item)?;
+        // Finding the value can change what is around it.
+        let now = self.infer(xs, d)?;
+        if now.0 != old.0 { (found, _) = self.access("Store", names, now, xs, i, d)?; }
+        let proof = self.in_range(found.bound, i, d)?;
+        let x = self.a.apply(found.run, &[v, proof])?;
+        self.a.beta(x)
+    }
+
+    fn in_range(&mut self, bound: E, i: Index, d: usize) -> Result<E> {
+        let bound = self.a.zonk(bound)?;
+        self.by_call("omega", &[], bound, d).map_err(|mut e| {
+            if e.message.starts_with("omega: ") { e.message = format!("nothing here shows that this position is in range: {}", &e.message[7..]) }
+            e.at(self.ast[i].span)
         })
     }
-
-    /// `x ≈ y` from a class. Otherwise the `Same` in scope may
-    /// mean it, and the error is for when it doesn't.
-    pub(super) fn similar(&mut self, a: Index, b: Index, d: usize) -> Result<std::result::Result<(E, E), Option<Box<Error>>>> {
-        let mut found = false;
-        let mut read = false;
-        let mut missing = None;
-        let result = self.tried(|el| {
-            let (left, right) = if el.is_number(a) { (b, a) } else { (a, b) };
-            let (x, carrier) = el.infer(left, d)?;
-            read = true;
-            let Some((f, t)) = el.declared("≈", carrier)? else {
-                if carrier != E::NAT { missing = Some(el.meaningless("≈", carrier)); }
-                return Err("no class".into())
-            };
-            found = true;
-            let y = el.check(right, carrier, d)?;
-            let (x, y) = if left == a { (x, y) } else { (y, x) };
-            el.apply_declared(f, t, x, y)
-        })?;
-        match result {
-            Ok(term) => Ok(Ok(term)),
-            Err(e) if found => Err(e),
-            Err(e) => Ok(Err(if read { missing } else { Some(e) })),
-        }
-    }
-
-    pub(super) fn meaningless(&mut self, op: &str, carrier: E) -> Box<Error> {
-        let ty = self.format_local(carrier, self.ctx.len());
-        tactics::err(format!("no class gives `{op}` a meaning for `{ty}`"))
-    }
-
-    /// `P ∧ Q`, `P ∨ Q` and `P ↔ Q`, as the library's `And`, `Or` and `Iff`.
-    pub(super) fn connective(&mut self, op: Binary, a: Index, b: Index, d: usize) -> Result<Option<(E, E)>> {
-        let (name, symbol, test) = match op {
-            Binary::Conj => ("And", "∧", "&&"), Binary::Disj => ("Or", "∨", "||"), _ => ("Iff", "↔", "=="),
-        };
-        let Some(id) = self.module.library("std::core::logic", name) else {
-            return if op == Binary::Iff { Ok(None) } else { Err(tactics::err(format!("`{symbol}` needs `{name}` from `std::core::logic`"))) }
-        };
-        let (mut f, mut t) = self.global(id, None)?;
-        for side in [a, b] {
-            let (x, ty) = self.infer(side, d)?;
-            let ty = self.a.whnf(self.module, ty, d)?;
-            if !matches!(self.a.get(ty), Sort(_)) {
-                let ty = self.format_local(ty, self.ctx.len());
-                return Err(tactics::err(format!("`{symbol}` joins propositions, and this is a `{ty}`. For `Bool` write `{test}`")).at(self.ast[side].span))
-            }
-            if !self.pending.is_empty() { self.resolve_known()?; }
-            let Pi(domain, rest) = self.a.get(t) else { return Err("connective arity".into()) };
-            self.a.attempt(self.module, domain, ty, true)?;
-            f = self.a.put(App(f, x))?;
-            t = self.a.sub(rest, x)?;
-        }
-        Ok(Some((f, t)))
-    }
 }
-
-/// How an operator is written, and how many values it takes.
-pub(super) fn shown(op: &str) -> Option<(&'static str, usize)> {
-    Some(match op {
-        NEGATE => ("-", 1), "0" => ("0", 0), "1" => ("1", 0),
-        "+" => ("+", 2), "-" => ("-", 2), "*" => ("*", 2), "/" => ("/", 2), "%" => ("%", 2),
-        "<" => ("<", 2), "<=" => ("<=", 2), "≈" => ("≈", 2),
-        _ => return None,
-    })
-}
-
-fn spelled(op: &str) -> &str { op.strip_prefix("unary ").unwrap_or(op) }

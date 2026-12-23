@@ -31,7 +31,8 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
   `import std::tactic::bv_decide;` in the file. It multiplies only by constants. See
   [what it reads and what it costs](tactics/bv-decide-design.md).
 - `by read` proves `Native(f)`: it finds code for an ordinary function `f`, with the proof that the code computes
-  it. Import `native::native` and `native::forms`. See
+  it. Import `native::native` and `native::forms`. Their helpers are under `Native::`, so your own
+  names stay free. See
   [what it reads and what it refuses](native/compiler-design.md#7-reading-a-function).
 - `by rw(h, k)` rewrites the goal with equations. What a type is called doesn't matter: a fact
   about `Byte` also rewrites `Bits(8)`.
@@ -145,10 +146,54 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   |---|---|---|
   | `while` | `Loop::repeat_rule` | the state. It also takes what to conclude, and why it follows once the test fails |
   | `for i in n` | `Loop::count_rule` | the number of the round and the state. It holds for `n` at the end |
+  | `for i in w`, with a word `w` | `Loop::count_by_rule` | the same: a number, which the word holds |
   | `for x in xs` | `Loop::each_rule` | the rest of the list and the state. It holds for `Nil` at the end |
 
+- In a loop without `decreases`, the elaborator takes the distance from the test: `i < n`, `i <= n`,
+  `i != n`, or one of the parts of an `&&` or `||`. If it doesn't go down, write
+  `while test decreases m { … }`. `m` can be a word, and so can the `m` of a function.
 - `Loop::repeat_unique` proves from `f_eq` that a function whose recursive calls all come
   last equals a loop.
+
+### Machine words
+
+`import std::word;` brings what a program on words needs. [words.hthr](../crates/k1-cli/tests/words.hthr)
+has each of these with what it computes, and [lib/native/examples](../lib/native/examples) has programs that
+`by read` turns into code.
+
+```heather
+fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut i = 0;
+    while i < n && xs[i] != c { i := i + 1; }
+    i
+}
+```
+
+- `u8`, `u16`, `u32` and `u64` are names for `BitVec(8)` and so on. `x.toNat()` is the number that a word holds.
+- `+ - * / %`, `-x`, `& | ^`, `<<`, `>>` and the comparisons work on words, without signs. `x + y` *is*
+  `BitVec::add(x, y)`, so theorems about one are about the other. Arithmetic wraps, `x / 0` is the largest word, and
+  `x % 0` is `x`. The count of a shift can be a number or a word.
+- **A number takes the type that is expected**, also inside `Some(0)`, `Cons(1, xs)` or `[1, 2]`. In `x + 1` it is the
+  type of `x`. After `let mut i = 0`, the first use of `i` that needs another type decides. With nothing to tell, it
+  is a `Nat`. A number that doesn't fit is an error, and never cut off.
+- Nothing is converted silently. `x + n` with a word and a `Nat` is a type error. Write `x.toNat() + n`.
+- **`xs[i]`** takes a number or a word, reads, and with `xs[i] := v;` writes. `omega` finds that `i` is in range from
+  the tests around it and the hypotheses. If it can't, the error shows values for which it isn't: `counterexample to
+  i.toNat() < len(xs)`. In `a && xs[i] == 0`, the second part knows that `a` holds.
+- `omega` knows how words count: that `i < n` keeps `i + 1` from wrapping, what `/`, `%`, `&` and shifts bound, and that
+  words with the same number are equal. It also uses what you proved before with `have h: i.toNat() < len(xs) := …;`.
+- `for i in n` counts from 0 to a number or a word. In the body it knows `i < n`. `for x in xs` goes over a list.
+- `Buffer(A, n)` is a list with room for `n` elements. Use it for a list that a loop writes to: the bound of `out[i]` is
+  `i < n` in every round, whatever was stored before.
+
+**Your own type** gets these from an instance of a class in [operators.hthr](../lib/std/num/operators.hthr), such as
+`Operator::Add`, `Operator::Literal`, `Operator::Index`, `Operator::Position` for a type that counts something, and
+`Operator::Count` for `for`. The term is what the instance says, with no sign of the class. An operator without one is
+an error that names the class.
+
+**To teach `omega` a fact** about a function of yours, prove a theorem and write `register omega name;`. If its conclusion is
+about `f(x)`, `omega` uses it wherever `f(…)` occurs in the goal or a hypothesis. A last assumption between numbers can also say when. It is
+proved first, and the theorem is left out if it doesn't hold. [facts.hthr](../lib/std/data/bitvec/facts.hthr) has those for words.
 
 [num.hthr](../lib/std/num.hthr) has more small proofs. See the
 [CLI guide](../crates/k1-cli/README.md) for the commands and

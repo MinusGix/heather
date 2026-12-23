@@ -7,15 +7,6 @@ fn vars(n: usize, offset: usize) -> impl Iterator<Item = KE> {
     (offset..offset + n).rev().map(kv)
 }
 
-/// Stands for the lemma about the step while the proof is built.
-const LEMMA: u32 = u32::MAX;
-
-/// Bind the lemma around a closed proof.
-fn name_lemma(t: &KE, depth: usize) -> k::Result<KE> {
-    if matches!(**t, Const(LEMMA, _)) { return Ok(kv(depth)) }
-    Ok(t.map(&mut (), |_, x, d| name_lemma(x, depth + d as usize), |_, l| Ok(l.clone()))?.expr())
-}
-
 pub(super) struct Equation<'a> {
     pub env: &'a k::Env,
     pub universes: u16,
@@ -33,6 +24,8 @@ pub(super) struct Equation<'a> {
     pub step: KE,
     /// The function being defined.
     pub function: KE,
+    /// The lemma about the step, which comes before the equation.
+    pub agrees: KE,
 }
 
 impl Equation<'_> {
@@ -85,7 +78,11 @@ impl Equation<'_> {
         Ok(kbind(self.doms, Lam(lt, call).expr(), true))
     }
 
-    pub fn build(&self) -> Result<k::Decl> {
+    /// The lemma that the step gives the right side of the equation for any
+    /// callback that is the function, and the equation. The two sides of the
+    /// lemma can differ in more than the calls: what only served the proofs
+    /// that they decrease is left out of the equation.
+    pub fn build(&self) -> Result<[k::Decl; 2]> {
         let n = self.doms.len();
         let m = self.measure;
         let refl = Refl(Nat.expr(), m.clone()).expr();
@@ -103,7 +100,7 @@ impl Equation<'_> {
         let step = self.step.apps(vars(n, 2)).app(kv(1));
         let lemma = Pi(self.rec.clone(), Pi(agrees, Id(kshift(self.ret, 2)?, step, kshift(&rhs, 2)?).expr()).expr()).expr();
         let lemma = kbind(self.doms, lemma, false);
-        let replaced = kc(LEMMA);
+        let replaced = self.agrees.clone();
         let cases = self.cases()?;
         // P z a = forall x (h : m x = z) (b : Acc (m x)),
         //   run z a x h = run (m x) b x refl.
@@ -179,11 +176,7 @@ impl Equation<'_> {
         )
         .expr();
         let proof = cases.apps([m.clone(), kc(self.sup.nat_lt_wf).app(m.clone()), pred, branch]);
-        Ok(k::Decl::Def {
-            univ_params: self.universes,
-            ty: kbind(self.doms, ty, false),
-            body: Lam(lemma, name_lemma(&kbind(self.doms, proof, true), 0)?).expr().app(lemma_proof),
-            reducible: false,
-        })
+        let theorem = |ty, body| k::Decl::Def { univ_params: self.universes, ty, body, reducible: false };
+        Ok([theorem(lemma, lemma_proof), theorem(kbind(self.doms, ty, false), kbind(self.doms, proof, true))])
     }
 }

@@ -120,7 +120,7 @@ fn project() -> Vec<u8> {
     expected.sort_unstable();
     assert_eq!(ports, expected);
 
-    assert_eq!(decls.len(), 246);
+    assert_eq!(decls.len(), 248);
     assert!(module.lookup("stride_eq").is_some());
     let entry_text = &sources.iter().find(|f| f.name == "entry").unwrap().text;
     let text = sources.iter().map(|f| f.text.as_str()).collect::<String>();

@@ -153,19 +153,28 @@ impl Module {
 
     pub(super) fn sync_tactics_env(&self, state: &mut State) -> Result<()> {
         // The fast kernel has checked each definition and checks the finished
-        // proof. Tactics can work without a body that costs too much here.
-        let add = |id, add: &mut dyn FnMut(&k::Decl) -> k::Result<std::ops::Range<u32>>| -> Result<()> {
+        // proof. Tactics can work without a body that takes long here, and
+        // without what needs such a body to check. Code with its proof always
+        // takes long, and no tactic opens it.
+        let native = self.names.imported("native::native", "Native");
+        let add = |id, add: &mut dyn FnMut(&k::Decl, u64) -> k::Result<std::ops::Range<u32>>| -> Result<()> {
             let entry = self.entry(id)?;
-            match add(&entry) {
-                Err(k::Error::Fuel) if let k::Decl::Def { univ_params, ty, .. } = entry => {
-                    add(&k::Decl::Axiom { univ_params, ty })?;
-                }
-                added => { added?; }
-            }
+            let univ_params = match &entry {
+                k::Decl::Def { univ_params, .. } | k::Decl::Axiom { univ_params, .. } => *univ_params,
+                _ => { add(&entry, GAS)?; return Ok(()) }
+            };
+            let (k::Decl::Def { ty, .. } | k::Decl::Axiom { ty, .. }) = &entry else { unreachable!() };
+            let code = native.is_some() && matches!(**ty.spine().0, k::Node::Const(id, _) if Some(id) == native);
+            if !code && add(&entry, VIEW_GAS).is_ok() { return Ok(()) }
+            let (k::Decl::Def { ty, .. } | k::Decl::Axiom { ty, .. }) = entry else { unreachable!() };
+            if add(&k::Decl::Axiom { univ_params, ty }, GAS).is_ok() { return Ok(()) }
+            // Even its type needs one. Proofs that name it aren't found.
+            let ty = k::Node::Unit(k::LevelExpr::zero()).expr();
+            add(&k::Decl::Axiom { univ_params, ty }, GAS)?;
             Ok(())
         };
         for &id in &self.late[state.late..] {
-            if (id as usize) < state.env.len() && state.env.is_vacant(id) { add(id, &mut |d| state.env.fill(id, d, GAS))?; }
+            if (id as usize) < state.env.len() && state.env.is_vacant(id) { add(id, &mut |d, gas| state.env.fill(id, d, gas))?; }
         }
         state.late = self.late.len();
         while state.env.len() < self.count {
@@ -181,7 +190,7 @@ impl Module {
             } else if self.is_vacant(id) {
                 state.env.leave(id as usize + 1);
             } else {
-                add(id, &mut |d| state.env.add(d, GAS))?;
+                add(id, &mut |d, gas| state.env.add(d, gas))?;
             }
         }
         Ok(())
@@ -200,8 +209,13 @@ impl Module {
         let cold = self.operations().is_none() && original.message == MISSING_ARITHMETIC;
         let (by, omega, order) = requested(ast, ast[root].span, cold);
         let span = ast[root].span;
-        let loops = ast.syntax.iter().any(|item| matches!(*item, s::Surface::LoopMeasure(id,_)
-            if ast[id].span.start >= span.start && ast[id].span.end <= span.end));
+        let within = |at: Span| at.start >= span.start && at.end <= span.end;
+        let loops = ast.syntax.iter().any(|item| match *item {
+            s::Surface::LoopMeasure(id, _) => within(ast[id].span),
+            s::Surface::Index(id) => within(ast[id].span),
+            _ => false,
+        });
+        let loops = loops || ast.stmts.iter().any(|s| matches!(s.kind, s::Stmt::While(..)) && within(s.span));
         // Install arithmetic so an unfinished proof can still show its goal.
         let hole = cold && ast.exprs.iter().any(|n| matches!(n.kind, X::Hole(Some(_)))
             && n.span.start >= span.start && n.span.end <= span.end);
@@ -335,17 +349,6 @@ pub(super) fn replay(db: &mut k1_arena::Arena, d: &k::Decl) -> k::Result<u32> {
     })
 }
 
-impl Elab<'_, '_> {
-    pub(super) fn nat_operation(&mut self, i: usize, a: Index, b: Index, d: usize) -> Result<(E,E)> {
-        let ops = self.module.operations().ok_or(MISSING_ARITHMETIC)?;
-        let x = self.check(a, E::NAT, d)?;
-        let y = self.check(b, E::NAT, d)?;
-        let op = self.a.put(Global(ops[i],0))?;
-        let f = self.a.put(App(op,x))?;
-        let ty = if i < 2 { E::NAT } else { self.a.put(Sort(0))? };
-        Ok((self.a.put(App(f,y))?,ty))
-    }
-}
 // Parser nodes are emitted in closing-token order. Inspect only this
 // declaration, including nested proofs, before elaborating its signature.
 pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,bool) {

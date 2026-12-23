@@ -1,46 +1,22 @@
 // Insertion sort in place, a loop inside a loop.
-import std::core;
-import std::core::loop;
-import std::num::nat;
-import std::data::bitvec::core;
-import std::data::bitvec::order;
-import std::data::list::words;
+import std::word;
+import std::data::list::buffer;
 import native::native;
 import native::forms;
-import self::counting;
 
-// A buffer with room for `n` bytes.
-struct Room(n: BitVec(64)) {
-    xs: List<BitVec(8)>,
-    room: BitVec::toNat(n) <= len(xs)
+fn sort(xs: List<u8>, n: u64, room: n.toNat() <= len(xs)) → List<u8> {
+    let mut to = MkBuffer(xs, room);
+    for i in n {
+        // Move the byte at `i` down to its place, `k` steps.
+        let mut k = 0;
+        while k < i && to[i - k] < to[i - k - 1] {
+            let x = to[i - k];
+            to[i - k] := to[i - k - 1];
+            to[i - k - 1] := x;
+            k := k + 1;
+        }
+    }
+    to.items
 }
-
-fn Room::get({ n: BitVec(64) }, r: Room(n), i: BitVec(64), h: BitVec::toNat(i) < BitVec::toNat(n)) → BitVec(8) { at(r.xs, BitVec::toNat(i), le_trans(_, _, _, h, r.room)) }
-
-fn Room::set({ n: BitVec(64) }, r: Room(n), i: BitVec(64), v: BitVec(8), h: BitVec::toNat(i) < BitVec::toNat(n)) → Room(n) { MkRoom(put_at(r.xs, BitVec::toNat(i), v, le_trans(_, _, _, h, r.room)), along(|k: Nat| BitVec::toNat(n) <= k, flip(len_put_at(r.xs, BitVec::toNat(i), v, le_trans(_, _, _, h, r.room))), r.room)) }
-
-struct Sinking(n: BitVec(64)) {
-    j: BitVec(64),
-    to: Room(n),
-    low: BitVec::toNat(j) < BitVec::toNat(n)
-}
-
-// Move the byte at `j` down to its place.
-fn sink(n, j: BitVec(64), to: Room(n), low: BitVec::toNat(j) < BitVec::toNat(n)) → Room(n) {
-    Loop::run(MkLoop(|s: Sinking(n)| BitVec::toNat(s.j), |s| Form::by_test(BitVec::eq_bit(s.j, BitVec::zero()), |_| Done(s.to), |h| {
-        let i = BitVec::sub(s.j, BitVec::one());
-        let lower = lt_trans(_, _, _, one_less(s.j, h), s.low);
-        let a = Room::get(s.to, i, lower);
-        let b = Room::get(s.to, s.j, s.low);
-        Form::by_test(BitVec::unsigned_lt_bit(b, a), |_| Again(MkLower(MkSinking(i, Room::set(Room::set(s.to, i, b, lower), s.j, a, s.low), lower), MkSquash(one_less(s.j, h)))), |_| Done(s.to))
-    })), MkSinking(j, to, low))
-}
-
-struct Sorting(n: BitVec(64)) {
-    i: BitVec(64),
-    to: Room(n)
-}
-
-fn sort(xs: List<BitVec(8)>, n: BitVec(64), room: BitVec::toNat(n) <= len(xs)) → List<BitVec(8)> { Loop::run(MkLoop(|s: Sorting(n)| steps_left(n, s.i), |s| Form::by_test(BitVec::unsigned_lt_bit(s.i, n), |h| Again(MkLower(MkSorting(BitVec::add(s.i, BitVec::one()), sink(n, s.i, s.to, le_of_leb(_, _, h))), MkSquash(closer(n, s.i, h)))), |_| Done(s.to.xs))), MkSorting(BitVec::zero(), MkRoom(xs, room))) }
 
 fn sort_native → Native(sort) { by read }

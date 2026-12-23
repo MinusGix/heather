@@ -12,7 +12,7 @@ pub const OPERATOR_PRELUDE: &str = "
 ";
 
 // The parser turns these into calls headed by the symbol.
-const BIT_OPERATORS: [&str; 5] = ["&", "|", "^", "<<", ">>"];
+pub(super) const BIT_OPERATORS: [&str; 5] = ["&", "|", "^", "<<", ">>"];
 
 impl Module {
     pub(super) fn operator(&self, symbol: &str) -> Option<(u32, &str)> {
@@ -132,13 +132,6 @@ impl Elab<'_, '_> {
     }
 }
 
-fn fmt_operator(op: Binary) -> &'static str {
-    match op {
-        Binary::Add => "+", Binary::Sub => "-", Binary::Mul => "*", Binary::Div => "/", Binary::Rem => "%",
-        Binary::Lt => "<", Binary::Le => "<=", Binary::Gt => ">", _ => ">=",
-    }
-}
-
 impl Elab<'_, '_> {
     pub(super) fn predecessor(&mut self, x: E, d: usize) -> Result<(E, E)> {
         let motive = self.a.put(Lam(E::NAT, E::NAT))?;
@@ -167,43 +160,5 @@ impl Elab<'_, '_> {
             }
         }
         self.algebra_op(carrier, field)
-    }
-
-    // Designations take precedence. Otherwise the first nonliteral operand
-    // determines the dictionary, including when the dictionary is a binder.
-    pub(super) fn algebra_binary(&mut self, op: Binary, a: Index, b: Index, d: usize)
-        -> Result<(E, E)>
-    {
-        let (x, y, carrier) = self.operands(a, b, d)?;
-        let (field, slot) = match op {
-            Binary::Add => ("add", 0),
-            Binary::Mul => ("mul", 1),
-            Binary::Le | Binary::Ge => ("le", 2),
-            Binary::Lt | Binary::Gt => ("lt", 3),
-            Binary::Sub => ("sub", 4),
-            Binary::Div => ("/", 5),
-            _ => ("%", 5),
-        };
-        let carrier = self.a.zonk(carrier)?;
-        let (x, y) = if matches!(op, Binary::Gt | Binary::Ge) { (y, x) } else { (x, y) };
-        // Preserve the exact operation heads installed by omega and NatOrder.
-        let f = if carrier == E::NAT && slot < 4 && let Some(ops) = self.module.operations() {
-            self.a.put(Global(ops[slot], 0))?
-        } else if carrier == E::NAT && op == Binary::Sub
-            && matches!(self.ast[b].kind, X::Nat(n) if self.ast[n] == "1")
-        {
-            return self.predecessor(x, d);
-        } else if carrier == E::NAT && op == Binary::Sub && let Some(sub) = self.module.known("sub") {
-            self.a.put(Global(sub, 0))?
-        } else {
-            if carrier != E::NAT && let Some(term) = self.declared_binary(op, x, y, carrier)? { return Ok(term) }
-            let found = if slot < 5 { self.arithmetic_field(carrier, field)? } else { None };
-            let Some((f, _)) = found else {
-                return Err(self.meaningless(fmt_operator(op), carrier))
-            };
-            f
-        };
-        let ty = if matches!(slot, 2 | 3) { self.a.put(Sort(0))? } else { carrier };
-        Ok((self.a.apply(f, &[x, y])?, ty))
     }
 }

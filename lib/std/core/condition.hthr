@@ -56,6 +56,63 @@ namespace Condition {
         }
     }
 
+    // `a && b` where `b` needs what `a` says, such as `i < len(xs) && xs[i] == c`.
+    fn also_at(b: Bool, then: b == true → Bool, x: Bool) → b == x → Bool {
+        match x {
+            false => λ e => false,
+            true => λ e => then(e)
+        }
+    }
+
+    fn also(b: Bool, then: b == true → Bool) → Bool { also_at(b, then, b, Refl()) }
+
+    // `a || b` where `b` needs what it says that `a` is false.
+    fn unless_at(b: Bool, then: b == false → Bool, x: Bool) → b == x → Bool {
+        match x {
+            false => λ e => then(e),
+            true => λ e => true
+        }
+    }
+
+    fn unless(b: Bool, then: b == false → Bool) → Bool { unless_at(b, then, b, Refl()) }
+
+    // These two compute, so that the other facts can speak of them.
+    fn also_left_at(b: Bool, then: b == true → Bool, x: Bool) → (e: b == x) → also_at(b, then, x, e) == true → b == true {
+        match x {
+            false => λ e h => impossible_ft(h),
+            true => λ e h => e
+        }
+    }
+
+    theorem also_right_at(b: Bool, then: b == true → Bool, x: Bool): (e: b == x) → (h: also_at(b, then, x, e) == true) → then(also_left_at(b, then, x, e, h)) == true {
+        match x {
+            false => λ e h => impossible_ft(h),
+            true => λ e h => h
+        }
+    }
+
+    fn unless_left_at(b: Bool, then: b == false → Bool, x: Bool) → (e: b == x) → unless_at(b, then, x, e) == false → b == false {
+        match x {
+            false => λ e h => e,
+            true => λ e h => impossible_tf(h)
+        }
+    }
+
+    theorem unless_right_at(b: Bool, then: b == false → Bool, x: Bool): (e: b == x) → (h: unless_at(b, then, x, e) == false) → then(unless_left_at(b, then, x, e, h)) == false {
+        match x {
+            false => λ e h => h,
+            true => λ e h => impossible_tf(h)
+        }
+    }
+
+    fn also_left(b: Bool, then: b == true → Bool, h: also(b, then) == true) → b == true { also_left_at(b, then, b, Refl(), h) }
+
+    theorem also_right(b: Bool, then: b == true → Bool, h: also(b, then) == true): then(also_left(b, then, h)) == true { also_right_at(b, then, b, Refl(), h) }
+
+    fn unless_left(b: Bool, then: b == false → Bool, h: unless(b, then) == false) → b == false { unless_left_at(b, then, b, Refl(), h) }
+
+    theorem unless_right(b: Bool, then: b == false → Bool, h: unless(b, then) == false): then(unless_left(b, then, h)) == false { unless_right_at(b, then, b, Refl(), h) }
+
     // A measure is positive where the condition differs from what it is at zero.
     theorem positive_if(f: Nat → Bool, n: Nat, zero: f(0) == false): f(n) == true → 0 < n {
         match n {

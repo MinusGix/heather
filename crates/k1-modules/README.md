@@ -83,6 +83,9 @@ and elaborates that one declaration again, after everything that it finished
 already. This is also how an ambiguous name is found when just one of its
 meanings was loaded.
 
+A theorem from `register omega` counts as asked for when `omega` needs facts
+and every name in the term that it is about is loaded.
+
 Some imports can't come late: a declaration with default arguments, which is
 elaborated from source among the names before it, the generated arithmetic
 helpers, and `grind` rules, whose order matters. Then the driver begins the
@@ -103,7 +106,7 @@ unfold to. Other graphs retain aggregate interface dependencies
 and registry read stamps. A live tactic client with imported axioms also
 pins opaque proof hashes to prevent stale assumption audits.
 
-The `K1DB/modules10/elab30` cache key covers the linked slot order and spacing that affects
+The `K1DB/modules10/elab31` cache key covers the linked slot order and spacing that affects
 generic arguments or bind arrows. Nominal interfaces include
 the declaration tokens without trivia, the canonical K1 block and generated
 signatures. Each constant has a slot. Families precede constructors and

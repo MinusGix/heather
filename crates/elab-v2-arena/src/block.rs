@@ -46,7 +46,7 @@ impl Elab<'_, '_> {
     pub(super) fn local_block(&mut self, ss: &[s::StmtId], tail: Option<Index>, goal: Option<E>,
         own: &[usize], d: usize) -> Result<(E, E)>
     {
-        let start = self.lets.len();
+        let (start, guesses) = (self.lets.len(), self.guessed.len());
         let mut slots = own.iter().map(|&j| self.variable(j)).collect::<Result<Vec<_>>>()?;
         self.statements(ss, &mut slots, tail.zip(goal), d)?;
         let (x, ty) = match (tail, goal) {
@@ -62,6 +62,7 @@ impl Elab<'_, '_> {
                 (self.a.put(Triv(0))?, unit)
             }
         };
+        self.guessed.truncate(guesses);
         Ok((self.close_block(start, x)?, ty))
     }
 
@@ -73,30 +74,26 @@ impl Elab<'_, '_> {
             let stmt = &self.ast[id];
             match stmt.kind {
                 Stmt::Bind { binding, name, ty, value } => {
+                    let guessed = if ty.is_none() { self.guessed_type(id, d)? } else { None };
                     let expected = if let Some(i) = ty { Some(self.ty(i, d)?.0) }
+                        else if guessed.is_some() { guessed }
                         else { tail.filter(|&(i, _)| j + 1 == ss.len()
                             && self.name(i) == Some(self.ast[name.kind])).map(|t| t.1) };
                     let (v, t) = self.right_side(value, expected, slots, d)?;
+                    self.note_guess(id, name.kind, expected.is_some(), value);
                     let id = self.define(name.kind, v, t);
                     if binding == s::Binding::Var { slots.push(id); self.vars.push(name.kind); }
                 }
                 Stmt::Assign(lhs, rhs) => {
-                    let invalid = || Box::<Error>::from("assignment requires a local var in this block")
-                        .at(self.ast[lhs].span);
-                    let X::Path(path) = &self.ast[lhs].kind else { return Err(invalid()) };
-                    let [name] = path.as_slice() else { return Err(invalid()) };
-                    let id = self.visible(name.kind).ok_or_else(invalid)?;
-                    let slot = slots.iter().position(|&s| s == id).ok_or_else(invalid)?;
-                    let ty = self.read_slot(id)?.1;
-                    let v = self.right_side(rhs, Some(ty), slots, d)?.0;
-                    slots[slot] = self.define(name.kind, v, ty);
+                    let op = self.ast.syntax.iter().find_map(|x| match x { s::Surface::CompoundAssign(at, op) if *at == id => Some(self.ast[op.kind]), _ => None });
+                    self.assign(lhs, &mut |el, ty, slots| match op {
+                        Some(op) => el.lending(rhs, slots, d, |el, _| el.compound(op, lhs, rhs, ty, d)),
+                        None => if let Some(x) = el.telling(lhs, rhs, d)? { Ok(x) } else { el.right_side(rhs, Some(ty), slots, d).map(|v| v.0) },
+                    }, slots, d)?;
                 }
-                Stmt::While(..) if decreases::loop_measure(self.ast,id).is_none() => return Err(Box::<Error>::from(
-                    "K1 requires a bound, fuel or decreasing measure for while. Use for over Nat or List."
-                ).at(stmt.span)),
                 Stmt::Return(_) => return Err(Box::<Error>::from("use a block tail expression instead of return").at(stmt.span)),
                 Stmt::While(cond, body) => {
-                    let measure = decreases::loop_measure(self.ast, id).unwrap();
+                    let measure = decreases::loop_measure(self.ast, id);
                     if let Some(&x) = self.assigned(vec![cond], slots)?.first() {
                         return Err(tactics::err(format!("the condition of a loop can't change `{}`. Change it in the body",
                             self.ast[self.lets[x].0.unwrap()])).at(self.ast[cond].span))
@@ -115,6 +112,28 @@ impl Elab<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// Give a place its new value: a variable, a field of one, or an element of
+    /// either, as in `to.bytes[i] := v`.
+    fn assign(&mut self, lhs: Index, value: &mut dyn FnMut(&mut Self, E, &mut [usize]) -> Result<E>, slots: &mut [usize], d: usize) -> Result<()> {
+        self.a.tick(d)?;
+        if let Some((xs, i)) = self.element(lhs) {
+            let new = self.stored(xs, i, &mut |el, ty| value(el, ty, slots), d)?;
+            return self.assign(xs, &mut |_, _, _| Ok(new), slots, d + 1)
+        }
+        let place = self.place(lhs, slots, d, true)?;
+        let ty = self.place_type(&place, slots, d)?;
+        let v = value(self, ty, slots)?;
+        self.give(&place, v, slots, d)
+    }
+
+    /// `x op= v`.
+    fn compound(&mut self, op: &str, lhs: Index, rhs: Index, ty: E, d: usize) -> Result<E> {
+        let op = match op { "+" => Binary::Add, "-" => Binary::Sub, "*" => Binary::Mul, "/" => Binary::Div, _ => return Err("unsupported operator".into()) };
+        let (x, found) = self.arithmetic(op, lhs, rhs, Some(ty), d)?;
+        self.a.attempt(self.module, found, ty, true)?;
+        Ok(x)
     }
 
     /// The value of a variable, after the calls in it that lend.

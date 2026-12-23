@@ -303,6 +303,11 @@ impl Checker<'_> {
         }
         Ok(todo.is_empty())
     }
+    /// Ends of an identity type, whose type is known. Like arguments, equal
+    /// spellings need no evaluation.
+    fn end(&mut self, a: &Expr, b: &Expr, ty: &Expr) -> Result<bool> {
+        Ok(a.structural_hash() == b.structural_hash() && self.same_argument(a, b)? || self.equal(a, b, ty)?)
+    }
     fn term(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
         if a.structural_hash() == b.structural_hash() && self.same_argument(a, b)? {
             return Ok(true);
@@ -377,7 +382,7 @@ impl Checker<'_> {
             (Fst(a), Fst(b)) | (Snd(a), Snd(b)) => self.rigid(a, b)?,
             (Squash(a), Squash(b)) => self.types(a, b)?,
             (Id(t, a, b), Id(u, c, d)) | (SEq(t, a, b), SEq(u, c, d)) => {
-                self.types(t, u)? && self.equal(a, c, t)? && self.equal(b, d, t)?
+                self.types(t, u)? && self.end(a, c, t)? && self.end(b, d, t)?
             }
             (Refl(t, a), Refl(u, b)) => self.types(t, u)? && self.equal(a, b, t)?,
             (ElimEmpty(m, _), ElimEmpty(n, _)) | (ElimSEmpty(m, _), ElimSEmpty(n, _)) => {

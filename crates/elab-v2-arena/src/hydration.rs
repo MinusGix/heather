@@ -17,6 +17,9 @@ pub trait Imports: Send + Sync {
     fn named(&self, name: &str, found: &mut dyn FnMut(u32));
     /// The instances that a search for this class and these heads could try.
     fn instances(&self, key: &[String], found: &mut dyn FnMut(u32));
+    /// The theorems for `omega` whose terms have only names that are loaded.
+    fn facts(&self, loaded: &dyn Fn(u32) -> bool, found: &mut dyn FnMut(u32));
+    fn has_facts(&self) -> bool;
     /// How the module sees a slot.
     fn access(&self, slot: u32) -> Access;
 }
@@ -169,6 +172,20 @@ impl Module {
     /// The slots that elaboration asked for since the last call.
     pub fn take_wanted(&mut self) -> BTreeSet<u32> {
         self.names.demand.as_ref().map(|d| d.wanted.take()).unwrap_or_default()
+    }
+
+    /// The theorems that `omega` can use. It asks for those that aren't loaded.
+    pub(super) fn facts(&self) -> Vec<u32> {
+        let mut out = vec![];
+        if let Some(d) = &self.names.demand {
+            d.offer.facts(&|slot| d.loaded[slot as usize], &mut |slot| { d.want(slot); out.push(slot) });
+        }
+        out.extend(&self.registrations.facts);
+        out
+    }
+
+    pub(super) fn has_facts(&self) -> bool {
+        !self.registrations.facts.is_empty() || self.names.demand.as_ref().is_some_and(|d| d.offer.has_facts())
     }
 
     /// Call this before publishing. Something that is still vacant could give

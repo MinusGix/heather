@@ -155,7 +155,7 @@ fn operators_for_a_programs_own_types() {
         theorem t6: (on / off) == on { Refl() }
         theorem t7: (on % off) == off { Refl() }"#));
     refuse(&format!("{OPS}fn f(a: Nat) -> Nat {{ a & a }}"), "no instance");
-    refuse("fn f(a: Nat) -> Nat { a & a }", "unknown name `&`");
+    refuse("fn f(a: Nat) -> Nat { a & a }", "`&` has no meaning on `Nat`");
 }
 
 #[test]

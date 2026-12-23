@@ -138,10 +138,27 @@ relation between what is stored and what it means. The compiler starts from the 
 `Nat` and uses a word wherever a range fact allows it (§9). So a proof that a value fits is
 not special syntax. It is a fact that the optimizer finds, like any other.
 
-*The third* exists: [`NatArith`](../../lib/std/num/bounded.hthr) describes a type that maps into
-`Nat` and whose operations are right when the result fits. The cutover turned it from a class into
-a record that callers pass by hand, and only `Nat`'s own instance came along. It should be a class
-again, with instances for every word size and for `Fin`.
+*The first* works. With `import std::word;` this is a program, and [`by read`](#7-reading-a-function) makes code for it with no proof
+about the code:
+
+```heather
+fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut i = 0;
+    while i < n && xs[i] != c { i := i + 1; }
+    i
+}
+```
+
+`x + y` is `BitVec::add(x, y)` and wraps as that is defined. A number that doesn't fit its width is refused. That `xs[i]` is in
+range and that the loop ends are found by `omega`, which gets facts about words from theorems (`register omega`).
+The operators come from small classes ([operators.hthr](../../lib/std/num/operators.hthr)), one or a few operators each. The term that is left is what the
+instance says, so neither the reader nor a proof meets the class. A user's own type can have the same operators, numbers, `xs[i]` and `for`.
+
+*The third* has two halves. The operator classes are the first: a program over any type that has them. The second is
+one proof for all of them. [`NatArith`](../../lib/std/num/bounded.hthr) describes that: a type that maps into `Nat`, with
+operations that are right when the result fits. It is still a record that callers pass by hand. We looked at making it
+the class behind `+`, and it is the wrong home: its operations take a proof that the result fits, and `+` on words
+has none and wraps. It should become a class again for *proofs* about such types, when the first library needs it.
 
 *Large numbers* keep a small value in the word itself, with a one-bit tag, and only otherwise
 point to memory. They need multiplication and division that change method with size. Their rules
@@ -154,6 +171,7 @@ This is how the elaborator hands over ordinary code:
 - `while` and `for` in `f` are the library's one loop
   ([`Loop`](../../lib/std/core/loop.hthr)), named `f::loop`, with the equation `f::loop_eq`.
   A loop inside a loop is a `Loop` in the other one's step.
+- `for i in w` over a word counts with a word ([`Loop::count_by`](../../lib/std/core/range.hthr)), so the code has the counter in a register.
 - Recursion with `decreases` keeps its own form, even if it is really a loop. As a `Loop`
   it would cost the kernel over twice as much per step, and it would prove no more by `Refl()`.
   Its equation `f_eq` is enough to show that it equals a loop: `Loop::repeat_unique` for a
@@ -166,8 +184,6 @@ Two problems are left: [a `match` arm doesn't know how its test came out](../../
 
 Reading real functions (§7) added more. They are about the source, not about code:
 
-- [Words can't be used like numbers](../../issues/words-written-like-numbers.md): no `u64`, no `i + 1`, no `xs[i]`.
-  So today "most code should" in the table is not yet something that a user would want to write.
 - [A block of many `let`s](../../issues/let-chain-cost-k1.md) costs the elaborator far more than its length, and 200 don't check.
 - [A recursive call inside a function argument](../../issues/decreases-call-inside-function-argument.md) has no equation.
 
@@ -346,7 +362,8 @@ structs of these. Proofs, types, and a `Nat` that is only there for the proofs c
 - `Computes(o, xs, e)`: the operation `o` computes `e`.
 - `BitVec::toNat(x) == n`: the word `x` holds the number `n`.
 - `e == e2`: read `e2` in place of `e`. This is how a library says how its own combinator is to be read. Division, which has an answer for zero
-  that no processor gives, is an example.
+  that no processor gives, is an example. `for` is another: `counts_by_word` turns a count to a number that a word holds into
+  one with a word, and `each_counts` turns a loop over a list into one over its places. Rust knows neither.
 
 **What it refuses**, at the expression in the source, with a [test](../../crates/k1-cli/tests/native_read.rs) for the most common reasons:
 
@@ -377,10 +394,9 @@ source function costs more than reading it.
 
 **What it doesn't do yet:**
 
-- [`for` loops](../../issues/read-counted-loops.md). They count with a `Nat` or take a list apart.
-- `while` over words is waiting for a way to prove that the distance left goes down. The reader takes the loop that it becomes.
 - Two functions that call each other. Nobody has tried it.
-- [Its helpers' names](../../issues/native-library-short-names.md) come into the user's scope.
+- Leave two loops at once with a value from the inner one, unless the source names the `Loop`s
+  ([shapes.hthr](../../lib/native/examples/shapes.hthr)). `while` and `for` can't say it.
 
 **What turned out differently.** We expected one theorem for each form of control, and `Refl()` for the rest. The forms for plain
 operations are indeed proved by `Refl()`. But the reader names the form instead of leaving the kernel to find out what the operation

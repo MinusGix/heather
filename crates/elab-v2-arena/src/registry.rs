@@ -78,6 +78,13 @@ impl RegistryRow {
         }, name))
     }
 
+    /// A theorem for `omega`: the names in the term it is about, and its own.
+    pub fn fact(&self) -> Option<(impl Iterator<Item = &str>, &str)> {
+        if self.table != "omega" { return None }
+        let (names, lemma) = self.head.split_once('\0')?;
+        Some((names.split(' '), lemma))
+    }
+
     pub fn grind_rule(&self) -> Option<GrindRule<'_>> {
         if !matches!(self.table.as_str(), "GrindRule" | "grind") { return None }
         let (group, rest) = self.head.split_once('\0')?;

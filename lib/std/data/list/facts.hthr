@@ -1,0 +1,16 @@
+// What `omega` knows about the length of a list.
+import self::list;
+import self::words;
+import std::num::nat;
+
+namespace List {
+    theorem replaced_known<A>(xs: List<A>, i: Nat, v: A, h: i < len(xs)): len(put_at(xs, i, v, h)) == len(xs) { len_put_at(xs, i, v, h) }
+}
+
+register omega List::replaced_known;
+register omega len_append;
+register omega len_map;
+register omega len_replicate;
+register omega rev_len;
+register omega len_update;
+register omega len_filter;

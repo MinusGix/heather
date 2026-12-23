@@ -6,358 +6,360 @@ import std::core::loop;
 import std::num::nat;
 import std::data::bitvec::nat;
 
-theorem mapped<A, B>(f: A → B, { x, y: A }, p: x == y): f(x) == f(y) { by rw(p) }
+namespace Native {
+    theorem mapped<A, B>(f: A → B, { x, y: A }, p: x == y): f(x) == f(y) { by rw(p) }
 
-// A tree of 1, 3, 7, 15, … values. The first is on top.
-inductive Tree<A> {
-    one(a: A),
-    node(a: A, near, far: Tree<A>)
-}
-
-// Trees of growing size, each with how many values it has. Only the first two
-// can have the same size, so there are few of them.
-inductive Items<A> {
-    none,
-    more(size: Nat, first: Tree<A>, rest: Items<A>)
-}
-
-fn half_size(n: Nat) → Nat { BitVec::digit(n).fst }
-
-theorem half_bound(h, w, b: Nat, p: h + h + b == Succ(w + w), q: b <= 1): h == w { by omega }
-
-theorem half_of(w: Nat): half_size(Succ(w + w)) == w { half_bound(half_size(Succ(w + w)), w, of_bit(BitVec::digit(Succ(w + w)).snd), BitVec::digit_parts(Succ(w + w)), small_bit(_)) }
-
-fn on_side<B>(near: Bool, x, y: B) → B {
-    match near {
-        true => x,
-        false => y
+    // A tree of 1, 3, 7, 15, … values. The first is on top.
+    inductive Tree<A> {
+        one(a: A),
+        node(a: A, near, far: Tree<A>)
     }
-}
 
-namespace Tree {
-    // The value at a distance from the first, in a tree of this size.
-    fn find<A>(t: Tree<A>) → (size, i: Nat) → Option<A> {
-        match t {
-            one(a) => |_, i| match i {
-                Zero => Some(a),
-                Succ(_) => None
-            },
-            node(a, _, _) with (near, far) => |size, i| match i {
-                Zero => Some(a),
-                Succ(i) => on_side(leb(Succ(i), half_size(size)), near(half_size(size), i), far(half_size(size), sub(i, half_size(size))))
+    // Trees of growing size, each with how many values it has. Only the first two
+    // can have the same size, so there are few of them.
+    inductive Items<A> {
+        none,
+        more(size: Nat, first: Tree<A>, rest: Items<A>)
+    }
+
+    fn half_size(n: Nat) → Nat { BitVec::digit(n).fst }
+
+    theorem half_bound(h, w, b: Nat, p: h + h + b == Succ(w + w), q: b <= 1): h == w { by omega }
+
+    theorem half_of(w: Nat): half_size(Succ(w + w)) == w { half_bound(half_size(Succ(w + w)), w, of_bit(BitVec::digit(Succ(w + w)).snd), BitVec::digit_parts(Succ(w + w)), small_bit(_)) }
+
+    fn on_side<B>(near: Bool, x, y: B) → B {
+        match near {
+            true => x,
+            false => y
+        }
+    }
+
+    namespace Tree {
+        // The value at a distance from the first, in a tree of this size.
+        fn find<A>(t: Tree<A>) → (size, i: Nat) → Option<A> {
+            match t {
+                one(a) => |_, i| match i {
+                    Zero => Some(a),
+                    Succ(_) => None
+                },
+                node(a, _, _) with (near, far) => |size, i| match i {
+                    Zero => Some(a),
+                    Succ(i) => on_side(leb(Succ(i), half_size(size)), near(half_size(size), i), far(half_size(size), sub(i, half_size(size))))
+                }
             }
         }
-    }
 
-    fn put<A>(t: Tree<A>, b: A) → (size, i: Nat) → Tree<A> {
-        match t {
-            one(a) => |_, i| match i {
-                Zero => one(b),
-                Succ(_) => one(a)
-            },
-            node(a, l, r) with (near, far) => |size, i| match i {
-                Zero => node(b, l, r),
-                Succ(i) => on_side(leb(Succ(i), half_size(size)), node(a, near(half_size(size), i), r), node(a, l, far(half_size(size), sub(i, half_size(size)))))
-            }
-        }
-    }
-}
-
-namespace Items {
-    fn find<A>(s: Items<A>) → Nat → Option<A> {
-        match s {
-            none => |_| None,
-            more(size, t, _) with (rest) => |i| on_side(leb(Succ(i), size), Tree::find(t)(size, i), rest(sub(i, size)))
-        }
-    }
-
-    fn put<A>(s: Items<A>, b: A) → Nat → Items<A> {
-        match s {
-            none => |_| none,
-            more(size, t, s) with (rest) => |i| on_side(leb(Succ(i), size), more(size, Tree::put(t, b)(size, i), s), more(size, t, rest(sub(i, size))))
-        }
-    }
-
-    fn joined<A>(a: A, n: Nat, t: Tree<A>, s: Items<A>) → Items<A> {
-        match s {
-            none => more(1, one(a), more(n, t, none)),
-            more(m, u, r) => on_side(same(n, m), more(Succ(n + n), node(a, t, u), r), more(1, one(a), more(n, t, more(m, u, r))))
-        }
-    }
-
-    fn push<A>(s: Items<A>, a: A) → Items<A> {
-        match s {
-            none => more(1, one(a), none),
-            more(n, t, r) => joined(a, n, t, r)
-        }
-    }
-}
-
-// ## The laws, in distances from the newest
-fn Pushed<A>(s: Items<A>, a: A, new: Items<A>) → Sort { Pair<Items::find(new)(0) == Some(a), (i: Nat) → Items::find(new)(Succ(i)) == Items::find(s)(i)> }
-
-theorem one_back(i: Nat): sub(Succ(i), 1) == i { Refl() }
-
-theorem below_next_le(m, n: Nat, h: m <= n): m < Succ(n) { by omega }
-
-theorem succ_mono(i, n: Nat, h: i < n): Succ(i) < Succ(n) { by omega }
-
-theorem succ_mono_le(n, i: Nat, h: n <= i): Succ(n) <= Succ(i) { by omega }
-
-theorem alone<A>(s: Items<A>, a: A): Pushed(s, a, Items::more(1, Tree::one(a), s)) { MkPair(Refl(), |i| mapped(Items::find(s), one_back(i))) }
-
-theorem in_neither(i, w, k: Nat, p: k + w == i, g: w <= k): w + w <= i { by omega }
-
-theorem past_both(i, w, x, y, z: Nat, a: x + (w + w) == i, b: y + w == i, c: z + w == y): x == z { by omega }
-
-theorem past_two(i, w: Nat, h: w <= i, g: w <= sub(i, w)): sub(i, w + w) == sub(sub(i, w), w) { past_both(i, w, _, _, _, sub_add_cancel(w + w, i, in_neither(i, w, _, sub_add_cancel(w, i, h), g)), sub_add_cancel(w, i, h), sub_add_cancel(w, sub(i, w), g)) }
-
-theorem in_first(i, w: Nat, h: i < w): i < w + w { by omega }
-
-theorem in_second(i, w, k: Nat, p: k + w == i, g: k < w): i < w + w { by omega }
-
-theorem near_side<B>(i, n: Nat, h: i < n, x, y: B): on_side(leb(Succ(i), n), x, y) == x { mapped(|b: Bool| on_side(b, x, y), leb_true(Succ(i), n, h)) }
-
-theorem far_side<B>(i, n: Nat, h: n <= i, x, y: B): on_side(leb(Succ(i), n), x, y) == y { mapped(|b: Bool| on_side(b, x, y), leb_false(Succ(i), n, below_next_le(n, i, h))) }
-
-theorem doubled<A>(a: A, w: Nat, t, u: Tree<A>, r: Items<A>): Pushed(Items::more(w, t, Items::more(w, u, r)), a, Items::more(Succ(w + w), Tree::node(a, t, u), r)) {
-    let inside = |h: Nat, i: Nat| on_side(leb(Succ(i), h), Tree::find(t)(h, i), Tree::find(u)(h, sub(i, h)));
-    let halved = |i: Nat| mapped(|h: Nat| inside(h, i), half_of(w));
-    MkPair(Refl(), |i| match below_or_ge(i, w) {
-        Inl(h) => chain(near_side(Succ(i), Succ(w + w), succ_mono(_, _, in_first(i, w, h)), _, _), chain(halved(i), chain(near_side(i, w, h, _, _), flip(near_side(i, w, h, _, _))))),
-        Inr(h) => match below_or_ge(sub(i, w), w) {
-            Inl(g) => chain(near_side(Succ(i), Succ(w + w), succ_mono(_, _, in_second(i, w, _, sub_add_cancel(w, i, h), g)), _, _), chain(halved(i), chain(far_side(i, w, h, _, _), flip(chain(far_side(i, w, h, _, _), near_side(sub(i, w), w, g, _, _)))))),
-            Inr(g) => chain(far_side(Succ(i), Succ(w + w), succ_mono_le(_, _, in_neither(i, w, _, sub_add_cancel(w, i, h), g)), _, _), chain(mapped(Items::find(r), past_two(i, w, h, g)), flip(chain(far_side(i, w, h, _, _), far_side(sub(i, w), w, g, _, _)))))
-        }
-    })
-}
-
-theorem joined_right<A>(a: A, n, m: Nat, t, u: Tree<A>, r: Items<A>, b: Bool): same(n, m) == b → Pushed(Items::more(n, t, Items::more(m, u, r)), a, on_side(b, Items::more(Succ(n + n), Tree::node(a, t, u), r), Items::more(1, Tree::one(a), Items::more(n, t, Items::more(m, u, r))))) {
-    match b {
-        true => |p| J(|m: Nat, _: n == m| Pushed(Items::more(n, t, Items::more(m, u, r)), a, Items::more(Succ(n + n), Tree::node(a, t, u), r)), doubled(a, n, t, u, r), same_sound(n, m, p)),
-        false => |_| alone(Items::more(n, t, Items::more(m, u, r)), a)
-    }
-}
-
-theorem push_right<A>(s: Items<A>, a: A): Pushed(s, a, Items::push(s, a)) {
-    match s {
-        none => alone(Items::none, a),
-        more(n, t, r) => match r {
-            none => alone(Items::more(n, t, Items::none), a),
-            more(m, u, r) => joined_right(a, n, m, t, u, r, same(n, m))(Refl())
-        }
-    }
-}
-
-fn Has<A>(o: Option<A>) → Sort {
-    match o {
-        None => Empty,
-        Some(_) => Unit
-    }
-}
-
-// A new value for one that is there, and the others stay.
-fn Replaced<A>(was, now: Nat → Option<A>, i: Nat, b: A) → Sort { Pair<Has(was(i)) → now(i) == Some(b), (j: Nat) → (i == j → Empty) → now(j) == was(j)> }
-
-theorem on_side_both<B, C>(b: Bool, f: B → C, x, y: B): f(on_side(b, x, y)) == on_side(b, f(x), f(y)) {
-    match b {
-        true => Refl(),
-        false => Refl()
-    }
-}
-
-theorem not_succ(i, j: Nat, no: Succ(i) == Succ(j) → Empty): i == j → Empty { |p| no(nat_cong(|n| Succ(n), i, j, p)) }
-
-theorem apart_after(i, j, n, x, y: Nat, p: x + n == i, q: y + n == j, e: x == y): i == j { by omega }
-
-theorem no_shift(i, j, n: Nat, h: n <= i, g: n <= j, no: i == j → Empty): sub(i, n) == sub(j, n) → Empty { |p| no(apart_after(i, j, n, _, _, sub_add_cancel(n, i, h), sub_add_cancel(n, j, g), p)) }
-
-// Two parts, one before the distance `n` and one from there on.
-theorem replaced_side<A>(n, i: Nat, b: A, was1, now1, was2, now2: Nat → Option<A>, r1: Replaced(was1, now1, i, b), r2: Replaced(was2, now2, sub(i, n), b)): Replaced(|j| on_side(leb(Succ(j), n), was1(j), was2(sub(j, n))), |j| on_side(leb(Succ(i), n), on_side(leb(Succ(j), n), now1(j), was2(sub(j, n))), on_side(leb(Succ(j), n), was1(j), now2(sub(j, n)))), i, b) {
-    match below_or_ge(i, n) {
-        Inl(h) => MkPair(|has| chain(near_side(i, n, h, _, _), chain(near_side(i, n, h, _, _), r1.fst(eq_subst_l(Has<A>, flip(near_side(i, n, h, was1(i), was2(sub(i, n)))), has)))), |j, no| chain(near_side(i, n, h, _, _), mapped(|x: Option<A>| on_side(leb(Succ(j), n), x, was2(sub(j, n))), r1.snd(j, no)))),
-        Inr(h) => MkPair(|has| chain(far_side(i, n, h, _, _), chain(far_side(i, n, h, _, _), r2.fst(eq_subst_l(Has<A>, flip(far_side(i, n, h, was1(i), was2(sub(i, n)))), has)))), |j, no| chain(far_side(i, n, h, _, _), match below_or_ge(j, n) {
-            Inl(g) => chain(near_side(j, n, g, _, _), flip(near_side(j, n, g, _, _))),
-            Inr(g) => chain(far_side(j, n, g, _, _), chain(r2.snd(sub(j, n), no_shift(i, j, n, h, g, no)), flip(far_side(j, n, g, _, _))))
-        }))
-    }
-}
-
-fn replaced_as<A>(was, now, now2: Nat → Option<A>, i: Nat, b: A, r: Replaced(was, now, i, b), same: (j: Nat) → now2(j) == now(j)) → Replaced(was, now2, i, b) { MkPair(|has| chain(same(i), r.fst(has)), |j, no| chain(same(j), r.snd(j, no))) }
-
-theorem replaced_below<A>(a, b: A, i: Nat, was, now: Nat → Option<A>, r: Replaced(was, now, i, b)): Replaced(|j| match j {
-    Zero => Some(a),
-    Succ(j) => was(j)
-}, |j| match j {
-    Zero => Some(a),
-    Succ(j) => now(j)
-}, Succ(i), b) {
-    MkPair(|has| r.fst(has), |j| match j {
-        Zero => |no| Refl(),
-        Succ(j) => |no| r.snd(j, not_succ(i, j, no))
-    })
-}
-
-theorem same_sides<B>(b: Bool, x: B): on_side(b, x, x) == x {
-    match b {
-        true => Refl(),
-        false => Refl()
-    }
-}
-
-namespace Tree {
-    theorem put_right<A>(t: Tree<A>, b: A): (size, i: Nat) → Replaced(find(t)(size), find(put(t, b)(size, i))(size), i, b) {
-        match t {
-            one(a) => |size, i| match i {
-                Zero => MkPair(|_| Refl(), |j| match j {
-                    Zero => |no| false_elim(no(Refl())),
-                    Succ(_) => |_| Refl()
-                }),
-                Succ(_) => MkPair(|has| false_elim(has), |j, _| Refl())
-            },
-            node(a, l, r) with (near, far) => |size, i| match i {
-                Zero => MkPair(|_| Refl(), |j| match j {
-                    Zero => |no| false_elim(no(Refl())),
-                    Succ(_) => |_| Refl()
-                }),
-                Succ(i) => {
-                    let h = half_size(size);
-                    let side = replaced_side(h, i, b, find(l)(h), find(put(l, b)(h, i))(h), find(r)(h), find(put(r, b)(h, sub(i, h)))(h), near(h, i), far(h, sub(i, h)));
-                    let at_ = |k: Nat, t: Tree<A>| find(t)(size, k);
-                    replaced_as(find(node(a, l, r))(size), _, find(put(node(a, l, r), b)(size, Succ(i)))(size), Succ(i), b, replaced_below(a, b, i, _, _, side), |j| chain(on_side_both(leb(Succ(i), h), at_(j), node(a, put(l, b)(h, i), r), node(a, l, put(r, b)(h, sub(i, h)))), match j {
-                        Zero => same_sides(leb(Succ(i), h), Some(a)),
-                        Succ(_) => Refl()
-                    }))
+        fn put<A>(t: Tree<A>, b: A) → (size, i: Nat) → Tree<A> {
+            match t {
+                one(a) => |_, i| match i {
+                    Zero => one(b),
+                    Succ(_) => one(a)
+                },
+                node(a, l, r) with (near, far) => |size, i| match i {
+                    Zero => node(b, l, r),
+                    Succ(i) => on_side(leb(Succ(i), half_size(size)), node(a, near(half_size(size), i), r), node(a, l, far(half_size(size), sub(i, half_size(size)))))
                 }
             }
         }
     }
-}
 
-namespace Items {
-    theorem put_right<A>(s: Items<A>, b: A): (i: Nat) → Replaced(find(s), find(put(s, b)(i)), i, b) {
+    namespace Items {
+        fn find<A>(s: Items<A>) → Nat → Option<A> {
+            match s {
+                none => |_| None,
+                more(size, t, _) with (rest) => |i| on_side(leb(Succ(i), size), Tree::find(t)(size, i), rest(sub(i, size)))
+            }
+        }
+
+        fn put<A>(s: Items<A>, b: A) → Nat → Items<A> {
+            match s {
+                none => |_| none,
+                more(size, t, s) with (rest) => |i| on_side(leb(Succ(i), size), more(size, Tree::put(t, b)(size, i), s), more(size, t, rest(sub(i, size))))
+            }
+        }
+
+        fn joined<A>(a: A, n: Nat, t: Tree<A>, s: Items<A>) → Items<A> {
+            match s {
+                none => more(1, one(a), more(n, t, none)),
+                more(m, u, r) => on_side(same(n, m), more(Succ(n + n), node(a, t, u), r), more(1, one(a), more(n, t, more(m, u, r))))
+            }
+        }
+
+        fn push<A>(s: Items<A>, a: A) → Items<A> {
+            match s {
+                none => more(1, one(a), none),
+                more(n, t, r) => joined(a, n, t, r)
+            }
+        }
+    }
+
+    // ## The laws, in distances from the newest
+    fn Pushed<A>(s: Items<A>, a: A, new: Items<A>) → Sort { Pair<Items::find(new)(0) == Some(a), (i: Nat) → Items::find(new)(Succ(i)) == Items::find(s)(i)> }
+
+    theorem one_back(i: Nat): sub(Succ(i), 1) == i { Refl() }
+
+    theorem below_next_le(m, n: Nat, h: m <= n): m < Succ(n) { by omega }
+
+    theorem succ_mono(i, n: Nat, h: i < n): Succ(i) < Succ(n) { by omega }
+
+    theorem succ_mono_le(n, i: Nat, h: n <= i): Succ(n) <= Succ(i) { by omega }
+
+    theorem alone<A>(s: Items<A>, a: A): Pushed(s, a, Items::more(1, Tree::one(a), s)) { MkPair(Refl(), |i| mapped(Items::find(s), one_back(i))) }
+
+    theorem in_neither(i, w, k: Nat, p: k + w == i, g: w <= k): w + w <= i { by omega }
+
+    theorem past_both(i, w, x, y, z: Nat, a: x + (w + w) == i, b: y + w == i, c: z + w == y): x == z { by omega }
+
+    theorem past_two(i, w: Nat, h: w <= i, g: w <= sub(i, w)): sub(i, w + w) == sub(sub(i, w), w) { past_both(i, w, _, _, _, sub_add_cancel(w + w, i, in_neither(i, w, _, sub_add_cancel(w, i, h), g)), sub_add_cancel(w, i, h), sub_add_cancel(w, sub(i, w), g)) }
+
+    theorem in_first(i, w: Nat, h: i < w): i < w + w { by omega }
+
+    theorem in_second(i, w, k: Nat, p: k + w == i, g: k < w): i < w + w { by omega }
+
+    theorem near_side<B>(i, n: Nat, h: i < n, x, y: B): on_side(leb(Succ(i), n), x, y) == x { mapped(|b: Bool| on_side(b, x, y), leb_true(Succ(i), n, h)) }
+
+    theorem far_side<B>(i, n: Nat, h: n <= i, x, y: B): on_side(leb(Succ(i), n), x, y) == y { mapped(|b: Bool| on_side(b, x, y), leb_false(Succ(i), n, below_next_le(n, i, h))) }
+
+    theorem doubled<A>(a: A, w: Nat, t, u: Tree<A>, r: Items<A>): Pushed(Items::more(w, t, Items::more(w, u, r)), a, Items::more(Succ(w + w), Tree::node(a, t, u), r)) {
+        let inside = |h: Nat, i: Nat| on_side(leb(Succ(i), h), Tree::find(t)(h, i), Tree::find(u)(h, sub(i, h)));
+        let halved = |i: Nat| mapped(|h: Nat| inside(h, i), half_of(w));
+        MkPair(Refl(), |i| match below_or_ge(i, w) {
+            Inl(h) => chain(near_side(Succ(i), Succ(w + w), succ_mono(_, _, in_first(i, w, h)), _, _), chain(halved(i), chain(near_side(i, w, h, _, _), flip(near_side(i, w, h, _, _))))),
+            Inr(h) => match below_or_ge(sub(i, w), w) {
+                Inl(g) => chain(near_side(Succ(i), Succ(w + w), succ_mono(_, _, in_second(i, w, _, sub_add_cancel(w, i, h), g)), _, _), chain(halved(i), chain(far_side(i, w, h, _, _), flip(chain(far_side(i, w, h, _, _), near_side(sub(i, w), w, g, _, _)))))),
+                Inr(g) => chain(far_side(Succ(i), Succ(w + w), succ_mono_le(_, _, in_neither(i, w, _, sub_add_cancel(w, i, h), g)), _, _), chain(mapped(Items::find(r), past_two(i, w, h, g)), flip(chain(far_side(i, w, h, _, _), far_side(sub(i, w), w, g, _, _)))))
+            }
+        })
+    }
+
+    theorem joined_right<A>(a: A, n, m: Nat, t, u: Tree<A>, r: Items<A>, b: Bool): same(n, m) == b → Pushed(Items::more(n, t, Items::more(m, u, r)), a, on_side(b, Items::more(Succ(n + n), Tree::node(a, t, u), r), Items::more(1, Tree::one(a), Items::more(n, t, Items::more(m, u, r))))) {
+        match b {
+            true => |p| J(|m: Nat, _: n == m| Pushed(Items::more(n, t, Items::more(m, u, r)), a, Items::more(Succ(n + n), Tree::node(a, t, u), r)), doubled(a, n, t, u, r), same_sound(n, m, p)),
+            false => |_| alone(Items::more(n, t, Items::more(m, u, r)), a)
+        }
+    }
+
+    theorem push_right<A>(s: Items<A>, a: A): Pushed(s, a, Items::push(s, a)) {
         match s {
-            none => |i| MkPair(|has| false_elim(has), |j, _| Refl()),
-            more(n, t, s) with (rest) => |i| replaced_as(find(more(n, t, s)), _, find(put(more(n, t, s), b)(i)), i, b, replaced_side(n, i, b, Tree::find(t)(n), Tree::find(Tree::put(t, b)(n, i))(n), find(s), find(put(s, b)(sub(i, n))), Tree::put_right(t, b)(n, i), rest(sub(i, n))), |j| on_side_both(leb(Succ(i), n), |s: Items<A>| find(s)(j), more(n, Tree::put(t, b)(n, i), s), more(n, t, put(s, b)(sub(i, n)))))
-        }
-    }
-}
-
-// ## Tables
-fn Full<A>(size: Nat, items: Items<A>) → Sort { (i: Nat) → i < size → Has(Items::find(items)(i)) }
-
-// The size is written `size + 1` when one is added, because the kernel works that
-// out as a plain number. `Succ(size)` would stay a chain as long as the table.
-struct Table<A> {
-    size: Nat,
-    items: Items<A>,
-    full: Squash(Full(size, items))
-}
-
-fn if_below<A>(b: Bool, x: Option<A>) → Option<A> {
-    match b {
-        true => x,
-        false => None
-    }
-}
-
-theorem if_below_some<A>(b: Bool, x: Option<A>, a: A): if_below(b, x) == Some(a) → b == true {
-    match b {
-        true => |_| Refl(),
-        false => |p| Option::none_ne_some(a, p, _)
-    }
-}
-
-theorem has_again<A>(o: Option<A>): Squash(Has(o)) → Has(o) {
-    match o {
-        None => |q| UnsquashEmpty(q),
-        Some(_) => |_| ()
-    }
-}
-
-theorem has_same<A>(o, p: Option<A>, q: p == o, h: Has(o)): Has(p) { eq_subst_l(Has<A>, q, h) }
-
-theorem empty_full<A>: Full(0, Items::none::<A>) { |i, h| false_elim(below_zero(i, h)) }
-
-theorem one_more(n: Nat): n + 1 == Succ(n) { by omega }
-
-theorem one_less_than(i, n: Nat, h: Succ(i) < n + 1): i < n { by omega }
-
-theorem push_full<A>(n: Nat, s: Items<A>, a: A, h: Full(n, s)): Full(n + 1, Items::push(s, a)) {
-    |i| match i {
-        Zero => |_| has_same(Some(a), _, push_right(s, a).fst, ()),
-        Succ(i) => |less| has_same(Items::find(s)(i), _, push_right(s, a).snd(i), h(i, one_less_than(i, n, less)))
-    }
-}
-
-theorem put_full<A>(n: Nat, s: Items<A>, a: A, k: Nat, h: Full(n, s)): Full(n, Items::put(s, a)(k)) {
-    |i, less| match eq_dec(k, i) {
-        Inl(p) => J(|i: Nat, _: k == i| Has(Items::find(s)(i)) → Has(Items::find(Items::put(s, a)(k))(i)), |has| has_same(Some(a), _, Items::put_right(s, a)(k).fst(has), ()), p)(h(i, less)),
-        Inr(no) => has_same(Items::find(s)(i), _, Items::put_right(s, a)(k).snd(i, no), h(i, less))
-    }
-}
-
-theorem from_leb(n, m: Nat): leb(n, m) == true → n <= m { le_of_leb(n, m) }
-
-theorem below_bit(n, m: Nat): n < m → leb(Succ(n), m) == true { |h| leb_true(Succ(n), m, h) }
-
-theorem last_first(n: Nat): sub(n + 1, Succ(n)) == 0 { chain(nat_cong(|m| sub(m, Succ(n)), _, _, one_more(n)), sub_self(Succ(n))) }
-
-theorem new_last(n: Nat): n < n + 1 { by omega }
-
-theorem new_later(n, m: Nat, h: n < m): n < m + 1 { by omega }
-
-theorem next_apart(n, m, x, y: Nat, p: x + n == m, q: y + Succ(n) == m): x == Succ(y) { by omega }
-
-theorem less_le(n, m: Nat, h: n < m): n <= m { by omega }
-
-theorem one_between(m, n: Nat, h: n < m): sub(m, n) == Succ(sub(m, Succ(n))) { next_apart(n, m, _, _, sub_add_cancel(n, m, less_le(n, m, h)), sub_add_cancel(Succ(n), m, h)) }
-
-theorem one_further(m, n: Nat, h: n < m): sub(m + 1, Succ(n)) == Succ(sub(m, Succ(n))) { chain(nat_cong(|k| sub(k, Succ(n)), _, _, one_more(m)), one_between(m, n, h)) }
-
-theorem away_less(n, m, x: Nat, h: n < m, p: x + Succ(n) == m): x < m { by omega }
-
-theorem same_away(n, k, m, x, y: Nat, p: x + Succ(n) == m, q: y + Succ(k) == m, e: x == y): n == k { by omega }
-
-namespace Table {
-    fn empty<A> → Table<A> { MkTable(0, Items::none, MkSquash(empty_full::<A>())) }
-
-    fn push<A>(t: Table<A>, a: A) → Table<A> { MkTable(t.size + 1, Items::push(t.items, a), squash_map(t.full, |h: Full(t.size, t.items)| push_full(t.size, t.items, a, h))) }
-
-    // Numbers that haven't been given out yet have no value.
-    fn get<A>(t: Table<A>, n: Nat) → Option<A> { if_below(leb(Succ(n), t.size), Items::find(t.items)(sub(t.size, Succ(n)))) }
-
-    // Another value for a number that was given out.
-    fn put<A>(t: Table<A>, n: Nat, a: A) → Table<A> { MkTable(t.size, Items::put(t.items, a)(sub(t.size, Succ(n))), squash_map(t.full, |h: Full(t.size, t.items)| put_full(t.size, t.items, a, sub(t.size, Succ(n)), h))) }
-
-    fn push_all<A>(xs: List<A>) → Table<A> → Table<A> {
-        match xs {
-            Nil => |t| t,
-            Cons(x, _) with (ih) => |t| ih(push(t, x))
+            none => alone(Items::none, a),
+            more(n, t, r) => match r {
+                none => alone(Items::more(n, t, Items::none), a),
+                more(m, u, r) => joined_right(a, n, m, t, u, r, same(n, m))(Refl())
+            }
         }
     }
 
-    fn of_list<A>(xs: List<A>) → Table<A> { push_all(xs)(empty()) }
+    fn Has<A>(o: Option<A>) → Sort {
+        match o {
+            None => Empty,
+            Some(_) => Unit
+        }
+    }
 
-    theorem get_there<A>(t: Table<A>, n: Nat, h: n < t.size): get(t, n) == Items::find(t.items)(sub(t.size, Succ(n))) { mapped(|b: Bool| if_below(b, Items::find(t.items)(sub(t.size, Succ(n)))), below_bit(n, t.size, h)) }
+    // A new value for one that is there, and the others stay.
+    fn Replaced<A>(was, now: Nat → Option<A>, i: Nat, b: A) → Sort { Pair<Has(was(i)) → now(i) == Some(b), (j: Nat) → (i == j → Empty) → now(j) == was(j)> }
 
-    theorem get_newest<A>(t: Table<A>, a: A): get(push(t, a), t.size) == Some(a) { chain(get_there(push(t, a), t.size, new_last(t.size)), chain(mapped(Items::find(Items::push(t.items, a)), last_first(t.size)), push_right(t.items, a).fst)) }
+    theorem on_side_both<B, C>(b: Bool, f: B → C, x, y: B): f(on_side(b, x, y)) == on_side(b, f(x), f(y)) {
+        match b {
+            true => Refl(),
+            false => Refl()
+        }
+    }
 
-    theorem get_older<A>(t: Table<A>, a: A, n: Nat, h: n < t.size): get(push(t, a), n) == get(t, n) { chain(get_there(push(t, a), n, new_later(n, t.size, h)), chain(mapped(Items::find(Items::push(t.items, a)), one_further(t.size, n, h)), chain(push_right(t.items, a).snd(sub(t.size, Succ(n))), flip(get_there(t, n, h))))) }
+    theorem not_succ(i, j: Nat, no: Succ(i) == Succ(j) → Empty): i == j → Empty { |p| no(nat_cong(|n| Succ(n), i, j, p)) }
 
-    // Only numbers that were given out have a value, and all of them do.
-    theorem get_below<A>(t: Table<A>, n: Nat, a: A, h: get(t, n) == Some(a)): n < t.size { from_leb(Succ(n), t.size, if_below_some(leb(Succ(n), t.size), Items::find(t.items)(sub(t.size, Succ(n))), a)(h)) }
+    theorem apart_after(i, j, n, x, y: Nat, p: x + n == i, q: y + n == j, e: x == y): i == j { by omega }
 
-    theorem get_above<A>(t: Table<A>, n: Nat, h: t.size <= n): get(t, n) == None { mapped(|b: Bool| if_below(b, Items::find(t.items)(sub(t.size, Succ(n)))), leb_false(Succ(n), t.size, below_next_le(t.size, n, h))) }
+    theorem no_shift(i, j, n: Nat, h: n <= i, g: n <= j, no: i == j → Empty): sub(i, n) == sub(j, n) → Empty { |p| no(apart_after(i, j, n, _, _, sub_add_cancel(n, i, h), sub_add_cancel(n, j, g), p)) }
 
-    theorem found<A>(t: Table<A>, i: Nat, h: i < t.size): Has(Items::find(t.items)(i)) { has_again(Items::find(t.items)(i))(squash_map(t.full, |f: Full(t.size, t.items)| f(i, h))) }
+    // Two parts, one before the distance `n` and one from there on.
+    theorem replaced_side<A>(n, i: Nat, b: A, was1, now1, was2, now2: Nat → Option<A>, r1: Replaced(was1, now1, i, b), r2: Replaced(was2, now2, sub(i, n), b)): Replaced(|j| on_side(leb(Succ(j), n), was1(j), was2(sub(j, n))), |j| on_side(leb(Succ(i), n), on_side(leb(Succ(j), n), now1(j), was2(sub(j, n))), on_side(leb(Succ(j), n), was1(j), now2(sub(j, n)))), i, b) {
+        match below_or_ge(i, n) {
+            Inl(h) => MkPair(|has| chain(near_side(i, n, h, _, _), chain(near_side(i, n, h, _, _), r1.fst(eq_subst_l(Has<A>, flip(near_side(i, n, h, was1(i), was2(sub(i, n)))), has)))), |j, no| chain(near_side(i, n, h, _, _), mapped(|x: Option<A>| on_side(leb(Succ(j), n), x, was2(sub(j, n))), r1.snd(j, no)))),
+            Inr(h) => MkPair(|has| chain(far_side(i, n, h, _, _), chain(far_side(i, n, h, _, _), r2.fst(eq_subst_l(Has<A>, flip(far_side(i, n, h, was1(i), was2(sub(i, n)))), has)))), |j, no| chain(far_side(i, n, h, _, _), match below_or_ge(j, n) {
+                Inl(g) => chain(near_side(j, n, g, _, _), flip(near_side(j, n, g, _, _))),
+                Inr(g) => chain(far_side(j, n, g, _, _), chain(r2.snd(sub(j, n), no_shift(i, j, n, h, g, no)), flip(far_side(j, n, g, _, _))))
+            }))
+        }
+    }
 
-    theorem get_put<A>(t: Table<A>, n: Nat, a: A, h: n < t.size): get(put(t, n, a), n) == Some(a) { chain(get_there(put(t, n, a), n, h), Items::put_right(t.items, a)(sub(t.size, Succ(n))).fst(found(t, _, away_less(n, t.size, _, h, sub_add_cancel(Succ(n), t.size, h))))) }
+    fn replaced_as<A>(was, now, now2: Nat → Option<A>, i: Nat, b: A, r: Replaced(was, now, i, b), same: (j: Nat) → now2(j) == now(j)) → Replaced(was, now2, i, b) { MkPair(|has| chain(same(i), r.fst(has)), |j, no| chain(same(j), r.snd(j, no))) }
 
-    theorem get_put_other<A>(t: Table<A>, n: Nat, a: A, m: Nat, g: n < t.size, h: n == m → Empty): get(put(t, n, a), m) == get(t, m) {
-        match below_or_ge(m, t.size) {
-            Inl(low) => chain(get_there(put(t, n, a), m, low), chain(Items::put_right(t.items, a)(sub(t.size, Succ(n))).snd(sub(t.size, Succ(m)), |p| h(same_away(n, m, t.size, _, _, sub_add_cancel(Succ(n), t.size, g), sub_add_cancel(Succ(m), t.size, low), p))), flip(get_there(t, m, low)))),
-            Inr(over) => chain(get_above(put(t, n, a), m, over), flip(get_above(t, m, over)))
+    theorem replaced_below<A>(a, b: A, i: Nat, was, now: Nat → Option<A>, r: Replaced(was, now, i, b)): Replaced(|j| match j {
+        Zero => Some(a),
+        Succ(j) => was(j)
+    }, |j| match j {
+        Zero => Some(a),
+        Succ(j) => now(j)
+    }, Succ(i), b) {
+        MkPair(|has| r.fst(has), |j| match j {
+            Zero => |no| Refl(),
+            Succ(j) => |no| r.snd(j, not_succ(i, j, no))
+        })
+    }
+
+    theorem same_sides<B>(b: Bool, x: B): on_side(b, x, x) == x {
+        match b {
+            true => Refl(),
+            false => Refl()
+        }
+    }
+
+    namespace Tree {
+        theorem put_right<A>(t: Tree<A>, b: A): (size, i: Nat) → Replaced(find(t)(size), find(put(t, b)(size, i))(size), i, b) {
+            match t {
+                one(a) => |size, i| match i {
+                    Zero => MkPair(|_| Refl(), |j| match j {
+                        Zero => |no| false_elim(no(Refl())),
+                        Succ(_) => |_| Refl()
+                    }),
+                    Succ(_) => MkPair(|has| false_elim(has), |j, _| Refl())
+                },
+                node(a, l, r) with (near, far) => |size, i| match i {
+                    Zero => MkPair(|_| Refl(), |j| match j {
+                        Zero => |no| false_elim(no(Refl())),
+                        Succ(_) => |_| Refl()
+                    }),
+                    Succ(i) => {
+                        let h = half_size(size);
+                        let side = replaced_side(h, i, b, find(l)(h), find(put(l, b)(h, i))(h), find(r)(h), find(put(r, b)(h, sub(i, h)))(h), near(h, i), far(h, sub(i, h)));
+                        let at_ = |k: Nat, t: Tree<A>| find(t)(size, k);
+                        replaced_as(find(node(a, l, r))(size), _, find(put(node(a, l, r), b)(size, Succ(i)))(size), Succ(i), b, replaced_below(a, b, i, _, _, side), |j| chain(on_side_both(leb(Succ(i), h), at_(j), node(a, put(l, b)(h, i), r), node(a, l, put(r, b)(h, sub(i, h)))), match j {
+                            Zero => same_sides(leb(Succ(i), h), Some(a)),
+                            Succ(_) => Refl()
+                        }))
+                    }
+                }
+            }
+        }
+    }
+
+    namespace Items {
+        theorem put_right<A>(s: Items<A>, b: A): (i: Nat) → Replaced(find(s), find(put(s, b)(i)), i, b) {
+            match s {
+                none => |i| MkPair(|has| false_elim(has), |j, _| Refl()),
+                more(n, t, s) with (rest) => |i| replaced_as(find(more(n, t, s)), _, find(put(more(n, t, s), b)(i)), i, b, replaced_side(n, i, b, Tree::find(t)(n), Tree::find(Tree::put(t, b)(n, i))(n), find(s), find(put(s, b)(sub(i, n))), Tree::put_right(t, b)(n, i), rest(sub(i, n))), |j| on_side_both(leb(Succ(i), n), |s: Items<A>| find(s)(j), more(n, Tree::put(t, b)(n, i), s), more(n, t, put(s, b)(sub(i, n)))))
+            }
+        }
+    }
+
+    // ## Tables
+    fn Full<A>(size: Nat, items: Items<A>) → Sort { (i: Nat) → i < size → Has(Items::find(items)(i)) }
+
+    // The size is written `size + 1` when one is added, because the kernel works that
+    // out as a plain number. `Succ(size)` would stay a chain as long as the table.
+    struct Table<A> {
+        size: Nat,
+        items: Items<A>,
+        full: Squash(Full(size, items))
+    }
+
+    fn if_below<A>(b: Bool, x: Option<A>) → Option<A> {
+        match b {
+            true => x,
+            false => None
+        }
+    }
+
+    theorem if_below_some<A>(b: Bool, x: Option<A>, a: A): if_below(b, x) == Some(a) → b == true {
+        match b {
+            true => |_| Refl(),
+            false => |p| Option::none_ne_some(a, p, _)
+        }
+    }
+
+    theorem has_again<A>(o: Option<A>): Squash(Has(o)) → Has(o) {
+        match o {
+            None => |q| UnsquashEmpty(q),
+            Some(_) => |_| ()
+        }
+    }
+
+    theorem has_same<A>(o, p: Option<A>, q: p == o, h: Has(o)): Has(p) { eq_subst_l(Has<A>, q, h) }
+
+    theorem empty_full<A>: Full(0, Items::none::<A>) { |i, h| false_elim(below_zero(i, h)) }
+
+    theorem one_more(n: Nat): n + 1 == Succ(n) { by omega }
+
+    theorem one_less_than(i, n: Nat, h: Succ(i) < n + 1): i < n { by omega }
+
+    theorem push_full<A>(n: Nat, s: Items<A>, a: A, h: Full(n, s)): Full(n + 1, Items::push(s, a)) {
+        |i| match i {
+            Zero => |_| has_same(Some(a), _, push_right(s, a).fst, ()),
+            Succ(i) => |less| has_same(Items::find(s)(i), _, push_right(s, a).snd(i), h(i, one_less_than(i, n, less)))
+        }
+    }
+
+    theorem put_full<A>(n: Nat, s: Items<A>, a: A, k: Nat, h: Full(n, s)): Full(n, Items::put(s, a)(k)) {
+        |i, less| match eq_dec(k, i) {
+            Inl(p) => J(|i: Nat, _: k == i| Has(Items::find(s)(i)) → Has(Items::find(Items::put(s, a)(k))(i)), |has| has_same(Some(a), _, Items::put_right(s, a)(k).fst(has), ()), p)(h(i, less)),
+            Inr(no) => has_same(Items::find(s)(i), _, Items::put_right(s, a)(k).snd(i, no), h(i, less))
+        }
+    }
+
+    theorem from_leb(n, m: Nat): leb(n, m) == true → n <= m { le_of_leb(n, m) }
+
+    theorem below_bit(n, m: Nat): n < m → leb(Succ(n), m) == true { |h| leb_true(Succ(n), m, h) }
+
+    theorem last_first(n: Nat): sub(n + 1, Succ(n)) == 0 { chain(nat_cong(|m| sub(m, Succ(n)), _, _, one_more(n)), sub_self(Succ(n))) }
+
+    theorem new_last(n: Nat): n < n + 1 { by omega }
+
+    theorem new_later(n, m: Nat, h: n < m): n < m + 1 { by omega }
+
+    theorem next_apart(n, m, x, y: Nat, p: x + n == m, q: y + Succ(n) == m): x == Succ(y) { by omega }
+
+    theorem less_le(n, m: Nat, h: n < m): n <= m { by omega }
+
+    theorem one_between(m, n: Nat, h: n < m): sub(m, n) == Succ(sub(m, Succ(n))) { next_apart(n, m, _, _, sub_add_cancel(n, m, less_le(n, m, h)), sub_add_cancel(Succ(n), m, h)) }
+
+    theorem one_further(m, n: Nat, h: n < m): sub(m + 1, Succ(n)) == Succ(sub(m, Succ(n))) { chain(nat_cong(|k| sub(k, Succ(n)), _, _, one_more(m)), one_between(m, n, h)) }
+
+    theorem away_less(n, m, x: Nat, h: n < m, p: x + Succ(n) == m): x < m { by omega }
+
+    theorem same_away(n, k, m, x, y: Nat, p: x + Succ(n) == m, q: y + Succ(k) == m, e: x == y): n == k { by omega }
+
+    namespace Table {
+        fn empty<A> → Table<A> { MkTable(0, Items::none, MkSquash(empty_full::<A>())) }
+
+        fn push<A>(t: Table<A>, a: A) → Table<A> { MkTable(t.size + 1, Items::push(t.items, a), squash_map(t.full, |h: Full(t.size, t.items)| push_full(t.size, t.items, a, h))) }
+
+        // Numbers that haven't been given out yet have no value.
+        fn get<A>(t: Table<A>, n: Nat) → Option<A> { if_below(leb(Succ(n), t.size), Items::find(t.items)(sub(t.size, Succ(n)))) }
+
+        // Another value for a number that was given out.
+        fn put<A>(t: Table<A>, n: Nat, a: A) → Table<A> { MkTable(t.size, Items::put(t.items, a)(sub(t.size, Succ(n))), squash_map(t.full, |h: Full(t.size, t.items)| put_full(t.size, t.items, a, sub(t.size, Succ(n)), h))) }
+
+        fn push_all<A>(xs: List<A>) → Table<A> → Table<A> {
+            match xs {
+                Nil => |t| t,
+                Cons(x, _) with (ih) => |t| ih(push(t, x))
+            }
+        }
+
+        fn of_list<A>(xs: List<A>) → Table<A> { push_all(xs)(empty()) }
+
+        theorem get_there<A>(t: Table<A>, n: Nat, h: n < t.size): get(t, n) == Items::find(t.items)(sub(t.size, Succ(n))) { mapped(|b: Bool| if_below(b, Items::find(t.items)(sub(t.size, Succ(n)))), below_bit(n, t.size, h)) }
+
+        theorem get_newest<A>(t: Table<A>, a: A): get(push(t, a), t.size) == Some(a) { chain(get_there(push(t, a), t.size, new_last(t.size)), chain(mapped(Items::find(Items::push(t.items, a)), last_first(t.size)), push_right(t.items, a).fst)) }
+
+        theorem get_older<A>(t: Table<A>, a: A, n: Nat, h: n < t.size): get(push(t, a), n) == get(t, n) { chain(get_there(push(t, a), n, new_later(n, t.size, h)), chain(mapped(Items::find(Items::push(t.items, a)), one_further(t.size, n, h)), chain(push_right(t.items, a).snd(sub(t.size, Succ(n))), flip(get_there(t, n, h))))) }
+
+        // Only numbers that were given out have a value, and all of them do.
+        theorem get_below<A>(t: Table<A>, n: Nat, a: A, h: get(t, n) == Some(a)): n < t.size { from_leb(Succ(n), t.size, if_below_some(leb(Succ(n), t.size), Items::find(t.items)(sub(t.size, Succ(n))), a)(h)) }
+
+        theorem get_above<A>(t: Table<A>, n: Nat, h: t.size <= n): get(t, n) == None { mapped(|b: Bool| if_below(b, Items::find(t.items)(sub(t.size, Succ(n)))), leb_false(Succ(n), t.size, below_next_le(t.size, n, h))) }
+
+        theorem found<A>(t: Table<A>, i: Nat, h: i < t.size): Has(Items::find(t.items)(i)) { has_again(Items::find(t.items)(i))(squash_map(t.full, |f: Full(t.size, t.items)| f(i, h))) }
+
+        theorem get_put<A>(t: Table<A>, n: Nat, a: A, h: n < t.size): get(put(t, n, a), n) == Some(a) { chain(get_there(put(t, n, a), n, h), Items::put_right(t.items, a)(sub(t.size, Succ(n))).fst(found(t, _, away_less(n, t.size, _, h, sub_add_cancel(Succ(n), t.size, h))))) }
+
+        theorem get_put_other<A>(t: Table<A>, n: Nat, a: A, m: Nat, g: n < t.size, h: n == m → Empty): get(put(t, n, a), m) == get(t, m) {
+            match below_or_ge(m, t.size) {
+                Inl(low) => chain(get_there(put(t, n, a), m, low), chain(Items::put_right(t.items, a)(sub(t.size, Succ(n))).snd(sub(t.size, Succ(m)), |p| h(same_away(n, m, t.size, _, _, sub_add_cancel(Succ(n), t.size, g), sub_add_cancel(Succ(m), t.size, low), p))), flip(get_there(t, m, low)))),
+                Inr(over) => chain(get_above(put(t, n, a), m, over), flip(get_above(t, m, over)))
+            }
         }
     }
 }

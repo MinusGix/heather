@@ -1,35 +1,39 @@
 // Loops over a buffer: add up, search, compare and copy.
-import std::core;
-import std::core::loop;
-import std::num::nat;
-import std::data::bitvec::core;
-import std::data::bitvec::order;
-import std::data::list::words;
+import std::word;
+import std::data::list::buffer;
 import native::native;
 import native::forms;
-import self::counting;
 
-struct Sum {
-    i: BitVec(64),
-    total: BitVec(8)
-}
-
-fn sum(xs: List<BitVec(8)>, n: BitVec(64), fits: BitVec::toNat(n) <= len(xs)) → BitVec(8) {
-    let start = MkSum(BitVec::zero(), BitVec::zero());
-    Loop::run(MkLoop(|s: Sum| steps_left(n, s.i), |s| Form::by_test(BitVec::unsigned_lt_bit(s.i, n), |h| Again(MkLower(MkSum(BitVec::add(s.i, BitVec::one()), BitVec::add(s.total, at(xs, BitVec::toNat(s.i), in_buffer(s.i, n, _, h, fits)))), MkSquash(closer(n, s.i, h)))), |_| Done(s.total))), start)
+fn sum(xs: List<u8>) → u8 {
+    let mut total = 0;
+    for x in xs { total := total + x; }
+    total
 }
 
 fn sum_native → Native(sum) { by read }
 
 // The first place of a byte.
-fn memchr(xs: List<BitVec(8)>, n: BitVec(64), c: BitVec(8), fits: BitVec::toNat(n) <= len(xs)) → Option<BitVec(64)> {
-    Loop::run(MkLoop(|i: BitVec(64)| steps_left(n, i), |i| Form::by_test(BitVec::unsigned_lt_bit(i, n), |h| match BitVec::eq_bit(at(xs, BitVec::toNat(i), in_buffer(i, n, _, h, fits)), c) {
-        true => Done(Some(i)),
-        false => Again(MkLower(BitVec::add(i, BitVec::one()), MkSquash(closer(n, i, h))))
-    }, |_| Done(None))), BitVec::zero())
+fn memchr(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs)) → Option<u64> {
+    let mut i = 0;
+    while i < n && xs[i] != c { i := i + 1; }
+    if i < n { Some(i) } else { None }
 }
 
 fn memchr_native → Native(memchr) { by read }
+
+// The first place in a sorted table that isn't below `c`. The test says
+// `hi <= n` in each round, since nothing else keeps it for `omega`.
+fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut lo = 0;
+    let mut hi = n;
+    while lo < hi && hi <= n {
+        let m = lo + (hi - lo) / 2;
+        if xs[m] < c { lo := m + 1; } else { hi := m; }
+    }
+    lo
+}
+
+fn lower_bound_native → Native(lower_bound) { by read }
 
 inductive Order {
     less,
@@ -37,35 +41,20 @@ inductive Order {
     more
 }
 
-fn compare(a, b: BitVec(8)) → Order {
-    match BitVec::unsigned_lt_bit(a, b) {
-        true => Order::less,
-        false => match BitVec::unsigned_lt_bit(b, a) {
-            true => Order::more,
-            false => Order::same
-        }
-    }
-}
+fn compare(a, b: u8) → Order { if a < b { Order::less } else { if b < a { Order::more } else { Order::same } } }
 
-fn memcmp(xs, ys: List<BitVec(8)>, n: BitVec(64), p: BitVec::toNat(n) <= len(xs), q: BitVec::toNat(n) <= len(ys)) → Order {
-    Loop::run(MkLoop(|i: BitVec(64)| steps_left(n, i), |i| Form::by_test(BitVec::unsigned_lt_bit(i, n), |h| match compare(at(xs, BitVec::toNat(i), in_buffer(i, n, _, h, p)), at(ys, BitVec::toNat(i), in_buffer(i, n, _, h, q))) {
-        less => Done(Order::less),
-        more => Done(Order::more),
-        same => Again(MkLower(BitVec::add(i, BitVec::one()), MkSquash(closer(n, i, h))))
-    }, |_| Done(Order::same))), BitVec::zero())
+fn memcmp(xs, ys: List<u8>, n: u64, p: n.toNat() <= len(xs), q: n.toNat() <= len(ys)) → Order {
+    let mut i = 0;
+    while i < n && xs[i] == ys[i] { i := i + 1; }
+    if i < n { compare(xs[i], ys[i]) } else { Order::same }
 }
 
 fn memcmp_native → Native(memcmp) { by read }
 
-// The buffer keeps its length, and that is part of the state.
-struct Copy(n: BitVec(64)) {
-    i: BitVec(64),
-    to: List<BitVec(8)>,
-    room: BitVec::toNat(n) <= len(to)
+fn memcpy(to, from: List<u8>, n: u64, room: n.toNat() <= len(to), fits: n.toNat() <= len(from)) → List<u8> {
+    let mut out = MkBuffer(to, room);
+    for i in n { out[i] := from[i]; }
+    out.items
 }
-
-theorem same_room(n, k: Nat, to: List<BitVec(8)>, i: Nat, v: BitVec(8), h: i < len(to), p: n <= len(to)): n <= len(put_at(to, i, v, h)) { J(|k: Nat, _: len(to) == k| n <= k, p, flip(len_put_at(to, i, v, h))) }
-
-fn memcpy(to, from: List<BitVec(8)>, n: BitVec(64), room: BitVec::toNat(n) <= len(to), fits: BitVec::toNat(n) <= len(from)) → List<BitVec(8)> { Loop::run(MkLoop(|s: Copy(n)| steps_left(n, s.i), |s| Form::by_test(BitVec::unsigned_lt_bit(s.i, n), |h| Again(MkLower(MkCopy(BitVec::add(s.i, BitVec::one()), put_at(s.to, BitVec::toNat(s.i), at(from, BitVec::toNat(s.i), in_buffer(s.i, n, _, h, fits)), in_buffer(s.i, n, _, h, s.room)), same_room(_, 0, s.to, _, _, in_buffer(s.i, n, _, h, s.room), s.room)), MkSquash(closer(n, s.i, h)))), |_| Done(s.to))), MkCopy(BitVec::zero(), to, room)) }
 
 fn memcpy_native → Native(memcpy) { by read }

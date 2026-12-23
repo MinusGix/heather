@@ -182,6 +182,11 @@ impl Names {
         }
     }
 
+    /// A declaration of another module, if it is loaded.
+    pub fn imported(&self, home: &str, name: &str) -> Option<u32> {
+        self.reachable(name).find(|&id| self.origin(id) == Some(home))
+    }
+
     // Every slot with this name that the module may mention in some form.
     fn reachable(&self, name: &str) -> impl Iterator<Item = u32> {
         self.peek(name).into_iter().chain(self.clash(name).iter().copied())
@@ -305,7 +310,7 @@ impl Module {
     /// A declaration of one library module, whether or not its name is in
     /// scope. A program without module boundaries can declare it itself.
     pub(super) fn library(&self, home: &str, name: &str) -> Option<u32> {
-        self.names.reachable(name).find(|&id| self.origin(id) == Some(home))
+        self.names.imported(home, name)
             .or_else(|| self.names.get(name).filter(|&id| self.origin(id).is_none()))
     }
 

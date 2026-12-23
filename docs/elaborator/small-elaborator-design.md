@@ -86,6 +86,11 @@ A form is allowed in if it has all four:
 | `"Hi"`, `b"Hi"` | `String`, `List` | computes | yes, if most of the bytes are text |
 | a field, `s.a` | the projection | computes | yes |
 | `f(&mut x)` | the plain call `f(x)`; [`Pair`](../../lib/std/core/pair.hthr) if there is an answer too; the record's constructor for a field | computes | yes, as the plain call |
+| `x + y`, `x < y`, `x & y`, … | what the instance of `Operator::Add` and so on says: `BitVec::add(x, y)` | computes, or none: it is the same term | yes, by matching what each instance says |
+| a number, for a type with `Operator::Literal` | `BitVec::ofNat(1)` | the same term | yes for words, where the text around it gives the type |
+| `xs[i]`, `xs[i] := v` | what `Operator::Index` or `Store` says: `at(xs, i, h)` | the same term | `xs[i]`. The call, if `h` is a hypothesis with a name |
+| `a && b` in a test, where `b` needs that `a` holds | `Condition::also(a, …)` | `Condition::also_right` | yes |
+| `for i in w` over a word | `Loop::count_by` | `f::loop_eq` | by name |
 | a closure | nothing: it is a record you write | | as a record |
 
 *`&mut` comes back as the call without it.* A goal shows `greet(w, name)`, which is the same term as the one from `greet(&mut w, name)`, and you can write it back that way. A goal has no

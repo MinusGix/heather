@@ -30,6 +30,8 @@ struct Catalog {
     next: Vec<u32>,
     access: Vec<Access>,
     instances: HashMap<String, Vec<(Vec<String>, u32)>>,
+    /// Theorems for `omega`, with the slots that each name in its term can mean.
+    facts: Vec<(Vec<Vec<u32>>, u32)>,
 }
 
 const END: u32 = u32::MAX;
@@ -48,7 +50,16 @@ impl Catalog {
         let access = open.into_iter().zip(private).map(|(open, &private)| access(open, private)).collect();
         let instances = view.all_instances().iter().map(|(class, rows)|
             (class.clone(), rows.iter().map(|r| (r.heads.clone(), r.decl_id)).collect())).collect();
-        Self { ids, names, next, access, instances }
+        let mut catalog = Self { ids, names, next, access, instances, facts: vec![] };
+        catalog.facts = view.table("omega").iter().filter_map(|row| {
+            let terms = row.fact()?.0.map(|name| {
+                let mut slots = vec![];
+                catalog.each(name, &mut |id| slots.push(id));
+                slots
+            }).collect();
+            Some((terms, row.decl_id))
+        }).collect();
+        catalog
     }
 
     // Slots for a source name, including a full module path to one of them.
@@ -76,6 +87,14 @@ impl Imports for Catalog {
             if heads.len() == key.len() - 1 && heads.iter().zip(&key[1..]).all(|(a, b)| a == "_" || b == "_" || a == b) { found(*id) }
         }
     }
+
+    fn facts(&self, loaded: &dyn Fn(u32) -> bool, found: &mut dyn FnMut(u32)) {
+        for (terms, id) in &self.facts {
+            if terms.iter().all(|slots| slots.iter().any(|&s| loaded(s))) { found(*id) }
+        }
+    }
+
+    fn has_facts(&self) -> bool { !self.facts.is_empty() }
 
     fn access(&self, slot: u32) -> Access { self.access[slot as usize] }
 }
@@ -145,7 +164,7 @@ impl<'a> Index<'a> {
         let mut tactics = HashMap::<_, Vec<_>>::default();
         let mut rules = HashMap::<_, Vec<_>>::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")) {
+            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("omega")) {
             let target = if let Some((_, name)) = row.tactic() {
                 tactics.entry(name.rsplit("::").next().unwrap()).or_default().push(row);
                 name
@@ -154,6 +173,8 @@ impl<'a> Index<'a> {
                 rule.lemma
             } else if row.table == "native" {
                 row.head.as_str()
+            } else if let Some((_, name)) = row.fact() {
+                name
             } else { return Err(invalid("invalid registration")) };
             if slots.get(row.decl_id as usize).is_none_or(|s| s.name != target) {
                 return Err(invalid("invalid registered target"))

@@ -2248,7 +2248,7 @@ impl Elab<'_, '_> {
             rest = self.a.whnf(self.module, rest, d)?;
             let Pi(dom, cod) = self.a.get(rest) else { return Err("missing field".into()) };
             let field = if i + 1 == fields && args.len() > fields { self.anonymous(&args[i..], dom, d + 1)? }
-                else { self.argument(args[i].kind.value, dom, d + 1)? };
+                else { self.argument(args[i].kind.value, (dom, cod), d + 1)? };
             x = self.a.put(App(x, field))?;
             rest = self.a.sub(cod, field)?;
         }

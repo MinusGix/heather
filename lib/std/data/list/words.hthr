@@ -1,5 +1,6 @@
 import self::pointwise;
 import std::data::map::certified_lookup;
+import std::num::operators;
 
 // The natural value of a wrapping counter, specialized below to 64 bits.
 theorem below_prev(i, n: Nat, h: Succ(i) < n): i < n { by omega }
@@ -127,6 +128,11 @@ fn read_index<A>(xs: List<A>, i: Nat) → i < len(xs) → Read<A>(xs, i) {
 }
 
 fn at<A>(xs: List<A>, i: Nat, h: i < len(xs)) → A { read_index(xs, i, h).val }
+
+// `xs[i]` and `xs[i] := v`, for a number or a word `i`.
+inst fn List::index<A: Sort, I: Sort>(inst p: Operator::Position<I>) → Operator::Index<List<A>, I, A> { Operator::MkIndex(λ xs i => p.position(i) < len(xs), λ xs i h => at(xs, p.position(i), h)) }
+
+inst fn List::store<A: Sort, I: Sort>(inst p: Operator::Position<I>) → Operator::Store<List<A>, I, A> { Operator::MkStore(λ xs i => p.position(i) < len(xs), λ xs i v h => put_at(xs, p.position(i), v, h)) }
 
 theorem at_of_nth<A>(xs: List<A>, i: Nat, h: i < len(xs), v: A, e: nth(xs, i) == Some(v)): at(xs, i, h) == v { lookup_some_injective(at(xs, i, h), v, trans(Some(at(xs, i, h)), nth(xs, i), Some(v), sym(nth(xs, i), Some(at(xs, i, h)), read_index(xs, i, h).found), e)) }
 

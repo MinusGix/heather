@@ -285,7 +285,8 @@ fn unfolding_is_usable_on_open_arguments_without_axioms() {
     let mut m = Module::default();
     let mut batch = vec![];
     m.extend_with(&ast, |d| batch.push(d)).unwrap();
-    assert_eq!(m.lookup("build_eq"),m.lookup("build").map(|i| i+1));
+    // `build#agrees` comes between.
+    assert_eq!(m.lookup("build_eq"),m.lookup("build").map(|i| i+2));
     let decls = m.reference_batch(0,&batch).unwrap();
     assert!(!decls.iter().any(|d| matches!(d,heather_k1::Decl::Axiom { .. })));
     let bytes = wire::encode(&decls).unwrap();

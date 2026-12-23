@@ -1,44 +1,35 @@
 // One function with native code that calls another, and a program of both.
-import std::core;
-import std::core::loop;
-import std::num::nat;
-import std::data::bitvec::core;
-import std::data::bitvec::order;
-import std::data::list::words;
+import std::word;
 import native::native;
 import native::forms;
-import native::program;
-import native::code::{ Left };
-import native::value;
-import native::table;
 
-fn mix(a, b: BitVec(64)) → BitVec(64) { BitVec::bxor(BitVec::mul(a, b), BitVec::add(a, b)) }
+fn mix(a, b: u64) → u64 { (a * b) ^ (a + b) }
 
 fn mix_native → Native(mix) { by read }
 
 register native mix_native;
 
-fn twice(a, b: BitVec(64)) → BitVec(64) {
+fn twice(a, b: u64) → u64 {
     let c = mix(a, b);
-    mix(c, BitVec::sub(c, a))
+    mix(c, c - a)
 }
 
 fn twice_native → Native(twice) { by read }
 
-fn both_of → Program() { Program::with_native(Program::with_native(Program::empty(), mix_native()), twice_native()) }
+fn both_of → Native::Program() { Native::Program::with_native(Native::Program::with_native(Native::Program::empty(), mix_native()), twice_native()) }
 
 theorem has_twice: Linked(twice_native(), both_of()) { Native::link(twice_native(), both_of(), Refl(), MkPair(Native::link(mix_native(), both_of(), Refl(), ()), ())) }
 
 theorem twice_runs: Native::Runs(twice_native(), both_of()) { Native::runs(twice_native(), both_of(), has_twice) }
 
-theorem on_words(a, b: BitVec(64)): Returns(both_of())(twice_native().routine, MkPair(a, MkPair(b, ())), Inl(MkPair(twice(a, b), ()))) { twice_runs(a, MkPair((), ()), b, MkPair((), ())) }
+theorem on_words(a, b: u64): Native::Returns(both_of())(twice_native().routine, MkPair(a, MkPair(b, ())), Inl(MkPair(twice(a, b), ()))) { twice_runs(a, MkPair((), ()), b, MkPair((), ())) }
 
-fn word_of(x: Left(Cons(Cons(Ty::word(Width::w64), Nil), Nil))) → BitVec(64) {
+fn word_of(x: Native::Left(Cons(Cons(Native::Ty::word(Native::Width::w64), Nil), Nil))) → u64 {
     match x {
         Inl(v) => v.fst,
-        Inr(_) => BitVec::zero()
+        Inr(_) => 0
     }
 }
 
 // A routine has one result, so this is the only word that comes back.
-theorem nothing_else(a, b, c: BitVec(64), h: Returns(both_of())(twice_native().routine, MkPair(a, MkPair(b, ())), Inl(MkPair(c, ())))): c == twice(a, b) { cong(word_of, _, _, returns_one_way(both_of())(twice_native().routine, _, _, _, h, on_words(a, b))) }
+theorem nothing_else(a, b, c: u64, h: Native::Returns(both_of())(twice_native().routine, MkPair(a, MkPair(b, ())), Inl(MkPair(c, ())))): c == twice(a, b) { cong(word_of, _, _, Native::returns_one_way(both_of())(twice_native().routine, _, _, _, h, on_words(a, b))) }

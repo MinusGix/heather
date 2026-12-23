@@ -79,7 +79,7 @@ fn check(package: &str, expected: Counts) {
                     Err(Error::Fuel)
                         if package == "sys/machine"
                             && file.name == "std::data::bitvec::div"
-                            && index + 1 == 55 =>
+                            && index + 1 == 57 =>
                     {
                         eprintln!(
                             "{package} reference fuel limit at {} #{} after {} globals",

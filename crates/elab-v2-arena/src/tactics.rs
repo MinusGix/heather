@@ -8,6 +8,7 @@ use heather_k1_omega::{NatArithLemmas, OmegaError};
 mod algebra;
 mod bv;
 mod calc;
+pub(super) mod facts;
 pub(super) mod grind;
 mod carrier;
 mod linear;
@@ -17,6 +18,15 @@ mod relation;
 pub(super) fn err(message: impl Into<String>) -> Box<Error> {
     Box::new(Error { message: message.into(), .."tactic failed".into() })
 }
+fn mentions(t: &E, depth: u32) -> bool {
+    if t.loose_bvars() <= u64::from(depth) { return false }
+    if let Var(i) = **t { return i == depth }
+    let mut found = false;
+    let _ = t.map(&mut found, |found, x, n| { *found |= mentions(x, depth + n); Ok(x.clone()) },
+        |_, l| Ok(l.clone()));
+    found
+}
+
 fn var(i: usize) -> E { Var(i as u32).expr() }
 pub(super) fn bind(dom: &[E], body: E, lambda: bool) -> E {
     let ctor = if lambda { Lam } else { Pi };
@@ -31,6 +41,8 @@ pub(super) fn is_tactic(name: &str) -> bool {
         | "omega" | "le_unique" | "cutsat" | "rw" | "rw_then" | "rewrite" | "simp" | "finite_cases" | "rewrite_exact"
         | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply" | "read")
 }
+
+pub(super) const SYNC: &str = "tactic needs a synchronized kernel context";
 
 impl Elab<'_, '_> {
     #[cold]
@@ -50,11 +62,50 @@ impl Elab<'_, '_> {
             _ => {}
         }
         if !self.module.tactics.as_ref().is_some_and(|s| s.dispatching) {
-            return Err(err("tactic needs a synchronized kernel context"))
+            return Err(err(SYNC))
         }
         self.resolve()?;
-        let proof = self.tactic(name, goal, args, d)?;
-        self.a.proof(self.module, &proof, &mut Default::default(), d)
+        let failed = match self.tactic(name, goal, args, d) {
+            Ok(proof) => return self.a.proof(self.module, &proof, &mut Default::default(), d),
+            Err(e) => e,
+        };
+        if name != "omega" || failed.is_resource_error() { return Err(failed) }
+        // What was proved with a name before can be what is missing.
+        let facts = self.claims_in_scope(d)?;
+        if facts.is_empty() { return Err(failed) }
+        let goal = self.a.shift(goal, facts.len() as u32)?;
+        self.assuming(&facts, None, |el| {
+            let proof = el.tactic(name, goal, args, d)?;
+            el.a.proof(el.module, &proof, &mut Default::default(), d)
+        })
+    }
+
+    /// The names that `let` and `have` gave to proofs about numbers, with what they prove.
+    fn claims_in_scope(&mut self, d: usize) -> Result<Vec<(Local, Local)>> {
+        let mut facts = vec![];
+        for id in 0..self.lets.len() {
+            let (Some(name), depth, x, ty) = self.lets[id] else { continue };
+            if self.visible(name) != Some(id) || self.a.unsolved(ty)? != 0 { continue }
+            let ty = self.a.zonk(ty)?;
+            if !self.is_claim(ty, d)? { continue }
+            let by = (self.ctx.len() - depth) as u32;
+            let x = self.a.zonk(x)?;
+            facts.push((self.a.shift(x, by)?, self.a.shift(ty, by)?));
+        }
+        Ok(facts)
+    }
+
+    // An equation, an order, or some of them together.
+    fn is_claim(&mut self, ty: Local, d: usize) -> Result<bool> {
+        let orders = self.orders();
+        let joined = ["And", "Or"].map(|name| self.module.library("std::core::logic", name));
+        let stops = |id: u32| orders.contains(&id) || joined.contains(&Some(id));
+        let ty = self.a.expose(self.module, ty, &stops, d)?;
+        Ok(match self.a.get(ty) {
+            super::solve::Node::Id(..) => true,
+            super::solve::Node::Pi(_, never) => matches!(self.a.get(never), super::solve::Node::Empty(_)),
+            _ => matches!(self.a.head_args(ty).0, super::solve::Node::Global(id, _) if orders.contains(&id) || joined.contains(&Some(id))),
+        })
     }
 
     #[cold]
@@ -312,6 +363,13 @@ impl Elab<'_, '_> {
         Ok(term)
     }
 
+    /// The orders of `Nat`, `<=` and `<`.
+    fn orders(&self) -> Vec<u32> {
+        let Some(state) = &self.module.tactics else { return vec![] };
+        let (order, omega) = (state.order.iter().flat_map(|o| [o.ops[2], o.ops[3]]), state.omega.iter().flat_map(|o| [o.le, o.lt]));
+        order.chain(omega).collect()
+    }
+
     /// The names in scope and their types. One that a later name hides is
     /// listed only if something shown here is about it.
     fn format_context(&mut self, goal: &str) -> String {
@@ -547,7 +605,13 @@ impl Elab<'_, '_> {
             args.iter().map(|a|self.rule(a.kind.value,d).map(|p|p.0)).collect::<Result<Vec<_>>>()?
         };
         let goal = self.kernel_term(expected)?;
-        if name=="omega" { return self.omega(&goal, &[]) }
+        if name=="omega" {
+            // Numbers alone first. Then with what is known about other terms.
+            if !self.module.has_facts() { return self.omega(&goal, &[]) }
+            let domains = self.domains()?;
+            if let Ok(proof) = self.omega_in(&domains, &goal, &[], true) { return Ok(proof) }
+            return self.omega_facts(&goal)
+        }
         // Match branches can leave the motive applied to a constructor.
         // Keep predicate applications intact for occurrence selection.
         let goal = if continuation { self.beta(&goal,false,&[])? }
@@ -942,13 +1006,13 @@ impl Elab<'_, '_> {
 
     fn omega(&mut self, goal: &E, cuts: &[heather_k1_omega::cutsat::Cut]) -> Result<E> {
         let domains = self.domains()?;
-        self.omega_in(&domains, goal, cuts)
+        self.omega_in(&domains, goal, cuts, false)
     }
 
     /// Prove the goal in this context: the current one, and then what the
-    /// cases of a hypothesis add.
-    fn omega_in(&self, domains_in: &[E], goal: &E, cuts: &[heather_k1_omega::cutsat::Cut]) -> Result<E> {
-        let failed = match self.omega_once(domains_in, goal, cuts) {
+    /// cases of a hypothesis add. If `plain`, give up on other terms.
+    fn omega_in(&self, domains_in: &[E], goal: &E, cuts: &[heather_k1_omega::cutsat::Cut], plain: bool) -> Result<E> {
+        let failed = match self.omega_once(domains_in, goal, cuts, plain) {
             Err(e) if cuts.is_empty() && !e.is_resource_error() && domains_in.len() < self.ctx.len() + 8 => e,
             done => return done,
         };
@@ -971,7 +1035,7 @@ impl Elab<'_, '_> {
             if Some(*id) == and {
                 let mut domains = domains_in.to_vec();
                 domains.extend([up(p, by)?, up(q, by + 1)?]);
-                let proof = self.omega_in(&domains, &up(goal, 2)?, cuts)?;
+                let proof = self.omega_in(&domains, &up(goal, 2)?, cuts, plain)?;
                 let part = |i| -> Result<E> {
                     let field = (0..).map_while(|n| env.decl(id + n).ok().map(|d| (id + n, &d.kind)))
                         .find(|(_, kind)| matches!(kind, k::Kind::StructProj { field, .. } if *field == i));
@@ -984,7 +1048,7 @@ impl Elab<'_, '_> {
             for case in [p, q] {
                 let mut domains = domains_in.to_vec();
                 domains.push(up(case, by)?);
-                let proof = self.omega_in(&domains, &up(goal, 1)?, cuts)?;
+                let proof = self.omega_in(&domains, &up(goal, 1)?, cuts, plain)?;
                 cases.push(Lam(domains.pop().unwrap(), proof).expr());
             }
             let k::Kind::Ctor { rec, .. } = env.decl(id + 1)?.kind else { return Err(failed) };
@@ -996,7 +1060,7 @@ impl Elab<'_, '_> {
         Err(failed)
     }
 
-    fn omega_once(&self, domains_in: &[E], goal: &E, cuts: &[heather_k1_omega::cutsat::Cut]) -> Result<E> {
+    fn omega_once(&self, domains_in: &[E], goal: &E, cuts: &[heather_k1_omega::cutsat::Cut], plain: bool) -> Result<E> {
         // The cases of a hypothesis have no name in the source.
         let extra = domains_in.len() - self.ctx.len();
         let shown = |t: &E| self.tactic_term(&k::Fuel::new(GAS).replace(t, &vec![Zero.expr(); extra], 0, 0).unwrap_or_else(|_| t.clone()));
@@ -1055,7 +1119,7 @@ impl Elab<'_, '_> {
         let mut proof = if cuts.is_empty() { laws.prove(&ctx, goal, GAS) }
             else { laws.cutsat(&self.state().env, &ctx, cuts, goal, GAS) };
         // Read the other terms as unknown numbers, such as `len(xs)`.
-        if matches!(proof, Err(OmegaError::Unsupported)) && cuts.is_empty() && !skipped_order
+        if matches!(proof, Err(OmegaError::Unsupported)) && cuts.is_empty() && !skipped_order && !plain
             && (matches!(&**goal, Id(a,..) if matches!(**a,Nat)) || matches!(**goal,Empty(_) | Pi(..))
                 || constant(goal).is_some_and(|id|id==laws.lt || id==laws.le)) {
             let mut atoms = super::omega::Atoms::new(&self.state().env, laws, self.a.levels.tactic_params(), domains_in);

@@ -1,0 +1,108 @@
+// What `omega` knows about words. Each operation gives the exact number if it
+// fits, and otherwise says what happened, so `i < n` shows that `i + 1`
+// doesn't wrap.
+import self::core;
+import self::nat;
+import self::bits;
+import self::shift_nat;
+import self::concat;
+import self::resize;
+import self::div;
+import std::num::nat;
+import std::num::operators;
+export import std::num::facts;
+
+theorem sum_fits(s, p, a, b, w: Nat, small: s < p, z: w == 0, e: s + w == a + b + 0): And::<a + b < p, s == a + b> { MkAnd(by omega, by omega) }
+
+theorem sum_wraps(s, p, a, b, w: Nat, small: s < p, o: w == p, e: s + w == a + b + 0): And::<p <= a + b, s + p == a + b> { MkAnd(by omega, by omega) }
+
+theorem sum_known(s, p, a, b, w: Nat, c: Bool, small: s < p, e: s + w == a + b + 0): w == mul(p, of_bit(c)) → Or::<And::<a + b < p, s == a + b>, And::<p <= a + b, s + p == a + b>> {
+    match c {
+        false => λ weight => { let z = trans(w, mul(p, 0), 0, weight, mul_zero(p)); Inl(sum_fits(s, p, a, b, w, small, z, e)) },
+        true => λ weight => { let o = trans(w, mul(p, 1), p, weight, nchain(mul_comm(p, 1), mul_left_one(p))); Inr(sum_wraps(s, p, a, b, w, small, o, e)) }
+    }
+}
+
+theorem difference_fits(s, a, b, w: Nat, z: w == 0, e: s + b + 0 == a + w): And::<b <= a, s + b == a> { MkAnd(by omega, by omega) }
+
+theorem difference_wraps(s, p, a, b, w: Nat, small: s < p, o: w == p, e: s + b + 0 == a + w): And::<a < b, s + b == a + p> { MkAnd(by omega, by omega) }
+
+theorem difference_known(s, p, a, b, w: Nat, c: Bool, small: s < p, e: s + b + 0 == a + w): w == mul(p, of_bit(c)) → Or::<And::<b <= a, s + b == a>, And::<a < b, s + b == a + p>> {
+    match c {
+        false => λ weight => { let z = trans(w, mul(p, 0), 0, weight, mul_zero(p)); Inl(difference_fits(s, a, b, w, z, e)) },
+        true => λ weight => { let o = trans(w, mul(p, 1), p, weight, nchain(mul_comm(p, 1), mul_left_one(p))); Inr(difference_wraps(s, p, a, b, w, small, o, e)) }
+    }
+}
+
+theorem fits_or_not(x, p, r: Nat, e: r == mod(x, p)): Or::<And::<x < p, r == x>, p <= x> {
+    match lt_or_ge(x, p) {
+        Inl(h) => Inl(MkAnd(h, nchain(e, mod_of_lt(x, p, h)))),
+        Inr(h) => Inr(h)
+    }
+}
+
+theorem quotient_known(a, d, q, r: Nat, e: mul(q, d) + r == a, s: Or::<d <= 0, r < d>): Or::<d <= 0, And::<q <= a, And::<mul(q, d) <= a, a < mul(q, d) + d>>> {
+    match s {
+        Inl(z) => Inl(z),
+        Inr(h) => Inr(MkAnd(quot_le(a, d, q, r, MkAnd(e, Inr(h)), by omega), Nat::div_between(mul(q, d), r, a, d, e, h)))
+    }
+}
+
+theorem shifted_known(x, q, p: Nat, le: mul(p, q) <= x, lt: x < mul(p, q) + p, pos: 0 < p): And::<q <= x, And::<mul(p, q) <= x, x < mul(p, q) + p>> { MkAnd(le_trans(q, mul(p, q), x, le_cast(q, q, mul(q, p), mul(p, q), Refl(), mul_comm(q, p), pos_factor(q, p, pos)), le), MkAnd(le, lt)) }
+
+theorem joined_known(o, a, x, y: Nat, e: o + a == x + y, l: a <= x, r: a <= y): And::<x <= o, And::<y <= o, o <= x + y>> { MkAnd(by omega, MkAnd(by omega, by omega)) }
+
+theorem part_le(a, b, x: Nat, e: a + b == x): a <= x { by omega }
+
+// Not in `BitVec`, where `pow` and `mul` are the ones on words.
+namespace Word {
+    theorem below(n: Nat, x: BitVec(n)): x.toNat() < pow(2, n) { BitVec::toNat_lt_pow(x) }
+
+    // What a literal holds, without computing with powers of two: the value
+    // of a word as a sum doubles the work for every bit.
+    theorem literal_value(j, n, x: Nat, small: leb(Succ(x), pow(2, j)) == true, fits: leb(j, n) == true): x == BitVec::toNat(BitVec::ofNat(x, n := n)) { nflip(BitVec::toNat_ofNat(n, x, le_trans(Succ(x), pow(2, j), pow(2, n), le_of_leb(Succ(x), pow(2, j), small), Nat::large_power(j, n, fits)))) }
+
+    theorem literal_known(n, k: Nat): Or::<And::<k < pow(2, n), BitVec::toNat(BitVec::ofNat(k, n := n)) == k>, pow(2, n) <= k> { fits_or_not(k, pow(2, n), BitVec::toNat(BitVec::ofNat(k, n := n)), BitVec::toNat_ofNat_mod(n, k)) }
+
+    theorem add_known(n: Nat, x, y: BitVec(n)): Or::<And::<x.toNat() + y.toNat() < pow(2, n), (x + y).toNat() == x.toNat() + y.toNat()>, And::<pow(2, n) <= x.toNat() + y.toNat(), (x + y).toNat() + pow(2, n) == x.toNat() + y.toNat()>> { sum_known((x + y).toNat(), pow(2, n), x.toNat(), y.toNat(), overflow_weight(n, BitVec::carry_out(x, y, false)), BitVec::carry_out(x, y, false), BitVec::toNat_lt_pow(x + y), BitVec::toNat_add_bits(x, y, false), Refl()) }
+
+    theorem sub_known(n: Nat, x, y: BitVec(n)): Or::<And::<y.toNat() <= x.toNat(), (x - y).toNat() + y.toNat() == x.toNat()>, And::<x.toNat() < y.toNat(), (x - y).toNat() + y.toNat() == x.toNat() + pow(2, n)>> { difference_known((x - y).toNat(), pow(2, n), x.toNat(), y.toNat(), overflow_weight(n, BitVec::borrow_out(x, y, false)), BitVec::borrow_out(x, y, false), BitVec::toNat_lt_pow(x - y), BitVec::toNat_sub_bits(x, y, false), Refl()) }
+
+    theorem mul_known(n: Nat, x, y: BitVec(n)): Or::<And::<mul(x.toNat(), y.toNat()) < pow(2, n), (x * y).toNat() == mul(x.toNat(), y.toNat())>, pow(2, n) <= mul(x.toNat(), y.toNat())> { fits_or_not(mul(x.toNat(), y.toNat()), pow(2, n), (x * y).toNat(), BitVec::toNat_mul_mod(x, y)) }
+
+    theorem udiv_known(n: Nat, x, y: BitVec(n)): Or::<y.toNat() <= 0, And::<(x / y).toNat() <= x.toNat(), And::<mul((x / y).toNat(), y.toNat()) <= x.toNat(), x.toNat() < mul((x / y).toNat(), y.toNat()) + y.toNat()>>> { quotient_known(x.toNat(), y.toNat(), (x / y).toNat(), (x % y).toNat(), BitVec::udivrem_spec(x, y).left, BitVec::udivrem_spec(x, y).right) }
+
+    theorem urem_known(n: Nat, x, y: BitVec(n)): And::<(x % y).toNat() <= x.toNat(), Or::<y.toNat() <= 0, (x % y).toNat() < y.toNat()>> { MkAnd(BitVec::toNat_urem_le(x, y), BitVec::toNat_urem_lt_or(x, y)) }
+
+    theorem shift_left_known(n: Nat, x: BitVec(n), k: Nat): Or::<And::<mul(pow(2, k), x.toNat()) < pow(2, n), (x << k).toNat() == mul(pow(2, k), x.toNat())>, pow(2, n) <= mul(pow(2, k), x.toNat())> { fits_or_not(mul(pow(2, k), x.toNat()), pow(2, n), (x << k).toNat(), BitVec::toNat_shift_left_mod(n, x, k)) }
+
+    theorem shift_right_known(n: Nat, x: BitVec(n), k: Nat): And::<(x >> k).toNat() <= x.toNat(), And::<mul(pow(2, k), (x >> k).toNat()) <= x.toNat(), x.toNat() < mul(pow(2, k), (x >> k).toNat()) + pow(2, k)>> { shifted_known(x.toNat(), (x >> k).toNat(), pow(2, k), BitVec::toNat_shift_right_le(n, x, k), BitVec::toNat_shift_right_lt(n, x, k), pow_two_pos(k)) }
+
+    theorem band_known(n: Nat, x, y: BitVec(n)): And::<(x & y).toNat() <= x.toNat(), (x & y).toNat() <= y.toNat()> { MkAnd(part_le((x & y).toNat(), (x & BitVec::complement(y)).toNat(), x.toNat(), BitVec::toNat_band_add_complement(n, x, y)), J(|w: BitVec(n), e: y & x == w| w.toNat() <= y.toNat(), part_le((y & x).toNat(), (y & BitVec::complement(x)).toNat(), y.toNat(), BitVec::toNat_band_add_complement(n, y, x)), BitVec::band_comm(n, y, x))) }
+
+    theorem bor_known(n: Nat, x, y: BitVec(n)): And::<x.toNat() <= (x | y).toNat(), And::<y.toNat() <= (x | y).toNat(), (x | y).toNat() <= x.toNat() + y.toNat()>> { joined_known((x | y).toNat(), (x & y).toNat(), x.toNat(), y.toNat(), BitVec::toNat_bor_add_band(n, x, y), band_known(n, x, y).left, band_known(n, x, y).right) }
+
+    theorem resize_known(n: Nat, x: BitVec(n), m: Nat): Or::<And::<x.toNat() < pow(2, m), BitVec::toNat(BitVec::resize(x, m)) == x.toNat()>, pow(2, m) <= x.toNat()> { literal_known(m, x.toNat()) }
+
+    theorem equal_known(n: Nat, x, y: BitVec(n), h: x == y): x.toNat() == y.toNat() { map_eq(|v: BitVec(n)| v.toNat(), x, y, h) }
+
+    theorem differ_known(n: Nat, x, y: BitVec(n), h: x == y → Empty): x.toNat() == y.toNat() → Empty { |e: x.toNat() == y.toNat()| h(BitVec::toNat_inj(x, y, e)) }
+
+    theorem equal_if(n: Nat, x, y: BitVec(n), h: x.toNat() == y.toNat()): x == y { BitVec::toNat_inj(x, y, h) }
+}
+
+register omega Word::below;
+register omega Word::literal_known;
+register omega Word::add_known;
+register omega Word::sub_known;
+register omega Word::mul_known;
+register omega Word::udiv_known;
+register omega Word::urem_known;
+register omega Word::shift_left_known;
+register omega Word::shift_right_known;
+register omega Word::band_known;
+register omega Word::bor_known;
+register omega Word::resize_known;
+register omega Word::equal_known;
+register omega Word::differ_known;
+register omega Word::equal_if;

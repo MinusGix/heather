@@ -186,14 +186,21 @@ impl Reader<'_, '_, '_> {
                     return Ok(true)
                 }
                 let mut x = self.t.term(arg)?;
-                for _ in 0..2 {
+                // Open one name at a time, since the pattern may stop at any.
+                for _ in 0..16 {
                     if let (N::Global(h, _), args) = self.t.el.a.head_args(x) && h == g && args.len() == patterns.len() {
                         for (p, a) in patterns.into_iter().zip(args) {
                             if !self.fit(p, &self.t.src(a), found, later)? { return Ok(false) }
                         }
                         return Ok(true)
                     }
-                    x = self.t.whnf(x)?;
+                    let y = if matches!(self.t.el.a.head_args(x).0, N::Global(..)) {
+                        let y = self.t.el.a.unfold(self.t.el.module, x)?;
+                        self.t.copy(y)?
+                    } else { x };
+                    let y = if y == x { self.t.whnf(x)? } else { y };
+                    if y == x { break }
+                    x = y;
                 }
                 Ok(false)
             }
@@ -319,9 +326,16 @@ impl Reader<'_, '_, '_> {
         self.set(op, xs, x, gives, Reason::By(f, reasons.into()), line)
     }
 
-    /// `e == f`, with what `e` needs read first: the type, both sides and the proof.
+    /// `e == f`, with what `e` needs read first: the type, both sides and the
+    /// proof. This leaves a proof in the context that the buffers in scope fit,
+    /// which the premises of the rule can need.
     pub(super) fn equation(&mut self, rule: &Rule, found: Found, line: &mut Line) -> Result<[Local; 4]> {
-        let (terms, _, _) = self.fill(rule, found, line)?;
+        let (_, reasons, _) = self.fill(rule, found, line)?;
+        let env = self.t.at(line.scope.env)?;
+        let small = self.t.call("Small", &[line.scope.ts, env])?;
+        self.t.ctx.push(small);
+        let small = self.t.var(0)?;
+        let terms = reasons.iter().map(|why| self.reason(why, &line.scope, small)).collect::<Result<Vec<_>>>()?;
         let Does::Same { ty, e, f } = rule.does else { unreachable!() };
         let env = self.with(&terms);
         let mut out = [ty, e, f, ty];

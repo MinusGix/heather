@@ -197,6 +197,9 @@ impl NatArithLemmas {
     /// function. A law about the first carries over to the second along it.
     pub fn product(&self) -> (u32, &Expr) { (self.product.0, &self.product.1) }
 
+    /// ID of `(x y: Nat): x * y == raw(x, y)`, with a transparent `raw`.
+    pub fn eval_mul(&self) -> u32 { self.lt + Aux::EvalMul as u32 }
+
     /// Append the checked, axiom-free block and return its read-only IDs.
     pub fn install(env: &mut Env) -> k1::Result<Self> {
         Self::append(env, None)

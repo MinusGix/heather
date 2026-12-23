@@ -14,7 +14,7 @@ fn variables(n: usize, offset: usize) -> impl Iterator<Item = Expr> {
     (offset..offset + n).rev().map(|i| Var(i as u32).expr())
 }
 
-// Adjacency is only a lookup convention. Require a checked opaque equation
+// Adjacency is only a lookup convention: `f`, `f#agrees`, then `f_eq`. Require a checked opaque equation
 // f(xs) = body, where the body calls f. The calls that it can compile take a
 // smaller argument each time, so the equation says what f is.
 pub(super) fn equation(env: &Env, id: u32, body: &Expr) -> Option<(u32, Step)> {
@@ -35,7 +35,7 @@ pub(super) fn equation(env: &Env, id: u32, body: &Expr) -> Option<(u32, Step)> {
     }
     let Var(index) = *w[4] else { return None };
     let measure = n.checked_sub(index as usize + 1)?;
-    let eq = id.checked_add(1)?;
+    let eq = id.checked_add(2)?;
     let entry = env.decl(eq).ok()?;
     if !matches!(entry.kind, Kind::Opaque) || entry.univ_params != 0 {
         return None;

@@ -29,6 +29,8 @@ mod instance;
 pub mod registry;
 pub mod sha;
 mod linked;
+mod declared;
+mod guess;
 mod operators;
 mod registrations;
 mod hydration;
@@ -124,6 +126,11 @@ impl From<&'static str> for Box<Error> {
 type Result<T> = std::result::Result<T, Box<Error>>;
 const NOT_A_PART: &str = "expected recursive child";
 
+fn strip_groups(ast: &s::Ast<'_>, mut id: Index) -> Index {
+    while let X::Group(x) = ast[id].kind { id = x }
+    id
+}
+
 fn strip_wrappers(ast: &s::Ast<'_>, mut id: Index) -> Index {
     loop {
         id = match &ast[id].kind {
@@ -160,6 +167,9 @@ fn natural(text: &str) -> Result<u64> {
 }
 
 const GAS: u64 = 10_000_000;
+/// For what the fast kernel has checked, in the tactics' own view of it. Nearly
+/// all definitions take a tenth of this. Tactics do without the body of others.
+const VIEW_GAS: u64 = 1_000_000;
 /// What a declaration may cost when it has a machine-made certificate. Saved
 /// modules are replayed with the same limit.
 const CERTIFICATE_GAS: u64 = 100_000_000;
@@ -232,6 +242,7 @@ pub struct Module {
     late: Vec<u32>,
     derivations: derive_wire::Prefix,
     tactics: Option<Box<omega::State>>,
+    guesses: std::cell::RefCell<guess::Guesses>,
     intern: bool,
     auto_intern: bool,
     scratch: Option<Box<Scratch>>,
@@ -291,6 +302,7 @@ impl Module {
             registrations: Default::default(),
             producers: Default::default(),
             tactics: None,
+            guesses: Default::default(),
             intern,
             auto_intern: false,
             // A de Bruijn index is syntax. Its type is still checked in
@@ -484,6 +496,7 @@ impl Module {
                 self.scope.push_str(ast[n.kind]);
                 self.scope.push_str("::");
             }
+            self.guesses.get_mut().clear();
             let expansion = self.expand_bounds(ast, root);
             let first = self.count as u32;
             let result = self.item(ast, root, &mut emit, scratch)
@@ -516,7 +529,7 @@ impl Module {
         })
     }
 
-    fn item(
+    fn item_once(
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch,
     ) -> Result<()> {
@@ -814,6 +827,13 @@ struct Elab<'a, 'b> {
     // The operators that the class being declared gives a meaning to, with the
     // context positions of their fields. Its later fields can use them.
     symbols: Vec<(String, usize)>,
+    // What decides the types of names bound to numbers.
+    guessed: Vec<guess::Guess>,
+    /// The next term to check is an argument, and what it leaves open can wait
+    /// for the arguments after it.
+    leaves: bool,
+    /// Where the context has the variables of a loop as a round starts.
+    starts: Vec<(usize, SymId)>,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
 }
 impl<'a, 'b> Elab<'a, 'b> {
@@ -843,6 +863,9 @@ impl<'a, 'b> Elab<'a, 'b> {
             ends: vec![],
             moved: vec![],
             vars: vec![],
+            guessed: vec![],
+            leaves: false,
+            starts: vec![],
         }
     }
 }
@@ -903,27 +926,41 @@ impl<'a> Elab<'a, '_> {
         self.check_at(i, t, d, false)
     }
     fn check_at(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
-        let base = (self.late.len(), self.guesses.len());
+        let (base, leave) = ((self.late.len(), self.guesses.len()), std::mem::take(&mut self.leaves));
         let x = self.check_inner(i, t, d, body).map_err(|e| e.at(self.ast[i].span));
-        self.close(base, x, d)
+        if !leave || x.is_err() { return self.close(base, x, d) }
+        self.settle(base, true, d)?;
+        x
     }
 
     /// Check an argument. One that needs a type which later arguments or the
-    /// goal still have to supply is left open for [Self::settle].
-    fn argument(&mut self, mut i: Index, t: E, d: usize) -> Result<E> {
+    /// goal still have to supply is left open for [Self::settle]. `rest` is the
+    /// type of the call after it.
+    fn argument(&mut self, mut i: Index, (t, rest): (E, E), d: usize) -> Result<E> {
         while let X::Group(x) = self.ast[i].kind { i = x; }
         let hole = match &self.ast[i].kind {
             X::Hole(None) => self.implicit(t)?,
             X::Lambda(ps, _) if self.awaits_domain(ps, t, d)? => self.a.fresh(self.ctx, t)?,
             _ if self.a.unsolved(t)? == 0 => return self.while_waiting(false, |el| el.check(i, t, d)),
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => self.a.fresh(self.ctx, t)?,
-            _ => match self.while_waiting(true, |el| el.tried(|el| el.check(i, t, d)))? {
+            // Not one that later types mention: they would be solved for it.
+            _ if self.is_open_number(i, t, d)? && !self.a.depends_on(rest, 0, d)? => self.a.fresh(self.ctx, t)?,
+            // `Some(0)` still has a number that waits for its type.
+            _ => match self.while_waiting(true, |el| el.tried(|el| { el.leaves = true; el.check(i, t, d) }))? {
                 Ok(x) => return Ok(x),
                 Err(e) => return self.postpone(i, t, e),
             },
         };
         self.late.push(Late { source: i, ty: t, hole, depth: self.ctx.len(), failed: None });
         Ok(hole)
+    }
+
+    /// Whether this is a number of a type that something else has to tell.
+    /// It is one of `Nat` if nothing does.
+    fn is_open_number(&mut self, i: Index, t: E, d: usize) -> Result<bool> {
+        if !self.only_numbers(i) || self.module.library(operators::HOME, "Operator::Literal").is_none() { return Ok(false) }
+        let t = self.a.whnf(self.module, t, d)?;
+        Ok(self.a.open_head(t))
     }
 
     fn while_waiting<T>(&mut self, waiting: bool, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -967,7 +1004,7 @@ impl<'a> Elab<'a, '_> {
         let mark = self.a.mark();
         let (pending, inferred) = (self.pending.clone(), self.inferred.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.late.len(), self.loops.len(), self.choices.len(),
-            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guesses.len()];
+            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.guesses.len()];
         let result = f(self);
         if result.as_ref().is_err_and(|e| e.is_resource_error()) { return result.map(Ok) }
         if undo(&result) {
@@ -984,7 +1021,9 @@ impl<'a> Elab<'a, '_> {
             self.ends.truncate(sizes[9]);
             self.moved.truncate(sizes[10]);
             self.vars.truncate(sizes[11]);
-            self.guesses.truncate(sizes[12]);
+            self.guessed.truncate(sizes[12]);
+            self.starts.truncate(sizes[13]);
+            self.guesses.truncate(sizes[14]);
             self.a.rollback(mark);
         }
         Ok(result)
@@ -1006,29 +1045,32 @@ impl<'a> Elab<'a, '_> {
 
     fn close<T>(&mut self, (late, guesses): (usize, usize), result: Result<T>, d: usize) -> Result<T> {
         if self.late.len() == late && (self.waiting || self.guesses.len() == guesses) { return result }
-        let result = result.and_then(|x| self.settle((late, guesses), d).map(|()| x));
+        let result = result.and_then(|x| self.settle((late, guesses), false, d).map(|()| x));
         self.late.truncate(late);
         result
     }
 
     /// Finish the arguments left open since `base`, those with known types first.
-    fn settle(&mut self, (base, guesses): (usize, usize), d: usize) -> Result<()> {
+    /// If `leave`, stop where numbers are next that could be of any type.
+    fn settle(&mut self, (base, guesses): (usize, usize), leave: bool, d: usize) -> Result<()> {
         while self.late.len() > base {
             // An argument that failed can wait for what the untried ones find.
             // Plain holes are filled by the others, so they come last.
-            let mut best = (4, base);
+            let mut best = (5, base);
             for i in base..self.late.len() {
                 let Late { source, ty, ref failed, .. } = self.late[i];
                 let unknown = failed.as_ref().map(|f| f.1);
                 let rank = match (&self.ast[source].kind, unknown) {
-                    (_, Some(unknown)) => if self.a.unsolved(ty)? < unknown { 0 } else { 2 },
+                    (_, Some(unknown)) => if self.a.unsolved(ty)? < unknown { 0 } else { 3 },
                     (X::Lambda(ps, _), _) if !self.awaits_domain(ps, ty, d)? => 0,
-                    (X::Hole(_), _) => 3,
+                    (X::Hole(_), _) => 4,
+                    _ if self.is_open_number(source, ty, d)? => 2,
                     _ => 1,
                 };
                 best = best.min((rank, i));
                 if rank == 0 { break; }
             }
+            if leave && best.0 >= 2 { return Ok(()) }
             let next = best.1;
             let Late { source, ty, hole, depth, failed } = self.late.remove(next);
             let unknown = self.a.unsolved(ty)?;
@@ -1063,24 +1105,14 @@ impl<'a> Elab<'a, '_> {
     }
     fn check_inner(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         self.a.tick(d)?;
+        if !self.guessed.is_empty() { self.reconsider(i, t, d)? }
         match &self.ast[i].kind {
-            X::Nat(n) if t != E::NAT && self.has_operators() && matches!(self.ast[*n], "0" | "1") => {
-                let t = self.a.zonk(t)?;
-                if self.a.is_ground(t) && let Some((v, ty)) = self.operator_at(self.ast[*n], t)? {
-                    self.a.attempt(self.module, ty, t, true)?;
-                    return Ok(v);
-                }
-            }
+            X::Nat(n) if t != E::NAT => if let Some(x) = self.literal_of(self.ast[*n], t, d)? { return Ok(x) },
+            X::Binary(..) | X::Unary(s::Unary::Not, _) if let Some((x, _)) = self.tested_bit(i, Some(t), d)? => return Ok(x),
+            X::Binary(..) | X::Unary(s::Unary::Neg, _) | X::Call(..) if let Some(x) = self.numeric(i, t, d)? => return Ok(x),
             &X::If { cond, capture, yes, no } => return self.conditional((cond, capture, yes, no), Some(t), d + 1).map(|r| r.0),
             X::Path(_) if let Some(name) = self.unbound_tactic(i)
                 && self.module.producers.contains_key(name) => return self.by_call(name, &[], t, d + 1),
-            X::Unary(s::Unary::Neg, x) if self.is_number(*x) && self.has_operators() => {
-                let t = self.a.zonk(t)?;
-                if self.a.is_ground(t) && let Some((neg, _)) = self.operator_at(operators::NEGATE, t)? {
-                    let x = self.check(*x, t, d + 1)?;
-                    return self.a.put(App(neg, x))
-                }
-            }
             X::By(block) => return self.by(*block, t, d + 1),
             X::Hole(name) => return Err(self.hole(name.map(|n| n.kind), t)),
             // This call ran before its statement.
@@ -1131,6 +1163,13 @@ impl<'a> Elab<'a, '_> {
                 // would then have to compare with itself.
                 let x = self.a.shorter(x, y)?;
                 return self.a.put(Refl(a, x));
+            }
+            X::Call(h, args) if let [x] = &args[..] && self.unbound(*h, "MkSquash") => {
+                let goal = self.a.whnf(self.module, t, d)?;
+                if let Squash(a) = self.a.get(goal) {
+                    let x = self.check(x.kind.value, a, d + 1)?;
+                    return self.a.put(MkSquash(a, x))
+                }
             }
             X::Lambda(ps, body) if matches!(self.a.get(t), Pi(..))
                 || matches!(self.ast[*body].kind, X::By(_))
@@ -1292,13 +1331,15 @@ impl<'a> Elab<'a, '_> {
         let (a, x, l) = if let Some(i) = carrier {
             let (a, l) = self.ty(i, d)?;
             (a, self.check(x, a, d)?, l)
-        } else if matches!(self.ast[x].kind, X::Nat(_)) && self.has_operators() {
-            let (y, a) = self.infer(y, d)?;
+        } else if self.only_numbers(x) && !self.only_numbers(y) && let Ok((y, a)) = self.tried(|el| el.infer(y, d))? {
             let x = self.check(x, a, d)?;
             let level = self.carrier_level(a, d)?;
             return Ok((self.a.put(Id(a, x, y))?, self.a.put(Sort(level))?));
         } else {
-            let (x, a) = self.infer(x, d)?;
+            let (i, (x, a)) = (x, self.infer(x, d)?);
+            // The other side can tell the type of a number.
+            if a == E::NAT && self.guess_of(i).is_some() && !self.only_numbers(y) && self.guess_of(y).is_none()
+                && let Ok((_, other)) = self.tried(|el| el.infer(y, d))? { self.reconsider(i, other, d)? }
             (a, x, self.carrier_level(a, d)?)
         };
         let y = self.check(y, a, d)?;
@@ -1352,49 +1393,15 @@ impl<'a> Elab<'a, '_> {
             X::Binary(op, a, b) if let Some((class, method)) = self.module.designated(op) => {
                 return self.linked_call(class, method, [*a, *b], d);
             }
-            X::Unary(s::Unary::Neg, a) if self.has_operators() => return self.negation(*a, d),
-            X::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul | Binary::Lt | Binary::Le
-                | Binary::Gt | Binary::Ge), a, b) if self.has_operators() => {
-                return self.algebra_binary(*op, *a, *b, d);
-            }
-            X::Binary(op @ (Binary::Div | Binary::Rem), a, b) if self.has_declared() => {
-                return self.algebra_binary(*op, *a, *b, d);
-            }
+            X::Unary(s::Unary::Neg, a) => return self.negated(*a, None, d),
+            &X::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem | Binary::Lt | Binary::Le
+                | Binary::Gt | Binary::Ge), a, b) => return self.arithmetic(op, a, b, None, d),
             X::Binary(Binary::Ne, a, b) => {
                 let (eq, sort) = self.identity(None, *a, *b, d)?;
                 let empty = self.a.put(Empty(0))?;
                 return Ok((self.a.put(Pi(eq, empty))?, sort));
             }
-            X::Binary(op @ (Binary::Mul | Binary::Le | Binary::Lt | Binary::Add), a, b)
-                if *op != Binary::Add || self.module.operations().is_some() => {
-                let i = match op { Binary::Add => 0, Binary::Mul => 1, Binary::Le => 2, _ => 3 };
-                return self.nat_operation(i, *a, *b, d);
-            }
-            X::Binary(Binary::Sub, a, b) if matches!(self.ast[*b].kind,X::Nat(n) if self.ast[n] == "1") => {
-                let x = self.check(*a,E::NAT,d)?;
-                return self.predecessor(x, d);
-            }
-            X::Binary(op @ (Binary::Gt | Binary::Ge), a, b) => {
-                return self.nat_operation(if *op == Binary::Ge { 2 } else { 3 }, *b, *a, d);
-            }
-            X::Binary(Binary::Sub, a, b) if let Some(sub) = self.module.library("std::num::nat", "sub") => {
-                let x = self.check(*a, E::NAT, d)?;
-                let y = self.check(*b, E::NAT, d)?;
-                let f = self.a.put(Global(sub, 0))?;
-                return Ok((self.a.apply(f, &[x, y])?, E::NAT));
-            }
             X::Unary(s::Unary::Not, _) | X::Binary(Binary::And | Binary::Or, ..) => return self.bits(i, d),
-            // Structural addition, recursive in the right argument.
-            X::Binary(Binary::Add, a, b) => {
-                let x = self.check(*a, E::NAT, d)?;
-                let y = self.check(*b, E::NAT, d)?;
-                let motive = self.a.put(Lam(E::NAT, E::NAT))?;
-                let ih = self.a.put(Var(0))?;
-                let next = self.a.put(Succ(ih))?;
-                let step = self.a.put(Lam(E::NAT, next))?;
-                let step = self.a.put(Lam(E::NAT, step))?;
-                (ElimNat(motive, x, step, y), Nat)
-            }
             X::Binary(Binary::Arrow, a, b) => {
                 let (a, l) = self.ty(*a, d)?;
                 let (b, r) = self.ty(*b, d)?;
@@ -1437,6 +1444,8 @@ impl<'a> Elab<'a, '_> {
                     Err(missing) => self.call(*h, args, true, d).map_err(|e| missing.unwrap_or(e)),
                 }
             }
+            X::Call(..) if let Some((symbol, a, b)) = self.bit_operator(i) => return self.bitwise(symbol, a, b, None, d),
+            X::Call(..) if let Some((xs, at)) = self.element(i) => return self.indexed(xs, at, d),
             X::Call(h, args) => return self.call(*h, args, true, d),
             _ => return Err("unsupported expression".into()),
         };

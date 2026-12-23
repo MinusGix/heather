@@ -350,12 +350,14 @@ impl<'a> Unit<'a> {
             if measured {
                 if tag == MODULE_OPAQUE {
                     private.insert(format!("{name}#step"));
+                    private.insert(format!("{name}#agrees"));
                     private.insert(format!("{name}_eq"));
                 }
-                // These three slots belong to this function, unlike the shared Acc prelude.
-                widths.push(loops + 3);
+                // These four slots belong to this function, unlike the shared Acc prelude.
+                widths.push(loops + 4);
                 rows.push((format!("{name}#step"), tag, facts));
                 rows.push((name.clone(), tag, facts));
+                rows.push((format!("{name}#agrees"), 2, facts));
                 rows.push((format!("{name}_eq"), 2, facts));
             } else {
                 widths.push(loops + 1);
@@ -849,7 +851,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
     // Declaration flags record the local tactic installations seen so far.
-    let mut context = b"K1DB/modules10/elab30".to_vec();
+    let mut context = b"K1DB/modules10/elab31".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for (dep, filter) in unit.imports.iter().zip(&unit.filters) {
