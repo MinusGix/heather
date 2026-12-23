@@ -1,6 +1,6 @@
 ---
 title: Two parents of a class share what they have in common
-status: open
+status: closed
 labels: [k1,classes,elaborator]
 area: language
 milestone: [none]
@@ -17,20 +17,14 @@ expected: x ≈ 0 + x
    found: x ≈ 0 + x
 ```
 
-- [ ] A class stores each ancestor once. For a later parent that overlaps, it
-  stores only the parts it doesn't have yet, and the compiler defines the
-  parent from them. Written by hand this already works: give `OrderedRing` the
-  fields of `Order` that are new, and declare
-  `instance<A: OrderedRing> Order<A> { Setoid := A.Ring.Setoid, … }`.
-  That definition is one named function for each parent, not rebuilt at each use.
 - [x] The laws of a class can use an operator that the class itself declares.
   `class B<A> { add as +: A → A → A, comm: ∀ x, y: A, x + y == y + x }`.
+- [x] The parts don't have an `≈` of their own. They need one:
+  `class Order<A: Setoid>`, and `class OrderedRing<A> extends CommRing<A>, Order<A>`
+  hands them the one from the ring. `<K: Order>` brings the `Setoid` along.
+- [x] Two parents that each bring their own `Setoid` are refused, with that advice.
+  Before, the class was accepted and only a proof failed, with the message above.
 
-Postponed on 2026-12-22, when the hierarchy was one line. On 2026-12-23 Minus asked
-for the order to be apart from the ring, and for a finer `Semiring`. Both need this.
-It is more than it looks: names are resolved from the source before types are
-known, and a shared field would be hidden from that.
-
-- [ ] When two types print the same and differ, the message says where.
-
-Tracked in `docs/library/surface-plan.md`.
+The first plan was that a class stores each ancestor once and the compiler defines
+the parents that overlap. Not needed now. See "Parts share one `≈`" in
+`docs/library/algebra-hierarchy-design.md`.

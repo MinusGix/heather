@@ -1,17 +1,13 @@
 // Homogeneous relation laws. Clients of basic relations can import relation.hthr alone.
-import std::core::logic;
-import self::core;
-import self::laws;
+export import std::core::logic;
+export import self::core;
+export import self::equivalence;
 
 // Each property is indexed by the relation it describes, for the same reason
 // `Monoid<A>(op)` is indexed by its operation: one carrier may have several
 // relations, and no instance is allowed to nominate one as "the" relation.
 // These are deliberately independent pieces. Orders, setoids, and apartness
 // compose the pieces they actually need; decidability belongs to none of them.
-class Reflexive<A>(R: A → A → Sort) {
-    rel_refl: (x: A) → R(x, x),
-}
-
 class Antisymmetric<A>(R: A → A → Sort) {
     rel_antisym: (x, y: A) → R(x, y) → R(y, x) → x = y,
 }
@@ -28,9 +24,6 @@ class Total<A>(R: A → A → Sort) {
 class DecidableRel<A>(R: A → A → Sort) {
     rel_dec: (x, y: A) → Or<R(x, y), ¬R(x, y)>,
 }
-
-// Equivalence combines three independent laws on one relation.
-class Equivalence<A>(R: A → A → Sort) extends Reflexive<A>(R) as refl, Symmetric<A>(R) as symm, RelTransitive<A>(R) as transitive {}
 
 // Identity is an equivalence on every carrier. Register it for Nat below.
 fn relid_equivalence<A>() → Equivalence<A>(RelId<A>) { MkEquivalence(MkReflexive(λ x => Refl()), MkSymmetric(λ x y h => rel_symm(h)), MkRelTransitive(λ x y z hxy hyz => rel_comp_eq(hxy, hyz))) }

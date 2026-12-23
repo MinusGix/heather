@@ -127,13 +127,13 @@ The verdict: a lot better, and still clearly work to do. What came out of it:
 | One indentation level for a namespace with parameters | agreed, spelling to pick: [[parameters-on-a-namespace]] |
 | `x⁻¹` and `a / b` find the proof that the number is apart from zero, in statements too. The previous library did, in `field_division.hthr` | agreed, [[k1-math-notation]] |
 | `x ^ n`, `∑`, `e / 2` | agreed, [[k1-math-notation]] |
-| Most of these proofs should be one tactic: `linarith` and an order tactic for any `OrderedRing` | agreed, [[ring-for-any-class]] |
-| `calc` over `<=`, `<` and `≈` of a class. It only needs seven instances of `Trans` | agreed, tried and works |
+| Most of these proofs should be one tactic: `linarith` and an order tactic for any `Order` | agreed, [[ring-for-any-class]] |
+| `calc` over `<=`, `<` and `≈` of a class. It only needs seven instances of `Trans` | done |
 | `hx.add(hy)` on a `Bound` and a `Nearby` | agreed, [[method-calls-on-propositions]] |
 | `m + 1` as a pattern | agreed, not started |
 | A theorem that joins `Bound(x, e)` to `\|x\|` | agreed. `Bound` itself can stay |
-| Files about `Rat` in `lib/std/num/rat/` | agreed |
-| The part of `Semiring` that is only about `+`, and the order apart from the ring | [compared with Lean](algebra-hierarchy-design.md#compared-with-lean), needs [[classes-share-parents]] |
+| Files about `Rat` in `lib/std/num/rat/` | begun, with `rat/field.hthr` |
+| The part of `Semiring` that is only about `+`, and the order apart from the ring | done, [parts share one `≈`](algebra-hierarchy-design.md#parts-share-one-) |
 | The bounds bundled into the derivative | discuss, tried and works |
 | One name for the seven arguments of a step in `Nearby` | discuss |
 | `f * g` for functions | discuss, [[functions-written-pointwise]] |

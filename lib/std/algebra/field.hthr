@@ -26,7 +26,11 @@ section<K: OrderedField> {
 
         // However large `c` is, some positive `v` keeps `c * v` below `e`.
         theorem small_factor({ c, e: K }, hc: 0 <= c, he: 0 < e): ∃ v: K, 0 < v ∧ c * v <= e {
-            have pos: 0 < c + 1 := K.lt_of_lt_of_le(K.zero_lt_one, K.le_congr(K.le_add(1, hc), by ring, by ring));
+            have pos: 0 < c + 1 := calc {
+                K.zero < 1 := K.zero_lt_one,
+                <= 1 + c := K.le_add(1, hc),
+                ≈ c + 1 := by ring,
+            };
             let v := e * K.inv(c + 1, Inr(pos));
             have pv: 0 < v := K.mul_pos(he, K.inv_pos(pos));
             ⟨v, pv, K.le_of_sub_nonneg(K.le_congr(K.le_of_lt(pv), by ring, by ring(K.mul_inv(c + 1, Inr(pos)))))⟩

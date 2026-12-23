@@ -1,19 +1,9 @@
-// Ordered rings. `<` comes first and `x <= y` means that `y < x` is false. No
-// law decides between `x < y` and `y <= x`, so the real numbers are one too.
+// Ordered rings: how an order meets `+` and `*`.
 export import std::algebra::ring;
+export import std::algebra::order;
 
-class OrderedRing<A> extends CommRing<A> {
-    lt as <: A → A → Sort,
-    le as <=: A → A → Sort,
-    lt_congr: ∀ { x, x2, y, y2: A }, x < y → x ≈ x2 → y ≈ y2 → x2 < y2,
-    lt_irrefl: ∀ x: A, ¬(x < x),
-    lt_trans: ∀ { x, y, z: A }, x < y → y < z → x < z,
-    // Any `z` is above `x` or below `y`.
-    lt_split: ∀ { x, y: A }, x < y → ∀ z: A, x < z ∨ z < y,
-    le_of_not_lt: ∀ { x, y: A }, ¬(y < x) → x <= y,
-    not_lt_of_le: ∀ { x, y: A }, x <= y → ¬(y < x),
-    le_antisymm: ∀ { x, y: A }, x <= y → y <= x → x ≈ y,
-    zero_lt_one: lt(0, 1),
+class OrderedRing<A> extends CommRing<A>, Order<A> {
+    zero_lt_one: (0: A) < 1,
     add_lt: ∀ { x, y: A }, x < y → ∀ z: A, x + z < y + z,
     mul_pos: ∀ { x, y: A }, 0 < x → 0 < y → 0 < x * y,
     pos_of_mul_pos: ∀ { x, y: A }, 0 < x → 0 < x * y → 0 < y,
@@ -21,36 +11,17 @@ class OrderedRing<A> extends CommRing<A> {
 
 section<K: OrderedRing> {
     namespace OrderedRing {
-        theorem le_refl(x: K): x <= x { K.le_of_not_lt(K.lt_irrefl(x)) }
-
-        theorem le_of_lt({ x, y: K }, h: x < y): x <= y { K.le_of_not_lt(λ back => K.lt_irrefl(x, K.lt_trans(h, back))) }
-
-        theorem le_congr({ x, x2, y, y2: K }, h: x <= y, hx: x ≈ x2, hy: y ≈ y2): x2 <= y2 {
-            K.le_of_not_lt(λ back => K.not_lt_of_le(h, K.lt_congr(back, K.symm(hy), K.symm(hx))))
-        }
-
-        theorem le_of_same({ x, y: K }, h: x ≈ y): x <= y { K.le_congr(K.le_refl(x), K.refl(x), h) }
-
-        theorem le_trans({ x, y, z: K }, h: x <= y, g: y <= z): x <= z {
-            K.le_of_not_lt(λ back => match K.lt_split(back, y) {
-                Inl(zy) => K.not_lt_of_le(g, zy),
-                Inr(yx) => K.not_lt_of_le(h, yx),
-            })
-        }
-
-        theorem lt_of_lt_of_le({ x, y, z: K }, h: x < y, g: y <= z): x < z {
-            match K.lt_split(h, z) {
-                Inl(xz) => xz,
-                Inr(zy) => match K.not_lt_of_le(g, zy) {},
-            }
-        }
-
         theorem add_le_right({ x, y: K }, h: x <= y, z: K): x + z <= y + z {
             K.le_of_not_lt(λ back => K.not_lt_of_le(h, K.lt_congr(K.add_lt(back, -z), by ring, by ring)))
         }
 
         theorem add_le({ x, x2, y, y2: K }, h: x <= x2, g: y <= y2): x + y <= x2 + y2 {
-            K.le_trans(K.add_le_right(h, y), K.le_congr(K.add_le_right(g, x2), by ring, by ring))
+            calc {
+                x + y <= x2 + y := K.add_le_right(h, y),
+                ≈ y + x2 := by ring,
+                <= y2 + x2 := K.add_le_right(g, x2),
+                ≈ x2 + y2 := by ring,
+            }
         }
 
         theorem neg_le({ x, y: K }, h: x <= y): -y <= -x { K.le_congr(K.add_le_right(h, -x - y), by ring, by ring) }

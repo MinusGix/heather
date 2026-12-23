@@ -80,6 +80,10 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
   class gives the fields of its parents the same way.
 - With `<K: OrderedField>`, `K.half_pos(h)` is the theorem `OrderedField::half_pos`,
   written like the laws of the class.
+- `class Order<A: Setoid> { … }` is a class that needs another one. `<K: Order>`
+  brings the `Setoid` along, and `class OrderedRing<A> extends CommRing<A>, Order<A>`
+  gives `Order` the one from the ring. A law about only numbers needs a type,
+  `(0: A) < 1`, or it is about `Nat`.
 - `match h {}` proves anything from `h: Empty`.
 - State lemmas about words for any size `n`, and use them at 64, unless
   `by bv_decide` proves them there. With `n` left open,

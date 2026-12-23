@@ -5,6 +5,7 @@
 // Structures that a type has several of, like `Monoid`, take the operation as a
 // parameter instead (docs/library/algebra-hierarchy-design.md).
 export import std::core::logic;
+import std::core::relation::equivalence;
 import std::algebra::semiring;
 
 class Zero<A> {
@@ -34,27 +35,38 @@ class Setoid<A> {
     trans: ∀ { x, y, z: A }, x ≈ y → y ≈ z → x ≈ z,
 }
 
-class Semiring<A> extends Setoid<A>, Zero<A>, One<A>, Add<A>, Mul<A> {
+// So `≈` has everything that the library proves about equivalences, and `calc`.
+inst fn Setoid::equivalence<K: Setoid> → Equivalence<K>(K.same) {
+    Equivalence { rel_refl: K.refl, rel_sym: λ x y h => K.symm(h), rel_trans: λ x y z h g => K.trans(h, g) }
+}
+
+// The laws of `+` alone, for a type that has an equality.
+class AddCommMonoid<A: Setoid> extends Zero<A>, Add<A> {
     add_congr: ∀ { x, x2, y, y2: A }, x ≈ x2 → y ≈ y2 → x + y ≈ x2 + y2,
     add_assoc: ∀ x, y, z: A, (x + y) + z ≈ x + (y + z),
     add_comm: ∀ x, y: A, x + y ≈ y + x,
     zero_add: ∀ x: A, 0 + x ≈ x,
+}
+
+theorem AddCommMonoid::add_zero<K: AddCommMonoid>(x: K): x + 0 ≈ x { K.trans(K.add_comm(x, 0), K.zero_add(x)) }
+
+// The laws of `*` alone. It may depend on the order of its arguments.
+class MulMonoid<A: Setoid> extends One<A>, Mul<A> {
     mul_congr: ∀ { x, x2, y, y2: A }, x ≈ x2 → y ≈ y2 → x * y ≈ x2 * y2,
     mul_assoc: ∀ x, y, z: A, (x * y) * z ≈ x * (y * z),
     one_mul: ∀ x: A, 1 * x ≈ x,
     mul_one: ∀ x: A, x * 1 ≈ x,
-    zero_mul: ∀ x: A, 0 * x ≈ 0,
-    mul_zero: ∀ x: A, x * 0 ≈ 0,
+}
+
+// How `*` goes over `+`, from both sides.
+class Distrib<A: Setoid + Add + Mul> {
     add_mul: ∀ x, y, z: A, (x + y) * z ≈ x * z + y * z,
     mul_add: ∀ x, y, z: A, x * (y + z) ≈ x * y + x * z,
 }
 
-class Ring<A> extends Semiring<A>, Neg<A> {
-    add_neg: ∀ x: A, x + -x ≈ 0,
-}
-
-class CommRing<A> extends Ring<A> {
-    mul_comm: ∀ x, y: A, x * y ≈ y * x,
+class Semiring<A> extends Setoid<A>, AddCommMonoid<A>, MulMonoid<A>, Distrib<A> {
+    zero_mul: ∀ x: A, 0 * x ≈ 0,
+    mul_zero: ∀ x: A, x * 0 ≈ 0,
 }
 
 section<K: Semiring> {
@@ -79,8 +91,14 @@ section<K: Semiring> {
             Succ(m) => sum(m, f) + f(m)
         }
     }
+}
 
-    theorem Semiring::add_zero(x: K): x + 0 ≈ x { K.trans(K.add_comm(x, 0), K.zero_add(x)) }
+class Ring<A> extends Semiring<A>, Neg<A> {
+    add_neg: ∀ x: A, x + -x ≈ 0,
+}
+
+class CommRing<A> extends Ring<A> {
+    mul_comm: ∀ x, y: A, x * y ≈ y * x,
 }
 
 // What `by ring` reads. It keeps its own record of the laws, with the

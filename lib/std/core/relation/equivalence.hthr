@@ -1,0 +1,11 @@
+// An equivalence, in a file that imports little, so that any class with an `≈`
+// can say that it is one. What follows from it is in relation/props.hthr.
+import std::core::logic;
+export import self::laws;
+
+class Reflexive<A>(R: A → A → Sort) {
+    rel_refl: (x: A) → R(x, x),
+}
+
+// Equivalence combines three independent laws on one relation.
+class Equivalence<A>(R: A → A → Sort) extends Reflexive<A>(R) as refl, Symmetric<A>(R) as symm, RelTransitive<A>(R) as transitive {}
