@@ -138,7 +138,7 @@ namespace MsrRule {
 
     // The value kept when `v` is written over `old`.
     fn accept(rule: MsrRule, old, v: Bits(64)) → Sem(Bits(64)) {
-        let changed = v ^ (old & (BitVec::complement(rule.volatile)));
+        let changed = v ⊕ (old & (BitVec::complement(rule.volatile)));
         let tried = if beq(rule.access, MsrAccess::clearable) { changed & v } else { changed };
         let doubtful = tried & (BitVec::complement(rule.writable));
         let checked = ! (<- Sem::showsIf(Choice::commandBitsUnchecked, beq(rule.access, MsrAccess::writeOnly)));

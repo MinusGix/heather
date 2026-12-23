@@ -18,8 +18,8 @@ namespace Sha1Stage {
         match u {
             first => Words::selectBits(x, y, z),
             third => Words::majority(x, y, z),
-            second => x ^ y ^ z,
-            fourth => x ^ y ^ z
+            second => x ⊕ y ⊕ z,
+            fourth => x ⊕ y ⊕ z
         }
     }
 
@@ -59,9 +59,9 @@ namespace Sha1 {
     // `msg1` combines the words 16 and 14 places back; `msg2` brings in the word 3 places back.
     fn schedule(old, src: Bits(128), z: ScheduleStep) → Bits(128) {
         match z {
-            msg1 => old ^ Bits::slice(BitVec::append(old, src), 64, 128),
+            msg1 => old ⊕ Bits::slice(BitVec::append(old, src), 64, 128),
             msg2 => {
-                let next: Bits(128) → Bits(32) → Bits(32) = |window, x| Words::rotateLeft(1, x ^ Bits::lane(window, 32, 1));
+                let next: Bits(128) → Bits(32) → Bits(32) = |window, x| Words::rotateLeft(1, x ⊕ Bits::lane(window, 32, 1));
                 Lanes::reverseLanes(32, Words::recurrence(next, Lanes::reverseLanes(32, src), Lanes::reverseLanes(32, old)))
             }
         }
@@ -77,9 +77,9 @@ record Sha2(w: Nat) {
 }
 
 namespace Sha {
-    fn sha256 → Sha2(32) { Sha2(bigSigma0 = Words::xorRightRotations([2, 13, 22]), bigSigma1 = Words::xorRightRotations([6, 11, 25]), smallSigma0 = |x| Words::xorRightRotations([7, 18], x) ^ (x >> 3), smallSigma1 = |x| Words::xorRightRotations([17, 19], x) ^ (x >> 10)) }
+    fn sha256 → Sha2(32) { Sha2(bigSigma0 = Words::xorRightRotations([2, 13, 22]), bigSigma1 = Words::xorRightRotations([6, 11, 25]), smallSigma0 = |x| Words::xorRightRotations([7, 18], x) ⊕ (x >> 3), smallSigma1 = |x| Words::xorRightRotations([17, 19], x) ⊕ (x >> 10)) }
 
-    fn sha512 → Sha2(64) { Sha2(bigSigma0 = Words::xorRightRotations([28, 34, 39]), bigSigma1 = Words::xorRightRotations([14, 18, 41]), smallSigma0 = |x| Words::xorRightRotations([1, 8], x) ^ (x >> 7), smallSigma1 = |x| Words::xorRightRotations([19, 61], x) ^ (x >> 6)) }
+    fn sha512 → Sha2(64) { Sha2(bigSigma0 = Words::xorRightRotations([28, 34, 39]), bigSigma1 = Words::xorRightRotations([14, 18, 41]), smallSigma0 = |x| Words::xorRightRotations([1, 8], x) ⊕ (x >> 7), smallSigma1 = |x| Words::xorRightRotations([19, 61], x) ⊕ (x >> 6)) }
 }
 
 namespace Sha2 {

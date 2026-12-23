@@ -99,6 +99,7 @@ impl Module {
             links: self.links.clone(),
             unlinked: self.unlinked.clone(),
             operator_classes: self.operator_classes.clone(),
+            notations: self.notations.clone(),
             hidden_classes: self.hidden_classes.clone(),
             explaining: self.explaining,
             steps: self.steps,

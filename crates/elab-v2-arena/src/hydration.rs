@@ -58,6 +58,8 @@ pub struct Form {
     /// The tactics that prove parameters which a call leaves out. All of the
     /// parameters are listed then.
     pub tactics: Vec<(usize, String)>,
+    /// The symbol it was declared with, as in `fn pow as ^(…)`.
+    pub notation: Option<String>,
 }
 
 /// The same for a nominal declaration, and its names.
@@ -257,6 +259,7 @@ impl Module {
                 m.defaults.insert(id, defaults);
             }
             m.register(name, id, modes);
+            if let Some(symbol) = &form.notation { m.import_notation(symbol, id); }
             if let Some(lends) = &form.lends { m.lends.insert(id, lends.clone()); }
             Ok(())
         }).map_err(|e| *e)

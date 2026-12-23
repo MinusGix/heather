@@ -56,7 +56,7 @@ namespace Bits {
     fn field({ n: Nat }, x: Bits(n), lo, len: Nat) → Nat { toNat(slice(x, lo, len)) }
 
     // `x` with `y` written at bit `lo`.
-    fn splice({ n, m: Nat }, x: Bits(n), lo: Nat, y: Bits(m)) → Bits(n) { x ^ (zext(n, slice(x, lo, m) ^ y) << lo) }
+    fn splice({ n, m: Nat }, x: Bits(n), lo: Nat, y: Bits(m)) → Bits(n) { x ⊕ (zext(n, slice(x, lo, m) ⊕ y) << lo) }
 
     fn setBit({ n: Nat }, x: Bits(n), i: Nat, b: Bool) → Bits(n) { splice(x, i, ofBool(1, b)) }
 

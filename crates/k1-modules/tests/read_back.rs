@@ -101,6 +101,7 @@ import std::data::list::list;
 import std::text::string;
 import std::data::bitvec;
 import std::word;
+import std::algebra::bound;
 struct Counter { log: List<Nat>, out: Nat }
 inductive Shape { Dot, Line(length: Nat), Join(left: Shape, right: Shape) }
 axiom both(P: Nat -> Type, Q: Nat -> Type): (P(1) ↔ Q(1)) -> P(1) ↔ Q(1);
@@ -130,7 +131,7 @@ axiom impossible(e: Empty): ElimEmpty(|_| Nat, e) == 3;
 axiom strict(a, b: Nat, p: SEq(Nat, a, b)): SEq(Nat, b, a);
 axiom levels.[u, v](A: Sort(max(u, v + 1)), B: Sort(3)): Sort(max(u, 2));
 axiom inside(xs: List<List<Nat>>): xs == [[], [1], [1, 2, 3]] -> ∃ ys: List<Nat>, Cons(ys, Nil) == xs;
-axiom words(x, y: u64, k: Nat): x + y * 3 - x / y % 7 == (x & y | x ^ 12) << k >> y;
+axiom words(x, y: u64, k: Nat): x + y * 3 - x / y % 7 == (x & y | x ⊕ 12) << k >> y;
 axiom word_first(x: u8, n: Nat, y: BitVec(n)): (3 == x) -> 0 - x == -x -> y + 0 == y;
 axiom word_orders(x, y: u32): x < y -> 5 <= x -> y > 7 -> (if x < y && !(y <= 9) { x } else { 1 }) == y;
 axiom of_numbers(n, m: Nat): n / 3 + n % m == 2;
@@ -138,6 +139,9 @@ axiom element(xs: List<u8>, i: Nat, h: i < len(xs)): xs[i] == 7 -> xs[i] + xs[i]
 axiom element_of_word(xs: List<List<Nat>>, i: u64, h: i.toNat() < len(xs), j: Nat): j < len(xs[i]) -> xs[i] == Nil;
 axiom element_by_name(xs: List<Nat>, i: Nat, h: i < len(xs)): at(xs, i, h) == 7;
 axiom guarded(xs: List<u8>, i, n: u64, c: u8, fits: n.toNat() <= len(xs)): (if i < n && xs[i] != c { 1 } else if n <= i || xs[i] == c { 2 } else { 3 }) == 1;
+axiom powers<K: OrderedRing>(x: K, n: Nat): x ^ 2 ≈ x -> |x ^ n - 1| <= 2 ^ n -> -x ^ 2 ≈ (-x) ^ (n + 2);
+axiom sums<K: OrderedRing>(x: K, n: Nat): (∑ i < n, 3 * x ^ i) + 1 ≈ ∏ i <= n, x;
+axiom typed<K: OrderedRing>(n: Nat): (0: K) < 2 -> (1: K) <= 2 ^ n;
 axiom negated(P: Type, n: Nat): ¬¬P -> ¬(n == 1 -> P) -> ¬P ;
 "#;
 
@@ -164,7 +168,7 @@ fn other_forms_read_back() {
     shows("changed", "(x: Counter): x with { log = Cons(1, x.log) } == x");
     shows("changed_type", "(x: Pair<Nat, Nat>): (x.fst, true) == (x.fst, false)");
     shows("functions", ": (|n: Nat, m: Nat| n - m - (n - 1)) == (|n, m| n * (m + 1) * 2)");
-    shows("words", "(x: u64, y: u64, n: Nat): x + y * 3 - x / y % 7 == (x & y | x ^ 12) << n >> y");
+    shows("words", "(x: u64, y: u64, n: Nat): x + y * 3 - x / y % 7 == (x & y | x ⊕ 12) << n >> y");
     shows("word_first", "(x: u8, n: Nat, y: BitVec(n), h: 3 == x, h1: 0 - x == -x): y + 0 == y");
     shows("word_orders", "(x: u32, y: u32, h: x < y, h1: 5 <= x, h2: 7 < y): (if x < y && !(y <= 9) { x } else { 1 }) == y");
     shows("of_numbers", "(n: Nat, m: Nat): n / 3 + n % m == 2");
@@ -174,5 +178,8 @@ fn other_forms_read_back() {
     shows("element_by_name", "(x: List<Nat>, n: Nat, h: n < len(x)): at(x, n, h) == 7");
     shows("guarded", "(x: List<u8>, y: u64, z: u64, v: u8, h: z.toNat() <= len(x)): \
         (if y < z && x[y] != v { 1 } else if z <= y || x[y] == v { 2 } else { 3 }) == 1");
+    shows("powers", "(A: Sort(u0), inst x: OrderedRing<A>, y: A, n: Nat, z: y ^ 2 ≈ y, v: |y ^ n + -1| <= 2 ^ n): -(y ^ 2) ≈ (-y) ^ (n + 2)");
+    shows("sums", "(A: Sort(u0), inst x: OrderedRing<A>, y: A, n: Nat): (∑ m < n, 3 * y ^ m) + 1 ≈ (∏ _ < Succ(n), y)");
+    shows("typed", "(A: Sort(u0), inst x: OrderedRing<A>, n: Nat, h: (0: A) < 2): (1: A) <= 2 ^ n");
     shows("negated", "(A: Type, n: Nat, x: ¬¬A, y: ¬(n == 1 -> A)): ¬A");
 }

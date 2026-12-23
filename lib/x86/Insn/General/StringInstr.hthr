@@ -114,7 +114,7 @@ namespace StringInstr {
         let dst <- Access::linearAddress(Seg::es, Bits::zext(64, (<- pointer(s, Gpr::rdi, k))), 1, AccessKind::write);
         let distance = Bits::sext(64, Bits::slice(dst - src, 0, 12));
         let twin = dst - distance;
-        let apart = Bits::zext(64, (<- pointer(s, Gpr::rsi, k)) ^ (<- pointer(s, Gpr::rdi, k)));
+        let apart = Bits::zext(64, (<- pointer(s, Gpr::rsi, k)) ⊕ (<- pointer(s, Gpr::rdi, k)));
         let other = bne(twin, src) || (Regs::ignoresTags((<- Sem::regs)) && bne(apart >> 48, bv(0, 64)));
         let near = repeats(s) && other && bne(twin, dst) && Bits::ult(distance + bv(63, 64), bv(127, 64));
         if (<- Sem::showsIf(Choice::aliasedCopyUndefined, near)) {

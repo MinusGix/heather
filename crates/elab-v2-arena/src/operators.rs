@@ -13,7 +13,7 @@ const BOOL: &str = "std::core::bool";
 /// The class and the method for a symbol.
 pub(super) const OPERATORS: [(&str, &str, &str); 13] = [
     ("+", "Add", "add"), ("-", "Sub", "sub"), ("*", "Mul", "mul"), ("/", "Div", "div"), ("%", "Rem", "rem"),
-    ("<", "Order", "lt"), ("<=", "Order", "le"), ("&", "Bits", "both"), ("|", "Bits", "either"), ("^", "Bits", "differ"),
+    ("<", "Order", "lt"), ("<=", "Order", "le"), ("&", "Bits", "both"), ("|", "Bits", "either"), ("⊕", "Bits", "differ"),
     ("<<", "Shift", "left"), (">>", "Shift", "right"), ("neg", "Neg", "neg"),
 ];
 
@@ -58,6 +58,7 @@ impl Elab<'_, '_> {
         match self.ast[i].kind {
             X::Nat(_) => true,
             X::Group(x) | X::Unary(s::Unary::Neg, x) => self.only_numbers(x),
+            _ if let Some(notation::Written::Repeated { body, .. }) = self.notated(i) => matches!(self.ast[body].kind, X::Lambda(_, x) if self.only_numbers(x)),
             _ => self.number_operator(i).is_some_and(|(count, a, b)| self.only_numbers(a) && (count || self.only_numbers(b))),
         }
     }
@@ -66,6 +67,7 @@ impl Elab<'_, '_> {
     /// second one is a count with a type of its own.
     pub(super) fn number_operator(&self, i: Index) -> Option<(bool, Index, Index)> {
         if let X::Binary(op, a, b) = self.ast[i].kind { return arithmetic(op).filter(|(s, _)| !s.starts_with('<')).map(|_| (false, a, b)) }
+        if let Some(notation::Written::Power(x, n)) = self.notated(i) { return Some((true, x, n)) }
         self.bit_operator(i).map(|(s, a, b)| (s.len() == 2, a, b))
     }
 
@@ -148,7 +150,7 @@ impl Elab<'_, '_> {
     }
 
     /// Two operands of one type. The first that isn't only numbers tells it.
-    fn operands(&mut self, a: Index, b: Index, expected: Option<E>, d: usize) -> Result<(E, E, E)> {
+    pub(super) fn operands(&mut self, a: Index, b: Index, expected: Option<E>, d: usize) -> Result<(E, E, E)> {
         let numbers = [a, b].map(|x| self.only_numbers(x));
         if numbers == [true, true] {
             let t = expected.unwrap_or(E::NAT);
@@ -184,8 +186,15 @@ impl Elab<'_, '_> {
     pub(super) fn arithmetic(&mut self, op: Binary, a: Index, b: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
         let (symbol, swap) = arithmetic(op).ok_or("unsupported expression")?;
         let relation = symbol.starts_with('<');
+        let (low, high) = if swap { (b, a) } else { (a, b) };
+        if symbol == "<=" && let Some(x) = self.bars(low) { return self.within(x, high, d) }
         if self.module.operations().is_none() && !self.has_algebra() && !self.has_declared() && matches!(symbol, "*" | "<" | "<=") {
             return Err(omega::MISSING_ARITHMETIC.into())
+        }
+        if relation && self.only_numbers(a) && self.only_numbers(b) && let Some(ty) = self.numbers_of(symbol)? {
+            let first = match self.ast[a].kind { X::Nat(n) => self.ast[n], _ => "1" };
+            return Err(tactics::err(format!("nothing here says whether these numbers are in `{ty}` or in `Nat`. Write `({first}: {ty})` or `({first}: Nat)`"))
+                .at(self.ast[a].span))
         }
         let (x, y, carrier) = self.operands(a, b, expected.filter(|_| !relation), d)?;
         let given = if swap { [y, x] } else { [x, y] };
@@ -253,7 +262,7 @@ impl Elab<'_, '_> {
         tactics::err(format!("`{symbol}` has no meaning on `{ty}`. Give it one with an instance of `Operator::{class}` from `{HOME}`"))
     }
 
-    /// `x & y`, `x | y`, `x ^ y`, `x << n` and `x >> n`.
+    /// `x & y`, `x | y`, `x ⊕ y`, `x << n` and `x >> n`.
     pub(super) fn bitwise(&mut self, symbol: &'static str, a: Index, b: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
         let (x, y, carrier) = if symbol.len() == 2 {
             let (x, t) = if self.only_numbers(a) && let Some(t) = expected { (self.check(a, t, d)?, t) } else { self.infer(a, d)? };
@@ -299,6 +308,7 @@ impl Elab<'_, '_> {
         let (x, _) = match self.ast[i].kind {
             X::Unary(_, a) => self.negated(a, Some(t), d)?,
             X::Binary(op, a, b) => self.arithmetic(op, a, b, Some(t), d)?,
+            _ if let Some(w) = self.notated(i) => self.notation(i, w, Some(t), d)?,
             _ => {
                 let (symbol, a, b) = self.bit_operator(i).unwrap();
                 self.bitwise(symbol, a, b, Some(t), d)?
@@ -315,47 +325,49 @@ impl Elab<'_, '_> {
             self.a.attempt(self.module, ty, t, true)?;
             return Ok(Some(x))
         }
-        let n = literal(text)?;
-        if let Some(found) = self.operator_instance("Literal", &[t])? {
-            let limit = self.revealed(found, "limit", d)?;
-            let limit = self.a.whnf(self.module, limit, d)?;
-            let small = match *self.a.head_args(limit).1 {
-                [_, most] => {
-                    let most = self.a.whnf(self.module, most, d)?;
-                    match self.a.words(self.a.get(most)) {
-                        // Nothing is below the limit of an empty type.
-                        Some(most) => if k1_arena::nat::sub(&most, &k1_arena::nat::add(&n, &[1])).is_some() { Some(true) } else {
-                            let ty = self.format_local(t, self.ctx.len());
-                            let text = match k1_arena::nat::sub(&most, &[1]) {
-                                Some(top) => format!("{text} is too large for `{ty}`: the largest is {}", k1_arena::nat::decimal(&top)),
-                                None => format!("`{ty}` has no numbers, so {text} isn't one"),
-                            };
-                            return Err(tactics::err(text))
-                        },
-                        None => None,
-                    }
-                }
-                _ => Some(true),
-            };
-            if small == Some(true) || n.is_empty() {
-                let f = self.revealed(found, "literal", d)?;
-                let n = self.a.number(n)?;
-                let n = self.a.put(n)?;
-                let x = self.a.put(App(f, n))?;
-                return self.a.beta(x).map(Some)
-            }
-            if n[..] != [1] || !self.has_algebra() {
-                let ty = self.format_local(t, self.ctx.len());
-                return Err(tactics::err(format!("whether {text} fits in `{ty}` depends on the size, which isn't known here. \
-                    Say how to make it, as in `BitVec::ofNat({text})`")))
-            }
+        // Every other numeral is the class's function from `Nat`, used at it.
+        if let Some((f, ty)) = self.declared(declared::NUMERAL, t)? {
+            let n = literal(text)?;
+            self.has_room(text, &n, t, d)?;
+            let n = self.a.number(n)?;
+            let n = self.a.put(n)?;
+            let (x, ty) = self.apply_declared(f, ty, &[n])?;
+            self.a.attempt(self.module, ty, t, true)?;
+            return self.opened(x, d).map(Some)
         }
         if self.has_algebra() && matches!(text, "0" | "1") && self.a.is_ground(t)
             && let Some((v, ty)) = self.algebra_op(t, if text == "0" { "zero" } else { "one" })? {
             self.a.attempt(self.module, ty, t, true)?;
             return Ok(Some(v))
         }
+        // A type variable is no number type unless a class says so.
+        if matches!(self.a.get(head), Var(_)) && self.has_declared() {
+            let ty = self.format_local(t, self.ctx.len());
+            let class = match text { "0" => "Zero", "1" => "One", _ => "Semiring" };
+            return Err(tactics::err(format!("`{ty}` has no number {text}: that takes an instance of `{class}`")))
+        }
         Ok(None)
+    }
+
+    /// A number has to be below the limit of a type that has one.
+    fn has_room(&mut self, text: &str, n: &[u64], t: E, d: usize) -> Result<()> {
+        let Some(found) = self.operator_instance("Literal", &[t])? else { return Ok(()) };
+        let limit = self.revealed(found, "limit", d)?;
+        let limit = self.a.whnf(self.module, limit, d)?;
+        // `None`, or `Some(most)`.
+        let [_, most] = *self.a.head_args(limit).1 else { return Ok(()) };
+        let most = self.a.whnf(self.module, most, d)?;
+        let ty = self.format_local(t, self.ctx.len());
+        let Some(most) = self.a.words(self.a.get(most)) else {
+            if n.is_empty() { return Ok(()) }
+            return Err(tactics::err(format!("whether {text} fits in `{ty}` depends on the size, which isn't known here. \
+                Say how to make it, as in `BitVec::ofNat({text})`")))
+        };
+        if k1_arena::nat::sub(&most, &k1_arena::nat::add(n, &[1])).is_some() { return Ok(()) }
+        Err(tactics::err(match k1_arena::nat::sub(&most, &[1]) {
+            Some(top) => format!("{text} is too large for `{ty}`: the largest is {}", k1_arena::nat::decimal(&top)),
+            None => format!("`{ty}` has no numbers, so {text} isn't one"),
+        }))
     }
 
     /// The instance of `Index` or `Store` for this container and index.

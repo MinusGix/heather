@@ -144,7 +144,7 @@ namespace SvmGuest {
         let i = Instr::privileged(Privileged::movToCr(cr, src));
         let first = if beq(ControlReg::number(cr), 4) { allFaults(i) } else { Virt::checksOf(i) };
         <- exitAfter(g, first, SvmExit::crWrite(ControlReg::number(cr)), moveInfo(src));
-        let changed = (<- Privileged::readNative(src)) ^ Cr0::toBits((<- Sem::regs).cr0);
+        let changed = (<- Privileged::readNative(src)) ⊕ Cr0::toBits((<- Sem::regs).cr0);
         Sem::when(beq(ControlReg::number(cr), 0) && (! Bits::subsetOf(changed, Masks::bitsAt([1, 3]))), exitAfter(g, first, SvmExit::cr0Selective, moveInfo(src)))
     }
 
