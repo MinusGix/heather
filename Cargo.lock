@@ -107,6 +107,7 @@ dependencies = [
  "heather-elab-v2-arena",
  "heather-k1",
  "heather-k1-arena",
+ "heather-k1-modules",
  "heather-syntax-v2",
 ]
 

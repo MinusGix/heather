@@ -3,6 +3,18 @@
 use super::{lend::Ending, *};
 use s::Stmt;
 
+impl Arena {
+    /// A `let` in front of others in a block, as `closed_block` writes it:
+    /// the function `λ _: T. λ u: Unit. u`, the value, and the others.
+    pub(super) fn earlier_let(&self, x: E) -> Option<(E, E, E)> {
+        let App(f, rest) = self.get(x) else { return None };
+        let App(f, value) = self.get(f) else { return None };
+        let Lam(_, body) = self.get(f) else { return None };
+        let Lam(unit, same) = self.get(body) else { return None };
+        (matches!(self.get(unit), Unit(_)) && self.get(same) == Var(0)).then_some((f, value, rest))
+    }
+}
+
 impl Elab<'_, '_> {
     pub(super) fn define(&mut self, name: SymId, value: E, ty: E) -> usize {
         let id = self.lets.len();

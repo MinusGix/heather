@@ -128,10 +128,7 @@ impl Reader<'_, '_, '_> {
         if let N::Unit(_) = self.t.el.a.get(ty) {
             // The first `let`s of a block. The last is the next argument.
             let mut arg = arg.clone();
-            while let N::App(f, rest) = self.t.el.a.get(arg.x) && let N::App(f, value) = self.t.el.a.get(f)
-                && let N::Lam(ty, body) = self.t.el.a.get(f) && let N::Lam(_, same) = self.t.el.a.get(body)
-                && self.t.el.a.get(same) == N::Var(0)
-            {
+            while let Some((f, value, rest)) = self.t.el.a.earlier_let(arg.x) && let N::Lam(ty, body) = self.t.el.a.get(f) {
                 let (first, value) = (self.t.child(&arg, f), self.t.child(&arg, value));
                 self.open(&first, ty, body, &value, line)?;
                 arg = self.t.child(&arg, rest);

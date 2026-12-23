@@ -2,8 +2,7 @@
 
 #[path = "support/arena.rs"]
 pub mod arena;
-#[path = "../../k1-modules/src/files.rs"]
-mod files;
+use heather_k1_modules::files;
 
 use heather_k1::{Decl, Kind, wire};
 use heather_syntax_v2::{Item, format_ast, parse_file};

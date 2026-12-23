@@ -1,7 +1,6 @@
 #![forbid(unsafe_code)]
 
-#[path = "../../k1-modules/src/files.rs"]
-mod files;
+use heather_k1_modules::files;
 
 use heather_elab_v2_arena::Module;
 use heather_k1::{Decl, Env, Expr, Node, wire};
@@ -9,8 +8,24 @@ use heather_syntax_v2::{Header, Item, Surface, parse_file};
 use std::{fs, path::Path};
 
 #[test]
-fn k1_in_k1() {
+fn decoder_replays_alone() {
+    heather_k1::nesting::deep(|| {
+        let (kernel, reference) = load("k1/kernel/decoder.hthr", 4, (200, 9));
+        assert_eq!(kernel.len(), reference.env.len());
+    });
+}
+
+#[test]
+fn pipeline_agrees_with_rust() {
     heather_k1::nesting::deep(exercise);
+}
+
+#[test]
+fn real_modules_elaborate_alike() {
+    heather_k1::nesting::deep(|| {
+        let (entry, replay) = load("k1/entry.hthr", 23, (669, 157));
+        real_modules(&Rc::new(replay.runner), &entry);
+    });
 }
 
 #[derive(Default)]
@@ -104,8 +119,6 @@ fn quote(ty: &Expr) -> String {
 }
 
 fn exercise() {
-    let (kernel, reference) = load("k1/kernel/decoder.hthr", 4, (200, 9));
-    assert_eq!(kernel.len(), reference.env.len());
     let (mut module, mut replay) = load("k1/elab/pipeline.hthr", 17, (424, 62));
     // Rust supplies both the parser outcome and the size of the checked
     // signature. None and Some(0) distinguish rejection from an empty file.
@@ -203,8 +216,6 @@ fn exercise() {
             }
         }
     }
-    let (entry, replay) = load("k1/entry.hthr", 23, (669, 157));
-    real_modules(&Rc::new(replay.runner), &entry);
 }
 
 // A small call-by-need runner for the *already arena-checked* functions.

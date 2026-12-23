@@ -102,8 +102,7 @@ fn lowercase() {
     "#);
 }
 
-#[path = "../../k1-modules/src/files.rs"]
-mod files;
+use heather_k1_modules::files;
 #[path = "support/scopes.rs"]
 mod scopes;
 
