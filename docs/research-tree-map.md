@@ -6,7 +6,7 @@ checker. [lib](../lib) holds the six promoted roots. References below to
 retired crates and the older library describe `legacy-final-2026-12` at
 `c2f4c5bd9`. See the [cutover plan](kernel/k1-cutover-plan.md).
 
-Last updated **2026-12-21**. The [kernel ledger](kernel/type-theory-ledger.md) covers the production rules, the [reduction model](kernel/kernel-model-design.md) covers the Heather proofs about evaluation, the [bootstrap report](kernel/trust-and-bootstrap-status.md#independent-replay-of-k05) records the scope of independent checking, and the [K1 lane ledger](kernel/k1-lanes.md) tracks the new minimal-core K1 stack (§6).
+Last updated **2026-12-23** ([projects of your own](infrastructure/projects-and-packaging-design.md) work outside the checkout). The [kernel ledger](kernel/type-theory-ledger.md) covers the production rules, the [reduction model](kernel/kernel-model-design.md) covers the Heather proofs about evaluation, the [bootstrap report](kernel/trust-and-bootstrap-status.md#independent-replay-of-k05) records the scope of independent checking, and the [K1 lane ledger](kernel/k1-lanes.md) tracks the new minimal-core K1 stack (§6).
 
 A living capability map complementing [`docs/roadmap.md`](roadmap.md) (which
 owns area priorities and milestone definitions). Where `roadmap.md` tracks

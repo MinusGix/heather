@@ -1,7 +1,10 @@
 # The `heather` command line: one grammar, one event stream, a visible verdict
 
 Status: **proposal, 2026-12-11; direction accepted and its open questions
-decided by Minus the same day (§13).** Nothing below is built yet. Tracker: [cli/frontend-redesign](../../issues/cli-frontend-redesign.md).
+decided by Minus the same day (§13).** §11.1 says what was built, all of it in the
+previous toolchain (tag `legacy-final-2026-12`). The commands of today are in the
+[CLI guide](../../crates/k1-cli/README.md), and what was kept is in
+[projects](projects-and-packaging-design.md). Tracker: [cli/frontend-redesign](../../issues/cli-frontend-redesign.md).
 
 The `heather` binary grew one subcommand at a time, each with its own
 hand-written parser, and the repository grew a second front door beside it
