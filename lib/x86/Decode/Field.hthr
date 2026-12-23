@@ -56,7 +56,7 @@ namespace Field {
         match sz {
             b8 => {
                 let n <- number;
-                let highBytes: List<Pair<Nat, HighByte>> = [MkPair(4, HighByte::ah), MkPair(5, HighByte::ch), MkPair(6, HighByte::dh), MkPair(7, HighByte::bh)];
+                let highBytes: List<Pair<Nat, HighByte>> = [(4, HighByte::ah), (5, HighByte::ch), (6, HighByte::dh), (7, HighByte::bh)];
                 let high = if (<- DecodeM::head).rex { None } else { List::lookup(n, highBytes) };
                 DecodeM::pure(Option::getD(Option::map(Reg::high, high), Reg::low(_, Gpr::ofNumber(n))))
             },
@@ -232,7 +232,7 @@ namespace Field {
     // A field of zero means no mask.
     fn maskField → DecodeM(Option<Writemask>) {
         <- DecodeM::consume(PrefixField::aaa);
-        let masks: List<Pair<Nat, Writemask>> = [MkPair(1, Writemask::k1), MkPair(2, Writemask::k2), MkPair(3, Writemask::k3), MkPair(4, Writemask::k4), MkPair(5, Writemask::k5), MkPair(6, Writemask::k6), MkPair(7, Writemask::k7)];
+        let masks: List<Pair<Nat, Writemask>> = [(1, Writemask::k1), (2, Writemask::k2), (3, Writemask::k3), (4, Writemask::k4), (5, Writemask::k5), (6, Writemask::k6), (7, Writemask::k7)];
         DecodeM::pure(List::lookup(Bits::toNat((<- DecodeM::head).aaa), masks))
     }
 

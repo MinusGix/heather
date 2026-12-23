@@ -29,7 +29,7 @@ fn spellingElimEmpty() → List<Nat> { [69, 108, 105, 109, 69, 109, 112, 116, 12
 
 fn spellingSquash() → List<Nat> { [83, 113, 117, 97, 115, 104] }
 
-fn spellingMkSquash() → List<Nat> { [77, 107, 83, 113, 117, 97, 115, 104] }
+fn spellingSquashMk() → List<Nat> { [83, 113, 117, 97, 115, 104, 58, 58, 109, 107] }
 
 fn spellingElimSquash() → List<Nat> { [69, 108, 105, 109, 83, 113, 117, 97, 115, 104] }
 
@@ -120,7 +120,7 @@ fn elab_squash_op(env: ElabEnv, s: LocalScope, n: List<Nat>, x: STerm, go: TermS
         true => Option::map(go(s, x, None), |t: Expr| ESquash(t)),
         false => match is_primitive(env, s, n, spellingUnsquashEmpty()) {
             true => Option::map(go(s, x, None), |a: Expr| EUnsquashEmpty(a)),
-            false => match is_primitive(env, s, n, spellingMkSquash()) {
+            false => match is_primitive(env, s, n, spellingSquashMk()) {
                 true => match go(s, x, None) {
                     Some(a) => Option::map(term_type(env, s, a), |t: Expr| EMkSquash(t, a)),
                     None => None,

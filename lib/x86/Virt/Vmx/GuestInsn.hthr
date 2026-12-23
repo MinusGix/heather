@@ -171,7 +171,7 @@ namespace VmxGuest {
             {
                 let counted: Nat → Sem(Unit) = |code| Virt::withTsc(VmxGuest::tsc(g), unlessOn(VmxControl::rdtscExiting, Fault::requireTsc, code, Sem::pure(ExitReport::nothing)));
                 {
-                    let drawn: Size16Up → Gpr → Sem(ExitReport) = |size, dst| Sem::pure(ExitReport::adding(ExitReport::nothing, Cons(MkPair(InfoField::operandSize, OperandInfo::sizeNumber(size)), OperandInfo::register(InfoField::reg1, dst))));
+                    let drawn: Size16Up → Gpr → Sem(ExitReport) = |size, dst| Sem::pure(ExitReport::adding(ExitReport::nothing, Cons((InfoField::operandSize, OperandInfo::sizeNumber(size)), OperandInfo::register(InfoField::reg1, dst))));
                     match i {
                         cpuid => VmxGuest::exitAfter(Virt::checksOf(Instr::system(i)), VmxExit::cpuid, Sem::pure(ExitReport::nothing)),
                         rdtsc => counted(VmxExit::rdtsc),
@@ -287,7 +287,7 @@ namespace VmxGuest {
 
     fn runConfidential(g: VmxGuest, i: Confidential) → Sem(Unit) {
         match i {
-            keyLocker(loadiwkey(first, second)) => VmxGuest::runUnless(g, Confidential::run(i), VmxControl::loadiwkeyExiting, VmxGuest::requireLoadiwkey, VmxExit::loadiwkey, Sem::pure(ExitReport::adding(ExitReport::nothing, [MkPair(InfoField::reg1, Bits::toNat(first)), MkPair(InfoField::reg2, Bits::toNat(second))]))),
+            keyLocker(loadiwkey(first, second)) => VmxGuest::runUnless(g, Confidential::run(i), VmxControl::loadiwkeyExiting, VmxGuest::requireLoadiwkey, VmxExit::loadiwkey, Sem::pure(ExitReport::adding(ExitReport::nothing, [(InfoField::reg1, Bits::toNat(first)), (InfoField::reg2, Bits::toNat(second))]))),
             encls => {
                 <- Fault::udIn8086Mode;
                 <- Confidential::udUnlessCpl0;

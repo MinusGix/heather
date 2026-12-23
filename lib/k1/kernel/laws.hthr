@@ -278,7 +278,7 @@ namespace Kernel {
 
     theorem subst_closed(e, arg: Expr, h: ClosedAt(e, 0)): subst(e, arg) == e { subst_closed_at(e, arg, 0, h) }
 
-    theorem subst_closed_id(arg: Expr): subst(Lam(ENat, Var(0)), arg) == Lam(ENat, Var(0)) { subst_closed(Lam(ENat, Var(0)), arg, MkAnd(Triv, le_refl(1))) }
+    theorem subst_closed_id(arg: Expr): subst(Lam(ENat, Var(0)), arg) == Lam(ENat, Var(0)) { subst_closed(Lam(ENat, Var(0)), arg, ⟨Triv, le_refl(1)⟩) }
 
     // Soundness relative to inference and kernel conversion. A successful
     // check supplies an inferred type convertible to the annotation.

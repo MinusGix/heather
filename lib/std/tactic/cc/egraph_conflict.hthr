@@ -26,7 +26,7 @@ fn encoded_head<Op>(hs: List<EHead<Op>>, eq: Op → Op → Bool, op: Op, arity: 
 }
 
 fn encoding_emit<Op>(t: EEncoding<Op>, kind, a, b: Nat) → EEncoding<Op> {
-    let n := MkHGNode(kind, a, b, 0, 0, 0, None, None, false, Nil, false, false, Nil, 0);
+    let n := HGNode::mk(kind, a, b, 0, 0, 0, None, None, false, Nil, false, false, Nil, 0);
     t with { rev = Cons(n, t.rev), count = Succ(t.count) }
 }
 
@@ -49,7 +49,7 @@ fn encode_nodes<Op>(ns: List<ENode<Op>>, eq: Op → Op → Bool, t: EEncoding<Op
                 Some(i) => encode_args(n.kids, t, i),
                 None => {
                     let u := encoding_emit(t, 0, 0, 0);
-                    let hs := Cons(MkEHead(n.op, arity, t.count), t.heads);
+                    let hs := Cons(EHead::mk(n.op, arity, t.count), t.heads);
                     encode_args(n.kids, u with { heads = hs }, t.count)
                 },
             };
@@ -67,7 +67,7 @@ fn rewrite_facts<R>(edges: List<EEdge<R>>) → List<UfEdge<R>> {
     match edges {
         Nil => Nil,
         Cons(e, rest) with (ih) => match e.why {
-            EGiven(j) => Cons(MkUfEdge(e.u, e.v, j), ih),
+            EGiven(j) => Cons(UfEdge::mk(e.u, e.v, j), ih),
             ECong => ih,
         },
     }
@@ -82,7 +82,7 @@ fn encode_facts<R>(facts: List<UfEdge<R>>, ids: List<Nat>) → Option<List<HGEq>
                 None => None,
                 Some(b) => match ih {
                     None => None,
-                    Some(t) => Some(Cons(MkHGEq(a, b, None), t)),
+                    Some(t) => Some(Cons(HGEq::mk(a, b, None), t)),
                 },
             },
         },
@@ -105,9 +105,9 @@ fn egraph_problem<Op, R, D>(g: EGraph<Op, R>, h: UfEdge<D>, enc: EEncoding<Op>) 
             Some(a) => match nth(enc.ids, h.b) {
                 None => None,
                 Some(b) => {
-                    let apart := MkHGNeq(a, b, None);
-                    let graph := MkCCGraph(hg_rev(enc.rev), enc.ids, es, [apart], Nil, Nil, Nil);
-                    Some(MkEProblem(graph, facts, h, apart))
+                    let apart := HGNeq::mk(a, b, None);
+                    let graph := CCGraph::mk(hg_rev(enc.rev), enc.ids, es, [apart], Nil, Nil, Nil);
+                    Some(EProblem::mk(graph, facts, h, apart))
                 },
             },
         },
@@ -116,7 +116,7 @@ fn egraph_problem<Op, R, D>(g: EGraph<Op, R>, h: UfEdge<D>, enc: EEncoding<Op>) 
 
 fn trial_problem<Op, R, D>(t: ETrial<Op, R, D>, eq: Op → Op → Bool) → Option<EProblem<R, D>> {
     match t.decision {
-        EBlocked(g, h) => match encode_nodes(g.nodes, eq, MkEEncoding<Op>(Nil, Nil, Nil, 0)) {
+        EBlocked(g, h) => match encode_nodes(g.nodes, eq, EEncoding::mk<Op>(Nil, Nil, Nil, 0)) {
             None => None,
             Some(enc) => egraph_problem(g, h, enc),
         },
@@ -167,7 +167,7 @@ fn ecore_check<R, D>(c: ECore<R, D>) → Bool { both(ecore_clash(c.problem, c.as
 
 fn ecore_accept<R, D>(c: ECore<R, D>) → Option<ECore<R, D>> { choose(ecore_check(c), Some(c), None) }
 
-fn ecore_candidate<R, D>(p: EProblem<R, D>) → ECore<R, D> { MkECore(p, ecore_shrink(p, Nil, p.facts)) }
+fn ecore_candidate<R, D>(p: EProblem<R, D>) → ECore<R, D> { ECore::mk(p, ecore_shrink(p, Nil, p.facts)) }
 
 fn eproblem_solve<R, D>(p: EProblem<R, D>) → Option<ECore<R, D>> { ecore_accept(ecore_candidate(p)) }
 
@@ -202,6 +202,6 @@ theorem minimal_conflict_sound<R, D>(candidate: Option<ECore<R, D>>, c: ECore<R,
 }
 
 // An induced application edge is not a second explanation of its premise.
-theorem rewrite_facts_sample(): rewrite_facts([MkEEdge(0, 1, EGiven(7)), MkEEdge(2, 3, ECong)]) == [MkUfEdge(0, 1, 7)] = Refl();
+theorem rewrite_facts_sample(): rewrite_facts([EEdge::mk(0, 1, EGiven(7)), EEdge::mk(2, 3, ECong)]) == [UfEdge::mk(0, 1, 7)] = Refl();
 
-theorem encoded_head_arity(): encoded_head([MkEHead(3, 0, 1)], same, 3, 1) == None<Nat> = Refl();
+theorem encoded_head_arity(): encoded_head([EHead::mk(3, 0, 1)], same, 3, 1) == None<Nat> = Refl();

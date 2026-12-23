@@ -77,7 +77,7 @@ namespace Interp {
     // The held tables for `la`, by position, each with the address of its entry.
     fn tables({ n: Nat }, s: X86Machine(n), i: Fin(n), la: Bits(64)) → List<Pair<Walk, Pair<Nat, PAddr>>> {
         let c = Table::get(s.processors, i);
-        List::filterMap(|x| Option::map(|table| MkPair(x.fst, MkPair(x.snd, Walk::entryAddress(x.fst, table, la))), WalkResult::table_opt(x.fst.result)), List::zipIdx(Tlb::lookup(c.tlb, Regs::paging(c.regs), la)))
+        List::filterMap(|x| Option::map(|table| (x.fst, (x.snd, Walk::entryAddress(x.fst, table, la))), WalkResult::table_opt(x.fst.result)), List::zipIdx(Tlb::lookup(c.tlb, Regs::paging(c.regs), la)))
     }
 
     fn entry(memory: Contents, a: PAddr) → PageEntry { Contents::read(memory, 64, List::range'(a, 8)) }
@@ -220,7 +220,7 @@ namespace Interp {
     // Look at one lease, or write a byte of it.
     fn leaseUses({ n: Nat }, s: X86Machine(n), i: Fin(n), value: Nat) → List<Action(n)> {
         List::flatMap(|x| {
-            let now = List::map(|a| MkPair(a, Table::get(Memory::view(s.mem, Agent::processor(i)), a)), Bytes::loc(x.seen));
+            let now = List::map(|a| (a, Table::get(Memory::view(s.mem, Agent::processor(i)), a)), Bytes::loc(x.seen));
             {
                 let a = x.start + ((value / 256) % x.size);
                 {

@@ -306,7 +306,7 @@ struct Compiled {
 
 fn Lower → Sort { Prog → Nat → Compiled }
 
-fn emitOp(i: AsmOp, p: Prog, n: Nat) → Compiled { MkCompiled(Emit(p, None, i), n) }
+fn emitOp(i: AsmOp, p: Prog, n: Nat) → Compiled { Compiled::mk(Emit(p, None, i), n) }
 
 fn lowerSeq(a, b: Lower, p: Prog, n: Nat) → Compiled {
     let q = a(p, n);
@@ -317,19 +317,19 @@ fn lowerIf(s: Slot, a, b: Lower, p: Prog, n: Nat) → Compiled {
     let yes = a(Emit(p, None, BranchZero(s, n)), Succ(Succ(n)));
     let jump = Emit(yes.prog, None, JumpLabel(Succ(n)));
     let no = b(Emit(jump, Some(n), Mark), yes.next_lbl);
-    MkCompiled(Emit(no.prog, Some(Succ(n)), Mark), no.next_lbl)
+    Compiled::mk(Emit(no.prog, Some(Succ(n)), Mark), no.next_lbl)
 }
 
 fn lowerWhile(s: Slot, body: Lower, p: Prog, n: Nat) → Compiled {
     let head = Emit(p, Some(n), Mark);
     let loopBody = body(Emit(head, None, BranchZero(s, Succ(n))), Succ(Succ(n)));
     let back = Emit(loopBody.prog, None, JumpLabel(n));
-    MkCompiled(Emit(back, Some(Succ(n)), Mark), loopBody.next_lbl)
+    Compiled::mk(Emit(back, Some(Succ(n)), Mark), loopBody.next_lbl)
 }
 
 fn lowerCmd(c: Cmd) → Lower {
     match c {
-        CNop => |p: Prog, n: Nat| MkCompiled(p, n),
+        CNop => |p: Prog, n: Nat| Compiled::mk(p, n),
         CSeq(a, b) with (l, r) => lowerSeq(l, r),
         CIfNz(s, a, b) with (l, r) => lowerIf(s, l, r),
         CWhileNz(s, a) with (body) => lowerWhile(s, body),
@@ -358,7 +358,7 @@ fn lowerFrame(c: FCmd) → Lower {
 
 fn lowerFn(p: Prog, label, lo: Nat, enter, leave: AsmOp, body: FCmd) → Compiled {
     let r = lowerFrame(body, Emit(p, Some(label), enter), lo);
-    MkCompiled(Emit(Emit(r.prog, None, leave), None, Ret), r.next_lbl)
+    Compiled::mk(Emit(Emit(r.prog, None, leave), None, Ret), r.next_lbl)
 }
 
 fn compile_c0_fn(p: Prog, label, lo, locals: Nat, body: FCmd) → Compiled { lowerFn(p, label, lo, AllocFrame(byteOffset(locals)), FreeFrame(byteOffset(locals)), body) }
@@ -535,17 +535,17 @@ struct FitsProgram(p: Prog) {
     fits: noFills(p) == True
 }
 
-theorem compile_c0_fn_fits(p: Prog, l, n, k: Nat, b: FCmd, h: FitsProgram(p)): FitsProgram(compile_c0_fn(p, l, n, k, b).prog) { MkFitsProgram(joinBool(lowerFrameFills(b, Emit(p, Some(l), AllocFrame(byteOffset(k))), n), h.fits)) }
+theorem compile_c0_fn_fits(p: Prog, l, n, k: Nat, b: FCmd, h: FitsProgram(p)): FitsProgram(compile_c0_fn(p, l, n, k, b).prog) { FitsProgram::mk(joinBool(lowerFrameFills(b, Emit(p, Some(l), AllocFrame(byteOffset(k))), n), h.fits)) }
 
 struct SysvFit(p: Prog, l, n, k: Nat, b: FCmd, s: Slot) {
     ok: noFills(compile_sysv_fn(p, l, n, k, b, s).prog) == True
 }
 
-theorem sysvFits(p: Prog, l, n, k: Nat, b: FCmd, s: Slot, h: FitsProgram(p)): SysvFit(p, l, n, k, b, s) { MkSysvFit(joinBool(lowerFrameFills(b, Emit(p, Some(l), SysVEnter(k)), n), h.fits)) }
+theorem sysvFits(p: Prog, l, n, k: Nat, b: FCmd, s: Slot, h: FitsProgram(p)): SysvFit(p, l, n, k, b, s) { SysvFit::mk(joinBool(lowerFrameFills(b, Emit(p, Some(l), SysVEnter(k)), n), h.fits)) }
 
 theorem compile_k0_5_arena_elf_fits(p: Prog, l, n: Nat, h: FitsProgram(p)): SysvFit(p, l, n, 12, k0_5_arena_fcmd, S0) { sysvFits(p, l, n, 12, k0_5_arena_fcmd, S0, h) }
 
-theorem k0_5_arena_fits: SysvFit(Start, 0, 1, 12, k0_5_arena_fcmd, S0) { compile_k0_5_arena_elf_fits(Start, 0, 1, MkFitsProgram(Refl())) }
+theorem k0_5_arena_fits: SysvFit(Start, 0, 1, 12, k0_5_arena_fcmd, S0) { compile_k0_5_arena_elf_fits(Start, 0, 1, FitsProgram::mk(Refl())) }
 
 // Count bytes without evaluating an entire generated instruction stream.
 fn AddsBytes(f: Lower, k: Nat) → Sort { Pi(|p: Prog, n: Nat| prog_len(f(p, n).prog) == k + prog_len(p)) }
@@ -624,7 +624,7 @@ struct SysvSize(p: Prog, l, n: Nat, c: FCmd, z: Nat) {
 
 theorem sysvSize(k, x, y, z: Nat, h: x == 1 + (36 + (k + (45 + y))), g: y == z): x == z + (82 + k) = omega();
 
-theorem sysvBytes(p: Prog, l, n: Nat, c: FCmd, z: Nat, h: prog_len(p) == z): SysvSize(p, l, n, c, z) { MkSysvSize(sysvSize(fcmd_len(c), prog_len(compile_sysv_fn(p, l, n, 12, c, S0).prog), prog_len(p), z, frameBytes(p, l, n, SysVEnter(12), SysVLeave(12, S0), c), h)) }
+theorem sysvBytes(p: Prog, l, n: Nat, c: FCmd, z: Nat, h: prog_len(p) == z): SysvSize(p, l, n, c, z) { SysvSize::mk(sysvSize(fcmd_len(c), prog_len(compile_sysv_fn(p, l, n, 12, c, S0).prog), prog_len(p), z, frameBytes(p, l, n, SysVEnter(12), SysVLeave(12, S0), c), h)) }
 
 theorem prog_len_compile_k0_5_arena_elf(p: Prog, l, n, z: Nat, h: prog_len(p) == z): SysvSize(p, l, n, k0_5_arena_fcmd, z) { sysvBytes(p, l, n, k0_5_arena_fcmd, z, h) }
 
@@ -638,7 +638,7 @@ struct SysvBound(c: FCmd) {
 
 theorem smallProgram(c: FCmd, h: SysvSize(Start, 0, 1, c, 0), gap: Nat, g: (0 + (82 + fcmd_len(c))) + gap == 2147483647): SysvBound(c) {
     let eq = h.size;
-    MkSysvBound(gap, by rw(eq, g))
+    SysvBound::mk(gap, by rw(eq, g))
 }
 
 theorem k0_5_arena_prog_bound: SysvBound(k0_5_arena_fcmd) { smallProgram(k0_5_arena_fcmd, prog_len_k0_5_arena, 2147479627, Refl()) }
@@ -707,10 +707,10 @@ struct ByteSplit {
 
 fn splitByte(n: Nat) → ByteSplit {
     match n {
-        Zero => MkByteSplit(0, 0),
+        Zero => ByteSplit::mk(0, 0),
         Succ(k) with (ih) => match k0_nat_eqb(ih.low, 255) {
-            True => MkByteSplit(Succ(ih.high), 0),
-            False => MkByteSplit(ih.high, Succ(ih.low)),
+            True => ByteSplit::mk(Succ(ih.high), 0),
+            False => ByteSplit::mk(ih.high, Succ(ih.low)),
         },
     }
 }
@@ -875,7 +875,7 @@ fn sysvInit<M>(s: SysvCaller<M>, r: Slot) → Nat {
     }
 }
 
-fn sysvEnterState<M>(s: SysvCaller<M>) → SysvBodyState<M> { MkSysvBodyState(sysvInit(s), subN(s.rsp, 128), s.saved, s.ret, s.mem) }
+fn sysvEnterState<M>(s: SysvCaller<M>) → SysvBodyState<M> { SysvBodyState::mk(sysvInit(s), subN(s.rsp, 128), s.saved, s.ret, s.mem) }
 
 struct SysvResult<M> {
     rbx: Nat,
@@ -887,7 +887,7 @@ struct SysvResult<M> {
     mem: M,
 }
 
-fn sysvLeaveRet<M>(s: SysvCaller<M>, t: SysvBodyState<M>) → SysvResult<M> { MkSysvResult(s.rbx, s.rbp, t.spill, t.regs(S0), t.sp + 128 + 8, t.ret, t.mem) }
+fn sysvLeaveRet<M>(s: SysvCaller<M>, t: SysvBodyState<M>) → SysvResult<M> { SysvResult::mk(s.rbx, s.rbp, t.spill, t.regs(S0), t.sp + 128 + 8, t.ret, t.mem) }
 
 // The body contract must preserve the saved slots and the return word.
 // The compiler interface concerns just the body between the two wrappers.
@@ -951,7 +951,7 @@ theorem sysvBodyReturns<M>(sem: SysvSemantics<M>, c: FCmd, s: SysvCaller<M>, pos
     let balanced = safe.balance;
     let room = sysvReclaim(s.rsp, 128, safe.room);
     let stack: t.sp + 128 + 8 == s.rsp + 8 = sysvStackEq(t.sp, subN(s.rsp, 128), s.rsp, balanced, room);
-    MkSysvReturns(sysvFits(Start, 0, 1, 12, c, S0, MkFitsProgram(Refl())), bound, lowerFrame(c, sysvEntry, 1).prog, Refl(), t, sem.lower(sysvEntry, 1, fuel, c, sysvEnterState(s), t, step), sysvLeaveRet(s, t), Refl(), Refl(), Refl(), safe.saved, stack, safe.address, Refl(), ok)
+    SysvReturns::mk(sysvFits(Start, 0, 1, 12, c, S0, FitsProgram::mk(Refl())), bound, lowerFrame(c, sysvEntry, 1).prog, Refl(), t, sem.lower(sysvEntry, 1, fuel, c, sysvEnterState(s), t, step), sysvLeaveRet(s, t), Refl(), Refl(), Refl(), safe.saved, stack, safe.address, Refl(), ok)
 }
 
 // Compile an arbitrary no-call high-level step with its return expression.

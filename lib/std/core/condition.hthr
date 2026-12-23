@@ -3,13 +3,13 @@
 import self::bool;
 import std::num::nat;
 
-inst fn Nat::le_decide(implicit m: Nat, implicit n: Nat) → Decide<m <= n> { MkDecide(le_decb(m, n), leb(m, n), MkAnd(leb_reflects(m, n).yes, leb_reflects(m, n).no)) }
+inst fn Nat::le_decide(implicit m: Nat, implicit n: Nat) → Decide<m <= n> { Decide::mk(le_decb(m, n), leb(m, n), ⟨leb_reflects(m, n).yes, leb_reflects(m, n).no⟩) }
 
-inst fn Nat::eq_decide(implicit m: Nat, implicit n: Nat) → Decide::<m == n> { MkDecide(eq_dec(m, n), same(m, n), MkAnd(same_reflects(m, n).yes, same_reflects(m, n).no)) }
+inst fn Nat::eq_decide(implicit m: Nat, implicit n: Nat) → Decide::<m == n> { Decide::mk(eq_dec(m, n), same(m, n), ⟨same_reflects(m, n).yes, same_reflects(m, n).no⟩) }
 
 namespace Condition {
     // A `Bool` condition says that the bit is true.
-    fn bit(b: Bool) → Decide::<b == true> { MkDecide(Bool::eq_dec(b, true), b, MkAnd(λ e => e, λ e h => impossible_tf(J(|x: Bool, q: b == x| x == false, e, h)))) }
+    fn bit(b: Bool) → Decide::<b == true> { Decide::mk(Bool::eq_dec(b, true), b, ⟨λ e => e, λ e h => impossible_tf(J(|x: Bool, q: b == x| x == false, e, h))⟩) }
 
     fn not<P>(d: Decide<P>) → Decide<¬P> { @Decide::not_dec(P, d) }
 
@@ -37,7 +37,7 @@ namespace Condition {
 
     theorem not_both<P, Q>(d: Decide<P>, n: ¬And<P, Q>): Or<¬P, ¬Q> {
         match d.dec {
-            Inl(p) => Inr(λ q => n(MkAnd(p, q))),
+            Inl(p) => Inr(λ q => n(⟨p, q⟩)),
             Inr(no) => Inl(no)
         }
     }

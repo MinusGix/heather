@@ -27,8 +27,8 @@ fn Always<L, σ>(S: Lts(L, σ), s: σ, P: σ → Sort) → Sort { (t: σ) → Lt
 // The events of a finite run, where each step has an agent and shows an event or is silent.
 inductive Trace<σ, A, E>(S: Lts(Pair<A, Option<E>>, σ)): σ → List<Pair<A, E>> → σ → Sort {
     nil(s: σ): Trace(S, s, Nil, s),
-    event(s, t, u: σ, i: A, e: E, h: List<Pair<A, E>>, step: S(s, MkPair(i, Some(e)), t), rest: Trace(S, t, h, u)): Trace(S, s, Cons(MkPair(i, e), h), u),
-    silent(s, t, u: σ, i: A, h: List<Pair<A, E>>, step: S(s, MkPair(i, None), t), rest: Trace(S, t, h, u)): Trace(S, s, h, u)
+    event(s, t, u: σ, i: A, e: E, h: List<Pair<A, E>>, step: S(s, (i, Some(e)), t), rest: Trace(S, t, h, u)): Trace(S, s, Cons((i, e), h), u),
+    silent(s, t, u: σ, i: A, h: List<Pair<A, E>>, step: S(s, (i, None), t), rest: Trace(S, t, h, u)): Trace(S, s, h, u)
 }
 
 namespace Lts {

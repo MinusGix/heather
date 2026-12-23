@@ -16,13 +16,13 @@ theorem shrink_bound(a, b, x, y, m, n: Nat, s: y + a <= x + b, ok: b + m <= a + 
 
 theorem gap_after(a, b, x, y: Nat, s: Shrinks(a, b, x, y)): GapBound(b, a, y, x) { λ m n le ok => shrink_bound(a, b, x, y, m, n, s.right, ok) }
 
-theorem shrink_zero(a, x: Nat): Shrinks(a, a, x, x) { MkAnd::<x <= x, x + a <= x + a>(le_refl(x), le_refl(x + a)) }
+theorem shrink_zero(a, x: Nat): Shrinks(a, a, x, x) { And::mk::<x <= x, x + a <= x + a>(le_refl(x), le_refl(x + a)) }
 
 theorem shrink_advance(a, b, x, y, m, n: Nat, gap: y + a <= x + b, le: n <= m): y + n + a <= x + (b + m) { by omega }
 
 theorem shrink_step(a, b, x, y, m, n: Nat, s: Shrinks(a, b, x, y), le: n <= m): Shrinks(a, b + m, x, y + n) {
     let prev = s.right;
-    MkAnd::<x <= y + n, y + n + a <= x + (b + m)>(le_trans(x, y, y + n, s.left, le_add_l(y, n)), shrink_advance(a, b, x, y, m, n, prev, le))
+    And::mk::<x <= y + n, y + n + a <= x + (b + m)>(le_trans(x, y, y + n, s.left, le_add_l(y, n)), shrink_advance(a, b, x, y, m, n, prev, le))
 }
 
 theorem gap_zero_in(a, b, n: Nat, ok: a <= b + n): a + 0 <= b + n { by omega }

@@ -87,7 +87,7 @@ fn StackStoreFar::after<M>(store: StackStoreFar, writes: ByteWrites<M>, before: 
 
 fn StackLoadFar::after<M>(load: StackLoadFar, word: BitVec(64), before: MachineState<M>) → MachineState<M> { before with { gprs = write_gpr(load.destination, word, before.gprs), rip = advance_rip(before.rip, 8) } }
 
-fn call_near_after<M>(writes: ByteWrites<M>, displacement: BitVec(32), before: MachineState<M>) → MachineState<M> { MkMachineState(write_gpr(Rsp, push_address(before.gprs), before.gprs), before.flags, BitVec::add(advance_rip(before.rip, 5), BitVec::sign_extend(32, displacement, n := 31)), writes.store(before.memory, push_address(before.gprs), word_bytes(advance_rip(before.rip, 5)))) }
+fn call_near_after<M>(writes: ByteWrites<M>, displacement: BitVec(32), before: MachineState<M>) → MachineState<M> { MachineState::mk(write_gpr(Rsp, push_address(before.gprs), before.gprs), before.flags, BitVec::add(advance_rip(before.rip, 5), BitVec::sign_extend(32, displacement, n := 31)), writes.store(before.memory, push_address(before.gprs), word_bytes(advance_rip(before.rip, 5)))) }
 
 fn return_near_after<M>(word: BitVec(64), before: MachineState<M>) → MachineState<M> { before with { gprs = write_gpr(Rsp, advance_rip(before.gprs.rsp, 8), before.gprs), rip = word } }
 
@@ -106,7 +106,7 @@ fn StackForm::Executes<M>(form: StackForm, data: ByteReadAccess<M>, writes: Byte
     }
 }
 
-fn StackStep<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>, s, t: MachineState<M>) → Sort { ∃ form: StackForm, And<X86FetchedFrom<M>(fetch, s.memory, MkX86InstructionBytes(s.rip, StackForm::bytes(form))), StackForm::Executes(form, data, writes, s, t)> }
+fn StackStep<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>, s, t: MachineState<M>) → Sort { ∃ form: StackForm, And<X86FetchedFrom<M>(fetch, s.memory, X86InstructionBytes::mk(s.rip, StackForm::bytes(form))), StackForm::Executes(form, data, writes, s, t)> }
 
 // Two words at offsets `i` and `k` share no byte.
 fn WordsApart(i, k: Nat) → Sort { Or<(i + 8 <= k), (k + 8 <= i)> }

@@ -14,7 +14,7 @@ import x86::Std::Nat;
 namespace Vmcs {
     fn get(v: Vmcs, field: Nat) → Bits(64) { Option::getD(List::lookup(field, v.fields), bv(0, 64)) }
 
-    fn set(v: Vmcs, field: Nat, x: Bits(64)) → Vmcs { v with { fields = Cons(MkPair(field, x), List::filter(|y| bne(y.fst, field), v.fields)) } }
+    fn set(v: Vmcs, field: Nat, x: Bits(64)) → Vmcs { v with { fields = Cons((field, x), List::filter(|y| bne(y.fst, field), v.fields)) } }
 
     fn setAll(v: Vmcs, xs: VmcsFields) → Vmcs { List::foldl(|w, x| set(w, x.fst, x.snd), v, xs) }
 

@@ -7,9 +7,9 @@ struct SimpSet {
     laws: List<Nat>
 }
 
-fn simp_set(name: Nat, laws: List<Nat>) → SimpSet { MkSimpSet(name, Nil, laws) }
+fn simp_set(name: Nat, laws: List<Nat>) → SimpSet { SimpSet::mk(name, Nil, laws) }
 
-fn simp_default(name, ty: Nat, laws: List<Nat>) → SimpSet { MkSimpSet(name, [ty], laws) }
+fn simp_default(name, ty: Nat, laws: List<Nat>) → SimpSet { SimpSet::mk(name, [ty], laws) }
 
 // 4 = Nat::arith, 0 = name_of(Nat)
 fn simp_nat_arith() → SimpSet {

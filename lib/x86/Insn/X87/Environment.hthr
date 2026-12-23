@@ -78,7 +78,7 @@ namespace Environment {
 
     fn touchX87(layout: X87Layout, registers: Nat, a: Address, kind: AccessKind) → Sem(Unit) {
         let size = X87Layout::bytes(layout, registers);
-        Area::touchSmallArea(a, kind, size, [MkPair(0, X87Layout::bits(layout) / 8), MkPair(size - 1, 1)])
+        Area::touchSmallArea(a, kind, size, [(0, X87Layout::bits(layout) / 8), (size - 1, 1)])
     }
 
     fn saveX87(layout: X87Layout, registers: Nat, a: Address) → Sem(Unit) {

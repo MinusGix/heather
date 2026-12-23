@@ -152,50 +152,50 @@ namespace Interp {
 
     fn lookUpForGuest(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, c: Processor, x: Oracle, q: Lookup) → Option<Pair<Translation, Pair<ProcessorEvent, Processor>>> {
         let y <- GuestTlb::translate(p, cpu, isRam, Regs::paging(c.regs), c.guestTlb, x.entry, q, x.lookup);
-        Option::pure(MkPair(y.snd.fst, MkPair(ProcessorEvent::ofTranslation(y.fst), c with { guestTlb = y.snd.snd })))
+        Option::pure((y.snd.fst, (ProcessorEvent::ofTranslation(y.fst), c with { guestTlb = y.snd.snd })))
     }
 
     fn answer(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, c: Processor, x: Oracle, q: Req) → Option<Pair<Req::Ans(q), Pair<ProcessorEvent, Processor>>> {
         match q {
-            any(bound) => Paging::guardThen(ble(x.number, bound), MkPair(x.number, MkPair(ProcessorEvent::tau, c))),
-            choice(d) => Paging::guardThen(Policy::admits(p(d), x.flag), MkPair(x.flag, MkPair(ProcessorEvent::tau, c))),
+            any(bound) => Paging::guardThen(ble(x.number, bound), (x.number, (ProcessorEvent::tau, c))),
+            choice(d) => Paging::guardThen(Policy::admits(p(d), x.flag), (x.flag, (ProcessorEvent::tau, c))),
             translate(la, acc) => if Virt::inGuest(c.regs.virt) { lookUpForGuest(p, cpu, isRam, c, x, Lookup::linear(la, acc)) } else {
                 let y <- Tlb::translate(p, cpu, isRam, Regs::paging(c.regs), la, acc, c.tlb, x.entry, x.lookup);
-                Option::pure(MkPair(y.snd.fst, MkPair(ProcessorEvent::ofTranslation(y.fst), c with { tlb = y.snd.snd })))
+                Option::pure((y.snd.fst, (ProcessorEvent::ofTranslation(y.fst), c with { tlb = y.snd.snd })))
             },
-            fetch(loc) => Some(MkPair(x.code, MkPair(ProcessorEvent::memory(MemEvent::fetch(loc, x.code)), c))),
+            fetch(loc) => Some((x.code, (ProcessorEvent::memory(MemEvent::fetch(loc, x.code)), c))),
             load(loc) => {
                 let v = Bits::ofNat(8 * List::length(loc), x.number);
-                Some(MkPair(v, MkPair(ProcessorEvent::memory(MemEvent::load(Loc::place(loc, v))), c)))
+                Some((v, (ProcessorEvent::memory(MemEvent::load(Loc::place(loc, v))), c)))
             },
-            store(kind, bytes) => Some(MkPair((), MkPair(ProcessorEvent::memory(MemEvent::store(kind, bytes)), c))),
+            store(kind, bytes) => Some(((), (ProcessorEvent::memory(MemEvent::store(kind, bytes)), c))),
             rmw(who, loc, f) => {
                 let old = Bits::ofNat(8 * List::length(loc), x.number);
-                Some(MkPair(old, MkPair(ProcessorEvent::memory(MemEvent::rmw(who, Loc::change(loc, old, f(old)))), c)))
+                Some((old, (ProcessorEvent::memory(MemEvent::rmw(who, Loc::change(loc, old, f(old)))), c)))
             },
-            fence(f) => Some(MkPair((), MkPair(ProcessorEvent::memory(MemEvent::fence(f)), c))),
-            persist(f) => Some(MkPair((), MkPair(ProcessorEvent::tau, c with { regs = f(c.regs) }))),
+            fence(f) => Some(((), (ProcessorEvent::memory(MemEvent::fence(f)), c))),
+            persist(f) => Some(((), (ProcessorEvent::tau, c with { regs = f(c.regs) }))),
             translatePhysical(a, kind) => lookUpForGuest(p, cpu, isRam, c, x, Lookup::physical(a, kind)),
-            virt(q) => Some(MkPair(Processor::answerVirt(c, isRam, q), MkPair(ProcessorEvent::tau, c))),
-            changeTlb(v) => Some(MkPair((), MkPair(ProcessorEvent::tau, Processor::changeTlb(c, v)))),
-            readApic => Some(MkPair(c.apic, MkPair(ProcessorEvent::tau, c))),
-            writeApic(f) => Some(MkPair((), MkPair(ProcessorEvent::tau, c with { apic = f(c.apic) }))),
-            platform(q) => Some(MkPair(platformAnswer(x, q), MkPair(ProcessorEvent::platform(q, platformAnswer(x, q)), c)))
+            virt(q) => Some((Processor::answerVirt(c, isRam, q), (ProcessorEvent::tau, c))),
+            changeTlb(v) => Some(((), (ProcessorEvent::tau, Processor::changeTlb(c, v)))),
+            readApic => Some((c.apic, (ProcessorEvent::tau, c))),
+            writeApic(f) => Some(((), (ProcessorEvent::tau, c with { apic = f(c.apic) }))),
+            platform(q) => Some((platformAnswer(x, q), (ProcessorEvent::platform(q, platformAnswer(x, q)), c)))
         }
     }
 
     fn execute(isa: Isa, p: Profile, cpu: CpuModel, isRam: PAddr → Bool, c: Processor, x: Oracle, x': Status) → Option<Pair<ProcessorEvent, Processor>> {
         match x' {
-            ready => Some(MkPair(ProcessorEvent::tau, Processor::enter(c, isa, cpu, EntryPoint::instruction))),
-            stopped(waiting(_)) => Some(MkPair(ProcessorEvent::tau, c with { status = Status::ready })),
-            running(entry, ret(r)) => Some(MkPair(ProcessorEvent::commit(entry, r), c with { regs = r, status = Status::ready })),
-            running(entry, exit(stop(s))) => Some(MkPair(ProcessorEvent::commit(entry, c.regs), c with { status = Status::stopped(s) })),
-            running(entry, exit(resume)) => Some(MkPair(ProcessorEvent::commit(entry, c.regs), c with { status = Status::ready, readAhead = None })),
-            running(_, exit(raise(e))) => Some(MkPair(raise(e), Processor::enter(c with { readAhead = None }, isa, cpu, EntryPoint::exception(e)))),
+            ready => Some((ProcessorEvent::tau, Processor::enter(c, isa, cpu, EntryPoint::instruction))),
+            stopped(waiting(_)) => Some((ProcessorEvent::tau, c with { status = Status::ready })),
+            running(entry, ret(r)) => Some((ProcessorEvent::commit(entry, r), c with { regs = r, status = Status::ready })),
+            running(entry, exit(stop(s))) => Some((ProcessorEvent::commit(entry, c.regs), c with { status = Status::stopped(s) })),
+            running(entry, exit(resume)) => Some((ProcessorEvent::commit(entry, c.regs), c with { status = Status::ready, readAhead = None })),
+            running(_, exit(raise(e))) => Some((raise(e), Processor::enter(c with { readAhead = None }, isa, cpu, EntryPoint::exception(e)))),
             running(entry, ask(q, k)) => {
                 let y <- answer(p, cpu, isRam, c, x, q);
                 let ahead = Option::bind(c.readAhead, |z| ReadAhead::after(z, Regs::paging(c.regs), ProcessorEvent::isWalkUpdate(y.snd.fst), q));
-                Option::pure(MkPair(y.snd.fst, y.snd.snd with { status = Status::running(entry, k(y.fst)), readAhead = ahead }))
+                Option::pure((y.snd.fst, y.snd.snd with { status = Status::running(entry, k(y.fst)), readAhead = ahead }))
             },
             _ => None
         }
@@ -203,7 +203,7 @@ namespace Interp {
 
     fn translating(x: Status) → Option<Pair<Bits(64), Access>> {
         match x {
-            running(_, ask(translate(la, acc), _)) => Some(MkPair(la, acc)),
+            running(_, ask(translate(la, acc), _)) => Some((la, acc)),
             _ => None
         }
     }
@@ -217,7 +217,7 @@ namespace Interp {
 
     fn answeredEarly(x: ReadAhead, y: Status) → Option<Pair<MemEvent, Status>> {
         match y {
-            running(entry, ask(q, k)) => Option::map(|y| MkPair(y.snd, Status::running(entry, k(y.fst))), ReadAhead::answer(x, q)),
+            running(entry, ask(q, k)) => Option::map(|y| (y.snd, Status::running(entry, k(y.fst))), ReadAhead::answer(x, q)),
             _ => None
         }
     }
@@ -227,42 +227,42 @@ namespace Interp {
             execute(x) => execute(isa, p, cpu, isRam, c, x, c.status),
             interrupt(a) => {
                 let y <- Paging::accept(p, c.regs, c.apic, a);
-                Paging::guardThen(Status::accepts(c.status, y.fst), MkPair(ProcessorEvent::interrupt(y.fst), Processor::enter(c with { apic = y.snd, readAhead = None }, isa, cpu, EntryPoint::accepted(y.fst, Status::stop_opt(c.status)))))
+                Paging::guardThen(Status::accepts(c.status, y.fst), (ProcessorEvent::interrupt(y.fst), Processor::enter(c with { apic = y.snd, readAhead = None }, isa, cpu, EntryPoint::accepted(y.fst, Status::stop_opt(c.status)))))
             },
-            receive(m) => Some(MkPair(ProcessorEvent::receive(m), c with { apic = Apic::receive(c.apic, m) })),
-            lose(page) => Paging::guardThen(Profile::allows(p, Choice::startupLost) && (c.apic.initPending && (! Virt::inVmxGuest(c.regs.virt))), MkPair(ProcessorEvent::receive(ApicSignal::sipi(page)), c)),
+            receive(m) => Some((ProcessorEvent::receive(m), c with { apic = Apic::receive(c.apic, m) })),
+            lose(page) => Paging::guardThen(Profile::allows(p, Choice::startupLost) && (c.apic.initPending && (! Virt::inVmxGuest(c.regs.virt))), (ProcessorEvent::receive(ApicSignal::sipi(page)), c)),
             walk(entry, a) => {
                 let y <- Tlb::fill(p, cpu, Regs::paging(c.regs), c.tlb, entry, a);
-                Paging::guardThen(! Virt::inGuest(c.regs.virt), MkPair(ProcessorEvent::speculative(y.fst), c with { tlb = y.snd }))
+                Paging::guardThen(! Virt::inGuest(c.regs.virt), (ProcessorEvent::speculative(y.fst), c with { tlb = y.snd }))
             },
             setDirty(entry, j, k) => {
                 let x <- Lookup::linear_opt((<- lookingUp(c.status)));
                 let y <- Tlb::setDirty(p, cpu, Regs::paging(c.regs), x.fst, x.snd, c.tlb, entry, j, k);
-                Paging::guardThen(! Virt::inGuest(c.regs.virt), MkPair(ProcessorEvent::speculative(y.fst), c with { tlb = y.snd, readAhead = None }))
+                Paging::guardThen(! Virt::inGuest(c.regs.virt), (ProcessorEvent::speculative(y.fst), c with { tlb = y.snd, readAhead = None }))
             },
             readAhead(a) => {
                 let x <- translating(c.status);
                 let y <- ReadAhead::step(p, cpu, isRam, Regs::paging(c.regs), x.fst, x.snd, c.mmu, c.readAhead, a);
-                Paging::guardThen(Profile::allows(p, Choice::loadPassesWalk), MkPair(ProcessorEvent::speculative(y.fst), c with { mmu = y.snd.fst, readAhead = Some(y.snd.snd) }))
+                Paging::guardThen(Profile::allows(p, Choice::loadPassesWalk), (ProcessorEvent::speculative(y.fst), c with { mmu = y.snd.fst, readAhead = Some(y.snd.snd) }))
             },
             answerEarly => {
                 let x <- c.readAhead;
                 let y <- answeredEarly(x, c.status);
-                Option::pure(MkPair(ProcessorEvent::early(y.fst), c with { status = y.snd, readAhead = Some(ReadAhead::pop(x)) }))
+                Option::pure((ProcessorEvent::early(y.fst), c with { status = y.snd, readAhead = Some(ReadAhead::pop(x)) }))
             },
-            evict(k) => Paging::guardThen(blt(k, List::length(c.tlb)), MkPair(ProcessorEvent::evict, c with { tlb = append(List::take(k, c.tlb), List::drop(k + 1, c.tlb)) })),
+            evict(k) => Paging::guardThen(blt(k, List::length(c.tlb)), (ProcessorEvent::evict, c with { tlb = append(List::take(k, c.tlb), List::drop(k + 1, c.tlb)) })),
             guestWalk(entry, a) => {
                 let y <- GuestTlb::fill(p, cpu, Regs::paging(c.regs), c.guestTlb, entry, a);
-                Paging::guardThen(Virt::inGuest(c.regs.virt), MkPair(ProcessorEvent::speculative(y.fst), c with { guestTlb = y.snd }))
+                Paging::guardThen(Virt::inGuest(c.regs.virt), (ProcessorEvent::speculative(y.fst), c with { guestTlb = y.snd }))
             },
             guestSetDirty(entry, a) => {
                 let y <- GuestTlb::setDirty(p, cpu, Regs::paging(c.regs), c.guestTlb, entry, (<- lookingUp(c.status)), a);
-                Paging::guardThen(Virt::inGuest(c.regs.virt), MkPair(ProcessorEvent::speculative(y.fst), c with { guestTlb = y.snd, readAhead = if GuestDirtyOracle::isNested(a) { c.readAhead } else { None } }))
+                Paging::guardThen(Virt::inGuest(c.regs.virt), (ProcessorEvent::speculative(y.fst), c with { guestTlb = y.snd, readAhead = if GuestDirtyOracle::isNested(a) { c.readAhead } else { None } }))
             },
-            evictLinear(k) => Paging::guardThen(blt(k, List::length(c.guestTlb.linear)), MkPair(ProcessorEvent::evict, c with { guestTlb = c.guestTlb with { linear = List::eraseIdx(c.guestTlb.linear, k) } })),
-            evictNested(k) => Paging::guardThen(blt(k, List::length(c.guestTlb.nested)), MkPair(ProcessorEvent::evict, c with { guestTlb = c.guestTlb with { nested = List::eraseIdx(c.guestTlb.nested, k) } })),
-            prefetch(a) => Paging::guardThen(Profile::allows(p, Choice::staleCode) && Mmu::mayHoldCode(p, isRam, Regs::paging(c.regs), c.mmu, a), MkPair(ProcessorEvent::speculative(MemEvent::prefetch(a)), c)),
-            lease(e) => { Some(MkPair(ProcessorEvent::speculative(e), (<- Processor::useLease(c, e)))) }
+            evictLinear(k) => Paging::guardThen(blt(k, List::length(c.guestTlb.linear)), (ProcessorEvent::evict, c with { guestTlb = c.guestTlb with { linear = List::eraseIdx(c.guestTlb.linear, k) } })),
+            evictNested(k) => Paging::guardThen(blt(k, List::length(c.guestTlb.nested)), (ProcessorEvent::evict, c with { guestTlb = c.guestTlb with { nested = List::eraseIdx(c.guestTlb.nested, k) } })),
+            prefetch(a) => Paging::guardThen(Profile::allows(p, Choice::staleCode) && Mmu::mayHoldCode(p, isRam, Regs::paging(c.regs), c.mmu, a), (ProcessorEvent::speculative(MemEvent::prefetch(a)), c)),
+            lease(e) => { Some((ProcessorEvent::speculative(e), (<- Processor::useLease(c, e)))) }
         }
     }
 
@@ -294,7 +294,7 @@ namespace Interp {
             platform(q, a) => { Option::pure(s with { platform = (<- servePlatform(cfg, s.platform, i, q, a)) }) },
             receive(m) => {
                 let sent = s.platform.inFlight;
-                Paging::guardThen(beq(List::get_opt(sent, k), Some(MkPair(i, m))) && Platform::mayArrive(cfg, List::take(k, sent), i, m), s with { platform = s.platform with { inFlight = append(List::take(k, sent), List::drop(k + 1, sent)) } })
+                Paging::guardThen(beq(List::get_opt(sent, k), Some((i, m))) && Platform::mayArrive(cfg, List::take(k, sent), i, m), s with { platform = s.platform with { inFlight = append(List::take(k, sent), List::drop(k + 1, sent)) } })
             }
         }
     }
@@ -313,29 +313,29 @@ namespace Interp {
             processor(i, a, k) => {
                 let y <- stepProcessor(isa, cfg.profile, cfg.cpu(i), Config::isRam(cfg), Table::get(s.processors, i), a);
                 let t <- serve(cfg, s, i, k, y.fst);
-                Option::pure(MkPair(Label::processor(i, y.fst), t with { processors = Table::set(s.processors, i, y.snd) }))
+                Option::pure((Label::processor(i, y.fst), t with { processors = Table::set(s.processors, i, y.snd) }))
             },
-            propagate(a, k) => { Option::pure(MkPair(Label::memory(a), s with { mem = (<- propagate(cfg.profile, s.mem, a, k)) })) },
-            repeatStore(a, k) => { Option::pure(MkPair(Label::memory(a), s with { mem = (<- repeatStore(cfg.profile, s.mem, a, k)) })) },
-            device(d, e) => { Option::pure(MkPair(Label::device(d, e), s with { mem = (<- serveMemory(cfg.profile, s.mem, Agent::device(d), 0, DeviceAccess::event(e))) })) },
-            deviceInterrupt(m) => Some(MkPair(Label::deviceInterrupt(m), s with { platform = Platform::post(s.platform, Platform::targets(cfg, m)) })),
-            tick(i) => Some(MkPair(Label::tick(i), s with { platform = Platform::tick(s.platform, i) })),
-            timer(i, which) => Some(MkPair(Label::timer(i, which), Machine::timerStep(s, i, which))),
+            propagate(a, k) => { Option::pure((Label::memory(a), s with { mem = (<- propagate(cfg.profile, s.mem, a, k)) })) },
+            repeatStore(a, k) => { Option::pure((Label::memory(a), s with { mem = (<- repeatStore(cfg.profile, s.mem, a, k)) })) },
+            device(d, e) => { Option::pure((Label::device(d, e), s with { mem = (<- serveMemory(cfg.profile, s.mem, Agent::device(d), 0, DeviceAccess::event(e))) })) },
+            deviceInterrupt(m) => Some((Label::deviceInterrupt(m), s with { platform = Platform::post(s.platform, Platform::targets(cfg, m)) })),
+            tick(i) => Some((Label::tick(i), s with { platform = Platform::tick(s.platform, i) })),
+            timer(i, which) => Some((Label::timer(i, which), Machine::timerStep(s, i, which))),
             shootdown(k, keepCode) => {
                 let x <- List::get_opt(s.platform.shootdowns, k);
                 let m <- shootdownPrefetch(cfg, s, x.target, keepCode);
                 let rest = append(List::take(k, s.platform.shootdowns), List::drop(k + 1, s.platform.shootdowns));
-                Paging::guardThen((! Status::asking(Table::get(s.processors, x.target).status)) && shootdownOrdered(cfg, s, x, x.issuer) && shootdownOrdered(cfg, s, x, x.target), MkPair(Label::shootdown(x), Machine::shootdown(s with { mem = m }, x, rest)))
+                Paging::guardThen((! Status::asking(Table::get(s.processors, x.target).status)) && shootdownOrdered(cfg, s, x, x.issuer) && shootdownOrdered(cfg, s, x, x.target), (Label::shootdown(x), Machine::shootdown(s with { mem = m }, x, rest)))
             },
             skipShootdown(k) => {
                 let x <- List::get_opt(s.platform.shootdowns, k);
                 let rest = append(List::take(k, s.platform.shootdowns), List::drop(k + 1, s.platform.shootdowns));
-                Paging::guardThen(Profile::allows(cfg.profile, Processor::skippedUnder(Table::get(s.processors, x.target), x.request)) && Processor::bystander(Table::get(s.processors, x.target), x) && shootdownOrdered(cfg, s, x, x.issuer), MkPair(Label::shootdown(x), s with { platform = s.platform with { shootdowns = rest } }))
+                Paging::guardThen(Profile::allows(cfg.profile, Processor::skippedUnder(Table::get(s.processors, x.target), x.request)) && Processor::bystander(Table::get(s.processors, x.target), x) && shootdownOrdered(cfg, s, x, x.issuer), (Label::shootdown(x), s with { platform = s.platform with { shootdowns = rest } }))
             },
             splitShootdown(k) => {
                 let x <- List::get_opt(s.platform.shootdowns, k);
                 let rest = append(List::take(k, s.platform.shootdowns), List::drop(k + 1, s.platform.shootdowns));
-                Paging::guardThen(Profile::allows(cfg.profile, Choice::invlpgbSplits) && (! x.expired) && shootdownOrdered(cfg, s, x, x.issuer), MkPair(Label::shootdown(x), Machine::splitShootdown(s, x, rest)))
+                Paging::guardThen(Profile::allows(cfg.profile, Choice::invlpgbSplits) && (! x.expired) && shootdownOrdered(cfg, s, x, x.issuer), (Label::shootdown(x), Machine::splitShootdown(s, x, rest)))
             }
         }
     }

@@ -58,7 +58,7 @@ namespace NestedFault {
 
     fn pageBits(advanced: Bool, y: GuestAccessKind) → Sem(Bits(3)) {
         match y {
-            page(user, writable, executable) => if advanced { Sem::pure(Bits::ofFlags(3, [MkPair(0, user), MkPair(1, writable), MkPair(2, ! executable)])) } else { Sem::anyBits(3) },
+            page(user, writable, executable) => if advanced { Sem::pure(Bits::ofFlags(3, [(0, user), (1, writable), (2, ! executable)])) } else { Sem::anyBits(3) },
             largePage => Sem::anyBits(3),
             table => Sem::anyBits(3),
             direct => Sem::anyBits(3)
@@ -85,6 +85,6 @@ namespace NestedFault {
         let writable <- if Access::isFetch(acc) && f.shadow { Sem::anyOf(true, [f.writable]) } else { Sem::pure(f.writable) };
         let page <- pageBits(Bits::bit(supported, EptCapability::advancedReports), f.target.purpose);
         let known = bne(f.target.purpose, GuestAccessKind::direct);
-        Sem::pure(Bits::splice(Bits::ofFlags(64, [MkPair(0, read), MkPair(1, Access::stores(acc)), MkPair(2, Access::isFetch(acc)), MkPair(3, f.readable), MkPair(4, writable), MkPair(5, f.executable), MkPair(6, user), MkPair(7, known), MkPair(8, known && (! table)), MkPair(13, Access::isShadow(acc)), MkPair(14, shadow)]), 9, page))
+        Sem::pure(Bits::splice(Bits::ofFlags(64, [(0, read), (1, Access::stores(acc)), (2, Access::isFetch(acc)), (3, f.readable), (4, writable), (5, f.executable), (6, user), (7, known), (8, known && (! table)), (13, Access::isShadow(acc)), (14, shadow)]), 9, page))
     }
 }

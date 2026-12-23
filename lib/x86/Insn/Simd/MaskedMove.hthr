@@ -53,16 +53,16 @@ namespace LaneMask {
     // Select exactly the given lanes.
     fn assign(lane: Size, lanes: List<Nat>, z: LaneMask) → Sem(Unit) {
         match z {
-            signBits(v) => VecOperand::setVec(v, Lanes::setLanes(bv(0, 512), List::map(|i| MkPair(i, Bits::allOnes(Size::bits(lane))), lanes))),
-            opmask(k) => VecMemory::writeMask(k, Bits::ofFlags(64, List::map(|i| MkPair(i, true), lanes)))
+            signBits(v) => VecOperand::setVec(v, Lanes::setLanes(bv(0, 512), List::map(|i| (i, Bits::allOnes(Size::bits(lane))), lanes))),
+            opmask(k) => VecMemory::writeMask(k, Bits::ofFlags(64, List::map(|i| (i, true), lanes)))
         }
     }
 
     // Deselect the given lanes and change nothing else.
     fn clear(lane: Size, lanes: List<Nat>, z: LaneMask) → Sem(Unit) {
         match z {
-            signBits(v) => { VecOperand::setVec(v, Lanes::setLanes((<- VecOperand::readVec(512, v)), List::map(|i| MkPair(i, bv(0, Size::bits(lane))), lanes))) },
-            opmask(k) => { VecMemory::writeMask(k, (<- VecMemory::readMask(k)) & (BitVec::complement(Bits::ofFlags(64, List::map(|i| MkPair(i, true), lanes))))) }
+            signBits(v) => { VecOperand::setVec(v, Lanes::setLanes((<- VecOperand::readVec(512, v)), List::map(|i| (i, bv(0, Size::bits(lane))), lanes))) },
+            opmask(k) => { VecMemory::writeMask(k, (<- VecMemory::readMask(k)) & (BitVec::complement(Bits::ofFlags(64, List::map(|i| (i, true), lanes))))) }
         }
     }
 }
@@ -156,8 +156,8 @@ namespace MaskedMove {
     fn firstFault<α>(x: List<Pair<Nat, Sum<Exception, α>>>) → Option<Exception> {
         match x {
             Nil => None,
-            Cons(MkPair(_, inl(e)), _) => Some(e),
-            Cons(MkPair(_, inr(_)), rest) => firstFault(rest)
+            Cons((_, inl(e)), _) => Some(e),
+            Cons((_, inr(_)), rest) => firstFault(rest)
         }
     }
 
@@ -166,8 +166,8 @@ namespace MaskedMove {
             Nil => Sem::pure(Nil),
             Cons(i, rest) => {
                 match (<- Sem::attempt(f(i))) {
-                    inl(e) => Sem::pure([MkPair(i, Sum::inl(e))]),
-                    inr(x) => { Sem::pure(Cons(MkPair(i, Sum::inr(x)), (<- untilFault(f, rest)))) }
+                    inl(e) => Sem::pure([(i, Sum::inl(e))]),
+                    inr(x) => { Sem::pure(Cons((i, Sum::inr(x)), (<- untilFault(f, rest)))) }
                 }
             }
         }
@@ -194,11 +194,11 @@ namespace MaskedMove {
     fn completed<α>(faulted: Bool, y: List<Pair<Nat, Sum<Exception, α>>>) → Sem(List<Pair<Nat, α>>) {
         match y {
             Nil => Sem::pure(Nil),
-            Cons(MkPair(_, inl(_)), rest) => completed(true, rest),
-            Cons(MkPair(i, inr(a)), rest) => {
+            Cons((_, inl(_)), rest) => completed(true, rest),
+            Cons((i, inr(a)), rest) => {
                 let keep <- if faulted { Sem::shows(Choice::laterFaultFirst) } else { Sem::pure(true) };
                 let others <- completed(faulted, rest);
-                Sem::pure(if keep { Cons(MkPair(i, a), others) } else { others })
+                Sem::pure(if keep { Cons((i, a), others) } else { others })
             }
         }
     }
@@ -327,7 +327,7 @@ namespace MaskedMove {
     fn settled(lane: Size, done: List<Nat>, waiting: List<Bits(64)>, u: List<Pair<Nat, Bits(64)>>) → List<Nat> {
         match u {
             Nil => Nil,
-            Cons(MkPair(i, a), rest) => match List::contains(done, i) && List::all(waiting, |b| apart(lane, [a, b])) {
+            Cons((i, a), rest) => match List::contains(done, i) && List::all(waiting, |b| apart(lane, [a, b])) {
                 true => Cons(i, settled(lane, done, waiting, rest)),
                 false => settled(lane, done, Cons(a, waiting), rest)
             }
@@ -352,7 +352,7 @@ namespace MaskedMove {
             <- Sem::when(late, storeScattered(x, [s]));
             Sem::pure(s)
         }, lanes);
-        let stored = List::filterMap(|r| Option::map(|s| MkPair(r.fst, s), Sum::getRight_opt(r.snd)), results);
+        let stored = List::filterMap(|r| Option::map(|s| (r.fst, s), Sum::getRight_opt(r.snd)), results);
         let finished <- if late { Sem::pure(stored) } else { completed(false, results) };
         <- Sem::when(! late, storeScattered(x, List::map(|y| y.snd, finished)));
         let counted <- countedLanes(shape.lane, List::map(|y| y.fst, finished), List::zip(lanes, offsets));

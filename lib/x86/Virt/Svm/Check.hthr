@@ -45,7 +45,7 @@ namespace Vmcb {
     fn span(first, count: Nat) → Bits(64) { Masks::bitsBelow(count) << first }
 
     // Encryption, reserved controls of nested paging, and virtual sampling and counters.
-    fn unmodelled(c: CpuModel) → Vmcb { Vmcb::setWords(bv(0, 16384), [MkPair(Vmcb::nestedControl, span(8, 3) | span(12, 52) | CpuModel::bitsFor(c, [MkPair(1, Feature::sev), MkPair(2, Feature::sevEs), MkPair(5, Feature::transparentEncryption)])), MkPair(Vmcb::virtEnables, CpuModel::bitsFor(c, [MkPair(2, Feature::ibsVirt), MkPair(3, Feature::pmcVirt)]))]) }
+    fn unmodelled(c: CpuModel) → Vmcb { Vmcb::setWords(bv(0, 16384), [(Vmcb::nestedControl, span(8, 3) | span(12, 52) | CpuModel::bitsFor(c, [(1, Feature::sev), (2, Feature::sevEs), (5, Feature::transparentEncryption)])), (Vmcb::virtEnables, CpuModel::bitsFor(c, [(2, Feature::ibsVirt), (3, Feature::pmcVirt)]))]) }
 
     // If the count is a power of two, higher bits are taken as reserved.
     fn asidBits(c: CpuModel) → Bits(32) {
@@ -54,12 +54,12 @@ namespace Vmcb {
     }
 
     // The words of controls that have reserved bits, with the bits that are defined.
-    fn partlyDefined(c: CpuModel) → List<Pair<Nat, Bits(64)>> { [MkPair(Vmcb::exceptionIntercepts, BitVec::complement(Masks::bitsAt([2, 9]))), MkPair(Vmcb::svmIntercepts, span(0, 15) | span(32, if CpuModel::has(c, Feature::invlpgb) { 4 } else { 5 }) | CpuModel::bitsFor(c, [MkPair(36, Feature::tlbiControl), MkPair(37, Feature::busLockThreshold), MkPair(38, Feature::idleHltIntercept)])), MkPair(Vmcb::pauseFilter, bitsIf(CpuModel::has(c, Feature::pauseFilter), span(48, 16)) | bitsIf(CpuModel::has(c, Feature::pauseThreshold), span(32, 16))), MkPair(Vmcb::asid, Bits::zext(64, asidBits(c)) | span(32, 8) | CpuModel::bitsFor(c, [MkPair(40, Feature::eraps), MkPair(41, Feature::eraps)])), MkPair(Vmcb::intControl, span(0, 4) | span(16, 4) | span(32, 8) | Masks::bitsAt([Vmcb::vIrq, Vmcb::vIgnTpr, Vmcb::vIntrMasking]) | CpuModel::bitsFor(c, [MkPair(Vmcb::vGif, Feature::vgif), MkPair(Vmcb::vGifEnable, Feature::vgif), MkPair(Vmcb::vNmi, Feature::vnmi), MkPair(Vmcb::vNmiMask, Feature::vnmi), MkPair(Vmcb::vNmiEnable, Feature::vnmi), MkPair(Vmcb::x2AvicEnable, Feature::x2avic), MkPair(Vmcb::avicEnable, Feature::avic)])), MkPair(Vmcb::interruptShadow, span(0, 2)), MkPair(Vmcb::nestedControl, CpuModel::bitsFor(c, [MkPair(Vmcb::npEnable, Feature::nestedPaging), MkPair(Vmcb::gmetEnable, Feature::gmet), MkPair(Vmcb::sssEnable, Feature::sssCheck), MkPair(Vmcb::rogptEnable, Feature::rogpt), MkPair(Vmcb::tlbiEnable, Feature::tlbiControl), MkPair(Vmcb::pmlEnable, Feature::pml)])), MkPair(Vmcb::eventInj, BitVec::complement(span(12, 19))), MkPair(Vmcb::virtEnables, CpuModel::bitsFor(c, [MkPair(0, Feature::lbrVirt), MkPair(1, Feature::vmsaveVirt)])), MkPair(Vmcb::cleanBits, BitVec::complement(Masks::high32)), MkPair(Vmcb::pmlIndex, span(0, 16)), MkPair(Vmcb::vmsaPointer, span(12, 40)), MkPair(Vmcb::vmgexitCpl, span(0, 8)), MkPair(Vmcb::busLocks, span(0, 16)), MkPair(Vmcb::updateIrr - 4, Masks::bitsAt([32])), MkPair(Vmcb::allowedSevFeatures, BitVec::complement(Masks::bitsAt([62]))), MkPair(Vmcb::guestSevFeatures, span(0, 62)), MkPair(Save::specCtrl, BitVec::complement(bitsIf(CpuModel::has(c, Feature::specCtrlVirt), BitVec::complement(CpuModel::bitsFor(c, AmdMsr::specCtrlBits)))))] }
+    fn partlyDefined(c: CpuModel) → List<Pair<Nat, Bits(64)>> { [(Vmcb::exceptionIntercepts, BitVec::complement(Masks::bitsAt([2, 9]))), (Vmcb::svmIntercepts, span(0, 15) | span(32, if CpuModel::has(c, Feature::invlpgb) { 4 } else { 5 }) | CpuModel::bitsFor(c, [(36, Feature::tlbiControl), (37, Feature::busLockThreshold), (38, Feature::idleHltIntercept)])), (Vmcb::pauseFilter, bitsIf(CpuModel::has(c, Feature::pauseFilter), span(48, 16)) | bitsIf(CpuModel::has(c, Feature::pauseThreshold), span(32, 16))), (Vmcb::asid, Bits::zext(64, asidBits(c)) | span(32, 8) | CpuModel::bitsFor(c, [(40, Feature::eraps), (41, Feature::eraps)])), (Vmcb::intControl, span(0, 4) | span(16, 4) | span(32, 8) | Masks::bitsAt([Vmcb::vIrq, Vmcb::vIgnTpr, Vmcb::vIntrMasking]) | CpuModel::bitsFor(c, [(Vmcb::vGif, Feature::vgif), (Vmcb::vGifEnable, Feature::vgif), (Vmcb::vNmi, Feature::vnmi), (Vmcb::vNmiMask, Feature::vnmi), (Vmcb::vNmiEnable, Feature::vnmi), (Vmcb::x2AvicEnable, Feature::x2avic), (Vmcb::avicEnable, Feature::avic)])), (Vmcb::interruptShadow, span(0, 2)), (Vmcb::nestedControl, CpuModel::bitsFor(c, [(Vmcb::npEnable, Feature::nestedPaging), (Vmcb::gmetEnable, Feature::gmet), (Vmcb::sssEnable, Feature::sssCheck), (Vmcb::rogptEnable, Feature::rogpt), (Vmcb::tlbiEnable, Feature::tlbiControl), (Vmcb::pmlEnable, Feature::pml)])), (Vmcb::eventInj, BitVec::complement(span(12, 19))), (Vmcb::virtEnables, CpuModel::bitsFor(c, [(0, Feature::lbrVirt), (1, Feature::vmsaveVirt)])), (Vmcb::cleanBits, BitVec::complement(Masks::high32)), (Vmcb::pmlIndex, span(0, 16)), (Vmcb::vmsaPointer, span(12, 40)), (Vmcb::vmgexitCpl, span(0, 8)), (Vmcb::busLocks, span(0, 16)), (Vmcb::updateIrr - 4, Masks::bitsAt([32])), (Vmcb::allowedSevFeatures, BitVec::complement(Masks::bitsAt([62]))), (Vmcb::guestSevFeatures, span(0, 62)), (Save::specCtrl, BitVec::complement(bitsIf(CpuModel::has(c, Feature::specCtrlVirt), BitVec::complement(CpuModel::bitsFor(c, AmdMsr::specCtrlBits)))))] }
 
     // The reserved words of Table B-1.
     fn unusedWords → List<Nat> { append(append([0x18, 0x20, 0x28, 0x30, 0xE8, 0x100, 0x128, 0x148], List::map(|x| 0x180 + (8 * x), List::range(9))), List::map(|x| 0x1D8 + (8 * x), List::range(65))) }
 
-    fn defined(c: CpuModel) → Vmcb { Vmcb::setWords(Bits::allOnes(16384), append(partlyDefined(c), List::map(|x| MkPair(x, bv(0, 64)), unusedWords))) }
+    fn defined(c: CpuModel) → Vmcb { Vmcb::setWords(Bits::allOnes(16384), append(partlyDefined(c), List::map(|x| (x, bv(0, 64)), unusedWords))) }
 
     fn knownFlushes(v: Vmcb, c: CpuModel) → Option<List<TlbFlush>> { Option::filter(|_| CpuModel::has(c, Feature::flushByAsid) || ble(Vmcb::tlbCommand(v), 1), Vmcb::flushes(v)) }
 
@@ -77,11 +77,11 @@ namespace Vmcb {
         <- Fault::stuckUnless(beq(raw & unmodelled(c), bv(0, 16384)) && (! CpuModel::has(c, Feature::fred)));
         <- Fault::stuckUnless((! Vmcb::nests(v)) || plainGuestWidth(c, (<- Sem::regs)));
         <- Fault::stuckIf((<- Sem::showsIf(Choice::oddVmcb, bne(v, raw) || Option::isNone(knownFlushes(v, c)))));
-        Sem::pure(Vmcb::fill(Vmcb::setWords(v, [MkPair(Vmcb::eventInj, Vmcb::word(raw, Vmcb::eventInj))]), [Vmcb::Slot(offset = Vmcb::intControl, bytes = 2, value = Vmcb::word(raw, Vmcb::intControl))]))
+        Sem::pure(Vmcb::fill(Vmcb::setWords(v, [(Vmcb::eventInj, Vmcb::word(raw, Vmcb::eventInj))]), [Vmcb::Slot(offset = Vmcb::intControl, bytes = 2, value = Vmcb::word(raw, Vmcb::intControl))]))
     }
 
     // The byte ranges behind each clean bit, then those that no defined bit covers.
-    fn cleanGroups → List<List<Pair<Nat, Nat>>> { [[MkPair(0, 0x18), MkPair(Vmcb::pauseFilter + 6, 2), MkPair(Vmcb::tscOffset, 8)], [MkPair(Vmcb::iopmBase, 16)], [MkPair(Vmcb::asid, 4)], [MkPair(Vmcb::intControl, 8)], [MkPair(Vmcb::nestedControl, 8), MkPair(Vmcb::nestedCr3, 8), MkPair(Save::pat, 8)], [MkPair(Save::efer, 8), MkPair(Save::cr4, 24)], [MkPair(Save::dr7, 16)], [MkPair(Save::gdtr, 16), MkPair(Save::idtr, 16)], [MkPair(Save::es, 64), MkPair(Save::cpl, 1)], [MkPair(Save::cr2, 8)], [MkPair(Save::debugCtl, 40)], List::map(|x| MkPair(x, 8), [Vmcb::apicBar, Vmcb::backingPage, Vmcb::logicalTable, Vmcb::physicalTable]), [MkPair(Save::sCet, 24)], [MkPair(Vmcb::pauseFilter, 6), MkPair(Vmcb::virtEnables, 8), MkPair(Vmcb::busLocks, 2), MkPair(Vmcb::pmlBase, 16), MkPair(Save::debugExtnCtl, 8), MkPair(Save::specCtrl, 8)]] }
+    fn cleanGroups → List<List<Pair<Nat, Nat>>> { [[(0, 0x18), (Vmcb::pauseFilter + 6, 2), (Vmcb::tscOffset, 8)], [(Vmcb::iopmBase, 16)], [(Vmcb::asid, 4)], [(Vmcb::intControl, 8)], [(Vmcb::nestedControl, 8), (Vmcb::nestedCr3, 8), (Save::pat, 8)], [(Save::efer, 8), (Save::cr4, 24)], [(Save::dr7, 16)], [(Save::gdtr, 16), (Save::idtr, 16)], [(Save::es, 64), (Save::cpl, 1)], [(Save::cr2, 8)], [(Save::debugCtl, 40)], List::map(|x| (x, 8), [Vmcb::apicBar, Vmcb::backingPage, Vmcb::logicalTable, Vmcb::physicalTable]), [(Save::sCet, 24)], [(Vmcb::pauseFilter, 6), (Vmcb::virtEnables, 8), (Vmcb::busLocks, 2), (Vmcb::pmlBase, 16), (Save::debugExtnCtl, 8), (Save::specCtrl, 8)]] }
 
     // An undefined bit, up to bit 30, is set.
     fn spareClean(v: Vmcb) → Bool { bne(Bits::field(Vmcb::word(v, Vmcb::cleanBits), 13, 18), 0) }
@@ -100,13 +100,13 @@ namespace Vmcb {
     fn matchesCache(v: Vmcb, spare: Bool, cached: Option<Vmcb>) → Bool { List::all(markedClean(v, spare), |y| Option::any(|old| leavesOut(v, y.fst) || ((! leavesOut(old, y.fst)) && beq(Bits::field(v ^ old, 8 * y.fst, 8 * y.snd), 0)), cached)) }
 
     // Where the maps of ports and MSRs end.
-    fn mapEnds(v: Vmcb) → List<Nat> { List::map(A = Pair<Nat, Nat>, |x| (Vmcb::frame(v, x.fst) + x.snd) * Address::pageBytes, [MkPair(Vmcb::iopmBase, 3), MkPair(Vmcb::msrpmBase, 2)]) }
+    fn mapEnds(v: Vmcb) → List<Nat> { List::map(A = Pair<Nat, Nat>, |x| (Vmcb::frame(v, x.fst) + x.snd) * Address::pageBytes, [(Vmcb::iopmBase, 3), (Vmcb::msrpmBase, 2)]) }
 
     fn injectsException(v: Vmcb, test: Nat → Bool) → Bool { EventWord::isOneOf(Vmcb::injected(v), [EventKind::hardwareException]) && test(Bits::toNat(EventWord::vector(Vmcb::injected(v)))) }
 
     fn lacksBits(v: Vmcb, c: CpuModel) → Bool { (! Bits::subsetOf(Vmcb::word(v, Save::cr4), Cr4::implemented(c))) || (! Bits::subsetOf(Vmcb::word(v, Save::efer), Efer::implemented(c) | Efer::unused)) || (CpuModel::has(c, Feature::cetSs) && CetMsr::lacksBits(c, Vmcb::word(v, Save::sCet))) }
 
-    fn lacksBitsBut(v: Vmcb, c: CpuModel, eferBits: List<Nat>) → Bool { lacksBits(Vmcb::setWords(v, [MkPair(Save::efer, Vmcb::word(v, Save::efer) & (BitVec::complement(Masks::bitsAt(eferBits))))]), c) }
+    fn lacksBitsBut(v: Vmcb, c: CpuModel, eferBits: List<Nat>) → Bool { lacksBits(Vmcb::setWords(v, [(Save::efer, Vmcb::word(v, Save::efer) & (BitVec::complement(Masks::bitsAt(eferBits))))]), c) }
 
     fn roots(v: Vmcb) → List<Bits(64)> { Cons(Vmcb::word(v, Save::cr3), if Vmcb::nests(v) { [Vmcb::word(v, Vmcb::nestedCr3)] } else { Nil }) }
 
@@ -155,7 +155,7 @@ namespace Vmcb {
     fn refusedForEvent(v: Vmcb, host, r: Regs) → Sem(Bool) {
         let c <- Sem::cpu;
         let bad: Vmcb → Bool = |x| illegal(x, c, host, r) || usuallyIllegal(x, c);
-        let rest = Vmcb::setWords(v, [MkPair(Vmcb::eventInj, bv(0, 64))]);
+        let rest = Vmcb::setWords(v, [(Vmcb::eventInj, bv(0, 64))]);
         if (! EventWord::valid(Vmcb::injected(v))) || bad(rest) { Sem::pure(false) } else if bad(v) && (! mayRefuse(rest, c)) { Sem::pure(true) } else { Sem::anyBool }
     }
 

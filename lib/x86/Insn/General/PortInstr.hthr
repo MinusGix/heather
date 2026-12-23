@@ -61,14 +61,14 @@ namespace Port {
     fn aligned(p: Port) → Bool { beq(Bits::toNat(p.number) % bytes(p), 0) }
 
     // The offset and width of the largest aligned parts of a misaligned access.
-    fn alignedParts(p: Port) → List<Pair<Nat, Size32Down>> { if beq(bytes(p), 2) { [MkPair(0, Size32Down::b8), MkPair(1, Size32Down::b8)] } else if Bits::bit(p.number, 0) { [MkPair(0, Size32Down::b8), MkPair(1, b16), MkPair(3, Size32Down::b8)] } else { [MkPair(0, b16), MkPair(2, b16)] } }
+    fn alignedParts(p: Port) → List<Pair<Nat, Size32Down>> { if beq(bytes(p), 2) { [(0, Size32Down::b8), (1, Size32Down::b8)] } else if Bits::bit(p.number, 0) { [(0, Size32Down::b8), (1, b16), (3, Size32Down::b8)] } else { [(0, b16), (2, b16)] } }
 
     // A misaligned access may be split, in any order. Parts past the last port wrap around or reach
     // no device. SDM 1 20.3, APM 1 3.8.2.1.
     fn parts(p: Port) → Sem(List<Pair<Nat, Port>>) {
-        let split <- Sem::anyOf([MkPair(0, p.width)], [alignedParts(p), List::map(|x| MkPair(x, Size32Down::b8), List::range(bytes(p)))]);
+        let split <- Sem::anyOf([(0, p.width)], [alignedParts(p), List::map(|x| (x, Size32Down::b8), List::range(bytes(p)))]);
         let made <- Sem::anyOf(split, [List::filter(|x| blt(Bits::toNat(p.number) + x.fst, pow(2, 16)), split)]);
-        Sem::lift(Prog::permute(List::map(|x| MkPair(x.fst, Port(number = p.number + Bits::ofNat(16, x.fst), width = x.snd)), made)))
+        Sem::lift(Prog::permute(List::map(|x| (x.fst, Port(number = p.number + Bits::ofNat(16, x.fst), width = x.snd)), made)))
     }
 
     fn readParts({ n: Nat }, v: Bits(n), y: List<Pair<Nat, Port>>) → Sem(Bits(n)) {

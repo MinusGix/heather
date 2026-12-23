@@ -33,7 +33,7 @@ struct CDWatch {
     moves: Nat,
 }
 
-fn empty_watch() → CDWatch { MkCDWatch(vacant<CDRow>, vacant<List<Nat>>, Nil, 0, 0) }
+fn empty_watch() → CDWatch { CDWatch::mk(vacant<CDRow>, vacant<List<Nat>>, Nil, 0, 0) }
 
 fn bucket(w: CDWatch, l: Nat) → List<Nat> { unwrap(w.buckets(l), Nil) }
 
@@ -44,16 +44,16 @@ fn tactic_attach(w: CDWatch, l, id: Nat) → CDWatch {
 
 fn with_pending(w: CDWatch, q: List<CDPending>) → CDWatch { w with { pending = q } }
 
-fn queue(w: CDWatch, id: Nat, u: Option<Nat>) → CDWatch { with_pending(w, Cons(MkCDPending(id, u), w.pending)) }
+fn queue(w: CDWatch, id: Nat, u: Option<Nat>) → CDWatch { with_pending(w, Cons(CDPending::mk(id, u), w.pending)) }
 
 fn write_row(w: CDWatch, id: Nat, r: CDRow, moves: Nat) → CDWatch { w with { rows = put(w.rows, id, r), moves = moves } }
 
 fn watch_insert(w: CDWatch, id: Nat, c: List<Nat>) → CDWatch {
     match c {
-        Nil => queue(write_row(w, id, MkCDRow(Nil, 0, 0), w.moves), id, None),
+        Nil => queue(write_row(w, id, CDRow::mk(Nil, 0, 0), w.moves), id, None),
         Cons(x, t) => match t {
-            Nil => queue(write_row(w, id, MkCDRow(c, x, x), w.moves), id, Some(x)),
-            Cons(y, rest) => write_row(tactic_attach(tactic_attach(w, x, id), y, id), id, MkCDRow(c, x, y), w.moves),
+            Nil => queue(write_row(w, id, CDRow::mk(c, x, x), w.moves), id, Some(x)),
+            Cons(y, rest) => write_row(tactic_attach(tactic_attach(w, x, id), y, id), id, CDRow::mk(c, x, y), w.moves),
         },
     }
 }
@@ -69,7 +69,7 @@ fn visit(w: CDWatch, a: NatMap<Bool>, dead, id: Nat) → CDWatch {
                 true => tactic_attach(w, dead, id),
                 false => match replacement(r, other, a) {
                     None => queue(tactic_attach(w, dead, id), id, Some(other)),
-                    Some(l) => write_row(tactic_attach(w, l, id), id, MkCDRow(r.lits, other, l), Succ(w.moves)),
+                    Some(l) => write_row(tactic_attach(w, l, id), id, CDRow::mk(r.lits, other, l), Succ(w.moves)),
                 },
             }
         },

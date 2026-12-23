@@ -27,12 +27,12 @@ theorem CReal::cauchy_complete(xs: Nat → CReal, hc: CReal::CauchySeq(xs)): Exi
     let a = CReal::cauchy_regular_seq(xs, hc);
     let r = CReal::cauchy_regular(xs, hc);
     let x = clim(a, r);
-    MkExists(x, |k: Nat| {
+    ⟨x, λ(k: Nat) => {
         let j = k + 1;
         let i = CReal::cauchy_index(xs, hc, j);
         let d = inv_pow2(j);
-        MkExists(i, |n: Nat, hn: i <= n| near_widen(xs(n), x, radd(d, d), inv_pow2(k), near_join(xs(n), xs(i), x, d, d, hc(j).proof(n, i, hn, le_refl(i)), near_flip(x, a(j), d, clim_near(a, r, j))), le_of_le_of_same(radd(d, d), radd(d, d), inv_pow2(k), rle_refl(radd(d, d)), inv_pow2_half(k))))
-    })
+        Exists::mk(i, |n: Nat, hn: i <= n| near_widen(xs(n), x, radd(d, d), inv_pow2(k), near_join(xs(n), xs(i), x, d, d, hc(j).proof(n, i, hn, le_refl(i)), near_flip(x, a(j), d, clim_near(a, r, j))), le_of_le_of_same(radd(d, d), radd(d, d), inv_pow2(k), rle_refl(radd(d, d)), inv_pow2_half(k))))
+    }⟩
 }
 
 theorem CReal::converges_unique(xs: Nat → CReal, x, y: CReal, hx: CReal::Converges(xs, x), hy: CReal::Converges(xs, y)): RealSame(x, y) {

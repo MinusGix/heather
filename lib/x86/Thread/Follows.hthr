@@ -69,10 +69,10 @@ fn Follows<α>(cx: Running, before, after: Bool, code: Sem(α), x: Undefined →
 
 theorem each_append<A>({ P: A → Sort }, xs, ys: List<A>, h: Each(P, append(xs, ys))): Pair<Each(P, xs), Each(P, ys)> {
     match xs generalizing (h) {
-        Nil => MkPair((), h),
+        Nil => ((), h),
         Cons(x, rest) => {
             let r = each_append(rest, ys, h.snd);
-            MkPair(MkPair(h.fst, r.fst), r.snd)
+            ((h.fst, r.fst), r.snd)
         }
     }
 }

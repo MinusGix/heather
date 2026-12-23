@@ -220,11 +220,11 @@ namespace FloatLane {
     // enables for it.
     fn fixupClass(t: FloatFormat, y: FloatValue) → Pair<Nat, List<Pair<Nat, FloatException>>> {
         match y {
-            nan(false) => MkPair(0, Nil),
-            nan(true) => MkPair(1, [MkPair(4, invalid)]),
-            infinity(true) => MkPair(4, [MkPair(5, invalid)]),
-            infinity(false) => MkPair(5, [MkPair(7, invalid)]),
-            finite(s, u) => if beq(u, 0) { MkPair(2, [MkPair(0, FloatException::zeroDivide), MkPair(1, invalid)]) } else if s { MkPair(6, [MkPair(6, invalid)]) } else if beq(u, Ieee::one(t)) { MkPair(3, [MkPair(2, FloatException::zeroDivide), MkPair(3, invalid)]) } else { MkPair(7, Nil) }
+            nan(false) => (0, Nil),
+            nan(true) => (1, [(4, invalid)]),
+            infinity(true) => (4, [(5, invalid)]),
+            infinity(false) => (5, [(7, invalid)]),
+            finite(s, u) => if beq(u, 0) { (2, [(0, FloatException::zeroDivide), (1, invalid)]) } else if s { (6, [(6, invalid)]) } else if beq(u, Ieee::one(t)) { (3, [(2, FloatException::zeroDivide), (3, invalid)]) } else { (7, Nil) }
         }
     }
 

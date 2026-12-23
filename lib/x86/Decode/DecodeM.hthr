@@ -113,15 +113,15 @@ record DecodeState {
 fn DecodeM(α: Sort) → Sort { DecodeState → Parser<Pair<α, DecodeState>> }
 
 namespace DecodeM {
-    fn pure<α>(a: α) → DecodeM(α) { |d| Parser::ret(MkPair(a, d)) }
+    fn pure<α>(a: α) → DecodeM(α) { |d| Parser::ret((a, d)) }
 
     fn bind<α, β>(m: DecodeM(α), f: α → DecodeM(β)) → DecodeM(β) { |d| Parser::bind(m(d), |x| f(x.fst, x.snd)) }
 
-    fn state → DecodeM(DecodeState) { |d| Parser::ret(MkPair(d, d)) }
+    fn state → DecodeM(DecodeState) { |d| Parser::ret((d, d)) }
 
-    fn change(f: DecodeState → DecodeState) → DecodeM(Unit) { |d| Parser::ret(MkPair((), f(d))) }
+    fn change(f: DecodeState → DecodeState) → DecodeM(Unit) { |d| Parser::ret(((), f(d))) }
 
-    fn parse<α>(p: Parser<α>) → DecodeM(α) { |d| Parser::bind(p, |a| Parser::ret(MkPair(a, d))) }
+    fn parse<α>(p: Parser<α>) → DecodeM(α) { |d| Parser::bind(p, |a| Parser::ret((a, d))) }
 
     fn invalid<α> → DecodeM(α) { parse(Parser::invalid) }
 

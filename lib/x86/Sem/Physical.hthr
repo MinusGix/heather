@@ -230,8 +230,8 @@ namespace Physical {
     // Put `x`, numbered `k`, in a group of its own or in the first of the groups after it.
     fn join<α>(alone: Bool, k: Nat, x: α, u: List<Pair<Nat, List<α>>>) → List<Pair<Nat, List<α>>> {
         match u {
-            Nil => [MkPair(k, [x])],
-            Cons(next, rest) => if alone { Cons(MkPair(k, [x]), Cons(next, rest)) } else { Cons(MkPair(k, Cons(x, next.snd)), rest) }
+            Nil => [(k, [x])],
+            Cons(next, rest) => if alone { Cons((k, [x]), Cons(next, rest)) } else { Cons((k, Cons(x, next.snd)), rest) }
         }
     }
 

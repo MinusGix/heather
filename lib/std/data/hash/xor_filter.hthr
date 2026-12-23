@@ -92,7 +92,7 @@ namespace XorFilter {
     theorem both_parts(x, y: Bool): x.and(y) == true → Pair<x == true, y == true> {
         match x {
             false => |h: false == true| impossible(h),
-            true => |h: y == true| MkPair(Refl(), h),
+            true => |h: y == true| (Refl(), h),
         }
     }
 
@@ -109,7 +109,7 @@ namespace XorFilter {
     theorem success(t, u: XorFilter, b: Bool): Bool::select(b, Some(t), None) == Some(u) → Pair<b == true, t == u> {
         match b {
             false => |p: None<XorFilter> == Some(u)| false_elim(lookup_none_ne_some(u, p)),
-            true => |p: Some(t) == Some(u)| MkPair(Refl(), lookup_some_injective(t, u, p)),
+            true => |p: Some(t) == Some(u)| (Refl(), lookup_some_injective(t, u, p)),
         }
     }
 

@@ -119,7 +119,7 @@ namespace SvmGuest {
         let closed = Virt::anyMapBit(SvmGuest::page(g, Vmcb::iopmBase), Virt::PortUse_numbers(u));
         <- Sem::when((<- Sem::par(Sem::when(early, Port::authorize(u.port)), closed)).snd, {
             <- Sem::when(! early, Port::authorize(u.port));
-            let how = Bits::ofFlags(4, [MkPair(0, u.input), MkPair(2, u.string), MkPair(3, u.repeated)]);
+            let how = Bits::ofFlags(4, [(0, u.input), (2, u.string), (3, u.repeated)]);
             let low = Bits::zext(16, BitVec::append(BitVec::append((<- portAddressing(i)), Bits::ofNat(3, Port::bytes(u.port))), how));
             exitWith(SvmExit::ioio, Some(Bits::zext(64, BitVec::append(u.port.number, low))), Some((<- Sem::regs).rip))
         });

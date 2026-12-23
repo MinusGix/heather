@@ -61,9 +61,9 @@ namespace ApicMsr {
     fn ofIndex(index: Bits(32)) → Option<ApicMsr> {
         let word = Bits::slice(index, 0, 3);
         {
-            let blocks: List<Pair<Bits(32), ApicMsr>> = [MkPair(bv(0x810, 32), ApicMsr::isr(word)), MkPair(bv(0x818, 32), ApicMsr::tmr(word)), MkPair(bv(0x820, 32), ApicMsr::irr(word)), MkPair(bv(0x850, 32), ApicMsr::lvt(LvtSource::extended(word)))];
+            let blocks: List<Pair<Bits(32), ApicMsr>> = [(bv(0x810, 32), ApicMsr::isr(word)), (bv(0x818, 32), ApicMsr::tmr(word)), (bv(0x820, 32), ApicMsr::irr(word)), (bv(0x850, 32), ApicMsr::lvt(LvtSource::extended(word)))];
             {
-                let single: List<Pair<Bits(32), ApicMsr>> = [MkPair(bv(0x1B, 32), ApicMsr::base), MkPair(bv(0x6E0, 32), ApicMsr::tscDeadline), MkPair(bv(0x802, 32), ApicMsr::id), MkPair(bv(0x803, 32), ApicMsr::version), MkPair(bv(0x808, 32), ApicMsr::tpr), MkPair(bv(0x80A, 32), ApicMsr::ppr), MkPair(bv(0x80B, 32), ApicMsr::eoi), MkPair(bv(0x80D, 32), ApicMsr::ldr), MkPair(bv(0x80F, 32), ApicMsr::svr), MkPair(bv(0x828, 32), ApicMsr::esr), MkPair(bv(0x82F, 32), ApicMsr::lvt(LvtSource::cmci)), MkPair(bv(0x830, 32), ApicMsr::icr), MkPair(bv(0x832, 32), ApicMsr::lvtTimer), MkPair(bv(0x833, 32), ApicMsr::lvt(LvtSource::thermal)), MkPair(bv(0x834, 32), ApicMsr::lvt(LvtSource::counters)), MkPair(bv(0x835, 32), ApicMsr::lvt(LvtSource::lint0)), MkPair(bv(0x836, 32), ApicMsr::lvt(LvtSource::lint1)), MkPair(bv(0x837, 32), ApicMsr::lvt(LvtSource::error)), MkPair(bv(0x838, 32), ApicMsr::initialCount), MkPair(bv(0x839, 32), ApicMsr::currentCount), MkPair(bv(0x83E, 32), ApicMsr::divConf), MkPair(bv(0x83F, 32), ApicMsr::selfIpi)];
+                let single: List<Pair<Bits(32), ApicMsr>> = [(bv(0x1B, 32), ApicMsr::base), (bv(0x6E0, 32), ApicMsr::tscDeadline), (bv(0x802, 32), ApicMsr::id), (bv(0x803, 32), ApicMsr::version), (bv(0x808, 32), ApicMsr::tpr), (bv(0x80A, 32), ApicMsr::ppr), (bv(0x80B, 32), ApicMsr::eoi), (bv(0x80D, 32), ApicMsr::ldr), (bv(0x80F, 32), ApicMsr::svr), (bv(0x828, 32), ApicMsr::esr), (bv(0x82F, 32), ApicMsr::lvt(LvtSource::cmci)), (bv(0x830, 32), ApicMsr::icr), (bv(0x832, 32), ApicMsr::lvtTimer), (bv(0x833, 32), ApicMsr::lvt(LvtSource::thermal)), (bv(0x834, 32), ApicMsr::lvt(LvtSource::counters)), (bv(0x835, 32), ApicMsr::lvt(LvtSource::lint0)), (bv(0x836, 32), ApicMsr::lvt(LvtSource::lint1)), (bv(0x837, 32), ApicMsr::lvt(LvtSource::error)), (bv(0x838, 32), ApicMsr::initialCount), (bv(0x839, 32), ApicMsr::currentCount), (bv(0x83E, 32), ApicMsr::divConf), (bv(0x83F, 32), ApicMsr::selfIpi)];
                 Option::or(List::lookup(index & (BitVec::complement(bv(7, 32))), blocks), List::lookup(index, single))
             }
         }
@@ -94,12 +94,12 @@ namespace ApicMsr {
     }
 
     // The usual address. Bit 11 says that the controller is on.
-    fn baseBits(bootstrap, x2Mode: Bool) → Bits(64) { bv(0xFEE00000, 64) | Bits::ofFlags(64, [MkPair(8, bootstrap), MkPair(10, x2Mode), MkPair(11, true)]) }
+    fn baseBits(bootstrap, x2Mode: Bool) → Bits(64) { bv(0xFEE00000, 64) | Bits::ofFlags(64, [(8, bootstrap), (10, x2Mode), (11, true)]) }
 
     // Vector, modes and status (0 to 12), level and trigger, shorthand, and destination.
     fn icrBits → Bits(64) { Masks::bitsBelow(13) | Masks::bitsAt([14, 15, 18, 19]) | Masks::high32 }
 
-    fn svrBits(a: Apic) → Bits(64) { Bits::zext(64, a.spuriousVector) | Bits::ofFlags(64, [MkPair(8, a.enabled), MkPair(9, a.focusOff), MkPair(12, a.suppressEoiBroadcast)]) }
+    fn svrBits(a: Apic) → Bits(64) { Bits::zext(64, a.spuriousVector) | Bits::ofFlags(64, [(8, a.enabled), (9, a.focusOff), (12, a.suppressEoiBroadcast)]) }
 
     // TPR may read as anything after MOV to CR8, whose old value and arrival are untracked.
     fn readTpr(a: Apic) → Sem(Bits(8)) { if (<- Sem::showsIf(Choice::tprReadPassesCr8, a.priorityMoved)) { Sem::anyBits(8) } else { Sem::pure(BitVec::append((<- Sem::regs).cr8, a.subPriority)) } }
@@ -156,7 +156,7 @@ namespace ApicMsr {
         let amd: Bits(64) → Bits(64) = |bits| if CpuModel::hasQuirk(c, Quirk::amdApic) { bits } else { bv(0, 64) };
         match reg {
             base => {
-                let unused = Masks::bitsBelow(8) | Bits::ofFlags(64, [MkPair(9, true), MkPair(10, ! CpuModel::has(c, Feature::x2apic))]);
+                let unused = Masks::bitsBelow(8) | Bits::ofFlags(64, [(9, true), (10, ! CpuModel::has(c, Feature::x2apic))]);
                 Some((Masks::bitsBelow(CpuModel::physBits(c)) | amd(Masks::bitsBelow(52))) & (BitVec::complement(unused)))
             },
             eoi => Some(bv(0, 64)),
@@ -169,7 +169,7 @@ namespace ApicMsr {
             lvt(lint1) => Some(Lvt::basicBits | Lvt::modeBits | Lvt::pinBits),
             lvt(error) => Some(Lvt::basicBits | amd(Lvt::modeBits)),
             lvt(_) => Some(Lvt::basicBits | Lvt::modeBits),
-            lvtTimer => Some(Lvt::basicBits | amd(Lvt::modeBits) | Bits::ofFlags(64, [MkPair(17, true), MkPair(18, CpuModel::has(c, Feature::tscDeadline))])),
+            lvtTimer => Some(Lvt::basicBits | amd(Lvt::modeBits) | Bits::ofFlags(64, [(17, true), (18, CpuModel::has(c, Feature::tscDeadline))])),
             initialCount => Some(Masks::bitsBelow(32)),
             divConf => Some(Masks::bitsAt([0, 1, 3])),
             tscDeadline => Some(Masks::everyBit),
@@ -180,10 +180,10 @@ namespace ApicMsr {
     // Bits that the processor's manual reserves in one place, or only for some models.
     fn doubtful(c: CpuModel, y: ApicMsr) → Bits(64) {
         match y {
-            svr => Bits::ofFlags(64, [MkPair(9, ! CpuModel::hasQuirk(c, Quirk::amdApic))]),
+            svr => Bits::ofFlags(64, [(9, ! CpuModel::hasQuirk(c, Quirk::amdApic))]),
             icr => Masks::bitsAt([12]),
-            lvt(lint0) => Bits::ofFlags(64, [MkPair(13, CpuModel::hasQuirk(c, Quirk::amdApic))]),
-            lvt(lint1) => Bits::ofFlags(64, [MkPair(13, CpuModel::hasQuirk(c, Quirk::amdApic))]),
+            lvt(lint0) => Bits::ofFlags(64, [(13, CpuModel::hasQuirk(c, Quirk::amdApic))]),
+            lvt(lint1) => Bits::ofFlags(64, [(13, CpuModel::hasQuirk(c, Quirk::amdApic))]),
             _ => bv(0, 64)
         }
     }
@@ -240,7 +240,7 @@ namespace ApicMsr {
     // and missed illegal vectors. SDM 3A 13.5.3, APM 2 16.4.6.
     fn writeEsr(a: Apic) → Sem(Unit) {
         let free <- Sem::shows(Choice::apicErrorsFree);
-        let untracked <- Masks::anyWithin(Bits::ofFlags(64, [MkPair(2, free), MkPair(3, free), MkPair(6, missedIllegal(a)), MkPair(7, free)]));
+        let untracked <- Masks::anyWithin(Bits::ofFlags(64, [(2, free), (3, free), (6, missedIllegal(a)), (7, free)]));
         Registers::writeApic(|b| b with { esr = b.newErrors | Bits::slice(untracked, 0, 8), newErrors = bv(0, 8) })
     }
 

@@ -34,19 +34,19 @@ import x86::Thread::Next;
 
 // A view with its parts side by side. It is not a record, so a `match` on it computes it.
 inductive State {
-    MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15: Bits(64), flags: Flags, rip: Linear, mem: Bytewise, kept: Kept)
+    mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15: Bits(64), flags: Flags, rip: Linear, mem: Bytewise, kept: Kept)
 }
 
 inductive Result<α> {
-    MkResult(value: α, state: State, needs: List<Need>)
+    mk(value: α, state: State, needs: List<Need>)
 }
 
 namespace State {
-    fn of(v: View) → State { MkState(v.gpr.rax, v.gpr.rcx, v.gpr.rdx, v.gpr.rbx, v.gpr.rsp, v.gpr.rbp, v.gpr.rsi, v.gpr.rdi, v.gpr.r8, v.gpr.r9, v.gpr.r10, v.gpr.r11, v.gpr.r12, v.gpr.r13, v.gpr.r14, v.gpr.r15, v.flags, v.rip, v.mem, v.kept) }
+    fn of(v: View) → State { State::mk(v.gpr.rax, v.gpr.rcx, v.gpr.rdx, v.gpr.rbx, v.gpr.rsp, v.gpr.rbp, v.gpr.rsi, v.gpr.rdi, v.gpr.r8, v.gpr.r9, v.gpr.r10, v.gpr.r11, v.gpr.r12, v.gpr.r13, v.gpr.r14, v.gpr.r15, v.flags, v.rip, v.mem, v.kept) }
 
     fn view(s: State) → View {
         match s {
-            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => MkView(MkGprs(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15'), flags', rip', mem', kept')
+            State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => View::mk(Gprs::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15'), flags', rip', mem', kept')
         }
     }
 
@@ -58,27 +58,27 @@ namespace Result {
         match ns {
             Nil => r,
             Cons(n, ns) => match r {
-                MkResult(a, s, ms) => MkResult(a, s, append(Cons(n, ns), ms))
+                Result::mk(a, s, ms) => Result::mk(a, s, append(Cons(n, ns), ms))
             }
         }
     }
 
     fn then<α, β>(r: Result<α>, f: α → State → Result<β>) → Result<β> {
         match r {
-            MkResult(a, s, ns) => after(ns, f(a, s))
+            Result::mk(a, s, ns) => after(ns, f(a, s))
         }
     }
 
     // The same outcome of a view.
     fn plain<α>(r: Result<α>) → Outcome<α> {
         match r {
-            MkResult(a, s, ns) => Outcome(value = a, view = State::view(s), needs = ns)
+            Result::mk(a, s, ns) => Outcome(value = a, view = State::view(s), needs = ns)
         }
     }
 
     theorem plain_after<α>(ns: List<Need>, r: Result<α>): plain(after(ns, r)) == Outcome(value = (plain(r)).value, view = (plain(r)).view, needs = append(ns, (plain(r)).needs)) {
         match r {
-            MkResult(a, s, ms) => match ns {
+            Result::mk(a, s, ms) => match ns {
                 Nil => Refl(),
                 Cons(n, ns) => Refl()
             }
@@ -89,95 +89,95 @@ namespace Result {
 fn Eager(α: Sort) → Sort { State → Result<α> }
 
 namespace Eager {
-    fn pure<α>(a: α) → Eager(α) { |s| MkResult(a, s, Nil) }
+    fn pure<α>(a: α) → Eager(α) { |s| Result::mk(a, s, Nil) }
 
     fn bind<α, β>(x: Eager(α), f: α → Eager(β)) → Eager(β) { |s| Result::then(x(s), f) }
 
-    fn need(n: Need) → Eager(Unit) { |s| MkResult((), s, [n]) }
+    fn need(n: Need) → Eager(Unit) { |s| Result::mk((), s, [n]) }
 
-    fn never<α>(a: α) → Eager(α) { |s| MkResult(a, s, [Need::never]) }
+    fn never<α>(a: α) → Eager(α) { |s| Result::mk(a, s, [Need::never]) }
 
     fn flags → Eager(Flags) {
         |s| match s {
-            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => MkResult(flags', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil)
+            State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => Result::mk(flags', State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil)
         }
     }
 
     fn setFlags(f: Flags → Flags) → Eager(Unit) {
         |s| match s {
-            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', f(flags'), rip', mem', kept'), Nil)
+            State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', f(flags'), rip', mem', kept'), Nil)
         }
     }
 
     fn rip → Eager(Linear) {
         |s| match s {
-            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => MkResult(rip', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil)
+            State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => Result::mk(rip', State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil)
         }
     }
 
     fn jump(la: Linear) → Eager(Unit) {
         |s| match s {
-            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', la, mem', kept'), [Need::lands(la)])
+            State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', la, mem', kept'), [Need::lands(la)])
         }
     }
 
     fn gpr(g: Gpr) → Eager(Bits(64)) {
         |s| match s {
-            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => match g {
-                rax => MkResult(rax', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                rcx => MkResult(rcx', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                rdx => MkResult(rdx', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                rbx => MkResult(rbx', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                rsp => MkResult(rsp', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                rbp => MkResult(rbp', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                rsi => MkResult(rsi', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                rdi => MkResult(rdi', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                r8 => MkResult(r8', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                r9 => MkResult(r9', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                r10 => MkResult(r10', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                r11 => MkResult(r11', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                r12 => MkResult(r12', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                r13 => MkResult(r13', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                r14 => MkResult(r14', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                r15 => MkResult(r15', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                _ => MkResult(bv(0, 64), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), [Need::never])
+            State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => match g {
+                rax => Result::mk(rax', State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rcx => Result::mk(rcx', State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rdx => Result::mk(rdx', State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rbx => Result::mk(rbx', State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rsp => Result::mk(rsp', State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rbp => Result::mk(rbp', State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rsi => Result::mk(rsi', State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rdi => Result::mk(rdi', State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r8 => Result::mk(r8', State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r9 => Result::mk(r9', State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r10 => Result::mk(r10', State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r11 => Result::mk(r11', State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r12 => Result::mk(r12', State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r13 => Result::mk(r13', State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r14 => Result::mk(r14', State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r15 => Result::mk(r15', State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                _ => Result::mk(bv(0, 64), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), [Need::never])
             }
         }
     }
 
     fn setGpr(g: Gpr, x: Bits(64)) → Eager(Unit) {
         |s| match s {
-            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => match g {
-                rax => MkResult((), MkState(x, rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                rcx => MkResult((), MkState(rax', x, rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                rdx => MkResult((), MkState(rax', rcx', x, rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                rbx => MkResult((), MkState(rax', rcx', rdx', x, rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                rsp => MkResult((), MkState(rax', rcx', rdx', rbx', x, rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                rbp => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', x, rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                rsi => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', x, rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                rdi => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', x, r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                r8 => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', x, r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                r9 => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', x, r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                r10 => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', x, r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                r11 => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', x, r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
-                r12 => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', x, r13', r14', r15', flags', rip', mem', kept'), Nil),
-                r13 => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', x, r14', r15', flags', rip', mem', kept'), Nil),
-                r14 => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', x, r15', flags', rip', mem', kept'), Nil),
-                r15 => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', x, flags', rip', mem', kept'), Nil),
-                _ => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), [Need::never])
+            State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => match g {
+                rax => Result::mk((), State::mk(x, rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rcx => Result::mk((), State::mk(rax', x, rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rdx => Result::mk((), State::mk(rax', rcx', x, rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rbx => Result::mk((), State::mk(rax', rcx', rdx', x, rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rsp => Result::mk((), State::mk(rax', rcx', rdx', rbx', x, rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rbp => Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', x, rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rsi => Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', rbp', x, rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rdi => Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', x, r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r8 => Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', x, r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r9 => Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', x, r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r10 => Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', x, r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r11 => Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', x, r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r12 => Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', x, r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r13 => Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', x, r14', r15', flags', rip', mem', kept'), Nil),
+                r14 => Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', x, r15', flags', rip', mem', kept'), Nil),
+                r15 => Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', x, flags', rip', mem', kept'), Nil),
+                _ => Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), [Need::never])
             }
         }
     }
 
     fn load(sz: Size, la: Linear) → Eager(Bits(Size::bits(sz))) {
         |s| match s {
-            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => MkResult(Bytewise::word(mem', Size::bits(sz), Size::bytes(sz), la), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), [Need::reads(la, Size::bytes(sz))])
+            State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => Result::mk(Bytewise::word(mem', Size::bits(sz), Size::bytes(sz), la), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), [Need::reads(la, Size::bytes(sz))])
         }
     }
 
     fn store(sz: Size, la: Linear, x: Bits(Size::bits(sz))) → Eager(Unit) {
         |s| match s {
-            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', Bytewise::write(mem', Size::bytes(sz), la, x), kept'), [Need::writes(la, Size::bytes(sz))])
+            State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', Bytewise::write(mem', Size::bytes(sz), la, x), kept'), [Need::writes(la, Size::bytes(sz))])
         }
     }
 
@@ -428,7 +428,7 @@ namespace Eager {
 
     fn next(u: Undefined, i: Instr, n: Nat) → Eager(Unit) {
         |s| match s {
-            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => run(u, i)(MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip' + bv(n, 64), mem', kept'))
+            State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => run(u, i)(State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip' + bv(n, 64), mem', kept'))
         }
     }
 }
@@ -451,20 +451,20 @@ namespace Mirrors {
             Outcome(value = b.value, view = b.view, needs = append(o.needs, b.needs))
         };
         have rest: (r: Result<α>) → Result::plain(Result::then(r, |a, s| f(a)(s))) == go(Result::plain(r)) = |r| match r {
-            MkResult(a, s, ns) => chain(Result::plain_after(ns, f(a)(s)), map_eq(|b: Outcome<β>| Outcome(value = b.value, view = b.view, needs = append(ns, b.needs)), _, _, (k(a)).at(s)))
+            Result::mk(a, s, ns) => chain(Result::plain_after(ns, f(a)(s)), map_eq(|b: Outcome<β>| Outcome(value = b.value, view = b.view, needs = append(ns, b.needs)), _, _, (k(a)).at(s)))
         };
         Mirrors(at = |s| chain(rest(x(s)), map_eq(go, _, _, h.at(s))))
     }
 
     theorem flags: Mirrors(_, Eager::flags, Act::flags) {
         Mirrors(at = |s| match s {
-            MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Refl()
+            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Refl()
         })
     }
 
     theorem setFlags(f: Flags → Flags): Mirrors(_, Eager::setFlags(f), Act::setFlags(f)) {
         Mirrors(at = |s| match s {
-            MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Refl()
+            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Refl()
         })
     }
 
@@ -472,19 +472,19 @@ namespace Mirrors {
 
     theorem rip: Mirrors(_, Eager::rip, Act::rip) {
         Mirrors(at = |s| match s {
-            MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Refl()
+            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Refl()
         })
     }
 
     theorem jump(la: Linear): Mirrors(_, Eager::jump(la), Act::jump(la)) {
         Mirrors(at = |s| match s {
-            MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Refl()
+            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Refl()
         })
     }
 
     theorem gpr(g: Gpr): Mirrors(_, Eager::gpr(g), Act::gpr(g)) {
         Mirrors(at = |s| match s {
-            MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => match g {
+            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => match g {
                 _ => Refl()
             }
         })
@@ -492,7 +492,7 @@ namespace Mirrors {
 
     theorem setGpr(g: Gpr, x: Bits(64)): Mirrors(_, Eager::setGpr(g, x), Act::setGpr(g, x)) {
         Mirrors(at = |s| match s {
-            MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => match g {
+            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => match g {
                 _ => Refl()
             }
         })
@@ -500,13 +500,13 @@ namespace Mirrors {
 
     theorem load(sz: Size, la: Linear): Mirrors(_, Eager::load(sz, la), Act::load(sz, la)) {
         Mirrors(at = |s| match s {
-            MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Refl()
+            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Refl()
         })
     }
 
     theorem store(sz: Size, la: Linear, x: Bits(Size::bits(sz))): Mirrors(_, Eager::store(sz, la, x), Act::store(sz, la, x)) {
         Mirrors(at = |s| match s {
-            MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Refl()
+            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Refl()
         })
     }
 
@@ -522,7 +522,7 @@ namespace Mirrors {
 
     theorem address(a: Address): Mirrors(_, Eager::address(a), Act::address(a)) {
         have offset: Mirrors(_, Eager::offset(a), Act::offset(a)) = match a {
-            MkAddress(seg, o, disp, size) => match size {
+            Address::mk(seg, o, disp, size) => match size {
                 b64 => bind(origin(o), |x| pure(Act::moved(x, disp))),
                 _ => never(bv(0, 64))
             }
@@ -618,7 +618,7 @@ namespace Mirrors {
 
     theorem offset(a: Address): Mirrors(_, Eager::offset(a), Act::offset(a)) {
         match a {
-            MkAddress(seg, o, disp, size) => match size {
+            Address::mk(seg, o, disp, size) => match size {
                 b64 => bind(origin(o), |x| pure(Act::moved(x, disp))),
                 _ => never(bv(0, 64))
             }
@@ -898,7 +898,7 @@ namespace Mirrors {
 
     theorem next(u: Undefined, i: Instr, n: Nat): Mirrors(_, Eager::next(u, i, n), Act::next(u, i, n)) {
         Mirrors(at = |s| match s {
-            MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => (run(u, i)).at(_)
+            State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => (run(u, i)).at(_)
         })
     }
 }

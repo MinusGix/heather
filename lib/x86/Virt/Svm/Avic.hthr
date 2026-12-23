@@ -52,7 +52,7 @@ namespace SvmGuest {
     // The highest request, and whether it is held back. A disabled controller may offer none.
     fn look(g: SvmGuest) → Sem(Pair<Option<Bits(8)>, Bool>) {
         let off <- Sem::showsIf(Choice::avicFree, ! Bits::bit((<- VirtualApic::read(apic(g), VirtualApic::svr)), 8));
-        Sem::pure(MkPair(VectorSet::highest((<- VirtualApic::vectors(apic(g), VirtualApic::irr))), off))
+        Sem::pure((VectorSet::highest((<- VirtualApic::vectors(apic(g), VirtualApic::irr))), off))
     }
 
     fn offerAbove(level: Bits(8), seen: Pair<Option<Bits(8)>, Bool>) → Sem(Option<Bits(8)>) {

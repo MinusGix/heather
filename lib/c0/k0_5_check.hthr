@@ -201,7 +201,7 @@ struct CheckSizeBound(a, b, c, d, e, f: FCmd, gap, limit: Nat) {
     bound: limit == checkSize(a, b, c, d, e, f) + gap,
 }
 
-theorem k0_5_check_size_le: CheckSizeBound(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, 66332, 131072) { @MkCheckSizeBound(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, 66332, 131072, Refl()) }
+theorem k0_5_check_size_le: CheckSizeBound(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, 66332, 131072) { @CheckSizeBound::mk(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, 66332, 131072, Refl()) }
 
 struct CheckFits(a, b, c, d, e, f: FCmd, start: Prog, lo: Nat) {
     ok: FitsProgram(checkGroup(a, b, c, d, e, f, start, lo).prog)
@@ -213,7 +213,7 @@ theorem checkGroup_fits(a, b, c, d, e, f: FCmd, start: Prog, lo: Nat, h: FitsPro
     let r2 = compile_c0_fn(r1.prog, LBL_INFER, r1.next_lbl, 12, c);
     let r3 = compile_c0_fn(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, d);
     let r4 = compile_c0_fn(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, e);
-    MkCheckFits(compile_c0_fn_fits(r4.prog, LBL_CHECK_ENV, r4.next_lbl, 12, f, compile_c0_fn_fits(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, e, compile_c0_fn_fits(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, d, compile_c0_fn_fits(r1.prog, LBL_INFER, r1.next_lbl, 12, c, compile_c0_fn_fits(r0.prog, LBL_CHECK, r0.next_lbl, 5, b, compile_c0_fn_fits(start, LBL_INFER_SORT, lo, 4, a, h)))))))
+    CheckFits::mk(compile_c0_fn_fits(r4.prog, LBL_CHECK_ENV, r4.next_lbl, 12, f, compile_c0_fn_fits(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, e, compile_c0_fn_fits(r2.prog, LBL_INFER_HI, r2.next_lbl, 15, d, compile_c0_fn_fits(r1.prog, LBL_INFER, r1.next_lbl, 12, c, compile_c0_fn_fits(r0.prog, LBL_CHECK, r0.next_lbl, 5, b, compile_c0_fn_fits(start, LBL_INFER_SORT, lo, 4, a, h)))))))
 }
 
 theorem compile_k0_5_check_fits(start: Prog, lo: Nat, h: FitsProgram(start)): CheckFits(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, start, lo) { checkGroup_fits(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, start, lo, h) }
@@ -245,7 +245,7 @@ theorem checkGroupBytes(a, b, c, d, e, f: FCmd, start: Prog, lo, base: Nat, h: p
     let h4 = c0Bytes(r3.prog, LBL_CHECK_DEPS, r3.next_lbl, 9, e, base, s3, h3);
     let s4 = s3 + (27 + fcmd_len(e));
     let h5 = c0Bytes(r4.prog, LBL_CHECK_ENV, r4.next_lbl, 12, f, base, s4, h4);
-    MkCheckBytes(h5)
+    CheckBytes::mk(h5)
 }
 
 theorem prog_len_compile_k0_5_check(start: Prog, lo, base: Nat, h: prog_len(start) == base): CheckBytes(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, start, lo, base) { checkGroupBytes(infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, start, lo, base, h) }

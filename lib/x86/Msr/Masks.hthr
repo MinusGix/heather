@@ -16,7 +16,7 @@ import x86::Std::Nat;
 
 namespace CpuModel {
     // The bits whose feature is present.
-    fn bitsFor(c: CpuModel, bits: List<Pair<Nat, Feature>>) → Bits(64) { Bits::ofFlags(64, List::map(|x| MkPair(x.fst, CpuModel::has(c, x.snd)), bits)) }
+    fn bitsFor(c: CpuModel, bits: List<Pair<Nat, Feature>>) → Bits(64) { Bits::ofFlags(64, List::map(|x| (x.fst, CpuModel::has(c, x.snd)), bits)) }
 
     // A physical address whose low `zeros` bits are clear.
     fn aligned(c: CpuModel, zeros: Nat, a: Bits(64)) → Bool { beq(Bits::field(a, 0, zeros), 0) && beq(a >> CpuModel::physBits(c), bv(0, 64)) }
@@ -35,7 +35,7 @@ namespace Masks {
 
     fn bitsBelow(n: Nat) → Bits(64) { BitVec::complement(everyBit << n) }
 
-    fn bitsAt(positions: List<Nat>) → Bits(64) { Bits::ofFlags(64, List::map(|i| MkPair(i, true), positions)) }
+    fn bitsAt(positions: List<Nat>) → Bits(64) { Bits::ofFlags(64, List::map(|i| (i, true), positions)) }
 
     fn anyWithin(bits: Bits(64)) → Sem(Bits(64)) { Sem::pure((<- Sem::anyBits(64)) & bits) }
 

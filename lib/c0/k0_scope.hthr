@@ -280,7 +280,7 @@ theorem k0_env_take_ext(env: List<Option<K0Decl>>, n: Nat): K0EnvExt(take(env, n
 
 theorem k0_has_type_ext(env, larger: K0Env, ext: K0EnvExt(env, larger), ctx: K0Ctx, e, ty: K0Expr, h: K0HasType(env, ctx, e, ty)): Derivation(larger, ctx, JHasType(e, ty)) {
     let n = h.witness;
-    MkDerivation(n, k0_valid_mono_ext(env, larger, ext, n, n, sameLe(n), ctx, JHasType(e, ty), h.proof))
+    Derivation::mk(n, k0_valid_mono_ext(env, larger, ext, n, n, sameLe(n), ctx, JHasType(e, ty), h.proof))
 }
 
 struct TypedDecl(env: K0Env, d: K0Decl) {
@@ -297,7 +297,7 @@ theorem k0_env_well_typed(env: K0Env, wf: K0EnvWF(env)): K0EnvWellTyped(env) {
     |i: Nat, d: K0Decl, get: k0_env_get(env, i) == Some(d)| {
         let p = wf(i, d, get);
         let ext = k0_env_take_ext(env, i);
-        MkTypedDecl(p.level, k0_has_type_ext(take(env, i), env, ext, Nil, d.ty, K0Sort(p.level), p.valid), |b: K0Expr, eq: d.body == Some(b)| k0_has_type_ext(take(env, i), env, ext, Nil, b, d.ty, p.body(b, eq)))
+        TypedDecl::mk(p.level, k0_has_type_ext(take(env, i), env, ext, Nil, d.ty, K0Sort(p.level), p.valid), |b: K0Expr, eq: d.body == Some(b)| k0_has_type_ext(take(env, i), env, ext, Nil, b, d.ty, p.body(b, eq)))
     }
 }
 
@@ -468,6 +468,6 @@ theorem k0_closed_of_has_type(env: K0Env, e, t: K0Expr, h: K0HasType(env, Nil, e
 theorem k0_env_closed(env: K0Env, wf: K0EnvWF(env)): K0EnvClosed(env) {
     |i: Nat, d: K0Decl, get: k0_env_get(env, i) == Some(d)| {
         let p = wf(i, d, get);
-        MkAnd(k0_closed_of_has_type(take(env, i), d.ty, K0Sort(p.level), p.valid), |b: K0Expr, eq: d.body == Some(b)| k0_closed_of_has_type(take(env, i), b, d.ty, p.body(b, eq)))
+        And::mk(k0_closed_of_has_type(take(env, i), d.ty, K0Sort(p.level), p.valid), |b: K0Expr, eq: d.body == Some(b)| k0_closed_of_has_type(take(env, i), b, d.ty, p.body(b, eq)))
     }
 }

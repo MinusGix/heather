@@ -44,6 +44,6 @@ theorem Result::fold_ok<A, E, B>(value: A, success: A → B, failure: E → B): 
 
 theorem Result::fold_err<A, E, B>(error: E, success: A → B, failure: E → B): Result::fold(Err<A, E>(error), success, failure) = failure(error) { Refl() }
 
-inst fn bind_result<E>() → Bind(λ A => Result<A, E>) { MkBind(λ A B r f => Result::and_then(r, f)) }
+inst fn bind_result<E>() → Bind(λ A => Result<A, E>) { Bind::mk(λ A B r f => Result::and_then(r, f)) }
 
-inst fn pointed_result<E>() → Pointed(λ A => Result<A, E>) { MkPointed(λ A x => Ok<A, E>(x)) }
+inst fn pointed_result<E>() → Pointed(λ A => Result<A, E>) { Pointed::mk(λ A x => Ok<A, E>(x)) }

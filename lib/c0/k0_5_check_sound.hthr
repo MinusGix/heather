@@ -19,7 +19,7 @@ fn putNat(xs: Nat → Nat, k, v, i: Nat) → Nat {
     }
 }
 
-fn setLocal(s: CheckState, k, v: Nat) → CheckState { MkCheckState(putNat(s.local, k, v), s.error) }
+fn setLocal(s: CheckState, k, v: Nat) → CheckState { CheckState::mk(putNat(s.local, k, v), s.error) }
 
 fn checkExpr(e: HExpr, s: CheckState) → Option<Nat> {
     match e {
@@ -56,7 +56,7 @@ fn runCheck(c: HCmd, calls: CheckCalls, s: CheckState) → Option<CheckState> {
         HStore(a, e) => {
             let p <- checkExpr(a, s);
             let v <- checkExpr(e, s);
-            if let True = k0_nat_eqb(p, wordPlus(s.local(0), 56)) { Some(MkCheckState(s.local, v)) } else { None }
+            if let True = k0_nat_eqb(p, wordPlus(s.local(0), 56)) { Some(CheckState::mk(s.local, v)) } else { None }
         },
         HSeq(a, b) with (first, second) => {
             let m <- first(s);
@@ -98,7 +98,7 @@ fn runCheck(c: HCmd, calls: CheckCalls, s: CheckState) → Option<CheckState> {
 
 fn checkResult(calls: CheckCalls, root, expected: Nat) → Option<CheckState> {
     let inputs = putNat(putNat(|i: Nat| 0, 1, root), 2, expected);
-    runCheck(check_hbody, calls, MkCheckState(inputs, 0))
+    runCheck(check_hbody, calls, CheckState::mk(inputs, 0))
 }
 
 theorem putSame(xs: Nat → Nat, k, v: Nat): putNat(xs, k, v, k) == v { by rw(k0_batch_eqb_refl(k)) }
@@ -133,12 +133,12 @@ struct CheckAllLocs(full, start: Prog, lo_chk: Nat) {
     loc34: CoreFnSite(full, 34, 9, 3, check_deps_hbody, HVar(6)),
     loc35: CoreFnSite(full, 35, 12, 3, check_env_hbody, HVar(11)),
     builder: HostBuilder,
-    prefix30: MkCompiled(loc30.prev, loc30.lo) == MkCompiled(start, lo_chk),
-    prefix31: MkCompiled(loc31.prev, loc31.lo) == builder.build(MkCompiled(loc30.prev, loc30.lo), 30, 4, 2, infer_sort_hbody, HVar(2)),
-    prefix32: MkCompiled(loc32.prev, loc32.lo) == builder.build(MkCompiled(loc31.prev, loc31.lo), 31, 5, 3, check_hbody, HVar(3)),
-    prefix33: MkCompiled(loc33.prev, loc33.lo) == builder.build(MkCompiled(loc32.prev, loc32.lo), 32, 12, 2, infer_hbody, HVar(3)),
-    prefix34: MkCompiled(loc34.prev, loc34.lo) == builder.build(MkCompiled(loc33.prev, loc33.lo), 33, 15, 3, infer_hi_hbody, HVar(3)),
-    prefix35: MkCompiled(loc35.prev, loc35.lo) == builder.build(MkCompiled(loc34.prev, loc34.lo), 34, 9, 3, check_deps_hbody, HVar(6)),
+    prefix30: Compiled::mk(loc30.prev, loc30.lo) == Compiled::mk(start, lo_chk),
+    prefix31: Compiled::mk(loc31.prev, loc31.lo) == builder.build(Compiled::mk(loc30.prev, loc30.lo), 30, 4, 2, infer_sort_hbody, HVar(2)),
+    prefix32: Compiled::mk(loc32.prev, loc32.lo) == builder.build(Compiled::mk(loc31.prev, loc31.lo), 31, 5, 3, check_hbody, HVar(3)),
+    prefix33: Compiled::mk(loc33.prev, loc33.lo) == builder.build(Compiled::mk(loc32.prev, loc32.lo), 32, 12, 2, infer_hbody, HVar(3)),
+    prefix34: Compiled::mk(loc34.prev, loc34.lo) == builder.build(Compiled::mk(loc33.prev, loc33.lo), 33, 15, 3, infer_hi_hbody, HVar(3)),
+    prefix35: Compiled::mk(loc35.prev, loc35.lo) == builder.build(Compiled::mk(loc34.prev, loc34.lo), 34, 9, 3, check_deps_hbody, HVar(6)),
 }
 
 // As in the conversion layer, X packages the machine inputs and return
@@ -220,11 +220,11 @@ struct CCStep<X>(full: Prog, sp, runs: Nat → Nat → X → Sort, d, n: Nat) {
     apply: Pi(|r: Nat| C0Callee::<X>(full, sp, runs, n + r, d)),
 }
 
-fn ccSelect<X>(full: Prog, sp, runs: Nat → Nat → X → Sort, d, n, m: Nat, h: Succ(n) == m, hit: C0Callee::<X>(full, sp, runs, n, d), tail: CCStep::<X>(full, sp, runs, d, m)) → CCStep::<X>(full, sp, runs, d, n) { @MkCCStep(X, full, sp, runs, d, n, ccCase(|j: Nat| C0Callee::<X>(full, sp, runs, j, d), n, m, h, hit, tail.apply)) }
+fn ccSelect<X>(full: Prog, sp, runs: Nat → Nat → X → Sort, d, n, m: Nat, h: Succ(n) == m, hit: C0Callee::<X>(full, sp, runs, n, d), tail: CCStep::<X>(full, sp, runs, d, m)) → CCStep::<X>(full, sp, runs, d, n) { @CCStep::mk(X, full, sp, runs, d, n, ccCase(|j: Nat| C0Callee::<X>(full, sp, runs, j, d), n, m, h, hit, tail.apply)) }
 
 fn cc_step_30<X>(full: Prog, core, recSpec, runs: Nat → Nat → X → Sort, sites: CCSites(full), proofs: CCProofs::<X>(full, core, recSpec, runs), d0: Nat, ih: AllCallees::<X>(full, conv_check_spec::<X>(core, recSpec), runs, d0), r: Nat) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 30 + r, Succ(d0)) {
     let sp = conv_check_spec::<X>(core, recSpec);
-    let step34 = @MkCCStep(X, full, sp, runs, Succ(d0), 34, |r34: Nat| cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 34 + r34, ccHigh(r34)));
+    let step34 = @CCStep::mk(X, full, sp, runs, Succ(d0), 34, |r34: Nat| cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 34 + r34, ccHigh(r34)));
     let found33 = mk_check_callee_infer_hi::<X>(full, sites.c.loc33.prev, sites.c.loc33.lo, sp, runs, sites.c.loc33.loc, d0, ih, proofs.body33);
     let step33 = ccSelect::<X>(full, sp, runs, Succ(d0), 33, 34, Refl(), found33, step34);
     let found32 = mk_check_callee_infer::<X>(full, sites.c.loc32.prev, sites.c.loc32.lo, sp, runs, sites.c.loc32.loc, d0, ih, proofs.body32);
@@ -237,7 +237,7 @@ fn cc_step_30<X>(full: Prog, core, recSpec, runs: Nat → Nat → X → Sort, si
 
 fn cc_step_26<X>(full: Prog, core, recSpec, runs: Nat → Nat → X → Sort, sites: CCSites(full), proofs: CCProofs::<X>(full, core, recSpec, runs), d0: Nat, ih: AllCallees::<X>(full, conv_check_spec::<X>(core, recSpec), runs, d0), r: Nat) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 26 + r, Succ(d0)) {
     let sp = conv_check_spec::<X>(core, recSpec);
-    let step30 = @MkCCStep(X, full, sp, runs, Succ(d0), 30, |r30: Nat| cc_step_30::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r30));
+    let step30 = @CCStep::mk(X, full, sp, runs, Succ(d0), 30, |r30: Nat| cc_step_30::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r30));
     let found29 = mk_conv_callee_eq_neut_hi::<X>(full, sites.v.loc29.prev, sites.v.loc29.lo, sp, runs, sites.v.loc29.loc, d0, ih, proofs.body29);
     let step29 = ccSelect::<X>(full, sp, runs, Succ(d0), 29, 30, Refl(), found29, step30);
     let found28 = mk_conv_callee_eq_neut::<X>(full, sites.v.loc28.prev, sites.v.loc28.lo, sp, runs, sites.v.loc28.loc, d0, ih, proofs.body28);
@@ -250,7 +250,7 @@ fn cc_step_26<X>(full: Prog, core, recSpec, runs: Nat → Nat → X → Sort, si
 
 fn cc_step_21<X>(full: Prog, core, recSpec, runs: Nat → Nat → X → Sort, sites: CCSites(full), proofs: CCProofs::<X>(full, core, recSpec, runs), d0: Nat, ih: AllCallees::<X>(full, conv_check_spec::<X>(core, recSpec), runs, d0), r: Nat) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 21 + r, Succ(d0)) {
     let sp = conv_check_spec::<X>(core, recSpec);
-    let step26 = @MkCCStep(X, full, sp, runs, Succ(d0), 26, |r26: Nat| cc_step_26::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r26));
+    let step26 = @CCStep::mk(X, full, sp, runs, Succ(d0), 26, |r26: Nat| cc_step_26::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r26));
     let found25 = cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 25, |a: CCActive(25)| a.used(Refl()));
     let step25 = ccSelect::<X>(full, sp, runs, Succ(d0), 25, 26, Refl(), found25, step26);
     let found24 = mk_conv_callee_reduce_eq::<X>(full, sites.v.loc24.prev, sites.v.loc24.lo, sp, runs, sites.v.loc24.loc, d0, ih, proofs.body24);
@@ -265,7 +265,7 @@ fn cc_step_21<X>(full: Prog, core, recSpec, runs: Nat → Nat → X → Sort, si
 
 fn cc_step_15<X>(full: Prog, core, recSpec, runs: Nat → Nat → X → Sort, sites: CCSites(full), proofs: CCProofs::<X>(full, core, recSpec, runs), d0: Nat, ih: AllCallees::<X>(full, conv_check_spec::<X>(core, recSpec), runs, d0), r: Nat) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 15 + r, Succ(d0)) {
     let sp = conv_check_spec::<X>(core, recSpec);
-    let step21 = @MkCCStep(X, full, sp, runs, Succ(d0), 21, |r21: Nat| cc_step_21::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r21));
+    let step21 = @CCStep::mk(X, full, sp, runs, Succ(d0), 21, |r21: Nat| cc_step_21::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r21));
     let found20 = mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 20, Succ(d0), |d: Nat, x: X, p: sp(20, d, x)| p.right, proofs.base(20, Succ(d0), hostSlack(10, 10), hostSlack(21, 0)));
     let step20 = ccSelect::<X>(full, sp, runs, Succ(d0), 20, 21, Refl(), found20, step21);
     let found19 = mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 19, Succ(d0), |d: Nat, x: X, p: sp(19, d, x)| p.right, proofs.base(19, Succ(d0), hostSlack(10, 9), hostSlack(20, 1)));
@@ -282,7 +282,7 @@ fn cc_step_15<X>(full: Prog, core, recSpec, runs: Nat → Nat → X → Sort, si
 
 fn cc_step_10<X>(full: Prog, core, recSpec, runs: Nat → Nat → X → Sort, sites: CCSites(full), proofs: CCProofs::<X>(full, core, recSpec, runs), d0: Nat, ih: AllCallees::<X>(full, conv_check_spec::<X>(core, recSpec), runs, d0), r: Nat) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 10 + r, Succ(d0)) {
     let sp = conv_check_spec::<X>(core, recSpec);
-    let step15 = @MkCCStep(X, full, sp, runs, Succ(d0), 15, |r15: Nat| cc_step_15::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r15));
+    let step15 = @CCStep::mk(X, full, sp, runs, Succ(d0), 15, |r15: Nat| cc_step_15::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r15));
     let found14 = mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 14, Succ(d0), |d: Nat, x: X, p: sp(14, d, x)| p.right, proofs.base(14, Succ(d0), hostSlack(10, 4), hostSlack(15, 6)));
     let step14 = ccSelect::<X>(full, sp, runs, Succ(d0), 14, 15, Refl(), found14, step15);
     let found13 = mk_conv_callee_core_lifted::<X>(full, sp, core, runs, 13, Succ(d0), |d: Nat, x: X, p: sp(13, d, x)| p.right, proofs.base(13, Succ(d0), hostSlack(10, 3), hostSlack(14, 7)));
@@ -297,7 +297,7 @@ fn cc_step_10<X>(full: Prog, core, recSpec, runs: Nat → Nat → X → Sort, si
 
 fn cc_step_5<X>(full: Prog, core, recSpec, runs: Nat → Nat → X → Sort, sites: CCSites(full), proofs: CCProofs::<X>(full, core, recSpec, runs), d0: Nat, ih: AllCallees::<X>(full, conv_check_spec::<X>(core, recSpec), runs, d0), r: Nat) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 5 + r, Succ(d0)) {
     let sp = conv_check_spec::<X>(core, recSpec);
-    let step10 = @MkCCStep(X, full, sp, runs, Succ(d0), 10, |r10: Nat| cc_step_10::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r10));
+    let step10 = @CCStep::mk(X, full, sp, runs, Succ(d0), 10, |r10: Nat| cc_step_10::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r10));
     let found9 = cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 9, ccLow(9, hostSlack(10, 0)));
     let step9 = ccSelect::<X>(full, sp, runs, Succ(d0), 9, 10, Refl(), found9, step10);
     let found8 = cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 8, ccLow(8, hostSlack(9, 1)));
@@ -312,7 +312,7 @@ fn cc_step_5<X>(full: Prog, core, recSpec, runs: Nat → Nat → X → Sort, sit
 
 fn cc_step_0<X>(full: Prog, core, recSpec, runs: Nat → Nat → X → Sort, sites: CCSites(full), proofs: CCProofs::<X>(full, core, recSpec, runs), d0: Nat, ih: AllCallees::<X>(full, conv_check_spec::<X>(core, recSpec), runs, d0), r: Nat) → C0Callee::<X>(full, conv_check_spec::<X>(core, recSpec), runs, 0 + r, Succ(d0)) {
     let sp = conv_check_spec::<X>(core, recSpec);
-    let step5 = @MkCCStep(X, full, sp, runs, Succ(d0), 5, |r5: Nat| cc_step_5::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r5));
+    let step5 = @CCStep::mk(X, full, sp, runs, Succ(d0), 5, |r5: Nat| cc_step_5::<X>(full, core, recSpec, runs, sites, proofs, d0, ih, r5));
     let found4 = cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 4, ccLow(4, hostSlack(5, 5)));
     let step4 = ccSelect::<X>(full, sp, runs, Succ(d0), 4, 5, Refl(), found4, step5);
     let found3 = cc_vac_target::<X>(full, core, recSpec, runs, Succ(d0), 3, ccLow(3, hostSlack(4, 6)));
@@ -338,7 +338,7 @@ theorem conv_check_callees_le<X>(full: Prog, core, recSpec, runs: Nat → Nat �
 // Walk back over the six frame compilations. Keeping the builder
 // abstract prevents reduction of the large checker bodies in this proof.
 fn checkBuild(m: HostBuilder, start: Prog, lo: Nat) → Compiled {
-    let c30 = MkCompiled(start, lo);
+    let c30 = Compiled::mk(start, lo);
     let c31 = m.build(c30, 30, 4, 2, infer_sort_hbody, HVar(2));
     let c32 = m.build(c31, 31, 5, 3, check_hbody, HVar(3));
     let c33 = m.build(c32, 32, 12, 2, infer_hbody, HVar(3));
@@ -359,8 +359,8 @@ struct ProgAfterCheck(full, start: Prog, lo: Nat) {
 fn checkLocations(m: HostBuilder, full, start: Prog, lo: Nat, bound: EntryFits(prog_len(full), 31), pa: CheckAfter(m, full, start, lo)) → CheckAllLocs(full, start, lo) {
     let h = pa.lo_ge36;
     let v35 = pa.view;
-    let c30 = MkCompiled(start, lo);
-    let le30 = @MkHostSupply(c30, lo, sameLe(lo));
+    let c30 = Compiled::mk(start, lo);
+    let le30 = @HostSupply::mk(c30, lo, sameLe(lo));
     let c31 = m.build(c30, 30, 4, 2, infer_sort_hbody, HVar(2));
     let le31 = buildMono(m, c30, 30, 4, 2, infer_sort_hbody, HVar(2), lo, le30);
     let c32 = m.build(c31, 31, 5, 3, check_hbody, HVar(3));
@@ -382,7 +382,7 @@ fn checkLocations(m: HostBuilder, full, start: Prog, lo: Nat, bound: EntryFits(p
     let loc31 = buildSite(m, full, c31, lo, 30, 32, 31, 5, 3, check_hbody, HVar(3), bound, hostSlack(30, 1), sameLe(32), below(32, 36, lo, hostSlack(32, 4), h), le31, v31);
     let v30 = buildStep(m, full, c31, lo, 30, 32, 31, 5, 3, check_hbody, HVar(3), bound, hostSlack(30, 1), sameLe(32), below(32, 36, lo, hostSlack(32, 4), h), le31, v31);
     let loc30 = buildSite(m, full, c30, lo, 30, 31, 30, 4, 2, infer_sort_hbody, HVar(2), bound, hostSlack(30, 0), sameLe(31), below(31, 36, lo, hostSlack(31, 5), h), le30, v30);
-    @MkCheckAllLocs(full, start, lo, loc30, loc31, loc32, loc33, loc34, loc35, m, Refl(), Refl(), Refl(), Refl(), Refl(), Refl())
+    @CheckAllLocs::mk(full, start, lo, loc30, loc31, loc32, loc33, loc34, loc35, m, Refl(), Refl(), Refl(), Refl(), Refl(), Refl())
 }
 
 fn check_all_locs(full, start: Prog, lo: Nat, bound: EntryFits(prog_len(full), 31), pa: ProgAfterCheck(full, start, lo)) → CheckAllLocs(full, start, lo) { checkLocations(hostBuilder, full, start, lo, bound, pa.host) }
@@ -393,6 +393,6 @@ fn check_all_locs(full, start: Prog, lo: Nat, bound: EntryFits(prog_len(full), 3
 theorem k0_5_conv_check_callees<X>(full: Prog, core, recSpec, runs: Nat → Nat → X → Sort, bound: EntryFits(prog_len(full), 31), startV: Prog, loV: Nat, paV: ProgAfterConv(full, startV, loV), startC: Prog, loC: Nat, paC: ProgAfterCheck(full, startC, loC), proofs: CCProofs::<X>(full, core, recSpec, runs), target: Nat): Pi(|d: Nat, x: X| 8 <= d → conv_check_spec::<X>(core, recSpec, target, d, x) → runs(labelOffset(full, target), d, x)) {
     let v = conv_all_locs(full, startV, loV, bound, paV);
     let c = check_all_locs(full, startC, loC, bound, paC);
-    let sites = @MkCCSites(full, startV, loV, v, startC, loC, c);
+    let sites = @CCSites::mk(full, startV, loV, v, startC, loC, c);
     |d: Nat, x: X, ge: 8 <= d, p: conv_check_spec::<X>(core, recSpec, target, d, x)| conv_check_callees_le::<X>(full, core, recSpec, runs, sites, proofs, d, target, d, x, ge, sameLe(d), p)
 }

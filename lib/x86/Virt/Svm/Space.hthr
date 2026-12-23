@@ -30,12 +30,12 @@ namespace Vmcb {
     }
 
     // NW, CD, PG, CR3, PSE, PAE, PGE, LME, LMA and NXE are the same. APM 2 15.16.
-    fn samePaging(v, old: Vmcb) → Bool { List::all(A = Pair<Nat, Bits(64)>, [MkPair(Save::cr0, Masks::bitsAt([29, 30, 31])), MkPair(Save::cr3, Masks::everyBit), MkPair(Save::cr4, Masks::bitsAt([4, 5, 7])), MkPair(Save::efer, Masks::bitsAt([8, 10, 11]))], |x| beq((Vmcb::word(v, x.fst) ^ Vmcb::word(old, x.fst)) & x.snd, bv(0, 64))) }
+    fn samePaging(v, old: Vmcb) → Bool { List::all(A = Pair<Nat, Bits(64)>, [(Save::cr0, Masks::bitsAt([29, 30, 31])), (Save::cr3, Masks::everyBit), (Save::cr4, Masks::bitsAt([4, 5, 7])), (Save::efer, Masks::bitsAt([8, 10, 11]))], |x| beq((Vmcb::word(v, x.fst) ^ Vmcb::word(old, x.fst)) & x.snd, bv(0, 64))) }
 
     // What TLB control asks for, or `none` for a reserved value. APM 2 15.16.1.
     fn flushes(v: Vmcb) → Option<List<TlbFlush>> {
         let asid = Vmcb::guestAsid(v);
-        List::lookup(Vmcb::tlbCommand(v), [MkPair(0, Nil), MkPair(1, [TlbFlush::allAsids]), MkPair(3, [TlbFlush::oneAsid(asid)]), MkPair(7, [TlbFlush::asidKeepGlobals(asid)])])
+        List::lookup(Vmcb::tlbCommand(v), [(0, Nil), (1, [TlbFlush::allAsids]), (3, [TlbFlush::oneAsid(asid)]), (7, [TlbFlush::asidKeepGlobals(asid)])])
     }
 }
 
@@ -55,6 +55,6 @@ namespace NestedFault {
         let table = GuestAccessKind::isTable(f.target.purpose);
         let unmarked <- if table && f.shadow { Sem::pure(! (<- Sem::shows(Choice::svmReportsFree))) } else { Sem::showsIf(Choice::absentEntryUnmarked, f.shadow && bne(f.cause, NestedFaultCause::permissions)) };
         let fetch <- if r.guest.host.pae && r.guest.host.nxe { Sem::pure(Access::isFetch(acc)) } else { Sem::shows(Choice::nestedFetchMarked) };
-        Sem::pure(Bits::ofFlags(64, [MkPair(0, bne(f.cause, NestedFaultCause::notPresent)), MkPair(1, Access::stores(acc)), MkPair(2, Access::isUser(acc) || (! byLevel) || wrong), MkPair(3, beq(f.cause, NestedFaultCause::misconfigured)), MkPair(4, fetch), MkPair(6, Access::isShadow(acc)), MkPair(32, ! table), MkPair(33, table), MkPair(37, f.shadow && (! unmarked))]))
+        Sem::pure(Bits::ofFlags(64, [(0, bne(f.cause, NestedFaultCause::notPresent)), (1, Access::stores(acc)), (2, Access::isUser(acc) || (! byLevel) || wrong), (3, beq(f.cause, NestedFaultCause::misconfigured)), (4, fetch), (6, Access::isShadow(acc)), (32, ! table), (33, table), (37, f.shadow && (! unmarked))]))
     }
 }

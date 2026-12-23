@@ -181,7 +181,7 @@ fn round_dir(F: Format, x: Rat, away: Bool) → Float(F) {
 
 fn ftrunc(F: Format, x: Rat) → Finite(F) { fin_or(F, round_rat(F, TowardZero, x), fzero(F, false)) }
 
-fn sr_scaled(F: Format, x: Rat, N: Nat) → Rat { rmul(rsub(rabs(x), rabs(fval(F, ftrunc(F, x)))), drat(MkDyadic(OfNat(1), isub(OfNat(N), fq(F, ftrunc(F, x)))))) }
+fn sr_scaled(F: Format, x: Rat, N: Nat) → Rat { rmul(rsub(rabs(x), rabs(fval(F, ftrunc(F, x)))), drat(Dyadic::mk(OfNat(1), isub(OfNat(N), fq(F, ftrunc(F, x)))))) }
 
 fn floor_nat(q: Rat) → Nat { quot(ldiv(natAbs(q.num), den(q))) }
 
@@ -200,7 +200,7 @@ fn rnite_pick(n, r, d: Nat) → Nat {
 
 fn rnite_nat(q: Rat) → Nat {
     match ldiv(natAbs(q.num), den(q)) {
-        MkDivMod(n, r) => rnite_pick(n, r, den(q))
+        DivMod::mk(n, r) => rnite_pick(n, r, den(q))
     }
 }
 
@@ -255,18 +255,18 @@ fn fproject_sr_c(F: Format, sat: Saturation, x: Rat, N, R: Nat) → Float(F) { f
 
 // Overflow comparisons respect the rational setoid. The nearest-even
 // threshold is strict exactly when the last significand wins the tie.
-theorem sat_le_reflects(x, y: Rat): Reflects(rLe(x, y), le_bool(x, y)) = MkAnd(le_of_bool(x, y), not_le_of_bool(x, y));
+theorem sat_le_reflects(x, y: Rat): Reflects(rLe(x, y), le_bool(x, y)) = ⟨le_of_bool(x, y), not_le_of_bool(x, y)⟩;
 
-theorem sat_lt_reflects(x, y: Rat): Reflects(rLt(x, y), lt_bool(x, y)) = MkAnd(lt_of_bool(x, y), not_lt_of_bool(x, y));
+theorem sat_lt_reflects(x, y: Rat): Reflects(rLt(x, y), lt_bool(x, y)) = ⟨lt_of_bool(x, y), not_lt_of_bool(x, y)⟩;
 
 theorem sat_truth_reflects(b: Bool): Reflects(Truth(b), b) {
     match b {
-        false => MkAnd(|h: false == true| impossible_ft(h), |h: false == false, e: Empty| e),
-        true => MkAnd(|h: true == true| Triv, |h: true == false, e: Unit| impossible_tf(h)),
+        false => ⟨λ(h: false == true) => impossible_ft(h), λ(h: false == false, e: Empty) => e⟩,
+        true => ⟨λ(h: true == true) => Triv, λ(h: true == false, e: Unit) => impossible_tf(h)⟩,
     }
 }
 
-theorem sat_even_reflects(k: Nat): Reflects(Even(k), same(low_bit(k), 0)) = MkAnd(same_sound(low_bit(k), 0), ne_of_same(low_bit(k), 0));
+theorem sat_even_reflects(k: Nat): Reflects(Even(k), same(low_bit(k), 0)) = ⟨same_sound(low_bit(k), 0), ne_of_same(low_bit(k), 0)⟩;
 
 theorem tie_stays_reflects(F: Format, even: Bool): Reflects(TieStays(F, even), Bool::and(even, max_even_bit(F))) = reflects_and(even, max_even_bit(F), sat_truth_reflects(even), sat_even_reflects(lsb(F, max_mag(F), F.span)));
 
@@ -312,14 +312,14 @@ theorem over_down_reflects(F: Format, mode: Mode, x: Rat): Reflects(OverDown(F, 
 // Saturation needs the rounding law only on the in-range branch.
 theorem fproject_lower(F: Format, mode: Mode, sat: Saturation, x: Rat, lo: Bool, r: Float(F), hi_no: OverUp(F, mode, x) → Empty, inside: (OverDown(F, mode, x) → Empty) → RoundsTo(F, mode, x, r)): Reflects(OverDown(F, mode, x), lo) → Projects(F, mode, sat, x, fproject_at(F, sat, false, lo, r)) {
     match lo {
-        true => |d: Reflects(OverDown(F, mode, x), true)| Inr(Inl(MkAnd(d.left(Refl()), Refl(sat_down(F, sat))))),
-        false => |d: Reflects(OverDown(F, mode, x), false)| Inr(Inr(MkAnd(hi_no, MkAnd(d.right(Refl()), inside(d.right(Refl())))))),
+        true => |d: Reflects(OverDown(F, mode, x), true)| Inr(Inl(⟨d.left(Refl()), Refl(sat_down(F, sat))⟩)),
+        false => |d: Reflects(OverDown(F, mode, x), false)| Inr(Inr(⟨hi_no, d.right(Refl()), inside(d.right(Refl()))⟩)),
     }
 }
 
 theorem fproject_at_correct(F: Format, mode: Mode, sat: Saturation, x: Rat, hi, lo: Bool, r: Float(F), lower: Reflects(OverDown(F, mode, x), lo), inside: (OverUp(F, mode, x) → Empty) → (OverDown(F, mode, x) → Empty) → RoundsTo(F, mode, x, r)): Reflects(OverUp(F, mode, x), hi) → Projects(F, mode, sat, x, fproject_at(F, sat, hi, lo, r)) {
     match hi {
-        true => |d: Reflects(OverUp(F, mode, x), true)| Inl(MkAnd(d.left(Refl()), Refl(sat_up(F, sat)))),
+        true => |d: Reflects(OverUp(F, mode, x), true)| Inl(⟨d.left(Refl()), Refl(sat_up(F, sat))⟩),
         false => |d: Reflects(OverUp(F, mode, x), false)| fproject_lower(F, mode, sat, x, lo, r, d.right(Refl()), inside(d.right(Refl())), lower),
     }
 }
@@ -382,14 +382,14 @@ theorem lt_min_of_over(F: Format, mode: Mode, x: Rat): OverDown(F, mode, x) → 
     }
 }
 
-theorem fin_range(F: Format, mode: Mode, x: Rat, lo: rLe(rneg(max_val(F)), x), hi: rLe(x, max_val(F))): And::<OverUp(F, mode, x) → Empty, OverDown(F, mode, x) → Empty> = MkAnd(|u: OverUp(F, mode, x)| not_le_of_lt(max_val(F), x, max_lt_of_over(F, mode, x, u), hi), |d: OverDown(F, mode, x)| not_le_of_lt(x, rneg(max_val(F)), lt_min_of_over(F, mode, x, d), lo));
+theorem fin_range(F: Format, mode: Mode, x: Rat, lo: rLe(rneg(max_val(F)), x), hi: rLe(x, max_val(F))): And::<OverUp(F, mode, x) → Empty, OverDown(F, mode, x) → Empty> = ⟨λ(u: OverUp(F, mode, x)) => not_le_of_lt(max_val(F), x, max_lt_of_over(F, mode, x, u), hi), λ(d: OverDown(F, mode, x)) => not_le_of_lt(x, rneg(max_val(F)), lt_min_of_over(F, mode, x, d), lo)⟩;
 
-theorem max_below_of_over(F: Format, mode: Mode, x: Rat, h: OverUp(F, mode, x)): fBelow(F, x, max_finite(F)) = MkAnd(rle_of_lt(max_val(F), x, max_lt_of_over(F, mode, x, h)), |g: Finite(F), p: rLe(fval(F, g), x)| fval_le_max(F, g));
+theorem max_below_of_over(F: Format, mode: Mode, x: Rat, h: OverUp(F, mode, x)): fBelow(F, x, max_finite(F)) = ⟨rle_of_lt(max_val(F), x, max_lt_of_over(F, mode, x, h)), λ(g: Finite(F), p: rLe(fval(F, g), x)) => fval_le_max(F, g)⟩;
 
 theorem min_above_of_over(F: Format, mode: Mode, x: Rat, h: OverDown(F, mode, x)): fAbove(F, x, fneg(F, max_finite(F))) {
     let z = fval(F, fneg(F, max_finite(F)));
     let e = fval_neg(F, max_finite(F));
-    MkAnd(le_of_same_r(x, rneg(max_val(F)), z, e, rle_of_lt(x, rneg(max_val(F)), lt_min_of_over(F, mode, x, h))), |g: Finite(F), p: rLe(x, fval(F, g))| le_of_same_of_le(z, rneg(max_val(F)), fval(F, g), e, neg_max_le(F, g)))
+    ⟨le_of_same_r(x, rneg(max_val(F)), z, e, rle_of_lt(x, rneg(max_val(F)), lt_min_of_over(F, mode, x, h))), λ(g: Finite(F), p: rLe(x, fval(F, g))) => le_of_same_of_le(z, rneg(max_val(F)), fval(F, g), e, neg_max_le(F, g))⟩
 }
 
 theorem fzero_nonneg(F: Format): NonNeg(fval(F, fzero(F, false))) = le_of_same(rzero(), fval(F, fzero(F, false)), same_sym(fval(F, fzero(F, false)), rzero(), fzero_val(F, false)));

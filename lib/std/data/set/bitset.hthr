@@ -11,7 +11,7 @@ struct BitSet {
     bits: Nat → Bool
 }
 
-fn bit_empty() → BitSet { MkBitSet(|i: Nat| false) }
+fn bit_empty() → BitSet { BitSet::mk(|i: Nat| false) }
 
 fn bit_clear(s: BitSet) → BitSet { bit_empty() }
 
@@ -30,17 +30,17 @@ fn data_decide_true(b: Bool) → Or<b == true, (b == true) → Empty> {
 
 fn bit_has_dec(s: BitSet, x: Nat) → Or<bit_Has(s, x), bit_Has(s, x) → Empty> { data_decide_true(s.bits(x)) }
 
-fn bit_insert(s: BitSet, x: Nat) → BitSet { MkBitSet(override(s.bits, x, true)) }
+fn bit_insert(s: BitSet, x: Nat) → BitSet { BitSet::mk(override(s.bits, x, true)) }
 
 fn bit_adjoin(x: Nat, s: BitSet) → BitSet { bit_insert(s, x) }
 
-fn bit_remove(s: BitSet, x: Nat) → BitSet { MkBitSet(override(s.bits, x, false)) }
+fn bit_remove(s: BitSet, x: Nat) → BitSet { BitSet::mk(override(s.bits, x, false)) }
 
-fn bit_union(s, t: BitSet) → BitSet { MkBitSet(|i: Nat| either(s.bits(i), t.bits(i))) }
+fn bit_union(s, t: BitSet) → BitSet { BitSet::mk(|i: Nat| either(s.bits(i), t.bits(i))) }
 
-fn bit_inter(s, t: BitSet) → BitSet { MkBitSet(|i: Nat| both(s.bits(i), t.bits(i))) }
+fn bit_inter(s, t: BitSet) → BitSet { BitSet::mk(|i: Nat| both(s.bits(i), t.bits(i))) }
 
-fn bit_minus(s, t: BitSet) → BitSet { MkBitSet(|i: Nat| both(s.bits(i), neg(t.bits(i)))) }
+fn bit_minus(s, t: BitSet) → BitSet { BitSet::mk(|i: Nat| both(s.bits(i), neg(t.bits(i)))) }
 
 theorem bit_has_empty(x: Nat): bit_has(bit_empty(), x) == false { Refl() }
 
@@ -65,7 +65,7 @@ theorem bit_not_has_remove_same(s: BitSet, i: Nat, h: bit_Has(bit_remove(s, i), 
 
 theorem bit_has_remove_other(s: BitSet, j, i: Nat, ne: (j == i) → Empty): bit_has(bit_remove(s, i), j) == bit_has(s, j) { override_other(s.bits, i, false, j, ne) }
 
-theorem bit_Has_remove_other(s: BitSet, i, j: Nat, ne: (j == i) → Empty): Pair<bit_Has(bit_remove(s, i), j) → bit_Has(s, j), bit_Has(s, j) → bit_Has(bit_remove(s, i), j)> { MkPair(|h: bit_Has(bit_remove(s, i), j)| trans(bit_has(s, j), bit_has(bit_remove(s, i), j), true, sym(bit_has(bit_remove(s, i), j), bit_has(s, j), bit_has_remove_other(s, j, i, ne)), h), |h: bit_Has(s, j)| trans(bit_has(bit_remove(s, i), j), bit_has(s, j), true, bit_has_remove_other(s, j, i, ne), h)) }
+theorem bit_Has_remove_other(s: BitSet, i, j: Nat, ne: (j == i) → Empty): Pair<bit_Has(bit_remove(s, i), j) → bit_Has(s, j), bit_Has(s, j) → bit_Has(bit_remove(s, i), j)> { (|h: bit_Has(bit_remove(s, i), j)| trans(bit_has(s, j), bit_has(bit_remove(s, i), j), true, sym(bit_has(bit_remove(s, i), j), bit_has(s, j), bit_has_remove_other(s, j, i, ne)), h), |h: bit_Has(s, j)| trans(bit_has(bit_remove(s, i), j), bit_has(s, j), true, bit_has_remove_other(s, j, i, ne), h)) }
 
 theorem bit_has_union(s, t: BitSet, x: Nat): bit_has(bit_union(s, t), x) == either(s.bits(x), t.bits(x)) { Refl() }
 
@@ -156,13 +156,13 @@ theorem inside_word(k, n: Nat): k < n → in_word(k, n) == true {
 
 fn bit_at(n: Nat, w: BitWord(n), k: Nat) → Bool { both(w.raw(k), in_word(k, n)) }
 
-fn zero_bv(n: Nat) → BitWord(n) { MkBitWord(|k: Nat| false) }
+fn zero_bv(n: Nat) → BitWord(n) { BitWord::mk(|k: Nat| false) }
 
-fn word_or(n: Nat, a, b: BitWord(n)) → BitWord(n) { MkBitWord(|k: Nat| either(a.raw(k), b.raw(k))) }
+fn word_or(n: Nat, a, b: BitWord(n)) → BitWord(n) { BitWord::mk(|k: Nat| either(a.raw(k), b.raw(k))) }
 
-fn word_and(n: Nat, a, b: BitWord(n)) → BitWord(n) { MkBitWord(|k: Nat| both(a.raw(k), b.raw(k))) }
+fn word_and(n: Nat, a, b: BitWord(n)) → BitWord(n) { BitWord::mk(|k: Nat| both(a.raw(k), b.raw(k))) }
 
-fn complement_word(n: Nat, a: BitWord(n)) → BitWord(n) { MkBitWord(|k: Nat| neg(a.raw(k))) }
+fn complement_word(n: Nat, a: BitWord(n)) → BitWord(n) { BitWord::mk(|k: Nat| neg(a.raw(k))) }
 
 theorem bit_at_zero_bv(n, k: Nat): bit_at(n, zero_bv(n), k) == false { Refl() }
 
@@ -207,7 +207,7 @@ theorem mask_neg(a, m: Bool, e: m == true): both(neg(a), m) == neg(both(a, m)) {
 
 theorem bit_at_complement(n: Nat, a: BitWord(n), k: Nat, h: k < n): bit_at(n, complement_word(n, a), k) == neg(bit_at(n, a, k)) { mask_neg(a.raw(k), in_word(k, n), inside_word(k, n, h)) }
 
-fn single_bit(n, b: Nat) → BitWord(n) { MkBitWord(|k: Nat| same(k, b)) }
+fn single_bit(n, b: Nat) → BitWord(n) { BitWord::mk(|k: Nat| same(k, b)) }
 
 theorem bit_at_single_bit_same(n, b: Nat, h: b < n): bit_at(n, single_bit(n, b), b) == true { binary(both, same(b, b), true, in_word(b, n), true, same_self(b), inside_word(b, n, h)) }
 
@@ -412,16 +412,16 @@ theorem offset_bound(b, n: Nat, h: b + Succ(n) == 63): Succ(b) < 64 { by omega }
 // offset against 64 at every successor during kernel evaluation.
 fn next_position(x: Nat, p: Position(x)) → Position(Succ(x)) {
     match p {
-        MkPosition(q, b, n, t, h, r) => match n generalizing (t) {
-            Zero => MkPosition(Succ(q), 0, 63, Refl(), bit_zero_limit(), block_wrap(x, block_start(q), b, r, offset_end(b, t))),
-            Succ(i) => MkPosition(q, Succ(b), i, offset_step(b, i, t), offset_bound(b, i, t), block_next(x, block_start(q), b, r)),
+        Position::mk(q, b, n, t, h, r) => match n generalizing (t) {
+            Zero => Position::mk(Succ(q), 0, 63, Refl(), bit_zero_limit(), block_wrap(x, block_start(q), b, r, offset_end(b, t))),
+            Succ(i) => Position::mk(q, Succ(b), i, offset_step(b, i, t), offset_bound(b, i, t), block_next(x, block_start(q), b, r)),
         },
     }
 }
 
 fn position(x: Nat) → Position(x) {
     match x {
-        Zero => MkPosition(0, 0, 63, Refl(), bit_zero_limit(), Refl()),
+        Zero => Position::mk(0, 0, 63, Refl(), bit_zero_limit(), Refl()),
         Succ(k) with (ih) => next_position(k, ih)
     }
 }
@@ -435,7 +435,7 @@ theorem div64_mod64_ne(x, y: Nat, ne: (x == y) → Empty): Or<(position(x).block
     }
 }
 
-fn packed_view(ws: List<BitWord(64)>) → BitSet { MkBitSet(|i: Nat| bit_at(64, word_at(ws, position(i).block), position(i).offset)) }
+fn packed_view(ws: List<BitWord(64)>) → BitSet { BitSet::mk(|i: Nat| bit_at(64, word_at(ws, position(i).block), position(i).offset)) }
 
 theorem bit_lt_ne(a, b: Nat, h: a < b, e: a == b): Empty { by omega }
 
@@ -468,7 +468,7 @@ theorem count_change(s, t: BitSet, x, n: Nat, p: Change(s, t, x)): x < n → cou
     }
 }
 
-theorem count_lt_insert_fresh(s: BitSet, x, n: Nat, h: x < n, p: bit_Has(s, x) → Empty): count_lt(bit_insert(s, x), n) == count_lt(s, n) + 1 { trans(count_lt(bit_insert(s, x), n), Succ(count_lt(s, n)), count_lt(s, n) + 1, count_change(s, bit_insert(s, x), x, n, MkPair(force_false(s.bits(x), p), MkPair(bit_has_insert_same(s, x), |i: Nat| bit_has_insert_other(s, i, x))), h), plus_step(count_lt(s, n))) }
+theorem count_lt_insert_fresh(s: BitSet, x, n: Nat, h: x < n, p: bit_Has(s, x) → Empty): count_lt(bit_insert(s, x), n) == count_lt(s, n) + 1 { trans(count_lt(bit_insert(s, x), n), Succ(count_lt(s, n)), count_lt(s, n) + 1, count_change(s, bit_insert(s, x), x, n, (force_false(s.bits(x), p), (bit_has_insert_same(s, x), |i: Nat| bit_has_insert_other(s, i, x))), h), plus_step(count_lt(s, n))) }
 
 theorem insert_existing(s: BitSet, x, i: Nat, h: bit_Has(s, x)): bit_has(bit_insert(s, x), i) == bit_has(s, i) {
     match nat_dec(i, x) {
@@ -483,7 +483,7 @@ theorem count_lt_insert_ge(s: BitSet, x, n: Nat, p: n <= x): count_lt(bit_insert
 
 theorem count_lt_remove_present(s: BitSet, x, n: Nat, h: x < n, p: bit_Has(s, x)): count_lt(bit_remove(s, x), n) + 1 == count_lt(s, n) {
     let t = bit_remove(s, x);
-    sym(count_lt(s, n), count_lt(t, n) + 1, trans(count_lt(s, n), Succ(count_lt(t, n)), count_lt(t, n) + 1, count_change(t, s, x, n, MkPair(bit_has_remove_same(s, x), MkPair(p, |i: Nat, ne: (i == x) → Empty| sym(t.bits(i), s.bits(i), bit_has_remove_other(s, i, x, ne)))), h), plus_step(count_lt(t, n))))
+    sym(count_lt(s, n), count_lt(t, n) + 1, trans(count_lt(s, n), Succ(count_lt(t, n)), count_lt(t, n) + 1, count_change(t, s, x, n, (bit_has_remove_same(s, x), (p, |i: Nat, ne: (i == x) → Empty| sym(t.bits(i), s.bits(i), bit_has_remove_other(s, i, x, ne)))), h), plus_step(count_lt(t, n))))
 }
 
 theorem tally_mono(a, b: Bool, x, y: Nat, h: x <= y): ((a == true) → b == true) → tally(a, x) <= tally(b, y) {

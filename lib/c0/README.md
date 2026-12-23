@@ -133,7 +133,7 @@ definitions. The exact cross-file map lives in `crates/k1-corpus/tests/full_c0.r
   `k0_fund_main` induct on prefixes, constant slots and contexts, construct
   the identity substitution and derive injectivity by analyzing common
   reducts. A concrete model for those inputs remains outside this root.
-* `benchDecode` supplies a parent dictionary to `@MkCheckedDecode` and
+* `benchDecode` supplies a parent dictionary to `@CheckedDecode::mk` and
   calls the inherited `read` method through the generated projection.
 
 ### Executable boundary

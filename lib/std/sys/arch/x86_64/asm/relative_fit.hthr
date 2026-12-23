@@ -29,7 +29,7 @@ theorem relative_wrap_difference(k, end, to, d: Nat, gap: d + end == to + bv_lim
     chain(cong_fn(|x: BitVec(Succ(k))| BitVec::sub(x, BitVec::ofNat(end)), adjust), relative_difference(k, end, d))
 }
 
-theorem relative_negative_range(end, to, d, half, total: Nat, behind: to < end, back: end <= to + half, gap: d + end == to + total, twice: total == half + half): And::<half <= d, d < total> { MkAnd::<half <= d, d < total>(by omega, by omega) }
+theorem relative_negative_range(end, to, d, half, total: Nat, behind: to < end, back: end <= to + half, gap: d + end == to + total, twice: total == half + half): And::<half <= d, d < total> { And::mk::<half <= d, d < total>(by omega, by omega) }
 
 theorem relative_negative_gap(end, to, d, c, total: Nat, gap: d + end == to + total, sum: c + (d + 1) == total): end == to + c + 1 { by omega }
 
@@ -48,7 +48,7 @@ theorem relative_backward_fits(k, end, to: Nat, behind: to < end, back: end <= t
     Bool::and_true_of(BitVec::sign_bit(w), asm_same(end, to + c + 1), sign, chain(cong_fn(|x: Nat| same(end, x), flip(eq)), same_self(end)))
 }
 
-theorem relative_positive_range(end, to, d, half, total: Nat, gap: d + end == to, fwd: to < end + half, twice: total == half + half): And::<d < half, d < total> { MkAnd::<d < half, d < total>(by omega, by omega) }
+theorem relative_positive_range(end, to, d, half, total: Nat, gap: d + end == to, fwd: to < end + half, twice: total == half + half): And::<d < half, d < total> { And::mk::<d < half, d < total>(by omega, by omega) }
 
 theorem relative_fits(k, end, to: Nat, fwd: to < end + bv_limit(k), back: end <= to + bv_limit(k)): Bool::or(relative_forward(end, relative_word(k, end, to), to), relative_back(end, relative_word(k, end, to), to)) == true {
     let w = relative_word(k, end, to);

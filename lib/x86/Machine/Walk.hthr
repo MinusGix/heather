@@ -170,12 +170,12 @@ namespace PageEntry {
     // Where an entry of a table at `level` leads.
     fn follow_match(e: PageEntry, r: Paging, level: PageLevel, x: Option<PageLevel>, y: Bool) → Pair<PageLevel, WalkResult> {
         match (x, y) {
-            (Some(lower), false) => MkPair(lower, WalkResult::table(PhysFrame::typed(r, PageEntry::frame(e, 12), PageEntry::tableType(e)))),
-            (_, _) => MkPair(level, WalkResult::page(page(e, r, level)))
+            (Some(lower), false) => (lower, WalkResult::table(PhysFrame::typed(r, PageEntry::frame(e, 12), PageEntry::tableType(e)))),
+            (_, _) => (level, WalkResult::page(page(e, r, level)))
         }
     }
 
-    fn follow(e: PageEntry, cpu: CpuModel, r: Paging, level: PageLevel) → Pair<PageLevel, WalkResult> { if ! PageEntry::present(e) { MkPair(level, WalkResult::failed(false)) } else if hasReservedBit(e, cpu, r, level) { MkPair(level, WalkResult::failed(true)) } else { follow_match(e, r, level, PageLevel::below(level), isLarge(e, r, level)) } }
+    fn follow(e: PageEntry, cpu: CpuModel, r: Paging, level: PageLevel) → Pair<PageLevel, WalkResult> { if ! PageEntry::present(e) { (level, WalkResult::failed(false)) } else if hasReservedBit(e, cpu, r, level) { (level, WalkResult::failed(true)) } else { follow_match(e, r, level, PageLevel::below(level), isLarge(e, r, level)) } }
 }
 
 namespace Walk {

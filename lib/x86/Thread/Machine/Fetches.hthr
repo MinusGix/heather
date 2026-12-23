@@ -34,7 +34,7 @@ import x86::Thread::View;
 theorem same_key<A>({ n: Nat }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): Table::get(Table::set(t, a, q), a) == q { eq_subst_l(|b: Bool| (if b { q } else { Table::get(t, a) }) == q, Agent::self(a), Refl()) }
 
 // Bytes fetched from places of the thread's code are its code.
-fn RightCode(own: Rights, f: Frames, bytes: Bytes) → Sort { (a: PAddr, b: Byte, la: Linear, c: Byte) → Member<_>(MkPair(a, b), bytes) → own.code(la) == Some(c) → Frames::place(f, la) == a → b == c }
+fn RightCode(own: Rights, f: Frames, bytes: Bytes) → Sort { (a: PAddr, b: Byte, la: Linear, c: Byte) → Member<_>((a, b), bytes) → own.code(la) == Some(c) → Frames::place(f, la) == a → b == c }
 
 namespace Bytes {
     theorem same_parts(xs, ys: Bytes, l: loc(xs) == loc(ys), v: List::map(|y| y.snd, xs) == List::map(|y| y.snd, ys)): xs == ys {
@@ -120,7 +120,7 @@ namespace Holding {
         }
     }
 
-    theorem seen_at(view: PAddr → Byte, bs: Bytes, h: List::map(view, Bytes::loc(bs)) == List::map(|y| y.snd, bs), a: PAddr, b: Byte, held: Member<_>(MkPair(a, b), bs)): view(a) == b {
+    theorem seen_at(view: PAddr → Byte, bs: Bytes, h: List::map(view, Bytes::loc(bs)) == List::map(|y| y.snd, bs), a: PAddr, b: Byte, held: Member<_>((a, b), bs)): view(a) == b {
         match bs generalizing (h, held) {
             Nil => Member::none(held),
             Cons(x, rest) => match Member::cases(held) {

@@ -75,7 +75,7 @@ fn simp_type_of(h: Host, i: Nat) → Option<SimpType> {
     match h.infer(i) {
         None => None,
         Some(t) => match h.view(t) {
-            EngineHGlobal(g, n, args) => Some(MkSimpType(g, n)),
+            EngineHGlobal(g, n, args) => Some(SimpType::mk(g, n)),
             HEq(_, _) => None,
             HLocal(_) => None,
             HField(_, _) => None,
@@ -179,12 +179,12 @@ fn simp_pick(h: Host, entries: List<SimpSet>, types: List<SimpType>) → List<Si
         Nil => Nil,
         Cons(s, rest) with (ih) => match simp_default_at(h, s.default_for, types) {
             None => ih,
-            Some(n) => Cons(MkSimpChoice(s, DefaultOf(n)), ih)
+            Some(n) => Cons(SimpChoice::mk(s, DefaultOf(n)), ih)
         }
     }
 }
 
-fn simp_named(sets: List<SimpSet>) → List<SimpChoice> { map(sets, |s: SimpSet| MkSimpChoice(s, Named)) }
+fn simp_named(sets: List<SimpSet>) → List<SimpChoice> { map(sets, |s: SimpSet| SimpChoice::mk(s, Named)) }
 
 fn prepend_laws(xs: List<Nat>, tailReply: EngineReply<List<Nat>>) → EngineReply<List<Nat>> {
     match tailReply {

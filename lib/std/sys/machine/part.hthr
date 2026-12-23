@@ -47,7 +47,7 @@ fn Part::place<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole)) → Nat { p.off
 
 fn Part::stores<A, B>({ whole: Stored<A> }, p: Part<A, B>(whole)) → Stored<B> { p.codec }
 
-fn Part::all<A>(s: Stored<A>) → Part<A, A>(s) { MkPart(0, s, λ a => a, λ _ a => a, le_refl(s.layout.size), λ bytes at => cong_fn(Stored::get(s, bytes), plus_zero_right(at)), λ bytes changed at before after => cong_fn(Stored::get(s, changed), path_sym(plus_zero_right(at)))) }
+fn Part::all<A>(s: Stored<A>) → Part<A, A>(s) { Part::mk(0, s, λ a => a, λ _ a => a, le_refl(s.layout.size), λ bytes at => cong_fn(Stored::get(s, bytes), plus_zero_right(at)), λ bytes changed at before after => cong_fn(Stored::get(s, changed), path_sym(plus_zero_right(at)))) }
 
 theorem part_advance(at, i, n, j: Nat, h: i + n <= j): at + i + n <= at + j { by omega }
 
@@ -56,25 +56,25 @@ theorem part_start(at, n, j: Nat, h: n <= j): at + 0 + n <= at + j { by omega }
 theorem part_fits(at, i, n, j, k: Nat, h: i + n <= j, f: at + j <= k): at + i + n <= k { by omega }
 
 fn Part::fst<A, B>(s: Stored<A>, t: Stored<B>) → Part<Pair<A, B>, A>(Stored::then(s, t)) {
-    MkPart(0, s, λ p => p.fst, λ p a => MkPair(a, p.snd), Layout::extend_first_inside(s.layout, t.layout), λ bytes at => path_trans(cong_fn(Stored::get(s, bytes), plus_zero_right(at)), path_sym(Stored::get_then_fst(s, t, bytes, at))), λ bytes changed at before after => {
+    Part::mk(0, s, λ p => p.fst, λ p a => (a, p.snd), Layout::extend_first_inside(s.layout, t.layout), λ bytes at => path_trans(cong_fn(Stored::get(s, bytes), plus_zero_right(at)), path_sym(Stored::get_then_fst(s, t, bytes, at))), λ bytes changed at before after => {
         let off := Layout::offset_of(s.layout, t.layout);
         let room := Layout::offset_of_ge(s.layout, t.layout);
         let second := part_sub(changed, bytes, at + 0 + s.layout.size, at + (off + t.layout.size), at + off, at + off + t.layout.size, after, part_start(at, s.layout.size, off, room), le_add_l(at + off, t.layout.size), part_advance(at, off, t.layout.size, off + t.layout.size, le_refl(off + t.layout.size)));
-        path_trans(Stored::get_then(s, t, changed, at), binary(|a: A, b: B| MkPair(a, b), Stored::get(s, changed, at), Stored::get(s, changed, at + 0), Stored::get(t, changed, at + off), Stored::get(Stored::then(s, t), bytes, at).snd, cong_fn(Stored::get(s, changed), path_sym(plus_zero_right(at))), path_trans(part_read(t, changed, bytes, at + off, second), path_sym(Stored::get_then_snd(s, t, bytes, at)))))
+        path_trans(Stored::get_then(s, t, changed, at), binary(|a: A, b: B| (a, b), Stored::get(s, changed, at), Stored::get(s, changed, at + 0), Stored::get(t, changed, at + off), Stored::get(Stored::then(s, t), bytes, at).snd, cong_fn(Stored::get(s, changed), path_sym(plus_zero_right(at))), path_trans(part_read(t, changed, bytes, at + off, second), path_sym(Stored::get_then_snd(s, t, bytes, at)))))
     })
 }
 
 fn Part::snd<A, B>(s: Stored<A>, t: Stored<B>) → Part<Pair<A, B>, B>(Stored::then(s, t)) {
-    MkPart(Layout::offset_of(s.layout, t.layout), t, λ p => p.snd, λ p b => MkPair(p.fst, b), le_refl(Layout::offset_of(s.layout, t.layout) + t.layout.size), λ bytes at => path_sym(Stored::get_then_snd(s, t, bytes, at)), λ bytes changed at before after => {
+    Part::mk(Layout::offset_of(s.layout, t.layout), t, λ p => p.snd, λ p b => (p.fst, b), le_refl(Layout::offset_of(s.layout, t.layout) + t.layout.size), λ bytes at => path_sym(Stored::get_then_snd(s, t, bytes, at)), λ bytes changed at before after => {
         let off := Layout::offset_of(s.layout, t.layout);
         let first := part_sub(changed, bytes, at, at + off, at, at + s.layout.size, before, le_refl(at), le_add_l(at, s.layout.size), add_le_mono_l(at, s.layout.size, off, Layout::offset_of_ge(s.layout, t.layout)));
-        path_trans(Stored::get_then(s, t, changed, at), cong_fn(|a: A| MkPair(a, Stored::get(t, changed, at + off)), path_trans(part_read(s, changed, bytes, at, first), path_sym(Stored::get_then_fst(s, t, bytes, at)))))
+        path_trans(Stored::get_then(s, t, changed, at), cong_fn(|a: A| (a, Stored::get(t, changed, at + off)), path_trans(part_read(s, changed, bytes, at, first), path_sym(Stored::get_then_fst(s, t, bytes, at)))))
     })
 }
 
-fn Part::padded<A>(s: Stored<A>) → Part<A, A>(Stored::padded(s)) { MkPart(0, s, λ a => a, λ _ a => a, Layout::stride_ge(s.layout), λ bytes at => path_trans(cong_fn(Stored::get(s, bytes), plus_zero_right(at)), path_sym(Stored::get_padded(s, bytes, at))), λ bytes changed at before after => path_trans(Stored::get_padded(s, changed, at), cong_fn(Stored::get(s, changed), path_sym(plus_zero_right(at))))) }
+fn Part::padded<A>(s: Stored<A>) → Part<A, A>(Stored::padded(s)) { Part::mk(0, s, λ a => a, λ _ a => a, Layout::stride_ge(s.layout), λ bytes at => path_trans(cong_fn(Stored::get(s, bytes), plus_zero_right(at)), path_sym(Stored::get_padded(s, bytes, at))), λ bytes changed at before after => path_trans(Stored::get_padded(s, changed, at), cong_fn(Stored::get(s, changed), path_sym(plus_zero_right(at))))) }
 
-fn Part::mapped<A, B>(s: Stored<A>, to: A → B, from: B → A, back: (b: B) → to(from(b)) == b, forth: (a: A) → from(to(a)) == a) → Part<B, A>(Stored::map(s, to, from, back)) { MkPart(0, s, from, λ _ a => to(a), le_refl(s.layout.size), λ bytes at => path_trans(cong_fn(Stored::get(s, bytes), plus_zero_right(at)), path_sym(forth(Stored::get(s, bytes, at)))), λ bytes changed at before after => cong_fn(|n: Nat| to(Stored::get(s, changed, n)), path_sym(plus_zero_right(at)))) }
+fn Part::mapped<A, B>(s: Stored<A>, to: A → B, from: B → A, back: (b: B) → to(from(b)) == b, forth: (a: A) → from(to(a)) == a) → Part<B, A>(Stored::map(s, to, from, back)) { Part::mk(0, s, from, λ _ a => to(a), le_refl(s.layout.size), λ bytes at => path_trans(cong_fn(Stored::get(s, bytes), plus_zero_right(at)), path_sym(forth(Stored::get(s, bytes, at)))), λ bytes changed at before after => cong_fn(|n: Nat| to(Stored::get(s, changed, n)), path_sym(plus_zero_right(at)))) }
 
 // Restrict the two unchanged byte windows first to the outer part, then
 // to its inner part. Reassociate the address once at the boundary.
@@ -99,7 +99,7 @@ theorem part_frames<A, B, C>({ whole: Stored<A> }, p: Part<A, B>(whole), q: Part
     })
 }
 
-fn Part::then<A, B, C>({ whole: Stored<A> }, p: Part<A, B>(whole), q: Part<B, C>(p.codec)) → Part<A, C>(whole) { MkPart(p.offset + q.offset, q.codec, λ a => q.of(p.of(a)), λ a c => p.with (a, q.with (p.of(a), c)), part_nested(p.offset, q.offset, q.codec.layout.size, p.codec.layout.size, whole.layout.size, q.within, p.within), λ bytes at => path_trans(cong_fn(Stored::get(q.codec, bytes), path_sym(add_assoc(at, p.offset, q.offset))), path_trans(q.reads(bytes, at + p.offset), cong_fn(q.of, p.reads(bytes, at)))), λ bytes changed at => part_frames(p, q, bytes, changed, at, at + (p.offset + q.offset), add_assoc(at, p.offset, q.offset))) }
+fn Part::then<A, B, C>({ whole: Stored<A> }, p: Part<A, B>(whole), q: Part<B, C>(p.codec)) → Part<A, C>(whole) { Part::mk(p.offset + q.offset, q.codec, λ a => q.of(p.of(a)), λ a c => p.with (a, q.with (p.of(a), c)), part_nested(p.offset, q.offset, q.codec.layout.size, p.codec.layout.size, whole.layout.size, q.within, p.within), λ bytes at => path_trans(cong_fn(Stored::get(q.codec, bytes), path_sym(add_assoc(at, p.offset, q.offset))), path_trans(q.reads(bytes, at + p.offset), cong_fn(q.of, p.reads(bytes, at)))), λ bytes changed at => part_frames(p, q, bytes, changed, at, at + (p.offset + q.offset), add_assoc(at, p.offset, q.offset))) }
 
 fn Part::field<F, R, B>({ fields: Stored<F> }, p: Part<F, B>(fields), to: F → R, from: R → F, back: (r: R) → to(from(r)) == r, forth: (f: F) → from(to(f)) == f) → Part<R, B>(Stored::record(fields, to, from, back)) { Part::then(Part::then(Part::mapped(Stored::padded(fields), to, from, back, forth), Part::padded(fields)), p) }
 
@@ -133,7 +133,7 @@ fn Part::element<A>(s: Stored<A>, n, i: Nat, inside: i < n) → Part<Vector<A>(n
     let size := s.layout.size;
     let off := mul(i, stride);
     let arr := Stored::array(s, n);
-    MkPart(off, s, λ v => vector_index(n, v, i, inside), λ v a => vector_update(n, v, i, a), Layout::array_element_inside(s.layout, n, i, inside), λ bytes at => path_sym(Stored::get_array_index(s, n, bytes, at, i, inside)), λ bytes changed at before after => {
+    Part::mk(off, s, λ v => vector_index(n, v, i, inside), λ v a => vector_update(n, v, i, a), Layout::array_element_inside(s.layout, n, i, inside), λ bytes at => path_sym(Stored::get_array_index(s, n, bytes, at, i, inside)), λ bytes changed at before after => {
         let new := Stored::get(s, changed, at + off);
         let old := Stored::get(arr, bytes, at);
         vector_ext(n, Stored::get(arr, changed, at), vector_update(n, old, i, new), λ j here => {

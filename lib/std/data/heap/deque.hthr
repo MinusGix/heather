@@ -7,31 +7,31 @@ struct Deque<A> {
     back: List<A>
 }
 
-fn deque_empty<A>() → Deque<A> { MkDeque<A>(Nil, Nil) }
+fn deque_empty<A>() → Deque<A> { Deque::mk<A>(Nil, Nil) }
 
-fn deque_reverse<A>(d: Deque<A>) → Deque<A> { MkDeque(d.back, d.front) }
+fn deque_reverse<A>(d: Deque<A>) → Deque<A> { Deque::mk(d.back, d.front) }
 
 fn deque_to_list<A>(d: Deque<A>) → List<A> { append(d.front, rev(d.back)) }
 
-fn deque_view<A>() → View<Deque<A>, List<A>> { MkView(deque_to_list<A>) }
+fn deque_view<A>() → View<Deque<A>, List<A>> { View::mk(deque_to_list<A>) }
 
 fn deque_len<A>(d: Deque<A>) → Nat { len(d.front) + len(d.back) }
 
-fn deque_push_front<A>(d: Deque<A>, x: A) → Deque<A> { MkDeque(Cons(x, d.front), d.back) }
+fn deque_push_front<A>(d: Deque<A>, x: A) → Deque<A> { Deque::mk(Cons(x, d.front), d.back) }
 
-fn deque_push_back<A>(d: Deque<A>, x: A) → Deque<A> { MkDeque(d.front, Cons(x, d.back)) }
+fn deque_push_back<A>(d: Deque<A>, x: A) → Deque<A> { Deque::mk(d.front, Cons(x, d.back)) }
 
 fn deque_pop_front<A>(d: Deque<A>) → Option<Pair<A, Deque<A>>> {
     match d.front {
         Nil => match rev_fast(d.back) {
             Nil => None,
-            Cons(x, t) => Some(MkPair(x, MkDeque(t, Nil)))
+            Cons(x, t) => Some((x, Deque::mk(t, Nil)))
         },
-        Cons(x, t) => Some(MkPair(x, MkDeque(t, d.back))),
+        Cons(x, t) => Some((x, Deque::mk(t, d.back))),
     }
 }
 
-fn deque_pop_back<A>(d: Deque<A>) → Option<Pair<A, Deque<A>>> { map_option(|p: Pair<A, Deque<A>>| MkPair(p.fst, deque_reverse(p.snd)), deque_pop_front(deque_reverse(d))) }
+fn deque_pop_back<A>(d: Deque<A>) → Option<Pair<A, Deque<A>>> { map_option(|p: Pair<A, Deque<A>>| (p.fst, deque_reverse(p.snd)), deque_pop_front(deque_reverse(d))) }
 
 fn deque_peek_front<A>(d: Deque<A>) → Option<A> { map_option(|p: Pair<A, Deque<A>>| p.fst, deque_pop_front(d)) }
 

@@ -454,7 +454,7 @@ theorem displacement_state(s: DecodeState, bs: List<Byte>, m: Byte, noBase: Bool
 theorem signed_read_parts(s, s': DecodeState, o: Option<Pair::<Bits(64), List<Byte>>>, disp: Bits(64), rest: List<Byte>, h: Option::map(B = Displacement, |x| ((x.fst, s), x.snd), o) == Some(((disp, s'), rest))): o == Some((disp, rest)) {
     match o generalizing (h) {
         None => Feed::none_ne(h),
-        Some(y) => match y generalizing (h) { MkPair(a, r) => Path::along(|z: Displacement| Some((z.fst.fst, z.snd)), Feed::some_inj(h)) }
+        Some(y) => match y generalizing (h) { (a, r) => Path::along(|z: Displacement| Some((z.fst.fst, z.snd)), Feed::some_inj(h)) }
     }
 }
 

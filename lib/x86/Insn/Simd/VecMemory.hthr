@@ -228,7 +228,7 @@ namespace VecMemory {
                     Sem::lift(Physical::loadPieces(n, shuffled))
                 } else {
                     let x <- Access::load(Size::bits(lane), loc);
-                    Sem::pure(Lanes::setLanes(bv(0, n), List::map(|j| MkPair(j, x), Cons(i, rest))))
+                    Sem::pure(Lanes::setLanes(bv(0, n), List::map(|j| (j, x), Cons(i, rest))))
                 }
             }
         }

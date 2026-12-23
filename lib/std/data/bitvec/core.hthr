@@ -43,11 +43,11 @@ namespace BitVec {
     fn ofBool(b: Bool) → BitVec(1) { BCons(0, b, BNil) }
 
     // Count pairs of successors once, exposing both quotient and parity.
-    fn advance_digit(p: Pair<Nat, Bool>) → Pair<Nat, Bool> { select(p.snd, MkPair(Succ(p.fst), false), MkPair(p.fst, true)) }
+    fn advance_digit(p: Pair<Nat, Bool>) → Pair<Nat, Bool> { select(p.snd, (Succ(p.fst), false), (p.fst, true)) }
 
     fn digit(x: Nat) → Pair<Nat, Bool> {
         match x {
-            Zero => MkPair(0, false),
+            Zero => (0, false),
             Succ(k) with (ih) => advance_digit(ih)
         }
     }
@@ -258,27 +258,27 @@ namespace BitVec {
 
 // What the operators mean on words. Division is in `div`.
 namespace BitVec {
-    inst fn op_add(implicit n: Nat) → Operator::Add<BitVec(n)> { Operator::MkAdd(λ x y => add(x, y)) }
+    inst fn op_add(implicit n: Nat) → Operator::Add<BitVec(n)> { Operator::Add::mk(λ x y => add(x, y)) }
 
-    inst fn op_sub(implicit n: Nat) → Operator::Sub<BitVec(n)> { Operator::MkSub(λ x y => sub(x, y)) }
+    inst fn op_sub(implicit n: Nat) → Operator::Sub<BitVec(n)> { Operator::Sub::mk(λ x y => sub(x, y)) }
 
-    inst fn op_mul(implicit n: Nat) → Operator::Mul<BitVec(n)> { Operator::MkMul(λ x y => mul(x, y)) }
+    inst fn op_mul(implicit n: Nat) → Operator::Mul<BitVec(n)> { Operator::Mul::mk(λ x y => mul(x, y)) }
 
-    inst fn op_neg(implicit n: Nat) → Operator::Neg<BitVec(n)> { Operator::MkNeg(λ x => neg(x)) }
+    inst fn op_neg(implicit n: Nat) → Operator::Neg<BitVec(n)> { Operator::Neg::mk(λ x => neg(x)) }
 
-    inst fn op_bits(implicit n: Nat) → Operator::Bits<BitVec(n)> { Operator::MkBits(λ x y => band(x, y), λ x y => bor(x, y), λ x y => bxor(x, y)) }
+    inst fn op_bits(implicit n: Nat) → Operator::Bits<BitVec(n)> { Operator::Bits::mk(λ x y => band(x, y), λ x y => bor(x, y), λ x y => bxor(x, y)) }
 
-    inst fn op_shift(implicit n: Nat) → Operator::Shift<BitVec(n)> { Operator::MkShift(λ x k => shift_left(x, k), λ x k => shift_right(x, k)) }
+    inst fn op_shift(implicit n: Nat) → Operator::Shift<BitVec(n)> { Operator::Shift::mk(λ x k => shift_left(x, k), λ x k => shift_right(x, k)) }
 
     // Words compare as the numbers they hold.
-    inst fn op_order(implicit n: Nat) → Operator::Order<BitVec(n)> { Operator::MkOrder(λ x y => unsigned_lt(x, y), λ x y => unsigned_le(x, y)) }
+    inst fn op_order(implicit n: Nat) → Operator::Order<BitVec(n)> { Operator::Order::mk(λ x y => unsigned_lt(x, y), λ x y => unsigned_le(x, y)) }
 
-    inst fn op_position(implicit n: Nat) → Operator::Position<BitVec(n)> { Operator::MkPosition(λ x => toNat(x)) }
+    inst fn op_position(implicit n: Nat) → Operator::Position<BitVec(n)> { Operator::Position::mk(λ x => toNat(x)) }
 }
 
 // Here `pow` is the one on `Nat`.
 namespace Operator {
-    inst fn word_literal(implicit n: Nat) → Literal<BitVec(n)> { MkLiteral(Some(pow(2, n)), λ k => BitVec::ofNat(k)) }
+    inst fn word_literal(implicit n: Nat) → Literal<BitVec(n)> { Literal::mk(Some(pow(2, n)), λ k => BitVec::ofNat(k)) }
 }
 
 namespace BitVec {
@@ -332,7 +332,7 @@ namespace BitVec {
 }
 
 namespace BitVec {
-    fn split(n, m: Nat, x: BitVec(n + m)) → Pair<BitVec(n), BitVec(m)> { MkPair(take_low(n, m, x), drop_low(n, m, x)) }
+    fn split(n, m: Nat, x: BitVec(n + m)) → Pair<BitVec(n), BitVec(m)> { (take_low(n, m, x), drop_low(n, m, x)) }
 
     fn slice(skip, width, rest: Nat, x: BitVec(skip + (width + rest))) → BitVec(width) { take_low(width, rest, drop_low(skip, width + rest, x)) }
 

@@ -58,12 +58,12 @@ struct CaseGoal {
 
 fn generalize_goal(s: LocalScope, names: List<List<Nat>>, t: Expr) → Option<CaseGoal> {
     match names {
-        Nil => Some(MkCaseGoal(t, Closed)),
+        Nil => Some(CaseGoal::mk(t, Closed)),
         Cons(n, _) with (rest) => match name_index(s.locals, n) {
             None => None,
             Some(i) => match ctx_lookup(s.ctx, i) {
                 Err(_) => None,
-                Ok(a) => Option::map(rest, |g: CaseGoal| MkCaseGoal(Pi(a, abstract_local(g.target, Var(i))), CBind(Var(i), g.actuals))),
+                Ok(a) => Option::map(rest, |g: CaseGoal| CaseGoal::mk(Pi(a, abstract_local(g.target, Var(i))), CBind(Var(i), g.actuals))),
             },
         },
     }
@@ -84,7 +84,7 @@ struct CasePattern {
 
 fn case_pattern(p: STerm, acc: List<List<Nat>>) → Option<CasePattern> {
     match p generalizing (acc) {
-        SName(n) => Some(MkCasePattern(n, acc)),
+        SName(n) => Some(CasePattern::mk(n, acc)),
         SNullary(_) with (go) => go(acc),
         SCall(_, x) with (go, _) => match x {
             SName(n) => go(Cons(n, acc)),
@@ -137,11 +137,11 @@ fn take_case(arms: STerm, accepts_name: List<Nat> → Bool, fields, count: Nat, 
                 None => None,
                 Some(q) => match textEq(q.head, [95]) {
                     true => match SArm(p, body, rest) {
-                        SArm(SName(_), _, SEnd) => Some(MkCaseArm(replicate(count, Nil<Nat>), body, SArm(p, body, rest))),
+                        SArm(SName(_), _, SEnd) => Some(CaseArm::mk(replicate(count, Nil<Nat>), body, SArm(p, body, rest))),
                         _ => None,
                     },
                     false => match accepts_name(q.head) {
-                        true => Option::map(case_fields(q, ih, fields, count, nat_step), |names: List<List<Nat>>| MkCaseArm(names, body, rest)),
+                        true => Option::map(case_fields(q, ih, fields, count, nat_step), |names: List<List<Nat>>| CaseArm::mk(names, body, rest)),
                         false => Option::map(later, |a: CaseArm| a with { others = SArm(p, body, a.others) }),
                     },
                 },

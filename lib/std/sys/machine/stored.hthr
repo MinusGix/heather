@@ -25,12 +25,12 @@ namespace Stored {
         trans(get(s, buf, at), s.read(ys), a, cong(s.read, take(drop(buf, at), s.layout.size), ys, restored), s.round(a))
     }
 
-    fn byte() → Stored<BitVec(8)> { MkStored(Layout::bytes(1), BitVec::byte_head, |b: BitVec(8)| [b], |b: BitVec(8)| Refl(), |b: BitVec(8)| Refl()) }
+    fn byte() → Stored<BitVec(8)> { Stored::mk(Layout::bytes(1), BitVec::byte_head, |b: BitVec(8)| [b], |b: BitVec(8)| Refl(), |b: BitVec(8)| Refl()) }
 
-    fn aligned<A>(s: Stored<A>, log: Nat) → Stored<A> { MkStored(MkLayout(s.layout.size, log), s.read, s.write, s.sized, s.round) }
+    fn aligned<A>(s: Stored<A>, log: Nat) → Stored<A> { Stored::mk(Layout::mk(s.layout.size, log), s.read, s.write, s.sized, s.round) }
 
     fn be_bytes(k: Nat) → Stored<BitVec(byte_width(k))> {
-        MkStored(Layout::bytes(k), |bs: List<BitVec(8)>| BitVec::of_bytes_be(vector_of(bs, k, BitVec::zero())), |w: BitVec(byte_width(k))| BitVec::bytes_be(k, w).value, |w: BitVec(byte_width(k))| vector_entries_len(k, BitVec::bytes_be(k, w)), |w: BitVec(byte_width(k))| {
+        Stored::mk(Layout::bytes(k), |bs: List<BitVec(8)>| BitVec::of_bytes_be(vector_of(bs, k, BitVec::zero())), |w: BitVec(byte_width(k))| BitVec::bytes_be(k, w).value, |w: BitVec(byte_width(k))| vector_entries_len(k, BitVec::bytes_be(k, w)), |w: BitVec(byte_width(k))| {
             let v := BitVec::bytes_be(k, w);
             let r := vector_of(v.value, k, BitVec::zero());
             trans(BitVec::of_bytes_be(r), BitVec::of_bytes_be(v), w, cong(|u: Vector<BitVec(8)>(k)| BitVec::of_bytes_be(u), r, v, vector_of_entries_exact(k, BitVec::zero(), v)), BitVec::of_bytes_be_bytes_be(k, w))
@@ -44,7 +44,7 @@ namespace Stored {
     fn u64_be() → Stored<BitVec(64)> { aligned(be_bytes(8), 3) }
 
     fn le_bytes(k: Nat) → Stored<BitVec(byte_width(k))> {
-        MkStored(Layout::bytes(k), |bs: List<BitVec(8)>| BitVec::of_bytes_le(vector_of(bs, k, BitVec::zero())), |w: BitVec(byte_width(k))| BitVec::bytes_le(k, w).value, |w: BitVec(byte_width(k))| vector_entries_len(k, BitVec::bytes_le(k, w)), |w: BitVec(byte_width(k))| {
+        Stored::mk(Layout::bytes(k), |bs: List<BitVec(8)>| BitVec::of_bytes_le(vector_of(bs, k, BitVec::zero())), |w: BitVec(byte_width(k))| BitVec::bytes_le(k, w).value, |w: BitVec(byte_width(k))| vector_entries_len(k, BitVec::bytes_le(k, w)), |w: BitVec(byte_width(k))| {
             let v := BitVec::bytes_le(k, w);
             let r := vector_of(v.value, k, BitVec::zero());
             trans(BitVec::of_bytes_le(r), BitVec::of_bytes_le(v), w, cong(|u: Vector<BitVec(8)>(k)| BitVec::of_bytes_le(u), r, v, vector_of_entries_exact(k, BitVec::zero(), v)), BitVec::of_bytes_le_bytes_le(k, w))
@@ -57,7 +57,7 @@ namespace Stored {
 
     fn u64_le() → Stored<BitVec(64)> { aligned(le_bytes(8), 3) }
 
-    fn map<A, B>(s: Stored<A>, to: A → B, from: B → A, back: (b: B) → to(from(b)) == b) → Stored<B> { MkStored(s.layout, |bs: List<BitVec(8)>| to(s.read(bs)), |b: B| s.write(from(b)), |b: B| s.sized(from(b)), |b: B| trans(to(s.read(s.write(from(b)))), to(from(b)), b, cong(to, s.read(s.write(from(b))), from(b), s.round(from(b))), back(b))) }
+    fn map<A, B>(s: Stored<A>, to: A → B, from: B → A, back: (b: B) → to(from(b)) == b) → Stored<B> { Stored::mk(s.layout, |bs: List<BitVec(8)>| to(s.read(bs)), |b: B| s.write(from(b)), |b: B| s.sized(from(b)), |b: B| trans(to(s.read(s.write(from(b)))), to(from(b)), b, cong(to, s.read(s.write(from(b))), from(b), s.round(from(b))), back(b))) }
 
     // Zero fill up to an enclosing field offset or array stride.
     fn write_to<A>(s: Stored<A>, a: A, end: Nat) → List<BitVec(8)> { append(s.write(a), replicate(sub(end, s.layout.size), BitVec::zero())) }
@@ -83,24 +83,24 @@ namespace Stored {
 
     fn padded<A>(s: Stored<A>) → Stored<A> {
         let k := Layout::stride(s.layout);
-        MkStored(Layout::pad_to_align(s.layout), |bs: List<BitVec(8)>| s.read(take(bs, s.layout.size)), |a: A| write_to(s, a, k), |a: A| len_write_to(s, a, k, Layout::stride_ge(s.layout)), |a: A| read_prefix(s, a, write_to(s, a, k), take_write(s, a, replicate(sub(k, s.layout.size), BitVec::zero()))))
+        Stored::mk(Layout::pad_to_align(s.layout), |bs: List<BitVec(8)>| s.read(take(bs, s.layout.size)), |a: A| write_to(s, a, k), |a: A| len_write_to(s, a, k, Layout::stride_ge(s.layout)), |a: A| read_prefix(s, a, write_to(s, a, k), take_write(s, a, replicate(sub(k, s.layout.size), BitVec::zero()))))
     }
 
     fn record<F, R>(fields: Stored<F>, to: F → R, from: R → F, back: (r: R) → to(from(r)) == r) → Stored<R> { map(padded(fields), to, from, back) }
 
     theorem len_join(xs, ys: List<BitVec(8)>, n, m: Nat, h: len(xs) == n, g: len(ys) == m): len(append(xs, ys)) == n + m = trans(len(append(xs, ys)), len(xs) + len(ys), n + m, len_append(xs, ys), binary(|i, j: Nat| i + j, len(xs), n, len(ys), m, h, g));
 
-    theorem pair_back<A, B>(p: Pair<A, B>): MkPair(p.fst, p.snd) == p = Refl();
+    theorem pair_back<A, B>(p: Pair<A, B>): (p.fst, p.snd) == p = Refl();
 
     fn then<A, B>(s: Stored<A>, t: Stored<B>) → Stored<Pair<A, B>> {
         let k := Layout::offset_of(s.layout, t.layout);
         let bound := Layout::offset_of_ge(s.layout, t.layout);
-        MkStored(Layout::extend(s.layout, t.layout), |bs: List<BitVec(8)>| MkPair(s.read(take(bs, s.layout.size)), t.read(take(drop(bs, k), t.layout.size))), |p: Pair<A, B>| append(write_to(s, p.fst, k), t.write(p.snd)), |p: Pair<A, B>| len_join(write_to(s, p.fst, k), t.write(p.snd), k, t.layout.size, len_write_to(s, p.fst, k, bound), t.sized(p.snd)), |p: Pair<A, B>| {
+        Stored::mk(Layout::extend(s.layout, t.layout), |bs: List<BitVec(8)>| (s.read(take(bs, s.layout.size)), t.read(take(drop(bs, k), t.layout.size))), |p: Pair<A, B>| append(write_to(s, p.fst, k), t.write(p.snd)), |p: Pair<A, B>| len_join(write_to(s, p.fst, k), t.write(p.snd), k, t.layout.size, len_write_to(s, p.fst, k, bound), t.sized(p.snd)), |p: Pair<A, B>| {
             let bs := append(write_to(s, p.fst, k), t.write(p.snd));
             let first := s.read(take(bs, s.layout.size));
             let last := t.read(take(drop(bs, k), t.layout.size));
             let tail := trans(take(drop(bs, k), t.layout.size), take(t.write(p.snd), t.layout.size), t.write(p.snd), cong(|ys: List<BitVec(8)>| take(ys, t.layout.size), drop(bs, k), t.write(p.snd), drop_write_to(s, p.fst, k, t.write(p.snd), bound)), J(|n: Nat, e: len(t.write(p.snd)) == n| take(t.write(p.snd), n) == t.write(p.snd), take_len(t.write(p.snd)), t.sized(p.snd)));
-            trans(MkPair(first, last), MkPair(p.fst, p.snd), p, binary(|a: A, b: B| MkPair(a, b), first, p.fst, last, p.snd, read_prefix(s, p.fst, bs, take_write_to(s, p.fst, k, t.write(p.snd))), read_prefix(t, p.snd, drop(bs, k), tail)), pair_back(p))
+            trans((first, last), (p.fst, p.snd), p, binary(|a: A, b: B| (a, b), first, p.fst, last, p.snd, read_prefix(s, p.fst, bs, take_write_to(s, p.fst, k, t.write(p.snd))), read_prefix(t, p.snd, drop(bs, k), tail)), pair_back(p))
         })
     }
 
@@ -133,9 +133,9 @@ namespace Stored {
         cong(t.read, take(tail, n), take(right, n), trans(take(tail, n), take(take(right, n), n), take(right, n), cong(|bs: List<BitVec(8)>| take(bs, n), tail, take(right, n), subspan(bytes, at, k, n)), take_take(right, n, n, le_refl(n))))
     }
 
-    theorem get_then<A, B>(s: Stored<A>, t: Stored<B>, bytes: List<BitVec(8)>, at: Nat): get(then(s, t), bytes, at) == MkPair(get(s, bytes, at), get(t, bytes, at + Layout::offset_of(s.layout, t.layout))) {
+    theorem get_then<A, B>(s: Stored<A>, t: Stored<B>, bytes: List<BitVec(8)>, at: Nat): get(then(s, t), bytes, at) == (get(s, bytes, at), get(t, bytes, at + Layout::offset_of(s.layout, t.layout))) {
         let p := get(then(s, t), bytes, at);
-        binary(|a: A, b: B| MkPair(a, b), p.fst, get(s, bytes, at), p.snd, get(t, bytes, at + Layout::offset_of(s.layout, t.layout)), get_then_fst(s, t, bytes, at), get_then_snd(s, t, bytes, at))
+        binary(|a: A, b: B| (a, b), p.fst, get(s, bytes, at), p.snd, get(t, bytes, at + Layout::offset_of(s.layout, t.layout)), get_then_fst(s, t, bytes, at), get_then_snd(s, t, bytes, at))
     }
 
     // Each array element occupies a full stride, including the last.
@@ -179,7 +179,7 @@ namespace Stored {
 
     theorem read_all_write_all<A>(s: Stored<A>, n: Nat, xs: Vector<A>(n)): read_all(s, n, write_all(s, n, xs)) == xs = vector_entries_inj(n, read_all(s, n, write_all(s, n, xs)), xs, J(|k: Nat, e: len(xs.value) == k| vector_entries(k, read_all(s, k, write_list(s, xs.value))) == xs.value, read_list(s, xs.value), vector_entries_len(n, xs)));
 
-    fn array<A>(s: Stored<A>, n: Nat) → Stored<Vector<A>(n)> { MkStored(Layout::array(s.layout, n), read_all(s, n), write_all(s, n), len_write_all(s, n), read_all_write_all(s, n)) }
+    fn array<A>(s: Stored<A>, n: Nat) → Stored<Vector<A>(n)> { Stored::mk(Layout::array(s.layout, n), read_all(s, n), write_all(s, n), len_write_all(s, n), read_all_write_all(s, n)) }
 
     theorem lower_index(i, n: Nat, h: Succ(i) < Succ(n)): i < n = by omega;
 
@@ -298,7 +298,7 @@ namespace Stored {
         })
     }
 
-    theorem get_put_fields<A, B>(s: Stored<A>, t: Stored<B>, bytes: List<BitVec(8)>, at, other: Nat, a: A, apart: Field::Apart(MkField(other, t.layout), MkField(at, s.layout)), inside: at <= len(bytes)): get(t, put(s, bytes, at, a), other) == get(t, bytes, other) = get_put_apart(s, t, bytes, at, other, a, apart, inside);
+    theorem get_put_fields<A, B>(s: Stored<A>, t: Stored<B>, bytes: List<BitVec(8)>, at, other: Nat, a: A, apart: Field::Apart(Field::mk(other, t.layout), Field::mk(at, s.layout)), inside: at <= len(bytes)): get(t, put(s, bytes, at, a), other) == get(t, bytes, other) = get_put_apart(s, t, bytes, at, other, a, apart, inside);
 
     // Tight, exact element codecs preserve every byte of an array.
     theorem write_to_tight<A>(s: Stored<A>, a: A, tight: Layout::stride(s.layout) == s.layout.size): write_to(s, a, Layout::stride(s.layout)) == s.write(a) {

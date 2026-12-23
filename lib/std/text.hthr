@@ -23,7 +23,7 @@ theorem utf8_stray_continuation(): decode_char([cont_byte(BitVec::zero(n := 6))]
 
 theorem utf8_truncated_pair(): decode_char([lead2_byte(BitVec::zero(n := 5))]) == None { Refl() }
 
-theorem utf8_empty(): decode(Nil) == Some(MkString(Nil)) { Refl() }
+theorem utf8_empty(): decode(Nil) == Some(String::mk(Nil)) { Refl() }
 
 theorem decimal_zero(): decimal(0) == [digit(0)] { Refl() }
 
@@ -32,7 +32,7 @@ fn literal_escapes → String { "a \"b\" \\ \u{1F600} 'c'" }
 
 theorem literal_append(): string_append("Hel", "lo") == "Hello" { Refl() }
 
-theorem literal_empty(): "" == MkString(Nil) { Refl() }
+theorem literal_empty(): "" == String::mk(Nil) { Refl() }
 
 theorem literal_escapes_len(): string_len(literal_escapes()) == 13 { Refl() }
 

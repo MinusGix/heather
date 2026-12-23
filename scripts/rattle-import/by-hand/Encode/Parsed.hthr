@@ -36,7 +36,7 @@ theorem step_flag(p, q: Bool): Prefixes::flag(p) <= Prefixes::flag(q) + 1 { by g
 theorem step(d: Dialect, h: Head, p: Prefixed(d, h), c: Byte): Basics::Always<_>(Next(d, h, p), Head::withPrefix(d, shaped(h), c)) {
     let head: Bool → Bool → Bool → Rep → Option<Seg> → Head = |l, p66, p67, r, s| legacyOnly(d, h, p, l, p66, p67, h.prefix3E, r, s);
     let a = Prefixes::flag(h.prefix3E || Option::isSome(h.seg));
-    let kept = MkPair(p.ds, p.prefix3E);
+    let kept = (p.ds, p.prefix3E);
     let lock: Next(d, h, p, head(true, h.prefix66, h.prefix67, h.rep, h.seg)) = new(d, h, p, p.seg, kept, by ground(prefixCount, legacyOnly, Prefixes::flag, Head::empty));
     let repne: Next(d, h, p, head(h.lock, h.prefix66, h.prefix67, Rep::repne, h.seg)) = new(d, h, p, p.seg, kept, by ground(prefixCount, legacyOnly, Prefixes::flag, Head::empty));
     let rep: Next(d, h, p, head(h.lock, h.prefix66, h.prefix67, Rep::rep, h.seg)) = new(d, h, p, p.seg, kept, by ground(prefixCount, legacyOnly, Prefixes::flag, Head::empty));

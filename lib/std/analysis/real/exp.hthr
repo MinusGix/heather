@@ -2,7 +2,7 @@ import std::float::elementary::exp_law;
 
 // When |x| <= 1 the exponential series already contracts after two
 // terms. This sharper starting index bounds the first-order remainder.
-fn exp_local_series(x: Rat, h: rLe(rabs(x), rone())) → Series { MkSeries(rone(), exp_ratio(x), 2, |k: Nat, p: 2 <= k| ratio_bound(x, 1, k, h, p)) }
+fn exp_local_series(x: Rat, h: rLe(rabs(x), rone())) → Series { Series::mk(rone(), exp_ratio(x), 2, |k: Nat, p: 2 <= k| ratio_bound(x, 1, k, h, p)) }
 
 theorem exp_local_term(x: Rat, h: rLe(rabs(x), rone()), n: Nat): rSame(series_term(exp_series(x), n), series_term(exp_local_series(x, h), n)) {
     match n {
@@ -54,7 +54,7 @@ struct ExpApprox(s: Series, a, b: Rat) {
     bound: Pi(|k: Nat| rLe(rabs(rsub(series_real(s).at(k), a)), b)),
 }
 
-theorem exp_series_sub_lin(s: Series, a, b: Rat, p: Pi(|m: Nat| 2 <= m → rLe(rabs(rsub(series_sum(s, m), a)), b)), h: 2 <= s.start): ExpApprox(s, a, b) { MkExpApprox(|k: Nat| p(series_index(s, k), le_trans(2, s.start, series_index(s, k), h, le_add_r(k + series_scale(s), s.start)))) }
+theorem exp_series_sub_lin(s: Series, a, b: Rat, p: Pi(|m: Nat| 2 <= m → rLe(rabs(rsub(series_sum(s, m), a)), b)), h: 2 <= s.start): ExpApprox(s, a, b) { ExpApprox::mk(|k: Nat| p(series_index(s, k), le_trans(2, s.start, series_index(s, k), h, le_add_r(k + series_scale(s), s.start)))) }
 
 theorem exp_start_two_bound(x: Rat): 2 <= exp_series(x).start { exp_start_two(quot(ldiv(natAbs(x.num), den(x))), 0) }
 
@@ -95,7 +95,7 @@ theorem analysis_series_slope(s, t: Series, a, b: Rat, k: Nat, base: rLe(radd(b,
     let f = series_index(s);
     let p = |n: Nat| series_index_le(s, n, n, le_refl(n));
     let z = cresample(y, f, p);
-    MkSeriesSlope(cle_trans(x, cadd(ofRat(a), z), cadd(ofRat(a), y), series_eventual_le(x, cadd(ofRat(a), z), k, |n: Nat, hn: k <= n| analysis_series_gap(s, t, a, b, k, base, terms, pos, Succ(n), le_trans(k, n, Succ(n), hn, cnext(n)))), cadd_le_mono_l(z, y, ofRat(a), cresample_same(y, f, p).left)))
+    SeriesSlope::mk(cle_trans(x, cadd(ofRat(a), z), cadd(ofRat(a), y), series_eventual_le(x, cadd(ofRat(a), z), k, |n: Nat, hn: k <= n| analysis_series_gap(s, t, a, b, k, base, terms, pos, Succ(n), le_trans(k, n, Succ(n), hn, cnext(n)))), cadd_le_mono_l(z, y, ofRat(a), cresample_same(y, f, p).left)))
 }
 
 struct SeriesStrict(s, t: Series) {
@@ -105,7 +105,7 @@ struct SeriesStrict(s, t: Series) {
 theorem analysis_slope_strict(s, t: Series, a, b: Rat, slope: SeriesSlope(s, t, a, b), h: rLt(a, b)): SeriesStrict(s, t) {
     let x = series_real(s);
     let y = series_real(t);
-    MkSeriesStrict(cadd_lt_cancel_l(x, y, ofRat(a), point_lt_le(cadd(ofRat(a), x), cadd(ofRat(b), x), cadd(ofRat(a), y), cadd_lt_mono_r(ofRat(a), ofRat(b), x, ofRat_lt(a, b, h)), slope.bound)))
+    SeriesStrict::mk(cadd_lt_cancel_l(x, y, ofRat(a), point_lt_le(cadd(ofRat(a), x), cadd(ofRat(b), x), cadd(ofRat(a), y), cadd_lt_mono_r(ofRat(a), ofRat(b), x, ofRat_lt(a, b, h)), slope.bound)))
 }
 
 theorem exp_gap_base(a, b: Rat): rLe(radd(b, series_sum(exp_series(a), 2)), radd(a, series_sum(exp_series(b), 2))) {

@@ -6,9 +6,9 @@ fn fits(x, w: Nat) → Sort { x < bv_limit(w) }
 
 fn fits_signed(x: Int, k: Nat) → Sort { And<iLe(int_neg(OfNat(bv_limit(k))), x), iLt(x, OfNat(bv_limit(k)))> }
 
-theorem fits_signed_zero(k: Nat): fits_signed(OfNat(0), k) { MkAnd(neg_ofNat_le_zero(bv_limit(k)), pow_two_pos(k)) }
+theorem fits_signed_zero(k: Nat): fits_signed(OfNat(0), k) { ⟨neg_ofNat_le_zero(bv_limit(k)), pow_two_pos(k)⟩ }
 
-theorem fits_signed_between(k: Nat, a, x, b: Int, ax: iLe(a, x), xb: iLe(x, b), fa: fits_signed(a, k), fb: fits_signed(b, k)): fits_signed(x, k) { MkAnd(ile_trans(int_neg(OfNat(bv_limit(k))), a, x, fa.left, ax), lt_of_le_of_lt(x, b, OfNat(bv_limit(k)), xb, fb.right)) }
+theorem fits_signed_between(k: Nat, a, x, b: Int, ax: iLe(a, x), xb: iLe(x, b), fa: fits_signed(a, k), fb: fits_signed(b, k)): fits_signed(x, k) { ⟨ile_trans(int_neg(OfNat(bv_limit(k))), a, x, fa.left, ax), lt_of_le_of_lt(x, b, OfNat(bv_limit(k)), xb, fb.right)⟩ }
 
 theorem word_max_le(a, b, m: Nat, h: a < m, e: b + 1 == m): a <= b = by omega;
 
@@ -219,12 +219,12 @@ namespace BitVec {
                 let d = bv_magnitude(a, m);
                 let e = word_negative_size(d, a, p, m, h, word_diff_eq(a, m, toNat_lt_pow(x)), bv_limit_step(k));
                 let q = trans(toInt(x), subNatNat(a, m), negOfNat(d), toInt_eq_of_sign_true(Succ(k), x, sign_bit_large(k, x, h)), bv_sub_negative(a, m, toNat_lt_pow(x)));
-                eq_subst_l(|z: Int| fits_signed(z, k), q, MkAnd(le_neg(OfNat(d), OfNat(p), e), lt_of_le_of_lt(negOfNat(d), OfNat(0), OfNat(p), neg_ofNat_le_zero(d), pow_two_pos(k))))
+                eq_subst_l(|z: Int| fits_signed(z, k), q, ⟨le_neg(OfNat(d), OfNat(p), e), lt_of_le_of_lt(negOfNat(d), OfNat(0), OfNat(p), neg_ofNat_le_zero(d), pow_two_pos(k))⟩)
             },
             Inr(no) => {
                 let h = lt_of_not_le(a, p, no);
                 let q = toInt_eq_of_sign_false(Succ(k), x, sign_bit_small(k, x, h));
-                eq_subst_l(|z: Int| fits_signed(z, k), q, MkAnd(ile_trans(negOfNat(p), OfNat(0), OfNat(a), neg_ofNat_le_zero(p), nonneg(a)), h))
+                eq_subst_l(|z: Int| fits_signed(z, k), q, ⟨ile_trans(negOfNat(p), OfNat(0), OfNat(a), neg_ofNat_le_zero(p), nonneg(a)), h⟩)
             },
         }
     }
@@ -241,7 +241,7 @@ namespace SInt {
 
     fn WithinBounds(k: Nat, x: SInt(Succ(k))) → Sort { And<iLe(int_neg(OfNat(bv_limit(k))), toInt(x)), iLe(toInt(x), OfNat(ones(k)))> }
 
-    theorem toInt_bounds(k: Nat, x: SInt(Succ(k))): WithinBounds(k, x) = MkAnd(toInt_ge(k, x), word_upper(toInt(x), k, toInt_lt(k, x)));
+    theorem toInt_bounds(k: Nat, x: SInt(Succ(k))): WithinBounds(k, x) = ⟨toInt_ge(k, x), word_upper(toInt(x), k, toInt_lt(k, x))⟩;
 
     theorem min_value_toInt(k: Nat): toInt(min_value(n := Succ(k))) == int_neg(OfNat(bv_limit(k))) {
         let p = bv_limit(k);

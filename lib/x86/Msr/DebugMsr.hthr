@@ -28,7 +28,7 @@ inductive DebugMsr {
 namespace DebugMsr {
     fn debugCtlIndex → Bits(32) { bv(0x1D9, 32) }
 
-    fn ofIndex(index: Bits(32)) → Option<DebugMsr> { List::lookup(index, [MkPair(debugCtlIndex, DebugMsr::debugCtl), MkPair(bv(0xC0011019, 32), DebugMsr::mask(bv(1, 2))), MkPair(bv(0xC001101A, 32), DebugMsr::mask(bv(2, 2))), MkPair(bv(0xC001101B, 32), DebugMsr::mask(bv(3, 2))), MkPair(bv(0xC0011027, 32), DebugMsr::mask(bv(0, 2)))]) }
+    fn ofIndex(index: Bits(32)) → Option<DebugMsr> { List::lookup(index, [(debugCtlIndex, DebugMsr::debugCtl), (bv(0xC0011019, 32), DebugMsr::mask(bv(1, 2))), (bv(0xC001101A, 32), DebugMsr::mask(bv(2, 2))), (bv(0xC001101B, 32), DebugMsr::mask(bv(3, 2))), (bv(0xC0011027, 32), DebugMsr::mask(bv(0, 2)))]) }
 
     fn implemented(c: CpuModel, y: DebugMsr) → Bool {
         match y {
@@ -47,7 +47,7 @@ namespace DebugMsr {
 
     // Storing branches in memory (bit 7) is not modelled. AMD's unused bits vary by family.
     fn debugCtlRule(c: CpuModel) → MsrRule {
-        let writable = Masks::bitsAt([0, 1]) | CpuModel::bitsFor(c, [MkPair(2, Feature::busLockDetect), MkPair(15, Feature::rtm)]);
+        let writable = Masks::bitsAt([0, 1]) | CpuModel::bitsFor(c, [(2, Feature::busLockDetect), (15, Feature::rtm)]);
         {
             let intelDefined = Masks::bitsBelow(16) & (BitVec::complement(Masks::bitsAt([3, 4, 5])));
             if CpuModel::hasQuirk(c, Quirk::amdRegisters) { MsrRule::control(writable, Masks::everyBit) } else { MsrRule::control(writable, intelDefined) with { unmodelled = Masks::bitsAt([7]) } }

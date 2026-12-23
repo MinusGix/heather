@@ -117,9 +117,9 @@ theorem When::present_of_holds<T, P>(w: When<T, P>, h: P): When::is_present(w) =
     }
 }
 
-theorem When::is_present_iff<T, P>(w: When<T, P>): Iff::<When::is_present(w) == true, P> { MkIff(λ e => When::holds_of_present(w, e), λ h => When::present_of_holds(w, h)) }
+theorem When::is_present_iff<T, P>(w: When<T, P>): Iff::<When::is_present(w) == true, P> { ⟨λ e => When::holds_of_present(w, e), λ h => When::present_of_holds(w, h)⟩ }
 
-theorem When::option_val<T, P>(w: When<T, P>, h: P): When::option(w) == Some(When::val(w, MkSquash(h))) {
+theorem When::option_val<T, P>(w: When<T, P>, h: P): When::option(w) == Some(When::val(w, Squash::mk(h))) {
     match w {
         Present(_, _) => Refl(),
         Absent(fails) => false_elim(fails(h))
@@ -128,8 +128,8 @@ theorem When::option_val<T, P>(w: When<T, P>, h: P): When::option(w) == Some(Whe
 
 theorem When::option_some_iff<T, P>(w: When<T, P>): Iff::<Exists<T>(λ v => When::option(w) == Some(v)), P> {
     match w {
-        Present(v, p) => MkIff(λ e => p, λ h => MkExists(v, Refl(Some(v)))),
-        Absent(n) => MkIff(λ e => Option::none_ne_some(e.witness, e.proof, P), λ h => false_elim(n(h))),
+        Present(v, p) => ⟨λ e => p, λ h => ⟨v, Refl(Some(v))⟩⟩,
+        Absent(n) => ⟨λ e => Option::none_ne_some(e.witness, e.proof, P), λ h => false_elim(n(h))⟩,
     }
 }
 
@@ -140,9 +140,9 @@ theorem When::option_none<T, P>(w: When<T, P>, fails: ¬P): When::option(w) == N
     }
 }
 
-theorem When::of_val<P, T>(d: Decide<P>, f: P → T, same: (a, b: P) → f(a) == f(b), h: P): When::val<T, P>(When::of<P, T>(d, f), MkSquash(h)) == f(h) { When::of_cases<P, T>(d, f, λ w => When::val(w, MkSquash(h)) == f(h), λ p => same(p, h), λ n => false_elim(n(h))) }
+theorem When::of_val<P, T>(d: Decide<P>, f: P → T, same: (a, b: P) → f(a) == f(b), h: P): When::val<T, P>(When::of<P, T>(d, f), Squash::mk(h)) == f(h) { When::of_cases<P, T>(d, f, λ w => When::val(w, Squash::mk(h)) == f(h), λ p => same(p, h), λ n => false_elim(n(h))) }
 
-theorem When::of_squashed_val<P, T>(d: Decide<P>, f: Squash(P) → T, h: Squash(P)): When::val<T, P>(When::of<P, T>(d, λ p => f(MkSquash(p))), h) == f(h) { When::of_cases<P, T>(d, λ p => f(MkSquash(p)), λ w => When::val(w, h) == f(h), λ p => J(|x: Squash(P), q: MkSquash(p) == x| f(MkSquash(p)) == f(x), Refl(), squash_unique(MkSquash(p), h)), λ n => false_elim(UnsquashEmpty(squash_map(h, n)))) }
+theorem When::of_squashed_val<P, T>(d: Decide<P>, f: Squash(P) → T, h: Squash(P)): When::val<T, P>(When::of<P, T>(d, λ p => f(Squash::mk(p))), h) == f(h) { When::of_cases<P, T>(d, λ p => f(Squash::mk(p)), λ w => When::val(w, h) == f(h), λ p => J(|x: Squash(P), q: Squash::mk(p) == x| f(Squash::mk(p)) == f(x), Refl(), squash_unique(Squash::mk(p), h)), λ n => false_elim(UnsquashEmpty(squash_map(h, n)))) }
 
 theorem When::of_option<P, T>(d: Decide<P>, f: P → T, same: (a, b: P) → f(a) == f(b), h: P): When::option(When::of<P, T>(d, f)) == Some(f(h)) { When::of_cases<P, T>(d, f, λ w => When::option(w) == Some(f(h)), λ p => J(|y: T, q: f(p) == y| Some(f(p)) == Some(y), Refl(), same(p, h)), λ n => false_elim(n(h))) }
 

@@ -188,7 +188,7 @@ fn received_from(fd: BitVec(64), events: List<LinuxEvent>) → List<BitVec(8)> {
     }
 }
 
-fn Events::linux_sized<Size>() → Events { MkEvents(LinuxCmd<Size>, λ c => LinuxCmd::Resp(c)) }
+fn Events::linux_sized<Size>() → Events { Events::mk(LinuxCmd<Size>, λ c => LinuxCmd::Resp(c)) }
 
 // Linux's calls, a read naming its size.
 fn Events::linux() → Events { Events::linux_sized<Nat>() }

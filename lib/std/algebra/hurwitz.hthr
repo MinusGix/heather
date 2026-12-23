@@ -210,8 +210,8 @@ namespace Hurwitz<K: CommRing> {
     // `sin' = cos` and `cos' = -sin`.
     fn sin_cos(n: Nat) → Pair<K, K> {
         match n {
-            0 => MkPair(0, 1),
-            Succ(_) with (ih) => MkPair(ih.snd, -ih.fst),
+            0 => (0, 1),
+            Succ(_) with (ih) => (ih.snd, -ih.fst),
         }
     }
 

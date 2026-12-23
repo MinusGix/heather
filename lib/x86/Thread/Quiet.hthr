@@ -51,8 +51,8 @@ namespace Prog {
             ask(q, k) with (rec) => match q generalizing (k, rec, h) {
                 any(bound) => |n, le| rec(n, h(n, le)),
                 choice(_) => |b| rec(b, h(b)),
-                translate(la, acc) => MkPair(h.fst, MkPair(rec(_, h.snd.fst), |c| rec(_, h.snd.snd(c)))),
-                load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, h.snd.snd))),
+                translate(la, acc) => (h.fst, (rec(_, h.snd.fst), |c| rec(_, h.snd.snd(c)))),
+                load(loc) => (h.fst, (h.snd.fst, rec(_, h.snd.snd))),
                 _ => false_elim(h)
             }
         }
@@ -68,8 +68,8 @@ namespace Prog {
             ask(q, k) with (rec) => match q generalizing (k, rec, h) {
                 any(bound) => |n, le| rec(n, h(n, le)),
                 choice(_) => |b| rec(b, h(b)),
-                translate(la, acc) => MkPair(h.fst, MkPair(rec(_, h.snd.fst), |c| rec(_, h.snd.snd(c)))),
-                load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, h.snd.snd))),
+                translate(la, acc) => (h.fst, (rec(_, h.snd.fst), |c| rec(_, h.snd.snd(c)))),
+                load(loc) => (h.fst, (h.snd.fst, rec(_, h.snd.snd))),
                 _ => h
             }
         }
@@ -85,8 +85,8 @@ namespace Prog {
             ask(q, k) with (rec) => match q generalizing (k, rec, h) {
                 any(bound) => |n, le| rec(n, h(n, le)),
                 choice(_) => |b| rec(b, h(b)),
-                translate(la, acc) => MkPair(h.fst, MkPair(rec(_, h.snd.fst), |c| rec(_, h.snd.snd(c)))),
-                load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, h.snd.snd))),
+                translate(la, acc) => (h.fst, (rec(_, h.snd.fst), |c| rec(_, h.snd.snd(c)))),
+                load(loc) => (h.fst, (h.snd.fst, rec(_, h.snd.snd))),
                 _ => h
             }
         }
@@ -131,8 +131,8 @@ namespace Prog {
                 Succ(_) => match q generalizing (k, rec, h) {
                     any(bound) => |n, le| rec(n, h(n, le)),
                     choice(_) => |b| rec(b, h(b)),
-                    translate(la, acc) => MkPair(h.fst, MkPair(rec(_, h.snd.fst), |c| rec(_, h.snd.snd(c)))),
-                    load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, h.snd.snd))),
+                    translate(la, acc) => (h.fst, (rec(_, h.snd.fst), |c| rec(_, h.snd.snd(c)))),
+                    load(loc) => (h.fst, (h.snd.fst, rec(_, h.snd.snd))),
                     _ => false_elim(h)
                 }
             }
@@ -141,7 +141,7 @@ namespace Prog {
 
     theorem quiet_interleave<α, β>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, { left: α → Sort }, { right: β → Sort }, t: Prog<α>, u: Prog<β>, h: Quiet(own, place, m, fault, left, t), g: Quiet(own, place, m, fault, right, u)): Quiet(own, place, m, fault, |p| Pair<left(p.fst), right(p.snd)>, interleave(t, u)) {
         match t generalizing (u, h, g) {
-            ret(a) => quiet_then(_, u, g, |b, hb| MkPair(h, hb)),
+            ret(a) => quiet_then(_, u, g, |b, hb| (h, hb)),
             exit(x) => match x generalizing (h) {
                 raise(e) => quiet_overtake(|_| Prog::exit(Exit::raise(e)), |_, _| h, u, g),
                 _ => false_elim(h)
@@ -149,8 +149,8 @@ namespace Prog {
             ask(q, k) with (rec) => quiet_overtake(|rest| Prog::ask(q, |a| interleave(k(a), rest)), |u, g| match q generalizing (k, rec, h) {
                 any(bound) => |n, le| rec(n, u, h(n, le), g),
                 choice(_) => |b| rec(b, u, h(b), g),
-                translate(la, acc) => MkPair(h.fst, MkPair(rec(_, u, h.snd.fst, g), |c| rec(_, u, h.snd.snd(c), g))),
-                load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, u, h.snd.snd, g))),
+                translate(la, acc) => (h.fst, (rec(_, u, h.snd.fst, g), |c| rec(_, u, h.snd.snd(c), g))),
+                load(loc) => (h.fst, (h.snd.fst, rec(_, u, h.snd.snd, g))),
                 _ => false_elim(h)
             }, u, g)
         }
@@ -174,40 +174,40 @@ namespace Prog {
 
     theorem member_insert<α>(x, a: α, i: Nat, xs: List<α>): Iff::<Member<_>(x, append(List::take(i, xs), Cons(a, List::drop(i, xs)))), Member<_>(x, Cons(a, xs))> {
         match i generalizing (xs) {
-            Zero => MkIff(|h| h, |h| h),
+            Zero => ⟨λ h => h, λ h => h⟩,
             Succ(j) => match xs {
-                Nil => MkIff(|h| h, |h| h),
-                Cons(y, rest) => MkIff(|h| match Member::cases(h) {
+                Nil => ⟨λ h => h, λ h => h⟩,
+                Cons(y, rest) => ⟨λ h => match Member::cases(h) {
                     Inl(e) => Member::tail(a, Cons(y, rest), Member::here(rest, e)),
                     Inr(h) => match Member::cases(member_insert(x, a, j, rest).mp(h)) {
                         Inl(e) => Member::here(Cons(y, rest), e),
                         Inr(h) => Member::tail(a, Cons(y, rest), Member::tail(y, rest, h))
                     }
-                }, |h| match Member::cases(h) {
+                }, λ h => match Member::cases(h) {
                     Inl(e) => Member::tail(y, _, member_insert(x, a, j, rest).mpr(Member::here(rest, e))),
                     Inr(h) => match Member::cases(h) {
                         Inl(e) => Member::here(_, e),
                         Inr(h) => Member::tail(y, _, member_insert(x, a, j, rest).mpr(Member::tail(a, rest, h)))
                     }
-                })
+                }⟩
             }
         }
     }
 
     theorem same_members_cons<α>(a: α, { xs, ys: List<α> }, h: SameMembers(xs, ys)): SameMembers(Cons(a, xs), Cons(a, ys)) {
-        |x| MkIff(|g| match Member::cases(g) {
+        |x| ⟨λ g => match Member::cases(g) {
             Inl(e) => Member::here(ys, e),
             Inr(g) => Member::tail(a, ys, h(x).mp(g))
-        }, |g| match Member::cases(g) {
+        }, λ g => match Member::cases(g) {
             Inl(e) => Member::here(xs, e),
             Inr(g) => Member::tail(a, xs, h(x).mpr(g))
-        })
+        }⟩
     }
 
     theorem quiet_reorder<α>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, passes: (later, earlier: α) → Bool, xs: List<α>): Quiet(own, place, m, fault, |ys| SameMembers(ys, xs), reorder(passes, xs)) {
         match xs {
-            Nil => |x| MkIff(|h| h, |h| h),
-            Cons(a, rest) => quiet_then(_, reorder(passes, rest), quiet_reorder(passes, rest), |later, h| quiet_then(_, anyUpTo(List::length(List::takeWhile(|x| passes(x, a), later))), quiet_anyUpTo(done := |_| Unit, _, |_, _| ()), |i, _| |x| MkIff(|g| same_members_cons(a, h)(x).mp(member_insert(x, a, i, later).mp(g)), |g| member_insert(x, a, i, later).mpr(same_members_cons(a, h)(x).mpr(g)))))
+            Nil => |x| ⟨λ h => h, λ h => h⟩,
+            Cons(a, rest) => quiet_then(_, reorder(passes, rest), quiet_reorder(passes, rest), |later, h| quiet_then(_, anyUpTo(List::length(List::takeWhile(|x| passes(x, a), later))), quiet_anyUpTo(done := |_| Unit, _, |_, _| ()), |i, _| |x| ⟨λ g => same_members_cons(a, h)(x).mp(member_insert(x, a, i, later).mp(g)), λ g => member_insert(x, a, i, later).mpr(same_members_cons(a, h)(x).mpr(g))⟩))
         }
     }
 
@@ -215,7 +215,7 @@ namespace Prog {
         have mixed: Quiet(own, place, m, fault, |ys| SameMembers(ys, xs), permute(xs)) = quiet_reorder(own := own, place := place, m := m, fault := fault, |later: α, earlier: α| true, xs);
         have pick: (b: Bool) → Quiet(own, place, m, fault, |ys| SameMembers(ys, xs), if b { permute(xs) } else { pure(xs) }) = |b| match b {
             true => mixed,
-            false => |x| MkIff(|h| h, |h| h)
+            false => |x| ⟨λ h => h, λ h => h⟩
         };
         have asks: (b: Bool) → Quiet(own, place, m, fault, |_| Unit, if b { pure(false) } else { shows(d) }) = |b| match b {
             true => (),

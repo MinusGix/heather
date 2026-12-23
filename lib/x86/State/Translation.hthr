@@ -96,7 +96,7 @@ inductive Lookup {
 namespace Lookup {
     fn linear_opt(x: Lookup) → Option<Pair<Bits(64), Access>> {
         match x {
-            linear(la, acc) => Some(MkPair(la, acc)),
+            linear(la, acc) => Some((la, acc)),
             physical(_, _) => None
         }
     }

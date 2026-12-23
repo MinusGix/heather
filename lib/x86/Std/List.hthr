@@ -185,7 +185,7 @@ namespace List {
     fn zipIdxFrom<A>(x: List<A>, i: Nat) → List<Pair<A, Nat>> {
         match x {
             Nil => Nil,
-            Cons(x, xs) => Cons(MkPair(x, i), zipIdxFrom(xs, Succ(i)))
+            Cons(x, xs) => Cons((x, i), zipIdxFrom(xs, Succ(i)))
         }
     }
 
@@ -230,7 +230,7 @@ namespace List {
 
     fn zip<A, B>(x: List<A>, y: List<B>) → List<Pair<A, B>> {
         match (x, y) {
-            (Cons(x, xs), Cons(y, ys)) => Cons(MkPair(x, y), zip(xs, ys)),
+            (Cons(x, xs), Cons(y, ys)) => Cons((x, y), zip(xs, ys)),
             (_, _) => Nil
         }
     }

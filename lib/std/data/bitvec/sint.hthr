@@ -11,45 +11,45 @@ struct SInt(n: Nat) {
 fn i(n: Nat) → Sort { SInt(n) }
 
 namespace BitVec {
-    fn as_signed({ n: Nat }, x: BitVec(n)) → SInt(n) { MkSInt(x) }
+    fn as_signed({ n: Nat }, x: BitVec(n)) → SInt(n) { SInt::mk(x) }
 }
 
 namespace SInt {
     fn as_unsigned({ n: Nat }, x: SInt(n)) → BitVec(n) { x.bits }
 
-    fn ofNat({ n: Nat }, k: Nat) → SInt(n) { MkSInt(BitVec::ofNat(k)) }
+    fn ofNat({ n: Nat }, k: Nat) → SInt(n) { SInt::mk(BitVec::ofNat(k)) }
 
-    fn ofInt({ n: Nat }, z: Int) → SInt(n) { MkSInt(BitVec::ofInt(z)) }
+    fn ofInt({ n: Nat }, z: Int) → SInt(n) { SInt::mk(BitVec::ofInt(z)) }
 
     fn toInt({ n: Nat }, x: SInt(n)) → Int { BitVec::toInt(x.bits) }
 
-    fn zero({ n: Nat }) → SInt(n) { MkSInt(BitVec::zero()) }
+    fn zero({ n: Nat }) → SInt(n) { SInt::mk(BitVec::zero()) }
 
-    fn one({ n: Nat }) → SInt(n) { MkSInt(BitVec::one()) }
+    fn one({ n: Nat }) → SInt(n) { SInt::mk(BitVec::one()) }
 
-    fn minus_one({ n: Nat }) → SInt(n) { MkSInt(BitVec::all_ones()) }
+    fn minus_one({ n: Nat }) → SInt(n) { SInt::mk(BitVec::all_ones()) }
 
-    fn neg({ n: Nat }, a: SInt(n)) → SInt(n) { MkSInt(BitVec::neg(a.bits)) }
+    fn neg({ n: Nat }, a: SInt(n)) → SInt(n) { SInt::mk(BitVec::neg(a.bits)) }
 
-    fn complement({ n: Nat }, a: SInt(n)) → SInt(n) { MkSInt(BitVec::complement(a.bits)) }
+    fn complement({ n: Nat }, a: SInt(n)) → SInt(n) { SInt::mk(BitVec::complement(a.bits)) }
 
-    fn add({ n: Nat }, a, b: SInt(n)) → SInt(n) { MkSInt(BitVec::add(a.bits, b.bits)) }
+    fn add({ n: Nat }, a, b: SInt(n)) → SInt(n) { SInt::mk(BitVec::add(a.bits, b.bits)) }
 
-    fn sub({ n: Nat }, a, b: SInt(n)) → SInt(n) { MkSInt(BitVec::sub(a.bits, b.bits)) }
+    fn sub({ n: Nat }, a, b: SInt(n)) → SInt(n) { SInt::mk(BitVec::sub(a.bits, b.bits)) }
 
-    fn mul({ n: Nat }, a, b: SInt(n)) → SInt(n) { MkSInt(BitVec::mul(a.bits, b.bits)) }
+    fn mul({ n: Nat }, a, b: SInt(n)) → SInt(n) { SInt::mk(BitVec::mul(a.bits, b.bits)) }
 
-    fn band({ n: Nat }, a, b: SInt(n)) → SInt(n) { MkSInt(BitVec::band(a.bits, b.bits)) }
+    fn band({ n: Nat }, a, b: SInt(n)) → SInt(n) { SInt::mk(BitVec::band(a.bits, b.bits)) }
 
-    fn bor({ n: Nat }, a, b: SInt(n)) → SInt(n) { MkSInt(BitVec::bor(a.bits, b.bits)) }
+    fn bor({ n: Nat }, a, b: SInt(n)) → SInt(n) { SInt::mk(BitVec::bor(a.bits, b.bits)) }
 
-    fn bxor({ n: Nat }, a, b: SInt(n)) → SInt(n) { MkSInt(BitVec::bxor(a.bits, b.bits)) }
+    fn bxor({ n: Nat }, a, b: SInt(n)) → SInt(n) { SInt::mk(BitVec::bxor(a.bits, b.bits)) }
 
-    fn shift_left({ n: Nat }, a: SInt(n), count: Nat) → SInt(n) { MkSInt(BitVec::shift_left(a.bits, count)) }
+    fn shift_left({ n: Nat }, a: SInt(n), count: Nat) → SInt(n) { SInt::mk(BitVec::shift_left(a.bits, count)) }
 
-    fn shift_right({ n: Nat }, a: SInt(n), count: Nat) → SInt(n) { MkSInt(BitVec::arithmetic_shift_right(a.bits, count)) }
+    fn shift_right({ n: Nat }, a: SInt(n), count: Nat) → SInt(n) { SInt::mk(BitVec::arithmetic_shift_right(a.bits, count)) }
 
-    fn logical_shift_right({ n: Nat }, a: SInt(n), count: Nat) → SInt(n) { MkSInt(BitVec::shift_right(a.bits, count)) }
+    fn logical_shift_right({ n: Nat }, a: SInt(n), count: Nat) → SInt(n) { SInt::mk(BitVec::shift_right(a.bits, count)) }
 
     fn sign_bit({ n: Nat }, a: SInt(n)) → Bool { BitVec::sign_bit(a.bits) }
 
@@ -79,9 +79,9 @@ namespace SInt {
         }
     }
 
-    theorem eta(n: Nat, a: SInt(n)): MkSInt(a.bits) == a = Refl();
+    theorem eta(n: Nat, a: SInt(n)): SInt::mk(a.bits) == a = Refl();
 
-    theorem eq_of_bits(n: Nat, a, b: SInt(n), h: a.bits == b.bits): a == b { trans(a, MkSInt(a.bits), b, sym(MkSInt(a.bits), a, eta(n, a)), trans(MkSInt(a.bits), MkSInt(b.bits), b, map_eq(|x: BitVec(n)| BitVec::as_signed(x), a.bits, b.bits, h), eta(n, b))) }
+    theorem eq_of_bits(n: Nat, a, b: SInt(n), h: a.bits == b.bits): a == b { trans(a, SInt::mk(a.bits), b, sym(SInt::mk(a.bits), a, eta(n, a)), trans(SInt::mk(a.bits), SInt::mk(b.bits), b, map_eq(|x: BitVec(n)| BitVec::as_signed(x), a.bits, b.bits, h), eta(n, b))) }
 
     theorem bits_of_eq(n: Nat, a, b: SInt(n), h: a == b): a.bits == b.bits { by rw(h) }
 
@@ -97,9 +97,9 @@ namespace SInt {
 
     fn overflows_sub({ n: Nat }, a, b: SInt(n)) → Bool { BitVec::signed_overflow_sub(a.bits, b.bits) }
 
-    fn extend({ n: Nat }, extra: Nat, a: SInt(Succ(n))) → SInt(Succ(n) + extra) { MkSInt(BitVec::sign_extend(extra, a.bits)) }
+    fn extend({ n: Nat }, extra: Nat, a: SInt(Succ(n))) → SInt(Succ(n) + extra) { SInt::mk(BitVec::sign_extend(extra, a.bits)) }
 
-    fn truncate(n, extra: Nat, a: SInt(n + extra)) → SInt(n) { MkSInt(BitVec::truncate(n, extra, a.bits)) }
+    fn truncate(n, extra: Nat, a: SInt(n + extra)) → SInt(n) { SInt::mk(BitVec::truncate(n, extra, a.bits)) }
 
     theorem truncate_extend(n, extra: Nat, a: SInt(Succ(n))): truncate(Succ(n), extra, extend(extra, a)) == a { eq_of_bits(Succ(n), truncate(Succ(n), extra, extend(extra, a)), a, BitVec::take_low_concat(a.bits, BitVec::repeat_bit(sign_bit(a), n := extra))) }
 }
@@ -111,7 +111,7 @@ struct WordRepr<A>(n: Nat) {
 }
 
 namespace SInt {
-    fn word_repr(n: Nat) → WordRepr<SInt(n)>(n) { MkWordRepr(|a: SInt(n)| a.bits, |x: BitVec(n)| MkSInt(x), eta(n)) }
+    fn word_repr(n: Nat) → WordRepr<SInt(n)>(n) { WordRepr::mk(|a: SInt(n)| a.bits, |x: BitVec(n)| SInt::mk(x), eta(n)) }
 
     theorem word_repr_exact(n: Nat, x: BitVec(n)): word_repr(n).encode(word_repr(n).decode(x)) == x { Refl() }
 
@@ -127,9 +127,9 @@ namespace SInt {
 namespace SInt {
     fn magnitude({ n: Nat }, a: SInt(n)) → BitVec(n) { BitVec::magnitude(a.bits) }
 
-    fn div({ n: Nat }, a, b: SInt(n)) → SInt(n) { MkSInt(BitVec::sdiv(a.bits, b.bits)) }
+    fn div({ n: Nat }, a, b: SInt(n)) → SInt(n) { SInt::mk(BitVec::sdiv(a.bits, b.bits)) }
 
-    fn rem({ n: Nat }, a, b: SInt(n)) → SInt(n) { MkSInt(BitVec::srem(a.bits, b.bits)) }
+    fn rem({ n: Nat }, a, b: SInt(n)) → SInt(n) { SInt::mk(BitVec::srem(a.bits, b.bits)) }
 
     theorem eq_of_eq_bit(n: Nat, a, b: SInt(n), h: eq_bit(a, b) == true): a == b { eq_of_bits(n, a, b, BitVec::toNat_inj(a.bits, b.bits, same_sound(BitVec::toNat(a.bits), BitVec::toNat(b.bits), h))) }
 
@@ -185,9 +185,9 @@ namespace SInt {
 
     fn word_le(n: Nat, x, y: SInt(n)) → Sort { Le(x, y) }
 
-    inst fn linear_order(implicit n: Nat) → LinearOrder<SInt(n)>(word_le(n)) { MkLinearOrder(MkPartialOrder(MkPreorder(λ x => ile_refl(toInt(x)), λ x y z h k => ile_trans(toInt(x), toInt(y), toInt(z), h, k)), λ x y h k => toInt_inj(n, x, y, ile_antisym(toInt(x), toInt(y), h, k))), λ x y => ile_total(toInt(x), toInt(y))) }
+    inst fn linear_order(implicit n: Nat) → LinearOrder<SInt(n)>(word_le(n)) { LinearOrder::mk(PartialOrder::mk(Preorder::mk(λ x => ile_refl(toInt(x)), λ x y z h k => ile_trans(toInt(x), toInt(y), toInt(z), h, k)), λ x y h k => toInt_inj(n, x, y, ile_antisym(toInt(x), toInt(y), h, k))), λ x y => ile_total(toInt(x), toInt(y))) }
 
-    inst fn decidable_order(implicit n: Nat) → DecidableRel<SInt(n)>(word_le(n)) { MkDecidableRel(λ x y => ile_dec(toInt(x), toInt(y))) }
+    inst fn decidable_order(implicit n: Nat) → DecidableRel<SInt(n)>(word_le(n)) { DecidableRel::mk(λ x y => ile_dec(toInt(x), toInt(y))) }
 }
 
 // Positive values must be strictly below the sign bit. Negative magnitudes

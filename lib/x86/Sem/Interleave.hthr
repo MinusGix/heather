@@ -49,7 +49,7 @@ namespace Prog {
     fn interleave<α, β>(x: Prog<α>, u: Prog<β>) → Prog<Pair<α, β>> {
         match x {
             ask(q, k) => overtake(|rest| Prog::ask(q, |a| interleave(k(a), rest)), u),
-            ret(a) => { Prog::pure(MkPair(a, (<- u))) },
+            ret(a) => { Prog::pure((a, (<- u))) },
             exit(x) => overtake(|_| Prog::exit(x), u)
         }
     }
@@ -67,5 +67,5 @@ namespace Prog {
     // Any interleaving under `d`, otherwise in sequence.
     fn parAll<α>(d: Choice, ts: List<Prog<α>>) → Prog<List<α>> { if (<- reorders(d, ts)) { interleaveAll(ts) } else { Prog::mapM(|t| t, ts) } }
 
-    fn par<α, β>(d: Choice, t: Prog<α>, u: Prog<β>) → Prog<Pair<α, β>> { if (<- Prog::shows(d)) { interleave(t, u) } else { Prog::pure(MkPair((<- t), (<- u))) } }
+    fn par<α, β>(d: Choice, t: Prog<α>, u: Prog<β>) → Prog<Pair<α, β>> { if (<- Prog::shows(d)) { interleave(t, u) } else { Prog::pure(((<- t), (<- u))) } }
 }

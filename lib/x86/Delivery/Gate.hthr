@@ -111,7 +111,7 @@ namespace Delivery {
     }
 
     // SDM 3A 5.7, APM 2 8.4.2.
-    fn pageFaultCode(acc: Access, cause: PageFaultCause) → Sem(Bits(64)) { Sem::pure(Bits::ofFlags(64, [MkPair(0, bne(cause, PageFaultCause::notPresent)), MkPair(1, Access::stores(acc)), MkPair(2, Access::isUser(acc)), MkPair(3, beq(cause, PageFaultCause::reservedBit)), MkPair(4, (<- reportsFetch(acc))), MkPair(5, beq(cause, PageFaultCause::protectionKey)), MkPair(6, Access::isShadow(acc)), MkPair(15, beq(cause, PageFaultCause::notEnclave))])) }
+    fn pageFaultCode(acc: Access, cause: PageFaultCause) → Sem(Bits(64)) { Sem::pure(Bits::ofFlags(64, [(0, bne(cause, PageFaultCause::notPresent)), (1, Access::stores(acc)), (2, Access::isUser(acc)), (3, beq(cause, PageFaultCause::reservedBit)), (4, (<- reportsFetch(acc))), (5, beq(cause, PageFaultCause::protectionKey)), (6, Access::isShadow(acc)), (15, beq(cause, PageFaultCause::notEnclave))])) }
 
     fn errorCode(x: Interrupt) → Sem(Option<Bits(64)>) {
         match x {

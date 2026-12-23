@@ -189,7 +189,7 @@ namespace SvmGuest {
     // APM 2 15.14.1; the flags are bits 36, 38, 44 and 48 of EXITINFO2.
     fn onTaskSwitch(g: SvmGuest, during: Virt::ExitContext, x: TaskRequest) → Sem(Unit) {
         let rf = x.leaving.systemFlags.rf;
-        let how = Bits::ofFlags(32, [MkPair(4, beq(x.source, TaskSource::iret)), MkPair(6, beq(x.source, TaskSource::jump)), MkPair(12, Option::isSome(x.errorCode)), MkPair(16, rf)]);
+        let how = Bits::ofFlags(32, [(4, beq(x.source, TaskSource::iret)), (6, beq(x.source, TaskSource::jump)), (12, Option::isSome(x.errorCode)), (16, rf)]);
         <- Sem::whenShownIf(Choice::taskExitSetsRf, rf, Progress::setResumeFlag);
         SvmGuest::exit(g, SvmExit(code = SvmExit::taskSwitch, info1 = Some(Bits::zext(64, Selector::toBits(x.target))), info2 = Some(BitVec::append(how, Bits::zext(32, (<- SvmGuest::orZero(x.errorCode, bv(0, 64)))))), nextRip = None, bytes = Nil), during)
     }

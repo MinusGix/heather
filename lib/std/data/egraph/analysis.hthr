@@ -8,7 +8,7 @@ inductive EAnalysisFailure<R, V, E> {
     ERejected(prefix: AnnotatedUnionFind<EWhy<R>, V>, edge: EEdge<R>, conflict: E),
 }
 
-fn eg_assertion<R>(e: EEdge<R>) → UfEdge<EWhy<R>> { MkUfEdge(e.u, e.v, e.why) }
+fn eg_assertion<R>(e: EEdge<R>) → UfEdge<EWhy<R>> { UfEdge::mk(e.u, e.v, e.why) }
 
 fn eg_edge_inside<R>(f: UnionFind, e: EEdge<R>) → Bool { both(uf_inside(f, e.u), uf_inside(f, e.v)) }
 
@@ -59,9 +59,9 @@ fn eg_combine_tags(a, b: Option<ETagWitness>) → Result<Option<ETagWitness>, ET
         None => Ok(b),
         Some(x) => match b {
             None => Ok(a),
-            Some(y) => choose(same(x.tag, y.tag), Ok(a), Err(MkETagClash(x, y))),
+            Some(y) => choose(same(x.tag, y.tag), Ok(a), Err(ETagClash::mk(x, y))),
         },
     }
 }
 
-theorem eg_tags_agree(x, y: ETagWitness, h: x.tag == y.tag): eg_combine_tags(Some(x), Some(y)) == Ok<Option<ETagWitness>, ETagClash>(Some(x)) { cong(|b: Bool| choose(b, Ok<Option<ETagWitness>, ETagClash>(Some(x)), Err<Option<ETagWitness>, ETagClash>(MkETagClash(x, y))), same(x.tag, y.tag), true, trans(same(x.tag, y.tag), same(y.tag, y.tag), true, cong(|n: Nat| same(n, y.tag), x.tag, y.tag, h), same_self(y.tag))) }
+theorem eg_tags_agree(x, y: ETagWitness, h: x.tag == y.tag): eg_combine_tags(Some(x), Some(y)) == Ok<Option<ETagWitness>, ETagClash>(Some(x)) { cong(|b: Bool| choose(b, Ok<Option<ETagWitness>, ETagClash>(Some(x)), Err<Option<ETagWitness>, ETagClash>(ETagClash::mk(x, y))), same(x.tag, y.tag), true, trans(same(x.tag, y.tag), same(y.tag, y.tag), true, cong(|n: Nat| same(n, y.tag), x.tag, y.tag, h), same_self(y.tag))) }

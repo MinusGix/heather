@@ -92,7 +92,7 @@ fn fsqrt(F: Format, a: Finite(F), m: Mode, nan: Truth(has_nan(F.specials))) → 
     }
 }
 
-fn sq_at(k, c: Int) → Rat { rmul(drat(MkDyadic(k, c)), drat(MkDyadic(k, c))) }
+fn sq_at(k, c: Int) → Rat { rmul(drat(Dyadic::mk(k, c)), drat(Dyadic::mk(k, c))) }
 
 fn RootBrackets(x: Rat, k: Nat, c: Int, sticky: Bool) → Sort {
     match sticky {
@@ -227,25 +227,25 @@ fn float_sqrt(F: Format, x: Float(F), m: Mode, nan: Truth(has_nan(F.specials))) 
 // Special values in every mode, including formats with only a NaN.
 theorem float_add_nan(F: Format, x: Float(F), h: Truth(has_nan(F.specials)), m: Mode): And::<is_nan(F, float_add(F, x, NaN(h), m)) == true, is_nan(F, float_add(F, NaN(h), x, m)) == true> {
     match x {
-        FFin(_) => MkAnd(Refl(), Refl()),
-        Inf(_, _) => MkAnd(Refl(), Refl()),
-        NaN(_) => MkAnd(Refl(), Refl())
+        FFin(_) => ⟨Refl(), Refl()⟩,
+        Inf(_, _) => ⟨Refl(), Refl()⟩,
+        NaN(_) => ⟨Refl(), Refl()⟩
     }
 }
 
 theorem float_mul_nan(F: Format, x: Float(F), h: Truth(has_nan(F.specials)), m: Mode): And::<is_nan(F, float_mul(F, x, NaN(h), m)) == true, is_nan(F, float_mul(F, NaN(h), x, m)) == true> {
     match x {
-        FFin(_) => MkAnd(Refl(), Refl()),
-        Inf(_, _) => MkAnd(Refl(), Refl()),
-        NaN(_) => MkAnd(Refl(), Refl())
+        FFin(_) => ⟨Refl(), Refl()⟩,
+        Inf(_, _) => ⟨Refl(), Refl()⟩,
+        NaN(_) => ⟨Refl(), Refl()⟩
     }
 }
 
 theorem float_div_nan(F: Format, x: Float(F), h, nan: Truth(has_nan(F.specials)), m: Mode): And::<is_nan(F, float_div(F, x, NaN(h), m, nan)) == true, is_nan(F, float_div(F, NaN(h), x, m, nan)) == true> {
     match x {
-        FFin(_) => MkAnd(Refl(), Refl()),
-        Inf(_, _) => MkAnd(Refl(), Refl()),
-        NaN(_) => MkAnd(Refl(), Refl())
+        FFin(_) => ⟨Refl(), Refl()⟩,
+        Inf(_, _) => ⟨Refl(), Refl()⟩,
+        NaN(_) => ⟨Refl(), Refl()⟩
     }
 }
 
@@ -263,11 +263,11 @@ theorem float_add_inf_opp(F: Format, n: Bool, h, g: Truth(has_inf(F.specials)), 
     }
 }
 
-theorem float_add_inf_fin(F: Format, n: Bool, h: Truth(has_inf(F.specials)), b: Finite(F), m: Mode): And::<float_add(F, Inf(n, h), FFin(b), m) == Inf(n, h), float_add(F, FFin(b), Inf(n, h), m) == Inf(n, h)> = MkAnd(Refl(), Refl());
+theorem float_add_inf_fin(F: Format, n: Bool, h: Truth(has_inf(F.specials)), b: Finite(F), m: Mode): And::<float_add(F, Inf(n, h), FFin(b), m) == Inf(n, h), float_add(F, FFin(b), Inf(n, h), m) == Inf(n, h)> = ⟨Refl(), Refl()⟩;
 
-theorem float_mul_zero_inf(F: Format, z, n: Bool, h: Truth(has_inf(F.specials)), m: Mode): And::<is_nan(F, float_mul(F, FFin(fzero(F, z)), Inf(n, h), m)) == true, is_nan(F, float_mul(F, Inf(n, h), FFin(fzero(F, z)), m)) == true> = MkAnd(Refl(), Refl());
+theorem float_mul_zero_inf(F: Format, z, n: Bool, h: Truth(has_inf(F.specials)), m: Mode): And::<is_nan(F, float_mul(F, FFin(fzero(F, z)), Inf(n, h), m)) == true, is_nan(F, float_mul(F, Inf(n, h), FFin(fzero(F, z)), m)) == true> = ⟨Refl(), Refl()⟩;
 
-theorem float_mul_inf(F: Format, b, n: Bool, k, e: Nat, ok: Truth(canonical(F, Succ(k), e)), h: Truth(has_inf(F.specials)), m: Mode): float_mul(F, Inf(n, h), FFin(MkFinite(b, Succ(k), e, ok)), m) == Inf(Bool::xor(n, b), h) = Refl();
+theorem float_mul_inf(F: Format, b, n: Bool, k, e: Nat, ok: Truth(canonical(F, Succ(k), e)), h: Truth(has_inf(F.specials)), m: Mode): float_mul(F, Inf(n, h), FFin(Finite::mk(b, Succ(k), e, ok)), m) == Inf(Bool::xor(n, b), h) = Refl();
 
 theorem float_div_zero_zero(F: Format, a, b: Bool, nan: Truth(has_nan(F.specials)), m: Mode): is_nan(F, float_div(F, FFin(fzero(F, a)), FFin(fzero(F, b)), m, nan)) == true = Refl();
 

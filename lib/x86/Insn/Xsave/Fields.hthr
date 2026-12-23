@@ -194,7 +194,7 @@ namespace XsaveField {
 
     // The top bit of the word it shares with a 5-byte register.
     fn uintrFlag → XsaveField {
-        XsaveField(offset = 21, bytes = 3, used = 3, get = |r| Bits::ofFlags(512, [MkPair(23, r.uintr.uif)]), parse = |x| {
+        XsaveField(offset = 21, bytes = 3, used = 3, get = |r| Bits::ofFlags(512, [(23, r.uintr.uif)]), parse = |x| {
             <- Fault::gpIf(bne(Bits::slice(x, 0, 23), bv(0, 23)));
             Sem::pure(|r| r with { uintr = r.uintr with { uif = Bits::bit(x, 23) } })
         })
@@ -244,7 +244,7 @@ namespace XsaveComponent {
 
     fn among(set: Bits(64)) → List<XsaveComponent> { List::filter(|x| isIn(x, set), [XsaveComponent::x87, XsaveComponent::sse, XsaveComponent::avx, XsaveComponent::bndregs, XsaveComponent::bndcsr, XsaveComponent::opmask, XsaveComponent::zmmHi256, XsaveComponent::hi16Zmm, XsaveComponent::pt, XsaveComponent::pkru, XsaveComponent::pasid, XsaveComponent::cetU, XsaveComponent::cetS, XsaveComponent::hdc, XsaveComponent::uintr, XsaveComponent::lbr, XsaveComponent::hwp, XsaveComponent::tilecfg, XsaveComponent::tiledata, XsaveComponent::apx]) }
 
-    fn toBits(ks: List<XsaveComponent>) → Bits(64) { Bits::ofFlags(64, List::map(|k| MkPair(number(k), true), ks)) }
+    fn toBits(ks: List<XsaveComponent>) → Bits(64) { Bits::ofFlags(64, List::map(|k| (number(k), true), ks)) }
 
     // The model keeps the component's state. It keeps none for monitoring and power controls.
     fn tracked(k: XsaveComponent) → Bool { ! List::contains([XsaveComponent::pt, XsaveComponent::hdc, XsaveComponent::lbr, XsaveComponent::hwp], k) }

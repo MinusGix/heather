@@ -224,7 +224,7 @@ class Shown:
         t = self.take()
         if t == "(":
             parts = self.many(")", lambda: self.app(want))
-            return "()" if not parts else parts[0] if len(parts) == 1 else f"MkPair({', '.join(parts)})"
+            return "()" if not parts else parts[0] if len(parts) == 1 else f"({', '.join(parts)})"
         if t == "[":
             return "[" + ", ".join(self.many("]", lambda: self.app(want))) + "]"
         if t == "{":
@@ -560,16 +560,16 @@ fn stops(x: Exit) → Nat { match x { raise(e) => 100 + Bits::toNat(Exception::v
 // Answer the requests of p with numbers that follow from s. h stands for all that was asked, and r for the saved registers.
 fn drive(n, s, h: Nat, r: Regs, p: Prog<Pair<Unit, Regs>>) → Pair<Nat, Nat> {
     match n generalizing (s, h, r, p) {
-        0 => match p { ret(x) => MkPair(0, mixAll(mixAll(h, parts(r)), parts(x.snd))), exit(x) => MkPair(stops(x), mixAll(h, parts(r))), ask(_, _) => MkPair(4, h) },
+        0 => match p { ret(x) => (0, mixAll(mixAll(h, parts(r)), parts(x.snd))), exit(x) => (stops(x), mixAll(h, parts(r))), ask(_, _) => (4, h) },
         Succ(m) => match p {
-            ret(x) => MkPair(0, mixAll(mixAll(h, parts(r)), parts(x.snd))),
-            exit(x) => MkPair(stops(x), mixAll(h, parts(r))),
+            ret(x) => (0, mixAll(mixAll(h, parts(r)), parts(x.snd))),
+            exit(x) => (stops(x), mixAll(h, parts(r))),
             ask(q, k) => match q generalizing (k) {
                 any(b) => drive(m, next(s), mix(h, b), r, k(s % (b + 1))),
                 choice(_) => drive(m, next(s), mix(h, 2), r, k(beq(s % 2, 1))),
                 translate(la, _) => drive(m, next(s), mix(h, Bits::toNat(la)), r, k(Translation::ok(Bits::toNat(la) % 70368744177664))),
                 translatePhysical(a, _) => drive(m, next(s), mix(h, a), r, k(Translation::ok(a))),
-                fetch(_) => MkPair(5, h),
+                fetch(_) => (5, h),
                 load(loc) => drive(m, next(s), mixAll(h, loc), r, k(wide(8 * List::length(loc), s))),
                 store(_, bytes) => drive(m, next(s), List::foldl(|h, x| mix(mix(h, x.fst), Bits::toNat(x.snd)), h, bytes), r, k(())),
                 rmw(_, loc, f) => { let old: Loc::Value(loc) = wide(8 * List::length(loc), s); drive(m, next(s), mix(mixAll(h, loc), Bits::toNat(f(old))), r, k(old)) },
@@ -585,9 +585,9 @@ fn drive(n, s, h: Nat, r: Regs, p: Prog<Pair<Unit, Regs>>) → Pair<Nat, Nat> {
                     portOut(p, v) => drive(m, next(s), mix(mix(h, Bits::toNat(p.number)), Bits::toNat(v)), r, k(())),
                     random => drive(m, next(s), mix(h, 14), r, k(if beq(s % 4, 0) { None } else { Some(wide(64, s)) })),
                     clock => drive(m, next(s), mix(h, 15), r, k(s)),
-                    _ => MkPair(6, h)
+                    _ => (6, h)
                 },
-                virt(_) => MkPair(7, h)
+                virt(_) => (7, h)
             }
         }
     }
@@ -596,7 +596,7 @@ fn drive(n, s, h: Nat, r: Regs, p: Prog<Pair<Unit, Regs>>) → Pair<Nat, Nat> {
 fn go(user, amd: Bool, bytes, gs, vs, ms, xs: List<Nat>, flags, mxcsr, status, s: Nat) → Pair<Nat, Nat> {
     let r = state(user, gs, vs, ms, xs, flags, mxcsr, status);
     match Encodable::decodeBytes(everything, List::map(|x| bv(x, 8), bytes)) {
-        None => MkPair(9, 0),
+        None => (9, 0),
         Some(i) => drive(120, s, 0, r, Instr::run(i, Env(cpu = made(amd), start = r), r with { rip = r.rip + Bits::ofNat(64, List::length(bytes)) }))
     }
 }
@@ -685,7 +685,7 @@ def step(lean, count):
         n, h = answer
         kinds[n] = kinds.get(n, 0) + 1
         args = ", ".join([str(user).lower(), str(amd).lower(), hexes(bs), *map(str, rest)])
-        out.append((f"steps{len(out)}", "", f"go({args})", f"MkPair({n}, {h})", f"MkPair({n}, {int(h) ^ 1})"))
+        out.append((f"steps{len(out)}", "", f"go({args})", f"({n}, {h})", f"({n}, {int(h) ^ 1})"))
     print("how they end:", ", ".join(f"{k}: {v}" for k, v in sorted(kinds.items(), key=lambda x: int(x[0]))))
     return "".join(f"import x86::{m};\n" for m in STEP_IMPORTS) + HEATHER + STEP_HEATHER, out
 

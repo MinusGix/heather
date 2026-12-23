@@ -9,9 +9,9 @@ import std::data::bitvec::core;
 
 // The private callee checks RBP against its own stack use. Preserve
 // the public caller's RBP in the slot above the private return address.
-fn guard_save() → StackStore { MkStackStore(Rbp, stack_byte(0)) }
+fn guard_save() → StackStore { StackStore::mk(Rbp, stack_byte(0)) }
 
-fn guard_restore() → StackLoad { MkStackLoad(Rbp, stack_byte(0)) }
+fn guard_restore() → StackLoad { StackLoad::mk(Rbp, stack_byte(0)) }
 
 fn guard_floor(budget: Nat) → List<BitVec(8)> { canonical_block_bytes([MovRI(Rax, BitVec::ofNat(budget)), MovRR(Rbp, Rsp), SubRR(Rbp, Rax)]) }
 

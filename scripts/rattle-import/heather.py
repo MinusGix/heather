@@ -826,7 +826,7 @@ class Emitter:
         items = [self.expr(i, env) for i in x.items]
         out = items[-1]
         for i in reversed(items[:-1]):
-            out = f"MkPair({i}, {out})"
+            out = f"({i}, {out})"
         return out
 
     def e_list(self, x, env, want):
@@ -1093,7 +1093,7 @@ class Emitter:
             parts = [self.pattern(i, env) for i in x.items]
             out = parts[-1]
             for p in reversed(parts[:-1]):
-                out = f"MkPair({p}, {out})"
+                out = f"({p}, {out})"
             return out
         if x.kind == "infix" and x.op == "∷":
             return f"Cons({self.pattern(x.left, env)}, {self.pattern(x.right, env)})"

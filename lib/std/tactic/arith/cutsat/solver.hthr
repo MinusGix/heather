@@ -90,7 +90,7 @@ fn fast_terms_div_pos(dm: Nat, ts: List<CTerm>) → Option<List<CTerm>> {
             false => None,
             true => match ih {
                 None => None,
-                Some(qs) => Some(Cons(MkCTerm(fast_int_div_pos(t.coeff, Succ(dm)), t.var), qs)),
+                Some(qs) => Some(Cons(CTerm::mk(fast_int_div_pos(t.coeff, Succ(dm)), t.var), qs)),
             },
         },
     }
@@ -210,9 +210,9 @@ fn find_eq_matching(p: CPoly, rows: List<Row>) → Option<Pair<Nat, Bool>> {
             CEq(q) => match terms_same_shape(p.terms, q.terms) {
                 false => ih,
                 true => match is_zero(linear_add(p, linear_neg(q))) {
-                    true => Some(MkPair(r.id, false)),
+                    true => Some((r.id, false)),
                     false => match is_zero(linear_add(p, q)) {
-                        true => Some(MkPair(r.id, true)),
+                        true => Some((r.id, true)),
                         false => ih,
                     },
                 },
@@ -231,8 +231,8 @@ fn find_ne_clash(all: List<Row>, scan: List<Row>, nid: Nat) → Option<Pair<Opti
         Cons(r, rest) with (ih) => match r.atom {
             CNe(p) => match find_eq_matching(p, all) {
                 Some(hit) => match hit.snd {
-                    false => Some(MkPair(None, PFalseNe(r.id, hit.fst))),
-                    true => Some(MkPair(Some(SCombEq(nid, NegSucc(0), hit.fst, OfNat(0), hit.fst)), PFalseNe(r.id, nid)))
+                    false => Some((None, PFalseNe(r.id, hit.fst))),
+                    true => Some((Some(SCombEq(nid, NegSucc(0), hit.fst, OfNat(0), hit.fst)), PFalseNe(r.id, nid)))
                 },
                 None => ih,
             },
@@ -259,14 +259,14 @@ fn find_dvd_clash_with(r1: Row, d: Nat, p1: CPoly, scan: List<Row>, nid: Nat) �
                     let diff := linear_add(p1, linear_neg(p2));
                     match diff.terms {
                         Nil => match izero(fast_int_mod_pos(diff.const, d)) {
-                            false => Some(MkPair(SCombDvd(nid, d, OfNat(1), r1.id, NegSucc(0), r2.id), PFalseDvd(nid))),
+                            false => Some((SCombDvd(nid, d, OfNat(1), r1.id, NegSucc(0), r2.id), PFalseDvd(nid))),
                             true => ih,
                         },
                         Cons(_, _) => {
                             let sum := linear_add(p1, p2);
                             match sum.terms {
                                 Nil => match izero(fast_int_mod_pos(sum.const, d)) {
-                                    false => Some(MkPair(SCombDvd(nid, d, OfNat(1), r1.id, OfNat(1), r2.id), PFalseDvd(nid))),
+                                    false => Some((SCombDvd(nid, d, OfNat(1), r1.id, OfNat(1), r2.id), PFalseDvd(nid))),
                                     true => ih,
                                 },
                                 Cons(_, _) => ih,
@@ -317,7 +317,7 @@ fn dvd_quot_terms(d: Nat, ts: List<CTerm>) → List<CTerm> {
             let q := int_trunc_div_pos(t.coeff, d);
             match izero(q) {
                 true => ih,
-                false => Cons(MkCTerm(q, t.var), ih),
+                false => Cons(CTerm::mk(q, t.var), ih),
             }
         },
     }
@@ -376,11 +376,11 @@ fn cs_decode_step(tag, out, a1, a2, a3, a4: Nat) → Option<CStep> {
 fn decode_fuel(fuel: Nat, ws: List<Nat>, acc_rev: List<CStep>, max_id: Nat) → Option<Pair<List<CStep>, Nat>> {
     match fuel generalizing (ws, acc_rev, max_id) {
         Zero => match ws {
-            Nil => Some(MkPair(acc_rev, max_id)),
+            Nil => Some((acc_rev, max_id)),
             Cons(_, _) => None
         },
         Succ(f) with (ih) => match ws {
-            Nil => Some(MkPair(acc_rev, max_id)),
+            Nil => Some((acc_rev, max_id)),
             Cons(tag, r1) => match r1 {
                 Cons(out, r2) => match r2 {
                     Cons(a1, r3) => match r3 {
@@ -472,7 +472,7 @@ fn cs_decode_proof(rows: List<Row>, next_id, lk, la, lb: Nat, steps_words: List<
                                                         let id2 := Succ(nid);
                                                         let id3 := Succ(Succ(nid));
                                                         let s1 := SDvdFromEq(id1, lb, la);
-                                                        let s2 := SDvdTriv(id2, lb, MkCPoly(qs, OfNat(0)));
+                                                        let s2 := SDvdTriv(id2, lb, CPoly::mk(qs, OfNat(0)));
                                                         let s3 := SCombDvd(id3, lb, OfNat(1), id1, NegSucc(0), id2);
                                                         Some(wrap_steps_rev(Cons(s3, Cons(s2, Cons(s1, steps_rev))), PFalseDvd(id3)))
                                                     },
@@ -551,18 +551,18 @@ fn cs_encode_coeff(c: Int) → Option<Nat> {
 fn cs_encode_const(c: Int) → Option<Pair<Nat, Nat>> {
     match c {
         OfNat(n) => match leb(n, cs_u64_max()) {
-            true => Some(MkPair(0, n)),
+            true => Some((0, n)),
             false => match same(n, cs_u64_mod()) {
-                true => Some(MkPair(3, 0)),
+                true => Some((3, 0)),
                 false => None
             },
         },
         NegSucc(m) => {
             let mag := Succ(m);
             match leb(mag, cs_u64_max()) {
-                true => Some(MkPair(1, mag)),
+                true => Some((1, mag)),
                 false => match same(mag, cs_u64_mod()) {
-                    true => Some(MkPair(4, 0)),
+                    true => Some((4, 0)),
                     false => None
                 },
             }
@@ -687,9 +687,9 @@ fn native_split(run: Native, n: Nat, rows: List<Row>, next, id: Nat, isOr: Bool,
     let rest := remove_row_id(id, rows);
     let right := Succ(next);
     let fresh := Succ(right);
-    match cs_try_native_once_diag(run, n, Cons(MkRow(next, CLe(p)), rest), fresh) {
+    match cs_try_native_once_diag(run, n, Cons(Row::mk(next, CLe(p)), rest), fresh) {
         NTFallback(w) => NTFallback(engine_append(choose(isOr, [111, 114, 95, 115, 112, 108, 105, 116, 95, 98, 49, 58], [110, 101, 95, 115, 112, 108, 105, 116, 95, 108, 58]), w)),
-        NTUnsat(l) => match cs_try_native_once_diag(run, n, Cons(MkRow(right, CLe(q)), rest), fresh) {
+        NTUnsat(l) => match cs_try_native_once_diag(run, n, Cons(Row::mk(right, CLe(q)), rest), fresh) {
             NTFallback(w) => NTFallback(engine_append(choose(isOr, [111, 114, 95, 115, 112, 108, 105, 116, 95, 98, 50, 58], [110, 101, 95, 115, 112, 108, 105, 116, 95, 114, 58]), w)),
             NTUnsat(r) => NTUnsat(choose(isOr, PSplitOr(id, next, l, right, r), PSplitNe(id, next, l, right, r)))
         }
@@ -713,7 +713,7 @@ fn cs_try_native_diag(run: Native, n: Nat, rows: List<Row>, next: Nat) → Nativ
                 Some(r) => match r.atom {
                     CNe(p) => {
                         let q := linear_neg(p);
-                        native_split(run, n, rows, next, r.id, false, MkCPoly(p.terms, engine_iadd(p.const, OfNat(1))), MkCPoly(q.terms, engine_iadd(q.const, OfNat(1))))
+                        native_split(run, n, rows, next, r.id, false, CPoly::mk(p.terms, engine_iadd(p.const, OfNat(1))), CPoly::mk(q.terms, engine_iadd(q.const, OfNat(1))))
                     },
                     CLe(_) => direct,
                     CEq(_) => direct,
@@ -763,11 +763,11 @@ fn keep_le_row(r: Row, p: CPoly, acc: List<Row>) → List<Row> {
 
 fn normalize_rows(rows: List<Row>, acc: List<Row>, steps_rev: List<CStep>, nid: Nat) → NormOut {
     match rows generalizing (acc, steps_rev, nid) {
-        Nil => MkNormOut(engine_reverse<Row>(acc), steps_rev, nid, None),
+        Nil => NormOut::mk(engine_reverse<Row>(acc), steps_rev, nid, None),
         Cons(r, rest) with (ih) => match r.atom {
             CLe(p) => match p.terms {
                 Nil => match ile(OfNat(1), p.const) {
-                    true => MkNormOut(Nil, steps_rev, nid, Some(PFalseLe(r.id))),
+                    true => NormOut::mk(Nil, steps_rev, nid, Some(PFalseLe(r.id))),
                     false => ih(acc, steps_rev, nid), // tautology `c <= 0` with `c <= 0`
                 },
                 Cons(_, _) => {
@@ -777,9 +777,9 @@ fn normalize_rows(rows: List<Row>, acc: List<Row>, steps_rev: List<CStep>, nid: 
                             let dm = Succ(gm);
                             match fast_terms_div_pos(dm, p.terms) {
                                 Some(qs) => {
-                                    let p2 = MkCPoly(qs, fast_ceil_div_pos(p.const, dm));
+                                    let p2 = CPoly::mk(qs, fast_ceil_div_pos(p.const, dm));
                                     let st = STightenLe(nid, g, r.id);
-                                    ih(keep_le_row(MkRow(nid, CLe(p2)), p2, acc), Cons(st, steps_rev), nid + 1)
+                                    ih(keep_le_row(Row::mk(nid, CLe(p2)), p2, acc), Cons(st, steps_rev), nid + 1)
                                 },
                                 None => ih(Cons(r, acc), steps_rev, nid),
                             }
@@ -790,7 +790,7 @@ fn normalize_rows(rows: List<Row>, acc: List<Row>, steps_rev: List<CStep>, nid: 
             },
             CEq(p) => match p.terms {
                 Nil => match izero(p.const) {
-                    false => MkNormOut(Nil, steps_rev, nid, Some(PFalseEq(r.id))),
+                    false => NormOut::mk(Nil, steps_rev, nid, Some(PFalseEq(r.id))),
                     true => ih(acc, steps_rev, nid), // tautology `0 = 0`
                 },
                 Cons(_, _) => {
@@ -806,17 +806,17 @@ fn normalize_rows(rows: List<Row>, acc: List<Row>, steps_rev: List<CStep>, nid: 
                                         let id2 = nid + 1;
                                         let id3 = nid + 2;
                                         let s1 = SDvdFromEq(id1, g, r.id);
-                                        let s2 = SDvdTriv(id2, g, MkCPoly(qs, OfNat(0)));
+                                        let s2 = SDvdTriv(id2, g, CPoly::mk(qs, OfNat(0)));
                                         let s3 = SCombDvd(id3, g, OfNat(1), id1, NegSucc(0), id2);
-                                        MkNormOut(Nil, Cons(s3, Cons(s2, Cons(s1, steps_rev))), nid + 3, Some(PFalseDvd(id3)))
+                                        NormOut::mk(Nil, Cons(s3, Cons(s2, Cons(s1, steps_rev))), nid + 3, Some(PFalseDvd(id3)))
                                     },
                                     None => ih(Cons(r, acc), steps_rev, nid),
                                 },
                                 true => match fast_terms_div_pos(dm, p.terms) {
                                     Some(qs) => {
-                                        let p2 = MkCPoly(qs, fast_int_div_pos(p.const, g));
+                                        let p2 = CPoly::mk(qs, fast_int_div_pos(p.const, g));
                                         let st = SDivEq(nid, g, r.id);
-                                        ih(Cons(MkRow(nid, CEq(p2)), acc), Cons(st, steps_rev), nid + 1)
+                                        ih(Cons(Row::mk(nid, CEq(p2)), acc), Cons(st, steps_rev), nid + 1)
                                     },
                                     None => ih(Cons(r, acc), steps_rev, nid),
                                 },
@@ -830,7 +830,7 @@ fn normalize_rows(rows: List<Row>, acc: List<Row>, steps_rev: List<CStep>, nid: 
                 Zero => ih(acc, steps_rev, nid),
                 Succ(_) => match p.terms {
                     Nil => match izero(fast_int_mod_pos(p.const, d)) {
-                        false => MkNormOut(Nil, steps_rev, nid, Some(PFalseDvd(r.id))),
+                        false => NormOut::mk(Nil, steps_rev, nid, Some(PFalseDvd(r.id))),
                         true => ih(acc, steps_rev, nid),
                     },
                     Cons(_, _) => {
@@ -843,7 +843,7 @@ fn normalize_rows(rows: List<Row>, acc: List<Row>, steps_rev: List<CStep>, nid: 
                         match need_red {
                             false => ih(Cons(r, acc), steps_rev, nid),
                             true => {
-                                let qp = MkCPoly(qt, qc);
+                                let qp = CPoly::mk(qt, qc);
                                 let id1 = nid;
                                 let id2 = nid + 1;
                                 let s1 = SDvdTriv(id1, d, qp);
@@ -852,10 +852,10 @@ fn normalize_rows(rows: List<Row>, acc: List<Row>, steps_rev: List<CStep>, nid: 
                                 let srev2 = Cons(s2, Cons(s1, steps_rev));
                                 match p2.terms {
                                     Nil => match izero(fast_int_mod_pos(p2.const, d)) {
-                                        false => MkNormOut(Nil, srev2, nid + 2, Some(PFalseDvd(id2))),
+                                        false => NormOut::mk(Nil, srev2, nid + 2, Some(PFalseDvd(id2))),
                                         true => ih(acc, srev2, nid + 2),
                                     },
-                                    Cons(_, _) => ih(Cons(MkRow(id2, CDvd(d, p2)), acc), srev2, nid + 2),
+                                    Cons(_, _) => ih(Cons(Row::mk(id2, CDvd(d, p2)), acc), srev2, nid + 2),
                                 }
                             },
                         }
@@ -880,7 +880,7 @@ fn find_unit_term(ts: List<CTerm>) → Option<Pair<Nat, Int>> {
     match ts {
         Nil => None,
         Cons(t, rest) with (ih) => match same(int_abs_nat(t.coeff), 1) {
-            true => Some(MkPair(t.var, t.coeff)),
+            true => Some((t.var, t.coeff)),
             false => ih,
         },
     }
@@ -925,7 +925,7 @@ fn count_dvds(rows: List<Row>, acc: Nat) → Nat {
     }
 }
 
-fn poly_mod_pos(d: Nat, p: CPoly) → CPoly { MkCPoly(terms_add(p.terms, terms_scale(ineg(OfNat(d)), dvd_quot_terms(d, p.terms))), engine_iadd(p.const, ineg(engine_imul(OfNat(d), int_trunc_div_pos(p.const, d)))),) }
+fn poly_mod_pos(d: Nat, p: CPoly) → CPoly { CPoly::mk(terms_add(p.terms, terms_scale(ineg(OfNat(d)), dvd_quot_terms(d, p.terms))), engine_iadd(p.const, ineg(engine_imul(OfNat(d), int_trunc_div_pos(p.const, d)))),) }
 
 fn has_dvd_poly_mod(rows: List<Row>, d: Nat, p: CPoly) → Bool {
     match rows {
@@ -975,7 +975,7 @@ fn find_antisym(rows: List<Row>) → Option<Pair<Row, Nat>> {
         Nil => None,
         Cons(r, rest) with (ih) => match r.atom {
             CLe(p) => match find_antisym_pair(r, p, rest) {
-                Some(id2) => Some(MkPair(r, id2)),
+                Some(id2) => Some((r, id2)),
                 None => ih,
             },
             _ => ih,
@@ -1011,7 +1011,7 @@ fn find_unit_term_in_dvd(ts: List<CTerm>, all: List<Row>) → Option<Pair<Nat, I
     match ts {
         Nil => None,
         Cons(t, rest) with (ih) => match both(same(int_abs_nat(t.coeff), 1), var_in_any_dvd(t.var, all)) {
-            true => Some(MkPair(t.var, t.coeff)),
+            true => Some((t.var, t.coeff)),
             false => ih,
         },
     }
@@ -1047,7 +1047,7 @@ fn find_unit_eq_dvd(scan: List<Row>, all: List<Row>) → Option<UnitEq> {
             CEq(p) => match poly_in_any_or(p.terms, all) {
                 true => ih,
                 false => match find_unit_term_in_dvd(p.terms, all) {
-                    Some(hit) => Some(MkUnitEq(r, p, hit.fst, hit.snd)),
+                    Some(hit) => Some(UnitEq::mk(r, p, hit.fst, hit.snd)),
                     None => ih,
                 },
             },
@@ -1063,7 +1063,7 @@ fn find_unit_eq_any(rows: List<Row>, all: List<Row>) → Option<UnitEq> {
             CEq(p) => match poly_in_any_or(p.terms, all) {
                 true => ih,
                 false => match find_unit_term(p.terms) {
-                    Some(hit) => Some(MkUnitEq(r, p, hit.fst, hit.snd)),
+                    Some(hit) => Some(UnitEq::mk(r, p, hit.fst, hit.snd)),
                     None => ih,
                 },
             },
@@ -1089,7 +1089,7 @@ fn find_unit_term_in_dvd_no_ne(ts: List<CTerm>, all: List<Row>) → Option<Pair<
     match ts {
         Nil => None,
         Cons(t, rest) with (ih) => match both(same(int_abs_nat(t.coeff), 1), both(var_in_any_dvd(t.var, all), neg(var_in_any_ne(t.var, all)))) {
-            true => Some(MkPair(t.var, t.coeff)),
+            true => Some((t.var, t.coeff)),
             false => ih,
         },
     }
@@ -1099,7 +1099,7 @@ fn find_unit_term_no_ne(ts: List<CTerm>, all: List<Row>) → Option<Pair<Nat, In
     match ts {
         Nil => None,
         Cons(t, rest) with (ih) => match both(same(int_abs_nat(t.coeff), 1), neg(var_in_any_ne(t.var, all))) {
-            true => Some(MkPair(t.var, t.coeff)),
+            true => Some((t.var, t.coeff)),
             false => ih,
         },
     }
@@ -1112,7 +1112,7 @@ fn find_unit_eq_dvd_no_ne(scan: List<Row>, all: List<Row>) → Option<UnitEq> {
             CEq(p) => match poly_in_any_or(p.terms, all) {
                 true => ih,
                 false => match find_unit_term_in_dvd_no_ne(p.terms, all) {
-                    Some(hit) => Some(MkUnitEq(r, p, hit.fst, hit.snd)),
+                    Some(hit) => Some(UnitEq::mk(r, p, hit.fst, hit.snd)),
                     None => ih,
                 },
             },
@@ -1128,7 +1128,7 @@ fn find_unit_eq_no_ne(scan: List<Row>, all: List<Row>) → Option<UnitEq> {
             CEq(p) => match poly_in_any_or(p.terms, all) {
                 true => ih,
                 false => match find_unit_term_no_ne(p.terms, all) {
-                    Some(hit) => Some(MkUnitEq(r, p, hit.fst, hit.snd)),
+                    Some(hit) => Some(UnitEq::mk(r, p, hit.fst, hit.snd)),
                     None => ih,
                 },
             },
@@ -1157,7 +1157,7 @@ fn find_unit_term_in_other_eq(skip_id: Nat, ts: List<CTerm>, all: List<Row>) →
     match ts {
         Nil => None,
         Cons(t, rest) with (ih) => match both(same(int_abs_nat(t.coeff), 1), both(var_in_other_eq(skip_id, t.var, all), neg(var_in_any_ne(t.var, all)))) {
-            true => Some(MkPair(t.var, t.coeff)),
+            true => Some((t.var, t.coeff)),
             false => ih,
         },
     }
@@ -1170,7 +1170,7 @@ fn find_unit_eq_shared(scan: List<Row>, all: List<Row>) → Option<UnitEq> {
             CEq(p) => match poly_in_any_or(p.terms, all) {
                 true => ih,
                 false => match find_unit_term_in_other_eq(r.id, p.terms, all) {
-                    Some(hit) => Some(MkUnitEq(r, p, hit.fst, hit.snd)),
+                    Some(hit) => Some(UnitEq::mk(r, p, hit.fst, hit.snd)),
                     None => ih,
                 },
             },
@@ -1236,7 +1236,7 @@ fn collect_le_vars(rows: List<Row>, acc: List<Nat>) → List<Nat> {
 
 fn count_pos_neg(v: Nat, rows: List<Row>, pos: Nat, neg: Nat) → Pair<Nat, Nat> {
     match rows generalizing (pos, neg) {
-        Nil => MkPair(pos, neg),
+        Nil => (pos, neg),
         Cons(r, rest) with (ih) => match r.atom {
             CLe(p) => {
                 let c = poly_var_coeff(p.terms, v);
@@ -1280,8 +1280,8 @@ fn partition_var(v: Nat, rows: List<Row>, p: VarPart) → VarPart {
             CLe(poly) => {
                 let c = poly_var_coeff(poly.terms, v);
                 match c {
-                    OfNat(Succ(_)) => ih(p with { his = Cons(MkPair(r, poly), p.his) }),
-                    NegSucc(_) => ih(p with { los = Cons(MkPair(r, poly), p.los) }),
+                    OfNat(Succ(_)) => ih(p with { his = Cons((r, poly), p.his) }),
+                    NegSucc(_) => ih(p with { los = Cons((r, poly), p.los) }),
                     OfNat(Zero) => ih(p with { others = Cons(r, p.others) }),
                 }
             },
@@ -1289,7 +1289,7 @@ fn partition_var(v: Nat, rows: List<Row>, p: VarPart) → VarPart {
                 let c = poly_var_coeff(poly.terms, v);
                 match izero(c) {
                     true => ih(p with { others = Cons(r, p.others) }),
-                    false => ih(p with { dvds_v = Cons(MkPair(r, MkPair(d, poly)), p.dvds_v) }),
+                    false => ih(p with { dvds_v = Cons((r, (d, poly)), p.dvds_v) }),
                 }
             },
             _ => ih(p with { others = Cons(r, p.others) }),
@@ -1373,7 +1373,7 @@ fn find_or_blocking_eq(scan: List<Row>, all: List<Row>) → Option<Row> {
 
 fn subst_unit_eq(ue: UnitEq, rows: List<Row>, acc: List<Row>, steps_rev: List<CStep>, nid: Nat) → SubstOut {
     match rows generalizing (acc, steps_rev, nid) {
-        Nil => MkSubstOut(engine_reverse<Row>(acc), steps_rev, nid),
+        Nil => SubstOut::mk(engine_reverse<Row>(acc), steps_rev, nid),
         Cons(r, rest) with (ih) => match same(r.id, ue.row.id) {
             true => ih(acc, steps_rev, nid),
             false => match r.atom {
@@ -1388,7 +1388,7 @@ fn subst_unit_eq(ue: UnitEq, rows: List<Row>, acc: List<Row>, steps_rev: List<CS
                             };
                             let p2 = linear_add(p, linear_scale(ue.poly, k));
                             let st = SSubstLe(nid, r.id, k, ue.row.id);
-                            ih(Cons(MkRow(nid, CLe(p2)), acc), Cons(st, steps_rev), nid + 1)
+                            ih(Cons(Row::mk(nid, CLe(p2)), acc), Cons(st, steps_rev), nid + 1)
                         },
                     }
                 },
@@ -1403,7 +1403,7 @@ fn subst_unit_eq(ue: UnitEq, rows: List<Row>, acc: List<Row>, steps_rev: List<CS
                             };
                             let p2 = comb(OfNat(1), p, k, ue.poly);
                             let st = SCombEq(nid, OfNat(1), r.id, k, ue.row.id);
-                            ih(Cons(MkRow(nid, CEq(p2)), acc), Cons(st, steps_rev), nid + 1)
+                            ih(Cons(Row::mk(nid, CEq(p2)), acc), Cons(st, steps_rev), nid + 1)
                         },
                     }
                 },
@@ -1420,7 +1420,7 @@ fn subst_unit_eq(ue: UnitEq, rows: List<Row>, acc: List<Row>, steps_rev: List<CS
                                 };
                                 let p2 = linear_add(p, linear_scale(ue.poly, k));
                                 let st = SSubstDvd(nid, r.id, k, ue.row.id);
-                                ih(Cons(MkRow(nid, CDvd(d, p2)), acc), Cons(st, steps_rev), nid + 1)
+                                ih(Cons(Row::mk(nid, CDvd(d, p2)), acc), Cons(st, steps_rev), nid + 1)
                             },
                         },
                     }
@@ -1435,14 +1435,14 @@ fn subst_unit_eq(ue: UnitEq, rows: List<Row>, acc: List<Row>, steps_rev: List<CS
 // Convert any non-unit `CEq(p)` into two `CLe`s (`p <= 0` and `-p <= 0`) when no unit eq exists.
 fn expand_non_unit_eqs(rows: List<Row>, acc: List<Row>, steps_rev: List<CStep>, nid: Nat, changed: Bool) → DvdCutOut {
     match rows generalizing (acc, steps_rev, nid, changed) {
-        Nil => MkDvdCutOut(engine_reverse<Row>(acc), steps_rev, nid, changed),
+        Nil => DvdCutOut::mk(engine_reverse<Row>(acc), steps_rev, nid, changed),
         Cons(r, rest) with (ih) => match r.atom {
             CEq(p) => match find_unit_term(p.terms) {
                 Some(_) => ih(Cons(r, acc), steps_rev, nid, changed),
                 None => {
                     let s1 = SEqToLe(nid, r.id, false);
                     let s2 = SEqToLe(nid + 1, r.id, true);
-                    ih(Cons(MkRow(nid + 1, CLe(linear_neg(p))), Cons(MkRow(nid, CLe(p)), acc)), Cons(s2, Cons(s1, steps_rev)), nid + 2, true)
+                    ih(Cons(Row::mk(nid + 1, CLe(linear_neg(p))), Cons(Row::mk(nid, CLe(p)), acc)), Cons(s2, Cons(s1, steps_rev)), nid + 2, true)
                 },
             },
             _ => ih(Cons(r, acc), steps_rev, nid, changed),
@@ -1452,9 +1452,9 @@ fn expand_non_unit_eqs(rows: List<Row>, acc: List<Row>, steps_rev: List<CStep>, 
 
 fn fm_pair_one(v: Nat, lo: Pair<Row, CPoly>, his: List<Pair<Row, CPoly>>, acc: List<Row>, steps_rev: List<CStep>, nid: Nat, cap: Nat) → FMOut {
     match his generalizing (acc, steps_rev, nid, cap) {
-        Nil => MkFMOut(acc, steps_rev, nid),
+        Nil => FMOut::mk(acc, steps_rev, nid),
         Cons(hi, rest) with (ih) => match cap {
-            Zero => MkFMOut(acc, steps_rev, nid),
+            Zero => FMOut::mk(acc, steps_rev, nid),
             Succ(cp) => {
                 let a = int_abs_nat(poly_var_coeff(lo.snd.terms, v)); // > 0
                 let b = int_abs_nat(poly_var_coeff(hi.snd.terms, v)); // > 0
@@ -1476,7 +1476,7 @@ fn fm_pair_one(v: Nat, lo: Pair<Row, CPoly>, his: List<Pair<Row, CPoly>>, acc: L
                     true => ih(acc, steps_rev, nid, cap),
                     false => {
                         let st = SCombLe(nid, b_red, lo.fst.id, a_red, hi.fst.id);
-                        ih(Cons(MkRow(nid, CLe(p_new)), acc), Cons(st, steps_rev), nid + 1, cp)
+                        ih(Cons(Row::mk(nid, CLe(p_new)), acc), Cons(st, steps_rev), nid + 1, cp)
                     },
                 }
             },
@@ -1486,7 +1486,7 @@ fn fm_pair_one(v: Nat, lo: Pair<Row, CPoly>, his: List<Pair<Row, CPoly>>, acc: L
 
 fn fm_eliminate(v: Nat, los: List<Pair<Row, CPoly>>, his: List<Pair<Row, CPoly>>, acc: List<Row>, steps_rev: List<CStep>, nid: Nat, cap: Nat) → FMOut {
     match los generalizing (acc, steps_rev, nid) {
-        Nil => MkFMOut(acc, steps_rev, nid),
+        Nil => FMOut::mk(acc, steps_rev, nid),
         Cons(lo, rest) with (ih) => {
             let r1 = fm_pair_one(v, lo, his, acc, steps_rev, nid, cap);
             ih(r1.rows, r1.steps_rev, r1.next_id)
@@ -1496,7 +1496,7 @@ fn fm_eliminate(v: Nat, los: List<Pair<Row, CPoly>>, his: List<Pair<Row, CPoly>>
 
 fn poly_without_v_eval(v: Nat, p: CPoly, m: List<Pair<Nat, Int>>) → Int {
     let c = poly_var_coeff(p.terms, v);
-    let p_no_v = linear_add(p, MkCPoly([MkCTerm(ineg(c), v)], OfNat(0)));
+    let p_no_v = linear_add(p, CPoly::mk([CTerm::mk(ineg(c), v)], OfNat(0)));
     eval_poly_model(p_no_v, m)
 }
 
@@ -1551,7 +1551,7 @@ fn tight_hi(v: Nat, his: List<Pair<Row, CPoly>>, m: List<Pair<Nat, Int>>, cur: O
 }
 
 fn check_dvds_at(v: Nat, val: Int, dvds: List<Pair<Row, Pair<Nat, CPoly>>>, m: List<Pair<Nat, Int>>) → Bool {
-    let m2 = Cons(MkPair(v, val), m);
+    let m2 = Cons((v, val), m);
     match dvds {
         Nil => true,
         Cons(entry, rest) with (ih) => {
@@ -1570,7 +1570,7 @@ fn check_dvds_at(v: Nat, val: Int, dvds: List<Pair<Row, Pair<Nat, CPoly>>>, m: L
 }
 
 // If `dvds` contains a unit-coefficient congruence `d ∣ (c * v + rest)` with
-// `|c| = 1` and `d > 0`, return `Some(MkPair(d, rem))` with `rem ∈ [0, d)` such
+// `|c| = 1` and `d > 0`, return `Some((d, rem))` with `rem ∈ [0, d)` such
 // that every valid `v` satisfies `v ≡ rem (mod d)`.
 fn find_unit_dvd_residue(v: Nat, dvds: List<Pair<Row, Pair<Nat, CPoly>>>, m: List<Pair<Nat, Int>>) → Option<Pair<Nat, Int>> {
     match dvds {
@@ -1582,9 +1582,9 @@ fn find_unit_dvd_residue(v: Nat, dvds: List<Pair<Row, Pair<Nat, CPoly>>>, m: Lis
             match d {
                 Zero => ih,
                 Succ(_) => match izero(engine_iadd(c, NegSucc(0))) {
-                    true => Some(MkPair(d, fast_int_mod_pos(ineg(poly_without_v_eval(v, p, m)), d))),
+                    true => Some((d, fast_int_mod_pos(ineg(poly_without_v_eval(v, p, m)), d))),
                     false => match izero(engine_iadd(c, OfNat(1))) {
-                        true => Some(MkPair(d, fast_int_mod_pos(poly_without_v_eval(v, p, m), d))),
+                        true => Some((d, fast_int_mod_pos(poly_without_v_eval(v, p, m), d))),
                         false => ih,
                     },
                 },
@@ -1681,7 +1681,7 @@ fn dvd_elim_against(r1: Row, d: Nat, p1: CPoly, v: Nat, c1: Int, scan: List<Row>
                             true => {
                                 let p1_red = poly_mod_pos(d2, p1);
                                 match both(neg(is_zero(p1_red)), neg(has_dvd_poly_mod(all, d2, p1_red))) {
-                                    true => Some(MkPair(MkRow(nid, CDvd(d2, p1)), SDvdShrink(nid, d2, engine_divmod(d, d2).fst, r1.id))),
+                                    true => Some((Row::mk(nid, CDvd(d2, p1)), SDvdShrink(nid, d2, engine_divmod(d, d2).fst, r1.id))),
                                     false => ih(r1, d, p1, v, c1, all, nid),
                                 }
                             },
@@ -1699,7 +1699,7 @@ fn dvd_elim_against(r1: Row, d: Nat, p1: CPoly, v: Nat, c1: Int, scan: List<Row>
                                 let p_new = comb(OfNat(1), p2, k, p1);
                                 let p_red = poly_mod_pos(d, p_new);
                                 match both(both(neg(is_zero(p_red)), leb(len(p_red.terms), 5)), neg(has_dvd_poly_mod(all, d, p_red))) {
-                                    true => Some(MkPair(MkRow(nid, CDvd(d, p_new)), SCombDvd(nid, d, OfNat(1), r2.id, k, r1.id))),
+                                    true => Some((Row::mk(nid, CDvd(d, p_new)), SCombDvd(nid, d, OfNat(1), r2.id, k, r1.id))),
                                     false => ih(r1, d, p1, v, c1, all, nid),
                                 }
                             },
@@ -1745,7 +1745,7 @@ fn subsum_check(q_ts: List<CTerm>, rem: List<CTerm>, k_cur: Nat, cnt: Nat) → O
     match q_ts generalizing (rem, k_cur, cnt) {
         Nil => match cnt {
             Zero => None,
-            Succ(_) => Some(MkPair(k_cur, cnt))
+            Succ(_) => Some((k_cur, cnt))
         },
         Cons(t, rest) with (ih) => {
             let rc = poly_var_coeff(rem, t.var);
@@ -1794,8 +1794,8 @@ fn best_subsum_le(v0: Nat, c0: Int, rem: List<CTerm>, scan: List<Row>, best: Opt
                     false => ih(v0, c0, rem, best),
                     true => match subsum_check(q.terms, rem, 0, 0) {
                         None => ih(v0, c0, rem, best),
-                        Some(MkPair(k, cnt)) => {
-                            let cand = MkSubsumCand(r.id, q, k, cnt);
+                        Some((k, cnt)) => {
+                            let cand = SubsumCand::mk(r.id, q, k, cnt);
                             let better: Bool = match best {
                                 None => true,
                                 Some(b) => match same(b.covered, cnt) {
@@ -1820,7 +1820,7 @@ fn derive_subsum_le_go(fuel: Nat, rem: List<CTerm>, rows: List<Row>, acc: Option
     match rem {
         Nil => match acc {
             None => None,
-            Some(MkPair(id, p)) => Some(MkDeriveLeOut(id, p, steps_rev, nid)),
+            Some((id, p)) => Some(DeriveLeOut::mk(id, p, steps_rev, nid)),
         },
         Cons(t0, _) => match fuel generalizing (rem, rows, acc, steps_rev, nid) {
             Zero => None,
@@ -1830,17 +1830,17 @@ fn derive_subsum_le_go(fuel: Nat, rem: List<CTerm>, rows: List<Row>, acc: Option
                     let rem2 = terms_add(rem, terms_scale(ineg(OfNat(cand.scale)), cand.poly.terms));
                     match acc {
                         None => match same(cand.scale, 1) {
-                            true => ih(rem2, rows, Some(MkPair(cand.row_id, cand.poly)), steps_rev, nid),
+                            true => ih(rem2, rows, Some((cand.row_id, cand.poly)), steps_rev, nid),
                             false => {
                                 let p2 = linear_scale(cand.poly, OfNat(cand.scale));
                                 let st = SCombLe(nid, cand.scale, cand.row_id, 0, cand.row_id);
-                                ih(rem2, rows, Some(MkPair(nid, p2)), Cons(st, steps_rev), Succ(nid))
+                                ih(rem2, rows, Some((nid, p2)), Cons(st, steps_rev), Succ(nid))
                             },
                         },
-                        Some(MkPair(aid, ap)) => {
+                        Some((aid, ap)) => {
                             let p2 = comb(OfNat(1), ap, OfNat(cand.scale), cand.poly);
                             let st = SCombLe(nid, 1, aid, cand.scale, cand.row_id);
-                            ih(rem2, rows, Some(MkPair(nid, p2)), Cons(st, steps_rev), Succ(nid))
+                            ih(rem2, rows, Some((nid, p2)), Cons(st, steps_rev), Succ(nid))
                         },
                     }
                 },
@@ -1878,27 +1878,27 @@ fn try_derived_dvd_cut_dir(dvd_id: Nat, dm: Nat, p: CPoly, negate: Bool, rows: L
     };
     let proper_rows = filter_subsum_rows(rows, target_p, false);
     match derive_subsum_le_go(8, target_p.terms, proper_rows, None, steps_rev, nid) {
-        None => MkDvdCutOut(rows, steps_rev, nid, false),
+        None => DvdCutOut::mk(rows, steps_rev, nid, false),
         Some(der) => {
             let diff_c = engine_iadd(der.poly.const, ineg(target_p.const));
             match izero(fast_int_mod_pos(diff_c, Succ(dm))) {
-                true => MkDvdCutOut(rows, steps_rev, nid, false),
+                true => DvdCutOut::mk(rows, steps_rev, nid, false),
                 false => {
                     let k_cut = fast_ceil_div_pos(diff_c, dm);
-                    let p_cut = MkCPoly(target_p.terms, engine_iadd(target_p.const, engine_imul(OfNat(Succ(dm)), k_cut)));
+                    let p_cut = CPoly::mk(target_p.terms, engine_iadd(target_p.const, engine_imul(OfNat(Succ(dm)), k_cut)));
                     match has_tighter_le(rows, p_cut) {
-                        true => MkDvdCutOut(rows, steps_rev, nid, false),
+                        true => DvdCutOut::mk(rows, steps_rev, nid, false),
                         false => match negate {
                             false => {
                                 let st = SDvdCutW(der.next_id, dvd_id, der.id, k_cut);
-                                MkDvdCutOut(Cons(MkRow(der.next_id, CLe(p_cut)), rows), Cons(st, der.steps_rev), Succ(der.next_id), true)
+                                DvdCutOut::mk(Cons(Row::mk(der.next_id, CLe(p_cut)), rows), Cons(st, der.steps_rev), Succ(der.next_id), true)
                             },
                             true => {
                                 let id_neg = der.next_id;
                                 let id_cut = Succ(der.next_id);
                                 let s_neg = SCombDvd(id_neg, Succ(dm), NegSucc(0), dvd_id, OfNat(0), dvd_id);
                                 let s_cut = SDvdCutW(id_cut, id_neg, der.id, k_cut);
-                                MkDvdCutOut(Cons(MkRow(id_cut, CLe(p_cut)), rows), Cons(s_cut, Cons(s_neg, der.steps_rev)), Succ(Succ(der.next_id)), true)
+                                DvdCutOut::mk(Cons(Row::mk(id_cut, CLe(p_cut)), rows), Cons(s_cut, Cons(s_neg, der.steps_rev)), Succ(Succ(der.next_id)), true)
                             },
                         },
                     }
@@ -1917,17 +1917,17 @@ fn finishCuts(dvd_id: Nat, rows: List<Row>, steps_rev: List<CStep>, nid: Nat, id
     match is_zero(sum12) {
         true => {
             let st_eq = SAntiSym(nid2, id1, id2);
-            MkDvdCutOut(Cons(MkRow(nid2, CEq(p1)), remove_row_id(dvd_id, rows)), Cons(st_eq, srev2), Succ(nid2), true)
+            DvdCutOut::mk(Cons(Row::mk(nid2, CEq(p1)), remove_row_id(dvd_id, rows)), Cons(st_eq, srev2), Succ(nid2), true)
         },
         false => match sum12.terms {
             Nil => match int_is_pos(sum12.const) {
                 true => {
                     let st_c = SCombLe(nid2, 1, id1, 1, id2);
-                    MkDvdCutOut(Cons(MkRow(nid2, CLe(sum12)), rows), Cons(st_c, srev2), Succ(nid2), true)
+                    DvdCutOut::mk(Cons(Row::mk(nid2, CLe(sum12)), rows), Cons(st_c, srev2), Succ(nid2), true)
                 },
-                false => MkDvdCutOut(rows, steps_rev, nid, false),
+                false => DvdCutOut::mk(rows, steps_rev, nid, false),
             },
-            Cons(_, _) => MkDvdCutOut(rows, steps_rev, nid, false),
+            Cons(_, _) => DvdCutOut::mk(rows, steps_rev, nid, false),
         },
     }
 }
@@ -1936,11 +1936,11 @@ fn roundCuts(dvd_id: Nat, rows: List<Row>, steps_rev: List<CStep>, nid: Nat, dm:
     let d = Succ(dm);
     let p_neg = linear_neg(p);
     let r1: Pair<Pair<Nat, CPoly>, Pair<List<CStep>, Nat>> = match izero(fast_int_mod_pos(diff1, d)) {
-        true => MkPair(MkPair(der1.id, der1.poly), MkPair(der1.steps_rev, der1.next_id)),
+        true => ((der1.id, der1.poly), (der1.steps_rev, der1.next_id)),
         false => {
-            let p1 = MkCPoly(p.terms, engine_iadd(p.const, engine_imul(OfNat(d), k1)));
+            let p1 = CPoly::mk(p.terms, engine_iadd(p.const, engine_imul(OfNat(d), k1)));
             let id1 = der1.next_id;
-            MkPair(MkPair(id1, p1), MkPair(Cons(SDvdCutW(id1, dvd_id, der1.id, k1), der1.steps_rev), Succ(id1)))
+            ((id1, p1), (Cons(SDvdCutW(id1, dvd_id, der1.id, k1), der1.steps_rev), Succ(id1)))
         },
     };
     let id1 = r1.fst.fst;
@@ -1948,19 +1948,19 @@ fn roundCuts(dvd_id: Nat, rows: List<Row>, steps_rev: List<CStep>, nid: Nat, dm:
     let srev1 = r1.snd.fst;
     let nid1 = r1.snd.snd;
     match derive_subsum_le_go(8, p_neg.terms, proper_neg, None, srev1, nid1) {
-        None => MkDvdCutOut(rows, steps_rev, nid, false),
+        None => DvdCutOut::mk(rows, steps_rev, nid, false),
         Some(der2) => {
             let diff2 = engine_iadd(der2.poly.const, ineg(p_neg.const));
             let r2: Pair<Pair<Nat, CPoly>, Pair<List<CStep>, Nat>> = match izero(fast_int_mod_pos(diff2, d)) {
-                true => MkPair(MkPair(der2.id, der2.poly), MkPair(der2.steps_rev, der2.next_id)),
+                true => ((der2.id, der2.poly), (der2.steps_rev, der2.next_id)),
                 false => {
                     let k2 = fast_ceil_div_pos(diff2, dm);
-                    let p2 = MkCPoly(p_neg.terms, engine_iadd(p_neg.const, engine_imul(OfNat(d), k2)));
+                    let p2 = CPoly::mk(p_neg.terms, engine_iadd(p_neg.const, engine_imul(OfNat(d), k2)));
                     let id_neg = der2.next_id;
                     let id2 = Succ(id_neg);
                     let s_neg = SCombDvd(id_neg, d, NegSucc(0), dvd_id, OfNat(0), dvd_id);
                     let s_cut = SDvdCutW(id2, id_neg, der2.id, k2);
-                    MkPair(MkPair(id2, p2), MkPair(Cons(s_cut, Cons(s_neg, der2.steps_rev)), Succ(id2)))
+                    ((id2, p2), (Cons(s_cut, Cons(s_neg, der2.steps_rev)), Succ(id2)))
                 },
             };
             finishCuts(dvd_id, rows, steps_rev, nid, id1, p1, r2)
@@ -1971,23 +1971,23 @@ fn roundCuts(dvd_id: Nat, rows: List<Row>, steps_rev: List<CStep>, nid: Nat, dm:
 fn try_exact_dvd_eq_with(dvd_id: Nat, dm: Nat, p: CPoly, proper_pos: List<Row>, proper_neg: List<Row>, rows: List<Row>, steps_rev: List<CStep>, nid: Nat) → DvdCutOut {
     let d = Succ(dm);
     match derive_subsum_le_go(8, p.terms, proper_pos, None, steps_rev, nid) {
-        None => MkDvdCutOut(rows, steps_rev, nid, false),
+        None => DvdCutOut::mk(rows, steps_rev, nid, false),
         Some(der1) => {
             let diff1 = engine_iadd(der1.poly.const, ineg(p.const));
             let k1 = fast_ceil_div_pos(diff1, dm);
             let p_neg = linear_neg(p);
             match both(izero(k1), ile(engine_iadd(NegSucc(dm), OfNat(1)), diff1)) {
                 true => match derive_subsum_le_go(8, p_neg.terms, proper_neg, None, der1.steps_rev, der1.next_id) {
-                    None => MkDvdCutOut(rows, steps_rev, nid, false),
+                    None => DvdCutOut::mk(rows, steps_rev, nid, false),
                     Some(der2) => {
                         let diff2 = engine_iadd(der2.poly.const, ineg(p_neg.const));
                         match ile(engine_iadd(NegSucc(dm), OfNat(1)), diff2) {
                             true => {
                                 let id_eq = der2.next_id;
                                 let st_eq = SDvdEq0(id_eq, dvd_id, der1.id, der2.id);
-                                MkDvdCutOut(Cons(MkRow(id_eq, CEq(p)), remove_row_id(dvd_id, rows)), Cons(st_eq, der2.steps_rev), Succ(id_eq), true)
+                                DvdCutOut::mk(Cons(Row::mk(id_eq, CEq(p)), remove_row_id(dvd_id, rows)), Cons(st_eq, der2.steps_rev), Succ(id_eq), true)
                             },
-                            false => MkDvdCutOut(rows, steps_rev, nid, false),
+                            false => DvdCutOut::mk(rows, steps_rev, nid, false),
                         }
                     },
                 },
@@ -2016,7 +2016,7 @@ fn try_exact_dvd_eq(dvd_id: Nat, dm: Nat, p: CPoly, unit_les: List<Row>, le_rows
 
 fn apply_exact_dvd_eqs(dvds: List<Row>, unit_les: List<Row>, le_rows: List<Row>, rows: List<Row>, steps_rev: List<CStep>, nid: Nat) → DvdCutOut {
     match dvds generalizing (unit_les, le_rows, rows, steps_rev, nid) {
-        Nil => MkDvdCutOut(rows, steps_rev, nid, false),
+        Nil => DvdCutOut::mk(rows, steps_rev, nid, false),
         Cons(r, rest) with (ih) => match r.atom {
             CDvd(Succ(dm), p) => {
                 let res = try_exact_dvd_eq(r.id, dm, p, unit_les, le_rows, rows, steps_rev, nid);
@@ -2032,7 +2032,7 @@ fn apply_exact_dvd_eqs(dvds: List<Row>, unit_les: List<Row>, le_rows: List<Row>,
 
 fn apply_derived_dvd_cuts(dvds: List<Row>, rows: List<Row>, steps_rev: List<CStep>, nid: Nat) → DvdCutOut {
     match dvds generalizing (rows, steps_rev, nid) {
-        Nil => MkDvdCutOut(rows, steps_rev, nid, false),
+        Nil => DvdCutOut::mk(rows, steps_rev, nid, false),
         Cons(r, rest) with (ih) => match r.atom {
             CDvd(Succ(dm), p) => {
                 let r1 = try_derived_dvd_cut_dir(r.id, dm, p, false, rows, steps_rev, nid);
@@ -2054,7 +2054,7 @@ fn apply_derived_dvd_cuts(dvds: List<Row>, rows: List<Row>, steps_rev: List<CSte
 
 fn dvd_cut_against(dvd_id: Nat, dm: Nat, p: CPoly, les: List<Row>, acc: List<Row>, steps_rev: List<CStep>, nid: Nat, changed: Bool) → DvdCutOut {
     match les generalizing (dvd_id, dm, p, acc, steps_rev, nid, changed) {
-        Nil => MkDvdCutOut(engine_reverse(acc), steps_rev, nid, changed),
+        Nil => DvdCutOut::mk(engine_reverse(acc), steps_rev, nid, changed),
         Cons(r, rest) with (ih) => match r.atom {
             CLe(q) => match terms_same_shape(p.terms, q.terms) {
                 false => ih(dvd_id, dm, p, Cons(r, acc), steps_rev, nid, changed),
@@ -2064,9 +2064,9 @@ fn dvd_cut_against(dvd_id: Nat, dm: Nat, p: CPoly, les: List<Row>, acc: List<Row
                         Nil => match izero(fast_int_mod_pos(d_pos.const, Succ(dm))) {
                             false => {
                                 let k_pos = fast_ceil_div_pos(d_pos.const, dm);
-                                let p_cut = MkCPoly(p.terms, engine_iadd(p.const, engine_imul(OfNat(Succ(dm)), k_pos)));
+                                let p_cut = CPoly::mk(p.terms, engine_iadd(p.const, engine_imul(OfNat(Succ(dm)), k_pos)));
                                 let st = SDvdCutW(nid, dvd_id, r.id, k_pos);
-                                ih(dvd_id, dm, p, Cons(MkRow(nid, CLe(p_cut)), acc), Cons(st, steps_rev), Succ(nid), true)
+                                ih(dvd_id, dm, p, Cons(Row::mk(nid, CLe(p_cut)), acc), Cons(st, steps_rev), Succ(nid), true)
                             },
                             true => ih(dvd_id, dm, p, Cons(r, acc), steps_rev, nid, changed),
                         },
@@ -2080,9 +2080,9 @@ fn dvd_cut_against(dvd_id: Nat, dm: Nat, p: CPoly, les: List<Row>, acc: List<Row
                                         let s_neg = SCombDvd(id_neg, Succ(dm), NegSucc(0), dvd_id, OfNat(0), dvd_id);
                                         let p_neg = linear_neg(p);
                                         let k_neg = fast_ceil_div_pos(d_neg.const, dm);
-                                        let p_cut = MkCPoly(p_neg.terms, engine_iadd(p_neg.const, engine_imul(OfNat(Succ(dm)), k_neg)));
+                                        let p_cut = CPoly::mk(p_neg.terms, engine_iadd(p_neg.const, engine_imul(OfNat(Succ(dm)), k_neg)));
                                         let s_cut = SDvdCutW(id_cut, id_neg, r.id, k_neg);
-                                        ih(dvd_id, dm, p, Cons(MkRow(id_cut, CLe(p_cut)), acc), Cons(s_cut, Cons(s_neg, steps_rev)), Succ(Succ(nid)), true)
+                                        ih(dvd_id, dm, p, Cons(Row::mk(id_cut, CLe(p_cut)), acc), Cons(s_cut, Cons(s_neg, steps_rev)), Succ(Succ(nid)), true)
                                     },
                                     true => ih(dvd_id, dm, p, Cons(r, acc), steps_rev, nid, changed),
                                 },
@@ -2099,7 +2099,7 @@ fn dvd_cut_against(dvd_id: Nat, dm: Nat, p: CPoly, les: List<Row>, acc: List<Row
 
 fn apply_dvd_cuts(dvds: List<Row>, rows: List<Row>, steps_rev: List<CStep>, nid: Nat, changed: Bool) → DvdCutOut {
     match dvds generalizing (rows, steps_rev, nid, changed) {
-        Nil => MkDvdCutOut(rows, steps_rev, nid, changed),
+        Nil => DvdCutOut::mk(rows, steps_rev, nid, changed),
         Cons(r, rest) with (ih) => match r.atom {
             CDvd(Succ(dm), p) => {
                 let res = dvd_cut_against(r.id, dm, p, rows, [], steps_rev, nid, changed);
@@ -2121,7 +2121,7 @@ fn cs_dvd_quot_terms(d: Nat, ts: List<CTerm>, acc_rev: List<CTerm>) → List<CTe
 
 fn reduce_dvd_mod_rows(rows: List<Row>, acc: List<Row>, steps_rev: List<CStep>, nid: Nat, changed: Bool) → DvdCutOut {
     match rows generalizing (acc, steps_rev, nid, changed) {
-        Nil => MkDvdCutOut(engine_reverse(acc), steps_rev, nid, changed),
+        Nil => DvdCutOut::mk(engine_reverse(acc), steps_rev, nid, changed),
         Cons(r, rest) with (ih) => match r.atom {
             CDvd(d, p) => match d {
                 Zero => ih(Cons(r, acc), steps_rev, nid, changed),
@@ -2129,7 +2129,7 @@ fn reduce_dvd_mod_rows(rows: List<Row>, acc: List<Row>, steps_rev: List<CStep>, 
                 Succ(Succ(_)) => {
                     let q_ts = cs_dvd_quot_terms(d, p.terms, []);
                     let q_c = cs_trunc_div_pos(p.const, d);
-                    let q_poly = MkCPoly(q_ts, q_c);
+                    let q_poly = CPoly::mk(q_ts, q_c);
                     match is_zero(q_poly) {
                         true => ih(Cons(r, acc), steps_rev, nid, changed),
                         false => {
@@ -2138,7 +2138,7 @@ fn reduce_dvd_mod_rows(rows: List<Row>, acc: List<Row>, steps_rev: List<CStep>, 
                             let st2 = SCombDvd(Succ(nid), d, OfNat(1), r.id, NegSucc(0), nid);
                             let acc2 = match is_zero(p_rem) {
                                 true => acc,
-                                false => Cons(MkRow(Succ(nid), CDvd(d, p_rem)), acc),
+                                false => Cons(Row::mk(Succ(nid), CDvd(d, p_rem)), acc),
                             };
                             ih(acc2, Cons(st2, Cons(st1, steps_rev)), Succ(Succ(nid)), true)
                         },
@@ -2160,9 +2160,9 @@ fn find_unit_ub(v: Nat, unit_les: List<Row>, best: Option<Pair<Nat, Int>>) → O
                     true => {
                         let ub = ineg(p.const);
                         let best2: Option<Pair<Nat, Int>> = match best {
-                            None => Some(MkPair(r.id, ub)),
-                            Some(MkPair(_, cur)) => match int_is_neg(engine_iadd(ub, ineg(cur))) {
-                                true => Some(MkPair(r.id, ub)),
+                            None => Some((r.id, ub)),
+                            Some((_, cur)) => match int_is_neg(engine_iadd(ub, ineg(cur))) {
+                                true => Some((r.id, ub)),
                                 false => best,
                             },
                         };
@@ -2206,13 +2206,13 @@ fn derive_upper_from_sum_step(scan: List<Row>, unit_les: List<Row>, nid: Nat) �
                             Some(nn_y_id) => {
                                 let improves: Bool = match find_unit_ub(xv, unit_les, None) {
                                     None => true,
-                                    Some(MkPair(_, cur_ub)) => int_is_neg(engine_iadd(new_ub, ineg(cur_ub))),
+                                    Some((_, cur_ub)) => int_is_neg(engine_iadd(new_ub, ineg(cur_ub))),
                                 };
                                 match improves {
                                     false => None,
                                     true => {
-                                        let p_new = MkCPoly([MkCTerm(OfNat(1), xv)], ineg(new_ub));
-                                        Some(MkPair(MkRow(nid, CLe(p_new)), SCombLe(nid, 1, r.id, 1, nn_y_id)))
+                                        let p_new = CPoly::mk([CTerm::mk(OfNat(1), xv)], ineg(new_ub));
+                                        Some((Row::mk(nid, CLe(p_new)), SCombLe(nid, 1, r.id, 1, nn_y_id)))
                                     },
                                 }
                             },
@@ -2242,27 +2242,27 @@ fn derive_upper_from_diff_step(scan: List<Row>, unit_les: List<Row>, nid: Nat) �
                     false => ih(unit_les, nid),
                     true => {
                         let ox_y: Option<Pair<Nat, Nat>> = match both(izero(engine_iadd(t1.coeff, ineg(OfNat(1)))), izero(engine_iadd(t2.coeff, ineg(NegSucc(0))))) {
-                            true => Some(MkPair(t1.var, t2.var)),
+                            true => Some((t1.var, t2.var)),
                             false => match both(izero(engine_iadd(t2.coeff, ineg(OfNat(1)))), izero(engine_iadd(t1.coeff, ineg(NegSucc(0))))) {
-                                true => Some(MkPair(t2.var, t1.var)),
+                                true => Some((t2.var, t1.var)),
                                 false => None,
                             },
                         };
                         match ox_y {
                             None => ih(unit_les, nid),
-                            Some(MkPair(xv, yv)) => match find_unit_ub(yv, unit_les, None) {
+                            Some((xv, yv)) => match find_unit_ub(yv, unit_les, None) {
                                 None => ih(unit_les, nid),
-                                Some(MkPair(ub_y_id, ub_y)) => {
+                                Some((ub_y_id, ub_y)) => {
                                     let new_ub = engine_iadd(ub_y, ineg(p.const));
                                     let improves: Bool = match find_unit_ub(xv, unit_les, None) {
                                         None => true,
-                                        Some(MkPair(_, cur_ub)) => int_is_neg(engine_iadd(new_ub, ineg(cur_ub))),
+                                        Some((_, cur_ub)) => int_is_neg(engine_iadd(new_ub, ineg(cur_ub))),
                                     };
                                     match improves {
                                         false => ih(unit_les, nid),
                                         true => {
-                                            let p_new = MkCPoly([MkCTerm(OfNat(1), xv)], ineg(new_ub));
-                                            Some(MkPair(MkRow(nid, CLe(p_new)), SCombLe(nid, 1, r.id, 1, ub_y_id)))
+                                            let p_new = CPoly::mk([CTerm::mk(OfNat(1), xv)], ineg(new_ub));
+                                            Some((Row::mk(nid, CLe(p_new)), SCombLe(nid, 1, r.id, 1, ub_y_id)))
                                         },
                                     }
                                 },
@@ -2306,18 +2306,18 @@ fn has_eq_poly(rows: List<Row>, p: CPoly) → Bool {
 fn try_eq_exact_mod_one(r: Row, p: CPoly, unit_les: List<Row>, le_rows: List<Row>, rows: List<Row>, steps_rev: List<CStep>, nid: Nat) → DvdCutOut {
     let g = non_unit_coeff_gcd(p.terms, 0);
     match g {
-        Zero => MkDvdCutOut(rows, steps_rev, nid, false),
-        Succ(Zero) => MkDvdCutOut(rows, steps_rev, nid, false),
+        Zero => DvdCutOut::mk(rows, steps_rev, nid, false),
+        Succ(Zero) => DvdCutOut::mk(rows, steps_rev, nid, false),
         Succ(gm) => {
             let q_ts = cs_dvd_quot_terms(g, p.terms, []);
             let q_c = cs_trunc_div_pos(p.const, g);
-            let q_poly = MkCPoly(q_ts, q_c);
+            let q_poly = CPoly::mk(q_ts, q_c);
             match is_zero(q_poly) {
-                true => MkDvdCutOut(rows, steps_rev, nid, false),
+                true => DvdCutOut::mk(rows, steps_rev, nid, false),
                 false => {
                     let p_rem = comb(OfNat(1), p, NegSucc(0), linear_scale(q_poly, OfNat(g)));
                     match both(both(neg(is_zero(p_rem)), leb(len(p_rem.terms), 2)), neg(has_eq_poly(rows, p_rem))) {
-                        false => MkDvdCutOut(rows, steps_rev, nid, false),
+                        false => DvdCutOut::mk(rows, steps_rev, nid, false),
                         true => {
                             let id_d0 = nid;
                             let id_tr = Succ(nid);
@@ -2329,7 +2329,7 @@ fn try_eq_exact_mod_one(r: Row, p: CPoly, unit_les: List<Row>, le_rows: List<Row
                             let res = try_exact_dvd_eq(id_dr, gm, p_rem, unit_les, le_rows, rows, srev1, Succ(Succ(Succ(nid))));
                             match res.changed {
                                 true => res,
-                                false => MkDvdCutOut(rows, steps_rev, nid, false),
+                                false => DvdCutOut::mk(rows, steps_rev, nid, false),
                             }
                         },
                     }
@@ -2341,7 +2341,7 @@ fn try_eq_exact_mod_one(r: Row, p: CPoly, unit_les: List<Row>, le_rows: List<Row
 
 fn apply_eq_exact_mods(scan: List<Row>, unit_les: List<Row>, le_rows: List<Row>, rows: List<Row>, steps_rev: List<CStep>, nid: Nat) → DvdCutOut {
     match scan generalizing (unit_les, le_rows, rows, steps_rev, nid) {
-        Nil => MkDvdCutOut(rows, steps_rev, nid, false),
+        Nil => DvdCutOut::mk(rows, steps_rev, nid, false),
         Cons(r, rest) with (ih) => match r.atom {
             CEq(p) => {
                 let res = try_eq_exact_mod_one(r, p, unit_les, le_rows, rows, steps_rev, nid);
@@ -2370,13 +2370,13 @@ fn do_split_ne(ih: Retry, split_budget: Nat, ne_r: Row, rs: List<Row>, srev: Lis
         Zero => Unknown([99, 117, 116, 115, 97, 116, 58, 32, 115, 112, 108, 105, 116, 32, 98, 117, 100, 103, 101, 116, 32, 101, 120, 104, 97, 117, 115, 116, 101, 100, 32, 111, 110, 32, 100, 105, 115, 101, 113, 117, 97, 108, 105, 116, 121]),
         Succ(sb) => match ne_r.atom {
             CNe(p) => {
-                let p_lt = MkCPoly(p.terms, engine_iadd(p.const, OfNat(1)));
-                let p_gt = MkCPoly(linear_neg(p).terms, engine_iadd(linear_neg(p).const, OfNat(1)));
+                let p_lt = CPoly::mk(p.terms, engine_iadd(p.const, OfNat(1)));
+                let p_gt = CPoly::mk(linear_neg(p).terms, engine_iadd(linear_neg(p).const, OfNat(1)));
                 let rows_no_ne = remove_row_id(ne_r.id, rs);
                 let ol = id2;
                 let og = Succ(id2);
-                match ih(sb, Cons(MkRow(ol, CLe(p_lt)), rows_no_ne), Succ(Succ(id2))) {
-                    Unsat(prf_l) => match ih(sb, Cons(MkRow(og, CLe(p_gt)), rows_no_ne), Succ(Succ(id2))) {
+                match ih(sb, Cons(Row::mk(ol, CLe(p_lt)), rows_no_ne), Succ(Succ(id2))) {
+                    Unsat(prf_l) => match ih(sb, Cons(Row::mk(og, CLe(p_gt)), rows_no_ne), Succ(Succ(id2))) {
                         Unsat(prf_r) => Unsat(wrap_steps_rev(srev, PSplitNe(ne_r.id, ol, prf_l, og, prf_r))),
                         Sat(m) => Sat(m),
                         Unknown(w) => Unknown(w),
@@ -2398,8 +2398,8 @@ fn do_split_or(ih: Retry, split_budget: Nat, or_r: Row, rs: List<Row>, srev: Lis
                 let rows_no_or = remove_row_id(or_r.id, rs);
                 let o1 = id2;
                 let o2 = Succ(id2);
-                match ih(sb, Cons(MkRow(o1, CLe(p1)), rows_no_or), Succ(Succ(id2))) {
-                    Unsat(prf1) => match ih(sb, Cons(MkRow(o2, CLe(p2)), rows_no_or), Succ(Succ(id2))) {
+                match ih(sb, Cons(Row::mk(o1, CLe(p1)), rows_no_or), Succ(Succ(id2))) {
+                    Unsat(prf1) => match ih(sb, Cons(Row::mk(o2, CLe(p2)), rows_no_or), Succ(Succ(id2))) {
                         Unsat(prf2) => Unsat(wrap_steps_rev(srev, PSplitOr(or_r.id, o1, prf1, o2, prf2))),
                         Sat(m) => Sat(m),
                         Unknown(w) => Unknown(w),
@@ -2427,12 +2427,12 @@ fn do_split_var(ih: Retry, split_budget: Nat, v: Nat, mid: Int, rs: List<Row>, s
     match split_budget {
         Zero => Unknown([99, 117, 116, 115, 97, 116, 58, 32, 115, 112, 108, 105, 116, 32, 98, 117, 100, 103, 101, 116, 32, 101, 120, 104, 97, 117, 115, 116, 101, 100, 32, 111, 110, 32, 105, 110, 116, 101, 103, 101, 114, 32, 103, 97, 112]),
         Succ(sb) => {
-            let p_le = MkCPoly([MkCTerm(OfNat(1), v)], ineg(mid));
-            let p_gt = MkCPoly(linear_neg(p_le).terms, engine_iadd(linear_neg(p_le).const, OfNat(1)));
+            let p_le = CPoly::mk([CTerm::mk(OfNat(1), v)], ineg(mid));
+            let p_gt = CPoly::mk(linear_neg(p_le).terms, engine_iadd(linear_neg(p_le).const, OfNat(1)));
             let ol = id2;
             let og = Succ(id2);
-            match ih(sb, Cons(MkRow(ol, CLe(p_le)), rs), Succ(Succ(id2))) {
-                Unsat(prf_l) => match ih(sb, Cons(MkRow(og, CLe(p_gt)), rs), Succ(Succ(id2))) {
+            match ih(sb, Cons(Row::mk(ol, CLe(p_le)), rs), Succ(Succ(id2))) {
+                Unsat(prf_l) => match ih(sb, Cons(Row::mk(og, CLe(p_gt)), rs), Succ(Succ(id2))) {
                     Unsat(prf_r) => Unsat(wrap_steps_rev(srev, PSplitLe(p_le, ol, prf_l, og, prf_r))),
                     Sat(m) => Sat(m),
                     Unknown(w) => Unknown(w),
@@ -2451,7 +2451,7 @@ fn solveFM(ih: Retry, split_budget: Nat, exp: DvdCutOut) → SearchRes {
         Cons(v0, vrest) => {
             let pn0 = count_pos_neg(v0, exp.rows, 0, 0);
             let v = pick_best_var(vrest, exp.rows, v0, times(pn0.fst, pn0.snd));
-            let part = partition_var(v, exp.rows, MkVarPart([], [], [], []));
+            let part = partition_var(v, exp.rows, VarPart::mk([], [], [], []));
             let fm = fm_eliminate(v, part.los, part.his, part.others, exp.steps_rev, exp.next_id, 24);
             match ih(split_budget, fm.rows, fm.next_id) {
                 Unsat(prf) => Unsat(wrap_steps_rev(fm.steps_rev, prf)),
@@ -2471,7 +2471,7 @@ fn solveFM(ih: Retry, split_budget: Nat, exp: DvdCutOut) → SearchRes {
                     };
                     match oval {
                         Some(val) => {
-                            let m2 = Cons(MkPair(v, val), sub_m);
+                            let m2 = Cons((v, val), sub_m);
                             check_model(ih, split_budget, m2, exp.rows, exp.steps_rev, exp.next_id)
                         },
                         None => {
@@ -2499,10 +2499,10 @@ fn solveExpanded(ih: Retry, split_budget: Nat, dcut: DvdCutOut) → SearchRes {
     match exp.changed {
         true => engine_after(ih, split_budget, exp.rows, exp.steps_rev, exp.next_id),
         false => match find_antisym(exp.rows) {
-            Some(MkPair(r1, id2)) => match r1.atom {
+            Some((r1, id2)) => match r1.atom {
                 CLe(p1) => {
                     let st = SAntiSym(exp.next_id, r1.id, id2);
-                    let rows2 = Cons(MkRow(exp.next_id, CEq(p1)), exp.rows);
+                    let rows2 = Cons(Row::mk(exp.next_id, CEq(p1)), exp.rows);
                     engine_after(ih, split_budget, rows2, Cons(st, exp.steps_rev), Succ(exp.next_id))
                 },
                 _ => Unknown([99, 117, 116, 115, 97, 116, 58, 32, 105, 110, 116, 101, 114, 110, 97, 108, 32, 97, 110, 116, 105, 115, 121, 109]),
@@ -2517,7 +2517,7 @@ fn solveExpanded(ih: Retry, split_budget: Nat, dcut: DvdCutOut) → SearchRes {
                             false => None,
                         };
                         match elim_opt {
-                            Some(MkPair(new_r, new_st)) => engine_after(ih, split_budget, Cons(new_r, exp.rows), Cons(new_st, exp.steps_rev), Succ(exp.next_id)),
+                            Some((new_r, new_st)) => engine_after(ih, split_budget, Cons(new_r, exp.rows), Cons(new_st, exp.steps_rev), Succ(exp.next_id)),
                             None => match find_any_or(exp.rows) {
                                 Some(or_r) => do_split_or(ih, split_budget, or_r, exp.rows, exp.steps_rev, exp.next_id),
                                 None => { solveFM(ih, split_budget, exp) },
@@ -2541,11 +2541,11 @@ fn solveDivisibility(ih: Retry, split_budget: Nat, norm: NormOut) → SearchRes 
     match ex_eq.changed {
         true => engine_after(ih, split_budget, ex_eq.rows, ex_eq.steps_rev, ex_eq.next_id),
         false => match derive_upper_from_diff_step(tighten, unit_les, norm.next_id) {
-            Some(MkPair(r_ub, st_ub)) => engine_after(ih, split_budget, Cons(r_ub, norm.rows), Cons(st_ub, norm.steps_rev), Succ(norm.next_id)),
+            Some((r_ub, st_ub)) => engine_after(ih, split_budget, Cons(r_ub, norm.rows), Cons(st_ub, norm.steps_rev), Succ(norm.next_id)),
             None => match derive_upper_from_sum_step(tighten, unit_les, norm.next_id) {
-                Some(MkPair(r_ub, st_ub)) => engine_after(ih, split_budget, Cons(r_ub, norm.rows), Cons(st_ub, norm.steps_rev), Succ(norm.next_id)),
+                Some((r_ub, st_ub)) => engine_after(ih, split_budget, Cons(r_ub, norm.rows), Cons(st_ub, norm.steps_rev), Succ(norm.next_id)),
                 None => match find_dvd_clash(norm.rows, norm.next_id) {
-                    Some(MkPair(st_c, prf_c)) => Unsat(wrap_steps_rev(Cons(st_c, norm.steps_rev), prf_c)),
+                    Some((st_c, prf_c)) => Unsat(wrap_steps_rev(Cons(st_c, norm.steps_rev), prf_c)),
                     None => {
                         let dcut = apply_dvd_cuts(norm.rows, norm.rows, norm.steps_rev, norm.next_id, false);
                         match dcut.changed {
@@ -2573,8 +2573,8 @@ fn cutsat_solve(fuel: Nat, split_budget: Nat, rows: List<Row>, nid: Nat) → Sea
                     match norm.clash {
                         Some(prf) => Unsat(wrap_steps_rev(norm.steps_rev, prf)),
                         None => match find_ne_clash(norm.rows, norm.rows, norm.next_id) {
-                            Some(MkPair(None, prf)) => Unsat(wrap_steps_rev(norm.steps_rev, prf)),
-                            Some(MkPair(Some(st_neg), prf)) => Unsat(wrap_steps_rev(Cons(st_neg, norm.steps_rev), prf)),
+                            Some((None, prf)) => Unsat(wrap_steps_rev(norm.steps_rev, prf)),
+                            Some((Some(st_neg), prf)) => Unsat(wrap_steps_rev(Cons(st_neg, norm.steps_rev), prf)),
                             None => {
                                 let eq_le_only = extract_le_rows(norm.rows, []);
                                 let eq_unit_les = extract_unit_le_rows(eq_le_only, []);
@@ -2593,7 +2593,7 @@ fn cutsat_solve(fuel: Nat, split_budget: Nat, rows: List<Row>, nid: Nat) → Sea
                                                             OfNat(_) => ineg(rest_val),
                                                             NegSucc(_) => rest_val
                                                         };
-                                                        let m2 = Cons(MkPair(ue.var, v_val), m);
+                                                        let m2 = Cons((ue.var, v_val), m);
                                                         check_model(ih, split_budget, m2, norm.rows, norm.steps_rev, norm.next_id)
                                                     },
                                                     Unknown(w) => Unknown(w),

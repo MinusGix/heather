@@ -44,12 +44,12 @@ namespace BusLock {
     fn lockingBus<α>(m: Sem(α)) → Sem(α) { Sem::beforeFault(m, { Sem::when(Virt::inGuest((<- Sem::regs).virt), Sem::maybe(reportBusLock)) }) }
 
     // The result, and whether a bus lock has been noted.
-    fn withLock<α>(m: Sem(α)) → Sem(Pair<α, Bool>) { Sem::pure(MkPair((<- m), (<- Sem::regs).busLockDue)) }
+    fn withLock<α>(m: Sem(α)) → Sem(Pair<α, Bool>) { Sem::pure(((<- m), (<- Sem::regs).busLockDue)) }
 
     fn keepLocks<α, β>(both: Sem(Pair<Pair<α, Bool>, Pair<β, Bool>>)) → Sem(Pair<α, β>) {
         let z <- both;
         <- Sem::modifyRegs(|r| r with { busLockDue = z.fst.snd || z.snd.snd });
-        Sem::pure(MkPair(z.fst.fst, z.snd.fst))
+        Sem::pure((z.fst.fst, z.snd.fst))
     }
 
     // As `par`, but a bus lock that either notes is kept.

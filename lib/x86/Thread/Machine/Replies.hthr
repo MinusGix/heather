@@ -118,8 +118,8 @@ namespace Replied {
     // A translation, with the event that it may take.
     theorem found({ n: Nat }, cpu: CpuModel, { own: Rights }, r: Paging, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, m': Memory<Fin(n)>, { mem: Bytewise }, la: Linear, a: Translation, tlb: Tlb, h: Holding(_, own, f, t, j, m, mem), e: Option<MemEvent>, told: Translated(cpu, r, f, t, la, e, a, tlb), served: Served(_, own, f, t, j, m, mem, ProcessorEvent::ofTranslation(e), m')): Pair<Holding(_, own, f, t, j, m', mem), Pair<Leads::Answer(f, la, a), Cached(cpu, r, t, tlb)>> {
         match e generalizing (told, served) {
-            None => MkPair(Holding::still(h, served), told),
-            Some(e) => MkPair(WalkEvent::holds(told.fst, served), told.snd(WalkEvent::told(e, served)))
+            None => (Holding::still(h, served), told),
+            Some(e) => (WalkEvent::holds(told.fst, served), told.snd(WalkEvent::told(e, served)))
         }
     }
 
@@ -166,7 +166,7 @@ namespace Replied {
     }
 
     // An answer with bytes that were read ahead.
-    theorem replies_early({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { done: Regs → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise }, q: Req, k: Req::Ans(q) → Prog<Regs>, a: Req::Ans(q), e: MemEvent, x: ReadAhead, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), runs: Prog::Runs(own, Frames::place(f), done, fault, Prog::ask(q, k), c.regs, mem), held: c.readAhead == Some(x), answer: ReadAhead::answer(x, q) == Some(MkPair(a, e))): Prog::Runs(own, Frames::place(f), done, fault, k(a), c.regs, mem) {
+    theorem replies_early({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { done: Regs → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, { c: Processor }, { m: Memory<Fin(n)> }, { mem: Bytewise }, q: Req, k: Req::Ans(q) → Prog<Regs>, a: Req::Ans(q), e: MemEvent, x: ReadAhead, b: Backed(_, cpu, isRam, own, f, t, j, c, m, mem), runs: Prog::Runs(own, Frames::place(f), done, fault, Prog::ask(q, k), c.regs, mem), held: c.readAhead == Some(x), answer: ReadAhead::answer(x, q) == Some((a, e))): Prog::Runs(own, Frames::place(f), done, fault, k(a), c.regs, mem) {
         match q generalizing (k, a, runs, answer) {
             fetch(loc) => {
                 let at = runs.snd.fst;

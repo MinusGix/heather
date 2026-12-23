@@ -71,7 +71,7 @@ namespace Check {
         let freezes = Bits::bit(CpuModel::modelLeaf(c).ecx, 15) && blt(1, CpuModel::counterVersion(c));
         let inSmm <- PlatformMsr::freezesInSmm;
         let stores = if Bits::bit(CpuModel::modelLeaf(c).edx, 21) { Masks::bitsAt([6, 7, 8, 9, 10]) } else { bv(0, 64) };
-        Sem::pure(stores | Bits::ofFlags(64, [MkPair(11, freezes), MkPair(12, freezes), MkPair(14, inSmm)]))
+        Sem::pure(stores | Bits::ofFlags(64, [(11, freezes), (12, freezes), (14, inSmm)]))
     }
 }
 
@@ -101,7 +101,7 @@ namespace VmcsRegister {
             fred(reg) => Fault::gpIf(! FredMsr::valid(c, v, reg)),
             platform(index) => {
                 let rule <- Fault::orStuck((<- PlatformMsr::described(Bits::ofNat(32, index))));
-                let bits: Pair<Bits(64), Bits(64)> = Option::getD(List::lookup(index, (<- Swap::loadableBits(c))), MkPair(bv(0, 64), BitVec::complement(rule.reserved)));
+                let bits: Pair<Bits(64), Bits(64)> = Option::getD(List::lookup(index, (<- Swap::loadableBits(c))), (bv(0, 64), BitVec::complement(rule.reserved)));
                 <- MsrRule::admit(MsrRule::control(rule.writable | bits.fst, bits.snd), v);
                 Sem::when(beq(index, IntelMsr::bndcfgs) && (! CpuModel::canonical(c, v)), { Fault::gpIf(! (<- Sem::showsIf(Choice::boundsBaseUnchecked, CpuModel::canonical(c, Bits::sshiftRight(v, 1))))) })
             }
@@ -126,7 +126,7 @@ namespace Vmcs {
     fn canonical(v: Vmcs, c: CpuModel, field: Nat) → Bool { CpuModel::canonical(c, Vmcs::get(v, field)) }
 
     // NW and CD are not loaded. Bits 61 and 62 of CR3 turn on address masking (LAM).
-    fn controlRegsValid(v: Vmcs, c: CpuModel, checked: Bits(64), cr0, cr3, cr4: Nat) → Bool { AllowedBits::admits(VmxSupport::cr0(c.vmx), checked & (BitVec::complement(Masks::bitsAt([29, 30]))), Vmcs::get(v, cr0)) && AllowedBits::admits(VmxSupport::cr4(c.vmx), Masks::everyBit, Vmcs::get(v, cr4)) && ((! Cr4::ofBits(Vmcs::get(v, cr4)).cet) || Cr0::ofBits(Vmcs::get(v, cr0)).wp) && CpuModel::aligned(c, 0, Vmcs::get(v, cr3) & (BitVec::complement(CpuModel::bitsFor(c, [MkPair(61, Feature::lam), MkPair(62, Feature::lam)])))) }
+    fn controlRegsValid(v: Vmcs, c: CpuModel, checked: Bits(64), cr0, cr3, cr4: Nat) → Bool { AllowedBits::admits(VmxSupport::cr0(c.vmx), checked & (BitVec::complement(Masks::bitsAt([29, 30]))), Vmcs::get(v, cr0)) && AllowedBits::admits(VmxSupport::cr4(c.vmx), Masks::everyBit, Vmcs::get(v, cr4)) && ((! Cr4::ofBits(Vmcs::get(v, cr4)).cet) || Cr0::ofBits(Vmcs::get(v, cr0)).wp) && CpuModel::aligned(c, 0, Vmcs::get(v, cr3) & (BitVec::complement(CpuModel::bitsFor(c, [(61, Feature::lam), (62, Feature::lam)])))) }
 
     // Every control that is allowed to differ from its default and does so is in `known`.
     // SDM 3D A.2.

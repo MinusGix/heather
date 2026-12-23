@@ -85,18 +85,18 @@ theorem cons_tail<A>({ x, y: A }, { xs, ys: List<A> }, h: Cons(x, xs) == Cons(y,
 
 theorem nil_cons<A>({ y: A }, { ys: List<A> }, h: Nil == Cons(y, ys)): Empty { impossible_tf(eq_subst_r(|l: List<A>| true == List::isEmpty(l), h, Refl())) }
 
-theorem same_parts<A, B>({ a, c: A }, { b, d: B }, h: a == c, k: b == d): MkPair(a, b) == MkPair(c, d) { by rw(h, k) }
+theorem same_parts<A, B>({ a, c: A }, { b, d: B }, h: a == c, k: b == d): (a, b) == (c, d) { by rw(h, k) }
 
-theorem pair_parts<A, B>(x: Pair<A, B>): MkPair(x.fst, x.snd) == x {
+theorem pair_parts<A, B>(x: Pair<A, B>): (x.fst, x.snd) == x {
     match x {
-        MkPair(a, b) => Refl()
+        (a, b) => Refl()
     }
 }
 
 theorem same_pair<A, B>(x, y: Pair<A, B>, h: x.fst == y.fst, k: x.snd == y.snd): x == y {
     match x generalizing (h, k) {
-        MkPair(a, b) => match y generalizing (h, k) {
-            MkPair(c, d) => same_parts(h, k)
+        (a, b) => match y generalizing (h, k) {
+            (c, d) => same_parts(h, k)
         }
     }
 }
@@ -245,10 +245,10 @@ namespace Member {
                     false => List::filter(p, rest)
                 }) → Pair<Member<_>(y, Cons(x, rest)), p(y) == true> = |b, e, h| match b generalizing (e, h) {
                     true => match cases(h) {
-                        Inl(h) => MkPair(here(rest, h), by rw(h, e)),
-                        Inr(h) => MkPair(Member::tail(x, rest, of_filter(p, rest, h).fst), of_filter(p, rest, h).snd)
+                        Inl(h) => (here(rest, h), by rw(h, e)),
+                        Inr(h) => (Member::tail(x, rest, of_filter(p, rest, h).fst), of_filter(p, rest, h).snd)
                     },
-                    false => MkPair(Member::tail(x, rest, of_filter(p, rest, h).fst), of_filter(p, rest, h).snd)
+                    false => (Member::tail(x, rest, of_filter(p, rest, h).fst), of_filter(p, rest, h).snd)
                 };
                 by_test(p(x), Refl(), h)
             }

@@ -17,20 +17,20 @@ fn RunArrives<A>(run: A → A → Sort, at: Nat → A → Sort, s: A, to: Nat, p
 
 fn RunMoves<A>(run: A → A → Sort, at: Nat → A → Sort, from, to: Nat, pre, post: A → Sort) → Sort { (s: A) → at(from, s) → pre(s) → RunArrives(run, at, s, to, post) }
 
-theorem run_moves_refl<A>(run: A → A → Sort, at: Nat → A → Sort, refl: (s: A) → run(s, s), from: Nat, pre: A → Sort): RunMoves(run, at, from, from, pre, pre) { λ s here holds => MkExists(s, MkAnd(refl(s), MkAnd(here, holds))) }
+theorem run_moves_refl<A>(run: A → A → Sort, at: Nat → A → Sort, refl: (s: A) → run(s, s), from: Nat, pre: A → Sort): RunMoves(run, at, from, from, pre, pre) { λ s here holds => ⟨s, refl(s), here, holds⟩ }
 
 theorem run_moves_trans<A>(run: A → A → Sort, at: Nat → A → Sort, join: (s, t, u: A) → run(s, t) → run(t, u) → run(s, u), from, middle, to: Nat, pre, between, post: A → Sort, first: RunMoves(run, at, from, middle, pre, between), second: RunMoves(run, at, middle, to, between, post)): RunMoves(run, at, from, to, pre, post) {
     λ s here holds => {
         let a = first(s, here, holds);
         let b = second(a.witness, a.proof.right.left, a.proof.right.right);
-        MkExists(b.witness, MkAnd(join(s, a.witness, b.witness, a.proof.left, b.proof.left), b.proof.right))
+        ⟨b.witness, join(s, a.witness, b.witness, a.proof.left, b.proof.left), b.proof.right⟩
     }
 }
 
 theorem run_moves_weaken<A>(run: A → A → Sort, at: Nat → A → Sort, from, to: Nat, pre, post, entry, exit: A → Sort, moves: RunMoves(run, at, from, to, pre, post), into: (s: A) → entry(s) → pre(s), out: (t: A) → post(t) → exit(t)): RunMoves(run, at, from, to, entry, exit) {
     λ s here holds => {
         let a = moves(s, here, into(s, holds));
-        MkExists(a.witness, MkAnd(a.proof.left, MkAnd(a.proof.right.left, out(a.witness, a.proof.right.right))))
+        ⟨a.witness, a.proof.left, a.proof.right.left, out(a.witness, a.proof.right.right)⟩
     }
 }
 
@@ -65,4 +65,4 @@ theorem stack_cancel_offset({ width: Nat }, x: BitVec(width), n: Nat): BitVec::i
 theorem stack_pop_push(g: Gprs): advance_rip(push_address(g), 8) == g.rsp { stack_cancel_offset(g.rsp, 8) }
 
 // Recover machine steps directly from instruction fetch and word access.
-theorem stack_form_step<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>, form: StackForm, code: X86FetchedFrom<M>(f, s.memory, MkX86InstructionBytes(s.rip, StackForm::bytes(form))), effect: StackForm::Executes(form, d, w, s, t)): MachineStep(f, d, w, s, t) { stack_step_machine(f, d, w, s, t, MkExists(form, MkAnd(code, effect))) }
+theorem stack_form_step<M>(f: X86FetchAccess<M>, d: ByteReadAccess<M>, w: ByteWrites<M>, s, t: MachineState<M>, form: StackForm, code: X86FetchedFrom<M>(f, s.memory, X86InstructionBytes::mk(s.rip, StackForm::bytes(form))), effect: StackForm::Executes(form, d, w, s, t)): MachineStep(f, d, w, s, t) { stack_step_machine(f, d, w, s, t, ⟨form, code, effect⟩) }

@@ -156,7 +156,7 @@ namespace Bits {
                     Inl(h) => Inl(chain(joint, or_left(bit(x, i), h))),
                     Inr(h) => match Member::cases(h.snd.fst) {
                         Inl(e) => Inl(chain(joint, or_right(bit(w, i), eq_subst_r(|y| bit(y, i) == true, e, h.snd.snd)))),
-                        Inr(my) => Inr((h.fst, MkPair(my, h.snd.snd)))
+                        Inr(my) => Inr((h.fst, (my, h.snd.snd)))
                     }
                 })
             }

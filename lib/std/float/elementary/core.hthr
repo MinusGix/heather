@@ -21,7 +21,7 @@ fn exp_ratio(a: Rat, k: Nat) → Rat { rmul(a, inv_succ(k)) }
 
 theorem exp_small(a: Rat, k: Nat, h: abs_ceil(a) + abs_ceil(a) <= k): rLe(rabs(exp_ratio(a, k)), inv_succ(1)) = ratio_bound(a, abs_ceil(a), k, abs_le_abs_ceil(a), h);
 
-fn exp_series(a: Rat) → Series { MkSeries(rone(), exp_ratio(a), abs_ceil(a) + abs_ceil(a), exp_small(a)) }
+fn exp_series(a: Rat) → Series { Series::mk(rone(), exp_ratio(a), abs_ceil(a) + abs_ceil(a), exp_small(a)) }
 
 fn exp_rat(a: Rat) → CReal { series_real(exp_series(a)) }
 
@@ -47,9 +47,9 @@ theorem sin_small(a: Rat, k: Nat, h: abs_ceil(a) <= k): rLe(rabs(sin_ratio(a, k)
 
 theorem cos_small(a: Rat, k: Nat, h: abs_ceil(a) <= k): rLe(rabs(cos_ratio(a, k)), inv_succ(1)) = trig_ratio_bound(a, k, cos_den(k), h, le_trans(mul(k, k) + mul(k, k), mul(4, mul(k, k)) + mul(6, k), cos_den(k), trig_den_bound(mul(k, k), mul(6, k)), le_add_l(mul(4, mul(k, k)) + mul(6, k), 1)));
 
-fn sin_series(a: Rat) → Series { MkSeries(a, sin_ratio(a), abs_ceil(a), sin_small(a)) }
+fn sin_series(a: Rat) → Series { Series::mk(a, sin_ratio(a), abs_ceil(a), sin_small(a)) }
 
-fn cos_series(a: Rat) → Series { MkSeries(rone(), cos_ratio(a), abs_ceil(a), cos_small(a)) }
+fn cos_series(a: Rat) → Series { Series::mk(rone(), cos_ratio(a), abs_ceil(a), cos_small(a)) }
 
 fn sin_rat(a: Rat) → CReal { series_real(sin_series(a)) }
 
@@ -103,7 +103,7 @@ fn atanh2(a, b: Nat, small: atanh_X(a, b) + atanh_X(a, b) <= Succ(atanh_m(a, b))
     let z = isub(OfNat(a), OfNat(b));
     let x = atanh_X(a, b);
     let m = atanh_m(a, b);
-    MkSeries(rmul(ofInt(iadd(z, z)), inv_succ(Nat::pred(a + b))), atanh_ratio(x, m), 0, |k: Nat, h: 0 <= k| atanh_small(x, m, k, small))
+    Series::mk(rmul(ofInt(iadd(z, z)), inv_succ(Nat::pred(a + b))), atanh_ratio(x, m), 0, |k: Nat, h: 0 <= k| atanh_small(x, m, k, small))
 }
 
 struct Binade {
@@ -114,8 +114,8 @@ struct Binade {
 
 fn binade_of(a, b: Nat) → Binade {
     match nat_le_dec(width(b), width(a)) {
-        Inl(_) => MkBinade(a, mul(b, pow(2, sub(width(a), width(b)))), OfNat(sub(width(a), width(b)))),
-        Inr(_) => MkBinade(mul(a, pow(2, sub(width(b), width(a)))), b, negOfNat(sub(width(b), width(a)))),
+        Inl(_) => Binade::mk(a, mul(b, pow(2, sub(width(a), width(b)))), OfNat(sub(width(a), width(b)))),
+        Inr(_) => Binade::mk(mul(a, pow(2, sub(width(b), width(a)))), b, negOfNat(sub(width(b), width(a)))),
     }
 }
 

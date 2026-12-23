@@ -127,7 +127,7 @@ theorem series_regular(s: Series, m, n: Nat): rLe(rabs(rsub(series_sample(s, m),
 
 // K1's regular sequences already use exact rational terms, so no
 // intermediate rounding (and no extra bit for its error) is necessary.
-fn series_real(s: Series) → CReal { MkCReal(series_sample(s), series_regular(s)) }
+fn series_real(s: Series) → CReal { CReal::mk(series_sample(s), series_regular(s)) }
 
 theorem series_real_at(s: Series, n: Nat): series_real(s).at(n) == series_sum(s, series_index(s, n)) = Refl();
 
@@ -136,7 +136,7 @@ struct SeriesBox {
     sum: DyadicInterval
 }
 
-fn series_box_step_by(lit: Rat → Nat → DyadicInterval, s: Series, b: SeriesBox, i, p: Nat) → SeriesBox { MkSeriesBox(interval_mul(b.term, lit(s.ratio(i), p), p), interval_add(b.sum, b.term, p)) }
+fn series_box_step_by(lit: Rat → Nat → DyadicInterval, s: Series, b: SeriesBox, i, p: Nat) → SeriesBox { SeriesBox::mk(interval_mul(b.term, lit(s.ratio(i), p), p), interval_add(b.sum, b.term, p)) }
 
 fn series_box_step(s: Series, b: SeriesBox, k, p: Nat) → SeriesBox { series_box_step_by(interval_of_rat_by(interval_mul), s, b, k, p) }
 
@@ -147,7 +147,7 @@ fn series_box_from(lit: Rat → Nat → DyadicInterval, s: Series, k, p: Nat, b:
     }
 }
 
-fn series_box_by(lit: Rat → Nat → DyadicInterval, s: Series, k, p: Nat) → SeriesBox { series_box_from(lit, s, k, p, MkSeriesBox(lit(s.first, p), lit(rzero(), p))) }
+fn series_box_by(lit: Rat → Nat → DyadicInterval, s: Series, k, p: Nat) → SeriesBox { series_box_from(lit, s, k, p, SeriesBox::mk(lit(s.first, p), lit(rzero(), p))) }
 
 fn series_box(s: Series, k, p: Nat) → SeriesBox { series_box_by(interval_of_rat_by(interval_mul), s, k, p) }
 
@@ -227,15 +227,15 @@ theorem series_same_of_exact(s: Series, i: Nat, h: s.start <= i, z: rSame(series
     let p = same_trans(e, radd(rzero(), rzero()), rzero(), radd_respects(v, rzero(), v, rzero(), r, r), radd_zero(rzero()));
     let u = same_trans(radd(a, e), radd(a, rzero()), a, radd_respects(a, a, e, rzero(), same_refl(a), p), radd_zero(a));
     let l = same_trans(rsub(a, e), rsub(a, rzero()), a, rsub_respects(a, a, e, rzero(), same_refl(a), p), radd_zero(a));
-    MkRealSame(cle_trans(series_real(s), ofRat(radd(a, e)), ofRat(a), series_above(s, i, h), ofRat_respects(radd(a, e), a, u).left), cle_trans(ofRat(a), ofRat(rsub(a, e)), series_real(s), ofRat_respects(rsub(a, e), a, l).right, series_below(s, i, h)))
+    RealSame::mk(cle_trans(series_real(s), ofRat(radd(a, e)), ofRat(a), series_above(s, i, h), ofRat_respects(radd(a, e), a, u).left), cle_trans(ofRat(a), ofRat(rsub(a, e)), series_real(s), ofRat_respects(rsub(a, e), a, l).right, series_below(s, i, h)))
 }
 
 // Simultaneously enclose the first omitted term and the partial sum.
 fn series_box_ok(s: Series, k: Nat, b: SeriesBox) → Sort { And::<interval_has(b.term, series_term(s, k)), interval_has(b.sum, series_sum(s, k))> }
 
-theorem series_box_step_has(lit: Rat → Nat → DyadicInterval, law: RatEnclosure(lit), s: Series, b: SeriesBox, k, p: Nat, h: series_box_ok(s, k, b)): series_box_ok(s, Succ(k), series_box_step_by(lit, s, b, k, p)) = MkAnd(interval_mul_has(b.term, lit(s.ratio(k), p), p, series_term(s, k), s.ratio(k), h.left, law(s.ratio(k), p)), interval_add_has(b.sum, b.term, p, series_sum(s, k), series_term(s, k), h.right, h.left));
+theorem series_box_step_has(lit: Rat → Nat → DyadicInterval, law: RatEnclosure(lit), s: Series, b: SeriesBox, k, p: Nat, h: series_box_ok(s, k, b)): series_box_ok(s, Succ(k), series_box_step_by(lit, s, b, k, p)) = ⟨interval_mul_has(b.term, lit(s.ratio(k), p), p, series_term(s, k), s.ratio(k), h.left, law(s.ratio(k), p)), interval_add_has(b.sum, b.term, p, series_sum(s, k), series_term(s, k), h.right, h.left)⟩;
 
-theorem series_box_init_has(s: Series, p: Nat, lit: Rat → Nat → DyadicInterval, law: RatEnclosure(lit)): series_box_ok(s, 0, MkSeriesBox(lit(s.first, p), lit(rzero(), p))) = MkAnd(law(s.first, p), law(rzero(), p));
+theorem series_box_init_has(s: Series, p: Nat, lit: Rat → Nat → DyadicInterval, law: RatEnclosure(lit)): series_box_ok(s, 0, SeriesBox::mk(lit(s.first, p), lit(rzero(), p))) = ⟨law(s.first, p), law(rzero(), p)⟩;
 
 theorem series_box_from_has(lit: Rat → Nat → DyadicInterval, law: RatEnclosure(lit), s: Series, k, p: Nat, b: SeriesBox, h: series_box_ok(s, 0, b)): series_box_ok(s, k, series_box_from(lit, s, k, p, b)) {
     match k {
@@ -244,7 +244,7 @@ theorem series_box_from_has(lit: Rat → Nat → DyadicInterval, law: RatEnclosu
     }
 }
 
-theorem series_box_has(lit: Rat → Nat → DyadicInterval, law: RatEnclosure(lit), s: Series, k, p: Nat): series_box_ok(s, k, series_box_by(lit, s, k, p)) = series_box_from_has(lit, law, s, k, p, MkSeriesBox(lit(s.first, p), lit(rzero(), p)), series_box_init_has(s, p, lit, law));
+theorem series_box_has(lit: Rat → Nat → DyadicInterval, law: RatEnclosure(lit), s: Series, k, p: Nat): series_box_ok(s, k, series_box_by(lit, s, k, p)) = series_box_from_has(lit, law, s, k, p, SeriesBox::mk(lit(s.first, p), lit(rzero(), p)), series_box_init_has(s, p, lit, law));
 
 theorem series_err_mono(s: Series, i, j: Nat, h: s.start <= i, g: i <= j): rLe(series_err(s, j), series_err(s, i)) {
     let k = sub(j, i) + i;
@@ -320,4 +320,4 @@ theorem series_enclose_auto_has(op: DyadicInterval → DyadicInterval → Nat �
 
 theorem series_enclose_has(op: DyadicInterval → DyadicInterval → Nat → DyadicInterval, law: MulEnclosure(op), s: Series, k, p: Nat): interval_has_real(series_enclose_by(interval_of_rat_by(op), s, k, p), series_real(s)) = series_enclose_by_has(interval_of_rat_by(op), interval_literal_law(op, law), s, k, p);
 
-fn series_enclosed(op: DyadicInterval → DyadicInterval → Nat → DyadicInterval, law: MulEnclosure(op), s: Series) → Enclosed { MkEnclosed(series_real(s), |n, p: Nat| series_auto_by(interval_of_rat_by(op), s, p), |n, p: Nat| series_enclose_auto_has(op, law, s, p)) }
+fn series_enclosed(op: DyadicInterval → DyadicInterval → Nat → DyadicInterval, law: MulEnclosure(op), s: Series) → Enclosed { Enclosed::mk(series_real(s), |n, p: Nat| series_auto_by(interval_of_rat_by(op), s, p), |n, p: Nat| series_enclose_auto_has(op, law, s, p)) }

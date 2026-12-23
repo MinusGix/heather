@@ -57,11 +57,11 @@ theorem literal_prod(s: Bool, m, b, u: Nat): of_sign(s, mul(m, pow_sq(b, u))) ==
 
 theorem literal_cross(s: Bool, m, a, b, u, v: Nat, p: 1 <= b): of_sign(s, mul(mul(m, pow_sq(a, u)), pow_sq(b, v))) == imul(imul(of_sign(s, m), OfNat(pow(a, u))), OfNat(Succ(Nat::pred(pow(b, v))))) = int_chain(literal_prod(s, mul(m, pow_sq(a, u)), b, v), binary_cong(imul, of_sign(s, mul(m, pow_sq(a, u))), imul(of_sign(s, m), OfNat(pow(a, u))), OfNat(pow(b, v)), OfNat(Succ(Nat::pred(pow(b, v)))), literal_prod(s, m, a, u), cong_ofnat(pow(b, v), Succ(Nat::pred(pow(b, v))), nflip(pred_recover(pow(b, v), pow_pos(b, v, p))))));
 
-theorem literal_reflect(a, b, c, d: Int, left: a == c, right: b == d): Reflects(c == d, isame(a, b)) = MkAnd(|h: isame(a, b) == true| int_chain(int_flip(left), int_chain(isame_sound(a, b, h), right)), |h: isame(a, b) == false, e: c == d| ine_of_same(a, b, h, int_chain(left, int_chain(e, int_flip(right)))));
+theorem literal_reflect(a, b, c, d: Int, left: a == c, right: b == d): Reflects(c == d, isame(a, b)) = ⟨λ(h: isame(a, b) == true) => int_chain(int_flip(left), int_chain(isame_sound(a, b, h), right)), λ(h: isame(a, b) == false, e: c == d) => ine_of_same(a, b, h, int_chain(left, int_chain(e, int_flip(right))))⟩;
 
-theorem dy_exact_reflects(s: Bool, m: Nat, q: Int, base: Nat, bp: 1 <= base, mant: Nat, exp: Int): Reflects(rSame(drat(MkDyadic(of_sign(s, m), q)), scaled(base, bp, mant, exp)), dy_exact(s, m, q, base, mant, exp)) = literal_reflect(of_sign(s, dy_lhs(m, q, base, exp)), OfNat(dy_rhs(q, base, mant, exp)), cross(drat(MkDyadic(of_sign(s, m), q)), scaled(base, bp, mant, exp)), cross(scaled(base, bp, mant, exp), drat(MkDyadic(of_sign(s, m), q))), literal_cross(s, m, 2, base, pos_part(q), neg_part(exp), bp), literal_cross(false, mant, base, 2, pos_part(exp), neg_part(q), two_positive()));
+theorem dy_exact_reflects(s: Bool, m: Nat, q: Int, base: Nat, bp: 1 <= base, mant: Nat, exp: Int): Reflects(rSame(drat(Dyadic::mk(of_sign(s, m), q)), scaled(base, bp, mant, exp)), dy_exact(s, m, q, base, mant, exp)) = literal_reflect(of_sign(s, dy_lhs(m, q, base, exp)), OfNat(dy_rhs(q, base, mant, exp)), cross(drat(Dyadic::mk(of_sign(s, m), q)), scaled(base, bp, mant, exp)), cross(scaled(base, bp, mant, exp), drat(Dyadic::mk(of_sign(s, m), q))), literal_cross(s, m, 2, base, pos_part(q), neg_part(exp), bp), literal_cross(false, mant, base, 2, pos_part(exp), neg_part(q), two_positive()));
 
-theorem literal_false(): Reflects(Empty, false) = MkAnd(|h: false == true| impossible_ft(h), |h: false == false, e: Empty| e);
+theorem literal_false(): Reflects(Empty, false) = ⟨λ(h: false == true) => impossible_ft(h), λ(h: false == false, e: Empty) => e⟩;
 
 theorem exact_scaled_reflects(F: Format, r: Float(F), base: Nat, bp: 1 <= base, mant: Nat, exp: Int): Reflects(Denotes(F, r, scaled(base, bp, mant, exp)), exact_scaled(F, r, base, mant, exp)) {
     match r {

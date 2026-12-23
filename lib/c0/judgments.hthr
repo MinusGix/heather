@@ -596,10 +596,10 @@ fn K0IsType(env: K0Env, ctx: K0Ctx, a: K0Expr) → Sort { K0DefEqTy(env, ctx, a,
 
 theorem k0_ctx_wf_nil(env: K0Env): Derivation(env, Nil, JCtxWF) {
     let cw: CtxWFStep(env, K0Valid(0, env), Nil) = CWNil(Refl());
-    MkDerivation(1, cw)
+    Derivation::mk(1, cw)
 }
 
-theorem k0_def_eq_ty_top_sort(env: K0Env, ctx: K0Ctx, wf: K0CtxWF(env, ctx)): Derivation(env, ctx, JDefEqTy(K0Sort(k0_max_level), K0Sort(k0_max_level))) { MkDerivation(Succ(wf.witness), DETyTopSort(Refl(), Refl(), wf.proof)) }
+theorem k0_def_eq_ty_top_sort(env: K0Env, ctx: K0Ctx, wf: K0CtxWF(env, ctx)): Derivation(env, ctx, JDefEqTy(K0Sort(k0_max_level), K0Sort(k0_max_level))) { Derivation::mk(Succ(wf.witness), DETyTopSort(Refl(), Refl(), wf.proof)) }
 
 struct And<A, B> {
     left: A,

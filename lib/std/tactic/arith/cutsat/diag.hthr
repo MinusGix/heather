@@ -398,7 +398,7 @@ struct ModelNote {
 fn cs_model_notes(s: EngineSnapInfo, xs: List<AtomEntry>, i: Nat, m: List<Pair<Nat, Int>>) → List<ModelNote> {
     match xs generalizing (i) {
         Nil => Nil,
-        Cons(a, rest) with (ih) => Cons(MkModelNote(Some(a.handle), text_model(), model_entry(s, a, i, m)), ih(Succ(i)))
+        Cons(a, rest) with (ih) => Cons(ModelNote::mk(Some(a.handle), text_model(), model_entry(s, a, i, m)), ih(Succ(i)))
     }
 }
 
@@ -436,7 +436,7 @@ struct CsWrapInfo {
 
 fn cs_classify_wrap_atoms(s: EngineSnapInfo, xs: List<AtomEntry>, idx: Nat, u, v, w: List<Nat>) → CsWrapInfo {
     match xs generalizing (idx, u, v, w) {
-        Nil => MkCsWrapInfo(u, v, engine_reverse(w)),
+        Nil => CsWrapInfo::mk(u, v, engine_reverse(w)),
         Cons(a, rest) with (ih) => match a.bv {
             None => ih(Succ(idx), u, v, w),
             Some(i) => {
@@ -473,7 +473,7 @@ fn cs_relax_bv_hyps_go(hs: List<HypEntry>, allIds, signedIds: List<Nat>, next: N
             let hi := both(member(h.refs, 81), cs_single_var_in(h.vars, allIds));
             let lo := both(member(h.refs, 64), cs_single_var_in(h.vars, signedIds));
             let weak := either(both(member(h.refs, 144), cs_refs_have_bv_wrap(h.refs)), member(h.refs, 153));
-            choose(cs_hyp_is_bv_wrap_dvd(h), ih(Succ(next), Cons(MkRow(next, relax_atom(h.atom)), acc)), choose(either(hi, either(lo, weak)), ih(next, acc), ih(Succ(next), Cons(MkRow(next, h.atom), acc))))
+            choose(cs_hyp_is_bv_wrap_dvd(h), ih(Succ(next), Cons(Row::mk(next, relax_atom(h.atom)), acc)), choose(either(hi, either(lo, weak)), ih(next, acc), ih(Succ(next), Cons(Row::mk(next, h.atom), acc))))
         }
     }
 }
@@ -557,7 +557,7 @@ fn cs_hyps_have_wrapped_lit(hs: List<HypEntry>) → Bool {
     }
 }
 
-fn diagnosis(msg, label, detail: List<Nat>, notes: List<ModelNote>) → Pair<List<Nat>, List<ModelNote>> { MkPair(msg, Cons(MkModelNote(None, label, detail), notes)) }
+fn diagnosis(msg, label, detail: List<Nat>, notes: List<ModelNote>) → Pair<List<Nat>, List<ModelNote>> { (msg, Cons(ModelNote::mk(None, label, detail), notes)) }
 
 fn cs_diagnose_sat(k: Solvers, s: EngineSnapInfo, xs: List<AtomEntry>, hs: List<HypEntry>, m: List<Pair<Nat, Int>>) → Pair<List<Nat>, List<ModelNote>> {
     let witness := cs_format_model(s, xs, m);

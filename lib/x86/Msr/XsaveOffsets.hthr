@@ -31,12 +31,12 @@ namespace CpuModel {
     fn reportedComponents(c: CpuModel) → Bits(64) { BitVec::append(c.cpuid(XsaveOffsets::saveLeaf, 0).edx, c.cpuid(XsaveOffsets::saveLeaf, 0).eax) }
 
     // Leaves out any that a hypervisor lists but gives no size.
-    fn userComponents(c: CpuModel) → Bits(64) { reportedComponents(c) & Bits::ofFlags(64, List::map(|i| MkPair(i, blt(i, 2) || bne(componentSize(c, i), 0)), List::range(63))) }
+    fn userComponents(c: CpuModel) → Bits(64) { reportedComponents(c) & Bits::ofFlags(64, List::map(|i| (i, blt(i, 2) || bne(componentSize(c, i), 0)), List::range(63))) }
 
     fn supervisorComponents(c: CpuModel) → Bits(64) { BitVec::append(c.cpuid(XsaveOffsets::saveLeaf, 1).edx, c.cpuid(XsaveOffsets::saveLeaf, 1).ecx) }
 
     // Those that XFD can disable.
-    fn disableable(c: CpuModel) → Bits(64) { Bits::ofFlags(64, List::map(|i| MkPair(i, Bits::bit(c.cpuid(XsaveOffsets::saveLeaf, i).ecx, 2)), List::range'(2, 61))) }
+    fn disableable(c: CpuModel) → Bits(64) { Bits::ofFlags(64, List::map(|i| (i, Bits::bit(c.cpuid(XsaveOffsets::saveLeaf, i).ecx, 2)), List::range'(2, 61))) }
 }
 
 namespace XsaveOffsets {

@@ -139,7 +139,7 @@ namespace BvDecide {
     }
 
     // The problem of finding bits that make every line true.
-    fn problem(vars, stride: Nat, lines: Circuit) → Problem { MkProblem(vars = vars, stride = stride, world = |value: Nat → Nat → Bool| All(value, lines)) }
+    fn problem(vars, stride: Nat, lines: Circuit) → Problem { Problem::mk(vars = vars, stride = stride, world = |value: Nat → Nat → Bool| All(value, lines)) }
 
     // A line that is known to be true.
     struct Line(P: Problem, s: Statement) {
@@ -151,11 +151,11 @@ namespace BvDecide {
         holds: (value: Nat → Nat → Bool) → P.world(value) → All(value, xs)
     }
 
-    fn every_line(vars, stride: Nat, xs: Circuit) → Lines(problem(vars, stride, xs), xs) { MkLines(holds = λ value w => w) }
+    fn every_line(vars, stride: Nat, xs: Circuit) → Lines(problem(vars, stride, xs), xs) { Lines::mk(holds = λ value w => w) }
 
-    fn first_line(P: Problem, x: Statement, xs: Circuit, h: Lines(P, Also(x, xs))) → Line(P, x) { MkLine(holds = λ value w => h.holds(value, w).left) }
+    fn first_line(P: Problem, x: Statement, xs: Circuit, h: Lines(P, Also(x, xs))) → Line(P, x) { Line::mk(holds = λ value w => h.holds(value, w).left) }
 
-    fn later_lines(P: Problem, x: Statement, xs: Circuit, h: Lines(P, Also(x, xs))) → Lines(P, xs) { MkLines(holds = λ value w => h.holds(value, w).right) }
+    fn later_lines(P: Problem, x: Statement, xs: Circuit, h: Lines(P, Also(x, xs))) → Lines(P, xs) { Lines::mk(holds = λ value w => h.holds(value, w).right) }
 
     // How a clause uses an input of a gate: not at all, or saying what it is.
     inductive Use {
@@ -194,7 +194,7 @@ namespace BvDecide {
         sound: rule_holds(gate, p, q, r, s) == true
     }
 
-    fn rule(gate: Bool → Bool → Bool → Bool → Bool, p, q, r, s: Use, h: rule_holds(gate, p, q, r, s) == true) → Rule(gate) { MkRule(p = p, q = q, r = r, s = s, sound = h) }
+    fn rule(gate: Bool → Bool → Bool → Bool → Bool, p, q, r, s: Use, h: rule_holds(gate, p, q, r, s) == true) → Rule(gate) { Rule::mk(p = p, q = q, r = r, s = s, sound = h) }
 
     theorem rule_use(gate: Bool → Bool → Bool → Bool → Bool, u: Rule(gate), a, b, c, d: Bool, on: gate(a, b, c, d) == true, x: hit(u.p, a) == false, y: hit(u.q, b) == false, z: hit(u.r, c) == false, w: hit(u.s, d) == false): Empty {
         let f1 := |a: Bool| both_ways(|b: Bool| both_ways(|c: Bool| both_ways(|d: Bool| rule_case(gate, u.p, u.q, u.r, u.s, a, b, c, d))));
@@ -309,7 +309,7 @@ namespace BvDecide {
             None => λ f g => Triv,
             Some(s) => match y {
                 None => λ f g => Triv,
-                Some(t) => λ f g r => MkAnd(f(left_part(P, value, s, t, r)), g(right_part(P, value, s, t, r)))
+                Some(t) => λ f g r => ⟨f(left_part(P, value, s, t, r)), g(right_part(P, value, s, t, r))⟩
             }
         }
     }
@@ -326,7 +326,7 @@ namespace BvDecide {
     fn clause_or(P: Problem, o: Option<Literals(P)>, h: Refutes(P, o), other: Clause(P)) → Clause(P) {
         match o generalizing (h) {
             None => other,
-            Some(set) => MkClause(set = set, holds = h)
+            Some(set) => Clause::mk(set = set, holds = h)
         }
     }
 
@@ -360,5 +360,5 @@ namespace BvDecide {
     fn instance(P: Problem, s: Statement, n: Line(P, s), u: Rule(s.gate), i: Nat, h: leb(Succ(i), s.count) == true, a, b, c, d: Variable(P), other: Clause(P)) → Clause(P) { clause_or(P, instance_set(P, s, n, u, i, a, b, c, d), instance_sound(P, s, n, u, i, a, b, c, d, le_of_leb(Succ(i), s.count, h)), other) }
 
     // A variable is true or false. This is the clause to fall back on.
-    fn either(P: Problem, v: Variable(P)) → Clause(P) { MkClause(set = BitVec::bor(v.yes, v.no), holds = λ value w r => clash(trans(false, flat(P, value, v.index), true, sym(flat(P, value, v.index), false, v.yes_false(value, left_part(P, value, v.yes, v.no, r))), v.no_false(value, right_part(P, value, v.yes, v.no, r))))) }
+    fn either(P: Problem, v: Variable(P)) → Clause(P) { Clause::mk(set = BitVec::bor(v.yes, v.no), holds = λ value w r => clash(trans(false, flat(P, value, v.index), true, sym(flat(P, value, v.index), false, v.yes_false(value, left_part(P, value, v.yes, v.no, r))), v.no_false(value, right_part(P, value, v.yes, v.no, r))))) }
 }

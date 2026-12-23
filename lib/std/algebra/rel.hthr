@@ -24,7 +24,7 @@ class Respects2<A, B, C>(ra: A → A → Sort, rb: B → B → Sort, rc: C → C
 
 theorem respects2_relid<A>(op: A → A → A, x, x2: A, h: x == x2, y, y2: A, k: y == y2): op(x, y) == op(x2, y2) = by rw(h, k);
 
-fn relid_respects2<A, B, C>(op: A → B → C) → Respects2<A, B, C>(|x, y: A| x == y, |x, y: B| x == y, |x, y: C| x == y, op) { MkRespects2(λ x x2 h y y2 k => binary(op, x, x2, y, y2, h, k)) }
+fn relid_respects2<A, B, C>(op: A → B → C) → Respects2<A, B, C>(|x, y: A| x == y, |x, y: B| x == y, |x, y: C| x == y, op) { Respects2::mk(λ x x2 h y y2 k => binary(op, x, x2, y, y2, h, k)) }
 
 class Associative<A>(rel: A → A → Sort, op: A → A → A) {
     assoc: (x, y, z: A) → rel(op(op(x, y), z), op(x, op(y, z)))

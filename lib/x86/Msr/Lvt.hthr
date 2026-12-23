@@ -64,7 +64,7 @@ namespace Lvt {
     }
 
     // Bit 12 reports whether an interrupt is on its way.
-    fn timerBits(a: Apic, periodic, isDeadline: Bool) → Bits(64) { Bits::zext(64, a.timer.vector) | Bits::ofFlags(64, [MkPair(12, Option::isSome(a.timerPending)), MkPair(16, a.timer.masked), MkPair(17, periodic), MkPair(18, isDeadline)]) }
+    fn timerBits(a: Apic, periodic, isDeadline: Bool) → Bits(64) { Bits::zext(64, a.timer.vector) | Bits::ofFlags(64, [(12, Option::isSome(a.timerPending)), (16, a.timer.masked), (17, periodic), (18, isDeadline)]) }
 
     fn startCount(n: Bits(32), c: Countdown) → Countdown {
         match c {
@@ -123,7 +123,7 @@ namespace Lvt {
     }
 
     // The bits a source sets by itself. The counters mask themselves.
-    fn statusBits(s: LvtSource) → Bits(64) { Bits::ofFlags(64, [MkPair(12, true), MkPair(14, beq(s, LvtSource::lint0) || beq(s, LvtSource::lint1)), MkPair(16, beq(s, LvtSource::counters))]) }
+    fn statusBits(s: LvtSource) → Bits(64) { Bits::ofFlags(64, [(12, true), (14, beq(s, LvtSource::lint0) || beq(s, LvtSource::lint1)), (16, beq(s, LvtSource::counters))]) }
 
     // When the mask was lost is not tracked.
     fn losesMask(s: LvtSource) → Sem(Bool) { Sem::showsIf(Choice::pinsLoseMask, beq(s, LvtSource::lint0) || beq(s, LvtSource::lint1)) }

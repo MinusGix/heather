@@ -17,9 +17,9 @@ fn SimPaidProgram<M>(io: LinuxIo<M>, p: Program<BitVec(64)>(Events::linux())) �
 // The rules
 theorem paid_back<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux())): (before, after: MachineState<M>) → LinuxSteps(io, before, after) → SimPaid(io, t, after) → SimPaid(io, t, before) {
     match t {
-        Ret(_) => λ before after steps sim => MkExists(sim.witness, MkAnd(linux_steps_trans(io, before, after, sim.witness, steps, sim.proof.left), sim.proof.right)),
-        Tau(_) => λ before after steps sim => MkExists(sim.witness, MkAnd(linux_plus_back(io, steps.witness, before, after, sim.witness, steps.proof, sim.proof.left), sim.proof.right)),
-        Vis(_, _) => λ before after steps sim => MkExists(sim.witness, MkAnd(linux_steps_trans(io, before, after, sim.witness, steps, sim.proof.left), sim.proof.right)),
+        Ret(_) => λ before after steps sim => ⟨sim.witness, linux_steps_trans(io, before, after, sim.witness, steps, sim.proof.left), sim.proof.right⟩,
+        Tau(_) => λ before after steps sim => ⟨sim.witness, linux_plus_back(io, steps.witness, before, after, sim.witness, steps.proof, sim.proof.left), sim.proof.right⟩,
+        Vis(_, _) => λ before after steps sim => ⟨sim.witness, linux_steps_trans(io, before, after, sim.witness, steps, sim.proof.left), sim.proof.right⟩,
         Cut => λ before after steps sim => Triv,
     }
 }
@@ -27,14 +27,14 @@ theorem paid_back<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux())): (be
 theorem paid_cut<M>(io: LinuxIo<M>, state: MachineState<M>): SimPaid<M>(io, Cut, state) { Triv }
 
 // A silent step, paid by at least one of the machine's.
-theorem paid_tau<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), state, next: MachineState<M>, plus: LinuxPlus(io, state, next), sim: SimPaid(io, t, next)): SimPaid<M>(io, Tau(t), state) { MkExists(next, MkAnd(plus, sim)) }
+theorem paid_tau<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), state, next: MachineState<M>, plus: LinuxPlus(io, state, next), sim: SimPaid(io, t, next)): SimPaid<M>(io, Tau(t), state) { ⟨next, plus, sim⟩ }
 
 // …by exactly one.
 theorem paid_tau_step<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux()), state, next: MachineState<M>, step: LinuxStep<M>(io, state, next), sim: SimPaid(io, t, next)): SimPaid<M>(io, Tau(t), state) { paid_tau(io, t, state, next, Plus::one<MachineState<M>>(λ x y => LinuxStep<M>(io, x, y), state, next, step), sim) }
 
-theorem paid_ret<M>(io: LinuxIo<M>, status: BitVec(64), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), exits: LinuxExits(at, status)): SimPaid<M>(io, Ret(status), state) { MkExists(at, MkAnd(steps, MkAnd(syscall, exits))) }
+theorem paid_ret<M>(io: LinuxIo<M>, status: BitVec(64), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), exits: LinuxExits(at, status)): SimPaid<M>(io, Ret(status), state) { ⟨at, steps, syscall, exits⟩ }
 
-theorem paid_vis<M>(io: LinuxIo<M>, c: LinuxCmd<Nat>, k: LinuxCmd::Resp(c) → ITree<BitVec(64)>(Events::linux()), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), requests: LinuxRequests<M>(io, at, c), answers: (a: LinuxCmd::Resp(c)) → LinuxCmd::Answers(c, a) → LinuxResumes(io, at, c, a, SimPaid(io, k(a)))): SimPaid<M>(io, Vis(c, k), state) { MkExists(at, MkAnd(steps, MkAnd(syscall, MkAnd(requests, answers)))) }
+theorem paid_vis<M>(io: LinuxIo<M>, c: LinuxCmd<Nat>, k: LinuxCmd::Resp(c) → ITree<BitVec(64)>(Events::linux()), state, at: MachineState<M>, steps: LinuxSteps(io, state, at), syscall: LinuxSyscallAt(io, at), requests: LinuxRequests<M>(io, at, c), answers: (a: LinuxCmd::Resp(c)) → LinuxCmd::Answers(c, a) → LinuxResumes(io, at, c, a, SimPaid(io, k(a)))): SimPaid<M>(io, Vis(c, k), state) { ⟨at, steps, syscall, requests, answers⟩ }
 
 // The same tree, constructor for constructor.
 theorem paid_of_same<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux())): (u: ITree<BitVec(64)>(Events::linux())) → ITree::Same(Events::linux(), t, u) → (state: MachineState<M>) → SimPaid(io, u, state) → SimPaid(io, t, state) {
@@ -42,7 +42,7 @@ theorem paid_of_same<M>(io: LinuxIo<M>, t: ITree<BitVec(64)>(Events::linux())): 
         Ret(status) => λ u(same: u = Ret(status)) state sim => tree_subst(same, λ y _ => SimPaid(io, y, state), sim),
         Tau(s) => λ u(same: SameTau<BitVec(64)>(Events::linux(), u, λ v => ITree::Same(Events::linux(), s, v))) state sim => {
             let moved: SimPaid(io, Tau(same.t), state) = tree_subst(same.at, λ y _ => SimPaid(io, y, state), sim);
-            MkExists(moved.witness, MkAnd(moved.proof.left, paid_of_same(io, s, same.t, same.sub, moved.witness, moved.proof.right)))
+            ⟨moved.witness, moved.proof.left, paid_of_same(io, s, same.t, same.sub, moved.witness, moved.proof.right)⟩
         },
         Vis(c, k) with (ih) => λ u(same: SameVis<BitVec(64)>(Events::linux(), c, u, λ a v => ITree::Same(Events::linux(), k(a), v))) state sim => {
             let moved: SimPaid(io, Vis(c, same.k), state) = tree_subst(same.at, λ y _ => SimPaid(io, y, state), sim);

@@ -62,7 +62,7 @@ theorem StarT::refl<A, E>(R: A → Option<E> → A → Sort, a: A): StarT<A, E>(
 
 theorem StarT::silent<A, E>(R: A → Option<E> → A → Sort, a, b: A, run: Star<A>(Silent<A, E>(R), a, b)): StarT<A, E>(R, Nil, a, b) { run }
 
-theorem StarT::event<A, E>(R: A → Option<E> → A → Sort, e: E, a, b: A, step: R(a, Some(e), b)): StarT<A, E>(R, [e], a, b) { MkExists(a, MkAnd(Star::refl<A>(Silent<A, E>(R), a), MkExists(b, MkAnd(step, Star::refl<A>(Silent<A, E>(R), b))))) }
+theorem StarT::event<A, E>(R: A → Option<E> → A → Sort, e: E, a, b: A, step: R(a, Some(e), b)): StarT<A, E>(R, [e], a, b) { ⟨a, Star::refl<A>(Silent<A, E>(R), a), b, step, Star::refl<A>(Silent<A, E>(R), b)⟩ }
 
 // One step, whatever its label, produces its events.
 theorem StarT::step<A, E>(R: A → Option<E> → A → Sort, label: Option<E>): (a, b: A) → R(a, label, b) → StarT<A, E>(R, Option::trace<E>(label), a, b) {
@@ -76,7 +76,7 @@ theorem StarT::step<A, E>(R: A → Option<E> → A → Sort, label: Option<E>): 
 theorem StarT::star_then<A, E>(R: A → Option<E> → A → Sort, trace: List<E>): (a, b, c: A) → Star<A>(Silent<A, E>(R), a, b) → StarT<A, E>(R, trace, b, c) → StarT<A, E>(R, trace, a, c) {
     match trace {
         Nil => λ a b c first second => Star::trans<A>(Silent<A, E>(R), a, b, c, first, second),
-        Cons(_, _) => λ a b c first second => MkExists(second.witness, MkAnd(Star::trans<A>(Silent<A, E>(R), a, b, second.witness, first, second.proof.left), second.proof.right)),
+        Cons(_, _) => λ a b c first second => ⟨second.witness, Star::trans<A>(Silent<A, E>(R), a, b, second.witness, first, second.proof.left), second.proof.right⟩,
     }
 }
 
@@ -86,7 +86,7 @@ theorem StarT::then_star<A, E>(R: A → Option<E> → A → Sort, trace: List<E>
         Nil => λ a b c first second => Star::trans<A>(Silent<A, E>(R), a, b, c, first, second),
         Cons(_, rest) with (ih) => λ a b c first second => {
             let after = first.proof.right;
-            MkExists(first.witness, MkAnd(first.proof.left, MkExists(after.witness, MkAnd(after.proof.left, ih(after.witness, b, c, after.proof.right, second)))))
+            ⟨first.witness, first.proof.left, after.witness, after.proof.left, ih(after.witness, b, c, after.proof.right, second)⟩
         },
     }
 }
@@ -97,12 +97,12 @@ theorem StarT::trans<A, E>(R: A → Option<E> → A → Sort, first: List<E>): (
         Nil => λ second a b c one two => StarT::star_then<A, E>(R, second, a, b, c, one, two),
         Cons(_, rest) with (ih) => λ second a b c one two => {
             let after = one.proof.right;
-            MkExists(one.witness, MkAnd(one.proof.left, MkExists(after.witness, MkAnd(after.proof.left, ih(second, after.witness, b, c, after.proof.right, two)))))
+            ⟨one.witness, one.proof.left, after.witness, after.proof.left, ih(second, after.witness, b, c, after.proof.right, two)⟩
         },
     }
 }
 
-theorem StarT::cons<A, E>(R: A → Option<E> → A → Sort, e: E, trace: List<E>, a, b, c: A, step: R(a, Some(e), b), rest: StarT<A, E>(R, trace, b, c)): StarT<A, E>(R, Cons(e, trace), a, c) { MkExists(a, MkAnd(Star::refl<A>(Silent<A, E>(R), a), MkExists(b, MkAnd(step, rest)))) }
+theorem StarT::cons<A, E>(R: A → Option<E> → A → Sort, e: E, trace: List<E>, a, b, c: A, step: R(a, Some(e), b), rest: StarT<A, E>(R, trace, b, c)): StarT<A, E>(R, Cons(e, trace), a, c) { ⟨a, Star::refl<A>(Silent<A, E>(R), a), b, step, rest⟩ }
 
 theorem StarT::snoc<A, E>(R: A → Option<E> → A → Sort, trace: List<E>, e: E, a, b, c: A, run: StarT<A, E>(R, trace, a, b), step: R(b, Some(e), c)): StarT<A, E>(R, append(trace, [e]), a, c) { StarT::trans<A, E>(R, trace, [e], a, b, c, run, StarT::event<A, E>(R, e, b, c, step)) }
 
@@ -119,7 +119,7 @@ theorem StarT::monotone<A, E>(R, S: A → Option<E> → A → Sort, included: (a
         Nil => λ a b run => Star::monotone<A>(Silent<A, E>(R), Silent<A, E>(S), silent, a, b, run),
         Cons(e, rest) with (ih) => λ a b run => {
             let after = run.proof.right;
-            MkExists(run.witness, MkAnd(Star::monotone<A>(Silent<A, E>(R), Silent<A, E>(S), silent, a, run.witness, run.proof.left), MkExists(after.witness, MkAnd(included(run.witness, Some(e), after.witness, after.proof.left), ih(after.witness, b, after.proof.right)))))
+            ⟨run.witness, Star::monotone<A>(Silent<A, E>(R), Silent<A, E>(S), silent, a, run.witness, run.proof.left), after.witness, included(run.witness, Some(e), after.witness, after.proof.left), ih(after.witness, b, after.proof.right)⟩
         },
     }
 }
@@ -143,7 +143,7 @@ fn AgreeAll<E>(Agree: E → E → Sort, left: List<E>) → List<E> → Sort {
 theorem AgreeAll::refl<E>(Agree: E → E → Sort, refl_agree: (e: E) → Agree(e, e), trace: List<E>): AgreeAll<E>(Agree, trace, trace) {
     match trace {
         Nil => Triv,
-        Cons(e, rest) with (ih) => MkAnd(refl_agree(e), ih),
+        Cons(e, rest) with (ih) => ⟨refl_agree(e), ih⟩,
     }
 }
 
@@ -184,13 +184,13 @@ theorem StarT::determined<A, E>(R: A → Option<E> → A → Sort, Same: A → A
         Cons(e, rest) with (ih) => λ right => match right {
             Nil => λ a a2 b b2 same one two never => false_elim(never),
             Cons(f, more) => λ a a2 b b2 same one two agree => match one {
-                MkExists(at, left_run) => match two {
-                    MkExists(at2, right_run) => match left_run.right {
-                        MkExists(x, first) => match right_run.right {
-                            MkExists(y, second) => {
+                ⟨at, left_run⟩ => match two {
+                    ⟨at2, right_run⟩ => match left_run.right {
+                        ⟨x, first⟩ => match right_run.right {
+                            ⟨y, second⟩ => {
                                 let met = Determinate::meet<A, E>(R, Same, Agree, det, left_run.left.witness, right_run.left.witness, a, a2, at, at2, same, left_run.left.proof, right_run.left.proof, e, f, x, y, first.left, second.left);
                                 match det.event(at, at2, x, y, e, f, met, first.left, second.left, agree.left) {
-                                    MkAnd(eq, related) => cong_cons(e, f, rest, more, eq, ih(more, x, y, b, b2, related, first.right, second.right, agree.right)),
+                                    ⟨eq, related⟩ => cong_cons(e, f, rest, more, eq, ih(more, x, y, b, b2, related, first.right, second.right, agree.right)),
                                 }
                             },
                         },
@@ -243,7 +243,7 @@ theorem TraceAnswer::runs<B, E, I>(T: B → Option<E> → B → Sort, lt: I → 
 theorem TraceLockstepDiagram::star<A, B, E, I>(S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, lt: I → I → Sort, Match: A → B → Sort, diagram: TraceLockstepDiagram<A, B, E>(S, T, Match)): TraceStarDiagram<A, B, E, I>(S, T, lt, λ i a b => Match(a, b)) {
     λ i a label a2 b matched step => {
         let answer = diagram(a, label, a2, b, matched, step);
-        MkExists(i, MkExists(answer.witness, MkAnd(TraceAnswer::step<B, E, I>(T, lt, i, label, b, answer.witness, answer.proof.left), answer.proof.right)))
+        ⟨i, answer.witness, TraceAnswer::step<B, E, I>(T, lt, i, label, b, answer.witness, answer.proof.left), answer.proof.right⟩
     }
 }
 
@@ -252,13 +252,13 @@ theorem TraceStarDiagram::silent<A, B, E, I>(S: A → Option<E> → A → Sort, 
 
 theorem StarT::join_event<B, E>(T: B → Option<E> → B → Sort, e: E, rest: List<E>, b, b1, b2, b3: B, before: Star<B>(Silent<B, E>(T), b, b1), event: StarT<B, E>(T, [e], b1, b2), after: StarT<B, E>(T, rest, b2, b3)): StarT<B, E>(T, Cons(e, rest), b, b3) { StarT::star_then<B, E>(T, Cons(e, rest), b, b1, b3, before, StarT::trans<B, E>(T, [e], rest, b1, b2, b3, event, after)) }
 
-theorem StarT::lift_event<A, B, E, I>(T: B → Option<E> → B → Sort, Match: I → A → B → Sort, a2: A, e: E, rest: List<E>, b, b1, b2: B, before: Star<B>(Silent<B, E>(T), b, b1), event: StarT<B, E>(T, [e], b1, b2), after: ∃ j: I, ∃ b3: B, And<StarT<B, E>(T, rest, b2, b3), Match(j, a2, b3)>): ∃ j: I, ∃ b3: B, And<StarT<B, E>(T, Cons(e, rest), b, b3), Match(j, a2, b3)> { MkExists(after.witness, MkExists(after.proof.witness, MkAnd(StarT::join_event<B, E>(T, e, rest, b, b1, b2, after.proof.witness, before, event, after.proof.proof.left), after.proof.proof.right))) }
+theorem StarT::lift_event<A, B, E, I>(T: B → Option<E> → B → Sort, Match: I → A → B → Sort, a2: A, e: E, rest: List<E>, b, b1, b2: B, before: Star<B>(Silent<B, E>(T), b, b1), event: StarT<B, E>(T, [e], b1, b2), after: ∃ j: I, ∃ b3: B, And<StarT<B, E>(T, rest, b2, b3), Match(j, a2, b3)>): ∃ j: I, ∃ b3: B, And<StarT<B, E>(T, Cons(e, rest), b, b3), Match(j, a2, b3)> { ⟨after.witness, after.proof.witness, StarT::join_event<B, E>(T, e, rest, b, b1, b2, after.proof.witness, before, event, after.proof.proof.left), after.proof.proof.right⟩ }
 
 theorem TraceStarDiagram::event<A, B, E, I>(S: A → Option<E> → A → Sort, T: B → Option<E> → B → Sort, lt: I → I → Sort, Match: I → A → B → Sort, diagram: TraceStarDiagram<A, B, E, I>(S, T, lt, Match), e: E, rest: List<E>, a1, a2: A, b: B, before: ∃ j: I, ∃ b1: B, And<Star<B>(Silent<B, E>(T), b, b1), Match(j, a1, b1)>, after: ∃ a: A, And<S(a1, Some(e), a), StarT<A, E>(S, rest, a, a2)>, ih: (i: I) → (x, y: A) → (z: B) → Match(i, x, z) → StarT<A, E>(S, rest, x, y) → ∃ j: I, ∃ b2: B, And<StarT<B, E>(T, rest, z, b2), Match(j, y, b2)>): ∃ j: I, ∃ b2: B, And<StarT<B, E>(T, Cons(e, rest), b, b2), Match(j, a2, b2)> {
     match before.proof {
-        MkExists(b1, init) => match diagram(before.witness, a1, Some(e), after.witness, b1, init.right, after.proof.left) {
-            MkExists(index, response) => match response {
-                MkExists(b2, event) => StarT::lift_event<A, B, E, I>(T, Match, a2, e, rest, b, b1, b2, init.left, event.left, ih(index, after.witness, a2, b2, event.right, after.proof.right)),
+        ⟨b1, init⟩ => match diagram(before.witness, a1, Some(e), after.witness, b1, init.right, after.proof.left) {
+            ⟨index, response⟩ => match response {
+                ⟨b2, event⟩ => StarT::lift_event<A, B, E, I>(T, Match, a2, e, rest, b, b1, b2, init.left, event.left, ih(index, after.witness, a2, b2, event.right, after.proof.right)),
             },
         },
     }
@@ -281,7 +281,7 @@ theorem TraceLockstepDiagram::compose<A, B, C, E>(S: A → Option<E> → A → S
         let b = matched.witness;
         let one = first(a, label, a2, b, matched.proof.left, step);
         let two = second(b, label, one.witness, c, matched.proof.right, one.proof.left);
-        MkExists(two.witness, MkAnd(two.proof.left, MkExists(one.witness, MkAnd(one.proof.right, two.proof.right))))
+        ⟨two.witness, two.proof.left, one.witness, one.proof.right, two.proof.right⟩
     }
 }
 
@@ -293,10 +293,10 @@ theorem TraceStarDiagram::compose<A, B, C, E, I, J>(S: A → Option<E> → A →
     λ k a label a2 c matched => (match label as λ l => S(a, l, a2) → ∃ k2: Pair<J, I>, ∃ c2: C, And<TraceAnswer<C, E, Pair<J, I>>(U, λ x y => StarComposeLt<I, J>(first_lt, second_lt, x, y), k, k2, l, c, c2), StarCompose<A, B, C, I, J>(first_match, second_match, k2, a2, c2)> {
         None => λ step => silent(k, a, a2, c, matched, step),
         Some(e) => λ step => match first(k.snd, a, Some(e), a2, matched.witness, matched.proof.left, step) {
-            MkExists(i2, answer) => match answer {
-                MkExists(b2, one) => match TraceStarDiagram::runs<B, C, E, J>(T, U, second_lt, second_match, second, [e], k.fst, matched.witness, b2, c, matched.proof.right, one.left) {
-                    MkExists(j2, output) => match output {
-                        MkExists(c2, two) => MkExists(MkPair(j2, i2), MkExists(c2, MkAnd(two.left, MkExists(b2, MkAnd(one.right, two.right))))),
+            ⟨i2, answer⟩ => match answer {
+                ⟨b2, one⟩ => match TraceStarDiagram::runs<B, C, E, J>(T, U, second_lt, second_match, second, [e], k.fst, matched.witness, b2, c, matched.proof.right, one.left) {
+                    ⟨j2, output⟩ => match output {
+                        ⟨c2, two⟩ => ⟨(j2, i2), c2, two.left, b2, one.right, two.right⟩,
                     },
                 },
             },
@@ -316,9 +316,9 @@ theorem TraceStarDiagram::backward_silent<A, B, E, I>(S: A → Option<E> → A �
     match label {
         None => λ a2 b b2 matched target source => StarDiagram::backward<A, B, I>(Silent<A, E>(S), Silent<B, E>(T), lt, Match, TraceStarDiagram::silent<A, B, E, I>(S, T, lt, Match, diagram), silent_det, i, a, a2, b, b2, matched, target, source),
         Some(e) => λ a2 b b2 matched target source => match diagram(i, a, Some(e), a2, b, matched, source) {
-            MkExists(index, answer) => match answer {
-                MkExists(b3, reaction) => match reaction.left {
-                    MkExists(at, path) => {
+            ⟨index, answer⟩ => match answer {
+                ⟨b3, reaction⟩ => match reaction.left {
+                    ⟨at, path⟩ => {
                         let emits = path.right;
                         // The target cannot step silently where it emits, so the event
                         // lies after its silent step.
@@ -326,7 +326,7 @@ theorem TraceStarDiagram::backward_silent<A, B, E, I>(S: A → Option<E> → A �
                             Inl(same) => false_elim(det.event_first(at, b, emits.witness, b2, e, rel_symm(same), emits.proof.left, target)),
                             Inr(plus) => Plus::determined_step<B>(Silent<B, E>(T), silent_det, b, b2, at, target, plus),
                         };
-                        MkExists(index, Inl(MkExists(b3, MkAnd(MkExists(at, MkAnd(ahead, emits)), reaction.right))))
+                        ⟨index, Inl(⟨b3, ⟨at, ahead, emits⟩, reaction.right⟩)⟩
                     },
                 },
             },
@@ -340,13 +340,13 @@ theorem TraceStarDiagram::backward_event<A, B, E, I>(S: A → Option<E> → A �
     let silent_det = Determinate::silent_deterministic<B, E>(T, Agree, det);
     match label {
         None => λ a2 b b2 matched target source agree => match diagram(i, a, None, a2, b, matched, source) {
-            MkExists(index, answer) => match answer {
-                MkExists(b3, reaction) => {
+            ⟨index, answer⟩ => match answer {
+                ⟨b3, reaction⟩ => {
                     let never: Plus<B>(Silent<B, E>(T), b, b3) → ∃ j: I, Or<(∃ b4: B, And<Star<B>(Silent<B, E>(T), b2, b4), And<Match(j, a2, b4), (None<E> = Some(f))>>), (And<lt(j, i), And<Match(j, a2, b), (None<E> = None)>>)> = λ plus => false_elim(det.silent_first(b, b, plus.witness, b2, f, Refl(), plus.proof.left, target));
                     match reaction.left {
                         Inl(plus) => never(plus),
                         Inr(stutter) => match Star::cases<B>(Silent<B, E>(T), b, b3, stutter.left) {
-                            Inl(same) => MkExists(index, Inr(MkAnd(stutter.right, MkAnd(j(rel_symm(same), λ x _ => Match(index, a2, x), reaction.right), rel_self(None<E>))))),
+                            Inl(same) => ⟨index, Inr(⟨stutter.right, j(rel_symm(same), λ x _ => Match(index, a2, x), reaction.right), rel_self(None<E>)⟩)⟩,
                             Inr(plus) => never(plus),
                         },
                     }
@@ -354,14 +354,14 @@ theorem TraceStarDiagram::backward_event<A, B, E, I>(S: A → Option<E> → A �
             },
         },
         Some(e) => λ a2 b b2 matched target source agree => match diagram(i, a, Some(e), a2, b, matched, source) {
-            MkExists(index, answer) => match answer {
-                MkExists(b3, reaction) => match reaction.left {
-                    MkExists(at, path) => {
+            ⟨index, answer⟩ => match answer {
+                ⟨b3, reaction⟩ => match reaction.left {
+                    ⟨at, path⟩ => {
                         let emits = path.right;
                         match Star::cases<B>(Silent<B, E>(T), b, at, path.left) {
                             Inl(same) => {
                                 let met = det.event(at, b, emits.witness, b2, e, f, rel_symm(same), emits.proof.left, target, agree(e, Refl()));
-                                MkExists(index, Inl(MkExists(b3, MkAnd(j(met.right, λ x _ => Star<B>(Silent<B, E>(T), x, b3), emits.proof.right), MkAnd(reaction.right, rel_cong(|x: E| Some(x), met.left))))))
+                                ⟨index, Inl(⟨b3, j(met.right, λ x _ => Star<B>(Silent<B, E>(T), x, b3), emits.proof.right), reaction.right, rel_cong(|x: E| Some(x), met.left)⟩)⟩
                             },
                             Inr(plus) => false_elim(det.silent_first(b, b, plus.witness, b2, f, Refl(), plus.proof.left, target)),
                         }

@@ -9,8 +9,8 @@ struct TrigPattern {
 
 fn trig_pattern(n: Nat) → TrigPattern {
     match n {
-        Zero => MkTrigPattern(rzero(), rone()),
-        Succ(k) with (ih) => MkTrigPattern(ih.c, rneg(ih.s))
+        Zero => TrigPattern::mk(rzero(), rone()),
+        Succ(k) with (ih) => TrigPattern::mk(ih.c, rneg(ih.s))
     }
 }
 
@@ -18,12 +18,12 @@ fn trig_sigma(n: Nat) → Rat { trig_pattern(n).s }
 
 fn trig_gamma(n: Nat) → Rat { trig_pattern(n).c }
 
-theorem pattern_step(n: Nat): And::<rSame(trig_sigma(Succ(n)), trig_gamma(n)), rSame(trig_gamma(Succ(n)), rneg(trig_sigma(n)))> = MkAnd(same_refl(trig_gamma(n)), same_refl(rneg(trig_sigma(n))));
+theorem pattern_step(n: Nat): And::<rSame(trig_sigma(Succ(n)), trig_gamma(n)), rSame(trig_gamma(Succ(n)), rneg(trig_sigma(n)))> = ⟨same_refl(trig_gamma(n)), same_refl(rneg(trig_sigma(n)))⟩;
 
 theorem pattern_bound(n: Nat): And::<rLe(rabs(trig_sigma(n)), rone()), rLe(rabs(trig_gamma(n)), rone())> {
     match n {
-        Zero => MkAnd(ofNat_nonneg(1), rle_refl(rone())),
-        Succ(i) with (ih) => MkAnd(ih.right, le_of_same_of_le(rabs(rneg(trig_sigma(i))), rabs(trig_sigma(i)), rone(), rabs_neg(trig_sigma(i)), ih.left)),
+        Zero => ⟨ofNat_nonneg(1), rle_refl(rone())⟩,
+        Succ(i) with (ih) => ⟨ih.right, le_of_same_of_le(rabs(rneg(trig_sigma(i))), rabs(trig_sigma(i)), rone(), rabs_neg(trig_sigma(i)), ih.left)⟩,
     }
 }
 

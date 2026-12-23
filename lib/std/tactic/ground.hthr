@@ -19,15 +19,15 @@ namespace Ground {
 
     theorem both(a, b: Bool, h: Bool::and(a, b) == true): And<a == true, b == true> {
         match a generalizing (h) {
-            true => MkAnd(Refl(), h),
-            false => MkAnd(h, false_elim(differ(h)))
+            true => ⟨Refl(), h⟩,
+            false => ⟨h, false_elim(differ(h))⟩
         }
     }
 
     theorem neither(a, b: Bool, h: Bool::or(a, b) == false): And<a == false, b == false> {
         match a generalizing (h) {
-            false => MkAnd(Refl(), h),
-            true => MkAnd(h, false_elim(differ(sym(true, false, h))))
+            false => ⟨Refl(), h⟩,
+            true => ⟨h, false_elim(differ(sym(true, false, h)))⟩
         }
     }
 

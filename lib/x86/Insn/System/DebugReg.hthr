@@ -48,7 +48,7 @@ namespace DebugReg {
         match u {
             address(i) => d with { address = Table::set(d.address, i, v) },
             dr6 => {
-                let fixed = Bits::ofFlags(64, [MkPair(11, ! CpuModel::has(c, Feature::busLockDetect)), MkPair(16, ! CpuModel::has(c, Feature::rtm))]);
+                let fixed = Bits::ofFlags(64, [(11, ! CpuModel::has(c, Feature::busLockDetect)), (16, ! CpuModel::has(c, Feature::rtm))]);
                 d with { dr6 = Dr6::ofBits(v | fixed) }
             },
             dr7 => d with { dr7 = Dr7::ofBits(v) }

@@ -140,8 +140,8 @@ struct Sha2Feed {
 namespace Sha2Feed {
     fn fed(full: List<List<BitVec(8)>>, tail: List<BitVec(8)>, room: Nat, b: BitVec(8)) → Sha2Feed {
         match room {
-            Zero => MkSha2Feed(append(full, [append(tail, [b])]), Nil, 63),
-            Succ(k) => MkSha2Feed(full, append(tail, [b]), k),
+            Zero => Sha2Feed::mk(append(full, [append(tail, [b])]), Nil, 63),
+            Succ(k) => Sha2Feed::mk(full, append(tail, [b]), k),
         }
     }
 
@@ -176,8 +176,8 @@ namespace Sha2 {
 
     theorem blocks_snoc(bs: List<List<BitVec(8)>>, b: List<BitVec(8)>, last: len(b) == 64, each: Blocks(bs)): Blocks(append(bs, [b])) {
         match bs generalizing (each) {
-            Nil => MkPair(last, Triv),
-            Cons(x, t) with (ih) => MkPair(each.fst, ih(each.snd)),
+            Nil => (last, Triv),
+            Cons(x, t) with (ih) => (each.fst, ih(each.snd)),
         }
     }
 
@@ -451,11 +451,11 @@ namespace Sha2 {
 // A reachable feed carries exactly 64 bytes per complete block. The
 // space left in its tail includes the byte which triggers a flush.
 namespace Sha2Feed {
-    fn empty() → Sha2Feed { MkSha2Feed(Nil, Nil, 63) }
+    fn empty() → Sha2Feed { Sha2Feed::mk(Nil, Nil, 63) }
 
     fn Valid(f: Sha2Feed) → Sort { Pair<Sha2::Blocks(f.full), len(f.tail) + f.room == 63> }
 
-    theorem valid_empty(): Valid(empty()) { MkPair(Triv, plus_zero_right(63)) }
+    theorem valid_empty(): Valid(empty()) { (Triv, plus_zero_right(63)) }
 
     theorem flush_size(n: Nat, e: n + 0 == 63): n + 1 == 64 { by omega }
 
@@ -465,9 +465,9 @@ namespace Sha2Feed {
         match room generalizing (space) {
             Zero => {
                 let last := nchain(len_append(tail, [b]), flush_size(len(tail), space));
-                MkPair(Sha2::blocks_snoc(full, append(tail, [b]), last, each), plus_zero_right(63))
+                (Sha2::blocks_snoc(full, append(tail, [b]), last, each), plus_zero_right(63))
             },
-            Succ(k) => MkPair(each, nchain(nunder(|n: Nat| n + k, len_append(tail, [b])), more_space(len(tail), k, space))),
+            Succ(k) => (each, nchain(nunder(|n: Nat| n + k, len_append(tail, [b])), more_space(len(tail), k, space))),
         }
     }
 

@@ -54,7 +54,7 @@ namespace Sha1 {
     }
 
     // Add to the first word the `e` that four rounds from `abcd` leave.
-    fn addNextE(abcd, words: Bits(128)) → Bits(128) { Lanes::setLanes(words, [MkPair(3, Bits::lane(words, 32, 3) + Words::rotateLeft(30, Bits::lane(abcd, 32, 3)))]) }
+    fn addNextE(abcd, words: Bits(128)) → Bits(128) { Lanes::setLanes(words, [(3, Bits::lane(words, 32, 3) + Words::rotateLeft(30, Bits::lane(abcd, 32, 3)))]) }
 
     // `msg1` combines the words 16 and 14 places back; `msg2` brings in the word 3 places back.
     fn schedule(old, src: Bits(128), z: ScheduleStep) → Bits(128) {

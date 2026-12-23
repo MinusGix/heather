@@ -14,7 +14,7 @@ import std::codata::itree::trace;
 import std::codata::itree::sim;
 
 // Forget each read's size.
-fn TraceMap::linux_forget() → TraceMap(Events::linux(), Events::linux_spec()) { MkTraceMap(λ c => LinuxCmd::forget(c), λ c a => LinuxCmd::forget_answer(c, a)) }
+fn TraceMap::linux_forget() → TraceMap(Events::linux(), Events::linux_spec()) { TraceMap::mk(λ c => LinuxCmd::forget(c), λ c a => LinuxCmd::forget_answer(c, a)) }
 
 theorem Trace::along_forget<R>(tr: Trace<R>(Events::linux())): Trace::along(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), tr) = Trace::forget(tr) {
     match tr {
@@ -33,7 +33,7 @@ theorem Trace::owes_linux<R>(tr: Trace<R>(Events::linux())): Trace::Owes(Events:
 theorem Program::implements_of_simulates<R>(p: Program<R>(Events::linux()), spec: Program<R>(Events::linux_spec()), h: Program::Simulates(Events::linux(), Events::linux_spec(), TraceMap::linux_forget(), Contract::linux(), p, spec)): Program::Implements(p, spec) {
     λ tr c valid => {
         let both = h(tr, c, Trace::valid_linux(tr, valid));
-        MkAnd(Trace::owes_linux(tr, both.left), tree_subst(Trace::along_forget(tr), λ y q => Program::Produces(Events::linux_spec(), spec, y), both.right))
+        ⟨Trace::owes_linux(tr, both.left), tree_subst(Trace::along_forget(tr), λ y q => Program::Produces(Events::linux_spec(), spec, y), both.right)⟩
     }
 }
 

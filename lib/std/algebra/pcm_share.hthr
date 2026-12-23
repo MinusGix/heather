@@ -10,7 +10,7 @@ struct Share {
 
 fn Share::Same(a, b: Share) → Sort { rSame(a.amount, b.amount) }
 
-fn Share::join(a, b: Share) → Share { MkShare(radd(a.amount, b.amount), add_nonneg(a.amount, b.amount, a.nonneg, b.nonneg)) }
+fn Share::join(a, b: Share) → Share { Share::mk(radd(a.amount, b.amount), add_nonneg(a.amount, b.amount, a.nonneg, b.nonneg)) }
 
 fn Share::Valid(a: Share) → Sort { rLe(a.amount, rone()) }
 
@@ -27,11 +27,11 @@ theorem share_bool_true(b: Bool): (b == false → Empty) → b == true {
 
 theorem Share::valid_complete(a: Share, h: Share::Valid(a)): Share::valid(a) == true { share_bool_true(Share::valid(a), λ e => not_le_of_bool(a.amount, rone(), e, h)) }
 
-fn Share::none() → Share { MkShare(rzero(), rle_refl(rzero())) }
+fn Share::none() → Share { Share::mk(rzero(), rle_refl(rzero())) }
 
-fn Share::whole() → Share { MkShare(rone(), ofNat_nonneg(1)) }
+fn Share::whole() → Share { Share::mk(rone(), ofNat_nonneg(1)) }
 
-fn Share::half(a: Share) → Share { MkShare(rmul(a.amount, inv_succ(1)), rmul_nonneg(a.amount, inv_succ(1), a.nonneg, rle_of_lt(rzero(), inv_succ(1), inv_succ_pos(1)))) }
+fn Share::half(a: Share) → Share { Share::mk(rmul(a.amount, inv_succ(1)), rmul_nonneg(a.amount, inv_succ(1), a.nonneg, rle_of_lt(rzero(), inv_succ(1), inv_succ_pos(1)))) }
 
 theorem Share::Same::refl(a: Share): Share::Same(a, a) = same_refl(a.amount);
 
@@ -55,7 +55,7 @@ theorem Share::valid_left(a, b: Share, h: Share::Valid(Share::join(a, b))): Shar
 
 theorem Share::valid_respects(a, b: Share, e: Share::Same(a, b), h: Share::Valid(a)): Share::Valid(b) { rle_trans(b.amount, a.amount, rone(), le_of_same(b.amount, a.amount, Share::Same::sym(a, b, e)), h) }
 
-inst fn Share::pcm() → Pcm<Share>(Share::Same, Share::join, Share::Valid) { MkPcm(MkCommMonoidRel(MkMonoidRel(Share::Same::refl, Share::Same::sym, Share::Same::trans, Share::join_respects, Share::join_assoc, Share::none(), Share::none_join, Share::join_none), Share::join_comm), Share::valid_none(), Share::valid_left, Share::valid_respects) }
+inst fn Share::pcm() → Pcm<Share>(Share::Same, Share::join, Share::Valid) { Pcm::mk(CommMonoidRel::mk(MonoidRel::mk(Share::Same::refl, Share::Same::sym, Share::Same::trans, Share::join_respects, Share::join_assoc, Share::none(), Share::none_join, Share::join_none), Share::join_comm), Share::valid_none(), Share::valid_left, Share::valid_respects) }
 
 theorem Share::halves(a: Share): Share::Same(Share::join(Share::half(a), Share::half(a)), a) {
     let x = a.amount;
@@ -65,9 +65,9 @@ theorem Share::halves(a: Share): Share::Same(Share::join(Share::half(a), Share::
 
 theorem Share::whole_of_halves(): Share::Same(Share::join(Share::half(Share::whole()), Share::half(Share::whole())), Share::whole()) = Share::halves(Share::whole());
 
-fn Share::take(a: Share, r: Rat, low: NonNeg(r)) → Share { MkShare(r, low) }
+fn Share::take(a: Share, r: Rat, low: NonNeg(r)) → Share { Share::mk(r, low) }
 
-fn Share::rest(a: Share, r: Rat, high: rLe(r, a.amount)) → Share { MkShare(rsub(a.amount, r), sub_nonneg(a.amount, r, high)) }
+fn Share::rest(a: Share, r: Rat, high: rLe(r, a.amount)) → Share { Share::mk(rsub(a.amount, r), sub_nonneg(a.amount, r, high)) }
 
 theorem Share::take_rest(a: Share, r: Rat, low: NonNeg(r), high: rLe(r, a.amount)): Share::Same(Share::join(Share::take(a, r, low), Share::rest(a, r, high)), a) = add_sub_self(r, a.amount);
 

@@ -26,7 +26,7 @@ fn take_native → Native(take) { by read }
 
 // Lends two fields of a record, one after the other.
 fn both(p, q: u64) → u64 {
-    let mut t = MkTwo(p, q);
+    let mut t = Two::mk(p, q);
     add_to(&mut t.a, q);
     add_to(&mut t.b, p);
     t.a ^ t.b

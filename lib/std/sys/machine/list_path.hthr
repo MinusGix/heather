@@ -35,7 +35,7 @@ theorem List::prefix_some<A>(n: Nat, xs: List<A>, v: Vector<A>(n), h: List::pref
 
 theorem List::prefix_present<A>(n: Nat, xs: List<A>, h: n <= len(xs)): ∃ v: Vector<A>(n), List::prefix(xs, n) == Some(v) {
     let u := vector_pack(n, take(xs, n), len_take(xs, n, h));
-    MkExists(u, List::prefix_pack(xs, n, u, h, Refl()))
+    ⟨u, List::prefix_pack(xs, n, u, h, Refl())⟩
 }
 
 theorem prefix_of_entries<A>(n: Nat, v: Vector<A>(n), rest: List<A>): List::prefix(append(v.value, rest), n) == Some(v) {
@@ -97,7 +97,7 @@ theorem Span::covers(s: Span, k: Nat, lo: s.base <= k, hi: k < s.base + s.len): 
 
 theorem Span::bounds(s: Span, k: Nat, h: span_has(s, k) == true): And::<s.base <= k, k < s.base + s.len> {
     let e := Bool::and_true_split(leb(s.base, k), leb(Succ(k), s.base + s.len), h);
-    MkAnd(le_of_leb(s.base, k, e.left), le_of_leb(Succ(k), s.base + s.len, e.right))
+    ⟨le_of_leb(s.base, k, e.left), le_of_leb(Succ(k), s.base + s.len, e.right)⟩
 }
 
 theorem span_empty_at(lo, n, k: Nat, a: lo <= k, b: k < lo + n, c: n <= 0): Empty { by omega }
@@ -145,14 +145,14 @@ theorem run_append_nth<A>(xs, ys: List<A>, lo, k: Nat, e: len(xs) == lo, h: lo <
 
 theorem List::put_window_at<A>(xs: List<A>, lo, n, k: Nat, ys: List<A>, e: len(ys) == n, fits: lo + n <= len(xs), low: lo <= k, high: k < lo + n): nth(put_window(xs, lo, ys), k) == nth(ys, index_sub(k, lo)) { path_trans(run_append_nth(take(xs, lo), append(ys, drop(drop(xs, lo), len(ys))), lo, k, len_take(xs, lo, le_of_add_le(lo, n, len(xs), fits)), low), nth_append_lt(ys, drop(drop(xs, lo), len(ys)), index_sub(k, lo), lt_cast(index_sub(k, lo), index_sub(k, lo), n, len(ys), Refl(), path_sym(e), run_below(k, lo, n, index_sub(k, lo), run_offset(k, lo, low), high)))) }
 
-theorem List::put_window_out<A>(xs: List<A>, lo: Nat, ys: List<A>, k: Nat, out: ¬(span_has(MkSpan(lo, len(ys)), k) == true), fits: lo + len(ys) <= len(xs)): nth(put_window(xs, lo, ys), k) == nth(xs, k) {
+theorem List::put_window_out<A>(xs: List<A>, lo: Nat, ys: List<A>, k: Nat, out: ¬(span_has(Span::mk(lo, len(ys)), k) == true), fits: lo + len(ys) <= len(xs)): nth(put_window(xs, lo, ys), k) == nth(xs, k) {
     let front := len_take(xs, lo, le_of_add_le(lo, len(ys), len(xs), fits));
     let rest := drop(xs, lo);
     let right := append(ys, drop(rest, len(ys)));
     match lt_or_ge(k, lo) {
         Inl(before) => path_trans(nth_append_lt(take(xs, lo), right, k, lt_cast(k, k, lo, len(take(xs, lo)), Refl(), path_sym(front), before)), List::take_nth(xs, lo, k, before)),
         Inr(low) => {
-            let high := le_of_not_lt(k, lo + len(ys), |h: k < lo + len(ys)| out(Span::covers(MkSpan(lo, len(ys)), k, low, h)));
+            let high := le_of_not_lt(k, lo + len(ys), |h: k < lo + len(ys)| out(Span::covers(Span::mk(lo, len(ys)), k, low, h)));
             let j := index_sub(k, lo);
             let at := run_offset(k, lo, low);
             let after := run_after(k, lo, len(ys), j, at, high);
@@ -171,7 +171,7 @@ struct PathIn<A, V>(p: Path<List<A>, V>, span: Span) {
     writes: (xs, ys: List<A>) → (v: V) → len(xs) == len(ys) → List::Agree(xs, ys, span) → (k: Nat) → span_has(span, k) == true → nth(p.set(xs, v), k) == nth(p.set(ys, v), k),
 }
 
-fn Path::elem<A>(i: Nat) → Path<List<A>, A> { MkPath(|xs: List<A>| nth(xs, i), |xs: List<A>, v: A| update(xs, i, |a: A| v)) }
+fn Path::elem<A>(i: Nat) → Path<List<A>, A> { Path::mk(|xs: List<A>| nth(xs, i), |xs: List<A>, v: A| update(xs, i, |a: A| v)) }
 
 theorem List::nth_update_const<A>(xs: List<A>, i: Nat, v: A): nth(update(xs, i, |a: A| v), i) == map_option(|a: A| v, nth(xs, i)) {
     match xs generalizing (i) {
@@ -200,7 +200,7 @@ theorem List::update_const_twice<A>(xs: List<A>, i: Nat, v, w: A): update(update
     }
 }
 
-theorem Path::elem_laws<A>(i: Nat): PathLaws<List<A>, A>(Path::elem<A>(i)) { MkPathLaws(λ xs a v h => nth_update_here(xs, i, |x: A| v, a, h), λ xs a h => update_nth_self(xs, i, a, h), λ xs v w => List::update_const_twice(xs, i, v, w), λ xs v h => List::update_none(xs, i, |x: A| v, h)) }
+theorem Path::elem_laws<A>(i: Nat): PathLaws<List<A>, A>(Path::elem<A>(i)) { PathLaws::mk(λ xs a v h => nth_update_here(xs, i, |x: A| v, a, h), λ xs a h => update_nth_self(xs, i, a, h), λ xs v w => List::update_const_twice(xs, i, v, w), λ xs v h => List::update_none(xs, i, |x: A| v, h)) }
 
 theorem Path::elem_valid<A>(i: Nat, xs: List<A>, inside: i < len(xs)): Path::Valid(Path::elem<A>(i), xs) { nth_present(xs, i, inside) }
 
@@ -208,15 +208,15 @@ theorem Path::elem_inside<A>(i: Nat, xs: List<A>, valid: Path::Valid(Path::elem<
 
 theorem span_unit_at(i, k: Nat, a: i <= k, b: k < i + 1): k == i { by omega }
 
-theorem Span::single(i, k: Nat, h: span_has(MkSpan(i, 1), k) == true): k == i {
-    let b := Span::bounds(MkSpan(i, 1), k, h);
+theorem Span::single(i, k: Nat, h: span_has(Span::mk(i, 1), k) == true): k == i {
+    let b := Span::bounds(Span::mk(i, 1), k, h);
     span_unit_at(i, k, b.left, b.right)
 }
 
-theorem Span::here(i: Nat): span_has(MkSpan(i, 1), i) == true { Span::covers(MkSpan(i, 1), i, le_refl(i), lt_succ_self(i)) }
+theorem Span::here(i: Nat): span_has(Span::mk(i, 1), i) == true { Span::covers(Span::mk(i, 1), i, le_refl(i), lt_succ_self(i)) }
 
-theorem Path::elem_in<A>(i: Nat): PathIn<A, A>(Path::elem<A>(i), MkSpan(i, 1)) {
-    MkPathIn(λ xs v => len_update(xs, i, |x: A| v), λ xs v k out => nth_update_other(xs, i, |x: A| v, k, |e: k == i| out(path_trans(cong_fn(span_has(MkSpan(i, 1)), e), Span::here(i)))), λ xs ys l agree => agree(i, Span::here(i)), λ xs ys v l agree k h => {
+theorem Path::elem_in<A>(i: Nat): PathIn<A, A>(Path::elem<A>(i), Span::mk(i, 1)) {
+    PathIn::mk(λ xs v => len_update(xs, i, |x: A| v), λ xs v k out => nth_update_other(xs, i, |x: A| v, k, |e: k == i| out(path_trans(cong_fn(span_has(Span::mk(i, 1)), e), Span::here(i)))), λ xs ys l agree => agree(i, Span::here(i)), λ xs ys v l agree k h => {
         let e := Span::single(i, k, h);
         path_trans(cong_fn(nth(update(xs, i, |x: A| v)), e), path_trans(List::nth_update_const(xs, i, v), path_trans(cong_fn(map_option<A, A>(|a: A| v), agree(i, Span::here(i))), path_sym(path_trans(cong_fn(nth(update(ys, i, |x: A| v)), e), List::nth_update_const(ys, i, v))))))
     })
@@ -230,7 +230,7 @@ fn List::run<A>(xs: List<A>, lo, n: Nat) → Option<Vector<A>(n)> { Bool::select
 
 fn List::slice<A>(xs: List<A>, lo, end: Nat) → List<A> { window(xs, lo, end) }
 
-fn Path::window<A>(lo, n: Nat) → Path<List<A>, Vector<A>(n)> { MkPath(|xs: List<A>| List::run(xs, lo, n), |xs: List<A>| List::put_run(xs, lo, n)) }
+fn Path::window<A>(lo, n: Nat) → Path<List<A>, Vector<A>(n)> { Path::mk(|xs: List<A>| List::run(xs, lo, n), |xs: List<A>| List::put_run(xs, lo, n)) }
 
 theorem List::put_run_fits<A>(xs: List<A>, lo, n: Nat, v: Vector<A>(n), fits: lo + n <= len(xs)): List::put_run(xs, lo, n, v) == put_window(xs, lo, v.value) { Bool::picked_true(leb(lo + n, len(xs)), put_window(xs, lo, v.value), xs, leb_true(lo + n, len(xs), fits)) }
 
@@ -249,11 +249,11 @@ theorem Path::window_valid_fits<A>(lo, n: Nat, xs: List<A>, valid: Path::Valid(P
 
 theorem Path::window_valid<A>(lo, n: Nat, xs: List<A>, fits: lo + n <= len(xs)): Path::Valid(Path::window<A>(lo, n), xs) {
     let v := List::prefix_present(n, drop(xs, lo), run_fits_tail(xs, lo, n, fits));
-    MkExists(v.witness, path_trans(List::run_fits(xs, lo, n, fits), v.proof))
+    ⟨v.witness, path_trans(List::run_fits(xs, lo, n, fits), v.proof)⟩
 }
 
 theorem Path::window_entries<A>(lo, n: Nat, xs: List<A>, v: Vector<A>(n), at: List::run(xs, lo, n) == Some(v)): v.value == List::slice(xs, lo, lo + n) {
-    let fits := Path::window_valid_fits(lo, n, xs, MkExists(v, at));
+    let fits := Path::window_valid_fits(lo, n, xs, ⟨v, at⟩);
     path_trans(List::prefix_some(n, drop(xs, lo), v, path_trans(path_sym(List::run_fits(xs, lo, n, fits)), at)), cong_fn(take(drop(xs, lo)), path_sym(window_width(lo, n))))
 }
 
@@ -278,10 +278,10 @@ theorem List::put_run_read<A>(xs: List<A>, lo, n: Nat, v: Vector<A>(n), fits: lo
     path_trans(List::run_fits(ys, lo, n, g), path_trans(cong_fn(|zs: List<A>| List::prefix(zs, n), d), prefix_of_entries(n, v, drop(drop(xs, lo), len(v.value)))))
 }
 
-theorem Path::window_set_get<A>(lo, n: Nat, xs: List<A>, a, v: Vector<A>(n), at: List::run(xs, lo, n) == Some(a)): List::run(List::put_run(xs, lo, n, v), lo, n) == Some(v) { List::put_run_read(xs, lo, n, v, Path::window_valid_fits(lo, n, xs, MkExists(a, at))) }
+theorem Path::window_set_get<A>(lo, n: Nat, xs: List<A>, a, v: Vector<A>(n), at: List::run(xs, lo, n) == Some(a)): List::run(List::put_run(xs, lo, n, v), lo, n) == Some(v) { List::put_run_read(xs, lo, n, v, Path::window_valid_fits(lo, n, xs, ⟨a, at⟩)) }
 
 theorem Path::window_get_set<A>(lo, n: Nat, xs: List<A>, a: Vector<A>(n), at: List::run(xs, lo, n) == Some(a)): List::put_run(xs, lo, n, a) == xs {
-    let h := Path::window_valid_fits(lo, n, xs, MkExists(a, at));
+    let h := Path::window_valid_fits(lo, n, xs, ⟨a, at⟩);
     path_trans(List::put_run_fits(xs, lo, n, a, h), path_trans(cong_fn(put_window(xs, lo), Path::window_entries(lo, n, xs, a, at)), put_window_window(xs, lo, lo + n)))
 }
 
@@ -321,38 +321,38 @@ theorem Path::window_set_none<A>(lo, n: Nat, xs: List<A>, v: Vector<A>(n), e: Li
     }
 }
 
-theorem Path::window_laws<A>(lo, n: Nat): PathLaws<List<A>, Vector<A>(n)>(Path::window<A>(lo, n)) { MkPathLaws(Path::window_set_get<A>(lo, n), Path::window_get_set<A>(lo, n), Path::window_set_set<A>(lo, n), Path::window_set_none<A>(lo, n)) }
+theorem Path::window_laws<A>(lo, n: Nat): PathLaws<List<A>, Vector<A>(n)>(Path::window<A>(lo, n)) { PathLaws::mk(Path::window_set_get<A>(lo, n), Path::window_get_set<A>(lo, n), Path::window_set_set<A>(lo, n), Path::window_set_none<A>(lo, n)) }
 
-theorem List::put_run_frame<A>(xs: List<A>, lo, n: Nat, v: Vector<A>(n), k: Nat, out: ¬(span_has(MkSpan(lo, n), k) == true)): nth(List::put_run(xs, lo, n, v), k) == nth(xs, k) {
+theorem List::put_run_frame<A>(xs: List<A>, lo, n: Nat, v: Vector<A>(n), k: Nat, out: ¬(span_has(Span::mk(lo, n), k) == true)): nth(List::put_run(xs, lo, n, v), k) == nth(xs, k) {
     match lt_or_ge(len(xs), lo + n) {
         Inl(p) => cong_fn(|ys: List<A>| nth(ys, k), List::put_run_past(xs, lo, n, v, p)),
         Inr(h) => {
             let e := vector_entries_len(n, v);
-            path_trans(cong_fn(|ys: List<A>| nth(ys, k), List::put_run_fits(xs, lo, n, v, h)), List::put_window_out(xs, lo, v.value, k, |a: span_has(MkSpan(lo, len(v.value)), k) == true| out(path_trans(path_sym(cong_fn(|m: Nat| span_has(MkSpan(lo, m), k), e)), a)), le_cast(lo + n, lo + len(v.value), len(xs), len(xs), cong_fn(|m: Nat| lo + m, path_sym(e)), Refl(), h)))
+            path_trans(cong_fn(|ys: List<A>| nth(ys, k), List::put_run_fits(xs, lo, n, v, h)), List::put_window_out(xs, lo, v.value, k, |a: span_has(Span::mk(lo, len(v.value)), k) == true| out(path_trans(path_sym(cong_fn(|m: Nat| span_has(Span::mk(lo, m), k), e)), a)), le_cast(lo + n, lo + len(v.value), len(xs), len(xs), cong_fn(|m: Nat| lo + m, path_sym(e)), Refl(), h)))
         },
     }
 }
 
-theorem List::run_reads<A>(xs, ys: List<A>, lo, n: Nat, e: len(xs) == len(ys), agree: List::Agree(xs, ys, MkSpan(lo, n))): List::run(xs, lo, n) == List::run(ys, lo, n) {
+theorem List::run_reads<A>(xs, ys: List<A>, lo, n: Nat, e: len(xs) == len(ys), agree: List::Agree(xs, ys, Span::mk(lo, n))): List::run(xs, lo, n) == List::run(ys, lo, n) {
     match lt_or_ge(len(xs), lo + n) {
         Inl(p) => path_trans(List::run_past(xs, lo, n, p), path_sym(List::run_past(ys, lo, n, run_past_transfer(len(xs), len(ys), lo + n, e, p)))),
-        Inr(h) => path_trans(List::run_fits(xs, lo, n, h), path_trans(List::prefix_ext(n, drop(xs, lo), drop(ys, lo), λ k l => path_trans(List::drop_nth(xs, lo, k), path_trans(agree(lo + k, Span::covers(MkSpan(lo, n), lo + k, le_add_l(lo, k), run_inside(k, lo, n, l))), path_sym(List::drop_nth(ys, lo, k))))), path_sym(List::run_fits(ys, lo, n, run_transfer(len(xs), len(ys), lo + n, e, h))))),
+        Inr(h) => path_trans(List::run_fits(xs, lo, n, h), path_trans(List::prefix_ext(n, drop(xs, lo), drop(ys, lo), λ k l => path_trans(List::drop_nth(xs, lo, k), path_trans(agree(lo + k, Span::covers(Span::mk(lo, n), lo + k, le_add_l(lo, k), run_inside(k, lo, n, l))), path_sym(List::drop_nth(ys, lo, k))))), path_sym(List::run_fits(ys, lo, n, run_transfer(len(xs), len(ys), lo + n, e, h))))),
     }
 }
 
-theorem List::put_run_at<A>(xs: List<A>, lo, n: Nat, v: Vector<A>(n), k: Nat, at: span_has(MkSpan(lo, n), k) == true, fits: lo + n <= len(xs)): nth(List::put_run(xs, lo, n, v), k) == nth(v.value, index_sub(k, lo)) {
-    let b := Span::bounds(MkSpan(lo, n), k, at);
+theorem List::put_run_at<A>(xs: List<A>, lo, n: Nat, v: Vector<A>(n), k: Nat, at: span_has(Span::mk(lo, n), k) == true, fits: lo + n <= len(xs)): nth(List::put_run(xs, lo, n, v), k) == nth(v.value, index_sub(k, lo)) {
+    let b := Span::bounds(Span::mk(lo, n), k, at);
     path_trans(cong_fn(|ys: List<A>| nth(ys, k), List::put_run_fits(xs, lo, n, v, fits)), List::put_window_at(xs, lo, n, k, v.value, vector_entries_len(n, v), fits, b.left, b.right))
 }
 
-theorem List::run_writes<A>(xs, ys: List<A>, lo, n: Nat, v: Vector<A>(n), e: len(xs) == len(ys), agree: List::Agree(xs, ys, MkSpan(lo, n)), k: Nat, at: span_has(MkSpan(lo, n), k) == true): nth(List::put_run(xs, lo, n, v), k) == nth(List::put_run(ys, lo, n, v), k) {
+theorem List::run_writes<A>(xs, ys: List<A>, lo, n: Nat, v: Vector<A>(n), e: len(xs) == len(ys), agree: List::Agree(xs, ys, Span::mk(lo, n)), k: Nat, at: span_has(Span::mk(lo, n), k) == true): nth(List::put_run(xs, lo, n, v), k) == nth(List::put_run(ys, lo, n, v), k) {
     match lt_or_ge(len(xs), lo + n) {
         Inl(p) => path_trans(cong_fn(|zs: List<A>| nth(zs, k), List::put_run_past(xs, lo, n, v, p)), path_trans(agree(k, at), path_sym(cong_fn(|zs: List<A>| nth(zs, k), List::put_run_past(ys, lo, n, v, run_past_transfer(len(xs), len(ys), lo + n, e, p)))))),
         Inr(h) => path_trans(List::put_run_at(xs, lo, n, v, k, at, h), path_sym(List::put_run_at(ys, lo, n, v, k, at, run_transfer(len(xs), len(ys), lo + n, e, h)))),
     }
 }
 
-theorem Path::window_in<A>(lo, n: Nat): PathIn<A, Vector<A>(n)>(Path::window<A>(lo, n), MkSpan(lo, n)) { MkPathIn(λ xs v => List::put_run_len(xs, lo, n, v), λ xs v k out => List::put_run_frame(xs, lo, n, v, k, out), λ xs ys e agree => List::run_reads(xs, ys, lo, n, e, agree), λ xs ys v e agree k at => List::run_writes(xs, ys, lo, n, v, e, agree, k, at)) }
+theorem Path::window_in<A>(lo, n: Nat): PathIn<A, Vector<A>(n)>(Path::window<A>(lo, n), Span::mk(lo, n)) { PathIn::mk(λ xs v => List::put_run_len(xs, lo, n, v), λ xs v k out => List::put_run_frame(xs, lo, n, v, k, out), λ xs ys e agree => List::run_reads(xs, ys, lo, n, e, agree), λ xs ys v e agree k at => List::run_writes(xs, ys, lo, n, v, e, agree, k, at)) }
 
 theorem PathIn::then_shape<A, V, W>(p: Path<List<A>, V>, q: Path<V, W>, sp: Span, pin: PathIn<A, V>(p, sp), xs: List<A>, w: W): (o: Option<V>) → p.get(xs) == o → len(Path::then(p, q).set(xs, w)) == len(xs) {
     λ o => match o {
@@ -377,7 +377,7 @@ theorem PathIn::then_writes<A, V, W>(p: Path<List<A>, V>, q: Path<V, W>, sp: Spa
 
 // A part of a part lies where the outer part does: a field of an element
 // lies in the element's span.
-theorem PathIn::then<A, V, W>({ p: Path<List<A>, V> }, { sp: Span }, pin: PathIn<A, V>(p, sp), q: Path<V, W>): PathIn<A, W>(Path::then(p, q), sp) { MkPathIn(λ xs w => PathIn::then_shape(p, q, sp, pin, xs, w, p.get(xs), Refl()), λ xs w k out => PathIn::then_frame(p, q, sp, pin, xs, w, k, out, p.get(xs), Refl()), λ xs ys len agree => cong_fn(λ(o: Option<V>) => Option::and_then(o, q.get), pin.reads(xs, ys, len, agree)), λ xs ys w len agree k at => PathIn::then_writes(p, q, sp, pin, xs, ys, w, len, agree, k, at, p.get(xs), Refl(), path_sym(pin.reads(xs, ys, len, agree))),) }
+theorem PathIn::then<A, V, W>({ p: Path<List<A>, V> }, { sp: Span }, pin: PathIn<A, V>(p, sp), q: Path<V, W>): PathIn<A, W>(Path::then(p, q), sp) { PathIn::mk(λ xs w => PathIn::then_shape(p, q, sp, pin, xs, w, p.get(xs), Refl()), λ xs w k out => PathIn::then_frame(p, q, sp, pin, xs, w, k, out, p.get(xs), Refl()), λ xs ys len agree => cong_fn(λ(o: Option<V>) => Option::and_then(o, q.get), pin.reads(xs, ys, len, agree)), λ xs ys w len agree k at => PathIn::then_writes(p, q, sp, pin, xs, ys, w, len, agree, k, at, p.get(xs), Refl(), path_sym(pin.reads(xs, ys, len, agree))),) }
 
 // ---------------------------------------------------------------------------
 // Apart, decided by the spans
@@ -405,7 +405,7 @@ theorem PathIn::commute_at<A, V, W>({ p: Path<List<A>, V> }, { q: Path<List<A>, 
 
 // Paths in disjoint spans are apart.
 theorem PathIn::apart<A, V, W>({ p: Path<List<A>, V> }, { q: Path<List<A>, W> }, { sp, sq: Span }, pin: PathIn<A, V>(p, sp), qin: PathIn<A, W>(q, sq), d: SpanDisjoint(sp, sq)): PathApart<List<A>, V, W>(p, q) {
-    MkPathApart(λ xs b => pin.reads(q.set(xs, b), xs, qin.shape(xs, b), PathIn::agree_apart(qin, sp, span_disjoint_symm(sp, sq, d), xs, b)), λ xs a => qin.reads(p.set(xs, a), xs, pin.shape(xs, a), PathIn::agree_apart(pin, sq, d, xs, a)), λ xs a b => {
+    PathApart::mk(λ xs b => pin.reads(q.set(xs, b), xs, qin.shape(xs, b), PathIn::agree_apart(qin, sp, span_disjoint_symm(sp, sq, d), xs, b)), λ xs a => qin.reads(p.set(xs, a), xs, pin.shape(xs, a), PathIn::agree_apart(pin, sq, d, xs, a)), λ xs a b => {
         let l1 := path_trans(pin.shape(q.set(xs, b), a), qin.shape(xs, b));
         let l2 := path_trans(qin.shape(p.set(xs, a), b), pin.shape(xs, a));
         ext_nth(p.set(q.set(xs, b), a), q.set(p.set(xs, a), b), path_trans(l1, path_sym(l2)), λ k hk => PathIn::commute_at(pin, qin, d, xs, a, b, k))
@@ -423,13 +423,13 @@ theorem Path::hold_while_store<A>(xs: List<A>, i, k: Nat, ne: ¬(i == k), v: A):
 theorem Path::elem_not_apart_self(): ¬PathApart<List<Nat>, Nat, Nat>(Path::elem<Nat>(0), Path::elem<Nat>(0)) { λ apart => succ_ne_zero(0, Option::some_inj(1, 0, apart.left_after_right([0], 1))) }
 
 // Splitting at k produces two disjoint windows.
-theorem Path::split_apart<A>(k, m: Nat): PathApart<List<A>, Vector<A>(k), Vector<A>(m)>(Path::window<A>(0, k), Path::window<A>(k, m)) { PathIn::apart(Path::window_in<A>(0, k), Path::window_in<A>(k, m), λ j p q => excludes_le(j, k, Span::bounds(MkSpan(0, k), j, p).right, Span::bounds(MkSpan(k, m), j, q).left)) }
+theorem Path::split_apart<A>(k, m: Nat): PathApart<List<A>, Vector<A>(k), Vector<A>(m)>(Path::window<A>(0, k), Path::window<A>(k, m)) { PathIn::apart(Path::window_in<A>(0, k), Path::window_in<A>(k, m), λ j p q => excludes_le(j, k, Span::bounds(Span::mk(0, k), j, p).right, Span::bounds(Span::mk(k, m), j, q).left)) }
 
 theorem split_front(k, m, l: Nat, e: l == k + m): 0 + k <= l { by omega }
 
 theorem split_back(k, m, l: Nat, e: l == k + m): k + m <= l { by omega }
 
-theorem Path::split_valid<A>(k, m: Nat, xs: List<A>, e: len(xs) == k + m): And<Path::Valid(Path::window<A>(0, k), xs), Path::Valid(Path::window<A>(k, m), xs)> { MkAnd(Path::window_valid(0, k, xs, split_front(k, m, len(xs), e)), Path::window_valid(k, m, xs, split_back(k, m, len(xs), e))) }
+theorem Path::split_valid<A>(k, m: Nat, xs: List<A>, e: len(xs) == k + m): And<Path::Valid(Path::window<A>(0, k), xs), Path::Valid(Path::window<A>(k, m), xs)> { ⟨Path::window_valid(0, k, xs, split_front(k, m, len(xs), e)), Path::window_valid(k, m, xs, split_back(k, m, len(xs), e))⟩ }
 
 theorem List::drop_len<A>(xs: List<A>): drop(xs, len(xs)) == Nil<A> {
     match xs {
@@ -455,7 +455,7 @@ theorem Path::split_reads<A>(k, m: Nat, xs: List<A>, e: len(xs) == k + m, l: Vec
 }
 
 // Overlap is observable at the second element of the first window.
-theorem Path::overlap_verdict(): span_apart(MkSpan(0, 2), MkSpan(1, 2)) == false { Refl() }
+theorem Path::overlap_verdict(): span_apart(Span::mk(0, 2), Span::mk(1, 2)) == false { Refl() }
 
 theorem Path::overlap_not_apart(): ¬PathApart<List<Nat>, Vector<Nat>(2), Vector<Nat>(2)>(Path::window<Nat>(0, 2), Path::window<Nat>(1, 2)) {
     λ apart => {

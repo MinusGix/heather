@@ -42,7 +42,7 @@ fn forest_projection(g: CCGraph, c1, c2, field: Nat) → Option<Pair<Nat, Nat>> 
                             None => None,
                             Some(x) => match forest_field(g, c2, skip) {
                                 None => None,
-                                Some(y) => Some(MkPair(x, y)),
+                                Some(y) => Some((x, y)),
                             },
                         }
                     },
@@ -88,7 +88,7 @@ fn forest_pass_with(join: ForestJoin, g: CCGraph, es: List<ProofEdge>, p: Forest
             match both(both(uf_inside(u, e.u), uf_inside(u, e.v)), neg(uf_connected(u, e.u, e.v))) {
                 false => None,
                 true => match forest_ready(g, p.index, e) {
-                    true => ih(MkForestPass(join(p.index, e), p.pending, true)),
+                    true => ih(ForestPass::mk(join(p.index, e), p.pending, true)),
                     false => ih(p with { pending = Cons(e, p.pending) }),
                 },
             }
@@ -106,7 +106,7 @@ fn forest_schedule_with(join: ForestJoin, fuel: Nat, g: CCGraph, es: List<ProofE
         },
         Succ(k) with (ih) => match es {
             Nil => Some(f),
-            Cons(_, _) => match forest_pass_with(join, g, es, MkForestPass(f, Nil, false)) {
+            Cons(_, _) => match forest_pass_with(join, g, es, ForestPass::mk(f, Nil, false)) {
                 None => None,
                 Some(p) => match p.progress {
                     false => None,
@@ -127,12 +127,12 @@ fn forest_index_with(join: ForestJoin, g: CCGraph, words: List<Nat>) → Option<
 
 fn forest_index(g: CCGraph, words: List<Nat>) → Option<BacktrackUnionFind<ProofEdge>> { forest_index_with(forest_union, g, words) }
 
-fn forest_steps(ss: List<UfStep<ProofEdge>>) → List<PathStep> { map(ss, |st: UfStep<ProofEdge>| MkPathStep(st.edge.reason, st.forward)) }
+fn forest_steps(ss: List<UfStep<ProofEdge>>) → List<PathStep> { map(ss, |st: UfStep<ProofEdge>| PathStep::mk(st.edge.reason, st.forward)) }
 
 fn forest_conflict(f: BacktrackUnionFind<ProofEdge>, neq: HGNeq) → Option<UfConflict<ProofEdge, HGNeq>> {
     match buf_explain(f, neq.lhs, neq.rhs) {
         None => None,
-        Some(ss) => Some(MkUfConflict(MkUfEdge(neq.lhs, neq.rhs, neq), ss)),
+        Some(ss) => Some(UfConflict::mk(UfEdge::mk(neq.lhs, neq.rhs, neq), ss)),
     }
 }
 

@@ -35,7 +35,7 @@ namespace StrCompare {
     // An odd last element is dropped.
     fn inPairs<α>(x: List<α>) → List<Pair<α, α>> {
         match x {
-            Cons(a, Cons(b, rest)) => Cons(MkPair(a, b), inPairs(rest)),
+            Cons(a, Cons(b, rest)) => Cons((a, b), inPairs(rest)),
             _ => Nil
         }
     }
@@ -98,7 +98,7 @@ namespace StrLength {
 namespace StrCompare {
     fn string(c: StrCompare, length: StrLength, x: Bits(128), lengthReg: Gpr) → Sem(List<Bits(width(c))>) { StrLength::cut(List::map(Bits::lane(x, width(c)), List::range(capacity(c))), lengthReg, length) }
 
-    fn onesAt(w: Nat, lanes: List<Nat>) → Bits(128) { Lanes::setLanes(bv(0, 128), List::map(|i| MkPair(i, Bits::allOnes(w)), lanes)) }
+    fn onesAt(w: Nat, lanes: List<Nat>) → Bits(128) { Lanes::setLanes(bv(0, 128), List::map(|i| (i, Bits::allOnes(w)), lanes)) }
 
     fn write(c: StrCompare, encoding: Encoding, hits: List<Nat>) → Sem(Unit) {
         match c.output {

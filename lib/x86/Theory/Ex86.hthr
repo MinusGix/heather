@@ -88,8 +88,8 @@ namespace Ex86 {
 
     fn ex86Memory<π>(inst eqπ: DecidableEq<π>, p: Profile, s: Ex86<π>, z: Pair<Agent<π>, Option<MemEvent>>) → Ex86<π> → Sort {
         match z {
-            MkPair(i, Some(e)) => Serve<_>(s, i, e),
-            MkPair(i, None) => Internal<_>(p, s, i)
+            (i, Some(e)) => Serve<_>(s, i, e),
+            (i, None) => Internal<_>(p, s, i)
         }
     }
 }
@@ -178,6 +178,6 @@ fn Trails<π>(s: Ex86<π>, shared: PAddr → Bool, m: Memory<π>, owed: Agent<π
 // except what is `late`, and then trails `final`. Each agent's events keep their order, after those
 // owed, and so do the `immediate` events of all agents.
 fn Ex86Follows<π>(inst eqπ: DecidableEq<π>, p: Profile, shared: PAddr → Bool, initial, final: Memory<π>, h: List<Pair<Agent<π>, MemEvent>>) → Sort {
-    let seen = List::filterMap(|x| Option::map(|e| MkPair(x.fst, e), MemEvent::within(shared, x.snd)), h);
+    let seen = List::filterMap(|x| Option::map(|e| (x.fst, e), MemEvent::within(shared, x.snd)), h);
     (s: Ex86<π>, owed: Agent<π> → List<MemEvent>) → Trails(s, shared, initial, owed) → Sigma(|k: List<Pair<Agent<π>, MemEvent>>| Sigma(|last: Ex86<π>| Sigma(|late: Agent<π> → List<MemEvent>| Pair<Trace<_, _, _>(Ex86::ex86Memory(p), s, k, last), Pair<Trails(last, shared, final, late), Pair<(i: Agent<π>) → append(Ex86::eventsOf(i, k), late(i)) == append(owed(i), Ex86::eventsOf(i, seen)), List::filter(|x| MemEvent::immediate(x.snd), k) == List::filter(|x| MemEvent::immediate(x.snd), seen)>>>)))
 }

@@ -172,7 +172,7 @@ namespace FarTransfer {
         let ahead <- Sem::showsIf(Choice::systemChecksReorder, bne(count, 0));
         Sem::mapM(|i| {
             let early <- if ahead { Sem::pure(Sum::getRight_opt((<- Sem::attempt(gateParameter(size, cpl, i))))) } else { Sem::pure(None) };
-            Sem::detach(Order::orLoad(gateParameter(size, cpl), MkPair(i, early)))
+            Sem::detach(Order::orLoad(gateParameter(size, cpl), (i, early)))
         }, List::reverse(List::range(count)))
     }
 
@@ -305,7 +305,7 @@ namespace FarTransfer {
     fn callerOf(kind: FarReturn, size: Size, offset: Nat, s: Selector) → Sem(Pair<Segment, Option<FarAddress>>) {
         if (<- Sem::showsIf(Choice::outerStackReadFirst, beq(kind, FarReturn::ret))) {
             let x <- BusLock::inTurnLocking(frameOrder(kind), callerStack(kind, size, offset, s), returnSegment(s));
-            Sem::pure(MkPair(x.snd, x.fst))
+            Sem::pure((x.snd, x.fst))
         } else { BusLock::inTurnLocking(frameOrder(kind), returnSegment(s), callerStack(kind, size, offset, s)) }
     }
 

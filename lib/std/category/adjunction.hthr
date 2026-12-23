@@ -34,7 +34,7 @@ fn adj_to_hom.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R: Func
     let dd = D.comp;
     let eta = A.unit.app;
     let eps = A.counit.app;
-    MkHomAdj(λ x y f => cc(x, r(l(x)), r(y), eta(x), rf(l(x), y, f)), λ x y g => dd(l(x), l(r(y)), y, lf(x, r(y), g), eps(y)), λ x y f g p => C.resp(x, r(l(x)), r(y), eta(x), eta(x), rf(l(x), y, f), rf(l(x), y, g), C.hrefl(x, r(l(x)), eta(x)), R.fresp(l(x), y, f, g, p)), λ x y f g p => D.resp(l(x), l(r(y)), y, lf(x, r(y), f), lf(x, r(y), g), eps(y), eps(y), L.fresp(x, r(y), f, g, p), D.hrefl(l(r(y)), y, eps(y))), λ x y f => {
+    HomAdj::mk(λ x y f => cc(x, r(l(x)), r(y), eta(x), rf(l(x), y, f)), λ x y g => dd(l(x), l(r(y)), y, lf(x, r(y), g), eps(y)), λ x y f g p => C.resp(x, r(l(x)), r(y), eta(x), eta(x), rf(l(x), y, f), rf(l(x), y, g), C.hrefl(x, r(l(x)), eta(x)), R.fresp(l(x), y, f, g, p)), λ x y f g p => D.resp(l(x), l(r(y)), y, lf(x, r(y), f), lf(x, r(y), g), eps(y), eps(y), L.fresp(x, r(y), f, g, p), D.hrefl(l(r(y)), y, eps(y))), λ x y f => {
         let l_eta = lf(x, r(l(x)), eta(x));
         let lr_f = lf(r(l(x)), r(y), rf(l(x), y, f));
         let l_transpose = lf(x, r(y), cc(x, r(l(x)), r(y), eta(x), rf(l(x), y, f)));
@@ -115,7 +115,7 @@ fn hom_to_adj.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R: Func
     let psi = H.back;
     let eta = |x: C.obj| phi(x, l(x), D.ident(l(x)));
     let eps = |y: D.obj| psi(r(y), y, C.ident(r(y)));
-    MkAdjunction(MkNatTrans(eta, λ x z f => {
+    Adjunction::mk(NatTrans::mk(eta, λ x z f => {
         let id_lf = dd(l(x), l(x), l(z), D.ident(l(x)), lf(x, z, f));
         let lf_id = dd(l(x), l(z), l(z), lf(x, z, f), D.ident(l(z)));
         let step1 = cc(x, z, r(l(z)), f, phi(z, l(z), D.ident(l(z))));
@@ -124,7 +124,7 @@ fn hom_to_adj.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R: Func
         let step4 = phi(x, l(z), lf(x, z, f));
         let step5 = phi(x, l(z), id_lf);
         C.htrans(x, r(l(z)), step1, step2, step3, C.hsym(x, r(l(z)), step2, step1, H.forth_pre(x, z, l(z), f, D.ident(l(z)))), C.htrans(x, r(l(z)), step2, step4, step3, H.forth_resp(x, l(z), lf_id, lf(x, z, f), D.rid(l(x), l(z), lf(x, z, f))), C.htrans(x, r(l(z)), step4, step5, step3, H.forth_resp(x, l(z), lf(x, z, f), id_lf, D.hsym(l(x), l(z), id_lf, lf(x, z, f), D.lid(l(x), l(z), lf(x, z, f)))), H.forth_post(x, l(x), l(z), D.ident(l(x)), lf(x, z, f)))))
-    }), MkNatTrans(eps, λ y z g => {
+    }), NatTrans::mk(eps, λ y z g => {
         let id_rg = cc(r(y), r(y), r(z), C.ident(r(y)), rf(y, z, g));
         let rg_id = cc(r(y), r(z), r(z), rf(y, z, g), C.ident(r(z)));
         let step1 = dd(l(r(y)), l(r(z)), z, lf(r(y), r(z), rf(y, z, g)), psi(r(z), z, C.ident(r(z))));
@@ -163,7 +163,7 @@ fn compose_hom_adj.[u, v, w](C: Category.[u], D: Category.[v], E: Category.[w], 
     let psi = H.back;
     let chi = K.forth;
     let omega = K.back;
-    MkHomAdj(λ x y f => phi(x, s(y), chi(l(x), y, f)), λ x y g => omega(l(x), y, psi(x, s(y), g)), λ x y f g q => H.forth_resp(x, s(y), chi(l(x), y, f), chi(l(x), y, g), K.forth_resp(l(x), y, f, g, q)), λ x y f g q => K.back_resp(l(x), y, psi(x, s(y), f), psi(x, s(y), g), H.back_resp(x, s(y), f, g, q)), λ x y f => {
+    HomAdj::mk(λ x y f => phi(x, s(y), chi(l(x), y, f)), λ x y g => omega(l(x), y, psi(x, s(y), g)), λ x y f g q => H.forth_resp(x, s(y), chi(l(x), y, f), chi(l(x), y, g), K.forth_resp(l(x), y, f, g, q)), λ x y f g q => K.back_resp(l(x), y, psi(x, s(y), f), psi(x, s(y), g), H.back_resp(x, s(y), f, g, q)), λ x y f => {
         let inner_roundtrip = psi(x, s(y), phi(x, s(y), chi(l(x), y, f)));
         let step1 = omega(l(x), y, inner_roundtrip);
         let step2 = omega(l(x), y, chi(l(x), y, f));
@@ -219,7 +219,7 @@ fn right_comparison.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R
     let sf = S.fmap;
     let psi = H.back;
     let chi = K.forth;
-    MkNatTrans(λ y => chi(r(y), y, psi(r(y), y, C.ident(r(y)))), λ y z b => {
+    NatTrans::mk(λ y => chi(r(y), y, psi(r(y), y, C.ident(r(y)))), λ y z b => {
         let lr_b_eps = dd(l(r(y)), l(r(z)), z, lf(r(y), r(z), rf(y, z, b)), psi(r(z), z, C.ident(r(z))));
         let eps_y = psi(r(y), y, C.ident(r(y)));
         let eps_z = psi(r(z), z, C.ident(r(z)));
@@ -257,7 +257,7 @@ theorem right_comparison_inverse.[u, v](C: Category.[u], D: Category.[v], L: Fun
     C.htrans(r(y), r(y), step1, step2, C.ident(r(y)), C.hsym(r(y), r(y), step2, step1, H.forth_pre(r(y), s(y), y, comparison, other_counit)), C.htrans(r(y), r(y), step2, step3, C.ident(r(y)), H.forth_resp(r(y), y, via_counit, inverse_with_id, D.hsym(l(r(y)), y, inverse_with_id, via_counit, K.back_pre(r(y), s(y), y, comparison, C.ident(s(y))))), C.htrans(r(y), r(y), step3, step4, C.ident(r(y)), H.forth_resp(r(y), y, inverse_with_id, untransposed, K.back_resp(r(y), y, cc(r(y), s(y), s(y), comparison, C.ident(s(y))), comparison, C.rid(r(y), s(y), comparison))), C.htrans(r(y), r(y), step4, step5, C.ident(r(y)), H.forth_resp(r(y), y, untransposed, counit, K.back_forth(r(y), y, counit)), H.forth_back(r(y), y, C.ident(r(y)))))))
 }
 
-fn right_adjoint_unique.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R, S: Functor(D, C), H: HomAdj(C, D, L, R), K: HomAdj(C, D, L, S)) → NatIso(D, C, R, S) { MkNatIso(right_comparison(C, D, L, R, S, H, K), right_comparison(C, D, L, S, R, K, H), right_comparison_inverse(C, D, L, R, S, H, K), right_comparison_inverse(C, D, L, S, R, K, H)) }
+fn right_adjoint_unique.[u, v](C: Category.[u], D: Category.[v], L: Functor(C, D), R, S: Functor(D, C), H: HomAdj(C, D, L, R), K: HomAdj(C, D, L, S)) → NatIso(D, C, R, S) { NatIso::mk(right_comparison(C, D, L, R, S, H, K), right_comparison(C, D, L, S, R, K, H), right_comparison_inverse(C, D, L, R, S, H, K), right_comparison_inverse(C, D, L, S, R, K, H)) }
 
 // Dually, compare left adjoints by untransposing the second unit.
 fn left_comparison.[u, v](C: Category.[u], D: Category.[v], L, M: Functor(C, D), R: Functor(D, C), H: HomAdj(C, D, L, R), K: HomAdj(C, D, M, R)) → NatTrans(C, D, L, M) {
@@ -271,7 +271,7 @@ fn left_comparison.[u, v](C: Category.[u], D: Category.[v], L, M: Functor(C, D),
     let mf = M.fmap;
     let psi = H.back;
     let chi = K.forth;
-    MkNatTrans(λ x => psi(x, m(x), chi(x, m(x), D.ident(m(x)))), λ x z a => {
+    NatTrans::mk(λ x => psi(x, m(x), chi(x, m(x), D.ident(m(x)))), λ x z a => {
         let eta_rm_a = cc(x, r(m(x)), r(m(z)), chi(x, m(x), D.ident(m(x))), rf(m(x), m(z), mf(x, z, a)));
         let eta_z = chi(z, m(z), D.ident(m(z)));
         let eta_x = chi(x, m(x), D.ident(m(x)));
@@ -308,7 +308,7 @@ theorem left_comparison_inverse.[u, v](C: Category.[u], D: Category.[v], L, M: F
     D.htrans(l(x), l(x), step1, step2, D.ident(l(x)), D.hsym(l(x), l(x), step2, step1, H.back_post(x, m(x), l(x), other_unit, comparison)), D.htrans(l(x), l(x), step2, step3, D.ident(l(x)), H.back_resp(x, l(x), via_unit, transpose_with_id, C.hsym(x, r(l(x)), transpose_with_id, via_unit, K.forth_post(x, m(x), l(x), D.ident(m(x)), comparison))), D.htrans(l(x), l(x), step3, step4, D.ident(l(x)), H.back_resp(x, l(x), transpose_with_id, chi(x, l(x), comparison), K.forth_resp(x, l(x), dd(m(x), m(x), l(x), D.ident(m(x)), comparison), comparison, D.lid(m(x), l(x), comparison))), D.htrans(l(x), l(x), step4, step5, D.ident(l(x)), H.back_resp(x, l(x), chi(x, l(x), comparison), unit_x, K.forth_back(x, l(x), unit_x)), H.back_forth(x, l(x), D.ident(l(x)))))))
 }
 
-fn left_adjoint_unique.[u, v](C: Category.[u], D: Category.[v], L, M: Functor(C, D), R: Functor(D, C), H: HomAdj(C, D, L, R), K: HomAdj(C, D, M, R)) → NatIso(C, D, L, M) { MkNatIso(left_comparison(C, D, L, M, R, H, K), left_comparison(C, D, M, L, R, K, H), left_comparison_inverse(C, D, L, M, R, H, K), left_comparison_inverse(C, D, M, L, R, K, H)) }
+fn left_adjoint_unique.[u, v](C: Category.[u], D: Category.[v], L, M: Functor(C, D), R: Functor(D, C), H: HomAdj(C, D, L, R), K: HomAdj(C, D, M, R)) → NatIso(C, D, L, M) { NatIso::mk(left_comparison(C, D, L, M, R, H, K), left_comparison(C, D, M, L, R, K, H), left_comparison_inverse(C, D, L, M, R, H, K), left_comparison_inverse(C, D, M, L, R, K, H)) }
 
 // The presentations recover one another componentwise, without
 // comparing law witnesses or postulating equality of functions.

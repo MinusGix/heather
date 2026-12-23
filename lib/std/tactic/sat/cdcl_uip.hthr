@@ -50,7 +50,7 @@ fn resolve_cut(q: CDCut, point: CDPoint, w: CDWatch) → Option<CDCut> {
                 true => {
                     let left := filter(q.lits, |l: Nat| neg(same(l, pivot)));
                     let right := filter(r.lits, |l: Nat| neg(same(l, point.lit)));
-                    Some(MkCDCut(cd_unique(tactic_append(left, right), vacant<Bool>), Cons(point.reason, q.hints)))
+                    Some(CDCut::mk(cd_unique(tactic_append(left, right), vacant<Bool>), Cons(point.reason, q.hints)))
                 },
             },
         },
@@ -100,7 +100,7 @@ fn cd_finish(q: CDCut, levels: NatMap<Nat>, depth: Nat) → CDAnalysis {
         Cons(l, t) => {
             let rest := cd_prefer(t, levels);
             let target := cd_target(rest, levels);
-            choose(both(same(cd_level(levels, l), depth), leb(Succ(target), depth)), CDAsserting(MkCDUip(l, rest, target, q.hints)), CDBadCut)
+            choose(both(same(cd_level(levels, l), depth), leb(Succ(target), depth)), CDAsserting(CDUip::mk(l, rest, target, q.hints)), CDBadCut)
         },
     }
 }
@@ -108,7 +108,7 @@ fn cd_finish(q: CDCut, levels: NatMap<Nat>, depth: Nat) → CDAnalysis {
 fn cd_first_uip(w: CDWatch, levels: NatMap<Nat>, depth: Nat, trail, root: List<CDPoint>, id: Nat) → CDAnalysis {
     match w.rows(id) {
         None => CDBadCut,
-        Some(r) => match cd_cut(trail, w, levels, depth, MkCDCut(r.lits, [id])) {
+        Some(r) => match cd_cut(trail, w, levels, depth, CDCut::mk(r.lits, [id])) {
             None => CDBadCut,
             Some(q) => match depth {
                 Zero => cd_finish(q, levels, depth),

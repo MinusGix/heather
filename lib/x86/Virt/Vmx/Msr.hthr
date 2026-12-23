@@ -61,7 +61,7 @@ namespace VmxGuest {
         let toSelf = if beq(Bits::field(v, 4, 4), 0) { Sem::pure(VmxGuest::owing(g, VmxExit::apicWrite, VirtualApic::selfIpi)) } else { VmxGuest::virtualizeSelfIpi(g, Bits::slice(v, 0, 8)) };
         {
             let toOther = VmxGuest::sendToOther(g, false, Bits::slice(v, 0, 32), Bits::field(v, 32, 32));
-            append(Cons(MkPair(VirtualApic::tpr, MkPair(bv(0xFF, 64), VmxGuest::virtualizeTpr(g))), if VmxGuest::delivers(g) { [MkPair(VirtualApic::eoi, MkPair(bv(0, 64), VmxGuest::virtualizeEoi(g))), MkPair(VirtualApic::selfIpi, MkPair(bv(0xFF, 64), toSelf))] } else { Nil }), if Vmcs::has(g.vmcs, VmxControl::ipiVirtualization) { [MkPair(VirtualApic::icrLow, MkPair(ApicMsr::icrBits, toOther))] } else { Nil })
+            append(Cons((VirtualApic::tpr, (bv(0xFF, 64), VmxGuest::virtualizeTpr(g))), if VmxGuest::delivers(g) { [(VirtualApic::eoi, (bv(0, 64), VmxGuest::virtualizeEoi(g))), (VirtualApic::selfIpi, (bv(0xFF, 64), toSelf))] } else { Nil }), if Vmcs::has(g.vmcs, VmxControl::ipiVirtualization) { [(VirtualApic::icrLow, (ApicMsr::icrBits, toOther))] } else { Nil })
         }
     }
 
@@ -123,7 +123,7 @@ namespace VmxGuest {
     fn namedMsr(index: Bits(32), data: Gpr) → ExitReport { ExitReport::adding(ExitReport::value(Bits::zext(64, index)), OperandInfo::register(InfoField::reg1, data)) }
 
     // The length of these instructions is not promised.
-    fn listReport(index: Bits(32), details: VmcsFields) → Sem(ExitReport) { Sem::pure(ExitReport(qualification = Bits::zext(64, index), linear = None, info = Nil, details = Cons(MkPair(Vmcs::instructionLength, (<- Masks::anyWithin(Masks::bitsBelow(32)))), details))) }
+    fn listReport(index: Bits(32), details: VmcsFields) → Sem(ExitReport) { Sem::pure(ExitReport(qualification = Bits::zext(64, index), linear = None, info = Nil, details = Cons((Vmcs::instructionLength, (<- Masks::anyWithin(Masks::bitsBelow(32)))), details))) }
 
     fn readListed(g: VmxGuest, index: Bits(32)) → Sem(Bits(64)) { readOrExit(g, VmxExit::rdmsrlist, (<- listReport(index, Nil)), index) }
 
@@ -137,7 +137,7 @@ namespace VmxGuest {
 
     // A write to the virtual APIC that exits afterwards is not modelled.
     fn writeListed(g: VmxGuest, index: Bits(32), v: Bits(64)) → Sem(Unit) {
-        <- exitOnWrite(g, VmxExit::wrmsrlist, (<- listReport(index, [MkPair(Vmcs::msrData, v)])), index);
+        <- exitOnWrite(g, VmxExit::wrmsrlist, (<- listReport(index, [(Vmcs::msrData, v)])), index);
         <- writeMsr((<- latest(g)), index, v);
         Fault::stuckUnless(Option::isNone((<- latest(g)).trapExit))
     }

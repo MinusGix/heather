@@ -61,12 +61,12 @@ namespace AmdFunctions {
 
     fn sinCos(x: Ratio) → Pair<Ratio, Ratio> {
         let z = Ratio::mulFit(x, x);
-        MkPair(Ratio::add(x, Ratio::mulFit(Ratio::mulFit(x, z), polynomial(sinTerms, z))), Ratio::add(Ratio::plus(1, 0), Ratio::mulFit(polynomial(cosTerms, z), z)))
+        (Ratio::add(x, Ratio::mulFit(Ratio::mulFit(x, z), polynomial(sinTerms, z))), Ratio::add(Ratio::plus(1, 0), Ratio::mulFit(polynomial(cosTerms, z), z)))
     }
 
     fn tanParts(x: Ratio) → Pair<Ratio, Ratio> {
         let z = Ratio::mulFit(x, x);
-        MkPair(Ratio::mulFit(polynomial(tanTop, z), x), polynomial(tanBottom, z))
+        (Ratio::mulFit(polynomial(tanTop, z), x), polynomial(tanBottom, z))
     }
 
     fn arctan(low, high: Nat) → Ratio {

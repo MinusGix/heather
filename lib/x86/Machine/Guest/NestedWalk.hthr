@@ -78,7 +78,7 @@ namespace NestedWalk {
     fn follow(w: NestedWalk, cpu: CpuModel, r: Paging, e: PageEntry) → Pair<PageLevel, WalkResult> {
         match w.owner {
             ept(_, c) => EptControls::follow(c, cpu, w.level, e),
-            npt(_, _, host) => if PageEntry::setsReservedAddress(e, cpu) { MkPair(w.level, WalkResult::failed(true)) } else { PageEntry::follow(e, cpu, HostPaging::view(host, r), w.level) }
+            npt(_, _, host) => if PageEntry::setsReservedAddress(e, cpu) { (w.level, WalkResult::failed(true)) } else { PageEntry::follow(e, cpu, HostPaging::view(host, r), w.level) }
         }
     }
 

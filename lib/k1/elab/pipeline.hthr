@@ -114,7 +114,7 @@ fn lower_members(env: ElabEnv, n: List<Nat>, params: LocalScope, members: STerm,
                 },
             },
             true => {
-                let builder = qualify(env, Cons(77, Cons(107, n)));
+                let builder = qualify_name(owner, [109, 107]);
                 match name_index(families, builder) {
                     Some(_) => None,
                     None => match publish_names(members, owner, Cons(builder, families)) {
@@ -276,10 +276,10 @@ fn acceptTokens(ts: List<Token>) → Bool {
 
 theorem matchElaborated(): acceptTokens(matchTokens()) == true { Refl() }
 
-// struct B{n:Nat}fn f()->B{MkB(0)}
-fn builderTokens() → List<Token> { [KStruct, Word([66]), LBrace, Word([110]), Colon, Word(spellingNat()), RBrace, KFn, Word([102]), LParen, RParen, Arrow, Word([66]), LBrace, Word([77, 107, 66]), LParen, NumberToken(0), RParen, RBrace] }
+// struct B{n:Nat}fn f()->B{B::mk(0)}
+fn builderTokens() → List<Token> { [KStruct, Word([66]), LBrace, Word([110]), Colon, Word(spellingNat()), RBrace, KFn, Word([102]), LParen, RParen, Arrow, Word([66]), LBrace, Word([66]), ScopeToken, Word([109, 107]), LParen, NumberToken(0), RParen, RBrace] }
 
-theorem builderLexed(): lex([115, 116, 114, 117, 99, 116, 32, 66, 123, 110, 58, 78, 97, 116, 125, 102, 110, 32, 102, 40, 41, 45, 62, 66, 123, 77, 107, 66, 40, 48, 41, 125]) == builderTokens() { Refl() }
+theorem builderLexed(): lex([115, 116, 114, 117, 99, 116, 32, 66, 123, 110, 58, 78, 97, 116, 125, 102, 110, 32, 102, 40, 41, 45, 62, 66, 123, 66, 58, 58, 109, 107, 40, 48, 41, 125]) == builderTokens() { Refl() }
 
 theorem pipeline_builder(): acceptTokens(builderTokens()) == true { Refl() }
 

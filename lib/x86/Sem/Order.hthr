@@ -75,7 +75,7 @@ namespace Order {
             let pair <- Sem::parUnder(order, x, Sem::attempt(y));
             match pair.snd {
                 inl(e) => Sem::raise(e),
-                inr(b) => Sem::pure(MkPair(pair.fst, b))
+                inr(b) => Sem::pure((pair.fst, b))
             }
         }
     }
@@ -102,7 +102,7 @@ namespace Order {
     fn faultsInOrder<α>(loose, ordered: Sem(α)) → Sem(α) { if (<- Sem::shows(Choice::loadsReorder)) { Sem::onFault(loose, |_| ordered) } else { ordered } }
 
     // Under `d`, loads may be made before their turn. One that faults is made again in its turn.
-    fn loadAhead<α>(d: Choice, f: Nat → Sem(α), ks: List<Nat>) → Sem(List<Pair<Nat, Option<α>>>) { if ! (<- Sem::showsIf(d, ! List::isEmpty(ks))) { Sem::pure(List::map(|k| MkPair(k, None), ks)) } else { Sem::parAllUnder(Choice::loadsReorder, List::map(|k| { Sem::pure(MkPair(k, Sum::getRight_opt((<- Sem::attempt(f(k)))))) }, ks)) } }
+    fn loadAhead<α>(d: Choice, f: Nat → Sem(α), ks: List<Nat>) → Sem(List<Pair<Nat, Option<α>>>) { if ! (<- Sem::showsIf(d, ! List::isEmpty(ks))) { Sem::pure(List::map(|k| (k, None), ks)) } else { Sem::parAllUnder(Choice::loadsReorder, List::map(|k| { Sem::pure((k, Sum::getRight_opt((<- Sem::attempt(f(k)))))) }, ks)) } }
 
     // A load on which no address depends may come after its turn. `m` repeats it.
     fn loadLate<α>(early: α, m: Sem(α)) → Sem(α) { if (<- Sem::shows(Choice::loadsReorder)) { Sem::pure(Option::getD(Sum::getRight_opt((<- Sem::attempt(m))), early)) } else { Sem::pure(early) } }

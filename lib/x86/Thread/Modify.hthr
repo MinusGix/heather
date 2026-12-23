@@ -100,8 +100,8 @@ namespace Follows {
 
     theorem ready_needs({ own: Rights }, xs, ys: List<Need>, r, w, w': Need, e: ys == xs, e': w' == w, h: Meets(own, append(xs, [r, w]))): Meets(own, append(xs, append([w, r], append(ys, [w'])))) {
         let s = each_append(xs, [r, w], h);
-        have again: Meets(own, append(ys, [w'])) = each_join(ys, [w'], eq_subst_r(|zs: List<Need>| Each(Need::Met(own), zs), flip(e), s.fst), MkPair(eq_subst_r(Need::Met(own), flip(e'), s.snd.snd.fst), ()));
-        each_join(xs, append([w, r], append(ys, [w'])), s.fst, MkPair(s.snd.snd.fst, MkPair(s.snd.fst, again)))
+        have again: Meets(own, append(ys, [w'])) = each_join(ys, [w'], eq_subst_r(|zs: List<Need>| Each(Need::Met(own), zs), flip(e), s.fst), (eq_subst_r(Need::Met(own), flip(e'), s.snd.snd.fst), ()));
+        each_join(xs, append([w, r], append(ys, [w'])), s.fst, (s.snd.snd.fst, (s.snd.fst, again)))
     }
 
     // `memFlagsFirst`, with the number of bytes written apart.

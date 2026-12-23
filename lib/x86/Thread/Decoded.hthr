@@ -62,9 +62,9 @@ namespace Code {
                     amd => map_eq(headOr(None), _, _, amd(cpu, apx))
                 };
                 have decodes: Decodes(l.bytes, l.instr) = |cpu, apx| match cpu {
-                    MkCpuModel(v, cpuid, result, lacksMsr, features, vmx) => here(v, MkCpuModel(v, cpuid, result, lacksMsr, features, vmx), apx)
+                    CpuModel::mk(v, cpuid, result, lacksMsr, features, vmx) => here(v, CpuModel::mk(v, cpuid, result, lacksMsr, features, vmx), apx)
                 };
-                MkPair(MkRight(le_of_leb(1, AsmLine::size(l), map_eq(headOr(false), _, _, some)), decodes), decoded(rest, map_eq(others, _, _, some), |cpu, apx| map_eq(others, _, _, intel(cpu, apx)), |cpu, apx| map_eq(others, _, _, amd(cpu, apx))))
+                (AsmLine::Right::mk(le_of_leb(1, AsmLine::size(l), map_eq(headOr(false), _, _, some)), decodes), decoded(rest, map_eq(others, _, _, some), |cpu, apx| map_eq(others, _, _, intel(cpu, apx)), |cpu, apx| map_eq(others, _, _, amd(cpu, apx))))
             }
         }
     }

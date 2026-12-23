@@ -324,13 +324,13 @@ theorem firstFit_run_read(shape: Select::Shape, a, reads: Bool, q, ph: Phase, k:
 theorem firstFit_run({ f: Form }, c: Ctx(f), xs: List<Byte>, facts: Select::Facts, vex, one: Bool, shape: Select::Shape, read: DecodeM(Instr), P: Instr → Sort, hf: Hold(c.d, Ctx::h(c), c.m, facts), pp: vex == false → Ctx::h(c).rep == Rep::none → MandatoryPrefix::rep(Ctx::h(c).pp) == Rep::none, two: one == true → (cs: List<When>) → Select::twoSizes(cs) == true → List::all(cs, Select::test(c.d, Ctx::h(c), c.m)) == false, bare: RmField::bare(Form::rm(f)) == true → shape == Select::Shape::bare, rd: (ph: Phase) → (shape == Select::Shape::fixed → ¬(ph == Phase::start)) → Takes(c, xs, read, P, f.variant.tuple, ph), cands: List<Pair::<Variant, DecodeM(Instr)>>, ph: Phase, e: Same((f.variant.tuple, read), Select::possible(facts, vex, one, shape, cands))): Takes(c, xs, Decoder::firstFit(cands), P, TupleType::unscaled, ph) {
     match cands generalizing (ph, e) {
         Nil => Feed::none_ne(e.snd),
-        Cons(MkPair(v, r), rest) => {
+        Cons((v, r), rest) => {
             let t = Select::test(c.d, Ctx::h(c), c.m);
             let m = |k: (beq(shape, Select::Shape::bare) && List::any(v.conditions, Select::readsModrm(false))) == false| allHold_run(c, xs, v.conditions, ph, |q| firstFit_run_not(_, _, k, Path::along(|z: Select::Shape| beq(z, Select::Shape::bare), bare(q))));
             let later = |q: Phase, z: Same((f.variant.tuple, read), Select::possible(facts, vex, one, shape, rest))| firstFit_run(c, xs, facts, vex, one, shape, read, P, hf, pp, two, bare, rd, rest, q, z);
-            let take = |k: (beq(shape, Select::Shape::bare) && List::any(v.conditions, Select::readsModrm(false))) == false, k3: (beq(shape, Select::Shape::fixed) && (!List::any(v.conditions, Select::readsModrm(false)))) == false, q: MkPair(v.tuple, r) == MkPair(f.variant.tuple, read), a: List::all(v.conditions, t) == true|
+            let take = |k: (beq(shape, Select::Shape::bare) && List::any(v.conditions, Select::readsModrm(false))) == false, k3: (beq(shape, Select::Shape::fixed) && (!List::any(v.conditions, Select::readsModrm(false)))) == false, q: (v.tuple, r) == (f.variant.tuple, read), a: List::all(v.conditions, t) == true|
                 taken(c, xs, P, v, r, rest, ph, _, _, m(k), a, Path::carry(|x: Pair::<TupleType, DecodeM(Instr)>| Takes(c, xs, x.snd, P, x.fst, (m(k)).fst), Path::back(q), rd((m(k)).fst, firstFit_run_read(shape, _, _, (m(k)).fst, ph, k3, (m(k)).snd.snd, a))));
-            firstFit_run_split(α = Pair::<TupleType, DecodeM(Instr)>, R = Takes(c, xs, Decoder::firstFit(Cons(MkPair(v, r), rest)), P, TupleType::unscaled, ph), beq(shape, Select::Shape::bare) && List::any(v.conditions, Select::readsModrm(false)), (!Select::leads(v.conditions, facts)) && (List::any(v.conditions, Select::never(vex, facts)) || (one && Select::twoSizes(v.conditions))), beq(shape, Select::Shape::fixed) && (!List::any(v.conditions, Select::readsModrm(false))), List::all(v.conditions, Select::surely(facts)), (f.variant.tuple, read), (v.tuple, r), Select::possible(facts, vex, one, shape, rest), e,
+            firstFit_run_split(α = Pair::<TupleType, DecodeM(Instr)>, R = Takes(c, xs, Decoder::firstFit(Cons((v, r), rest)), P, TupleType::unscaled, ph), beq(shape, Select::Shape::bare) && List::any(v.conditions, Select::readsModrm(false)), (!Select::leads(v.conditions, facts)) && (List::any(v.conditions, Select::never(vex, facts)) || (one && Select::twoSizes(v.conditions))), beq(shape, Select::Shape::fixed) && (!List::any(v.conditions, Select::readsModrm(false))), List::all(v.conditions, Select::surely(facts)), (f.variant.tuple, read), (v.tuple, r), Select::possible(facts, vex, one, shape, rest), e,
                 |k, n, z| skipped(c, xs, P, v, r, rest, ph, _, _, m(k), firstFit_run_never(_, _, _, _, n, refuted(c.d, _, c.m, facts, vex, v.conditions, hf, pp), |a, b| two(a, v.conditions, b)), later((m(k)).fst, z)),
                 |k, k3, s, q| take(k, k3, q, Basics::all_mono(v.conditions, Select::surely(facts), t, firstFit_run_sure(facts, t, hf), s)),
                 |k, k3, q, z| Basics::by_cases(List::all(v.conditions, t), take(k, k3, q), |a| skipped(c, xs, P, v, r, rest, ph, _, _, m(k), a, later((m(k)).fst, z))))
@@ -524,7 +524,7 @@ theorem firstFit_none_step(v: Variant, r: DecodeM(Instr), rest: List<Pair::<Vari
 theorem firstFit_none(s: DecodeState, m: Byte, e: s.head.modrm == Some(m), p: Pair::<Variant, DecodeM(Instr)> → Bool, h: (x: Pair::<Variant, DecodeM(Instr)>) → p(x) == true → List::all(x.fst.conditions, Select::test(s.dialect, s.head, m)) == false, cands: List<Pair::<Variant, DecodeM(Instr)>>, a: List::all(cands, p) == true): Decoder::firstFit(cands, s) == Parser::invalid {
     match cands generalizing (a) {
         Nil => Refl(),
-        Cons(MkPair(v, r), rest) => {
+        Cons((v, r), rest) => {
             let no: List::all(v.conditions, Select::test(s.dialect, s.head, m)) == false = h((v, r), Basics::and_left(_, _, a));
             let held: Decoder::allHold(v.conditions, s) == Parser::ret((false, s)) = Path::then(ret_of_feed(_, allHold_read(s, m, e, v.conditions)), Path::along(|b: Bool| Parser::ret((b, s)), no));
             Path::then(firstFit_none_step(v, r, rest, s, held), firstFit_none(s, m, e, p, h, rest, Basics::and_right(p((v, r)), _, a)))
@@ -574,7 +574,7 @@ theorem registers_join(s: DecodeState, v: Variant, read: DecodeM(Instr), rest: L
 theorem registers(s: DecodeState, m: Byte, e: s.head.modrm == Some(m), r: Bool, k: beq(Bits::field(m, 6, 2), 3) == r, cands: List<Pair::<Variant, DecodeM(Instr)>>): Decoder::firstFit(List::map(Decoder::onRegister, cands), s) == (if r { Decoder::firstFit(cands, s) } else { Parser::invalid }) {
     match cands {
         Nil => match r { true => Refl(), false => Refl() },
-        Cons(MkPair(v, read), rest) with (ih) => {
+        Cons((v, read), rest) with (ih) => {
             let T = Select::test(s.dialect, s.head, m);
             let cs = append(v.conditions, [When::register]);
             let a = List::all(v.conditions, T);
@@ -717,7 +717,7 @@ fn registers_fresh_Goal(g: Option<Byte> → Parser<Pair::<Instr, DecodeState>>) 
 theorem registers_fresh(s: DecodeState, b: s.head.evexB == false, cands: List<Pair::<Variant, DecodeM(Instr)>>): Sum::<Decoder::firstFit(List::map(Decoder::onRegister, cands), Complete::withModrm(s, None)) == Parser::invalid, Decoder::firstFit(List::map(Decoder::onRegister, cands), Complete::withModrm(s, None)) == Parser::next(|m| Decoder::firstFit(List::map(Decoder::onRegister, cands), Complete::withModrm(s, Some(m))))> {
     match cands {
         Nil => Sum::inl(Refl()),
-        Cons(MkPair(v, read), rest) with (ih) => {
+        Cons((v, read), rest) with (ih) => {
             let more = List::map(Decoder::onRegister, rest);
             let cs = append(v.conditions, [When::register]);
             let K = |y: Pair::<Bool, DecodeState>| registers_fresh_go(v, read, more, y.fst, y.snd);

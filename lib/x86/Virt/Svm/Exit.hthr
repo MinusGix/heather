@@ -94,13 +94,13 @@ namespace SvmGuest {
     // The bits of EXITINFO1 and EXITINFO2 that carry nothing. LMSW, SMSW and CLTS name no register.
     // APM 2 15.8.1, 15.10.2, 15.14.1 and 15.29.9.
     fn reservedInfo(x: SvmExit) → Pair<Bits(64), Bits(64)> {
-        let unnamed: Pair<Bits(64), Bits(64)> = MkPair(if Option::any(Bits::msb, x.info1) { bv(0, 64) } else { bv(15, 64) }, bv(0, 64));
-        Option::getD(List::lookup(x.code, [MkPair(SvmExit::crRead(0), unnamed), MkPair(SvmExit::crWrite(0), unnamed), MkPair(SvmExit::cr0Selective, unnamed), MkPair(SvmExit::ioio, MkPair(Masks::high32 | Masks::bitsAt([1, 13, 14, 15]), bv(0, 64))), MkPair(SvmExit::taskSwitch, MkPair(BitVec::complement(Masks::bitsBelow(16)), Masks::high32 & (BitVec::complement(Masks::bitsAt([36, 38, 44, 48]))))), MkPair(SvmExit::incompleteIpi, MkPair(bv(0, 64), bv(0xFFFFF000, 64))), MkPair(SvmExit::noAcceleration, MkPair(BitVec::complement(bv(0x100000FF0, 64)), BitVec::complement(Masks::bitsBelow(8))))]), MkPair(bv(0, 64), bv(0, 64)))
+        let unnamed: Pair<Bits(64), Bits(64)> = (if Option::any(Bits::msb, x.info1) { bv(0, 64) } else { bv(15, 64) }, bv(0, 64));
+        Option::getD(List::lookup(x.code, [(SvmExit::crRead(0), unnamed), (SvmExit::crWrite(0), unnamed), (SvmExit::cr0Selective, unnamed), (SvmExit::ioio, (Masks::high32 | Masks::bitsAt([1, 13, 14, 15]), bv(0, 64))), (SvmExit::taskSwitch, (BitVec::complement(Masks::bitsBelow(16)), Masks::high32 & (BitVec::complement(Masks::bitsAt([36, 38, 44, 48]))))), (SvmExit::incompleteIpi, (bv(0, 64), bv(0xFFFFF000, 64))), (SvmExit::noAcceleration, (BitVec::complement(bv(0x100000FF0, 64)), BitVec::complement(Masks::bitsBelow(8))))]), (bv(0, 64), bv(0, 64)))
     }
 
     fn report(x: SvmExit, event: EventWord) → Sem(List<Vmcb::Slot>) {
         let c <- Sem::cpu;
-        Sem::pure(append(append(Vmcb::words([MkPair(Vmcb::exitCode, Bits::ofNat(64, x.code)), MkPair(Vmcb::exitInfo1, (<- orZero(x.info1, reservedInfo(x).fst))), MkPair(Vmcb::exitInfo2, (<- orZero(x.info2, reservedInfo(x).snd))), MkPair(Vmcb::exitIntInfo, event)]), Vmcb::slotsIf(CpuModel::has(c, Feature::nrips), Vmcb::words([MkPair(Vmcb::nextRip, Option::getD(x.nextRip, bv(0, 64)))]))), Vmcb::slotsIf(CpuModel::has(c, Feature::decodeAssists), (<- codeSlots(x.bytes)))))
+        Sem::pure(append(append(Vmcb::words([(Vmcb::exitCode, Bits::ofNat(64, x.code)), (Vmcb::exitInfo1, (<- orZero(x.info1, reservedInfo(x).fst))), (Vmcb::exitInfo2, (<- orZero(x.info2, reservedInfo(x).snd))), (Vmcb::exitIntInfo, event)]), Vmcb::slotsIf(CpuModel::has(c, Feature::nrips), Vmcb::words([(Vmcb::nextRip, Option::getD(x.nextRip, bv(0, 64)))]))), Vmcb::slotsIf(CpuModel::has(c, Feature::decodeAssists), (<- codeSlots(x.bytes)))))
     }
 
     // Two fields for encrypted guests may be cleared.
@@ -121,7 +121,7 @@ namespace SvmGuest {
     // encrypted guests is set.
     fn openBits(x: Vmcb::Slot) → Sem(Vmcb::Slot) {
         let code = (Vmcb::pack(Virt::rights((<- Sem::regs).cs)) ^ x.value) | Masks::bitsAt([0, 8, 11]);
-        let bits: Option<Bits(64)> = List::lookup(x.offset, [MkPair(Vmcb::attrib(Save::cs), code), MkPair(Vmcb::interruptShadow, bv(2, 64))]);
+        let bits: Option<Bits(64)> = List::lookup(x.offset, [(Vmcb::attrib(Save::cs), code), (Vmcb::interruptShadow, bv(2, 64))]);
         Sem::pure(x with { value = (<- Option::getD(Option::map(Vmcb::usual(x.value), bits), Sem::pure(x.value))) })
     }
 
@@ -139,7 +139,7 @@ namespace SvmGuest {
         <- Sem::forM(|seg| { SegmentLoad::setSegment(seg, (<- Vmcb::savedSegment(seg))) }, [Seg::es, Seg::ss, Seg::ds]);
         let all: List<Vmcb::Slot> = Cons(Vmcb::Slot(offset = Vmcb::intControl, bytes = 2, value = pending), Cons(Vmcb::Slot(offset = Vmcb::interruptShadow, bytes = 1, value = shadow), (<- Vmcb::exchanged(g.vmcb))));
         let unused = if Regs::in64BitMode((<- Sem::regs)) { [Vmcb::limit(Save::cs), Vmcb::base(Save::cs)] } else { Nil };
-        let written <- Area::dropAny(|x| List::contains(g.adjusted, MkPair(x.offset, x.value)) || List::contains(unused, x.offset), all);
+        let written <- Area::dropAny(|x| List::contains(g.adjusted, (x.offset, x.value)) || List::contains(unused, x.offset), all);
         Sem::pure(append((<- Sem::mapM(Vmcb::unobserved, (<- Sem::mapM(openBits, written)))), records))
     }
 
@@ -188,7 +188,7 @@ namespace SvmGuest {
         let copy <- if bne(code, SvmExit::shutdown) { Sem::pure(saved) } else { Sem::pure(saved ^ ((<- Sem::anyBits(16384)) << (8 * Save::start))) };
         let stale <- Sem::showsIf(Choice::refusedVmrunKeepsCopy, idle);
         let other: Pair<PAddr, Vmcb> → Bool = |x| bne(x.fst, g.address) || bne(Vmcb::guestAsid(x.snd), Vmcb::guestAsid(copy));
-        Sem::when(! stale, Virt::setVirt(|s| s with { vmcbCache = Cons(MkPair(g.address, copy), List::filter(other, s.vmcbCache)) }))
+        Sem::when(! stale, Virt::setVirt(|s| s with { vmcbCache = Cons((g.address, copy), List::filter(other, s.vmcbCache)) }))
     }
 
     fn logged(g: SvmGuest, code: Nat) → Sem(List<Vmcb::Slot>) { if (! Vmcb::logs(g.vmcb)) || beq(code, SvmExit::invalid) { Sem::pure(Nil) } else { Sem::pure([Vmcb::Slot(offset = Vmcb::pmlIndex, bytes = 2, value = (<- Virt::closeLog(Vmcb::word(g.vmcb, Vmcb::pmlBase), Vmcb::logIndex(g.vmcb))))]) } }

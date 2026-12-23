@@ -42,7 +42,7 @@ fn WalkResult::isPage(x: WalkResult) → Bool {
 
 namespace PageEntry {
     // A page is found at the level of the entry that maps it.
-    theorem page_level(absent, reserved: Bool, e: PageEntry, r: Paging, level: PageLevel, below: Option<PageLevel>, large: Bool, p: Page, h: (if absent { MkPair(level, WalkResult::failed(false)) } else if reserved { MkPair(level, WalkResult::failed(true)) } else { follow_match(e, r, level, below, large) }).snd == WalkResult::page(p)): (if absent { MkPair(level, WalkResult::failed(false)) } else if reserved { MkPair(level, WalkResult::failed(true)) } else { follow_match(e, r, level, below, large) }).fst == level {
+    theorem page_level(absent, reserved: Bool, e: PageEntry, r: Paging, level: PageLevel, below: Option<PageLevel>, large: Bool, p: Page, h: (if absent { (level, WalkResult::failed(false)) } else if reserved { (level, WalkResult::failed(true)) } else { follow_match(e, r, level, below, large) }).snd == WalkResult::page(p)): (if absent { (level, WalkResult::failed(false)) } else if reserved { (level, WalkResult::failed(true)) } else { follow_match(e, r, level, below, large) }).fst == level {
         match absent generalizing (h) {
             true => Refl(),
             false => match reserved generalizing (h) {

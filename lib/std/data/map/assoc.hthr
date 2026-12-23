@@ -8,7 +8,7 @@ fn assoc_get<K, V>(d: DataDecEq<K>, xs: List<Pair<K, V>>, k: K) → Option<V> {
     }
 }
 
-fn assoc_set<K, V>(xs: List<Pair<K, V>>, k: K, v: V) → List<Pair<K, V>> { Cons(MkPair(k, v), xs) }
+fn assoc_set<K, V>(xs: List<Pair<K, V>>, k: K, v: V) → List<Pair<K, V>> { Cons((k, v), xs) }
 
 fn assoc_remove<K, V>(d: DataDecEq<K>, xs: List<Pair<K, V>>, k: K) → List<Pair<K, V>> {
     match xs {
@@ -19,11 +19,11 @@ fn assoc_remove<K, V>(d: DataDecEq<K>, xs: List<Pair<K, V>>, k: K) → List<Pair
 
 fn assoc_keys<K, V>(xs: List<Pair<K, V>>) → List<K> { map(xs, |p: Pair<K, V>| p.fst) }
 
-fn assoc_tabulate<K, V>(d: Fintype<K>, f: K → V) → List<Pair<K, V>> { map(d.elems, |k: K| MkPair(k, f(k))) }
+fn assoc_tabulate<K, V>(d: Fintype<K>, f: K → V) → List<Pair<K, V>> { map(d.elems, |k: K| (k, f(k))) }
 
-fn assoc_model<K, V>(d: DataDecEq<K>, xs: List<Pair<K, V>>) → MapModel<K, V> { MkMapModel(assoc_get(d, xs)) }
+fn assoc_model<K, V>(d: DataDecEq<K>, xs: List<Pair<K, V>>) → MapModel<K, V> { MapModel::mk(assoc_get(d, xs)) }
 
-fn assoc_view<K, V>(d: DataDecEq<K>) → View<List<Pair<K, V>>, MapModel<K, V>> { MkView(assoc_model<K, V>(d)) }
+fn assoc_view<K, V>(d: DataDecEq<K>) → View<List<Pair<K, V>>, MapModel<K, V>> { View::mk(assoc_model<K, V>(d)) }
 
 theorem assoc_set_model<K, V>(d: DataDecEq<K>, xs: List<Pair<K, V>>, k: K, v: V): MapSame(assoc_model(d, assoc_set(xs, k, v)), model_put(d, assoc_model(d, xs), k, v)) { |q: K| Refl() }
 
@@ -55,10 +55,10 @@ theorem assoc_row<K, V>(d: DataDecEq<K>, k, x: K, f: K → V, rest: Option<V>, b
     }
 }
 
-theorem assoc_map_get<K, V>(d: DataDecEq<K>, xs: List<K>, f: K → V, k: K): Mem(k, xs) → assoc_get(d, map(xs, |a: K| MkPair(a, f(a))), k) == Some(f(k)) {
+theorem assoc_map_get<K, V>(d: DataDecEq<K>, xs: List<K>, f: K → V, k: K): Mem(k, xs) → assoc_get(d, map(xs, |a: K| (a, f(a))), k) == Some(f(k)) {
     match xs {
         Nil => |h: Empty| false_elim(h),
-        Cons(x, t) with (ih) => |m: Mem(k, Cons(x, t))| assoc_row(d, k, x, f, assoc_get(d, map(t, |a: K| MkPair(a, f(a))), k), d.eq_bit(k, x), Refl(), match m {
+        Cons(x, t) with (ih) => |m: Mem(k, Cons(x, t))| assoc_row(d, k, x, f, assoc_get(d, map(t, |a: K| (a, f(a))), k), d.eq_bit(k, x), Refl(), match m {
             Inl(e) => Inl(e),
             Inr(p) => Inr(ih(p))
         }),

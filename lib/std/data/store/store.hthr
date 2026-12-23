@@ -21,7 +21,7 @@ fn store_replace<A>(k: SlotKey, v: A, e: SlotEntry<A>) → SlotEntry<A> {
     }
 }
 
-fn store_put<A>(s: SlotMap<A>, k: SlotKey, v: A) → SlotMap<A> { MkSlotMap(update(s.entries, k.idx, store_replace(k, v))) }
+fn store_put<A>(s: SlotMap<A>, k: SlotKey, v: A) → SlotMap<A> { SlotMap::mk(update(s.entries, k.idx, store_replace(k, v))) }
 
 theorem store_reads<A>(s: SlotMap<A>, k: SlotKey, v: A, h: nth(s.entries, k.idx) == Some(Occupied(k.generation, v))): store_get(s, k) == Some(v) { trans(store_get(s, k), store_read_slot(k, Some(Occupied(k.generation, v))), Some(v), cong_fn(store_read_slot<A>(k), h), cong_fn(|b: Bool| choose(b, Some(v), None<A>), same_self(k.generation))) }
 

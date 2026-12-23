@@ -39,13 +39,13 @@ struct PadePair {
 fn pade_step(r: PadePair, x: Rat, m: Nat) → PadePair {
     let a = ofInt(OfNat(mul(4, m) + 6));
     let b = rmul(x, x);
-    MkPadePair(r.p1, r.q1, radd(rmul(a, r.p1), rmul(b, r.p0)), radd(rmul(a, r.q1), rmul(b, r.q0)))
+    PadePair::mk(r.p1, r.q1, radd(rmul(a, r.p1), rmul(b, r.p0)), radd(rmul(a, r.q1), rmul(b, r.q0)))
 }
 
 fn pade_pair(x: Rat, n: Nat) → PadePair {
     let two = ofInt(OfNat(2));
     match n {
-        Zero => MkPadePair(rone(), rone(), radd(two, x), rsub(two, x)),
+        Zero => PadePair::mk(rone(), rone(), radd(two, x), rsub(two, x)),
         Succ(m) with (ih) => pade_step(ih, x, m),
     }
 }
@@ -73,13 +73,13 @@ struct PadeInts {
 fn pade_int_step(r: PadeInts, u, v: Int, m: Nat) → PadeInts {
     let a = imul(OfNat(mul(4, m) + 6), v);
     let b = imul(u, u);
-    MkPadeInts(r.p1, r.q1, iadd(imul(a, r.p1), imul(b, r.p0)), iadd(imul(a, r.q1), imul(b, r.q0)))
+    PadeInts::mk(r.p1, r.q1, iadd(imul(a, r.p1), imul(b, r.p0)), iadd(imul(a, r.q1), imul(b, r.q0)))
 }
 
 fn pade_ints(u, v: Int, n: Nat) → PadeInts {
     let t = imul(OfNat(2), v);
     match n {
-        Zero => MkPadeInts(OfNat(1), OfNat(1), iadd(t, u), isub(t, u)),
+        Zero => PadeInts::mk(OfNat(1), OfNat(1), iadd(t, u), isub(t, u)),
         Succ(m) with (ih) => pade_int_step(ih, u, v, m),
     }
 }
@@ -101,7 +101,7 @@ theorem pade_beta_small(r: Rat, k: Nat, h: abs_ceil(r) <= k): rLe(rabs(pade_beta
 
 fn pade_beta(x, v: Rat) → Series {
     let a = rmul(v, rmul(x, x));
-    MkSeries(rmul(rabs(x), pade_K(x)), pade_beta_ratio(a), abs_ceil(a), pade_beta_small(a))
+    Series::mk(rmul(rabs(x), pade_K(x)), pade_beta_ratio(a), abs_ceil(a), pade_beta_small(a))
 }
 
 fn ApartLattice(x: CReal, nu, dd: Rat) → Sort { Pi(|g: Int| Or::<cLe(csub(x, ofRat(rmul(ofInt(g), nu))), ofRat(rneg(dd))), cLe(ofRat(dd), csub(x, ofRat(rmul(ofInt(g), nu))))>) }
@@ -130,7 +130,7 @@ theorem pade_contract(a, b: Rat, g: NonNeg(b), h: rLe(b, rone())): rLe(rabs(rmul
 
 theorem pade_small(x: Rat, n, k: Nat, h: abs_ceil(x) + abs_ceil(x) <= k): rLe(rabs(pade_ratio(x, n, k)), inv_succ(1)) = rle_trans(rabs(pade_ratio(x, n, k)), rabs(exp_ratio(x, k)), inv_succ(1), pade_contract(exp_ratio(x, k), pade_frac(n, k), pade_frac_nonneg(n, k), pade_frac_le(n, k)), exp_small(x, k, h));
 
-fn pade_rem_series(x: Rat, n: Nat) → Series { MkSeries(pade_lead(n), pade_ratio(x, n), abs_ceil(x) + abs_ceil(x), pade_small(x, n)) }
+fn pade_rem_series(x: Rat, n: Nat) → Series { Series::mk(pade_lead(n), pade_ratio(x, n), abs_ceil(x) + abs_ceil(x), pade_small(x, n)) }
 
 fn pade_rem(x: Rat, n: Nat) → CReal { series_real(pade_rem_series(x, n)) }
 

@@ -22,7 +22,7 @@ inductive MiscMsr {
 }
 
 namespace MiscMsr {
-    fn ofIndex(index: Bits(32)) → Option<MiscMsr> { List::lookup(index, [MkPair(bv(0x1C, 32), MiscMsr::userMsrCtl), MkPair(bv(0xD93, 32), MiscMsr::pasid)]) }
+    fn ofIndex(index: Bits(32)) → Option<MiscMsr> { List::lookup(index, [(bv(0x1C, 32), MiscMsr::userMsrCtl), (bv(0xD93, 32), MiscMsr::pasid)]) }
 
     fn feature(x: MiscMsr) → Feature {
         match x {

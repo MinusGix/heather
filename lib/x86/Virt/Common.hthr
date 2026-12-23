@@ -118,7 +118,7 @@ namespace Virt {
 
     fn eventWord(kind: EventKind, e: Interrupt) → Sem(EventWord) {
         let code <- if Regs::inRealMode((<- Sem::regs)) { Sem::pure(None) } else { Delivery::errorCode(e) };
-        let low = Bits::ofFlags(32, [MkPair(11, Option::isSome(code)), MkPair(31, true)]) | Bits::zext(32, BitVec::append(Bits::ofNat(3, EventKind::number(kind)), Interrupt::vector(e)));
+        let low = Bits::ofFlags(32, [(11, Option::isSome(code)), (31, true)]) | Bits::zext(32, BitVec::append(Bits::ofNat(3, EventKind::number(kind)), Interrupt::vector(e)));
         let word: Bits(64) = BitVec::append(Bits::zext(32, (<- orAny(code))), low);
         Sem::pure(word)
     }

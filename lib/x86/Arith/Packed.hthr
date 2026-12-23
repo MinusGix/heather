@@ -222,7 +222,7 @@ namespace Packed {
     fn filled(w: Nat, b: Bool) → Bits(w) { if b { Bits::allOnes(w) } else { bv(0, w) } }
 
     // Bit `i` is `bit i` for `i` below `count`, and zero above.
-    fn gatherBits(m, count: Nat, bit: Nat → Bool) → Bits(m) { Bits::ofFlags(m, List::map(|i| MkPair(i, bit(i)), List::range(count))) }
+    fn gatherBits(m, count: Nat, bit: Nat → Bool) → Bits(m) { Bits::ofFlags(m, List::map(|i| (i, bit(i)), List::range(count))) }
 
     // The top bit of each lane.
     fn signBits({ n: Nat }, w: Nat, x: Bits(n)) → Bits(64) { gatherBits(64, n / w, |i| Bits::msb(Bits::lane(x, w, i))) }

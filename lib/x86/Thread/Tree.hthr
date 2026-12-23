@@ -65,7 +65,7 @@ namespace Frames {
 fn Stored → Sort { List<Pair<Linear, Byte>> }
 
 namespace Stored {
-    fn at(place: Placement, s: Stored) → Bytes { List::map(|x| MkPair(place(x.fst), x.snd), s) }
+    fn at(place: Placement, s: Stored) → Bytes { List::map(|x| (place(x.fst), x.snd), s) }
 
     // The memory after the store.
     fn after(s: Stored, m: Bytewise) → Bytewise { |a| List::foldl(|b, x| if beq(a, x.fst) { x.snd } else { b }, m(a), s) }
@@ -114,12 +114,12 @@ namespace Prog {
             ask(q, k) with (rec) => match q generalizing (k, rec, h) {
                 any(bound) => |n, le| rec(n, r, m, h(n, le)),
                 choice(_) => |b| rec(b, r, m, h(b)),
-                translate(la, acc) => MkPair(h.fst, MkPair(rec(_, r, m, h.snd.fst), |c| rec(_, r, m, h.snd.snd(c)))),
-                fetch(loc) => (h.fst, MkPair(h.snd.fst, rec(_, r, m, h.snd.snd))),
-                load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, r, m, h.snd.snd))),
-                store(kind, bytes) => (h.fst, MkPair(h.snd.fst, rec(_, r, _, h.snd.snd))),
-                persist(f) => MkPair(h.fst, rec(_, f(r), m, h.snd)),
-                fence(f) => MkPair(h.fst, rec(_, r, m, h.snd)),
+                translate(la, acc) => (h.fst, (rec(_, r, m, h.snd.fst), |c| rec(_, r, m, h.snd.snd(c)))),
+                fetch(loc) => (h.fst, (h.snd.fst, rec(_, r, m, h.snd.snd))),
+                load(loc) => (h.fst, (h.snd.fst, rec(_, r, m, h.snd.snd))),
+                store(kind, bytes) => (h.fst, (h.snd.fst, rec(_, r, _, h.snd.snd))),
+                persist(f) => (h.fst, rec(_, f(r), m, h.snd)),
+                fence(f) => (h.fst, rec(_, r, m, h.snd)),
                 _ => h
             }
         }
@@ -135,12 +135,12 @@ namespace Prog {
             ask(q, k) with (rec) => match q generalizing (k, rec, h) {
                 any(bound) => |n, le| rec(n, r, m, h(n, le)),
                 choice(_) => |b| rec(b, r, m, h(b)),
-                translate(la, acc) => MkPair(h.fst, MkPair(rec(_, r, m, h.snd.fst), |c| rec(_, r, m, h.snd.snd(c)))),
-                fetch(loc) => (h.fst, MkPair(h.snd.fst, rec(_, r, m, h.snd.snd))),
-                load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, r, m, h.snd.snd))),
-                store(kind, bytes) => (h.fst, MkPair(h.snd.fst, rec(_, r, _, h.snd.snd))),
-                persist(f) => MkPair(h.fst, rec(_, f(r), m, h.snd)),
-                fence(f) => MkPair(h.fst, rec(_, r, m, h.snd)),
+                translate(la, acc) => (h.fst, (rec(_, r, m, h.snd.fst), |c| rec(_, r, m, h.snd.snd(c)))),
+                fetch(loc) => (h.fst, (h.snd.fst, rec(_, r, m, h.snd.snd))),
+                load(loc) => (h.fst, (h.snd.fst, rec(_, r, m, h.snd.snd))),
+                store(kind, bytes) => (h.fst, (h.snd.fst, rec(_, r, _, h.snd.snd))),
+                persist(f) => (h.fst, rec(_, f(r), m, h.snd)),
+                fence(f) => (h.fst, rec(_, r, m, h.snd)),
                 _ => h
             }
         }
@@ -157,12 +157,12 @@ namespace Prog {
             ask(q, k) with (rec) => match q generalizing (k, rec, h) {
                 any(bound) => |n, le| rec(n, r, m, h(n, le)),
                 choice(_) => |b| rec(b, r, m, h(b)),
-                translate(la, acc) => MkPair(h.fst, MkPair(rec(_, r, m, h.snd.fst), |c| rec(_, r, m, h.snd.snd(c)))),
-                fetch(loc) => (h.fst, MkPair(h.snd.fst, rec(_, r, m, h.snd.snd))),
-                load(loc) => (h.fst, MkPair(h.snd.fst, rec(_, r, m, h.snd.snd))),
-                store(kind, bytes) => (h.fst, MkPair(h.snd.fst, rec(_, r, _, h.snd.snd))),
-                persist(f) => MkPair(h.fst, rec(_, f(r), m, h.snd)),
-                fence(f) => MkPair(h.fst, rec(_, r, m, h.snd)),
+                translate(la, acc) => (h.fst, (rec(_, r, m, h.snd.fst), |c| rec(_, r, m, h.snd.snd(c)))),
+                fetch(loc) => (h.fst, (h.snd.fst, rec(_, r, m, h.snd.snd))),
+                load(loc) => (h.fst, (h.snd.fst, rec(_, r, m, h.snd.snd))),
+                store(kind, bytes) => (h.fst, (h.snd.fst, rec(_, r, _, h.snd.snd))),
+                persist(f) => (h.fst, rec(_, f(r), m, h.snd)),
+                fence(f) => (h.fst, rec(_, r, m, h.snd)),
                 _ => h
             }
         }

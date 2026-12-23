@@ -111,7 +111,7 @@ fn equation_denote(env: Nat → Bool, q: BEq) → Sort { eval(q.l, env) == eval(
 
 fn equation_check(env: Nat → Bool, q: BEq) → Bool { bool_check(q.n, env, q.l, q.r) }
 
-fn decider() → Decider<BEq, Bool>(equation_denote) { MkDecider<BEq, Bool>(equation_check, |env: Nat → Bool, q: BEq| bool_check_sound(q.n, env, q.l, q.r)) }
+fn decider() → Decider<BEq, Bool>(equation_denote) { Decider::mk<BEq, Bool>(equation_check, |env: Nat → Bool, q: BEq| bool_check_sound(q.n, env, q.l, q.r)) }
 
 // Names 0..13 are the adapter's symbol slots, in lookup order.
 // Optional refs let an absent operator fall back to an uninterpreted atom.
@@ -134,7 +134,7 @@ struct BoolRefs {
 
 fn bool_refs(lookup: NatMap<Nat>) → BoolRefs {
     let rs := lookup_refs(lookup, tactic_count_from(0, 14));
-    MkBoolRefs(ref_at(rs, 0), ref_at(rs, 1), ref_at(rs, 2), ref_at(rs, 3), ref_at(rs, 4), ref_at(rs, 5), ref_at(rs, 6), ref_at(rs, 7), ref_at(rs, 8), ref_at(rs, 9), ref_at(rs, 10), ref_at(rs, 11), ref_at(rs, 12), ref_at(rs, 13))
+    BoolRefs::mk(ref_at(rs, 0), ref_at(rs, 1), ref_at(rs, 2), ref_at(rs, 3), ref_at(rs, 4), ref_at(rs, 5), ref_at(rs, 6), ref_at(rs, 7), ref_at(rs, 8), ref_at(rs, 9), ref_at(rs, 10), ref_at(rs, 11), ref_at(rs, 12), ref_at(rs, 13))
 }
 
 fn bool_taut_atoms() → Nat { 12 }
@@ -170,13 +170,13 @@ fn ref_expr(g: Option<Nat>) → Expr {
 
 fn bool_atom(k: BoolRefs, s: SnapInfo, i: Nat, t: AtomTable) → Reified {
     let a := intern(t, s, i);
-    MkReified(BAtom(a.id), App(ref_expr(k.atom), NatLit(a.id)), a.table)
+    Reified::mk(BAtom(a.id), App(ref_expr(k.atom), NatLit(a.id)), a.table)
 }
 
 fn bool_binary(ab: Pair<Nat, Nat>, t: AtomTable, visit_child: Nat → AtomTable → Reified, mk: BExpr → BExpr → BExpr, g: Option<Nat>) → Reified {
     let a := visit_child(ab.fst, t);
     let b := visit_child(ab.snd, a.t);
-    MkReified(mk(a.e, b.e), App(App(ref_expr(g), a.x), b.x), b.t)
+    Reified::mk(mk(a.e, b.e), App(App(ref_expr(g), a.x), b.x), b.t)
 }
 
 fn reify_op(k: BoolRefs, h: SHead, ab: Pair<Nat, Nat>, t: AtomTable, visit_child: Nat → AtomTable → Reified, fallback: Reified) → Reified {
@@ -202,14 +202,14 @@ fn bool_reify(k: BoolRefs, s: SnapInfo, fuel, i: Nat, t: AtomTable) → Reified 
             let h := head_of(s, i);
             let args := args_of(s, i);
             match is_ctor(h, k.ty, 0) {
-                true => MkReified(BLit(false), App(ref_expr(k.lit), NatLit(0)), t),
+                true => Reified::mk(BLit(false), App(ref_expr(k.lit), NatLit(0)), t),
                 false => match is_ctor(h, k.ty, 1) {
-                    true => MkReified(BLit(true), App(ref_expr(k.lit), NatLit(1)), t),
+                    true => Reified::mk(BLit(true), App(ref_expr(k.lit), NatLit(1)), t),
                     false => match is_global(h, k.not_ref) {
                         true => match one_arg(args) {
                             Some(a) => {
                                 let ra := ih(a, t);
-                                MkReified(BNot(ra.e), App(ref_expr(k.bnot), ra.x), ra.t)
+                                Reified::mk(BNot(ra.e), App(ref_expr(k.bnot), ra.x), ra.t)
                             },
                             None => bool_atom(k, s, i, t),
                         },
@@ -232,7 +232,7 @@ struct Note {
 fn bool_witness_notes(hs: List<Nat>, i: Nat, w: Nat → Bool) → List<Note> {
     match hs generalizing (i) {
         Nil => Nil,
-        Cons(h, t) with (ih) => Cons(MkNote(h, w(i)), ih(Succ(i))),
+        Cons(h, t) with (ih) => Cons(Note::mk(h, w(i)), ih(Succ(i))),
     }
 }
 

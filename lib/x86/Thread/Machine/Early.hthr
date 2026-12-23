@@ -91,7 +91,7 @@ namespace Unasked {
 
 // The bytes of a read are right, for a load or a fetch.
 record RightRead(own: Rights, f: Frames, mem: Bytewise, code: Bool, bytes: Bytes) {
-    data: code == false → (a: PAddr, b: Byte, la: Linear) → Member<_>(MkPair(a, b), bytes) → Rights::Readable(own, la) → Frames::place(f, la) == a → b == mem(la),
+    data: code == false → (a: PAddr, b: Byte, la: Linear) → Member<_>((a, b), bytes) → Rights::Readable(own, la) → Frames::place(f, la) == a → b == mem(la),
     code: code == true → RightCode(own, f, bytes)
 }
 
@@ -122,7 +122,7 @@ namespace EarlyRight {
     }
 
     // The bytes that a mark changes are in the entry.
-    theorem mark_place(a: PAddr, old, new: PageEntry, z: ByteUpdate, held: Member<_>(z, Loc::change(List::range'(a, 8), old, new))): Pair<Le(a, z.addr), Lt(z.addr, a + 8)> { Bytes::in_run(a, bytesOf(new), eq_subst_r(|bs: Bytes| Member<_>(MkPair(z.addr, z.new), bs), mark_bytes(a, old, new), Member::map(|c: ByteUpdate| MkPair(c.addr, c.new), Loc::change(List::range'(a, 8), old, new), held))) }
+    theorem mark_place(a: PAddr, old, new: PageEntry, z: ByteUpdate, held: Member<_>(z, Loc::change(List::range'(a, 8), old, new))): Pair<Le(a, z.addr), Lt(z.addr, a + 8)> { Bytes::in_run(a, bytesOf(new), eq_subst_r(|bs: Bytes| Member<_>((z.addr, z.new), bs), mark_bytes(a, old, new), Member::map(|c: ByteUpdate| (c.addr, c.new), Loc::change(List::range'(a, 8), old, new), held))) }
 
     // Changes away from the thread's bytes may be added to the marks.
     theorem marked_more({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x), changes: List<ByteUpdate>, away: (z: ByteUpdate, la: Linear) → Member<_>(z, changes) → Rights::Owned(own, la) → Frames::place(f, la) == z.addr → Empty): EarlyRight(own, f, mem, x with { marked = append(List::filter(|y| bne(y.new, y.old), changes), x.marked) }) {

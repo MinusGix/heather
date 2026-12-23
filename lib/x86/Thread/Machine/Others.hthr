@@ -37,7 +37,7 @@ namespace RightCopies {
     theorem missed({ own: Rights }, { f: Frames }, { xs: List<Prefetched> }, h: RightCopies(own, f, xs), loc: Loc): RightCopies(own, f, List::map(|x| Prefetched::miss(x, loc), xs)) {
         |x, a, b, la, c, held, byte, code, here| {
             let w = Member::of_map(|x| Prefetched::miss(x, loc), xs, held);
-            h(w.from, a, b, la, c, w.held, eq_subst_r(|x: Prefetched| Member<_>(MkPair(a, b), Prefetched::bytes(x)), w.is, byte), code, here)
+            h(w.from, a, b, la, c, w.held, eq_subst_r(|x: Prefetched| Member<_>((a, b), Prefetched::bytes(x)), w.is, byte), code, here)
         }
     }
 }

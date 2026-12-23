@@ -157,36 +157,36 @@ struct SetRead {
 
 fn sets_atom(s: SnapInfo, ls: List<SetLeaf>, k: SetRole, i: Nat) → SetRead {
     match sets_find(ls, k, i) {
-        Some(j) => MkSetRead(ls, BAtom(j)),
-        None => MkSetRead(append(ls, [MkSetLeaf(k, i, handle_of(s, i))]), BAtom(len(ls))),
+        Some(j) => SetRead::mk(ls, BAtom(j)),
+        None => SetRead::mk(append(ls, [SetLeaf::mk(k, i, handle_of(s, i))]), BAtom(len(ls))),
     }
 }
 
 fn sets_element(s: SnapInfo, ls: List<SetLeaf>, x, y: Nat) → SetRead {
     match same(x, y) {
-        true => MkSetRead(ls, BLit(true)),
+        true => SetRead::mk(ls, BLit(true)),
         false => sets_atom(s, ls, ElementLeaf, y),
     }
 }
 
 fn sets_read_kind(s: SnapInfo, h: SetHeads, k: SetOpKind, i, a, b: Nat, ls: List<SetLeaf>, read: Nat → List<SetLeaf> → SetRead) → SetRead {
     match k {
-        SetsEmpty => MkSetRead(ls, BLit(false)),
+        SetsEmpty => SetRead::mk(ls, BLit(false)),
         SetsOpaque => sets_atom(s, ls, MembershipLeaf, i),
         SetsBin(c) => {
             let l := read(a, ls);
             let r := read(b, l.leaves);
-            MkSetRead(r.leaves, sets_conn(c, l.e, r.e))
+            SetRead::mk(r.leaves, sets_conn(c, l.e, r.e))
         },
         SetsInsert => {
             let y := sets_element(s, ls, h.x, a);
             let r := read(b, y.leaves);
-            MkSetRead(r.leaves, BOr(y.e, r.e))
+            SetRead::mk(r.leaves, BOr(y.e, r.e))
         },
         SetsFilter => {
             let l := read(a, ls);
             let p := sets_atom(s, l.leaves, PredicateLeaf, b);
-            MkSetRead(p.leaves, BAnd(l.e, p.e))
+            SetRead::mk(p.leaves, BAnd(l.e, p.e))
         },
     }
 }
@@ -199,7 +199,7 @@ fn sets_read(s: SnapInfo, h: SetHeads, fuel, i: Nat, ls: List<SetLeaf>) → SetR
             match two_args(args_of(s, i)) {
                 Some(ab) => sets_read_kind(s, h, k, i, ab.fst, ab.snd, ls, ih),
                 None => match k {
-                    SetsEmpty => MkSetRead(ls, BLit(false)),
+                    SetsEmpty => SetRead::mk(ls, BLit(false)),
                     SetsBin(_) => sets_atom(s, ls, MembershipLeaf, i),
                     SetsOpaque => sets_atom(s, ls, MembershipLeaf, i),
                     SetsInsert => sets_atom(s, ls, MembershipLeaf, i),
@@ -218,24 +218,24 @@ struct SetShaped {
 fn sets_read_want(s: SnapInfo, h: SetHeads, ls: List<SetLeaf>, w: SetWant) → SetShaped {
     let read := sets_read(s, h, len(s.nodes));
     match w {
-        WFalse => MkSetShaped(ls, SetContradiction),
+        WFalse => SetShaped::mk(ls, SetContradiction),
         WMem(i, b) => {
             let a := read(i, ls);
-            MkSetShaped(a.leaves, SetLiteral(a.e, b))
+            SetShaped::mk(a.leaves, SetLiteral(a.e, b))
         },
         WIs(y, b) => {
             let a := sets_element(s, ls, h.x, y);
-            MkSetShaped(a.leaves, SetLiteral(a.e, b))
+            SetShaped::mk(a.leaves, SetLiteral(a.e, b))
         },
         WSame(i, j) => {
             let a := read(i, ls);
             let b := read(j, a.leaves);
-            MkSetShaped(b.leaves, SetSame(a.e, b.e))
+            SetShaped::mk(b.leaves, SetSame(a.e, b.e))
         },
         WImp(i, j, v) => {
             let a := read(i, ls);
             let b := read(j, a.leaves);
-            MkSetShaped(b.leaves, SetImplication(a.e, b.e, v))
+            SetShaped::mk(b.leaves, SetImplication(a.e, b.e, v))
         },
     }
 }
@@ -247,12 +247,12 @@ struct SetFacts {
 
 fn sets_facts(s: SnapInfo, h: SetHeads, types: List<Nat>) → SetFacts {
     match types {
-        Nil => MkSetFacts(Nil, Nil),
+        Nil => SetFacts::mk(Nil, Nil),
         Cons(i, t) with (ih) => match h.shape(i) {
             None => ih,
             Some(w) => {
                 let r := sets_read_want(s, h, ih.leaves, w);
-                MkSetFacts(r.leaves, Cons(r.claim, ih.facts))
+                SetFacts::mk(r.leaves, Cons(r.claim, ih.facts))
             },
         },
     }
@@ -266,7 +266,7 @@ struct SetNote {
 fn sets_notes(ls: List<SetLeaf>, i: Nat, v: Nat → Bool) → List<SetNote> {
     match ls generalizing (i) {
         Nil => Nil,
-        Cons(l, t) with (ih) => Cons(MkSetNote(l, v(i)), ih(Succ(i))),
+        Cons(l, t) with (ih) => Cons(SetNote::mk(l, v(i)), ih(Succ(i))),
     }
 }
 
@@ -312,9 +312,9 @@ theorem sets_apart(a, b: Bool, ha: a == true, hd: either(neg(a), neg(b)) == true
 // Read a membership fact and a union goal from the same snapshot. Swapping
 // the target to the other summand alone gives a concrete counterexample.
 fn sets_sample(target: Nat) → SetResult {
-    let nodes := [MkSNode(SLocal(0), Nil, 10), MkSNode(SLocal(1), Nil, 11), MkSNode(SGlobal(2), [0, 1], 12)];
-    let snap := MkSnapInfo(nodes, [MkLocalInfo(7, 0)], target);
-    let h := MkSetHeads(3, |head: SHead| choose(is_global(head, Some(2)), SetsBin(COr), SetsOpaque), |i: Nat| Some(WMem(i, true)));
+    let nodes := [SNode::mk(SLocal(0), Nil, 10), SNode::mk(SLocal(1), Nil, 11), SNode::mk(SGlobal(2), [0, 1], 12)];
+    let snap := SnapInfo::mk(nodes, [LocalInfo::mk(7, 0)], target);
+    let h := SetHeads::mk(3, |head: SHead| choose(is_global(head, Some(2)), SetsBin(COr), SetsOpaque), |i: Nat| Some(WMem(i, true)));
     sets(snap, h)
 }
 
@@ -338,4 +338,4 @@ fn sets_witness(r: SetResult) → List<SetNote> {
 
 theorem sets_union_sample(): sets_accepted(sets_sample(2)) == true = Refl();
 
-theorem sets_counter_sample(): sets_witness(sets_sample(1)) == [MkSetNote(MkSetLeaf(MembershipLeaf, 0, 10), true), MkSetNote(MkSetLeaf(MembershipLeaf, 1, 11), false)] = Refl();
+theorem sets_counter_sample(): sets_witness(sets_sample(1)) == [SetNote::mk(SetLeaf::mk(MembershipLeaf, 0, 10), true), SetNote::mk(SetLeaf::mk(MembershipLeaf, 1, 11), false)] = Refl();

@@ -43,7 +43,7 @@ record Lease {
 namespace Lease {
     fn admits(x: Lease, a: PAddr) → Bool { x.occupied && ble(x.start, a) && blt(a, x.start + x.size) }
 
-    fn afterWrite(x: Lease, y: ByteUpdate) → Lease { if admits(x, y.addr) { x with { seen = [MkPair(y.addr, y.new)] } } else { x } }
+    fn afterWrite(x: Lease, y: ByteUpdate) → Lease { if admits(x, y.addr) { x with { seen = [(y.addr, y.new)] } } else { x } }
 
     fn brokenBy(x: Lease, bytes: Bytes) → Bool { beq(Bytes::loc(x.seen), Bytes::loc(bytes)) && bne(x.seen, bytes) }
 }

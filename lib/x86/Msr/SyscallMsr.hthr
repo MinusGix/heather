@@ -37,7 +37,7 @@ inductive SyscallMsr {
 }
 
 namespace SyscallMsr {
-    fn ofIndex(index: Bits(32)) → Option<SyscallMsr> { List::lookup(index, [MkPair(bv(0x174, 32), SyscallMsr::sysenterCs), MkPair(bv(0x175, 32), SyscallMsr::sysenterEsp), MkPair(bv(0x176, 32), SyscallMsr::sysenterEip), MkPair(bv(0xC0000081, 32), SyscallMsr::star), MkPair(bv(0xC0000082, 32), SyscallMsr::lstar), MkPair(bv(0xC0000083, 32), SyscallMsr::cstar), MkPair(bv(0xC0000084, 32), SyscallMsr::fmask), MkPair(bv(0xC0000100, 32), SyscallMsr::fsBase), MkPair(bv(0xC0000101, 32), SyscallMsr::gsBase), MkPair(bv(0xC0000102, 32), SyscallMsr::kernelGsBase), MkPair(bv(0xC0000103, 32), SyscallMsr::tscAux)]) }
+    fn ofIndex(index: Bits(32)) → Option<SyscallMsr> { List::lookup(index, [(bv(0x174, 32), SyscallMsr::sysenterCs), (bv(0x175, 32), SyscallMsr::sysenterEsp), (bv(0x176, 32), SyscallMsr::sysenterEip), (bv(0xC0000081, 32), SyscallMsr::star), (bv(0xC0000082, 32), SyscallMsr::lstar), (bv(0xC0000083, 32), SyscallMsr::cstar), (bv(0xC0000084, 32), SyscallMsr::fmask), (bv(0xC0000100, 32), SyscallMsr::fsBase), (bv(0xC0000101, 32), SyscallMsr::gsBase), (bv(0xC0000102, 32), SyscallMsr::kernelGsBase), (bv(0xC0000103, 32), SyscallMsr::tscAux)]) }
 
     fn implemented(c: CpuModel, y: SyscallMsr) → Bool {
         match y {

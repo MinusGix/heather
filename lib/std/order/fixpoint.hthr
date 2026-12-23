@@ -78,7 +78,7 @@ fn PartialOrderRel::Strict<A>(le: A → A → Sort, a, b: A) → Sort { And<le(a
 
 theorem PartialOrderRel::strict_irrefl<A>(le: A → A → Sort, x: A): PartialOrderRel::Strict(le, x, x) → Empty = λ s => s.right(s.left);
 
-theorem PartialOrderRel::strict_trans<A>(le: A → A → Sort, p: Preorder<A>(le), x, y, z: A, a: PartialOrderRel::Strict(le, x, y), b: PartialOrderRel::Strict(le, y, z)): PartialOrderRel::Strict(le, x, z) { MkAnd::<le(x, z), le(z, x) → Empty>(p.rel_trans(x, y, z, a.left, b.left), λ back => b.right(p.rel_trans(z, x, y, back, a.left))) }
+theorem PartialOrderRel::strict_trans<A>(le: A → A → Sort, p: Preorder<A>(le), x, y, z: A, a: PartialOrderRel::Strict(le, x, y), b: PartialOrderRel::Strict(le, y, z)): PartialOrderRel::Strict(le, x, z) { And::mk::<le(x, z), le(z, x) → Empty>(p.rel_trans(x, y, z, a.left, b.left), λ back => b.right(p.rel_trans(z, x, y, back, a.left))) }
 
 // At each step either the chain has stabilized or it grows strictly.
 fn kleene_step<A, P>(test: Or<P, ¬P>, x: A, next: Option<A>) → Option<A> {
@@ -102,12 +102,12 @@ struct KleeneResult<A>(le: A → A → Sort, f: A → A, x, y: A) {
 
 theorem kleene_done<A>(le: A → A → Sort, f: A → A, x, y: A, stop: le(f(x), x), h: Some(x) == Some(y)): KleeneResult<A>(le, f, x, y) {
     let e = Option::some_inj(x, y, h);
-    MkKleeneResult(J(|w: A, q: x == w| le(f(w), w), stop, e), MkExists(Zero, sym(x, y, e)))
+    KleeneResult::mk(J(|w: A, q: x == w| le(f(w), w), stop, e), ⟨Zero, sym(x, y, e)⟩)
 }
 
 theorem kleene_later<A>(le: A → A → Sort, f: A → A, x, y: A, result: KleeneResult<A>(le, f, f(x), y)): KleeneResult<A>(le, f, x, y) {
     let n = result.reach.witness;
-    MkKleeneResult(result.stop, MkExists(Succ(n), trans(y, Nat::iterate(n, f, f(x)), Nat::iterate(Succ(n), f, x), result.reach.proof, sym(Nat::iterate(Succ(n), f, x), Nat::iterate(n, f, f(x)), Nat::iterate_succ_inner(n, f, x)))))
+    KleeneResult::mk(result.stop, ⟨Succ(n), trans(y, Nat::iterate(n, f, f(x)), Nat::iterate(Succ(n), f, x), result.reach.proof, sym(Nat::iterate(Succ(n), f, x), Nat::iterate(n, f, f(x)), Nat::iterate_succ_inner(n, f, x)))⟩)
 }
 
 theorem kleene_step_sound<A>(le: A → A → Sort, f: A → A, x, y: A, test: Or<le(f(x), x), ¬le(f(x), x)>, next: Option<A>, ih: next == Some(y) → KleeneResult<A>(le, f, f(x), y)): kleene_step(test, x, next) == Some(y) → KleeneResult<A>(le, f, x, y) {
@@ -146,7 +146,7 @@ theorem kleene_adjacent<A>(le: A → A → Sort, f: A → A, x: A, k: Nat, up: P
 theorem kleene_step_chain<A>(le: A → A → Sort, f: A → A, x: A, k: Nat, rise: le(x, f(x)), test: Or<le(f(x), x), ¬le(f(x), x)>, next: Option<A>, ih: next == None → Chain(Nat::orbit(k, f, f(x)), PartialOrderRel::Strict(le))): kleene_step(test, x, next) == None → Chain(Nat::orbit(Succ(k), f, x), PartialOrderRel::Strict(le)) {
     match test {
         Inl(stop) => λ h => Option::none_ne_some(x, sym(Some(x), None, h), Chain(Nat::orbit(Succ(k), f, x), PartialOrderRel::Strict(le))),
-        Inr(up) => λ h => MkPair(kleene_adjacent(le, f, x, k, MkAnd(rise, up)), ih(h))
+        Inr(up) => λ h => (kleene_adjacent(le, f, x, k, ⟨rise, up⟩), ih(h))
     }
 }
 
@@ -168,7 +168,7 @@ theorem kleene_not_none<A>(a: Fintype<A>, le: A → A → Sort, p: Preorder<A>(l
 theorem kleene_witness<A>(o: Option<A>): (o == None → Empty) → ∃ x: A, o == Some(x) {
     match o {
         None => λ h => false_elim(h(Refl())),
-        Some(y) => λ h => MkExists(y, Refl())
+        Some(y) => λ h => ⟨y, Refl()⟩
     }
 }
 

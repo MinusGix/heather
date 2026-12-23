@@ -40,7 +40,7 @@ namespace Matrix {
 
     // The even and the odd halves of the elements are summed separately.
     fn pairProducts(format: Format16, old: Bits(32), terms: List<Pair<Bits(32), Bits(32)>>) → Bits(32) {
-        let sum: Nat → Bits(32) = |i| sumProducts(List::map(|p| MkPair(Format16::toSingle(Bits::lane(p.fst, 16, i), format), Format16::toSingle(Bits::lane(p.snd, 16, i), format)), terms));
+        let sum: Nat → Bits(32) = |i| sumProducts(List::map(|p| (Format16::toSingle(Bits::lane(p.fst, 16, i), format), Format16::toSingle(Bits::lane(p.snd, 16, i), format)), terms));
         tileAdd(old, tileAdd(sum(0), sum(1)))
     }
 
@@ -74,13 +74,13 @@ namespace TileProduct {
             int8(left, right) => List::foldl(|sum, p| sum + Bits::ofInt(32, Packed::dotProduct(8, left, right, p.fst, p.snd)), old, terms),
             tdpbf16ps => Matrix::pairProducts(Format16::bfloat16, old, terms),
             tdpfp16ps => Matrix::pairProducts(Format16::half, old, terms),
-            tcmmrlfp16ps => Matrix::pairProducts(Format16::half, old, List::map(|p| MkPair(Matrix::conjugate(p.fst), p.snd), terms)),
-            tcmmimfp16ps => Matrix::pairProducts(Format16::half, old, List::map(|p| MkPair(Matrix::swapParts(p.fst), p.snd), terms)),
+            tcmmrlfp16ps => Matrix::pairProducts(Format16::half, old, List::map(|p| (Matrix::conjugate(p.fst), p.snd), terms)),
+            tcmmimfp16ps => Matrix::pairProducts(Format16::half, old, List::map(|p| (Matrix::swapParts(p.fst), p.snd), terms)),
             fp8(left, right) => Matrix::float8Products(left, right, Ieee::unpack(Ieee::single, c, old), terms)
         }
     }
 
-    fn row(product: TileProduct, c: Mxcsr, old, left, right: Tile, i: Nat) → Bits(512) { Bits::ofList(512, List::map(|j| accumulate(c, Tile::element(old, i, j), List::map(|k| MkPair(Tile::element(left, i, k), Tile::element(right, k, j)), List::range(Tile::columns(left))), product), List::range(Tile::columns(old)))) }
+    fn row(product: TileProduct, c: Mxcsr, old, left, right: Tile, i: Nat) → Bits(512) { Bits::ofList(512, List::map(|j| accumulate(c, Tile::element(old, i, j), List::map(|k| (Tile::element(left, i, k), Tile::element(right, k, j)), List::range(Tile::columns(left))), product), List::range(Tile::columns(old)))) }
 }
 
 namespace Matrix {
@@ -92,7 +92,7 @@ namespace RowConversion {
         match y {
             tilemovrow => x,
             tcvtrowd2ps => Ieee::ofInt(Ieee::single, Mxcsr::initial, Bits::toInt(x)).value,
-            tcvtrowps2(format, half) => Lanes::setLanes(bv(0, 32), [MkPair(Half::index(half), Format16::ofSingle(x, format))])
+            tcvtrowps2(format, half) => Lanes::setLanes(bv(0, 32), [(Half::index(half), Format16::ofSingle(x, format))])
         }
     }
 

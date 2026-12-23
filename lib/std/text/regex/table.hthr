@@ -149,7 +149,7 @@ fn RegexTable::next(T: RegexTable, s, c: Nat) → Nat { RegexTable::advance(T, s
 
 fn RegexTable::accepting(T: RegexTable, s: Nat) → Bool { Option::is_some_and(nth(T.rows, s), λ row => row.accept) }
 
-fn RegexTable::dfa(T: RegexTable) → Dfa<Nat> { MkDfa(0, RegexTable::next(T), RegexTable::accepting(T)) }
+fn RegexTable::dfa(T: RegexTable) → Dfa<Nat> { Dfa::mk(0, RegexTable::next(T), RegexTable::accepting(T)) }
 
 fn RegexTable::meaning(o: Option<RegexRow>, w: List<Nat>) → Sort {
     match o {
@@ -188,11 +188,11 @@ theorem RegexTable::good_row(T: RegexTable, ok: RegexTable::rows_ok(T) == true, 
 
 theorem RegexTable::accept_label(T: RegexTable, ok: RegexTable::rows_ok(T) == true, s: Nat, o: Option<RegexRow>): nth(T.rows, s) == o → Iff::<Option::is_some_and(o, |row: RegexRow| row.accept) == true, RegexTable::meaning(o, Nil)> {
     match o {
-        None => λ e => MkIff(λ h => impossible(h), λ d => false_elim(d)),
+        None => λ e => ⟨λ h => impossible(h), λ d => false_elim(d)⟩,
         Some(row) => λ e => {
             let a = Regex::nullable(row.expr);
             let eq = Regex::bit_same_sound(row.accept, a, RegexTable::good_row(T, ok, s, row, e).left);
-            MkIff(λ h => Regex::nullable_sound(row.expr, trans(a, row.accept, true, sym(row.accept, a, eq), h)), λ d => trans(row.accept, a, true, eq, Regex::nullable_complete(row.expr, d)))
+            ⟨λ h => Regex::nullable_sound(row.expr, trans(a, row.accept, true, sym(row.accept, a, eq), h)), λ d => trans(row.accept, a, true, eq, Regex::nullable_complete(row.expr, d))⟩
         },
     }
 }
@@ -217,7 +217,7 @@ theorem RegexTable::entry_label(T: RegexTable, row: RegexRow, s, c: Nat, w: List
 
 theorem RegexTable::step_label(T: RegexTable, ok: RegexTable::rows_ok(T) == true, s, c: Nat, w: List<Nat>, o: Option<RegexRow>): nth(T.rows, s) == o → Iff<RegexTable::Label(T, RegexTable::advance(T, s, c, o), w), RegexTable::meaning(o, Cons(c, w))> {
     match o {
-        None => λ e => MkIff(RegexTable::label_none(T, s, w, e), λ d => false_elim(d)),
+        None => λ e => ⟨RegexTable::label_none(T, s, w, e), λ d => false_elim(d)⟩,
         Some(row) => λ e => {
             let good = RegexTable::good_row(T, ok, s, row, e);
             let parts = Bool::and_true_split(Regex::cut_by(row.expr, T.cuts), RegexTable::entries_ok(T, row), good.right);
@@ -281,9 +281,9 @@ fn Regex::explore(fuel: Nat, reps: List<Nat>, states: List<Regex>, i: Nat) → L
 fn Regex::class_rep(bs: List<Nat>, k: Nat) → Nat { Option::unwrap_or(find(Cons(0, bs), |p: Nat| same(Regex::class(bs, p), k)), 0) }
 
 // Use an out-of-bounds row for a transition the search did not reach.
-fn Regex::row_of(reps: List<Nat>, states: List<Regex>, q: Regex) → RegexRow { MkRegexRow(q, Regex::nullable(q), map(reps, |p: Nat| Option::unwrap_or(Regex::index_in(states, Regex::deriv_simp(q, p)), len(states)))) }
+fn Regex::row_of(reps: List<Nat>, states: List<Regex>, q: Regex) → RegexRow { RegexRow::mk(q, Regex::nullable(q), map(reps, |p: Nat| Option::unwrap_or(Regex::index_in(states, Regex::deriv_simp(q, p)), len(states)))) }
 
-fn Regex::table_of(bs, reps: List<Nat>, states: List<Regex>) → RegexTable { MkRegexTable(bs, map(states, |q: Regex| Regex::row_of(reps, states, q))) }
+fn Regex::table_of(bs, reps: List<Nat>, states: List<Regex>) → RegexTable { RegexTable::mk(bs, map(states, |q: Regex| Regex::row_of(reps, states, q))) }
 
 fn Regex::table_by(r: Regex, fuel: Nat, bs, reps: List<Nat>) → RegexTable { Regex::table_of(bs, reps, Regex::explore(fuel, reps, [Regex::simplify(r)], 0)) }
 

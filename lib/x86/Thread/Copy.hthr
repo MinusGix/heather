@@ -27,7 +27,7 @@ namespace Bytewise {
     // `m` with the `n` bytes from `from` on copied to `to`.
     fn copy(m: Bytewise, to, from: Linear, n: Nat) → Bytewise { |a| if blt(Bits::toNat(a - to), n) { m(from + (a - to)) } else { m(a) } }
 
-    theorem copy_outside(m: Bytewise, to, from: Linear, n: Nat, a: Linear, h: Range::Has(MkRange(to, n), a) → Empty): copy(m, to, from, n)(a) == m(a) {
+    theorem copy_outside(m: Bytewise, to, from: Linear, n: Nat, a: Linear, h: Range::Has(Range::mk(to, n), a) → Empty): copy(m, to, from, n)(a) == m(a) {
         have either: (c: Bool) → blt(Bits::toNat(a - to), n) == c → (if c { m(from + (a - to)) } else { m(a) }) == m(a) = |c| match c {
             true => |e| false_elim(h(le_of_leb(Succ(Bits::toNat(a - to)), n, e))),
             false => |_| Refl()
@@ -35,7 +35,7 @@ namespace Bytewise {
         either(blt(Bits::toNat(a - to), n), Refl())
     }
 
-    theorem copy_inside(m: Bytewise, to, from: Linear, n: Nat, a: Linear, h: Range::Has(MkRange(to, n), a)): copy(m, to, from, n)(a) == m(from + (a - to)) { eq_subst_r(|c: Bool| (if c { m(from + (a - to)) } else { m(a) }) == m(from + (a - to)), flip(leb_true(Succ(Bits::toNat(a - to)), n, h)), Refl()) }
+    theorem copy_inside(m: Bytewise, to, from: Linear, n: Nat, a: Linear, h: Range::Has(Range::mk(to, n), a)): copy(m, to, from, n)(a) == m(from + (a - to)) { eq_subst_r(|c: Bool| (if c { m(from + (a - to)) } else { m(a) }) == m(from + (a - to)), flip(leb_true(Succ(Bits::toNat(a - to)), n, h)), Refl()) }
 
     // Writing one byte is a matter of one address.
     theorem write_here(m: Bytewise, la: Linear, x: Byte): write(m, 1, la, x)(la) == x { chain(flip(one_byte(write(m, 1, la, x), la)), word_written(m, 8, 1, la, x, Refl(), one_fits())) }
@@ -75,11 +75,11 @@ namespace Bytewise {
                 have other: Bits::toNat(a - to) == i → Empty = |q| impossible_ft(chain(flip(e), eq_subst_r(|k: Nat| same(k, i) == true, flip(q), self_nat(i))));
                 have near: (c: Bool) → blt(Bits::toNat(a - to), i) == c → copy(m, to, from, i)(a) == copy(m, to, from, Succ(i))(a) = |c| match c {
                     true => |b| {
-                        have in_: Range::Has(MkRange(to, i), a) = le_of_leb(_, _, b);
+                        have in_: Range::Has(Range::mk(to, i), a) = le_of_leb(_, _, b);
                         chain(copy_inside(m, to, from, i, a, in_), flip(copy_inside(m, to, from, Succ(i), a, one_later(_, i, in_))))
                     },
                     false => |b| {
-                        have out: Range::Has(MkRange(to, i), a) → Empty = |in_| impossible_ft(chain(flip(b), leb_true(_, _, in_)));
+                        have out: Range::Has(Range::mk(to, i), a) → Empty = |in_| impossible_ft(chain(flip(b), leb_true(_, _, in_)));
                         chain(copy_outside(m, to, from, i, a, out), flip(copy_outside(m, to, from, Succ(i), a, |in_| out(last_or_before(_, i, in_, other)))))
                     }
                 };

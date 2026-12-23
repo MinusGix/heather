@@ -137,7 +137,7 @@ namespace Invlpgb {
     fn run(x: Invlpgb, size: Size) → Sem(Unit) {
         let c <- Sem::cpu;
         let r <- Sem::regs;
-        let known = Bits::ofFlags(7, [MkPair(0, CpuModel::has(c, Feature::invlpgbNested)), MkPair(1, r.efer.enhancedTlbi)]);
+        let known = Bits::ofFlags(7, [(0, CpuModel::has(c, Feature::invlpgbNested)), (1, r.efer.enhancedTlbi)]);
         let asids = if r.efer.svme { Bits::toNat(CpuModel::asidCount(c)) } else { 0 };
         <- Fault::gpIf(bne(options(x) & (BitVec::complement(known)), bv(0, 7)) || blt(Bits::field(CpuModel::addressLeaf(c).edx, 0, 16), extraPages(x)));
         <- Sem::when(bne(asid(x), 0), Fault::checkHiddenSvm);

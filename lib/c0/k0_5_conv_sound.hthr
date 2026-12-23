@@ -14,7 +14,7 @@ theorem reserveBytes(d, n, b: Nat): b + n <= d → b <= subN(d, n) {
     }
 }
 
-theorem d_sub_ge_conv(d, locs, base, rem: Nat, h: (base + (8 * locs + 8)) + 384 * rem <= d): And::<8 * locs <= subN(d, 8), base + 384 * rem <= subN(subN(d, 8), 8 * locs)> { MkAnd(reserveBytes(d, 8, 8 * locs, omega()), reserveBytes(subN(d, 8), 8 * locs, base + 384 * rem, reserveBytes(d, 8, (base + 384 * rem) + 8 * locs, omega()))) }
+theorem d_sub_ge_conv(d, locs, base, rem: Nat, h: (base + (8 * locs + 8)) + 384 * rem <= d): And::<8 * locs <= subN(d, 8), base + 384 * rem <= subN(subN(d, 8), 8 * locs)> { ⟨reserveBytes(d, 8, 8 * locs, omega()), reserveBytes(subN(d, 8), 8 * locs, base + 384 * rem, reserveBytes(d, 8, (base + 384 * rem) + 8 * locs, omega()))⟩ }
 
 // Only labelled instructions can shadow an earlier entry point.
 fn asm_back(p: Prog, k: Nat) → Prog {
@@ -110,7 +110,7 @@ theorem hostJoin(k, j: Nat, p: Prog, a, b: Nat, h: Outside(k, p, a, b), g: Outsi
             Start => Refl(),
             Emit(q, l, o) => match l generalizing (h, g) {
                 None => ih(q, h, g),
-                Some(m) => MkAnd(h.left, ih(q, h.right, g)),
+                Some(m) => ⟨h.left, ih(q, h.right, g)⟩,
             },
         },
     }
@@ -128,7 +128,7 @@ theorem hostNarrow(k: Nat, p: Prog, a, b, x, y: Nat, l: a <= x, r: y <= b, h: Ou
                         Inl(low) => Inl(below(Succ(m), a, x, low, l)),
                         Inr(high) => Inr(below(y, b, m, r, high)),
                     };
-                    MkAnd(outside, ih(q, h.right))
+                    ⟨outside, ih(q, h.right)⟩
                 },
             },
         },
@@ -431,14 +431,14 @@ struct HostSpan(q, p: Prog, a, b: Nat) {
 
 fn spanAppend(q, p, r: Prog, a, b: Nat, x: HostSpan(q, p, a, b), y: HostSpan(p, r, a, b)) → HostSpan(q, r, a, b) {
     let h = J(|s: Prog, e: p == s| Outside(y.count, s, a, b), y.out, sym(x.back));
-    MkHostSpan(x.count + y.count, trans(hostBack(x.count, y.count, q), trans(cong_fn(|s: Prog| asm_back(s, y.count), x.back), y.back)), hostJoin(x.count, y.count, q, a, b, x.out, h))
+    HostSpan::mk(x.count + y.count, trans(hostBack(x.count, y.count, q), trans(cong_fn(|s: Prog| asm_back(s, y.count), x.back), y.back)), hostJoin(x.count, y.count, q, a, b, x.out, h))
 }
 
-theorem spanPlain(p: Prog, o: AsmOp, a, b: Nat): HostSpan(Emit(p, None, o), p, a, b) { MkHostSpan(1, Refl(), Refl()) }
+theorem spanPlain(p: Prog, o: AsmOp, a, b: Nat): HostSpan(Emit(p, None, o), p, a, b) { HostSpan::mk(1, Refl(), Refl()) }
 
 theorem hostZero: 0 == 0 = Refl();
 
-theorem spanMark(p: Prog, n, a, b: Nat, h: b <= n): HostSpan(Emit(p, Some(n), Mark), p, a, b) { MkHostSpan(1, Refl(), MkAnd(Inr(h), hostZero)) }
+theorem spanMark(p: Prog, n, a, b: Nat, h: b <= n): HostSpan(Emit(p, Some(n), Mark), p, a, b) { HostSpan::mk(1, Refl(), ⟨Inr(h), hostZero⟩) }
 
 struct HostExtension(r: Compiled, p: Prog, n, a, b: Nat) {
     mono: n <= r.next_lbl,
@@ -447,7 +447,7 @@ struct HostExtension(r: Compiled, p: Prog, n, a, b: Nat) {
 
 fn ExtendsHost(f: Lower) → Sort { Pi(|p: Prog, n, a, b: Nat| b <= n → HostExtension(f(p, n), p, n, a, b)) }
 
-theorem hostEmit(op: AsmOp): ExtendsHost(emitOp(op)) { |p: Prog, n, a, b: Nat, h: b <= n| @MkHostExtension(emitOp(op)(p, n), p, n, a, b, sameLe(n), spanPlain(p, op, a, b)) }
+theorem hostEmit(op: AsmOp): ExtendsHost(emitOp(op)) { |p: Prog, n, a, b: Nat, h: b <= n| @HostExtension::mk(emitOp(op)(p, n), p, n, a, b, sameLe(n), spanPlain(p, op, a, b)) }
 
 theorem hostSeq(l, r: Lower, x: ExtendsHost(l), y: ExtendsHost(r)): ExtendsHost(lowerSeq(l, r)) {
     |p: Prog, n, a, b: Nat, h: b <= n| {
@@ -455,7 +455,7 @@ theorem hostSeq(l, r: Lower, x: ExtendsHost(l), y: ExtendsHost(r)): ExtendsHost(
         let t = r(q.prog, q.next_lbl);
         let u = x(p, n, a, b, h);
         let v = y(q.prog, q.next_lbl, a, b, below(b, n, q.next_lbl, h, u.mono));
-        @MkHostExtension(lowerSeq(l, r)(p, n), p, n, a, b, below(n, q.next_lbl, t.next_lbl, u.mono, v.mono), spanAppend(t.prog, q.prog, p, a, b, v.suffix, u.suffix))
+        @HostExtension::mk(lowerSeq(l, r)(p, n), p, n, a, b, below(n, q.next_lbl, t.next_lbl, u.mono, v.mono), spanAppend(t.prog, q.prog, p, a, b, v.suffix, u.suffix))
     }
 }
 
@@ -473,7 +473,7 @@ theorem hostIf(s: Slot, l, r: Lower, x: ExtendsHost(l), y: ExtendsHost(r)): Exte
         let t1 = spanAppend(j, t.prog, p, a, b, spanPlain(t.prog, JumpLabel(Succ(n)), a, b), t0);
         let t2 = spanAppend(k, j, p, a, b, spanMark(j, n, a, b, h), t1);
         let t3 = spanAppend(z.prog, k, p, a, b, v.suffix, t2);
-        @MkHostExtension(lowerIf(s, l, r)(p, n), p, n, a, b, below(n, m, z.next_lbl, omega(), below(m, t.next_lbl, z.next_lbl, u.mono, v.mono)), spanAppend(Emit(z.prog, Some(Succ(n)), Mark), z.prog, p, a, b, spanMark(z.prog, Succ(n), a, b, omega()), t3))
+        @HostExtension::mk(lowerIf(s, l, r)(p, n), p, n, a, b, below(n, m, z.next_lbl, omega(), below(m, t.next_lbl, z.next_lbl, u.mono, v.mono)), spanAppend(Emit(z.prog, Some(Succ(n)), Mark), z.prog, p, a, b, spanMark(z.prog, Succ(n), a, b, omega()), t3))
     }
 }
 
@@ -488,13 +488,13 @@ theorem hostLoop(s: Slot, l: Lower, x: ExtendsHost(l)): ExtendsHost(lowerWhile(s
         let t0 = spanAppend(t, q, p, a, b, spanPlain(q, BranchZero(s, Succ(n)), a, b), spanMark(p, n, a, b, h));
         let t1 = spanAppend(z.prog, t, p, a, b, u.suffix, t0);
         let t2 = spanAppend(j, z.prog, p, a, b, spanPlain(z.prog, JumpLabel(n), a, b), t1);
-        @MkHostExtension(lowerWhile(s, l)(p, n), p, n, a, b, below(n, m, z.next_lbl, omega(), u.mono), spanAppend(Emit(j, Some(Succ(n)), Mark), j, p, a, b, spanMark(j, Succ(n), a, b, omega()), t2))
+        @HostExtension::mk(lowerWhile(s, l)(p, n), p, n, a, b, below(n, m, z.next_lbl, omega(), u.mono), spanAppend(Emit(j, Some(Succ(n)), Mark), j, p, a, b, spanMark(j, Succ(n), a, b, omega()), t2))
     }
 }
 
 theorem hostCmd(c: Cmd): ExtendsHost(lowerCmd(c)) {
     match c {
-        CNop => |p: Prog, n, a, b: Nat, h: b <= n| @MkHostExtension(lowerCmd(CNop)(p, n), p, n, a, b, sameLe(n), MkHostSpan(0, Refl(), Refl())),
+        CNop => |p: Prog, n, a, b: Nat, h: b <= n| @HostExtension::mk(lowerCmd(CNop)(p, n), p, n, a, b, sameLe(n), HostSpan::mk(0, Refl(), Refl())),
         CSeq(a, b) with (l, r) => hostSeq(lowerCmd(a), lowerCmd(b), l, r),
         CIfNz(s, a, b) with (l, r) => hostIf(s, lowerCmd(a), lowerCmd(b), l, r),
         CWhileNz(s, a) with (body) => hostLoop(s, lowerCmd(a), body),
@@ -529,7 +529,7 @@ struct HostSupply(c: Compiled, base: Nat) {
     valid: base <= c.next_lbl
 }
 
-theorem hostMono(c: Compiled, id, locals: Nat, f: FCmd, base: Nat, h: HostSupply(c, base)): HostSupply(hostNext(c, id, locals, f), base) { @MkHostSupply(hostNext(c, id, locals, f), base, hostMonoLe(c, id, locals, f, base, h.valid)) }
+theorem hostMono(c: Compiled, id, locals: Nat, f: FCmd, base: Nat, h: HostSupply(c, base)): HostSupply(hostNext(c, id, locals, f), base) { @HostSupply::mk(hostNext(c, id, locals, f), base, hostMonoLe(c, id, locals, f, base, h.valid)) }
 
 struct CoreHostView(full: Prog, c: Compiled, base, a, b: Nat) {
     k: Nat,
@@ -549,16 +549,16 @@ theorem hostBodySpan(c: Compiled, id, n: Nat, f: FCmd): HostSpan(hostNext(c, id,
     spanAppend(Emit(q, None, Ret), q, p, 0, c.next_lbl, spanPlain(q, Ret, 0, c.next_lbl), u)
 }
 
-theorem hostPeel(full: Prog, c: Compiled, base, a, b, id, n: Nat, f: FCmd, bb: b <= base, lo: base <= c.next_lbl, v: CoreHostView(full, hostNext(c, id, n, f), base, a, b)): CoreHostView(full, MkCompiled(hostAlloc(c, id, n), c.next_lbl), base, a, b) {
+theorem hostPeel(full: Prog, c: Compiled, base, a, b, id, n: Nat, f: FCmd, bb: b <= base, lo: base <= c.next_lbl, v: CoreHostView(full, hostNext(c, id, n, f), base, a, b)): CoreHostView(full, Compiled::mk(hostAlloc(c, id, n), c.next_lbl), base, a, b) {
     let q = hostNext(c, id, n, f);
     let p = hostAlloc(c, id, n);
     let t = c.next_lbl;
     let u = hostBodySpan(c, id, n, f);
-    let sl = @MkHostSpan(full, q.prog, a, b, v.k, v.at_sub, v.out_lbl);
-    let si = @MkHostSpan(full, q.prog, base, t, v.k, v.at_sub, hostNarrow(v.k, full, base, q.next_lbl, base, t, sameLe(base), hostMonoLe(c, id, n, f, t, sameLe(t)), v.out_int));
-    let l = spanAppend(full, q.prog, p, a, b, sl, @MkHostSpan(q.prog, p, a, b, u.count, u.back, hostNarrow(u.count, q.prog, 0, t, a, b, nn(a), below(b, base, t, bb, lo), u.out)));
-    let i = spanAppend(full, q.prog, p, base, t, si, @MkHostSpan(q.prog, p, base, t, u.count, u.back, hostNarrow(u.count, q.prog, 0, t, base, t, nn(base), sameLe(t), u.out)));
-    @MkCoreHostView(full, MkCompiled(p, t), base, a, b, l.count, l.back, l.out, i.out)
+    let sl = @HostSpan::mk(full, q.prog, a, b, v.k, v.at_sub, v.out_lbl);
+    let si = @HostSpan::mk(full, q.prog, base, t, v.k, v.at_sub, hostNarrow(v.k, full, base, q.next_lbl, base, t, sameLe(base), hostMonoLe(c, id, n, f, t, sameLe(t)), v.out_int));
+    let l = spanAppend(full, q.prog, p, a, b, sl, @HostSpan::mk(q.prog, p, a, b, u.count, u.back, hostNarrow(u.count, q.prog, 0, t, a, b, nn(a), below(b, base, t, bb, lo), u.out)));
+    let i = spanAppend(full, q.prog, p, base, t, si, @HostSpan::mk(q.prog, p, base, t, u.count, u.back, hostNarrow(u.count, q.prog, 0, t, base, t, nn(base), sameLe(t), u.out)));
+    @CoreHostView::mk(full, Compiled::mk(p, t), base, a, b, l.count, l.back, l.out, i.out)
 }
 
 theorem hostWeak(a, b: Nat, h: a < b): a <= b = omega();
@@ -569,11 +569,11 @@ fn host_step_ge(full: Prog, c: Compiled, base, a, b, id, locals: Nat, f: FCmd, i
     let p = hostAlloc(c, id, locals);
     let w = hostPeel(full, c, base, a, b, id, locals, f, bb, lo.valid, v);
     let t = c.next_lbl;
-    let sl = @MkHostSpan(full, p, a, id, w.k, w.at_sub, hostNarrow(w.k, full, a, b, a, id, sameLe(a), hostWeak(id, b, ib), w.out_lbl));
-    let si = @MkHostSpan(full, p, base, t, w.k, w.at_sub, w.out_int);
-    let l = spanAppend(full, p, c.prog, a, id, sl, @MkHostSpan(p, c.prog, a, id, 1, Refl(), MkAnd(Inr(sameLe(id)), hostZero)));
-    let i = spanAppend(full, p, c.prog, base, t, si, @MkHostSpan(p, c.prog, base, t, 1, Refl(), MkAnd(Inl(hostLess(id, b, base, ib, bb)), hostZero)));
-    @MkCoreHostView(full, c, base, a, id, l.count, l.back, l.out, i.out)
+    let sl = @HostSpan::mk(full, p, a, id, w.k, w.at_sub, hostNarrow(w.k, full, a, b, a, id, sameLe(a), hostWeak(id, b, ib), w.out_lbl));
+    let si = @HostSpan::mk(full, p, base, t, w.k, w.at_sub, w.out_int);
+    let l = spanAppend(full, p, c.prog, a, id, sl, @HostSpan::mk(p, c.prog, a, id, 1, Refl(), ⟨Inr(sameLe(id)), hostZero⟩));
+    let i = spanAppend(full, p, c.prog, base, t, si, @HostSpan::mk(p, c.prog, base, t, 1, Refl(), ⟨Inl(hostLess(id, b, base, ib, bb)), hostZero⟩));
+    @CoreHostView::mk(full, c, base, a, id, l.count, l.back, l.out, i.out)
 }
 
 theorem hostSelfStep(p: Prog, id: Nat): (match k0_nat_eqb(id, id) {
@@ -585,7 +585,7 @@ theorem hostSelf(p: Prog, id: Nat, op: AsmOp): labelOffset(Emit(p, Some(id), op)
 
 theorem hostBound(a, b, c: Nat, h: a <= b, g: b < c): a < c = omega();
 
-theorem hostBoundPow(a, b, n: Nat, h: a <= b, g: EntryFits(b, n)): EntryFits(a, n) { @MkEntryFits(a, n, hostBound(a, b, locationLimit(n), h, g.fits)) }
+theorem hostBoundPow(a, b, n: Nat, h: a <= b, g: EntryFits(b, n)): EntryFits(a, n) { @EntryFits::mk(a, n, hostBound(a, b, locationLimit(n), h, g.fits)) }
 
 theorem hostEntry(full, p: Prog, k, id: Nat, op: AsmOp, h: asm_back(full, k) == Emit(p, Some(id), op)): prog_len(p) <= prog_len(full) {
     let le = J(|s: Prog, e: asm_back(full, k) == s| prog_len(s) <= prog_len(full), hostLength(k, full), h);
@@ -605,7 +605,7 @@ fn host_extract_ge(full: Prog, c: Compiled, base, a, b, id, locals, args: Nat, b
     let end = q.next_lbl;
     let u = hostNarrow(v.k, full, base, end, t, end, lo.valid, sameLe(end), v.out_int);
     let z = J(|s: Prog, e: q.prog == s| Outside(2, s, t, end), hostZero, sym(v.at_sub));
-    @MkCoreFnLoc(full, c.prog, id, t, locals, args, body, ret, v.k, below(1, b, t, hostPos(id, b, ib), below(b, base, t, bb, lo.valid)), v.at_sub, hostJoin(v.k, 2, full, t, end, u, z), off, hostBoundPow(prog_len(c.prog), prog_len(full), 31, le, bound))
+    @CoreFnLoc::mk(full, c.prog, id, t, locals, args, body, ret, v.k, below(1, b, t, hostPos(id, b, ib), below(b, base, t, bb, lo.valid)), v.at_sub, hostJoin(v.k, 2, full, t, end, u, z), off, hostBoundPow(prog_len(c.prog), prog_len(full), 31, le, bound))
 }
 
 // Keep the compiler abstract when composing large bodies. Its equation
@@ -615,7 +615,7 @@ struct HostBuilder {
     eq: Pi(|c: Compiled, id, n, k: Nat, b: HCmd, r: HExpr| build(c, id, n, k, b, r) == hostNext(c, id, n, compile_hfn_body(k, b, r))),
 }
 
-fn hostBuilder → HostBuilder { MkHostBuilder(|c: Compiled, id, n, k: Nat, b: HCmd, r: HExpr| hostNext(c, id, n, compile_hfn_body(k, b, r)), |c: Compiled, id, n, k: Nat, b: HCmd, r: HExpr| Refl()) }
+fn hostBuilder → HostBuilder { HostBuilder::mk(|c: Compiled, id, n, k: Nat, b: HCmd, r: HExpr| hostNext(c, id, n, compile_hfn_body(k, b, r)), |c: Compiled, id, n, k: Nat, b: HCmd, r: HExpr| Refl()) }
 
 fn buildMono(m: HostBuilder, c: Compiled, id, n, k: Nat, b: HCmd, r: HExpr, base: Nat, h: HostSupply(c, base)) → HostSupply(m.build(c, id, n, k, b, r), base) {
     let f = compile_hfn_body(k, b, r);
@@ -624,7 +624,7 @@ fn buildMono(m: HostBuilder, c: Compiled, id, n, k: Nat, b: HCmd, r: HExpr, base
 
 fn buildSite(m: HostBuilder, full: Prog, c: Compiled, base, a, hi, id, n, k: Nat, b: HCmd, r: HExpr, bound: EntryFits(prog_len(full), 31), ab: a <= id, ib: id < hi, bb: hi <= base, lo: HostSupply(c, base), v: CoreHostView(full, m.build(c, id, n, k, b, r), base, a, hi)) → CoreFnSite(full, id, n, k, b, r) {
     let u = J(|s: Compiled, h: m.build(c, id, n, k, b, r) == s| CoreHostView(full, s, base, a, hi), v, m.eq(c, id, n, k, b, r));
-    @MkCoreFnSite(full, id, n, k, b, r, c.prog, c.next_lbl, host_extract_ge(full, c, base, a, hi, id, n, k, b, r, bound, ab, ib, bb, lo, u))
+    @CoreFnSite::mk(full, id, n, k, b, r, c.prog, c.next_lbl, host_extract_ge(full, c, base, a, hi, id, n, k, b, r, bound, ab, ib, bb, lo, u))
 }
 
 fn buildStep(m: HostBuilder, full: Prog, c: Compiled, base, a, hi, id, n, k: Nat, b: HCmd, r: HExpr, bound: EntryFits(prog_len(full), 31), ab: a <= id, ib: id < hi, bb: hi <= base, lo: HostSupply(c, base), v: CoreHostView(full, m.build(c, id, n, k, b, r), base, a, hi)) → CoreHostView(full, c, base, a, id) {
@@ -642,14 +642,14 @@ struct ConvAllLocs(full, start: Prog, lo: Nat) {
     loc28: CoreFnSite(full, 28, 12, 3, eq_neutral_hbody, HVar(3)),
     loc29: CoreFnSite(full, 29, 16, 4, eq_neutral_hi_hbody, HVar(4)),
     builder: HostBuilder,
-    prefix21: MkCompiled(loc21.prev, loc21.lo) == MkCompiled(start, lo),
-    prefix22: MkCompiled(loc22.prev, loc22.lo) == builder.build(MkCompiled(loc21.prev, loc21.lo), 21, 11, 3, same_leaf_hbody, HVar(3)),
-    prefix23: MkCompiled(loc23.prev, loc23.lo) == builder.build(MkCompiled(loc22.prev, loc22.lo), 22, 7, 2, delta_head_hbody, HVar(2)),
-    prefix24: MkCompiled(loc24.prev, loc24.lo) == builder.build(MkCompiled(loc23.prev, loc23.lo), 23, 10, 2, unfold_once_hbody, HVar(2)),
-    prefix26: MkCompiled(loc26.prev, loc26.lo) == builder.build(MkCompiled(loc24.prev, loc24.lo), 24, 11, 4, reduce_eq_hbody, HVar(4)),
-    prefix27: MkCompiled(loc27.prev, loc27.lo) == builder.build(MkCompiled(loc26.prev, loc26.lo), 26, 11, 3, is_def_eq_ty_hbody, HVar(3)),
-    prefix28: MkCompiled(loc28.prev, loc28.lo) == builder.build(MkCompiled(loc27.prev, loc27.lo), 27, 12, 4, is_def_eq_hbody, HVar(4)),
-    prefix29: MkCompiled(loc29.prev, loc29.lo) == builder.build(MkCompiled(loc28.prev, loc28.lo), 28, 12, 3, eq_neutral_hbody, HVar(3)),
+    prefix21: Compiled::mk(loc21.prev, loc21.lo) == Compiled::mk(start, lo),
+    prefix22: Compiled::mk(loc22.prev, loc22.lo) == builder.build(Compiled::mk(loc21.prev, loc21.lo), 21, 11, 3, same_leaf_hbody, HVar(3)),
+    prefix23: Compiled::mk(loc23.prev, loc23.lo) == builder.build(Compiled::mk(loc22.prev, loc22.lo), 22, 7, 2, delta_head_hbody, HVar(2)),
+    prefix24: Compiled::mk(loc24.prev, loc24.lo) == builder.build(Compiled::mk(loc23.prev, loc23.lo), 23, 10, 2, unfold_once_hbody, HVar(2)),
+    prefix26: Compiled::mk(loc26.prev, loc26.lo) == builder.build(Compiled::mk(loc24.prev, loc24.lo), 24, 11, 4, reduce_eq_hbody, HVar(4)),
+    prefix27: Compiled::mk(loc27.prev, loc27.lo) == builder.build(Compiled::mk(loc26.prev, loc26.lo), 26, 11, 3, is_def_eq_ty_hbody, HVar(3)),
+    prefix28: Compiled::mk(loc28.prev, loc28.lo) == builder.build(Compiled::mk(loc27.prev, loc27.lo), 27, 12, 4, is_def_eq_hbody, HVar(4)),
+    prefix29: Compiled::mk(loc29.prev, loc29.lo) == builder.build(Compiled::mk(loc28.prev, loc28.lo), 28, 12, 3, eq_neutral_hbody, HVar(3)),
 }
 
 fn convTailProgram(m: HostBuilder, c26: Compiled) → Compiled {
@@ -660,7 +660,7 @@ fn convTailProgram(m: HostBuilder, c26: Compiled) → Compiled {
 }
 
 fn convProgram(m: HostBuilder, start: Prog, lo: Nat) → Compiled {
-    let c21 = MkCompiled(start, lo);
+    let c21 = Compiled::mk(start, lo);
     let c22 = m.build(c21, 21, 11, 3, same_leaf_hbody, HVar(3));
     let c23 = m.build(c22, 22, 7, 2, delta_head_hbody, HVar(2));
     let c24 = m.build(c23, 23, 10, 2, unfold_once_hbody, HVar(2));
@@ -696,10 +696,10 @@ struct ConvTail(m: HostBuilder, full: Prog, lo: Nat, c26: Compiled) {
     loc27: CoreFnSite(full, 27, 12, 4, is_def_eq_hbody, HVar(4)),
     loc28: CoreFnSite(full, 28, 12, 3, eq_neutral_hbody, HVar(3)),
     loc29: CoreFnSite(full, 29, 16, 4, eq_neutral_hi_hbody, HVar(4)),
-    prefix26: MkCompiled(loc26.prev, loc26.lo) == c26,
-    prefix27: MkCompiled(loc27.prev, loc27.lo) == m.build(MkCompiled(loc26.prev, loc26.lo), 26, 11, 3, is_def_eq_ty_hbody, HVar(3)),
-    prefix28: MkCompiled(loc28.prev, loc28.lo) == m.build(MkCompiled(loc27.prev, loc27.lo), 27, 12, 4, is_def_eq_hbody, HVar(4)),
-    prefix29: MkCompiled(loc29.prev, loc29.lo) == m.build(MkCompiled(loc28.prev, loc28.lo), 28, 12, 3, eq_neutral_hbody, HVar(3)),
+    prefix26: Compiled::mk(loc26.prev, loc26.lo) == c26,
+    prefix27: Compiled::mk(loc27.prev, loc27.lo) == m.build(Compiled::mk(loc26.prev, loc26.lo), 26, 11, 3, is_def_eq_ty_hbody, HVar(3)),
+    prefix28: Compiled::mk(loc28.prev, loc28.lo) == m.build(Compiled::mk(loc27.prev, loc27.lo), 27, 12, 4, is_def_eq_hbody, HVar(4)),
+    prefix29: Compiled::mk(loc29.prev, loc29.lo) == m.build(Compiled::mk(loc28.prev, loc28.lo), 28, 12, 3, eq_neutral_hbody, HVar(3)),
 }
 
 fn convTail(m: HostBuilder, full: Prog, lo: Nat, c26: Compiled, bound: EntryFits(prog_len(full), 31), ge: 30 <= lo, le26: HostSupply(c26, lo), v29: CoreHostView(full, convTailProgram(m, c26), lo, 21, 30)) → ConvTail(m, full, lo, c26) {
@@ -717,16 +717,16 @@ fn convTail(m: HostBuilder, full: Prog, lo: Nat, c26: Compiled, bound: EntryFits
     let v26 = buildStep(m, full, c27, lo, 21, 28, 27, 12, 4, is_def_eq_hbody, HVar(4), bound, hostSlack(21, 6), hostSlack(28, 0), below(28, 30, lo, hostSlack(28, 2), ge), le27, v27);
     let loc26 = buildSite(m, full, c26, lo, 21, 27, 26, 11, 3, is_def_eq_ty_hbody, HVar(3), bound, hostSlack(21, 5), hostSlack(27, 0), below(27, 30, lo, hostSlack(27, 3), ge), le26, v26);
     let v24 = buildStep(m, full, c26, lo, 21, 27, 26, 11, 3, is_def_eq_ty_hbody, HVar(3), bound, hostSlack(21, 5), hostSlack(27, 0), below(27, 30, lo, hostSlack(27, 3), ge), le26, v26);
-    @MkConvTail(m, full, lo, c26, v24, loc26, loc27, loc28, loc29, Refl(), Refl(), Refl(), Refl())
+    @ConvTail::mk(m, full, lo, c26, v24, loc26, loc27, loc28, loc29, Refl(), Refl(), Refl(), Refl())
 }
 
-fn convAssemble(m: HostBuilder, full, start: Prog, lo: Nat, loc21: CoreFnSite(full, 21, 11, 3, same_leaf_hbody, HVar(3)), loc22: CoreFnSite(full, 22, 7, 2, delta_head_hbody, HVar(2)), loc23: CoreFnSite(full, 23, 10, 2, unfold_once_hbody, HVar(2)), loc24: CoreFnSite(full, 24, 11, 4, reduce_eq_hbody, HVar(4)), prefix21: MkCompiled(loc21.prev, loc21.lo) == MkCompiled(start, lo), prefix22: MkCompiled(loc22.prev, loc22.lo) == m.build(MkCompiled(loc21.prev, loc21.lo), 21, 11, 3, same_leaf_hbody, HVar(3)), prefix23: MkCompiled(loc23.prev, loc23.lo) == m.build(MkCompiled(loc22.prev, loc22.lo), 22, 7, 2, delta_head_hbody, HVar(2)), prefix24: MkCompiled(loc24.prev, loc24.lo) == m.build(MkCompiled(loc23.prev, loc23.lo), 23, 10, 2, unfold_once_hbody, HVar(2)), tail: ConvTail(m, full, lo, m.build(MkCompiled(loc24.prev, loc24.lo), 24, 11, 4, reduce_eq_hbody, HVar(4)))) → ConvAllLocs(full, start, lo) { @MkConvAllLocs(full, start, lo, loc21, loc22, loc23, loc24, tail.loc26, tail.loc27, tail.loc28, tail.loc29, m, prefix21, prefix22, prefix23, prefix24, tail.prefix26, tail.prefix27, tail.prefix28, tail.prefix29) }
+fn convAssemble(m: HostBuilder, full, start: Prog, lo: Nat, loc21: CoreFnSite(full, 21, 11, 3, same_leaf_hbody, HVar(3)), loc22: CoreFnSite(full, 22, 7, 2, delta_head_hbody, HVar(2)), loc23: CoreFnSite(full, 23, 10, 2, unfold_once_hbody, HVar(2)), loc24: CoreFnSite(full, 24, 11, 4, reduce_eq_hbody, HVar(4)), prefix21: Compiled::mk(loc21.prev, loc21.lo) == Compiled::mk(start, lo), prefix22: Compiled::mk(loc22.prev, loc22.lo) == m.build(Compiled::mk(loc21.prev, loc21.lo), 21, 11, 3, same_leaf_hbody, HVar(3)), prefix23: Compiled::mk(loc23.prev, loc23.lo) == m.build(Compiled::mk(loc22.prev, loc22.lo), 22, 7, 2, delta_head_hbody, HVar(2)), prefix24: Compiled::mk(loc24.prev, loc24.lo) == m.build(Compiled::mk(loc23.prev, loc23.lo), 23, 10, 2, unfold_once_hbody, HVar(2)), tail: ConvTail(m, full, lo, m.build(Compiled::mk(loc24.prev, loc24.lo), 24, 11, 4, reduce_eq_hbody, HVar(4)))) → ConvAllLocs(full, start, lo) { @ConvAllLocs::mk(full, start, lo, loc21, loc22, loc23, loc24, tail.loc26, tail.loc27, tail.loc28, tail.loc29, m, prefix21, prefix22, prefix23, prefix24, tail.prefix26, tail.prefix27, tail.prefix28, tail.prefix29) }
 
 fn convLocations(m: HostBuilder, full, start: Prog, lo: Nat, bound: EntryFits(prog_len(full), 31), pa: ConvAfter(m, full, start, lo)) → ConvAllLocs(full, start, lo) {
     let v29 = pa.view;
     let ge = pa.lo_ge30;
-    let c21 = MkCompiled(start, lo);
-    let le21 = @MkHostSupply(c21, lo, sameLe(lo));
+    let c21 = Compiled::mk(start, lo);
+    let le21 = @HostSupply::mk(c21, lo, sameLe(lo));
     let c22 = m.build(c21, 21, 11, 3, same_leaf_hbody, HVar(3));
     let le22 = buildMono(m, c21, 21, 11, 3, same_leaf_hbody, HVar(3), lo, le21);
     let c23 = m.build(c22, 22, 7, 2, delta_head_hbody, HVar(2));
@@ -744,7 +744,7 @@ fn convLocations(m: HostBuilder, full, start: Prog, lo: Nat, bound: EntryFits(pr
     let loc22 = buildSite(m, full, c22, lo, 21, 23, 22, 7, 2, delta_head_hbody, HVar(2), bound, hostSlack(21, 1), hostSlack(23, 0), below(23, 30, lo, hostSlack(23, 7), ge), le22, v22);
     let v21 = buildStep(m, full, c22, lo, 21, 23, 22, 7, 2, delta_head_hbody, HVar(2), bound, hostSlack(21, 1), hostSlack(23, 0), below(23, 30, lo, hostSlack(23, 7), ge), le22, v22);
     let loc21 = buildSite(m, full, c21, lo, 21, 22, 21, 11, 3, same_leaf_hbody, HVar(3), bound, hostSlack(21, 0), hostSlack(22, 0), below(22, 30, lo, hostSlack(22, 8), ge), le21, v21);
-    let q: c26 == m.build(MkCompiled(loc24.prev, loc24.lo), 24, 11, 4, reduce_eq_hbody, HVar(4)) = Refl();
+    let q: c26 == m.build(Compiled::mk(loc24.prev, loc24.lo), 24, 11, 4, reduce_eq_hbody, HVar(4)) = Refl();
     let last = J(|c: Compiled, u: c26 == c| ConvTail(m, full, lo, c), tail, q);
     convAssemble(m, full, start, lo, loc21, loc22, loc23, loc24, Refl(), Refl(), Refl(), Refl(), last)
 }

@@ -16,7 +16,7 @@ import x86::Std::Nat;
 
 namespace Lease {
     // The lease, with all its bytes seen as `memory` holds them.
-    fn seeing(x: Lease, memory: Contents) → Lease { x with { seen = List::map(|a| MkPair(a, Table::get(memory, a)), List::range'(x.start, x.size)) } }
+    fn seeing(x: Lease, memory: Contents) → Lease { x with { seen = List::map(|a| (a, Table::get(memory, a)), List::range'(x.start, x.size)) } }
 }
 
 namespace VmxRoot {

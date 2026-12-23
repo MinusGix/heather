@@ -127,7 +127,7 @@ namespace Follows {
     theorem again_needs({ own: Rights }, xs, ys: List<Need>, r, w: Need, e: ys == xs, h: Meets(own, append(xs, [r, w]))): Meets(own, append(xs, append([w], append([r], append(ys, [w]))))) {
         let s = each_append(xs, [r, w], h);
         have again: Each(Need::Met(own), append(ys, [w])) = each_join(ys, [w], eq_subst_r(|zs: List<Need>| Each(Need::Met(own), zs), flip(e), s.fst), s.snd.snd);
-        each_join(xs, append([w], append([r], append(ys, [w]))), s.fst, MkPair(s.snd.snd.fst, MkPair(s.snd.fst, again)))
+        each_join(xs, append([w], append([r], append(ys, [w]))), s.fst, (s.snd.snd.fst, (s.snd.fst, again)))
     }
 
     theorem update_mem(cx: Running, sz: Size, a: Address, f: Bits(Size::bits(sz)) → Bits(Size::bits(sz))): Follows(cx, false, true, ReadWrite::loadThenStore(a, f), |_| Act::updateMem(sz, a, f)) {
@@ -159,9 +159,9 @@ namespace Follows {
     // The views from which the instruction may start again include those with the new flags.
     fn Persists(cx: Running, f: Flags) → Sort { (w: View) → cx.again(w) → cx.again(w with { flags = f }) }
 
-    theorem rebuilt<α>({ cx: Running }, { c: Bool }, { o: Outcome<α> }, x: Pair<α, Regs>, { s: Regs }, { m: Bytewise }, g: Good<_>(cx, c, o, x, s, m)): Good<_>(cx, c, o, MkPair(x.fst, x.snd), s, m) {
+    theorem rebuilt<α>({ cx: Running }, { c: Bool }, { o: Outcome<α> }, x: Pair<α, Regs>, { s: Regs }, { m: Bytewise }, g: Good<_>(cx, c, o, x, s, m)): Good<_>(cx, c, o, (x.fst, x.snd), s, m) {
         match x generalizing (g) {
-            MkPair(a, r) => g
+            (a, r) => g
         }
     }
 
@@ -180,7 +180,7 @@ namespace Follows {
             have post: cx.again(c.view with { flags = f }) = eq_subst_r(|f: Flags| cx.again(c.view with { flags = f }), now, keeps(k.fst, c.view, c.post));
             have regs: View::Registers(c.view with { flags = f }, s' with { flags = f }) = registers_at(c.view with { flags = f }, s' with { flags = f }, user_at(s' with { flags = f }, map_eq(|q: Regs| q with { flags = f }, s', Regs::asUser(s'), c.regs.user.switches), c.regs.user.host), c.regs.gpr, Refl(), c.regs.rip, c.regs.kept);
             have again: Ends(cx.again, cx.env.start, s' with { flags = f }, m') = ends_at(cx.again, cx.env.start, s' with { flags = f }, m', c.view with { flags = f }, c.paging, regs, c.mem, post);
-            MkPair(Refl(), Refused(la = refused.la, kind = refused.kind, cause = refused.cause, what = refused.what, may = refused.may, again = again))
+            (Refl(), Refused(la = refused.la, kind = refused.kind, cause = refused.cause, what = refused.what, may = refused.may, again = again))
         };
         have clean: false == false → Clean(cx, s, m) = |_| refused.again;
         have first: Prog::Runs(cx.own, place, |x, s, m| Prog::Runs(cx.own, place, |x, s, m| Prog::Runs(cx.own, place, done, bad, back(x), s, m), bad, keep(x), s, m), bad, flags(cx.env, p), s, m) = Prog::runs_mono(own := cx.own, saved, |e, s', m', k| k, flags(cx.env, p), s, m, h(v with { mem = m }, p, s, m, working_mem(cx, v, p, w, m), |_| Refl(), clean, |_| ()));
@@ -198,11 +198,11 @@ namespace Follows {
                 inl(e) => Sem::bind(first, |_| Sem::raise(α := Unit, e)),
                 inr(y) => Sem::bind(Sem::modifyRegs(|_| y.snd), |_| Sem::pure(y.fst))
             })(cx.env, x.snd);
-            let pack = |x: Pair<Unit, Regs>| Prog::ret(MkPair(MkPair(x.fst, x.snd), x.snd));
+            let pack = |x: Pair<Unit, Regs>| Prog::ret(((x.fst, x.snd), x.snd));
             let drop = |x: Pair<Pair<Unit, Regs>, Regs>| Prog::ret(x.fst);
-            let mark = |x: Sum<Exception, Pair<Unit, Regs>>| Prog::ret(MkPair(x, p));
+            let mark = |x: Sum<Exception, Pair<Unit, Regs>>| Prog::ret((x, p));
             let tree = look(cx.env, p);
-            have looked: Prog::Runs(cx.own, place, |x, s, m| Prog::Runs(cx.own, place, Done, bad, handle(MkPair(Sum::inr(x), p)), s, m), |e, s, m| Prog::Runs(cx.own, place, Done, bad, handle(MkPair(Sum::inl(e), p)), s, m), tree, s, m) = Prog::runs_mono(own := cx.own, |x, s', m', k| (k.fst, rebuilt(x, k.snd)), |e, s', m', k| fault_with_flags(cx, v, flags, g, h, keeps, p, w, s', m', done := Done, e, k), tree, s, m, locate_void(cx, sz, a)(v, p, s, m, w, same, clean, met));
+            have looked: Prog::Runs(cx.own, place, |x, s, m| Prog::Runs(cx.own, place, Done, bad, handle((Sum::inr(x), p)), s, m), |e, s, m| Prog::Runs(cx.own, place, Done, bad, handle((Sum::inl(e), p)), s, m), tree, s, m) = Prog::runs_mono(own := cx.own, |x, s', m', k| (k.fst, rebuilt(x, k.snd)), |e, s', m', k| fault_with_flags(cx, v, flags, g, h, keeps, p, w, s', m', done := Done, e, k), tree, s, m, locate_void(cx, sz, a)(v, p, s, m, w, same, clean, met));
             let next = |x: Pair<Sum<Exception, Pair<Unit, Regs>>, Regs>, s: Regs, m: Bytewise| Prog::Runs(cx.own, place, Done, bad, handle(x), s, m);
             let caught = |x: Sum<Exception, Pair<Unit, Regs>>, s: Regs, m: Bytewise| Prog::Runs(cx.own, place, next, bad, mark(x), s, m);
             let inner = Prog::bind(tree, pack);

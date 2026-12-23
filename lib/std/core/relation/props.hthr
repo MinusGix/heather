@@ -26,20 +26,20 @@ class DecidableRel<A>(R: A → A → Sort) {
 }
 
 // Identity is an equivalence on every carrier. Register it for Nat below.
-fn relid_equivalence<A>() → Equivalence<A>(RelId<A>) { MkEquivalence(MkReflexive(λ x => Refl()), MkSymmetric(λ x y h => rel_symm(h)), MkRelTransitive(λ x y z hxy hyz => rel_comp_eq(hxy, hyz))) }
+fn relid_equivalence<A>() → Equivalence<A>(RelId<A>) { Equivalence::mk(Reflexive::mk(λ x => Refl()), Symmetric::mk(λ x y h => rel_symm(h)), RelTransitive::mk(λ x y z hxy hyz => rel_comp_eq(hxy, hyz))) }
 
 inst fn relid_nat_equivalence() → Equivalence<Nat>(RelId<Nat>) { relid_equivalence<Nat>() }
 
 // A map pulls a relation and its laws back to the domain.
 fn Pullback<A, B>(f: A → B, R: B → B → Sort) → A → A → Sort { λ x y => R(f(x), f(y)) }
 
-fn pullback_reflexive<A, B>(f: A → B, R: B → B → Sort, h: Reflexive<B>(R)) → Reflexive<A>(Pullback<A, B>(f, R)) { MkReflexive(λ x => h.rel_refl(f(x))) }
+fn pullback_reflexive<A, B>(f: A → B, R: B → B → Sort, h: Reflexive<B>(R)) → Reflexive<A>(Pullback<A, B>(f, R)) { Reflexive::mk(λ x => h.rel_refl(f(x))) }
 
-fn pullback_symmetric<A, B>(f: A → B, R: B → B → Sort, h: Symmetric<B>(R)) → Symmetric<A>(Pullback<A, B>(f, R)) { MkSymmetric(λ x y hxy => h.rel_sym(f(x), f(y), hxy)) }
+fn pullback_symmetric<A, B>(f: A → B, R: B → B → Sort, h: Symmetric<B>(R)) → Symmetric<A>(Pullback<A, B>(f, R)) { Symmetric::mk(λ x y hxy => h.rel_sym(f(x), f(y), hxy)) }
 
-fn pullback_transitive<A, B>(f: A → B, R: B → B → Sort, h: RelTransitive<B>(R)) → RelTransitive<A>(Pullback<A, B>(f, R)) { MkRelTransitive(λ x y z hxy hyz => h.rel_trans(f(x), f(y), f(z), hxy, hyz)) }
+fn pullback_transitive<A, B>(f: A → B, R: B → B → Sort, h: RelTransitive<B>(R)) → RelTransitive<A>(Pullback<A, B>(f, R)) { RelTransitive::mk(λ x y z hxy hyz => h.rel_trans(f(x), f(y), f(z), hxy, hyz)) }
 
-fn pullback_equivalence<A, B>(f: A → B, R: B → B → Sort, h: Equivalence<B>(R)) → Equivalence<A>(Pullback<A, B>(f, R)) { MkEquivalence(pullback_reflexive(f, R, h.refl), pullback_symmetric(f, R, h.symm), pullback_transitive(f, R, h.transitive)) }
+fn pullback_equivalence<A, B>(f: A → B, R: B → B → Sort, h: Equivalence<B>(R)) → Equivalence<A>(Pullback<A, B>(f, R)) { Equivalence::mk(pullback_reflexive(f, R, h.refl), pullback_symmetric(f, R, h.symm), pullback_transitive(f, R, h.transitive)) }
 
 // Functions are related when they send related inputs to related outputs.
 // Both input and output carriers may differ between the two functions. Nested
@@ -83,6 +83,6 @@ theorem relation_eq_l<A>(R: A → A → Sort, a, b, c: A, first: a = b, rest: R(
 theorem relation_eq_r<A>(R: A → A → Sort, a, b, c: A, first: R(a, b), rest: b = c): R(a, c) { j(rest, λ y q => R(a, y), first) }
 
 // Equality transports either endpoint of an arbitrary relation.
-fn trans_relid_l<A>(R: A → A → Sort) → Trans<A>(RelId<A>, R, R) { MkTrans(λ x y z first rest => relation_eq_l(R, x, y, z, first, rest)) }
+fn trans_relid_l<A>(R: A → A → Sort) → Trans<A>(RelId<A>, R, R) { Trans::mk(λ x y z first rest => relation_eq_l(R, x, y, z, first, rest)) }
 
-fn trans_relid_r<A>(R: A → A → Sort) → Trans<A>(R, RelId<A>, R) { MkTrans(λ x y z first rest => relation_eq_r(R, x, y, z, first, rest)) }
+fn trans_relid_r<A>(R: A → A → Sort) → Trans<A>(R, RelId<A>, R) { Trans::mk(λ x y z first rest => relation_eq_r(R, x, y, z, first, rest)) }

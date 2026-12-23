@@ -47,7 +47,7 @@ struct Events {
 // Two event sets side by side. A command is one of either; its answers are
 // that side's.
 fn Events::sum(D: Events, E: Events) → Events {
-    MkEvents(Or<D.Cmd, E.Cmd>, λ c => match c {
+    Events::mk(Or<D.Cmd, E.Cmd>, λ c => match c {
         Inl(d) => D.Resp(d),
         Inr(e) => E.Resp(e)
     })
@@ -55,7 +55,7 @@ fn Events::sum(D: Events, E: Events) → Events {
 
 // No commands at all: a tree over these is a computation that only returns,
 // steps or runs out of fuel.
-fn Events::none() → Events { MkEvents(Empty, λ c => false_elim(c)) }
+fn Events::none() → Events { Events::mk(Empty, λ c => false_elim(c)) }
 
 // A container morphism: each command of `E` is sent to a command of `F`, and
 // each answer to the image comes back as an answer to the original. This is
@@ -65,9 +65,9 @@ struct EventMap(E: Events, F: Events) {
     back: (c: E.Cmd) → F.Resp(cmd(c)) → E.Resp(c),
 }
 
-fn EventMap::left(D: Events, E: Events) → EventMap(D, Events::sum(D, E)) { MkEventMap(λ d => Inl(d), λ d a => a) }
+fn EventMap::left(D: Events, E: Events) → EventMap(D, Events::sum(D, E)) { EventMap::mk(λ d => Inl(d), λ d a => a) }
 
-fn EventMap::right(D: Events, E: Events) → EventMap(E, Events::sum(D, E)) { MkEventMap(λ e => Inr(e), λ e a => a) }
+fn EventMap::right(D: Events, E: Events) → EventMap(E, Events::sum(D, E)) { EventMap::mk(λ e => Inr(e), λ e a => a) }
 
 // ---------------------------------------------------------------------------
 // Trees
@@ -236,8 +236,8 @@ fn ITree::Same<R>(E: Events, t: ITree<R>(E), u: ITree<R>(E)) → Sort {
 theorem ITree::same_refl<R>(E: Events, t: ITree<R>(E)): ITree::Same(E, t, t) {
     match t {
         Ret(_) => Refl(),
-        Tau(s) with (rec) => MkSameTau(s, Refl(), rec),
-        Vis(_, k) with (rec) => MkSameVis(k, Refl(), λ a => rec(a)),
+        Tau(s) with (rec) => SameTau::mk(s, Refl(), rec),
+        Vis(_, k) with (rec) => SameVis::mk(k, Refl(), λ a => rec(a)),
         Cut => Refl(),
     }
 }
@@ -251,12 +251,12 @@ theorem ITree::same_sym<R>(E: Events, t: ITree<R>(E), u: ITree<R>(E), h: ITree::
         Tau(s) with (rec) => {
             let g: SameTau<R>(E, u, λ v => ITree::Same(E, s, v)) = h;
             let ih: ITree::Same(E, g.t, s) = rec(g.t, g.sub);
-            tree_subst(tree_flip(g.at), λ y q => ITree::Same(E, y, Tau(s)), MkSameTau(s, Refl(), ih))
+            tree_subst(tree_flip(g.at), λ y q => ITree::Same(E, y, Tau(s)), SameTau::mk(s, Refl(), ih))
         },
         Vis(c, k) with (rec) => {
             let g: SameVis<R>(E, c, u, λ a v => ITree::Same(E, k(a), v)) = h;
             let ih: (a: E.Resp(c)) → ITree::Same(E, g.k(a), k(a)) = λ a => rec(a, g.k(a), g.sub(a));
-            tree_subst(tree_flip(g.at), λ y q => ITree::Same(E, y, Vis(c, k)), MkSameVis(k, Refl(), ih))
+            tree_subst(tree_flip(g.at), λ y q => ITree::Same(E, y, Vis(c, k)), SameVis::mk(k, Refl(), ih))
         },
         Cut => tree_subst(tree_sym<ITree<R>(E)>(u, Cut, h), λ y q => ITree::Same(E, y, Cut), Refl()),
     }
@@ -268,12 +268,12 @@ theorem ITree::same_trans<R>(E: Events, t: ITree<R>(E), u: ITree<R>(E), v: ITree
         Tau(s) with (rec) => {
             let f: SameTau<R>(E, u, λ w => ITree::Same(E, s, w)) = h1;
             let g: SameTau<R>(E, v, λ w => ITree::Same(E, f.t, w)) = tree_subst(f.at, λ y q => ITree::Same(E, y, v), h2);
-            MkSameTau(g.t, g.at, rec(f.t, g.t, f.sub, g.sub))
+            SameTau::mk(g.t, g.at, rec(f.t, g.t, f.sub, g.sub))
         },
         Vis(c, k) with (rec) => {
             let f: SameVis<R>(E, c, u, λ a w => ITree::Same(E, k(a), w)) = h1;
             let g: SameVis<R>(E, c, v, λ a w => ITree::Same(E, f.k(a), w)) = tree_subst(f.at, λ y q => ITree::Same(E, y, v), h2);
-            MkSameVis(g.k, g.at, λ a => rec(a, f.k(a), g.k(a), f.sub(a), g.sub(a)))
+            SameVis::mk(g.k, g.at, λ a => rec(a, f.k(a), g.k(a), f.sub(a), g.sub(a)))
         },
         Cut => tree_subst(h1, λ y q => ITree::Same(E, y, v), h2),
     }
@@ -286,12 +286,12 @@ theorem ITree::same_bind<A, B>(E: Events, t: ITree<A>(E), t2: ITree<A>(E), h: A 
         Tau(s) with (rec) => {
             let g: SameTau<A>(E, t2, λ v => ITree::Same(E, s, v)) = st;
             let ih: ITree::Same(E, ITree::bind(E, s, h), ITree::bind(E, g.t, h2)) = rec(g.t, g.sub);
-            MkSameTau(ITree::bind(E, g.t, h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree::bind(E, y, h2), t2, Tau(g.t), g.at), ih)
+            SameTau::mk(ITree::bind(E, g.t, h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree::bind(E, y, h2), t2, Tau(g.t), g.at), ih)
         },
         Vis(c, k) with (rec) => {
             let g: SameVis<A>(E, c, t2, λ a v => ITree::Same(E, k(a), v)) = st;
             let ih: (a: E.Resp(c)) → ITree::Same(E, ITree::bind(E, k(a), h), ITree::bind(E, g.k(a), h2)) = λ a => rec(a, g.k(a), g.sub(a));
-            MkSameVis(λ a => ITree::bind(E, g.k(a), h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree::bind(E, y, h2), t2, Vis(c, g.k), g.at), ih)
+            SameVis::mk(λ a => ITree::bind(E, g.k(a), h2), tree_cong<ITree<A>(E), ITree<B>(E)>(λ y => ITree::bind(E, y, h2), t2, Vis(c, g.k), g.at), ih)
         },
         Cut => tree_subst(tree_sym<ITree<A>(E)>(t2, Cut, st), λ y q => ITree::bind(E, y, h2) = Cut, Refl()),
     }
@@ -337,8 +337,8 @@ theorem ITree::mrec_pass<R>(D: Events, E: Events, body: (d: D.Cmd) → ITree<D.R
 theorem ITree::bind_ret_r<R>(E: Events, t: ITree<R>(E)): ITree::Same(E, ITree::bind(E, t, λ r => Ret(r)), t) {
     match t {
         Ret(_) => Refl(),
-        Tau(s) with (rec) => MkSameTau(s, Refl(), rec),
-        Vis(_, k) with (rec) => MkSameVis(k, Refl(), λ a => rec(a)),
+        Tau(s) with (rec) => SameTau::mk(s, Refl(), rec),
+        Vis(_, k) with (rec) => SameVis::mk(k, Refl(), λ a => rec(a)),
         Cut => Refl(),
     }
 }
@@ -346,8 +346,8 @@ theorem ITree::bind_ret_r<R>(E: Events, t: ITree<R>(E)): ITree::Same(E, ITree::b
 theorem ITree::bind_assoc<A, B, C>(E: Events, t: ITree<A>(E), f: A → ITree<B>(E), g: B → ITree<C>(E)): ITree::Same(E, ITree::bind(E, ITree::bind(E, t, f), g), ITree::bind(E, t, λ x => ITree::bind(E, f(x), g))) {
     match t {
         Ret(r) => ITree::same_refl(E, ITree::bind(E, f(r), g)),
-        Tau(s) with (rec) => MkSameTau(ITree::bind(E, s, λ x => ITree::bind(E, f(x), g)), Refl(), rec),
-        Vis(_, k) with (rec) => MkSameVis(λ a => ITree::bind(E, k(a), λ x => ITree::bind(E, f(x), g)), Refl(), λ a => rec(a)),
+        Tau(s) with (rec) => SameTau::mk(ITree::bind(E, s, λ x => ITree::bind(E, f(x), g)), Refl(), rec),
+        Vis(_, k) with (rec) => SameVis::mk(λ a => ITree::bind(E, k(a), λ x => ITree::bind(E, f(x), g)), Refl(), λ a => rec(a)),
         Cut => Refl(),
     }
 }
@@ -359,7 +359,7 @@ theorem ITree::map_id<R>(E: Events, t: ITree<R>(E)): ITree::Same(E, ITree::map(E
 theorem ITree::interp_bind<A, B>(E: Events, F: Events, h: (c: E.Cmd) → ITree<E.Resp(c)>(F), t: ITree<A>(E), k: A → ITree<B>(E)): ITree::Same(F, ITree::interp(E, F, h, ITree::bind(E, t, k)), ITree::bind(F, ITree::interp(E, F, h, t), λ r => ITree::interp(E, F, h, k(r)))) {
     match t {
         Ret(r) => ITree::same_refl(F, ITree::interp(E, F, h, k(r))),
-        Tau(s) with (rec) => MkSameTau(ITree::bind(F, ITree::interp(E, F, h, s), λ r => ITree::interp(E, F, h, k(r))), Refl(), rec),
+        Tau(s) with (rec) => SameTau::mk(ITree::bind(F, ITree::interp(E, F, h, s), λ r => ITree::interp(E, F, h, k(r))), Refl(), rec),
         Vis(c, j2) with (rec) => ITree::same_trans(F, ITree::bind(F, h(c), λ a => ITree::interp(E, F, h, ITree::bind(E, j2(a), k))), ITree::bind(F, h(c), λ a => ITree::bind(F, ITree::interp(E, F, h, j2(a)), λ r => ITree::interp(E, F, h, k(r)))), ITree::bind<A, B>(F, ITree::bind<E.Resp(c), A>(F, h(c), λ a => ITree::interp(E, F, h, j2(a))), λ r => ITree::interp(E, F, h, k(r))), ITree::same_bind(F, h(c), h(c), λ a => ITree::interp(E, F, h, ITree::bind(E, j2(a), k)), λ a => ITree::bind(F, ITree::interp(E, F, h, j2(a)), λ r => ITree::interp(E, F, h, k(r))), ITree::same_refl(F, h(c)), λ a => rec(a)), ITree::same_sym(F, ITree::bind<A, B>(F, ITree::bind<E.Resp(c), A>(F, h(c), λ a => ITree::interp(E, F, h, j2(a))), λ r => ITree::interp(E, F, h, k(r))), ITree::bind(F, h(c), λ a => ITree::bind(F, ITree::interp(E, F, h, j2(a)), λ r => ITree::interp(E, F, h, k(r)))), ITree::bind_assoc(F, h(c), λ a => ITree::interp(E, F, h, j2(a)), λ r => ITree::interp(E, F, h, k(r))))),
         Cut => Refl(),
     }

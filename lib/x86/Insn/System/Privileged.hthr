@@ -79,7 +79,7 @@ namespace Privileged {
         let wide <- if Regs::in64BitMode(r) { Sem::pure(true) } else { Sem::showsIf(Choice::lldtLtrReadTwoEntries, r.efer.lma) };
         let pair <- Order::inTurn(Choice::systemChecksReorder, lowerHalf(wide), if wide { upperHalf } else { Sem::pure(Descriptor(bits = bv(0, 64))) });
         let table: SystemTable = SystemTable(base = (pair.snd.bits << 32) | Descriptor::segment(pair.fst, s).base, limit = Descriptor::limit(pair.fst));
-        Sem::pure(MkPair(SystemSegment(selector = s, table = table, accessRights = Bits::slice(pair.fst.bits, 40, 16)), Descriptor::systemSize(pair.fst)))
+        Sem::pure((SystemSegment(selector = s, table = table, accessRights = Bits::slice(pair.fst.bits, 40, 16)), Descriptor::systemSize(pair.fst)))
     }
 
     fn execLldt(s: Selector) → Sem(Unit) {
@@ -130,7 +130,7 @@ namespace Privileged {
         match y {
             cr3 => {
                 let whole = (<- Sem::regs).cr4.pcide && (<- Sem::quirk(Quirk::narrowCr3MoveKeeps));
-                Sem::pure((<- readNative(src)) | ((<- Registers::gpr(src)) & Bits::ofFlags(64, [MkPair(63, whole)])))
+                Sem::pure((<- readNative(src)) | ((<- Registers::gpr(src)) & Bits::ofFlags(64, [(63, whole)])))
             },
             _ => readNative(src)
         }

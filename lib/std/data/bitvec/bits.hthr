@@ -274,15 +274,15 @@ theorem flag_weight(p: Nat): mul(p, 1) == p { nchain(mul_comm(p, 1), mul_left_on
 
 theorem carry_threshold(z, v, p: Nat, a: z < p, b: Bool): z + mul(p, of_bit(b)) == v → Iff::<b == true, p <= v> {
     match b {
-        false => λ h => MkIff::<false == true, p <= v>(λ q => impossible_ft(q), λ q => false_elim(carry_clear(z, v, mul(p, 0), p, h, a, mul_zero(p), q))),
-        true => λ h => MkIff::<true == true, p <= v>(λ q => carry_set(z, v, mul(p, 1), p, h, flag_weight(p)), λ q => Refl()),
+        false => λ h => Iff::mk::<false == true, p <= v>(λ q => impossible_ft(q), λ q => false_elim(carry_clear(z, v, mul(p, 0), p, h, a, mul_zero(p), q))),
+        true => λ h => Iff::mk::<true == true, p <= v>(λ q => carry_set(z, v, mul(p, 1), p, h, flag_weight(p)), λ q => Refl()),
     }
 }
 
 theorem borrow_threshold(z, x, v, p: Nat, a: z < p, b: Bool): z + v == x + mul(p, of_bit(b)) → Iff::<b == true, x < v> {
     match b {
-        false => λ h => MkIff::<false == true, x < v>(λ q => impossible_ft(q), λ q => false_elim(borrow_clear(z, x, v, mul(p, 0), h, mul_zero(p), q))),
-        true => λ h => MkIff::<true == true, x < v>(λ q => borrow_set(z, x, v, mul(p, 1), p, h, a, flag_weight(p)), λ q => Refl()),
+        false => λ h => Iff::mk::<false == true, x < v>(λ q => impossible_ft(q), λ q => false_elim(borrow_clear(z, x, v, mul(p, 0), h, mul_zero(p), q))),
+        true => λ h => Iff::mk::<true == true, x < v>(λ q => borrow_set(z, x, v, mul(p, 1), p, h, a, flag_weight(p)), λ q => Refl()),
     }
 }
 

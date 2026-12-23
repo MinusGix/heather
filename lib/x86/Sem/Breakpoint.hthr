@@ -73,7 +73,7 @@ namespace Breakpoint {
         }, Debug::watching(d, w)))
     }
 
-    fn hitsAt(bs: List<Breakpoint>, addresses: List<Bits(64)>) → Bits(4) { Bits::ofFlags(4, List::map(|b| MkPair(b.index, List::any(addresses, covers(b))), bs)) }
+    fn hitsAt(bs: List<Breakpoint>, addresses: List<Bits(64)>) → Bits(4) { Bits::ofFlags(4, List::map(|b| (b.index, List::any(addresses, covers(b))), bs)) }
 }
 
 // The breakpoints on each kind of access.
@@ -115,7 +115,7 @@ namespace AccessLog {
 
     fn after(w: AccessLog, x: ActiveBreakpoints, q: Req, u: Req::Ans(q)) → AccessLog {
         match (q, u) {
-            (translate(la, _), ok(a)) => w with { translated = Cons(MkPair(la, a), w.translated), near = w.near || List::any(x.stores, |b| Breakpoint::near(b, la)) },
+            (translate(la, _), ok(a)) => w with { translated = Cons((la, a), w.translated), near = w.near || List::any(x.stores, |b| Breakpoint::near(b, la)) },
             (load(loc), _) => access(w, x.loads, loc),
             (rmw(_, loc, _), _) => access(w, x.stores, loc),
             (store(_, bytes), _) => access(w, x.stores, Bytes::loc(bytes)),
@@ -158,7 +158,7 @@ namespace AccessLog {
 namespace Prog {
     fn watching<α>(x: ActiveBreakpoints, w: AccessLog, z: Prog<α>) → Prog<Pair<α, AccessLog>> {
         match z {
-            ret(a) => Prog::ret(MkPair(a, w)),
+            ret(a) => Prog::ret((a, w)),
             exit(e) => Prog::exit(e),
             ask(choice(d), k) => Prog::bind(AccessLog::shows(w, d), |a| watching(x, w, k(a))),
             ask(q, k) => Prog::ask(q, |a| watching(x, AccessLog::after(w, x, q, a), k(a)))
@@ -179,7 +179,7 @@ namespace Breakpoint {
         let ports = if r.cr4.de { Nil } else { Debug::watching(r.debug, BreakpointKind::port) };
         <- Sem::whenShownIf(Choice::longCodeBreakpoint, ! List::isEmpty(long), Sem::stuck(Unmodelled::system));
         <- Sem::whenShownIf(Choice::disabledPortBreakpoint, ! List::isEmpty(ports), Sem::stuck(Unmodelled::system));
-        let doubtful = hits & Bits::ofFlags(4, List::map(|i| MkPair(i, true), append(long, ports)));
+        let doubtful = hits & Bits::ofFlags(4, List::map(|i| (i, true), append(long, ports)));
         if beq(doubtful, bv(0, 4)) { Sem::pure(hits) } else { Sem::pure(hits & (BitVec::complement(doubtful & (<- Sem::anyBits(4))))) }
     }
 

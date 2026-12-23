@@ -131,7 +131,7 @@ record Fair(n: Nat, state: Nat → X86Machine(n), label: Nat → Label(n)) {
     executes: (i: Fin(n)) → Often(|u| Sum<Status::runnable(Table::get(state(u).processors, i).status) == false, Sigma(|e: ProcessorEvent| Pair<label(u) == Label::processor(i, e), ProcessorEvent::executes(e) == true>)>),
     // The oldest `ordered` entry leaves, or there is none.
     drains: (a: Agent<Fin(n)>) → Often(|u| Memory::ordered(state(u + 1).mem, a) == List::drop(1, Memory::ordered(state(u).mem, a))),
-    receives: (i: Fin(n), m: ApicSignal) → Often(|u| Sum<¬(Member<_>(MkPair(i, m), state(u).platform.inFlight)), label(u) == Label::processor(i, ProcessorEvent::receive(m))>),
+    receives: (i: Fin(n), m: ApicSignal) → Often(|u| Sum<¬(Member<_>((i, m), state(u).platform.inFlight)), label(u) == Label::processor(i, ProcessorEvent::receive(m))>),
     shootdowns: (x: PendingShootdown(n)) → Often(|u| Sum<¬(Member<_>(x, state(u).platform.shootdowns)), label(u) == Label::shootdown(x)>),
     ticks: (i: Fin(n)) → Often(|u| label(u) == Label::tick(i)),
     timers: (i: Fin(n), which: TimerKind) → Often(|u| label(u) == Label::timer(i, which)),

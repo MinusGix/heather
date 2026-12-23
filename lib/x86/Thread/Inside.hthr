@@ -53,7 +53,7 @@ namespace Within {
     theorem each<A>(P, P': A → Sort, f: (x: A) → P(x) → P'(x), xs: List<A>, h: Each(P, xs)): Each(P', xs) {
         match xs generalizing (h) {
             Nil => (),
-            Cons(x, rest) => MkPair(f(x, h.fst), each(P, P', f, rest, h.snd))
+            Cons(x, rest) => (f(x, h.fst), each(P, P', f, rest, h.snd))
         }
     }
 
@@ -85,12 +85,12 @@ namespace Prog {
             ask(q, k) with (rec) => match q generalizing (k, rec, h) {
                 any(bound) => |n, le| rec(n, r, m, kept, h(n, le)),
                 choice(_) => |b| rec(b, r, m, kept, h(b)),
-                translate(la, acc) => MkPair(MkPair(h.fst.fst, Within::permits(sub, acc.kind, la, h.fst.snd)), MkPair(rec(_, r, m, kept, h.snd.fst), |c| rec(_, r, m, kept, h.snd.snd(c)))),
-                fetch(loc) => (h.fst, MkPair(MkPair(h.snd.fst.fst, Within::each(|x: Pair<Linear, Byte>| own.code(x.fst) == Some(x.snd), |x: Pair<Linear, Byte>| all.code(x.fst) == Some(x.snd), |x, c| sub.code(x.fst, x.snd, c), h.fst, h.snd.fst.snd)), rec(_, r, m, kept, h.snd.snd))),
-                load(loc) => (h.fst, MkPair(MkPair(h.snd.fst.fst, Within::each(Rights::Readable(own), Rights::Readable(all), Within::readable(sub), h.fst, h.snd.fst.snd)), rec(_, r, m, kept, h.snd.snd))),
-                store(kind, bytes) => (h.fst, MkPair(MkPair(h.snd.fst.fst, Within::each(|x: Pair<Linear, Byte>| own.writes(x.fst) == true, |x: Pair<Linear, Byte>| all.writes(x.fst) == true, |x, w| sub.writes(x.fst, w), h.fst, h.snd.fst.snd)), rec(_, r, _, Within::stored(own, start, h.fst, m, h.snd.fst.snd, kept), h.snd.snd))),
-                persist(f) => MkPair(h.fst, rec(_, f(r), m, kept, h.snd)),
-                fence(f) => MkPair(h.fst, rec(_, r, m, kept, h.snd)),
+                translate(la, acc) => ((h.fst.fst, Within::permits(sub, acc.kind, la, h.fst.snd)), (rec(_, r, m, kept, h.snd.fst), |c| rec(_, r, m, kept, h.snd.snd(c)))),
+                fetch(loc) => (h.fst, ((h.snd.fst.fst, Within::each(|x: Pair<Linear, Byte>| own.code(x.fst) == Some(x.snd), |x: Pair<Linear, Byte>| all.code(x.fst) == Some(x.snd), |x, c| sub.code(x.fst, x.snd, c), h.fst, h.snd.fst.snd)), rec(_, r, m, kept, h.snd.snd))),
+                load(loc) => (h.fst, ((h.snd.fst.fst, Within::each(Rights::Readable(own), Rights::Readable(all), Within::readable(sub), h.fst, h.snd.fst.snd)), rec(_, r, m, kept, h.snd.snd))),
+                store(kind, bytes) => (h.fst, ((h.snd.fst.fst, Within::each(|x: Pair<Linear, Byte>| own.writes(x.fst) == true, |x: Pair<Linear, Byte>| all.writes(x.fst) == true, |x, w| sub.writes(x.fst, w), h.fst, h.snd.fst.snd)), rec(_, r, _, Within::stored(own, start, h.fst, m, h.snd.fst.snd, kept), h.snd.snd))),
+                persist(f) => (h.fst, rec(_, f(r), m, kept, h.snd)),
+                fence(f) => (h.fst, rec(_, r, m, kept, h.snd)),
                 _ => h
             }
         }
@@ -98,7 +98,7 @@ namespace Prog {
 }
 
 namespace Ends {
-    theorem also(K, L: Views, start, r: Regs, m: Bytewise, h: Ends(K, start, r, m), l: L(h.view)): Ends(|w| Pair<K(w), L(w)>, start, r, m) { MkEnds(view = h.view, paging = h.paging, regs = h.regs, mem = h.mem, post = MkPair(h.post, l)) }
+    theorem also(K, L: Views, start, r: Regs, m: Bytewise, h: Ends(K, start, r, m), l: L(h.view)): Ends(|w| Pair<K(w), L(w)>, start, r, m) { Ends::mk(view = h.view, paging = h.paging, regs = h.regs, mem = h.mem, post = (h.post, l)) }
 }
 
 namespace Eventually {
@@ -107,8 +107,8 @@ namespace Eventually {
 
     theorem inside'({ own, all: Rights }, sub: Rights::Within(own, all), { Q: Views }, start: Bytewise, { v: View }, h: Eventually(own, Q, v), kept: Rights::Untouched(own, start, v.mem)): Eventually(all, Keeping(own, start, Q), v) {
         match h generalizing (kept) {
-            now(v, holds) => Eventually::now(v, MkPair(holds, kept)),
-            step(v, I, K, here, steps, _) with (rec) => Eventually::step(v, Keeping(own, start, I), Keeping(own, start, K), MkPair(here, kept), |w, h| |cpu, f, r, regs| Prog::runs_inside(own := own, all := all, sub, start, |r', _, m, kept, e| { Ends::also(K, |w| Rights::Untouched(own, start, w.mem), r, r', m, e, |a, closed| chain(flip(e.mem(a)), kept(a, closed))) }, |e, r', m, kept, x| MkRefused(la = x.la, kind = x.kind, cause = x.cause, what = x.what, may = Within::permits(sub, x.kind, x.la, x.may), again = Ends::also(I, |w| Rights::Untouched(own, start, w.mem), r, r', m, x.again, |a, closed| chain(flip(x.again.mem(a)), kept(a, closed)))), _, r, w.mem, h.snd, steps(w, h.fst, cpu, f, r, regs)), |w, h| rec(w, h.fst, h.snd))
+            now(v, holds) => Eventually::now(v, (holds, kept)),
+            step(v, I, K, here, steps, _) with (rec) => Eventually::step(v, Keeping(own, start, I), Keeping(own, start, K), (here, kept), |w, h| |cpu, f, r, regs| Prog::runs_inside(own := own, all := all, sub, start, |r', _, m, kept, e| { Ends::also(K, |w| Rights::Untouched(own, start, w.mem), r, r', m, e, |a, closed| chain(flip(e.mem(a)), kept(a, closed))) }, |e, r', m, kept, x| Refused::mk(la = x.la, kind = x.kind, cause = x.cause, what = x.what, may = Within::permits(sub, x.kind, x.la, x.may), again = Ends::also(I, |w| Rights::Untouched(own, start, w.mem), r, r', m, x.again, |a, closed| chain(flip(x.again.mem(a)), kept(a, closed)))), _, r, w.mem, h.snd, steps(w, h.fst, cpu, f, r, regs)), |w, h| rec(w, h.fst, h.snd))
         }
     }
 

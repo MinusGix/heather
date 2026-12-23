@@ -183,7 +183,7 @@ namespace ShadowFrame {
     fn shadowToResume(old: Regs) → Sem(Pair<Bits(64), Bits(64)>) {
         let r <- Sem::regs;
         <- Sem::raiseIf(Regs::shadowActive(old) && bne(Bits::toNat(old.ssp) % 8, 0), Exception::controlProtection(ControlFault::farReturn));
-        if Regs::inUserMode(r) && (! Regs::inUserMode(old)) { Sem::pure(MkPair((<- savedSsp(Segment::ring3)), old.ssp)) } else { Sem::pure(MkPair((<- Sem::withRegs((<- leavingState(old)), popShadowFrame(r, bv(0, 48)))), (<- pastFrame(old)))) }
+        if Regs::inUserMode(r) && (! Regs::inUserMode(old)) { Sem::pure(((<- savedSsp(Segment::ring3)), old.ssp)) } else { Sem::pure(((<- Sem::withRegs((<- leavingState(old)), popShadowFrame(r, bv(0, 48)))), (<- pastFrame(old)))) }
     }
 }
 
@@ -231,7 +231,7 @@ namespace ShadowFrame {
         let active = Regs::shadowActive(r);
         <- Fault::mayGpIf((! active) && Regs::sspTooHigh(r with { cpl = Segment::ring3 }) && (<- Sem::quirk(Quirk::narrowCetDiffers)));
         Sem::when(Regs::shadowActive(old) || active, {
-            let x <- Order::orLoad(|_| shadowToResume(old), MkPair(0, early));
+            let x <- Order::orLoad(|_| shadowToResume(old), (0, early));
             <- Sem::when(active, resumeShadowAt(kind, x.fst));
             Sem::when(Regs::shadowActive(old), { releaseShadow((<- leavingState(old)), kind, x.fst, x.snd) })
         })

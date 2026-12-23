@@ -59,21 +59,21 @@ namespace Native {
         }
     }
 
-    fn no_constants(ts: Scope()) → Constants(ts) { MkConstants(none_known(ts.size), MkSquash(none_size(ts.size))) }
+    fn no_constants(ts: Scope()) → Constants(ts) { Constants::mk(none_known(ts.size), Squash::mk(none_size(ts.size))) }
 
     // ## A new value
-    fn learned(ts: Scope(), t: Ty, k: Constants(ts), v: Option<Value>) → Constants(Table::push(ts, t)) { MkConstants(Table::push(k.vals, v), squash_map(k.size, |h: k.vals.size == ts.size| mapped(|n: Nat| n + 1, h))) }
+    fn learned(ts: Scope(), t: Ty, k: Constants(ts), v: Option<Value>) → Constants(Table::push(ts, t)) { Constants::mk(Table::push(k.vals, v), squash_map(k.size, |h: k.vals.size == ts.size| mapped(|n: Nat| n + 1, h))) }
 
     theorem constants_size(ts: Scope(), k: Constants(ts)): k.vals.size == ts.size { found_nat(_, _, k.size) }
 
-    theorem learned_right(ts: Scope(), t: Ty, k: Constants(ts), e: Env(ts), h: Constant(ts, k, e), v: Option<Value>, x: Val(t), new: IsConstant(Some(v), Some(MkValue(t, x)))): Constant(Table::push(ts, t), learned(ts, t, k, v), push(e, x)) {
+    theorem learned_right(ts: Scope(), t: Ty, k: Constants(ts), e: Env(ts), h: Constant(ts, k, e), v: Option<Value>, x: Val(t), new: IsConstant(Some(v), Some(Value::mk(t, x)))): Constant(Table::push(ts, t), learned(ts, t, k, v), push(e, x)) {
         let sizes = chain(constants_size(ts, k), flip(env_size(e)));
         |n| match below_or_ge(n, ts.size + 1) {
             Inr(over) => carry(|o: Option<Option<Value>>| IsConstant(o, Table::get(push(e, x).vals, n)), None, _, flip(Table::get_above(Table::push(k.vals, v), n, carry(|m: Nat| m + 1 <= n, ts.size, k.vals.size, flip(constants_size(ts, k)), over))), ()),
             Inl(low) => match split(n, ts.size, low) {
                 before(low) => {
                     let old = flip(Table::get_older(k.vals, v, n, carry(|m: Nat| n < m, ts.size, k.vals.size, flip(constants_size(ts, k)), low)));
-                    let was = flip(Table::get_older(e.vals, MkValue(t, x), n, carry(|m: Nat| n < m, ts.size, e.vals.size, flip(env_size(e)), low)));
+                    let was = flip(Table::get_older(e.vals, Value::mk(t, x), n, carry(|m: Nat| n < m, ts.size, e.vals.size, flip(env_size(e)), low)));
                     carry(|o: Option<Option<Value>>| IsConstant(o, Table::get(push(e, x).vals, n)), _, _, old, carry(|o: Option<Value>| IsConstant(Table::get(k.vals, n), o), _, _, was, h(n)))
                 },
                 last(p) => {
@@ -123,12 +123,12 @@ namespace Native {
             None => None,
             Some(v) => match q {
                 None => None,
-                Some(w) => Some(MkPair(v, w))
+                Some(w) => Some((v, w))
             }
         }
     }
 
-    theorem agrees_pair<A, B>(p: Option<A>, q: Option<B>, a: A, b: B): Agrees(p, a) → Agrees(q, b) → Agrees::<Pair<A, B>>(pair_of(p, q), MkPair(a, b)) {
+    theorem agrees_pair<A, B>(p: Option<A>, q: Option<B>, a: A, b: B): Agrees(p, a) → Agrees(q, b) → Agrees::<Pair<A, B>>(pair_of(p, q), (a, b)) {
         match p {
             None => |_, _| (),
             Some(v) => match q {
@@ -161,18 +161,18 @@ namespace Native {
 
     fn literal_of(t: Ty) → (v: Val(t)) → Literal(t, v) {
         match t {
-            word(w) => |v| Literal::literal(Op::word(w, v), |ts| (), Refl(), |ts, e| MkPair((), Refl())),
-            bit => |v| Literal::literal(Op::flag(v), |ts| (), Refl(), |ts, e| MkPair((), Refl())),
+            word(w) => |v| Literal::literal(Op::word(w, v), |ts| (), Refl(), |ts, e| ((), Refl())),
+            bit => |v| Literal::literal(Op::flag(v), |ts| (), Refl(), |ts, e| ((), Refl())),
             buffer(_) => |v| Literal::no_literal
         }
     }
 
-    fn unchanged(ts: Scope(), Known: Env(ts) → Sort, o: Op, xs: Places(ts, takes(o))) → Better(ts, Known, o, xs) { Better::make(o, xs, Refl(), |e, _, fine| MkPair(fine, Refl())) }
+    fn unchanged(ts: Scope(), Known: Env(ts) → Sort, o: Op, xs: Places(ts, takes(o))) → Better(ts, Known, o, xs) { Better::make(o, xs, Refl(), |e, _, fine| (fine, Refl())) }
 
     fn folded(ts: Scope(), Known: Env(ts) → Sort, o: Op, xs: Places(ts, takes(o)), vs: Vals(takes(o)), right: (e: Env(ts)) → Known(e) → read(takes(o), e)(xs) == vs, l: Literal(gives(o), compute(o)(vs))) → Better(ts, Known, o, xs) {
         match l {
             no_literal => unchanged(ts, Known, o, xs),
-            literal(p, args, same, gives_) => Better::make(p, args(ts), same, |e, h, _| MkPair(gives_(ts, e).fst, chain(gives_(ts, e).snd, mapped(compute(o), flip(right(e, h))))))
+            literal(p, args, same, gives_) => Better::make(p, args(ts), same, |e, h, _| (gives_(ts, e).fst, chain(gives_(ts, e).snd, mapped(compute(o), flip(right(e, h))))))
         }
     }
 
@@ -186,21 +186,21 @@ namespace Native {
     fn result_of(o: Op, vs: Option<Vals(takes(o))>) → Option<Value> {
         match vs {
             None => None,
-            Some(vs) => Some(MkValue(gives(o), compute(o)(vs)))
+            Some(vs) => Some(Value::mk(gives(o), compute(o)(vs)))
         }
     }
 
-    theorem result_right(o: Op, vs: Option<Vals(takes(o))>, w: Vals(takes(o))): Agrees(vs, w) → IsConstant(Some(result_of(o, vs)), Some(MkValue(gives(o), compute(o)(w)))) {
+    theorem result_right(o: Op, vs: Option<Vals(takes(o))>, w: Vals(takes(o))): Agrees(vs, w) → IsConstant(Some(result_of(o, vs)), Some(Value::mk(gives(o), compute(o)(w)))) {
         match vs {
             None => |_| (),
-            Some(vs) => |h| mapped(|w: Vals(takes(o))| Some(MkValue(gives(o), compute(o)(w))), h)
+            Some(vs) => |h| mapped(|w: Vals(takes(o))| Some(Value::mk(gives(o), compute(o)(w))), h)
         }
     }
 
     // ## After a test
-    fn told(ts: Scope(), x: Place(ts, Ty::bit), b: Bool, k: Constants(ts)) → Constants(ts) { MkConstants(Table::put(k.vals, x.n, Some(MkValue(Ty::bit, b))), k.size) }
+    fn told(ts: Scope(), x: Place(ts, Ty::bit), b: Bool, k: Constants(ts)) → Constants(ts) { Constants::mk(Table::put(k.vals, x.n, Some(Value::mk(Ty::bit, b))), k.size) }
 
-    theorem held_bit(o: Option<Value>, t: Ty, v: Val(t)): val_of(o, t) == Some(v) → o == Some(MkValue(t, v)) {
+    theorem held_bit(o: Option<Value>, t: Ty, v: Val(t)): val_of(o, t) == Some(v) → o == Some(Value::mk(t, v)) {
         match o {
             None => |p| Option::none_ne_some(v, p, _),
             Some(w) => |p| mapped(|w: Value| Some(w), held_value(w, t, v, p))
@@ -210,11 +210,11 @@ namespace Native {
     theorem told_right(ts: Scope(), x: Place(ts, Ty::bit), b: Bool, k: Constants(ts), e: Env(ts), p: look(e, x) == b, h: Constant(ts, k, e)): Constant(ts, told(ts, x, b, k), e) {
         |n| match eq_dec(x.n, n) {
             Inl(q) => {
-                let put = flip(chain(mapped(Table::get(told(ts, x, b, k).vals), flip(q)), Table::get_put(k.vals, x.n, Some(MkValue(Ty::bit, b)), carry(|m: Nat| x.n < m, ts.size, k.vals.size, flip(constants_size(ts, k)), place_below(x)))));
+                let put = flip(chain(mapped(Table::get(told(ts, x, b, k).vals), flip(q)), Table::get_put(k.vals, x.n, Some(Value::mk(Ty::bit, b)), carry(|m: Nat| x.n < m, ts.size, k.vals.size, flip(constants_size(ts, k)), place_below(x)))));
                 let held = chain(mapped(Table::get(e.vals), flip(q)), held_bit(Table::get(e.vals, x.n), Ty::bit, b, chain(look_held(e, x), mapped(|b: Bool| Some(b), p))));
                 carry(|o: Option<Option<Value>>| IsConstant(o, Table::get(e.vals, n)), _, _, put, held)
             },
-            Inr(no) => carry(|o: Option<Option<Value>>| IsConstant(o, Table::get(e.vals, n)), _, _, flip(Table::get_put_other(k.vals, x.n, Some(MkValue(Ty::bit, b)), n, carry(|m: Nat| x.n < m, ts.size, k.vals.size, flip(constants_size(ts, k)), place_below(x)), no)), h(n))
+            Inr(no) => carry(|o: Option<Option<Value>>| IsConstant(o, Table::get(e.vals, n)), _, _, flip(Table::get_put_other(k.vals, x.n, Some(Value::mk(Ty::bit, b)), n, carry(|m: Nat| x.n < m, ts.size, k.vals.size, flip(constants_size(ts, k)), place_below(x)), no)), h(n))
         }
     }
 

@@ -21,9 +21,9 @@ namespace Buffer {
 
     fn get<A>(n: Nat, b: Buffer(A, n), i: Nat, h: i < n) → A { at(b.items, i, within(n, b, i, h)) }
 
-    fn set<A>(n: Nat, b: Buffer(A, n), i: Nat, v: A, h: i < n) → Buffer(A, n) { MkBuffer(put_at(b.items, i, v, within(n, b, i, h)), kept(n, b, i, v, h)) }
+    fn set<A>(n: Nat, b: Buffer(A, n), i: Nat, v: A, h: i < n) → Buffer(A, n) { Buffer::mk(put_at(b.items, i, v, within(n, b, i, h)), kept(n, b, i, v, h)) }
 
-    inst fn index<A: Sort, I: Sort>(implicit n: Nat, inst p: Operator::Position<I>) → Operator::Index<Buffer(A, n), I, A> { Operator::MkIndex(λ b i => p.position(i) < n, λ b i h => get(n, b, p.position(i), h)) }
+    inst fn index<A: Sort, I: Sort>(implicit n: Nat, inst p: Operator::Position<I>) → Operator::Index<Buffer(A, n), I, A> { Operator::Index::mk(λ b i => p.position(i) < n, λ b i h => get(n, b, p.position(i), h)) }
 
-    inst fn store<A: Sort, I: Sort>(implicit n: Nat, inst p: Operator::Position<I>) → Operator::Store<Buffer(A, n), I, A> { Operator::MkStore(λ b i => p.position(i) < n, λ b i v h => set(n, b, p.position(i), v, h)) }
+    inst fn store<A: Sort, I: Sort>(implicit n: Nat, inst p: Operator::Position<I>) → Operator::Store<Buffer(A, n), I, A> { Operator::Store::mk(λ b i => p.position(i) < n, λ b i v h => set(n, b, p.position(i), v, h)) }
 }

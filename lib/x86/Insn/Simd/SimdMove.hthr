@@ -200,7 +200,7 @@ namespace SimdMove {
             extractps(_, dst, src, index) => { GprMem::write(Size::b32, dst, Lanes::laneAt(32, Bits::toNat(index), (<- VecOperand::readVec(128, src)))) },
             insertps(v, srcIndex, dstIndex, zeroed) => {
                 let x <- Merged::withLane(v, Bits::toNat(dstIndex), (<- VecMem::readLane(Size::b32, Bits::toNat(srcIndex), Merged::src(v))));
-                VecOperand::writeLanes(shape, Merged::dst(v), Lanes::setLanes(x, List::map(|i| MkPair(i, bv(0, 32)), Bits::onePositions(zeroed))))
+                VecOperand::writeLanes(shape, Merged::dst(v), Lanes::setLanes(x, List::map(|i| (i, bv(0, 32)), Bits::onePositions(zeroed))))
             },
             vinsert(lane, block, v, index) => Operands::run(Packed::operands(VecMem::source, Lane32Up::size(lane), v), |s: VecShape::Shape| Shape::noFaultSuppression(s) with { length = VexLength::length(block) }, |_, _, left, x| Lanes::setLaneAt(Bits::toNat(index), left, Bits::zext(Length::bits(VexLength::length(block)), x))),
             vextract(_, block, v, index) => { VecDest::writeCheckingAll(shape, Lanes::laneAt(Length::bits(VexLength::length(block)), Bits::toNat(index), (<- VecOperand::readVec(Shape::bits(shape), VecDest::src(v)))), v) },

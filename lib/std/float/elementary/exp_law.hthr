@@ -3,7 +3,7 @@ import self::core;
 // Antidiagonal of the Cauchy product.
 fn exp_prod_term(a, b: Rat, n: Nat) → Rat { rat_sum(Succ(n), |i: Nat| rmul(series_term(exp_series(a), i), series_term(exp_series(b), sub(n, i)))) }
 
-fn series_drop(s: Series, j: Nat) → Series { MkSeries(series_term(s, j), |k: Nat| s.ratio(k + j), s.start, |k: Nat, h: s.start <= k| s.small(k + j, le_trans(s.start, k, k + j, h, le_add_l(k, j)))) }
+fn series_drop(s: Series, j: Nat) → Series { Series::mk(series_term(s, j), |k: Nat| s.ratio(k + j), s.start, |k: Nat, h: s.start <= k| s.small(k + j, le_trans(s.start, k, k + j, h, le_add_l(k, j)))) }
 
 theorem series_drop_term(s: Series, j, n: Nat): rSame(series_term(series_drop(s, j), n), series_term(s, n + j)) {
     match n {

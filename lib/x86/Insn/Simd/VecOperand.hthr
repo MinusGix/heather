@@ -150,7 +150,7 @@ namespace VecOperand {
     fn writeLanes({ n: Nat }, s: VecShape::Shape, dst: VReg, x: Bits(n)) → Sem(Unit) {
         let rest <- inactiveLanes(n, dst, s.masking);
         let lanes <- VecMemory::activeWithin(s, n);
-        let merged = Lanes::setLanes(rest, List::map(|i| MkPair(i, Bits::lane(x, Size::bits(s.lane), i)), lanes));
+        let merged = Lanes::setLanes(rest, List::map(|i| (i, Bits::lane(x, Size::bits(s.lane), i)), lanes));
         writeVec(s.encoding, dst, Bits::zext(max(n, 128), merged))
     }
 
@@ -172,7 +172,7 @@ namespace VecDest {
 }
 
 namespace VecOperand {
-    fn writeBits(s: VecShape::Shape, dst: KReg, bit: Nat → Bool) → Sem(Unit) { VecMemory::writeMask(dst, Bits::ofFlags(64, List::map(|i| MkPair(i, bit(i)), (<- VecMemory::activeLanes(s))))) }
+    fn writeBits(s: VecShape::Shape, dst: KReg, bit: Nat → Bool) → Sem(Unit) { VecMemory::writeMask(dst, Bits::ofFlags(64, List::map(|i| (i, bit(i)), (<- VecMemory::activeLanes(s))))) }
 }
 
 // A function of the old destination and the two sources, at any vector width.
@@ -189,7 +189,7 @@ namespace Operands {
 }
 
 namespace VecOperand {
-    fn readPair(s: VecShape::Shape, left: VReg, right: VecSource) → Sem(Pair<Bits(Shape::bits(s)), Bits(Shape::bits(s))>) { Sem::pure(MkPair((<- readVec(Shape::bits(s), left)), (<- readSource(s, Shape::bits(s), right)))) }
+    fn readPair(s: VecShape::Shape, left: VReg, right: VecSource) → Sem(Pair<Bits(Shape::bits(s)), Bits(Shape::bits(s))>) { Sem::pure(((<- readVec(Shape::bits(s), left)), (<- readSource(s, Shape::bits(s), right)))) }
 
     // An SSE instruction that uses only the low half of its memory operand may read no more, yet
     // check the range of the whole.

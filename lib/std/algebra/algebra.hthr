@@ -37,19 +37,19 @@ class Cmp<A: Sort>: Sort(1) {
 
 fn Cmp::Le<A>(d: Cmp<A>, x, y: A) → Sort { d.le(x, y) }
 
-inst fn algebra_default_nat() → Default<Nat> { MkDefault(0) }
+inst fn algebra_default_nat() → Default<Nat> { Default::mk(0) }
 
-inst fn default_bool() → Default<Bool> { MkDefault(false) }
+inst fn default_bool() → Default<Bool> { Default::mk(false) }
 
-inst fn default_list<A>() → Default<List<A>> { MkDefault(Nil) }
+inst fn default_list<A>() → Default<List<A>> { Default::mk(Nil) }
 
-inst fn default_option<A>() → Default<Option<A>> { MkDefault(None) }
+inst fn default_option<A>() → Default<Option<A>> { Default::mk(None) }
 
-inst fn numeral_nat() → Numeral<Nat> { MkNumeral(λ n => n) }
+inst fn numeral_nat() → Numeral<Nat> { Numeral::mk(λ n => n) }
 
-inst fn cmp_nat_order() → Cmp<Nat> { MkCmp(Le, le_refl, le_decb, leb, λ x y => MkAnd(leb_reflects(x, y).yes, leb_reflects(x, y).no)) }
+inst fn cmp_nat_order() → Cmp<Nat> { Cmp::mk(Le, le_refl, le_decb, leb, λ x y => ⟨leb_reflects(x, y).yes, leb_reflects(x, y).no⟩) }
 
-inst fn cmp_bool_order() → Cmp<Bool> { MkCmp(Bool::Le, Bool::le_refl, Bool::le_dec, Bool::leb, Bool::leb_reflects) }
+inst fn cmp_bool_order() → Cmp<Bool> { Cmp::mk(Bool::Le, Bool::le_refl, Bool::le_dec, Bool::leb, Bool::leb_reflects) }
 
 fn max_of<A>(d: Cmp<A>, x, y: A) → A { or_pick(d.le_dec(x, y), x, y) }
 
@@ -59,11 +59,11 @@ theorem max_of_self<A>(d: Cmp<A>, x: A): max_of(d, x, x) == x = max_of_le(d, x, 
 
 fn or_default<A>(inst d: Default<A>, o: Option<A>) → A { Option::unwrap_or(o, d.default) }
 
-fn identity_monoid<A>(op: A → A → A, e: A, assoc: (x, y, z: A) → op(op(x, y), z) == op(x, op(y, z)), left: (x: A) → op(e, x) == x, right: (x: A) → op(x, e) == x) → Monoid<A>(op) { MkMonoid(MkMonoidRel(λ x => Refl(), sym<A>, trans<A>, binary(op), assoc, e, left, right)) }
+fn identity_monoid<A>(op: A → A → A, e: A, assoc: (x, y, z: A) → op(op(x, y), z) == op(x, op(y, z)), left: (x: A) → op(e, x) == x, right: (x: A) → op(x, e) == x) → Monoid<A>(op) { Monoid::mk(MonoidRel::mk(λ x => Refl(), sym<A>, trans<A>, binary(op), assoc, e, left, right)) }
 
 fn identity_comm_monoid<A>(op: A → A → A, e: A, assoc: (x, y, z: A) → op(op(x, y), z) == op(x, op(y, z)), left: (x: A) → op(e, x) == x, comm: (x, y: A) → op(x, y) == op(y, x)) → CommMonoid<A>(op) {
     let m = identity_monoid(op, e, assoc, left, λ x => trans(op(x, e), op(e, x), x, comm(x, e), left(x)));
-    MkCommMonoid(MkCommMonoidRel(m.laws, comm))
+    CommMonoid::mk(CommMonoidRel::mk(m.laws, comm))
 }
 
 inst fn add_comm_monoid() → CommMonoid<Nat>(add) { identity_comm_monoid(add, 0, add_assoc, add_left_zero, add_comm) }
@@ -77,18 +77,18 @@ inst fn bool_and_comm_monoid() → CommMonoid<Bool>(Bool::and) { identity_comm_m
 inst fn bool_or_comm_monoid() → CommMonoid<Bool>(Bool::or) { identity_comm_monoid(Bool::or, false, Bool::or_assoc, Bool::or_false_l, Bool::or_comm) }
 
 // Project parent dictionaries without selecting a default operation.
-inst fn comm_as_monoid<A>(implicit op: A → A → A, inst d: CommMonoid<A>(op)) → Monoid<A>(op) { MkMonoid(d.laws.monoid) }
+inst fn comm_as_monoid<A>(implicit op: A → A → A, inst d: CommMonoid<A>(op)) → Monoid<A>(op) { Monoid::mk(d.laws.monoid) }
 
-inst fn group_as_monoid<A>(implicit op: A → A → A, inst d: Group<A>(op)) → Monoid<A>(op) { MkMonoid(d.laws.monoid) }
+inst fn group_as_monoid<A>(implicit op: A → A → A, inst d: Group<A>(op)) → Monoid<A>(op) { Monoid::mk(d.laws.monoid) }
 
 inst fn monoid_as_semigroup<A>(implicit op: A → A → A, inst d: Monoid<A>(op)) → Semigroup<A>(op) {
     let m = d.laws;
-    MkSemigroup(MkSemigroupRel(Equivalence { rel_refl: m.refl, rel_sym: m.sym, rel_trans: m.trans }, m.cong, m.assoc))
+    Semigroup::mk(SemigroupRel::mk(Equivalence { rel_refl: m.refl, rel_sym: m.sym, rel_trans: m.trans }, m.cong, m.assoc))
 }
 
 fn mconcat<A>(op: A → A → A, m: Monoid<A>(op), xs: List<A>) → A { MonoidRel::fold(RelId<A>, op, m.laws, xs) }
 
-fn monoid_list_alg<A>(op: A → A → A, m: Monoid<A>(op)) → ListAlg<A, A> { MkListAlg(m.laws.unit, op) }
+fn monoid_list_alg<A>(op: A → A → A, m: Monoid<A>(op)) → ListAlg<A, A> { ListAlg::mk(m.laws.unit, op) }
 
 theorem list_fold_monoid<A>(op: A → A → A, m: Monoid<A>(op), xs: List<A>): list_fold(monoid_list_alg(op, m), xs) == mconcat(op, m, xs) {
     match xs {

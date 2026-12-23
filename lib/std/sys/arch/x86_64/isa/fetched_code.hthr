@@ -52,7 +52,7 @@ fn EmittedExecutes<M>(data: ByteReadAccess<M>, emitted: EmittedInstruction, befo
     }
 }
 
-fn FetchedStep<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, before, after: MachineState<M>) → Sort { Exists<EmittedInstruction>(λ emitted => And::<X86FetchedFrom<M>(fetch, before.memory, MkX86InstructionBytes(before.rip, emitted_bytes(emitted))), EmittedExecutes(data, emitted, before, after)>) }
+fn FetchedStep<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, before, after: MachineState<M>) → Sort { Exists<EmittedInstruction>(λ emitted => And::<X86FetchedFrom<M>(fetch, before.memory, X86InstructionBytes::mk(before.rip, emitted_bytes(emitted))), EmittedExecutes(data, emitted, before, after)>) }
 
 fn FetchedRuns<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, n: Nat) → MachineState<M> → MachineState<M> → Sort { StarN(|before, after: MachineState<M>| FetchedStep(fetch, data, before, after), n) }
 

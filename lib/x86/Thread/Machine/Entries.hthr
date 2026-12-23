@@ -25,22 +25,22 @@ theorem same_differs({ n: Nat }, { x, y: Bits(n) }, h: x == y): bne(x, y) == fal
 fn Bytes::run(a: PAddr, vs: List<Byte>) → Bytes {
     match vs {
         Nil => Nil,
-        Cons(v, rest) => Cons(MkPair(a, v), run(Succ(a), rest))
+        Cons(v, rest) => Cons((a, v), run(Succ(a), rest))
     }
 }
 
 namespace Bytes {
-    theorem in_run({ x: PAddr }, { b: Byte }, a: PAddr, vs: List<Byte>, h: Member<_>(MkPair(x, b), run(a, vs))): Pair<Le(a, x), Lt(x, a + List::length(vs))> {
+    theorem in_run({ x: PAddr }, { b: Byte }, a: PAddr, vs: List<Byte>, h: Member<_>((x, b), run(a, vs))): Pair<Le(a, x), Lt(x, a + List::length(vs))> {
         match vs generalizing (a, h) {
             Nil => Member::none(h),
             Cons(v, rest) => match Member::cases(h) {
                 Inl(here) => {
                     have at_a: x == a = same_image(|z| z.fst, here);
-                    MkPair(eq_subst_l(|x: PAddr| Le(a, x), at_a, le_refl(a)), eq_subst_l(|x: PAddr| Lt(x, a + Succ(List::length(rest))), at_a, run_first(a, List::length(rest))))
+                    (eq_subst_l(|x: PAddr| Le(a, x), at_a, le_refl(a)), eq_subst_l(|x: PAddr| Lt(x, a + Succ(List::length(rest))), at_a, run_first(a, List::length(rest))))
                 },
                 Inr(h) => {
                     let w = in_run(Succ(a), rest, h);
-                    MkPair(after_one(w.fst), run_later(w.snd))
+                    (after_one(w.fst), run_later(w.snd))
                 }
             }
         }
@@ -82,7 +82,7 @@ theorem same_reads(m, m': Contents, a: PAddr, n: Nat, h: (x: PAddr) → Le(a, x)
 }
 
 // The bytes of an access to an entry, and of the event that marks one, are a run.
-theorem placed_run(f: Nat → Byte, a, k, n: Nat): List::map(|x| MkPair(x.fst, f(x.snd)), List::zipIdxFrom(List::range'(a, n), k)) == Bytes::run(a, List::map(f, List::range'(k, n))) {
+theorem placed_run(f: Nat → Byte, a, k, n: Nat): List::map(|x| (x.fst, f(x.snd)), List::zipIdxFrom(List::range'(a, n), k)) == Bytes::run(a, List::map(f, List::range'(k, n))) {
     match n generalizing (a, k) {
         Zero => Refl(),
         Succ(n) => same_cons(Refl(), placed_run(f, Succ(a), Succ(k), n))

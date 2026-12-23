@@ -84,7 +84,7 @@ theorem readable_cons_fetch<M>(access: X86FetchAccess<M>, memory: M, byte: BitVe
     match rest {
         Nil => λ ih start h => fetch_one_byte(access, memory, start, byte, h.left, h.right.left),
         Cons(next, remaining) => λ ih start h => match h.right.right {
-            MkAnd(clear, reads) => fetch_more_bytes(access, memory, start, byte, len(remaining), Cons(next, remaining), h.left, h.right.left, clear, ih(advance_rip(start, 1), reads)),
+            ⟨clear, reads⟩ => fetch_more_bytes(access, memory, start, byte, len(remaining), Cons(next, remaining), h.left, h.right.left, clear, ih(advance_rip(start, 1), reads)),
         },
     }
 }
@@ -98,9 +98,9 @@ theorem readable_bytes_fetch<M>(access: X86FetchAccess<M>, memory: M, bytes: Lis
 
 theorem fetched_result<M>(access: X86FetchAccess<M>, memory: M, span: X86InstructionBytes, certificate: X86FetchedFrom<M>(access, memory, span)): fetch_instruction_bytes(access, memory, len(span.bytes), span.start) == FetchedBytes(span.bytes) { readable_bytes_fetch(access, memory, span.bytes, span.start, certificate.reads) }
 
-theorem fetched_bytes_same_length<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), left, right: List<BitVec(8)>, left_read: X86FetchedFrom<M>(access, memory, MkX86InstructionBytes(start, left)), right_read: X86FetchedFrom<M>(access, memory, MkX86InstructionBytes(start, right)), length: len(left) == len(right)): left == right {
-    let first := fetched_result(access, memory, MkX86InstructionBytes(start, left), left_read);
-    let second := fetched_result(access, memory, MkX86InstructionBytes(start, right), right_read);
+theorem fetched_bytes_same_length<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), left, right: List<BitVec(8)>, left_read: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, left)), right_read: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, right)), length: len(left) == len(right)): left == right {
+    let first := fetched_result(access, memory, X86InstructionBytes::mk(start, left), left_read);
+    let second := fetched_result(access, memory, X86InstructionBytes::mk(start, right), right_read);
     let same := chain(flip(first), chain(cong_fn(|n: Nat| fetch_instruction_bytes(access, memory, n, start), length), second));
     Option::some_inj(left, right, cong_fn(|result: InstructionFetch| match result {
         FetchedBytes(bytes) => Some(bytes),

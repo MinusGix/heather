@@ -195,7 +195,7 @@ namespace Walk {
 namespace MemEvent {
     fn moved(f: PAddr → PAddr, e: MemEvent) → MemEvent {
         match e {
-            walkRead(faults, bytes) => MemEvent::walkRead(faults, List::map(|x| MkPair(f(x.fst), x.snd), bytes)),
+            walkRead(faults, bytes) => MemEvent::walkRead(faults, List::map(|x| (f(x.fst), x.snd), bytes)),
             walkUpdate(changes) => MemEvent::walkUpdate(List::map(|x: ByteUpdate| x with { addr = f(x.addr) }, changes)),
             _ => e
         }

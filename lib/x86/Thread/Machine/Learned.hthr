@@ -36,7 +36,7 @@ import x86::Thread::View;
 theorem same_key<A>({ n: Nat }, t: Table<Agent<Fin(n)>, A>, a: Agent<Fin(n)>, q: A): Table::get(Table::set(t, a, q), a) == q { eq_subst_l(|b: Bool| (if b { q } else { Table::get(t, a) }) == q, Agent::self(a), Refl()) }
 
 namespace Holding {
-    theorem holds_same(m, m': Contents, bytes: Bytes, same: (x: PAddr, b: Byte) → Member<_>(MkPair(x, b), bytes) → Table::get(m', x) == Table::get(m, x), h: Contents::holds(m, bytes) == true): Contents::holds(m', bytes) == true {
+    theorem holds_same(m, m': Contents, bytes: Bytes, same: (x: PAddr, b: Byte) → Member<_>((x, b), bytes) → Table::get(m', x) == Table::get(m, x), h: Contents::holds(m, bytes) == true): Contents::holds(m', bytes) == true {
         match bytes generalizing (same, h) {
             Nil => Refl(),
             Cons(x, rest) => both_true(eq_subst_l(|b: Byte| beq(b, x.snd) == true, same(x.fst, x.snd, Member::here(rest, pair_parts(x))), and_left(h)), holds_same(m, m', rest, |y, b, held| same(y, b, Member::tail(x, rest, held)), and_right(h)))
@@ -67,19 +67,19 @@ namespace Holding {
     // A new copy of code is right.
     theorem copied({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), a: PAddr): Holding(_, own, f, t, j, Memory::addPrefetched(m, Agent::processor(j), a), mem) {
         let me = Agent::processor(j);
-        let below = List::map(|k| MkPair(a - 1 - k, Table::get(Memory::view(m, me), a - 1 - k)), List::range(a % 8));
+        let below = List::map(|k| (a - 1 - k, Table::get(Memory::view(m, me), a - 1 - k)), List::range(a % 8));
         let streamed = Memory::unsettled(m, me, [a]);
         let x = Prefetched(addr = a, val = Table::get(Memory::codeView(m, me), a), below = below, rewritten = streamed, missed = false, streamed = streamed);
         dropped(h, Cons(x, Table::get(m.prefetched, me)), |y, a', b, la, c, held, byte, code, here| match Member::cases(held) {
             Inr(old) => h.copies(y, a', b, la, c, old, byte, code, here),
-            Inl(new) => match Member::cases(eq_subst_r(|y: Prefetched| Member<_>(MkPair(a', b), Prefetched::bytes(y)), new, byte)) {
+            Inl(new) => match Member::cases(eq_subst_r(|y: Prefetched| Member<_>((a', b), Prefetched::bytes(y)), new, byte)) {
                 Inl(first) => {
                     have at_a: a' == a = same_image(|z: Pair<PAddr, Byte>| z.fst, first);
                     have val: b == Table::get(Memory::codeView(m, me), a) = same_image(|z: Pair<PAddr, Byte>| z.snd, first);
                     chain(val, chain(same_image(Table::get(Memory::codeView(m, me)), flip(chain(here, at_a))), code_view(h, la, c, code)))
                 },
                 Inr(rest) => {
-                    let w = Member::of_map(|k: Nat| MkPair(a - 1 - k, Table::get(Memory::view(m, me), a - 1 - k)), List::range(a % 8), rest);
+                    let w = Member::of_map(|k: Nat| (a - 1 - k, Table::get(Memory::view(m, me), a - 1 - k)), List::range(a % 8), rest);
                     have at_k: a' == a - 1 - w.from = same_image(|z: Pair<PAddr, Byte>| z.fst, w.is);
                     have val: b == Table::get(Memory::view(m, me), a - 1 - w.from) = same_image(|z: Pair<PAddr, Byte>| z.snd, w.is);
                     chain(val, chain(same_image(Table::get(Memory::view(m, me)), flip(chain(here, at_k))), h.code(la, c, code)))
@@ -118,7 +118,7 @@ namespace Holding {
     theorem learned({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, p: Profile, placed: Placed(own, f, t), h: Holding(_, own, f, t, j, m, mem), e: MemEvent, s: Memory::Serve<_>(p, m, Agent::processor(j), e, m')): Learned(_, own, f, t, j, m, mem, e, m') {
         let me = Agent::processor(j);
         match s {
-            load(_, _, current) => MkPair(h, current),
+            load(_, _, current) => (h, current),
             store(kind, bytes) => |s, plain, at, may| eq_subst_l(|kind: StoreKind| Holding(_, own, f, t, j, Memory::noteWrites(Memory::enqueue(m, me, BufferEntry::write(kind, bytes)), me, kind, Bytes::loc(bytes)), Stored::after(s, mem)), plain, eq_subst_l(|bytes: Bytes| Holding(_, own, f, t, j, Memory::noteWrites(Memory::enqueue(m, me, BufferEntry::write(StoreKind::plain, bytes)), me, StoreKind::plain, Bytes::loc(bytes)), Stored::after(s, mem)), at, stores(placed, h, s, may))),
             rmw(_, _, _, _) => (),
             buffered(k) => |is| other_fence(Fence::buffered(k), Refl(), is),
@@ -136,14 +136,14 @@ namespace Holding {
                 Inr(kept) => no_failure(h, s, code, |x| x.streamed, kept)
             }),
             prefetch(a) => copied(h, a),
-            walkRead(_, bytes, current) => MkPair(h, |a, x, e, at, says| view_entry(h, a, x, e, says, eq_subst_r(|bytes: Bytes| Contents::holds(Memory::view(m, me), bytes) == true, at, current))),
-            walkReadPastBuffer(_, bytes, _, current) => MkPair(h, |a, x, e, at, says| read_entry(h, a, x, e, says, eq_subst_r(|bytes: Bytes| Contents::holds(m.contents, bytes) == true, at, current))),
+            walkRead(_, bytes, current) => (h, |a, x, e, at, says| view_entry(h, a, x, e, says, eq_subst_r(|bytes: Bytes| Contents::holds(Memory::view(m, me), bytes) == true, at, current))),
+            walkReadPastBuffer(_, bytes, _, current) => (h, |a, x, e, at, says| read_entry(h, a, x, e, says, eq_subst_r(|bytes: Bytes| Contents::holds(m.contents, bytes) == true, at, current))),
             walkUpdate(changes, _, current) => |a, old, new, e, at, says, flags| {
                 have new_run: Address::newBytes(changes) == Bytes::run(a, bytesOf(new)) = chain(same_image(Address::newBytes, at), mark_bytes(a, old, new));
                 have old_run: Address::oldBytes(changes) == Bytes::run(a, bytesOf(old)) = chain(same_image(Address::oldBytes, at), marked_bytes(a, old, new));
                 have found: Contents::holds(m.contents, Bytes::run(a, bytesOf(old))) == true = eq_subst_r(|b: Bytes| Contents::holds(m.contents, b) == true, old_run, current);
                 have change: Change(own, f, t, m.contents, Contents::write(m.contents, Address::newBytes(changes))) = eq_subst_l(|b: Bytes| Change(own, f, t, m.contents, Contents::write(m.contents, b)), new_run, Change::mark(placed, m.contents, a, (e, says), old, new, flags, found));
-                MkPair(landed(h, false, Address::newBytes(changes), change), read_entry(h, a, old, e, says, found))
+                (landed(h, false, Address::newBytes(changes), change), read_entry(h, a, old, e, says, found))
             }
         }
     }

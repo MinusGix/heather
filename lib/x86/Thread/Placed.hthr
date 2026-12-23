@@ -87,7 +87,7 @@ namespace Code {
         match rest generalizing (h, right, met) {
             Nil => met.fst,
             Cons(l, more) => match l generalizing (h, right) {
-                MkAsmLine(bytes, i) => match bytes generalizing (h, right) {
+                AsmLine::mk(bytes, i) => match bytes generalizing (h, right) {
                     Nil => false_elim(no_index(0, right.fst.some)),
                     Cons(b, _) => sound.low(la, Inr((b, h.fst.fst)))
                 }

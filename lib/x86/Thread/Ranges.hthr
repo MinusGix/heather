@@ -47,7 +47,7 @@ namespace Range {
 
     fn Inside(r, s: Range) → Sort { (a: Linear) → Has(r, a) → Has(s, a) }
 
-    theorem at(la: Linear, n, j: Nat, h: Lt(j, n)): Has(MkRange(la, n), la + bv(j, 64)) {
+    theorem at(la: Linear, n, j: Nat, h: Lt(j, n)): Has(Range::mk(la, n), la + bv(j, 64)) {
         have is: (la + bv(j, 64)) - la == bv(j, 64) = chain(map_eq(|x: Linear| x - la, _, _, BitVec::add_comm(la, bv(j, 64))), BitVec::add_sub_cancel(bv(j, 64), la));
         eq_subst_r(|x: Linear| Lt(Bits::toNat(x), n), flip(is), at_most_below(_, j, n, Bits::at_most(j), h))
     }
@@ -64,9 +64,9 @@ namespace Range {
     theorem swap(r, s: Range, h: Apart(r, s)): Apart(s, r) { |a, x, y| h(a, y, x) }
 
     // `m` bytes, `k` into a range of `n`.
-    theorem part(la: Linear, n, k, m: Nat, h: Le(k + m, n)): Inside(MkRange(la + bv(k, 64), m), MkRange(la, n)) { |a, x| eq_subst_r(|b: Linear| Has(MkRange(la, n), b), chain(flip(Linear::plus_plus(la, k, _)), Linear::reach(la + bv(k, 64), a)), at(la, n, k + Bits::toNat(a - (la + bv(k, 64))), piece_below(k, _, m, n, x, h))) }
+    theorem part(la: Linear, n, k, m: Nat, h: Le(k + m, n)): Inside(Range::mk(la + bv(k, 64), m), Range::mk(la, n)) { |a, x| eq_subst_r(|b: Linear| Has(Range::mk(la, n), b), chain(flip(Linear::plus_plus(la, k, _)), Linear::reach(la + bv(k, 64), a)), at(la, n, k + Bits::toNat(a - (la + bv(k, 64))), piece_below(k, _, m, n, x, h))) }
 
-    theorem byte(la: Linear, n, i: Nat, h: Lt(i, n)): Inside(MkRange(la + bv(i, 64), 1), MkRange(la, n)) { part(la, n, i, 1, next_at_most(i, n, h)) }
+    theorem byte(la: Linear, n, i: Nat, h: Lt(i, n)): Inside(Range::mk(la + bv(i, 64), 1), Range::mk(la, n)) { part(la, n, i, 1, next_at_most(i, n, h)) }
 }
 
 namespace Rights {
@@ -75,9 +75,9 @@ namespace Rights {
     fn Writes(own: Rights, r: Range) → Sort { (a: Linear) → Range::Has(r, a) → own.writes(a) == true }
 
     // What a load or a store of `n` bytes needs.
-    theorem reading({ own: Rights }, la: Linear, n: Nat, h: Reads(own, MkRange(la, n))): Need::Met(own, Need::reads(la, n)) { |j, below| h(la + bv(j, 64), Range::at(la, n, j, below)) }
+    theorem reading({ own: Rights }, la: Linear, n: Nat, h: Reads(own, Range::mk(la, n))): Need::Met(own, Need::reads(la, n)) { |j, below| h(la + bv(j, 64), Range::at(la, n, j, below)) }
 
-    theorem writing({ own: Rights }, la: Linear, n: Nat, h: Writes(own, MkRange(la, n))): Need::Met(own, Need::writes(la, n)) { |j, below| h(la + bv(j, 64), Range::at(la, n, j, below)) }
+    theorem writing({ own: Rights }, la: Linear, n: Nat, h: Writes(own, Range::mk(la, n))): Need::Met(own, Need::writes(la, n)) { |j, below| h(la + bv(j, 64), Range::at(la, n, j, below)) }
 }
 
 namespace Bytewise {
@@ -94,7 +94,7 @@ namespace Bytewise {
         }
     }
 
-    theorem same_word(m, m': Bytewise, w, n: Nat, la: Linear, h: Agree(m, m', MkRange(la, n))): word(m, w, n, la) == word(m', w, n, la) { map_eq(|bs: List<Byte>| Bits::ofBytes(w, bs), _, _, same_bytes(m, m', la, n, |j, below| h(la + bv(j, 64), Range::at(la, n, j, below)))) }
+    theorem same_word(m, m': Bytewise, w, n: Nat, la: Linear, h: Agree(m, m', Range::mk(la, n))): word(m, w, n, la) == word(m', w, n, la) { map_eq(|bs: List<Byte>| Bits::ofBytes(w, bs), _, _, same_bytes(m, m', la, n, |j, below| h(la + bv(j, 64), Range::at(la, n, j, below)))) }
 
     // A load gives what the last store there put.
     theorem word_written(m: Bytewise, w, n: Nat, la: Linear, x: Bits(w), wide: w == 8 * n, small: Le(n, pow(2, 64))): word(write(m, n, la, x), w, n, la) == x {
@@ -109,7 +109,7 @@ namespace Bytewise {
         })
     }
 
-    theorem write_elsewhere({ w: Nat }, m: Bytewise, n: Nat, la: Linear, x: Bits(w), r: Range, h: Range::Apart(MkRange(la, n), r)): Agree(write(m, n, la, x), m, r) {
+    theorem write_elsewhere({ w: Nat }, m: Bytewise, n: Nat, la: Linear, x: Bits(w), r: Range, h: Range::Apart(Range::mk(la, n), r)): Agree(write(m, n, la, x), m, r) {
         |a, in_| {
             have either: (b: Bool) → blt(Bits::toNat(a - la), n) == b → write(m, n, la, x)(a) == m(a) = |b| match b {
                 true => |e| false_elim(h(a, le_of_leb(Succ(Bits::toNat(a - la)), n, e), in_)),

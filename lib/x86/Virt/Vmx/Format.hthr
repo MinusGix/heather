@@ -103,7 +103,7 @@ namespace ActivityState {
 }
 
 namespace Regs {
-    fn interruptibility(r: Regs) → Bits(64) { Bits::ofFlags(64, [MkPair(0, beq(r.interruptShadow, InterruptShadow::sti)), MkPair(1, beq(r.interruptShadow, InterruptShadow::movSs)), MkPair(3, r.nmiBlocked)]) }
+    fn interruptibility(r: Regs) → Bits(64) { Bits::ofFlags(64, [(0, beq(r.interruptShadow, InterruptShadow::sti)), (1, beq(r.interruptShadow, InterruptShadow::movSs)), (3, r.nmiBlocked)]) }
 }
 
 namespace Vmcs {

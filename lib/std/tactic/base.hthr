@@ -43,9 +43,9 @@ fn budget_exhausted() → Bool {
     }
 }
 
-fn wrong_hint() → Bool { check(formula_of([[0], [1]]), [MkStep(3, Nil, [1, 1])]) }
+fn wrong_hint() → Bool { check(formula_of([[0], [1]]), [Step::mk(3, Nil, [1, 1])]) }
 
-fn forward_chain() → Bool { check(formula_of([[0], [1, 2], [3]]), [MkStep(4, Nil, [1, 2, 3])]) }
+fn forward_chain() → Bool { check(formula_of([[0], [1, 2], [3]]), [Step::mk(4, Nil, [1, 2, 3])]) }
 
 fn moved_watch() → Bool {
     let w := watch_insert(empty_watch(), 1, [0, 2, 4]);
@@ -54,7 +54,7 @@ fn moved_watch() → Bool {
 }
 
 // Symbolic proofs exercise both public soundness theorems.
-theorem unsat_units(v: Nat → Bool): all_true([[0], [1]], v) == false { cd_refuted([[0], [1]], [MkStep(3, Nil, [1, 2])], Refl(), v) }
+theorem unsat_units(v: Nat → Bool): all_true([[0], [1]], v) == false { cd_refuted([[0], [1]], [Step::mk(3, Nil, [1, 2])], Refl(), v) }
 
 theorem excluded_middle(b: Bool): either(b, neg(b)) == true { sound([b], 1, BOr(BAtom(0), BNot(BAtom(0))), BLit(true), Refl()) }
 
@@ -92,10 +92,10 @@ fn witness() → Bool {
 // point to one node, so splitting them into two atoms would fail.
 fn symbols(i: Nat) → Option<Nat> { Some(i) }
 
-fn snapshot() → SnapInfo { MkSnapInfo([MkSNode(SLocal(0), Nil, 1), MkSNode(SGlobal(4), [0, 0], 2), MkSNode(SCtor(0, 0), Nil, 3), MkSNode(SEq, [1, 2], 4)], Nil, 3) }
+fn snapshot() → SnapInfo { SnapInfo::mk([SNode::mk(SLocal(0), Nil, 1), SNode::mk(SGlobal(4), [0, 0], 2), SNode::mk(SCtor(0, 0), Nil, 3), SNode::mk(SEq, [1, 2], 4)], Nil, 3) }
 
 fn reified_xor() → Bool {
-    let kit := MkKitRefs(14, 15, 16, 17);
+    let kit := KitRefs::mk(14, 15, 16, 17);
     match bool_taut(snapshot(), kit, bool_refs(symbols), |h: Nat| Some(SGlobal(0))) {
         Proposed(_) => true,
         Counterexample(_) => false,
@@ -107,7 +107,7 @@ fn reified_xor() → Bool {
     }
 }
 
-fn host() → QuoteHost { MkQuoteHost(|i: Nat| MkSNode(SOpaque, Nil, i), vacant<Spine>, same, symbols) }
+fn host() → QuoteHost { QuoteHost::mk(|i: Nat| SNode::mk(SOpaque, Nil, i), vacant<Spine>, same, symbols) }
 
 fn captured_twice() → Bool {
     let pat := q_global(4, [q_bind(0), q_bind(0)]);
@@ -142,9 +142,9 @@ theorem stop_early(): any_matches([0, 1], |i: Nat| choose(same(i, 0), Pure(true)
 theorem staged_refutation(v: Nat → Bool): all_true([[0], [1, 2], [3]], v) == false {
     let cs: List<List<Nat>> := [[0], [1, 2], [3]];
     let f := formula_of(cs);
-    let prefix := [MkStep(4, [2], [1, 2])];
+    let prefix := [Step::mk(4, [2], [1, 2])];
     let g := keep(add_all(f, prefix), [3, 4], cert_map_empty());
-    let done := reaches_done(g, [MkStep(5, Nil, [4, 3])], Refl());
+    let done := reaches_done(g, [Step::mk(5, Nil, [4, 3])], Refl());
     let proof := reaches_keep(f, prefix, [3, 4], g, Nil, Refl(), Refl(), done);
     reaches_refutes(cs, reaches_build(1, cert_map_empty(), cs, f, Nil, Refl(), proof), v)
 }
@@ -155,4 +155,4 @@ theorem bounded_query_never_returns(ty: Nat, result: StatementView, h: Returns(w
 
 theorem frozen_spine_refused(): match_node(q_explicit(4, [q_any(), q_any()]), host(), snapshot(), 1) == Refused<Option<Captures>>(LiveRequired) = Refl();
 
-theorem invalid_child_refused(): match_node(q_nat(0), host(), MkSnapInfo([MkSNode(SLit(0), [2], 1)], Nil, 0), 0) == Refused<Option<Captures>>(InvalidChild) = Refl();
+theorem invalid_child_refused(): match_node(q_nat(0), host(), SnapInfo::mk([SNode::mk(SLit(0), [2], 1)], Nil, 0), 0) == Refused<Option<Captures>>(InvalidChild) = Refl();

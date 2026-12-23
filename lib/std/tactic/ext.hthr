@@ -11,11 +11,11 @@ export import self::cc::dag_grind;
 export import self::cc::egraph_conflict;
 
 // f(x) and f(y) share a head. The application edge arrives before x = y.
-fn ext_node(k, l, r: Nat) → HGNode { MkHGNode(k, l, r, 0, 0, 0, None, None, false, Nil, false, false, Nil, 0) }
+fn ext_node(k, l, r: Nat) → HGNode { HGNode::mk(k, l, r, 0, 0, 0, None, None, false, Nil, false, false, Nil, 0) }
 
 fn ext_graph() → CCGraph {
     let atom := ext_node(0, 0, 0);
-    MkCCGraph([atom, atom, atom, ext_node(1, 0, 1), ext_node(1, 0, 2)], Nil, [MkHGEq(1, 2, Some(7))], [MkHGNeq(3, 4, Some(8))], Nil, Nil, Nil)
+    CCGraph::mk([atom, atom, atom, ext_node(1, 0, 1), ext_node(1, 0, 2)], Nil, [HGEq::mk(1, 2, Some(7))], [HGNeq::mk(3, 4, Some(8))], Nil, Nil, Nil)
 }
 
 fn ext_index(words: List<Nat>) → Bool {
@@ -34,7 +34,7 @@ theorem ext_fragment(): forest_index(ext_graph(), [1, 2, 1, 0, 0, 0, 1]) == None
 // The reverse path must retain the handle of the original disequality.
 fn ext_clash() → Option<Nat> {
     let atom := ext_node(0, 0, 0);
-    let g := MkCCGraph([atom, atom], Nil, [MkHGEq(0, 1, Some(7))], [MkHGNeq(1, 0, Some(8))], Nil, Nil, Nil);
+    let g := CCGraph::mk([atom, atom], Nil, [HGEq::mk(0, 1, Some(7))], [HGNeq::mk(1, 0, Some(8))], Nil, Nil, Nil);
     match incremental(g) {
         None => None,
         Some(u) => match inc_clash(g.neqs, u.forest) {

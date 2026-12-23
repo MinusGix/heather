@@ -86,7 +86,7 @@ namespace Virt {
     // What a request adds to the record.
     fn ExitContext_after(during: Virt::ExitContext, y: Req) → Virt::ExitContext {
         match y {
-            virt(notify(delivering(e, returnTo))) => during with { event = Some(MkPair(e, returnTo)), activity = ActivityState::active },
+            virt(notify(delivering(e, returnTo))) => during with { event = Some((e, returnTo)), activity = ActivityState::active },
             virt(notify(delivered)) => during with { event = None },
             virt(notify(userInterrupt)) => during with { userInterrupt = true },
             virt(notify(refused(next, b))) => during with { next = Some(next), readsFirst = b },

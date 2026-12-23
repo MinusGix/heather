@@ -52,13 +52,13 @@ namespace Machine {
     // A shootdown has waited long enough for the stores of processor `i`.
     inductive ShootdownOrdered<Mem>(n: Nat, cfg: Config(n), M: MemorySystem(Fin(n), Mem), s: Machine<Mem>(n), x: PendingShootdown(n), i: Fin(n)) {
         // Memory could serve a drain. The state after it is not kept.
-        drained(m: Mem, served: M(s.mem, MkPair(Agent::processor(i), Some(MemEvent::fence(Fence::drain))), m)),
+        drained(m: Mem, served: M(s.mem, (Agent::processor(i), Some(MemEvent::fence(Fence::drain))), m)),
         skipped(allowed: Profile::allows(cfg.profile, PendingShootdown::passing(x, i)) == true)
     }
 
     // What a shootdown does to the code that processor `i` fetched early.
     inductive ShootdownPrefetch<Mem>(n: Nat, cfg: Config(n), M: MemorySystem(Fin(n), Mem), m: Mem, i: Fin(n)): Mem → Sort {
-        dropped(t: Mem, served: M(m, MkPair(Agent::processor(i), Some(MemEvent::fence(Fence::discardPrefetch))), t)): ShootdownPrefetch(_, cfg, M, m, i, t),
+        dropped(t: Mem, served: M(m, (Agent::processor(i), Some(MemEvent::fence(Fence::discardPrefetch))), t)): ShootdownPrefetch(_, cfg, M, m, i, t),
         kept(allowed: Profile::allows(cfg.profile, Choice::invlpgbKeepsCode) == true): ShootdownPrefetch(_, cfg, M, m, i, m)
     }
 }

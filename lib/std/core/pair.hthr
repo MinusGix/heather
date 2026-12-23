@@ -5,12 +5,12 @@ struct Pair<A, B> {
     snd: B
 }
 
-fn Pair::swap<A, B>(p: Pair<A, B>) → Pair<B, A> { MkPair(p.snd, p.fst) }
+fn Pair::swap<A, B>(p: Pair<A, B>) → Pair<B, A> { Pair::mk(p.snd, p.fst) }
 
 theorem Pair::ext<A, B>(x, y: Pair<A, B>): x.fst == y.fst → x.snd == y.snd → x == y {
     match x {
-        MkPair(a, b) => match y {
-            MkPair(c, d) => |fst_eq: a == c, snd_eq: b == d| J(|c1: A, q: a == c1| MkPair(a, b) == MkPair(c1, d), J(|d1: B, q: b == d1| MkPair(a, b) == MkPair(a, d1), Refl(), snd_eq), fst_eq),
+        Pair::mk(a, b) => match y {
+            Pair::mk(c, d) => |fst_eq: a == c, snd_eq: b == d| J(|c1: A, q: a == c1| Pair::mk(a, b) == Pair::mk(c1, d), J(|d1: B, q: b == d1| Pair::mk(a, b) == Pair::mk(a, d1), Refl(), snd_eq), fst_eq),
         },
     }
 }

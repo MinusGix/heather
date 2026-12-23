@@ -64,10 +64,10 @@ namespace StoreBuffering {
     // The outcome and the two values loaded.
     fn result(turn: Nat) → Pair<Outcome, List<Nat>> {
         let final = Interp::run(Isa::x86Isa, config, schedule(turn), 0, 1000, start);
-        MkPair(Machine::outcome(final), loaded(final))
+        (Machine::outcome(final), loaded(final))
     }
 
-    theorem inOrder: result(100) == MkPair(Outcome::halted, [0, 1]) { Refl() }
+    theorem inOrder: result(100) == (Outcome::halted, [0, 1]) { Refl() }
 
-    theorem swapping: result(1) == MkPair(Outcome::halted, [0, 0]) { Refl() }
+    theorem swapping: result(1) == (Outcome::halted, [0, 0]) { Refl() }
 }

@@ -14,7 +14,7 @@ theorem dyadic_real_lt(a, b: Dyadic, h: dLt(a, b)): cLt(ofRat(drat(a)), ofRat(dr
 
 theorem interval_has_real_of_has(I: DyadicInterval, x: Rat): interval_has(I, x) → interval_has_real(I, ofRat(x)) {
     match I {
-        Bnd(a, b) => |h: interval_has(Bnd(a, b), x)| MkAnd(ofRat_le(drat(a), x, h.left), ofRat_le(x, drat(b), h.right)),
+        Bnd(a, b) => |h: interval_has(Bnd(a, b), x)| ⟨ofRat_le(drat(a), x, h.left), ofRat_le(x, drat(b), h.right)⟩,
         Whole => |h: Unit| Triv,
     }
 }
@@ -40,7 +40,7 @@ fn interval_span(I, J: DyadicInterval) → DyadicInterval {
 
 fn span_rat(a, b: Rat, p: Nat) → DyadicInterval { interval_span(interval_of_rat(a, p), interval_of_rat(b, p)) }
 
-fn real_radius(n: Nat) → Dyadic { MkDyadic(OfNat(1), negOfNat(n)) }
+fn real_radius(n: Nat) → Dyadic { Dyadic::mk(OfNat(1), negOfNat(n)) }
 
 fn real_enclose(x: CReal, n, p: Nat) → DyadicInterval {
     let a = dfloor_rat(x.at(n), p);
@@ -160,7 +160,7 @@ theorem interval_le_of_below_eq_real(I, J: DyadicInterval, x, y: CReal): interva
 theorem interval_has_real_respects(I: DyadicInterval, x, y: CReal, h: RealSame(x, y)): interval_has_real(I, x) → interval_has_real(I, y) {
     match I {
         Whole => |p: Unit| Triv,
-        Bnd(a, b) => |p: interval_has_real(Bnd(a, b), x)| MkAnd(cle_trans(ofRat(drat(a)), x, y, p.left, h.left), cle_trans(y, x, ofRat(drat(b)), h.right, p.right)),
+        Bnd(a, b) => |p: interval_has_real(Bnd(a, b), x)| ⟨cle_trans(ofRat(drat(a)), x, y, p.left, h.left), cle_trans(y, x, ofRat(drat(b)), h.right, p.right)⟩,
     }
 }
 
@@ -187,7 +187,7 @@ theorem enclosure_ball(x: CReal, a, b: Dyadic, h: InBall(x, drat(a), drat(b))): 
     let hi = radd(drat(a), drat(b));
     let l = drat(dsub(a, b));
     let u = drat(dadd(a, b));
-    MkAnd(cle_trans(ofRat(l), ofRat(lo), x, ofRat_respects(l, lo, drat_sub(a, b)).left, enclosure_lower(x, drat(a), drat(b), h)), cle_trans(x, ofRat(hi), ofRat(u), enclosure_upper(x, drat(a), drat(b), h), ofRat_respects(u, hi, drat_add(a, b)).right))
+    ⟨cle_trans(ofRat(l), ofRat(lo), x, ofRat_respects(l, lo, drat_sub(a, b)).left, enclosure_lower(x, drat(a), drat(b), h)), cle_trans(x, ofRat(hi), ofRat(u), enclosure_upper(x, drat(a), drat(b), h), ofRat_respects(u, hi, drat_add(a, b)).right)⟩
 }
 
 theorem real_sample_ball(x: CReal, n, p, i: Nat): rLe(rabs(rsub(drat(dfloor_rat(x.at(n), p)), x.at(i))), radd(drat(dadd(real_radius(p), real_radius(n))), inv_pow2(i))) {
@@ -203,7 +203,7 @@ theorem real_sample_ball(x: CReal, n, p, i: Nat): rLe(rabs(rsub(drat(dfloor_rat(
 
 theorem real_enclose_has(x: CReal, n, p: Nat): interval_has_real(real_enclose(x, n, p), x) = enclosure_ball(x, dfloor_rat(x.at(n), p), dadd(real_radius(p), real_radius(n)), real_sample_ball(x, n, p));
 
-fn real_enclosed(x: CReal) → Enclosed { MkEnclosed(x, real_enclose(x), real_enclose_has(x)) }
+fn real_enclosed(x: CReal) → Enclosed { Enclosed::mk(x, real_enclose(x), real_enclose_has(x)) }
 
 theorem dyadic_real_neg(a: Dyadic): RealSame(ofRat(drat(dneg(a))), real_neg(ofRat(drat(a)))) = csame_trans(ofRat(drat(dneg(a))), ofRat(rneg(drat(a))), real_neg(ofRat(drat(a))), ofRat_respects(drat(dneg(a)), rneg(drat(a)), drat_neg(a)), ofRat_neg(drat(a)));
 
@@ -212,11 +212,11 @@ theorem dyadic_real_add(a, b: Dyadic): RealSame(ofRat(drat(dadd(a, b))), cadd(of
 theorem interval_neg_has_real(I: DyadicInterval, x: CReal): interval_has_real(I, x) → interval_has_real(interval_neg(I), real_neg(x)) {
     match I {
         Whole => |h: Unit| Triv,
-        Bnd(a, b) => |h: interval_has_real(Bnd(a, b), x)| MkAnd(cle_trans(ofRat(drat(dneg(b))), real_neg(ofRat(drat(b))), real_neg(x), dyadic_real_neg(b).left, cneg_le(x, ofRat(drat(b)), h.right)), cle_trans(real_neg(x), real_neg(ofRat(drat(a))), ofRat(drat(dneg(a))), cneg_le(ofRat(drat(a)), x, h.left), dyadic_real_neg(a).right)),
+        Bnd(a, b) => |h: interval_has_real(Bnd(a, b), x)| ⟨cle_trans(ofRat(drat(dneg(b))), real_neg(ofRat(drat(b))), real_neg(x), dyadic_real_neg(b).left, cneg_le(x, ofRat(drat(b)), h.right)), cle_trans(real_neg(x), real_neg(ofRat(drat(a))), ofRat(drat(dneg(a))), cneg_le(ofRat(drat(a)), x, h.left), dyadic_real_neg(a).right)⟩,
     }
 }
 
-theorem interval_real_outward(a, b: Dyadic, p: Nat, x: CReal, l: cLe(ofRat(drat(a)), x), h: cLe(x, ofRat(drat(b)))): interval_has_real(Bnd(ddown(a, p), dup(b, p)), x) = MkAnd(cle_trans(ofRat(drat(ddown(a, p))), ofRat(drat(a)), x, dyadic_real_le(ddown(a, p), a, ddown_le(a, p)), l), cle_trans(x, ofRat(drat(b)), ofRat(drat(dup(b, p))), h, dyadic_real_le(b, dup(b, p), dle_up(b, p))));
+theorem interval_real_outward(a, b: Dyadic, p: Nat, x: CReal, l: cLe(ofRat(drat(a)), x), h: cLe(x, ofRat(drat(b)))): interval_has_real(Bnd(ddown(a, p), dup(b, p)), x) = ⟨cle_trans(ofRat(drat(ddown(a, p))), ofRat(drat(a)), x, dyadic_real_le(ddown(a, p), a, ddown_le(a, p)), l), cle_trans(x, ofRat(drat(b)), ofRat(drat(dup(b, p))), h, dyadic_real_le(b, dup(b, p), dle_up(b, p)))⟩;
 
 theorem interval_add_has_real(I, J: DyadicInterval, p: Nat, x, y: CReal): interval_has_real(I, x) → interval_has_real(J, y) → interval_has_real(interval_add(I, J, p), cadd(x, y)) {
     match I {
@@ -237,7 +237,7 @@ theorem real_le_of_enclose(x, y: CReal, n, p: Nat, h: interval_below_eq(real_enc
 theorem plain_pair<A, B>(a, b: Bool, f: a == true → A, g: b == true → B): Bool::and(a, b) == true → And<A, B> {
     match a generalizing (f) {
         false => |h: false == true| impossible_ft(h),
-        true => |h: b == true| MkAnd(f(Refl()), g(h)),
+        true => |h: b == true| ⟨f(Refl()), g(h)⟩,
     }
 }
 

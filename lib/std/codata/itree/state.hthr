@@ -33,7 +33,7 @@ fn StateResp<S>(c: StateCmd<S>) → Sort {
     }
 }
 
-fn Events::state<S>() → Events { MkEvents(StateCmd<S>, λ c => StateResp(c)) }
+fn Events::state<S>() → Events { Events::mk(StateCmd<S>, λ c => StateResp(c)) }
 
 // One command of `State + E`, answered with the state `s` and handed to the
 // continuation `kr` (an answer and the state after it). The answer type
@@ -51,7 +51,7 @@ fn ITree::state_vis<S, R>(E: Events, c: Or<StateCmd<S>, E.Cmd>) → (Events::sum
 // Thread the state through the tree, from `s`.
 fn ITree::run_state<S, R>(E: Events, t: ITree<R>(Events::sum(Events::state<S>(), E)), s: S) → ITree<Pair<S, R>>(E) {
     match t generalizing (s) {
-        Ret(r) => Ret(MkPair(s, r)),
+        Ret(r) => Ret((s, r)),
         Tau(u) with (rec) => Tau(rec(s)),
         Vis(c, k) with (rec) => ITree::state_vis<S, R>(E, c, λ a s2 => rec(a)(s2), s),
         Cut => Cut,
@@ -66,7 +66,7 @@ theorem ITree::state_vis_bind<S, A, B>(E: Events, c: Or<StateCmd<S>, E.Cmd>, g: 
             Get => λ kr1 kr2 h s => h(s, s),
             Put(s2) => λ kr1 kr2 h s => h(Triv, s2),
         },
-        Inr(_) => λ kr1 kr2 h s => MkSameVis(λ a => ITree::bind(E, kr2(a, s), g), Refl(), λ a => h(a, s)),
+        Inr(_) => λ kr1 kr2 h s => SameVis::mk(λ a => ITree::bind(E, kr2(a, s), g), Refl(), λ a => h(a, s)),
     }
 }
 
@@ -75,7 +75,7 @@ theorem ITree::state_vis_bind<S, A, B>(E: Events, c: Or<StateCmd<S>, E.Cmd>, g: 
 theorem ITree::run_state_bind<S, A, B>(E: Events, t: ITree<A>(Events::sum(Events::state<S>(), E)), h: A → ITree<B>(Events::sum(Events::state<S>(), E)), s: S): ITree::Same(E, ITree::run_state(E, ITree::bind(Events::sum(Events::state<S>(), E), t, h), s), ITree::bind(E, ITree::run_state(E, t, s), λ p => ITree::run_state(E, h(p.snd), p.fst))) {
     match t generalizing (s) {
         Ret(r) => ITree::same_refl(E, ITree::run_state(E, h(r), s)),
-        Tau(u) with (rec) => MkSameTau(ITree::bind(E, ITree::run_state(E, u, s), λ p => ITree::run_state(E, h(p.snd), p.fst)), Refl(), rec(s)),
+        Tau(u) with (rec) => SameTau::mk(ITree::bind(E, ITree::run_state(E, u, s), λ p => ITree::run_state(E, h(p.snd), p.fst)), Refl(), rec(s)),
         Vis(c, k) with (rec) => {
             let ih: (a: Events::sum(Events::state<S>(), E).Resp(c)) → (s2: S) → ITree::Same(E, ITree::run_state(E, ITree::bind(Events::sum(Events::state<S>(), E), k(a), h), s2), ITree::bind(E, ITree::run_state(E, k(a), s2), λ p => ITree::run_state(E, h(p.snd), p.fst))) = λ a s2 => rec(a, s2);
             ITree::state_vis_bind<S, A, B>(E, c, λ p => ITree::run_state(E, h(p.snd), p.fst), λ a s2 => ITree::run_state(E, ITree::bind(Events::sum(Events::state<S>(), E), k(a), h), s2), λ a s2 => ITree::run_state(E, k(a), s2), ih, s)

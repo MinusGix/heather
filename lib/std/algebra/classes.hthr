@@ -98,15 +98,15 @@ namespace Algebra {
     // A single source of addition in each dictionary. Forget multiplication
     // without postulating a second, potentially different, group structure.
     instance<A: CommRing> AddCommGroup<A> {
-        base := @MkAddGroup(A, A.base, A.neg, A.sub, A.add_neg, A.sub_eq_add_neg, A.neg_add, A.neg_neg)
+        base := @AddGroup::mk(A, A.base, A.neg, A.sub, A.add_neg, A.sub_eq_add_neg, A.neg_add, A.neg_neg)
     }
 
     instance CommSemiring<Nat> {
         base := {
-            let sg = MkAddSemigroup(add, add_assoc);
-            let mon = @MkAddMonoid(Nat, sg, 0, λ x => by omega, add_left_zero);
-            let sum = @MkAddCommMonoid(Nat, mon, add_comm);
-            @MkSemiring(Nat, sum, mul, 1, mul_assoc, λ x => trans(mul(x, 1), mul(1, x), x, mul_comm(x, 1), mul_left_one(x)), mul_zero, mul_left_one, mul_left_zero, add_mul_distr, mul_add_distr)
+            let sg = AddSemigroup::mk(add, add_assoc);
+            let mon = @AddMonoid::mk(Nat, sg, 0, λ x => by omega, add_left_zero);
+            let sum = @AddCommMonoid::mk(Nat, mon, add_comm);
+            @Semiring::mk(Nat, sum, mul, 1, mul_assoc, λ x => trans(mul(x, 1), mul(1, x), x, mul_comm(x, 1), mul_left_one(x)), mul_zero, mul_left_one, mul_left_zero, add_mul_distr, mul_add_distr)
         },
         mul_comm := mul_comm
     }
@@ -120,12 +120,12 @@ namespace Algebra {
     theorem intLtCancel(x, y, z: Int, p: iLt(iadd(x, z), iadd(y, z))): iLt(x, y) { ilt_of_not_le(x, y, λ h => not_lt_of_ge(iadd(y, z), iadd(x, z), iadd_le_mono_r(y, x, z, h), p)) }
 
     inst fn intOrderedCommRing → OrderedCommRing<Int> {
-        let sg = MkAddSemigroup(iadd, iadd_assoc);
-        let mon = @MkAddMonoid(Int, sg, OfNat(0), add_zero, zero_add);
-        let sum = @MkAddCommMonoid(Int, mon, iadd_comm);
-        let sr = @MkSemiring(Int, sum, imul, OfNat(1), imul_assoc, mul_one, imul_zero, one_mul, zero_mul, iadd_mul_distr, imul_add_distr);
-        let ring = @MkRing(Int, @MkCommSemiring(Int, sr, imul_comm), int_neg, isub, add_neg, |x, y: Int| Refl(), neg_add, neg_neg, mul_neg_r);
-        @MkOrderedCommRing(Int, @MkCommRing(Int, ring), iLe, ile_refl, ile_trans, iadd_le_mono_r, intLeCancel, iLt, ile_of_lt, intLtAdd, intLtCancel, ilt_of_lt_of_le, lt_of_le_of_lt, ile_antisym, iadd_le_mono_l, intLtAddL, ilt_irrefl, imul_nonneg)
+        let sg = AddSemigroup::mk(iadd, iadd_assoc);
+        let mon = @AddMonoid::mk(Int, sg, OfNat(0), add_zero, zero_add);
+        let sum = @AddCommMonoid::mk(Int, mon, iadd_comm);
+        let sr = @Semiring::mk(Int, sum, imul, OfNat(1), imul_assoc, mul_one, imul_zero, one_mul, zero_mul, iadd_mul_distr, imul_add_distr);
+        let ring = @Ring::mk(Int, @CommSemiring::mk(Int, sr, imul_comm), int_neg, isub, add_neg, |x, y: Int| Refl(), neg_add, neg_neg, mul_neg_r);
+        @OrderedCommRing::mk(Int, @CommRing::mk(Int, ring), iLe, ile_refl, ile_trans, iadd_le_mono_r, intLeCancel, iLt, ile_of_lt, intLtAdd, intLtCancel, ilt_of_lt_of_le, lt_of_le_of_lt, ile_antisym, iadd_le_mono_l, intLtAddL, ilt_irrefl, imul_nonneg)
     }
 
     instance CommRing<Int> {
@@ -133,7 +133,7 @@ namespace Algebra {
     }
 
     instance<A: OrderedCommRing> OrderedAddCommGroup<A> {
-        base := @MkAddCommGroup(A, @MkAddGroup(A, A.base, A.neg, A.sub, A.add_neg, A.sub_eq_add_neg, A.neg_add, A.neg_neg)),
+        base := @AddCommGroup::mk(A, @AddGroup::mk(A, A.base, A.neg, A.sub, A.add_neg, A.sub_eq_add_neg, A.neg_add, A.neg_neg)),
         le := A.le,
         leRefl := A.leRefl,
         leTrans := A.leTrans,
@@ -184,12 +184,12 @@ namespace Algebra {
 
     instance CommRing<Bool> {
         base := {
-            let semigroup = MkAddSemigroup(Bool::xor, Bool::xor_assoc);
-            let monoid = @MkAddMonoid(Bool, semigroup, false, Bool::xor_false_r, |x: Bool| Refl());
-            let sum = @MkAddCommMonoid(Bool, monoid, zmodTwo_add_comm);
-            let semiring = @MkSemiring(Bool, sum, Bool::and, true, Bool::and_assoc, Bool::and_true_r, Bool::and_false_r, Bool::and_true_l, |x: Bool| Refl(), zmodTwo_add_mul, zmodTwo_mul_add);
-            let base = @MkCommSemiring(Bool, semiring, Bool::and_comm);
-            @MkRing(Bool, base, |x: Bool| x, Bool::xor, zmodTwo_add_self, |x, y: Bool| Refl(), |x, y: Bool| Refl(), |x: Bool| Refl(), |x, y: Bool| Refl())
+            let semigroup = AddSemigroup::mk(Bool::xor, Bool::xor_assoc);
+            let monoid = @AddMonoid::mk(Bool, semigroup, false, Bool::xor_false_r, |x: Bool| Refl());
+            let sum = @AddCommMonoid::mk(Bool, monoid, zmodTwo_add_comm);
+            let semiring = @Semiring::mk(Bool, sum, Bool::and, true, Bool::and_assoc, Bool::and_true_r, Bool::and_false_r, Bool::and_true_l, |x: Bool| Refl(), zmodTwo_add_mul, zmodTwo_mul_add);
+            let base = @CommSemiring::mk(Bool, semiring, Bool::and_comm);
+            @Ring::mk(Bool, base, |x: Bool| x, Bool::xor, zmodTwo_add_self, |x, y: Bool| Refl(), |x, y: Bool| Refl(), |x: Bool| Refl(), |x, y: Bool| Refl())
         }
     }
 }

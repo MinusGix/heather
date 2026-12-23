@@ -27,7 +27,7 @@ import x86::Std::Nat;
 
 namespace Efer {
     // Bits that exist only with a feature.
-    fn optional → List<Pair<Nat, Feature>> { [MkPair(11, Feature::nx), MkPair(12, Feature::svm), MkPair(14, Feature::fastFxsave), MkPair(15, Feature::tce), MkPair(17, Feature::mcommit), MkPair(18, Feature::interruptibleWbinvd), MkPair(20, Feature::upperAddressIgnore), MkPair(21, Feature::automaticIbrs), MkPair(24, Feature::enhancedTlbi)] }
+    fn optional → List<Pair<Nat, Feature>> { [(11, Feature::nx), (12, Feature::svm), (14, Feature::fastFxsave), (15, Feature::tce), (17, Feature::mcommit), (18, Feature::interruptibleWbinvd), (20, Feature::upperAddressIgnore), (21, Feature::automaticIbrs), (24, Feature::enhancedTlbi)] }
 
     // SCE, LME and LMA.
     fn basic → Bits(64) { bv(0x501, 64) }
@@ -48,7 +48,7 @@ inductive PagingMsr {
 }
 
 namespace PagingMsr {
-    fn ofIndex(index: Bits(32)) → Option<PagingMsr> { List::lookup(index, [MkPair(bv(0x277, 32), PagingMsr::pat), MkPair(bv(0x6E1, 32), PagingMsr::pkrs), MkPair(bv(0xC0000080, 32), PagingMsr::efer)]) }
+    fn ofIndex(index: Bits(32)) → Option<PagingMsr> { List::lookup(index, [(bv(0x277, 32), PagingMsr::pat), (bv(0x6E1, 32), PagingMsr::pkrs), (bv(0xC0000080, 32), PagingMsr::efer)]) }
 
     fn implemented(c: CpuModel, y: PagingMsr) → Bool {
         match y {

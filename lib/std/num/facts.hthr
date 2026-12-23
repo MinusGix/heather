@@ -4,7 +4,7 @@ import self::nat;
 namespace Nat {
     theorem le_add_right_same(a, b: Nat, h: a <= b): a + b <= b + b { by omega }
 
-    theorem div_between(q, r, n, d: Nat, e: q + r == n, h: r < d): And::<q <= n, n < q + d> { MkAnd(by omega, by omega) }
+    theorem div_between(q, r, n, d: Nat, e: q + r == n, h: r < d): And::<q <= n, n < q + d> { ⟨by omega, by omega⟩ }
 
     theorem div_known(n, d: Nat): Or::<d <= 0, And::<mul(div(n, d), d) <= n, n < mul(div(n, d), d) + d>> {
         match divmod_spec(n, d).right {
@@ -13,19 +13,19 @@ namespace Nat {
         }
     }
 
-    theorem mod_known(n, d: Nat): And::<mod(n, d) <= n, Or::<d <= 0, mod(n, d) < d>> { MkAnd(mod_le(n, d), divmod_spec(n, d).right) }
+    theorem mod_known(n, d: Nat): And::<mod(n, d) <= n, Or::<d <= 0, mod(n, d) < d>> { ⟨mod_le(n, d), divmod_spec(n, d).right⟩ }
 
     theorem min_known(a, b: Nat): Or::<And::<a <= b, min(a, b) == a>, And::<b < a, min(a, b) == b>> {
         match nat_le_dec(a, b) {
-            Inl(h) => Inl(MkAnd(h, min_eq_l(a, b, h))),
-            Inr(h) => Inr(MkAnd(lt_of_not_le(b, a, h), min_eq_r(a, b, by omega)))
+            Inl(h) => Inl(⟨h, min_eq_l(a, b, h)⟩),
+            Inr(h) => Inr(⟨lt_of_not_le(b, a, h), min_eq_r(a, b, by omega)⟩)
         }
     }
 
     theorem max_known(a, b: Nat): Or::<And::<a <= b, max(a, b) == b>, And::<b < a, max(a, b) == a>> {
         match nat_le_dec(a, b) {
-            Inl(h) => Inl(MkAnd(h, max_eq_r(a, b, h))),
-            Inr(h) => Inr(MkAnd(lt_of_not_le(b, a, h), max_eq_l(a, b, by omega)))
+            Inl(h) => Inl(⟨h, max_eq_r(a, b, h)⟩),
+            Inr(h) => Inr(⟨lt_of_not_le(b, a, h), max_eq_l(a, b, by omega)⟩)
         }
     }
 

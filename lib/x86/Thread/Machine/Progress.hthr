@@ -183,7 +183,7 @@ namespace Undisturbed {
             let o = h.fst;
             have able': Status::runnable(statusAt(run.state(x), j.processor)) == true = Running::runnable(h.snd);
             match mid_step(calm, x, j, o.runs, h.snd) {
-                idle(now, idles) => Inl(MkPair(MkPair(onward(calm, x, j, o, Label::idles_goes(idles), able'), now), idles)),
+                idle(now, idles) => Inl(((onward(calm, x, j, o, Label::idles_goes(idles), able'), now), idles)),
                 replied(q1, k1, a1, asked, now, goes) => {
                     have smaller: Below(_, isa, cfg, own, run, calm, I, K, t, u, j, Prog::ask(q1, k1)) = eq_subst_r(Below(_, isa, cfg, own, run, calm, I, K, t, u, j), asked, below);
                     Inr(smaller(a1, x + 1, onward(calm, x, j, o, goes, able'), now))
@@ -191,7 +191,7 @@ namespace Undisturbed {
                 finished(now, ready', stays) => Inr(Reached(until = x + 1, from = up_one(o.from), safe = safe_next(calm, t, x, o.safe, able(calm, x, j, o.runs, able')), back = Back(home = j, runs = calm.stays(x, j, o.runs, stays), at = now, ready = ready'))),
                 away(w) => false_elim(too_early(calm, settled, x, j, o, w.enters))
             }
-        }, x, MkPair(o, h))
+        }, x, (o, h))
     }
 
     theorem finishes({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), I, K: Views, t, u: Nat, settled: Settled(_, isa, cfg, own, run, calm, u), j: Home(n), rest: Prog<Regs>): Finishes(_, isa, cfg, own, run, calm, I, K, t, u, j, rest) {
@@ -208,10 +208,10 @@ namespace Undisturbed {
             let o = h.fst;
             have able': Status::runnable(statusAt(run.state(x), j.processor)) == true = same_image(Status::runnable, h.snd.snd);
             match first_step(calm, x, j, leads(j), o.runs, h.snd.fst, h.snd.snd) {
-                idle(now, ready', idles) => Inl(MkPair(MkPair(onward(calm, x, j, o, Label::idles_goes(idles), able'), MkPair(now, ready')), idles)),
+                idle(now, ready', idles) => Inl(((onward(calm, x, j, o, Label::idles_goes(idles), able'), (now, ready')), idles)),
                 begun(rest, now, goes) => Inr(finishes(calm, I, K, t, u, settled, j, rest)(x + 1, onward(calm, x, j, o, goes, able'), now)),
                 away(w) => false_elim(too_early(calm, settled, x, j, o, w.enters))
             }
-        }, x, MkPair(o, MkPair(h, ready')))
+        }, x, (o, (h, ready')))
     }
 }

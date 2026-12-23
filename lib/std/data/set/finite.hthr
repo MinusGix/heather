@@ -22,13 +22,13 @@ struct SetElement<S, A>(member: A → S → Sort, collection: S) {
     belongs: member(value, collection),
 }
 
-theorem set_or_comm<P, Q>: Iff<Or<P, Q>, Or<Q, P>> { MkIff(or_swap<P, Q>, or_swap<Q, P>) }
+theorem set_or_comm<P, Q>: Iff<Or<P, Q>, Or<Q, P>> { ⟨or_swap<P, Q>, or_swap<Q, P>⟩ }
 
 theorem set_or_idem<P>: Iff<Or<P, P>, P> {
-    MkIff(|h: Or<P, P>| match h {
+    ⟨λ(h: Or<P, P>) => match h {
         Inl(p) => p,
         Inr(p) => p,
-    }, |p: P| Inl(p))
+    }, λ(p: P) => Inl(p)⟩
 }
 
 theorem finite_union_comm<S, A>(u: S → S → S, ops: SetOperations<S, A>, laws: FiniteSets<S, A>(u, ops), x, y: S): FiniteSetSame(ops, u(x, y), u(y, x)) { |a: A| iff_trans(laws.member_union(a, x, y), iff_trans(set_or_comm<ops.member(a, x), ops.member(a, y)>(), iff_sym(laws.member_union(a, y, x)))) }
@@ -37,41 +37,41 @@ theorem finite_union_idem<S, A>(u: S → S → S, ops: SetOperations<S, A>, laws
 
 // Derive the merge and image laws from membership specifications.
 theorem finite_empty_left<S, A>(u: S → S → S, ops: SetOperations<S, A>, laws: FiniteSets<S, A>(u, ops), x: S): FiniteSetSame(ops, u(ops.empty, x), x) {
-    |a: A| iff_trans(laws.member_union(a, ops.empty, x), MkIff(|h: Or<ops.member(a, ops.empty), ops.member(a, x)>| match h {
+    |a: A| iff_trans(laws.member_union(a, ops.empty, x), ⟨λ(h: Or<ops.member(a, ops.empty), ops.member(a, x)>) => match h {
         Inl(p) => false_elim(laws.member_empty(a, p)),
         Inr(q) => q,
-    }, |q: ops.member(a, x)| Inr(q)))
+    }, λ(q: ops.member(a, x)) => Inr(q)⟩)
 }
 
 theorem finite_union_respects<S, A>(u: S → S → S, ops: SetOperations<S, A>, laws: FiniteSets<S, A>(u, ops), x, y, z, w: S, p: FiniteSetSame(ops, x, y), q: FiniteSetSame(ops, z, w)): FiniteSetSame(ops, u(x, z), u(y, w)) { |a: A| iff_trans(laws.member_union(a, x, z), iff_trans(iff_or_congr(p(a), q(a)), iff_sym(laws.member_union(a, y, w)))) }
 
 theorem set_or_assoc<P, Q, R>: Iff<Or<Or<P, Q>, R>, Or<P, Or<Q, R>>> {
-    MkIff(|h: Or<Or<P, Q>, R>| match h {
+    ⟨λ(h: Or<Or<P, Q>, R>) => match h {
         Inl(pq) => match pq {
             Inl(p) => Inl(p),
             Inr(q) => Inr(Inl(q))
         },
         Inr(r) => Inr(Inr(r)),
-    }, |h: Or<P, Or<Q, R>>| match h {
+    }, λ(h: Or<P, Or<Q, R>>) => match h {
         Inl(p) => Inl(Inl(p)),
         Inr(qr) => match qr {
             Inl(q) => Inl(Inr(q)),
             Inr(r) => Inr(r)
         },
-    })
+    }⟩
 }
 
 theorem finite_union_assoc<S, A>(u: S → S → S, ops: SetOperations<S, A>, laws: FiniteSets<S, A>(u, ops), x, y, z: S): FiniteSetSame(ops, u(u(x, y), z), u(x, u(y, z))) { |a: A| iff_trans(laws.member_union(a, u(x, y), z), iff_trans(iff_or_congr(laws.member_union(a, x, y), iff_refl<ops.member(a, z)>()), iff_trans(set_or_assoc<ops.member(a, x), ops.member(a, y), ops.member(a, z)>(), iff_trans(iff_or_congr(iff_refl<ops.member(a, x)>(), iff_sym(laws.member_union(a, y, z))), iff_sym(laws.member_union(a, x, u(y, z))))))) }
 
 theorem finite_image_transport<S, A>(u: S → S → S, ops: SetOperations<S, A>, laws: FiniteSets<S, A>(u, ops), f: A → A, x, y: S, b: A, h: Pi(|a: A| ops.member(a, x) → ops.member(a, y)), m: ops.member(b, ops.image(f, x))): ops.member(b, ops.image(f, y)) {
     let w := laws.member_image(f, x, b).mp(m);
-    laws.member_image(f, y, b).mpr(MkExists(w.witness, MkPair(h(w.witness, w.proof.fst), w.proof.snd)))
+    laws.member_image(f, y, b).mpr(⟨w.witness, (h(w.witness, w.proof.fst), w.proof.snd)⟩)
 }
 
-theorem finite_image_respects<S, A>(u: S → S → S, ops: SetOperations<S, A>, laws: FiniteSets<S, A>(u, ops), f: A → A, x, y: S, h: FiniteSetSame(ops, x, y)): FiniteSetSame(ops, ops.image(f, x), ops.image(f, y)) { |b: A| MkIff(finite_image_transport(u, ops, laws, f, x, y, b, |a: A| h(a).mp), finite_image_transport(u, ops, laws, f, y, x, b, |a: A| h(a).mpr)) }
+theorem finite_image_respects<S, A>(u: S → S → S, ops: SetOperations<S, A>, laws: FiniteSets<S, A>(u, ops), f: A → A, x, y: S, h: FiniteSetSame(ops, x, y)): FiniteSetSame(ops, ops.image(f, x), ops.image(f, y)) { |b: A| Iff::mk(finite_image_transport(u, ops, laws, f, x, y, b, |a: A| h(a).mp), finite_image_transport(u, ops, laws, f, y, x, b, |a: A| h(a).mpr)) }
 
 theorem finite_image_empty<S, A>(u: S → S → S, ops: SetOperations<S, A>, laws: FiniteSets<S, A>(u, ops), f: A → A): FiniteSetSame(ops, ops.image(f, ops.empty), ops.empty) {
-    |b: A| MkIff(|h: ops.member(b, ops.image(f, ops.empty))| {
+    |b: A| Iff::mk(|h: ops.member(b, ops.image(f, ops.empty))| {
         let w := laws.member_image(f, ops.empty, b).mp(h);
         false_elim(laws.member_empty(w.witness, w.proof.fst))
     }, |h: ops.member(b, ops.empty)| false_elim(laws.member_empty(b, h)))
@@ -81,30 +81,30 @@ theorem set_value_refl<A>(x: A): x == x { Refl() }
 
 theorem finite_image_identity<S, A>(u: S → S → S, ops: SetOperations<S, A>, laws: FiniteSets<S, A>(u, ops), x: S): FiniteSetSame(ops, ops.image(|a: A| a, x), x) {
     let id := |a: A| a;
-    |b: A| MkIff(|h: ops.member(b, ops.image(id, x))| {
+    |b: A| Iff::mk(|h: ops.member(b, ops.image(id, x))| {
         let w := laws.member_image(id, x, b).mp(h);
         J(|z: A, e: w.witness == z| ops.member(z, x), w.proof.fst, w.proof.snd)
-    }, |h: ops.member(b, x)| laws.member_image(id, x, b).mpr(MkExists(b, MkPair(h, set_value_refl(b)))))
+    }, |h: ops.member(b, x)| laws.member_image(id, x, b).mpr(⟨b, (h, set_value_refl(b))⟩))
 }
 
 theorem finite_image_composition<S, A>(u: S → S → S, ops: SetOperations<S, A>, laws: FiniteSets<S, A>(u, ops), f, g: A → A, x: S): FiniteSetSame(ops, ops.image(g, ops.image(f, x)), ops.image(|a: A| g(f(a)), x)) {
     let gf := |a: A| g(f(a));
-    |b: A| MkIff(|h: ops.member(b, ops.image(g, ops.image(f, x)))| {
+    |b: A| Iff::mk(|h: ops.member(b, ops.image(g, ops.image(f, x)))| {
         let v := laws.member_image(g, ops.image(f, x), b).mp(h);
         let w := laws.member_image(f, x, v.witness).mp(v.proof.fst);
-        laws.member_image(gf, x, b).mpr(MkExists(w.witness, MkPair(w.proof.fst, J(|z: A, e: f(w.witness) == z| g(z) == b → gf(w.witness) == b, |p: gf(w.witness) == b| p, w.proof.snd)(v.proof.snd))))
+        laws.member_image(gf, x, b).mpr(⟨w.witness, (w.proof.fst, J(|z: A, e: f(w.witness) == z| g(z) == b → gf(w.witness) == b, |p: gf(w.witness) == b| p, w.proof.snd)(v.proof.snd))⟩)
     }, |h: ops.member(b, ops.image(gf, x))| {
         let w := laws.member_image(gf, x, b).mp(h);
-        laws.member_image(g, ops.image(f, x), b).mpr(MkExists(f(w.witness), MkPair(laws.member_image(f, x, f(w.witness)).mpr(MkExists(w.witness, MkPair(w.proof.fst, set_value_refl(f(w.witness))))), w.proof.snd)))
+        laws.member_image(g, ops.image(f, x), b).mpr(⟨f(w.witness), (laws.member_image(f, x, f(w.witness)).mpr(⟨w.witness, (w.proof.fst, set_value_refl(f(w.witness)))⟩), w.proof.snd)⟩)
     })
 }
 
 theorem finite_image_union<S, A>(u: S → S → S, ops: SetOperations<S, A>, laws: FiniteSets<S, A>(u, ops), f: A → A, x, y: S): FiniteSetSame(ops, ops.image(f, u(x, y)), u(ops.image(f, x), ops.image(f, y))) {
-    |b: A| MkIff(|h: ops.member(b, ops.image(f, u(x, y)))| {
+    |b: A| Iff::mk(|h: ops.member(b, ops.image(f, u(x, y)))| {
         let w := laws.member_image(f, u(x, y), b).mp(h);
         laws.member_union(b, ops.image(f, x), ops.image(f, y)).mpr(match laws.member_union(w.witness, x, y).mp(w.proof.fst) {
-            Inl(p) => Inl(laws.member_image(f, x, b).mpr(MkExists(w.witness, MkPair(p, w.proof.snd)))),
-            Inr(q) => Inr(laws.member_image(f, y, b).mpr(MkExists(w.witness, MkPair(q, w.proof.snd)))),
+            Inl(p) => Inl(laws.member_image(f, x, b).mpr(⟨w.witness, (p, w.proof.snd)⟩)),
+            Inr(q) => Inr(laws.member_image(f, y, b).mpr(⟨w.witness, (q, w.proof.snd)⟩)),
         })
     }, |h: ops.member(b, u(ops.image(f, x), ops.image(f, y)))| match laws.member_union(b, ops.image(f, x), ops.image(f, y)).mp(h) {
         Inl(p) => finite_image_transport(u, ops, laws, f, x, u(x, y), b, |a: A, m: ops.member(a, x)| laws.member_union(a, x, y).mpr(Inl(m)), p),

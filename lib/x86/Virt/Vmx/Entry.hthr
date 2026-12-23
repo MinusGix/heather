@@ -107,14 +107,14 @@ namespace VmxGuest {
     fn failEntry(g: VmxGuest, code, info: Nat) → Sem(Unit) {
         let blocked = (<- Sem::startRegs).nmiBlocked;
         <- Sem::modifyRegs(|r| r with { nmiBlocked = blocked });
-        VmxGuest::loadHost(g, Vmcs::setAll(g.vmcs, [MkPair(Vmcs::exitReason, Bits::setBit(Bits::ofNat(64, code), ExitReason::entryFailed, true)), MkPair(Vmcs::exitQualification, Bits::ofNat(64, info))]))
+        VmxGuest::loadHost(g, Vmcs::setAll(g.vmcs, [(Vmcs::exitReason, Bits::setBit(Bits::ofNat(64, code), ExitReason::entryFailed, true)), (Vmcs::exitQualification, Bits::ofNat(64, info))]))
     }
 
     // Valid parts of the state may be loaded before a check fails.
     fn failGuestState(g: VmxGuest, info: Nat) → Sem(Unit) {
         let v = g.vmcs;
         let loadValid: Pair<VmxControl, VmcsRegister::Places> → Sem(Unit) = |row| { Sem::when((<- Vmcs::loadable(v, (<- Sem::cpu), None, [row])), Sem::forM(Vmcs::loadPlace(v), Vmcs::select(v, [row]))) };
-        let apart = List::flatMap(|row| List::map(|x| MkPair(row.fst, [x]), row.snd), VmcsRegister::outlastingEntry);
+        let apart = List::flatMap(|row| List::map(|x| (row.fst, [x]), row.snd), VmcsRegister::outlastingEntry);
         <- Sem::forM(|row| Sem::whenShown(Choice::failedEntryLoads, loadValid(row)), apart);
         failEntry(g, VmxExit::invalidGuest, info)
     }
@@ -122,7 +122,7 @@ namespace VmxGuest {
     // The pages and lists that the guest's run depends on. SDM 3C 27.11.4 and 32.1.
     fn leaseStructures(g: VmxGuest) → Sem(Unit) {
         let v = g.vmcs;
-        <- Sem::forM(|f| Virt::lease(Bits::toNat(Vmcs::get(v, f)), Address::pageBytes), Vmcs::select(v, [MkPair(VmxControl::ioBitmaps, [Vmcs::ioBitmapA, Vmcs::ioBitmapB]), MkPair(VmxControl::useMsrBitmaps, [Vmcs::msrBitmaps]), MkPair(VmxControl::eptpSwitching, [Vmcs::eptpList]), MkPair(VmxControl::shadowing, [Vmcs::vmreadBitmap, Vmcs::vmwriteBitmap])]));
+        <- Sem::forM(|f| Virt::lease(Bits::toNat(Vmcs::get(v, f)), Address::pageBytes), Vmcs::select(v, [(VmxControl::ioBitmaps, [Vmcs::ioBitmapA, Vmcs::ioBitmapB]), (VmxControl::useMsrBitmaps, [Vmcs::msrBitmaps]), (VmxControl::eptpSwitching, [Vmcs::eptpList]), (VmxControl::shadowing, [Vmcs::vmreadBitmap, Vmcs::vmwriteBitmap])]));
         <- Sem::when(Vmcs::has(v, VmxControl::pml), Virt::openLog(Vmcs::get(v, Vmcs::pmlAddress), Vmcs::get(v, Vmcs::pmlIndex)));
         let entries <- Sem::mapM(|x| Vmcs::msrEntries(v, x.fst, x.snd), Vmcs::msrLists);
         Sem::forM(|x| Virt::lease(x, 16), (<- Sem::anyOf(Nil, List::map(|x| [x], List::flatten(entries)))))
@@ -132,15 +132,15 @@ namespace VmxGuest {
     fn structures(g: VmxGuest) → List<Pair<PAddr, Nat>> {
         let v = g.vmcs;
         {
-            let sized: Nat → Nat → Pair<Nat, Nat> = |field, size| MkPair(Bits::toNat(Vmcs::get(v, field)), size);
-            append(append(append(List::map(|x| MkPair(x, Address::pageBytes), append(Cons(g.root.region, List::ofOption(Vmcs::shadowVmcs(v))), List::map(|x| x.fst, g.root.active))), List::map(|x| sized(x, Address::pageBytes), Vmcs::select(v, Vmcs::pages))), List::map(|x| sized(x.fst, 16 * Bits::toNat(Vmcs::get(v, x.snd))), Vmcs::msrLists)), Vmcs::select(v, [MkPair(VmxControl::postedInterrupts, [sized(Vmcs::postedDescriptor, 64)]), MkPair(VmxControl::ipiVirtualization, [sized(Vmcs::pidPointerTable, (8 * Bits::toNat(Vmcs::get(v, Vmcs::lastPidPointer))) + 8)])]))
+            let sized: Nat → Nat → Pair<Nat, Nat> = |field, size| (Bits::toNat(Vmcs::get(v, field)), size);
+            append(append(append(List::map(|x| (x, Address::pageBytes), append(Cons(g.root.region, List::ofOption(Vmcs::shadowVmcs(v))), List::map(|x| x.fst, g.root.active))), List::map(|x| sized(x, Address::pageBytes), Vmcs::select(v, Vmcs::pages))), List::map(|x| sized(x.fst, 16 * Bits::toNat(Vmcs::get(v, x.snd))), Vmcs::msrLists)), Vmcs::select(v, [(VmxControl::postedInterrupts, [sized(Vmcs::postedDescriptor, 64)]), (VmxControl::ipiVirtualization, [sized(Vmcs::pidPointerTable, (8 * Bits::toNat(Vmcs::get(v, Vmcs::lastPidPointer))) + 8)])]))
         }
     }
 
     // What changes as the guest runs, and the APIC-access page, overlap another structure.
     // SDM 3C 27.11 and 32.4.6.2.
     fn aliased(g: VmxGuest) → Bool {
-        let alone: List<Pair<Nat, Nat>> = Vmcs::select(g.vmcs, [MkPair(VmxControl::tprShadow, [MkPair(Vmcs::virtualApic, Address::pageBytes)]), MkPair(VmxControl::apicAccesses, [MkPair(Vmcs::apicAccess, Address::pageBytes)]), MkPair(VmxControl::pml, [MkPair(Vmcs::pmlAddress, Address::pageBytes)]), MkPair(VmxControl::eptViolationVe, [MkPair(Vmcs::veInformation, Address::pageBytes)]), MkPair(VmxControl::postedInterrupts, [MkPair(Vmcs::postedDescriptor, 64)])]);
+        let alone: List<Pair<Nat, Nat>> = Vmcs::select(g.vmcs, [(VmxControl::tprShadow, [(Vmcs::virtualApic, Address::pageBytes)]), (VmxControl::apicAccesses, [(Vmcs::apicAccess, Address::pageBytes)]), (VmxControl::pml, [(Vmcs::pmlAddress, Address::pageBytes)]), (VmxControl::eptViolationVe, [(Vmcs::veInformation, Address::pageBytes)]), (VmxControl::postedInterrupts, [(Vmcs::postedDescriptor, 64)])]);
         List::any(alone, |x| {
             let start = Bits::toNat(Vmcs::get(g.vmcs, x.fst));
             blt(1, List::length(List::filter(|y| blt(max(start, y.fst), min(start + x.snd, y.fst + y.snd)), structures(g))))

@@ -89,12 +89,12 @@ theorem diff_up(n, c, r: Nat, h: r + c == n): r + Succ(c) == Succ(n) { by omega 
 
 fn data_difference(n, c: Nat) → Difference(n, c) {
     match c generalizing (n) {
-        Zero => Inr(MkExists(n, diff_base(n))),
+        Zero => Inr(⟨n, diff_base(n)⟩),
         Succ(k) with (ih) => match n {
             Zero => Inl(list_zero_lt(k)),
             Succ(j) => match ih(j) {
                 Inl(h) => Inl(list_lt_succ(j, k, h)),
-                Inr(w) => Inr(MkExists(w.witness, diff_up(j, k, w.witness, w.proof))),
+                Inr(w) => Inr(⟨w.witness, diff_up(j, k, w.witness, w.proof)⟩),
             },
         },
     }
@@ -138,7 +138,7 @@ fn WrapFact(n, c, r: Nat) → Sort { Or<Pair<n < c, r == n>, r + c == n> }
 
 theorem wrap_fact(n, c: Nat, d: Difference(n, c)): WrapFact(n, c, residual(n, c, n, d)) {
     match d {
-        Inl(l) => Inl(MkPair<n < c, n == n>(l, Refl())),
+        Inl(l) => Inl(Pair::mk<n < c, n == n>(l, Refl())),
         Inr(w) => Inr(w.proof)
     }
 }

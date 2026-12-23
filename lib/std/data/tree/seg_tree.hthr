@@ -93,7 +93,7 @@ fn SegSizeOk<A>(t: SegTree<A>) → Sort {
     }
 }
 
-theorem seg_join_size_ok<A>(op: A → A → A, z: A, l, r: SegTree<A>, h: SegSizeOk(l), g: SegSizeOk(r)): SegSizeOk(seg_join(op, z, l, r)) { MkPair(seg_join_len(op, z, l, r), MkPair(h, g)) }
+theorem seg_join_size_ok<A>(op: A → A → A, z: A, l, r: SegTree<A>, h: SegSizeOk(l), g: SegSizeOk(r)): SegSizeOk(seg_join(op, z, l, r)) { (seg_join_len(op, z, l, r), (h, g)) }
 
 theorem seg_len_to_list<A>(t: SegTree<A>): SegSizeOk(t) → len(seg_to_list(t)) == seg_len(t) {
     match t {
@@ -131,7 +131,7 @@ theorem seg_left_fuel(n, k, h: Nat, p: n <= Succ(k), q: h + h <= n): h <= k { by
 
 theorem seg_right_fuel(n, k, h: Nat, p: n <= Succ(k), q: n <= h + h + 1, g: 2 <= n): n <= k + h { by omega }
 
-theorem seg_halves<A>(xs: List<A>, k: Nat, g: 2 <= len(xs), p: len(xs) <= Succ(k)): Pair<len(take(xs, half(len(xs)))) <= k, len(drop(xs, half(len(xs)))) <= k> { MkPair(le_cast(half(len(xs)), len(take(xs, half(len(xs)))), k, k, sym(len(take(xs, half(len(xs)))), half(len(xs)), len_take(xs, half(len(xs)), half_le(len(xs)))), Refl(), seg_left_fuel(len(xs), k, half(len(xs)), p, half_add_le(len(xs)))), le_cast(sub(len(xs), half(len(xs))), len(drop(xs, half(len(xs)))), k, k, sym(len(drop(xs, half(len(xs)))), sub(len(xs), half(len(xs))), trans(len(drop(xs, half(len(xs)))), index_sub(len(xs), half(len(xs))), sub(len(xs), half(len(xs))), len_drop(xs, half(len(xs))), seg_index_sub(len(xs), half(len(xs))))), Refl(), sub_le_of_le_add(len(xs), half(len(xs)), k, seg_right_fuel(len(xs), k, half(len(xs)), p, le_succ_half_add(len(xs)), g)))) }
+theorem seg_halves<A>(xs: List<A>, k: Nat, g: 2 <= len(xs), p: len(xs) <= Succ(k)): Pair<len(take(xs, half(len(xs)))) <= k, len(drop(xs, half(len(xs)))) <= k> { (le_cast(half(len(xs)), len(take(xs, half(len(xs)))), k, k, sym(len(take(xs, half(len(xs)))), half(len(xs)), len_take(xs, half(len(xs)), half_le(len(xs)))), Refl(), seg_left_fuel(len(xs), k, half(len(xs)), p, half_add_le(len(xs)))), le_cast(sub(len(xs), half(len(xs))), len(drop(xs, half(len(xs)))), k, k, sym(len(drop(xs, half(len(xs)))), sub(len(xs), half(len(xs))), trans(len(drop(xs, half(len(xs)))), index_sub(len(xs), half(len(xs))), sub(len(xs), half(len(xs))), len_drop(xs, half(len(xs))), seg_index_sub(len(xs), half(len(xs))))), Refl(), sub_le_of_le_add(len(xs), half(len(xs)), k, seg_right_fuel(len(xs), k, half(len(xs)), p, le_succ_half_add(len(xs)), g)))) }
 
 theorem seg_build_split<A>(op: A → A → A, z: A, xs: List<A>, k: Nat, ih: (ys: List<A>) → len(ys) <= k → seg_to_list(seg_build(op, z, ys, k)) == ys, g: 2 <= len(xs), p: len(xs) <= Succ(k)): append(seg_to_list(seg_build(op, z, take(xs, half(len(xs))), k)), seg_to_list(seg_build(op, z, drop(xs, half(len(xs))), k))) == xs { trans(append(seg_to_list(seg_build(op, z, take(xs, half(len(xs))), k)), seg_to_list(seg_build(op, z, drop(xs, half(len(xs))), k))), append(take(xs, half(len(xs))), drop(xs, half(len(xs)))), xs, binary(append<A>, seg_to_list(seg_build(op, z, take(xs, half(len(xs))), k)), take(xs, half(len(xs))), seg_to_list(seg_build(op, z, drop(xs, half(len(xs))), k)), drop(xs, half(len(xs))), ih(take(xs, half(len(xs))), seg_halves(xs, k, g, p).fst), ih(drop(xs, half(len(xs))), seg_halves(xs, k, g, p).snd)), take_append_drop(xs, half(len(xs)))) }
 
@@ -258,7 +258,7 @@ fn SegAggOk<A>(op: A → A → A, z: A, t: SegTree<A>) → Sort {
     }
 }
 
-theorem seg_join_agg_ok<A>(op: A → A → A, z: A, l, r: SegTree<A>, a: SegAggOk(op, z, l), b: SegAggOk(op, z, r)): SegAggOk(op, z, seg_join(op, z, l, r)) { MkPair(seg_join_query_all(op, z, l, r), MkPair(a, b)) }
+theorem seg_join_agg_ok<A>(op: A → A → A, z: A, l, r: SegTree<A>, a: SegAggOk(op, z, l), b: SegAggOk(op, z, r)): SegAggOk(op, z, seg_join(op, z, l, r)) { (seg_join_query_all(op, z, l, r), (a, b)) }
 
 theorem seg_build_agg_ok<A>(op: A → A → A, z: A, xs: List<A>, fuel: Nat): SegAggOk(op, z, seg_build(op, z, xs, fuel)) {
     match fuel generalizing (xs) {
@@ -392,7 +392,7 @@ theorem seg_true: true == true { Refl() }
 
 theorem seg_both(a, b: Bool): both(a, b) == true → Pair<a == true, b == true> {
     match a {
-        true => |h: b == true| MkPair(seg_true, h),
+        true => |h: b == true| (seg_true, h),
         false => |h: false == true| impossible(h),
     }
 }

@@ -209,18 +209,18 @@ namespace Bounds {
 
     theorem different(a, p, q: Nat, h: p < q, e: a + q == a + p): Empty { by omega }
 
-    theorem contains(a, k, p: Nat, h: p < k): span_has(MkSpan(a, k), a + p) == true {
+    theorem contains(a, k, p: Nat, h: p < k): span_has(Span::mk(a, k), a + p) == true {
         let x := leb_true(a, a + p, by omega);
         let y := leb_true(Succ(a + p), a + k, by omega);
         cong_args(both, x, y)
     }
 
-    theorem covers(a, k, p, x: Nat, h: p < k, e: x == a + p): span_has(MkSpan(a, k), x) == true { chain(cong(span_has(MkSpan(a, k)), x, a + p, e), contains(a, k, p, h)) }
+    theorem covers(a, k, p, x: Nat, h: p < k, e: x == a + p): span_has(Span::mk(a, k), x) == true { chain(cong(span_has(Span::mk(a, k)), x, a + p, e), contains(a, k, p, h)) }
 
     theorem gap(a, b, x: Nat, h: a <= b, hi: Succ(x) <= a, lo: b <= x): Empty { by omega }
 
-    theorem before(a, k, b, l: Nat, h: a + k <= b): SpanDisjoint(MkSpan(a, k), MkSpan(b, l)) {
-        |x: Nat, hx: span_has(MkSpan(a, k), x) == true, hy: span_has(MkSpan(b, l), x) == true| {
+    theorem before(a, k, b, l: Nat, h: a + k <= b): SpanDisjoint(Span::mk(a, k), Span::mk(b, l)) {
+        |x: Nat, hx: span_has(Span::mk(a, k), x) == true, hy: span_has(Span::mk(b, l), x) == true| {
             let u := Bool::and_true_parts(leb(a, x), leb(Succ(x), a + k), hx);
             let v := Bool::and_true_parts(leb(b, x), leb(Succ(x), b + l), hy);
             let hi := le_of_leb(Succ(x), a + k, u.right);
@@ -239,7 +239,7 @@ namespace Numbering {
         }
     }
 
-    theorem spans_apart<A>(space: Space<A>, top: Nat, nb: Numbering<A>(space, top), a: A, k: Nat, b: A, l: Nat, disjoint: SpanDisjoint(MkSpan(nb.number(a), k), MkSpan(nb.number(b), l)), fa: nb.number(a) + k <= top, fb: nb.number(b) + l <= top): Space::Apart(space, a, k, b, l) {
+    theorem spans_apart<A>(space: Space<A>, top: Nat, nb: Numbering<A>(space, top), a: A, k: Nat, b: A, l: Nat, disjoint: SpanDisjoint(Span::mk(nb.number(a), k), Span::mk(nb.number(b), l)), fa: nb.number(a) + k <= top, fb: nb.number(b) + l <= top): Space::Apart(space, a, k, b, l) {
         |p: Nat, q: Nat, hp: p < k, hq: q < l| {
             let u := nb.offset(a, p, Bounds::fits(nb.number(a), k, p, top, hp, fa));
             let v := nb.offset(b, q, Bounds::fits(nb.number(b), l, q, top, hq, fb));
@@ -247,19 +247,19 @@ namespace Numbering {
         }
     }
 
-    theorem outside<A>(space: Space<A>, top: Nat, nb: Numbering<A>(space, top), a: A, k: Nat, fits: nb.number(a) + k <= top, x: A, out: ¬(span_has(MkSpan(nb.number(a), k), nb.number(x)) == true)): (p: Nat) → p < k → space.same(space.offset(a, p), x) == false { |p: Nat, hp: p < k| nb.differ(space.offset(a, p), x, |e: nb.number(space.offset(a, p)) == nb.number(x)| out(Bounds::covers(nb.number(a), k, p, nb.number(x), hp, nchain(nflip(e), nb.offset(a, p, Bounds::fits(nb.number(a), k, p, top, hp, fits)))))) }
+    theorem outside<A>(space: Space<A>, top: Nat, nb: Numbering<A>(space, top), a: A, k: Nat, fits: nb.number(a) + k <= top, x: A, out: ¬(span_has(Span::mk(nb.number(a), k), nb.number(x)) == true)): (p: Nat) → p < k → space.same(space.offset(a, p), x) == false { |p: Nat, hp: p < k| nb.differ(space.offset(a, p), x, |e: nb.number(space.offset(a, p)) == nb.number(x)| out(Bounds::covers(nb.number(a), k, p, nb.number(x), hp, nchain(nflip(e), nb.offset(a, p, Bounds::fits(nb.number(a), k, p, top, hp, fits)))))) }
 }
 
 namespace Nat {
-    fn space() → Space<Nat> { MkSpace(same, |x: Nat, i: Nat| x + i) }
+    fn space() → Space<Nat> { Space::mk(same, |x: Nat, i: Nat| x + i) }
 
-    theorem space_laws(): SpaceLaws<Nat>(space()) { MkSpaceLaws(same_self, same_sound) }
+    theorem space_laws(): SpaceLaws<Nat>(space()) { SpaceLaws::mk(same_self, same_sound) }
 
-    fn numbering(top: Nat) → Numbering<Nat>(space(), top) { MkNumbering(|x: Nat| x, SpaceLaws::same_false(space(), space_laws()), |a: Nat, i: Nat, fits: a + i < top| Refl()) }
+    fn numbering(top: Nat) → Numbering<Nat>(space(), top) { Numbering::mk(|x: Nat| x, SpaceLaws::same_false(space(), space_laws()), |a: Nat, i: Nat, fits: a + i < top| Refl()) }
 
     theorem space_distinct(a, k: Nat): Space::Distinct(space(), a, k) { Numbering::spans_distinct(space(), a + k, numbering(a + k), a, k, le_refl(a + k)) }
 
-    theorem space_apart_of(a, k, b, l: Nat, disjoint: SpanDisjoint(MkSpan(a, k), MkSpan(b, l))): Space::Apart(space(), a, k, b, l) {
+    theorem space_apart_of(a, k, b, l: Nat, disjoint: SpanDisjoint(Span::mk(a, k), Span::mk(b, l))): Space::Apart(space(), a, k, b, l) {
         let top := a + k + (b + l);
         Numbering::spans_apart(space(), top, numbering(top), a, k, b, l, disjoint, le_add_l(a + k, b + l), le_add_r(a + k, b + l))
     }
@@ -283,9 +283,9 @@ namespace Bounds {
 
 // Offsets on words wrap. Below the limit each increment is ordinary addition.
 namespace BitVec {
-    fn space(n: Nat) → Space<BitVec(n)> { MkSpace(|x: BitVec(n), y: BitVec(n)| eq_bit(x, y), |x: BitVec(n), i: Nat| iterate_increment(x, i)) }
+    fn space(n: Nat) → Space<BitVec(n)> { Space::mk(|x: BitVec(n), y: BitVec(n)| eq_bit(x, y), |x: BitVec(n), i: Nat| iterate_increment(x, i)) }
 
-    theorem space_laws(n: Nat): SpaceLaws<BitVec(n)>(space(n)) { MkSpaceLaws(|x: BitVec(n)| same_self(toNat(x)), eq_of_eq_bit(n)) }
+    theorem space_laws(n: Nat): SpaceLaws<BitVec(n)>(space(n)) { SpaceLaws::mk(|x: BitVec(n)| same_self(toNat(x)), eq_of_eq_bit(n)) }
 
     theorem offset_toNat(n: Nat, a: BitVec(n), i: Nat, fits: toNat(a) + i < bv_limit(n)): toNat(iterate_increment(a, i)) == toNat(a) + i {
         match i generalizing (fits) {
@@ -307,15 +307,15 @@ namespace BitVec {
         nchain(offset_toNat(n, a, i, Bounds::replace(base, toNat(a), i, bv_limit(n), fits, nflip(e))), cong(|k: Nat| k + i, toNat(a), base, e))
     }
 
-    fn numbering(n: Nat) → Numbering<BitVec(n)>(space(n), bv_limit(n)) { MkNumbering(|x: BitVec(n)| toNat(x), |x: BitVec(n), y: BitVec(n), ne: ¬(toNat(x) == toNat(y))| SpaceLaws::same_false(space(n), space_laws(n), x, y, |e: x == y| ne(cong(|z: BitVec(n)| toNat(z), x, y, e))), offset_toNat(n)) }
+    fn numbering(n: Nat) → Numbering<BitVec(n)>(space(n), bv_limit(n)) { Numbering::mk(|x: BitVec(n)| toNat(x), |x: BitVec(n), y: BitVec(n), ne: ¬(toNat(x) == toNat(y))| SpaceLaws::same_false(space(n), space_laws(n), x, y, |e: x == y| ne(cong(|z: BitVec(n)| toNat(z), x, y, e))), offset_toNat(n)) }
 
     theorem space_distinct(n: Nat, a: BitVec(n), k: Nat, fits: toNat(a) + k <= bv_limit(n)): Space::Distinct(space(n), a, k) { Numbering::spans_distinct(space(n), bv_limit(n), numbering(n), a, k, fits) }
 
-    theorem space_apart_of(n: Nat, a: BitVec(n), k: Nat, b: BitVec(n), l: Nat, disjoint: SpanDisjoint(MkSpan(toNat(a), k), MkSpan(toNat(b), l)), fa: toNat(a) + k <= bv_limit(n), fb: toNat(b) + l <= bv_limit(n)): Space::Apart(space(n), a, k, b, l) { Numbering::spans_apart(space(n), bv_limit(n), numbering(n), a, k, b, l, disjoint, fa, fb) }
+    theorem space_apart_of(n: Nat, a: BitVec(n), k: Nat, b: BitVec(n), l: Nat, disjoint: SpanDisjoint(Span::mk(toNat(a), k), Span::mk(toNat(b), l)), fa: toNat(a) + k <= bv_limit(n), fb: toNat(b) + l <= bv_limit(n)): Space::Apart(space(n), a, k, b, l) { Numbering::spans_apart(space(n), bv_limit(n), numbering(n), a, k, b, l, disjoint, fa, fb) }
 
     theorem space_apart(n: Nat, a: BitVec(n), k: Nat, b: BitVec(n), l: Nat, below: toNat(a) + k <= toNat(b), fits: toNat(b) + l <= bv_limit(n)): Space::Apart(space(n), a, k, b, l) { space_apart_of(n, a, k, b, l, Bounds::before(toNat(a), k, toNat(b), l, below), Bounds::below(toNat(a), k, toNat(b), l, bv_limit(n), below, fits), fits) }
 
-    theorem space_apart_above(n: Nat, a: BitVec(n), k: Nat, b: BitVec(n), l: Nat, above: toNat(b) + l <= toNat(a), fits: toNat(a) + k <= bv_limit(n)): Space::Apart(space(n), a, k, b, l) { space_apart_of(n, a, k, b, l, span_disjoint_symm(MkSpan(toNat(b), l), MkSpan(toNat(a), k), Bounds::before(toNat(b), l, toNat(a), k, above)), fits, Bounds::below(toNat(b), l, toNat(a), k, bv_limit(n), above, fits)) }
+    theorem space_apart_above(n: Nat, a: BitVec(n), k: Nat, b: BitVec(n), l: Nat, above: toNat(b) + l <= toNat(a), fits: toNat(a) + k <= bv_limit(n)): Space::Apart(space(n), a, k, b, l) { space_apart_of(n, a, k, b, l, span_disjoint_symm(Span::mk(toNat(b), l), Span::mk(toNat(a), k), Bounds::before(toNat(b), l, toNat(a), k, above)), fits, Bounds::below(toNat(b), l, toNat(a), k, bv_limit(n), above, fits)) }
 }
 
 namespace Perm {
@@ -325,11 +325,11 @@ namespace Perm {
 
     fn executes(p: MemPerm) → Bool { p.execute }
 
-    fn none() → MemPerm { MkMemPerm(false, false, false) }
+    fn none() → MemPerm { MemPerm::mk(false, false, false) }
 
-    fn data() → MemPerm { MkMemPerm(true, true, false) }
+    fn data() → MemPerm { MemPerm::mk(true, true, false) }
 
-    fn code() → MemPerm { MkMemPerm(true, false, true) }
+    fn code() → MemPerm { MemPerm::mk(true, false, true) }
 
     fn below(cap: Nat) → Nat → MemPerm { |i: Nat| Bool::select(leb(Succ(i), cap), data(), none()) }
 
@@ -339,11 +339,11 @@ namespace Perm {
 namespace Memory {
     fn Allows<A, C>(m: Memory<A, C>, allowed: MemPerm → Bool, a: A, k: Nat) → Sort { (p: Nat) → p < k → allowed(m.perms(m.space.offset(a, p))) == true }
 
-    fn buffer<C>(cap: Nat, fill: C) → Memory<Nat, C> { MkMemory(Nat::space(), |i: Nat| fill, Perm::below(cap)) }
+    fn buffer<C>(cap: Nat, fill: C) → Memory<Nat, C> { Memory::mk(Nat::space(), |i: Nat| fill, Perm::below(cap)) }
 
-    theorem buffer_reads<C>(cap: Nat, cells: Nat → C, a, k: Nat, fits: a + k <= cap): Allows(MkMemory(Nat::space(), cells, Perm::below(cap)), Perm::reads, a, k) { |p: Nat, h: p < k| cong(Perm::reads, Perm::below(cap, a + p), Perm::data(), Perm::below_data(cap, a + p, Bounds::fits(a, k, p, cap, h, fits))) }
+    theorem buffer_reads<C>(cap: Nat, cells: Nat → C, a, k: Nat, fits: a + k <= cap): Allows(Memory::mk(Nat::space(), cells, Perm::below(cap)), Perm::reads, a, k) { |p: Nat, h: p < k| cong(Perm::reads, Perm::below(cap, a + p), Perm::data(), Perm::below_data(cap, a + p, Bounds::fits(a, k, p, cap, h, fits))) }
 
-    theorem buffer_writes<C>(cap: Nat, cells: Nat → C, a, k: Nat, fits: a + k <= cap): Allows(MkMemory(Nat::space(), cells, Perm::below(cap)), Perm::writes, a, k) { |p: Nat, h: p < k| cong(Perm::writes, Perm::below(cap, a + p), Perm::data(), Perm::below_data(cap, a + p, Bounds::fits(a, k, p, cap, h, fits))) }
+    theorem buffer_writes<C>(cap: Nat, cells: Nat → C, a, k: Nat, fits: a + k <= cap): Allows(Memory::mk(Nat::space(), cells, Perm::below(cap)), Perm::writes, a, k) { |p: Nat, h: p < k| cong(Perm::writes, Perm::below(cap, a + p), Perm::data(), Perm::below_data(cap, a + p, Bounds::fits(a, k, p, cap, h, fits))) }
 
     // A denied write carries only the fault, never a partial memory.
     fn read<A, C>(m: Memory<A, C>, a: A) → Result<C, Fault<A>> { Bool::select(m.perms(a).read, Ok<C, Fault<A>>(get(m, a)), Err<C, Fault<A>>(ReadFault(a))) }
@@ -428,13 +428,13 @@ namespace Memory {
                 let r := refused_from(m, allowed, a, Succ(i), j);
                 Bool::branch<FirstRefused<A, C>(m, allowed, a, i, Succ(j), x)>(b, |yes: b == true| {
                     let later := ih(Succ(i), chain(flip(Bool::picked_true(b, r, Some(y), yes)), found));
-                    MkFirstRefused(later.index, Bounds::weaken(i, later.index, later.low), Bounds::shift(i, j, later.index, later.high), later.at, later.clear, |q: Nat, lo: i <= q, hi: q < later.index| match eq_dec(q, i) {
+                    FirstRefused::mk(later.index, Bounds::weaken(i, later.index, later.low), Bounds::shift(i, j, later.index, later.high), later.at, later.clear, |q: Nat, lo: i <= q, hi: q < later.index| match eq_dec(q, i) {
                         Inl(h) => chain(cong(|p: Nat| allowed(m.perms(m.space.offset(a, p))), q, i, h), yes),
                         Inr(h) => later.before(q, Bounds::first_or_later(i, q, lo, h), hi),
                     })
                 }, |no: b == false| {
                     let e := Option::some_inj(y, x, chain(flip(Bool::picked_false(b, r, Some(y), no)), found));
-                    MkFirstRefused(i, le_refl(i), Bounds::first(i, j), flip(e), chain(cong(|z: A| allowed(m.perms(z)), x, y, flip(e)), no), |q: Nat, lo: i <= q, hi: q < i| false_elim(Bounds::impossible(i, q, lo, hi)))
+                    FirstRefused::mk(i, le_refl(i), Bounds::first(i, j), flip(e), chain(cong(|z: A| allowed(m.perms(z)), x, y, flip(e)), no), |q: Nat, lo: i <= q, hi: q < i| false_elim(Bounds::impossible(i, q, lo, hi)))
                 }, b, Refl())
             },
         }
@@ -500,17 +500,17 @@ namespace Memory {
 
     theorem get_set_span_list<A, C>(m: Memory<A, C>, laws: SpaceLaws<A>(m.space), a: A, xs: List<C>, r: Nat, c: C, found: nth(xs, r) == Some(c), distinct: Space::Distinct(m.space, a, len(xs))): get(store(m, a, 0, xs), m.space.offset(a, r)) == c { get_set_from_list(xs, m, laws, a, 0, r, r, c, found, flip(plus_zero_right(r)), λ p q lo lt hi => distinct(p, q, lt, Bounds::at_zero(len(xs), q, hi))) }
 
-    theorem agrees_refl<A, C>(m: Memory<A, C>): Agrees<A, C>(m, m) { MkAgrees(Refl(), Refl(), λ x => Refl()) }
+    theorem agrees_refl<A, C>(m: Memory<A, C>): Agrees<A, C>(m, m) { Agrees::mk(Refl(), Refl(), λ x => Refl()) }
 
-    theorem agrees_symm<A, C>(m, n: Memory<A, C>, mn: Agrees<A, C>(m, n)): Agrees<A, C>(n, m) { MkAgrees(flip(mn.space), flip(mn.perms), λ x => flip(mn.cells(x))) }
+    theorem agrees_symm<A, C>(m, n: Memory<A, C>, mn: Agrees<A, C>(m, n)): Agrees<A, C>(n, m) { Agrees::mk(flip(mn.space), flip(mn.perms), λ x => flip(mn.cells(x))) }
 
-    theorem agrees_trans<A, C>(m, n, o: Memory<A, C>, mn: Agrees<A, C>(m, n), no: Agrees<A, C>(n, o)): Agrees<A, C>(m, o) { MkAgrees(chain(no.space, mn.space), chain(no.perms, mn.perms), λ x => chain(no.cells(x), mn.cells(x))) }
+    theorem agrees_trans<A, C>(m, n, o: Memory<A, C>, mn: Agrees<A, C>(m, n), no: Agrees<A, C>(n, o)): Agrees<A, C>(m, o) { Agrees::mk(chain(no.space, mn.space), chain(no.perms, mn.perms), λ x => chain(no.cells(x), mn.cells(x))) }
 
-    theorem agrees_set<A, C>(m, n: Memory<A, C>, agree: Agrees<A, C>(m, n), a: A, c: C): Agrees<A, C>(set(m, a, c), set(n, a, c)) { MkAgrees(agree.space, agree.perms, λ x => cong_args(|s: Space<A>, v: C| Bool::select(s.same(a, x), c, v), agree.space, agree.cells(x))) }
+    theorem agrees_set<A, C>(m, n: Memory<A, C>, agree: Agrees<A, C>(m, n), a: A, c: C): Agrees<A, C>(set(m, a, c), set(n, a, c)) { Agrees::mk(agree.space, agree.perms, λ x => cong_args(|s: Space<A>, v: C| Bool::select(s.same(a, x), c, v), agree.space, agree.cells(x))) }
 
     theorem agrees_store<A, C>(m, n: Memory<A, C>, agree: Agrees<A, C>(m, n), a: A, i: Nat, xs: List<C>): Agrees<A, C>(store(m, a, i, xs), store(n, a, i, xs)) {
         match xs generalizing (m, n, agree, i) {
-            Nil => MkAgrees(agree.space, agree.perms, agree.cells),
+            Nil => Agrees::mk(agree.space, agree.perms, agree.cells),
             Cons(c, _) with (ih) => {
                 let x = m.space.offset(a, i);
                 let y = n.space.offset(a, i);
@@ -532,7 +532,7 @@ namespace Memory {
         }
     }
 
-    theorem set_set_comm<A, C>(m: Memory<A, C>, laws: SpaceLaws<A>(m.space), y, z: A, d, e: C, other: m.space.same(y, z) == false): Agrees<A, C>(set(set(m, y, d), z, e), set(set(m, z, e), y, d)) { MkAgrees(Refl(), Refl(), λ x => swap_cell(m.space.same(y, x), m.space.same(z, x), m.cells(x), d, e, λ h g => impossible_ft(chain(flip(other), SpaceLaws::same_trans(m.space, laws, h, g))))) }
+    theorem set_set_comm<A, C>(m: Memory<A, C>, laws: SpaceLaws<A>(m.space), y, z: A, d, e: C, other: m.space.same(y, z) == false): Agrees<A, C>(set(set(m, y, d), z, e), set(set(m, z, e), y, d)) { Agrees::mk(Refl(), Refl(), λ x => swap_cell(m.space.same(y, x), m.space.same(z, x), m.cells(x), d, e, λ h g => impossible_ft(chain(flip(other), SpaceLaws::same_trans(m.space, laws, h, g))))) }
 }
 
 namespace Memory {
@@ -579,11 +579,11 @@ namespace Memory {
 namespace BitVec {
     theorem space_distinct_by_ends({ n: Nat }, { a: BitVec(n) }, { k: Nat }, fits: toNat(a) + k <= bv_limit(n)): Space::Distinct(space(n), a, k) { space_distinct(n, a, k, fits) }
 
-    theorem space_apart_by_ends({ n: Nat }, { a: BitVec(n) }, { k: Nat }, { b: BitVec(n) }, { l: Nat }, disjoint: span_apart(MkSpan(toNat(a), k), MkSpan(toNat(b), l)) == true, fa: toNat(a) + k <= bv_limit(n), fb: toNat(b) + l <= bv_limit(n)): Space::Apart(space(n), a, k, b, l) { space_apart_of(n, a, k, b, l, Span::apart_sound(MkSpan(toNat(a), k), MkSpan(toNat(b), l), disjoint), fa, fb) }
+    theorem space_apart_by_ends({ n: Nat }, { a: BitVec(n) }, { k: Nat }, { b: BitVec(n) }, { l: Nat }, disjoint: span_apart(Span::mk(toNat(a), k), Span::mk(toNat(b), l)) == true, fa: toNat(a) + k <= bv_limit(n), fb: toNat(b) + l <= bv_limit(n)): Space::Apart(space(n), a, k, b, l) { space_apart_of(n, a, k, b, l, Span::apart_sound(Span::mk(toNat(a), k), Span::mk(toNat(b), l), disjoint), fa, fb) }
 }
 
 namespace Nat {
     theorem space_distinct_always({ a, k: Nat }): Space::Distinct(space(), a, k) { space_distinct(a, k) }
 
-    theorem space_apart_by_ends({ a, k, b, l: Nat }, h: span_apart(MkSpan(a, k), MkSpan(b, l)) == true): Space::Apart(space(), a, k, b, l) { space_apart_of(a, k, b, l, Span::apart_sound(MkSpan(a, k), MkSpan(b, l), h)) }
+    theorem space_apart_by_ends({ a, k, b, l: Nat }, h: span_apart(Span::mk(a, k), Span::mk(b, l)) == true): Space::Apart(space(), a, k, b, l) { space_apart_of(a, k, b, l, Span::apart_sound(Span::mk(a, k), Span::mk(b, l), h)) }
 }

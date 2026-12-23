@@ -11,7 +11,7 @@ fn wide_capacity(four: Bool) → Nat { Bool::select(four, 32, 24) }
 
 fn wide_shift() → List<BitVec(8)> { canonical_block_bytes([MovRR(Rdx, Rcx), MovRR(Rcx, R8), MovRR(R8, R9)]) }
 
-fn wide_sixth() → StackLoad { MkStackLoad(R9, stack_byte(16)) }
+fn wide_sixth() → StackLoad { StackLoad::mk(R9, stack_byte(16)) }
 
 fn wide_fourth(four: Bool) → List<BitVec(8)> { Bool::select(four, append(sret_next(), append(sret_out(Rsi), sysv_back())), sysv_back()) }
 

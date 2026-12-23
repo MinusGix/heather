@@ -23,22 +23,22 @@ struct LinuxIo<M> {
 // none of them is relied on: each resumes undefined. An undefined flag is
 // written false, as an instruction's is (`execute_normal`), and no step
 // reads one (issues/linux-syscall-flags-not-promised.md).
-fn syscall_flags() → Flags { MkFlags(false, false, false, false, false, false, DefinedFlags::none()) }
+fn syscall_flags() → Flags { Flags::mk(false, false, false, false, false, false, DefinedFlags::none()) }
 
 // After a successful read: the bytes are stored at RSI, RAX holds their count,
 // and RIP is past the SYSCALL. RCX and R11 hold whatever the rule was given:
 // the rule quantifies over them, so a run can't depend on their values.
-fn linux_read_return<M>(io: LinuxIo<M>, state: MachineState<M>, bytes: List<BitVec(8)>, rcx, r11: BitVec(64)) → MachineState<M> { MkMachineState(write_gpr(R11, r11, write_gpr(Rcx, rcx, write_gpr(Rax, BitVec::ofNat(len(bytes)), state.gprs))), syscall_flags(), advance_rip(state.rip, 2), io.store(state.memory, read_gpr(Rsi, state.gprs), bytes)) }
+fn linux_read_return<M>(io: LinuxIo<M>, state: MachineState<M>, bytes: List<BitVec(8)>, rcx, r11: BitVec(64)) → MachineState<M> { MachineState::mk(write_gpr(R11, r11, write_gpr(Rcx, rcx, write_gpr(Rax, BitVec::ofNat(len(bytes)), state.gprs))), syscall_flags(), advance_rip(state.rip, 2), io.store(state.memory, read_gpr(Rsi, state.gprs), bytes)) }
 
 // After a failed read: RAX holds the negated errno. Linux does not promise
 // the buffer was left alone, so `junk`, which the rule quantifies over, is
 // stored where the bytes would have gone.
-fn linux_read_failed_return<M>(io: LinuxIo<M>, state: MachineState<M>, errno: Nat, junk: List<BitVec(8)>, rcx, r11: BitVec(64)) → MachineState<M> { MkMachineState(write_gpr(R11, r11, write_gpr(Rcx, rcx, write_gpr(Rax, errno_word(errno), state.gprs))), syscall_flags(), advance_rip(state.rip, 2), io.store(state.memory, read_gpr(Rsi, state.gprs), junk)) }
+fn linux_read_failed_return<M>(io: LinuxIo<M>, state: MachineState<M>, errno: Nat, junk: List<BitVec(8)>, rcx, r11: BitVec(64)) → MachineState<M> { MachineState::mk(write_gpr(R11, r11, write_gpr(Rcx, rcx, write_gpr(Rax, errno_word(errno), state.gprs))), syscall_flags(), advance_rip(state.rip, 2), io.store(state.memory, read_gpr(Rsi, state.gprs), junk)) }
 
 // After a write, whole, short or failed: RAX holds the count sent or the
 // negated errno, and RIP is past the SYSCALL; memory is unchanged. RCX and R11
 // are quantified over, as for read.
-fn linux_write_return<M>(state: MachineState<M>, rax, rcx, r11: BitVec(64)) → MachineState<M> { MkMachineState(write_gpr(R11, r11, write_gpr(Rcx, rcx, write_gpr(Rax, rax, state.gprs))), syscall_flags(), advance_rip(state.rip, 2), state.memory) }
+fn linux_write_return<M>(state: MachineState<M>, rax, rcx, r11: BitVec(64)) → MachineState<M> { MachineState::mk(write_gpr(R11, r11, write_gpr(Rcx, rcx, write_gpr(Rax, rax, state.gprs))), syscall_flags(), advance_rip(state.rip, 2), state.memory) }
 
 // What a write sends: every byte of `bytes` reads back at its place from
 // `buffer`, addresses counted by value.
@@ -90,14 +90,14 @@ fn StatAsked<M>(io: LinuxIo<M>, at: MachineState<M>, target: StatTarget) → Sor
     }
 }
 
-fn linux_stat_return<M>(io: LinuxIo<M>, state: MachineState<M>, target: StatTarget, bytes: List<BitVec(8)>, rax, rcx, r11: BitVec(64)) → MachineState<M> { MkMachineState(write_gpr(R11, r11, write_gpr(Rcx, rcx, write_gpr(Rax, rax, state.gprs))), syscall_flags(), advance_rip(state.rip, 2), io.store(state.memory, stat_buffer(target, state.gprs), bytes)) }
+fn linux_stat_return<M>(io: LinuxIo<M>, state: MachineState<M>, target: StatTarget, bytes: List<BitVec(8)>, rax, rcx, r11: BitVec(64)) → MachineState<M> { MachineState::mk(write_gpr(R11, r11, write_gpr(Rcx, rcx, write_gpr(Rax, rax, state.gprs))), syscall_flags(), advance_rip(state.rip, 2), io.store(state.memory, stat_buffer(target, state.gprs), bytes)) }
 
-fn LinuxSyscallAt<M>(io: LinuxIo<M>, state: MachineState<M>) → Sort { X86FetchedFrom<M>(io.fetch, state.memory, MkX86InstructionBytes(state.rip, syscall_bytes())) }
+fn LinuxSyscallAt<M>(io: LinuxIo<M>, state: MachineState<M>) → Sort { X86FetchedFrom<M>(io.fetch, state.memory, X86InstructionBytes::mk(state.rip, syscall_bytes())) }
 
 // ---------------------------------------------------------------------------
 // Steps between syscalls: the fetched forms, or a word store through the
 // profile's write model (x86_64_store).
-fn linux_writes<M>(io: LinuxIo<M>) → ByteWrites<M> { MkByteWrites(io.writable, io.store) }
+fn linux_writes<M>(io: LinuxIo<M>) → ByteWrites<M> { ByteWrites::mk(io.writable, io.store) }
 
 struct LinuxStep<M>(io: LinuxIo<M>, before, after: MachineState<M>) {
     step: MachineStep(io.fetch, io.data, linux_writes(io), before, after)

@@ -151,7 +151,7 @@ namespace StringInstr {
 
     fn loadCopied(s: StringInstr, seg: Seg, k: Nat) → Sem(Pair<Loc, Bits(Size::bits(s.size))>) {
         let loc <- copySource(s, seg, k);
-        Sem::pure(MkPair(loc, (<- Access::loadAs((<- atomicity(s)), Size::bits(s.size), loc))))
+        Sem::pure((loc, (<- Access::loadAs((<- atomicity(s)), Size::bits(s.size), loc))))
     }
 
     // Load the sources before the targets are translated, and again in turn if the two overlap. The
@@ -173,7 +173,7 @@ namespace StringInstr {
         let pair <- if (<- Sem::shows(if bytes { Choice::repeCmpsbChecksRdiFirst } else { Choice::cmpsChecksRdiFirst })) {
             <- Sem::void(target(s, AccessKind::read, k));
             let pair <- Order::inTurnUnder(order, Choice::laterFaultFirst, loadTarget(s, k), left);
-            Sem::pure(MkPair(pair.snd, pair.fst))
+            Sem::pure((pair.snd, pair.fst))
         } else { Order::inTurnUnder(order, Choice::laterFaultFirst, left, loadTarget(s, k)) };
         Sem::pure(Scalar::compareFlags(pair.fst, pair.snd, (<- Sem::regs).flags))
     }
@@ -227,7 +227,7 @@ namespace StringInstr {
             cmps(seg, _) => {
                 let block = if beq(plan.ahead, 0) { Nil } else { List::range(plan.ahead + 1) };
                 let early <- Order::loadAhead(Choice::accessesReorder, loadSource(s, seg), block);
-                settle(s, (<- batch(plan, |k| compare(s, Order::orLoad(loadSource(s, seg), List::getD(early, k, MkPair(k, None))), k))))
+                settle(s, (<- batch(plan, |k| compare(s, Order::orLoad(loadSource(s, seg), List::getD(early, k, (k, None))), k))))
             },
             scas(_) => { settle(s, (<- batch(plan, compare(s, ReadWrite::readGpr(s.size, Gpr::rax))))) }
         }

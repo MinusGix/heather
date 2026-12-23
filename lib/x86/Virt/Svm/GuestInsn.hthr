@@ -61,7 +61,7 @@ namespace Prog {
     // lock is not modelled.
     fn countLocks<α>(spent: Prog<Pair<α, Nat>>, left: Nat, locked: Bool, u: Prog<α>) → Prog<Pair<α, Nat>> {
         match u {
-            ret(a) => Prog::ret(MkPair(a, left)),
+            ret(a) => Prog::ret((a, left)),
             exit(x) => Prog::exit(if locked { Exit::stuck(Unmodelled::system) } else { x }),
             ask(q, k) => Prog::bind(Req::locksBus(q), |locks| if locks && beq(left, 0) { spent } else { Prog::ask(q, |a| countLocks(spent, left - Bool::toNat(locks), locked || locks, k(a))) })
         }

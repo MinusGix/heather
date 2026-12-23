@@ -12,9 +12,9 @@ import std::num::nat;
 import std::num::operators;
 export import std::num::facts;
 
-theorem sum_fits(s, p, a, b, w: Nat, small: s < p, z: w == 0, e: s + w == a + b + 0): And::<a + b < p, s == a + b> { MkAnd(by omega, by omega) }
+theorem sum_fits(s, p, a, b, w: Nat, small: s < p, z: w == 0, e: s + w == a + b + 0): And::<a + b < p, s == a + b> { ⟨by omega, by omega⟩ }
 
-theorem sum_wraps(s, p, a, b, w: Nat, small: s < p, o: w == p, e: s + w == a + b + 0): And::<p <= a + b, s + p == a + b> { MkAnd(by omega, by omega) }
+theorem sum_wraps(s, p, a, b, w: Nat, small: s < p, o: w == p, e: s + w == a + b + 0): And::<p <= a + b, s + p == a + b> { ⟨by omega, by omega⟩ }
 
 theorem sum_known(s, p, a, b, w: Nat, c: Bool, small: s < p, e: s + w == a + b + 0): w == mul(p, of_bit(c)) → Or::<And::<a + b < p, s == a + b>, And::<p <= a + b, s + p == a + b>> {
     match c {
@@ -29,9 +29,9 @@ theorem sum_known(s, p, a, b, w: Nat, c: Bool, small: s < p, e: s + w == a + b +
     }
 }
 
-theorem difference_fits(s, a, b, w: Nat, z: w == 0, e: s + b + 0 == a + w): And::<b <= a, s + b == a> { MkAnd(by omega, by omega) }
+theorem difference_fits(s, a, b, w: Nat, z: w == 0, e: s + b + 0 == a + w): And::<b <= a, s + b == a> { ⟨by omega, by omega⟩ }
 
-theorem difference_wraps(s, p, a, b, w: Nat, small: s < p, o: w == p, e: s + b + 0 == a + w): And::<a < b, s + b == a + p> { MkAnd(by omega, by omega) }
+theorem difference_wraps(s, p, a, b, w: Nat, small: s < p, o: w == p, e: s + b + 0 == a + w): And::<a < b, s + b == a + p> { ⟨by omega, by omega⟩ }
 
 theorem difference_known(s, p, a, b, w: Nat, c: Bool, small: s < p, e: s + b + 0 == a + w): w == mul(p, of_bit(c)) → Or::<And::<b <= a, s + b == a>, And::<a < b, s + b == a + p>> {
     match c {
@@ -48,7 +48,7 @@ theorem difference_known(s, p, a, b, w: Nat, c: Bool, small: s < p, e: s + b + 0
 
 theorem fits_or_not(x, p, r: Nat, e: r == mod(x, p)): Or::<And::<x < p, r == x>, p <= x> {
     match lt_or_ge(x, p) {
-        Inl(h) => Inl(MkAnd(h, nchain(e, mod_of_lt(x, p, h)))),
+        Inl(h) => Inl(⟨h, nchain(e, mod_of_lt(x, p, h))⟩),
         Inr(h) => Inr(h)
     }
 }
@@ -56,13 +56,13 @@ theorem fits_or_not(x, p, r: Nat, e: r == mod(x, p)): Or::<And::<x < p, r == x>,
 theorem quotient_known(a, d, q, r: Nat, e: mul(q, d) + r == a, s: Or::<d <= 0, r < d>): Or::<d <= 0, And::<q <= a, And::<mul(q, d) <= a, a < mul(q, d) + d>>> {
     match s {
         Inl(z) => Inl(z),
-        Inr(h) => Inr(MkAnd(quot_le(a, d, q, r, MkAnd(e, Inr(h)), by omega), Nat::div_between(mul(q, d), r, a, d, e, h)))
+        Inr(h) => Inr(⟨quot_le(a, d, q, r, ⟨e, Inr(h)⟩, by omega), Nat::div_between(mul(q, d), r, a, d, e, h)⟩)
     }
 }
 
-theorem shifted_known(x, q, p: Nat, le: mul(p, q) <= x, lt: x < mul(p, q) + p, pos: 0 < p): And::<q <= x, And::<mul(p, q) <= x, x < mul(p, q) + p>> { MkAnd(le_trans(q, mul(p, q), x, le_cast(q, q, mul(q, p), mul(p, q), Refl(), mul_comm(q, p), pos_factor(q, p, pos)), le), MkAnd(le, lt)) }
+theorem shifted_known(x, q, p: Nat, le: mul(p, q) <= x, lt: x < mul(p, q) + p, pos: 0 < p): And::<q <= x, And::<mul(p, q) <= x, x < mul(p, q) + p>> { ⟨le_trans(q, mul(p, q), x, le_cast(q, q, mul(q, p), mul(p, q), Refl(), mul_comm(q, p), pos_factor(q, p, pos)), le), le, lt⟩ }
 
-theorem joined_known(o, a, x, y: Nat, e: o + a == x + y, l: a <= x, r: a <= y): And::<x <= o, And::<y <= o, o <= x + y>> { MkAnd(by omega, MkAnd(by omega, by omega)) }
+theorem joined_known(o, a, x, y: Nat, e: o + a == x + y, l: a <= x, r: a <= y): And::<x <= o, And::<y <= o, o <= x + y>> { ⟨by omega, by omega, by omega⟩ }
 
 theorem part_le(a, b, x: Nat, e: a + b == x): a <= x { by omega }
 
@@ -84,13 +84,13 @@ namespace Word {
 
     theorem udiv_known(n: Nat, x, y: BitVec(n)): Or::<y.toNat() <= 0, And::<(x / y).toNat() <= x.toNat(), And::<mul((x / y).toNat(), y.toNat()) <= x.toNat(), x.toNat() < mul((x / y).toNat(), y.toNat()) + y.toNat()>>> { quotient_known(x.toNat(), y.toNat(), (x / y).toNat(), (x % y).toNat(), BitVec::udivrem_spec(x, y).left, BitVec::udivrem_spec(x, y).right) }
 
-    theorem urem_known(n: Nat, x, y: BitVec(n)): And::<(x % y).toNat() <= x.toNat(), Or::<y.toNat() <= 0, (x % y).toNat() < y.toNat()>> { MkAnd(BitVec::toNat_urem_le(x, y), BitVec::toNat_urem_lt_or(x, y)) }
+    theorem urem_known(n: Nat, x, y: BitVec(n)): And::<(x % y).toNat() <= x.toNat(), Or::<y.toNat() <= 0, (x % y).toNat() < y.toNat()>> { ⟨BitVec::toNat_urem_le(x, y), BitVec::toNat_urem_lt_or(x, y)⟩ }
 
     theorem shift_left_known(n: Nat, x: BitVec(n), k: Nat): Or::<And::<mul(pow(2, k), x.toNat()) < pow(2, n), (x << k).toNat() == mul(pow(2, k), x.toNat())>, pow(2, n) <= mul(pow(2, k), x.toNat())> { fits_or_not(mul(pow(2, k), x.toNat()), pow(2, n), (x << k).toNat(), BitVec::toNat_shift_left_mod(n, x, k)) }
 
     theorem shift_right_known(n: Nat, x: BitVec(n), k: Nat): And::<(x >> k).toNat() <= x.toNat(), And::<mul(pow(2, k), (x >> k).toNat()) <= x.toNat(), x.toNat() < mul(pow(2, k), (x >> k).toNat()) + pow(2, k)>> { shifted_known(x.toNat(), (x >> k).toNat(), pow(2, k), BitVec::toNat_shift_right_le(n, x, k), BitVec::toNat_shift_right_lt(n, x, k), pow_two_pos(k)) }
 
-    theorem band_known(n: Nat, x, y: BitVec(n)): And::<(x & y).toNat() <= x.toNat(), (x & y).toNat() <= y.toNat()> { MkAnd(part_le((x & y).toNat(), (x & BitVec::complement(y)).toNat(), x.toNat(), BitVec::toNat_band_add_complement(n, x, y)), J(|w: BitVec(n), e: y & x == w| w.toNat() <= y.toNat(), part_le((y & x).toNat(), (y & BitVec::complement(x)).toNat(), y.toNat(), BitVec::toNat_band_add_complement(n, y, x)), BitVec::band_comm(n, y, x))) }
+    theorem band_known(n: Nat, x, y: BitVec(n)): And::<(x & y).toNat() <= x.toNat(), (x & y).toNat() <= y.toNat()> { ⟨part_le((x & y).toNat(), (x & BitVec::complement(y)).toNat(), x.toNat(), BitVec::toNat_band_add_complement(n, x, y)), J(|w: BitVec(n), e: y & x == w| w.toNat() <= y.toNat(), part_le((y & x).toNat(), (y & BitVec::complement(x)).toNat(), y.toNat(), BitVec::toNat_band_add_complement(n, y, x)), BitVec::band_comm(n, y, x))⟩ }
 
     theorem bor_known(n: Nat, x, y: BitVec(n)): And::<x.toNat() <= (x | y).toNat(), And::<y.toNat() <= (x | y).toNat(), (x | y).toNat() <= x.toNat() + y.toNat()>> { joined_known((x | y).toNat(), (x & y).toNat(), x.toNat(), y.toNat(), BitVec::toNat_bor_add_band(n, x, y), band_known(n, x, y).left, band_known(n, x, y).right) }
 

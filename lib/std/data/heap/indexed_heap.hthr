@@ -15,7 +15,7 @@ struct IndexedMinHeap {
     priority: Nat → Nat
 }
 
-fn iheap_new(c: Nat) → IndexedMinHeap { MkIndexedMinHeap(c, 0, MkHeapArrays(|i: Nat| 0, |k: Nat| 0), |k: Nat| 0) }
+fn iheap_new(c: Nat) → IndexedMinHeap { IndexedMinHeap::mk(c, 0, HeapArrays::mk(|i: Nat| 0, |k: Nat| 0), |k: Nat| 0) }
 
 fn iheap_clear(h: IndexedMinHeap) → IndexedMinHeap { h with { size = 0 } }
 
@@ -26,11 +26,11 @@ fn iheap_lookup(h: IndexedMinHeap, k: Nat) → Option<Nat> { choose(iheap_has(h,
 fn iheap_peek_min(h: IndexedMinHeap) → Option<Pair<Nat, Nat>> {
     match h.size {
         Zero => None,
-        Succ(n) => Some(MkPair(h.slots.key(0), h.priority(h.slots.key(0))))
+        Succ(n) => Some((h.slots.key(0), h.priority(h.slots.key(0))))
     }
 }
 
-fn iheap_assign(a: HeapArrays, i, k: Nat) → HeapArrays { MkHeapArrays(override(a.key, i, k), override(a.pos, k, i)) }
+fn iheap_assign(a: HeapArrays, i, k: Nat) → HeapArrays { HeapArrays::mk(override(a.key, i, k), override(a.pos, k, i)) }
 
 fn iheap_swap(a: HeapArrays, i, j: Nat) → HeapArrays { iheap_assign(iheap_assign(a, i, a.key(j)), j, a.key(i)) }
 
@@ -72,7 +72,7 @@ fn iheap_repair(p: Nat → Nat, size: Nat, a: HeapArrays, i: Nat) → HeapArrays
 fn iheap_place(h: IndexedMinHeap, k, v: Nat, active: Bool) → IndexedMinHeap {
     match active {
         true => h with { slots = iheap_repair(override(h.priority, k, v), h.size, h.slots, h.slots.pos(k)), priority = override(h.priority, k, v) },
-        false => MkIndexedMinHeap(h.capacity, Succ(h.size), iheap_sift_up(override(h.priority, k, v), iheap_assign(h.slots, h.size, k), h.size, h.size), override(h.priority, k, v)),
+        false => IndexedMinHeap::mk(h.capacity, Succ(h.size), iheap_sift_up(override(h.priority, k, v), iheap_assign(h.slots, h.size, k), h.size, h.size), override(h.priority, k, v)),
     }
 }
 
@@ -109,6 +109,6 @@ theorem iheap_place_size(h: IndexedMinHeap, k, v: Nat, b: Bool): iheap_place(h, 
     }
 }
 
-theorem iheap_update_example(): iheap_peek_min(iheap_put(iheap_put(iheap_put(iheap_new(3), 2, 3), 1, 1), 1, 4)) == Some(MkPair(2, 3)) { Refl() }
+theorem iheap_update_example(): iheap_peek_min(iheap_put(iheap_put(iheap_put(iheap_new(3), 2, 3), 1, 1), 1, 4)) == Some((2, 3)) { Refl() }
 
 theorem iheap_remove_example(): iheap_lookup(iheap_pop_min(iheap_put(iheap_put(iheap_new(3), 2, 3), 1, 1)), 2) == Some(3) { Refl() }

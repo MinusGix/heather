@@ -18,13 +18,13 @@ fn larger(x, y: u64) → u64 {
 
 fn larger_native → Native(larger) { by read }
 
-fn both(x, y: u64) → Pair<u64, Bool> { MkPair(x + y, x == y) }
+fn both(x, y: u64) → Pair<u64, Bool> { (x + y, x == y) }
 
 fn both_native → Native(both) { by read }
 
 fn swap(p: Pair<Pair<u64, Bool>, u8>) → Pair<u8, Pair<Bool, u64>> {
     match p {
-        MkPair(q, c) => MkPair(c, MkPair(q.snd, q.fst))
+        (q, c) => (c, (q.snd, q.fst))
     }
 }
 
@@ -117,20 +117,20 @@ struct Pairs {
 
 fn left(n, i: u64) → Nat { n.toNat() - i.toNat() }
 
-fn partner_from(xs: List<u8>, n, i: u64, room: n.toNat() <= len(xs), low: i < n, j: u64) → Pass<u64, Option<u64>>(left(n), j) { if j < n { if xs[i] == xs[j] && i != j { Done(Some(j)) } else { Again(MkLower(j + 1, MkSquash(by omega))) } } else { Done(None) } }
+fn partner_from(xs: List<u8>, n, i: u64, room: n.toNat() <= len(xs), low: i < n, j: u64) → Pass<u64, Option<u64>>(left(n), j) { if j < n { if xs[i] == xs[j] && i != j { Done(Some(j)) } else { Again(Lower::mk(j + 1, Squash::mk(by omega))) } } else { Done(None) } }
 
-fn partner(xs: List<u8>, n, i: u64, room: n.toNat() <= len(xs), low: i < n) → Option<u64> { Loop::run(MkLoop(left(n), |j| partner_from(xs, n, i, room, low, j)), 0) }
+fn partner(xs: List<u8>, n, i: u64, room: n.toNat() <= len(xs), low: i < n) → Option<u64> { Loop::run(Loop::mk(left(n), |j| partner_from(xs, n, i, room, low, j)), 0) }
 
 fn repeated_from(xs: List<u8>, n: u64, room: n.toNat() <= len(xs), i: u64) → Pass<u64, Option<Pairs>>(left(n), i) {
     if h: i < n {
         match partner(xs, n, i, room, h) {
-            Some(j) => Done(Some(MkPairs(i, j))),
-            None => Again(MkLower(i + 1, MkSquash(by omega)))
+            Some(j) => Done(Some(Pairs::mk(i, j))),
+            None => Again(Lower::mk(i + 1, Squash::mk(by omega)))
         }
     } else { Done(None) }
 }
 
-fn repeated(xs: List<u8>, n: u64, room: n.toNat() <= len(xs)) → Option<Pairs> { Loop::run(MkLoop(left(n), |i| repeated_from(xs, n, room, i)), 0) }
+fn repeated(xs: List<u8>, n: u64, room: n.toNat() <= len(xs)) → Option<Pairs> { Loop::run(Loop::mk(left(n), |i| repeated_from(xs, n, room, i)), 0) }
 
 fn repeated_native → Native(repeated) { by read }
 

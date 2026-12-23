@@ -368,7 +368,7 @@ namespace Keeps {
 
     theorem address({ t: Touched }, a: Address): Keeps(t, Act::address(a)) {
         have offset: Keeps(t, Act::offset(a)) = match a {
-            MkAddress(seg, o, disp, size) => match size {
+            Address::mk(seg, o, disp, size) => match size {
                 b64 => bind(Act::origin(o), |x| Act::pure(Act::moved(x, disp)), origin(o), |x| pure(Act::moved(x, disp))),
                 _ => never(bv(0, 64))
             }
@@ -446,7 +446,7 @@ namespace Keeps {
 
     theorem offset({ t: Touched }, a: Address): Keeps(t, Act::offset(a)) {
         match a {
-            MkAddress(seg, o, disp, size) => match size {
+            Address::mk(seg, o, disp, size) => match size {
                 b64 => bind(Act::origin(o), |x| Act::pure(Act::moved(x, disp)), origin(o), |x| pure(Act::moved(x, disp))),
                 _ => never(bv(0, 64))
             }

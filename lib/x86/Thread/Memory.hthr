@@ -92,15 +92,15 @@ namespace InHalf {
         Sem::pure(la)
     }
 
-    theorem unchecked(env: Env, q: Regs, seg: Seg, la: Linear, n: Nat, kind: AccessKind, h: InHalf(la, n), c: Bool): Sem::bind(Sem::when(c, Access::checkLass(seg, la, n, kind)), |_| Sem::pure(la))(env, Regs::asUser(q)) == Prog::ret(MkPair(la, Regs::asUser(q))) {
+    theorem unchecked(env: Env, q: Regs, seg: Seg, la: Linear, n: Nat, kind: AccessKind, h: InHalf(la, n), c: Bool): Sem::bind(Sem::when(c, Access::checkLass(seg, la, n, kind)), |_| Sem::pure(la))(env, Regs::asUser(q)) == Prog::ret((la, Regs::asUser(q))) {
         match c {
             true => map_eq(|b: Bool| Sem::bind(Sem::raiseIf(b, Segmentation::fault(seg)), |_| Sem::pure(la))(env, Regs::asUser(q)), _, false, no_lass(q, la, n, kind, h)),
             false => Refl()
         }
     }
 
-    theorem address(env: Env, q: Regs, seg: Seg, zero: Act::flat(seg) == true, la: Linear, n: Nat, kind: AccessKind, h: InHalf(la, n)): Access::linearAddress(seg, la, n, kind)(env, Regs::asUser(q)) == Prog::ret(MkPair(la, Regs::asUser(q))) {
-        have flat: rest(Regs::asUser(q), seg, la, n, kind, la)(env, Regs::asUser(q)) == Prog::ret(MkPair(la, Regs::asUser(q))) = match seg generalizing (zero) {
+    theorem address(env: Env, q: Regs, seg: Seg, zero: Act::flat(seg) == true, la: Linear, n: Nat, kind: AccessKind, h: InHalf(la, n)): Access::linearAddress(seg, la, n, kind)(env, Regs::asUser(q)) == Prog::ret((la, Regs::asUser(q))) {
+        have flat: rest(Regs::asUser(q), seg, la, n, kind, la)(env, Regs::asUser(q)) == Prog::ret((la, Regs::asUser(q))) = match seg generalizing (zero) {
             fs => impossible_ft(zero),
             gs => impossible_ft(zero),
             es => unchecked(env, q, Seg::es, la, n, kind, h, bne(kind, AccessKind::execute)),
@@ -108,7 +108,7 @@ namespace InHalf {
             ss => unchecked(env, q, Seg::ss, la, n, kind, h, bne(kind, AccessKind::execute)),
             ds => unchecked(env, q, Seg::ds, la, n, kind, h, bne(kind, AccessKind::execute))
         };
-        chain(map_eq(|t: Prog<Linear>| Prog::bind(Prog::bind(t, |a| Prog::ret(MkPair(a, Regs::asUser(q)))), |x| rest(Regs::asUser(q), seg, la, n, kind, x.fst)(env, x.snd)), Segmentation::linear(Regs::asUser(q), seg, la, n, kind), Prog::ret(la), linear(q, seg, zero, la, n, kind, h)), flat)
+        chain(map_eq(|t: Prog<Linear>| Prog::bind(Prog::bind(t, |a| Prog::ret((a, Regs::asUser(q)))), |x| rest(Regs::asUser(q), seg, la, n, kind, x.fst)(env, x.snd)), Segmentation::linear(Regs::asUser(q), seg, la, n, kind), Prog::ret(la), linear(q, seg, zero, la, n, kind, h)), flat)
     }
 
     // The rest of `linearAligned`, once `linearAddress` has given its answer.
@@ -130,11 +130,11 @@ namespace InHalf {
         }
     }
 
-    theorem aligned(env: Env, q: Regs, seg: Seg, zero: Act::flat(seg) == true, la: Linear, n: Nat, kind: AccessKind, h: InHalf(la, n)): Access::linearAligned(seg, la, n, kind)(env, Regs::asUser(q)) == Prog::ret(MkPair(la, Regs::asUser(q))) {
+    theorem aligned(env: Env, q: Regs, seg: Seg, zero: Act::flat(seg) == true, la: Linear, n: Nat, kind: AccessKind, h: InHalf(la, n)): Access::linearAligned(seg, la, n, kind)(env, Regs::asUser(q)) == Prog::ret((la, Regs::asUser(q))) {
         let odd = bne(Bits::toNat(la) % n, 0);
         let doubt = if ble(n, 8) { Fault::alignmentFault } else { Sem::whenShown(if beq(Bits::toNat(la) % 16, 0) { Choice::wideAlignmentChecked } else { Choice::vectorAlignmentChecked }, Fault::alignmentFault) };
-        have ok: answered(seg, la, n, kind, Sum::inr(la))(env, Regs::asUser(q)) == Prog::ret(MkPair(la, Regs::asUser(q))) = map_eq(|b: Bool| Sem::bind(Sem::when(b && true && odd, doubt), |_| Sem::pure(la))(env, Regs::asUser(q)), q.cr0.am && false, false, and_false(q.cr0.am));
-        chain(map_eq(|t: Prog<Pair<Linear, Regs>>| Sem::bind(Sem::attempt(|_, _| t), answered(seg, la, n, kind))(env, Regs::asUser(q)), _, Prog::ret(MkPair(la, Regs::asUser(q))), address(env, q, seg, zero, la, n, kind, h)), ok)
+        have ok: answered(seg, la, n, kind, Sum::inr(la))(env, Regs::asUser(q)) == Prog::ret((la, Regs::asUser(q))) = map_eq(|b: Bool| Sem::bind(Sem::when(b && true && odd, doubt), |_| Sem::pure(la))(env, Regs::asUser(q)), q.cr0.am && false, false, and_false(q.cr0.am));
+        chain(map_eq(|t: Prog<Pair<Linear, Regs>>| Sem::bind(Sem::attempt(|_, _| t), answered(seg, la, n, kind))(env, Regs::asUser(q)), _, Prog::ret((la, Regs::asUser(q))), address(env, q, seg, zero, la, n, kind, h)), ok)
     }
 }
 
@@ -195,8 +195,8 @@ namespace Follows {
             let Done = |a: Pair<Loc, Regs>, s: Regs, m: Bytewise| Sigma(|u: Undefined| Good<_>(cx, false, Act::find(cx.frames, kind, la, n)(v), a, s, m));
             let Fault = |e: Exception, s: Regs, m: Bytewise| Refused(cx.own, cx.again, cx.env.start, e, s, m);
             have quiet: Prog::Finds(cx.own, cx.frames, m, la, n, Physical::locate(la, n, Access::ofUser(kind))) = Prog::quiet_locate(own := cx.own, f := cx.frames, m := m, kind, la, n, some, wide, allows);
-            have found: Prog::Runs(cx.own, place, Done, Fault, Prog::bind(Physical::locate(la, n, Access::ofUser(kind)), |l| Prog::ret(MkPair(l, user))), s, m) = Prog::runs_bind(|l: Loc| Prog::ret(MkPair(l, user)), Physical::locate(la, n, Access::ofUser(kind)), s, m, Prog::quiet_runs(own := cx.own, place := place, m := m, s, |l, e| (Undefined::some, Good(value = e, regs = w, mem = same, clean = clean)), |e, h| Refused(la = h.la, kind = h.kind, cause = h.cause, what = h.what, may = h.may, again = clean(Refl())), Physical::locate(la, n, Access::ofUser(kind)), quiet));
-            have plain: Access::locate(seg, la, n, kind)(cx.env, user) == Prog::bind(Physical::locate(la, n, Access::ofUser(kind)), |l| Prog::ret(MkPair(l, user))) = map_eq(|t: Prog<Pair<Linear, Regs>>| Prog::bind(t, |x| Access::locatePages(x.fst, n, kind)(cx.env, x.snd)), _, Prog::ret(MkPair(la, user)), InHalf::aligned(cx.env, q, seg, zero, la, n, kind, in_half(cx, kind, la, n, some, allows)));
+            have found: Prog::Runs(cx.own, place, Done, Fault, Prog::bind(Physical::locate(la, n, Access::ofUser(kind)), |l| Prog::ret((l, user))), s, m) = Prog::runs_bind(|l: Loc| Prog::ret((l, user)), Physical::locate(la, n, Access::ofUser(kind)), s, m, Prog::quiet_runs(own := cx.own, place := place, m := m, s, |l, e| (Undefined::some, Good(value = e, regs = w, mem = same, clean = clean)), |e, h| Refused(la = h.la, kind = h.kind, cause = h.cause, what = h.what, may = h.may, again = clean(Refl())), Physical::locate(la, n, Access::ofUser(kind)), quiet));
+            have plain: Access::locate(seg, la, n, kind)(cx.env, user) == Prog::bind(Physical::locate(la, n, Access::ofUser(kind)), |l| Prog::ret((l, user))) = map_eq(|t: Prog<Pair<Linear, Regs>>| Prog::bind(t, |x| Access::locatePages(x.fst, n, kind)(cx.env, x.snd)), _, Prog::ret((la, user)), InHalf::aligned(cx.env, q, seg, zero, la, n, kind, in_half(cx, kind, la, n, some, allows)));
             eq_subst_r(|t: Prog<Pair<Loc, Regs>>| Prog::Runs(cx.own, place, Done, Fault, t, s, m), flip(plain), found)
         })
     }
@@ -208,7 +208,7 @@ namespace Follows {
             let place = Frames::place(cx.frames);
             let loc = List::map(place, Linear::span(la, Size::bytes(sz)));
             have quiet: Prog::Quiet(cx.own, place, m, |_| Empty, |x| x == Bytewise::word(m, Size::bits(sz), Size::bytes(sz), la), Physical::load(cx.env.cpu, Atomicity::ordinary, Size::bits(sz), loc)) = Prog::quiet_load(own := cx.own, place := place, m := m, fault := |_| Empty, cx.env.cpu, Size::bits(sz), Size::bytes(sz), la, eight_bytes(sz), (met(Undefined::some)).fst);
-            Prog::runs_bind(|x: Bits(Size::bits(sz))| Prog::ret(MkPair(x, p)), Physical::load(cx.env.cpu, Atomicity::ordinary, Size::bits(sz), loc), s, m, Prog::quiet_runs(own := cx.own, place := place, m := m, s, |x, e| (Undefined::some, Good(value = chain(e, word_same(m, v.mem, same, _, _, la)), regs = w, mem = same, clean = clean)), |_, h| false_elim(h), Physical::load(cx.env.cpu, Atomicity::ordinary, Size::bits(sz), loc), quiet))
+            Prog::runs_bind(|x: Bits(Size::bits(sz))| Prog::ret((x, p)), Physical::load(cx.env.cpu, Atomicity::ordinary, Size::bits(sz), loc), s, m, Prog::quiet_runs(own := cx.own, place := place, m := m, s, |x, e| (Undefined::some, Good(value = chain(e, word_same(m, v.mem, same, _, _, la)), regs = w, mem = same, clean = clean)), |_, h| false_elim(h), Physical::load(cx.env.cpu, Atomicity::ordinary, Size::bits(sz), loc), quiet))
         }
     }
 
@@ -218,7 +218,7 @@ namespace Follows {
         |v, p, s, m, w, same, _, met| {
             let place = Frames::place(cx.frames);
             let loc = List::map(place, Linear::span(la, Size::bytes(sz)));
-            Prog::runs_bind(|x: Unit| Prog::ret(MkPair(x, p)), Physical::store(cx.env.cpu, Atomicity::ordinary, StoreKind::plain, loc, x), s, m, Prog::runs_store(own := cx.own, place := place, cx.env.cpu, Size::bytes(sz), la, x, (met(Undefined::some)).fst, le_trans(_, 4096, _, few_bytes(sz), le_of_leb(4096, pow(2, 64), Refl())), s, m, |m', e| (Undefined::some, Good(value = Refl(), regs = working_mem(cx, v, p, w, Bytewise::write(v.mem, Size::bytes(sz), la, x)), mem = |a| chain(e(a), map_eq(|old: Byte| if blt(Bits::toNat(a - la), Size::bytes(sz)) { Bits::lane(x, 8, Bits::toNat(a - la)) } else { old }, _, _, same(a))), clean = |e| impossible_tf(e)))))
+            Prog::runs_bind(|x: Unit| Prog::ret((x, p)), Physical::store(cx.env.cpu, Atomicity::ordinary, StoreKind::plain, loc, x), s, m, Prog::runs_store(own := cx.own, place := place, cx.env.cpu, Size::bytes(sz), la, x, (met(Undefined::some)).fst, le_trans(_, 4096, _, few_bytes(sz), le_of_leb(4096, pow(2, 64), Refl())), s, m, |m', e| (Undefined::some, Good(value = Refl(), regs = working_mem(cx, v, p, w, Bytewise::write(v.mem, Size::bytes(sz), la, x)), mem = |a| chain(e(a), map_eq(|old: Byte| if blt(Bits::toNat(a - la), Size::bytes(sz)) { Bits::lane(x, 8, Bits::toNat(a - la)) } else { old }, _, _, same(a))), clean = |e| impossible_tf(e)))))
         }
     }
 
@@ -238,14 +238,14 @@ namespace Follows {
     theorem each_join<A>({ P: A → Sort }, xs, ys: List<A>, h: Each(P, xs), g: Each(P, ys)): Each(P, append(xs, ys)) {
         match xs generalizing (h) {
             Nil => g,
-            Cons(x, rest) => MkPair(h.fst, each_join(rest, ys, h.snd, g))
+            Cons(x, rest) => (h.fst, each_join(rest, ys, h.snd, g))
         }
     }
 
     // A need that is there anyway may be asked for twice.
     theorem twice({ own: Rights }, xs: List<Need>, n: Need, h: Meets(own, append(xs, [n]))): Meets(own, append(xs, [n, n])) {
         let r = each_append(xs, [n], h);
-        each_join(xs, [n, n], r.fst, MkPair(r.snd.fst, r.snd))
+        each_join(xs, [n, n], r.fst, (r.snd.fst, r.snd))
     }
 
     theorem read_mem(cx: Running, sz: Size, a: Address): Follows(cx, false, false, ReadWrite::readMem(sz, a), |_| Act::readMem(sz, a)) {

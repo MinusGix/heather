@@ -28,7 +28,7 @@ inductive FredMsr {
 }
 
 namespace FredMsr {
-    fn ofIndex(index: Bits(32)) → Option<FredMsr> { if beq(index & (BitVec::complement(bv(3, 32))), bv(0x1CC, 32)) { Some(FredMsr::rsp(Bits::slice(index, 0, 2))) } else { List::lookup(index, [MkPair(bv(0x1D0, 32), FredMsr::stklvls), MkPair(bv(0x1D1, 32), FredMsr::ssp1), MkPair(bv(0x1D2, 32), FredMsr::ssp2), MkPair(bv(0x1D3, 32), FredMsr::ssp3), MkPair(bv(0x1D4, 32), FredMsr::config)]) } }
+    fn ofIndex(index: Bits(32)) → Option<FredMsr> { if beq(index & (BitVec::complement(bv(3, 32))), bv(0x1CC, 32)) { Some(FredMsr::rsp(Bits::slice(index, 0, 2))) } else { List::lookup(index, [(bv(0x1D0, 32), FredMsr::stklvls), (bv(0x1D1, 32), FredMsr::ssp1), (bv(0x1D2, 32), FredMsr::ssp2), (bv(0x1D3, 32), FredMsr::ssp3), (bv(0x1D4, 32), FredMsr::config)]) } }
 
     fn read(f: Fred, y: FredMsr) → Bits(64) {
         match y {

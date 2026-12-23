@@ -76,7 +76,7 @@ fn elab_match(env: ElabEnv, s: LocalScope, x, arms: STerm, goal: Option<Expr>, g
                     Some(g) => lower_cases(env, s, e, arms, g, names, go),
                 },
             },
-            _ => lower_cases(env, s, x, arms, MkCaseGoal(t, Closed), Nil, go),
+            _ => lower_cases(env, s, x, arms, CaseGoal::mk(t, Closed), Nil, go),
         },
     }
 }
@@ -85,4 +85,4 @@ fn elab_match(env: ElabEnv, s: LocalScope, x, arms: STerm, goal: Option<Expr>, g
 theorem motive_binder(): abstract_local(Pi(ENat, EId(ENat, Var(2), Var(1))), Var(1)) == Pi(ENat, EId(ENat, Var(1), Var(2))) { Refl() }
 
 // Generalized arguments are reapplied in telescope order.
-theorem specialize_two(f, x, y: Expr): specialize_goal(MkCaseGoal(ENat, CBind(x, CBind(y, Closed))), f) == App(App(f, x), y) { Refl() }
+theorem specialize_two(f, x, y: Expr): specialize_goal(CaseGoal::mk(ENat, CBind(x, CBind(y, Closed))), f) == App(App(f, x), y) { Refl() }

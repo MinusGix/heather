@@ -183,9 +183,9 @@ namespace KernelEntry {
             let code = FarTransfer::returnSegment(pair.snd.selector);
             let rest <- if (<- Sem::quirk(Quirk::iretReadsStackFirst)) {
                 let pair' <- BusLock::inTurnLocking(Choice::frameFaultsReorder, stack, code);
-                Sem::pure(MkPair(pair'.snd, pair'.fst))
+                Sem::pure((pair'.snd, pair'.fst))
             } else { BusLock::inTurnLocking(Choice::frameFaultsReorder, code, stack) };
-            Sem::pure(MkPair(MkPair(pair.fst, pair.snd.offset), rest))
+            Sem::pure(((pair.fst, pair.snd.offset), rest))
         };
         let pair <- if (<- Sem::shows(Choice::frameFaultsReorder)) { free } else { Order::faultsInOrder(free, ordered) };
         <- FlagInstr::restoreFlags(size, pair.fst.fst);

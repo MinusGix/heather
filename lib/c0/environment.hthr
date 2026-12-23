@@ -205,20 +205,20 @@ fn K0StrictEnvWFLe3(env: K0Env) → Sort { And::<K0StrictEnvWF(env), Slots(level
 
 theorem k0_env_wf_nil: K0EnvWF(Nil) { emptySlots(TypedDecl) }
 
-theorem k0_strict_env_wf_nil: K0StrictEnvWF(Nil) { MkAnd(k0_env_wf_nil, emptySlots(hasBody)) }
+theorem k0_strict_env_wf_nil: K0StrictEnvWF(Nil) { ⟨k0_env_wf_nil, emptySlots(hasBody)⟩ }
 
-theorem k0_strict_env_wf_le3_nil: K0StrictEnvWFLe3(Nil) { MkAnd(k0_strict_env_wf_nil, emptySlots(level3)) }
+theorem k0_strict_env_wf_le3_nil: K0StrictEnvWFLe3(Nil) { ⟨k0_strict_env_wf_nil, emptySlots(level3)⟩ }
 
 theorem k0_env_wf_push_none(env: K0Env, wf: K0EnvWF(env)): K0EnvWF(k0_env_push(env, None)) { pushSlots(TypedDecl, env, None, wf, |x: K0Decl, h: None<K0Decl> == Some(x)| ElimEmpty(|z: Empty| TypedDecl(env, x), clash(x, h))) }
 
-theorem k0_env_wf_push_decl(env: K0Env, d: K0Decl, l: Nat, wf: K0EnvWF(env), ty: K0HasType(env, Nil, d.ty, K0Sort(l)), body: Pi(|b: K0Expr| d.body == Some(b) → K0HasType(env, Nil, b, d.ty))): K0EnvWF(k0_env_push(env, Some(d))) { pushOne(TypedDecl, env, d, wf, MkTypedDecl(l, ty, body)) }
+theorem k0_env_wf_push_decl(env: K0Env, d: K0Decl, l: Nat, wf: K0EnvWF(env), ty: K0HasType(env, Nil, d.ty, K0Sort(l)), body: Pi(|b: K0Expr| d.body == Some(b) → K0HasType(env, Nil, b, d.ty))): K0EnvWF(k0_env_push(env, Some(d))) { pushOne(TypedDecl, env, d, wf, TypedDecl::mk(l, ty, body)) }
 
 theorem k0_strict_env_wf_push_def(env: K0Env, d: K0Decl, l: Nat, b: K0Expr, wf: K0StrictEnvWF(env), ty: K0HasType(env, Nil, d.ty, K0Sort(l)), eq: d.body == Some(b), body: K0HasType(env, Nil, b, d.ty)): K0StrictEnvWF(k0_env_push(env, Some(d))) {
     let valid = |x: K0Expr, p: d.body == Some(x)| {
         let same = k0_option_some_inj(b, x, trans<Option<K0Expr>>(sym<Option<K0Expr>>(eq), p));
         J(|a: K0Expr, q: b == a| K0HasType(env, Nil, a, d.ty), body, same)
     };
-    MkAnd(k0_env_wf_push_decl(env, d, l, wf.left, ty, valid), pushOne(hasBody, env, d, wf.right, MkDefined(b, eq)))
+    ⟨k0_env_wf_push_decl(env, d, l, wf.left, ty, valid), pushOne(hasBody, env, d, wf.right, Defined::mk(b, eq))⟩
 }
 
-theorem k0_strict_env_wf_le3_push_def(env: K0Env, d: K0Decl, l: Nat, b: K0Expr, wf: K0StrictEnvWFLe3(env), ty: K0HasType(env, Nil, d.ty, K0Sort(l)), eq: d.body == Some(b), body: K0HasType(env, Nil, b, d.ty), levels: k0_decl_levels_within(3, d) == True): K0StrictEnvWFLe3(k0_env_push(env, Some(d))) { MkAnd(k0_strict_env_wf_push_def(env, d, l, b, wf.left, ty, eq, body), pushOne(level3, env, d, wf.right, levels)) }
+theorem k0_strict_env_wf_le3_push_def(env: K0Env, d: K0Decl, l: Nat, b: K0Expr, wf: K0StrictEnvWFLe3(env), ty: K0HasType(env, Nil, d.ty, K0Sort(l)), eq: d.body == Some(b), body: K0HasType(env, Nil, b, d.ty), levels: k0_decl_levels_within(3, d) == True): K0StrictEnvWFLe3(k0_env_push(env, Some(d))) { ⟨k0_strict_env_wf_push_def(env, d, l, b, wf.left, ty, eq, body), pushOne(level3, env, d, wf.right, levels)⟩ }

@@ -74,9 +74,9 @@ namespace Native {
 
     theorem append_assoc<A>(xs, ys, zs: List<A>): append(append(xs, ys), zs) == append(xs, append(ys, zs)) { std::data::list::list::append_assoc(xs, ys, zs) }
 
-    theorem leb_iff(a, b: Nat): Pair<ble(a, b) == true → Le(a, b), Le(a, b) → ble(a, b) == true> { MkPair(|h| le_of_leb(a, b, h), |h| by ground()) }
+    theorem leb_iff(a, b: Nat): Pair<ble(a, b) == true → Le(a, b), Le(a, b) → ble(a, b) == true> { (|h| le_of_leb(a, b, h), |h| by ground()) }
 
-    theorem ltb_iff(a, b: Nat): Pair<blt(a, b) == true → Lt(a, b), Lt(a, b) → blt(a, b) == true> { MkPair(|h| le_of_leb(Succ(a), b, h), |h| by ground()) }
+    theorem ltb_iff(a, b: Nat): Pair<blt(a, b) == true → Lt(a, b), Lt(a, b) → blt(a, b) == true> { (|h| le_of_leb(Succ(a), b, h), |h| by ground()) }
 
     theorem ne_of_beq_false<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, a, b: A, h: beq(a, b) == false): ¬(a == b) { by ground() }
 

@@ -37,10 +37,10 @@ namespace Arena {
 
     fn intern(xs: List<Key>, k: Key) → Result {
         match xs {
-            Nil => MkResult(0, [k]),
+            Nil => Result::mk(0, [k]),
             Cons(x, rest) with (ih) => match same(x, k) {
-                True => MkResult(0, Cons(x, rest)),
-                False => MkResult(Succ(ih.index), Cons(x, ih.nodes)),
+                True => Result::mk(0, Cons(x, rest)),
+                False => Result::mk(Succ(ih.index), Cons(x, ih.nodes)),
             },
         }
     }
@@ -53,11 +53,11 @@ namespace Arena {
     }
 
     fn reuse → Bool {
-        let z = intern(Nil, MkKey(7, 0, 0));
-        let s = intern(z.nodes, MkKey(12, z.index, 0));
-        let p = intern(s.nodes, MkKey(15, s.index, z.index));
-        let q = intern(p.nodes, MkKey(15, z.index, s.index));
-        let r = intern(q.nodes, MkKey(15, s.index, z.index));
+        let z = intern(Nil, Key::mk(7, 0, 0));
+        let s = intern(z.nodes, Key::mk(12, z.index, 0));
+        let p = intern(s.nodes, Key::mk(15, s.index, z.index));
+        let q = intern(p.nodes, Key::mk(15, z.index, s.index));
+        let r = intern(q.nodes, Key::mk(15, s.index, z.index));
         match k0_nat_eqb(size(r.nodes), 4) {
             True => k0_nat_eqb(r.index, 2),
             False => False,
@@ -127,7 +127,7 @@ class CheckedDecode<C> extends Decode<C> as decoder {
     valid: C → Sort,
 }
 
-fn decodeId → CheckedDecode<Nat> { @MkCheckedDecode(Nat, MkDecode(k0_decode_arena_node(3, idNodes)), |root: Nat| root < 3) }
+fn decodeId → CheckedDecode<Nat> { @CheckedDecode::mk(Nat, Decode::mk(k0_decode_arena_node(3, idNodes)), |root: Nat| root < 3) }
 
 fn readChecked<C>(d: CheckedDecode<C>, root: C, h: d.valid(root)) → Option<K0Expr> { d.read(root) }
 
@@ -137,7 +137,7 @@ fn benchDecode → Bool {
 }
 
 fn benchCycle → Bool {
-    let cyclic = [MkK0ArenaNode(12, 0, 0, 0, 0, 0)];
+    let cyclic = [K0ArenaNode::mk(12, 0, 0, 0, 0, 0)];
     if let Some(e) = k0_decode_arena_node(4, cyclic, 0) { True } else { False }
 }
 
@@ -164,9 +164,9 @@ fn benchWhnf → Bool { loopFlag(1, 1, 0) }
 
 fn benchWhnfError → Bool { loopFlag(0, 1, 2) }
 
-fn benchAcyclic → Bool { dag_nodes_acyclic(0, True, [MkDagNode(0, 7, 7), MkDagNode(1, 0, 7), MkDagNode(2, 1, 0)]) }
+fn benchAcyclic → Bool { dag_nodes_acyclic(0, True, [DagNode::mk(0, 7, 7), DagNode::mk(1, 0, 7), DagNode::mk(2, 1, 0)]) }
 
-fn benchBackEdge → Bool { dag_nodes_acyclic(0, True, [MkDagNode(0, 0, 0), MkDagNode(2, 0, 1)]) }
+fn benchBackEdge → Bool { dag_nodes_acyclic(0, True, [DagNode::mk(0, 0, 0), DagNode::mk(2, 0, 1)]) }
 
 fn inferNode(i: Nat) → Option<Nat> {
     let e <- k0_decode_arena_node(3, idNodes, i);
@@ -175,7 +175,7 @@ fn inferNode(i: Nat) → Option<Nat> {
 }
 
 fn checkNode(expected: Nat) → Bool {
-    if let Some(s) = checkResult(MkCheckCalls(inferNode, k0_nat_eqb), 2, expected) {
+    if let Some(s) = checkResult(CheckCalls::mk(inferNode, k0_nat_eqb), 2, expected) {
         match k0_nat_eqb(s.error, 0) {
             False => False,
             True => k0_nat_eqb(s.local(3), 1)

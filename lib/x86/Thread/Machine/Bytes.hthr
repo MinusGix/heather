@@ -16,14 +16,14 @@ import x86::Thread::Tree;
 
 namespace Bytes {
     // No byte of the list is at `a`.
-    fn Miss(bytes: Bytes, a: PAddr) → Sort { (b: Byte) → Member<_>(MkPair(a, b), bytes) → Empty }
+    fn Miss(bytes: Bytes, a: PAddr) → Sort { (b: Byte) → Member<_>((a, b), bytes) → Empty }
 
     theorem miss_later({ bytes: Bytes }, { a: PAddr }, x: Pair<PAddr, Byte>, h: Miss(Cons(x, bytes), a)): Miss(bytes, a) { |b, m| h(b, Member::tail(x, bytes, m)) }
 
     theorem miss_first({ bytes: Bytes }, { a: PAddr }, x: Pair<PAddr, Byte>, h: Miss(Cons(x, bytes), a)): beq(a, x.fst) == false {
         match Bool::decide(beq(a, x.fst)) {
             Inr(e) => e,
-            Inl(e) => false_elim(h(x.snd, Member::here(bytes, eq_subst_l(|c| MkPair(c, x.snd) == x, same_nat(a, x.fst, e), Refl()))))
+            Inl(e) => false_elim(h(x.snd, Member::here(bytes, eq_subst_l(|c| (c, x.snd) == x, same_nat(a, x.fst, e), Refl()))))
         }
     }
 
