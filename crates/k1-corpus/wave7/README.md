@@ -58,12 +58,12 @@ including agreement with `run_up` at three.
 From the workspace root, run
 
 ```sh
-cargo test -p heather-k1-corpus --test wave7
+scripts/test -p heather-k1-corpus --test wave7
 cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
 cargo build --release -p heather-k1-cli
 target/release/heather-k1 check crates/k1-corpus/wave7/entry.hthr
 target/release/heather-k1 check crates/k1-corpus/wave7/termination.hthr
-cargo test --release -p heather-k1-corpus --test wave7 -- --ignored --nocapture
+scripts/test --release -p heather-k1-corpus --test wave7 -- --ignored --nocapture
 ```
 
 The CLI checks both inputs directly. It has no cache flag at this base.
