@@ -100,6 +100,9 @@ fn a_new_project_checks_runs_and_builds() {
     home.edit("hello/src/main.hthr", "Nil => 0", "Nil => 1");
     home.refuses("hello", &["check"], &["src/main.hthr:", "error: ", "theorem sums_to_42"]);
     home.edit("hello/src/main.hthr", "Nil => 1", "Nil => 0");
+    home.edit("hello/src/main.hthr", "= sum(xs) + sum(ys)", "= sum(xs)");
+    home.refuses("hello", &["check"], &["src/main.hthr:", "omega: counterexample to "]);
+    home.edit("hello/src/main.hthr", "= sum(xs)", "= sum(xs) + sum(ys)");
     home.ok("hello", &["check"]);
 
     home.ok("hello/src", &["build"]);
@@ -218,6 +221,11 @@ fn commands_know_where_they_are() {
     home.write("one.hthr", "import std::num; fn five -> Nat { 2 + 3 }");
     home.ok(".", &["check", "one.hthr"]);
     assert_eq!(home.ok(".", &["run", "one.hthr::five"]), "5\n");
+    // Another copy of the library, as when working on Heather itself.
+    copy(&home.0.join("opt/share/heather/lib"), &home.0.join("heather/lib"));
+    home.write("heather/lib/std/ours.hthr", "import std::num; fn six -> Nat { 6 }");
+    home.write("heather/lib/std/more.hthr", "import std::ours; fn seven -> Nat { six + 1 }");
+    home.ok("heather", &["check", "lib/std/more.hthr"]);
     // A file of a project belongs to it, wherever the command was typed.
     assert!(home.ok(".", &["check", "hello/src/main.hthr"]).starts_with("hello"));
     assert!(home.0.join("hello/target/cache").is_dir());

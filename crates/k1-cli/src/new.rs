@@ -19,14 +19,11 @@ fn sum(xs: List<Nat>) → Nat {
 theorem sums_to_42(): sum([10, 20, 12]) = 42 { Refl() }
 
 // For all lists: adding up two lists, one after the other, gives the sum of
-// their sums. The second case uses the theorem on a shorter list.
+// their sums. In the second case, `omega` uses the theorem on the shorter list.
 theorem sum_append(xs, ys: List<Nat>): sum(append(xs, ys)) = sum(xs) + sum(ys) {
     match xs {
         Nil => by omega,
-        Cons(x, rest) => {
-            have shorter: sum(append(rest, ys)) = sum(rest) + sum(ys) := sum_append(rest, ys);
-            by omega
-        },
+        Cons(x, rest) => by omega,
     }
 }
 ";

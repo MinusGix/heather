@@ -4,7 +4,8 @@ use std::{env, path::{Path, PathBuf}};
 /// Set this when the library is not where `heather` looks for it.
 pub const VARIABLE: &str = "HEATHER_LIB_DIR";
 
-fn is_library(dir: &Path) -> bool { dir.join("std/core.hthr").is_file() }
+/// A folder with `std` in it. It need not be the one this program uses.
+pub fn is_library(dir: &Path) -> bool { dir.join("std/core.hthr").is_file() }
 
 /// The folder with `std`, or what to do about a missing one. It belongs to the
 /// program, never to the working directory: a project may have its own `lib`.

@@ -260,13 +260,10 @@ pub fn work(args: &Args) -> Result<Vec<Work>, String> {
         match folder(&dir) {
             Some(project) => projects.entry(project).or_default().push(file),
             None => {
-                let library = library::find();
-                // A file of the library is known by its path in the library.
-                let start = match &library {
-                    Ok(library) if library.canonicalize().is_ok_and(|library| dir.starts_with(library)) => library.clone(),
-                    _ => dir,
-                };
-                work.push(Work { project: None, roots: Roots::new(&start, &library)?, files: vec![file] })
+                // A file of a library, such as the one of a checkout, is known by
+                // its path there, and imports from the same library.
+                let start = dir.ancestors().find(|dir| library::is_library(dir)).unwrap_or(&dir);
+                work.push(Work { project: None, roots: Roots::new(start, &library::find())?, files: vec![file] })
             }
         }
     }
