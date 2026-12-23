@@ -89,19 +89,51 @@ namespace Native {
 
     theorem ins_runs({ own: Rights }, f: Frame(own), i: Ins, la: Linear, s: Mach, v: View, fine: InsFine(f, i, s), h: Holds(own, f, s, v), at_: v.rip == la, there: Lines(own, la, lines_of(ins_code(i)))): Gets(own, frame_shown(f), v, past_lines(la, lines_of(ins_code(i))), ins_after(i, s)) {
         match i generalizing (fine, there) {
-            copy(d, a) => one_runs(f, v, la, _, Refl(), s, _, at_, h, there, |v, h| copy_does(h, d, a, fine.fst, fine.snd)),
-            save(d, l) => one_runs(f, v, la, _, Refl(), s, _, at_, h, there, |v, h| save_does(h, d, l, fine.fst.fst, fine.fst.snd, fine.snd)),
-            alu(o, size, d, a) => one_runs(f, v, la, _, Refl(), s, _, at_, h, there, |v, h| alu_does(h, o, size, d, a, fine.fst, fine.snd)),
-            times(size, d, l) => one_runs(f, v, la, _, Refl(), s, _, at_, h, there, |v, h| times_does(h, size, d, l, fine.fst, fine.snd)),
-            flip_bits(size, d) => one_runs(f, v, la, _, Refl(), s, _, at_, h, there, |v, h| flip_does(h, size, d, fine)),
-            negate(size, d) => one_runs(f, v, la, _, Refl(), s, _, at_, h, there, |v, h| negate_does(h, size, d, fine)),
-            flag(t, d) => two_run(f, v, la, t, fine.fst, _, Refl(), s, _, at_, h, there, |v, h| flag_does(t, h, d, fine.snd)),
-            choose(t, d, l) => two_run(f, v, la, t, fine.fst, _, Refl(), s, _, at_, h, there, |v, h| choose_does(t, h, d, l, fine.snd.fst, fine.snd.snd)),
-            shift(o, size, d, k) => one_runs(f, v, la, _, Refl(), s, _, at_, h, there, |v, h| shift_does(h, o, size, d, k, fine)),
-            extend(sign, from, d, l) => one_runs(f, v, la, _, extend_plain(sign, from, d, l), s, _, at_, h, there, |v, h| extend_does(h, sign, from, d, l, fine.fst, fine.snd)),
-            sum(d, l, a) => one_runs(f, v, la, _, Refl(), s, _, at_, h, there, |v, h| sum_does(h, d, l, a, fine.fst, fine.snd)),
-            load(size, d, r) => one_runs(f, v, la, _, load_plain(size, d, _), s, _, at_, h, there, |v, h| load_does(h, size, d, r, fine.fst.fst, fine.fst.snd, fine.snd)),
-            store(size, r, l) => one_runs(f, v, la, _, Refl(), s, _, at_, h, there, |v, h| store_does(h, size, r, l, fine.fst.fst, fine.fst.snd, fine.snd))
+            copy(d, a) => {
+                let ok = both_true(_, _, fine.fst);
+                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, |v, h| copy_does(h, d, a, reg_ok(d, ok.fst), arg_is_ok(f, a, ok.snd)))
+            },
+            save(d, l) => {
+                let ok = both_true(_, _, fine.fst);
+                let to = both_true(_, _, ok.fst);
+                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, |v, h| save_does(h, d, l, le_of_leb(15, d, to.fst), frame_ok(f, d, to.snd), reg_ok(l, ok.snd)))
+            },
+            alu(o, size, d, a) => {
+                let ok = both_true(_, _, fine.fst);
+                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, |v, h| alu_does(h, o, size, d, a, reg_ok(d, ok.fst), arg_is_ok(f, a, ok.snd)))
+            },
+            times(size, d, l) => {
+                let ok = both_true(_, _, fine.fst);
+                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, |v, h| times_does(h, size, d, l, reg_ok(d, ok.fst), frame_ok(f, l, ok.snd)))
+            },
+            flip_bits(size, d) => one_runs(f, v, la, _, Refl(), s, _, at_, h, there, |v, h| flip_does(h, size, d, reg_ok(d, fine.fst))),
+            negate(size, d) => one_runs(f, v, la, _, Refl(), s, _, at_, h, there, |v, h| negate_does(h, size, d, reg_ok(d, fine.fst))),
+            flag(t, d) => {
+                let ok = both_true(_, _, fine.fst);
+                two_run(f, v, la, t, test_is_ok(f, t, ok.fst), _, Refl(), s, _, at_, h, there, |v, h| flag_does(t, h, d, reg_ok(d, ok.snd)))
+            },
+            choose(t, d, l) => {
+                let ok = both_true(_, _, fine.fst);
+                let to = both_true(_, _, ok.snd);
+                two_run(f, v, la, t, test_is_ok(f, t, ok.fst), _, Refl(), s, _, at_, h, there, |v, h| choose_does(t, h, d, l, reg_ok(d, to.fst), frame_ok(f, l, to.snd)))
+            },
+            shift(o, size, d, k) => one_runs(f, v, la, _, Refl(), s, _, at_, h, there, |v, h| shift_does(h, o, size, d, k, reg_ok(d, fine.fst))),
+            extend(sign, from, d, l) => {
+                let ok = both_true(_, _, fine.fst);
+                one_runs(f, v, la, _, extend_plain(sign, from, d, l), s, _, at_, h, there, |v, h| extend_does(h, sign, from, d, l, reg_ok(d, ok.fst), frame_ok(f, l, ok.snd)))
+            },
+            sum(d, l, a) => {
+                let ok = both_true(_, _, fine.fst);
+                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, |v, h| sum_does(h, d, l, a, reg_ok(d, ok.fst), reg_ok(l, ok.snd)))
+            },
+            load(size, d, r) => {
+                let ok = both_true(_, _, fine.fst);
+                one_runs(f, v, la, _, load_plain(size, d, _), s, _, at_, h, there, |v, h| load_does(h, size, d, r, reg_ok(d, ok.fst), ref_is_ok(r, ok.snd), fine.snd))
+            },
+            store(size, r, l) => {
+                let ok = both_true(_, _, fine.fst);
+                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, |v, h| store_does(h, size, r, l, reg_ok(l, ok.fst), ref_is_ok(r, ok.snd), fine.snd))
+            }
         }
     }
 
@@ -113,7 +145,7 @@ namespace Native {
         gets_state(own, frame_shown(f), v, _, t, ins_after(i, s), step.snd, gets_same(own, frame_shown(f), _, v, _, _, map_eq(past_lines(la), _, _, flip(is_)), run))
     }
 
-    fn written({ own: Rights }, f: Frame(own)) → Written<Ins, Test, Mach>(own, machine(f)) { Written::mk(frame_shown(f), |i, _, ls| ls == lines_of(ins_code(i)), |t| lines_of([compare_code(t)]), |t| t.cond, |i, la, ls, is_, s, t, v, step, h, at_, there| gets_written(f, i, la, ls, is_, s, t, v, step, h, at_, there), |t, la, s, b, v, is_, h, at_, there| Eventually::weaken(compare_runs(f, t, la, s, v, is_.fst, h, at_, there), |w, g| (g.fst, chain(g.snd, is_.snd)))) }
+    fn written({ own: Rights }, f: Frame(own)) → Written<Ins, Test, Mach>(own, machine(f)) { Written::mk(frame_shown(f), |i, _, ls| ls == lines_of(ins_code(i)), |t| lines_of([compare_code(t)]), |t| t.cond, |i, la, ls, is_, s, t, v, step, h, at_, there| gets_written(f, i, la, ls, is_, s, t, v, step, h, at_, there), |t, la, s, b, v, is_, h, at_, there| Eventually::weaken(compare_runs(f, t, la, s, v, test_is_ok(f, t, is_.fst), h, at_, there), |w, g| (g.fst, chain(g.snd, is_.snd)))) }
 
     fn sizes({ own: Rights }, f: Frame(own), base: Linear) → Sizes<Ins, Test, Mach>(own, base, machine(f), written(f)) { Sizes::mk(|_, i| lines_of(ins_code(i)), |i| code_size(lines_of(ins_code(i))), |t| code_size(lines_of([compare_code(t)])), |i, k| Refl(), |i, k| Refl(), |t| Refl()) }
 

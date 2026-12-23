@@ -2,6 +2,7 @@
 // machine, which processor instructions it is, and the proof that they do the same.
 // docs/native/compiler-design.md, section 12, explains it.
 import std::core;
+import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::num::nat;
 import std::num::nat::{ sub };
@@ -144,25 +145,95 @@ namespace Native {
 
     fn CanWrite({ own: Rights }, f: Frame(own), r: Range) → Sort { Pair<Rights::Writes(own, r), Outside(f, r)> }
 
-    fn InsFine({ own: Rights }, f: Frame(own), i: Ins, s: Mach) → Sort {
-        match i {
-            copy(d, a) => Pair<d < 15, ArgIn(f, a)>,
-            save(d, l) => Pair<Pair<15 <= d, Within(f, d)>, l < 15>,
-            alu(_, _, d, a) => Pair<d < 15, ArgIn(f, a)>,
-            times(_, d, l) => Pair<d < 15, Within(f, l)>,
-            flip_bits(_, d) => d < 15,
-            negate(_, d) => d < 15,
-            flag(t, d) => Pair<TestIn(f, t), d < 15>,
-            choose(t, d, l) => Pair<TestIn(f, t), Pair<d < 15, Within(f, l)>>,
-            shift(_, _, d, _) => d < 15,
-            extend(_, _, d, l) => Pair<d < 15, Within(f, l)>,
-            sum(d, l, _) => Pair<d < 15, l < 15>,
-            load(size, d, r) => Pair<Pair<d < 15, RefIn(r)>, CanRead(f, Range::mk(ref_address(s, r), Size::bytes(size)))>,
-            store(size, r, l) => Pair<Pair<l < 15, RefIn(r)>, CanWrite(f, Range::mk(ref_address(s, r), Size::bytes(size)))>
+    // What can be seen from the instruction alone: registers where it needs them, and
+    // no slot past the last one.
+    fn in_frame(n, l: Nat) → Bool { leb(Succ(l), 15 + n) }
+
+    fn arg_ok(n: Nat, a: Arg) → Bool {
+        match a {
+            at_(l) => in_frame(n, l),
+            imm(_) => true
         }
     }
 
-    fn machine({ own: Rights }, f: Frame(own)) → Machine<Ins, Test, Mach> { Machine::mk(|i, s, t| Pair<InsFine(f, i, s), t == ins_after(i, s)>, |t, s, b| Pair<TestIn(f, t), test_holds(t, s) == b>) }
+    fn index_ok(i: Option<Pair<Nat, Scale>>) → Bool {
+        match i {
+            None => true,
+            Some(i) => is_reg(i.fst)
+        }
+    }
+
+    fn both(a, b: Bool) → Bool { way(a, b, false) }
+
+    fn ref_ok(r: Ref) → Bool { both(is_reg(r.base), index_ok(r.index)) }
+
+    fn test_ok(n: Nat, t: Test) → Bool { both(is_reg(t.left), arg_ok(n, t.right)) }
+
+    fn ins_ok(n: Nat, i: Ins) → Bool {
+        match i {
+            copy(d, a) => both(is_reg(d), arg_ok(n, a)),
+            save(d, l) => both(both(leb(15, d), in_frame(n, d)), is_reg(l)),
+            alu(_, _, d, a) => both(is_reg(d), arg_ok(n, a)),
+            times(_, d, l) => both(is_reg(d), in_frame(n, l)),
+            flip_bits(_, d) => is_reg(d),
+            negate(_, d) => is_reg(d),
+            flag(t, d) => both(test_ok(n, t), is_reg(d)),
+            choose(t, d, l) => both(test_ok(n, t), both(is_reg(d), in_frame(n, l))),
+            shift(_, _, d, _) => is_reg(d),
+            extend(_, _, d, l) => both(is_reg(d), in_frame(n, l)),
+            sum(d, l, _) => both(is_reg(d), is_reg(l)),
+            load(_, d, r) => both(is_reg(d), ref_ok(r)),
+            store(_, r, l) => both(is_reg(l), ref_ok(r))
+        }
+    }
+
+    // And what depends on the state: the memory that it uses.
+    fn InsMem({ own: Rights }, f: Frame(own), i: Ins, s: Mach) → Sort {
+        match i {
+            load(size, _, r) => CanRead(f, Range::mk(ref_address(s, r), Size::bytes(size))),
+            store(size, r, _) => CanWrite(f, Range::mk(ref_address(s, r), Size::bytes(size))),
+            _ => Unit
+        }
+    }
+
+    fn InsFine({ own: Rights }, f: Frame(own), i: Ins, s: Mach) → Sort { Pair<ins_ok(f.slots, i) == true, InsMem(f, i, s)> }
+
+    theorem both_true(a, b: Bool, h: both(a, b) == true): Pair<a == true, b == true> {
+        match a generalizing (h) {
+            true => (Refl(), h),
+            false => impossible_ft(h)
+        }
+    }
+
+    theorem reg_ok(l: Nat, h: is_reg(l) == true): l < 15 { le_of_leb(Succ(l), 15, h) }
+
+    theorem frame_ok({ own: Rights }, f: Frame(own), l: Nat, h: in_frame(f.slots, l) == true): Within(f, l) { le_of_leb(Succ(l), 15 + f.slots, h) }
+
+    theorem arg_is_ok({ own: Rights }, f: Frame(own), a: Arg, h: arg_ok(f.slots, a) == true): ArgIn(f, a) {
+        match a generalizing (h) {
+            at_(l) => frame_ok(f, l, h),
+            imm(_) => ()
+        }
+    }
+
+    theorem index_is_ok(i: Option<Pair<Nat, Scale>>, h: index_ok(i) == true): IndexIn(i) {
+        match i generalizing (h) {
+            None => (),
+            Some(i) => reg_ok(i.fst, h)
+        }
+    }
+
+    theorem ref_is_ok(r: Ref, h: ref_ok(r) == true): RefIn(r) {
+        let b = both_true(_, _, h);
+        (reg_ok(r.base, b.fst), index_is_ok(r.index, b.snd))
+    }
+
+    theorem test_is_ok({ own: Rights }, f: Frame(own), t: Test, h: test_ok(f.slots, t) == true): TestIn(f, t) {
+        let b = both_true(_, _, h);
+        (reg_ok(t.left, b.fst), arg_is_ok(f, t.right, b.snd))
+    }
+
+    fn machine({ own: Rights }, f: Frame(own)) → Machine<Ins, Test, Mach> { Machine::mk(|i, s, t| Pair<InsFine(f, i, s), t == ins_after(i, s)>, |t, s, b| Pair<test_ok(f.slots, t) == true, test_holds(t, s) == b>) }
 
     // ## The processor's instructions
     fn ref_of(r: Ref) → Address {
