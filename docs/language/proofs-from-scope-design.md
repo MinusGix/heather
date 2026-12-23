@@ -73,7 +73,8 @@ changes what the rest of the proof is about.
 The same holds in a function. In `K.inv(x, _)` the proof that `x` is apart from zero is
 part of the value, so two different proofs of it in scope are an error too. In a theorem
 they aren't, since nobody asks which proof it was. A type that holds data, such as
-`Vec(A, n)`, is never searched for.
+`Vec(A, n)`, is never searched for. [Division](division-design.md) proposes that `x⁻¹`
+chooses instead.
 
 **5. When it looks.** At the end of the proof, or earlier where a tactic needs the
 finished statement. At that earlier point rule 4 applies to everything that the goal
@@ -96,10 +97,9 @@ file doesn't have to mention `omega`. A default that isn't a tactic, such as
 The tactic is a name alone. `by omega(n)` is refused, since `n` means nothing at the
 call. Defaults of struct fields still run once, at the struct.
 
-This is what `x⁻¹` and `a / b` need, `h: Apart(x) := by apart`. What such a tactic
-knows, for example that a product of positive numbers is positive, is added to the
-tactic, as `register omega name;` does. That is its own design, for
-[the notation](../../issues/k1-math-notation.md).
+This is what `x⁻¹` and `a / b` need. What such a tactic knows, for example that a product
+of positive numbers is positive, is added to the tactic, as `register omega name;` does.
+That is [its own design](division-design.md).
 
 There is no new kind of parameter. `{ h: 0 < x }` would say "never written" where a
 plain `h` can be left out anyway.

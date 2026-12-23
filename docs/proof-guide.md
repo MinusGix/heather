@@ -26,6 +26,11 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
   `¬(x < y)` and names such as `Bound(x, e)`, which it also proves. It doesn't multiply facts, so give it
   the products: `by linarith(K.square_nonneg(x - y))` proves
   `x * y + x * y <= x * x + y * y`. If it fails, it lists the facts it had.
+- `x⁻¹` and `x / y` in an ordered field find the proof that the number is apart from zero,
+  with `sign`. `by sign` also proves `0 < x`, `0 <= x`, `x < 0` and `x <= 0` from how `x` is
+  made: products, sums, powers, inverses, and facts in scope. It doesn't add facts up, as
+  `linarith` does. `register sign name;` adds a theorem about your own function. `ring`
+  knows `x * x⁻¹ ≈ 1`, and `linarith` knows that `x / (1 + 1)` is half of `x`.
 - After `have h: P := …;` the name `h` stands for some proof of `P`, and nothing sees
   which one. The proof is checked once, however often `h` is used. That matters most where
   a value contains it, as in `K.inv(c + 1, Inr(pos))`. `let` keeps the value, and each use
@@ -94,9 +99,9 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
 - `record Regs extends User as user { … }` keeps a `user` field. `r.rip`,
   `r with { rip = v }` and `Regs { rip: v, … }` reach through it. An instance of a
   class gives the fields of its parents the same way.
-- With `<K: OrderedField>`, `K.half_pos(h)` is the theorem `OrderedField::half_pos`,
+- With `<K: OrderedField>`, `K.inv_pos(h)` is the theorem `OrderedField::inv_pos`,
   written like the laws of the class.
-- A proof that is in scope can be left out: `K.half_pos` instead of `K.half_pos(h)`, or
+- A proof that is in scope can be left out: `K.inv_pos` instead of `K.inv_pos(h)`, or
   `_` for one argument. If two hypotheses fit and the choice shows later, it is an error
   that names both. Data is never searched for.
 - `theorem f(n, d: Nat, pos: 0 < d := by omega)` runs `omega` at each call that leaves

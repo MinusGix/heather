@@ -128,7 +128,7 @@ The verdict: a lot better, and still clearly work to do. What came out of it:
 | `RingOps` and `RingLaws` go, also inside `ring`, which should read `CommRing` itself | done, [[one-algebra-hierarchy]] |
 | `MkThing` goes everywhere in one move, and structs stop generating it | done 2026-12-23, [[constructors-without-mk]]. `scripts/drop-mk` brings a branch along |
 | One indentation level for a namespace with parameters | done: `namespace Bound<K: OrderedRing> { … }` |
-| `x⁻¹` and `a / b` find the proof that the number is apart from zero, in statements too. The previous library did, in `field_division.hthr` | agreed, [[k1-math-notation]] |
+| `x⁻¹` and `a / b` find the proof that the number is apart from zero, in statements too. The previous library did, in `field_division.hthr` | designed, with a prototype: [division](../language/division-design.md), [[k1-math-notation]] |
 | `x ^ n`, `∑`, `e / 2` | agreed, [[k1-math-notation]] |
 | Most of these proofs should be one tactic: `linarith` and an order tactic for any `Order` | `linarith` done, the order tactic is open: [[ring-for-any-class]] |
 | `calc` over `<=`, `<` and `≈` of a class. It only needs eight instances of `Trans`, such as `instance Trans<K>(K.lt, K.le, K.lt) { rel_chain := K.lt_of_lt_of_le }` | done |

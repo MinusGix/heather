@@ -5,13 +5,14 @@ labels: [k1,elaborator,notation]
 area: language
 milestone: [none]
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 - [ ] Numerals from 2 up. `x + x ≈ 2 * x` fails, because `2` is a `Nat`.
 - [ ] `x / y`, where the proof that `y` is apart from zero is found, and is
-  automatic for a numeral. Then `e / 2` replaces `half(e)`. A default such as
-  `h: Apart(y) := by apart` can do it now ([[proofs-from-the-context]]).
+  automatic for a numeral. Then `e / 2` replaces `half(e)`. The design is
+  `docs/language/division-design.md`, with a prototype on the branch
+  `claude/design-division`. Minus has to decide on it.
 - [ ] `x ^ n`. It says `unknown name`.
 - [ ] `∑ i < n, f(i)` and `∏`. They parse, and need `MonoidRel::range`, which the
   library no longer has. The previous library used them 366 times.
