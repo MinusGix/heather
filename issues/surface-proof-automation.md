@@ -275,3 +275,4 @@ self-call proofs share the block surface. Tracked in [[frontend-roadmap]].
   afterward. Multiple telescope-dependent implicits promote in order. Each
   goal carries structured callee, parameter, parameter-index, and apply-span
   provenance, while ordinary calls retain their inference failures.
+- 2026-12-23: In K1, `apply f(…); rest` and named goals: [[k1-open-goals]].
