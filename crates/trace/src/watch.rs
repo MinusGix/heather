@@ -39,9 +39,9 @@ pub struct Span {
     /// How many spans in here were too brief to keep.
     pub brief: u32,
 }
-/// How often a definition was opened, and the steps from there to the next one.
+/// How often a definition was opened, and the steps and nanoseconds from there to the next one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Opened { pub times: u64, pub steps: u64 }
+pub struct Opened { pub times: u64, pub steps: u64, pub time: u64 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Tree {
@@ -124,7 +124,7 @@ impl Tree {
         for (i, ((doing, name), n)) in self.opened.iter().enumerate() {
             write!(out, "{}[\"{doing}\",", if i == 0 { "\n" } else { ",\n" }).unwrap();
             text(out, name);
-            write!(out, ",{},{}]", n.times, n.steps).unwrap();
+            write!(out, ",{},{},{}]", n.times, n.steps, n.time).unwrap();
         }
         out.push_str("]}");
     }
@@ -172,7 +172,7 @@ pub fn opened(doing: &'static str, steps: u64, found: impl IntoIterator<Item = (
         if let Some(&i) = t.open.last() { t.spans[i].kernel += steps; }
         for (name, n) in found {
             let all = t.opened.entry((doing, name)).or_default();
-            (all.times, all.steps) = (all.times + n.times, all.steps + n.steps);
+            (all.times, all.steps, all.time) = (all.times + n.times, all.steps + n.steps, all.time + n.time);
         }
     });
 }
@@ -192,7 +192,7 @@ fn a_watched_declaration_is_a_tree() {
         {
             let _tactic = super::phase_of("tactic", "ring");
             sleep();
-            opened("questions", 7, [("beq".into(), Opened { times: 2, steps: 5 })]);
+            opened("questions", 7, [("beq".into(), Opened { times: 2, steps: 5, time: 30 })]);
         }
         { let _brief = span("check", None, String::new); }
         for _ in 0..2 { let _asked = span("ask", None, String::new); annotate("1 + 1".into(), 42, Outcome::Failed, 0); }
@@ -212,7 +212,7 @@ fn a_watched_declaration_is_a_tree() {
         (1, "ask", "1 + 1".into(), Outcome::Failed, 0),
     ]);
     assert_eq!((tree.spans[1].steps, tree.spans[1].brief, tree.spans[1].at), (12, 1, Some((3, 9))));
-    assert_eq!(tree.opened[&("questions", "beq".into())], Opened { times: 2, steps: 5 });
+    assert_eq!(tree.opened[&("questions", "beq".into())], Opened { times: 2, steps: 5, time: 30 });
     assert!(tree.spans.iter().all(|s| s.end >= s.start));
     assert!(super::json(&jobs).contains(r#""opened":["#));
 }

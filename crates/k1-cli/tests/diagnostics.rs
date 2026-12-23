@@ -246,7 +246,7 @@ fn a_call_can_leave_out_proofs_that_are_in_scope() {
     let dir = Dir::new("scope");
     let lib = format!("{ROOT}/lib");
     let run = |source: &str| {
-        dir.write("main.hthr", &format!("import std::algebra::field;\nimport std::algebra::field::{{half}};\nimport std::core;\n{source}"));
+        dir.write("main.hthr", &format!("import std::algebra::field;\nimport std::algebra::field::{{half}};\nimport std::core;\nimport std::tactic::ground;\n{source}"));
         dir.check(&["main.hthr", "--root", &lib, "--cache", &format!("{ROOT}/target/k1-cache")])
     };
     let numbers = "inductive Has(x: Nat): List<Nat> → Sort { Here(xs: List<Nat>): Has(x, Cons(x, xs)), There(y: Nat, xs: List<Nat>, h: Has(x, xs)): Has(x, Cons(y, xs)) }
@@ -282,6 +282,10 @@ fn a_call_can_leave_out_proofs_that_are_in_scope() {
             "both `hw` and `hu` fit `_`, and what follows depends on which it is"),
         // The proof is a part of what the function returns.
         ("fn two(n: Nat, h, g: 0 < n) → Nat { takes(n, _) }", "both `g` and `h` fit `_`, and the proof is a part of this value"),
+        // A tactic says more about a value that it can't find.
+        ("fn twice(n: Nat) → Nat { n + n }
+        theorem named(n, r: Nat, e: twice(n) = r): r = twice(n) { by ground(e) }
+        theorem t(n: Nat, h: n = 1): 2 = twice(n) { let e := named(n, _, by ground(h, twice)); by ground(h, twice) }", "ground: the goal isn't known in full: twice(n) == ?"),
         // Data is never looked up.
         ("fn guess(n: Nat) → Nat { plus(n, _) }", "unsolved hole `_`"),
     ] {
