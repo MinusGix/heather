@@ -3,7 +3,7 @@ title: Check a line of Heather without making a file
 status: open
 labels: [cli, ergonomics, lost-in-cutover]
 area: infrastructure
-milestone: [[none]]
+milestone: [none]
 created: 2026-12-23
 updated: 2026-12-23
 ---

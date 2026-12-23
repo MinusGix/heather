@@ -5,7 +5,7 @@ labels: [tooling, cli, ai, design, diagnostics, lost-in-cutover]
 area: infrastructure
 created: 2026-12-11
 updated: 2026-12-23
-milestone: [[none]]
+milestone: [none]
 ---
 
 `heather` has a small, clear set of commands again: `new`, `init`, `check`, `watch`, `run`, `build`, `fmt`.

@@ -1,0 +1,12 @@
+Group H notes at the pause (no decision recorded, no issue file edited).
+Checked with today's checker, on top of the earlier table:
+- coinductive: indices by arrow only, field after `->` or a function field to the type itself ("expected type") and a field naming an earlier field ("unknown name `shape`") are refused; so no direct M type.
+- shared matches (dag10..320), struct update chains (st/stb/stc/std/ste 10..320), pow(2,256..65536) sums: flat cost, false claims refused in about 1 s. pow(2,1000000) runs out of elaborator fuel.
+- leb(n,c)=leb(n+1,c), false: refused at 1000; from 3000 "the kernel reached its nesting limit".
+- `by ground` with (N: BitVec(64)).toNat: 200000 takes 12 s, 1000000 and 2^63 overflow the stack and abort. Refl on the same leb is fine. Possible new issue.
+- mix(n,1) on 64-bit words by Refl: 100..10000 flat, by ground 100/200/400: 5/9/16 s.
+- x*x % x with x = pow(2,20), pow(2,65), pow(2,256)-189 is refused by Refl; pow(2,130) % pow(2,65) passes. Not explained.
+- `by decide` refuses (5: BitVec(64)).toNat < 7; omega proves such goals.
+- rec.hthr has rec, mrec, get, rec_sound, rec_total, safe_bind; no rec_refines. bridge.hthr has iter_refines and iter_refined.
+- trees/core.hthr has ITree::sized and implements_sized.
+Next: rest of the TRY list, then record, rewrites that are merge targets first.

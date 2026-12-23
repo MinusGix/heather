@@ -5,7 +5,7 @@ labels: [editor,lsp]
 area: language
 created: 2026-12-09
 updated: 2026-12-23
-milestone: [[none]]
+milestone: [none]
 ---
 
 `editors/vscode` is only a grammar. VS Code colours `.hthr` files, and shows no errors

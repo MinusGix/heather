@@ -1,0 +1,1 @@
+{"slug": "lint-roadmap", "group": "E", "decision": "rewrite", "reason": "All 20 lints, --review and --fix are gone; one issue now lists the lints worth having, with examples", "lost": true, "minus": false}

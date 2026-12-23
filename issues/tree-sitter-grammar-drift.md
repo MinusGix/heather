@@ -4,7 +4,7 @@ status: open
 labels: [editor, tooling, syntax, lost-in-cutover]
 created: 2026-12-01
 updated: 2026-12-23
-milestone: [[none]]
+milestone: [none]
 ---
 
 Neither editor grammar knows the language of today. `lib/` begins 2028 lines with

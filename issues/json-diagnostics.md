@@ -3,7 +3,7 @@ title: Errors that a program can read
 status: open
 labels: [diagnostics, cli, tooling, lost-in-cutover]
 area: infrastructure
-milestone: [[none]]
+milestone: [none]
 created: 2026-12-23
 updated: 2026-12-23
 ---

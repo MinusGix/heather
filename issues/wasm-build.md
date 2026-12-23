@@ -5,7 +5,7 @@ labels: [wasm, web, tooling, editor, lost-in-cutover]
 area: infrastructure
 created: 2026-12-09
 updated: 2026-12-23
-milestone: [[none]]
+milestone: [none]
 ---
 
 The old toolchain ran in a web page: an editor with goals, messages and a tutorial, with

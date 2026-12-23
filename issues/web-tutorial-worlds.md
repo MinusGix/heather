@@ -5,7 +5,7 @@ labels: [wasm, web, tutorial, docs, lost-in-cutover]
 area: language
 created: 2026-12-09
 updated: 2026-12-23
-milestone: [[none]]
+milestone: [none]
 ---
 
 The page had a tutorial in the manner of Lean's Natural Number Game: 49 levels in five

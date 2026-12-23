@@ -5,7 +5,7 @@ labels: [tooling, metaprogramming, design, lost-in-cutover]
 area: language
 created: 2026-07-24
 updated: 2026-12-23
-milestone: [[none]]
+milestone: [none]
 ---
 
 Today an editor can only colour Heather. To see a goal you write `?goal`, save, and

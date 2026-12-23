@@ -36,6 +36,7 @@ for n in('rewrite','keep','new','merge','done','obsolete'):
     if n in('rewrite','keep'): q.add_argument('--milestone',default=None); q.add_argument('--labels-add',default='')
 st=sub.add_parser('status',help='what is left in a group'); st.add_argument('group')
 x=a.parse_args()
+if getattr(x,'milestone',None): x.milestone=x.milestone.strip().strip('[]')
 def rows(g):
     f=f'{S}/out/{g}.jsonl'; o={}
     if os.path.exists(f):

@@ -1,0 +1,54 @@
+# Notes the readers gave when they paused (2026-12-23), for their final reports
+
+## B (75 of 75 left; read most, decided none)
+- `by read` accepts select, rotate, `/ 7`, `% 16`; `x % 16` compiles to 24 bytes. Probe in try-B unfinished.
+
+## I (103 of 118 left)
+Not yet filed:
+- Limits: a check that reaches its CPU limit is killed with no message; `--timings` and `--profile` write nothing. With 1 GiB it panics in crates/k1/src/nesting.rs. Goes into `limits-flag`.
+- Showcase: none of the 33 programs in docs/showcase check; nothing tests them.
+- `// expect-error` and `heather test` are gone.
+- `--pr` and `--fast` run the same full lane.
+- No `cache status` or `cache prune`; each edit leaves another segment; `heather gc` removes only registry files.
+Findings:
+- scripts/sentinel still builds heather-cli and passes --limits, so the nightly can't finish. Last published record is red (stopped in the bisect); last green it records is 2026-12-19.
+- The cache key `K1DB/modules10/elab57` is bumped by hand.
+- Branch `claude/editor` has an editor design in progress.
+- Run the `halves` example in `heather-eval` first.
+Questions: is the furnace box still used; where do old examples and showcase programs live; milestones for kernel and infrastructure?
+
+## G (50 of 67 left)
+Found, not filed:
+- omega and division (belongs to F, F files it): `n < 256` ⊢ `n / 16 < 16` gives "counterexample … n / 16 = 16"; `20 / 9 == 2` runs out of steps; `18446744073709551616 + 1 == 18446744073709551617` fails. Old closed issues: omega-div-mod-expansion, omega-constants-beyond-u64.
+- Decimal and hex literals: `1.5` gives "bad natural". No open owner (`float-literal-entry` is closed). Goes to E.
+- `x / y`, `x⁻¹`, `x ^ n` at any number type: `k1-math-notation` (E) owns it, needs the label.
+Plan: done: float-ops-evaluate-at-binary64, riemann-integration (rest to step-families-and-order), probably restate-generic-analysis-with-numerals and nat-wide-evaluation. Merge: log-grid-gap → exp-box-narrowing; carrier-respects-as-rewrite-evidence → rewrite-on-any-goal (F); inverse-power-notation, carrier-division-through-class → k1-math-notation (E). Rewrite: interval-evaluation-budget. Almost all others keep.
+Losses in order: CReal has no class instances (real-completeness-interfaces); exp/log/sin/cos of a real (real-functions-and-derivatives); correct rounding proofs (floating-point-formalization); error model (float-error-sharper-model); by intervals (interval-log-and-reduction); exp ends (exp-box-narrowing); float-conformance-vectors; float-kahan-bound; float-double-rounding, float-stochastic-rounding, float-veltkamp-subnormal; apartness-structures.
+Least sure closing: float-model-rounding-rounds-to. Question: should CReal get its instances before more analysis? Recommend yes.
+
+## H (99 of 99 left; read all, tried half of the cost cases; more in H-NOTES.txt)
+- codata-run-refused-by-kernel passes: close as done. Flat cost: shared matches, struct updates, wide numbers, word recursion by Refl.
+- Bad: `by ground` on `(N: BitVec(64)).toNat <= …` 12 s at 200,000, stack overflow and abort at 1,000,000. False claim `leb(n,c) = leb(n+1,c)` only says "nesting limit" from 3,000. `x * x % x = 0` by Refl refused for pow(2,20).
+Losses → owner: export to Lean/Rocq → heather-proof-export; K0.5 proofs → core-kernel-bootstrap; K0 metatheory (k0_domain_*, k0_lr_*, k0_fund_*) → definitional-inversion-domain-model; corecursive functions, and `codata` treated as an inductive type so `Stream<A> → Empty` is provable → codata-up-to-friends-round-2; `partial fn` silently ignored → partial-functions-coinductive; `within` → proof-worlds; lib/kernel_model → kernel-model; Eutt::rec_cong, Bisim::mrec_iter → none yet.
+
+## F (112 of 112 left; read all; ~100 goals tried, files F-*.t)
+- `ground` does much of old grind, cases h, split_all: injectivity, clashes, ∨ hypotheses, ∧/↔ goals, conditional rewriting, Bool guards, IH rewriting. Fails on `a < b ∨ b <= a`, a recursive Option pipeline, a word mask.
+- `omega` prints "counterexample" for true statements (`n / 10 % 10 = n % 100 / 10`; `a % 6 = 0` ⊢ `a % 3 = 0`); ignores →, ∃, Bool guards in hypotheses; refuses goals with ∨ ∧ ↔, `omega(h)`, Int goals `a <= b + 1`, `a - b + b = a`. max/min work.
+- `ring` refuses `f(k)` as unknown on Nat; works on Int and words of any width. `linarith` can't use plain Order, products, denominators. `grind`: congruence, clashes, named lemmas. `rw` closes only equations. `simp`: no local laws, no unfolding, equations only.
+Losses to file: omega on ∨ ∧ ↔ and Int; simp_only and law sets; induct f(x), cases h, invert; rewrite along ≈; norm_num, intervals, nlinarith, positivity, mono, sets, wlog; push_inv, frame_from, verify_loop; a documented way to write tactics in Heather (`register tactic` accepts a Tac program, only used in Rust tests, untested from the command line).
+Next: rerun the end of sq.t from bv_shift, then one strong issue per tactic.
+
+## A (112 of 112 left; read all; details in A-notes.md)
+Refused: break, continue, early return; `a..b`; `&mut xs[0]`; `by read` on List<Point> and enum parameters. while-decreases-branch-assigned-measure looks done. runtime-loop-read-twice-runs-twice belongs to B's native-reader-one-loop-for-all-values.
+Planned targets: ownership-checker, ownership-soundness-oracle, unique-fact; lending-in-k1, rt-several-written-spans, return-tuple-follow-ups; owned-packed-records-followups, layout-first-order-description, datarepr-separation, arena-handles-push-and-new-vec, owned-div-rem-and-stack-arrays, owned-table-after-routine, runtime-nat-checked-arithmetic, memory-bound-certificates; pure-imperative-statements, loop-invariant-in-source-k1, loop-invariant-rules; effects-uniqueness-surface, io-program-whole-theorem, effect-interfaces-over-carriers, runtime-extern-c-abi, runtime-fn-recursion.
+
+## D (112 of 112 left; read ~105; details in D-NOTES.md)
+For F: omega doesn't read a hypothesis of 6 joined ∧ facts to the end (false counterexample), 5 work.
+Nobody's: a record with 65 fields is refused as "duplicate or excessive fields".
+Cost: 12 statement `if`s in a row that assign a variable run out of fuel (8 work); nested, 7 fail.
+
+## J (37 of 72 left)
+Draft not applied: b-J/finite-maps-and-multisets (saved as J-finite-maps-and-multisets.md); file `search-trees-and-maps-laws` first.
+Losses not filed: laws of search trees and maps, heaps/sequences/range trees; methods `xs.len()`; shared collection classes (view-class-and-syntax); union-find/store/e-graph laws; general-width word laws; sums; SWAR matching; `++` on strings, `'a'` patterns, `==` on lists.
+Questions: 1 thin collections get their laws back (yes, maps and heaps first); 2 one class for finite maps (yes, after); 3 one class for decidable equality (yes); 4 frames use the ordinary order classes (yes).
+Least sure merges: class-carrier-division-gaps, subtype-transfer-and-evidence, finite-trapping-stack, positive-refinement-type, transition-run-predicates-migration.
