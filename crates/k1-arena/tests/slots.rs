@@ -107,3 +107,30 @@ fn add(db: &mut Arena, b: &k1::IndBlock, gas: u64) -> k1::Result<std::ops::Range
             result_indices: c.result_indices.iter().map(|t| db.import(t).unwrap()).collect() }).collect() }).collect();
     db.add_ind(&nominal::IndBlock { eta: b.eta, univ_params: 0, params: vec![], members }, gas)
 }
+
+#[test]
+fn a_filled_slot_ignores_later_shortcuts() {
+    let mut db = Arena::new(true);
+    let bit = add(&mut db, &block(false, vec![], vec![(vec![], vec![]), (vec![], vec![])]), GAS).unwrap().start;
+    let pair = add(&mut db, &block(true, vec![], vec![(vec![FieldDecl::Plain(nat()), FieldDecl::Plain(con(bit))], vec![])]), GAS).unwrap().start;
+    let tail = FieldDecl::Rec { member: 0, tele: vec![], indices: vec![v(1)] };
+    let word = add(&mut db, &block(false, vec![nat()], vec![(vec![], vec![lit(0)]),
+        (vec![FieldDecl::Plain(nat()), FieldDecl::Plain(con(bit)), tail], vec![Succ(v(2)).expr()])]), GAS).unwrap().start;
+    let vacant = word + 4;
+    db.leave(vacant + 1);
+    // step p = if p.snd then (Succ p.fst, no) else (p.fst, yes)
+    let make = |q: Expr, b: Expr| con(pair + 1).app(q).app(b);
+    let (fst, snd) = (con(pair + 2).app(v(0)), con(pair + 3).app(v(0)));
+    let step = Const(bit + 3, vec![L::zero()]).expr().app(Lam(con(bit), con(pair)).expr())
+        .app(make(fst.clone(), con(bit + 2))).app(make(Succ(fst).expr(), con(bit + 1))).app(snd);
+    let digit = lam(ElimNat(lam(con(pair)), make(lit(0), con(bit + 1)), lam(Lam(con(pair), step).expr()), v(0)).expr());
+    let at = def(&mut db, &nats(con(pair)), &digit).unwrap();
+    assert!(db.shortcut(at), "digit");
+    db.open(vacant).unwrap();
+    // zeros n x: a word of n zeros, which has the type of `ofNat`.
+    let ty = nats(nats(con(word).app(v(1))));
+    let zeros = lam(lam(ElimNat(lam(con(word).app(v(0))), con(word + 1),
+        lam(Lam(con(word).app(v(0)), con(word + 2).app(v(1)).app(con(bit + 1)).app(v(0))).expr()), v(1)).expr()));
+    assert_eq!(def(&mut db, &ty, &zeros), Ok(vacant));
+    db.close().unwrap();
+}

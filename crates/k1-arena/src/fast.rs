@@ -67,6 +67,13 @@ impl Arena {
     pub fn counts(&self, id: u32) -> bool {
         self.fast.get(&id).is_some_and(|op| matches!(op, Op::Word(_, WordOp::ToNat | WordOp::Get)) || !matches!(op, Op::Word(..)))
     }
+    /// The definitions with this shortcut that come before the next slot. A
+    /// slot that is filled late can't use the ones after it.
+    pub(super) fn shortcuts(&self, op: Op) -> Vec<u32> {
+        let mut ids: Vec<_> = self.fast.iter().filter(|&(&i, &x)| x == op && (i as usize) < self.prefix.len()).map(|(&i, _)| i).collect();
+        ids.sort();
+        ids
+    }
     /// The operation a definition could be: a recursion on its first number,
     /// or for a power on its second.
     fn candidate(&self, id: u32) -> Option<Op> {
@@ -154,9 +161,7 @@ impl Checker<'_> {
             let (l, one) = (self.call(f, &[a, zero])?, self.db.make(Succ, &[zero])?);
             self.agree(l, one)?;
             let (l, r) = (self.call(f, &[a, sn])?, self.call(f, &[a, n])?);
-            let mut muls: Vec<_> = self.db.fast.iter().filter(|(_, op)| **op == Op::Mul).map(|(&i, _)| i).collect();
-            muls.sort();
-            for mul in muls {
+            for mul in self.db.shortcuts(Op::Mul) {
                 let mul = self.db.constant(mul, &[])?;
                 for xs in [[r, a], [a, r]] {
                     let r = self.call(mul, &xs)?;
