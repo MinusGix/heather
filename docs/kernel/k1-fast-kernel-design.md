@@ -296,7 +296,10 @@ alone wouldn't be enough.
 2. **Later,** it runs on the same evaluator, treating holes as unknowns, and its own
    copy is deleted.
 
-The elaborator isn't trusted, so neither step affects what you have to believe.
+The elaborator isn't trusted, so neither step affects what you have to believe. For the
+same reason it doesn't compare two finished sides of a proof. The kernel does so anyway
+when it checks the declaration. Only if it refuses does the elaborator look closer, to
+say where.
 
 ## 9. Fuel, memory and errors
 

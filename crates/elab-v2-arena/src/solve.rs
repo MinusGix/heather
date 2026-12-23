@@ -1498,6 +1498,15 @@ impl Arena {
         result
     }
     pub(super) fn compare(&mut self, module: &Module, mut a: ExprId, mut b: ExprId, d: usize, defer: bool) -> Result<()> {
+        // Matching the sides of a proof is to fill its holes. The kernel compares
+        // the parts without any, and if they differ, `retry_certain` does too.
+        if self.proving && !self.trying && !module.certain && !module.explaining {
+            (a, b) = (self.zonk(a)?, self.zonk(b)?);
+            if !self.holes[a.index()] && !self.holes[b.index()] {
+                module.presumed.set(true);
+                return Ok(())
+            }
+        }
         // Many cheap steps in a row are expensive too.
         let start = self.levels.fuel;
         loop {

@@ -47,7 +47,8 @@ the value of usually means that its name isn't listed.
 4. **Rewrite** (`rules.rs`). Equations replace their left side everywhere. Listed rules
    are matched up to evaluation.
 5. **Arithmetic** (`numbers.rs`). Claims about numbers go to `omega`, the ones closest
-   to the goal first. If they don't suffice, `model.rs` looks for numbers that show it,
+   to the goal first. A few small numbers are tried before, since most claims that don't
+   follow fail for one of those. If the claims don't suffice, `model.rs` looks for numbers that show it,
    and tries those again in the next branch.
 6. **Split.** What remains waits for a value: the `b` in `if b { … }`. `ground` picks
    the one closest to the goal, with the fewest cases, that most depends on, and
