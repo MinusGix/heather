@@ -882,13 +882,7 @@ pub fn format_width(source: &str, width: Option<usize>, pack: bool) -> Result<St
     let text = |t: Token| if t.kind == Kind::Arrow { "→" } else { &source[t.span] };
     let space = |i: usize, style: Layout| i > 0
         && style.space.unwrap_or_else(|| space_between(source, tokens[i-1], tokens[i]));
-    let mut at = Vec::with_capacity(tokens.len());
-    let mut indent = 0;
-    for style in &layout {
-        if style.dedent { indent -= 1; }
-        at.push(indent);
-        if style.indent { indent += 1; }
-    }
+    let mut at = indentation(tokens, &layout);
     if let Some(width) = width {
         let mut end = 0;
         let mut flat = Vec::with_capacity(tokens.len());
@@ -905,11 +899,21 @@ pub fn format_width(source: &str, width: Option<usize>, pack: bool) -> Result<St
         // A closing bracket's comments stand inside it.
         let inside = at[i] + usize::from(style.dedent);
         let mut lines = style.lines;
+        let edge = i == 0 || matches!(tokens[i-1].kind, Kind::LParen | Kind::LBracket | Kind::LBrace);
+        let mut first = true;
+        let mut blank = false;
         // Only gaps can contain comments. In particular, never scan inside
         // strings, byte strings or character literals.
-        for (n, line) in gap(i).split(['\r', '\n']).enumerate() {
+        let mut rest = gap(i).split('\n').enumerate().peekable();
+        while let Some((n, line)) = rest.next() {
             let comment = line.trim();
-            if comment.is_empty() { continue; }
+            if comment.is_empty() {
+                // The author's blank lines become one, except next to a bracket.
+                blank |= n > 0 && rest.peek().is_some() && !(first && edge);
+                continue;
+            }
+            if std::mem::take(&mut blank) { lines = 2; }
+            first = false;
             if n == 0 && i != 0 {
                 out.push(' ');
             } else {
@@ -920,6 +924,7 @@ pub fn format_width(source: &str, width: Option<usize>, pack: bool) -> Result<St
             lines = lines.max(1);
         }
         if token.kind == Kind::Eof { break; }
+        if blank && lines > 0 && !style.dedent { lines = 2; }
         if lines > 0 { line_break(&mut out, lines, at[i]); }
         else if space(i, style) { out.push(' '); }
         out.push_str(text(token));
@@ -941,6 +946,26 @@ pub(crate) struct Layout {
     space: Option<bool>,
     indent: bool,
     dedent: bool,
+    /// A line that goes on with what the line above it began.
+    goes_on: bool,
+}
+
+/// How far each token would be indented if it started a line.
+fn indentation(tokens: &[Token], layout: &[Layout]) -> Vec<usize> {
+    use Kind::*;
+    // For each open bracket, the indentation of what is in it, and whether the
+    // current line goes on with the one above.
+    let mut open = vec![(0, false)];
+    let mut at = Vec::with_capacity(tokens.len());
+    for (token, style) in tokens.iter().zip(layout) {
+        if matches!(token.kind, RParen | RBracket | RBrace) { open.pop(); }
+        else if style.lines > 0 { open.last_mut().unwrap().1 = style.goes_on; }
+        let &(base, goes_on) = open.last().unwrap();
+        let here = base + usize::from(goes_on);
+        at.push(here);
+        if matches!(token.kind, LParen | LBracket | LBrace) { open.push((here + usize::from(style.indent), false)); }
+    }
+    at
 }
 
 fn source_layout(source: &str, ast: &Ast<'_>) -> Vec<Layout> {
@@ -1014,6 +1039,8 @@ fn source_layout(source: &str, ast: &Ast<'_>) -> Vec<Layout> {
         }
     }
 
+    keep_breaks(source, ast, &mut layout);
+
     // Propagate breaks outwards so a nested match or comment also opens
     // the enclosing block. Semicolons in array types stay inline.
     let mut stack: Vec<(usize, bool)> = Vec::new();
@@ -1049,6 +1076,54 @@ fn source_layout(source: &str, ast: &Ast<'_>) -> Vec<Layout> {
         }
     }
     layout
+}
+
+/// Keep the line breaks that the author made inside a header or an expression.
+fn keep_breaks(source: &str, ast: &Ast<'_>, layout: &mut [Layout]) {
+    use Kind::*;
+    let tokens = &ast.tokens;
+    let index = |start| tokens.partition_point(|t| t.span.start < start);
+    let blocks: HashSet<usize> = ast.exprs.iter().filter(|e| matches!(e.kind, Expr::Block(..)))
+        .map(|e| index(e.span.start)).collect();
+    let mut bodies = HashMap::default();
+    for decl in &ast.decls {
+        if let Item::Fn(_, _, body) | Item::Theorem(_, _, body) = decl.kind.item
+            && matches!(ast[body].kind, Expr::Block(..)) {
+            bodies.insert(index(ast[body].span.start), index(decl.span.start));
+        }
+    }
+    let mut open: Vec<usize> = Vec::new();
+    // The last token that a break was kept before, and the brace around it.
+    let mut last = (0, 0);
+    for i in 0..tokens.len() {
+        let kind = tokens[i].kind;
+        let closes = matches!(kind, RParen | RBracket | RBrace);
+        if closes { open.pop(); }
+        if let Some(&start) = bodies.get(&i) && kind == LBrace {
+            // The brace after a header on several lines stands alone, unless
+            // only a block within the header has them.
+            if last.0 > start && last.1 <= start { layout[i].lines = 1; }
+        } else if i > 0 && layout[i].lines == 0 && !closes && !matches!(kind, Else | Eof) {
+            let before = tokens[i-1];
+            let gap = &source[before.span.end as usize..tokens[i].span.start as usize];
+            if gap.contains('\n') && !gap.contains('/') {
+                last = (i, open.iter().copied().rfind(|&o| tokens[o].kind == LBrace).unwrap_or(0));
+                if matches!(before.kind, LParen | LBracket | LBrace) {
+                    layout[i-1].indent = true;
+                } else {
+                    layout[i].lines = 1;
+                    // The next statement, or the next item of an open list.
+                    layout[i].goes_on = !match before.kind {
+                        Semi => true,
+                        RBrace => open.last().is_some_and(|o| blocks.contains(o)),
+                        Comma => open.last().is_some_and(|o| layout[*o].indent && !blocks.contains(o)),
+                        _ => false,
+                    };
+                }
+            }
+        }
+        if matches!(kind, LParen | LBracket | LBrace) { open.push(i); }
+    }
 }
 
 fn space_between(source: &str, a: Token, b: Token) -> bool {
