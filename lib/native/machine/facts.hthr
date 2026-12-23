@@ -6,6 +6,8 @@ import std::core::loop;
 import std::num::nat;
 import std::num::nat::{ mul };
 import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::bitvec::ring;
 import std::data::bitvec::resize;
 import x86::Arith::Scalar;
 import x86::Base::Bits;
@@ -590,6 +592,77 @@ namespace Native {
         match b {
             true => Refl(),
             false => Refl()
+        }
+    }
+
+    // ## Elements and constants
+    fn scale_of(w: Width) → Scale {
+        match w {
+            w8 => Scale::x1,
+            w16 => Scale::x2,
+            w32 => Scale::x4,
+            w64 => Scale::x8
+        }
+    }
+
+    fn bytes_of(w: Width) → Nat {
+        match w {
+            w8 => 1,
+            w16 => 2,
+            w32 => 4,
+            w64 => 8
+        }
+    }
+
+    theorem twice(x: Bits(64)): Act::scaled(x, Scale::x2) == BitVec::mul(BitVec::ofNat(2), x) { by bv_decide }
+
+    theorem four_times(x: Bits(64)): Act::scaled(x, Scale::x4) == BitVec::mul(BitVec::ofNat(4), x) { by bv_decide }
+
+    theorem eight_times(x: Bits(64)): Act::scaled(x, Scale::x8) == BitVec::mul(BitVec::ofNat(8), x) { by bv_decide }
+
+    theorem times_number(k: Nat, x: Bits(64)): BitVec::mul(BitVec::ofNat(k), x) == BitVec::ofNat(mul(k, BitVec::toNat(x))) { flip(chain(BitVec::ofNat_mul(64, k, BitVec::toNat(x)), map_eq(|y: Bits(64)| BitVec::mul(BitVec::ofNat(k), y), _, _, BitVec::ofNat_toNat(x)))) }
+
+    theorem scaled_is(w: Width, x: Bits(64)): Act::scaled(x, scale_of(w)) == BitVec::ofNat(bytes_of(w) * BitVec::toNat(x)) {
+        match w {
+            w8 => flip(chain(map_eq(|k: Nat| BitVec::ofNat(k), 1 * BitVec::toNat(x), BitVec::toNat(x), by omega), BitVec::ofNat_toNat(x))),
+            w16 => chain(twice(x), times_number(2, x)),
+            w32 => chain(four_times(x), times_number(4, x)),
+            w64 => chain(eight_times(x), times_number(8, x))
+        }
+    }
+
+    theorem word_low8(v: Bits(8)): Act::low(Size::b8, BitVec::resize(v, 64)) == v { by bv_decide }
+
+    theorem word_low16(v: Bits(16)): Act::low(Size::b16, BitVec::resize(v, 64)) == v { by bv_decide }
+
+    theorem word_low32(v: Bits(32)): Act::low(Size::b32, BitVec::resize(v, 64)) == v { by bv_decide }
+
+    theorem word_low64(v: Bits(64)): BitVec::resize(v, 64) == v { by bv_decide }
+
+    // A narrow word with zeros above it.
+    theorem widened_low(w: Width, v: BitVec(bits(w))): low_part(w, BitVec::resize(v, 64)) == v {
+        match w generalizing (v) {
+            w8 => word_low8(v),
+            w16 => word_low16(v),
+            w32 => word_low32(v),
+            w64 => word_low64(v)
+        }
+    }
+
+    theorem lowest_bit(v: Bits(64)): put_over(Size::b64, v, AluOp::apply(Act::low(Size::b64, v), Act::low(Size::b64, BitVec::ofNat(1)), AluOp::and)) == bit_word(BitVec::bit_at(v, 0)) { by bv_decide }
+
+    theorem lowest8(v: Bits(64)): BitVec::bit_at(v, 0) == BitVec::bit_at(Act::low(Size::b8, v), 0) { by bv_decide }
+
+    theorem lowest16(v: Bits(64)): BitVec::bit_at(v, 0) == BitVec::bit_at(Act::low(Size::b16, v), 0) { by bv_decide }
+
+    theorem lowest32(v: Bits(64)): BitVec::bit_at(v, 0) == BitVec::bit_at(Act::low(Size::b32, v), 0) { by bv_decide }
+
+    theorem lowest_same(w: Width, v: Bits(64)): BitVec::bit_at(v, 0) == BitVec::bit_at(low_part(w, v), 0) {
+        match w {
+            w8 => lowest8(v),
+            w16 => lowest16(v),
+            w32 => lowest32(v),
+            w64 => Refl()
         }
     }
 }

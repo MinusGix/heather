@@ -186,24 +186,6 @@ namespace Native {
         }
     }
 
-    fn scale_of(w: Width) → Scale {
-        match w {
-            w8 => Scale::x1,
-            w16 => Scale::x2,
-            w32 => Scale::x4,
-            w64 => Scale::x8
-        }
-    }
-
-    fn bytes_of(w: Width) → Nat {
-        match w {
-            w8 => 1,
-            w16 => 2,
-            w32 => 4,
-            w64 => 8
-        }
-    }
-
     // Where the word at this place in a buffer is.
     fn place_in(w: Width, p, i: Arg) → At {
         match i {
@@ -234,6 +216,21 @@ namespace Native {
         }
     }
 
+    fn shift_for(k: Shift, w: Width, x, y: Arg) → WordOp {
+        match y {
+            imm(c) => WordOp::shift(shift_op(k), size_of(w), x, Act::low(Size::b8, c)),
+            at_(_) => WordOp::shift_by(shift_op(k), size_of(w), x, y)
+        }
+    }
+
+    // A constant, or a word with a number below `n`.
+    fn arg_below(a: Arg, n: Nat) → Bool {
+        match a {
+            at_(k) => leb(Succ(k), n),
+            imm(_) => true
+        }
+    }
+
     // `may` says which areas can be written to.
     fn choose_op(may: Nat → Bool, o: Op, at_: Nat → Desc, now: Versions(), n: Nat) → Chosen {
         let x = word_arg(at_(0));
@@ -254,10 +251,7 @@ namespace Native {
                 _ => just(false, Desc::gone, n)
             },
             compare(k, w) => just(two, Desc::asked(Ask::mk(cond_of(k), size_of(w), x, y)), n),
-            shift(k, w) => word_is(two, n, match y {
-                imm(c) => WordOp::shift(shift_op(k), size_of(w), x, Act::low(Size::b8, c)),
-                at_(_) => WordOp::shift_by(shift_op(k), size_of(w), x, y)
-            }),
+            shift(k, w) => word_is(two, n, shift_for(k, w, x, y)),
             divide(_, _) => just(false, Desc::gone, n),
             logic(k) => two_bits(k, at_(0), at_(1), n),
             invert => just(is_bit(at_(0)), invert_desc(at_(0)), n),
@@ -271,11 +265,11 @@ namespace Native {
                 let b = settle(at_(0), n);
                 Chosen::mk(is_bit(at_(0)), b.code, Desc::word(b.arg), b.next, Nil)
             },
-            bit_of_word(w) => Chosen::mk(two, [WordIns::def(n, WordOp::shift_by(ShiftOp::shr, size_of(w), x, y)), WordIns::def(n + 1, WordOp::alu(AluOp::and, Size::b64, Arg::at_(n), Arg::imm(BitVec::ofNat(1))))], Desc::held(Arg::at_(n + 1)), n + 2, Nil),
+            bit_of_word(w) => Chosen::mk(two, [WordIns::def(n, WordOp::shift_by(ShiftOp::shr, size_of(w), x, y)), WordIns::def(n + 1, WordOp::alu(AluOp::and, Size::b64, Arg::at_(n), Arg::imm(BitVec::ofNat(1))))], Desc::held(Arg::at_(n + 1)), n + 1 + 1, Nil),
             load(w) => word_is(and_then(is_buffer(at_(0)), is_word(at_(1))), n, WordOp::load(size_of(w), place_in(w, buf_of(at_(0)).ptr, y))),
             store(w) => {
                 let b = buf_of(at_(0));
-                Chosen::mk(and_then(and_then(is_buffer(at_(0)), may(b.area)), and_then(is_word(at_(1)), is_word(at_(2)))), [WordIns::store(size_of(w), place_in(w, b.ptr, y), word_arg(at_(2)))], Desc::buffer(Buf::mk(b.ptr, b.size, b.area, Succ(version_of(now, b.area)))), n, [b.area])
+                Chosen::mk(and_then(and_then(is_buffer(at_(0)), and_then(may(b.area), arg_below(b.ptr, n))), and_then(is_word(at_(1)), is_word(at_(2)))), [WordIns::store(size_of(w), place_in(w, b.ptr, y), word_arg(at_(2)))], Desc::buffer(Buf::mk(b.ptr, b.size, b.area, Succ(version_of(now, b.area)))), n, [b.area])
             },
             size(_) => just(is_buffer(at_(0)), Desc::word(buf_of(at_(0)).size), n)
         }
