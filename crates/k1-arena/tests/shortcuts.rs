@@ -85,3 +85,48 @@ fn products_and_powers() {
     }
     assert_eq!(found, [1, 1]);
 }
+
+/// Recursions like subtraction count both numbers down at once. Every small
+/// change to what the step does with them must compute what it says.
+#[test]
+fn counting_two_numbers_down() {
+    // Inside the step, outermost first: `k`, `ih`, `m`, `j` and `last`, the
+    // answer for `j` and the same `k`.
+    #[derive(Clone, Copy, Debug)]
+    enum Arg { J, NextJ, Last, M, K, Two }
+    use Arg::*;
+    // The answer for `n` and `m`, with `ih(arg)` or `Succ(arg)` in the step.
+    fn run(n: u64, m: u64, arg: Arg, down: bool, end: Arg) -> u64 {
+        if n == 0 { return m + 5; }
+        let k = n - 1;
+        let pick = |arg, m, j, last| match arg { J => j, NextJ => j + 1, Last => last, M => m, K => k, Two => 2 };
+        (0..m).fold(pick(end, m, 0, 0), |last, j| {
+            // At the end there is no `j`, and only `m` and `k` are used.
+            let x = pick(arg, m, j, last);
+            if down { run(k, x, arg, down, end) } else { x + 1 }
+        })
+    }
+    let mut db = Arena::new(true);
+    let fun = || pi(nat(), nat());
+    for end in [K, M, Two] {
+        for arg in [J, NextJ, Last, M, K, Two] {
+            for down in [true, false] {
+                let x = match arg { J => v(1), NextJ => succ(v(1)), Last => v(0), M => v(2), K => v(4), Two => lit(2) };
+                let z = match end { K => v(2), M => v(0), _ => lit(2) };
+                let next = if down { v(3).app(x) } else { succ(x) };
+                let inner = ElimNat(lam(nat(), nat()), z, lam(nat(), lam(nat(), next)), v(0)).expr();
+                let step = lam(nat(), lam(fun(), lam(nat(), inner)));
+                let base = lam(nat(), (0..5).fold(v(0), |x, _| succ(x)));
+                let f = lam(nat(), ElimNat(lam(nat(), fun()), base, step, v(0)).expr());
+                let id = insert(&mut db, &def(pi(nat(), fun()), f), GAS).unwrap().start;
+                // Counting down from the last answer grows like a tower of powers.
+                let most = if matches!(arg, Last) { 3 } else { 5 };
+                for (n, m) in (0..most).flat_map(|n| (0..5).map(move |m| (n, m))) {
+                    let r = run(n, m, arg, down, end);
+                    let r = same(&mut db, &con(id).apps([lit(n), lit(m)]), &lit(r));
+                    assert_eq!(r, Ok(true), "{arg:?}, {down}, {end:?} at {n} and {m}");
+                }
+            }
+        }
+    }
+}
