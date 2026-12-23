@@ -1,4 +1,5 @@
 import self::nat;
+import std::core::relation::laws;
 
 inductive Int {
     OfNat(n: Nat),
@@ -1181,3 +1182,12 @@ struct NatEmbedding(f: Nat → Int) {
 }
 
 fn ofNat_hom() → NatEmbedding(int) { MkNatEmbedding(cong_ofnat, Refl(OfNat(0)), Refl(OfNat(1)), ofNat_add, ofNat_mul, ofNat_le_iff, ofNat_lt_iff) }
+
+// What two steps of `calc` give together.
+inst fn int_le_le() → RelTransitive<Int>(iLe) { MkRelTransitive(ile_trans) }
+
+inst fn int_lt_lt() → RelTransitive<Int>(iLt) { MkRelTransitive(ilt_trans) }
+
+inst fn int_le_lt() → Trans<Int>(iLe, iLt, iLt) { MkTrans(lt_of_le_of_lt) }
+
+inst fn int_lt_le() → Trans<Int>(iLt, iLe, iLt) { MkTrans(ilt_of_lt_of_le) }

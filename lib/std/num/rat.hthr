@@ -1,4 +1,5 @@
 import self::int;
+import std::core::relation::laws;
 
 // Unreduced signed fractions. The denominator is one plus the stored index.
 struct Rat {
@@ -1315,3 +1316,24 @@ theorem lt_root_floor_add(p, d, b: Rat, n: Nat, dn: NonNeg(d), h: rLe(square(p),
 }
 
 theorem le_add_of_sq_le(f, p, d: Rat, pn: NonNeg(p), dn: NonNeg(d), h: rLe(square(f), radd(square(p), square(d)))): rLe(f, radd(p, d)) = rle_trans(f, rabs(f), radd(p, d), rle_abs(f), le_of_sq_le(rabs(f), radd(p, d), rabs_nonneg(f), add_nonneg(p, d, pn, dn), le_of_same_of_le(rmul(rabs(f), rabs(f)), square(f), square(radd(p, d)), same_trans(rmul(rabs(f), rabs(f)), rabs(rmul(f, f)), square(f), same_sym(rabs(rmul(f, f)), rmul(rabs(f), rabs(f)), rabs_mul(f, f)), rabs_of_nonneg(square(f), rsq_nonneg(f))), rle_trans(square(f), radd(square(p), square(d)), square(radd(p, d)), h, sum_squares(p, d, pn, dn)))));
+
+// What two steps of `calc` give together.
+inst fn rat_same_same() → RelTransitive<Rat>(rSame) { MkRelTransitive(same_trans) }
+
+inst fn rat_same_back() → Symmetric<Rat>(rSame) { MkSymmetric(same_sym) }
+
+inst fn rat_same_le() → Trans<Rat>(rSame, rLe, rLe) { MkTrans(λ x y z h g => rle_respects(y, x, z, z, same_sym(x, y, h), same_refl(z), g)) }
+
+inst fn rat_le_same() → Trans<Rat>(rLe, rSame, rLe) { MkTrans(λ x y z h g => rle_respects(x, x, y, z, same_refl(x), g, h)) }
+
+inst fn rat_same_lt() → Trans<Rat>(rSame, rLt, rLt) { MkTrans(λ x y z h g => rlt_respects(y, x, z, z, same_sym(x, y, h), same_refl(z), g)) }
+
+inst fn rat_lt_same() → Trans<Rat>(rLt, rSame, rLt) { MkTrans(λ x y z h g => rlt_respects(x, x, y, z, same_refl(x), g, h)) }
+
+inst fn rat_le_le() → RelTransitive<Rat>(rLe) { MkRelTransitive(rle_trans) }
+
+inst fn rat_lt_lt() → RelTransitive<Rat>(rLt) { MkRelTransitive(rlt_trans) }
+
+inst fn rat_le_lt() → Trans<Rat>(rLe, rLt, rLt) { MkTrans(rlt_of_le_of_lt) }
+
+inst fn rat_lt_le() → Trans<Rat>(rLt, rLe, rLt) { MkTrans(rlt_of_lt_of_le) }
