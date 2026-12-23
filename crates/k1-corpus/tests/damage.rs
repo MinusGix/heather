@@ -252,6 +252,12 @@ fn near_misses_get_no_shortcut() {
         (false, "fn divmod_double(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
             match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
                 select(leb(p + p, rem(ih)), DivMod::mk(Succ(quot(ih)), 0), DivMod::mk(quot(ih), Succ(rem(ih)))) } } }"),
+        (false, "fn divmod_keep(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
+                select(leb(p, rem(ih)), DivMod::mk(Succ(quot(ih)), rem(ih)), DivMod::mk(quot(ih), Succ(rem(ih)))) } } }"),
+        (false, "fn divmod_reset(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
+                select(leb(p, rem(ih)), DivMod::mk(Succ(quot(ih)), 0), DivMod::mk(quot(ih), 0)) } } }"),
         // Right, but a step has an answer before it knows the last one.
         (false, "fn divmod_apart(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
             match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
@@ -848,7 +854,16 @@ fn near_misses_get_no_word_shortcut() {
                 0 => end, Succ(k) with (ih) => BCons(k, f(0), ih(|i: Nat| f(Succ(i)))) } }
             fn up_end({ n: Nat }, x: BitVec(n)) -> BitVec(n) { list_end(n, |i| match i { 0 => false, Succ(k) => BitVec::bit_at(x, k) }) }".into()),
         (false, "fn down_end({ n: Nat }, x: BitVec(n)) -> BitVec(n) { list_end(n, |i| BitVec::bit_at(x, Succ(i))) }".into()),
-        // Here only the words that aren't empty end like that.
+        // Here only the empty word is unknown.
+        (false, "fn up_empty({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
+            0 => end, Succ(k) => BCons(k, false, BitVec::tabulate(k, |i| BitVec::bit_at(x, i))) } }".into()),
+        (false, "fn down_empty({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
+            0 => end, Succ(k) => BCons(k, BitVec::bit_at(x, 1), BitVec::tabulate(k, |i| BitVec::bit_at(x, Succ(Succ(i))))) } }".into()),
+        (true, "fn up_right({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
+            0 => BNil, Succ(k) => BCons(k, false, BitVec::tabulate(k, |i| BitVec::bit_at(x, i))) } }".into()),
+        (true, "fn down_right({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
+            0 => BNil, Succ(k) => BCons(k, BitVec::bit_at(x, 1), BitVec::tabulate(k, |i| BitVec::bit_at(x, Succ(Succ(i))))) } }".into()),
+        // And here only the end of the others.
         (false, "fn up_late({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
             0 => BNil, Succ(k) => BCons(k, false, list_end(k, |i| BitVec::bit_at(x, i))) } }".into()),
         (false, "fn down_late({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match n generalizing (x) {
