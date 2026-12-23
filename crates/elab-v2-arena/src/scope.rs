@@ -255,6 +255,7 @@ impl Elab<'_, '_> {
             return Ok(now.is_none() || now != s.other)
         };
         let x = &s.open[i];
+        *self.ctx = x.ctx.clone();
         let known = if self.is_statement(x)? { self.known_names(x)? } else { vec![] };
         let goal = self.a.zonk(x.ty)?;
         let mut fits = false;
