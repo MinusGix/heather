@@ -18,8 +18,8 @@ pub trait Imports: Send + Sync {
     /// The instances that a search for this class and these heads could try.
     fn instances(&self, key: &[String], found: &mut dyn FnMut(u32));
     /// The theorems for `omega` whose terms have only names that are loaded.
-    fn facts(&self, loaded: &dyn Fn(u32) -> bool, found: &mut dyn FnMut(u32));
-    fn has_facts(&self) -> bool;
+    fn facts(&self, _loaded: &dyn Fn(u32) -> bool, _found: &mut dyn FnMut(u32)) {}
+    fn has_facts(&self) -> bool { false }
     /// How the module sees a slot.
     fn access(&self, slot: u32) -> Access;
 }

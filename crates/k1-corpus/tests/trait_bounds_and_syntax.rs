@@ -163,8 +163,6 @@ fn lazy_bound_signature_and_registry() {
     impl Imports for Offer {
         fn named(&self, _: &str, _: &mut dyn FnMut(u32)) {}
         fn instances(&self, key: &[String], found: &mut dyn FnMut(u32)) { if key[0] == "Default" { found(3) } }
-        fn facts(&self, _: &dyn Fn(u32) -> bool, _: &mut dyn FnMut(u32)) {}
-        fn has_facts(&self) -> bool { false }
         fn access(&self, _: u32) -> Access { Access::Open }
     }
     let base = "class Default<A> { default: A }";
