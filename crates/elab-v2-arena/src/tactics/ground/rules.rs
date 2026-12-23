@@ -1,0 +1,486 @@
+//! Equations with variables, and rewriting before another proof.
+use super::*;
+
+/// `left == right` for all values of the variables that fit.
+#[derive(Clone)]
+pub(super) struct Rule {
+    vars: Vec<Local>,
+    /// Claims about the variables that must be known, with their proofs' variables.
+    conditions: Vec<(Local, Local)>,
+    ty: Local,
+    left: Local,
+    right: Local,
+    proof: Local,
+    /// Universes that each use tells.
+    loose: Vec<u16>,
+}
+
+/// Rewriting stops after this many steps.
+const STEPS: usize = 2000;
+
+impl Rule {
+    fn none(x: Local) -> Rule { Rule { vars: vec![], conditions: vec![], ty: x, left: x, right: x, proof: x, loose: vec![] } }
+    pub(super) fn is_conditional(&self) -> bool { !self.conditions.is_empty() }
+}
+
+impl Ground<'_, '_, '_> {
+    /// Keep a fact as a rule if it has variables: arguments that it still
+    /// takes, or holes that nothing filled.
+    pub(super) fn general(&mut self, f: Fact, back: bool) -> Result<bool> {
+        let rule = self.rule_from(f, back)?;
+        let Some(rule) = rule else { return Ok(false) };
+        // Without variables it is an equation or an implication.
+        if rule.vars.is_empty() { return Ok(false) }
+        self.rules.push(rule);
+        // `f(x) == f(g(x))` only comes to an end from right to left.
+        if self.repeats(self.rules.len() - 1)? && let Some(turned) = self.rule_from(f, !back)? {
+            let repeats = self.rules.pop();
+            self.rules.push(turned);
+            if self.repeats(self.rules.len() - 1)? { self.rules.pop(); self.rules.extend(repeats); }
+        }
+        Ok(true)
+    }
+
+    /// Whether a rule fits a part of what it gives.
+    fn repeats(&mut self, i: usize) -> Result<bool> {
+        let right = self.rules[i].right;
+        if self.rules[i].vars.contains(&right) { return Ok(false) }
+        let (mut todo, mut seen) = (vec![right], HashSet::default());
+        while let Some(x) = todo.pop() {
+            if !seen.insert(x) || self.rules[i].vars.contains(&x) { continue }
+            self.el.a.tick(0)?;
+            let mut fit = HashMap::default();
+            if self.fits(i, self.rules[i].left, x, &mut fit)? { return Ok(true) }
+            todo.extend(self.el.a.get(x).children());
+        }
+        Ok(false)
+    }
+
+    /// Keep a claim with variables, such as `Member::head(_)`, to use it for a
+    /// goal that it fits.
+    pub(super) fn offer(&mut self, f: Fact) -> Result<()> {
+        let loose = self.loose_in(f.prop)?;
+        self.loose = !loose.is_empty();
+        let offer = self.offer_from(f, loose);
+        self.loose = false;
+        self.offers.extend(offer?);
+        Ok(())
+    }
+
+    fn offer_from(&mut self, f: Fact, loose: Vec<u16>) -> Result<Option<Rule>> {
+        let (mut vars, mut conditions, mut memo) = (vec![], vec![], HashMap::default());
+        let (mut prop, mut proof) = (self.unfilled(f.prop, &mut vars, &mut memo)?, self.unfilled(f.proof, &mut vars, &mut memo)?);
+        while let N::Pi(a, b) = self.el.a.get(prop) {
+            let x = self.variable(a)?;
+            if self.claims(a)? { conditions.push((x, self.value(a)?)) } else { vars.push(x) }
+            prop = self.el.a.sub(b, x)?;
+            proof = self.el.a.put(N::App(proof, x))?;
+        }
+        if vars.is_empty() || !self.claims(prop)? { return Ok(None) }
+        let left = self.value(prop)?;
+        if matches!(self.el.a.head_args(left).0, N::Meta(_)) { return Ok(None) }
+        for &x in &vars { if !self.mentions(left, x)? { return Ok(None) } }
+        Ok(Some(Rule { vars, conditions, ty: left, left, right: left, proof, loose }))
+    }
+
+    /// A given claim that says what the goal does, for some values.
+    pub(super) fn offered(&mut self, s: &State, goal: Local) -> Result<Option<Local>> {
+        for i in 0..self.offers.len() {
+            // Rules are looked up by place, so it takes a turn as the last one.
+            let offer = std::mem::replace(&mut self.offers[i], Rule::none(goal));
+            self.rules.push(offer);
+            let k = self.rules.len() - 1;
+            let found = self.offered_by(k, s, goal);
+            self.offers[i] = self.rules.pop().unwrap();
+            if let Some(proof) = found? { return Ok(Some(proof)) }
+        }
+        Ok(None)
+    }
+
+    fn offered_by(&mut self, k: usize, s: &State, goal: Local) -> Result<Option<Local>> {
+        let mut fit = HashMap::default();
+        let left = self.rules[k].left;
+        let Some(levels) = self.fits_rule(k, goal, &mut fit)? else { return Ok(None) };
+        Ok(self.instantiated(k, s, &mut fit, &levels, left)?.map(|e| e.proof))
+    }
+
+    fn rule_from(&mut self, f: Fact, back: bool) -> Result<Option<Rule>> {
+        let loose = self.loose_in(f.prop)?;
+        self.loose = !loose.is_empty();
+        let rule = self.equation_from(f, back, loose);
+        self.loose = false;
+        rule
+    }
+
+    /// The universes in `x` that nothing settled.
+    fn loose_in(&mut self, x: Local) -> Result<Vec<u16>> {
+        let mut out = vec![];
+        if self.loose_levels.is_empty() { return Ok(out) }
+        let (mut todo, mut seen) = (vec![x], HashSet::default());
+        while let Some(x) = todo.pop() {
+            if !seen.insert(x) { continue }
+            self.el.a.tick(0)?;
+            let node = self.el.a.get(x);
+            let ls = match node {
+                N::Global(_, ls) | N::Rec(_, ls) => self.el.a.levels.args(ls).to_vec(),
+                N::Sort(l) | N::Unit(l) | N::Triv(l) | N::Empty(l) => vec![l],
+                _ => vec![],
+            };
+            for l in ls { for p in self.el.a.levels.open_in(l)? { if !out.contains(&p) { out.push(p) } } }
+            todo.extend(node.children());
+        }
+        Ok(out)
+    }
+
+    fn equation_from(&mut self, f: Fact, back: bool, loose: Vec<u16>) -> Result<Option<Rule>> {
+        let (mut vars, mut conditions) = (vec![], vec![]);
+        let mut memo = HashMap::default();
+        let (mut prop, mut proof) = (self.unfilled(f.prop, &mut vars, &mut memo)?, self.unfilled(f.proof, &mut vars, &mut memo)?);
+        loop {
+            match self.el.a.get(prop) {
+                N::Pi(a, b) => {
+                    let x = self.variable(a)?;
+                    if self.claims(a)? { conditions.push((x, self.value(a)?)) } else { vars.push(x) }
+                    prop = self.el.a.sub(b, x)?;
+                    proof = self.el.a.put(N::App(proof, x))?;
+                }
+                N::Id(ty, left, right) => {
+                    let (ty, left) = (self.value(ty)?, self.value(if back { right } else { left })?);
+                    let right = if back {
+                        let start = self.el.a.get(prop);
+                        let N::Id(_, start, _) = start else { unreachable!() };
+                        proof = self.turned(ty, start, proof)?;
+                        start
+                    } else { right };
+                    let right = self.value(right)?;
+                    for &x in &vars { if !self.mentions(left, x)? && self.mentions(right, x)? { return Ok(None) } }
+                    return Ok(Some(Rule { vars, conditions, ty, left, right, proof, loose }));
+                }
+                _ => {
+                    let shape = self.exposed(prop)?;
+                    if shape == prop { return Ok(None) }
+                    prop = shape;
+                }
+            }
+        }
+    }
+
+    /// Leave the functions that rules look for as they are.
+    pub(super) fn keep_rules(&mut self) -> Result<()> {
+        let mut todo: Vec<Local> = self.rules.iter().map(|r| r.left).collect();
+        let mut seen = HashSet::default();
+        while let Some(x) = todo.pop() {
+            if !seen.insert(x) { continue }
+            self.el.a.tick(0)?;
+            todo.extend(self.el.a.get(x).children());
+            if let (N::Global(id, _), args) = self.el.a.head_args(x) && !args.is_empty()
+                && self.el.module.built_by(id).is_none() && !self.known.contains_key(&id)
+            { self.kept.insert(id); }
+        }
+        // What was worked out before can have looked inside.
+        self.values.clear();
+        self.blocked.clear();
+        Ok(())
+    }
+
+    /// `x` with a variable for each hole, which can depend on the context.
+    fn unfilled(&mut self, x: Local, vars: &mut Vec<Local>, memo: &mut HashMap<Local, Local>) -> Result<Local> {
+        if !self.is_open(x)? { return Ok(x) }
+        if let Some(&y) = memo.get(&x) { return Ok(y) }
+        self.el.a.tick(0)?;
+        let (h, args) = self.el.a.head_args(x);
+        let y = match h {
+            // What a hole gives for more arguments isn't another hole.
+            N::Meta(m) if args.len() > self.el.a.hole_scope(m) && let N::App(f, a) = self.el.a.get(x) => {
+                let f = self.unfilled(f, vars, memo)?;
+                let a = self.unfilled(a, vars, memo)?;
+                self.el.a.put(N::App(f, a))?
+            }
+            h @ N::Meta(_) if { let h = self.el.a.put(h)?; !self.context.contains(&h) && !self.variables.contains(&h) } => {
+                let h = self.el.a.put(h)?;
+                if !self.holes.contains(&h) { self.holes.push(h) }
+                let ty = self.type_of(x)?.ok_or_else(|| err("ground: a hole of unknown type"))?;
+                let ty = self.unfilled(ty, vars, memo)?;
+                let y = self.variable(ty)?;
+                vars.push(y);
+                y
+            }
+            _ => { let node = self.el.a.get(x).map(|y, _| self.unfilled(y, vars, memo))?; self.el.a.put(node)? }
+        };
+        memo.insert(x, y);
+        Ok(y)
+    }
+
+    /// The equation that some rule gives for `x`, a term in normal form.
+    pub(super) fn rule_at(&mut self, s: &State, x: Local) -> Result<Option<Equation>> {
+        for i in 0..self.rules.len() {
+            let mut fit = HashMap::default();
+            let right = self.rules[i].right;
+            let Some(levels) = self.fits_rule(i, x, &mut fit)? else { continue };
+            // A condition can come back to this rule.
+            if self.trying.contains(&(i, x)) { continue }
+            self.trying.push((i, x));
+            let e = self.instantiated(i, s, &mut fit, &levels, right);
+            self.trying.pop();
+            let Some(e) = e? else { continue };
+            if e.right == x { continue }
+            self.steps += 1;
+            if self.steps > STEPS { return Err(err("ground: the rules rewrite without end")) }
+            self.unused.retain(|&k| k != i);
+            return Ok(Some(Equation { left: x, ..e }));
+        }
+        Ok(None)
+    }
+
+    fn instantiated(&mut self, i: usize, s: &State, fit: &mut HashMap<Local, Local>, levels: &HashMap<u16, u32>, right: Local) -> Result<Option<Equation>> {
+        for k in 0..self.rules[i].conditions.len() {
+            let (x, claim) = self.rules[i].conditions[k];
+            let mut claim = self.filled(claim, fit)?;
+            if !levels.is_empty() { claim = self.with_levels(claim, levels, &mut HashMap::default())?; }
+            let Some(proof) = self.evident(s, claim)? else { return Ok(None) };
+            fit.insert(x, proof);
+        }
+        let right = self.filled(right, fit)?;
+        let (ty, proof) = (self.filled(self.rules[i].ty, fit)?, self.filled(self.rules[i].proof, fit)?);
+        let (right, ty, proof) = if !levels.is_empty() {
+            let mut memo = HashMap::default();
+            (self.with_levels(right, levels, &mut memo)?, self.with_levels(ty, levels, &mut memo)?, self.with_levels(proof, levels, &mut memo)?)
+        } else { (right, ty, proof) };
+        let right = self.value(right)?;
+        Ok(Some(Equation { ty: self.value(ty)?, left: right, right, proof }))
+    }
+
+    /// Whether the left side of a rule is `x` for some values of its
+    /// variables, and then what its open universes are.
+    fn fits_rule(&mut self, i: usize, x: Local, fit: &mut HashMap<Local, Local>) -> Result<Option<HashMap<u16, u32>>> {
+        self.unequal.clear();
+        let left = self.rules[i].left;
+        if x != left && !self.fits(i, left, x, fit)? { return Ok(None) }
+        let mut levels = HashMap::default();
+        if self.rules[i].loose.is_empty() { return Ok(if self.unequal.is_empty() { Some(levels) } else { None }) }
+        for p in self.rules[i].loose.clone() {
+            let l = self.el.a.levels.fresh(None)?;
+            self.loose_levels.push(l);
+            levels.insert(p, l);
+        }
+        for (pattern, l) in std::mem::take(&mut self.unequal) {
+            let pattern = self.el.a.levels.replaced(pattern, &levels)?;
+            if self.el.a.levels.unify(pattern, l).is_err() { return Ok(None) }
+        }
+        Ok(Some(levels))
+    }
+
+    /// Rewrite the rules with what is known, as the terms that they are for are.
+    pub(super) fn refresh_rules(&mut self, s: &State) -> Result<bool> {
+        if s.equations.is_empty() { return Ok(false) }
+        let mut changed = false;
+        // Rules don't rewrite each other.
+        let mut rules = std::mem::take(&mut self.rules);
+        for r in &mut rules {
+            if self.redex(s, r.left)?.is_none() && self.unlocked(s, r.left, &HashSet::default())?.is_none() { continue }
+            let head = self.el.a.head_args(r.left).0;
+            let same = self.equal(r.ty, r.left, r.right)?;
+            let (prop, proof) = self.settled(s, same, r.proof)?;
+            let N::Id(ty, left, right) = self.el.a.get(prop) else { continue };
+            // It has to keep its variables and what it is about.
+            if self.el.a.head_args(left).0 != head { continue }
+            let mut keeps = true;
+            for &x in &r.vars { keeps &= !self.mentions(r.left, x)? || self.mentions(left, x)?; }
+            if keeps && left != r.left { (r.ty, r.left, r.right, r.proof) = (ty, left, right, proof); changed = true; }
+        }
+        self.rules = rules;
+        Ok(changed)
+    }
+
+    /// Whether a rule fits `x` once its conditions are known.
+    pub(super) fn may_fit(&mut self, x: Local) -> Result<bool> {
+        for i in 0..self.rules.len() {
+            let fits = self.rules[i].is_conditional() && self.fits(i, self.rules[i].left, x, &mut HashMap::default())?;
+            self.unequal.clear();
+            if fits { return Ok(true) }
+        }
+        Ok(false)
+    }
+
+    /// `x` with a rule's open universes replaced.
+    fn with_levels(&mut self, x: Local, levels: &HashMap<u16, u32>, memo: &mut HashMap<Local, Local>) -> Result<Local> {
+        if let Some(&y) = memo.get(&x) { return Ok(y) }
+        self.el.a.tick(0)?;
+        let one = |g: &mut Self, l| { let l = g.el.a.levels.replaced(l, levels)?; g.one_level(l) };
+        let node = match self.el.a.get(x) {
+            node @ (N::Global(_, ls) | N::Rec(_, ls)) if ls != 0 => {
+                let ls = self.el.a.levels.args(ls).to_vec();
+                let ls = ls.into_iter().map(|l| one(self, l)).collect::<Result<Vec<_>>>()?;
+                let ls = self.el.a.levels.list(ls)?;
+                let ls = self.levels(ls)?;
+                match node { N::Global(id, _) => N::Global(id, ls), N::Rec(id, _) => N::Rec(id, ls), _ => unreachable!() }
+            }
+            N::Sort(l) => N::Sort(one(self, l)?),
+            N::Unit(l) => N::Unit(one(self, l)?),
+            N::Triv(l) => N::Triv(one(self, l)?),
+            N::Empty(l) => N::Empty(one(self, l)?),
+            node => node.map(|y, _| self.with_levels(y, levels, memo))?,
+        };
+        let y = self.el.a.put(node)?;
+        memo.insert(x, y);
+        Ok(y)
+    }
+
+    fn fits(&mut self, i: usize, pattern: Local, x: Local, fit: &mut HashMap<Local, Local>) -> Result<bool> {
+        self.el.a.tick(0)?;
+        if self.rules[i].vars.contains(&pattern) {
+            if !self.el.a.is_closed(x) { return Ok(false) }
+            return Ok(*fit.entry(pattern).or_insert(x) == x);
+        }
+        if pattern == x { return Ok(true) }
+        let (p, t) = (self.el.a.get(pattern), self.el.a.get(x));
+        // `Succ(n)` is also how a numeral starts.
+        if let (N::Succ(p), N::Lit(k)) = (p, t) && k > 0 {
+            let less = self.el.a.put(N::Lit(k - 1))?;
+            return self.fits(i, p, less, fit);
+        }
+        match (p, t) {
+            (N::Global(i, a), N::Global(j, b)) | (N::Rec(i, a), N::Rec(j, b)) if i == j => {
+                let (a, b) = (self.el.a.levels.args(a).to_vec(), self.el.a.levels.args(b).to_vec());
+                for (a, b) in a.into_iter().zip(b) { if a != b { self.unequal.push((a, b)) } }
+                return Ok(true);
+            }
+            (N::Sort(a), N::Sort(b)) | (N::Unit(a), N::Unit(b)) | (N::Triv(a), N::Triv(b)) | (N::Empty(a), N::Empty(b)) => { self.unequal.push((a, b)); return Ok(true) }
+            _ => {}
+        }
+        if std::mem::discriminant(&p) != std::mem::discriminant(&t) { return Ok(false) }
+        let (a, b): (Vec<_>, Vec<_>) = (p.children().collect(), t.children().collect());
+        if a.is_empty() { return Ok(false) }
+        for (a, b) in a.into_iter().zip(b) { if !self.fits(i, a, b, fit)? { return Ok(false) } }
+        Ok(true)
+    }
+
+    pub(super) fn filled(&mut self, x: Local, fit: &HashMap<Local, Local>) -> Result<Local> {
+        let mut memo = fit.clone();
+        self.fill(x, &mut memo)
+    }
+
+    fn fill(&mut self, x: Local, memo: &mut HashMap<Local, Local>) -> Result<Local> {
+        if let Some(&y) = memo.get(&x) { return Ok(y) }
+        if !self.is_open(x)? { return Ok(x) }
+        self.el.a.tick(0)?;
+        let old = self.el.a.get(x);
+        let node = old.map(|y, _| self.fill(y, memo))?;
+        let y = if node == old { x } else { self.el.a.put(node)? };
+        memo.insert(x, y);
+        Ok(y)
+    }
+
+    /// Rewrite the goal with the facts, from left to right, and let `body`
+    /// prove what comes out. The rest of the goal keeps its form.
+    pub(super) fn run_then(&mut self, goal: Local, facts: &[(Local, Local, bool)], body: Index) -> Result<Local> {
+        let (goal, steps) = self.rewrite(goal, facts)?;
+        let vars = self.context.clone();
+        let rest = self.abstracted(goal, &vars)?;
+        let mut proof = self.el.check(body, rest, self.d)?;
+        for (e, open) in steps.into_iter().rev() {
+            let back = self.turned(e.ty, e.left, e.proof)?;
+            let y = self.place(e.ty)?;
+            let motive = self.motive(e.ty, y, e.right, open)?;
+            let (motive, back) = (self.abstracted(motive, &vars)?, self.abstracted(back, &vars)?);
+            proof = self.el.a.put(N::J(motive, proof, back))?;
+        }
+        Ok(proof)
+    }
+
+    /// What a claim says after rewriting it, with a proof.
+    pub(super) fn run_at(&mut self, proof: Local, claim: Local, facts: &[(Local, Local, bool)]) -> Result<(Local, Local)> {
+        let (claim, steps) = self.rewrite(claim, facts)?;
+        let mut proof = self.enter(proof)?;
+        for (e, open) in steps {
+            let y = self.place(e.ty)?;
+            let motive = self.motive(e.ty, y, e.left, open)?;
+            proof = self.el.a.put(N::J(motive, proof, e.proof))?;
+        }
+        let vars = self.context.clone();
+        Ok((self.abstracted(proof, &vars)?, self.abstracted(claim, &vars)?))
+    }
+
+    /// Rewrite with the given equations as long as one fits. Each step comes
+    /// with the claim that has a variable in the places that change.
+    fn rewrite(&mut self, claim: Local, facts: &[(Local, Local, bool)]) -> Result<(Local, Vec<(Equation, Local)>)> {
+        let known: Vec<Fact> = self.enter_context()?.into();
+        let known = State { facts: known, equations: vec![], index: HashMap::default(), queue: VecDeque::new(), goal: claim, depth: 0 };
+        for &(proof, prop, back) in facts {
+            let f = self.enter_fact(prop, proof)?;
+            let Some(rule) = self.rule_from(f, back)? else {
+                let shown = self.shown(f.prop)?;
+                return Err(err(format!("ground: `{shown}` is not an equation to rewrite with")));
+            };
+            self.rules.push(rule);
+        }
+        self.keep_rules()?;
+        let mut goal = self.enter(claim)?;
+        let mut steps: Vec<(Equation, Local)> = vec![];
+        let mut held = vec![];
+        let mut evaluated = false;
+        self.unused = (0..self.rules.len()).collect();
+        loop {
+            let Some((e, places)) = self.next_place(&known, goal)? else {
+                // A rule can fit what the claim computes to.
+                if evaluated || self.unused.is_empty() { break }
+                evaluated = true;
+                goal = self.value(goal)?;
+                continue;
+            };
+            // The right side can mention the left one, if only in the type
+            // arguments of a projection. A variable keeps it out of reach.
+            let mut e = e;
+            if self.mentions(e.right, e.left)? {
+                let z = self.variable(e.ty)?;
+                held.push((z, e.right));
+                e.right = z;
+            }
+            let y = self.place(e.ty)?;
+            let mut memo: HashMap<Local, Local> = places.iter().map(|&p| (p, y)).collect();
+            let open = self.swap_all(goal, &mut memo)?;
+            steps.push((e, open));
+            goal = self.swapped(open, y, e.right)?;
+        }
+        if steps.is_empty() {
+            let shown = self.shown(goal)?;
+            return Err(err(format!("ground: no rule fits a part of `{shown}`")));
+        }
+        for (z, right) in held.into_iter().rev() {
+            goal = self.swapped(goal, z, right)?;
+            for (e, open) in &mut steps {
+                for x in [&mut e.left, &mut e.right, &mut e.proof, open] { *x = self.swapped(*x, z, right)?; }
+            }
+        }
+        Ok((goal, steps))
+    }
+
+    /// The outermost part that a rule fits, with every part of equal value.
+    fn next_place(&mut self, s: &State, goal: Local) -> Result<Option<(Equation, Vec<Local>)>> {
+        let (mut todo, mut seen, mut order) = (VecDeque::from([goal]), HashSet::default(), vec![]);
+        while let Some(x) = todo.pop_front() {
+            if !seen.insert(x) { continue }
+            self.el.a.tick(0)?;
+            todo.extend(self.el.a.get(x).children());
+            if self.el.a.is_closed(x) && !matches!(self.el.a.get(x), N::Lam(..) | N::Pi(..) | N::Sort(_) | N::Rec(..)) { order.push(x) }
+        }
+        for &x in &order {
+            let v = self.value(x)?;
+            let Some(e) = self.rule_at(s, v)? else { continue };
+            let mut places = vec![];
+            for &y in &order { if self.value(y)? == v { places.push(y) } }
+            return Ok(Some((e, places)));
+        }
+        Ok(None)
+    }
+
+    fn swap_all(&mut self, x: Local, memo: &mut HashMap<Local, Local>) -> Result<Local> {
+        if let Some(&y) = memo.get(&x) { return Ok(y) }
+        self.el.a.tick(0)?;
+        let old = self.el.a.get(x);
+        let node = old.map(|y, _| self.swap_all(y, memo))?;
+        let y = if node == old { x } else { self.el.a.put(node)? };
+        memo.insert(x, y);
+        Ok(y)
+    }
+}

@@ -148,8 +148,13 @@ impl Module {
                 match state.env.add(&entry, GAS) {
                     // The fast kernel has checked this definition and checks
                     // the finished proof. Tactics can work without its body.
-                    Err(k::Error::Fuel) if let k::Decl::Def { univ_params, ty, .. } = entry => {
-                        state.env.add(&k::Decl::Axiom { univ_params, ty }, GAS)?;
+                    Err(k::Error::Fuel) => {
+                        let (k::Decl::Def { univ_params, ty, .. } | k::Decl::Axiom { univ_params, ty }) = entry else { return Err(k::Error::Fuel.into()) };
+                        if state.env.add(&k::Decl::Axiom { univ_params, ty }, GAS) == Err(k::Error::Fuel) {
+                            // Even the claim takes this kernel too long. Leave
+                            // the name out of reach of tactics.
+                            state.env.add(&k::Decl::Axiom { univ_params, ty: k::Node::Nat.expr() }, GAS)?;
+                        }
                     }
                     added => { added?; }
                 }
@@ -332,7 +337,7 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
                     if !matches!(name, "defer" | "apply") {
                         by = true;
                         match name {
-                            "omega" | "cutsat" | "le_unique" => requested.0 = true,
+                            "omega" | "cutsat" | "le_unique" | "ground" => requested.0 = true,
                             "rw_then" | "rewrite" => rewrite = true,
                             "calc" | "linarith_chain" | "linarith" | "ring" | "abel" => requested.1 = true,
                             _ => {}
@@ -350,7 +355,7 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
             if !matches!(name, "defer" | "apply") {
                 by = true;
                 match name {
-                    "omega" | "cutsat" | "le_unique" => requested.0 = true,
+                    "omega" | "cutsat" | "le_unique" | "ground" => requested.0 = true,
                     "rw_then" | "rewrite" => rewrite = true,
                     "calc" | "linarith_chain" | "linarith" | "ring" | "abel" => requested.1 = true,
                     _ => {}

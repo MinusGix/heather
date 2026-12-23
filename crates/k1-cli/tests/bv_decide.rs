@@ -64,7 +64,7 @@ fn goals_that_cannot_be_read_say_why() {
 fn a_proof_that_is_too_long_says_so() {
     refused("long", &[(
         "theorem a(x, y, k: BitVec(64)): BitVec::shift_left(BitVec::bxor(x, y), BitVec::toNat(k)) == BitVec::bxor(BitVec::shift_left(x, BitVec::toNat(k)), BitVec::shift_left(y, BitVec::toNat(k)))",
-        &["the kernel ran out of steps", "`bv_decide` found a proof, but it is too long. Try smaller words"],
+        &["the kernel ran out of steps", "The tactic found a proof, but it is too long.", "For `bv_decide`, try smaller words"],
     )]);
 }
 

@@ -67,7 +67,7 @@ impl Error {
         let shown = (resource && message.starts_with("K1 ")).then(|| {
             let (limit, advice) = match e {
                 _ if message == LONG_CERTIFICATE => ("ran out of steps",
-                    "`bv_decide` found a proof, but it is too long. Try smaller words, or prove part of the goal as a lemma"),
+                    "The tactic found a proof, but it is too long. Prove part of the goal as a lemma. For `bv_decide`, try smaller words"),
                 k::Error::Fuel => ("ran out of steps", "Prove it in smaller steps, or avoid `Refl()` on a large computation"),
                 k::Error::Depth => ("reached its nesting limit", "Split it into smaller declarations"),
                 _ => ("reached a size limit", "Split it into smaller declarations"),
@@ -1358,7 +1358,7 @@ impl<'a> Elab<'a, '_> {
         self.a.tick(d)?;
         let d = d + 1;
         let (x, t) = match &self.ast[i].kind {
-            X::By(_) => return Err("tactic needs an expected type".into()),
+            X::By(block) => return self.by_alone(*block, d),
             X::Hole(_) => return Err("unsolved hole (its type is not known here)".into()),
             X::Group(x) => return self.infer_open(*x, d),
             X::Block(ss, tail) => return self.local_block(ss, *tail, None, &[], d),

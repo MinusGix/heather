@@ -21,6 +21,11 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
   the hypotheses in scope and shows values for a false claim. Put
   `import std::tactic::bv_decide;` in the file. It multiplies only by constants. See
   [what it reads and what it costs](tactics/bv-decide-design.md).
+- `by ground(facts, functions, …)` evaluates, rewrites with the facts, splits on what
+  computations wait for, and leaves numbers to `omega`. List the functions that it may
+  unfold and the lemmas that it needs. If it fails, it shows the case that is left. Put
+  `import std::tactic::ground;` in the file. See
+  [how it works and what it can't do](tactics/ground-design.md).
 - `by rw(h, k)` rewrites the goal with equations.
 - `calc { a = b := p, = c := q, }` chains proof terms. A step cannot be a
   bare `by ...`. Name it with `have` first.

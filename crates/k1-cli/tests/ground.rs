@@ -1,0 +1,52 @@
+//! What a user of `ground` sees when it can't prove a goal.
+//! `lib/std/tactic/ground/tests.hthr` has the goals that it proves.
+use std::{fs, path::PathBuf, process::Command};
+
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+const HEAD: &str = "import std::tactic::ground;\nimport std::num::nat;\n";
+
+fn binary() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    exe.ancestors().nth(2).unwrap().join(format!("heather{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// Check these sources, and give the output for each.
+fn check(name: &str, sources: &[String]) -> Vec<(bool, String)> {
+    let dir = std::env::temp_dir().join(format!("heather-ground-{}-{name}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let out = sources.iter().enumerate().map(|(i, source)| {
+        let file = dir.join(format!("goal{i}.hthr"));
+        fs::write(&file, source).unwrap();
+        let out = Command::new(binary()).args(["check", "--deny-axioms", "--root"]).arg(format!("{ROOT}/lib"))
+            .arg("--cache").arg(dir.join("cache")).arg(&file).output().unwrap();
+        (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
+    }).collect();
+    fs::remove_dir_all(&dir).unwrap();
+    out
+}
+
+fn refused(name: &str, goals: &[(&str, &[&str])]) {
+    let sources: Vec<_> = goals.iter().map(|(goal, _)| format!("{HEAD}{goal}\n")).collect();
+    for ((goal, wanted), (ok, text)) in goals.iter().zip(check(name, &sources)) {
+        assert!(!ok, "{goal}: {text}");
+        for part in *wanted { assert!(text.contains(part), "{goal}: no `{part}` in\n{text}") }
+    }
+}
+
+#[test]
+fn what_is_left_is_shown() {
+    refused("left", &[
+        // The case that fails, with what is known in it.
+        ("theorem a(f: Nat → Nat, b: Bool, h: f(0) == 3): (if b { f(0) } else { 4 }) == 3 { by ground() }", &["ground: can't prove `Empty`", "b := false", "f(0) := 3"]),
+        ("theorem b(m, n: Nat, h: m < n): m + 2 ≤ n { by ground() }", &["ground: can't prove `m + 2 <= n`", "m < n"]),
+    ]);
+}
+
+#[test]
+fn a_rule_that_fits_nowhere_is_named() {
+    refused("rules", &[
+        ("theorem a(f: Nat → Nat, x, y: Nat, h: f(x) == y, p: y == 0): f(y) == 0 { by ground(h, then = p) }", &["ground: no rule fits a part of `f(y) == 0`"]),
+    ]);
+    let missing = check("import", &["theorem a(n: Nat): n == n { by ground() }\n".into()]);
+    assert!(!missing[0].0 && missing[0].1.contains("std::tactic::ground"), "{}", missing[0].1);
+}

@@ -47,7 +47,7 @@ CLAUDE.md says when each one applies.
 | `language/matching/` | The dependent match compiler, nested patterns, equation binding, `if let` |
 | `language/recursion/` | `decreases`, course-of-values, mutual recursion, recursion at the top |
 | `metaprogramming/` | Reflection, meta defs, generators, the host elaboration interface, registered values |
-| `tactics/` | `rewrite`, `simp`, `grind`, `omega`, `linarith`, `ring`, `calc`, `norm_num`, `mono`, `induct`, `bv_decide` |
+| `tactics/` | `rewrite`, `simp`, `grind`, `omega`, `linarith`, `ring`, `calc`, `norm_num`, `mono`, `induct`, `bv_decide`, `ground` |
 | `native/` | The compiler: program logic, FunctionIR, one compiler, procedures, exports, layout, `runtime fn` setups, datarepr, support library discovery (`support-library-discovery.md`), the emitted code's benchmarks |
 | `itrees/` | Interaction trees and coinductive itrees |
 | `library/` | Library design: algebra, the separation algebra (`separation-algebra-design.md`), orders, division, reals (`creal.md`), float, strings, the parser, lib layout and style |

@@ -9,6 +9,7 @@ mod algebra;
 mod bv;
 pub(super) mod grind;
 mod carrier;
+mod ground;
 mod linear;
 
 pub(super) fn err(message: impl Into<String>) -> Box<Error> {
@@ -26,7 +27,7 @@ pub(super) fn constant(e: &E) -> Option<u32> {
 pub(super) fn is_tactic(name: &str) -> bool {
     matches!(name, "decide" | "bv_decide" | "grind" | "abel" | "ring" | "linarith" | "calc" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
         | "omega" | "le_unique" | "cutsat" | "rw" | "rw_then" | "rewrite" | "simp" | "finite_cases" | "rewrite_exact"
-        | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply")
+        | "ground" | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply")
 }
 
 impl Elab<'_, '_> {
@@ -43,14 +44,20 @@ impl Elab<'_, '_> {
             "defer" => return self.defer_goal(args, goal),
             "apply" => return self.apply_tactic(args, goal, d),
             "bv_decide" => return self.bv_decide(args, goal, d),
+            "ground" => return self.ground(args, goal, d),
             _ => {}
         }
-        if !self.module.tactics.as_ref().is_some_and(|s| s.dispatching) {
-            return Err(err("tactic needs a synchronized kernel context"))
-        }
+        self.synchronized()?;
         self.resolve()?;
         let proof = self.tactic(name, goal, args, d)?;
         self.a.proof(self.module, &proof, &mut Default::default(), d)
+    }
+
+    /// Whether the small kernel has what a tactic that asks it will need. The
+    /// declaration starts over once it does.
+    fn synchronized(&self) -> Result<()> {
+        if self.module.tactics.as_ref().is_some_and(|s| s.dispatching) { return Ok(()) }
+        Err(err("tactic needs a synchronized kernel context"))
     }
 
     #[cold]
@@ -82,6 +89,17 @@ impl Elab<'_, '_> {
         } else {
             res
         }
+    }
+
+    /// A tactic that says by itself what it proves.
+    #[cold]
+    pub(super) fn by_alone(&mut self, block: Index, d: usize) -> Result<(Local, Local)> {
+        if let X::Call(h, args) = &self.ast[block].kind && let X::Path(p) = &self.ast[*h].kind
+            && let [n] = p.as_slice() && self.ast[n.kind] == "ground" && self.unbound(*h, "ground")
+        {
+            return self.ground_at(args, d)
+        }
+        Err("tactic needs an expected type".into())
     }
 
     #[cold]
@@ -1129,6 +1147,20 @@ impl Elab<'_, '_> {
     }
 
     fn omega(&mut self, goal: &E, cuts: &[heather_k1_omega::cutsat::Cut]) -> Result<E> {
+        let (proof, decl) = self.omega_certificate(goal, cuts, false)?;
+        checked_omega(&self.state().env, &proof.0, &proof.1, proof.2, decl)
+    }
+
+    /// The proof without a check of its own, for a tactic that needs many. The
+    /// small kernel counts up to every constant. The one that checks the whole
+    /// declaration in the end doesn't.
+    fn omega_unchecked(&mut self, goal: &E) -> Result<E> {
+        let (_, decl) = self.omega_certificate(goal, &[], true)?;
+        certificate_body(decl, self.ctx.len())
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn omega_certificate(&mut self, goal: &E, cuts: &[heather_k1_omega::cutsat::Cut], large: bool) -> Result<((Vec<E>, E, Option<E>), k::Decl)> {
         let domains_in = self.domains()?;
         let laws = self.state().omega.as_ref().ok_or_else(||err("omega needs Nat arithmetic"))?;
         // Expose applied match motives and aliases without unfolding the
@@ -1172,7 +1204,7 @@ impl Elab<'_, '_> {
             domains.push(t);
         }
         let ctx = if cuts.is_empty() { context(goal,&hyps,&domains)? } else { domains };
-        let proof = if cuts.is_empty() { laws.prove(&ctx, goal, GAS) }
+        let proof = if large { laws.prove_large(&ctx, goal, GAS) } else if cuts.is_empty() { laws.prove(&ctx, goal, GAS) }
             else { laws.cutsat(&self.state().env, &ctx, cuts, goal, GAS) };
         let decl = proof.map_err(|e| match e {
             OmegaError::Unsupported | OmegaError::Unproved(_) if skipped_order => incompatible_order(),
@@ -1190,7 +1222,8 @@ impl Elab<'_, '_> {
                 else { err(format!("omega: counterexample to {goal} [{values}]")) }
             }
         })?;
-        checked_omega(&self.state().env, &ctx, goal, short_arithmetic(laws, &ctx, goal), decl)
+        let short = short_arithmetic(laws, &ctx, goal);
+        Ok(((ctx, goal.clone(), short), decl))
     }
 }
 
@@ -1208,8 +1241,12 @@ fn checked_omega(env: &k::Env, ctx: &[E], goal: &E, short: Option<E>, decl: k::D
         }
     }
     env.check_decl(&decl, GAS).map_err(omega_kernel_error)?;
+    certificate_body(decl, ctx.len())
+}
+
+fn certificate_body(decl: k::Decl, context: usize) -> Result<E> {
     let k::Decl::Def { mut body,.. } = decl else { return Err(err("omega expected a proof")) };
-    for _ in ctx {
+    for _ in 0..context {
         let Lam(_,p) = &*body else { return Err(err("omega expected a lambda")) };
         body = p.clone();
     }

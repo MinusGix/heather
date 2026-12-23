@@ -1,0 +1,1051 @@
+//! `ground` proves goals without quantifiers.
+//!
+//! It evaluates the goal and the facts, rewrites both with the equations it
+//! has, and splits on the values that a computation waits for. Numbers go to
+//! `omega`. See `docs/tactics/ground-design.md`.
+//!
+//! Every term here is closed. A variable of the context or of a branch is a
+//! metavariable that nothing solves, so a term means the same everywhere and
+//! equal terms have equal IDs. The finished proof gets its binders back.
+//! Everything here is untrusted: the kernel checks that proof.
+use super::*;
+use crate::solve::Node as N;
+use heather_k1::hash::{HashMap, HashSet};
+use std::collections::VecDeque;
+
+mod evaluate;
+mod learn;
+mod lemmas;
+mod model;
+mod numbers;
+mod rules;
+
+/// Give up after this many case splits.
+const SPLITS: usize = 3000;
+/// How many to try when only the given facts count.
+const NEAR_SPLITS: usize = 150;
+/// How often one branch may take a list or a number apart.
+const DEEP: usize = 3;
+
+#[derive(Clone, Copy)]
+struct Fact { prop: Local, proof: Local }
+
+/// `left` is what gets replaced.
+#[derive(Clone, Copy)]
+struct Equation { ty: Local, left: Local, right: Local, proof: Local }
+
+#[derive(Clone)]
+struct State {
+    facts: Vec<Fact>,
+    equations: Vec<Equation>,
+    index: HashMap<Local, usize>,
+    queue: VecDeque<Fact>,
+    goal: Local,
+    /// Splits of recursive types on the way here.
+    depth: usize,
+}
+
+/// The arguments of a call. A fact is a proof, its claim, and whether to read
+/// it from right to left.
+struct Given {
+    listed: HashSet<u32>,
+    facts: Vec<(Local, Local, bool)>,
+    then: Option<Index>,
+    at: Option<(Local, Local)>,
+}
+
+/// Something that a computation waits for.
+#[derive(Clone, Copy)]
+struct Wait { term: Local, ty: Local, rank: Rank }
+
+/// What to split on first: whether the type is recursive, how far from the goal
+/// the value is, the number of cases, and how much waits for it.
+type Rank = (bool, usize, usize, usize);
+
+/// The library's names, where they are in scope.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Known {
+    // Bits.
+    And, Or, Not, AtMost, Beq,
+    // Arithmetic, which is evaluated for literals only.
+    Add, Times, Arithmetic, Over, Rest, Minus, Same,
+    /// Sealed orders and operations that `omega` reads.
+    Le, Lt, Plus, Product,
+    /// The number of a word and the word of a number, which stay together.
+    Number, Word,
+}
+
+struct Ground<'e, 'a, 'b> {
+    el: &'e mut Elab<'a, 'b>,
+    d: usize,
+    /// The variables of the context, then those of branches.
+    context: Vec<Local>,
+    variables: Vec<Local>,
+    /// Holes in the facts, which stand for anything.
+    holes: Vec<Local>,
+    /// One variable per type, to mark a place in a term for a moment.
+    places: HashMap<Local, Local>,
+    /// The parts of a claim that computation is stuck on.
+    atoms: HashMap<Local, std::rc::Rc<[Local]>>,
+    /// What the goal and the given facts mention.
+    focus: Vec<Local>,
+    listed: HashSet<u32>,
+    known: HashMap<u32, Known>,
+    rules: Vec<rules::Rule>,
+    /// Universes in given facts that the place where they are used tells.
+    loose: bool,
+    loose_levels: Vec<u32>,
+    /// Pairs of universes that must agree for a rule to fit.
+    unequal: Vec<(u32, u32)>,
+    /// Given claims with variables, for goals that they fit.
+    offers: Vec<rules::Rule>,
+    /// Functions on the left of a rule, which stay folded.
+    kept: HashSet<u32>,
+    /// Rules whose conditions are being looked at.
+    trying: Vec<(usize, Local)>,
+    /// Rules that have not rewritten anything yet.
+    unused: Vec<usize>,
+    copies: HashMap<Local, Local>,
+    universes: HashMap<k::LevelExpr, u32>,
+    lists: HashMap<Vec<u32>, u32>,
+    known_lists: HashMap<u32, u32>,
+    bodies: HashMap<(u32, u32), Local>,
+    values: HashMap<Local, Local>,
+    small: HashMap<u32, bool>,
+    folds: HashMap<u32, Option<evaluate::Fold>>,
+    sizes: HashMap<Local, u64>,
+    open: HashMap<Local, bool>,
+    claims: HashMap<Local, bool>,
+    lawful: HashMap<(Local, Local), Option<Local>>,
+    /// What a stuck call waits for.
+    blocked: HashMap<Local, Local>,
+    blocker: Option<Local>,
+    /// Show the match that a call waits for, instead of the call.
+    opening: bool,
+    /// Differences that are being compared.
+    less: Vec<Local>,
+    /// Sets of claims about numbers that `omega` could not use.
+    hopeless: HashSet<Vec<Local>>,
+    /// Those of them that no numbers were found to refute, and whether the last
+    /// was one.
+    gaps: HashSet<Vec<Local>>,
+    gap: bool,
+    /// The claims that the last question left open.
+    doubts: Vec<Local>,
+    /// Proofs that come from the given facts and from splits, and other proofs.
+    given: HashSet<Local>,
+    plain: HashSet<Local>,
+    /// Split only on what the goal and the given facts wait for, down to this
+    /// much fuel.
+    near: Option<usize>,
+    /// What branches have shown so far, and what each needed.
+    lemmas: Vec<lemmas::Lemma>,
+    /// What was assumed on the way to this branch.
+    scope: Vec<Local>,
+    assumed: HashMap<lemmas::Case, Local>,
+    cases: HashMap<Local, (Local, Local)>,
+    /// Numbers that met some set of claims, the latest first.
+    models: VecDeque<HashMap<Local, u128>>,
+    fixed: HashMap<(Local, Local), bool>,
+    truth: [Local; 2],
+    boolean: Local,
+    /// The test for equal numbers, once it was looked for.
+    number_test: Option<Option<Local>>,
+    splits: usize,
+    steps: usize,
+    stuck: Option<String>,
+}
+
+impl Elab<'_, '_> {
+    pub(super) fn ground(&mut self, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
+        // The call gets another try once its goal is known.
+        if self.a.unsolved(goal)? != 0 { self.resolve_known()?; }
+        let given = self.ground_arguments(args, d)?;
+        if given.at.is_some() {
+            let (proof, ty) = self.rewritten(given, d)?;
+            self.equate(ty, goal)?;
+            return Ok(proof)
+        }
+        if self.a.unsolved(goal)? != 0 && !self.guessing { return Err(self.report_goal("ground: the goal isn't known in full", goal)) }
+        let Given { listed, facts, then, .. } = given;
+        if self.a.unsolved(goal)? != 0 { self.goal_from(goal, &facts, d)?; }
+        if self.a.unsolved(goal)? != 0 {
+            // One of the facts can say the rest, once the others are put in.
+            let goal = self.a.zonk(goal)?;
+            let goal = self.a.beta(goal)?;
+            let found = self.with_ground(listed.clone(), d, |ground| ground.run_facts(goal, &facts))?;
+            for (proof, ty) in found {
+                if self.a.attempt(self.module, ty, goal, false).is_ok() { return Ok(proof) }
+            }
+            return Err(self.report_goal("ground: the goal isn't known in full", goal))
+        }
+        self.resolve()?;
+        // The branch of a `match` comes as a motive applied to a constructor,
+        // whose type can mention what the facts replace.
+        let goal = self.a.beta(goal)?;
+        if let (Some(body), [(proof, ty, back)], true) = (then, &facts[..], listed.is_empty())
+            && let Some(result) = self.replace_variable(goal, *proof, *ty, *back, body, d)? { return Ok(result) }
+        self.with_ground(listed, d, |ground| match then {
+            Some(body) => ground.run_then(goal, &facts, body),
+            None => ground.run(goal, &facts),
+        })
+    }
+
+    fn with_ground<T>(&mut self, listed: HashSet<u32>, d: usize, run: impl FnOnce(&mut Ground) -> Result<T>) -> Result<T> {
+        self.synchronized()?;
+        self.a.fuel = crate::CERTIFICATE_GAS;
+        self.a.levels.fuel = self.a.levels.fuel.max(crate::CERTIFICATE_GAS as _);
+        self.a.share_from_here();
+        let mut ground = Ground::new(self, listed, d)?;
+        let result = run(&mut ground);
+        for l in std::mem::take(&mut ground.loose_levels) { ground.el.a.levels.settle(l)?; }
+        for x in std::mem::take(&mut ground.variables).into_iter().chain(std::mem::take(&mut ground.holes)) { ground.el.a.retire(x)?; }
+        result
+    }
+
+    /// `ground(rules, at = e)`, which says by itself what it proves.
+    pub(super) fn ground_at(&mut self, args: &[Node<Arg>], d: usize) -> Result<(Local, Local)> {
+        let given = self.ground_arguments(args, d)?;
+        if given.at.is_none() { return Err("tactic needs an expected type".into()) }
+        self.rewritten(given, d)
+    }
+
+    fn rewritten(&mut self, given: Given, d: usize) -> Result<(Local, Local)> {
+        let (proof, ty) = given.at.unwrap();
+        if given.then.is_some() { return Err(err("ground takes `then` or `at`, not both")) }
+        self.resolve()?;
+        self.with_ground(given.listed, d, |ground| ground.run_at(proof, ty, &given.facts))
+    }
+
+    fn ground_arguments(&mut self, args: &[Node<Arg>], d: usize) -> Result<Given> {
+        let mut given = Given { listed: HashSet::default(), facts: vec![], then: None, at: None };
+        for arg in args {
+            let mut value = arg.kind.value;
+            if let Some(name) = arg.kind.name {
+                match self.ast[name.kind] {
+                    "then" if given.then.is_none() => given.then = Some(value),
+                    "at" if given.at.is_none() => given.at = Some(self.infer(value, d)?),
+                    _ => return Err(err("ground takes facts, names of functions, `then` and `at`").at(arg.span)),
+                }
+                continue;
+            }
+            if let Some(id) = self.function_named(value) { given.listed.insert(id); continue }
+            let back = if let X::Unary(s::Unary::Neg, p) = self.ast[value].kind { value = p; true } else { false };
+            let outer = std::mem::replace(&mut self.open_holes, true);
+            let fact = self.infer(value, d);
+            self.open_holes = outer;
+            let (proof, ty) = fact?;
+            given.facts.push((proof, ty, back));
+        }
+        Ok(given)
+    }
+
+    /// `by ground(e, then = body)` where `e` says what a variable is. The goal
+    /// can be rewritten as it stands.
+    fn replace_variable(&mut self, goal: Local, proof: Local, ty: Local, back: bool, body: Index, d: usize) -> Result<Option<Local>> {
+        let ty = self.a.whnf(self.module, ty, d)?;
+        let N::Id(ty, x, v) = self.a.get(ty) else { return Ok(None) };
+        let (x, v) = if back { (self.a.zonk(v)?, x) } else { (self.a.zonk(x)?, v) };
+        if !matches!(self.a.get(x), N::Var(_)) { return Ok(None) }
+        let (goal, v) = (self.a.zonk(goal)?, self.a.zonk(v)?);
+        // `goal` and `v` where the variable is the innermost one instead.
+        let (open, apart) = (self.a.abstract_vars(goal, &[x])?, self.a.abstract_vars(v, &[x])?);
+        let (v1, ty1, x1) = (self.a.shift(v, 1)?, self.a.shift(ty, 1)?, self.a.shift(x, 1)?);
+        if apart != v1 || self.a.sub(open, v)? == goal { return Ok(None) }
+        let y = self.a.put(N::Var(0))?;
+        let proof = if back { proof } else {
+            let (path, turned) = (self.a.put(N::Id(ty1, x1, y))?, self.a.put(N::Id(ty1, y, x1))?);
+            let turned = self.a.shift(turned, 1)?;
+            let inner = self.a.put(N::Lam(path, turned))?;
+            let motive = self.a.put(N::Lam(ty, inner))?;
+            let same = self.a.put(N::Refl(ty, x))?;
+            self.a.put(N::J(motive, same, proof))?
+        };
+        let rest = self.a.sub(open, v)?;
+        let body = self.check(body, rest, d)?;
+        let (path, open) = (self.a.put(N::Id(ty1, v1, y))?, self.a.shift(open, 1)?);
+        let inner = self.a.put(N::Lam(path, open))?;
+        let motive = self.a.put(N::Lam(ty, inner))?;
+        self.a.put(N::J(motive, body, proof)).map(Some)
+    }
+
+    /// Fill in an unknown end of an equation from the last fact that has one.
+    fn goal_from(&mut self, goal: Local, facts: &[(Local, Local, bool)], d: usize) -> Result<()> {
+        let goal = self.a.whnf(self.module, goal, d)?;
+        let N::Id(_, l, r) = self.a.get(goal) else { return Ok(()) };
+        for end in [r, l] {
+            if self.a.unsolved(end)? == 0 { continue }
+            for &(_, ty, _) in facts.iter().rev() {
+                let ty = self.a.whnf(self.module, ty, d)?;
+                let N::Id(_, a, b) = self.a.get(ty) else { continue };
+                if self.a.attempt(self.module, end, b, false).is_ok() || self.a.attempt(self.module, end, a, false).is_ok() { break }
+            }
+        }
+        Ok(())
+    }
+
+    /// The function that a name alone stands for.
+    fn function_named(&self, i: Index) -> Option<u32> {
+        let X::Path(p) = &self.ast[i].kind else { return None };
+        if self.local(p[0].kind).is_some() || self.lets.iter().any(|l| l.0 == Some(p[0].kind)) { return None }
+        let id = self.module.lookup(&p.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::"))?;
+        self.module.request_body(id);
+        matches!(self.module.definitions.get(id as usize), Some(Some(_))).then_some(id)
+    }
+}
+
+impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
+    fn new(el: &'e mut Elab<'a, 'b>, listed: HashSet<u32>, d: usize) -> Result<Self> {
+        let missing = "ground needs `import std::tactic::ground;`";
+        let boolean = el.module.known("Bool").ok_or_else(|| err(missing))?;
+        el.module.known("Ground::both").ok_or_else(|| err(missing))?;
+        let family = &el.module.families[&boolean];
+        let truth = ["false", "true"].map(|n| family.named_constructor(n));
+        let [Some(no), Some(yes)] = truth else { return Err(err(missing)) };
+        let mut known = HashMap::default();
+        for (name, k) in [
+            ("Bool::and", Known::And), ("Bool::or", Known::Or), ("Bool::not", Known::Not), ("leb", Known::AtMost),
+            ("beq", Known::Beq), ("add", Known::Add), ("mul", Known::Times), ("sub", Known::Minus), ("div", Known::Over), ("mod", Known::Rest),
+            ("pow", Known::Arithmetic), ("same", Known::Same), ("BitVec::toNat", Known::Number), ("BitVec::ofNat", Known::Word),
+        ] {
+            // The library's own, not a neighbour of the same name.
+            let id = el.module.known(&format!("std::num::nat::{name}")).or_else(|| el.module.known(name));
+            if let Some(id) = id { known.insert(id, k); }
+        }
+        let laws = el.state().omega.as_ref().ok_or_else(|| err("ground needs Nat arithmetic"))?;
+        for (id, k) in [(laws.add, Known::Plus), (laws.mul, Known::Product), (laws.le, Known::Le), (laws.lt, Known::Lt)] {
+            known.insert(id, k);
+        }
+        let truth = [el.a.put(N::Global(no, 0))?, el.a.put(N::Global(yes, 0))?];
+        let boolean = el.a.put(N::Global(boolean, 0))?;
+        Ok(Self {
+            el, d, context: vec![], variables: vec![], holes: vec![], places: HashMap::default(), fixed: HashMap::default(), atoms: HashMap::default(), focus: vec![], listed, known, rules: vec![], offers: vec![], loose: false, loose_levels: vec![], unequal: vec![], kept: HashSet::default(), trying: vec![], unused: vec![], copies: HashMap::default(),
+            universes: HashMap::default(), lists: HashMap::default(), known_lists: HashMap::default(), bodies: HashMap::default(),
+            values: HashMap::default(), small: HashMap::default(), folds: HashMap::default(), sizes: HashMap::default(),
+            open: HashMap::default(), claims: HashMap::default(), lawful: HashMap::default(),
+            blocked: HashMap::default(), blocker: None, opening: false, less: vec![], hopeless: HashSet::default(), gaps: HashSet::default(), gap: false, doubts: vec![], models: VecDeque::new(), given: HashSet::default(), plain: HashSet::default(), near: None, lemmas: vec![], scope: vec![], assumed: HashMap::default(), cases: HashMap::default(), truth, boolean, number_test: None, splits: 0, steps: 0, stuck: None,
+        })
+    }
+
+    /// The given facts that aren't equations, the last one first, after using
+    /// what is known. If one side of the goal has no holes, what becomes of
+    /// it can also tell the other.
+    fn run_facts(&mut self, goal: Local, facts: &[(Local, Local, bool)]) -> Result<Vec<(Local, Local)>> {
+        let mut queue = self.enter_context()?;
+        let mut rest = vec![];
+        for &(proof, prop, back) in facts {
+            let f = self.enter_fact(prop, proof)?;
+            let shape = self.value(f.prop)?;
+            if self.general(f, back)? { continue }
+            if !matches!(self.el.a.get(shape), N::Id(..)) { rest.push(f) }
+            queue.push_back(f);
+        }
+        self.keep_rules()?;
+        let nothing = self.el.a.put(N::Unit(0))?;
+        let mut s = State { facts: vec![], equations: vec![], index: HashMap::default(), queue, goal: nothing, depth: 0 };
+        if self.saturate(&mut s)?.is_some() { return Ok(vec![]) }
+        let vars = self.context.clone();
+        let mut out = vec![];
+        for f in rest.into_iter().rev() {
+            let (prop, proof) = self.settled(&s, f.prop, f.proof)?;
+            out.push((self.abstracted(proof, &vars)?, self.abstracted(prop, &vars)?));
+        }
+        if let N::Id(ty, left, right) = self.el.a.get(goal) && self.el.a.unsolved(ty)? == 0
+            && let Some((x, back)) = match (self.el.a.unsolved(left)?, self.el.a.unsolved(right)?) {
+                (0, 1..) => Some((left, false)),
+                (1.., 0) => Some((right, true)),
+                _ => None,
+            }
+        {
+            let (ty, x) = (self.enter(ty)?, self.enter(x)?);
+            // Only the second `x` changes, so the first is a variable for now.
+            let start = self.variable(ty)?;
+            let same = self.equal(ty, start, x)?;
+            let given = self.variable(same)?;
+            let (prop, proof) = self.settled(&s, same, given)?;
+            let same = self.el.a.put(N::Refl(ty, x))?;
+            let proof = self.filled(proof, &HashMap::from_iter([(start, x), (given, same)]))?;
+            // A hole by itself can be anything, so what the facts say has to show.
+            let alone = self.el.a.open_head(if back { left } else { right });
+            if let N::Id(ty, _, y) = self.el.a.get(prop) && !(alone && y == self.value(x)?) {
+                let (prop, proof) = if back { (self.equal(ty, y, x)?, self.turned(ty, x, proof)?) } else { (self.equal(ty, x, y)?, proof) };
+                out.push((self.abstracted(proof, &vars)?, self.abstracted(prop, &vars)?));
+            }
+        }
+        Ok(out)
+    }
+
+    /// A goal without variables, such as `0 < 8`, hardly ever needs the
+    /// context, which can be large.
+    fn run_alone(&mut self, goal: Local) -> Result<Option<Local>> {
+        let goal = self.el.a.zonk(goal)?;
+        if !self.el.a.is_closed(goal) { return Ok(None) }
+        let goal = self.copy(goal)?;
+        let state = State { facts: vec![], equations: vec![], index: HashMap::default(), queue: VecDeque::new(), goal, depth: 0 };
+        let fuel = self.el.a.levels.fuel;
+        self.near = Some(fuel - fuel / 50);
+        let proof = self.solve(state)?;
+        self.near = None;
+        (self.splits, self.stuck) = (0, None);
+        proof.map(|proof| self.abstracted(proof, &[])).transpose()
+    }
+
+    fn run(&mut self, goal: Local, facts: &[(Local, Local, bool)]) -> Result<Local> {
+        if facts.is_empty() && let Some(proof) = self.run_alone(goal)? { return Ok(proof) }
+        let mut queue = self.enter_context()?;
+        for &(proof, prop, back) in facts {
+            let f = self.enter_fact(prop, proof)?;
+            let atoms = self.stuck_parts(f.prop)?;
+            self.focus.extend_from_slice(&atoms);
+            self.given.insert(f.proof);
+            if !self.general(f, back)? { queue.push_back(f); self.offer(f)?; }
+        }
+        self.keep_rules()?;
+        let goal = self.enter(goal)?;
+        let atoms = self.stuck_parts(goal)?;
+        self.focus.extend_from_slice(&atoms);
+        let state = State { facts: vec![], equations: vec![], index: HashMap::default(), queue, goal, depth: 0 };
+        // Most goals only need the given facts, among many that are around.
+        let fuel = self.el.a.levels.fuel;
+        self.near = Some(fuel - fuel / 5);
+        let mut proof = self.solve(state.clone())?;
+        self.near = None;
+        if proof.is_none() {
+            (self.splits, self.stuck) = (0, None);
+            proof = self.solve(state)?;
+        }
+        let Some(proof) = proof else {
+            return Err(err(format!("ground: {}", self.stuck.take().unwrap_or_else(|| "too many cases".into()))));
+        };
+        let vars = self.context.clone();
+        self.abstracted(proof, &vars)
+    }
+
+    /// Make our variables for those of the context, whose claims are facts.
+    fn enter_context(&mut self) -> Result<VecDeque<Fact>> {
+        let mut queue = VecDeque::new();
+        for i in 0..self.el.ctx.len() {
+            let ty = self.enter(self.el.ctx[i].1)?;
+            let x = self.variable(ty)?;
+            self.context.push(x);
+            if self.claims(ty)? { queue.push_back(Fact { prop: ty, proof: x }) } else { self.known_fields(ty, x, 0, &mut queue)? }
+        }
+        for i in 0..self.el.lets.len() {
+            let (_, depth, value, ty) = self.el.lets[i];
+            let by = (self.el.ctx.len() - depth) as u32;
+            let (value, ty) = (self.el.a.shift(value, by)?, self.el.a.shift(ty, by)?);
+            let ty = self.enter(ty)?;
+            if self.claims(ty)? { queue.push_back(Fact { prop: ty, proof: self.enter(value)? }) }
+        }
+        Ok(queue)
+    }
+
+    // Terms.
+
+    /// A term of the elaborator's context, with its variables replaced by ours.
+    fn enter(&mut self, x: Local) -> Result<Local> {
+        let x = self.el.a.zonk(x)?;
+        let x = self.copy(x)?;
+        let x = self.el.a.instantiate_domain(x, &self.context)?;
+        Ok(x)
+    }
+
+    /// A given fact. If it has holes, what fills them also tells its universes.
+    fn enter_fact(&mut self, prop: Local, proof: Local) -> Result<Fact> {
+        self.loose = self.el.a.unsolved(prop)? != 0;
+        let f = Fact { prop: self.enter(prop)?, proof: self.enter(proof)? };
+        self.loose = false;
+        Ok(f)
+    }
+
+    /// Terms made before sharing began can have several copies.
+    fn copy(&mut self, x: Local) -> Result<Local> {
+        if let Some(&y) = self.copies.get(&x) { return Ok(y) }
+        self.el.a.tick(0)?;
+        let node = match self.el.a.get(x) {
+            N::Global(id, ls) => N::Global(id, self.levels(ls)?),
+            N::Rec(id, ls) => N::Rec(id, self.levels(ls)?),
+            N::Sort(l) => N::Sort(self.one_level(l)?),
+            N::Unit(l) => N::Unit(self.one_level(l)?),
+            N::Triv(l) => N::Triv(self.one_level(l)?),
+            N::Empty(l) => N::Empty(self.one_level(l)?),
+            node => node.map(|y, _| self.copy(y))?,
+        };
+        let y = self.el.a.put(node)?;
+        self.copies.insert(x, y);
+        self.copies.insert(y, y);
+        Ok(y)
+    }
+
+    /// Universes too have one ID each.
+    fn one_level(&mut self, l: u32) -> Result<u32> {
+        if l < 2 { return Ok(l) }
+        // Nothing settled this universe, so take the lowest.
+        if !self.loose { self.el.a.levels.settle(l)?; }
+        else if !self.el.a.levels.is_closed(l)? { self.loose_levels.push(l) }
+        let value = self.el.a.levels.resolve(l)?;
+        if value.const_only() && value.floor() < 2 { return Ok(value.floor() as u32) }
+        Ok(*self.universes.entry(value).or_insert(l))
+    }
+
+    fn levels(&mut self, list: u32) -> Result<u32> {
+        if list == 0 { return Ok(0) }
+        if let Some(&l) = self.known_lists.get(&list) { return Ok(l) }
+        let ls: Vec<u32> = self.el.a.levels.args(list).to_vec();
+        let ls = ls.into_iter().map(|l| self.one_level(l)).collect::<Result<Vec<_>>>()?;
+        let one = match self.lists.get(&ls) {
+            Some(&one) => one,
+            None => { let one = self.el.a.levels.list(ls.clone())?; self.lists.insert(ls, one); one }
+        };
+        if self.loose { return Ok(one) }
+        self.known_lists.insert(list, one);
+        self.known_lists.insert(one, one);
+        Ok(one)
+    }
+
+    fn variable(&mut self, ty: Local) -> Result<Local> {
+        let x = self.el.a.variable(ty)?;
+        self.variables.push(x);
+        Ok(x)
+    }
+
+    fn place(&mut self, ty: Local) -> Result<Local> {
+        if let Some(&x) = self.places.get(&ty) { return Ok(x) }
+        let x = self.variable(ty)?;
+        self.places.insert(ty, x);
+        Ok(x)
+    }
+
+    /// Whether any of our variables is in a term.
+    fn is_open(&mut self, x: Local) -> Result<bool> {
+        if let Some(&b) = self.open.get(&x) { return Ok(b) }
+        self.el.a.tick(0)?;
+        let mut open = matches!(self.el.a.get(x), N::Meta(_));
+        for y in self.el.a.get(x).children() { open = open || self.is_open(y)?; }
+        self.open.insert(x, open);
+        Ok(open)
+    }
+
+    fn size(&mut self, x: Local) -> Result<u64> {
+        if let Some(&n) = self.sizes.get(&x) { return Ok(n) }
+        self.el.a.tick(0)?;
+        let mut n = 1u64;
+        for y in self.el.a.get(x).children() { n = n.saturating_add(self.size(y)?); }
+        self.sizes.insert(x, n);
+        Ok(n)
+    }
+
+    /// Turn variables into the innermost bound ones, the last into `Var(0)`.
+    fn abstracted(&mut self, x: Local, vars: &[Local]) -> Result<Local> {
+        self.abstract_at(x, 0, vars, &mut HashMap::default())
+    }
+
+    fn abstract_at(&mut self, x: Local, cut: u32, vars: &[Local], memo: &mut HashMap<(Local, u32), Local>) -> Result<Local> {
+        if !self.is_open(x)? { return Ok(x) }
+        if let Some(i) = vars.iter().rev().position(|&v| v == x) { return self.el.a.put(N::Var(cut + i as u32)) }
+        if let Some(&y) = memo.get(&(x, cut)) { return Ok(y) }
+        self.el.a.tick(0)?;
+        let node = self.el.a.get(x).map(|y, n| self.abstract_at(y, cut + n, vars, memo))?;
+        let y = self.el.a.put(node)?;
+        memo.insert((x, cut), y);
+        Ok(y)
+    }
+
+    /// `x` with `to` wherever `from` was.
+    fn swapped(&mut self, x: Local, from: Local, to: Local) -> Result<Local> {
+        self.swap_at(x, from, to, &mut HashMap::default())
+    }
+
+    fn swap_at(&mut self, x: Local, from: Local, to: Local, memo: &mut HashMap<Local, Local>) -> Result<Local> {
+        if x == from { return Ok(to) }
+        if let Some(&y) = memo.get(&x) { return Ok(y) }
+        self.el.a.tick(0)?;
+        let old = self.el.a.get(x);
+        let y = if self.is_fixed(x, from)? { x } else {
+            let node = old.map(|y, _| self.swap_at(y, from, to, memo))?;
+            if node == old { x } else { self.el.a.put(node)? }
+        };
+        memo.insert(x, y);
+        Ok(y)
+    }
+
+    /// Whether `x` is a use of a theorem. One argument can be the proof of a
+    /// claim about another, so that neither can change alone.
+    fn is_opaque(&self, x: Local) -> bool {
+        let N::Global(id, _) = self.el.a.head_args(x).0 else { return false };
+        self.el.module.request_body(id);
+        if self.known.contains_key(&id) || self.el.module.observations.contains_key(&id) { return false }
+        let m = &self.el.module;
+        !matches!(m.definitions.get(id as usize), Some(Some(_))) && !m.families.contains_key(&id) && m.built_by(id).is_none()
+    }
+
+    /// Whether `part` has to stay in `x` when it is replaced elsewhere.
+    fn is_fixed(&mut self, x: Local, part: Local) -> Result<bool> {
+        if !matches!(self.el.a.get(x), N::App(..)) { return Ok(false) }
+        if !self.is_opaque(x) { return self.is_typed_by(x, part) }
+        if !matches!(self.el.a.get(part), N::Meta(_)) { return Ok(true) }
+        // A variable can be replaced in all arguments at once, unless another
+        // variable in them is a proof about it.
+        if let Some(&b) = self.fixed.get(&(x, part)) { return Ok(b) }
+        let (mut todo, mut seen, mut types) = (vec![x], HashSet::default(), vec![]);
+        while let Some(x) = todo.pop() {
+            if x == part || !seen.insert(x) { continue }
+            self.el.a.tick(0)?;
+            if let N::Meta(m) = self.el.a.get(x) { types.push(self.el.a.meta_type(m)); }
+            todo.extend(self.el.a.get(x).children());
+        }
+        let mut seen = HashSet::default();
+        let mut fixed = false;
+        while !fixed && let Some(x) = types.pop() {
+            if !seen.insert(x) { continue }
+            self.el.a.tick(0)?;
+            fixed = x == part;
+            types.extend(self.el.a.get(x).children());
+        }
+        self.fixed.insert((x, part), fixed);
+        Ok(fixed)
+    }
+
+    /// Whether a call takes a variable whose type has `part` in it, and `part`
+    /// in another argument, as the types in a projection from that variable.
+    fn is_typed_by(&mut self, x: Local, part: Local) -> Result<bool> {
+        let args = self.el.a.head_args(x).1;
+        for &a in &args {
+            let Some(v) = self.root(a) else { continue };
+            if a == part || v == part || !self.is_in_type(a, part)? { continue }
+            for &b in &args { if b != a && self.occurs(b, part)? { return Ok(true) } }
+        }
+        Ok(false)
+    }
+
+    /// The variable or use of a theorem that `x` is, or is a field of. The
+    /// variables of a rule don't count: their types get the same replacements
+    /// in the end.
+    fn root(&self, mut x: Local) -> Option<Local> {
+        loop {
+            x = match self.el.a.get(x) {
+                N::Meta(_) => return (self.context.contains(&x) || self.scope.contains(&x)).then_some(x),
+                N::Fst(y) | N::Snd(y) => y,
+                N::App(..) if self.is_opaque(x) => return Some(x),
+                N::App(..) => {
+                    let (N::Global(id, _), args) = self.el.a.head_args(x) else { return None };
+                    let &(family, _) = self.el.module.observations.get(&id)?;
+                    let params = self.el.module.families[&family].params.len();
+                    if args.len() != params + 1 { return None }
+                    args[params]
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// Whether something in `x` may have to stay when it is replaced elsewhere.
+    fn is_guarded(&mut self, x: Local) -> Result<bool> {
+        if !matches!(self.el.a.get(x), N::App(..)) { return Ok(false) }
+        if self.is_opaque(x) { return Ok(true) }
+        for a in self.el.a.head_args(x).1 {
+            let Some(v) = self.root(a) else { continue };
+            let N::Meta(m) = self.el.a.get(v) else { return Ok(true) };
+            let ty = self.el.a.meta_type(m);
+            if self.is_open(ty)? { return Ok(true) }
+        }
+        Ok(false)
+    }
+
+    /// Whether the type of a variable or of one of its fields has `part` in it.
+    fn is_in_type(&mut self, v: Local, part: Local) -> Result<bool> {
+        if let Some(&b) = self.fixed.get(&(v, part)) { return Ok(b) }
+        let b = match self.type_of(v)? {
+            Some(ty) => self.occurs(ty, part)?,
+            None => true,
+        };
+        self.fixed.insert((v, part), b);
+        Ok(b)
+    }
+
+    fn occurs(&mut self, x: Local, part: Local) -> Result<bool> {
+        let (mut todo, mut seen) = (vec![x], HashSet::default());
+        while let Some(x) = todo.pop() {
+            if x == part { return Ok(true) }
+            if !seen.insert(x) { continue }
+            self.el.a.tick(0)?;
+            todo.extend(self.el.a.get(x).children());
+        }
+        Ok(false)
+    }
+
+    fn mentions(&mut self, x: Local, part: Local) -> Result<bool> {
+        let mut todo = vec![x];
+        let mut seen = HashSet::default();
+        while let Some(x) = todo.pop() {
+            if x == part { return Ok(true) }
+            if !seen.insert(x) || self.is_fixed(x, part)? { continue }
+            self.el.a.tick(0)?;
+            todo.extend(self.el.a.get(x).children());
+        }
+        Ok(false)
+    }
+
+    /// Whether a proof needs one of these, also where a theorem hides it.
+    fn uses(&mut self, x: Local, binders: &[(Local, Local)]) -> Result<bool> {
+        let (mut todo, mut seen) = (vec![x], HashSet::default());
+        while let Some(x) = todo.pop() {
+            if !seen.insert(x) { continue }
+            if binders.iter().any(|b| b.0 == x) { return Ok(true) }
+            self.el.a.tick(0)?;
+            todo.extend(self.el.a.get(x).children());
+        }
+        Ok(false)
+    }
+
+    fn lambda(&mut self, ty: Local, x: Local, body: Local) -> Result<Local> {
+        let body = self.abstracted(body, &[x])?;
+        self.el.a.put(N::Lam(ty, body))
+    }
+
+    fn call(&mut self, name: &str, args: &[Local]) -> Result<Local> {
+        let id = self.el.module.known(name).ok_or_else(|| err(format!("ground: `{name}` is missing from the library")))?;
+        let f = self.global(id)?;
+        self.el.a.apply(f, args)
+    }
+
+    /// A name at the lowest universes.
+    fn global(&mut self, id: u32) -> Result<Local> {
+        self.el.module.request_body(id);
+        let levels = self.lowest(id)?;
+        self.el.a.put(N::Global(id, levels))
+    }
+
+    fn lowest(&mut self, id: u32) -> Result<u32> {
+        let zero = vec![0; self.el.module.arity(id).into()];
+        let levels = self.el.a.levels.list(zero)?;
+        self.levels(levels)
+    }
+
+    /// A name whose universes are all that of `ty`.
+    fn global_for(&mut self, id: u32, ty: Local) -> Result<Local> {
+        self.el.module.request_body(id);
+        let level = self.level(ty)?;
+        let levels = self.el.a.levels.list(vec![level; self.el.module.arity(id).into()])?;
+        let levels = self.levels(levels)?;
+        self.el.a.put(N::Global(id, levels))
+    }
+
+    fn equal(&mut self, ty: Local, x: Local, y: Local) -> Result<Local> { self.el.a.put(N::Id(ty, x, y)) }
+
+    /// `|y, _| p[y]`, where `p` has `from` in the places of `y`.
+    fn motive(&mut self, ty: Local, from: Local, start: Local, p: Local) -> Result<Local> {
+        let y = self.place(ty)?;
+        let body = self.swapped(p, from, y)?;
+        let path = self.equal(ty, start, y)?;
+        let inner = self.el.a.put(N::Lam(path, body))?;
+        self.lambda(ty, y, inner)
+    }
+
+    /// From a proof of `x == y` one of `y == x`.
+    fn turned(&mut self, ty: Local, x: Local, proof: Local) -> Result<Local> {
+        let y = self.place(ty)?;
+        let (path, back) = (self.equal(ty, x, y)?, self.equal(ty, y, x)?);
+        let inner = self.el.a.put(N::Lam(path, back))?;
+        let motive = self.lambda(ty, y, inner)?;
+        let same = self.el.a.put(N::Refl(ty, x))?;
+        self.el.a.put(N::J(motive, same, proof))
+    }
+
+    fn absurd(&mut self, goal: Local, proof: Local) -> Result<Local> {
+        let empty = self.el.a.put(N::Empty(0))?;
+        let motive = self.el.a.put(N::Lam(empty, goal))?;
+        self.el.a.put(N::ElimEmpty(motive, proof))
+    }
+
+    // The search.
+
+    /// A proof of the state's goal. None if there seems to be none.
+    fn solve(&mut self, mut s: State) -> Result<Option<Local>> {
+        let mut moves: Vec<(Local, Local)> = vec![];
+        let mut opened = HashSet::default();
+        // Each branch knows something else.
+        let rules = self.rules.clone();
+        let proof = loop {
+            if let Some(bad) = self.saturate(&mut s)? { break Some(self.absurd(s.goal, bad)?) }
+            let goal = self.value(s.goal)?;
+            s.goal = goal;
+            if let Some(e) = self.redex(&s, goal)? {
+                let back = self.turned(e.ty, e.left, e.proof)?;
+                let motive = self.motive(e.ty, e.left, e.right, goal)?;
+                moves.push((motive, back));
+                s.goal = self.swapped(goal, e.left, e.right)?;
+                continue;
+            }
+            if let Some((call, body)) = self.unlocked(&s, goal, &opened)? {
+                opened.insert(call);
+                s.goal = self.swapped(goal, call, body)?;
+                continue
+            }
+            if let Some((call, body)) = self.computing(goal)? { s.goal = self.swapped(goal, call, body)?; continue }
+            let shape = self.exposed(goal)?;
+            let shape = self.value(shape)?;
+            if shape != goal { s.goal = shape; continue }
+            break self.close(s)?;
+        };
+        self.rules = rules;
+        let Some(mut proof) = proof else { return Ok(None) };
+        for (motive, back) in moves.into_iter().rev() { proof = self.el.a.put(N::J(motive, proof, back))? }
+        Ok(Some(proof))
+    }
+
+    /// A proof that takes no case distinction and at most a choice of sides.
+    fn obvious(&mut self, s: &State, goal: Local) -> Result<Option<Local>> {
+        if let Some(proof) = self.evident(s, goal)? { return Ok(Some(proof)) }
+        for (ctor, params, field) in self.alternatives(goal)? {
+            if let Some(x) = self.obvious(s, field)? {
+                let c = self.constructor(ctor, goal)?;
+                let c = self.el.a.apply(c, &params)?;
+                return self.el.a.put(N::App(c, x)).map(Some);
+            }
+        }
+        if let N::Sigma(a, b) = self.el.a.get(goal) {
+            let Some(x) = self.obvious(s, a)? else { return Ok(None) };
+            let b = self.el.a.sub(b, x)?;
+            let Some(y) = self.obvious(s, b)? else { return Ok(None) };
+            return self.el.a.put(N::Pair(goal, x, y)).map(Some);
+        }
+        let Some((ctor, params, fields)) = self.structure(goal)? else { return Ok(None) };
+        let mut made = vec![];
+        let mut ty = self.constructor_type(ctor, goal, &params)?;
+        for _ in 0..fields {
+            let N::Pi(field, rest) = self.el.a.get(ty) else { return Err(err("ground: field type")) };
+            if !self.claims(field)? { return Ok(None) }
+            let Some(x) = self.obvious(s, field)? else { return Ok(None) };
+            made.push(x);
+            ty = self.el.a.sub(rest, x)?;
+        }
+        let c = self.constructor(ctor, goal)?;
+        let c = self.el.a.apply(c, &params)?;
+        self.el.a.apply(c, &made).map(Some)
+    }
+
+    /// The goal and the facts are in their final form.
+    fn close(&mut self, mut s: State) -> Result<Option<Local>> {
+        let goal = s.goal;
+        if let Some(f) = s.facts.iter().find(|f| f.prop == goal) { return Ok(Some(f.proof)) }
+        match self.el.a.get(goal) {
+            N::Pi(p, q) => {
+                let x = self.assume((goal, 0, 0, p), None)?;
+                self.scope.push(x);
+                if self.claims(p)? { s.queue.push_back(Fact { prop: p, proof: x }) }
+                s.goal = self.el.a.sub(q, x)?;
+                let proof = self.solve(s)?;
+                self.scope.pop();
+                let Some(proof) = proof else { return Ok(None) };
+                return self.lambda(p, x, proof).map(Some);
+            }
+            N::Unit(l) => return self.el.a.put(N::Triv(l)).map(Some),
+            N::Sigma(a, b) => {
+                let mut left = s.clone();
+                left.goal = a;
+                let Some(x) = self.solve(left)? else { return Ok(None) };
+                s.goal = self.el.a.sub(b, x)?;
+                let Some(y) = self.solve(s)? else { return Ok(None) };
+                return self.el.a.put(N::Pair(goal, x, y)).map(Some);
+            }
+            N::Id(ty, x, y) => {
+                if x == y { return self.el.a.put(N::Refl(ty, x)).map(Some) }
+                let (left, right) = match (self.unpacked(ty, x)?, self.unpacked(ty, y)?) {
+                    (Some(a), Some(b)) => (a, b),
+                    _ => (x, y),
+                };
+                match self.compare(ty, left, right)? {
+                    learn::Compared::Different => {
+                        s.goal = self.el.a.put(N::Empty(0))?;
+                        let Some(bad) = self.solve(s)? else { return Ok(None) };
+                        return self.absurd(goal, bad).map(Some);
+                    }
+                    learn::Compared::Parts(parts) => return self.rebuild(&s, ty, x, &parts),
+                    learn::Compared::Unknown => {}
+                }
+            }
+            _ => {}
+        }
+        if !self.offers.is_empty() && let Some(proof) = self.offered(&s, goal)? { return Ok(Some(proof)) }
+        if let Some((ctor, params, fields)) = self.structure(goal)? {
+            let mut made = vec![];
+            let mut ty = self.constructor_type(ctor, goal, &params)?;
+            for _ in 0..fields {
+                let N::Pi(field, rest) = self.el.a.get(ty) else { return Err(err("ground: field type")) };
+                if !self.claims(field)? { return self.fail(&s) }
+                let mut part = s.clone();
+                part.goal = field;
+                let Some(x) = self.solve(part)? else { return Ok(None) };
+                made.push(x);
+                ty = self.el.a.sub(rest, x)?;
+            }
+            let c = self.constructor(ctor, goal)?;
+            let c = self.el.a.apply(c, &params)?;
+            return self.el.a.apply(c, &made).map(Some);
+        }
+        // Words are equal if their numbers are.
+        if let N::Id(ty, x, y) = self.el.a.get(goal) && self.is_word(ty) && let Some(law) = self.el.module.known("BitVec::toNat_inj") {
+            let width = *self.el.a.head_args(ty).1.last().unwrap();
+            let (nat, a, b) = (self.el.a.put(N::Nat)?, self.operation(Known::Number, &[width, x])?, self.operation(Known::Number, &[width, y])?);
+            let mut part = s.clone();
+            part.goal = self.equal(nat, a, b)?;
+            let Some(p) = self.solve(part)? else { return Ok(None) };
+            let law = self.global(law)?;
+            return self.el.a.apply(law, &[width, x, y, p]).map(Some);
+        }
+        let number = self.is_order(goal);
+        if number {
+            if let Some(proof) = self.arithmetic(&s)? { return Ok(Some(proof)) }
+            let open = std::mem::take(&mut self.doubts);
+            if let Some(wait) = self.small_in(&s, &open)? { return self.split(s, wait) }
+        }
+        // `8 <= 0` can only hold because the facts contradict each other.
+        let literal = number && self.numbers(goal)?.is_empty();
+        let number = number && !literal;
+        let sum = self.alternatives(goal)?;
+        if !sum.is_empty() && let Some(proof) = self.obvious(&s, goal)? { return Ok(Some(proof)) }
+        if let Some(wait) = self.nearly(&s)? { return self.split(s, wait) }
+        let wait = self.waits(&s)?;
+        if let Some(wait) = wait && !wait.rank.0 { return self.split(s, wait) }
+        if !number {
+            if literal {
+                let empty = self.el.a.put(N::Empty(0))?;
+                if let Some(proof) = self.arithmetic(&State { goal: empty, ..s.clone() })? { return self.absurd(goal, proof).map(Some) }
+            } else if let Some(proof) = self.arithmetic(&s)? { return Ok(Some(proof)) }
+            let mut open = std::mem::take(&mut self.doubts);
+            open.extend(sum.iter().map(|x| x.2).filter(|&x| self.is_order(x)));
+            if let Some(wait) = self.small_in(&s, &open)? { return self.split(s, wait) }
+        }
+        if let N::Id(ty, x, y) = self.el.a.get(goal) && let Some(proof) = self.alike(&s, ty, x, y)? { return Ok(Some(proof)) }
+        // Suppose that a test in the goal comes out the other way.
+        if let N::Id(ty, x, y) = self.el.a.get(goal) && ty == self.boolean
+            && let Some(&term) = [x, y].iter().find(|t| !self.truth.contains(t))
+        {
+            return self.split(s, Wait { term, ty, rank: (false, 0, 0, 0) });
+        }
+        // Taking a list or a number apart rarely ends, so it comes last.
+        if let Some(wait) = wait { return self.split(s, wait) }
+        for (ctor, params, field) in sum {
+            let mut part = s.clone();
+            part.goal = field;
+            if let Some(x) = self.solve(part)? {
+                let c = self.constructor(ctor, goal)?;
+                let c = self.el.a.apply(c, &params)?;
+                return self.el.a.put(N::App(c, x)).map(Some);
+            }
+        }
+        self.fail(&s)
+    }
+
+    fn small_in(&mut self, s: &State, claims: &[Local]) -> Result<Option<Wait>> {
+        let mut among = vec![];
+        for &x in claims { among.extend(self.numbers(x)?); }
+        self.small_number(s, among)
+    }
+
+    fn fail(&mut self, s: &State) -> Result<Option<Local>> {
+        if self.stuck.is_none() {
+            let mut text = format!("can't prove `{}`", self.shown(s.goal)?);
+            for f in s.facts.iter().take(40) { text += &format!("\n  {}", self.shown(f.prop)?); }
+            for e in s.equations.iter().take(40) {
+                text += &format!("\n  {} := {}", self.shown(e.left)?, self.shown(e.right)?);
+            }
+            self.stuck = Some(text);
+        }
+        Ok(None)
+    }
+
+    fn shown(&mut self, x: Local) -> Result<String> {
+        let vars = self.context.clone();
+        let x = self.abstracted(x, &vars)?;
+        Ok(self.el.format_local(x, vars.len()))
+    }
+
+    /// `x == y` for two values of one constructor, from proofs for its fields.
+    fn rebuild(&mut self, s: &State, ty: Local, x: Local, parts: &learn::Parts) -> Result<Option<Local>> {
+        let mut now = parts.left.clone();
+        let mut proof = self.el.a.put(N::Refl(ty, x))?;
+        for i in 0..now.len() {
+            let (a, b) = (parts.left[i], parts.right[i]);
+            if a == b { continue }
+            let Some(field) = parts.types[i] else { return self.fail(s) };
+            let mut part = s.clone();
+            part.goal = self.equal(field, a, b)?;
+            let Some(p) = self.solve(part)? else { return Ok(None) };
+            let y = self.place(field)?;
+            now[i] = y;
+            let value = self.el.a.apply(parts.head, &now)?;
+            let goal = self.equal(ty, x, value)?;
+            let path = self.equal(field, a, y)?;
+            let inner = self.el.a.put(N::Lam(path, goal))?;
+            let motive = self.lambda(field, y, inner)?;
+            proof = self.el.a.put(N::J(motive, proof, p))?;
+            now[i] = b;
+        }
+        Ok(Some(proof))
+    }
+
+    /// Try each constructor of what a computation waits for.
+    fn split(&mut self, mut s: State, wait: Wait) -> Result<Option<Local>> {
+        self.splits += 1;
+        if self.splits > if self.near.is_some() { NEAR_SPLITS } else { SPLITS } || self.near.is_some_and(|least| self.el.a.levels.fuel < least) { return Ok(None) }
+        let goal = s.goal;
+        let Wait { term, ty, rank } = wait;
+        if rank.0 { s.depth += 1 }
+        s.facts.retain(|f| f.proof != term);
+        let x = self.place(ty)?;
+        let same = self.equal(ty, term, x)?;
+        let claim = self.el.a.put(N::Pi(same, goal))?;
+        let motive = self.lambda(ty, x, claim)?;
+        let level = self.level(claim)?;
+        let shape = self.shape(ty)?;
+        let mut minors = vec![];
+        for ctor in 0..shape.constructors {
+            let (value, mut binders, plain) = self.fields(&shape, ctor, Some((term, ty)), |g, field| {
+                let y = g.equal(ty, term, field)?;
+                g.el.a.put(N::Pi(y, goal))
+            })?;
+            let same = self.equal(ty, term, value)?;
+            let e = self.assume((term, ctor, binders.len(), same), Some(ty))?;
+            binders.push((e, same));
+            let mut branch = s.clone();
+            for &(x, t) in &binders[..plain] {
+                if self.claims(t)? { branch.queue.push_back(Fact { prop: t, proof: x }) }
+            }
+            if !self.claims(ty)? { branch.queue.push_back(Fact { prop: same, proof: e }) }
+            let before = self.scope.len();
+            self.scope.extend(binders.iter().map(|b| b.0));
+            self.given.extend(binders.iter().map(|b| b.0));
+            let proof = match self.recall(goal)? {
+                Some(proof) => Some(proof),
+                None => {
+                    let proof = self.solve(branch)?;
+                    if let Some(proof) = proof { self.remember(goal, proof)? }
+                    proof
+                }
+            };
+            self.scope.truncate(before);
+            let Some(proof) = proof else { return Ok(None) };
+            let used = self.uses(proof, &binders)?;
+            // This branch didn't need its case, so it proves the goal outright.
+            if !used { return Ok(Some(proof)) }
+            minors.push(self.binding(&binders, proof)?);
+        }
+        let rec = self.recursor(&shape, level, motive, &minors)?;
+        let refl = self.el.a.put(N::Refl(ty, term))?;
+        self.el.a.apply(rec, &[term, refl]).map(Some)
+    }
+
+    fn binding(&mut self, binders: &[(Local, Local)], mut body: Local) -> Result<Local> {
+        for &(x, ty) in binders.iter().rev() { body = self.lambda(ty, x, body)?; }
+        Ok(body)
+    }
+
+    fn level(&mut self, ty: Local) -> Result<u32> {
+        let ctx = std::mem::take(self.el.ctx);
+        let level = self.el.carrier_level(ty, self.d);
+        *self.el.ctx = ctx;
+        level
+    }
+}
