@@ -8,7 +8,7 @@ impl Arena {
         match self.get(original) {
             App(..) | Global(..) | Fst(_) | Snd(_) | ElimNat(..) | J(..) | ElimSquash(..) | UnsquashEmpty(_) =>
                 self.reduce_head(module, original, d).or_else(|e| match &*e.message {
-                    "depth" => self.ask_head(module, original)?.ok_or(e),
+                    "depth" => self.ask_head(module, original, true)?.ok_or(e),
                     _ => Err(e),
                 }),
             _ => Ok(original),
@@ -125,7 +125,7 @@ impl Arena {
             self.tick(d)?;
             if !asked && self.impatient(start, d) {
                 asked = true;
-                if let Some(x) = self.ask_head(module, original)? { return Ok(x); }
+                if let Some(x) = self.ask_head(module, original, true)? { return Ok(x); }
             }
             match self.get(head) {
                 App(f, x) => {
@@ -137,7 +137,7 @@ impl Arena {
                     // Known numbers go straight to the kernel's arithmetic.
                     if !asked && !args.is_empty() && module.db.borrow().shortcut(id) {
                         asked = true;
-                        if let Some(x) = self.ask_head(module, original)? { return Ok(x); }
+                        if let Some(x) = self.ask_head(module, original, false)? { return Ok(x); }
                     }
                     module.request_body(id);
                     if let Some(&Some(body)) = module.definitions.get(id as usize) {

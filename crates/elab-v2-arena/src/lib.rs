@@ -44,7 +44,7 @@ use std::{borrow::Cow};
 
 pub use s::Span;
 
-#[derive(Debug, Eq)]
+#[derive(Clone, Debug, Eq)]
 pub struct Error {
     pub span: Span,
     pub message: String,
@@ -235,6 +235,13 @@ pub struct Module {
     unlinked: Vec<String>,
     // Compare types the kernel would otherwise compare, to locate a rejection.
     explaining: bool,
+    /// Whether the type expected of a call fills holes before its arguments
+    /// are checked. See [Self::retry_forward].
+    forward: bool,
+    /// Whether a hole was filled by taking the arguments of two calls as equal,
+    /// and whether that is allowed. See [Self::retry_certain].
+    guessed: std::cell::Cell<bool>,
+    certain: bool,
 }
 impl Default for Module {
     fn default() -> Self {
@@ -286,6 +293,9 @@ impl Module {
             links: HashMap::default(),
             unlinked: vec![],
             explaining: false,
+            forward: false,
+            guessed: std::cell::Cell::new(false),
+            certain: false,
         }
     }
 }
@@ -409,14 +419,49 @@ impl Module {
             }
             self.expand_bounds(&mut expanded, root);
             let ast = &expanded;
+            self.guessed.set(false);
             let result = self.item(ast, root, &mut emit, scratch)
                 .or_else(|e| self.retry_tactics(ast, root, &mut emit, scratch, e))
+                .or_else(|e| self.retry_forward(ast, root, &mut emit, scratch, e))
+                .or_else(|e| self.retry_certain(ast, root, &mut emit, scratch, e))
                 .or_else(|e| self.explain(ast, root, &mut emit, scratch, e));
             self.scope.truncate(start);
             result.map_err(|e| e.at(ast[root].span))?;
             self.derivations.pending.append(&mut published);
         }
         Ok(())
+    }
+
+    /// Arguments are checked from left to right, and what is expected of a
+    /// call comes last. If that leaves a hole or meets a type that isn't known
+    /// yet, start with what is expected instead.
+    #[cold]
+    fn retry_forward(
+        &mut self, ast: &s::Ast<'_>, root: s::DeclId,
+        accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>,
+    ) -> Result<()> {
+        if self.forward || !matches!(ast[root].kind.item, Item::Theorem(..) | Item::Fn(..)) { return Err(original) }
+        self.forward = true;
+        let result = self.item(ast, root, accept, scratch)
+            .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
+        self.forward = false;
+        result.map_err(|_| original)
+    }
+
+    /// `f(?a)` can equal `f(b)` for other values of `?a` than `b`. If a proof
+    /// fails after `b` was chosen, try again without such choices.
+    #[cold]
+    fn retry_certain(
+        &mut self, ast: &s::Ast<'_>, root: s::DeclId,
+        accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>,
+    ) -> Result<()> {
+        if !self.guessed.get() || matches!(ast[root].kind.item, Item::Namespace(..))
+            || original.resource && original.message == LONG_CERTIFICATE { return Err(original) }
+        self.certain = true;
+        let result = self.item(ast, root, accept, scratch)
+            .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
+        self.certain = false;
+        result.map_err(|_| original)
     }
 
     /// The kernel rejects a whole declaration. Elaborate it again, comparing
@@ -521,6 +566,10 @@ impl Module {
             recursive_defaults: &[],
             recursive_parent: None,
             late: vec![],
+            unfilled: vec![],
+            open_holes: false,
+            guessing: false,
+            aim: None,
             children,
             a: arena,
             ctx,
@@ -556,6 +605,8 @@ impl Module {
             })
         } else { None };
         el.resolve()?;
+        el.all_filled()?;
+        el.link_universes()?;
         if let (Some(parent), Some(term)) = (el.recursive_parent, body) {
             let term = el.a.zonk(term)?;
             body = Some(el.a.close_recursive_fold(el.module, term, parent)?);
@@ -571,6 +622,7 @@ impl Module {
             None
         };
         let univ_params = arena.levels.generalize()?;
+        if matches!(item, Item::Theorem(..)) { arena.settle_proof(ty)?; }
         arena.finish()?;
         let ty = arena.zonk(ty)?;
         let body = body.map(|x| arena.zonk(x)).transpose()?;
@@ -659,6 +711,7 @@ impl Module {
     }
 }
 
+#[derive(Clone)]
 struct InferredType {
     term: E,
     level: u32,
@@ -682,7 +735,17 @@ struct Child {
     split: Option<(E, usize)>,
 }
 
+#[derive(Clone)]
+struct Unfilled {
+    source: Index,
+    ty: E,
+    hole: E,
+    ctx: Vec<(Option<SymId>, E)>,
+    lets: Vec<(Option<SymId>, usize, E, E)>,
+}
+
 /// An argument that waits for its type. The hole stands for it meanwhile.
+#[derive(Clone)]
 struct Late {
     source: Index,
     ty: E,
@@ -701,6 +764,16 @@ struct Elab<'a, 'b> {
     recursive_defaults: &'b [(usize, E)],
     recursive_parent: Option<u32>,
     late: Vec<Late>,
+    /// Holes that their own call left open. A later argument of a call around
+    /// it can still fill them.
+    unfilled: Vec<Unfilled>,
+    /// Whether `_` may stay open, for a tactic that takes it as a variable.
+    open_holes: bool,
+    /// Nothing else will say what is still unknown, so a tuple is a `Pair`
+    /// and an equation ends where the last one that proves it does.
+    guessing: bool,
+    /// The type expected of the call that is elaborated next.
+    aim: Option<E>,
     children: &'b mut Vec<Child>,
     a: &'b mut Arena,
     lets: Vec<(Option<SymId>, usize, E, E)>,
@@ -759,6 +832,14 @@ impl<'a> Elab<'a, '_> {
         self.close(base, x, d)
     }
 
+    /// Check an argument, leaving proofs by evaluation to the call it is for.
+    fn check_open(&mut self, i: Index, t: E, d: usize) -> Result<E> {
+        let base = self.late.len();
+        let x = self.check_inner(i, t, d, false).map_err(|e| e.at(self.ast[i].span))?;
+        self.settle(base, d, true)?;
+        Ok(x)
+    }
+
     /// Check an argument. One that needs a type which later arguments or the
     /// goal still have to supply is left open for [Self::settle].
     fn argument(&mut self, mut i: Index, t: E, d: usize) -> Result<E> {
@@ -767,13 +848,36 @@ impl<'a> Elab<'a, '_> {
             X::Hole(None) => self.implicit(t)?,
             X::Lambda(ps, _) if self.awaits_domain(ps, t, d)? => self.a.fresh(self.ctx, t)?,
             _ if self.a.unsolved(t)? == 0 => return self.check(i, t, d),
-            _ => match self.tried(|el| el.check(i, t, d))? {
+            X::Call(h, xs) if xs.is_empty() && self.unbound(*h, "Refl") => self.a.fresh(self.ctx, t)?,
+            _ => match self.tried(|el| el.check_open(i, t, d))? {
                 Ok(x) => return Ok(x),
                 Err(e) => return self.postpone(i, t, e),
             },
         };
         self.late.push(Late { source: i, ty: t, hole, depth: self.ctx.len(), failed: None });
         Ok(hole)
+    }
+
+    /// Leave an argument until the type of the whole call has been compared
+    /// with what is expected.
+    fn leave(&mut self, mut source: Index, ty: E, d: usize) -> Result<E> {
+        while let X::Group(x) = self.ast[source].kind { source = x; }
+        if self.a.unsolved(ty)? == 0 { return self.argument(source, ty, d) }
+        let hole = if matches!(self.ast[source].kind, X::Hole(None)) { self.implicit(ty)? } else { self.a.fresh(self.ctx, ty)? };
+        self.late.push(Late { source, ty, hole, depth: self.ctx.len(), failed: None });
+        Ok(hole)
+    }
+
+    /// Compare the type of a call with what is expected, if that says something.
+    fn aim_at(&mut self, ty: E, aim: Option<E>) -> Result<()> {
+        let Some(aim) = aim else { return Ok(()) };
+        if self.a.unsolved(ty)? != 0 { let _ = self.tried(|el| el.equate(ty, aim))?; }
+        Ok(())
+    }
+
+    /// Check a part of a pair. The other one can say what `_` is.
+    fn component_of(&mut self, i: Index, t: E, d: usize) -> Result<E> {
+        if matches!(self.ast[i].kind, X::Hole(None)) || self.a.unsolved(t)? != 0 { self.argument(i, t, d) } else { self.check(i, t, d) }
     }
 
     /// Leave an argument that failed for a second try, since its type wasn't
@@ -799,18 +903,17 @@ impl<'a> Elab<'a, '_> {
         &mut self, undo: impl FnOnce(&Result<T>) -> bool, f: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<std::result::Result<T, Box<Error>>> {
         let mark = self.a.mark();
-        let pending = self.pending.clone();
-        let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.inferred.len(), self.children.len(), self.late.len()];
+        // `f` can take entries off these, as well as add some.
+        let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone());
+        let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len()];
         let result = f(self);
         if result.as_ref().is_err_and(|e| e.is_resource_error()) { return result.map(Ok) }
         if undo(&result) {
-            self.pending = pending;
+            (self.pending, self.inferred, self.late, self.unfilled) = kept;
             self.ctx.truncate(sizes[0]);
             self.lets.truncate(sizes[1]);
             self.locals.truncate(sizes[2]);
-            self.inferred.truncate(sizes[3]);
-            self.children.truncate(sizes[4]);
-            self.late.truncate(sizes[5]);
+            self.children.truncate(sizes[3]);
             self.a.rollback(mark);
         }
         Ok(result)
@@ -832,38 +935,89 @@ impl<'a> Elab<'a, '_> {
 
     fn close<T>(&mut self, base: usize, result: Result<T>, d: usize) -> Result<T> {
         if self.late.len() == base { return result }
-        let result = result.and_then(|x| self.settle(base, d).map(|()| x));
+        let result = result.and_then(|x| self.settle(base, d, false).map(|()| x));
         self.late.truncate(base);
         result
     }
 
-    /// Finish the arguments left open since `base`, those with known types first.
-    fn settle(&mut self, base: usize, d: usize) -> Result<()> {
+    /// Finish the arguments left open since `base`, those with known types
+    /// first. A proof by evaluation gets stuck if it comes before what it
+    /// evaluates is known, so `outer` leaves such proofs to the caller.
+    fn settle(&mut self, base: usize, d: usize, outer: bool) -> Result<()> {
         while self.late.len() > base {
-            let mut next = base;
+            let mut best = (4, base);
             for i in base..self.late.len() {
                 let Late { source, ty, ref failed, .. } = self.late[i];
-                let ready = if let &Some((_, unknown)) = failed {
-                    self.a.unsolved(ty)? < unknown
-                } else if let X::Lambda(ps, _) = &self.ast[source].kind {
-                    !self.awaits_domain(ps, ty, d)?
-                } else { false };
-                if ready { next = i; break; }
-                // Plain holes are filled by the others, so they come last.
-                if matches!(self.ast[self.late[next].source].kind, X::Hole(_)) { next = i; }
+                let kind = &self.ast[source].kind;
+                let rank = if let &Some((_, unknown)) = failed {
+                    if self.a.unsolved(ty)? < unknown { 0 } else { 3 }
+                } else {
+                    match kind {
+                        X::Lambda(ps, _) => if self.awaits_domain(ps, ty, d)? { 3 } else { 0 },
+                        // Plain holes are filled by the others.
+                        X::Hole(_) => 1,
+                        _ if self.a.unsolved(ty)? == 0 => 0,
+                        // The expected type is known by now, and the first
+                        // arguments tell what the later ones are about.
+                        X::Call(h, xs) if self.module.forward && !(xs.is_empty() && self.unbound(*h, "Refl")) => 1,
+                        X::Path(_) if self.module.forward => 1,
+                        _ => 2,
+                    }
+                };
+                // Of the proofs, those for outer calls come later in the list
+                // and say more about the holes.
+                if rank < best.0 || rank == 2 && best.0 == 2 { best = (rank, i); }
+                if rank == 0 { break; }
+            }
+            let (rank, next) = best;
+            if outer && rank == 2 && self.late[base..].iter().all(|l| l.failed.is_none() && matches!(self.ast[l.source].kind, X::Call(..))) {
+                return Ok(());
             }
             let Late { source, ty, hole, depth, failed } = self.late.remove(next);
-            if let Some((e, unknown)) = failed && self.a.unsolved(ty)? >= unknown { return Err(e) }
+            if let Some((e, unknown)) = failed && self.a.unsolved(ty)? >= unknown {
+                // Nothing else will say what a tuple in here is, so it is a pair.
+                if self.guessing { return Err(e) }
+                self.guessing = true;
+                let value = self.tried(|el| el.check(source, ty, d + 1));
+                self.guessing = false;
+                let Ok(value) = value? else { return Err(e) };
+                self.equate(hole, value).map_err(|e| e.at(self.ast[source].span))?;
+                continue;
+            }
             ensure(depth == self.ctx.len(), "argument left open under a binder")?;
             if matches!(self.ast[source].kind, X::Hole(_)) {
                 let found = self.a.whnf(self.module, hole, d)?;
-                if self.a.open_head(found) {
-                    return Err(self.hole(None, ty).at(self.ast[source].span));
+                if !self.open_holes && self.a.open_head(found) {
+                    self.unfilled.push(Unfilled { source, ty, hole, ctx: self.ctx.clone(), lets: self.lets.clone() });
                 }
                 continue;
             }
             let value = self.check(source, ty, d + 1)?;
-            self.a.attempt(self.module, hole, value, true).map_err(|e| e.at(self.ast[source].span))?;
+            self.equate(hole, value).map_err(|e| e.at(self.ast[source].span))?;
+        }
+        Ok(())
+    }
+    /// Make two terms equal, filling holes. A hole that isn't known well
+    /// enough yet leaves an equation for later.
+    fn equate(&mut self, x: E, y: E) -> Result<()> {
+        self.a.scope.clear();
+        self.a.scope.extend(self.ctx.iter().map(|&(_, ty)| ty));
+        let mark = self.a.mark();
+        let mut result = self.a.attempt(self.module, x, y, true);
+        if result.is_ok() { result = self.a.discard_steps(&mark); }
+        self.a.expectant = false;
+        self.a.scope.clear();
+        result
+    }
+
+    /// Report the first hole that nothing filled.
+    fn all_filled(&mut self) -> Result<()> {
+        for x in std::mem::take(&mut self.unfilled) {
+            let found = self.a.whnf(self.module, x.hole, 0)?;
+            if !self.a.open_head(found) { continue }
+            *self.ctx = x.ctx;
+            self.lets = x.lets;
+            return Err(self.hole(None, x.ty).at(self.ast[x.source].span));
         }
         Ok(())
     }
@@ -874,7 +1028,7 @@ impl<'a> Elab<'a, '_> {
                 && matches!(self.ast[*n], "0" | "1") && self.a.is_ground(t) => {
                 let field = if self.ast[*n] == "0" { "zero" } else { "one" };
                 if let Some((v, ty)) = self.arithmetic_field(t, field)? {
-                    self.a.attempt(self.module, ty, t, true)?;
+                    self.equate(ty, t)?;
                     return Ok(v);
                 }
             }
@@ -898,13 +1052,33 @@ impl<'a> Elab<'a, '_> {
                 if let Unit(level) = self.a.get(goal) { return self.a.put(Triv(level)); }
             }
             X::Tuple(xs) if xs.len() == 2 => {
-                let goal = self.a.whnf(self.module, t, d)?;
-                let Sigma(a, b) = self.a.get(goal) else { return Err("expected Sigma".into()) };
-                let x = self.check(xs[0], a, d + 1)?;
+                let mut goal = self.a.whnf(self.module, t, d)?;
+                if self.guessing && self.a.open_head(goal) && let Some(pair) = self.module.known("Pair") {
+                    let (mut pair, mut ty) = self.global(pair, None)?;
+                    while let Pi(a, b) = self.a.get(ty) {
+                        let x = self.implicit(a)?;
+                        pair = self.a.put(App(pair, x))?;
+                        ty = self.a.sub(b, x)?;
+                    }
+                    self.equate(goal, pair)?;
+                    goal = pair;
+                }
+                if let Some((make, first)) = self.library_pair(goal)? {
+                    let Pi(a, rest) = self.a.get(first) else { return Err("expected a pair".into()) };
+                    let x = self.component_of(xs[0], a, d + 1)?;
+                    let rest = self.a.sub(rest, x)?;
+                    let Pi(b, _) = self.a.get(rest) else { return Err("expected a pair".into()) };
+                    let y = self.component_of(xs[1], b, d + 1)?;
+                    return self.a.apply(make, &[x, y]);
+                }
+                let Sigma(a, b) = self.a.get(goal) else { return Err("expected Sigma or Pair".into()) };
+                let x = self.component_of(xs[0], a, d + 1)?;
                 let b = self.a.sub(b, x)?;
-                let y = self.check(xs[1], b, d + 1)?;
+                let y = self.component_of(xs[1], b, d + 1)?;
                 return self.a.put(Pair(t, x, y));
             }
+            X::Call(h, args) if matches!(self.ast[*h].kind, X::Hole(None)) && args.iter().any(|a| a.kind.name.is_some()) =>
+                return self.expected_record(args, t, d + 1),
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "SRefl") => {
                 let goal = self.a.whnf(self.module, t, d)?;
                 let SEq(a, x, _) = self.a.get(goal) else { return Err("expected strict equality".into()) };
@@ -919,8 +1093,19 @@ impl<'a> Elab<'a, '_> {
                 let Id(a, x, y) = self.a.get(goal) else {
                     return Err("expected equality".into());
                 };
-                if self.module.explaining
-                    && self.a.attempt(self.module, x, y, true).is_err_and(|e| e.message == "type mismatch") {
+                // An operation that isn't known yet would stop the evaluation.
+                if !self.pending.is_empty() { self.resolve_known()?; }
+                // The kernel compares the sides, but only here can they fill holes.
+                let open = self.a.unsolved(x)? + self.a.unsolved(y)? != 0;
+                self.a.expectant = open;
+                if open {
+                    // Such a proof can evaluate a whole table to fill them,
+                    // so each one that is written may cost a declaration's worth.
+                    self.a.fuel = CERTIFICATE_GAS;
+                    self.a.levels.fuel += GAS as usize;
+                }
+                if (self.module.explaining || open)
+                    && self.equate(x, y).is_err_and(|e| e.message == "type mismatch") {
                     return Err(self.unequal(t, x, y, d));
                 }
                 // K1 decides endpoint conversion, including transparent global unfolding.
@@ -943,7 +1128,7 @@ impl<'a> Elab<'a, '_> {
                         self.ctx.push((Some(p.kind.name.kind), dom));
                     } else {
                         self.params(std::slice::from_ref(p), d)?;
-                        self.a.attempt(self.module, self.ctx.last().unwrap().1, dom, true)?;
+                        self.equate(self.ctx.last().unwrap().1, dom)?;
                     }
                     goal = cod;
                 }
@@ -977,6 +1162,7 @@ impl<'a> Elab<'a, '_> {
             }
             _ => (),
         }
+        if self.module.forward && matches!(self.ast[i].kind, X::Call(..)) { self.aim = Some(t); }
         let (x, u) = self.infer_open(i, d + 1)?;
         // A solved declaration body is checked against this exact signature
         // by K1. Avoid normalizing both equality endpoints twice. Nested
@@ -993,26 +1179,92 @@ impl<'a> Elab<'a, '_> {
             && self.module.families.get(&from).is_some_and(|f| !f.parents.is_empty())
             && let Global(to, _) = self.a.head_args(t).0 && from != to
             && let Some((parent, ty)) = self.a.inherited(self.module, x, u, |id, _| id == to)? {
-            self.a.attempt(self.module, ty, t, true)?;
+            self.equate(ty, t)?;
             return Ok(parent);
         }
-        let mut comparison = self.a.attempt(self.module, u, t, true);
+        // A comparison may need the operations that instances supply. When
+        // equations already wait for them, each failed one costs another try.
+        if !self.pending.is_empty() && self.a.open_count() != 0 { self.resolve_known()?; }
+        let mut comparison = self.equate(u, t);
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
-            comparison = self.a.attempt(self.module, u, t, true);
+            comparison = self.equate(u, t);
         }
         if let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)
             && comparison.as_ref().is_err_and(|e| e.message == "type mismatch")
         {
-            self.a.attempt(self.module, carrier, expected, true)?;
+            self.equate(carrier, expected)?;
         } else {
             comparison.map_err(|e| self.mismatch(e, t, u))?;
         }
         Ok(x)
     }
 
+    /// `_(first = x, second = y)`, a value of the record that is expected here.
+    fn expected_record(&mut self, args: &[s::Node<s::Arg>], goal: E, d: usize) -> Result<E> {
+        let goal = self.a.whnf(self.module, goal, d)?;
+        let (head, params) = self.a.head_args(goal);
+        let family = if let Global(id, _) = head { self.module.families.get(&id).filter(|f| f.eta) } else { None };
+        let (Some(family), Global(_, ls)) = (family, head) else {
+            return Err(self.report_goal("`_(field = …)` needs an expected record type", goal));
+        };
+        let (ctor, fields) = (family.constructor()?, family.projections.clone());
+        for (i, arg) in args.iter().enumerate() {
+            let Some(name) = arg.kind.name else { return Err(tactics::err("expected `field = value`").at(arg.span)) };
+            let key = self.ast[name.kind];
+            if !fields.iter().any(|f| f == key) { return Err(tactics::err(format!("unknown field `{key}`")).at(name.span)) }
+            if args[..i].iter().any(|a| a.kind.name.is_some_and(|n| self.ast[n.kind] == key)) {
+                return Err(tactics::err(format!("duplicate field `{key}`")).at(name.span));
+            }
+        }
+        let mut x = self.a.put(Global(ctor, ls))?;
+        x = self.a.apply(x, &params)?;
+        let mut t = self.a.fields(self.module, ctor, ls, &params)?;
+        for field in &fields {
+            let arg = args.iter().find(|a| a.kind.name.is_some_and(|n| self.ast[n.kind] == field.as_str()))
+                .ok_or_else(|| tactics::err(format!("missing required field `{field}`")))?;
+            let Pi(dom, rest) = self.a.get(t) else { return Err("bad record fields".into()) };
+            let value = self.argument(arg.kind.value, dom, d)?;
+            x = self.a.put(App(x, value))?;
+            t = self.a.sub(rest, value)?;
+        }
+        Ok(x)
+    }
+
+    /// The constructor of the library's `Pair` at a type's parameters, with
+    /// its type, if the type is one.
+    fn library_pair(&mut self, ty: E) -> Result<Option<(E, E)>> {
+        let (Global(id, ls), params) = self.a.head_args(ty) else { return Ok(None) };
+        if self.module.known("Pair") != Some(id) || params.len() != 2 { return Ok(None) }
+        let Some(ctor) = self.module.families.get(&id).filter(|f| f.eta).and_then(|f| f.constructor().ok()) else { return Ok(None) };
+        let make = self.a.put(Global(ctor, ls))?;
+        let make = self.a.apply(make, &params)?;
+        let ty = self.a.fields(self.module, ctor, ls, &params)?;
+        Ok(Some((make, ty)))
+    }
+
     // Recover the universe of an already elaborated carrier. A neutral
     // carrier gets its sort from the head signature instantiated at its spine.
+    /// A type found for a hole says which universe the hole is in.
+    fn link_universes(&mut self) -> Result<()> {
+        if self.a.levels.finish().is_ok() { return Ok(()) }
+        let depth = self.ctx.len();
+        for m in 0..self.a.hole_count() {
+            let Some((mut ty, mut value)) = self.a.hole(m)? else { continue };
+            while let (Pi(a, b), Lam(_, body)) = (self.a.get(ty), self.a.get(value)) {
+                self.ctx.push((None, a));
+                (ty, value) = (b, body);
+            }
+            if let Sort(level) = self.a.get(ty) && !self.a.levels.is_closed(level)?
+                && let Ok(actual) = self.carrier_level(value, 0)
+            {
+                self.a.levels.unify(actual, level)?;
+            }
+            self.ctx.truncate(depth);
+        }
+        Ok(())
+    }
+
     fn carrier_level(&mut self, t: E, d: usize) -> Result<u32> {
         self.a.tick(d)?;
         let t = self.a.whnf(self.module, t, d)?;

@@ -195,7 +195,7 @@ impl Levels {
     }
     // Expand only reachable assignments, in iterative postorder. Assignment
     // and rollback both invalidate cached expansions, even at equal trail lengths.
-    fn resolve(&mut self, a: u32) -> Result<L> {
+    pub(super) fn resolve(&mut self, a: u32) -> Result<L> {
         self.charge(1 + self.width(a))?;
         let l = self.exprs[a as usize].clone();
         if l.const_only() || self.trail.is_empty() {
@@ -238,6 +238,9 @@ impl Levels {
         }
         Ok(out)
     }
+    /// Whether the declaration has universes, so that asking for the lowest
+    /// one can say something.
+    pub fn any(&self) -> bool { !self.slots.is_empty() }
     // External proofs can mention arbitrary level parameters. Validate them
     // before resolve indexes the declaration-local slots.
     pub fn proof_level(&mut self, l: &L) -> Result<u32> {
@@ -259,6 +262,47 @@ impl Levels {
             ensure(header, "tactic needs a fully resolved goal and rules")?;
         }
         Ok(value)
+    }
+    /// Take the lowest value for whatever is still open in `a`, apart from the
+    /// parameters of the header.
+    pub fn settle(&mut self, a: u32) -> Result<()> {
+        for p in self.open_in(a)? { self.assign(p, L::zero()); }
+        Ok(())
+    }
+    /// Take the lowest value for every universe that is still open.
+    pub fn settle_all(&mut self) -> Result<()> {
+        for p in self.rigid..self.slots.len() {
+            if self.slots[p].value.is_some() { continue }
+            let open = self.put(L::param(p as u16))?;
+            self.unify(open, 0)?;
+        }
+        Ok(())
+    }
+    /// The universes in `a` that are left to choose.
+    pub fn open_in(&mut self, a: u32) -> Result<Vec<u16>> {
+        let mut open: Vec<u16> = self.resolve(a)?.offsets().iter().map(|o| o.0).filter(|&p| p as usize >= self.rigid).collect();
+        for i in 0..self.generic.len() {
+            if open.is_empty() { break }
+            let header = self.resolve(self.generic[i].1)?;
+            open.retain(|&p| header.offsets().iter().all(|o| o.0 != p));
+        }
+        Ok(open)
+    }
+    /// `a` with other universes for some of its parameters.
+    pub fn replaced(&mut self, a: u32, by: &HashMap<u16, u32>) -> Result<u32> {
+        let value = self.resolve(a)?;
+        if !value.offsets().iter().any(|o| by.contains_key(&o.0)) { return Ok(a) }
+        let mut out = self.put(L::constant(value.floor()))?;
+        for &(p, k) in value.offsets() {
+            let l = match by.get(&p) { Some(&l) => l, None => self.put(L::param(p))? };
+            let l = self.add(l, k)?;
+            out = self.max(out, l)?;
+        }
+        Ok(out)
+    }
+    /// Whether nothing in `a` is left to choose.
+    pub fn is_closed(&mut self, a: u32) -> Result<bool> {
+        Ok(self.resolve(a)?.offsets().iter().all(|&(p, _)| (p as usize) < self.rigid))
     }
     pub fn tactic_params(&self) -> u16 { self.slots.len() as u16 }
 

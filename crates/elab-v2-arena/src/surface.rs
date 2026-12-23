@@ -57,11 +57,11 @@ impl Elab<'_, '_> {
         let family = self.module.families.get(&class).ok_or("instance dictionary")?;
         let ctor = family.constructor()?;
         let head = self.global(ctor, None)?;
-        let (term, ty) = self.arrange(ctor, head, None, (&[], fields), None, 0)?;
-        self.a.attempt(self.module, ty, goal, true)?;
+        let (term, ty) = self.arrange(ctor, head, None, (&[], fields), None, false, 0)?;
+        self.equate(ty, goal)?;
         // The goal has now given the class its arguments, and with them the
         // types of fields written as plain lambdas.
-        self.settle(0, 0)?;
+        self.settle(0, 0, false)?;
         Ok(term)
     }
 
@@ -226,7 +226,7 @@ impl Elab<'_, '_> {
                 if inner.get(i).is_some_and(|names| !names.is_empty()) {
                     (old, actual) = self.update_fields(old, actual, &inner[i], d)?;
                 }
-                self.a.attempt(self.module, actual, dom, true)?;
+                self.equate(actual, dom)?;
                 old
             };
             x = self.a.put(App(x, arg))?;
@@ -242,6 +242,7 @@ impl Elab<'_, '_> {
         call: bool,
         d: usize,
     ) -> Result<(E, E)> {
+        let aim = self.aim.take();
         if call && self.unbound(h, "RecordUpdate") {
             return self.update_record(args, d);
         }
@@ -442,7 +443,7 @@ impl Elab<'_, '_> {
             {
                 match self.tried(|el| el.infer(first.kind.value, d))? {
                     Ok((v, ty)) => {
-                        if level != 0 {
+                        if level != 0 || self.a.levels.any() {
                             let actual = self.carrier_level(ty, d)?;
                             self.a.levels.unify(actual, level)?;
                         }
@@ -471,6 +472,7 @@ impl Elab<'_, '_> {
                         let Some(arg) = inputs.next() else { return Ok((x, t)) };
                         match failed.take() {
                             Some(e) => self.postpone(arg.kind.value, a, e)?,
+                            None if aim.is_some() => self.leave(arg.kind.value, a, d)?,
                             None => self.argument(arg.kind.value, a, d)?,
                         }
                     }
@@ -478,9 +480,12 @@ impl Elab<'_, '_> {
                 x = self.a.put(App(x, arg))?;
                 t = self.a.sub(b, arg)?;
             }
+            if inputs.len() == 0 { self.aim_at(t, aim)?; }
             return self.positional(x, t, inputs.as_slice(), &[], d);
         }
-        self.arrange(id, (x, t), receiver, (types, args), defaults.map(Vec::as_slice), d)
+        let (x, t) = self.arrange(id, (x, t), receiver, (types, args), defaults.map(Vec::as_slice), aim.is_some(), d)?;
+        self.aim_at(t, aim)?;
+        Ok((x, t))
     }
 
     // Use the same parameter order for accumulator discovery and checking.
@@ -535,7 +540,7 @@ impl Elab<'_, '_> {
             } else {
                 let offset = (self.ctx.len() - i) as u32;
                 let ty = self.a.shift(self.ctx[i].1, offset)?;
-                self.a.attempt(self.module, ty, dom, true)?;
+                self.equate(ty, dom)?;
                 self.a.put(Var(offset - 1))?
             };
             values.push(value);
@@ -616,6 +621,7 @@ impl Elab<'_, '_> {
         mut receiver: Option<(E, E)>,
         (types, args): (&[s::Node<s::Arg>], &[s::Node<s::Arg>]),
         defaults: Option<&[defaults::DefaultArg]>,
+        late: bool,
         d: usize,
     ) -> Result<(E, E)> {
         let modes = self.module.modes.get(&id).map_or(&[][..], Vec::as_slice);
@@ -675,16 +681,16 @@ impl Elab<'_, '_> {
             let head = self.a.whnf(self.module, t, d)?;
             let Pi(a, b) = self.a.get(head) else { return Err("expected function".into()) };
             let arg = if let Some(input) = input {
-                self.argument(input, a, d)?
+                if late { self.leave(input, a, d)? } else { self.argument(input, a, d)? }
             } else if mode == Mode::Inst {
                 self.defer(a)?
             } else if mode == Mode::Implicit {
                 self.implicit(a)?
             } else if let Some((v, ty)) = receiver.take() {
-                self.a.attempt(self.module, ty, a, true)?;
+                self.equate(ty, a)?;
                 v
             } else if let Some(arg) = args.next() {
-                self.argument(arg.kind.value, a, d)?
+                if late { self.leave(arg.kind.value, a, d)? } else { self.argument(arg.kind.value, a, d)? }
             } else {
                 let default = self.a.import(self.module, value.ok_or("missing argument")?, ls, d)?;
                 self.a.apply(default, &prefix)?
@@ -750,7 +756,7 @@ impl Elab<'_, '_> {
         let x = self.a.apply(x, params)?;
         let ty = self.a.fields(self.module, ctor, ls, params)?;
         let (x, result) = self.positional(x, ty, args, &[], d)?;
-        self.a.attempt(self.module, result, goal, true)?;
+        self.equate(result, goal)?;
         Ok(x)
     }
 

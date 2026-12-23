@@ -92,7 +92,7 @@ impl Elab<'_, '_> {
         Err(self.report_goal("deferred goal", expected))
     }
 
-    fn report_goal(&mut self, label: &str, expected: Local) -> Box<Error> {
+    pub(super) fn report_goal(&mut self, label: &str, expected: Local) -> Box<Error> {
         let goal = self.format_local(expected, self.ctx.len());
         let ctx = self.format_context();
         err(if ctx.is_empty() {
@@ -347,7 +347,7 @@ impl Elab<'_, '_> {
         lines.join("\n")
     }
 
-    fn format_local(&mut self, t: Local, base_ctx_len: usize) -> String {
+    pub(super) fn format_local(&mut self, t: Local, base_ctx_len: usize) -> String {
         use super::solve::Node as S;
         fn render(
             el: &mut Elab<'_, '_>,

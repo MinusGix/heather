@@ -145,7 +145,7 @@ impl Elab<'_, '_> {
     }
     pub fn implicit(&mut self, ty: E) -> Result<E> {
         let term = self.a.fresh(self.ctx, ty)?;
-        if let Sort(level) = self.a.get(ty) && level != 0 {
+        if let Sort(level) = self.a.get(ty) && (level != 0 || self.a.levels.any()) {
             self.inferred.push(InferredType { term, level, ctx: self.ctx.clone() });
         }
         Ok(term)
@@ -166,13 +166,17 @@ impl Elab<'_, '_> {
         result.map(|()| found)
     }
     pub fn resolve(&mut self) -> Result<()> {
+        let mut found = vec![];
         for goal in self.pending.drain(..) {
+            // What waited for the others can tell which class this is.
+            if !found.is_empty() && self.a.unsolved(goal.ty)? != 0 { self.a.fill(self.module, &std::mem::take(&mut found))?; }
             let mut failed: HashSet<Vec<u64>> = HashSet::default();
             let mut hit_cycle = false;
             let search = Search { ctx: &goal.ctx, locals: &goal.locals };
             let value = search.search(self.module, self.a, goal.ty, &mut vec![], &mut failed, &mut hit_cycle)?;
-            self.a.attempt(self.module, goal.hole, value, false)?;
+            found.push((goal.hole, value));
         }
+        self.a.fill(self.module, &found)?;
         // Type holes can be solved after leaving the binder that created
         // them. Recover their universe in the original context.
         while let Some(mut goal) = self.inferred.pop() {

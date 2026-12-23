@@ -98,13 +98,15 @@ impl Arena {
             c.same_closed(a, b)
         })
     }
-    /// Checked weak-head reduction of a closed term, leaving nothing behind.
-    pub fn evaluate(&mut self, params: u16, e: &k1::Expr, fuel: &mut Fuel) -> Result<k1::Expr> {
-        self.transaction_metered(params, fuel, |c| { let e = c.db.import(e)?; c.head(e) })
+    /// Checked weak-head reduction, leaving nothing behind. `ctx` has the types
+    /// of the free variables, outermost first.
+    pub fn evaluate(&mut self, params: u16, ctx: &[k1::Expr], e: &k1::Expr, fuel: &mut Fuel) -> Result<k1::Expr> {
+        self.transaction_metered(params, fuel, |c| { c.enter(ctx)?; let e = c.db.import(e)?; c.head(e) })
     }
-    /// Whether two closed terms have the same type and are equal.
-    pub fn agree(&mut self, params: u16, a: &k1::Expr, b: &k1::Expr, fuel: &mut Fuel) -> Result<bool> {
+    /// Whether two terms have the same type and are equal.
+    pub fn agree(&mut self, params: u16, ctx: &[k1::Expr], a: &k1::Expr, b: &k1::Expr, fuel: &mut Fuel) -> Result<bool> {
         self.transaction_metered(params, fuel, |c| {
+            c.enter(ctx)?;
             let (a, b) = (c.db.import(a)?, c.db.import(b)?);
             c.same_closed(a, b)
         })
@@ -124,6 +126,14 @@ struct Checker<'a> {
     vm: value::Values,
 }
 impl Checker<'_> {
+    fn enter(&mut self, ctx: &[k1::Expr]) -> Result<()> {
+        for dom in ctx {
+            let dom = self.db.import(dom)?;
+            self.sort_id(dom)?;
+            self.ctx.push(dom);
+        }
+        Ok(())
+    }
     fn head(&mut self, e: E) -> Result<k1::Expr> {
         self.sync()?;
         self.infer_value(e)?;

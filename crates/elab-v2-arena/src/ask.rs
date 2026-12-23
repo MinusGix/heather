@@ -1,7 +1,8 @@
 //! Let the kernel evaluate finished terms. The elaborator's own evaluator
 //! copies terms and repeats work, which is fine for the few steps most types
 //! need. Sums and programs can need millions. So once a term has cost a lot,
-//! or nested too deeply, and has no holes or free variables, ask the kernel.
+//! or nested too deeply, ask the kernel. Local variables and holes go along as
+//! variables, so the kernel stops where their values would matter.
 //!
 //! This only affects what the elaborator tries. The kernel still checks the
 //! finished declaration.
@@ -16,24 +17,44 @@ const DEEP: usize = 32;
 /// Give up on finding out whether a larger term is finished.
 const NODES: usize = 4096;
 
+/// What a term can mention that the kernel has no definition of.
+#[derive(Clone, Copy, PartialEq)]
+enum Unknown {
+    /// A variable, counted from the outermost.
+    Local(u32),
+    Hole(super::solve::MetaId),
+}
+/// The types of the unknowns, the terms, and the unknowns.
+type Export = (Vec<k::Expr>, Vec<k::Expr>, Vec<Unknown>);
+
 impl Arena {
     /// Whether to ask now, having started on this term with `start` steps left.
     pub(super) fn impatient(&self, start: usize, d: usize) -> bool {
         (start - self.levels.fuel >= PATIENCE || d >= DEEP) && self.levels.fuel <= self.next_ask
     }
 
-    /// The weak head normal form of `x`, if the kernel can tell.
-    pub(super) fn ask_head(&mut self, module: &Module, x: E) -> Result<Option<E>> {
-        let Some(t) = self.finished(module, &[x])? else { return Ok(None) };
+    /// The weak head normal form of `x`, if the kernel can tell. With `open`,
+    /// it may mention local variables and holes, which stand for themselves.
+    pub(super) fn ask_head(&mut self, module: &Module, x: E, open: bool) -> Result<Option<E>> {
+        let Some((ctx, t, unknowns)) = self.finished(module, &[x], open)? else { return Ok(None) };
         let params = self.levels.tactic_params();
-        let Some(t) = self.lend(|fuel| module.db.borrow_mut().evaluate(params, &t[0], fuel)) else { return Ok(None) };
-        self.proof(module, &t, &mut HashMap::default(), 0).map(Some)
+        let Some(t) = self.lend(|fuel| module.db.borrow_mut().evaluate(params, &ctx, &t[0], fuel)) else { return Ok(None) };
+        let head = self.proof(module, &t, &mut HashMap::default(), 0)?;
+        if unknowns.is_empty() { return Ok(Some(head)); }
+        let n = self.scope.len() as u32;
+        let args = unknowns.iter().map(|u| self.put(match *u {
+            Unknown::Local(p) => Var(n - 1 - p),
+            Unknown::Hole(m) => Meta(m),
+        })).collect::<Result<Vec<_>>>()?;
+        self.instantiate_domain(head, &args).map(Some)
     }
     /// Whether `x` and `y` are equal, if the kernel can tell.
     pub(super) fn ask_same(&mut self, module: &Module, x: E, y: E) -> Result<Option<bool>> {
-        let Some(t) = self.finished(module, &[x, y])? else { return Ok(None) };
+        let Some((ctx, t, unknowns)) = self.finished(module, &[x, y], true)? else { return Ok(None) };
+        // Terms that differ may still agree once their holes are filled.
+        if unknowns.iter().any(|u| matches!(u, Unknown::Hole(_))) { return Ok(None); }
         let params = self.levels.tactic_params();
-        Ok(self.lend(|fuel| module.db.borrow_mut().agree(params, &t[0], &t[1], fuel)))
+        Ok(self.lend(|fuel| module.db.borrow_mut().agree(params, &ctx, &t[0], &t[1], fuel)))
     }
 
     // Keep half the steps, so that a term too slow for the kernel can still
@@ -46,52 +67,113 @@ impl Arena {
         answer
     }
 
-    /// Export terms that have no holes and no free variables.
-    fn finished(&mut self, module: &Module, roots: &[E]) -> Result<Option<Vec<k::Expr>>> {
+    /// Export terms, with the types of the variables and holes they mention.
+    /// None if they mention any and `open` is false.
+    fn finished(&mut self, module: &Module, roots: &[E], open: bool) -> Result<Option<Export>> {
         let start = self.levels.fuel;
+        let base = self.scope.len() as u32;
         let mut seen = HashSet::default();
-        let mut todo: Vec<_> = roots.iter().map(|&x| (x, 0)).collect();
-        let mut closed = true;
-        while let Some((x, depth)) = todo.pop() {
-            let x = self.solved(x);
-            if !seen.insert((x, depth)) { continue; }
-            self.tick(0)?;
-            let node = self.get(x);
-            closed = seen.len() <= NODES && !matches!(node, Meta(_)) && !matches!(node, Var(i) if i >= depth);
-            if !closed { break; }
-            node.map(|y, binds| { todo.push((y, depth + binds)); Ok(y) })?;
+        let mut unknowns = vec![];
+        let mut known = true;
+        for &x in roots {
+            known = known && self.collect(x, base, open, &mut seen, &mut unknowns)?;
         }
         // Looking may cost at most a quarter of the work done in between, and
         // small terms are quicker to evaluate than to send.
         let gap = (4 * (start - self.levels.fuel)).max(PATIENCE);
         self.next_ask = self.levels.fuel.saturating_sub(gap);
-        if !closed { return Ok(None); }
-        let mut memo = HashMap::default();
+        if !known { return Ok(None); }
+        let mut ctx = vec![];
+        for (i, &u) in unknowns.iter().enumerate() {
+            let (ty, base) = self.type_of_unknown(u);
+            let Some(ty) = self.send(ty, base, &unknowns[..i])? else { return Ok(None) };
+            ctx.push(ty);
+        }
         let mut out = vec![];
         for &root in roots {
-            // Values under evaluation can nest far deeper than source terms,
-            // so convert the parts of each term before the term itself.
-            let mut todo = vec![(self.solved(root), false)];
-            while let Some((x, ready)) = todo.pop() {
-                if memo.contains_key(&x) { continue; }
-                if ready {
-                    let node = self.get(x).map(|y, _| Ok(self.solved(y)))?;
-                    let y = self.put(node)?;
-                    // Unsolved universes also leave a term unfinished.
-                    let Ok(t) = self.kernel_expr(y, &mut memo, 0) else { return Ok(None) };
-                    memo.insert(x, t);
-                } else {
-                    todo.push((x, true));
-                    todo.extend(self.get(x).children().map(|y| (self.solved(y), false)));
-                }
-            }
-            out.push(memo[&self.solved(root)].clone());
+            let Some(t) = self.send(root, base, &unknowns)? else { return Ok(None) };
+            out.push(t);
         }
         // The kernel may unfold any of these. If a cached import left out its
         // body, the file has to be checked again with it.
-        for (x, _) in seen {
+        for (x, ..) in seen {
             if let Global(id, _) = self.get(x) { module.request_body(id); }
         }
-        Ok(Some(out))
+        Ok(Some((ctx, out, unknowns)))
+    }
+
+    /// The type of a variable or hole, and how many variables it can mention.
+    fn type_of_unknown(&self, u: Unknown) -> (E, u32) {
+        match u {
+            Unknown::Local(p) => (self.scope[p as usize], p),
+            Unknown::Hole(m) => (self.hole_type(m), 0),
+        }
+    }
+
+    /// Add the variables and holes of `root` to `out`, each after those that
+    /// its type mentions. `root` stands under the first `base` variables.
+    fn collect(&mut self, root: E, base: u32, open: bool, seen: &mut HashSet<(E, u32, u32)>, out: &mut Vec<Unknown>) -> Result<bool> {
+        let mut todo = vec![(root, 0)];
+        while let Some((x, depth)) = todo.pop() {
+            let x = self.solved(x);
+            if !seen.insert((x, depth, base)) { continue; }
+            self.tick(0)?;
+            if seen.len() > NODES { return Ok(false); }
+            let node = self.get(x);
+            let unknown = match node {
+                Meta(m) => Unknown::Hole(m),
+                Var(i) if i >= depth => match base.checked_sub(i - depth + 1) {
+                    Some(p) => Unknown::Local(p),
+                    None => return Ok(false),
+                },
+                _ => {
+                    node.map(|y, binds| { todo.push((y, depth + binds)); Ok(y) })?;
+                    continue;
+                }
+            };
+            if !open { return Ok(false); }
+            if out.contains(&unknown) { continue; }
+            let (ty, base) = self.type_of_unknown(unknown);
+            if !self.collect(ty, base, open, seen, out)? { return Ok(false); }
+            out.push(unknown);
+        }
+        Ok(true)
+    }
+
+    /// Export `root`, which stands under `base` variables, to where only
+    /// `unknowns` are in scope.
+    fn send(&mut self, root: E, base: u32, unknowns: &[Unknown]) -> Result<Option<k::Expr>> {
+        // Values under evaluation can nest far deeper than source terms, so
+        // convert the parts of each term before the term itself.
+        let mut renamed: HashMap<(E, u32), E> = HashMap::default();
+        let mut memo = HashMap::default();
+        let mut todo = vec![(self.solved(root), 0, false)];
+        while let Some((x, depth, ready)) = todo.pop() {
+            if renamed.contains_key(&(x, depth)) { continue; }
+            let node = self.get(x);
+            let unknown = match node {
+                Meta(m) => Some(Unknown::Hole(m)),
+                Var(i) if i >= depth => Some(Unknown::Local(base - 1 - (i - depth))),
+                _ => None,
+            };
+            let y = if let Some(u) = unknown {
+                let i = unknowns.iter().rev().position(|&v| v == u).ok_or("unknown is not in scope")?;
+                self.put(Var(depth + i as u32))?
+            } else if ready {
+                let node = node.map(|y, binds| Ok(renamed[&(self.solved(y), depth + binds)]))?;
+                self.put(node)?
+            } else {
+                todo.push((x, depth, true));
+                node.map(|y, binds| { todo.push((self.solved(y), depth + binds, false)); Ok(y) })?;
+                continue;
+            };
+            // Unsolved universes also leave a term unfinished.
+            if !memo.contains_key(&y) {
+                let Ok(t) = self.kernel_expr(y, &mut memo, 0) else { return Ok(None) };
+                memo.insert(y, t);
+            }
+            renamed.insert((x, depth), y);
+        }
+        Ok(Some(memo[&renamed[&(self.solved(root), 0)]].clone()))
     }
 }

@@ -864,6 +864,10 @@ impl Module {
             recursive_defaults: &[],
             recursive_parent: None,
             late: vec![],
+            unfilled: vec![],
+            open_holes: false,
+            guessing: false,
+            aim: None,
             children,
             a: arena,
             ctx,
@@ -884,6 +888,7 @@ impl Module {
             })
         })?;
         el.resolve()?;
+        el.all_filled()?;
 
         // Export params, ret, measure into k::Expr to construct rec_ty, step, and f.
         let mut doms_k = Vec::with_capacity(k);
@@ -910,6 +915,7 @@ impl Module {
             e
         })?;
         el.resolve()?;
+        el.all_filled()?;
         let step_body_z = el.a.zonk(step_body_e)?;
         let step_body_k = el.a.kernel_expr(step_body_z, &mut Default::default(), 0)?;
 

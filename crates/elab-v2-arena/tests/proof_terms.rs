@@ -1,0 +1,111 @@
+#![forbid(unsafe_code)]
+//! What the elaborator works out by itself in proof terms: holes that a later
+//! part fills, records and pairs that are only known from the outside, and
+//! matches on types whose index is a kind.
+use heather_elab_v2_arena::Module;
+use heather_k1::wire;
+use heather_syntax_v2::parse_file;
+
+fn accept(src: &str) {
+    let mut m = Module::default();
+    let mut batch = vec![];
+    let ast = parse_file(src);
+    assert!(ast.errors.is_empty(), "{:?}\n{src}", ast.errors);
+    if let Err(e) = m.extend_with(&ast, |d| batch.push(d)) { panic!("{}\n{src}", e.message) }
+    // The small kernel has to agree with everything accepted here.
+    let ds = m.reference_batch(0, &batch).unwrap();
+    assert_eq!(wire::replay(&wire::encode(&ds).unwrap(), Default::default()).unwrap().len(), m.len());
+}
+
+const DOT: &str = "struct Dot { at: Nat, name: Nat }\n";
+const PAIR: &str = "struct Pair<A, B> { fst: A, snd: B }\n";
+const KIND: &str = "inductive Kind { small, large }\n";
+
+#[test]
+fn a_later_part_fills_a_hole() {
+    accept("theorem t(P: Nat -> Sort, h: P(3)): Sigma(|n: Nat| P(n)) { (_, h) }");
+    accept("struct Is(n: Nat) { value: Nat, same: value == n }
+        fn double(n: Nat) -> Nat { n + n }
+        fn four -> Is(double(2)) { MkIs(_, Refl()) }
+        theorem t: four.value == 4 { Refl() }");
+}
+
+#[test]
+fn a_hole_for_a_type_knows_its_universe() {
+    accept("fn any(A: Sort, a: A) -> Nat { 0 }
+        fn use_it<A>(a: A) -> Nat { any(_, a) }");
+}
+
+#[test]
+fn a_record_can_leave_out_its_name() {
+    accept(&format!("{DOT}{}", "fn origin -> Dot { _(at = 0, name = 1) }
+        theorem t: origin.name == 1 { Refl() }"));
+}
+
+#[test]
+fn a_hole_can_be_known_by_its_fields() {
+    accept(&format!("{DOT}{}", "theorem same({ d: Dot }, P: Nat -> Nat -> Sort, h: P(d.at, d.name)): P(d.at, d.name) { h }
+        theorem t(P: Nat -> Nat -> Sort, h: P(3, 4)): P(3, 4) { same(P, h) }"));
+    accept(&format!("{DOT}{}", "theorem same({ d: Dot }, P: Dot -> Sort, h: P(d)): P(d) { h }
+        theorem t(P: Dot -> Sort, d: Dot, h: P(MkDot(d.at, d.name))): P(d) { same(P, h) }"));
+}
+
+#[test]
+fn a_tuple_is_a_pair_of_the_library() {
+    accept(&format!("{PAIR}{}", "fn f(a, b: Nat) -> Pair<Nat, Nat> { (a, b) }
+        theorem t(a, b: Nat): f(a, b).snd == b { Refl() }"));
+    // Also where nothing says so.
+    accept(&format!("{PAIR}{}", "fn first<A>(x: A) -> Nat { 0 }
+        fn t -> Nat { first((1, 2)) }"));
+}
+
+#[test]
+fn a_goal_can_speak_about_a_value_of_one_kind() {
+    accept(&format!("{KIND}{}", "inductive Box : Kind -> Sort { little(n: Nat) : Box(Kind::small), big(n: Nat, m: Nat) : Box(Kind::large) }
+        theorem t(P: Box(Kind::small) -> Sort, h: (n: Nat) -> P(Box::little(n)), b: Box(Kind::small)): P(b) { match b { little(n) => h(n) } }"));
+    // A constructor can take its kind as a field.
+    accept(&format!("{KIND}{}", "inductive Reg : Kind -> Sort { any(k: Kind, n: Nat) : Reg(k), wide(n: Nat) : Reg(Kind::large) }
+        theorem t(P: Reg(Kind::small) -> Sort, h: (n: Nat) -> P(Reg::any(Kind::small, n)), r: Reg(Kind::small)): P(r) { match r { any(_, n) => h(n) } }"));
+}
+
+#[test]
+fn a_wrong_choice_for_a_hole_costs_little() {
+    // `k` is about nested matches. Comparing it with `both(?a, ?b)` fails for
+    // the first few ways to fill the holes.
+    accept("inductive Flag { yes, no }
+        fn both(a, b: Flag) -> Flag { match a { yes => b, no => no } }
+        fn flip(a: Flag) -> Flag { match a { yes => no, no => yes } }
+        theorem right(a, b: Flag, k: both(a, b) == yes): b == yes {
+            match a generalizing (k) { yes => k, no => match b { yes => Refl(), no => k } }
+        }
+        theorem last(a, b, d: Flag, k: both(both(a, flip(b)), d) == yes): d == yes { right(_, _, k) }
+        theorem rest(a, b, c, d: Flag, k: both(a, both(flip(b), both(c, d))) == yes): both(flip(b), both(c, d)) == yes { right(_, _, k) }");
+}
+
+#[test]
+fn a_record_can_be_taken_apart_in_vain() {
+    // `?P(d.at) == (d.at == d.name)` looks solvable once `d` is a pair of
+    // variables, but `?P` can't mention `d.name` then. A later argument says
+    // what `P` is.
+    accept(&format!("{DOT}{}", "struct Is(P: Nat -> Sort) { value: Nat }
+        theorem same({ d: Dot }, { P: Nat -> Sort }, h: P(d.at), i: Is(P)): P(d.at) { h }
+        theorem t(c, d: Dot, h: d.at == d.name): Is(|n| n == d.name) -> d.at == d.name { |i| same(h, i) }
+        theorem u(c, d: Dot, h: d.at == d.name, i: Is(|n| n == d.name)): d.at == d.name { same(h, i) }"));
+}
+
+#[test]
+fn operators_inside_operators_find_their_instances() {
+    // Whose `!` it is becomes known after whose `&&` it is. Until then,
+    // `a && !b` in the proof and in the argument only look different.
+    accept("inductive Flag { yes, no }
+        class Logic<A> { and: A -> A -> A, not: A -> A }
+        designation && := Logic::and;
+        designation ! := Logic::not;
+        fn both(a, b: Flag) -> Flag { match a { yes => b, no => no } }
+        fn flip(a: Flag) -> Flag { match a { yes => no, no => yes } }
+        instance Logic<Flag> { and := both, not := flip }
+        theorem right(a, b: Flag, k: (a && b) == yes): b == yes {
+            match a generalizing (k) { yes => k, no => match b { yes => Refl(), no => k } }
+        }
+        theorem t(a, b, d: Flag, k: ((a && (!b)) && d) == yes): d == yes { right(a && (!b), d, k) }");
+}

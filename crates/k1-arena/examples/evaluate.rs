@@ -16,10 +16,10 @@ fn run() {
     let (mut low, mut high) = (0, 10_000_000);
     while low < high {
         let middle = (low + high) / 2;
-        if matches!(db.evaluate(0, &constant(middle), &mut Fuel::new(1)), Err(Error::Unknown(_))) { high = middle } else { low = middle + 1 }
+        if matches!(db.evaluate(0, &[], &constant(middle), &mut Fuel::new(1)), Err(Error::Unknown(_))) { high = middle } else { low = middle + 1 }
     }
     for i in low - count.parse::<usize>().expect("a count")..low {
-        match db.evaluate(0, &constant(i), &mut Fuel::new(4_000_000_000)) {
+        match db.evaluate(0, &[], &constant(i), &mut Fuel::new(4_000_000_000)) {
             Ok(value) => match &*value {
                 Node::Zero => println!("0"),
                 Node::NatLit(n) => println!("{n:x}"),
