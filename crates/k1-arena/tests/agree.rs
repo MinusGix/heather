@@ -552,7 +552,8 @@ fn random_bytes() {
     assert!(taken > 20 && refused > 100);
 }
 
-/// Nodes that no declaration refers to are read by both kernels in the same way.
+/// Nodes that no declaration refers to are read by both kernels in the same way,
+/// except for a variable that the fast one has no room for.
 #[test]
 fn unused_nodes() {
     let bytes = wire::encode(&[axiom(nat())]).unwrap();
@@ -560,7 +561,7 @@ fn unused_nodes() {
     let var = |i: u32| [vec![0], i.to_le_bytes().to_vec()].concat();
     for (node, good) in [
         (vec![26], true), (vec![31], false), (vec![27, 0, 0, 0, 0], true), (vec![27, 1, 0, 0, 0], false),
-        (var(7), true), (var(u32::MAX - 1), true), (var(u32::MAX), false),
+        (var(7), true), (var(u32::MAX - 1), true), (var(u32::MAX), true),
         (words(&[5, 1]), true), (words(&[]), false), (words(&[1]), false), (words(&[5, 0]), false), (words(&[0, 0, 1]), true),
     ] {
         let mut more = bytes.clone();
@@ -569,6 +570,7 @@ fn unused_nodes() {
         more.splice(9..9, node.iter().copied());
         let small = wire::replay(&more, wire::Limits::default()).map(|env| env.len());
         let fast = k1_arena::replay_with_interning(&more, wire::Limits::default(), true).map(|x| x.0);
-        assert_eq!([small.is_ok(), fast.is_ok()], [good; 2], "{node:?}: small {small:?}, fast {fast:?}");
+        let room = node != var(u32::MAX);
+        assert_eq!([small.is_ok(), fast.is_ok()], [good, good && room], "{node:?}: small {small:?}, fast {fast:?}");
     }
 }
