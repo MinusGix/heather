@@ -37,8 +37,8 @@ pub struct Segment {
     pub(super) slots: Vec<Symbol>,
     /// What arithmetic its imports install. See `imports` in `lib.rs`.
     pub(super) phase: u8,
-    pub(super) hidden: BTreeSet<Symbol>,
-    pub(super) scope: Option<BTreeSet<Symbol>>,
+    pub(super) hidden: HashSet<Symbol>,
+    pub(super) scope: Option<HashSet<Symbol>>,
     rows: Vec<Signature>,
     pub(super) blocks: BTreeMap<usize, Decl>,
     interface: Hash,
@@ -59,7 +59,9 @@ impl Segment {
     /// its own imports offer.
     pub(super) fn outline(&self) -> Vec<u8> {
         let mut bytes = self.interface.to_vec();
-        let symbols = |bytes: &mut Vec<u8>, found: &BTreeSet<Symbol>| {
+        let symbols = |bytes: &mut Vec<u8>, found: &HashSet<Symbol>| {
+            let mut found: Vec<_> = found.iter().collect();
+            found.sort_unstable();
             bytes.extend((found.len() as u64).to_le_bytes());
             for sym in found {
                 field(bytes, sym.module.as_bytes());
@@ -574,7 +576,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
         }
         let phase = slots[..slots.len() - rows.len()].iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
         Ok((Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone(),
-            imports: unit.imports.clone(), hidden: BTreeSet::new(), scope: None, slots, phase, rows, blocks, interface: exported.finish(), signatures,
+            imports: unit.imports.clone(), hidden: HashSet::default(), scope: None, slots, phase, rows, blocks, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout))
     };
     let translated = match File::open(&path).and_then(open) {

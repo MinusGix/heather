@@ -583,7 +583,7 @@ fn replay_imports(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol], keep_pr
         m.scope_operators(|id| seg.slots.contains(&slots[id as usize]));
         if scoped {
             // Replay each source in its own scope, including its private locals.
-            let visible: BTreeSet<_> = seg.slots.iter().enumerate().filter_map(|(i, sym)| {
+            let visible: HashSet<_> = seg.slots.iter().enumerate().filter_map(|(i, sym)| {
                 (i >= seg.import_count() || seg.scope.as_ref().is_none_or(|s| s.contains(sym)))
                     .then_some(sym)
             }).collect();
@@ -644,7 +644,7 @@ fn compare(seg: &Segment, locals: &[usize], slots: &[Symbol], rows: Output,
 }
 
 fn compile_full(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>,
-    view: &RegistryView, scope: Option<&BTreeSet<Symbol>>) -> Result<(Compiled, Module)>
+    view: &RegistryView, scope: Option<&HashSet<Symbol>>) -> Result<(Compiled, Module)>
 {
     let ast = unit.ast();
     // Live producers audit transitive assumptions. An inherited prefix
@@ -657,7 +657,7 @@ fn compile_full(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbo
 }
 
 fn with_imports(name: &str, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>, live: bool,
-    view: &RegistryView, scope: Option<&BTreeSet<Symbol>>) -> Result<Module>
+    view: &RegistryView, scope: Option<&HashSet<Symbol>>) -> Result<Module>
 {
     let loading = trace::phase_of("load imports", "all");
     let mut m = if let Some(m) = prefix {
@@ -877,7 +877,7 @@ impl<'a> FromIterator<(String, Unit<'a>)> for Project<'a> {
 
 // Selecting a carrier also selects its constructors and own members.
 // Use the origin block even when the selection crosses another facade.
-fn select_family(done: &impl Finished, sym: &Symbol, selected: &mut BTreeSet<Symbol>) {
+fn select_family(done: &impl Finished, sym: &Symbol, selected: &mut HashSet<Symbol>) {
     let owner = &done[sym.module.as_str()];
     for (&start, block) in &owner.blocks {
         let Decl::IndBlock(b) = block else { continue };
@@ -899,7 +899,7 @@ fn select_family(done: &impl Finished, sym: &Symbol, selected: &mut BTreeSet<Sym
 // An explicit facade forwards only its export edges. Union paths by
 // original symbol so a direct import can widen a diamond's selected view.
 fn visibility(unit: &Unit<'_>, done: &impl Finished, slots: &[Symbol])
-    -> Result<(Option<BTreeSet<Symbol>>, BTreeSet<Symbol>)>
+    -> Result<(Option<HashSet<Symbol>>, HashSet<Symbol>)>
 {
     let facade = unit.filters.iter().any(|f| f.export);
     let source = |s: &&Symbol| !s.name.starts_with(['#', '$']);
@@ -912,15 +912,15 @@ fn visibility(unit: &Unit<'_>, done: &impl Finished, slots: &[Symbol])
         && unit.imports.iter().all(|dep| done[dep.as_str()].hidden.is_empty() && done[dep.as_str()].scope.is_none())
         && slots.iter().filter(source).all(|s| names.insert(s.name.as_str()))
     { return Ok((None, shadowed().collect())) }
-    let mut chosen = BTreeSet::new();
-    let mut scope = BTreeSet::new();
-    let mut hidden: BTreeSet<_> = slots.iter().cloned().collect();
-    let mut globs = BTreeSet::new();
+    let mut chosen = HashSet::default();
+    let mut scope = HashSet::default();
+    let mut hidden: HashSet<_> = slots.iter().cloned().collect();
+    let mut globs = HashSet::default();
     for ((dep, filter), &span) in unit.imports.iter().zip(&unit.filters).zip(&unit.import_spans) {
         let parent = &done[dep.as_str()];
         let mut missing = filter.selection.clone().unwrap_or_default();
         let public = parent.slots.iter().filter(|s| !parent.hidden.contains(*s));
-        let mut family = BTreeSet::new();
+        let mut family = HashSet::default();
         if let Some(names) = &filter.selection {
             for sym in public.clone().filter(|s| names.contains(&s.name)) {
                 missing.remove(&sym.name);
@@ -944,15 +944,15 @@ fn visibility(unit: &Unit<'_>, done: &impl Finished, slots: &[Symbol])
         }
     }
     // Selecting a name settles which module supplies it here.
-    let selected: BTreeSet<_> = chosen.iter().map(|s| s.name.as_str()).collect();
+    let selected: HashSet<_> = chosen.iter().map(|s| s.name.as_str()).collect();
     scope.retain(|s| {
         let keep = !selected.contains(s.name.as_str()) || chosen.contains(s);
         if !keep { hidden.insert(*s); }
         keep
     });
     // A glob loses to an explicit name or another origin with that name.
-    let mut taken: BTreeSet<_> = unit.rows.iter().map(|r| &r.0).chain(scope.iter().map(|s| &s.name)).collect();
-    let mut clashes = BTreeSet::new();
+    let mut taken: HashSet<_> = unit.rows.iter().map(|r| &r.0).chain(scope.iter().map(|s| &s.name)).collect();
+    let mut clashes = HashSet::default();
     for sym in &globs {
         if !taken.insert(&sym.name) { clashes.insert(&sym.name); }
     }

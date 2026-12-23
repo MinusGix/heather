@@ -44,7 +44,7 @@ fn applies((names, _): &Mentions, loaded: impl Fn(u32) -> bool) -> bool {
 const END: u32 = u32::MAX;
 
 impl Catalog {
-    fn new(slots: &[Symbol], scope: Option<&BTreeSet<Symbol>>, private: &[bool], view: &RegistryView) -> Self {
+    fn new(slots: &[Symbol], scope: Option<&HashSet<Symbol>>, private: &[bool], view: &RegistryView) -> Self {
         let ids: HashMap<_, _> = slots.iter().enumerate().map(|(i, &s)| (s, i as u32)).collect();
         let mut names = HashMap::default();
         let mut next = vec![END; slots.len()];
@@ -118,7 +118,7 @@ pub(super) struct Index<'a> {
     catalog: Arc<Catalog>,
     /// Instances, with their class and the types that they are for.
     instances: Vec<Mentions>,
-    scope: Option<&'a BTreeSet<Symbol>>,
+    scope: Option<&'a HashSet<Symbol>>,
 }
 
 /// The imports of one module so far.
@@ -144,7 +144,7 @@ struct Found<T> {
 
 impl<'a> Index<'a> {
     pub(super) fn new(deps: &'a [Import<'a>], slots: &'a [Symbol],
-        scope: Option<&'a BTreeSet<Symbol>>, view: &'a RegistryView) -> Result<Self>
+        scope: Option<&'a HashSet<Symbol>>, view: &'a RegistryView) -> Result<Self>
     {
         let mut rows = Vec::with_capacity(slots.len());
         for (part, dep) in deps.iter().enumerate() {
