@@ -30,6 +30,8 @@ import self::ins;
 import self::select;
 import self::shows;
 import self::selected;
+import self::know;
+import self::calling;
 import self::assign;
 import self::plan;
 import self::routine;

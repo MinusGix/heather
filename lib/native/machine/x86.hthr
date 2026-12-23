@@ -165,5 +165,5 @@ namespace Native {
 
     // The whole program for a flow: its lines, when it starts the program. `end` is
     // where the code for each label is, counted from the start.
-    fn flow_lines(f: Native::Flow<Ins, Test>) → Placing() { place(λ i => code_size(lines_of(ins_code(i))), λ t => code_size(lines_of([compare_code(t)])), λ _ i => lines_of(ins_code(i)), λ t => lines_of([compare_code(t)]), λ t => t.cond, f) }
+    fn flow_lines(f: PlaceFlow()) → Placing() { place(λ i => code_size(lines_of(ins_code(i))), λ t => code_size(lines_of([compare_code(t)])), λ _ i => lines_of(ins_code(i)), λ t => lines_of([compare_code(t)]), λ t => t.cond, f) }
 }

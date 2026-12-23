@@ -102,15 +102,48 @@ namespace Native {
 
     fn results_count(f: Routine) → Nat { results_from(f.ways) + most_words(f.ways) }
 
+    // With several ways to return, the first word says which one it was.
+    fn way_number(k: Nat) → Bits(64) { Bits::zext(64, BitVec::ofNat(k, n := 32)) }
+
     fn result_places(v: Convention, ways: Ways()) → List<Nat> { way(many_ways(ways), Cons(0, v.results), v.results) }
 
     // There are places for all that the routine takes and gives back.
     fn fits(v: Convention, f: Routine) → Bool { way(leb(args_count(f), len(v.args)), leb(results_count(f), len(result_places(v, f.ways))), false) }
 
+    // What a caller has to know of a routine besides its types: the buffers that it may
+    // change, and the ones that each way to return gives back. The buffers among its
+    // parameters are numbered in order.
+    struct Summary {
+        wrote: List<Nat>,
+        back: Nat → List<Nat>
+    }
+
     // `areas` says for each buffer among the arguments in which area of the caller it lies.
     struct Call {
         f: Routine,
         areas: List<Nat>
+    }
+
+    // The area of the caller that a buffer with this number is in.
+    fn area_of(areas: List<Nat>) → Nat → Option<Nat> {
+        match areas {
+            Nil => λ _ => None,
+            Cons(a, _) with (rest) => λ i => match i {
+                Zero => Some(a),
+                Succ(i) => rest(i)
+            }
+        }
+    }
+
+    // The same buffers, as the caller numbers its areas.
+    fn as_called(areas: List<Nat>, xs: List<Nat>) → List<Nat> {
+        match xs {
+            Nil => Nil,
+            Cons(x, _) with (rest) => match area_of(areas)(x) {
+                None => rest,
+                Some(a) => Cons(a, rest)
+            }
+        }
     }
 
     // An instruction, or a call.

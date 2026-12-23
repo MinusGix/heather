@@ -46,6 +46,8 @@ import native::machine::does::{ Native::Does };
 import self::does;
 import self::ins;
 import self::x86;
+import self::know;
+import self::calling;
 import self::assign;
 import self::plan;
 import self::routine;
@@ -103,9 +105,6 @@ namespace Native {
         let two := lines_append(own, la, lines_of(xs), lines_of(ys), eq_subst_r(λ(ls: List<AsmLine>) => Lines(own, la, ls), lines_of_append(xs, ys), h));
         (two.fst, eq_subst_l(λ(a: Linear) => Lines(own, a, lines_of(ys)), past_size(la, lines_of(xs)), two.snd))
     }
-
-    // With several ways to return, `rax` says which one it was.
-    fn way_number(k: Nat) → Bits(64) { Bits::zext(64, BitVec::ofNat(k, n := 32)) }
 
     fn tag_code(many: Bool, k: Nat) → List<Instr> { way(many, [Instr::move(Move::mov(Size::b32, TwoOperands::reg(Reg::low(Size::b32, Gpr::rax), RegMemImm::imm(BitVec::ofNat(k)))))], Nil) }
 
@@ -232,7 +231,7 @@ namespace Native {
         kept: v.kept = f.kept
     }
 
-    theorem whole_runs({ own: Rights }, f: Frame(own), to: Linear, c: Caller(own, f, to), flow: Native::Flow<Ins, Test>, many: Bool, count: Nat, base: Linear, s: Mach, v: View, h: Called(own, f, base, whole_lines(f.slots, flow, many, count), s, v), Q: Nat → Mach → Sort, e: Ends(machine(f), flow)(Q)(s), good: (l: Nat) → (t: Mach) → Q(l)(t) → Pair<l < count, Bytewise::word(t.mem, 64, 8, top(f)) = to>): Eventually(own, λ w => Exists<Nat>(λ l => Exists<Mach>(λ t => Pair<Q(l)(t), Home(own, f, tagged(many, l, t), to, w)>)), v) {
+    theorem whole_runs({ own: Rights }, f: Frame(own), to: Linear, c: Caller(own, f, to), flow: PlaceFlow(), many: Bool, count: Nat, base: Linear, s: Mach, v: View, h: Called(own, f, base, whole_lines(f.slots, flow, many, count), s, v), Q: Nat → Mach → Sort, e: Ends(machine(f), flow)(Q)(s), good: (l: Nat) → (t: Mach) → Q(l)(t) → Pair<l < count, Bytewise::word(t.mem, 64, 8, top(f)) = to>): Eventually(own, λ w => Exists<Nat>(λ l => Exists<Mach>(λ t => Pair<Q(l)(t), Home(own, f, tagged(many, l, t), to, w)>)), v) {
         let start := lines_of(stack_by(AluOp::sub, f.slots));
         let size := code_size(start);
         let rs := returns(f.slots, many, count)(0);

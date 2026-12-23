@@ -226,14 +226,6 @@ namespace Native {
         }
     }
 
-    // A constant, or a word with a number below `n`.
-    fn arg_below(a: Arg, n: Nat) → Bool {
-        match a {
-            at_(k) => leb(Succ(k), n),
-            imm(_) => true
-        }
-    }
-
     fn division(k: Divide, wide: Bool, d: Nat, x, y: Arg) → WordIns { WordIns::divide(takes_rest(k), sign_of(k), wide, d, x, y) }
 
     // Narrow words are made longer first.
@@ -439,7 +431,16 @@ namespace Native {
         }
     }
 
-    fn see({ outs: Ways() }, { ts: Scope() }, c: Native::Code(outs, ts)) → Table<Desc> → Seen {
+    // What a call sends to the labels that its results go to.
+    fn see_routes({ outs: Ways() }, os: Ways()) → Routes(outs, os) → (Nat → List<Nat>) → List<Pair<Nat, List<Nat>>> {
+        match os {
+            Nil => λ _ _ => Nil,
+            Cons(_, _) with (rest) => λ ls back => Cons((label_number(ls.fst), back(0)), rest(ls.snd, λ j => back(Succ(j))))
+        }
+    }
+
+    // `sums` says what is known of each routine that may be called.
+    fn see({ outs: Ways() }, { ts: Scope() }, sums: Routine → Summary, c: Native::Code(outs, ts)) → Table<Desc> → Seen {
         match c {
             jump(outs, ts, us, l, xs) => λ ds => Seen::mk(Nil, [(label_number(l), areas_of(us, ds)(xs))]),
             set(outs, ts, o, xs, _) with (rest) => λ ds => {
@@ -461,21 +462,25 @@ namespace Native {
                 let a := body(push_params(us, Nil)(ds, 0, areas_of(us, ds)(begin_)));
                 Seen::mk(a.wrote, sent_out(a.sent))
             },
-            call(_, _, _, _, _) => λ _ => Seen::mk(Nil, Nil)
+            call(outs, ts, f, xs, ls) => λ ds => {
+                let areas := areas_of(f.params, ds)(xs);
+                let it := sums(f);
+                Seen::mk(as_called(areas, it.wrote), see_routes(f.ways)(ls, λ j => as_called(areas, it.back(j))))
+            }
         }
     }
 
     // ## Code
     struct Picked {
         ok: Bool,
-        code: Native::Flow<WordIns, Ask>,
+        code: WordFlow(),
         wrote: List<Nat>
     }
 
-    fn run_words(is_: List<WordIns>, rest: Native::Flow<WordIns, Ask>) → Native::Flow<WordIns, Ask> {
+    fn run_words(is_: List<WordIns>, rest: WordFlow()) → WordFlow() {
         match is_ {
             Nil => rest,
-            Cons(i, _) with (more) => Native::Flow::run(i, more)
+            Cons(i, _) with (more) => Native::Flow::run(Step::simple(i), more)
         }
     }
 
@@ -500,8 +505,6 @@ namespace Native {
         }
     }
 
-    fn not_picked → Picked { Picked::mk(false, Native::Flow::go(0), Nil) }
-
     // Jump to a label, or go into a loop, with the parameters from `base` on.
     fn hand_over(x: Sent, base: Nat, rest: Picked) → Picked { Picked::mk(and_then(and_then(x.ok, sorted_out(x.moves, x.moves, base)), rest.ok), run_words(append(x.code, [WordIns::moves(x.moves)]), rest.code), rest.wrote) }
 
@@ -513,9 +516,74 @@ namespace Native {
         }
     }
 
+    // ## Calls
+    // The words from `base` on, described as values of these types.
+    fn descs_from(us: List<Ty>) → Nat → List<Nat> → Nat → Desc {
+        match us {
+            Nil => λ _ _ _ => Desc::gone,
+            Cons(u, _) with (rest) => λ base areas j => match j {
+                Zero => param_desc(u, base, areas, Nil),
+                Succ(j) => rest(base + words_in(u), later_areas(u, areas))(j)
+            }
+        }
+    }
+
+    // After a call: the results of each way go to the label for it. `tag` is the word with
+    // the number of the way, `k` the number of the first one here, and the results are the
+    // words from `base` on. The last way needs no test.
+    fn take_routes({ outs: Ways() }, os: Ways()) → Routes(outs, os) → Nat → (Nat → List<Nat>) → Nat → Nat → Nat → (Nat → Way) → Picked {
+        match os {
+            Nil => λ _ _ _ _ _ _ _ => Picked::mk(true, Native::Flow::go(0), Nil),
+            Cons(us, rest) with (more) => λ ls k back tag base n ways => {
+                let to := ways(label_number(ls.fst));
+                let one := hand_over(send(us)(descs_from(us)(base, back(0)), to.base, to.areas, n), to.base, Picked::mk(true, Native::Flow::go(label_number(ls.fst)), Nil));
+                way(many_ways(Cons(us, rest)), two_ways(Desc::asked(Ask::mk(Cond::equal, Size::b32, Arg::at_(tag), Arg::imm(way_number(k)))), one, more(ls.snd, Succ(k), λ j => back(Succ(j)), tag, base, n, ways)), one)
+            }
+        }
+    }
+
+    // The parameters of a routine are its first words. Each buffer gets an area of its own.
+    fn own_areas(us: List<Ty>) → Nat → List<Nat> {
+        match us {
+            Nil => λ _ => Nil,
+            Cons(u, _) with (rest) => λ k => match u {
+                buffer(_) => Cons(k, rest(Succ(k))),
+                _ => rest(k)
+            }
+        }
+    }
+
+    // The area `a` of the argument with this number is the area of no other one.
+    fn alone(a: Nat, areas: List<Nat>) → Nat → Bool {
+        match areas {
+            Nil => λ _ => true,
+            Cons(b, others) with (rest) => λ i => match i {
+                Zero => Bool::not(within(a, others)),
+                Succ(i) => and_then(Bool::not(same(b, a)), rest(i))
+            }
+        }
+    }
+
+    fn all_alone(areas, wrote: List<Nat>) → Bool {
+        match wrote {
+            Nil => true,
+            Cons(i, _) with (rest) => and_then(match area_of(areas)(i) {
+                None => true,
+                Some(a) => alone(a, areas)(i)
+            }, rest)
+        }
+    }
+
+    // A buffer that the callee changes is one that may be written to, and no other argument
+    // lies in the same area.
+    fn call_fits(may: Nat → Bool, sums: Routine → Summary, c: Call) → Bool {
+        let wrote := (sums(c.f)).wrote;
+        and_then(same(len(c.areas), len(own_areas(c.f.params)(0))), and_then(all_may(may, as_called(c.areas, wrote)), all_alone(c.areas, wrote)))
+    }
+
     // `n` is the first word that is still free, and `ways` says where each label wants
     // its parameters.
-    fn select_code({ outs: Ways() }, { ts: Scope() }, may: Nat → Bool, c: Native::Code(outs, ts)) → Nat → Table<Desc> → Versions() → (Nat → Way) → Picked {
+    fn select_code({ outs: Ways() }, { ts: Scope() }, sums: Routine → Summary, may: Nat → Bool, c: Native::Code(outs, ts)) → Nat → Table<Desc> → Versions() → (Nat → Way) → Picked {
         match c {
             jump(outs, ts, us, l, xs) => λ n ds now ways => {
                 let to := ways(label_number(l));
@@ -529,7 +597,7 @@ namespace Native {
             branch(outs, ts, c, _, _) with (left_, right_) => λ n ds now ways => two_ways(desc_at(ds, now, c.n), left_(n, ds, now, ways), right_(n, ds, now, ways)),
             block(outs, ts, us, first, _) with (one, two) => λ n ds now ways => {
                 let m := after_params(us)(n);
-                let areas := sent_to(see(first)(ds).sent, 0);
+                let areas := sent_to(see(sums, first)(ds).sent, 0);
                 let a := one(m, ds, now, with_way(Way::mk(n, areas), ways));
                 let later := bump_all(now, a.wrote);
                 let b := two(m, push_params(us, later)(ds, n, areas), later, ways);
@@ -538,23 +606,23 @@ namespace Native {
             repeat(outs, ts, us, begin_, body) with (round) => λ n ds now ways => {
                 let m := after_params(us)(n);
                 let areas := areas_of(us, ds)(begin_);
-                let wrote := see(body)(push_params(us, now)(ds, n, areas)).wrote;
+                let wrote := see(sums, body)(push_params(us, now)(ds, n, areas)).wrote;
                 let later := bump_all(now, wrote);
                 let a := round(m, push_params(us, later)(ds, n, areas), later, with_way(Way::mk(n, areas), ways));
                 hand_over(send(us)(place_descs(us, ds, now)(begin_), n, areas, m), n, Picked::mk(and_then(and_then(all_may(may, wrote), all_within(a.wrote, wrote)), a.ok), Native::Flow::repeat(a.code), wrote))
             },
-            call(_, _, _, _, _) => λ _ _ _ _ => not_picked()
-        }
-    }
-
-    // ## A routine
-    // Its parameters are the first words. Each buffer gets an area of its own.
-    fn own_areas(us: List<Ty>) → Nat → List<Nat> {
-        match us {
-            Nil => λ _ => Nil,
-            Cons(u, _) with (rest) => λ k => match u {
-                buffer(_) => Cons(k, rest(Succ(k))),
-                _ => rest(k)
+            // The arguments get words of their own, and the results come after them.
+            call(outs, ts, f, xs, ls) => λ n ds now ways => {
+                let us := f.params;
+                let it := sums(f);
+                let areas := areas_of(us, ds)(xs);
+                let x := send(us)(place_descs(us, ds, now)(xs), n, areas, after_params(us)(n));
+                let c := WordCall::mk(Call::mk(f, areas), n, x.next);
+                let wrote := as_called(areas, it.wrote);
+                let from := x.next + results_from(f.ways);
+                let then := take_routes(f.ways)(ls, 0, λ j => as_called(areas, it.back(j)), x.next, from, x.next + results_count(f), ways);
+                let ok := and_then(call_fits(may, sums, c.c), and_then(leb(len(f.ways), pow(2, 32)), then.ok));
+                hand_over(x, n, Picked::mk(ok, Native::Flow::run(Step::call(c), then.code), append(wrote, then.wrote)))
             }
         }
     }

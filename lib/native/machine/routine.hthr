@@ -28,21 +28,12 @@ import self::ins;
 import self::x86;
 import self::words;
 import self::select;
+import self::know;
+import self::calling;
 import self::assign;
 import self::plan;
 
 namespace Native {
-    // The first `n` of these places hold the words from `k` on, one after another.
-    fn from_word(ps: List<Nat>) → Nat → Nat → Know() {
-        match ps {
-            Nil => λ _ _ => Nil,
-            Cons(p, _) with (rest) => λ n k => match n {
-                Zero => Nil,
-                Succ(n) => Cons((p, Arg::at_(k)), rest(n, Succ(k)))
-            }
-        }
-    }
-
     // The words of a routine are first what the kept registers hold, then the arguments,
     // and from `out` on the results.
     struct Edges {
@@ -75,8 +66,8 @@ namespace Native {
     // The flow for a routine, with its plan tested.
     struct Finished {
         ok: Bool,
-        words: Native::Flow<WordIns, Ask>,
-        flow: Native::Flow<Ins, Test>,
+        words: WordFlow(),
+        flow: PlaceFlow(),
         slots: Nat
     }
 
@@ -130,10 +121,10 @@ namespace Native {
     }
 
     // How long the flow is, when the first return comes after it.
-    fn flow_length(flow: Native::Flow<Ins, Test>) → Nat { flow_size(λ i => code_size(lines_of(ins_code(i))), λ t => code_size(lines_of([compare_code(t)])), flow)(Some(0)) }
+    fn flow_length(flow: PlaceFlow()) → Nat { flow_size(λ i => code_size(lines_of(ins_code(i))), λ t => code_size(lines_of([compare_code(t)])), flow)(Some(0)) }
 
     // The room on the stack, the flow, and then the returns, one for each way.
-    fn whole_lines(n: Nat, flow: Native::Flow<Ins, Test>, many: Bool, count: Nat) → List<AsmLine> {
+    fn whole_lines(n: Nat, flow: PlaceFlow(), many: Bool, count: Nat) → List<AsmLine> {
         let start := lines_of(stack_by(AluOp::sub, n));
         let size := code_size(start);
         let rs := returns(n, many, count)(0);

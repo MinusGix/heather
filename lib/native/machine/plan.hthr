@@ -23,6 +23,8 @@ import self::does;
 import self::ins;
 import self::words;
 import self::select;
+import self::know;
+import self::calling;
 import self::assign;
 
 namespace Native {
@@ -588,7 +590,7 @@ namespace Native {
 
     fn fuel_for(want: Know()) → Nat { 4 + (len(want) + len(want) + len(want)) }
 
-    fn plan_flow(c: Native::Flow<WordIns, Ask>) → (Nat → Needs()) → Later {
+    fn plan_flow(c: WordFlow()) → (Nat → Needs()) → Later {
         match c {
             go(l) => λ of => Later::mk(of(l), λ ends => Made_::mk(hint_in(ends(l)), λ hs => Plan::go(arrange(ends(l))(fuel_for(ends(l)))(hs).cs))),
             run(i, _) with (rest) => λ of => {
