@@ -18,6 +18,7 @@ import self::graph;
 import self::find;
 import self::join;
 import self::matching;
+import self::ask;
 
 namespace Native {
     // What the optimizer is given: what operations tell about their results, what they
@@ -126,65 +127,7 @@ namespace Native {
 
     theorem settle_keeps(p: Property, vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), g: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, w: Value, x: Table::get(g, n) == Some(w)): Later(p, g, vals, Graph::settle(p, again, n, G)) { settle_as_keeps(p, vals, again, k, g, G, h, n, w, x, _)(worked_out_is(p, g, vals, G, h, n, w, x, _)(Refl())) }
 
-    // ## What is known
-    fn Perhaps<A>(P: A → Sort, o: Option<A>) → Sort {
-        match o {
-            None => Unit,
-            Some(a) => P(a)
-        }
-    }
-
-    namespace Graph {
-        fn known_at(p: Property, t: Ty, c: Class(p), q: Option<c.ty == t>) → p.About(t) {
-            match q {
-                None => p.unknown(t),
-                Some(q) => carry(p.About, c.ty, t, q, c.known)
-            }
-        }
-
-        fn known_of(p: Property, t: Ty, c: Option<Class(p)>) → p.About(t) {
-            match c {
-                None => p.unknown(t),
-                Some(c) => known_at(p, t, c, same_ty(c.ty, t))
-            }
-        }
-
-        // What is known about these classes.
-        fn knows(p: Property, G: Graph(p), us: List<Ty>) → List<Nat> → Each(p, us) {
-            match us {
-                Nil => |_| (),
-                Cons(u, _) with (ih) => |ns| match ns {
-                    Nil => (p.unknown(u), ih(Nil)),
-                    Cons(n, ns) => (known_of(p, u, Table::get(G.classes, n)), ih(ns))
-                }
-            }
-        }
-    }
-
-    theorem known_of_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), t: Ty, n: Nat, v: Val(t), x: Table::get(g, n) == Some(Value::mk(t, v)), o: Option<Class(p)>): Table::get(G.classes, n) == o → p.Is(t, Graph::known_of(p, t, o), v) {
-        match o {
-            None => |_| p.unknown_right(t, v),
-            Some(c) => |r| {
-                let i = h.each(n, c, r);
-                let go: (q: Option<c.ty == t>) → p.Is(t, Graph::known_at(p, t, c, q), v) = |q| match q {
-                    None => p.unknown_right(t, v),
-                    Some(q) => known_moved(p, c.ty, c.known, i.v, i.known, t, q)(v, Option::some_inj(_, _, chain(flip(i.here), x)))
-                };
-                go(same_ty(c.ty, t))
-            }
-        }
-    }
-
-    theorem knows_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), us: List<Ty>): (ns: List<Nat>) → (v: Vals(us)) → HeldAll(g, us)(ns, v) → EachIs(p, us, Graph::knows(p, G, us)(ns), v) {
-        match us {
-            Nil => |_, _, _| (),
-            Cons(u, _) with (ih) => |ns, v| match ns {
-                Nil => |a| false_elim(a),
-                Cons(n, ns) => |a| (known_of_is(p, g, vals, G, h, u, n, v.fst, a.fst, _)(Refl()), ih(ns, v.snd, a.snd))
-            }
-        }
-    }
-
+    // ## Learning about a class
     namespace Graph {
         fn with_known(p: Property, c: Class(p), k: p.About(c.ty)) → Class(p) { c with { known = k } }
 
@@ -333,47 +276,47 @@ namespace Native {
     }
 
     namespace Graph {
-        fn instead(p: Property, r: Rule(p), b: Bound(p, r.vars), i: Option<Instead(p, r.vars, gives(r.top), Terms::op(r.top, Nil, r.args, Terms::none), b.known)>) → List<Suggestion> {
+        fn instead(p: Property, r: Rule(p), b: Bound(p, r.vars), i: Option<Instead(p, r.vars, gives(r.top), Terms::op(r.top, Nil, r.args, Terms::none), r.n, r.when, b.known)>) → List<Suggestion> {
             match i {
                 None => Nil,
                 Some(i) => [Suggestion::mk(r.vars, b.ns, gives(r.top), i.new)]
             }
         }
 
-        fn suggested(p: Property, r: Rule(p), b: Option<Bound(p, r.vars)>) → List<Suggestion> {
+        fn suggested(p: Property, d: Derivation(p), G: Graph(p), r: Rule(p), b: Option<Bound(p, r.vars)>) → List<Suggestion> {
             match b {
                 None => Nil,
-                Some(b) => instead(p, r, b, r.new(b.known))
+                Some(b) => one_of(all_known(p, r.n)(ask(p, d, G, r.vars, tests(r.n), r.when)(b.ns)), instead(p, r, b, r.new(b.known)), Nil)
             }
         }
 
         // What the rule says about the operation `f`, however it can be read.
-        fn suggestions(p: Property, G: Graph(p), r: Rule(p), f: Node) → List<Suggestion> {
-            as_op(r.top, f, same_op(r.top, f.op), |ns| matches(p, G, r.vars, takes(r.top), r.args)(ns, nothing_found(r.vars), |s| suggested(p, r, bound(p, G, r.vars)(s))))
+        fn suggestions(p: Property, d: Derivation(p), G: Graph(p), r: Rule(p), f: Node) → List<Suggestion> {
+            as_op(r.top, f, same_op(r.top, f.op), |ns| matches(p, G, r.vars, takes(r.top), r.args)(ns, nothing_found(r.vars), |s| suggested(p, d, G, r, bound(p, G, r.vars)(s))))
         }
     }
 
-    theorem suggested_are(p: Property, g: Table<Value>, r: Rule(p), vs: Vals(takes(r.top)), fine: Fine(r.top)(vs), s0, s: Found(), m: Matched(g, r.vars, takes(r.top), r.args, vs, s0, s), b: Option<Bound(p, r.vars)>): Perhaps(BoundIs(p, g, r.vars, s), b) → AllOf(Gives(g, Value::mk(gives(r.top), compute(r.top)(vs))), Graph::suggested(p, r, b)) {
+    theorem suggested_are(p: Property, d: Derivation(p), g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), r: Rule(p), vs: Vals(takes(r.top)), fine: Fine(r.top)(vs), s0, s: Found(), m: Matched(g, r.vars, takes(r.top), r.args, vs, s0, s), b: Option<Bound(p, r.vars)>): Perhaps(BoundIs(p, g, r.vars, s), b) → AllOf(Gives(g, Value::mk(gives(r.top), compute(r.top)(vs))), Graph::suggested(p, d, G, r, b)) {
         match b {
             None => |_| (),
             Some(b) => |i| {
                 let y = m(i.v, i.suits);
-                let go: (o: Option<Instead(p, r.vars, gives(r.top), Terms::op(r.top, Nil, r.args, Terms::none), b.known)>) → AllOf(Gives(g, Value::mk(gives(r.top), compute(r.top)(vs))), Graph::instead(p, r, b, o)) = |o| match o {
+                let go: AllTrue(r.n)(worth(r.when, i.v)) → (o: Option<Instead(p, r.vars, gives(r.top), Terms::op(r.top, Nil, r.args, Terms::none), r.n, r.when, b.known)>) → AllOf(Gives(g, Value::mk(gives(r.top), compute(r.top)(vs))), Graph::instead(p, r, b, o)) = |yes, o| match o {
                     None => (),
                     Some(o) => {
-                        let z = o.right(i.v, i.known)(((y.snd.snd, carry(Fine(r.top), _, _, flip(y.snd.fst), fine)), ()));
+                        let z = o.right(i.v, i.known, yes)(((y.snd.snd, carry(Fine(r.top), _, _, flip(y.snd.fst), fine)), ()));
                         (Gives::mk(i.v, i.held, z.fst, mapped(Value::mk(gives(r.top)), chain(mapped(compute(r.top), flip(y.snd.fst)), mapped(|v: Vals([gives(r.top)])| v.fst, flip(z.snd))))), ())
                     }
                 };
-                go(_)
+                one_of_true(AllOf(Gives(g, Value::mk(gives(r.top), compute(r.top)(vs)))), _, _, Nil, |q| go(all_known_right(p, g, r.n)(_, _, ask_is(p, d, g, vals, G, h, r.vars, tests(r.n), r.when, b.ns, i.v, i.held), q), _), ())
             }
         }
     }
 
-    theorem suggestions_are(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), r: Rule(p), f: Node, w: Value, i: NodeIs(g, f, w)): AllOf(Gives(g, w), Graph::suggestions(p, G, r, f)) {
-        let go: (q: Option<r.top == f.op>) → AllOf(Gives(g, w), as_op(r.top, f, q, |ns| Graph::matches(p, G, r.vars, takes(r.top), r.args)(ns, nothing_found(r.vars), |s| Graph::suggested(p, r, Graph::bound(p, G, r.vars)(s))))) = |q| match q {
+    theorem suggestions_are(p: Property, d: Derivation(p), g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), r: Rule(p), f: Node, w: Value, i: NodeIs(g, f, w)): AllOf(Gives(g, w), Graph::suggestions(p, d, G, r, f)) {
+        let go: (q: Option<r.top == f.op>) → AllOf(Gives(g, w), as_op(r.top, f, q, |ns| Graph::matches(p, G, r.vars, takes(r.top), r.args)(ns, nothing_found(r.vars), |s| Graph::suggested(p, d, G, r, Graph::bound(p, G, r.vars)(s))))) = |q| match q {
             None => (),
-            Some(e) => both_orders_are(g, Gives(g, w), r.top, w, _, |ns, i| matches_are(p, g, vals, G, h, Gives(g, w), r.vars, takes(r.top), r.args)(ns, i.vs, i.args, nothing_found(r.vars), _, |s, m| carry(|w: Value| AllOf(Gives(g, w), Graph::suggested(p, r, Graph::bound(p, G, r.vars)(s))), _, w, flip(i.is), suggested_are(p, g, r, i.vs, i.fine, _, s, m, _)(bound_is(p, g, vals, G, h, r.vars)(s)))), f.args, carry(|o: Op| NodeIs(g, Node::mk(o, f.args), w), f.op, r.top, flip(e), i))
+            Some(e) => both_orders_are(g, Gives(g, w), r.top, w, _, |ns, i| matches_are(p, g, vals, G, h, Gives(g, w), r.vars, takes(r.top), r.args)(ns, i.vs, i.args, nothing_found(r.vars), _, |s, m| carry(|w: Value| AllOf(Gives(g, w), Graph::suggested(p, d, G, r, Graph::bound(p, G, r.vars)(s))), _, w, flip(i.is), suggested_are(p, d, g, vals, G, h, r, i.vs, i.fine, _, s, m, _)(bound_is(p, g, vals, G, h, r.vars)(s)))), f.args, carry(|o: Op| NodeIs(g, Node::mk(o, f.args), w), f.op, r.top, flip(e), i))
         };
         go(same_op(r.top, f.op))
     }
@@ -403,32 +346,6 @@ namespace Native {
     }
 
     fn Makes(p: Property, vals: Table<Value>, make: Maker(p)) → Sort { (o: Op) → (ns: List<Nat>) → (vs: Vals(takes(o))) → (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → HeldAll(g, takes(o))(ns, vs) → Fine(o)(vs) → MadeIs(p, g, vals, Value::mk(gives(o), compute(o)(vs)), make(o, ns, G)) }
-
-    fn var_class(vars: List<Ty>, t: Ty, x: In<Ty>(vars, t)) → List<Nat> → Nat {
-        match x {
-            here(_, _) => |ns| match ns {
-                Nil => 0,
-                Cons(n, _) => n
-            },
-            there(_, _, _, _) with (ih) => |ns| match ns {
-                Nil => 0,
-                Cons(_, ns) => ih(ns)
-            }
-        }
-    }
-
-    theorem var_class_is(g: Table<Value>, vars: List<Ty>, t: Ty, x: In<Ty>(vars, t)): (ns: List<Nat>) → (v: Vals(vars)) → HeldAll(g, vars)(ns, v) → Table::get(g, var_class(vars, t, x)(ns)) == Some(Value::mk(t, var_in(vars, t, x)(v))) {
-        match x {
-            here(_, _) => |ns, v| match ns {
-                Nil => |a| false_elim(a),
-                Cons(_, _) => |a| a.fst
-            },
-            there(_, _, _, _) with (ih) => |ns, v| match ns {
-                Nil => |a| false_elim(a),
-                Cons(_, ns) => |a| ih(ns, v.snd, a.snd)
-            }
-        }
-    }
 
     namespace Graph {
         fn placed_after(p: Property, n: Nat, r: Placed(p)) → Placed(p) { Placed::mk(r.graph, Cons(n, r.ns)) }
@@ -515,29 +432,29 @@ namespace Native {
     }
 
     namespace Graph {
-        fn try_rule(p: Property, again: Nat → Graph(p) → Graph(p), make: Maker(p), n: Nat, f: Node, r: Option<Rule(p)>, G: Graph(p)) → Graph(p) {
+        fn try_rule(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), make: Maker(p), n: Nat, f: Node, r: Option<Rule(p)>, G: Graph(p)) → Graph(p) {
             match r {
                 None => G,
-                Some(r) => for_each(p, accept(p, again, make, n), suggestions(p, G, r, f))(G)
+                Some(r) => for_each(p, accept(p, again, make, n), suggestions(p, t.derive, G, r, f))(G)
             }
         }
 
         // Class `n` is computed by `f`, and the rules may know other ways.
-        fn try_rules(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), make: Maker(p), n: Nat, f: Node) → Graph(p) → Graph(p) { for_each(p, |r, G| try_rule(p, again, make, n, f, Table::get(t.rules, r), G), Shelf::find(t.shelf)(op_number(f.op))) }
+        fn try_rules(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), make: Maker(p), n: Nat, f: Node) → Graph(p) → Graph(p) { for_each(p, |r, G| try_rule(p, t, again, make, n, f, Table::get(t.rules, r), G), Shelf::find(t.shelf)(op_number(f.op))) }
     }
 
-    theorem try_rule_keeps(p: Property, vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), make: Maker(p), makes: Makes(p, vals, make), g: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, f: Node, w: Value, x: Table::get(g, n) == Some(w), i: NodeIs(g, f, w), r: Option<Rule(p)>): Later(p, g, vals, Graph::try_rule(p, again, make, n, f, r, G)) {
+    theorem try_rule_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), make: Maker(p), makes: Makes(p, vals, make), g: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, f: Node, w: Value, x: Table::get(g, n) == Some(w), i: NodeIs(g, f, w), r: Option<Rule(p)>): Later(p, g, vals, Graph::try_rule(p, t, again, make, n, f, r, G)) {
         match r {
             None => later_self(p, g, vals, G, h),
-            Some(r) => accept_all_keeps(p, vals, again, k, make, makes, n, w, _)(g, G, h, x, suggestions_are(p, g, vals, G, h, r, f, w, i))
+            Some(r) => accept_all_keeps(p, vals, again, k, make, makes, n, w, _)(g, G, h, x, suggestions_are(p, t.derive, g, vals, G, h, r, f, w, i))
         }
     }
 
-    theorem try_rules_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), make: Maker(p), makes: Makes(p, vals, make), n: Nat, f: Node, w: Value, rs: List<Nat>): (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → Table::get(g, n) == Some(w) → NodeIs(g, f, w) → Later(p, g, vals, Graph::for_each(p, |r, G| Graph::try_rule(p, again, make, n, f, Table::get(t.rules, r), G), rs)(G)) {
+    theorem try_rules_keeps(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), make: Maker(p), makes: Makes(p, vals, make), n: Nat, f: Node, w: Value, rs: List<Nat>): (g: Table<Value>) → (G: Graph(p)) → Holds(p, g, vals, G) → Table::get(g, n) == Some(w) → NodeIs(g, f, w) → Later(p, g, vals, Graph::for_each(p, |r, G| Graph::try_rule(p, t, again, make, n, f, Table::get(t.rules, r), G), rs)(G)) {
         match rs {
             Nil => |g, G, h, _, _| later_self(p, g, vals, G, h),
             Cons(r, _) with (ih) => |g, G, h, x, i| {
-                let l = try_rule_keeps(p, vals, again, k, make, makes, g, G, h, n, f, w, x, i, Table::get(t.rules, r));
+                let l = try_rule_keeps(p, t, vals, again, k, make, makes, g, G, h, n, f, w, x, i, Table::get(t.rules, r));
                 let m = ih(l.now, _, l.holds, l.more(n, w, x), node_grows(g, l.now, l.more, f, w, i));
                 Later::mk(m.now, grows_after(g, _, _, l.more, m.more), m.holds)
             }

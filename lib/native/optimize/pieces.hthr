@@ -55,29 +55,64 @@ namespace Native {
     }
 
     // What an operation's result is like, given what its arguments are like, and
-    // what its arguments are like, given what its result is like.
+    // what its arguments are like, given what its result is like. Also whether the
+    // arguments are such that the operation is allowed.
     record Derivation(p: Property) {
         result: (o: Op) → Each(p, takes(o)) → p.About(gives(o)),
         result_right: (o: Op) → (k: Each(p, takes(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → Fine(o)(v) → p.Is(gives(o), result(o, k), compute(o)(v)),
         tells: (o: Op) → Each(p, takes(o)) → p.About(gives(o)) → Each(p, takes(o)),
-        tells_right: (o: Op) → (k: Each(p, takes(o))) → (r: p.About(gives(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → p.Is(gives(o), r, compute(o)(v)) → EachIs(p, takes(o), tells(o, k, r), v)
+        tells_right: (o: Op) → (k: Each(p, takes(o))) → (r: p.About(gives(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → p.Is(gives(o), r, compute(o)(v)) → EachIs(p, takes(o), tells(o, k, r), v),
+        allows: (o: Op) → Each(p, takes(o)) → Bool,
+        allows_right: (o: Op) → (k: Each(p, takes(o))) → (v: Vals(takes(o))) → EachIs(p, takes(o), k, v) → allows(o, k) == true → Fine(o)(v)
+    }
+
+    // ## Rules
+    // This many tests.
+    fn tests(n: Nat) → List<Ty> {
+        match n {
+            Zero => Nil,
+            Succ(_) with (ih) => Cons(Ty::bit, ih)
+        }
+    }
+
+    fn AllTrue(n: Nat) → Vals(tests(n)) → Sort {
+        match n {
+            Zero => |_| Unit,
+            Succ(_) with (ih) => |v| Pair<v.fst == true, ih(v.snd)>
+        }
     }
 
     // The new expression is allowed wherever the old one was, and gives the same.
     fn Replaces({ vars: List<Ty> }, { t: Ty }, old, new: Terms(vars, [t]), v: Vals(vars)) → Sort { Allowed(old, v) → Pair<Allowed(new, v), worth(new, v) == worth(old, v)> }
 
-    record Instead(p: Property, vars: List<Ty>, t: Ty, old: Terms(vars, [t]), k: Each(p, vars)) {
+    record Instead(p: Property, vars: List<Ty>, t: Ty, old: Terms(vars, [t]), n: Nat, when: Terms(vars, tests(n)), k: Each(p, vars)) {
         new: Terms(vars, [t]),
-        right: (v: Vals(vars)) → EachIs(p, vars, k, v) → Replaces(old, new, v)
+        right: (v: Vals(vars)) → EachIs(p, vars, k, v) → AllTrue(n)(worth(when, v)) → Replaces(old, new, v)
     }
 
-    // The same value, computed in another way. `old` is found wherever the
-    // operations match, whatever its variables stand for. `new` can depend on what is
-    // known about them, or say that it isn't enough.
+    // The same value, computed in another way. The old expression is the operation `top` on
+    // `args`. It is found wherever the operations match, whatever its variables stand for.
+    // The tests `when` are asked of what is known at that point, and all must be true.
+    // `new` can also depend on what is known about each variable, or say that it isn't enough.
     record Rule(p: Property) {
         vars: List<Ty>,
         top: Op,
         args: Terms(vars, takes(top)),
-        new: (k: Each(p, vars)) → Option<Instead(p, vars, gives(top), Terms::op(top, Nil, args, Terms::none), k)>
+        n: Nat,
+        when: Terms(vars, tests(n)),
+        new: (k: Each(p, vars)) → Option<Instead(p, vars, gives(top), Terms::op(top, Nil, args, Terms::none), n, when, k)>
     }
+
+    // A rule that says it all with its two sides and its tests.
+    record Equation {
+        vars: List<Ty>,
+        top: Op,
+        args: Terms(vars, takes(top)),
+        n: Nat,
+        when: Terms(vars, tests(n)),
+        new: Terms(vars, [gives(top)]),
+        right: (v: Vals(vars)) → AllTrue(n)(worth(when, v)) → Replaces(Terms::op(top, Nil, args, Terms::none), new, v)
+    }
+
+    fn Equation::rule(e: Equation, p: Property) → Rule(p) { Rule::mk(e.vars, e.top, e.args, e.n, e.when, |_| Some(Instead::mk(e.new, |v, _, h| e.right(v, h)))) }
 }
