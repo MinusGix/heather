@@ -123,7 +123,7 @@ namespace Native {
     theorem first_round<S, R>(round: S → Or<S, R> → Sort, s: S, r: R, h: Rounds<S, R>(round, s, r)): Or::<round(s, Inr(r)), Exists<S>(|t| Pair<round(s, Inl(t)), Rounds<S, R>(round, t, r)>)> {
         match h {
             last(s, r, h) => Inl(h),
-            next(s, t, r, h, rest) => Inr(MkExists(t, MkPair(h, rest)))
+            next(s, t, r, h, rest) => Inr(⟨t, (h, rest)⟩)
         }
     }
 

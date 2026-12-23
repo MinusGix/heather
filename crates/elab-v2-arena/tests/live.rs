@@ -12,8 +12,8 @@ type Fixture<'a> = (Option<&'a str>, &'a [&'a str]);
 const BOOL: Fixture = (Some("std/tactic/sat/bool_taut.hthr"), &[]);
 const LRAT_INPUT: &str = "
     fn clauses -> List<List<Nat>> { Cons(Cons(0, Nil), Cons(Cons(1, Nil), Nil)) }
-    fn broken -> List<Step> { Cons(MkStep(3, Nil, Cons(1, Nil)), Nil) }
-    fn trace -> List<Step> { Cons(MkStep(3, Nil, Cons(1, Cons(2, Nil))), Nil) }
+    fn broken -> List<Step> { Cons(Step::mk(3, Nil, Cons(1, Nil)), Nil) }
+    fn trace -> List<Step> { Cons(Step::mk(3, Nil, Cons(1, Cons(2, Nil))), Nil) }
 ";
 const LRAT: Fixture = (Some("std/tactic/sat/lrat.hthr"), &[LRAT_INPUT]);
 const CD: Fixture = (Some("std/tactic/sat/cdcl_bool.hthr"), &[
@@ -33,11 +33,11 @@ const CUT: Fixture = (Some("std/tactic/arith/cutsat/diag.hthr"), &[
         db_of_list([CLe(to_poly(x)), CLe(to_poly(ISub(IConst(OfNat(1)), x)))], 0, vacant())
      }
      fn cert(k: Nat) -> CProof { PStep(SCombLe(2, 1, 0, k, 1), PFalseLe(2)) }
-     fn hyps -> List<HypEntry> { [MkHypEntry(CDvd(4, MkCPoly(Nil, OfNat(4))), [154], [0])] }
-     fn snap -> EngineSnapInfo { MkEngineSnapInfo(Nil, |i: Nat| EngineGlobal(2, Nil), |i: Nat| Nil) }
-     fn solvers -> Solvers { MkSolvers(|n: Nat, ws: List<Nat>| CSUnsat(2, 0, 0, Nil),
+     fn hyps -> List<HypEntry> { [HypEntry::mk(CDvd(4, CPoly::mk(Nil, OfNat(4))), [154], [0])] }
+     fn snap -> EngineSnapInfo { EngineSnapInfo::mk(Nil, |i: Nat| EngineGlobal(2, Nil), |i: Nat| Nil) }
+     fn solvers -> Solvers { Solvers::mk(|n: Nat, ws: List<Nat>| CSUnsat(2, 0, 0, Nil),
         |fuel: Nat, budget: Nat, rows: List<Row>, next: Nat| Unknown(Nil)) }
-     fn atoms -> List<AtomEntry> { [MkAtomEntry(0, Some(0), None, 2)] }
+     fn atoms -> List<AtomEntry> { [AtomEntry::mk(0, Some(0), None, 2)] }
      fn model -> List<Pair<Nat, Int>> { Nil }
 fn nat_list_eq(xs, ys: List<Nat>) -> Bool {
     match xs generalizing (ys) {
@@ -85,7 +85,7 @@ fn cdcl() {
 #[test]
 fn corrupt_cdcl_log() {
     let (mut m, _) = setup_with(CD, |src| {
-        let corrupt = src.replace("MkStep(id, c, hs)", "MkStep(id, c, Nil)");
+        let corrupt = src.replace("Step::mk(id, c, hs)", "Step::mk(id, c, Nil)");
         assert_ne!(src, corrupt);
         corrupt
     });

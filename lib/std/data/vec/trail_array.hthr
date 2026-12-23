@@ -12,7 +12,7 @@ struct TrailArray<V> {
     frames: List<List<UndoOp<V>>>
 }
 
-fn trail_from_list<V>(xs: List<V>) → TrailArray<V> { MkTrailArray(xs, Nil) }
+fn trail_from_list<V>(xs: List<V>) → TrailArray<V> { TrailArray::mk(xs, Nil) }
 
 fn trail_empty<V>() → TrailArray<V> { trail_from_list(Nil<V>) }
 
@@ -26,9 +26,9 @@ fn trail_len<V>(a: TrailArray<V>) → Nat { sum_map(a.frames, len<UndoOp<V>>) }
 
 fn trail_lookup<V>(a: TrailArray<V>, i: Nat) → Option<V> { nth(a.data, i) }
 
-fn trail_size<V>() → CollectionLen<TrailArray<V>> { MkCollectionLen(|a: TrailArray<V>| len(a.data)) }
+fn trail_size<V>() → CollectionLen<TrailArray<V>> { CollectionLen::mk(|a: TrailArray<V>| len(a.data)) }
 
-fn trail_reader<V>() → SeqRead<TrailArray<V>, V>(trail_size<V>()) { MkSeqRead(|a: TrailArray<V>, i: Nat, h: i < len(a.data)| list_at(a.data, i, h)) }
+fn trail_reader<V>() → SeqRead<TrailArray<V>, V>(trail_size<V>()) { SeqRead::mk(|a: TrailArray<V>, i: Nat, h: i < len(a.data)| list_at(a.data, i, h)) }
 
 fn trail_pop_last<V>(xs: List<V>) → List<V> { rev(list_tail(rev(xs))) }
 
@@ -53,7 +53,7 @@ fn trail_log<V>(fs: List<List<UndoOp<V>>>, op: UndoOp<V>) → List<List<UndoOp<V
 fn trail_modify_at<V>(a: TrailArray<V>, i: Nat, f: V → V, cur: Option<V>) → TrailArray<V> {
     match cur {
         None => a,
-        Some(old) => MkTrailArray(update(a.data, i, f), trail_log(a.frames, Restore(i, old))),
+        Some(old) => TrailArray::mk(update(a.data, i, f), trail_log(a.frames, Restore(i, old))),
     }
 }
 
@@ -61,18 +61,18 @@ fn trail_modify<V>(a: TrailArray<V>, i: Nat, f: V → V) → TrailArray<V> { tra
 
 fn trail_set<V>(a: TrailArray<V>, i: Nat, v: V) → TrailArray<V> { trail_modify(a, i, |x: V| v) }
 
-fn trail_push<V>(a: TrailArray<V>, v: V) → TrailArray<V> { MkTrailArray(append(a.data, [v]), trail_log(a.frames, TrailPop)) }
+fn trail_push<V>(a: TrailArray<V>, v: V) → TrailArray<V> { TrailArray::mk(append(a.data, [v]), trail_log(a.frames, TrailPop)) }
 
-fn trail_checkpoint<V>(a: TrailArray<V>) → TrailArray<V> { MkTrailArray(a.data, Cons(Nil, a.frames)) }
+fn trail_checkpoint<V>(a: TrailArray<V>) → TrailArray<V> { TrailArray::mk(a.data, Cons(Nil, a.frames)) }
 
 fn trail_rollback<V>(a: TrailArray<V>) → TrailArray<V> {
     match a.frames {
         Nil => a,
-        Cons(top, rest) => MkTrailArray(trail_apply_frame(a.data, top), rest),
+        Cons(top, rest) => TrailArray::mk(trail_apply_frame(a.data, top), rest),
     }
 }
 
-fn trail_rollback_n<V>(a: TrailArray<V>, k: Nat) → TrailArray<V> { MkTrailArray(trail_snapshot_at(a, k), drop(a.frames, k)) }
+fn trail_rollback_n<V>(a: TrailArray<V>, k: Nat) → TrailArray<V> { TrailArray::mk(trail_snapshot_at(a, k), drop(a.frames, k)) }
 
 fn trail_rollback_to<V>(a: TrailArray<V>, depth: Nat) → TrailArray<V> { trail_rollback_n(a, sub(trail_depth(a), depth)) }
 
@@ -83,7 +83,7 @@ fn trail_commit<V>(a: TrailArray<V>) → TrailArray<V> {
         Nil => a,
         Cons(top, rest) => match rest {
             Nil => trail_commit_all(a),
-            Cons(parent, outer) => MkTrailArray(a.data, Cons(append(top, parent), outer)),
+            Cons(parent, outer) => TrailArray::mk(a.data, Cons(append(top, parent), outer)),
         },
     }
 }
@@ -104,15 +104,15 @@ theorem trail_restore<V>(xs: List<V>, i: Nat, f: V → V, v: V, h: nth(xs, i) ==
 
 theorem trail_checkpoint_rollback<V>(a: TrailArray<V>): trail_rollback(trail_checkpoint(a)) == a = Refl();
 
-theorem trail_push_rollback<V>(xs: List<V>, top: List<UndoOp<V>>, rest: List<List<UndoOp<V>>>, v: V): trail_rollback(trail_push(MkTrailArray(xs, Cons(top, rest)), v)) == trail_rollback(MkTrailArray(xs, Cons(top, rest))) { cong_fn(|ys: List<V>| MkTrailArray(trail_apply_frame(ys, top), rest), trail_pop_push(xs, v)) }
+theorem trail_push_rollback<V>(xs: List<V>, top: List<UndoOp<V>>, rest: List<List<UndoOp<V>>>, v: V): trail_rollback(trail_push(TrailArray::mk(xs, Cons(top, rest)), v)) == trail_rollback(TrailArray::mk(xs, Cons(top, rest))) { cong_fn(|ys: List<V>| TrailArray::mk(trail_apply_frame(ys, top), rest), trail_pop_push(xs, v)) }
 
-theorem trail_modify_rollback_at<V>(xs: List<V>, top: List<UndoOp<V>>, rest: List<List<UndoOp<V>>>, i: Nat, f: V → V, o: Option<V>): nth(xs, i) == o → trail_rollback(trail_modify_at(MkTrailArray(xs, Cons(top, rest)), i, f, o)) == trail_rollback(MkTrailArray(xs, Cons(top, rest))) {
+theorem trail_modify_rollback_at<V>(xs: List<V>, top: List<UndoOp<V>>, rest: List<List<UndoOp<V>>>, i: Nat, f: V → V, o: Option<V>): nth(xs, i) == o → trail_rollback(trail_modify_at(TrailArray::mk(xs, Cons(top, rest)), i, f, o)) == trail_rollback(TrailArray::mk(xs, Cons(top, rest))) {
     match o {
         None => |h: nth(xs, i) == None<V>| Refl(),
-        Some(v) => |h: nth(xs, i) == Some(v)| cong_fn(|ys: List<V>| MkTrailArray(trail_apply_frame(ys, top), rest), trail_restore(xs, i, f, v, h)),
+        Some(v) => |h: nth(xs, i) == Some(v)| cong_fn(|ys: List<V>| TrailArray::mk(trail_apply_frame(ys, top), rest), trail_restore(xs, i, f, v, h)),
     }
 }
 
-theorem trail_modify_rollback<V>(xs: List<V>, top: List<UndoOp<V>>, rest: List<List<UndoOp<V>>>, i: Nat, f: V → V): trail_rollback(trail_modify(MkTrailArray(xs, Cons(top, rest)), i, f)) == trail_rollback(MkTrailArray(xs, Cons(top, rest))) { trail_modify_rollback_at(xs, top, rest, i, f, nth(xs, i), Refl()) }
+theorem trail_modify_rollback<V>(xs: List<V>, top: List<UndoOp<V>>, rest: List<List<UndoOp<V>>>, i: Nat, f: V → V): trail_rollback(trail_modify(TrailArray::mk(xs, Cons(top, rest)), i, f)) == trail_rollback(TrailArray::mk(xs, Cons(top, rest))) { trail_modify_rollback_at(xs, top, rest, i, f, nth(xs, i), Refl()) }
 
-theorem trail_commit_nested<V>(xs: List<V>, top, parent: List<UndoOp<V>>, rest: List<List<UndoOp<V>>>): trail_rollback(trail_commit(MkTrailArray(xs, Cons(top, Cons(parent, rest))))) == trail_rollback(trail_rollback(MkTrailArray(xs, Cons(top, Cons(parent, rest))))) { cong_fn(|ys: List<V>| MkTrailArray(ys, rest), foldl_append(top, parent, trail_undo<V>, xs)) }
+theorem trail_commit_nested<V>(xs: List<V>, top, parent: List<UndoOp<V>>, rest: List<List<UndoOp<V>>>): trail_rollback(trail_commit(TrailArray::mk(xs, Cons(top, Cons(parent, rest))))) == trail_rollback(trail_rollback(TrailArray::mk(xs, Cons(top, Cons(parent, rest))))) { cong_fn(|ys: List<V>| TrailArray::mk(ys, rest), foldl_append(top, parent, trail_undo<V>, xs)) }

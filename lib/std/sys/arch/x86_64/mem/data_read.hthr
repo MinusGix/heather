@@ -338,7 +338,7 @@ fn indexed_word_cmp_bytes(cmp: IndexedWordCmp) → List<BitVec(8)> { mem_index_c
 
 theorem indexed_word_cmp_length(cmp: IndexedWordCmp): len(indexed_word_cmp_bytes(cmp)) == 4 { Refl() }
 
-fn indexed_cmp_address(cmp: IndexedWordCmp, g: Gprs) → BitVec(64) { indexed_address(MkIndexedWordLoad(cmp.reg, cmp.base, cmp.index), g) }
+fn indexed_cmp_address(cmp: IndexedWordCmp, g: Gprs) → BitVec(64) { indexed_address(IndexedWordLoad::mk(cmp.reg, cmp.base, cmp.index), g) }
 
 fn indexed_word_cmp_after<M>(cmp: IndexedWordCmp, word: BitVec(64), s: MachineState<M>) → MachineState<M> { s with { flags = word_cmp_flags(cmp.reg_left, word, read_gpr(cmp.reg, s.gprs)), rip = advance_rip(s.rip, 4) } }
 

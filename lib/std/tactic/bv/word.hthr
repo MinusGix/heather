@@ -124,30 +124,30 @@ namespace BvDecide {
 
     theorem add_read_cons(k: Nat, a, b: Bool, t, u: BitVec(k), c: Bool, ih: AddRead(k, t, u, BitVec::carry_majority(a, b, c))): AddRead(Succ(k), BCons(k, a, t), BCons(k, b, u), c) {
         let next = BitVec::carry_majority(a, b, c);
-        MkAnd(λ i => match i {
+        ⟨λ i => match i {
             Zero => λ h => Refl(),
             Succ(j) => λ h => trans(BitVec::bit_at(BitVec::add_bits(t, u, next), j), BitVec::sum_bit(BitVec::bit_at(t, j), BitVec::bit_at(u, j), carry_at(bit(k, t), bit(k, u), next, j)), BitVec::sum_bit(BitVec::bit_at(t, j), BitVec::bit_at(u, j), carry_at(bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, Succ(j))), ih.left(j, nat_lower_le(Succ(j), k, h)), map_eq(BitVec::sum_bit(BitVec::bit_at(t, j), BitVec::bit_at(u, j)), carry_at(bit(k, t), bit(k, u), next, j), carry_at(bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, Succ(j)), sym(carry_at(bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, Succ(j)), carry_at(bit(k, t), bit(k, u), next, j), carry_first(bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, j))))
-        }, trans(BitVec::carry_out(t, u, next), carry_at(bit(k, t), bit(k, u), next, k), carry_at(bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, Succ(k)), ih.right, sym(carry_at(bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, Succ(k)), carry_at(bit(k, t), bit(k, u), next, k), carry_first(bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, k))))
+        }, trans(BitVec::carry_out(t, u, next), carry_at(bit(k, t), bit(k, u), next, k), carry_at(bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, Succ(k)), ih.right, sym(carry_at(bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, Succ(k)), carry_at(bit(k, t), bit(k, u), next, k), carry_first(bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, k)))⟩
     }
 
     theorem sub_read_cons(k: Nat, a, b: Bool, t, u: BitVec(k), c: Bool, ih: SubRead(k, t, u, BitVec::borrow_next(a, b, c))): SubRead(Succ(k), BCons(k, a, t), BCons(k, b, u), c) {
         let next = BitVec::borrow_next(a, b, c);
-        MkAnd(λ i => match i {
+        ⟨λ i => match i {
             Zero => λ h => Refl(),
             Succ(j) => λ h => trans(BitVec::bit_at(BitVec::sub_bits(t, u, next), j), BitVec::sum_bit(BitVec::bit_at(t, j), BitVec::bit_at(u, j), carry_at(not_bit(k, t), bit(k, u), next, j)), BitVec::sum_bit(BitVec::bit_at(t, j), BitVec::bit_at(u, j), carry_at(not_bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, Succ(j))), ih.left(j, nat_lower_le(Succ(j), k, h)), map_eq(BitVec::sum_bit(BitVec::bit_at(t, j), BitVec::bit_at(u, j)), carry_at(not_bit(k, t), bit(k, u), next, j), carry_at(not_bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, Succ(j)), sym(carry_at(not_bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, Succ(j)), carry_at(not_bit(k, t), bit(k, u), next, j), carry_first(not_bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, j))))
-        }, trans(BitVec::borrow_out(t, u, next), carry_at(not_bit(k, t), bit(k, u), next, k), carry_at(not_bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, Succ(k)), ih.right, sym(carry_at(not_bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, Succ(k)), carry_at(not_bit(k, t), bit(k, u), next, k), carry_first(not_bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, k))))
+        }, trans(BitVec::borrow_out(t, u, next), carry_at(not_bit(k, t), bit(k, u), next, k), carry_at(not_bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, Succ(k)), ih.right, sym(carry_at(not_bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, Succ(k)), carry_at(not_bit(k, t), bit(k, u), next, k), carry_first(not_bit(Succ(k), BCons(k, a, t)), bit(Succ(k), BCons(k, b, u)), c, k)))⟩
     }
 
     theorem add_read(n: Nat, x, y: BitVec(n), c: Bool): AddRead(n, x, y, c) {
         match x generalizing (y, c) {
-            BNil => MkAnd(λ i h => false_elim(nat_succ_not_le_zero(i, h)), Refl()),
+            BNil => ⟨λ i h => false_elim(nat_succ_not_le_zero(i, h)), Refl()⟩,
             BCons(k, a, t) with (ih) => J(|v: BitVec(Succ(k)), e: BCons(k, BitVec::head_bit(y), BitVec::tail_bits(y)) == v| AddRead(Succ(k), BCons(k, a, t), v, c), add_read_cons(k, a, BitVec::head_bit(y), t, BitVec::tail_bits(y), c, ih(BitVec::tail_bits(y), BitVec::carry_majority(a, BitVec::head_bit(y), c))), BitVec::cons_head_tail(y))
         }
     }
 
     theorem sub_read(n: Nat, x, y: BitVec(n), c: Bool): SubRead(n, x, y, c) {
         match x generalizing (y, c) {
-            BNil => MkAnd(λ i h => false_elim(nat_succ_not_le_zero(i, h)), Refl()),
+            BNil => ⟨λ i h => false_elim(nat_succ_not_le_zero(i, h)), Refl()⟩,
             BCons(k, a, t) with (ih) => J(|v: BitVec(Succ(k)), e: BCons(k, BitVec::head_bit(y), BitVec::tail_bits(y)) == v| SubRead(Succ(k), BCons(k, a, t), v, c), sub_read_cons(k, a, BitVec::head_bit(y), t, BitVec::tail_bits(y), c, ih(BitVec::tail_bits(y), BitVec::borrow_next(a, BitVec::head_bit(y), c))), BitVec::cons_head_tail(y))
         }
     }

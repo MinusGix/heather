@@ -28,7 +28,7 @@ in 461,198 steps. So the count is re-evaluated roughly ten times when it
 reaches `round_h` as an unevaluated argument: `round_h`, `nearest_h`,
 `near_at`, `mid_h`, `down`, `up`, `e_of` and `m_of` each mention `h`, and
 each use appears to force it anew rather than once. The same holds for a
-`DivMod` field (`match d { MkDivMod(q, r) => round_signed(…, q, …) }`:
+`DivMod` field (`match d { DivMod::mk(q, r) => round_signed(…, q, …) }`:
 773,874 steps) and for `Finite::div` at binary32, whose quotient is also an
 unreduced `Rat` (`2^45 / (3 · 2^45)` for `1/3`), and whose `rat_h` and
 `rat_st` each run the long division.

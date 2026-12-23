@@ -14,11 +14,11 @@ fn EdgesValid(n: Nat, es: List<UEdge>) → Sort { Pi(|e: UEdge| Mem(e, es) → U
 
 fn UEdgeLe(a, b: UEdge) → Sort { a.weight <= b.weight }
 
-inst fn uedge_dec → DecidableRel<UEdge>(UEdgeLe) { MkDecidableRel(|a: _, b: _| le_decb(a.weight, b.weight)) }
+inst fn uedge_dec → DecidableRel<UEdge>(UEdgeLe) { DecidableRel::mk(|a: _, b: _| le_decb(a.weight, b.weight)) }
 
-inst fn uedge_total → Total<UEdge>(UEdgeLe) { MkTotal(|a: _, b: _| le_total(a.weight, b.weight)) }
+inst fn uedge_total → Total<UEdge>(UEdgeLe) { Total::mk(|a: _, b: _| le_total(a.weight, b.weight)) }
 
-inst fn uedge_preorder → Preorder<UEdge>(UEdgeLe) { MkPreorder(|a: _| le_refl(a.weight), |a: _, b: _, c: _| le_trans(a.weight, b.weight, c.weight)) }
+inst fn uedge_preorder → Preorder<UEdge>(UEdgeLe) { Preorder::mk(|a: _| le_refl(a.weight), |a: _, b: _, c: _| le_trans(a.weight, b.weight, c.weight)) }
 
 fn edges_weight(es: List<UEdge>) → Nat {
     match es {
@@ -49,16 +49,16 @@ fn UReach(f: List<UEdge>, a, b: Nat) → Sort { Star<Nat>(UStep(f), a, b) }
 
 theorem ureach_refl(f: List<UEdge>, a: Nat): UReach(f, a, a) { Star::refl<Nat>(UStep(f), a) }
 
-theorem ureach_edge_fwd(f: List<UEdge>, e: UEdge, m: Mem(e, f)): UReach(f, e.u, e.v) { Star::one<Nat>(UStep(f), e.u, e.v, MkExists(e, MkAnd(m, Inl(MkAnd(rel_self(e.u), rel_self(e.v)))))) }
+theorem ureach_edge_fwd(f: List<UEdge>, e: UEdge, m: Mem(e, f)): UReach(f, e.u, e.v) { Star::one<Nat>(UStep(f), e.u, e.v, ⟨e, m, Inl(⟨rel_self(e.u), rel_self(e.v)⟩)⟩) }
 
-theorem ureach_edge_bwd(f: List<UEdge>, e: UEdge, m: Mem(e, f)): UReach(f, e.v, e.u) { Star::one<Nat>(UStep(f), e.v, e.u, MkExists(e, MkAnd(m, Inr(MkAnd(rel_self(e.v), rel_self(e.u)))))) }
+theorem ureach_edge_bwd(f: List<UEdge>, e: UEdge, m: Mem(e, f)): UReach(f, e.v, e.u) { Star::one<Nat>(UStep(f), e.v, e.u, ⟨e, m, Inr(⟨rel_self(e.v), rel_self(e.u)⟩)⟩) }
 
 theorem ustep_sym(f: List<UEdge>, a, b: Nat, s: UStep(f, a, b)): UStep(f, b, a) {
     let h: Or<And<s.witness.u == b, s.witness.v == a>, And<s.witness.v == b, s.witness.u == a>> := match s.proof.right {
         Inl(p) => Inr(and_swap(p)),
         Inr(p) => Inl(and_swap(p)),
     };
-    MkExists(s.witness, MkAnd(s.proof.left, h))
+    ⟨s.witness, s.proof.left, h⟩
 }
 
 theorem ureach_trans(f: List<UEdge>, a, b, c: Nat, r: UReach(f, a, b), s: UReach(f, b, c)): UReach(f, a, c) { Star::trans<Nat>(UStep(f), a, b, c, r, s) }
@@ -67,7 +67,7 @@ theorem ureach_sym(f: List<UEdge>, a, b: Nat, r: UReach(f, a, b)): UReach(f, b, 
 
 fn EdgeSubset(f, g: List<UEdge>) → Sort { Pi(|e: UEdge| Mem(e, f) → Mem(e, g)) }
 
-theorem ureach_mono(f, g: List<UEdge>, sub: EdgeSubset(f, g), a, b: Nat, r: UReach(f, a, b)): UReach(g, a, b) { Star::monotone<Nat>(UStep(f), UStep(g), |i: _, j: _, s: _| MkExists(s.witness, MkAnd(sub(s.witness, s.proof.left), s.proof.right)), a, b, r) }
+theorem ureach_mono(f, g: List<UEdge>, sub: EdgeSubset(f, g), a, b: Nat, r: UReach(f, a, b)): UReach(g, a, b) { Star::monotone<Nat>(UStep(f), UStep(g), |i: _, j: _, s: _| ⟨s.witness, sub(s.witness, s.proof.left), s.proof.right⟩, a, b, r) }
 
 fn IsForest(f: List<UEdge>) → Sort {
     match f {
@@ -100,7 +100,7 @@ fn kselect(n: Nat, e: UEdge, f: List<UEdge>) → KChoice(n, e, f) {
             Inr(no) => Inr(|h: UEdgeValid(n, e)| false_elim<klabels(f, e.u) == klabels(f, e.v)>(no(h.right))),
             Inl(hv) => match eq_dec(klabels(f, e.u), klabels(f, e.v)) {
                 Inl(eq) => Inr(|h: UEdgeValid(n, e)| eq),
-                Inr(ne) => Inl(MkAnd<UEdgeValid(n, e), KNew(e, f)>(MkAnd(hu, hv), ne)),
+                Inr(ne) => Inl(And::mk<UEdgeValid(n, e), KNew(e, f)>(⟨hu, hv⟩, ne)),
             },
         },
     }
@@ -149,7 +149,7 @@ fn kruskal_index(n: Nat, f: List<UEdge>) → UnionFind { kfold(uf_new(n), kruska
 
 fn kruskal_with_uf(n: Nat, es: List<UEdge>) → Pair<List<UEdge>, UnionFind> {
     let f := kruskal(n, es);
-    MkPair(f, kruskal_index(n, f))
+    (f, kruskal_index(n, f))
 }
 
 theorem kmerge_self(u: Nat, b: Bool): choose(b, u, u) == u {
@@ -202,7 +202,7 @@ theorem klabel_path(f: List<UEdge>): Pi(|x: Nat| UReach(f, x, klabels(f, x))) {
     }
 }
 
-theorem kruskal_bridge(f: List<UEdge>, a, b: Nat): Iff<klabels(f, a) == klabels(f, b), UReach(f, a, b)> { MkIff(|h: _| ureach_trans(f, a, klabels(f, b), b, j(h, |z: _, _: _| UReach(f, a, z), klabel_path(f, a)), ureach_sym(f, b, klabels(f, b), klabel_path(f, b))), klabels_reach(f, a, b)) }
+theorem kruskal_bridge(f: List<UEdge>, a, b: Nat): Iff<klabels(f, a) == klabels(f, b), UReach(f, a, b)> { Iff::mk(|h: _| ureach_trans(f, a, klabels(f, b), b, j(h, |z: _, _: _| UReach(f, a, z), klabel_path(f, a)), ureach_sym(f, b, klabels(f, b), klabel_path(f, b))), klabels_reach(f, a, b)) }
 
 fn KIncluded(n: Nat, es, f: List<UEdge>) → Sort { Pi(|e: UEdge| Mem(e, es) → UEdgeValid(n, e) → klabels(f, e.u) == klabels(f, e.v)) }
 
@@ -243,20 +243,20 @@ theorem kruskal_step_inv(n: Nat, all, t, f: List<UEdge>, e: UEdge, m: Mem(e, all
     match d {
         Inl(h) => {
             let g := Cons(e, f);
-            let p := ih(g, kcons_mem(e, f, all, m, sf), kcons_valid(n, e, f, h.left, vf), MkAnd<¬UReach(f, e.u, e.v), IsForest(f)>(|r: _| h.right(klabels_reach(f, e.u, e.v, r)), ac));
+            let p := ih(g, kcons_mem(e, f, all, m, sf), kcons_valid(n, e, f, h.left, vf), And::mk<¬UReach(f, e.u, e.v), IsForest(f)>(|r: _| h.right(klabels_reach(f, e.u, e.v, r)), ac));
             let out := kruskal_scan(n, t, g);
-            MkScanInv(p.subset, p.valid, p.forest, |a: _, b: _, q: _| p.keep(a, b, cong(kmerge(klabels(f, e.u), klabels(f, e.v)), klabels(f, a), klabels(f, b), q)), kcons_cover(n, e, t, out, |v: _| p.keep(e.u, e.v, klabels_edge(g, e, mem_head(e, f))), p.cover))
+            ScanInv::mk(p.subset, p.valid, p.forest, |a: _, b: _, q: _| p.keep(a, b, cong(kmerge(klabels(f, e.u), klabels(f, e.v)), klabels(f, a), klabels(f, b), q)), kcons_cover(n, e, t, out, |v: _| p.keep(e.u, e.v, klabels_edge(g, e, mem_head(e, f))), p.cover))
         },
         Inr(h) => {
             let p := ih(f, sf, vf, ac);
-            MkScanInv(p.subset, p.valid, p.forest, p.keep, kcons_cover(n, e, t, kruskal_scan(n, t, f), |v: _| p.keep(e.u, e.v, h(v)), p.cover))
+            ScanInv::mk(p.subset, p.valid, p.forest, p.keep, kcons_cover(n, e, t, kruskal_scan(n, t, f), |v: _| p.keep(e.u, e.v, h(v)), p.cover))
         },
     }
 }
 
 theorem kruskal_scan_inv(n: Nat, all, es: List<UEdge>): EdgeSubset(es, all) → Pi(|f: List<UEdge>| KScanGoal(n, all, es, f)) {
     match es {
-        Nil => |s: _, f: _, sf: _, vf: _, ac: _| MkScanInv(sf, vf, ac, |a: _, b: _, p: _| p, |e: _, m: _, v: _| false_elim(m)),
+        Nil => |s: _, f: _, sf: _, vf: _, ac: _| ScanInv::mk(sf, vf, ac, |a: _, b: _, p: _| p, |e: _, m: _, v: _| false_elim(m)),
         Cons(e, t) with (ih) => |s: _, f: _, sf: _, vf: _, ac: _| kruskal_step_inv(n, all, t, f, e, s(e, mem_head(e, t)), sf, vf, ac, ih(|a: _, m: _| s(a, mem_cons(a, e, t, m))), kselect(n, e, f)),
     }
 }
@@ -286,13 +286,13 @@ theorem kruskal_spans(n: Nat, es: List<UEdge>, valid: EdgesValid(n, es)): Spans(
             Inr(h) => j(h.right, |b: _, _: _| klabels(f, x) == klabels(f, b), j(h.left, |a: _, _: _| klabels(f, a) == klabels(f, e.u), sym(klabels(f, e.u), klabels(f, e.v), eq))),
         }
     };
-    let both_ways: Pi(|a, b: Nat| Iff<UReach(es, a, b), UReach(f, a, b)>) := |a: _, b: _| MkIff(|r: _| kruskal_bridge(f, a, b).mp(Star::invariant<Nat>(UStep(es), |x: _| klabels(f, a) == klabels(f, x), |x: _, y: _, h: _, s: _| trans(klabels(f, a), klabels(f, x), klabels(f, y), h, lift(x, y, s)), a, b, Refl(), r)), ureach_mono(f, es, p.subset, a, b));
-    MkAnd(p.subset, both_ways)
+    let both_ways: Pi(|a, b: Nat| Iff<UReach(es, a, b), UReach(f, a, b)>) := |a: _, b: _| Iff::mk(|r: _| kruskal_bridge(f, a, b).mp(Star::invariant<Nat>(UStep(es), |x: _| klabels(f, a) == klabels(f, x), |x: _, y: _, h: _, s: _| trans(klabels(f, a), klabels(f, x), klabels(f, y), h, lift(x, y, s)), a, b, Refl(), r)), ureach_mono(f, es, p.subset, a, b));
+    ⟨p.subset, both_ways⟩
 }
 
-theorem kruskal_triangle: kruskal(3, [MkUEdge(0, 2, 4), MkUEdge(1, 2, 2), MkUEdge(0, 1, 1)]) == [MkUEdge(1, 2, 2), MkUEdge(0, 1, 1)] = Refl();
+theorem kruskal_triangle: kruskal(3, [UEdge::mk(0, 2, 4), UEdge::mk(1, 2, 2), UEdge::mk(0, 1, 1)]) == [UEdge::mk(1, 2, 2), UEdge::mk(0, 1, 1)] = Refl();
 
-theorem kruskal_bad_endpoint: kruskal(2, [MkUEdge(2, 1, 0), MkUEdge(0, 0, 0)]) == Nil<UEdge> = Refl();
+theorem kruskal_bad_endpoint: kruskal(2, [UEdge::mk(2, 1, 0), UEdge::mk(0, 0, 0)]) == Nil<UEdge> = Refl();
 
 theorem kindex_choose(s, t: UnionFind, b: Bool, h: s.n == t.n): choose(b, s, t).n == s.n {
     match b {
@@ -359,10 +359,10 @@ theorem kmerge_cases(x, y, u, v: Nat, a, b: Bool): (a == true → x == v) → (b
     match a {
         true => match b {
             true => |p: _, q: _, eq: _| Inl(trans(x, v, y, p(Refl()), sym(y, v, q(Refl())))),
-            false => |p: _, q: _, eq: _| Inr(Inl(MkAnd(p(Refl()), sym(u, y, eq)))),
+            false => |p: _, q: _, eq: _| Inr(Inl(⟨p(Refl()), sym(u, y, eq)⟩)),
         },
         false => match b {
-            true => |p: _, q: _, eq: _| Inr(Inr(MkAnd(q(Refl()), eq))),
+            true => |p: _, q: _, eq: _| Inr(Inr(⟨q(Refl()), eq⟩)),
             false => |p: _, q: _, eq: _| Inl(eq),
         },
     }
@@ -385,15 +385,15 @@ theorem kcross_link(x, y, u, v: Nat, h: KCross(x, y, u, v), eq: u == v): x == y 
 
 theorem kcross_flip(x, y, u, v: Nat, h: KCross(x, y, u, v)): KCross(u, v, x, y) {
     match h {
-        Inl(p) => Inl(MkAnd(sym(y, u, p.right), sym(x, v, p.left))),
-        Inr(p) => Inr(MkAnd(sym(y, v, p.left), sym(x, u, p.right))),
+        Inl(p) => Inl(⟨sym(y, u, p.right), sym(x, v, p.left)⟩),
+        Inr(p) => Inr(⟨sym(y, v, p.left), sym(x, u, p.right)⟩),
     }
 }
 
 theorem kcross_lift(f, g: List<UEdge>, a, b, u, v: Nat, keep: KPreserved(f, g), h: KCross(klabels(f, a), klabels(f, b), klabels(f, u), klabels(f, v)), eq: klabels(g, u) == klabels(g, v)): klabels(g, a) == klabels(g, b) {
     let cross: KCross(klabels(g, a), klabels(g, b), klabels(g, u), klabels(g, v)) := match h {
-        Inl(p) => Inl(MkAnd(keep(a, v, p.left), keep(b, u, p.right))),
-        Inr(p) => Inr(MkAnd(keep(b, v, p.left), keep(a, u, p.right))),
+        Inl(p) => Inl(⟨keep(a, v, p.left), keep(b, u, p.right)⟩),
+        Inr(p) => Inr(⟨keep(b, v, p.left), keep(a, u, p.right)⟩),
     };
     kcross_link(klabels(g, a), klabels(g, b), klabels(g, u), klabels(g, v), cross, eq)
 }
@@ -437,7 +437,7 @@ theorem kreplace_head(f, t: List<UEdge>, e, d: UEdge, ne: KNew(e, append(t, f)),
     let keep := kpreserve_insert(t, f, e);
     let joined := klabels_edge(g, e, mem_append_r(e, t, Cons(e, f), mem_head(e, f)));
     let eq := kcross_lift(s, g, d.u, d.v, e.u, e.v, keep, other, joined);
-    MkKReplacement(d, t, picks_head(d, t), new, kpreserve_merge(s, g, d, keep, eq))
+    KReplacement::mk(d, t, picks_head(d, t), new, kpreserve_merge(s, g, d, keep, eq))
 }
 
 theorem kreplace_edge(f, r: List<UEdge>, e: UEdge, ne: KNew(e, f)): klabels(append(r, f), e.u) == klabels(append(r, f), e.v) → KReplacement(f, r, e) {
@@ -447,7 +447,7 @@ theorem kreplace_edge(f, r: List<UEdge>, e: UEdge, ne: KNew(e, f)): klabels(appe
             Inr(no) => kreplace_head(f, t, e, d, no, h),
             Inl(eq) => {
                 let p := ih(eq);
-                MkKReplacement(p.edge, Cons(d, p.rest), picks_later(p.edge, d, t, p.rest, p.pick), p.crosses, kpreserve_cons(append(t, f), append(p.rest, Cons(e, f)), d, p.keep))
+                KReplacement::mk(p.edge, Cons(d, p.rest), picks_later(p.edge, d, t, p.rest, p.pick), p.crosses, kpreserve_cons(append(t, f), append(p.rest, Cons(e, f)), d, p.keep))
             },
         },
     }
@@ -462,8 +462,8 @@ theorem kreplace_subset(all, f, r: List<UEdge>, e: UEdge, me: Mem(e, all), s: Ed
 }
 
 theorem kreplace_spans(all, f, g: List<UEdge>, span: Spans(all, f), sub: EdgeSubset(g, all), keep: KPreserved(f, g)): Spans(all, g) {
-    let h: Pi(|a, b: Nat| Iff<UReach(all, a, b), UReach(g, a, b)>) := |a: _, b: _| MkIff(|r: _| kruskal_bridge(g, a, b).mp(keep(a, b, klabels_reach(f, a, b, span.right(a, b).mp(r)))), ureach_mono(g, all, sub, a, b));
-    MkAnd(sub, h)
+    let h: Pi(|a, b: Nat| Iff<UReach(all, a, b), UReach(g, a, b)>) := |a: _, b: _| Iff::mk(|r: _| kruskal_bridge(g, a, b).mp(keep(a, b, klabels_reach(f, a, b, span.right(a, b).mp(r)))), ureach_mono(g, all, sub, a, b));
+    ⟨sub, h⟩
 }
 
 theorem forest_cut_exchange(all: List<UEdge>): KCutExchange(all) {
@@ -473,7 +473,7 @@ theorem forest_cut_exchange(all: List<UEdge>): KCutExchange(all) {
         let p := kreplace_edge(f, r, e, ne, klabels_reach(s, e.u, e.v, path));
         let m := comp.left(p.edge, mem_append_l(p.edge, r, f, picks_mem(p.edge, r, p.rest, p.pick)));
         let sub := kreplace_subset(all, f, r, e, me, comp.left, p);
-        MkKExchange(p.edge, p.rest, p.pick, m, p.crosses, kreplace_spans(all, s, append(p.rest, Cons(e, f)), comp, sub, p.keep))
+        KExchange::mk(p.edge, p.rest, p.pick, m, p.crosses, kreplace_spans(all, s, append(p.rest, Cons(e, f)), comp, sub, p.keep))
     }
 }
 
@@ -554,7 +554,7 @@ theorem knodes_bound(n, x: Nat): Mem(x, knodes(n)) → x < n {
 theorem knodes_distinct(n: Nat): NoDup(knodes(n)) {
     match n {
         Zero => Triv,
-        Succ(k) with (ih) => MkPair(|m: Mem(k, knodes(k))| lt_irrefl(k, knodes_bound(k, k, m)), ih),
+        Succ(k) with (ih) => (|m: Mem(k, knodes(k))| lt_irrefl(k, knodes_bound(k, k, m)), ih),
     }
 }
 
@@ -597,7 +597,7 @@ theorem kcount_step(a, b, c, n: Nat, h: a + b == n, p: b == Succ(c)): Succ(a) + 
 
 theorem kcomponents(n: Nat, f: List<UEdge>): EdgesValid(n, f) → IsForest(f) → KComponents(n, f) {
     match f {
-        Nil => |valid: _, ac: _| MkKComponents(knodes(n), knodes_distinct(n), knodes_complete(n), knodes_bound(n), |x: _, m: _| Refl(), trans(0 + len(knodes(n)), len(knodes(n)), n, add_left_zero(len(knodes(n))), knodes_len(n))),
+        Nil => |valid: _, ac: _| KComponents::mk(knodes(n), knodes_distinct(n), knodes_complete(n), knodes_bound(n), |x: _, m: _| Refl(), trans(0 + len(knodes(n)), len(knodes(n)), n, add_left_zero(len(knodes(n))), knodes_len(n))),
         Cons(e, t) with (ih) => |valid: _, ac: _| {
             let ev := valid(e, mem_head(e, t));
             let old := ih(|x: _, m: _| valid(x, mem_cons(x, e, t, m)), ac.right);
@@ -612,7 +612,7 @@ theorem kcomponents(n: Nat, f: List<UEdge>): EdgesValid(n, f) → IsForest(f) �
                 let no: ¬(x == v) := |h: _| d.fst(mem_move(x, v, r, h, m));
                 trans(kmerge(u, v, klabels(t, x)), kmerge(u, v, x), x, cong(kmerge(u, v), klabels(t, x), x, old.fixed(x, back(x, m))), kfixed_label(u, v, x, no, same(x, v), same_sound(x, v)))
             };
-            MkKComponents(r, d.snd, |x: _, h: _| kkeep_label(old.roots, r, u, v, klabels(t, x), p.proof, old.cover(e.u, ev.left), ne, old.cover(x, h), same(klabels(t, x), v), ne_of_same(klabels(t, x), v)), |x: _, m: _| old.bound(x, back(x, m)), fixed, kcount_step(len(t), len(old.roots), len(r), n, old.count, picks_len(v, old.roots, r, p.proof)))
+            KComponents::mk(r, d.snd, |x: _, h: _| kkeep_label(old.roots, r, u, v, klabels(t, x), p.proof, old.cover(e.u, ev.left), ne, old.cover(x, h), same(klabels(t, x), v), ne_of_same(klabels(t, x), v)), |x: _, m: _| old.bound(x, back(x, m)), fixed, kcount_step(len(t), len(old.roots), len(r), n, old.count, picks_len(v, old.roots, r, p.proof)))
         },
     }
 }

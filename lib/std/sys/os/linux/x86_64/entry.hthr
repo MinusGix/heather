@@ -32,7 +32,7 @@ struct LinuxExitRequest<M>(state: MachineState<M>, result: BitVec(64)) {
     status: read_gpr(Rdi, state.gprs) = result,
 }
 
-theorem linux_exit_request<M>(before: MachineState<M>): LinuxExitRequest<M>(linux_exit_state(before), read_gpr(Rax, before.gprs)) { MkLinuxExitRequest(Refl(), Refl()) }
+theorem linux_exit_request<M>(before: MachineState<M>): LinuxExitRequest<M>(linux_exit_state(before), read_gpr(Rax, before.gprs)) { LinuxExitRequest::mk(Refl(), Refl()) }
 
 // Composition stops immediately before the OS transfer, with every ordinary
 // instruction covered by the existing ExecuteBlock relation.

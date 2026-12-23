@@ -14,7 +14,7 @@ fn is_pi(h: Head) → Bool {
     }
 }
 
-fn view_result(ty: Nat, h: Head) → Tac<StatementView> { Pure(MkStatementView(Nil, ty, h)) }
+fn view_result(ty: Nat, h: Head) → Tac<StatementView> { Pure(StatementView::mk(Nil, ty, h)) }
 
 fn statement_view(limit, ty: Nat) → Tac<StatementView> {
     match limit generalizing (ty) {
@@ -47,7 +47,7 @@ fn prepare_proofs(es: List<Expr>) → Tac<List<TypedProof>> {
         Nil => Pure(Nil<TypedProof>),
         Cons(e, t) with (ih) => Ask<List<TypedProof>>(Infer(e), |o: Option<Nat>| match o {
             None => fail<List<TypedProof>>(InvalidProof),
-            Some(ty) => bind(ih, |more: List<TypedProof>| Pure(Cons(MkTypedProof(e, ty), more))),
+            Some(ty) => bind(ih, |more: List<TypedProof>| Pure(Cons(TypedProof::mk(e, ty), more))),
         }),
     }
 }
@@ -102,7 +102,7 @@ fn under_inputs(limit: Nat, g: GoalInfo, inputs: List<LocalInfo>, leaf: GoalInfo
             true => Ask<Expr>(OpenBinder(g.target), |reply: Option<Opened>| match reply {
                 None => fail<Expr>(CannotOpen),
                 Some(o) => {
-                    let focus := MkGoalInfo(o.body, Cons(o.local, g.locals));
+                    let focus := GoalInfo::mk(o.body, Cons(o.local, g.locals));
                     bind(ih(focus, Cons(o.local, inputs)), |p: Expr| Pure(LamExpr(o.local.id, p)))
                 },
             }),
@@ -122,7 +122,7 @@ fn record_ctor(w: Nat) → Tac<RecordCtor> {
             Cons(_, _) => fail<RecordCtor>(NotRecord),
             Nil => match ci.ctor {
                 None => fail<RecordCtor>(MissingConstructor),
-                Some(c) => Pure(MkRecordCtor(Hd(c), ci.fields)),
+                Some(c) => Pure(RecordCtor::mk(Hd(c), ci.fields)),
             },
         },
     })
@@ -133,7 +133,7 @@ fn supply_fields(fs: List<FieldInfo>, ctor: Expr, locals: List<LocalInfo>, field
         Nil => Pure(ctor),
         Cons(f, t) with (ih) => match f.ty {
             None => fail<Expr>(DependentField),
-            Some(ty) => bind(field(MkGoalInfo(ty, locals)), |p: Expr| ih(App(ctor, p))),
+            Some(ty) => bind(field(GoalInfo::mk(ty, locals)), |p: Expr| ih(App(ctor, p))),
         },
     }
 }
@@ -159,7 +159,7 @@ fn introduce_witness(w: Nat, x: Expr, g: GoalInfo, exists_name: Nat, more: GoalI
         None => fail<Expr>(ExpectedExists),
         Some(pred) => bind(record_ctor(w), |c: RecordCtor| Ask<Expr>(AsType(App(Hd(pred), x)), |o: Option<Nat>| match o {
             None => fail<Expr>(InvalidType),
-            Some(t) => bind(more(MkGoalInfo(t, g.locals)), |p: Expr| Pure(App(App(c.term, x), p))),
+            Some(t) => bind(more(GoalInfo::mk(t, g.locals)), |p: Expr| Pure(App(App(c.term, x), p))),
         })),
     })
 }

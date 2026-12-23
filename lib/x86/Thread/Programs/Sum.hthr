@@ -55,7 +55,7 @@ namespace Sum {
     // What `sum` may assume.
     record Given(own: Rights, v: View) {
         call: Called(own, v),
-        reads: Rights::Reads(own, MkRange(v.gpr.rdi, 8 * count(v)))
+        reads: Rights::Reads(own, Range::mk(v.gpr.rdi, 8 * count(v)))
     }
 
     // What it owes.
@@ -90,7 +90,7 @@ namespace Sum {
             (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Done(returned = HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl()), result = map_eq(|i: Nat| total(v.mem, v.gpr.rdi, i), _, _, all), memory = Refl()))))
         }, |more| {
             have inside: Lt(i, n) = turns_left(i, k, n, left, |e| Compare::unequal(bv(i, 64), v.gpr.rsi, more, chain(map_eq(|j: Nat| bv(j, 64), _, _, e), BitVec::ofNat_toNat(v.gpr.rsi))));
-            have reads: Rights::Reads(own, MkRange(here, 8)) = eq_subst_r(|a: Linear| Rights::Reads(own, MkRange(a, 8)), flip(place(v.gpr.rdi, i)), |a, at| g.reads(a, Range::part(v.gpr.rdi, 8 * n, 8 * i, 8, eight_parts(i, n, inside), a, at)));
+            have reads: Rights::Reads(own, Range::mk(here, 8)) = eq_subst_r(|a: Linear| Rights::Reads(own, Range::mk(a, 8)), flip(place(v.gpr.rdi, i)), |a, at| g.reads(a, Range::part(v.gpr.rdi, 8 * n, 8 * i, 8, eight_parts(i, n, inside), a, at)));
             (Rights::reading(here, 8, reads), Eventually::Around::turned(k - 1, turn_down(i, k, n, left, inside), Added(i = Succ(i), flags = _, left = turn_kept(i, k, n, left, inside), at = head_at(v, base, Bits::count_up(i), map_eq(|a: Linear| total(v.mem, v.gpr.rdi, i) + Bytewise::word(v.mem, 64, 8, a), _, _, place(v.gpr.rdi, i))))))
         }))
     }
@@ -105,13 +105,13 @@ namespace Sum {
 
 namespace Sum {
     // The total depends only on the bytes of the array.
-    theorem total_same(m, m': Bytewise, p: Linear, n: Nat, h: Bytewise::Agree(m, m', MkRange(p, 8 * n))): total(m, p, n) == total(m', p, n) {
+    theorem total_same(m, m': Bytewise, p: Linear, n: Nat, h: Bytewise::Agree(m, m', Range::mk(p, 8 * n))): total(m, p, n) == total(m', p, n) {
         match n generalizing (h) {
             Zero => Refl(),
             Succ(i) => {
                 let here = p + bv(8 * i, 64);
                 have word: Bytewise::word(m, 64, 8, here) == Bytewise::word(m', 64, 8, here) = Bytewise::same_word(m, m', 64, 8, here, |a, at| h(a, Range::part(p, 8 * Succ(i), 8 * i, 8, eight_parts(i, Succ(i), next_above(i)), a, at)));
-                have before: Bytewise::Agree(m, m', MkRange(p, 8 * i)) = |a, at| h(a, le_trans(Succ(Bits::toNat(a - p)), 8 * i, 8 * Succ(i), at, eight_more(i)));
+                have before: Bytewise::Agree(m, m', Range::mk(p, 8 * i)) = |a, at| h(a, le_trans(Succ(Bits::toNat(a - p)), 8 * i, 8 * Succ(i), at, eight_more(i)));
                 chain(map_eq(|t: Bits(64)| t + Bytewise::word(m, 64, 8, here), _, _, total_same(m, m', p, i, before)), map_eq(|x: Bits(64)| total(m', p, i) + x, _, _, word))
             }
         }

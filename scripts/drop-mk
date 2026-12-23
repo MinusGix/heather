@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Rewrite `MkThing` to `Thing::mk`, the name of a struct's constructor.
+
+Heather used to call it `MkThing`. To bring along a branch from before the
+change, merge and run this over what it adds:
+
+    scripts/drop-mk lib             rewrite the .hthr files in there
+    scripts/drop-mk --check lib     only list what is left
+
+The library's `MkPair(a, b)` becomes `(a, b)`. In `.rs` files, only string literals change. `inductive T { MkT(…) }` becomes
+`inductive T { mk(…) }`. An `Mk` name that isn't that of a type stays.
+"""
+import os, re, sys
+
+NAME = re.compile(r"(?<![\w'])Mk([A-Z][\w']*(?:::[A-Z][\w']*)*)")
+RUST = re.compile(r'(?s)//[^\n]*|/\*.*?\*/|r(#*)"(.*?)"\1|"((?:[^"\\]|\\.)*)"|\'(?:[^\'\\]|\\.)\'')
+
+def bodies(text):
+    """Each `inductive`: its name and where its constructors begin."""
+    for m in re.finditer(r"\binductive\s+([\w:']+)", text):
+        i, depth = m.end(), 0
+        while i < len(text) and (text[i] != "{" or depth):
+            depth += (text[i] in "(<") - (text[i] == ")" or text[i] == ">" and text[i - 1] not in "-=")
+            i += 1
+        i, depth, starts, fresh = i + 1, 1, [], True
+        while i < len(text) and depth:
+            if text.startswith("//", i): i = text.find("\n", i) % (len(text) + 1); continue
+            if fresh and not text[i].isspace(): starts.append(i); fresh = False
+            depth += (text[i] in "([{") - (text[i] in ")]}")
+            if text[i] == "," and depth == 1: fresh = True
+            i += 1
+        yield m[1].split("::")[-1], starts
+
+def long(name):
+    """A type that is only ever declared as `Code::Set` needs all of that."""
+    return next(iter(types[name])) if len(types.get(name, ())) == 1 else name
+
+def rewrite(text, others):
+    own = {at: name for name, starts in bodies(text) for at in starts}
+    def put(m):
+        name = m[1]
+        if own.get(m.start()) == name: return "mk"
+        if m[0] in others or name not in types: left.add(m[0]); return m[0]
+        return f"{name if m.string[:m.start()].endswith('::') else long(name)}::mk"
+    return NAME.sub(put, text)
+
+def tuples(text):
+    """`MkPair(a, b)` is `(a, b)` when it has both parts."""
+    out, at = [], 0
+    for m in re.finditer(r"(?<![\w:@])(?:MkPair|Pair::mk)\(", text):
+        i, depth, commas = m.end(), 1, 0
+        while depth and i < len(text):
+            if text.startswith("//", i): i = text.index("\n", i)
+            depth += (text[i] in "([{⟨") - (text[i] in ")]}⟩")
+            commas += depth == 1 and text[i] == "," and not re.match(r",\s*\)", text[i:])
+            i += 1
+        if commas == 1 and not re.search(r"//.*$", text[text.rfind("\n", 0, m.start()) + 1:m.start()]):
+            out += [text[at:m.start()], "("]; at = m.end()
+    return "".join([*out, text[at:]])
+
+args = [a for a in sys.argv[1:] if a != "--check"]
+files = [p for a in args for p in ([a] if os.path.isfile(a) else
+    (os.path.join(d, f) for d, _, fs in os.walk(a) for f in fs if f.endswith((".hthr", ".htr", ".rs", ".md"))))]
+texts = {p: open(p).read() for p in files}
+known = [open(os.path.join(d, f)).read() for d, _, fs in os.walk("lib") for f in fs if f.endswith(".hthr")]
+types, others, left, changed = {"Squash": {"Squash"}}, set(), set(), 0
+for text in [*known, *texts.values()]:
+    for m in re.finditer(r"\b(?:struct|record|class|inductive)\s+([A-Z][\w']*(?:::[\w']+)*)", text): 
+        for name in {m[1], m[1].split("::")[-1]}: types.setdefault(name, set()).add(m[1])
+for text in texts.values():
+    for owner, starts in bodies(text):
+        for m in (NAME.match(text, i) for i in starts):
+            if m and m[1] != owner: others.add(m[0])
+for path, text in texts.items():
+    if path.endswith(".rs"):
+        new = RUST.sub(lambda m: rewrite(m[0], others) if '"' in m[0] and not m[0].startswith("/") else m[0], text)
+    else: new = rewrite(tuples(text) if re.search(r"^import std::", text, re.M) or "by-hand" in path else text, others)
+    if new != text:
+        changed += 1
+        if "--check" in sys.argv: print(path)
+        else: open(path, "w").write(new)
+print(f"{changed} files", f"left alone: {' '.join(sorted(left))}" if left else "")
+sys.exit("--check" in sys.argv and changed > 0)

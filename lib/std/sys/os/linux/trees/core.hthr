@@ -54,7 +54,7 @@ fn LinuxCmd::AsksSome(c: LinuxCmd<Nat>) → Sort {
 }
 
 // Linux's answers, and a positive size at every read.
-fn Contract::linux() → Contract(Events::linux()) { MkContract(λ c a => LinuxCmd::Answers(c, a), λ c => LinuxCmd::AsksSome(c)) }
+fn Contract::linux() → Contract(Events::linux()) { Contract::mk(λ c a => LinuxCmd::Answers(c, a), λ c => LinuxCmd::AsksSome(c)) }
 
 // Every answer is one Linux may give.
 fn Trace::LinuxValid<R>(tr: Trace<R>(Events::linux())) → Sort { Trace::Valid(Events::linux(), Contract::linux(), tr) }
@@ -201,7 +201,7 @@ fn Program::Implements<R>(p: Program<R>(Events::linux()), spec: Program<R>(Event
 theorem Program::implements_of_trees<R>(p: Program<R>(Events::linux()), spec: Program<R>(Events::linux_spec()), h: (n: Nat) → ITree::Implements(p.at(n), spec.at(n))): Program::Implements(p, spec) {
     λ tr(c: Converges<R>(Events::linux(), p.at, tr)) valid => {
         let both = h(c.n, tr, c.h, valid);
-        MkAnd(both.left, MkConverges(c.n, both.right))
+        ⟨both.left, Converges::mk(c.n, both.right)⟩
     }
 }
 
@@ -230,7 +230,7 @@ fn LinuxCmd::sized_answer(c: LinuxCmd<Unit>, max: Nat) → LinuxCmd::Resp(LinuxC
     }
 }
 
-fn EventMap::linux_sized(max: Nat) → EventMap(Events::linux_spec(), Events::linux()) { MkEventMap(λ c => LinuxCmd::sized(c, max), λ c b => LinuxCmd::sized_answer(c, max, b)) }
+fn EventMap::linux_sized(max: Nat) → EventMap(Events::linux_spec(), Events::linux()) { EventMap::mk(λ c => LinuxCmd::sized(c, max), λ c b => LinuxCmd::sized_answer(c, max, b)) }
 
 fn ITree::sized<R>(max: Nat, spec: ITree<R>(Events::linux_spec())) → ITree<R>(Events::linux()) { ITree::translate(Events::linux_spec(), Events::linux(), EventMap::linux_sized(max), spec) }
 
@@ -276,12 +276,12 @@ theorem LinuxCmd::sized_asks_some(c: LinuxCmd<Unit>, max: Nat, some: 0 < max): L
 theorem ITree::implements_sized_vis<R>(max: Nat, some: 0 < max, c: LinuxCmd<Unit>, k: LinuxCmd::Resp(c) → ITree<R>(Events::linux_spec()), ih: (b: LinuxCmd::Resp(LinuxCmd::sized(c, max))) → ITree::Implements(ITree::sized(max, k(LinuxCmd::sized_answer(c, max, b))), k(LinuxCmd::sized_answer(c, max, b))), tr: Trace<R>(Events::linux()), w: VisTrace<R>(Events::linux(), LinuxCmd::sized(c, max), tr, λ b rest => IsTrace(Events::linux(), ITree::sized(max, k(LinuxCmd::sized_answer(c, max, b))), rest)), valid: Trace::LinuxValid(tr)): And<Trace::AsksSome(tr), IsTrace(Events::linux_spec(), Linux::vis(Events::linux_spec(), c, k), Trace::forget(tr))> {
     let goal = λ(y: Trace<R>(Events::linux())) => And<Trace::AsksSome(y), IsTrace(Events::linux_spec(), Linux::vis(Events::linux_spec(), c, k), Trace::forget(y))>;
     match w {
-        Prefix(e) => tree_subst(tree_flip(e), λ y q => goal(y), MkAnd(Triv, Prefix(Refl()))),
-        TracePending(e) => tree_subst(tree_flip(e), λ y q => goal(y), MkAnd(LinuxCmd::sized_asks_some(c, max, some), TracePending(LinuxCmd::sized_forget_call<R>(c, max)))),
+        Prefix(e) => tree_subst(tree_flip(e), λ y q => goal(y), ⟨Triv, Prefix(Refl())⟩),
+        TracePending(e) => tree_subst(tree_flip(e), λ y q => goal(y), ⟨LinuxCmd::sized_asks_some(c, max, some), TracePending(LinuxCmd::sized_forget_call<R>(c, max))⟩),
         Answered(b, rest, e, sub) => {
             let moved: Trace::LinuxValid<R>(Linux::answered<R>(Events::linux(), LinuxCmd::sized(c, max), b, rest)) = tree_subst(e, λ y q => Trace::LinuxValid(y), valid);
             let after = ih(b, rest, sub, moved.right);
-            tree_subst(tree_flip(e), λ y q => goal(y), MkAnd(MkAnd(LinuxCmd::sized_asks_some(c, max, some), after.left), Linux::vis_answered(Events::linux_spec(), c, k, Trace::forget(Linux::answered(Events::linux(), LinuxCmd::sized(c, max), b, rest)), LinuxCmd::sized_answer(c, max, b), Trace::forget(rest), LinuxCmd::sized_forget_answer<R>(c, max, b, rest), after.right)))
+            tree_subst(tree_flip(e), λ y q => goal(y), ⟨⟨LinuxCmd::sized_asks_some(c, max, some), after.left⟩, Linux::vis_answered(Events::linux_spec(), c, k, Trace::forget(Linux::answered(Events::linux(), LinuxCmd::sized(c, max), b, rest)), LinuxCmd::sized_answer(c, max, b), Trace::forget(rest), LinuxCmd::sized_forget_answer<R>(c, max, b, rest), after.right)⟩)
         },
     }
 }
@@ -289,12 +289,12 @@ theorem ITree::implements_sized_vis<R>(max: Nat, some: 0 < max, c: LinuxCmd<Unit
 theorem ITree::implements_sized<R>(max: Nat, some: 0 < max, spec: ITree<R>(Events::linux_spec())): ITree::Implements(ITree::sized(max, spec), spec) {
     match spec {
         Ret(r) => λ tr(w: RetTrace<R>(Events::linux(), r, tr)) valid => match w {
-            Stopped(e) => tree_subst(tree_flip(e), λ y q => And<Trace::AsksSome(y), IsTrace(Events::linux_spec(), Ret(r), Trace::forget(y))>, MkAnd(Triv, Stopped(Refl()))),
-            TraceReturned(e) => tree_subst(tree_flip(e), λ y q => And<Trace::AsksSome(y), IsTrace(Events::linux_spec(), Ret(r), Trace::forget(y))>, MkAnd(Triv, TraceReturned(Refl()))),
+            Stopped(e) => tree_subst(tree_flip(e), λ y q => And<Trace::AsksSome(y), IsTrace(Events::linux_spec(), Ret(r), Trace::forget(y))>, ⟨Triv, Stopped(Refl())⟩),
+            TraceReturned(e) => tree_subst(tree_flip(e), λ y q => And<Trace::AsksSome(y), IsTrace(Events::linux_spec(), Ret(r), Trace::forget(y))>, ⟨Triv, TraceReturned(Refl())⟩),
         },
         Tau(s) with (rec) => rec,
         Vis(c, k) with (rec) => λ tr w valid => ITree::implements_sized_vis(max, some, c, k, λ b => rec(LinuxCmd::sized_answer(c, max, b)), tr, w, valid),
-        Cut => λ tr(w: CutTrace<R>(Events::linux(), tr)) valid => tree_subst(tree_flip(CutTrace::ended(Events::linux(), tr, w)), λ y q => And<Trace::AsksSome(y), IsTrace(Events::linux_spec(), Cut, Trace::forget(y))>, MkAnd(Triv, Ended(Refl()))),
+        Cut => λ tr(w: CutTrace<R>(Events::linux(), tr)) valid => tree_subst(tree_flip(CutTrace::ended(Events::linux(), tr, w)), λ y q => And<Trace::AsksSome(y), IsTrace(Events::linux_spec(), Cut, Trace::forget(y))>, ⟨Triv, Ended(Refl())⟩),
     }
 }
 

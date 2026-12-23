@@ -93,7 +93,7 @@ fn separate_c_caller() {
         }
         fn valid(k: Unit, v: Nat) -> Sort { v == v }
         fn equal(x, y: Unit) -> Or::<x == y, x == y → Empty> { Inl::<x == y, x == y → Empty>(Refl()) }
-        fn row(v: Nat) -> CertifiedEntry<Unit, Nat>(valid) { MkCertifiedEntry(Triv, v, Refl(v)) }
+        fn row(v: Nat) -> CertifiedEntry<Unit, Nat>(valid) { CertifiedEntry::mk(Triv, v, Refl(v)) }
         fn certified(v: Nat, fallback: Nat, present: Bool) -> Nat {
             lookup_option_payload(fallback, lookup(valid, equal, Triv,
                 match present { True => Cons(row(v), Nil), False => Nil }))

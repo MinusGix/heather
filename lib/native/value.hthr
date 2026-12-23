@@ -120,9 +120,9 @@ namespace Native {
         // The value inside, if it has this type.
         fn as_ty(v: Value, t: Ty) → Option<Val(t)> { carried(t, v, same_ty(v.ty, t)) }
 
-        theorem as_own(t: Ty, x: Val(t)): as_ty(MkValue(t, x), t) == Some(x) { cong(carried(t, MkValue(t, x)), same_ty(t, t), Some(Refl()), same_ty_self(t)) }
+        theorem as_own(t: Ty, x: Val(t)): as_ty(Value::mk(t, x), t) == Some(x) { cong(carried(t, Value::mk(t, x)), same_ty(t, t), Some(Refl()), same_ty_self(t)) }
 
-        theorem inj(t: Ty, x, y: Val(t), p: MkValue(t, x) == MkValue(t, y)): x == y { Option::some_inj(x, y, chain(flip(as_own(t, x)), chain(cong(|v: Value| as_ty(v, t), MkValue(t, x), MkValue(t, y), p), as_own(t, y)))) }
+        theorem inj(t: Ty, x, y: Val(t), p: Value::mk(t, x) == Value::mk(t, y)): x == y { Option::some_inj(x, y, chain(flip(as_own(t, x)), chain(cong(|v: Value| as_ty(v, t), Value::mk(t, x), Value::mk(t, y), p), as_own(t, y)))) }
     }
 
     // ## Several values
@@ -166,11 +166,11 @@ namespace Native {
         }
     }
 
-    theorem held_own(t: Ty, x: Val(t), u: Ty, q: t == u): (v: Val(u)) → Value::as_ty(MkValue(t, x), u) == Some(v) → MkValue(t, x) == MkValue(u, v) { J(|u: Ty, _: t == u| (v: Val(u)) → Value::as_ty(MkValue(t, x), u) == Some(v) → MkValue(t, x) == MkValue(u, v), |v, p| cong(|v: Val(t)| MkValue(t, v), x, v, Option::some_inj(x, v, chain(flip(Value::as_own(t, x)), p))), q) }
+    theorem held_own(t: Ty, x: Val(t), u: Ty, q: t == u): (v: Val(u)) → Value::as_ty(Value::mk(t, x), u) == Some(v) → Value::mk(t, x) == Value::mk(u, v) { J(|u: Ty, _: t == u| (v: Val(u)) → Value::as_ty(Value::mk(t, x), u) == Some(v) → Value::mk(t, x) == Value::mk(u, v), |v, p| cong(|v: Val(t)| Value::mk(t, v), x, v, Option::some_inj(x, v, chain(flip(Value::as_own(t, x)), p))), q) }
 
-    theorem held_typed(w: Value, u: Ty, q: w.ty == u): (v: Val(u)) → Value::as_ty(w, u) == Some(v) → w == MkValue(u, v) {
+    theorem held_typed(w: Value, u: Ty, q: w.ty == u): (v: Val(u)) → Value::as_ty(w, u) == Some(v) → w == Value::mk(u, v) {
         match w generalizing (q) {
-            MkValue(t, x) => held_own(t, x, u, q)
+            Value::mk(t, x) => held_own(t, x, u, q)
         }
     }
 
@@ -181,5 +181,5 @@ namespace Native {
         }
     }
 
-    theorem held_value(w: Value, u: Ty, v: Val(u), p: Value::as_ty(w, u) == Some(v)): w == MkValue(u, v) { held_typed(w, u, same_of(w, u, same_ty(w.ty, u), v)(p))(v, p) }
+    theorem held_value(w: Value, u: Ty, v: Val(u), p: Value::as_ty(w, u) == Some(v)): w == Value::mk(u, v) { held_typed(w, u, same_of(w, u, same_ty(w.ty, u), v)(p))(v, p) }
 }

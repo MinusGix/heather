@@ -20,7 +20,7 @@ theorem tree_round_trip<A>(xs: SetTree<A>): TreeSame(tree_of_list(enumerate_tree
 
 theorem list_round_trip<A>(xs: List<A>): SameMembers(enumerate_tree(tree_of_list(xs)), xs) { tree_of_list_members(xs) }
 
-fn enumerate_selected<A>(xs: SetTree<A>, selected: SetElement<SetTree<A>, A>(tree_member<A>, xs)) → SetElement<List<A>, A>(Mem<A>, enumerate_tree(xs)) { MkSetElement(selected.value, selected.belongs) }
+fn enumerate_selected<A>(xs: SetTree<A>, selected: SetElement<SetTree<A>, A>(tree_member<A>, xs)) → SetElement<List<A>, A>(Mem<A>, enumerate_tree(xs)) { SetElement::mk(selected.value, selected.belongs) }
 
 theorem enumerate_members<A>(xs: SetTree<A>, a: A): Iff<Mem(a, enumerate_tree(xs)), tree_member(a, xs)> { iff_refl<tree_member(a, xs)>() }
 

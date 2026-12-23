@@ -38,7 +38,7 @@ namespace Fetch {
         let bytes <- Access::fetchCode(Cons(a, Bytes::loc(block)));
         <- Sem::modifyRegs(|r| r with { rip = r.rip + bv(1, 64) });
         let b = List::headD(bytes, bv(0, 8));
-        Sem::pure(if beq(List::drop(1, bytes), List::map(|x| x.snd, block)) { Some(MkPair(b, Cons(MkPair(a, b), block))) } else { None })
+        Sem::pure(if beq(List::drop(1, bytes), List::map(|x| x.snd, block)) { Some((b, Cons((a, b), block))) } else { None })
     }
 
     // #UD, after the fault for a missing ENDBR. #NM has the same priority. SDM 3A 7.9, Intel erratum

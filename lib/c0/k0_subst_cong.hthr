@@ -9,7 +9,7 @@ theorem k0_le3_2(a, b, c: Nat): b <= k0_v_max3(a, b, c) { below(b, maxN(a, b), k
 
 theorem k0_le3_3(a, b, c: Nat): c <= k0_v_max3(a, b, c) { boundR(maxN(a, b), c) }
 
-theorem appAt(env: K0Env, ctx: K0Ctx, n: Nat, d: K0CongAppData, hf: K0Valid(n, env, ctx, JDefEq(K0Pi(d.dom, d.cod), d.f1, d.f2)), hv: K0Valid(n, env, ctx, JDefEq(d.dom, d.a1, d.a2)), ht: K0Valid(n, env, ctx, K0CongAppGoal7(d))): Derivation(env, ctx, JDefEq(DECongAppTy(d), K0App(d.f1, d.a1), K0App(d.f2, d.a2))) { MkDerivation(Succ(n), DECong(DECongProj(DECongApp(d, Refl(), Refl(), Refl(), hf, hv, ht)))) }
+theorem appAt(env: K0Env, ctx: K0Ctx, n: Nat, d: K0CongAppData, hf: K0Valid(n, env, ctx, JDefEq(K0Pi(d.dom, d.cod), d.f1, d.f2)), hv: K0Valid(n, env, ctx, JDefEq(d.dom, d.a1, d.a2)), ht: K0Valid(n, env, ctx, K0CongAppGoal7(d))): Derivation(env, ctx, JDefEq(DECongAppTy(d), K0App(d.f1, d.a1), K0App(d.f2, d.a2))) { Derivation::mk(Succ(n), DECong(DECongProj(DECongApp(d, Refl(), Refl(), Refl(), hf, hv, ht)))) }
 
 theorem k0_app_cong(env: K0Env, ctx: K0Ctx, d: K0CongAppData, hf: Derivation(env, ctx, JDefEq(K0Pi(d.dom, d.cod), d.f1, d.f2)), hv: Derivation(env, ctx, JDefEq(d.dom, d.a1, d.a2)), ht: Derivation(env, ctx, K0CongAppGoal7(d))): Derivation(env, ctx, JDefEq(DECongAppTy(d), K0App(d.f1, d.a1), K0App(d.f2, d.a2))) {
     let i = hf.witness;
@@ -36,9 +36,9 @@ theorem k0_ctx_wf_of_def_eq_ty(env: K0Env, reg: K0DefEqRegular(env), ctx: K0Ctx,
     match n generalizing (a, b) {
         Zero => |h: Empty| ElimEmpty(|z: Empty| Derivation(env, ctx, JCtxWF), h),
         Succ(k) with (ih) => |h: DefEqTyStep(env, K0Valid(k, env), ctx, a, b)| match h {
-            DETyOfSort(l, h1) => k0_ctx_wf_of_has_type(env, ctx, a, K0Sort(l), reg(ctx, K0Sort(l), a, b, MkDerivation(k, h1)).left),
-            DETyTopSort(_, _, wf) => MkDerivation(k, wf),
-            DETyTopPi(l, d1, d2, _, _, _, _, h1, _, _) => k0_ctx_wf_of_has_type(env, ctx, d1, K0Sort(l), reg(ctx, K0Sort(l), d1, d2, MkDerivation(k, h1)).left),
+            DETyOfSort(l, h1) => k0_ctx_wf_of_has_type(env, ctx, a, K0Sort(l), reg(ctx, K0Sort(l), a, b, Derivation::mk(k, h1)).left),
+            DETyTopSort(_, _, wf) => Derivation::mk(k, wf),
+            DETyTopPi(l, d1, d2, _, _, _, _, h1, _, _) => k0_ctx_wf_of_has_type(env, ctx, d1, K0Sort(l), reg(ctx, K0Sort(l), d1, d2, Derivation::mk(k, h1)).left),
             DETySymm(h1) => ih(b, a, h1),
             DETyTrans(mid, h1, _) => ih(a, mid, h1),
         },
@@ -62,7 +62,7 @@ theorem k0_ctx_domain_at(env: K0Env, ctx: K0Ctx, d: K0Expr, n: Nat): K0Valid(n, 
                 Cons(_, _) => Unit
             }, Triv, eq)),
             CWCons(base, a, l, eq, wf, ht) => {
-                let s: SortedType(env, base, a) = MkSortedType(l, MkDerivation(k, ht));
+                let s: SortedType(env, base, a) = SortedType::mk(l, Derivation::mk(k, ht));
                 J(|t: K0Ctx, p: k0_ctx_push(base, a) == t| domainEvidence(env, t), s, sym<K0Ctx>(eq))
             },
         },
@@ -82,11 +82,11 @@ theorem pushBoth(e, f: K0Expr, xs, ys: K0Ctx, h: e == f, g: xs == ys): k0_ctx_pu
 
 theorem k0_move_suffix(env: K0Env, ctx: K0Ctx, a, b: K0Expr, i, j: Nat, wf: K0Valid(i, env, k0_ctx_push(ctx, b), JCtxWF), hv: K0Valid(j, env, k0_ctx_push(ctx, b), JHasType(K0Var(0), k0_lift(a, 1, 0))), xs: K0Ctx): And::<K0InsertOk(env, b, i, Succ(len(xs)), append(xs, k0_ctx_push(ctx, a))), And::<K0CanSubst(env, K0Var(0), j, len(xs), k0_insert(b, Succ(len(xs)), append(xs, k0_ctx_push(ctx, a)))), k0_drop_binder(K0Var(0), len(xs), k0_insert(b, Succ(len(xs)), append(xs, k0_ctx_push(ctx, a)))) == append(xs, k0_ctx_push(ctx, b))>> {
     match xs {
-        Nil => MkAnd(wf, MkAnd(hv, Refl())),
+        Nil => ⟨wf, hv, Refl()⟩,
         Cons(d, rest) with (ih) => {
             let k = len(rest);
             let t = k0_drop_binder(K0Var(0), k, k0_insert(b, Succ(k), append(rest, k0_ctx_push(ctx, a))));
-            MkAnd(ih.left, MkAnd(ih.right.left, pushBoth(k0_subst_at(k0_lift(d, 1, Succ(k)), K0Var(0), k), d, t, append(rest, k0_ctx_push(ctx, b)), etaAt(d, k), ih.right.right)))
+            ⟨ih.left, ih.right.left, pushBoth(k0_subst_at(k0_lift(d, 1, Succ(k)), K0Var(0), k), d, t, append(rest, k0_ctx_push(ctx, b)), etaAt(d, k), ih.right.right)⟩
         },
     }
 }
@@ -97,13 +97,13 @@ theorem k0_subst_val_cong(env: K0Env, ctx: K0Ctx, d, e, t, v, w: K0Expr, hv: K0H
     let f = K0Lam(d, e);
     let ty = k0_subst(t, v);
     let hf = k0_has_type_lam(env, ctx, d, e, t, hd.witness, hd.proof, he);
-    let mid = k0_app_cong(env, ctx, MkK0CongAppData(f, f, v, w, d, t), k0_def_eq_refl(env, ctx, f, K0Pi(d, t), hf), eq, ht);
+    let mid = k0_app_cong(env, ctx, K0CongAppData::mk(f, f, v, w, d, t), k0_def_eq_refl(env, ctx, f, K0Pi(d, t), hf), eq, ht);
     let l = k0_def_eq_beta_app(env, ctx, d, e, v, t, hd.witness, hd.proof, he, hv);
     let r = k0_def_eq_beta_app(env, ctx, d, e, w, t, hd.witness, hd.proof, he, hw);
     k0_def_eq_trans(env, ctx, ty, k0_subst(e, v), K0App(f, v), k0_subst(e, w), k0_def_eq_symm(env, ctx, ty, K0App(f, v), k0_subst(e, v), l), k0_def_eq_trans(env, ctx, ty, K0App(f, v), K0App(f, w), k0_subst(e, w), mid, k0_def_eq_conv(env, ctx, k0_subst(t, w), ty, K0App(f, w), k0_subst(e, w), r, ht)))
 }
 
-theorem k0_pair_zero(env: K0Env, ctx: K0Ctx, d, v, w: K0Expr, hv: K0HasType(env, ctx, v, d), hw: K0HasType(env, ctx, w, d), eq: K0DefEq(env, ctx, d, v, w)): K0SubPair(env, k0_ctx_push(ctx, d), v, w, hv.witness, hw.witness, 0) { MkK0SubPair(hv.proof, hw.proof, |xs: K0Ctx, e, t: K0Expr, h: K0HasType(env, append<K0Expr>(xs, ctx), e, t)| h, |e, t: K0Expr| k0_subst_val_cong(env, ctx, d, e, t, v, w, hv, hw, eq)) }
+theorem k0_pair_zero(env: K0Env, ctx: K0Ctx, d, v, w: K0Expr, hv: K0HasType(env, ctx, v, d), hw: K0HasType(env, ctx, w, d), eq: K0DefEq(env, ctx, d, v, w)): K0SubPair(env, k0_ctx_push(ctx, d), v, w, hv.witness, hw.witness, 0) { K0SubPair::mk(hv.proof, hw.proof, |xs: K0Ctx, e, t: K0Expr, h: K0HasType(env, append<K0Expr>(xs, ctx), e, t)| h, |e, t: K0Expr| k0_subst_val_cong(env, ctx, d, e, t, v, w, hv, hw, eq)) }
 
 theorem moveSnoc(xs, ctx: K0Ctx, a: K0Expr): append(append(xs, [a]), ctx) == append(xs, k0_ctx_push(ctx, a)) {
     match xs {
@@ -129,12 +129,12 @@ theorem k0_move_push(env: K0Env, closed: K0EnvClosed(env), src, dst: K0Ctx, a, b
         let l = k0_insert(b, Succ(k), c);
         let p = k0_substitution_at(env, closed, y, hv.witness, n, l, JHasType(k0_lift(e, 1, Succ(k)), k0_lift(t, 1, Succ(k))), hw, k, ok.right.left);
         let u = k0_drop_binder(y, k, l);
-        let g = castTyping(env, u, k0_subst_at(k0_lift(e, 1, Succ(k)), y, k), k0_subst_at(k0_lift(t, 1, Succ(k)), y, k), e, t, etaAt(e, k), etaAt(t, k), MkDerivation(k0_sub_bound(hv.witness, n), p.left));
+        let g = castTyping(env, u, k0_subst_at(k0_lift(e, 1, Succ(k)), y, k), k0_subst_at(k0_lift(t, 1, Succ(k)), y, k), e, t, etaAt(e, k), etaAt(t, k), Derivation::mk(k0_sub_bound(hv.witness, n), p.left));
         changeContext(env, u, append(xs, k0_ctx_push(dst, b)), e, t, ok.right.right, g)
     }
 }
 
-theorem piAt(env: K0Env, ctx: K0Ctx, m, l: Nat, a, b, t, u: K0Expr, hd: K0Valid(m, env, ctx, JDefEq(K0Sort(l), a, b)), hc: K0Valid(m, env, k0_ctx_push(ctx, a), JDefEqTy(t, u)), hr: K0Valid(m, env, k0_ctx_push(ctx, b), JDefEqTy(u, u))): Derivation(env, ctx, JDefEqTy(K0Pi(a, t), K0Pi(b, u))) { MkDerivation(Succ(m), DETyTopPi(l, a, b, t, u, Refl(), Refl(), hd, hc, hr)) }
+theorem piAt(env: K0Env, ctx: K0Ctx, m, l: Nat, a, b, t, u: K0Expr, hd: K0Valid(m, env, ctx, JDefEq(K0Sort(l), a, b)), hc: K0Valid(m, env, k0_ctx_push(ctx, a), JDefEqTy(t, u)), hr: K0Valid(m, env, k0_ctx_push(ctx, b), JDefEqTy(u, u))): Derivation(env, ctx, JDefEqTy(K0Pi(a, t), K0Pi(b, u))) { Derivation::mk(Succ(m), DETyTopPi(l, a, b, t, u, Refl(), Refl(), hd, hc, hr)) }
 
 theorem k0_pi_cong_ty(env: K0Env, closed: K0EnvClosed(env), ctx: K0Ctx, a, b, t, u: K0Expr, l: Nat, hd: K0DefEq(env, ctx, K0Sort(l), a, b), hb: K0HasType(env, ctx, b, K0Sort(l)), hc: K0DefEqTy(env, k0_ctx_push(ctx, a), t, u)): K0DefEqTy(env, ctx, K0Pi(a, t), K0Pi(b, u)) {
     let ca = k0_ctx_push(ctx, a);
@@ -174,11 +174,11 @@ theorem k0_open_cong(env: K0Env, closed: K0EnvClosed(env), ctx: K0Ctx, a, b, e, 
     let right = k0_open_beta(env, closed, ctx, a, b, f, u, l, wf, hb, hf, hw);
     let lifted = k0_weaken_eq(env, closed, ctx, a, K0Pi(a, t), K0Lam(a, e), K0Lam(b, f), wf, eq);
     let ok = J(|y: K0Expr, p: t == y| K0IsType(env, dst, y), k0_is_type_right(env, dst, u, t, ht), flip(k0_eta_cancel(t)));
-    let mid = k0_app_cong(env, dst, MkK0CongAppData(g, h, x, x, d, c), lifted, k0_def_eq_refl(env, dst, x, d, hv), ok);
+    let mid = k0_app_cong(env, dst, K0CongAppData::mk(g, h, x, x, d, c), lifted, k0_def_eq_refl(env, dst, x, d, hv), ok);
     k0_def_eq_trans(env, dst, t, e, K0App(g, x), f, k0_def_eq_symm(env, dst, t, K0App(g, x), e, left), k0_def_eq_trans(env, dst, t, K0App(g, x), K0App(h, x), f, J(|y: K0Expr, p: k0_subst(c, x) == y| K0DefEq(env, dst, y, K0App(g, x), K0App(h, x)), mid, k0_eta_cancel(t)), k0_def_eq_conv(env, dst, u, t, K0App(h, x), f, right, ht)))
 }
 
-theorem k0_subst_has_type_at(env: K0Env, closed: K0EnvClosed(env), src: K0Ctx, v: K0Expr, i, k: Nat, can: K0CanSubst(env, v, i, k, src), e, t: K0Expr, h: K0HasType(env, src, e, t)): K0HasType(env, k0_drop_binder(v, k, src), k0_subst_at(e, v, k), k0_subst_at(t, v, k)) { MkDerivation(k0_sub_bound(i, h.witness), k0_substitution_at(env, closed, v, i, h.witness, src, JHasType(e, t), h.proof, k, can).left) }
+theorem k0_subst_has_type_at(env: K0Env, closed: K0EnvClosed(env), src: K0Ctx, v: K0Expr, i, k: Nat, can: K0CanSubst(env, v, i, k, src), e, t: K0Expr, h: K0HasType(env, src, e, t)): K0HasType(env, k0_drop_binder(v, k, src), k0_subst_at(e, v, k), k0_subst_at(t, v, k)) { Derivation::mk(k0_sub_bound(i, h.witness), k0_substitution_at(env, closed, v, i, h.witness, src, JHasType(e, t), h.proof, k, can).left) }
 
 theorem k0_sub_pair_sort(env: K0Env, closed: K0EnvClosed(env), valid: K0SortValidity(env), src: K0Ctx, v, w: K0Expr, i, jx, k: Nat, p: K0SubPair(env, src, v, w, i, jx, k), d: K0Expr, l: Nat, hd: K0HasType(env, src, d, K0Sort(l))): K0DefEq(env, k0_drop_binder(v, k, src), K0Sort(l), k0_subst_at(d, v, k), k0_subst_at(d, w, k)) {
     let h = k0_subst_has_type_at(env, closed, src, v, i, k, p.can_l, d, K0Sort(l), hd);
@@ -214,7 +214,7 @@ theorem k0_pair_push(env: K0Env, closed: K0EnvClosed(env), valid: K0SortValidity
     let ab = k0_sub_pair_sort(env, closed, valid, src, v, w, i, jx, k, p, d, l, hd);
     let eq = k0_def_eq_ty_of_sort(env, dst, l, a, b, ab);
     let mv = k0_move_push(env, closed, other, dst, b, a, p.move, wf, k0_def_eq_ty_symm(env, dst, a, b, eq));
-    MkK0SubPair(p.can_l, p.can_r, mv, pairCong(env, closed, src, v, w, i, jx, k, p, d, l, hd, ha, hb, ab))
+    K0SubPair::mk(p.can_l, p.can_r, mv, pairCong(env, closed, src, v, w, i, jx, k, p, d, l, hd, ha, hb, ab))
 }
 
 theorem k0_sub_pair_pi(env: K0Env, closed: K0EnvClosed(env), valid: K0SortValidity(env), src: K0Ctx, v, w: K0Expr, i, jx, k: Nat, p: K0SubPair(env, src, v, w, i, jx, k), d, c: K0Expr, l: Nat, hd: K0HasType(env, src, d, K0Sort(l)), hc: K0VariedType(env, k0_ctx_push(src, d), v, w, Succ(k), c)): K0VariedType(env, src, v, w, k, K0Pi(d, c)) {
@@ -232,29 +232,29 @@ theorem k0_sub_pair_types(env: K0Env, closed: K0EnvClosed(env), valid: K0SortVal
             let dst = k0_drop_binder(v, k, src);
             match h {
                 DETyOfSort(l, h1) => {
-                    let ab = reg(src, K0Sort(l), a, b, MkDerivation(m, h1));
+                    let ab = reg(src, K0Sort(l), a, b, Derivation::mk(m, h1));
                     let ha = k0_sub_pair_sort(env, closed, valid, src, v, w, i, jx, k, p, a, l, ab.left);
                     let hb = k0_sub_pair_sort(env, closed, valid, src, v, w, i, jx, k, p, b, l, ab.right);
-                    MkAnd(k0_def_eq_ty_of_sort(env, dst, l, k0_subst_at(a, v, k), k0_subst_at(a, w, k), ha), k0_def_eq_ty_of_sort(env, dst, l, k0_subst_at(b, v, k), k0_subst_at(b, w, k), hb))
+                    ⟨k0_def_eq_ty_of_sort(env, dst, l, k0_subst_at(a, v, k), k0_subst_at(a, w, k), ha), k0_def_eq_ty_of_sort(env, dst, l, k0_subst_at(b, v, k), k0_subst_at(b, w, k), hb)⟩
                 },
                 DETyTopSort(ea, eb, wf) => {
                     let hw = k0_substitution_at(env, closed, v, i, m, src, JCtxWF, wf, k, p.can_l);
-                    let hs = k0_def_eq_ty_top_sort(env, dst, MkDerivation(k0_sub_bound(i, m), hw.left));
-                    MkAnd(varyCast(env, src, v, w, k, a, K0Sort(k0_max_level), ea, hs), varyCast(env, src, v, w, k, b, K0Sort(k0_max_level), eb, hs))
+                    let hs = k0_def_eq_ty_top_sort(env, dst, Derivation::mk(k0_sub_bound(i, m), hw.left));
+                    ⟨varyCast(env, src, v, w, k, a, K0Sort(k0_max_level), ea, hs), varyCast(env, src, v, w, k, b, K0Sort(k0_max_level), eb, hs)⟩
                 },
                 DETyTopPi(l, d1, d2, c1, c2, ea, eb, h1, h2, h3) => {
-                    let ds = reg(src, K0Sort(l), d1, d2, MkDerivation(m, h1));
+                    let ds = reg(src, K0Sort(l), d1, d2, Derivation::mk(m, h1));
                     let p1 = k0_pair_push(env, closed, valid, src, v, w, i, jx, k, p, d1, l, ds.left);
                     let p2 = k0_pair_push(env, closed, valid, src, v, w, i, jx, k, p, d2, l, ds.right);
                     let hc1 = ih(k0_ctx_push(src, d1), Succ(k), p1, c1, c2, h2).left;
                     let hc2 = ih(k0_ctx_push(src, d2), Succ(k), p2, c2, c2, h3).left;
-                    MkAnd(varyCast(env, src, v, w, k, a, K0Pi(d1, c1), ea, k0_sub_pair_pi(env, closed, valid, src, v, w, i, jx, k, p, d1, c1, l, ds.left, hc1)), varyCast(env, src, v, w, k, b, K0Pi(d2, c2), eb, k0_sub_pair_pi(env, closed, valid, src, v, w, i, jx, k, p, d2, c2, l, ds.right, hc2)))
+                    ⟨varyCast(env, src, v, w, k, a, K0Pi(d1, c1), ea, k0_sub_pair_pi(env, closed, valid, src, v, w, i, jx, k, p, d1, c1, l, ds.left, hc1)), varyCast(env, src, v, w, k, b, K0Pi(d2, c2), eb, k0_sub_pair_pi(env, closed, valid, src, v, w, i, jx, k, p, d2, c2, l, ds.right, hc2))⟩
                 },
                 DETySymm(h1) => {
                     let q = ih(src, k, p, b, a, h1);
-                    MkAnd(q.right, q.left)
+                    ⟨q.right, q.left⟩
                 },
-                DETyTrans(mid, h1, h2) => MkAnd(ih(src, k, p, a, mid, h1).left, ih(src, k, p, mid, b, h2).right),
+                DETyTrans(mid, h1, h2) => ⟨ih(src, k, p, a, mid, h1).left, ih(src, k, p, mid, b, h2).right⟩,
             }
         },
     }
@@ -287,7 +287,7 @@ theorem k0_subst2_cong_ty(env: K0Env, closed: K0EnvClosed(env), valid: K0SortVal
     let pc = k0_pair_push(env, closed, valid, cd, x, y, i, jx, 0, p, c, hc.witness, hc.proof);
     let q = k0_sub_pair_types(env, closed, valid, reg, x, y, i, jx, h.witness, src, 1, pc, a, b, h.proof);
     let s = k0_substitution_at(env, closed, x, i, h.witness, src, JDefEqTy(a, b), h.proof, 1, pc.can_l);
-    let first = k0_subst_cong_ty(env, closed, valid, reg, ctx, cx, ax, bx, v, w, MkDerivation(k0_sub_bound(i, h.witness), s.left), hv);
+    let first = k0_subst_cong_ty(env, closed, valid, reg, ctx, cx, ax, bx, v, w, Derivation::mk(k0_sub_bound(i, h.witness), s.left), hv);
     let second = k0_subst_def_eq_ty(env, closed, ctx, cx, bx, by_, w, q.right, hw);
     k0_def_eq_ty_trans(env, ctx, k0_subst(ax, v), k0_subst(bx, w), k0_subst(by_, w), first, second)
 }

@@ -37,13 +37,13 @@ namespace Virt {
 
     fn fromWindow(page: VirtualApic, loc: Loc) → Loc { List::map(|x| (x % Address::pageBytes) + page, loc) }
 
-    fn windowUse<α>(loc: Loc, reads, writes: Bool, t: Prog<α>) → Option<Pair<Virt::ApicUse, Prog<α>>> { if List::all(loc, |x| blt(x, Virt::apicWindow)) { None } else { Some(MkPair(Virt::ApicUse(offset = List::headD(loc, 0) % Address::pageBytes, size = List::length(loc), reads = reads, writes = writes, locks = reads && writes), if List::all(loc, |x| ble(Virt::apicWindow, x)) { t } else { Prog::exit(Exit::stuck(Unmodelled::system)) })) } }
+    fn windowUse<α>(loc: Loc, reads, writes: Bool, t: Prog<α>) → Option<Pair<Virt::ApicUse, Prog<α>>> { if List::all(loc, |x| blt(x, Virt::apicWindow)) { None } else { Some((Virt::ApicUse(offset = List::headD(loc, 0) % Address::pageBytes, size = List::length(loc), reads = reads, writes = writes, locks = reads && writes), if List::all(loc, |x| ble(Virt::apicWindow, x)) { t } else { Prog::exit(Exit::stuck(Unmodelled::system)) })) } }
 
     // The request, moved to `page`, if it names the window. A load may have been read ahead.
     fn inWindow(page: VirtualApic, q: Req) → Option<Pair<Virt::ApicUse, Prog<Req::Ans(q)>>> {
         match q {
             load(loc) => windowUse(loc, true, false, Prog::ask(Req::virt(VirtReq::isRam(List::headD(fromWindow(page, loc), 0))), |_| Prog::ask(Req::load(fromWindow(page, loc)), |v| Prog::ret(Bits::zext(_, v))))),
-            store(kind, bytes) => windowUse(Bytes::loc(bytes), false, true, Prog::request(Req::store(kind, List::map(|x| MkPair((x.fst % Address::pageBytes) + page, x.snd), bytes)))),
+            store(kind, bytes) => windowUse(Bytes::loc(bytes), false, true, Prog::request(Req::store(kind, List::map(|x| ((x.fst % Address::pageBytes) + page, x.snd), bytes)))),
             rmw(who, loc, f) => windowUse(loc, true, true, Prog::ask(Req::rmw(who, fromWindow(page, loc), |x| Bits::zext(_, f(Bits::zext(_, x)))), |v| Prog::ret(Bits::zext(_, v)))),
             _ => None
         }
@@ -52,7 +52,7 @@ namespace Virt {
     // Each access is put to `admit`. A fault after a write is not modelled.
     fn redirected<α>(page: VirtualApic, admit: Virt::ApicUse → Prog<Unit>, uses: List<Virt::ApicUse>, u: Prog<α>) → Prog<Pair<α, List<Virt::ApicUse>>> {
         match u {
-            ret(a) => Prog::ret(MkPair(a, uses)),
+            ret(a) => Prog::ret((a, uses)),
             exit(x) => Prog::exit(if List::any(uses, |y| y.writes) { Exit::stuck(Unmodelled::system) } else { x }),
             ask(translate(la, acc), k) => Prog::ask(Req::translate(la, acc), |a| match offRegister(toWindow(a)) {
                 true => Prog::exit(Exit::stuck(Unmodelled::system)),

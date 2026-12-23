@@ -98,7 +98,7 @@ namespace BitVec {
 
     inst fn add_group(implicit n: Nat) → Group<BitVec(n)>(word_add(n)) {
         let m = identity_monoid(word_add(n), ofNat(0), λ a b c => add_assoc(a, b, c), λ a => zero_add(a), λ a => add_zero(a));
-        MkGroup(MkGroupRel(m.laws, λ a => neg(a), λ a => neg_add(a), λ a => add_neg(a), λ a b h => map_eq(|x: BitVec(n)| neg(x), a, b, h)))
+        Group::mk(GroupRel::mk(m.laws, λ a => neg(a), λ a => neg_add(a), λ a => add_neg(a), λ a b h => map_eq(|x: BitVec(n)| neg(x), a, b, h)))
     }
 }
 

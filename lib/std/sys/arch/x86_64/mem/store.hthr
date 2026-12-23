@@ -64,7 +64,7 @@ fn byte_store_bytes(store: ByteStore) → List<BitVec(8)> { [mem_rex(64, store.b
 
 fn dword_store_bytes(store: DwordStore) → List<BitVec(8)> { [mem_rex(64, store.base, store.source), mem_byte(137), mem_modrm(store.base, store.source, false)] }
 
-fn half_store_bytes(store: HalfStore) → List<BitVec(8)> { Cons(mem_byte(102), dword_store_bytes(MkDwordStore(store.base, store.source))) }
+fn half_store_bytes(store: HalfStore) → List<BitVec(8)> { Cons(mem_byte(102), dword_store_bytes(DwordStore::mk(store.base, store.source))) }
 
 inductive StosWidth {
     StosD,
@@ -98,7 +98,7 @@ struct IndexedOr {
     index: SibIndex,
 }
 
-fn IndexedOr::operand(op: IndexedOr) → IndexedWordLoad { MkIndexedWordLoad(op.source, op.base, op.index) }
+fn IndexedOr::operand(op: IndexedOr) → IndexedWordLoad { IndexedWordLoad::mk(op.source, op.base, op.index) }
 
 fn IndexedOr::bytes(op: IndexedOr) → List<BitVec(8)> { mem_index_code(op.base, op.index, op.source, mem_byte(9)) }
 
@@ -200,8 +200,8 @@ fn memory_store_after<M>(writes: ByteWrites<M>, store: MemoryStore, before: Mach
     let stored := writes.store(before.memory, MemoryStore::address(store, g), memory_store_data(store, g, old));
     match store {
         RepStos(w) => stos_after(w, before, stored, BitVec::eq_bit(g.rcx, BitVec::zero())),
-        OrIndexed(op) => MkMachineState(g, logic_flags(BitVec::bor(old, read_gpr(op.source, g))), advance_rip(before.rip, 4), stored),
-        _ => MkMachineState(g, before.flags, advance_rip(before.rip, len(memory_store_bytes(store))), stored),
+        OrIndexed(op) => MachineState::mk(g, logic_flags(BitVec::bor(old, read_gpr(op.source, g))), advance_rip(before.rip, 4), stored),
+        _ => MachineState::mk(g, before.flags, advance_rip(before.rip, len(memory_store_bytes(store))), stored),
     }
 }
 
@@ -227,18 +227,18 @@ fn store_result<M>(data: ByteReadAccess<M>, writes: ByteWrites<M>, store: Memory
 struct StoreStep<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>, before, after: MachineState<M>) {
     witness: MemoryStore,
     encodable: MemoryStore::encodable(witness) == true,
-    fetched: X86FetchedFrom<M>(fetch, before.memory, MkX86InstructionBytes(before.rip, memory_store_bytes(witness))),
+    fetched: X86FetchedFrom<M>(fetch, before.memory, X86InstructionBytes::mk(before.rip, memory_store_bytes(witness))),
     allowed: MemoryStore::allowed(witness, data, writes, before),
     execution: after == store_result(data, writes, witness, before),
 }
 
 fn word_store_after<M>(writes: ByteWrites<M>, store: WordStore, before: MachineState<M>) → MachineState<M> { memory_store_after(writes, StoreWord(store), before, BitVec::zero()) }
 
-theorem word_store_step<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>, store: WordStore, before: MachineState<M>, plain: store_base_plain(store.base) == true, code: X86FetchedFrom<M>(fetch, before.memory, MkX86InstructionBytes(before.rip, word_store_bytes(store))), room: writes.writable(before.memory, read_gpr(store.base, before.gprs), 8)): StoreStep<M>(fetch, data, writes, before, word_store_after(writes, store, before)) { MkStoreStep(StoreWord(store), plain, code, room, Refl()) }
+theorem word_store_step<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>, store: WordStore, before: MachineState<M>, plain: store_base_plain(store.base) == true, code: X86FetchedFrom<M>(fetch, before.memory, X86InstructionBytes::mk(before.rip, word_store_bytes(store))), room: writes.writable(before.memory, read_gpr(store.base, before.gprs), 8)): StoreStep<M>(fetch, data, writes, before, word_store_after(writes, store, before)) { StoreStep::mk(StoreWord(store), plain, code, room, Refl()) }
 
 fn byte_store_after<M>(writes: ByteWrites<M>, store: ByteStore, before: MachineState<M>) → MachineState<M> { memory_store_after(writes, StoreByte(store), before, BitVec::zero()) }
 
-theorem byte_store_step<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>, store: ByteStore, before: MachineState<M>, plain: store_base_plain(store.base) == true, code: X86FetchedFrom<M>(fetch, before.memory, MkX86InstructionBytes(before.rip, byte_store_bytes(store))), room: writes.writable(before.memory, read_gpr(store.base, before.gprs), 1)): StoreStep<M>(fetch, data, writes, before, byte_store_after(writes, store, before)) { MkStoreStep(StoreByte(store), plain, code, room, Refl()) }
+theorem byte_store_step<M>(fetch: X86FetchAccess<M>, data: ByteReadAccess<M>, writes: ByteWrites<M>, store: ByteStore, before: MachineState<M>, plain: store_base_plain(store.base) == true, code: X86FetchedFrom<M>(fetch, before.memory, X86InstructionBytes::mk(before.rip, byte_store_bytes(store))), room: writes.writable(before.memory, read_gpr(store.base, before.gprs), 1)): StoreStep<M>(fetch, data, writes, before, byte_store_after(writes, store, before)) { StoreStep::mk(StoreByte(store), plain, code, room, Refl()) }
 
 fn half_store_after<M>(writes: ByteWrites<M>, store: HalfStore, before: MachineState<M>) → MachineState<M> { memory_store_after(writes, StoreHalf(store), before, BitVec::zero()) }
 

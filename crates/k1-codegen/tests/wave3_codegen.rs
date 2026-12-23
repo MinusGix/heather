@@ -19,20 +19,20 @@ const CALLERS: &str = r#"
 fn payload(o: Option<GraphNode>) -> Nat {
     match Option::ok_or(o, 7) { Ok(n) => n.value, Err(e) => e }
 }
-fn read_live -> Nat { payload(Store::get(sample_graph(), MkKey(1, 1))) }
-fn read_stale -> Nat { payload(Store::get(sample_graph(), MkKey(1, 0))) }
-fn follow_live -> Nat { payload(Graph::follow(sample_graph(), MkKey(0, 0), 0)) }
-fn follow_stale -> Nat { payload(Graph::follow(sample_graph(), MkKey(0, 0), 1)) }
-fn follow_missing -> Nat { payload(Graph::follow(sample_graph(99), MkKey(0, 0), 2)) }
+fn read_live -> Nat { payload(Store::get(sample_graph(), Key::mk(1, 1))) }
+fn read_stale -> Nat { payload(Store::get(sample_graph(), Key::mk(1, 0))) }
+fn follow_live -> Nat { payload(Graph::follow(sample_graph(), Key::mk(0, 0), 0)) }
+fn follow_stale -> Nat { payload(Graph::follow(sample_graph(), Key::mk(0, 0), 1)) }
+fn follow_missing -> Nat { payload(Graph::follow(sample_graph(99), Key::mk(0, 0), 2)) }
 
 fn valid(k: Unit, v: Nat) -> Sort { v == v }
 fn equal(x, y: Unit) -> Or::<x == y, x == y → Empty> { Inl::<x == y, x == y → Empty>(Refl()) }
-fn row -> CertifiedEntry<Unit, Nat>(valid) { MkCertifiedEntry(Triv, 5, Refl(5)) }
+fn row -> CertifiedEntry<Unit, Nat>(valid) { CertifiedEntry::mk(Triv, 5, Refl(5)) }
 fn hit -> Nat { lookup_option_payload(9, lookup(valid, equal, Triv, [row, row])) }
 fn miss -> Nat { lookup_option_payload(9, lookup<Unit, Nat>(valid, equal, Triv, [])) }
 
 fn fold_tree -> Nat {
-    tree_fold(MkTreeAlg<Nat, Nat>(|x: Nat| Succ(x), |x, y: Nat| x + y),
+    tree_fold(TreeAlg::mk<Nat, Nat>(|x: Nat| Succ(x), |x, y: Nat| x + y),
               Node(Node(Leaf(2), Leaf(3)), Leaf(5)))
 }
 fn remaining -> Nat { List::len(List::drop(List::range(8), 3)) }
@@ -44,7 +44,7 @@ fn certified -> Nat {
 
 fn input -> List<Nat> { [2, 4] }
 theorem room: 0 <= List::len(input) { Nat::nonneg(List::len(input)) }
-fn pos -> Cursor<Nat>(input) { MkCursor(Refl(), 0, room) }
+fn pos -> Cursor<Nat>(input) { Cursor::mk(Refl(), 0, room) }
 fn failure_size -> Nat {
     match fail_at<Nat, Nat>(input, pos, [7, 8]) {
         Ok(s) => s.value, Err(e) => List::len(committed(input, e).expected)
@@ -52,7 +52,7 @@ fn failure_size -> Nat {
 }
 fn parse_tree -> Nat {
     match Parser::run_start(complete(token<Tree<Nat>>(7), 8), [Leaf(3)]) {
-        Ok(t) => tree_fold(MkTreeAlg<Nat, Nat>(|x: Nat| x, |x, y: Nat| x + y), t),
+        Ok(t) => tree_fold(TreeAlg::mk<Nat, Nat>(|x: Nat| x, |x, y: Nat| x + y), t),
         Err(e) => 9
     }
 }

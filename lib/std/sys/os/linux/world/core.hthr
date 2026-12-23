@@ -54,12 +54,12 @@ struct Io {
 }
 
 // A world before any call.
-fn Io::of(world: World()) → Io { MkIo(world, Nil) }
+fn Io::of(world: World()) → Io { Io::mk(world, Nil) }
 
 // Put a call to the world: its answer, and the world after it.
 fn Io::call(io: Io, c: LinuxCmd<Nat>) → Mutated<Io, LinuxCmd::Resp(c)> {
     let a = io.world(io.past, c);
-    MkMutated(MkIo(io.world, Cons(MkExchange(c, a), io.past)), a)
+    Mutated::mk(Io::mk(io.world, Cons(Exchange::mk(c, a), io.past)), a)
 }
 
 fn Io::stdin() → BitVec(64) { BitVec::ofNat(0) }
@@ -129,14 +129,14 @@ fn World::piped(chunks: List<List<BitVec(8)>>) → World() {
 // value it returns with the world after them; `None` where it is cut.
 fn Io::against<R>(t: ITree<R>(Events::linux()), io: Io) → Option<Mutated<Io, R>> {
     match t generalizing (io) {
-        Ret(r) => Some(MkMutated(io, r)),
+        Ret(r) => Some(Mutated::mk(io, r)),
         Tau(u) with (rec) => rec(io),
         Vis(c, k) with (rec) => rec(Io::call(io, c).value)(Io::call(io, c).after),
         Cut => None,
     }
 }
 
-theorem Io::against_ret<R>(r: R, io: Io): Io::against<R>(Ret(r), io) = Some(MkMutated(io, r)) { Refl() }
+theorem Io::against_ret<R>(r: R, io: Io): Io::against<R>(Ret(r), io) = Some(Mutated::mk(io, r)) { Refl() }
 
 // A call issued is the call put to the world.
 theorem Io::against_trigger(c: LinuxCmd<Nat>, io: Io): Io::against(ITree::trigger(Events::linux(), c), io) = Some(Io::call(io, c)) { Refl() }

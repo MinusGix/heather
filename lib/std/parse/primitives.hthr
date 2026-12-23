@@ -5,10 +5,10 @@ import std::data::list::list;
 import std::num::nat;
 
 // Fail retryably at begin with the supplied expected-token codes.
-fn fail_at<T, A>(source: List<T>, begin: Cursor<T>(source), expected: List<Nat>) → ParserReply<T, A>(source, begin) { Err(MkParserFailure(begin, expected, Retryable)) }
+fn fail_at<T, A>(source: List<T>, begin: Cursor<T>(source), expected: List<Nat>) → ParserReply<T, A>(source, begin) { Err(ParserFailure::mk(begin, expected, Retryable)) }
 
 // Always fail retryably at the current cursor with one expected-token code.
-fn Parser::fail<T, A>(expected: Nat) → Parser<T, A> { MkParser(λ source begin => fail_at(source, begin, [expected])) }
+fn Parser::fail<T, A>(expected: Nat) → Parser<T, A> { Parser::mk(λ source begin => fail_at(source, begin, [expected])) }
 
 // The input has a head token which pick maps to Some(value).
 fn Selects<T, A>(pick: T → Option<A>, input: List<T>, value: A) → Sort {
@@ -30,7 +30,7 @@ struct Picked<A>(answer: Option<A>) {
 fn remember_pick<A>(answer: Option<A>) → Option<Picked<A>(answer)> {
     match answer {
         None => None,
-        Some(a) => Some(MkPicked(a, Refl()))
+        Some(a) => Some(Picked::mk(a, Refl()))
     }
 }
 
@@ -39,7 +39,7 @@ struct Selection<T, A>(pick: T → Option<A>, input: List<T>) {
     selected: Selects(pick, input, value),
 }
 
-fn selected_cons<T, A>(pick: T → Option<A>, head: T, tail: List<T>, p: Picked<A>(pick(head))) → Selection<T, A>(pick, Cons(head, tail)) { MkSelection(p.value, p.selected) }
+fn selected_cons<T, A>(pick: T → Option<A>, head: T, tail: List<T>, p: Picked<A>(pick(head))) → Selection<T, A>(pick, Cons(head, tail)) { Selection::mk(p.value, p.selected) }
 
 fn select_head<T, A>(pick: T → Option<A>, input: List<T>) → Option<Selection<T, A>(pick, input)> {
     match input {
@@ -55,10 +55,10 @@ fn select_head<T, A>(pick: T → Option<A>, input: List<T>) → Option<Selection
 fn recognize_certified<T, A>(pick: T → Option<A>, expected: Nat, source: List<T>, begin: Cursor<T>(source)) → Result<Certified<T, A>(source, begin, Recognized<T, A>(pick)), ParserFailure<T>(source)> {
     match nat_le_dec(Succ(begin.offset), len(source)) {
         Inl(room) => match select_head(pick, rest(source, begin)) {
-            None => Err(MkParserFailure(begin, [expected], Retryable)),
-            Some(p) => Ok(MkCertified(p.value, Cursor::advance(source, begin, room), self_succ(begin.offset), MkAnd(Refl(Succ(begin.offset)), p.selected))),
+            None => Err(ParserFailure::mk(begin, [expected], Retryable)),
+            Some(p) => Ok(Certified::mk(p.value, Cursor::advance(source, begin, room), self_succ(begin.offset), ⟨Refl(Succ(begin.offset)), p.selected⟩)),
         },
-        Inr(_) => Err(MkParserFailure(begin, [expected], Retryable)),
+        Inr(_) => Err(ParserFailure::mk(begin, [expected], Retryable)),
     }
 }
 
@@ -66,7 +66,7 @@ fn recognize_at<T, A>(pick: T → Option<A>, expected: Nat, source: List<T>, beg
 
 // Recognize and transform one token using pick, reporting expected if no token is accepted.
 // For example, a digit picker returns Some(n) for a digit token and None for punctuation.
-fn recognize<T, A>(pick: T → Option<A>, expected: Nat) → Parser<T, A> { MkParser(λ source begin => recognize_at(pick, expected, source, begin)) }
+fn recognize<T, A>(pick: T → Option<A>, expected: Nat) → Parser<T, A> { Parser::mk(λ source begin => recognize_at(pick, expected, source, begin)) }
 
 // Accept any single token; expected is a diagnostic code, not the token to match.
 fn token<T>(expected: Nat) → Parser<T, T> { recognize(|t: T| Some(t), expected) }
@@ -82,7 +82,7 @@ fn eof_input<T>(expected: Nat, source: List<T>, begin: Cursor<T>(source), input:
 fn eof_at<T>(expected: Nat, source: List<T>, begin: Cursor<T>(source)) → ParserReply<T, Nat>(source, begin) { eof_input(expected, source, begin, rest(source, begin)) }
 
 // Check end-of-input without consuming, returning zero on success.
-fn eof<T>(expected: Nat) → Parser<T, Nat> { MkParser(λ source begin => eof_at(expected, source, begin)) }
+fn eof<T>(expected: Nat) → Parser<T, Nat> { Parser::mk(λ source begin => eof_at(expected, source, begin)) }
 
 // Require p to consume the whole remainder, retaining its value.
 // For example, complete(number, expected_end) rejects a number followed by extra tokens.
@@ -105,16 +105,16 @@ theorem recognized_bound<T, A>(pick: T → Option<A>, source: List<T>, begin: Cu
 theorem recognize_bound<T, A>(pick: T → Option<A>, expected: Nat, source: List<T>, begin: Cursor<T>(source)): ParserBound(source, begin, 1, recognize_at(pick, expected, source, begin)) { recognized_bound(pick, source, begin, recognize_at(pick, expected, source, begin), recognize_post(pick, expected, source, begin)) }
 
 // Supply the one-token progress certificate for recognition.
-fn recognize_consumes<T, A>(pick: T → Option<A>, expected: Nat) → Consumes<T, A>(recognize(pick, expected), 1) { MkConsumes(λ source begin => recognize_bound(pick, expected, source, begin)) }
+fn recognize_consumes<T, A>(pick: T → Option<A>, expected: Nat) → Consumes<T, A>(recognize(pick, expected), 1) { Consumes::mk(λ source begin => recognize_bound(pick, expected, source, begin)) }
 
 // Supply the one-token progress certificate for accepting any token.
 fn token_consumes<T>(expected: Nat) → Consumes<T, T>(token<T>(expected), 1) { recognize_consumes(λ(t: T) => Some(t), expected) }
 
 // Certify the selected value and one-step offset change of recognition.
-fn recognize_sound<T, A>(pick: T → Option<A>, expected: Nat) → Sound<T, A>(recognize(pick, expected), Recognized<T, A>(pick)) { MkSound(λ source begin => recognize_post(pick, expected, source, begin)) }
+fn recognize_sound<T, A>(pick: T → Option<A>, expected: Nat) → Sound<T, A>(recognize(pick, expected), Recognized<T, A>(pick)) { Sound::mk(λ source begin => recognize_post(pick, expected, source, begin)) }
 
 // An always-failing parser satisfies every success-only consumption bound vacuously.
-fn fail_consumes<T, A>(expected, amount: Nat) → Consumes<T, A>(Parser::fail<T, A>(expected), amount) { MkConsumes(λ source begin => Triv) }
+fn fail_consumes<T, A>(expected, amount: Nat) → Consumes<T, A>(Parser::fail<T, A>(expected), amount) { Consumes::mk(λ source begin => Triv) }
 
 // Recognition exposes a head token and an exact suffix boundary, so clients
 // can connect token predicates to independent grammar productions.
@@ -128,7 +128,7 @@ struct SelectedHead<T, A>(pick: T → Option<A>, input: List<T>, value: A) {
 theorem selected_head<T, A>(pick: T → Option<A>, input: List<T>, value: A): Selects(pick, input, value) → SelectedHead<T, A>(pick, input, value) {
     match input {
         Nil => λ h => false_elim(h),
-        Cons(head, tail) => λ h => MkSelectedHead(head, h, cong_cons(head, head, tail, drop(tail, 0), Refl(), parser_flip(drop_zero(tail)))),
+        Cons(head, tail) => λ h => SelectedHead::mk(head, h, cong_cons(head, head, tail, drop(tail, 0), Refl(), parser_flip(drop_zero(tail)))),
     }
 }
 
@@ -144,12 +144,12 @@ struct RecognizedHead<T, A>(pick: T → Option<A>, source: List<T>, begin, end: 
 theorem recognized_head<T, A>(pick: T → Option<A>, source: List<T>, begin, end: Cursor<T>(source), value: A, proof: Recognized<T, A>(pick, source, begin, end, value)): RecognizedHead<T, A>(pick, source, begin, end, value) {
     let selected = selected_head(pick, rest(source, begin), value, proof.right);
     let boundary = trans(rest(source, end), drop(source, Succ(begin.offset)), drop(rest(source, begin), 1), cong(|n: Nat| drop(source, n), end.offset, Succ(begin.offset), proof.left), drop_succ(source, begin.offset));
-    MkRecognizedHead(selected.head, selected.selected, trans(rest(source, begin), Cons(selected.head, drop(rest(source, begin), 1)), Cons(selected.head, rest(source, end)), selected.suffix, cong_cons(selected.head, selected.head, drop(rest(source, begin), 1), rest(source, end), Refl(), parser_flip(boundary))))
+    RecognizedHead::mk(selected.head, selected.selected, trans(rest(source, begin), Cons(selected.head, drop(rest(source, begin), 1)), Cons(selected.head, rest(source, end)), selected.suffix, cong_cons(selected.head, selected.head, drop(rest(source, begin), 1), rest(source, end), Refl(), parser_flip(boundary))))
 }
 
 theorem complete_success<T, A>(source: List<T>, begin: Cursor<T>(source), s: Success<T, A>(source, begin), expected: Nat, relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, h: relation(source, begin, s.end, s.value), input: List<T>): rest(source, s.end) == input → Post<T, A>(source, begin, CompleteSpec<T, A>(relation), rebase<T, A>(source, begin, s.end, s.forward, map_at<T, Nat, A>(source, s.end, eof_input(expected, source, s.end, input), |n: Nat| s.value))) {
     match input {
-        Nil => λ shape => MkAnd(h, shape),
+        Nil => λ shape => ⟨h, shape⟩,
         Cons(_, _) => λ shape => Triv
     }
 }
@@ -163,4 +163,4 @@ theorem complete_post<T, A>(source: List<T>, begin: Cursor<T>(source), r: Parser
 }
 
 // Certify that complete establishes both p's relation and an empty remainder.
-fn complete_sound<T, A>(p: Parser<T, A>, expected: Nat, relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, proof: Sound<T, A>(p, relation)) → Sound<T, A>(complete(p, expected), CompleteSpec<T, A>(relation)) { MkSound(λ source begin => complete_post(source, begin, p.run(source, begin), expected, relation, proof.law(source, begin))) }
+fn complete_sound<T, A>(p: Parser<T, A>, expected: Nat, relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, proof: Sound<T, A>(p, relation)) → Sound<T, A>(complete(p, expected), CompleteSpec<T, A>(relation)) { Sound::mk(λ source begin => complete_post(source, begin, p.run(source, begin), expected, relation, proof.law(source, begin))) }

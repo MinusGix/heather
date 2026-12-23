@@ -188,7 +188,7 @@ fn exercise() {
         if let Some(ty) = last_type {
             let proof = format!(
                 "theorem diff_type_{i}(): (match pipeline({codes:?}) {{
-                    Some(MkElabEnv(Entry(_, t, _, _, _), _, _, _, _, _)) => Some(t),
+                    Some(ElabEnv::mk(Entry(_, t, _, _, _), _, _, _, _, _)) => Some(t),
                     _ => None<Expr>,
                 }}) == Some({ty}) {{ Refl() }}"
             );
@@ -578,7 +578,7 @@ fn real_modules(vm: &Rc<Runner>, module: &Module) {
         inductive List<A> { Nil, Cons(x: A, t: List<A>) }
         struct Pair<A, B> { fst: A, snd: B }
         fn demo -> List<Nat> {
-            let p = MkPair(true, 0);
+            let p = Pair::mk(true, 0);
             let o = Some(5);
             let xs = Cons(1, Nil);
             if let Some(x) = o { if p.fst { [x, p.snd] } else { xs } } else { Nil }
@@ -586,7 +586,7 @@ fn real_modules(vm: &Rc<Runner>, module: &Module) {
     ");
     for src in [
         "inductive Option<A>{None,Some(v:A)} fn f -> Nat { let x = None; 0 }",
-        "struct Pair<A,B>{fst:A,snd:B} fn f -> Pair<Nat,Nat>{ MkPair(Triv,0) }",
+        "struct Pair<A,B>{fst:A,snd:B} fn f -> Pair<Nat,Nat>{ Pair::mk(Triv,0) }",
     ] {
         let ast = parse_file(src);
         assert!(ast.errors.is_empty());

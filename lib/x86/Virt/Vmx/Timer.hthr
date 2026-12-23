@@ -111,9 +111,9 @@ namespace VmxGuest {
         let period <- timerPeriod;
         <- Sem::forM(endDeepWait, List::ofOption(g.deepWait));
         match (<- Sem::ask(Req::readApic)).preemptionTimer {
-            due(time) => { Sem::pure([MkPair(Vmcs::preemptionTimer, Bits::ofNat(64, (((time - (<- Sem::askPlatform(PlatformReq::clock))) + period) - 1) / period))]) },
-            stopped => { Sem::pure([MkPair(Vmcs::preemptionTimer, (<- Masks::anyWithin(bv(1, 64))))]) },
-            expired => Sem::pure([MkPair(Vmcs::preemptionTimer, bv(0, 64))])
+            due(time) => { Sem::pure([(Vmcs::preemptionTimer, Bits::ofNat(64, (((time - (<- Sem::askPlatform(PlatformReq::clock))) + period) - 1) / period))]) },
+            stopped => { Sem::pure([(Vmcs::preemptionTimer, (<- Masks::anyWithin(bv(1, 64))))]) },
+            expired => Sem::pure([(Vmcs::preemptionTimer, bv(0, 64))])
         }
     }
 

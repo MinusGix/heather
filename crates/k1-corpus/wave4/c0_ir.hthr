@@ -28,11 +28,11 @@ theorem slot_sib_index_gpr(s: Slot): slot_sib_index(s).gpr() = slot_gpr(s) {
 }
 
 fn c0_indexed_load(dst, base, idx: Slot) → IndexedWordLoad {
-    MkIndexedWordLoad(destination := slot_gpr(dst), base := slot_sib_base(base), index := slot_sib_index(idx))
+    IndexedWordLoad::mk(destination := slot_gpr(dst), base := slot_sib_base(base), index := slot_sib_index(idx))
 }
 
 fn c0_byte_load(dst, base: Slot) → ByteLoad {
-    MkByteLoad(destination := slot_gpr(dst), base := slot_gpr(base))
+    ByteLoad::mk(destination := slot_gpr(dst), base := slot_gpr(base))
 }
 
 inductive Cmd {

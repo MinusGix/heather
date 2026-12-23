@@ -95,7 +95,7 @@ namespace Placed {
 
     theorem store_avoids({ own: Rights }, { f: Frames }, { t: Tables }, placed: Placed(own, f, t), s: Stored, may: Each(|x| own.writes(x.fst) == true, s)): Avoids(Rights::fixed(own), f, t, Stored::at(Frames::place(f), s)) {
         |a, b, held, private| {
-            let w = Member::of_map(|x| MkPair(Frames::place(f, x.fst), x.snd), s, held);
+            let w = Member::of_map(|x| (Frames::place(f, x.fst), x.snd), s, held);
             not_private(placed, w.from.fst, Each::of(s, may, w.held), a, same_image(|z| z.fst, w.is), private)
         }
     }
@@ -116,7 +116,7 @@ namespace Holding {
                     true => Member::none(h),
                     false => h
                 };
-                Member::tail(MkPair(x.addr, x.val), x.below, by_test(Address::overlap(loc, Bytes::loc(x.below)), rest))
+                Member::tail((x.addr, x.val), x.below, by_test(Address::overlap(loc, Bytes::loc(x.below)), rest))
             }
         }
     }
@@ -125,7 +125,7 @@ namespace Holding {
     theorem noted({ own: Rights }, { f: Frames }, { xs: List<Prefetched> }, h: RightCopies(own, f, xs), kind: StoreKind, loc: Loc): RightCopies(own, f, List::map(|x| Prefetched::note(x, kind, loc), xs)) {
         |x, a, b, la, c, held, byte, code, here| {
             let w = Member::of_map(|x| Prefetched::note(x, kind, loc), xs, held);
-            have before: Member<_>(MkPair(a, b), Prefetched::bytes(w.from)) = fewer_below(w.from, kind, loc, MkPair(a, b), eq_subst_r(|x: Prefetched| Member<_>(MkPair(a, b), Prefetched::bytes(x)), w.is, byte));
+            have before: Member<_>((a, b), Prefetched::bytes(w.from)) = fewer_below(w.from, kind, loc, (a, b), eq_subst_r(|x: Prefetched| Member<_>((a, b), Prefetched::bytes(x)), w.is, byte));
             h(w.from, a, b, la, c, w.held, before, code, here)
         }
     }

@@ -450,9 +450,9 @@ fn runExit<A>(p: ElfProg, s: ExitState<A>) → Option<ExitState<A>> {
 
 fn linuxExitRequest<A>(t: ExitState<A>, code: Nat) → Sort { And::<t.ax == 60, t.di == code> }
 
-theorem exitRegs<A>(s: ExitState<A>): And::<60 == 60, s.ax == s.ax> { MkAnd(Refl(), Refl()) }
+theorem exitRegs<A>(s: ExitState<A>): And::<60 == 60, s.ax == s.ax> { ⟨Refl(), Refl()⟩ }
 
-theorem k0_5_elf_exit_contract<A>(s: ExitState<A>): And::<runExit(exitBlock(ElfStart), s) == Some(MkExitState(60, s.ax, s.frame)), linuxExitRequest(MkExitState(60, s.ax, s.frame), s.ax)> { MkAnd(Refl(), exitRegs(s)) }
+theorem k0_5_elf_exit_contract<A>(s: ExitState<A>): And::<runExit(exitBlock(ElfStart), s) == Some(ExitState::mk(60, s.ax, s.frame)), linuxExitRequest(ExitState::mk(60, s.ax, s.frame), s.ax)> { ⟨Refl(), exitRegs(s)⟩ }
 
 // The ELF bound only needs the text entry body. The two parser helpers
 // are separate calls and contribute their call instructions here.
@@ -657,9 +657,9 @@ struct ElfFrames(n: Nat) {
 
 fn elfArenaFrame(b: FCmd, h: 82 + fcmd_len(b) == 4020) → ElfFrames(4020) {
     let c = compile_sysv_fn(Start, 100, 200, 12, b, S0);
-    let clean = sysvFits(Start, 100, 200, 12, b, S0, MkFitsProgram(Refl()));
+    let clean = sysvFits(Start, 100, 200, 12, b, S0, FitsProgram::mk(Refl()));
     let size = sysvBytes(Start, 100, 200, b, 0, Refl());
-    MkElfFrames(c, MkFitsProgram(clean.ok), trans(size.size, h))
+    ElfFrames::mk(c, FitsProgram::mk(clean.ok), trans(size.size, h))
 }
 
 fn elfArenaFrames → ElfFrames(4020) { elfArenaFrame(k0_5_arena_fcmd, Refl()) }
@@ -669,7 +669,7 @@ fn elfAddFrame(n: Nat, prev: ElfFrames(n), label, locals: Nat, c: FCmd, k, z: Na
     let lo = prev.out.next_lbl;
     let r = compile_c0_fn(p, label, lo, locals, c);
     let size = c0Bytes(p, label, lo, locals, c, n, 0, checkBase(prog_len(p), n, prev.measured));
-    MkElfFrames(r, compile_c0_fn_fits(p, label, lo, locals, c, prev.clean), trans(elfFrameSum(prog_len(r.prog), n, fcmd_len(c), k, size, sym(h)), g))
+    ElfFrames::mk(r, compile_c0_fn_fits(p, label, lo, locals, c, prev.clean), trans(elfFrameSum(prog_len(r.prog), n, fcmd_len(c), k, size, sym(h)), g))
 }
 
 fn elfTextFrame(n: Nat, prev: ElfFrames(n), c: FCmd, h: 11587 == fcmd_len(c), z: Nat, g: 11693 + n == z) → ElfFrames(z) {
@@ -678,7 +678,7 @@ fn elfTextFrame(n: Nat, prev: ElfFrames(n), c: FCmd, h: 11587 == fcmd_len(c), z:
     let r = compile_sysv_fn(p, 101, lo, 26, c, S0);
     let clean = sysvFits(p, 101, lo, 26, c, S0, prev.clean);
     let size = frameBytes(p, 101, lo, SysVEnter(26), SysVLeave(26, S0), c);
-    MkElfFrames(r, MkFitsProgram(clean.ok), trans(elfTextSum(prog_len(r.prog), prog_len(p), fcmd_len(c), n, 11587, size, prev.measured, h), g))
+    ElfFrames::mk(r, FitsProgram::mk(clean.ok), trans(elfTextSum(prog_len(r.prog), prog_len(p), fcmd_len(c), n, 11587, size, prev.measured, h), g))
 }
 
 fn elfCore0 → ElfFrames(4116) { elfAddFrame(4020, elfArenaFrames, 10, 4, load_arena_fcmd, 69, 4116, Refl(), Refl()) }
@@ -727,7 +727,7 @@ fn elfCheckGroup(n: Nat, prev: ElfFrames(n), a, b, c, d, e, f: FCmd, width, gap,
     let r = checkGroup(a, b, c, d, e, f, p, lo);
     let fit = checkGroup_fits(a, b, c, d, e, f, p, lo, prev.clean);
     let size = checkGroupBytes(a, b, c, d, e, f, p, lo, n, prev.measured);
-    MkElfFrames(r, fit.ok, elfGroupSum(prog_len(r.prog), n, checkSize(a, b, c, d, e, f), width, gap, limit, z, size.size, sym(h.bound), g, sum))
+    ElfFrames::mk(r, fit.ok, elfGroupSum(prog_len(r.prog), n, checkSize(a, b, c, d, e, f), width, gap, limit, z, size.size, sym(h.bound), g, sum))
 }
 
 fn elfCheckFrames → ElfFrames(178996) { elfCheckGroup(114256, elfConvFrames, infer_sort_fcmd, check_fcmd, infer_fcmd, infer_hi_fcmd, check_deps_fcmd, check_env_fcmd, 64740, 66332, 131072, 178996, k0_5_check_size_le, Refl(), Refl()) }
@@ -745,13 +745,13 @@ struct ElfImage {
 
 fn elfCodeSize(p: ElfImage) → Nat { elfLength(p.startup) + prog_len(p.frames.out.prog) }
 
-fn k0_5_elf_prog → ElfImage { MkElfImage(k0_5_start_prog, elfParseFrames) }
+fn k0_5_elf_prog → ElfImage { ElfImage::mk(k0_5_start_prog, elfParseFrames) }
 
 struct ElfFits(p: ElfImage) {
     clean: FitsProgram(p.frames.out.prog)
 }
 
-theorem elfFitsFrames(p: ElfImage): ElfFits(p) { MkElfFits(p.frames.clean) }
+theorem elfFitsFrames(p: ElfImage): ElfFits(p) { ElfFits::mk(p.frames.clean) }
 
 theorem k0_5_elf_fits: ElfFits(k0_5_elf_prog) { elfFitsFrames(k0_5_elf_prog) }
 
@@ -761,16 +761,16 @@ struct ElfMeasured(p: ElfImage) {
     size: elfCodeSize(p) == 198396
 }
 
-theorem elfImageLength(p: ElfImage, h: elfLength(p.startup) + 196173 == 198396): ElfMeasured(p) { MkElfMeasured(elfMeasured(p, h)) }
+theorem elfImageLength(p: ElfImage, h: elfLength(p.startup) + 196173 == 198396): ElfMeasured(p) { ElfMeasured::mk(elfMeasured(p, h)) }
 
 theorem k0_5_elf_prog_len_eq: ElfMeasured(k0_5_elf_prog) { elfImageLength(k0_5_elf_prog, Refl()) }
 
-theorem elfSlack: ElfSlack(232, 198396, 849947, 1048576) { MkElfSlack(Refl()) }
+theorem elfSlack: ElfSlack(232, 198396, 849947, 1048576) { ElfSlack::mk(Refl()) }
 
 struct ElfBound(p: ElfImage) {
     bound: fitsSegment(232, elfCodeSize(p), 1048576)
 }
 
-theorem elfFileMeasured(p: ElfImage, h: ElfMeasured(p)): ElfBound(p) { MkElfBound(elfFileLimit(232, elfCodeSize(p), 198396, 849947, 1048576, h.size, elfSlack)) }
+theorem elfFileMeasured(p: ElfImage, h: ElfMeasured(p)): ElfBound(p) { ElfBound::mk(elfFileLimit(232, elfCodeSize(p), 198396, 849947, 1048576, h.size, elfSlack)) }
 
 theorem k0_5_elf_file_fits_1m: ElfBound(k0_5_elf_prog) { elfFileMeasured(k0_5_elf_prog, k0_5_elf_prog_len_eq) }

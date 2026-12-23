@@ -10,7 +10,7 @@ area: language
 Both words parse and then do nothing. This checks, although it returns its list twice, which the
 ownership rules existed to refuse:
 
-    owned fn twice(xs: List<Nat>) → Pair<List<Nat>, List<Nat>> { MkPair(xs, xs) }
+    owned fn twice(xs: List<Nat>) → Pair<List<Nat>, List<Nat>> { (xs, xs) }
 
 A reader has every reason to think that something was checked. Refuse both words, with a message
 that says ownership is not checked yet, until part E of the

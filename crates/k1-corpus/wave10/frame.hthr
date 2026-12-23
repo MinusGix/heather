@@ -9,7 +9,7 @@ class Multiply(A: Sort) {
     times: A -> A -> A,
 }
 inst fn meet_mul -> Multiply(Bool) {
-    MkMultiply(meet)
+    Multiply::mk(meet)
 }
 designation * := Multiply::times;
 theorem meet_self(a: Bool): meet(a, a) == a {

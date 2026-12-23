@@ -71,10 +71,10 @@ fn Parts(place: Placement, la: Linear, k, e: Nat, gs: List<Pair<Nat, Loc>>) → 
 namespace Parts {
     theorem join(place: Placement, la: Linear, k, e: Nat, alone: Bool, u: List<Pair<Nat, Loc>>, h: Parts(place, la, k + 1, e, u)): Parts(place, la, k, e, Physical::join(alone, k, place(la + bv(k, 64)), u)) {
         match u generalizing (h) {
-            Nil => MkPair(Refl(), (1, MkPair(Refl(), (k + 1, MkPair(Refl(), h))))),
+            Nil => (Refl(), (1, (Refl(), (k + 1, (Refl(), h))))),
             Cons(g, rest) => match alone {
-                true => MkPair(Refl(), (1, MkPair(Refl(), (k + 1, MkPair(Refl(), h))))),
-                false => MkPair(Refl(), (Succ(h.snd.fst), MkPair(map_eq(|x: Loc| Cons(place(la + bv(k, 64)), x), _, _, chain(h.snd.snd.fst, map_eq(|a: Linear| List::map(place, Linear::span(a, h.snd.fst)), _, _, flip(Linear::step_back(la, k))))), (h.snd.snd.snd.fst, MkPair(longer(k, h.snd.fst, _, h.snd.snd.snd.snd.fst), h.snd.snd.snd.snd.snd)))))
+                true => (Refl(), (1, (Refl(), (k + 1, (Refl(), h))))),
+                false => (Refl(), (Succ(h.snd.fst), (map_eq(|x: Loc| Cons(place(la + bv(k, 64)), x), _, _, chain(h.snd.snd.fst, map_eq(|a: Linear| List::map(place, Linear::span(a, h.snd.fst)), _, _, flip(Linear::step_back(la, k))))), (h.snd.snd.snd.fst, (longer(k, h.snd.fst, _, h.snd.snd.snd.snd.fst), h.snd.snd.snd.snd.snd)))))
             }
         }
     }
@@ -137,10 +137,10 @@ namespace Parts {
             Cons(g, rest) => {
                 have size: List::length(g.snd) == h.snd.fst = chain(map_eq(|x: Loc| List::length(x), _, _, h.snd.snd.fst), Linear::span_length(place, la + bv(k, 64), h.snd.fst));
                 match lt_or_ge(sub(j, k), h.snd.fst) {
-                    Inl(d) => (Piece::of(g), MkPair(Member::head(List::map(Piece::of, rest)), (sub(j, k), MkPair(chain(map_eq(|x: Nat| x + sub(j, k), _, _, h.fst), split_at(k, j, low)), eq_subst_r(|l: Nat| Lt(sub(j, k), l), flip(size), d))))),
+                    Inl(d) => (Piece::of(g), (Member::head(List::map(Piece::of, rest)), (sub(j, k), (chain(map_eq(|x: Nat| x + sub(j, k), _, _, h.fst), split_at(k, j, low)), eq_subst_r(|l: Nat| Lt(sub(j, k), l), flip(size), d))))),
                     Inr(d) => {
                         have r: Piece::In(List::map(Piece::of, rest), j) = all(place, la, h.snd.snd.snd.fst, e, rest, h.snd.snd.snd.snd.snd, j, next_or_here(k, h.snd.fst, _, j, h.snd.snd.snd.snd.fst, sub(j, k), split_at(k, j, low), d), high);
-                        (r.fst, MkPair(Member::tail(Piece::of(g), List::map(Piece::of, rest), r.snd.fst), r.snd.snd))
+                        (r.fst, (Member::tail(Piece::of(g), List::map(Piece::of, rest), r.snd.fst), r.snd.snd))
                     }
                 }
             }
@@ -160,13 +160,13 @@ namespace Cover {
         Cover(each = |p, i| match Member::cases(i) {
             Inl(s) => eq_subst_r(|q: Piece| Slice(place, la, n, q), flip(s), one),
             Inr(i) => Member::none(i)
-        }, all = |j, h| (Piece(offset = 0, loc = List::map(place, Linear::span(la, n))), MkPair(Member::head(Nil), (j, MkPair(Refl(), eq_subst_r(|l: Nat| Lt(j, l), flip(size), h))))))
+        }, all = |j, h| (Piece(offset = 0, loc = List::map(place, Linear::span(la, n))), (Member::head(Nil), (j, (Refl(), eq_subst_r(|l: Nat| Lt(j, l), flip(size), h))))))
     }
 
     theorem reordered({ place: Placement }, { la: Linear }, { n: Nat }, xs, ys: List<Piece>, same: Prog::SameMembers(ys, xs), h: Cover(place, la, n, xs)): Cover(place, la, n, ys) {
         Cover(each = |p, i| h.each(p, same(p).mp(i)), all = |j, l| {
             let r = h.all(j, l);
-            (r.fst, MkPair(same(r.fst).mpr(r.snd.fst), r.snd.snd))
+            (r.fst, (same(r.fst).mpr(r.snd.fst), r.snd.snd))
         })
     }
 }
@@ -223,7 +223,7 @@ namespace Bytewise {
                 have at: p.offset + d == c.byte = r.snd.snd.snd.fst;
                 have here: Bits::bit(part(m, w, la, p), 8 * (p.offset + d) + c.bit) == Bits::bit(m(la + bv(p.offset + d, 64)), c.bit) = part_in(m, w, la, p, d, c.bit, c.small, eq_subst_r(|i: Nat| Lt(8 * i + c.bit, w), flip(at), fits), r.snd.snd.snd.snd);
                 have here': Bits::bit(part(m, w, la, p), 8 * c.byte + c.bit) == true = eq_subst_r(|i: Nat| Bits::bit(m(la + bv(i, 64)), c.bit) == true → Bits::bit(part(m, w, la, p), 8 * i + c.bit) == true, at, |on| chain(here, on))(on);
-                Inr((part(m, w, la, p), MkPair(member_map(part(m, w, la), p, ps, r.snd.fst), here')))
+                Inr((part(m, w, la, p), (member_map(part(m, w, la), p, ps, r.snd.fst), here')))
             });
             eq_subst_r(|i: Nat| BitVec::bit_at(List::foldl(|a, b| a | b, bv(0, w), List::map(part(m, w, la), ps)), i) == BitVec::bit_at(word(m, w, n, la), i), flip(c.is), chain(union, flip(whole)))
         })

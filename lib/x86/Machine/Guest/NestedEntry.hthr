@@ -136,12 +136,12 @@ namespace EptControls {
 
     fn follow_match(c: EptControls, level: PageLevel, e: PageEntry, x: Option<PageLevel>, y: Bool) → Pair<PageLevel, WalkResult> {
         match (x, y) {
-            (Some(lower), false) => MkPair(lower, WalkResult::table(PhysFrame(base = PageEntry::frame(e, 12), type = 0, writeBack = c.writeBack))),
-            (_, _) => MkPair(level, WalkResult::page(page(c, level, e)))
+            (Some(lower), false) => (lower, WalkResult::table(PhysFrame(base = PageEntry::frame(e, 12), type = 0, writeBack = c.writeBack))),
+            (_, _) => (level, WalkResult::page(page(c, level, e)))
         }
     }
 
-    fn follow(c: EptControls, cpu: CpuModel, level: PageLevel, e: PageEntry) → Pair<PageLevel, WalkResult> { if ! present(c, e) { MkPair(level, WalkResult::failed(false)) } else if misconfigured(c, cpu, level, e) { MkPair(level, WalkResult::failed(true)) } else { follow_match(c, level, e, PageLevel::below(level), PageEntry::large(e)) } }
+    fn follow(c: EptControls, cpu: CpuModel, level: PageLevel, e: PageEntry) → Pair<PageLevel, WalkResult> { if ! present(c, e) { (level, WalkResult::failed(false)) } else if misconfigured(c, cpu, level, e) { (level, WalkResult::failed(true)) } else { follow_match(c, level, e, PageLevel::below(level), PageEntry::large(e)) } }
 
     fn meet(c: EptControls, e: PageEntry, g: Permissions) → Permissions { Permissions(writable = g.writable && PageEntry::writable(e), executable = g.executable && EptEntry::executable(e), user = g.user && EptEntry::userExecutable(e), accessed = g.accessed && (EptEntry::accessed(e) || (! c.accessedDirty)), writableAbove = g.writable) }
 }

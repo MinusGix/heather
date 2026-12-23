@@ -44,7 +44,7 @@ theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Der
 | Line width | No limit. A very long line is a sign that something makes us write it, and that is what to fix. The formatter keeps the author's line breaks. |
 | Blank lines | The formatter keeps one where the author left one. |
 | Trailing commas | Present when there is one item per line, and absent otherwise. |
-| Constructors | `SquashOut::mk(x)` or `SquashOut { out: x }`, not `MkSquashOut(x)`. |
+| Constructors | `SquashOut::mk(x)` or `SquashOut { out: x }`. `MkSquashOut` doesn't exist any more. Pairs are `(a, b)`, and proofs of `∧`, `↔` and `∃` are `⟨p, q⟩`. |
 | Names | `Trunc::exit`, not `Trunc_exit`. What belongs to a type or a construction is in its namespace. |
 
 The notes from July that give `let x = …` are out of date.
@@ -104,7 +104,7 @@ started) or **discuss**.
 
 | Piece | State | Issue |
 |---|---|---|
-| `Thing::mk(…)` and `Thing { … }` in place of `MkThing(…)` | open, both already work | [[constructors-without-mk]] |
+| `Thing::mk(…)` and `Thing { … }` in place of `MkThing(…)` | done 2026-12-23 | [[constructors-without-mk]] |
 | Names that should be in a namespace | open, needs reading | [[names-into-namespaces]] |
 | `camelCase` names | discuss | [[names-into-namespaces]] |
 
@@ -126,7 +126,7 @@ The verdict: a lot better, and still clearly work to do. What came out of it:
 | Note | State |
 |---|---|
 | `RingOps` and `RingLaws` go, also inside `ring`, which should read `CommRing` itself | done, [[one-algebra-hierarchy]] |
-| `MkThing` goes everywhere in one move, and structs stop generating it | agreed, [[constructors-without-mk]] |
+| `MkThing` goes everywhere in one move, and structs stop generating it | done 2026-12-23, [[constructors-without-mk]]. `scripts/drop-mk` brings a branch along |
 | One indentation level for a namespace with parameters | done: `namespace Bound<K: OrderedRing> { … }` |
 | `x⁻¹` and `a / b` find the proof that the number is apart from zero, in statements too. The previous library did, in `field_division.hthr` | agreed, [[k1-math-notation]] |
 | `x ^ n`, `∑`, `e / 2` | agreed, [[k1-math-notation]] |

@@ -56,7 +56,7 @@ namespace Holding {
     // A fetch from an early copy.
     theorem fetches_early({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m: Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), newer: List<Prefetched>, x: Prefetched, older: List<Prefetched>, bytes: Bytes, held: Table::get(m.prefetched, Agent::processor(j)) == append(newer, Cons(x, older)), first: bytes == List::take(List::length(bytes), Prefetched::bytes(x))): Fetched(_, own, f, t, j, Memory::afterFetch(m, Agent::processor(j), newer, older), mem, Bytes::loc(bytes), Some(List::map(|y| y.snd, bytes))) {
         have all: RightCopies(own, f, append(newer, Cons(x, older))) = eq_subst_r(RightCopies(own, f), held, h.copies);
-        have right: RightCode(own, f, bytes) = |a, b, la, c, at, code, here| all(x, a, b, la, c, Member::middle(newer, x, older), in_take(List::length(bytes), Prefetched::bytes(x), eq_subst_r(|bs: Bytes| Member<_>(MkPair(a, b), bs), first, at)), code, here);
+        have right: RightCode(own, f, bytes) = |a, b, la, c, at, code, here| all(x, a, b, la, c, Member::middle(newer, x, older), in_take(List::length(bytes), Prefetched::bytes(x), eq_subst_r(|bs: Bytes| Member<_>((a, b), bs), first, at)), code, here);
         have fewer: RightCopies(own, f, append(newer, List::filter(|x| x.rewritten || x.missed, older))) = RightCopies::fewer(all, |y, at| match Member::split(newer, List::filter(|x| x.rewritten || x.missed, older), at) {
             Inl(at) => Member::left(newer, Cons(x, older), at),
             Inr(at) => Member::right(newer, Cons(x, older), Member::tail(x, older, Member::of_filter(|x: Prefetched| x.rewritten || x.missed, older, at).fst))

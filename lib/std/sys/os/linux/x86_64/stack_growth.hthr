@@ -44,7 +44,7 @@ theorem stack_strides_ok(fuel, room: Nat): Strides(stack_strides(fuel, room)) {
         Zero => Triv,
         Succ(_) with (ih) => match room {
             Zero => Triv,
-            Succ(k) => MkAnd(MkAnd(stride_moves(k), stride_page(k)), ih(sub(Succ(k), stack_stride(Succ(k))))),
+            Succ(k) => ⟨⟨stride_moves(k), stride_page(k)⟩, ih(sub(Succ(k), stack_stride(Succ(k))))⟩,
         },
     }
 }
@@ -79,7 +79,7 @@ fn stack_touch_enter(room: Nat) → List<Instruction> { [MovRR(Rdi, Rsp), MovRI(
 
 fn stack_touch_block(step: Nat) → List<Instruction> { [MovRI(Rcx, BitVec::ofNat(step)), SubRR(Rbx, Rcx)] }
 
-fn stack_touch_store() → ByteStore { MkByteStore(Rbx, Rax) }
+fn stack_touch_store() → ByteStore { ByteStore::mk(Rbx, Rax) }
 
 fn stack_touch_bytes(step: Nat) → List<BitVec(8)> { append(canonical_block_bytes(stack_touch_block(step)), byte_store_bytes(stack_touch_store())) }
 
@@ -124,7 +124,7 @@ struct StackTouch(x: X86Profile, top, known, depth: Nat, store: MemoryStore, at:
     near: depth <= known + 4096,
     inside: memory_store_width(store) <= depth,
     reached: DataAt(at.memory.perms, io_stack_low(top, known), known),
-    fetched: X86FetchedFrom<X86Memory(x)>(X86Profile::fetch(x), at.memory, MkX86InstructionBytes(at.rip, memory_store_bytes(store))),
+    fetched: X86FetchedFrom<X86Memory(x)>(X86Profile::fetch(x), at.memory, X86InstructionBytes::mk(at.rip, memory_store_bytes(store))),
     address: MemoryStore::address(store, at.gprs) == io_stack_low(top, depth),
     above: BitVec::toNat(read_gpr(Rsp, at.gprs)) <= sub(top, depth),
     grown: (m: X86Memory(x)) → StackGrown(x, top, depth, at.memory, m) → then(at with { memory = m }),
@@ -151,7 +151,7 @@ fn StackTouched(x: X86Profile, top: Nat, store: MemoryStore, then: MachineState<
     }
 }
 
-theorem before_touch_back<M>(io: LinuxIo<M>, p, q: MachineState<M>, next: MachineState<M> → Sort, steps: LinuxSteps(io, p, q), touched: BeforeTouch<M>(io, q, next)): BeforeTouch<M>(io, p, next) { MkBeforeTouch(touched.at, linux_steps_trans(io, p, q, touched.at, steps, touched.steps), touched.ready) }
+theorem before_touch_back<M>(io: LinuxIo<M>, p, q: MachineState<M>, next: MachineState<M> → Sort, steps: LinuxSteps(io, p, q), touched: BeforeTouch<M>(io, q, next)): BeforeTouch<M>(io, p, next) { BeforeTouch::mk(touched.at, linux_steps_trans(io, p, q, touched.at, steps, touched.steps), touched.ready) }
 
 theorem stack_touched_back(x: X86Profile, top: Nat, store: MemoryStore, then: MachineState<X86Memory(x)> → Sort, deltas: List<Nat>, known: Nat, p, q: MachineState<X86Memory(x)>, steps: LinuxSteps(X86Profile::linux(x), p, q)): StackTouched(x, top, store, then, deltas, known, q) → StackTouched(x, top, store, then, deltas, known, p) {
     match deltas {
@@ -160,11 +160,11 @@ theorem stack_touched_back(x: X86Profile, top: Nat, store: MemoryStore, then: Ma
     }
 }
 
-theorem before_touch_mono<M>(io: LinuxIo<M>, t: MachineState<M>, next, wider: MachineState<M> → Sort, weaken: (s: MachineState<M>) → next(s) → wider(s), touched: BeforeTouch<M>(io, t, next)): BeforeTouch<M>(io, t, wider) { MkBeforeTouch(touched.at, touched.steps, weaken(touched.at, touched.ready)) }
+theorem before_touch_mono<M>(io: LinuxIo<M>, t: MachineState<M>, next, wider: MachineState<M> → Sort, weaken: (s: MachineState<M>) → next(s) → wider(s), touched: BeforeTouch<M>(io, t, next)): BeforeTouch<M>(io, t, wider) { BeforeTouch::mk(touched.at, touched.steps, weaken(touched.at, touched.ready)) }
 
 theorem stack_touch_mono(x: X86Profile, top, known, depth: Nat, store: MemoryStore, at: MachineState<X86Memory(x)>, then, wider: MachineState<X86Memory(x)> → Sort, weaken: (s: MachineState<X86Memory(x)>) → then(s) → wider(s), touch: StackTouch(x, top, known, depth, store, at, then)): StackTouch(x, top, known, depth, store, at, wider) {
     match touch {
-        MkStackTouch(near, inside, reached, fetched, address, above, grown) => MkStackTouch(near, inside, reached, fetched, address, above, |m: X86Memory(x), growth: StackGrown(x, top, depth, at.memory, m)| weaken(at with { memory = m }, grown(m, growth))),
+        StackTouch::mk(near, inside, reached, fetched, address, above, grown) => StackTouch::mk(near, inside, reached, fetched, address, above, |m: X86Memory(x), growth: StackGrown(x, top, depth, at.memory, m)| weaken(at with { memory = m }, grown(m, growth))),
     }
 }
 
@@ -189,7 +189,7 @@ theorem stack_grown_loaded(start: Nat, x: X86Profile, base, size, top, depth: Na
         let d = add_le_mono_r(depth, n, end, le_of_lt(n, end, below));
         let safe = le_trans(n + depth + 4096, end + depth + 4096, top, add_le_mono_r(4096, n + depth, end + depth, d), separated);
         let old = loaded(a, below);
-        MkAnd(chain(cong_fn(|cells: BitVec(64) → BitVec(8)| cells(a), grown.cells), old.left), chain(grown.kept(a, Inl(safe)), old.right))
+        And::mk(chain(cong_fn(|cells: BitVec(64) → BitVec(8)| cells(a), grown.cells), old.left), chain(grown.kept(a, Inl(safe)), old.right))
     }
 }
 

@@ -45,9 +45,9 @@ namespace Memcpy {
 
     fn count(v: View) → Nat { Bits::toNat(v.gpr.rdx) }
 
-    fn source(v: View) → Range { MkRange(v.gpr.rsi, count(v)) }
+    fn source(v: View) → Range { Range::mk(v.gpr.rsi, count(v)) }
 
-    fn target(v: View) → Range { MkRange(v.gpr.rdi, count(v)) }
+    fn target(v: View) → Range { Range::mk(v.gpr.rdi, count(v)) }
 
     // What `memcpy` may assume.
     record Given(own: Rights, v: View) {

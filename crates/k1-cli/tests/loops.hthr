@@ -43,7 +43,7 @@ fn fold_all<A, B>(xs: List<A>, start: B, f: B → A → B) → B {
     } out
 }
 
-theorem fold_all_cons<A, B>(x: A, xs: List<A>, s: B, f: B → A → B): Loop::run(fold_all::loop(f), MkPair(Cons(x, xs), s)) == Loop::run(fold_all::loop(f), MkPair(xs, f(s, x))) { fold_all::loop_eq(f, x, xs, s) }
+theorem fold_all_cons<A, B>(x: A, xs: List<A>, s: B, f: B → A → B): Loop::run(fold_all::loop(f), (Cons(x, xs), s)) == Loop::run(fold_all::loop(f), (xs, f(s, x))) { fold_all::loop_eq(f, x, xs, s) }
 
 // A user's own list, with its constructors in another order.
 namespace Own {
@@ -73,13 +73,13 @@ fn update(mut p: Point, value: Option<Nat>, mut count: Nat) → Point {
     for x in value {
         let old = p.x;
         count = Succ(count);
-        p = MkPoint(old + x, count);
+        p = Point::mk(old + x, count);
     } p
 }
 
-theorem update_skip: update(MkPoint(2, 3), None, 4) == MkPoint(2, 3) { Refl() }
+theorem update_skip: update(Point::mk(2, 3), None, 4) == Point::mk(2, 3) { Refl() }
 
-theorem update_once: update(MkPoint(2, 3), Some(7), 4) == MkPoint(9, 5) { Refl() }
+theorem update_once: update(Point::mk(2, 3), Some(7), 4) == Point::mk(9, 5) { Refl() }
 
 // A loop in a loop, whose variable has the name of one outside.
 fn nested() → Nat {
@@ -183,7 +183,7 @@ fn grow(n: Nat) → Nat decreases n {
 
 theorem grow_value: grow(3) == 27 { Refl() }
 
-theorem grow_step(k: Nat): grow(Succ(k)) == Loop::run(grow::loop(grow(k)), MkPair(0, 0)) { grow_eq(Succ(k)) }
+theorem grow_step(k: Nat): grow(Succ(k)) == Loop::run(grow::loop(grow(k)), (0, 0)) { grow_eq(Succ(k)) }
 
 fn as_far(n: Nat) → Nat decreases n {
     if 0 < n {

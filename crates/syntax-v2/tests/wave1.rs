@@ -31,7 +31,7 @@ fn surface_forms_print_as_existing_core_syntax() {
         ("[[], x.[i]]", "Cons(Nil, Cons(x.[i], Nil))"),
         ("|h: And<P, Q>| h", "|h: And<P, Q>| h"),
         ("squash_bind<∥A∥, A>(q, λ x => x)", "squash_bind<Squash(A), A>(q, |x: _| x)"),
-        ("MkIff(mp := f, mpr := g)", "MkIff(mp = f, mpr = g)"),
+        ("Iff::mk(mp := f, mpr := g)", "Iff::mk(mp = f, mpr = g)"),
         ("@cong<A, B>(f)", "@cong<A, B>(f)"),
     ] {
         let src = format!("axiom t: {surface};");

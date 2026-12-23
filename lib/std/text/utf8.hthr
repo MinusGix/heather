@@ -88,7 +88,7 @@ theorem bounds_ge_800(code: Nat, low: Bool::IsTrue(leb(2048, code))): WidthBound
         true => W3,
         false => W4
     }, code) {
-        true => λ e => MkAnd(low, Bool::is_true_of_eq(leb(Succ(code), 65536), e)),
+        true => λ e => ⟨low, Bool::is_true_of_eq(leb(Succ(code), 65536), e)⟩,
         false => λ e => width_above(code, 65536, e),
     })(Refl())
 }
@@ -98,7 +98,7 @@ theorem bounds_ge_80(code: Nat, low: Bool::IsTrue(leb(128, code))): WidthBounds(
         true => W2,
         false => width_ge_800(code)
     }, code) {
-        true => λ e => MkAnd(low, Bool::is_true_of_eq(leb(Succ(code), 2048), e)),
+        true => λ e => ⟨low, Bool::is_true_of_eq(leb(Succ(code), 2048), e)⟩,
         false => λ e => bounds_ge_800(code, width_above(code, 2048, e)),
     })(Refl())
 }
@@ -213,7 +213,7 @@ fn class_of(b: BitVec(8)) → Class {
 fn cont_marked(b: BitVec(8), rest: List<BitVec(8)>) → Option<Pair<BitVec(6), List<BitVec(8)>>> {
     match bit6(b) {
         true => None,
-        false => Some(MkPair(cont_payload(b), rest))
+        false => Some((cont_payload(b), rest))
     }
 }
 
@@ -240,7 +240,7 @@ fn cont_of(bytes: List<BitVec(8)>) → Option<Pair<BitVec(6), List<BitVec(8)>>> 
 fn emit_dec(code: Nat, d: Or<scalar(code), ¬scalar(code)>, rest: List<BitVec(8)>) → Option<Pair<Char, List<BitVec(8)>>> {
     match d {
         Inr(_) => None,
-        Inl(p) => Some(MkPair(ofNat(code, p), rest)),
+        Inl(p) => Some((ofNat(code, p), rest)),
     }
 }
 
@@ -268,7 +268,7 @@ struct Utf8Packet {
     rest: List<BitVec(8)>,
 }
 
-fn packet(min, n: Nat, x: BitVec(n), rest: List<BitVec(8)>) → Option<Utf8Packet> { Some(MkUtf8Packet(min, n, x, rest)) }
+fn packet(min, n: Nat, x: BitVec(n), rest: List<BitVec(8)>) → Option<Utf8Packet> { Some(Utf8Packet::mk(min, n, x, rest)) }
 
 fn seq2(b: BitVec(8), k1: Option<Pair<BitVec(6), List<BitVec(8)>>>) → Option<Utf8Packet> {
     match k1 {
@@ -346,7 +346,7 @@ fn decode_char(bs: List<BitVec(8)>) → Option<Pair<Char, List<BitVec(8)>>> { em
 fn push_tail(c: Char, tail: Option<String>) → Option<String> {
     match tail {
         None => None,
-        Some(s) => Some(MkString(Cons(c, s.chars))),
+        Some(s) => Some(String::mk(Cons(c, s.chars))),
     }
 }
 
@@ -368,19 +368,19 @@ fn decode_step_result(step: Option<Pair<Char, List<BitVec(8)>>>, recur: List<Bit
 fn decode_fuel(fuel: Nat, bs: List<BitVec(8)>) → Option<String> {
     match fuel generalizing (bs) {
         Zero => match bs {
-            Nil => Some(MkString(Nil)),
+            Nil => Some(String::mk(Nil)),
             Cons(_, _) => None
         },
         Succ(_) with (ih) => match bs {
-            Nil => Some(MkString(Nil)),
+            Nil => Some(String::mk(Nil)),
             Cons(b, rest) => decode_step_result(decode_char(Cons(b, rest)), ih),
         },
     }
 }
 
-theorem emit_scalar_yes(code: Nat, p: scalar(code), rest: List<BitVec(8)>): emit_scalar(code, rest) == Some(MkPair(ofNat(code, p), rest)) { cong(|d: Or<scalar(code), ¬scalar(code)>| emit_dec(code, d, rest), Bool::is_true_dec(is_scalar(code)), Inl(p), is_true_dec_yes(is_scalar(code), p)) }
+theorem emit_scalar_yes(code: Nat, p: scalar(code), rest: List<BitVec(8)>): emit_scalar(code, rest) == Some((ofNat(code, p), rest)) { cong(|d: Or<scalar(code), ¬scalar(code)>| emit_dec(code, d, rest), Bool::is_true_dec(is_scalar(code)), Inl(p), is_true_dec_yes(is_scalar(code), p)) }
 
-theorem emit_yes(min, code: Nat, p: scalar(code), low: Bool::IsTrue(leb(min, code)), rest: List<BitVec(8)>): emit(min, code, rest) == Some(MkPair(ofNat(code, p), rest)) { trans(emit(min, code, rest), emit_scalar(code, rest), Some(MkPair(ofNat(code, p), rest)), cong(|b: Bool| emit_min(b, code, rest), leb(min, code), true, eq_true_of_is_true(leb(min, code), low)), emit_scalar_yes(code, p, rest)) }
+theorem emit_yes(min, code: Nat, p: scalar(code), low: Bool::IsTrue(leb(min, code)), rest: List<BitVec(8)>): emit(min, code, rest) == Some((ofNat(code, p), rest)) { trans(emit(min, code, rest), emit_scalar(code, rest), Some((ofNat(code, p), rest)), cong(|b: Bool| emit_min(b, code, rest), leb(min, code), true, eq_true_of_is_true(leb(min, code), low)), emit_scalar_yes(code, p, rest)) }
 
 // Evaluate powers through the doubling law. Expanding unary multiplication
 // at a full Unicode code point would exceed K1's conversion depth.
@@ -405,7 +405,7 @@ struct Utf8Sum(a, b, c: Nat) {
 }
 
 theorem utf8_piece(a, b, c: Nat, h: sub(c, a) == b, nz: b == 0 → Empty): Utf8Sum(a, b, c) {
-    MkUtf8Sum(match le_total(a, c) {
+    Utf8Sum::mk(match le_total(a, c) {
         Inl(p) => trans(a + b, a + sub(c, a), c, nat_cong(|t: Nat| a + t, b, sub(c, a), sym(sub(c, a), b, h)), le_add(a, c, p)),
         Inr(p) => false_elim(nz(trans(b, sub(c, a), 0, sym(sub(c, a), b, h), sub_zero_of_le(c, a, p)))),
     })
@@ -413,7 +413,7 @@ theorem utf8_piece(a, b, c: Nat, h: sub(c, a) == b, nz: b == 0 → Empty): Utf8S
 
 theorem utf8_join_eq(a, b, c, d, e, f: Nat, p: a + b == c, q: b + d == e, r: a + e == f): c + d == f { by omega }
 
-theorem utf8_join(a, b, c, d, e, f: Nat, p: Utf8Sum(a, b, c), q: Utf8Sum(b, d, e), r: Utf8Sum(a, e, f)): Utf8Sum(c, d, f) { MkUtf8Sum(utf8_join_eq(a, b, c, d, e, f, p.eqn, q.eqn, r.eqn)) }
+theorem utf8_join(a, b, c, d, e, f: Nat, p: Utf8Sum(a, b, c), q: Utf8Sum(b, d, e), r: Utf8Sum(a, e, f)): Utf8Sum(c, d, f) { Utf8Sum::mk(utf8_join_eq(a, b, c, d, e, f, p.eqn, q.eqn, r.eqn)) }
 
 theorem utf8_copy_eq(x, y, z: Nat, h: x == y, p: y + y == z): x + x == z { by omega }
 
@@ -513,7 +513,7 @@ theorem encode_append(s, t: String): encode(string_append(s, t)) == append(encod
 
 theorem packet_value(f: Nat → Nat → List<BitVec(8)> → Option<Pair<Char, List<BitVec(8)>>>, min, n, code: Nat, x: BitVec(n), rest: List<BitVec(8)>, h: BitVec::toNat(x) == code): apply_packet(f, packet(min, n, x, rest)) == f(min, code, rest) { cong(|v: Nat| f(min, v, rest), BitVec::toNat(x), code, h) }
 
-theorem decode_emit(min, n, code: Nat, p: scalar(code), low: Bool::IsTrue(leb(min, code)), same_code: BitVec::toNat(BitVec::ofNat(code, n := n)) == code, rest: List<BitVec(8)>): emit_packet(packet(min, n, BitVec::ofNat(code, n := n), rest)) == Some(MkPair(ofNat(code, p), rest)) { trans(emit_packet(packet(min, n, BitVec::ofNat(code, n := n), rest)), emit(min, code, rest), Some(MkPair(ofNat(code, p), rest)), packet_value(emit, min, n, code, BitVec::ofNat(code, n := n), rest, same_code), emit_yes(min, code, p, low, rest)) }
+theorem decode_emit(min, n, code: Nat, p: scalar(code), low: Bool::IsTrue(leb(min, code)), same_code: BitVec::toNat(BitVec::ofNat(code, n := n)) == code, rest: List<BitVec(8)>): emit_packet(packet(min, n, BitVec::ofNat(code, n := n), rest)) == Some((ofNat(code, p), rest)) { trans(emit_packet(packet(min, n, BitVec::ofNat(code, n := n), rest)), emit(min, code, rest), Some((ofNat(code, p), rest)), packet_value(emit, min, n, code, BitVec::ofNat(code, n := n), rest, same_code), emit_yes(min, code, p, low, rest)) }
 
 fn utf8_min(w: Width) → Nat {
     match w {
@@ -544,11 +544,11 @@ theorem utf8_low(w: Width, code: Nat, h: WidthBounds(w, code)): Bool::IsTrue(leb
     }
 }
 
-theorem decode_char_encode_width(w: Width, code: Nat, p: scalar(code), hb: WidthBounds(w, code), rest: List<BitVec(8)>): decode_char(append(encode_width(w, code), rest)) == Some(MkPair(ofNat(code, p), rest)) { trans(decode_char(append(encode_width(w, code), rest)), emit_packet(encoded_packet(w, code, rest)), Some(MkPair(ofNat(code, p), rest)), cong(emit_packet, read_packet(append(encode_width(w, code), rest)), encoded_packet(w, code, rest), read_packet_encode(w, code, rest)), decode_emit(utf8_min(w), payload_width(w), code, p, utf8_low(w, code, hb), utf8_payload(w, code, p, hb), rest)) }
+theorem decode_char_encode_width(w: Width, code: Nat, p: scalar(code), hb: WidthBounds(w, code), rest: List<BitVec(8)>): decode_char(append(encode_width(w, code), rest)) == Some((ofNat(code, p), rest)) { trans(decode_char(append(encode_width(w, code), rest)), emit_packet(encoded_packet(w, code, rest)), Some((ofNat(code, p), rest)), cong(emit_packet, read_packet(append(encode_width(w, code), rest)), encoded_packet(w, code, rest), read_packet_encode(w, code, rest)), decode_emit(utf8_min(w), payload_width(w), code, p, utf8_low(w, code, hb), utf8_payload(w, code, p, hb), rest)) }
 
-theorem decode_char_encode_char(c: Char, rest: List<BitVec(8)>): decode_char(append(encode_char(c), rest)) == Some(MkPair(c, rest)) {
+theorem decode_char_encode_char(c: Char, rest: List<BitVec(8)>): decode_char(append(encode_char(c), rest)) == Some((c, rest)) {
     match c {
-        MkChar(code, p) => decode_char_encode_width(width_of(code), code, p, width_bounds(code), rest),
+        Char::mk(code, p) => decode_char_encode_width(width_of(code), code, p, width_bounds(code), rest),
     }
 }
 
@@ -561,9 +561,9 @@ theorem decode_step(w: Width, code: Nat, rest: List<BitVec(8)>, k: Nat): decode_
     }
 }
 
-theorem decode_cons(c: Char, rest: List<BitVec(8)>, k: Nat): decode_fuel(Succ(k), append(encode_char(c), rest)) == push_tail(c, decode_fuel(k, rest)) { trans(decode_fuel(Succ(k), append(encode_char(c), rest)), decode_step_result(decode_char(append(encode_char(c), rest)), decode_fuel(k)), push_tail(c, decode_fuel(k, rest)), decode_step(width_of(c.code), c.code, rest, k), cong(|step: Option<Pair<Char, List<BitVec(8)>>>| decode_step_result(step, decode_fuel(k)), decode_char(append(encode_char(c), rest)), Some(MkPair(c, rest)), decode_char_encode_char(c, rest))) }
+theorem decode_cons(c: Char, rest: List<BitVec(8)>, k: Nat): decode_fuel(Succ(k), append(encode_char(c), rest)) == push_tail(c, decode_fuel(k, rest)) { trans(decode_fuel(Succ(k), append(encode_char(c), rest)), decode_step_result(decode_char(append(encode_char(c), rest)), decode_fuel(k)), push_tail(c, decode_fuel(k, rest)), decode_step(width_of(c.code), c.code, rest, k), cong(|step: Option<Pair<Char, List<BitVec(8)>>>| decode_step_result(step, decode_fuel(k)), decode_char(append(encode_char(c), rest)), Some((c, rest)), decode_char_encode_char(c, rest))) }
 
-theorem decode_fuel_encode(k: Nat, cs: List<Char>, h: len(cs) <= k): decode_fuel(k, encode_chars(cs)) == Some(MkString(cs)) {
+theorem decode_fuel_encode(k: Nat, cs: List<Char>, h: len(cs) <= k): decode_fuel(k, encode_chars(cs)) == Some(String::mk(cs)) {
     match cs generalizing (k, h) {
         Nil => match k {
             Zero => Refl(),
@@ -571,7 +571,7 @@ theorem decode_fuel_encode(k: Nat, cs: List<Char>, h: len(cs) <= k): decode_fuel
         },
         Cons(c, t) with (ih) => match k generalizing (h) {
             Zero => false_elim(nat_succ_not_le_zero(len(t), h)),
-            Succ(j) => trans(decode_fuel(Succ(j), encode_chars(Cons(c, t))), push_tail(c, decode_fuel(j, encode_chars(t))), Some(MkString(Cons(c, t))), decode_cons(c, encode_chars(t), j), cong(push_tail(c), decode_fuel(j, encode_chars(t)), Some(MkString(t)), ih(j, nat_lower_le(len(t), j, h)))),
+            Succ(j) => trans(decode_fuel(Succ(j), encode_chars(Cons(c, t))), push_tail(c, decode_fuel(j, encode_chars(t))), Some(String::mk(Cons(c, t))), decode_cons(c, encode_chars(t), j), cong(push_tail(c), decode_fuel(j, encode_chars(t)), Some(String::mk(t)), ih(j, nat_lower_le(len(t), j, h)))),
         },
     }
 }
@@ -717,7 +717,7 @@ fn ContSpec(bs: List<BitVec(8)>, k: Option<Pair<BitVec(6), List<BitVec(8)>>>) �
 theorem cont_marked_spec(b: BitVec(8), rest: List<BitVec(8)>, e7: bit7(b) == true): ContSpec(Cons(b, rest), cont_marked(b, rest)) {
     (match bit6(b) as |t: Bool| bit6(b) == t → ContSpec(Cons(b, rest), match t {
         true => None,
-        false => Some(MkPair(cont_payload(b), rest))
+        false => Some((cont_payload(b), rest))
     }) {
         true => λ _ => Triv,
         false => λ e6 => cong_cons(cont_byte(cont_payload(b)), b, rest, rest, header_cont(b, e7, e6), Refl()),
@@ -749,7 +749,7 @@ theorem emit_spec(min, code: Nat, rest: List<BitVec(8)>): EmitSpec(min, code, re
         false => λ _ => Triv,
         true => λ e => match Bool::is_true_dec(is_scalar(code)) as |d: Or<scalar(code), ¬scalar(code)>| EmitSpec(min, code, rest, emit_dec(code, d, rest)) {
             Inr(_) => Triv,
-            Inl(_) => MkAnd(Bool::is_true_of_eq(leb(min, code), e), MkAnd(Refl(), Refl())),
+            Inl(_) => ⟨Bool::is_true_of_eq(leb(min, code), e), Refl(), Refl()⟩,
         },
     })(Refl())
 }
@@ -770,8 +770,8 @@ theorem payload_bounds(f: Nat → Nat, base: f(7) == 128, step: (i: Nat) → f(S
     let h16 := utf8_pow_step(f, step, 15, 32768, 65536, h15, utf8_pow_double_15);
     match w generalizing (low, high) {
         W1 => payload_below(code, f(7), 128, high, base),
-        W2 => MkAnd(low, payload_below(code, f(11), 2048, high, h11)),
-        W3 => MkAnd(low, payload_below(code, f(16), 65536, high, h16)),
+        W2 => ⟨low, payload_below(code, f(11), 2048, high, h11)⟩,
+        W3 => ⟨low, payload_below(code, f(16), 65536, high, h16)⟩,
         W4 => low,
     }
 }
@@ -832,9 +832,9 @@ struct PacketStrict(bs: List<BitVec(8)>, k: Option<Utf8Packet>) {
     valid: StepStrict(bs, emit_packet(k)),
 }
 
-theorem strict_none(bs: List<BitVec(8)>): PacketStrict(bs, None) { MkPacketStrict(Triv) }
+theorem strict_none(bs: List<BitVec(8)>): PacketStrict(bs, None) { PacketStrict::mk(Triv) }
 
-theorem strict_packet(w: Width, p: BitVec(payload_width(w)), rest, bs: List<BitVec(8)>, h: append(utf8_pack(w, p), rest) == bs): PacketStrict(bs, packet(utf8_min(w), payload_width(w), p, rest)) { MkPacketStrict(strict_emit(w, p, rest, bs, h, emit(utf8_min(w), p.toNat(), rest), emit_spec(utf8_min(w), p.toNat(), rest))) }
+theorem strict_packet(w: Width, p: BitVec(payload_width(w)), rest, bs: List<BitVec(8)>, h: append(utf8_pack(w, p), rest) == bs): PacketStrict(bs, packet(utf8_min(w), payload_width(w), p, rest)) { PacketStrict::mk(strict_emit(w, p, rest, bs, h, emit(utf8_min(w), p.toNat(), rest), emit_spec(utf8_min(w), p.toNat(), rest))) }
 
 theorem strict_1(b: BitVec(8), rest: List<BitVec(8)>, hb: Header(C1, b)): PacketStrict(Cons(b, rest), decode_seq(C1, b, rest)) { strict_packet(W1, ascii_payload(b), rest, Cons(b, rest), cong_append_l(utf8_pack_1(ascii_payload(b)), [b], rest, encode_1_of(b, hb))) }
 
@@ -937,7 +937,7 @@ theorem encode_decode_fuel(k: Nat, bs: List<BitVec(8)>, s: String, h: decode_fue
 
 // The explicit canonical spelling check remains available for arbitrary
 // candidates. Strictness shows that the decoder itself can skip this pass.
-fn utf8_byte_eq → DataDecEq<BitVec(8)> { MkDataDecEq::<BitVec(8)>(|x: BitVec(8), y: BitVec(8)| BitVec::eq_bit(x, y), λ a b e => BitVec::toNat_inj(a, b, same_reflects(a.toNat(), b.toNat()).yes(e)), λ a b e p => same_reflects(a.toNat(), b.toNat()).no(e, cong(|x: BitVec(8)| BitVec::toNat(x), a, b, p))) }
+fn utf8_byte_eq → DataDecEq<BitVec(8)> { DataDecEq::mk::<BitVec(8)>(|x: BitVec(8), y: BitVec(8)| BitVec::eq_bit(x, y), λ a b e => BitVec::toNat_inj(a, b, same_reflects(a.toNat(), b.toNat()).yes(e)), λ a b e p => same_reflects(a.toNat(), b.toNat()).no(e, cong(|x: BitVec(8)| BitVec::toNat(x), a, b, p))) }
 
 fn canonical_bytes(s: String, bs: List<BitVec(8)>) → Bool { list_eq_bit(utf8_byte_eq(), encode(s), bs) }
 
@@ -966,11 +966,11 @@ theorem encode_decode(bs: List<BitVec(8)>, s: String, p: decode(bs) == Some(s)):
 
 theorem canonical_complete(s: String): canonical_decode(encode(s), Some(s)) == Some(s) { cong(|b: Bool| Bool::then(b, Some(s)), canonical_bytes(s, encode(s)), true, canonical_iff(s, encode(s)).mpr(Refl())) }
 
-theorem decode_encode_chars(cs: List<Char>): decode(encode_chars(cs)) == Some(MkString(cs)) { decode_fuel_encode(len(encode_chars(cs)), cs, encode_length(cs)) }
+theorem decode_encode_chars(cs: List<Char>): decode(encode_chars(cs)) == Some(String::mk(cs)) { decode_fuel_encode(len(encode_chars(cs)), cs, encode_length(cs)) }
 
 theorem decode_encode(s: String): decode(encode(s)) == Some(s) {
     match s {
-        MkString(cs) => decode_encode_chars(cs)
+        String::mk(cs) => decode_encode_chars(cs)
     }
 }
 
@@ -1002,20 +1002,20 @@ theorem decode_toString(u: Utf8): decode(u.bytes) == Some(Utf8::toString(u)) { f
 
 theorem toString_of_decode(u: Utf8, s: String, p: decode(u.bytes) == Some(s)): Utf8::toString(u) == s { Option::some_inj(Utf8::toString(u), s, trans(Some(Utf8::toString(u)), decode(u.bytes), Some(s), sym(decode(u.bytes), Some(Utf8::toString(u)), decode_toString(u)), p)) }
 
-theorem utf8_ext(u, v: Utf8, p: u.bytes == v.bytes): u == v { J(|bs: List<BitVec(8)>, q: u.bytes == bs| (w: utf8_valid(bs)) → u == MkUtf8(bs, w), λ w => J(|z: utf8_valid(u.bytes), e: u.valid == z| u == MkUtf8(u.bytes, z), Refl(), Bool::is_true_unique(is_utf8(u.bytes), u.valid, w)), p)(v.valid) }
+theorem utf8_ext(u, v: Utf8, p: u.bytes == v.bytes): u == v { J(|bs: List<BitVec(8)>, q: u.bytes == bs| (w: utf8_valid(bs)) → u == Utf8::mk(bs, w), λ w => J(|z: utf8_valid(u.bytes), e: u.valid == z| u == Utf8::mk(u.bytes, z), Refl(), Bool::is_true_unique(is_utf8(u.bytes), u.valid, w)), p)(v.valid) }
 
 theorem encoded_valid(s: String): is_utf8(encode(s)) == true { cong(Option::is_some<String>, decode(encode(s)), Some(s), decode_encode(s)) }
 
-fn ofString(s: String) → Utf8 { MkUtf8(encode(s), Bool::is_true_of_eq(is_utf8(encode(s)), encoded_valid(s))) }
+fn ofString(s: String) → Utf8 { Utf8::mk(encode(s), Bool::is_true_of_eq(is_utf8(encode(s)), encoded_valid(s))) }
 
 theorem toString_ofString(s: String): Utf8::toString(ofString(s)) == s { toString_of_decode(ofString(s), s, decode_encode(s)) }
 
 theorem ofString_toString(u: Utf8): ofString(Utf8::toString(u)) == u { utf8_ext(ofString(Utf8::toString(u)), u, encode_decode(u.bytes, Utf8::toString(u), decode_toString(u))) }
 
 theorem is_utf8_iff(bs: List<BitVec(8)>): Iff::<is_utf8(bs) == true, ∃ s: String, encode(s) == bs> {
-    MkIff::<is_utf8(bs) == true, ∃ s: String, encode(s) == bs>(λ p => {
-        let u := MkUtf8(bs, Bool::is_true_of_eq(is_utf8(bs), p));
-        MkExists(Utf8::toString(u), encode_decode(bs, Utf8::toString(u), decode_toString(u)))
+    Iff::mk::<is_utf8(bs) == true, ∃ s: String, encode(s) == bs>(λ p => {
+        let u := Utf8::mk(bs, Bool::is_true_of_eq(is_utf8(bs), p));
+        ⟨Utf8::toString(u), encode_decode(bs, Utf8::toString(u), decode_toString(u))⟩
     }, λ e => J(|xs: List<BitVec(8)>, q: encode(e.witness) == xs| is_utf8(xs) == true, encoded_valid(e.witness), e.proof))
 }
 
@@ -1029,10 +1029,10 @@ theorem canonical_strict(bs: List<BitVec(8)>, result: Option<String>, h: Strict(
 theorem decode_eq_canonical(bs: List<BitVec(8)>): decode(bs) == canonical_decode(bs, decode_fuel(len(bs), bs)) { sym(canonical_decode(bs, decode_fuel(len(bs), bs)), decode(bs), canonical_strict(bs, decode_fuel(len(bs), bs), strict_below(len(bs), bs))) }
 
 // An exact prefix criterion for clients that decode one character at a time.
-theorem encode_char_decode_char(bs: List<BitVec(8)>, c: Char, rest: List<BitVec(8)>, h: decode_char(bs) == Some(MkPair(c, rest))): append(encode_char(c), rest) == bs { J(|o: Option<Pair<Char, List<BitVec(8)>>>, q: decode_char(bs) == o| StepStrict(bs, o), strict_step(bs), h) }
+theorem encode_char_decode_char(bs: List<BitVec(8)>, c: Char, rest: List<BitVec(8)>, h: decode_char(bs) == Some((c, rest))): append(encode_char(c), rest) == bs { J(|o: Option<Pair<Char, List<BitVec(8)>>>, q: decode_char(bs) == o| StepStrict(bs, o), strict_step(bs), h) }
 
-theorem decode_char_iff(bs: List<BitVec(8)>, c: Char, rest: List<BitVec(8)>): Iff::<decode_char(bs) == Some(MkPair(c, rest)), append(encode_char(c), rest) == bs> { MkIff::<decode_char(bs) == Some(MkPair(c, rest)), append(encode_char(c), rest) == bs>(encode_char_decode_char(bs, c, rest), λ e => J(|xs: List<BitVec(8)>, q: append(encode_char(c), rest) == xs| decode_char(xs) == Some(MkPair(c, rest)), decode_char_encode_char(c, rest), e)) }
+theorem decode_char_iff(bs: List<BitVec(8)>, c: Char, rest: List<BitVec(8)>): Iff::<decode_char(bs) == Some((c, rest)), append(encode_char(c), rest) == bs> { Iff::mk::<decode_char(bs) == Some((c, rest)), append(encode_char(c), rest) == bs>(encode_char_decode_char(bs, c, rest), λ e => J(|xs: List<BitVec(8)>, q: append(encode_char(c), rest) == xs| decode_char(xs) == Some((c, rest)), decode_char_encode_char(c, rest), e)) }
 
-theorem decode_iff(bs: List<BitVec(8)>, s: String): Iff::<decode(bs) == Some(s), encode(s) == bs> { MkIff::<decode(bs) == Some(s), encode(s) == bs>(encode_decode(bs, s), λ e => J(|xs: List<BitVec(8)>, q: encode(s) == xs| decode(xs) == Some(s), decode_encode(s), e)) }
+theorem decode_iff(bs: List<BitVec(8)>, s: String): Iff::<decode(bs) == Some(s), encode(s) == bs> { Iff::mk::<decode(bs) == Some(s), encode(s) == bs>(encode_decode(bs, s), λ e => J(|xs: List<BitVec(8)>, q: encode(s) == xs| decode(xs) == Some(s), decode_encode(s), e)) }
 
 theorem decode_append(xs, ys: List<BitVec(8)>, s, t: String, p: decode(xs) == Some(s), q: decode(ys) == Some(t)): decode(append(xs, ys)) == Some(string_append(s, t)) { decode_iff(append(xs, ys), string_append(s, t)).mpr(trans(encode(string_append(s, t)), append(encode(s), encode(t)), append(xs, ys), encode_append(s, t), cong_args(append<BitVec(8)>, encode_decode(xs, s, p), encode_decode(ys, t, q)))) }

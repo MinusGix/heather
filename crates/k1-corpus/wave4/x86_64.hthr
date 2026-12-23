@@ -26,7 +26,7 @@ struct Gprs {
 }
 
 namespace Gprs { fn all(value: BitVec(64)) → Gprs {
-    MkGprs(value, value, value, value, value, value, value, value, value, value, value, value, value, value, value, value)
+    Gprs::mk(value, value, value, value, value, value, value, value, value, value, value, value, value, value, value, value)
 } }
 
 fn zero_gprs() → Gprs { Gprs::all(BitVec::zero()) }
@@ -47,7 +47,7 @@ namespace Gpr { fn written(register: Gpr, at: Gpr, value, held: BitVec(64)) → 
 } }
 
 fn write_gpr(register: Gpr, value: BitVec(64), registers: Gprs) → Gprs {
-    MkGprs(
+    Gprs::mk(
         register.written(Rax, value, registers.rax), register.written(Rcx, value, registers.rcx),
         register.written(Rdx, value, registers.rdx), register.written(Rbx, value, registers.rbx),
         register.written(Rsp, value, registers.rsp), register.written(Rbp, value, registers.rbp),

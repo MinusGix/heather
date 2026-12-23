@@ -42,4 +42,4 @@ theorem val_sum_bound(F: Format, xs: List<Finite(F)>): rLe(rabs(val_sum(F, xs)),
 
 theorem rec_sum_nil(F: Format, m: Mode, a: Finite(F)): RecSum(F, Nil, m, a, a) = Refl();
 
-theorem rec_sum_cons(F: Format, step_fn: Finite(F) → Finite(F) → Mode → Float(F), m: Mode, a, y, r, s: Finite(F), t: List<Finite(F)>, ok: rLe(rabs(radd(fval(F, a), fval(F, y))), fval(F, max_finite(F))), step: step_fn(a, y, m) == FFin(r), rest: RecSumWith(F, step_fn, t, m, r, s)): RecSumWith(F, step_fn, Cons(y, t), m, a, s) = MkExists(r, MkAnd(ok, MkAnd(step, rest)));
+theorem rec_sum_cons(F: Format, step_fn: Finite(F) → Finite(F) → Mode → Float(F), m: Mode, a, y, r, s: Finite(F), t: List<Finite(F)>, ok: rLe(rabs(radd(fval(F, a), fval(F, y))), fval(F, max_finite(F))), step: step_fn(a, y, m) == FFin(r), rest: RecSumWith(F, step_fn, t, m, r, s)): RecSumWith(F, step_fn, Cons(y, t), m, a, s) = ⟨r, ok, step, rest⟩;

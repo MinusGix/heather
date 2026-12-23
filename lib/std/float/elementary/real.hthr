@@ -31,11 +31,11 @@ struct TrigBox {
     c: DyadicInterval
 }
 
-fn trig_double(b: TrigBox, p: Nat) → TrigBox { MkTrigBox(interval_add(interval_mul(b.s, b.c, p), interval_mul(b.c, b.s, p), p), interval_sub(interval_mul(b.c, b.c, p), interval_mul(b.s, b.s, p), p)) }
+fn trig_double(b: TrigBox, p: Nat) → TrigBox { TrigBox::mk(interval_add(interval_mul(b.s, b.c, p), interval_mul(b.c, b.s, p), p), interval_sub(interval_mul(b.c, b.c, p), interval_mul(b.s, b.s, p), p)) }
 
 fn trig_reduced(x: CReal, e, m, n, p: Nat) → TrigBox {
     match m generalizing (e) {
-        Zero => MkTrigBox(sin_enclose(real_scaled(x, e), n, p), cos_enclose(real_scaled(x, e), n, p)),
+        Zero => TrigBox::mk(sin_enclose(real_scaled(x, e), n, p), cos_enclose(real_scaled(x, e), n, p)),
         Succ(j) with (ih) => trig_double(ih(Succ(e)), p),
     }
 }
@@ -52,7 +52,7 @@ theorem interval_span_has(I, J: DyadicInterval, x, y, z: CReal, h: cLe(x, y), g:
         Whole => |p: Unit, q: interval_has_real(J, z)| Triv,
         Bnd(a, b) => match J {
             Whole => |p: interval_has_real(Bnd(a, b), x), q: Unit| Triv,
-            Bnd(c, d) => |p: interval_has_real(Bnd(a, b), x), q: interval_has_real(Bnd(c, d), z)| MkAnd(cle_trans(ofRat(drat(a)), x, y, p.left, h), cle_trans(y, z, ofRat(drat(d)), g, q.right)),
+            Bnd(c, d) => |p: interval_has_real(Bnd(a, b), x), q: interval_has_real(Bnd(c, d), z)| ⟨cle_trans(ofRat(drat(a)), x, y, p.left, h), cle_trans(y, z, ofRat(drat(d)), g, q.right)⟩,
         },
     }
 }
@@ -78,7 +78,7 @@ theorem shifted_upper(a, w: Dyadic, x: CReal, h: cLe(x, ofRat(drat(a)))): cLe(ca
 theorem interval_pad_has(I: DyadicInterval, w: Dyadic, x, y: CReal, h: cLe(csub(x, ofRat(drat(w))), y), g: cLe(y, cadd(x, ofRat(drat(w))))): interval_has_real(I, x) → interval_has_real(interval_pad(I, w), y) {
     match I {
         Whole => |p: Unit| Triv,
-        Bnd(a, b) => |p: interval_has_real(Bnd(a, b), x)| MkAnd(cle_trans(ofRat(drat(dsub(a, w))), csub(x, ofRat(drat(w))), y, shifted_lower(a, w, x, p.left), h), cle_trans(y, cadd(x, ofRat(drat(w))), ofRat(drat(dadd(b, w))), g, shifted_upper(b, w, x, p.right))),
+        Bnd(a, b) => |p: interval_has_real(Bnd(a, b), x)| ⟨cle_trans(ofRat(drat(dsub(a, w))), csub(x, ofRat(drat(w))), y, shifted_lower(a, w, x, p.left), h), cle_trans(y, cadd(x, ofRat(drat(w))), ofRat(drat(dadd(b, w))), g, shifted_upper(b, w, x, p.right))⟩,
     }
 }
 

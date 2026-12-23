@@ -11,8 +11,8 @@ struct ClampUp(q, a: Rat) {
 
 fn clamp_up_spec(q, a: Rat) → ClampUp(q, a) {
     match rle_total(q, a) {
-        Inl(h) => MkClampUp(a, h, rle_refl(a), |b: Rat, qb: rLe(q, b), ab: rLe(a, b)| ab),
-        Inr(h) => MkClampUp(q, rle_refl(q), h, |b: Rat, qb: rLe(q, b), ab: rLe(a, b)| qb),
+        Inl(h) => ClampUp::mk(a, h, rle_refl(a), |b: Rat, qb: rLe(q, b), ab: rLe(a, b)| ab),
+        Inr(h) => ClampUp::mk(q, rle_refl(q), h, |b: Rat, qb: rLe(q, b), ab: rLe(a, b)| qb),
     }
 }
 
@@ -81,7 +81,7 @@ struct SeriesValue(s: Series, x: CReal) {
     same: RealSame(series_real(s), x),
 }
 
-theorem analysis_series_order(s, t: Series, x, y: CReal, u: SeriesValue(s, x), v: SeriesValue(t, y), h: cLe(x, y)): SeriesOrder(s, t) { MkSeriesOrder(cle_trans(series_real(s), x, series_real(t), u.same.left, cle_trans(x, y, series_real(t), h, v.same.right))) }
+theorem analysis_series_order(s, t: Series, x, y: CReal, u: SeriesValue(s, x), v: SeriesValue(t, y), h: cLe(x, y)): SeriesOrder(s, t) { SeriesOrder::mk(cle_trans(series_real(s), x, series_real(t), u.same.left, cle_trans(x, y, series_real(t), h, v.same.right))) }
 
 theorem CReal::log_image_mono(x, y: CReal, a, b: Rat, hb: NonNeg(b), u: SeriesValue(exp_series(a), x), v: SeriesValue(exp_series(b), y), h: cLe(x, y)): rLe(a, b) { CReal::exp_rat_reflect(a, b, hb, analysis_series_order(exp_series(a), exp_series(b), x, y, u, v, h)) }
 
@@ -98,7 +98,7 @@ theorem analysis_slope_mono(s, t: Series, a, b: Rat, slope: SeriesSlope(s, t, a,
     let y = series_real(t);
     let p = cadd_le_mono_r(ofRat(a), ofRat(b), x, ofRat_le(a, b, h));
     let g = cle_trans(cadd(ofRat(a), x), cadd(ofRat(b), x), cadd(ofRat(a), y), p, slope.bound);
-    MkSeriesOrder(|w: cLt(y, x)| g(cadd_lt_mono_l(y, x, ofRat(a), w)))
+    SeriesOrder::mk(|w: cLt(y, x)| g(cadd_lt_mono_l(y, x, ofRat(a), w)))
 }
 
 theorem CReal::exp_rat_mono(a, b: Rat, ha: NonNeg(a), h: rLe(a, b)): SeriesOrder(exp_series(a), exp_series(b)) { analysis_slope_mono(exp_series(a), exp_series(b), a, b, CReal::exp_rat_slope(a, b, ha, h), h) }

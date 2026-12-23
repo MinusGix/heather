@@ -49,7 +49,7 @@ namespace GuestTlb {
 
     fn setWalks(g: GuestTlb, r: Paging, t: Tlb) → GuestTlb {
         let kept = List::filter(|w| ! (Paging::holdsPdptes(r) && Walk::pinned(w, r)), t);
-        g with { linear = append(List::map(|w| MkPair(Paging::owner(r), w), kept), List::filter(|x| bne(x.fst, Paging::owner(r)), g.linear)) }
+        g with { linear = append(List::map(|w| (Paging::owner(r), w), kept), List::filter(|x| bne(x.fst, Paging::owner(r)), g.linear)) }
     }
 
     fn add(g: GuestTlb, w: NestedWalk) → GuestTlb { g with { nested = Cons(w, g.nested) } }
@@ -81,7 +81,7 @@ namespace GuestTlb {
     // the new page. SDM 3C 31.4.3.3, 31.4.3.4 and 32.4.5.
     fn followApic(g: GuestTlb, r: Paging) → GuestTlb {
         let moves: Pair<WalkOwner, Walk> → Bool = |x| beq(x.fst with { apicPage = Paging::owner(r).apicPage }, Paging::owner(r)) && (! Walk::endsOnApic(x.snd, r));
-        g with { linear = List::map(|x| if moves(x) { MkPair(Paging::owner(r), x.snd) } else { x }, g.linear) }
+        g with { linear = List::map(|x| if moves(x) { (Paging::owner(r), x.snd) } else { x }, g.linear) }
     }
 
     fn apply(g: GuestTlb, r: Paging, v: TlbOp) → GuestTlb {
@@ -93,7 +93,7 @@ namespace GuestTlb {
                 let kept = drop(drop(followApic(g, r), r, TlbOp::dropPdptes), r, TlbOp::dropFailedWalks);
                 adopt(reread(kept, r), NestedWalk::root(r))
             },
-            settle(site) => g with { linear = List::map(|x| MkPair(x.fst, WalkOwner::settle(x.fst, x.snd, r, site)), g.linear), nested = List::map(|x| NestedWalk::settle(x, site), g.nested) },
+            settle(site) => g with { linear = List::map(|x| (x.fst, WalkOwner::settle(x.fst, x.snd, r, site)), g.linear), nested = List::map(|x| NestedWalk::settle(x, site), g.nested) },
             _ => drop(g, r, v)
         }
     }
@@ -150,9 +150,9 @@ namespace GuestTlb {
 
     // The cacheable addresses at which a guest-physical one may lie.
     fn hostAddresses(g: GuestTlb, r: Paging, a: PAddr) → List<Pair<Option<NestedWalk>, PAddr>> {
-        if Option::isNone(Paging::nested(r)) { [MkPair(None, a)] } else {
+        if Option::isNone(Paging::nested(r)) { [(None, a)] } else {
             List::filterMap(|w| match w.result {
-                page(page) => if w.permissions.accessed && page.writeBack { Some(MkPair(Some(w), NestedWalk::target(w, page, a))) } else { None },
+                page(page) => if w.permissions.accessed && page.writeBack { Some((Some(w), NestedWalk::target(w, page, a))) } else { None },
                 _ => None
             }, lookup(g, r, a))
         }
@@ -160,16 +160,16 @@ namespace GuestTlb {
 
     fn nestedEntries(g: GuestTlb, r: Paging, a: PAddr) → List<Pair<PAddr, PageLevel>> {
         List::filterMap(|w| match w.result {
-            table(table) => Some(MkPair(NestedWalk::entryAddress(w, table, a), w.level)),
+            table(table) => Some((NestedWalk::entryAddress(w, table, a), w.level)),
             _ => None
         }, lookup(g, r, a))
     }
 
     // As `Tlb.entries`, in both tables.
-    fn entries(g: GuestTlb, cpu: CpuModel, r: Paging, la: Bits(64), acc: Access) → List<Pair<PAddr, PageLevel>> { append(List::flatMap(|x| List::map(|y| MkPair(y.snd, x.snd), hostAddresses(g, r, x.fst)), Tlb::entries(walks(g, r), r, la)), List::flatMap(|x| nestedEntries(g, r, x.target.address), nestedAccesses(g, cpu, r, Lookup::linear(la, acc)))) }
+    fn entries(g: GuestTlb, cpu: CpuModel, r: Paging, la: Bits(64), acc: Access) → List<Pair<PAddr, PageLevel>> { append(List::flatMap(|x| List::map(|y| (y.snd, x.snd), hostAddresses(g, r, x.fst)), Tlb::entries(walks(g, r), r, la)), List::flatMap(|x| nestedEntries(g, r, x.target.address), nestedAccesses(g, cpu, r, Lookup::linear(la, acc)))) }
 
     fn targets(g: GuestTlb, r: Paging, la: Bits(64)) → List<Pair<WalkPair, PAddr>> {
-        let paged: List<Pair<Option<Walk>, PAddr>> = List::map(|x| MkPair(Some(x.fst), x.snd), Tlb::targets(walks(g, r), r, la));
-        List::flatMap(|x| List::map(|y| MkPair(WalkPair(first = x.fst, second = y.fst), y.snd), hostAddresses(g, r, x.snd)), if r.cr0.pg { paged } else { [MkPair(None, Bits::toNat(la))] })
+        let paged: List<Pair<Option<Walk>, PAddr>> = List::map(|x| (Some(x.fst), x.snd), Tlb::targets(walks(g, r), r, la));
+        List::flatMap(|x| List::map(|y| (WalkPair(first = x.fst, second = y.fst), y.snd), hostAddresses(g, r, x.snd)), if r.cr0.pg { paged } else { [(None, Bits::toNat(la))] })
     }
 }

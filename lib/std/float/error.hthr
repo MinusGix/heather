@@ -55,7 +55,7 @@ theorem unit_roundoff_den(F: Format, m: Mode): den(unit_roundoff(F, m)) == u_den
 
 fn eta(F: Format, m: Mode) → Rat { fgrid(F, OfNat(pow(2, err_exp(m, 0)))) }
 
-fn gamma(F: Format, m: Mode, n: Nat) → Rat { MkRat(OfNat(n), sub(u_den(F, m), Succ(n))) }
+fn gamma(F: Format, m: Mode, n: Nat) → Rat { Rat::mk(OfNat(n), sub(u_den(F, m), Succ(n))) }
 
 theorem gamma_nonneg(F: Format, m: Mode, n: Nat): NonNeg(gamma(F, m, n)) = nonneg(mul(n, 1));
 

@@ -46,7 +46,7 @@ record X87 {
 
 namespace X87Control {
     fn toBits(c: X87Control) → Bits(16) {
-        let switches = Bits::ofFlags(16, [MkPair(6, true), MkPair(12, c.infinity)]);
+        let switches = Bits::ofFlags(16, [(6, true), (12, c.infinity)]);
         Bits::splice(Bits::splice(Bits::splice(switches, 0, FloatExceptions::toBits(c.masked)), 8, c.precision), 10, RoundMode::toBits(c.mode))
     }
 
@@ -64,7 +64,7 @@ namespace X87 {
     fn statusWord(f: X87) → Bits(16) {
         let s = f.status;
         {
-            let switches = Bits::ofFlags(16, [MkPair(6, s.stackFault), MkPair(7, pending(f)), MkPair(8, s.c0), MkPair(9, s.c1), MkPair(10, s.c2), MkPair(14, s.c3), MkPair(15, pending(f))]);
+            let switches = Bits::ofFlags(16, [(6, s.stackFault), (7, pending(f)), (8, s.c0), (9, s.c1), (10, s.c2), (14, s.c3), (15, pending(f))]);
             Bits::splice(Bits::splice(switches, 0, FloatExceptions::toBits(s.raised)), 11, s.top)
         }
     }

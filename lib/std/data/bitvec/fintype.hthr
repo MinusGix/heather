@@ -45,10 +45,10 @@ namespace BitVec {
 
     theorem all_nodup(n: Nat): NoDup(all(n)) {
         match n {
-            Zero => MkPair<Empty → Empty, Unit>(|e: Empty| e, Triv),
+            Zero => Pair::mk<Empty → Empty, Unit>(|e: Empty| e, Triv),
             Succ(k) with (ih) => heads_nodup(k, all(k), ih),
         }
     }
 
-    inst fn finite(implicit n: Nat) → Fintype<BitVec(n)> { MkFintype(all(n), |x: BitVec(n)| all_complete(x), all_nodup(n)) }
+    inst fn finite(implicit n: Nat) → Fintype<BitVec(n)> { Fintype::mk(all(n), |x: BitVec(n)| all_complete(x), all_nodup(n)) }
 }

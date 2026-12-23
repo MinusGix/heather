@@ -20,9 +20,9 @@ Both are the natural way to write `sum`, `memcpy` and CRC-32, so they matter mor
 
 The reader applies theorems, so each needs one, and no change to the reader's idea of a loop:
 
-- `Loop::run(Loop::count(BitVec::toNat(w), body), MkPair(0, s))` equals a loop whose state has a word
+- `Loop::run(Loop::count(BitVec::toNat(w), body), (0, s))` equals a loop whose state has a word
   `i`, with the body at `BitVec::toNat(i)`.
-- `Loop::run(Loop::each(body), MkPair(xs, s))` equals the counted loop over `len(xs)` whose body
+- `Loop::run(Loop::each(body), (xs, s))` equals the counted loop over `len(xs)` whose body
   gets `at(xs, i, …)`. The length has to be in a word already, so this needs that word and its proof.
 
 `register native` takes such an equation today when the right side is made of forms that can be read

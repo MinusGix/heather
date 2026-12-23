@@ -41,9 +41,9 @@ const REFUSED: &[(&str, &str, &str)] = &[
     ("fn f(n: Nat) → Nat { n }", "Nat", "no register or buffer holds it"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "BitVec(24)", "no register or buffer holds it"),
     ("fn f(n: Nat, x: BitVec(n)) → BitVec(n) { x }", "BitVec(arg1)", "no register or buffer holds it"),
-    ("fn f(x: BitVec(8), xs: List<List<BitVec(8)>>) → Pair<BitVec(8), List<List<BitVec(8)>>> { MkPair(x, xs) }", "List<List<BitVec(8)>>", "no register or buffer holds it"),
-    ("fn f(x: BitVec(8), n: Nat) → Option<Pair<Nat, BitVec(8)>> { Some(MkPair(n, x)) }", "Nat", "no register or buffer holds it"),
-    ("fn f(x: BitVec(8), g: BitVec(8) → BitVec(8)) → Pair<BitVec(8), BitVec(8) → BitVec(8)> { MkPair(x, g) }", "BitVec(8) -> BitVec(8)", "no register or buffer holds it"),
+    ("fn f(x: BitVec(8), xs: List<List<BitVec(8)>>) → Pair<BitVec(8), List<List<BitVec(8)>>> { Pair::mk(x, xs) }", "List<List<BitVec(8)>>", "no register or buffer holds it"),
+    ("fn f(x: BitVec(8), n: Nat) → Option<Pair<Nat, BitVec(8)>> { Some(Pair::mk(n, x)) }", "Nat", "no register or buffer holds it"),
+    ("fn f(x: BitVec(8), g: BitVec(8) → BitVec(8)) → Pair<BitVec(8), BitVec(8) → BitVec(8)> { Pair::mk(x, g) }", "BitVec(8) -> BitVec(8)", "no register or buffer holds it"),
     // Values that are not there at run time.
     ("fn f(n: Nat, x: BitVec(8)) → BitVec(8) {\n    match n {\n        Zero => x,\n        Succ(_) => BitVec::add(x, x)\n    }\n}", "arg1", "this is a match on a number, which no word holds"),
     ("fn f(xs: List<BitVec(8)>, i: Nat, h: i < len(xs)) → BitVec(8) { at(xs, i, h) }", "arg2", "no word holds this number"),

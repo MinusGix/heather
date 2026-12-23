@@ -7,7 +7,7 @@ theorem word_lt_trans(a, b, c: Nat, h: a <= b, p: b < c): a < c = by omega;
 // For a positive divisor the width suffices even for the largest dividend.
 fn word_division(n, a, d: Nat) → DivMod {
     match d {
-        Zero => MkDivMod(ones(n), a),
+        Zero => DivMod::mk(ones(n), a),
         Succ(k) => ldiv_fuel(a, Succ(k), n),
     }
 }
@@ -16,7 +16,7 @@ theorem word_budget(n, a, k: Nat, h: a < pow(2, n)): a < mul(Succ(k), pow(2, n))
 
 theorem word_division_spec(n, a, d: Nat, h: a < pow(2, n)): Spec(a, d, word_division(n, a, d)) {
     match d {
-        Zero => MkAnd(nchain(nunder(|x: Nat| x + a, mul_zero(ones(n))), add_left_zero(a)), Inl(le_refl(0))),
+        Zero => ⟨nchain(nunder(|x: Nat| x + a, mul_zero(ones(n))), add_left_zero(a)), Inl(le_refl(0))⟩,
         Succ(k) => ldiv_fuel_bounded(n, a, Succ(k), word_budget(n, a, k, h)),
     }
 }
@@ -32,21 +32,21 @@ theorem word_quot_bound(n, a, d: Nat, h: a < pow(2, n)): quot(word_division(n, a
 
 theorem word_rem_bound(n, a, d: Nat, h: a < pow(2, n)): rem(word_division(n, a, d)) < pow(2, n) = word_lt_trans(rem(word_division(n, a, d)), a, pow(2, n), remainder_bound(mul(quot(word_division(n, a, d)), d), rem(word_division(n, a, d)), a, word_division_spec(n, a, d, h).left), h);
 
-theorem word_spec_transfer(a, d: Nat, s: DivMod, h: Spec(a, d, s), q, r: Nat, u: q == quot(s), v: r == rem(s)): Spec(a, d, MkDivMod(q, r)) = by rw_then(-nflip(v), -nflip(u), h);
+theorem word_spec_transfer(a, d: Nat, s: DivMod, h: Spec(a, d, s), q, r: Nat, u: q == quot(s), v: r == rem(s)): Spec(a, d, DivMod::mk(q, r)) = by rw_then(-nflip(v), -nflip(u), h);
 
 namespace BitVec {
     fn long_division({ n: Nat }, a, d: BitVec(n)) → DivMod { word_division(n, toNat(a), toNat(d)) }
 
-    fn udivrem({ n: Nat }, a, d: BitVec(n)) → Pair<BitVec(n), BitVec(n)> { MkPair(ofNat(quot(long_division(a, d))), ofNat(rem(long_division(a, d)))) }
+    fn udivrem({ n: Nat }, a, d: BitVec(n)) → Pair<BitVec(n), BitVec(n)> { (ofNat(quot(long_division(a, d))), ofNat(rem(long_division(a, d)))) }
 
     fn udiv({ n: Nat }, a, d: BitVec(n)) → BitVec(n) { udivrem(a, d).fst }
 
     fn urem({ n: Nat }, a, d: BitVec(n)) → BitVec(n) { udivrem(a, d).snd }
 
     // Division by zero gives all ones, and leaves the word as the remainder.
-    inst fn op_div(implicit n: Nat) → Operator::Div<BitVec(n)> { Operator::MkDiv(λ x y => udiv(x, y)) }
+    inst fn op_div(implicit n: Nat) → Operator::Div<BitVec(n)> { Operator::Div::mk(λ x y => udiv(x, y)) }
 
-    inst fn op_rem(implicit n: Nat) → Operator::Rem<BitVec(n)> { Operator::MkRem(λ x y => urem(x, y)) }
+    inst fn op_rem(implicit n: Nat) → Operator::Rem<BitVec(n)> { Operator::Rem::mk(λ x y => urem(x, y)) }
 
     // Signed division truncates toward zero. Negation wraps at the minimum.
     fn magnitude({ n: Nat }, x: BitVec(n)) → BitVec(n) { select(sign_bit(x), neg(x), x) }
@@ -63,13 +63,13 @@ namespace BitVec {
 
     theorem long_division_spec({ n: Nat }, a, d: BitVec(n)): Spec(toNat(a), toNat(d), long_division(a, d)) { word_division_spec(n, toNat(a), toNat(d), toNat_lt_pow(a)) }
 
-    theorem udivrem_spec({ n: Nat }, a, d: BitVec(n)): Spec(toNat(a), toNat(d), MkDivMod(toNat(udiv(a, d)), toNat(urem(a, d)))) { word_spec_transfer(toNat(a), toNat(d), long_division(a, d), long_division_spec(a, d), toNat(udiv(a, d)), toNat(urem(a, d)), toNat_ofNat(n, quot(long_division(a, d)), word_quot_bound(n, toNat(a), toNat(d), toNat_lt_pow(a))), toNat_ofNat(n, rem(long_division(a, d)), word_rem_bound(n, toNat(a), toNat(d), toNat_lt_pow(a)))) }
+    theorem udivrem_spec({ n: Nat }, a, d: BitVec(n)): Spec(toNat(a), toNat(d), DivMod::mk(toNat(udiv(a, d)), toNat(urem(a, d)))) { word_spec_transfer(toNat(a), toNat(d), long_division(a, d), long_division_spec(a, d), toNat(udiv(a, d)), toNat(urem(a, d)), toNat_ofNat(n, quot(long_division(a, d)), word_quot_bound(n, toNat(a), toNat(d), toNat_lt_pow(a))), toNat_ofNat(n, rem(long_division(a, d)), word_rem_bound(n, toNat(a), toNat(d), toNat_lt_pow(a)))) }
 
     theorem toNat_urem_le({ n: Nat }, a, d: BitVec(n)): toNat(urem(a, d)) <= toNat(a) { rem_le(toNat(a), toNat(d), toNat(udiv(a, d)), toNat(urem(a, d)), udivrem_spec(a, d)) }
 
     theorem toNat_urem_lt_or({ n: Nat }, a, d: BitVec(n)): Or::<toNat(d) <= 0, toNat(urem(a, d)) < toNat(d)> { udivrem_spec(a, d).right }
 
-    theorem urem_lt({ n: Nat }, a, d: BitVec(n), p: 0 < toNat(d)): toNat(urem(a, d)) < toNat(d) { spec_bound(toNat(a), toNat(d), MkDivMod(toNat(udiv(a, d)), toNat(urem(a, d))), udivrem_spec(a, d), p) }
+    theorem urem_lt({ n: Nat }, a, d: BitVec(n), p: 0 < toNat(d)): toNat(urem(a, d)) < toNat(d) { spec_bound(toNat(a), toNat(d), DivMod::mk(toNat(udiv(a, d)), toNat(urem(a, d))), udivrem_spec(a, d), p) }
 
     theorem div_values({ n: Nat }, a, d: BitVec(n), p: 0 < toNat(d)): And::<div(toNat(a), toNat(d)) == toNat(udiv(a, d)), mod(toNat(a), toNat(d)) == toNat(urem(a, d))> { div_mod_unique(toNat(a), toNat(d), toNat(udiv(a, d)), toNat(urem(a, d)), udivrem_spec(a, d).left, urem_lt(a, d, p)) }
 
@@ -113,11 +113,11 @@ namespace BitVec {
 // modulus only with a negative sign.
 fn SignedMagnitude(s: Bool, x, h: Nat) → Sort { And::<x <= h, (s == false) → x < h> }
 
-theorem sign_fit_smaller(s: Bool, x, y, h: Nat, p: SignedMagnitude(s, x, h), e: y <= x): SignedMagnitude(s, y, h) { MkAnd(le_trans(y, x, h, e, p.left), |f: s == false| word_lt_trans(y, x, h, e, p.right(f))) }
+theorem sign_fit_smaller(s: Bool, x, y, h: Nat, p: SignedMagnitude(s, x, h), e: y <= x): SignedMagnitude(s, y, h) { ⟨le_trans(y, x, h, e, p.left), λ(f: s == false) => word_lt_trans(y, x, h, e, p.right(f))⟩ }
 
-theorem sign_fit_positive(x, h: Nat, p: x < h): SignedMagnitude(false, x, h) { MkAnd(le_of_lt(x, h, p), |f: false == false| p) }
+theorem sign_fit_positive(x, h: Nat, p: x < h): SignedMagnitude(false, x, h) { ⟨le_of_lt(x, h, p), λ(f: false == false) => p⟩ }
 
-theorem sign_fit_negative(x, h: Nat, p: x <= h): SignedMagnitude(true, x, h) { MkAnd(p, |f: true == false| impossible_tf(f)) }
+theorem sign_fit_negative(x, h: Nat, p: x <= h): SignedMagnitude(true, x, h) { ⟨p, λ(f: true == false) => impossible_tf(f)⟩ }
 
 theorem sign_fit_bound(x, y, h, p: Nat, e: y + x == p, d: p == h + h, l: h <= x): y <= h = by omega;
 
@@ -153,7 +153,7 @@ namespace BitVec {
         match lt_or_ge(toNat(x), bv_limit(k)) {
             Inl(p) => {
                 let q = lt_cast(toNat(x), toNat(magnitude(x)), bv_limit(k), bv_limit(k), map_eq(|v: BitVec(Succ(k))| toNat(v), x, magnitude(x), sym(magnitude(x), x, magnitude_small(k, x, p))), Refl(), p);
-                MkAnd(le_of_lt(toNat(magnitude(x)), bv_limit(k), q), |f: sign_bit(x) == false| q)
+                ⟨le_of_lt(toNat(magnitude(x)), bv_limit(k), q), λ(f: sign_bit(x) == false) => q⟩
             },
             Inr(p) => {
                 let d = bv_limit(Succ(k));
@@ -215,7 +215,7 @@ namespace BitVec {
 // A nonnegative quotient can hit the sign bit only for MIN / -1.
 theorem sign_is_negative(s: Bool, x, h: Nat, p: SignedMagnitude(s, x, h), e: h <= x): s == true { Bool::branch::<s == true>(s, |a: s == true| a, |b: s == false| false_elim(lt_irrefl(x, lt_of_lt_of_le(x, h, x, p.right(b), e))), s, Refl()) }
 
-theorem sign_quot_small(sa, sd: Bool, a, d, q, r, h: Nat, fit: SignedMagnitude(sa, a, h), sp: Spec(a, d, MkDivMod(q, r)), pd: 0 < d, ph: 0 < h, away: And<of_sign(sa, a) == negOfNat(h), of_sign(sd, d) == negOfNat(1)> → Empty, e: Bool::xor(sa, sd) == false): q < h {
+theorem sign_quot_small(sa, sd: Bool, a, d, q, r, h: Nat, fit: SignedMagnitude(sa, a, h), sp: Spec(a, d, DivMod::mk(q, r)), pd: 0 < d, ph: 0 < h, away: And<of_sign(sa, a) == negOfNat(h), of_sign(sd, d) == negOfNat(1)> → Empty, e: Bool::xor(sa, sd) == false): q < h {
     lt_of_not_le(q, h, |g: h <= q| {
         let aq = le_trans(a, h, q, fit.left, g);
         let ha = le_trans(h, q, a, g, quot_le(a, d, q, r, sp, pd));
@@ -223,11 +223,11 @@ theorem sign_quot_small(sa, sd: Bool, a, d, q, r, h: Nat, fit: SignedMagnitude(s
         let neg = sign_is_negative(sa, a, h, fit, ha);
         let negd = trans(sd, sa, true, sym(sa, sd, Bool::xor_false_value(sa, sd, e)), neg);
         let unit = le_antisym(d, 1, divisor_le_one(a, d, q, r, sp, aq, lt_of_lt_of_le(0, h, q, ph, g)), pd);
-        away(MkAnd(cong_args(of_sign, neg, ah), cong_args(of_sign, negd, unit)))
+        away(⟨cong_args(of_sign, neg, ah), cong_args(of_sign, negd, unit)⟩)
     })
 }
 
-theorem sign_quot_fit(sa, sd: Bool, a, d, q, r, h: Nat, fit: SignedMagnitude(sa, a, h), sp: Spec(a, d, MkDivMod(q, r)), pd: 0 < d, ph: 0 < h, away: And<of_sign(sa, a) == negOfNat(h), of_sign(sd, d) == negOfNat(1)> → Empty): SignedMagnitude(Bool::xor(sa, sd), q, h) { MkAnd(le_trans(q, a, h, quot_le(a, d, q, r, sp, pd), fit.left), sign_quot_small(sa, sd, a, d, q, r, h, fit, sp, pd, ph, away)) }
+theorem sign_quot_fit(sa, sd: Bool, a, d, q, r, h: Nat, fit: SignedMagnitude(sa, a, h), sp: Spec(a, d, DivMod::mk(q, r)), pd: 0 < d, ph: 0 < h, away: And<of_sign(sa, a) == negOfNat(h), of_sign(sd, d) == negOfNat(1)> → Empty): SignedMagnitude(Bool::xor(sa, sd), q, h) { ⟨le_trans(q, a, h, quot_le(a, d, q, r, sp, pd), fit.left), sign_quot_small(sa, sd, a, d, q, r, h, fit, sp, pd, ph, away)⟩ }
 
 theorem word_xor_sign(a, b: Bool): Bool::xor(a, b) == sign_xor(a, b) {
     match a {
@@ -247,7 +247,7 @@ namespace BitVec {
     theorem sdiv_fits(k: Nat, a, d: BitVec(Succ(k)), nz: d == zero() → Empty, away: NoSignedOverflow(k, a, d)): SignedMagnitude(Bool::xor(sign_bit(a), sign_bit(d)), toNat(udiv(magnitude(a), magnitude(d))), bv_limit(k)) {
         let ma = magnitude(a);
         let md = magnitude(d);
-        sign_quot_fit(sign_bit(a), sign_bit(d), toNat(ma), toNat(md), toNat(udiv(ma, md)), toNat(urem(ma, md)), bv_limit(k), magnitude_fits(k, a), udivrem_spec(ma, md), magnitude_pos(k, d, nz), pow_two_pos(k), λ h => away(MkAnd(int_chain(toInt_of_sign(k, a), h.left), int_chain(toInt_of_sign(k, d), h.right))))
+        sign_quot_fit(sign_bit(a), sign_bit(d), toNat(ma), toNat(md), toNat(udiv(ma, md)), toNat(urem(ma, md)), bv_limit(k), magnitude_fits(k, a), udivrem_spec(ma, md), magnitude_pos(k, d, nz), pow_two_pos(k), λ h => away(⟨int_chain(toInt_of_sign(k, a), h.left), int_chain(toInt_of_sign(k, d), h.right)⟩))
     }
 
     theorem sdiv_toInt(k: Nat, a, d: BitVec(Succ(k)), nz: d == zero() → Empty, away: NoSignedOverflow(k, a, d)): toInt(sdiv(a, d)) == of_sign(Bool::xor(sign_bit(a), sign_bit(d)), toNat(udiv(magnitude(a), magnitude(d)))) { toInt_negate_when(k, Bool::xor(sign_bit(a), sign_bit(d)), udiv(magnitude(a), magnitude(d)), sdiv_fits(k, a, d, nz, away)) }
@@ -296,7 +296,7 @@ namespace BitVec {
 
     theorem complement_positive({ n: Nat }, x: BitVec(n)): 0 < bv_magnitude(toNat(x), bv_limit(n)) { bv_difference_pos(toNat(x), bv_limit(n), toNat_lt_pow(x)) }
 
-    theorem long_division_by_zero({ n: Nat }, a, d: BitVec(n), h: toNat(d) == 0): long_division(a, d) == MkDivMod(ones(n), toNat(a)) { map_eq(word_division(n, toNat(a)), toNat(d), 0, h) }
+    theorem long_division_by_zero({ n: Nat }, a, d: BitVec(n), h: toNat(d) == 0): long_division(a, d) == DivMod::mk(ones(n), toNat(a)) { map_eq(word_division(n, toNat(a)), toNat(d), 0, h) }
 
     theorem udiv_urem_value({ n: Nat }, a, d: BitVec(n), c: Nat, value: toNat(d) == c): toNat(a) == word_product(toNat(udiv(a, d)), c) + toNat(urem(a, d)) { nchain(udiv_urem_toNat(a, d), nunder(|v: Nat| word_product(toNat(udiv(a, d)), v) + toNat(urem(a, d)), value)) }
 

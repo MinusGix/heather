@@ -21,9 +21,9 @@ namespace LaidExample {
         length: BitVec(16)
     }
 
-    fn pack(p: Pair<BitVec(8), BitVec(16)>) → Header { MkHeader(p.fst, p.snd) }
+    fn pack(p: Pair<BitVec(8), BitVec(16)>) → Header { Header::mk(p.fst, p.snd) }
 
-    fn unpack(h: Header) → Pair<BitVec(8), BitVec(16)> { MkPair(h.tag, h.length) }
+    fn unpack(h: Header) → Pair<BitVec(8), BitVec(16)> { (h.tag, h.length) }
 
     theorem back(h: Header): pack(unpack(h)) == h = Refl();
 

@@ -126,8 +126,7 @@ impl BlockForm {
                             let i = fs.iter().position(|f| f.kind.name.span == name.span)?;
                             Some((ast[op.kind].to_owned(), parents.len() + i))
                         }).collect();
-                        let name = format!("Mk{own}");
-                        form.ctors.push(CtorForm { published: format!("{scope}{name}"), name, shared: false, labels: form.projections.clone() });
+                        form.ctors.push(CtorForm { published: format!("{scope}{own}::mk"), name: "mk".to_owned(), shared: true, labels: form.projections.clone() });
                     }
                 }
                 _ => unreachable!(),

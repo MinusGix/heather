@@ -75,7 +75,7 @@ namespace Tss {
         let slot = (2 * Bits::toNat((<- Sem::regs).cpl)) + 1;
         let pair <- if (<- Sem::quirk(Quirk::taskSelectorFirst)) {
             let x <- Order::inTurn(Choice::systemChecksReorder, readSelector(t, slot + 1), read(t, slot));
-            Sem::pure(MkPair(x.snd, x.fst))
+            Sem::pure((x.snd, x.fst))
         } else { Order::inTurn(Choice::systemChecksReorder, read(t, slot), readSelector(t, slot + 1)) };
         <- Sem::whenShownIf(Choice::taskSelectorFillsSlot, beq(t.size, Size16To32::b32), Sem::void(read(t, slot + 1)));
         <- SegmentLoad::setSegment(Seg::ss, (<- Sem::onFault(SegmentLoad::loadStack(pair.snd), |e| Sem::raise(Exception::inTask(e)))));

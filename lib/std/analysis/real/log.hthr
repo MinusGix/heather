@@ -30,7 +30,7 @@ theorem atanh_rat_ratio_small(t: Rat, h: rLe(rabs(t), inv_succ(1)), k: Nat, hk: 
     le_of_same_of_le(rabs(atanh_rat_ratio(t, k)), atanh_rat_ratio(t, k), u, rabs_of_nonneg(atanh_rat_ratio(t, k), p), rle_trans(atanh_rat_ratio(t, k), s, u, b, le_of_same_of_le(s, rmul(v, v), u, same_trans(s, rabs(s), rmul(v, v), same_sym(rabs(s), s, rabs_of_nonneg(s, rsq_nonneg(t))), rabs_mul(t, t)), g)))
 }
 
-fn atanh_series(t: Rat, h: rLe(rabs(t), inv_succ(1))) → Series { MkSeries(t, atanh_rat_ratio(t), 0, atanh_rat_ratio_small(t, h)) }
+fn atanh_series(t: Rat, h: rLe(rabs(t), inv_succ(1))) → Series { Series::mk(t, atanh_rat_ratio(t), 0, atanh_rat_ratio_small(t, h)) }
 
 fn atanh_rat(t: Rat, h: rLe(rabs(t), inv_succ(1))) → CReal { series_real(atanh_series(t, h)) }
 
@@ -38,7 +38,7 @@ struct SeriesNear(s: Series, k, n: Nat) {
     bound: rLe(rabs(rsub(series_real(s).at(k), series_sum(s, n))), series_err(s, n)),
 }
 
-theorem analysis_series_near(s: Series, k, n: Nat, hn: n <= series_index(s, k), hs: s.start <= n): SeriesNear(s, k, n) { MkSeriesNear(series_sum_close(s, n, series_index(s, k), hs, hn)) }
+theorem analysis_series_near(s: Series, k, n: Nat, hn: n <= series_index(s, k), hs: s.start <= n): SeriesNear(s, k, n) { SeriesNear::mk(series_sum_close(s, n, series_index(s, k), hs, hn)) }
 
 theorem CReal::atanh_near(t: Rat, h: rLe(rabs(t), inv_succ(1)), k, n: Nat, hn: n <= series_index(atanh_series(t, h), k)): SeriesNear(atanh_series(t, h), k, n) { analysis_series_near(atanh_series(t, h), k, n, hn, nonneg(n)) }
 

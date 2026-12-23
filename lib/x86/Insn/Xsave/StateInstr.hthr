@@ -74,7 +74,7 @@ namespace StateInstr {
         Sem::pure(append(List::flatMap(XsaveComponent::fields(view), registers), XsaveView::looseFields(view, controls)))
     }
 
-    fn touchLegacy(a: Address, kind: AccessKind) → Sem(Unit) { Area::touchSmallArea(a, kind, XsaveOffsets::headerStart, [MkPair(XsaveOffsets::headerStart - 1, 1), MkPair(0, 1)]) }
+    fn touchLegacy(a: Address, kind: AccessKind) → Sem(Unit) { Area::touchSmallArea(a, kind, XsaveOffsets::headerStart, [(XsaveOffsets::headerStart - 1, 1), (0, 1)]) }
 
     // MXCSR, and perhaps what lies before it, is checked before the rest unless `mxcsrCheckFree`.
     fn execFxrstor(pointers: Size32Up, a: Address) → Sem(Unit) {
@@ -315,15 +315,15 @@ namespace StateInstr {
         let moved = movesMxcsr(compacted, read);
         let load: Nat → Sem(RegUpdate) = |_| XsaveField::load(a, XsaveField::mxcsr(view.cpu));
         let kept <- Sem::parUnder(Choice::loadsReorder, check, Order::loadAhead(Choice::loadsReorder, load, if moved { [0] } else { Nil }));
-        let mxcsr = Order::orLoad(load, List::headD(kept.snd, MkPair(0, None)));
+        let mxcsr = Order::orLoad(load, List::headD(kept.snd, (0, None)));
         <- Area::probeArea(doubt, a, AccessKind::read, size, 1, [XsaveView::extent(view, read) - 1], Nil);
         <- Fault::checkXfd(loaded);
         let early = (! compacted) || (<- Sem::quirk(Quirk::compactedMxcsrFirst));
         let late = if beq(op, RestoreOp::xrstors) { doubt } else { Choice::mxcsrCheckFree };
         <- Sem::when((<- Sem::usuallyIf(late, early, moved)), Sem::void(mxcsr));
         let ks = XsaveComponent::among(requested);
-        let sources = List::flatMap(|k| List::map(|c| MkPair(c, if moved && beq(c.offset, XsaveOffsets::mxcsrStart) { mxcsr } else { XsaveComponent::source(k, a, Bits::bit(header, XsaveComponent::number(k)), c) }), XsaveComponent::fields(view, k)), ks);
-        <- Area::restoreFields(List::contains(ks, XsaveComponent::tiledata), Sem::pure(()), append(sources, List::map(|x| MkPair(x, mxcsr), XsaveView::looseFields(view, ks))));
+        let sources = List::flatMap(|k| List::map(|c| (c, if moved && beq(c.offset, XsaveOffsets::mxcsrStart) { mxcsr } else { XsaveComponent::source(k, a, Bits::bit(header, XsaveComponent::number(k)), c) }), XsaveComponent::fields(view, k)), ks);
+        <- Area::restoreFields(List::contains(ks, XsaveComponent::tiledata), Sem::pure(()), append(sources, List::map(|x| (x, mxcsr), XsaveView::looseFields(view, ks))));
         noteRestore(view, a, requested, loaded)
     }
 

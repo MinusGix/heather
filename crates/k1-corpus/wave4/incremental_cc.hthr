@@ -9,21 +9,21 @@ struct CCCong { a: Nat, b: Nat, lhs: CCApp, rhs: CCApp }
 // drains it, including moves caused by derived congruences.
 struct CCApart { rows: NatMap<List<Nat>>, pending: List<Nat> }
 
-namespace CCApart { fn empty() → CCApart { MkCCApart(MEmpty, []) } }
+namespace CCApart { fn empty() → CCApart { CCApart::mk(MEmpty, []) } }
 namespace CCApart { fn row(w: CCApart, k: Nat) → List<Nat> { w.rows.get(k).unwrap_or([]) } }
 
 namespace CCApart { fn add(w: CCApart, k, id: Nat) → CCApart {
-    MkCCApart(w.rows.set(k, Cons(id, w.row(k))), w.pending)
+    CCApart::mk(w.rows.set(k, Cons(id, w.row(k))), w.pending)
 } }
 
 namespace CCApart { fn watch(w: CCApart, l, r, id: Nat) → CCApart {
-    let one := MkCCApart(w.rows, Cons(id, w.pending)).add(l, id);
+    let one := CCApart::mk(w.rows, Cons(id, w.pending)).add(l, id);
     match l.same(r) { True => one, False => one.add(r, id) }
 } }
 
 namespace CCApart { fn moved(w: CCApart, loser, winner: Nat) → CCApart {
     have ps: List<Nat> := w.row(loser);
-    MkCCApart(w.rows.set(loser, []).set(winner, ps ++ w.row(winner)), ps ++ w.pending)
+    CCApart::mk(w.rows.set(loser, []).set(winner, ps ++ w.row(winner)), ps ++ w.pending)
 } }
 
 struct CCTables {

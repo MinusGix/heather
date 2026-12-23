@@ -34,9 +34,9 @@ fn skew_flatten<A>(s: List<SkewTree<A>>) → List<A> {
 
 fn skew_to_list<A>(s: SkewList<A>) → List<A> { skew_flatten(s.spine) }
 
-fn skew_view<A>() → View<SkewList<A>, List<A>> { MkView(skew_to_list<A>) }
+fn skew_view<A>() → View<SkewList<A>, List<A>> { View::mk(skew_to_list<A>) }
 
-fn skew_empty<A>() → SkewList<A> { MkSkewList<A>(Nil) }
+fn skew_empty<A>() → SkewList<A> { SkewList::mk<A>(Nil) }
 
 fn skew_len<A>(s: SkewList<A>) → Nat { sum_map(s.spine, skew_weight<A>) }
 
@@ -52,7 +52,7 @@ fn skew_push<A>(x: A, s: List<SkewTree<A>>) → List<SkewTree<A>> {
     }
 }
 
-fn skew_cons<A>(x: A, s: SkewList<A>) → SkewList<A> { MkSkewList(skew_push(x, s.spine)) }
+fn skew_cons<A>(x: A, s: SkewList<A>) → SkewList<A> { SkewList::mk(skew_push(x, s.spine)) }
 
 fn skew_from_list<A>(xs: List<A>) → SkewList<A> {
     match xs {
@@ -65,8 +65,8 @@ fn skew_pop<A>(s: SkewList<A>) → Option<Pair<A, SkewList<A>>> {
     match s.spine {
         Nil => None,
         Cons(t, ts) => match t {
-            SkewLeaf(x) => Some(MkPair(x, MkSkewList(ts))),
-            SkewNode(x, w, a, b) => Some(MkPair(x, MkSkewList(Cons(a, Cons(b, ts))))),
+            SkewLeaf(x) => Some((x, SkewList::mk(ts))),
+            SkewNode(x, w, a, b) => Some((x, SkewList::mk(Cons(a, Cons(b, ts))))),
         },
     }
 }

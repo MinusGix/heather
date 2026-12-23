@@ -815,7 +815,7 @@ namespace Address {
         match o generalizing (h) {
             None => Feed::none_ne(h),
             Some(y) => match y generalizing (h) {
-                MkPair(a, r) => Path::along(|z: Displacement| Some((z.fst.fst, z.snd)), Feed::some_inj(h))
+                (a, r) => Path::along(|z: Displacement| Some((z.fst.fst, z.snd)), Feed::some_inj(h))
             }
         }
     }

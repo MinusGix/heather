@@ -184,7 +184,7 @@ namespace Parsed {
     theorem step(d: Dialect, h: Head, p: Prefixed(d, h), c: Byte): Basics::Always<_>(Next(d, h, p), Head::withPrefix(d, shaped(h), c)) {
         let head: Bool → Bool → Bool → Rep → Option<Seg> → Head = |l, p66, p67, r, s| legacyOnly(d, h, p, l, p66, p67, h.prefix3E, r, s);
         let a = Prefixes::flag(h.prefix3E || Option::isSome(h.seg));
-        let kept = MkPair(p.ds, p.prefix3E);
+        let kept = (p.ds, p.prefix3E);
         let lock: Next(d, h, p, head(true, h.prefix66, h.prefix67, h.rep, h.seg)) = new(d, h, p, p.seg, kept, by ground(prefixCount, legacyOnly, Prefixes::flag, Head::empty));
         let repne: Next(d, h, p, head(h.lock, h.prefix66, h.prefix67, Rep::repne, h.seg)) = new(d, h, p, p.seg, kept, by ground(prefixCount, legacyOnly, Prefixes::flag, Head::empty));
         let rep: Next(d, h, p, head(h.lock, h.prefix66, h.prefix67, Rep::rep, h.seg)) = new(d, h, p, p.seg, kept, by ground(prefixCount, legacyOnly, Prefixes::flag, Head::empty));
@@ -223,7 +223,7 @@ namespace Parsed {
 }
 
 namespace Prefixed {
-    theorem legacy(d: Dialect, h, h': Head, bs, rest: List<Byte>, p: Prefixed(d, h), k: Nat, c: Byte, m: Option<Byte>, n: Nat, low: Lt(k, 4), len: Lt(min(k, 2) + Prefixes::flag(Option::isSome(m)), n), e: MkPair(h with { map = k, opcode = c, modrm = m }, bs) == MkPair(h', rest)): Ends(d, h, h', n, bs, rest) {
+    theorem legacy(d: Dialect, h, h': Head, bs, rest: List<Byte>, p: Prefixed(d, h), k: Nat, c: Byte, m: Option<Byte>, n: Nat, low: Lt(k, 4), len: Lt(min(k, 2) + Prefixes::flag(Option::isSome(m)), n), e: (h with { map = k, opcode = c, modrm = m }, bs) == (h', rest)): Ends(d, h, h', n, bs, rest) {
         Parsed::ends(h, _, _, Parsed::shaped(h) with { map = k, opcode = c, modrm = m }, by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, p.shape, e, Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, Parsed::headLength, Parsed::prefixCount, Parser::feed, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Head::allowsRex2, Head::opcodeKey, Bits::toNat, List::contains, List::any, Bits::ofNat, Option::isSome, Parsed::shaped, List::length), (Parsed(
             tidy = by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, p.bits, p.plain, Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, Parsed::headLength, Parsed::prefixCount, Parser::feed, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Head::allowsRex2, Head::opcodeKey, Bits::toNat, List::contains, List::any, Bits::ofNat, Option::isSome, Parsed::shaped, List::length),
             valid = by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, p.plain, p.rex, p.seg, Head::empty, Head::withRex, Head::withPayload, Head::asLegacy, Prefixes::headValid, Prefixes::escapeValid, Prefixes::noEvexFields, Parsed::headLength, Parsed::prefixCount, Parser::feed, Bits::zext, Bits::slice, Bits::field, Bits::bit, Head::inverted, Prefixes::byte, Head::allowsRex2, Head::opcodeKey, Bits::toNat, List::contains, List::any, Bits::ofNat, Option::isSome, Parsed::shaped, List::length),

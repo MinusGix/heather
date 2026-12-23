@@ -22,7 +22,7 @@ record Flags {
 }
 
 namespace Flags {
-    fn toBits(f: Flags) → Bits(64) { Bits::ofFlags(64, [MkPair(0, f.cf), MkPair(2, f.pf), MkPair(4, f.af), MkPair(6, f.zf), MkPair(7, f.sf), MkPair(10, f.df), MkPair(11, f.of)]) }
+    fn toBits(f: Flags) → Bits(64) { Bits::ofFlags(64, [(0, f.cf), (2, f.pf), (4, f.af), (6, f.zf), (7, f.sf), (10, f.df), (11, f.of)]) }
 
     fn ofBits(x: Bits(64)) → Flags { Flags(cf = Bits::bit(x, 0), pf = Bits::bit(x, 2), af = Bits::bit(x, 4), zf = Bits::bit(x, 6), sf = Bits::bit(x, 7), of = Bits::bit(x, 11), df = Bits::bit(x, 10)) }
 }
@@ -78,7 +78,7 @@ record SystemFlags {
 }
 
 namespace SystemFlags {
-    fn toBits(f: SystemFlags) → Bits(64) { Bits::ofFlags(64, [MkPair(1, true), MkPair(8, f.tf), MkPair(9, f.ie), MkPair(12, Bits::bit(f.iopl, 0)), MkPair(13, Bits::bit(f.iopl, 1)), MkPair(14, f.nt), MkPair(16, f.rf), MkPair(17, f.vm), MkPair(18, f.ac), MkPair(19, f.vif), MkPair(20, f.vip), MkPair(21, f.id)]) }
+    fn toBits(f: SystemFlags) → Bits(64) { Bits::ofFlags(64, [(1, true), (8, f.tf), (9, f.ie), (12, Bits::bit(f.iopl, 0)), (13, Bits::bit(f.iopl, 1)), (14, f.nt), (16, f.rf), (17, f.vm), (18, f.ac), (19, f.vif), (20, f.vip), (21, f.id)]) }
 
     fn ofBits(x: Bits(64)) → SystemFlags { SystemFlags(tf = Bits::bit(x, 8), ie = Bits::bit(x, 9), nt = Bits::bit(x, 14), rf = Bits::bit(x, 16), vm = Bits::bit(x, 17), ac = Bits::bit(x, 18), vif = Bits::bit(x, 19), vip = Bits::bit(x, 20), id = Bits::bit(x, 21), iopl = Bits::slice(x, 12, 2)) }
 }
@@ -102,7 +102,7 @@ record Cr0 {
 namespace Cr0 {
     fn unused → Bits(64) { bv(0x1FFAFFC0, 64) }
 
-    fn toBits(c: Cr0) → Bits(64) { (c.spare & unused) | Bits::ofFlags(64, [MkPair(0, c.pe), MkPair(1, c.mp), MkPair(2, c.em), MkPair(3, c.ts), MkPair(4, true), MkPair(5, c.ne), MkPair(16, c.wp), MkPair(18, c.am), MkPair(29, c.nw), MkPair(30, c.cd), MkPair(31, c.pg)]) }
+    fn toBits(c: Cr0) → Bits(64) { (c.spare & unused) | Bits::ofFlags(64, [(0, c.pe), (1, c.mp), (2, c.em), (3, c.ts), (4, true), (5, c.ne), (16, c.wp), (18, c.am), (29, c.nw), (30, c.cd), (31, c.pg)]) }
 
     fn ofBits(x: Bits(64)) → Cr0 { Cr0(pe = Bits::bit(x, 0), mp = Bits::bit(x, 1), em = Bits::bit(x, 2), ts = Bits::bit(x, 3), ne = Bits::bit(x, 5), wp = Bits::bit(x, 16), am = Bits::bit(x, 18), nw = Bits::bit(x, 29), cd = Bits::bit(x, 30), pg = Bits::bit(x, 31), spare = bv(0, 64)) }
 }
@@ -118,7 +118,7 @@ record Cr3 {
 }
 
 namespace Cr3 {
-    fn toBits(c: Cr3) → Bits(64) { Bits::zext(64, BitVec::append(c.frame, c.low)) | Bits::ofFlags(64, [MkPair(61, c.lamU57), MkPair(62, c.lamU48)]) }
+    fn toBits(c: Cr3) → Bits(64) { Bits::zext(64, BitVec::append(c.frame, c.low)) | Bits::ofFlags(64, [(61, c.lamU57), (62, c.lamU48)]) }
 
     fn ofBits(x: Bits(64)) → Cr3 { Cr3(low = Bits::slice(x, 0, 12), frame = Bits::slice(x, 12, 40), lamU57 = Bits::bit(x, 61), lamU48 = Bits::bit(x, 62)) }
 
@@ -158,7 +158,7 @@ record Cr4 {
 }
 
 namespace Cr4 {
-    fn toBits(c: Cr4) → Bits(64) { Bits::ofFlags(64, [MkPair(0, c.vme), MkPair(1, c.pvi), MkPair(2, c.tsd), MkPair(3, c.de), MkPair(4, c.pse), MkPair(5, c.pae), MkPair(6, c.mce), MkPair(7, c.pge), MkPair(8, c.pce), MkPair(9, c.osfxsr), MkPair(10, c.osxmmexcpt), MkPair(11, c.umip), MkPair(12, c.la57), MkPair(13, c.vmxe), MkPair(14, c.smxe), MkPair(16, c.fsgsbase), MkPair(17, c.pcide), MkPair(18, c.osxsave), MkPair(19, c.kl), MkPair(20, c.smep), MkPair(21, c.smap), MkPair(22, c.pke), MkPair(23, c.cet), MkPair(24, c.pks), MkPair(25, c.uintr), MkPair(27, c.lass), MkPair(28, c.lamSup), MkPair(32, c.fred)]) }
+    fn toBits(c: Cr4) → Bits(64) { Bits::ofFlags(64, [(0, c.vme), (1, c.pvi), (2, c.tsd), (3, c.de), (4, c.pse), (5, c.pae), (6, c.mce), (7, c.pge), (8, c.pce), (9, c.osfxsr), (10, c.osxmmexcpt), (11, c.umip), (12, c.la57), (13, c.vmxe), (14, c.smxe), (16, c.fsgsbase), (17, c.pcide), (18, c.osxsave), (19, c.kl), (20, c.smep), (21, c.smap), (22, c.pke), (23, c.cet), (24, c.pks), (25, c.uintr), (27, c.lass), (28, c.lamSup), (32, c.fred)]) }
 
     fn ofBits(x: Bits(64)) → Cr4 { Cr4(vme = Bits::bit(x, 0), pvi = Bits::bit(x, 1), tsd = Bits::bit(x, 2), de = Bits::bit(x, 3), pse = Bits::bit(x, 4), pae = Bits::bit(x, 5), mce = Bits::bit(x, 6), pge = Bits::bit(x, 7), pce = Bits::bit(x, 8), osfxsr = Bits::bit(x, 9), osxmmexcpt = Bits::bit(x, 10), umip = Bits::bit(x, 11), la57 = Bits::bit(x, 12), vmxe = Bits::bit(x, 13), smxe = Bits::bit(x, 14), fsgsbase = Bits::bit(x, 16), pcide = Bits::bit(x, 17), osxsave = Bits::bit(x, 18), kl = Bits::bit(x, 19), smep = Bits::bit(x, 20), smap = Bits::bit(x, 21), pke = Bits::bit(x, 22), cet = Bits::bit(x, 23), pks = Bits::bit(x, 24), uintr = Bits::bit(x, 25), lass = Bits::bit(x, 27), lamSup = Bits::bit(x, 28), fred = Bits::bit(x, 32)) }
 
@@ -182,7 +182,7 @@ record Efer {
 }
 
 namespace Efer {
-    fn toBits(c: Efer) → Bits(64) { Bits::ofFlags(64, [MkPair(0, c.sce), MkPair(8, c.lme), MkPair(10, c.lma), MkPair(11, c.nxe), MkPair(12, c.svme), MkPair(14, c.ffxsr), MkPair(15, c.tce), MkPair(18, c.intwb), MkPair(20, c.uaie), MkPair(21, c.aibrse), MkPair(24, c.enhancedTlbi)]) }
+    fn toBits(c: Efer) → Bits(64) { Bits::ofFlags(64, [(0, c.sce), (8, c.lme), (10, c.lma), (11, c.nxe), (12, c.svme), (14, c.ffxsr), (15, c.tce), (18, c.intwb), (20, c.uaie), (21, c.aibrse), (24, c.enhancedTlbi)]) }
 
     // Ignores the bits that are not modelled.
     fn known(x: Bits(64)) → Efer { Efer(sce = Bits::bit(x, 0), lme = Bits::bit(x, 8), lma = Bits::bit(x, 10), nxe = Bits::bit(x, 11), svme = Bits::bit(x, 12), ffxsr = Bits::bit(x, 14), tce = Bits::bit(x, 15), intwb = Bits::bit(x, 18), uaie = Bits::bit(x, 20), aibrse = Bits::bit(x, 21), enhancedTlbi = Bits::bit(x, 24)) }
@@ -210,7 +210,7 @@ record Xcr0 {
 }
 
 namespace Xcr0 {
-    fn toBits(c: Xcr0) → Bits(64) { Bits::ofFlags(64, [MkPair(0, c.x87), MkPair(1, c.sse), MkPair(2, c.avx), MkPair(3, c.bndregs), MkPair(4, c.bndcsr), MkPair(5, c.opmask), MkPair(6, c.zmmHi256), MkPair(7, c.hi16Zmm), MkPair(9, c.pkru), MkPair(17, c.tilecfg), MkPair(18, c.tiledata), MkPair(19, c.apx)]) }
+    fn toBits(c: Xcr0) → Bits(64) { Bits::ofFlags(64, [(0, c.x87), (1, c.sse), (2, c.avx), (3, c.bndregs), (4, c.bndcsr), (5, c.opmask), (6, c.zmmHi256), (7, c.hi16Zmm), (9, c.pkru), (17, c.tilecfg), (18, c.tiledata), (19, c.apx)]) }
 
     fn ofBits(x: Bits(64)) → Option<Xcr0> {
         let c: Xcr0 = Xcr0(x87 = Bits::bit(x, 0), sse = Bits::bit(x, 1), avx = Bits::bit(x, 2), bndregs = Bits::bit(x, 3), bndcsr = Bits::bit(x, 4), opmask = Bits::bit(x, 5), zmmHi256 = Bits::bit(x, 6), hi16Zmm = Bits::bit(x, 7), pkru = Bits::bit(x, 9), tilecfg = Bits::bit(x, 17), tiledata = Bits::bit(x, 18), apx = Bits::bit(x, 19));

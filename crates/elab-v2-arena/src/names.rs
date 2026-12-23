@@ -265,7 +265,7 @@ impl Module {
         self.constructors[..end].last().map(|&(_, owner)| owner).filter(|owner| self.families[owner].has_constructor(id))
     }
 
-    pub(super) fn lookup_exact(&self, name: &str) -> Option<u32> {
+    pub fn lookup(&self, name: &str) -> Option<u32> {
         match self.search(name).0 {
             Found::One(id) => Some(id),
             Found::Many => None,

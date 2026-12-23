@@ -58,8 +58,8 @@ fn cd_load<T, E>(cs: List<List<Nat>>, i: Nat, s: CDState<T, E>) → CDState<T, E
 }
 
 fn cd_start<T, E>(cs: List<List<Nat>>, data: T) → CDState<T, E> {
-    let frame := MkCDFrame(data, vacant<Bool>, vacant<Nat>, Nil<CDPoint>);
-    cd_load<T, E>(cs, 1, MkCDState<T, E>(frame, Nil, 0, empty_watch(), Succ(len(cs)), Nil, 0))
+    let frame := CDFrame::mk(data, vacant<Bool>, vacant<Nat>, Nil<CDPoint>);
+    cd_load<T, E>(cs, 1, CDState::mk<T, E>(frame, Nil, 0, empty_watch(), Succ(len(cs)), Nil, 0))
 }
 
 fn cd_assign<T, E>(s: CDState<T, E>, th: CDTheory<T, E>, lit, reason: Nat) → Option<CDState<T, E>> {
@@ -73,10 +73,10 @@ fn cd_assign<T, E>(s: CDState<T, E>, th: CDTheory<T, E>, lit, reason: Nat) → O
                 let a := make_true(lit, f.values);
                 let decision := same(reason, 0);
                 let depth := choose(decision, Succ(s.depth), s.depth);
-                let trail := Cons(MkCDPoint(lit, reason), choose(decision, Nil<CDPoint>, f.trail));
-                let saved := choose(decision, Cons(MkCDMark(f, lit), s.saved), s.saved);
-                let now := MkCDFrame(data, a, put(f.levels, i, depth), trail);
-                Some(MkCDState(now, saved, depth, wake(s.watch, a, lit), s.next, s.log, s.jumps))
+                let trail := Cons(CDPoint::mk(lit, reason), choose(decision, Nil<CDPoint>, f.trail));
+                let saved := choose(decision, Cons(CDMark::mk(f, lit), s.saved), s.saved);
+                let now := CDFrame::mk(data, a, put(f.levels, i, depth), trail);
+                Some(CDState::mk(now, saved, depth, wake(s.watch, a, lit), s.next, s.log, s.jumps))
             },
         },
     }
@@ -104,7 +104,7 @@ fn cd_restore<T, E>(s: CDState<T, E>, level: Nat) → Option<CDState<T, E>> {
         false => None,
         true => match tactic_drop(s.saved, minus(s.depth, Succ(level))) {
             Nil => None,
-            Cons(m, t) => Some(MkCDState(m.before, t, level, with_pending(s.watch, Nil), s.next, s.log, Succ(s.jumps))),
+            Cons(m, t) => Some(CDState::mk(m.before, t, level, with_pending(s.watch, Nil), s.next, s.log, Succ(s.jumps))),
         },
     }
 }

@@ -14,7 +14,7 @@ fn annotate<A, B>(xs: List<A>, read: A -> Option<B>) -> Option<List<Pair<A, B>>>
 theorem annotate_nil<A, B>(read: A -> Option<B>): annotate(Nil, read) == Some(Nil) {
     Refl()
 }
-theorem annotate_ok: annotate(Cons(2, Nil), |x: Nat| Some(Succ(x))) == Some(Cons(MkPair(2, 3), Nil)) {
+theorem annotate_ok: annotate(Cons(2, Nil), |x: Nat| Some(Succ(x))) == Some(Cons(Pair::mk(2, 3), Nil)) {
     Refl()
 }
 theorem annotate_fail: annotate(Cons(2, Nil), |x: Nat| None<Nat>) == None {

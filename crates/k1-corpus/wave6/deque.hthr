@@ -20,7 +20,7 @@ fn reverse<V>(xs: List<V>, acc: List<V> := Nil) -> List<V> {
 fn to_list<V>(d: Deque<V>) -> List<V> {
     append(d.front, reverse(d.back))
 }
-theorem front_back: to_list(MkDeque(Cons(1, Nil), Cons(3, Cons(2, Nil)), 1, 2)) == Cons(1, Cons(2, Cons(3, Nil))) {
+theorem front_back: to_list(Deque::mk(Cons(1, Nil), Cons(3, Cons(2, Nil)), 1, 2)) == Cons(1, Cons(2, Cons(3, Nil))) {
     Refl()
 }
 theorem len_parts<V>(d: Deque<V>, m, n: Nat, p: d.flen == m, q: d.blen == n): deque_len(d) == m + n {

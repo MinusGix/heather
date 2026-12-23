@@ -40,7 +40,7 @@ def numbers(ns):
 
 def runs(rs):
     """Runs of bytes as address, length and value."""
-    return "[" + ", ".join(f"MkRun({number(a)}, {len(b)}, {number(int.from_bytes(b, 'little'))})" for a, b in rs) + "]" if rs else "Nil"
+    return "[" + ", ".join(f"Run::mk({number(a)}, {len(b)}, {number(int.from_bytes(b, 'little'))})" for a, b in rs) + "]" if rs else "Nil"
 
 
 def truth(b):
@@ -48,13 +48,13 @@ def truth(b):
 
 
 def tested(c):
-    leaves = ", ".join(f"MkWord({number(a)}, {number(b)}, {r}, {number(v)})" for a, b, r, v in c["leaves"])
+    leaves = ", ".join(f"Word::mk({number(a)}, {number(b)}, {r}, {number(v)})" for a, b, r, v in c["leaves"])
     return f"Tested(chip = Chip::{c['chip']}, leaves = {'[' + leaves + ']' if leaves else 'Nil'})"
 
 
 def loaded(c):
     s = c["loaded"]
-    pages = ", ".join(f"MkPage({number(b)}, {a}, {number(fill)}, {runs(rs[::-1])})" for b, a, fill, rs in s["pages"])
+    pages = ", ".join(f"Page::mk({number(b)}, {a}, {number(fill)}, {runs(rs[::-1])})" for b, a, fill, rs in s["pages"])
     return (f"Loaded(gpr = {numbers(s['gpr'])}, rip = {number(s['rip'])}, flags = {number(s['flags'])}, mxcsr = {number(s['mxcsr'])}, "
             f"fsBase = {number(s['fs'])}, gsBase = {number(s['gs'])}, x87 = {numbers(s['x87'])}, mask = {numbers(s['mask'])}, "
             f"vec = {numbers(s['vec'])}, pages = [{pages}])")
@@ -71,7 +71,7 @@ def differences(c, the_tested="processor"):
     if c["stop"] is None:
         seen = f"Some({number(c['regs'][18])})" if c["scope"]["mxcsr"] else "None"
         return f"Observe::faultDifferences({the_tested}, {numbers(c['answers'])}, {loaded(c)}, {c['fault']}, {seen}, {runs(c['memory'])})"
-    regs = "[" + ", ".join(f"MkChange({i}, {number(v)})" for i, v in sorted(c["regs"].items())) + "]" if c["regs"] else "Nil"
+    regs = "[" + ", ".join(f"Change::mk({i}, {number(v)})" for i, v in sorted(c["regs"].items())) + "]" if c["regs"] else "Nil"
     seen = f"Seen(stop = {numbers(c['stop'])}, regs = {regs}, memory = {runs(c['memory'])})"
     return f"Observe::differences({the_tested}, {scope(c)}, {numbers(c['answers'])}, {loaded(c)}, {seen})"
 

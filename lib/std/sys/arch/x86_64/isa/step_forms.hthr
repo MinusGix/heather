@@ -1523,34 +1523,34 @@ struct ByteDecode(bytes: List<BitVec(8)>) {
 }
 
 fn byte_list_eq_dec(left, right: List<BitVec(8)>) → Or::<left == right, (left == right) → Empty> {
-    let d: DataDecEq<BitVec(8)> := MkDataDecEq(|x, y: BitVec(8)| BitVec::eq_bit(x, y), BitVec::eq_of_eq_bit(8), BitVec::ne_of_eq_bit(8));
+    let d: DataDecEq<BitVec(8)> := DataDecEq::mk(|x, y: BitVec(8)| BitVec::eq_bit(x, y), BitVec::eq_of_eq_bit(8), BitVec::ne_of_eq_bit(8));
     list_eq_dec(d, left, right)
 }
 
 fn certify_alternate(bytes: List<BitVec(8)>, instruction: Instruction) → Option<ByteDecode(bytes)> {
     match instruction {
         MovRR(a, b) => match byte_list_eq_dec(bytes, alternate_mov_bytes(a, b)) {
-            Inl(e) => Some(MkByteDecode(MovRR(a, b), Inr(e))),
+            Inl(e) => Some(ByteDecode::mk(MovRR(a, b), Inr(e))),
             Inr(_) => None,
         },
         AddRR(a, b) => match byte_list_eq_dec(bytes, alternate_add_bytes(a, b)) {
-            Inl(e) => Some(MkByteDecode(AddRR(a, b), Inr(e))),
+            Inl(e) => Some(ByteDecode::mk(AddRR(a, b), Inr(e))),
             Inr(_) => None,
         },
         SubRR(a, b) => match byte_list_eq_dec(bytes, alternate_sub_bytes(a, b)) {
-            Inl(e) => Some(MkByteDecode(SubRR(a, b), Inr(e))),
+            Inl(e) => Some(ByteDecode::mk(SubRR(a, b), Inr(e))),
             Inr(_) => None,
         },
         AdcRR(a, b) => match byte_list_eq_dec(bytes, alternate_adc_bytes(a, b)) {
-            Inl(e) => Some(MkByteDecode(AdcRR(a, b), Inr(e))),
+            Inl(e) => Some(ByteDecode::mk(AdcRR(a, b), Inr(e))),
             Inr(_) => None,
         },
         SbbRR(a, b) => match byte_list_eq_dec(bytes, alternate_sbb_bytes(a, b)) {
-            Inl(e) => Some(MkByteDecode(SbbRR(a, b), Inr(e))),
+            Inl(e) => Some(ByteDecode::mk(SbbRR(a, b), Inr(e))),
             Inr(_) => None,
         },
         CmpRR(a, b) => match byte_list_eq_dec(bytes, alternate_cmp_bytes(a, b)) {
-            Inl(e) => Some(MkByteDecode(CmpRR(a, b), Inr(e))),
+            Inl(e) => Some(ByteDecode::mk(CmpRR(a, b), Inr(e))),
             Inr(_) => None,
         },
         _ => None,
@@ -1561,7 +1561,7 @@ theorem canonical_decoding(bytes: List<BitVec(8)>, instruction: Instruction, exa
 
 fn certify_instruction(bytes: List<BitVec(8)>, instruction: Instruction) → Option<ByteDecode(bytes)> {
     match byte_list_eq_dec(bytes, canonical_bytes(instruction)) {
-        Inl(e) => Some(MkByteDecode(instruction, canonical_decoding(bytes, instruction, e))),
+        Inl(e) => Some(ByteDecode::mk(instruction, canonical_decoding(bytes, instruction, e))),
         Inr(_) => certify_alternate(bytes, instruction),
     }
 }
@@ -1573,7 +1573,7 @@ fn decode_bytes(bytes: List<BitVec(8)>) → Option<ByteDecode(bytes)> {
     }
 }
 
-theorem decoded_byte_result_at(start: BitVec(64), bytes: List<BitVec(8)>, result: ByteDecode(bytes)): DecodedAt(MkX86InstructionBytes(start, bytes), decoded_canonical(result.instruction)) { MkAnd(result.decoding, decoded_canonical_length(result.instruction)) }
+theorem decoded_byte_result_at(start: BitVec(64), bytes: List<BitVec(8)>, result: ByteDecode(bytes)): DecodedAt(X86InstructionBytes::mk(start, bytes), decoded_canonical(result.instruction)) { ⟨result.decoding, decoded_canonical_length(result.instruction)⟩ }
 
 // Exhaustive reference implementation for register-direct REX.W encodings.
 fn all_gprs() → List<Gpr> { [Rax, Rcx, Rdx, Rbx, Rsp, Rbp, Rsi, Rdi, R8, R9, R10, R11, R12, R13, R14, R15] }
@@ -1834,9 +1834,9 @@ fn decode_slot_form(rex, opcode, modrm: BitVec(8), rest: List<BitVec(8)>) → Op
         Cons(_, t1) => match t1 {
             Nil => None,
             Cons(offset, _) => match BitVec::eq_bit(opcode, BitVec::ofNat(0x89)) {
-                true => Some(FormStack(SpillWord(MkStackStore(reg_of(rex, modrm), offset)))),
+                true => Some(FormStack(SpillWord(StackStore::mk(reg_of(rex, modrm), offset)))),
                 false => match BitVec::eq_bit(opcode, BitVec::ofNat(0x8b)) {
-                    true => Some(FormStack(ReloadWord(MkStackLoad(reg_of(rex, modrm), offset)))),
+                    true => Some(FormStack(ReloadWord(StackLoad::mk(reg_of(rex, modrm), offset)))),
                     false => None,
                 },
             },
@@ -1858,9 +1858,9 @@ fn decode_far_slot_form(rex, opcode, modrm: BitVec(8), rest: List<BitVec(8)>) �
                     Cons(b2, t3) => match t3 {
                         Nil => None,
                         Cons(b3, _) => match BitVec::eq_bit(opcode, BitVec::ofNat(0x89)) {
-                            true => Some(FormStack(SpillFar(MkStackStoreFar(reg_of(rex, modrm), rel32_of_bytes(b0, b1, b2, b3))))),
+                            true => Some(FormStack(SpillFar(StackStoreFar::mk(reg_of(rex, modrm), rel32_of_bytes(b0, b1, b2, b3))))),
                             false => match BitVec::eq_bit(opcode, BitVec::ofNat(0x8b)) {
-                                true => Some(FormStack(ReloadFar(MkStackLoadFar(reg_of(rex, modrm), rel32_of_bytes(b0, b1, b2, b3))))),
+                                true => Some(FormStack(ReloadFar(StackLoadFar::mk(reg_of(rex, modrm), rel32_of_bytes(b0, b1, b2, b3))))),
                                 false => None,
                             },
                         },
@@ -1975,7 +1975,7 @@ theorem decode_add_rr_complete(rm, reg: Gpr): decode_rr_bytes(canonical_bytes(Ad
 theorem decode_add_reverse_complete(rm, reg: Gpr): decode_rr_bytes(rr_bytes(3, rm, reg)) == Some(decoded_canonical(AddRR(reg, rm))) { decode_rr_complete(rr_opcode_byte(AddRegRm), AddRegRm, rm, reg, Refl()) }
 
 // Equal-length spans at the same address also determine the same step form.
-theorem fetched_step_form_unique<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), left, right: List<BitVec(8)>, a, b: StepForm, first: X86FetchedFrom<M>(access, memory, MkX86InstructionBytes(start, left)), second: X86FetchedFrom<M>(access, memory, MkX86InstructionBytes(start, right)), size: len(left) == len(right), da: decode_step_form(left) == Some(a), db: decode_step_form(right) == Some(b)): a == b {
+theorem fetched_step_form_unique<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), left, right: List<BitVec(8)>, a, b: StepForm, first: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, left)), second: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, right)), size: len(left) == len(right), da: decode_step_form(left) == Some(a), db: decode_step_form(right) == Some(b)): a == b {
     let eq := fetched_bytes_same_length(access, memory, start, left, right, first, second, size);
     step_form_unique(left, a, b, da, chain(cong_fn(decode_step_form, eq), db))
 }

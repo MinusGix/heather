@@ -80,7 +80,7 @@ theorem float_log_nan(F: Format, h: Truth(has_nan(F.specials)), tries: Nat, m: M
 
 // A successful attempt returns the lower endpoint's rounding, and
 // the upper endpoint rounds to the same numerical value.
-theorem round_function_box(F: Format, m: Mode, at: Nat → DyadicInterval, x: CReal, law: Pi(|p: Nat| interval_has_real(at(p), x)), tries: Nat, r: Float(F), h: round_function(F, m, at, tries) == Some(r)): RoundedBox(F, m, x, r) = round_real_box(F, m, MkEnclosed(x, |n, p: Nat| at(p), |n, p: Nat| law(p)), tries, r, h);
+theorem round_function_box(F: Format, m: Mode, at: Nat → DyadicInterval, x: CReal, law: Pi(|p: Nat| interval_has_real(at(p), x)), tries: Nat, r: Float(F), h: round_function(F, m, at, tries) == Some(r)): RoundedBox(F, m, x, r) = round_real_box(F, m, Enclosed::mk(x, |n, p: Nat| at(p), |n, p: Nat| law(p)), tries, r, h);
 
 theorem round_series_box(op: DyadicInterval → DyadicInterval → Nat → DyadicInterval, law: MulEnclosure(op), F: Format, m: Mode, s: Series, tries: Nat, r: Float(F), h: round_function(F, m, series_auto_by(interval_of_rat_by(op), s), tries) == Some(r)): RoundedBox(F, m, series_real(s), r) = round_function_box(F, m, series_auto_by(interval_of_rat_by(op), s), series_real(s), series_enclose_auto_has(op, law, s), tries, r, h);
 

@@ -167,12 +167,12 @@ struct LamSub(body, v: K0Expr, tys: K0Ctx, d: Nat) {
 
 theorem k0_subst_at_lams(body, v: K0Expr, tys: List<K0Expr>, d: Nat): LamSub(body, v, tys, d) {
     match tys generalizing (d) {
-        Nil => MkLamSub(Nil, Refl(), underIndex(body, v, d, d + 0, sym<Nat>(addZero(d)))),
+        Nil => LamSub::mk(Nil, Refl(), underIndex(body, v, d, d + 0, sym<Nat>(addZero(d)))),
         Cons(t, xs) with (ih) => {
             let r = ih(Succ(d));
             let q = underIndex(body, v, Succ(d) + len(xs), d + Succ(len(xs)), sym<Nat>(shiftNext(d, len(xs))));
             let p = chain(r.eq, under(|x: K0Expr| k0_lams(x, r.domains), q));
-            MkLamSub(Cons(k0_subst_at(t, v, d), r.domains), cong_fn<Nat, Nat>(|j: Nat| Succ(j), r.size), under(|x: K0Expr| K0Lam(k0_subst_at(t, v, d), x), p))
+            LamSub::mk(Cons(k0_subst_at(t, v, d), r.domains), cong_fn<Nat, Nat>(|j: Nat| Succ(j), r.size), under(|x: K0Expr| K0Lam(k0_subst_at(t, v, d), x), p))
         },
     }
 }
@@ -185,10 +185,10 @@ struct Last<A>(xs: List<A>) {
 
 theorem splitCons<A>(x: A, xs: List<A>): Last<A>(Cons(x, xs)) {
     match xs generalizing (x) {
-        Nil => MkLast(Nil, x, Refl()),
+        Nil => Last::mk(Nil, x, Refl()),
         Cons(y, ys) with (ih) => {
             let r = ih(y);
-            MkLast(Cons(x, r.init), r.last, cong_fn<List<A>, List<A>>(|zs: List<A>| Cons(x, zs), r.eq))
+            Last::mk(Cons(x, r.init), r.last, cong_fn<List<A>, List<A>>(|zs: List<A>| Cons(x, zs), r.eq))
         },
     }
 }

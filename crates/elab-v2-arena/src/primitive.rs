@@ -3,7 +3,7 @@ use super::*;
 // Builtin names and their argument counts.
 const ARITIES: &[(&str, usize)] = &[
     ("Type", 0), ("Unit", 0), ("Triv", 0), ("Empty", 0), ("False", 0), ("SEmpty", 0), ("Nat", 0), ("Zero", 0),
-    ("Succ", 1), ("Squash", 1), ("MkSquash", 1), ("UnsquashEmpty", 1), ("Pi", 1), ("Sigma", 1),
+    ("Succ", 1), ("Squash", 1), ("Squash::mk", 1), ("UnsquashEmpty", 1), ("Pi", 1), ("Sigma", 1),
     ("Add", 2), ("Mul", 2), ("Le", 2), ("Lt", 2), ("ElimEmpty", 2), ("ElimSEmpty", 2),
     ("J", 3), ("j", 3), ("ElimSquash", 3), ("Id", 3), ("SEq", 3),
 ];
@@ -23,6 +23,12 @@ fn unresolved(name: &str, got: usize) -> Box<Error> {
         return tactics::err(format!("`{name}` takes {want} argument{}, got {got}", plural(want)))
     }
     let mut message = format!("unknown name `{name}`");
+    if let Some((home, owner)) = name.rfind("Mk").map(|i| (&name[..i], &name[i + 2..]))
+        && (home.is_empty() || home.ends_with("::")) && owner.starts_with(char::is_uppercase)
+    {
+        message.push_str(&format!(". The constructor of a struct `{home}{owner}` is `{home}{owner}::mk`"));
+        return tactics::err(message)
+    }
     if name.eq_ignore_ascii_case("refl") { message.push_str(". Write `Refl()` for a proof by computation"); }
     else if let Some((known, _)) = ARITIES.iter().find(|p| p.0.len() > 1 && p.0.eq_ignore_ascii_case(name)) {
         message.push_str(&format!(". Did you mean `{known}`?"));
@@ -48,7 +54,7 @@ impl Elab<'_, '_> {
                 let (ty, level) = self.ty(a.kind.value, d)?;
                 (Squash(ty), Sort(level))
             }
-            ("MkSquash", [a]) => {
+            ("Squash::mk", [a]) => {
                 let (x, ty) = self.infer(a.kind.value, d)?;
                 (MkSquash(ty, x), Squash(ty))
             }

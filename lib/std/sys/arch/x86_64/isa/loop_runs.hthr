@@ -12,7 +12,7 @@ theorem run_finishes_after<A>(run: A → A → Sort, at: Nat → A → Sort, joi
     λ s here holds => {
         let a = first(s, here, holds);
         let b = rest(a.witness, a.proof.right.left, a.proof.right.right);
-        MkExists(b.witness, MkAnd(join(s, a.witness, b.witness, a.proof.left, b.proof.left), b.proof.right))
+        ⟨b.witness, join(s, a.witness, b.witness, a.proof.left, b.proof.left), b.proof.right⟩
     }
 }
 

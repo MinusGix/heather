@@ -45,7 +45,7 @@ namespace Address {
 }
 
 namespace Loc {
-    fn place({ n: Nat }, loc: Loc, v: Bits(n)) → Bytes { List::map(|x| MkPair(x.fst, Bits::lane(v, 8, x.snd)), List::zipIdx(loc)) }
+    fn place({ n: Nat }, loc: Loc, v: Bits(n)) → Bytes { List::map(|x| (x.fst, Bits::lane(v, 8, x.snd)), List::zipIdx(loc)) }
 
     fn change({ n: Nat }, loc: Loc, old, new: Bits(n)) → List<ByteUpdate> { List::map(|x| ByteUpdate(addr = x.fst, old = Bits::lane(old, 8, x.snd), new = Bits::lane(new, 8, x.snd)), List::zipIdx(loc)) }
 }
@@ -55,9 +55,9 @@ namespace Bytes {
 }
 
 namespace Address {
-    fn oldBytes(changes: List<ByteUpdate>) → Bytes { List::map(|c| MkPair(c.addr, c.old), changes) }
+    fn oldBytes(changes: List<ByteUpdate>) → Bytes { List::map(|c| (c.addr, c.old), changes) }
 
-    fn newBytes(changes: List<ByteUpdate>) → Bytes { List::map(|c| MkPair(c.addr, c.new), changes) }
+    fn newBytes(changes: List<ByteUpdate>) → Bytes { List::map(|c| (c.addr, c.new), changes) }
 
     // The byte at `a` after writing `bytes` over `b`.
     fn byteAfter(a: PAddr, b: Byte, bytes: Bytes) → Byte { List::foldl(|b, x| if beq(a, x.fst) { x.snd } else { b }, b, bytes) }

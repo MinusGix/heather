@@ -139,8 +139,8 @@ fn sample(root: &Path, dir: &Path, all: bool) -> ([u128; 8], [u64; 4]) {
         ),
         (
             "bounded",
-            "d.repr.section(0, MkSquash(d.origin))",
-            "sym(0, f(zero(f, F, d)), sym(f(zero(f, F, d)), 0, d.repr.section(0, MkSquash(d.origin))))",
+            "d.repr.section(0, Squash::mk(d.origin))",
+            "sym(0, f(zero(f, F, d)), sym(f(zero(f, F, d)), 0, d.repr.section(0, Squash::mk(d.origin))))",
         ),
         (
             "bounded_int",

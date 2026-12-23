@@ -116,15 +116,15 @@ namespace X87Functions {
     // The true value, and the value that the chip rounds.
     fn values(m: X87Functions, y': ChipResult, x, y: FloatValue) → Option<Pair<ExactResult, Ratio>> {
         match (y', x, y) {
-            (sin, finite(s, u), _) => Some(MkPair(Series::sin(FloatValue::finite(s, u)), sine(m.sinCos, 0, s, u))),
-            (cos, finite(s, u), _) => Some(MkPair(Series::cos(FloatValue::finite(s, u)), sine(m.sinCos, 1, s, u))),
-            (pairedSin, finite(s, u), _) => Some(MkPair(Series::sin(FloatValue::finite(s, u)), sine(m.pairedSinCos, 0, s, u))),
-            (pairedCos, finite(s, u), _) => Some(MkPair(Series::cos(FloatValue::finite(s, u)), sine(m.pairedSinCos, 1, s, u))),
-            (tan, finite(s, u), _) => Some(MkPair(Series::tan(FloatValue::finite(s, u)), Ratio::div(sine(m.tanParts, 0, s, u), sine(m.tanParts, 1, s, u)))),
-            (exp2m1, finite(s, u), _) => Some(MkPair(Series::f2xm1(FloatValue::finite(s, u)), m.f2xm1(Ratio::ofUnits(s, u)))),
-            (atan, _, _) => Some(MkPair(Series::fpatan(x, y), fpatan(m, x, y))),
-            (log2, finite(s, u), finite(t, v)) => Some(MkPair(Series::fyl2x(FloatValue::finite(s, u), FloatValue::finite(t, v)), Ratio::mul(m.log2(Ratio::ofUnits(s, u)), Ratio::ofUnits(t, v)))),
-            (log2p1, finite(s, u), finite(t, v)) => Some(MkPair(Series::fyl2xp1(FloatValue::finite(s, u), FloatValue::finite(t, v)), Ratio::mul(m.log2p1(Ratio::ofUnits(s, u)), Ratio::ofUnits(t, v)))),
+            (sin, finite(s, u), _) => Some((Series::sin(FloatValue::finite(s, u)), sine(m.sinCos, 0, s, u))),
+            (cos, finite(s, u), _) => Some((Series::cos(FloatValue::finite(s, u)), sine(m.sinCos, 1, s, u))),
+            (pairedSin, finite(s, u), _) => Some((Series::sin(FloatValue::finite(s, u)), sine(m.pairedSinCos, 0, s, u))),
+            (pairedCos, finite(s, u), _) => Some((Series::cos(FloatValue::finite(s, u)), sine(m.pairedSinCos, 1, s, u))),
+            (tan, finite(s, u), _) => Some((Series::tan(FloatValue::finite(s, u)), Ratio::div(sine(m.tanParts, 0, s, u), sine(m.tanParts, 1, s, u)))),
+            (exp2m1, finite(s, u), _) => Some((Series::f2xm1(FloatValue::finite(s, u)), m.f2xm1(Ratio::ofUnits(s, u)))),
+            (atan, _, _) => Some((Series::fpatan(x, y), fpatan(m, x, y))),
+            (log2, finite(s, u), finite(t, v)) => Some((Series::fyl2x(FloatValue::finite(s, u), FloatValue::finite(t, v)), Ratio::mul(m.log2(Ratio::ofUnits(s, u)), Ratio::ofUnits(t, v)))),
+            (log2p1, finite(s, u), finite(t, v)) => Some((Series::fyl2xp1(FloatValue::finite(s, u), FloatValue::finite(t, v)), Ratio::mul(m.log2p1(Ratio::ofUnits(s, u)), Ratio::ofUnits(t, v)))),
             (_, _, _) => None
         }
     }

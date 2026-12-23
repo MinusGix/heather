@@ -74,7 +74,7 @@ namespace Vmcb {
     fn savedSegment(seg: Seg) → Sem(Segment) {
         let s = Regs::segment((<- Sem::regs), seg);
         let narrow = if beq(seg, Seg::fs) || beq(seg, Seg::gs) { bv(0, 64) } else { BitVec::complement(Masks::high32) };
-        let cleared = s with { spareBits = Bits::ofFlags(16, [MkPair(14, beq(seg, Seg::ss))]), limit = bv(0, 32), base = s.base & (BitVec::complement(narrow)) };
+        let cleared = s with { spareBits = Bits::ofFlags(16, [(14, beq(seg, Seg::ss))]), limit = bv(0, 32), base = s.base & (BitVec::complement(narrow)) };
         if Segment::usable(s) { Sem::pure(s) } else {
             if ! (<- Sem::shows(Choice::nullSegmentSavedFree)) { Sem::anyOf(s, [s with { spareBits = bv(0, 16) }, cleared, cleared with { base = s.base }]) } else {
                 let attributes <- Masks::disturb(BitVec::complement(Masks::bitsAt([7])), Bits::zext(64, s.spareBits));
@@ -90,8 +90,8 @@ namespace Vmcb {
     // The attributes that the processor need not keep: AVL, L and G, A of data, the level of SS, and
     // the level, size and busy bit of tables.
     fn unobserved(x: Slot) → Sem(Slot) {
-        let own: List<Pair<Nat, List<Nat>>> = [MkPair(Save::es, [0]), MkPair(Save::ss, [0, 5, 6]), MkPair(Save::ds, [0]), MkPair(Save::fs, [0]), MkPair(Save::gs, [0]), MkPair(Save::ldtr, [5, 6, 10]), MkPair(Save::tr, [1, 5, 6, 10])];
-        let bits = List::lookup(x.offset, List::map(|y| MkPair(Vmcb::attrib(y.fst), Masks::bitsAt(append([8, 9, 11], y.snd))), own));
+        let own: List<Pair<Nat, List<Nat>>> = [(Save::es, [0]), (Save::ss, [0, 5, 6]), (Save::ds, [0]), (Save::fs, [0]), (Save::gs, [0]), (Save::ldtr, [5, 6, 10]), (Save::tr, [1, 5, 6, 10])];
+        let bits = List::lookup(x.offset, List::map(|y| (Vmcb::attrib(y.fst), Masks::bitsAt(append([8, 9, 11], y.snd))), own));
         Sem::pure(x with { value = (<- Option::getD(Option::map(usual(x.value), bits), Sem::pure(x.value))) })
     }
 

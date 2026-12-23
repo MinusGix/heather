@@ -102,9 +102,9 @@ namespace BvTests {
     // Two bits that are both true, and not both true.
     fn bits() → BvDecide::Wire { BvDecide::Family(0) }
 
-    fn both_true() → BvDecide::Statement { BvDecide::MkStatement(gate = |a, b, c, d: Bool| a, count = 2, a = bits(), b = bits(), c = bits(), d = bits()) }
+    fn both_true() → BvDecide::Statement { BvDecide::Statement::mk(gate = |a, b, c, d: Bool| a, count = 2, a = bits(), b = bits(), c = bits(), d = bits()) }
 
-    fn one_false() → BvDecide::Statement { BvDecide::MkStatement(gate = |a, b, c, d: Bool| Bool::not(Bool::and(a, b)), count = 1, a = bits(), b = BvDecide::Skip(1, bits()), c = bits(), d = bits()) }
+    fn one_false() → BvDecide::Statement { BvDecide::Statement::mk(gate = |a, b, c, d: Bool| Bool::not(Bool::and(a, b)), count = 1, a = bits(), b = BvDecide::Skip(1, bits()), c = bits(), d = bits()) }
 
     fn lines() → BvDecide::Circuit { BvDecide::Also(both_true(), BvDecide::Also(one_false(), BvDecide::Done)) }
 

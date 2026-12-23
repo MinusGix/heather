@@ -25,7 +25,7 @@ fn write_at<S, A>(location: Location<S, A>, state: S, value: A) → S { location
 // Locations compose from an outer field to a field inside it. Composition of
 // their law records is a follow-up proof surface; the data operation itself
 // neither assumes nor fabricates those laws.
-fn compose_location<S, A, B>(outer: Location<S, A>, inner: Location<A, B>) → Location<S, B> { MkLocation<S, B>(|state: S| inner.read(outer.read(state)), |state: S| |value: B| outer.write(state, inner.write(outer.read(state), value))) }
+fn compose_location<S, A, B>(outer: Location<S, A>, inner: Location<A, B>) → Location<S, B> { Location::mk<S, B>(|state: S| inner.read(outer.read(state)), |state: S| |value: B| outer.write(state, inner.write(outer.read(state), value))) }
 
 theorem lawful_get_put<S, A>(location: Location<S, A>, laws: LocationLaws<S, A>(location), state: S): location.write(state, location.read(state)) == state { laws.get_put(state) }
 

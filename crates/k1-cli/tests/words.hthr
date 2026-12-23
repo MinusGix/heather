@@ -33,7 +33,7 @@ fn some(b: Bool) → Option<u8> { Bool::select(b, Some(7), None) }
 
 fn listed(x: u8) → List<u8> { Cons(1, Cons(2, [x, 3])) }
 
-fn both(x: u8) → Pair<u8, Nat> { MkPair(3, 3) }
+fn both(x: u8) → Pair<u8, Nat> { (3, 3) }
 
 // `omega` knows how words count.
 theorem next(i, n: u64, h: i < n): (i + 1).toNat() == i.toNat() + 1 { by omega }
@@ -118,7 +118,7 @@ fn copy(n: u64, from: Buffer(u8, n.toNat()), to: Buffer(u8, n.toNat())) → Buff
     out
 }
 
-theorem copy_is: copy(2, MkBuffer([1, 2], by omega), MkBuffer([0, 0, 9], by omega)).items == [1, 2, 9] { Refl() }
+theorem copy_is: copy(2, Buffer::mk([1, 2], by omega), Buffer::mk([0, 0, 9], by omega)).items == [1, 2, 9] { Refl() }
 
 // A function that calls itself with a smaller word.
 fn gcd(a, b: u32) → u32 decreases b { if b == 0 { a } else { gcd(b, a % b) } }
@@ -129,13 +129,13 @@ theorem gcd_is: gcd(12, 18) == 6 { Refl() }
 struct Seconds { count: Nat }
 
 namespace Seconds {
-    inst fn add → Operator::Add<Seconds> { Operator::MkAdd(λ x y => MkSeconds(x.count + y.count)) }
+    inst fn add → Operator::Add<Seconds> { Operator::Add::mk(λ x y => Seconds::mk(x.count + y.count)) }
 
-    inst fn literal → Operator::Literal<Seconds> { Operator::MkLiteral(Some(60), λ n => MkSeconds(n)) }
+    inst fn literal → Operator::Literal<Seconds> { Operator::Literal::mk(Some(60), λ n => Seconds::mk(n)) }
 
-    inst fn order → Operator::Order<Seconds> { Operator::MkOrder(λ x y => x.count < y.count, λ x y => x.count <= y.count) }
+    inst fn order → Operator::Order<Seconds> { Operator::Order::mk(λ x y => x.count < y.count, λ x y => x.count <= y.count) }
 
-    inst fn position → Operator::Position<Seconds> { Operator::MkPosition(λ x => x.count) }
+    inst fn position → Operator::Position<Seconds> { Operator::Position::mk(λ x => x.count) }
 }
 
 theorem later(t: Seconds): t < t + 59 { by omega }

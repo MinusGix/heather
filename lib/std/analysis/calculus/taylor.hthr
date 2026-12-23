@@ -15,7 +15,7 @@ struct TaylorTail(s: Series, k: Nat) {
     bound: cLe(cabs(csub(series_real(s), ofRat(series_sum(s, k)))), ofRat(series_err(s, k))),
 }
 
-theorem series_taylor_tail(s: Series, k: Nat, h: s.start <= k): TaylorTail(s, k) { MkTaylorTail(series_taylor_remainder(s, k, h)) }
+theorem series_taylor_tail(s: Series, k: Nat, h: s.start <= k): TaylorTail(s, k) { TaylorTail::mk(series_taylor_remainder(s, k, h)) }
 
 theorem exp_taylor_remainder(x: Rat, n: Nat, h: exp_series(x).start <= Succ(n)): TaylorTail(exp_series(x), Succ(n)) { series_taylor_tail(exp_series(x), Succ(n), h) }
 
@@ -34,7 +34,7 @@ struct RationalTail(s: Series, k: Nat, b: Rat) {
     bound: cLe(cabs(csub(series_real(s), ofRat(b))), ofRat(radd(series_err(s, k), rabs(rsub(series_sum(s, k), b))))),
 }
 
-theorem series_rational_tail(s: Series, k: Nat, b: Rat, h: s.start <= k): RationalTail(s, k, b) { MkRationalTail(series_rational_remainder(s, k, b, h)) }
+theorem series_rational_tail(s: Series, k: Nat, b: Rat, h: s.start <= k): RationalTail(s, k, b) { RationalTail::mk(series_rational_remainder(s, k, b, h)) }
 
 theorem exp_rational_remainder(x, p, q: Rat, nz: Apart(q, rzero()), n: Nat, h: exp_series(x).start <= Succ(n)): RationalTail(exp_series(x), Succ(n), rdiv(p, q, nz)) { series_rational_tail(exp_series(x), Succ(n), rdiv(p, q, nz), h) }
 

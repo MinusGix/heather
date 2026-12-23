@@ -49,13 +49,13 @@ theorem byte_roundtrip(key: List<Nat>): byte_decode(byte_route(key)) == key {
 
 theorem byte_route_inj(k, i: List<Nat>, e: byte_route(k) == byte_route(i)): k == i { trans(k, byte_decode(byte_route(k)), i, sym(byte_decode(byte_route(k)), k, byte_roundtrip(k)), trans(byte_decode(byte_route(k)), byte_decode(byte_route(i)), i, cong(byte_decode, byte_route(k), byte_route(i), e), byte_roundtrip(i))) }
 
-fn byte_trie_empty<V> → ByteTrie<V> { MkByteTrie(MEmpty) }
+fn byte_trie_empty<V> → ByteTrie<V> { ByteTrie::mk(MEmpty) }
 
 fn byte_trie_lookup<V>(t: ByteTrie<V>, key: List<Nat>) → Option<V> { route_get(t.root, byte_route(key)) }
 
-fn byte_trie_set<V>(t: ByteTrie<V>, key: List<Nat>, v: V) → ByteTrie<V> { MkByteTrie(route_set(t.root, byte_route(key), Some(v))) }
+fn byte_trie_set<V>(t: ByteTrie<V>, key: List<Nat>, v: V) → ByteTrie<V> { ByteTrie::mk(route_set(t.root, byte_route(key), Some(v))) }
 
-fn byte_trie_remove<V>(t: ByteTrie<V>, key: List<Nat>) → ByteTrie<V> { MkByteTrie(route_set(t.root, byte_route(key), None)) }
+fn byte_trie_remove<V>(t: ByteTrie<V>, key: List<Nat>) → ByteTrie<V> { ByteTrie::mk(route_set(t.root, byte_route(key), None)) }
 
 theorem byte_lookup_set<V>(t: ByteTrie<V>, key: List<Nat>, v: V): byte_trie_lookup(byte_trie_set(t, key, v), key) == Some(v) { route_same(t.root, byte_route(key), Some(v)) }
 
@@ -72,7 +72,7 @@ fn byte_descend<V>(m: DataNatMap<V>, path: List<Bool>) → DataNatMap<V> {
     }
 }
 
-fn byte_subtrie<V>(t: ByteTrie<V>, prefix: List<Nat>) → ByteTrie<V> { MkByteTrie(byte_descend(t.root, byte_route(prefix))) }
+fn byte_subtrie<V>(t: ByteTrie<V>, prefix: List<Nat>) → ByteTrie<V> { ByteTrie::mk(byte_descend(t.root, byte_route(prefix))) }
 
 theorem byte_descend_get<V>(m: DataNatMap<V>, p, q: List<Bool>): route_get(byte_descend(m, p), q) == route_get(m, append(p, q)) {
     match p generalizing (m) {

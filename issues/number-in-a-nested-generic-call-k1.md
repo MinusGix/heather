@@ -18,7 +18,7 @@ std::word;` and
 fn same<A>(x: A) → A { x }
 fn pick<A>(x: A, y: A) → A { x }
 struct Box<A> { item: A }
-fn box<A>(x: A) → Box<A> { MkBox(x) }
+fn box<A>(x: A) → Box<A> { Box::mk(x) }
 fn needs<A>(x: A, y: A, h: y == x) → A { x }
 ```
 

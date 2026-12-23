@@ -10,7 +10,7 @@ struct Failure {
     retry: Retry,
 }
 fn committed(e: Failure) -> Failure {
-    MkFailure(e.offset, e.expected, Committed)
+    Failure::mk(e.offset, e.expected, Committed)
 }
 fn commit_offsets(begin, middle: Nat, e: Failure) -> Failure {
     match less(begin, middle) {

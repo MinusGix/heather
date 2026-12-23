@@ -19,11 +19,11 @@ struct EWinner<Op, R> {
     after: EChoice<Op>,
 }
 
-fn eg_score<Op, R, D>(g: EGraph<Op, R>, eq: Op → Op → Bool, guards: List<UfEdge<D>>, root: Nat, prices: EPrices<Op, R>, r: ERewrite<Op, R>) → EEntry<Op, R, D> { MkEEntry(r, eg_preview(g, eq, r, guards, root, prices)) }
+fn eg_score<Op, R, D>(g: EGraph<Op, R>, eq: Op → Op → Bool, guards: List<UfEdge<D>>, root: Nat, prices: EPrices<Op, R>, r: ERewrite<Op, R>) → EEntry<Op, R, D> { EEntry::mk(r, eg_preview(g, eq, r, guards, root, prices)) }
 
-fn eg_search<Op, R, D>(g: EGraph<Op, R>, eq: Op → Op → Bool, rules: List<ERewrite<Op, R>>, guards: List<UfEdge<D>>, root: Nat, prices: EPrices<Op, R>) → ESearch<Op, R, D> { MkESearch(g, map(rules, eg_score(g, eq, guards, root, prices))) }
+fn eg_search<Op, R, D>(g: EGraph<Op, R>, eq: Op → Op → Bool, rules: List<ERewrite<Op, R>>, guards: List<UfEdge<D>>, root: Nat, prices: EPrices<Op, R>) → ESearch<Op, R, D> { ESearch::mk(g, map(rules, eg_score(g, eq, guards, root, prices))) }
 
-fn eg_trial<Op, R, D>(s: ESearch<Op, R, D>, i: Nat) → Option<ETrial<Op, R, D>> { map_option(|e: EEntry<Op, R, D>| MkETrial(s.base, e.decision), nth(s.entries, i)) }
+fn eg_trial<Op, R, D>(s: ESearch<Op, R, D>, i: Nat) → Option<ETrial<Op, R, D>> { map_option(|e: EEntry<Op, R, D>| ETrial::mk(s.base, e.decision), nth(s.entries, i)) }
 
 fn eg_offers<Op, R, D>(xs: List<EEntry<Op, R, D>>) → List<EWinner<Op, R>> {
     match xs {
@@ -32,7 +32,7 @@ fn eg_offers<Op, R, D>(xs: List<EEntry<Op, R, D>>) → List<EWinner<Op, R>> {
             EStopped(cause) => ih,
             EUnhelpful(x, y) => ih,
             EBlocked(b, h) => ih,
-            EImproved(b, x, y) => Cons(MkEWinner(e.rule, b, x, y), ih),
+            EImproved(b, x, y) => Cons(EWinner::mk(e.rule, b, x, y), ih),
         },
     }
 }

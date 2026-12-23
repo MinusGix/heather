@@ -33,6 +33,6 @@ class Meet(A: Sort) {
     combine: A -> A -> A,
 }
 inst fn bool_meet -> Meet(Bool) {
-    MkMeet(meet)
+    Meet::mk(meet)
 }
 designation * := Meet::combine;

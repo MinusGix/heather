@@ -25,7 +25,7 @@ inductive XsaveMsr {
 }
 
 namespace XsaveMsr {
-    fn ofIndex(index: Bits(32)) → Option<XsaveMsr> { List::lookup(index, [MkPair(bv(0x1C4, 32), XsaveMsr::xfd), MkPair(bv(0x1C5, 32), XsaveMsr::xfdErr), MkPair(bv(0xDA0, 32), XsaveMsr::xss)]) }
+    fn ofIndex(index: Bits(32)) → Option<XsaveMsr> { List::lookup(index, [(bv(0x1C4, 32), XsaveMsr::xfd), (bv(0x1C5, 32), XsaveMsr::xfdErr), (bv(0xDA0, 32), XsaveMsr::xss)]) }
 
     fn implemented(c: CpuModel, y: XsaveMsr) → Bool {
         match y {

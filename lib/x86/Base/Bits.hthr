@@ -81,7 +81,7 @@ namespace Bits {
     fn onePositions({ n: Nat }, x: Bits(n)) → List<Nat> { List::filter(bit(x), List::range(n)) }
 
     // Move the low bits of `x` to the positions set in `mask`.
-    fn pdep({ n: Nat }, x, mask: Bits(n)) → Bits(n) { ofFlags(n, List::map(|p| MkPair(p.fst, bit(x, p.snd)), List::zipIdx(onePositions(mask)))) }
+    fn pdep({ n: Nat }, x, mask: Bits(n)) → Bits(n) { ofFlags(n, List::map(|p| (p.fst, bit(x, p.snd)), List::zipIdx(onePositions(mask)))) }
 
     fn pext({ n: Nat }, x, mask: Bits(n)) → Bits(n) { ofList(n, List::map(lane(x, 1), onePositions(mask))) }
 }

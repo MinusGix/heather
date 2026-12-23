@@ -54,9 +54,9 @@ theorem map_retraction.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D)
     D.htrans(a, a, k, l, D.ident(a), D.hsym(a, a, l, k, F.fcomp(x, y, x, f, g)), D.htrans(a, a, l, F.fmap(x, x, C.ident(x)), D.ident(a), F.fresp(x, x, C.comp(x, y, x, f, g), C.ident(x), p), F.fid(x)))
 }
 
-fn map_iso.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D), x, y: C.obj, i: Iso(C, x, y)) → Iso(D, F.fobj(x), F.fobj(y)) { MkIso(F.fmap(x, y, i.to), F.fmap(y, x, i.inv), map_retraction(C, D, F, x, y, i.to, i.inv, i.retr), map_retraction(C, D, F, y, x, i.inv, i.to, i.sect)) }
+fn map_iso.[u, v](C: Category.[u], D: Category.[v], F: Functor(C, D), x, y: C.obj, i: Iso(C, x, y)) → Iso(D, F.fobj(x), F.fobj(y)) { Iso::mk(F.fmap(x, y, i.to), F.fmap(y, x, i.inv), map_retraction(C, D, F, x, y, i.to, i.inv, i.retr), map_retraction(C, D, F, y, x, i.inv, i.to, i.sect)) }
 
-fn iso_component.[u, v](C: Category.[u], D: Category.[v], F, G: Functor(C, D), i: NatIso(C, D, F, G), x: C.obj) → Iso(D, F.fobj(x), G.fobj(x)) { MkIso(i.forward.app(x), i.backward.app(x), i.left_inv(x), i.right_inv(x)) }
+fn iso_component.[u, v](C: Category.[u], D: Category.[v], F, G: Functor(C, D), i: NatIso(C, D, F, G), x: C.obj) → Iso(D, F.fobj(x), G.fobj(x)) { Iso::mk(i.forward.app(x), i.backward.app(x), i.left_inv(x), i.right_inv(x)) }
 
 // Postcomposing with a split mono can be undone on every hom setoid.
 theorem cancel_section.[u](C: Category.[u], x, y, z: C.obj, f: C.hom(x, y), g: C.hom(y, x), e: C.eqv(x, x, C.comp(x, y, x, f, g), C.ident(x)), k: C.hom(z, x)): C.eqv(z, x, C.comp(z, y, x, C.comp(z, x, y, k, f), g), k) {
@@ -73,4 +73,4 @@ theorem iso_mono.[u](C: Category.[u], x, y: C.obj, i: Iso(C, x, y)): Monomorphis
 
 theorem iso_epi.[u](C: Category.[u], x, y: C.obj, i: Iso(C, x, y)): Epimorphism(C, x, y, i.to) { split_mono(op(C), y, x, i.to, i.inv, i.sect) }
 
-fn equivalence_essentially_surjective.[u, v](C: Category.[u], D: Category.[v], e: CatEquiv(C, D)) → essentially_surjective(C, D, e.direct) { λ y => MkEssentialPreimage(e.reverse.fobj(y), iso_component(D, D, comp_functor(D, C, D, e.reverse, e.direct), id_functor(D), e.counit_iso, y)) }
+fn equivalence_essentially_surjective.[u, v](C: Category.[u], D: Category.[v], e: CatEquiv(C, D)) → essentially_surjective(C, D, e.direct) { λ y => EssentialPreimage::mk(e.reverse.fobj(y), iso_component(D, D, comp_functor(D, C, D, e.reverse, e.direct), id_functor(D), e.counit_iso, y)) }

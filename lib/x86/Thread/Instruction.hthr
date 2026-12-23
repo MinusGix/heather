@@ -85,7 +85,7 @@ theorem by_de(P: Regs → Sort, h: (c: Bool, q: Regs) → P(Regs::asUser(q with 
 
 namespace Follows {
     theorem before_fetch(cx: Running, q: Regs): Follows(cx, false, false, Cycle::beforeFetch(Regs::asUser(q)), |_| Act::pure(())) {
-        nothing(cx, b := false, Cycle::beforeFetch(Regs::asUser(q)), |env| by_de(|r| Cycle::beforeFetch(Regs::asUser(q))(env, r) == Prog::ret(MkPair((), r)), |c, q'| match c {
+        nothing(cx, b := false, Cycle::beforeFetch(Regs::asUser(q)), |env| by_de(|r| Cycle::beforeFetch(Regs::asUser(q))(env, r) == Prog::ret(((), r)), |c, q'| match c {
             true => Refl(),
             false => Refl()
         }))
@@ -115,23 +115,23 @@ namespace Follows {
     // No data breakpoint is set.
     theorem unwatched(cx: Running, { a, b: Bool }, d: Choice, m: Sem(Unit), v: View, x: Undefined → Act(Unit), h: From(cx, a, b, v, m, x)): From(cx, a, b, v, Breakpoint::watchingAccesses(d, m), x) { same_code(α := Unit, cx := cx, a := a, b := b, v, Breakpoint::watchingAccesses(d, m), m, x, unwatched_tree(d, m), h) }
 
-    theorem no_endbranch_tree(cpu: CpuModel, p: Regs): (start: Regs) → ControlFlow::checkEndbranch(Env(cpu = cpu, start = Regs::asUser(start)), p) == Prog::ret(MkPair((), p)) {
-        by_cet(|r| ControlFlow::checkEndbranch(Env(cpu = cpu, start = r), p) == Prog::ret(MkPair((), p)), |c, q| match c {
+    theorem no_endbranch_tree(cpu: CpuModel, p: Regs): (start: Regs) → ControlFlow::checkEndbranch(Env(cpu = cpu, start = Regs::asUser(start)), p) == Prog::ret(((), p)) {
+        by_cet(|r| ControlFlow::checkEndbranch(Env(cpu = cpu, start = r), p) == Prog::ret(((), p)), |c, q| match c {
             true => Refl(),
             false => Refl()
         })
     }
 
-    theorem no_endbranch_at(env: Env, user: InUser(env.start), p: Regs): ControlFlow::checkEndbranch(env, p) == Prog::ret(MkPair((), p)) {
+    theorem no_endbranch_at(env: Env, user: InUser(env.start), p: Regs): ControlFlow::checkEndbranch(env, p) == Prog::ret(((), p)) {
         match env generalizing (user) {
-            MkEnv(cpu, start) => eq_subst_r(|r: Regs| ControlFlow::checkEndbranch(Env(cpu = cpu, start = r), p) == Prog::ret(MkPair((), p)), flip(user.switches), no_endbranch_tree(cpu, p, start))
+            Env::mk(cpu, start) => eq_subst_r(|r: Regs| ControlFlow::checkEndbranch(Env(cpu = cpu, start = r), p) == Prog::ret(((), p)), flip(user.switches), no_endbranch_tree(cpu, p, start))
         }
     }
 
     theorem no_endbranch(cx: Running, user: InUser(cx.env.start), c: Bool): Follows(cx, false, false, Sem::when(c, ControlFlow::checkEndbranch), |_| Act::pure(())) {
         match c {
             true => |v, p, s, m, w, same, clean| {
-                have none: ControlFlow::checkEndbranch(cx.env, p) == Prog::ret(MkPair((), p)) = no_endbranch_at(cx.env, user, p);
+                have none: ControlFlow::checkEndbranch(cx.env, p) == Prog::ret(((), p)) = no_endbranch_at(cx.env, user, p);
                 eq_subst_r(|t: Prog<Pair<Unit, Regs>>| Attains(cx, false, v, |_| Act::pure(()), t, s, m), flip(none), pure(cx := cx, b := false, ())(v)(p, s, m, w, same, clean))
             },
             false => pure(cx := cx, b := false, ())

@@ -70,7 +70,7 @@ namespace Follows {
             let old = Bytewise::word(v'.mem, Size::bits(sz), Size::bytes(sz), at);
             have needs: Meets(cx.own, (Act::readMem(sz, a)(v)).needs) = {
                 let k = each_append((Act::address(a)(v)).needs, _, met(Undefined::some));
-                each_join((Act::address(a)(v)).needs, _, k.fst, MkPair(k.snd.fst, ()))
+                each_join((Act::address(a)(v)).needs, _, k.fst, (k.snd.fst, ()))
             };
             Prog::runs_mono(own := cx.own, |x, s', m', k| {
                 let g = k.snd;

@@ -29,8 +29,8 @@ theorem eg_lower_cons<Op, R>(x: EWinner<Op, R>, xs: List<EWinner<Op, R>>, k: Nat
 
 theorem eg_minimum_pick<Op, R>(x, y: EWinner<Op, R>, xs: List<EWinner<Op, R>>, valid: eg_minimum(xs, Some(y)), c: Bool): leb(x.after.cost, y.after.cost) == c → eg_minimum(Cons(x, xs), choose(c, Some(x), Some(y))) {
     match c {
-        true => |h: leb(x.after.cost, y.after.cost) == true| MkPair(mem_head(x, xs), eg_lower_cons(x, xs, x.after.cost, le_refl(x.after.cost), |z: EWinner<Op, R>, m: Mem(z, xs)| le_trans(x.after.cost, y.after.cost, z.after.cost, le_of_leb(x.after.cost, y.after.cost, h), valid.snd(z, m)))),
-        false => |h: leb(x.after.cost, y.after.cost) == false| MkPair(mem_cons(y, x, xs, valid.fst), eg_lower_cons(x, xs, y.after.cost, le_of_not_le(x.after.cost, y.after.cost, leb_reflects(x.after.cost, y.after.cost).no(h)), valid.snd)),
+        true => |h: leb(x.after.cost, y.after.cost) == true| (mem_head(x, xs), eg_lower_cons(x, xs, x.after.cost, le_refl(x.after.cost), |z: EWinner<Op, R>, m: Mem(z, xs)| le_trans(x.after.cost, y.after.cost, z.after.cost, le_of_leb(x.after.cost, y.after.cost, h), valid.snd(z, m)))),
+        false => |h: leb(x.after.cost, y.after.cost) == false| (mem_cons(y, x, xs, valid.fst), eg_lower_cons(x, xs, y.after.cost, le_of_not_le(x.after.cost, y.after.cost, leb_reflects(x.after.cost, y.after.cost).no(h)), valid.snd)),
     }
 }
 
@@ -43,7 +43,7 @@ fn eg_challenge<Op, R>(x: EWinner<Op, R>, pick: Option<EWinner<Op, R>>) → Opti
 
 theorem eg_challenge_minimum<Op, R>(x: EWinner<Op, R>, xs: List<EWinner<Op, R>>, pick: Option<EWinner<Op, R>>): eg_minimum(xs, pick) → eg_minimum(Cons(x, xs), eg_challenge(x, pick)) {
     match pick {
-        None => |h: eg_minimum(xs, None<EWinner<Op, R>>)| MkPair(mem_head(x, xs), eg_lower_cons(x, xs, x.after.cost, le_refl(x.after.cost), |z: EWinner<Op, R>, m: Mem(z, xs)| false_elim(h(z, m)))),
+        None => |h: eg_minimum(xs, None<EWinner<Op, R>>)| (mem_head(x, xs), eg_lower_cons(x, xs, x.after.cost, le_refl(x.after.cost), |z: EWinner<Op, R>, m: Mem(z, xs)| false_elim(h(z, m)))),
         Some(y) => |h: eg_minimum(xs, Some(y))| eg_minimum_pick(x, y, xs, h, leb(x.after.cost, y.after.cost), Refl()),
     }
 }

@@ -10,15 +10,15 @@ struct Lag<R>(E: Events, t, u: CoTree<R>(E)) {
 
 theorem Lag::traces<R>(E: Events, n: Nat, t, u: CoTree<R>(E), l: Lag<R>(E, t, u), tr: Trace<R>(E)): IsTrace(E, CoTree::approx(E, n, u), tr) → IsTrace(E, CoTree::approx(E, n, t), tr) { l.within(n, tr) }
 
-theorem Lag::of_bisim<R>(E: Events, t, u: CoTree<R>(E), b: Bisim(E, t, u)): Lag<R>(E, t, u) { MkLag(Bisim::refines(E, t, u, b), λ n tr h => IsTrace::of_same(E, CoTree::approx(E, n, u), CoTree::approx(E, n, t), tr, Bisim::sym(E, t, u, b, n), h)) }
+theorem Lag::of_bisim<R>(E: Events, t, u: CoTree<R>(E), b: Bisim(E, t, u)): Lag<R>(E, t, u) { Lag::mk(Bisim::refines(E, t, u, b), λ n tr h => IsTrace::of_same(E, CoTree::approx(E, n, u), CoTree::approx(E, n, t), tr, Bisim::sym(E, t, u, b, n), h)) }
 
 theorem Lag::refl<R>(E: Events, t: CoTree<R>(E)): Lag<R>(E, t, t) { Lag::of_bisim(E, t, t, Bisim::refl(E, t)) }
 
-theorem Lag::eutt<R>(E: Events, t, u: CoTree<R>(E), l: Lag<R>(E, t, u)): Eutt<R>(E, t, u) { MkEutt(l.eventually, λ tr(c: Converges<R>(E, CoTree::program(E, u).at, tr)) => MkConverges(c.n, l.within(c.n, tr, c.h))) }
+theorem Lag::eutt<R>(E: Events, t, u: CoTree<R>(E), l: Lag<R>(E, t, u)): Eutt<R>(E, t, u) { Eutt::mk(l.eventually, λ tr(c: Converges<R>(E, CoTree::program(E, u).at, tr)) => Converges::mk(c.n, l.within(c.n, tr, c.h))) }
 
-theorem Lag::tau_r<R>(E: Events, t: CoTree<R>(E)): Lag<R>(E, t, CTau(E, t)) { MkLag(Eutt::tau_r(E, t).forward, λ n tr h => CoTree::tau_at(E, n, t, tr, h)) }
+theorem Lag::tau_r<R>(E: Events, t: CoTree<R>(E)): Lag<R>(E, t, CTau(E, t)) { Lag::mk(Eutt::tau_r(E, t).forward, λ n tr h => CoTree::tau_at(E, n, t, tr, h)) }
 
-theorem Lag::trans<R>(E: Events, t, u, v: CoTree<R>(E), a: Lag<R>(E, t, u), b: Lag<R>(E, u, v)): Lag<R>(E, t, v) { MkLag(λ tr h => b.eventually(tr, a.eventually(tr, h)), λ n tr h => a.within(n, tr, b.within(n, tr, h))) }
+theorem Lag::trans<R>(E: Events, t, u, v: CoTree<R>(E), a: Lag<R>(E, t, u), b: Lag<R>(E, u, v)): Lag<R>(E, t, v) { Lag::mk(λ tr h => b.eventually(tr, a.eventually(tr, h)), λ n tr h => a.within(n, tr, b.within(n, tr, h))) }
 
 theorem Lag::up_to_bisim<R>(E: Events, t, t2, u2, u: CoTree<R>(E), a: Bisim(E, t, t2), l: Lag<R>(E, t2, u2), b: Bisim(E, u2, u)): Lag<R>(E, t, u) { Lag::trans(E, t, t2, u, Lag::of_bisim(E, t, t2, a), Lag::trans(E, t2, u2, u, l, Lag::of_bisim(E, u2, u, b))) }
 
@@ -70,17 +70,17 @@ theorem lag_next_budget(a, b, c: Nat, e: a + b == c): Succ(a) + b == Succ(c) { t
 
 theorem Lag::split_step<A, B>(E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), n: Nat, ih: (v: CoTree<A>(E)) → (rest: Trace<B>(E)) → IsTrace(E, ITree::bind_depth(E, CoTree::approx(E, n, v), CoTree::layers(E, h), n), rest) → LagSplit<A, B>(E, n, LagLayers(E, v), h, rest), o: Obs<t.State, A>(E), tr: Trace<B>(E)): IsTrace(E, ITree::bind_depth(E, LagObsLayers(E, t, o, Succ(n)), CoTree::layers(E, h), Succ(n)), tr) → LagSplit<A, B>(E, Succ(n), LagObsLayers(E, t, o), h, tr) {
     match o {
-        ORet(a) => λ it => MkLagSplit(1, n, Refl(), it),
+        ORet(a) => λ it => LagSplit::mk(1, n, Refl(), it),
         OTau(s) => λ it => {
             let w = ih(CoTree::resume(E, t, s), tr, it);
-            MkLagSplit(Succ(w.k), w.m, lag_next_budget(w.k, w.m, n, w.budget), w.trace)
+            LagSplit::mk(Succ(w.k), w.m, lag_next_budget(w.k, w.m, n, w.budget), w.trace)
         },
         OVis(c, k) => λ(it: VisTrace<B>(E, c, tr, λ a rest => IsTrace(E, ITree::bind_depth(E, CoTree::approx(E, n, CoTree::resume(E, t, k(a))), CoTree::layers(E, h), n), rest))) => match it {
-            Prefix(e) => MkLagSplit(1, n, Refl(), Prefix(e)),
-            TracePending(e) => MkLagSplit(1, n, Refl(), TracePending(e)),
+            Prefix(e) => LagSplit::mk(1, n, Refl(), Prefix(e)),
+            TracePending(e) => LagSplit::mk(1, n, Refl(), TracePending(e)),
             Answered(a, rest, e, sub) => {
                 let w = ih(CoTree::resume(E, t, k(a)), rest, sub);
-                MkLagSplit(Succ(w.k), w.m, lag_next_budget(w.k, w.m, n, w.budget), Answered(a, rest, e, w.trace))
+                LagSplit::mk(Succ(w.k), w.m, lag_next_budget(w.k, w.m, n, w.budget), Answered(a, rest, e, w.trace))
             }
         }
     }
@@ -95,10 +95,10 @@ theorem Lag::layers_eq<R>(E: Events, t: CoTree<R>(E), n: Nat): LagObsLayers(E, t
 
 theorem Lag::split<A, B>(E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), n: Nat, tr: Trace<B>(E)): IsTrace(E, ITree::bind_depth(E, CoTree::approx(E, n, t), CoTree::layers(E, h), n), tr) → LagSplit<A, B>(E, n, LagLayers(E, t), h, tr) {
     match n generalizing (t, tr) {
-        Zero => λ it => MkLagSplit(0, 0, Refl(), it),
+        Zero => λ it => LagSplit::mk(0, 0, Refl(), it),
         Succ(m) with (ih) => λ it => {
             let w = Lag::split_step(E, t, h, m, ih, CoTree::obs(E, t), tr, it);
-            MkLagSplit(w.k, w.m, w.budget, tree_subst(Lag::layers_eq(E, t, w.k), λ v _ => IsTrace(E, ITree::bind(E, v, λ a => CoTree::approx(E, Succ(w.m), h(a))), tr), w.trace))
+            LagSplit::mk(w.k, w.m, w.budget, tree_subst(Lag::layers_eq(E, t, w.k), λ v _ => IsTrace(E, ITree::bind(E, v, λ a => CoTree::approx(E, Succ(w.m), h(a))), tr), w.trace))
         }
     }
 }
@@ -108,8 +108,8 @@ theorem lag_shift_succ(k, m: Nat): k + Succ(m) == Succ(k + m) { keep_eq(k, m, k 
 theorem Lag::join_step<A, B>(E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), k, m: Nat, ih: (v: CoTree<A>(E)) → ITree::Below(E, ITree::bind(E, CoTree::approx(E, k, v), λ r => CoTree::approx(E, Succ(m), h(r))), ITree::bind_depth(E, CoTree::approx(E, k + m, v), CoTree::layers(E, h), k + m)), o: Obs<t.State, A>(E)): ITree::Below(E, ITree::bind(E, LagObsLayers(E, t, o, Succ(k)), λ r => CoTree::approx(E, Succ(m), h(r))), ITree::bind_depth(E, LagObsLayers(E, t, o, Succ(k + m)), CoTree::layers(E, h), Succ(k + m))) {
     match o {
         ORet(r) => tree_subst(lag_shift_succ(k, m), λ d _ => ITree::Below(E, CoTree::approx(E, Succ(m), h(r)), CoTree::approx(E, d, h(r))), CoTree::approx_up(E, h(r), Succ(m), k)),
-        OTau(s) => MkSameTau(ITree::bind_depth(E, CoTree::approx(E, k + m, CoTree::resume(E, t, s)), CoTree::layers(E, h), k + m), Refl(), ih(CoTree::resume(E, t, s))),
-        OVis(c, f) => MkSameVis(λ a => ITree::bind_depth(E, CoTree::approx(E, k + m, CoTree::resume(E, t, f(a))), CoTree::layers(E, h), k + m), Refl(), λ a => ih(CoTree::resume(E, t, f(a))))
+        OTau(s) => SameTau::mk(ITree::bind_depth(E, CoTree::approx(E, k + m, CoTree::resume(E, t, s)), CoTree::layers(E, h), k + m), Refl(), ih(CoTree::resume(E, t, s))),
+        OVis(c, f) => SameVis::mk(λ a => ITree::bind_depth(E, CoTree::approx(E, k + m, CoTree::resume(E, t, f(a))), CoTree::layers(E, h), k + m), Refl(), λ a => ih(CoTree::resume(E, t, f(a))))
     }
 }
 
@@ -145,7 +145,7 @@ theorem Lag::bind_within<A, B>(E: Events, t, u: CoTree<A>(E), h, g: A → CoTree
     }
 }
 
-theorem Lag::bind_up<A, B>(E: Events, t, u: CoTree<A>(E), h, g: A → CoTree<B>(E), l: Lag<A>(E, t, u), hh: (a: A) → Lag<B>(E, h(a), g(a))): Lag<B>(E, CoTree::bind(E, t, h), CoTree::bind(E, u, g)) { MkLag(CoTree::bind_mono(E, t, u, h, g, l.eventually, λ a => hh(a).eventually), λ n => Lag::bind_within(E, t, u, h, g, n, λ m _ => l.within(m), λ a m _ => hh(a).within(m))) }
+theorem Lag::bind_up<A, B>(E: Events, t, u: CoTree<A>(E), h, g: A → CoTree<B>(E), l: Lag<A>(E, t, u), hh: (a: A) → Lag<B>(E, h(a), g(a))): Lag<B>(E, CoTree::bind(E, t, h), CoTree::bind(E, u, g)) { Lag::mk(CoTree::bind_mono(E, t, u, h, g, l.eventually, λ a => hh(a).eventually), λ n => Lag::bind_within(E, t, u, h, g, n, λ m _ => l.within(m), λ a m _ => hh(a).within(m))) }
 
 theorem Lag::map<A, B>(E: Events, t, u: CoTree<A>(E), f: A → B, l: Lag<A>(E, t, u)): Lag<B>(E, CoTree::map(E, t, f), CoTree::map(E, u, f)) { Lag::bind_up(E, t, u, λ a => CRet(E, f(a)), λ a => CRet(E, f(a)), l, λ a => Lag::refl(E, CRet(E, f(a)))) }
 
@@ -181,10 +181,10 @@ theorem Lag::iter_within<A, B>(E: Events, f, g: A → CoTree<ITreeStep<A, B>>(E)
     }
 }
 
-theorem Lag::iter_cong<A, B>(E: Events, f, g: A → CoTree<ITreeStep<A, B>>(E), hb: (a: A) → Lag<ITreeStep<A, B>>(E, f(a), g(a)), a: A): Lag<B>(E, CoTree::iter(E, f, a), CoTree::iter(E, g, a)) { MkLag(CoTree::iter_mono(E, f, g, λ x => hb(x).eventually, a), λ n => Lag::iter_within(E, f, g, hb, n, a, n, le_refl(n))) }
+theorem Lag::iter_cong<A, B>(E: Events, f, g: A → CoTree<ITreeStep<A, B>>(E), hb: (a: A) → Lag<ITreeStep<A, B>>(E, f(a), g(a)), a: A): Lag<B>(E, CoTree::iter(E, f, a), CoTree::iter(E, g, a)) { Lag::mk(CoTree::iter_mono(E, f, g, λ x => hb(x).eventually, a), λ n => Lag::iter_within(E, f, g, hb, n, a, n, le_refl(n))) }
 
 theorem Lag::tau_cong<R>(E: Events, t, u: CoTree<R>(E), l: Lag<R>(E, t, u)): Lag<R>(E, CTau(E, t), CTau(E, u)) {
-    MkLag(Eutt::tau_cong(E, t, u, Lag::eutt(E, t, u, l)).forward, λ n => match n {
+    Lag::mk(Eutt::tau_cong(E, t, u, Lag::eutt(E, t, u, l)).forward, λ n => match n {
         Zero => λ tr it => it,
         Succ(m) => λ tr it => CoTree::tau_converges(E, m, t, tr, l.within(m, tr, CoTree::tau_traces(E, m, u, tr, it)))
     })

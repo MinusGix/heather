@@ -41,7 +41,7 @@ namespace FredDelivery {
 
 namespace Regs {
     fn fredSsp(r: Regs, level: StackLevel) → Bits(64) {
-        let own: List<Pair<Bits(2), Bits(64)>> = [MkPair(bv(1, 2), r.fred.ssp1), MkPair(bv(2, 2), r.fred.ssp2), MkPair(bv(3, 2), r.fred.ssp3)];
+        let own: List<Pair<Bits(2), Bits(64)>> = [(bv(1, 2), r.fred.ssp1), (bv(2, 2), r.fred.ssp2), (bv(3, 2), r.fred.ssp3)];
         Option::getD(List::lookup(level, own), Table::get(r.cet.plSsp, Segment::ring0))
     }
 }
@@ -50,7 +50,7 @@ namespace DebugCause {
     // The bits of DR6 for `cause` alone.
     fn alone(cause: DebugCause, hits: Bits(4), busLock: Bool) → Bits(64) {
         let d = DebugCause::record(Dr6::ofBits(bv(0, 64)), hits, cause);
-        Bits::zext(64, d.hits) | Bits::ofFlags(64, [MkPair(11, busLock), MkPair(13, d.bd), MkPair(14, d.bs)])
+        Bits::zext(64, d.hits) | Bits::ofFlags(64, [(11, busLock), (13, d.bd), (14, d.bs)])
     }
 }
 
@@ -96,8 +96,8 @@ namespace Fred {
     fn eventInfo(e: Interrupt, nested, delayed: Bool) → Sem(Bits(48)) {
         let r <- Sem::regs;
         let length = Bits::zext(4, r.rip - (<- Sem::startRegs).rip);
-        let origin = Bits::ofFlags(8, [MkPair(5, Regs::in64BitMode(r)), MkPair(6, marksNestedException(r, e, nested))]);
-        Sem::pure(BitVec::append(BitVec::append(BitVec::append(BitVec::append(length, origin), Bits::ofNat(4, EventKind::number(Interrupt::kind(e)))), Bits::zext(16, Interrupt::vector(e))), Bits::ofFlags(16, [MkPair(0, delayed), MkPair(1, isCall(e)), MkPair(2, beq(Interrupt::kind(e), EventKind::nmi))])))
+        let origin = Bits::ofFlags(8, [(5, Regs::in64BitMode(r)), (6, marksNestedException(r, e, nested))]);
+        Sem::pure(BitVec::append(BitVec::append(BitVec::append(BitVec::append(length, origin), Bits::ofNat(4, EventKind::number(Interrupt::kind(e)))), Bits::zext(16, Interrupt::vector(e))), Bits::ofFlags(16, [(0, delayed), (1, isCall(e)), (2, beq(Interrupt::kind(e), EventKind::nmi))])))
     }
 
     // The bits saved above CS.

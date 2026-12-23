@@ -9,9 +9,9 @@ import std::data::bitvec::core;
 
 // Hidden pointer in RDI. Shift the two slice words down, then publish
 // RAX, RDX and RCX in order and return the original pointer in RAX.
-fn sret_save() → StackStore { MkStackStore(Rdi, stack_byte(0)) }
+fn sret_save() → StackStore { StackStore::mk(Rdi, stack_byte(0)) }
 
-fn sret_restore() → StackLoad { MkStackLoad(Rdi, stack_byte(0)) }
+fn sret_restore() → StackLoad { StackLoad::mk(Rdi, stack_byte(0)) }
 
 fn sret_shift() → List<BitVec(8)> { canonical_block_bytes([MovRR(Rdi, Rsi), MovRR(Rsi, Rdx)]) }
 
@@ -19,7 +19,7 @@ fn sret_first() → List<BitVec(8)> { canonical_block_bytes([MovRR(Rax, Rdi), Ad
 
 fn sret_next() → List<BitVec(8)> { canonical_bytes(AddRI8(Rdi, stack_byte(8))) }
 
-fn sret_out(r: Gpr) → List<BitVec(8)> { word_store_bytes(MkWordStore(Rdi, r)) }
+fn sret_out(r: Gpr) → List<BitVec(8)> { word_store_bytes(WordStore::mk(Rdi, r)) }
 
 fn sret_scatter_bytes() → List<BitVec(8)> { append(StackLoad::bytes(sret_restore()), append(sret_out(Rax), append(sret_first(), append(sret_out(Rdx), append(sret_next(), sret_out(Rcx)))))) }
 

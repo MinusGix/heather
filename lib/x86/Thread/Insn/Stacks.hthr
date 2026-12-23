@@ -104,7 +104,7 @@ namespace Follows {
             let does = Act::bind(Act::store(sz, la, x), |_| Act::moveStack(delta));
             let long = Act::bind(find, |_| does);
             have next: From(cx, false, true, v, rest(List::map(Frames::place(cx.frames), Linear::span(la, n))), |_| does) = then(cx := cx, a := false, b := true, c := true, Access::store(List::map(Frames::place(cx.frames), Linear::span(la, n)), x), |_| Stack::moveStack(delta), Act::store(sz, la, x), |_, _| Act::moveStack(delta), stored(cx, b := false, sz, la, x), |_| move_stack(cx, b := true, delta))(v);
-            covered_from(cx := cx, a := false, b := true, v, pushAt(n, n, Size::bits(sz), x), |_| long, |_| Act::push(sz, x), |_| covers(long(v), Act::push(sz, x)(v), Refl(), Refl(), |met| MkPair(met.fst, met)), step(cx := cx, a := false, b := false, c := true, Sem::bind(Stack::stackOffset(delta), |la| Access::locate(Seg::ss, la, n, AccessKind::write)), rest, find, |_, _| does, v, slot(cx, AccessKind::write, delta, sz)(v), next))
+            covered_from(cx := cx, a := false, b := true, v, pushAt(n, n, Size::bits(sz), x), |_| long, |_| Act::push(sz, x), |_| covers(long(v), Act::push(sz, x)(v), Refl(), Refl(), |met| (met.fst, met)), step(cx := cx, a := false, b := false, c := true, Sem::bind(Stack::stackOffset(delta), |la| Access::locate(Seg::ss, la, n, AccessKind::write)), rest, find, |_, _| does, v, slot(cx, AccessKind::write, delta, sz)(v), next))
         }
     }
 
@@ -134,7 +134,7 @@ namespace Follows {
             have at: (la: Linear) → From(cx, false, false, v, rest(List::map(Frames::place(cx.frames), Linear::span(la, n))), |_| does(la)) = |la| then(cx := cx, a := false, b := false, c := false, Access::load(Size::bits(sz), List::map(Frames::place(cx.frames), Linear::span(la, n))), up, Act::load(sz, la), |x, _| does_up(x), loaded(cx, sz, la), |x| then(cx := cx, a := false, b := false, c := false, Stack::moveStack(delta), |_| Sem::pure(x), Act::moveStack(delta), |_, _| Act::pure(x), move_stack(cx, b := false, delta), |_| pure(cx := cx, b := false, x)))(v);
             have h: From(cx, false, false, v, popAt(n, Size::bits(sz)), |_| long) = step(cx := cx, a := false, b := false, c := false, Sem::bind(Stack::stackOffset(bv(0, 64)), |la| Access::locate(Seg::ss, la, n, AccessKind::read)), rest, find, |_, _| does(v.gpr.rsp + bv(0, 64)), v, slot(cx, AccessKind::read, bv(0, 64), sz)(v), at(v.gpr.rsp + bv(0, 64)));
             have there: v.gpr.rsp + bv(0, 64) == v.gpr.rsp = Linear::plus_zero(v.gpr.rsp);
-            covered_from(cx := cx, a := false, b := false, v, popAt(n, Size::bits(sz)), |_| long, |_| Act::pop(sz), |_| covers(long(v), Act::pop(sz)(v), map_eq(|la: Linear| Bytewise::word(v.mem, Size::bits(sz), n, la), _, _, there), Refl(), |met| eq_subst_r(|la: Linear| Meets(cx.own, append([Need::reads(la, n)], (does(la)(v)).needs)), flip(there), MkPair(met.fst, met))), h)
+            covered_from(cx := cx, a := false, b := false, v, popAt(n, Size::bits(sz)), |_| long, |_| Act::pop(sz), |_| covers(long(v), Act::pop(sz)(v), map_eq(|la: Linear| Bytewise::word(v.mem, Size::bits(sz), n, la), _, _, there), Refl(), |met| eq_subst_r(|la: Linear| Meets(cx.own, append([Need::reads(la, n)], (does(la)(v)).needs)), flip(there), (met.fst, met))), h)
         }
     }
 

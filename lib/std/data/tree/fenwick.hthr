@@ -22,7 +22,7 @@ fn fenwick_parent(i: Nat) → Nat { sub(i, fenwick_lowbit(i)) }
 
 fn fenwick_slot(xs: List<Nat>, j: Nat) → Nat { list_sum_map(drop(take(xs, j), fenwick_parent(j)), |x: Nat| x) }
 
-fn fenwick_from_list(xs: List<Nat>) → FenwickTree { MkFenwickTree(map(range(Succ(len(xs))), fenwick_slot(xs)), xs) }
+fn fenwick_from_list(xs: List<Nat>) → FenwickTree { FenwickTree::mk(map(range(Succ(len(xs))), fenwick_slot(xs)), xs) }
 
 fn fenwick_empty → FenwickTree { fenwick_from_list(Nil) }
 
@@ -46,7 +46,7 @@ fn fenwick_add_go(tree: List<Nat>, j, d, fuel: Nat) → List<Nat> {
     }
 }
 
-fn fenwick_add(t: FenwickTree, i, d: Nat) → FenwickTree { MkFenwickTree(fenwick_add_go(t.tree, Succ(i), d, fenwick_len(t)), update(t.vals, i, add(d))) }
+fn fenwick_add(t: FenwickTree, i, d: Nat) → FenwickTree { FenwickTree::mk(fenwick_add_go(t.tree, Succ(i), d, fenwick_len(t)), update(t.vals, i, add(d))) }
 
 theorem fenwick_num_slots(xs: List<Nat>): len(fenwick_from_list(xs).tree) == Succ(len(xs)) { trans(len(fenwick_from_list(xs).tree), len(range(Succ(len(xs)))), Succ(len(xs)), len_map(range(Succ(len(xs))), fenwick_slot(xs)), len_range(Succ(len(xs)))) }
 
@@ -117,7 +117,7 @@ theorem fenwick_range_nth(n, j: Nat): j < n → nth(range(n), j) == Some(j) {
     }
 }
 
-theorem fenwick_from_list_valid(xs: List<Nat>): FenwickValid(fenwick_from_list(xs)) { MkPair(fenwick_num_slots(xs), |j: Nat, p: j <= len(xs)| nth_map_some(range(Succ(len(xs))), fenwick_slot(xs), j, j, fenwick_range_nth(Succ(len(xs)), j, nat_lift_le(j, len(xs), p)))) }
+theorem fenwick_from_list_valid(xs: List<Nat>): FenwickValid(fenwick_from_list(xs)) { (fenwick_num_slots(xs), |j: Nat, p: j <= len(xs)| nth_map_some(range(Succ(len(xs))), fenwick_slot(xs), j, j, fenwick_range_nth(Succ(len(xs)), j, nat_lift_le(j, len(xs), p)))) }
 
 fn fenwick_sum(xs: List<Nat>) → Nat { sum_map(xs, |x: Nat| x) }
 

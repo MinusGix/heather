@@ -68,7 +68,7 @@ fn polymorphic_families_and_observations() {
         theorem low: first(Nat, 2, Nil) == 2 = Refl();
         struct Box.[u](A: Sort(u)): Sort(u) { value: A }
         fn unbox.[u](A: Sort(u), b: Box(A)) -> A { b.value }
-        theorem box: unbox(Sort, MkBox(Nat)) == Nat = Refl();
+        theorem box: unbox(Sort, Box::mk(Nat)) == Nat = Refl();
         coinductive Stream.[u](A: Sort(u)): Sort(u) { head: A, tail: Stream(A) }
         fn repeat.[u](A: Sort(u), x: A) -> Stream(A) {
             corec Stream x { head => |s: A| s, tail => |s: A| s }

@@ -33,7 +33,7 @@ namespace Shuffle {
 
     fn shuffleWords({ n: Nat }, half: Half, control: Byte, x: Bits(n)) → Bits(n) {
         let words = Bits::lane(x, 64, Half::index(half));
-        Lanes::setLanes(x, [MkPair(Half::index(half), shuffleGroups(16, 4, control, words, words))])
+        Lanes::setLanes(x, [(Half::index(half), shuffleGroups(16, 4, control, words, words))])
     }
 }
 
@@ -104,10 +104,10 @@ namespace Shuffle {
     fn replicate({ m: Nat }, n: Nat, x: Bits(m)) → Bits(n) { Bits::ofLanes(n, m, |_| x) }
 
     // The given lanes of `x`, written over the lowest lanes of `rest`.
-    fn compressLanes({ n: Nat }, w: Nat, lanes: List<Nat>, rest, x: Bits(n)) → Bits(n) { Lanes::setLanes(rest, List::map(|l| MkPair(l.snd, Bits::lane(x, w, l.fst)), List::zipIdx(lanes))) }
+    fn compressLanes({ n: Nat }, w: Nat, lanes: List<Nat>, rest, x: Bits(n)) → Bits(n) { Lanes::setLanes(rest, List::map(|l| (l.snd, Bits::lane(x, w, l.fst)), List::zipIdx(lanes))) }
 
     // The lowest lanes of `x`, moved to the given lanes.
-    fn expandLanes({ n: Nat }, w: Nat, lanes: List<Nat>, x: Bits(n)) → Bits(n) { Lanes::setLanes(bv(0, n), List::map(|l| MkPair(l.fst, Bits::lane(x, w, l.snd)), List::zipIdx(lanes))) }
+    fn expandLanes({ n: Nat }, w: Nat, lanes: List<Nat>, x: Bits(n)) → Bits(n) { Lanes::setLanes(bv(0, n), List::map(|l| (l.fst, Bits::lane(x, w, l.snd)), List::zipIdx(lanes))) }
 
     // One lane of each pair, copied to both.
     fn duplicate({ n: Nat }, w: Nat, half: Half, x: Bits(n)) → Bits(n) { Bits::ofLanes(n, w, |i| Bits::lane(x, w, ((i / 2) * 2) + Half::index(half))) }

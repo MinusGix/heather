@@ -111,7 +111,7 @@ namespace VmxGuest {
         let frame <- Delivery::savedFrame(e, r.cs.selector);
         let lost <- Sem::showsIf(Choice::debugTrapsInexact, Option::isSome(r.delivering));
         let ran = lost || (Interrupt::byInstruction(e) && Option::isNone(r.virt.injected));
-        Sem::pure([MkPair(Vmcs::guestRip, frame.rip), MkPair(Vmcs::guestRflags, if ran { Format::withResumeFlag(frame.rflags, false) } else { frame.rflags })])
+        Sem::pure([(Vmcs::guestRip, frame.rip), (Vmcs::guestRflags, if ran { Format::withResumeFlag(frame.rflags, false) } else { frame.rflags })])
     }
 
     // A delivery that is cut short leaves RIP alone. SDM 3C 30.1.
@@ -173,7 +173,7 @@ namespace VmxGuest {
         let info <- marked(g, during, (<- NestedFault::qualification(f, Vmcs::get(g.vmcs, Vmcs::eptPointer), VmxSupport::eptVpid((<- Sem::cpu).vmx), Vmcs::has(g.vmcs, VmxControl::modeBasedExecute), if pushes { Some(false) } else { during.readsFirst })));
         let linear = NestedFault::linear(f, (<- blurred(f, address)));
         <- Sem::when((<- converts(g, during, f)), { raiseVe(g, during, info, (<- VmxGuest::reportedAddress((<- Virt::orAny(linear)))), NestedFault::physical(f)) });
-        exitOnAccess(g, during, VmxExit::qualified(VmxExit::eptViolation, info) with { linear = linear, details = [MkPair(Vmcs::guestPhysical, NestedFault::physical(f))] })
+        exitOnAccess(g, during, VmxExit::qualified(VmxExit::eptViolation, info) with { linear = linear, details = [(Vmcs::guestPhysical, NestedFault::physical(f))] })
     }
 
     fn usuallyZero(n: Nat) → Sem(Bits(n)) { if (<- Sem::shows(Choice::vmxOptionsReportFree)) { Sem::anyBits(n) } else { Sem::pure(bv(0, n)) } }
@@ -201,7 +201,7 @@ namespace VmxGuest {
 
     fn timeoutExit(g: VmxGuest, during: Virt::ExitContext) → Sem(VmxExit) {
         let info = Bits::setBit(Bits::setBit((<- usuallyZero(64)), 0, (<- Sem::shows(Choice::timeoutLosesGuest))), 12, (<- unblocked(g, during)));
-        Sem::pure(VmxExit::qualified(VmxExit::instructionTimeout, info) with { details = [MkPair(Vmcs::guestRflags, Format::withResumeFlag(Regs::rflags((<- Sem::regs)), (<- Sem::anyBool)))] })
+        Sem::pure(VmxExit::qualified(VmxExit::instructionTimeout, info) with { details = [(Vmcs::guestRflags, Format::withResumeFlag(Regs::rflags((<- Sem::regs)), (<- Sem::anyBool)))] })
     }
 
     fn onTimeout(g: VmxGuest, during: Virt::ExitContext) → Sem(Unit) {
@@ -211,7 +211,7 @@ namespace VmxGuest {
 
     fn onNestedFault(g: VmxGuest, during: Virt::ExitContext, address: Bits(64), f: NestedFault) → Sem(Unit) {
         match f.cause {
-            misconfigured => exitOnAccess(g, during, VmxExit::plain(VmxExit::eptMisconfigured) with { details = [MkPair(Vmcs::guestPhysical, NestedFault::physical(f))] }),
+            misconfigured => exitOnAccess(g, during, VmxExit::plain(VmxExit::eptMisconfigured) with { details = [(Vmcs::guestPhysical, NestedFault::physical(f))] }),
             logFull => { exitOnAccess(g, during, VmxExit::qualified(VmxExit::logFull, (<- marked(g, during, (<- usuallyZero(64)))))) },
             apicPage => onApicAccess(g, during, f.target),
             timedOut => onTimeout(g, during),
@@ -261,7 +261,7 @@ namespace VmxGuest {
         let rip = if Option::all(|y| Interrupt::byInstruction(y.fst), during.event) { r.rip } else { x.leaving.rip };
         let rflags = Format::withResumeFlag(Regs::rflags(r), x.leaving.systemFlags.rf);
         let info = Bits::splice(Bits::zext(64, Selector::toBits(x.target)), 30, sourceNumber(x.source));
-        VmxGuest::exit(g, VmxExit::qualified(VmxExit::taskSwitch, info) with { nextRip = if beq(x.source, TaskSource::gate) { None } else { Some(x.leaving.rip) }, details = [MkPair(Vmcs::guestRip, rip), MkPair(Vmcs::guestRflags, rflags)] }, during)
+        VmxGuest::exit(g, VmxExit::qualified(VmxExit::taskSwitch, info) with { nextRip = if beq(x.source, TaskSource::gate) { None } else { Some(x.leaving.rip) }, details = [(Vmcs::guestRip, rip), (Vmcs::guestRflags, rflags)] }, during)
     }
 
     // Runs on the saved registers before each request. Whether a locked write to the virtual APIC
@@ -295,7 +295,7 @@ namespace VmxGuest {
     fn onShutdown(g: VmxGuest, during: Virt::ExitContext) → Sem(Unit) {
         let frame <- Delivery::savedFrame(Interrupt::exception(Exception::doubleFault), (<- Sem::regs).cs.selector);
         <- Sem::maybe(Progress::setResumeFlag);
-        VmxGuest::exit(g, VmxExit::plain(VmxExit::tripleFault) with { details = [MkPair(Vmcs::guestRip, frame.rip)] }, during with { event = None })
+        VmxGuest::exit(g, VmxExit::plain(VmxExit::tripleFault) with { details = [(Vmcs::guestRip, frame.rip)] }, during with { event = None })
     }
 
     fn signalWord(g: VmxGuest, e: Interrupt) → Sem(Option<Bits(64)>) { Sem::pure(Some(EventWord::marked((<- Virt::eventWord(Interrupt::kind(e), e)), (<- unblocked(g, Virt::ExitContext_start(ActivityState::active))), false))) }

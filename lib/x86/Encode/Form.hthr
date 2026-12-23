@@ -95,7 +95,7 @@ namespace Form {
     fn segOverride(f: Form) → Option<Seg> { Option::filter(|x| bne(x, DecodeM::usualSeg(RmField::base(rm(f)))), f.operands.seg) }
 
     // The map number of an opcode written as in the maps (`0x0F38F9`, `0x04F6`).
-    fn mapOf(opcode: Nat) → Nat { Option::getD(List::lookup(opcode / 256, [MkPair(0x0F, 1), MkPair(0x0F38, 2), MkPair(0x0F3A, 3)]), opcode / 256) }
+    fn mapOf(opcode: Nat) → Nat { Option::getD(List::lookup(opcode / 256, [(0x0F, 1), (0x0F38, 2), (0x0F3A, 3)]), opcode / 256) }
 
     fn upper(n: Nat) → Nat { (8 * Prefixes::bit3(n)) + (16 * Prefixes::bit4(n)) }
 

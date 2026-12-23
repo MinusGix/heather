@@ -5,7 +5,7 @@ struct Layout {
 }
 generate ext(Layout);
 fn bytes(n: Nat) -> Layout {
-    MkLayout(n, 0)
+    Layout::mk(n, 0)
 }
 fn extend_bytes(a, b: Layout) -> Layout {
     bytes(b.size + a.size)

@@ -34,7 +34,7 @@ fn adj_lt_check(n, k: Nat, adj: Nat → List<WEdge>) → Bool {
 theorem dijk_parts(a, b: Bool): both(a, b) == true → Pair<a == true, b == true> {
     match a {
         false => |h: false == true| impossible(h),
-        true => |h: b == true| MkPair(Refl(), h),
+        true => |h: b == true| (Refl(), h),
     }
 }
 
@@ -89,26 +89,26 @@ fn WPathN(g: WGraph, s, k: Nat) → Nat → Nat → Sort {
 
 fn WPath(g: WGraph, s, v, c: Nat) → Sort { ∃ k: Nat, WPathN(g, s, k, v, c) }
 
-fn WPathNil(g: WGraph, s: Nat, hs: s < g.n) → WPath(g, s, s, 0) { MkExists(0, MkPair(hs, MkPair<s == s, 0 == 0>(Refl(), Refl()))) }
+fn WPathNil(g: WGraph, s: Nat, hs: s < g.n) → WPath(g, s, s, 0) { ⟨0, (hs, Pair::mk<s == s, 0 == 0>(Refl(), Refl()))⟩ }
 
-fn wextend(g: WGraph, s, u, c: Nat, p: WPath(g, s, u, c), e: WEdge, m: Mem(e, g.adj(u))) → WPath(g, s, e.to, c + e.weight) { MkExists(Succ(p.witness), MkExists(MkWPrefix(u, c, e), MkPair(p.proof, MkPair(m, MkPair<e.to == e.to, c + e.weight == c + e.weight>(Refl(), Refl()))))) }
+fn wextend(g: WGraph, s, u, c: Nat, p: WPath(g, s, u, c), e: WEdge, m: Mem(e, g.adj(u))) → WPath(g, s, e.to, c + e.weight) { ⟨Succ(p.witness), WPrefix::mk(u, c, e), (p.proof, (m, Pair::mk<e.to == e.to, c + e.weight == c + e.weight>(Refl(), Refl())))⟩ }
 
-fn WPathSnoc(g: WGraph, s, u, v, w, c: Nat, p: WPath(g, s, u, c), m: Mem(MkWEdge(v, w), g.adj(u))) → WPath(g, s, v, c + w) { wextend(g, s, u, c, p, MkWEdge(v, w), m) }
+fn WPathSnoc(g: WGraph, s, u, v, w, c: Nat, p: WPath(g, s, u, c), m: Mem(WEdge::mk(v, w), g.adj(u))) → WPath(g, s, v, c + w) { wextend(g, s, u, c, p, WEdge::mk(v, w), m) }
 
 theorem wpath_endpoints_n(g: WGraph, s, k: Nat): (v: Nat) → (c: Nat) → WPathN(g, s, k, v, c) → Pair<s < g.n, v < g.n> {
     match k {
-        Zero => |v: Nat, c: Nat, p: WPathN(g, s, 0, v, c)| MkPair(p.fst, J(|a: Nat, q: s == a| a < g.n, p.fst, sym(v, s, p.snd.fst))),
+        Zero => |v: Nat, c: Nat, p: WPathN(g, s, 0, v, c)| (p.fst, J(|a: Nat, q: s == a| a < g.n, p.fst, sym(v, s, p.snd.fst))),
         Succ(m) with (ih) => |v: Nat, c: Nat, p: WPathN(g, s, Succ(m), v, c)| {
             let z = p.witness;
             let b = ih(z.vertex, z.cost, p.proof.fst);
-            MkPair(b.fst, J(|a: Nat, q: z.edge.to == a| a < g.n, g.valid(z.vertex, b.snd, z.edge, p.proof.snd.fst), sym(v, z.edge.to, p.proof.snd.snd.fst)))
+            (b.fst, J(|a: Nat, q: z.edge.to == a| a < g.n, g.valid(z.vertex, b.snd, z.edge, p.proof.snd.fst), sym(v, z.edge.to, p.proof.snd.snd.fst)))
         },
     }
 }
 
 theorem wpath_endpoints(g: WGraph, s, v, c: Nat, p: WPath(g, s, v, c)): Pair<s < g.n, v < g.n> { wpath_endpoints_n(g, s, p.witness, v, c, p.proof) }
 
-theorem wpath_single(g: WGraph, u, v, w: Nat, hu: u < g.n, edge: Mem(MkWEdge(v, w), g.adj(u))): WPath(g, u, v, w) { WPathSnoc(g, u, u, v, w, 0, WPathNil(g, u, hu), edge) }
+theorem wpath_single(g: WGraph, u, v, w: Nat, hu: u < g.n, edge: Mem(WEdge::mk(v, w), g.adj(u))): WPath(g, u, v, w) { WPathSnoc(g, u, u, v, w, 0, WPathNil(g, u, hu), edge) }
 
 theorem wpath_reindex(g: WGraph, s, u, v, d, c: Nat, p: WPath(g, s, u, d), eu: v == u, ed: d == c): WPath(g, s, v, c) = by rw_then(-ed, eu, p);
 
@@ -152,9 +152,9 @@ theorem dijk_bound_cons(b: BitSet, x: WEdge, t: List<WEdge>, p: Nat → Sort, he
 
 fn dijk_found(b: BitSet, q: List<WEdge>, a: DijkBest(b, q)) → DijkScan(b, q) { Inl<DijkBest(b, q), DijkBound(b, q, |d: Nat| Empty)>(a) }
 
-fn dijk_keep(b: BitSet, x: WEdge, t: List<WEdge>, best: DijkBest(b, t), head: DijkFresh(b, x.to) → best.item.weight <= x.weight) → DijkScan(b, Cons(x, t)) { dijk_found(b, Cons(x, t), MkDijkBest(best.item, mem_cons(best.item, x, t, best.hit), best.fresh, dijk_bound_cons(b, x, t, Le(best.item.weight), head, best.least))) }
+fn dijk_keep(b: BitSet, x: WEdge, t: List<WEdge>, best: DijkBest(b, t), head: DijkFresh(b, x.to) → best.item.weight <= x.weight) → DijkScan(b, Cons(x, t)) { dijk_found(b, Cons(x, t), DijkBest::mk(best.item, mem_cons(best.item, x, t, best.hit), best.fresh, dijk_bound_cons(b, x, t, Le(best.item.weight), head, best.least))) }
 
-fn dijk_take(b: BitSet, x: WEdge, t: List<WEdge>, fresh: DijkFresh(b, x.to), tail: DijkBound(b, t, Le(x.weight))) → DijkScan(b, Cons(x, t)) { dijk_found(b, Cons(x, t), MkDijkBest(x, mem_head(x, t), fresh, dijk_bound_cons(b, x, t, Le(x.weight), |h: DijkFresh(b, x.to)| le_refl(x.weight), tail))) }
+fn dijk_take(b: BitSet, x: WEdge, t: List<WEdge>, fresh: DijkFresh(b, x.to), tail: DijkBound(b, t, Le(x.weight))) → DijkScan(b, Cons(x, t)) { dijk_found(b, Cons(x, t), DijkBest::mk(x, mem_head(x, t), fresh, dijk_bound_cons(b, x, t, Le(x.weight), |h: DijkFresh(b, x.to)| le_refl(x.weight), tail))) }
 
 fn dijk_scan(b: BitSet, q: List<WEdge>) → DijkScan(b, q) {
     match q {
@@ -175,7 +175,7 @@ fn dijk_scan(b: BitSet, q: List<WEdge>) → DijkScan(b, q) {
     }
 }
 
-fn relax_edge(d: Nat, e: WEdge) → WEdge { MkWEdge(e.to, d + e.weight) }
+fn relax_edge(d: Nat, e: WEdge) → WEdge { WEdge::mk(e.to, d + e.weight) }
 
 fn relax_edges(d: Nat, es, q: List<WEdge>) → List<WEdge> { append(map(es, relax_edge(d)), q) }
 
@@ -198,7 +198,7 @@ struct DijkInv(g: WGraph, s: Nat) {
     settled: BitSet,
     dist: DataNatMap<Nat>,
     frontier: List<WEdge>,
-    seed: s < g.n → Mem(MkWEdge(s, 0), frontier),
+    seed: s < g.n → Mem(WEdge::mk(s, 0), frontier),
     sound: (e: WEdge) → Mem(e, frontier) → WPath(g, s, e.to, e.weight),
     known: DijkKnown(g, s, dist),
     closed: (v: Nat) → bit_Has(settled, v) → DijkClosed(g, dist, frontier, v),
@@ -210,7 +210,7 @@ fn DijkMono(p: Nat → Sort) → Sort { (a: Nat) → (b: Nat) → a <= b → p(a
 
 theorem dijk_cross_n(g: WGraph, s: Nat, st: DijkInv(g, s), p: Nat → Sort, up: DijkMono(p), bound: DijkBound(st.settled, st.frontier, p), k: Nat): (v: Nat) → (c: Nat) → WPathN(g, s, k, v, c) → DijkFresh(st.settled, v) → p(c) {
     match k {
-        Zero => |v: Nat, c: Nat, z: WPathN(g, s, 0, v, c), h: DijkFresh(st.settled, v)| up(0, c, nonneg(c), bound(MkWEdge(s, 0), st.seed(z.fst), J(|a: Nat, eq: v == a| DijkFresh(st.settled, a), h, z.snd.fst))),
+        Zero => |v: Nat, c: Nat, z: WPathN(g, s, 0, v, c), h: DijkFresh(st.settled, v)| up(0, c, nonneg(c), bound(WEdge::mk(s, 0), st.seed(z.fst), J(|a: Nat, eq: v == a| DijkFresh(st.settled, a), h, z.snd.fst))),
         Succ(m) with (ih) => |v: Nat, c: Nat, z: WPathN(g, s, Succ(m), v, c), h: DijkFresh(st.settled, v)| {
             let t = z.witness;
             let eq = z.proof.snd.snd;
@@ -218,7 +218,7 @@ theorem dijk_cross_n(g: WGraph, s: Nat, st: DijkInv(g, s), p: Nat → Sort, up: 
             let step: p(total) = match bit_has_dec(st.settled, t.vertex) {
                 Inl(done) => {
                     let r = st.closed(t.vertex, done);
-                    let le = st.known(t.vertex, r.cost, r.get).least(t.cost, MkExists(m, z.proof.fst));
+                    let le = st.known(t.vertex, r.cost, r.get).least(t.cost, ⟨m, z.proof.fst⟩);
                     up(r.cost + t.edge.weight, total, add_le_mono_r(t.edge.weight, r.cost, t.cost, le), bound(relax_edge(r.cost, t.edge), r.out(t.edge, z.proof.snd.fst), J(|a: Nat, q: v == a| DijkFresh(st.settled, a), h, eq.fst)))
                 },
                 Inr(fresh) => up(t.cost, total, le_add_l(t.cost, t.edge.weight), ih(t.vertex, t.cost, z.proof.fst, fresh)),
@@ -232,7 +232,7 @@ theorem cut_crossing_lemma(g: WGraph, s: Nat, st: DijkInv(g, s), p: Nat → Sort
 
 // Settling a live entry preserves old labels away from its key. At the
 // new key, the minimum bound and cut lemma prove optimality.
-theorem dijk_optimal_entry(g: WGraph, s: Nat, st: DijkInv(g, s), r: DijkBest(st.settled, st.frontier)): DijkOpt(g, s, r.item.to, r.item.weight) { MkDijkOpt(st.sound(r.item, r.hit), |c: Nat, path: WPath(g, s, r.item.to, c)| cut_crossing_lemma(g, s, st, Le(r.item.weight), |x: Nat, y: Nat, h: x <= y, l: r.item.weight <= x| le_trans(r.item.weight, x, y, l, h), r.least, r.item.to, c, path, r.fresh)) }
+theorem dijk_optimal_entry(g: WGraph, s: Nat, st: DijkInv(g, s), r: DijkBest(st.settled, st.frontier)): DijkOpt(g, s, r.item.to, r.item.weight) { DijkOpt::mk(st.sound(r.item, r.hit), |c: Nat, path: WPath(g, s, r.item.to, c)| cut_crossing_lemma(g, s, st, Le(r.item.weight), |x: Nat, y: Nat, h: x <= y, l: r.item.weight <= x| le_trans(r.item.weight, x, y, l, h), r.least, r.item.to, c, path, r.fresh)) }
 
 theorem relax_edges_entry(g: WGraph, s: Nat, st: DijkInv(g, s), u, d: Nat, p: WPath(g, s, u, d), e: WEdge, m: Mem(e, relax_edges(d, g.adj(u), st.frontier))): WPath(g, s, e.to, e.weight) {
     match mem_append(map(g.adj(u), relax_edge(d)), st.frontier, e, m) {
@@ -256,7 +256,7 @@ theorem dijk_known_set(g: WGraph, s: Nat, st: DijkInv(g, s), u, d: Nat, opt: Dij
     }
 }
 
-theorem dijk_closed_here(g: WGraph, s: Nat, st: DijkInv(g, s), u, d: Nat): DijkClosed(g, nat_map_set(st.dist, u, d), relax_edges(d, g.adj(u), st.frontier), u) { MkDijkClosed(d, nat_map_get_set_same(st.dist, u, d), |e: WEdge, m: Mem(e, g.adj(u))| mem_append_l(relax_edge(d, e), map(g.adj(u), relax_edge(d)), st.frontier, mem_map(e, g.adj(u), relax_edge(d), m))) }
+theorem dijk_closed_here(g: WGraph, s: Nat, st: DijkInv(g, s), u, d: Nat): DijkClosed(g, nat_map_set(st.dist, u, d), relax_edges(d, g.adj(u), st.frontier), u) { DijkClosed::mk(d, nat_map_get_set_same(st.dist, u, d), |e: WEdge, m: Mem(e, g.adj(u))| mem_append_l(relax_edge(d, e), map(g.adj(u), relax_edge(d)), st.frontier, mem_map(e, g.adj(u), relax_edge(d), m))) }
 
 theorem dijk_closed_set(g: WGraph, s: Nat, st: DijkInv(g, s), u, d, v: Nat, h: bit_Has(bit_insert(st.settled, u), v)): DijkClosed(g, nat_map_set(st.dist, u, d), relax_edges(d, g.adj(u), st.frontier), v) {
     let nd = nat_map_set(st.dist, u, d);
@@ -267,7 +267,7 @@ theorem dijk_closed_set(g: WGraph, s: Nat, st: DijkInv(g, s), u, d, v: Nat, h: b
             let a = bit_has(bit_insert(st.settled, u), v);
             let b = bit_has(st.settled, v);
             let prev = st.closed(v, trans(b, a, true, sym(a, b, bit_has_insert_other(st.settled, v, u, |p: v == u| ne(sym(v, u, p)))), h));
-            MkDijkClosed(prev.cost, trans(nat_map_get(nd, v), nat_map_get(st.dist, v), Some(prev.cost), nat_map_get_set_other(st.dist, u, d, v, ne), prev.get), |e: WEdge, m: Mem(e, g.adj(v))| mem_append_r(relax_edge(prev.cost, e), map(g.adj(u), relax_edge(d)), st.frontier, prev.out(e, m)))
+            DijkClosed::mk(prev.cost, trans(nat_map_get(nd, v), nat_map_get(st.dist, v), Some(prev.cost), nat_map_get_set_other(st.dist, u, d, v, ne), prev.get), |e: WEdge, m: Mem(e, g.adj(v))| mem_append_r(relax_edge(prev.cost, e), map(g.adj(u), relax_edge(d)), st.frontier, prev.out(e, m)))
         },
     }
 }
@@ -276,12 +276,12 @@ fn dijk_step(g: WGraph, s: Nat, st: DijkInv(g, s), r: DijkBest(st.settled, st.fr
     let u = r.item.to;
     let d = r.item.weight;
     let opt = dijk_optimal_entry(g, s, st, r);
-    MkDijkInv(bit_insert(st.settled, u), nat_map_set(st.dist, u, d), relax_edges(d, g.adj(u), st.frontier), |h: s < g.n| mem_append_r(MkWEdge(s, 0), map(g.adj(u), relax_edge(d)), st.frontier, st.seed(h)), relax_edges_entry(g, s, st, u, d, opt.path), dijk_known_set(g, s, st, u, d, opt), dijk_closed_set(g, s, st, u, d))
+    DijkInv::mk(bit_insert(st.settled, u), nat_map_set(st.dist, u, d), relax_edges(d, g.adj(u), st.frontier), |h: s < g.n| mem_append_r(WEdge::mk(s, 0), map(g.adj(u), relax_edge(d)), st.frontier, st.seed(h)), relax_edges_entry(g, s, st, u, d, opt.path), dijk_known_set(g, s, st, u, d, opt), dijk_closed_set(g, s, st, u, d))
 }
 
-theorem dijk_seed_sound(g: WGraph, s: Nat, h: s < g.n, e: WEdge, m: Mem(e, [MkWEdge(s, 0)])): WPath(g, s, e.to, e.weight) {
+theorem dijk_seed_sound(g: WGraph, s: Nat, h: s < g.n, e: WEdge, m: Mem(e, [WEdge::mk(s, 0)])): WPath(g, s, e.to, e.weight) {
     match m {
-        Inl(eq) => J(|a: WEdge, q: MkWEdge(s, 0) == a| WPath(g, s, a.to, a.weight), WPathNil(g, s, h), sym(e, MkWEdge(s, 0), eq)),
+        Inl(eq) => J(|a: WEdge, q: WEdge::mk(s, 0) == a| WPath(g, s, a.to, a.weight), WPathNil(g, s, h), sym(e, WEdge::mk(s, 0), eq)),
         Inr(no) => false_elim(no),
     }
 }
@@ -293,8 +293,8 @@ theorem dijk_empty_known(g: WGraph, s, v, d: Nat, h: nat_map_get(nat_map_empty<N
 
 fn dijk_init(g: WGraph, s: Nat) → DijkInv(g, s) {
     match le_decb(Succ(s), g.n) {
-        Inl(h) => MkDijkInv(bit_empty(), nat_map_empty<Nat>(), [MkWEdge(s, 0)], |p: s < g.n| mem_head(MkWEdge(s, 0), Nil), dijk_seed_sound(g, s, h), dijk_empty_known(g, s), |v: Nat, done: bit_Has(bit_empty(), v)| false_elim(bit_not_has_empty(v, done))),
-        Inr(no) => MkDijkInv(bit_empty(), nat_map_empty<Nat>(), Nil, |p: s < g.n| no(p), |e: WEdge, m: Empty| false_elim(m), dijk_empty_known(g, s), |v: Nat, done: bit_Has(bit_empty(), v)| false_elim(bit_not_has_empty(v, done))),
+        Inl(h) => DijkInv::mk(bit_empty(), nat_map_empty<Nat>(), [WEdge::mk(s, 0)], |p: s < g.n| mem_head(WEdge::mk(s, 0), Nil), dijk_seed_sound(g, s, h), dijk_empty_known(g, s), |v: Nat, done: bit_Has(bit_empty(), v)| false_elim(bit_not_has_empty(v, done))),
+        Inr(no) => DijkInv::mk(bit_empty(), nat_map_empty<Nat>(), Nil, |p: s < g.n| no(p), |e: WEdge, m: Empty| false_elim(m), dijk_empty_known(g, s), |v: Nat, done: bit_Has(bit_empty(), v)| false_elim(bit_not_has_empty(v, done))),
     }
 }
 
@@ -315,7 +315,7 @@ fn dijk_loop(g: WGraph, s, fuel: Nat, st: DijkInv(g, s), h: g.n < count_lt(st.se
     match fuel generalizing (st, h) {
         Zero => false_elim(dijk_no_fuel(g.n, count_lt(st.settled, g.n), h, count_lt_le_bound(st.settled, g.n))),
         Succ(f) with (ih) => match dijk_scan(st.settled, st.frontier) {
-            Inr(none) => MkDijkResult(st, none),
+            Inr(none) => DijkResult::mk(st, none),
             Inl(r) => {
                 let v = r.item.to;
                 let hv = wpath_endpoints(g, s, v, r.item.weight, st.sound(r.item, r.hit)).snd;
@@ -342,7 +342,7 @@ theorem dijkstra_complete(g: WGraph, s, v, c: Nat, hs: s < g.n, p: WPath(g, s, v
     match bit_has_dec(r.state.settled, v) {
         Inl(hv) => {
             let a = r.state.closed(v, hv);
-            MkExists(a.cost, MkPair(a.get, dijkstra_optimal(g, s, v, a.cost, c, a.get, p)))
+            ⟨a.cost, (a.get, dijkstra_optimal(g, s, v, a.cost, c, a.get, p))⟩
         },
         Inr(fresh) => false_elim(cut_crossing_lemma(g, s, r.state, |d: Nat| Empty, |a: Nat, b: Nat, le: a <= b, bad: Empty| bad, r.exhausted, v, c, p, fresh)),
     }
@@ -361,7 +361,7 @@ theorem dijkstra_src_zero(g: WGraph, s: Nat, hs: s < g.n): nat_map_get(dijkstra(
     J(|d: Nat, q: a.witness == d| nat_map_get(dijkstra(g, s), s) == Some(d), a.proof.fst, le_zero_eq(a.witness, a.proof.snd))
 }
 
-theorem dijkstra_triangle(g: WGraph, s, u, d, v, w: Nat, h: nat_map_get(dijkstra(g, s), u) == Some(d), edge: Mem(MkWEdge(v, w), g.adj(u))): ∃ c: Nat, Pair<nat_map_get(dijkstra(g, s), v) == Some(c), c <= d + w> {
+theorem dijkstra_triangle(g: WGraph, s, u, d, v, w: Nat, h: nat_map_get(dijkstra(g, s), u) == Some(d), edge: Mem(WEdge::mk(v, w), g.adj(u))): ∃ c: Nat, Pair<nat_map_get(dijkstra(g, s), v) == Some(c), c <= d + w> {
     let p = dijkstra_sound(g, s, u, d, h);
     dijkstra_complete(g, s, v, d + w, wpath_endpoints(g, s, u, d, p).fst, WPathSnoc(g, s, u, v, w, d, p, edge))
 }
@@ -381,15 +381,15 @@ theorem dijkstra_oob_none(g: WGraph, s, v: Nat, h: g.n <= s): nat_map_get(dijkst
 // second edge, leaving the original stale entry in the frontier.
 fn dijk_demo_adj(u: Nat) → List<WEdge> {
     match u {
-        Zero => [MkWEdge(2, 5), MkWEdge(1, 1)],
+        Zero => [WEdge::mk(2, 5), WEdge::mk(1, 1)],
         Succ(i) => match i {
-            Zero => [MkWEdge(2, 2)],
+            Zero => [WEdge::mk(2, 2)],
             Succ(j) => Nil
         },
     }
 }
 
-fn dijk_demo() → WGraph { MkWGraph(3, dijk_demo_adj, wgraph_valid_of_check(3, dijk_demo_adj, Refl())) }
+fn dijk_demo() → WGraph { WGraph::mk(3, dijk_demo_adj, wgraph_valid_of_check(3, dijk_demo_adj, Refl())) }
 
 theorem dijkstra_improvement_example(): nat_map_get(dijkstra(dijk_demo(), 0), 2) == Some(3) { Refl() }
 

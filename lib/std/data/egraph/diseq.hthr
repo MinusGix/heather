@@ -14,7 +14,7 @@ fn eg_apply_checked<R, D>(e: EEdge<R>, u: DiseqUnionFind<EWhy<R>, D>) → Result
 
 fn eg_replay_diseqs<R, D>(es: List<EEdge<R>>, u: DiseqUnionFind<EWhy<R>, D>) → Result<DiseqUpdate<EWhy<R>, D>, EEdge<R>> {
     match es generalizing (u) {
-        Nil => Ok(MkDiseqUpdate(u, None)),
+        Nil => Ok(DiseqUpdate::mk(u, None)),
         Cons(e, rest) with (ih) => match eg_apply_checked(e, u) {
             Err(bad) => Err(bad),
             Ok(step) => match step.conflict {
@@ -27,4 +27,4 @@ fn eg_replay_diseqs<R, D>(es: List<EEdge<R>>, u: DiseqUnionFind<EWhy<R>, D>) →
 
 fn eg_check_diseqs<Op, R, D>(g: EGraph<Op, R>, u: DiseqUnionFind<EWhy<R>, D>) → Result<DiseqUpdate<EWhy<R>, D>, EEdge<R>> { eg_replay_diseqs(g.edges, u) }
 
-theorem eg_replay_empty<R, D>(u: DiseqUnionFind<EWhy<R>, D>): eg_replay_diseqs(Nil, u) == Ok<DiseqUpdate<EWhy<R>, D>, EEdge<R>>(MkDiseqUpdate(u, None)) { Refl() }
+theorem eg_replay_empty<R, D>(u: DiseqUnionFind<EWhy<R>, D>): eg_replay_diseqs(Nil, u) == Ok<DiseqUpdate<EWhy<R>, D>, EEdge<R>>(DiseqUpdate::mk(u, None)) { Refl() }

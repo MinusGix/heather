@@ -18,8 +18,8 @@ namespace Apic {
     // The controller after one step of a timer, and what the timer signals.
     fn pulse(a: Apic, r: Regs, time: Nat, u: TimerKind) → Pair<Apic, Option<ApicSignal>> {
         match u {
-            apic => MkPair(Apic::timerStep(a, Regs::timerTime(r, time)), Apic::timerSignal(a, Regs::timerTime(r, time))),
-            preemption => MkPair(Apic::preemptionStep(a, time), None)
+            apic => (Apic::timerStep(a, Regs::timerTime(r, time)), Apic::timerSignal(a, Regs::timerTime(r, time))),
+            preemption => (Apic::preemptionStep(a, time), None)
         }
     }
 }
@@ -30,7 +30,7 @@ namespace Machine {
         let c = Table::get(s.processors, i);
         {
             let pulse = Apic::pulse(c.apic, c.regs, Table::get(s.platform.time, i), which);
-            s with { processors = Table::set(s.processors, i, c with { apic = pulse.fst }), platform = Platform::post(s.platform, List::map(|signal| MkPair(i, signal), List::ofOption(pulse.snd))) }
+            s with { processors = Table::set(s.processors, i, c with { apic = pulse.fst }), platform = Platform::post(s.platform, List::map(|signal| (i, signal), List::ofOption(pulse.snd))) }
         }
     }
 }

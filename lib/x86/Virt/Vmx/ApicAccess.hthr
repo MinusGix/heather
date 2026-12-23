@@ -132,7 +132,7 @@ record Redirected {
 }
 
 namespace Redirected {
-    fn add(s: Redirected, x: Virt::ApicUse, e: Exception) → Redirected { Redirected(write = if x.writes { Some(x) } else { s.write }, unseen = if beq(x.size, 0) { Cons(MkPair(x, e), s.unseen) } else { s.unseen }) }
+    fn add(s: Redirected, x: Virt::ApicUse, e: Exception) → Redirected { Redirected(write = if x.writes { Some(x) } else { s.write }, unseen = if beq(x.size, 0) { Cons((x, e), s.unseen) } else { s.unseen }) }
 }
 
 namespace VmxGuest {

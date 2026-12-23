@@ -211,7 +211,7 @@ namespace Select {
     fn possible(facts: Facts, vex, oneSize: Bool, shape: Shape, v: List<Pair::<Variant, DecodeM(Instr)>>) → Option<List<Pair::<TupleType, DecodeM(Instr)>>> {
         match v {
             Nil => None,
-            Cons(MkPair(v, read), rest) => {
+            Cons((v, read), rest) => {
                 let later = possible(facts, vex, oneSize, shape, rest);
                 {
                     let reads = List::any(v.conditions, readsModrm(false));

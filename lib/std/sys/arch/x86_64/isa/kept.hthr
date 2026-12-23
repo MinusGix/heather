@@ -121,14 +121,14 @@ fn List::spare(registers: List<Gpr>, query: Gpr) → Bool {
 theorem Kept::refl(registers: List<Gpr>, g: Gprs): Kept(registers, g, g) {
     match registers {
         Nil => Triv,
-        Cons(r, rs) with (ih) => MkAnd(Refl(), ih),
+        Cons(r, rs) with (ih) => ⟨Refl(), ih⟩,
     }
 }
 
 theorem Kept::trans(registers: List<Gpr>, a, b, c: Gprs): Kept(registers, a, b) → Kept(registers, b, c) → Kept(registers, a, c) {
     match registers {
         Nil => |p: _, q: _| Triv,
-        Cons(r, rs) with (ih) => |p: _, q: _| MkAnd(chain(q.left, p.left), ih(p.right, q.right)),
+        Cons(r, rs) with (ih) => |p: _, q: _| ⟨chain(q.left, p.left), ih(p.right, q.right)⟩,
     }
 }
 
@@ -185,7 +185,7 @@ theorem execute_block_kept(step: Instruction → Gprs → Gprs, sound: SparesGpr
         Nil => λ h => Triv,
         Cons(r, t) with (ih) => λ h => {
             let both = Bool::is_true_and(leaves(xs, r), leaves_all(xs, t), h);
-            MkAnd(execute_block_leaves(step, sound, xs, r, g, both.left), ih(both.right))
+            ⟨execute_block_leaves(step, sound, xs, r, g, both.left), ih(both.right)⟩
         },
     }
 }

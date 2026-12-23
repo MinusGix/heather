@@ -12,7 +12,7 @@ fn attach<A, B>(x: A, first: Option<B>, rest: Option<List<Pair<A, B>>>) → Opti
         None => None,
         Some(y) => match rest {
             None => None,
-            Some(t) => Some(Cons(MkPair(x, y), t))
+            Some(t) => Some(Cons((x, y), t))
         },
     }
 }
@@ -39,9 +39,9 @@ fn ResultFacts<A, B>(xs: List<A>, read: A → Option<B>, o: Option<List<Pair<A, 
     }
 }
 
-theorem add_fact<A, B>(x: A, y: B, read: A → Option<B>, ok: read(x) == Some(y), ys: List<Pair<A, B>>, tail: annotations(ys, read), p: Pair<A, B>, m: Or<p == MkPair(x, y), Mem(p, ys)>): read(p.fst) == Some(p.snd) {
+theorem add_fact<A, B>(x: A, y: B, read: A → Option<B>, ok: read(x) == Some(y), ys: List<Pair<A, B>>, tail: annotations(ys, read), p: Pair<A, B>, m: Or<p == (x, y), Mem(p, ys)>): read(p.fst) == Some(p.snd) {
     match m {
-        Inl(h) => J(|v: Pair<A, B>, e: MkPair(x, y) == v| read(v.fst) == Some(v.snd), ok, sym(p, MkPair(x, y), h)),
+        Inl(h) => J(|v: Pair<A, B>, e: (x, y) == v| read(v.fst) == Some(v.snd), ok, sym(p, (x, y), h)),
         Inr(h) => tail(p, h),
     }
 }
@@ -49,7 +49,7 @@ theorem add_fact<A, B>(x: A, y: B, read: A → Option<B>, ok: read(x) == Some(y)
 theorem attach_tail<A, B>(x: A, y: B, xs: List<A>, read: A → Option<B>, ok: read(x) == Some(y), rest: Option<List<Pair<A, B>>>): ResultFacts(xs, read, rest) → ResultFacts(Cons(x, xs), read, attach(x, Some(y), rest)) {
     match rest {
         None => |u: Unit| Triv,
-        Some(ys) => |f: Pair<xs == inputs(ys), annotations(ys, read)>| MkPair(cong(|t: List<A>| Cons(x, t), xs, inputs(ys), f.fst), add_fact(x, y, read, ok, ys, f.snd)),
+        Some(ys) => |f: Pair<xs == inputs(ys), annotations(ys, read)>| (cong(|t: List<A>| Cons(x, t), xs, inputs(ys), f.fst), add_fact(x, y, read, ok, ys, f.snd)),
     }
 }
 
@@ -62,16 +62,16 @@ theorem attach_facts<A, B>(x: A, xs: List<A>, read: A → Option<B>, rest: Optio
 
 theorem annotation_facts<A, B>(xs: List<A>, read: A → Option<B>): ResultFacts(xs, read, annotate(xs, read)) {
     match xs {
-        Nil => MkPair(Refl(), |p: Pair<A, B>, m: Empty| false_elim(m)),
+        Nil => (Refl(), |p: Pair<A, B>, m: Empty| false_elim(m)),
         Cons(x, t) with (ih) => attach_facts(x, t, read, annotate(t, read), ih, read(x), Refl()),
     }
 }
 
 theorem annotate_success<A, B>(xs: List<A>, read: A → Option<B>, ys: List<Pair<A, B>>, h: annotate(xs, read) == Some(ys)): Facts(xs, read, ys) { J(|o: Option<List<Pair<A, B>>>, e: annotate(xs, read) == o| ResultFacts(xs, read, o), annotation_facts(xs, read), h) }
 
-theorem pair_eta<A, B>(p: Pair<A, B>): MkPair(p.fst, p.snd) == p = Refl();
+theorem pair_eta<A, B>(p: Pair<A, B>): (p.fst, p.snd) == p = Refl();
 
-theorem attach_ok<A, B>(p: Pair<A, B>, t: List<Pair<A, B>>, first: Option<B>, rest: Option<List<Pair<A, B>>>, h: first == Some(p.snd), k: rest == Some(t)): attach(p.fst, first, rest) == Some(Cons(p, t)) { trans(attach(p.fst, first, rest), Some(Cons(MkPair(p.fst, p.snd), t)), Some(Cons(p, t)), binary(attach<A, B>(p.fst), first, Some(p.snd), rest, Some(t), h, k), cong(|v: Pair<A, B>| Some(Cons(v, t)), MkPair(p.fst, p.snd), p, pair_eta(p))) }
+theorem attach_ok<A, B>(p: Pair<A, B>, t: List<Pair<A, B>>, first: Option<B>, rest: Option<List<Pair<A, B>>>, h: first == Some(p.snd), k: rest == Some(t)): attach(p.fst, first, rest) == Some(Cons(p, t)) { trans(attach(p.fst, first, rest), Some(Cons((p.fst, p.snd), t)), Some(Cons(p, t)), binary(attach<A, B>(p.fst), first, Some(p.snd), rest, Some(t), h, k), cong(|v: Pair<A, B>| Some(Cons(v, t)), (p.fst, p.snd), p, pair_eta(p))) }
 
 theorem annotate_complete<A, B>(ys: List<Pair<A, B>>, read: A → Option<B>): annotations(ys, read) → annotate(inputs(ys), read) == Some(ys) {
     match ys {

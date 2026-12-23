@@ -4,9 +4,9 @@ import std::sys::arch::x86_64::isa::block;
 
 fn copy_bump(r: Gpr) → List<Instruction> { [AddRI8(r, BitVec::ofNat(8))] }
 
-fn copy_high_load → WordLoad { MkWordLoad(Rcx, Rsi) }
+fn copy_high_load → WordLoad { WordLoad::mk(Rcx, Rsi) }
 
-fn copy_high_store → WordStore { MkWordStore(Rdi, Rcx) }
+fn copy_high_store → WordStore { WordStore::mk(Rdi, Rcx) }
 
 fn copy_pair_after<M>(writes: ByteWrites<M>, low, high: BitVec(64), s: MachineState<M>) → MachineState<M> {
     let a := word_load_after(copy_load(), low, s);

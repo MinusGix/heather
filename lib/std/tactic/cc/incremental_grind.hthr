@@ -1,7 +1,7 @@
 import self::forest_cc;
 import std::data::uf::cc::core;
 
-fn inc_cong(c: CCCong) → ProofEdge { MkProofEdge(c.a, c.b, 2, c.a, c.b, 0) }
+fn inc_cong(c: CCCong) → ProofEdge { ProofEdge::mk(c.a, c.b, 2, c.a, c.b, 0) }
 
 // Applications may refer only to previously interned children.
 fn inc_nodes(ns: List<HGNode>, u: IncrementalCC<ProofEdge>) → Option<IncrementalCC<ProofEdge>> {
@@ -24,7 +24,7 @@ fn inc_given(u: IncrementalCC<ProofEdge>, h: HGEq, i: Nat) → Option<Incrementa
     let f := u.forest.current.forest;
     match both(uf_inside(f, h.lhs), uf_inside(f, h.rhs)) {
         false => None,
-        true => Some(cc_union(u, h.lhs, h.rhs, MkProofEdge(h.lhs, h.rhs, 1, i, 0, 0))),
+        true => Some(cc_union(u, h.lhs, h.rhs, ProofEdge::mk(h.lhs, h.rhs, 1, i, 0, 0))),
     }
 }
 
@@ -47,14 +47,14 @@ fn incremental(g: CCGraph) → Option<IncrementalCC<ProofEdge>> {
 
 fn inc_violated(f: UnionFind, d: HGNeq) → Bool { uf_connected(f, d.lhs, d.rhs) }
 
-fn inc_clash(neqs: List<HGNeq>, f: BacktrackUnionFind<ProofEdge>) → Option<UfConflict<ProofEdge, HGNeq>> { Option::map(find(neqs, inc_violated(f.current.forest)), |d: HGNeq| MkUfConflict(MkUfEdge(d.lhs, d.rhs, d), uf_path(buf_proof(f.current, d.lhs), d.lhs, d.rhs, Nil))) }
+fn inc_clash(neqs: List<HGNeq>, f: BacktrackUnionFind<ProofEdge>) → Option<UfConflict<ProofEdge, HGNeq>> { Option::map(find(neqs, inc_violated(f.current.forest)), |d: HGNeq| UfConflict::mk(UfEdge::mk(d.lhs, d.rhs, d), uf_path(buf_proof(f.current, d.lhs), d.lhs, d.rhs, Nil))) }
 
 // The caller supplies the handle of the temporary assumption. Keep the
 // existing proof indices stable when extending the snapshot for replay.
 fn inc_assume(g: CCGraph, u: IncrementalCC<ProofEdge>, e: HGEq) → Option<Pair<CCGraph, IncrementalCC<ProofEdge>>> {
     match inc_given(cc_checkpoint(u), e, len(g.eqs)) {
         None => None,
-        Some(v) => Some(MkPair(g with { eqs = append(g.eqs, [e]) }, cc_close(v, inc_cong))),
+        Some(v) => Some((g with { eqs = append(g.eqs, [e]) }, cc_close(v, inc_cong))),
     }
 }
 

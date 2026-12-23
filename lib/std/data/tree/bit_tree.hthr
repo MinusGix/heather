@@ -5,7 +5,7 @@ struct BitTree {
     leaves: List<BitWord(64)>,
 }
 
-fn bt_pack(ws: List<BitWord(64)>) → BitTree { MkBitTree(MkBitWord<64>(|i: Nat| list_any_bit(range(64), bit_at(64, word_at(ws, i)))), ws) }
+fn bt_pack(ws: List<BitWord(64)>) → BitTree { BitTree::mk(BitWord::mk<64>(|i: Nat| list_any_bit(range(64), bit_at(64, word_at(ws, i)))), ws) }
 
 fn bt_empty → BitTree { bt_pack(Nil) }
 

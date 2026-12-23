@@ -9,7 +9,7 @@ theorem bv_next_even(q: Nat): (q + q) + 1 == Succ((q + q) + 0) = by omega;
 
 theorem bv_next_odd(q: Nat): (Succ(q) + Succ(q)) + 0 == Succ((q + q) + 1) = by omega;
 
-theorem bv_digit_step(q: Nat, b: Bool): BitVec::advance_digit(MkPair(q, b)).fst + BitVec::advance_digit(MkPair(q, b)).fst + of_bit(BitVec::advance_digit(MkPair(q, b)).snd) == Succ(q + q + of_bit(b)) {
+theorem bv_digit_step(q: Nat, b: Bool): BitVec::advance_digit((q, b)).fst + BitVec::advance_digit((q, b)).fst + of_bit(BitVec::advance_digit((q, b)).snd) == Succ(q + q + of_bit(b)) {
     match b {
         false => bv_next_even(q),
         true => bv_next_odd(q)
@@ -18,7 +18,7 @@ theorem bv_digit_step(q: Nat, b: Bool): BitVec::advance_digit(MkPair(q, b)).fst 
 
 theorem bv_digit_pair(p: Pair<Nat, Bool>): BitVec::advance_digit(p).fst + BitVec::advance_digit(p).fst + of_bit(BitVec::advance_digit(p).snd) == Succ(p.fst + p.fst + of_bit(p.snd)) {
     match p {
-        MkPair(q, b) => bv_digit_step(q, b)
+        (q, b) => bv_digit_step(q, b)
     }
 }
 
@@ -149,7 +149,7 @@ namespace BitVec {
 
     theorem ne_of_eq_bit(n: Nat, a, b: BitVec(n), h: eq_bit(a, b) == false): ¬(a == b) { |e: a == b| ne_of_same(toNat(a), toNat(b), h, map_eq(|x: BitVec(n)| toNat(x), a, b, e)) }
 
-    inst fn eq_decide(implicit n: Nat, implicit x: BitVec(n), implicit y: BitVec(n)) → Decide::<x == y> { MkDecide(dec_of_reflects(eq_bit(x, y), MkAnd(eq_of_eq_bit(n, x, y), ne_of_eq_bit(n, x, y))), eq_bit(x, y), MkAnd(eq_of_eq_bit(n, x, y), ne_of_eq_bit(n, x, y))) }
+    inst fn eq_decide(implicit n: Nat, implicit x: BitVec(n), implicit y: BitVec(n)) → Decide::<x == y> { Decide::mk(dec_of_reflects(eq_bit(x, y), ⟨eq_of_eq_bit(n, x, y), ne_of_eq_bit(n, x, y)⟩), eq_bit(x, y), ⟨eq_of_eq_bit(n, x, y), ne_of_eq_bit(n, x, y)⟩) }
 }
 
 // Reduction modulo the width is precisely the equivalence induced by ofNat.

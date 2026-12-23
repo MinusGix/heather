@@ -122,7 +122,7 @@ namespace Head {
         let plain = withRex(h, bv(0, 8));
         {
             let legacySeg: Seg → Head = |s| if Dialect::is64Bit(d) && (! d.allSegments) { plain } else { plain with { seg = Some(s) } };
-            if Dialect::is64Bit(d) && beq(Bits::field(c, 4, 4), 4) { Some(withRex(h, c)) } else { List::lookup(c, [MkPair(bv(0xF0, 8), plain with { lock = true }), MkPair(bv(0xF2, 8), plain with { rep = Rep::repne }), MkPair(bv(0xF3, 8), plain with { rep = Rep::rep }), MkPair(bv(0x66, 8), plain with { prefix66 = true }), MkPair(bv(0x67, 8), plain with { prefix67 = true }), MkPair(bv(0x64, 8), plain with { seg = Some(Seg::fs) }), MkPair(bv(0x65, 8), plain with { seg = Some(Seg::gs) }), MkPair(bv(0x26, 8), legacySeg(Seg::es)), MkPair(bv(0x2E, 8), legacySeg(Seg::cs)), MkPair(bv(0x36, 8), legacySeg(Seg::ss)), MkPair(bv(0x3E, 8), legacySeg(Seg::ds) with { prefix3E = true })]) }
+            if Dialect::is64Bit(d) && beq(Bits::field(c, 4, 4), 4) { Some(withRex(h, c)) } else { List::lookup(c, [(bv(0xF0, 8), plain with { lock = true }), (bv(0xF2, 8), plain with { rep = Rep::repne }), (bv(0xF3, 8), plain with { rep = Rep::rep }), (bv(0x66, 8), plain with { prefix66 = true }), (bv(0x67, 8), plain with { prefix67 = true }), (bv(0x64, 8), plain with { seg = Some(Seg::fs) }), (bv(0x65, 8), plain with { seg = Some(Seg::gs) }), (bv(0x26, 8), legacySeg(Seg::es)), (bv(0x2E, 8), legacySeg(Seg::cs)), (bv(0x36, 8), legacySeg(Seg::ss)), (bv(0x3E, 8), legacySeg(Seg::ds) with { prefix3E = true })]) }
         }
     }
 

@@ -19,7 +19,7 @@ fn io_data_end(base, size: Nat) → Nat { base + size }
 
 fn DataAt(perms: BitVec(64) → MemPerm, low: BitVec(64), size: Nat) → Sort { (i: Nat) → i < size → perms(advance_rip(low, i)) == Perm::data() }
 
-fn X86Profile::io(base, size: Nat) → X86Profile { MkX86Profile(|perms: BitVec(64) → MemPerm| DataAt(perms, io_data_low(base), size)) }
+fn X86Profile::io(base, size: Nat) → X86Profile { X86Profile::mk(|perms: BitVec(64) → MemPerm| DataAt(perms, io_data_low(base), size)) }
 
 // The profile's ELF: `static_elf64_header` with its entry at 0x400120, past a
 // third and a fourth program header. The third is a PT_LOAD of the RW
@@ -87,7 +87,7 @@ theorem io_relies(start, base, size: Nat, within: ImageFits(base, size), file: L
     }
 }
 
-fn X86Memory::io_load(start, base, size: Nat, within: ImageFits(base, size), file: List<BitVec(8)>) → X86Memory(X86Profile::io(base, size)) { MkX86Memory(|a: BitVec(64)| io_cell(start, base, file, BitVec::toNat(a)), io_perms(start, base, size, file), io_relies(start, base, size, within, file)) }
+fn X86Memory::io_load(start, base, size: Nat, within: ImageFits(base, size), file: List<BitVec(8)>) → X86Memory(X86Profile::io(base, size)) { X86Memory::mk(|a: BitVec(64)| io_cell(start, base, file, BitVec::toNat(a)), io_perms(start, base, size, file), io_relies(start, base, size, within, file)) }
 
 fn X86Memory::LoadedFrom(start: Nat, x: X86Profile, base, size: Nat, m: X86Memory(x), file: List<BitVec(8)>) → Sort { (a: BitVec(64)) → BitVec::toNat(a) < io_data_end(base, size) → And::<m.cells(a) == io_cell(start, base, file, BitVec::toNat(a)), m.perms(a) == io_perm(start, base, size, len(file), BitVec::toNat(a))> }
 
@@ -98,7 +98,7 @@ struct StackPlaced(base, size, top, depth: Nat) {
 
 fn io_stack_low(top, depth: Nat) → BitVec(64) { BitVec::ofNat(sub(top, depth)) }
 
-fn X86Profile::process(base, size, top, depth: Nat) → X86Profile { MkX86Profile(|perms: BitVec(64) → MemPerm| And<X86Profile::io(base, size).relies(perms), DataAt(perms, io_stack_low(top, depth), depth)>) }
+fn X86Profile::process(base, size, top, depth: Nat) → X86Profile { X86Profile::mk(|perms: BitVec(64) → MemPerm| And<X86Profile::io(base, size).relies(perms), DataAt(perms, io_stack_low(top, depth), depth)>) }
 
 fn process_perm(start, base, size, length, top, depth, n: Nat) → MemPerm { Bool::select(leb(sub(top, depth), n), Bool::select(leb(Succ(n), top), Perm::data(), Perm::none()), io_perm(start, base, size, length, n)) }
 
@@ -108,7 +108,7 @@ theorem process_perm_below(start, base, size, length, top, depth, n: Nat, below:
 
 // The loader relation depends only on observations below the end of data.
 // In particular an additional stack mapping above this range is harmless.
-theorem loaded_from_observations(start: Nat, x: X86Profile, base, size: Nat, m: X86Memory(x), file: List<BitVec(8)>, cells: (a: BitVec(64)) → m.cells(a) == io_cell(start, base, file, BitVec::toNat(a)), perms: (a: BitVec(64)) → BitVec::toNat(a) < io_data_end(base, size) → m.perms(a) == io_perm(start, base, size, len(file), BitVec::toNat(a))): X86Memory::LoadedFrom(start, x, base, size, m, file) { |a: BitVec(64), below: BitVec::toNat(a) < io_data_end(base, size)| MkAnd(cells(a), perms(a, below)) }
+theorem loaded_from_observations(start: Nat, x: X86Profile, base, size: Nat, m: X86Memory(x), file: List<BitVec(8)>, cells: (a: BitVec(64)) → m.cells(a) == io_cell(start, base, file, BitVec::toNat(a)), perms: (a: BitVec(64)) → BitVec::toNat(a) < io_data_end(base, size) → m.perms(a) == io_perm(start, base, size, len(file), BitVec::toNat(a))): X86Memory::LoadedFrom(start, x, base, size, m, file) { |a: BitVec(64), below: BitVec::toNat(a) < io_data_end(base, size)| And::mk(cells(a), perms(a, below)) }
 
 theorem trans_bound(a, b, c: Nat, h: a + b <= c): b + a <= c { le_cast(a + b, b + a, c, c, add_comm(a, b), Refl(), h) }
 
@@ -166,7 +166,7 @@ theorem X86Memory::loaded_code_byte(start: Nat, x: X86Profile, base, size: Nat, 
     let cell = chain(obs.left, chain(cong_fn(io_cell(start, base, file), offset), io_cell_in_file(start, base, file, i, byte, fits, found)));
     let perm = chain(obs.right, chain(cong_fn(io_perm(start, base, size, len(file)), offset), io_perm_in_file(start, base, size, len(file), i, fits, inside)));
     let code = chain(canonical, perm);
-    MkAnd(code, chain(X86Profile::read_at(x, m, a, io_code_read(X86Profile::perm(x, m, a), code)), cong_fn(Some<BitVec(8)>, cell)))
+    ⟨code, chain(X86Profile::read_at(x, m, a, io_code_read(X86Profile::perm(x, m, a), code)), cong_fn(Some<BitVec(8)>, cell))⟩
 }
 
 // Only address arithmetic is required from the platform. Byte contents,
@@ -187,7 +187,7 @@ theorem X86Memory::loaded_resident(start: Nat, x: X86Profile, base, size: Nat, m
             let head = chain(cong_fn(nth(file), flip(plus_zero_right(i))), found(0, b, Refl()));
             let obs = X86Memory::loaded_code_byte(start, x, base, size, m, file, loaded, fits, i, b, head, a, window.left, window.right.left);
             let tail = ih(advance_rip(a, 1), Succ(i), window.right.right.right, |j: Nat, c: BitVec(8), h: nth(rest, j) == Some(c)| chain(cong_fn(nth(file), flip(keep_eq(i, j, i + j, Refl()))), found(Succ(j), c, h)));
-            MkAnd(io_code_executable(X86Profile::perm(x, m, a), obs.left), MkAnd(obs.right, MkAnd(window.right.right.left, tail)))
+            ⟨io_code_executable(X86Profile::perm(x, m, a), obs.left), obs.right, window.right.right.left, tail⟩
         },
     }
 }

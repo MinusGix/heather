@@ -62,14 +62,14 @@ namespace EarlyRead {
 
     fn claimControl(x: EarlyRead, a: PAddr) → EarlyRead { x with { claimed = x.claimed || (Option::isNone(x.walks) && beq(Bits::toNat(x.la), a)) } }
 
-    fn forward(x: EarlyRead, stored: Bytes) → EarlyRead { x with { bytes = List::map(|y| MkPair(y.fst, Address::byteAfter(y.fst, y.snd, stored)), x.bytes) } }
+    fn forward(x: EarlyRead, stored: Bytes) → EarlyRead { x with { bytes = List::map(|y| (y.fst, Address::byteAfter(y.fst, y.snd, stored)), x.bytes) } }
 }
 
 namespace Bytes {
     fn from(a: PAddr, values: List<Byte>) → Bytes { List::zip(List::range'(a, List::length(values)), values) }
 
     // A byte that still holds what a walk wrote goes back to what the walk found.
-    fn unmark(bytes: Bytes, missed: List<ByteUpdate>) → Bytes { List::map(|y| MkPair(y.fst, List::foldl(|b, z| if beq(b, z.new) { z.old } else { b }, y.snd, List::filter(|z| beq(z.addr, y.fst), missed))), bytes) }
+    fn unmark(bytes: Bytes, missed: List<ByteUpdate>) → Bytes { List::map(|y| (y.fst, List::foldl(|b, z| if beq(b, z.new) { z.old } else { b }, y.snd, List::filter(|z| beq(z.addr, y.fst), missed))), bytes) }
 
     fn read(bytes: Bytes, code: Bool) → MemEvent {
         match code {
@@ -81,7 +81,7 @@ namespace Bytes {
 
 namespace Mmu {
     // Where bytes at `la` may be read.
-    fn sources(m: Mmu, isRam: PAddr → Bool, r: Paging, la: Bits(64)) → List<Pair<Option<WalkPair>, PAddr>> { append(List::map(|x| MkPair(Some(x.fst), x.snd), Mmu::targets(isRam, r, m, la)), if r.inGuest && isRam(Bits::toNat(la)) { [MkPair(None, Bits::toNat(la))] } else { Nil }) }
+    fn sources(m: Mmu, isRam: PAddr → Bool, r: Paging, la: Bits(64)) → List<Pair<Option<WalkPair>, PAddr>> { append(List::map(|x| (Some(x.fst), x.snd), Mmu::targets(isRam, r, m, la)), if r.inGuest && isRam(Bits::toNat(la)) { [(None, Bits::toNat(la))] } else { Nil }) }
 }
 
 namespace ReadAhead {
@@ -139,10 +139,10 @@ namespace ReadAhead {
     // The answer, and the access that it replaces. A fetch lists its last byte first.
     fn answer(x: ReadAhead, q: Req) → Option<Pair<Req::Ans(q), MemEvent>> {
         match q {
-            fetch(loc) => Option::map(|bytes| MkPair(Some(List::reverse(bytes)), MemEvent::fetch(loc, Some(List::reverse(bytes)))), oldest(x, true, List::reverse(loc))),
+            fetch(loc) => Option::map(|bytes| (Some(List::reverse(bytes)), MemEvent::fetch(loc, Some(List::reverse(bytes)))), oldest(x, true, List::reverse(loc))),
             load(loc) => Option::map(|bytes| {
                 let v = Bits::ofBytes(8 * List::length(loc), bytes);
-                MkPair(v, load(Loc::place(loc, v)))
+                (v, load(Loc::place(loc, v)))
             }, oldest(x, false, loc)),
             _ => None
         }
@@ -163,11 +163,11 @@ namespace ReadAhead {
 
     inductive Step(p: Profile, cpu: CpuModel, isRam: PAddr → Bool, r: Paging, waiting: Bits(64), acc: Access, m: Mmu, old: Option<ReadAhead>): MemEvent → Mmu → ReadAhead → Sort {
         // Look at an entry on the path of the waiting access.
-        watch(a: PAddr, level: PageLevel, e: PageEntry, next: Member<_>(MkPair(a, level), Mmu::entries(cpu, r, m, waiting, acc))): Step(p, cpu, isRam, r, waiting, acc, m, old, Tlb::read(false, List::range'(a, PageLevel::entryBytes(level)), e), m, see(a, PageEntry::trim(e, level), old)),
+        watch(a: PAddr, level: PageLevel, e: PageEntry, next: Member<_>((a, level), Mmu::entries(cpu, r, m, waiting, acc))): Step(p, cpu, isRam, r, waiting, acc, m, old, Tlb::read(false, List::range'(a, PageLevel::entryBytes(level)), e), m, see(a, PageEntry::trim(e, level), old)),
         // Walk for any address.
         fill(x: ReadAhead, e: MemEvent, m': Mmu, watching: old == Some(x), fill: Mmu::Fill(p, cpu, r, m, e, m')): Step(p, cpu, isRam, r, waiting, acc, m, old, e, m', note(x, e)),
         // Set a dirty flag in the second table for the waiting access.
         dirty(x: ReadAhead, e: MemEvent, m': Mmu, watching: old == Some(x), marked: Mmu::SetDirty(p, cpu, r, m, Lookup::linear(waiting, acc), true, e, m')): Step(p, cpu, isRam, r, waiting, acc, m, old, e, m', note(x, e)),
-        read(x: ReadAhead, w: Option<WalkPair>, la: Bits(64), a: PAddr, values: List<Byte>, missed: Nat, code: Bool, watching: old == Some(x), target: Member<_>(MkPair(w, a), Mmu::sources(m, isRam, r, la)), inPage: ((! List::isEmpty(values)) && ble((Bits::toNat(la) % Address::pageBytes) + List::length(values), Address::pageBytes)) == true): Step(p, cpu, isRam, r, waiting, acc, m, old, Bytes::read(Bytes::from(a, values), code), m, push(x, EarlyRead(walks = w, la = la, user = false, claimed = false, code = code, bytes = Bytes::from(a, values)), missed))
+        read(x: ReadAhead, w: Option<WalkPair>, la: Bits(64), a: PAddr, values: List<Byte>, missed: Nat, code: Bool, watching: old == Some(x), target: Member<_>((w, a), Mmu::sources(m, isRam, r, la)), inPage: ((! List::isEmpty(values)) && ble((Bits::toNat(la) % Address::pageBytes) + List::length(values), Address::pageBytes)) == true): Step(p, cpu, isRam, r, waiting, acc, m, old, Bytes::read(Bytes::from(a, values), code), m, push(x, EarlyRead(walks = w, la = la, user = false, claimed = false, code = code, bytes = Bytes::from(a, values)), missed))
     }
 }

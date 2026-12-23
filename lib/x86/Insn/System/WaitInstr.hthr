@@ -145,14 +145,14 @@ namespace WaitInstr {
             mwait => {
                 <- requireMonitor;
                 Sem::when(! (<- skippedByHost), {
-                    let options <- waitOptions([MkPair(0, Feature::maskedWake), MkPair(2, Feature::monitorlessWait)]);
+                    let options <- waitOptions([(0, Feature::maskedWake), (2, Feature::monitorlessWait)]);
                     <- Fault::gpIf((! WaitOptions::monitorless(options)) && (! CpuModel::has((<- Sem::cpu), Feature::monitor)));
                     <- maySkipDebug;
                     untimedWait(options)
                 })
             },
             mwaitx => {
-                let options <- waitOptions([MkPair(0, Feature::maskedWake), MkPair(1, Feature::monitorx)]);
+                let options <- waitOptions([(0, Feature::maskedWake), (1, Feature::monitorx)]);
                 <- maySkipDebug;
                 Sem::when((! WaitOptions::timed(options)) || beq((<- ReadWrite::readGpr(Size::b32, Gpr::rbx)), bv(0, 32)), untimedWait(options))
             },

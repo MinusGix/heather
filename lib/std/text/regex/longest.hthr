@@ -34,8 +34,8 @@ theorem Dfa::next_best_rej<S>(d: Dfa<S>, s: S, c, n, best: Nat, ha: d.accept(d.s
 
 theorem Dfa::update_bound(b: Bool, n, best: Nat, le: best <= Succ(n)): And::<best <= choose(b, Succ(Succ(n)), best), choose(b, Succ(Succ(n)), best) <= Succ(Succ(n))> {
     match b {
-        true => MkAnd(le_succ_r(best, Succ(n), le), le_refl(Succ(Succ(n)))),
-        false => MkAnd(le_refl(best), le_succ_r(best, Succ(n), le)),
+        true => ⟨le_succ_r(best, Succ(n), le), le_refl(Succ(Succ(n)))⟩,
+        false => ⟨le_refl(best), le_succ_r(best, Succ(n), le)⟩,
     }
 }
 
@@ -124,13 +124,13 @@ theorem Dfa::longest_names<S>(d: Dfa<S>, w: List<Nat>, s: S, n, best: Nat): Dfa:
                 Inr(ex) => {
                     let j = ex.witness;
                     let p = ex.proof;
-                    Inr(MkExists(Succ(j), MkAnd(nat_lift_le(0, j, nonneg(j)), MkAnd(nat_lift_le(j, len(t), p.right.left), MkAnd(Dfa::name_step(ans, n, j, p.right.right.left), p.right.right.right)))))
+                    Inr(⟨Succ(j), nat_lift_le(0, j, nonneg(j)), nat_lift_le(j, len(t), p.right.left), Dfa::name_step(ans, n, j, p.right.right.left), p.right.right.right⟩)
                 },
                 Inl(e) => match Dfa::accept_cases(d.accept(u)) {
                     Inl(ha) => {
                         let a = Dfa::next_best_acc(d, s, c, n, best, ha);
                         let h = trans(Dfa::run_from(d, u, take(t, 0)), d.accept(u), true, Dfa::empty_prefix(d, u, t), ha);
-                        Inr(MkExists(1, MkAnd(le_refl(1), MkAnd(nat_lift_le(0, len(t), nonneg(len(t))), MkAnd(Dfa::name_one(ans, b, n, e, a), h)))))
+                        Inr(⟨1, le_refl(1), nat_lift_le(0, len(t), nonneg(len(t))), Dfa::name_one(ans, b, n, e, a), h⟩)
                     },
                     Inr(hr) => Inl(trans(ans, b, best, e, Dfa::next_best_rej(d, s, c, n, best, hr))),
                 },
@@ -151,13 +151,13 @@ theorem Dfa::longest_sound<S>(d: Dfa<S>, w: List<Nat>, k: Nat, e: Dfa::longest(d
         Inr(ex) => {
             let p = ex.proof.right;
             let eq = Dfa::decode(ans, ex.witness, k, p.right.left, e);
-            J(|i: Nat, h: ex.witness == i| And::<i <= len(w), Dfa::run(d, take(w, i)) == true>, MkAnd(p.left, p.right.right), eq)
+            J(|i: Nat, h: ex.witness == i| And::<i <= len(w), Dfa::run(d, take(w, i)) == true>, ⟨p.left, p.right.right⟩, eq)
         },
         Inl(same) => match Dfa::accept_cases(d.accept(d.start)) {
             Inl(ha) => {
                 let eq = Dfa::decode(ans, 0, k, trans(ans, init, 1, same, Dfa::init_acc(d, ha)), e);
                 let a = trans(Dfa::run(d, take(w, 0)), d.accept(d.start), true, Dfa::empty_prefix(d, d.start, w), ha);
-                J(|i: Nat, h: 0 == i| And::<i <= len(w), Dfa::run(d, take(w, i)) == true>, MkAnd(nonneg(len(w)), a), eq)
+                J(|i: Nat, h: 0 == i| And::<i <= len(w), Dfa::run(d, take(w, i)) == true>, ⟨nonneg(len(w)), a⟩, eq)
             },
             Inr(hr) => false_elim(Dfa::not_none(ans, k, trans(ans, init, 0, same, Dfa::init_rej(d, hr)), e)),
         },

@@ -15,7 +15,7 @@ struct SpanCopy<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M, dst,
 fn moved_pointers(sh: List<Pointer>, dst, src: Loc, n: Nat) → List<Pointer> {
     match sh {
         Nil => Nil,
-        Cons(e, t) with (ih) => Bool::select(Pointer::within(e, src.block, src.offset, n), Cons(MkPointer(dst.block, dst.offset + sub(e.at, src.offset), e.target), ih), ih),
+        Cons(e, t) with (ih) => Bool::select(Pointer::within(e, src.block, src.offset, n), Cons(Pointer::mk(dst.block, dst.offset + sub(e.at, src.offset), e.target), ih), ih),
     }
 }
 

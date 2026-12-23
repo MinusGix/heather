@@ -12,7 +12,7 @@ struct Char {
     valid: Scalar(code),
 }
 fn ofNat(code: Nat, p: Scalar(code)) -> Char {
-    MkChar(code, p)
+    Char::mk(code, p)
 }
 namespace Char {
     fn toNat(c: Char) -> Nat {

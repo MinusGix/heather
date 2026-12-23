@@ -242,7 +242,7 @@ record LvtEntry {
 
 namespace LvtEntry {
     fn toBits(e: LvtEntry) → Bits(64) {
-        let switches = Bits::ofFlags(64, [MkPair(13, e.activeLow), MkPair(15, e.levelSensed), MkPair(16, e.masked)]);
+        let switches = Bits::ofFlags(64, [(13, e.activeLow), (15, e.levelSensed), (16, e.masked)]);
         Bits::splice(Bits::splice(switches, 0, e.vector), 8, DeliveryMode::toBits(e.mode))
     }
 

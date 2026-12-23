@@ -81,7 +81,7 @@ namespace Steady {
 
     theorem address(a: Address): Steady(Act::address(a)) {
         have offset: Steady(Act::offset(a)) = match a {
-            MkAddress(seg, o, disp, size) => match size {
+            Address::mk(seg, o, disp, size) => match size {
                 b64 => bind(Act::origin(o), |x| Act::pure(Act::moved(x, disp)), origin(o), |x| pure(Act::moved(x, disp))),
                 _ => never(bv(0, 64))
             }
@@ -159,7 +159,7 @@ namespace Steady {
 
     theorem offset(a: Address): Steady(Act::offset(a)) {
         match a {
-            MkAddress(seg, o, disp, size) => match size {
+            Address::mk(seg, o, disp, size) => match size {
                 b64 => bind(Act::origin(o), |x| Act::pure(Act::moved(x, disp)), origin(o), |x| pure(Act::moved(x, disp))),
                 _ => never(bv(0, 64))
             }

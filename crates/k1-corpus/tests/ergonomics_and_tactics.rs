@@ -38,7 +38,7 @@ fn records() {
         fn point(y: Nat) -> Point { Point { x: 1, y } }
         fn nest -> A::Foo { A::Foo::mk(Box { val: Point { y: 2, x: 3 } }) }
         theorem deflt: nest.p.val.z == 3 = Refl();
-        theorem old: point(2) == MkPoint(1,2,1) = Refl();
+        theorem old: point(2) == Point::mk(1,2,1) = Refl();
         theorem generic: Box<Nat> { val: 3 }.val == Box::mk(3).val = Refl();
         theorem update: (point(2) with { y = 4 }).y == 4 = Refl();
     "#,

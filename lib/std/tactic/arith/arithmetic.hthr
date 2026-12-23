@@ -17,10 +17,10 @@ fn times(a, b: Nat) → Nat {
 
 fn engine_divmod(n, d: Nat) → Pair<Nat, Nat> {
     match n {
-        Zero => MkPair(0, 0),
+        Zero => (0, 0),
         Succ(k) with (ih) => {
             let r := Succ(ih.snd);
-            choose(same(r, d), MkPair(Succ(ih.fst), 0), MkPair(ih.fst, r))
+            choose(same(r, d), (Succ(ih.fst), 0), (ih.fst, r))
         }
     }
 }

@@ -82,7 +82,7 @@ namespace Platform {
         }
     }
 
-    fn targets({ n: Nat }, cfg: Config(n), m: ApicMessage) → List<Pair<Fin(n), ApicSignal>> { List::map(|i| MkPair(i, m.signal), List::filter(|i| Destination::includes(CpuModel::apicId(cfg.cpu(i)), m.dest), List::finRange(n))) }
+    fn targets({ n: Nat }, cfg: Config(n), m: ApicMessage) → List<Pair<Fin(n), ApicSignal>> { List::map(|i| (i, m.signal), List::filter(|i| Destination::includes(CpuModel::apicId(cfg.cpu(i)), m.dest), List::finRange(n))) }
 
     fn post({ n: Nat }, s: Platform(n), signals: List<Pair<Fin(n), ApicSignal>>) → Platform(n) { s with { inFlight = append(s.inFlight, signals) } }
 

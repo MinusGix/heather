@@ -57,7 +57,7 @@ namespace Tlb {
     // The entries that a walk for `la` may read next, with their levels.
     fn entries(t: Tlb, r: Paging, la: Bits(64)) → List<Pair<PAddr, PageLevel>> {
         List::filterMap(|w| match w.result {
-            table(table) => Some(MkPair(Walk::entryAddress(w, table, la), w.level)),
+            table(table) => Some((Walk::entryAddress(w, table, la), w.level)),
             _ => None
         }, lookup(t, r, la))
     }
@@ -65,7 +65,7 @@ namespace Tlb {
     // Finished walks for `la`, and the cacheable addresses to which they lead.
     fn targets(t: Tlb, r: Paging, la: Bits(64)) → List<Pair<Walk, PAddr>> {
         List::filterMap(|w| match w.result {
-            page(page) => if w.permissions.accessed && page.writeBack { Some(MkPair(w, Walk::target(w, page, la))) } else { None },
+            page(page) => if w.permissions.accessed && page.writeBack { Some((w, Walk::target(w, page, la))) } else { None },
             _ => None
         }, lookup(t, r, la))
     }

@@ -98,7 +98,7 @@ namespace Holding {
             fetchRewritten(_, _, _) => h,
             fetchUnsettled(_, _, _) => h,
             prefetch(a) => {
-                let below = List::map(|k| MkPair(a - 1 - k, Table::get(Memory::view(m, i), a - 1 - k)), List::range(a % 8));
+                let below = List::map(|k| (a - 1 - k, Table::get(Memory::view(m, i), a - 1 - k)), List::range(a % 8));
                 let streamed = Memory::unsettled(m, i, [a]);
                 others_copies(h, i, other, Cons(Prefetched(addr = a, val = Table::get(Memory::codeView(m, i), a), below = below, rewritten = streamed, missed = false, streamed = streamed), Table::get(m.prefetched, i)))
             },

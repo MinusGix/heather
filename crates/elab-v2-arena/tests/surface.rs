@@ -53,7 +53,7 @@ fn defaults_capture_only_the_declaration_prefix() {
         theorem generic(x: Nat): N::same<Nat>(x) = x { Refl() }
         theorem capture(x: Nat): N::apply(x) = x { Refl() }
         fn reference -> Nat -> Nat -> Nat -> Nat { N::pick }
-        fn boxed -> Box() { MkBox(7) }
+        fn boxed -> Box() { Box::mk(7) }
         theorem use_get: get() = get(1) { Refl() }
     ",
     )
@@ -78,8 +78,8 @@ fn fields_and_methods() {
                 fn read(b: Box, n: Nat := 1) -> Nat { b.get(n) }
             }
         }
-        theorem read: N::MkBox(|n| n).read() = 1 { Refl() }
-        theorem named: N::MkBox(|n| n).read(n := 2) = 2 { Refl() }
+        theorem read: N::Box::mk(|n| n).read() = 1 { Refl() }
+        theorem named: N::Box::mk(|n| n).read(n := 2) = 2 { Refl() }
         inductive Option<A> { None, Some(v: A) }
         namespace Option {
             fn fallback<A>(o: Option<A>, e: A) → A {
@@ -101,16 +101,16 @@ fn named_fields_follow_the_uniform_prefix() {
         inductive Data<A> { Build(left: A, right: Nat) }
         struct Row<A> { value: A, proof: value = value }
         fn data() -> Data<Nat> { Build(right := 2, left := 1) }
-        fn row() -> Row<Nat> { MkRow(proof := Refl(), value := 2) }
+        fn row() -> Row<Nat> { Row::mk(proof := Refl(), value := 2) }
         fn legacy() -> Row<Nat> { Row(proof := Refl(), value := 2) }
         struct D(A: Sort) { x: A }
         fn typed -> D(A := Nat) { D(x := 1) }
-        fn explicit -> D(Nat) { MkD(x := 1, A := Nat) }
+        fn explicit -> D(Nat) { D::mk(x := 1, A := Nat) }
     ",
     )
     .unwrap();
     for args in ["x := 1, x := 2", "x := 1, y := 2", "A := Unit, x := 1", "0, x := 2"] {
-        assert!(extend(&mut module, &format!("fn bad -> D(Nat) {{ MkD({args}) }}")).is_err());
+        assert!(extend(&mut module, &format!("fn bad -> D(Nat) {{ D::mk({args}) }}")).is_err());
     }
 }
 
@@ -194,7 +194,7 @@ fn failed_default_leaves_checked_prefix_and_restores_namespace() {
         "
         fn seed -> Nat { 9 }
         namespace N { struct Bad(n: Nat := seed) { value: Nat } }
-        fn item -> N::Bad() { N::MkBad(n := 7, value := 0) }
+        fn item -> N::Bad() { N::Bad::mk(n := 7, value := 0) }
     ",
     )
     .unwrap();

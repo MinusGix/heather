@@ -28,6 +28,6 @@ class Multiply(A: Sort) {
     times: A -> A -> A,
 }
 inst fn bool_mul -> Multiply(Bool) {
-    MkMultiply(product)
+    Multiply::mk(product)
 }
 designation * := Multiply::times;

@@ -9,7 +9,7 @@ inductive Outcome<S, E> {
     Overflow(unchanged: E),
 }
 fn empty<A>(capacity: Nat) -> BoundedList<A> {
-    MkBoundedList(capacity, Nil)
+    BoundedList::mk(capacity, Nil)
 }
 fn peek<A>(xs: BoundedList<A>) -> Outcome<A, BoundedList<A>> {
     match xs.contents {
@@ -20,6 +20,6 @@ fn peek<A>(xs: BoundedList<A>) -> Outcome<A, BoundedList<A>> {
 theorem peek_empty<A>(n: Nat): peek(empty<A>(n)) == Underflow(empty<A>(n)) {
     Refl()
 }
-theorem peek_head<A>(n: Nat, x: A, t: List<A>): peek(MkBoundedList(n, Cons(x, t))) == Success(x) {
+theorem peek_head<A>(n: Nat, x: A, t: List<A>): peek(BoundedList::mk(n, Cons(x, t))) == Success(x) {
     Refl()
 }

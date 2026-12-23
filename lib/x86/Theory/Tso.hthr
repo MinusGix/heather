@@ -36,8 +36,8 @@ namespace Tso {
     inductive Step<π>(inst eqπ: DecidableEq<π>, s: Tso<π>, i: Agent<π>): Option<TsoEvent> → Tso<π> → Sort {
         readMemory(a: Nat, free: unblocked(s, i) == true, unbuffered: List::lookup(a, Table::get(s.buffer, i)) == None): Step(s, i, Some(TsoEvent::read(a, s.mem(a))), s),
         readBuffer(a, v: Nat, free: unblocked(s, i) == true, newest: List::lookup(a, List::reverse(Table::get(s.buffer, i))) == Some(v)): Step(s, i, Some(TsoEvent::read(a, v)), s),
-        write(a, v: Nat): Step(s, i, Some(TsoEvent::write(a, v)), s with { buffer = Table::set(s.buffer, i, append(Table::get(s.buffer, i), [MkPair(a, v)])) }),
-        propagate(a, v: Nat, rest: List<Pair<Nat, Nat>>, free: unblocked(s, i) == true, oldest: Table::get(s.buffer, i) == Cons(MkPair(a, v), rest)): Step(s, i, None, s with { mem = |x| if beq(x, a) { v } else { s.mem(x) }, buffer = Table::set(s.buffer, i, rest) }),
+        write(a, v: Nat): Step(s, i, Some(TsoEvent::write(a, v)), s with { buffer = Table::set(s.buffer, i, append(Table::get(s.buffer, i), [(a, v)])) }),
+        propagate(a, v: Nat, rest: List<Pair<Nat, Nat>>, free: unblocked(s, i) == true, oldest: Table::get(s.buffer, i) == Cons((a, v), rest)): Step(s, i, None, s with { mem = |x| if beq(x, a) { v } else { s.mem(x) }, buffer = Table::set(s.buffer, i, rest) }),
         fence(empty: Table::get(s.buffer, i) == Nil): Step(s, i, Some(TsoEvent::fence), s),
         lock(free: s.owner == None): Step(s, i, Some(TsoEvent::lock), s with { owner = Some(i) }),
         unlock(held: s.owner == Some(i), empty: Table::get(s.buffer, i) == Nil): Step(s, i, Some(TsoEvent::unlock), s with { owner = None })
@@ -45,7 +45,7 @@ namespace Tso {
 
     fn lts<π>(inst eqπ: DecidableEq<π>, s: Tso<π>, y: Pair<Agent<π>, Option<TsoEvent>>) → Tso<π> → Sort {
         match y {
-            MkPair(i, e) => Step<_>(s, i, e)
+            (i, e) => Step<_>(s, i, e)
         }
     }
 }

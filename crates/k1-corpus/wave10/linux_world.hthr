@@ -4,7 +4,7 @@ struct Exchange {
     answer: WriteResult,
 }
 fn call(world: List<Exchange> -> Nat -> WriteResult, past: List<Exchange>, fd: Nat) -> List<Exchange> {
-    Cons(MkExchange(fd, world(past, fd)), past)
+    Cons(Exchange::mk(fd, world(past, fd)), past)
 }
 theorem history_step(w: List<Exchange> -> Nat -> WriteResult, xs: List<Exchange>, fd: Nat): len(call(w, xs, fd)) == Succ(len(xs)) = Refl();
-theorem world_start(w: List<Exchange> -> Nat -> WriteResult, fd: Nat): call(w, Nil, fd) == Cons(MkExchange(fd, w(Nil, fd)), Nil) = Refl();
+theorem world_start(w: List<Exchange> -> Nat -> WriteResult, fd: Nat): call(w, Nil, fd) == Cons(Exchange::mk(fd, w(Nil, fd)), Nil) = Refl();

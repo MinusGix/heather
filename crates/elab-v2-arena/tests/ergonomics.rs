@@ -117,7 +117,7 @@ fn local_and_dictionary_bind() {
     replay(&mut Module::default(), "
         fn local(bind: Nat -> (Nat -> Nat) -> Nat) -> Nat { let x <- 1; x }
         class Bind(A: Sort) { seq: A -> (A -> A) -> A }
-        inst fn natBind -> Bind(Nat) { MkBind(|x: Nat, k: Nat -> Nat| k(x)) }
+        inst fn natBind -> Bind(Nat) { Bind::mk(|x: Nat, k: Nat -> Nat| k(x)) }
         fn test -> Nat { let x <- 2; x }
         theorem ok: test == 2 = Refl();
     ");

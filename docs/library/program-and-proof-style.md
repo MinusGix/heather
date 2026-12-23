@@ -160,15 +160,16 @@ convergence of a program is `Converges`.
 ([[qualified-recursive-call]]).
 
 **A constructor is `Type::mk` or `Type { … }`.** Write `SquashOut::mk(x)` or
-`SquashOut { out: x }`, not `MkSquashOut(x)`. Both work for any struct today
-([[constructors-without-mk]]).
+`SquashOut { out: x }`. An inductive type with one constructor calls it `mk` too,
+unless another word says more.
 
 **Use the literal where there is one.** `[a, b]` for a closed list, and
 `state with { rip = next }` for a record that differs from another in some
-fields. Pairs, conjunctions and witnesses have no literal in K1
-([[k1-anonymous-constructor-literals]]), so `MkPair(a, b)` is right for now. A
-record equals its fields put back together, so `MkPair(p.fst, p.snd) == p` is
-`Refl()` and needs no `match`.
+fields. A pair is `(a, b)`. `⟨p, q⟩` builds a proof of `P ∧ Q` or `P ↔ Q`, and
+`⟨x, h⟩` one of `∃ x, P(x)`. A bracket in last place is left out: `⟨x, p, q⟩`, not
+`⟨x, ⟨p, q⟩⟩`. `⟨…⟩` needs an expected type. Where there is none, write
+`And::mk(p, q)`. A record equals its fields put back together, so
+`(p.fst, p.snd) == p` is `Refl()` and needs no `match`.
 
 **Transport with `rw`.** `by rw(h)` and `by rw_then(-h, p)` say what
 `J(|y, _| …, p, h)` says without the motive. For now, keep the `J` in a
@@ -211,7 +212,6 @@ to do; they close as the code is fixed, and this section shrinks with them.
   written-out matches, the interaction-tree forms.
 - [[list-literal-left-of-append]]: `[x] ++ ys` has no carrier.
 - [[qualified-recursive-call]]: a function can't call itself by its full name.
-- [[k1-anonymous-constructor-literals]]: `MkPair`, `MkAnd` and `MkExists` have
-  no literal.
+- [[k1-anonymous-constructor-literals]]: `(a, b, c)` doesn't work yet.
 - [[unknown-tactic-reported-as-fuel]]: a file's first tactic can fail because of
   what was loaded before it.

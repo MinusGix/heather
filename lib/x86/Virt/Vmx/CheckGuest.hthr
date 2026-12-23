@@ -52,45 +52,45 @@ namespace Vmcs {
 
     fn registerRules(v: Vmcs, c: CpuModel) → EntryRules {
         let long = Vmcs::has(v, VmxControl::guest64);
-        [MkPair(true, [Vmcs::controlRegsValid(v, c, Vmcs::checkedInCr0(v), Vmcs::guestCr0, Vmcs::guestCr3, Vmcs::guestCr4), List::all([Vmcs::guestSysenterEsp, Vmcs::guestSysenterEip, Vmcs::guestGdtrBase, Vmcs::guestIdtrBase], Vmcs::canonical(v, c)), Vmcs::fits(v, 16, Vmcs::guestGdtrLimit), Vmcs::fits(v, 16, Vmcs::guestIdtrLimit), if long && SegmentFields::long(Vmcs::cs(v)) { evenAbove(v, c, Vmcs::guestRip) } else { Vmcs::fits(v, 32, Vmcs::guestRip) }, beq(Vmcs::get(v, Vmcs::guestRflags) & (BitVec::complement(bv(0x3F7FD5, 64))), bv(2, 64))]), MkPair(Vmcs::cr0(v).pg, [Vmcs::cr0(v).pe]), MkPair(long, [Vmcs::cr0(v).pg, Vmcs::cr4(v).pae]), MkPair(! long, [! Vmcs::cr4(v).pcide, ! Vmcs::cr4(v).fred]), MkPair(Vmcs::flags(v).vm, [! long, Vmcs::cr0(v).pe]), MkPair(Vmcs::injects(v, [EventKind::external]), [Vmcs::flags(v).ie]), MkPair(Vmcs::has(v, VmxControl::loadGuestCet), [evenAbove(v, c, Vmcs::guestSsp)])]
+        [(true, [Vmcs::controlRegsValid(v, c, Vmcs::checkedInCr0(v), Vmcs::guestCr0, Vmcs::guestCr3, Vmcs::guestCr4), List::all([Vmcs::guestSysenterEsp, Vmcs::guestSysenterEip, Vmcs::guestGdtrBase, Vmcs::guestIdtrBase], Vmcs::canonical(v, c)), Vmcs::fits(v, 16, Vmcs::guestGdtrLimit), Vmcs::fits(v, 16, Vmcs::guestIdtrLimit), if long && SegmentFields::long(Vmcs::cs(v)) { evenAbove(v, c, Vmcs::guestRip) } else { Vmcs::fits(v, 32, Vmcs::guestRip) }, beq(Vmcs::get(v, Vmcs::guestRflags) & (BitVec::complement(bv(0x3F7FD5, 64))), bv(2, 64))]), (Vmcs::cr0(v).pg, [Vmcs::cr0(v).pe]), (long, [Vmcs::cr0(v).pg, Vmcs::cr4(v).pae]), (! long, [! Vmcs::cr4(v).pcide, ! Vmcs::cr4(v).fred]), (Vmcs::flags(v).vm, [! long, Vmcs::cr0(v).pe]), (Vmcs::injects(v, [EventKind::external]), [Vmcs::flags(v).ie]), (Vmcs::has(v, VmxControl::loadGuestCet), [evenAbove(v, c, Vmcs::guestSsp)])]
     }
 
     fn eferRules(v: Vmcs) → EntryRules {
         let efer = Efer::known(Vmcs::get(v, Vmcs::guestEfer));
-        [MkPair(Vmcs::has(v, VmxControl::loadGuestEfer), [beq(efer.lma, Vmcs::has(v, VmxControl::guest64)), (! Vmcs::cr0(v).pg) || beq(efer.lme, efer.lma)])]
+        [(Vmcs::has(v, VmxControl::loadGuestEfer), [beq(efer.lma, Vmcs::has(v, VmxControl::guest64)), (! Vmcs::cr0(v).pg) || beq(efer.lme, efer.lma)])]
     }
 
     fn systemSegmentRules(v: Vmcs, c: CpuModel) → EntryRules {
         let ldtr = Vmcs::segmentFields(v, Slot::ldtr);
         {
             let tr = Vmcs::segmentFields(v, Slot::tr);
-            append([MkPair(true, [SegmentFields::usable(tr), SegmentFields::isBusyTask32(tr) || (SegmentFields::isBusyTask16(tr) && (! Vmcs::has(v, VmxControl::guest64)))]), MkPair(SegmentFields::usable(ldtr), [SegmentFields::isLocalTable(ldtr)])], List::map(|s| MkPair(SegmentFields::usable(s), [! SegmentFields::isLocal(s), CpuModel::canonical(c, s.base), SegmentFields::isSystem(s), SegmentFields::wellFormed(s)]), [ldtr, tr]))
+            append([(true, [SegmentFields::usable(tr), SegmentFields::isBusyTask32(tr) || (SegmentFields::isBusyTask16(tr) && (! Vmcs::has(v, VmxControl::guest64)))]), (SegmentFields::usable(ldtr), [SegmentFields::isLocalTable(ldtr)])], List::map(|s| (SegmentFields::usable(s), [! SegmentFields::isLocal(s), CpuModel::canonical(c, s.base), SegmentFields::isSystem(s), SegmentFields::wellFormed(s)]), [ldtr, tr]))
         }
     }
 
-    fn baseRules(v: Vmcs, c: CpuModel) → EntryRules { Cons(MkPair(true, Cons(Vmcs::fits(v, 32, Vmcs::guestBase(Slot::cs)), List::map(Vmcs::canonical(v, c), [Vmcs::guestBase(Slot::fs), Vmcs::guestBase(Slot::gs)]))), List::map(|k| MkPair(SegmentFields::usable(Vmcs::segmentFields(v, k)), [Vmcs::fits(v, 32, Vmcs::guestBase(k))]), [Slot::es, Slot::ss, Slot::ds])) }
+    fn baseRules(v: Vmcs, c: CpuModel) → EntryRules { Cons((true, Cons(Vmcs::fits(v, 32, Vmcs::guestBase(Slot::cs)), List::map(Vmcs::canonical(v, c), [Vmcs::guestBase(Slot::fs), Vmcs::guestBase(Slot::gs)]))), List::map(|k| (SegmentFields::usable(Vmcs::segmentFields(v, k)), [Vmcs::fits(v, 32, Vmcs::guestBase(k))]), [Slot::es, Slot::ss, Slot::ds])) }
 
-    fn dataRules(v: Vmcs, s: SegmentFields) → EntryRules { [MkPair(SegmentFields::usable(s), [SegmentFields::accessed(s), SegmentFields::readable(s), ! SegmentFields::isSystem(s), SegmentFields::wellFormed(s)]), MkPair(SegmentFields::usable(s) && (! Vmcs::has(v, VmxControl::unrestricted)) && ble(SegmentFields::type(s), 11), [ble(SegmentFields::rpl(s), SegmentFields::dpl(s))])] }
+    fn dataRules(v: Vmcs, s: SegmentFields) → EntryRules { [(SegmentFields::usable(s), [SegmentFields::accessed(s), SegmentFields::readable(s), ! SegmentFields::isSystem(s), SegmentFields::wellFormed(s)]), (SegmentFields::usable(s) && (! Vmcs::has(v, VmxControl::unrestricted)) && ble(SegmentFields::type(s), 11), [ble(SegmentFields::rpl(s), SegmentFields::dpl(s))])] }
 
     fn protectedRules(v: Vmcs) → EntryRules {
         let cs = Vmcs::cs(v);
         {
             let ss = Vmcs::ss(v);
-            append([MkPair(true, [SegmentFields::isWritableData(cs) || SegmentFields::isNonconformingCode(cs) || SegmentFields::isConformingCode(cs), ! SegmentFields::isSystem(cs), SegmentFields::wellFormed(cs)]), MkPair(SegmentFields::isWritableData(cs), [Vmcs::has(v, VmxControl::unrestricted), beq(SegmentFields::dpl(cs), 0), beq(SegmentFields::dpl(ss), 0)]), MkPair(SegmentFields::isNonconformingCode(cs), [beq(SegmentFields::dpl(cs), SegmentFields::dpl(ss))]), MkPair(SegmentFields::isConformingCode(cs), [ble(SegmentFields::dpl(cs), SegmentFields::dpl(ss))]), MkPair(Vmcs::has(v, VmxControl::guest64) && SegmentFields::long(cs), [! SegmentFields::big(cs)]), MkPair(SegmentFields::usable(ss), [SegmentFields::isWritableData(ss) || SegmentFields::isWritableDown(ss), ! SegmentFields::isSystem(ss), SegmentFields::wellFormed(ss)]), MkPair(! Vmcs::has(v, VmxControl::unrestricted), [beq(SegmentFields::rpl(ss), SegmentFields::rpl(cs)), beq(SegmentFields::dpl(ss), SegmentFields::rpl(ss))]), MkPair(! Vmcs::cr0(v).pe, [beq(SegmentFields::dpl(ss), 0)]), MkPair(Vmcs::cr4(v).fred && beq(SegmentFields::dpl(ss), 0), [SegmentFields::long(cs)]), MkPair(Vmcs::cr4(v).fred && bne(SegmentFields::dpl(ss), 0), [beq(SegmentFields::dpl(ss), 3), beq(Vmcs::flags(v).iopl, Segment::ring0), ! Vmcs::blockedBySti(v)])], List::flatMap(|k| dataRules(v, Vmcs::segmentFields(v, k)), [Slot::es, Slot::ds, Slot::fs, Slot::gs]))
+            append([(true, [SegmentFields::isWritableData(cs) || SegmentFields::isNonconformingCode(cs) || SegmentFields::isConformingCode(cs), ! SegmentFields::isSystem(cs), SegmentFields::wellFormed(cs)]), (SegmentFields::isWritableData(cs), [Vmcs::has(v, VmxControl::unrestricted), beq(SegmentFields::dpl(cs), 0), beq(SegmentFields::dpl(ss), 0)]), (SegmentFields::isNonconformingCode(cs), [beq(SegmentFields::dpl(cs), SegmentFields::dpl(ss))]), (SegmentFields::isConformingCode(cs), [ble(SegmentFields::dpl(cs), SegmentFields::dpl(ss))]), (Vmcs::has(v, VmxControl::guest64) && SegmentFields::long(cs), [! SegmentFields::big(cs)]), (SegmentFields::usable(ss), [SegmentFields::isWritableData(ss) || SegmentFields::isWritableDown(ss), ! SegmentFields::isSystem(ss), SegmentFields::wellFormed(ss)]), (! Vmcs::has(v, VmxControl::unrestricted), [beq(SegmentFields::rpl(ss), SegmentFields::rpl(cs)), beq(SegmentFields::dpl(ss), SegmentFields::rpl(ss))]), (! Vmcs::cr0(v).pe, [beq(SegmentFields::dpl(ss), 0)]), (Vmcs::cr4(v).fred && beq(SegmentFields::dpl(ss), 0), [SegmentFields::long(cs)]), (Vmcs::cr4(v).fred && bne(SegmentFields::dpl(ss), 0), [beq(SegmentFields::dpl(ss), 3), beq(Vmcs::flags(v).iopl, Segment::ring0), ! Vmcs::blockedBySti(v)])], List::flatMap(|k| dataRules(v, Vmcs::segmentFields(v, k)), [Slot::es, Slot::ds, Slot::fs, Slot::gs]))
         }
     }
 
-    fn segmentRules(v: Vmcs, c: CpuModel) → EntryRules { append(append(systemSegmentRules(v, c), baseRules(v, c)), if Vmcs::flags(v).vm { [MkPair(true, List::map(|s| SegmentFields::like8086(Vmcs::segmentFields(v, Vmcs::Slot_ofSeg(s))), Seg::all))] } else { protectedRules(v) }) }
+    fn segmentRules(v: Vmcs, c: CpuModel) → EntryRules { append(append(systemSegmentRules(v, c), baseRules(v, c)), if Vmcs::flags(v).vm { [(true, List::map(|s| SegmentFields::like8086(Vmcs::segmentFields(v, Vmcs::Slot_ofSeg(s))), Seg::all))] } else { protectedRules(v) }) }
 
     fn activityRules(v: Vmcs, c: CpuModel) → EntryRules {
         let injecting = EventWord::valid(Vmcs::injected(v));
         {
             let urgent = Vmcs::injects(v, [EventKind::nmi]) || Vmcs::injectsException(v, VectorOf::machineCheck);
-            [MkPair(true, [VmxSupport::hasActivity(c.vmx, Bits::toNat(Vmcs::get(v, Vmcs::activityState)))]), MkPair(! Vmcs::inState(v, ActivityState::active), [! Vmcs::blockedBySti(v), ! Vmcs::blockedByMovSs(v)]), MkPair(Vmcs::inState(v, ActivityState::halted), [beq(SegmentFields::dpl(Vmcs::ss(v)), 0)]), MkPair(Vmcs::inState(v, ActivityState::halted) && injecting, [urgent || Vmcs::injects(v, [EventKind::external]) || Vmcs::injectsException(v, VectorOf::debug) || Vmcs::injectsMonitorTrap(v)]), MkPair(Vmcs::inState(v, ActivityState::shutdown) && injecting, [urgent]), MkPair(Vmcs::inState(v, ActivityState::waitForSipi), [! injecting])]
+            [(true, [VmxSupport::hasActivity(c.vmx, Bits::toNat(Vmcs::get(v, Vmcs::activityState)))]), (! Vmcs::inState(v, ActivityState::active), [! Vmcs::blockedBySti(v), ! Vmcs::blockedByMovSs(v)]), (Vmcs::inState(v, ActivityState::halted), [beq(SegmentFields::dpl(Vmcs::ss(v)), 0)]), (Vmcs::inState(v, ActivityState::halted) && injecting, [urgent || Vmcs::injects(v, [EventKind::external]) || Vmcs::injectsException(v, VectorOf::debug) || Vmcs::injectsMonitorTrap(v)]), (Vmcs::inState(v, ActivityState::shutdown) && injecting, [urgent]), (Vmcs::inState(v, ActivityState::waitForSipi), [! injecting])]
         }
     }
 
-    fn blockingRules(v: Vmcs, c: CpuModel, hidden: Bool) → EntryRules { [MkPair(true, [Vmcs::fits(v, 5, Vmcs::interruptibility), ! Vmcs::blockedBySmi(v)]), MkPair(Vmcs::blockedBySti(v), [! Vmcs::blockedByMovSs(v), Vmcs::flags(v).ie, ! Vmcs::injects(v, [EventKind::external])]), MkPair(Vmcs::blockedByMovSs(v), [! Vmcs::injects(v, [EventKind::external, EventKind::nmi]), ! Vmcs::leftEnclave(v)]), MkPair(Vmcs::blockedByNmi(v), [! (Vmcs::has(v, VmxControl::virtualNmis) && Vmcs::injects(v, [EventKind::nmi]))]), MkPair(Vmcs::leftEnclave(v), [CpuModel::reports(c, Feature::sgxPresent) || hidden])] }
+    fn blockingRules(v: Vmcs, c: CpuModel, hidden: Bool) → EntryRules { [(true, [Vmcs::fits(v, 5, Vmcs::interruptibility), ! Vmcs::blockedBySmi(v)]), (Vmcs::blockedBySti(v), [! Vmcs::blockedByMovSs(v), Vmcs::flags(v).ie, ! Vmcs::injects(v, [EventKind::external])]), (Vmcs::blockedByMovSs(v), [! Vmcs::injects(v, [EventKind::external, EventKind::nmi]), ! Vmcs::leftEnclave(v)]), (Vmcs::blockedByNmi(v), [! (Vmcs::has(v, VmxControl::virtualNmis) && Vmcs::injects(v, [EventKind::nmi]))]), (Vmcs::leftEnclave(v), [CpuModel::reports(c, Feature::sgxPresent) || hidden])] }
 
     // The DEBUGCTL that counts is the `host`'s, unless the entry loads the field.
     fn pendingDebugRules(v: Vmcs, c: CpuModel, host: DebugCtl, hidden: Bool) → EntryRules {
@@ -101,7 +101,7 @@ namespace Vmcs {
                 let control = if Vmcs::has(v, VmxControl::loadDebug) { DebugCtl::ofBits(Vmcs::get(v, Vmcs::guestDebugCtl)) } else { host };
                 {
                     let steps = Vmcs::flags(v).tf && (! control.btf);
-                    [MkPair(true, [Bits::subsetOf(x, always | CpuModel::bitsFor(c, [MkPair(PendingDebug::busLock, Feature::busLockDetect)]))]), MkPair(Vmcs::blockedBySti(v) || Vmcs::blockedByMovSs(v) || Vmcs::inState(v, ActivityState::halted), [beq(Vmcs::pends(v, PendingDebug::singleStep), steps)]), MkPair(Vmcs::pends(v, PendingDebug::transaction), [beq(x, Masks::bitsAt([PendingDebug::enabled, PendingDebug::transaction])), CpuModel::reports(c, Feature::rtm) || hidden, ! Vmcs::blockedByMovSs(v)])]
+                    [(true, [Bits::subsetOf(x, always | CpuModel::bitsFor(c, [(PendingDebug::busLock, Feature::busLockDetect)]))]), (Vmcs::blockedBySti(v) || Vmcs::blockedByMovSs(v) || Vmcs::inState(v, ActivityState::halted), [beq(Vmcs::pends(v, PendingDebug::singleStep), steps)]), (Vmcs::pends(v, PendingDebug::transaction), [beq(x, Masks::bitsAt([PendingDebug::enabled, PendingDebug::transaction])), CpuModel::reports(c, Feature::rtm) || hidden, ! Vmcs::blockedByMovSs(v)])]
                 }
             }
         }

@@ -66,7 +66,7 @@ namespace Mmu {
             let host = List::filter(TlbFlush::dropsHost(f, r), m.tlb);
             {
                 let guest = List::filter(|x| WalkOwner::drops(x.fst, x.snd, r, TlbOp::flush(f)), m.guestTlb.linear);
-                rest with { tlb = append(rest.tlb, List::filterMap(Walk::lingering, host)), guestTlb = rest.guestTlb with { linear = append(rest.guestTlb.linear, List::filterMap(|x| Option::map(|y| MkPair(x.fst, y), Walk::lingering(x.snd)), guest)) } }
+                rest with { tlb = append(rest.tlb, List::filterMap(Walk::lingering, host)), guestTlb = rest.guestTlb with { linear = append(rest.guestTlb.linear, List::filterMap(|x| Option::map(|y| (x.fst, y), Walk::lingering(x.snd)), guest)) } }
             }
         }
     }
@@ -107,7 +107,7 @@ namespace Mmu {
     fn entries(cpu: CpuModel, r: Paging, m: Mmu, la: Bits(64), acc: Access) → List<Pair<PAddr, PageLevel>> { if r.inGuest { GuestTlb::entries(m.guestTlb, cpu, r, la, acc) } else { Tlb::entries(m.tlb, r, la) } }
 
     fn targets(isRam: PAddr → Bool, r: Paging, m: Mmu, la: Bits(64)) → List<Pair<WalkPair, PAddr>> {
-        let plain = List::map(|x| MkPair(WalkPair(first = Some(x.fst), second = None), x.snd), Tlb::targets(m.tlb, r, la));
+        let plain = List::map(|x| (WalkPair(first = Some(x.fst), second = None), x.snd), Tlb::targets(m.tlb, r, la));
         List::filter(|x| isRam(x.snd), if r.inGuest { GuestTlb::targets(m.guestTlb, r, la) } else { plain })
     }
 }

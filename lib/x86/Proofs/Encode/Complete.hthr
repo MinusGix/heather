@@ -172,8 +172,8 @@ namespace Complete {
         false => y
     }) == z): Sum::<Pair::<b == true, x == z>, Pair::<b == false, y == z>> {
         match b generalizing (e) {
-            true => inl(MkPair(Refl(), e)),
-            false => inr(MkPair(Refl(), e))
+            true => inl((Refl(), e)),
+            false => inr((Refl(), e))
         }
     }
 
@@ -660,8 +660,8 @@ namespace Fits {
                 let x = k.ok.rm.snd.snd(_, e);
                 Path::carry(|o: Option<RmField>| Fine(Form::rm(f), o), Path::back(e), (x.fits, (x.base, (x.index, (x.vector, (Refl(), Refl()))))))
             },
-            inr(MkPair(e, inl(a))) => Path::carry(|y: RmField| Fine(y, f.operands.rm), Path::back(a), Path::carry(|o: Option<RmField>| Fine(RmField::inOpcode(RegField::plain(0)), o), Path::back(e), (Refl(), (low(_), (low(_), (|r| Feed::none_ne, (Refl(), Refl()))))))),
-            inr(MkPair(e, inr(a))) => {
+            inr((e, inl(a))) => Path::carry(|y: RmField| Fine(y, f.operands.rm), Path::back(a), Path::carry(|o: Option<RmField>| Fine(RmField::inOpcode(RegField::plain(0)), o), Path::back(e), (Refl(), (low(_), (low(_), (|r| Feed::none_ne, (Refl(), Refl()))))))),
+            inr((e, inr(a))) => {
                 let n = a.snd.fst;
                 Path::carry(|y: RmField| Fine(y, f.operands.rm), Path::back(a.snd.snd.snd), Path::carry(|o: Option<RmField>| Fine(RmField::reg(RegField::plain(n)), o), Path::back(e), (Refl(), (Address::within_low(n, a.snd.snd.fst, _), (low(_), (|r| Feed::none_ne, (Refl(), Refl())))))))
             }
@@ -1171,8 +1171,8 @@ namespace Fits {
                         unrecorded_more(List::length(short.fst.rest), List::length(f.operands.imm), n, k0, RmField::bare(Form::rm(f)), b, room, short.snd.snd)
                     ))
                 },
-                inr(MkPair(_, inl(a))) => by ground(Path::then(Path::back(Path::along(RmField::bare, a)), b)),
-                inr(MkPair(_, inr(a))) => (_, (unrecorded_reg(w.d, f, _, a.snd.snd.snd), unrecorded_more(0, List::length(f.operands.imm), n, k0, RmField::bare(Form::rm(f)), b, room, by ground())))
+                inr((_, inl(a))) => by ground(Path::then(Path::back(Path::along(RmField::bare, a)), b)),
+                inr((_, inr(a))) => (_, (unrecorded_reg(w.d, f, _, a.snd.snd.snd), unrecorded_more(0, List::length(f.operands.imm), n, k0, RmField::bare(Form::rm(f)), b, room, by ground())))
             })
     }
 }
@@ -1310,8 +1310,8 @@ namespace Fits {
     theorem written_seen({ w: Seen }, { E: Slots }, { f: Form }, { n: Nat }, k: Complete::Fits(w, E, f, n), h: (! RmField::bare(Form::rm(f))) == true): (List::contains(E, Slots::Slot::operand) || List::any(w.v.conditions, Select::readsModrm(false))) == true {
         match rm_cases(f) {
             inl(a) => written_left(_, _, Path::then(marks(k).fst, Path::then(Path::along(Option::any(|x| ! RmField::bare(x)), a), h))),
-            inr(MkPair(_, inl(a))) => by ground(Path::then(Path::back(Path::along(|x| ! RmField::bare(x), a)), h)),
-            inr(MkPair(_, inr(a))) => match k.seen {
+            inr((_, inl(a))) => by ground(Path::then(Path::back(Path::along(|x| ! RmField::bare(x), a)), h)),
+            inr((_, inr(a))) => match k.seen {
                 inl(q) => written_left(_, _, q),
                 inr(inl(q)) => by ground(written_apart(_, _, q, a.fst)),
                 inr(inr(q)) => written_right(_, _, q)
@@ -1542,7 +1542,7 @@ namespace Complete {
     theorem allHold_at({ d: Dialect }, { h: Head }, { m: Byte }, { t: TupleType }, cs: List<When>, { s, s': DecodeState }, { bs, bs': List<Byte> }, { b: Bool }, x: At(d, h, m, t, starting(false), s, bs), e: Address::run(Decoder::allHold(cs), s, bs) == Some(((b, s'), bs'))): Pair::<b == List::all(cs, Select::test(d, h, m)), Pair::<At(d, h, m, t, starting(false), s', bs'), b == true → Sum::<s.head.modrm == Some(m), List::any(cs, Select::readsModrm(false)) == true> → s'.head.modrm == Some(m)>> {
         match cs generalizing (s, bs, x, e) {
             Nil => {
-                let is: MkPair(MkPair(true, s), bs) == MkPair(MkPair(b, s'), bs') = Feed::some_inj(e);
+                let is: ((true, s), bs) == ((b, s'), bs') = Feed::some_inj(e);
                 Path::carry(|y: Pair::<Pair::<Bool, DecodeState>, List<Byte>>| Pair::<y.fst.fst == true, Pair::<At(d, h, m, t, starting(false), y.fst.snd, y.snd), y.fst.fst == true → Sum::<s.head.modrm == Some(m), false == true> → y.fst.snd.head.modrm == Some(m)>>,
                     is, (Refl(), (x, |_, u| match u {
                         inl(a) => a,
@@ -1648,7 +1648,7 @@ namespace Complete {
     theorem firstFit_next(s: DecodeState, cands: List<Pair::<Variant, DecodeM(Instr)>>, k: startsWithModrm(cands) == true): Decoder::firstFit(cands, s with { head = s.head with { modrm = None } }) == Parser::next(|m| Decoder::firstFit(cands, s with { head = s.head with { modrm = Some(m) } })) {
         match cands generalizing (k) {
             Nil => by ground(Native::shr_number, Native::shift_number, Native::bit_number, Native::not_number, startsWithModrm, Select::readsModrm, Decoder::firstFit, Decoder::allHold, When::holds, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte, DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::invalid, DecodeM::mayReject, DecodeM::require, DecodeM::head, DecodeM::dialect, DecodeM::in64BitMode, DecodeM::changeHead, DecodeM::isRegister, DecodeM::modrm, Head::modOf, Head::regOf, Bits::toNat, List::contains, Length::code, List::any, Option::any, List::head_opt),
-            Cons(MkPair(v, r), rest) => firstFit_next_go(s, v, r, rest, v.conditions, k)
+            Cons((v, r), rest) => firstFit_next_go(s, v, r, rest, v.conditions, k)
         }
     }
 
@@ -1802,7 +1802,7 @@ namespace Complete {
         let start: Parser::feed(Parser::bind(whole, last), bs) == Some((i, bs')) = byLine_of_pick(Head::isUdWithOperand(h), _, _, _, bs, (i, bs'), e);
         let pair = Feed::of_bind(Parser::feed(whole, bs), |x| Parser::feed(last(x.fst), x.snd), Path::then(Path::back(Parser::feed_bind(whole, last, bs)), start));
         let y = strict(s, bs, Path::then(Path::back(Parser::feed_unlessOmitted(Head::mayBeOmitted(h, d.cpu), Decoder::decodeLenient(s), bs)), pair.snd.fst));
-        let is: MkPair(pair.fst.fst.fst, pair.fst.snd) == MkPair(i, bs') = Feed::some_inj(pair.snd.snd);
+        let is: (pair.fst.fst.fst, pair.fst.snd) == (i, bs') = Feed::some_inj(pair.snd.snd);
         (y.fst, (y.snd.fst, (y.snd.snd.fst, Path::then(y.snd.snd.snd, Path::along(|z: Pair::<Instr, List<Byte>>| Some(((z.fst, y.snd.fst), y.snd.snd.fst)), is)))))
     }
 

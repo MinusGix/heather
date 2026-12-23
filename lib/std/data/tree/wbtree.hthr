@@ -13,7 +13,7 @@ struct WBOrder<K> {
     measure: K → Nat,
 }
 
-fn wb_nat_order → WBOrder<Nat> { MkWBOrder(wb_nat_cmp, |k: Nat| 0) }
+fn wb_nat_order → WBOrder<Nat> { WBOrder::mk(wb_nat_cmp, |k: Nat| 0) }
 
 inductive WBTree<K, V> {
     WBEmpty,
@@ -89,7 +89,7 @@ fn wb_lookup<K, V>(o: WBOrder<K>, t: WBTree<K, V>, key: K) → Option<V> {
 fn wb_to_list<K, V>(t: WBTree<K, V>) → List<Pair<K, V>> {
     match t {
         WBEmpty => Nil,
-        WBNode(n, h, k, v, l, r) with (il, ir) => append(il, Cons(MkPair(k, v), ir)),
+        WBNode(n, h, k, v, l, r) with (il, ir) => append(il, Cons((k, v), ir)),
     }
 }
 
@@ -115,9 +115,9 @@ theorem wb_nat_cmp_self(k: Nat): wb_nat_cmp(k, k) == WBEq { cong(|b: Bool| choos
 
 theorem wb_lookup_singleton<V>(k: Nat, v: V): wb_lookup(wb_nat_order(), wb_insert(wb_nat_order(), WBEmpty, k, v), k) == Some(v) { wb_lookup_root(wb_nat_order(), k, v, WBEmpty, WBEmpty, wb_nat_cmp_self(k)) }
 
-theorem wb_single_rotation<K, V>(o: WBOrder<K>, k, a: K, v, b: V, ll, lr, r: WBTree<K, V>): wb_to_list(wb_node(o, k, v, wb_node(o, a, b, ll, lr), r)) == wb_to_list(wb_node(o, a, b, ll, wb_node(o, k, v, lr, r))) { append_assoc(wb_to_list(ll), Cons(MkPair(a, b), wb_to_list(lr)), Cons(MkPair(k, v), wb_to_list(r))) }
+theorem wb_single_rotation<K, V>(o: WBOrder<K>, k, a: K, v, b: V, ll, lr, r: WBTree<K, V>): wb_to_list(wb_node(o, k, v, wb_node(o, a, b, ll, lr), r)) == wb_to_list(wb_node(o, a, b, ll, wb_node(o, k, v, lr, r))) { append_assoc(wb_to_list(ll), Cons((a, b), wb_to_list(lr)), Cons((k, v), wb_to_list(r))) }
 
-theorem wb_rotate_example: wb_to_list(wb_from_list(wb_nat_order(), [MkPair(4, 6), MkPair(3, 7), MkPair(2, 8), MkPair(1, 9)])) == [MkPair(1, 9), MkPair(2, 8), MkPair(3, 7), MkPair(4, 6)] { Refl() }
+theorem wb_rotate_example: wb_to_list(wb_from_list(wb_nat_order(), [(4, 6), (3, 7), (2, 8), (1, 9)])) == [(1, 9), (2, 8), (3, 7), (4, 6)] { Refl() }
 
 // Local cache equations must hold at every node, including subtrees moved by rotations.
 fn WBCached<K, V>(o: WBOrder<K>, t: WBTree<K, V>) → Sort {
@@ -129,7 +129,7 @@ fn WBCached<K, V>(o: WBOrder<K>, t: WBTree<K, V>) → Sort {
 
 theorem wb_refl<A>(x: A): x == x { Refl() }
 
-theorem wb_cached_node<K, V>(o: WBOrder<K>, k: K, v: V, l, r: WBTree<K, V>, hl: WBCached(o, l), hr: WBCached(o, r)): WBCached(o, wb_node(o, k, v, l, r)) { MkPair(MkPair(wb_refl(Succ(wb_size(l) + wb_size(r))), wb_refl(max(o.measure(k), max(wb_high(l), wb_high(r))))), MkPair(hl, hr)) }
+theorem wb_cached_node<K, V>(o: WBOrder<K>, k: K, v: V, l, r: WBTree<K, V>, hl: WBCached(o, l), hr: WBCached(o, r)): WBCached(o, wb_node(o, k, v, l, r)) { ((wb_refl(Succ(wb_size(l) + wb_size(r))), wb_refl(max(o.measure(k), max(wb_high(l), wb_high(r))))), (hl, hr)) }
 
 theorem wb_length_step(a, b, c, d, n: Nat, p: a == c, q: b == d, size: n == Succ(c + d)): a + Succ(b) == n {
     let step: c + Succ(d) == Succ(c + d) = match c {
@@ -142,7 +142,7 @@ theorem wb_length_step(a, b, c, d, n: Nat, p: a == c, q: b == d, size: n == Succ
 theorem wb_to_list_len<K, V>(o: WBOrder<K>, t: WBTree<K, V>, h: WBCached(o, t)): len(wb_to_list(t)) == wb_size(t) {
     match t generalizing (h) {
         WBEmpty => Refl(),
-        WBNode(n, u, k, v, l, r) with (il, ir) => trans(len(wb_to_list(WBNode(n, u, k, v, l, r))), len(wb_to_list(l)) + Succ(len(wb_to_list(r))), n, len_append(wb_to_list(l), Cons(MkPair(k, v), wb_to_list(r))), wb_length_step(len(wb_to_list(l)), len(wb_to_list(r)), wb_size(l), wb_size(r), n, il(h.snd.fst), ir(h.snd.snd), h.fst.fst)),
+        WBNode(n, u, k, v, l, r) with (il, ir) => trans(len(wb_to_list(WBNode(n, u, k, v, l, r))), len(wb_to_list(l)) + Succ(len(wb_to_list(r))), n, len_append(wb_to_list(l), Cons((k, v), wb_to_list(r))), wb_length_step(len(wb_to_list(l)), len(wb_to_list(r)), wb_size(l), wb_size(r), n, il(h.snd.fst), ir(h.snd.snd), h.fst.fst)),
     }
 }
 
@@ -155,18 +155,18 @@ theorem wb_choice<K, V>(o: WBOrder<K>, t: WBTree<K, V>, b: Bool, x, y: WBTree<K,
     }
 }
 
-theorem wb_keep<K, V>(o: WBOrder<K>, t: WBTree<K, V>, h: WBCached(o, t)): WBRebalanced(o, t, t) { MkPair(wb_refl(wb_to_list(t)), h) }
+theorem wb_keep<K, V>(o: WBOrder<K>, t: WBTree<K, V>, h: WBCached(o, t)): WBRebalanced(o, t, t) { (wb_refl(wb_to_list(t)), h) }
 
 theorem wb_flip<A>({ a, b: A }, p: a == b): b == a { sym(a, b, p) }
 
-theorem wb_rotate<K, V>(o: WBOrder<K>, t, u: WBTree<K, V>, e: wb_to_list(t) == wb_to_list(u), h: WBCached(o, u)): WBRebalanced(o, t, u) { MkPair(e, h) }
+theorem wb_rotate<K, V>(o: WBOrder<K>, t, u: WBTree<K, V>, e: wb_to_list(t) == wb_to_list(u), h: WBCached(o, u)): WBRebalanced(o, t, u) { (e, h) }
 
 theorem wb_double_rotation_l<K, V>(o: WBOrder<K>, k, a, c: K, v, b, d: V, ll, x, y, r: WBTree<K, V>): wb_to_list(wb_node(o, k, v, wb_node(o, a, b, ll, wb_node(o, c, d, x, y)), r)) == wb_to_list(wb_node(o, c, d, wb_node(o, a, b, ll, x), wb_node(o, k, v, y, r))) {
     let left = wb_node(o, a, b, ll, wb_node(o, c, d, x, y));
     let t = wb_node(o, k, v, left, r);
     let l2 = wb_node(o, a, b, ll, x);
     let t2 = wb_node(o, c, d, l2, wb_node(o, k, v, y, r));
-    trans(wb_to_list(t), wb_to_list(wb_node(o, k, v, wb_node(o, c, d, l2, y), r)), wb_to_list(t2), cong_append_l(wb_to_list(left), wb_to_list(wb_node(o, c, d, l2, y)), Cons(MkPair(k, v), wb_to_list(r)), wb_flip(wb_single_rotation(o, c, a, d, b, ll, x, y))), wb_single_rotation(o, k, c, v, d, l2, y, r))
+    trans(wb_to_list(t), wb_to_list(wb_node(o, k, v, wb_node(o, c, d, l2, y), r)), wb_to_list(t2), cong_append_l(wb_to_list(left), wb_to_list(wb_node(o, c, d, l2, y)), Cons((k, v), wb_to_list(r)), wb_flip(wb_single_rotation(o, c, a, d, b, ll, x, y))), wb_single_rotation(o, k, c, v, d, l2, y, r))
 }
 
 theorem wb_balance_l_inner<K, V>(o: WBOrder<K>, k, a, c: K, v, b, d: V, ll, x, y, r: WBTree<K, V>, n, h, m, u: Nat, hl: WBCached(o, WBNode(n, h, a, b, ll, WBNode(m, u, c, d, x, y))), hr: WBCached(o, r)): WBRebalanced(o, wb_node(o, k, v, WBNode(n, h, a, b, ll, WBNode(m, u, c, d, x, y)), r), wb_balance_l(o, k, v, WBNode(n, h, a, b, ll, WBNode(m, u, c, d, x, y)), r)) {
@@ -211,7 +211,7 @@ theorem wb_double_rotation_r<K, V>(o: WBOrder<K>, k, a, c: K, v, b, d: V, l, x, 
     let right = wb_node(o, a, b, wb_node(o, c, d, x, y), rr);
     let r2 = wb_node(o, a, b, y, rr);
     let t2 = wb_node(o, c, d, wb_node(o, k, v, l, x), r2);
-    trans(wb_to_list(wb_node(o, k, v, l, right)), wb_to_list(wb_node(o, k, v, l, wb_node(o, c, d, x, r2))), wb_to_list(t2), cong_fn(|xs: List<Pair<K, V>>| append(wb_to_list(l), Cons(MkPair(k, v), xs)), wb_single_rotation(o, a, c, b, d, x, y, rr)), wb_flip(wb_single_rotation(o, c, k, d, v, l, x, r2)))
+    trans(wb_to_list(wb_node(o, k, v, l, right)), wb_to_list(wb_node(o, k, v, l, wb_node(o, c, d, x, r2))), wb_to_list(t2), cong_fn(|xs: List<Pair<K, V>>| append(wb_to_list(l), Cons((k, v), xs)), wb_single_rotation(o, a, c, b, d, x, y, rr)), wb_flip(wb_single_rotation(o, c, k, d, v, l, x, r2)))
 }
 
 theorem wb_balance_r_inner<K, V>(o: WBOrder<K>, k, a, c: K, v, b, d: V, l, x, y, rr: WBTree<K, V>, n, h, m, u: Nat, hl: WBCached(o, l), hr: WBCached(o, WBNode(n, h, a, b, WBNode(m, u, c, d, x, y), rr))): WBRebalanced(o, wb_node(o, k, v, l, WBNode(n, h, a, b, WBNode(m, u, c, d, x, y), rr)), wb_balance_r(o, k, v, l, WBNode(n, h, a, b, WBNode(m, u, c, d, x, y), rr))) {
@@ -253,16 +253,16 @@ theorem wb_balance_r_spec<K, V>(o: WBOrder<K>, k: K, v: V, l, r: WBTree<K, V>, h
 
 struct WBInserted<K, V>(o: WBOrder<K>, key: K, value: V, t: WBTree<K, V>) {
     cached: WBCached(o, t),
-    member: Mem(MkPair(key, value), wb_to_list(t)),
+    member: Mem((key, value), wb_to_list(t)),
 }
 
-theorem wb_rebalanced_mem<K, V>(o: WBOrder<K>, key: K, value: V, t, u: WBTree<K, V>, h: WBRebalanced(o, t, u), m: Mem(MkPair(key, value), wb_to_list(t))): WBInserted<K, V>(o, key, value, u) { MkWBInserted(h.snd, J(|xs: List<Pair<K, V>>, e: wb_to_list(t) == xs| Mem(MkPair(key, value), xs), m, h.fst)) }
+theorem wb_rebalanced_mem<K, V>(o: WBOrder<K>, key: K, value: V, t, u: WBTree<K, V>, h: WBRebalanced(o, t, u), m: Mem((key, value), wb_to_list(t))): WBInserted<K, V>(o, key, value, u) { WBInserted::mk(h.snd, J(|xs: List<Pair<K, V>>, e: wb_to_list(t) == xs| Mem((key, value), xs), m, h.fst)) }
 
 theorem wb_insert_step<K, V>(o: WBOrder<K>, k, key: K, v, value: V, l, r, il, ir: WBTree<K, V>, hl: WBCached(o, l), hr: WBCached(o, r), pl: WBInserted<K, V>(o, key, value, il), pr: WBInserted<K, V>(o, key, value, ir), cmp: WBCmp): WBInserted<K, V>(o, key, value, wb_insert_branch(o, k, key, v, value, l, r, il, ir, cmp)) {
     match cmp {
-        WBLt => wb_rebalanced_mem(o, key, value, wb_node(o, k, v, il, r), wb_balance_l(o, k, v, il, r), wb_balance_l_spec(o, k, v, il, r, pl.cached, hr), mem_append_l(MkPair(key, value), wb_to_list(il), Cons(MkPair(k, v), wb_to_list(r)), pl.member)),
-        WBEq => MkWBInserted(wb_cached_node(o, key, value, l, r, hl, hr), mem_append_r(MkPair(key, value), wb_to_list(l), Cons(MkPair(key, value), wb_to_list(r)), mem_head(MkPair(key, value), wb_to_list(r)))),
-        WBGt => wb_rebalanced_mem(o, key, value, wb_node(o, k, v, l, ir), wb_balance_r(o, k, v, l, ir), wb_balance_r_spec(o, k, v, l, ir, hl, pr.cached), mem_append_r(MkPair(key, value), wb_to_list(l), Cons(MkPair(k, v), wb_to_list(ir)), mem_cons(MkPair(key, value), MkPair(k, v), wb_to_list(ir), pr.member))),
+        WBLt => wb_rebalanced_mem(o, key, value, wb_node(o, k, v, il, r), wb_balance_l(o, k, v, il, r), wb_balance_l_spec(o, k, v, il, r, pl.cached, hr), mem_append_l((key, value), wb_to_list(il), Cons((k, v), wb_to_list(r)), pl.member)),
+        WBEq => WBInserted::mk(wb_cached_node(o, key, value, l, r, hl, hr), mem_append_r((key, value), wb_to_list(l), Cons((key, value), wb_to_list(r)), mem_head((key, value), wb_to_list(r)))),
+        WBGt => wb_rebalanced_mem(o, key, value, wb_node(o, k, v, l, ir), wb_balance_r(o, k, v, l, ir), wb_balance_r_spec(o, k, v, l, ir, hl, pr.cached), mem_append_r((key, value), wb_to_list(l), Cons((k, v), wb_to_list(ir)), mem_cons((key, value), (k, v), wb_to_list(ir), pr.member))),
     }
 }
 
@@ -273,7 +273,7 @@ theorem wb_fold_tree_spec<K, V>(o: WBOrder<K>, t, base: WBTree<K, V>, step: K �
     }
 }
 
-theorem wb_insert_base<K, V>(o: WBOrder<K>, key: K, value: V): WBInserted<K, V>(o, key, value, wb_node(o, key, value, WBEmpty, WBEmpty)) { MkWBInserted(wb_cached_node(o, key, value, WBEmpty, WBEmpty, Triv, Triv), mem_head(MkPair(key, value), Nil)) }
+theorem wb_insert_base<K, V>(o: WBOrder<K>, key: K, value: V): WBInserted<K, V>(o, key, value, wb_node(o, key, value, WBEmpty, WBEmpty)) { WBInserted::mk(wb_cached_node(o, key, value, WBEmpty, WBEmpty, Triv, Triv), mem_head((key, value), Nil)) }
 
 theorem wb_insert_spec<K, V>(o: WBOrder<K>, t: WBTree<K, V>, key: K, value: V, h: WBCached(o, t)): WBInserted<K, V>(o, key, value, wb_insert(o, t, key, value)) { wb_fold_tree_spec(o, t, wb_node(o, key, value, WBEmpty, WBEmpty), |k: K, v: V, l, r, il, ir: WBTree<K, V>| wb_insert_branch(o, k, key, v, value, l, r, il, ir, o.cmp(key, k)), |u: WBTree<K, V>| WBInserted<K, V>(o, key, value, u), wb_insert_base(o, key, value), |k: K, v: V, l, r, il, ir: WBTree<K, V>, hl: WBCached(o, l), hr: WBCached(o, r), pl: WBInserted<K, V>(o, key, value, il), pr: WBInserted<K, V>(o, key, value, ir)| wb_insert_step(o, k, key, v, value, l, r, il, ir, hl, hr, pl, pr, o.cmp(key, k)), h) }
 

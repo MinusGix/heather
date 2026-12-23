@@ -4,7 +4,7 @@ struct Part {
     size: Nat,
 }
 fn compose(p, q: Part) -> Part {
-    MkPart(q.offset + p.offset, q.size)
+    Part::mk(q.offset + p.offset, q.size)
 }
 theorem part_size(p, q: Part): compose(p, q).size == q.size = Refl();
 theorem part_within(a, b, n, m, total: Nat, h: n + a <= total, p: m + b <= n): m + (b + a) <= total = omega();

@@ -13,7 +13,7 @@ import self::move;
 
 namespace Native {
     // The same place, for another name of its type.
-    fn place_as({ ts: Scope() }, { t, u: Ty }, x: Place(ts, t), p: t == u) → Place(ts, u) { MkPlace(x.n, squash_map(x.ok, |g| chain(g, mapped(|t: Ty| Some(t), p)))) }
+    fn place_as({ ts: Scope() }, { t, u: Ty }, x: Place(ts, t), p: t == u) → Place(ts, u) { Place::mk(x.n, squash_map(x.ok, |g| chain(g, mapped(|t: Ty| Some(t), p)))) }
 
     theorem look_as({ ts: Scope() }, { t, u: Ty }, e: Env(ts), x: Place(ts, t), p: t == u): look(e, place_as(x, p)) == carry(Val, t, u, p, look(e, x)) { J(|u: Ty, p: t == u| look(e, place_as(x, p)) == carry(Val, t, u, p, look(e, x)), look_same(e, e, place_as(x, Refl()), x, Refl()), p) }
 
@@ -124,7 +124,7 @@ namespace Native {
             make(o2, ys, kind, right) => {
                 let new = right(e, known, fine);
                 let u = compute(o2)(read(takes(o2), e)(ys));
-                MkPair(new.fst, ih(Table::push(ts, gives(o2)), extend(weaken(m), place_as(newest(), kind)), w.learn(ts, o2, ys, k), push(e, u), same_extend(weaken::<us, ts, gives(o2)>(m), push(e, u), d, same_weaken(m, e, d, p, u), place_as(newest(), kind), v, chain(look_as(push(e, u), newest(), kind), chain(mapped(carry(Val, gives(o2), gives(o), kind), look_newest(e, u)), chain(new.snd, same)))), w.learn_right(ts, o2, ys, k, e, known)))
+                (new.fst, ih(Table::push(ts, gives(o2)), extend(weaken(m), place_as(newest(), kind)), w.learn(ts, o2, ys, k), push(e, u), same_extend(weaken::<us, ts, gives(o2)>(m), push(e, u), d, same_weaken(m, e, d, p, u), place_as(newest(), kind), v, chain(look_as(push(e, u), newest(), kind), chain(mapped(carry(Val, gives(o2), gives(o), kind), look_newest(e, u)), chain(new.snd, same)))), w.learn_right(ts, o2, ys, k, e, known)))
             }
         }
     }
@@ -144,12 +144,12 @@ namespace Native {
                 let no2 = walk(w, outs, us, b)(ts, m, w.told(ts, x, false, k));
                 branch_better_goes(D, outs, ts, x, w.Holds(ts, k), yes2, no2, w.decide(ts, x, k), e, known, r, told_both(look(e, x), Goes(D, outs, us, a)(d, r), Goes(D, outs, us, b)(d, r), Goes(D, outs, ts, yes2)(e, r), Goes(D, outs, ts, no2)(e, r))(|s, h| yes(ts, m, w.told(ts, x, true, k), e, d, p, w.told_right(ts, x, true, k, e, s, known), r, h), |s, h| no(ts, m, w.told(ts, x, false, k), e, d, p, w.told_right(ts, x, false, k, e, s, known), r, h), along(|v| Taken(v, Goes(D, outs, us, a)(d, r), Goes(D, outs, us, b)(d, r)), flip(p(Ty::bit, c)), h)))
             },
-            block(outs, us, vs, _, b) with (first, then) => |ts, m, k, e, d, p, known, r, h| MkExists(h.witness, MkPair(first(ts, m, k, e, d, p, known, h.witness, h.proof.fst), after_same(h.witness, _, _, r, |v| then(Table::push_all(vs)(ts), lift_all(vs)(us, ts, m), fresh_all(w, vs)(ts, k), push_vals(vs)(ts, e, v), push_vals(vs)(us, d, v), same_lift_all(vs)(us, ts, m, e, d, p, v), fresh_all_right(w, vs)(ts, k, e, known, v), r))(h.proof.snd))),
+            block(outs, us, vs, _, b) with (first, then) => |ts, m, k, e, d, p, known, r, h| ⟨h.witness, (first(ts, m, k, e, d, p, known, h.witness, h.proof.fst), after_same(h.witness, _, _, r, |v| then(Table::push_all(vs)(ts), lift_all(vs)(us, ts, m), fresh_all(w, vs)(ts, k), push_vals(vs)(ts, e, v), push_vals(vs)(us, d, v), same_lift_all(vs)(us, ts, m, e, d, p, v), fresh_all_right(w, vs)(ts, k, e, known, v), r))(h.proof.snd))⟩,
             repeat(outs, us, vs, start, b) with (body) => |ts, m, k, e, d, p, known, r, h| {
                 let new = walk(w, Cons(vs, outs), Table::push_all(vs)(us), b)(Table::push_all(vs)(ts), lift_all(vs)(us, ts, m), fresh_all(w, vs)(ts, k));
                 along(|s| Rounds<Vals(vs), Left(outs)>(|s, x| Goes(D, Cons(vs, outs), Table::push_all(vs)(ts), new)(push_vals(vs)(ts, e, s), x), s, r), flip(same_read(m, e, d, p, vs)(start)), rounds_same(_, _, |s, x| body(Table::push_all(vs)(ts), lift_all(vs)(us, ts, m), fresh_all(w, vs)(ts, k), push_vals(vs)(ts, e, s), push_vals(vs)(us, d, s), same_lift_all(vs)(us, ts, m, e, d, p, s), fresh_all_right(w, vs)(ts, k, e, known, s), x), _, r, h))
             },
-            call(outs, us, f, xs, ls) => |ts, m, k, e, d, p, known, r, h| MkExists(h.witness, MkPair(along(|v| D(f, v, h.witness), flip(same_read(m, e, d, p, f.params)(xs)), h.proof.fst), h.proof.snd))
+            call(outs, us, f, xs, ls) => |ts, m, k, e, d, p, known, r, h| ⟨h.witness, (along(|v| D(f, v, h.witness), flip(same_read(m, e, d, p, f.params)(xs)), h.proof.fst), h.proof.snd)⟩
         }
     }
 

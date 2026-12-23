@@ -6,9 +6,9 @@ fn pow_two(n: Nat) -> Nat {
     }
 }
 fn scaled(m, e: Nat) -> Fraction {
-    MkFraction(times_nat(m, pow_two(e)), 0)
+    Fraction::mk(times_nat(m, pow_two(e)), 0)
 }
-theorem double_scale(m: Nat): equivalent(scaled(m, 1), MkFraction(times_nat(m, 2), 0)) = Refl();
+theorem double_scale(m: Nat): equivalent(scaled(m, 1), Fraction::mk(times_nat(m, 2), 0)) = Refl();
 theorem scale_step(k: Nat): pow_two(Succ(k)) == pow_two(k) + pow_two(k) = Refl();
 theorem scale_once: pow_two(1) == 2 = apply(scale_step, 0);
 register simp scale_step;

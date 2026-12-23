@@ -82,14 +82,14 @@ const CASES: &[Case] = &[
     },
     Case {
         name: "set_ops",
-        calls: "fn entry -> SetBitEntry { MkSetBitEntry(MkString([]), MkString([]), True, 4) }
+        calls: "fn entry -> SetBitEntry { SetBitEntry::mk(String::mk([]), String::mk([]), True, 4) }
                 fn answer -> Nat { Bool::select(entry.negated, entry.implicits, 0) }",
         expected: "4",
     },
     Case {
         name: "tree",
         calls: "fn answer -> Nat {
-            tree_fold(MkTreeAlg<Nat, Nat>(|x: Nat| Succ(x), |x, y: Nat| x + y),
+            tree_fold(TreeAlg::mk<Nat, Nat>(|x: Nat| Succ(x), |x, y: Nat| x + y),
                       Node(Node(Leaf(2), Leaf(3)), Leaf(5)))
         }",
         expected: "13",
@@ -104,20 +104,20 @@ const CASES: &[Case] = &[
         calls: "struct Open: Sort(1) { label: Nat }
                 fn rel(x, y: Open) -> Sort { Nat }
                 fn meet(x, y: Open) -> Open { x }
-                fn close(x: Open) -> Open { MkOpen(Succ(x.label)) }
+                fn close(x: Open) -> Open { Open::mk(Succ(x.label)) }
                 fn laws -> Nucleus<Open>(rel, meet, close) {
-                    MkNucleus<Open>(|x, y: Open, h: Nat| h, |x: Open| Succ(x.label),
+                    Nucleus::mk<Open>(|x, y: Open, h: Nat| h, |x: Open| Succ(x.label),
                               |x: Open| x.label, |x, y: Open| x.label)
                 }
                 fn witness(x: Open) -> NucleusLe<Open>(rel, close, x, x) { laws.infl(x) }
-                fn answer -> Nat { witness(MkOpen(7)) }",
+                fn answer -> Nat { witness(Open::mk(7)) }",
         expected: "8",
     },
     Case {
         name: "parser_core",
         calls: "fn input -> List<Nat> { [2, 4, 6] }
                 theorem room: 0 <= List::len(input) { Nat::nonneg(List::len(input)) }
-                fn pos -> Cursor<Nat>(input) { MkCursor(Refl(), 0, room) }
+                fn pos -> Cursor<Nat>(input) { Cursor::mk(Refl(), 0, room) }
                 fn answer -> Nat { List::len(cache(input, pos).suffix) }",
         expected: "3",
     },
@@ -125,8 +125,8 @@ const CASES: &[Case] = &[
         name: "parser_combinators",
         calls: "fn input -> List<Nat> { [2, 4] }
                 theorem room: 0 <= List::len(input) { Nat::nonneg(List::len(input)) }
-                fn pos -> Cursor<Nat>(input) { MkCursor(Refl(), 0, room) }
-                fn failure -> Failure<Nat>(input) { MkFailure(pos, [8, 9], Retryable) }
+                fn pos -> Cursor<Nat>(input) { Cursor::mk(Refl(), 0, room) }
+                fn failure -> Failure<Nat>(input) { Failure::mk(pos, [8, 9], Retryable) }
                 fn report(e: Failure<Nat>(input)) -> Nat {
                     match e.retry { Retryable => 0, Committed => e.at.offset + List::len(e.expected) }
                 }
@@ -137,7 +137,7 @@ const CASES: &[Case] = &[
         name: "parser_primitives",
         calls: "fn input -> List<Nat> { [2, 4] }
                 theorem room: 0 <= List::len(input) { Nat::nonneg(List::len(input)) }
-                fn pos -> Cursor<Nat>(input) { MkCursor(Refl(), 0, room) }
+                fn pos -> Cursor<Nat>(input) { Cursor::mk(Refl(), 0, room) }
                 fn answer -> Nat {
                     match fail_at<Nat, Nat>(input, pos, [7]) {
                         Ok(s) => s.value, Err(e) => List::len(e.expected)
@@ -156,7 +156,7 @@ const CASES: &[Case] = &[
                 theorem other: 3 < 64 { by omega }
                 fn packed -> Nat { 64 + 64 + 3 }
                 fn checked(p: Squash(2 * 64 + 3 < 4096)) -> Nat { packed }
-                fn answer -> Nat { checked(MkSquash(pack_lt_4096(2, 3, small, other))) }",
+                fn answer -> Nat { checked(Squash::mk(pack_lt_4096(2, 3, small, other))) }",
         expected: "131",
     },
 ];

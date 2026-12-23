@@ -122,8 +122,8 @@ namespace TaskSwitch {
             Some(d) => {
                 let r <- Sem::regs;
                 <- Fault::stuckIf(r.cr4.cet && Descriptor::hasType(d, r, expected(how)) && (<- Sem::quirk(Quirk::taskSwitchBreaksShadow)));
-                let checks: List<Pair<Bool, Sem(Unit)>> = [MkPair(! Descriptor::hasType(d, r, expected(how)), refuse(code, how)), MkPair(! Descriptor::present(d), Sem::raise(Exception::segmentNotPresent(code))), MkPair(blt(Bits::toNat(Descriptor::limit(d)), (<- leastLimit(Descriptor::systemSize(d)))), Sem::raise(Exception::invalidTss(code)))];
-                let shadow: List<Pair<Bool, Sem(Unit)>> = [MkPair(r.cr4.cet && beq(Descriptor::systemSize(d), Size16To32::b16), Sem::raise(Exception::invalidTss(code))), MkPair(popsShadow(r, how) && bne(Bits::toNat(r.ssp) % 8, 0), Sem::raise(Tss::invalidTss(r.tr)))];
+                let checks: List<Pair<Bool, Sem(Unit)>> = [(! Descriptor::hasType(d, r, expected(how)), refuse(code, how)), (! Descriptor::present(d), Sem::raise(Exception::segmentNotPresent(code))), (blt(Bits::toNat(Descriptor::limit(d)), (<- leastLimit(Descriptor::systemSize(d)))), Sem::raise(Exception::invalidTss(code)))];
+                let shadow: List<Pair<Bool, Sem(Unit)>> = [(r.cr4.cet && beq(Descriptor::systemSize(d), Size16To32::b16), Sem::raise(Exception::invalidTss(code))), (popsShadow(r, how) && bne(Bits::toNat(r.ssp) % 8, 0), Sem::raise(Tss::invalidTss(r.tr)))];
                 // An SVM host may also see it before the check of the limit.
                 let first = if Virt::inSvmGuest(r.virt) { List::take(2, checks) } else { checks };
                 <- Sem::when(List::any(append(checks, shadow), |x| x.fst) && (! List::any(first, |x| x.fst)), Sem::maybe(Sem::notifyHost(GuestNotice::taskSwitch(request(s, r, how)))));

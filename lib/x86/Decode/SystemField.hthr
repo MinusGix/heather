@@ -42,7 +42,7 @@ namespace SystemField {
         } else { Field::regNumber }
     }
 
-    fn controlReg → DecodeM(ControlReg) { DecodeM::orInvalid(List::lookup((<- controlNumber), [MkPair(0, ControlReg::cr0), MkPair(2, ControlReg::cr2), MkPair(3, ControlReg::cr3), MkPair(4, ControlReg::cr4), MkPair(8, ControlReg::cr8)])) }
+    fn controlReg → DecodeM(ControlReg) { DecodeM::orInvalid(List::lookup((<- controlNumber), [(0, ControlReg::cr0), (2, ControlReg::cr2), (3, ControlReg::cr3), (4, ControlReg::cr4), (8, ControlReg::cr8)])) }
 
     fn debugReg → DecodeM(Bits(3)) { Field::belowEight(Field::regNumber) }
 

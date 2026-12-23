@@ -66,11 +66,11 @@ namespace Vmcb {
     }
 
     // The parts of a page, as offset and size, that VMRUN may use: all but the fields of VMSAVE.
-    fn vmrunParts → List<Pair<Nat, Nat>> { [MkPair(0, Save::fs), MkPair(Save::gdtr, 16), MkPair(Save::idtr, 16), MkPair(Save::tr + 16, Save::star - (Save::tr + 16)), MkPair(Save::cr2, Address::pageBytes - Save::cr2)] }
+    fn vmrunParts → List<Pair<Nat, Nat>> { [(0, Save::fs), (Save::gdtr, 16), (Save::idtr, 16), (Save::tr + 16, Save::star - (Save::tr + 16)), (Save::cr2, Address::pageBytes - Save::cr2)] }
 
     // One part is leased. Some run picks the part that software goes on to change.
     fn leaseBlock(a: PAddr) → Sem(Unit) {
-        let x <- Sem::anyOf(MkPair(0, Vmcb::hostArea), Cons(MkPair(Save::es, Save::fs - Save::es), List::drop(1, vmrunParts)));
+        let x <- Sem::anyOf((0, Vmcb::hostArea), Cons((Save::es, Save::fs - Save::es), List::drop(1, vmrunParts)));
         Virt::lease(a + x.fst, x.snd)
     }
 
@@ -84,7 +84,7 @@ namespace Vmcb {
     // An exit writes these even if the guest has not changed them.
     fn alwaysWritten → List<Nat> { append([Vmcb::attrib(Save::cs), Save::cpl, Save::rflags, Save::rip, Save::rsp, Save::ssp, Save::isstAddr, Save::debugCtl, Save::specCtrl], Vmcb::branchFields) }
 
-    fn adjustments(raw: Vmcb, loaded: List<Vmcb::Slot>) → List<Pair<Nat, Bits(64)>> { List::map(|x| MkPair(x.offset, x.value), List::filter(|x| bne(Vmcb::fill(raw, [x]), raw) && (! List::contains(alwaysWritten, x.offset)), loaded)) }
+    fn adjustments(raw: Vmcb, loaded: List<Vmcb::Slot>) → List<Pair<Nat, Bits(64)>> { List::map(|x| (x.offset, x.value), List::filter(|x| bne(Vmcb::fill(raw, [x]), raw) && (! List::contains(alwaysWritten, x.offset)), loaded)) }
 
     // Compares with the last exit of a guest with this ASID, if it ran.
     fn checkFlushed(v: Vmcb, cached: List<Pair<PAddr, Vmcb>>) → Sem(Unit) {

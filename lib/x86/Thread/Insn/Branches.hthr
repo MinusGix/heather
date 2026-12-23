@@ -67,7 +67,7 @@ import x86::Thread::Insn::Stacks;
 // What holds for user registers whichever way CR4.CET is set.
 theorem by_cet(P: Regs → Sort, h: (c: Bool, q: Regs) → P(Regs::asUser(q with { cr4 = q.cr4 with { cet = c } })), q: Regs): P(Regs::asUser(q)) { h(q.cr4.cet, q) }
 
-theorem when_nothing(b: Bool, code: Sem(Unit), env: Env, r: Regs, h: code(env, r) == Prog::ret(MkPair((), r))): Sem::when(b, code)(env, r) == Prog::ret(MkPair((), r)) {
+theorem when_nothing(b: Bool, code: Sem(Unit), env: Env, r: Regs, h: code(env, r) == Prog::ret(((), r))): Sem::when(b, code)(env, r) == Prog::ret(((), r)) {
     match b {
         true => h,
         false => Refl()
@@ -76,15 +76,15 @@ theorem when_nothing(b: Bool, code: Sem(Unit), env: Env, r: Regs, h: code(env, r
 
 namespace Follows {
     // ## Jumps
-    fn Tidy(code: Sem(Unit)) → Sort { (env: Env, q: Regs) → code(env, Regs::asUser(q)) == Prog::ret(MkPair((), Regs::asUser(q))) }
+    fn Tidy(code: Sem(Unit)) → Sort { (env: Env, q: Regs) → code(env, Regs::asUser(q)) == Prog::ret(((), Regs::asUser(q))) }
 
     // Code that does nothing for user registers.
     theorem nothing(cx: Running, { b: Bool }, code: Sem(Unit), h: Tidy(code)): Follows(cx, b, b, code, |_| Act::pure(())) { at_user(cx := cx, a := b, b := b, code, |_| Act::pure(()), |v, q, s, m, w, same, clean| eq_subst_r(|t: Prog<Pair<Unit, Regs>>| Attains(cx, b, v, |_| Act::pure(()), t, s, m), flip(h(cx.env, q)), pure(cx := cx, b := b, ())(v)(Regs::asUser(q), s, m, w, same, clean))) }
 
-    theorem target_ok(la: Linear, h: Lt(Bits::toNat(la), pow(2, 47)), env: Env, q: Regs): Stack::checkTarget(la)(env, Regs::asUser(q)) == Prog::ret(MkPair((), Regs::asUser(q))) {
+    theorem target_ok(la: Linear, h: Lt(Bits::toNat(la), pow(2, 47)), env: Env, q: Regs): Stack::checkTarget(la)(env, Regs::asUser(q)) == Prog::ret(((), Regs::asUser(q))) {
         have low: Low(la) = Low::of_nat(la, h);
         have half: InHalf(la, 1) = InHalf(first = low, last = eq_subst_r(|a: Linear| Low(a), flip(Linear::plus_zero(la)), low));
-        map_eq(|t: Prog<Pair<Linear, Regs>>| Prog::bind(t, |x| Prog::ret(MkPair((), x.snd))), _, _, InHalf::address(env, q, Seg::cs, Refl(), la, 1, AccessKind::execute, half))
+        map_eq(|t: Prog<Pair<Linear, Regs>>| Prog::bind(t, |x| Prog::ret(((), x.snd))), _, _, InHalf::address(env, q, Seg::cs, Refl(), la, 1, AccessKind::execute, half))
     }
 
     theorem from_target({ cx: Running }, { b: Bool }, code: Sem(Unit), la: Linear, h: Lt(Bits::toNat(la), pow(2, 47)) → Tidy(code)): Follows(cx, b, b, code, |_| Act::need(Need::lands(la))) {
@@ -100,7 +100,7 @@ namespace Follows {
 
     theorem set_rip(cx: Running, { b: Bool }, la: Linear): Follows(cx, b, b, Sem::modifyRegs(|r| r with { rip = la }), |_| setRip(la)) { |v, p, s, m, w, same, clean, _| (Undefined::some, Good(value = Refl(), regs = working_at(v with { rip = la }, p with { rip = la }, w.paging, registers_at(v with { rip = la }, p with { rip = la }, user_at(p with { rip = la }, map_eq(|q: Regs| q with { rip = la }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), w.regs.gpr, w.regs.flags, Refl(), w.regs.kept)), mem = same, clean = clean)) }
 
-    theorem fence(cx: Running, { b: Bool }): Follows(cx, b, b, Access::fence(Fence::discardRewritten), |_| Act::pure(())) { |v, p, s, m, w, same, clean, _| MkPair(Refl(), (Undefined::some, Good(value = Refl(), regs = w, mem = same, clean = clean))) }
+    theorem fence(cx: Running, { b: Bool }): Follows(cx, b, b, Access::fence(Fence::discardRewritten), |_| Act::pure(())) { |v, p, s, m, w, same, clean, _| (Refl(), (Undefined::some, Good(value = Refl(), regs = w, mem = same, clean = clean))) }
 
     theorem jump(cx: Running, { b: Bool }, la: Linear): Follows(cx, b, b, Stack::jump(la), |_| Act::jump(la)) {
         let set = Sem::modifyRegs(|r| r with { rip = la });
@@ -131,7 +131,7 @@ namespace Follows {
         let wait = ControlFlow::setTracker(Tracker::waiting);
         nothing(cx, b := b, Tracking::apply(t), |env, q| {
             let r = Regs::asUser(q);
-            have waits: wait(env, r) == Prog::ret(MkPair((), r)) = by_cet(|r| wait(env, r) == Prog::ret(MkPair((), r)), |c, q| match c {
+            have waits: wait(env, r) == Prog::ret(((), r)) = by_cet(|r| wait(env, r) == Prog::ret(((), r)), |c, q| match c {
                 true => Refl(),
                 false => Refl()
             }, q);
@@ -145,7 +145,7 @@ namespace Follows {
     theorem guarded(cx: Running, la: Linear): Follows(cx, false, false, guard(la), |_| Act::need(Need::lands(la))) {
         let first = Sem::whenShown(Choice::badCallChecksStack, Sem::void(Stack::stackSlot(64, 1)));
         let early = Sem::beforeFault(Stack::checkTarget(la), first);
-        have checks: Follows(cx, false, false, early, |_| Act::need(Need::lands(la))) = from_target(cx := cx, b := false, early, la, |low, env, q| map_eq(|t: Prog<Pair<Unit, Regs>>| Sem::beforeFault(|_, _| t, first)(env, Regs::asUser(q)), _, Prog::ret(MkPair((), Regs::asUser(q))), target_ok(la, low, env, q)));
+        have checks: Follows(cx, false, false, early, |_| Act::need(Need::lands(la))) = from_target(cx := cx, b := false, early, la, |low, env, q| map_eq(|t: Prog<Pair<Unit, Regs>>| Sem::beforeFault(|_, _| t, first)(env, Regs::asUser(q)), _, Prog::ret(((), Regs::asUser(q))), target_ok(la, low, env, q)));
         have skips: Follows(cx, false, false, Sem::pure(()), |_| Act::need(Need::lands(la))) = from_target(cx := cx, b := false, Sem::pure(()), la, |_, _, _| Refl());
         |v| shown(cx := cx, a := false, b := false, Choice::badCallPushes, |c| Sem::when(! c, early), |_| Act::need(Need::lands(la)), v, |c| match c {
             true => skips(v),
@@ -172,7 +172,7 @@ namespace Follows {
     }
 
     theorem no_pop_at_fault(cx: Running, { b: Bool }, check: Sem(Unit)): Follows(cx, b, b, Branch::popAtFault(Size::b64, check), |_| Act::pure(())) {
-        nothing(cx, b := b, Branch::popAtFault(Size::b64, check), |env| by_cet(|r| Branch::popAtFault(Size::b64, check)(env, r) == Prog::ret(MkPair((), r)), |c, q| match c {
+        nothing(cx, b := b, Branch::popAtFault(Size::b64, check), |env| by_cet(|r| Branch::popAtFault(Size::b64, check)(env, r) == Prog::ret(((), r)), |c, q| match c {
             true => Refl(),
             false => Refl()
         }))
@@ -189,7 +189,7 @@ namespace Follows {
         let long = Act::bind(push, |_| Act::bind(Act::pure(()), |_| Act::jump(la)));
         let rest = Sem::bind(Branch::popAtFault(Size::b64, check), |_| Branch::jumpTo(Size::b64, la));
         have pushes: Follows(cx, false, true, Branch::pushReturn(Size::b64, shadowed, guard(Bits::zext(64, la))), |_| push) = eq_subst_r(|a: Linear| Follows(cx, false, true, Branch::pushReturn(Size::b64, shadowed, guard(a)), |_| push), flip(there), push_return(cx, shadowed, la));
-        covered(cx := cx, a := false, b := true, Branch::callTo(Size::b64, la, shadowed), |_| long, |_| callAct(la), |_, v| covers(long(v), callAct(la)(v), Refl(), Refl(), |met| MkPair(met.snd.fst, met)), then(cx := cx, a := false, b := true, c := true, Branch::pushReturn(Size::b64, shadowed, guard(Bits::zext(64, la))), |_| rest, push, |_, _| Act::bind(Act::pure(()), |_| Act::jump(la)), pushes, |_| then(cx := cx, a := true, b := true, c := true, Branch::popAtFault(Size::b64, check), |_| Branch::jumpTo(Size::b64, la), Act::pure(()), |_, _| Act::jump(la), no_pop_at_fault(cx, b := true, check), |_| jump_to(cx, b := true, la))))
+        covered(cx := cx, a := false, b := true, Branch::callTo(Size::b64, la, shadowed), |_| long, |_| callAct(la), |_, v| covers(long(v), callAct(la)(v), Refl(), Refl(), |met| (met.snd.fst, met)), then(cx := cx, a := false, b := true, c := true, Branch::pushReturn(Size::b64, shadowed, guard(Bits::zext(64, la))), |_| rest, push, |_, _| Act::bind(Act::pure(()), |_| Act::jump(la)), pushes, |_| then(cx := cx, a := true, b := true, c := true, Branch::popAtFault(Size::b64, check), |_| Branch::jumpTo(Size::b64, la), Act::pure(()), |_, _| Act::jump(la), no_pop_at_fault(cx, b := true, check), |_| jump_to(cx, b := true, la))))
     }
 
     theorem call(cx: Running, by': Bits(64)): Follows(cx, false, true, Branch::run(Branch::call(Size16Up::b64, by')), |_| Act::branch(Branch::call(Size16Up::b64, by'))) {

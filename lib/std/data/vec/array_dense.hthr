@@ -9,8 +9,8 @@ fn tail<A>(xs: List<A>) → List<A> {
 
 fn halves<A>(xs: List<A>) → Pair<List<A>, List<A>> {
     match xs {
-        Nil => MkPair(Nil, Nil),
-        Cons(x, t) with (ih) => MkPair(Cons(x, ih.snd), ih.fst),
+        Nil => (Nil, Nil),
+        Cons(x, t) with (ih) => (Cons(x, ih.snd), ih.fst),
     }
 }
 
@@ -70,8 +70,8 @@ theorem even_step<A>(x: A, t: List<A>, odd: (j: Nat) → nth(halves(t).snd, j) =
 
 theorem alternating<A>(xs: List<A>): Alternating(xs) {
     match xs {
-        Nil => MkPair(|i: Nat| Refl(), |i: Nat| Refl()),
-        Cons(x, t) with (ih) => MkPair(even_step(x, t, ih.snd), ih.fst),
+        Nil => (|i: Nat| Refl(), |i: Nat| Refl()),
+        Cons(x, t) with (ih) => (even_step(x, t, ih.snd), ih.fst),
     }
 }
 
@@ -87,28 +87,28 @@ theorem array_nth_tail<A>(xs: List<A>, i: Nat): nth(xs, Succ(i)) == nth(tail(xs)
 // The low bit and quotient, computed together.
 fn advance(p: Pair<Nat, Nat>) → Pair<Nat, Nat> {
     match p.fst {
-        Zero => MkPair(1, p.snd),
-        Succ(k) => MkPair(0, Succ(p.snd))
+        Zero => (1, p.snd),
+        Succ(k) => (0, Succ(p.snd))
     }
 }
 
 fn data_bits(n: Nat) → Pair<Nat, Nat> {
     match n {
-        Zero => MkPair(0, 0),
+        Zero => (0, 0),
         Succ(k) with (ih) => advance(ih)
     }
 }
 
-theorem even_bits(i: Nat): data_bits(twice(i)) == MkPair(0, i) {
+theorem even_bits(i: Nat): data_bits(twice(i)) == (0, i) {
     match i {
         Zero => Refl(),
-        Succ(k) with (ih) => cong(|p: Pair<Nat, Nat>| advance(advance(p)), data_bits(twice(k)), MkPair(0, k), ih),
+        Succ(k) with (ih) => cong(|p: Pair<Nat, Nat>| advance(advance(p)), data_bits(twice(k)), (0, k), ih),
     }
 }
 
-theorem odd_bits(i: Nat): data_bits(Succ(twice(i))) == MkPair(1, i) { cong(advance, data_bits(twice(i)), MkPair(0, i), even_bits(i)) }
+theorem odd_bits(i: Nat): data_bits(Succ(twice(i))) == (1, i) { cong(advance, data_bits(twice(i)), (0, i), even_bits(i)) }
 
-theorem array_bits(i: Nat): Pair<data_bits(twice(i)).fst == 0, Pair<data_bits(Succ(twice(i))).fst == 1, data_bits(Succ(twice(i))).snd == i>> { MkPair(cong(|p: Pair<Nat, Nat>| p.fst, data_bits(twice(i)), MkPair(0, i), even_bits(i)), MkPair(cong(|p: Pair<Nat, Nat>| p.fst, data_bits(Succ(twice(i))), MkPair(1, i), odd_bits(i)), cong(|p: Pair<Nat, Nat>| p.snd, data_bits(Succ(twice(i))), MkPair(1, i), odd_bits(i)))) }
+theorem array_bits(i: Nat): Pair<data_bits(twice(i)).fst == 0, Pair<data_bits(Succ(twice(i))).fst == 1, data_bits(Succ(twice(i))).snd == i>> { (cong(|p: Pair<Nat, Nat>| p.fst, data_bits(twice(i)), (0, i), even_bits(i)), (cong(|p: Pair<Nat, Nat>| p.fst, data_bits(Succ(twice(i))), (1, i), odd_bits(i)), cong(|p: Pair<Nat, Nat>| p.snd, data_bits(Succ(twice(i))), (1, i), odd_bits(i)))) }
 
 inductive DataNatMap<A> {
     MEmpty,
@@ -149,9 +149,9 @@ fn dense<A>(m: DataNatMap<A>) → List<A> {
 
 fn Exact<A>(m: DataNatMap<A>, xs: List<A>) → Sort { (i: Nat) → at_key(m, i) == nth(xs, i) }
 
-theorem left_exact<A>(x, y: A, l, r: DataNatMap<A>, t: List<A>, h: Exact(MNode(Some(x), l, r), Cons(y, t)), i: Nat): at_key(l, i) == nth(array_alternate(t), i) { trans(at_key(l, i), branch(at_key(l), at_key(r), data_bits(twice(i))), nth(array_alternate(t), i), cong(branch(at_key(l), at_key(r)), MkPair(0, i), data_bits(twice(i)), sym(data_bits(twice(i)), MkPair(0, i), even_bits(i))), trans(branch(at_key(l), at_key(r), data_bits(twice(i))), nth(t, twice(i)), nth(array_alternate(t), i), h(Succ(twice(i))), sym(nth(array_alternate(t), i), nth(t, twice(i)), array_alternate_nth(t, i)))) }
+theorem left_exact<A>(x, y: A, l, r: DataNatMap<A>, t: List<A>, h: Exact(MNode(Some(x), l, r), Cons(y, t)), i: Nat): at_key(l, i) == nth(array_alternate(t), i) { trans(at_key(l, i), branch(at_key(l), at_key(r), data_bits(twice(i))), nth(array_alternate(t), i), cong(branch(at_key(l), at_key(r)), (0, i), data_bits(twice(i)), sym(data_bits(twice(i)), (0, i), even_bits(i))), trans(branch(at_key(l), at_key(r), data_bits(twice(i))), nth(t, twice(i)), nth(array_alternate(t), i), h(Succ(twice(i))), sym(nth(array_alternate(t), i), nth(t, twice(i)), array_alternate_nth(t, i)))) }
 
-theorem right_exact<A>(x, y: A, l, r: DataNatMap<A>, t: List<A>, h: Exact(MNode(Some(x), l, r), Cons(y, t)), i: Nat): at_key(r, i) == nth(array_alternate(tail(t)), i) { trans(at_key(r, i), branch(at_key(l), at_key(r), data_bits(Succ(twice(i)))), nth(array_alternate(tail(t)), i), cong(branch(at_key(l), at_key(r)), MkPair(1, i), data_bits(Succ(twice(i))), sym(data_bits(Succ(twice(i))), MkPair(1, i), odd_bits(i))), trans(branch(at_key(l), at_key(r), data_bits(Succ(twice(i)))), nth(t, Succ(twice(i))), nth(array_alternate(tail(t)), i), h(Succ(Succ(twice(i)))), trans(nth(t, Succ(twice(i))), nth(tail(t), twice(i)), nth(array_alternate(tail(t)), i), array_nth_tail(t, twice(i)), sym(nth(array_alternate(tail(t)), i), nth(tail(t), twice(i)), array_alternate_nth(tail(t), i))))) }
+theorem right_exact<A>(x, y: A, l, r: DataNatMap<A>, t: List<A>, h: Exact(MNode(Some(x), l, r), Cons(y, t)), i: Nat): at_key(r, i) == nth(array_alternate(tail(t)), i) { trans(at_key(r, i), branch(at_key(l), at_key(r), data_bits(Succ(twice(i)))), nth(array_alternate(tail(t)), i), cong(branch(at_key(l), at_key(r)), (1, i), data_bits(Succ(twice(i))), sym(data_bits(Succ(twice(i))), (1, i), odd_bits(i))), trans(branch(at_key(l), at_key(r), data_bits(Succ(twice(i)))), nth(t, Succ(twice(i))), nth(array_alternate(tail(t)), i), h(Succ(Succ(twice(i)))), trans(nth(t, Succ(twice(i))), nth(tail(t), twice(i)), nth(array_alternate(tail(t)), i), array_nth_tail(t, twice(i)), sym(nth(array_alternate(tail(t)), i), nth(tail(t), twice(i)), array_alternate_nth(tail(t), i))))) }
 
 fn Correct<A>(m: DataNatMap<A>) → Sort { (xs: List<A>) → Exact(m, xs) → dense(m) == xs }
 

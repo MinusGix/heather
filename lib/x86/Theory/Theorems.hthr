@@ -61,7 +61,7 @@ fn ProfileMonotone → Sort { (n: Nat, isa: Isa, cfg: Config(n), q: Profile) →
 fn SubsetMonotone → Sort { (n: Nat, small, large: InstrSet, cfg: Config(n), interrupts: ApicMessage → Bool, r: Lts::Run<_, _>(Lts::closed(Model::x86Within(large, cfg), interrupts))) → ((regs: Regs, bytes: List<Byte>, i: Option<Instr>) → small(regs, bytes, i) == true → large(regs, bytes, i) == true) → Lts::Defined(Lts::closed(Model::x86Within(small, cfg), interrupts), r.state(0)) → Sigma(|q: Lts::Run<_, _>(Lts::closed(Model::x86Within(small, cfg), interrupts))| Pair<q.state(0) == r.state(0), Pair<q.label == r.label, Pair<(t: Nat) → Machine::EqUpToRest(_, q.state(t), r.state(t)), Fair(_, r.state, r.label) → Fair(_, q.state, q.label)>>>) }
 
 // The interpreter takes exactly the steps of the machine.
-fn InterpreterExact → Sort { (n: Nat, isa: Isa, cfg: Config(n), s, t: X86Machine(n), l: Label(n)) → Step::machine(isa, cfg, s, l, t) ↔ Sigma(|a: Action(n)| Interp::next(isa, cfg, s, a) == Some(MkPair(l, t))) }
+fn InterpreterExact → Sort { (n: Nat, isa: Isa, cfg: Config(n), s, t: X86Machine(n), l: Label(n)) → Step::machine(isa, cfg, s, l, t) ↔ Sigma(|a: Action(n)| Interp::next(isa, cfg, s, a) == Some((l, t))) }
 
 // Decoding undoes encoding.
 fn EncodeDecodes → Sort { (d: Dialect, i: Instr, bytes: List<Byte>) → Encoder::encode(d, i) == Some(bytes) → Encodable::decodeBytes(d, bytes) == Some(i) }

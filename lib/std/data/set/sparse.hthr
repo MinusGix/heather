@@ -15,7 +15,7 @@ struct SparseValid(s: SparseSet) {
     inverse: (i: Nat) → i < s.n → s.sparse(s.dense(i)) == i,
 }
 
-fn sparse_from_uninit(cap: Nat, dense, sparse: Nat → Nat) → SparseSet { MkSparseSet(cap, 0, dense, sparse) }
+fn sparse_from_uninit(cap: Nat, dense, sparse: Nat → Nat) → SparseSet { SparseSet::mk(cap, 0, dense, sparse) }
 
 fn sparse_init(cap: Nat) → SparseSet { sparse_from_uninit(cap, |i: Nat| 0, |i: Nat| 0) }
 
@@ -25,19 +25,19 @@ fn sparse_clear(s: SparseSet) → SparseSet { sparse_from_uninit(s.cap, s.dense,
 
 fn sparse_write(a: Nat → Nat, i, v, j: Nat) → Nat { choose(same(i, j), v, a(j)) }
 
-fn sparse_add(s: SparseSet, x: Nat) → SparseSet { MkSparseSet(s.cap, Succ(s.n), sparse_write(s.dense, s.n, x), sparse_write(s.sparse, x, s.n)) }
+fn sparse_add(s: SparseSet, x: Nat) → SparseSet { SparseSet::mk(s.cap, Succ(s.n), sparse_write(s.dense, s.n, x), sparse_write(s.sparse, x, s.n)) }
 
 fn sparse_insert(s: SparseSet, x: Nat) → SparseSet { choose(both(leb(Succ(x), s.cap), both(leb(Succ(s.n), s.cap), neg(sparse_has(s, x)))), sparse_add(s, x), s) }
 
 fn sparse_remove(s: SparseSet, x: Nat) → SparseSet {
     let i = s.sparse(x);
     let y = s.dense(Nat::pred(s.n));
-    choose(sparse_has(s, x), MkSparseSet(s.cap, Nat::pred(s.n), sparse_write(s.dense, i, y), sparse_write(s.sparse, y, i)), s)
+    choose(sparse_has(s, x), SparseSet::mk(s.cap, Nat::pred(s.n), sparse_write(s.dense, i, y), sparse_write(s.sparse, y, i)), s)
 }
 
-fn sparse_size() → CollectionLen<SparseSet> { MkCollectionLen(|s: SparseSet| s.n) }
+fn sparse_size() → CollectionLen<SparseSet> { CollectionLen::mk(|s: SparseSet| s.n) }
 
-fn sparse_read() → SeqRead<SparseSet, Nat>(sparse_size()) { MkSeqRead(|s: SparseSet, i: Nat, h: i < s.n| s.dense(i)) }
+fn sparse_read() → SeqRead<SparseSet, Nat>(sparse_size()) { SeqRead::mk(|s: SparseSet, i: Nat, h: i < s.n| s.dense(i)) }
 
 theorem sparse_both_false(b: Bool): both(b, false) == false {
     match b {
@@ -63,7 +63,7 @@ theorem sparse_stale_example(): sparse_has(sparse_remove(sparse_insert(sparse_in
 
 theorem sparse_zero_bound(n: Nat): 0 <= n { by omega }
 
-theorem sparse_uninit_valid(cap: Nat, d, p: Nat → Nat): SparseValid(sparse_from_uninit(cap, d, p)) { MkSparseValid(sparse_zero_bound(cap), |i: Nat, e: i < 0| false_elim(nat_succ_not_le_zero(i, e)), |i: Nat, e: i < 0| false_elim(nat_succ_not_le_zero(i, e))) }
+theorem sparse_uninit_valid(cap: Nat, d, p: Nat → Nat): SparseValid(sparse_from_uninit(cap, d, p)) { SparseValid::mk(sparse_zero_bound(cap), |i: Nat, e: i < 0| false_elim(nat_succ_not_le_zero(i, e)), |i: Nat, e: i < 0| false_elim(nat_succ_not_le_zero(i, e))) }
 
 theorem sparse_dense_member(s: SparseSet, v: SparseValid(s), i: Nat, h: i < s.n): sparse_has(s, s.dense(i)) == true {
     let x = s.dense(i);

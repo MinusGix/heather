@@ -11,21 +11,21 @@ fn scalar(code: Nat) → Sort { Bool::IsTrue(is_scalar(code)) }
 
 theorem scalar_unique(code: Nat, p, q: scalar(code)): p == q { Bool::is_true_unique(is_scalar(code), p, q) }
 
-inst fn scalar_decide(implicit code: Nat) → Decide<scalar(code)> { MkDecide(Bool::is_true_dec(is_scalar(code)), is_scalar(code), Bool::is_true_reflects(is_scalar(code))) }
+inst fn scalar_decide(implicit code: Nat) → Decide<scalar(code)> { Decide::mk(Bool::is_true_dec(is_scalar(code)), is_scalar(code), Bool::is_true_reflects(is_scalar(code))) }
 
 struct Char {
     code: Nat,
     valid: scalar(code),
 }
 
-fn ofNat(code: Nat, p: scalar(code)) → Char { MkChar(code, p) }
+fn ofNat(code: Nat, p: scalar(code)) → Char { Char::mk(code, p) }
 
 fn Char::toNat(c: Char) → Nat { c.code }
 
 // Transport the witness along the code equality, then use its uniqueness.
-theorem char_rebuild(a: Char, w: scalar(a.code)): a == MkChar(a.code, w) = by rw(-scalar_unique(a.code, a.valid, w));
+theorem char_rebuild(a: Char, w: scalar(a.code)): a == Char::mk(a.code, w) = by rw(-scalar_unique(a.code, a.valid, w));
 
-theorem code_injective(a, b: Char, p: a.code == b.code): a == b { J(|y: Nat, e: a.code == y| (w: scalar(y)) → a == MkChar(y, w), char_rebuild(a), p)(b.valid) }
+theorem code_injective(a, b: Char, p: a.code == b.code): a == b { J(|y: Nat, e: a.code == y| (w: scalar(y)) → a == Char::mk(y, w), char_rebuild(a), p)(b.valid) }
 
 theorem cong_code(a, b: Char, p: a == b): a.code == b.code { by rw(p) }
 
@@ -37,21 +37,21 @@ theorem outside_interval(code, lo, hi: Nat, p: Bool::IsTrue(Bool::not(Bool::and(
 
 theorem scalar_sound(code: Nat, p: scalar(code)): And::<code < 1114112, ¬And::<55296 <= code, code < 57344>> {
     let parts = Bool::is_true_and(leb(Succ(code), 1114112), Bool::not(surrogate(code)), p);
-    MkAnd::<code < 1114112, ¬And::<55296 <= code, code < 57344>>(le_of_leb(Succ(code), 1114112, eq_true_of_is_true(leb(Succ(code), 1114112), parts.left)), outside_interval(code, 55296, 57344, parts.right))
+    And::mk::<code < 1114112, ¬And::<55296 <= code, code < 57344>>(le_of_leb(Succ(code), 1114112, eq_true_of_is_true(leb(Succ(code), 1114112), parts.left)), outside_interval(code, 55296, 57344, parts.right))
 }
 
 fn char_eq_bit(a, b: Char) → Bool { same(a.code, b.code) }
 
 theorem char_eq_bit_reflects(a, b: Char): Reflects(a == b, char_eq_bit(a, b)) {
     let r = same_reflects(a.code, b.code);
-    MkAnd::<(char_eq_bit(a, b) == true) → a == b, (char_eq_bit(a, b) == false) → ¬(a == b)>(λ e => code_injective(a, b, r.yes(e)), λ e h => r.no(e, cong_code(a, b, h)))
+    And::mk::<(char_eq_bit(a, b) == true) → a == b, (char_eq_bit(a, b) == false) → ¬(a == b)>(λ e => code_injective(a, b, r.yes(e)), λ e h => r.no(e, cong_code(a, b, h)))
 }
 
 fn char_eq_dec(a, b: Char) → Or::<a == b, ¬(a == b)> { dec_of_reflects::<a == b>(char_eq_bit(a, b), char_eq_bit_reflects(a, b)) }
 
-inst fn char_decide(implicit a: Char, implicit b: Char) → Decide::<a == b> { MkDecide(char_eq_dec(a, b), char_eq_bit(a, b), char_eq_bit_reflects(a, b)) }
+inst fn char_decide(implicit a: Char, implicit b: Char) → Decide::<a == b> { Decide::mk(char_eq_dec(a, b), char_eq_bit(a, b), char_eq_bit_reflects(a, b)) }
 
-inst fn char_dec_eq() → DecEq<Char> { MkDecEq(char_eq_dec, char_eq_bit, char_eq_bit_reflects) }
+inst fn char_dec_eq() → DecEq<Char> { DecEq::mk(char_eq_dec, char_eq_bit, char_eq_bit_reflects) }
 
 class CharLiteral<A> {
     ofChar: Char → A,
@@ -78,7 +78,7 @@ fn digit_of(c: Char) → Option<Nat> { selected_value(is_digit(c), digit_val(c))
 theorem selected_of_match<A>(b: Bool, v, w: A): selected_value(b, v) == Some(w) → And::<Bool::IsTrue(b), v == w> {
     match b {
         false => λ h => Option::none_ne_some(w, h, And::<Empty, v == w>),
-        true => λ h => MkAnd(Triv, Option::some_inj(v, w, h)),
+        true => λ h => ⟨Triv, Option::some_inj(v, w, h)⟩,
     }
 }
 
@@ -88,7 +88,7 @@ theorem digit_difference(code, value: Nat, e: value + 48 == code, upper: code < 
 
 theorem interval_bounds(code, lo, hi: Nat, p: Bool::IsTrue(Bool::and(leb(lo, code), leb(Succ(code), hi)))): And::<lo <= code, code < hi> {
     let parts = Bool::is_true_and(leb(lo, code), leb(Succ(code), hi), p);
-    MkAnd(le_of_leb(lo, code, eq_true_of_is_true(leb(lo, code), parts.left)), le_of_leb(Succ(code), hi, eq_true_of_is_true(leb(Succ(code), hi), parts.right)))
+    ⟨le_of_leb(lo, code, eq_true_of_is_true(leb(lo, code), parts.left)), le_of_leb(Succ(code), hi, eq_true_of_is_true(leb(Succ(code), hi), parts.right))⟩
 }
 
 theorem digit_val_lt(c: Char, p: Bool::IsTrue(is_digit(c))): digit_val(c) < 10 {

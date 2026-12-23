@@ -5,7 +5,7 @@ struct RobinHoodMap<V> {
     slots: Nat → Option<Pair<Nat, V>>,
 }
 
-fn rh_empty<V>(cap: Nat) → RobinHoodMap<V> { MkRobinHoodMap(cap, |i: Nat| None<Pair<Nat, V>>) }
+fn rh_empty<V>(cap: Nat) → RobinHoodMap<V> { RobinHoodMap::mk(cap, |i: Nat| None<Pair<Nat, V>>) }
 
 fn rh_home(cap, k: Nat) → Nat { mod(k, cap) }
 
@@ -17,7 +17,7 @@ fn rh_distance(cap, key, idx: Nat) → Nat { psl_dist(cap, rh_home(cap, key), id
 
 fn rh_next(cap, i: Nat) → Nat { mod(Succ(i), cap) }
 
-fn rh_write<V>(m: RobinHoodMap<V>, i: Nat, o: Option<Pair<Nat, V>>) → RobinHoodMap<V> { MkRobinHoodMap(m.cap, override(m.slots, i, o)) }
+fn rh_write<V>(m: RobinHoodMap<V>, i: Nat, o: Option<Pair<Nat, V>>) → RobinHoodMap<V> { RobinHoodMap::mk(m.cap, override(m.slots, i, o)) }
 
 fn rh_probe<V>(cap, k, i: Nat, slot: Option<Pair<Nat, V>>, rest: Option<Nat>) → Option<Nat> {
     match slot {
@@ -52,7 +52,7 @@ fn rh_insert<V>(m: RobinHoodMap<V>, e: Pair<Nat, V>, i, fuel: Nat) → Option<Ro
     }
 }
 
-fn rh_set<V>(m: RobinHoodMap<V>, k: Nat, v: V) → Option<RobinHoodMap<V>> { rh_insert(m, MkPair(k, v), rh_home(m.cap, k), m.cap) }
+fn rh_set<V>(m: RobinHoodMap<V>, k: Nat, v: V) → Option<RobinHoodMap<V>> { rh_insert(m, (k, v), rh_home(m.cap, k), m.cap) }
 
 fn rh_shift<V>(m: RobinHoodMap<V>, gap, fuel: Nat) → RobinHoodMap<V> {
     match fuel generalizing (m, gap) {
@@ -86,13 +86,13 @@ theorem rh_write_same<V>(m: RobinHoodMap<V>, i: Nat, o: Option<Pair<Nat, V>>): r
 
 theorem rh_write_other<V>(m: RobinHoodMap<V>, i, j: Nat, o: Option<Pair<Nat, V>>, ne: j == i → Empty): rh_write(m, i, o).slots(j) == m.slots(j) { override_other(m.slots, i, o, j, ne) }
 
-theorem rh_set_empty<V>(n, k: Nat, v: V): rh_set(rh_empty<V>(Succ(n)), k, v) == Some(rh_write(rh_empty<V>(Succ(n)), rh_home(Succ(n), k), Some(MkPair(k, v)))) { Refl() }
+theorem rh_set_empty<V>(n, k: Nat, v: V): rh_set(rh_empty<V>(Succ(n)), k, v) == Some(rh_write(rh_empty<V>(Succ(n)), rh_home(Succ(n), k), Some((k, v)))) { Refl() }
 
 theorem rh_set_zero<V>(k: Nat, v: V): rh_set(rh_empty<V>(0), k, v) == None<RobinHoodMap<V>> { Refl() }
 
 fn rh_collision<V>(a, b, c: V) → Option<RobinHoodMap<V>> { Option::and_then(rh_set(rh_empty<V>(3), 0, a), |m: RobinHoodMap<V>| Option::and_then(rh_set(m, 1, b), |t: RobinHoodMap<V>| rh_set(t, 3, c))) }
 
-theorem rh_displaced<V>(a, b, c: V): Option::and_then(rh_collision(a, b, c), |m: RobinHoodMap<V>| m.slots(2)) == Some(MkPair(1, b)) { Refl() }
+theorem rh_displaced<V>(a, b, c: V): Option::and_then(rh_collision(a, b, c), |m: RobinHoodMap<V>| m.slots(2)) == Some((1, b)) { Refl() }
 
 theorem rh_backshift<V>(a, b, c: V): Option::and_then(rh_collision(a, b, c), |m: RobinHoodMap<V>| rh_lookup(rh_remove(m, 0), 1)) == Some(b) { Refl() }
 
@@ -125,7 +125,7 @@ theorem rh_probe_some<V>(m: RobinHoodMap<V>, k, i: Nat, slot: Option<Pair<Nat, V
         None => Triv,
         Some(e) => {
             let b = leb(rh_distance(m.cap, k, i), rh_distance(m.cap, e.fst, i));
-            rh_hit_choose(m, k, i, same(k, e.fst), choose(b, rest, None), |p: same(k, e.fst) == true| MkPair(bound, trans(Option::map(m.slots(i), |a: Pair<Nat, V>| a.fst), Some(e.fst), Some(k), cong_fn(|s: Option<Pair<Nat, V>>| Option::map(s, |a: Pair<Nat, V>| a.fst), eq), cong_fn(|x: Nat| Some(x), sym(k, e.fst, same_sound(k, e.fst, p))))), rh_hit_guard(m, k, b, rest, later))
+            rh_hit_choose(m, k, i, same(k, e.fst), choose(b, rest, None), |p: same(k, e.fst) == true| (bound, trans(Option::map(m.slots(i), |a: Pair<Nat, V>| a.fst), Some(e.fst), Some(k), cong_fn(|s: Option<Pair<Nat, V>>| Option::map(s, |a: Pair<Nat, V>| a.fst), eq), cong_fn(|x: Nat| Some(x), sym(k, e.fst, same_sound(k, e.fst, p))))), rh_hit_guard(m, k, b, rest, later))
         },
     }
 }
@@ -209,10 +209,10 @@ theorem rh_stored_of_hit<V>(m: RobinHoodMap<V>, k: Nat, v: V, result: Option<Nat
 }) == Some(v)): RHStored(m, k, v) {
     match result generalizing (hit, value) {
         None => Option::none_ne_some(v, value, RHStored(m, k, v)),
-        Some(i) => MkExists(i, MkPair(hit.fst, MkPair(hit.snd, value))),
+        Some(i) => ⟨i, (hit.fst, (hit.snd, value))⟩,
     }
 }
 
-theorem rh_lookup_some_iff<V>(m: RobinHoodMap<V>, k: Nat, v: V, inv: RHInvariant(m)): Iff<rh_lookup(m, k) == Some(v), RHStored(m, k, v)> { MkIff(|h: rh_lookup(m, k) == Some(v)| rh_stored_of_hit(m, k, v, rh_find(m, k), rh_search_from_home(m, k, m.cap, Refl()), h), |h: RHStored(m, k, v)| rh_lookup_of_stored(m, k, v, inv, h)) }
+theorem rh_lookup_some_iff<V>(m: RobinHoodMap<V>, k: Nat, v: V, inv: RHInvariant(m)): Iff<rh_lookup(m, k) == Some(v), RHStored(m, k, v)> { ⟨λ(h: rh_lookup(m, k) == Some(v)) => rh_stored_of_hit(m, k, v, rh_find(m, k), rh_search_from_home(m, k, m.cap, Refl()), h), λ(h: RHStored(m, k, v)) => rh_lookup_of_stored(m, k, v, inv, h)⟩ }
 
 theorem psl_dist_self(cap, h: Nat): psl_dist(cap, h, h) == 0 { trans(psl_dist(cap, h, h), sub(h, h), 0, cong_fn(|b: Bool| choose(b, sub(h, h), sub(cap + h, h)), leb_refl(h)), sub_self(h)) }

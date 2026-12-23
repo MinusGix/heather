@@ -41,9 +41,9 @@ fn wave2() {
             r#"
             theorem one: Parser::run_start(complete(token<Nat>(7), 8), [3]) = Ok<Nat, ErrorView>(3) { Refl() }
             theorem empty_input: Parser::run_start(token<Nat>(7), []) =
-                Err<Nat, ErrorView>(MkErrorView(0, [7], Retryable)) { Refl() }
+                Err<Nat, ErrorView>(ErrorView::mk(0, [7], Retryable)) { Refl() }
             theorem extra_input: Parser::run_start(complete(token<Nat>(7), 8), [3, 4]) =
-                Err<Nat, ErrorView>(MkErrorView(1, [8], Committed)) { Refl() }
+                Err<Nat, ErrorView>(ErrorView::mk(1, [8], Committed)) { Refl() }
         "#,
             3,
             3,

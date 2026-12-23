@@ -112,7 +112,7 @@ namespace Follows {
     // Code that only computes ends at once in state `p'`.
     theorem gpr({ cx: Running }, { b: Bool }, g: Gpr): Follows(cx, b, b, Registers::gpr(g), |_| Act::gpr(g)) {
         |v, p, s, m, w, same, clean| {
-            have by_view: (o: Option<Bits(64)>) → Gprs::get(v.gpr, g) == o → ((_: Undefined) → Meets(cx.own, Act::gprOf(o, v).needs)) → Sigma(|_: Undefined| Good<_>(cx, b, Act::gprOf(o, v), MkPair(Table::get(p.gpr, g), p), s, m)) = |o| match o {
+            have by_view: (o: Option<Bits(64)>) → Gprs::get(v.gpr, g) == o → ((_: Undefined) → Meets(cx.own, Act::gprOf(o, v).needs)) → Sigma(|_: Undefined| Good<_>(cx, b, Act::gprOf(o, v), (Table::get(p.gpr, g), p), s, m)) = |o| match o {
                 Some(x) => |e, _| (Undefined::some, Good(value = w.regs.gpr(g, x, e), regs = w, mem = same, clean = clean)),
                 None => |_, met| false_elim(met(Undefined::some).fst)
             };
@@ -139,7 +139,7 @@ namespace Follows {
 
     theorem set_gpr({ cx: Running }, { b: Bool }, g: Gpr, x: Bits(64)): Follows(cx, b, b, Registers::setGpr(g, x), |_| Act::setGpr(g, x)) {
         |v, p, s, m, w, same, clean| {
-            have by_view: (o: Option<Bits(64)>) → Gprs::get(v.gpr, g) == o → ((_: Undefined) → Meets(cx.own, Act::setGprOf(o, g, x, v).needs)) → Sigma(|_: Undefined| Good<_>(cx, b, Act::setGprOf(o, g, x, v), MkPair((), p with { gpr = Table::set(p.gpr, g, x) }), s, m)) = |o| match o {
+            have by_view: (o: Option<Bits(64)>) → Gprs::get(v.gpr, g) == o → ((_: Undefined) → Meets(cx.own, Act::setGprOf(o, g, x, v).needs)) → Sigma(|_: Undefined| Good<_>(cx, b, Act::setGprOf(o, g, x, v), ((), p with { gpr = Table::set(p.gpr, g, x) }), s, m)) = |o| match o {
                 Some(y) => |e, _| (Undefined::some, Good(value = Refl(), regs = working_gpr(w, g, x, e), mem = same, clean = clean)),
                 None => |_, met| false_elim(met(Undefined::some).fst)
             };
@@ -154,7 +154,7 @@ namespace Follows {
     theorem each_nil<A>({ P: A → Sort }, xs: List<A>, h: Each(P, xs)): Each(P, append(xs, Nil)) {
         match xs generalizing (h) {
             Nil => h,
-            Cons(x, rest) => MkPair(h.fst, each_nil(rest, h.snd))
+            Cons(x, rest) => (h.fst, each_nil(rest, h.snd))
         }
     }
 
@@ -221,7 +221,7 @@ namespace Follows {
         either(beq(disp, bv(0, 64)), Refl())
     }
 
-    fn origin(o: AddrOrigin) → Sem(Bits(64)) { |c, r| Prog::ret(MkPair(AddrOrigin::value(r, o), r)) }
+    fn origin(o: AddrOrigin) → Sem(Bits(64)) { |c, r| Prog::ret((AddrOrigin::value(r, o), r)) }
 
     theorem origin_value({ cx: Running }, { b: Bool }, o: AddrOrigin): Follows(cx, b, b, origin(o), |_| Act::origin(o)) {
         match o {

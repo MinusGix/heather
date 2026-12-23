@@ -151,8 +151,8 @@ theorem route_read_step<A>(m: DataNatMap<A>, b: Bool, t: List<Bool>, ih: Pi(|n: 
             false => ih(MEmpty),
         },
         MNode(o, l, r) => match b {
-            true => trans(route_get(r, t), at_key(r, route_key(t)), at_key(MNode(o, l, r), Succ(Succ(twice(route_key(t))))), ih(r), cong(branch(at_key(l), at_key(r)), MkPair(1, route_key(t)), data_bits(Succ(twice(route_key(t)))), sym(data_bits(Succ(twice(route_key(t)))), MkPair(1, route_key(t)), odd_bits(route_key(t))))),
-            false => trans(route_get(l, t), at_key(l, route_key(t)), at_key(MNode(o, l, r), Succ(twice(route_key(t)))), ih(l), cong(branch(at_key(l), at_key(r)), MkPair(0, route_key(t)), data_bits(twice(route_key(t))), sym(data_bits(twice(route_key(t))), MkPair(0, route_key(t)), even_bits(route_key(t))))),
+            true => trans(route_get(r, t), at_key(r, route_key(t)), at_key(MNode(o, l, r), Succ(Succ(twice(route_key(t))))), ih(r), cong(branch(at_key(l), at_key(r)), (1, route_key(t)), data_bits(Succ(twice(route_key(t)))), sym(data_bits(Succ(twice(route_key(t)))), (1, route_key(t)), odd_bits(route_key(t))))),
+            false => trans(route_get(l, t), at_key(l, route_key(t)), at_key(MNode(o, l, r), Succ(twice(route_key(t)))), ih(l), cong(branch(at_key(l), at_key(r)), (0, route_key(t)), data_bits(twice(route_key(t))), sym(data_bits(twice(route_key(t))), (0, route_key(t)), even_bits(route_key(t))))),
         },
     }
 }
@@ -171,11 +171,11 @@ theorem nat_map_at_key<A>(m: DataNatMap<A>, k: Nat): nat_map_get(m, k) == at_key
 
 theorem nat_map_get_empty<A>(k: Nat): nat_map_get(nat_map_empty<A>(), k) == None<A> { nat_map_at_key(MEmpty<A>, k) }
 
-fn array_empty<A> → Array<A> { MkArray(0, MEmpty) }
+fn array_empty<A> → Array<A> { Array::mk(0, MEmpty) }
 
 fn array_nth<A>(a: Array<A>, i: Nat) → Option<A> { nat_map_get(a.slots, i) }
 
-fn array_snoc<A>(a: Array<A>, x: A) → Array<A> { MkArray(Succ(a.count), nat_map_set(a.slots, a.count, x)) }
+fn array_snoc<A>(a: Array<A>, x: A) → Array<A> { Array::mk(Succ(a.count), nat_map_set(a.slots, a.count, x)) }
 
 theorem array_nth_snoc_last<A>(a: Array<A>, x: A): array_nth(array_snoc(a, x), a.count) == Some(x) { nat_map_get_set_same(a.slots, a.count, x) }
 

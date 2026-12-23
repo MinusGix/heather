@@ -7,14 +7,14 @@ fn Regex::char_codes(cs: List<Char>) → List<Nat> { map(cs, Char::toNat) }
 theorem Regex::all_scalar_chars(cs: List<Char>): Regex::AllScalar(Regex::char_codes(cs)) {
     match cs {
         Nil => Triv,
-        Cons(c, t) with (ih) => MkAnd(c.valid, ih),
+        Cons(c, t) with (ih) => ⟨c.valid, ih⟩,
     }
 }
 
 fn Regex::chars_of(cs: List<Nat>) → Regex::AllScalar(cs) → List<Char> {
     match cs {
         Nil => λ p => Nil,
-        Cons(c, t) with (ih) => λ p => Cons(MkChar(c, p.left), ih(p.right)),
+        Cons(c, t) with (ih) => λ p => Cons(Char::mk(c, p.left), ih(p.right)),
     }
 }
 
@@ -54,7 +54,7 @@ theorem Regex::encode_chars_bytes(cs: List<Char>): Regex::byte_values(encode_cha
 theorem Regex::byte_values_inj(xs, ys: List<BitVec(8)>, h: Regex::byte_values(xs) == Regex::byte_values(ys)): xs == ys { Regex::map_injective(Regex::byte_value, |x: BitVec(8), y: BitVec(8)| BitVec::toNat_inj(x, y), xs, ys, h) }
 
 theorem Regex::spelled_codes(s: String, cs: List<Nat>, p: Regex::AllScalar(cs), h: Regex::byte_values(encode(s)) == Regex::utf8_all(cs)): cs == Regex::codes(s) {
-    let t = MkString(Regex::chars_of(cs, p));
+    let t = String::mk(Regex::chars_of(cs, p));
     let codes = Regex::codes_of(cs, p);
     let mine = trans(Regex::byte_values(encode(t)), Regex::utf8_all(Regex::codes(t)), Regex::utf8_all(cs), Regex::encode_chars_bytes(t.chars), cong_fn(Regex::utf8_all, codes));
     let e = trans(Regex::byte_values(encode(s)), Regex::utf8_all(cs), Regex::byte_values(encode(t)), h, sym(Regex::byte_values(encode(t)), Regex::utf8_all(cs), mine));
@@ -62,7 +62,7 @@ theorem Regex::spelled_codes(s: String, cs: List<Nat>, p: Regex::AllScalar(cs), 
     trans(cs, Regex::codes(t), Regex::codes(s), sym(Regex::codes(t), cs, codes), cong_fn(Regex::codes, sym(s, t, st)))
 }
 
-theorem Regex::utf8_of_string(r: Regex, s: String): Iff<Regex::Utf8Of(r, Regex::byte_values(encode(s))), Regex::Denotes(r, Regex::codes(s))> { MkIff(λ h => Regex::move(Regex::Denotes(r), h.codes, Regex::codes(s), Regex::spelled_codes(s, h.codes, h.valid, h.bytes), h.accepts), λ d => Regex::MkSpelling(Regex::codes(s), Regex::all_scalar_chars(s.chars), Regex::encode_chars_bytes(s.chars), d)) }
+theorem Regex::utf8_of_string(r: Regex, s: String): Iff<Regex::Utf8Of(r, Regex::byte_values(encode(s))), Regex::Denotes(r, Regex::codes(s))> { ⟨λ h => Regex::move(Regex::Denotes(r), h.codes, Regex::codes(s), Regex::spelled_codes(s, h.codes, h.valid, h.bytes), h.accepts), λ d => Regex::Spelling::mk(Regex::codes(s), Regex::all_scalar_chars(s.chars), Regex::encode_chars_bytes(s.chars), d)⟩ }
 
 theorem Regex::utf8_string(r: Regex, s: String): Iff<Regex::Denotes(Regex::utf8(r), Regex::byte_values(encode(s))), Regex::Denotes(r, Regex::codes(s))> { iff_trans(Regex::utf8_denotes(r, Regex::byte_values(encode(s))), Regex::utf8_of_string(r, s)) }
 
@@ -79,14 +79,14 @@ struct Regex::Decoded(r: Regex, bs: List<BitVec(8)>) {
 }
 
 theorem Regex::decode_spelling(r: Regex, bs: List<BitVec(8)>, h: Regex::Utf8Of(r, Regex::byte_values(bs))): Regex::Decoded(r, bs) {
-    let s = MkString(Regex::chars_of(h.codes, h.valid));
+    let s = String::mk(Regex::chars_of(h.codes, h.valid));
     let codes = Regex::codes_of(h.codes, h.valid);
     let bytes = trans(Regex::byte_values(encode(s)), Regex::utf8_all(Regex::codes(s)), Regex::utf8_all(h.codes), Regex::encode_chars_bytes(s.chars), cong_fn(Regex::utf8_all, codes));
     let e = Regex::byte_values_inj(bs, encode(s), trans(Regex::byte_values(bs), Regex::utf8_all(h.codes), Regex::byte_values(encode(s)), h.bytes, sym(Regex::byte_values(encode(s)), Regex::utf8_all(h.codes), bytes)));
-    Regex::MkDecoded(s, trans(decode(bs), decode(encode(s)), Some(s), cong_fn(decode, e), decode_encode(s)), Regex::move(Regex::Denotes(r), h.codes, Regex::codes(s), sym(Regex::codes(s), h.codes, codes), h.accepts))
+    Regex::Decoded::mk(s, trans(decode(bs), decode(encode(s)), Some(s), cong_fn(decode, e), decode_encode(s)), Regex::move(Regex::Denotes(r), h.codes, Regex::codes(s), sym(Regex::codes(s), h.codes, codes), h.accepts))
 }
 
-theorem Regex::utf8_decoded(r: Regex, bs: List<BitVec(8)>): Iff<Regex::Denotes(Regex::utf8(r), Regex::byte_values(bs)), Regex::Decoded(r, bs)> { MkIff(λ h => Regex::decode_spelling(r, bs, Regex::utf8_denotes(r, Regex::byte_values(bs)).mp(h)), λ d => Regex::move(Regex::Denotes(Regex::utf8(r)), Regex::byte_values(encode(d.value)), Regex::byte_values(bs), cong_fn(Regex::byte_values, encode_decode(bs, d.value, d.decoded)), Regex::utf8_string(r, d.value).mpr(d.matches))) }
+theorem Regex::utf8_decoded(r: Regex, bs: List<BitVec(8)>): Iff<Regex::Denotes(Regex::utf8(r), Regex::byte_values(bs)), Regex::Decoded(r, bs)> { ⟨λ h => Regex::decode_spelling(r, bs, Regex::utf8_denotes(r, Regex::byte_values(bs)).mp(h)), λ d => Regex::move(Regex::Denotes(Regex::utf8(r)), Regex::byte_values(encode(d.value)), Regex::byte_values(bs), cong_fn(Regex::byte_values, encode_decode(bs, d.value, d.decoded)), Regex::utf8_string(r, d.value).mpr(d.matches))⟩ }
 
 theorem Regex::utf8_reject_invalid(r: Regex, bs: List<BitVec(8)>, bad: decode(bs) == None, h: Regex::Denotes(Regex::utf8(r), Regex::byte_values(bs))): Empty {
     let d = Regex::utf8_decoded(r, bs).mp(h);

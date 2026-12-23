@@ -83,7 +83,7 @@ namespace Blind {
 
     theorem address(a: Address): Blind<_>(Act::address(a)) {
         have offset: Blind<_>(Act::offset(a)) = match a {
-            MkAddress(seg, o, disp, size) => match size {
+            Address::mk(seg, o, disp, size) => match size {
                 b64 => bind(Act::origin(o), |x| Act::pure(Act::moved(x, disp)), origin(o), |x| pure(Act::moved(x, disp))),
                 _ => never(bv(0, 64))
             }
@@ -168,7 +168,7 @@ namespace Again {
 
     theorem pure: Again(|_| Act::pure(())) {
         |u, u', v| match v {
-            MkView(gpr, flags, rip, mem, kept) => Refl()
+            View::mk(gpr, flags, rip, mem, kept) => Refl()
         }
     }
 

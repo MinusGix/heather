@@ -95,7 +95,7 @@ fn Any<A>(p: A → Bool) → Sort { ∃ a: A, p(a) == true }
 theorem present_hit<A>(xs: List<A>, p: A → Bool, o: Option<A>): Search(xs, p, o) → (present(o) == true) → Any(p) {
     match o {
         None => |s: Search(xs, p, None<A>), h: false == true| impossible(h),
-        Some(x) => |s: p(x) == true, h: true == true| MkExists(x, s),
+        Some(x) => |s: p(x) == true, h: true == true| ⟨x, s⟩,
     }
 }
 
@@ -126,7 +126,7 @@ theorem data_flip_no(b: Bool): (neg(b) == false) → b == true {
 
 theorem all_sound<A>(d: Fintype<A>, p: A → Bool, h: all(d, p) == true, a: A): p(a) == true { data_flip_no(p(a), any_refute(d, data_complement(p), data_flip_yes(any(d, data_complement(p)), h), a)) }
 
-theorem counter<A>(p: A → Bool, w: ∃ a: A, neg(p(a)) == true): ∃ a: A, p(a) == false { MkExists(w.witness, data_flip_yes(p(w.witness), w.proof)) }
+theorem counter<A>(p: A → Bool, w: ∃ a: A, neg(p(a)) == true): ∃ a: A, p(a) == false { ⟨w.witness, data_flip_yes(p(w.witness), w.proof)⟩ }
 
 theorem all_refute<A>(d: Fintype<A>, p: A → Bool, h: all(d, p) == false): ∃ a: A, p(a) == false { counter(p, any_sound(d, data_complement(p), data_flip_no(any(d, data_complement(p)), h))) }
 
@@ -155,7 +155,7 @@ fn Agree<A, B>(f, g: A → B) → Sort { (x: A) → f(x) == g(x) }
 
 theorem agree_sound<A, B>(d: Fintype<A>, eq: DataDecEq<B>, f, g: A → B, h: agree(d, eq, f, g) == true, a: A): f(a) == g(a) { eq.yes(f(a), g(a), all_sound(d, point_eq(eq, f, g), h, a)) }
 
-theorem mismatch<A, B>(eq: DataDecEq<B>, f, g: A → B, w: ∃ a: A, point_eq(eq, f, g, a) == false): ∃ a: A, (f(a) == g(a)) → Empty { MkExists(w.witness, eq.no(f(w.witness), g(w.witness), w.proof)) }
+theorem mismatch<A, B>(eq: DataDecEq<B>, f, g: A → B, w: ∃ a: A, point_eq(eq, f, g, a) == false): ∃ a: A, (f(a) == g(a)) → Empty { ⟨w.witness, eq.no(f(w.witness), g(w.witness), w.proof)⟩ }
 
 theorem agree_refute<A, B>(d: Fintype<A>, eq: DataDecEq<B>, f, g: A → B, h: agree(d, eq, f, g) == false): ∃ a: A, (f(a) == g(a)) → Empty { mismatch(eq, f, g, all_refute(d, point_eq(eq, f, g), h)) }
 
@@ -180,13 +180,13 @@ theorem distinct_bits(m: Or<false == true, Empty>): Empty {
     }
 }
 
-fn finite_bool() → Fintype<Bool> { MkFintype(booleans(), bool_complete, MkPair(distinct_bits, MkPair(|m: Empty| m, Triv))) }
+fn finite_bool() → Fintype<Bool> { Fintype::mk(booleans(), bool_complete, (distinct_bits, (|m: Empty| m, Triv))) }
 
 theorem unit_complete(u: Unit): Mem(u, [Triv]) { Inl<u == Triv, Empty>(Refl()) }
 
-fn finite_unit() → Fintype<Unit> { MkFintype([Triv], unit_complete, MkPair(|m: Empty| m, Triv)) }
+fn finite_unit() → Fintype<Unit> { Fintype::mk([Triv], unit_complete, (|m: Empty| m, Triv)) }
 
-fn finite_empty() → Fintype<Empty> { MkFintype(Nil, |m: Empty| m, Triv) }
+fn finite_empty() → Fintype<Empty> { Fintype::mk(Nil, |m: Empty| m, Triv) }
 
 fn somes<A>(xs: List<A>) → List<Option<A>> { map(xs, |x: A| Some(x)) }
 
@@ -223,7 +223,7 @@ theorem lower_mem<A>(a: A, xs: List<A>): Mem(Some(a), somes(xs)) → Mem(a, xs) 
 theorem distinct_somes<A>(xs: List<A>): NoDup(xs) → NoDup(somes(xs)) {
     match xs {
         Nil => |u: Unit| Triv,
-        Cons(x, t) with (ih) => |d: Pair<Mem(x, t) → Empty, NoDup(t)>| MkPair(|m: Mem(Some(x), somes(t))| d.fst(lower_mem(x, t, m)), ih(d.snd)),
+        Cons(x, t) with (ih) => |d: Pair<Mem(x, t) → Empty, NoDup(t)>| (|m: Mem(Some(x), somes(t))| d.fst(lower_mem(x, t, m)), ih(d.snd)),
     }
 }
 
@@ -234,7 +234,7 @@ theorem option_complete<A>(d: Fintype<A>, o: Option<A>): Mem(o, Cons(None, somes
     }
 }
 
-fn finite_option<A>(d: Fintype<A>) → Fintype<Option<A>> { MkFintype(Cons(None, somes(d.elems)), option_complete(d), MkPair(not_none(d.elems), distinct_somes(d.elems, d.nodup))) }
+fn finite_option<A>(d: Fintype<A>) → Fintype<Option<A>> { Fintype::mk(Cons(None, somes(d.elems)), option_complete(d), (not_none(d.elems), distinct_somes(d.elems, d.nodup))) }
 
 // DataFin(n+1) adds a new first element to DataFin(n).
 fn DataFin(n: Nat) → Sort {
@@ -289,7 +289,7 @@ theorem exclude<A, B>(xs: List<A>, f: A → B, rest: List<B>, b: B, miss: Mem(b,
 theorem fresh<A, B>(xs: List<A>, f: A → B, rest: List<B>, dr: NoDup(rest), inj: (a: A) → (b: A) → (f(a) == f(b)) → a == b): NoDup(xs) → ((a: A) → Mem(a, xs) → Mem(f(a), rest) → Empty) → NoDup(prepend(xs, f, rest)) {
     match xs {
         Nil => |u: Unit, h: (a: A) → Empty → Mem(f(a), rest) → Empty| dr,
-        Cons(x, t) with (ih) => |d: Pair<Mem(x, t) → Empty, NoDup(t)>, h: (a: A) → Mem(a, Cons(x, t)) → Mem(f(a), rest) → Empty| MkPair(exclude(t, f, rest, f(x), h(x, Inl<x == x, Mem(x, t)>(Refl())), |a: A, p: Mem(a, t), e: f(x) == f(a)| d.fst(J(|v: A, q: a == v| Mem(v, t), p, sym(x, a, inj(x, a, e))))), ih(d.snd, |a: A, p: Mem(a, t)| h(a, Inr<a == x, Mem(a, t)>(p)))),
+        Cons(x, t) with (ih) => |d: Pair<Mem(x, t) → Empty, NoDup(t)>, h: (a: A) → Mem(a, Cons(x, t)) → Mem(f(a), rest) → Empty| (exclude(t, f, rest, f(x), h(x, Inl<x == x, Mem(x, t)>(Refl())), |a: A, p: Mem(a, t), e: f(x) == f(a)| d.fst(J(|v: A, q: a == v| Mem(v, t), p, sym(x, a, inj(x, a, e))))), ih(d.snd, |a: A, p: Mem(a, t)| h(a, Inr<a == x, Mem(a, t)>(p)))),
     }
 }
 
@@ -333,9 +333,9 @@ theorem sum_complete<A, B>(d: Fintype<A>, e: Fintype<B>, s: Or<A, B>): Mem(s, pr
     }
 }
 
-fn finite_or<A, B>(d: Fintype<A>, e: Fintype<B>) → Fintype<Or<A, B>> { MkFintype(prepend(d.elems, left_tag<A, B>, rights<A, B>(e.elems)), sum_complete(d, e), fresh(d.elems, left_tag<A, B>, rights<A, B>(e.elems), fresh(e.elems, right_tag<A, B>, Nil, Triv, right_inj<A, B>, e.nodup, |y: B, p: Mem(y, e.elems), m: Empty| m), left_inj<A, B>, d.nodup, |x: A, p: Mem(x, d.elems)| separate(x, e.elems))) }
+fn finite_or<A, B>(d: Fintype<A>, e: Fintype<B>) → Fintype<Or<A, B>> { Fintype::mk(prepend(d.elems, left_tag<A, B>, rights<A, B>(e.elems)), sum_complete(d, e), fresh(d.elems, left_tag<A, B>, rights<A, B>(e.elems), fresh(e.elems, right_tag<A, B>, Nil, Triv, right_inj<A, B>, e.nodup, |y: B, p: Mem(y, e.elems), m: Empty| m), left_inj<A, B>, d.nodup, |x: A, p: Mem(x, d.elems)| separate(x, e.elems))) }
 
-fn pair_with<A, B>(x: A, y: B) → Pair<A, B> { MkPair(x, y) }
+fn pair_with<A, B>(x: A, y: B) → Pair<A, B> { (x, y) }
 
 fn product<A, B>(xs: List<A>, ys: List<B>) → List<Pair<A, B>> {
     match xs {
@@ -344,12 +344,12 @@ fn product<A, B>(xs: List<A>, ys: List<B>) → List<Pair<A, B>> {
     }
 }
 
-theorem pair_inj<A, B>(x: A, a, b: B, e: MkPair(x, a) == MkPair(x, b)): a == b { cong(|p: Pair<A, B>| p.snd, MkPair(x, a), MkPair(x, b), e) }
+theorem pair_inj<A, B>(x: A, a, b: B, e: (x, a) == (x, b)): a == b { cong(|p: Pair<A, B>| p.snd, (x, a), (x, b), e) }
 
-theorem outside<A, B>(xs: List<A>, ys: List<B>, x: A, y: B): (Mem(x, xs) → Empty) → Mem(MkPair(x, y), product(xs, ys)) → Empty {
+theorem outside<A, B>(xs: List<A>, ys: List<B>, x: A, y: B): (Mem(x, xs) → Empty) → Mem((x, y), product(xs, ys)) → Empty {
     match xs {
         Nil => |n: Empty → Empty| n,
-        Cons(a, t) with (ih) => |n: Mem(x, Cons(a, t)) → Empty| exclude(ys, pair_with<A, B>(a), product(t, ys), MkPair(x, y), ih(|m: Mem(x, t)| n(Inr<x == a, Mem(x, t)>(m))), |b: B, p: Mem(b, ys), e: MkPair(x, y) == MkPair(a, b)| n(Inl<x == a, Mem(x, t)>(cong(|q: Pair<A, B>| q.fst, MkPair(x, y), MkPair(a, b), e)))),
+        Cons(a, t) with (ih) => |n: Mem(x, Cons(a, t)) → Empty| exclude(ys, pair_with<A, B>(a), product(t, ys), (x, y), ih(|m: Mem(x, t)| n(Inr<x == a, Mem(x, t)>(m))), |b: B, p: Mem(b, ys), e: (x, y) == (a, b)| n(Inl<x == a, Mem(x, t)>(cong(|q: Pair<A, B>| q.fst, (x, y), (a, b), e)))),
     }
 }
 
@@ -360,20 +360,20 @@ theorem product_nodup<A, B>(xs: List<A>, ys: List<B>, dy: NoDup(ys)): NoDup(xs) 
     }
 }
 
-theorem product_mem<A, B>(xs: List<A>, ys: List<B>, x: A, y: B, my: Mem(y, ys)): Mem(x, xs) → Mem(MkPair(x, y), product(xs, ys)) {
+theorem product_mem<A, B>(xs: List<A>, ys: List<B>, x: A, y: B, my: Mem(y, ys)): Mem(x, xs) → Mem((x, y), product(xs, ys)) {
     match xs {
         Nil => |m: Empty| m,
         Cons(a, t) with (ih) => |m: Or<x == a, Mem(x, t)>| match m {
-            Inl(e) => J(|v: A, h: a == v| Mem(MkPair(v, y), product(Cons(a, t), ys)), before(ys, pair_with<A, B>(a), product(t, ys), y, my), sym(x, a, e)),
-            Inr(k) => after(ys, pair_with<A, B>(a), product(t, ys), MkPair(x, y), ih(k)),
+            Inl(e) => J(|v: A, h: a == v| Mem((v, y), product(Cons(a, t), ys)), before(ys, pair_with<A, B>(a), product(t, ys), y, my), sym(x, a, e)),
+            Inr(k) => after(ys, pair_with<A, B>(a), product(t, ys), (x, y), ih(k)),
         },
     }
 }
 
 theorem product_complete<A, B>(d: Fintype<A>, e: Fintype<B>, p: Pair<A, B>): Mem(p, product(d.elems, e.elems)) {
     match p {
-        MkPair(x, y) => product_mem(d.elems, e.elems, x, y, e.complete(y), d.complete(x))
+        (x, y) => product_mem(d.elems, e.elems, x, y, e.complete(y), d.complete(x))
     }
 }
 
-fn finite_pair<A, B>(d: Fintype<A>, e: Fintype<B>) → Fintype<Pair<A, B>> { MkFintype(product(d.elems, e.elems), product_complete(d, e), product_nodup(d.elems, e.elems, e.nodup, d.nodup)) }
+fn finite_pair<A, B>(d: Fintype<A>, e: Fintype<B>) → Fintype<Pair<A, B>> { Fintype::mk(product(d.elems, e.elems), product_complete(d, e), product_nodup(d.elems, e.elems, e.nodup, d.nodup)) }

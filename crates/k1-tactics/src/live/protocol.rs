@@ -319,9 +319,9 @@ impl<H: Host> Run<'_, H> {
                 s.state.binders.insert(i, a.clone());
                 s.state.bodies.insert(j, (i, b.clone()));
                 let local = self
-                    .sym("MkLocalInfo")?
+                    .sym("LocalInfo::mk")?
                     .apps([num(i), s.intern(a.clone())?]);
-                Some(self.sym("MkOpened")?.apps([local, num(j)]))
+                Some(self.sym("Opened::mk")?.apps([local, num(j)]))
             } else {
                 None
             };
@@ -335,7 +335,7 @@ impl<H: Host> Run<'_, H> {
         )?;
         if self.is(op, "Spine") {
             return Ok(self
-                .sym("MkSpineInfo")?
+                .sym("SpineInfo::mk")?
                 .apps([s.intern(head.clone())?, args]));
         }
         if self.is(op, "View") {

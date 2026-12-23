@@ -3,7 +3,7 @@ import self::bridge;
 
 // Calls over a non-dependent function space are a special case of
 // the dependent family of commands handled by mrec.
-fn Events::calls(A: Sort, B: Sort) → Events { MkEvents(A, λ _ => B) }
+fn Events::calls(A: Sort, B: Sort) → Events { Events::mk(A, λ _ => B) }
 
 fn CoTree::call<A, B>(E: Events, a: A) → CoTree<B>(Events::sum(Events::calls(A, B), E)) { CoTree::trigger(Events::sum(Events::calls(A, B), E), Inl(a)) }
 
@@ -93,7 +93,7 @@ theorem CoPosition::at_start<R>(E: Events, n: Nat, t: CoTree<R>(E)): ITree::Same
     match n generalizing (t) {
         Zero => Refl(),
         Succ(m) with (ih) => {
-            let f: t.State → CoPosition<t.State, R>(E) = λ s => MkCoPosition(s, t.clock.next);
+            let f: t.State → CoPosition<t.State, R>(E) = λ s => CoPosition::mk(s, t.clock.next);
             let k = CoPosition::at::<t.State, R>(E, m);
             let g: t.State → ITree<R>(E) = λ s => CoTree::approx(E, m, CoTree::resume(E, t, s));
             tree_subst(tree_flip(Obs::fold_map(E, CoTree::obs(E, t), f, k)), λ y _ => ITree::Same(E, y, Obs::fold(E, CoTree::obs(E, t), g)), Obs::fold_same(E, CoTree::obs(E, t), λ s => k(f(s)), g, λ s => ih(CoTree::resume(E, t, s))))
@@ -107,7 +107,7 @@ theorem CoPosition::shorten<S, T, R>(E: Events, n: Nat, p: CoPosition<S, R>(E), 
         Succ(m) with (ih) => {
             let f = CoPosition::at::<S, R>(E, m);
             let g = CoPosition::at::<T, R>(E, m);
-            Obs::compare(E, CoPosition::at::<S, R>(E, Succ(m)), CoPosition::at::<T, R>(E, Succ(m)), λ o w => ITree::Same(E, Obs::fold(E, o, f), Obs::fold(E, w, g)), λ r => Refl(), λ s t h => MkSameTau(g(t), Refl(), ih(s, t, h)), λ c k l h => MkSameVis(λ a => g(l(a)), Refl(), λ a => ih(k(a), l(a), h(a))), CoPosition::step(E, p), CoPosition::step(E, q))
+            Obs::compare(E, CoPosition::at::<S, R>(E, Succ(m)), CoPosition::at::<T, R>(E, Succ(m)), λ o w => ITree::Same(E, Obs::fold(E, o, f), Obs::fold(E, w, g)), λ r => Refl(), λ s t h => SameTau::mk(g(t), Refl(), ih(s, t, h)), λ c k l h => SameVis::mk(λ a => g(l(a)), Refl(), λ a => ih(k(a), l(a), h(a))), CoPosition::step(E, p), CoPosition::step(E, q))
         }
     }
 }
@@ -138,16 +138,16 @@ theorem StackSync::vis<R>(D: Events, E: Events, body: (d: D.Cmd) → CoTree<D.Re
             let p = CoTree::start(Events::sum(D, E), body(d));
             let x = @Invoke(R, D, E, body, t, d, p, k);
             let y = @Invoke(R, D, E, body, u, d, p, l);
-            MkSameTau(CallStack::at(D, E, body, u, n, y), Refl(), ih(x, y, SyncCall(d, p, k, l, h)))
+            SameTau::mk(CallStack::at(D, E, body, u, n, y), Refl(), ih(x, y, SyncCall(d, p, k, l, h)))
         },
-        Inr(e) => MkSameVis(λ a => CallStack::at(D, E, body, u, n, DelayAnswer(l(a))), Refl(), λ a => ih(DelayAnswer(k(a)), DelayAnswer(l(a)), SyncDelay(k(a), l(a), h(a))))
+        Inr(e) => SameVis::mk(λ a => CallStack::at(D, E, body, u, n, DelayAnswer(l(a))), Refl(), λ a => ih(DelayAnswer(k(a)), DelayAnswer(l(a)), SyncDelay(k(a), l(a), h(a))))
     }
 }
 
 theorem StackSync::call<R>(D: Events, E: Events, body: (d: D.Cmd) → CoTree<D.Resp(d)>(Events::sum(D, E)), t, u: CoTree<R>(Events::sum(D, E)), n: Nat, ih: StackSync::sound_at(D, E, body, t, u, n), d: D.Cmd, k: D.Resp(d) → CallStack<R>(D, E, body, t), l: D.Resp(d) → CallStack<R>(D, E, body, u), h: (a: D.Resp(d)) → StackSync(R, D, E, body, t, u, n, k(a), l(a)), pop: (a: D.Resp(d)) → ITree::Same(E, CallStack::at(D, E, body, t, Succ(n), k(a)), CallStack::at(D, E, body, u, Succ(n), l(a))), o: Obs<CoPosition<body(d).State, D.Resp(d)>(Events::sum(D, E)), D.Resp(d)>(Events::sum(D, E))): ITree::Same(E, Obs::fold(E, CoTree::rec_frame(D, E, body, t, o, λ a => CoTree::rec_step(D, E, body, t, k(a)), λ p => Invoke(d, p, k)), CallStack::at(D, E, body, t, n)), Obs::fold(E, CoTree::rec_frame(D, E, body, u, o, λ a => CoTree::rec_step(D, E, body, u, l(a)), λ p => Invoke(d, p, l)), CallStack::at(D, E, body, u, n))) {
     match o {
         ORet(a) => pop(a),
-        OTau(p) => MkSameTau(CallStack::at(D, E, body, u, n, Invoke(d, p, l)), Refl(), ih(Invoke(d, p, k), Invoke(d, p, l), SyncCall(d, p, k, l, h))),
+        OTau(p) => SameTau::mk(CallStack::at(D, E, body, u, n, Invoke(d, p, l)), Refl(), ih(Invoke(d, p, k), Invoke(d, p, l), SyncCall(d, p, k, l, h))),
         OVis(c, f) => StackSync::vis(D, E, body, t, u, n, ih, c, λ a => Invoke(d, f(a), k), λ a => Invoke(d, f(a), l), λ a => SyncCall(d, f(a), k, l, h))
     }
 }
@@ -156,14 +156,14 @@ fn CallStack::root<R>(D: Events, E: Events, body: (d: D.Cmd) → CoTree<D.Resp(d
 
 theorem StackSync::top<R>(D: Events, E: Events, body: (d: D.Cmd) → CoTree<D.Resp(d)>(Events::sum(D, E)), t, u: CoTree<R>(Events::sum(D, E)), n: Nat, ih: StackSync::sound_at(D, E, body, t, u, n), p: CoPosition<t.State, R>(Events::sum(D, E)), q: CoPosition<u.State, R>(Events::sum(D, E)), h: ITree::Same(Events::sum(D, E), CoPosition::at(Events::sum(D, E), Succ(n), p), CoPosition::at(Events::sum(D, E), Succ(n), q))): ITree::Same(E, CallStack::at(D, E, body, t, Succ(n), TopLevel(p)), CallStack::at(D, E, body, u, Succ(n), TopLevel(q))) {
     let F = Events::sum(D, E);
-    Obs::compare(F, CoPosition::at::<t.State, R>(F, n), CoPosition::at::<u.State, R>(F, n), λ a b => ITree::Same(E, CallStack::root(D, E, body, t, n, a), CallStack::root(D, E, body, u, n, b)), λ r => Refl(), λ a b sub => MkSameTau(CallStack::at(D, E, body, u, n, TopLevel(b)), Refl(), ih(TopLevel(a), TopLevel(b), SyncTop(a, b, sub))), λ c k l sub => StackSync::vis(D, E, body, t, u, n, ih, c, λ x => TopLevel(k(x)), λ x => TopLevel(l(x)), λ x => SyncTop(k(x), l(x), sub(x))), CoPosition::step(F, p), CoPosition::step(F, q), h)
+    Obs::compare(F, CoPosition::at::<t.State, R>(F, n), CoPosition::at::<u.State, R>(F, n), λ a b => ITree::Same(E, CallStack::root(D, E, body, t, n, a), CallStack::root(D, E, body, u, n, b)), λ r => Refl(), λ a b sub => SameTau::mk(CallStack::at(D, E, body, u, n, TopLevel(b)), Refl(), ih(TopLevel(a), TopLevel(b), SyncTop(a, b, sub))), λ c k l sub => StackSync::vis(D, E, body, t, u, n, ih, c, λ x => TopLevel(k(x)), λ x => TopLevel(l(x)), λ x => SyncTop(k(x), l(x), sub(x))), CoPosition::step(F, p), CoPosition::step(F, q), h)
 }
 
 theorem StackSync::step<R>(D: Events, E: Events, body: (d: D.Cmd) → CoTree<D.Resp(d)>(Events::sum(D, E)), t, u: CoTree<R>(Events::sum(D, E)), n: Nat, ih: StackSync::sound_at(D, E, body, t, u, n), x: CallStack<R>(D, E, body, t), y: CallStack<R>(D, E, body, u), s: StackSync(R, D, E, body, t, u, Succ(n), x, y)): ITree::Same(E, CallStack::at(D, E, body, t, Succ(n), x), CallStack::at(D, E, body, u, Succ(n), y)) {
     match s {
         SyncTop(p, q, h) => StackSync::top(D, E, body, t, u, n, ih, p, q, h),
         SyncCall(d, p, k, l, h) with (pop) => StackSync::call(D, E, body, t, u, n, ih, d, k, l, λ a => StackSync::shorten(D, E, body, t, u, n, k(a), l(a), h(a)), pop, CoPosition::step(Events::sum(D, E), p)),
-        SyncDelay(v, w, h) => MkSameTau(CallStack::at(D, E, body, u, n, w), Refl(), ih(v, w, StackSync::shorten(D, E, body, t, u, n, v, w, h)))
+        SyncDelay(v, w, h) => SameTau::mk(CallStack::at(D, E, body, u, n, w), Refl(), ih(v, w, StackSync::shorten(D, E, body, t, u, n, v, w, h)))
     }
 }
 
@@ -226,8 +226,8 @@ theorem CallStack::lift_step<A, R>(D, E: Events, b: (d: D.Cmd) → CoTree<D.Resp
 theorem Obs::lift_depth<S, T, A, R>(E: Events, f: S → T, post: A → Obs<T, R>(E), n: Nat, source: S → ITree<A>(E), target: T → ITree<R>(E), h: A → Nat → ITree<R>(E), ret: (a: A) → ITree::Same(E, Obs::fold(E, post(a), target), h(a, Succ(n))), ih: (s: S) → ITree::Same(E, target(f(s)), ITree::bind_depth(E, source(s), h, n)), o: Obs<S, A>(E)): ITree::Same(E, Obs::fold(E, Obs::lift(E, f, post, o), target), ITree::bind_depth(E, Obs::fold(E, o, source), h, Succ(n))) {
     match o {
         ORet(a) => ret(a),
-        OTau(s) => MkSameTau(ITree::bind_depth(E, source(s), h, n), Refl(), ih(s)),
-        OVis(c, k) => MkSameVis(λ a => ITree::bind_depth(E, source(k(a)), h, n), Refl(), λ a => ih(k(a)))
+        OTau(s) => SameTau::mk(ITree::bind_depth(E, source(s), h, n), Refl(), ih(s)),
+        OVis(c, k) => SameVis::mk(λ a => ITree::bind_depth(E, source(k(a)), h, n), Refl(), λ a => ih(k(a)))
     }
 }
 
@@ -249,18 +249,18 @@ theorem CallStack::lift_depth<A, R>(D, E: Events, b: (d: D.Cmd) → CoTree<D.Res
 theorem Obs::lift_id<S, T, R>(E: Events, f: S → T, source: S → ITree<R>(E), target: T → ITree<R>(E), ih: (s: S) → ITree::Same(E, target(f(s)), source(s)), o: Obs<S, R>(E)): ITree::Same(E, Obs::fold(E, Obs::lift::<S, T, R, R>(E, f, λ r => ORet(r), o), target), Obs::fold(E, o, source)) {
     match o {
         ORet(a) => Refl(),
-        OTau(s) => MkSameTau(source(s), Refl(), ih(s)),
-        OVis(c, k) => MkSameVis(λ a => source(k(a)), Refl(), λ a => ih(k(a)))
+        OTau(s) => SameTau::mk(source(s), Refl(), ih(s)),
+        OVis(c, k) => SameVis::mk(λ a => source(k(a)), Refl(), λ a => ih(k(a)))
     }
 }
 
 theorem CallStack::lift_id<R>(D, E: Events, b: (d: D.Cmd) → CoTree<D.Resp(d)>(Events::sum(D, E)), t, v: CoTree<R>(Events::sum(D, E)), f: CoPosition<t.State, R>(Events::sum(D, E)) → CallStack<R>(D, E, b, v), top: (p: CoPosition<t.State, R>(Events::sum(D, E))) → CoTree::rec_step(D, E, b, v, f(p)) = CoTree::rec_frame(D, E, b, v, CoPosition::step(Events::sum(D, E), p), λ r => ORet(r), f), n: Nat, x: CallStack<R>(D, E, b, t)): StackAgreement<R>(E, CallStack::at(D, E, b, v, n, CallStack::lift(D, E, b, t, v, f, x)), CallStack::at(D, E, b, t, n, x)) {
     match n generalizing (x) {
-        Zero => MkStackAgreement(Refl()),
+        Zero => StackAgreement::mk(Refl()),
         Succ(m) with (ih) => {
             let e = CallStack::lift_step(D, E, b, t, v, f, λ r => ORet(r), top, x);
             let g = CallStack::at(D, E, b, v, m);
-            MkStackAgreement(tree_subst(tree_flip(e), λ o _ => ITree::Same(E, Obs::fold(E, o, g), CallStack::at(D, E, b, t, Succ(m), x)), Obs::lift_id(E, CallStack::lift(D, E, b, t, v, f), CallStack::at(D, E, b, t, m), g, λ q => ih(q).same, CoTree::rec_step(D, E, b, t, x))))
+            StackAgreement::mk(tree_subst(tree_flip(e), λ o _ => ITree::Same(E, Obs::fold(E, o, g), CallStack::at(D, E, b, t, Succ(m), x)), Obs::lift_id(E, CallStack::lift(D, E, b, t, v, f), CallStack::at(D, E, b, t, m), g, λ q => ih(q).same, CoTree::rec_step(D, E, b, t, x))))
         }
     }
 }
@@ -278,23 +278,23 @@ theorem CoTree::rec_frame_map<S, T, R>(D, E: Events, b: (d: D.Cmd) → CoTree<D.
 fn Bind::slot<A, R>(D, E: Events, b: (d: D.Cmd) → CoTree<D.Resp(d)>(Events::sum(D, E)), t: CoTree<A>(Events::sum(D, E)), k: A → CoTree<R>(Events::sum(D, E)), s: BindState<t.State, A, R>(Events::sum(D, E), k)) → CallStack<R>(D, E, b, CoTree::bind(Events::sum(D, E), t, k)) {
     let F = Events::sum(D, E);
     let v = CoTree::bind(F, t, k);
-    @TopLevel(R, D, E, b, v, @MkCoPosition(BindState<t.State, A, R>(F, k), R, F, s, v.clock))
+    @TopLevel(R, D, E, b, v, @CoPosition::mk(BindState<t.State, A, R>(F, k), R, F, s, v.clock))
 }
 
-fn Bind::right<A, R>(D, E: Events, b: (d: D.Cmd) → CoTree<D.Resp(d)>(Events::sum(D, E)), t: CoTree<A>(Events::sum(D, E)), k: A → CoTree<R>(Events::sum(D, E)), a: A, p: CoPosition<k(a).State, R>(Events::sum(D, E))) → CallStack<R>(D, E, b, CoTree::bind(Events::sum(D, E), t, k)) { Bind::slot(D, E, b, t, k, Inr(MkContinuation(a, p))) }
+fn Bind::right<A, R>(D, E: Events, b: (d: D.Cmd) → CoTree<D.Resp(d)>(Events::sum(D, E)), t: CoTree<A>(Events::sum(D, E)), k: A → CoTree<R>(Events::sum(D, E)), a: A, p: CoPosition<k(a).State, R>(Events::sum(D, E))) → CallStack<R>(D, E, b, CoTree::bind(Events::sum(D, E), t, k)) { Bind::slot(D, E, b, t, k, Inr(Continuation::mk(a, p))) }
 
 fn Bind::left<A, R>(D, E: Events, b: (d: D.Cmd) → CoTree<D.Resp(d)>(Events::sum(D, E)), t: CoTree<A>(Events::sum(D, E)), k: A → CoTree<R>(Events::sum(D, E)), p: CoPosition<t.State, A>(Events::sum(D, E))) → CallStack<R>(D, E, b, CoTree::bind(Events::sum(D, E), t, k)) { Bind::slot(D, E, b, t, k, Inl(p)) }
 
 theorem Bind::slot_step<A, R>(D, E: Events, b: (d: D.Cmd) → CoTree<D.Resp(d)>(Events::sum(D, E)), t: CoTree<A>(Events::sum(D, E)), k: A → CoTree<R>(Events::sum(D, E)), s: BindState<t.State, A, R>(Events::sum(D, E), k)): CoTree::rec_step(D, E, b, CoTree::bind(Events::sum(D, E), t, k), Bind::slot(D, E, b, t, k, s)) = CoTree::rec_frame(D, E, b, CoTree::bind(Events::sum(D, E), t, k), CoTree::bind_step::<t.State, A, R>(Events::sum(D, E), k, s), λ r => ORet(r), Bind::slot(D, E, b, t, k)) {
     let F = Events::sum(D, E);
     let v = CoTree::bind(F, t, k);
-    CoTree::rec_frame_map(D, E, b, v, CoTree::bind_step::<t.State, A, R>(F, k, s), λ x => @MkCoPosition(v.State, R, F, x, v.clock), λ q => @TopLevel(R, D, E, b, v, q))
+    CoTree::rec_frame_map(D, E, b, v, CoTree::bind_step::<t.State, A, R>(F, k, s), λ x => @CoPosition::mk(v.State, R, F, x, v.clock), λ q => @TopLevel(R, D, E, b, v, q))
 }
 
 theorem Bind::right_step<A, R>(D, E: Events, b: (d: D.Cmd) → CoTree<D.Resp(d)>(Events::sum(D, E)), t: CoTree<A>(Events::sum(D, E)), k: A → CoTree<R>(Events::sum(D, E)), a: A, p: CoPosition<k(a).State, R>(Events::sum(D, E))): CoTree::rec_step(D, E, b, CoTree::bind(Events::sum(D, E), t, k), Bind::right(D, E, b, t, k, a, p)) = CoTree::rec_frame(D, E, b, CoTree::bind(Events::sum(D, E), t, k), CoPosition::step(Events::sum(D, E), p), λ r => ORet(r), Bind::right(D, E, b, t, k, a)) {
     let F = Events::sum(D, E);
     let v = CoTree::bind(F, t, k);
-    let f: CoPosition<k(a).State, R>(F) → BindState<t.State, A, R>(F, k) = λ q => Inr(MkContinuation(a, q));
+    let f: CoPosition<k(a).State, R>(F) → BindState<t.State, A, R>(F, k) = λ q => Inr(Continuation::mk(a, q));
     tree_trans(Bind::slot_step(D, E, b, t, k, f(p)), CoTree::rec_frame_map(D, E, b, v, CoPosition::step(F, p), f, Bind::slot(D, E, b, t, k)))
 }
 
@@ -315,7 +315,7 @@ theorem Bind::left_step<A, R>(D, E: Events, b: (d: D.Cmd) → CoTree<D.Resp(d)>(
 
 theorem Bind::finish_eq<A, R>(D, E: Events, b: (d: D.Cmd) → CoTree<D.Resp(d)>(Events::sum(D, E)), t: CoTree<A>(Events::sum(D, E)), k: A → CoTree<R>(Events::sum(D, E)), a: A): CoTree::rec_step(D, E, b, CoTree::bind(Events::sum(D, E), t, k), Bind::right(D, E, b, t, k, a, CoTree::start(Events::sum(D, E), k(a)))) = Bind::finish(D, E, b, t, k, a) {
     let F = Events::sum(D, E);
-    let s: BindState<t.State, A, R>(F, k) = Inr(MkContinuation(a, CoTree::start(F, k(a))));
+    let s: BindState<t.State, A, R>(F, k) = Inr(Continuation::mk(a, CoTree::start(F, k(a))));
     Bind::slot_step(D, E, b, t, k, s)
 }
 
@@ -361,11 +361,11 @@ theorem no_cut_return<R>(E: Events, r: R, w: CutTrace<R>(E, TRet(r))): Empty { t
 theorem CoReturns::of_at<R>(E: Events, t: CoTree<R>(E), r: R, n: Nat): IsTrace(E, CoTree::approx(E, n, t), TRet(r)) → CoReturns<R>(E, t, r) {
     match n {
         Zero => λ w => false_elim(no_cut_return(E, r, w)),
-        Succ(m) => λ w => MkCoReturns(m, w)
+        Succ(m) => λ w => CoReturns::mk(m, w)
     }
 }
 
-theorem CoReturns::produces<R>(E: Events, t: CoTree<R>(E), r: R, w: CoReturns<R>(E, t, r)): Program::Produces(E, CoTree::program(E, t), TRet(r)) { MkConverges(Succ(w.count), w.at) }
+theorem CoReturns::produces<R>(E: Events, t: CoTree<R>(E), r: R, w: CoReturns<R>(E, t, r)): Program::Produces(E, CoTree::program(E, t), TRet(r)) { Converges::mk(Succ(w.count), w.at) }
 
 theorem CoReturns::eutt<R>(E: Events, t, u: CoTree<R>(E), r: R, h: CoReturns<R>(E, t, r), e: Eutt<R>(E, t, u)): CoReturns<R>(E, u, r) {
     let w = e.forward(TRet(r), CoReturns::produces(E, t, r, h));
@@ -432,7 +432,7 @@ theorem CoTree::get_returns<R>(E: Events, t: CoTree<R>(E), h: Exists<R>(λ r => 
 // No witness for arbitrary traces, or function extensionality, is needed.
 theorem ITree::bind_return<A, B>(E: Events, t: ITree<A>(E), k: A → ITree<B>(E), b: B): IsTrace(E, ITree::bind(E, t, k), TRet(b)) → Exists<A>(λ a => And<IsTrace(E, t, TRet(a)), IsTrace(E, k(a), TRet(b))>) {
     match t {
-        Ret(x) => λ h => MkExists(x, MkAnd(@TraceReturned(A, E, x, TRet(x), Refl()), h)),
+        Ret(x) => λ h => ⟨x, @TraceReturned(A, E, x, TRet(x), Refl()), h⟩,
         Tau(s) with (ih) => λ h => ih(h),
         Vis(c, f) => λ h => false_elim(VisTrace::never_returns(E, c, b, λ a tr => IsTrace(E, ITree::bind(E, f(a), k), tr), h)),
         Cut => λ h => false_elim(no_cut_return(E, b, h))
@@ -441,7 +441,7 @@ theorem ITree::bind_return<A, B>(E: Events, t: ITree<A>(E), k: A → ITree<B>(E)
 
 theorem ITree::bind_return_elim<A, B, P>(E: Events, t: ITree<A>(E), k: A → ITree<B>(E), b: B, h: IsTrace(E, ITree::bind(E, t, k), TRet(b)), step: (x: A) → IsTrace(E, t, TRet(x)) → IsTrace(E, k(x), TRet(b)) → P): P {
     match ITree::bind_return(E, t, k, b, h) {
-        MkExists(x, q) => step(x, q.left, q.right),
+        ⟨x, q⟩ => step(x, q.left, q.right),
     }
 }
 
@@ -462,7 +462,7 @@ theorem CoTree::iter_safe_next<A, B>(E: Events, body: A → CoTree<ITreeStep<A, 
 theorem CoTree::iter_safe<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), I: A → Sort, Q: B → Sort, hb: (a: A) → I(a) → (x: ITreeStep<A, B>) → CoReturns<ITreeStep<A, B>>(E, body(a), x) → ITreeStep::Within(I, Q, x), b: B, n: Nat): (a: A) → I(a) → IsTrace(E, CoTree::approx(E, n, CoTree::iter(E, body, a)), TRet(b)) → Q(b) {
     match n {
         Zero => λ a ia h => false_elim(no_cut_return(E, b, h)),
-        Succ(m) with (ih) => λ a ia h => { ITree::bind_return_elim<ITreeStep<A, B>, B, Q(b)>(E, CoTree::approx(E, Succ(m), body(a)), λ x => CoTree::approx(E, Succ(m), CoTree::iter_next(E, body, x)), b, CoTree::iter_pass(E, body, Succ(m), a, TRet(b), h), λ x p q => CoTree::iter_safe_next(E, body, I, Q, b, m, ih, x, hb(a, ia, x, MkCoReturns(m, p)), q)) }
+        Succ(m) with (ih) => λ a ia h => { ITree::bind_return_elim<ITreeStep<A, B>, B, Q(b)>(E, CoTree::approx(E, Succ(m), body(a)), λ x => CoTree::approx(E, Succ(m), CoTree::iter_next(E, body, x)), b, CoTree::iter_pass(E, body, Succ(m), a, TRet(b), h), λ x p q => CoTree::iter_safe_next(E, body, I, Q, b, m, ih, x, hb(a, ia, x, CoReturns::mk(m, p)), q)) }
     }
 }
 
@@ -512,7 +512,7 @@ theorem ITree::safe_below<R>(D: Events, E: Events, P: (d: D.Cmd) → D.Resp(d) �
 }
 
 // The invariant observed at a position of the current machine.
-fn CoPosition::Safe<S, R>(D: Events, E: Events, P: (d: D.Cmd) → D.Resp(d) → Sort, Q: R → Sort, p: CoPosition<S, R>(Events::sum(D, E))) → Sort { CoTree::Safe<R>(D, E, P, MkCoTree(S, p.state, p.machine), Q) }
+fn CoPosition::Safe<S, R>(D: Events, E: Events, P: (d: D.Cmd) → D.Resp(d) → Sort, Q: R → Sort, p: CoPosition<S, R>(Events::sum(D, E))) → Sort { CoTree::Safe<R>(D, E, P, CoTree::mk(S, p.state, p.machine), Q) }
 
 fn CoTree::SafeObs<S, R>(D: Events, E: Events, P: (d: D.Cmd) → D.Resp(d) → Sort, Q: R → Sort, F: S → Sort, o: Obs<S, R>(Events::sum(D, E))) → Sort {
     match o {
@@ -522,7 +522,7 @@ fn CoTree::SafeObs<S, R>(D: Events, E: Events, P: (d: D.Cmd) → D.Resp(d) → S
     }
 }
 
-theorem CoTree::safe_head<S, R>(D: Events, E: Events, P: (d: D.Cmd) → D.Resp(d) → Sort, Q: R → Sort, clock: CoITree(S, R, Events::sum(D, E)), o: Obs<S, R>(Events::sum(D, E))): ((n: Nat) → ITree::Safe<R>(D, E, P, Q, Obs::fold(Events::sum(D, E), o, λ q => CoTree::approx<R>(Events::sum(D, E), n, MkCoTree(S, q, clock))))) → CoTree::SafeObs(D, E, P, Q, CoPosition::Safe<S, R>(D, E, P, Q), Obs::map(Events::sum(D, E), o, λ q => MkCoPosition(q, clock))) {
+theorem CoTree::safe_head<S, R>(D: Events, E: Events, P: (d: D.Cmd) → D.Resp(d) → Sort, Q: R → Sort, clock: CoITree(S, R, Events::sum(D, E)), o: Obs<S, R>(Events::sum(D, E))): ((n: Nat) → ITree::Safe<R>(D, E, P, Q, Obs::fold(Events::sum(D, E), o, λ q => CoTree::approx<R>(Events::sum(D, E), n, CoTree::mk(S, q, clock))))) → CoTree::SafeObs(D, E, P, Q, CoPosition::Safe<S, R>(D, E, P, Q), Obs::map(Events::sum(D, E), o, λ q => CoPosition::mk(q, clock))) {
     match o {
         ORet(r) => λ h => h(0),
         OTau(q) => λ h n => h(n),
@@ -565,7 +565,7 @@ theorem CoTree::safe_frame<R, S, X>(D: Events, E: Events, body: (d: D.Cmd) → C
         ORet(x) => done(x),
         OTau(s) => more(s),
         OVis(c, k) => match c generalizing (k) {
-            Inl(d) => λ h => MkAnd<CoPosition::Safe(D, E, P, P(d), CoTree::start(Events::sum(D, E), body(d))), (a: D.Resp(d)) → P(d, a) → CallStack::Safe(D, E, body, t, P, Q, push(k(a)))>(CoPosition::safe_start(D, E, P, P(d), body(d), hb(d)), λ a ok => more(k(a), h(a, ok))),
+            Inl(d) => λ h => And::mk<CoPosition::Safe(D, E, P, P(d), CoTree::start(Events::sum(D, E), body(d))), (a: D.Resp(d)) → P(d, a) → CallStack::Safe(D, E, body, t, P, Q, push(k(a)))>(CoPosition::safe_start(D, E, P, P(d), body(d), hb(d)), λ a ok => more(k(a), h(a, ok))),
             Inr(e) => λ h => Triv
         }
     }
@@ -574,7 +574,7 @@ theorem CoTree::safe_frame<R, S, X>(D: Events, E: Events, body: (d: D.Cmd) → C
 theorem CallStack::safe_step<R>(D: Events, E: Events, body: (d: D.Cmd) → CoTree<D.Resp(d)>(Events::sum(D, E)), t: CoTree<R>(Events::sum(D, E)), P: (d: D.Cmd) → D.Resp(d) → Sort, Q: R → Sort, hb: (d: D.Cmd) → CoTree::Safe(D, E, P, body(d), P(d)), st: CallStack<R>(D, E, body, t)): CallStack::Safe(D, E, body, t, P, Q, st) → Obs::preserves(E, CallStack::Safe(D, E, body, t, P, Q), Q, CoTree::rec_step(D, E, body, t, st)) {
     match st {
         TopLevel(p) => λ h => CoTree::safe_frame<R, CoPosition<t.State, R>(Events::sum(D, E)), R>(D, E, body, t, P, Q, hb, CoPosition::Safe<t.State, R>(D, E, P, Q), Q, λ x => ORet(x), λ q => TopLevel(q), λ x ok => ok, λ q ok => ok, CoPosition::step(Events::sum(D, E), p), CoPosition::safe_step(D, E, P, Q, p, h)),
-        Invoke(d, p, resume) with (ih) => λ h => CoTree::safe_frame<R, CoPosition<body(d).State, D.Resp(d)>(Events::sum(D, E)), D.Resp(d)>(D, E, body, t, P, Q, hb, CoPosition::Safe<body(d).State, D.Resp(d)>(D, E, P, P(d)), P(d), λ x => CoTree::rec_step(D, E, body, t, resume(x)), λ q => Invoke(d, q, resume), λ x ok => ih(x, h.right(x, ok)), λ q ok => MkAnd(ok, h.right), CoPosition::step(Events::sum(D, E), p), CoPosition::safe_step(D, E, P, P(d), p, h.left)),
+        Invoke(d, p, resume) with (ih) => λ h => CoTree::safe_frame<R, CoPosition<body(d).State, D.Resp(d)>(Events::sum(D, E)), D.Resp(d)>(D, E, body, t, P, Q, hb, CoPosition::Safe<body(d).State, D.Resp(d)>(D, E, P, P(d)), P(d), λ x => CoTree::rec_step(D, E, body, t, resume(x)), λ q => Invoke(d, q, resume), λ x ok => ih(x, h.right(x, ok)), λ q ok => ⟨ok, h.right⟩, CoPosition::step(Events::sum(D, E), p), CoPosition::safe_step(D, E, P, P(d), p, h.left)),
         DelayAnswer(s) => λ h => h
     }
 }
@@ -601,8 +601,8 @@ theorem CoTree::rec_sound(D: Events, E: Events, body: (d: D.Cmd) → CoTree<D.Re
 theorem ITree::below_of_same<R>(E: Events, t: ITree<R>(E)): (u: ITree<R>(E)) → ITree::Same(E, t, u) → ITree::Below(E, t, u) {
     match t {
         Ret(_) => λ u h => h,
-        Tau(s) with (ih) => λ u h => MkSameTau(h.t, h.at, ih(h.t, h.sub)),
-        Vis(c, k) with (ih) => λ u h => MkSameVis(h.k, h.at, λ a => ih(a, h.k(a), h.sub(a))),
+        Tau(s) with (ih) => λ u h => SameTau::mk(h.t, h.at, ih(h.t, h.sub)),
+        Vis(c, k) with (ih) => λ u h => SameVis::mk(h.k, h.at, λ a => ih(a, h.k(a), h.sub(a))),
         Cut => λ u h => Triv
     }
 }
@@ -684,11 +684,11 @@ fn CoTree::Reaches<X>(D: Events, E: Events, P: (d: D.Cmd) → D.Resp(d) → Sort
 
 fn Obs::finishes<S, R>(E: Events, step: S → Obs<S, R>(E), Q: R → Sort, o: Obs<S, R>(E)) → Sort { Exists<R>(λ r => And<Q(r), Exists<Nat>(λ n => IsTrace(E, Obs::fold(E, o, λ s => CoTree::approx(E, n, CoTree::unfold(E, step, s))), TRet(r)))>) }
 
-theorem Obs::finishes_ret<S, R>(E: Events, step: S → Obs<S, R>(E), Q: R → Sort, r: R, h: Q(r)): Obs::finishes(E, step, Q, ORet(r)) { MkExists(r, MkAnd(h, MkExists(0, @TraceReturned(R, E, r, TRet(r), Refl())))) }
+theorem Obs::finishes_ret<S, R>(E: Events, step: S → Obs<S, R>(E), Q: R → Sort, r: R, h: Q(r)): Obs::finishes(E, step, Q, ORet(r)) { ⟨r, h, 0, @TraceReturned(R, E, r, TRet(r), Refl())⟩ }
 
-theorem Obs::finishes_tau<S, R>(E: Events, step: S → Obs<S, R>(E), Q: R → Sort, s: S, h: Obs::finishes(E, step, Q, step(s))): Obs::finishes(E, step, Q, OTau(s)) { MkExists(h.witness, MkAnd(h.proof.left, MkExists(Succ(h.proof.right.witness), h.proof.right.proof))) }
+theorem Obs::finishes_tau<S, R>(E: Events, step: S → Obs<S, R>(E), Q: R → Sort, s: S, h: Obs::finishes(E, step, Q, step(s))): Obs::finishes(E, step, Q, OTau(s)) { ⟨h.witness, h.proof.left, Succ(h.proof.right.witness), h.proof.right.proof⟩ }
 
-theorem Obs::finishes_run<S, R>(E: Events, step: S → Obs<S, R>(E), Q: R → Sort, s: S, h: Obs::finishes(E, step, Q, step(s))): Exists<R>(λ r => And<CoReturns<R>(E, CoTree::unfold(E, step, s), r), Q(r)>) { MkExists(h.witness, MkAnd(@MkCoReturns(R, E, CoTree::unfold(E, step, s), h.witness, h.proof.right.witness, h.proof.right.proof), h.proof.left)) }
+theorem Obs::finishes_run<S, R>(E: Events, step: S → Obs<S, R>(E), Q: R → Sort, s: S, h: Obs::finishes(E, step, Q, step(s))): Exists<R>(λ r => And<CoReturns<R>(E, CoTree::unfold(E, step, s), r), Q(r)>) { ⟨h.witness, @CoReturns::mk(R, E, CoTree::unfold(E, step, s), h.witness, h.proof.right.witness, h.proof.right.proof), h.proof.left⟩ }
 
 // An invocation is total if it finishes in every continuation which
 // finishes on all replies satisfying the postcondition.

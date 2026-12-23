@@ -1,7 +1,7 @@
 // Commitment dependency from parser/diagnostics.
 // Mark a diagnostic committed while keeping its position and expectations.
 fn committed<T: Sort>(source: List<T>, error: Failure<T>(source)) → Failure<T>(source) {
-    MkFailure(error.at, error.expected, Committed)
+    Failure::mk(error.at, error.expected, Committed)
 }
 
 // Add commitment when middle is strictly later than begin; otherwise preserve the failure.
@@ -19,25 +19,25 @@ fn commit_after<T: Sort>(source: List<T>, begin, middle: Cursor<T>(source), erro
 
 // Succeed with value at begin, consuming nothing.
 fn pure_at<T: Sort, A: Sort>(source: List<T>, begin: Cursor<T>(source), value: A) → Reply<T, A>(source, begin) {
-    Ok(MkSuccess(value, begin, Nat::le_refl(begin.offset)))
+    Ok(Success::mk(value, begin, Nat::le_refl(begin.offset)))
 }
 
 // Produce value without reading a token.
 fn pure<T: Sort, A: Sort>(value: A) → Parser<T, A> {
-    MkParser(λ source begin => pure_at(source, begin, value))
+    Parser::mk(λ source begin => pure_at(source, begin, value))
 }
 
 // Transform a successful reply's value, preserving its cursor and any failure.
 fn map_at<T: Sort, A: Sort, B: Sort>(source: List<T>, begin: Cursor<T>(source), r: Reply<T, A>(source, begin), f: A → B) → Reply<T, B>(source, begin) {
     match r {
         Err(e) => Err(e),
-        Ok(s) => Ok(MkSuccess(f(s.value), s.end, s.forward)),
+        Ok(s) => Ok(Success::mk(f(s.value), s.end, s.forward)),
     }
 }
 
 // Transform p's result without changing how it consumes input or fails.
 fn map<T: Sort, A: Sort, B: Sort>(p: Parser<T, A>, f: A → B) → Parser<T, B> {
-    MkParser(λ source begin => map_at(source, begin, p.run(source, begin), f))
+    Parser::mk(λ source begin => map_at(source, begin, p.run(source, begin), f))
 }
 
 // Account for an already-parsed prefix when returning a later reply.
@@ -45,7 +45,7 @@ fn map<T: Sort, A: Sort, B: Sort>(p: Parser<T, A>, f: A → B) → Parser<T, B> 
 fn rebase<T: Sort, A: Sort>(source: List<T>, begin: Cursor<T>(source), middle: Cursor<T>(source),
     forward: begin.offset <= middle.offset, r: Reply<T, A>(source, middle)) → Reply<T, A>(source, begin) {
     match r {
-        Ok(s) => Ok(MkSuccess(s.value, s.end, Nat::le_trans(begin.offset, middle.offset, s.end.offset, forward, s.forward))),
+        Ok(s) => Ok(Success::mk(s.value, s.end, Nat::le_trans(begin.offset, middle.offset, s.end.offset, forward, s.forward))),
         Err(e) => Err(commit_after(source, begin, middle, e)),
     }
 }
@@ -63,7 +63,7 @@ fn bind_at<T: Sort, A: Sort, B: Sort>(source: List<T>, begin: Cursor<T>(source),
 // For example, read a length n, then parse n items and return their values as a list.
 // Use bindD to retain a result type indexed by n.
 fn bind<T: Sort, A: Sort, B: Sort>(p: Parser<T, A>, next: A → Parser<T, B>) → Parser<T, B> {
-    MkParser(λ source begin => bind_at(source, begin, p.run(source, begin),
+    Parser::mk(λ source begin => bind_at(source, begin, p.run(source, begin),
         λ value middle forward => next(value).run(source, middle)))
 }
 
@@ -73,7 +73,7 @@ struct Dep<A: Sort>(B: A → Sort) { first: A, second: B(first) }
 // Sequence into a value-dependent result type and retain the first value.
 // For a length-prefixed payload, take B(n) = Counted<Token>(n) and next(n) = repeatN(n,item).
 fn bindD<T: Sort, A: Sort>(p: Parser<T, A>, B: A → Sort, next: (a: A) → Parser<T, B(a)>) → Parser<T, Dep<A>(B)> {
-    bind<T, A, Dep<A>(B)>(p, |a: A| map<T, B(a), Dep<A>(B)>(next(a), |b: B(a)| MkDep(a, b)))
+    bind<T, A, Dep<A>(B)>(p, |a: A| map<T, B(a), Dep<A>(B)>(next(a), |b: B(a)| Dep::mk(a, b)))
 }
 
 // Mapping the identity preserves the observed value, offset, and diagnostic.

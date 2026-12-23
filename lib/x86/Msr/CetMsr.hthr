@@ -25,7 +25,7 @@ inductive CetMsr {
 }
 
 namespace CetMsr {
-    fn ofIndex(index: Bits(32)) → Option<CetMsr> { if beq(index & (BitVec::complement(bv(3, 32))), bv(0x6A4, 32)) { Some(CetMsr::plSsp(Bits::slice(index, 0, 2))) } else { List::lookup(index, [MkPair(bv(0x6A0, 32), CetMsr::uCet), MkPair(bv(0x6A2, 32), CetMsr::sCet), MkPair(bv(0x6A8, 32), CetMsr::isstAddr)]) } }
+    fn ofIndex(index: Bits(32)) → Option<CetMsr> { if beq(index & (BitVec::complement(bv(3, 32))), bv(0x6A4, 32)) { Some(CetMsr::plSsp(Bits::slice(index, 0, 2))) } else { List::lookup(index, [(bv(0x6A0, 32), CetMsr::uCet), (bv(0x6A2, 32), CetMsr::sCet), (bv(0x6A8, 32), CetMsr::isstAddr)]) } }
 
     fn implemented(c: CpuModel, y: CetMsr) → Bool {
         match y {

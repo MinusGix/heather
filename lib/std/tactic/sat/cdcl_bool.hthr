@@ -1,6 +1,6 @@
 import self::cdcl;
 
-fn cd_boolean() → CDTheory<Bool, Bool> { MkCDTheory<Bool, Bool>(|b: Bool, l: Nat| Some(b), |b: Bool| CDConsistent<Bool>) }
+fn cd_boolean() → CDTheory<Bool, Bool> { CDTheory::mk<Bool, Bool>(|b: Bool, l: Nat| Some(b), |b: Bool| CDConsistent<Bool>) }
 
 fn cd_valuation(s: CDState<Bool, Bool>, i: Nat) → Bool { unwrap(s.now.values(i), false) }
 
@@ -24,7 +24,7 @@ fn cd_steps(log: List<CDEntry<Bool>>, steps: List<Step>) → List<Step> {
         Nil => steps,
         Cons(e, t) with (ih) => match e {
             CDTheoryEntry(_) => Nil,
-            CDAddition(id, c, hs) => ih(Cons(MkStep(id, c, hs), steps)),
+            CDAddition(id, c, hs) => ih(Cons(Step::mk(id, c, hs), steps)),
         },
     }
 }

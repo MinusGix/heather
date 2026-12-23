@@ -86,9 +86,9 @@ theorem over_or<A, I, K>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<
     m.trans(over(rel, op, m, finite_or(d, e), f), op(x, z), op(x, y), fold_prepend(rel, op, m, d.elems, left_tag<I, K>, rights<I, K>(e.elems), f), m.cong(x, x, z, y, m.refl(x), m.trans(z, op(y, m.unit), y, fold_prepend(rel, op, m, e.elems, right_tag<I, K>, Nil, f), m.unit_r(y))))
 }
 
-theorem fold_map_product<A, I, K>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), xs: List<I>, ys: List<K>, f: Pair<I, K> → A): rel(MonoidRel::fold(rel, op, m, map(product(xs, ys), f)), MonoidRel::fold(rel, op, m, map(xs, |x: I| MonoidRel::fold(rel, op, m, map(ys, |y: K| f(MkPair(x, y))))))) {
+theorem fold_map_product<A, I, K>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), xs: List<I>, ys: List<K>, f: Pair<I, K> → A): rel(MonoidRel::fold(rel, op, m, map(product(xs, ys), f)), MonoidRel::fold(rel, op, m, map(xs, |x: I| MonoidRel::fold(rel, op, m, map(ys, |y: K| f((x, y))))))) {
     let fold = MonoidRel::fold(rel, op, m);
-    let row = |x: I| fold(map(ys, |y: K| f(MkPair(x, y))));
+    let row = |x: I| fold(map(ys, |y: K| f((x, y))));
     match xs {
         Nil => m.refl(m.unit),
         Cons(x, t) with (ih) => {
@@ -100,7 +100,7 @@ theorem fold_map_product<A, I, K>(rel: A → A → Sort, op: A → A → A, m: M
     }
 }
 
-theorem over_pair<A, I, K>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), d: Fintype<I>, e: Fintype<K>, f: Pair<I, K> → A): rel(over(rel, op, m, finite_pair(d, e), f), over(rel, op, m, d, |x: I| over(rel, op, m, e, |y: K| f(MkPair(x, y))))) { fold_map_product(rel, op, m, d.elems, e.elems, f) }
+theorem over_pair<A, I, K>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), d: Fintype<I>, e: Fintype<K>, f: Pair<I, K> → A): rel(over(rel, op, m, finite_pair(d, e), f), over(rel, op, m, d, |x: I| over(rel, op, m, e, |y: K| f((x, y))))) { fold_map_product(rel, op, m, d.elems, e.elems, f) }
 
 theorem over_fin<A>(rel: A → A → Sort, op: A → A → A, m: MonoidRel<A>(rel, op), n: Nat): (g: Nat → A) → rel(over(rel, op, m, finite_fin(n), |i: DataFin(n)| g(fin_to_nat(n, i))), rangeFold(op, m.unit, n, g)) {
     match n {

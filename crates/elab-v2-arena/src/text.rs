@@ -49,7 +49,7 @@ impl Elab<'_, '_> {
         if quoted.starts_with('\'') { return Ok((items[0], element)) }
         let list = self.sequence(element, &items, d)?;
         if bytes { return Ok(list) }
-        let (string, make) = self.text_type("String", "MkString")?;
+        let (string, make) = self.text_type("String", "mk")?;
         Ok((self.a.put(App(make, list.0))?, string))
     }
 
@@ -65,8 +65,8 @@ impl Elab<'_, '_> {
     // A character is a code and a proof that Unicode has it. The proof is that
     // a test comes out true, so it is the same small term for all of them.
     fn characters(&mut self, codes: &[u32], d: usize) -> Result<(E, Vec<E>)> {
-        let (char, make) = self.text_type("Char", "MkChar")?;
-        let id = self.module.known("Char").and_then(|id| self.module.families[&id].named_constructor("MkChar")).unwrap();
+        let (char, make) = self.text_type("Char", "mk")?;
+        let id = self.module.known("Char").and_then(|id| self.module.families[&id].named_constructor("mk")).unwrap();
         let ty = self.global(id, None)?.1;
         let Pi(_, valid) = self.a.get(ty) else { return Err("unexpected `Char`".into()) };
         let mut made = BTreeMap::new();

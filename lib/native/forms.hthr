@@ -31,67 +31,67 @@ import self::read;
 
 namespace Native {
     namespace Form {
-        theorem computed(o: Op, v: Vals(takes(o)), h: Fine(o)(v)): Computes(o, v, compute(o)(v)) { MkPair(h, Refl()) }
+        theorem computed(o: Op, v: Vals(takes(o)), h: Fine(o)(v)): Computes(o, v, compute(o)(v)) { (h, Refl()) }
 
         // ## Constants
-        theorem word(w: Width, v: BitVec(bits(w))): Computes(Op::word(w, v), (), v) { MkPair((), Refl()) }
+        theorem word(w: Width, v: BitVec(bits(w))): Computes(Op::word(w, v), (), v) { ((), Refl()) }
 
-        theorem flag(b: Bool): Computes(Op::flag(b), (), b) { MkPair((), Refl()) }
+        theorem flag(b: Bool): Computes(Op::flag(b), (), b) { ((), Refl()) }
 
         // A buffer that is written out in the source.
-        theorem data(w: Width, xs: List<BitVec(bits(w))>, h: leb(Succ(len(xs)), pow(2, 64)) == true): Computes(Op::data(w, xs), (), xs) { MkPair(le_of_leb(Succ(len(xs)), pow(2, 64), h), Refl()) }
+        theorem data(w: Width, xs: List<BitVec(bits(w))>, h: leb(Succ(len(xs)), pow(2, 64)) == true): Computes(Op::data(w, xs), (), xs) { (le_of_leb(Succ(len(xs)), pow(2, 64), h), Refl()) }
 
         // ## Words
-        theorem add(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::plus, w), MkPair(x, MkPair(y, ())), BitVec::add(x, y)) { MkPair((), Refl()) }
+        theorem add(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::plus, w), (x, (y, ())), BitVec::add(x, y)) { ((), Refl()) }
 
-        theorem sub(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::minus, w), MkPair(x, MkPair(y, ())), BitVec::sub(x, y)) { MkPair((), Refl()) }
+        theorem sub(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::minus, w), (x, (y, ())), BitVec::sub(x, y)) { ((), Refl()) }
 
-        theorem mul(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::times, w), MkPair(x, MkPair(y, ())), BitVec::mul(x, y)) { MkPair((), Refl()) }
+        theorem mul(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::times, w), (x, (y, ())), BitVec::mul(x, y)) { ((), Refl()) }
 
-        theorem band(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::both, w), MkPair(x, MkPair(y, ())), BitVec::band(x, y)) { MkPair((), Refl()) }
+        theorem band(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::both, w), (x, (y, ())), BitVec::band(x, y)) { ((), Refl()) }
 
-        theorem bor(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::either, w), MkPair(x, MkPair(y, ())), BitVec::bor(x, y)) { MkPair((), Refl()) }
+        theorem bor(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::either, w), (x, (y, ())), BitVec::bor(x, y)) { ((), Refl()) }
 
-        theorem bxor(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::differ, w), MkPair(x, MkPair(y, ())), BitVec::bxor(x, y)) { MkPair((), Refl()) }
+        theorem bxor(w: Width, x, y: BitVec(bits(w))): Computes(Op::arith(Arith::differ, w), (x, (y, ())), BitVec::bxor(x, y)) { ((), Refl()) }
 
-        theorem complement(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::flip_bits, w), MkPair(x, ()), BitVec::complement(x)) { MkPair((), Refl()) }
+        theorem complement(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::flip_bits, w), (x, ()), BitVec::complement(x)) { ((), Refl()) }
 
-        theorem neg(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::negate, w), MkPair(x, ()), BitVec::neg(x)) { MkPair((), Refl()) }
+        theorem neg(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::negate, w), (x, ()), BitVec::neg(x)) { ((), Refl()) }
 
-        theorem popcount(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::count_ones, w), MkPair(x, ()), BitVec::popcount(x)) { MkPair((), Refl()) }
+        theorem popcount(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::count_ones, w), (x, ()), BitVec::popcount(x)) { ((), Refl()) }
 
-        theorem clz(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::leading_zeros, w), MkPair(x, ()), BitVec::clz(x)) { MkPair((), Refl()) }
+        theorem clz(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::leading_zeros, w), (x, ()), BitVec::clz(x)) { ((), Refl()) }
 
-        theorem ctz(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::trailing_zeros, w), MkPair(x, ()), BitVec::ctz(x)) { MkPair((), Refl()) }
+        theorem ctz(w: Width, x: BitVec(bits(w))): Computes(Op::unary(Unary::trailing_zeros, w), (x, ()), BitVec::ctz(x)) { ((), Refl()) }
 
-        theorem resize(v, w: Width, x: BitVec(bits(v))): Computes(Op::resize(v, w), MkPair(x, ()), BitVec::resize(x, bits(w))) { MkPair((), Refl()) }
+        theorem resize(v, w: Width, x: BitVec(bits(v))): Computes(Op::resize(v, w), (x, ()), BitVec::resize(x, bits(w))) { ((), Refl()) }
 
-        theorem sresize(v, w: Width, x: BitVec(bits(v))): Computes(Op::signed_resize(v, w), MkPair(x, ()), BitVec::sresize(x, bits(w))) { MkPair((), Refl()) }
+        theorem sresize(v, w: Width, x: BitVec(bits(v))): Computes(Op::signed_resize(v, w), (x, ()), BitVec::sresize(x, bits(w))) { ((), Refl()) }
 
         // ## Tests
-        theorem eq_bit(w: Width, x, y: BitVec(bits(w))): Computes(Op::compare(Compare::equal, w), MkPair(x, MkPair(y, ())), BitVec::eq_bit(x, y)) { MkPair((), Refl()) }
+        theorem eq_bit(w: Width, x, y: BitVec(bits(w))): Computes(Op::compare(Compare::equal, w), (x, (y, ())), BitVec::eq_bit(x, y)) { ((), Refl()) }
 
-        theorem unsigned_lt(w: Width, x, y: BitVec(bits(w))): Computes(Op::compare(Compare::below, w), MkPair(x, MkPair(y, ())), BitVec::unsigned_lt_bit(x, y)) { MkPair((), Refl()) }
+        theorem unsigned_lt(w: Width, x, y: BitVec(bits(w))): Computes(Op::compare(Compare::below, w), (x, (y, ())), BitVec::unsigned_lt_bit(x, y)) { ((), Refl()) }
 
-        theorem unsigned_le(w: Width, x, y: BitVec(bits(w))): Computes(Op::compare(Compare::at_most, w), MkPair(x, MkPair(y, ())), BitVec::unsigned_le_bit(x, y)) { MkPair((), Refl()) }
+        theorem unsigned_le(w: Width, x, y: BitVec(bits(w))): Computes(Op::compare(Compare::at_most, w), (x, (y, ())), BitVec::unsigned_le_bit(x, y)) { ((), Refl()) }
 
-        theorem signed_lt(w: Width, x, y: BitVec(bits(w))): Computes(Op::compare(Compare::signed_below, w), MkPair(x, MkPair(y, ())), BitVec::signed_lt_bit(x, y)) { MkPair((), Refl()) }
+        theorem signed_lt(w: Width, x, y: BitVec(bits(w))): Computes(Op::compare(Compare::signed_below, w), (x, (y, ())), BitVec::signed_lt_bit(x, y)) { ((), Refl()) }
 
         // Tests on numbers that words hold.
-        theorem number_lt(w: Width, x, y: BitVec(bits(w)), m, n: Nat, p: BitVec::toNat(x) == m, q: BitVec::toNat(y) == n): Computes(Op::compare(Compare::below, w), MkPair(x, MkPair(y, ())), leb(Succ(m), n)) { MkPair((), cong_args(leb, mapped(|n: Nat| Succ(n), p), q)) }
+        theorem number_lt(w: Width, x, y: BitVec(bits(w)), m, n: Nat, p: BitVec::toNat(x) == m, q: BitVec::toNat(y) == n): Computes(Op::compare(Compare::below, w), (x, (y, ())), leb(Succ(m), n)) { ((), cong_args(leb, mapped(|n: Nat| Succ(n), p), q)) }
 
-        theorem number_le(w: Width, x, y: BitVec(bits(w)), m, n: Nat, p: BitVec::toNat(x) == m, q: BitVec::toNat(y) == n): Computes(Op::compare(Compare::at_most, w), MkPair(x, MkPair(y, ())), leb(m, n)) { MkPair((), cong_args(leb, p, q)) }
+        theorem number_le(w: Width, x, y: BitVec(bits(w)), m, n: Nat, p: BitVec::toNat(x) == m, q: BitVec::toNat(y) == n): Computes(Op::compare(Compare::at_most, w), (x, (y, ())), leb(m, n)) { ((), cong_args(leb, p, q)) }
 
-        theorem number_eq(w: Width, x, y: BitVec(bits(w)), m, n: Nat, p: BitVec::toNat(x) == m, q: BitVec::toNat(y) == n): Computes(Op::compare(Compare::equal, w), MkPair(x, MkPair(y, ())), same(m, n)) { MkPair((), cong_args(same, p, q)) }
+        theorem number_eq(w: Width, x, y: BitVec(bits(w)), m, n: Nat, p: BitVec::toNat(x) == m, q: BitVec::toNat(y) == n): Computes(Op::compare(Compare::equal, w), (x, (y, ())), same(m, n)) { ((), cong_args(same, p, q)) }
 
         // ## Bits
-        theorem not(a: Bool): Computes(Op::invert, MkPair(a, ()), Bool::not(a)) { MkPair((), Refl()) }
+        theorem not(a: Bool): Computes(Op::invert, (a, ()), Bool::not(a)) { ((), Refl()) }
 
-        theorem and(a, b: Bool): Computes(Op::logic(Logic::and), MkPair(a, MkPair(b, ())), Bool::and(a, b)) { MkPair((), Refl()) }
+        theorem and(a, b: Bool): Computes(Op::logic(Logic::and), (a, (b, ())), Bool::and(a, b)) { ((), Refl()) }
 
-        theorem or(a, b: Bool): Computes(Op::logic(Logic::or), MkPair(a, MkPair(b, ())), Bool::or(a, b)) { MkPair((), Refl()) }
+        theorem or(a, b: Bool): Computes(Op::logic(Logic::or), (a, (b, ())), Bool::or(a, b)) { ((), Refl()) }
 
-        theorem xor(a, b: Bool): Computes(Op::logic(Logic::xor), MkPair(a, MkPair(b, ())), Bool::xor(a, b)) { MkPair((), Refl()) }
+        theorem xor(a, b: Bool): Computes(Op::logic(Logic::xor), (a, (b, ())), Bool::xor(a, b)) { ((), Refl()) }
 
         // ## Numbers that words hold
         theorem limit(w: Width, n: Nat, h: leb(Succ(n), pow(2, bits(w))) == true): BitVec::toNat(BitVec::ofNat(n, n := bits(w))) == n { BitVec::toNat_ofNat(bits(w), n, le_of_leb(Succ(n), pow(2, bits(w)), h)) }
@@ -101,11 +101,11 @@ namespace Native {
         theorem widened(v, w: Width, x: BitVec(bits(v)), n: Nat, p: BitVec::toNat(x) == n, h: leb(bits(v), bits(w)) == true): BitVec::toNat(BitVec::resize(x, bits(w))) == n { chain(BitVec::resize_toNat(bits(v), bits(w), le_of_leb(bits(v), bits(w), h), x), p) }
 
         // ## Buffers
-        theorem size(w: Width, xs: List<BitVec(bits(w))>, h: small(Ty::buffer(w))(xs)): Computes(Op::size(w), MkPair(xs, ()), BitVec::ofNat(len(xs), n := 64)) { MkPair(h, Refl()) }
+        theorem size(w: Width, xs: List<BitVec(bits(w))>, h: small(Ty::buffer(w))(xs)): Computes(Op::size(w), (xs, ()), BitVec::ofNat(len(xs), n := 64)) { (h, Refl()) }
 
-        theorem at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), n: Nat, h: n < len(xs), p: BitVec::toNat(i) == n): Computes(Op::load(w), MkPair(xs, MkPair(i, ())), at(xs, n, h)) { MkPair(along(|n: Nat| n < len(xs), flip(p), h), chain(mapped(word_at(xs), p), word_at_right(xs, n, h))) }
+        theorem at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), n: Nat, h: n < len(xs), p: BitVec::toNat(i) == n): Computes(Op::load(w), (xs, (i, ())), at(xs, n, h)) { (along(|n: Nat| n < len(xs), flip(p), h), chain(mapped(word_at(xs), p), word_at_right(xs, n, h))) }
 
-        theorem put_at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), v: BitVec(bits(w)), n: Nat, h: n < len(xs), p: BitVec::toNat(i) == n): Computes(Op::store(w), MkPair(xs, MkPair(i, MkPair(v, ()))), put_at(xs, n, v, h)) { MkPair(along(|n: Nat| n < len(xs), flip(p), h), mapped(|n: Nat| replace(xs, n, v), p)) }
+        theorem put_at(w: Width, xs: List<BitVec(bits(w))>, i: BitVec(64), v: BitVec(bits(w)), n: Nat, h: n < len(xs), p: BitVec::toNat(i) == n): Computes(Op::store(w), (xs, (i, (v, ()))), put_at(xs, n, v, h)) { (along(|n: Nat| n < len(xs), flip(p), h), mapped(|n: Nat| replace(xs, n, v), p)) }
 
         // ## Operations that need a test first
         // `x << n` is defined for every `n`, but a processor only shifts by less than
@@ -137,21 +137,21 @@ namespace Native {
 
         fn sar({ n: Nat }, x: BitVec(n), k: Nat, h: leb(Succ(k), n) == true) → BitVec(n) { BitVec::arithmetic_shift_right(x, k) }
 
-        theorem shift_left(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::shift(Shift::left, w), MkPair(x, MkPair(c, ())), BitVec::shift_left(x, n)) { MkPair(count_fits(w, c, n, p, h), mapped(BitVec::shift_left(x), p)) }
+        theorem shift_left(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::shift(Shift::left, w), (x, (c, ())), BitVec::shift_left(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::shift_left(x), p)) }
 
-        theorem shift_right(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::shift(Shift::right, w), MkPair(x, MkPair(c, ())), BitVec::shift_right(x, n)) { MkPair(count_fits(w, c, n, p, h), mapped(BitVec::shift_right(x), p)) }
+        theorem shift_right(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::shift(Shift::right, w), (x, (c, ())), BitVec::shift_right(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::shift_right(x), p)) }
 
-        theorem signed_shift_right(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::shift(Shift::signed_right, w), MkPair(x, MkPair(c, ())), BitVec::arithmetic_shift_right(x, n)) { MkPair(count_fits(w, c, n, p, h), mapped(BitVec::arithmetic_shift_right(x), p)) }
+        theorem signed_shift_right(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::shift(Shift::signed_right, w), (x, (c, ())), BitVec::arithmetic_shift_right(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::arithmetic_shift_right(x), p)) }
 
-        theorem bit_at(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::bit_of_word(w), MkPair(x, MkPair(c, ())), BitVec::bit_at(x, n)) { MkPair(count_fits(w, c, n, p, h), mapped(BitVec::bit_at(x), p)) }
+        theorem bit_at(w: Width, x, c: BitVec(bits(w)), n: Nat, p: BitVec::toNat(c) == n, h: leb(Succ(n), bits(w)) == true): Computes(Op::bit_of_word(w), (x, (c, ())), BitVec::bit_at(x, n)) { (count_fits(w, c, n, p, h), mapped(BitVec::bit_at(x), p)) }
 
         fn udiv_by({ n: Nat }, x, y: BitVec(n), h: BitVec::eq_bit(y, BitVec::zero()) == false) → BitVec(n) { BitVec::udiv(x, y) }
 
         fn urem_by({ n: Nat }, x, y: BitVec(n), h: BitVec::eq_bit(y, BitVec::zero()) == false) → BitVec(n) { BitVec::urem(x, y) }
 
-        theorem divide(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::quotient, w), MkPair(x, MkPair(y, ())), udiv_by(x, y, h)) { MkPair(h, Refl()) }
+        theorem divide(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::quotient, w), (x, (y, ())), udiv_by(x, y, h)) { (h, Refl()) }
 
-        theorem remainder(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::remainder, w), MkPair(x, MkPair(y, ())), urem_by(x, y, h)) { MkPair(h, Refl()) }
+        theorem remainder(w: Width, x, y: BitVec(bits(w)), h: BitVec::eq_bit(y, BitVec::zero()) == false): Computes(Op::divide(Divide::remainder, w), (x, (y, ())), urem_by(x, y, h)) { (h, Refl()) }
 
         // What the library's division gives for zero.
         theorem udiv({ n: Nat }, x, y: BitVec(n)): BitVec::udiv(x, y) == by_test(BitVec::eq_bit(y, BitVec::zero()), |_| BitVec::all_ones(), |h| udiv_by(x, y, h)) { by_test_is(_, _, _, _, |h| chain(mapped(BitVec::udiv(x), BitVec::eq_of_eq_bit(n, y, BitVec::zero(), h)), BitVec::udiv_zero(x)), |_| Refl()) }
@@ -178,19 +178,19 @@ namespace Native {
 
         theorem shr_tested({ n: Nat }, x: BitVec(n), k: Nat): BitVec::shift_right(x, k) == by_test(leb(Succ(k), n), |h| shr(x, k, h), |_| BitVec::zero()) { by_test_is(_, _, _, _, |_| Refl(), |h| shr_past(x, k, not_below(n, k, h))) }
 
-        theorem shl_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::left, w), MkPair(x, MkPair(c, ())), shl(x, n, h)) { shift_left(w, x, c, n, p, h) }
+        theorem shl_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::left, w), (x, (c, ())), shl(x, n, h)) { shift_left(w, x, c, n, p, h) }
 
-        theorem shr_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::right, w), MkPair(x, MkPair(c, ())), shr(x, n, h)) { shift_right(w, x, c, n, p, h) }
+        theorem shr_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::right, w), (x, (c, ())), shr(x, n, h)) { shift_right(w, x, c, n, p, h) }
 
-        theorem sar_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::signed_right, w), MkPair(x, MkPair(c, ())), sar(x, n, h)) { signed_shift_right(w, x, c, n, p, h) }
+        theorem sar_by(w: Width, x, c: BitVec(bits(w)), n: Nat, h: leb(Succ(n), bits(w)) == true, p: BitVec::toNat(c) == n): Computes(Op::shift(Shift::signed_right, w), (x, (c, ())), sar(x, n, h)) { signed_shift_right(w, x, c, n, p, h) }
     }
 
     // ## Loops with `for`
     // Going over a list is counting over its places, and counting to a number that
     // a word holds is counting with a word.
-    theorem each_counts<A, S>(body: A → S → S, xs: List<A>, s: S): Loop::run(Loop::each(body), MkPair(xs, s)) == Loop::run(Loop::count(len(xs), λ i s h => body(at(xs, i, h), s)), MkPair(0, s)) { Loop::each_is_count(body, xs, s) }
+    theorem each_counts<A, S>(body: A → S → S, xs: List<A>, s: S): Loop::run(Loop::each(body), (xs, s)) == Loop::run(Loop::count(len(xs), λ i s h => body(at(xs, i, h), s)), (0, s)) { Loop::each_is_count(body, xs, s) }
 
-    theorem counts_by_word<S>(w: Width, m: Nat, body: (i: Nat) → S → i < m → S, s: S, x: BitVec(bits(w)), p: BitVec::toNat(x) == m): Loop::run(Loop::count(m, body), MkPair(0, s)) == Loop::run(Loop::count_by(BitVec::op_count(), x, λ i s h => body(BitVec::toNat(i), s, J(λ m e => BitVec::toNat(i) < m, h, p))), MkPair(BitVec::ofNat(0), s)) { J(λ m p => (body: (i: Nat) → S → i < m → S) → Loop::run(Loop::count(m, body), MkPair(0, s)) == Loop::run(Loop::count_by(BitVec::op_count(), x, λ i s h => body(BitVec::toNat(i), s, J(λ m e => BitVec::toNat(i) < m, h, p))), MkPair(BitVec::ofNat(0), s)), λ body => Loop::count_is_by(BitVec::op_count(), x, body, s), p)(body) }
+    theorem counts_by_word<S>(w: Width, m: Nat, body: (i: Nat) → S → i < m → S, s: S, x: BitVec(bits(w)), p: BitVec::toNat(x) == m): Loop::run(Loop::count(m, body), (0, s)) == Loop::run(Loop::count_by(BitVec::op_count(), x, λ i s h => body(BitVec::toNat(i), s, J(λ m e => BitVec::toNat(i) < m, h, p))), (BitVec::ofNat(0), s)) { J(λ m p => (body: (i: Nat) → S → i < m → S) → Loop::run(Loop::count(m, body), (0, s)) == Loop::run(Loop::count_by(BitVec::op_count(), x, λ i s h => body(BitVec::toNat(i), s, J(λ m e => BitVec::toNat(i) < m, h, p))), (BitVec::ofNat(0), s)), λ body => Loop::count_is_by(BitVec::op_count(), x, body, s), p)(body) }
 
     register native Form::add;
 

@@ -18,9 +18,9 @@ namespace WordRepr {
 
     theorem to_bits_inj<T>({ w: Nat }, r: WordRepr<T>(w), x, y: T, same: r.encode(x) == r.encode(y)): x == y { chain(flip(r.roundtrip(x)), chain(cong_fn(r.decode, same), r.roundtrip(y))) }
 
-    fn bits(w: Nat) → WordRepr<BitVec(w)>(w) { MkWordRepr(|b: BitVec(w)| b, |b: BitVec(w)| b, λ b => Refl()) }
+    fn bits(w: Nat) → WordRepr<BitVec(w)>(w) { WordRepr::mk(|b: BitVec(w)| b, |b: BitVec(w)| b, λ b => Refl()) }
 
-    fn map<A, B>({ w: Nat }, r: WordRepr<A>(w), to: A → B, from: B → A, back: (b: B) → to(from(b)) == b) → WordRepr<B>(w) { MkWordRepr(|b: B| r.encode(from(b)), |bits: BitVec(w)| to(r.decode(bits)), λ b => chain(cong_fn(to, r.roundtrip(from(b))), back(b))) }
+    fn map<A, B>({ w: Nat }, r: WordRepr<A>(w), to: A → B, from: B → A, back: (b: B) → to(from(b)) == b) → WordRepr<B>(w) { WordRepr::mk(|b: B| r.encode(from(b)), |bits: BitVec(w)| to(r.decode(bits)), λ b => chain(cong_fn(to, r.roundtrip(from(b))), back(b))) }
 }
 
 // The abstraction can use validity but cannot distinguish its proofs.
@@ -29,11 +29,11 @@ struct PackedRepr<T>(w: Nat) {
     abs: (b: BitVec(w)) → Squash(inv(b)) → T,
     encode: T → BitVec(w),
     encode_ok: (x: T) → inv(encode(x)),
-    roundtrip: (x: T) → abs(encode(x), MkSquash(encode_ok(x))) == x,
+    roundtrip: (x: T) → abs(encode(x), Squash::mk(encode_ok(x))) == x,
 }
 
 namespace WordRepr {
-    fn to_packed<T>({ w: Nat }, r: WordRepr<T>(w)) → PackedRepr<T>(w) { MkPackedRepr(|b: BitVec(w)| Unit, λ b ok => r.decode(b), r.encode, λ x => Triv, r.roundtrip) }
+    fn to_packed<T>({ w: Nat }, r: WordRepr<T>(w)) → PackedRepr<T>(w) { PackedRepr::mk(|b: BitVec(w)| Unit, λ b ok => r.decode(b), r.encode, λ x => Triv, r.roundtrip) }
 }
 
 namespace PackedRepr {
@@ -41,7 +41,7 @@ namespace PackedRepr {
 
     fn value<T>({ w: Nat }, p: PackedRepr<T>(w), b: BitVec(w), ok: Squash(p.inv(b))) → T { p.abs(b, ok) }
 
-    fn RoundTrips<T>({ w: Nat }, p: PackedRepr<T>(w)) → Sort { (x: T) → value(p, word(p, x), MkSquash(p.encode_ok(x))) == x }
+    fn RoundTrips<T>({ w: Nat }, p: PackedRepr<T>(w)) → Sort { (x: T) → value(p, word(p, x), Squash::mk(p.encode_ok(x))) == x }
 
     theorem round_trips<T>({ w: Nat }, p: PackedRepr<T>(w)): RoundTrips(p) { p.roundtrip }
 
@@ -49,16 +49,16 @@ namespace PackedRepr {
 
     fn decode_with<T>({ w: Nat }, p: PackedRepr<T>(w), fallback: T, b: BitVec(w), d: Decision(p.inv(b))) → T {
         match d {
-            Inl(ok) => p.abs(b, MkSquash(ok)),
+            Inl(ok) => p.abs(b, Squash::mk(ok)),
             Inr(_) => fallback
         }
     }
 
-    theorem abs_encode<T>({ w: Nat }, p: PackedRepr<T>(w), x: T, ok: Squash(p.inv(p.encode(x)))): p.abs(p.encode(x), ok) == x { chain(cong_fn(p.abs(p.encode(x)), squash_unique(ok, MkSquash(p.encode_ok(x)))), p.roundtrip(x)) }
+    theorem abs_encode<T>({ w: Nat }, p: PackedRepr<T>(w), x: T, ok: Squash(p.inv(p.encode(x)))): p.abs(p.encode(x), ok) == x { chain(cong_fn(p.abs(p.encode(x)), squash_unique(ok, Squash::mk(p.encode_ok(x)))), p.roundtrip(x)) }
 
     theorem decode_with_encode<T>({ w: Nat }, p: PackedRepr<T>(w), fallback, x: T, d: Decision(p.inv(p.encode(x)))): decode_with(p, fallback, p.encode(x), d) == x {
         match d {
-            Inl(ok) => abs_encode(p, x, MkSquash(ok)),
+            Inl(ok) => abs_encode(p, x, Squash::mk(ok)),
             Inr(no) => false_elim(no(p.encode_ok(x)))
         }
     }
@@ -67,7 +67,7 @@ namespace PackedRepr {
 
     theorem decode_encode<T>({ w: Nat }, p: PackedRepr<T>(w), dec: (b: BitVec(w)) → Decision(p.inv(b)), fallback, x: T): decode(p, dec, fallback, p.encode(x)) == x { decode_with_encode(p, fallback, x, dec(p.encode(x))) }
 
-    fn to_word<T>({ w: Nat }, p: PackedRepr<T>(w), dec: (b: BitVec(w)) → Decision(p.inv(b)), fallback: T) → WordRepr<T>(w) { MkWordRepr(p.encode, |b: BitVec(w)| decode(p, dec, fallback, b), λ x => decode_encode(p, dec, fallback, x)) }
+    fn to_word<T>({ w: Nat }, p: PackedRepr<T>(w), dec: (b: BitVec(w)) → Decision(p.inv(b)), fallback: T) → WordRepr<T>(w) { WordRepr::mk(p.encode, |b: BitVec(w)| decode(p, dec, fallback, b), λ x => decode_encode(p, dec, fallback, x)) }
 
     // Reserve a word outside the invariant for None, with no extra tag.
     fn Niche<T>({ w: Nat }, p: PackedRepr<T>(w), niche, b: BitVec(w)) → Sort { Or::<b == niche, p.inv(b)> }
@@ -113,14 +113,14 @@ namespace PackedRepr {
         }
     }
 
-    theorem niche_roundtrip<T>({ w: Nat }, p: PackedRepr<T>(w), niche: BitVec(w), outside: ¬p.inv(niche), o: Option<T>): niche_abs(p, niche, niche_encode(p, niche, o), MkSquash(niche_encode_ok(p, niche, o)), BitVec::eq_bit_dec(niche_encode(p, niche, o), niche)) == o {
+    theorem niche_roundtrip<T>({ w: Nat }, p: PackedRepr<T>(w), niche: BitVec(w), outside: ¬p.inv(niche), o: Option<T>): niche_abs(p, niche, niche_encode(p, niche, o), Squash::mk(niche_encode_ok(p, niche, o)), BitVec::eq_bit_dec(niche_encode(p, niche, o), niche)) == o {
         match o {
-            None => niche_abs_none(p, niche, MkSquash(niche_encode_ok(p, niche, None)), BitVec::eq_bit_dec(niche, niche)),
-            Some(x) => niche_abs_some(p, niche, outside, x, MkSquash(niche_encode_ok(p, niche, Some(x))), BitVec::eq_bit_dec(p.encode(x), niche)),
+            None => niche_abs_none(p, niche, Squash::mk(niche_encode_ok(p, niche, None)), BitVec::eq_bit_dec(niche, niche)),
+            Some(x) => niche_abs_some(p, niche, outside, x, Squash::mk(niche_encode_ok(p, niche, Some(x))), BitVec::eq_bit_dec(p.encode(x), niche)),
         }
     }
 
-    fn option_niche<T>({ w: Nat }, p: PackedRepr<T>(w), niche: BitVec(w), outside: ¬p.inv(niche)) → PackedRepr<Option<T>>(w) { MkPackedRepr(Niche(p, niche), λ b ok => niche_abs(p, niche, b, ok, BitVec::eq_bit_dec(b, niche)), niche_encode(p, niche), niche_encode_ok(p, niche), niche_roundtrip(p, niche, outside)) }
+    fn option_niche<T>({ w: Nat }, p: PackedRepr<T>(w), niche: BitVec(w), outside: ¬p.inv(niche)) → PackedRepr<Option<T>>(w) { PackedRepr::mk(Niche(p, niche), λ b ok => niche_abs(p, niche, b, ok, BitVec::eq_bit_dec(b, niche)), niche_encode(p, niche), niche_encode_ok(p, niche), niche_roundtrip(p, niche, outside)) }
 
     fn option_niche_dec<T>({ w: Nat }, p: PackedRepr<T>(w), niche: BitVec(w), dec: (b: BitVec(w)) → Decision(p.inv(b)), b: BitVec(w)) → Decision(Niche(p, niche, b)) {
         match BitVec::eq_bit_dec(b, niche) {
@@ -145,7 +145,7 @@ struct WordReprEntry {
 }
 
 namespace WordReprEntry {
-    fn of<T>({ w: Nat }, r: WordRepr<T>(w), carrier, repr: String) → WordReprEntry { MkWordReprEntry(carrier, w, repr) }
+    fn of<T>({ w: Nat }, r: WordRepr<T>(w), carrier, repr: String) → WordReprEntry { WordReprEntry::mk(carrier, w, repr) }
 
     fn of_carrier(es: List<WordReprEntry>, carrier: String) → List<WordReprEntry> { filter(es, |e: WordReprEntry| string_eq_bit(e.carrier, carrier)) }
 
@@ -159,7 +159,7 @@ struct PackedReprEntry {
 }
 
 namespace PackedReprEntry {
-    fn of<T>({ w: Nat }, r: PackedRepr<T>(w), carrier, repr: String) → PackedReprEntry { MkPackedReprEntry(carrier, w, repr) }
+    fn of<T>({ w: Nat }, r: PackedRepr<T>(w), carrier, repr: String) → PackedReprEntry { PackedReprEntry::mk(carrier, w, repr) }
 
     fn of_carrier(es: List<PackedReprEntry>, carrier: String) → List<PackedReprEntry> { filter(es, |e: PackedReprEntry| string_eq_bit(e.carrier, carrier)) }
 

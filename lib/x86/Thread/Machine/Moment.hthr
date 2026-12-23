@@ -185,7 +185,7 @@ namespace Undisturbed {
                 finished(r1, what', next', ready') => MidStep::finished(eq_subst_l(|c: Processor| At(_, cfg.cpu(j.processor), Config::isRam(cfg), own, K, j.frames, j.tables, j.processor, c, (run.state(x + 1)).mem), now, next'), chain(same_image(|c: Processor| c.status, now), ready'), Label::commit_stays(chain(is, same_image(|e: ProcessorEvent| Label::processor(j.processor, e), what')))),
                 refused(fault', what', la1, kind1, cause1, fault'', may1, was1) => {
                     have label: run.label(x) == Label::processor(j.processor, ProcessorEvent::raise(fault')) = chain(is, same_image(|e: ProcessorEvent| Label::processor(j.processor, e), what'));
-                    MidStep::away(visits(calm, x, j, runs, was1, Inr((fault', label)), |e', is'| (la1, (kind1, (cause1, MkPair(chain(raised(Label::same_event(is', label)), fault''), may1))))))
+                    MidStep::away(visits(calm, x, j, runs, was1, Inr((fault', label)), |e', is'| (la1, (kind1, (cause1, (chain(raised(Label::same_event(is', label)), fault''), may1))))))
                 }
             }
         }

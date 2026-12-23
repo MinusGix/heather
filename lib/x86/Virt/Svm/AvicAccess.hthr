@@ -106,13 +106,13 @@ namespace SvmGuest {
     // A write to a read-only register may exit as the table says.
     fn checkedValue(index: Bits(32), v: Bits(64)) → Sem(Bits(64)) {
         let c <- Sem::cpu;
-        let masks: ApicMsr → Pair<Option<Bits(64)>, Bits(64)> = |reg| MkPair(ApicMsr::writable(c, reg), ApicMsr::doubtful(c, reg));
+        let masks: ApicMsr → Pair<Option<Bits(64)>, Bits(64)> = |reg| (ApicMsr::writable(c, reg), ApicMsr::doubtful(c, reg));
         match Option::map(masks, ApicMsr::ofIndex(index)) {
-            Some(MkPair(Some(bits), doubtful)) => {
+            Some((Some(bits), doubtful)) => {
                 <- Fault::gpIf(! Bits::subsetOf(v, bits));
                 ApicMsr::keptOf(v, doubtful)
             },
-            Some(MkPair(None, _)) => {
+            Some((None, _)) => {
                 <- Sem::unlessShown(Choice::avicFree, Fault::gp);
                 Sem::pure(v)
             },

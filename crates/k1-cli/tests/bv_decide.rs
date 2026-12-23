@@ -86,7 +86,7 @@ fn works_next_to_other_tactics() {
     let source = format!("{WORDS}{}", "
 theorem long(x, k: BitVec(64)): BitVec::unsigned_le(BitVec::shift_right(x, BitVec::toNat(k)), x) { by bv_decide }
 theorem after(a, b: Nat, h: a < b): a <= b { by omega }
-theorem both(x: BitVec(8), a, b: Nat, h: a < b): And<a <= b, BitVec::band(x, x) == x> { MkAnd(by omega, by bv_decide) }
+theorem both(x: BitVec(8), a, b: Nat, h: a < b): And<a <= b, BitVec::band(x, x) == x> { And::mk(by omega, by bv_decide) }
 ");
     let out = check("mixed", &[source]);
     assert!(out[0].0, "{}", out[0].1);

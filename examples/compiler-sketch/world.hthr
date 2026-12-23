@@ -17,7 +17,7 @@ class Read<R> {
     next: &mut R → Option<Text()>
 }
 
-inst fn in_memory → Write<Text()> { MkWrite(|w, t| append(w, t)) }
+inst fn in_memory → Write<Text()> { Write::mk(|w, t| append(w, t)) }
 
 fn greet<W>(inst to: Write<W>, w: &mut W, name: Text()) {
     w.write(b"Hi ");
@@ -98,7 +98,7 @@ fn some_left(ts: List<Text()>) → Sort {
 }
 
 theorem cat_on_does<R, W>(inst from: Read<R>, ends: Ends<R>(from), inst to: Write<W>, t0: Text(), left: List<Text()>, ih: (r: R) → (w: W) → ends.coming(r) == left → cat_over(left, r, w).snd == each(left, w), got: Option<Text()>, r: R, w: W): after_next(got, ends.coming(r)) == Cons(t0, left) → (match got {
-    None => MkPair(r, w),
+    None => (r, w),
     Some(t) => cat_over(left, r, to.write(w, t))
 }).snd == each(Cons(t0, left), w) {
     match got {
@@ -176,7 +176,7 @@ fn keep<W: Write>(b: &mut Buffered<W>, t: Text()) {
     }
 }
 
-inst fn buffered<W>(inst c: Write<W>) → Write<Buffered<W>> { MkWrite(|b, t| keep(b, t)) }
+inst fn buffered<W>(inst c: Write<W>) → Write<Buffered<W>> { Write::mk(|b, t| keep(b, t)) }
 
 // Ends the buffer, and gives back what it was in front of.
 fn flush<W>(inst c: Write<W>, b: Buffered<W>) → W {
@@ -246,7 +246,7 @@ fn put<W>(c: Attempt<W>, k: Attempts<W>(c), w: W, missing: Text(), t: Text(), fa
     }
 }
 
-fn careful<W>(c: Attempt<W>, k: Attempts<W>(c)) → Write<Careful<W>> { MkWrite(|b, t| put(c, k, b.inner, b.missing, t, b.failed)) }
+fn careful<W>(c: Attempt<W>, k: Attempts<W>(c)) → Write<Careful<W>> { Write::mk(|b, t| put(c, k, b.inner, b.missing, t, b.failed)) }
 
 // What it was asked to write.
 fn asked<W>(c: Attempt<W>, k: Attempts<W>(c), b: Careful<W>) → Text() { append(k.text(b.inner), b.missing) }
@@ -303,9 +303,9 @@ record Both<A, B> {
     order: List<Did>
 }
 
-fn on_log<A, B>(inst a: Write<A>) → Write<Both<A, B>> { MkWrite(|b, t| Both(log = a.write(b.log, t), out = b.out, order = Cons(Did::logged(t), b.order))) }
+fn on_log<A, B>(inst a: Write<A>) → Write<Both<A, B>> { Write::mk(|b, t| Both(log = a.write(b.log, t), out = b.out, order = Cons(Did::logged(t), b.order))) }
 
-fn on_out<A, B>(inst o: Write<B>) → Write<Both<A, B>> { MkWrite(|b, t| Both(log = b.log, out = o.write(b.out, t), order = Cons(Did::sent(t), b.order))) }
+fn on_out<A, B>(inst o: Write<B>) → Write<Both<A, B>> { Write::mk(|b, t| Both(log = b.log, out = o.write(b.out, t), order = Cons(Did::sent(t), b.order))) }
 
 // `note` and `greet` know nothing about `Both`.
 fn note<W>(inst to: Write<W>, w: &mut W, line: Text()) {
@@ -483,19 +483,19 @@ theorem server_logs_first<R, A, B>(inst from: Read<R>, inst a: Write<A>, inst o:
 // is the case where nothing changes.
 fn map_with<A, B, S>(xs: List<A>, f: S → A → Pair<B, S>) → S → Pair<List<B>, S> {
     match xs {
-        Nil => |s| MkPair(Nil, s),
+        Nil => |s| (Nil, s),
         Cons(x, _) with (ih) => |s| {
             let one = f(s, x);
             let rest = ih(one.snd);
-            MkPair(Cons(one.fst, rest.fst), rest.snd)
+            (Cons(one.fst, rest.fst), rest.snd)
         }
     }
 }
 
-theorem map_with_nothing<A, B, S>(g: A → B, xs: List<A>, s: S): map_with(xs, |s: S, x: A| MkPair(g(x), s), s) == MkPair(map(xs, g), s) {
+theorem map_with_nothing<A, B, S>(g: A → B, xs: List<A>, s: S): map_with(xs, |s: S, x: A| (g(x), s), s) == (map(xs, g), s) {
     match xs {
         Nil => Refl(),
-        Cons(x, _) with (ih) => map_eq(|r: Pair<List<B>, S>| MkPair(Cons(g(x), r.fst), r.snd), _, _, ih)
+        Cons(x, _) with (ih) => map_eq(|r: Pair<List<B>, S>| (Cons(g(x), r.fst), r.snd), _, _, ih)
     }
 }
 
@@ -508,9 +508,9 @@ theorem map_keeps<A, B, S>(P: S → Sort, f: S → A → Pair<B, S>, one: (s: S)
 }
 
 // `map(names, |name| { greet(&mut w, name); len(name) })`: the state is what the callback lends.
-fn greet_all<W>(inst to: Write<W>, names: List<Text()>, w: W) → Pair<List<Nat>, W> { map_with(names, |w: W, name: Text()| MkPair(len(name), greet(w, name)), w) }
+fn greet_all<W>(inst to: Write<W>, names: List<Text()>, w: W) → Pair<List<Nat>, W> { map_with(names, |w: W, name: Text()| (len(name), greet(w, name)), w) }
 
-theorem greeted: greet_all([b"Ada", b"Bo"], b"") == MkPair([3, 2], b"Hi AdaHi Bo") { Refl() }
+theorem greeted: greet_all([b"Ada", b"Bo"], b"") == ([3, 2], b"Hi AdaHi Bo") { Refl() }
 
 // ## Closures are a type
 // What a function carries with it, and what it does. `S` is found from the lambda.
@@ -529,14 +529,14 @@ record Reads<S, A, B>(f: Closure<S, A, B>) {
 // Then it is a plain function, and fits wherever one is wanted.
 fn plain<S, A, B>(f: Closure<S, A, B>, r: Reads<S, A, B>(f)) → A → B { |x| f.call(f.state, x).fst }
 
-theorem reading_from<S, A, B>(f: Closure<S, A, B>, r: Reads<S, A, B>(f), s: S, xs: List<A>): map_with(xs, f.call, s) == MkPair(map(xs, |x: A| f.call(s, x).fst), s) {
+theorem reading_from<S, A, B>(f: Closure<S, A, B>, r: Reads<S, A, B>(f), s: S, xs: List<A>): map_with(xs, f.call, s) == (map(xs, |x: A| f.call(s, x).fst), s) {
     match xs {
         Nil => Refl(),
-        Cons(x, xs) with (ih) => chain(map_eq(|z: S| MkPair(Cons(f.call(s, x).fst, map_with(xs, f.call, z).fst), map_with(xs, f.call, z).snd), _, _, r.keeps(s, x)), map_eq(|p: Pair<List<B>, S>| MkPair(Cons(f.call(s, x).fst, p.fst), p.snd), _, _, ih))
+        Cons(x, xs) with (ih) => chain(map_eq(|z: S| (Cons(f.call(s, x).fst, map_with(xs, f.call, z).fst), map_with(xs, f.call, z).snd), _, _, r.keeps(s, x)), map_eq(|p: Pair<List<B>, S>| (Cons(f.call(s, x).fst, p.fst), p.snd), _, _, ih))
     }
 }
 
-theorem reading_is_plain<S, A, B>(f: Closure<S, A, B>, r: Reads<S, A, B>(f), xs: List<A>): map_closure(xs, f) == MkPair(map(xs, plain(f, r)), f.state) { reading_from(f, r, f.state, xs) }
+theorem reading_is_plain<S, A, B>(f: Closure<S, A, B>, r: Reads<S, A, B>(f), xs: List<A>): map_closure(xs, f) == (map(xs, plain(f, r)), f.state) { reading_from(f, r, f.state, xs) }
 
 // And one of our own: its calls may trade places, as when it counts. A parallel `map` would ask for this.
 record AnyOrder<S, A, B>(f: Closure<S, A, B>) {
@@ -547,12 +547,12 @@ record AnyOrder<S, A, B>(f: Closure<S, A, B>) {
 theorem neighbours<S, A, B>(f: Closure<S, A, B>, o: AnyOrder<S, A, B>(f), x, y: A, xs: List<A>): map_closure(Cons(x, Cons(y, xs)), f).snd == map_closure(Cons(y, Cons(x, xs)), f).snd { map_eq(|s: S| map_with(xs, f.call, s).snd, _, _, o.state(f.state, x, y)) }
 
 // Adds `n` to each, and carries `n`. That it only reads is seen by looking.
-fn adds(n: Nat) → Closure<Nat, Nat, Nat> { Closure(state = n, call = |n, x| MkPair(x + n, n)) }
+fn adds(n: Nat) → Closure<Nat, Nat, Nat> { Closure(state = n, call = |n, x| (x + n, n)) }
 
 fn adds_reads(n: Nat) → Reads<Nat, Nat, Nat>(adds(n)) { Reads(keeps = |s, x| Refl()) }
 
 // Greets, and carries the file.
-fn greets_into<W>(inst to: Write<W>, w: W) → Closure<W, Text(), Nat> { Closure(state = w, call = |w, name| MkPair(len(name), greet(w, name))) }
+fn greets_into<W>(inst to: Write<W>, w: W) → Closure<W, Text(), Nat> { Closure(state = w, call = |w, name| (len(name), greet(w, name))) }
 
 // # May things be separate values?
 // Every program that uses any number of things `I`, as a tree of what it asks for.
@@ -572,7 +572,7 @@ fn Outside<I> → Sort { List<Event<I>> → I → Option<Text()> }
 
 fn together<I, R>(p: Asks<I, R>) → Outside<I>() → List<Event<I>> → Pair<List<Event<I>>, R> {
     match p {
-        done(r) => |world, h| MkPair(h, r),
+        done(r) => |world, h| (h, r),
         say(who, line, _) with (ih) => |world, h| ih(world, Cons(Event::wrote(who, line), h)),
         ask(who, _) with (ih) => |world, h| ih(world(h, who), world, Cons(Event::got(who, world(h, who)), h))
     }
@@ -595,7 +595,7 @@ fn after_first<A>(xs: List<A>) → List<A> {
 // Each thing is a value of its own. Using one leaves the others as they were.
 fn apart<I, R>(same: I → I → Bool, p: Asks<I, R>) → (I → List<Option<Text()>>) → (I → List<Text()>) → Pair<I → List<Text()>, R> {
     match p {
-        done(r) => |input, out| MkPair(out, r),
+        done(r) => |input, out| (out, r),
         say(who, line, _) with (ih) => |input, out| ih(input, |i| if same(i, who) { Cons(line, out(i)) } else { out(i) }),
         ask(who, _) with (ih) => |input, out| ih(first_of(input(who)), |i| if same(i, who) { after_first(input(i)) } else { input(i) }, out)
     }
@@ -671,7 +671,7 @@ record Shared {
     theirs: Text()
 }
 
-fn shared → Files<Shared> { MkFiles(|f, _, _| f, |f, _| MkPair(Some(f.theirs), f)) }
+fn shared → Files<Shared> { Files::mk(|f, _, _| f, |f, _| (Some(f.theirs), f)) }
 
 fn text_or(otherwise: Text(), got: Option<Text()>) → Text() {
     match got {
@@ -693,7 +693,7 @@ theorem not_everywhere(all: (F: Sort) → (files: Files<F>) → Undisturbed<F>(f
 // What works everywhere: look, and act on what was seen.
 fn load_or<F>(inst files: Files<F>, f: F, name: Text(), otherwise: Text()) → Pair<Text(), F> {
     let got = files.load(f, name);
-    MkPair(text_or(otherwise, got.fst), got.snd)
+    (text_or(otherwise, got.fst), got.snd)
 }
 
 theorem saved_and_loaded<F>(inst files: Files<F>, quiet: Undisturbed<F>(files), f: F, name, text, otherwise: Text()): load_or(files.save(f, name, text), name, otherwise).fst == text { map_eq(text_or(otherwise), _, _, quiet.kept(f, name, text)) }

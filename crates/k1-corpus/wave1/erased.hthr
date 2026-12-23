@@ -22,6 +22,6 @@ struct Erased<A> { value: A }
 
 // The value a function threads unchanged, as erased state is: a method
 // that keeps its generation returns the one it was given.
-namespace Erased { theorem eta<A>(g: Erased<A>): MkErased(g.value) = g {
-    match g { MkErased(_) => Refl() }
+namespace Erased { theorem eta<A>(g: Erased<A>): Erased::mk(g.value) = g {
+    match g { Erased::mk(_) => Refl() }
 } }

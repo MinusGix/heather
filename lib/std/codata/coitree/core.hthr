@@ -24,9 +24,9 @@ struct CoTree<R>(E: Events) {
 
 fn CoTree::obs<R>(E: Events, t: CoTree<R>(E)) → Obs<t.State, R>(E) { t.clock.observe(t.root) }
 
-fn CoTree::resume<R>(E: Events, t: CoTree<R>(E), s: t.State) → CoTree<R>(E) { MkCoTree(t.State, s, t.clock.next) }
+fn CoTree::resume<R>(E: Events, t: CoTree<R>(E), s: t.State) → CoTree<R>(E) { CoTree::mk(t.State, s, t.clock.next) }
 
-fn CoTree::unfold<S, R>(E: Events, f: S → Obs<S, R>(E), s: S) → CoTree<R>(E) { MkCoTree(S, s, corec CoITree Triv { observe => |_: Unit| f, next => |u: Unit| u }) }
+fn CoTree::unfold<S, R>(E: Events, f: S → Obs<S, R>(E), s: S) → CoTree<R>(E) { CoTree::mk(S, s, corec CoITree Triv { observe => |_: Unit| f, next => |u: Unit| u }) }
 
 fn CRet<R>(E: Events, r: R) → CoTree<R>(E) { CoTree::unfold(E, |x: R| ORet(x), r) }
 
@@ -48,9 +48,9 @@ struct CoPosition<S, R>(E: Events) {
     machine: CoITree(S, R, E)
 }
 
-fn CoTree::start<R>(E: Events, t: CoTree<R>(E)) → CoPosition<t.State, R>(E) { MkCoPosition(t.root, t.clock) }
+fn CoTree::start<R>(E: Events, t: CoTree<R>(E)) → CoPosition<t.State, R>(E) { CoPosition::mk(t.root, t.clock) }
 
-fn CoPosition::step<S, R>(E: Events, p: CoPosition<S, R>(E)) → Obs<CoPosition<S, R>(E), R>(E) { Obs::map(E, p.machine.observe(p.state), λ s => MkCoPosition(s, p.machine.next)) }
+fn CoPosition::step<S, R>(E: Events, p: CoPosition<S, R>(E)) → Obs<CoPosition<S, R>(E), R>(E) { Obs::map(E, p.machine.observe(p.state), λ s => CoPosition::mk(s, p.machine.next)) }
 
 fn CoTree::tau_step<S, R>(E: Events, start: CoPosition<S, R>(E), p: Or<Unit, CoPosition<S, R>(E)>) → Obs<Or<Unit, CoPosition<S, R>(E)>, R>(E) {
     match p {
@@ -66,12 +66,12 @@ struct Continuation<A, B>(E: Events, h: A → CoTree<B>(E)) {
     pos: CoPosition<h(arg).State, B>(E)
 }
 
-fn Continuation::step<A, B>(E: Events, h: A → CoTree<B>(E), p: Continuation<A, B>(E, h)) → Obs<Continuation<A, B>(E, h), B>(E) { Obs::map::<CoPosition<h(p.arg).State, B>(E), Continuation<A, B>(E, h), B>(E, CoPosition::step(E, p.pos), λ s => MkContinuation(p.arg, s)) }
+fn Continuation::step<A, B>(E: Events, h: A → CoTree<B>(E), p: Continuation<A, B>(E, h)) → Obs<Continuation<A, B>(E, h), B>(E) { Obs::map::<CoPosition<h(p.arg).State, B>(E), Continuation<A, B>(E, h), B>(E, CoPosition::step(E, p.pos), λ s => Continuation::mk(p.arg, s)) }
 
 fn CoTree::vis_step<R>(E: Events, c: E.Cmd, k: E.Resp(c) → CoTree<R>(E), p: Or<Unit, Continuation<E.Resp(c), R>(E, k)>) → Obs<Or<Unit, Continuation<E.Resp(c), R>(E, k)>, R>(E) {
     match p {
-        Inl(_) => OVis(c, λ a => Inr::<Unit, Continuation<E.Resp(c), R>(E, k)>(MkContinuation(a, CoTree::start(E, k(a))))),
-        Inr(q) => Obs::map::<CoPosition<k(q.arg).State, R>(E), Or<Unit, Continuation<E.Resp(c), R>(E, k)>, R>(E, CoPosition::step(E, q.pos), λ s => Inr(MkContinuation(q.arg, s)))
+        Inl(_) => OVis(c, λ a => Inr::<Unit, Continuation<E.Resp(c), R>(E, k)>(Continuation::mk(a, CoTree::start(E, k(a))))),
+        Inr(q) => Obs::map::<CoPosition<k(q.arg).State, R>(E), Or<Unit, Continuation<E.Resp(c), R>(E, k)>, R>(E, CoPosition::step(E, q.pos), λ s => Inr(Continuation::mk(q.arg, s)))
     }
 }
 
@@ -83,7 +83,7 @@ fn BindState<S, A, B>(E: Events, h: A → CoTree<B>(E)) → Sort { Or<CoPosition
 
 fn CoTree::bind_first<S, A, B>(E: Events, h: A → CoTree<B>(E), o: Obs<CoPosition<S, A>(E), A>(E)) → Obs<BindState<S, A, B>(E, h), B>(E) {
     match o {
-        ORet(a) => Obs::map::<CoPosition<h(a).State, B>(E), BindState<S, A, B>(E, h), B>(E, CoPosition::step(E, CoTree::start(E, h(a))), λ s => Inr(MkContinuation(a, s))),
+        ORet(a) => Obs::map::<CoPosition<h(a).State, B>(E), BindState<S, A, B>(E, h), B>(E, CoPosition::step(E, CoTree::start(E, h(a))), λ s => Inr(Continuation::mk(a, s))),
         OTau(s) => OTau(Inl(s)),
         OVis(c, k) => OVis(c, λ a => Inl::<CoPosition<S, A>(E), Continuation<A, B>(E, h)>(k(a)))
     }
@@ -92,7 +92,7 @@ fn CoTree::bind_first<S, A, B>(E: Events, h: A → CoTree<B>(E), o: Obs<CoPositi
 fn CoTree::bind_step<S, A, B>(E: Events, h: A → CoTree<B>(E), p: BindState<S, A, B>(E, h)) → Obs<BindState<S, A, B>(E, h), B>(E) {
     match p {
         Inl(q) => CoTree::bind_first(E, h, CoPosition::step(E, q)),
-        Inr(q) => Obs::map::<CoPosition<h(q.arg).State, B>(E), BindState<S, A, B>(E, h), B>(E, CoPosition::step(E, q.pos), λ s => Inr(MkContinuation(q.arg, s)))
+        Inr(q) => Obs::map::<CoPosition<h(q.arg).State, B>(E), BindState<S, A, B>(E, h), B>(E, CoPosition::step(E, q.pos), λ s => Inr(Continuation::mk(q.arg, s)))
     }
 }
 
@@ -114,7 +114,7 @@ fn IterState<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E)) → Sort {
 fn CoTree::iter_obs<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), o: Obs<IterState<A, B>(E, body), ITreeStep<A, B>>(E)) → Obs<IterState<A, B>(E, body), B>(E) {
     match o {
         ORet(x) => match x {
-            Continue(b) => OTau(MkContinuation(b, CoTree::start(E, body(b)))),
+            Continue(b) => OTau(Continuation::mk(b, CoTree::start(E, body(b)))),
             TreeBreak(r) => ORet(r)
         },
         OTau(s) => OTau(s),
@@ -124,7 +124,7 @@ fn CoTree::iter_obs<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), o: 
 
 fn CoTree::iter_cursor<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), p: IterState<A, B>(E, body)) → CoTree<B>(E) { CoTree::unfold(E, |q: IterState<A, B>(E, body)| CoTree::iter_obs(E, body, Continuation::step(E, body, q)), p) }
 
-fn CoTree::iter<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), a: A) → CoTree<B>(E) { CoTree::iter_cursor(E, body, MkContinuation(a, CoTree::start(E, body(a)))) }
+fn CoTree::iter<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), a: A) → CoTree<B>(E) { CoTree::iter_cursor(E, body, Continuation::mk(a, CoTree::start(E, body(a)))) }
 
 fn CoTree::iter_next<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), x: ITreeStep<A, B>) → CoTree<B>(E) {
     match x {
@@ -155,8 +155,8 @@ theorem CoTree::approx_spin<R>(E: Events, n: Nat): CoTree::approx(E, Succ(n), Co
 theorem CoTree::approx_obs_grows<S, R>(E: Events, o: Obs<S, R>(E), f, g: S → ITree<R>(E), sub: (s: S) → ITree::Below(E, f(s), g(s))): ITree::Below(E, Obs::fold(E, o, f), Obs::fold(E, o, g)) {
     match o {
         ORet(_) => Refl(),
-        OTau(s) => MkSameTau(g(s), Refl(), sub(s)),
-        OVis(_, k) => MkSameVis(λ a => g(k(a)), Refl(), λ a => sub(k(a)))
+        OTau(s) => SameTau::mk(g(s), Refl(), sub(s)),
+        OVis(_, k) => SameVis::mk(λ a => g(k(a)), Refl(), λ a => sub(k(a)))
     }
 }
 
@@ -167,7 +167,7 @@ theorem CoTree::approx_grows<R>(E: Events, t: CoTree<R>(E)): ITree::Grows<R>(E, 
     }
 }
 
-fn CoTree::program<R>(E: Events, t: CoTree<R>(E)) → Program<R>(E) { MkProgram(λ n => CoTree::approx(E, n, t), CoTree::approx_grows(E, t)) }
+fn CoTree::program<R>(E: Events, t: CoTree<R>(E)) → Program<R>(E) { Program::mk(λ n => CoTree::approx(E, n, t), CoTree::approx_grows(E, t)) }
 
 theorem CoTree::spin_never_returns<R>(E: Events, n: Nat, r: R): IsTrace(E, CoTree::approx(E, n, CoTree::spin<R>(E)), TRet(r)) → Empty {
     match n {
@@ -203,18 +203,18 @@ theorem Obs::fold_map<S, T, R>(E: Events, o: Obs<S, R>(E), f: S → T, g: T → 
 theorem Obs::fold_same<S, R>(E: Events, o: Obs<S, R>(E), f, g: S → ITree<R>(E), sub: (s: S) → ITree::Same(E, f(s), g(s))): ITree::Same(E, Obs::fold(E, o, f), Obs::fold(E, o, g)) {
     match o {
         ORet(_) => Refl(),
-        OTau(s) => MkSameTau(g(s), Refl(), sub(s)),
-        OVis(_, k) => MkSameVis(λ a => g(k(a)), Refl(), λ a => sub(k(a)))
+        OTau(s) => SameTau::mk(g(s), Refl(), sub(s)),
+        OVis(_, k) => SameVis::mk(λ a => g(k(a)), Refl(), λ a => sub(k(a)))
     }
 }
 
-theorem CoTree::simulation<S, T, R>(E: Events, step: T → Obs<T, R>(E), f: CoPosition<S, R>(E) → T, law: (p: CoPosition<S, R>(E)) → step(f(p)) = Obs::map(E, CoPosition::step(E, p), f), p: CoPosition<S, R>(E), n: Nat): ITree::Same(E, CoTree::approx(E, n, CoTree::unfold(E, step, f(p))), CoTree::approx(E, n, @MkCoTree(R, E, S, p.state, p.machine))) {
+theorem CoTree::simulation<S, T, R>(E: Events, step: T → Obs<T, R>(E), f: CoPosition<S, R>(E) → T, law: (p: CoPosition<S, R>(E)) → step(f(p)) = Obs::map(E, CoPosition::step(E, p), f), p: CoPosition<S, R>(E), n: Nat): ITree::Same(E, CoTree::approx(E, n, CoTree::unfold(E, step, f(p))), CoTree::approx(E, n, @CoTree::mk(R, E, S, p.state, p.machine))) {
     match n generalizing (p) {
         Zero => Refl(),
         Succ(m) with (ih) => {
             let run: T → ITree<R>(E) = λ q => CoTree::approx(E, m, CoTree::unfold(E, step, q));
-            let next: S → CoPosition<S, R>(E) = λ s => MkCoPosition(s, p.machine.next);
-            let orig: S → ITree<R>(E) = λ s => CoTree::approx(E, m, @MkCoTree(R, E, S, s, p.machine.next));
+            let next: S → CoPosition<S, R>(E) = λ s => CoPosition::mk(s, p.machine.next);
+            let orig: S → ITree<R>(E) = λ s => CoTree::approx(E, m, @CoTree::mk(R, E, S, s, p.machine.next));
             let o = p.machine.observe(p.state);
             let target = Obs::fold(E, o, orig);
             let same = Obs::fold_same(E, o, λ s => run(f(next(s))), orig, λ s => ih(next(s)));
@@ -227,9 +227,9 @@ theorem CoTree::simulation<S, T, R>(E: Events, step: T → Obs<T, R>(E), f: CoPo
 
 theorem CoTree::approx_tau<R>(E: Events, n: Nat, t: CoTree<R>(E)): ITree::Same(E, CoTree::approx(E, Succ(n), CTau(E, t)), Tau(CoTree::approx(E, n, t))) {
     match t {
-        MkCoTree(S, root, clock) => {
-            let t: CoTree<R>(E) = MkCoTree(S, root, clock);
-            MkSameTau(CoTree::approx(E, n, t), Refl(), CoTree::simulation::<t.State, Or<Unit, CoPosition<t.State, R>(E)>, R>(E, CoTree::tau_step(E, CoTree::start(E, t)), λ p => Inr(p), λ p => Refl(), CoTree::start(E, t), n))
+        CoTree::mk(S, root, clock) => {
+            let t: CoTree<R>(E) = CoTree::mk(S, root, clock);
+            SameTau::mk(CoTree::approx(E, n, t), Refl(), CoTree::simulation::<t.State, Or<Unit, CoPosition<t.State, R>(E)>, R>(E, CoTree::tau_step(E, CoTree::start(E, t)), λ p => Inr(p), λ p => Refl(), CoTree::start(E, t), n))
         }
     }
 }
@@ -237,7 +237,7 @@ theorem CoTree::approx_tau<R>(E: Events, n: Nat, t: CoTree<R>(E)): ITree::Same(E
 theorem CoTree::bind_ret_l<A, B>(E: Events, a: A, h: A → CoTree<B>(E)): Bisim(E, CoTree::bind(E, CRet(E, a), h), h(a)) {
     λ n => match n {
         Zero => Refl(),
-        Succ(m) => CoTree::simulation::<h(a).State, BindState<A, A, B>(E, h), B>(E, CoTree::bind_step::<A, A, B>(E, h), λ p => Inr(MkContinuation(a, p)), λ p => Refl(), CoTree::start(E, h(a)), Succ(m))
+        Succ(m) => CoTree::simulation::<h(a).State, BindState<A, A, B>(E, h), B>(E, CoTree::bind_step::<A, A, B>(E, h), λ p => Inr(Continuation::mk(a, p)), λ p => Refl(), CoTree::start(E, h(a)), Succ(m))
     }
 }
 
@@ -251,7 +251,7 @@ theorem CoTree::bind_return_step<S, R>(E: Events, p: CoPosition<S, R>(E)): CoTre
 
 theorem CoTree::bind_ret_r<R>(E: Events, t: CoTree<R>(E)): Bisim(E, CoTree::bind(E, t, λ a => CRet(E, a)), t) {
     match t {
-        MkCoTree(S, root, clock) => λ n => CoTree::simulation::<S, BindState<S, R, R>(E, λ a => CRet(E, a)), R>(E, CoTree::bind_step::<S, R, R>(E, λ a => CRet(E, a)), λ p => Inl(p), λ p => CoTree::bind_return_step(E, p), MkCoPosition(root, clock), n)
+        CoTree::mk(S, root, clock) => λ n => CoTree::simulation::<S, BindState<S, R, R>(E, λ a => CRet(E, a)), R>(E, CoTree::bind_step::<S, R, R>(E, λ a => CRet(E, a)), λ p => Inl(p), λ p => CoTree::bind_return_step(E, p), CoPosition::mk(root, clock), n)
     }
 }
 
@@ -274,11 +274,11 @@ fn ITree::bind_depth<A, B>(E: Events, t: ITree<A>(E), h: A → Nat → ITree<B>(
     }
 }
 
-theorem CoTree::bind_depth_step<A, B>(E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), m: Nat, ih: (v: CoTree<A>(E)) → ITree::Same(E, CoTree::approx(E, m, CoTree::bind(E, v, h)), ITree::bind_depth(E, CoTree::approx(E, m, v), λ a n => CoTree::approx(E, n, h(a)), m)), o: Obs<t.State, A>(E)): ITree::Same(E, Obs::fold(E, CoTree::bind_first(E, h, Obs::map(E, o, λ s => @MkCoPosition(t.State, A, E, s, t.clock.next))), λ q => CoTree::approx(E, m, CoTree::unfold(E, CoTree::bind_step::<t.State, A, B>(E, h), q))), ITree::bind_depth(E, Obs::fold(E, o, λ s => CoTree::approx(E, m, CoTree::resume(E, t, s))), λ a n => CoTree::approx(E, n, h(a)), Succ(m))) {
+theorem CoTree::bind_depth_step<A, B>(E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E), m: Nat, ih: (v: CoTree<A>(E)) → ITree::Same(E, CoTree::approx(E, m, CoTree::bind(E, v, h)), ITree::bind_depth(E, CoTree::approx(E, m, v), λ a n => CoTree::approx(E, n, h(a)), m)), o: Obs<t.State, A>(E)): ITree::Same(E, Obs::fold(E, CoTree::bind_first(E, h, Obs::map(E, o, λ s => @CoPosition::mk(t.State, A, E, s, t.clock.next))), λ q => CoTree::approx(E, m, CoTree::unfold(E, CoTree::bind_step::<t.State, A, B>(E, h), q))), ITree::bind_depth(E, Obs::fold(E, o, λ s => CoTree::approx(E, m, CoTree::resume(E, t, s))), λ a n => CoTree::approx(E, n, h(a)), Succ(m))) {
     match o {
-        ORet(a) => CoTree::simulation::<h(a).State, BindState<t.State, A, B>(E, h), B>(E, CoTree::bind_step::<t.State, A, B>(E, h), λ p => Inr(MkContinuation(a, p)), λ p => Refl(), CoTree::start(E, h(a)), Succ(m)),
-        OTau(s) => MkSameTau(ITree::bind_depth(E, CoTree::approx(E, m, CoTree::resume(E, t, s)), λ a d => CoTree::approx(E, d, h(a)), m), Refl(), ih(CoTree::resume(E, t, s))),
-        OVis(c, k) => MkSameVis(λ x => ITree::bind_depth(E, CoTree::approx(E, m, CoTree::resume(E, t, k(x))), λ a d => CoTree::approx(E, d, h(a)), m), Refl(), λ x => ih(CoTree::resume(E, t, k(x))))
+        ORet(a) => CoTree::simulation::<h(a).State, BindState<t.State, A, B>(E, h), B>(E, CoTree::bind_step::<t.State, A, B>(E, h), λ p => Inr(Continuation::mk(a, p)), λ p => Refl(), CoTree::start(E, h(a)), Succ(m)),
+        OTau(s) => SameTau::mk(ITree::bind_depth(E, CoTree::approx(E, m, CoTree::resume(E, t, s)), λ a d => CoTree::approx(E, d, h(a)), m), Refl(), ih(CoTree::resume(E, t, s))),
+        OVis(c, k) => SameVis::mk(λ x => ITree::bind_depth(E, CoTree::approx(E, m, CoTree::resume(E, t, k(x))), λ a d => CoTree::approx(E, d, h(a)), m), Refl(), λ x => ih(CoTree::resume(E, t, k(x))))
     }
 }
 
@@ -296,7 +296,7 @@ theorem ITree::same_bind_depth<A, B>(E: Events, t, u: ITree<A>(E), h, k: A → N
             let g: SameTau<A>(E, u, λ v => ITree::Same(E, s, v)) = st;
             let out: ITree::Same(E, ITree::bind_depth(E, Tau(s), h, n), ITree::bind_depth(E, Tau(g.t), k, n)) = match n {
                 Zero => Refl(),
-                Succ(m) => MkSameTau(ITree::bind_depth(E, g.t, k, m), Refl(), ih(g.t, m, g.sub))
+                Succ(m) => SameTau::mk(ITree::bind_depth(E, g.t, k, m), Refl(), ih(g.t, m, g.sub))
             };
             tree_subst(tree_flip(g.at), λ y _ => ITree::Same(E, ITree::bind_depth(E, Tau(s), h, n), ITree::bind_depth(E, y, k, n)), out)
         },
@@ -304,7 +304,7 @@ theorem ITree::same_bind_depth<A, B>(E: Events, t, u: ITree<A>(E), h, k: A → N
             let g: SameVis<A>(E, c, u, λ a v => ITree::Same(E, f(a), v)) = st;
             let out: ITree::Same(E, ITree::bind_depth(E, Vis(c, f), h, n), ITree::bind_depth(E, Vis(c, g.k), k, n)) = match n {
                 Zero => Refl(),
-                Succ(m) => MkSameVis(λ a => ITree::bind_depth(E, g.k(a), k, m), Refl(), λ a => ih(a, g.k(a), m, g.sub(a)))
+                Succ(m) => SameVis::mk(λ a => ITree::bind_depth(E, g.k(a), k, m), Refl(), λ a => ih(a, g.k(a), m, g.sub(a)))
             };
             tree_subst(tree_flip(g.at), λ y _ => ITree::Same(E, ITree::bind_depth(E, Vis(c, f), h, n), ITree::bind_depth(E, y, k, n)), out)
         },
@@ -317,11 +317,11 @@ theorem ITree::bind_depth_assoc<A, B, C>(E: Events, t: ITree<A>(E), f: A → Nat
         Ret(a) => ITree::same_refl(E, ITree::bind_depth(E, f(a, n), g, n)),
         Tau(s) with (ih) => match n {
             Zero => Refl(),
-            Succ(m) => MkSameTau(ITree::bind_depth(E, s, λ a d => ITree::bind_depth(E, f(a, d), g, d), m), Refl(), ih(m))
+            Succ(m) => SameTau::mk(ITree::bind_depth(E, s, λ a d => ITree::bind_depth(E, f(a, d), g, d), m), Refl(), ih(m))
         },
         Vis(c, k) with (ih) => match n {
             Zero => Refl(),
-            Succ(m) => MkSameVis(λ x => ITree::bind_depth(E, k(x), λ a d => ITree::bind_depth(E, f(a, d), g, d), m), Refl(), λ x => ih(x, m))
+            Succ(m) => SameVis::mk(λ x => ITree::bind_depth(E, k(x), λ a d => ITree::bind_depth(E, f(a, d), g, d), m), Refl(), λ x => ih(x, m))
         },
         Cut => Refl()
     }
@@ -363,7 +363,7 @@ theorem CoTree::bind_assoc<A, B, C>(E: Events, t: CoTree<A>(E), f: A → CoTree<
     }
 }
 
-theorem CoTree::approx_eta<R>(E: Events, n: Nat, t: CoTree<R>(E)): ITree::Same(E, CoTree::approx(E, n, @MkCoTree(R, E, t.State, t.root, t.clock)), CoTree::approx(E, n, t)) {
+theorem CoTree::approx_eta<R>(E: Events, n: Nat, t: CoTree<R>(E)): ITree::Same(E, CoTree::approx(E, n, @CoTree::mk(R, E, t.State, t.root, t.clock)), CoTree::approx(E, n, t)) {
     match n {
         Zero => Refl(),
         Succ(m) => ITree::same_refl(E, CoTree::approx(E, Succ(m), t))
@@ -371,34 +371,34 @@ theorem CoTree::approx_eta<R>(E: Events, n: Nat, t: CoTree<R>(E)): ITree::Same(E
 }
 
 theorem CoTree::approx_vis<R>(E: Events, n: Nat, c: E.Cmd, k: E.Resp(c) → CoTree<R>(E)): ITree::Same(E, CoTree::approx(E, Succ(n), CVis(E, c, k)), Vis(c, λ a => CoTree::approx(E, n, k(a)))) {
-    MkSameVis(λ a => CoTree::approx(E, n, k(a)), Refl(), λ a => {
+    SameVis::mk(λ a => CoTree::approx(E, n, k(a)), Refl(), λ a => {
         let start = CoTree::start(E, k(a));
         let step = CoTree::vis_step(E, c, k);
-        let embed: CoPosition<k(a).State, R>(E) → Or<Unit, Continuation<E.Resp(c), R>(E, k)> = λ p => Inr(MkContinuation(a, p));
+        let embed: CoPosition<k(a).State, R>(E) → Or<Unit, Continuation<E.Resp(c), R>(E, k)> = λ p => Inr(Continuation::mk(a, p));
         let sim = CoTree::simulation(E, step, embed, λ p => Refl(), start, n);
-        ITree::same_trans(E, CoTree::approx(E, n, CoTree::unfold(E, step, embed(start))), CoTree::approx(E, n, @MkCoTree(R, E, k(a).State, k(a).root, k(a).clock)), CoTree::approx(E, n, k(a)), sim, CoTree::approx_eta(E, n, k(a)))
+        ITree::same_trans(E, CoTree::approx(E, n, CoTree::unfold(E, step, embed(start))), CoTree::approx(E, n, @CoTree::mk(R, E, k(a).State, k(a).root, k(a).clock)), CoTree::approx(E, n, k(a)), sim, CoTree::approx_eta(E, n, k(a)))
     })
 }
 
 // The loop and the bind of a pass with iter_next expose the same tree.
 // The depth index decreases both within a pass and at every Continue.
-fn IterState::tree<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), p: IterState<A, B>(E, body)) → CoTree<ITreeStep<A, B>>(E) { MkCoTree(body(p.arg).State, p.pos.state, p.pos.machine) }
+fn IterState::tree<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), p: IterState<A, B>(E, body)) → CoTree<ITreeStep<A, B>>(E) { CoTree::mk(body(p.arg).State, p.pos.state, p.pos.machine) }
 
 fn IterState::bound<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), n: Nat, p: IterState<A, B>(E, body)) → ITree<B>(E) { ITree::bind_depth(E, CoTree::approx(E, n, IterState::tree(E, body, p)), CoTree::layers(E, CoTree::iter_next(E, body)), n) }
 
-theorem CoTree::iter_depth_step<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), m: Nat, ih: (q: IterState<A, B>(E, body)) → ITree::Same(E, CoTree::approx(E, m, CoTree::iter_cursor(E, body, q)), IterState::bound(E, body, m, q)), p: IterState<A, B>(E, body), o: Obs<body(p.arg).State, ITreeStep<A, B>>(E)): ITree::Same(E, Obs::fold(E, CoTree::iter_obs(E, body, Obs::map::<CoPosition<body(p.arg).State, ITreeStep<A, B>>(E), IterState<A, B>(E, body), ITreeStep<A, B>>(E, Obs::map(E, o, λ s => @MkCoPosition(body(p.arg).State, ITreeStep<A, B>, E, s, p.pos.machine.next)), λ q => MkContinuation(p.arg, q))), λ q => CoTree::approx(E, m, CoTree::iter_cursor(E, body, q))), ITree::bind_depth(E, Obs::fold(E, o, λ s => CoTree::approx(E, m, CoTree::resume(E, IterState::tree(E, body, p), s))), CoTree::layers(E, CoTree::iter_next(E, body)), Succ(m))) {
+theorem CoTree::iter_depth_step<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), m: Nat, ih: (q: IterState<A, B>(E, body)) → ITree::Same(E, CoTree::approx(E, m, CoTree::iter_cursor(E, body, q)), IterState::bound(E, body, m, q)), p: IterState<A, B>(E, body), o: Obs<body(p.arg).State, ITreeStep<A, B>>(E)): ITree::Same(E, Obs::fold(E, CoTree::iter_obs(E, body, Obs::map::<CoPosition<body(p.arg).State, ITreeStep<A, B>>(E), IterState<A, B>(E, body), ITreeStep<A, B>>(E, Obs::map(E, o, λ s => @CoPosition::mk(body(p.arg).State, ITreeStep<A, B>, E, s, p.pos.machine.next)), λ q => Continuation::mk(p.arg, q))), λ q => CoTree::approx(E, m, CoTree::iter_cursor(E, body, q))), ITree::bind_depth(E, Obs::fold(E, o, λ s => CoTree::approx(E, m, CoTree::resume(E, IterState::tree(E, body, p), s))), CoTree::layers(E, CoTree::iter_next(E, body)), Succ(m))) {
     match o {
         ORet(x) => match x {
             Continue(a) => ITree::same_sym(E, CoTree::approx(E, Succ(m), CTau(E, CoTree::iter(E, body, a))), Tau(CoTree::approx(E, m, CoTree::iter(E, body, a))), CoTree::approx_tau(E, m, CoTree::iter(E, body, a))),
             TreeBreak(_) => Refl()
         },
         OTau(s) => {
-            let q: IterState<A, B>(E, body) = MkContinuation(p.arg, MkCoPosition(s, p.pos.machine.next));
-            MkSameTau(IterState::bound(E, body, m, q), Refl(), ih(q))
+            let q: IterState<A, B>(E, body) = Continuation::mk(p.arg, CoPosition::mk(s, p.pos.machine.next));
+            SameTau::mk(IterState::bound(E, body, m, q), Refl(), ih(q))
         },
         OVis(c, k) => {
-            let q: E.Resp(c) → IterState<A, B>(E, body) = λ a => MkContinuation(p.arg, MkCoPosition(k(a), p.pos.machine.next));
-            MkSameVis(λ a => IterState::bound(E, body, m, q(a)), Refl(), λ a => ih(q(a)))
+            let q: E.Resp(c) → IterState<A, B>(E, body) = λ a => Continuation::mk(p.arg, CoPosition::mk(k(a), p.pos.machine.next));
+            SameVis::mk(λ a => IterState::bound(E, body, m, q(a)), Refl(), λ a => ih(q(a)))
         }
     }
 }
@@ -412,7 +412,7 @@ theorem CoTree::iter_depth<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(
 
 theorem CoTree::iter_unfold<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), a: A): Bisim(E, CoTree::iter(E, body, a), CoTree::bind(E, body(a), CoTree::iter_next(E, body))) {
     λ n => {
-        let p: IterState<A, B>(E, body) = MkContinuation(a, CoTree::start(E, body(a)));
+        let p: IterState<A, B>(E, body) = Continuation::mk(a, CoTree::start(E, body(a)));
         let f = CoTree::iter_next(E, body);
         let h = CoTree::layers(E, f);
         let st = ITree::same_bind_depth(E, CoTree::approx(E, n, IterState::tree(E, body, p)), CoTree::approx(E, n, body(a)), h, h, n, CoTree::approx_eta(E, n, body(a)), λ x m => ITree::same_refl(E, h(x, m)));
@@ -432,15 +432,15 @@ struct ObsSeed<S, R>(E: Events) {
     later: CoITree(S, R, E)
 }
 
-fn Obs::clock<S, R>(E: Events, seed: ObsSeed<S, R>(E)) → CoITree(S, R, E) { corec CoITree seed { observe => |p: ObsSeed<S, R>(E)| p.now, next => |p: ObsSeed<S, R>(E)| MkObsSeed(p.later.observe, p.later.next) } }
+fn Obs::clock<S, R>(E: Events, seed: ObsSeed<S, R>(E)) → CoITree(S, R, E) { corec CoITree seed { observe => |p: ObsSeed<S, R>(E)| p.now, next => |p: ObsSeed<S, R>(E)| ObsSeed::mk(p.later.observe, p.later.next) } }
 
-fn Obs::tree<S, R>(E: Events, o: Obs<S, R>(E), root: S, next: CoITree(S, R, E)) → CoTree<R>(E) { MkCoTree(S, root, Obs::clock(E, @MkObsSeed(S, R, E, λ _ => o, next))) }
+fn Obs::tree<S, R>(E: Events, o: Obs<S, R>(E), root: S, next: CoITree(S, R, E)) → CoTree<R>(E) { CoTree::mk(S, root, Obs::clock(E, @ObsSeed::mk(S, R, E, λ _ => o, next))) }
 
 theorem Obs::obs_tree<S, R>(E: Events, o: Obs<S, R>(E), root: S, next: CoITree(S, R, E)): CoTree::obs(E, Obs::tree(E, o, root, next)) = o { Refl() }
 
 // The next state of the left operand carries its own clock. When a
 // return transfers control, the state is instead a continuation position.
-fn Obs::bind<S, A, B>(E: Events, o: Obs<S, A>(E), next: CoITree(S, A, E), h: A → CoTree<B>(E)) → Obs<BindState<S, A, B>(E, h), B>(E) { CoTree::bind_first(E, h, Obs::map(E, o, λ s => @MkCoPosition(S, A, E, s, next))) }
+fn Obs::bind<S, A, B>(E: Events, o: Obs<S, A>(E), next: CoITree(S, A, E), h: A → CoTree<B>(E)) → Obs<BindState<S, A, B>(E, h), B>(E) { CoTree::bind_first(E, h, Obs::map(E, o, λ s => @CoPosition::mk(S, A, E, s, next))) }
 
 theorem CoTree::obs_bind<A, B>(E: Events, t: CoTree<A>(E), h: A → CoTree<B>(E)): CoTree::obs(E, CoTree::bind(E, t, h)) = Obs::bind(E, CoTree::obs(E, t), t.clock.next, h) { Refl() }
 
@@ -450,7 +450,7 @@ fn CoTree::bind_obs<S, A, B>(E: Events, o: Obs<S, A>(E), root: S, next: CoITree(
 
 theorem CoTree::obs_bind_obs<S, A, B>(E: Events, o: Obs<S, A>(E), root: S, next: CoITree(S, A, E), h: A → CoTree<B>(E)): CoTree::obs(E, CoTree::bind_obs(E, o, root, next, h)) = Obs::bind(E, o, Obs::tree(E, o, root, next).clock.next, h) { Refl() }
 
-theorem CoTree::bind_ret_obs<A, B>(E: Events, a: A, h: A → CoTree<B>(E)): CoTree::obs(E, CoTree::bind(E, CRet(E, a), h)) = Obs::map::<CoPosition<h(a).State, B>(E), BindState<A, A, B>(E, h), B>(E, CoPosition::step(E, CoTree::start(E, h(a))), λ s => Inr(MkContinuation(a, s))) { Refl() }
+theorem CoTree::bind_ret_obs<A, B>(E: Events, a: A, h: A → CoTree<B>(E)): CoTree::obs(E, CoTree::bind(E, CRet(E, a), h)) = Obs::map::<CoPosition<h(a).State, B>(E), BindState<A, A, B>(E, h), B>(E, CoPosition::step(E, CoTree::start(E, h(a))), λ s => Inr(Continuation::mk(a, s))) { Refl() }
 
 // A pending pass need not itself be a body entry. Its whole remaining
 // tree runs before iter_next decides to stop or begin another pass.
@@ -460,15 +460,15 @@ fn Obs::iter<S, A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), o: Obs<
 
 theorem CoTree::iter_at<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), t: CoTree<ITreeStep<A, B>>(E), o: Obs<t.State, ITreeStep<A, B>>(E), e: CoTree::obs(E, t) = o): CoTree::obs(E, CoTree::iter_from(E, body, t)) = Obs::iter(E, body, o, t.clock.next) { CoTree::obs_bind_at(E, t, CoTree::iter_next(E, body), o, e) }
 
-theorem CoTree::iter_next_obs<S, A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), x: ITreeStep<A, B>, next: CoITree(S, ITreeStep<A, B>, E)): Obs::iter(E, body, ORet(x), next) = Obs::map::<CoPosition<CoTree::iter_next(E, body, x).State, B>(E), BindState<S, ITreeStep<A, B>, B>(E, CoTree::iter_next(E, body)), B>(E, CoPosition::step(E, CoTree::start(E, CoTree::iter_next(E, body, x))), λ s => Inr(MkContinuation(x, s))) { Refl() }
+theorem CoTree::iter_next_obs<S, A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), x: ITreeStep<A, B>, next: CoITree(S, ITreeStep<A, B>, E)): Obs::iter(E, body, ORet(x), next) = Obs::map::<CoPosition<CoTree::iter_next(E, body, x).State, B>(E), BindState<S, ITreeStep<A, B>, B>(E, CoTree::iter_next(E, body)), B>(E, CoPosition::step(E, CoTree::start(E, CoTree::iter_next(E, body, x))), λ s => Inr(Continuation::mk(x, s))) { Refl() }
 
 theorem CoTree::iter_from_unfold<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), t: CoTree<ITreeStep<A, B>>(E)): Bisim(E, CoTree::iter_from(E, body, t), CoTree::bind(E, t, CoTree::iter_next(E, body))) { Bisim::refl(E, CoTree::iter_from(E, body, t)) }
 
 // The cursor model keeps only the current pass. A Continue changes its
 // input and emits one silent transition. A break emits no silent step.
-fn CoTree::iter_entry_obs<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), a: A, o: Obs<body(a).State, ITreeStep<A, B>>(E)) → Obs<IterState<A, B>(E, body), B>(E) { CoTree::iter_obs(E, body, Obs::map::<CoPosition<body(a).State, ITreeStep<A, B>>(E), IterState<A, B>(E, body), ITreeStep<A, B>>(E, Obs::map(E, o, λ s => @MkCoPosition(body(a).State, ITreeStep<A, B>, E, s, body(a).clock.next)), λ q => MkContinuation(a, q))) }
+fn CoTree::iter_entry_obs<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), a: A, o: Obs<body(a).State, ITreeStep<A, B>>(E)) → Obs<IterState<A, B>(E, body), B>(E) { CoTree::iter_obs(E, body, Obs::map::<CoPosition<body(a).State, ITreeStep<A, B>>(E), IterState<A, B>(E, body), ITreeStep<A, B>>(E, Obs::map(E, o, λ s => @CoPosition::mk(body(a).State, ITreeStep<A, B>, E, s, body(a).clock.next)), λ q => Continuation::mk(a, q))) }
 
-theorem CoTree::iter_continue<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), a, a2: A, e: CoTree::obs(E, body(a)) = ORet(Continue(a2))): CoTree::obs(E, CoTree::iter(E, body, a)) = OTau(MkContinuation(a2, CoTree::start(E, body(a2)))) { tree_subst(tree_flip(e), λ y _ => CoTree::iter_entry_obs(E, body, a, y) = OTau(MkContinuation(a2, CoTree::start(E, body(a2)))), Refl()) }
+theorem CoTree::iter_continue<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), a, a2: A, e: CoTree::obs(E, body(a)) = ORet(Continue(a2))): CoTree::obs(E, CoTree::iter(E, body, a)) = OTau(Continuation::mk(a2, CoTree::start(E, body(a2)))) { tree_subst(tree_flip(e), λ y _ => CoTree::iter_entry_obs(E, body, a, y) = OTau(Continuation::mk(a2, CoTree::start(E, body(a2)))), Refl()) }
 
 theorem CoTree::iter_break<A, B>(E: Events, body: A → CoTree<ITreeStep<A, B>>(E), a: A, b: B, e: CoTree::obs(E, body(a)) = ORet(TreeBreak(b))): CoTree::obs(E, CoTree::iter(E, body, a)) = ORet(b) { tree_subst(tree_flip(e), λ y _ => CoTree::iter_entry_obs(E, body, a, y) = ORet(b), Refl()) }
 
@@ -477,7 +477,7 @@ fn CoTree::translate_obs<S, R>(E, F: Events, m: EventMap(E, F), o: Obs<S, R>(E),
 fn CoTree::approx_obs<S, R>(E: Events, n: Nat, o: Obs<S, R>(E), next: CoITree(S, R, E)) → ITree<R>(E) {
     match n {
         Zero => Cut,
-        Succ(m) => Obs::fold(E, o, λ s => CoTree::approx(E, m, @MkCoTree(R, E, S, s, next)))
+        Succ(m) => Obs::fold(E, o, λ s => CoTree::approx(E, m, @CoTree::mk(R, E, S, s, next)))
     }
 }
 
@@ -490,7 +490,7 @@ theorem CoTree::approx_at<R>(E: Events, n: Nat, t: CoTree<R>(E)): CoTree::approx
 
 // State names are local to a machine. For machines on the same state
 // space, compare both the current observation and its continuation clock.
-theorem Bisim::of_obs<S, R>(E: Events, s, t: S, c, d: CoITree(S, R, E), now: c.observe(s) = d.observe(t), later: c.next = d.next): Bisim(E, @MkCoTree(R, E, S, s, c), @MkCoTree(R, E, S, t, d)) {
+theorem Bisim::of_obs<S, R>(E: Events, s, t: S, c, d: CoITree(S, R, E), now: c.observe(s) = d.observe(t), later: c.next = d.next): Bisim(E, @CoTree::mk(R, E, S, s, c), @CoTree::mk(R, E, S, t, d)) {
     λ n => match n {
         Zero => Refl(),
         Succ(m) => {
@@ -503,18 +503,18 @@ theorem Bisim::of_obs<S, R>(E: Events, s, t: S, c, d: CoITree(S, R, E), now: c.o
 
 // Rebuilding the negative clock by its projections preserves every
 // observation. Induct on the depth so no clock extensionality is needed.
-fn Obs::copy<S, R>(E: Events, c: CoITree(S, R, E)) → CoITree(S, R, E) { Obs::clock(E, @MkObsSeed(S, R, E, c.observe, c.next)) }
+fn Obs::copy<S, R>(E: Events, c: CoITree(S, R, E)) → CoITree(S, R, E) { Obs::clock(E, @ObsSeed::mk(S, R, E, c.observe, c.next)) }
 
-theorem Obs::copy_same<S, R>(E: Events, n: Nat, s: S, c: CoITree(S, R, E)): ITree::Same(E, CoTree::approx(E, n, @MkCoTree(R, E, S, s, Obs::copy(E, c))), CoTree::approx(E, n, @MkCoTree(R, E, S, s, c))) {
+theorem Obs::copy_same<S, R>(E: Events, n: Nat, s: S, c: CoITree(S, R, E)): ITree::Same(E, CoTree::approx(E, n, @CoTree::mk(R, E, S, s, Obs::copy(E, c))), CoTree::approx(E, n, @CoTree::mk(R, E, S, s, c))) {
     match n generalizing (s, c) {
         Zero => Refl(),
-        Succ(m) with (ih) => Obs::fold_same(E, c.observe(s), λ q => CoTree::approx(E, m, @MkCoTree(R, E, S, q, Obs::copy(E, c.next))), λ q => CoTree::approx(E, m, @MkCoTree(R, E, S, q, c.next)), λ q => ih(q, c.next))
+        Succ(m) with (ih) => Obs::fold_same(E, c.observe(s), λ q => CoTree::approx(E, m, @CoTree::mk(R, E, S, q, Obs::copy(E, c.next))), λ q => CoTree::approx(E, m, @CoTree::mk(R, E, S, q, c.next)), λ q => ih(q, c.next))
     }
 }
 
 theorem Bisim::tree_obs<R>(E: Events, t: CoTree<R>(E)): Bisim(E, Obs::tree(E, CoTree::obs(E, t), t.root, t.clock.next), t) {
     λ n => match n {
         Zero => Refl(),
-        Succ(m) => Obs::fold_same(E, CoTree::obs(E, t), λ q => CoTree::approx(E, m, @MkCoTree(R, E, t.State, q, Obs::copy(E, t.clock.next))), λ q => CoTree::approx(E, m, CoTree::resume(E, t, q)), λ q => Obs::copy_same(E, m, q, t.clock.next))
+        Succ(m) => Obs::fold_same(E, CoTree::obs(E, t), λ q => CoTree::approx(E, m, @CoTree::mk(R, E, t.State, q, Obs::copy(E, t.clock.next))), λ q => CoTree::approx(E, m, CoTree::resume(E, t, q)), λ q => Obs::copy_same(E, m, q, t.clock.next))
     }
 }

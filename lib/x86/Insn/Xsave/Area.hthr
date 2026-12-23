@@ -118,7 +118,7 @@ namespace Area {
     // `tearUnpromised` only a 10-byte value is two.
     fn valueParts(bytes: Nat) → Sem(List<Pair<Nat, Nat>>) {
         let k <- if (<- Sem::shows(Choice::tearUnpromised)) { Sem::anyUpTo(bytes - 1) } else { Sem::pure(if beq(bytes, 10) { 8 } else { 0 }) };
-        Sem::pure(if beq(k, 0) { [MkPair(0, bytes)] } else { [MkPair(0, k), MkPair(k, bytes - k)] })
+        Sem::pure(if beq(k, 0) { [(0, bytes)] } else { [(0, k), (k, bytes - k)] })
     }
 }
 
@@ -191,7 +191,7 @@ namespace XsaveField {
 }
 
 namespace Area {
-    fn loadedFrom(a: Address, fields: List<XsaveField>) → List<Pair<XsaveField, Sem(RegUpdate)>> { List::map(|c| MkPair(c, XsaveField::load(a, c)), fields) }
+    fn loadedFrom(a: Address, fields: List<XsaveField>) → List<Pair<XsaveField, Sem(RegUpdate)>> { List::map(|c| (c, XsaveField::load(a, c)), fields) }
 }
 
 namespace XsaveField {

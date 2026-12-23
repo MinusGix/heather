@@ -264,7 +264,7 @@ impl<'a> Printer<'a> {
             Refl(_, x) => self.form("Refl", &[(x, false)]),
             SRefl(_, x) => self.form("SRefl", &[(x, false)]),
             Squash(a) => self.form("Squash", &[(a, false)]),
-            MkSquash(_, x) => self.form("MkSquash", &[(x, false)]),
+            MkSquash(_, x) => self.form("Squash::mk", &[(x, false)]),
             UnsquashEmpty(x) => self.form("UnsquashEmpty", &[(x, false)]),
             ElimSquash(m, b, p) => self.form("ElimSquash", &[(m, true), (b, true), (p, false)]),
             ElimEmpty(m, p) => self.form("ElimEmpty", &[(m, true), (p, false)]),
@@ -524,8 +524,15 @@ impl<'a> Printer<'a> {
     }
 
     fn call(&mut self, id: u32, ls: u32, args: &[E], known: bool) -> String {
+        let shown = self.shown(id, args, known);
+        // A pair is written `(x, y)`, unless its types have to be there.
+        if let Shown::Some(parts) = &shown && let [(x, first), (y, second)] = parts[..] && args.len() == 4
+            && self.m.built_by(id).is_some_and(|of| Some(of) == self.m.library(PAIR, "Pair"))
+        {
+            return format!("({}, {})", self.term(args[x], 0, first), self.term(args[y], 0, second))
+        }
         let name = self.global(id) + &self.at_levels(id, ls, args.len(), known);
-        match self.shown(id, args, known) {
+        match shown {
             Shown::Some(shown) => self.applied(name, &shown.into_iter().map(|(i, known)| (args[i], known)).collect::<Vec<_>>()),
             Shown::All => self.applied(format!("@{name}"), &args.iter().map(|&x| (x, true)).collect::<Vec<_>>()),
             Shown::Angles(n, rest) => {
@@ -1021,7 +1028,7 @@ impl<'a> Printer<'a> {
             let text = format!("b{}", escaped(&[c], '\'', true, usize::MAX));
             return Some(self.write(text));
         }
-        let (items, bytes) = match self.constructed(t, "String", "MkString") {
+        let (items, bytes) = match self.constructed(t, "String", "mk") {
             Some(args) => (*args.first()?, false),
             None => (t, true),
         };
@@ -1039,7 +1046,7 @@ impl<'a> Printer<'a> {
     }
 
     fn character(&self, t: E) -> Option<u32> {
-        let args = self.constructed(t, "Char", "MkChar")?;
+        let args = self.constructed(t, "Char", "mk")?;
         match (self.a.get(*args.first()?), self.a.get(*args.get(1)?)) {
             (Lit(c), Triv(_)) => u32::try_from(c).ok(),
             _ => None,

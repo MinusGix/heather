@@ -815,7 +815,7 @@ fn linked_imports_track_reads_and_relocate_pure_hits() {
     let project = |extra: &str| build(&cache.0, &[
         ("base", &format!("class Pick(A: Sort) {{ pick: A -> A -> A }}
             axiom Other(A: Sort): Sort;
-            inst fn left -> Pick(Nat) {{ MkPick(|x: Nat, y: Nat| x) }}
+            inst fn left -> Pick(Nat) {{ Pick::mk(|x: Nat, y: Nat| x) }}
             designation + := Pick::pick; {extra}")),
         ("pure", "import base; fn one -> Nat { 1 } fn two -> Nat { Succ(one) } register simp two;"),
         ("user", "import base; fn selected -> Nat { 1 + 2 }"),
@@ -867,7 +867,7 @@ fn instance_body_invalidates_search_and_explicit_references_only() {
     let cache = Cache::new();
     let project = |value: u32| build(&cache.0, &[
         ("dict", &format!("class D {{ value: Nat }}
-            inst fn d -> D {{ MkD({value}) }} fn read(inst x: D) -> Nat {{ x.value }}")),
+            inst fn d -> D {{ D::mk({value}) }} fn read(inst x: D) -> Nat {{ x.value }}")),
         ("explicit", "import dict; fn direct -> Nat { d.value }"),
         ("inferred", "import dict; fn selected -> Nat { read() }"),
         ("pure", "import dict; fn unchanged -> Nat { 42 }"),
@@ -1062,7 +1062,7 @@ fn qualified_instance_reference_invalidates_consumer() {
     let cache = Cache::new();
     let run = |n: u32| build(&cache.0, &[
         ("dict", &format!("class D {{ value: Nat }}
-            namespace A {{ inst fn d -> D {{ MkD({n}) }} }}")),
+            namespace A {{ inst fn d -> D {{ D::mk({n}) }} }}")),
         ("explicit", "import dict; fn direct -> Nat { A::d.value }"),
         ("pure", "import dict; fn unchanged -> Nat { 42 }"),
     ]).unwrap();
@@ -1186,9 +1186,9 @@ fn imported_numeric_carriers() {
     let run = || std_project(&cache, "proof", "import std::num::rat;
         theorem signed(x,y,z: Int, h: iLe(x,y), k: iLe(y,z)): iLe(x,z) { by omega() }
         theorem linear(x: Int): iLe(x,x) { by linarith() }
-        theorem products(n, k: Nat): rSame(MkRat(OfNat(n * k), k), MkRat(OfNat(k * (2 * n)), 2 * k + 1)) { by ring }
-        theorem below(x: Nat): rSame(MkRat(NegSucc(x), 0), MkRat(NegSucc(x + x + 1), 1)) { by ring }
-        theorem fractions(x: Nat): rSame(MkRat(OfNat(x),0), MkRat(OfNat(x+x),1)) { by ring() }");
+        theorem products(n, k: Nat): rSame(Rat::mk(OfNat(n * k), k), Rat::mk(OfNat(k * (2 * n)), 2 * k + 1)) { by ring }
+        theorem below(x: Nat): rSame(Rat::mk(NegSucc(x), 0), Rat::mk(NegSucc(x + x + 1), 1)) { by ring }
+        theorem fractions(x: Nat): rSame(Rat::mk(OfNat(x),0), Rat::mk(OfNat(x+x),1)) { by ring() }");
     run().verify_project_k1(10_000_000).unwrap();
     checked(&run(), &[]);
 }
@@ -1198,7 +1198,7 @@ fn nominal_qualified_header_cutoff() {
     let c = Cache::new();
     let load = |header| build(&c.0, &[
         ("base", header),
-        ("user", "import base; fn x -> A::B::D { A::B::MkD(0) }"),
+        ("user", "import base; fn x -> A::B::D { A::B::D::mk(0) }"),
     ]).unwrap();
     let before = load("struct A::B::D { x: Nat }");
     let after = load("namespace A { namespace B { struct D { x: Nat } } }");
@@ -1355,7 +1355,7 @@ fn std_client(cache: &Cache) -> Build {
     std_project(cache, "client", "import std::std;
         fn combined() -> Pair<Option<Bool>, Bool> {
             let xs = Cons(units(), Nil);
-            Pair::swap(MkPair(default_selected(), nth(Cons(same(len(xs), 1), Nil), 0)))
+            Pair::swap(Pair::mk(default_selected(), nth(Cons(same(len(xs), 1), Nil), 0)))
         }
         theorem combined_ok(): combined().fst == Some(true) = Refl();")
 }
@@ -1452,7 +1452,7 @@ fn compact_registry_and_nominal_imports() {
     let padding: String = (0..150).map(|i| format!("fn extra{i} -> Nat {{ 0 }}\n")).collect();
     let base = format!("{padding}
         class Pick(A: Sort) {{ pick: A -> A -> A }}
-        inst fn left -> Pick(Nat) {{ MkPick(|x: Nat, y: Nat| x) }}
+        inst fn left -> Pick(Nat) {{ Pick::mk(|x: Nat, y: Nat| x) }}
         designation + := Pick::pick;
         class ToNat<C> {{ toNat: C -> Nat }}
         class X<C> extends ToNat<C> {{ y: C }}
@@ -1491,13 +1491,13 @@ fn late_imports_keep_finished_work() {
         {steps}
         class Size<A> {{ size: A -> Nat }}
         class Pick(A: Sort) {{ pick: A -> A -> A }}
-        inst fn left -> Pick(Nat) {{ MkPick(|x: Nat, y: Nat| x) }}
+        inst fn left -> Pick(Nat) {{ Pick::mk(|x: Nat, y: Nat| x) }}
         designation + := Pick::pick;
         struct Box<A> {{ item: A }}
         struct Tag {{ at: Nat }}
         instance<A: Size> Size<Box<A>> {{ size := |b: Box<A>| A.size(b.item) }}
         instance Size<Tag> {{ size := |t: Tag| t.at + 5 }}
-        fn tagged(n: Nat) -> Box<Box<Tag>> {{ MkBox(MkBox(MkTag(n))) }}
+        fn tagged(n: Nat) -> Box<Box<Tag>> {{ Box::mk(Box::mk(Tag::mk(n))) }}
         fn sized<A: Size>(a: A) -> Nat {{ A.size(a) }}
         fn unused -> Nat {{ 0 }}
         fn opaque(n: Nat) -> Nat {{ n }}
@@ -1729,13 +1729,13 @@ fn names_that_the_elaborator_loads_are_in_the_library() {
     declared(&lib, &mut names);
     let missing: Vec<_> = heather_elab_v2_arena::Module::condition_names(|_| true).map(str::to_owned)
         .chain(heather_elab_v2_arena::Module::library_names())
-        .filter(|name| !names.contains(name) && !name.strip_prefix("Mk").is_some_and(|n| names.contains(n))).collect();
+        .filter(|name| !names.contains(name) && !name.strip_suffix("::mk").is_some_and(|n| names.contains(n))).collect();
     assert_eq!(missing, [""; 0]);
     // These have their module in front. They may be constructors or fields, so
     // look for the last word in the module's file. The rest has no module.
     let missing: Vec<_> = heather_elab_v2_arena::Module::read_names().filter(|path| {
-        let last = path.rsplit("::").next().unwrap();
-        let word = last.strip_prefix("Mk").unwrap_or(last);
+        // A struct's `mk` isn't written out where it is declared.
+        let word = path.strip_suffix("::mk").unwrap_or(path).rsplit("::").next().unwrap();
         let file = path.match_indices("::").map(|(i, _)| lib.join(path[..i].replace("::", "/")).with_extension("hthr")).filter(|f| f.is_file()).last();
         let Some(file) = file else { return !names.contains(path) && path != "Some" };
         let text = fs::read_to_string(file).unwrap();

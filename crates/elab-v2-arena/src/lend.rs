@@ -7,7 +7,6 @@
 use super::{condition::parts, *};
 use s::Stmt;
 
-const PAIR: &str = "std::core::pair";
 
 /// What a function or a field does with its explicit parameters.
 #[derive(Clone, Debug, PartialEq, Eq)]

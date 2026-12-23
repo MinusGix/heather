@@ -16,7 +16,7 @@ fn interval_has(I: DyadicInterval, x: Rat) → Sort {
 
 fn interval_point(d: Dyadic) → DyadicInterval { Bnd(d, d) }
 
-theorem interval_point_has(d: Dyadic): interval_has(interval_point(d), drat(d)) = MkAnd(rle_refl(drat(d)), rle_refl(drat(d)));
+theorem interval_point_has(d: Dyadic): interval_has(interval_point(d), drat(d)) = ⟨rle_refl(drat(d)), rle_refl(drat(d))⟩;
 
 fn interval_neg(I: DyadicInterval) → DyadicInterval {
     match I {
@@ -134,7 +134,7 @@ fn interval_recip(I: DyadicInterval, p: Nat) → DyadicInterval {
     }
 }
 
-fn interval_of_int(n: Int) → DyadicInterval { interval_point(MkDyadic(n, OfNat(0))) }
+fn interval_of_int(n: Int) → DyadicInterval { interval_point(Dyadic::mk(n, OfNat(0))) }
 
 fn interval_of_rat_by(op: DyadicInterval → DyadicInterval → Nat → DyadicInterval, q: Rat, p: Nat) → DyadicInterval { op(interval_of_int(q.num), interval_recip(interval_of_int(OfNat(den(q))), p), p) }
 
@@ -216,18 +216,18 @@ fn interval_le_search(a, b: IntervalExpr, p, tries: Nat) → Bool { interval_exp
 theorem interval_has_respects(I: DyadicInterval, x, y: Rat, e: rSame(x, y)): interval_has(I, x) → interval_has(I, y) {
     match I {
         Whole => |h: Unit| Triv,
-        Bnd(a, b) => |h: interval_has(Bnd(a, b), x)| MkAnd(le_of_le_of_same(drat(a), x, y, h.left, e), le_of_same_of_le(y, x, drat(b), same_sym(x, y, e), h.right)),
+        Bnd(a, b) => |h: interval_has(Bnd(a, b), x)| ⟨le_of_le_of_same(drat(a), x, y, h.left, e), le_of_same_of_le(y, x, drat(b), same_sym(x, y, e), h.right)⟩,
     }
 }
 
 theorem interval_neg_has(I: DyadicInterval, x: Rat): interval_has(I, x) → interval_has(interval_neg(I), rneg(x)) {
     match I {
         Whole => |h: Unit| Triv,
-        Bnd(a, b) => |h: interval_has(Bnd(a, b), x)| MkAnd(le_of_same_of_le(drat(dneg(b)), rneg(drat(b)), rneg(x), drat_neg(b), neg_le(x, drat(b), h.right)), le_of_same_r(rneg(x), rneg(drat(a)), drat(dneg(a)), drat_neg(a), neg_le(drat(a), x, h.left))),
+        Bnd(a, b) => |h: interval_has(Bnd(a, b), x)| ⟨le_of_same_of_le(drat(dneg(b)), rneg(drat(b)), rneg(x), drat_neg(b), neg_le(x, drat(b), h.right)), le_of_same_r(rneg(x), rneg(drat(a)), drat(dneg(a)), drat_neg(a), neg_le(drat(a), x, h.left))⟩,
     }
 }
 
-theorem interval_outward(a, b: Dyadic, p: Nat, x: Rat, l: rLe(drat(a), x), h: rLe(x, drat(b))): interval_has(Bnd(ddown(a, p), dup(b, p)), x) = MkAnd(rle_trans(drat(ddown(a, p)), drat(a), x, ddown_le(a, p), l), rle_trans(x, drat(b), drat(dup(b, p)), h, dle_up(b, p)));
+theorem interval_outward(a, b: Dyadic, p: Nat, x: Rat, l: rLe(drat(a), x), h: rLe(x, drat(b))): interval_has(Bnd(ddown(a, p), dup(b, p)), x) = ⟨rle_trans(drat(ddown(a, p)), drat(a), x, ddown_le(a, p), l), rle_trans(x, drat(b), drat(dup(b, p)), h, dle_up(b, p))⟩;
 
 theorem interval_add_has(I, J: DyadicInterval, p: Nat, x, y: Rat): interval_has(I, x) → interval_has(J, y) → interval_has(interval_add(I, J, p), radd(x, y)) {
     match I {
@@ -256,7 +256,7 @@ theorem interval_of_int_has(n: Int): interval_has(interval_of_int(n), ofInt(n)) 
 theorem interval_recip_pos_has(a, b: Dyadic, p: Nat, x: Rat, pos: dLt(dzero(), a), h: interval_has(Bnd(a, b), x)): interval_has(interval_recip_pos(a, b, p), recip(x)) {
     let xp = rlt_of_lt_of_le(rzero(), drat(a), x, pos, h.left);
     let bp = rlt_of_lt_of_le(rzero(), x, drat(b), xp, h.right);
-    MkAnd(rle_trans(drat(drecip_down(b, p)), recip(drat(b)), recip(x), drecip_bounds(b, p, bp).left, recip_le_recip(x, drat(b), xp, h.right)), rle_trans(recip(x), recip(drat(a)), drat(drecip_up(a, p)), recip_le_recip(drat(a), x, pos, h.left), drecip_bounds(a, p, pos).right))
+    ⟨rle_trans(drat(drecip_down(b, p)), recip(drat(b)), recip(x), drecip_bounds(b, p, bp).left, recip_le_recip(x, drat(b), xp, h.right)), rle_trans(recip(x), recip(drat(a)), drat(drecip_up(a, p)), recip_le_recip(drat(a), x, pos, h.left), drecip_bounds(a, p, pos).right)⟩
 }
 
 // For a fixed factor the product is monotone or antitone, according to
@@ -266,8 +266,8 @@ fn RowBound(l, u: Dyadic, z: Rat) → Sort { And::<rLe(drat(l), z), rLe(z, drat(
 theorem mul_row_at(a, c, d, l, u: Dyadic, lc: rSame(drat(l), rmul(drat(a), drat(c))), ud: rSame(drat(u), rmul(drat(a), drat(d))), y: Rat, h: interval_has(Bnd(c, d), y)): RowBound(dmin(l, u), dmax(l, u), rmul(drat(a), y)) {
     let z = rmul(drat(a), y);
     match rle_dec(rzero(), drat(a)) {
-        Inl(p) => MkAnd::<rLe(drat(dmin(l, u)), z), rLe(z, drat(dmax(l, u)))>(dmin_le_of(l, u, z, Inl(le_of_same_of_le(drat(l), rmul(drat(a), drat(c)), z, lc, rmul_le_mono_l(drat(c), y, drat(a), h.left, p)))), dle_max_of(l, u, z, Inr(le_of_same_r(z, rmul(drat(a), drat(d)), drat(u), ud, rmul_le_mono_l(y, drat(d), drat(a), h.right, p))))),
-        Inr(q) => MkAnd::<rLe(drat(dmin(l, u)), z), rLe(z, drat(dmax(l, u)))>(dmin_le_of(l, u, z, Inr(le_of_same_of_le(drat(u), rmul(drat(a), drat(d)), z, ud, mul_le_mono_l_nonpos(y, drat(d), drat(a), h.right, rle_of_lt(drat(a), rzero(), rlt_of_not_le(drat(a), rzero(), q)))))), dle_max_of(l, u, z, Inl(le_of_same_r(z, rmul(drat(a), drat(c)), drat(l), lc, mul_le_mono_l_nonpos(drat(c), y, drat(a), h.left, rle_of_lt(drat(a), rzero(), rlt_of_not_le(drat(a), rzero(), q))))))),
+        Inl(p) => And::mk::<rLe(drat(dmin(l, u)), z), rLe(z, drat(dmax(l, u)))>(dmin_le_of(l, u, z, Inl(le_of_same_of_le(drat(l), rmul(drat(a), drat(c)), z, lc, rmul_le_mono_l(drat(c), y, drat(a), h.left, p)))), dle_max_of(l, u, z, Inr(le_of_same_r(z, rmul(drat(a), drat(d)), drat(u), ud, rmul_le_mono_l(y, drat(d), drat(a), h.right, p))))),
+        Inr(q) => And::mk::<rLe(drat(dmin(l, u)), z), rLe(z, drat(dmax(l, u)))>(dmin_le_of(l, u, z, Inr(le_of_same_of_le(drat(u), rmul(drat(a), drat(d)), z, ud, mul_le_mono_l_nonpos(y, drat(d), drat(a), h.right, rle_of_lt(drat(a), rzero(), rlt_of_not_le(drat(a), rzero(), q)))))), dle_max_of(l, u, z, Inl(le_of_same_r(z, rmul(drat(a), drat(c)), drat(l), lc, mul_le_mono_l_nonpos(drat(c), y, drat(a), h.left, rle_of_lt(drat(a), rzero(), rlt_of_not_le(drat(a), rzero(), q))))))),
     }
 }
 

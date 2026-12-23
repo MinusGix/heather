@@ -51,5 +51,5 @@ class Trans(A: Sort, R: A -> A -> Sort, S: A -> A -> Sort, T: A -> A -> Sort) {
     rel_chain: Pi(|x, y, z: A| R(x, y) -> S(y, z) -> T(x, z)),
 }
 inst fn at_most_below -> Trans(Nat, |a, b: Nat| a <= b, |a, b: Nat| a < b, |a, b: Nat| a < b) {
-    MkTrans(|x, y, z: Nat, p: x <= y, q: y < z| omega())
+    Trans::mk(|x, y, z: Nat, p: x <= y, q: y < z| omega())
 }

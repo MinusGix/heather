@@ -47,7 +47,7 @@ namespace Path {
     theorem line(own: Rights, sound: Rights::Sound(own), base: Linear, lines: Code, stops: List<Nat>, Q: Views, More: (Nat → Undefined) → Nat → Code → View → Sort, more: Rest(own, base, Q, More), end: Nat, rest: Code, v: View, l: AsmLine, a: Around(own, base, lines, end, rest, v, l), h: (u: Undefined, us: Nat → Undefined) → Step(own, lines, stops, base, Q, More(us), Instr::flow(l.instr), AsmLine::after(l, v, u), end, rest, v)): Eventually(own, Q, v) {
         let zeros: Nat → Undefined = |_| Undefined::zeros;
         match l generalizing (a, h) {
-            MkAsmLine(bytes, i) => match i generalizing (a, h) {
+            AsmLine::mk(bytes, i) => match i generalizing (a, h) {
                 branch(b) => match b generalizing (a, h) {
                     jcc(cond, size, by') => match size generalizing (by', a, h) {
                         b64 => when(own, sound, base, lines, stops, Q, More, more, end, rest, v, bytes, cond, by', a, |us| h(Undefined::zeros, us)),
@@ -80,7 +80,7 @@ namespace Path {
                     have placed: Code::Placed(own, base + bv(k + n, 64), rest) = eq_subst_r(|a: Linear| Code::Placed(own, a, rest), Linear::plus_plus(base, k, n), set.placed.snd);
                     have held: Rights::Holds(own, w.rip, l.bytes) = eq_subst_r(|a: Linear| Rights::Holds(own, a, l.bytes), flip(here), set.placed.fst);
                     have ends: w.rip + bv(n, 64) == base + bv(k + n, 64) = chain(map_eq(|a: Linear| a + bv(n, 64), _, _, here), Linear::plus_plus(base, k, n));
-                    line(own, sound, base, lines, stops, Q, More, more, k + n, rest, w, l, MkAround(whole, MkSet(set.right.snd, placed), MkHere(set.right.fst, held), ends), |u, us| h(Undefined::first(u, us)))
+                    line(own, sound, base, lines, stops, Q, More, more, k + n, rest, w, l, Around::mk(whole, Code::Set::mk(set.right.snd, placed), AsmLine::Here::mk(set.right.fst, held), ends), |u, us| h(Undefined::first(u, us)))
                 }
             }
         }
@@ -99,8 +99,8 @@ namespace Program {
     fn Leads(own: Rights, base: Linear, lines: Code, stops: List<Nat>, Q: Views, k: Nat, v: View) → Sort { (us: Nat → Undefined) → Path::Asks(own, lines, stops, base, Q, List::length(lines), us, k, Code::from(lines, k), State::of(v)) }
 
     theorem run({ own: Rights }, { base: Linear }, { lines: Code }, p: Program(own, base, lines), stops: List<Nat>, Q: Views, k: Nat, v: View, here: v.rip == base + bv(k, 64), h: Leads(own, base, lines, stops, Q, k, v)): Eventually(own, Q, v) {
-        let whole: Code::Set(own, base, 0, lines) = MkSet(p.right, eq_subst_r(|a: Linear| Code::Placed(own, a, lines), flip(Linear::plus_zero(base)), p.placed));
-        Path::leads(own, p.sound, base, lines, whole, stops, Q, List::length(lines), k, Code::from(lines, k), v, here, MkSet(Code::right_from(lines, k, p.right), Code::placed_from(own, base, lines, k, p.placed)), |us| eq_subst_r(|v: View| Path::Leads(own, lines, stops, base, Q, List::length(lines), us, k, Code::from(lines, k), v), State::view_of(v), Path::asks(own, lines, stops, base, Q, List::length(lines), k, Code::from(lines, k), State::of(v), h, us)))
+        let whole: Code::Set(own, base, 0, lines) = Code::Set::mk(p.right, eq_subst_r(|a: Linear| Code::Placed(own, a, lines), flip(Linear::plus_zero(base)), p.placed));
+        Path::leads(own, p.sound, base, lines, whole, stops, Q, List::length(lines), k, Code::from(lines, k), v, here, Code::Set::mk(Code::right_from(lines, k, p.right), Code::placed_from(own, base, lines, k, p.placed)), |us| eq_subst_r(|v: View| Path::Leads(own, lines, stops, base, Q, List::length(lines), us, k, Code::from(lines, k), v), State::view_of(v), Path::asks(own, lines, stops, base, Q, List::length(lines), k, Code::from(lines, k), State::of(v), h, us)))
     }
 }
 

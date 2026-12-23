@@ -68,7 +68,7 @@ namespace Upid {
     fn notificationVector(d: Upid) → Bits(8) { Bits::slice(d, 16, 8) }
 
     // An invalid descriptor is left as it is.
-    fn post(d: Upid, vector: Nat) → Upid { if valid(d) { d | Bits::ofFlags(128, [MkPair(0, wantsNotification(d)), MkPair(64 + vector, true)]) } else { d } }
+    fn post(d: Upid, vector: Nat) → Upid { if valid(d) { d | Bits::ofFlags(128, [(0, wantsNotification(d)), (64 + vector, true)]) } else { d } }
 
     // In xAPIC mode an ID has 8 bits, and FFH is a broadcast. SDM 2 SENDUIPI, 3A 13.6.2.1.
     fn destination(d: Upid, x2Mode: Bool) → Bits(32) { if x2Mode { Bits::slice(d, 32, 32) } else if beq(Bits::slice(d, 40, 8), bv(0xFF, 8)) { Bits::allOnes(32) } else { Bits::zext(32, Bits::slice(d, 40, 8)) } }

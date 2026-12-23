@@ -122,7 +122,7 @@ namespace Prog {
             ok(a) => pure(a),
             pageFault(cause) => exit(Exit::raise(Exception::pageFault(x, Access::ofUser(kind), cause))),
             unmodelled => exit(Exit::stuck(Unmodelled::memory))
-        })) = |x, e| MkPair(MkPair(Refl(), eq_subst_r(|a: Linear| Rights::Permits(own, kind, a), flip(e), may)), MkPair(map_eq(place, _, _, e), |cause| PageFault(la = x, kind = kind, cause = cause, what = Refl(), may = eq_subst_r(|a: Linear| Rights::Permits(own, kind, a), flip(e), may))));
+        })) = |x, e| ((Refl(), eq_subst_r(|a: Linear| Rights::Permits(own, kind, a), flip(e), may)), (map_eq(place, _, _, e), |cause| PageFault(la = x, kind = kind, cause = cause, what = Refl(), may = eq_subst_r(|a: Linear| Rights::Permits(own, kind, a), flip(e), may))));
         at(Size32Up::wrap(Size32Up::b64, la), Linear::wrap(la))
     }
 

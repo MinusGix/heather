@@ -11,7 +11,7 @@ struct Cursor<T>(source: List<T>) {
 
 // Start at offset zero, with the entire source remaining.
 namespace Cursor { fn start<T>(source: List<T>) → Cursor<T>(source) {
-    MkCursor(Refl(), 0, Nat::nonneg(List::len(source)))
+    Cursor::mk(Refl(), 0, Nat::nonneg(List::len(source)))
 } }
 
 // Return the source suffix beginning at this cursor.
@@ -21,7 +21,7 @@ fn rest<T>(source: List<T>, c: Cursor<T>(source)) → List<T> {
 
 // Step one token forwards using evidence that this cursor is not at the end.
 namespace Cursor { fn advance<T>(source: List<T>, c: Cursor<T>(source), room: c.offset < List::len(source)) → Cursor<T>(source) {
-    MkCursor(Refl(), Succ(c.offset), room)
+    Cursor::mk(Refl(), Succ(c.offset), room)
 } }
 
 // A parsed value and ending cursor, with evidence that parsing moved forwards or stayed put.
@@ -51,7 +51,7 @@ fn Reply<T: Sort, A: Sort>(source: List<T>, begin: Cursor<T>(source)) → Sort {
 
 // Project a failure to its reportable offset, expectations, and retry status.
 namespace Failure { fn error_view<T>(source: List<T>, error: Failure<T>(source)) → ErrorView {
-    MkErrorView(error.at.offset, error.expected, error.retry)
+    ErrorView::mk(error.at.offset, error.expected, error.retry)
 } }
 
 // A parser that can start at any valid cursor over any source of tokens T.
@@ -70,13 +70,13 @@ namespace Parser { fn run_start<T: Sort, A: Sort>(p: Parser<T, A>, source: List<
 
 // Transform the reply
 namespace Parser { fn transform<T: Sort, A: Sort, B: Sort>(p: Parser<T, A>, f: (source: List<T>) → (begin: Cursor<T>(source)) → Reply<T, A>(source, begin) → Reply<T, B>(source, begin)) → Parser<T, B> {
-    MkParser(λ source begin => f(source, begin, p.run(source, begin)))
+    Parser::mk(λ source begin => f(source, begin, p.run(source, begin)))
 } }
 
 // Equality observes the result and position, not the forward witness.
 fn observe<T: Sort, A: Sort>(source: List<T>, begin: Cursor<T>(source), r: Reply<T, A>(source, begin)) → Result<Pair<A, Nat>, ErrorView> {
     match r {
-        Ok(s) => Ok(MkPair(s.value, s.end.offset)),
+        Ok(s) => Ok(Pair::mk(s.value, s.end.offset)),
         Err(e) => Err(Failure::error_view(source, e))
     }
 }
@@ -95,7 +95,7 @@ struct CachedCursor<T>(source: List<T>) {
 
 // Store the current suffix together with its equality to rest(source,c).
 fn cache<T>(source: List<T>, c: Cursor<T>(source)) → CachedCursor<T>(source) {
-    MkCachedCursor(c, rest(source, c), Refl())
+    CachedCursor::mk(c, rest(source, c), Refl())
 }
 
 // Recover the coherence proof relating a cached suffix to its source cursor.

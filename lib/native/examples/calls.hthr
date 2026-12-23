@@ -18,11 +18,11 @@ fn twice_native → Native(twice) { by read }
 
 fn both_of → Native::Program() { Native::Program::with_native(Native::Program::with_native(Native::Program::empty(), mix_native()), twice_native()) }
 
-theorem has_twice: Linked(twice_native(), both_of()) { Native::link(twice_native(), both_of(), Refl(), MkPair(Native::link(mix_native(), both_of(), Refl(), ()), ())) }
+theorem has_twice: Linked(twice_native(), both_of()) { Native::link(twice_native(), both_of(), Refl(), (Native::link(mix_native(), both_of(), Refl(), ()), ())) }
 
 theorem twice_runs: Native::Runs(twice_native(), both_of()) { Native::runs(twice_native(), both_of(), has_twice) }
 
-theorem on_words(a, b: u64): Native::Returns(both_of())(twice_native().routine, MkPair(a, MkPair(b, ())), Inl(MkPair(twice(a, b), ()))) { twice_runs(a, MkPair((), ()), b, MkPair((), ())) }
+theorem on_words(a, b: u64): Native::Returns(both_of())(twice_native().routine, (a, (b, ())), Inl((twice(a, b), ()))) { twice_runs(a, ((), ()), b, ((), ())) }
 
 fn word_of(x: Native::Left(Cons(Cons(Native::Ty::word(Native::Width::w64), Nil), Nil))) → u64 {
     match x {
@@ -32,4 +32,4 @@ fn word_of(x: Native::Left(Cons(Cons(Native::Ty::word(Native::Width::w64), Nil),
 }
 
 // A routine has one result, so this is the only word that comes back.
-theorem nothing_else(a, b, c: u64, h: Native::Returns(both_of())(twice_native().routine, MkPair(a, MkPair(b, ())), Inl(MkPair(c, ())))): c == twice(a, b) { cong(word_of, _, _, Native::returns_one_way(both_of())(twice_native().routine, _, _, _, h, on_words(a, b))) }
+theorem nothing_else(a, b, c: u64, h: Native::Returns(both_of())(twice_native().routine, (a, (b, ())), Inl((c, ())))): c == twice(a, b) { cong(word_of, _, _, Native::returns_one_way(both_of())(twice_native().routine, _, _, _, h, on_words(a, b))) }

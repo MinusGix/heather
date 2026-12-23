@@ -82,7 +82,7 @@ namespace VmxGuest {
 
     fn loadHostData(v: Vmcs, seg: Seg) → Sem(Unit) {
         let s = selectorIn(v, Vmcs::hostSelector(seg));
-        let given = Option::map(Vmcs::get(v), List::lookup(seg, [MkPair(Seg::fs, Vmcs::hostFsBase), MkPair(Seg::gs, Vmcs::hostGsBase)]));
+        let given = Option::map(Vmcs::get(v), List::lookup(seg, [(Seg::fs, Vmcs::hostFsBase), (Seg::gs, Vmcs::hostGsBase)]));
         if ! Selector::isNull(s) { SegmentLoad::setSegment(seg, Segment::flatData(s, Segment::ring0) with { base = Option::getD(given, bv(0, 64)) }) } else {
             let other = CpuModel::signExtend((<- Sem::cpu), (<- Sem::anyBits(64)));
             let x <- Exit::anyUnusable(s, Option::getD(Option::filter(|_| Vmcs::has(v, VmxControl::host64), given), other));
@@ -157,11 +157,11 @@ namespace VmxGuest {
         let kept = (<- Sem::cpu).vmx.kept;
         let fields = append(append((<- VmxGuest::report(g, x, during)), (<- VmxGuest::guestState(g, x, during))), x.details);
         let lost <- if Vmcs::lostGuest(Vmcs::setAll(g.vmcs, fields)) { loseGuest(fields) } else { Sem::pure(Nil) };
-        let v = Vmcs::setAll(g.vmcs, List::map(|f| MkPair(f.fst, f.snd & kept(f.fst)), append(fields, lost)));
+        let v = Vmcs::setAll(g.vmcs, List::map(|f| (f.fst, f.snd & kept(f.fst)), append(fields, lost)));
         <- Sem::forM(|a| Sem::onFault(Vmcs::storeMsr(v, a), |_| abort(g, VmxAbort::storingMsrs)), (<- Vmcs::msrEntries(v, Vmcs::exitMsrStore, Vmcs::exitMsrStoreCount)));
         <- Sem::when((<- Sem::regs).efer.lma && (! Vmcs::has(v, VmxControl::host64)), { abort(g, (<- Sem::anyOf(VmxAbort::pdptes, [VmxAbort::leavingLongMode]))) });
         <- Sem::modifyRegs(|r| r with { nmiBlocked = VmxExit::byVector(x, VectorOf::nmi) || (r.nmiBlocked && (! Vmcs::has(v, VmxControl::virtualNmis))) });
-        let left = Cons(MkPair(g.address, v), List::filter(|y| bne(y.fst, g.address), g.root.left));
+        let left = Cons((g.address, v), List::filter(|y| bne(y.fst, g.address), g.root.left));
         loadHost(g with { root = g.root with { left = left } }, v)
     }
 }

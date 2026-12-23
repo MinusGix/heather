@@ -27,7 +27,7 @@ inductive UintrMsr {
 }
 
 namespace UintrMsr {
-    fn ofIndex(index: Bits(32)) → Option<UintrMsr> { List::lookup(index, [MkPair(bv(0x985, 32), UintrMsr::uirr), MkPair(bv(0x986, 32), UintrMsr::handler), MkPair(bv(0x987, 32), UintrMsr::stackAdjust), MkPair(bv(0x988, 32), UintrMsr::misc), MkPair(bv(0x989, 32), UintrMsr::upid), MkPair(bv(0x98A, 32), UintrMsr::uitt)]) }
+    fn ofIndex(index: Bits(32)) → Option<UintrMsr> { List::lookup(index, [(bv(0x985, 32), UintrMsr::uirr), (bv(0x986, 32), UintrMsr::handler), (bv(0x987, 32), UintrMsr::stackAdjust), (bv(0x988, 32), UintrMsr::misc), (bv(0x989, 32), UintrMsr::upid), (bv(0x98A, 32), UintrMsr::uitt)]) }
 
     fn read(u: Uintr, y: UintrMsr) → Bits(64) {
         match y {

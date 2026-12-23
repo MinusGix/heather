@@ -63,10 +63,10 @@ namespace Sm3 {
     // The last new word depends on the first. `p1` is linear, so `msg2` can add that term later.
     fn schedule(old, left, right: Bits(128), u: ScheduleStep) → Bits(128) {
         match u {
-            msg1 => Lanes::mapLanes(32, p1, old ^ right ^ Lanes::mapLanes(32, Words::rotateLeft(15), Lanes::setLanes(left, [MkPair(3, bv(0, 32))]))),
+            msg1 => Lanes::mapLanes(32, p1, old ^ right ^ Lanes::mapLanes(32, Words::rotateLeft(15), Lanes::setLanes(left, [(3, bv(0, 32))]))),
             msg2 => {
                 let x = old ^ right ^ Lanes::mapLanes(32, Words::rotateLeft(7), left);
-                x ^ Lanes::setLanes(bv(0, 128), [MkPair(3, p1(Words::rotateLeft(15, Bits::lane(x, 32, 0))))])
+                x ^ Lanes::setLanes(bv(0, 128), [(3, p1(Words::rotateLeft(15, Bits::lane(x, 32, 0))))])
             }
         }
     }

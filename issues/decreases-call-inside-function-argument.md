@@ -21,7 +21,7 @@ What works there is to compute the smaller arguments with their proofs first, an
 
     match fewer(n) {
         None => n,
-        Some(s) => match s { MkFewer(a, b, _, _) => BitVec::add(fib(a), fib(b)) }
+        Some(s) => match s { Fewer::mk(a, b, _, _) => BitVec::add(fib(a), fib(b)) }
     }
 
 ## Done when

@@ -34,7 +34,7 @@ fn write_at<S, A>(location: Location<S, A>, state: S, value: A) → S {
 fn compose_location<S, A, B>(outer: Location<S, A>, inner: Location<A, B>) →
     Location<S, B>
 {
-    MkLocation(
+    Location::mk(
         read = |state: S| inner.read(outer.read(state)),
         write = |state: S| |value: B|
             outer.write(state, inner.write(outer.read(state), value)),

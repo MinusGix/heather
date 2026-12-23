@@ -7,7 +7,7 @@ const LOOKUP: Case = Case {
     name: "certified_lookup",
     calls: "fn valid(k: Unit, v: Nat) -> Sort { v == v }
             fn equal(x, y: Unit) -> Or::<x == y, x == y → Empty> { Inl::<x == y, x == y → Empty>(Refl()) }
-            fn row -> CertifiedEntry<Unit, Nat>(valid) { MkCertifiedEntry(Triv, 5, Refl(5)) }
+            fn row -> CertifiedEntry<Unit, Nat>(valid) { CertifiedEntry::mk(Triv, 5, Refl(5)) }
             fn hit -> Option<Nat> { lookup(valid, equal, Triv, Cons(row, Cons(row, Nil))) }
             fn answer -> Nat { lookup_option_payload(9, hit) }",
     expected: "5",

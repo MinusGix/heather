@@ -82,7 +82,7 @@ theorem attempt_bound<T, A>(source: List<T>, begin: Cursor<T>(source), amount: N
 }
 
 // Transport a consumption certificate through attempt.
-fn attempt_consumes<T, A>(p: Parser<T, A>, amount: Nat, certificate: Consumes<T, A>(p, amount)) → Consumes<T, A>(attempt(p), amount) { MkConsumes(|source: List<T>, begin: Cursor<T>(source)| attempt_bound(source, begin, amount, p.run(source, begin), certificate.bound(source, begin))) }
+fn attempt_consumes<T, A>(p: Parser<T, A>, amount: Nat, certificate: Consumes<T, A>(p, amount)) → Consumes<T, A>(attempt(p), amount) { Consumes::mk(|source: List<T>, begin: Cursor<T>(source)| attempt_bound(source, begin, amount, p.run(source, begin), certificate.bound(source, begin))) }
 
 // Applying attempt twice has the same observation as applying it once.
 theorem attempt_idempotent<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserReply<T, A>(source, begin)): observe(source, begin, attempt_at(source, begin, attempt_at(source, begin, r))) == observe(source, begin, attempt_at(source, begin, r)) {
@@ -101,7 +101,7 @@ theorem commit_bound<T, A>(source: List<T>, begin: Cursor<T>(source), amount: Na
 }
 
 // Transport a consumption certificate through commit.
-fn commit_consumes<T, A>(p: Parser<T, A>, amount: Nat, proof: Consumes<T, A>(p, amount)) → Consumes<T, A>(commit(p), amount) { MkConsumes(|source: List<T>, begin: Cursor<T>(source)| commit_bound(source, begin, amount, p.run(source, begin), proof.bound(source, begin))) }
+fn commit_consumes<T, A>(p: Parser<T, A>, amount: Nat, proof: Consumes<T, A>(p, amount)) → Consumes<T, A>(commit(p), amount) { Consumes::mk(|source: List<T>, begin: Cursor<T>(source)| commit_bound(source, begin, amount, p.run(source, begin), proof.bound(source, begin))) }
 
 theorem commit_decision_later<T>(source: List<T>, a, b: Nat, error: ParserFailure<T>(source), d: Or::<a < b, (a < b) → Empty>, later: a < b): commit_decision(source, a, b, error, d) == committed(source, error) {
     match d {

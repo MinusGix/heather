@@ -51,7 +51,7 @@ record CetControl {
 }
 
 namespace CetControl {
-    fn toBits(e: CetControl) → Bits(64) { BitVec::append(e.legacyMap, Bits::ofFlags(12, [MkPair(0, e.shStkEn), MkPair(1, e.wrShStkEn), MkPair(2, e.endbrEn), MkPair(3, e.legIwEn), MkPair(4, e.noTrackEn), MkPair(5, e.suppressDis), MkPair(10, beq(e.tracker, Tracker::suppressed)), MkPair(11, beq(e.tracker, Tracker::waiting))])) }
+    fn toBits(e: CetControl) → Bits(64) { BitVec::append(e.legacyMap, Bits::ofFlags(12, [(0, e.shStkEn), (1, e.wrShStkEn), (2, e.endbrEn), (3, e.legIwEn), (4, e.noTrackEn), (5, e.suppressDis), (10, beq(e.tracker, Tracker::suppressed)), (11, beq(e.tracker, Tracker::waiting))])) }
 
     fn ofBits(x: Bits(64)) → CetControl { CetControl(shStkEn = Bits::bit(x, 0), wrShStkEn = Bits::bit(x, 1), endbrEn = Bits::bit(x, 2), legIwEn = Bits::bit(x, 3), noTrackEn = Bits::bit(x, 4), suppressDis = Bits::bit(x, 5), tracker = if Bits::bit(x, 11) { Tracker::waiting } else if Bits::bit(x, 10) { Tracker::suppressed } else { Tracker::idle }, legacyMap = Bits::slice(x, 12, 52)) }
 }

@@ -44,7 +44,7 @@ theorem weaken_bound<T, A>(source: List<T>, begin: Cursor<T>(source), r: ParserR
 }
 
 // Relax a parser's minimum consumption; e.g. a two-token bound implies a one-token bound.
-fn weaken_consumes<T, A>(p: Parser<T, A>, small, big: Nat, order: small <= big, proof: Consumes<T, A>(p, big)) → Consumes<T, A>(p, small) { MkConsumes(|source: List<T>, begin: Cursor<T>(source)| weaken_bound(source, begin, p.run(source, begin), small, big, order, proof.bound(source, begin))) }
+fn weaken_consumes<T, A>(p: Parser<T, A>, small, big: Nat, order: small <= big, proof: Consumes<T, A>(p, big)) → Consumes<T, A>(p, small) { Consumes::mk(|source: List<T>, begin: Cursor<T>(source)| weaken_bound(source, begin, p.run(source, begin), small, big, order, proof.bound(source, begin))) }
 
 // A successful value and cursor packaged with evidence of their source-span relation.
 struct Certified<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort) {
@@ -56,7 +56,7 @@ struct Certified<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (sou
 
 fn certify_reply<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: ParserReply<T, A>(source, begin)) → Post(source, begin, relation, r) → Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)> {
     match r {
-        Ok(s) => |evidence: relation(source, begin, s.end, s.value)| Ok(MkCertified(s.value, s.end, s.forward, evidence)),
+        Ok(s) => |evidence: relation(source, begin, s.end, s.value)| Ok(Certified::mk(s.value, s.end, s.forward, evidence)),
         Err(e) => |h: Unit| Err(e),
     }
 }
@@ -75,11 +75,11 @@ theorem ParserReply::zero_bound<T, A>(source: List<T>, begin: Cursor<T>(source),
 }
 
 // Give any parser its always-available zero-consumption certificate.
-fn consumes_zero<T, A>(p: Parser<T, A>) → Consumes<T, A>(p, 0) { MkConsumes(|source: List<T>, begin: Cursor<T>(source)| ParserReply::zero_bound(source, begin, p.run(source, begin))) }
+fn consumes_zero<T, A>(p: Parser<T, A>) → Consumes<T, A>(p, 0) { Consumes::mk(|source: List<T>, begin: Cursor<T>(source)| ParserReply::zero_bound(source, begin, p.run(source, begin))) }
 
 // Proof-carrying replies let a recursive implementation establish its
 // postcondition as it parses. Forgetting evidence recovers an ordinary reply.
-fn forget_at<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)>) → ParserReply<T, A>(source, begin) { Result::map(r, |c: Certified<T, A>(source, begin, relation)| MkSuccess(c.value, c.end, c.forward)) }
+fn forget_at<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)>) → ParserReply<T, A>(source, begin) { Result::map(r, |c: Certified<T, A>(source, begin, relation)| Success::mk(c.value, c.end, c.forward)) }
 
 // Projecting an ordinary reply still leaves its postcondition provable from the certificate.
 theorem forget_post<T, A>(source: List<T>, begin: Cursor<T>(source), relation: (source: List<T>) → Cursor<T>(source) → Cursor<T>(source) → A → Sort, r: Result<Certified<T, A>(source, begin, relation), ParserFailure<T>(source)>): Post(source, begin, relation, forget_at(source, begin, relation, r)) {

@@ -4,7 +4,7 @@ struct Interval {
     hi: Nat,
 }
 fn point(x: Nat) -> Interval {
-    MkInterval(x, x)
+    Interval::mk(x, x)
 }
 fn overlaps_bool(a, b: Interval) -> Bool {
     match less(a.hi, b.lo) {
@@ -15,7 +15,7 @@ fn overlaps_bool(a, b: Interval) -> Bool {
         },
     }
 }
-theorem touching: overlaps_bool(MkInterval(1, 3), MkInterval(3, 4)) == True {
+theorem touching: overlaps_bool(Interval::mk(1, 3), Interval::mk(3, 4)) == True {
     Refl()
 }
 theorem apart: overlaps_bool(point(0), point(2)) == False {

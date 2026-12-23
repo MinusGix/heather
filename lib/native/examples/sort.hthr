@@ -5,7 +5,7 @@ import native::native;
 import native::forms;
 
 fn sort(xs: List<u8>, n: u64, room: n.toNat() <= len(xs)) → List<u8> {
-    let mut to = MkBuffer(xs, room);
+    let mut to = Buffer::mk(xs, room);
     for i in n {
         // Move the byte at `i` down to its place, `k` steps.
         let mut k = 0;

@@ -24,7 +24,7 @@ namespace Slot {
 }
 
 namespace Store {
-    fn empty<V>() → Store<V> { MkStore(Nil) }
+    fn empty<V>() → Store<V> { Store::mk(Nil) }
 
     fn get<V>(s: Store<V>, k: Key) → Option<V> {
         Option::and_then(List::nth(s.slots, k.index), λ sl => Slot::answer(sl, k.gen))

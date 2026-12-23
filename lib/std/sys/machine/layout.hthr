@@ -13,21 +13,21 @@ namespace Layout {
 
     theorem align_pos(l: Layout): 0 < align(l) = pow_two_pos(l.align_log);
 
-    fn bytes(n: Nat) → Layout { MkLayout(n, 0) }
+    fn bytes(n: Nat) → Layout { Layout::mk(n, 0) }
 
-    fn word(k: Nat) → Layout { MkLayout(pow(2, k), k) }
+    fn word(k: Nat) → Layout { Layout::mk(pow(2, k), k) }
 
     fn Aligned(l: Layout, at: Nat) → Sort { Divides(align(l), at) }
 
     fn offset_of(l, next: Layout) → Nat { round_up(l.size, align(next)) }
 
-    fn extend(l, next: Layout) → Layout { MkLayout(offset_of(l, next) + next.size, max(l.align_log, next.align_log)) }
+    fn extend(l, next: Layout) → Layout { Layout::mk(offset_of(l, next) + next.size, max(l.align_log, next.align_log)) }
 
     fn stride(l: Layout) → Nat { round_up(l.size, align(l)) }
 
-    fn pad_to_align(l: Layout) → Layout { MkLayout(stride(l), l.align_log) }
+    fn pad_to_align(l: Layout) → Layout { Layout::mk(stride(l), l.align_log) }
 
-    fn array(l: Layout, n: Nat) → Layout { MkLayout(mul(n, stride(l)), l.align_log) }
+    fn array(l: Layout, n: Nat) → Layout { Layout::mk(mul(n, stride(l)), l.align_log) }
 
     fn packed(l: Layout) → Layout { bytes(l.size) }
 
@@ -137,7 +137,7 @@ namespace Layout {
     fn fields_after(start: Layout, items: List<Layout>) → List<Field> {
         match items generalizing (start) {
             Nil => Nil,
-            Cons(item, rest) with (ih) => Cons(MkField(offset_of(start, item), item), ih(extend(start, item))),
+            Cons(item, rest) with (ih) => Cons(Field::mk(offset_of(start, item), item), ih(extend(start, item))),
         }
     }
 
@@ -158,7 +158,7 @@ namespace Layout {
     theorem fields_after_apart(start: Layout, items: List<Layout>, f: Field): Field::end(f) <= start.size → Field::ApartFrom(f, fields_after(start, items)) {
         match items generalizing (start) {
             Nil => |h: Field::end(f) <= start.size| Triv,
-            Cons(item, rest) with (ih) => |h: Field::end(f) <= start.size| MkAnd(Inl(le_trans(Field::end(f), start.size, offset_of(start, item), h, offset_of_ge(start, item))), ih(extend(start, item), le_trans(Field::end(f), start.size, extend(start, item).size, h, extend_first_inside(start, item)))),
+            Cons(item, rest) with (ih) => |h: Field::end(f) <= start.size| ⟨Inl(le_trans(Field::end(f), start.size, offset_of(start, item), h, offset_of_ge(start, item))), ih(extend(start, item), le_trans(Field::end(f), start.size, extend(start, item).size, h, extend_first_inside(start, item)))⟩,
         }
     }
 
@@ -169,7 +169,7 @@ namespace Layout {
                 let next := extend(start, item);
                 let full := then_all(next, rest);
                 let log := le_trans(next.align_log, full.align_log, whole.align_log, then_all_log_ge(next, rest), g);
-                MkAnd(MkAnd(le_trans(next.size, full.size, whole.size, then_all_size_ge(next, rest), h), MkAnd(offset_of_aligned(start, item), le_trans(item.align_log, next.align_log, whole.align_log, extend_log_r(start, item), log))), MkAnd(fields_after_apart(next, rest, MkField(offset_of(start, item), item), le_refl(next.size)), ih(next, h, g)))
+                ⟨⟨le_trans(next.size, full.size, whole.size, then_all_size_ge(next, rest), h), offset_of_aligned(start, item), le_trans(item.align_log, next.align_log, whole.align_log, extend_log_r(start, item), log)⟩, fields_after_apart(next, rest, Field::mk(offset_of(start, item), item), le_refl(next.size)), ih(next, h, g)⟩
             },
         }
     }
@@ -215,7 +215,7 @@ namespace Field {
             Nil => |h: true == true| Triv,
             Cons(g, rest) with (ih) => |h: apart_from_bit(f, Cons(g, rest)) == true| {
                 let parts := Bool::and_true_split(apart_bit(f, g), apart_from_bit(f, rest), h);
-                MkAnd(apart_of_bit(f, g, parts.left), ih(parts.right))
+                ⟨apart_of_bit(f, g, parts.left), ih(parts.right)⟩
             },
         }
     }
@@ -225,7 +225,7 @@ namespace Field {
         let log := leb(f.layout.align_log, whole.align_log);
         let parts := Bool::and_true_split(leb(end(f), whole.size), Bool::and(leb(r, 0), log), bit);
         let rest := Bool::and_true_split(leb(r, 0), log, parts.right);
-        MkAnd(le_of_leb(end(f), whole.size, parts.left), MkAnd(le_antisym(r, 0, le_of_leb(r, 0, rest.left), nonneg(r)), le_of_leb(f.layout.align_log, whole.align_log, rest.right)))
+        ⟨le_of_leb(end(f), whole.size, parts.left), le_antisym(r, 0, le_of_leb(r, 0, rest.left), nonneg(r)), le_of_leb(f.layout.align_log, whole.align_log, rest.right)⟩
     }
 }
 
@@ -244,7 +244,7 @@ namespace Layout {
                 let apart := Field::apart_from_bit(f, rest);
                 let parts := Bool::and_true_split(Field::within_bit(f, whole), Bool::and(apart, fits_bit(whole, rest)), h);
                 let tail := Bool::and_true_split(apart, fits_bit(whole, rest), parts.right);
-                MkAnd(Field::within_of_bit(f, whole, parts.left), MkAnd(Field::apart_from_of_bit(f, rest, tail.left), ih(tail.right)))
+                ⟨Field::within_of_bit(f, whole, parts.left), Field::apart_from_of_bit(f, rest, tail.left), ih(tail.right)⟩
             },
         }
     }

@@ -7,19 +7,19 @@ use super::*;
 
 /// The library's names, by the module that declares them.
 const PLACES: &[(&str, &[&str])] = &[
-    ("native::table", &["MkTable", "Tree::one", "Tree::node", "Items::none", "Items::more", "Table::empty", "Table::of_list", "Table::push_all"]),
-    ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Val", "Value", "MkValue", "Vals", "bits"]),
-    ("native::scope", &["Place", "Places", "MkPlace", "Env", "no_values", "push_vals"]),
+    ("native::table", &["Table::mk", "Tree::one", "Tree::node", "Items::none", "Items::more", "Table::empty", "Table::of_list", "Table::push_all"]),
+    ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Val", "Value", "Value::mk", "Vals", "bits"]),
+    ("native::scope", &["Place", "Places", "Place::mk", "Env", "no_values", "push_vals"]),
     ("native::op", &["Op::word", "Op::flag", "Op::data", "gives"]),
-    ("native::code", &["In::here", "In::there", "Left", "route", "MkRoutine", "Code::jump", "Code::set", "Code::branch", "Code::block",
+    ("native::code", &["In::here", "In::there", "Left", "route", "Routine::mk", "Code::jump", "Code::set", "Code::branch", "Code::block",
         "Code::repeat", "Code::call", "Routine::params", "Routine::ways", "After"]),
     ("native::program", &["turn", "Program", "Returns", "smaller_below"]),
-    ("std::core::loop", &["Loop", "MkLoop", "Loop::run", "below_next", "descend", "Pass", "Again", "Done", "Lower", "MkLower"]),
+    ("std::core::loop", &["Loop", "Loop::mk", "Loop::run", "below_next", "descend", "Pass", "Again", "Done", "Lower", "Lower::mk"]),
     ("native::read", &["small", "small_all", "small_held", "has_more", "Small", "Reads", "Computes", "read_jump", "read_set", "read_block", "read_split",
         "read_if", "read_loop", "read_call", "read_same", "step_same", "with_small", "never", "read_never", "with_items", "grown"]),
-    ("native::native", &["NativeCode", "MkNativeCode", "LinkedCode", "LinkedCode::found", "LinkedCode::needs", "Passing", "Passing::takes", "Passing::knows", "Passing::gives", "Implements", "native_right"]),
+    ("native::native", &["NativeCode", "NativeCode::mk", "LinkedCode", "LinkedCode::found", "LinkedCode::needs", "Passing", "Passing::takes", "Passing::knows", "Passing::gives", "Implements", "native_right"]),
     ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened"]),
-    ("std::core::pair", &["Pair", "MkPair", "Pair::fst", "Pair::snd"]),
+    ("std::core::pair", &["Pair", "Pair::mk", "Pair::fst", "Pair::snd"]),
 ];
 
 /// What the reader uses of the standard library.
@@ -476,7 +476,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     /// `(x, (y, …, ()))`, of the type `types(rest)` from each point on.
     fn row(&mut self, xs: &[(Local, Local)], tail: Vec<Local>) -> Result<Local> {
         let mut out = self.put(N::Triv(0))?;
-        for (i, &(ty, x)) in xs.iter().enumerate().rev() { out = self.call("MkPair", &[ty, tail[i + 1], x, out])?; }
+        for (i, &(ty, x)) in xs.iter().enumerate().rev() { out = self.call("Pair::mk", &[ty, tail[i + 1], x, out])?; }
         Ok(out)
     }
 
@@ -492,7 +492,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         let (option, some) = (self.global_id(option)?, self.global_id(some)?);
         let (option, some) = (self.apply(option, &[ty])?, self.apply(some, &[ty, t])?);
         let ok = self.plainly(option, some)?;
-        self.call("MkPlace", &[ts, t, n, ok])
+        self.call("Place::mk", &[ts, t, n, ok])
     }
 
     /// That the table has the value `v` at place `n`.
@@ -500,7 +500,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         let (value, t) = (self.global("Value")?, self.ty(t)?);
         let (option, some) = (self.known("Option")?, self.known("Some")?);
         let (option, some) = (self.global_id(option)?, self.global_id(some)?);
-        let v = self.call("MkValue", &[t, v])?;
+        let v = self.call("Value::mk", &[t, v])?;
         let (option, some) = (self.apply(option, &[value])?, self.apply(some, &[value, v])?);
         self.refl(option, some)
     }
@@ -563,7 +563,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         for (i, &k) in labels.iter().enumerate().rev() {
             let at = 2 * (os.len() - 1 - i);
             let l = self.label(outs, k)?;
-            out = self.call("MkPair", &[types[at + 1], types[at], l, out])?;
+            out = self.call("Pair::mk", &[types[at + 1], types[at], l, out])?;
         }
         Ok(out)
     }
@@ -596,7 +596,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     pub fn grow(&mut self, s: &Scope, t: Ty, v: Local) -> Result<Scope> {
         let (elem, value) = (self.global("Ty")?, self.global("Value")?);
         let ty = self.ty(t)?;
-        let held = self.call("MkValue", &[ty, v])?;
+        let held = self.call("Value::mk", &[ty, v])?;
         let mut trees = s.trees.clone();
         let new = if let [.., b, a] = trees[..] && a.size == b.size {
             trees.truncate(trees.len() - 2);
@@ -638,7 +638,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     }
 
     fn table_of(&mut self, elem: Local) -> Result<Local> {
-        let id = self.id("MkTable") - 1;
+        let id = self.id("Table::mk") - 1;
         let table = self.global_id(id)?;
         self.apply(table, &[elem])
     }

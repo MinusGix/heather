@@ -274,7 +274,7 @@ namespace Memory {
 }
 
 namespace Prefetched {
-    fn bytes(x: Prefetched) → Bytes { Cons(MkPair(x.addr, x.val), x.below) }
+    fn bytes(x: Prefetched) → Bytes { Cons((x.addr, x.val), x.below) }
 
     // The copy after its own agent writes `loc`.
     fn note(x: Prefetched, kind: StoreKind, loc: Loc) → Prefetched { x with { rewritten = x.rewritten || List::contains(loc, x.addr), missed = x.missed && (! List::contains(loc, x.addr)), streamed = if List::contains(loc, x.addr) { beq(kind, StoreKind::nonTemporal) } else { x.streamed }, below = if Address::overlap(loc, Bytes::loc(x.below)) { Nil } else { x.below } } }
@@ -305,7 +305,7 @@ namespace Memory {
     fn unsettled<π>(m: Memory<π>, i: Agent<π>, loc: Loc) → Bool { List::any(Table::get(m.buffer, i), |e| (! BufferEntry::snooped(e)) && Address::overlap(loc, Bytes::loc(BufferEntry::bytes(e)))) }
 
     fn addPrefetched<π>(inst eqπ: DecidableEq<π>, m: Memory<π>, i: Agent<π>, a: PAddr) → Memory<π> {
-        let below = List::map(|k| MkPair(a - 1 - k, Table::get(view(m, i), a - 1 - k)), List::range(a % 8));
+        let below = List::map(|k| (a - 1 - k, Table::get(view(m, i), a - 1 - k)), List::range(a % 8));
         {
             let streamed = unsettled(m, i, [a]);
             setPrefetched(m, i, Cons(Prefetched(addr = a, val = Table::get(codeView(m, i), a), below = below, rewritten = streamed, missed = false, streamed = streamed), Table::get(m.prefetched, i)))
@@ -378,8 +378,8 @@ namespace Memory {
 
     fn x86Memory<π>(inst eqπ: DecidableEq<π>, p: Profile, m: Memory<π>, z: Pair<Agent<π>, Option<MemEvent>>) → Memory<π> → Sort {
         match z {
-            MkPair(i, Some(e)) => Serve<_>(p, m, i, e),
-            MkPair(i, None) => Internal<_>(p, m, i)
+            (i, Some(e)) => Serve<_>(p, m, i, e),
+            (i, None) => Internal<_>(p, m, i)
         }
     }
 }

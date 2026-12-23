@@ -77,17 +77,17 @@ namespace Around {
     }
 
     // Memory after an event of another processor.
-    theorem others({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { mem: Bytewise }, { s: X86Machine(n) }, i: Fin(n), e: ProcessorEvent, s': X86Machine(n), b: Backed(_, cfg.cpu(j), Config::isRam(cfg), own, f, t, j, Table::get(s.processors, j), s.mem, mem), other: beq(i, j) == false, harmless: (a: Agent<Fin(n)>, x: MemEvent) → Label::access(Label::processor(i, e)) == Some(MkPair(a, x)) → beq(a, Agent::processor(j)) == false → Harmless(own, f, t, x), served: Machine::Serve<_>(_, cfg, Memory::x86Memory(cfg.profile), s, i, e, s')): Holding(_, own, f, t, j, s'.mem, mem) {
+    theorem others({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { mem: Bytewise }, { s: X86Machine(n) }, i: Fin(n), e: ProcessorEvent, s': X86Machine(n), b: Backed(_, cfg.cpu(j), Config::isRam(cfg), own, f, t, j, Table::get(s.processors, j), s.mem, mem), other: beq(i, j) == false, harmless: (a: Agent<Fin(n)>, x: MemEvent) → Label::access(Label::processor(i, e)) == Some((a, x)) → beq(a, Agent::processor(j)) == false → Harmless(own, f, t, x), served: Machine::Serve<_>(_, cfg, Memory::x86Memory(cfg.profile), s, i, e, s')): Holding(_, own, f, t, j, s'.mem, mem) {
         match served generalizing (harmless) {
             alone(_, _) => b.holding,
-            memory(e, x, m, access, served) => Holding::served(cfg.profile, b.placed, b.holding, Agent::processor(i), other, x, harmless(Agent::processor(i), x, same_image(|o: Option<MemEvent>| Option::map(|x| MkPair(Agent::processor(i), x), o), access), other), served),
+            memory(e, x, m, access, served) => Holding::served(cfg.profile, b.placed, b.holding, Agent::processor(i), other, x, harmless(Agent::processor(i), x, same_image(|o: Option<MemEvent>| Option::map(|x| (Agent::processor(i), x), o), access), other), served),
             platform(_, _, _, _) => b.holding,
             receive(_, _, _, _, _) => b.holding
         }
     }
 
     // A step of processor `i`, which may be the thread's.
-    theorem processors({ n: Nat }, { cfg: Config(n) }, { isa: Isa }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { mem: Bytewise }, { s: X86Machine(n) }, i: Fin(n), e: ProcessorEvent, c: Processor, s': X86Machine(n), b: Backed(_, cfg.cpu(j), Config::isRam(cfg), own, f, t, j, Table::get(s.processors, j), s.mem, mem), harmless: (a: Agent<Fin(n)>, x: MemEvent) → Label::access(Label::processor(i, e)) == Some(MkPair(a, x)) → beq(a, Agent::processor(j)) == false → Harmless(own, f, t, x), step: Processor::Step(isa, cfg.profile, cfg.cpu(i), Config::isRam(cfg), Table::get(s.processors, i), e, c), served: Machine::Serve<_>(_, cfg, Memory::x86Memory(cfg.profile), s, i, e, s')): Around(_, cfg, isa, own, f, t, j, mem, s, Label::processor(i, e), s' with { processors = Table::set(s.processors, i, c) }) {
+    theorem processors({ n: Nat }, { cfg: Config(n) }, { isa: Isa }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { mem: Bytewise }, { s: X86Machine(n) }, i: Fin(n), e: ProcessorEvent, c: Processor, s': X86Machine(n), b: Backed(_, cfg.cpu(j), Config::isRam(cfg), own, f, t, j, Table::get(s.processors, j), s.mem, mem), harmless: (a: Agent<Fin(n)>, x: MemEvent) → Label::access(Label::processor(i, e)) == Some((a, x)) → beq(a, Agent::processor(j)) == false → Harmless(own, f, t, x), step: Processor::Step(isa, cfg.profile, cfg.cpu(i), Config::isRam(cfg), Table::get(s.processors, i), e, c), served: Machine::Serve<_>(_, cfg, Memory::x86Memory(cfg.profile), s, i, e, s')): Around(_, cfg, isa, own, f, t, j, mem, s, Label::processor(i, e), s' with { processors = Table::set(s.processors, i, c) }) {
         match Bool::decide(beq(j, i)) {
             Inl(same) => {
                 have is: j == i = same_fin(same);
@@ -146,7 +146,7 @@ namespace Around {
         }
     }
 
-    theorem steps({ n: Nat }, { cfg: Config(n) }, { isa: Isa }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { mem: Bytewise }, { s: X86Machine(n) }, { l: Label(n) }, { s': X86Machine(n) }, b: Backed(_, cfg.cpu(j), Config::isRam(cfg), own, f, t, j, Table::get(s.processors, j), s.mem, mem), harmless: (a: Agent<Fin(n)>, x: MemEvent) → Label::access(l) == Some(MkPair(a, x)) → beq(a, Agent::processor(j)) == false → Harmless(own, f, t, x), step: Step::machine(isa, cfg)(s, l, s')): Around(_, cfg, isa, own, f, t, j, mem, s, l, s') {
+    theorem steps({ n: Nat }, { cfg: Config(n) }, { isa: Isa }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { mem: Bytewise }, { s: X86Machine(n) }, { l: Label(n) }, { s': X86Machine(n) }, b: Backed(_, cfg.cpu(j), Config::isRam(cfg), own, f, t, j, Table::get(s.processors, j), s.mem, mem), harmless: (a: Agent<Fin(n)>, x: MemEvent) → Label::access(l) == Some((a, x)) → beq(a, Agent::processor(j)) == false → Harmless(own, f, t, x), step: Step::machine(isa, cfg)(s, l, s')): Around(_, cfg, isa, own, f, t, j, mem, s, l, s') {
         let c = Table::get(s.processors, j);
         let p = cfg.profile;
         match step generalizing (harmless) {

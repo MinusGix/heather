@@ -68,7 +68,7 @@ namespace Processor {
         // Answer the request it waits for.
         answer(entry: EntryPoint, q: Req, k: Req::Ans(q) → Prog<Regs>, a: Req::Ans(q), e: ProcessorEvent, c': Processor, asking: c.status == Status::running(entry, Prog::ask(q, k)), answer: Answer(p, cpu, isRam, c, q, a, e, c')): Step(isa, p, cpu, isRam, c, e, c' with { status = Status::running(entry, k(a)), readAhead = Option::bind(c.readAhead, |x| ReadAhead::after(x, Regs::paging(c.regs), ProcessorEvent::isWalkUpdate(e), q)) }),
         // Answer the request with bytes that were read ahead.
-        answerEarly(entry: EntryPoint, q: Req, k: Req::Ans(q) → Prog<Regs>, a: Req::Ans(q), e: MemEvent, x: ReadAhead, asking: c.status == Status::running(entry, Prog::ask(q, k)), held: c.readAhead == Some(x), answer: ReadAhead::answer(x, q) == Some(MkPair(a, e))): Step(isa, p, cpu, isRam, c, ProcessorEvent::early(e), c with { status = Status::running(entry, k(a)), readAhead = Some(ReadAhead::pop(x)) }),
+        answerEarly(entry: EntryPoint, q: Req, k: Req::Ans(q) → Prog<Regs>, a: Req::Ans(q), e: MemEvent, x: ReadAhead, asking: c.status == Status::running(entry, Prog::ask(q, k)), held: c.readAhead == Some(x), answer: ReadAhead::answer(x, q) == Some((a, e))): Step(isa, p, cpu, isRam, c, ProcessorEvent::early(e), c with { status = Status::running(entry, k(a)), readAhead = Some(ReadAhead::pop(x)) }),
         // Finish, and save the new registers.
         commit(entry: EntryPoint, r: Regs, finished: c.status == Status::running(entry, Prog::ret(r))): Step(isa, p, cpu, isRam, c, ProcessorEvent::commit(entry, r), c with { regs = r, status = Status::ready }),
         // Finish by halting, shutting down, or waiting for an event or a startup signal.
@@ -123,18 +123,18 @@ namespace Machine {
     // What an event of processor `i` does outside it.
     inductive Serve<Mem>(n: Nat, cfg: Config(n), M: MemorySystem(Fin(n), Mem), s: Machine<Mem>(n), i: Fin(n)): ProcessorEvent → Machine<Mem>(n) → Sort {
         alone(e: ProcessorEvent, isLocal: ProcessorEvent::isLocal(e) == true): Serve(_, cfg, M, s, i, e, s),
-        memory(e: ProcessorEvent, x: MemEvent, m: Mem, access: ProcessorEvent::access(e) == Some(x), served: M(s.mem, MkPair(Agent::processor(i), Some(x)), m)): Serve(_, cfg, M, s, i, e, s with { mem = m }),
+        memory(e: ProcessorEvent, x: MemEvent, m: Mem, access: ProcessorEvent::access(e) == Some(x), served: M(s.mem, (Agent::processor(i), Some(x)), m)): Serve(_, cfg, M, s, i, e, s with { mem = m }),
         platform(q: PlatformReq, a: PlatformReq::Ans(q), t: Platform(n), served: Platform::Serve(_, cfg, s.platform, i, q, a, t)): Serve(_, cfg, M, s, i, ProcessorEvent::platform(q, a), s with { platform = t }),
-        receive(before, after: List<Pair<Fin(n), ApicSignal>>, m: ApicSignal, sent: s.platform.inFlight == append(before, Cons(MkPair(i, m), after)), inTurn: Platform::mayArrive(cfg, before, i, m) == true): Serve(_, cfg, M, s, i, ProcessorEvent::receive(m), s with { platform = s.platform with { inFlight = append(before, after) } })
+        receive(before, after: List<Pair<Fin(n), ApicSignal>>, m: ApicSignal, sent: s.platform.inFlight == append(before, Cons((i, m), after)), inTurn: Platform::mayArrive(cfg, before, i, m) == true): Serve(_, cfg, M, s, i, ProcessorEvent::receive(m), s with { platform = s.platform with { inFlight = append(before, after) } })
     }
 
     inductive Step<Mem>(n: Nat, isa: Isa, cfg: Config(n), M: MemorySystem(Fin(n), Mem), s: Machine<Mem>(n)): Label(n) → Machine<Mem>(n) → Sort {
         // A processor steps, and its event is served.
         processor(i: Fin(n), e: ProcessorEvent, c: Processor, t: Machine<Mem>(n), step: Processor::Step(isa, cfg.profile, cfg.cpu(i), Config::isRam(cfg), Table::get(s.processors, i), e, c), served: Serve<_>(_, cfg, M, s, i, e, t)): Step(_, isa, cfg, M, s, Label::processor(i, e), t with { processors = Table::set(s.processors, i, c) }),
         // Memory steps by itself.
-        memory(a: Agent<Fin(n)>, m: Mem, step: M(s.mem, MkPair(a, None), m)): Step(_, isa, cfg, M, s, Label::memory(a), s with { mem = m }),
+        memory(a: Agent<Fin(n)>, m: Mem, step: M(s.mem, (a, None), m)): Step(_, isa, cfg, M, s, Label::memory(a), s with { mem = m }),
         // A device reads or writes memory.
-        device(d: Nat, e: DeviceAccess, m: Mem, served: M(s.mem, MkPair(Agent::device(d), Some(DeviceAccess::event(e))), m)): Step(_, isa, cfg, M, s, Label::device(d, e), s with { mem = m }),
+        device(d: Nat, e: DeviceAccess, m: Mem, served: M(s.mem, (Agent::device(d), Some(DeviceAccess::event(e))), m)): Step(_, isa, cfg, M, s, Label::device(d, e), s with { mem = m }),
         // A device sends an interrupt.
         deviceInterrupt(m: ApicMessage): Step(_, isa, cfg, M, s, Label::deviceInterrupt(m), s with { platform = Platform::post(s.platform, Platform::targets(cfg, m)) }),
         // Time passes for one processor.

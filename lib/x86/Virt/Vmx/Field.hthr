@@ -26,7 +26,7 @@ import x86::Virt::ControlMemory;
 import x86::Virt::Vmx::Format;
 
 namespace VmxRoot {
-    fn hold(x: VmxRoot, address: PAddr, v: Vmcs) → VmxRoot { x with { active = Cons(MkPair(address, v), List::filter(|y| bne(y.fst, address), x.active)) } }
+    fn hold(x: VmxRoot, address: PAddr, v: Vmcs) → VmxRoot { x with { active = Cons((address, v), List::filter(|y| bne(y.fst, address), x.active)) } }
 
     fn vmSucceed → Sem(Unit) { Registers::setOnlyFlag(Flag::cf, false) }
 

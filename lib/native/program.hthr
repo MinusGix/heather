@@ -43,11 +43,11 @@ namespace Native {
     theorem goes_within(D, E: Does(), w: Within(D, E), outs: Ways(), ts: Scope(), c: Code(outs, ts)): (e: Env(ts)) → (r: Left(outs)) → Goes(D, outs, ts, c)(e, r) → Goes(E, outs, ts, c)(e, r) {
         match c {
             jump(_, _, _, _, _) => |e, r, h| h,
-            set(outs, ts, o, xs, _) with (rest) => |e, r, h| MkPair(h.fst, rest(_, r, h.snd)),
+            set(outs, ts, o, xs, _) with (rest) => |e, r, h| (h.fst, rest(_, r, h.snd)),
             branch(outs, ts, c, _, _) with (yes, no) => |e, r| taken_maps(_, _, _, _, _, _, Refl(), yes(e, r), no(e, r)),
-            block(outs, ts, us, _, _) with (first, then) => |e, r, h| MkExists(h.witness, MkPair(first(e, h.witness, h.proof.fst), after_same(h.witness, _, _, r, |v| then(push_vals(us)(ts, e, v), r))(h.proof.snd))),
+            block(outs, ts, us, _, _) with (first, then) => |e, r, h| ⟨h.witness, (first(e, h.witness, h.proof.fst), after_same(h.witness, _, _, r, |v| then(push_vals(us)(ts, e, v), r))(h.proof.snd))⟩,
             repeat(outs, ts, us, start, _) with (body) => |e, r, h| rounds_same(_, _, |s, x| body(push_vals(us)(ts, e, s), x), _, r, h),
-            call(outs, ts, f, xs, ls) => |e, r, h| MkExists(h.witness, MkPair(w(f, _, h.witness, h.proof.fst), h.proof.snd))
+            call(outs, ts, f, xs, ls) => |e, r, h| ⟨h.witness, (w(f, _, h.witness, h.proof.fst), h.proof.snd)⟩
         }
     }
 
@@ -129,8 +129,8 @@ namespace Native {
 
     theorem after_depth(p: Program(), V: Sort, outs: Ways(), ts: Scope(), c: Code(outs, ts), at_: V → Env(ts), r: Left(outs), D: Does(), ih: (v: V) → Goes(D, outs, ts, c)(at_(v), r) → Within_depth(p, outs, ts, c, at_(v), r), x: Or<V, Left(outs)>): After(x, |v| Goes(D, outs, ts, c)(at_(v), r), r) → Exists<Nat>(|n| After(x, |v| Goes(RunsTo(p, n), outs, ts, c)(at_(v), r), r)) {
         match x {
-            Inl(v) => |h| MkExists(ih(v, h).witness, ih(v, h).proof),
-            Inr(_) => |h| MkExists(0, h)
+            Inl(v) => |h| ⟨ih(v, h).witness, ih(v, h).proof⟩,
+            Inr(_) => |h| ⟨0, h⟩
         }
     }
 
@@ -143,8 +143,8 @@ namespace Native {
 
     theorem taken_depth(P, Q: Nat → Sort, c: Bool, yes, no: Sort, y: yes → Exists<Nat>(P), n: no → Exists<Nat>(Q)): Taken(c, yes, no) → Exists<Nat>(|k| Taken(c, P(k), Q(k))) {
         match c {
-            true => |h| MkExists(y(h).witness, y(h).proof),
-            false => |h| MkExists(n(h).witness, n(h).proof)
+            true => |h| ⟨y(h).witness, y(h).proof⟩,
+            false => |h| ⟨n(h).witness, n(h).proof⟩
         }
     }
 
@@ -152,32 +152,32 @@ namespace Native {
         match h {
             last(s, r, h) => {
                 let one = f(s, Inr(r), h);
-                MkExists(one.witness, Rounds::last(s, r, one.proof))
+                ⟨one.witness, Rounds::last(s, r, one.proof)⟩
             },
             next(s, t, r, h, _) with (ih) => {
                 let one = f(s, Inl(t), h);
                 let deep = one.witness + ih.witness;
-                MkExists(deep, Rounds::next(s, t, r, up(one.witness, deep, first_le(_, _), s, Inl(t), one.proof), rounds_same(b(ih.witness), b(deep), up(ih.witness, deep, last_le(_, _)), t, r, ih.proof)))
+                ⟨deep, Rounds::next(s, t, r, up(one.witness, deep, first_le(_, _), s, Inl(t), one.proof), rounds_same(b(ih.witness), b(deep), up(ih.witness, deep, last_le(_, _)), t, r, ih.proof))⟩
             }
         }
     }
 
     theorem goes_depth(p: Program(), outs: Ways(), ts: Scope(), c: Code(outs, ts)): (e: Env(ts)) → (r: Left(outs)) → Goes(Returns(p), outs, ts, c)(e, r) → Within_depth(p, outs, ts, c, e, r) {
         match c {
-            jump(_, _, _, _, _) => |e, r, h| MkExists(0, h),
+            jump(_, _, _, _, _) => |e, r, h| ⟨0, h⟩,
             set(outs, ts, o, xs, _) with (rest) => |e, r, h| {
                 let more = rest(_, r, h.snd);
-                MkExists(more.witness, MkPair(h.fst, more.proof))
+                ⟨more.witness, (h.fst, more.proof)⟩
             },
             branch(outs, ts, c, a, b) with (yes, no) => |e, r| taken_depth(|n| Goes(RunsTo(p, n), outs, ts, a)(e, r), |n| Goes(RunsTo(p, n), outs, ts, b)(e, r), look(e, c), _, _, yes(e, r), no(e, r)),
             block(outs, ts, us, a, b) with (first, then) => |e, r, h| {
                 let one = first(e, h.witness, h.proof.fst);
                 let two = after_depth(p, Vals(us), outs, Table::push_all(us)(ts), b, push_vals(us)(ts, e), r, Returns(p), |v| then(push_vals(us)(ts, e, v), r), h.witness)(h.proof.snd);
                 let deep = one.witness + two.witness;
-                MkExists(deep, MkExists(h.witness, MkPair(deeper(p, one.witness, deep, first_le(_, _), Cons(us, outs), ts, a, e, h.witness, one.proof), after_deeper(p, Vals(us), two.witness, deep, last_le(_, _), outs, Table::push_all(us)(ts), b, push_vals(us)(ts, e), r, h.witness)(two.proof))))
+                ⟨deep, h.witness, (deeper(p, one.witness, deep, first_le(_, _), Cons(us, outs), ts, a, e, h.witness, one.proof), after_deeper(p, Vals(us), two.witness, deep, last_le(_, _), outs, Table::push_all(us)(ts), b, push_vals(us)(ts, e), r, h.witness)(two.proof))⟩
             },
             repeat(outs, ts, us, start, b) with (body) => |e, r, h| rounds_depth(_, |n, s, x| Goes(RunsTo(p, n), Cons(us, outs), Table::push_all(us)(ts), b)(push_vals(us)(ts, e, s), x), |n, m, le, s, x| deeper(p, n, m, le, Cons(us, outs), Table::push_all(us)(ts), b, push_vals(us)(ts, e, s), x), |s, x| body(push_vals(us)(ts, e, s), x), _, r, h),
-            call(outs, ts, f, xs, ls) => |e, r, h| MkExists(h.proof.fst.witness, MkExists(h.witness, MkPair(h.proof.fst.proof, h.proof.snd)))
+            call(outs, ts, f, xs, ls) => |e, r, h| ⟨h.proof.fst.witness, h.witness, (h.proof.fst.proof, h.proof.snd)⟩
         }
     }
 
@@ -187,7 +187,7 @@ namespace Native {
     // routines that it calls return, and itself for smaller arguments.
     theorem returns_right(p: Program(), f: Routine, c: Code(f.ways, Table::of_list(f.params)), found: p(f) == Some(c), v: Vals(f.params), x: Left(f.ways), h: Goes(Returns(p), f.ways, Table::of_list(f.params), c)(start(f.params, v), x)): Returns(p)(f, v, x) {
         let run = goes_depth(p, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, h);
-        MkExists(Succ(run.witness), once_at(RunsTo(p, run.witness), f, p(f), c, found, v, x, run.proof))
+        ⟨Succ(run.witness), once_at(RunsTo(p, run.witness), f, p(f), c, found, v, x, run.proof)⟩
     }
 
     theorem smaller_below(m: Nat, h: m < 0): Empty { by omega }

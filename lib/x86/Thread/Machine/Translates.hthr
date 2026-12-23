@@ -55,24 +55,24 @@ namespace Tlb {
             tableOutsideRam(w, table, other, held, reached, outside) => impossible_tf(chain(flip(mapped.tables(w, table, Cached::usable(h, on, w, other, held).leads, reached)), outside)),
             hit(w, page, held, reached, _, _, _) => {
                 let u = Cached::usable(h, on, w, la, held);
-                MkPair(Leads::Answer::found(mapped.pages(w, page, la, u.leads, reached, u.covers, owned)), h)
+                (Leads::Answer::found(mapped.pages(w, page, la, u.leads, reached, u.covers, owned)), h)
             },
             setDirty(w, last, table, page, e, held, reached, _, _, step, leaf, _) => {
                 let u = Cached::usable(h, on, w, la, held);
                 let b = Mapped::below(mapped, w, table, la, u, reached);
-                MkPair(Below::mark_event(w, table, la, b, e, PageEntry::setDirty, PageEntry::dirty_agrees(e)), |told| {
+                (Below::mark_event(w, table, la, b, e, PageEntry::setDirty, PageEntry::dirty_agrees(e)), |told| {
                     have leads: Leads(cpu, r, t, last) = eq_subst_l(Leads(cpu, r, t), step, Below::leads(w, table, la, b, u, reached, PageEntry::setDirty(e), PageEntry::agree_trans(PageEntry::dirty_agrees(e), Below::told_mark(w, table, la, b, e, PageEntry::setDirty, PageEntry::dirty_agrees(e), told))));
                     have covers: Walk::covers(last, r, la) == true = eq_subst_l(|w: Walk| Walk::covers(w, r, la) == true, step, Walk::next_covers(w, cpu, r, la, PageEntry::setDirty(e), table, page, reached, u.covers, eq_subst_r(|w: Walk| w.result == WalkResult::page(page), step, leaf)));
-                    MkPair(Leads::Answer::found(mapped.pages(last, page, la, leads, leaf, covers, owned)), Cached::more(h, last, leads))
+                    (Leads::Answer::found(mapped.pages(last, page, la, leads, leaf, covers, owned)), Cached::more(h, last, leads))
                 })
             },
             fault(w, table, e, cause, held, reached, _) => {
                 let u = Cached::usable(h, on, w, la, held);
                 let b = Mapped::below(mapped, w, table, la, u, reached);
-                MkPair(Below::read_event(w, table, la, b, ! Access::isFetch(acc), e), |told| MkPair(Leads::Answer::faults(cause, Refl()), Cached::noted(h, la, acc)))
+                (Below::read_event(w, table, la, b, ! Access::isFetch(acc), e), |told| (Leads::Answer::faults(cause, Refl()), Cached::noted(h, la, acc)))
             },
-            stalePermissions(_, cause, _, _, _, _, _) => MkPair(Leads::Answer::faults(cause, Refl()), Cached::noted(h, la, acc)),
-            staleFailure(_, cause, _, _, _, _) => MkPair(Leads::Answer::faults(cause, Refl()), Cached::noted(h, la, acc))
+            stalePermissions(_, cause, _, _, _, _, _) => (Leads::Answer::faults(cause, Refl()), Cached::noted(h, la, acc)),
+            staleFailure(_, cause, _, _, _, _) => (Leads::Answer::faults(cause, Refl()), Cached::noted(h, la, acc))
         }
     }
 

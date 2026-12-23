@@ -66,7 +66,7 @@ namespace BvDecide {
     // Doubling a number shifts its digits up by one.
     theorem doubled_digits(p: Nat): And::<BitVec::odd_bit(p + p) == false, BitVec::high_bits(p + p) == p> {
         let e := plus_zero_right(p + p);
-        MkAnd(trans(BitVec::odd_bit(p + p), BitVec::odd_bit(p + p + 0), false, map_eq(BitVec::odd_bit, p + p, p + p + 0, nflip(e)), BitVec::odd_bit_cons(p, false)), nchain(nunder(BitVec::high_bits, nflip(e)), BitVec::high_bits_cons(p, false)))
+        ⟨trans(BitVec::odd_bit(p + p), BitVec::odd_bit(p + p + 0), false, map_eq(BitVec::odd_bit, p + p, p + p + 0, nflip(e)), BitVec::odd_bit_cons(p, false)), nchain(nunder(BitVec::high_bits, nflip(e)), BitVec::high_bits_cons(p, false))⟩
     }
 
     fn PowerWord(m, v: Nat) → BitVec(m) { BitVec::ofNat(pow(2, v)) }
@@ -181,7 +181,7 @@ namespace BvDecide {
     fn variable(P: Problem, v: Nat, inside: leb(Succ(v), P.vars) == true) → Variable(P) {
         let n = P.vars;
         let h := le_of_leb(Succ(v), n, inside);
-        MkVariable(index = v, yes = single(n + n, v), no = single(n + n, n + v), when_yes = λ value e => single_false(n + n, v, literal(P, value), trans(literal(P, value, v), flat(P, value, v), false, literal_yes(n, flat(P, value), v, h), e)), when_no = λ value e => single_false(n + n, n + v, literal(P, value), trans(literal(P, value, n + v), Bool::not(flat(P, value, v)), false, literal_no(n, flat(P, value), v), map_eq(Bool::not, flat(P, value, v), true, e))), yes_false = λ value r => trans(flat(P, value, v), literal(P, value, v), false, sym(literal(P, value, v), flat(P, value, v), literal_yes(n, flat(P, value), v, h)), r(v, single_has(n + n, v, in_first_half(n, v, h)))), no_false = λ value r => not_true(flat(P, value, v), trans(Bool::not(flat(P, value, v)), literal(P, value, n + v), false, sym(literal(P, value, n + v), Bool::not(flat(P, value, v)), literal_no(n, flat(P, value), v)), r(n + v, single_has(n + n, n + v, in_second_half(n, v, h))))))
+        Variable::mk(index = v, yes = single(n + n, v), no = single(n + n, n + v), when_yes = λ value e => single_false(n + n, v, literal(P, value), trans(literal(P, value, v), flat(P, value, v), false, literal_yes(n, flat(P, value), v, h), e)), when_no = λ value e => single_false(n + n, n + v, literal(P, value), trans(literal(P, value, n + v), Bool::not(flat(P, value, v)), false, literal_no(n, flat(P, value), v), map_eq(Bool::not, flat(P, value, v), true, e))), yes_false = λ value r => trans(flat(P, value, v), literal(P, value, v), false, sym(literal(P, value, v), flat(P, value, v), literal_yes(n, flat(P, value), v, h)), r(v, single_has(n + n, v, in_first_half(n, v, h)))), no_false = λ value r => not_true(flat(P, value, v), trans(Bool::not(flat(P, value, v)), literal(P, value, n + v), false, sym(literal(P, value, n + v), Bool::not(flat(P, value, v)), literal_no(n, flat(P, value), v)), r(n + v, single_has(n + n, n + v, in_second_half(n, v, h))))))
     }
 
     // Suppose every literal of `goal` is false. Then so is every one in `refuted`.
@@ -191,7 +191,7 @@ namespace BvDecide {
         follows: (value: Nat → Nat → Bool) → P.world(value) → AllFalse(P, value, goal) → AllFalse(P, value, refuted)
     }
 
-    fn assume(P: Problem, goal: Nat) → Branch(P) { MkBranch(goal = BitVec::ofNat(goal), refuted = BitVec::ofNat(goal), follows = λ value w r => r) }
+    fn assume(P: Problem, goal: Nat) → Branch(P) { Branch::mk(goal = BitVec::ofNat(goal), refuted = BitVec::ofNat(goal), follows = λ value w r => r) }
 
     // A literal with its opposite, as sets.
     struct Literal(P: Problem) {
@@ -207,14 +207,14 @@ namespace BvDecide {
         }
     }
 
-    fn yes(P: Problem, v: Variable(P)) → Literal(P) { MkLiteral(this = v.yes, other = v.no, opposite = λ value f => v.when_no(value, not_false_is_true(flat(P, value, v.index), λ e => f(v.when_yes(value, e))))) }
+    fn yes(P: Problem, v: Variable(P)) → Literal(P) { Literal::mk(this = v.yes, other = v.no, opposite = λ value f => v.when_no(value, not_false_is_true(flat(P, value, v.index), λ e => f(v.when_yes(value, e))))) }
 
-    fn no(P: Problem, v: Variable(P)) → Literal(P) { MkLiteral(this = v.no, other = v.yes, opposite = λ value f => v.when_yes(value, not_true_is_false(flat(P, value, v.index), λ e => f(v.when_no(value, e))))) }
+    fn no(P: Problem, v: Variable(P)) → Literal(P) { Literal::mk(this = v.no, other = v.yes, opposite = λ value f => v.when_yes(value, not_true_is_false(flat(P, value, v.index), λ e => f(v.when_no(value, e))))) }
 
     fn propagate_if(P: Problem, s: Branch(P), c: Clause(P), l: Literal(P), b: Bool, fits: covered(c.set, BitVec::bor(s.refuted, l.this)) == b) → Branch(P) {
         match b generalizing (fits) {
             false => s,
-            true => MkBranch(goal = s.goal, refuted = BitVec::bor(s.refuted, l.other), follows = λ value w r => refuted_both(P.vars + P.vars, literal(P, value), s.refuted, l.other, s.follows(value, w, r), l.opposite(value, λ f => c.holds(value, w, refuted_part(P.vars + P.vars, literal(P, value), c.set, BitVec::bor(s.refuted, l.this), fits, refuted_both(P.vars + P.vars, literal(P, value), s.refuted, l.this, s.follows(value, w, r), f))))))
+            true => Branch::mk(goal = s.goal, refuted = BitVec::bor(s.refuted, l.other), follows = λ value w r => refuted_both(P.vars + P.vars, literal(P, value), s.refuted, l.other, s.follows(value, w, r), l.opposite(value, λ f => c.holds(value, w, refuted_part(P.vars + P.vars, literal(P, value), c.set, BitVec::bor(s.refuted, l.this), fits, refuted_both(P.vars + P.vars, literal(P, value), s.refuted, l.this, s.follows(value, w, r), f))))))
         }
     }
 
@@ -225,7 +225,7 @@ namespace BvDecide {
     fn learn_if(P: Problem, s: Branch(P), c: Clause(P), b: Bool, fits: covered(c.set, s.refuted) == b) → Clause(P) {
         match b generalizing (fits) {
             false => c,
-            true => MkClause(set = s.goal, holds = λ value w r => c.holds(value, w, refuted_part(P.vars + P.vars, literal(P, value), c.set, s.refuted, fits, s.follows(value, w, r))))
+            true => Clause::mk(set = s.goal, holds = λ value w r => c.holds(value, w, refuted_part(P.vars + P.vars, literal(P, value), c.set, s.refuted, fits, s.follows(value, w, r))))
         }
     }
 

@@ -45,7 +45,7 @@ record Undisturbed(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<
     // Where the thread is while it runs, and none while the kernel has it.
     runs: Nat → Option<Home(n)>,
     // Nobody else writes the thread's memory or its page tables while it runs.
-    alone: (t: Nat, h: Home(n), a: Agent<Fin(n)>, e: MemEvent) → runs(t) == Some(h) → Label::access(run.label(t)) == Some(MkPair(a, e)) → beq(a, Agent::processor(h.processor)) == false → Harmless(own, h.frames, h.tables, e),
+    alone: (t: Nat, h: Home(n), a: Agent<Fin(n)>, e: MemEvent) → runs(t) == Some(h) → Label::access(run.label(t)) == Some((a, e)) → beq(a, Agent::processor(h.processor)) == false → Harmless(own, h.frames, h.tables, e),
     // Only an interrupt or an exception takes the processor away or moves the thread.
     stays: (t: Nat, h: Home(n)) → runs(t) == Some(h) → ¬EntersKernel(h.processor, run.label(t)) → runs(t + 1) == Some(h),
     // The kernel handles it, and later the thread is back with the same view, perhaps on another

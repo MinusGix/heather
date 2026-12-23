@@ -123,7 +123,7 @@ namespace Virtual8086 {
             let v <- Stack::stackWord(Size::b32, 12);
             Sem::pure(|r| r with { gpr = Table::set(r.gpr, Gpr::rsp, v) })
         };
-        let segments: List<Pair<Seg, Nat>> = [MkPair(Seg::ss, 4), MkPair(Seg::es, 5), MkPair(Seg::ds, 6), MkPair(Seg::fs, 7), MkPair(Seg::gs, 8)];
+        let segments: List<Pair<Seg, Nat>> = [(Seg::ss, 4), (Seg::es, 5), (Seg::ds, 6), (Seg::fs, 7), (Seg::gs, 8)];
         let reader = if (<- Sem::anyBool) { old with { systemFlags = flags with { vm = false } } } else { old };
         let frame = Order::allInTurn(Choice::frameFaultsReorder, append([virtualSegment(Seg::cs, 1), virtualTarget], List::map(Sem::withRegs(reader), Cons(stack, List::map(|x| virtualSegment(x.fst, x.snd), segments)))));
         <- Sem::forM(Sem::modifyRegs, (<- Sem::par(allowed, frame)).snd);

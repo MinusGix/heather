@@ -37,9 +37,9 @@ namespace SumPlusOne {
     theorem right: Code::AllRight(code) { Code::decoded(code, Refl(), |_, _| Refl(), |_, _| Refl()) }
 
     // The 8 bytes below the stack, where the call puts its return address.
-    fn below(v: View) → Range { MkRange(View::down(v), 8) }
+    fn below(v: View) → Range { Range::mk(View::down(v), 8) }
 
-    fn array(v: View) → Range { MkRange(v.gpr.rdi, 8 * Sum::count(v)) }
+    fn array(v: View) → Range { Range::mk(v.gpr.rdi, 8 * Sum::count(v)) }
 
     record Given(own: Rights, v: View) {
         call: Called(own, v),
@@ -67,11 +67,11 @@ namespace SumPlusOne {
             let r = View::resumes(v, back, to, w, h.returned);
             have kept: (range: Range) → Range::Apart(below(v), range) → Bytewise::Agree(w.mem, v.mem, range) = |range, apart, a, at| chain(map_eq(|m: Bytewise| m(a), _, _, h.memory), View::called_keeps(v, back, to, range, apart, a, at));
             have goesTo: View::returnTo(w) == View::returnTo(v) = chain(map_eq(|a: Linear| Bytewise::word(w.mem, 64, 8, a), _, _, r.rsp), Bytewise::same_word(w.mem, v.mem, 64, 8, v.gpr.rsp, kept(View::top(v), g.kept)));
-            have top: Rights::Reads(own, View::top(w)) = eq_subst_r(|a: Linear| Rights::Reads(own, MkRange(a, 8)), flip(r.rsp), g.call.readable);
+            have top: Rights::Reads(own, View::top(w)) = eq_subst_r(|a: Linear| Rights::Reads(own, Range::mk(a, 8)), flip(r.rsp), g.call.readable);
             have lands: Lt(Bits::toNat(View::returnTo(w)), pow(2, 47)) = eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), flip(goesTo), g.call.lands);
             have result: w.gpr.rax == Sum::total(v.mem, v.gpr.rdi, Sum::count(v)) = chain(h.result, Sum::total_same(u.mem, v.mem, v.gpr.rdi, Sum::count(v), View::called_keeps(v, back, to, array(v), g.apart)));
             let After: Views = |z| Pair<Pair<HasReturned(w, z), z.mem == w.mem>, z.gpr.rax == w.gpr.rax + bv(1, 64)>;
-            have ends: Eventually(own, After, w) = Program::run(own := own, base := base, lines := code, p, [], After, 5, w, r.rip, |us| (Rights::reading(w.gpr.rsp, 8, top), (lands, MkPair(MkPair(HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl()), Refl()), Refl()))));
+            have ends: Eventually(own, After, w) = Program::run(own := own, base := base, lines := code, p, [], After, 5, w, r.rip, |us| (Rights::reading(w.gpr.rsp, 8, top), (lands, ((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl()), Refl()), Refl()))));
             Eventually::weaken(own := own, P := After, Q := Done(v), v := w, ends, |z, e| {
                 let f = e.fst.fst;
                 have returned: HasReturned(v, z) = HasReturned(rip = chain(f.rip, goesTo), rsp = chain(f.rsp, map_eq(|a: Linear| a + bv(8, 64), _, _, r.rsp)), saved = chain(f.saved, r.saved), kept = chain(f.kept, r.kept));

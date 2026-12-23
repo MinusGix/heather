@@ -88,7 +88,7 @@ fn class_range_end(cs: List<Nat>) → Option<RegexClassEnd> {
                 Nil => None,
                 Cons(e, rest2) => match same(e, 93) {
                     true => None,
-                    false => Some(MkRegexClassEnd(e, rest2))
+                    false => Some(RegexClassEnd::mk(e, rest2))
                 },
             },
         },
@@ -102,7 +102,7 @@ fn class_items(fuel: Nat, cs: List<Nat>, acc: Regex) → Option<RegexParsed> {
         Succ(f) with (ih) => match cs {
             Nil => None,
             Cons(c, rest) => match same(c, 93) {
-                true => Some(MkRegexParsed(acc, rest)),
+                true => Some(RegexParsed::mk(acc, rest)),
                 false => match class_range_end(rest) {
                     Some(e) => ih(e.rest, regex_or(acc, Range(c, e.hi))),
                     None => ih(rest, regex_or(acc, Range(c, c))),
@@ -122,7 +122,7 @@ fn regex_atom(sub: List<Nat> → Option<RegexParsed>, fuel: Nat, cs: List<Nat>) 
                 Some(p) => match p.rest {
                     Nil => None,
                     Cons(d, rest2) => match same(d, 41) {
-                        true => Some(MkRegexParsed(p.re, rest2)),
+                        true => Some(RegexParsed::mk(p.re, rest2)),
                         false => None
                     },
                 },
@@ -132,11 +132,11 @@ fn regex_atom(sub: List<Nat> → Option<RegexParsed>, fuel: Nat, cs: List<Nat>) 
                 false => match same(c, 92) {
                     true => match rest {
                         Nil => None,
-                        Cons(d, rest2) => Some(MkRegexParsed(Range(d, d), rest2)),
+                        Cons(d, rest2) => Some(RegexParsed::mk(Range(d, d), rest2)),
                     },
                     false => match regex_special(c) {
                         true => None,
-                        false => Some(MkRegexParsed(Range(c, c), rest)),
+                        false => Some(RegexParsed::mk(Range(c, c), rest)),
                     },
                 },
             },
@@ -151,11 +151,11 @@ fn regex_postfix(fuel: Nat, p: RegexParsed) → RegexParsed {
         Succ(f) with (ih) => match p.rest {
             Nil => p,
             Cons(c, rest) => match same(c, 42) {
-                true => ih(MkRegexParsed(Star(p.re), rest)),
+                true => ih(RegexParsed::mk(Star(p.re), rest)),
                 false => match same(c, 43) {
-                    true => ih(MkRegexParsed(Seq(p.re, Star(p.re)), rest)),
+                    true => ih(RegexParsed::mk(Seq(p.re, Star(p.re)), rest)),
                     false => match same(c, 63) {
-                        true => ih(MkRegexParsed(Alt(Eps, p.re), rest)),
+                        true => ih(RegexParsed::mk(Alt(Eps, p.re), rest)),
                         false => p,
                     },
                 },
@@ -177,7 +177,7 @@ fn regex_seq(sub: List<Nat> → Option<RegexParsed>, fuel: Nat, cs: List<Nat>, a
     match fuel generalizing (cs, acc) {
         Zero => None,
         Succ(f) with (ih) => match regex_seq_ends(cs) {
-            true => Some(MkRegexParsed(acc, cs)),
+            true => Some(RegexParsed::mk(acc, cs)),
             false => match regex_atom(sub, Succ(f), cs) {
                 None => None,
                 Some(a) => {
@@ -198,7 +198,7 @@ fn regex_alts(sub: List<Nat> → Option<RegexParsed>, fuel: Nat, p: RegexParsed)
             Cons(c, rest) => match same(c, 124) {
                 true => match regex_seq(sub, Succ(f), rest, Eps) {
                     None => None,
-                    Some(q) => ih(MkRegexParsed(Alt(p.re, q.re), q.rest)),
+                    Some(q) => ih(RegexParsed::mk(Alt(p.re, q.re), q.rest)),
                 },
                 false => Some(p),
             },
@@ -244,7 +244,7 @@ struct RegexDefinition {
 fn regex(name, source: String) → Option<RegexDefinition> {
     match Regex::parse(source) {
         None => None,
-        Some(r) => Some(MkRegexDefinition(name, r)),
+        Some(r) => Some(RegexDefinition::mk(name, r)),
     }
 }
 

@@ -268,10 +268,10 @@ fn sample(root: &Path, dir: &Path, all: bool) -> [u128; 15] {
         ),
         (
             "k0_exec",
-            "MkK0Reduces(1, RedRefl(Refl()))",
-            "let h: e == e = Refl(); MkK0Reduces(1, RedRefl(flip(h)))",
+            "K0Reduces::mk(1, RedRefl(Refl()))",
+            "let h: e == e = Refl(); K0Reduces::mk(1, RedRefl(flip(h)))",
         ),
-        ("judgments", "MkDerivation(1, cw)", "MkDerivation(1 + 0, cw)"),
+        ("judgments", "Derivation::mk(1, cw)", "Derivation::mk(1 + 0, cw)"),
         (
             "k0_primitive_levels",
             "let bound = sameLe(l);",

@@ -23,7 +23,7 @@ fn data_check<V>(s: Store<V>, k: Key) → Bool { holds(s.generation(k.index), k.
 
 fn get<V>(s: Store<V>, k: Key) → Option<V> { choose(data_check(s, k), Some(s.values(k.index)), None) }
 
-fn write<V>(s: Store<V>, k: Key, v: V) → Store<V> { MkStore(s.generation, |i: Nat| choose(same(i, k.index), v, s.values(i))) }
+fn write<V>(s: Store<V>, k: Key, v: V) → Store<V> { Store::mk(s.generation, |i: Nat| choose(same(i, k.index), v, s.values(i))) }
 
 struct GraphNode {
     value: Nat,
@@ -32,7 +32,7 @@ struct GraphNode {
 
 fn Graph() → Sort { Store<GraphNode> }
 
-fn bumped(n: GraphNode) → GraphNode { MkGraphNode(Succ(n.value), n.next) }
+fn bumped(n: GraphNode) → GraphNode { GraphNode::mk(Succ(n.value), n.next) }
 
 fn bump(s: Store<GraphNode>, k: Key, valid: data_check(s, k) == true) → Store<GraphNode> { write(s, k, bumped(s.values(k.index))) }
 
@@ -62,7 +62,7 @@ theorem bump_follow(s: Store<GraphNode>, a, c: Key, i: Nat, vc: data_check(s, c)
 
 fn Shared(t: Store<GraphNode>, a, b: Key, i, j: Nat, v: GraphNode) → Sort { Pair<follow(t, a, i) == Some(v), follow(t, b, j) == Some(v)> }
 
-theorem bump_shared(s: Store<GraphNode>, a, b, c: Key, i, j: Nat, vc: data_check(s, c) == true, ea: edge(s, a, i) == Some(c), eb: edge(s, b, j) == Some(c), na: (a.index == c.index) → Empty, nb: (b.index == c.index) → Empty): Shared(bump(s, c, vc), a, b, i, j, bumped(s.values(c.index))) { MkPair(bump_follow(s, a, c, i, vc, ea, na), bump_follow(s, b, c, j, vc, eb, nb)) }
+theorem bump_shared(s: Store<GraphNode>, a, b, c: Key, i, j: Nat, vc: data_check(s, c) == true, ea: edge(s, a, i) == Some(c), eb: edge(s, b, j) == Some(c), na: (a.index == c.index) → Empty, nb: (b.index == c.index) → Empty): Shared(bump(s, c, vc), a, b, i, j, bumped(s.values(c.index))) { (bump_follow(s, a, c, i, vc, ea, na), bump_follow(s, b, c, j, vc, eb, nb)) }
 
 theorem bump_keeps(s: Store<GraphNode>, c, k: Key, vc: data_check(s, c) == true, valid: data_check(s, k) == true): data_check(bump(s, c, vc), k) == true { valid }
 

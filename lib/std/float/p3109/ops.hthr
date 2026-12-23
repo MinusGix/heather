@@ -323,7 +323,7 @@ theorem code_unsigned_of_nonneg(F: Format, r: Float(F)): float_NonNeg(F, r) → 
     match r {
         FFin(f) => |h: NonNeg(fval(F, f))| {
             let e = fq(F, f);
-            let z = MkDyadic(OfNat(0), e);
+            let z = Dyadic::mk(OfNat(0), e);
             code_unsigned_mant(f.neg, f.mag, dmant_le_of_le(OfNat(0), fsigned(F, f), e, dle_trans(z, dzero(), fdyadic(F, f), dle_of_same(z, dzero(), dzero_mant(e)), h)))
         },
         Inf(n, _) => |h: n == false| h,
@@ -345,7 +345,7 @@ struct P3109Projected(F: Format, L: P3109Layout(F), pick: XReal → Float(F), a:
 
 theorem p3109_projected(F: Format, L: P3109Layout(F), pick: XReal → Float(F), law: Pi(|x: XReal| DatumOf(F, L.s, pick(x))), a: XReal): P3109Projected(F, L, pick, a) {
     let d = code_datum_of(F, L.s, pick(a), law(a));
-    MkP3109Projected(d, p3109_decode_encode(F, L, pick(a), d))
+    P3109Projected::mk(d, p3109_decode_encode(F, L, pick(a), d))
 }
 
 theorem project_x_code_datum(F: Format, L: P3109Layout(F), rnd: Rnd, sat: Saturation, a: XReal): P3109Projected(F, L, project_x(F, L.s, L.hn, rnd, sat), a) = p3109_projected(F, L, project_x(F, L.s, L.hn, rnd, sat), project_x_datum(F, L.s, L.hn, rnd, sat), a);
@@ -417,7 +417,7 @@ theorem quot_choice(F: Format, P: Float(F) → Sort, t: Bool, a, b: Float(F)): (
     }
 }
 
-theorem quot_remainder_fine(F: Format, q, r: Nat, e: Int): quot_wide(F, MkDivMod(q, r)) == true → leb(1, r) == true → pos_part(shift_of(F, q, e)) == 0 {
+theorem quot_remainder_fine(F: Format, q, r: Nat, e: Int): quot_wide(F, DivMod::mk(q, r)) == true → leb(1, r) == true → pos_part(shift_of(F, q, e)) == 0 {
     match r {
         Zero => |h: true == true, bad: false == true| false_elim(impossible_ft(bad)),
         Succ(j) => |h: leb(pow_sq(2, fprec(F)), q) == true, st: true == true| quot_wide_fine(F, q, e, le_of_leb(pow_sq(2, fprec(F)), q, h)),
@@ -426,13 +426,13 @@ theorem quot_remainder_fine(F: Format, q, r: Nat, e: Int): quot_wide(F, MkDivMod
 
 theorem quot_divmod_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, c: Int, dm: DivMod): SignedBrackets(x, neg, quot(dm), c, leb(1, rem(dm))) → (leb(1, rem(dm)) == true → pos_part(shift_of(F, quot(dm), c)) == 0) → P(round_divmod(F, mode, neg, c, dm)) {
     match dm {
-        MkDivMod(q, r) => law(neg, q, c, leb(1, r))
+        DivMod::mk(q, r) => law(neg, q, c, leb(1, r))
     }
 }
 
 theorem quot_short_fine(F: Format, dm: DivMod, c: Int): quot_wide(F, dm) == true → leb(1, rem(dm)) == true → pos_part(shift_of(F, quot(dm), c)) == 0 {
     match dm {
-        MkDivMod(q, r) => quot_remainder_fine(F, q, r, c)
+        DivMod::mk(q, r) => quot_remainder_fine(F, q, r, c)
     }
 }
 
@@ -462,17 +462,17 @@ struct QuotientEvidence(F: Format, m: Mode, P: Float(F) → Sort, neg: Bool, n, 
     valid: P(round_quot(F, m, neg, n, d, e))
 }
 
-theorem round_quot_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, n, d: Nat, e, g: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g)): QuotientEvidence(F, mode, P, neg, n, d, e) = MkQuotientEvidence(by rw_then(quot_def(F, mode, neg, n, d, e), quot_at_correct(F, mode, x, P, law, neg, n, d, e, g, quot_shift(F, n, d), dp, h, by rw_then(-quot_grid_def(F, mode, neg, n, d, e), quot_grid_scaled(F, mode, x, P, law, neg, n, d, e, g, isub(qmin(F), OfNat(1)), dp, h, quot_grid_ready(F))))));
+theorem round_quot_correct(F: Format, mode: Mode, x: Rat, P: Float(F) → Sort, law: AtRule(F, mode, x, P), neg: Bool, n, d: Nat, e, g: Int, dp: 0 < d, h: SignedQuot(x, neg, n, d, e, g)): QuotientEvidence(F, mode, P, neg, n, d, e) = QuotientEvidence::mk(by rw_then(quot_def(F, mode, neg, n, d, e), quot_at_correct(F, mode, x, P, law, neg, n, d, e, g, quot_shift(F, n, d), dp, h, by rw_then(-quot_grid_def(F, mode, neg, n, d, e), quot_grid_scaled(F, mode, x, P, law, neg, n, d, e, g, isub(qmin(F), OfNat(1)), dp, h, quot_grid_ready(F))))));
 
-theorem quot_fraction(n, j: Nat): IsQuot(MkRat(OfNat(n), j), n, Succ(j), OfNat(0), OfNat(0)) {
-    let x = MkRat(OfNat(n), j);
+theorem quot_fraction(n, j: Nat): IsQuot(Rat::mk(OfNat(n), j), n, Succ(j), OfNat(0), OfNat(0)) {
+    let x = Rat::mk(OfNat(n), j);
     let d = OfNat(Succ(j));
     let y = ofInt(OfNat(n));
     let p = rmul(x, ofInt(d));
     same_trans(rmul(x, dnat_at(Succ(j), OfNat(0))), p, dnat_at(n, OfNat(0)), rmul_respects(x, x, dnat_at(Succ(j), OfNat(0)), ofInt(d), same_refl(x), drat_int(d)), same_trans(p, y, dnat_at(n, OfNat(0)), same_sym(y, p, same_scaled(y, p, d, Refl(), int_chain(mul_one(d), int_flip(one_mul(d))))), same_sym(dnat_at(n, OfNat(0)), y, drat_int(OfNat(n)))))
 }
 
-theorem quot_rat_parts(a: Int, j: Nat): SignedQuot(MkRat(a, j), ris_neg(MkRat(a, j)), natAbs(a), Succ(j), OfNat(0), OfNat(0)) {
+theorem quot_rat_parts(a: Int, j: Nat): SignedQuot(Rat::mk(a, j), ris_neg(Rat::mk(a, j)), natAbs(a), Succ(j), OfNat(0), OfNat(0)) {
     match a {
         OfNat(n) => quot_fraction(n, j),
         NegSucc(k) => quot_fraction(Succ(k), j)
@@ -481,7 +481,7 @@ theorem quot_rat_parts(a: Int, j: Nat): SignedQuot(MkRat(a, j), ris_neg(MkRat(a,
 
 theorem quot_rat(x: Rat): SignedQuot(x, ris_neg(x), natAbs(x.num), den(x), OfNat(0), OfNat(0)) {
     match x {
-        MkRat(a, j) => quot_rat_parts(a, j)
+        Rat::mk(a, j) => quot_rat_parts(a, j)
     }
 }
 
@@ -499,7 +499,7 @@ struct ArithmeticResult(F: Format, m: Mode, sat: Saturation, x: Rat) {
     certificate: ProjectedRat(F, m, sat, x)
 }
 
-theorem fproject_correct(F: Format, m: Mode, sat: Saturation, x: Rat): ArithmeticResult(F, m, sat, x) = MkArithmeticResult(round_rat_rule(F, m, x, ProjectedBy(F, m, sat, x), project_at_rule(F, m, sat, x)));
+theorem fproject_correct(F: Format, m: Mode, sat: Saturation, x: Rat): ArithmeticResult(F, m, sat, x) = ArithmeticResult::mk(round_rat_rule(F, m, x, ProjectedBy(F, m, sat, x), project_at_rule(F, m, sat, x)));
 
 theorem op_convert_projects(F: Format, hn: Truth(has_nan(F.specials)), m: Mode, sat: Saturation, G: Format, a: Finite(G)): ArithmeticResult(F, m, sat, fval(G, a)) = fproject_correct(F, m, sat, fval(G, a));
 

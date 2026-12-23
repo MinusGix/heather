@@ -25,7 +25,7 @@ fn main() {
         src.push_str(&format!("fn chain(s: D) -> s.f{prev} == s.f{prev} {{ {t}.f{k} }}"));
         if eta {
             let fields = (1..=k).map(|i| format!("s.f{i}")).collect::<Vec<_>>().join(",");
-            src.push_str(&format!(" theorem eta(s: D): s == MkD({fields}) = Refl();"));
+            src.push_str(&format!(" theorem eta(s: D): s == D::mk({fields}) = Refl();"));
         }
         let ast = parse_file(&src);
         assert!(ast.errors.is_empty());

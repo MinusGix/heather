@@ -65,7 +65,7 @@ namespace GeneralField {
         let first <- Field::vvvvGpr;
         let second <- Field::rmGpr;
         <- DecodeM::require((<- DecodeM::head).nd && bne(first, Gpr::rsp) && bne(second, Gpr::rsp));
-        DecodeM::pure(MkPair(first, second))
+        DecodeM::pure((first, second))
     }
 
     // `vvvv` holds the default flags value (dfv); its fifth bit and the mask hold the condition.
@@ -74,7 +74,7 @@ namespace GeneralField {
         <- DecodeM::consume(PrefixField::aaa);
         let v = BitVec::complement(Bits::ofNat(5, (<- Field::vvvvNumber)));
         let code = (8 * Bits::field(v, 4, 1)) + Bits::toNat((<- DecodeM::head).aaa);
-        let premise = Option::getD(List::lookup(code, [MkPair(10, SourceCond::always), MkPair(11, SourceCond::never)]), SourceCond::cond(Field::condOf(code)));
+        let premise = Option::getD(List::lookup(code, [(10, SourceCond::always), (11, SourceCond::never)]), SourceCond::cond(Field::condOf(code)));
         DecodeM::pure(Guard(cond = premise, of = Bits::bit(v, 3), sf = Bits::bit(v, 2), zf = Bits::bit(v, 1), cf = Bits::bit(v, 0)))
     }
 
@@ -102,7 +102,7 @@ namespace GeneralField {
         DecodeM::pure(if beq(sz, b8) { Size32Down::b8 } else if beq(sz, b16) { Size32Down::b16 } else { Size32Down::b32 })
     }
 
-    fn loadableSeg → DecodeM(LoadableSeg) { DecodeM::orInvalid(List::lookup(Head::regOf((<- DecodeM::modrm)), [MkPair(0, es), MkPair(2, ss), MkPair(3, ds), MkPair(4, fs), MkPair(5, gs)])) }
+    fn loadableSeg → DecodeM(LoadableSeg) { DecodeM::orInvalid(List::lookup(Head::regOf((<- DecodeM::modrm)), [(0, es), (2, ss), (3, ds), (4, fs), (5, gs)])) }
 
     fn segReg → DecodeM(Seg) { DecodeM::orInvalid(List::get_opt([Seg::es, Seg::cs, Seg::ss, Seg::ds, Seg::fs, Seg::gs], Head::regOf((<- DecodeM::modrm)))) }
 }

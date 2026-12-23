@@ -241,7 +241,7 @@ namespace VmxControl {
     fn checkedOnly → List<VmxControl> { [pasidTranslation, subPageWrites, tracePhysical, hlat, pagingVerification, seamWidth, apicTimer, pebsPhysical, reportBusyStack, seamTelemetry] }
 
     // The controls that must be on for a field of controls to count.
-    fn activators → List<Pair<Nat, List<VmxControl>>> { [MkPair(Vmcs::secondaryControls, [secondary]), MkPair(Vmcs::tertiaryControls, [tertiary]), MkPair(Vmcs::functionControls, [secondary, functions]), MkPair(Vmcs::secondaryExitControls, [secondaryExit])] }
+    fn activators → List<Pair<Nat, List<VmxControl>>> { [(Vmcs::secondaryControls, [secondary]), (Vmcs::tertiaryControls, [tertiary]), (Vmcs::functionControls, [secondary, functions]), (Vmcs::secondaryExitControls, [secondaryExit])] }
 }
 
 namespace Vmcs {

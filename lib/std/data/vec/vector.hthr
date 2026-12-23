@@ -5,7 +5,7 @@ fn has_length<A>(n: Nat, xs: List<A>) → Sort { len(xs) == n }
 
 fn Vector<A>(n: Nat) → Sort { Restricted<List<A>>(has_length<A>(n)) }
 
-fn vector_pack<A>(n: Nat, xs: List<A>, h: len(xs) == n) → Vector<A>(n) { MkRestricted(xs, MkSquash(h)) }
+fn vector_pack<A>(n: Nat, xs: List<A>, h: len(xs) == n) → Vector<A>(n) { Restricted::mk(xs, Squash::mk(h)) }
 
 fn vector_entries<A>(n: Nat, v: Vector<A>(n)) → List<A> { v.value }
 

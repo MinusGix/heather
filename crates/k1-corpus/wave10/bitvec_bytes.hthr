@@ -5,7 +5,7 @@ struct Bytes {
 }
 generate ext(Bytes);
 fn swap_bytes(w: Bytes) -> Bytes {
-    MkBytes(w.high, w.low)
+    Bytes::mk(w.high, w.low)
 }
 theorem bytes_equal(a, b: Bytes, l: a.low == b.low, h: a.high == b.high): a == b = Bytes::ext(a, b, l, h);
 theorem be_roundtrip(w: Bytes): swap_bytes(swap_bytes(w)) == w = bytes_equal(swap_bytes(swap_bytes(w)), w, Refl(), Refl());

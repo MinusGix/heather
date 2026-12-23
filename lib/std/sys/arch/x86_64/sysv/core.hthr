@@ -130,7 +130,7 @@ fn sysv_prefix(ns: List<SysvNarrow>) → List<BitVec(8)> { canonical_block_bytes
 
 // Separate register-width proofs keep each evaluation within the
 // default kernel reduction budget, including DIL and SIL with REX.
-fn SysvReg::Effect(r: SysvReg, w: SysvWidth, g: Gprs, flags: Flags) → Sort { execute_register(SysvReg::instruction(r, w), g, flags) == MkRegisterEffect(sysv_clear_arg(r, w, g), flags) }
+fn SysvReg::Effect(r: SysvReg, w: SysvWidth, g: Gprs, flags: Flags) → Sort { execute_register(SysvReg::instruction(r, w), g, flags) == RegisterEffect::mk(sysv_clear_arg(r, w, g), flags) }
 
 theorem sysv_arg0_ByteArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg0, ByteArg, g, flags) { Refl() }
 
@@ -170,4 +170,4 @@ theorem sysv_arg5_DwordArg(g: Gprs, flags: Flags): SysvReg::Effect(Arg5, DwordAr
 
 fn sysv_after<M>(ns: List<SysvNarrow>, bytes: List<BitVec(8)>, s: MachineState<M>) → MachineState<M> { s with { gprs = sysv_normalize(ns, s.gprs), rip = advance_rip(s.rip, len(bytes)) } }
 
-theorem sysv_effect<M>(ns: List<SysvNarrow>, s: MachineState<M>): And<(sysv_after(ns, sysv_prefix(ns), s).gprs.rsp == s.gprs.rsp), And<(sysv_after(ns, sysv_prefix(ns), s).flags == s.flags), (sysv_after(ns, sysv_prefix(ns), s).memory == s.memory)>> { MkAnd(sysv_normalize_rsp(ns, s.gprs), MkAnd(Refl(), Refl())) }
+theorem sysv_effect<M>(ns: List<SysvNarrow>, s: MachineState<M>): And<(sysv_after(ns, sysv_prefix(ns), s).gprs.rsp == s.gprs.rsp), And<(sysv_after(ns, sysv_prefix(ns), s).flags == s.flags), (sysv_after(ns, sysv_prefix(ns), s).memory == s.memory)>> { ⟨sysv_normalize_rsp(ns, s.gprs), Refl(), Refl()⟩ }

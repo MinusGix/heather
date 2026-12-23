@@ -17,7 +17,7 @@ namespace Native {
     fn joined(us, ps: List<Ty>) → Vals(us) → Vals(ps) → Vals(append(us, ps)) {
         match us {
             Nil => |_, w| w,
-            Cons(_, _) with (ih) => |v, w| MkPair(v.fst, ih(v.snd, w))
+            Cons(_, _) with (ih) => |v, w| (v.fst, ih(v.snd, w))
         }
     }
 
@@ -136,7 +136,7 @@ namespace Native {
 
     // For a program that is written out, `found` is `Refl()`. `needs` is `()` for
     // code that calls nothing, and otherwise pairs of `link`s, ended by `()`.
-    theorem link({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Program(), found: p(n.routine) == Some(n.code), needs: n.needs(p)): Linked(n, p) { MkLinkedCode(found, needs) }
+    theorem link({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Program(), found: p(n.routine) == Some(n.code), needs: n.needs(p)): Linked(n, p) { LinkedCode::mk(found, needs) }
 
     theorem runs({ A: Sort }, { f: A }, n: NativeCode(A, f), p: Program(), h: Linked(n, p)): Runs(n, p) { n.right(p, h.found, h.needs) }
 }

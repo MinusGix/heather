@@ -42,9 +42,9 @@ import x86::Syntax::Operand;
 
 namespace Cr4 {
     // Bits above 10 exist only with a feature.
-    fn optional → List<Pair<Nat, Feature>> { [MkPair(11, Feature::umip), MkPair(12, Feature::la57), MkPair(13, Feature::vmx), MkPair(14, Feature::smx), MkPair(16, Feature::fsgsbase), MkPair(17, Feature::pcid), MkPair(18, Feature::xsave), MkPair(19, Feature::keyLocker), MkPair(20, Feature::smep), MkPair(21, Feature::smap), MkPair(22, Feature::pku), MkPair(23, Feature::cetSs), MkPair(23, Feature::cetIbt), MkPair(24, Feature::pks), MkPair(25, Feature::uintr), MkPair(27, Feature::lass), MkPair(28, Feature::lam), MkPair(32, Feature::fred)] }
+    fn optional → List<Pair<Nat, Feature>> { [(11, Feature::umip), (12, Feature::la57), (13, Feature::vmx), (14, Feature::smx), (16, Feature::fsgsbase), (17, Feature::pcid), (18, Feature::xsave), (19, Feature::keyLocker), (20, Feature::smep), (21, Feature::smap), (22, Feature::pku), (23, Feature::cetSs), (23, Feature::cetIbt), (24, Feature::pks), (25, Feature::uintr), (27, Feature::lass), (28, Feature::lam), (32, Feature::fred)] }
 
-    fn implemented(c: CpuModel) → Bits(64) { bv(0x7FF, 64) | Bits::ofFlags(64, List::map(|x| MkPair(x.fst, true), List::filter(|x| CpuModel::has(c, x.snd), optional))) }
+    fn implemented(c: CpuModel) → Bits(64) { bv(0x7FF, 64) | Bits::ofFlags(64, List::map(|x| (x.fst, true), List::filter(|x| CpuModel::has(c, x.snd), optional))) }
 }
 
 namespace ControlReg {
@@ -191,7 +191,7 @@ namespace ControlReg {
         let pcide = r.cr4.pcide;
         let keep = pcide && Bits::msb(v);
         let x = Cr3::ofBits(v);
-        let address = v & (BitVec::complement(Bits::ofFlags(64, [MkPair(61, CpuModel::has(c, Feature::lam)), MkPair(62, CpuModel::has(c, Feature::lam)), MkPair(63, pcide)])));
+        let address = v & (BitVec::complement(Bits::ofFlags(64, [(61, CpuModel::has(c, Feature::lam)), (62, CpuModel::has(c, Feature::lam)), (63, pcide)])));
         let tooHigh = bne(address >> CpuModel::physBits(c), bv(0, 64));
         <- Fault::gpIf(bne(address >> 52, bv(0, 64)) || (tooHigh && (! CpuModel::hasQuirk(c, Quirk::unusedControlBitsLoose))));
         <- Fault::mayGpIf(tooHigh);

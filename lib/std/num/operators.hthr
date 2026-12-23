@@ -80,19 +80,19 @@ namespace Operator {
         put: (xs: C) → (i: I) → A → room(xs, i) → C,
     }
 
-    inst fn nat_add → Add<Nat> { MkAdd(λ x y => x + y) }
+    inst fn nat_add → Add<Nat> { Add::mk(λ x y => x + y) }
 
-    inst fn nat_sub → Sub<Nat> { MkSub(λ x y => x - y) }
+    inst fn nat_sub → Sub<Nat> { Sub::mk(λ x y => x - y) }
 
-    inst fn nat_mul → Mul<Nat> { MkMul(λ x y => x * y) }
+    inst fn nat_mul → Mul<Nat> { Mul::mk(λ x y => x * y) }
 
-    inst fn nat_div → Div<Nat> { MkDiv(λ x y => x / y) }
+    inst fn nat_div → Div<Nat> { Div::mk(λ x y => x / y) }
 
-    inst fn nat_rem → Rem<Nat> { MkRem(λ x y => x % y) }
+    inst fn nat_rem → Rem<Nat> { Rem::mk(λ x y => x % y) }
 
-    inst fn nat_order → Order<Nat> { MkOrder(λ x y => x < y, λ x y => x <= y) }
+    inst fn nat_order → Order<Nat> { Order::mk(λ x y => x < y, λ x y => x <= y) }
 
-    inst fn nat_literal → Literal<Nat> { MkLiteral(None, λ x => x) }
+    inst fn nat_literal → Literal<Nat> { Literal::mk(None, λ x => x) }
 
-    inst fn nat_position → Position<Nat> { MkPosition(λ x => x) }
+    inst fn nat_position → Position<Nat> { Position::mk(λ x => x) }
 }

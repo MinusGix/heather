@@ -44,4 +44,4 @@ theorem e2m1_negative_zero(): float_neg(e2m1(), round_exact(e2m1(), NearestEven,
 
 theorem e2m1_sum(): e2m1_value(fadd(e2m1(), min_subnormal(e2m1()), min_subnormal(e2m1()), NearestEven), rone()) == true = Refl();
 
-theorem dyadic_negative_floor(): same_bool(drat(dfloor_rat(MkRat(NegSucc(0), 2), 2)), MkRat(NegSucc(0), 1)) == true = Refl();
+theorem dyadic_negative_floor(): same_bool(drat(dfloor_rat(Rat::mk(NegSucc(0), 2), 2)), Rat::mk(NegSucc(0), 1)) == true = Refl();

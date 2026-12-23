@@ -142,7 +142,7 @@ fn two_args(xs: List<Nat>) → Option<Pair<Nat, Nat>> {
         Nil => None,
         Cons(a, t) => match one_arg(t) {
             None => None,
-            Some(b) => Some(MkPair(a, b)),
+            Some(b) => Some((a, b)),
         },
     }
 }
@@ -164,7 +164,7 @@ struct Interned {
     id: Nat
 }
 
-fn empty_atoms() → AtomTable { MkAtomTable(Nil, Nil, 0) }
+fn empty_atoms() → AtomTable { AtomTable::mk(Nil, Nil, 0) }
 
 fn atom_index_of(xs: List<Nat>, x: Nat) → Option<Nat> {
     match xs {
@@ -181,8 +181,8 @@ fn atom_index_of(xs: List<Nat>, x: Nat) → Option<Nat> {
 
 fn intern_at(t: AtomTable, s: SnapInfo, i: Nat, index: Option<Nat>) → Interned {
     match index {
-        Some(k) => MkInterned(t, k),
-        None => MkInterned(MkAtomTable(tactic_append(t.nodes, [i]), tactic_append(t.handles, [handle_of(s, i)]), Succ(t.count)), t.count),
+        Some(k) => Interned::mk(t, k),
+        None => Interned::mk(AtomTable::mk(tactic_append(t.nodes, [i]), tactic_append(t.handles, [handle_of(s, i)]), Succ(t.count)), t.count),
     }
 }
 
@@ -201,7 +201,7 @@ theorem index_head(i: Nat, t: List<Nat>): atom_index_of(Cons(i, t), i) == Some(0
 theorem first_atom(s: SnapInfo, i: Nat): intern(empty_atoms(), s, i).id == 0 = Refl();
 
 theorem repeated_atom(s: SnapInfo, i: Nat): intern(intern(empty_atoms(), s, i).table, s, i).id == 0 {
-    let t := MkAtomTable([i], [handle_of(s, i)], 1);
+    let t := AtomTable::mk([i], [handle_of(s, i)], 1);
     cong(|o: Option<Nat>| intern_at(t, s, i, o).id, atom_index_of([i], i), Some(0), index_head(i, Nil))
 }
 
@@ -229,7 +229,7 @@ fn kit_refs(lookup: NatMap<Nat>, cons, nil, rfl: Nat, triv: Option<Nat>) → Opt
                 None => None,
                 Some(r) => match triv {
                     None => None,
-                    Some(t) => Some(MkKitRefs(c, n, r, t)),
+                    Some(t) => Some(KitRefs::mk(c, n, r, t)),
                 },
             },
         },

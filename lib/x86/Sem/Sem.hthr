@@ -32,25 +32,25 @@ record Env {
 fn Sem(α: Sort) → Sort { Env → Regs → Prog<Pair<α, Regs>> }
 
 namespace Sem {
-    fn pure<α>(a: α) → Sem(α) { |_, r| Prog::ret(MkPair(a, r)) }
+    fn pure<α>(a: α) → Sem(α) { |_, r| Prog::ret((a, r)) }
 
     fn bind<α, β>(m: Sem(α), f: α → Sem(β)) → Sem(β) { |c, r| Prog::bind(m(c, r), |x| f(x.fst, c, x.snd)) }
 
     fn run(m: Sem(Unit), c: CpuModel, r: Regs) → Prog<Regs> { Prog::bind(m(Env(cpu = c, start = r), r), |x| Prog::ret(x.snd)) }
 
-    fn lift<α>(t: Prog<α>) → Sem(α) { |_, r| Prog::bind(t, |a| Prog::ret(MkPair(a, r))) }
+    fn lift<α>(t: Prog<α>) → Sem(α) { |_, r| Prog::bind(t, |a| Prog::ret((a, r))) }
 
-    fn cpu → Sem(CpuModel) { |c, r| Prog::ret(MkPair(c.cpu, r)) }
+    fn cpu → Sem(CpuModel) { |c, r| Prog::ret((c.cpu, r)) }
 
-    fn startRegs → Sem(Regs) { |c, r| Prog::ret(MkPair(c.start, r)) }
+    fn startRegs → Sem(Regs) { |c, r| Prog::ret((c.start, r)) }
 
-    fn regs → Sem(Regs) { |_, r| Prog::ret(MkPair(r, r)) }
+    fn regs → Sem(Regs) { |_, r| Prog::ret((r, r)) }
 
-    fn modifyRegs(f: Regs → Regs) → Sem(Unit) { |_, r| Prog::ret(MkPair((), f(r))) }
+    fn modifyRegs(f: Regs → Regs) → Sem(Unit) { |_, r| Prog::ret(((), f(r))) }
 
     // The tree of a computation on the current registers. Its changes to the working copy are
     // dropped; a `persist` inside still changes the saved copy.
-    fn detach<α>(m: Sem(α)) → Sem(Prog<α>) { |c, r| Prog::ret(MkPair(Prog::bind(m(c, r), |x| Prog::ret(x.fst)), r)) }
+    fn detach<α>(m: Sem(α)) → Sem(Prog<α>) { |c, r| Prog::ret((Prog::bind(m(c, r), |x| Prog::ret(x.fst)), r)) }
 
     // Run `m` on a copy of the working registers, and drop its changes to them.
     fn scratch<α>(m: Sem(α)) → Sem(α) { lift((<- detach(m))) }
@@ -124,7 +124,7 @@ namespace Sem {
 
     // Run `m`. If it faults, drop its register changes and run the handler.
     fn onFault<α>(m: Sem(α), handler: Exception → Sem(α)) → Sem(α) {
-        match (<- attempt(α = Pair<α, Regs>, { pure(MkPair((<- m), (<- regs))) })) {
+        match (<- attempt(α = Pair<α, Regs>, { pure(((<- m), (<- regs))) })) {
             inl(e) => handler(e),
             inr(x) => {
                 <- modifyRegs(|_| x.snd);

@@ -57,7 +57,7 @@ precedence. Projects with their own logical connectives pay no extra slots.
 `cutsat(bound, ...)` checks intermediate Nat bounds before the goal.
 Signed `iLe` uses cross sums or the imported constructor case definition.
 Equalities under matching `OfNat` or `NegSucc` constructors lift Nat proofs.
-For `rSame` on like-signed `MkRat` fractions the ring producer checks the
+For `rSame` on like-signed `Rat::mk` fractions the ring producer checks the
 cross products. Every candidate is checked against the original goal.
 
 Telescope export iterates over the domains. Closed declarations still have

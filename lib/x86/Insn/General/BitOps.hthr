@@ -44,7 +44,7 @@ namespace BitOps {
     fn bitAddress(size: Size, k: Bits(64), a: Address) → Sem(Pair<Size, Address>) {
         let accessed = if (<- Sem::shows(Choice::bitTestByteAccess)) { Size::b8 } else { size };
         let bytes = Bits::sshiftRight(k, 3) & BitVec::neg(Bits::ofNat(64, Size::bytes(accessed)));
-        Sem::pure(MkPair(accessed, a with { disp = a.disp + bytes }))
+        Sem::pure((accessed, a with { disp = a.disp + bytes }))
     }
 
     fn readBit({ size: Size }, k: Bits(64), y: RegMem(size)) → Sem(Bool) {

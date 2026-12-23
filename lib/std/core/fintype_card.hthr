@@ -60,7 +60,7 @@ theorem keep_tail<A>(x, y: A, t: List<A>, e: x == y, a: A, m: Mem(a, Cons(y, t))
 }
 
 theorem skip_removal<A>(x, y: A, t: List<A>, w: Removal<A>(x, t)): Removal<A>(x, Cons(y, t)) {
-    MkRemoval(Cons(y, w.rest), Cons(y, w.pre), w.post, cong(Cons<A>(y), t, append(w.pre, Cons(x, w.post)), w.before), cong(Cons<A>(y), w.rest, append(w.pre, w.post), w.after), next_eq(w.size), |a: A, m: Mem(a, Cons(y, t)), ne: (a == x) → Empty| match m {
+    Removal::mk(Cons(y, w.rest), Cons(y, w.pre), w.post, cong(Cons<A>(y), t, append(w.pre, Cons(x, w.post)), w.before), cong(Cons<A>(y), w.rest, append(w.pre, w.post), w.after), next_eq(w.size), |a: A, m: Mem(a, Cons(y, t)), ne: (a == x) → Empty| match m {
         Inl(p) => Inl<a == y, Mem(a, w.rest)>(p),
         Inr(k) => mem_cons(a, y, w.rest, w.keep(a, k, ne)),
     })
@@ -70,7 +70,7 @@ theorem remove_member<A>(x: A, ys: List<A>): Mem(x, ys) → Removal<A>(x, ys) {
     match ys {
         Nil => |m: Empty| false_elim(m),
         Cons(y, t) with (ih) => |m: Mem(x, Cons(y, t))| match m {
-            Inl(e) => MkRemoval(t, Nil, t, cong_cons(y, x, t, t, sym(x, y, e), Refl()), Refl(), Refl(), keep_tail(x, y, t, e)),
+            Inl(e) => Removal::mk(t, Nil, t, cong_cons(y, x, t, t, sym(x, y, e), Refl()), Refl(), Refl(), keep_tail(x, y, t, e)),
             Inr(k) => skip_removal(x, y, t, ih(k)),
         },
     }
@@ -123,7 +123,7 @@ theorem perm_of_size<A>(xs, ys: List<A>): NoDup(xs) → Included(xs, ys) → len
         Nil => |d: Unit, s: Included(Nil, ys)| empty_size(ys),
         Cons(x, t) with (ih) => |d: NoDup(Cons(x, t)), s: Included(Cons(x, t), ys), e: Succ(len(t)) == len(ys)| {
             let w = remove_member(x, ys, s(x, mem_head(x, t)));
-            MkExists(w, ih(w.rest, d.snd, tail_included(x, t, ys, d.fst, s, w), size_drop(len(t), len(ys), len(w.rest), e, w.size)))
+            ⟨w, ih(w.rest, d.snd, tail_included(x, t, ys, d.fst, s, w), size_drop(len(t), len(ys), len(w.rest), e, w.size))⟩
         },
     }
 }

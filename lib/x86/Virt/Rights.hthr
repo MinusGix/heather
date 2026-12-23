@@ -25,9 +25,9 @@ namespace Segment {
 namespace Virt {
     fn kindBits(x: SegmentKind) → List<Pair<Nat, Bool>> {
         match x {
-            unusable => [MkPair(7, false)],
-            codeSegment(size, readable, conforming) => [MkPair(1, readable), MkPair(2, conforming), MkPair(3, true), MkPair(4, true), MkPair(7, true), MkPair(13, beq(size, CodeSize::code64) || beq(size, CodeSize::reserved)), MkPair(14, beq(size, CodeSize::code32) || beq(size, CodeSize::reserved))],
-            dataSegment(big, writable, down) => [MkPair(1, writable), MkPair(2, down), MkPair(3, false), MkPair(4, true), MkPair(7, true), MkPair(14, big)]
+            unusable => [(7, false)],
+            codeSegment(size, readable, conforming) => [(1, readable), (2, conforming), (3, true), (4, true), (7, true), (13, beq(size, CodeSize::code64) || beq(size, CodeSize::reserved)), (14, beq(size, CodeSize::code32) || beq(size, CodeSize::reserved))],
+            dataSegment(big, writable, down) => [(1, writable), (2, down), (3, false), (4, true), (7, true), (14, big)]
         }
     }
 

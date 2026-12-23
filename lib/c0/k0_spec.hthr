@@ -216,7 +216,7 @@ struct K0Decl {
     body: Option<K0Expr>
 }
 
-theorem rebuild(d: K0Decl): d == MkK0Decl(d.ty, d.body) { Refl() }
+theorem rebuild(d: K0Decl): d == K0Decl::mk(d.ty, d.body) { Refl() }
 
 fn K0Ctx → Sort { List<K0Expr> }
 

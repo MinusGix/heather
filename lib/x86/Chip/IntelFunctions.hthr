@@ -139,9 +139,9 @@ namespace IntelFunctions {
     }
 
     fn sinCos(series: Ratio → List<Ratio> → Ratio, x: Ratio) → Pair<Ratio, Ratio> {
-        if Ratio::below(x, 68) { MkPair(x, Ratio::plus(1, 0)) } else if Ratio::below(x, 2) {
+        if Ratio::below(x, 68) { (x, Ratio::plus(1, 0)) } else if Ratio::below(x, 2) {
             let z = Ratio::mulLong(x, x);
-            MkPair(Ratio::add(x, Ratio::mulLong(x, Ratio::short(series(z, sinTerms)))), Ratio::add(Ratio::plus(1, 0), Ratio::long(series(z, cosTerms))))
+            (Ratio::add(x, Ratio::mulLong(x, Ratio::short(series(z, sinTerms)))), Ratio::add(Ratio::plus(1, 0), Ratio::long(series(z, cosTerms))))
         } else {
             let sine = Ratio::stored(Ratio::mul(Ratio::centre(x, 2), taylor(2, Ratio::centre(x, 2))));
             {
@@ -156,7 +156,7 @@ namespace IntelFunctions {
                                 let q = Ratio::short(whole(z, cosRest));
                                 {
                                     let moved: Ratio → Ratio → Ratio = |a, b| Ratio::add(a, Ratio::addLong(Ratio::mulLong(a, q), Ratio::mulLong(b, p)));
-                                    MkPair(moved(sine, cosine), moved(cosine, Ratio::flip(true, sine)))
+                                    (moved(sine, cosine), moved(cosine, Ratio::flip(true, sine)))
                                 }
                             }
                         }
@@ -168,7 +168,7 @@ namespace IntelFunctions {
 
     fn tanParts(x: Ratio) → Pair<Ratio, Ratio> {
         let parts = sinCos(whole, x);
-        MkPair(Ratio::long(parts.fst), Ratio::long(parts.snd))
+        (Ratio::long(parts.fst), Ratio::long(parts.snd))
     }
 
     fn arctanNear(terms: List<Ratio>, oddHalf: Ratio → List<Ratio> → Ratio, u: Ratio) → Ratio {

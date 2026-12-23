@@ -47,7 +47,7 @@ namespace FloatException {
 }
 
 namespace FloatExceptions {
-    fn toBits(s: FloatExceptions) → Bits(6) { Bits::ofFlags(6, List::map(|p| MkPair(p.snd, Table::get(s, p.fst)), FloatException::positions)) }
+    fn toBits(s: FloatExceptions) → Bits(6) { Bits::ofFlags(6, List::map(|p| (p.snd, Table::get(s, p.fst)), FloatException::positions)) }
 
     fn ofBits(x: Bits(6)) → FloatExceptions { List::foldl(|s, p| Table::set(s, p.fst, Bits::bit(x, p.snd)), Table::const_(false), FloatException::positions) }
 
@@ -101,7 +101,7 @@ record Mxcsr {
 
 namespace Mxcsr {
     fn toBits(m: Mxcsr) → Bits(32) {
-        let switches = Bits::ofFlags(32, [MkPair(6, m.denormalsAreZero), MkPair(15, m.flushToZero), MkPair(17, m.allowsMisaligned)]);
+        let switches = Bits::ofFlags(32, [(6, m.denormalsAreZero), (15, m.flushToZero), (17, m.allowsMisaligned)]);
         Bits::splice(Bits::splice(Bits::splice(switches, 0, FloatExceptions::toBits(m.raised)), 7, FloatExceptions::toBits(m.masked)), 13, RoundMode::toBits(m.mode))
     }
 
