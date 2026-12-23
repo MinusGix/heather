@@ -935,10 +935,11 @@ impl Arena {
     // the loop above, since a number can have thousands of them.
     fn compare_heads(&mut self, module: &Module, a: ExprId, b: ExprId, start: usize, d: usize, defer: bool) -> Result<Option<(ExprId, ExprId)>> {
         self.tick(d)?;
+        // As written, which is what a hole takes below.
+        let original = (a,b);
         let (a, wait_a) = self.settle(module, a, d)?;
         let (b, wait_b) = self.settle(module, b, d)?;
         if self.alike(a, b)? { return Ok(None) }
-        let original = (a,b);
         // The other side may be the function that the instance will name, so
         // don't unfold it before the instance is found.
         let differ = |x: Node, y: Node| !matches!((x, y), (Global(i, _), Global(j, _)) if i == j);
