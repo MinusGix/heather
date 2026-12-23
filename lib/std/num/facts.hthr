@@ -37,6 +37,9 @@ namespace Nat {
 }
 
 register omega Nat::div_known;
+
 register omega Nat::mod_known;
+
 register omega Nat::min_known;
+
 register omega Nat::max_known;
