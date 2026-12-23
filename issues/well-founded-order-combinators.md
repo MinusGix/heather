@@ -1,41 +1,47 @@
 ---
-title: "Well-founded orders as a library: measures, lexicographic products, the multiset order"
+title: Recursion on a pair or another well-founded order
 status: open
-labels: [stdlib,mathematics,order,termination]
+labels: [stdlib, mathematics, order, termination, lost-in-cutover]
 area: mathematics
 milestone: [math-order-fixpoints]
 created: 2026-11-10
-updated: 2026-12-02
+updated: 2026-12-23
 ---
 
-Area 2 of the 2026-11-10 ranking.
+Some functions get smaller in a way that no single number shows. Today
+`decreases` takes one `Nat`:
 
-`Acc` is defined inside `lib/std/relation/transition.hthr` for the
-simulation diagrams. `decreases` clauses rebuild their orders per
-function ([[termination-measures]], [[measure-inference]]).
+```heather
+fn ack(m, n: Nat) → Nat decreases (m, n) { … }
+```
 
-## Scope
+```
+error: decreases measure must have type Nat: type mismatch
+```
 
-- `Acc` and well-foundedness in `lib/std/relation`, with induction and
-  recursion principles, moved out of `transition.hthr`.
-- Combinators, each with its well-foundedness proved once: inverse image
-  along a measure, lexicographic product, sum, the transitive closure,
-  and the Dershowitz–Manna multiset order over
-  [[finite-maps-and-multisets]].
-- `Nat`'s `<` and the structural order of a `Wf` inductive as instances.
+The old checker accepted a tuple of numbers here, compared from left to right,
+and also guessed simple measures by itself. Work lists, rewriting systems and
+algorithms on graphs often need such an order, or one on multisets.
+
+The library has the theory. `lib/std/core/relation/transition.hthr` defines
+`Acc` and `WellFounded` with `Acc::lex`, `WellFounded::lex`,
+`WellFounded::plus`, `WellFounded::star_compose` and `WellFounded::nat_pred`.
+It sits inside the file about simulation diagrams, and `decreases` can't use it.
+
+## What is needed
+
+- `decreases (a, b)` for numbers compared from left to right.
+- `Acc`, `WellFounded` and their recursion principle in a file of their own.
+- The order given by a measure into an ordered type, the order on a sum, and
+  the multiset order of Dershowitz and Manna (over the bags of
+  [[finite-maps-and-multisets]]), each proved well-founded once.
+- A way for `decreases` to take such an order.
 
 ## Done when
 
-`transition.hthr` imports `Acc` instead of defining it, and one
-`decreases` clause that today spells a lexicographic pair by hand cites
-the combinator.
+`ack` above is accepted, and one function on a work list cites a library order.
 
-## What it assumes from elsewhere
+Old parts to reuse: `git show legacy-final-2026-12:issues/lexicographic-measures.md`
+and `issues/measure-inference.md` describe how the tuple and the search were done.
 
-- **[[termination-measures]]** owns how `decreases` is elaborated.
-  Assumed here: only that it can accept a library well-founded relation.
-
-## Log
-
-- 2026-12-02: [[measure-inference]] (2026-12-02) infers single, distance and sum measures but no lexicographic one: `decreases` takes one `Nat`. A `decreases` over a lexicographic order from this library is what would let the search add `(a, b)` candidates (Ackermann's shape).
-- 2026-12-02: Lexicographic `Nat` tuples are now a `decreases` form of their own ([[lexicographic-measures]], design §9), lowered as nested bounds rather than through a library order. A general well-founded order (multisets, an order on a user type) would still go through this issue.
+The text before the move to K1: `git show legacy-final-2026-12:issues/well-founded-order-combinators.md`.

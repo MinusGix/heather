@@ -1,36 +1,43 @@
 ---
-title: Prove exp's series boxes narrow, so the Option search over them ends
+title: Round exp and log with a search that is proved to end
 status: open
-labels: [mathematics,reals,float]
+labels: [mathematics, reals, float, lost-in-cutover]
 area: mathematics
 milestone: [float-transcendental]
 created: 2026-10-31
-updated: 2026-10-31
+updated: 2026-12-23
 ---
 
-`Float::exp_total` (lib/std/num/float/transcendental.hthr) rounds exp with
-no `Option`. It searches over `CReal::enclosed(exp_rat(x))`, the real's own
-boxes `x.seq(n) ± 2^-n`, because those have a narrowing proof
-(`CReal::enclosed_narrows`). `Float::exp` and the probes' `refl` values
-search over the series boxes `CReal::exp_box` (`Series::enclose_auto`),
-and nothing proves those narrow. So the gap alone does not show that
-`Float::exp`'s `None` never happens with enough tries.
+`float_exp` and `float_log` (`lib/std/float/elementary/transcendental.hthr`) return an
+`Option`: they enclose the real value more and more tightly until only one float is left,
+and give up after a number of tries. A caller wants the plain function, with a proof that
+the search ends and that the result is correctly rounded. Today there is neither.
 
-Scope:
+## What the previous library had for `exp`
 
-- `Series::enclose_auto(p)` is narrower than `2^-k` once `p` is past some
-  bound in `k`. Through `Enclosed::narrows_of`, that gives
-  `CReal::exp_box(a).Narrows(n, p, 16)`. The box is `settle`'s result. Its
-  width is the term box's tail plus the sum box's own width, and both shrink
-  with the precision `p` and the term count. This is interval width theory
-  that `interval.hthr` does not have yet: the width of `add`, `mul` and
-  `Dyadic::down`/`up` at precision `p`.
-- Then `Format::exp_fin_ends`: some try count makes `exp_fin` return
-  `Some`, by `round_real_ends` with `exp_off_grid`. A total exp over the
-  cheaper boxes could then replace the `CReal::enclosed` one.
-- Measure what evaluating `Float::exp_total` by `refl` costs. Its try count
-  is computed through the proofs (the Padé index for the format's `d`, the
-  Archimedean bound on the distance), and nothing has run it.
+- **The result is right:** `Float::exp_correct`, `Float::log_correct`. Today only the
+  step for `exp` at a finite argument is there (`exp_fin_box`).
+- **The gap:** `Format::exp_off_grid`. `exp` of a float other than 0 stays a computable
+  distance away from every number where the rounding changes. The proof goes through
+  Padé approximants of `exp` (`CReal::exp_apart_lattice`).
+- **The search ends:** `CReal::enclosed_narrows`, `Format::round_real_ends`, and
+  `Float::exp_total`, a function with no `Option`, with `exp_total_correct`.
 
-## What it assumes from elsewhere
-- **[[exp-log-grid-gap]]** (closed) gives the gap: `Format::exp_off_grid`.
+Old files: `git show legacy-final-2026-12:lib/std/num/float/pade.hthr`,
+`round_real.hthr` and `transcendental.hthr` in the same folder. `lib/std/float/pade.hthr`
+has part of the first one. The closed [[exp-log-grid-gap]] tells how it was found.
+
+## Never written
+
+- **The same for `log`.** For a boundary `g ≠ 0`, `exp(g)` stays a fixed distance from
+  every float `q`. If `log q` were within `ε` of `g`, then `q = exp(log q)` would be
+  within `exp(|g| + 1)·ε` of `exp(g)`. So the gap for `log` follows from the gap for
+  `exp`, `exp(log q) ≈ q` and the growth of `exp` ([[real-functions-and-derivatives]]).
+  `g = 0` is `q = 1`, which is answered before the search. flean's `LogTermination.lean`
+  does it this way. One distance per point is enough, not one for the whole grid.
+- **The cheap boxes narrow too.** `exp_total` searched over the slower boxes
+  `x.at(n) ± 2^-n`. `exp_box` sums the series in dyadics, and nobody has proved that its
+  width goes to zero. That takes the width of `interval_add`, `interval_mul` and of
+  rounding at precision `p`.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/exp-box-narrowing.md`.

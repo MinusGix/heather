@@ -1,10 +1,10 @@
 ---
 title: Lift subtype operations and compare evidence policies
-status: open
+status: closed
 labels: [stdlib,subtypes,proofs,transfer,design]
 area: mathematics
 created: 2026-09-04
-updated: 2026-09-05
+updated: 2026-12-23
 ---
 
 Make closure under an operation sufficient input to generate the corresponding
@@ -100,3 +100,4 @@ This probe does not settle all subtype evidence policies.
 - 2026-09-05: Started [[positive-subtype-manual-round]]: an explicit positive-natural record, closure proof, and inherited semigroup laws provide the first checked customer. This manual round uses relevant evidence and value-based comparison; wrapper generation and the broader evidence-policy comparison remain here.
 - 2026-09-05: The first explicit customer is complete in [[positive-subtype-manual-round]]: positive addition and semigroup laws check, with resumable closure goals and value-based comparison. Automatic result construction, heterogeneous/general transfer, evidence-policy comparisons, and cost measurements remain open here.
 - 2026-09-05: Added docs/showcase/witness_subtype.hthr and docs/showcase/witness-subtype-round.md: a relevant upper-bound witness computes through binary lifting; addition respects value equality, while a checked counterexample rules out a bound-reading observer under that relation. Evidence-policy comparisons and general dependent transport remain open.
+- 2026-12-23: Closed: merged into [[relational-transfer-core]]. Lifting operations to subtypes is one item of the target

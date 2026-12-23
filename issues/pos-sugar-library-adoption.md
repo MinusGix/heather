@@ -1,10 +1,10 @@
 ---
 title: Adopt Pos<Nat> on the library's 0 < d parameters
-status: open
+status: closed
 labels: [stdlib,ergonomics]
 area: mathematics
 created: 2026-10-13
-updated: 2026-10-13
+updated: 2026-12-23
 ---
 
 Adopt the `Pos<A>` binder sugar ([[pos-binder-sugar]]) on the library's
@@ -43,3 +43,4 @@ suite.
   `n: Nat, nonzero: 0 < n` binders, held back while the native triples work
   rewrites that file; migrate them once it lands.
 - 2026-11-05: gardener: cites a file it shares with [[native-proven-formatting-api]] (`lib/elf64_format_width.hthr`); [[positive-refinement-type]] (`docs/library/positivity-evidence-design.md`); [[positivity-evidence]] (`docs/library/positivity-evidence-design.md`).
+- 2026-12-23: Closed: merged into [[positivity-evidence]]. Adopting the sugar in the library is the last step of the one issue on positive arguments

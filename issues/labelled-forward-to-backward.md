@@ -1,42 +1,40 @@
 ---
-title: Prove forward-to-backward for trace diagrams (determinate target, receptive source)
+title: Turn a forward simulation into a backward one, for whole runs
 status: open
 labels: [relation,semantics]
 area: mathematics
 milestone: [hih-passes]
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-23
 ---
 
-`lib/std/relation/labelled_transition.hthr` has trace-keeping simulation
-diagrams, `Determinate` (up to a state relation and event agreement) and
-`Receptive`, and the step-level backward lemmas
-(`TraceStarDiagram::backward_silent`, `backward_event`). The step lemmas
-take the source's event as agreeing with the target's. What a compiler
-correctness theorem wants is CompCert's global result: a forward diagram
-from a receptive source into a determinate target gives a backward
-simulation, so every behaviour of the target is one of the source.
+A compiler is usually proved step by step in the easy direction: each step of
+the source is matched by steps of the target. What a user wants is the other
+direction: everything the compiled program does, the source allows. CompCert
+gets the second from the first once and for all, when the target has only one
+way to go on and the source accepts any answer of the outside world.
 
-## Scope
+`lib/std/core/relation/labelled.hthr` has the parts: runs with a trace
+(`StarT`), `Determinate`, `Receptive`, `TraceStarDiagram`, and the lemmas for
+one step (`TraceStarDiagram::backward_silent`, `backward_event`). The theorem
+about whole runs is not written.
 
-- The backward simulation relation CompCert builds (its `bsim` from
-  `fsim` in `Smallstep`): match a target state to the source states the
-  forward diagram reaches it from, indexed by the remaining stutters.
-- Receptiveness supplies the source step with the target's event when the
-  environment answered otherwise; events here are single labels (an
-  `Option<E>`), so CompCert's `single_events` side condition holds by
-  construction.
-- Behaviours: terminating runs (a final predicate) and divergence
-  (`Forever` at `Silent`), with `transition.hthr`'s well-founded stutter
-  order.
+## What is needed
+
+- The backward relation, as in CompCert's `Smallstep`: a target state is
+  matched to the source states from which the forward diagram reaches it,
+  with the number of silent steps that remain.
+- The result for runs that end (with a predicate for final states) and for
+  runs that go on forever (`Forever` in `transition.hthr`).
+- Events here are single labels (`Option<E>`), so CompCert's side condition
+  `single_events` holds by construction.
 
 ## Done when
 
 A theorem turns a `TraceStarDiagram` with a receptive source, a determinate
-target and a well-founded `lt` into "every terminating or diverging trace
-of the target from a matched state is the source's".
+target and a well-founded order into: every finished or endless trace of the
+target from a matched state is a trace of the source. A likely first user is
+the step from compiled code to the x86 model (`docs/native/compiler-design.md`,
+part D and the calls it lists as "not built").
 
-## What it assumes from elsewhere
-
-- **[[labelled-transition-systems]]** owns the labelled kit and its
-  determinacy and receptiveness definitions.
+The text before the move to K1: `git show legacy-final-2026-12:issues/labelled-forward-to-backward.md`.

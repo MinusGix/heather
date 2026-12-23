@@ -1,10 +1,10 @@
 ---
 title: Info tree: spell records on demand, not all at harvest
-status: open
+status: closed
 labels: [editor,performance,wasm]
 area: language
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-23
 ---
 
 The info tree ([[web-infoview-goals-at-cursor]],
@@ -41,3 +41,8 @@ for the same reason.
   type and the context's names would hit for them.
 
 Done when the tree's overhead on a proof-heavy module is in the noise.
+
+## Log
+
+- 2026-12-23: Closed: merged into [[lsp-from-the-meta-layer]]. The cost of printing goals is one line in the editor issue
+- 2026-12-23: Closed: merged into [[lsp-from-the-meta-layer]]. The cost of printing goals is a line in the editor issue

@@ -1,31 +1,54 @@
 ---
-title: Separate Cauchy, conditional, and order completeness
+title: Make the reals an instance of the algebra and completeness classes
 status: open
-labels: [stdlib,mathematics,reals,analysis,design]
+labels: [stdlib, mathematics, reals, analysis, design, lost-in-cutover]
 area: mathematics
 milestone: [math-reals]
 created: 2026-09-02
-updated: 2026-11-06
+updated: 2026-12-23
 ---
 
-Design completeness capabilities only after writing their quantified data
-precisely. Compare regular/Cauchy completeness with explicit moduli,
-sequential completeness, least-upper-bound or conditional completeness, and
-located/order completeness. Record exactly where countable choice,
-extensionality, or classical principles relate them.
+Someone who proves something about real numbers wants to write `x + y < z`, use
+`ring` and `linarith`, and cite the calculus library. None of that works at `CReal`
+today, though the calculus itself is there for every ordered field:
 
-These should be orthogonal capabilities over ordered-field-like structures,
-not one oversized `CompleteReal` class. Each proposed class needs a theorem
-that consumes it and one presentation expected not to inhabit it
-constructively.
+```
+import std::num::creal;
+theorem t(x, y: CReal): x + y ≈ y + x { by ring }
+// error: `+` has no meaning on `CReal`. Give it one with an instance of `Operator::Add` …
+```
 
-## What it assumes from elsewhere
+`CReal` (`lib/std/num/creal.hthr`) has its operations and laws only as separate
+functions and theorems: `cadd`, `cmul`, `cinv`, `csqrt`, `csame_trans`, `cLt`. It is an
+instance of no class. So the intermediate value theorem, suprema, fixed points of
+contractions, integrals and derivatives in `lib/std/analysis` can't be used at the reals.
+The classes `CauchyComplete` (`lib/std/analysis/sequence.hthr`) and `OrderComplete`
+(`lib/std/analysis/supremum.hthr`) have no instance at all.
 
-- **[[constructive-ordered-field-interface]]** owns the common scalar laws.
-- **[[axiom-provenance]]** owns tracking imported principles.
+The previous library had all of this at `CReal`.
 
-## Log
+## What to do
 
-- 2026-09-02: Filed to keep the Cauchy/Dedekind split visible in interfaces.
-- 2026-10-26: `CReal` now inhabits regular-sequence completeness with the rate fixed at 1/(n+1) (`CReal::complete`, docs/library/creal.md), with uniqueness and the rationals dense as limits. A Cauchy-completeness capability can take its statement from there; `Rat` is the carrier expected not to inhabit it.
-- 2026-11-06: 2026-11-06: Sequences round (docs/library/sequences-and-completeness.md). `Converges`/`CauchySeq` over any ordered field, with moduli as data, and the algebra, order and continuity of limits (lib/std/analysis/sequence.hthr). Cauchy completeness is the capability class `CauchyComplete`. Its consumer is the contraction mapping theorem (`Contraction::fixed_point`, `fixed_unique`). `CReal` inhabits it by reading a Cauchy sequence at its modulus and taking `CReal::lim` (real_complete.hthr). `Rat` is refused for lack of an instance; the ¬ theorem is [[rat-not-cauchy-complete]]. The table of notions, and where countable choice and LPO enter, is in the note's §2. Order completeness at located sets is next: [[order-completeness-located-sup]].
+1. `instance OrderedField<CReal>`, `Archimedean<CReal>` and `Max<CReal>`, from the laws
+   that `creal.hthr` already proves. Then the operators, `ring` and `linarith` work. This
+   is also an open box in [[one-algebra-hierarchy]].
+2. `instance CauchyComplete<CReal>`, from the theorem `CReal::cauchy_complete` in
+   `lib/std/analysis/real/complete.hthr`.
+3. Suprema. The old library proved that a located, bounded set has a supremum in every
+   Cauchy complete field (`CauchyComplete::located_sup`), and used it at the reals
+   (`CReal::located_sup`). Today `OrderComplete` is a class with an assumption, and
+   nothing shows that the reals have it.
+4. The small limit theorems that went with it: `Converges::squeeze`,
+   `Converges::eventually_bounded`, `converges_of_cluster`.
+
+Check the cost early: a proof by `ring` at `CReal` must not open the definition of the
+product.
+
+Old files: `git show legacy-final-2026-12:lib/std/analysis/real/real_complete.hthr`,
+`…:lib/std/analysis/supremum.hthr`, and the instances at the end of
+`…:lib/std/num/creal.hthr`.
+
+Done when `t` above checks, `Contraction::fixed_point` and `UnifCont::ivt` are used once
+at `CReal`, and a located set of reals has its supremum.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/real-completeness-interfaces.md`.

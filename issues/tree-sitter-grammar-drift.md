@@ -1,26 +1,46 @@
 ---
-title: tree-sitter grammar does not parse eight library files (export import, list patterns)
+title: Editor colours for today's syntax
 status: open
-labels: [editor,tooling,syntax]
+labels: [editor, tooling, syntax, lost-in-cutover]
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-23
+milestone: [[none]]
 ---
 
-`scripts/check-tree-sitter` fails on master (seen 2026-12-01 while adding
-`rewrite_statement`, [[rewrite-conveniences]]): the corpus pass reports
-eight library files the compiler accepts but the tree-sitter grammar does
-not parse. The set is identical with and without that change.
+Neither editor grammar knows the language of today. `lib/` begins 2028 lines with
+`namespace`, 740 with `struct` and 143 with `inst`. `tree-sitter-heather/grammar.js` (Zed)
+has none of `namespace`, `struct`, `mutual` and `register` as a word, and the TextMate
+grammar in `editors/vscode` doesn't have `struct`. Both still have `datarepr` and `meta`, and the TextMate one
+`runtime` and `// expect-error`, which are gone.
 
-- `export import m;` (re-export of a whole module,
-  docs/language/modules-design.md §3.9): lib/std/tactic/tactics.hthr,
-  lib/std/num/numbers.hthr, lib/std/bitvec/words.hthr,
-  lib/native/runtime/{runtime,runtime_data,program}.hthr.
-- List patterns with a rest / one element as match arms (`[a] => …`,
-  `[a, b, ..rest] => …`): lib/_tests/lang/list_pattern_tests.hthr:9.
-- lib/native/runtime/rt_lower_defined.hthr:919 (`MISSING identifier` inside
-  a record literal `measure: …, bound: Nat`) — not yet diagnosed.
+```heather
+namespace Point {
+    struct Point { x: Nat, y: Nat }
+}
+```
 
-So the editor grammar drifted from three parser features without the check
-being run. Fix the productions in tree-sitter-heather/grammar.js, regenerate,
-and consider whether `scripts/test --pr` should run the check when
-crates/syntax/src/parser.rs changes.
+The check that should notice, `scripts/check-tree-sitter`, can't pass: it ends with
+`cargo test -p heather-syntax`, a crate that is gone, and reads
+`docs/showcase/showcases.tsv`, whose files don't parse any more. No suite runs it.
+
+## Wanted
+
+- Both grammars follow `crates/syntax-v2`, and every file in `lib/` parses with the
+  Tree-sitter one.
+- The words and operators come from one list that `crates/syntax-v2` writes, with the
+  strength and side of each operator. A test compares `tree-sitter-heather/syntax-inventory.json`
+  and the TextMate file with it. The list says nothing about the grammar itself.
+- `scripts/test` notices when a new word is missing from a grammar.
+
+Known from before: `export import m;` and list patterns such as `[a, b, ..rest]` were
+missing already in the old grammar.
+
+Notation is changing now ([the plan](../docs/library/surface-plan.md)), so the test is
+worth more than one more update by hand.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/tree-sitter-grammar-drift.md`.
+
+## From merged issues
+
+- [[textmate-vscode-syntax-highlighting]]: The TextMate grammar should have fixtures too, with half-written source among them. Publishing the VS Code extension is a separate decision.
+- [[machine-readable-syntax-manifest]]: The list should have a version, the file suffix, reserved and contextual words with their roles, comment and string delimiters, and fixed operators. A test should parse expressions to confirm the exported strengths rather than trust the numbers. Parsing must not become driven by it.
