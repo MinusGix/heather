@@ -232,7 +232,8 @@ impl Module {
             };
             let (k::Decl::Def { ty, .. } | k::Decl::Axiom { ty, .. }) = &entry else { unreachable!() };
             let code = native.is_some() && matches!(**ty.spine().0, k::Node::Const(id, _) if Some(id) == native);
-            if !code && add(&entry, VIEW_GAS).is_ok() { return Ok(()) }
+            // What is only stated is tried just once, below.
+            if !code && matches!(entry, k::Decl::Def { .. }) && add(&entry, VIEW_GAS).is_ok() { return Ok(()) }
             let (k::Decl::Def { ty, .. } | k::Decl::Axiom { ty, .. }) = entry else { unreachable!() };
             if add(&k::Decl::Axiom { univ_params, ty }, GAS).is_ok() { return Ok(()) }
             // Even its type needs one. Proofs that name it aren't found.
