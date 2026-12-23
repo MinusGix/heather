@@ -91,8 +91,8 @@ impl<'a> Wrap<'a> {
     fn pairs(&self, a: usize, b: usize) -> (Vec<(usize, usize)>, bool) {
         let mut open = Vec::new();
         let mut found: Vec<(usize, usize)> = Vec::new();
-        for i in a..b {
-            match self.tokens[i].kind {
+        for (i, token) in self.tokens.iter().enumerate().take(b).skip(a) {
+            match token.kind {
                 LParen | LBracket | LBrace => open.push(i),
                 RParen | RBracket | RBrace => if let Some(o) = open.pop() {
                     found.retain(|&(x, _)| x < o);
