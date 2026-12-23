@@ -48,7 +48,7 @@ namespace Native {
         }, [9, 10, 11, 12, 13, 14])
     }
 
-    // These places hold the words from `k` on, one after another.
+    // The first `n` of these places hold the words from `k` on, one after another.
     fn from_word(ps: List<Nat>) → Nat → Nat → Know() {
         match ps {
             Nil => |_, _| Nil,
@@ -76,8 +76,32 @@ namespace Native {
         }
     }
 
-    // The flow for a routine, with its plan tested. The kept registers hold the first
-    // words, then come the arguments, and then what is returned.
+    // The words of a routine are first what the kept registers hold, then the arguments,
+    // and from `out` on the results.
+    struct Edges {
+        first: Nat,
+        out: Nat,
+        areas: List<Nat>,
+        start: Know(),
+        ends: Nat → Know()
+    }
+
+    fn edges(v: Convention, params: List<Ty>, ways: Ways()) → Edges {
+        let first = len(v.kept);
+        let out = after_params(params)(first);
+        Edges::mk(first, out, own_areas(params)(0), from_word(append(v.kept, v.args))(out)(0), |l| append(from_word(v.kept)(first)(0), from_word(v.results)(after_params(nth_way(ways)(l))(0))(out)))
+    }
+
+    fn all_areas(_: Nat) → Bool { true }
+
+    fn param_descs(x: Edges, params: List<Ty>) → Table<Desc> { push_params(params, Nil)(Table::empty(), x.first, x.areas) }
+
+    // Where each way to return has its words, and the areas of the buffers it gives back.
+    fn ways_back(x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Nat → Way { |l| Way::mk(x.out, sent_to((see(code)(param_descs(x, params))).sent, l)) }
+
+    fn select_all(x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Picked { select_code(all_areas, code)(x.out + most_words(ways), param_descs(x, params), Nil, ways_back(x, params, ways, code)) }
+
+    // The flow for a routine, with its plan tested.
     struct Finished {
         ok: Bool,
         words: Native::Flow<WordIns, Ask>,
@@ -85,18 +109,16 @@ namespace Native {
         slots: Nat
     }
 
-    fn finish(v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Finished {
-        let first = len(v.kept);
-        let out = after_params(params)(first);
-        let areas = own_areas(params)(0);
-        let picked = select_code(|_| true, code)(out + most_words(ways), push_params(params, Nil)(Table::empty(), first, areas), Nil, |_| Way::mk(out, areas));
-        let held = from_word(v.kept)(first)(0);
-        let ends = |l: Nat| append(held, from_word(v.results)(after_params(nth_way(ways)(l))(0))(out));
-        let start = append(held, from_word(v.args)(after_params(params)(0))(first));
-        let plan = plan_flow(picked.code)(|l| wanted(ends(l))).given_(ends).plan(start);
-        let n = plan_slots(plan)(0);
-        let done = assign(n, picked.code)(plan, ends, start);
+    fn finish_with(p: Plan, x: Edges, picked: Picked) → Finished {
+        let n = plan_slots(p)(0);
+        let done = assign(n, picked.code)(p, x.ends, x.start);
         Finished::mk(and_then(picked.ok, done.ok), picked.code, done.code, n)
+    }
+
+    fn finish(v: Convention, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Finished {
+        let x = edges(v, params, ways);
+        let picked = select_all(x, params, ways, code);
+        finish_with(plan_flow(picked.code)(|l| wanted(x.ends(l))).given_(x.ends).plan(x.start), x, picked)
     }
 
     // ## Bytes
