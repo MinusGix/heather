@@ -49,7 +49,7 @@ jobs:
           echo "$RUNNER_TEMP/k1-tools" >> "$GITHUB_PATH"
           rustup toolchain install stable --profile minimal --component clippy
           rustup default stable
-      - run: cargo clippy --workspace --exclude heather-core-kernel --no-deps --all-targets -- -D warnings
+      - run: cargo clippy --keep-going --workspace --exclude heather-core-kernel --no-deps --all-targets -- -D warnings
       - run: scripts/test
 
   page:

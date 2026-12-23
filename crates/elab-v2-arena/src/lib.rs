@@ -943,8 +943,9 @@ impl<'a> Elab<'a, '_> {
             X::Lambda(ps, _) if self.awaits_domain(ps, t, d)? => self.a.fresh(self.ctx, t)?,
             _ if self.a.unsolved(t)? == 0 => return self.while_waiting(false, |el| el.check(i, t, d)),
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => self.a.fresh(self.ctx, t)?,
-            // Not one that later types mention: they would be solved for it.
-            _ if self.is_open_number(i, t, d)? && !self.a.depends_on(rest, 0, d)? => self.a.fresh(self.ctx, t)?,
+            // Not one that a later argument's type mentions: that would be solved
+            // for it. The type of the whole call is compared with the goal.
+            _ if self.is_open_number(i, t, d)? && !self.a.arguments_need(rest, d)? => self.a.fresh(self.ctx, t)?,
             // `Some(0)` still has a number that waits for its type.
             _ => match self.while_waiting(true, |el| el.tried(|el| { el.leaves = true; el.check(i, t, d) }))? {
                 Ok(x) => return Ok(x),
@@ -958,7 +959,8 @@ impl<'a> Elab<'a, '_> {
     /// Whether this is a number of a type that something else has to tell.
     /// It is one of `Nat` if nothing does.
     fn is_open_number(&mut self, i: Index, t: E, d: usize) -> Result<bool> {
-        if !self.only_numbers(i) || self.module.library(operators::HOME, "Operator::Literal").is_none() { return Ok(false) }
+        let others = self.has_declared() || self.module.library(operators::HOME, "Operator::Literal").is_some();
+        if !others || !self.only_numbers(i) { return Ok(false) }
         let t = self.a.whnf(self.module, t, d)?;
         Ok(self.a.open_head(t))
     }
@@ -1133,6 +1135,8 @@ impl<'a> Elab<'a, '_> {
                 return self.a.put(Pair(t, x, y));
             }
             X::Call(h, args) if !args.is_empty() && self.unbound(*h, "AnonCtor") => return self.anonymous(args, t, d),
+            X::Call(h, args) if args.iter().any(|a| a.kind.name.is_some())
+                && let Some(value) = self.inherited_literal(*h, args, t, d)? => return Ok(value),
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "SRefl") => {
                 let goal = self.a.whnf(self.module, t, d)?;
                 let SEq(a, x, _) = self.a.get(goal) else { return Err("expected strict equality".into()) };

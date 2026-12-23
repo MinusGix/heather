@@ -1,31 +1,108 @@
-// Rules for derivatives: sums, products, quotients, powers and polynomials.
+// Derivatives, and the rules for sums, products, quotients, powers and
+// polynomials.
 //
 // There is no division here. A quotient `f / g` is `f * r`, where `r` is a
 // function with `r * g ≈ 1`, so nothing has to decide whether `g` is zero.
-export import std::analysis::field;
-import std::analysis::real::limit;
+export import std::analysis::nearby;
 
-theorem Deriv::neg<K: RealField>({ d: K → Sort }, { f, p: K → K }, hf: Deriv(d, f, p)): Deriv(d, λ x => -f(x), λ x => -p(x)) {
-    Deriv::congr(Deriv::scale(-1, hf), λ x _ => by ring, λ x _ => by ring)
+// On `d`, `p` is the derivative of `f`: the line through `x` with slope `p(x)`
+// misses `f(y)` by at most `e` times the distance, for any `e`, once `y` is
+// close enough to `x`.
+fn Deriv<K: OrderedField>(d: K → Sort, f, p: K → K) → Sort {
+    ∀ e: K, 0 < e → Nearby(d, λ x y h => Bound(f(y) - f(x) - p(x) * (y - x), e * h))
 }
 
-theorem Deriv::sub<K: RealField>(
-    { d: K → Sort },
-    { f, g, p, q: K → K },
-    hf: Deriv(d, f, p),
-    hg: Deriv(d, g, q),
-): Deriv(d, λ x => f(x) - g(x), λ x => p(x) - q(x))
-{
-    Deriv::add(hf, Deriv::neg(hg))
+section<K: OrderedField>({ d: K → Sort }) {
+    namespace Deriv {
+        theorem on_part({ part: K → Sort }, { f, p: K → K }, hf: Deriv(d, f, p), inside: ∀ x: K, part(x) → d(x)): Deriv(part, f, p) {
+            λ e he => {
+                let ⟨t, ht, near⟩ := hf(e, he);
+                ⟨t, ht, λ x y h px py => near(x, y, h, inside(x, px), inside(y, py))⟩
+            }
+        }
+
+        theorem congr({ f, g, p, q: K → K }, hf: Deriv(d, f, p), hfg: ∀ x: K, d(x) → f(x) ≈ g(x), hpq: ∀ x: K, d(x) → p(x) ≈ q(x)): Deriv(d, g, q) {
+            λ e he => Nearby::map(hf(e, he), λ x y h dx dy _ near => Bound::weaken(near, by ring(hfg(x, dx), hfg(y, dy), hpq(x, dx)), K.le_refl(e * h)))
+        }
+
+        // A straight line misses nothing.
+        theorem linear({ f, p: K → K }, exact: ∀ x, y: K, f(y) - f(x) ≈ p(x) * (y - x)): Deriv(d, f, p) {
+            λ e he => Nearby::map(Nearby::within(he), λ x y h dx dy hxy _ =>
+                Bound::zero(by ring(exact(x, y)), K.mul_nonneg(K.le_of_lt(he), Bound::nonneg(hxy))))
+        }
+
+        theorem constant(c: K): Deriv(d, λ _ => c, λ _ => 0) { linear(λ x y => by ring) }
+
+        theorem id: Deriv(d, λ x => x, λ _ => 1) { linear(λ x y => by ring) }
+
+        theorem add({ f, g, p, q: K → K }, hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Deriv(d, λ x => f(x) + g(x), λ x => p(x) + q(x)) {
+            λ e he => Nearby::map(Nearby::and(hf(half(e), K.half_pos(he)), hg(half(e), K.half_pos(he))), λ x y h _ _ _ near =>
+                Bound::weaken(Bound::add(near.left, near.right), by ring, K.le_of_same(by ring(K.half_add_half(e)))))
+        }
+
+        theorem scale({ f, p: K → K }, c: K, hf: Deriv(d, f, p)): Deriv(d, λ x => c * f(x), λ x => c * p(x)) {
+            λ e he => {
+                have hc: Bound(c, c * c + 1) := Bound::square_add_one(c);
+                let ⟨v, pv, hv⟩ := K.small_factor(Bound::nonneg(hc), he);
+                Nearby::map(hf(v, pv), λ x y h _ _ hxy near =>
+                    Bound::weaken(Bound::mul(hc, near), by ring, K.le_congr(K.mul_le(hv, Bound::nonneg(hxy)), by ring, by ring)))
+            }
+        }
+
+        theorem neg({ f, p: K → K }, hf: Deriv(d, f, p)): Deriv(d, λ x => -f(x), λ x => -p(x)) {
+            congr(scale(-1, hf), λ x _ => by ring, λ x _ => by ring)
+        }
+
+        theorem sub({ f, g, p, q: K → K }, hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Deriv(d, λ x => f(x) - g(x), λ x => p(x) - q(x)) {
+            add(hf, neg(hg))
+        }
+
+        // With a bounded derivative, `f` changes by at most `1 + m` times the
+        // distance, and by as little as we like.
+        theorem steep({ f, p: K → K }, { m: K }, hf: Deriv(d, f, p), bp: Bounded(d, p, m)): Nearby(d, λ x y h => Bound(f(y) - f(x), (1 + m) * h)) {
+            Nearby::map(hf(1, K.zero_lt_one), λ x y h dx _ hxy near =>
+                Bound::weaken(Bound::add(near, Bound::mul(bp.right(x, dx), hxy)), by ring, K.le_of_same(by ring)))
+        }
+
+        theorem close({ f, p: K → K }, { m, u: K }, hf: Deriv(d, f, p), bp: Bounded(d, p, m), hu: 0 < u): Nearby(d, λ x y h => Bound(f(y) - f(x), u)) {
+            have hm: 0 <= 1 + m := K.add_nonneg(K.le_of_lt(K.zero_lt_one), bp.left);
+            let ⟨v, pv, hv⟩ := K.small_factor(hm, hu);
+            Nearby::map(Nearby::and(steep(hf, bp), Nearby::within(pv)), λ x y h _ _ _ near =>
+                Bound::weaken(near.left, K.refl(_), K.le_trans(K.le_congr(K.mul_le(near.right, hm), by ring, by ring), hv)))
+        }
+
+        // The error is `f(x)` times the error of `g`, `g(x)` times the error of
+        // `f`, and the product of the two changes.
+        theorem mul(
+            { f, g, p, q: K → K },
+            { m, n, a, b: K },
+            hf: Deriv(d, f, p),
+            hg: Deriv(d, g, q),
+            bf: Bounded(d, f, m),
+            bg: Bounded(d, g, n),
+            bp: Bounded(d, p, a),
+            bq: Bounded(d, q, b),
+        ): Deriv(d, λ x => f(x) * g(x), λ x => f(x) * q(x) + g(x) * p(x))
+        {
+            λ e he => {
+                let ⟨u, pu, hu⟩ := K.small_factor(K.add_nonneg(bf.left, bg.left), K.half_pos(he));
+                let ⟨v, pv, hv⟩ := K.small_factor(K.add_nonneg(K.le_of_lt(K.zero_lt_one), bq.left), K.half_pos(he));
+                let bounds := Nearby::and(Nearby::and(hf(u, pu), hg(u, pu)), Nearby::and(close(hf, bp, pv), steep(hg, bq)));
+                Nearby::map(bounds, λ x y h dx dy hxy near => {
+                    let ⟨⟨ef, eg⟩, small, steep⟩ := near;
+                    let errors := Bound::add(Bound::add(Bound::mul(bf.right(x, dx), eg), Bound::mul(bg.right(x, dx), ef)), Bound::mul(small, steep));
+                    Bound::weaken(errors, by ring, K.le_congr(K.mul_le(K.add_le(hu, hv), Bound::nonneg(hxy)), by ring, by ring(K.half_add_half(e))))
+                })
+            }
+        }
+    }
 }
 
-// `r` is `1 / f` on `d`.
-fn Reciprocal<K: RealField>(d: K → Sort, f, r: K → K) → Sort { ∀ x: K, d(x) → r(x) * f(x) ≈ 1 }
-
-// One step from `x` to `y`, with `a = r(x)`, `b = r(y)`, `s = f(x)`, `t = f(y)`,
-// `z = y - x` and the slope `p` of `f` at `x`. The error of the slope `-a² * p`
-// is `-a² * (t - s - p * z) - a * (b - a) * (t - s)`, and both parts are small.
-theorem Deriv::recip_step<K: RealField>(
+// One step from `x` to `y`, with `a = r(x)`, `b = r(y)`, `s = f(x)`,
+// `t = f(y)`, `z = y - x` and the slope `p` of `f` at `x`. The error of
+// the slope `-a² * p` is `-a² * (t - s - p * z) - a * (b - a) * (t - s)`,
+// and both parts are small.
+theorem Deriv::recip_step<K: OrderedField>(
     { a, b, s, t, p, z, h, e, m, l, u, v, w: K },
     hs: a * s ≈ 1,
     ht: b * t ≈ 1,
@@ -36,92 +113,147 @@ theorem Deriv::recip_step<K: RealField>(
     slope: Bound(t - s - p * z, w * h),
     hh: 0 <= h,
     hu: m * m * u <= v,
-    hv: m * l * v <= RealField::half(e),
-    hw: m * m * w <= RealField::half(e),
+    hv: m * l * v <= half(e),
+    hw: m * m * w <= half(e),
 ): Bound(b - a - -(a * a) * p * z, e * h)
 {
     have near: Bound(b - a, v) := Bound::weaken(Bound::neg(Bound::mul(Bound::mul(ha, hb), close)), by ring(hs, ht), hu);
     have both: Bound(-(a * a) * (t - s - p * z) + -(a * (b - a)) * (t - s), m * m * (w * h) + m * v * (l * h)) :=
         Bound::add(Bound::mul(Bound::neg(Bound::mul(ha, ha)), slope), Bound::mul(Bound::neg(Bound::mul(ha, near)), steep));
-    have size: (m * m * w + m * l * v) * h <= (RealField::half(e) + RealField::half(e)) * h := RealField::mul_le(RealField::add_le(hw, hv), hh);
-    have split: RealField::half(e) + RealField::half(e) ≈ e := RealField::half_add_half(e);
-    Bound::weaken(both, by ring(hs, ht), RealField::le_congr(size, by ring, by ring(split)))
+    have size: (m * m * w + m * l * v) * h <= (half(e) + half(e)) * h := K.mul_le(K.add_le(hw, hv), hh);
+    Bound::weaken(both, by ring(hs, ht), K.le_congr(size, by ring, by ring(K.half_add_half(e))))
 }
 
-theorem Deriv::recip<K: RealField>(
-    { d: K → Sort },
-    { f, p, r: K → K },
-    { m, n: K },
-    hf: Deriv(d, f, p),
-    inv: Reciprocal(d, f, r),
-    br: Bounded(d, r, m),
-    bp: Bounded(d, p, n),
-): Deriv(d, r, λ x => -(r(x) * r(x)) * p(x))
-{
-    λ e he => {
-        have hl: 0 <= 1 + n := RealField::add_nonneg(RealField::le_of_lt(RealField::zero_lt_one), bp.left);
-        have hmm: 0 <= m * m := RealField::mul_nonneg(br.left, br.left);
-        let ⟨v, pv, hv⟩ := RealField::small_factor(RealField::mul_nonneg(br.left, hl), RealField::half_pos(he));
-        let ⟨u, pu, hu⟩ := RealField::small_factor(hmm, pv);
-        let ⟨w, pw, hw⟩ := RealField::small_factor(hmm, RealField::half_pos(he));
-        let bounds := Nearby::and(Deriv::close(hf, bp, pu), Nearby::and(Deriv::steep(hf, bp), hf(w, pw)));
-        Nearby::map(bounds, λ x y h dx dy hxy near => {
-            let ⟨close, steep, slope⟩ := near;
-            Deriv::recip_step(inv(x, dx), inv(y, dy), br.right(x, dx), br.right(y, dy), close, steep, slope, Bound::nonneg(hxy), hu, hv, hw)
-        })
+// `r` is `1 / f` on `d`.
+fn Reciprocal<K: OrderedField>(d: K → Sort, f, r: K → K) → Sort { ∀ x: K, d(x) → r(x) * f(x) ≈ 1 }
+
+section<K: OrderedField>({ d: K → Sort }) {
+    namespace Deriv {
+        theorem recip(
+            { f, p, r: K → K },
+            { m, n: K },
+            hf: Deriv(d, f, p),
+            inv: Reciprocal(d, f, r),
+            br: Bounded(d, r, m),
+            bp: Bounded(d, p, n),
+        ): Deriv(d, r, λ x => -(r(x) * r(x)) * p(x))
+        {
+            λ e he => {
+                have hl: 0 <= 1 + n := K.add_nonneg(K.le_of_lt(K.zero_lt_one), bp.left);
+                have hmm: 0 <= m * m := K.mul_nonneg(br.left, br.left);
+                let ⟨v, pv, hv⟩ := K.small_factor(K.mul_nonneg(br.left, hl), K.half_pos(he));
+                let ⟨u, pu, hu⟩ := K.small_factor(hmm, pv);
+                let ⟨w, pw, hw⟩ := K.small_factor(hmm, K.half_pos(he));
+                let bounds := Nearby::and(close(hf, bp, pu), Nearby::and(steep(hf, bp), hf(w, pw)));
+                Nearby::map(bounds, λ x y h dx dy hxy near => {
+                    let ⟨small, steep, slope⟩ := near;
+                    recip_step(inv(x, dx), inv(y, dy), br.right(x, dx), br.right(y, dy), small, steep, slope, Bound::nonneg(hxy), hu, hv, hw)
+                })
+            }
+        }
+
+        // With `r = 1 / g`, the derivative of `f * r` is `f * (-r² * q) + r * p`.
+        // `g` itself needs no bound.
+        theorem quotient(
+            { f, g, p, q, r: K → K },
+            { m, n, a, b: K },
+            hf: Deriv(d, f, p),
+            hg: Deriv(d, g, q),
+            inv: Reciprocal(d, g, r),
+            bf: Bounded(d, f, m),
+            br: Bounded(d, r, n),
+            bp: Bounded(d, p, a),
+            bq: Bounded(d, q, b),
+        ): Deriv(d, λ x => f(x) * r(x), λ x => f(x) * (-(r(x) * r(x)) * q(x)) + r(x) * p(x))
+        {
+            mul(hf, recip(hg, inv, br, bq), bf, br, bp, Bounded::mul(Bounded::neg(Bounded::mul(br, br)), bq))
+        }
     }
 }
 
-// With `r = 1 / g`, the derivative of `f * r` is `f * (-r² * q) + r * p`.
-// `g` itself needs no bound.
-theorem Deriv::quotient<K: RealField>(
-    { d: K → Sort },
-    { f, g, p, q, r: K → K },
-    { m, n, a, b: K },
-    hf: Deriv(d, f, p),
-    hg: Deriv(d, g, q),
-    inv: Reciprocal(d, g, r),
-    bf: Bounded(d, f, m),
-    br: Bounded(d, r, n),
-    bp: Bounded(d, p, a),
-    bq: Bounded(d, q, b),
-): Deriv(d, λ x => f(x) * r(x), λ x => f(x) * (-(r(x) * r(x)) * q(x)) + r(x) * p(x))
-{
-    Deriv::mul(hf, Deriv::recip(hg, inv, br, bq), bf, br, bp, Bounded::mul(Bounded::neg(Bounded::mul(br, br)), bq))
+// The derivative of `x^n`, which is `n * x^(n - 1)`.
+fn pow_slope<K: OrderedField>(x: K, n: Nat) → K {
+    match n {
+        0 => 0,
+        Succ(m) => K.of_nat(Succ(m)) * K.pow(x, m),
+    }
+}
+
+theorem pow_slope_step<K: OrderedField>(x: K, n: Nat): K.pow(x, n) * 1 + x * pow_slope(x, n) ≈ pow_slope(x, Succ(n)) {
+    match n {
+        0 => by ring,
+        Succ(m) => by ring,
+    }
+}
+
+section<K: OrderedField>({ d: K → Sort }) {
+    theorem Bounded::pow_slope({ m: K }, small: Bounded(d, λ x => x, m), n: Nat): Bounded(d, λ x => pow_slope(x, n), pow_slope(m, n)) {
+        match n {
+            0 => ⟨K.le_refl(0), λ _ _ => Bound::zero(K.refl(0), K.le_refl(0))⟩,
+            Succ(i) => {
+                have hn: 0 <= K.of_nat(Succ(i)) := K.of_nat_nonneg(Succ(i));
+                let hp := Bounded::pow(small, i);
+                ⟨K.mul_nonneg(hn, hp.left), λ x dx => Bound::mul(Bound::of_nonneg(hn), hp.right(x, dx))⟩
+            },
+        }
+    }
+
+    namespace Deriv {
+        theorem pow({ m: K }, small: Bounded(d, λ x => x, m), n: Nat): Deriv(d, λ x => K.pow(x, n), λ x => pow_slope(x, n)) {
+            match n {
+                0 => constant(1),
+                Succ(i) => congr(
+                    mul(pow(small, i), id, Bounded::pow(small, i), small, Bounded::pow_slope(small, i), Bounded::constant(1)),
+                    λ x _ => K.refl(_),
+                    λ x _ => pow_slope_step(x, i),
+                ),
+            }
+        }
+
+        theorem sum(f, p: Nat → K → K, n: Nat, h: ∀ i: Nat, Deriv(d, f(i), p(i))): Deriv(d, λ x => K.sum(n, λ i => f(i, x)), λ x => K.sum(n, λ i => p(i, x))) {
+            match n {
+                0 => constant(0),
+                Succ(m) => add(sum(f, p, m, h), h(m)),
+            }
+        }
+
+        theorem poly({ m: K }, small: Bounded(d, λ x => x, m), c: Nat → K, n: Nat):
+            Deriv(d, λ x => K.sum(n, λ i => c(i) * K.pow(x, i)), λ x => K.sum(n, λ i => c(i) * pow_slope(x, i)))
+        {
+            sum(λ i x => c(i) * K.pow(x, i), λ i x => c(i) * pow_slope(x, i), n, λ i => scale(c(i), pow(small, i)))
+        }
+    }
 }
 
 // The points from `a` to `b`.
-fn Interval<K: RealField>(a, b: K, x: K) → Sort { a <= x ∧ x <= b }
+fn Interval<K: OrderedField>(a, b, x: K) → Sort { a <= x ∧ x <= b }
 
-theorem Deriv::on_interval<K: RealField>(
-    { a, b, a2, b2: K },
-    { f, p: K → K },
-    hf: Deriv(Interval(a, b), f, p),
-    ha: a <= a2,
-    hb: b2 <= b,
-): Deriv(Interval(a2, b2), f, p)
-{
-    Deriv::on_part(hf, λ x hx => ⟨RealField::le_trans(ha, hx.left), RealField::le_trans(hx.right, hb)⟩)
-}
+section<K: OrderedField> {
+    // Numbers between `a` and `b` stay within `(a² + 1) + (b² + 1)`, whichever of
+    // `a` and `b` is further from zero.
+    theorem Bounded::interval(a, b: K): Bounded(Interval(a, b), λ x => x, (a * a + 1) + (b * b + 1)) {
+        let r := a * a + 1;
+        let s := b * b + 1;
+        have ha: Bound(a, r) := Bound::square_add_one(a);
+        have hb: Bound(b, s) := Bound::square_add_one(b);
+        have low: Bound(a, r + s) := Bound::weaken(ha, K.refl(a), K.le_add(r, Bound::nonneg(hb)));
+        have high: Bound(b, r + s) := Bound::weaken(hb, K.refl(b), K.le_congr(K.le_add(s, Bound::nonneg(ha)), by ring, by ring));
+        ⟨Bound::nonneg(low), λ x hx => ⟨K.le_trans(low.left, hx.left), K.le_trans(hx.right, high.right)⟩⟩
+    }
 
-// Numbers between `a` and `b` stay within `(a² + 1) + (b² + 1)`, whichever of
-// `a` and `b` is further from zero.
-theorem Bounded::interval<K: RealField>(a, b: K): Bounded(Interval(a, b), λ x => x, (a * a + 1) + (b * b + 1)) {
-    let r := a * a + 1;
-    let s := b * b + 1;
-    have ha: Bound(a, r) := Bound::square_add_one(a);
-    have hb: Bound(b, s) := Bound::square_add_one(b);
-    have low: Bound(a, r + s) := Bound::weaken(ha, by ring, RealField::le_add(r, Bound::nonneg(hb)));
-    have high: Bound(b, r + s) := Bound::weaken(hb, by ring, RealField::le_congr(RealField::le_add(s, Bound::nonneg(ha)), by ring, by ring));
-    ⟨Bound::nonneg(low), λ x hx => ⟨RealField::le_trans(low.left, hx.left), RealField::le_trans(hx.right, high.right)⟩⟩
-}
+    namespace Deriv {
+        theorem on_interval({ a, b, a2, b2: K }, { f, p: K → K }, hf: Deriv(Interval(a, b), f, p), ha: a <= a2, hb: b2 <= b): Deriv(Interval(a2, b2), f, p) {
+            on_part(hf, λ x hx => ⟨K.le_trans(ha, hx.left), K.le_trans(hx.right, hb)⟩)
+        }
 
-theorem Deriv::pow_on_interval<K: RealField>(a, b: K, n: Nat): Deriv(Interval(a, b), λ x => RealField::pow(x, n), λ x => RealField::pow_slope(x, n)) {
-    Deriv::pow(Bounded::interval(a, b), n)
-}
+        theorem pow_on_interval(a, b: K, n: Nat): Deriv(Interval(a, b), λ x => K.pow(x, n), λ x => pow_slope(x, n)) {
+            pow(Bounded::interval(a, b), n)
+        }
 
-theorem Deriv::poly_on_interval<K: RealField>(a, b: K, c: Nat → K, n: Nat):
-    Deriv(Interval(a, b), λ x => RealField::sum(n, λ i => c(i) * RealField::pow(x, i)), λ x => RealField::sum(n, λ i => c(i) * RealField::pow_slope(x, i)))
-{
-    Deriv::poly(Bounded::interval(a, b), c, n)
+        theorem poly_on_interval(a, b: K, c: Nat → K, n: Nat):
+            Deriv(Interval(a, b), λ x => K.sum(n, λ i => c(i) * K.pow(x, i)), λ x => K.sum(n, λ i => c(i) * pow_slope(x, i)))
+        {
+            poly(Bounded::interval(a, b), c, n)
+        }
+    }
 }

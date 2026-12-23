@@ -248,15 +248,18 @@ impl Elab<'_, '_> {
         let decorated = explicit || levels.is_some();
         let mut receiver = None;
         let mut global = None;
+        let (with_carrier, mut types) = (std::cell::OnceCell::new(), types);
         let named = args.iter().any(|a| a.kind.name.is_some());
         let (mut x, mut t) = match &self.ast[h].kind {
             X::Project(obj, f) => {
                 let (mut v, ty) = self.infer(*obj, d)?;
                 let mut ty = self.a.whnf(self.module, ty, d)?;
                 let field = self.ast[f.kind];
+                let mut bound = false;
                 if matches!(self.a.get(ty), Sort(_)) && matches!(self.a.get(v), Var(_))
                     && let Some(pair) = self.bound_receiver(v, field)? {
                     (v, ty) = pair;
+                    bound = true;
                 }
                 if let Sigma(a, b) = self.a.get(ty) {
                     ensure(!decorated, "expected global")?;
@@ -307,7 +310,14 @@ impl Elab<'_, '_> {
                 let id = self.module.method(receiver_type, &key).ok_or_else(|| self.module.ambiguity(&key)
                     .unwrap_or_else(|| tactics::err(format!("unknown field or method `{field}` on `{owner}`"))))?;
                 self.may_change(whole, id)?;
-                receiver = Some((v, ty));
+                // `K.f(x)` is `Class::f<K>(x)` when `f` finds the class itself.
+                if bound && self.module.modes.get(&id).is_some_and(|ps| ps.iter().any(|p| p.mode == Mode::Inst)) {
+                    let carrier = s::Arg { name: None, value: *obj };
+                    let first = s::Node { span: self.ast[*obj].span, kind: carrier };
+                    types = with_carrier.get_or_init(|| [&[first], types].concat());
+                } else {
+                    receiver = Some((v, ty));
+                }
                 global = Some(id);
                 self.global(id, levels)?
             }
@@ -452,7 +462,7 @@ impl Elab<'_, '_> {
                         x = self.a.apply(x, &[hole, v])?;
                         let tail = self.a.sub(body, hole)?;
                         let Pi(_, cod) = self.a.get(tail) else { return Err("expected function".into()) };
-                        t = self.a.sub(cod, v)?;
+                        t = self.a.supply(self.module, cod, v)?;
                         inputs.next();
                         modes = &modes[2..];
                     }
@@ -478,7 +488,7 @@ impl Elab<'_, '_> {
                     }
                 };
                 x = self.a.put(App(x, arg))?;
-                t = self.a.sub(b, arg)?;
+                t = self.a.supply(self.module, b, arg)?;
             }
             return self.positional(x, t, inputs.as_slice(), &[], d);
         }
@@ -694,7 +704,7 @@ impl Elab<'_, '_> {
                 prefix.push(arg)
             }
             x = self.a.put(App(x, arg))?;
-            t = self.a.sub(b, arg)?;
+            t = self.a.supply(self.module, b, arg)?;
         }
         ensure(supplied.is_empty(), "unreachable named argument")?;
         Ok((x, t))
@@ -791,7 +801,7 @@ impl Elab<'_, '_> {
             let (a, b) = self.a.function(self.module, t, d)?;
             let v = self.argument(arg.kind.value, (a, b), d)?;
             x = self.a.put(App(x, v))?;
-            t = self.a.sub(b, v)?;
+            t = self.a.supply(self.module, b, v)?;
         }
         Ok((x, t))
     }

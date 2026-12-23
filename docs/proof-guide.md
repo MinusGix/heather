@@ -19,7 +19,7 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
 - `by ring` also proves `a ≈ b` when the library has `RingLaws` for `≈`. There
   `f(n)` can be an unknown, and `by ring(h, g)` uses the equations `h` and `g`:
   from `h: a * x ≈ 1` it proves `b * a * x ≈ b`. If it fails, it says by how much
-  the sides differ. `std::analysis::field` has such a class, `RealField`.
+  the sides differ. The rings and ordered fields in `std::algebra::field` are such classes.
 - `⟨a, b, c⟩` builds a value of the one constructor its type has, such as `∃` or
   `∧`, and `let ⟨x, hx, hy⟩ := h;` takes one apart. What is left over for the last
   field builds that field, so `∃ x: Nat, P(x) ∧ Q(x)` takes three values. `(a, b)`
@@ -70,8 +70,12 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
 - `map(|x| x.name, people)` needs no annotation: a lambda waits for the other
   arguments and the expected type to say what `x` is. `_` as an argument is
   filled in the same way, as in `VCons(_, 7, rest)`.
-- `record Regs extends User as user { … }` keeps a `user` field. `r.rip` and
-  `r with { rip = v }` reach through it.
+- `record Regs extends User as user { … }` keeps a `user` field. `r.rip`,
+  `r with { rip = v }` and `Regs { rip: v, … }` reach through it. An instance of a
+  class gives the fields of its parents the same way.
+- With `<K: OrderedField>`, `K.half_pos(h)` is the theorem `OrderedField::half_pos`,
+  written like the laws of the class.
+- `match h {}` proves anything from `h: Empty`.
 - State lemmas about words for any size `n`, and use them at 64, unless
   `by bv_decide` proves them there. With `n` left open,
   terms are compared as written. At 64, two words that differ are unfolded bit by

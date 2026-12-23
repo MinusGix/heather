@@ -8,8 +8,18 @@ created: 2026-12-22
 updated: 2026-12-22
 ---
 
-Proposed after Minus read `lib/std/analysis/field.hthr`. Not started. The
-analysis is in `docs/library/algebra-hierarchy-design.md`.
+Agreed, and the classes are built. The analysis is in
+`docs/library/algebra-hierarchy-design.md`.
+
+- [x] The classes from `Zero` to `OrderedField`, and `Archimedean`, in
+  `lib/std/algebra/{ring,ordered_ring,field}.hthr`.
+- [x] `Rat` is an instance, and the derivatives are proved over the classes.
+- [ ] Instances for `Int` and `CReal`.
+- [ ] The files that take a `RingOps` move over, and it goes, with the laws in
+  `semiring.hthr`, `ordered_field.hthr` and `classes.hthr`. Until then two
+  classes are called `CommRing`, and files that see both have to say which.
+- [ ] `ring` has its own record of laws, and `CommRing::ring_laws` leads there.
+- [x] An instance over many levels can be one literal: [[deep-class-literal-cost]].
 
 The library has two hierarchies. `lib/std/algebra/classes.hthr` holds the
 operations but has laws only for kernel equality, and no file imports it.
@@ -46,6 +56,6 @@ two rings, so `Ring` and above hold their operations, and give `Monoid<A>(≈, +
 and `Monoid<A>(≈, *)` as instances. That also avoids a separate `AddMonoid`. A
 second ring, such as `xor` and `and` on `Bool`, is a named value.
 
-Needs [[classes-share-parents]] and [[class-bounds-copy-the-file]] first.
+The classes form one line, so they don't need [[classes-share-parents]].
 
 Tracked in `docs/library/surface-plan.md`.

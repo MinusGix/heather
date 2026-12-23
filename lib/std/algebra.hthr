@@ -16,6 +16,8 @@ export import self::algebra::hurwitz;
 export import self::algebra::pcm;
 export import self::algebra::pcm_share;
 export import self::algebra::classes;
+export import self::algebra::field;
+export import self::algebra::bound;
 import self::data::vec::sorting;
 import self::data::vec::vector;
 

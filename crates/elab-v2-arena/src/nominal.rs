@@ -786,6 +786,38 @@ impl Arena {
         args.reverse();
         (self.get(e), args)
     }
+    /// The rest of a function type after an argument. If that is a record given
+    /// by its fields, `r.x` in the rest becomes what `x` was given. Otherwise a
+    /// literal over several classes names each parent in full in every law of
+    /// the next one, and a term as a tree grows by that factor at each level.
+    pub(super) fn supply(&mut self, module: &Module, rest: E, arg: E) -> Result<E> {
+        let after = self.sub(rest, arg)?;
+        let arg = self.zonk(arg)?;
+        let Global(ctor, _) = self.head_args(arg).0 else { return Ok(after) };
+        if !module.built_by(ctor).is_some_and(|of| module.families[&of].eta) { return Ok(after) }
+        let after = self.zonk(after)?;
+        self.given_fields(module, after, &mut HashMap::default(), 0)
+    }
+
+    fn given_fields(&mut self, module: &Module, x: E, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
+        if let Some(&y) = memo.get(&x) { return Ok(y) }
+        self.tick(d)?;
+        let node = self.get(x).map(|child, _| self.given_fields(module, child, memo, d + 1))?;
+        let mut y = self.put(node)?;
+        if let App(f, record) = node && let (Global(id, _), params) = self.head_args(f)
+            && let Some(&(of, _)) = module.observations.get(&id) && let family = &module.families[&of]
+            && family.eta && params.len() == family.params.len()
+            && let (Global(ctor, _), given) = self.head_args(record) && module.built_by(ctor) == Some(of)
+            && let Some(&field) = given.get(params.len() + (id - of - 2) as usize)
+        {
+            y = field;
+        } else if let App(f, _) = node && matches!(self.get(f), Lam(..)) {
+            y = self.beta(y)?;
+        }
+        memo.insert(x, y);
+        Ok(y)
+    }
+
     pub(super) fn apply(&mut self, mut f: E, args: &[E]) -> Result<E> {
         self.levels.charge(args.len())?;
         for &x in args {
@@ -1602,6 +1634,12 @@ impl Elab<'_, '_> {
             let step = self.a.bind_arm(&[(None, ty), (None, ih)], self.ctx.len(), step)?;
             return self.a.put(ElimNat(motive, base, step, x));
         }
+        // `match h {}`, where `h` is a contradiction.
+        if rows.is_empty() && matches!(self.a.get(ty), Empty(_)) {
+            let body = self.a.shift(goal, 1)?;
+            let motive = self.a.put(Lam(ty, body))?;
+            return self.a.put(ElimEmpty(motive, x))
+        }
         let (Global(id, ls), args) = self.a.head_args(ty) else {
             return Err("expected inductive".into());
         };
@@ -2250,9 +2288,78 @@ impl Elab<'_, '_> {
             let field = if i + 1 == fields && args.len() > fields { self.anonymous(&args[i..], dom, d + 1)? }
                 else { self.argument(args[i].kind.value, (dom, cod), d + 1)? };
             x = self.a.put(App(x, field))?;
-            rest = self.a.sub(cod, field)?;
+            rest = self.a.supply(self.module, cod, field)?;
         }
         Ok(x)
+    }
+
+    /// `Ring { zero: 0, add: plus, … }`, where some fields come from parents.
+    /// Each parent is built from its own fields, or found if none are given.
+    pub(super) fn inherited_literal(&mut self, h: Index, args: &[s::Node<s::Arg>], goal: E, d: usize) -> Result<Option<E>> {
+        let X::Path(path) = &self.ast[h].kind else { return Ok(None) };
+        let name = path.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
+        let Some(id) = self.module.lookup(&name) else { return Ok(None) };
+        let Some(f) = self.module.families.get(&id).filter(|f| f.eta && !f.parents.is_empty()) else { return Ok(None) };
+        let inherits = |a: &s::Node<s::Arg>| a.kind.name.is_some_and(|n| {
+            let key = self.ast[n.kind];
+            !f.projections.iter().chain(&f.params).any(|p| p == key) && self.module.parent_with(f, key).is_some()
+        });
+        if !args.iter().any(inherits) || args.iter().any(|a| a.kind.name.is_none()) { return Ok(None) }
+        let ty = self.a.whnf(self.module, goal, d)?;
+        if !matches!(self.a.head_args(ty).0, Global(found, _) if found == id) { return Ok(None) }
+        let mut seen = heather_k1::hash::HashSet::default();
+        for n in args.iter().filter_map(|a| a.kind.name) {
+            ensure(seen.insert(self.ast[n.kind]), "duplicate field")
+                .map_err(|_| tactics::err(format!("duplicate field `{}`", self.ast[n.kind])).at(n.span))?;
+        }
+        self.fill_fields(&args.iter().collect::<Vec<_>>(), ty, d).map(Some)
+    }
+
+    fn fill_fields(&mut self, args: &[&s::Node<s::Arg>], ty: E, d: usize) -> Result<E> {
+        self.a.tick(d)?;
+        let ty = self.a.whnf(self.module, ty, d)?;
+        let (Global(id, ls), mut values) = self.a.head_args(ty) else { return Err("expected struct".into()) };
+        let f = self.module.families.get(&id).ok_or("unknown struct")?;
+        let ctor = f.constructor()?;
+        let mut own: Vec<Option<Index>> = vec![None; f.projections.len()];
+        let mut inherited: Vec<Vec<&s::Node<s::Arg>>> = vec![vec![]; f.parents.len()];
+        for &arg in args {
+            let name = arg.kind.name.ok_or("expected a field name")?;
+            let key = self.ast[name.kind];
+            if let Some(i) = f.projections.iter().position(|p| p == key) {
+                own[i] = Some(arg.kind.value);
+            } else if let Some(i) = self.module.parent_with(f, key) {
+                inherited[i].push(arg);
+            } else {
+                return Err(tactics::err(format!("unknown field `{key}`")).at(name.span));
+            }
+        }
+        let mut rest = self.a.fields(self.module, ctor, ls, &values)?;
+        for (i, field) in f.projections.iter().enumerate() {
+            rest = self.a.whnf(self.module, rest, d)?;
+            let Pi(dom, cod) = self.a.get(rest) else { return Err("missing field".into()) };
+            let parts = inherited.get(i).map_or(&[][..], Vec::as_slice);
+            let default = self.module.defaults.get(&ctor).and_then(|ps| ps.get(f.params.len() + i)).and_then(|p| p.value);
+            let value = if let Some(value) = own[i] {
+                if let Some(name) = parts.first().and_then(|a| a.kind.name) {
+                    return Err(tactics::err(format!("`{}` is part of `{field}`", self.ast[name.kind])).at(name.span));
+                }
+                self.argument(value, (dom, cod), d + 1)?
+            } else if !parts.is_empty() {
+                self.fill_fields(parts, dom, d + 1)?
+            } else if f.class && i < f.parents.len() {
+                self.defer(dom)?
+            } else if let Some(default) = default {
+                let default = self.a.import(self.module, default, ls, d)?;
+                self.a.apply(default, &values)?
+            } else {
+                return Err(tactics::err(format!("missing required field `{field}`")));
+            };
+            values.push(value);
+            rest = self.a.supply(self.module, cod, value)?;
+        }
+        let head = self.a.put(Global(ctor, ls))?;
+        self.a.apply(head, &values)
     }
 }
 
