@@ -56,8 +56,12 @@ fn carry_out(n: u64, m: Move(n), xs: List<u8>, room: n.toNat() <= len(xs)) → L
     let mut to = xs;
     match m {
         stop => {},
-        ahead(k, low) => { to[k] := to[k]; },
-        write(k, low, v) => { to[k] := v; }
+        ahead(k, low) => {
+            to[k] := to[k];
+        },
+        write(k, low, v) => {
+            to[k] := v;
+        }
     }
     to
 }
@@ -68,7 +72,14 @@ fn planned(n, k: u64, v: u8, xs: List<u8>, room: n.toNat() <= len(xs)) → List<
 fn planned_native → Native(planned) { by read }
 
 // ## Facts, and arms that nothing reaches
-fn tested_twice(xs: List<u8>, i, n: u64, room: n.toNat() <= len(xs)) → u8 { if i < n { if i < n { xs[i] } else { let no: Empty = by omega; false_elim(no) } } else { 0 } }
+fn tested_twice(xs: List<u8>, i, n: u64, room: n.toNat() <= len(xs)) → u8 {
+    if i < n {
+        if i < n { xs[i] } else {
+            let no: Empty = by omega;
+            false_elim(no)
+        }
+    } else { 0 }
+}
 
 fn tested_twice_native → Native(tested_twice) { by read }
 
@@ -82,7 +93,9 @@ fn add_four_times_native → Native(add_four_times) { by read }
 // ## Loops
 fn total(n: u64) → u64 {
     let mut sum = 0;
-    for i in n { sum := sum + i; }
+    for i in n {
+        sum := sum + i;
+    }
     sum
 }
 
@@ -104,11 +117,7 @@ struct Pairs {
 
 fn left(n, i: u64) → Nat { n.toNat() - i.toNat() }
 
-fn partner_from(xs: List<u8>, n, i: u64, room: n.toNat() <= len(xs), low: i < n, j: u64) → Pass<u64, Option<u64>>(left(n), j) {
-    if j < n {
-        if xs[i] == xs[j] && i != j { Done(Some(j)) } else { Again(MkLower(j + 1, MkSquash(by omega))) }
-    } else { Done(None) }
-}
+fn partner_from(xs: List<u8>, n, i: u64, room: n.toNat() <= len(xs), low: i < n, j: u64) → Pass<u64, Option<u64>>(left(n), j) { if j < n { if xs[i] == xs[j] && i != j { Done(Some(j)) } else { Again(MkLower(j + 1, MkSquash(by omega))) } } else { Done(None) } }
 
 fn partner(xs: List<u8>, n, i: u64, room: n.toNat() <= len(xs), low: i < n) → Option<u64> { Loop::run(MkLoop(left(n), |j| partner_from(xs, n, i, room, low, j)), 0) }
 

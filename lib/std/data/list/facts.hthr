@@ -8,9 +8,15 @@ namespace List {
 }
 
 register omega List::replaced_known;
+
 register omega len_append;
+
 register omega len_map;
+
 register omega len_replicate;
+
 register omega rev_len;
+
 register omega len_update;
+
 register omega len_filter;

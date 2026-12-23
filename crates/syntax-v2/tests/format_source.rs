@@ -156,6 +156,21 @@ namespace N { // scope
 }
 
 #[test]
+fn a_result_after_a_loop_begins_a_line() {
+    let source = "fn sum(xs: List<u64>) → u64 { let mut t = 0; for x in xs { t := t + x; } t }\n";
+    let formatted = "fn sum(xs: List<u64>) → u64 {
+    let mut t = 0;
+    for x in xs {
+        t := t + x;
+    }
+    t
+}
+";
+    assert_eq!(format_source(source).unwrap(), formatted);
+    assert_eq!(format_source(formatted).unwrap(), formatted);
+}
+
+#[test]
 fn gaps_and_literals() {
     for (src, expected) in [
         ("fn f<T>()->F<T>{g(| x:T |x-1)}", "fn f<T>() → F<T> { g(|x: T| x - 1) }\n"),

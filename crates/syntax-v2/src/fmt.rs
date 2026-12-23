@@ -960,6 +960,13 @@ fn source_layout(source: &str, ast: &Ast<'_>) -> Vec<Layout> {
         }
     }
     for stmt in &ast.stmts { mark(stmt.span, 1); }
+    // A loop ends without a semicolon, so nothing else begins a line after it.
+    for expr in &ast.exprs {
+        if let Expr::Block(stmts, Some(tail)) = &expr.kind && !stmts.is_empty() {
+            let span = ast[*tail].span;
+            if tokens[index(span.start) - 1].kind == RBrace { mark(span, 1); }
+        }
+    }
     // Those that lead up to the claim of a theorem stay on its line.
     for decl in &ast.decls {
         if let Item::Theorem(_, ty, _) = decl.kind.item && let Expr::Block(stmts, _) = &ast[ty].kind
