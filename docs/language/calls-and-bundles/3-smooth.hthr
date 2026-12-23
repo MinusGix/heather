@@ -1,0 +1,124 @@
+// Trial for docs/language/calls-and-bundles-design.md: a derivative that brings
+// its bounds, over the library's `Deriv`. The rules have no side conditions.
+import std::analysis::calculus::derivative;
+
+// On `d`, `f` stays within some number.
+fn IsBounded<K: OrderedRing>(d: K → Sort, f: K → K) → Sort { ∃ m: K, Bounded(d, f, m) }
+
+namespace IsBounded<K: OrderedRing>({ d: K → Sort }) {
+    theorem constant(c: K): IsBounded(d, λ _ => c) { ⟨c * c + 1, Bounded::constant(c)⟩ }
+
+    theorem neg({ f: K → K }, hf: IsBounded(d, f)): IsBounded(d, -f) {
+        let ⟨m, bf⟩ := hf;
+        ⟨m, bf.neg⟩
+    }
+
+    theorem add({ f, g: K → K }, hf: IsBounded(d, f), hg: IsBounded(d, g)): IsBounded(d, f + g) {
+        let ⟨m, bf⟩ := hf;
+        let ⟨n, bg⟩ := hg;
+        ⟨m + n, bf.add(bg)⟩
+    }
+
+    theorem mul({ f, g: K → K }, hf: IsBounded(d, f), hg: IsBounded(d, g)): IsBounded(d, f * g) {
+        let ⟨m, bf⟩ := hf;
+        let ⟨n, bg⟩ := hg;
+        ⟨m * n, bf.mul(bg)⟩
+    }
+
+    theorem comp({ u: K → Sort }, { g, f: K → K }, hg: IsBounded(u, g), maps: ∀ x: K, d(x) → u(f(x))): IsBounded(d, g ∘ f) {
+        let ⟨m, bg⟩ := hg;
+        ⟨m, bg.left, λ x dx => bg.right(f(x), maps(x, dx))⟩
+    }
+}
+
+// `f` has the derivative `p` on `d`, and both are bounded there.
+struct Smooth<K: OrderedField>(d: K → Sort, f: K → K, p: K → K) {
+    deriv: Deriv(d, f, p),
+    value: IsBounded(d, f),
+    slope: IsBounded(d, p),
+}
+
+namespace Smooth<K: OrderedField>({ d: K → Sort }) {
+    theorem constant(c: K): Smooth(d, λ _ => c, λ _ => 0) { ⟨Deriv::constant(c), IsBounded::constant(c), IsBounded::constant(0)⟩ }
+
+    theorem id(small: IsBounded(d, λ x => x)): Smooth(d, λ x => x, λ _ => 1) { ⟨Deriv::id, small, IsBounded::constant(1)⟩ }
+
+    theorem add({ f, g, p, q: K → K }, hf: Smooth(d, f, p), hg: Smooth(d, g, q)): Smooth(d, f + g, p + q) {
+        ⟨hf.deriv.add(hg.deriv), hf.value.add(hg.value), hf.slope.add(hg.slope)⟩
+    }
+
+    theorem neg({ f, p: K → K }, hf: Smooth(d, f, p)): Smooth(d, -f, -p) { ⟨hf.deriv.neg, hf.value.neg, hf.slope.neg⟩ }
+
+    theorem sub({ f, g, p, q: K → K }, hf: Smooth(d, f, p), hg: Smooth(d, g, q)): Smooth(d, f - g, p - q) { hf.add(hg.neg) }
+
+    theorem scale({ f, p: K → K }, c: K, hf: Smooth(d, f, p)): Smooth(d, c * f, c * p) {
+        ⟨hf.deriv.scale(c), IsBounded::constant(c).mul(hf.value), IsBounded::constant(c).mul(hf.slope)⟩
+    }
+
+    theorem mul({ f, g, p, q: K → K }, hf: Smooth(d, f, p), hg: Smooth(d, g, q)): Smooth(d, f * g, f * q + g * p) {
+        let ⟨m, bf⟩ := hf.value;
+        let ⟨n, bg⟩ := hg.value;
+        let ⟨a, bp⟩ := hf.slope;
+        let ⟨b, bq⟩ := hg.slope;
+        ⟨hf.deriv.mul(hg.deriv), hf.value.mul(hg.value), hf.value.mul(hg.slope).add(hg.value.mul(hf.slope))⟩
+    }
+
+    theorem chain({ u: K → Sort }, { f, g, p, q: K → K }, hf: Smooth(d, f, p), hg: Smooth(u, g, q), maps: ∀ x: K, d(x) → u(f(x))):
+        Smooth(d, g ∘ f, (q ∘ f) * p)
+    {
+        let ⟨m, bp⟩ := hf.slope;
+        let ⟨n, bq⟩ := hg.slope;
+        ⟨hf.deriv.chain(hg.deriv, maps), hg.value.comp(maps), hg.slope.comp(maps).mul(hf.slope)⟩
+    }
+
+    // A bound on `1 / f` says that `f` stays away from zero.
+    theorem recip({ f, p, r: K → K }, hf: Smooth(d, f, p), inv: Reciprocal(d, f, r), away: IsBounded(d, r)): Smooth(d, r, -(r * r) * p) {
+        let ⟨m, br⟩ := away;
+        let ⟨n, bp⟩ := hf.slope;
+        ⟨hf.deriv.recip(inv), away, away.mul(away).neg.mul(hf.slope)⟩
+    }
+
+    theorem quotient({ f, g, p, q, r: K → K }, hf: Smooth(d, f, p), hg: Smooth(d, g, q), inv: Reciprocal(d, g, r), away: IsBounded(d, r)):
+        Smooth(d, f * r, f * (-(r * r) * q) + r * p)
+    {
+        hf.mul(hg.recip(inv, away))
+    }
+
+    theorem congr({ f, g, p, q: K → K }, hf: Smooth(d, f, p), hfg: ∀ x: K, f(x) ≈ g(x), hpq: ∀ x: K, p(x) ≈ q(x)): Smooth(d, g, q) {
+        let ⟨m, bf⟩ := hf.value;
+        let ⟨n, bp⟩ := hf.slope;
+        ⟨
+            hf.deriv.congr(λ x _ => hfg(x), λ x _ => hpq(x)),
+            ⟨m, bf.left, λ x dx => bf.right(x, dx).weaken(hfg(x), K.le_refl(m))⟩,
+            ⟨n, bp.left, λ x dx => bp.right(x, dx).weaken(hpq(x), K.le_refl(n))⟩,
+        ⟩
+    }
+
+    theorem pow(small: IsBounded(d, λ x => x), n: Nat): Smooth(d, λ x => K.pow(x, n), λ x => pow_slope(x, n)) {
+        match n {
+            0 => constant(1),
+            Succ(i) => pow(small, i).mul(id(small)).congr(λ x => K.refl(_), λ x => pow_slope_step(x, i)),
+        }
+    }
+}
+
+// A caller: the derivative of `(x^3 + c) * (1 - x)` on an interval, both ways.
+section<K: OrderedField>(a, b, c: K) {
+    theorem with_bounds: Deriv(Interval(a, b), λ x => (K.pow(x, 3) + c) * (1 - x), λ x => (K.pow(x, 3) + c) * (0 - 1) + (1 - x) * (pow_slope(x, 3) + 0)) {
+        let small := Bounded::interval(a, b);
+        let cube := Deriv::pow(small, 3);
+        Deriv::mul(
+            Deriv::add(cube, Deriv::constant(c)),
+            Deriv::sub(Deriv::constant(1), Deriv::id),
+            Bounded::add(Bounded::pow(small, 3), Bounded::constant(c)),
+            Bounded::add(Bounded::constant(1), Bounded::neg(small)),
+            Bounded::add(Bounded::pow_slope(small, 3), Bounded::constant(0)),
+            Bounded::add(Bounded::constant(0), Bounded::neg(Bounded::constant(1))),
+        )
+    }
+
+    theorem with_smooth: Smooth(Interval(a, b), λ x => (K.pow(x, 3) + c) * (1 - x), λ x => (K.pow(x, 3) + c) * (0 - 1) + (1 - x) * (pow_slope(x, 3) + 0)) {
+        have small: IsBounded(Interval(a, b), λ x => x) := ⟨_, Bounded::interval(a, b)⟩;
+        Smooth::pow(small, 3).add(Smooth::constant(c)).mul(Smooth::sub(Smooth::constant(1), Smooth::id(small)))
+    }
+}
