@@ -163,27 +163,27 @@ namespace Native {
         }
     }
 
-    fn both(a, b: Bool) → Bool { way(a, b, false) }
+    fn and_then(a, b: Bool) → Bool { way(a, b, false) }
 
-    fn ref_ok(r: Ref) → Bool { both(is_reg(r.base), index_ok(r.index)) }
+    fn ref_ok(r: Ref) → Bool { and_then(is_reg(r.base), index_ok(r.index)) }
 
-    fn test_ok(n: Nat, t: Test) → Bool { both(is_reg(t.left), arg_ok(n, t.right)) }
+    fn test_ok(n: Nat, t: Test) → Bool { and_then(is_reg(t.left), arg_ok(n, t.right)) }
 
     fn ins_ok(n: Nat, i: Ins) → Bool {
         match i {
-            copy(d, a) => both(is_reg(d), arg_ok(n, a)),
-            save(d, l) => both(both(leb(15, d), in_frame(n, d)), is_reg(l)),
-            alu(_, _, d, a) => both(is_reg(d), arg_ok(n, a)),
-            times(_, d, l) => both(is_reg(d), in_frame(n, l)),
+            copy(d, a) => and_then(is_reg(d), arg_ok(n, a)),
+            save(d, l) => and_then(and_then(leb(15, d), in_frame(n, d)), is_reg(l)),
+            alu(_, _, d, a) => and_then(is_reg(d), arg_ok(n, a)),
+            times(_, d, l) => and_then(is_reg(d), in_frame(n, l)),
             flip_bits(_, d) => is_reg(d),
             negate(_, d) => is_reg(d),
-            flag(t, d) => both(test_ok(n, t), is_reg(d)),
-            choose(t, d, l) => both(test_ok(n, t), both(is_reg(d), in_frame(n, l))),
+            flag(t, d) => and_then(test_ok(n, t), is_reg(d)),
+            choose(t, d, l) => and_then(test_ok(n, t), and_then(is_reg(d), in_frame(n, l))),
             shift(_, _, d, _) => is_reg(d),
-            extend(_, _, d, l) => both(is_reg(d), in_frame(n, l)),
-            sum(d, l, _) => both(is_reg(d), is_reg(l)),
-            load(_, d, r) => both(is_reg(d), ref_ok(r)),
-            store(_, r, l) => both(is_reg(l), ref_ok(r))
+            extend(_, _, d, l) => and_then(is_reg(d), in_frame(n, l)),
+            sum(d, l, _) => and_then(is_reg(d), is_reg(l)),
+            load(_, d, r) => and_then(is_reg(d), ref_ok(r)),
+            store(_, r, l) => and_then(is_reg(l), ref_ok(r))
         }
     }
 
@@ -198,7 +198,7 @@ namespace Native {
 
     fn InsFine({ own: Rights }, f: Frame(own), i: Ins, s: Mach) → Sort { Pair<ins_ok(f.slots, i) == true, InsMem(f, i, s)> }
 
-    theorem both_true(a, b: Bool, h: both(a, b) == true): Pair<a == true, b == true> {
+    theorem both_true(a, b: Bool, h: and_then(a, b) == true): Pair<a == true, b == true> {
         match a generalizing (h) {
             true => (Refl(), h),
             false => impossible_ft(h)

@@ -37,33 +37,13 @@ namespace Native {
         }
     }
 
-    fn same_arg(a, b: Arg) → Bool {
-        match a {
-            at_(l) => owns(b, l),
-            imm(c) => match b {
-                at_(_) => false,
-                imm(d) => BitVec::eq_bit(c, d)
-            }
-        }
-    }
-
-    theorem same_arg_right(a, b: Arg, h: same_arg(a, b) == true): a == b {
-        match a generalizing (h) {
-            at_(l) => flip(owns_right(b, l, h)),
-            imm(c) => match b generalizing (h) {
-                at_(_) => impossible_ft(h),
-                imm(d) => map_eq(|c: Bits(64)| Arg::imm(c), c, d, BitVec::eq_of_eq_bit(64, c, d, h))
-            }
-        }
-    }
-
     // ## Looking it up
     fn either(a, b: Bool) → Bool { way(a, true, b) }
 
     fn has(hs: Know(), p: Nat, a: Arg) → Bool {
         match hs {
             Nil => false,
-            Cons(h, _) with (rest) => either(both(same(h.fst, p), same_arg(h.snd, a)), rest)
+            Cons(h, _) with (rest) => either(and_then(same(h.fst, p), same_arg(h.snd, a)), rest)
         }
     }
 
@@ -90,7 +70,7 @@ namespace Native {
     fn all_in(want, hs: Know()) → Bool {
         match want {
             Nil => true,
-            Cons(h, _) with (rest) => both(has(hs, h.fst, h.snd), rest)
+            Cons(h, _) with (rest) => and_then(has(hs, h.fst, h.snd), rest)
         }
     }
 
@@ -115,7 +95,7 @@ namespace Native {
     fn agree(hs: Know(), xs: List<Arg>, at_: Nat → Arg) → Bool {
         match xs generalizing (at_) {
             Nil => true,
-            Cons(x, xs) => both(stands_for(hs, x, at_(0)), agree(hs, xs, |j| at_(Succ(j))))
+            Cons(x, xs) => and_then(stands_for(hs, x, at_(0)), agree(hs, xs, |j| at_(Succ(j))))
         }
     }
 
@@ -240,7 +220,7 @@ namespace Native {
     fn all_ok(n: Nat, is_: List<Ins>) → Bool {
         match is_ {
             Nil => true,
-            Cons(i, _) with (rest) => both(ins_ok(n, i), rest)
+            Cons(i, _) with (rest) => and_then(ins_ok(n, i), rest)
         }
     }
 
@@ -249,7 +229,7 @@ namespace Native {
             Nil => |hs| Made::mk(true, Nil, hs),
             Cons(c, _) with (rest) => |hs| {
                 let m = rest(copied(hs, c.fst, c.snd));
-                Made::mk(both(copy_ok(c.fst, c.snd), m.ok), Cons(copy_ins(c.fst, c.snd), m.code), m.know)
+                Made::mk(and_then(copy_ok(c.fst, c.snd), m.ok), Cons(copy_ins(c.fst, c.snd), m.code), m.know)
             }
         }
     }
@@ -371,12 +351,12 @@ namespace Native {
         match i {
             def(k, o) => {
                 let o' = op_with(o, nth_arg(xs));
-                Made::mk(both(agree(hs, op_args(o), nth_arg(xs)), emit_ok(o', d)), emit(o', d), Cons((d, Arg::at_(k)), renewed(hs, k, d)))
+                Made::mk(and_then(agree(hs, op_args(o), nth_arg(xs)), emit_ok(o', d)), emit(o', d), Cons((d, Arg::at_(k)), renewed(hs, k, d)))
             },
             moves(ms) => Made::mk(true, Nil, moved_know(ms, hs)),
             store(size, r, x) => {
                 let r' = at_with(r, nth_arg(xs)(1), nth_arg(xs)(2));
-                Made::mk(both(agree(hs, Cons(x, at_args(r)), nth_arg(xs)), both(at_ok(r'), is_at(nth_arg(xs)(0)))), [Ins::store(size, ref_for(r'), place_of(nth_arg(xs)(0)))], hs)
+                Made::mk(and_then(agree(hs, Cons(x, at_args(r)), nth_arg(xs)), and_then(at_ok(r'), is_at(nth_arg(xs)(0)))), [Ins::store(size, ref_for(r'), place_of(nth_arg(xs)(0)))], hs)
             }
         }
     }
@@ -472,7 +452,7 @@ namespace Native {
     }
 
     // What came first, and what comes then if it is right.
-    fn made_then(n: Nat, m: Made, rest: Done) → Done { Done::mk(both(both(m.ok, all_ok(n, m.code)), rest.ok), run_all(m.code, rest.code)) }
+    fn made_then(n: Nat, m: Made, rest: Done) → Done { Done::mk(and_then(and_then(m.ok, all_ok(n, m.code)), rest.ok), run_all(m.code, rest.code)) }
 
     // `n` is how many slots there are, and `ends` says for each label where the words
     // have to be.
@@ -500,7 +480,7 @@ namespace Native {
                     let t = test_for(ask_with(q, x, nth_arg(xs)(1)));
                     let one = yes(a, ends, m.know);
                     let two = no(b, ends, m.know);
-                    made_then(n, m, Done::mk(both(both(agree(m.know, [q.left, q.right], nth_arg(xs)), both(is_at(x), test_ok(n, t))), both(one.ok, two.ok)), Native::Flow::branch(t, one.code, two.code)))
+                    made_then(n, m, Done::mk(and_then(and_then(agree(m.know, [q.left, q.right], nth_arg(xs)), and_then(is_at(x), test_ok(n, t))), and_then(one.ok, two.ok)), Native::Flow::branch(t, one.code, two.code)))
                 },
                 _ => not_done()
             },
@@ -508,7 +488,7 @@ namespace Native {
                 block(want, a, b) => {
                     let one = first(a, with_know(want, ends), hs);
                     let two = then(b, ends, want);
-                    Done::mk(both(one.ok, two.ok), Native::Flow::block(one.code, two.code))
+                    Done::mk(and_then(one.ok, two.ok), Native::Flow::block(one.code, two.code))
                 },
                 _ => not_done()
             },
@@ -516,7 +496,7 @@ namespace Native {
                 repeat(cs, want, p) => {
                     let m = copies(cs)(hs);
                     let round = body(p, with_know(want, ends), want);
-                    made_then(n, m, Done::mk(both(all_in(want, m.know), round.ok), Native::Flow::repeat(round.code)))
+                    made_then(n, m, Done::mk(and_then(all_in(want, m.know), round.ok), Native::Flow::repeat(round.code)))
                 },
                 _ => not_done()
             }
@@ -556,7 +536,7 @@ namespace Native {
         }
     }
 
-    theorem asked({ own: Rights }, f: Frame(own), q: Ask, xs: List<Arg>, hs: Know(), w, s: Mach, b: Bool, k: Known(hs, w, s), ok: both(agree(hs, [q.left, q.right], nth_arg(xs)), both(is_at(nth_arg(xs)(0)), test_ok(f.slots, test_for(ask_with(q, nth_arg(xs)(0), nth_arg(xs)(1)))))) == true, h: ask_holds(q, w) == b): Pair<test_ok(f.slots, test_for(ask_with(q, nth_arg(xs)(0), nth_arg(xs)(1)))) == true, test_holds(test_for(ask_with(q, nth_arg(xs)(0), nth_arg(xs)(1))), s) == b> {
+    theorem asked({ own: Rights }, f: Frame(own), q: Ask, xs: List<Arg>, hs: Know(), w, s: Mach, b: Bool, k: Known(hs, w, s), ok: and_then(agree(hs, [q.left, q.right], nth_arg(xs)), and_then(is_at(nth_arg(xs)(0)), test_ok(f.slots, test_for(ask_with(q, nth_arg(xs)(0), nth_arg(xs)(1)))))) == true, h: ask_holds(q, w) == b): Pair<test_ok(f.slots, test_for(ask_with(q, nth_arg(xs)(0), nth_arg(xs)(1)))) == true, test_holds(test_for(ask_with(q, nth_arg(xs)(0), nth_arg(xs)(1))), s) == b> {
         let o = both_true(_, _, ok);
         let c = both_true(_, _, o.snd);
         have a: Agree([q.left, q.right], nth_arg(xs), w, s) = agree_right(hs, _, _, w, s, k, o.fst);

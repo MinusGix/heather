@@ -6,6 +6,7 @@ import std::core;
 import std::core::bool::{ impossible_ft };
 import std::core::loop;
 import std::num::nat;
+import std::data::bitvec::core;
 import x86::Arith::Scalar;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -263,6 +264,26 @@ namespace Native {
         }
     }
 
+    fn same_arg(a, b: Arg) → Bool {
+        match a {
+            at_(l) => owns(b, l),
+            imm(c) => match b {
+                at_(_) => false,
+                imm(d) => BitVec::eq_bit(c, d)
+            }
+        }
+    }
+
+    theorem same_arg_right(a, b: Arg, h: same_arg(a, b) == true): a == b {
+        match a generalizing (h) {
+            at_(l) => flip(owns_right(b, l, h)),
+            imm(c) => match b generalizing (h) {
+                at_(_) => impossible_ft(h),
+                imm(d) => map_eq(|c: Bits(64)| Arg::imm(c), c, d, BitVec::eq_of_eq_bit(64, c, d, h))
+            }
+        }
+    }
+
     theorem at_value(a: Arg, s: Mach, h: is_at(a) == true): s.at(place_of(a)) == arg_value(s, a) {
         match a generalizing (h) {
             at_(l) => Refl(),
@@ -286,7 +307,7 @@ namespace Native {
 
     fn ref_for(r: At) → Ref { Ref::mk(place_of(r.base), index_ref(r.index), r.far) }
 
-    fn at_ok(r: At) → Bool { both(is_at(r.base), index_is_at(r.index)) }
+    fn at_ok(r: At) → Bool { and_then(is_at(r.base), index_is_at(r.index)) }
 
     fn test_for(q: Ask) → Test { Test::mk(q.cond, q.size, place_of(q.left), q.right) }
 
@@ -294,13 +315,13 @@ namespace Native {
     fn emit_ok(o: WordOp, d: Nat) → Bool {
         match o {
             alu(_, _, x, _) => owns(x, d),
-            times(_, x, y) => both(owns(x, d), is_at(y)),
+            times(_, x, y) => and_then(owns(x, d), is_at(y)),
             flip_bits(_, x) => owns(x, d),
             negate(_, x) => owns(x, d),
-            flag(q, x) => both(owns(x, d), is_at(q.left)),
-            choose(q, x, y) => both(owns(x, d), both(is_at(y), is_at(q.left))),
+            flag(q, x) => and_then(owns(x, d), is_at(q.left)),
+            choose(q, x, y) => and_then(owns(x, d), and_then(is_at(y), is_at(q.left))),
             shift(_, _, x, _) => owns(x, d),
-            shift_by(_, _, x, y) => both(owns(x, d), owns(y, 1)),
+            shift_by(_, _, x, y) => and_then(owns(x, d), owns(y, 1)),
             extend(_, _, x) => is_at(x),
             sum(x, _) => is_at(x),
             load(_, r) => at_ok(r)
