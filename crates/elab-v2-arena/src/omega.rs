@@ -101,6 +101,7 @@ impl Module {
             operator_classes: self.operator_classes.clone(),
             hidden_classes: self.hidden_classes.clone(),
             explaining: self.explaining,
+            format_on_demand: self.format_on_demand,
             steps: self.steps,
             forward: self.forward,
             presumed: self.presumed.clone(),

@@ -1,0 +1,372 @@
+//! LSP worker: reads JSON-RPC messages on a background thread, coalesces bursts
+//! of edits, checks open buffers declaration by declaration, and publishes
+//! diagnostics.
+use crate::Resolver;
+use crate::protocol::{hex_decode_32, hex_encode, path_from_uri, range, read_message, write_message};
+use heather_k1_modules::Hash;
+use heather_k1_modules::editor::{Diagnostic, Severity, check_document};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::{self, BufReader, BufWriter};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
+
+pub struct WorkerConfig {
+    pub supervised: bool,
+}
+
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    fn new() -> io::Result<Self> {
+        let base = std::env::temp_dir();
+        let pid = std::process::id();
+        for attempt in 0..1000u32 {
+            let dir = base.join(format!("heather-lsp-cache-{pid}-{attempt}"));
+            match fs::create_dir(&dir) {
+                Ok(()) => return Ok(Self(dir)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(io::Error::new(io::ErrorKind::AlreadyExists, "cannot allocate scratch cache"))
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub fn run(resolver: &dyn Resolver, config: WorkerConfig) -> Result<(), String> {
+    let scratch = ScratchDir::new().map_err(|e| format!("cannot create LSP cache: {e}"))?;
+    let (tx, rx) = mpsc::channel::<io::Result<Option<Value>>>();
+    let reader_handle = thread::spawn(move || {
+        let stdin = io::stdin();
+        let mut reader = BufReader::new(stdin.lock());
+        loop {
+            match read_message(&mut reader) {
+                Ok(Some(msg)) => {
+                    if tx.send(Ok(Some(msg))).is_err() {
+                        break;
+                    }
+                }
+                Ok(None) => {
+                    let _ = tx.send(Ok(None));
+                    break;
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(e));
+                    break;
+                }
+            }
+        }
+    });
+
+    let stdout = io::stdout();
+    let mut server = Worker {
+        output: BufWriter::new(stdout.lock()),
+        resolver,
+        scratch_cache: scratch.0.clone(),
+        supervised: config.supervised,
+        documents: BTreeMap::new(),
+        paths: BTreeMap::new(),
+        direct_imports: BTreeMap::new(),
+        skip: BTreeMap::new(),
+        dirty: Vec::new(),
+        shutdown: false,
+        exited: false,
+    };
+
+    loop {
+        let first = match rx.recv() {
+            Ok(Ok(Some(msg))) => msg,
+            Ok(Ok(None)) | Err(_) => break,
+            Ok(Err(e)) => return Err(format!("read error: {e}")),
+        };
+        let mut batch = vec![first];
+        while let Ok(item) = rx.try_recv() {
+            match item {
+                Ok(Some(msg)) => batch.push(msg),
+                Ok(None) => {
+                    server.exited = true;
+                    break;
+                }
+                Err(e) => return Err(format!("read error: {e}")),
+            }
+        }
+
+        for msg in batch {
+            server.handle(msg).map_err(|e| format!("write error: {e}"))?;
+            if server.exited {
+                break;
+            }
+        }
+        if server.exited {
+            break;
+        }
+        server.flush_dirty().map_err(|e| format!("write error: {e}"))?;
+    }
+
+    drop(reader_handle);
+    Ok(())
+}
+
+struct Worker<'a, W: io::Write> {
+    output: BufWriter<W>,
+    resolver: &'a dyn Resolver,
+    scratch_cache: PathBuf,
+    supervised: bool,
+    documents: BTreeMap<String, String>,
+    paths: BTreeMap<String, PathBuf>,
+    direct_imports: BTreeMap<String, Vec<PathBuf>>,
+    skip: BTreeMap<String, BTreeSet<Hash>>,
+    dirty: Vec<String>,
+    shutdown: bool,
+    exited: bool,
+}
+
+impl<W: io::Write> Worker<'_, W> {
+    fn send(&mut self, msg: Value) -> io::Result<()> {
+        write_message(&mut self.output, &msg)
+    }
+
+    fn mark_dirty(&mut self, uri: &str) {
+        if !self.dirty.iter().any(|u| u == uri) {
+            self.dirty.push(uri.to_owned());
+        }
+    }
+
+    fn mark_importers_dirty(&mut self, changed_path: &Path) {
+        let affected: Vec<String> = self
+            .direct_imports
+            .iter()
+            .filter(|(_, deps)| deps.iter().any(|p| p == changed_path))
+            .map(|(uri, _)| uri.clone())
+            .collect();
+        for uri in affected {
+            self.mark_dirty(&uri);
+        }
+    }
+
+    fn handle(&mut self, msg: Value) -> io::Result<()> {
+        let method = msg.get("method").and_then(Value::as_str);
+        let id = msg.get("id").cloned();
+        match (method, id) {
+            (Some("initialize"), Some(id)) => {
+                self.send(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "capabilities": {
+                            "textDocumentSync": {
+                                "openClose": true,
+                                "change": 1,
+                                "save": { "includeText": false }
+                            }
+                        },
+                        "serverInfo": {
+                            "name": "heather",
+                            "version": env!("CARGO_PKG_VERSION")
+                        }
+                    }
+                }))?;
+            }
+            (Some("shutdown"), Some(id)) => {
+                self.shutdown = true;
+                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": Value::Null }))?;
+            }
+            (Some("exit"), None) => {
+                self.exited = true;
+            }
+            (Some("initialized"), None) => {}
+            (Some("textDocument/didOpen"), None) => {
+                if let Some(td) = msg.pointer("/params/textDocument")
+                    && let (Some(uri), Some(text)) = (
+                        td.get("uri").and_then(Value::as_str),
+                        td.get("text").and_then(Value::as_str),
+                    )
+                {
+                    let uri = uri.to_owned();
+                    if let Some(path) = canonical_or_raw(&uri) {
+                        self.paths.insert(uri.clone(), path.clone());
+                        self.mark_importers_dirty(&path);
+                    }
+                    self.documents.insert(uri.clone(), text.to_owned());
+                    self.mark_dirty(&uri);
+                }
+            }
+            (Some("textDocument/didChange"), None) => {
+                if let Some(uri) = msg.pointer("/params/textDocument/uri").and_then(Value::as_str)
+                    && let Some(changes) = msg.pointer("/params/contentChanges").and_then(Value::as_array)
+                    && let Some(last) = changes.last()
+                    && let Some(text) = last.get("text").and_then(Value::as_str)
+                {
+                    let uri = uri.to_owned();
+                    self.documents.insert(uri.clone(), text.to_owned());
+                    self.mark_dirty(&uri);
+                    if let Some(path) = self.paths.get(&uri).cloned() {
+                        self.mark_importers_dirty(&path);
+                    }
+                }
+            }
+            (Some("textDocument/didSave"), None) => {
+                if let Some(uri) = msg.pointer("/params/textDocument/uri").and_then(Value::as_str) {
+                    if let Some(text) = msg.pointer("/params/text").and_then(Value::as_str) {
+                        self.documents.insert(uri.to_owned(), text.to_owned());
+                    }
+                    self.mark_dirty(uri);
+                    if let Some(path) = self.paths.get(uri).cloned() {
+                        self.mark_importers_dirty(&path);
+                    }
+                }
+            }
+            (Some("textDocument/didClose"), None) => {
+                if let Some(uri) = msg.pointer("/params/textDocument/uri").and_then(Value::as_str) {
+                    self.documents.remove(uri);
+                    self.direct_imports.remove(uri);
+                    let closed_path = self.paths.remove(uri);
+                    self.dirty.retain(|u| u != uri);
+                    self.publish_diagnostics(uri, "", &[])?;
+                    if let Some(path) = closed_path {
+                        self.mark_importers_dirty(&path);
+                    }
+                }
+            }
+            (Some("heather/internal/skip"), None) => {
+                if let (Some(uri), Some(hash_hex)) = (
+                    msg.pointer("/params/uri").and_then(Value::as_str),
+                    msg.pointer("/params/hash").and_then(Value::as_str),
+                ) && let Some(hash) = hex_decode_32(hash_hex)
+                {
+                    self.skip.entry(uri.to_owned()).or_default().insert(hash);
+                }
+            }
+            (Some(_), Some(id)) => {
+                self.send(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "error": { "code": -32601, "message": "method not supported" }
+                }))?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn flush_dirty(&mut self) -> io::Result<()> {
+        let dirty = std::mem::take(&mut self.dirty);
+        if dirty.is_empty() {
+            return Ok(());
+        }
+        let overlays: BTreeMap<PathBuf, String> = self
+            .documents
+            .iter()
+            .filter_map(|(uri, text)| Some((self.paths.get(uri)?.clone(), text.clone())))
+            .collect();
+
+        for uri in dirty {
+            let Some(text) = self.documents.get(&uri).cloned() else { continue };
+            let Some(path) = self.paths.get(&uri).cloned() else { continue };
+            let (roots, project_cache) = match self.resolver.resolve(&path) {
+                Ok(r) => r,
+                Err(msg) => {
+                    let diag = Diagnostic {
+                        span: heather_syntax_v2::Span { start: 0, end: 0 },
+                        severity: Severity::Error,
+                        message: msg,
+                    };
+                    self.publish_diagnostics(&uri, &text, &[diag])?;
+                    continue;
+                }
+            };
+            let cache_dir = project_cache.as_deref().unwrap_or(&self.scratch_cache);
+            let skip = self.skip.get(&uri).cloned().unwrap_or_default();
+            let supervised = self.supervised;
+            let uri_ref = uri.as_str();
+            let mut notify_err: Option<io::Error> = None;
+            let result = check_document(
+                cache_dir,
+                &path,
+                &text,
+                &roots,
+                &overlays,
+                &skip,
+                &mut |notice| {
+                    if supervised && notify_err.is_none() {
+                        let msg = json!({
+                            "jsonrpc": "2.0",
+                            "method": "heather/internal/checking",
+                            "params": {
+                                "uri": uri_ref,
+                                "hash": hex_encode(&notice.hash),
+                                "name": notice.name,
+                                "start": notice.span.start,
+                                "end": notice.span.end,
+                            }
+                        });
+                        if let Err(e) = write_message(&mut self.output, &msg) {
+                            notify_err = Some(e);
+                        }
+                    }
+                },
+            );
+            if let Some(e) = notify_err {
+                return Err(e);
+            }
+            if supervised {
+                self.send(json!({
+                    "jsonrpc": "2.0",
+                    "method": "heather/internal/idle",
+                    "params": { "uri": uri_ref }
+                }))?;
+            }
+            self.direct_imports.insert(uri.clone(), result.direct_imports);
+            self.publish_diagnostics(&uri, &text, &result.diagnostics)?;
+        }
+        Ok(())
+    }
+
+    fn publish_diagnostics(&mut self, uri: &str, text: &str, diags: &[Diagnostic]) -> io::Result<()> {
+        let items: Vec<Value> = diags
+            .iter()
+            .map(|d| {
+                let severity = match d.severity {
+                    Severity::Error => 1,
+                    Severity::Warning => 2,
+                    Severity::Hint => 4,
+                };
+                json!({
+                    "range": range(text, d.span),
+                    "severity": severity,
+                    "source": "heather",
+                    "message": d.message,
+                })
+            })
+            .collect();
+        self.send(json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/publishDiagnostics",
+            "params": {
+                "uri": uri,
+                "diagnostics": items,
+            }
+        }))
+    }
+}
+
+fn canonical_or_raw(uri: &str) -> Option<PathBuf> {
+    let raw = path_from_uri(uri)?;
+    if let Ok(canon) = raw.canonicalize() {
+        return Some(canon);
+    }
+    if let (Some(parent), Some(name)) = (raw.parent(), raw.file_name())
+        && let Ok(canon_parent) = parent.canonicalize()
+    {
+        return Some(canon_parent.join(name));
+    }
+    Some(raw)
+}

@@ -284,6 +284,8 @@ pub struct Module {
     hidden_classes: Vec<u32>,
     // Compare types the kernel would otherwise compare, to locate a rejection.
     explaining: bool,
+    // Format type mismatches and kernel rejections even with imports on demand.
+    format_on_demand: bool,
     steps: u64,
     /// Whether the type expected of a call fills holes before its arguments
     /// are checked. See [Self::retry_forward].
@@ -349,6 +351,7 @@ impl Module {
             operator_classes: vec![],
             hidden_classes: vec![],
             explaining: false,
+            format_on_demand: false,
             steps: 0,
             forward: false,
             presumed: std::cell::Cell::new(false),
@@ -403,6 +406,8 @@ impl Module {
         *ast = tree.into_owned();
         result
     }
+
+    pub fn set_format_on_demand(&mut self, on: bool) { self.format_on_demand = on; }
 
     pub fn arena(&self) -> std::cell::Ref<'_, k1_arena::Arena> {
         self.db.borrow()
@@ -616,7 +621,7 @@ impl Module {
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, rejected: Box<Error>,
     ) -> Result<()> {
-        if rejected.message != "K1 rejected declaration" || rejected.resource || self.on_demand() {
+        if rejected.message != "K1 rejected declaration" || rejected.resource || (self.on_demand() && !self.format_on_demand) {
             return Err(rejected);
         }
         self.explaining = true;

@@ -6,6 +6,7 @@ mod check;
 mod gc;
 mod help;
 mod library;
+mod lsp;
 mod new;
 mod project;
 mod replay;
@@ -133,6 +134,14 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
         "check" => {
             let args = Args::parse(rest, CHECK.0, CHECK.1).map_err(usage)?;
             check::run(&args, args.get("--wire-out"))
+        }
+        "lsp" => {
+            let args = Args::parse(
+                rest,
+                &["--worker", "--supervised"],
+                &["--memory-gib", "--timeout-secs"],
+            ).map_err(usage)?;
+            lsp::run(&args)
         }
         "gc" => {
             let args = Args::parse(rest, &["--dry-run"], &[]).map_err(usage)?;

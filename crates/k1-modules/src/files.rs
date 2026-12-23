@@ -3,6 +3,7 @@
 use heather_k1::hash::HashMap;
 use heather_syntax_v2::{self as syntax, Item, Span};
 use std::{
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -159,6 +160,41 @@ fn module_name(roots: &Roots, path: &Path) -> String {
         .replace(std::path::MAIN_SEPARATOR, "::")
 }
 
+fn resolve_import(roots: &Roots, path: &Path, names: &[&str]) -> Result<PathBuf, String> {
+    let own = roots.of(path);
+    let mut target = roots.holding(path, names).to_owned();
+    let mut rest = names;
+    if matches!(rest.first(), Some(&"self" | &"super")) {
+        target = path.parent().unwrap().to_owned();
+        if let ["self", tail @ ..] = rest {
+            rest = tail;
+        }
+        while let ["super", tail @ ..] = rest {
+            if target == own || !target.pop() {
+                return Err(escapes(own));
+            }
+            rest = tail;
+        }
+    }
+    if rest.is_empty() {
+        return Err("expected module after relative prefix".into());
+    }
+    target.extend(rest);
+    target.set_extension("hthr");
+    let fail = |reason: String| format!("cannot import {} ({}): {reason}", names.join("::"), target.display());
+    if names[0] == "std" && !target.is_file() && let Err(missing) = &roots.library && !missing.is_empty() {
+        return Err(format!("cannot import {}: {missing}", names.join("::")));
+    }
+    let resolved = target.canonicalize().map_err(|e| fail(match e.kind() {
+        io::ErrorKind::NotFound => format!("there is no such file{}", roots.advice(path, names, &target)),
+        _ => e.to_string(),
+    }))?;
+    if roots.of(&resolved) != roots.holding(path, names) || !resolved.starts_with(roots.of(&resolved)) {
+        return Err(fail(escapes(own)));
+    }
+    Ok(resolved)
+}
+
 fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
     if text.len() > u32::MAX as usize {
         return Err(format!(
@@ -179,49 +215,8 @@ fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
         };
         let span = ast[id].span;
         let names: Vec<_> = parts.iter().map(|n| ast[n.kind]).collect();
-        let own = roots.of(&path);
-        let mut target = roots.holding(&path, &names).to_owned();
-        let mut rest = names.as_slice();
-        if matches!(rest.first(), Some(&"self" | &"super")) {
-            target = path.parent().unwrap().to_owned();
-            if let ["self", tail @ ..] = rest {
-                rest = tail;
-            }
-            while let ["super", tail @ ..] = rest {
-                if target == own || !target.pop() {
-                    return Err(diagnostic(&label, &text, span, &escapes(own)));
-                }
-                rest = tail;
-            }
-        }
-        if rest.is_empty() {
-            return Err(diagnostic(
-                &label,
-                &text,
-                span,
-                "expected module after relative prefix",
-            ));
-        }
-        target.extend(rest);
-        target.set_extension("hthr");
-        let fail = |reason: String| {
-            diagnostic(
-                &label,
-                &text,
-                span,
-                &format!("cannot import {} ({}): {reason}", names.join("::"), target.display()),
-            )
-        };
-        if names[0] == "std" && !target.is_file() && let Err(missing) = &roots.library && !missing.is_empty() {
-            return Err(diagnostic(&label, &text, span, &format!("cannot import {}: {missing}", names.join("::"))))
-        }
-        let resolved = target.canonicalize().map_err(|e| fail(match e.kind() {
-            io::ErrorKind::NotFound => format!("there is no such file{}", roots.advice(&path, &names, &target)),
-            _ => e.to_string(),
-        }))?;
-        if roots.of(&resolved) != roots.holding(&path, &names) || !resolved.starts_with(roots.of(&resolved)) {
-            return Err(fail(escapes(own)));
-        }
+        let resolved = resolve_import(roots, &path, &names)
+            .map_err(|reason| diagnostic(&label, &text, span, &reason))?;
         pending.push((resolved, span));
     }
     let name = module_name(roots, &path);
@@ -233,6 +228,120 @@ fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
             imports: Vec::new(),
         },
         pending: pending.into_iter(),
+    })
+}
+
+/// Discovery result for an open editor buffer: resolved upstream modules (using
+/// unsaved overlays where present), direct import names/spans, and any import
+/// resolution errors in the open buffer itself.
+pub struct OverlayDiscovery {
+    pub entry_path: PathBuf,
+    pub module_name: String,
+    pub upstream: Vec<Source>,
+    pub direct_imports: Vec<(String, Span)>,
+    pub errors: Vec<(Span, String)>,
+}
+
+fn canonical_entry(path: &Path) -> Result<PathBuf, String> {
+    if let Ok(canon) = path.canonicalize() {
+        return Ok(canon);
+    }
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let name = path.file_name().ok_or_else(|| format!("{}: expected file name", path.display()))?;
+    Ok(canonical(parent)?.join(name))
+}
+
+/// Discover upstream imports of an open editor buffer, reading unsaved buffers
+/// from `overlays` before disk. Invalid import lines are reported in `errors`
+/// without preventing other imports from resolving.
+pub fn discover_for_editor(
+    entry: &Path,
+    text: &str,
+    roots: &Roots,
+    overlays: &BTreeMap<PathBuf, String>,
+) -> Result<OverlayDiscovery, String> {
+    let roots = roots.canonical()?;
+    let entry_path = canonical_entry(entry)?;
+    let entry_name = module_name(&roots, &entry_path);
+    if text.len() > u32::MAX as usize {
+        return Ok(OverlayDiscovery {
+            entry_path,
+            module_name: entry_name,
+            upstream: Vec::new(),
+            direct_imports: Vec::new(),
+            errors: vec![(Span { start: 0, end: 0 }, "source exceeds 32-bit span limit".into())],
+        });
+    }
+    let ast = syntax::parse_file(text);
+    let mut direct_imports = Vec::new();
+    let mut errors = Vec::new();
+    let mut found = Search::new(roots.clone())?;
+    found.visited.insert(entry_path.clone(), Some(0));
+    let mut seen_direct = Vec::new();
+    for &id in &ast.roots {
+        let Item::Import(parts) = &ast[id].kind.item else {
+            break;
+        };
+        let span = ast[id].span;
+        let names: Vec<_> = parts.iter().map(|n| ast[n.kind]).collect();
+        match resolve_import(&roots, &entry_path, &names) {
+            Ok(resolved) => {
+                let dep_name = module_name(&roots, &resolved);
+                if resolved == entry_path {
+                    errors.push((span, format!("import cycle: {entry_name} -> {entry_name}")));
+                    continue;
+                }
+                seen_direct.push((resolved, dep_name, span));
+            }
+            Err(reason) => errors.push((span, reason)),
+        }
+    }
+    for (resolved, dep_name, span) in seen_direct {
+        match found.visited.get(&resolved) {
+            Some(None) => {
+                direct_imports.push((dep_name, span));
+                continue;
+            }
+            Some(Some(_)) => {
+                errors.push((span, format!("import cycle: {entry_name} -> {dep_name}")));
+                continue;
+            }
+            None => {}
+        }
+        let child_text = match overlays.get(&resolved) {
+            Some(overlay) => overlay.clone(),
+            None => match fs::read_to_string(&resolved) {
+                Ok(t) => t,
+                Err(e) => {
+                    errors.push((span, format!("cannot read {}: {e}", resolved.display())));
+                    continue;
+                }
+            },
+        };
+        let child = match frame(&roots, resolved.clone(), child_text) {
+            Ok(frame) => frame,
+            Err(err) => {
+                errors.push((span, err));
+                continue;
+            }
+        };
+        let saved_order_len = found.order.len();
+        let saved_visited = found.visited.clone();
+        match found.visit_with_overlays(child, &entry_name, overlays) {
+            Ok(()) => direct_imports.push((dep_name, span)),
+            Err(err) => {
+                found.order.truncate(saved_order_len);
+                found.visited = saved_visited;
+                errors.push((span, err));
+            }
+        }
+    }
+    Ok(OverlayDiscovery {
+        entry_path,
+        module_name: entry_name,
+        upstream: found.order,
+        direct_imports,
+        errors,
     })
 }
 
@@ -299,7 +408,17 @@ impl Search {
     }
 
     fn visit(&mut self, entry: Frame) -> Result<(), String> {
-        self.visited.insert(entry.file.path.clone(), Some(0));
+        let empty = BTreeMap::new();
+        self.visit_inner(entry, None, &empty)
+    }
+
+    fn visit_with_overlays(&mut self, entry: Frame, root_name: &str, overlays: &BTreeMap<PathBuf, String>) -> Result<(), String> {
+        self.visit_inner(entry, Some(root_name), overlays)
+    }
+
+    fn visit_inner(&mut self, entry: Frame, root_name: Option<&str>, overlays: &BTreeMap<PathBuf, String>) -> Result<(), String> {
+        let base = usize::from(root_name.is_some());
+        self.visited.insert(entry.file.path.clone(), Some(base));
         let mut stack = vec![entry];
         while let Some(top) = stack.last_mut() {
             let Some((path, span)) = top.pending.next() else {
@@ -313,11 +432,16 @@ impl Search {
             match self.visited.get(&path) {
                 Some(None) => continue,
                 Some(Some(index)) => {
-                    let mut chain: Vec<_> = stack[*index..]
-                        .iter()
-                        .map(|f| f.file.name.as_str())
-                        .collect();
+                    let mut chain: Vec<&str> = Vec::new();
+                    if *index == 0 && let Some(root) = root_name {
+                        chain.push(root);
+                    }
+                    let start = index.saturating_sub(base);
+                    chain.extend(stack[start..].iter().map(|f| f.file.name.as_str()));
                     chain.push(&name);
+                    if root_name.is_some() && *index == 0 {
+                        return Err(format!("import cycle: {}", chain.join(" -> ")));
+                    }
                     let file = &stack.last().unwrap().file;
                     return Err(diagnostic(
                         &label(&file.path),
@@ -330,18 +454,21 @@ impl Search {
                     let child = match self.read.remove(&path) {
                         Some(frame) => frame,
                         None => {
-                            let text = fs::read_to_string(&path).map_err(|e| {
-                                diagnostic(
-                                    &label(&top.file.path),
-                                    &top.file.text,
-                                    span,
-                                    &format!("cannot read {}: {e}", path.display()),
-                                )
-                            })?;
+                            let text = match overlays.get(&path) {
+                                Some(overlay) => overlay.clone(),
+                                None => fs::read_to_string(&path).map_err(|e| {
+                                    diagnostic(
+                                        &label(&top.file.path),
+                                        &top.file.text,
+                                        span,
+                                        &format!("cannot read {}: {e}", path.display()),
+                                    )
+                                })?,
+                            };
                             frame(&self.roots, path.clone(), text)?
                         }
                     };
-                    self.visited.insert(path, Some(stack.len()));
+                    self.visited.insert(path, Some(base + stack.len()));
                     stack.push(child);
                 }
             }

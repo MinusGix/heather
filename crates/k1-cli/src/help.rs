@@ -114,6 +114,18 @@ In a project, formats every file in src if you name none.
 Without --write or --check, prints the formatted source.",
     },
     Page {
+        name: "lsp",
+        summary: "Start the language server over stdio",
+        text: "heather lsp [--memory-gib <N>] [--timeout-secs <N>]
+
+Speaks the Language Server Protocol over standard input and output for editors
+such as Zed and VS Code. Runs checking in a capped worker process and restarts
+it automatically if a declaration hits a memory or time limit.
+
+  --memory-gib <N>    Virtual memory limit for the worker in GiB (default: 8)
+  --timeout-secs <N>  Per-declaration time limit in seconds (default: 30)",
+    },
+    Page {
         name: "verify-cert",
         summary: "Rebuild a certified kernel and compare it",
         text: "heather verify-cert --cert <cert> --obj <obj> --emit-c <c> [--json] [--oracle]",

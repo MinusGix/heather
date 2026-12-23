@@ -135,11 +135,11 @@ struct Loaded<'i, 'a> {
 }
 
 /// What loading on demand came to.
-struct Found<T> {
-    value: T,
-    module: Module,
-    touched: Vec<usize>,
-    restarts: usize,
+pub(super) struct Found<T> {
+    pub(super) value: T,
+    pub(super) module: Module,
+    pub(super) touched: Vec<usize>,
+    pub(super) restarts: usize,
 }
 
 impl<'a> Index<'a> {
@@ -258,27 +258,35 @@ impl<'a> Index<'a> {
 
     /// Run something in a module that has just the imports it asks for. It
     /// begins at the fork, or at the first declaration.
-    fn within<T>(&self, name: &str, unit: &Unit<'_>, mut fork: Option<Fork>, run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<Found<T>> {
-        let view = self.view;
+    fn within<T>(&self, name: &str, unit: &Unit<'_>, fork: Option<Fork>, run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<Found<T>> {
         let ast = unit.ast();
+        let row_names: Vec<&str> = unit.rows.iter().map(|(n, ..)| n.as_str()).collect();
+        self.within_ast(name, unit.source, &ast, &row_names, fork, run)
+    }
+
+    pub(super) fn within_ast<T>(
+        &self, name: &str, source: &str, ast: &s::Ast<'_>, row_names: &[&str],
+        mut fork: Option<Fork>, run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>,
+    ) -> Result<Found<T>> {
+        let view = self.view;
         let mut wanted = BTreeSet::new();
         let mut seed = |name: &str| wanted.extend(self.named(name));
         for name in &ast.symbols { seed(name); }
-        for (name, ..) in &unit.rows { seed(name); }
+        for &name in row_names { seed(name); }
         for expr in &ast.exprs {
             if let s::Expr::Path(path) = &expr.kind && path.len() > 1 {
                 seed(&path.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"));
             }
         }
-        let implied = implied(&ast, self.deps);
+        let implied = implied(ast, self.deps);
         let uses = |name| ast.symbols.contains(&name) || implied.contains(name);
         if uses("read") { for name in Module::read_names() { seed(&name) } }
-        if uses("ground") { for name in Module::ground_names() { seed(name) } }
+        if uses("ground") { for name in Module::ground_names() { seed(&name) } }
         if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Nat(..))) { seed("Operator::Literal"); }
         if ast.exprs.iter().any(|e| matches!(&e.kind, s::Expr::Tuple(xs) if xs.len() == 2)) { seed("Pair::mk"); }
         if uses("ring") || uses("linarith") { for name in Module::ring_names() { seed(&name) } }
         if uses("linarith") { for name in Module::order_names() { seed(&name) } }
-        let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &unit.source[t.span]).collect();
+        let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &source[t.span]).collect();
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
             if tokens.contains(op) { seed(class); }
         }
@@ -288,7 +296,7 @@ impl<'a> Index<'a> {
             .map(|row| Ok((row, self.class_of(row)?))).collect::<Result<Vec<_>>>()?;
         wanted.extend(links.iter().map(|l| l.1));
         wanted.extend(self.operator_classes(tokens.iter().copied(), view)?);
-        let tactics = !implied.is_empty() || Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX });
+        let tactics = !implied.is_empty() || Module::uses_tactics(ast, s::Span { start: 0, end: u32::MAX });
         let mut registered = RegistryDelta::default();
         registered.entries.extend(ast.symbols.iter().chain(&implied).filter_map(|name| self.tactics.get(name)).flatten().copied().cloned());
         let live = !registered.entries.is_empty();

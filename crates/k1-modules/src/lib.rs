@@ -10,6 +10,7 @@ use heather_elab_v2_arena::{Access, BlockForm, Form, Module, Lends, default_tact
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::Path, sync::OnceLock, time::Duration};
+pub mod editor;
 pub mod files;
 mod nominal;
 mod lazy;
@@ -924,22 +925,39 @@ fn select_family(done: &impl Finished, sym: &Symbol, selected: &mut HashSet<Symb
 fn visibility(unit: &Unit<'_>, done: &impl Finished, slots: &[Symbol])
     -> Result<(Option<HashSet<Symbol>>, HashSet<Symbol>)>
 {
-    let facade = unit.filters.iter().any(|f| f.export);
+    let own: HashSet<&str> = unit.rows.iter().map(|r| r.0.as_str()).collect();
+    let mut errors = Vec::new();
+    let out = visibility_of(&unit.imports, &unit.filters, &unit.import_spans, &own, done, slots, &mut errors);
+    if let Some((span, msg)) = errors.into_iter().next() {
+        return Err(refuse(span, msg));
+    }
+    Ok(out)
+}
+
+fn visibility_of(
+    imports: &[String],
+    filters: &[Filter],
+    import_spans: &[s::Span],
+    own: &HashSet<&str>,
+    done: &impl Finished,
+    slots: &[Symbol],
+    errors: &mut Vec<(s::Span, String)>,
+) -> (Option<HashSet<Symbol>>, HashSet<Symbol>) {
+    let facade = filters.iter().any(|f| f.export);
     let source = |s: &&Symbol| !s.name.starts_with(['#', '$']);
-    let own: HashSet<_> = unit.rows.iter().map(|r| r.0.as_str()).collect();
     // Importing a module gives each name the meaning it has there, so its
     // own declaration also hides an import of that name from its importers.
     let shadowed = || slots.iter().filter(source).filter(|s| own.contains(s.name.as_str())).cloned();
     let mut names = HashSet::default();
-    if !facade && unit.filters.iter().all(|f| f.selection.is_none())
-        && unit.imports.iter().all(|dep| done[dep.as_str()].hidden.is_empty() && done[dep.as_str()].scope.is_none())
+    if !facade && filters.iter().all(|f| f.selection.is_none())
+        && imports.iter().all(|dep| done[dep.as_str()].hidden.is_empty() && done[dep.as_str()].scope.is_none())
         && slots.iter().filter(source).all(|s| names.insert(s.name.as_str()))
-    { return Ok((None, shadowed().collect())) }
+    { return (None, shadowed().collect()) }
     let mut chosen = HashSet::default();
     let mut scope = HashSet::default();
     let mut hidden: HashSet<_> = slots.iter().cloned().collect();
     let mut globs = HashSet::default();
-    for ((dep, filter), &span) in unit.imports.iter().zip(&unit.filters).zip(&unit.import_spans) {
+    for ((dep, filter), &span) in imports.iter().zip(filters).zip(import_spans) {
         let parent = &done[dep.as_str()];
         let mut missing = filter.selection.clone().unwrap_or_default();
         let public = parent.slots.iter().filter(|s| !parent.hidden.contains(*s));
@@ -962,8 +980,8 @@ fn visibility(unit: &Unit<'_>, done: &impl Finished, slots: &[Symbol])
             scope.insert(*sym);
             if !facade || filter.export { hidden.remove(sym); }
         }
-        if let Some(name) = missing.first() {
-            return Err(refuse(span, format!("module `{dep}` has no importable name `{name}` (it is private or unknown)")))
+        for name in missing {
+            errors.push((span, format!("module `{dep}` has no importable name `{name}` (it is private or unknown)")));
         }
     }
     // Selecting a name settles which module supplies it here.
@@ -974,19 +992,19 @@ fn visibility(unit: &Unit<'_>, done: &impl Finished, slots: &[Symbol])
         keep
     });
     // A glob loses to an explicit name or another origin with that name.
-    let mut taken: HashSet<_> = unit.rows.iter().map(|r| &r.0).chain(scope.iter().map(|s| &s.name)).collect();
+    let mut taken: HashSet<_> = own.iter().copied().chain(scope.iter().map(|s| s.name.as_str())).collect();
     let mut clashes = HashSet::default();
     for sym in &globs {
-        if !taken.insert(&sym.name) { clashes.insert(&sym.name); }
+        if !taken.insert(sym.name.as_str()) { clashes.insert(sym.name.as_str()); }
     }
     for sym in globs {
-        if !clashes.contains(&sym.name) || scope.contains(sym) {
+        if !clashes.contains(sym.name.as_str()) || scope.contains(sym) {
             hidden.remove(sym);
             scope.insert(*sym);
         }
     }
     hidden.extend(shadowed());
-    Ok((Some(scope), hidden))
+    (Some(scope), hidden)
 }
 
 fn import_plan<'a>(order: &[String], project: &'a Project<'_>, done: &'a impl Finished)
