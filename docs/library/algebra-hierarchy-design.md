@@ -74,6 +74,36 @@ A theorem over `<K: OrderedField>` reads the same in both designs. If this turns
 out wrong, the class declarations and the instances change, and most statements
 do not.
 
+## A third option: parameters with defaults
+
+Minus asked about `Ring<A>(≈, +, *)` where the operations can be left out. A
+theorem header would be `<K: Ring>` in all the designs, and so would the statement
+and the proof. They differ in how a theorem fits a type that has two rings.
+Tested on K1 with `Bool`, where `or, and` and `xor, and` are both rings enough for
+the test:
+
+| Goal | Operations in the class | Operations as parameters |
+|---|---|---|
+| `bor(x, y) == bor(y, x)` | found, it is the instance of `Bool` | found from the goal |
+| `bxor(x, y) == bxor(y, x)` | refused, name it: `@swap(Bool, xorRing, x, y)` | found from the goal |
+| `band(x, y) == band(y, x)` | found, it is the instance of `Bool` | both rings fit, and K1 takes one without saying so |
+
+The third row is the price of parameters. A default would settle it, but then two
+rules choose the ring, the goal and the default, and a reader has to know which
+one applied. With the operations in the class, the instance of a type *is* the
+default, and another ring is always visible as a name. Defaults were also refused
+in the operation-indexed design (section 9.2), for hiding which structure was
+picked. K1 has no defaults for class parameters today, so they would be new work.
+
+Parameters had one real advantage: a general theorem fitted a goal that names the
+function, such as `iadd(x, y) == iadd(y, x)`, and one with the operations in the
+class did not, since `x + y` was still waiting for its instance. That is fixed
+(`Arena::settle` in `crates/elab-v2-arena/src/calls.rs`). It works for a goal, for
+a hypothesis and for `rw`.
+
+So the recommendation stands: rings own their operations. Look at it again if many
+theorems about a second ring have to name it.
+
 ## Lessons to keep
 
 - **Laws are stated over `≈`.** Equality is the case where `≈` is `=`, so there
