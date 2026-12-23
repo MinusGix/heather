@@ -12,20 +12,42 @@ impl Arena {
     /// Two types were found to be equal. Give every filled hole in them the
     /// plainer name, as far as they are built alike.
     pub(super) fn settle_names(&mut self, module: &Module, x: E, y: E) -> Result<()> {
-        let (mut seen, mut todo) = (HashSet::default(), vec![(x, y)]);
-        while let Some((x, y)) = todo.pop() {
+        let (mut seen, mut todo, mut filled) = (HashSet::default(), vec![(x, y, false)], HashMap::default());
+        while let Some((x, y, same)) = todo.pop() {
             if x == y || seen.len() >= PARTS || !seen.insert((x, y)) { continue }
-            let (left, right) = (self.zonk(x)? != x, self.zonk(y)? != y);
+            let (left, right) = (self.has_filled(x, &mut filled, 0)?, self.has_filled(y, &mut filled, 0)?);
             if !left && !right { continue }
             // One hole can be filled by a term with others, so look at the
             // parts too, as they were before this one gets a new name.
             let (l, r) = (self.get(self.solved(x)), self.get(self.solved(y)));
-            if std::mem::discriminant(&l) == std::mem::discriminant(&r) { todo.extend(l.children().zip(r.children())); }
-            if left && right && (self.filled(x).is_some() || self.filled(y).is_some()) { self.links.push((x, y)); }
+            // Mostly a hole was just filled with the other side. If the two are
+            // written the same, there is nothing to choose, nor in their parts.
+            let same = same || self.alike(x, y)?;
+            if std::mem::discriminant(&l) == std::mem::discriminant(&r) {
+                todo.extend(l.children().zip(r.children()).map(|(l, r)| (l, r, same)));
+            }
+            if left && right && (self.filled(x).is_some() || self.filled(y).is_some()) { self.links.push((x, y, same)); }
+            if same { continue }
             self.settle_name(module, x, y)?;
             self.settle_name(module, y, x)?;
         }
         Ok(())
+    }
+
+    /// Whether there is a filled hole in a term. `seen` has the parts that are
+    /// done. This is asked after every comparison, so it doesn't fill them.
+    fn has_filled(&mut self, x: E, seen: &mut HashMap<E, bool>, d: usize) -> Result<bool> {
+        if !self.has_holes(x) { return Ok(false) }
+        if let Meta(m) = self.get(x) { return Ok(self.is_filled(m)) }
+        if let Some(&known) = seen.get(&x) { return Ok(known) }
+        self.tick(d)?;
+        let mut found = false;
+        for part in self.get(x).children() {
+            found = self.has_filled(part, seen, d + 1)?;
+            if found { break }
+        }
+        seen.insert(x, found);
+        Ok(found)
     }
 
     /// Carry names across links until nothing changes, so that the result
@@ -34,7 +56,9 @@ impl Arena {
         loop {
             let before = self.renames();
             for i in 0..self.links.len() {
-                let (x, y) = self.links[i];
+                let (x, y, same) = self.links[i];
+                // Only another name can have made a difference.
+                if same && self.renames() == 0 { continue }
                 self.settle_name(module, x, y)?;
                 self.settle_name(module, y, x)?;
             }

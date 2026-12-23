@@ -330,7 +330,7 @@ pub(super) struct Arena {
     renamed: Vec<(MetaId, ExprId)>,
     /// Equal terms with a filled hole on both sides. A new name for one side
     /// is also one for the other.
-    pub(super) links: Vec<(ExprId, ExprId)>,
+    pub(super) links: Vec<(ExprId, ExprId, bool)>,
     /// Holes before this one belong to a finished statement, whose proof must
     /// not change what it says.
     stated: usize,
@@ -437,8 +437,8 @@ impl Arena {
         }
         for i in renamed..self.renamed.len() { self.renamed[i].1 = self.keep(self.renamed[i].1, &steps, &mut kept)?; }
         for i in links..self.links.len() {
-            let (x, y) = self.links[i];
-            self.links[i] = (self.keep(x, &steps, &mut kept)?, self.keep(y, &steps, &mut kept)?);
+            let (x, y, same) = self.links[i];
+            self.links[i] = (self.keep(x, &steps, &mut kept)?, self.keep(y, &steps, &mut kept)?, same);
         }
         for i in slots..self.slots.len() { self.slots[i].ty = self.keep(self.slots[i].ty, &steps, &mut kept)?; }
         for i in waiting..self.waiting.len() {
@@ -1076,6 +1076,9 @@ impl Arena {
             x = solution;
         }
     }
+    /// Whether a term has holes, filled or not.
+    pub(super) fn has_holes(&self, x: ExprId) -> bool { self.holes[x.index()] }
+    pub(super) fn is_filled(&self, m: MetaId) -> bool { self.slots[m.0 as usize].solution.is_some() }
     /// Whether a hole belongs to a finished statement.
     pub(super) fn finished_name(&self, m: MetaId) -> bool { (m.0 as usize) < self.stated }
     /// Fill a hole again, with an equal value. `x` is the hole on its variables.
