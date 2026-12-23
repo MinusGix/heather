@@ -42,7 +42,7 @@ pub fn run(function: &str, args: &[&str]) -> Result<(), String> {
             let (file, name) = (&function[..at + 5], &function[at + 7..]);
             let paths = super::Args::parse(&[file], &[], &[])?;
             let work = project::work(&paths)?.pop().ok_or("expected one file")?;
-            (work, Export { entry: file.into(), name, refuse: Box::new(refuse) })
+            (work, Export { entry: file.into(), name, prefix: &function[..at + 7], refuse: Box::new(refuse) })
         }
         None => {
             let project = project::current().map_err(|e| if e == project::NO_PROJECT {

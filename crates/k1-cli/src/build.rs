@@ -18,6 +18,8 @@ pub(super) struct Export<'a> {
     pub entry: PathBuf,
     /// Its name there.
     pub name: &'a str,
+    /// What was written before the name, such as `main::`.
+    pub prefix: &'a str,
     /// Puts a message at the place that asked for it.
     pub refuse: Box<dyn Fn(&str) -> String + 'a>,
 }
@@ -41,7 +43,7 @@ impl<'a> Export<'a> {
             return Err(refuse(&format!("`{function}` needs its module, as in `main::{function}`")))
         };
         let at = names[..n].iter().map(|name| name.len() + 2).sum::<usize>();
-        Ok(Self { entry, name: &path[at..], refuse })
+        Ok(Self { entry, name: &path[at..], prefix: &path[..at], refuse })
     }
 }
 
@@ -52,7 +54,7 @@ impl Program {
             .link(files.iter().map(|f| f.name.as_str()))
             .map_err(|e| format!("linking failed: {e}"))?;
         let mut ids = Vec::new();
-        for Export { entry, name, refuse } in exports {
+        for Export { entry, name, prefix, refuse } in exports {
             let entry = entry.canonicalize().map_err(|e| format!("{}: {e}", entry.display()))?;
             let module = &files.iter().find(|file| file.path == entry).ok_or("expected entry file")?.name;
             let id = checked
@@ -61,7 +63,7 @@ impl Program {
                 .and_then(|sym| linked.symbols.iter().position(|s| *s == sym))
                 .ok_or_else(|| {
                     let known = checked.modules[module].declarations().iter().map(|d| d.name.as_str());
-                    let hint = files::nearest(name, known).map_or(String::new(), |near| format!("\nDid you mean `{near}`?"));
+                    let hint = files::nearest(name, known).map_or(String::new(), |near| format!("\nDid you mean `{prefix}{near}`?"));
                     refuse(&format!("{} has no function `{name}`{hint}", files::label(&entry)))
                 })? as u32;
             ids.push(id);
@@ -156,7 +158,7 @@ To compile a function of a file that is in no project, see `heather build --help
     }
     let work = project::work(&args)?;
     let exports: Vec<_> = args.exports.iter()
-        .map(|&name| Export { entry: path.into(), name, refuse: Box::new(move |message: &str| format!("{path}: {message}")) }).collect();
+        .map(|&name| Export { entry: path.into(), name, prefix: "", refuse: Box::new(move |message: &str| format!("{path}: {message}")) }).collect();
     let out = Output { obj, header: args.get("--header"), c: args.get("--emit-c"), opt, target: args.get("--target") };
     build(&Workspace::new(work[0].cache().as_deref())?, &work[0].roots, &exports, &out)
 }

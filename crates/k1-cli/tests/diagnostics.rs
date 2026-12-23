@@ -57,8 +57,8 @@ fn errors_point_into_the_file_with_and_without_imports() {
     assert_eq!(text, "broken.hthr:2:5: error: unknown name `missing`\n    missing\n    ^^^^^^^\n");
     let text = dir.refused("import lib;\nimport absent;");
     assert!(text.starts_with("main.hthr:2:1: error: cannot import absent ("), "{text}");
-    let text = dir.refused("import std::num;");
-    assert!(text.ends_with("Pass `--root lib` to import Heather's library from a checkout\n"), "{text}");
+    let text = dir.refused("import std::nun;");
+    assert!(text.contains("cannot import std::nun (") && text.ends_with("Did you mean `std::num`?\n"), "{text}");
 }
 
 /// A struct's constructor is `Type::mk`. It used to be `MkType`, which says so.

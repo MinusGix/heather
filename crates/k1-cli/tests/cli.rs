@@ -262,7 +262,7 @@ fn symlink_aliases_share_a_module_and_cannot_escape_root() {
     let entry = p.put("src/app.hthr", "import base; import alias;");
     let base = p.put("src/base.hthr", "fn one -> Nat { 1 }");
     symlink(base, p.0.join("src/alias.hthr")).unwrap();
-    assert!(run(&["check", &entry], true).contains("checked 1 declarations in 2 files"));
+    assert!(run(&["check", &entry], true).contains("checked 1 declaration in 2 files"));
     let outside = p.put("outside.hthr", "fn outside -> Nat { 2 }");
     symlink(outside, p.0.join("src/link.hthr")).unwrap();
     p.put("src/app.hthr", "import link;");

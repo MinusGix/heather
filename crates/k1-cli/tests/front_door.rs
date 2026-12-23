@@ -95,12 +95,15 @@ fn documented_commands_work() {
     for doc in DOCS {
         let commands = commands(&read(doc));
         assert!(!commands.is_empty(), "{doc} shows no command");
+        // A reader stays in one shell, so these last for the rest of the page.
+        let mut before = String::new();
         for (command, shown) in commands {
             if command.starts_with("cargo ") {
                 assert_eq!(command, concat!("cargo build --release -p ", env!("CARGO_PKG_NAME")), "{doc}");
                 continue;
             }
-            let (ok, output) = checkout.run(&command);
+            let (ok, output) = checkout.run(&format!("{before}{command}"));
+            if command.starts_with("cd ") || command.starts_with("export ") { before += &command; before.push('\n') }
             assert_eq!(ok, !shown.contains(": error: "), "{doc}: {command}\n{output}");
             if !shown.is_empty() {
                 assert_eq!(stable(&output), stable(&shown), "{doc}: {command}");
