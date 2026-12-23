@@ -279,12 +279,12 @@ impl Module {
 
     /// Import a declaration by elaborating it again as part of its own module,
     /// where it saw the slots that `scope` opens.
-    pub fn import_source(&mut self, slot: u32, module: &str, scope: impl Fn(u32) -> Access, ast: &s::Ast<'_>,
+    pub fn import_source(&mut self, slot: u32, module: &str, scope: impl Fn(u32) -> Access, ast: &mut s::Ast<'_>,
         accept: impl FnMut(Checked)) -> std::result::Result<(), Error>
     {
         self.at(slot, |m| {
             let client = m.names.visit(module, scope);
-            let result = m.extend_import(ast, accept);
+            let result = m.extend_in_place(ast, true, accept);
             m.names.leave(client);
             result.map_err(Box::new)
         }).map_err(|e| *e)

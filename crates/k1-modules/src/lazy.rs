@@ -301,8 +301,8 @@ impl<'a> Index<'a> {
                     own = dep.unit.ast();
                     own.roots.clone_from(&source.ast.roots);
                     import_signature(&mut own, 0, dep.phase, sig);
-                    &own
-                } else { &source.ast };
+                    &mut own
+                } else { &mut source.ast };
                 let mut batch = vec![];
                 let scope = |id: u32| {
                     if self.scope.is_none() { return Access::Open }
@@ -470,7 +470,7 @@ impl Statements<'_> {
                     let sig = if width == 0 { None } else { rows.nth(width - 1) };
                     if width == 1 && !installs && let Some(sig) = sig { import_signature(&mut ast, 0, part.phase, sig); }
                     let stated = width == 1 && states(&ast, roots[i]);
-                    attempt(m, load, |m| elaborate(m, &ast, false))?;
+                    attempt(m, load, |m| elaborate(m, &mut ast, false))?;
                     ast.roots.clear();
                     if !stated { continue }
                     let id = m.len() as u32 - 1;

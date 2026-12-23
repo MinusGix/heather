@@ -191,8 +191,7 @@ impl Module {
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, original: Box<Error>) -> Result<()> {
         // A decreases declaration already synchronized and staged its own
         // arithmetic. Never start a second transaction on its failure.
-        if matches!(ast[root].kind.item, Item::Namespace(..))
-            || decreases::measure_for(ast,root).is_some() { return Err(original) }
+        if decreases::measure_for(ast,root).is_some() { return Err(original) }
         // The proof was found and was too long. Finding it again won't help.
         if original.resource && original.message == LONG_CERTIFICATE { return Err(original) }
         // It starts again anyway, with what it asked for.

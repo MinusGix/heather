@@ -181,7 +181,7 @@ fn lazy_bound_signature_and_registry() {
     // The function has its original header labels. The instance comes later.
     let mut client = Module::default();
     client.expect("client", vec![(0, "base".into())], 5, std::sync::Arc::new(Offer));
-    client.import_source(0, "base", |_| Access::Open, &parse_file(base), drop).unwrap();
+    client.import_source(0, "base", |_| Access::Open, &mut parse_file(base), drop).unwrap();
     let ast = parse_file(function);
     let heather_syntax_v2::Item::Fn(h, ..) = &ast[ast.roots[0]].kind.item else { panic!() };
     let params: Vec<_> = h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].into())).collect();

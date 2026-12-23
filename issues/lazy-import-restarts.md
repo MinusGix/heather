@@ -62,3 +62,16 @@ entries that is two files, once each: `x86::State::GuestSpace` and
 `x86::State::Uintr`, both for the helpers. `Segment::restarts` counts them. The
 tests `late_imports_keep_finished_work`, `late_defaults_restart_once` and
 `std_facade_opaque_edits` in `crates/k1-modules/tests/project.rs` bound them.
+
+## Log
+
+### 2026-12-22 — class bounds no longer copy the file
+
+The driver elaborates a file one declaration at a time, and expanding a class
+bound copied the syntax of the whole file each time (found by the style
+session, which has it as `class-bounds-copy-the-file` on its branch). Retrying
+a declaration made one more copy. `Module::extend_in_place` now expands in the
+driver's own tree and undoes it after each declaration. A file with 800
+theorems over a class went from 0.91 to 0.09 CPU seconds, and the time grows
+with the size of the file, not its square. The three entries above take the
+same time as before, so the copies were not a visible part of their cost.

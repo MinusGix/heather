@@ -290,3 +290,27 @@ fn recursive_counter_can_precede_fixed_or_changing_parameters() {
         assert!(extend(&mut Module::default(), &src).is_err());
     }
 }
+
+// A driver goes through a file one declaration at a time, in one syntax tree.
+// Each expansion of a class bound has to be gone before the next declaration,
+// also after an error.
+#[test]
+fn bounds_leave_the_syntax_as_it_was() {
+    let src = "class Op<A> { op: A -> A -> A, comm: Pi(|x: A, y: A| op(x, y) == op(y, x)) }
+        namespace N { theorem one<K: Op>(a, b: K): K.op(a, b) == K.op(b, a) = K.comm(a, b); }
+        theorem bad<K: Op>(a, b: K): K.op(a, b) == a = K.comm(a, b);
+        fn two<K: Op, L: Op>(a: K, b: L) -> L { L.op(b, b) }";
+    let mut ast = parse_file(src);
+    assert!(ast.errors.is_empty(), "{:?}", ast.errors);
+    let before = format!("{ast:?}");
+    let mut m = Module::default();
+    let mut failed = vec![];
+    for (i, root) in std::mem::take(&mut ast.roots).into_iter().enumerate() {
+        ast.roots.push(root);
+        if m.extend_in_place(&mut ast, false, drop).is_err() { failed.push(i); }
+        ast.roots.clear();
+    }
+    assert_eq!(failed, [2]);
+    ast.roots = parse_file(src).roots;
+    assert_eq!(format!("{ast:?}"), before);
+}

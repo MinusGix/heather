@@ -215,7 +215,7 @@ fn lazy_method_demand() {
     }
     let mut m = Module::default();
     m.expect("client", vec![(0, "base".into())], 4, std::sync::Arc::new(Offer));
-    let import = |m: &mut Module, slot, src: &str| m.import_source(slot, "base", |_| Access::Open, &parse_file(src), drop).unwrap();
+    let import = |m: &mut Module, slot, src: &str| m.import_source(slot, "base", |_| Access::Open, &mut parse_file(src), drop).unwrap();
     import(&mut m, 0, "struct Key { n: Nat }");
     m.begin();
     let client = parse_file("fn get(k: Key) -> Nat { k.read() }");

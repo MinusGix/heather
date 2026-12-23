@@ -420,11 +420,10 @@ fn import_signature(ast: &mut s::Ast<'_>, index: usize, phase: u8, sig: &Signatu
 
 // One callback can publish many slots. Export from the pre-extension
 // offset so even unused universe parameters are recovered by slot.
-fn elaborate(m: &mut Module, ast: &s::Ast<'_>, imported: bool) -> Result<Output> {
+fn elaborate(m: &mut Module, ast: &mut s::Ast<'_>, imported: bool) -> Result<Output> {
     let start = m.len();
     let mut batch = Vec::new();
-    let accept = |d| batch.push(d);
-    if imported { m.extend_import(ast, accept) } else { m.extend_with(ast, accept) }.map_err(rejected)?;
+    m.extend_in_place(ast, imported, |d| batch.push(d)).map_err(rejected)?;
     exported(m, start, &batch)
 }
 
@@ -548,7 +547,7 @@ fn replay_imports(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol], keep_pr
         }
         // A sibling can change instance resolution in a flat namespace.
         // Check every slot and the exact block against the pinned segment.
-        let rows = elaborate(m, &ast, true).map_err(|e| inside(&seg.name, e))?;
+        let rows = elaborate(m, &mut ast, true).map_err(|e| inside(&seg.name, e))?;
         if keep_proofs && dep.unit.rows.iter().any(|row| row.0 == "bool_taut") {
             m.register_bool_taut().map_err(invalid)?;
         }
@@ -652,7 +651,7 @@ fn compile_local(unit: &Unit<'_>, mut ast: s::Ast<'_>, m: &mut Module, load: &mu
     let mut layout = Vec::new();
     for (root, &width) in std::mem::take(&mut ast.roots).into_iter().zip(&unit.widths) {
         ast.roots.push(root);
-        let rows = attempt(m, load, |m| elaborate(m, &ast, false))?;
+        let rows = attempt(m, load, |m| elaborate(m, &mut ast, false))?;
         ast.roots.clear();
         let extra = rows.len().checked_sub(width).ok_or_else(|| invalid("declaration count"))?;
         if extra != 0 {
