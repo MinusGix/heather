@@ -84,9 +84,9 @@ namespace Elf {
     fn after_none(widths: List<Nat>, rows: List<Row(widths)>) → Option<List<Row(widths)>> {
         match rows {
             Nil => None,
-            Cons(first, rows) => {
-                <- check(all_zero(widths)(first));
-                Some(rows)
+            Cons(r, more) => {
+                <- check(all_zero(widths)(r));
+                Some(more)
             }
         }
     }
