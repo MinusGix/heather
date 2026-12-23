@@ -115,6 +115,8 @@ const PAD: [T; 4] = [NONE; 4];
 /// Bound the memory of one declaration, counted in table rows.
 const MAX_CELLS: usize = 1 << 26;
 const MAX_FRAMES: usize = 1 << 22;
+/// The most rows of a table to keep memory for between transactions.
+const KEPT_ROWS: usize = 1 << 21;
 /// The longest number, in 64-bit words.
 const MAX_WORDS: usize = 1 << 14;
 
@@ -127,6 +129,11 @@ pub(super) struct Local {
     below: N,
     pub env: N,
 }
+
+/// The memory of the three longest tables. It is empty between transactions
+/// and only spares them from asking the system for the same memory again.
+#[derive(Default)]
+pub(in super::super) struct Rows { vals: Vec<Val>, thunks: Vec<Thunk>, envs: Vec<Env> }
 
 /// Tables for one transaction.
 #[derive(Default)]
@@ -181,12 +188,20 @@ pub(super) struct Values {
 }
 
 impl Values {
-    pub fn new() -> Self {
-        let mut v = Self::default();
+    pub fn new(Rows { vals, thunks, envs }: Rows) -> Self {
+        let mut v = Self { vals, thunks, envs, ..Self::default() };
         v.envs.push(Env { t: NONE, up: N(0), ls: 0 });
         v.lists.push(vec![]);
         v.roots.push(N(0));
         v
+    }
+    pub fn rows(self) -> Rows {
+        fn empty<T>(mut rows: Vec<T>) -> Vec<T> {
+            rows.clear();
+            rows.shrink_to(KEPT_ROWS);
+            rows
+        }
+        Rows { vals: empty(self.vals), thunks: empty(self.thunks), envs: empty(self.envs) }
     }
     fn room(&self) -> Result<()> {
         if self.vals.len() + self.thunks.len() + self.envs.len() + self.keys.len() + self.big_words > MAX_CELLS {

@@ -124,6 +124,7 @@ pub struct Arena {
     prefix: slots::Prefix,
     // Empty between transactions. Keep small allocations across declarations.
     context: Vec<ExprId>,
+    rows: check::Rows,
     kinds: HashMap<u32, check::Kind>,
     /// Steps taken since the arena was made. They don't depend on the machine.
     pub steps: u64,
