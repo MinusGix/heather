@@ -3,7 +3,7 @@ title: "Lightweight goal-directed application: auto-refl and apply"
 status: closed
 labels: [frontend,elaboration,syntax,proofs,ergonomics]
 created: 2026-07-24
-updated: 2026-08-22
+updated: 2026-12-23
 ---
 
 Two ergonomic surface features (user-requested 2026-07-24; not scheduled).
@@ -275,3 +275,6 @@ self-call proofs share the block surface. Tracked in [[frontend-roadmap]].
   afterward. Multiple telescope-dependent implicits promote in order. Each
   goal carries structured callee, parameter, parameter-index, and apply-span
   provenance, while ordinary calls retain their inference failures.
+
+For K1, `docs/language/working-on-goals-design.md` proposes that `apply` is only
+for the one proof that a call leaves.

@@ -23,3 +23,7 @@ and there a step such as `(a * b) * x ≈ b` is a page of `join`, `respect` and
 
 Depends on [[operators-for-any-class]] for how a class names its operations.
 Tracked in `docs/library/surface-plan.md`.
+
+Design, with a prototype on `claude/design-goals`:
+`docs/language/working-on-goals-design.md`. It proposes that `linarith`
+itself finds chains in a plain `Order`.
