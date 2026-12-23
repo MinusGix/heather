@@ -86,8 +86,9 @@ started) or **discuss**.
 
 | Piece | State | Issue |
 |---|---|---|
-| One hierarchy from `Add` and `Setoid` to `OrderedField`, with the operations in the class. `RingOps` and `RealField` go | proposed | [[one-algebra-hierarchy]] |
+| One hierarchy from `Add` and `Setoid` to `OrderedField`, with the operations in the class. `RingOps` and `RealField` go | proposed, see [the design](algebra-hierarchy-design.md) | [[one-algebra-hierarchy]] |
 | Two parents share what they have in common, and a class's laws can use its own operators | next, the hierarchy needs it | [[classes-share-parents]] |
+| A class bound no longer copies the whole file | next, being looked at with the import work | [[class-bounds-copy-the-file]] |
 | Library theorems over a class bound | the pilot is written over `RealField`, ten files to go | [[class-bounds-in-the-library]] |
 | `section<K: OrderedField> { … }` shares parameters | next | [[k1-section-parameters]] |
 | Method calls on a hypothesis: `hf.add(hg)` where `hf: Deriv(…)` | open | [[method-calls-on-propositions]] |

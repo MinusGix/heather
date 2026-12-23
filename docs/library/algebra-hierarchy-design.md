@@ -1,0 +1,117 @@
+# The algebra hierarchy: which operations go in the class
+
+Status: proposed, 2026-12-22. Minus asked for a second look at the previous
+library before `RingOps` is replaced. Work: `issues/one-algebra-hierarchy.md`.
+
+## The question
+
+The previous library made every operation a parameter of the class:
+`Monoid<A>(op)`, `Ring<A>(≈, +, *)`, `OrderedField<A>(≈, <, <=, +, *)`. That was
+decided in `docs/language/classes/operation-indexed-classes-design.md`. The
+proposal is to put the operations of a ring inside the class, `Ring<A>`. What
+would that lose?
+
+## What the previous library shows
+
+Measured at the tag `legacy-final-2026-12`, over `lib/` without its tests.
+
+1. **No type had two rings.** `Nat`, `Int`, `Rat`, `CReal`, `Dyadic`,
+   `BitVec(n)` and `Hurwitz<A>` each had one structure with two operations.
+2. **Types did have several monoids.** `Bool` had three, `Nat` had `+`, `*` and
+   `max`, and `BitVec(n)` had `+` and `umin`. Orders vary too: the order theorems
+   take the relation by name, and `List` has one order for each order of its
+   elements.
+3. **Nobody chose the operations of a ring.** All the headers over `Semiring`
+   and above used the symbols, `(≈, +, *)` or `(≈, <, <=, +, *)`. `Monoid(op)`
+   named its operation 62 times.
+4. **Zero, one and negation were not parameters**, so they had no symbols.
+   `K.unit` appeared 315 times, `multiplicative.unit` 619 times and `.inv(`
+   about 1,350 times.
+5. **Parameters did not fix diamonds.** `OrderedField(≈, <, <=, +, *) +
+   CommRingOfInt(≈, +, *)` agrees on every operation, and still had two zeros,
+   because zero was a field. The compiler had to make a merged class for each
+   such pair. What fixed ordinary diamonds was storing a shared ancestor once.
+
+## A type can have a second ring
+
+It is rare, and it happens in things we want:
+
+- `Bool` with `xor` and `and`, and words with `xor` and carry-less multiplication
+- `Int` modulo `n`: the same `+` and `*` with another `≈`
+- numbers with `min` and `+`
+
+With the operations in the class, the second ring is a named value, and a
+theorem is used at it by name. This was tested on K1:
+
+```
+theorem two<K: Ring>(x, y: K): 0 + (x + y) ≈ y + x { … }
+
+theorem named(x, y: Bool): bxor(false, bxor(x, y)) == bxor(y, x) {
+    @two(Bool, xorRing, x, y)
+}
+```
+
+When a second structure is used a lot, it gets a type of its own. That is how
+`SInt(n)`, the signed words, already works.
+
+## The proposal
+
+**A class owns its operations when a type has one that deserves the symbols. It
+takes the operation as a parameter when its theorems are used at several
+operations on one type.**
+
+| Operations in the class | Operation or relation as a parameter |
+|---|---|
+| `Setoid`, `Ring`, `CommRing`, `OrderedRing`, `OrderedField` | `Semigroup(op)`, `Monoid(op)`, `Group(op)` |
+| `Zero`, `One`, `Add`, `Neg`, `Mul`, for the symbols | `Preorder(r)`, `PartialOrder(r)`, `Lattice(…)`, `Pcm(…)` |
+
+A ring gives `Monoid<A>(≈, +)` and `Monoid<A>(≈, *)`. So `∑` and `∏` stay one
+fold with one set of theorems, and there is no `AddMonoid` beside `Monoid`.
+Tested on K1: one theorem about `Monoid(op)` proves both `0 + x ≈ x` and
+`1 * x ≈ x` for a ring.
+
+A theorem over `<K: OrderedField>` reads the same in both designs. If this turns
+out wrong, the class declarations and the instances change, and most statements
+do not.
+
+## Lessons to keep
+
+- **Laws are stated over `≈`.** Equality is the case where `≈` is `=`, so there
+  is one theory and not two.
+- **A shared ancestor is stored once.** Needed in either design. The parent that
+  the compiler builds is one named function. The previous
+  compiler rebuilt it at each use, and one small proof went from 0.7 s to 25 s.
+- **An extra property is a class over a class**, not another parent:
+  `class Archimedean<A: OrderedField> { … }`, used as
+  `<K: OrderedField + Archimedean>`. Both then speak of one set of operations, so
+  no merged class is needed. Tested on K1. Completeness is another one.
+- **A symbol means what it means at the type of its operands.** Sections used to
+  capture `+` for every type. The operators we have now look at the type.
+- **`<` comes first, and `<=` is "not greater".** Locatedness is its own property.
+  The reciprocal takes a proof. The semiring has laws for cancelling a positive
+  factor. These decisions in `ordered-algebra-design.md` and
+  `constructive-ordered-field-design.md` stand.
+- **A theorem has the name of the weakest class it needs.**
+- **The map from the integers is defined from `0`, `1`, `+` and `-`**, and is not a
+  field.
+
+## Cost
+
+A small test with 400 theorems of 13 additions and 12 multiplications a side:
+
+- Eight more levels of classes above `Ring` made no difference.
+- With the operations in the class it took about 3.0 s, against 0.4 s with
+  parameters. In a profile, the elaborator and the kernel were 17% of that. Most
+  of the rest copied and freed the syntax tree of the whole file, once for each
+  declaration with a class bound (`issues/class-bounds-copy-the-file.md`). The
+  comparison has to be repeated after that is fixed.
+- A ring of nested pairs, 32 deep in elements, was found in under a second.
+
+## Not settled
+
+- **`ring` for a second structure.** For `a ≡ b (mod n)`, `ring` should take the
+  ring from the relation in the goal. Today's law record allows that, since the
+  operations are its parameters. The new `ring` has to keep that ability inside,
+  and this is not tested.
+- **Finding `op` from a goal.** `Monoid` theorems need the operation written,
+  `fold(+, xs)`. The previous unifier could often find it. K1 says `no instance`.

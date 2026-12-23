@@ -8,7 +8,8 @@ created: 2026-12-22
 updated: 2026-12-22
 ---
 
-Proposed after Minus read `lib/std/analysis/field.hthr`. Not started.
+Proposed after Minus read `lib/std/analysis/field.hthr`. Not started. The
+analysis is in `docs/library/algebra-hierarchy-design.md`.
 
 The library has two hierarchies. `lib/std/algebra/classes.hthr` holds the
 operations but has laws only for kernel equality, and no file imports it.
@@ -23,7 +24,7 @@ class Add<A> { add as +: A → A → A }
 class Setoid<A> { same as ≈: A → A → Sort, refl: …, symm: …, trans: … }
 class Ring<A> extends Zero<A>, One<A>, Add<A>, Neg<A>, Mul<A>, Setoid<A> { …laws… }
 class OrderedField<A> extends OrderedRing<A> { recip: …, mul_recip: … }
-class Archimedean<A> extends OrderedField<A> { below_nat: … }
+class Archimedean<A: OrderedField> { below_nat: … }
 ```
 
 - `RingOps`, `RealField`, `ofInt` and `fieldHalf` go. `ring` finds its
@@ -40,10 +41,11 @@ class Archimedean<A> extends OrderedField<A> { below_nat: … }
 **This changes an earlier decision.** `operation-indexed-classes-design.md`
 (2026-08-09) made the operation an index, `Monoid<A>(op)`, because one type
 has several monoids. That reason holds for one operation, so `Monoid<A>(op)`
-stays. A type has one ring in practice, so `Ring` and above hold their
-operations, and give `Monoid<A>(+)` and `Monoid<A>(*)` as instances. That also
-avoids a separate `AddMonoid`.
+stays, and so do the orders and lattices. In the previous library no type had
+two rings, so `Ring` and above hold their operations, and give `Monoid<A>(≈, +)`
+and `Monoid<A>(≈, *)` as instances. That also avoids a separate `AddMonoid`. A
+second ring, such as `xor` and `and` on `Bool`, is a named value.
 
-Needs [[classes-share-parents]] first.
+Needs [[classes-share-parents]] and [[class-bounds-copy-the-file]] first.
 
 Tracked in `docs/library/surface-plan.md`.
