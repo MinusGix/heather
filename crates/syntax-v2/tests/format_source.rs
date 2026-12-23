@@ -227,6 +227,7 @@ fn a_result_after_a_loop_begins_a_line() {
 fn gaps_and_literals() {
     for (src, expected) in [
         ("fn f<T>()->F<T>{g(| x:T |x-1)}", "fn f<T>() → F<T> { g(|x: T| x - 1) }\n"),
+        ("class C<A> { p: (0: A) < 1, q: ∀ x: A, (x: A) = x, }", "class C<A> {\n    p: (0: A) < 1,\n    q: ∀ x: A, (x: A) = x,\n}\n"),
         (" // only  \r\n// last", "// only\n// last\n"),
         ("def s=\"// ->\";// ->", "def s = \"// ->\"; // ->\n"),
         ("fn f( // arg\nx:T)->T{x}", "fn f( // arg\n    x: T\n) → T { x }\n"),

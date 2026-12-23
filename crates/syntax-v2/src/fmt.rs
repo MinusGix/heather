@@ -1017,7 +1017,15 @@ fn source_layout(source: &str, ast: &Ast<'_>) -> Vec<Layout> {
             for [claim, _] in steps.as_chunks::<2>().0 { mark(claim.span, 1); }
         }
     }
-    for stmt in &ast.stmts { mark(stmt.span, 1); }
+    for stmt in &ast.stmts {
+        // `(e: T)` is a `let` with a colon for a name. It begins a line only
+        // where the author made it.
+        if matches!(stmt.kind, Stmt::Bind { name, .. } if ast[name.kind] == ":") {
+            let i = index(stmt.span.start);
+            if i == 0 || !source[tokens[i-1].span.end as usize..tokens[i].span.start as usize].contains('\n') { continue }
+        }
+        mark(stmt.span, 1);
+    }
     // A loop ends without a semicolon, so nothing else begins a line after it.
     for expr in &ast.exprs {
         if let Expr::Block(stmts, Some(tail)) = &expr.kind && !stmts.is_empty() {
