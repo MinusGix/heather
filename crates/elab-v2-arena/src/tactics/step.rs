@@ -192,9 +192,25 @@ impl Elab<'_, '_> {
             proof = self.a.put(S::App(proof, x))?;
             ty = self.a.sub(rest, x)?;
         }
-        let Some((relation, mut from, mut to)) = self.sides(ty)? else {
-            let ty = self.format_local(ty, self.ctx.len());
-            return Err(err(format!("rw takes proofs of equations and of `≈`, and this proves `{ty}`")).at(span))
+        // `dSame(x, y)` can be a name for some `u ≈ v`.
+        let written = ty;
+        let mut found = None;
+        for _ in 0..8 {
+            let sides = self.sides(ty)?;
+            if let Some((relation, ..)) = sides {
+                let known = matches!(self.a.get(ty), S::Id(..)) || match self.setoid_of(relation) {
+                    Err(e) if e.is_resource_error() => return Err(e),
+                    other => other.is_ok(),
+                };
+                if known { found = sides; break }
+            }
+            let inside = self.a.unfold(self.module, ty)?;
+            if inside == ty { break }
+            ty = self.a.beta(inside)?;
+        }
+        let Some((relation, mut from, mut to)) = found else {
+            let ty = self.format_local(written, self.ctx.len());
+            return Err(err(format!("rw takes proofs of `=` and `≈`, and this proves `{ty}`")).at(span))
         };
         let equation = matches!(self.a.get(ty), S::Id(..));
         if reverse {
@@ -214,6 +230,17 @@ impl Elab<'_, '_> {
                 if self.a.open_head(x) || self.a.open_head(from) { continue }
                 if self.a.head_args(x).1.len() != self.a.head_args(from).1.len() { continue }
                 if self.tried(|el| el.equate(from, x))?.is_ok() { break }
+            }
+        }
+        from = self.a.zonk(from)?;
+        // The same call can be written differently, for example with `n + 1` for
+        // `Succ(n)`. Then this is about the one in the goal.
+        if matches!(self.a.get(from), S::App(..)) && !self.a.has_part(from, goal)? {
+            let mut places = vec![];
+            self.a.places(goal, &mut places)?;
+            for x in places {
+                if x == goal || !self.same_relation(x, from) || self.a.head_args(x).1.len() != self.a.head_args(from).1.len() { continue }
+                if self.tried(|el| el.equate(from, x))?.is_ok() { from = x; break }
             }
         }
         Ok(Rule { relation: self.a.zonk(relation)?, from: self.a.zonk(from)?, to: self.a.zonk(to)?, proof: self.a.zonk(proof)?, equation })

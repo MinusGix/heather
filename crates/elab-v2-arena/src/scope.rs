@@ -595,10 +595,13 @@ impl Elab<'_, '_> {
         Ok(tactics::err(text).at(span))
     }
 
-    /// Several proofs that one call lacks.
+    /// Several proofs that one call lacks, if they have nothing to do with each
+    /// other.
     fn all_missing(&mut self, source: Index) -> Result<Option<Box<Error>>> {
         let mut wanted = vec![];
+        let mut alone = 0;
         for group in self.groups()? {
+            let before = wanted.len();
             if !group.iter().any(|x| x.source == source) || matches!(self.fill(&group, false)?, Found::One) { continue }
             for x in group {
                 (*self.ctx, self.lets) = (x.ctx.clone(), x.lets.clone());
@@ -606,8 +609,9 @@ impl Elab<'_, '_> {
                 let ty = self.format_local(x.ty, x.ctx.len());
                 wanted.push(x.name.map_or(ty.clone(), |name| format!("{name}: {ty}")));
             }
+            alone += usize::from(wanted.len() > before);
         }
-        if wanted.len() < 2 { return Ok(None) }
+        if alone < 2 { return Ok(None) }
         let text = format!("`{}` needs these, and nothing in scope proves them:\n  {}", self.head_text(source), wanted.join("\n  "));
         Ok(Some(tactics::err(text).at(self.ast[source].span)))
     }

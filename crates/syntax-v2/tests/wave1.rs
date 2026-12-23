@@ -22,9 +22,7 @@ fn surface_forms_print_as_existing_core_syntax() {
         ("⟨a, f(b),⟩", "AnonCtor(a, f(b))"),
         ("Frame { x: v, y: f(w), }", "Frame(x = v, y = f(w))"),
         ("Alg<A> { f: λ x => x }", "Alg<A>(f = |x: _| x)"),
-        ("apply M::f; give x; apply g; y", "M::f(x, g(y))"),
         ("apply(x)", "apply(x)"),
-        ("(l: T) (r: T) ih ⊢ apply f; give l; ih", "|l: T, r: T, ih: _| f(l, ih)"),
         ("And<a = b, c = d>", "And<a == b, c == d>"),
         ("squash_map<B, C>(squash_map<A, B>(q, f), g)", "squash_map<B, C>(squash_map<A, B>(q, f), g)"),
         ("[a, b, c,]", "Cons(a, Cons(b, Cons(c, Nil)))"),
@@ -81,7 +79,7 @@ fn defaults_and_long_equality_arguments_survive_formatting() {
     assert!(printed.contains("valid: s.Valid(k) := known"));
     assert_eq!(format_ast(&parse_decl(&printed).unwrap()), printed);
     parse_decl("struct S: T { x: A }").unwrap();
-    parse_decl("theorem t: T { match x { C => apply f; give p; q } }").unwrap();
+    parse_decl("theorem t: T { match x { C => { apply f(p); rw(h, -g) in q; rw(h); f(q, .. := by ring) } } }").unwrap();
 }
 
 #[test]
@@ -89,7 +87,7 @@ fn malformed_surface_forms_recover_at_next_declaration() {
     for bad in [
         "0x", "0b102", "0o8", "0x_1", "0xA__B", "10_", "a ++", "a ≈",
         "[T;]", "[T; n, m]", "[a, b; n]", "⟨x,,y⟩", "⟨x, y", "F { x: }",
-        "apply f; give x;", "apply f x", "(x: A) y -> B", "And<a = , b>",
+        "apply f; x", "apply f x", "f(.. := x, y)", "(x: A) y -> B", "And<a = , b>",
     ] {
         let src = format!("axiom bad: {bad}; axiom good: T;");
         let ast = parse_file(&src);
