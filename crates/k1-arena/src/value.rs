@@ -161,7 +161,10 @@ pub(super) struct Values {
     templates: HashMap<u32, Arc<[Option<E>]>>,
     vars: Vec<T>,
     pub ctx: Vec<Local>,
-    pub inferred: HashMap<E, T>,
+    /// Types so far. Closed terms are under environment 0. An open one has the
+    /// same type wherever its environment is the same, and no number for an
+    /// environment is used twice.
+    pub inferred: HashMap<(E, N), T>,
     /// Closed functions, with the spelling of a type each was checked at.
     pub checked: HashSet<(E, u32)>,
     pub converted: HashSet<(V, V)>,

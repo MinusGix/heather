@@ -53,12 +53,15 @@ impl Arena {
         let offsets = self.offsets;
         let args = self.args.len();
         self.undo = Some(Vec::new());
+        let given = fuel.remaining();
         let mut checker = self.checker(params, std::mem::replace(fuel, Fuel::new(0)));
         let result = run(&mut checker);
         *fuel = checker.f;
+        let used = given - fuel.remaining();
         // Invalidate every judgment before scratch IDs can be reused,
         // including on error and the no-scratch fast return.
         self.context = checker.ctx;
+        self.steps += used;
         reset(&mut self.context, 0);
         let result = result.and_then(|value| {
             for entry in self.prefix.since(base) {

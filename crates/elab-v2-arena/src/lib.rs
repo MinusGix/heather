@@ -279,6 +279,7 @@ pub struct Module {
     hidden_classes: Vec<u32>,
     // Compare types the kernel would otherwise compare, to locate a rejection.
     explaining: bool,
+    steps: u64,
 }
 impl Default for Module {
     fn default() -> Self {
@@ -334,6 +335,7 @@ impl Module {
             operator_classes: vec![],
             hidden_classes: vec![],
             explaining: false,
+            steps: 0,
         }
     }
 }
@@ -393,6 +395,9 @@ impl Module {
     pub fn is_empty(&self) -> bool {
         self.count == 0
     }
+    /// Steps that elaboration and the kernel took so far. They are the same on
+    /// every machine. Tactics that work outside the solver aren't counted.
+    pub fn steps(&self) -> (u64, u64) { (self.steps, self.db.borrow().steps) }
     /// Optional reference representation for differential tests.
     pub fn reference(&self, term: CheckedTerm) -> k::Decl {
         self.reference_input(&Checked::Term(term), term.univ_params).expect("checked root")
@@ -439,6 +444,8 @@ impl Module {
             candidate.producers.clone_from(&self.producers);
             let mut staged = vec![];
             let result = candidate.items(ast, &roots, &mut |d| staged.push(d), &mut scratch);
+            self.steps += scratch.arena.levels.take_steps();
+            candidate.steps = self.steps;
             if candidate.tactics.as_ref().is_some_and(|state| state.omega.is_some() || state.decreases.is_some()) {
                 *self = candidate;
                 staged.into_iter().for_each(accept);
@@ -450,6 +457,7 @@ impl Module {
             // Rebuild any accepted prefix in the original arena on failure.
         }
         let result = self.items(ast, &roots, &mut accept, &mut scratch);
+        self.steps += scratch.arena.levels.take_steps();
         if scratch.arena.small() && scratch.memo.capacity() <= 1024 && scratch.children.capacity() <= 1024 {
             self.scratch = Some(scratch);
         }

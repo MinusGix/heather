@@ -16,6 +16,9 @@ pub(super) struct Levels {
     pending: Vec<(u32, u32)>,
     // Shared declaration budget, including term traversal in Arena::tick.
     pub fuel: usize,
+    /// What `fuel` was at first, and what was spent before that.
+    given: usize,
+    spent: u64,
     trail: Vec<u16>,
 }
 struct Slot {
@@ -121,8 +124,15 @@ impl Levels {
     pub fn reset(&mut self) {
         self.generic.clear();
         self.rigid = 0;
-        self.fuel = GAS as usize;
+        self.spent += self.given.saturating_sub(self.fuel) as u64;
+        (self.given, self.fuel) = (GAS as usize, GAS as usize);
         self.exprs.extend([L::zero(), L::constant(1)]);
+    }
+    /// Steps spent since this was last asked.
+    pub fn take_steps(&mut self) -> u64 {
+        let last = self.given.saturating_sub(self.fuel) as u64;
+        self.given = self.fuel;
+        std::mem::take(&mut self.spent) + last
     }
     pub fn mark(&self) -> Mark {
         (self.exprs.len(), self.slots.len(), self.trail.len(), self.pending.len(), self.lists.len())

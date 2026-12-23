@@ -29,7 +29,18 @@ for 100 `let`s takes less time than checking `f` itself.
 
 `close_block` puts the value of a `let` in place of each use, since K1 terms have no `let`. The result has as many
 distinct parts as the source, so a walk that remembers what it has seen stays linear. One that doesn't is
-exponential. I haven't measured which walks are at fault.
+exponential.
+
+## What was at fault
+
+- The fast kernel remembered the types of closed terms only, so it checked the value of a `let` again at each use.
+  Fixed on 2026-12-23: `infer_value` also remembers open terms, by the environment they are in. A block where each
+  `let` uses the last one twice went from ×62 to ×2.6 for twice the length.
+- Still there: `closed_block` wraps the rest of the block in `(λ _: T. rest)(value)` for each `let`, so everything
+  after it is one binder deeper and is copied. That makes all measures quadratic (`lets in a row` in
+  `crates/k1-corpus/tests/growth.rs`). [[discarded-let-values-nest-binders]] fixed the same thing in the previous
+  toolchain with `(λ _: T. λ b: B. b)(value)(rest)`.
+- The small kernel is [[small-kernel-repeats-shared-terms]].
 
 [[let-sharing-workarounds-remeasure]] is about the previous kernel, where a `let` became one node.
 

@@ -3,11 +3,11 @@
 //! kernel accepting something the small one refuses would be a soundness bug.
 #![forbid(unsafe_code)]
 
-#[path = "../../k1-modules/src/files.rs"]
-#[allow(dead_code)]
-mod files;
+#[path = "support/statements.rs"]
+mod library;
 
 use heather_elab_v2_arena::Module;
+use library::{LIMITS, extend, files, load, statements};
 use heather_k1::{Decl, Env, Error, Expr, Node, Node::*, wire};
 use heather_syntax_v2::parse_file;
 use k1_arena::Arena;
@@ -65,37 +65,6 @@ fn damage(e: &Expr, spare: &Expr, rng: &mut Rng) -> Expr {
     }
 }
 
-fn load(entry: &str) -> (Module, Vec<Decl>) {
-    let root = Path::new(ROOT);
-    let entry = root.join(entry);
-    let mut module = Module::with_interning(true);
-    let mut decls = vec![];
-    for file in files::discover(&entry, Some(root), fs::read_to_string(&entry).unwrap()).unwrap() {
-        let mut ast = parse_file(&file.text);
-        ast.roots.drain(..file.imports.len());
-        extend(&mut module, &ast, &mut decls).unwrap_or_else(|e| panic!("{}: {e}", file.name));
-    }
-    (module, decls)
-}
-fn extend(module: &mut Module, ast: &heather_syntax_v2::Ast<'_>, decls: &mut Vec<Decl>) -> Result<(), String> {
-    let (start, mut batch) = (module.len(), vec![]);
-    module.extend_with(ast, |d| batch.push(d)).map_err(|e| e.message)?;
-    decls.extend(module.reference_batch(start, &batch).unwrap());
-    Ok(())
-}
-
-const LIMITS: wire::Limits = wire::Limits {
-    nodes: 1_000_000, elements: 2_000_000, offsets: 1_000_000, declarations: 100_000, fuel: u64::MAX,
-};
-/// The library with only the statements of its theorems. Both kernels check
-/// the proofs elsewhere, the small one in `tests/library.rs` of k1-cli.
-fn statements(decls: &[Decl]) -> Vec<u8> {
-    let assumed: Vec<_> = decls.iter().map(|d| match d {
-        Decl::Def { univ_params, ty, reducible: false, .. } => Decl::Axiom { univ_params: *univ_params, ty: ty.clone() },
-        _ => d.clone(),
-    }).collect();
-    wire::encode(&assumed).unwrap()
-}
 fn fast_kernel(decls: &[Decl]) -> Arena { Arena::from_wire(&statements(decls), LIMITS, true).unwrap() }
 fn kernels(decls: &[Decl]) -> Pair {
     Pair { small: wire::replay(&statements(decls), LIMITS).unwrap(), fast: fast_kernel(decls) }

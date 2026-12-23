@@ -174,7 +174,8 @@ impl Env {
     pub fn check_decl(&self, d: &Decl, mut fuel: u64) -> Result<Vec<Entry>> {
         self.check_metered(d, &mut fuel)
     }
-    fn check_metered(&self, d: &Decl, fuel: &mut u64) -> Result<Vec<Entry>> {
+    /// [Self::check_decl], leaving in `fuel` what wasn't needed.
+    pub fn check_metered(&self, d: &Decl, fuel: &mut u64) -> Result<Vec<Entry>> {
         let mut c = self.checker(0, *fuel);
         match d {
             Decl::Def {

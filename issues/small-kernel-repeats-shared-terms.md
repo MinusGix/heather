@@ -1,0 +1,28 @@
+---
+title: The small kernel checks a shared subterm once per use
+status: open
+labels: [kernel,performance,sharing]
+area: kernel
+created: 2026-12-23
+updated: 2026-12-23
+---
+
+`crates/k1` infers the type of a subterm again each time it meets it, even when it is the same node in the same
+context. The elaborator puts the value of a `let` in place of each use, so this block costs twice as much with
+every line:
+
+    let x1 = pair(x0, x0); let x2 = pair(x1, x1); let x3 = pair(x2, x2); …
+
+The growth test (`crates/k1-corpus/tests/growth.rs`) has it as `lets used twice`: 6 lines take 1,548 steps and 12
+take 98,309. A proof by `omega` over n chained facts costs about ×5 for twice the facts in this kernel and ×2.5 in
+the fast one. I haven't checked that it has the same cause.
+
+The fast kernel remembers the type of each open term with the environment it was found in
+(`judge.rs::infer_value`). This kernel is meant to be small enough to read in one sitting, so a table there has to
+be worth its lines. `heather replay` gives up on a declaration that takes too many steps, so nothing wrong is
+accepted either way.
+
+## Done when
+
+The two cases in `growth.rs` no longer carry this issue, or we decide that the cost is acceptable and say so in the
+kernel's documentation.

@@ -125,6 +125,8 @@ pub struct Arena {
     // Empty between transactions. Keep small allocations across declarations.
     context: Vec<ExprId>,
     kinds: HashMap<u32, check::Kind>,
+    /// Steps taken since the arena was made. They don't depend on the machine.
+    pub steps: u64,
     // Definitions whose equations were checked. See `fast.rs`.
     fast: HashMap<u32, check::Op>,
     // Data types that are chains of bits. See `words.rs`.

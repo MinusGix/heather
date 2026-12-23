@@ -83,12 +83,13 @@ impl Checker<'_> {
     pub(super) fn infer_value(&mut self, e: E) -> Result<T> {
         self.f.tick()?;
         let n = self.db.node(e);
-        let cache = n.loose_bvars == 0 && n.tag.arity() > 0;
-        if cache && let Some(&t) = self.vm.inferred.get(&e) { return Ok(t); }
+        let cache = n.tag.arity() > 0;
+        let key = (e, if n.loose_bvars == 0 { self.vm.root(0) } else { self.vm.env() });
+        if cache && let Some(&t) = self.vm.inferred.get(&key) { return Ok(t); }
         self.f.enter()?;
         let t = self.infer_node(n)?;
         self.f.leave();
-        if cache { self.vm.inferred.insert(e, t); }
+        if cache { self.vm.inferred.insert(key, t); }
         Ok(t)
     }
 
