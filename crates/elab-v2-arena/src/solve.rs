@@ -89,6 +89,7 @@ macro_rules! nodes {
                 Ok(x)
             }
             pub fn is_ground(&self, root: ExprId) -> bool {
+                if self.holes[root.index()] { return false; }
                 let mut todo = vec![root];
                 let mut seen = HashSet::default();
                 while let Some(x) = todo.pop() {
@@ -109,7 +110,7 @@ macro_rules! nodes {
                 let mut seen = HashSet::default();
                 let mut found = vec![];
                 while let Some(x) = todo.pop() {
-                    if !seen.insert(x) { continue; }
+                    if !self.holes[x.index()] || !seen.insert(x) { continue; }
                     match self.get(x) {
                         Meta(m) => if !found.contains(&m) { found.push(m) },
                         Var(_) | Lit(_) | Big(_) | Global(..) | Rec(..) $(| $atom)* $(| $level(_))* => {}
@@ -237,6 +238,9 @@ pub(super) struct Arena {
     nodes: Vec<Node>,
     /// For each node, a bound on the variables it mentions from outside.
     loose: Vec<u32>,
+    /// For each node, whether a metavariable is written anywhere in it. If
+    /// not, no solution can change it.
+    holes: Vec<bool>,
     // Kept across declarations. Source and tactics mention few of these.
     big: Vec<Vec<u64>>,
     shared: Vec<ExprId>,
@@ -304,6 +308,7 @@ impl Arena {
         self.slots.truncate(s);
         self.nodes.truncate(n);
         self.loose.truncate(n);
+        self.holes.truncate(n);
         while self.labels.last().is_some_and(|l| l.0.index() >= n) { self.labels.pop(); }
         self.parts.clear();
         self.normal.clear();
@@ -343,6 +348,7 @@ impl Arena {
         // Canonical closed atoms share their zonk and export entries.
         self.nodes.extend([Nat, Sort(0)]);
         self.loose.extend([0, 0]);
+        self.holes.extend([false, false]);
         self.levels.reset();
         self.fuel = super::GAS;
         self.next_ask = usize::MAX;
@@ -429,12 +435,15 @@ impl Arena {
             if old != id { return Ok(old); }
         }
         let mut loose = if let Var(i) = node { i.saturating_add(1) } else { 0 };
+        let mut holes = matches!(node, Meta(_));
         node.map(|x, bind| {
             loose = loose.max(self.loose[x.index()].saturating_sub(bind));
+            holes |= self.holes[x.index()];
             Ok(x)
         })?;
         self.nodes.push(node);
         self.loose.push(loose);
+        self.holes.push(holes);
         Ok(id)
     }
     /// Make a binder that the source gives a name.
@@ -510,7 +519,7 @@ impl Arena {
     fn walk(&mut self, x: ExprId, cut: u32, d: usize, op: Op<'_>) -> Result<ExprId> {
         // Nothing here can change. Without this, a term with much sharing is
         // copied once for every path to it.
-        if !matches!(op, Op::Zonk) && self.loose[x.index()] <= cut { return Ok(x) }
+        if if matches!(op, Op::Zonk) { !self.holes[x.index()] } else { self.loose[x.index()] <= cut } { return Ok(x) }
         self.tick(d)?;
         if matches!(op, Op::Zonk)
             && let Some(Some(y)) = self.normal.get(x.0 as usize)
@@ -644,9 +653,7 @@ impl Arena {
         }
     }
     pub fn zonk(&mut self, x: ExprId) -> Result<ExprId> {
-        if self.trail.is_empty() || matches!(self.get(x), Var(_) | Nat | Sort(_) | Global(..) | Lit(_) | Big(_) | Zero) {
-            return Ok(x);
-        }
+        if self.trail.is_empty() || !self.holes[x.index()] { return Ok(x); }
         self.walk(x, 0, 0, Op::Zonk)
     }
 
@@ -773,6 +780,7 @@ impl Arena {
         while self.stack.len() > start {
             self.tick(0)?;
             let e = self.stack.pop().unwrap();
+            if !self.holes[e.index()] { continue }
             if let Meta(id) = self.get(e) {
                 ensure(id != m, "occurs check")?;
                 self.stack.extend(self.slots[id.0 as usize].solution);
