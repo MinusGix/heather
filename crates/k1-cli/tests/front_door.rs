@@ -33,8 +33,7 @@ impl Checkout {
             copy(&Path::new(REPO).join(path), &dir.join(path));
         }
         fs::create_dir_all(dir.join("target/release")).unwrap();
-        let exe = std::env::current_exe().unwrap();
-        std::os::unix::fs::symlink(exe.ancestors().nth(2).unwrap().join("heather"), dir.join("target/release/heather")).unwrap();
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_heather"), dir.join("target/release/heather")).unwrap();
         Self(dir)
     }
 

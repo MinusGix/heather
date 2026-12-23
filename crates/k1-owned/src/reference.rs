@@ -536,6 +536,8 @@ pub const FLAGS: &[&str] = &[
     "-falign-functions=64",
     "-ffreestanding",
     "-fno-builtin",
+    // Ubuntu's GCC marks each function with `endbr64` unless told not to.
+    "-fcf-protection=none",
     "-Wall",
     "-Wextra",
     "-Werror",

@@ -6,10 +6,7 @@ use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}, process:
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
-fn binary() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    exe.ancestors().nth(2).unwrap().join(format!("heather{}", std::env::consts::EXE_SUFFIX))
-}
+fn binary() -> PathBuf { env!("CARGO_BIN_EXE_heather").into() }
 
 /// Every module under these paths, with what it imports.
 fn build(paths: &[&str], skip: &[&str]) -> Build {

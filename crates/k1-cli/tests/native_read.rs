@@ -5,10 +5,7 @@ use std::{fs, path::{Path, PathBuf}, process::Command, thread};
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 const IMPORTS: &str = "import std::word;\nimport native::native;\nimport native::forms;\n";
 
-fn binary() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    exe.ancestors().nth(2).unwrap().join(format!("heather{}", std::env::consts::EXE_SUFFIX))
-}
+fn binary() -> PathBuf { env!("CARGO_BIN_EXE_heather").into() }
 
 fn check_file(dir: &Path, name: &str, source: &str) -> (bool, String) {
     let file = dir.join(format!("{name}.hthr"));

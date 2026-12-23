@@ -17,3 +17,7 @@ from `d8e1bcc00`, before the front-door repair.
 Options are a pinned compiler in the development environment, a skip that the
 suite reports when the version differs, or the planned decoder that does not
 depend on the compiler version.
+
+2026-12-23: GitHub's runner installs GCC 14.2.0 and failed all the same, `sum` included. Ubuntu builds GCC to mark
+each function with `endbr64` by default. The kernels are now compiled with `-fcf-protection=none`. Whether that is
+enough shows in the next run there. Machines with another GCC still fail.

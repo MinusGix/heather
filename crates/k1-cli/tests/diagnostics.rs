@@ -3,10 +3,7 @@ use std::{fs, path::PathBuf, process::Command};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
-fn binary() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    exe.ancestors().nth(2).unwrap().join(format!("heather{}", std::env::consts::EXE_SUFFIX))
-}
+fn binary() -> PathBuf { env!("CARGO_BIN_EXE_heather").into() }
 
 struct Dir(PathBuf);
 impl Dir {
