@@ -504,7 +504,7 @@ impl Module {
             Some(op) => format!("#{id} made by a tactic: {op}"),
             None => made(id),
         });
-        trace::opened(doing, found.steps, found.opened.iter().map(|(&id, &(times, steps))| (name(id), trace::Opened { times, steps })));
+        trace::opened(doing, found.steps, found.opened.iter().map(|(&id, &k1_arena::tally::Cost { times, steps, time })| (name(id), trace::Opened { times, steps, time })));
     }
 
     /// What to call a declaration in a list of costs.

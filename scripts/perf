@@ -803,16 +803,17 @@ def taken_apart(tree, source, small):
             todo.append((rest, depth + 1, 0))
         todo.extend((j, depth + 1, alone + 1 if leads else 0) for j in reversed(parts))
 
-    opened = collections.defaultdict(lambda: [0, 0, collections.Counter()])
-    for doing, name, times, n in tree["opened"]:
+    opened = collections.defaultdict(lambda: [0, 0, 0, collections.Counter()])
+    for doing, name, times, n, time in tree["opened"]:
         row = opened[name]
-        row[0], row[1], row[2][doing] = row[0] + n, row[1] + times, row[2][doing] + n
+        row[:3] = row[0] + time, row[1] + n, row[2] + times
+        row[3][doing] += time
     return {
         "name": tree["name"], "line": next((line(s.first) for s in spans if s.first >= 0), None),
         "time": all_, "steps": steps[0], "kernel": spans[0].kernel,
         "lost": [len(lost), sum(map(took, lost))], "asked": asked, "again": [len(again), sum(map(took, again))],
         "rows": rows,
-        "opened": [[name, n, times, dict(doing)] for name, (n, times, doing) in sorted(opened.items(), key=lambda r: (-r[1][0], r[0]))],
+        "opened": [[name, *row[:3], dict(row[3])] for name, row in sorted(opened.items(), key=lambda r: (-r[1][0], r[0]))],
     }
 
 
@@ -832,11 +833,11 @@ def explain(tree, source, place, everything=False):
         text.append(f"{time_ / 1e6:7.1f}ms {time_ / all_:5.0%} {costs:22}  {'  ' * depth}{words}")
     total = sum(o[1] for o in found["opened"])
     if total:
-        text += ["", "Definitions that the kernel opened. Steps are those until it opened the next one.",
-                 f"{'steps':>7} {'':>5} {'times':>7}"]
-        for name, n, times, doing in found["opened"] if everything else found["opened"][:15]:
+        text += ["", "Definitions that the kernel opened. The time and steps are those until it opened the next one.",
+                 f"{'time':>9} {'':>5} {'steps':>7} {'times':>7}"]
+        for name, n, steps, times, doing in found["opened"] if everything else found["opened"][:15]:
             parts = ", ".join(f"{k} {v / max(n, 1):.0%}" for k, v in sorted(doing.items(), key=lambda d: -d[1])) if len(doing) > 1 else next(iter(doing))
-            text.append(f"{count(n):>7} {n / total:5.0%} {times:7}  {short(name, 70)}  ({parts})")
+            text.append(f"{n / 1e6:7.1f}ms {n / total:5.0%} {count(steps):>7} {times:7}  {short(name, 70)}  ({parts})")
     return "\n".join(text)
 
 

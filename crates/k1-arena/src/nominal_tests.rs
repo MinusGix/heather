@@ -1171,7 +1171,7 @@ fn opened_definitions_are_counted() {
     crate::tally::stop();
     // Counting changes nothing about the work itself.
     assert_eq!(found.steps, plain);
-    assert_eq!((found.opened[&0].0, found.opened[&1].0), (2, 1));
-    let steps: u64 = found.opened.values().map(|x| x.1).sum();
-    assert!(found.opened[&0].1 > found.opened[&1].1 && steps <= found.steps && steps * 2 > found.steps, "{:?} of {}", found.opened, found.steps);
+    assert_eq!((found.opened[&0].times, found.opened[&1].times), (2, 1));
+    let steps: u64 = found.opened.values().map(|x| x.steps).sum();
+    assert!(found.opened[&0].steps > found.opened[&1].steps && steps <= found.steps && steps * 2 > found.steps, "{:?} of {}", found.opened, found.steps);
 }
