@@ -311,6 +311,21 @@ namespace Native {
         }
     }
 
+    // The areas that a routine gives back with values of these types, as its caller numbers
+    // them: one for each buffer.
+    fn given_back(us: List<Ty>, areas: List<Nat>) → List<Nat> → List<Nat> {
+        match us {
+            Nil => λ _ => Nil,
+            Cons(u, _) with (rest) => λ xs => match u {
+                buffer(_) => Cons(nth_place(areas)(first_area(xs)), rest(later_areas(u, xs))),
+                _ => rest(xs)
+            }
+        }
+    }
+
+    // The same for each way to return.
+    fn all_given_back(ways: Ways(), areas: List<Nat>, back: Nat → List<Nat>) → Nat → List<Nat> { λ l => given_back(nth_way(ways)(l), areas)(back(l)) }
+
     fn param_desc(t: Ty, base: Nat, areas: List<Nat>, now: Versions()) → Desc {
         match t {
             word(_) => Desc::word(Arg::at_(base)),
@@ -465,7 +480,7 @@ namespace Native {
             call(outs, ts, f, xs, ls) => λ ds => {
                 let areas := areas_of(f.params, ds)(xs);
                 let it := sums(f);
-                Seen::mk(as_called(areas, it.wrote), see_routes(f.ways)(ls, λ j => as_called(areas, it.back(j))))
+                Seen::mk(as_called(areas, it.wrote), see_routes(f.ways)(ls, all_given_back(f.ways, areas, it.back)))
             }
         }
     }
@@ -567,10 +582,7 @@ namespace Native {
     fn all_alone(areas, wrote: List<Nat>) → Bool {
         match wrote {
             Nil => true,
-            Cons(i, _) with (rest) => and_then(match area_of(areas)(i) {
-                None => true,
-                Some(a) => alone(a, areas)(i)
-            }, rest)
+            Cons(i, _) with (rest) => and_then(alone(nth_place(areas)(i), areas)(i), rest)
         }
     }
 
@@ -620,7 +632,7 @@ namespace Native {
                 let c := WordCall::mk(Call::mk(f, areas), n, x.next);
                 let wrote := as_called(areas, it.wrote);
                 let from := x.next + results_from(f.ways);
-                let then := take_routes(f.ways)(ls, 0, λ j => as_called(areas, it.back(j)), x.next, from, x.next + results_count(f), ways);
+                let then := take_routes(f.ways)(ls, 0, all_given_back(f.ways, areas, it.back), x.next, from, x.next + results_count(f), ways);
                 let ok := and_then(call_fits(may, sums, c.c), and_then(leb(len(f.ways), pow(2, 32)), then.ok));
                 hand_over(x, n, Picked::mk(ok, Native::Flow::run(Step::call(c), then.code), append(wrote, then.wrote)))
             }

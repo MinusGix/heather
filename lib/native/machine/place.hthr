@@ -395,8 +395,10 @@ namespace Native {
                 let parts := lines_append(own, _, _, _, h);
                 let end := add_assoc_r(k, z.ins(i), flow_size(z.ins, z.test, f)(next));
                 have at_: past_lines(after_bytes(base, k), z.lines(k, i)) = after_bytes(base, k + z.ins(i)) := chain(past_size(_, _), chain(map_eq(after_bytes(after_bytes(base, k)), _, _, z.ins_right(i, k)), after_two(base, k, _)));
-                have rest_: Laid(own, w, f)(after_bytes(base, k + z.ins(i)), far) := rest(k + z.ins(i), to, far, agree, next, low, low_at(_, _, map_eq(after_bytes(base), _, _, flip(end)), low_end), eq_subst_r(NextAt(next, to), end, ends), lines_after(own, base, k, z.ins(i), _, _, z.ins_right(i, k), parts.snd));
-                ⟨z.lines(k, i), ((z.writes(i, k), parts.fst), eq_subst_l(λ(a: Linear) => Laid(own, w, f)(a, far), at_, rest_))⟩
+                have low_end: Low(after_bytes(base, (k + z.ins(i)) + flow_size(z.ins, z.test, f)(next))) := low_at(_, _, map_eq(after_bytes(base), _, _, flip(end)), low_end);
+                have there: Lines(own, after_bytes(base, k + z.ins(i)), place(z.ins, z.test, z.lines, w.test, w.cond, f)(k + z.ins(i), to, next)) := lines_after(own, base, k, z.ins(i), _, _, z.ins_right(i, k), parts.snd);
+                have rest_: Laid(own, w, f)(after_bytes(base, k + z.ins(i)), far) := rest(k + z.ins(i), to, far, agree, next, low, low_end, eq_subst_r(NextAt(next, to), end, ends), there);
+                ⟨z.lines(k, i), ((z.writes(i, k), (parts.fst, low_at(_, _, at_, low_code(own, sound, base, _, _, place_size(own, base, z, f), k + z.ins(i), to, next, low_end, there)))), eq_subst_l(λ(a: Linear) => Laid(own, w, f)(a, far), at_, rest_))⟩
             },
             branch(c, a, b) with (yes, no) => λ k to far agree next low low_end ends h => {
                 let parts := lines_append(own, _, _, _, h);

@@ -190,24 +190,25 @@ namespace Native {
 
     // The routines that are called are there, and do what `K` says. `base` is where the
     // caller starts.
-    fn CallsRun({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site) → Sort(1) { (c: Call) → (k: Nat) → (s: Mach) → (v: View) → (Q: Mach → Sort) → call_runs(K, conv(c.f), c, s, Q) → Holds(own, f, s, v) → v.rip = after_bytes(base, k) → Lines(own, after_bytes(base, k), call_from(at_, k, c)) → Goes_past(f, Q, past_lines(after_bytes(base, k), call_from(at_, k, c)), v) }
+    fn CallsRun({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site) → Sort(1) { (c: Call) → (k: Nat) → (s: Mach) → (v: View) → (Q: Mach → Sort) → call_runs(K, conv(c.f), c, s, Q) → Holds(own, f, s, v) → v.rip = after_bytes(base, k) → Lines(own, after_bytes(base, k), call_from(at_, k, c)) → Low(past_lines(after_bytes(base, k), call_from(at_, k, c))) → Goes_past(f, Q, past_lines(after_bytes(base, k), call_from(at_, k, c)), v) }
 
     // These lines are the instruction, for the place in the routine that the address `la` is.
     fn Writes(base: Linear, at_: Site, i: PlaceStep(), la: Linear, ls: List<AsmLine>) → Sort { Exists<Nat>(λ k => Pair<la = after_bytes(base, k), ls = code_of_step(at_, k, i)>) }
 
-    theorem step_does({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site, calls: CallsRun(f, conv, K, base, at_), i: PlaceStep(), k: Nat, s: Mach, v: View, Q: Mach → Sort, can: step_runs(f, conv, K, i, s)(Q), h: Holds(own, f, s, v), here: v.rip = after_bytes(base, k), there: Lines(own, after_bytes(base, k), code_of_step(at_, k, i))): Goes_past(f, Q, past_lines(after_bytes(base, k), code_of_step(at_, k, i)), v) {
-        match i generalizing (can, there) {
+    theorem step_does({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site, calls: CallsRun(f, conv, K, base, at_), i: PlaceStep(), k: Nat, s: Mach, v: View, Q: Mach → Sort, can: step_runs(f, conv, K, i, s)(Q), h: Holds(own, f, s, v), here: v.rip = after_bytes(base, k), there: Lines(own, after_bytes(base, k), code_of_step(at_, k, i)), low: Low(past_lines(after_bytes(base, k), code_of_step(at_, k, i)))): Goes_past(f, Q, past_lines(after_bytes(base, k), code_of_step(at_, k, i)), v) {
+        match i generalizing (can, there, low) {
             simple(i) => Eventually::weaken(ins_runs(f, i, _, s, v, can.fst, h, here, there), λ w g => ⟨ins_after(i, s), (can.snd, g)⟩),
-            call(c) => calls(c, k, s, v, Q, can, h, here, there)
+            call(c) => calls(c, k, s, v, Q, can, h, here, there, low)
         }
     }
 
-    theorem step_written({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site, calls: CallsRun(f, conv, K, base, at_), i: PlaceStep(), la: Linear, ls: List<AsmLine>, is_: Writes(base, at_, i, la, ls), s: Mach, v: View, Q: Mach → Sort, can: step_runs(f, conv, K, i, s)(Q), h: Holds(own, f, s, v), here: v.rip = la, there: Lines(own, la, ls)): Goes_past(f, Q, past_lines(la, ls), v) {
+    theorem step_written({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site, calls: CallsRun(f, conv, K, base, at_), i: PlaceStep(), la: Linear, ls: List<AsmLine>, is_: Writes(base, at_, i, la, ls), s: Mach, v: View, Q: Mach → Sort, can: step_runs(f, conv, K, i, s)(Q), h: Holds(own, f, s, v), here: v.rip = la, there: Lines(own, la, ls), low: Low(past_lines(la, ls))): Goes_past(f, Q, past_lines(la, ls), v) {
         let k := is_.witness;
         let p := is_.proof;
-        have goal: Goes_past(f, Q, past_lines(after_bytes(base, k), code_of_step(at_, k, i)), v) := step_does(f, conv, K, base, at_, calls, i, k, s, v, Q, can, h, chain(here, p.fst), eq_subst_r(λ(a: Linear) => Lines(own, a, code_of_step(at_, k, i)), p.fst, eq_subst_r(λ(ls: List<AsmLine>) => Lines(own, la, ls), p.snd, there)));
+        have is_past: past_lines(la, ls) = past_lines(after_bytes(base, k), code_of_step(at_, k, i)) := cong_args(λ(a: Linear)(ls: List<AsmLine>) => past_lines(a, ls), p.fst, p.snd);
+        have goal: Goes_past(f, Q, past_lines(after_bytes(base, k), code_of_step(at_, k, i)), v) := step_does(f, conv, K, base, at_, calls, i, k, s, v, Q, can, h, chain(here, p.fst), eq_subst_r(λ(a: Linear) => Lines(own, a, code_of_step(at_, k, i)), p.fst, eq_subst_r(λ(ls: List<AsmLine>) => Lines(own, la, ls), p.snd, there)), low_at(_, _, flip(is_past), low));
         Eventually::weaken(goal, λ w g => match g {
-            ⟨t, g⟩ => ⟨t, (g.fst, (g.snd.fst, chain(g.snd.snd, cong_args(λ(a: Linear)(ls: List<AsmLine>) => past_lines(a, ls), flip(p.fst), flip(p.snd)))))⟩
+            ⟨t, g⟩ => ⟨t, (g.fst, (g.snd.fst, chain(g.snd.snd, flip(is_past))))⟩
         })
     }
 

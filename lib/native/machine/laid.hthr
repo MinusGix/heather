@@ -92,7 +92,7 @@ namespace Native {
         // A test sets the flags, and leaves the answer in a condition.
         test: C → Code,
         cond: C → Cond,
-        runs: (i: I) → (la: Linear) → (ls: Code) → writes(i, la, ls) → (s: S) → (v: View) → (Q: S → Sort) → m.Runs(i, s)(Q) → shown.holds(s, v) → v.rip = la → Lines(own, la, ls) → Eventually(own, λ w => Exists<S>(λ t => Pair<Q(t), Pair<shown.holds(t, w), w.rip = past_lines(la, ls)>>), v),
+        runs: (i: I) → (la: Linear) → (ls: Code) → writes(i, la, ls) → (s: S) → (v: View) → (Q: S → Sort) → m.Runs(i, s)(Q) → shown.holds(s, v) → v.rip = la → Lines(own, la, ls) → Low(past_lines(la, ls)) → Eventually(own, λ w => Exists<S>(λ t => Pair<Q(t), Pair<shown.holds(t, w), w.rip = past_lines(la, ls)>>), v),
         tests: (c: C) → (la: Linear) → (s: S) → (b: Bool) → (v: View) → m.Test(c, s, b) → shown.holds(s, v) → v.rip = la → Lines(own, la, test(c)) → Eventually(own, λ w => Pair<Pair<shown.holds(s, w), w.rip = past_lines(la, test(c))>, Cond::holds(w.flags, cond(c)) = b>, v)
     }
 
@@ -123,7 +123,7 @@ namespace Native {
     fn Laid<I, C, S>(own: Rights, { m: Machine<I, C, S> }, w: Written<I, C, S>(own, m), f: Native::Flow<I, C>) → Linear → (Nat → Linear) → Sort {
         match f {
             go(l) => λ la to => Joins(own, la, to(l)),
-            run(i, _) with (rest) => λ la to => Exists<Code>(λ ls => Pair<Pair<w.writes(i, la, ls), Lines(own, la, ls)>, rest(past_lines(la, ls), to)>),
+            run(i, _) with (rest) => λ la to => Exists<Code>(λ ls => Pair<Pair<w.writes(i, la, ls), Pair<Lines(own, la, ls), Low(past_lines(la, ls))>>, rest(past_lines(la, ls), to)>),
             branch(c, _, _) with (yes, no) => λ la to => Pair<Lines(own, la, w.test(c)), Exists<Linear>(λ a => Exists<Linear>(λ b => Pair<Pair<Low(a), Low(b)>, Pair<Or::<Forks(own, past_lines(la, w.test(c)), w.cond(c), a, b), Forks(own, past_lines(la, w.test(c)), opposite(w.cond(c)), b, a)>, Pair<yes(a, to), no(b, to)>>>))>,
             block(_, _) with (first, then) => λ la to => Exists<Linear>(λ k => Pair<Low(k), Pair<first(la, with_label(k, to)), then(k, to)>>),
             repeat(_) with (body) => λ la to => Exists<Linear>(λ k => Pair<Low(k), Pair<Joins(own, la, k), body(k, with_label(k, to))>>)
@@ -260,7 +260,7 @@ namespace Native {
     theorem laid_runs<I, C, S>(own: Rights, sound: Rights::Sound(own), { m: Machine<I, C, S> }, w: Written<I, C, S>(own, m), f: Native::Flow<I, C>): Arriving(own, w.shown, Ends(m, f), Laid(own, w, f)) {
         match f {
             go(l) => λ Q s h la to v laid low now at_ => Eventually::weaken(joins_right(own, sound, w.shown, s, v, la, to(l), at_, low(l), laid, now), λ x g => ⟨l, s, (h, g)⟩),
-            run(i, _) with (rest) => λ Q s h la to v laid low now at_ => Eventually::then(w.runs(i, la, laid.witness, laid.proof.fst.fst, s, v, Ends(m, _)(Q), h, now, at_, laid.proof.fst.snd), λ x g => rest(Q, g.witness, g.proof.fst, _, to, x, laid.proof.snd, low, g.proof.snd.fst, g.proof.snd.snd)),
+            run(i, _) with (rest) => λ Q s h la to v laid low now at_ => Eventually::then(w.runs(i, la, laid.witness, laid.proof.fst.fst, s, v, Ends(m, _)(Q), h, now, at_, laid.proof.fst.snd.fst, laid.proof.fst.snd.snd), λ x g => rest(Q, g.witness, g.proof.fst, _, to, x, laid.proof.snd, low, g.proof.snd.fst, g.proof.snd.snd)),
             branch(c, _, _) with (yes, no) => λ Q s h la to v laid low now at_ => {
                 let p := laid.snd.proof.proof;
                 match h {

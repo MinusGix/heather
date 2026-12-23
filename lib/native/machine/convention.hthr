@@ -124,25 +124,11 @@ namespace Native {
         areas: List<Nat>
     }
 
-    // The area of the caller that a buffer with this number is in.
-    fn area_of(areas: List<Nat>) → Nat → Option<Nat> {
-        match areas {
-            Nil => λ _ => None,
-            Cons(a, _) with (rest) => λ i => match i {
-                Zero => Some(a),
-                Succ(i) => rest(i)
-            }
-        }
-    }
-
-    // The same buffers, as the caller numbers its areas.
+    // The caller's areas of the buffers with these numbers.
     fn as_called(areas: List<Nat>, xs: List<Nat>) → List<Nat> {
         match xs {
             Nil => Nil,
-            Cons(x, _) with (rest) => match area_of(areas)(x) {
-                None => rest,
-                Some(a) => Cons(a, rest)
-            }
+            Cons(x, _) with (rest) => Cons(nth_place(areas)(x), rest)
         }
     }
 

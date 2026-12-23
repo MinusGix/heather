@@ -98,7 +98,7 @@ namespace Native {
                 let sent := send(us)(place_descs(us, ds, now)(xs), n, areas, m);
                 let c := WordCall::mk(Call::mk(callee, areas), n, sent.next);
                 let wrote := as_called(areas, (sums(callee)).wrote);
-                let chain_ := take_routes(callee.ways)(ls, 0, λ j => as_called(areas, (sums(callee)).back(j)), c.d, c.d + results_from(callee.ways), c.d + results_count(callee), ways);
+                let chain_ := take_routes(callee.ways)(ls, 0, all_given_back(callee.ways, areas, (sums(callee)).back), c.d, c.d + results_from(callee.ways), c.d + results_count(callee), ways);
                 let b := both_true(_, _, ok);
                 let sends := both_true(_, _, b.fst);
                 let q := both_true(_, _, b.snd);
