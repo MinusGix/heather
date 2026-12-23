@@ -1,0 +1,43 @@
+// Ordered fields. An inverse takes a proof that the number is below or above
+// zero, since nothing decides whether a real number is zero.
+export import std::algebra::ordered_ring;
+
+class OrderedField<A> extends OrderedRing<A> {
+    inv: ∀ x: A, x < 0 ∨ 0 < x → A,
+    mul_inv: ∀ x: A, ∀ h: x < 0 ∨ 0 < x, x * inv(x, h) ≈ 1,
+}
+
+// Every number is below some natural number.
+class Archimedean<A: OrderedField> {
+    below_nat: ∀ x: A, ∃ n: Nat, x < A.of_nat(n),
+}
+
+fn half<K: OrderedField>(x: K) → K { x * K.inv(1 + 1, Inr(K.two_pos)) }
+
+section<K: OrderedField> {
+    namespace OrderedField {
+        theorem inv_pos({ x: K }, h: 0 < x): 0 < K.inv(x, Inr(h)) {
+            K.pos_of_mul_pos(h, K.lt_congr(K.zero_lt_one, by ring, K.symm(K.mul_inv(x, Inr(h)))))
+        }
+
+        theorem half_pos({ x: K }, h: 0 < x): 0 < half(x) { K.mul_pos(h, K.inv_pos(K.two_pos)) }
+
+        theorem half_add_half(x: K): half(x) + half(x) ≈ x { by ring(K.mul_inv(1 + 1, Inr(K.two_pos))) }
+
+        // However large `c` is, some positive `v` keeps `c * v` below `e`.
+        theorem small_factor({ c, e: K }, hc: 0 <= c, he: 0 < e): ∃ v: K, 0 < v ∧ c * v <= e {
+            have pos: 0 < c + 1 := K.lt_of_lt_of_le(K.zero_lt_one, K.le_congr(K.le_add(1, hc), by ring, by ring));
+            let v := e * K.inv(c + 1, Inr(pos));
+            have pv: 0 < v := K.mul_pos(he, K.inv_pos(pos));
+            ⟨v, pv, K.le_of_sub_nonneg(K.le_congr(K.le_of_lt(pv), by ring, by ring(K.mul_inv(c + 1, Inr(pos)))))⟩
+        }
+
+        theorem below_both({ x, y: K }, hx: 0 < x, hy: 0 < y): ∃ v: K, 0 < v ∧ v <= x ∧ v <= y {
+            have less: half(x) < x := K.lt_congr(K.add_lt(K.half_pos(hx), half(x)), by ring, K.half_add_half(x));
+            match K.lt_split(less, y) {
+                Inl(low) => ⟨half(x), K.half_pos(hx), K.le_of_lt(less), K.le_of_lt(low)⟩,
+                Inr(low) => ⟨y, hy, K.le_of_lt(low), K.le_refl(y)⟩,
+            }
+        }
+    }
+}

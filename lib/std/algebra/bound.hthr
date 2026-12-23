@@ -1,0 +1,81 @@
+// Bounds on the size of a number, and of the values of a function.
+//
+// There is no absolute value here: finding one means deciding the sign.
+export import std::algebra::ordered_ring;
+
+// `Bound(x, e)` says that `|x| ≤ e`.
+fn Bound<K: OrderedRing>(x, e: K) → Sort { -e <= x ∧ x <= e }
+
+section<K: OrderedRing> {
+    namespace Bound {
+        theorem nonneg({ x, e: K }, h: Bound(x, e)): 0 <= e {
+            K.nonneg_of_double(K.le_congr(K.sub_nonneg(K.le_trans(h.left, h.right)), by ring, by ring))
+        }
+
+        theorem zero({ x, e: K }, hx: x ≈ 0, he: 0 <= e): Bound(x, e) {
+            ⟨K.le_congr(K.neg_le(he), by ring, by ring(hx)), K.le_congr(he, by ring(hx), by ring)⟩
+        }
+
+        theorem of_nonneg({ x: K }, h: 0 <= x): Bound(x, x) {
+            ⟨K.le_trans(K.neg_le(h), K.le_congr(h, by ring, by ring)), K.le_refl(x)⟩
+        }
+
+        // The same number, written in another way, and a larger bound.
+        theorem weaken({ x, y, a, b: K }, h: Bound(x, a), hx: x ≈ y, hb: a <= b): Bound(y, b) {
+            ⟨K.le_congr(K.le_trans(K.neg_le(hb), h.left), by ring, hx), K.le_congr(K.le_trans(h.right, hb), hx, by ring)⟩
+        }
+
+        theorem neg({ x, e: K }, h: Bound(x, e)): Bound(-x, e) { ⟨K.neg_le(h.right), K.le_congr(K.neg_le(h.left), by ring, by ring)⟩ }
+
+        theorem add({ x, y, a, b: K }, hx: Bound(x, a), hy: Bound(y, b)): Bound(x + y, a + b) {
+            ⟨K.le_congr(K.add_le(hx.left, hy.left), by ring, by ring), K.add_le(hx.right, hy.right)⟩
+        }
+
+        // `2 * (a * b - x * y)` is `(a - x) * (b + y) + (a + x) * (b - y)`.
+        theorem mul_high({ x, y, a, b: K }, hx: Bound(x, a), hy: Bound(y, b)): x * y <= a * b {
+            have first: 0 <= (a - x) * (b + y) := K.mul_nonneg(K.sub_nonneg(hx.right), K.le_congr(K.sub_nonneg(hy.left), by ring, by ring));
+            have second: 0 <= (a + x) * (b - y) := K.mul_nonneg(K.le_congr(K.sub_nonneg(hx.left), by ring, by ring), K.sub_nonneg(hy.right));
+            K.le_of_sub_nonneg(K.nonneg_of_double(K.le_congr(K.add_nonneg(first, second), by ring, by ring)))
+        }
+
+        theorem mul({ x, y, a, b: K }, hx: Bound(x, a), hy: Bound(y, b)): Bound(x * y, a * b) {
+            ⟨K.le_congr(K.neg_le(mul_high(neg(hx), hy)), by ring, by ring), mul_high(hx, hy)⟩
+        }
+
+        theorem square_add_one(x: K): Bound(x, x * x + 1) {
+            have high: ∀ x: K, x <= x * x + 1 := λ x => {
+                have squares: 0 <= (x - 1) * (x - 1) + (x * x + 1) :=
+                    K.add_nonneg(K.square_nonneg(x - 1), K.add_nonneg(K.square_nonneg(x), K.le_of_lt(K.zero_lt_one)));
+                K.le_of_sub_nonneg(K.nonneg_of_double(K.le_congr(squares, by ring, by ring)))
+            };
+            ⟨K.le_congr(K.neg_le(high(-x)), by ring, by ring), high(x)⟩
+        }
+    }
+}
+
+// On `d`, `f` stays within `m`.
+fn Bounded<K: OrderedRing>(d: K → Sort, f: K → K, m: K) → Sort { 0 <= m ∧ (∀ x: K, d(x) → Bound(f(x), m)) }
+
+section<K: OrderedRing>({ d: K → Sort }) {
+    namespace Bounded {
+        theorem constant(c: K): Bounded(d, λ _ => c, c * c + 1) {
+            have h: Bound(c, c * c + 1) := Bound::square_add_one(c);
+            ⟨Bound::nonneg(h), λ _ _ => h⟩
+        }
+
+        theorem neg({ f: K → K }, { m: K }, hf: Bounded(d, f, m)): Bounded(d, λ x => -f(x), m) {
+            ⟨hf.left, λ x dx => Bound::neg(hf.right(x, dx))⟩
+        }
+
+        theorem mul({ f, g: K → K }, { m, n: K }, hf: Bounded(d, f, m), hg: Bounded(d, g, n)): Bounded(d, λ x => f(x) * g(x), m * n) {
+            ⟨K.mul_nonneg(hf.left, hg.left), λ x dx => Bound::mul(hf.right(x, dx), hg.right(x, dx))⟩
+        }
+
+        theorem pow({ f: K → K }, { m: K }, hf: Bounded(d, f, m), n: Nat): Bounded(d, λ x => K.pow(f(x), n), K.pow(m, n)) {
+            match n {
+                0 => ⟨K.le_of_lt(K.zero_lt_one), λ _ _ => Bound::of_nonneg(K.le_of_lt(K.zero_lt_one))⟩,
+                Succ(i) => mul(pow(hf, i), hf),
+            }
+        }
+    }
+}

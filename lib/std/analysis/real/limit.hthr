@@ -132,7 +132,7 @@ theorem DerivOn::range<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Ordere
 theorem DerivOn::poly<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, r: A, b: BoundedOn(o, le, d, |x: A| x, r), c: Nat → A, n: Nat): DerivOn(o, lt, le, d, |x: A| rangeSum(o, n, |i: Nat| o.mul(c(i), OrderedField::npow(o, x, i))), |x: A| rangeSum(o, n, |i: Nat| o.mul(c(i), OrderedField::npow_deriv(o, eq, lt, le, k, x, i)))) { DerivOn::range(o, eq, lt, le, k, d, |i: Nat, x: A| o.mul(c(i), OrderedField::npow(o, x, i)), |i: Nat, x: A| o.mul(c(i), OrderedField::npow_deriv(o, eq, lt, le, k, x, i)), n, |i: Nat, hi: i < n| DerivOn::scale(o, eq, lt, le, k, d, c(i), |x: A| OrderedField::npow(o, x, i), |x: A| OrderedField::npow_deriv(o, eq, lt, le, k, x, i), DerivOn::pow(o, eq, lt, le, k, d, r, b, i))) }
 
 // The other files of `calculus` use these. `calculus::derivative` has the same
-// facts over `RealField`.
+// facts for any `OrderedField`.
 fn DerivOnInterval<A>(o: RingOps<A>, lt, le: A → A → Sort, a, b: A, f, p: A → A) → Sort { DerivOn(o, lt, le, |x: A| Within(le, a, x, b), f, p) }
 
 theorem DerivOn::subinterval<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b, c, t: A, f, p: A → A, ac: le(a, c), tb: le(t, b), hf: DerivOnInterval(o, lt, le, a, b, f, p)): DerivOnInterval(o, lt, le, c, t, f, p) {
