@@ -67,6 +67,15 @@ def ident(name):
     return name + "_" if name in WORDS else name
 
 
+def onward(x):
+    """`(a ++ b) ++ c` as `a ++ (b ++ c)`, which is the same list. Reading the
+    first one takes every element of `a` through each `++` of the chain."""
+    while x.kind == "infix" and x.op == "++" and x.left.kind == "infix" and x.left.op == "++":
+        a, rest = x.left.left, Node("infix", x.line, op="++", left=x.left.right, right=x.right)
+        x = Node("infix", x.line, op="++", left=a, right=rest)
+    return x
+
+
 class World:
     """Every declaration of the model, and what each name refers to."""
 
@@ -1368,7 +1377,7 @@ class Emitter:
                 self.fail(d.line, "clauses that test nothing")
             _, body, inner, line, self.locals = bodies[0]
             self.find_triples(body)
-            return head + " " + self.commented(line, self.braced(body, inner, want))
+            return head + " " + self.commented(line, self.braced(body if params else onward(body), inner, want))
         subject = [env[params[columns[k]][0]] for k in tested]
         rows = []
         for shown, body, inner, line, self.locals in bodies:

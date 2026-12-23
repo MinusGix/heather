@@ -62,6 +62,15 @@ enum Found {
     Many(usize, SymId, SymId),
 }
 
+/// What a tactic has to do without.
+enum Open {
+    Nothing,
+    /// A hypothesis isn't known, and why.
+    Nearby(String),
+    /// Something in the goal isn't known.
+    Needed(Box<Error>),
+}
+
 impl Arena {
     fn fingerprint(&mut self, x: E, memo: &mut HashMap<E, Print>, d: usize) -> Result<Print> {
         use std::hash::{Hash, Hasher};
@@ -126,11 +135,33 @@ impl Elab<'_, '_> {
         Ok(())
     }
 
-    /// A tactic needs finished statements. Fill the holes in its goal and in
-    /// the hypotheses, where only one choice is possible. Returns why a
-    /// hypothesis stays open, if one does. The tactic can do without it.
-    pub(super) fn fill_for_tactic(&mut self, needs: &[E]) -> Result<Option<String>> {
-        if self.unfilled.is_empty() || self.open_holes { return Ok(None) }
+    /// Most tactics need finished statements. Fill the holes in the goal and in
+    /// the hypotheses, where only one choice is possible, and then run this.
+    /// `ground` can fill the others by itself, so they only matter if it fails.
+    pub(super) fn with_filled<T>(&mut self, needs: &[E], run: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let open = self.fill_for_tactic(needs)?;
+        let mut result = run(self);
+        let Err(e) = &mut result else { return result };
+        if e.is_resource_error() || Self::starts_again(e) { return result }
+        match open {
+            Open::Needed(missing) => return Err(missing),
+            Open::Nearby(why) => {
+                // Other code compares the message itself.
+                let text = e.shown.as_deref().unwrap_or(&e.message);
+                e.shown = Some(format!("{text}\nnot all of the hypotheses are known: {why}").into());
+            }
+            Open::Nothing => {}
+        }
+        result
+    }
+
+    /// Whether the declaration has to begin again, with what a tactic needs.
+    fn starts_again(e: &Error) -> bool {
+        e.message == tactics::SYNC || e.message == hooks::SYNC || e.message == omega::MISSING_ARITHMETIC
+    }
+
+    fn fill_for_tactic(&mut self, needs: &[E]) -> Result<Open> {
+        if self.unfilled.is_empty() || self.open_holes { return Ok(Open::Nothing) }
         let mut wanted = HashSet::default();
         for &x in needs { wanted.extend(self.a.open_holes(x)?); }
         let mut near = wanted.clone();
@@ -140,18 +171,20 @@ impl Elab<'_, '_> {
             near.extend(self.a.open_holes(value)?);
             near.extend(self.a.open_holes(ty)?);
         }
-        if near.is_empty() { return Ok(None) }
-        let mut open = None;
+        if near.is_empty() { return Ok(Open::Nothing) }
+        let mut open = Open::Nothing;
         for group in self.groups()? {
             let holes = self.holes_of(&group)?;
             if !holes.iter().any(|m| near.contains(m)) { continue }
             let needed = holes.iter().any(|m| wanted.contains(m));
-            match self.fill(&group, true)? {
-                Found::Many(i, a, b) if needed => return Err(self.both_fit(&group[i], a, b)),
-                Found::None(why) if needed => return Err(self.missing(&group, why)?),
-                Found::Many(i, a, b) => open = Some(self.both_fit(&group[i], a, b).message),
-                _ => {}
-            }
+            let error = match self.fill(&group, true)? {
+                Found::Many(i, a, b) => self.both_fit(&group[i], a, b),
+                // Data is found by matching or by the tactic, which can say more.
+                Found::None(why) if needed && self.has_statement(&group)? => self.elsewhere(|el| el.missing(&group, why))?,
+                _ => continue,
+            };
+            if matches!(open, Open::Needed(_)) { continue }
+            if needed { open = Open::Needed(error); } else { open = Open::Nearby(error.message.to_string()); }
         }
         Ok(open)
     }
@@ -189,10 +222,7 @@ impl Elab<'_, '_> {
 
     /// Fill all of these, or none.
     fn fill(&mut self, open: &[Unfilled], stated: bool) -> Result<Found> {
-        let kept = (self.ctx.clone(), self.lets.clone());
-        let found = self.fill_here(open, stated);
-        (*self.ctx, self.lets) = kept;
-        found
+        self.elsewhere(|el| el.fill_here(open, stated))
     }
 
     fn fill_here(&mut self, open: &[Unfilled], stated: bool) -> Result<Found> {
@@ -283,7 +313,7 @@ impl Elab<'_, '_> {
         let Some(tactic) = x.tactic.as_deref().filter(|_| unknown == 0 && !fits) else { return Ok(false) };
         let result = self.tried(|el| {
             let proof = el.run_default(x, goal, tactic).inspect_err(|e| {
-                if e.message == tactics::SYNC || e.message == hooks::SYNC || e.message == omega::MISSING_ARITHMETIC {
+                if Self::starts_again(e) {
                     s.again = Some(e.clone());
                 } else {
                     s.failed = Some((i, e.shown.as_deref().unwrap_or(&e.message).to_owned()));
@@ -339,6 +369,16 @@ impl Elab<'_, '_> {
         found.into_iter().map(|(name, value, ty, by)| {
             Ok(Known { name, value: self.a.shift(value, by)?, ty: self.a.shift(ty, by)? })
         }).collect()
+    }
+
+    fn has_statement(&mut self, open: &[Unfilled]) -> Result<bool> {
+        self.elsewhere(|el| {
+            for x in open {
+                *el.ctx = x.ctx.clone();
+                if x.tactic.is_some() || el.is_statement(x)? { return Ok(true) }
+            }
+            Ok(false)
+        })
     }
 
     /// Whether to look for a proof of this. A type that mentions no value, like
@@ -488,6 +528,14 @@ impl Elab<'_, '_> {
             ty = self.a.zonk(next)?;
         }
         Ok((x, ty))
+    }
+
+    /// Run this in another scope, and come back.
+    fn elsewhere<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let kept = (self.ctx.clone(), self.lets.clone());
+        let found = f(self);
+        (*self.ctx, self.lets) = kept;
+        found
     }
 
     /// What is missing, for the first of these holes that is a statement.
