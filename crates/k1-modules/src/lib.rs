@@ -379,7 +379,7 @@ impl<'a> Unit<'a> {
                 let params = if explicit { vec![] } else {
                     h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect()
                 };
-                forms.insert(widths.len(), Shape::Terms(Form { params, lends, instance: decl.kind.instance }, measured));
+                forms.insert(widths.len(), Shape::Terms(Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance: decl.kind.instance }, measured));
             }
             if measured {
                 if tag == MODULE_OPAQUE {
@@ -1096,6 +1096,8 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
                 if let Ok(result) = index.compile(crew, name, unit) { return Ok(result) }
                 restarts = 1;
             }
+            // The profile should tell when a module takes twice the time.
+            let _again = (restarts != 0).then(|| trace::phase("start over with all imports"));
             let (output, m) = compile_full(name, unit, &deps, slots, prefix, view, scope.as_ref())?;
             Ok((Compiled { restarts, ..output }, m))
         })?;

@@ -51,6 +51,8 @@ impl Demand {
 pub struct Form {
     /// The parameters as written, unless all of them are explicit.
     pub params: Vec<(Mode, String)>,
+    /// How many of them are generic. Dictionaries for bounds follow those.
+    pub generic: usize,
     pub lends: Option<Lends>,
     pub instance: bool,
 }
@@ -240,7 +242,7 @@ impl Module {
             m.derivations.insert(id, Checked::Term(CheckedTerm { decl, univ_params: arity }));
             if let Decl::Def(_, body) = decl { m.unfolds(id, body); }
             let (Decl::Axiom(ty) | Decl::Def(ty, _) | Decl::Theorem(ty, _)) = decl;
-            let modes = m.calling(&form.params, ty);
+            let modes = m.calling(form, ty);
             if form.instance {
                 let key = m.head_key(ty, modes.len(), false, arity)?;
                 m.instances.insert(key, id, modes.iter().map(|p| p.mode).collect());
@@ -342,11 +344,10 @@ impl Module {
 
     // The checked type already has the dictionaries that follow the generics
     // for their bounds. Only the domains of a class at one of those are such.
-    fn calling(&self, params: &[(Mode, String)], ty: K) -> Vec<Parameter> {
+    fn calling(&self, &Form { ref params, generic, .. }: &Form, ty: K) -> Vec<Parameter> {
         let mut modes: Vec<_> = params.iter().map(|(mode, name)| Parameter::named(mode.calling(), name)).collect();
         if !params.iter().any(|p| p.0 == Mode::Annotated) { return modes }
         let db = self.db.borrow();
-        let prefix = modes.iter().take_while(|p| p.mode == Mode::Implicit).count();
         let mut domains = vec![];
         let mut node = db.view(ty).unwrap();
         while node.tag == Tag::Pi {
@@ -355,7 +356,7 @@ impl Module {
             node = rest;
         }
         let excess = domains.len().saturating_sub(params.len());
-        for (i, &domain) in domains.iter().enumerate().skip(prefix).take(excess) {
+        for (i, &domain) in domains.iter().enumerate().skip(generic).take(excess) {
             let (mut head, mut first) = (domain, None);
             while head.tag == Tag::App {
                 let [f, x] = pair(head).map(|x| db.view(x).unwrap());
@@ -363,7 +364,7 @@ impl Module {
             }
             if head.tag != Tag::Const || !self.families.get(&head.operands[0]).is_some_and(|f| f.class) { break }
             let Some(slot) = first.filter(|x| x.tag == Tag::Var).and_then(|x| i.checked_sub(x.operands[0] as usize + 1)) else { break };
-            if slot >= prefix || params[slot].0 != Mode::Annotated || domains[slot].tag != Tag::Sort { break }
+            if slot >= generic || params[slot].0 != Mode::Annotated || domains[slot].tag != Tag::Sort { break }
             modes.insert(i, Parameter::unnamed(Mode::Inst));
         }
         modes

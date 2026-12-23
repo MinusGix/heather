@@ -7,7 +7,7 @@ pub(super) const MISSING_ARITHMETIC: &str = "this Nat operation needs the arithm
 
 #[derive(Default)]
 pub(super) struct State {
-    pub env: k::Env,
+    pub env: k::Draft,
     /// How many late imports `env` has.
     late: usize,
     pub omega: Option<NatArithLemmas>,
@@ -219,30 +219,22 @@ impl Module {
 
     pub(super) fn sync_tactics_env(&self, state: &mut State) -> Result<()> {
         let _phase = trace::phase("copy for tactics");
-        // The fast kernel has checked each definition and checks the finished
-        // proof. Tactics can work without a body that takes long here, and
-        // without what needs such a body to check. Code with its proof always
-        // takes long, and no tactic opens it.
+        // The fast kernel has checked these and will check the finished proof. No
+        // tactic opens code that comes with its proof.
         let native = self.names.imported("native::native", "Native");
-        let add = |id, add: &mut dyn FnMut(&k::Decl, u64) -> k::Result<std::ops::Range<u32>>| -> Result<()> {
-            let entry = self.entry(id)?;
-            let univ_params = match &entry {
-                k::Decl::Def { univ_params, .. } | k::Decl::Axiom { univ_params, .. } => *univ_params,
-                _ => { add(&entry, GAS)?; return Ok(()) }
+        let add = |id: u32, env: &mut k::Draft| -> Result<()> {
+            let (univ_params, ty, body) = match self.entry(id)? {
+                k::Decl::Def { univ_params, ty, body, .. } => (univ_params, ty, Some(body)),
+                k::Decl::Axiom { univ_params, ty } => (univ_params, ty, None),
+                block if (id as usize) < env.len() => { env.fill(id, &block, GAS)?; return Ok(()) }
+                block => { env.add(&block, GAS)?; return Ok(()) }
             };
-            let (k::Decl::Def { ty, .. } | k::Decl::Axiom { ty, .. }) = &entry else { unreachable!() };
             let code = native.is_some() && matches!(**ty.spine().0, k::Node::Const(id, _) if Some(id) == native);
-            // What is only stated is tried just once, below.
-            if !code && matches!(entry, k::Decl::Def { .. }) && add(&entry, VIEW_GAS).is_ok() { return Ok(()) }
-            let (k::Decl::Def { ty, .. } | k::Decl::Axiom { ty, .. }) = entry else { unreachable!() };
-            if add(&k::Decl::Axiom { univ_params, ty }, GAS).is_ok() { return Ok(()) }
-            // Even its type needs one. Proofs that name it aren't found.
-            let ty = k::Node::Unit(k::LevelExpr::zero()).expr();
-            add(&k::Decl::Axiom { univ_params, ty }, GAS)?;
+            env.assume(id, univ_params, ty, body.filter(|_| !code));
             Ok(())
         };
         for &id in &self.late[state.late..] {
-            if (id as usize) < state.env.len() && state.env.is_vacant(id) { add(id, &mut |d, gas| state.env.fill(id, d, gas))?; }
+            if (id as usize) < state.env.len() && state.env.is_vacant(id) { add(id, &mut state.env)?; }
         }
         state.late = self.late.len();
         while state.env.len() < self.count {
@@ -258,7 +250,7 @@ impl Module {
             } else if self.is_vacant(id) {
                 state.env.leave(id as usize + 1);
             } else {
-                add(id, &mut |d, gas| state.env.add(d, gas))?;
+                add(id, &mut state.env)?;
             }
         }
         Ok(())

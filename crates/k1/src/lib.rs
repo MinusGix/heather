@@ -114,6 +114,29 @@ pub enum Kind {
     },
 }
 
+/// An [Env] to look for proofs in. It can take a declaration that something else
+/// has checked, so nothing that it accepts counts as checked here.
+#[derive(Clone, Default, Debug)]
+pub struct Draft(Env);
+impl Draft {
+    /// Put a definition at a vacant ID or at the end, or an axiom if there is no body.
+    pub fn assume(&mut self, id: u32, univ_params: u16, ty: Expr, body: Option<Expr>) {
+        self.0.leave(id as usize + 1);
+        self.0.0[id as usize] = Some(Entry { univ_params, ty, kind: body.map_or(Kind::Axiom, Kind::Def) });
+    }
+}
+impl std::ops::Deref for Draft {
+    type Target = Env;
+    fn deref(&self) -> &Env {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for Draft {
+    fn deref_mut(&mut self) -> &mut Env {
+        &mut self.0
+    }
+}
+
 /// Checked entries by ID. An ID can be left vacant and filled later, where the
 /// declaration is still checked against the IDs before its own only.
 #[derive(Clone, Default, Debug)]

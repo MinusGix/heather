@@ -52,6 +52,11 @@ matter for point 3.
 
 Neither uses `unsafe` Rust or any outside library.
 
+Tactics also use the small kernel's code while they look for a proof. They work in a
+`Draft`, which can take over what the fast kernel has checked without checking it
+again. Nothing that a `Draft` accepts counts as checked: the finished proof still goes
+to a kernel. `heather replay` never uses one.
+
 `heather check` uses only the fast kernel. You can have the small one check the same
 result, without relying on the fast one:
 

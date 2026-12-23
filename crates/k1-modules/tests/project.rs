@@ -1495,6 +1495,23 @@ fn late_imports_keep_finished_work() {
     b.verify_project_k1(FUEL).unwrap();
 }
 
+// The instance for a bound comes before implicit values, also after an instance
+// that the bound itself needs.
+#[test]
+fn bounds_before_implicit_values_import() {
+    let cache = Cache::new();
+    let base = "class Same<A> { same: A -> A -> Sort }
+        class Above<A: Same> { above: A -> A -> Sort, irrefl: (x: A) -> above(x, x) -> Empty }
+        namespace Above<K: Above> { theorem never({ x: K }, h: K.above(x, x)): 1 == 0 { match K.irrefl(x, h) {} } }
+        theorem apart<K: Above>({ x, y: K }, h: K.above(x, x), k: K.above(y, y)): 1 == 0 { match K.irrefl(x, h) {} }";
+    let app = "import base; theorem one<K: Above>({ x: K }, h: K.above(x, x)): 1 == 0 { K.never(h) }
+        theorem two<K: Above>({ x, y: K }, h: K.above(x, x), k: K.above(y, y)): 1 == 0 { apart(h, k) }";
+    build(&cache.0, &[("base", base)]).unwrap();
+    let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
+    assert_eq!(b.modules["app"].restarts, 0);
+    b.verify_project_k1(FUEL).unwrap();
+}
+
 // A declaration with a default argument is elaborated from its source, so it
 // can't come late. One restart has to be enough for it.
 #[test]

@@ -442,7 +442,7 @@ impl Module {
         // The generated equation is checked above in the open owner view.
         // Rebuild tactic conversion from the same sealed entries as the arena.
         let sealed = self.importing && matches!(Self::modifier(ast, root), Some("interface" | "priv"));
-        if sealed { self.tactics.as_mut().unwrap().env = k::Env::default(); }
+        if sealed { self.tactics.as_mut().unwrap().env = k::Draft::default(); }
 
         // Commit the loops, f#step, f, f#agrees and the opaque equations. A proof of
         // an equation unfolds what it is about, which a sealed one can't.
