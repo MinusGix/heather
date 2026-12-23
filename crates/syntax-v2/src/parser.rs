@@ -60,6 +60,8 @@ struct Parser<'s, const ANGLES: bool> {
     given: Option<ExprId>,
     // What `_` is in a step of a calculation: the end of the step above.
     end_above: bool,
+    // Where the type of a field starts, or goes on after a leading `∀`.
+    leading: Option<TokId>,
 }
 
 /// An action `(<- value)` inside an expression, and the name of its result.
@@ -123,7 +125,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             decls: Vec::with_capacity(items),
             tokens, ..Ast::default()
         };
-        Self { source, ast, frames: Vec::new(), angles: Vec::new(), given: None, end_above: false, ascii: [None; 128], recent: [None; 128], intern: HashMap::with_capacity_and_hasher(items, Default::default()),
+        Self { source, ast, frames: Vec::new(), angles: Vec::new(), given: None, end_above: false, leading: None, ascii: [None; 128], recent: [None; 128], intern: HashMap::with_capacity_and_hasher(items, Default::default()),
             pos: TokId(0), depth: 0, no_gt_end: 0, namespaces: 0, last_close: None, lifts: Vec::new() }
     }
 
@@ -268,6 +270,16 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
 
     /// The variables of `∀ x, y: A, P`, up to the comma before `P`.
     fn quantified(&mut self, colon: &'static str) -> Parsed<Vec<Node<Param>>> {
+        let leading = self.leading.is_some_and(|t| t.0 + 1 == self.pos.0);
+        if leading && self.eat(LBrace) {
+            // `∀ { x, y: A }, …` in a field: calls leave `x` and `y` out.
+            let mut params = Vec::new();
+            self.param_list(RBrace, false, &mut params)?;
+            for p in &mut params { (p.kind.mode, p.kind.braced) = (Mode::Implicit, true); }
+            self.need(Comma, ", after the bound variables")?;
+            self.leading = Some(self.pos);
+            return Ok(params)
+        }
         let mut names = vec![self.name()?];
         while self.eat(Comma) { names.push(self.name()?); }
         self.need(Colon, colon)?;
@@ -276,6 +288,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             generic: false, braced: false, mode: Mode::Explicit, name, ty,
         })).collect();
         self.need(Comma, ", after the type of the bound variables")?;
+        if leading { self.leading = Some(self.pos); }
         Ok(params)
     }
 
@@ -940,6 +953,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 self.ast.syntax.push(Surface::Alias(name, op));
             }
             self.need(sep, match sep { Colon => ":", Define => ":=", _ => "=>" })?;
+            if sep == Colon { self.leading = Some(self.pos); }
             let value = if sep == Colon { self.type_expr()? } else { self.expr()? };
             if sep == Colon && self.eat(Define) {
                 let default = self.expr()?;

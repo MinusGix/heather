@@ -720,7 +720,8 @@ impl<'a> Printer<'a> {
             if let Global(instance, _) = self.a.head_args(base).0 && self.name(instance).is_some_and(|n| n.starts_with('$')) { return None }
             let base = self.receiver(base, &f.projections[field]);
             let text = format!("{base}.{}", f.projections[field]);
-            let rest: Vec<_> = args[at + 1..].iter().map(|&x| (x, true)).collect();
+            let hidden = f.hidden.iter().find(|h| h.0 == field).map_or(&[][..], |h| &h.1);
+            let rest: Vec<_> = args[at + 1..].iter().enumerate().filter(|(i, _)| !hidden.get(*i).is_some_and(|&h| h)).map(|(_, &x)| (x, true)).collect();
             return Some((ATOM, self.applied(text, &rest)));
         }
         let family = m.built_by(id)?;

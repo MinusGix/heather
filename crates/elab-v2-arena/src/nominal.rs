@@ -77,6 +77,31 @@ pub(super) struct Family {
     pub(super) projections: Vec<String>,
     /// Operators and the fields they mean.
     pub(super) operators: Vec<(String, usize)>,
+    /// For a field written `∀ { x: A }, …`, which of its arguments calls leave out.
+    pub(super) hidden: Vec<(usize, Vec<bool>)>,
+}
+
+// Which arguments a field's type puts in braces, up to the last one.
+fn hidden_arguments(ast: &s::Ast<'_>, mut ty: Index) -> Vec<bool> {
+    let (mut found, mut end) = (vec![], 0);
+    loop {
+        match &ast[ty].kind {
+            X::Group(x) => ty = *x,
+            X::Binary(Binary::Arrow, _, rest) => { found.push(false); ty = *rest }
+            X::Call(f, args) if matches!(&ast[*f].kind, X::Path(p) if p.len() == 1 && ast[p[0].kind] == "Pi")
+                && let [arg] = args.as_slice() && let X::Lambda(ps, body) = &ast[arg.kind.value].kind =>
+            {
+                for p in ps {
+                    found.push(p.kind.braced && p.kind.mode == Mode::Implicit);
+                    if found.last() == Some(&true) { end = found.len() }
+                }
+                ty = *body
+            }
+            _ => break,
+        }
+    }
+    found.truncate(end);
+    found
 }
 // Keep patterns flat. A column is an absolute context position, so
 // introducing another minor never requires lifting the other columns.
@@ -297,7 +322,7 @@ impl Module {
                     self.observations.insert(range.start + 1 + i as u32, (range.start, recursive));
                 }
                 self.families.insert(range.start, Family {
-                    class: false, parents: vec![], eta: false, owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, operators: vec![], indices: block.indices.len(),
+                    class: false, parents: vec![], eta: false, owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, operators: vec![], hidden: vec![], indices: block.indices.len(),
                     co, first: range.start, members: 1, first_ctor: range.start + 1,
                 });
                 return Ok(checked);
@@ -313,7 +338,11 @@ impl Module {
             let operators = self.written_operators(ast, item, class, &projections, &decl)?;
             block.members.push(decl);
             field_lends.extend(lends);
-            metadata.push((name, labels, defaults, field_defaults, modes, shapes, projections, parents, class, operators));
+            let hidden = if let Item::Struct(_, _, fs) = item {
+                fs.iter().enumerate().map(|(i, f)| (projections.len() - fs.len() + i, hidden_arguments(ast, f.kind.value)))
+                    .filter(|h| !h.1.is_empty()).collect()
+            } else { vec![] };
+            metadata.push((name, labels, defaults, field_defaults, modes, shapes, projections, parents, class, operators, hidden));
         }
         let checked = Checked::Block(block);
         let Checked::Block(block) = &checked else { unreachable!() };
@@ -329,7 +358,7 @@ impl Module {
         // Only a record has them, and it stands alone.
         for (i, lends) in field_lends { self.lends.insert(range.start + 2 + i as u32, lends); }
         let mut ctor = range.start + members;
-        for (i, (name, labels, defaults, field_defaults, modes, ctors, projections, parents, class, operators)) in metadata.into_iter().enumerate() {
+        for (i, (name, labels, defaults, field_defaults, modes, ctors, projections, parents, class, operators, hidden)) in metadata.into_iter().enumerate() {
             let id = range.start + i as u32;
             let rec = if block.eta { id } else { end + i as u32 };
             let mut ctor_modes = vec![Parameter::unnamed(Mode::Implicit); block.params.len()];
@@ -367,7 +396,7 @@ impl Module {
                 self.recursors.insert(rec, id);
             }
             self.families.insert(id, Family {
-                class, parents: superclasses, eta: block.eta, owner: name, params: labels, rec, ctors, projections, operators: vec![], indices: block.members[i].indices.len(),
+                class, parents: superclasses, eta: block.eta, owner: name, params: labels, rec, ctors, projections, operators: vec![], hidden, indices: block.members[i].indices.len(),
                 co, first: range.start, members, first_ctor,
             });
             self.declare_operators(id, operators);
@@ -536,7 +565,8 @@ impl Module {
                         values.push((el.ctx.len(), el.close_default(t, value)?));
                     }
                     if !co {
-                        el.ctx.push((Some(sym), t))
+                        el.ctx.push((Some(sym), t));
+                        if let Item::Struct(_, _, fs) = item && let Some(f) = fs.get(domains.len() - parent_count) { el.declare_symbol(f.kind.name) }
                     }
                     domains.push(Field::Plain(t));
                 }

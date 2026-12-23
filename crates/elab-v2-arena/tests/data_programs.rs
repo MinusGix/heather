@@ -469,6 +469,48 @@ fn a_general_theorem_fits_the_functions_an_instance_names() {
         theorem at(x, y, z: Nat, h: f(x, y) == z): g(x, y) == z {{ keep(h) }}"), "type mismatch");
 }
 
+const RING: &str = "class Setoid<A> {
+        same as ≈: A -> A -> Sort,
+        symm: ∀ { x, y: A }, x ≈ y -> y ≈ x,
+        trans: ∀ { x, y, z: A }, x ≈ y -> y ≈ z -> x ≈ z,
+    }
+    class Ring<A> extends Setoid<A> {
+        zero as 0: A, neg as -: A -> A, add as +: A -> A -> A,
+        add_comm: ∀ x, y: A, x + y ≈ y + x,
+        zero_add: ∀ x: A, 0 + x ≈ x,
+        neg_add: ∀ x: A, -x + x ≈ 0,
+    }\n";
+
+/// The laws of a class are written with its own operators and its parent's,
+/// and a law leaves out the arguments that its field puts in braces.
+#[test]
+fn class_laws_use_the_operators_of_the_class() {
+    accept(&format!("{RING}
+        theorem add_zero<K: Ring>(x: K): x + 0 ≈ x {{ K.trans(K.add_comm(x, 0), K.zero_add(x)) }}
+        theorem add_neg<K: Ring>(x: K): x + -x ≈ 0 {{ K.trans(K.add_comm(x, -x), K.neg_add(x)) }}
+        theorem back<K: Ring>({{ x, y: K }}, h: x ≈ y): y ≈ x {{ K.symm(h) }}
+        theorem same<K: Ring>(x: K): K.add(x, 0) == x + 0 {{ Refl() }}"));
+    refuse(&format!("{RING}theorem bad<K: Ring>(x: K): x ≈ x + 0 {{ K.zero_add(x) }}"), "type mismatch");
+    refuse(&format!("{RING}theorem bad<K: Ring>({{ x, y: K }}, h: x ≈ y): y ≈ x {{ K.symm(x, y, h) }}"), "expected function");
+}
+
+/// A declaration in a section is the one with the parameters written out.
+#[test]
+fn section_parameters_go_in_front_of_every_declaration() {
+    accept(&format!("{RING}
+        section<K: Ring>(x: K) {{
+            fn twice -> K {{ x + x }}
+            theorem keep({{ y: K }}, h: x ≈ y): x ≈ y {{ h }}
+            namespace Deep {{ section<B>(b: B) {{ fn first<C>(c: C) -> K {{ x }} }} }}
+        }}
+        section<K: Ring>({{ d: K -> Sort }}, all: ∀ x: K, d(x)) {{ theorem at(x: K): d(x) {{ all(x) }} }}
+        fn twiceOut<K: Ring>(x: K) -> K {{ x + x }}
+        fn firstOut<K: Ring, B, C>(x: K, b: B, c: C) -> K {{ x }}
+        theorem one<K: Ring>(x: K): twice(x) == twiceOut(x) {{ Refl() }}
+        theorem two<K: Ring>(x: K): Deep::first(x, 1, 2) == firstOut(x, 1, 2) {{ Refl() }}
+        theorem three<K: Ring>(d: K -> Sort, all: ∀ x: K, d(x)): d(0) {{ at(all, 0) }}"));
+}
+
 const EXISTS: &str = "inductive Exists<A>(P: A -> Sort) { MkExists(x: A, h: P(x)) }\n";
 
 #[test]

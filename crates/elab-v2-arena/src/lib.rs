@@ -771,6 +771,9 @@ struct Elab<'a, 'b> {
     moved: Vec<(usize, usize)>,
     // The names declared with `mut`.
     vars: Vec<SymId>,
+    // The operators that the class being declared gives a meaning to, with the
+    // context positions of their fields. Its later fields can use them.
+    symbols: Vec<(String, usize)>,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
 }
 impl<'a, 'b> Elab<'a, 'b> {
@@ -778,6 +781,7 @@ impl<'a, 'b> Elab<'a, 'b> {
     fn new(ast: &'a s::Ast<'a>, module: &'b Module, a: &'b mut Arena, ctx: &'b mut Vec<(Option<SymId>, E)>, children: &'b mut Vec<Child>) -> Self {
         Self {
             ast, module, a, ctx, children,
+            symbols: vec![],
             function: None,
             deep: false,
             recursive_defaults: &[],
@@ -1279,7 +1283,7 @@ impl<'a> Elab<'a, '_> {
                 | Binary::Gt | Binary::Ge), a, b) if self.has_operators() => {
                 return self.algebra_binary(*op, *a, *b, d);
             }
-            X::Binary(op @ (Binary::Div | Binary::Rem), a, b) if self.module.has_operators() => {
+            X::Binary(op @ (Binary::Div | Binary::Rem), a, b) if self.has_declared() => {
                 return self.algebra_binary(*op, *a, *b, d);
             }
             X::Binary(Binary::Ne, a, b) => {
@@ -1353,7 +1357,7 @@ impl<'a> Elab<'a, '_> {
                 && let Some((class, method)) = self.module.designated_call(self.ast, *h) => {
                 return self.linked_call(class, method, [a.kind.value, b.kind.value], d);
             }
-            X::Call(h, args) if self.module.has_operators() && let [a, b] = args.as_slice() && self.written_approx(*h) => {
+            X::Call(h, args) if self.has_declared() && let [a, b] = args.as_slice() && self.written_approx(*h) => {
                 return match self.similar(a.kind.value, b.kind.value, d)? {
                     Ok(term) => Ok(term),
                     Err(missing) => self.call(*h, args, true, d).map_err(|e| missing.unwrap_or(e)),

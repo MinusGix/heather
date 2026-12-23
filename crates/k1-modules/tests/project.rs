@@ -980,6 +980,21 @@ fn aggregate_imports_when() {
     assert_eq!(b.modules["std::core::when"].registry_delta.entries.len(), 11);
 }
 
+/// What calls leave out of a law, and the parameters of a section, reach
+/// importers, from the cache too.
+#[test]
+fn laws_and_sections_reach_importers() {
+    let c = Cache::new();
+    let class = "class Eqv<A> { same as ≈: A -> A -> Sort, flip: ∀ { x, y: A }, x ≈ y -> y ≈ x }
+        section<K: Eqv>(x: K) { theorem again({ y: K }, h: x ≈ y): x ≈ y { K.flip(K.flip(h)) } }";
+    let app = "import class; theorem use<K: Eqv>({ x, y: K }, h: x ≈ y): y ≈ x { K.flip(again(x, h)) }";
+    checked(&build(&c.0, &[("app", app), ("class", class)]).unwrap(), &["class", "app"]);
+    let app = format!("{app} theorem more<K: Eqv>({{ x, y: K }}, h: x ≈ y): y ≈ x {{ K.flip(h) }}");
+    checked(&build(&c.0, &[("app", &app), ("class", class)]).unwrap(), &["app"]);
+    let more = class.replace("section<K: Eqv>(x: K)", "section<K: Eqv>({ x: K })");
+    assert!(build(&c.0, &[("app", &app), ("class", &more)]).is_err());
+}
+
 #[test]
 fn namespace_cutoff() {
     let c = Cache::new();

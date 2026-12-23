@@ -289,15 +289,13 @@ impl Elab<'_, '_> {
                         let family = self.module.families.get(&id).ok_or("unknown receiver")?;
                         if family.projections.iter().any(|s| s == field) {
                             ensure(!decorated, "expected global")?;
-                            let (x, t) = self.project(v, ty, field)?;
-                            return self.positional(x, t, args, types, d);
+                            return self.field_call((v, ty), field, args, types, d);
                         }
                         if !family.parents.is_empty()
                             && let Some((parent, ty)) = self.a.inherited(self.module, v, ty,
                                 |_, f| f.projections.iter().any(|s| s == field))? {
                             ensure(!decorated, "expected global")?;
-                            let (x, t) = self.project(parent, ty, field)?;
-                            return self.positional(x, t, args, types, d);
+                            return self.field_call((parent, ty), field, args, types, d);
                         }
                         family.owner.as_str()
                     }
@@ -753,6 +751,29 @@ impl Elab<'_, '_> {
         let (x, result) = self.positional(x, ty, args, &[], d)?;
         self.a.attempt(self.module, result, goal, true)?;
         Ok(x)
+    }
+
+    /// `x.field(args)`, where the field can have arguments in braces.
+    fn field_call(&mut self, (x, ty): (E, E), field: &str, args: &[s::Node<s::Arg>], types: &[s::Node<s::Arg>], d: usize) -> Result<(E, E)> {
+        let (mut f, mut t) = self.project(x, ty, field)?;
+        let Global(id, _) = self.a.head_args(ty).0 else { unreachable!() };
+        let family = &self.module.families[&id];
+        let hidden = family.hidden.iter().find(|h| family.projections[h.0] == field);
+        let Some((_, hidden)) = hidden.filter(|_| !args.is_empty()) else { return self.positional(f, t, args, types, d) };
+        ensure(types.is_empty(), "unexpected type arguments")?;
+        let mut args = args.iter();
+        for &hidden in hidden {
+            let head = self.a.whnf(self.module, t, d)?;
+            let Pi(a, b) = self.a.get(head) else { return Err("expected function".into()) };
+            let v = if hidden { self.implicit(a)? } else {
+                let Some(arg) = args.next() else { return Ok((f, t)) };
+                ensure(arg.kind.name.is_none(), "unexpected named argument")?;
+                self.argument(arg.kind.value, a, d)?
+            };
+            f = self.a.put(App(f, v))?;
+            t = self.a.sub(b, v)?;
+        }
+        self.positional(f, t, args.as_slice(), &[], d)
     }
 
     pub(super) fn positional(

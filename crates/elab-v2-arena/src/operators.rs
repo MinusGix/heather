@@ -100,7 +100,21 @@ impl Module {
 }
 
 impl Elab<'_, '_> {
-    pub(super) fn has_operators(&self) -> bool { self.module.has_operators() || self.has_algebra() }
+    pub(super) fn has_operators(&self) -> bool { self.has_declared() || self.has_algebra() }
+
+    pub(super) fn has_declared(&self) -> bool { !self.symbols.is_empty() || self.module.has_operators() }
+
+    /// Note that a field of the class being declared gives an operator its
+    /// meaning, once the field is in the context.
+    pub(super) fn declare_symbol(&mut self, field: s::Name) {
+        let Some(op) = self.ast.syntax.iter().find_map(|note| match note {
+            s::Surface::Alias(name, op) if name.span == field.span => Some(self.ast[op.kind]),
+            _ => None,
+        }) else { return };
+        let at = self.ctx.len() - 1;
+        let one = matches!(self.a.get(self.ctx[at].1), Pi(_, rest) if !matches!(self.a.get(rest), Pi(..)));
+        self.symbols.push((if op == "-" && one { NEGATE } else { op }.into(), at));
+    }
 
     /// Whether this call was written `x ≈ y`.
     pub(super) fn written_approx(&self, head: Index) -> bool {
@@ -111,9 +125,16 @@ impl Elab<'_, '_> {
 
     /// The operation that an operator names at a type, with its type.
     fn declared(&mut self, op: &str, carrier: E) -> Result<Option<(E, E)>> {
-        if !self.module.has_operators() { return Ok(None) }
+        if !self.has_declared() { return Ok(None) }
         let carrier = self.a.zonk(carrier)?;
         if !self.a.is_ground(carrier) { return Ok(None) }
+        // The class being declared is for its first parameter.
+        if let Some(&(_, at)) = self.symbols.iter().find(|s| s.0 == op)
+            && self.a.get(carrier) == Var(self.ctx.len() as u32 - 1)
+        {
+            let i = (self.ctx.len() - 1 - at) as u32;
+            return Ok(Some((self.a.put(Var(i))?, self.a.shift(self.ctx[at].1, i + 1)?)))
+        }
         if let Some(found) = self.declared_here(op, carrier)? { return Ok(Some(found)) }
         self.declared_instance(op, carrier)
     }
