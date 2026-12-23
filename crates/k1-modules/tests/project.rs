@@ -1333,7 +1333,9 @@ fn std_client(cache: &Cache) -> Build {
 fn std_cache() {
     let cache = Cache::new();
     let cold = std_client(&cache);
-    assert_eq!(cold.modules.len(), 66);
+    assert_eq!(cold.modules.len(), 67);
+    // Nothing that was elaborated is thrown away.
+    for (name, segment) in &cold.modules { assert_eq!(segment.restarts, 0, "{name}"); }
     assert_eq!(cold.checked, cold.modules.keys().cloned().collect());
     let rebuild = || heather_k1_modules::build_file(
         &cache.0, &cache.0.join("client.hthr"), Some(&cache.0)
@@ -1395,8 +1397,9 @@ fn sparse_facade_preserves_wire_and_tracks_unfolding_reads() {
     assert_eq!(seg.id("client", "check"), Some(5102));
     assert_eq!(seg.hydrated, 2);
     edited.with_client("client", |session| {
-        assert_eq!(session.check("import api; fn copy -> Nat { used }")?, 1);
-        assert_eq!(session.check("import api; theorem t: used == 0 = sealed;")?, 2);
+        // What a definition unfolds to always comes with it.
+        assert_eq!(session.check("import api; fn copy -> Nat { used }")?, 2);
+        assert_eq!(session.check("import api; theorem t: used == 0 = sealed;")?, 3);
         assert!(session.check("import api; theorem bad: used == 1 = Refl();").is_err());
         Ok(())
     }).unwrap();
@@ -1443,6 +1446,69 @@ fn compact_registry_and_nominal_imports() {
         b.verify_project_arena(FUEL).unwrap();
         b.verify_project_k1(FUEL).unwrap();
     }
+}
+
+// None of these imports show in the tokens of the client. Each one is found
+// while a declaration is elaborated, after others are finished.
+#[test]
+fn late_imports_keep_finished_work() {
+    let cache = Cache::new();
+    let steps: String = (0..40).map(|i| format!("fn Key::go{i}(k: Key) -> Key {{ Key::mk(k.n) }}\n")).collect();
+    let base = format!("struct Key {{ n: Nat }}
+        {steps}
+        class Size<A> {{ size: A -> Nat }}
+        class Pick(A: Sort) {{ pick: A -> A -> A }}
+        inst fn left -> Pick(Nat) {{ MkPick(|x: Nat, y: Nat| x) }}
+        designation + := Pick::pick;
+        struct Box<A> {{ item: A }}
+        struct Tag {{ at: Nat }}
+        instance<A: Size> Size<Box<A>> {{ size := |b: Box<A>| A.size(b.item) }}
+        instance Size<Tag> {{ size := |t: Tag| t.at + 5 }}
+        fn tagged(n: Nat) -> Box<Box<Tag>> {{ MkBox(MkBox(MkTag(n))) }}
+        fn sized<A: Size>(a: A) -> Nat {{ A.size(a) }}
+        fn unused -> Nat {{ 0 }}
+        fn opaque(n: Nat) -> Nat {{ n }}
+        fn over(n: Nat) -> Nat {{ opaque(n) }}");
+    let calls: String = (0..40).map(|i| format!("fn use{i}(k: Key) -> Key {{ k.go{i}() }}
+        theorem same{i}(k: Key): use{i}(k).n == k.n = Refl();\n")).collect();
+    let app = format!("import base; {calls}
+        theorem chain(n: Nat): sized(tagged(n)) == n = Refl();
+        theorem seen(n: Nat): over(n) == n = by decide;");
+    // A new dependency would hand all of its declarations to the client.
+    build(&cache.0, &[("base", &base)]).unwrap();
+    let b = build(&cache.0, &[("base", &base), ("app", &app)]).unwrap();
+    checked(&b, &["app"]);
+    let seg = &b.modules["app"];
+    assert_eq!((seg.restarts, seg.hydrated), (0, b.modules["base"].declarations().len() - 1));
+    b.verify_project_arena(FUEL).unwrap();
+    b.verify_project_k1(FUEL).unwrap();
+}
+
+// A declaration with a default argument is elaborated from its source, so it
+// can't come late. One restart has to be enough for it.
+#[test]
+fn late_defaults_restart_once() {
+    let cache = Cache::new();
+    let base = "struct Key { n: Nat } fn Key::plus(k: Key, by: Nat := 0) -> Nat { k.n }";
+    let app = "import base; fn first -> Nat { 1 } fn get(k: Key) -> Nat { k.plus() }";
+    build(&cache.0, &[("base", base)]).unwrap();
+    let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
+    assert_eq!(b.modules["app"].restarts, 1);
+    b.verify_project_k1(FUEL).unwrap();
+}
+
+// The client can load either meaning of a name first. It still has to be told
+// about the other one.
+#[test]
+fn late_homonyms_stay_ambiguous() {
+    let cache = Cache::new();
+    let key = "struct Key { n: Nat }";
+    let read = "import key; fn Key::read(k: Key) -> Nat { k.n }";
+    let run = |app: &str| build(&cache.0, &[("key", key), ("one", read), ("two", read), ("app", app)]);
+    run("import key; import one; import two;").unwrap();
+    let error = run("import key; import one; import two; fn get(k: Key) -> Nat { k.read() }").err().unwrap();
+    assert!(format!("{error}").contains("ambiguous"), "{error}");
+    run("import key; import one; fn get(k: Key) -> Nat { k.read() }").unwrap().verify_project_k1(FUEL).unwrap();
 }
 
 #[test]
@@ -1611,8 +1677,9 @@ fn names_that_the_elaborator_loads_are_in_the_library() {
     let mut names = std::collections::BTreeSet::new();
     let lib = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
     declared(&lib, &mut names);
-    let missing: Vec<_> = heather_elab_v2_arena::Module::condition_names(|_| true)
-        .filter(|name| !names.contains(*name) && !name.strip_prefix("Mk").is_some_and(|n| names.contains(n))).collect();
+    let missing: Vec<_> = heather_elab_v2_arena::Module::condition_names(|_| true).map(str::to_owned)
+        .chain(heather_elab_v2_arena::Module::library_names())
+        .filter(|name| !names.contains(name) && !name.strip_prefix("Mk").is_some_and(|n| names.contains(n))).collect();
     assert_eq!(missing, [""; 0]);
     // These have their module in front. They may be constructors or fields, so
     // look for the last word in the module's file. The rest has no module.

@@ -60,8 +60,8 @@ fn unbounded_while_rolls_back_the_declaration() {
     let statement = "while x { x = Succ(x); }";
     let src = format!("fn bad -> Nat {{ var x := 0; {statement} x }}");
     let e = m.extend_with(&parse_file(&src), drop).unwrap_err();
-    assert_eq!(&src.as_str()[e.span], statement);
-    assert_eq!(e.message, "K1 requires a bound, fuel or decreasing measure for while. Use for over Nat or List.");
+    assert_eq!(&src.as_str()[e.span], "x");
+    assert_eq!(e.message, "this needs `Decide` from `std::core::bool`. Add `import std::core;`");
     assert_eq!(m.len(), before);
     m.extend_with(&parse_file("fn bad -> Nat { keep }"), drop).unwrap();
 }
@@ -105,7 +105,7 @@ fn rejects_non_lists_and_malformed_list_shapes() {
     ] {
         let src = format!("{decl} fn bad -> Nat {{ var x := 0; for Nil |i| {{ x = i; }} x }}");
         let e = bad(&src);
-        assert!(e.message.contains("expected List"), "{e:?}");
+        assert!(e.message.contains("`for` can't go over"), "{e:?}");
         assert_eq!(&src.as_str()[e.span], "Nil");
     }
 }

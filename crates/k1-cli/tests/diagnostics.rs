@@ -266,10 +266,13 @@ fn a_loop_says_why_it_was_refused() {
         ("while x == 3 decreasing y { x = x - 1; }", "while decrease proof failed: omega: counterexample to "),
         // One arm leaves the measure as it was.
         ("while 0 < x decreasing x { if y == 0 { x = x - 1; } else { y = 0; } }", "while decrease proof failed: omega: counterexample to "),
-        ("while 0 < x { x = x - 1; }", "K1 requires a bound, fuel or decreasing measure for while."),
+        // The distance is found, and doesn't go down.
+        ("while 0 < x { x = x + 1; }", "nothing shows that this loop ends: counterexample to "),
+        ("while x < y { }", "nothing shows that this loop ends: counterexample to "),
+        ("while x == 3 { x = x - 1; }", "nothing in this condition is a distance that could go down"),
         ("while f(x) decreasing x { x = x - 1; }", "no `Decide` instance"),
         ("for i in 3 { i = 1; }", "local var"),
-        ("for i in true { x = i; }", "expected List"),
+        ("for i in true { x = i; }", "`for` can't go over `Bool`. It takes a number, a list, or a type with an instance of `Operator::Count`"),
         ("for i in 2 { let wrong: i == 0 = Refl(); }", "`Refl()` proves an equality only when both sides compute to the same value"),
     ] {
         let source = format!("import std::core;\naxiom f(n: Nat): Sort;\nfn g(a, b: Nat) → Nat {{\n    var x = a; var y = b;\n    {body}\n    x\n}}");
@@ -448,7 +451,7 @@ theorem used<W>(inst to: Write<W>, w: W): let was = w; more(&mut w); w == to.wri
 fn goals_print_as_source() {
     let dir = Dir::new("goals");
     let shows = |params: &str, statement: &str, goal: &str| {
-        dir.write("main.hthr", &format!("import std::core;\nimport std::num::nat;\nimport std::data::list::list;\nimport std::text::string;
+        dir.write("main.hthr", &format!("import std::core;\nimport std::num::nat;\nimport std::data::list::list;\nimport std::text::string;\nimport std::word;
             struct App {{ log: Nat, out: Nat }}
             fn twice(a: App) -> App {{ a with {{ log = a.log + a.log }} }}
             fn sum(n: Nat) -> Nat {{ let mut t = 0; let mut i = 0; while i < n decreases n - i {{ t = t + i; i = i + 1; }} t }}
@@ -473,12 +476,58 @@ fn goals_print_as_source() {
         ("P: Nat -> Type, Q: Nat -> Type", "(P(3) ↔ Q(3)) -> (∃ x: Nat, P(x)) -> 1 != 2"),
         ("a, b, c: Nat", "a * (b + c) - 1 <= a - (b - c)"),
         ("b: Bool", "(if false { 1 } else { 2 }) == 1"),
+        ("a, b: Nat", "mul(a, b) == a * b"),
+        ("a, b: u8", "a + 1 == b * 2 - 3"),
+        ("a, b: u64", "a & 255 == b >> 8"),
+        ("n: u64", "n.toNat() < 9 -> n < 9"),
+        ("xs: List<u8>, i: u64, h: i.toNat() < len(xs), b: u8", "(if xs[i] < b { 1 } else { 2 }) == 1"),
     ] { shows(params, statement, statement) }
     shows("xs: List<Nat>", "(match xs { Nil => 0, Cons(x, r) => x }) == 0", "(match xs { Nil => 0, Cons(x, _) => x }) == 0");
     shows("n: Nat", "(|x: Nat| x + 1) == (|x: Nat| 1 + x)", "(|x: Nat| x + 1) == (|x| 1 + x)");
     // A cut is visible.
     let long = (100..400).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
     shows("xs: List<Nat>", &format!("xs == [{long}]"), "xs == [100, 101, 102, 103, 104, 105, 106, 107, …]");
+}
+
+/// A type found in two places is called what both agree on, in either order.
+#[test]
+fn two_names_of_a_type_meet_in_the_plainer_one() {
+    let dir = Dir::new("plainer");
+    for (one, other, met) in [
+        ("Word", "Word", "Word"),
+        ("Word", "BitVec(64)", "BitVec(64)"),
+        ("Word", "Address", "BitVec(64)"),
+        ("Words", "List<Word>", "List<Word>"),
+        ("Words", "List<BitVec(64)>", "List<BitVec(64)>"),
+        ("List<Address>", "Words", "List<BitVec(64)>"),
+    ] {
+        for (one, other) in [(one, other), (other, one)] {
+            dir.write("main.hthr", &format!("import std::core;\nimport std::num;\nimport std::data::bitvec;\nimport std::data::list::list;
+                fn Word -> Type {{ BitVec(64) }}\nfn Address -> Type {{ BitVec(64) }}\nfn Words -> Type {{ List<Word> }}
+                fn two<A>(x: A, y: A) -> Pair<A, A> {{ MkPair(x, y) }}
+                fn t(z: {one}, w: {other}) -> Nat {{ let r = two(z, w); ?goal }}"));
+            let (_, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+            assert!(text.contains(&format!("  r: Pair<{met}, {met}>\n")), "{one} and {other}: {text}");
+        }
+    }
+}
+
+/// A rule applies whatever a type is called, but not to another type.
+#[test]
+fn a_rule_for_another_type_does_not_apply() {
+    let dir = Dir::new("other-type");
+    let refused = |tactic: &str| {
+        dir.write("main.hthr", &format!("import std::core;\nimport std::num;\nimport std::data::bitvec;
+            fn Word -> Type {{ BitVec(64) }}\nfn Half -> Type {{ BitVec(32) }}
+            axiom size(A: Type): Nat;\ntheorem t(h: size(Word) == 3): Succ(size(Half)) == 4 {{ by {tactic} }}"));
+        let (ok, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
+        assert!(!ok, "{text}");
+        text
+    };
+    let text = refused("rw(h)");
+    assert!(text.contains("left residual Succ(size(Half)) == 4"), "{text}");
+    let text = refused("simp(h)");
+    assert!(text.contains("simp could not prove the equality (Succ(size(Half)) == 4)"), "{text}");
 }
 
 /// Terms that differ only in a hidden argument are printed with it.

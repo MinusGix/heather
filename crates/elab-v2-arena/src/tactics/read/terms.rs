@@ -16,7 +16,7 @@ const PLACES: &[(&str, &[&str])] = &[
     ("native::program", &["turn", "Program", "Returns", "smaller_below"]),
     ("std::core::loop", &["Loop", "MkLoop", "Loop::run", "below_next", "descend", "Pass", "Again", "Done", "Lower", "MkLower"]),
     ("native::read", &["small", "small_all", "small_held", "has_more", "Small", "Reads", "Computes", "read_jump", "read_set", "read_block", "read_split",
-        "read_if", "read_loop", "read_call", "read_same", "never", "read_never", "with_items", "grown"]),
+        "read_if", "read_loop", "read_call", "read_same", "step_same", "with_small", "never", "read_never", "with_items", "grown"]),
     ("native::native", &["NativeCode", "MkNativeCode", "LinkedCode", "LinkedCode::found", "LinkedCode::needs", "Passing", "Passing::takes", "Passing::knows", "Passing::gives", "Implements", "native_right"]),
     ("native::forms", &["Form::word", "Form::flag", "Form::data", "Form::limit", "Form::widened"]),
     ("std::core::pair", &["Pair", "MkPair", "Pair::fst", "Pair::snd"]),
@@ -25,12 +25,19 @@ const PLACES: &[(&str, &[&str])] = &[
 /// What the reader uses of the standard library.
 const BASICS: &[&str] = &["Bool", "List", "BitVec", "BitVec::toNat", "false_elim", "Or", "Option", "Some"];
 
+/// The full name of one of them. The compiler's own library has its names in
+/// `Native`, where they aren't in the way of a file that imports it.
+fn full(module: &str, name: &str) -> String {
+    let scope = if module.starts_with("native::") { "Native::" } else { "" };
+    format!("{module}::{scope}{name}")
+}
+
 impl crate::Module {
     /// The names that `read` looks up in any use, to load them from the start.
     pub fn read_names() -> impl Iterator<Item = String> {
         // Constructors and fields come with their type.
         PLACES.iter().flat_map(|&(module, names)| names.iter().flat_map(move |name| {
-            [Some(*name), name.rsplit_once("::").map(|n| n.0)].into_iter().flatten().map(move |name| format!("{module}::{name}"))
+            [Some(*name), name.rsplit_once("::").map(|n| n.0)].into_iter().flatten().map(move |name| full(module, name))
         })).chain(BASICS.iter().map(|&name| name.to_owned()))
     }
 }
@@ -97,16 +104,16 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         let (mut globals, mut missing) = (HashMap::default(), None);
         for &(module, names) in PLACES {
             for &name in names {
-                let found = el.module.lookup(&format!("{module}::{name}")).or_else(|| {
+                let found = el.module.lookup(&full(module, name)).or_else(|| {
                     let (owner, part) = name.rsplit_once("::")?;
-                    let owner = el.module.lookup(&format!("{module}::{owner}"))?;
+                    let owner = el.module.lookup(&full(module, owner))?;
                     let family = el.module.families.get(&owner)?;
                     family.named_constructor(part)
                         .or_else(|| family.projections.iter().position(|p| p.rsplit("::").next() == Some(part)).map(|i| owner + 2 + i as u32))
                 });
                 match found {
                     Some(id) => { globals.insert(name, id); }
-                    None => { missing.get_or_insert_with(|| format!("{module}::{name}")); }
+                    None => { missing.get_or_insert_with(|| full(module, name)); }
                 }
             }
         }
@@ -392,7 +399,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         self.el.format_named(y, names, 160)
     }
 
-    fn written(&mut self, x: Local, memo: &mut HashMap<Local, Local>) -> Result<Local> {
+    pub fn written(&mut self, x: Local, memo: &mut HashMap<Local, Local>) -> Result<Local> {
         if let Some(&y) = memo.get(&x) { return Ok(y) }
         let mut y = x;
         while let N::App(..) = self.el.a.get(y) {

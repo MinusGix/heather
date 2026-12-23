@@ -1,0 +1,32 @@
+---
+title: A `while` loop can't say what stays true in every round
+status: open
+labels: [elaborator,proofs,native]
+area: language
+created: 2026-12-22
+updated: 2026-12-22
+---
+
+In the body of a loop, `omega` knows the test, and nothing that was true before the loop about a variable that changes. So these are
+refused, with a counterexample from a round that can't happen:
+
+```heather
+fn f(xs: List<u8>, n: u64, h: n.toNat() <= len(xs)) → u8 {
+    let mut i = 0; let mut t = 0;
+    while i != n { t := t + xs[i]; i := i + 1; }      // needs i <= n
+    t
+}
+```
+
+Binary search is the more important one. With `while lo < hi` the place `(lo + hi) / 2` is in range only if `hi <= n` stays true.
+
+Two ways around it work today. Repeat the fact in the test (`while lo < hi && hi <= n`), which costs a comparison in each round.
+Or keep the fact with the value, as `Buffer(A, n)` does for the length of a list.
+
+A form such as `while lo < hi keeps hi <= n { … }` would put the proof in the state. The body then has the fact, and `omega` proves it
+at the start and for the next round. The state's proof isn't there at run time, and the reader leaves out proofs already. It needs the four things that
+[section 4 of the elaborator design](../docs/elaborator/small-elaborator-design.md#4-what-a-new-surface-form-must-bring) asks for.
+
+## Done when
+
+Binary search over a sorted `List<u32>` is written with one comparison in its test, checks, and is read by `by read`.

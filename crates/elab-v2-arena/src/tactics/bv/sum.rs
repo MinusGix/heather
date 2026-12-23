@@ -12,7 +12,7 @@ struct Combined { sum: Local, weights: BTreeMap<u32, Vec<u64>>, constant: Vec<u6
 /// The low `n` bits of a number.
 fn truncated(mut x: Vec<u64>, n: u32) -> Vec<u64> {
     x.truncate(n.div_ceil(64) as usize);
-    if n % 64 != 0 && x.len() == n.div_ceil(64) as usize && let Some(top) = x.last_mut() { *top &= (1 << (n % 64)) - 1 }
+    if !n.is_multiple_of(64) && x.len() == n.div_ceil(64) as usize && let Some(top) = x.last_mut() { *top &= (1 << (n % 64)) - 1 }
     while x.last() == Some(&0) { x.pop(); }
     x
 }

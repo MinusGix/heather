@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Run the workspace's test binaries several at a time.
+
+`cargo test` runs one binary after another, and many of ours hold one or two
+long tests, so most cores wait. scripts/test calls this for a full run, under
+its own limits, after everything is built. A focused run still goes through
+cargo.
+
+Cargo decides what to run and with which directory and environment: it is
+asked to run the suite with this script as the `runner`, which records each
+command instead of running it. The doc tests are one more command.
+
+Two bounds apply. At most HEATHER_TEST_JOBS binaries run at once (by default
+half as many as there are cores, since many of them keep only one busy).
+Another one starts only while the memory it needed last time, on top of what
+the running ones may still grow by, leaves RESERVE free. One binary always
+runs, however little is free.
+
+Output is kept per binary and printed whole when it ends, so the libtest
+lines read as they do under cargo. Exit status: 0, 101 when tests failed, or
+102 when a binary ended without reporting its results.
+"""
+
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+GIB = 1 << 30
+RESERVE = 8 * GIB
+UNKNOWN = 4 * GIB  # assumed peak of a binary with no record
+RESULT = re.compile(r"^test result: .* (\d+) failed;", re.M)
+RUNNING = re.compile(r"^\s*Running (unittests )?(\S+) \((.+)\)$", re.M)
+PAGE = os.sysconf("SC_PAGE_SIZE")
+
+
+def record(path):
+    """Cargo's runner: note the command, and report success."""
+    row = dict(argv=sys.argv[3:], cwd=os.getcwd(), env=dict(os.environ))
+    with open(path, "a") as out:
+        out.write(json.dumps(row) + "\n")
+
+
+def commands(scratch):
+    rows = scratch / "commands"
+    rows.touch()
+    runner = json.dumps(["python3", os.path.abspath(__file__), "--record", str(rows)])
+    listed = subprocess.run(
+        ["cargo", "test", "--workspace", "--tests", "--config", f'target."cfg(all())".runner={runner}'],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if listed.returncode:
+        print(listed.stdout, flush=True)
+        sys.exit(listed.returncode)
+    # `Running tests/a.rs (target/debug/deps/a-<hash>)`, or `Running unittests src/lib.rs (…)`
+    sources = {Path(m[3]).name: (m[1], m[2]) for m in RUNNING.finditer(listed.stdout)}
+    jobs = []
+    for line in rows.read_text().splitlines():
+        row = json.loads(line)
+        unit, source = sources[Path(row["argv"][0]).name]
+        label = f'{Path(row["cwd"]).relative_to(os.getcwd())}/{source}'
+        if unit:
+            label = f'{row["env"]["CARGO_PKG_NAME"]} ({label})'
+        jobs.append(dict(row, name=label))
+    if not jobs or len(jobs) != len(sources):
+        sys.exit(f"cargo announced {len(sources)} test binaries and ran {len(jobs)}")
+    jobs.append(dict(name="doc tests", argv=["cargo", "test", "--workspace", "--doc", "--no-fail-fast"],
+                     cwd=os.getcwd(), env=dict(os.environ)))
+    return jobs
+
+
+def processes():
+    """Each process's children, and its resident bytes."""
+    children, resident = {}, {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            stat = Path("/proc", pid, "stat").read_text()
+        except OSError:
+            continue
+        fields = stat[stat.rindex(")") + 2:].split()
+        children.setdefault(int(fields[1]), []).append(int(pid))
+        resident[int(pid)] = int(fields[21]) * PAGE
+    return children, resident
+
+
+def tree(root, children):
+    found = [root]
+    for pid in found:
+        found += children.get(pid, [])
+    return found
+
+
+def available():
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1]) * 1024
+
+
+def fits(job, running):
+    growth = sum(max(0, other["need"] - other["now"]) for other in running)
+    return available() - growth - job["need"] >= RESERVE
+
+
+def stop(running):
+    children, _ = processes()
+    for job in running:
+        for pid in tree(job["process"].pid, children):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    for job in running:
+        job["process"].wait()
+        job["output"].close()
+
+
+def finish(job, status, usage, count):
+    job["output"].seek(0)
+    text = job["output"].read().decode(errors="replace")
+    job["output"].close()
+    results = RESULT.findall(text)
+    # Every libtest binary ends with a result line. Rustdoc prints one per
+    # crate, and fails without one when a crate does not build.
+    failed = sum(map(int, results))
+    job["state"] = "PASS" if status == 0 and results else "FAIL" if failed else "INCOMPLETE"
+    job["wall"] = time.time() - job["began"]
+    job["cpu"] = usage.ru_utime + usage.ru_stime
+    job["peak"] = max(job["peak"], usage.ru_maxrss * 1024)
+    print(text.rstrip("\n"))
+    # scripts/sentinel reads this line.
+    note = {"PASS": "", "FAIL": f"exit={status}, {failed} failed, "}.get(job["state"], f"exit={status}, ")
+    print(f'[done {count}] {job["name"]}: {job["state"]} ({note}{job["wall"]:.1f} s, '
+          f'{job["cpu"]:.1f} s CPU, {job["peak"] / GIB:.1f} GiB)\n', flush=True)
+
+
+def run(waiting, width, times):
+    """Run every job. `times` has the last seconds and peak bytes by name."""
+    for job in waiting:
+        seconds, need = times.get(job["name"], (float("inf"), UNKNOWN))
+        job.update(seconds=seconds, need=need, now=0, peak=0)
+    # Longest first, so that no long binary is left to run alone at the end.
+    waiting.sort(key=lambda job: -job["seconds"])
+    total = len(waiting)
+    running, done = [], []
+    try:
+        while waiting or running:
+            while waiting and len(running) < width:
+                # A smaller binary may go ahead of one that does not fit yet.
+                job = next((job for job in waiting if not running or fits(job, running)), None)
+                if job is None:
+                    break
+                waiting.remove(job)
+                job["output"] = tempfile.TemporaryFile()
+                job["began"] = time.time()
+                job["process"] = subprocess.Popen(
+                    job["argv"], cwd=job["cwd"], env=job["env"], stdin=subprocess.DEVNULL,
+                    stdout=job["output"], stderr=subprocess.STDOUT)
+                running.append(job)
+            time.sleep(0.1)
+            children, resident = processes()
+            for job in list(running):
+                job["now"] = sum(resident.get(pid, 0) for pid in tree(job["process"].pid, children))
+                job["peak"] = max(job["peak"], job["now"])
+                pid, status, usage = os.wait4(job["process"].pid, os.WNOHANG)
+                if pid:
+                    job["process"].returncode = os.waitstatus_to_exitcode(status)
+                    running.remove(job)
+                    done.append(job)
+                    finish(job, job["process"].returncode, usage, f"{len(done):{len(str(total))}}/{total}")
+    finally:
+        # Only an interrupted run still has any.
+        stop(running)
+        for job in running:
+            print(f'unfinished: {job["name"]}', flush=True)
+        times.update({job["name"]: (round(job["wall"], 1), job["peak"]) for job in done})
+    return done
+
+
+def verdict(done):
+    bad = [job for job in done if job["state"] != "PASS"]
+    for job in bad:
+        print(f'{job["state"]}: {job["name"]}')
+    if any(job["state"] == "INCOMPLETE" for job in bad):
+        return 102
+    return 101 if bad else 0
+
+
+def main():
+    width = int(os.environ.get("HEATHER_TEST_JOBS") or max(1, len(os.sched_getaffinity(0)) // 2))
+    history = Path(os.environ.get("CARGO_TARGET_DIR", "target"), "test-times.json")
+    try:
+        times = json.loads(history.read_text())
+    except (OSError, ValueError):
+        times = {}
+    # SystemExit unwinds through run(), which stops what is running.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    with tempfile.TemporaryDirectory(prefix="heather-tests-") as scratch:
+        jobs = commands(Path(scratch))
+    print(f"{len(jobs)} test commands, at most {width} at once", flush=True)
+    try:
+        done = run(jobs, width, times)
+    finally:
+        history.write_text(json.dumps(times, indent=1, sort_keys=True) + "\n")
+    print(f'test binaries: {sum(job["cpu"] for job in done):.0f} s CPU', flush=True)
+    return verdict(done)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--record"]:
+        record(sys.argv[2])
+    else:
+        sys.exit(main())

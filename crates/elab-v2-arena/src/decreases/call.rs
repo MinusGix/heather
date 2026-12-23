@@ -29,7 +29,7 @@ impl Elab<'_, '_> {
             let Pi(dom, cod) = self.a.get(ty) else { return Err("expected function".into()) };
             let given = types.get(i).map(|t| t.kind.value).or(input);
             let arg = match given {
-                Some(arg) => self.argument(arg, dom, d)?,
+                Some(arg) => self.argument(arg, (dom, cod), d)?,
                 None if p.kind.mode == Mode::Inst => self.defer(dom)?,
                 None if p.kind.mode.calling() == Mode::Implicit => self.implicit(dom)?,
                 None => return Err(tactics::err(format!("recursive call to `{name}` is missing the argument `{}`",

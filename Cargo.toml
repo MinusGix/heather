@@ -44,3 +44,10 @@ opt-level = 2
 
 [profile.dev.package.heather-elab-v2-arena]
 opt-level = 2
+
+# The library tests parse, build and print every module.
+[profile.dev.package.heather-syntax-v2]
+opt-level = 2
+
+[profile.dev.package.heather-k1-modules]
+opt-level = 2

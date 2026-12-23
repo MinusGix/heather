@@ -59,16 +59,17 @@ impl Trie {
             }
             std::mem::swap(&mut frontier, &mut next);
         }
+        // The latest declaration goes first, whenever it was loaded.
         let mut heap = BinaryHeap::new();
         for i in frontier {
             let entries = &self.nodes[i as usize].entries;
             for &id in entries {
-                let (_, _, prio, spec) = self.entries[id];
-                heap.push((prio, spec, id));
+                let (decl, _, prio, spec) = self.entries[id];
+                heap.push((prio, spec, decl, id));
             }
         }
         std::iter::from_fn(move || {
-            let (_, _, id) = heap.pop()?;
+            let (.., id) = heap.pop()?;
             Some(&self.entries[id])
         })
     }

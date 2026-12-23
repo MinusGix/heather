@@ -1,0 +1,114 @@
+// Every instruction that `Act` describes is run by the model as `Act` says. This file is ours.
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::Choice::{ Choice };
+import x86::Config::Config;
+import x86::Init::Basic;
+import x86::Arith::Scalar;
+import x86::Config::ChipResult::{ ChipResult };
+import x86::Insn::General::Arithmetic;
+import x86::Insn::General::BitOps;
+import x86::Insn::General::FlagChange;
+import x86::Insn::General::Move;
+import x86::Insn::General::Shift;
+import x86::Insn::ReadWrite;
+import x86::Machine::Prog;
+import x86::Machine::Memory;
+import x86::Sem::Access;
+import x86::Sem::Fault;
+import x86::Sem::Physical;
+import x86::Sem::Registers;
+import x86::Sem::Segmentation;
+import x86::Sem::Sem;
+import x86::State::Control;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::State::Virt;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::General::{ Sign };
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+import x86::Thread::Act;
+import x86::Thread::Again;
+import x86::Thread::Ends::{ Ends, Refused, Views };
+import x86::Thread::Flags;
+import x86::Thread::Follows;
+import x86::Thread::LoadStore;
+import x86::Thread::Locate;
+import x86::Thread::Low;
+import x86::Thread::Machine::Lists;
+import x86::Thread::Memory;
+import x86::Thread::Modify;
+import x86::Thread::Operands;
+import x86::Thread::Pieces;
+import x86::Thread::Quiet;
+import x86::Thread::Tree;
+import x86::Thread::Update;
+import x86::Thread::View::{ View };
+import x86::Thread::Insn::Common;
+import x86::Insn::Instr;
+import x86::Syntax::Instr;
+import x86::Thread::Insn::Arithmetic;
+import x86::Thread::Insn::Bits;
+import x86::Thread::Insn::Branches;
+import x86::Thread::Insn::Moves;
+import x86::Thread::Insn::Products;
+import x86::Thread::Insn::Shifts;
+import x86::Thread::Insn::Stacks;
+
+namespace Follows {
+    theorem arithmetic(cx: Running, i: Arithmetic, v: View, keeps: Instr::savesFlags(Instr::arithmetic(i)) == true → (u: Undefined) → Persists(cx, (Act::arithmetic(u, i)(v)).view.flags)): From(cx, false, true, v, Arithmetic::run(i), |u| Act::arithmetic(u, i)) {
+        have other: (i: Arithmetic) → From(cx, false, true, v, Arithmetic::run(i), |_| Act::never(())) = |i| never(cx := cx, a := false, b := true, Arithmetic::run(i), ())(v);
+        have loads: (i: Arithmetic) → Follows(cx, false, false, Arithmetic::run(i), |u| Act::arithmetic(u, i)) → From(cx, false, true, v, Arithmetic::run(i), |u| Act::arithmetic(u, i)) = |i, h| later(cx := cx, a := false, code := Arithmetic::run(i), x := |u| Act::arithmetic(u, i), h)(v);
+        match i generalizing (keeps) {
+            alu(op, sz, d, e) => match d generalizing (keeps) {
+                inPlace(p) => alu(cx, op, sz, p, e, v, keeps(Refl())),
+                into(dst, p) => other(Arithmetic::alu(op, sz, Ndd::into(dst, p), e))
+            },
+            withCarry(op, sz, d) => match d {
+                inPlace(p) => with_carry(cx, op, sz, p)(v),
+                into(dst, p) => other(Arithmetic::withCarry(op, sz, Ndd::into(dst, p)))
+            },
+            unary(op, sz, d, e) => match d generalizing (keeps) {
+                inPlace(d) => unary(cx, op, sz, d, e, v, keeps(Refl())),
+                into(dst, p) => other(Arithmetic::unary(op, sz, Ndd::into(dst, p), e))
+            },
+            not(sz, d) => match d {
+                inPlace(d) => complement(cx, sz, d)(v),
+                into(dst, p) => other(Arithmetic::not(sz, Ndd::into(dst, p)))
+            },
+            cmp(sz, p) => loads(Arithmetic::cmp(sz, p), cmp(cx, sz, p)),
+            test(sz, left, right) => loads(Arithmetic::test(sz, left, right), test(cx, sz, left, right)),
+            mul(sign, sz, src, e) => loads(Arithmetic::mul(sign, sz, src, e), mul(cx, sign, sz, src, e)),
+            imul(size, d, src, e) => match d {
+                inPlace(dst) => loads(Arithmetic::imul(size, Ndd::inPlace(dst), src, e), imul(cx, size, dst, src, e)),
+                into(dst, r) => other(Arithmetic::imul(size, Ndd::into(dst, r), src, e))
+            },
+            imulImm(size, dst, src, k, e) => loads(Arithmetic::imulImm(size, dst, src, k, e), imul_imm(cx, size, dst, src, k, e)),
+            div(sign, sz, src, e) => loads(Arithmetic::div(sign, sz, src, e), div(cx, sign, sz, src, e)),
+            _ => other(i)
+        }
+    }
+
+    theorem run(cx: Running, i: Instr, v: View, keeps: Instr::savesFlags(i) == true → (u: Undefined) → Persists(cx, (Act::run(u, i)(v)).view.flags)): From(cx, false, true, v, Instr::exec(i), |u| Act::run(u, i)) {
+        match i generalizing (keeps) {
+            move(i) => move(cx, i)(v),
+            stack(i) => stack(cx, i)(v),
+            arithmetic(i) => arithmetic(cx, i, v, keeps),
+            shift(i) => shift(cx, i, v, keeps),
+            bitOps(i) => bit_ops(cx, i)(v),
+            branch(i) => branch(cx, i)(v),
+            _ => never(cx := cx, a := false, b := true, Instr::exec(i), ())(v)
+        }
+    }
+}

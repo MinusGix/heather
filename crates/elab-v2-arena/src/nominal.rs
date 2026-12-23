@@ -81,6 +81,11 @@ pub(super) struct Family {
     pub(super) hidden: Vec<(usize, Vec<bool>)>,
 }
 
+/// The fields that hide arguments, when `parents` come before them.
+pub(super) fn hidden_fields(ast: &s::Ast<'_>, fields: &[s::Node<s::Field>], parents: usize) -> Vec<(usize, Vec<bool>)> {
+    fields.iter().enumerate().map(|(i, f)| (parents + i, hidden_arguments(ast, f.kind.value))).filter(|h| !h.1.is_empty()).collect()
+}
+
 // Which arguments a field's type puts in braces, up to the last one.
 fn hidden_arguments(ast: &s::Ast<'_>, mut ty: Index) -> Vec<bool> {
     let (mut found, mut end) = (vec![], 0);
@@ -174,11 +179,34 @@ impl KnownIndex {
 pub(super) struct Shape {
     pub(super) name: String,
     // Published as `Type::name` alone.
-    shared: bool,
+    pub(super) shared: bool,
     pub(super) fields: usize,
     pub(super) labels: Vec<String>,
     // Field position and destination member for each IH.
     pub(super) children: Vec<(usize, u16, usize)>,
+}
+
+/// One type of a block, with what its checked declaration doesn't say.
+pub(super) struct Member {
+    pub name: String,
+    pub class: bool,
+    /// The names of the parameters, and which of them are dictionaries.
+    pub labels: Vec<String>,
+    pub modes: Vec<Mode>,
+    pub parents: Vec<Vec<instance::Head>>,
+    /// Each with its full name.
+    pub ctors: Vec<(String, Shape)>,
+    pub projections: Vec<String>,
+    pub defaults: Vec<defaults::DefaultArg>,
+    pub field_defaults: Vec<defaults::DefaultArg>,
+    /// See [Family].
+    pub operators: Vec<(String, usize)>,
+    pub hidden: Vec<(usize, Vec<bool>)>,
+}
+
+pub(super) fn is_class(ast: &s::Ast<'_>, h: &s::Header) -> bool {
+    ast.syntax.iter().any(|note| matches!(note, s::Surface::Class(id, _)
+        if matches!(&ast[*id].kind.item, Item::Struct(c, ..) if c.name == h.name)))
 }
 
 struct Header<'a> {
@@ -289,11 +317,9 @@ impl Module {
                    "different mutual universes")?;
             ctx.clear();
             let name = self.qualified(ast[h.name.kind]).into_owned();
-            let class = ast.syntax.iter().any(|note| matches!(note, s::Surface::Class(id, _)
-                if matches!(&ast[*id].kind.item, Item::Struct(c, ..) if c.name == h.name)));
+            let class = is_class(ast, h);
             let labels = h.params.iter().map(|p| ast[p.kind.name.kind].to_owned()).collect();
-            let modes: Vec<_> = h.params.iter().map(|p| Parameter::unnamed(
-                if p.kind.mode == Mode::Inst { Mode::Inst } else { Mode::Explicit })).collect();
+            let modes = h.params.iter().map(|p| if p.kind.mode == Mode::Inst { Mode::Inst } else { Mode::Explicit }).collect();
             let Lowered { parents, univ_params, defaults, field_defaults, params, mut decl, shapes, projections, lends } =
                 self.lower_member(ast, header, &targets, a, ctx)?;
             let mut own = heather_k1::hash::HashSet::default();
@@ -309,22 +335,11 @@ impl Module {
                 });
                 let checked = Checked::Coind(block);
                 let Checked::Coind(block) = &checked else { unreachable!() };
+                self.settled()?;
                 let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
                     self.publish(univ_params, &[], &checked, GAS, accept)
                 } else { self.db.get_mut().add_coind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected coinductive"))?;
-                self.record_params(range.start..range.end - 1, univ_params);
-                self.recursors.insert(range.end - 1, range.start);
-                self.count = range.end as usize;
-                self.register(&name, range.start, modes);
-                if !defaults.is_empty() { self.defaults.insert(range.start, defaults); }
-                for (i, field) in block.fields.iter().enumerate() {
-                    let recursive = matches!(field, FieldDecl::Rec { .. });
-                    self.observations.insert(range.start + 1 + i as u32, (range.start, recursive));
-                }
-                self.families.insert(range.start, Family {
-                    class: false, parents: vec![], eta: false, owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, operators: vec![], hidden: vec![], indices: block.indices.len(),
-                    co, first: range.start, members: 1, first_ctor: range.start + 1,
-                });
+                self.register_coind(range, block, Member { name, class, labels, modes, parents, ctors: vec![], projections, defaults, field_defaults, operators: vec![], hidden: vec![] });
                 return Ok(checked);
             }
             if block.members.is_empty() {
@@ -338,42 +353,73 @@ impl Module {
             let operators = self.written_operators(ast, item, class, &projections, &decl)?;
             block.members.push(decl);
             field_lends.extend(lends);
-            let hidden = if let Item::Struct(_, _, fs) = item {
-                fs.iter().enumerate().map(|(i, f)| (projections.len() - fs.len() + i, hidden_arguments(ast, f.kind.value)))
-                    .filter(|h| !h.1.is_empty()).collect()
-            } else { vec![] };
-            metadata.push((name, labels, defaults, field_defaults, modes, shapes, projections, parents, class, operators, hidden));
+            let ctors = shapes.into_iter().map(|shape| (self.published(&name, &shape), shape)).collect();
+            let hidden = if let Item::Struct(_, _, fs) = item { hidden_fields(ast, fs, projections.len() - fs.len()) } else { vec![] };
+            metadata.push(Member { name, class, labels, modes, parents, ctors, projections, defaults, field_defaults, operators, hidden });
         }
         let checked = Checked::Block(block);
         let Checked::Block(block) = &checked else { unreachable!() };
+        self.settled()?;
         let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
             self.publish(block.univ_params, &[], &checked, GAS, accept)
         } else { self.db.get_mut().add_ind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected block"))?;
+        for member in &metadata { self.declare_operators(member); }
+        self.register_block(range, block, metadata, field_lends, Self::add_instance);
+        Ok(checked)
+    }
+
+    /// Enter the names of a coinductive type that was published at `range`.
+    pub(super) fn register_coind(&mut self, range: std::ops::Range<u32>, block: &CoIndDecl, member: Member) {
+        let Member { name, labels, modes, projections, defaults, .. } = member;
+        self.record_params(range.start..range.end - 1, block.univ_params);
+        self.recursors.insert(range.end - 1, range.start);
+        self.count = range.end as usize;
+        self.register(&name, range.start, modes.into_iter().map(Parameter::unnamed).collect());
+        if !defaults.is_empty() { self.defaults.insert(range.start, defaults); }
+        for (i, field) in block.fields.iter().enumerate() {
+            let recursive = matches!(field, FieldDecl::Rec { .. });
+            self.observations.insert(range.start + 1 + i as u32, (range.start, recursive));
+        }
+        self.families.insert(range.start, Family {
+            class: false, parents: vec![], eta: false, owner: name, params: labels, rec: range.end - 1, ctors: vec![], projections, operators: vec![], hidden: vec![], indices: block.indices.len(),
+            co: true, first: range.start, members: 1, first_ctor: range.start + 1,
+        });
+    }
+
+    /// Enter the names of a block that was published at `range`. A parent of a
+    /// class is an instance, which goes to `instance`.
+    pub(super) fn register_block(&mut self, range: std::ops::Range<u32>, block: &IndBlock, members: Vec<Member>, lends: Vec<(usize, Lends)>,
+        instance: impl Fn(&mut Self, Vec<instance::Head>, u32, Vec<Mode>))
+    {
         self.count = range.end as usize;
         // Only recursors have an extra universe. Primitive projections
         // have the same universe parameters as the record.
-        let members = block.members.len() as u32;
-        let end = if block.eta { range.end } else { range.end - members };
+        let size = block.members.len() as u32;
+        let end = if block.eta { range.end } else { range.end - size };
         self.record_params(range.start..end, block.univ_params);
         // Only a record has them, and it stands alone.
-        for (i, lends) in field_lends { self.lends.insert(range.start + 2 + i as u32, lends); }
-        let mut ctor = range.start + members;
-        for (i, (name, labels, defaults, field_defaults, modes, ctors, projections, parents, class, operators, hidden)) in metadata.into_iter().enumerate() {
+        for (i, lends) in lends { self.lends.insert(range.start + 2 + i as u32, lends); }
+        let mut ctor = range.start + size;
+        for (i, member) in members.into_iter().enumerate() {
+            let Member { name, class, labels, modes, parents, ctors, projections, defaults, field_defaults, operators, hidden } = member;
             let id = range.start + i as u32;
             let rec = if block.eta { id } else { end + i as u32 };
             let mut ctor_modes = vec![Parameter::unnamed(Mode::Implicit); block.params.len()];
-            for (slot, param) in ctor_modes.iter_mut().zip(&modes) {
-                if param.mode == Mode::Inst { slot.mode = Mode::Inst; }
+            for (slot, &mode) in ctor_modes.iter_mut().zip(&modes) {
+                if mode == Mode::Inst { slot.mode = Mode::Inst; }
             }
-            self.register(&name, id, modes);
+            self.register(&name, id, modes.into_iter().map(Parameter::unnamed).collect());
             if !defaults.is_empty() { self.defaults.insert(id, defaults); }
             if !field_defaults.is_empty() { self.defaults.insert(ctor, field_defaults); }
             let first_ctor = ctor;
-            if !ctors.is_empty() { self.constructors.push((ctor, id)); }
-            for shape in &ctors {
+            if !ctors.is_empty() {
+                let at = self.constructors.partition_point(|c| c.0 < ctor);
+                self.constructors.insert(at, (ctor, id));
+            }
+            for (name, _) in &ctors {
                 let mut modes = ctor_modes.clone();
                 if class { modes.extend(parents.iter().map(|_| Parameter::unnamed(Mode::Inst))); }
-                self.register(&self.published(&name, shape), ctor, modes);
+                self.register(name, ctor, modes);
                 ctor += 1;
             }
             // A class's parent projection is itself an instance with one child goal.
@@ -386,7 +432,7 @@ impl Module {
                 if !class { continue }
                 let mut modes = vec![Mode::Implicit; block.params.len()];
                 modes.push(Mode::Inst);
-                self.add_instance(key, id + 2 + pos as u32, modes);
+                instance(self, key, id + 2 + pos as u32, modes);
             }
             if block.eta {
                 for proj in id + 2..range.end {
@@ -395,13 +441,14 @@ impl Module {
             } else {
                 self.recursors.insert(rec, id);
             }
+            let operates = !operators.is_empty();
             self.families.insert(id, Family {
-                class, parents: superclasses, eta: block.eta, owner: name, params: labels, rec, ctors, projections, operators: vec![], hidden, indices: block.members[i].indices.len(),
-                co, first: range.start, members, first_ctor,
+                class, parents: superclasses, eta: block.eta, owner: name, params: labels, rec, projections, indices: block.members[i].indices.len(),
+                ctors: ctors.into_iter().map(|c| c.1).collect(),
+                operators, hidden, co: false, first: range.start, members: size, first_ctor,
             });
-            self.declare_operators(id, operators);
+            if operates { self.operator_classes.push(id); }
         }
-        Ok(checked)
     }
 
     // The name of a constructor, given the full name of its type.
@@ -1436,6 +1483,7 @@ impl Elab<'_, '_> {
     }
 
     // Check an arm of a split that may also collect what lies below.
+    #[allow(clippy::too_many_arguments)]
     fn collected(
         &mut self, rows: &[Row], ctor: (&str, usize, usize), refined: Option<Refined>,
         goal: E, below: bool, matrix: &mut Matrix<'_>, d: usize,
@@ -2206,7 +2254,7 @@ impl Elab<'_, '_> {
             rest = self.a.whnf(self.module, rest, d)?;
             let Pi(dom, cod) = self.a.get(rest) else { return Err("missing field".into()) };
             let field = if i + 1 == fields && args.len() > fields { self.anonymous(&args[i..], dom, d + 1)? }
-                else { self.argument(args[i].kind.value, dom, d + 1)? };
+                else { self.argument(args[i].kind.value, (dom, cod), d + 1)? };
             x = self.a.put(App(x, field))?;
             rest = self.a.sub(cod, field)?;
         }
@@ -2264,7 +2312,7 @@ impl Elab<'_, '_> {
                 if let Some(name) = parts.first().and_then(|a| a.kind.name) {
                     return Err(tactics::err(format!("`{}` is part of `{field}`", self.ast[name.kind])).at(name.span));
                 }
-                self.argument(value, dom, d + 1)?
+                self.argument(value, (dom, cod), d + 1)?
             } else if !parts.is_empty() {
                 self.fill_fields(parts, dom, d + 1)?
             } else if f.class && i < f.parents.len() {

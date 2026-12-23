@@ -1,6 +1,6 @@
 ---
 title: Importing the native compiler brings its helpers' short names into scope
-status: open
+status: closed
 labels: [native,names,library]
 area: heather-in-heather
 created: 2026-12-22
@@ -18,3 +18,8 @@ exported by the module that users import.
 ## Done when
 
 A file can import what `by read` needs, define its own `left`, `push` and `before`, and use them.
+
+## Log
+
+- 2026-12-22: Done. Everything in `lib/native` is in the namespace `Native`, except `Native` and `Linked`. A file that imports
+  `native::native` and `native::forms` can use `left`, `push` or `Left` for its own. The native tests have such a file.

@@ -12,9 +12,10 @@ struct Shape { params: Vec<Local>, uses: Vec<Vec<Ty>>, result: Local, ways: Vec<
 #[derive(Clone)]
 pub(super) struct Recursion { pub f: Local, ty: Local, pub count: usize, pub callback: Fun, routine: Local, measure: Fun }
 
-/// The step of such a function, with its type, and the equation.
+/// The step of such a function, with its type, the equation, and what the
+/// equation leaves out of the step.
 #[derive(Clone, Copy)]
-pub(super) struct Unfolding { step: u32, same: u32, ty: Local }
+pub(super) struct Unfolding { step: u32, same: u32, agrees: u32, ty: Local }
 
 /// `step(xs, callback)` for some arguments, and what is in it.
 struct Unfolded { right: Local, callback: Local, measure: Local, less: Local }
@@ -35,12 +36,12 @@ impl Reader<'_, '_, '_> {
             Some(home) => module.lookup(&format!("{home}::{name}{end}")).or_else(|| module.lookup(&format!("{name}{end}"))).filter(|&i| module.origin(i) == Some(home)),
             None => module.lookup(&format!("{name}{end}")),
         };
-        let (Some(step), Some(same)) = (find("#step"), find("_eq")) else { return Ok(None) };
+        let (Some(step), Some(same), Some(agrees)) = (find("#step"), find("_eq"), find("#agrees")) else { return Ok(None) };
         let ty = {
             let ty = module.db.borrow().decl_type(step).map_err(|_| "invalid step")?;
             self.t.el.a.import(self.t.el.module, ty, 0, 0)?
         };
-        Ok(Some(Unfolding { step, same, ty: self.t.copy(ty)? }))
+        Ok(Some(Unfolding { step, same, agrees, ty: self.t.copy(ty)? }))
     }
 
     /// Take a function type apart. Enters its parameters.
@@ -125,9 +126,9 @@ impl Reader<'_, '_, '_> {
         for i in 0..count { let x = self.t.var(count - 1 - i)?; e.args.push(self.t.src(x)); }
         let whole = self.t.whole(&e)?;
         let mut values = vec![];
-        for i in 0..count {
+        for (i, &param) in shape.params.iter().enumerate() {
             let x = self.t.var(count - 1 - i)?;
-            let ty = self.t.shift(shape.params[i], count - i)?;
+            let ty = self.t.shift(param, count - i)?;
             let mut at = vec![];
             for (x, t) in self.parts(ty, x)? {
                 at.push((scope.size, t));
@@ -152,6 +153,8 @@ impl Reader<'_, '_, '_> {
                 let (_, xs) = self.t.el.a.head_args(x);
                 let same = self.t.global_id(of.same)?;
                 let same = self.t.apply(same, &xs)?;
+                let callback = self.t.shift(callback, 1)?;
+                let same = self.step_is(of, a, callback, same, [ty, x, y], &xs)?;
                 let e = self.t.exp(y);
                 let rest = self.tail(e, ty, scope.clone(), &dest)?;
                 let (p, env, out, h, y) = (self.program()?, self.t.at(scope.env)?, self.t.at(dest.out)?, self.t.at(rest.proof)?, self.t.at(rest.value)?);
@@ -277,6 +280,30 @@ impl Reader<'_, '_, '_> {
         Ok(Unfolded { right: self.t.apply(right, &[again])?, callback: again, measure, less })
     }
 
+    /// `x == right`, where `x` is the function for `xs` and `right` its step.
+    /// The equation says what the step gives without what only proofs used.
+    fn step_is(&mut self, of: Unfolding, a: Local, callback: Local, same: Local, [ty, x, right]: [Local; 3], xs: &[Local]) -> Result<Local> {
+        // Every call of the callback is the function: `λ ys less => Refl`.
+        let (mut doms, mut call, mut out) = (vec![], callback, a);
+        while let N::Lam(dom, b) = self.t.el.a.get(call) { doms.push(dom); call = b; }
+        for _ in xs { out = self.t.whnf(out)?; let N::Pi(_, b) = self.t.el.a.get(out) else { unreachable!() }; out = b; }
+        let out = self.t.shift(out, 1)?;
+        let mut each = self.t.put(N::Refl(out, call))?;
+        for a in doms.into_iter().rev() { each = self.t.lam(a, each)?; }
+        let mut says = {
+            let ty = self.t.el.module.db.borrow().decl_type(of.same).map_err(|_| "invalid equation")?;
+            self.t.el.a.import(self.t.el.module, ty, 0, 0)?
+        };
+        while let N::Pi(_, b) = self.t.el.a.get(says) { says = b; }
+        let N::Id(_, _, simple) = self.t.el.a.get(says) else { unreachable!() };
+        let simple = self.t.copy(simple)?;
+        let simple = self.over_terms(simple, xs)?;
+        let agrees = self.t.global_id(of.agrees)?;
+        let agrees = self.t.apply(agrees, xs)?;
+        let agrees = self.t.apply(agrees, &[callback, each])?;
+        self.t.call("step_same", &[ty, x, right, simple, same, agrees])
+    }
+
     /// In `[p, needs, k]`: the routine returns what the function gives whenever
     /// the measure of the arguments is below `k`.
     fn smaller(&mut self, a: Local, f: Local, of: Unfolding) -> Result<Local> {
@@ -285,9 +312,9 @@ impl Reader<'_, '_, '_> {
         let dest = self.results(&shape)?;
         let routine = self.routine(f, &shape, &dest)?;
         let (mut whole, mut values) = (f, vec![]);
-        for i in 0..count {
+        for (i, &param) in shape.params.iter().enumerate() {
             let x = self.t.var(count - 1 - i)?;
-            let ty = self.t.shift(shape.params[i], count - i)?;
+            let ty = self.t.shift(param, count - i)?;
             values.extend(self.parts(ty, x)?.into_iter().map(|p| p.0));
             whole = self.t.apply(whole, &[x])?;
         }
@@ -609,8 +636,8 @@ impl Reader<'_, '_, '_> {
 
     fn needs_after(&mut self, from: usize, by: usize) -> Result<Local> {
         let mut out = self.t.put(N::Unit(0))?;
-        for id in self.called[from..].to_vec().into_iter().rev() {
-            let one = self.need(id, by)?;
+        for i in (from..self.called.len()).rev() {
+            let one = self.need(self.called[i], by)?;
             out = self.t.call("Pair", &[one, out])?;
         }
         Ok(out)

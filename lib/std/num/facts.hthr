@@ -1,0 +1,45 @@
+// What `omega` knows about the functions of `Nat` that aren't linear.
+import self::nat;
+
+namespace Nat {
+    theorem le_add_right_same(a, b: Nat, h: a <= b): a + b <= b + b { by omega }
+
+    theorem div_between(q, r, n, d: Nat, e: q + r == n, h: r < d): And::<q <= n, n < q + d> { MkAnd(by omega, by omega) }
+
+    theorem div_known(n, d: Nat): Or::<d <= 0, And::<mul(div(n, d), d) <= n, n < mul(div(n, d), d) + d>> {
+        match divmod_spec(n, d).right {
+            Inl(h) => Inl(h),
+            Inr(h) => Inr(div_between(mul(div(n, d), d), mod(n, d), n, d, div_mul_add_mod(n, d), h))
+        }
+    }
+
+    theorem mod_known(n, d: Nat): And::<mod(n, d) <= n, Or::<d <= 0, mod(n, d) < d>> { MkAnd(mod_le(n, d), divmod_spec(n, d).right) }
+
+    theorem min_known(a, b: Nat): Or::<And::<a <= b, min(a, b) == a>, And::<b < a, min(a, b) == b>> {
+        match nat_le_dec(a, b) {
+            Inl(h) => Inl(MkAnd(h, min_eq_l(a, b, h))),
+            Inr(h) => Inr(MkAnd(lt_of_not_le(b, a, h), min_eq_r(a, b, by omega)))
+        }
+    }
+
+    theorem max_known(a, b: Nat): Or::<And::<a <= b, max(a, b) == b>, And::<b < a, max(a, b) == a>> {
+        match nat_le_dec(a, b) {
+            Inl(h) => Inl(MkAnd(h, max_eq_r(a, b, h))),
+            Inr(h) => Inr(MkAnd(lt_of_not_le(b, a, h), max_eq_l(a, b, by omega)))
+        }
+    }
+
+    // How large powers compare, without counting that far. `pow(2, j)` is a
+    // small number, more than what is added to them.
+    theorem large_power(j, n: Nat, h: leb(j, n) == true): pow(2, j) <= pow(2, n) { pow_le_pow_r(2, j, n, by omega, le_of_leb(j, n, h)) }
+
+    theorem power_gap(j, m, n: Nat, h: leb(j, m) == true, more: leb(Succ(m), n) == true): pow(2, j) + pow(2, m) <= pow(2, n) { le_trans(pow(2, j) + pow(2, m), pow(2, m) + pow(2, m), pow(2, n), le_add_right_same(pow(2, j), pow(2, m), large_power(j, m, h)), le_cast(pow(2, Succ(m)), pow(2, m) + pow(2, m), pow(2, n), pow(2, n), pow_two_succ_add(m), Refl(), large_power(Succ(m), n, more))) }
+}
+
+register omega Nat::div_known;
+
+register omega Nat::mod_known;
+
+register omega Nat::min_known;
+
+register omega Nat::max_known;

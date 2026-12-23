@@ -113,7 +113,6 @@ impl Arena {
     }
     pub(super) fn unfold(&mut self, module: &Module, x: E) -> Result<E> {
         let (Global(id, ls), args) = self.head_args(x) else { return Ok(x) };
-        module.request_body(id);
         let Some(&Some(body)) = module.definitions.get(id as usize) else { return Ok(x) };
         let f = self.import(module, body, ls, 0)?;
         let x = self.apply(f, &args)?;

@@ -568,3 +568,17 @@ fn arithmetic_latency() {
         println!("{name} median {:?} p95 {:?}",times[14],times[28]);
     }
 }
+
+/// Words give many equations with a shared unknown. Combining all their rows
+/// with each other would be too much.
+#[test]
+fn equations_are_substituted() {
+    let mut t = Fixture::new();
+    // [low, high, half, twice, middle, top, bits]: the middle of a range.
+    let hs = [
+        t.lt(v(6), v(5)), eq(t.add(v(4), v(6)), v(5)), t.le(v(3), v(4)), t.lt(v(4), t.add(v(3), lit(2))),
+        eq(v(3), t.add(v(2), v(2))), eq(v(1), t.add(v(6), v(2))), t.lt(v(5), v(0)), t.lt(v(1), v(0)), t.lt(v(4), v(0)),
+    ];
+    let goal = t.lt(nat_sub(v(5), s(v(1))), nat_sub(v(5), v(6)));
+    t.run(7, &hs, goal).unwrap();
+}

@@ -218,9 +218,9 @@ impl Elab<'_, '_> {
         let ctx = self.domains()?;
         let simp = Simp::in_context(&self.state().env, self.a.levels.tactic_params(), &ctx);
         let proof = if ring {
-            simp.ring(&goal, &laws)
+            simp.with_names(&goal, |s, g| s.ring(g, &laws))
         } else {
-            simp.abel(&goal, &laws)
+            simp.with_names(&goal, |s, g| s.abel(g, &laws))
         };
         match proof {
             Ok(term) => Ok(Some(term)),

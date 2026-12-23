@@ -264,7 +264,7 @@ namespace BvDecide {
         }
     }
 
-    theorem port_known(P: Problem, value: Nat → Nat → Bool, b, c, a: Bool, m: a == c, t: Bool): Bool::xor(b, c) == t → Dodges(P, value, Says(b), a, select(t, Some(BitVec::ofNat(0)), None)) {
+    theorem port_known(P: Problem, value: Nat → Nat → Bool, b, c, a: Bool, m: a == c, t: Bool): Bool::xor(b, c) == t → Dodges(P, value, Says(b), a, select(t, Some(0), None)) {
         match t {
             false => λ e => Triv,
             true => λ e r => missed_known(b, c, a, e, m)

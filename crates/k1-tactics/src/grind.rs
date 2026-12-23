@@ -14,11 +14,11 @@ impl Simp<'_> {
         let mut slots = vec![None; n];
         let matched = match (&**result, &**goal) {
             (Id(t, x, y), Id(u, a, b)) => {
-                matches_term(t, u, &mut slots)
-                    && matches_term(x, a, &mut slots)
-                    && matches_term(y, b, &mut slots)
+                matches_term(Names(self.env), t, u, &mut slots)
+                    && matches_term(Names(self.env), x, a, &mut slots)
+                    && matches_term(Names(self.env), y, b, &mut slots)
             }
-            _ => matches_term(result, goal, &mut slots),
+            _ => matches_term(Names(self.env), result, goal, &mut slots),
         };
         if !matched {
             return Err(Error::Mismatch);

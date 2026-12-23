@@ -1,39 +1,35 @@
 // Functions that lend with `&mut`. Lending leaves an ordinary function, so
 // the reader has nothing to know about it.
-import std::core;
-import std::core::loop;
-import std::num::nat;
-import std::data::bitvec::core;
-import std::data::list::words;
+import std::word;
 import native::native;
 import native::forms;
 
 record Two {
-    a: BitVec(64),
-    b: BitVec(64)
+    a: u64,
+    b: u64
 }
 
-fn add_to(x: &mut BitVec(64), y: BitVec(64)) {
-    x := BitVec::add(x, y);
+fn add_to(x: &mut u64, y: u64) {
+    x := x + y;
 }
 
 fn add_to_native → Native(add_to) { by read }
 
 // The old value is the answer, and the new one goes back to its place.
-fn take(x: &mut BitVec(64), y: BitVec(64)) → BitVec(64) {
+fn take(x: &mut u64, y: u64) → u64 {
     let old = x;
-    x := BitVec::add(x, y);
+    x := x + y;
     old
 }
 
 fn take_native → Native(take) { by read }
 
 // Lends two fields of a record, one after the other.
-fn both(p, q: BitVec(64)) → BitVec(64) {
+fn both(p, q: u64) → u64 {
     let mut t = MkTwo(p, q);
     add_to(&mut t.a, q);
     add_to(&mut t.b, p);
-    BitVec::bxor(t.a, t.b)
+    t.a ^ t.b
 }
 
 fn both_native → Native(both) { by read }

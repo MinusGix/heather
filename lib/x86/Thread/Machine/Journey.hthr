@@ -1,0 +1,171 @@
+// A thread gets from a view in `I` to a view in `K`, however often the kernel interrupts it. This file is
+// ours.
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Table;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Profile;
+import x86::Init::Basic;
+import x86::Machine::Memory;
+import x86::Machine::Mmu;
+import x86::Machine::PageEntry;
+import x86::Machine::Processor;
+import x86::Machine::ReadAhead;
+import x86::Machine::Request;
+import x86::Machine::Tlb;
+import x86::Machine::Walk;
+import x86::State::GuestSpace;
+import x86::State::Mode;
+import x86::State::Paging;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Std::Fin::{ Fin };
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Thread::Ends;
+import x86::Thread::Machine::Ahead;
+import x86::Thread::Machine::Answers;
+import x86::Thread::Machine::Arith;
+import x86::Thread::Machine::Bytes;
+import x86::Thread::Machine::Drains;
+import x86::Thread::Machine::Early;
+import x86::Thread::Machine::Entries;
+import x86::Thread::Machine::Fetches;
+import x86::Thread::Machine::Foreign;
+import x86::Thread::Machine::Landing;
+import x86::Thread::Machine::Learned;
+import x86::Thread::Machine::Lists;
+import x86::Thread::Machine::Others;
+import x86::Thread::Machine::Own;
+import x86::Thread::Machine::Served;
+import x86::Thread::Machine::Shared;
+import x86::Thread::Machine::Translates;
+import x86::Thread::Machine::Walker;
+import x86::Thread::Machine::Walks;
+import x86::Thread::Machine::Words;
+import x86::Thread::Shows;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::Machine::Replies;
+import x86::State::Virt;
+import x86::State::Control;
+import x86::Thread::Machine::Idle;
+import x86::Thread::Machine::Turn;
+import x86::Base::Lts;
+import x86::Machine::Label;
+import x86::Machine::Machine;
+import x86::Machine::Platform;
+import x86::Machine::Timers;
+import x86::Machine::Shootdown;
+import x86::Thread::Machine::Around;
+import x86::Thread::Machine::Whole;
+import x86::Thread::Machine::Moment;
+import x86::Thread::Machine::Progress;
+import x86::Thread::Assumptions;
+import x86::State::Interrupt;
+import x86::Machine::Step;
+import x86::Machine::Fair;
+
+// Where the thread is at time `x`: on a processor, or away until the kernel gives it back.
+inductive Where(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), I, K: Views, x: Nat) {
+    amid(j: Home(n), rest: Prog<Regs>, runs: calm.runs(x) == Some(j), now: RunningTime(_, isa, cfg, own, run, I, K, x, j, rest)),
+    between(back: Back(_, isa, cfg, own, run, calm, I, x)),
+    gone(until: Nat, later: Lt(x, until), none: (w: Nat) → Le(x, w) → Lt(w, until) → calm.runs(w) == None, back: Back(_, isa, cfg, own, run, calm, I, until))
+}
+
+record Place(n: Nat, isa: Isa, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(isa, cfg)), calm: Undisturbed(_, isa, cfg, own, run), I, K: Views, t, x: Nat) {
+    from: Le(t, x),
+    safe: Safe(_, isa, cfg, own, run, calm, t, x),
+    at: Where(_, isa, cfg, own, run, calm, I, K, x)
+}
+
+namespace Undisturbed {
+    // The kernel's visit at `x` leaves the thread away at `x + 1`, or back already.
+    theorem arrives({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { I: Views }, K: Views, x, until: Nat, later: Lt(x, until), none: (w: Nat) → Lt(x, w) → Lt(w, until) → calm.runs(w) == None, back: Back(_, isa, cfg, own, run, calm, I, until)): Where(_, isa, cfg, own, run, calm, I, K, x + 1) {
+        match soon_or_later(x, until, later) {
+            Inl(soon) => Where::between(eq_subst_l(|x: Nat| Back(_, isa, cfg, own, run, calm, I, x), soon, back)),
+            Inr(later) => Where::gone(until, later, |w, from, before| none(w, past(from), before), back)
+        }
+    }
+
+    theorem nobody<B>({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { x: Nat }, { k: Home(n) }, none: calm.runs(x) == None, runs: calm.runs(x) == Some(k)): B { impossible_ft(chain(flip(same_image(|o: Option<Home(n)>| Option::isSome(o), none)), same_image(|o: Option<Home(n)>| Option::isSome(o), runs))) }
+
+    theorem travels_one({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), I, K: Views, leads: (j: Home(n)) → At::Leads(isa, cfg.cpu(j.processor), own, I, K), t, x: Nat, h: Place(_, isa, cfg, own, run, calm, I, K, t, x)): Or::<Place(_, isa, cfg, own, run, calm, I, K, t, x + 1), Reached(_, isa, cfg, own, run, calm, K, t)> {
+        match h.at {
+            amid(j, rest, runs, now) => {
+                have safe: Safe(_, isa, cfg, own, run, calm, t, x + 1) = safe_next(calm, t, x, h.safe, able(calm, x, j, runs, Running::runnable(now)));
+                match mid_step(calm, x, j, runs, now) {
+                    idle(now, idles) => Inl(Place(from = up_one(h.from), safe = safe, at = Where::amid(j, rest, calm.stays(x, j, runs, Label::goes_stays(Label::idles_goes(idles))), now))),
+                    replied(q1, k1, a1, asked, now, goes) => Inl(Place(from = up_one(h.from), safe = safe, at = Where::amid(j, k1(a1), calm.stays(x, j, runs, Label::goes_stays(goes)), now))),
+                    finished(now, ready', stays) => Inr(Reached(until = x + 1, from = up_one(h.from), safe = safe, back = Back(home = j, runs = calm.stays(x, j, runs, stays), at = now, ready = ready'))),
+                    away(w) => Inl(Place(from = up_one(h.from), safe = safe, at = arrives(calm, K, x, w.until, w.later, w.none, w.back)))
+                }
+            },
+            between(back) => {
+                let j = back.home;
+                have safe: Safe(_, isa, cfg, own, run, calm, t, x + 1) = safe_next(calm, t, x, h.safe, able(calm, x, j, back.runs, same_image(Status::runnable, back.ready)));
+                match first_step(calm, x, j, leads(j), back.runs, back.at, back.ready) {
+                    idle(now, ready', idles) => Inl(Place(from = up_one(h.from), safe = safe, at = Where::between(Back(home = j, runs = calm.stays(x, j, back.runs, Label::goes_stays(Label::idles_goes(idles))), at = now, ready = ready')))),
+                    begun(rest, now, goes) => Inl(Place(from = up_one(h.from), safe = safe, at = Where::amid(j, rest, calm.stays(x, j, back.runs, Label::goes_stays(goes)), now))),
+                    away(w) => Inl(Place(from = up_one(h.from), safe = safe, at = arrives(calm, K, x, w.until, w.later, w.none, w.back)))
+                }
+            },
+            gone(until, later, none, back) => {
+                have safe: Safe(_, isa, cfg, own, run, calm, t, x + 1) = safe_next(calm, t, x, h.safe, |k, runs| nobody(calm, none(x, le_refl(x), later), runs));
+                Inl(Place(from = up_one(h.from), safe = safe, at = arrives(calm, K, x, until, later, |w, after, before| none(w, le_of_lt(x, w, after), before), back)))
+            }
+        }
+    }
+
+    theorem travels({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), I, K: Views, leads: (j: Home(n)) → At::Leads(isa, cfg.cpu(j.processor), own, I, K), t, d, x, u: Nat, at: x + d == u, h: Place(_, isa, cfg, own, run, calm, I, K, t, x)): Or::<Place(_, isa, cfg, own, run, calm, I, K, t, u), Reached(_, isa, cfg, own, run, calm, K, t)> {
+        match d generalizing (x, at, h) {
+            Zero => Inl(eq_subst_r(|x: Nat| Place(_, isa, cfg, own, run, calm, I, K, t, x), no_later(at), h)),
+            Succ(d) => match travels_one(calm, I, K, leads, t, x, h) {
+                Inl(h) => travels(calm, I, K, leads, t, d, x + 1, u, chain(one_later(x, d), at), h),
+                Inr(done) => Inr(done)
+            }
+        }
+    }
+
+    // Once the kernel no longer interferes, the instruction completes.
+    theorem settles_down({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), I, K: Views, leads: (j: Home(n)) → At::Leads(isa, cfg.cpu(j.processor), own, I, K), t, u: Nat, settled: Settled(_, isa, cfg, own, run, calm, u), h: Place(_, isa, cfg, own, run, calm, I, K, t, u)): Reached(_, isa, cfg, own, run, calm, K, t) {
+        have still: Quiet(_, isa, cfg, own, run, calm, u, u) = |y, k, from, before, runs, completes| no_time(from, before);
+        match h.at {
+            amid(j, rest, runs, now) => finishes(calm, I, K, t, u, settled, j, rest)(u, Onward(from = h.from, after = le_refl(u), quiet = still, safe = h.safe, runs = runs), now),
+            between(back) => begins(calm, I, K, leads, t, u, settled, back.home, u, Onward(from = h.from, after = le_refl(u), quiet = still, safe = h.safe, runs = back.runs), back.at, back.ready),
+            gone(until, later, none, back) => {
+                have quiet: Quiet(_, isa, cfg, own, run, calm, u, until) = |y, k, from, before, runs, completes| nobody(calm, none(y, from, before), runs);
+                have safe: Safe(_, isa, cfg, own, run, calm, t, until) = |y, k, from, before, runs| match lt_or_ge(y, u) {
+                    Inl(sooner) => h.safe(y, k, from, sooner, runs),
+                    Inr(late) => nobody(calm, none(y, late, before), runs)
+                };
+                begins(calm, I, K, leads, t, u, settled, back.home, until, Onward(from = le_trans(t, u, until, h.from, le_of_lt(u, until, later)), after = le_of_lt(u, until, later), quiet = quiet, safe = safe, runs = back.runs), back.at, back.ready)
+            }
+        }
+    }
+
+    // One instruction, with every page fault and interrupt on the way.
+    theorem instruction({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), I, K: Views, leads: (j: Home(n)) → At::Leads(isa, cfg.cpu(j.processor), own, I, K), t: Nat, back: Back(_, isa, cfg, own, run, calm, I, t)): Reached(_, isa, cfg, own, run, calm, K, t) {
+        let w = calm.settles(t);
+        have start: Place(_, isa, cfg, own, run, calm, I, K, t, t) = Place(from = le_refl(t), safe = |y, k, from, before, runs| false_elim(no_time(from, before)), at = Where::between(back));
+        match travels(calm, I, K, leads, t, sub(w.fst, t), t, w.fst, gap(t, w.fst, w.snd.fst), start) {
+            Inl(h) => settles_down(calm, I, K, leads, t, w.fst, w.snd.snd, h),
+            Inr(done) => done
+        }
+    }
+
+    // Two stretches of a run in a row.
+    theorem in_turn({ n: Nat }, { isa: Isa }, { cfg: Config(n) }, { own: Rights }, { run: Lts::Run<_, _>(Step::machine(isa, cfg)) }, calm: Undisturbed(_, isa, cfg, own, run), { K, Q: Views }, { t: Nat }, h: Reached(_, isa, cfg, own, run, calm, K, t), g: Reached(_, isa, cfg, own, run, calm, Q, h.until)): Reached(_, isa, cfg, own, run, calm, Q, t) {
+        Reached(until = g.until, from = le_trans(t, h.until, g.until, h.from, g.from), safe = |y, k, from, before, runs| match lt_or_ge(y, h.until) {
+            Inl(sooner) => h.safe(y, k, from, sooner, runs),
+            Inr(late) => g.safe(y, k, late, before, runs)
+        }, back = g.back)
+    }
+}

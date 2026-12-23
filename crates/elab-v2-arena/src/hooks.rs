@@ -70,13 +70,15 @@ impl Module {
         let state = self.tactics.as_ref().unwrap();
         let mut deps = state.assumptions.borrow_mut();
         let new = &batch[deps.blocks()..];
-        if !deps.has_assumptions() && !new.iter().any(|d|
+        if !deps.has_assumptions() && !new.iter().any(|(_, d)|
             matches!(d, Checked::Term(t) if matches!(t.decl, Decl::Axiom(_)))) {
             deps.clean_prefix(batch.len(), self.count)?;
             return Ok(())
         }
-        let pending = self.reference_batch(deps.slots(), new)?;
-        deps.extend(&state.env, pending)?;
+        for (slot, d) in new {
+            deps.leave(*slot)?;
+            deps.extend(&state.env, vec![self.reference_input(d, self.arity(*slot))?])?;
+        }
         ensure(!deps.uses(proof), "producer proof must be axiom-free")
     }
 }
@@ -112,7 +114,7 @@ impl Host for Live<'_, '_> {
         let mut cached = state.live.borrow_mut();
         let slot = if state.pending.is_empty() { &mut *cached } else { &mut temporary };
         let lib = slot.get_or_insert_with(|| CompiledTacticLib::new(k1_arena::Arena::new(true)));
-        let db = lib.sync(m.count, |db, id| omega::replay(db, &m.entry(id)?))?;
+        let db = lib.sync(m.count, |db, id| m.mirror(db, id))?;
         for d in &state.pending { omega::replay(db, d)?; }
         let cp = db.checkpoint();
         let result = (|| {

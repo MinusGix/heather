@@ -3,8 +3,7 @@
 use std::{fs, path::{Path, PathBuf}, process::Command, thread};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-const IMPORTS: &str = "import std::core;\nimport std::core::loop;\nimport std::num::nat;\nimport std::data::bitvec::core;\nimport std::data::bitvec::order;\n\
-    import std::data::list::words;\nimport native::native;\nimport native::forms;\nimport native::examples::counting;\n";
+const IMPORTS: &str = "import std::word;\nimport native::native;\nimport native::forms;\n";
 
 fn binary() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
@@ -21,8 +20,8 @@ fn check_file(dir: &Path, name: &str, source: &str) -> (bool, String) {
 
 /// Check these sources, and give the output for each. The library is checked
 /// once, into a cache of their own, so that nothing comes from an older reader.
-fn check(sources: &[String]) -> Vec<(bool, String)> {
-    let dir = std::env::temp_dir().join(format!("heather-native-read-{}", std::process::id()));
+fn check(test: &str, sources: &[String]) -> Vec<(bool, String)> {
+    let dir = std::env::temp_dir().join(format!("heather-native-read-{}-{test}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let library = check_file(&dir, "library", "");
     let mut out = vec![];
@@ -51,6 +50,8 @@ const REFUSED: &[(&str, &str, &str)] = &[
     // Values that are not there at run time.
     ("fn f(n: Nat, x: BitVec(8)) → BitVec(8) {\n    match n {\n        Zero => x,\n        Succ(_) => BitVec::add(x, x)\n    }\n}", "arg1", "this is a match on a number, which no word holds"),
     ("fn f(xs: List<BitVec(8)>, i: Nat, h: i < len(xs)) → BitVec(8) { at(xs, i, h) }", "arg2", "no word holds this number"),
+    ("fn f(xs: List<u8>, i: Nat, h: i < len(xs)) → u8 { xs[i] }", "arg2", "no word holds this number"),
+    ("fn f(n: Nat, x: u8) → u8 {\n    let mut t = 0;\n    for i in n { t := t + x; }\n    t\n}", "arg1", "no word holds this number"),
     ("fn f(x: Option<BitVec(8)>) → BitVec(8) {\n    match x {\n        None => BitVec::zero(),\n        Some(y) => y\n    }\n}", "arg1", "A choice between constructors can't be passed or stored"),
     ("fn f(g: BitVec(8) → BitVec(8), x: BitVec(8)) → BitVec(8) { g(x) }", "arg1(arg2)", "the function that is called here isn't known"),
     // Buffers and words are read whole.
@@ -66,6 +67,18 @@ const GOALS: &[(&str, &str)] = &[
     ("fn f(x: BitVec(8)) → BitVec(8) { x }\nfn t → Native(f) { by read(f) }", "`read` takes no arguments"),
 ];
 
+/// Names that the compiler's own library has too.
+const OWN_NAMES: &str = "struct Left { push: u8 }
+fn left(x: u8) → u8 { x + 1 }
+fn before(x: Left, Tree: u8) → u8 { left(x.push) + Tree }
+fn before_native → Native(before) { by read }";
+
+#[test]
+fn the_names_of_the_compiler_are_free() {
+    let (ok, text) = check("names", &[OWN_NAMES.to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
 #[test]
 fn what_has_no_code_is_refused_with_the_expression_at_fault() {
     // Each problem, with the start of its message and the reason in it.
@@ -74,7 +87,7 @@ fn what_has_no_code_is_refused_with_the_expression_at_fault() {
     }).collect();
     cases.extend(GOALS.iter().map(|(goal, why)| (goal.to_string(), String::new(), *why)));
     let sources: Vec<_> = cases.iter().map(|c| c.0.clone()).collect();
-    let wrong: Vec<_> = cases.iter().zip(check(&sources))
+    let wrong: Vec<_> = cases.iter().zip(check("refused", &sources))
         .filter(|((_, start, why), (ok, text))| *ok || !text.contains(start) || !text.contains(why))
         .map(|((source, start, why), (_, text))| format!("{source}\nexpected `{start}` … `{why}` in\n{text}")).collect();
     assert!(wrong.is_empty(), "{} of {}:\n\n{}", wrong.len(), cases.len(), wrong.join("\n\n"));

@@ -1,0 +1,213 @@
+// The model updates an operand in memory as `Act` says, though it may locate it twice and may save the
+// new flags before a page fault. This file is ours.
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::Choice::{ Choice };
+import x86::Config::Config;
+import x86::Init::Basic;
+import x86::Insn::ReadWrite;
+import x86::Machine::Prog;
+import x86::Machine::Memory;
+import x86::Sem::Access;
+import x86::Sem::Fault;
+import x86::Sem::Physical;
+import x86::Sem::Registers;
+import x86::Sem::Segmentation;
+import x86::Sem::Sem;
+import x86::State::Control;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::State::Virt;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::Operand;
+import x86::Thread::Act;
+import x86::Thread::Ends::{ Ends, Refused, Views };
+import x86::Thread::Follows;
+import x86::Thread::LoadStore;
+import x86::Thread::Locate;
+import x86::Thread::Low;
+import x86::Thread::Machine::Lists;
+import x86::Thread::Memory;
+import x86::Thread::Operands;
+import x86::Thread::Pieces;
+import x86::Thread::Quiet;
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+theorem gpr_view(x: Option<Bits(64)>, v: View): (Act::gprOf(x, v)).view == v {
+    match x {
+        Some(_) => Refl(),
+        None => Refl()
+    }
+}
+
+// Computing an address changes nothing.
+theorem origin_view(o: AddrOrigin, v: View): (Act::origin(o)(v)).view == v {
+    match o {
+        rip => Refl(),
+        regs(None, None) => Refl(),
+        regs(Some(b), None) => gpr_view(Gprs::get(v.gpr, b), v),
+        regs(None, Some(i)) => gpr_view(Gprs::get(v.gpr, i.reg), v),
+        regs(Some(b), Some(i)) => {
+            let w = (Act::gpr(b)(v)).view;
+            chain(gpr_view(Gprs::get(w.gpr, i.reg), w), gpr_view(Gprs::get(v.gpr, b), v))
+        }
+    }
+}
+
+theorem offset_view_at(seg: Seg, o: AddrOrigin, disp: Bits(64), size: Size16Up, v: View): (Act::offset(Address(seg = seg, origin = o, disp = disp, addressSize = size))(v)).view == v {
+    match size {
+        b64 => origin_view(o, v),
+        b16 => Refl(),
+        b32 => Refl()
+    }
+}
+
+theorem address_view_of(flat: Bool, a: Address, v: View): (Act::addressOf(flat, a)(v)).view == v {
+    match flat {
+        true => offset_view_at(a.seg, a.origin, a.disp, a.addressSize, v),
+        false => Refl()
+    }
+}
+
+theorem address_view(a: Address, v: View): (Act::address(a)(v)).view == v { address_view_of(Act::flat(a.seg), a, v) }
+
+namespace Act {
+    // What `update` does to an operand in memory.
+    fn updateMem(sz: Size, a: Address, f: Bits(Size::bits(sz)) → Bits(Size::bits(sz))) → Act(Bits(Size::bits(sz))) { bind(address(a), |la| bind(load(sz, la), |old| bind(store(sz, la, f(old)), |_| pure(old)))) }
+
+    // Store at an operand's address, which is `la`.
+    fn storeBack(sz: Size, a: Address, la: Linear, x, old: Bits(Size::bits(sz))) → Act(Bits(Size::bits(sz))) { bind(address(a), |_| bind(store(sz, la, x), |_| pure(old))) }
+}
+
+namespace Follows {
+    // The second half of an update: the operand may be located again, and is the same.
+    theorem store_back(cx: Running, sz: Size, a: Address, v: View, la: Linear, here: la == (Act::address(a)(v)).value, x, old: Bits(Size::bits(sz))): From(cx, false, true, v, Sem::bind(Sem::shows(Choice::rmwTranslatesTwice), |b| Sem::bind(if b { ReadWrite::locateMem(a, Size::bytes(sz), AccessKind::write) } else { Sem::pure(List::map(Frames::place(cx.frames), Linear::span(la, Size::bytes(sz)))) }, |target| Sem::bind(Access::store(target, x), |_| Sem::pure(old)))), |_| Act::storeBack(sz, a, la, x, old)) {
+        let n = Size::bytes(sz);
+        let loc = List::map(Frames::place(cx.frames), Linear::span(la, n));
+        let put = |la: Linear| Act::bind(Act::store(sz, la, x), |_| Act::pure(old));
+        let code = |target: Loc| Sem::bind(Access::store(target, x), |_| Sem::pure(old));
+        have store: (la: Linear) → Follows(cx, false, true, code(List::map(Frames::place(cx.frames), Linear::span(la, n))), |_| put(la)) = |la| then(cx := cx, a := false, b := true, c := true, Access::store(List::map(Frames::place(cx.frames), Linear::span(la, n)), x), |_| Sem::pure(old), Act::store(sz, la, x), |_, _| Act::pure(old), stored(cx, b := false, sz, la, x), |_| pure(cx := cx, b := true, old));
+        have again: From(cx, false, true, v, Sem::bind(ReadWrite::locateMem(a, n, AccessKind::write), code), |_| Act::storeBack(sz, a, la, x, old)) = {
+            let long = Act::bind(Act::address(a), |la'| Act::bind(Act::find(cx.frames, AccessKind::write, la', n), |_| put(la)));
+            covered_from(cx := cx, a := false, b := true, v, Sem::bind(ReadWrite::locateMem(a, n, AccessKind::write), code), |_| long, |_| Act::storeBack(sz, a, la, x, old), |_| covers(long(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), Refl(), |met| eq_subst_r(|at: Linear| Meets(cx.own, append((Act::address(a)(v)).needs, [Need::writes(at, n), Need::writes(la, n)])), here, twice((Act::address(a)(v)).needs, Need::writes(la, n), met))), at_operand_from(cx := cx, c := true, v, a, sz, AccessKind::write, code, |_| put(la), |la', e| eq_subst_r(|at: Linear| From(cx, false, true, (Act::address(a)(v)).view, code(List::map(Frames::place(cx.frames), Linear::span(at, n))), |_| put(la)), chain(here, flip(e)), store(la)((Act::address(a)(v)).view))))
+        };
+        have once: From(cx, false, true, v, code(loc), |_| Act::storeBack(sz, a, la, x, old)) = covered_from(cx := cx, a := false, b := true, v, code(loc), |_| put(la), |_| Act::storeBack(sz, a, la, x, old), |_| covers(put(la)(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), map_eq(|w: View| (put(la)(w)).view, _, _, flip(address_view(a, v))), |met| each_append((Act::address(a)(v)).needs, _, met).snd), store(la)(v));
+        shown(cx := cx, a := false, b := true, Choice::rmwTranslatesTwice, |b| Sem::bind(if b { ReadWrite::locateMem(a, n, AccessKind::write) } else { Sem::pure(loc) }, code), |_| Act::storeBack(sz, a, la, x, old), v, |b| match b {
+            true => again,
+            false => once
+        })
+    }
+
+    theorem whole_bytes(sz: Size): Size::bytes(sz) == Size::bits(sz) / 8 {
+        match sz {
+            _ => Refl()
+        }
+    }
+
+    // `loadThenStore`, with the number of bytes written apart.
+    fn loadThenStoreAt(bytes, n: Nat, a: Address, f: Bits(n) → Bits(n)) → Sem(Bits(n)) {
+        let loc <- ReadWrite::locateMem(a, bytes, AccessKind::write);
+        let old <- Access::load(n, loc);
+        let target <- if (<- Sem::shows(Choice::rmwTranslatesTwice)) { ReadWrite::locateMem(a, bytes, AccessKind::write) } else { Sem::pure(loc) };
+        <- Access::store(target, f(old));
+        Sem::pure(old)
+    }
+
+    theorem again_needs({ own: Rights }, xs, ys: List<Need>, r, w: Need, e: ys == xs, h: Meets(own, append(xs, [r, w]))): Meets(own, append(xs, append([w], append([r], append(ys, [w]))))) {
+        let s = each_append(xs, [r, w], h);
+        have again: Each(Need::Met(own), append(ys, [w])) = each_join(ys, [w], eq_subst_r(|zs: List<Need>| Each(Need::Met(own), zs), flip(e), s.fst), s.snd.snd);
+        each_join(xs, append([w], append([r], append(ys, [w]))), s.fst, MkPair(s.snd.snd.fst, MkPair(s.snd.fst, again)))
+    }
+
+    theorem update_mem(cx: Running, sz: Size, a: Address, f: Bits(Size::bits(sz)) → Bits(Size::bits(sz))): Follows(cx, false, true, ReadWrite::loadThenStore(a, f), |_| Act::updateMem(sz, a, f)) {
+        let n = Size::bytes(sz);
+        let bits = Size::bits(sz);
+        let place = Frames::place(cx.frames);
+        let write = |loc: Loc, old: Bits(bits)| Sem::bind(Sem::shows(Choice::rmwTranslatesTwice), |b| Sem::bind(if b { ReadWrite::locateMem(a, n, AccessKind::write) } else { Sem::pure(loc) }, |target| Sem::bind(Access::store(target, f(old)), |_| Sem::pure(old))));
+        let body = |loc: Loc| Sem::bind(Access::load(bits, loc), write(loc));
+        let does = |la: Linear| Act::bind(Act::load(sz, la), |old| Act::storeBack(sz, a, la, f(old), old));
+        let long = Act::bind(Act::address(a), |la| Act::bind(Act::find(cx.frames, AccessKind::write, la, n), |_| does(la)));
+        have split: Follows(cx, false, true, loadThenStoreAt(n, bits, a, f), |_| Act::updateMem(sz, a, f)) = |v| {
+            let v' = (Act::address(a)(v)).view;
+            let at = (Act::address(a)(v)).value;
+            have same: v' == v = address_view(a, v);
+            covered_from(cx := cx, a := false, b := true, v, loadThenStoreAt(n, bits, a, f), |_| long, |_| Act::updateMem(sz, a, f), |_| covers(long(v), Act::updateMem(sz, a, f)(v), Refl(), map_eq(|w: View| (Act::store(sz, at, f(Bytewise::word(v'.mem, bits, n, at)))(w)).view, _, _, address_view(a, v')), |met| again_needs((Act::address(a)(v)).needs, (Act::address(a)(v')).needs, Need::reads(at, n), Need::writes(at, n), map_eq(|w: View| (Act::address(a)(w)).needs, _, _, same), met)), at_operand_from(cx := cx, c := true, v, a, sz, AccessKind::write, body, does, |la, here| {
+                have again: la == (Act::address(a)(v')).value = chain(here, map_eq(|w: View| (Act::address(a)(w)).value, _, _, flip(same)));
+                let loc = List::map(place, Linear::span(la, n));
+                then_from(cx := cx, a := false, b := false, c := true, Access::load(bits, loc), write(loc), Act::load(sz, la), |old, _| Act::storeBack(sz, a, la, f(old), old), v', loaded(cx, sz, la)(v'), |old, _| store_back(cx, sz, a, v', la, again, f(old), old))
+            }))
+        };
+        eq_subst_r(|k: Nat| Follows(cx, false, true, loadThenStoreAt(k, bits, a, f), |_| Act::updateMem(sz, a, f)), whole_bytes(sz), split)
+    }
+
+    // Whether an operand can be written, without writing it.
+    fn writable(sz: Size, a: Address) → Act(Unit) { Act::bind(Act::address(a), |la| Act::need(Need::writes(la, Size::bytes(sz)))) }
+
+    theorem locate_void(cx: Running, sz: Size, a: Address): Follows(cx, false, false, Sem::void(ReadWrite::locateMem(a, Size::bytes(sz), AccessKind::write)), |_| writable(sz, a)) { at_operand(cx := cx, c := false, a, sz, AccessKind::write, |_| Sem::pure(()), |_| Act::pure(()), |_| pure(cx := cx, b := false, ())) }
+
+    // The views from which the instruction may start again include those with the new flags.
+    fn Persists(cx: Running, f: Flags) → Sort { (w: View) → cx.again(w) → cx.again(w with { flags = f }) }
+
+    theorem rebuilt<α>({ cx: Running }, { c: Bool }, { o: Outcome<α> }, x: Pair<α, Regs>, { s: Regs }, { m: Bytewise }, g: Good<_>(cx, c, o, x, s, m)): Good<_>(cx, c, o, MkPair(x.fst, x.snd), s, m) {
+        match x generalizing (g) {
+            MkPair(a, r) => g
+        }
+    }
+
+    theorem ends_at(K: Views, start, r: Regs, m: Bytewise, view: View, paging: Regs::paging(r) == Regs::paging(start), regs: View::Registers(view, r), mem: (la: Linear) → m(la) == view.mem(la), post: K(view)): Ends(K, start, r, m) { Ends(view = view, paging = paging, regs = regs, mem = mem, post = post) }
+
+    // A fault after which new flags are saved.
+    theorem fault_with_flags(cx: Running, v: View, flags: Sem(Unit), g: Undefined → Flags → Flags, h: Follows(cx, false, false, flags, |u| Act::setFlags(g(u))), keeps: (u: Undefined) → Persists(cx, g(u, v.flags)), p: Regs, w: Working(cx, v, p), s: Regs, m: Bytewise, { done: Pair<Unit, Regs> → Regs → Bytewise → Sort }, e: Exception, refused: Refused(cx.own, cx.again, cx.env.start, e, s, m)): Prog::Runs(cx.own, Frames::place(cx.frames), done, |e, s, m| Refused(cx.own, cx.again, cx.env.start, e, s, m), Sem::bind(Sem::bind(flags, |_| ReadWrite::persistFlags), |_| Sem::raise(α := Unit, e))(cx.env, p), s, m) {
+        let place = Frames::place(cx.frames);
+        let bad = |e: Exception, s: Regs, m: Bytewise| Refused(cx.own, cx.again, cx.env.start, e, s, m);
+        let back = |x: Pair<Unit, Regs>| Sem::raise(α := Unit, e)(cx.env, x.snd);
+        let keep = |x: Pair<Unit, Regs>| ReadWrite::persistFlags(cx.env, x.snd);
+        have saved: (x: Pair<Unit, Regs>, s': Regs, m': Bytewise) → Sigma(|u: Undefined| Good<_>(cx, false, Act::setFlags(g(u))(v with { mem = m }), x, s', m')) → Prog::Runs(cx.own, place, |x, s, m| Prog::Runs(cx.own, place, done, bad, back(x), s, m), bad, keep(x), s', m') = |x, s', m', k| {
+            let c = k.snd.clean(Refl());
+            let f = x.snd.flags;
+            have now: g(k.fst, v.flags) == f = flip(k.snd.regs.regs.flags);
+            have post: cx.again(c.view with { flags = f }) = eq_subst_r(|f: Flags| cx.again(c.view with { flags = f }), now, keeps(k.fst, c.view, c.post));
+            have regs: View::Registers(c.view with { flags = f }, s' with { flags = f }) = registers_at(c.view with { flags = f }, s' with { flags = f }, user_at(s' with { flags = f }, map_eq(|q: Regs| q with { flags = f }, s', Regs::asUser(s'), c.regs.user.switches), c.regs.user.host), c.regs.gpr, Refl(), c.regs.rip, c.regs.kept);
+            have again: Ends(cx.again, cx.env.start, s' with { flags = f }, m') = ends_at(cx.again, cx.env.start, s' with { flags = f }, m', c.view with { flags = f }, c.paging, regs, c.mem, post);
+            MkPair(Refl(), Refused(la = refused.la, kind = refused.kind, cause = refused.cause, what = refused.what, may = refused.may, again = again))
+        };
+        have clean: false == false → Clean(cx, s, m) = |_| refused.again;
+        have first: Prog::Runs(cx.own, place, |x, s, m| Prog::Runs(cx.own, place, |x, s, m| Prog::Runs(cx.own, place, done, bad, back(x), s, m), bad, keep(x), s, m), bad, flags(cx.env, p), s, m) = Prog::runs_mono(own := cx.own, saved, |e, s', m', k| k, flags(cx.env, p), s, m, h(v with { mem = m }, p, s, m, working_mem(cx, v, p, w, m), |_| Refl(), clean, |_| ()));
+        Prog::runs_bind(back, Prog::bind(flags(cx.env, p), keep), s, m, Prog::runs_bind(keep, flags(cx.env, p), s, m, first))
+    }
+
+    theorem fault_late(cx: Running, sz: Size, a: Address, v: View, flags: Sem(Unit), g: Undefined → Flags → Flags, h: Follows(cx, false, false, flags, |u| Act::setFlags(g(u))), keeps: (u: Undefined) → Persists(cx, g(u, v.flags))): From(cx, false, false, v, ReadWrite::faultLate(a, Size::bytes(sz), AccessKind::write, Sem::bind(flags, |_| ReadWrite::persistFlags)), |_| writable(sz, a)) {
+        |p, s, m, w, same, clean, met| {
+            let look = Sem::void(ReadWrite::locateMem(a, Size::bytes(sz), AccessKind::write));
+            let place = Frames::place(cx.frames);
+            let bad = |e: Exception, s: Regs, m: Bytewise| Refused(cx.own, cx.again, cx.env.start, e, s, m);
+            let Done = |x: Pair<Unit, Regs>, s: Regs, m: Bytewise| Sigma(|u: Undefined| Good<_>(cx, false, writable(sz, a)(v), x, s, m));
+            let first = Sem::bind(flags, |_| ReadWrite::persistFlags);
+            let handle = |x: Pair<Sum<Exception, Pair<Unit, Regs>>, Regs>| (match x.fst {
+                inl(e) => Sem::bind(first, |_| Sem::raise(α := Unit, e)),
+                inr(y) => Sem::bind(Sem::modifyRegs(|_| y.snd), |_| Sem::pure(y.fst))
+            })(cx.env, x.snd);
+            let pack = |x: Pair<Unit, Regs>| Prog::ret(MkPair(MkPair(x.fst, x.snd), x.snd));
+            let drop = |x: Pair<Pair<Unit, Regs>, Regs>| Prog::ret(x.fst);
+            let mark = |x: Sum<Exception, Pair<Unit, Regs>>| Prog::ret(MkPair(x, p));
+            let tree = look(cx.env, p);
+            have looked: Prog::Runs(cx.own, place, |x, s, m| Prog::Runs(cx.own, place, Done, bad, handle(MkPair(Sum::inr(x), p)), s, m), |e, s, m| Prog::Runs(cx.own, place, Done, bad, handle(MkPair(Sum::inl(e), p)), s, m), tree, s, m) = Prog::runs_mono(own := cx.own, |x, s', m', k| (k.fst, rebuilt(x, k.snd)), |e, s', m', k| fault_with_flags(cx, v, flags, g, h, keeps, p, w, s', m', done := Done, e, k), tree, s, m, locate_void(cx, sz, a)(v, p, s, m, w, same, clean, met));
+            let next = |x: Pair<Sum<Exception, Pair<Unit, Regs>>, Regs>, s: Regs, m: Bytewise| Prog::Runs(cx.own, place, Done, bad, handle(x), s, m);
+            let caught = |x: Sum<Exception, Pair<Unit, Regs>>, s: Regs, m: Bytewise| Prog::Runs(cx.own, place, next, bad, mark(x), s, m);
+            let inner = Prog::bind(tree, pack);
+            have packed: Prog::Runs(cx.own, place, |x, s, m| caught(Sum::inr(x), s, m), |e, s, m| caught(Sum::inl(e), s, m), Prog::bind(inner, drop), s, m) = Prog::runs_bind(drop, inner, s, m, Prog::runs_bind(pack, tree, s, m, looked));
+            Prog::runs_bind(handle, Prog::bind(Prog::attempt(Prog::bind(inner, drop)), mark), s, m, Prog::runs_bind(mark, Prog::attempt(Prog::bind(inner, drop)), s, m, Prog::runs_attempt(own := cx.own, place := place, done := caught, fault := bad, Prog::bind(inner, drop), s, m, packed)))
+        }
+    }
+}

@@ -1,0 +1,282 @@
+// Reading ahead of a page walk, and answering the thread's requests meanwhile, keeps then' was read right.
+// This file is ours.
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Table;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Profile;
+import x86::Init::Basic;
+import x86::Machine::Memory;
+import x86::Machine::Mmu;
+import x86::Machine::PageEntry;
+import x86::Machine::ReadAhead;
+import x86::Machine::Request;
+import x86::Machine::Tlb;
+import x86::Machine::Walk;
+import x86::State::GuestSpace;
+import x86::State::Mode;
+import x86::State::Paging;
+import x86::State::Translation;
+import x86::Std::BitVec;
+import x86::Std::Fin::{ Fin };
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Thread::Machine::Arith;
+import x86::Thread::Machine::Bytes;
+import x86::Thread::Machine::Drains;
+import x86::Thread::Machine::Early;
+import x86::Thread::Machine::Entries;
+import x86::Thread::Machine::Fetches;
+import x86::Thread::Machine::Foreign;
+import x86::Thread::Machine::Landing;
+import x86::Thread::Machine::Learned;
+import x86::Thread::Machine::Lists;
+import x86::Thread::Machine::Others;
+import x86::Thread::Machine::Own;
+import x86::Thread::Machine::Served;
+import x86::Thread::Machine::Shared;
+import x86::Thread::Machine::Translates;
+import x86::Thread::Machine::Walker;
+import x86::Thread::Machine::Walks;
+import x86::Thread::Machine::Words;
+import x86::Thread::Shows;
+import x86::Thread::Tree;
+import x86::Thread::View;
+
+namespace Contents {
+    theorem held(m: PAddr → Byte, bytes: Bytes, h: List::all(bytes, |x| beq(m(x.fst), x.snd)) == true, a: PAddr, b: Byte, at: Member<_>(MkPair(a, b), bytes)): m(a) == b { same_word(Member::of_all(|x: Pair<PAddr, Byte>| beq(m(x.fst), x.snd), bytes, h, at)) }
+}
+
+namespace Tlb {
+    // The entries on the path of an access are entries of the tables.
+    theorem entry_event({ cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames }, { t: Tables }, { tlb: Tlb }, mapped: Mapped(cpu, isRam, own, r, f, t), on: r.cr0.pg == true, h: Cached(cpu, r, t, tlb), la: Linear, a: PAddr, level: PageLevel, held: Member<_>(MkPair(a, level), Tlb::entries(tlb, r, la)), e: PageEntry): WalkEvent(t, Tlb::read(false, List::range'(a, PageLevel::entryBytes(level)), e)) {
+        let k = Member::of_filterMap(|w: Walk| match w.result {
+            table(table) => Some(MkPair(Walk::entryAddress(w, table, la), w.level)),
+            _ => None
+        }, Tlb::lookup(tlb, r, la), held);
+        let u = Cached::usable(h, on, k.from, la, k.held);
+        have by_result: (x: WalkResult) → k.from.result == x → (match x {
+            table(table) => Some(MkPair(Walk::entryAddress(k.from, table, la), k.from.level)),
+            _ => None
+        }) == Some(MkPair(a, level)) → WalkEvent(t, Tlb::read(false, List::range'(a, PageLevel::entryBytes(level)), e)) = |x, reached, is| match x generalizing (reached, is) {
+            table(table) => {
+                have same: MkPair(Walk::entryAddress(k.from, table, la), k.from.level) == MkPair(a, level) = Holding::some_same(is);
+                eq_subst_r(|z: Pair<PAddr, PageLevel>| WalkEvent(t, Tlb::read(false, List::range'(z.fst, PageLevel::entryBytes(z.snd)), e)), same, Below::read_event(k.from, table, la, Mapped::below(mapped, k.from, table, la, u, reached), false, e))
+            },
+            page(_) => impossible_ft(eq_subst_r(|o: Option<Pair<PAddr, PageLevel>>| false == Option::isSome(o), is, Refl())),
+            failed(_) => impossible_ft(eq_subst_r(|o: Option<Pair<PAddr, PageLevel>>| false == Option::isSome(o), is, Refl()))
+        };
+        by_result(k.from.result, Refl(), k.is)
+    }
+}
+
+namespace EarlyRight {
+    // No mark is at a byte of the thread, so none is taken back there.
+    theorem unmarked({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x), missed: Nat, la: Linear, owned: Rights::Owned(own, la), a: PAddr, at: Frames::place(f, la) == a, b: Byte): List::foldl(|b, z| if beq(b, z.new) { z.old } else { b }, b, List::filter(|z| beq(z.addr, a), List::take(missed, x.marked))) == b {
+        have none: List::filter(|z| beq(z.addr, a), List::take(missed, x.marked)) == Nil = List::filter_none(|z: ByteUpdate| beq(z.addr, a), List::take(missed, x.marked), |z, held| match Bool::decide(beq(z.addr, a)) {
+            Inr(other) => other,
+            Inl(same) => false_elim(h.marks(z, la, Holding::in_take(missed, x.marked, held), owned, chain(at, flip(same_nat(z.addr, a, same)))))
+        });
+        eq_subst_l(|zs: List<ByteUpdate>| List::foldl(|b, z| if beq(b, z.new) { z.old } else { b }, b, zs) == b, none, Refl())
+    }
+
+    theorem unmark_right({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x), missed: Nat, code: Bool, bytes: Bytes, right: RightRead(own, f, mem, code, bytes)): RightRead(own, f, mem, code, Bytes::unmark(bytes, List::take(missed, x.marked))) {
+        let g = |y: Pair<PAddr, Byte>| MkPair(y.fst, List::foldl(|b, z| if beq(b, z.new) { z.old } else { b }, y.snd, List::filter(|z| beq(z.addr, y.fst), List::take(missed, x.marked))));
+        RightRead(data = |data, a, b, la, held, may, at| {
+            let w = Member::of_map(g, bytes, held);
+            have there: a == w.from.fst = same_image(|z: Pair<PAddr, Byte>| z.fst, w.is);
+            have then': b == (g(w.from)).snd = same_image(|z: Pair<PAddr, Byte>| z.snd, w.is);
+            chain(then', chain(unmarked(h, missed, la, Inl(may), w.from.fst, chain(at, there), w.from.snd), right.data(data, w.from.fst, w.from.snd, la, eq_subst_l(|z: Pair<PAddr, Byte>| Member<_>(z, bytes), pair_parts(w.from), w.held), may, chain(at, there))))
+        }, code = |code, a, b, la, c, held, is, at| {
+            let w = Member::of_map(g, bytes, held);
+            have there: a == w.from.fst = same_image(|z: Pair<PAddr, Byte>| z.fst, w.is);
+            have then': b == (g(w.from)).snd = same_image(|z: Pair<PAddr, Byte>| z.snd, w.is);
+            chain(then', chain(unmarked(h, missed, la, Inr((c, is)), w.from.fst, chain(at, there), w.from.snd), right.code(code, w.from.fst, w.from.snd, la, c, eq_subst_l(|z: Pair<PAddr, Byte>| Member<_>(z, bytes), pair_parts(w.from), w.held), is, chain(at, there))))
+        })
+    }
+
+    // Bytes that memory just served.
+    theorem fresh({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, h: Holding(_, own, f, t, j, m, mem), kind: Bool, bytes: Bytes, learned: Learned(_, own, f, t, j, m, mem, Bytes::read(bytes, kind), m')): RightRead(own, f, mem, kind, bytes) {
+        match kind generalizing (learned) {
+            true => {
+                have right: RightCode(own, f, List::reverse(bytes)) = learned.right(List::reverse(bytes), Refl(), Refl());
+                RightRead(data = |no| impossible_tf(no), code = |_, a, b, la, c, held, is, at| right(a, b, la, c, List::reverse_member(bytes, held), is, at))
+            },
+            false => RightRead(data = |_, a, b, la, held, may, at| {
+                have seen: Table::get(Memory::view(m, Agent::processor(j)), a) == b = Contents::held(Table::get(Memory::view(m, Agent::processor(j))), bytes, learned.snd, a, b, held);
+                chain(flip(seen), eq_subst_r(|a: PAddr| Table::get(Memory::view(m, Agent::processor(j)), a) == mem(la), at, h.data(la, may)))
+            }, code = |no| impossible_ft(no))
+        }
+    }
+
+    theorem pushed({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x), y: EarlyRead, missed: Nat, right: RightRead(own, f, mem, y.code, y.bytes)): EarlyRight(own, f, mem, ReadAhead::push(x, y, missed)) {
+        let y' = y with { bytes = Bytes::unmark(y.bytes, List::take(missed, x.marked)) };
+        of_reads(ReadAhead::push(x, y, missed), h.marks, |z, held| match Member::split(x.reads, [y'], held) {
+            Inl(old) => read(h, z, old),
+            Inr(new') => match Member::cases(new') {
+                Inl(is) => eq_subst_l(|z: EarlyRead| RightRead(own, f, mem, z.code, z.bytes), is, unmark_right(h, missed, y.code, y.bytes, right)),
+                Inr(no) => Member::none(no)
+            }
+        })
+    }
+
+    // The same bytes, whatever else changes about each read.
+    theorem remapped({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x), g: EarlyRead → EarlyRead, same: (y: EarlyRead) → Pair<(g(y)).code == y.code, (g(y)).bytes == y.bytes>): EarlyRight(own, f, mem, x with { reads = List::map(g, x.reads) }) {
+        of_reads(x with { reads = List::map(g, x.reads) }, h.marks, |z, held| {
+            let w = Member::of_map(g, x.reads, held);
+            eq_subst_l(|z: EarlyRead| RightRead(own, f, mem, z.code, z.bytes), w.is, eq_subst_l(|code: Bool| RightRead(own, f, mem, code, (g(w.from)).bytes), (same(w.from)).fst, eq_subst_l(|bytes: Bytes| RightRead(own, f, mem, w.from.code, bytes), (same(w.from)).snd, read(h, w.from, w.held))))
+        })
+    }
+
+    theorem unread({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x)): EarlyRight(own, f, mem, ReadAhead::unread(x)) { of_reads(ReadAhead::unread(x), h.marks, |z, held| Member::none(held)) }
+
+    theorem in_rest<A>({ z: A }, xs: List<A>, held: Member<_>(z, List::drop(1, xs))): Member<_>(z, xs) {
+        match xs generalizing (held) {
+            Nil => held,
+            Cons(x, rest) => Member::tail(x, rest, held)
+        }
+    }
+
+    theorem popped({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x)): EarlyRight(own, f, mem, ReadAhead::pop(x)) { of_reads(ReadAhead::pop(x), h.marks, |z, held| read(h, z, in_rest(x.reads, held))) }
+
+    theorem wrote({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x), loc: Loc): EarlyRight(own, f, mem, ReadAhead::wrote(x, loc)) { of_reads(ReadAhead::wrote(x, loc), |z, la, held, owned, at| h.marks(z, la, Member::of_filter(|y: ByteUpdate| ! List::contains(loc, y.addr), x.marked, held).fst, owned, at), |z, held| read(h, z, held)) }
+
+    // The thread's store changes then' was read before it, as it changes memory.
+    theorem forwarded({ own: Rights }, { f: Frames }, { t: Tables }, { mem: Bytewise }, { x: ReadAhead }, placed: Placed(own, f, t), h: EarlyRight(own, f, mem, x), s: Stored, may: Each(|x| own.writes(x.fst) == true, s)): EarlyRight(own, f, Stored::after(s, mem), ReadAhead::wrote(x, Bytes::loc(Stored::at(Frames::place(f), s))) with { reads = List::map(|y| EarlyRead::forward(y, Stored::at(Frames::place(f), s)), x.reads) }) {
+        let bytes = Stored::at(Frames::place(f), s);
+        let g = |y: Pair<PAddr, Byte>| MkPair(y.fst, Address::byteAfter(y.fst, y.snd, bytes));
+        of_reads(ReadAhead::wrote(x, Bytes::loc(bytes)) with { reads = List::map(|y| EarlyRead::forward(y, bytes), x.reads) }, (wrote(h, Bytes::loc(bytes))).marks, |z, held| {
+            let w = Member::of_map(|y: EarlyRead| EarlyRead::forward(y, bytes), x.reads, held);
+            let was = read(h, w.from, w.held);
+            have now: RightRead(own, f, Stored::after(s, mem), w.from.code, List::map(g, w.from.bytes)) = RightRead(data = |data, a, b, la, held, may', at| {
+                let v = Member::of_map(g, w.from.bytes, held);
+                have there: a == v.from.fst = same_image(|z: Pair<PAddr, Byte>| z.fst, v.is);
+                have then': b == Address::byteAfter(v.from.fst, v.from.snd, bytes) = same_image(|z: Pair<PAddr, Byte>| z.snd, v.is);
+                have old: v.from.snd == mem(la) = was.data(data, v.from.fst, v.from.snd, la, eq_subst_l(|z: Pair<PAddr, Byte>| Member<_>(z, w.from.bytes), pair_parts(v.from), v.held), may', chain(at, there));
+                have here: Address::byteAfter(v.from.fst, v.from.snd, bytes) == Address::byteAfter(Frames::place(f, la), v.from.snd, bytes) = same_image(|a: PAddr| Address::byteAfter(a, v.from.snd, bytes), flip(chain(at, there)));
+                chain(then', chain(here, chain(Placed::stored(placed, la, Inl(may'), s, v.from.snd, may), Holding::after_same(s, mem, la, v.from.snd, old))))
+            }, code = |code, a, b, la, c, held, is, at| {
+                let v = Member::of_map(g, w.from.bytes, held);
+                have there: a == v.from.fst = same_image(|z: Pair<PAddr, Byte>| z.fst, v.is);
+                have then': b == Address::byteAfter(v.from.fst, v.from.snd, bytes) = same_image(|z: Pair<PAddr, Byte>| z.snd, v.is);
+                have old: v.from.snd == c = was.code(code, v.from.fst, v.from.snd, la, c, eq_subst_l(|z: Pair<PAddr, Byte>| Member<_>(z, w.from.bytes), pair_parts(v.from), v.held), is, chain(at, there));
+                have here: Address::byteAfter(v.from.fst, v.from.snd, bytes) == Address::byteAfter(Frames::place(f, la), v.from.snd, bytes) = same_image(|a: PAddr| Address::byteAfter(a, v.from.snd, bytes), flip(chain(at, there)));
+                chain(then', chain(here, chain(Holding::code_stays(placed, la, c, is, s, v.from.snd, may), old)))
+            });
+            eq_subst_l(|z: EarlyRead| RightRead(own, f, Stored::after(s, mem), z.code, z.bytes), w.is, now)
+        })
+    }
+
+    // Whatever was read ahead, if anything, is right.
+    fn All(own: Rights, f: Frames, mem: Bytewise, o: Option<ReadAhead>) → Sort { (x: ReadAhead) → o == Some(x) → EarlyRight(own, f, mem, x) }
+
+    theorem none(own: Rights, f: Frames, mem: Bytewise): All(own, f, mem, None) { |x, is| impossible_ft(eq_subst_r(|o: Option<ReadAhead>| false == Option::isSome(o), is, Refl())) }
+
+    theorem some({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x)): All(own, f, mem, Some(x)) { |y, is| eq_subst_r(EarlyRight(own, f, mem), Holding::some_same(is), h) }
+}
+
+fn Req::stores(q: Req) → Bool {
+    match q {
+        store(_, _) => true,
+        _ => false
+    }
+}
+
+namespace EarlyRight {
+    // An answer to a request that stores nothing for the thread.
+    theorem answered({ own: Rights }, { f: Frames }, { mem: Bytewise }, { x: ReadAhead }, h: EarlyRight(own, f, mem, x), r: Paging, marks: Bool, q: Req, plain: Req::stores(q) == false): All(own, f, mem, ReadAhead::after(x, r, marks, q)) {
+        have same: All(own, f, mem, Some(x)) = some(h);
+        have gone: All(own, f, mem, None) = none(own, f, mem);
+        match q generalizing (plain) {
+            any(_) => same,
+            choice(_) => same,
+            translate(la, acc) => match marks {
+                true => gone,
+                false => some(remapped(h, |y| EarlyRead::claim(y, r, la, acc), |y| MkPair(Refl(), Refl())))
+            },
+            translatePhysical(_, _) => gone,
+            fetch(_) => gone,
+            load(loc) => match loc {
+                Nil => gone,
+                Cons(_, _) => some(unread(h))
+            },
+            store(_, _) => impossible_tf(plain),
+            rmw(who, loc, _) => match who {
+                lock => some(unread(wrote(h, loc))),
+                _ => gone
+            },
+            fence(b) => match b {
+                lfence => same,
+                discardPrefetch => same,
+                discardRewritten => same,
+                drain => gone,
+                buffered(k) => match k {
+                    sfence => same,
+                    endString => same,
+                    _ => gone
+                }
+            },
+            persist(_) => same,
+            changeTlb(_) => same,
+            readApic => same,
+            writeApic(_) => same,
+            platform(b) => match b {
+                ipi(_) => same,
+                eoi(_) => same,
+                clock => same,
+                random => same,
+                invlpgb(_) => same,
+                readMsr(_) => same,
+                writeMsr(_, _) => same,
+                _ => gone
+            },
+            virt(b) => match b {
+                isRam(a) => some(remapped(h, |y| EarlyRead::claimControl(y, a), |y| MkPair(Refl(), Refl()))),
+                _ => same
+            }
+        }
+    }
+}
+
+// What holds after the processor reads ahead.
+record Ahead(n: Nat, cpu: CpuModel, own: Rights, r: Paging, f: Frames, t: Tables, j: Fin(n), m': Memory<Fin(n)>, mem: Bytewise, tlb: Tlb, x: ReadAhead) {
+    holding: Holding(_, own, f, t, j, m', mem),
+    cached: Cached(cpu, r, t, tlb),
+    early: EarlyRight(own, f, mem, x)
+}
+
+namespace Ahead {
+    theorem served({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, kind: Bool, bytes: Bytes, learned: Learned(_, own, f, t, j, m, mem, Bytes::read(bytes, kind), m')): Holding(_, own, f, t, j, m', mem) {
+        match kind generalizing (learned) {
+            true => learned.after,
+            false => learned.fst
+        }
+    }
+
+    theorem walked({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, m: Memory<Fin(n)>, { m': Memory<Fin(n)> }, mem: Bytewise, e: MemEvent, walk: WalkEvent(t, e), learned: Learned(_, own, f, t, j, m, mem, e, m')): Holding(_, own, f, t, j, m', mem) { WalkEvent::holds(walk, learned) }
+
+    theorem steps({ n: Nat }, { p: Profile }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { r: Paging }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, { waiting: Linear }, { acc: Access }, { c, c': Mmu }, { old: Option<ReadAhead> }, { e: MemEvent }, { x: ReadAhead }, placed: Placed(own, f, t), mapped: Mapped(cpu, isRam, own, r, f, t), on: r.cr0.pg == true, host: r.inGuest == false, h: Holding(_, own, f, t, j, m, mem), cached: Cached(cpu, r, t, c.tlb), early: EarlyRight::All(own, f, mem, old), s: ReadAhead::Step(p, cpu, isRam, r, waiting, acc, c, old, e, c', x), learned: Learned(_, own, f, t, j, m, mem, e, m')): Ahead(_, cpu, own, r, f, t, j, m', mem, c'.tlb, x) {
+        match s generalizing (learned) {
+            watch(a, level, entry, next) => {
+                have listed: Member<_>(MkPair(a, level), Tlb::entries(c.tlb, r, waiting)) = eq_subst_r(|b: Bool| Member<_>(MkPair(a, level), if b { GuestTlb::entries(c.guestTlb, cpu, r, waiting, acc) } else { Tlb::entries(c.tlb, r, waiting) }), host, next);
+                have walk: WalkEvent(t, Tlb::read(false, List::range'(a, PageLevel::entryBytes(level)), entry)) = Tlb::entry_event(mapped, on, cached, waiting, a, level, listed, entry);
+                Ahead(holding = walked(m, mem, Tlb::read(false, List::range'(a, PageLevel::entryBytes(level)), entry), walk, learned), cached = cached, early = EarlyRight::seen(a, PageEntry::trim(entry, level), old, early))
+            },
+            fill(x, e, c', watching, fill) => {
+                let w = Mmu::fills(mapped, on, host, cached, fill);
+                Ahead(holding = WalkEvent::holds(w.event, learned), cached = w.after(WalkEvent::told(e, learned)), early = EarlyRight::noted(placed, early(x, watching), w.event))
+            },
+            dirty(x, e, c', watching, marked) => {
+                let w = Mmu::marks(mapped, on, host, cached, marked);
+                Ahead(holding = WalkEvent::holds(w.event, learned), cached = w.after(WalkEvent::told(e, learned)), early = EarlyRight::noted(placed, early(x, watching), w.event))
+            },
+            read(x, w, la, a, values, missed, kind, watching, _, _) => Ahead(holding = served(kind, Bytes::from(a, values), learned), cached = cached, early = EarlyRight::pushed(early(x, watching), EarlyRead(walks = w, la = la, user = false, claimed = false, code = kind, bytes = Bytes::from(a, values)), missed, EarlyRight::fresh(h, kind, Bytes::from(a, values), learned)))
+        }
+    }
+}

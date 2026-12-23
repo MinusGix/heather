@@ -5,13 +5,15 @@
 //! Ambiguous names are errors.
 //! Cache integrity assumes local writers: checksums detect damage, not forgery.
 use heather_k1::hash::HashMap;
-use heather_elab_v2_arena::{Access, Module, Lends, derive_wire};
+use heather_elab_v2_arena::{Access, BlockForm, Form, Module, Lends, derive_wire};
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::Path, thread};
 pub mod files;
 mod nominal;
 mod lazy;
+mod symbol;
+pub use symbol::Symbol;
 #[allow(unused_imports)] // k1-bench includes this file as a private module.
 pub use lazy::{Client, Statements};
 pub use heather_elab_v2_arena::registry;
@@ -35,12 +37,6 @@ pub struct Build {
     /// Only misses enter the elaborator. Hits are the complement.
     pub checked: BTreeSet<String>,
     pub batches: Vec<Vec<String>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Symbol {
-    pub module: String,
-    pub name: String,
 }
 
 #[derive(Debug)]
@@ -129,7 +125,7 @@ type Output = Vec<(Decl, Option<Decl>)>;
 // across independently compiled siblings, regardless of installation offset.
 fn symbol(module: &str, name: &str) -> Symbol {
     let module = if name.starts_with('#') { "#tactics" } else { module };
-    Symbol { module: module.to_owned(), name: name.to_owned() }
+    Symbol::new(module, name)
 }
 
 // Stored as an opaque definition, opened only for the owner's own checks.
@@ -139,6 +135,15 @@ const MODULE_OPAQUE: u8 = 6;
 struct Filter {
     export: bool,
     selection: Option<BTreeSet<String>>,
+}
+
+/// How to import a root from its checked declarations. With default arguments
+/// it has no shape, and is elaborated again.
+enum Shape {
+    /// The form is that of the last one, and with the flag also of the one
+    /// before it: a function with a measure, and its equation.
+    Terms(Form, bool),
+    Block(BlockForm),
 }
 
 struct Unit<'a> {
@@ -151,7 +156,7 @@ struct Unit<'a> {
     // Name, kind and frontend facts (including named/implicit parameters).
     rows: Vec<Row>,
     widths: Vec<usize>,
-    flat: HashMap<usize, (Vec<(s::Mode, String)>, Option<Lends>)>,
+    forms: HashMap<usize, Shape>,
     tokens: Hash,
     derives: Vec<derive_wire::Request>,
 }
@@ -209,7 +214,7 @@ impl<'a> Unit<'a> {
         let mut private = BTreeSet::new();
         let mut rows: Vec<Row> = Vec::new();
         let mut widths = Vec::new();
-        let mut flat = HashMap::default();
+        let mut forms = HashMap::default();
         let mut derives = Vec::new();
         let defaults: HashMap<_, _> = ast.defaults.iter().copied().collect();
         let end = ast.tokens.partition_point(|t| t.kind != s::Kind::Eof);
@@ -254,6 +259,7 @@ impl<'a> Unit<'a> {
                     }
                     let tag = if req.kind == "ext" { 2 } else { 1 };
                     rows.push((req.name(), tag, digest(req.kind.as_bytes())));
+                    forms.insert(widths.len(), Shape::Terms(Form::default(), false));
                     widths.push(1);
                     derives.push(req);
                     continue
@@ -280,6 +286,7 @@ impl<'a> Unit<'a> {
                         digest(&token_bytes(source, tokens))
                     };
                     let (tag, names) = nominal::names(&ast, id)?;
+                    if let Some(form) = BlockForm::of(&ast, &scope, id) { forms.insert(widths.len(), Shape::Block(form)); }
                     widths.push(names.len());
                     for (i, name) in names.into_iter().enumerate() {
                         if hidden { private.insert(format!("{scope}{name}")); }
@@ -331,30 +338,39 @@ impl<'a> Unit<'a> {
                 }
             }
             let loops = rows.len() - before;
-            if ast.syntax.iter().any(|s| matches!(s, s::Surface::Decreases(root, _) if *root == id)) {
+            // A loop takes on the modes of the parameters that it uses.
+            let explicit = h.params.iter().all(|p| p.kind.mode == s::Mode::Explicit);
+            let measured = ast.syntax.iter().any(|s| matches!(s, s::Surface::Decreases(root, _) if *root == id));
+            if (loops == 0 || explicit) && !h.params.iter().any(|p| defaults.contains_key(&p.kind.ty)) {
+                let params = if explicit { vec![] } else {
+                    h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect()
+                };
+                forms.insert(widths.len(), Shape::Terms(Form { params, lends, instance: decl.kind.instance }, measured));
+            }
+            if measured {
                 if tag == MODULE_OPAQUE {
                     private.insert(format!("{name}#step"));
+                    private.insert(format!("{name}#agrees"));
                     private.insert(format!("{name}_eq"));
                 }
-                // These three slots belong to this function, unlike the shared Acc prelude.
-                widths.push(loops + 3);
+                // These four slots belong to this function, unlike the shared Acc prelude.
+                widths.push(loops + 4);
                 rows.push((format!("{name}#step"), tag, facts));
                 rows.push((name.clone(), tag, facts));
+                rows.push((format!("{name}#agrees"), 2, facts));
                 rows.push((format!("{name}_eq"), 2, facts));
             } else {
                 widths.push(loops + 1);
-                if loops == 0 && !decl.kind.instance && !h.params.iter().any(|p| defaults.contains_key(&p.kind.ty)) {
-                    let params = if h.params.iter().all(|p| p.kind.mode == s::Mode::Explicit) {
-                        Vec::new()
-                    } else {
-                        h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect()
-                    };
-                    flat.insert(widths.len() - 1, (params, lends));
-                }
                 rows.push((name, tag, facts));
             }
         }
-        Ok(Self { label: String::new(), import_spans, source, imports, filters, private, rows, widths, flat, tokens, derives })
+        Ok(Self { label: String::new(), import_spans, source, imports, filters, private, rows, widths, forms, tokens, derives })
+    }
+
+    /// Whether each row is a declaration of its own that no search finds.
+    fn is_flat(&self) -> bool {
+        self.forms.len() == self.rows.len()
+            && self.forms.values().all(|form| matches!(form, Shape::Terms(form, _) if !form.instance))
     }
 
     fn ast(&self) -> s::Ast<'a> {
@@ -407,11 +423,10 @@ fn import_signature(ast: &mut s::Ast<'_>, index: usize, phase: u8, sig: &Signatu
 
 // One callback can publish many slots. Export from the pre-extension
 // offset so even unused universe parameters are recovered by slot.
-fn elaborate(m: &mut Module, ast: &s::Ast<'_>, imported: bool) -> Result<Output> {
+fn elaborate(m: &mut Module, ast: &mut s::Ast<'_>, imported: bool) -> Result<Output> {
     let start = m.len();
     let mut batch = Vec::new();
-    let accept = |d| batch.push(d);
-    if imported { m.extend_import(ast, accept) } else { m.extend_with(ast, accept) }.map_err(rejected)?;
+    m.extend_in_place(ast, imported, |d| batch.push(d)).map_err(rejected)?;
     exported(m, start, &batch)
 }
 
@@ -476,7 +491,9 @@ fn phase_of(name: &str) -> u8 {
 }
 
 struct Compiled {
+    /// The imports that were loaded, unless all of them were.
     touched: Option<Vec<usize>>,
+    restarts: usize,
     output: Output,
     layout: Vec<u8>,
     delta: RegistryDelta,
@@ -533,7 +550,7 @@ fn replay_imports(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol], keep_pr
         }
         // A sibling can change instance resolution in a flat namespace.
         // Check every slot and the exact block against the pinned segment.
-        let rows = elaborate(m, &ast, true).map_err(|e| inside(&seg.name, e))?;
+        let rows = elaborate(m, &mut ast, true).map_err(|e| inside(&seg.name, e))?;
         if keep_proofs && dep.unit.rows.iter().any(|row| row.0 == "bool_taut") {
             m.register_bool_taut().map_err(invalid)?;
         }
@@ -572,12 +589,13 @@ fn compile(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol], p
     view: &RegistryView, scope: Option<&BTreeSet<Symbol>>)
     -> Result<(Compiled, Module)>
 {
-    if prefix.is_none() && !slots.is_empty() && unit.derives.is_empty()
-        && let Ok(result) = lazy::Index::new(deps, slots, scope, view)?.compile(name, unit)
-    {
-        return Ok(result)
+    let mut restarts = 0;
+    if prefix.is_none() && !slots.is_empty() && unit.derives.is_empty() {
+        if let Ok(result) = lazy::Index::new(deps, slots, scope, view)?.compile(name, unit) { return Ok(result) }
+        restarts = 1;
     }
-    compile_full(name, unit, deps, slots, prefix, view, scope)
+    let (output, m) = compile_full(name, unit, deps, slots, prefix, view, scope)?;
+    Ok((Compiled { restarts, ..output }, m))
 }
 
 fn compile_full(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>,
@@ -589,7 +607,7 @@ fn compile_full(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbo
     let live = view.table("tactic").iter().any(|row| row.tactic()
         .is_some_and(|(_, name)| ast.symbols.contains(&name.rsplit("::").next().unwrap())));
     let mut m = with_imports(name, deps, slots, prefix.filter(|_| !live), live, view, scope)?;
-    let output = compile_local(unit, ast, &mut m)?;
+    let output = compile_local(unit, ast, &mut m, &mut |_, _| Ok(false))?;
     Ok((output, m))
 }
 
@@ -615,14 +633,28 @@ fn with_imports(name: &str, deps: &[Import<'_>], slots: &[Symbol], prefix: Optio
     Ok(m)
 }
 
-fn compile_local(unit: &Unit<'_>, mut ast: s::Ast<'_>, m: &mut Module) -> Result<Compiled> {
+/// Loads what the module asked for, and tells whether that was anything. The
+/// flag tells whether the module published something in spite of it.
+type Load<'a> = dyn FnMut(&mut Module, bool) -> Result<bool> + 'a;
+
+/// Do one step. If it asked for more imports, do just that step again.
+fn attempt<T>(m: &mut Module, load: &mut Load<'_>, mut step: impl FnMut(&mut Module) -> Result<T>) -> Result<T> {
+    let (start, reads) = (m.len(), m.registry_reads());
+    loop {
+        let result = step(m);
+        if !load(m, m.len() != start)? { return result }
+        m.restore_reads(reads.clone());
+    }
+}
+
+fn compile_local(unit: &Unit<'_>, mut ast: s::Ast<'_>, m: &mut Module, load: &mut Load<'_>) -> Result<Compiled> {
     // Helpers are emitted immediately before the root that requested them.
     // Record their source boundary and kinds, including roots after blocks.
     let mut output = Vec::new();
     let mut layout = Vec::new();
     for (root, &width) in std::mem::take(&mut ast.roots).into_iter().zip(&unit.widths) {
         ast.roots.push(root);
-        let rows = elaborate(m, &ast, false)?;
+        let rows = attempt(m, load, |m| elaborate(m, &mut ast, false))?;
         ast.roots.clear();
         let extra = rows.len().checked_sub(width).ok_or_else(|| invalid("declaration count"))?;
         if extra != 0 {
@@ -641,10 +673,10 @@ fn compile_local(unit: &Unit<'_>, mut ast: s::Ast<'_>, m: &mut Module) -> Result
         output.extend(rows);
     }
     if unit.rows.iter().any(|row| row.0 == "bool_taut") {
-        m.register_bool_taut().map_err(invalid)?;
+        attempt(m, load, |m| m.register_bool_taut().map_err(invalid))?;
     }
     let (delta, reads) = m.take_registry();
-    Ok(Compiled { output, layout, delta, reads, touched: None })
+    Ok(Compiled { output, layout, delta, reads, touched: None, restarts: 0 })
 }
 
 fn remap(term: &Expr, mut slot: impl FnMut(u32) -> k::Result<u32>) -> Result<Expr> {
@@ -708,7 +740,7 @@ fn select_family(done: &Modules, sym: &Symbol, selected: &mut BTreeSet<Symbol>) 
         for (i, member) in b.members.iter().enumerate() {
             let end = ctor + member.ctors.len();
             if owner.local_symbol(start + i) == sym {
-                selected.extend((ctor..end).map(|i| owner.local_symbol(i).clone()));
+                selected.extend((ctor..end).map(|i| *owner.local_symbol(i)));
                 let prefix = format!("{}::", sym.name);
                 selected.extend(owner.slots[owner.import_count()..].iter()
                     .filter(|s| s.name.starts_with(&prefix)).cloned());
@@ -759,7 +791,7 @@ fn visibility(unit: &Unit<'_>, done: &Modules, slots: &[Symbol])
                 continue
             }
             if filter.selection.is_some() { chosen.insert(sym); }
-            scope.insert(sym.clone());
+            scope.insert(*sym);
             if !facade || filter.export { hidden.remove(sym); }
         }
         if let Some(name) = missing.first() {
@@ -770,7 +802,7 @@ fn visibility(unit: &Unit<'_>, done: &Modules, slots: &[Symbol])
     let selected: BTreeSet<_> = chosen.iter().map(|s| s.name.as_str()).collect();
     scope.retain(|s| {
         let keep = !selected.contains(s.name.as_str()) || chosen.contains(s);
-        if !keep { hidden.insert(s.clone()); }
+        if !keep { hidden.insert(*s); }
         keep
     });
     // A glob loses to an explicit name or another origin with that name.
@@ -782,7 +814,7 @@ fn visibility(unit: &Unit<'_>, done: &Modules, slots: &[Symbol])
     for sym in globs {
         if !clashes.contains(&sym.name) || scope.contains(sym) {
             hidden.remove(sym);
-            scope.insert(sym.clone());
+            scope.insert(*sym);
         }
     }
     hidden.extend(shadowed());
@@ -806,7 +838,7 @@ fn import_plan<'a>(order: &[String], project: &'a Project<'a>, done: &'a Modules
             let name = &seg.declarations()[i].name;
             !name.starts_with('#') || helpers.insert(name)
         });
-        slots.extend(part.rows.iter().map(|&i| seg.local_symbol(i).clone()));
+        slots.extend(part.rows.iter().map(|&i| *seg.local_symbol(i)));
     }
     u32::try_from(slots.len()).map_err(invalid)?;
     Ok((slots, deps))
@@ -819,7 +851,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
     // Declaration flags record the local tactic installations seen so far.
-    let mut context = b"K1DB/modules10/elab30".to_vec();
+    let mut context = b"K1DB/modules10/elab33".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for (dep, filter) in unit.imports.iter().zip(&unit.filters) {
@@ -843,7 +875,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
         && deps.iter().all(|part| {
             let seg = part.segment;
             seg.registry_delta.is_empty() && seg.hidden.is_empty()
-                && part.unit.flat.len() == part.unit.rows.len()
+                && part.unit.is_flat()
                 && seg.declarations().len() == part.unit.rows.len()
                 && (seg.import_count() == 0 || seg.declarations().is_empty())
         });

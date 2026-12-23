@@ -111,7 +111,7 @@ fn project() -> Vec<u8> {
     }
     expected.sort_unstable();
     assert_eq!(ports, expected);
-    assert_eq!(decls.len(), 222);
+    assert_eq!(decls.len(), 224);
     assert!(module.lookup("countdown_eq").is_some());
     let text = sources.iter().map(|f| f.text.as_str()).collect::<String>();
     for form in [

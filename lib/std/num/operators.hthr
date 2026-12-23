@@ -1,0 +1,98 @@
+// What the operators mean on a type. `x + y` looks for `Operator::Add` of the
+// type of `x` and becomes the function that the instance gives. On `Nat` the
+// operators are those of `std::num::nat`, and the instances here are for
+// functions over any type with an operator.
+import self::nat;
+
+namespace Operator {
+    class Add<A: Sort> {
+        add: A → A → A
+    }
+
+    class Sub<A: Sort> {
+        sub: A → A → A
+    }
+
+    class Mul<A: Sort> {
+        mul: A → A → A
+    }
+
+    class Div<A: Sort> {
+        div: A → A → A
+    }
+
+    class Rem<A: Sort> {
+        rem: A → A → A
+    }
+
+    class Neg<A: Sort> {
+        neg: A → A
+    }
+
+    // `x & y`, `x | y` and `x ^ y`.
+    class Bits<A: Sort> {
+        both: A → A → A,
+        either: A → A → A,
+        differ: A → A → A,
+    }
+
+    // `x << n` and `x >> n`. The count is a number, or has a `Position`.
+    class Shift<A: Sort> {
+        left: A → Nat → A,
+        right: A → Nat → A,
+    }
+
+    // `x < y` and `x <= y`, which are propositions.
+    class Order<A: Sort>: Sort(1) {
+        lt: A → A → Sort,
+        le: A → A → Sort,
+    }
+
+    // A number written where an `A` is expected. It has to be below `limit`.
+    class Literal<A: Sort> {
+        limit: Option<Nat>,
+        literal: Nat → A,
+    }
+
+    // A type whose values count something, such as an index.
+    class Position<A: Sort> {
+        position: A → Nat
+    }
+
+    // `for i in n`, which counts from `first` up to `n`.
+    class Count<A: Sort> {
+        number: A → Nat,
+        first: A,
+        next: A → A,
+        starts: number(first) == 0,
+        steps: (i, n: A) → number(i) < number(n) → number(next(i)) == number(i) + 1,
+    }
+
+    // `xs[i]`. The proof that `i` is in range is found with `omega`.
+    class Index<C: Sort, I: Sort, A: Sort>: Sort(1) {
+        within: C → I → Sort,
+        get: (xs: C) → (i: I) → within(xs, i) → A,
+    }
+
+    // `xs[i] := v`.
+    class Store<C: Sort, I: Sort, A: Sort>: Sort(1) {
+        room: C → I → Sort,
+        put: (xs: C) → (i: I) → A → room(xs, i) → C,
+    }
+
+    inst fn nat_add → Add<Nat> { MkAdd(λ x y => x + y) }
+
+    inst fn nat_sub → Sub<Nat> { MkSub(λ x y => x - y) }
+
+    inst fn nat_mul → Mul<Nat> { MkMul(λ x y => x * y) }
+
+    inst fn nat_div → Div<Nat> { MkDiv(λ x y => x / y) }
+
+    inst fn nat_rem → Rem<Nat> { MkRem(λ x y => x % y) }
+
+    inst fn nat_order → Order<Nat> { MkOrder(λ x y => x < y, λ x y => x <= y) }
+
+    inst fn nat_literal → Literal<Nat> { MkLiteral(None, λ x => x) }
+
+    inst fn nat_position → Position<Nat> { MkPosition(λ x => x) }
+}

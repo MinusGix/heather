@@ -185,7 +185,7 @@ impl Arena {
         for op in ops {
             let Ok(op) = self.transaction(0, budget, |c| c.justify_word(id, family, op)) else { continue };
             let Some(mut w) = self.word_type(family) else { return };
-            if op == WordOp::OfNat { w.of_nat.get_or_insert(id); }
+            if op == WordOp::OfNat { w.of_nat = Some(w.of_nat.map_or(id, |first| first.min(id))); }
             self.words.insert(family, w);
             self.fast.insert(id, Op::Word(family, op));
             return;

@@ -1,0 +1,112 @@
+// What one thread sees: its registers, its flags, where it is, and the bytes of its memory. This
+// file is ours.
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::State::Cet;
+import x86::State::Control;
+import x86::State::Debug;
+import x86::State::Mode;
+import x86::State::Mxcsr;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::State::Descriptor;
+import x86::State::Tiles;
+import x86::State::Virt;
+import x86::State::X87;
+import x86::Std::BitVec;
+import x86::Thread::Tree;
+import std::num;
+
+// The sixteen general registers.
+record Gprs {
+    rax: Bits(64),
+    rcx: Bits(64),
+    rdx: Bits(64),
+    rbx: Bits(64),
+    rsp: Bits(64),
+    rbp: Bits(64),
+    rsi: Bits(64),
+    rdi: Bits(64),
+    r8: Bits(64),
+    r9: Bits(64),
+    r10: Bits(64),
+    r11: Bits(64),
+    r12: Bits(64),
+    r13: Bits(64),
+    r14: Bits(64),
+    r15: Bits(64)
+}
+
+namespace Gprs {
+    // R16 to R31 exist only with APX. The view says nothing about them.
+    fn get(g: Gprs, r: Gpr) → Option<Bits(64)> {
+        match r {
+            rax => Some(g.rax),
+            rcx => Some(g.rcx),
+            rdx => Some(g.rdx),
+            rbx => Some(g.rbx),
+            rsp => Some(g.rsp),
+            rbp => Some(g.rbp),
+            rsi => Some(g.rsi),
+            rdi => Some(g.rdi),
+            r8 => Some(g.r8),
+            r9 => Some(g.r9),
+            r10 => Some(g.r10),
+            r11 => Some(g.r11),
+            r12 => Some(g.r12),
+            r13 => Some(g.r13),
+            r14 => Some(g.r14),
+            r15 => Some(g.r15),
+            _ => None
+        }
+    }
+}
+
+// The rest of what user code can observe in registers. The instructions covered here keep it.
+record Kept {
+    fsBase: Bits(64),
+    gsBase: Bits(64),
+    vec: Table<VReg, Bits(512)>,
+    mask: Table<KReg, Bits(64)>,
+    x87: X87,
+    mxcsr: Mxcsr,
+    tiles: Tiles
+}
+
+record View {
+    gpr: Gprs,
+    flags: Flags,
+    // The address of the next instruction.
+    rip: Linear,
+    mem: Bytewise,
+    kept: Kept
+}
+
+namespace Regs {
+    fn kept(r: Regs) → Kept { Kept(fsBase = r.fs.base, gsBase = r.gs.base, vec = r.vec, mask = r.mask, x87 = r.x87, mxcsr = r.mxcsr, tiles = r.tiles) }
+
+    // The registers with the switches of ordinary 64-bit user code:
+    // - 64-bit mode at the lowest privilege, with paging on;
+    // - no debugger: no breakpoints and no single step;
+    // - no alignment checks (AC), and no tags in the upper bits of addresses (LAM, UAI);
+    // - no shadow stack and no indirect-branch tracking for user code;
+    // - no virtual interrupts and no user interrupts.
+    fn asUser(r: Regs) → Regs { r with { systemFlags = r.systemFlags with { tf = false, vm = false, ac = false, vif = false, vip = false }, cs = r.cs with { kind = SegmentKind::codeSegment(CodeSize::code64, true, false) }, cpl = Segment::ring3, cr0 = r.cr0 with { pe = true, pg = true }, cr3 = r.cr3 with { lamU57 = false, lamU48 = false }, cr4 = r.cr4 with { pae = true, lamSup = false, uintr = false }, efer = r.efer with { lma = true, lme = true, uaie = false }, debug = r.debug with { dr7 = r.debug.dr7 with { enables = bv(0, 8) } }, cet = r.cet with { user = r.cet.user with { shStkEn = false, endbrEn = false } }, interruptShadow = InterruptShadow::none, breakpointDue = PendingBreakpoint::no, busLockDue = false } }
+}
+
+// The registers are those of ordinary user code, outside a virtual machine as the model sees it.
+record InUser(r: Regs) {
+    switches: r == Regs::asUser(r),
+    host: Virt::inGuest(r.virt) == false
+}
+
+// The saved registers `r` are the view's.
+record View::Registers(v: View, r: Regs) {
+    user: InUser(r),
+    gpr: (g: Gpr, x: Bits(64)) → Gprs::get(v.gpr, g) == Some(x) → Table::get(r.gpr, g) == x,
+    flags: r.flags == v.flags,
+    rip: r.rip == v.rip,
+    kept: Regs::kept(r) == v.kept
+}
