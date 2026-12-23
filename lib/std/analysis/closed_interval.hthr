@@ -91,10 +91,9 @@ namespace Bracket<K: OrderedField>({ a, b: K }, { f: K → K }, { c: K }) {
         ∃ g: Bracket(a, b, f, c, Succ(n)), h.lo <= g.lo ∧ g.hi <= h.hi
     {
         let ⟨lo, hi, inside, signs, narrow⟩ := h;
-        let q := half(half(hi - lo));
-        have pos: 0 < q := K.half_pos(K.half_pos(by linarith));
-        have quarter: q + q + q + q ≈ hi - lo := by linarith(K.half_add_half(half(hi - lo)), K.half_add_half(hi - lo));
-        let ⟨z, near, apart⟩ := hf(lo + q, hi - q, 0, by linarith, by linarith, by linarith);
+        have wide: 0 < hi - lo := by linarith;
+        have ⟨q, pos, quarter⟩ := K.quarter(wide);
+        have ⟨z, near, apart⟩ := hf(lo + q, hi - q, 0, by linarith, by linarith, by linarith);
         let less := K.mul_congr(hc, K.refl(K.pow(c, n) * (b - a)));
         match apart {
             Inl(neg) => ⟨Bracket { lo: z, hi: hi, inside: by linarith, signs: by linarith, narrow: by linarith(less) }, by linarith⟩,
@@ -129,14 +128,13 @@ theorem UnifCont::ivt_nonconst<K: OrderedField + Archimedean + CauchyComplete>(
     high: 0 <= f(b),
 ): ∃ x: K, Interval(a, b, x) ∧ f(x) ≈ 0
 {
-    let c := half(K.one) + half(half(K.one));
-    have hc: c + c + c + c ≈ 1 + 1 + 1 := by linarith(K.half_add_half(1), K.half_add_half(half(K.one)));
-    have pos: 0 <= c := by linarith;
+    have three: 0 < K.one + 1 + 1 := by linarith;
+    have ⟨c, pos, hc⟩ := K.quarter(three);
     have small: c < 1 := by linarith;
-    let first: Bracket(a, b, f, c, 0) := Bracket { lo: a, hi: b, inside: by linarith, signs: by linarith, narrow: by linarith };
+    have first: Bracket(a, b, f, c, 0) := Bracket { lo: a, hi: b, inside: by linarith, signs: by linarith, narrow: by linarith };
     let g := Bracket::after(apart, hc, first);
     have close: Nested(λ n => g(n).lo, λ n => g(n).hi) := λ e he => {
-        let ⟨j, narrow⟩ := OrderedField::small_power(b - a, pos, small, he);
+        let ⟨j, narrow⟩ := OrderedField::small_power(b - a, K.le_of_lt(pos), small, he);
         ⟨j, λ n hn => by linarith(Bracket::nested(apart, hc, first, hn), g(n).inside, g(j).narrow)⟩
     };
     UnifCont::zero_of_nested(hf, close, λ n => Bracket::ends(g(n)), λ n => g(n).signs)

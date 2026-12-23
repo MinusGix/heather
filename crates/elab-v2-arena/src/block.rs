@@ -76,7 +76,18 @@ impl Elab<'_, '_> {
     {
         let (start, guesses) = (self.lets.len(), self.guessed.len());
         let mut slots = own.iter().map(|&j| self.variable(j)).collect::<Result<Vec<_>>>()?;
-        self.statements(ss, &mut slots, tail.zip(goal), d)?;
+        // After a `have`, its name is a variable. A tactic would otherwise copy
+        // the whole proof into each place that uses the name.
+        let fact = ss.iter().position(|&id| matches!(self.ast[id].kind, Stmt::Bind { binding: s::Binding::Have, .. }));
+        if let Some(at) = fact && slots.is_empty() {
+            self.statements(&ss[..at], &mut slots, None, d)?;
+            if slots.is_empty() {
+                let (x, ty) = self.after_fact(&ss[at..], tail, goal, d)?;
+                self.guessed.truncate(guesses);
+                return Ok((self.close_block(start, x)?, ty))
+            }
+            self.statements(&ss[at..], &mut slots, tail.zip(goal), d)?;
+        } else { self.statements(ss, &mut slots, tail.zip(goal), d)?; }
         let (x, ty) = match (tail, goal) {
             (Some(i), Some(t)) if !self.assigned(vec![i], &slots)?.is_empty() => {
                 let end = Ending { slots, count: 0, answers: true, inside: true };
@@ -92,6 +103,21 @@ impl Elab<'_, '_> {
         };
         self.guessed.truncate(guesses);
         Ok((self.close_block(start, x)?, ty))
+    }
+
+    /// A block that starts with `have h: T := v;`, as `(λ h: T. …)(v)`.
+    fn after_fact(&mut self, ss: &[s::StmtId], tail: Option<Index>, goal: Option<E>, d: usize) -> Result<(E, E)> {
+        let Stmt::Bind { name, ty, value, .. } = self.ast[ss[0]].kind else { unreachable!() };
+        let ty = ty.map(|ty| self.ty(ty, d)).transpose()?.map(|ty| ty.0);
+        let (v, ty) = self.right_side(value, ty, &mut [], d)?;
+        let (v, ty) = (self.a.zonk(v)?, self.a.zonk(ty)?);
+        let goal = goal.map(|t| self.a.shift(t, 1)).transpose()?;
+        self.ctx.push((Some(name.kind), ty));
+        let rest = self.local_block(&ss[1..], tail, goal, &[], d + 1);
+        self.ctx.pop();
+        let (x, found) = rest?;
+        let x = self.a.put(Lam(ty, x))?;
+        Ok((self.a.put(App(x, v))?, self.a.sub(found, v)?))
     }
 
     pub(super) fn statements(&mut self, ss: &[s::StmtId], slots: &mut Vec<usize>, tail: Option<(Index, E)>,

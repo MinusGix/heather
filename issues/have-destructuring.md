@@ -5,7 +5,7 @@ labels: [language,proofs,ergonomics]
 area: language
 milestone: [lang-proof-modularity]
 created: 2026-12-08
-updated: 2026-12-08
+updated: 2026-12-23
 ---
 
 Large proofs routinely unpack existential and conjunction lemma results (`∃ x, P(x) ∧ Q(x) ∧ R(x)`). Today there are two unsatisfactory choices:
@@ -25,6 +25,13 @@ have eq_pl = ex_e.proof.right.right.right;
 ```
 
 This also blocks linting `.witness`/`.proof`/`.left`/`.right` ladders toward destructuring without causing false positives or term-size regressions in `have`-heavy proofs.
+
+## Done on 2026-12-23
+
+`have ⟨a, b, c⟩ := e;` works in K1. The value is checked once, under a name that
+source text can't use, and the parts are those of that name. `Bracket::cut` in
+`lib/std/analysis/closed_interval.hthr` is the first use: the small kernel went from
+358 to 84 million steps for it. `{ f, g }` and `(a, b)` are still open.
 
 ## Proposal
 

@@ -123,6 +123,8 @@ pub enum Surface {
     /// True for monadic destructuring with a left arrow.
     RecordPattern(StmtId, Vec<(Name, Option<PatId>)>, bool),
     RestUpdate(ExprId),
+    /// A block for `have ⟨x, h⟩ := v;` and what follows it.
+    HaveParts(ExprId),
     WithinUntyped(ExprId, Name),
     QuestionHole(ExprId),
     Method(Name, Vec<Node<Param>>, ExprId),
@@ -324,7 +326,7 @@ pub enum Pattern {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Binding { Let, Const, Var }
+pub enum Binding { Let, Have, Const, Var }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stmt {

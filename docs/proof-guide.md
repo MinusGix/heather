@@ -26,8 +26,12 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
   `¬(x < y)` and names such as `Bound(x, e)`, which it also proves. It doesn't multiply facts, so give it
   the products: `by linarith(K.square_nonneg(x - y))` proves
   `x * y + x * y <= x * x + y * y`. If it fails, it lists the facts it had.
-  Where a value contains the proof, as in `K.inv(c + 1, Inr(pos))`, make `pos` a call
-  of a theorem: the kernel meets the whole proof wherever the value occurs.
+- After `have h: P := …;` the name `h` stands for some proof of `P`, and nothing sees
+  which one. The proof is checked once, however often `h` is used. That matters most where
+  a value contains it, as in `K.inv(c + 1, Inr(pos))`. `let` keeps the value, and each use
+  is a copy of it, so take `let` for numbers and functions and `have` for proofs.
+  `have ⟨x, h⟩ := lemma(…);` does this for an `∃`. With
+  `let ⟨x, h⟩`, the whole call is there once for each part, and again in their types.
 - `namespace Bound<K: OrderedRing>({ d: K → Sort }) { … }` puts these parameters in
   front of every `fn` and `theorem` inside. `section<…>(…) { … }` does it without a name.
 - A theorem's name can stand where a `∀` is expected, also when calls leave out some

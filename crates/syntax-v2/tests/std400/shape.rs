@@ -123,7 +123,7 @@ variants!(Pattern, Wild, Nat(n), Path(p, args), Tuple(ps));
 variants!(Surface, GeneratorCall(d), Cases(s, p), LoopInvariant(s, e), CompoundAssign(s, n),
     OpenRange(e, b), ListPattern(p, t), BracedPattern(p), NamedPattern(p, n), RestPattern(p),
     Suffices(s, n, e), ObligationType(n, e), Injection(e, b), RecordPattern(s, ps, b),
-    RestUpdate(e), WithinUntyped(e, n), QuestionHole(e), Method(n, ps, e), MetaTarget(d, e),
+    RestUpdate(e), HaveParts(e), WithinUntyped(e, n), QuestionHole(e), Method(n, ps, e), MetaTarget(d, e),
     CodeBlock(e), CodeMatch(e), CodeBind(s), ArgumentMode(e), View(e), AllGoals(e),
     Move(n), Receiver(n), GeneratorPrefix(d, e), ImportAlias(d, n), Extends(d, ps),
     Depth(d, e), Unfolding(d, p), InferredDef(d), NamedResult(e, ps), Character(e), DotHole(e), BorrowMut(e), ImplicitUnit(d), Record(d),

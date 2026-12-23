@@ -37,7 +37,7 @@ theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Der
 | Lambdas | `λ x => e` only. `\|x\| e` and `fun x => e` go. |
 | Theorems | `theorem t(…): P { proof }` only. `= proof;` goes. |
 | Equality in a statement | `a = b`. `a == b` is then only the test that gives a `Bool`. |
-| `let` and `have` | `:=` only. |
+| `let` and `have` | `:=` only. `let` keeps the value. `have` keeps only the statement, so its proof is checked once however often the name is used. |
 | Assigning in a loop | `:=` too. |
 | Propositions | `∧ ∨ ¬ ↔ ∃`. `&& \|\| !` are for `Bool`. |
 | Long signatures | `{` on its own line when the signature is broken over lines. A signature on one line keeps `{` at its end. |

@@ -90,6 +90,10 @@ fn bind_and_destructure_scope_over_the_suffix() {
     assert!(out.contains("(a, b) => {"));
     assert!(out.contains("match h(a) {"));
     assert!(out.contains("(y, _, z) => {"));
+    // `have` keeps its spelling, since the value is hidden from what follows.
+    let out = canonical("theorem t: P { have ⟨x, ⟨h, _⟩⟩ := g(); let y := x; have ⟨z, k⟩ := h(y); f(z, k) }");
+    assert!(out.contains("have ⟨x, (h, _)⟩ := g();"), "{out}");
+    assert!(out.contains("have ⟨z, k⟩ := h(y);"), "{out}");
 }
 
 #[test]
