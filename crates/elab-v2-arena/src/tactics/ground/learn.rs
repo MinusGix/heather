@@ -40,12 +40,12 @@ impl Ground<'_, '_, '_> {
     pub(super) fn shape(&self, ty: Local) -> Result<Shape> { self.inductive(ty).ok_or_else(|| err("ground: not an inductive type")) }
 
     pub(super) fn constructor(&mut self, ctor: u32, ty: Local) -> Result<Local> {
-        let (N::Global(_, levels), _) = self.el.a.head_args(ty) else { return Err(err("ground: constructor")) };
+        let N::Global(_, levels) = self.el.a.head_of(ty) else { return Err(err("ground: constructor")) };
         self.el.a.put(N::Global(ctor, levels))
     }
 
     pub(super) fn constructor_type(&mut self, ctor: u32, ty: Local, params: &[Local]) -> Result<Local> {
-        let (N::Global(_, levels), _) = self.el.a.head_args(ty) else { return Err(err("ground: constructor")) };
+        let N::Global(_, levels) = self.el.a.head_of(ty) else { return Err(err("ground: constructor")) };
         let t = self.el.a.fields(self.el.module, ctor, levels, params)?;
         self.copy(t)
     }
@@ -115,7 +115,7 @@ impl Ground<'_, '_, '_> {
     pub(super) fn is_order(&self, ty: Local) -> bool {
         match self.el.a.get(ty) {
             N::Id(t, ..) => matches!(self.el.a.get(t), N::Nat),
-            N::App(..) => matches!(self.el.a.head_args(ty).0, N::Global(id, _) if matches!(self.known.get(&id), Some(Known::Le | Known::Lt))),
+            N::App(..) => matches!(self.el.a.head_of(ty), N::Global(id, _) if matches!(self.known.get(&id), Some(Known::Le | Known::Lt))),
             _ => false,
         }
     }
@@ -142,7 +142,7 @@ impl Ground<'_, '_, '_> {
             N::Meta(_) => true,
             _ if self.is_order(t) => true,
             _ if self.is_word(t) => false,
-            _ => match self.el.a.head_args(t).0 {
+            _ => match self.el.a.head_of(t) {
                 N::Rec(..) | N::ElimNat(..) | N::Meta(_) => true,
                 N::Global(id, _) if self.el.module.families.get(&id).is_some_and(|f| f.has_index()) => true,
                 _ if self.inductive(t).is_some_and(|s| s.constructors == 0) => true,
@@ -193,7 +193,7 @@ impl Ground<'_, '_, '_> {
     fn number(&self, x: Local) -> bool { matches!(self.el.a.get(x), N::Lit(_) | N::Big(_) | N::Zero) }
 
     pub(super) fn is_word(&self, ty: Local) -> bool {
-        matches!(self.el.a.head_args(ty).0, N::Global(id, _) if self.el.module.known("BitVec") == Some(id))
+        matches!(self.el.a.head_of(ty), N::Global(id, _) if self.el.module.known("BitVec") == Some(id))
     }
 
     /// The fields of a record's value, if there is more to it than its name.
@@ -201,7 +201,7 @@ impl Ground<'_, '_, '_> {
         let Some(shape) = self.inductive(ty) else { return Ok(None) };
         let Some(f) = self.el.module.families.get(&shape.family).filter(|f| f.eta && !f.class) else { return Ok(None) };
         let (ctor, (count, _)) = (f.nth(0), f.contents(0));
-        if matches!(self.el.a.head_args(x).0, N::Global(id, _) if id == ctor) { return Ok(Some(x)) }
+        if matches!(self.el.a.head_of(x), N::Global(id, _) if id == ctor) { return Ok(Some(x)) }
         let mut args = shape.params.clone();
         for i in 0..count {
             let g = self.el.a.put(N::Global(shape.family + 2 + i as u32, shape.levels))?;
@@ -279,7 +279,7 @@ impl Ground<'_, '_, '_> {
     }
 
     pub(super) fn beq(&mut self, ty: Local, test: Local, x: Local, y: Local) -> Result<Local> {
-        let id = *self.known.iter().find(|(_, k)| **k == Known::Beq).ok_or_else(|| err("ground: no `beq`"))?.0;
+        let id = self.named(Known::Beq).ok_or_else(|| err("ground: no `beq`"))?;
         let f = self.global_for(id, ty)?;
         self.el.a.apply(f, &[ty, test, x, y])
     }
@@ -353,7 +353,7 @@ impl Ground<'_, '_, '_> {
         let at = match self.el.a.get(x) {
             N::Lit(0) => 0,
             N::Succ(_) => 1,
-            _ => { let N::Global(c, _) = self.el.a.head_args(x).0 else { return Ok(None) }; (c - self.el.module.families[&shape.family].nth(0)) as usize }
+            _ => { let N::Global(c, _) = self.el.a.head_of(x) else { return Ok(None) }; (c - self.el.module.families[&shape.family].nth(0)) as usize }
         };
         let sort = self.el.a.put(N::Sort(0))?;
         let (unit, empty) = (self.el.a.put(N::Unit(0))?, self.el.a.put(N::Empty(0))?);
@@ -419,9 +419,9 @@ impl Ground<'_, '_, '_> {
         // whether one of them is a theorem.
         let mut guards: Vec<(Local, usize)> = vec![];
         let mut todo = vec![(x, 0, false)];
-        let mut seen = HashSet::default();
+        let (mut seen, mut guarded) = (self.walks.start(), HashSet::default());
         while let Some((x, around, theorem)) = todo.pop() {
-            if !seen.insert((x, around)) { continue }
+            if !if around == 0 { seen.insert(x) } else { guarded.insert((x, around)) } { continue }
             self.el.a.tick(0)?;
             if let Some(&i) = s.index.get(&x) {
                 let mut at = around;
@@ -493,7 +493,7 @@ impl Ground<'_, '_, '_> {
     pub(super) fn computing(&mut self, x: Local) -> Result<Option<(Local, Local)>> {
         if self.kept.is_empty() { return Ok(None) }
         let mut todo = vec![x];
-        let mut seen = HashSet::default();
+        let mut seen = self.walks.start();
         while let Some(x) = todo.pop() {
             if !seen.insert(x) { continue }
             self.el.a.tick(0)?;
@@ -511,7 +511,7 @@ impl Ground<'_, '_, '_> {
     pub(super) fn unlocked(&mut self, s: &State, x: Local, done: &HashSet<Local>) -> Result<Option<(Local, Local)>> {
         if s.equations.is_empty() { return Ok(None) }
         let mut todo = vec![x];
-        let mut seen = HashSet::default();
+        let mut seen = self.walks.start();
         while let Some(x) = todo.pop() {
             if !seen.insert(x) { continue }
             self.el.a.tick(0)?;
@@ -526,7 +526,7 @@ impl Ground<'_, '_, '_> {
     }
 
     fn rank(&mut self, x: Local) -> Result<(u8, u64, u32)> {
-        let (h, _) = self.el.a.head_args(x);
+        let h = self.el.a.head_of(x);
         let class = match h {
             N::Meta(_) if !matches!(self.el.a.get(x), N::App(..)) => 2,
             N::Lit(_) | N::Big(_) | N::Zero | N::Succ(_) | N::Pair(..) | N::Lam(..) | N::Triv(_) | N::Refl(..) => 0,
@@ -649,7 +649,7 @@ impl Ground<'_, '_, '_> {
         if let Some((ctor, params, fields)) = self.structure(prop)? {
             let family = self.el.module.built_by(ctor).unwrap();
             if self.el.module.families[&family].eta {
-                let (N::Global(_, levels), _) = self.el.a.head_args(prop) else { unreachable!() };
+                let N::Global(_, levels) = self.el.a.head_of(prop) else { unreachable!() };
                 let mut ty = self.constructor_type(ctor, prop, &params)?;
                 for i in 0..fields {
                     let N::Pi(field, rest) = self.el.a.get(ty) else { return Err(err("ground: field type")) };
@@ -684,7 +684,7 @@ impl Ground<'_, '_, '_> {
         let ctors: Vec<_> = (0..f.count()).map(|i| (f.nth(i), f.contents(i))).collect();
         let rec = f.rec;
         let (params, index) = (args[..params].to_vec(), args[params]);
-        let head = |g: &Self, x| match g.el.a.head_args(x).0 {
+        let head = |g: &Self, x| match g.el.a.head_of(x) {
             N::Global(id, _) if g.el.module.built_by(id).is_some() => Some(id),
             _ => None,
         };
@@ -799,10 +799,10 @@ impl Ground<'_, '_, '_> {
     /// Whether `x` mentions `part`, or a call in it waits for something that does.
     fn touches(&mut self, x: Local, part: Local) -> Result<bool> {
         let mut todo = vec![x];
-        let mut seen = HashSet::default();
+        let mut seen = self.walks.start();
         while let Some(x) = todo.pop() {
             if x == part { return Ok(true) }
-            if !seen.insert(x) || self.is_fixed(x, part)? { continue }
+            if !self.may_have(x, part)? || !seen.insert(x) || self.is_fixed(x, part)? { continue }
             self.el.a.tick(0)?;
             todo.extend(self.el.a.get(x).children());
             todo.extend(self.blocked.get(&x));
@@ -811,7 +811,7 @@ impl Ground<'_, '_, '_> {
     }
 
     fn is_sum(&self, x: Local) -> bool {
-        match self.el.a.head_args(x).0 {
+        match self.el.a.head_of(x) {
             N::Succ(_) => true,
             N::Global(id, _) => matches!(self.known.get(&id), Some(Known::Plus | Known::Product | Known::Add)),
             _ => false,
@@ -841,7 +841,7 @@ impl Ground<'_, '_, '_> {
             (Some(Known::AtMost), _, &[a, b]) => {
                 let (law, order, x, y) = if bit == 1 { ("Ground::at_most", Known::Le, a, b) } else { ("Ground::more", Known::Lt, b, a) };
                 let proof = self.call(law, &[a, b, proof])?;
-                let order = *self.known.iter().find(|(_, k)| **k == order).unwrap().0;
+                let order = self.named(order).unwrap();
                 let order = self.global(order)?;
                 s.queue.push_back(Fact { prop: self.el.a.apply(order, &[x, y])?, proof });
             }
@@ -948,7 +948,7 @@ impl Ground<'_, '_, '_> {
         if let Some(a) = self.atoms.get(&x) { return Ok(a.clone()) }
         // A variable that a stuck part is about says little, since most mention
         // the same few.
-        let (mut out, mut seen, mut todo) = (vec![], HashSet::default(), vec![(x, true)]);
+        let (mut out, mut seen, mut todo) = (vec![], self.walks.start(), vec![(x, true)]);
         while let Some((x, top)) = todo.pop() {
             if !seen.insert(x) { continue }
             self.el.a.tick(0)?;
@@ -1017,7 +1017,7 @@ impl Ground<'_, '_, '_> {
 
     fn wait_in(&mut self, s: &State, x: Local) -> Result<Option<Wait>> {
         let mut todo = vec![x];
-        let mut seen = HashSet::default();
+        let mut seen = self.walks.start();
         let mut best: Option<Wait> = None;
         let mut order = 0;
         while let Some(x) = todo.pop() {
@@ -1031,7 +1031,7 @@ impl Ground<'_, '_, '_> {
             }
             let Some(mut t) = self.waiting(x)? else { continue };
             // Nobody asked to look into a function that isn't listed.
-            let away = match self.el.a.head_args(x).0 {
+            let away = match self.el.a.head_of(x) {
                 N::Global(id, _) if !self.listed.contains(&id) => UNLISTED,
                 _ => 0,
             };

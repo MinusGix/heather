@@ -4,6 +4,9 @@ use super::*;
 /// How many steps from the goal the claims are that `omega` gets first.
 const NEAR: [usize; 2] = [1, 2];
 
+/// Numbers below this can be split on.
+const SMALL: u64 = 8;
+
 impl Ground<'_, '_, '_> {
     /// Two terms that are the same except for numbers that are equal.
     pub(super) fn alike(&mut self, s: &State, ty: Local, x: Local, y: Local) -> Result<Option<Local>> {
@@ -50,6 +53,7 @@ impl Ground<'_, '_, '_> {
         let own = self.is_number_claim(s.goal);
         if let Some(proof) = self.constants(s.goal)? { return Ok(proof) }
         let goal = if own { s.goal } else { empty };
+        if own && let Some(proof) = self.shown_before(goal) { return Ok(Some(proof)) }
         let mut facts: Vec<Fact> = s.facts.iter().copied().filter(|f| self.is_number_claim(f.prop)).collect();
         for e in &s.equations {
             if e.ty == nat { facts.push(Fact { prop: self.equal(nat, e.left, e.right)?, proof: e.proof }) }
@@ -96,7 +100,7 @@ impl Ground<'_, '_, '_> {
         for set in sets {
             let about: Vec<Local> = set.iter().map(|f| f.prop).chain([goal]).collect();
             if let Some(proof) = self.linear(s, goal, set, true)? {
-                if own { return Ok(Some(proof)) }
+                if own { self.keep(goal, proof)?; return Ok(Some(proof)) }
                 return self.absurd(s.goal, proof).map(Some);
             }
             if self.gap { open = if own { vec![goal] } else { about } }
@@ -112,12 +116,13 @@ impl Ground<'_, '_, '_> {
         let mut small: Vec<(u64, u64, Local, Local)> = vec![];
         for x in among {
             if !self.el.a.is_closed(x) || s.index.contains_key(&x) || small.iter().any(|a| a.2 == x) || self.type_of(x)? != Some(nat) { continue }
-            for limit in 2..=8 {
-                let most = self.el.a.put(N::Lit(limit))?;
-                let goal = self.operation(Known::Lt, &[x, most])?;
-                let part = State { goal, ..s.clone() };
-                if let Some(proof) = self.arithmetic(&part)? { small.push((limit, self.size(x)?, x, proof)); break }
+            // What isn't below the last limit isn't below any.
+            let Some(largest) = self.below(s, x, SMALL)? else { continue };
+            let mut found = (SMALL, largest);
+            for limit in 2..SMALL {
+                if let Some(proof) = self.below(s, x, limit)? { found = (limit, proof); break }
             }
+            small.push((found.0, self.size(x)?, x, found.1));
         }
         small.sort_by_key(|a| (a.0, a.1));
         let mut best = None;
@@ -138,8 +143,14 @@ impl Ground<'_, '_, '_> {
         Ok(Some(Wait { term, ty: self.value(ty)?, rank: (false, 0, 0, 0) }))
     }
 
+    fn below(&mut self, s: &State, x: Local, limit: u64) -> Result<Option<Local>> {
+        let limit = self.el.a.put(N::Lit(limit))?;
+        let goal = self.operation(Known::Lt, &[x, limit])?;
+        self.proved(s, goal)
+    }
+
     fn is_leaf(&self, x: Local) -> bool {
-        !matches!(self.el.a.head_args(x).0, N::Global(id, _) if matches!(self.known.get(&id), Some(Known::Times | Known::Over | Known::Rest | Known::Minus)))
+        !matches!(self.el.a.head_of(x), N::Global(id, _) if matches!(self.known.get(&id), Some(Known::Times | Known::Over | Known::Rest | Known::Minus)))
     }
 
     /// The numbers that a claim is about, also those inside quotients and such.
@@ -173,7 +184,7 @@ impl Ground<'_, '_, '_> {
             for f in self.about(s, x)? { self.atoms(f.prop, &mut atoms)?; facts.push(f) }
         }
         self.gap = false;
-        if self.has_model(&facts, goal, false)? { self.hopeless.insert(key); return Ok(None) }
+        if self.has_model(&facts, goal, model::BRIEF)? { self.hopeless.insert(key); return Ok(None) }
         let mut ctx = vec![(None, nat); atoms.len()];
         for (i, f) in facts.iter().enumerate() {
             let t = self.abstracted(f.prop, &atoms)?;
@@ -189,7 +200,7 @@ impl Ground<'_, '_, '_> {
             .and_then(|p| self.el.a.proof(self.el.module, &p, &mut Default::default(), self.d));
         *self.el.ctx = old;
         let Ok(proof) = proof else {
-            self.gap = !self.has_model(&facts, goal, true)?;
+            self.gap = !self.has_model(&facts, goal, model::LONG)?;
             if self.gap { self.gaps.insert(key.clone()); }
             self.hopeless.insert(key);
             return Ok(None)
@@ -245,7 +256,7 @@ impl Ground<'_, '_, '_> {
     }
 
     pub(super) fn operation(&mut self, k: Known, args: &[Local]) -> Result<Local> {
-        let id = *self.known.iter().find(|(_, v)| **v == k).ok_or_else(|| err("ground: arithmetic is missing"))?.0;
+        let id = self.named(k).ok_or_else(|| err("ground: arithmetic is missing"))?;
         let f = self.global(id)?;
         self.el.a.apply(f, args)
     }

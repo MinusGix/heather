@@ -1,6 +1,6 @@
 //! Cold path. Surface arguments still go through the arena elaborator.
 //! Only solved terms and rigid header universes cross the producer boundary.
-use super::{Elab, Error, Result, GAS, Index, X, k, s, natural, E as Local};
+use super::{trace, Elab, Error, Result, GAS, Index, X, k, s, natural, E as Local};
 use k::{Expr as E, Node::*, Kind, LevelExpr as L};
 use s::{Arg, Node};
 use heather_k1_tactics::{CalcRel, CalcStep, NatLemmas, ProofError, RwStep, Simp};
@@ -48,6 +48,7 @@ pub(super) const SYNC: &str = "tactic needs a synchronized kernel context";
 impl Elab<'_, '_> {
     #[cold]
     pub(super) fn by_call(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
+        let _phase = trace::phase_of("tactic", name);
         if let Some(producer) = self.module.producers.get(name) {
             return self.produce(producer.as_ref(), args, goal, d);
         }
@@ -104,7 +105,7 @@ impl Elab<'_, '_> {
         Ok(match self.a.get(ty) {
             super::solve::Node::Id(..) => true,
             super::solve::Node::Pi(_, never) => matches!(self.a.get(never), super::solve::Node::Empty(_)),
-            _ => matches!(self.a.head_args(ty).0, super::solve::Node::Global(id, _) if orders.contains(&id) || joined.contains(&Some(id))),
+            _ => matches!(self.a.head_of(ty), super::solve::Node::Global(id, _) if orders.contains(&id) || joined.contains(&Some(id))),
         })
     }
 
@@ -204,7 +205,7 @@ impl Elab<'_, '_> {
         }
         if let [Some(l), Some(r)] = &values[..] { text += l; text += r }
         let sealed = [x, y].into_iter().any(|t| {
-            matches!(self.a.head_args(t).0, super::solve::Node::Global(id, _) if self.module.arith_op(id) == Some("*"))
+            matches!(self.a.head_of(t), super::solve::Node::Global(id, _) if self.module.arith_op(id) == Some("*"))
         });
         if sealed { text += "\nNat `*` does not compute here. Use `by ring`, or `by omega` for literals" }
         e.shown = Some(text.into());

@@ -126,9 +126,7 @@ fn wave3_full() {
     replay(&m, &decls);
 }
 
-#[allow(dead_code)]
-#[path = "../../k1-modules/src/files.rs"]
-mod files;
+use heather_k1_modules::files;
 
 fn project(wave: &str, entry: &str, expected: &[(&str,usize)]) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../k1-corpus").join(wave);

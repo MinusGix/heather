@@ -257,7 +257,8 @@ pub(super) struct Arena {
     holes: Vec<bool>,
     // Kept across declarations. Source and tactics mention few of these.
     big: Vec<Vec<u64>>,
-    shared: Vec<ExprId>,
+    /// The low half of a node's hash, and its ID.
+    shared: Vec<(u32, ExprId)>,
     shared_used: usize,
     hasher: std::hash::BuildHasherDefault<heather_k1::hash::Fixed>,
     // Don't look for finished terms again until this few steps are left.
@@ -627,7 +628,7 @@ impl Arena {
         if self.shared_used * 2 >= self.shared.len() {
             let size = (self.nodes.len() * 4).next_power_of_two().max(1 << 10);
             self.shared.clear();
-            self.shared.resize(size, ExprId(0));
+            self.shared.resize(size, (0, ExprId(0)));
             self.shared_used = 0;
             for i in 2..self.nodes.len() { self.find(self.nodes[i], ExprId(i as u32)); }
         }
@@ -636,15 +637,17 @@ impl Arena {
     /// The ID already in the table for this node, or `id` after adding it.
     fn find(&mut self, node: Node, id: ExprId) -> ExprId {
         let mask = self.shared.len() - 1;
-        let mut slot = std::hash::BuildHasher::hash_one(&self.hasher, node) as usize & mask;
+        let hash = std::hash::BuildHasher::hash_one(&self.hasher, node);
+        let (tag, mut slot) = (hash as u32, (hash >> 32) as usize & mask);
         loop {
-            let old = self.shared[slot];
+            let (found, old) = self.shared[slot];
             if old == ExprId(0) {
-                self.shared[slot] = id;
+                self.shared[slot] = (tag, id);
                 self.shared_used += 1;
                 return id;
             }
-            if self.nodes.get(old.index()) == Some(&node) { return old; }
+            // Reading the node is what takes long.
+            if found == tag && self.nodes.get(old.index()) == Some(&node) { return old; }
             slot = (slot + 1) & mask;
         }
     }
@@ -725,15 +728,17 @@ impl Arena {
         if matches!(op, Op::Zonk) && matches!(self.get(x), App(..) | Meta(_)) {
             return self.spine(x, d);
         }
+        let original = self.get(x);
+        // Looking up what a variable became takes longer than doing it.
+        let sharing = self.sharing() && !matches!(original, Var(_));
         let key = match op {
-            Op::Shift(n) if self.sharing() => Some((0, n, x, cut)),
-            Op::Sub(a) if self.sharing() => Some((1, a.0, x, cut)),
-            Op::Drop if self.sharing() => Some((2, 0, x, cut)),
-            Op::Prefix(_) | Op::Apply(_) | Op::Invert(_) | Op::Abstract(_) if self.sharing() => Some((3, self.rewrites, x, cut)),
+            Op::Shift(n) if sharing => Some((0, n, x, cut)),
+            Op::Sub(a) if sharing => Some((1, a.0, x, cut)),
+            Op::Drop if sharing => Some((2, 0, x, cut)),
+            Op::Prefix(_) | Op::Apply(_) | Op::Invert(_) | Op::Abstract(_) if sharing => Some((3, self.rewrites, x, cut)),
             _ => None,
         };
         if let Some(&y) = key.and_then(|k| self.moved.get(&k)) { return Ok(y); }
-        let original = self.get(x);
         let mut go = |y, c| self.walk(y, c, d + 1, op);
         let node = match original {
             Var(i) if i >= cut => match op {
@@ -874,6 +879,9 @@ impl Arena {
     pub fn instantiate_domain(&mut self, dom: ExprId, args: &[ExprId]) -> Result<ExprId> {
         self.rewrite(dom, 0, Op::Prefix(args))
     }
+    /// The body of a function of several arguments, with those put in. Other
+    /// variables move down.
+    pub(super) fn instantiate(&mut self, body: ExprId, args: &[ExprId]) -> Result<ExprId> { self.rewrite(body, 0, Op::Apply(args)) }
 
     pub fn sub(&mut self, x: ExprId, a: ExprId) -> Result<ExprId> {
         match self.get(x) {
@@ -1092,7 +1100,7 @@ impl Arena {
 
     /// The projection at the head of `x`.
     fn observed(&self, module: &Module, x: ExprId) -> Option<u32> {
-        let Global(id, _) = self.head_args(x).0 else { return None };
+        let Global(id, _) = self.head_of(x) else { return None };
         module.observations.contains_key(&id).then_some(id)
     }
 
@@ -1584,7 +1592,7 @@ impl Arena {
         // don't unfold it before the instance is found.
         let differ = |x: Node, y: Node| !matches!((x, y), (Global(i, _), Global(j, _)) if i == j);
         if (defer || self.trying) && wait_a.is_some() != wait_b.is_some() && self.flex(a).is_none() && self.flex(b).is_none()
-            && differ(self.head_args(a).0, self.head_args(b).0)
+            && differ(self.head_of(a), self.head_of(b))
         {
             ensure(!self.trying, super::calls::UNDECIDED)?;
             self.wait(a, b, [None; 2])?;
@@ -1594,7 +1602,7 @@ impl Arena {
         if !self.trying && self.flex(a).is_some() != self.flex(b).is_some() {
             let (hole, value) = if self.flex(a).is_some() { (a, original.1) } else { (b, original.0) };
             let value = self.zonk(value)?;
-            if matches!(self.head_args(value).0, Global(..)) {
+            if matches!(self.head_of(value), Global(..)) {
                 let mark = self.mark();
                 let hole = self.zonk(hole)?;
                 match self.assign(module, hole, value) {
@@ -1629,7 +1637,7 @@ impl Arena {
             for (hole, value, written) in [(a, b, original.1), (b, a, original.0)] {
                 if self.flex(hole).is_none() { continue }
                 let written = self.zonk(written)?;
-                let named = matches!(self.head_args(written).0, Global(..));
+                let named = matches!(self.head_of(written), Global(..));
                 match self.assign(module, hole, if named { written } else { value }) {
                     // Unfolding can drop a variable that the hole must not use.
                     Err(e) if named && e.message == "scope escape" => if self.assign(module, hole, value)? { return Ok(None) },

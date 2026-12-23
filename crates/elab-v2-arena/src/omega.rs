@@ -152,6 +152,7 @@ impl Module {
     }
 
     pub(super) fn sync_tactics_env(&self, state: &mut State) -> Result<()> {
+        let _phase = trace::phase("copy for tactics");
         // The fast kernel has checked each definition and checks the finished
         // proof. Tactics can work without a body that takes long here, and
         // without what needs such a body to check. Code with its proof always

@@ -48,10 +48,12 @@ dependencies = [
  "heather-k1",
  "heather-k1-arena",
  "heather-k1-derive",
+ "heather-k1-modules",
  "heather-k1-omega",
  "heather-k1-tactics",
  "heather-sat",
  "heather-syntax-v2",
+ "heather-trace",
 ]
 
 [[package]]
@@ -71,11 +73,9 @@ version = "0.0.1"
 dependencies = [
  "heather-elab-v2-arena",
  "heather-k1",
- "heather-k1-arena",
- "heather-k1-omega",
- "heather-k1-store",
- "heather-k1-tactics",
+ "heather-k1-modules",
  "heather-syntax-v2",
+ "heather-trace",
 ]
 
 [[package]]
@@ -89,6 +89,7 @@ dependencies = [
  "heather-k1-modules",
  "heather-k1-owned",
  "heather-syntax-v2",
+ "heather-trace",
 ]
 
 [[package]]
@@ -97,6 +98,7 @@ version = "0.0.1"
 dependencies = [
  "heather-elab-v2-arena",
  "heather-k1",
+ "heather-k1-modules",
  "heather-syntax-v2",
 ]
 
@@ -107,6 +109,7 @@ dependencies = [
  "heather-elab-v2-arena",
  "heather-k1",
  "heather-k1-arena",
+ "heather-k1-bench",
  "heather-k1-modules",
  "heather-syntax-v2",
 ]
@@ -137,6 +140,7 @@ dependencies = [
  "heather-k1-arena",
  "heather-k1-store",
  "heather-syntax-v2",
+ "heather-trace",
 ]
 
 [[package]]
@@ -174,6 +178,10 @@ dependencies = [
 
 [[package]]
 name = "heather-syntax-v2"
+version = "0.0.1"
+
+[[package]]
+name = "heather-trace"
 version = "0.0.1"
 
 [[package]]

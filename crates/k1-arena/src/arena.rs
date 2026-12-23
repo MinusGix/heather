@@ -2,7 +2,7 @@ use k1::hash::{HashMap, HashSet};
 use k1::{Error, Fuel, Result};
 use std::{
     sync::Arc,
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::{Hash, Hasher},
 };
 #[path = "check.rs"]
 pub mod check;
@@ -269,7 +269,7 @@ impl Arena {
         let hash = if self.skip_hashes && self.intern.is_none() {
             0
         } else {
-            let mut h = DefaultHasher::new();
+            let mut h = k1::hash::Fixed::default();
             tag.hash(&mut h);
             if tag.listed() {
                 a[0].hash(&mut h);

@@ -7,8 +7,12 @@ use super::*;
 
 /// How many answers to keep.
 const KEPT: usize = 8;
-/// How many claims to evaluate in one search.
-const LOOKS: usize = 20_000;
+/// How often to change a number in one search, and how many claims to evaluate.
+#[derive(Clone, Copy)]
+pub(super) struct Effort { steps: usize, looks: usize }
+/// Before trying to prove the opposite, which often works.
+pub(super) const BRIEF: Effort = Effort { steps: 3, looks: 2_000 };
+pub(super) const LONG: Effort = Effort { steps: 40, looks: 20_000 };
 
 enum Term {
     Number(u128),
@@ -56,7 +60,81 @@ impl Term {
     }
 }
 
+/// A term as a function of one of its numbers, `times * n + rest`.
+#[derive(Clone, Copy)]
+struct Line { times: u128, rest: u128 }
+
+/// With these, no value that is tried overflows.
+const STEEP: u128 = 1 << 60;
+
+impl Term {
+    /// None if it isn't one, or too steep.
+    fn line(&self, i: usize, at: &[u128]) -> Option<Line> {
+        let line = match self {
+            Term::Atom(j) if *j == i => Line { times: 1, rest: 0 },
+            Term::Number(_) | Term::Atom(_) => Line { times: 0, rest: self.value(at)? },
+            Term::Two(k, a, b) => match (k, a.line(i, at)?, b.line(i, at)?) {
+                (Known::Plus, a, b) => Line { times: a.times + b.times, rest: a.rest + b.rest },
+                (Known::Times, Line { times: 0, rest: k }, a) | (Known::Times, a, Line { times: 0, rest: k }) =>
+                    Line { times: a.times * k, rest: a.rest * k },
+                (_, Line { times: 0, .. }, Line { times: 0, .. }) => Line { times: 0, rest: self.value(at)? },
+                _ => return None,
+            },
+        };
+        (line.times < STEEP && line.rest < STEEP).then_some(line)
+    }
+}
+
+impl Term {
+    /// The term with everything worked out but one number. None if that fails.
+    fn about(&self, i: usize, at: &[u128]) -> Option<Term> {
+        Some(match self {
+            Term::Atom(j) if *j == i => Term::Atom(i),
+            Term::Two(k, a, b) => {
+                let (a, b) = (a.about(i, at)?, b.about(i, at)?);
+                let known = matches!((&a, &b), (Term::Number(_), Term::Number(_)));
+                let term = Term::Two(*k, Box::new(a), Box::new(b));
+                if known { Term::Number(term.value(at)?) } else { term }
+            }
+            _ => Term::Number(self.value(at)?),
+        })
+    }
+}
+
+/// `at` is where a claim starts or stops to hold among the values, which are
+/// in order, and `by` is how many more are met from there on.
+struct Turn { at: usize, by: isize }
+
 impl Claim {
+    /// How many claims more than none this one adds to those met at each value.
+    /// None if its sides aren't lines.
+    fn turns(&self, i: usize, at: &[u128], values: &[u128]) -> Option<[Turn; 4]> {
+        let (a, b) = (self.left.line(i, at)?, self.right.line(i, at)?);
+        // A test that stays the same once it changed.
+        let from = |test: &dyn Fn(u128, u128) -> bool| {
+            let holds = |v: u128| test(a.times * v + a.rest, b.times * v + b.rest);
+            let first = values.first().is_some_and(|&v| holds(v));
+            let place = values.partition_point(|&v| holds(v) == first);
+            let sign = if first { 1 } else { -1 };
+            [Turn { at: 0, by: isize::from(first) }, Turn { at: place, by: -sign }]
+        };
+        let never = || [Turn { at: 0, by: 0 }, Turn { at: 0, by: 0 }];
+        let [mut p, mut q, mut r, mut s] = match self.kind {
+            Known::Lt => { let ([p, q], [r, s]) = (from(&|a, b| a < b), never()); [p, q, r, s] }
+            Known::Le => { let ([p, q], [r, s]) = (from(&|a, b| a <= b), never()); [p, q, r, s] }
+            // Equal is at most, and not below.
+            _ => {
+                let ([p, q], [r, s]) = (from(&|a, b| a <= b), from(&|a, b| a < b));
+                [p, q, Turn { by: -r.by, ..r }, Turn { by: -s.by, ..s }]
+            }
+        };
+        if !self.holds {
+            for t in [&mut p, &mut q, &mut r, &mut s] { t.by = -t.by }
+            p.by += 1;
+        }
+        Some([p, q, r, s])
+    }
+
     fn is_met(&self, at: &[u128]) -> bool {
         let (Some(a), Some(b)) = (self.left.value(at), self.right.value(at)) else { return false };
         self.holds == match self.kind { Known::Lt => a < b, Known::Le => a <= b, _ => a == b }
@@ -67,7 +145,7 @@ impl Problem {
     fn unmet(&self, at: &[u128]) -> usize { self.claims.iter().filter(|c| !c.is_met(at)).count() }
 
     /// Change one number at a time, to what leaves the fewest claims unmet.
-    fn repair(&self, at: &mut [u128], steps: usize) -> bool {
+    fn repair(&self, at: &mut [u128], effort: Effort) -> bool {
         let mut about = vec![vec![]; at.len()];
         for c in &self.claims {
             let mut own = vec![];
@@ -76,8 +154,8 @@ impl Problem {
             for i in own { about[i].push(c); }
         }
         let mut tried = HashSet::default();
-        let mut looks = LOOKS;
-        for _ in 0..steps {
+        let mut looks = effort.looks;
+        for _ in 0..effort.steps {
             let Some(claim) = self.claims.iter().find(|c| !c.is_met(at)) else { return true };
             let mut own = vec![];
             claim.left.atoms(&mut own);
@@ -94,12 +172,32 @@ impl Problem {
                 }
                 values.sort_unstable();
                 values.dedup();
-                for value in values {
+                // How many of the claims are met at each value.
+                let mut met = vec![0isize; values.len() + 1];
+                let mut others = vec![];
+                let small = values.last().is_none_or(|&v| v < 1 << 66);
+                for &c in &about[i] {
+                    match if small { c.turns(i, at, &values) } else { None } {
+                        Some(turns) => for t in turns { met[t.at] += t.by },
+                        // One that can't be worked out is never met.
+                        None => if let (Some(left), Some(right)) = (c.left.about(i, at), c.right.about(i, at)) {
+                            others.push(Claim { left, right, ..*c });
+                        },
+                    }
+                }
+                let mut sum = 0;
+                for (value, met) in values.into_iter().zip(met) {
+                    sum += met;
                     if value == old || tried.contains(&(i, value)) { continue }
                     let Some(left) = looks.checked_sub(about[i].len()) else { at[i] = old; return false };
                     looks = left;
                     at[i] = value;
-                    let more = about[i].iter().filter(|c| !c.is_met(at)).count() as isize - before;
+                    // Stop as soon as this can't be the best.
+                    let mut more = about[i].len() as isize - sum - others.len() as isize - before;
+                    for c in &others {
+                        if best.is_some_and(|(least, ..)| more >= least) { break }
+                        more += isize::from(!c.is_met(at));
+                    }
                     if best.is_none_or(|(least, ..)| more < least) { best = Some((more, i, value)); }
                 }
                 at[i] = old;
@@ -113,9 +211,8 @@ impl Problem {
 }
 
 impl Ground<'_, '_, '_> {
-    /// Whether some numbers meet the facts but not the goal. Without `search`,
-    /// this only looks at earlier answers.
-    pub(super) fn has_model(&mut self, facts: &[Fact], goal: Local, search: bool) -> Result<bool> {
+    /// Whether some numbers meet the facts but not the goal.
+    pub(super) fn has_model(&mut self, facts: &[Fact], goal: Local, effort: Effort) -> Result<bool> {
         let mut p = Problem { atoms: vec![], claims: vec![], numbers: vec![0, 1] };
         for f in facts { if !self.read_claim(f.prop, true, &mut p)? { return Ok(false) } }
         if !matches!(self.el.a.get(goal), N::Empty(_)) && !self.read_claim(goal, false, &mut p)? { return Ok(false) }
@@ -126,7 +223,7 @@ impl Ground<'_, '_, '_> {
         for k in 0..self.models.len().max(1) {
             let old = self.models.get(k);
             let mut at: Vec<u128> = p.atoms.iter().map(|x| old.and_then(|m| m.get(x)).copied().unwrap_or(0)).collect();
-            if !(p.unmet(&at) == 0 || k == 0 && p.repair(&mut at, if search { 40 } else { 3 })) { continue }
+            if !(p.unmet(&at) == 0 || k == 0 && p.repair(&mut at, effort)) { continue }
             let mut model = if k < self.models.len() { self.models.remove(k).unwrap() } else { HashMap::default() };
             model.extend(p.atoms.iter().copied().zip(at));
             self.models.push_front(model);

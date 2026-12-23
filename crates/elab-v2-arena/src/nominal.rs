@@ -64,6 +64,9 @@ impl Family {
     pub(super) fn is_flat(&self) -> bool { self.ctors.iter().all(|c| c.children.is_empty()) }
     pub(super) fn count(&self) -> usize { self.ctors.len() }
     pub(super) fn nth(&self, i: usize) -> u32 { self.first_ctor + i as u32 }
+    /// Which argument of the recursor the branch of a constructor is, where `at`
+    /// is that of the value.
+    pub(super) fn branch(&self, ctor: u32, at: usize) -> usize { at - self.indices - self.ctors.len() + (ctor - self.first_ctor) as usize }
     /// How many fields a constructor has, and which of them are recursive.
     pub(super) fn contents(&self, i: usize) -> (usize, Vec<usize>) {
         let c = &self.ctors[i];
@@ -366,6 +369,7 @@ impl Module {
                 let checked = Checked::Coind(block);
                 let Checked::Coind(block) = &checked else { unreachable!() };
                 self.settled()?;
+                let _checking = trace::phase_of(trace::KERNEL, if self.importing { "imports" } else { "declarations" });
                 let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
                     self.publish(univ_params, &[], &checked, GAS, accept)
                 } else { self.db.get_mut().add_coind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected coinductive"))?;
@@ -390,6 +394,7 @@ impl Module {
         let checked = Checked::Block(block);
         let Checked::Block(block) = &checked else { unreachable!() };
         self.settled()?;
+        let _checking = trace::phase_of(trace::KERNEL, if self.importing { "imports" } else { "declarations" });
         let range = if self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
             self.publish(block.univ_params, &[], &checked, GAS, accept)
         } else { self.db.get_mut().add_ind(block, GAS) }.map_err(|e| Error::kernel(e, "K1 rejected block"))?;
@@ -808,14 +813,21 @@ impl Arena {
         self.apply(fold, &args)
     }
 
-    pub(super) fn head_args(&self, mut e: E) -> (solve::Node, Vec<E>) {
-        let mut args = vec![];
-        while let App(f, x) = self.get(e) {
-            args.push(x);
-            e = f
+    pub(super) fn head_args(&self, e: E) -> (solve::Node, Vec<E>) {
+        let (mut head, mut n) = (e, 0);
+        while let App(f, _) = self.get(head) { (head, n) = (f, n + 1) }
+        let mut args = vec![head; n];
+        let mut e = e;
+        for at in args.iter_mut().rev() {
+            let App(f, x) = self.get(e) else { unreachable!() };
+            (*at, e) = (x, f);
         }
-        args.reverse();
-        (self.get(e), args)
+        (self.get(head), args)
+    }
+    /// The first part of [Self::head_args].
+    pub(super) fn head_of(&self, mut e: E) -> solve::Node {
+        while let App(f, _) = self.get(e) { e = f }
+        self.get(e)
     }
     /// The rest of a function type after an argument. If that is a record given
     /// by its fields, `r.x` in the rest becomes what `x` was given. Otherwise a
@@ -824,7 +836,7 @@ impl Arena {
     pub(super) fn supply(&mut self, module: &Module, rest: E, arg: E) -> Result<E> {
         let after = self.sub(rest, arg)?;
         let arg = self.zonk(arg)?;
-        let Global(ctor, _) = self.head_args(arg).0 else { return Ok(after) };
+        let Global(ctor, _) = self.head_of(arg) else { return Ok(after) };
         if !module.built_by(ctor).is_some_and(|of| module.families[&of].eta) { return Ok(after) }
         let after = self.zonk(after)?;
         self.given_fields(module, after, &mut HashMap::default(), 0)
@@ -1658,7 +1670,7 @@ impl Elab<'_, '_> {
                         "unexpected qualified constructor")?;
                 }
                 Some(Test::Tuple(pat, _)) => {
-                    let single = matches!(self.a.head_args(ty).0, Global(id, _)
+                    let single = matches!(self.a.head_of(ty), Global(id, _)
                         if self.module.families.get(&id).is_some_and(|f| f.ctors.len() == 1));
                     if !single {
                         let ty = self.format_local(ty, self.ctx.len());
@@ -2579,7 +2591,7 @@ impl Elab<'_, '_> {
         });
         if !args.iter().any(inherits) || args.iter().any(|a| a.kind.name.is_none()) { return Ok(None) }
         let ty = self.a.whnf(self.module, goal, d)?;
-        if !matches!(self.a.head_args(ty).0, Global(found, _) if found == id) { return Ok(None) }
+        if !matches!(self.a.head_of(ty), Global(found, _) if found == id) { return Ok(None) }
         let mut seen = heather_k1::hash::HashSet::default();
         for n in args.iter().filter_map(|a| a.kind.name) {
             ensure(seen.insert(self.ast[n.kind]), "duplicate field")
@@ -2659,7 +2671,7 @@ impl Arena {
         let mut queue = std::collections::VecDeque::from([(x, ty)]);
         let mut seen = heather_k1::hash::HashSet::default();
         while let Some((x, ty)) = queue.pop_front() {
-            let Global(id, _) = self.head_args(ty).0 else { continue };
+            let Global(id, _) = self.head_of(ty) else { continue };
             let Some(f) = module.families.get(&id) else { continue };
             for (parent, field) in f.parents.iter().zip(&f.projections) {
                 self.tick(0)?;

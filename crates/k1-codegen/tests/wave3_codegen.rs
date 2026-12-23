@@ -2,8 +2,6 @@
 //! cargo test --release -p heather-k1-codegen --test wave3_codegen -- --ignored --nocapture
 #![forbid(unsafe_code)]
 
-#[path = "../../k1-modules/src/files.rs"]
-mod files;
 mod support;
 #[path = "support/timing.rs"]
 mod timing;
@@ -12,6 +10,7 @@ mod timing;
 pub mod arena;
 use arena::Module;
 use heather_k1::{Decl, Expr, Node::Const};
+use heather_k1_modules::files;
 use heather_k1_codegen::{Error, Value, erase, erase_decls};
 use heather_syntax_v2::{Item, parse_file};
 use std::{fs, path::Path};

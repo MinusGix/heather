@@ -251,7 +251,7 @@ impl Elab<'_, '_> {
                     _ => {}
                 }
             }
-            let own = matches!(self.a.head_args(t).0, S::Global(id, _)
+            let own = matches!(self.a.head_of(t), S::Global(id, _)
                 if self.module.declared_name(id).is_some_and(|name| matches!(name, "Ring::sub" | "Ring::neg")));
             if !r.unfold && !own { break }
             let mut next = self.a.unfold(self.module, t)?;

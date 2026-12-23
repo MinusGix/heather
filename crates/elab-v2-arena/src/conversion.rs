@@ -238,7 +238,7 @@ fn bare_corecursor_and_neutral_projection_stay_stuck() -> Result<()> {
     a.reset();
     let stream = a.put(Global(module.names.get("stream").unwrap(), 0))?;
     let corec = a.whnf(&module, stream, 0)?;
-    let Rec(rec, ls) = a.head_args(corec).0 else { panic!() };
+    let Rec(rec, ls) = a.head_of(corec) else { panic!() };
     assert_eq!(rec, module.families[&id].rec);
     assert_eq!(a.levels.args(ls), &[0]);
     assert_eq!(a.whnf(&module, corec, 0)?, corec);
@@ -249,7 +249,7 @@ fn bare_corecursor_and_neutral_projection_stay_stuck() -> Result<()> {
     let tail = a.put(Global(id + 2, 0))?;
     let next = a.put(App(tail, corec))?;
     let suspended = a.whnf(&module, next, 0)?;
-    assert_eq!(a.head_args(suspended).0, Rec(rec, ls));
+    assert_eq!(a.head_of(suspended), Rec(rec, ls));
     assert_eq!(a.whnf(&module, suspended, 0)?, suspended);
     Ok(())
 }

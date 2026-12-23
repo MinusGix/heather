@@ -10,6 +10,7 @@
 //! Everything here is untrusted: the kernel checks that proof.
 use super::*;
 use crate::solve::Node as N;
+use crate::side::{Table, Walks};
 use heather_k1::hash::{HashMap, HashSet};
 use std::collections::VecDeque;
 
@@ -75,6 +76,8 @@ enum Known {
     Number, Word,
 }
 
+fn own_bit(x: Local) -> u128 { 1 << ((x.index() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 57) }
+
 struct Ground<'e, 'a, 'b> {
     el: &'e mut Elab<'a, 'b>,
     d: usize,
@@ -84,13 +87,17 @@ struct Ground<'e, 'a, 'b> {
     /// Holes in the facts, which stand for anything.
     holes: Vec<Local>,
     /// One variable per type, to mark a place in a term for a moment.
-    places: HashMap<Local, Local>,
+    places: Table<Local>,
     /// The parts of a claim that computation is stuck on.
-    atoms: HashMap<Local, std::rc::Rc<[Local]>>,
+    atoms: Table<std::rc::Rc<[Local]>>,
     /// What the goal and the given facts mention.
     focus: Vec<Local>,
     listed: HashSet<u32>,
     known: HashMap<u32, Known>,
+    names: HashMap<Known, u32>,
+    /// Whether a name is that of a theorem or an axiom, once it was asked.
+    theorems: std::cell::RefCell<HashMap<u32, bool>>,
+    walks: Walks,
     rules: Vec<rules::Rule>,
     /// Universes in given facts that the place where they are used tells.
     loose: bool,
@@ -105,20 +112,24 @@ struct Ground<'e, 'a, 'b> {
     trying: Vec<(usize, Local)>,
     /// Rules that have not rewritten anything yet.
     unused: Vec<usize>,
-    copies: HashMap<Local, Local>,
+    copies: Table<Local>,
     universes: HashMap<k::LevelExpr, u32>,
     lists: HashMap<Vec<u32>, u32>,
     known_lists: HashMap<u32, u32>,
     bodies: HashMap<(u32, u32), Local>,
-    values: HashMap<Local, Local>,
+    starts: HashMap<(u32, u32), evaluate::Start>,
+    /// See [Ground::mask], and whether an argument is a variable or a field of one.
+    masks: Table<u128>,
+    rooted: Table<bool>,
+    values: Table<Local>,
     small: HashMap<u32, bool>,
     folds: HashMap<u32, Option<evaluate::Fold>>,
-    sizes: HashMap<Local, u64>,
-    open: HashMap<Local, bool>,
-    claims: HashMap<Local, bool>,
+    sizes: Table<u64>,
+    open: Table<bool>,
+    claims: Table<bool>,
     lawful: HashMap<(Local, Local), Option<Local>>,
     /// What a stuck call waits for.
-    blocked: HashMap<Local, Local>,
+    blocked: Table<Local>,
     blocker: Option<Local>,
     /// Show the match that a call waits for, instead of the call.
     opening: bool,
@@ -140,10 +151,12 @@ struct Ground<'e, 'a, 'b> {
     near: Option<usize>,
     /// What branches have shown so far, and what each needed.
     lemmas: Vec<lemmas::Lemma>,
+    /// Claims about numbers that were proved.
+    sums: HashMap<Local, Vec<lemmas::Lemma>>,
     /// What was assumed on the way to this branch.
     scope: Vec<Local>,
     assumed: HashMap<lemmas::Case, Local>,
-    cases: HashMap<Local, (Local, Local)>,
+    cases: Table<(Local, Local)>,
     /// Numbers that met some set of claims, the latest first.
     models: VecDeque<HashMap<Local, u128>>,
     fixed: HashMap<(Local, Local), bool>,
@@ -318,11 +331,11 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let truth = [el.a.put(N::Global(no, 0))?, el.a.put(N::Global(yes, 0))?];
         let boolean = el.a.put(N::Global(boolean, 0))?;
         Ok(Self {
-            el, d, context: vec![], variables: vec![], holes: vec![], places: HashMap::default(), fixed: HashMap::default(), atoms: HashMap::default(), focus: vec![], listed, known, rules: vec![], offers: vec![], loose: false, loose_levels: vec![], unequal: vec![], kept: HashSet::default(), trying: vec![], unused: vec![], copies: HashMap::default(),
-            universes: HashMap::default(), lists: HashMap::default(), known_lists: HashMap::default(), bodies: HashMap::default(),
-            values: HashMap::default(), small: HashMap::default(), folds: HashMap::default(), sizes: HashMap::default(),
-            open: HashMap::default(), claims: HashMap::default(), lawful: HashMap::default(),
-            blocked: HashMap::default(), blocker: None, opening: false, less: vec![], hopeless: HashSet::default(), gaps: HashSet::default(), gap: false, doubts: vec![], models: VecDeque::new(), given: HashSet::default(), plain: HashSet::default(), near: None, lemmas: vec![], scope: vec![], assumed: HashMap::default(), cases: HashMap::default(), truth, boolean, number_test: None, splits: 0, steps: 0, stuck: None,
+            el, d, context: vec![], variables: vec![], holes: vec![], places: Table::default(), fixed: HashMap::default(), atoms: Table::default(), focus: vec![], listed, names: known.iter().map(|(id, k)| (*k, *id)).collect(), known, theorems: Default::default(), walks: Walks::default(), rules: vec![], offers: vec![], loose: false, loose_levels: vec![], unequal: vec![], kept: HashSet::default(), trying: vec![], unused: vec![], copies: Table::default(),
+            universes: HashMap::default(), lists: HashMap::default(), known_lists: HashMap::default(), bodies: HashMap::default(), starts: HashMap::default(), masks: Table::default(), rooted: Table::default(),
+            values: Table::default(), small: HashMap::default(), folds: HashMap::default(), sizes: Table::default(),
+            open: Table::default(), claims: Table::default(), lawful: HashMap::default(),
+            blocked: Table::default(), blocker: None, opening: false, less: vec![], hopeless: HashSet::default(), gaps: HashSet::default(), gap: false, doubts: vec![], models: VecDeque::new(), given: HashSet::default(), plain: HashSet::default(), near: None, lemmas: vec![], sums: HashMap::default(), scope: vec![], assumed: HashMap::default(), cases: Table::default(), truth, boolean, number_test: None, splits: 0, steps: 0, stuck: None,
         })
     }
 
@@ -502,6 +515,8 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         Ok(one)
     }
 
+    fn named(&self, k: Known) -> Option<u32> { self.names.get(&k).copied() }
+
     fn variable(&mut self, ty: Local) -> Result<Local> {
         let x = self.el.a.variable(ty)?;
         self.variables.push(x);
@@ -525,6 +540,30 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         Ok(open)
     }
 
+    /// A few bits for the terms in `x` and what the calls among them wait for.
+    /// One without all bits of another can't have that in it.
+    fn mask(&mut self, x: Local) -> Result<u128> {
+        if let Some(&m) = self.masks.get(&x) { return Ok(m) }
+        self.el.a.tick(0)?;
+        let mut m = own_bit(x);
+        for y in self.el.a.get(x).children() { m |= self.mask(y)?; }
+        // A call can wait for a term that is around it in turn.
+        self.masks.insert(x, m);
+        if let Some(&on) = self.blocked.get(&x) { m |= self.mask(on)?; self.masks.insert(x, m); }
+        Ok(m)
+    }
+
+    /// Whether `x` may have `part` in it.
+    fn may_have(&mut self, x: Local, part: Local) -> Result<bool> { Ok(self.mask(x)? & own_bit(part) != 0) }
+
+    /// Remember what a stuck call waits for.
+    fn block(&mut self, x: Local, on: Local) -> Result<()> {
+        let news = self.blocked.get(&x) != Some(&on);
+        self.blocked.insert(x, on);
+        if news && let Some(&m) = self.masks.get(&x) && self.mask(on)? & !m != 0 { self.masks.clear(); }
+        Ok(())
+    }
+
     fn size(&mut self, x: Local) -> Result<u64> {
         if let Some(&n) = self.sizes.get(&x) { return Ok(n) }
         self.el.a.tick(0)?;
@@ -541,6 +580,9 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     fn abstract_at(&mut self, x: Local, cut: u32, vars: &[Local], memo: &mut HashMap<(Local, u32), Local>) -> Result<Local> {
         if !self.is_open(x)? { return Ok(x) }
+        let mut any = false;
+        for &v in vars { any = any || self.may_have(x, v)?; }
+        if !any { return Ok(x) }
         if let Some(i) = vars.iter().rev().position(|&v| v == x) { return self.el.a.put(N::Var(cut + i as u32)) }
         if let Some(&y) = memo.get(&(x, cut)) { return Ok(y) }
         self.el.a.tick(0)?;
@@ -557,6 +599,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     fn swap_at(&mut self, x: Local, from: Local, to: Local, memo: &mut HashMap<Local, Local>) -> Result<Local> {
         if x == from { return Ok(to) }
+        if !self.may_have(x, from)? { return Ok(x) }
         if let Some(&y) = memo.get(&x) { return Ok(y) }
         self.el.a.tick(0)?;
         let old = self.el.a.get(x);
@@ -571,10 +614,12 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     /// Whether `x` is a use of a theorem. One argument can be the proof of a
     /// claim about another, so that neither can change alone.
     fn is_opaque(&self, x: Local) -> bool {
-        let N::Global(id, _) = self.el.a.head_args(x).0 else { return false };
-        if self.known.contains_key(&id) || self.el.module.observations.contains_key(&id) { return false }
-        let m = &self.el.module;
-        !matches!(m.definitions.get(id as usize), Some(Some(_))) && !m.families.contains_key(&id) && m.built_by(id).is_none()
+        let N::Global(id, _) = self.el.a.head_of(x) else { return false };
+        *self.theorems.borrow_mut().entry(id).or_insert_with(|| {
+            let m = &self.el.module;
+            !self.known.contains_key(&id) && !m.observations.contains_key(&id) && !matches!(m.definitions.get(id as usize), Some(Some(_)))
+                && !m.families.contains_key(&id) && m.built_by(id).is_none()
+        })
     }
 
     /// Whether `part` has to stay in `x` when it is replaced elsewhere.
@@ -585,14 +630,14 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         // A variable can be replaced in all arguments at once, unless another
         // variable in them is a proof about it.
         if let Some(&b) = self.fixed.get(&(x, part)) { return Ok(b) }
-        let (mut todo, mut seen, mut types) = (vec![x], HashSet::default(), vec![]);
+        let (mut todo, mut seen, mut types) = (vec![x], self.walks.start(), vec![]);
         while let Some(x) = todo.pop() {
             if x == part || !seen.insert(x) { continue }
             self.el.a.tick(0)?;
             if let N::Meta(m) = self.el.a.get(x) { types.push(self.el.a.meta_type(m)); }
             todo.extend(self.el.a.get(x).children());
         }
-        let mut seen = HashSet::default();
+        let mut seen = self.walks.start();
         let mut fixed = false;
         while !fixed && let Some(x) = types.pop() {
             if !seen.insert(x) { continue }
@@ -607,7 +652,14 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     /// Whether a call takes a variable whose type has `part` in it, and `part`
     /// in another argument, as the types in a projection from that variable.
     fn is_typed_by(&mut self, x: Local, part: Local) -> Result<bool> {
+        if self.rooted.get(&x) == Some(&false) { return Ok(false) }
         let args = self.el.a.head_args(x).1;
+        if !self.rooted.contains_key(&x) {
+            let rooted = args.iter().any(|&a| self.source(a).is_some());
+            self.rooted.insert(x, rooted);
+            if !rooted { return Ok(false) }
+        }
+        if !self.may_have(x, part)? { return Ok(false) }
         for &a in &args {
             let Some(v) = self.root(a) else { continue };
             if a == part || v == part || !self.is_in_type(a, part)? { continue }
@@ -619,10 +671,15 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     /// The variable or use of a theorem that `x` is, or is a field of. The
     /// variables of a rule don't count: their types get the same replacements
     /// in the end.
-    fn root(&self, mut x: Local) -> Option<Local> {
+    fn root(&self, x: Local) -> Option<Local> {
+        self.source(x).filter(|x| !matches!(self.el.a.get(*x), N::Meta(_)) || self.context.contains(x) || self.scope.contains(x))
+    }
+
+    /// The same, with the variables of rules.
+    fn source(&self, mut x: Local) -> Option<Local> {
         loop {
             x = match self.el.a.get(x) {
-                N::Meta(_) => return (self.context.contains(&x) || self.scope.contains(&x)).then_some(x),
+                N::Meta(_) => return Some(x),
                 N::Fst(y) | N::Snd(y) => y,
                 N::App(..) if self.is_opaque(x) => return Some(x),
                 N::App(..) => {
@@ -662,10 +719,10 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     }
 
     fn occurs(&mut self, x: Local, part: Local) -> Result<bool> {
-        let (mut todo, mut seen) = (vec![x], HashSet::default());
+        let (mut todo, mut seen) = (vec![x], self.walks.start());
         while let Some(x) = todo.pop() {
             if x == part { return Ok(true) }
-            if !seen.insert(x) { continue }
+            if !self.may_have(x, part)? || !seen.insert(x) { continue }
             self.el.a.tick(0)?;
             todo.extend(self.el.a.get(x).children());
         }
@@ -674,10 +731,10 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     fn mentions(&mut self, x: Local, part: Local) -> Result<bool> {
         let mut todo = vec![x];
-        let mut seen = HashSet::default();
+        let mut seen = self.walks.start();
         while let Some(x) = todo.pop() {
             if x == part { return Ok(true) }
-            if !seen.insert(x) || self.is_fixed(x, part)? { continue }
+            if !self.may_have(x, part)? || !seen.insert(x) || self.is_fixed(x, part)? { continue }
             self.el.a.tick(0)?;
             todo.extend(self.el.a.get(x).children());
         }
@@ -686,7 +743,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     /// Whether a proof needs one of these, also where a theorem hides it.
     fn uses(&mut self, x: Local, binders: &[(Local, Local)]) -> Result<bool> {
-        let (mut todo, mut seen) = (vec![x], HashSet::default());
+        let (mut todo, mut seen) = (vec![x], self.walks.start());
         while let Some(x) = todo.pop() {
             if !seen.insert(x) { continue }
             if binders.iter().any(|b| b.0 == x) { return Ok(true) }

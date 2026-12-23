@@ -345,7 +345,7 @@ proved: {claim}").into());
 
     /// An instance, or a law that an ordinary parameter brings along.
     fn instance(&mut self, ty: E) -> Result<Option<E>> {
-        let given = (0..self.ctx.len()).filter(|&i| matches!(self.a.head_args(self.ctx[i].1).0,
+        let given = (0..self.ctx.len()).filter(|&i| matches!(self.a.head_of(self.ctx[i].1),
             Global(id, _) if self.module.families.contains_key(&id))).collect::<Vec<_>>();
         let locals = std::mem::replace(&mut self.locals, given);
         let found = self.tried(|el| el.algebra_instance(ty));

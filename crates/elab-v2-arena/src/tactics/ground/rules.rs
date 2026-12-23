@@ -45,7 +45,7 @@ impl Ground<'_, '_, '_> {
     fn repeats(&mut self, i: usize) -> Result<bool> {
         let right = self.rules[i].right;
         if self.rules[i].vars.contains(&right) { return Ok(false) }
-        let (mut todo, mut seen) = (vec![right], HashSet::default());
+        let (mut todo, mut seen) = (vec![right], self.walks.start());
         while let Some(x) = todo.pop() {
             if !seen.insert(x) || self.rules[i].vars.contains(&x) { continue }
             self.el.a.tick(0)?;
@@ -78,7 +78,7 @@ impl Ground<'_, '_, '_> {
         }
         if vars.is_empty() || !self.claims(prop)? { return Ok(None) }
         let left = self.value(prop)?;
-        if matches!(self.el.a.head_args(left).0, N::Meta(_)) { return Ok(None) }
+        if matches!(self.el.a.head_of(left), N::Meta(_)) { return Ok(None) }
         for &x in &vars { if !self.mentions(left, x)? { return Ok(None) } }
         Ok(Some(Rule { vars, conditions, ty: left, left, right: left, proof, loose }))
     }
@@ -116,7 +116,7 @@ impl Ground<'_, '_, '_> {
     fn loose_in(&mut self, x: Local) -> Result<Vec<u16>> {
         let mut out = vec![];
         if self.loose_levels.is_empty() { return Ok(out) }
-        let (mut todo, mut seen) = (vec![x], HashSet::default());
+        let (mut todo, mut seen) = (vec![x], self.walks.start());
         while let Some(x) = todo.pop() {
             if !seen.insert(x) { continue }
             self.el.a.tick(0)?;
@@ -168,7 +168,7 @@ impl Ground<'_, '_, '_> {
     /// Leave the functions that rules look for as they are.
     pub(super) fn keep_rules(&mut self) -> Result<()> {
         let mut todo: Vec<Local> = self.rules.iter().map(|r| r.left).collect();
-        let mut seen = HashSet::default();
+        let mut seen = self.walks.start();
         while let Some(x) = todo.pop() {
             if !seen.insert(x) { continue }
             self.el.a.tick(0)?;
@@ -180,6 +180,7 @@ impl Ground<'_, '_, '_> {
         // What was worked out before can have looked inside.
         self.values.clear();
         self.blocked.clear();
+        self.masks.clear();
         Ok(())
     }
 
@@ -278,12 +279,12 @@ impl Ground<'_, '_, '_> {
         let mut rules = std::mem::take(&mut self.rules);
         for r in &mut rules {
             if self.redex(s, r.left)?.is_none() && self.unlocked(s, r.left, &HashSet::default())?.is_none() { continue }
-            let head = self.el.a.head_args(r.left).0;
+            let head = self.el.a.head_of(r.left);
             let same = self.equal(r.ty, r.left, r.right)?;
             let (prop, proof) = self.settled(s, same, r.proof)?;
             let N::Id(ty, left, right) = self.el.a.get(prop) else { continue };
             // It has to keep its variables and what it is about.
-            if self.el.a.head_args(left).0 != head { continue }
+            if self.el.a.head_of(left) != head { continue }
             let mut keeps = true;
             for &x in &r.vars { keeps &= !self.mentions(r.left, x)? || self.mentions(left, x)?; }
             if keeps && left != r.left { (r.ty, r.left, r.right, r.proof) = (ty, left, right, proof); changed = true; }
@@ -457,7 +458,7 @@ impl Ground<'_, '_, '_> {
 
     /// The outermost part that a rule fits, with every part of equal value.
     fn next_place(&mut self, s: &State, goal: Local) -> Result<Option<(Equation, Vec<Local>)>> {
-        let (mut todo, mut seen, mut order) = (VecDeque::from([goal]), HashSet::default(), vec![]);
+        let (mut todo, mut seen, mut order) = (VecDeque::from([goal]), self.walks.start(), vec![]);
         while let Some(x) = todo.pop_front() {
             if !seen.insert(x) { continue }
             self.el.a.tick(0)?;

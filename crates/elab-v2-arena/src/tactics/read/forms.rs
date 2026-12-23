@@ -194,7 +194,7 @@ impl Reader<'_, '_, '_> {
                         }
                         return Ok(true)
                     }
-                    let y = if matches!(self.t.el.a.head_args(x).0, N::Global(..)) {
+                    let y = if matches!(self.t.el.a.head_of(x), N::Global(..)) {
                         let y = self.t.el.a.unfold(self.t.el.module, x)?;
                         self.t.copy(y)?
                     } else { x };

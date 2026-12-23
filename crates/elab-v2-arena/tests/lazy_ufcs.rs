@@ -1,13 +1,6 @@
 #![forbid(unsafe_code)]
 
-// Link the lazy driver in this test only, without a cyclic crate dependency.
-extern crate self as heather_k1_store;
-#[path = "../../k1-store/src/lib.rs"]
-mod store;
-pub use store::*;
-#[allow(dead_code, unused_imports)]
-#[path = "../../k1-modules/src/lib.rs"]
-mod modules;
+use heather_k1_modules as modules;
 
 #[test]
 fn lazy_methods() {

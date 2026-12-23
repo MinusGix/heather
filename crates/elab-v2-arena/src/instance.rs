@@ -83,7 +83,7 @@ impl Arena {
         let mut key = vec![Head::Global(class)];
         for arg in args.into_iter().take(7) {
             let arg = self.whnf(module, arg, 0)?;
-            key.push(match self.head_args(arg).0 {
+            key.push(match self.head_of(arg) {
                 Global(i, _) => Head::Global(i),
                 Nat => Head::Nat,
                 Zero => Head::Literal(0),

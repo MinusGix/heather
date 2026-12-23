@@ -140,7 +140,7 @@ impl Elab<'_, '_> {
             let (value, ty) = (self.a.put(Var(i))?, self.a.shift(ty, i + 1)?);
             if let Some(field) = method(&self.module.families[&id]) { return self.project(value, ty, &field).map(Some) }
             let Some((value, ty)) = self.a.inherited(self.module, value, ty, |_, f| method(f).is_some())? else { continue };
-            let Global(id, _) = self.a.head_args(ty).0 else { continue };
+            let Global(id, _) = self.a.head_of(ty) else { continue };
             let field = method(&self.module.families[&id]).unwrap();
             return self.project(value, ty, &field).map(Some)
         }
@@ -180,7 +180,7 @@ impl Elab<'_, '_> {
             let (head, args) = self.a.head_args(built);
             if let Global(c, _) = head && self.module.built_by(c) == Some(id)
                 && let Some(&given) = args.get(1 + field)
-                && matches!(self.a.head_args(given).0, Global(..)) { method = given; }
+                && matches!(self.a.head_of(given), Global(..)) { method = given; }
             match &found {
                 None => found = Some((owner, (method, ty))),
                 Some((other, (first, _))) => match self.a.attempt(self.module, *first, method, false) {

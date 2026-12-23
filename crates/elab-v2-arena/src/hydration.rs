@@ -231,6 +231,7 @@ impl Module {
         self.at(slot, |m| {
             let cp = m.db.get_mut().checkpoint();
             let (arity, decl) = decode(m.db.get_mut()).map_err(|e| Error::kernel(e, "import term"))?;
+            let _kernel = trace::phase_of(trace::KERNEL, "imports");
             let id = m.db.get_mut().add_checked(cp, arity, decl, CERTIFICATE_GAS).map_err(|e| Error::kernel(e, "invalid import"))?;
             m.record_params(id..id + 1, arity);
             m.count = id as usize + 1;
@@ -257,7 +258,9 @@ impl Module {
             let checked = omega::input(m.db.get_mut(), block, global).map_err(|e| Error::kernel(e, "import block"))?;
             match &checked {
                 Checked::Block(b) => {
+                    let checking = trace::phase_of(trace::KERNEL, "imports");
                     let range = m.db.get_mut().add_ind(b, GAS).map_err(|e| Error::kernel(e, "invalid import"))?;
+                    drop(checking);
                     let mut ctor = range.start + b.members.len() as u32;
                     let mut members = vec![];
                     ensure(form.0.len() == b.members.len(), "import block")?;
@@ -288,6 +291,7 @@ impl Module {
                     m.register_block(range, b, members, lends, |m, key, id, modes| { m.instances.insert(key, id, modes); });
                 }
                 Checked::Coind(b) => {
+                    let _kernel = trace::phase_of(trace::KERNEL, "imports");
                     let range = m.db.get_mut().add_coind(b, GAS).map_err(|e| Error::kernel(e, "invalid import"))?;
                     let [f] = form.0.as_slice() else { return Err("import block".into()) };
                     let params = f.expanded(b.params.len())?;
