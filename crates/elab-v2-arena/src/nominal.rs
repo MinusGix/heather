@@ -574,6 +574,11 @@ impl Module {
                     parent_keys.push(key);
                     sort = el.a.levels.max(sort, level)?;
                     el.ctx.push((Some(sym), t));
+                    // Later parents and fields find what this one gives.
+                    if is_class(ast, h) {
+                        el.locals.push(el.ctx.len() - 1);
+                        el.one_of_each(p).map_err(|e| e.at(ast[i].span))?;
+                    }
                     domains.push(Field::Plain(t));
                     continue;
                 }
@@ -659,6 +664,7 @@ impl Module {
             shapes.push(Shape { labels, name: ctor, shared, fields: domains.len(), children });
             ctors.push((domains, result));
             el.ctx.truncate(p);
+            el.locals.retain(|&i| i < p);
         }
         el.resolve()?;
         el.all_filled()?;
@@ -2648,6 +2654,48 @@ impl Module {
             queue.extend(f.parents.iter().map(|&p| (first, p)));
         }
         None
+    }
+}
+
+impl Elab<'_, '_> {
+    /// Refuse a parent that brings a class which an earlier one brings too. The
+    /// new class would have two of it, say two unrelated `≈`.
+    fn one_of_each(&mut self, first: usize) -> Result<()> {
+        let last = self.ctx.len() - 1;
+        if first == last { return Ok(()) }
+        let parts = |el: &Self, i: usize| {
+            let Global(id, _) = el.a.head_args(el.ctx[i].1).0 else { return (0, vec![]) };
+            let (mut parts, mut at) = (vec![id], 0);
+            while let Some(f) = parts.get(at).map(|id| &el.module.families[id]) {
+                for &part in &f.parents { if !parts.contains(&part) { parts.push(part); } }
+                at += 1;
+            }
+            (id, parts)
+        };
+        let (new, brought) = parts(self, last);
+        for i in first..last {
+            let (old, given) = parts(self, i);
+            for &part in brought.iter().filter(|part| given.contains(part)) {
+                // The same class about another relation is a different thing.
+                let mut found = vec![];
+                for (i, whole) in [(i, old), (last, new)] {
+                    let x = self.a.put(Var((last - i) as u32))?;
+                    let ty = self.a.shift(self.ctx[i].1, (last - i + 1) as u32)?;
+                    if whole == part { found.push(ty); }
+                    else if let Some((_, ty)) = self.a.inherited(self.module, x, ty, |id, _| id == part)? { found.push(ty); }
+                }
+                let [a, b] = found[..] else { continue };
+                match self.a.attempt(self.module, a, b, false) {
+                    Ok(()) => {}
+                    Err(e) if e.is_resource_error() => return Err(e),
+                    Err(_) => continue,
+                }
+                let name = |id: u32| self.module.families[&id].owner.as_str();
+                let advice = if part == new { String::new() } else { format!(". `{0}` can need one instead: `class {0}<A: {1}>`", name(new), name(part)) };
+                return Err(tactics::err(format!("`{}` and `{}` each bring their own `{}`{advice}", name(old), name(new), name(part))))
+            }
+        }
+        Ok(())
     }
 }
 

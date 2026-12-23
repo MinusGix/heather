@@ -39,6 +39,9 @@ at publication. Nested expressions still use elaborator conversion.
 
 ## Cutover syntax
 
+`class Order<A: Setoid>` is a class that needs another. `bounds.rs` adds the needs of
+a bound that nothing else gives, and `Search::without_needs` finds them for a type.
+
 `class X<C> extends ToNat<C> as base` adds an initial dictionary field named
 `base`. Omitting the tag uses the parent family name. The constructor takes
 this field as an instance argument. A named field can override the default.

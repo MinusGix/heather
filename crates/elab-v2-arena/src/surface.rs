@@ -337,6 +337,10 @@ impl Elab<'_, '_> {
                 global = Some(id);
                 self.global(id, levels)?
             }
+            &X::Known(id) => {
+                global = Some(id);
+                self.global(id, levels)?
+            }
             X::Path(p) => {
                 // The formatter preserves Bind::seq for a binding arrow.
                 let sequence = matches!(p.as_slice(), [a, b]

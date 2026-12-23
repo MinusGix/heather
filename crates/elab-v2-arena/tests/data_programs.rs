@@ -539,6 +539,47 @@ fn a_class_literal_gives_inherited_fields() {
     refuse(&format!("{RECORDS}fn f(u: User) -> Regs {{ Regs {{ user: u, a: 1, cpl: 3, other: 4 }} }}"), "`a` is part of `user`");
 }
 
+const PARTS: &str = "class Setoid<A> { same as ≈: A -> A -> Sort, refl: ∀ x: A, x ≈ x, symm: ∀ { x, y: A }, x ≈ y -> y ≈ x, trans: ∀ { x, y, z: A }, x ≈ y -> y ≈ z -> x ≈ z }
+    class Sum<A: Setoid> { zero as 0: A, add as +: A -> A -> A, zero_add: ∀ x: A, 0 + x ≈ x }
+    class Product<A: Setoid> { one as 1: A, mul as *: A -> A -> A, one_mul: ∀ x: A, 1 * x ≈ x }
+    class Order<A: Setoid> { lt as <: A -> A -> Sort, lt_congr: ∀ { x, x2, y, y2: A }, x < y -> x ≈ x2 -> y ≈ y2 -> x2 < y2 }
+    class Semi<A> extends Setoid<A>, Sum<A>, Product<A> { mul_add: ∀ x, y, z: A, x * (y + z) ≈ x * y + x * z }
+    class Ordered<A> extends Semi<A>, Order<A> { pos: (0: A) < 1 }
+    theorem raise<K: Order>({ x, y, z: K }, h: x < y, e: y ≈ z): x < z { K.lt_congr(h, K.refl(x), e) }\n";
+
+/// A class can need another one of its type. A class that extends both gives it
+/// the one it has, so all the parts speak about one `≈`.
+#[test]
+fn parts_of_a_class_share_what_they_need() {
+    accept(&format!("{PARTS}
+        theorem both<K: Semi>(x: K): 1 * (0 + x) ≈ x {{ K.trans(K.one_mul(0 + x), K.zero_add(x)) }}
+        theorem up<K: Ordered>(x, y: K, h: x < 0 + y): x < y {{ raise(h, K.zero_add(y)) }}
+        theorem any<K: Order + Semi>(x, y: K, h: x < 1 * y): x < y {{ raise(h, K.one_mul(y)) }}
+        theorem named<K: Setoid + Order>(x, y: K, h: x < y): x < y {{ raise(h, K.refl(y)) }}
+        struct Gap<K: Order> {{ lo: K, hi: K, ok: lo < hi }}
+        theorem Gap::raise<K: Order>(g: Gap<K>, z: K, e: g.hi ≈ z): g.lo < z {{ K.lt_congr(g.ok, K.refl(g.lo), e) }}
+        theorem two<K: Order, L: Order>(x, y: K, u, v: L, h: x < y, e: y ≈ x): x < x {{ raise(h, e) }}"));
+    refuse(&format!("{PARTS}theorem bad<K: Order>(x: K): x < x {{ K.refl(x) }}"), "type mismatch");
+    refuse(&format!("{PARTS}theorem bad<K: Order>(x: K): x + x ≈ x {{ K.refl(x) }}"), "no class gives `+` a meaning");
+    refuse(&format!("{PARTS}class Alone<A> extends Sum<A> {{ law: ∀ x: A, x + 0 ≈ x }}"), "no instance");
+    let own = PARTS.replace("Order<A: Setoid> {", "Order<A> extends Setoid<A> {").replace("theorem raise", "// theorem raise");
+    refuse(&own, "`Semi` and `Order` each bring their own `Setoid`");
+}
+
+/// A literal gives all the fields in one list, and each part gets its own.
+#[test]
+fn a_literal_of_a_class_in_parts_is_flat() {
+    let nats = "axiom Less(x, y: Nat): Sort; axiom less(x, y: Nat): Less(x, y);
+        inst fn nats -> Ordered<Nat> { Ordered {
+        same: λ x y => Nat, refl: λ x => 0, symm: λ x y h => 0, trans: λ x y z h g => 0,
+        zero: 5, add: λ x y => x, zero_add: λ x => 0, one: 7, mul: λ x y => y, one_mul: λ x => 0,
+        mul_add: λ x y z => 0, lt: Less, lt_congr: λ x x2 y y2 h g f => less(x2, y2), pos: less(5, 7),
+    } }\n";
+    accept(&format!("{PARTS}{nats}theorem at: nats.mul(4, nats.one) == 7 {{ Refl() }}
+        theorem use(x, y: Nat, h: Less(x, y)): Less(x, y) {{ raise(h, nats.refl(y)) }}"));
+    refuse(&format!("{PARTS}{}", nats.replace("one: 7, ", "")), "missing required field `one`");
+}
+
 /// `K.f(x)` for a function `f` of the class, not only for a field.
 #[test]
 fn functions_of_a_class_are_called_on_the_type() {

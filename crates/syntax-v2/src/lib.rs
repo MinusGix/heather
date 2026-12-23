@@ -287,6 +287,8 @@ pub enum Expr {
     Str(SymId),
     Hole(Option<Name>),
     InferredSort,
+    /// A declaration by its number. Only the elaborator writes this.
+    Known(u32),
     Sort(Option<ExprId>),
     Group(ExprId),
     Tuple(Vec<ExprId>),

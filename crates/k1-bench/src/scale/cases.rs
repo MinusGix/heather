@@ -169,7 +169,7 @@ fn generate(name: &str, n: usize) -> (String, String) {
                 } else {
                     format!("D{}", i - 1)
                 };
-                write!(s,"class L{i}<A> extends {prev}<A> {{ l{i}: A }} class R{i}<A> extends {prev}<A> {{ r{i}: A }} class D{i}<A> extends L{i}<A> as lhs{i}, R{i}<A> as rhs{i} {{ d{i}: A }} ").unwrap();
+                write!(s,"class L{i}<A> extends {prev}<A> {{ l{i}: A }} class R{i}<A: {prev}> {{ r{i}: A }} class D{i}<A> extends L{i}<A> as lhs{i}, R{i}<A> as rhs{i} {{ d{i}: A }} ").unwrap();
             }
             s
         }

@@ -883,7 +883,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &impl Finished, dir: &Path
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
     // Declaration flags record the local tactic installations seen so far.
-    let mut context = b"K1DB/modules10/elab39".to_vec();
+    let mut context = b"K1DB/modules10/elab40".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for (dep, filter) in unit.imports.iter().zip(&unit.filters) {

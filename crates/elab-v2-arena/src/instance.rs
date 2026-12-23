@@ -74,6 +74,15 @@ impl Trie {
         })
     }
 }
+impl Module {
+    /// Whether this takes a class instance to the one of a parent.
+    fn is_part(&self, id: u32) -> bool {
+        self.observations.get(&id).is_some_and(|&(of, _)| {
+            let f = &self.families[&of];
+            f.class && ((id - of - 2) as usize) < f.parents.len()
+        })
+    }
+}
 impl Arena {
     pub fn key(&mut self, module: &Module, t: E) -> Result<Key> {
         let t = self.whnf(module, t, 0)?;
@@ -84,6 +93,8 @@ impl Arena {
         for arg in args.into_iter().take(7) {
             let arg = self.whnf(module, arg, 0)?;
             key.push(match self.head_args(arg).0 {
+                // The part of an unknown instance can be that of any instance.
+                Global(i, _) if module.is_part(i) => Head::Any,
                 Global(i, _) => Head::Global(i),
                 Nat => Head::Nat,
                 Zero => Head::Literal(0),
@@ -195,6 +206,22 @@ struct Search<'a> {
     locals: &'a [usize],
 }
 impl Search<'_> {
+    /// A class at its type, with holes for the instances that it needs.
+    fn without_needs(&self, module: &Module, a: &mut Arena, ty: E) -> Result<Option<E>> {
+        let ty = a.whnf(module, ty, 0)?;
+        let (head, mut args) = a.head_args(ty);
+        let Global(class, ls) = head else { return Ok(None) };
+        let Some(modes) = module.modes.get(&class).filter(|ps| ps.iter().any(|p| p.mode == Mode::Inst)) else { return Ok(None) };
+        let mut kind = a.import(module, module.db.borrow().decl_type(class).map_err(|_| "invalid class")?, ls, 0)?;
+        for (i, arg) in args.iter_mut().enumerate() {
+            let Pi(dom, rest) = a.get(kind) else { return Ok(None) };
+            if modes.get(i).is_some_and(|p| p.mode == Mode::Inst) { *arg = a.fresh(self.ctx, dom)?; }
+            kind = a.sub(rest, *arg)?;
+        }
+        let head = a.put(head)?;
+        a.apply(head, &args).map(Some)
+    }
+
     fn search(
         &self,
         module: &Module,
@@ -276,11 +303,23 @@ impl Search<'_> {
                     x = a.put(App(x, arg))?;
                     t = a.sub(cod, arg)?;
                 }
-                a.attempt(module, t, ty, false)?;
+                // A candidate says `Order<K>(the ≈ of K's ring)`, and which ring
+                // that is can't be read off an `≈` that is given by its fields.
+                // So find the ring first, and then compare.
+                let late = match a.attempt(module, t, ty, false) {
+                    Ok(()) => None,
+                    Err(e) if e.is_resource_error() => return Err(e),
+                    Err(e) => {
+                        let Some(open) = self.without_needs(module, a, ty)? else { return Err(e) };
+                        a.attempt(module, t, open, false)?;
+                        Some(open)
+                    }
+                };
                 for (hole, dom) in subgoals {
                     let value = self.search(module, a, dom, path, failed, &mut sub_cycle)?;
                     a.attempt(module, hole, value, false)?;
                 }
+                if let Some(open) = late { a.attempt(module, open, ty, false)?; }
                 ensure(a.solved_since(&mark), "incomplete candidate")?;
                 Ok(x)
             })();

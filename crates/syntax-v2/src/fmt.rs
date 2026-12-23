@@ -563,6 +563,7 @@ impl<'a> Printer<'a> {
                 Hole(None) => self.text("_"),
                 Hole(Some(n)) => { self.text("?"); self.name(*n); }
                 InferredSort => self.text("Sort(_)"),
+                Known(_) => self.text("_"),
                 Sort(None) => self.text("Sort"),
                 Sort(Some(x)) => todo.extend([S("Sort("), E(*x), S(")")]),
                 Group(x) if let Some(Surface::Decreasing(_, name)) = self.notes.extra.get(&id) => {
