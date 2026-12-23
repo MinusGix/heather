@@ -216,6 +216,7 @@ impl Elab<'_, '_> {
 
     /// `x ≈ y` from a class. Otherwise the `Same` in scope may
     /// mean it, and the error is for when it doesn't.
+    #[allow(clippy::type_complexity)]
     pub(super) fn similar(&mut self, a: Index, b: Index, d: usize) -> Result<std::result::Result<(E, E), Option<Box<Error>>>> {
         let mut found = false;
         let mut read = false;

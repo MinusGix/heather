@@ -378,7 +378,7 @@ fn read_registry(data: &mut &[u8], path: &Path, imports: &registry_cache::Import
 {
     let mut reads = RegistryReads::default();
     let mut original = slots.iter().enumerate().filter(|(i, _)| !imports.instances.contains_key(&(*i as u32)))
-        .map(|(_, sym)| sym.clone()).collect::<Vec<_>>();
+        .map(|(_, sym)| *sym).collect::<Vec<_>>();
     let mut expected = [0; 32];
     if data.starts_with(&REGISTRY) {
         take(data, 4)?;
@@ -763,13 +763,13 @@ impl Build {
     pub fn resolve(&self, module: &str, name: &str) -> Result<Option<Symbol>> {
         let seg = self.modules.get(module).ok_or_else(|| invalid(("missing", module)))?;
         let (imports, own) = seg.slots.split_at(seg.import_count());
-        if let Some(sym) = own.iter().find(|s| s.name == name) { return Ok(Some(sym.clone())) }
+        if let Some(sym) = own.iter().find(|s| s.name == name) { return Ok(Some(*sym)) }
         let open: Vec<_> = imports.iter().filter(|s| s.name == name
             && seg.scope.as_ref().is_none_or(|scope| scope.contains(s))).collect();
         match open.as_slice() {
             [a, b, ..] => Err(io::Error::new(io::ErrorKind::InvalidInput,
                 format!("`{name}` is ambiguous: declared by `{}` and `{}`", a.module, b.module))),
-            found => Ok(found.first().map(|s| (*s).clone())),
+            found => Ok(found.first().map(|s| **s)),
         }
     }
 

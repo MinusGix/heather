@@ -116,6 +116,7 @@ impl Elab<'_, '_> {
 
     /// Give a place its new value: a variable, a field of one, or an element of
     /// either, as in `to.bytes[i] := v`.
+    #[allow(clippy::type_complexity)]
     fn assign(&mut self, lhs: Index, value: &mut dyn FnMut(&mut Self, E, &mut [usize]) -> Result<E>, slots: &mut [usize], d: usize) -> Result<()> {
         self.a.tick(d)?;
         if let Some((xs, i)) = self.element(lhs) {
