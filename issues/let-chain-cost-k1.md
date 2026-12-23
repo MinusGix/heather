@@ -40,8 +40,9 @@ Four walks, all fixed on 2026-12-23:
 - `spell_in`, which numbers terms so that the kernel can compare them, did the same. This one made a chain of
   `match`es cost twice as much with every `let`.
 - `closed_block` wrapped the rest of the block in `(λ _: T. rest)(value)` for each `let`, so everything after it was
-  one binder deeper and was copied. It now writes `(λ _: T. λ x: B. x)(value)(rest)`, which
-  [[discarded-let-values-nest-binders]] did in the previous toolchain.
+  one binder deeper and was copied. Now the rest is under two binders per block, and the values under none.
+  ([[discarded-let-values-nest-binders]], in the previous toolchain, wrote the type of the rest at each `let`
+  instead. Here that type is often a large statement, and the small kernel then gave up on eight more theorems.)
 - The value of a `let` kept its solved holes, and each use filled them in again, through all the values before it.
   They are now filled in when the `let` is made.
 

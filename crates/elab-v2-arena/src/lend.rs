@@ -813,7 +813,7 @@ impl<'a> Elab<'a, '_> {
                 self.gathered(E::NAT, goal, &within(&slots), d)?
             }
         };
-        let x = self.closed_block(start, x, goal)?;
+        let x = self.closed_block(start, x)?;
         self.lets.truncate(start);
         self.guessed.truncate(guesses);
         Ok(x)

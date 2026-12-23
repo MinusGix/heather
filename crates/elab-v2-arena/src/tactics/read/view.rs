@@ -125,6 +125,19 @@ impl Reader<'_, '_, '_> {
     /// `(λ x: ty. body)(arg)` is `let x = arg; body`. What is there at run time is
     /// computed here, once. The rest is only written down.
     fn open(&mut self, lam: &Src, ty: Local, body: Local, arg: &Src, line: &mut Line) -> Result<Src> {
+        if let N::Unit(_) = self.t.el.a.get(ty) {
+            // The first `let`s of a block. The last is the next argument.
+            let mut arg = arg.clone();
+            while let N::App(f, rest) = self.t.el.a.get(arg.x) && let N::App(f, value) = self.t.el.a.get(f)
+                && let N::Lam(ty, body) = self.t.el.a.get(f) && let N::Lam(_, same) = self.t.el.a.get(body)
+                && self.t.el.a.get(same) == N::Var(0)
+            {
+                let (first, value) = (self.t.child(&arg, f), self.t.child(&arg, value));
+                self.open(&first, ty, body, &value, line)?;
+                arg = self.t.child(&arg, rest);
+            }
+            if let N::Triv(_) = self.t.el.a.get(arg.x) { return Ok(self.t.bind(lam, body, arg.x)) }
+        }
         let x = if let N::Var(i) = self.t.el.a.get(arg.x) { self.t.stands_for(arg, i as usize)? } else {
             let ty = self.t.term(&self.t.child(lam, ty))?;
             if self.runs(ty)? && self.choices(ty)?.is_none() {
@@ -170,8 +183,7 @@ impl Reader<'_, '_, '_> {
                         }
                     }
                     let Some(arg) = e.args.pop() else { let x = self.t.term(&head)?; return Ok(View::Opaque(x)) };
-                    // What comes after a `let` is given back as it is.
-                    e.head = if self.t.el.a.get(body) == N::Var(0) { arg } else { self.open(&head, ty, body, &arg, line)? };
+                    e.head = self.open(&head, ty, body, &arg, line)?;
                 }
                 N::Var(i) => {
                     let x = self.t.stands_for(&head, i as usize)?;

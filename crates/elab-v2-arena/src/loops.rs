@@ -195,10 +195,9 @@ impl Elab<'_, '_> {
         let mut slots = input.to_vec();
         self.statements(ss, &mut slots, None, d)?;
         if let Some(i) = tail { self.effect(*i, &mut slots, true, d)?; }
-        let (next, state) = self.pack(&slots[..input.len()])?;
+        let next = self.pack(&slots[..input.len()])?.0;
         self.resolve()?;
         let (mut goal, mut less) = (E::NAT, E::NAT);
-        let ends = progress.is_some();
         if let Some(p) = progress {
             let lt = self.module.operations().ok_or(omega::MISSING_ARITHMETIC)?[3];
             let lt = self.a.put(Global(lt, 0))?;
@@ -230,8 +229,8 @@ impl Elab<'_, '_> {
                 return Err(e.at(p.span))
             }
         }
-        let whole = self.closed_block(start, next, state)?;
-        if ends { less = self.closed_block(start, less, goal)?; }
+        let whole = self.closed_block(start, next)?;
+        let less = self.closed_block(start, less)?;
         self.lets.truncate(start);
         self.guessed.truncate(guesses);
         Ok([whole, next, less, goal])

@@ -25,28 +25,37 @@ impl Elab<'_, '_> {
     /// Whether a slot is still what its name means here.
     pub(super) fn shown(&self, id: usize) -> bool { self.lets[id].0.is_some_and(|name| self.visible(name) == Some(id)) }
 
-    fn close_block(&mut self, start: usize, x: E, ty: E) -> Result<E> {
-        let x = self.closed_block(start, x, ty);
+    fn close_block(&mut self, start: usize, x: E) -> Result<E> {
+        let x = self.closed_block(start, x);
         self.lets.truncate(start);
         x
     }
 
-    /// The value `x` of type `ty` after the block's `let`s.
-    pub(super) fn closed_block(&mut self, start: usize, mut x: E, ty: E) -> Result<E> {
-        if self.lets.len() == start { return Ok(x) }
+    /// The value `x` after the block's `let`s: `(λ _: T. x)(v)`. If there are
+    /// earlier ones, it is `(λ _: Unit. λ _: T. x)(before)(v)`, where `before`
+    /// is `(λ _: T1. λ u: Unit. u)(v1)(…)` and ends with `triv`. So no value is
+    /// under a binder, and no type is written twice. If each `let` had a
+    /// binder over the rest, everything after it would be copied.
+    pub(super) fn closed_block(&mut self, start: usize, x: E) -> Result<E> {
         // Uses share the actual value. Keep even discarded versions and
-        // unused proofs in the term so K1 checks deferred conversions. In
-        // `(λ _: T. λ x: ty. x)(v)(x)` the rest of the block is under no
-        // binder. Otherwise each `let` would copy everything after it.
-        let after = self.a.shift(ty, 1)?;
-        let same = self.a.put(Var(0))?;
-        let same = self.a.put(Lam(after, same))?;
-        for &(_, _, v, t) in self.lets[start..].iter().rev() {
-            let f = self.a.put(Lam(t, same))?;
-            let f = self.a.put(App(f, v))?;
-            x = self.a.put(App(f, x))?;
+        // unused proofs in the term so K1 checks deferred conversions.
+        let Some((&(_, _, value, ty), before)) = self.lets[start..].split_last() else { return Ok(x) };
+        let mut f = self.a.shift(x, 1)?;
+        f = self.a.put(Lam(ty, f))?;
+        if !before.is_empty() {
+            let (unit, same) = (self.a.put(Unit(0))?, self.a.put(Var(0))?);
+            let same = self.a.put(Lam(unit, same))?;
+            let mut all = self.a.put(Triv(0))?;
+            for &(_, _, v, t) in before.iter().rev() {
+                let g = self.a.put(Lam(t, same))?;
+                let g = self.a.put(App(g, v))?;
+                all = self.a.put(App(g, all))?;
+            }
+            f = self.a.shift(f, 1)?;
+            f = self.a.put(Lam(unit, f))?;
+            f = self.a.put(App(f, all))?;
         }
-        Ok(x)
+        self.a.put(App(f, value))
     }
 
     /// A block with a value. The parameters at `own` may change in it.
@@ -70,7 +79,7 @@ impl Elab<'_, '_> {
             }
         };
         self.guessed.truncate(guesses);
-        Ok((self.close_block(start, x, ty)?, ty))
+        Ok((self.close_block(start, x)?, ty))
     }
 
     pub(super) fn statements(&mut self, ss: &[s::StmtId], slots: &mut Vec<usize>, tail: Option<(Index, E)>,
