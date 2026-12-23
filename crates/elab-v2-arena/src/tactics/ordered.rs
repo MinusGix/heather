@@ -21,6 +21,7 @@ const LAWS: &[(&str, &str)] = &[
     (RING, "OrderedRing::add_le"), (RING, "OrderedRing::add_lt_le"),
     (RING, "OrderedRing::le_of_sum"), (RING, "OrderedRing::lt_of_sum"),
     (RING, "OrderedRing::le_of_sums"), (RING, "OrderedRing::lt_of_sums"), (RING, "OrderedRing::false_of_sum"),
+    (RING, "OrderedRing::le_times"), (RING, "OrderedRing::lt_times"),
 ];
 
 /// A type with its order.
@@ -244,18 +245,18 @@ impl Elab<'_, '_> {
 
     /// Prove the goal by a sum of facts.
     fn summed(&mut self, o: &Order, r: &mut Reader, goal: Goal, facts: &[Fact], d: usize) -> Result<Local> {
-        (r.unfold, r.atoms) = (false, vec![]);
+        (r.unfold, r.expand, r.atoms, r.known) = (false, true, vec![], vec![]);
         if let Some(proof) = self.sum(o, r, goal, facts, d)? { return Ok(proof) }
         if let Some(Some(proof)) = self.unfolding(r, |el, r| el.sum(o, r, goal, facts, d)) { return Ok(proof) }
         let mut text = match goal {
             Goal::Never => "linarith failed: these don't contradict each other".to_owned(),
             Goal::Lt(x, y) | Goal::Le(x, y) => {
-                let [x, y] = [x, y].map(|x| self.format_local(x, self.ctx.len()));
+                let [x, y] = [x, y].map(|x| self.format_number(x));
                 format!("linarith failed: no sum of these gives {x} {} {y}", if matches!(goal, Goal::Lt(..)) { "<" } else { "<=" })
             }
         };
         for f in facts.iter().take(12) {
-            let [left, right] = [f.left, f.right].map(|x| self.format_local(x, self.ctx.len()));
+            let [left, right] = [f.left, f.right].map(|x| self.format_number(x));
             text += &format!("\n  {left} {} {right}", if f.strict { "<" } else { "<=" });
         }
         if facts.len() > 12 { text += &format!("\n  and {} more", facts.len() - 12); }
@@ -284,7 +285,9 @@ impl Elab<'_, '_> {
         // With a strict fact in front, the others need not be strict.
         used.sort_by_key(|u| !u.0.strict);
         let mut sum: Option<Fact> = None;
+        let scales = self.module.library(RING, "OrderedRing::lt_times").is_some();
         for (mut f, mut times) in used {
+            if times > 1 && scales { (f, times) = (self.times(o, f, times)?, 1); }
             // `f` is added up to twice as many each time.
             loop {
                 if times & 1 == 1 { sum = Some(match sum { None => f.clone(), Some(sum) => self.add(o, sum, f.clone())? }); }
@@ -315,8 +318,6 @@ impl Elab<'_, '_> {
         let law = if several {
             let more = u64::try_from(own - 1).map_err(|_| err("linarith failed: a multiple is too large"))?;
             args.insert(0, self.a.put(S::Lit(more))?);
-            // The theorem has this number as a sum of ones, which `ring` opens.
-            r.unfold = true;
             format!("{law}s")
         } else { law.into() };
         let (f, rest) = self.order_law(o, &law, &args)?;
@@ -325,7 +326,11 @@ impl Elab<'_, '_> {
         let same = self.a.beta(same)?;
         let Some((_, left, right)) = self.sides(same)? else { return Err(err("sum of facts")) };
         r.atoms.clear();
-        let Ok(same) = self.ring_term(r, left, right, &[], d)? else { return Ok(None) };
+        r.known.clear();
+        r.expand = false;
+        let same = self.ring_term(r, left, right, &[], d);
+        r.expand = true;
+        let Ok(same) = same? else { return Ok(None) };
         let proof = self.a.put(S::App(f, same))?;
         let Some((relation, x, y)) = instead else { return Ok(Some(proof)) };
         let goal = self.a.apply(relation, &[x, y])?;
@@ -337,6 +342,16 @@ impl Elab<'_, '_> {
     fn difference(&mut self, r: &mut Reader, left: Local, right: Local, d: usize) -> Result<Poly> {
         let (low, high) = (self.read_ring(r, left, d)?.1, self.read_ring(r, right, d)?.1);
         high.sub(&low).ok_or_else(|| err("linarith failed: a coefficient is too large"))
+    }
+
+    /// A fact taken many times.
+    fn times(&mut self, o: &Order, f: Fact, times: i128) -> Result<Fact> {
+        let n = u64::try_from(times).map_err(|_| err("linarith failed: a multiple is too large"))?;
+        let n = self.a.put(S::Lit(if f.strict { n - 1 } else { n }))?;
+        let (proof, ty) = self.order_law(o, if f.strict { "lt_times" } else { "le_times" }, &[n, f.left, f.right, f.proof])?;
+        let ty = self.a.beta(ty)?;
+        let Some((_, left, right)) = self.sides(ty)? else { return Err(err("a fact taken many times")) };
+        Ok(Fact { left, right, strict: f.strict, proof })
     }
 
     fn weaken(&mut self, o: &Order, f: Fact) -> Result<Fact> {
@@ -379,7 +394,7 @@ impl Elab<'_, '_> {
     }
 
     /// A theorem about all types of a class, at this type. The instance is next.
-    pub(super) fn law_at(&mut self, (home, name): (&str, &str), carrier: Local) -> Result<(Local, Local)> {
+    pub(crate) fn law_at(&mut self, (home, name): (&str, &str), carrier: Local) -> Result<(Local, Local)> {
         let id = self.module.library(home, name).ok_or_else(|| err(format!("this needs `{name}` from `{home}`")))?;
         let (f, ty) = self.global(id, None)?;
         let S::Pi(sort, rest) = self.a.get(ty) else { return Err(err(format!("`{name}` arity"))) };

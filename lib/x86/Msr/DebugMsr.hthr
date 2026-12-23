@@ -68,7 +68,7 @@ namespace DebugMsr {
         match reg {
             debugCtl => {
                 let old = DebugCtl::toBits(d.debugCtl);
-                let kept <- MsrRule::accept((<- debugCtlRuleFor(old ^ v)), old, v);
+                let kept <- MsrRule::accept((<- debugCtlRuleFor(old ⊕ v)), old, v);
                 Sem::modifyRegs(|r| r with { debug = d with { debugCtl = DebugCtl::ofBits(kept) } })
             },
             mask(i) => {

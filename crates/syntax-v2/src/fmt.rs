@@ -66,7 +66,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 Obligations(id, _) | Decreasing(id, _) | Induction(id) | CodeBlock(id) |
                 CodeMatch(id) | Injection(id, _) | RestUpdate(id) | HaveParts(id) | WithinUntyped(id, _) |
                 QuestionHole(id) | OpenRange(id, _) | ArgumentMode(id) | AllGoals(id) |
-                View(id) | NamedResult(id, _) | Index(id) | Splice(id, _) | Range(id, _) => {
+                View(id) | NamedResult(id, _) | Index(id) | Splice(id, _) | Range(id, _, _) => {
                     a.extra.insert(id, entry);
                 }
                 Varies(id, n) => { a.varies.insert(id, n); }
@@ -178,6 +178,7 @@ impl<'a> Printer<'a> {
     fn header(&mut self, keyword: &str, h: &Header) {
         self.text(keyword);
         self.name(h.name);
+        if let Some(&op) = self.notes.aliases.get(&h.name.span.start) { self.text(" as "); self.name(op); }
         if !h.universes.is_empty() {
             self.text(".[");
             self.list(&h.universes, ", ", |p, &n| p.name(n));
@@ -396,6 +397,14 @@ impl<'a> Printer<'a> {
         let args = match &self.ast[id].kind {
             Wild => { self.text("_"); return; }
             Nat(s) => { self.text(self.ast[*s]); return; }
+            Path(path, Some(_)) if self.is_plus(path) => {
+                // `m + 2` is `Succ(Succ(m))`.
+                let (mut inner, mut n) = (id, 0);
+                while let Path(path, Some(xs)) = &self.ast[inner].kind && self.is_plus(path) { inner = xs[0]; n += 1; }
+                self.pattern(inner);
+                self.text(&format!(" + {n}"));
+                return;
+            }
             Path(path, args) => { self.path(path); args.as_ref() }
             Tuple(xs) if let Some(&tail) = self.notes.lists.get(&id) => {
                 self.text("["); self.list(xs, ", ", |p, &x| p.pattern(x));
@@ -414,6 +423,12 @@ impl<'a> Printer<'a> {
             self.list(xs, ", ", |p, &x| p.pattern(x));
             self.text(if braced { " }" } else { ")" });
         }
+    }
+
+    // Whether a pattern's constructor was written as `+`.
+    fn is_plus(&self, path: &[Name]) -> bool {
+        let at = self.ast.tokens.partition_point(|t| t.span.start < path[0].span.start);
+        self.ast.tokens.get(at).is_some_and(|t| t.span == path[0].span && t.kind == Kind::Plus)
     }
 
     fn capture(&mut self, n: Name) { self.text(" |"); self.name(n); self.text("|"); }
@@ -652,10 +667,10 @@ impl<'a> Printer<'a> {
                         Surface::Splice(_, true) => todo.extend([S("${"), first, S("}")]),
                         Surface::Splice(_, false) => todo.extend([S("$"), first]),
                         Surface::Index(_) => todo.extend([first, S("["), E(args[1].kind.value), S("]")]),
-                        Surface::Range(_, op) => {
-                            let Lambda(params, body) = &self.ast[args[2].kind.value].kind else { unreachable!() };
+                        Surface::Range(_, op, closed) => {
+                            let Lambda(params, body) = &self.ast[args[1].kind.value].kind else { unreachable!() };
                             self.name(*op); self.text(" "); self.name(params[0].kind.name);
-                            todo.extend([S(" < "), E(args[1].kind.value), S(", "), E(*body)]);
+                            todo.extend([S(if *closed { " <= " } else { " < " }), first, S(", "), E(*body)]);
                         }
                         _ => unreachable!(),
                     }
@@ -667,6 +682,10 @@ impl<'a> Printer<'a> {
                     && let [op] = path.as_slice() && self.ast[op.kind] == "&"
                     && let [arg] = args.as_slice() && self.ast[*f].span.start == self.ast[id].span.start => {
                     todo.extend([S(self.ast[op.kind]), S(" "), E(arg.kind.value)]);
+                }
+                Call(f, args) if let [x] = args.as_slice() && let Path(path) = &self.ast[*f].kind
+                    && let [op] = path.as_slice() && self.ast[op.kind] == "|x|" => {
+                    todo.extend([S("|"), E(x.kind.value), S("|")]);
                 }
                 Call(f, args) if let Path(path) = &self.ast[*f].kind
                     && let [op] = path.as_slice()

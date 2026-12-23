@@ -251,7 +251,7 @@ fn max(a, b: Nat) → Nat { select(leb(a, b), b, a) }
 
 fn min(a, b: Nat) → Nat { select(leb(a, b), a, b) }
 
-fn pow(a, n: Nat) → Nat {
+fn pow as ^(a, n: Nat) → Nat {
     match n {
         Zero => 1,
         Succ(k) with (ih) => mul(ih, a)

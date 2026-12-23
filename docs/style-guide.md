@@ -117,6 +117,11 @@ for `Bool`. Give a class its operators where it is declared:
 class Field<K> { zero as 0: K, add as +: K → K → K, same as ≈: K → K → Sort }
 ```
 
+A function that has a symbol in mathematics says so itself, `fn pow as ^<K: Semiring>(x: K, n: Nat) → K`,
+and is then written with it: `2 * x`, `x ^ n`, `∑ i < n, f(i)` and `|x| <= e`, not `x + x`,
+`K.pow(x, n)`, `K.sum(n, λ i => f(i))` or `Bound(x, e)`. `K.sum(n, f)` stays the way to pass a
+function that has a name. In a `match` on a number, write `m + 1` and not `Succ(m)`. Exclusive or is `⊕`.
+
 Write `f ≫ g` for forward composition and `g ∘ f` for function composition.
 Both associate to the left and bind more tightly than multiplication.
 Parenthesize mixed chains. The syntax operators are `Binary::Then` and

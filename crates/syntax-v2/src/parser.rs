@@ -492,6 +492,22 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
         }
     }
 
+    /// `|x| <= e`, where a lambda can't have `<=` after its parameters.
+    fn absolute(&self) -> bool {
+        let mut depth = 0;
+        for i in self.pos.0 + 1.. {
+            match self.ast[TokId(i)].kind {
+                LParen | LBracket | LBrace | LAngle => depth += 1,
+                RParen | RBracket | RBrace | RAngle if depth == 0 => return false,
+                RParen | RBracket | RBrace | RAngle => depth -= 1,
+                Pipe if depth == 0 => return self.ast[TokId(i + 1)].kind == Le,
+                Semi | Eof | FatArrow => return false,
+                _ => {}
+            }
+        }
+        false
+    }
+
     fn inverse(&self) -> bool {
         self.kind() == Invalid && &self.source[self.ast[self.pos].span] == "⁻"
             && self.ast[self.pos].span.end == self.ast[TokId(self.pos.0+1)].span.start
@@ -504,10 +520,18 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             self.bump();
             return Ok(self.intern_name(self.node(start, ()).span, "⁻¹"));
         }
+        // `|_| <=`, as in `fn Bound as |_| <=(x, e: K)`.
+        if self.kind() == Pipe && self.ast[TokId(self.pos.0+1)].kind == Hole && self.ast[TokId(self.pos.0+2)].kind == Pipe {
+            let start = self.bump().span.start;
+            self.bump();
+            self.bump();
+            self.need(Le, "<= after |_|")?;
+            return Ok(self.intern_name(self.node(start, ()).span, "|_| <="));
+        }
         let k = self.kind();
         if !matches!(k, Plus | Minus | Star | Slash | Percent | Then | Compose | Approx | Concat | Lt | Le |
             Gt | Ge | Bang | Pipe | Eq | Ne | And | Or | Conj | Disj)
-            && !matches!(&self.source[self.ast[self.pos].span], "∙" | "⊓" | "⊔" | "⊕" | "^" | "&" | "~")
+            && !matches!(&self.source[self.ast[self.pos].span], "∙" | "⊓" | "⊔" | "⊕" | "^" | "&" | "~" | "∑" | "∏")
         { return self.error("operator"); }
         let first = self.bump().span;
         if matches!(k, Lt | Gt) && self.start() == first.end { self.eat(k); }
@@ -734,6 +758,11 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                     self.contextual_name()?
                 } else { self.name()? };
                 let name = self.qualify(first)?;
+                // `fn pow as ^(x: K, n: Nat)` is what `x ^ n` means.
+                if head == Fn && self.keyword("as") {
+                    let op = self.operator_name()?;
+                    self.ast.syntax.push(Surface::Alias(name, op));
+                }
                 let universes = if self.eat(Dot) {
                     self.need(LBracket, "[")?;
                     if self.kind() == RBracket { return self.error("universe name"); }
@@ -1015,7 +1044,7 @@ fn infix(k: Kind) -> Option<(Binary, u8, u8)> {
 enum Operand { More, Block, Atom, Ready(ExprId) }
 
 enum Frame {
-    Range(ExprId, Name, Name, ExprId),
+    Range(Name, Name, ExprId, bool),
     Prefix(u32, Unary),
     Pull(ExprId),
     Action(u32),
@@ -1406,13 +1435,12 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             }
             Invalid if matches!(&self.source[self.ast[self.pos].span], "∑" | "∏") => {
                 let op = self.symbol();
-                let name = self.name()?;
-                self.need(Lt, "< after range index")?;
+                let name = if self.kind() == Hole { self.symbol() } else { self.name()? };
+                let closed = self.eat(Le);
+                if !closed { self.need(Lt, "< or <= after the name that counts")?; }
                 let bound = self.expr()?;
                 self.need(Comma, ", after bound")?;
-                let path = vec![self.intern_name(op.span, "MonoidRel"), self.intern_name(op.span, "range")];
-                let f = self.push_node(Node { span: op.span, kind: Expr::Path(path) });
-                stack.push(Frame::Range(f, op, name, bound));
+                stack.push(Frame::Range(op, name, bound, closed));
                 return Ok(Operand::More);
             }
             Invalid if &self.source[self.ast[self.pos].span] == "∀" => {
@@ -1448,6 +1476,13 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             }
             // Reuse the explicit binder stack for block continuations.
             // A formatted Bind::seq must cost one nesting level per bind.
+            Pipe if self.absolute() => {
+                let bar = self.bump().span;
+                let x = self.nested(|p| p.pratt(Context::LambdaType))?;
+                self.need(Pipe, "| after the number")?;
+                let f = self.head(bar, "|x|");
+                self.call(start, f, &[x])
+            }
             Pipe => {
                 self.bump();
                 if self.kind() == Pipe { return self.error("lambda parameter"); }
@@ -1663,15 +1698,15 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             }
             Frame::Action(at) => self.action(at, lhs),
             Frame::Not(f) | Frame::Pull(f) => self.call(self.ast[f].span.start, f, &[lhs]),
-            Frame::Range(f, op, name, bound) => {
+            Frame::Range(op, name, bound, closed) => {
                 let ty = self.head(name.span, "Nat");
                 let param = Node { span: name.span, kind: Param {
                     generic: false, braced: false, mode: Mode::Explicit, name, ty,
                 }};
                 let body = self.push(name.span.start, Expr::Lambda(vec![param], lhs));
-                let symbol = self.head(op.span, if self.ast[op.kind] == "∑" { "+" } else { "*" });
-                let id = self.call(op.span.start, f, &[symbol, bound, body]);
-                self.ast.syntax.push(Surface::Range(id, op));
+                let f = self.push(op.span.start, Expr::Path(vec![op]));
+                let id = self.call(op.span.start, f, &[bound, body]);
+                self.ast.syntax.push(Surface::Range(id, op, closed));
                 id
             }
             Frame::Binder(at, params, pi) => {
@@ -1951,7 +1986,9 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                         Some((if k == Lt { "<<" } else { ">>" }, 10))
                     }
                     Approx if min <= 5 => Some(("Same", 6)),
-                    Invalid if min <= 12 => self.symbol_infix(min),
+                    // `-x ^ 2` is `-(x ^ 2)`.
+                    Invalid if min <= 12 || matches!(stack.last(), Some(Frame::Prefix(_, Unary::Neg))) && &self.source[self.ast[self.pos].span] == "^"
+                        => self.symbol_infix(min),
                     _ => None,
                 } {
                     let mut span = self.bump().span;
@@ -2277,6 +2314,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     fn pattern(&mut self) -> Parsed<PatId> {
         self.nested(|p| {
             let start = p.start();
+            let named = matches!(p.kind(), Ident | Hole);
             let kind = match p.kind() {
                 Hole => { p.bump(); Pattern::Wild }
                 Nat => Pattern::Nat(p.symbol().kind),
@@ -2314,8 +2352,20 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 LParen => { p.bump(); Pattern::Tuple(p.list(RParen, Self::pattern)?) }
                 _ => return p.error("pattern"),
             };
-            let id = PatId(p.ast.patterns.len() as u32);
+            let mut id = PatId(p.ast.patterns.len() as u32);
             p.ast.patterns.push(p.node(start, kind));
+            // `m + 1` is `Succ(m)`.
+            if p.kind() == Plus {
+                if !named || p.ast[TokId(p.pos.0+1)].kind != Nat { return p.error("=>, or a name before `+` and a number after it, as in `m + 1`") }
+                let plus = p.bump().span;
+                let n = p.symbol();
+                let count: u32 = p.ast[n.kind].parse().ok().filter(|n| (1..=64).contains(n)).ok_or_else(|| Error { span: n.span, expected: "a number from 1 to 64", found: Nat })?;
+                for _ in 0..count {
+                    let next = p.intern_name(plus, "Succ");
+                    p.ast.patterns.push(p.node(start, Pattern::Path(vec![next], Some(vec![id]))));
+                    id = PatId(p.ast.patterns.len() as u32 - 1);
+                }
+            }
             Ok(id)
         })
     }

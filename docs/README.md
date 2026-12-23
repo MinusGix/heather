@@ -12,7 +12,6 @@ CLAUDE.md says when each one applies.
 - `how-heather-earns-trust.md`: the same account for the archived toolchain.
 - [Core queue](../work/README.md) for current requests, handoffs and decisions.
 - `roadmap.md`: the areas, their priority, the milestones.
-- `research-tree-map.md`: living capability & research-tree map (what works today, how the major directions pull on shared foundations, and current cross-cutting unlocks — keep updated as waves/milestones land).
 - [The kernel's rules](kernel/k1-spec.md) and [what is proved about them](kernel/k1-metatheory.md). `kernel/type-theory-ledger.md` and `delam/` describe the kernel before K1.
 - [Kernel reduction model](kernel/kernel-model-design.md) explains the probe, run-fold and partial-evaluator proofs with an example and links to their tests.
 - [K0 metatheory in Heather](kernel/k0-metatheory.md) maps the remaining soundness assumptions to Lean proofs and gives the focused replay procedure.
@@ -20,6 +19,10 @@ CLAUDE.md says when each one applies.
 - [The fast kernel](kernel/k1-fast-kernel-design.md): design for lazy evaluation, real numbers and packed words in `k1-arena`, with the same rules as `k1`. All of it is built.
 - [The native compiler](native/compiler-design.md) is the main reference for compilation to x86-64: the design in short, a section for each piece, the order of work and the open questions.
 - [Leaving out proofs that are in scope](language/proofs-from-scope-design.md): `K.half_pos` instead of `K.half_pos(hx)`, and `h: P := by omega` for a proof that a tactic finds at each call.
+- [Numerals, powers, sums and `|x|` for any class](language/class-notation-design.md): `2 * x`, `x ^ n`, `∑ i < n, f(i)` and `|x| <= e`.
+- [Working on goals](language/working-on-goals-design.md): `rw`, goals by name, `apply`, and one tactic for several goals.
+- [Division](language/division-design.md): `x⁻¹`, `x / y`, and the tactic `positivity` that finds the proof they need.
+- [Method calls, operators on functions, and bundles](language/calls-and-bundles-design.md): `hf.add(hg)`, `f * g`, and structs for arguments that travel together.
 - [Programs and the outside world](language/outside-world-design.md) says how programs read, write, wait and run forever: they are lent things with `&mut`, without effects or an `Io` value.
 - [Adopting Rattle's x86 model](native/rattle-x86-model-design.md) says why the compiler is proved against that machine model, and the order of work.
 - [The x86 model in `lib/x86`](native/rattle-x86-port.md) lists what is translated, every difference from upstream, and how it is compared with Rattle's Lean model.
@@ -29,7 +32,7 @@ CLAUDE.md says when each one applies.
 - `inductives/README.md`, `language/classes/README.md`, `language/matching-and-recursion.md`, `language/modules.md`: cohesive living guides for datatypes, traits/dispatch, pattern matching/termination, and the module system.
 - `compilation-vision.md`: the settled principles of native compilation.
 - [Proving that the compiler will work](native/proving-the-compiler-design.md) proposes success guarantees for supported inputs and a first experiment in branch layout.
-- `proof-guide.md`: concise map of Heather's proof syntax and tactics (read before writing proofs).
+- `proof-guide.md`: how to write proofs today, with the tactics (read before writing proofs).
 - `proof-patterns.md`: kernel/elaborator cost heuristics and temporary workarounds.
 - `proof-ergonomics-priorities.md`: curated priority tracker for high-leverage language, tactic, and proof-perf issues.
 - `library/surface-plan.md`: the notation, tactics and names being brought back or improved, and where each stands.

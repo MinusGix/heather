@@ -5,7 +5,7 @@ Complements [`docs/kernel/trust-and-bootstrap-status.md`](../kernel/trust-and-bo
 (`K0` / `k0_lean` / `K0.5` trust & bootstrap status),
 [`docs/kernel/type-theory-ledger.md`](../kernel/type-theory-ledger.md)
 (Heather's kernel rules & formers), and
-[`docs/research-tree-map.md`](../research-tree-map.md).
+`docs/research-tree-map.md` (removed on 2026-12-23).
 
 ---
 

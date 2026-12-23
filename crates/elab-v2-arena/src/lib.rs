@@ -34,6 +34,7 @@ mod linked;
 mod declared;
 mod guess;
 mod operators;
+mod notation;
 mod registrations;
 mod hydration;
 pub use hydration::{BlockForm, Form, Imports};
@@ -279,8 +280,10 @@ pub struct Module {
     links: HashMap<String, (u32, String)>,
     // Operators that the module being replayed knows nothing of.
     unlinked: Vec<String>,
-    // Classes that declare operators, and those a replayed module doesn't know.
+    // Classes that declare operators, functions with a symbol, and those of
+    // both that a replayed module doesn't know.
     operator_classes: Vec<u32>,
+    notations: Vec<(&'static str, u32)>,
     hidden_classes: Vec<u32>,
     // Compare types the kernel would otherwise compare, to locate a rejection.
     explaining: bool,
@@ -347,6 +350,7 @@ impl Module {
             links: HashMap::default(),
             unlinked: vec![],
             operator_classes: vec![],
+            notations: vec![],
             hidden_classes: vec![],
             explaining: false,
             steps: 0,
@@ -846,6 +850,7 @@ impl Module {
             self.add_instance(key, id, modes.iter().map(|p|p.mode).collect());
         }
         self.register(&name, id, modes);
+        self.declare_notation(ast, h, id)?;
         if !defaults.is_empty() { self.defaults.insert(id, defaults); }
         if let Some(lends) = lends { self.lends.insert(id, lends); }
         accept(checked);
@@ -1903,6 +1908,7 @@ impl<'a> Elab<'a, '_> {
                 }
             }
             X::Call(..) if let Some((symbol, a, b)) = self.bit_operator(i) => return self.bitwise(symbol, a, b, None, d),
+            X::Call(..) if let Some(w) = self.notated(i) => return self.notation(i, w, None, d),
             X::Call(..) if let Some((xs, at)) = self.element(i) => return self.indexed(xs, at, d),
             X::Call(h, args) => return self.call(*h, args, true, d),
             _ => return Err("unsupported expression".into()),

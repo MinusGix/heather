@@ -3,7 +3,7 @@
 > **Archived (2026-12-05, completed):** Kept because `lib/native/native_*.hthr`
 > comments cite its round numbers. All nine `hih-tools` closed and shipped;
 > for the current native stack see [`docs/native/architecture.md`](../native/architecture.md)
-> and [`docs/research-tree-map.md`](../research-tree-map.md).
+> and `docs/research-tree-map.md` (removed on 2026-12-23).
 
 Status: **plan, 2026-10-26; nothing built.** Written at Minus's request to
 stop waffling and get to native programs that run as general-purpose (if

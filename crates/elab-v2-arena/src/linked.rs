@@ -12,7 +12,7 @@ pub const OPERATOR_PRELUDE: &str = "
 ";
 
 // The parser turns these into calls headed by the symbol.
-pub(super) const BIT_OPERATORS: [&str; 5] = ["&", "|", "^", "<<", ">>"];
+pub(super) const BIT_OPERATORS: [&str; 5] = ["&", "|", "⊕", "<<", ">>"];
 
 impl Module {
     pub(super) fn operator(&self, symbol: &str) -> Option<(u32, &str)> {

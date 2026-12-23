@@ -1,11 +1,5 @@
 # Heather — working notes for agents
 
-At session start, report the last verified green master commit and its age
-from `scripts/master-status` (also printed by the startup hook). State when
-unknown. Report confirmed failures separately under **🔴 ALSO FAILING ON
-MASTER** with counts and the tested commit. Keep historical reproductions
-distinct from current failures. A newer image seed does not certify a run.
-
 For K1 builds and library checks follow [README.md](README.md),
 [AGENTS.md](AGENTS.md) and the [CLI guide](crates/k1-cli/README.md).
 `heather --help` lists the commands. The notes for the previous toolchain
@@ -80,10 +74,20 @@ if you suspect wider fallout:
 | Inner loop while editing `lib/` | `scripts/capped target/release/heather check --root lib --cache target/k1-cache --deny-axioms <file>` |
 | Final check for a round | Plain `scripts/test`, in the background |
 
+**Whose failure is it?** For every failing test, say whether your change
+causes it or master has it too, and how you know: run that one test on
+unmodified master, or name the record. "It already failed" is something to
+report, with an issue, and never a reason to stay silent. Say too when a run
+was partial or incomplete.
+
+**Tests should be fast.** A slow test that is worth having stays, but its
+slowness says that the language, a tactic or the library isn't good enough
+yet. Find the cause (`scripts/perf why`) and file it. Don't shrink the test
+to hide it, and don't add a mode that skips it.
+
 Useful mechanics:
-- **One full lane**: `--fast`, `--pr` and `--long` currently run the same
-  library and workspace checks as plain `scripts/test`. Arguments after them
-  (or on their own) go to `cargo test` and make the run focused.
+- **One full lane**: plain `scripts/test` runs everything. With arguments it
+  passes them to `cargo test` and the run is focused.
   `scripts/test --isolate PACKAGE TARGET TEST` runs one integration test.
   A full run starts several test binaries at once, as far as free memory
   allows. `HEATHER_TEST_JOBS=2` leaves more of the machine to other work.
@@ -97,8 +101,10 @@ Useful mechanics:
   append a row to `docs/infrastructure/master-failures.json` with the full
   tested SHA, UTC date, count, and evidence. These partial results appear
   until a newer verified green.
-- **Owned kernels need GCC 14.2.0**: with another GCC, tests that rebuild
-  them fail with `unsupported .text encoding` (`crates/k1-owned/README.md`).
+- **Seven tests of the C-based owned kernels are ignored**: they need GCC
+  14.2.0. On a machine that has it, run them with
+  `scripts/test -p heather-k1-owned -- --ignored`. They go away with the C
+  path (`issues/no-c-in-the-build.md`).
 - **The module cache**: `--cache` reuses a module when its source and the
   interfaces it read are unchanged. A change to what the elaborator produces
   needs a new key in `crates/k1-modules/src/lib.rs` (`K1DB/modules…`), or old
@@ -116,7 +122,7 @@ Useful mechanics:
 
 | Working on… | Start here |
 |---|---|
-| **Writing Heather proofs** | `book/src/getting-started.md`, `docs/proof-guide.md` (K1 section first, the rest is legacy), `docs/library/program-and-proof-style.md` (style) |
+| **Writing Heather proofs** | `book/src/getting-started.md`, `docs/proof-guide.md`, `docs/library/program-and-proof-style.md` (style) |
 | **Choosing work / priorities** | `scripts/issue queue`, `work/README.md`, `docs/roadmap.md`, `scripts/issue areas`, `docs/agent-policy.md` |
 | **Native code** | `docs/native/compiler-design.md` (the design and order of work), `docs/compilation-vision.md` (principles), `crates/k1-cli/README.md` (what `heather build` does today) |
 | **Elaborator schemas / lowerings / generated terms** | `docs/testing-generated-terms.md` (vary literal vs. neutral scrutinee, open type, checking position, negative control) |
@@ -150,8 +156,7 @@ specific situation gives a clear reason not to:
   commit an `INDEX.md`.
 - **Docs hygiene**: place new design docs in their area folder (`docs/README.md`),
   extend existing docs rather than multiplying them, delete or archive
-  (`docs/archive/`) docs in the same change when their code is removed, and
-  keep `docs/research-tree-map.md` updated as waves or milestones land.
+  (`docs/archive/`) docs in the same change when their code is removed.
 - **`owned fn` and `runtime fn` do not exist in K1.** Ordinary functions are
   compiled. `heather build` goes through C, and the new compiler in
   `lib/native` proves x86-64 bytes for functions on words and buffers

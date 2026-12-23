@@ -5,18 +5,22 @@ labels: [k1,elaborator,notation]
 area: language
 milestone: [none]
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
-- [ ] Numerals from 2 up. `x + x ≈ 2 * x` fails, because `2` is a `Nat`.
+Design: [class-notation-design.md](../docs/language/class-notation-design.md).
+
+- [x] Numerals from 2 up. `x + x ≈ 2 * x`, with `of_nat as 2` in `Semiring`.
 - [ ] `x / y`, where the proof that `y` is apart from zero is found, and is
-  automatic for a numeral. Then `e / 2` replaces `half(e)`. A default such as
-  `h: Apart(y) := by apart` can do it now ([[proofs-from-the-context]]).
-- [ ] `x ^ n`. It says `unknown name`.
-- [ ] `∑ i < n, f(i)` and `∏`. They parse, and need `MonoidRel::range`, which the
-  library no longer has. The previous library used them 366 times.
-- [ ] `|x|`. This reads as a lambda until `|x| e` is gone, so it comes after
-  the formatter pass. `|x| <= e` can mean `-e <= x ∧ x <= e`, as `Bound` does, so
-  a class needs no absolute value of its own.
+  automatic for a numeral. Then `e / 2` replaces `half(e)`.
+- [x] `x ^ n`, as `fn pow as ^(…)` says.
+- [x] `∑ i < n, f(i)` and `∏`.
+- [x] `|x| <= e`, which is `Bound(x, e)`. No lambda has `<=` there, so it didn't have to wait.
+- [x] `m + 1` as a pattern, and `ℕ` for `Nat`.
+- [ ] `|x|` alone and `|x| < e`. They read as lambdas until `|x| e` is gone ([[one-spelling-pass]]).
+- [ ] `m + 1` as an expression is `Succ(m)`. Decided, as a round of its own: about eleven old proofs
+  spell out the steps of a sum.
+- [ ] `ring` with exponents that are sums of unknowns, `x ^ 5000`, `(x ^ m) ^ n` and `(x * y) ^ n`.
+- [ ] Use it in `lib/std/algebra` and `lib/std/analysis`, together with division, `rw` and method calls.
 
 Tracked in `docs/library/surface-plan.md`.
