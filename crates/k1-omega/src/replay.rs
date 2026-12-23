@@ -6,7 +6,8 @@ use laws::Aux;
 const MAX_TERMS: usize = 64;
 // A single rewrite can allocate several paths and dozens of applications.
 const REWRITE_COST: usize = 128;
-struct Path {
+#[derive(Clone)]
+pub(super) struct Path {
     from: Expr,
     to: Expr,
     p: Expr,
@@ -194,11 +195,14 @@ impl Work<'_> {
         match &**t {
             Zero => Ok(Path::same(z())),
             NatLit(k) => Ok(Path::same(self.literal((*k).into())?)),
-            Var(_) => {
+            Var(i) => {
+                if let Some(path) = self.variables.get(i) { return Ok(path.clone()) }
                 let h = self.mul(&self.literal(1)?, t);
                 let p = Path { from: h.clone(), to: t.clone(), p: l.aux(Aux::MulOne)?.app(t.clone()) };
                 let q = Path { from: self.add(&h, &z()), to: h.clone(), p: c(l.add_zero).app(h) };
-                Ok(q.then(l, p).reverse(l))
+                let path = q.then(l, p).reverse(l);
+                self.variables.insert(*i, path.clone());
+                Ok(path)
             }
             Succ(x) => {
                 let a = self.normalize(x, d + 1)?;

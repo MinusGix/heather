@@ -119,6 +119,8 @@ struct Work<'a> {
     // Truncated differences d = a - b, each after those inside it.
     diffs: Vec<(Expr, Expr, Expr)>,
     local_nats: Vec<u32>,
+    /// The normal forms of variables, which most sums need many times.
+    variables: BTreeMap<u32, replay::Path>,
     f: k1::Fuel,
     remaining: usize,
 }
@@ -318,6 +320,7 @@ impl NatArithLemmas {
             ctx,
             diffs: vec![],
             local_nats: vec![],
+            variables: BTreeMap::new(),
             f: k1::Fuel::new(fuel.min(10_000_000)),
         };
         if ctx.len() > if largest == COUNTED { 128 } else { 512 } {
