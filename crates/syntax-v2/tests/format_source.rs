@@ -276,6 +276,19 @@ fn logical_calls() {
 }
 
 #[test]
+fn one_field_can_stay_on_the_line_of_its_instance() {
+    for text in ["instance<K: C> D<K> { law := K.law }\n", "instance D<Nat> {\n    law := 1\n}\n"] {
+        assert_eq!(format_source(text).unwrap(), text);
+    }
+}
+
+#[test]
+fn namespaces_take_parameters() {
+    let text = "namespace Bound<K: Ring>({ d: K → Sort }) {\n    theorem at(x: K): d(x) { p }\n}\n";
+    assert_eq!(format_source(text).unwrap(), text);
+}
+
+#[test]
 fn requirements_and_comments() {
     let input = r#"fn Not(P: Sort) → Sort { P → False }
 fn f<A: C + D> requires E<A, A>, d: F<A>(x: A) → Sort { Not( // outer

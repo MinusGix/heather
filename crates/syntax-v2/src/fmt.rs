@@ -346,9 +346,10 @@ impl<'a> Printer<'a> {
                 self.header("coinductive ", h); self.annotation(*ty); self.fields(fs, ": ");
             }
             Namespace(name, ids) => {
-                if let Some(Surface::Section(_, params)) = form {
-                    self.text("section"); self.parameters(params);
-                } else { self.text("namespace "); self.name(*name); }
+                let name = &self.ast[name.kind];
+                if *name != "section" { self.text("namespace "); }
+                self.text(name);
+                if let Some(Surface::Section(_, params)) = form { self.parameters(params); }
                 self.text(" ");
                 self.braces(|p| for &id in ids { p.line(); p.decl(id); });
             }
@@ -1012,6 +1013,11 @@ fn source_layout(source: &str, ast: &Ast<'_>) -> Vec<Layout> {
         if let Surface::Instance(id) = note
             && let Item::Fn(_, _, body) = ast[*id].kind.item
             && let Expr::Call(_, fields) = &ast[body].kind {
+            // One field can stay on the line of its instance.
+            if let [field] = &fields[..] {
+                let i = index(field.span.start);
+                if !source[tokens[i-1].span.end as usize..tokens[i].span.start as usize].contains('\n') { continue }
+            }
             for field in fields { mark(field.span, 1); }
         }
         if let Surface::Calculation(id) = note && let Expr::Call(_, steps) = &ast[*id].kind {

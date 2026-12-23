@@ -1675,7 +1675,7 @@ fn names_that_the_elaborator_loads_are_in_the_library() {
             let text = fs::read_to_string(&path).unwrap();
             let mut space = String::new();
             for line in text.lines() {
-                if let Some(rest) = line.strip_prefix("namespace ") { space = format!("{}::", rest.trim_end_matches(" {")); }
+                if let Some(rest) = line.strip_prefix("namespace ") { space = format!("{}::", rest.split(['<', '(', ' ']).next().unwrap()); }
                 if line == "}" { space.clear() }
                 for keyword in ["fn ", "theorem ", "record ", "struct ", "inductive ", "class "] {
                     let Some((_, rest)) = line.split_once(keyword) else { continue };

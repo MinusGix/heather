@@ -682,8 +682,13 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             _ if export => return self.error("exported import"),
             Namespace | Ident if self.kind() == Namespace || self.word() == "section" => {
                 let section = self.kind() == Ident;
-                let name = if section { self.symbol() } else { self.bump(); self.name()? };
-                let params = if section { self.params(true)? } else { Vec::new() };
+                let name = if section { self.symbol() } else {
+                    self.bump();
+                    if self.word() == "section" { return self.error("another name for a namespace"); }
+                    self.name()?
+                };
+                // `namespace Bound<K: Ring>(x: K) { … }` is a section around it.
+                let params = self.params(true)?;
                 self.need(LBrace, "{")?;
                 if self.namespaces >= 64 { return self.error("shallower namespace"); }
                 self.namespaces += 1;
@@ -691,7 +696,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
                 self.namespaces -= 1;
                 // Keep recovered children scoped even if EOF closes the namespace.
                 if let Err(e) = self.need(RBrace, "}") { self.ast.errors.push(e); }
-                if section {
+                if section || !params.is_empty() {
                     self.ast.syntax.push(Surface::Section(DeclId(self.ast.decls.len() as u32), params));
                 }
                 Item::Namespace(name, members)

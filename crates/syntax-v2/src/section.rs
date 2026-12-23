@@ -1,5 +1,6 @@
 //! `section<K: Ring>(x: K) { … }` means that every `fn` and `theorem` inside
 //! has these parameters in front of its own, as if they were written there.
+//! `namespace Bound<K: Ring> { … }` does that too, and is also a namespace.
 use crate::*;
 
 const UNUSED: &str = "a statement that uses every parameter that its section leaves for calls to fill in";
@@ -43,15 +44,16 @@ impl Ast<'_> {
         for id in ids {
             let span = self[id].span;
             match &mut self.decls[id.0 as usize].kind.item {
-                Item::Namespace(_, children) => {
-                    let children = std::mem::take(children);
-                    if let Some((_, own)) = sections.heads.iter().find(|s| s.0 == id) {
-                        self.check_names(around, own);
-                        let params = joined(around, own);
-                        out.extend(self.flatten(children, &params, sections));
+                Item::Namespace(name, children) => {
+                    let (name, children) = (name.kind, std::mem::take(children));
+                    let own = sections.heads.iter().find(|s| s.0 == id).map_or(&[][..], |s| &s.1);
+                    self.check_names(around, own);
+                    let params = joined(around, own);
+                    let members = self.flatten(children, &params, sections);
+                    if self[name] == "section" {
+                        out.extend(members);
                         continue
                     }
-                    let members = self.flatten(children, around, sections);
                     let Item::Namespace(_, children) = &mut self.decls[id.0 as usize].kind.item else { unreachable!() };
                     *children = members;
                 }

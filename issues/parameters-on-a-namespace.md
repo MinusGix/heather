@@ -1,6 +1,6 @@
 ---
 title: namespace Bound<K: OrderedRing> { … }
-status: open
+status: closed
 labels: [k1,frontend,syntax]
 area: language
 milestone: [none]
@@ -16,6 +16,8 @@ namespace Bound<K: OrderedRing> { … }
 namespace Deriv<K: OrderedField>({ d: K → Sort }) { … }
 ```
 
-It means exactly what the two together mean today.
+It means exactly what the two together mean.
+
+Built on 2026-12-23. The algebra and calculus files use it.
 
 Tracked in `docs/library/surface-plan.md`.
