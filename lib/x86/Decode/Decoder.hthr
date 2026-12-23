@@ -36,7 +36,7 @@ import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 
 namespace Decoder {
-    fn lines → List<Line> { append(append(append(append(append(append(append(append(OneByte::oneByteLines, X87Escape::x87EscapeLines), Map0F::map0FLines), Map0F38::map0F38Lines), Map0F3A::map0F3ALines), Map4::map4Lines), Map5::map5Lines), Map6::map6Lines), Map7::map7Lines) }
+    fn lines → List<Line> { append(OneByte::oneByteLines, append(X87Escape::x87EscapeLines, append(Map0F::map0FLines, append(Map0F38::map0F38Lines, append(Map0F3A::map0F3ALines, append(Map4::map4Lines, append(Map5::map5Lines, append(Map6::map6Lines, Map7::map7Lines)))))))) }
 
     // The lines that can fit each opcode byte.
     fn linesByByte → List<List<Line>> { List::map(|byte| List::filter(|l| ble(l.first % 256, byte) && blt(byte, (l.first % 256) + l.count), lines), List::range(256)) }

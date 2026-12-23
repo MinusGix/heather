@@ -11,7 +11,8 @@ it can't work out `31 mod 256`, or add 1 and 1 as 64-bit words. Four changes fix
 that. **They add no rules.** Built correctly, they let you prove nothing new:
 
 1. **Evaluate lazily and share results.** Work out each argument at most once, and
-   only if it's needed.
+   only if it's needed. A function that is called twice with the same arguments gets
+   the same environment, so what its body worked out the first time is there.
 2. **Real numbers.** Store numbers of any size directly, and do arithmetic on them
    directly.
 3. **Packed words.** Hold a known `BitVec` as bits while computing. `BitVec` itself
@@ -280,6 +281,21 @@ The elaborator does the same in its own
 [`calls.rs`](../../crates/elab-v2-arena/src/calls.rs). An attempt there never fills in a
 hole: `f(?a)` can equal `f(b)` without `?a` being `b`.
 
+**The kernel can also say what holes must be.** In `Refl()` for `decode(encode(i)) == ?`,
+often only evaluating both sides tells what a hole is. The elaborator then asks the
+kernel to compare them with the holes as variables. Where one side is a hole, or stuck
+on one, the kernel notes the two sides there and goes on as if they were equal:
+
+```
+next(?f(x))  ≟  next(add(x, 1))      gives back   ?f(x) ≟ add(x, 1)
+```
+
+The elaborator fills its holes from those few pairs. It used to evaluate both sides
+itself, with a question to the kernel every few steps. That took longer than checking the
+whole proof. The code is in [`matching.rs`](../../crates/k1-arena/src/matching.rs). It is
+off whenever a declaration is checked, and the kernel then compares the filled-in sides
+as it always does.
+
 ## 8. The elaborator
 
 `elab-v2-arena` has its own evaluator in
@@ -292,7 +308,8 @@ alone wouldn't be enough.
    turns out to be expensive or deeply nested, it asks the kernel. Ordinary types
    never get that far, so they cost nothing extra. Fast multiplication and division on
    known numbers go to the kernel at once. The code is in
-   [`ask.rs`](../../crates/elab-v2-arena/src/ask.rs).
+   [`ask.rs`](../../crates/elab-v2-arena/src/ask.rs). It remembers the answers until the
+   declaration ends, also those from attempts that it undid.
 2. **Later,** it runs on the same evaluator, treating holes as unknowns, and its own
    copy is deleted.
 
@@ -369,7 +386,7 @@ Running them needs step 4, and long runs need step 7.
 The fast kernel was 3,064 lines before this and 3,430 after step 3. It was about 4,220 after step 6 and was 4,915 after
 step 7. Combining words 64 bits at a time and raising numbers to powers brought it to about 5,010. These counts
 include the crate's command-line tool. Without it the kernel is 4,851 lines. I'd set a **ceiling of 5,000** and stop
-to rethink if we pass it. By the first count we just have, so that conversation comes before anything more is added. The old kernel's shortcuts alone were about 5,600.
+to rethink if we pass it. By the first count we just have, so that conversation comes before anything more is added. On 2026-12-23 it is at 5,706 lines without the tool, 150 of them for matching holes, and the conversation is still to be had. The old kernel's shortcuts alone were about 5,600.
 
 The argument in §4 can be proved in Lean: any function that satisfies the equations
 gives the native answer on every literal. The rules it uses are already in
