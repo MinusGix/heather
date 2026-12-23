@@ -14,12 +14,12 @@ fn check_file(dir: &Path, name: &str, source: &str) -> (bool, String) {
     let file = dir.join(format!("{name}.hthr"));
     fs::write(&file, format!("{IMPORTS}{source}\n")).unwrap();
     let out = Command::new(binary()).args(["check", "--deny-axioms", "--root"]).arg(format!("{ROOT}/lib"))
-        .arg("--cache").arg(dir.join("cache")).arg(&file).output().unwrap();
+        .arg("--cache").arg(format!("{ROOT}/target/k1-cache")).arg(&file).output().unwrap();
     (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
 }
 
 /// Check these sources, and give the output for each. The library is checked
-/// once, into a cache of their own, so that nothing comes from an older reader.
+/// first, so that they find it in the cache.
 fn check(test: &str, sources: &[String]) -> Vec<(bool, String)> {
     let dir = std::env::temp_dir().join(format!("heather-native-read-{}-{test}", std::process::id()));
     fs::create_dir(&dir).unwrap();

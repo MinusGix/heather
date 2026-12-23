@@ -1,7 +1,6 @@
 use heather_k1::hash::HashSet;
 use super::{Args, Workspace, check_output, files, ms, publish_wire};
 use heather_k1::wire;
-use heather_syntax_v2::{Item, parse_file};
 use std::{fs, path::Path, time::Instant};
 
 pub fn run(args: &Args, out: Option<&str>) -> Result<(), String> {
@@ -43,7 +42,6 @@ pub fn run(args: &Args, out: Option<&str>) -> Result<(), String> {
             timings(&build)
         }
         for file in &files {
-            let ast = parse_file(&file.text);
             if seen.insert(file.path.clone()) {
                 if cache.is_some() {
                     if build.checked.contains(&file.name) {
@@ -52,18 +50,9 @@ pub fn run(args: &Args, out: Option<&str>) -> Result<(), String> {
                         hits += 1
                     }
                 }
-                for decl in &ast.decls {
-                    match &decl.kind.item {
-                        Item::Import(_)
-                        | Item::Namespace(..)
-                        | Item::Mutual(_)
-                        | Item::Register(..)
-                        | Item::LinkedDesignation(..) => continue,
-                        Item::Axiom(h, _) => axioms.push(ast[h.name.kind].to_owned()),
-                        _ => {}
-                    }
-                    count += 1;
-                }
+                let declared = &build.declared[&file.name];
+                count += declared.count;
+                axioms.extend(declared.axioms.iter().cloned());
             }
         }
         if let Some(out) = out

@@ -34,7 +34,7 @@ fn frame(root: &Path, path: PathBuf, text: String) -> Result<Frame, String> {
             path.display()
         ));
     }
-    let ast = syntax::parse_file(&text);
+    let ast = syntax::parse_imports(&text);
     let label = label(&path);
     if let Some(e) = ast.errors.first() {
         let message = e.describe(&text);

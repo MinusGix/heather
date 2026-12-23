@@ -6,7 +6,7 @@ Use `--root lib` for both entry points. Run these commands from the repository r
 cargo build --release -p heather-k1-cli
 target/release/heather check --root lib --deny-axioms --cache /tmp/k1-kt-cache --json lib/std/sys/arch/x86_64.hthr
 target/release/heather check --root lib --deny-axioms --cache /tmp/k1-kt-cache --json lib/std/sys/os/linux.hthr
-cargo test -p heather-k1-corpus --test std_arch_os
+scripts/test -p heather-k1-cli --test library
 ```
 
 ## Where to start
@@ -75,7 +75,7 @@ describe the checked K1 interfaces.
 ## Source inventory
 
 Before means `origin/master` at `b89daf563`, including the KP port.
-After means this KT branch. Counts follow `std_arch_os` and include each
+After means this KT branch. Counts include each
 theorem in the declaration total. Import-only entries count as files.
 The CLI also counts transitive dependencies. The two directories together
 grew from **1,347 declarations and 328 theorems** to **1,470 and 441**.

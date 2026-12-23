@@ -276,12 +276,11 @@ fn publish(path: &Path, bytes: &[u8]) -> Result<File> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let mut f = File::options().read(true).write(true).create_new(true).open(&tmp)?;
+    // Not flushed to the disk: a segment that a crash damages is found by its
+    // checksums, and checked again.
     let result = (|| {
         f.write_all(bytes)?;
-        f.sync_all()?;
         fs::rename(&tmp, path)?;
-        #[cfg(unix)]
-        File::open(path.parent().unwrap())?.sync_all()?;
         Ok(f)
     })();
     if result.is_err() { let _ = fs::remove_file(tmp); }

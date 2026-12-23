@@ -33,12 +33,36 @@ pub use storage::{Segment, prune_registry_sidecars};
 pub type Hash = [u8; 32];
 type Modules = BTreeMap<String, Segment>;
 
+/// What the source of a module declares, without what is generated from it.
+#[derive(Clone, Debug, Default)]
+pub struct Declared {
+    pub count: usize,
+    pub axioms: Vec<String>,
+}
+
+impl Declared {
+    fn of(ast: &s::Ast<'_>) -> Self {
+        let mut found = Self::default();
+        for decl in &ast.decls {
+            match &decl.kind.item {
+                Item::Import(_) | Item::Namespace(..) | Item::Mutual(_) | Item::Register(..)
+                | Item::LinkedDesignation(..) => continue,
+                Item::Axiom(h, _) => found.axioms.push(ast[h.name.kind].to_owned()),
+                _ => {}
+            }
+            found.count += 1;
+        }
+        found
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Build {
     pub modules: Modules,
     /// Only misses enter the elaborator. Hits are the complement.
     pub checked: BTreeSet<String>,
     pub batches: Vec<Vec<String>>,
+    pub declared: BTreeMap<String, Declared>,
     /// How long each module took, whether checked or read from the cache.
     pub times: BTreeMap<String, Duration>,
 }
@@ -152,6 +176,7 @@ enum Shape {
 
 struct Unit<'a> {
     label: String,
+    declared: Declared,
     import_spans: Vec<s::Span>,
     filters: Vec<Filter>,
     private: BTreeSet<String>,
@@ -368,7 +393,7 @@ impl<'a> Unit<'a> {
                 rows.push((name, tag, facts));
             }
         }
-        Ok(Self { label: String::new(), import_spans, source, imports, filters, private, rows, widths, forms, tokens, derives })
+        Ok(Self { label: String::new(), declared: Declared::of(&ast), import_spans, source, imports, filters, private, rows, widths, forms, tokens, derives })
     }
 
     /// Whether each row is a declaration of its own that no search finds.
@@ -984,8 +1009,9 @@ pub fn build_file(cache: &Path, entry: &Path, root: Option<&Path>) -> Result<Bui
 /// Build a source snapshot that was already discovered.
 pub fn build_files(cache: &Path, files: &[files::Source]) -> Result<Build> {
     let mut project = Project::new();
-    for file in files {
-        let mut unit = parse_unit(&files::label(&file.path), &file.text)?;
+    let units = schedule::map(files, |file| parse_unit(&files::label(&file.path), &file.text));
+    for (file, unit) in files.iter().zip(units) {
+        let mut unit = unit?;
         unit.imports.clone_from(&file.imports);
         if project.insert(file.name.clone(), unit).is_some() {
             return Err(invalid(("duplicate module", &file.path)))
@@ -1007,6 +1033,7 @@ fn build_project(cache: &Path, project: &Project<'_>) -> Result<Build> {
         }
     }
     let mut result = Build::default();
+    result.declared = project.iter().map(|(name, unit)| (name.clone(), unit.declared.clone())).collect();
     while !ready.is_empty() {
         let batch = std::mem::take(&mut ready);
         for name in &batch {

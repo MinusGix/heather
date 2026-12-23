@@ -27,6 +27,23 @@ pub fn parse_file(source: &str) -> Ast<'_> {
     parse_with::<true>(source)
 }
 
+/// The imports at the start of a file, and any error in them or in the first
+/// declaration after them. The rest is not parsed.
+pub fn parse_imports(source: &str) -> Ast<'_> {
+    let mut p = Parser::<true>::new(source);
+    while p.kind() != Eof {
+        match p.declaration(true) {
+            Ok(id) if matches!(p.ast[id].kind.item, Item::Import(_)) => p.ast.roots.push(id),
+            Ok(_) => break,
+            Err(error) => {
+                p.ast.errors.push(error);
+                break;
+            }
+        }
+    }
+    p.ast
+}
+
 // The release comparison instantiates the same parser without angle lookahead.
 fn parse_with<const ANGLES: bool>(source: &str) -> Ast<'_> {
     let mut p = Parser::<ANGLES>::new(source);

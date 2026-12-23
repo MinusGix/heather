@@ -4,24 +4,18 @@
 mod files;
 
 use heather_elab_v2_arena::Module;
-use heather_k1::{Decl, Env, Error, Expr, Node, wire};
+use heather_k1::{Decl, Env, Expr, Node, wire};
 use heather_syntax_v2::{Header, Item, Surface, parse_file};
 use std::{fs, path::Path};
 
 #[test]
 fn k1_in_k1() {
-    std::thread::Builder::new()
-        .stack_size(512 << 20)
-        .spawn(exercise)
-        .unwrap()
-        .join()
-        .unwrap();
+    heather_k1::nesting::deep(exercise);
 }
 
 #[derive(Default)]
 struct Replay {
     env: Env,
-    exhausted: bool,
     runner: Runner,
 }
 
@@ -29,23 +23,20 @@ impl Replay {
     fn add(&mut self, decl: &Decl, name: &str) {
         self.runner.add(decl);
         assert!(!matches!(decl, Decl::Axiom { .. }), "axiom in {name}");
-        if self.exhausted {
-            return;
-        }
-        match self.env.add(decl, wire::Limits::default().fuel) {
-            Ok(_) => {}
-            Err(Error::Depth)
-                if matches!(
-                    (name, self.env.len()),
-                    ("std::text::char", 894) | ("k1::syntax::parser", 2575)
-                ) =>
-            {
-                // Subsequent global indices require this declaration.
-                eprintln!("reference depth exhausted in {name} at {}", self.env.len());
-                self.exhausted = true;
-            }
-            Err(e) => panic!("reference replay in {name} at {}: {e:?}", self.env.len()),
-        }
+        self.env
+            .add(decl, wire::Limits::default().fuel)
+            .unwrap_or_else(|e| panic!("reference replay in {name} at {}: {e:?}", self.env.len()));
+    }
+
+    /// Take a proof of the library as given. `tests/library.rs` in k1-cli has
+    /// the reference kernel check them all.
+    fn add_library(&mut self, decl: &Decl, name: &str) {
+        let Decl::Def { univ_params, ty, reducible: false, .. } = decl else { return self.add(decl, name) };
+        self.runner.add(decl);
+        let statement = Decl::Axiom { univ_params: *univ_params, ty: ty.clone() };
+        self.env
+            .add(&statement, wire::Limits::default().fuel)
+            .unwrap_or_else(|e| panic!("statement in {name} at {}: {e:?}", self.env.len()));
     }
 }
 
@@ -85,7 +76,7 @@ fn load(relative: &str, expected_files: usize, expected: (usize, usize)) -> (Mod
                 )
             });
         for decl in module.reference_batch(start, &batch).unwrap() {
-            replay.add(&decl, &file.name);
+            replay.add_library(&decl, &file.name);
         }
     }
     assert_eq!(local_files, expected_files);
@@ -618,12 +609,7 @@ fn real_modules(vm: &Rc<Runner>, module: &Module) {
 // after the preceding records. Rust repacks the stream into one DAG.
 #[test]
 fn core_in_order() {
-    std::thread::Builder::new()
-        .stack_size(512 << 20)
-        .spawn(check_core)
-        .unwrap()
-        .join()
-        .unwrap();
+    heather_k1::nesting::deep(check_core);
 }
 
 fn check_core() {

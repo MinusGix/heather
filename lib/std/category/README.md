@@ -70,10 +70,9 @@ Run from the repository root after building the release CLI.
 
 ```sh
 target/release/heather check --root lib --deny-axioms --cache /tmp/k1-lf-cache --json lib/std/category.hthr
-cargo test -p heather-k1-corpus --test std_category
+scripts/test -p heather-k1-cli --test library category
 ```
 
-The corpus test checks the full import closure in the arena, encodes
+The test checks the full import closure in the arena, encodes
 a single wire artifact and replays it in the reference kernel. It rejects
 axioms throughout the graph, including in imports.
-It counts source declarations separately from generated kernel entries.

@@ -62,7 +62,7 @@ fn errors_point_into_the_file_with_and_without_imports() {
 fn a_mistake_in_a_proof_is_named_when_the_library_is_imported() {
     let dir = Dir::new("retry");
     dir.write("main.hthr", "import std::core;\ntheorem t(a, b: Nat): b == a { by rw(nonsense) }\n");
-    let (ok, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", "cache"]);
+    let (ok, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
     assert!(!ok, "{text}");
     assert!(text.starts_with("main.hthr:2:38: error: unknown name `nonsense`"), "{text}");
 }
@@ -81,7 +81,7 @@ inst fn number_laws<K: Number>() → RingLaws<K>(MkRingOps(K.zero, K.one, K.ofIn
     let lib = format!("{ROOT}/lib");
     let run = |theorem: &str| {
         dir.write("main.hthr", &format!("{class}{theorem}"));
-        dir.check(&["main.hthr", "--root", &lib, "--cache", "cache"])
+        dir.check(&["main.hthr", "--root", &lib, "--cache", &format!("{ROOT}/target/k1-cache")])
     };
     let (ok, text) = run("theorem a<K: Number>(x, y: K): (x + y) * (x - y) ≈ x * x - y * y { by ring }
         theorem b<K: Number>(a, b, x, y: K, h: a * x ≈ 1, g: b * y ≈ 1): b * a * (x - y) ≈ b - a { by ring(h, g) }
@@ -155,11 +155,11 @@ fn running_out_of_fuel_is_not_a_rejection() {
 #[test]
 fn omega_and_holes_use_source_names() {
     let dir = Dir::new("omega");
-    let cache = dir.0.join("cache");
+    let cache = format!("{ROOT}/target/k1-cache");
     let root = format!("{ROOT}/lib");
     let run = |source: &str| {
         dir.write("main.hthr", source);
-        let (ok, text) = dir.check(&["main.hthr", "--root", &root, "--cache", cache.to_str().unwrap()]);
+        let (ok, text) = dir.check(&["main.hthr", "--root", &root, "--cache", &cache]);
         assert!(!ok);
         assert!(!text.contains('#'), "{text}");
         text
@@ -175,7 +175,7 @@ fn omega_and_holes_use_source_names() {
 #[test]
 fn a_bad_literal_says_what_is_wrong() {
     let dir = Dir::new("literals");
-    let cache = dir.0.join("cache");
+    let cache = format!("{ROOT}/target/k1-cache");
     let root = format!("{ROOT}/lib");
     for (literal, reason) in [
         (r#""a\q""#, "unknown escape in this literal"),
@@ -185,11 +185,11 @@ fn a_bad_literal_says_what_is_wrong() {
         (r#"b"\u{41}""#, "unknown escape in this literal"),
     ] {
         dir.write("main.hthr", &format!("import std::text::string;\nimport std::data::bitvec::core;\nfn x → String {{ {literal} }}"));
-        let (ok, text) = dir.check(&["main.hthr", "--root", &root, "--cache", cache.to_str().unwrap()]);
+        let (ok, text) = dir.check(&["main.hthr", "--root", &root, "--cache", &cache]);
         assert!(!ok && text.starts_with(&format!("main.hthr:3:17: error: {reason}\n")), "{text}");
     }
     dir.write("main.hthr", "fn x → Unit { \"a\" }");
-    let (ok, text) = dir.check(&["main.hthr", "--root", &root, "--cache", cache.to_str().unwrap()]);
+    let (ok, text) = dir.check(&["main.hthr", "--root", &root, "--cache", &cache]);
     assert!(!ok && text.contains("this literal needs the library's `Char`: import std::text::string"), "{text}");
 }
 

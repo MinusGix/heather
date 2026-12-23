@@ -9,7 +9,7 @@ mod parser;
 mod section;
 pub use fmt::{format_ast, format_source, format_width};
 pub use lex::{Token, Kind, lex};
-pub use parser::{parse_decl, parse_file};
+pub use parser::{parse_decl, parse_file, parse_imports};
 
 use std::ops::Index;
 

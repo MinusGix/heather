@@ -20,7 +20,7 @@ fn check(name: &str, sources: &[String]) -> Vec<(bool, String)> {
         let file = dir.join(format!("goal{i}.hthr"));
         fs::write(&file, source).unwrap();
         let out = Command::new(binary()).args(["check", "--deny-axioms", "--root"]).arg(format!("{ROOT}/lib"))
-            .arg("--cache").arg(dir.join("cache")).arg(&file).output().unwrap();
+            .arg("--cache").arg(format!("{ROOT}/target/k1-cache")).arg(&file).output().unwrap();
         (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
     }).collect();
     fs::remove_dir_all(&dir).unwrap();

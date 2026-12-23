@@ -8,7 +8,28 @@
 use super::{Build, Module, Project, Segment, build_one, invalid, render};
 use heather_k1::hash::HashMap;
 use std::{collections::{BTreeMap, BTreeSet}, io::Result, ops::Index, panic, path::Path,
-    sync::{OnceLock, mpsc}, thread, time::{Duration, Instant}};
+    sync::{OnceLock, atomic::{AtomicUsize, Ordering}, mpsc}, thread, time::{Duration, Instant}};
+
+/// How many threads to use at once.
+fn width() -> usize { thread::available_parallelism().map_or(2, usize::from).clamp(2, 16) }
+
+/// Apply `f` to every item, on several threads, and keep the order.
+pub fn map<'a, T: Sync, R: Send>(items: &'a [T], f: impl Fn(&'a T) -> R + Sync) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut found = Vec::new();
+        while let Some((i, item)) = { let i = next.fetch_add(1, Ordering::Relaxed); items.get(i).map(|item| (i, item)) } {
+            found.push((i, f(item)));
+        }
+        found
+    };
+    let mut results: Vec<_> = thread::scope(|scope| {
+        let workers: Vec<_> = (0..width().min(items.len())).map(|_| heather_k1::nesting::spawn(scope, work)).collect();
+        workers.into_iter().flat_map(|w| w.join().unwrap_or_else(|e| panic::resume_unwind(e))).collect()
+    });
+    results.sort_by_key(|(i, _)| *i);
+    results.into_iter().map(|(_, r)| r).collect()
+}
 
 /// Modules that can be looked up by name, whether or not others are still
 /// being checked.
@@ -41,7 +62,7 @@ pub fn run(build: &mut Build, project: &Project<'_>, dir: &Path) -> Result<()> {
     // The first module importing nothing else may continue in the arena of
     // its import. A cache hit never produces one.
     let heir = |i: usize| users[i].iter().copied().find(|&u| project[order[u]].imports.len() == 1);
-    let width = thread::available_parallelism().map_or(2, usize::from).clamp(2, 16);
+    let width = width();
     let done = Done(order.iter().map(|name| (*name, OnceLock::new())).collect());
     let mut ready: BTreeSet<_> = (0..order.len()).filter(|&i| missing[i] == 0)
         .map(|i| (usize::MAX - behind[i], i)).collect();
