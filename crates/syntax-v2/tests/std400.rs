@@ -92,10 +92,12 @@ fn control_flow_and_literals() {
 }
 
 #[test]
-fn proof_statements_and_obligations() {
+fn proof_statements_and_goals() {
     round_trip("
-        theorem t: P { induct f(x) { True => { invert e as a, b; a }, False => by solve(fixed := [x]) } }
-        fn f -> T { g(x) decreasing next on decreasing next := smaller; on ?dec1 := p; }
+        theorem t: P { induct x { True => { invert e as a, b; a }, False => by solve(fixed := [x]) } }
+        theorem g: P { f(x, ?up, ?down); ?up := p; ?down: a < b := λ h => { rw(h, -k) in q; rw(q); r }; }
+        theorem h: P { have q: Q := g(?low); ?low := p; match q { A => k(?a), B => l(?b) }; ?a := c; ?b := d; }
+        theorem i: P { apply f(x, up := p); λ h => { apply g; ?low := h; ?up: Q := c; } }
         fn h -> T { within Eventually for i: Nat { require ok: i < n; use(ok) } }
         fn k -> T { within Squash { let ⟨x, y⟩ <- pair; x } }
         instance Bind<|A: Type| Result<A, E>> { bind := λ x f => x.and_then(f) }
@@ -108,7 +110,7 @@ fn malformed_forms_do_not_escape_into_the_next_declaration() {
         "record R { x: T := }", "codata T { K(x:) }", "axiom a: $;",
         "axiom a: ${};", "axiom a: ∑ i < n, ;", "axiom a: x << ;",
         "axiom a: x[];", "axiom a: 'ab';", r"axiom a: '\u{D800}';",
-        "fn f -> T { x on ?n := ; }", "fn f -> T { λ Refl() => x }",
+        "fn f -> T { g(?n); ?n := ; }", "fn f -> T { λ Refl() => x }",
     ] {
         assert!(parse_decl(bad).is_err(), "{bad}");
         let src = format!("{bad}\nrecord Next {{ x: T }}");

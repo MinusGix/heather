@@ -8,7 +8,7 @@ struct Annotations<'a> {
     braced: HashSet<PatId>,
     named: HashMap<PatId, Name>,
     rests: HashSet<PatId>,
-    obligation_types: HashMap<u32, ExprId>,
+    fills: HashMap<ExprId, &'a [Fill]>,
     lists: HashMap<PatId, Option<PatId>>,
     moves: HashSet<u32>,
     receivers: HashSet<u32>,
@@ -54,7 +54,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 BracedPattern(id) => { a.braced.insert(id); }
                 NamedPattern(id, n) => { a.named.insert(id, n); }
                 RestPattern(id) => { a.rests.insert(id); }
-                ObligationType(n, e) => { a.obligation_types.insert(n.span.start, e); }
+                Fills(id, ref fills) => { a.fills.insert(id, fills); }
                 ListPattern(id, tail) => { a.lists.insert(id, tail); }
                 Move(n) => { a.moves.insert(n.span.start); }
                 Receiver(n) => { a.receivers.insert(n.span.start); }
@@ -63,7 +63,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 Require(id, _) | Invert(id, _) | RecordBind(id, _) => { a.statements.insert(id, entry); }
                 Character(_) => {} // Literal symbols include their quotes.
                 DotHole(id) | BorrowMut(id) | PrefixCapture(id) | WithinFor(id, _, _) |
-                Obligations(id, _) | Decreasing(id, _) | Induction(id) | CodeBlock(id) |
+                Goal(id, _) | Decreasing(id, _) | Induction(id) | CodeBlock(id) |
                 CodeMatch(id) | Injection(id, _) | RestUpdate(id) | HaveParts(id) | WithinUntyped(id, _) |
                 QuestionHole(id) | OpenRange(id, _) | ArgumentMode(id) | AllGoals(id) |
                 View(id) | NamedResult(id, _) | Index(id) | Splice(id, _) | Range(id, _, _) => {
@@ -436,6 +436,11 @@ impl<'a> Printer<'a> {
     fn stmt(&mut self, id: StmtId) {
         use Stmt::*;
         match self.ast[id].kind {
+            Bind { name, value, .. } if let Expr::Call(f, args) = &self.ast[value].kind
+                && matches!(&self.ast[*f].kind, Expr::Path(p) if self.ast[p[0].kind] == ":rw_in") => {
+                self.text("rw("); self.list(&args[..args.len() - 1], ", ", |p, a| p.expr(a.kind.value));
+                self.text(") in "); self.name(name);
+            }
             Bind { binding, name, ty, value } => {
                 self.text(match binding {
                     Binding::Let => "let ", Binding::Have => "have ", Binding::Var => "var ", Binding::Const => "const ",
@@ -557,10 +562,45 @@ impl<'a> Printer<'a> {
             (id, inside) = (arms[0].kind.body, true);
             if !matches!(self.ast[id].kind, Expr::Block(..)) || self.notes.extra.contains_key(&id) { return self.rest(id) }
         }
-        if inside && let Expr::Block(stmts, tail) = &self.ast[id].kind {
-            for &s in stmts { self.line(); self.stmt(s); }
-            if let Some(x) = tail { self.rest(*x); }
-        } else { self.line(); self.expr(id); }
+        if let Expr::Call(f, args) = &self.ast[id].kind && let Expr::Path(path) = &self.ast[*f].kind
+            && let word @ (":rw" | ":apply") = self.ast[path[0].kind] {
+            self.line(); self.text(&word[1..]);
+            let mut args = &args[..];
+            let mut rest = None;
+            if word == ":rw" {
+                rest = args.split_off_last().map(|a| a.kind.value);
+                self.text("("); self.list(args, ", ", |p, a| p.expr(a.kind.value)); self.text(")");
+            } else {
+                self.text(" "); self.expr(args[0].kind.value);
+                if let Some(last) = args[1..].last() && last.kind.name.is_none() { rest = Some(last.kind.value); }
+            }
+            self.text(";");
+            for fill in self.notes.fills.get(&id).copied().unwrap_or_default() { self.fill(fill); }
+            if let Some(rest) = rest { self.block(rest); }
+            return
+        }
+        if inside && matches!(self.ast[id].kind, Expr::Block(..)) { self.block(id); } else { self.line(); self.expr(id); }
+    }
+
+    /// The lines of a block, without its braces.
+    fn block(&mut self, id: ExprId) {
+        let Expr::Block(stmts, tail) = &self.ast[id].kind else { unreachable!() };
+        let mut fills = self.notes.fills.get(&id).copied().unwrap_or_default().iter().peekable();
+        for (i, &s) in stmts.iter().enumerate() {
+            while let Some(fill) = fills.next_if(|f| f.at <= i) { self.fill(fill); }
+            self.line(); self.stmt(s);
+        }
+        while let Some(fill) = fills.next_if(|f| f.at <= stmts.len()) { self.fill(fill); }
+        if let Some(x) = tail {
+            self.rest(*x);
+            if fills.peek().is_some() { self.text(";"); }
+        }
+        for fill in fills { self.fill(fill); }
+    }
+
+    fn fill(&mut self, fill: &Fill) {
+        self.line(); self.text("?"); self.name(fill.name); self.annotation(fill.ty);
+        self.text(" := "); self.expr(fill.value); self.text(";");
     }
 
     fn expr(&mut self, id: ExprId) {
@@ -583,6 +623,7 @@ impl<'a> Printer<'a> {
             match &self.ast[id].kind {
                 Path(_) if let Some(&value) = self.notes.actions.get(&id) => todo.extend([S("<- "), E(value)]),
                 Path(path) if let [end] = path.as_slice() && self.ast[end.kind] == ":end" => self.text("_"),
+                _ if let Some(Surface::Goal(_, name)) = self.notes.extra.get(&id) => { self.text("?"); self.name(*name); }
                 Path(path) => self.path(path),
                 Nat(s) | Str(s) => self.text(self.ast[*s]),
                 Hole(None) if matches!(self.notes.extra.get(&id), Some(Surface::DotHole(_))) => self.text("·"),
@@ -638,7 +679,6 @@ impl<'a> Printer<'a> {
                 Call(f, args) if let Some(form) = self.notes.extra.get(&id) => {
                     let first = E(args[0].kind.value);
                     match form {
-                        Surface::Induction(_) => todo.extend([S("induct "), first]),
                         Surface::CodeBlock(_) => todo.extend([S("code "), first]),
                         Surface::AllGoals(_) => todo.extend([S("all_goals "), first]),
                         Surface::Injection(_, true) => todo.extend([S("⟨| "), first, S("⟩")]),
@@ -778,22 +818,7 @@ impl<'a> Printer<'a> {
                 Block(..) if let Some((value, ty)) = self.ascription(id) => {
                     todo.extend([S("("), E(value), S(": "), E(ty), S(")")]);
                 }
-                Block(stmts, tail) => self.braces(|p| {
-                    for &s in stmts { p.line(); p.stmt(s); }
-                    if let Some(x) = tail { p.rest(*x); }
-                    if let Some(Surface::Obligations(_, entries)) = p.notes.extra.get(&id) {
-                        for &(decreasing, name, value) in entries {
-                            p.line();
-                            if let Some(&ty) = p.notes.obligation_types.get(&name.span.start) {
-                                p.text("on _: "); p.expr(ty);
-                            } else {
-                                p.text(if decreasing { "on decreasing " } else { "on ?" });
-                                p.name(name);
-                            }
-                            p.text(" := "); p.expr(value); p.text(";");
-                        }
-                    }
-                }),
+                Block(..) => self.braces(|p| p.block(id)),
             }
             todo[mark..].reverse();
         }
