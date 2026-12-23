@@ -1,11 +1,18 @@
 {
   "commit": "bb74b8ae7b127ea4fc8c7bb1e5916a42244a7505",
-  "phase": "suite",
+  "phase": "bisect",
   "master": true,
-  "state": "running",
-  "suite": null,
-  "failed": null,
-  "failed_targets": [],
+  "state": "red",
+  "suite": "== suite: 1075 passed, 11 failed, 19 ignored ==",
+  "failed": 11,
+  "failed_targets": [
+    "crates/k1-cli/tests/cli.rs",
+    "crates/k1-owned/tests/end_to_end.rs",
+    "crates/k1-owned/tests/owned.rs",
+    "crates/k1-owned/tests/phase3.rs",
+    "heather-k1-cli (crates/k1-cli/src/lib.rs)",
+    "heather-k1-owned (crates/k1-owned/src/lib.rs)"
+  ],
   "reason": null,
   "last_green": {
     "commit": "2b4e84cc7a7b20074b7f57bc426d9fa381eb702a",
@@ -23,5 +30,5 @@
     "reason": "Sentinel stopped in audit. RuntimeError Relocation audit failed",
     "date": "2026-12-22T09:07:01Z"
   },
-  "date": "2026-12-23T08:38:55Z"
+  "date": "2026-12-23T08:58:53Z"
 }
