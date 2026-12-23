@@ -1,7 +1,7 @@
 # The algebra hierarchy: which operations go in the class
 
-Status: agreed and built, 2026-12-22. The classes are in `lib/std/algebra/ring.hthr`,
-`ordered_ring.hthr` and `field.hthr`, and `std::num::rat_field` is an instance. The
+Status: agreed and built, 2026-12-22, and split into parts on 2026-12-23. The classes
+are in `lib/std/algebra/ring.hthr`, `order.hthr`, `ordered_ring.hthr` and `field.hthr`, and `std::num::rat::field` is an instance. The
 rest of the library still uses `RingOps`. Work: `issues/one-algebra-hierarchy.md`.
 
 ## The question
@@ -75,17 +75,54 @@ A theorem over `<K: OrderedField>` reads the same in both designs. If this turns
 out wrong, the class declarations and the instances change, and most statements
 do not.
 
-The classes form one line, each extending the one before:
+The classes that a theorem usually asks for form one line, each extending the one
+before. Four parts join it from the side:
 
 ```
 Setoid → Semiring → Ring → CommRing → OrderedRing → OrderedField
+              ↑                            ↑
+ AddCommMonoid, MulMonoid, Distrib       Order
 ```
 
-Properties that not every member has are classes over a class, such as
-`Archimedean<A: OrderedField>`. No class has two parents that overlap, so nothing
-has to be shared between parents. The compiler can't do that yet
-(`issues/classes-share-parents.md`), and a hierarchy with a fork, such as fields
-without an order beside ordered rings, needs it first.
+## Parts share one `≈`
+
+`AddCommMonoid`, `MulMonoid`, `Distrib` and `Order` all talk about `≈`. None of them has one
+of its own. They say that the type needs one:
+
+```
+class Order<A: Setoid> {
+    lt as <: A → A → Sort,
+    lt_congr: ∀ { x, x2, y, y2: A }, x < y → x ≈ x2 → y ≈ y2 → x2 < y2,
+    …
+}
+
+class OrderedRing<A> extends CommRing<A>, Order<A> {
+    zero_lt_one: (0: A) < 1,
+    …
+}
+```
+
+`OrderedRing` gets its `≈` from `CommRing`, and hands that one to `Order`. So a fact
+about the ring fits a theorem about the order, with nothing to convert. This is how
+Lean does `IsStrictOrderedRing` over a ring and an order.
+
+- A theorem writes `<K: Order>`. It gets the `Setoid` too, without writing it. With
+  `<K: Order + Ring>` the ring gives it.
+- An instance is still one flat literal with every field, as for `Rat`.
+- Two parents that each *extend* `Setoid` would give two unrelated `≈`. That is an
+  error now, and it says to need the `Setoid` instead.
+- `calc` joins `<`, `<=` and `≈` steps for any `Order`.
+
+**A whole structure extends, and a part needs.** A part should need little:
+`Distrib<A: Setoid + Add + Mul>`, and not `Distrib<A: Semiring>`. What a class needs is written into each use of it, so a
+chain of parts that need parts would make big terms.
+
+Before this, the plan was to store each ancestor once and let the compiler define the
+parents that overlap. That is more work, and a theorem about such a parent would
+speak of `Order.le(…)` where the ring says `K.le`.
+
+A property that only some members have is also a class over a class, such as
+`Archimedean<A: OrderedField>`.
 
 ## A third option: parameters with defaults
 
@@ -147,9 +184,9 @@ library had no second ring. That library was young, so it is weak evidence.
 
 - **Laws are stated over `≈`.** Equality is the case where `≈` is `=`, so there
   is one theory and not two.
-- **A shared ancestor is stored once.** Needed in either design. The parent that
-  the compiler builds is one named function. The previous
-  compiler rebuilt it at each use, and one small proof went from 0.7 s to 25 s.
+- **A shared ancestor is stored once.** Now the parts need it and the whole has it.
+  The previous compiler built overlapping parents again at each use, and one small
+  proof went from 0.7 s to 25 s.
 - **An extra property is a class over a class**, not another parent:
   `class Archimedean<A: OrderedField> { … }`, used as
   `<K: OrderedField + Archimedean>`. Both then speak of one set of operations, so
@@ -184,3 +221,31 @@ A small test with 400 theorems of 13 additions and 12 multiplications a side:
   and this is not tested.
 - **Finding `op` from a goal.** `Monoid` theorems need the operation written,
   `fold(+, xs)`. The previous unifier could often find it. K1 says `no instance`.
+
+## Compared with Lean
+
+Read from Mathlib's source: `Algebra/Ring/Defs.lean`, `Algebra/GroupWithZero/Defs.lean`,
+`Algebra/Field/Defs.lean` and `Algebra/Order/Ring/Defs.lean`.
+
+| Lean | Ours |
+|---|---|
+| `Distrib`: `*` over `+`, both sides | `Distrib` |
+| `AddCommMonoid` | `AddCommMonoid` |
+| `Monoid`, `MulOneClass` | `MulMonoid` |
+| `MulZeroClass`: `0 * x = 0` and `x * 0 = 0` | two laws in `Semiring` |
+| `Semiring` extends all of those | `Semiring` extends all three, and adds `0 * x ≈ 0` and `x * 0 ≈ 0` |
+| `Ring` extends `Semiring`, `AddCommGroup` | `Ring` extends `Semiring`, `Neg` |
+| `CommRing` extends `Ring`, `CommMonoid` | `CommRing` extends `Ring` |
+| `PartialOrder`, `LinearOrder`, apart from any ring | `Order` |
+| `IsStrictOrderedRing`: only the laws that join `+`, `*` and the order | four laws in `OrderedRing` |
+| `Field`, with `0⁻¹ = 0` | `OrderedField`, where an inverse takes a proof |
+| Everything is about `=` | Every class has its own `≈` |
+
+Three things differ for a reason. Lean has `≈` nowhere, because it has quotients. Its
+order is decidable by classical logic, and ours has `lt_split`. And Lean has versions of
+a ring without a one, without associativity, and so on, twelve in all. We have no type
+that needs one.
+
+Lean also proves what follows from other laws once. In a `Ring`, `0 * x ≈ 0` follows,
+and in a `CommRing` so do `x * 1 ≈ x` and one side of `Distrib`. A class could give
+defaults for them. Then the literal for `Rat` has four laws fewer.

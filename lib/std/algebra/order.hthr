@@ -1,0 +1,67 @@
+// An order. `<` comes first and `x <= y` means that `y < x` is false. No law
+// decides between `x < y` and `y <= x`, so the real numbers have one too.
+export import std::algebra::ring;
+import std::core::relation::laws;
+
+class Order<A: Setoid> {
+    lt as <: A → A → Sort,
+    le as <=: A → A → Sort,
+    lt_congr: ∀ { x, x2, y, y2: A }, x < y → x ≈ x2 → y ≈ y2 → x2 < y2,
+    lt_irrefl: ∀ x: A, ¬(x < x),
+    lt_trans: ∀ { x, y, z: A }, x < y → y < z → x < z,
+    // Any `z` is above `x` or below `y`.
+    lt_split: ∀ { x, y: A }, x < y → ∀ z: A, x < z ∨ z < y,
+    le_of_not_lt: ∀ { x, y: A }, ¬(y < x) → x <= y,
+    not_lt_of_le: ∀ { x, y: A }, x <= y → ¬(y < x),
+    le_antisymm: ∀ { x, y: A }, x <= y → y <= x → x ≈ y,
+}
+
+namespace Order<K: Order> {
+    theorem le_refl(x: K): x <= x { K.le_of_not_lt(K.lt_irrefl(x)) }
+
+    theorem le_of_lt({ x, y: K }, h: x < y): x <= y { K.le_of_not_lt(λ back => K.lt_irrefl(x, K.lt_trans(h, back))) }
+
+    theorem le_congr({ x, x2, y, y2: K }, h: x <= y, hx: x ≈ x2, hy: y ≈ y2): x2 <= y2 {
+        K.le_of_not_lt(λ back => K.not_lt_of_le(h, K.lt_congr(back, K.symm(hy), K.symm(hx))))
+    }
+
+    theorem le_of_same({ x, y: K }, h: x ≈ y): x <= y { K.le_congr(K.le_refl(x), K.refl(x), h) }
+
+    theorem le_trans({ x, y, z: K }, h: x <= y, g: y <= z): x <= z {
+        K.le_of_not_lt(λ back => match K.lt_split(back, y) {
+            Inl(zy) => K.not_lt_of_le(g, zy),
+            Inr(yx) => K.not_lt_of_le(h, yx),
+        })
+    }
+
+    theorem lt_of_lt_of_le({ x, y, z: K }, h: x < y, g: y <= z): x < z {
+        match K.lt_split(h, z) {
+            Inl(xz) => xz,
+            Inr(zy) => match K.not_lt_of_le(g, zy) {},
+        }
+    }
+
+    theorem lt_of_le_of_lt({ x, y, z: K }, h: x <= y, g: y < z): x < z {
+        match K.lt_split(g, x) {
+            Inl(yx) => match K.not_lt_of_le(h, yx) {},
+            Inr(xz) => xz,
+        }
+    }
+
+    // The steps that `calc` can put after each other.
+    instance Trans<K>(K.lt, K.lt, K.lt) { rel_chain := K.lt_trans }
+
+    instance Trans<K>(K.lt, K.le, K.lt) { rel_chain := K.lt_of_lt_of_le }
+
+    instance Trans<K>(K.le, K.lt, K.lt) { rel_chain := K.lt_of_le_of_lt }
+
+    instance Trans<K>(K.le, K.le, K.le) { rel_chain := K.le_trans }
+
+    instance Trans<K>(K.lt, K.same, K.lt) { rel_chain := λ x y z h same => K.lt_congr(h, K.refl(x), same) }
+
+    instance Trans<K>(K.same, K.lt, K.lt) { rel_chain := λ x y z same h => K.lt_congr(h, K.symm(same), K.refl(z)) }
+
+    instance Trans<K>(K.le, K.same, K.le) { rel_chain := λ x y z h same => K.le_congr(h, K.refl(x), same) }
+
+    instance Trans<K>(K.same, K.le, K.le) { rel_chain := λ x y z same h => K.le_congr(h, K.symm(same), K.refl(z)) }
+}

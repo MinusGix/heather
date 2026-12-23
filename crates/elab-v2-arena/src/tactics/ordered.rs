@@ -1,0 +1,376 @@
+//! `linarith` for a type with an `OrderedRing` instance: `<`, `<=` or `≈`
+//! follows from a sum of what is known.
+//!
+//! A known `l <= r` is read as the polynomial `r - l`, and a product such as
+//! `x * y` counts as one unknown, so nothing here multiplies two facts. Whole
+//! multiples of these polynomials and of the goal's opposite then add up to
+//! something impossible. The proof adds up the facts themselves with theorems
+//! of the library, and `ring` proves that the sum says what the goal says.
+use super::*;
+use super::relation::Reader;
+use crate::solve::Node as S;
+use s::Mode;
+use heather_k1::hash::HashMap;
+use heather_k1_tactics::{Poly, contradiction};
+
+const RING: &str = "std::algebra::ordered_ring";
+const ORDER: &str = "std::algebra::order";
+const LAWS: &[(&str, &str)] = &[
+    (ORDER, "Order::le_refl"), (ORDER, "Order::le_of_lt"), (ORDER, "Order::le_of_same"),
+    (RING, "OrderedRing::add_le"), (RING, "OrderedRing::add_lt_le"),
+    (RING, "OrderedRing::le_of_sum"), (RING, "OrderedRing::lt_of_sum"),
+    (RING, "OrderedRing::le_of_sums"), (RING, "OrderedRing::lt_of_sums"), (RING, "OrderedRing::false_of_sum"),
+];
+
+/// A type with its order.
+struct Order {
+    carrier: Local,
+    /// The instance, and the class.
+    ring: (Local, Local),
+    lt: Local, le: Local, same: Local,
+    /// Which of these a relation is, for those seen so far.
+    seen: HashMap<Local, Option<Relation>>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Relation { Lt, Le, Same }
+
+/// `left < right` or `left <= right`.
+#[derive(Clone)]
+struct Fact { left: Local, right: Local, strict: bool, proof: Local }
+
+/// `x < y`, `x <= y`, or a contradiction.
+#[derive(Clone, Copy)]
+enum Goal { Lt(Local, Local), Le(Local, Local), Never }
+
+impl crate::Module {
+    /// What `linarith` takes from the library, for a driver that loads on demand.
+    pub fn order_names() -> impl Iterator<Item = String> { LAWS.iter().map(|(home, name)| format!("{home}::{name}")) }
+}
+
+impl Elab<'_, '_> {
+    /// `None` when the goal is not about such a type.
+    pub(super) fn ordered_linarith(&mut self, expected: Local, args: &[Node<Arg>], d: usize) -> Result<Option<E>> {
+        if self.module.library(RING, "OrderedRing::le_of_sum").is_none() { return Ok(None) }
+        let expected = self.a.beta(expected)?;
+        // `linarith((8, h))` is about `Nat`, and has the weights written out.
+        if self.a.unsolved(expected)? > 0 || args.iter().any(|a| matches!(self.ast[a.kind.value].kind, X::Tuple(_))) { return Ok(None) }
+        let mut given = vec![];
+        let known = self.known_facts()?;
+        let sides = self.sides(expected)?;
+        let mut order = match sides { Some((relation, ..)) => self.order_of(relation)?, None => None };
+        if order.is_none() && !self.is_never(expected)? { return Ok(None) }
+        for arg in args {
+            let (h, ty) = self.infer(arg.kind.value, d)?;
+            self.resolve()?;
+            let ty = self.a.zonk(ty)?;
+            given.push((self.a.zonk(h)?, self.a.beta(ty)?, arg.span));
+        }
+        // For a contradiction, what is known says which type this is about.
+        for ty in given.iter().map(|g| g.1).chain(known.iter().map(|k| k.1)) {
+            if order.is_some() { break }
+            if let Some((relation, ..)) = self.sides(ty)? { order = self.order_of(relation)?; }
+        }
+        let Some(mut o) = order else { return Ok(None) };
+        let mut facts = vec![];
+        for (h, ty, span) in given {
+            let before = facts.len();
+            self.facts_in(&mut o, h, ty, 0, &mut facts)?;
+            if facts.len() == before {
+                let ty = self.format_local(ty, self.ctx.len());
+                return Err(err(format!("linarith takes proofs of `<`, `<=` and `≈`, and this proves `{ty}`")).at(span))
+            }
+        }
+        for (h, ty) in known { self.facts_in(&mut o, h, ty, 0, &mut facts)?; }
+        let Some(mut r) = self.reader(o.same)? else { return Err(err("linarith needs the ring laws of this type")) };
+        let proof = match sides {
+            None => self.summed(&o, &mut r, Goal::Never, &facts, d)?,
+            Some((relation, x, y)) => match self.relation(&mut o, relation)? {
+                Some(Relation::Lt) => self.summed(&o, &mut r, Goal::Lt(x, y), &facts, d)?,
+                Some(Relation::Le) => self.summed(&o, &mut r, Goal::Le(x, y), &facts, d)?,
+                Some(Relation::Same) => {
+                    let low = self.summed(&o, &mut r, Goal::Le(x, y), &facts, d)?;
+                    let high = self.summed(&o, &mut r, Goal::Le(y, x), &facts, d)?;
+                    let both = self.order_field(&o, "le_antisymm")?.0;
+                    self.a.apply(both, &[x, y, low, high])?
+                }
+                None => return Ok(None),
+            },
+        };
+        self.kernel_term(proof).map(Some)
+    }
+
+    /// `Empty`, or a name for it such as `Void`.
+    fn is_never(&mut self, t: Local) -> Result<bool> {
+        let t = if matches!(self.a.get(t), S::Global(..)) { self.a.whnf(self.module, t, 0)? } else { t };
+        Ok(matches!(self.a.get(t), S::Empty(_)))
+    }
+
+    /// Everything in scope, with its type.
+    fn known_facts(&mut self) -> Result<Vec<(Local, Local)>> {
+        let mut found = vec![];
+        for id in 0..self.lets.len() {
+            let (_, depth, x, ty) = self.lets[id];
+            if self.shown(id) { found.push((x, ty, self.ctx.len() - depth)); }
+        }
+        for i in 0..self.ctx.len() {
+            // Its type speaks about what comes before it.
+            let x = self.a.put(S::Var((self.ctx.len() - i - 1) as u32))?;
+            let ty = self.a.shift(self.ctx[i].1, (self.ctx.len() - i) as u32)?;
+            found.push((x, ty, 0));
+        }
+        let mut out = vec![];
+        for (x, ty, by) in found {
+            if self.a.unsolved(x)? + self.a.unsolved(ty)? > 0 { continue }
+            let ty = self.a.zonk(ty)?;
+            let (x, ty) = (self.a.zonk(x)?, self.a.beta(ty)?);
+            out.push((self.a.shift(x, by as u32)?, self.a.shift(ty, by as u32)?));
+        }
+        Ok(out)
+    }
+
+    /// The ordered ring that has this relation.
+    fn order_of(&mut self, relation: Local) -> Result<Option<Order>> {
+        let (S::Global(own, ls), args) = self.a.head_args(relation) else { return Ok(None) };
+        let ty = self.a.fields(self.module, own, ls, &args)?;
+        let ty = self.a.whnf(self.module, ty, 0)?;
+        let S::Pi(carrier, _) = self.a.get(ty) else { return Ok(None) };
+        let mark = self.a.mark();
+        let (_, ty) = self.law_at((RING, "OrderedRing::le_of_sum"), carrier)?;
+        let S::Pi(class, _) = self.a.get(ty) else { return Err(err("ordered ring arity")) };
+        let ring = match self.algebra_instance(class) {
+            Ok(ring) => (ring, self.a.zonk(class)?),
+            Err(e) if e.is_resource_error() => return Err(e),
+            Err(_) => { self.a.rollback(mark); return Ok(None) }
+        };
+        let mut o = Order { carrier, ring, lt: carrier, le: carrier, same: carrier, seen: HashMap::default() };
+        (o.lt, o.le, o.same) = (self.order_field(&o, "lt")?.0, self.order_field(&o, "le")?.0, self.order_field(&o, "same")?.0);
+        if self.relation(&mut o, relation)?.is_some() { return Ok(Some(o)) }
+        self.a.rollback(mark);
+        Ok(None)
+    }
+
+    fn relation(&mut self, o: &mut Order, x: Local) -> Result<Option<Relation>> {
+        if let Some(&found) = o.seen.get(&x) { return Ok(found) }
+        let mut found = None;
+        for (own, relation) in [(o.lt, Relation::Lt), (o.le, Relation::Le), (o.same, Relation::Same)] {
+            if self.same(x, own)? { found = Some(relation); break }
+        }
+        o.seen.insert(x, found);
+        Ok(found)
+    }
+
+    /// Add what a proof says about the order: an inequality or an equation,
+    /// `¬(x < y)`, several of them joined by `∧`, or a name for these.
+    fn facts_in(&mut self, o: &mut Order, proof: Local, ty: Local, depth: usize, out: &mut Vec<Fact>) -> Result<()> {
+        self.a.tick(depth)?;
+        let ty = self.a.beta(ty)?;
+        if let S::Pi(less, never) = self.a.get(ty) {
+            if !self.is_never(never)? { return Ok(()) }
+            let less = self.a.beta(less)?;
+            if let Some((relation, x, y)) = self.sides(less)? && self.relation(o, relation)? == Some(Relation::Lt) {
+                let law = self.order_field(o, "le_of_not_lt")?.0;
+                out.push(Fact { left: y, right: x, strict: false, proof: self.a.apply(law, &[y, x, proof])? });
+            }
+            return Ok(())
+        }
+        if !matches!(self.a.get(ty), S::Id(..)) && let Some((relation, left, right)) = self.sides(ty)?
+            && let Some(relation) = self.relation(o, relation)? {
+            if relation != Relation::Same {
+                out.push(Fact { left, right, strict: relation == Relation::Lt, proof });
+                return Ok(())
+            }
+            let turn = self.order_field(o, "symm")?.0;
+            let back = self.a.apply(turn, &[left, right, proof])?;
+            for (left, right, h) in [(left, right, proof), (right, left, back)] {
+                let proof = self.order_law(o, "le_of_same", &[left, right, h])?.0;
+                out.push(Fact { left, right, strict: false, proof });
+            }
+            return Ok(())
+        }
+        let S::Global(id, _) = self.a.head_args(ty).0 else { return Ok(()) };
+        if self.module.library("std::core::logic", "And") == Some(id) {
+            for side in ["left", "right"] {
+                let (x, ty) = self.project(proof, ty, side)?;
+                self.facts_in(o, x, ty, depth + 1, out)?;
+            }
+        } else if depth < 8 {
+            let inside = self.a.unfold(self.module, ty)?;
+            if inside != ty { self.facts_in(o, proof, inside, depth + 1, out)?; }
+        }
+        Ok(())
+    }
+
+    /// Prove the goal by a sum of facts.
+    fn summed(&mut self, o: &Order, r: &mut Reader, goal: Goal, facts: &[Fact], d: usize) -> Result<Local> {
+        (r.unfold, r.atoms) = (false, vec![]);
+        if let Some(proof) = self.sum(o, r, goal, facts, d)? { return Ok(proof) }
+        if let Some(Some(proof)) = self.unfolding(r, |el, r| el.sum(o, r, goal, facts, d)) { return Ok(proof) }
+        let mut text = "linarith failed: no sum of these gives the goal".to_owned();
+        for f in facts.iter().take(12) {
+            let [left, right] = [f.left, f.right].map(|x| self.format_local(x, self.ctx.len()));
+            text += &format!("\n  {left} {} {right}", if f.strict { "<" } else { "<=" });
+        }
+        if facts.len() > 12 { text += &format!("\n  and {} more", facts.len() - 12); }
+        if facts.is_empty() { text = "linarith failed: nothing here says anything about this order".into(); }
+        Err(err(text))
+    }
+
+    fn sum(&mut self, o: &Order, r: &mut Reader, goal: Goal, facts: &[Fact], d: usize) -> Result<Option<Local>> {
+        let mut rows = vec![];
+        for f in facts { rows.push((self.difference(r, f.left, f.right, d)?, f.strict)); }
+        // The goal's opposite, and `0 < 1`.
+        rows.push(match goal {
+            Goal::Lt(x, y) => (self.difference(r, y, x, d)?, false),
+            Goal::Le(x, y) => (self.difference(r, y, x, d)?, true),
+            Goal::Never => (Poly::default(), false),
+        });
+        rows.push((Poly::constant(1), true));
+        let Some(times) = contradiction(&columns(r, &rows)) else { return Ok(None) };
+        let (own, one) = (times[facts.len()], times[facts.len() + 1]);
+        let mut used: Vec<_> = facts.iter().cloned().zip(times).filter(|u| u.1 > 0).collect();
+        if one > 0 {
+            let (proof, ty) = self.order_field(o, "zero_lt_one")?;
+            let Some((_, left, right)) = self.sides(ty)? else { return Err(err("`0 < 1` in an ordered ring")) };
+            used.push((Fact { left, right, strict: true, proof }, one));
+        }
+        // With a strict fact in front, the others need not be strict.
+        used.sort_by_key(|u| !u.0.strict);
+        let mut sum: Option<Fact> = None;
+        for (mut f, mut times) in used {
+            // `f` is added up to twice as many each time.
+            loop {
+                if times & 1 == 1 { sum = Some(match sum { None => f.clone(), Some(sum) => self.add(o, sum, f.clone())? }); }
+                times >>= 1;
+                if times == 0 { break }
+                f = self.add(o, f.clone(), f)?;
+            }
+        }
+        // The facts may contradict each other, and then the goal isn't needed.
+        let (goal, instead) = match goal {
+            Goal::Lt(x, y) if own == 0 => (Goal::Never, Some((o.lt, x, y))),
+            Goal::Le(x, y) if own == 0 => (Goal::Never, Some((o.le, x, y))),
+            goal => (goal, None),
+        };
+        let mut sum = match (sum, goal) {
+            (Some(sum), _) => sum,
+            (None, Goal::Lt(x, _) | Goal::Le(x, _)) =>
+                Fact { left: x, right: x, strict: false, proof: self.order_law(o, "le_refl", &[x])?.0 },
+            (None, Goal::Never) => return Ok(None),
+        };
+        let (law, mut args) = match goal {
+            Goal::Lt(x, y) => ("lt_of_sum", vec![x, y]),
+            Goal::Le(x, y) => { sum = self.weaken(o, sum)?; ("le_of_sum", vec![x, y]) }
+            Goal::Never => ("false_of_sum", vec![]),
+        };
+        args.extend([sum.left, sum.right, sum.proof]);
+        let several = own > 1 && !matches!(goal, Goal::Never);
+        let law = if several {
+            let more = u64::try_from(own - 1).map_err(|_| err("linarith failed: a multiple is too large"))?;
+            args.insert(0, self.a.put(S::Lit(more))?);
+            // The theorem has this number as a sum of ones, which `ring` opens.
+            r.unfold = true;
+            format!("{law}s")
+        } else { law.into() };
+        let (f, rest) = self.order_law(o, &law, &args)?;
+        let rest = self.a.whnf(self.module, rest, 0)?;
+        let S::Pi(same, _) = self.a.get(rest) else { return Err(err("sum of facts arity")) };
+        let same = self.a.beta(same)?;
+        let Some((_, left, right)) = self.sides(same)? else { return Err(err("sum of facts")) };
+        r.atoms.clear();
+        let Ok(same) = self.ring_term(r, left, right, &[], d)? else { return Ok(None) };
+        let proof = self.a.put(S::App(f, same))?;
+        let Some((relation, x, y)) = instead else { return Ok(Some(proof)) };
+        let goal = self.a.apply(relation, &[x, y])?;
+        let (empty, goal) = (self.a.put(S::Empty(0))?, self.a.shift(goal, 1)?);
+        let motive = self.a.put(S::Lam(empty, goal))?;
+        self.a.put(S::ElimEmpty(motive, proof)).map(Some)
+    }
+
+    fn difference(&mut self, r: &mut Reader, left: Local, right: Local, d: usize) -> Result<Poly> {
+        let (low, high) = (self.read_ring(r, left, d)?.1, self.read_ring(r, right, d)?.1);
+        high.sub(&low).ok_or_else(|| err("linarith failed: a coefficient is too large"))
+    }
+
+    fn weaken(&mut self, o: &Order, f: Fact) -> Result<Fact> {
+        if !f.strict { return Ok(f) }
+        let proof = self.order_law(o, "le_of_lt", &[f.left, f.right, f.proof])?.0;
+        Ok(Fact { strict: false, proof, ..f })
+    }
+
+    /// Add two facts. If one is strict, so is the first.
+    fn add(&mut self, o: &Order, f: Fact, g: Fact) -> Result<Fact> {
+        let g = self.weaken(o, g)?;
+        let law = if f.strict { "add_lt_le" } else { "add_le" };
+        let (f, ty) = (f.strict, self.order_law(o, law, &[f.left, f.right, g.left, g.right, f.proof, g.proof])?);
+        let (proof, ty) = (ty.0, self.a.beta(ty.1)?);
+        let Some((_, left, right)) = self.sides(ty)? else { return Err(err("sum of two facts")) };
+        Ok(Fact { left, right, strict: f, proof })
+    }
+
+    /// A field of the class or of one of its parents, with its type.
+    fn order_field(&mut self, o: &Order, name: &str) -> Result<(Local, Local)> {
+        let (mut x, mut ty) = o.ring;
+        let S::Global(own, _) = self.a.head_args(ty).0 else { return Err(err("ordered ring class")) };
+        let has = |f: &crate::nominal::Family| f.projections.iter().any(|p| p == name);
+        if !self.module.families.get(&own).is_some_and(has) {
+            (x, ty) = self.a.inherited(self.module, x, ty, |_, f| has(f))?
+                .ok_or_else(|| err(format!("linarith needs `{name}` in the class `OrderedRing`")))?;
+        }
+        self.project(x, ty, name)
+    }
+
+    /// A theorem about any order or ordered ring, used at this one.
+    fn order_law(&mut self, o: &Order, name: &str, args: &[Local]) -> Result<(Local, Local)> {
+        let law = LAWS.iter().find(|(_, own)| own.rsplit("::").next() == Some(name)).unwrap();
+        let (mut f, mut ty) = self.law_at(*law, o.carrier)?;
+        let id = self.module.library(law.0, law.1).unwrap();
+        // `Order` needs a `Setoid`, so its theorems take both.
+        let instances = self.module.modes.get(&id).map_or(0, |m| m.iter().filter(|p| p.mode == Mode::Inst).count());
+        for i in 0..instances + args.len() {
+            ty = self.a.whnf(self.module, ty, 0)?;
+            let S::Pi(dom, rest) = self.a.get(ty) else { return Err(err(format!("`{name}` arity"))) };
+            let x = match i.checked_sub(instances) {
+                Some(i) => args[i],
+                None if law.0 == RING => o.ring.0,
+                None => self.algebra_instance(dom)?,
+            };
+            f = self.a.put(S::App(f, x))?;
+            ty = self.a.sub(rest, x)?;
+        }
+        Ok((f, ty))
+    }
+
+    /// A theorem about all types of a class, at this type. The instance is next.
+    fn law_at(&mut self, (home, name): (&str, &str), carrier: Local) -> Result<(Local, Local)> {
+        let id = self.module.library(home, name).ok_or_else(|| err(format!("linarith needs `{name}` from `{home}`")))?;
+        let (f, ty) = self.global(id, None)?;
+        let S::Pi(sort, rest) = self.a.get(ty) else { return Err(err(format!("`{name}` arity"))) };
+        let level = self.carrier_level(carrier, 0)?;
+        let own = self.a.put(S::Sort(level))?;
+        self.a.attempt(self.module, sort, own, false)?;
+        let rest = self.a.sub(rest, carrier)?;
+        Ok((self.a.put(S::App(f, carrier))?, self.a.whnf(self.module, rest, 0)?))
+    }
+}
+
+/// The coefficients, with a column for each product of unknowns. The reader has
+/// atoms for the numbers 0 and 1 of the type.
+fn columns(r: &Reader, rows: &[(Poly, bool)]) -> Vec<(Vec<i128>, bool)> {
+    let mut found: HashMap<Vec<u32>, usize> = HashMap::default();
+    rows.iter().map(|(poly, strict)| {
+        let mut row = vec![];
+        for (c, powers) in poly.terms() {
+            let at = |number| powers.iter().zip(&r.atoms).position(|(&n, &x)| n > 0 && x == number);
+            if at(r.zero).is_some() { continue }
+            let mut powers = powers.to_vec();
+            if let Some(i) = at(r.one) { powers[i] = 0; }
+            while powers.last() == Some(&0) { powers.pop(); }
+            let next = found.len();
+            let i = *found.entry(powers).or_insert(next);
+            if row.len() <= i { row.resize(i + 1, 0); }
+            row[i] += c;
+        }
+        (row, *strict)
+    }).collect()
+}

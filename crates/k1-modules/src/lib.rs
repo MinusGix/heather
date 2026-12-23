@@ -843,7 +843,7 @@ fn canonical_hash(slots: &[Symbol],
 
 /// Part of every key in the cache. It changes when the elaborator may
 /// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules10/elab42";
+const KEY: &[u8] = b"K1DB/modules10/elab43";
 
 /// The files of a project. Each is parsed when it is first needed.
 struct Project<'a>(BTreeMap<String, File<'a>>);

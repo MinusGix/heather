@@ -995,6 +995,18 @@ fn laws_and_sections_reach_importers() {
     assert!(build(&c.0, &[("app", &app), ("class", &more)]).is_err());
 }
 
+/// A class that needs another one brings it along, from the cache too.
+#[test]
+fn needs_of_a_class_reach_importers() {
+    let c = Cache::new();
+    let eqv = "class Eqv<A> { same as ≈: A -> A -> Sort, refl: ∀ x: A, x ≈ x }";
+    let order = "import eqv; class Order<A: Eqv> { lt as <: A -> A -> Sort, congr: ∀ { x, y, z: A }, x < y -> y ≈ z -> x < z }";
+    let app = "import order; theorem use<K: Order>(x, y: K, h: x < y): x < y { K.congr(h, K.refl(y)) }";
+    checked(&build(&c.0, &[("app", app), ("eqv", eqv), ("order", order)]).unwrap(), &["eqv", "order", "app"]);
+    let app = format!("{app} theorem more<K: Order>(x, y: K, h: x < y): x < y {{ use(x, y, h) }}");
+    checked(&build(&c.0, &[("app", &app), ("eqv", eqv), ("order", order)]).unwrap(), &["app"]);
+}
+
 #[test]
 fn namespace_cutoff() {
     let c = Cache::new();
@@ -1663,7 +1675,7 @@ fn names_that_the_elaborator_loads_are_in_the_library() {
             let text = fs::read_to_string(&path).unwrap();
             let mut space = String::new();
             for line in text.lines() {
-                if let Some(rest) = line.strip_prefix("namespace ") { space = format!("{}::", rest.trim_end_matches(" {")); }
+                if let Some(rest) = line.strip_prefix("namespace ") { space = format!("{}::", rest.split(['<', '(', ' ']).next().unwrap()); }
                 if line == "}" { space.clear() }
                 for keyword in ["fn ", "theorem ", "record ", "struct ", "inductive ", "class "] {
                     let Some((_, rest)) = line.split_once(keyword) else { continue };

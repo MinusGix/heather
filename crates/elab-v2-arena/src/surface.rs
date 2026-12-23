@@ -50,17 +50,11 @@ impl Module {
 }
 
 impl Elab<'_, '_> {
-    // The parser lowers an anonymous instance to named fields. Use the
-    // target dictionary's constructor and the usual named argument checker.
+    /// The parser lowers an anonymous instance to named fields.
     pub(super) fn dictionary(&mut self, goal: E, fields: &[s::Node<s::Arg>]) -> Result<E> {
-        let (Global(class, _), _) = self.a.head_args(goal) else { return Err("instance class".into()) };
-        let family = self.module.families.get(&class).ok_or("instance dictionary")?;
-        let ctor = family.constructor()?;
-        let head = self.global(ctor, None)?;
-        let (term, ty) = self.arrange(head, None, (&[], fields), None, false, 0)?;
-        self.equate(ty, goal)?;
-        // The goal has now given the class its arguments, and with them the
-        // types of fields written as plain lambdas.
+        let class = match self.a.head_args(goal).0 { Global(id, _) => self.module.families.get(&id), _ => None };
+        ensure(class.is_some_and(|f| f.eta), "instance class")?;
+        let term = self.fields_of(fields, goal, 0)?;
         self.settle((0, 0), false, 0)?;
         Ok(term)
     }
@@ -334,6 +328,10 @@ impl Elab<'_, '_> {
                 } else {
                     receiver = Some((v, ty));
                 }
+                global = Some(id);
+                self.global(id, levels)?
+            }
+            &X::Known(id) => {
                 global = Some(id);
                 self.global(id, levels)?
             }

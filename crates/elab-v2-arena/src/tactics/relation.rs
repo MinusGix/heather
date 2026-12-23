@@ -22,13 +22,14 @@ const NAMES: &[&str] = &["RingLaws", "RingExpr", "RingPoly", "norm", "sound_rel"
 type Typed = (Local, Local);
 
 /// The operations that the two sides are read with.
-struct Reader {
+pub(super) struct Reader {
     carrier: Local, ops: Local, relation: Local, laws: Typed,
     // `add`, `mul`, `inv` and `ofInt`.
-    fields: [Local; 4], zero: Local, one: Local,
-    atoms: Vec<Local>,
+    fields: [Local; 4],
+    pub zero: Local, pub one: Local,
+    pub atoms: Vec<Local>,
     /// Whether to look inside definitions for operations.
-    unfold: bool,
+    pub unfold: bool,
     /// Which of `fields` a function is, for those seen so far.
     seen: HashMap<Local, Option<usize>>,
 }
@@ -58,24 +59,33 @@ impl Elab<'_, '_> {
             Ok(proof) => return Ok(Some(proof)),
             Err(e) => e,
         };
-        // A named value is a name first. What it stands for comes second, and
-        // that may be anything, so it gets only part of the steps.
+        match self.unfolding(&mut r, |el, r| el.ring_proof(r, left, right, args, d)) {
+            Some(Ok(proof)) => Ok(Some(proof)),
+            _ => Err(failed),
+        }
+    }
+
+    /// A named value is a name first. What it stands for comes second, and
+    /// that may be anything, so it gets only part of the steps.
+    pub(super) fn unfolding<T>(&mut self, r: &mut Reader, f: impl FnOnce(&mut Self, &mut Reader) -> Result<T>) -> Option<T> {
         r.unfold = true;
         r.atoms.clear();
         let limit = (self.a.levels.fuel / 8).min(1 << 20);
         let kept = self.a.levels.fuel - limit;
         self.a.levels.fuel = limit;
-        let second = self.tried(|el| el.ring_proof(&mut r, left, right, args, d));
+        let second = self.tried(|el| f(el, r));
         self.a.levels.fuel += kept;
-        match second {
-            Ok(Ok(Ok(proof))) => Ok(Some(proof)),
-            _ => Err(failed),
-        }
+        second.ok()?.ok()
     }
 
     /// The inner error is for sides that differ, as far as this reading shows.
     fn ring_proof(&mut self, r: &mut Reader, left: Local, right: Local, args: &[Node<Arg>], d: usize)
         -> Result<std::result::Result<E, Box<Error>>> {
+        Ok(match self.ring_term(r, left, right, args, d)? { Ok(term) => Ok(self.kernel_term(term)?), Err(e) => Err(e) })
+    }
+
+    pub(super) fn ring_term(&mut self, r: &mut Reader, left: Local, right: Local, args: &[Node<Arg>], d: usize)
+        -> Result<std::result::Result<Local, Box<Error>>> {
         let (a, p) = self.read_ring(r, left, d)?;
         let (b, q) = self.read_ring(r, right, d)?;
         let large = || err("ring failed: a coefficient is too large");
@@ -127,15 +137,14 @@ impl Elab<'_, '_> {
         let normal = self.ring_node("norm", &[left])?;
         let ty = self.ring_node("RingPoly", &[])?;
         let refl = self.a.put(S::Refl(ty, normal))?;
-        let term = match proof {
-            None => self.ring_law(r, "sound_rel", &[xs, a, b, refl])?,
-            Some((d, h)) => self.ring_law(r, "sound_with_rel", &[xs, a, b, d, h, refl])?,
-        };
-        self.kernel_term(term).map(Ok)
+        match proof {
+            None => self.ring_law(r, "sound_rel", &[xs, a, b, refl]),
+            Some((d, h)) => self.ring_law(r, "sound_with_rel", &[xs, a, b, d, h, refl]),
+        }.map(Ok)
     }
 
     /// The relation and the two sides of `x ≈ y` or `x = y`.
-    fn sides(&mut self, goal: Local) -> Result<Option<(Local, Local, Local)>> {
+    pub(super) fn sides(&mut self, goal: Local) -> Result<Option<(Local, Local, Local)>> {
         Ok(match self.a.get(goal) {
             S::Id(ty, x, y) => {
                 let (once, twice) = (self.a.shift(ty, 1)?, self.a.shift(ty, 2)?);
@@ -152,7 +161,7 @@ impl Elab<'_, '_> {
         })
     }
 
-    fn same(&mut self, x: Local, y: Local) -> Result<bool> {
+    pub(super) fn same(&mut self, x: Local, y: Local) -> Result<bool> {
         match self.a.attempt(self.module, x, y, false) {
             Ok(()) => Ok(true),
             Err(e) if e.is_resource_error() => Err(e),
@@ -202,7 +211,7 @@ impl Elab<'_, '_> {
         Ok((ty, args))
     }
 
-    fn reader(&mut self, relation: Local) -> Result<Option<Reader>> {
+    pub(super) fn reader(&mut self, relation: Local) -> Result<Option<Reader>> {
         let mark = self.a.mark();
         let (mut ty, mut holes) = self.laws_type([None, None, Some(relation)])?;
         let value = match self.algebra_instance(ty) {
@@ -229,7 +238,7 @@ impl Elab<'_, '_> {
     }
 
     /// Read a term as a ring expression.
-    fn read_ring(&mut self, r: &mut Reader, x: Local, d: usize) -> Result<Read> {
+    pub(super) fn read_ring(&mut self, r: &mut Reader, x: Local, d: usize) -> Result<Read> {
         self.a.tick(d)?;
         let mut t = self.a.zonk(x)?;
         loop {

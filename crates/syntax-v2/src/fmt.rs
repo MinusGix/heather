@@ -346,9 +346,10 @@ impl<'a> Printer<'a> {
                 self.header("coinductive ", h); self.annotation(*ty); self.fields(fs, ": ");
             }
             Namespace(name, ids) => {
-                if let Some(Surface::Section(_, params)) = form {
-                    self.text("section"); self.parameters(params);
-                } else { self.text("namespace "); self.name(*name); }
+                let name = &self.ast[name.kind];
+                if *name != "section" { self.text("namespace "); }
+                self.text(name);
+                if let Some(Surface::Section(_, params)) = form { self.parameters(params); }
                 self.text(" ");
                 self.braces(|p| for &id in ids { p.line(); p.decl(id); });
             }
@@ -563,6 +564,7 @@ impl<'a> Printer<'a> {
                 Hole(None) => self.text("_"),
                 Hole(Some(n)) => { self.text("?"); self.name(*n); }
                 InferredSort => self.text("Sort(_)"),
+                Known(_) => self.text("_"),
                 Sort(None) => self.text("Sort"),
                 Sort(Some(x)) => todo.extend([S("Sort("), E(*x), S(")")]),
                 Group(x) if let Some(Surface::Decreasing(_, name)) = self.notes.extra.get(&id) => {
@@ -1011,13 +1013,26 @@ fn source_layout(source: &str, ast: &Ast<'_>) -> Vec<Layout> {
         if let Surface::Instance(id) = note
             && let Item::Fn(_, _, body) = ast[*id].kind.item
             && let Expr::Call(_, fields) = &ast[body].kind {
+            // One field can stay on the line of its instance.
+            if let [field] = &fields[..] {
+                let i = index(field.span.start);
+                if !source[tokens[i-1].span.end as usize..tokens[i].span.start as usize].contains('\n') { continue }
+            }
             for field in fields { mark(field.span, 1); }
         }
         if let Surface::Calculation(id) = note && let Expr::Call(_, steps) = &ast[*id].kind {
             for [claim, _] in steps.as_chunks::<2>().0 { mark(claim.span, 1); }
         }
     }
-    for stmt in &ast.stmts { mark(stmt.span, 1); }
+    for stmt in &ast.stmts {
+        // `(e: T)` is a `let` with a colon for a name. It begins a line only
+        // where the author made it.
+        if matches!(stmt.kind, Stmt::Bind { name, .. } if ast[name.kind] == ":") {
+            let i = index(stmt.span.start);
+            if i == 0 || !source[tokens[i-1].span.end as usize..tokens[i].span.start as usize].contains('\n') { continue }
+        }
+        mark(stmt.span, 1);
+    }
     // A loop ends without a semicolon, so nothing else begins a line after it.
     for expr in &ast.exprs {
         if let Expr::Block(stmts, Some(tail)) = &expr.kind && !stmts.is_empty() {

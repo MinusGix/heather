@@ -189,7 +189,16 @@ fn section_parameters_are_spliced() {
         (a[h.name.kind], h.params.iter().map(|p| a[p.kind.name.kind]).collect::<Vec<_>>())
     }).collect();
     assert_eq!(heads, [("f", vec!["A", "B", "x", "y"]), ("t", vec!["A", "x", "z"]), ("g", vec![])]);
+    let a = splice("namespace N<A> { fn f(y: A) → A { y } namespace M(z: A) { theorem t: z = z { p } } }");
+    assert!(a.errors.is_empty(), "{:?}", a.errors);
+    let Item::Namespace(n, inner) = &a[a.roots[0]].kind.item else { panic!() };
+    let Item::Namespace(m, last) = &a[inner[1]].kind.item else { panic!() };
+    let Item::Theorem(h, ..) = &a[last[0]].kind.item else { panic!() };
+    assert_eq!((a.roots.len(), a[n.kind], a[m.kind]), (1, "N", "M"));
+    assert_eq!(h.params.iter().map(|p| a[p.kind.name.kind]).collect::<Vec<_>>(), ["A", "z"]);
     for (src, why) in [
+        ("namespace N(x: A) { theorem t(x: A): P { p } }", "doesn't already use"),
+        ("namespace N<A> { struct T { a: A } }", "only `fn`, `theorem`"),
         ("section<A>(x: A) { theorem t(x: A): P { p } }", "doesn't already use"),
         ("section<A>(x: A) { section(x: A) { fn f → A { x } } }", "doesn't already use"),
         ("section<A>({ d: A → Sort }) { fn f(x: A) → A { x } }", "uses every parameter"),

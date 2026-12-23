@@ -581,6 +581,11 @@ impl Module {
                     parent_keys.push(key);
                     sort = el.a.levels.max(sort, level)?;
                     el.ctx.push((Some(sym), t));
+                    // Later parents and fields find what this one gives.
+                    if is_class(ast, h) {
+                        el.locals.push(el.ctx.len() - 1);
+                        el.one_of_each(p).map_err(|e| e.at(ast[i].span))?;
+                    }
                     domains.push(Field::Plain(t));
                     continue;
                 }
@@ -666,6 +671,7 @@ impl Module {
             shapes.push(Shape { labels, name: ctor, shared, fields: domains.len(), children });
             ctors.push((domains, result));
             el.ctx.truncate(p);
+            el.locals.retain(|&i| i < p);
         }
         el.resolve()?;
         el.all_filled()?;
@@ -2580,26 +2586,34 @@ impl Elab<'_, '_> {
         Ok(x)
     }
 
-    /// `Ring { zero: 0, add: plus, … }`, where some fields come from parents.
-    /// Each parent is built from its own fields, or found if none are given.
-    pub(super) fn inherited_literal(&mut self, h: Index, args: &[s::Node<s::Arg>], goal: E, d: usize) -> Result<Option<E>> {
+    /// `Ring { zero: 0, add: plus, … }`, where the expected type says which
+    /// `Ring`. Some fields may come from parents: each parent is built from its
+    /// own fields, or found if none are given.
+    pub(super) fn known_literal(&mut self, h: Index, args: &[s::Node<s::Arg>], goal: E, d: usize) -> Result<Option<E>> {
         let X::Path(path) = &self.ast[h].kind else { return Ok(None) };
         let name = path.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::");
         let Some(id) = self.module.lookup(&name) else { return Ok(None) };
-        let Some(f) = self.module.families.get(&id).filter(|f| f.eta && !f.parents.is_empty()) else { return Ok(None) };
+        let Some(f) = self.module.families.get(&id).filter(|f| f.eta) else { return Ok(None) };
         let inherits = |a: &s::Node<s::Arg>| a.kind.name.is_some_and(|n| {
             let key = self.ast[n.kind];
             !f.projections.iter().chain(&f.params).any(|p| p == key) && self.module.parent_with(f, key).is_some()
         });
-        if !args.iter().any(inherits) || args.iter().any(|a| a.kind.name.is_none()) { return Ok(None) }
+        if args.iter().any(|a| a.kind.name.is_none()) { return Ok(None) }
+        let own = |a: &s::Node<s::Arg>| a.kind.name.is_some_and(|n| f.projections.iter().any(|p| p == self.ast[n.kind]));
+        if !args.iter().any(inherits) && !(f.class && args.iter().all(own) && self.a.unsolved(goal)? == 0) { return Ok(None) }
         let ty = self.a.whnf(self.module, goal, d)?;
         if !matches!(self.a.head_of(ty), Global(found, _) if found == id) { return Ok(None) }
+        self.fields_of(args, ty, d).map(Some)
+    }
+
+    /// A value of a structure from its fields, all of them named.
+    pub(super) fn fields_of(&mut self, args: &[s::Node<s::Arg>], ty: E, d: usize) -> Result<E> {
         let mut seen = heather_k1::hash::HashSet::default();
         for n in args.iter().filter_map(|a| a.kind.name) {
             ensure(seen.insert(self.ast[n.kind]), "duplicate field")
                 .map_err(|_| tactics::err(format!("duplicate field `{}`", self.ast[n.kind])).at(n.span))?;
         }
-        self.fill_fields(&args.iter().collect::<Vec<_>>(), ty, d).map(Some)
+        self.fill_fields(&args.iter().collect::<Vec<_>>(), ty, d)
     }
 
     fn fill_fields(&mut self, args: &[&s::Node<s::Arg>], ty: E, d: usize) -> Result<E> {
@@ -2662,6 +2676,48 @@ impl Module {
             queue.extend(f.parents.iter().map(|&p| (first, p)));
         }
         None
+    }
+}
+
+impl Elab<'_, '_> {
+    /// Refuse a parent that brings a class which an earlier one brings too. The
+    /// new class would have two of it, say two unrelated `≈`.
+    fn one_of_each(&mut self, first: usize) -> Result<()> {
+        let last = self.ctx.len() - 1;
+        if first == last { return Ok(()) }
+        let parts = |el: &Self, i: usize| {
+            let Global(id, _) = el.a.head_args(el.ctx[i].1).0 else { return (0, vec![]) };
+            let (mut parts, mut at) = (vec![id], 0);
+            while let Some(f) = parts.get(at).map(|id| &el.module.families[id]) {
+                for &part in &f.parents { if !parts.contains(&part) { parts.push(part); } }
+                at += 1;
+            }
+            (id, parts)
+        };
+        let (new, brought) = parts(self, last);
+        for i in first..last {
+            let (old, given) = parts(self, i);
+            for &part in brought.iter().filter(|part| given.contains(part)) {
+                // The same class about another relation is a different thing.
+                let mut found = vec![];
+                for (i, whole) in [(i, old), (last, new)] {
+                    let x = self.a.put(Var((last - i) as u32))?;
+                    let ty = self.a.shift(self.ctx[i].1, (last - i + 1) as u32)?;
+                    if whole == part { found.push(ty); }
+                    else if let Some((_, ty)) = self.a.inherited(self.module, x, ty, |id, _| id == part)? { found.push(ty); }
+                }
+                let [a, b] = found[..] else { continue };
+                match self.a.attempt(self.module, a, b, false) {
+                    Ok(()) => {}
+                    Err(e) if e.is_resource_error() => return Err(e),
+                    Err(_) => continue,
+                }
+                let name = |id: u32| self.module.families[&id].owner.as_str();
+                let advice = if part == new { String::new() } else { format!(". `{0}` can need one instead: `class {0}<A: {1}>`", name(new), name(part)) };
+                return Err(tactics::err(format!("`{}` and `{}` each bring their own `{}`{advice}", name(old), name(new), name(part))))
+            }
+        }
+        Ok(())
     }
 }
 

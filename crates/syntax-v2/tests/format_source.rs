@@ -227,6 +227,7 @@ fn a_result_after_a_loop_begins_a_line() {
 fn gaps_and_literals() {
     for (src, expected) in [
         ("fn f<T>()->F<T>{g(| x:T |x-1)}", "fn f<T>() → F<T> { g(|x: T| x - 1) }\n"),
+        ("class C<A> { p: (0: A) < 1, q: ∀ x: A, (x: A) = x, }", "class C<A> {\n    p: (0: A) < 1,\n    q: ∀ x: A, (x: A) = x,\n}\n"),
         (" // only  \r\n// last", "// only\n// last\n"),
         ("def s=\"// ->\";// ->", "def s = \"// ->\"; // ->\n"),
         ("fn f( // arg\nx:T)->T{x}", "fn f( // arg\n    x: T\n) → T { x }\n"),
@@ -272,6 +273,19 @@ fn logical_calls() {
         assert_eq!(printed.trim(), format!("fn f → Sort {{ {output} }}"));
         assert_eq!(format_source(&printed).unwrap(), printed);
     }
+}
+
+#[test]
+fn one_field_can_stay_on_the_line_of_its_instance() {
+    for text in ["instance<K: C> D<K> { law := K.law }\n", "instance D<Nat> {\n    law := 1\n}\n"] {
+        assert_eq!(format_source(text).unwrap(), text);
+    }
+}
+
+#[test]
+fn namespaces_take_parameters() {
+    let text = "namespace Bound<K: Ring>({ d: K → Sort }) {\n    theorem at(x: K): d(x) { p }\n}\n";
+    assert_eq!(format_source(text).unwrap(), text);
 }
 
 #[test]

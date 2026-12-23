@@ -38,7 +38,7 @@ impl Module {
             if !fields.iter().any(|f| f.kind.name.span == name.span) { continue }
             let refuse = |e: &'static str| Err(Box::<Error>::from(e).at(op.span));
             if !class { return refuse("only a class can give an operator a meaning") }
-            if header.params.len() != 1 { return refuse("a class with an operator has one type parameter") }
+            if header.params.iter().filter(|p| p.kind.mode != Mode::Inst).count() != 1 { return refuse("a class with an operator has one type parameter") }
             let position = projections.iter().position(|f| f == ast[name.kind]).ok_or("unknown field")?;
             let op = match self.field_operator(ast[op.kind], &block.ctors[0].fields[position]) {
                 (NEGATE, _) => NEGATE,
@@ -129,7 +129,7 @@ impl Elab<'_, '_> {
         for i in 0..self.ctx.len() as u32 {
             let ty = self.ctx[self.ctx.len() - 1 - i as usize].1;
             let (Global(id, _), args) = self.a.head_args(ty) else { continue };
-            let [a] = args[..] else { continue };
+            let Some(&a) = args.first() else { continue };
             if !self.module.families.get(&id).is_some_and(|f| f.class) { continue }
             let a = self.a.shift(a, i + 1)?;
             match self.a.attempt(self.module, a, carrier, false) {
@@ -167,9 +167,7 @@ impl Elab<'_, '_> {
                 _ => continue,
             };
             let ls = self.a.levels.list(levels)?;
-            let head = self.a.put(Global(id, ls))?;
-            let ty = self.a.put(App(head, carrier))?;
-            let value = match self.algebra_instance(ty) {
+            let (value, ty) = match self.instance_at(id, ls, carrier) {
                 Ok(value) => value,
                 Err(e) if e.is_resource_error() => return Err(e),
                 Err(_) => { self.a.rollback(mark); continue }
@@ -179,7 +177,7 @@ impl Elab<'_, '_> {
             let built = self.a.whnf(self.module, value, 0)?;
             let (head, args) = self.a.head_args(built);
             if let Global(c, _) = head && self.module.built_by(c) == Some(id)
-                && let Some(&given) = args.get(1 + field)
+                && let Some(&given) = args.get(self.module.families[&id].params.len() + field)
                 && matches!(self.a.head_of(given), Global(..)) { method = given; }
             match &found {
                 None => found = Some((owner, (method, ty))),
@@ -191,6 +189,20 @@ impl Elab<'_, '_> {
             }
         }
         Ok(found.map(|f| f.1))
+    }
+
+    // An instance of a class for a type, once what the class needs is found.
+    fn instance_at(&mut self, class: u32, levels: u32, carrier: E) -> Result<(E, E)> {
+        let kind = self.module.db.borrow().decl_type(class).map_err(|_| "invalid class")?;
+        let mut kind = self.a.import(self.module, kind, levels, 0)?;
+        let mut ty = self.a.put(Global(class, levels))?;
+        let mut arg = carrier;
+        while let Pi(_, rest) = self.a.get(kind) {
+            ty = self.a.put(App(ty, arg))?;
+            kind = self.a.sub(rest, arg)?;
+            if let Pi(need, _) = self.a.get(kind) { arg = self.algebra_instance(need)?; }
+        }
+        Ok((self.algebra_instance(ty)?, ty))
     }
 
     /// What `x op y` or `-x` is, if a class declares it for this type.

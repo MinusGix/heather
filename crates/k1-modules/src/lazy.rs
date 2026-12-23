@@ -273,7 +273,8 @@ impl<'a> Index<'a> {
         if uses("read") { for name in Module::read_names() { seed(&name) } }
         if uses("ground") { for name in Module::ground_names() { seed(name) } }
         if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Nat(..))) { seed("Operator::Literal"); }
-        if uses("ring") { for name in Module::ring_names() { seed(&name) } }
+        if uses("ring") || uses("linarith") { for name in Module::ring_names() { seed(&name) } }
+        if uses("linarith") { for name in Module::order_names() { seed(&name) } }
         let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &unit.source[t.span]).collect();
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
             if tokens.contains(op) { seed(class); }
