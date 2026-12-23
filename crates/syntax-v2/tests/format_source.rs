@@ -226,3 +226,17 @@ instance<A> C<A> requires D<A> { v := A.v }
     assert!(b.errors.is_empty(), "{printed} {:?}", b.errors);
     assert_eq!(shape::snapshot(&ast), shape::snapshot(&b));
 }
+
+#[test]
+fn every_calculation_step_has_a_line() {
+    let expected = "theorem t(h: a <= b): a < c {
+    calc {
+        a <= b := h,
+        < c := by omega,
+    }
+}
+";
+    for src in [expected, "theorem t(h: a <= b): a < c { calc { a <= b := h, < c := by omega, } }"] {
+        assert_eq!(format_source(src).unwrap(), expected);
+    }
+}

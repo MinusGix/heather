@@ -605,9 +605,11 @@ fn a_type_can_bring_its_own_relations() {
         }
         class Prefixes(Prefix, Before: Word → Word → Sort) {
             joined: Trans<Word>(Prefix, Before, Before),
+            after: Trans<Word>(Before, Prefix, Before),
             back: Symmetric<Word>(Prefix),
         }
         inst fn joins(implicit P, B: Word → Word → Sort, inst d: Prefixes(P, B)) → Trans<Word>(P, B, B) { d.joined }
+        inst fn follows(implicit P, B: Word → Word → Sort, inst d: Prefixes(P, B)) → Trans<Word>(B, P, B) { d.after }
         inst fn turns(implicit P, B: Word → Word → Sort, inst d: Prefixes(P, B)) → Symmetric<Word>(P) { d.back }
         // An ordinary parameter brings its laws along.
         theorem words(P, B: Word → Word → Sort, d: Prefixes(P, B), a, b, c: Word, p: P(a, b), q: B(b, c)): B(a, c) {
@@ -615,6 +617,10 @@ fn a_type_can_bring_its_own_relations() {
         }
         theorem turned(P, B: Word → Word → Sort, d: Prefixes(P, B), a, b, c: Word, p: B(b, a), q: P(b, c)): B(c, a) {
             calc { P(c, b) := d.back.rel_sym(b, c, q), B(_, a) := p }
+        }
+        // A symmetric step may be written the other way round.
+        theorem either_way(P, B: Word → Word → Sort, d: Prefixes(P, B), a, b, c, e: Word, o: P(b, a), p: B(b, c), q: P(e, c)): B(a, e) {
+            calc { P(a, b) := d.back.rel_sym(b, a, o), B(_, c) := p, P(e, _) := q }
         }");
 }
 

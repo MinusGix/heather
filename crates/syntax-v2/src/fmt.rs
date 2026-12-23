@@ -986,6 +986,9 @@ fn source_layout(source: &str, ast: &Ast<'_>) -> Vec<Layout> {
             && let Expr::Call(_, fields) = &ast[body].kind {
             for field in fields { mark(field.span, 1); }
         }
+        if let Surface::Calculation(id) = note && let Expr::Call(_, steps) = &ast[*id].kind {
+            for [claim, _] in steps.as_chunks::<2>().0 { mark(claim.span, 1); }
+        }
     }
     for stmt in &ast.stmts { mark(stmt.span, 1); }
     // Those that lead up to the claim of a theorem stay on its line.

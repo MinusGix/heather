@@ -27,6 +27,10 @@ struct Step {
     steps: (usize, usize),
 }
 
+/// The instances that one `calc` has looked for, each by its class and
+/// relations: the law and its type, or the type that has none.
+type Laws = Vec<(&'static str, Vec<E>, std::result::Result<(E, E), Option<E>>)>;
+
 /// Say in which step an error is. The reason itself stays as it is.
 fn inside(mut e: Box<Error>, n: usize, claim: Option<&str>) -> Box<Error> {
     if !e.is_resource_error() {
@@ -46,7 +50,7 @@ impl Elab<'_, '_> {
     #[cold]
     pub(in super::super) fn calculation(&mut self, steps: &[[Node<Arg>; 2]], d: usize) -> Result<(E, E)> {
         let end = self.ast.symbols.iter().position(|s| *s == ":end").map(|i| heather_syntax_v2::SymId(i as u32));
-        let mut done: Vec<Step> = vec![];
+        let (mut done, mut laws): (Vec<Step>, Laws) = Default::default();
         let mut above: Option<(E, E)> = None;
         for (i, [claim, proof]) in steps.iter().enumerate() {
             // The end above has a name only while the statement is read, so
@@ -64,17 +68,17 @@ impl Elab<'_, '_> {
             })?;
             above = Some(if step.down { (step.x, step.from) } else { (step.y, step.to) });
             done.push(step);
-            self.one_way(&mut done, claim.span, d)?;
+            self.one_way(&mut laws, &mut done, claim.span, d)?;
         }
         if done.iter().any(|s| s.down) {
-            for s in done.iter_mut().filter(|s| !s.down) { *s = self.turned(s, d)?.ok_or("calc direction")?; }
+            for s in done.iter_mut().filter(|s| !s.down) { *s = self.turned(&mut laws, s, d)?.ok_or("calc direction")?; }
             done.reverse();
         }
         let mut done = done.into_iter();
         let mut all = done.next().ok_or("empty calculation")?;
         for next in done {
             let later = all.steps.1.max(next.steps.1);
-            all = self.join(all, next).map_err(|e| e.at(steps[later - 1][0].span))?;
+            all = self.join(&mut laws, all, next).map_err(|e| e.at(steps[later - 1][0].span))?;
         }
         Ok((all.proof, all.claim))
     }
@@ -222,24 +226,24 @@ proved: {claim}").into());
 
     /// If some steps go down, so must all. An equation can be read either
     /// way, and so can a symmetric relation.
-    fn one_way(&mut self, steps: &mut [Step], span: Span, d: usize) -> Result<()> {
+    fn one_way(&mut self, laws: &mut Laws, steps: &mut [Step], span: Span, d: usize) -> Result<()> {
         let mixed = |s: &[Step], down| s.iter().any(|s| !s.equation && s.down == down);
         if !mixed(steps, true) || !mixed(steps, false) { return Ok(()) }
         let last = steps.len() - 1;
-        for i in 0..=last {
-            if steps[i].equation || steps[i].down { continue }
-            if let Some(turned) = self.turned(&steps[i], d)? { steps[i] = turned; continue }
-            let before = if i == last { steps[..last].iter().rposition(|s| !s.equation).unwrap() } else { i };
-            let [there, here] = [before, last].map(|i| self.format_local(steps[i].claim, self.ctx.len()));
-            let (now, then) = if i == last { ("up", "down") } else { ("down", "up") };
+        if let Some(turned) = self.turned(laws, &steps[last], d)? { steps[last] = turned; return Ok(()) }
+        for i in 0..last {
+            if steps[i].equation || steps[i].down == steps[last].down { continue }
+            if let Some(turned) = self.turned(laws, &steps[i], d)? { steps[i] = turned; continue }
+            let [there, here] = [i, last].map(|i| self.format_local(steps[i].claim, self.ctx.len()));
+            let (now, then) = if steps[last].down { ("down", "up") } else { ("up", "down") };
             return Err(err(format!("calc step {} goes {now} and the steps before it go {then}\n step {}: {there}\n step {}: {here}",
-                last + 1, before + 1, last + 1)).at(span))
+                last + 1, i + 1, last + 1)).at(span))
         }
         Ok(())
     }
 
     /// `relation(y, x)`, if that follows.
-    fn turned(&mut self, s: &Step, d: usize) -> Result<Option<Step>> {
+    fn turned(&mut self, laws: &mut Laws, s: &Step, d: usize) -> Result<Option<Step>> {
         let (relation, proof, claim);
         if s.equation {
             claim = self.a.put(Id(s.from, s.y, s.x))?;
@@ -251,14 +255,13 @@ proved: {claim}").into());
             let base = self.a.put(Refl(s.from, s.x))?;
             proof = self.a.put(J(motive, base, s.proof))?;
         } else {
-            let Ok(ty) = self.law("Symmetric", s, &[(s.relation, s.level)])? else { return Ok(None) };
-            let Some(law) = self.instance(ty)? else { return Ok(None) };
+            let Ok((law, ty)) = self.law(laws, "Symmetric", s, &[(s.relation, s.level)])? else { return Ok(None) };
             let (law, _) = self.project(law, ty, "rel_sym")?;
             proof = self.a.apply(law, &[s.x, s.y, s.proof])?;
             relation = s.relation;
             claim = self.between(relation, s.y, s.x)?;
         }
-        Ok(Some(Step { relation, proof, claim, x: s.y, y: s.x, from: s.to, to: s.from, down: true, ..s.clone() }))
+        Ok(Some(Step { relation, proof, claim, x: s.y, y: s.x, from: s.to, to: s.from, down: !s.down, ..s.clone() }))
     }
 
     /// `λ y (_: x = y). body(y)`.
@@ -271,7 +274,7 @@ proved: {claim}").into());
         self.a.put(Lam(a, inner))
     }
 
-    fn join(&mut self, p: Step, q: Step) -> Result<Step> {
+    fn join(&mut self, laws: &mut Laws, p: Step, q: Step) -> Result<Step> {
         let steps = (p.steps.0.min(q.steps.0), p.steps.1.max(q.steps.1));
         let plain = |el: &Self, s: &Step| matches!(el.a.get(s.relation), Lam(..));
         let (relation, level, proof);
@@ -298,15 +301,10 @@ proved: {claim}").into());
             let turn = self.a.put(J(motive, same, p.proof))?;
             proof = self.a.put(App(turn, q.proof))?;
         } else {
-            let law = match self.law("Trans", &p, &[(p.relation, p.level), (q.relation, q.level)])? {
-                Ok(ty) => self.instance(ty)?.map(|law| (law, ty)).ok_or(Some(ty)),
-                Err(()) => Err(None),
-            };
-            let (law, ty) = match law {
+            let (law, ty) = match self.law(laws, "Trans", &p, &[(p.relation, p.level), (q.relation, q.level)])? {
                 Ok(found) => found,
                 Err(wanted) => return Err(self.unjoined(&p, &q, wanted)),
             };
-            let ty = self.a.zonk(ty)?;
             let given = *self.a.head_args(ty).1.last().unwrap();
             relation = self.spelling(given, [p.relation, q.relation])?;
             level = p.level;
@@ -318,9 +316,26 @@ proved: {claim}").into());
         Ok(Step { relation, level, x: p.x, y: q.y, from: p.from, to: q.to, proof, claim, equation, down: p.down, steps })
     }
 
+    /// The instance of the class at these relations. A long chain asks for the
+    /// same few again and again, and a search goes through all structures.
+    fn law(&mut self, laws: &mut Laws, class: &'static str, s: &Step, relations: &[(E, u32)])
+        -> Result<std::result::Result<(E, E), Option<E>>> {
+        let key = relations.iter().map(|&(r, _)| self.a.zonk(r)).collect::<Result<Vec<_>>>()?;
+        if let Some((.., found)) = laws.iter().find(|(c, k, _)| *c == class && *k == key) { return Ok(*found) }
+        let found = match self.wanted(class, s, relations)? {
+            Ok(ty) => match self.instance(ty)? {
+                Some(law) => Ok((law, self.a.zonk(ty)?)),
+                None => Err(Some(ty)),
+            },
+            Err(()) => Err(None),
+        };
+        laws.push((class, key, found));
+        Ok(found)
+    }
+
     /// The class at these relations, with a hole for each one that is left.
     /// Its relations are on one type, which those of a step may not be.
-    fn law(&mut self, class: &str, s: &Step, relations: &[(E, u32)]) -> Result<std::result::Result<E, ()>> {
+    fn wanted(&mut self, class: &str, s: &Step, relations: &[(E, u32)]) -> Result<std::result::Result<E, ()>> {
         let id = self.module.library(HOME, class)
             .ok_or_else(|| err(format!("calc needs `{class}` to join these steps. Add `import {HOME};`")))?;
         let level = self.carrier_level(s.from, 0)?;
@@ -350,10 +365,8 @@ proved: {claim}").into());
 
     /// An instance, or a law that an ordinary parameter brings along.
     fn instance(&mut self, ty: E) -> Result<Option<E>> {
-        if let Ok(found) = self.tried(|el| el.algebra_instance(ty))? { return Ok(Some(found)) }
         let given = (0..self.ctx.len()).filter(|&i| matches!(self.a.head_args(self.ctx[i].1).0,
             Global(id, _) if self.module.families.contains_key(&id))).collect::<Vec<_>>();
-        if given.iter().all(|i| self.locals.contains(i)) { return Ok(None) }
         let locals = std::mem::replace(&mut self.locals, given);
         let found = self.tried(|el| el.algebra_instance(ty));
         self.locals = locals;
