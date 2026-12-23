@@ -11,7 +11,8 @@ it can't work out `31 mod 256`, or add 1 and 1 as 64-bit words. Four changes fix
 that. **They add no rules.** Built correctly, they let you prove nothing new:
 
 1. **Evaluate lazily and share results.** Work out each argument at most once, and
-   only if it's needed.
+   only if it's needed. A function that is called twice with the same arguments gets
+   the same environment, so what its body worked out the first time is there.
 2. **Real numbers.** Store numbers of any size directly, and do arithmetic on them
    directly.
 3. **Packed words.** Hold a known `BitVec` as bits while computing. `BitVec` itself
@@ -385,7 +386,7 @@ Running them needs step 4, and long runs need step 7.
 The fast kernel was 3,064 lines before this and 3,430 after step 3. It was about 4,220 after step 6 and was 4,915 after
 step 7. Combining words 64 bits at a time and raising numbers to powers brought it to about 5,010. These counts
 include the crate's command-line tool. Without it the kernel is 4,851 lines. I'd set a **ceiling of 5,000** and stop
-to rethink if we pass it. By the first count we just have, so that conversation comes before anything more is added. On 2026-12-23 it is at 5,673 lines without the tool, 150 of them for matching holes, and the conversation is still to be had. The old kernel's shortcuts alone were about 5,600.
+to rethink if we pass it. By the first count we just have, so that conversation comes before anything more is added. On 2026-12-23 it is at 5,687 lines without the tool, 150 of them for matching holes, and the conversation is still to be had. The old kernel's shortcuts alone were about 5,600.
 
 The argument in §4 can be proved in Lean: any function that satisfies the equations
 gives the native answer on every literal. The rules it uses are already in

@@ -83,6 +83,8 @@ struct Env {
     t: T,
     up: N,
     ls: Ls,
+    /// The first environment that extended this one.
+    first: N,
 }
 #[derive(Clone, Copy)]
 pub(super) enum Frame {
@@ -144,6 +146,8 @@ pub(super) struct Values {
     vals: Vec<Val>,
     thunks: Vec<Thunk>,
     envs: Vec<Env>,
+    /// The environments that extended another after its [Env::first].
+    extended: HashMap<(N, T), N>,
     lists: Vec<Vec<u32>>,
     roots: Vec<N>,
     list_ids: HashMap<Vec<u32>, Ls>,
@@ -193,7 +197,7 @@ pub(super) struct Values {
 impl Values {
     pub fn new(Rows { vals, thunks, envs }: Rows) -> Self {
         let mut v = Self { vals, thunks, envs, ..Self::default() };
-        v.envs.push(Env { t: NONE, up: N(0), ls: 0 });
+        v.envs.push(Env { t: NONE, up: N(0), ls: 0, first: N(0) });
         v.lists.push(vec![]);
         v.roots.push(N(0));
         v
@@ -286,11 +290,20 @@ impl Values {
     }
     pub fn apply(&mut self, f: T, x: T) -> Result<T> { self.node(App, &[f, x]) }
     pub fn root(&self, ls: Ls) -> N { self.roots[ls as usize] }
+    /// The environment that adds an entry to another. A function called twice
+    /// with the same arguments gets the same one, and so shares what its body
+    /// evaluates to.
     pub fn extend(&mut self, up: N, t: T) -> Result<N> {
+        let Env { ls, first, .. } = self.envs[up.0 as usize];
+        if first != N(0) {
+            if self.envs[first.0 as usize].t == t { return Ok(first); }
+            if let Some(&n) = self.extended.get(&(up, t)) { return Ok(n); }
+        }
         self.room()?;
-        let ls = self.envs[up.0 as usize].ls;
-        self.envs.push(Env { t, up, ls });
-        Ok(N(word(self.envs.len() - 1)?))
+        let n = N(word(self.envs.len())?);
+        self.envs.push(Env { t, up, ls, first: N(0) });
+        if first == N(0) { self.envs[up.0 as usize].first = n; } else { self.extended.insert((up, t), n); }
+        Ok(n)
     }
     fn lookup(&self, mut n: N, mut i: u32) -> Result<T> {
         loop {
@@ -316,7 +329,7 @@ impl Values {
         self.list_ids.insert(ls.clone(), i);
         self.lists.push(ls);
         self.room()?;
-        self.envs.push(Env { t: NONE, up: N(0), ls: i });
+        self.envs.push(Env { t: NONE, up: N(0), ls: i, first: N(0) });
         self.roots.push(N(word(self.envs.len() - 1)?));
         Ok(i)
     }
