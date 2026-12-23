@@ -1223,7 +1223,7 @@ fn space_between(source: &str, a: Token, b: Token) -> bool {
         (Then | Compose, _) | (_, Then | Compose) => true,
         (_, Lt) | (Lt, Minus) | (Gt, Gt) | (Dot, Dot) | (Pipe, Minus) => separated,
         (Question, Ident) => false,
-        (_, Question) => !matches!(a.kind, Ident | RParen | RBracket | Gt),
+        (_, Question) => !matches!(a.kind, Ident | RParen | RBracket | Gt | LParen | LBracket | LAngle),
         (_, Comma | Semi | Colon | RParen | RBracket | RAngle | Scope)
         | (LParen | LBracket | LAngle | Scope | At | Not, _) | (LBrace, RBrace) => false,
         (Ident, LParen) if matches!(&source[a.span], "with" | "generalizing" | "as") => true,

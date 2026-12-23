@@ -72,7 +72,7 @@ theorem in_a_branch(a, b: Nat, h: a = b ∨ b = a): a = b {
 }
 
 theorem in_a_step(a, b, c: Nat, h: a < b): a + 1 <= b {
-    have ⟨low, same⟩ := (⟨ ?low, ?same⟩: a + 1 <= b ∧ c = c);
+    have ⟨low, same⟩ := (⟨?low, ?same⟩: a + 1 <= b ∧ c = c);
     ?same := Refl();
     ?low := by omega;
     low
