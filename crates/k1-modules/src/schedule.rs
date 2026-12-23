@@ -5,9 +5,9 @@
 //! a long chain of imports is not left for the end. The outcome does not
 //! depend on timing: of several failing modules, the first in the order of
 //! `Build::batches` is reported.
-use super::{Build, Module, Project, Segment, build_one, invalid, render};
+use super::{trace, Build, Crew, Hash, Module, Project, Segment, build_one, invalid, receipt::{self, Offer, Receipt}, render};
 use heather_k1::hash::HashMap;
-use std::{collections::{BTreeMap, BTreeSet}, io::Result, ops::Index, panic, path::Path,
+use std::{collections::{BTreeMap, BTreeSet}, io::Result, ops::Index, panic, path::PathBuf,
     sync::{OnceLock, atomic::{AtomicUsize, Ordering}, mpsc}, thread, time::{Duration, Instant}};
 
 /// How many threads to use at once.
@@ -43,29 +43,116 @@ impl Index<&str> for Done<'_> {
     fn index(&self, name: &str) -> &Segment { self.0[name].get().expect("imports are done first") }
 }
 
-type Outcome = Result<(Segment, Option<Module>)>;
+/// What a worker returns: the module, its arena if it was checked, and its
+/// receipt, unless there is one already.
+type Outcome = Result<(Segment, Option<Module>, Option<Receipt>)>;
 
-/// Check every module of `build.batches`, which lists imports first.
-pub fn run(build: &mut Build, project: &Project<'_>, dir: &Path) -> Result<()> {
-    let order: Vec<&str> = build.batches.iter().flatten().map(String::as_str).collect();
-    let place: BTreeMap<_, _> = order.iter().enumerate().map(|(i, name)| (*name, i)).collect();
-    let mut missing: Vec<_> = order.iter().map(|name| project[*name].imports.len()).collect();
-    let mut users = vec![Vec::new(); order.len()];
-    // `project` is sorted, so each list is in the order of names.
-    for (name, unit) in project {
-        for dep in &unit.imports { users[place[dep.as_str()]].push(place[name.as_str()]) }
+/// The modules in an order that lists imports first, and how far each is.
+struct Graph<'p> {
+    order: Vec<&'p str>,
+    imports: Vec<Vec<usize>>,
+    users: Vec<Vec<usize>>,
+    /// Text that waits for a module, along the longest chain of its users.
+    behind: Vec<usize>,
+    receipts: Vec<(Hash, Option<Receipt>)>,
+    /// How many imports have not yet said what they offer.
+    unsettled: Vec<usize>,
+    offers: Vec<Option<Offer>>,
+    /// Whether the declarations of a module are needed, how many imports it
+    /// waits for in that case, and whether it is done.
+    wanted: Vec<bool>,
+    missing: Vec<usize>,
+    opened: Vec<bool>,
+    ready: BTreeSet<(usize, usize)>,
+}
+
+impl<'p> Graph<'p> {
+    fn new(batches: &[Vec<String>], project: &'p Project<'_>, mut receipts: HashMap<&'p str, (Hash, Option<Receipt>)>) -> Self {
+        let order: Vec<&str> = batches.iter().flatten().map(|name| project.0.get_key_value(name).unwrap().0.as_str()).collect();
+        let place: BTreeMap<_, _> = order.iter().enumerate().map(|(i, name)| (*name, i)).collect();
+        let imports: Vec<Vec<_>> = order.iter().map(|name| project.0[*name].imports.iter().map(|dep| place[dep.as_str()]).collect()).collect();
+        let mut users = vec![Vec::new(); order.len()];
+        // `project` is sorted, so each list is in the order of names.
+        for name in project.0.keys() {
+            let i = place[name.as_str()];
+            for &dep in &imports[i] { users[dep].push(i) }
+        }
+        let mut behind = vec![0; order.len()];
+        for i in (0..order.len()).rev() {
+            behind[i] = project.0[order[i]].source.len() + users[i].iter().map(|&u| behind[u]).max().unwrap_or(0);
+        }
+        let n = order.len();
+        let receipts = order.iter().map(|name| receipts.remove(name).expect("every text was read")).collect();
+        Self { unsettled: imports.iter().map(Vec::len).collect(), order, imports, users, behind, receipts, offers: vec![None; n],
+            wanted: vec![false; n], missing: vec![0; n], opened: vec![false; n], ready: BTreeSet::new() }
     }
-    let mut behind = vec![0; order.len()];
-    for i in (0..order.len()).rev() {
-        behind[i] = project[order[i]].source.len() + users[i].iter().map(|&u| behind[u]).max().unwrap_or(0);
+
+    fn offered(&self, i: usize) -> Vec<(&'p str, Offer)> {
+        self.imports[i].iter().map(|&dep| (self.order[dep], self.offers[dep].expect("settled first"))).collect()
     }
-    // The first module importing nothing else may continue in the arena of
-    // its import. A cache hit never produces one.
-    let heir = |i: usize| users[i].iter().copied().find(|&u| project[order[u]].imports.len() == 1);
-    let width = width();
-    let done = Done(order.iter().map(|name| (*name, OnceLock::new())).collect());
-    let mut ready: BTreeSet<_> = (0..order.len()).filter(|&i| missing[i] == 0)
-        .map(|i| (usize::MAX - behind[i], i)).collect();
+
+    /// All imports of these have said what they offer. Those with a receipt
+    /// for that are settled, and with them perhaps some of their users.
+    fn consider(&mut self, mut next: Vec<usize>) {
+        while let Some(i) = next.pop() {
+            let (text, receipt) = &self.receipts[i];
+            let known = receipt.as_ref().filter(|r| r.matches(receipt::stamp(self.order[i], *text, &self.offered(i))));
+            match known.map(|r| r.offer) {
+                Some(offer) => next.extend(self.settle(i, offer)),
+                None => { self.receipts[i].1 = None; self.want(i) }
+            }
+        }
+    }
+
+    /// Returns the users to consider next.
+    fn settle(&mut self, i: usize, offer: Offer) -> Vec<usize> {
+        self.offers[i] = Some(offer);
+        let mut next = Vec::new();
+        for &user in &self.users[i] {
+            self.unsettled[user] -= 1;
+            if self.unsettled[user] == 0 { next.push(user) }
+        }
+        next
+    }
+
+    /// The declarations of a module need those of all its imports.
+    fn want(&mut self, i: usize) {
+        let mut next = vec![i];
+        while let Some(i) = next.pop() {
+            if std::mem::replace(&mut self.wanted[i], true) { continue }
+            let missing: Vec<_> = self.imports[i].iter().copied().filter(|&dep| !self.opened[dep]).collect();
+            self.missing[i] = missing.len();
+            if missing.is_empty() { self.ready.insert((usize::MAX - self.behind[i], i)); }
+            next.extend(missing)
+        }
+    }
+
+    fn open(&mut self, i: usize, receipt: Option<Receipt>) {
+        self.opened[i] = true;
+        for &user in &self.users[i] {
+            if !self.wanted[user] { continue }
+            self.missing[user] -= 1;
+            if self.missing[user] == 0 { self.ready.insert((usize::MAX - self.behind[user], user)); }
+        }
+        if let Some(receipt) = receipt {
+            let offer = receipt.offer;
+            self.receipts[i].1 = Some(receipt);
+            let next = self.settle(i, offer);
+            self.consider(next)
+        }
+    }
+}
+
+/// Check every module of `build.batches`, which lists imports first, except
+/// those with a receipt that nothing changed needs.
+pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>, [dir, receipts_dir]: &[PathBuf; 2],
+    receipts: HashMap<&'p str, (Hash, Option<Receipt>)>) -> Result<()>
+{
+    let mut graph = Graph::new(&build.batches, project, receipts);
+    graph.consider((0..graph.order.len()).filter(|&i| graph.imports[i].is_empty()).collect());
+    let crew = Crew::new(width());
+    let width = crew.width;
+    let done = Done(graph.order.iter().map(|name| (*name, OnceLock::new())).collect());
     let mut arenas: HashMap<usize, Module> = HashMap::default();
     let mut failed: Option<(usize, std::io::Error)> = None;
     let (checked, times) = (&mut build.checked, &mut build.times);
@@ -73,15 +160,30 @@ pub fn run(build: &mut Build, project: &Project<'_>, dir: &Path) -> Result<()> {
         let (send, receive) = mpsc::channel::<(usize, Duration, Outcome)>();
         let mut running = 0;
         loop {
-            while running < width && let Some((_, i)) = ready.pop_first() {
+            while running < width && let Some((_, i)) = graph.ready.pop_first() {
                 // Only an earlier module could still change what is reported.
                 if failed.as_ref().is_some_and(|(first, _)| i > *first) { continue }
-                let (name, prefix, send, done) = (order[i], arenas.remove(&i), send.clone(), &done);
+                let (name, prefix, send, done, busy) = (graph.order[i], arenas.remove(&i), send.clone(), &done, crew.at_work());
+                let crew = &crew;
+                let imports = graph.offers[i].is_none().then(|| graph.offered(i));
+                let text = graph.receipts[i].0;
                 heather_k1::nesting::spawn(scope, move || {
                     let start = Instant::now();
-                    let work = panic::AssertUnwindSafe(|| build_one(name, project, done, dir, prefix));
+                    let job = trace::job("module", || name.to_owned());
+                    let work = panic::AssertUnwindSafe(|| {
+                        let declared = &project.0[name].parse()?.declared;
+                        let (segment, arena) = build_one(crew, name, project, done, dir, prefix)?;
+                        let receipt = imports.map(|imports| {
+                            let _phase = trace::phase("write receipts");
+                            let offer = Offer::of(&segment, declared, &imports);
+                            let receipt = Receipt::new(text, receipt::stamp(name, text, &imports), offer, declared.clone());
+                            receipt.write(receipts_dir, name).map(|()| receipt)
+                        }).transpose()?;
+                        Ok((segment, arena, receipt))
+                    });
                     let outcome = panic::catch_unwind(work)
                         .unwrap_or_else(|_| Err(invalid((name, "worker panic"))));
+                    drop((job, busy));
                     // The receiver outlives every worker.
                     let _ = send.send((i, start.elapsed(), outcome));
                 });
@@ -90,31 +192,34 @@ pub fn run(build: &mut Build, project: &Project<'_>, dir: &Path) -> Result<()> {
             if running == 0 { break }
             let (i, time, outcome) = receive.recv().expect("a worker is running");
             running -= 1;
-            let (segment, arena) = match outcome {
+            let (segment, arena, receipt) = match outcome {
                 Ok(result) => result,
                 Err(e) => {
                     if failed.as_ref().is_none_or(|(first, _)| i < *first) { failed = Some((i, e)) }
                     continue
                 }
             };
-            times.insert(order[i].to_owned(), time);
+            times.insert(graph.order[i].to_owned(), time);
+            let rootless = segment.import_count() == 0;
+            let _ = done.0[graph.order[i]].set(segment);
+            graph.open(i, receipt);
             if let Some(arena) = arena {
-                checked.insert(order[i].to_owned());
-                // Bound the arenas kept, even on very wide graphs.
-                if segment.import_count() == 0 && arenas.len() < width && let Some(user) = heir(i) {
+                checked.insert(graph.order[i].to_owned());
+                // The first module importing nothing else may continue in the
+                // arena of its import. A cache hit never produces one. Bound
+                // the arenas kept, even on very wide graphs.
+                let heir = graph.users[i].iter().copied().find(|&u| graph.imports[u].len() == 1);
+                if rootless && arenas.len() < width && let Some(user) = heir && graph.wanted[user] {
                     arenas.insert(user, arena);
                 }
             }
-            let _ = done.0[order[i]].set(segment);
-            for &user in &users[i] {
-                missing[user] -= 1;
-                if missing[user] == 0 { ready.insert((usize::MAX - behind[user], user)); }
-            }
         }
     });
-    if let Some((i, e)) = failed { return Err(render(order[i], e, project)) }
+    if let Some((i, e)) = failed { return Err(render(graph.order[i], e, project)) }
+    build.declared = graph.order.iter().zip(graph.receipts)
+        .map(|(name, (_, receipt))| ((*name).to_owned(), receipt.expect("every module is settled").declared)).collect();
     build.modules = done.0.into_iter()
-        .map(|(name, segment)| (name.to_owned(), segment.into_inner().expect("every module is done"))).collect();
+        .filter_map(|(name, segment)| Some((name.to_owned(), segment.into_inner()?))).collect();
     Ok(())
 }
 
@@ -124,7 +229,9 @@ impl Build {
     pub fn longest_chain(&self) -> (Duration, Vec<&str>) {
         let mut best: BTreeMap<&str, (Duration, Option<&str>)> = BTreeMap::new();
         for name in self.batches.iter().flatten() {
-            let before = self.modules[name].imports().iter().map(String::as_str).max_by_key(|dep| best[dep].0);
+            // What an earlier check settled takes no time.
+            let Some(module) = self.modules.get(name) else { continue };
+            let before = module.imports().iter().map(String::as_str).max_by_key(|dep| best[dep].0);
             let time = self.times[name] + before.map_or(Duration::ZERO, |dep| best[dep].0);
             best.insert(name, (time, before));
         }

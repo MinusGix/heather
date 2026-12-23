@@ -35,6 +35,8 @@ pub struct Segment {
     pub(super) dependencies: Vec<String>,
     imports: Vec<String>,
     pub(super) slots: Vec<Symbol>,
+    /// What arithmetic its imports install. See `imports` in `lib.rs`.
+    pub(super) phase: u8,
     pub(super) hidden: BTreeSet<Symbol>,
     pub(super) scope: Option<BTreeSet<Symbol>>,
     rows: Vec<Signature>,
@@ -49,14 +51,34 @@ impl Segment {
     pub(super) fn rows_opaque(&self) -> bool {
         self.rows.iter().any(|row| row.module_opaque)
     }
-    pub(super) fn arithmetic_phase(&self) -> u8 {
-        self.slots[..self.slots.len() - self.rows.len()].iter()
-            .map(|s| phase_of(&s.name)).max().unwrap_or(0)
-    }
     pub(super) fn local_symbol(&self, i: usize) -> &Symbol {
         &self.slots[self.slots.len() - self.rows.len() + i]
     }
     pub(super) fn import_count(&self) -> usize { self.slots.len() - self.rows.len() }
+    /// Everything here that importers see, except for its proofs and for what
+    /// its own imports offer.
+    pub(super) fn outline(&self) -> Vec<u8> {
+        let mut bytes = self.interface.to_vec();
+        let symbols = |bytes: &mut Vec<u8>, found: &BTreeSet<Symbol>| {
+            bytes.extend((found.len() as u64).to_le_bytes());
+            for sym in found {
+                field(bytes, sym.module.as_bytes());
+                field(bytes, sym.name.as_bytes());
+            }
+        };
+        symbols(&mut bytes, &self.hidden);
+        bytes.push(self.scope.is_some().into());
+        if let Some(scope) = &self.scope { symbols(&mut bytes, scope) }
+        bytes.extend(self.registry_hash);
+        // The interface leaves out instances, which only some importers use.
+        for row in &self.rows {
+            field(&mut bytes, row.name.as_bytes());
+            bytes.extend(row.interface);
+            bytes.extend(row.unfolding.unwrap_or_default());
+        }
+        for name in &self.dependencies { field(&mut bytes, name.as_bytes()) }
+        bytes
+    }
     pub fn path(&self) -> &Path { &self.path }
     /// Path to the optional registry delta sidecar alongside this segment.
     pub fn registry_path(&self) -> PathBuf { delta_path(&self.path, self.registry_hash) }
@@ -271,7 +293,7 @@ fn encode(header: &[u8], decls: Output, slots: &[Symbol], rows: &[Row]) -> Resul
     store::encode(&entries).map_err(invalid)
 }
 
-fn publish(path: &Path, bytes: &[u8]) -> Result<File> {
+pub(super) fn publish(path: &Path, bytes: &[u8]) -> Result<File> {
     if bytes.len() as u64 > MAX_BYTES { return Err(invalid("segment size")) }
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
@@ -440,6 +462,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
     compile: impl FnOnce(&[Symbol], &RegistryView) -> Result<(Compiled, Module)>)
     -> Result<(Segment, Option<Module>)>
 {
+    let reading = trace::phase("read cache");
     context.extend(((slots.len() - imports.instances.len()) as u64).to_le_bytes());
     for (i, sym) in slots.iter().enumerate() {
         if imports.instances.contains_key(&(i as u32)) { continue }
@@ -549,8 +572,9 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
                     .is_some_and(|sym| sym.name == generated && sym.module == name))
             { return Err(invalid("stale derivation")) }
         }
+        let phase = slots[..slots.len() - rows.len()].iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
         Ok((Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone(),
-            imports: unit.imports.clone(), hidden: BTreeSet::new(), scope: None, slots, rows, blocks, interface: exported.finish(), signatures,
+            imports: unit.imports.clone(), hidden: BTreeSet::new(), scope: None, slots, phase, rows, blocks, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout))
     };
     let translated = match File::open(&path).and_then(open) {
@@ -564,6 +588,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
         }
         Err(_) => None,
     };
+    drop(reading);
     let (compiled, checked) = match translated {
         Some(hit) => (hit, None),
         None => {
@@ -571,6 +596,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
             (output, Some(module))
         }
     };
+    let _writing = trace::phase("write cache");
     let (schema, all) = expand(unit, &compiled.layout, name, &slots)?;
     let hydrated = compiled.touched.as_ref().map_or(slots.len(), Vec::len);
     let restarts = compiled.restarts;

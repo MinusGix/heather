@@ -54,6 +54,7 @@ pub struct CoIndDecl {
     pub fields: Vec<FieldDecl>,
 }
 
+#[derive(Clone)]
 pub(in crate::arena) enum Kind {
     Ind,
     Struct { params: usize, fields: usize },

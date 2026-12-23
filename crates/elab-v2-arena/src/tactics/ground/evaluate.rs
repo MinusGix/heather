@@ -1,12 +1,42 @@
 //! Evaluation that keeps names. A call stays as written until its function is
 //! listed, is a small case distinction, or can take a step on its argument.
 use super::*;
+use std::rc::Rc;
 
 /// How to write the recursive call in a function's body as a call again.
 /// `subject` is the argument that recursion goes down on, `extra` are the
 /// arguments that follow the recursor. The type of the subject has `index`.
 #[derive(Clone)]
 pub(super) struct Fold { subject: usize, extra: Vec<usize>, index: Option<usize> }
+
+/// What a function's body starts with, below its parameters.
+#[derive(Clone)]
+pub(super) enum Start {
+    Match(Rc<Frame>),
+    /// Something that no argument can make take a step, such as a constructor.
+    Inert,
+    Other,
+}
+
+/// The body of a function that is a match, in parts. Most calls are stuck on
+/// what is matched, and the rest of the body can be large.
+pub(super) struct Frame {
+    domains: Vec<Local>,
+    head: N,
+    /// The arguments of the recursor, and which one is matched.
+    parts: Vec<Local>,
+    at: usize,
+}
+
+/// What a call does whose function has a [Frame].
+enum Entered {
+    /// The match waits for this.
+    Stuck(Local),
+    Stepped(Local),
+    Never,
+    /// Only the whole body tells.
+    Unknown,
+}
 
 /// Definitions this small are read as their bodies.
 const SMALL: usize = 90;
@@ -58,12 +88,92 @@ impl Ground<'_, '_, '_> {
         Ok(Some(body))
     }
 
-    fn applied(&mut self, mut f: Local, args: &[Local]) -> Result<Local> {
-        for (i, &x) in args.iter().enumerate() {
-            let N::Lam(_, body) = self.el.a.get(f) else { return self.el.a.apply(f, &args[i..]) };
-            f = self.el.a.sub(body, x)?;
+    fn applied(&mut self, mut f: Local, mut args: &[Local]) -> Result<Local> {
+        while !args.is_empty() {
+            let mut n = 0;
+            while n < args.len() && let N::Lam(_, body) = self.el.a.get(f) { (f, n) = (body, n + 1) }
+            if n == 0 { return self.el.a.apply(f, args) }
+            f = self.el.a.instantiate(f, &args[..n])?;
+            args = &args[n..];
         }
         Ok(f)
+    }
+
+    fn start(&mut self, id: u32, levels: u32) -> Result<Start> {
+        if let Some(f) = self.starts.get(&(id, levels)) { return Ok(f.clone()) }
+        let Some(mut body) = self.body(id, levels)? else { return Ok(Start::Inert) };
+        let mut domains = vec![];
+        while let N::Lam(a, b) = self.el.a.get(body) { domains.push(a); body = b }
+        let (head, parts) = self.el.a.head_args(body);
+        let start = match head {
+            N::Rec(rec, _) => match self.recursion(rec) {
+                Some((at, _)) if at < parts.len() => Start::Match(Rc::new(Frame { domains, head, parts, at })),
+                _ => Start::Other,
+            },
+            N::ElimNat(_, _, _, n) => Start::Match(Rc::new(Frame { domains, head, at: 0, parts: vec![n] })),
+            N::Global(next, _) => {
+                let m = &self.el.module;
+                if matches!(m.definitions.get(next as usize), Some(Some(_))) || m.observations.contains_key(&next) { Start::Other } else { Start::Inert }
+            }
+            // An argument can be what comes first.
+            N::Var(_) | N::Lam(..) => Start::Other,
+            _ => Start::Inert,
+        };
+        self.starts.insert((id, levels), start.clone());
+        Ok(start)
+    }
+
+    /// A part of a body, for a call with these arguments.
+    fn part(&mut self, frame: &Frame, part: Local, args: &[Local]) -> Result<Local> { self.el.a.instantiate(part, &args[..frame.domains.len()]) }
+
+    /// One step of a call, or what it waits for, looking at no more of the body
+    /// than that takes.
+    fn entered(&mut self, id: u32, levels: u32, args: &[Local]) -> Result<Entered> {
+        let frame = match self.start(id, levels)? {
+            Start::Match(f) if f.domains.len() <= args.len() => f,
+            Start::Inert => return Ok(Entered::Never),
+            _ => return Ok(Entered::Unknown),
+        };
+        let N::Rec(rec, _) = frame.head else {
+            let on = self.part(&frame, frame.parts[0], args)?;
+            let on = self.value(on)?;
+            return Ok(if matches!(self.el.a.get(on), N::Zero | N::Succ(_) | N::Lit(_) | N::Big(_)) { Entered::Unknown } else { Entered::Stuck(on) });
+        };
+        let on = self.part(&frame, frame.parts[frame.at], args)?;
+        let on = self.value(on)?;
+        let family = self.el.module.recursors[&rec];
+        let Some(value) = self.made(family, on)? else { return Ok(Entered::Stuck(on)) };
+        let (N::Global(ctor, _), fields) = self.el.a.head_args(value) else { return Ok(Entered::Unknown) };
+        let f = &self.el.module.families[&family];
+        if !f.has_constructor(ctor) || !f.simple_children(ctor).is_empty() { return Ok(Entered::Unknown) }
+        // The branches come before the indices and the value.
+        let (params, branch) = (self.el.module.modes.get(&family).map_or(0, Vec::len), f.branch(ctor, frame.at));
+        let branch = self.part(&frame, frame.parts[branch], args)?;
+        let mut x = self.el.a.apply(branch, &fields[params..])?;
+        for &a in &frame.parts[frame.at + 1..] {
+            let a = self.part(&frame, a, args)?;
+            x = self.el.a.put(N::App(x, a))?;
+        }
+        self.el.a.apply(x, &args[frame.domains.len()..]).map(Entered::Stepped)
+    }
+
+    /// Whether a closed value isn't written with constructors. It can name one
+    /// that is.
+    fn is_constant(&mut self, x: Local) -> Result<bool> {
+        Ok(matches!(self.el.a.head_of(x), N::Global(c, _) if self.el.module.built_by(c).is_none()) && self.el.a.is_closed(x) && !self.is_open(x)?)
+    }
+
+    /// What a match on this value sees. The value is evaluated already, so
+    /// doing that again to a stuck one would only repeat work. None if nothing
+    /// shows a constructor.
+    fn made(&mut self, family: u32, x: Local) -> Result<Option<Local>> {
+        let head = self.el.a.head_of(x);
+        if matches!(head, N::Global(c, _) if self.el.module.families[&family].has_constructor(c)) { return Ok(Some(x)) }
+        if self.is_constant(x)? {
+            let value = self.el.a.whnf(self.el.module, x, self.d)?;
+            return self.copy(value).map(Some)
+        }
+        match self.maker(x)? { Some(value) => self.value(value).map(Some), None => Ok(None) }
     }
 
     fn head(&mut self, mut x: Local) -> Result<Local> {
@@ -121,7 +231,7 @@ impl Ground<'_, '_, '_> {
                     if let Some(on) = self.blocker.take() {
                         let h = self.el.a.put(h)?;
                         let y = self.el.a.apply(h, &args)?;
-                        self.blocked.insert(y, on);
+                        self.block(y, on)?;
                         return Ok(y);
                     }
                 }
@@ -157,7 +267,7 @@ impl Ground<'_, '_, '_> {
                 }
                 Known::Beq if args.len() == 4 => return self.compared(args),
                 Known::Le | Known::Lt => return Ok(None),
-                Known::Number if args.len() == 2 && matches!(self.el.a.head_args(args[1]).0, N::Global(c, _) if self.el.module.built_by(c).is_some()) => {}
+                Known::Number if args.len() == 2 && matches!(self.el.a.head_of(args[1]), N::Global(c, _) if self.el.module.built_by(c).is_some()) => {}
                 Known::Number | Known::Word => {
                     for &a in args { if self.is_open(a)? || !self.el.a.is_closed(a) { return Ok(None) } }
                 }
@@ -191,6 +301,20 @@ impl Ground<'_, '_, '_> {
     /// Arithmetic on literals.
     fn computed(&mut self, id: u32, levels: u32, args: &[Local]) -> Result<Option<Local>> {
         if args.is_empty() || !args.iter().all(|&a| matches!(self.el.a.get(a), N::Lit(_) | N::Big(_))) { return Ok(None) }
+        if let (Some(&k), &[a, b]) = (self.known.get(&id), args) && let (N::Lit(a), N::Lit(b)) = (self.el.a.get(a), self.el.a.get(b)) {
+            let number = match k {
+                Known::Add | Known::Plus => a.checked_add(b),
+                Known::Times | Known::Product => a.checked_mul(b),
+                Known::Minus => Some(a.saturating_sub(b)),
+                Known::Over => a.checked_div(b),
+                Known::Rest => a.checked_rem(b),
+                Known::Arithmetic => u32::try_from(b).ok().and_then(|b| a.checked_pow(b)),
+                Known::Same => return Ok(Some(self.truth[usize::from(a == b)])),
+                Known::AtMost => return Ok(Some(self.truth[usize::from(a <= b)])),
+                _ => None,
+            };
+            if let Some(n) = number { return self.el.a.put(N::Lit(n)).map(Some) }
+        }
         let f = self.el.a.put(N::Global(id, levels))?;
         let x = self.el.a.apply(f, args)?;
         self.evaluated(x).map(Some)
@@ -219,7 +343,7 @@ impl Ground<'_, '_, '_> {
         let Some(&target) = args.get(params) else { return Ok(None) };
         // Under the binder of a type, nothing tells its universe.
         if class && args.len() == params + 3 && self.el.a.is_closed(args[0])
-            && let Some((&beq, _)) = self.known.iter().find(|(_, k)| **k == Known::Beq)
+            && let Some(beq) = self.named(Known::Beq)
             && self.is_test(beq, id)?
         {
             let f = self.global_for(beq, args[0])?;
@@ -236,7 +360,7 @@ impl Ground<'_, '_, '_> {
             if self.opening || self.known.contains_key(&ctor) { return Ok(None) }
             let Some(body) = self.body(ctor, levels)? else { return Ok(None) };
             let made = self.applied(body, &parts)?;
-            let N::Global(c, _) = self.el.a.head_args(made).0 else { return Ok(None) };
+            let N::Global(c, _) = self.el.a.head_of(made) else { return Ok(None) };
             if c != family + 1 { return Ok(None) }
             (ctor, parts) = (c, self.el.a.head_args(made).1);
             let at = params + (id - family - 2) as usize;
@@ -253,7 +377,7 @@ impl Ground<'_, '_, '_> {
     /// Whether a match or a stuck call is what is left of `x`.
     fn is_stuck(&mut self, x: Local) -> Result<bool> {
         if self.blocked.contains_key(&x) { return Ok(true) }
-        Ok(matches!(self.el.a.head_args(x).0, N::Rec(..) | N::ElimNat(..) | N::J(..)))
+        Ok(matches!(self.el.a.head_of(x), N::Rec(..) | N::ElimNat(..) | N::J(..)))
     }
 
     /// Whether `beq(x, y)` is the method `id`.
@@ -261,19 +385,19 @@ impl Ground<'_, '_, '_> {
         let levels = self.lowest(beq)?;
         let Some(mut body) = self.body(beq, levels)? else { return Ok(false) };
         while let N::Lam(_, inner) = self.el.a.get(body) { body = inner }
-        Ok(matches!(self.el.a.head_args(body).0, N::Global(i, _) if i == id))
+        Ok(matches!(self.el.a.head_of(body), N::Global(i, _) if i == id))
     }
 
     /// `beq(a, b)` for two values. The test is left alone if either is unknown.
     fn compared(&mut self, args: &[Local]) -> Result<Option<Local>> {
         let &[ty, test, a, b] = args else { return Ok(None) };
         if a == b && !self.is_open(a)? && self.el.a.is_closed(a) { return Ok(Some(self.truth[1])) }
-        let (ha, hb) = (self.el.a.head_args(a).0, self.el.a.head_args(b).0);
+        let (ha, hb) = (self.el.a.head_of(a), self.el.a.head_of(b));
         let literal = |n| matches!(n, N::Lit(_) | N::Big(_));
         if literal(ha) && literal(hb) { return Ok(Some(self.truth[usize::from(ha == hb)])) }
         let built = |g: &Self, n| matches!(n, N::Global(id, _) if g.el.module.built_by(id).is_some());
-        let word = matches!(self.el.a.head_args(ty).0, N::Global(id, _) if self.el.module.known("BitVec") == Some(id));
-        let beq = *self.known.iter().find(|(_, k)| **k == Known::Beq).unwrap().0;
+        let word = matches!(self.el.a.head_of(ty), N::Global(id, _) if self.el.module.known("BitVec") == Some(id));
+        let beq = self.named(Known::Beq).unwrap();
         // A test that nothing vouches for is just a function.
         let known = matches!(self.el.a.get(ty), N::Nat) || self.law(ty, test)?.is_some();
         if word || known && self.el.a.is_closed(ty) && (!built(self, ha) || !built(self, hb)) {
@@ -308,26 +432,17 @@ impl Ground<'_, '_, '_> {
     fn fire(&mut self, h: N, args: &[Local], at: usize, call: Option<(u32, u32, &Fold, &[Local])>) -> Result<Option<Local>> {
         let N::Rec(id, levels) = h else { return Ok(None) };
         let mut args = args.to_vec();
-        // The scrutinee is a value already, so evaluating a stuck one again
-        // would only repeat work. A record is as good as its fields.
+        // A record is as good as its fields.
         if let Some(&family) = self.el.module.recursors.get(&id) && !self.el.module.families[&family].eta {
-            let head = self.el.a.head_args(args[at]).0;
-            let made = matches!(head, N::Global(c, _) if self.el.module.families[&family].has_constructor(c));
-            if !made {
-                // A constant can name a known value.
-                let constant = matches!(head, N::Global(..)) && self.el.a.is_closed(args[at]) && !self.is_open(args[at])?;
-                args[at] = if constant {
-                    let value = self.el.a.whnf(self.el.module, args[at], self.d)?;
-                    self.copy(value)?
-                } else if let Some(value) = self.maker(args[at])? { self.value(value)? } else { return Ok(None) };
-            }
+            let Some(value) = self.made(family, args[at])? else { return Ok(None) };
+            args[at] = value;
         }
         let args = &args[..];
         let mut stack: Vec<_> = args.iter().rev().copied().collect();
         let Some(mut x) = self.el.a.iota(self.el.module, id, levels, &mut stack, self.d)? else { return Ok(None) };
         if let Some((id, levels, fold, all)) = call {
             let family = self.el.module.recursors[&match h { N::Rec(id, _) => id, _ => unreachable!() }];
-            let target = self.el.a.head_args(args[at]).0;
+            let target = self.el.a.head_of(args[at]);
             let N::Global(ctor, _) = target else { return Ok(None) };
             let children = self.el.module.families[&family].simple_children(ctor);
             // The last arguments of a minor are the results at the children.
@@ -408,6 +523,12 @@ impl Ground<'_, '_, '_> {
     pub(super) fn progress(&mut self, id: u32, levels: u32, args: &[Local], depth: usize) -> Result<Option<Local>> {
         if depth > 8 || self.known.get(&id).is_some_and(|k| !matches!(k, Known::And | Known::Or | Known::Not | Known::Number | Known::Word)) { return Ok(None) }
         let Some(body) = self.body(id, levels)? else { return Ok(None) };
+        match self.entered(id, levels, args)? {
+            Entered::Never => return Ok(None),
+            Entered::Stuck(on) if !self.opening => { self.blocker = Some(on); return Ok(None) }
+            Entered::Stepped(x) => { self.blocker = None; return Ok(Some(x)) }
+            _ => {}
+        }
         let mut x = self.applied(body, args)?;
         loop {
             self.el.a.tick(self.d)?;

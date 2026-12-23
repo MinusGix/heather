@@ -97,7 +97,7 @@ impl Elab<'_, '_> {
             let mut ty = el.global(bind, None)?.1;
             for _ in 0..at { let Pi(_, rest) = el.a.get(ty) else { return Ok(false) }; ty = rest; }
             let Pi(first, _) = el.a.get(ty) else { return Ok(false) };
-            Ok(match el.a.head_args(first).0 {
+            Ok(match el.a.head_of(first) {
                 Global(id, _) => el.module.display_name(id).as_deref() == Some(owner),
                 Var(_) => true,
                 _ => false,
@@ -115,7 +115,7 @@ impl Elab<'_, '_> {
             while let Pi(_, cod) = self.a.get(ty) { ty = cod; }
             ty = self.a.zonk(ty)?;
             ty = self.a.beta(ty)?;
-            match self.a.head_args(ty).0 {
+            match self.a.head_of(ty) {
                 Pi(..) => continue,
                 // The type is one of the action's arguments, as in `getD(x, y)`.
                 Var(_) if open => {
@@ -283,7 +283,7 @@ impl Elab<'_, '_> {
                 }
                 // For a type that is a parameter, its bounds have the methods.
                 if matches!(self.a.get(ty), Var(_)) && let Some((class, of)) = self.bound_receiver(ty, field)?
-                    && let Global(id, _) = self.a.head_args(of).0
+                    && let Global(id, _) = self.a.head_of(of)
                     && let Some(i) = self.module.families[&id].projections.iter().position(|p| p == field)
                 {
                     ensure(!decorated, "expected global")?;
@@ -295,7 +295,7 @@ impl Elab<'_, '_> {
                     let (x, t) = (self.a.put(App(x, v))?, self.a.sub(cod, v)?);
                     return self.positional(x, t, args, types, d);
                 }
-                let head = self.a.head_args(ty).0;
+                let head = self.a.head_of(ty);
                 let receiver_type = if let Global(id, _) = head { Some(id) } else { None };
                 let owner = match head {
                     Global(id, _) => {
@@ -771,10 +771,10 @@ impl Elab<'_, '_> {
         let mut known = self.module.lookup(self.ast[sym]);
         let mut goal = goal;
         if known.is_none_or(|id| self.module.built_by(id).is_some_and(|owner| {
-            !matches!(self.a.head_args(goal).0, Global(id, _) if id == owner)
+            !matches!(self.a.head_of(goal), Global(id, _) if id == owner)
         })) {
             let head = self.a.whnf(self.module, goal, d)?;
-            let own = match self.a.head_args(head).0 {
+            let own = match self.a.head_of(head) {
                 Global(id, _) => self.module.families.get(&id).and_then(|f| f.named_constructor(self.ast[sym])),
                 _ => None,
             };
@@ -793,7 +793,7 @@ impl Elab<'_, '_> {
         let Some(ctor) = self.owned_constructor(path) else { return Ok(None) };
         let owner = self.module.built_by(ctor);
         let mut goal = goal;
-        if !matches!(self.a.head_args(goal).0, Global(id, _) if Some(id) == owner) { goal = self.a.whnf(self.module, goal, d)?; }
+        if !matches!(self.a.head_of(goal), Global(id, _) if Some(id) == owner) { goal = self.a.whnf(self.module, goal, d)?; }
         let (Global(id, ls), params) = self.a.head_args(goal) else { return Ok(None) };
         if Some(id) != owner || params.is_empty() || self.module.families[&id].indices != 0
             || !self.module.families[&id].takes(ctor, args.len()) { return Ok(None) }
@@ -812,7 +812,7 @@ impl Elab<'_, '_> {
     /// `x.field(args)`, where the field can have arguments in braces.
     fn field_call(&mut self, (x, ty): (E, E), field: &str, args: &[s::Node<s::Arg>], types: &[s::Node<s::Arg>], d: usize) -> Result<(E, E)> {
         let (mut f, mut t) = self.project(x, ty, field)?;
-        let Global(id, _) = self.a.head_args(ty).0 else { unreachable!() };
+        let Global(id, _) = self.a.head_of(ty) else { unreachable!() };
         let family = &self.module.families[&id];
         let hidden = family.hidden.iter().find(|h| family.projections[h.0] == field);
         let Some((_, hidden)) = hidden.filter(|_| !args.is_empty()) else { return self.positional(f, t, args, types, d) };

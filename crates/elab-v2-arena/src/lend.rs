@@ -421,17 +421,17 @@ impl<'a> Elab<'a, '_> {
         if matches!(self.a.get(ty), Sort(_)) {
             let Some(pair) = self.bound_receiver(v, field)? else { return Ok(None) };
             ty = pair.1;
-        } else if matches!(self.a.head_args(ty).0, Var(_)) {
+        } else if matches!(self.a.head_of(ty), Var(_)) {
             let Some(pair) = self.bound_receiver(ty, field)? else { return Ok(None) };
             (ty, method) = (pair.1, true);
         }
-        let owner = match self.a.head_args(ty).0 {
+        let owner = match self.a.head_of(ty) {
             Global(id, _) => {
                 let Some(f) = self.module.families.get(&id) else { return Ok(None) };
                 let within = |f: &nominal::Family| f.projections.iter().position(|p| p == field);
                 if let Some(i) = within(f) { return Ok(Some((id + if f.co { 1 } else { 2 } + i as u32, method))) }
                 if !f.parents.is_empty() && let Some((_, ty)) = self.a.inherited(self.module, v, ty, |_, f| within(f).is_some())?
-                    && let Global(id, _) = self.a.head_args(ty).0 && let Some(i) = within(&self.module.families[&id])
+                    && let Global(id, _) = self.a.head_of(ty) && let Some(i) = within(&self.module.families[&id])
                 { return Ok(Some((id + 2 + i as u32, method))) }
                 if method { return Ok(None) }
                 return Ok(self.module.method(Some(id), &format!("{}::{field}", f.owner)).map(|id| (id, true)))
@@ -657,7 +657,7 @@ impl<'a> Elab<'a, '_> {
                         _ => return Err(tactics::err("unknown projection").at(field.span)),
                     },
                     _ => {
-                        let family = match self.a.head_args(ty).0 { Global(id, _) => self.module.families.get(&id), _ => None };
+                        let family = match self.a.head_of(ty) { Global(id, _) => self.module.families.get(&id), _ => None };
                         let f = family.filter(|f| f.eta)
                             .ok_or_else(|| tactics::err(format!("`{key}` can't be lent: only a record has fields that can change")).at(field.span))?;
                         if f.projections.iter().any(|p| p == key) { (key.to_owned(), true) } else {

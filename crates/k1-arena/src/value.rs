@@ -115,6 +115,8 @@ const PAD: [T; 4] = [NONE; 4];
 /// Bound the memory of one declaration, counted in table rows.
 const MAX_CELLS: usize = 1 << 26;
 const MAX_FRAMES: usize = 1 << 22;
+/// The most rows of a table to keep memory for between transactions.
+const KEPT_ROWS: usize = 1 << 21;
 /// The longest number, in 64-bit words.
 const MAX_WORDS: usize = 1 << 14;
 
@@ -127,6 +129,11 @@ pub(super) struct Local {
     below: N,
     pub env: N,
 }
+
+/// The memory of the three longest tables. It is empty between transactions
+/// and only spares them from asking the system for the same memory again.
+#[derive(Default)]
+pub(in super::super) struct Rows { vals: Vec<Val>, thunks: Vec<Thunk>, envs: Vec<Env> }
 
 /// Tables for one transaction.
 #[derive(Default)]
@@ -181,12 +188,20 @@ pub(super) struct Values {
 }
 
 impl Values {
-    pub fn new() -> Self {
-        let mut v = Self::default();
+    pub fn new(Rows { vals, thunks, envs }: Rows) -> Self {
+        let mut v = Self { vals, thunks, envs, ..Self::default() };
         v.envs.push(Env { t: NONE, up: N(0), ls: 0 });
         v.lists.push(vec![]);
         v.roots.push(N(0));
         v
+    }
+    pub fn rows(self) -> Rows {
+        fn empty<T>(mut rows: Vec<T>) -> Vec<T> {
+            rows.clear();
+            rows.shrink_to(KEPT_ROWS);
+            rows
+        }
+        Rows { vals: empty(self.vals), thunks: empty(self.thunks), envs: empty(self.envs) }
     }
     fn room(&self) -> Result<()> {
         if self.vals.len() + self.thunks.len() + self.envs.len() + self.keys.len() + self.big_words > MAX_CELLS {
@@ -301,6 +316,14 @@ impl Values {
         self.envs.push(Env { t: NONE, up: N(0), ls: i });
         self.roots.push(N(word(self.envs.len() - 1)?));
         Ok(i)
+    }
+    /// The argument of an application with this many after it.
+    pub fn argument(&self, mut v: V, after: usize) -> Option<T> {
+        for _ in 0..after {
+            let Val::App { f, .. } = self.val(v) else { return None };
+            v = f;
+        }
+        match self.val(v) { Val::App { x, .. } => Some(x), _ => None }
     }
     /// The arguments of an application, outermost last, and its head.
     pub fn spine(&self, mut v: V) -> (V, Vec<T>) {
@@ -516,7 +539,8 @@ impl Checker<'_> {
             App => {
                 let x = self.delay(b, env)?;
                 stack.push(Frame::Arg(x));
-                Term(a, env)
+                // Put a long match that mentions no variables together once.
+                if self.is_long_match(a) { Force(self.delay(a, env)?) } else { Term(a, env) }
             }
             Lam if let Some(&Frame::Arg(x)) = stack.last() => {
                 stack.pop();
@@ -553,6 +577,18 @@ impl Checker<'_> {
                 self.eliminate(tag, xs, stack)?
             }
         })
+    }
+
+    /// Whether this closed term is a recursor with at least four arguments.
+    fn is_long_match(&self, mut e: E) -> bool {
+        let mut n = self.db.node(e);
+        if n.loose_bvars != 0 { return false; }
+        let mut args = 0;
+        while n.tag == App {
+            (e, args) = (E(n.operands[0]), args + 1);
+            n = self.db.node(e);
+        }
+        args >= 4 && n.tag == Const && matches!(self.db.kinds.get(&n.operands[0]), Some(Kind::Rec { .. }))
     }
 
     /// Demand the target of an eliminator. Other formers are values already.
@@ -768,14 +804,61 @@ impl Checker<'_> {
             if i == 0 && self.no_bits(v) { return self.finish_fast(id, Op::Word(family, word), xs, stack); }
             return self.fast_step(id, op, xs, i + 1, stack);
         }
+        if op == Op::DivMod && i == 1 && let Some((n, Some(_))) = self.vm.known(xs[0]).and_then(|v| self.vm.split(v)) {
+            // The remainder of a stuck number is only compared with `d - 1`,
+            // which decides nothing unless that is 0.
+            let stuck = n != ZERO && matches!(self.vm.split(v), Some((d, _)) if !matches!(d, Num::Small(0 | 1)));
+            return if stuck { self.divide_stuck(id, xs, stack) } else { self.unfold_fast(id, op.arity(), xs, stack) };
+        }
         match self.vm.split(v) {
             // The definition decides these at once, and may ignore the rest.
             // But it counts down the first number of a product by zero, and
             // the exponent of a power of zero.
             Some((ZERO, None)) if i == 0 || !matches!(op, Op::Mul | Op::Pow) => self.unfold_fast(id, op.arity(), xs, stack),
             Some((_, None)) => self.fast_step(id, op, xs, i + 1, stack),
+            Some((n, _)) if op == Op::DivMod && i == 0 && n != ZERO => self.fast_step(id, op, xs, i + 1, stack),
             _ => self.unfold_fast(id, op.arity(), xs, stack),
         }
+    }
+    /// Take one step of `divmod (n + x) d`, where `x` is stuck.
+    fn divide_stuck(&mut self, id: u32, xs: [T; 4], stack: &mut Vec<Frame>) -> Result<State> {
+        let mut e = self.db.prefix[id as usize].body.ok_or(Error::InvalidBlock)?;
+        let mut env = self.vm.root(0);
+        for x in [xs[0], xs[1]] {
+            let Node { tag: Lam, operands: [_, body, ..], .. } = self.db.node(e) else { return Err(Error::InvalidBlock) };
+            (e, env) = (E(body), self.vm.extend(env, x)?);
+        }
+        let Node { tag: ElimNat, operands, .. } = self.db.node(e) else { return Err(Error::InvalidBlock) };
+        let mut row = [xs[0]; 4];
+        for (x, &i) in row.iter_mut().zip(&operands[..3]) { *x = self.delay(E(i), env)?; }
+        self.step_once(row, stack)
+    }
+    /// One step of a division that would go down to a stuck number, and find
+    /// every step stuck on the one below. So say that of the next one now.
+    /// `justify` checks that a step looks at the last.
+    ///
+    /// The same term then has two forms: stopped before a step, and after it.
+    /// `stepped` leads from one to the other.
+    fn step_once(&mut self, mut row: [T; 4], stack: &mut Vec<Frame>) -> Result<State> {
+        let n = self.vm.known(row[3]).and_then(|v| self.vm.split(v));
+        let Some((n, rest @ Some(_))) = n else { return Err(Error::InvalidBlock) };
+        let n = self.minus(n, ONE)?;
+        row[3] = self.vm.joined(n, rest)?;
+        let last = self.vm.node(ElimNat, &row)?;
+        let v = self.vm.value(Val::Node(ElimNat, row))?;
+        self.vm.settle(last, v);
+        stack.push(Frame::Arg(last));
+        stack.push(Frame::Arg(row[3]));
+        Ok(Force(row[2]))
+    }
+    /// The next form of a division that `step_once` stopped.
+    pub(super) fn stepped(&mut self, v: V) -> Result<Option<V>> {
+        let Val::Node(ElimNat, row) = self.vm.val(v) else { return Ok(None) };
+        let n = self.vm.known(row[3]).and_then(|v| self.vm.split(v));
+        if n.is_none_or(|(n, _)| n == ZERO) { return Ok(None); }
+        let mut stack = vec![];
+        let state = self.step_once(row, &mut stack)?;
+        self.run(state, stack).map(Some)
     }
     /// Unfold the definition as usual.
     fn unfold_fast(&mut self, id: u32, arity: usize, xs: [T; 4], stack: &mut Vec<Frame>) -> Result<State> {
@@ -815,10 +898,10 @@ impl Checker<'_> {
             _ => target,
         };
         let Val::Const(made, made_ls) = self.vm.val(head) else { return Ok(None) };
-        let (eh, args) = self.vm.spine(elim);
-        let Val::Const(id, ls) = self.vm.val(eh) else { return Err(Error::InvalidBlock) };
+        let Val::App { head, n, .. } = self.vm.val(elim) else { return Err(Error::InvalidBlock) };
+        let Val::Const(id, ls) = self.vm.val(head) else { return Err(Error::InvalidBlock) };
         let values = self.vm.spine(target).1;
-        self.f.charge(args.len() + values.len())?;
+        self.f.charge(n as usize + values.len())?;
         match (self.db.kinds.get(&id), self.db.kinds.get(&made)) {
             (Some(&Kind::StructProj { ctor, params, field }), _) if ctor == made =>
                 Ok(Some(Force(*values.get(params + field).ok_or(Error::InvalidBlock)?))),
@@ -839,7 +922,7 @@ impl Checker<'_> {
                 let recursive = fields.iter().any(|f| matches!(f, FieldDecl::Rec { .. }));
                 if recursive {
                     let templates = self.templates(made)?;
-                    let env = self.telescope(ls, &args[..prefix])?;
+                    let env = self.telescope(ls, &self.vm.spine(elim).1[..prefix])?;
                     let env = values[params..].iter().try_fold(env, |env, &x| self.vm.extend(env, x))?;
                     for &e in templates.iter().rev().flatten() {
                         let ih = self.delay(e, env)?;
@@ -847,7 +930,7 @@ impl Checker<'_> {
                     }
                 }
                 stack.extend(values[params..].iter().rev().map(|&x| Frame::Arg(x)));
-                Ok(Some(Force(args[minor])))
+                Ok(Some(Force(self.vm.argument(elim, n as usize - 1 - minor).ok_or(Error::InvalidBlock)?)))
             }
             _ => Ok(None),
         }

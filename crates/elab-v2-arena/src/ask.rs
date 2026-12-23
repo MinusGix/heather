@@ -60,6 +60,7 @@ impl Arena {
     // Keep half the steps, so that a term too slow for the kernel can still
     // be compared some other way.
     fn lend<T>(&mut self, run: impl FnOnce(&mut k::Fuel) -> k::Result<T>) -> Option<T> {
+        let _kernel = trace::phase_of(trace::KERNEL, "questions");
         let half = self.levels.fuel / 2;
         let mut fuel = k::Fuel::new(half as u64);
         let answer = run(&mut fuel).ok();

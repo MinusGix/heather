@@ -16,7 +16,7 @@ search = ["lib/std", "lib"]
 # this checkout has `memory=8G,cpu=120,core=0`. `--limits` and
 # `HEATHER_LIMITS` win over it (`--limits dev,cpu=600` to loosen one run,
 # `off` for none); `daemon` and `watch` take only its core limit (the daemon
-# bounds its own memory). `scripts/test` and the bench scripts set their own.
+# bounds its own memory). `scripts/test` and `scripts/perf` set their own.
 limits = "dev"
 
 [profile.agent]
@@ -33,8 +33,7 @@ keep = 20
 [x]
 test = { run = "scripts/test", about = "Rust tests under the rails" }
 issue = { run = "scripts/issue", about = "the repository's issue tracker" }
-timings = { run = "scripts/timings", about = "read a --timings table" }
 fmt = { run = "scripts/fmt", about = "format .hthr files" }
-perf = { run = "scripts/perf", about = "A/B performance measurement (perf/CLAUDE.md)" }
+perf = { run = "scripts/perf", about = "how long Heather takes, and where (perf/README.md)" }
 linked = { run = "scripts/linked", about = "regenerate crates/linked" }
 closures = { run = "scripts/lib-closures", about = "check or fix the `// lib-closure:` lists" }

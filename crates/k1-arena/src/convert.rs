@@ -3,7 +3,7 @@ use k1::{Expr, LevelExpr, Node as K};
 
 impl Arena {
     pub fn intern_level(&mut self, l: &LevelExpr) -> Result<LevelId> {
-        let mut h = DefaultHasher::new();
+        let mut h = k1::hash::Fixed::default();
         l.hash(&mut h);
         let mut key = h.finish();
         while let Some(&id) = self.level_ids.get(&key) {

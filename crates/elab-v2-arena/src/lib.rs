@@ -40,10 +40,12 @@ pub use registry::{RegistryDelta, RegistryReads};
 mod levels;
 mod names;
 pub use names::Access;
+use heather_trace as trace;
 use heather_k1::hash::HashMap;
 use names::Names;
 mod nominal;
 pub use nominal::parents;
+mod side;
 mod solve;
 use heather_k1 as k;
 use heather_syntax_v2::{
@@ -466,6 +468,7 @@ impl Module {
             }
             // Rebuild any accepted prefix in the original arena on failure.
         }
+        let _phase = (!self.importing).then(|| trace::phase("elaborate"));
         let result = self.items(ast, &roots, &mut accept, &mut scratch);
         self.steps += scratch.arena.levels.take_steps();
         if scratch.arena.small() && scratch.memo.capacity() <= 1024 && scratch.children.capacity() <= 1024 {
@@ -485,6 +488,17 @@ impl Module {
             s::Surface::Qualifier(n, path) if *n == h.name => Some(path.as_slice()),
             _ => None,
         }).unwrap_or_default()
+    }
+
+    /// What to call a declaration in a list of costs.
+    fn title(&self, ast: &s::Ast<'_>, root: s::DeclId) -> String {
+        let named = |h: &s::Header| format!("{}{}", self.scope, ast[h.name.kind]);
+        match &ast[root].kind.item {
+            Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..)
+            | Item::Struct(h, ..) | Item::Inductive(h, ..) | Item::Coinductive(h, ..) => named(h),
+            Item::Mutual(ids) => ids.first().map_or_else(String::new, |&id| self.title(ast, id)),
+            _ => "(other)".into(),
+        }
     }
 
     fn items(
@@ -518,6 +532,7 @@ impl Module {
             self.presumed.set(false);
             let expansion = self.expand_bounds(ast, root);
             let first = self.count as u32;
+            let _timed = (!self.importing).then(|| trace::declaration(|| self.title(ast, root)));
             let result = self.item(ast, root, &mut emit, scratch)
                 .or_else(|e| self.retry_tactics(ast, root, &mut emit, scratch, e))
                 .or_else(|e| self.retry_forward(ast, root, &mut emit, scratch, e))
@@ -719,6 +734,7 @@ impl Module {
         let sealed = self.importing && matches!(Self::modifier(ast, root), Some("interface" | "priv"));
         self.settled()?;
         let cp = self.db.get_mut().checkpoint();
+        let exporting = trace::phase("export");
         let inputs = (|| {
             let loops = self.export_loops(&named, sealed, arena, memo, univ_params)?;
             let defaults = self.export_defaults(ast, h, arena, defaults, memo, univ_params)?;
@@ -749,6 +765,8 @@ impl Module {
             None => Decl::Axiom(ty),
         };
         let checked = Checked::Term(CheckedTerm { decl, univ_params });
+        drop(exporting);
+        let checking = trace::phase_of(trace::KERNEL, if self.importing { "imports" } else { "declarations" });
         let id = if !loops.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
             self.publish(univ_params, &loops, &checked, arena.fuel, accept)
                 .map(|range| range.start)
@@ -764,6 +782,7 @@ impl Module {
                 } else { "K1 rejected declaration" };
                 Error::kernel(e, msg).at(b.map_or(ast[t].span, |i| ast[i].span))
             })?;
+        drop(checking);
         if univ_params != 0 {
             self.arities.insert(id, univ_params);
         }
@@ -1478,9 +1497,9 @@ impl<'a> Elab<'a, '_> {
         // An explicit reflexivity proof can have convertible endpoints
         // (e.g. a projection of a constructed record). Check its carrier
         // here and leave endpoint reduction to the kernel.
-        if self.module.has_parents && let Global(from, _) = self.a.head_args(u).0
+        if self.module.has_parents && let Global(from, _) = self.a.head_of(u)
             && self.module.families.get(&from).is_some_and(|f| !f.parents.is_empty())
-            && let Global(to, _) = self.a.head_args(t).0 && from != to
+            && let Global(to, _) = self.a.head_of(t) && from != to
             && let Some((parent, ty)) = self.a.inherited(self.module, x, u, |id, _| id == to)? {
             self.equate(ty, t)?;
             return Ok(parent);

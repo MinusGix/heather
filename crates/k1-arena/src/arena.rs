@@ -2,7 +2,7 @@ use k1::hash::{HashMap, HashSet};
 use k1::{Error, Fuel, Result};
 use std::{
     sync::Arc,
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::{Hash, Hasher},
 };
 #[path = "check.rs"]
 pub mod check;
@@ -124,6 +124,7 @@ pub struct Arena {
     prefix: slots::Prefix,
     // Empty between transactions. Keep small allocations across declarations.
     context: Vec<ExprId>,
+    rows: check::Rows,
     kinds: HashMap<u32, check::Kind>,
     /// Steps taken since the arena was made. They don't depend on the machine.
     pub steps: u64,
@@ -159,6 +160,29 @@ fn wide(lo: u32, hi: u32) -> u64 {
 }
 
 impl Arena {
+    /// Another arena with the same terms and declarations. It has no
+    /// checkpoint, and none of this one's is good for it.
+    pub fn copy(&self) -> Self {
+        Self {
+            nodes: self.nodes.clone(),
+            prefix: self.prefix.clone(),
+            context: vec![],
+            rows: Default::default(),
+            kinds: self.kinds.clone(),
+            steps: self.steps,
+            fast: self.fast.clone(),
+            words: self.words.clone(),
+            checkpoint: None,
+            undo: None,
+            skip_hashes: self.skip_hashes,
+            hashes: self.hashes.clone(),
+            levels: self.levels.clone(),
+            offsets: self.offsets,
+            args: self.args.clone(),
+            level_ids: self.level_ids.clone(),
+            intern: self.intern.clone(),
+        }
+    }
     pub fn new(intern: bool) -> Self {
         Self {
             intern: intern.then(HashMap::default),
@@ -269,7 +293,7 @@ impl Arena {
         let hash = if self.skip_hashes && self.intern.is_none() {
             0
         } else {
-            let mut h = DefaultHasher::new();
+            let mut h = k1::hash::Fixed::default();
             tag.hash(&mut h);
             if tag.listed() {
                 a[0].hash(&mut h);

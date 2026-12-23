@@ -60,7 +60,7 @@ impl Arena {
         let used = given - fuel.remaining();
         // Invalidate every judgment before scratch IDs can be reused,
         // including on error and the no-scratch fast return.
-        self.context = checker.ctx;
+        (self.context, self.rows) = (checker.ctx, checker.vm.rows());
         self.steps += used;
         reset(&mut self.context, 0);
         let result = result.and_then(|value| {

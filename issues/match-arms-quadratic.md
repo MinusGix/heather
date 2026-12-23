@@ -15,6 +15,11 @@ steps for twice the constructors, and `pairs of constructors`, which is n such m
 the ones that apply. Each step is cheap, so this only matters for a type with hundreds of constructors, such as one
 for the instructions of a machine. The arms could be grouped by constructor once per `match`.
 
+Number patterns grow faster, ×6.4 for twice as many. `0 => a, 1 => b, …` becomes a match inside a match for each
+number, and every level copies the arms that are left and moves the terms found so far under its binders. Patterns
+like `Succ(Succ(Zero))` do the same (×4.7). A `match` on many literals could test `x == 7` for each instead, or
+search for the number by halves.
+
 ## Done when
 
-`constructors` costs about ×2 for twice the constructors, and `pairs of constructors` no longer carries this issue.
+`constructors` costs about ×2 for twice the constructors, and none of the growth test's programs carry this issue.

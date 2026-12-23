@@ -104,7 +104,7 @@ impl Elab<'_, '_> {
         field: &str,
     ) -> Result<Option<(Local, Local)>> {
         let has_field = |f: &crate::nominal::Family| f.projections.iter().any(|s| s == field);
-        let S::Global(id, _) = self.a.head_args(dict.ty).0 else {
+        let S::Global(id, _) = self.a.head_of(dict.ty) else {
             return Ok(None);
         };
         let (value, ty) = if self.module.families.get(&id).is_some_and(has_field) {

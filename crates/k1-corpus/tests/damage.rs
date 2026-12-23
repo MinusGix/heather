@@ -3,11 +3,8 @@
 //! kernel accepting something the small one refuses would be a soundness bug.
 #![forbid(unsafe_code)]
 
-#[path = "support/statements.rs"]
-mod library;
-
 use heather_elab_v2_arena::Module;
-use library::{LIMITS, extend, files, load, statements};
+use heather_k1_bench::library::{LIMITS, extend, files, load, statements};
 use heather_k1::{Decl, Env, Error, Expr, Node, Node::*, wire};
 use heather_syntax_v2::parse_file;
 use k1_arena::Arena;
@@ -255,6 +252,10 @@ fn near_misses_get_no_shortcut() {
         (false, "fn divmod_double(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
             match d { Zero => MkDivMod(0, Succ(k)), Succ(p) =>
                 select(leb(p + p, rem(ih)), MkDivMod(Succ(quot(ih)), 0), MkDivMod(quot(ih), Succ(rem(ih)))) } } }"),
+        // Right, but a step has an answer before it knows the last one.
+        (false, "fn divmod_apart(n, d: Nat) -> DivMod { match n { Zero => MkDivMod(0, 0), Succ(k) with (ih) =>
+            match d { Zero => MkDivMod(0, Succ(k)), Succ(p) =>
+                MkDivMod(select(leb(p, rem(ih)), Succ(quot(ih)), quot(ih)), select(leb(p, rem(ih)), 0, Succ(rem(ih)))) } } }"),
         (false, "fn digit_up(x: Nat) -> Pair<Nat, Bool> { match x { Zero => MkPair(0, false), Succ(k) with (ih) =>
             select(ih.snd, MkPair(ih.fst, false), MkPair(Succ(ih.fst), true)) } }"),
         (false, "fn digit_stuck(x: Nat) -> Pair<Nat, Bool> { match x { Zero => MkPair(0, false), Succ(k) with (ih) => ih } }"),
@@ -266,6 +267,32 @@ fn near_misses_get_no_shortcut() {
     ] {
         assert_eq!(fast(src), fits, "{src}");
     }
+}
+
+/// Division of a number that starts with an unknown stops after one step.
+#[test]
+fn stuck_divisions_agree() {
+    let (mut module, mut decls) = load("std/num/nat.hthr");
+    for (i, (equal, left, right)) in [
+        (true, "divmod(40 + x, 7)", "divmod(Succ(39 + x), 7)"),
+        (true, "divmod(40 + x, 7)", "divmod_step(6, divmod(39 + x, 7))"),
+        (true, "divmod(3 + x, 7)", "divmod_step(6, divmod_step(6, divmod_step(6, divmod(x, 7))))"),
+        (true, "divmod(3 + x, 1)", "MkDivMod(Succ(quot(divmod(2 + x, 1))), 0)"),
+        (true, "divmod(3 + x, Succ(Succ(y)))", "divmod_step(Succ(y), divmod(2 + x, Succ(Succ(y))))"),
+        (true, "divmod(3 + x, 0)", "MkDivMod(0, 3 + x)"),
+        (true, "rem(divmod(quot(divmod(40 + x, 7)), 7))", "rem(divmod(quot(divmod(Succ(39 + x), 7)), 7))"),
+        (false, "divmod(40 + x, 7)", "divmod(39 + x, 7)"),
+        (false, "divmod(40 + x, 7)", "divmod(40 + y, 7)"),
+        (false, "divmod(40 + x, 7)", "divmod(40 + x, 8)"),
+        (false, "rem(divmod(7 + x, 7))", "rem(divmod(x, 7))"),
+    ].into_iter().enumerate() {
+        let src = format!("theorem stuck{i}(x, y: Nat): {left} == {right} {{ Refl() }}");
+        let ast = parse_file(&src);
+        assert!(ast.errors.is_empty(), "{src}: {:?}", ast.errors);
+        assert_eq!(extend(&mut module, &ast, &mut decls).is_ok(), equal, "{src}");
+    }
+    // The small kernel takes every step.
+    kernels(&decls);
 }
 
 /// The library's words, without the small kernel, which has no fast sums.

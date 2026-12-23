@@ -237,6 +237,25 @@ struct Watch {
     equation: usize,
     previous: Option<usize>,
 }
+/// From this many terms on, equal ones have equal IDs.
+const SHARED: usize = 128;
+
+/// Results to find again, in the order they were found. Going back to a mark
+/// forgets the later ones, so the cost of a declaration only depends on it.
+struct Memo<K, V> { found: HashMap<K, V>, order: Vec<K> }
+impl<K, V> Default for Memo<K, V> {
+    fn default() -> Self { Self { found: HashMap::default(), order: vec![] } }
+}
+impl<K: Copy + Eq + std::hash::Hash, V: Copy> Memo<K, V> {
+    fn get(&self, key: K) -> Option<V> { self.found.get(&key).copied() }
+    fn insert(&mut self, key: K, value: V) {
+        if self.found.insert(key, value).is_none() { self.order.push(key); }
+    }
+    fn truncate(&mut self, len: usize) {
+        if len == 0 { self.found.clear(); }
+        for key in self.order.drain(len.min(self.order.len())..) { self.found.remove(&key); }
+    }
+}
 /// Terms taken out of the arena, from the node `first` on, with the names of
 /// their binders.
 struct Steps {
@@ -257,7 +276,8 @@ pub(super) struct Arena {
     holes: Vec<bool>,
     // Kept across declarations. Source and tactics mention few of these.
     big: Vec<Vec<u64>>,
-    shared: Vec<ExprId>,
+    /// The low half of a node's hash, and its ID.
+    shared: Vec<(u32, ExprId)>,
     shared_used: usize,
     hasher: std::hash::BuildHasherDefault<heather_k1::hash::Fixed>,
     // Don't look for finished terms again until this few steps are left.
@@ -288,7 +308,12 @@ pub(super) struct Arena {
     /// Terms after a shift or a substitution: which one, the term, and the
     /// binders above it. A value put under a binder is copied, and without
     /// this once for every path to each of its parts.
-    moved: HashMap<(u8, u32, ExprId, u32), ExprId>,
+    moved: Memo<(u8, u32, ExprId, u32), ExprId>,
+    /// The bodies of definitions and the types in signatures, at a list of
+    /// universes. They are graphs, and unfolded again and again.
+    imported: Memo<(k1_arena::ExprId, u32), ExprId>,
+    /// What terms without holes come to when their head is evaluated.
+    heads: Memo<ExprId, ExprId>,
     /// The number of the last [Arena::rewrite].
     rewrites: u32,
     /// Calls whose arguments couldn't be compared.
@@ -327,6 +352,7 @@ pub(super) struct Mark(
     super::levels::Mark,
     (usize, usize, usize),
     (usize, usize),
+    [usize; 3],
 );
 
 impl Arena {
@@ -338,9 +364,10 @@ impl Arena {
             self.levels.mark(),
             (self.waiting.len(), self.watches.len(), self.retired.len()),
             (self.renamed.len(), self.links.len()),
+            [self.moved.order.len(), self.imported.order.len(), self.heads.order.len()],
         )
     }
-    pub fn rollback(&mut self, Mark(n, s, t, levels, waiting, (renamed, links)): Mark) {
+    pub fn rollback(&mut self, Mark(n, s, t, levels, waiting, (renamed, links), found): Mark) {
         self.links.truncate(links);
         for (m, old) in self.renamed.drain(renamed..).rev() { self.slots[m.0 as usize].solution = Some(old); }
         self.levels.rollback(levels);
@@ -356,6 +383,7 @@ impl Arena {
             self.slots[id.0 as usize].solution = None;
         }
         self.slots.truncate(s);
+        self.unshare(n);
         self.nodes.truncate(n);
         self.loose.truncate(n);
         self.free.truncate(n);
@@ -363,29 +391,40 @@ impl Arena {
         while self.labels.last().is_some_and(|l| l.0.index() >= n) { self.labels.pop(); }
         self.parts.clear();
         self.normal.clear();
-        self.moved.clear();
+        self.forget(found);
         // These name nodes and depend on solutions.
         self.decided.clear();
         self.abandoned.clear();
+    }
+    fn forget(&mut self, [moved, imported, heads]: [usize; 3]) {
+        self.moved.truncate(moved);
+        self.imported.truncate(imported);
+        self.heads.truncate(heads);
+    }
+    pub(super) fn imported(&self, x: k1_arena::ExprId, args: u32) -> Option<ExprId> { self.imported.get((x, args)) }
+    pub(super) fn remember_import(&mut self, x: k1_arena::ExprId, args: u32, y: ExprId) { self.imported.insert((x, args), y); }
+    /// What evaluating the head of `x` gave before. With holes it could go
+    /// further once one is filled.
+    pub(super) fn head_found(&self, x: ExprId) -> Option<ExprId> { self.heads.get(x) }
+    pub(super) fn remember_head(&mut self, x: ExprId, y: ExprId) {
+        if !self.holes[x.index()] { self.heads.insert(x, y); }
     }
     /// Drop the terms made since `mark` that nothing kept, such as the steps
     /// of evaluating a table. Terms are kept by the holes that were filled and
     /// the equations that wait. The caller must hold no other new ones.
     pub(super) fn discard_steps(&mut self, mark: &Mark) -> Result<()> {
-        let &Mark(n, slots, trail, _, (waiting, ..), (renamed, links)) = mark;
+        let &Mark(n, slots, trail, _, (waiting, ..), (renamed, links), found) = mark;
         if self.nodes.len() - n < 1 << 12 { return Ok(()) }
+        self.unshare(n);
         let steps = self.nodes.split_off(n);
         self.loose.truncate(n);
         self.free.truncate(n);
         self.holes.truncate(n);
         let labels = self.labels.split_off(self.labels.partition_point(|l| l.0.index() < n));
         self.normal.clear();
-        self.moved.clear();
+        self.forget(found);
         self.decided.clear();
         self.abandoned.clear();
-        // The table of shared terms names the ones that are gone.
-        self.shared.clear();
-        self.shared_used = 0;
         let steps = Steps { first: n, nodes: steps, labels };
         let mut kept = vec![None; steps.nodes.len()];
         // A hole that got a plainer name can have been filled before.
@@ -443,13 +482,13 @@ impl Arena {
 
     #[inline]
     pub(super) fn sharing(&self) -> bool {
-        self.nodes.len() >= 128
+        self.nodes.len() >= SHARED
     }
     pub fn small(&self) -> bool {
         self.nodes.capacity() <= 1024 && self.watches.capacity() <= 1024
     }
     pub fn reset(&mut self) {
-        self.rollback(Mark(0, 0, 0, Default::default(), Default::default(), (0, 0)));
+        self.rollback(Mark(0, 0, 0, Default::default(), Default::default(), (0, 0), [0; 3]));
         self.leaves.clear();
         self.stated = 0;
         self.rewrites = 0;
@@ -620,31 +659,56 @@ impl Arena {
     }
     // Large dependent substitutions rebuild the same spines. This table of IDs
     // finds every earlier copy, so a term's cost doesn't depend on which
-    // hashes happen to collide. Rolling back leaves entries behind, which then
-    // name no node or a different one. Zero marks a free slot.
+    // hashes happen to collide. Zero marks a free slot.
     #[inline(never)]
     fn share(&mut self, node: Node, id: ExprId) -> ExprId {
         if self.shared_used * 2 >= self.shared.len() {
             let size = (self.nodes.len() * 4).next_power_of_two().max(1 << 10);
             self.shared.clear();
-            self.shared.resize(size, ExprId(0));
+            self.shared.resize(size, (0, ExprId(0)));
             self.shared_used = 0;
             for i in 2..self.nodes.len() { self.find(self.nodes[i], ExprId(i as u32)); }
         }
         self.find(node, id)
     }
+    /// Take the terms from `n` on out of the table, before they go. The newest
+    /// is the first to go, so nothing was put further along because of it, and
+    /// its slot is simply free again.
+    fn unshare(&mut self, n: usize) {
+        if n < SHARED {
+            // The next few terms won't be in it, so it has to be made again.
+            self.shared.clear();
+            self.shared_used = 0;
+            return
+        }
+        let Some(mask) = self.shared.len().checked_sub(1) else { return };
+        for id in (n..self.nodes.len()).rev() {
+            let hash = std::hash::BuildHasher::hash_one(&self.hasher, self.nodes[id]);
+            let mut slot = (hash >> 32) as usize & mask;
+            while self.shared[slot].1 != ExprId(0) {
+                if self.shared[slot].1.index() == id {
+                    self.shared[slot] = (0, ExprId(0));
+                    self.shared_used -= 1;
+                    break
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+    }
     /// The ID already in the table for this node, or `id` after adding it.
     fn find(&mut self, node: Node, id: ExprId) -> ExprId {
         let mask = self.shared.len() - 1;
-        let mut slot = std::hash::BuildHasher::hash_one(&self.hasher, node) as usize & mask;
+        let hash = std::hash::BuildHasher::hash_one(&self.hasher, node);
+        let (tag, mut slot) = (hash as u32, (hash >> 32) as usize & mask);
         loop {
-            let old = self.shared[slot];
+            let (found, old) = self.shared[slot];
             if old == ExprId(0) {
-                self.shared[slot] = id;
+                self.shared[slot] = (tag, id);
                 self.shared_used += 1;
                 return id;
             }
-            if self.nodes.get(old.index()) == Some(&node) { return old; }
+            // Reading the node is what takes long.
+            if found == tag && self.nodes[old.index()] == node { return old; }
             slot = (slot + 1) & mask;
         }
     }
@@ -725,15 +789,17 @@ impl Arena {
         if matches!(op, Op::Zonk) && matches!(self.get(x), App(..) | Meta(_)) {
             return self.spine(x, d);
         }
+        let original = self.get(x);
+        // Looking up what a variable became takes longer than doing it.
+        let sharing = self.sharing() && !matches!(original, Var(_));
         let key = match op {
-            Op::Shift(n) if self.sharing() => Some((0, n, x, cut)),
-            Op::Sub(a) if self.sharing() => Some((1, a.0, x, cut)),
-            Op::Drop if self.sharing() => Some((2, 0, x, cut)),
-            Op::Prefix(_) | Op::Apply(_) | Op::Invert(_) | Op::Abstract(_) if self.sharing() => Some((3, self.rewrites, x, cut)),
+            Op::Shift(n) if sharing => Some((0, n, x, cut)),
+            Op::Sub(a) if sharing => Some((1, a.0, x, cut)),
+            Op::Drop if sharing => Some((2, 0, x, cut)),
+            Op::Prefix(_) | Op::Apply(_) | Op::Invert(_) | Op::Abstract(_) if sharing => Some((3, self.rewrites, x, cut)),
             _ => None,
         };
-        if let Some(&y) = key.and_then(|k| self.moved.get(&k)) { return Ok(y); }
-        let original = self.get(x);
+        if let Some(y) = key.and_then(|k| self.moved.get(k)) { return Ok(y); }
         let mut go = |y, c| self.walk(y, c, d + 1, op);
         let node = match original {
             Var(i) if i >= cut => match op {
@@ -874,6 +940,9 @@ impl Arena {
     pub fn instantiate_domain(&mut self, dom: ExprId, args: &[ExprId]) -> Result<ExprId> {
         self.rewrite(dom, 0, Op::Prefix(args))
     }
+    /// The body of a function of several arguments, with those put in. Other
+    /// variables move down.
+    pub(super) fn instantiate(&mut self, body: ExprId, args: &[ExprId]) -> Result<ExprId> { self.rewrite(body, 0, Op::Apply(args)) }
 
     pub fn sub(&mut self, x: ExprId, a: ExprId) -> Result<ExprId> {
         match self.get(x) {
@@ -1092,7 +1161,7 @@ impl Arena {
 
     /// The projection at the head of `x`.
     fn observed(&self, module: &Module, x: ExprId) -> Option<u32> {
-        let Global(id, _) = self.head_args(x).0 else { return None };
+        let Global(id, _) = self.head_of(x) else { return None };
         module.observations.contains_key(&id).then_some(id)
     }
 
@@ -1490,6 +1559,15 @@ impl Arena {
         result
     }
     pub(super) fn compare(&mut self, module: &Module, mut a: ExprId, mut b: ExprId, d: usize, defer: bool) -> Result<()> {
+        // Matching the sides of a proof is to fill its holes. The kernel compares
+        // the parts without any, and if they differ, `retry_certain` does too.
+        if self.proving && !self.trying && !module.certain && !module.explaining {
+            (a, b) = (self.zonk(a)?, self.zonk(b)?);
+            if !self.holes[a.index()] && !self.holes[b.index()] {
+                module.presumed.set(true);
+                return Ok(())
+            }
+        }
         // Many cheap steps in a row are expensive too.
         let start = self.levels.fuel;
         loop {
@@ -1584,7 +1662,7 @@ impl Arena {
         // don't unfold it before the instance is found.
         let differ = |x: Node, y: Node| !matches!((x, y), (Global(i, _), Global(j, _)) if i == j);
         if (defer || self.trying) && wait_a.is_some() != wait_b.is_some() && self.flex(a).is_none() && self.flex(b).is_none()
-            && differ(self.head_args(a).0, self.head_args(b).0)
+            && differ(self.head_of(a), self.head_of(b))
         {
             ensure(!self.trying, super::calls::UNDECIDED)?;
             self.wait(a, b, [None; 2])?;
@@ -1594,7 +1672,7 @@ impl Arena {
         if !self.trying && self.flex(a).is_some() != self.flex(b).is_some() {
             let (hole, value) = if self.flex(a).is_some() { (a, original.1) } else { (b, original.0) };
             let value = self.zonk(value)?;
-            if matches!(self.head_args(value).0, Global(..)) {
+            if matches!(self.head_of(value), Global(..)) {
                 let mark = self.mark();
                 let hole = self.zonk(hole)?;
                 match self.assign(module, hole, value) {
@@ -1629,7 +1707,7 @@ impl Arena {
             for (hole, value, written) in [(a, b, original.1), (b, a, original.0)] {
                 if self.flex(hole).is_none() { continue }
                 let written = self.zonk(written)?;
-                let named = matches!(self.head_args(written).0, Global(..));
+                let named = matches!(self.head_of(written), Global(..));
                 match self.assign(module, hole, if named { written } else { value }) {
                     // Unfolding can drop a variable that the hole must not use.
                     Err(e) if named && e.message == "scope escape" => if self.assign(module, hole, value)? { return Ok(None) },

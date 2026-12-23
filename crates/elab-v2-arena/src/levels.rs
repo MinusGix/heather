@@ -53,6 +53,11 @@ impl Levels {
     pub fn generic(&self, name: SymId) -> Result<u32> {
         self.generic.iter().find(|x| x.0 == name).map(|x| x.1).ok_or_else(|| "different mutual parameters".into())
     }
+    /// Go on for at most this many steps.
+    pub fn leave(&mut self, steps: usize) {
+        let rest = self.fuel.saturating_sub(steps);
+        (self.given, self.fuel) = (self.given.saturating_sub(rest), self.fuel - rest);
+    }
     pub fn generalize(&mut self) -> Result<u16> {
         let mut count = self.params.len() as u16;
         for i in 0..self.generic.len() {

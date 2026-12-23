@@ -12,12 +12,12 @@ pub(super) enum Head {
     Any,
 }
 type Key = Vec<Head>;
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Branch {
     edges: HashMap<Head, u32>,
     entries: Vec<usize>,
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Trie {
     nodes: Vec<Branch>,
     // (decl_id, modes, priority, specificity)
@@ -92,7 +92,7 @@ impl Arena {
         let mut key = vec![Head::Global(class)];
         for arg in args.into_iter().take(7) {
             let arg = self.whnf(module, arg, 0)?;
-            key.push(match self.head_args(arg).0 {
+            key.push(match self.head_of(arg) {
                 // The part of an unknown instance can be that of any instance.
                 Global(i, _) if module.is_part(i) => Head::Any,
                 Global(i, _) => Head::Global(i),

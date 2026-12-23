@@ -62,6 +62,7 @@ fn def(ctx: &[Expr], ty: Expr, body: Expr, reducible: bool) -> Decl {
 
 /// Absolute references to checked arithmetic in one kernel prefix.
 /// Use the same handle to construct hypothesis types and run the tactics.
+#[derive(Clone)]
 pub struct NatOrder {
     add: u32,
     mul: u32,

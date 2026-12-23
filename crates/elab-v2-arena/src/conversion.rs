@@ -1,6 +1,9 @@
 //! Head reduction for conversion only. Keep the original terms for K1.
 use super::*;
 
+/// How many steps to take after a declaration asked for an import.
+const LAST: usize = 20_000;
+
 impl Arena {
     #[inline]
     /// The type of a call's next argument, and of the rest. A filled hole in
@@ -12,13 +15,20 @@ impl Arena {
         Ok((a, b))
     }
     pub(super) fn whnf(&mut self, module: &Module, x: E, d: usize) -> Result<E> {
+        // It may still find more that is missing, but not at any price: a
+        // search can go far astray without an instance that it needs.
+        if module.lacks_import() { self.levels.leave(LAST) }
         let original = self.zonk(x)?;
         match self.get(original) {
-            App(..) | Global(..) | Fst(_) | Snd(_) | ElimNat(..) | J(..) | ElimSquash(..) | UnsquashEmpty(_) =>
-                self.reduce_head(module, original, d).or_else(|e| match &*e.message {
+            App(..) | Global(..) | Fst(_) | Snd(_) | ElimNat(..) | J(..) | ElimSquash(..) | UnsquashEmpty(_) => {
+                if let Some(found) = self.head_found(original) { return Ok(found) }
+                let found = self.reduce_head(module, original, d).or_else(|e| match &*e.message {
                     "depth" => self.ask_head(module, original)?.ok_or(e),
                     _ => Err(e),
-                }),
+                })?;
+                self.remember_head(original, found);
+                Ok(found)
+            }
             _ => Ok(original),
         }
     }
@@ -238,7 +248,7 @@ fn bare_corecursor_and_neutral_projection_stay_stuck() -> Result<()> {
     a.reset();
     let stream = a.put(Global(module.names.get("stream").unwrap(), 0))?;
     let corec = a.whnf(&module, stream, 0)?;
-    let Rec(rec, ls) = a.head_args(corec).0 else { panic!() };
+    let Rec(rec, ls) = a.head_of(corec) else { panic!() };
     assert_eq!(rec, module.families[&id].rec);
     assert_eq!(a.levels.args(ls), &[0]);
     assert_eq!(a.whnf(&module, corec, 0)?, corec);
@@ -249,7 +259,7 @@ fn bare_corecursor_and_neutral_projection_stay_stuck() -> Result<()> {
     let tail = a.put(Global(id + 2, 0))?;
     let next = a.put(App(tail, corec))?;
     let suspended = a.whnf(&module, next, 0)?;
-    assert_eq!(a.head_args(suspended).0, Rec(rec, ls));
+    assert_eq!(a.head_of(suspended), Rec(rec, ls));
     assert_eq!(a.whnf(&module, suspended, 0)?, suspended);
     Ok(())
 }

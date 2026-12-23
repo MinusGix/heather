@@ -219,9 +219,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         // An order between words or other numbers comes down to one of `Nat`.
         let orders: Vec<u32> = self.t.el.orders();
         let ty = self.t.el.a.expose(self.t.el.module, ty, &|id| orders.contains(&id), self.t.d)?;
-        if let N::Global(id, _) = self.t.el.a.head_args(ty).0 && orders.contains(&id) { return Ok(None) }
+        if let N::Global(id, _) = self.t.el.a.head_of(ty) && orders.contains(&id) { return Ok(None) }
         let ty = self.t.whnf(ty)?;
-        if let N::Global(id, _) = self.t.el.a.head_args(ty).0 && (id == self.word || id == self.list) { return Ok(Some(ty)) }
+        if let N::Global(id, _) = self.t.el.a.head_of(ty) && (id == self.word || id == self.list) { return Ok(Some(ty)) }
         match self.t.el.a.get(ty) {
             N::Sort(_) | N::Unit(_) | N::Empty(_) | N::SEmpty(_) | N::Id(..) | N::SEq(..) | N::Squash(_) => return Ok(None),
             N::Pi(a, b) => {

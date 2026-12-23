@@ -3,11 +3,9 @@
 use heather_elab_v2_arena::{Checked, Module, TacticProducer, tac_host::TacHost};
 use heather_k1::{Decl, Expr, Node::*, wire};
 use heather_k1_tactics::live::{Procedure::*, TacRunner};
+use heather_k1_modules::files;
 use heather_syntax_v2::parse_file;
 use std::{fs, path::Path, time::Instant};
-
-#[path = "../../k1-modules/src/files.rs"]
-mod files;
 
 type Fixture<'a> = (Option<&'a str>, &'a [&'a str]);
 

@@ -156,6 +156,8 @@ pub(super) struct Printer<'a> {
     ast: Option<&'a s::Ast<'a>>,
     /// Names of the variables in scope, innermost last.
     scope: Vec<String>,
+    /// The types of those that the printer brought in, by their place there.
+    types: HashMap<usize, E>,
     signatures: HashMap<u32, Rc<Signature>>,
     names: HashMap<u32, Option<Rc<str>>>,
     decide: Option<Option<u32>>,
@@ -170,7 +172,7 @@ pub(super) struct Printer<'a> {
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, signatures: HashMap::default(), names: HashMap::default(), decide: None, meanings: None, left: 0, deep: 0, max: 0, full: false }
+        Self { m, a, ast, scope, types: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, meanings: None, left: 0, deep: 0, max: 0, full: false }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -357,6 +359,7 @@ impl<'a> Printer<'a> {
             let base = choices.clone().next().unwrap();
             (1..).map(|i| format!("{base}{i}")).find(|name| free(name)).unwrap()
         });
+        self.types.insert(self.scope.len(), ty);
         self.scope.push(name.clone());
         name
     }
@@ -472,7 +475,7 @@ impl<'a> Printer<'a> {
                 if let [p] = args[..] && self.is(id, "std::core::logic", "Not") { 
                     let text = self.term(p, COMPARE + 1, false);
                     // `¬¬P` needs no brackets.
-                    let inner = text.strip_prefix("(¬").and_then(|x| x.strip_suffix(')')).filter(|_| matches!(self.a.head_args(p).0, Global(i, _) if i == id));
+                    let inner = text.strip_prefix("(¬").and_then(|x| x.strip_suffix(')')).filter(|_| matches!(self.a.head_of(p), Global(i, _) if i == id));
                     return (NOT, inner.map_or_else(|| format!("¬{text}"), |x| format!("¬¬{x}")))
                 }
                 if let [p, q] = args[..] && let Some(op) = [("And", "∧"), ("Or", "∨"), ("Iff", "↔")].into_iter()
@@ -623,7 +626,7 @@ impl<'a> Printer<'a> {
 
     /// Whether a term has its type from its own text, whatever it is.
     fn tells(&self, x: E) -> bool {
-        match self.a.head_args(x).0 {
+        match self.a.head_of(x) {
             Var(_) => true,
             Global(id, _) => self.m.built_by(id).is_none() && self.m.modes.get(&id).is_none_or(|modes| modes.iter().all(|p| p.mode == Mode::Explicit)),
             _ => false,
@@ -762,7 +765,7 @@ impl<'a> Printer<'a> {
 
     /// The symbol that an instance gives to this call, with its operands.
     fn meant(&mut self, t: E) -> Option<(&'static str, Vec<E>)> {
-        let Global(id, _) = self.a.head_args(t).0 else { return None };
+        let Global(id, _) = self.a.head_of(t) else { return None };
         let meanings = self.meanings();
         for x in meanings.get(&id)? {
             let mut found = vec![None; x.params + x.operands];
@@ -778,15 +781,40 @@ impl<'a> Printer<'a> {
         match self.meant(t)? { ("count", given) => given.first().copied(), _ => None }
     }
 
+    /// Whether this is an operator at a type that its operands call something
+    /// else. With `x: Byte`, `BitVec::toNat(x + x)` adds in `BitVec(8)`, and
+    /// `(x + x).toNat()` would add in `Byte`.
+    fn renamed(&mut self, t: E) -> bool {
+        let (Global(id, _), args) = self.a.head_args(t) else { return false };
+        if self.projection(id).is_none() { return false }
+        let Some((_, operands)) = self.operation(t) else { return false };
+        let Some(&carrier) = args.first() else { return false };
+        operands.into_iter().any(|x| self.type_name(x).is_some_and(|name| !matches!(self.a.head_of(carrier), Global(id, _) if id == name)))
+    }
+
+    /// The name of a type that a variable or a call has, such as `Byte`.
+    fn type_name(&mut self, x: E) -> Option<u32> {
+        let ty = match self.a.head_args(x) {
+            (Var(i), args) if args.is_empty() => *self.types.get(&self.scope.len().checked_sub(i as usize + 1)?)?,
+            (Global(id, _), args) => {
+                let signature = self.signature(id)?;
+                if args.len() != signature.domains.len() { return None }
+                signature.result
+            }
+            _ => return None,
+        };
+        match self.a.head_of(ty) { Global(id, _) if self.m.names_type(id) => Some(id), _ => None }
+    }
+
     /// `i.toNat()`, where that is a method of the type of `i`.
     fn counted(&mut self, t: E) -> Option<String> {
         let x = self.position(t)?;
-        let Global(id, _) = self.a.head_args(t).0 else { return None };
-        if self.full || self.projection(id).is_some() || self.is_number(x) { return None }
+        let Global(id, _) = self.a.head_of(t) else { return None };
+        if self.full || self.projection(id).is_some() || self.is_number(x) || self.renamed(x) { return None }
         let name = self.name(id)?;
         let (owner, method) = name.rsplit_once("::")?;
         let signature = self.signature(id)?;
-        let Global(family, _) = self.a.head_args(*signature.domains.last()?).0 else { return None };
+        let Global(family, _) = self.a.head_of(*signature.domains.last()?) else { return None };
         if self.m.families.get(&family)?.owner != owner { return None }
         let x = self.term(x, ATOM, false);
         Some(format!("{x}.{method}()"))
@@ -796,7 +824,7 @@ impl<'a> Printer<'a> {
     fn element(&mut self, t: E) -> Option<(u8, String)> {
         let ("[]", given) = self.meant(t)? else { return None };
         let [xs, i, proof] = given[..] else { return None };
-        if self.full || matches!(self.a.head_args(proof).0, Var(_)) { return None }
+        if self.full || matches!(self.a.head_of(proof), Var(_)) { return None }
         let i = self.position(i).unwrap_or(i);
         let (xs, i) = (self.term(xs, ATOM, false), self.term(i, 0, false));
         Some((ATOM, format!("{xs}[{i}]")))
@@ -886,7 +914,7 @@ impl<'a> Printer<'a> {
             let at = f.params.len() + f.indices;
             let base = *args.get(at)?;
             // An instance without a name is found again from the arguments.
-            if let Global(instance, _) = self.a.head_args(base).0 && self.name(instance).is_some_and(|n| n.starts_with('$')) { return None }
+            if let Global(instance, _) = self.a.head_of(base) && self.name(instance).is_some_and(|n| n.starts_with('$')) { return None }
             let base = self.receiver(base, &f.projections[field]);
             let text = format!("{base}.{}", f.projections[field]);
             let hidden = f.hidden.iter().find(|h| h.0 == field).map_or(&[][..], |h| &h.1);
@@ -1229,7 +1257,7 @@ impl<'a> Printer<'a> {
     // Find the instance that answers with this bit, and what it decides.
     fn claim(&mut self, bit: E) -> Option<E> {
         let m = self.m;
-        if !matches!(self.a.head_args(bit).0, Global(..)) { return None }
+        if !matches!(self.a.head_of(bit), Global(..)) { return None }
         let class = *self.decide.get_or_insert_with(|| m.families.iter().find(|(_, f)| f.class && f.owner == "Decide").map(|(&id, _)| id));
         let ids: Vec<_> = m.instances.candidates(vec![instance::Head::Global(class?), instance::Head::Any]).map(|x| x.0).collect();
         for id in ids {
@@ -1243,7 +1271,7 @@ impl<'a> Printer<'a> {
             let (Global(ctor, _), fields) = self.a.head_args(body) else { continue };
             let [.., _, pattern, _] = fields[..] else { continue };
             // One for every `Bool`, or for a constant, says nothing about this one.
-            let constant = matches!(self.a.head_args(pattern).0, Global(id, _) if m.built_by(id).is_some());
+            let constant = matches!(self.a.head_of(pattern), Global(id, _) if m.built_by(id).is_some());
             if m.built_by(ctor) != class || constant || matches!(self.a.get(pattern), Var(_)) { continue }
             let mut found = vec![None; params];
             if !self.matches(pattern, bit, &mut found) { continue }

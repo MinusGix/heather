@@ -1,1952 +1,429 @@
 #!/usr/bin/env python3
-"""Perf snapshots and the dashboard that reads them.
+"""How long Heather takes, and where the time goes.
 
-Where the numbers in a round come from is one question (`scripts/bench --check`,
-`issues/perf-tracking-consistent-environment.md`); *what is slow right now, and
-where it comes from* is another, and it had no answer that did not start with
-"re-measure first". This script owns the second question.
+    scripts/perf                    measure, then write target/perf/index.html
+    scripts/perf --quick            only the standard library and the slopes
+    scripts/perf --record           also add the main numbers to perf/history.jsonl
+    scripts/perf compare [OLD NEW]  what moved between two runs (default: the last two)
+    scripts/perf ab REV             is this checkout faster than REV? Runs both in turns
+    scripts/perf page [RUN]         write the page again, from the last run or RUN
 
-    scripts/perf snapshot [--corpus quick|full] [--env NAME] ...   # measure, write perf/snapshots/<stamp>-<env>.json
-    scripts/perf report [SNAPSHOT] [--against prev|SNAPSHOT]       # what is slow, where it comes from, what moved
-    scripts/perf list                                              # snapshots on record
-    scripts/perf serve [--port N] [--open]                         # the dashboard (scripts/perf-web.html)
-    scripts/perf ab [--base REV | --patch FILE] [--marker COL] [--samples N]  # is this change faster? did anything else move?
-    scripts/perf ab --source-patch FILE [--samples N]              # the same question for a change to lib/ or a showcase: one binary, two source trees
+A run checks each part of the library from an empty cache (cold), with nothing
+changed (warm), and after edits. `heather check --profile` says where the time
+went. Then `heather-k1-bench` times programs of growing size.
 
-A snapshot records three things, each keyed by the environment that produced
-it (`local` is the desktop, `furnace` the cloud box; they differ by a roughly
-uniform constant, so a family that departs from that constant is the signal):
-
-  1. the suite: the latest run per lane of `target/test-target-timings-<lane>.tsv`
-     (written by scripts/test), so the slow test binaries are on record;
-  2. the corpus: each file checked three ways through the release CLI —
-     **cold** (an empty cache: every module elaborated and gated), **warm**
-     (nothing changed: every module replayed from its image), and **edit**
-     (one trivial declaration appended: imports replayed, the root
-     re-elaborated with the declaration cache) — each with `--timings`, so a
-     wall number always has its phase split beside it;
-  3. the attribution: from those `--timings` tables, the run row's every
-     phase and counter, the module rows, and the heaviest declarations.
-
-The numbers are a dated diary (docs carry shape claims, not numbers —
-`issues/perf-tracking-consistent-environment.md` 2026-08-12). Counts (queries,
-misses, steps) are exact on one tree and comparable across machines; seconds
-are not, and are read against the same environment only.
-
-Stdlib only, like `scripts/issue` and `scripts/timings`.
+Seconds depend on the machine and on what else it does. Instructions hardly do,
+so trust those first. They are counted with `perf stat`, if it works here.
+See perf/README.md for how to read the page.
 """
 
 import argparse
+import collections
+import datetime
 import json
 import os
+from pathlib import Path
 import platform
-import resource
-import runpy
+import re
 import shutil
-import socket
+import statistics
 import subprocess
 import sys
 import tempfile
 import time
-from contextlib import nullcontext
-from datetime import datetime, timezone
-from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SNAPSHOTS = ROOT / "perf" / "snapshots"
-WEB = ROOT / "scripts" / "perf-web.html"
-SCHEMA = 1
+OUT = ROOT / "target" / "perf"
+RUNS = OUT / "runs"
+HISTORY = ROOT / "perf" / "history.jsonl"
+HEATHER = ROOT / "target" / "release" / "heather"
+BENCH = ROOT / "target" / "release" / "heather-k1-bench"
 
-def showcase(name):
-    """One corpus entry for a showcase, with its `-L` dirs from the manifest.
-
-    `docs/showcase/showcases.tsv` is the single source of truth for which
-    showcase is checked against what; this corpus used to carry its own copy,
-    which is three copies of one list counting the two test harnesses
-    (issues/showcase-harness.md). A file resolves imports beside itself first,
-    then the `-L` dirs — which is why no showcase gets `docs/showcase` on its
-    path (its own `parser_core` would clash with the library's).
-    """
-    manifest = ROOT / "docs" / "showcase" / "showcases.tsv"
-    for line in manifest.read_text().splitlines():
-        if line.startswith("#") or not line.strip():
-            continue
-        row, search, _tier, _note = (c.strip() for c in line.split("\t"))
-        if row == name:
-            return (f"docs/showcase/{name}.hthr", [] if search == "-" else search.split(","))
-    sys.exit(f"error: no `{name}` row in {manifest}")
-
-
-# The x86 line's certificate workload: `compile-x86` lowers a three-level
-# program through the verified lowering and checks its certificate (the
-# lowering, source agreement, bytes, `compiled_returns`) against the bundled
-# proof library. The corpus files above say nothing about it — the native
-# test binaries are among the heaviest rows of the suite. A path here is run
-# through `compile-x86` with these arguments instead of `check`; everything
-# else about the entry (modes, cache, `--timings`, the report) is the same.
-# Until burn B2 this was `build-x86` on `reused_callee.hthr`'s per-function
-# certificate (docs/native/native-program-logic-design.md §3.2).
-X86_CERTIFICATE = ("examples/x86-native/levels.hthr", [])
-COMPILE_X86 = {
-    X86_CERTIFICATE[0]: ["program"],
+# Each part of the library, and what it is.
+PARTS = {
+    "std": "the standard library",
+    "x86": "the x86-64 model and its proofs",
+    "native": "the compiler and its examples",
+    "k1": "Heather's kernel in Heather",
+    "c0": "the C0 language",
 }
+ALONE = ["c0"]  # its imports start at its own directory
+QUICK = ["std"]
+CORE = "std/num/nat.hthr"  # nearly everything imports it
+LEAF = "std/analysis/calculus/derivative.hthr"  # almost nothing does
+MEMORY = 24 << 30
 
-# The corpus: (path, search dirs). `quick` is the inner-loop set; `full` is
-# everything the CLI can check by path. The x86 arch modules are named by
-# the tests, not by their stems, so they are checked here under their stems.
-CORPUS = {
-    "quick": [
-        ("lib/std/tactic/omega.hthr", []),
-        ("lib/std/num/nat.hthr", []),
-        showcase("calc_parser"),
-        X86_CERTIFICATE,
-    ],
-    "full": [
-        ("lib/std/tactic/omega.hthr", []),
-        ("lib/std/num/nat.hthr", []),
-        ("lib/std/num/int.hthr", []),
-        ("lib/std/data/list.hthr", []),
-        ("lib/std/bitvec/bitvec.hthr", []),
-        ("lib/std/algebra/algebra.hthr", []),
-        showcase("calc_parser"),
-        ("lib/native/function_ir/function_ir.hthr", ["lib/std"]),
-        ("lib/std/arch/x86_64/x86_64.hthr", ["lib/std"]),
-        # The two heaviest subjects of the library gate on 2026-11-11: the
-        # native compiler's correctness proof and the reals. (`lib/certgen`
-        # was here until the folder left the library; a snapshot of the full
-        # corpus failed on its missing file.)
-        ("lib/native/native_compile_correct.hthr", []),
-        ("lib/std/analysis/closed_interval.hthr", []),
-        X86_CERTIFICATE,
-    ],
-}
 
-# What the edit mode appends: a declaration that needs no import and costs
-# nothing to check, so the run measures the module's re-elaboration and not
-# the probe.
-EDIT_PROBE = "\n\nfn perf_probe_edit<A>(a: A) → A { a }\n"
+def git(*args):
+    return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True).stdout.strip()
 
-# The item columns a snapshot keeps per heavy declaration. Everything else on
-# an item row is in the raw TSV the snapshot points at.
-ITEM_KEEP = ["total_ns", "kernel_gate_ns", "decl_type_ns", "decl_body_ns", "decl_emit_ns",
-             "elab_whnf_ns", "diag_note_ns", "lower_ns", "conv_misses", "eval_steps",
-             "conv_shortcut_hits", "conv_memo_hits", "shift_global_nodes", "delta_body_rescopes",
-             "global_ref_rescopes"]
-# Items whose kernel gate costs this many times the file's median per
-# evaluator step are listed on their own: their seconds are in what a step
-# touches, not in how many there are (issues/refl-theorem-step-cost.md —
-# fourteen refl theorems at a hundred times the ordinary step, invisible in
-# a table sorted by total).
-OUTLIER_FACTOR = 10
-OUTLIER_MIN_STEPS = 100
-TOP_ITEMS = 25
 
-
-def now_stamp():
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def sh(*cmd, default=""):
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT, check=False).stdout.strip() or default
-    except OSError:
-        return default
-
-
-def guess_source():
-    # A Claude Code cloud container: the reference environment since
-    # 2026-10-29 (docs/infrastructure/cloud-benchmarks.md). Its hostname is not stable.
-    if os.environ.get("CLAUDE_CODE_REMOTE") == "true":
-        return "cloud"
-    if str(ROOT).startswith("/work"):
-        return "furnace"
-    if socket.gethostname() == "minus-desktop":
-        return "local"
-    return socket.gethostname()
-
-
-def cpu_model():
-    try:
-        for line in Path("/proc/cpuinfo").read_text().splitlines():
-            if line.startswith("model name"):
-                return line.split(":", 1)[1].strip()
-    except OSError:
-        pass
-    return platform.processor() or "unknown"
-
-
-def environment(args):
-    workers = args.kernel_workers or 1
-    try:
-        load = [float(x) for x in Path("/proc/loadavg").read_text().split()[:3]]
-    except (OSError, ValueError):
-        load = []
-    return {
-        "source": args.env or guess_source(),
-        "host": socket.gethostname(),
-        "cpu": cpu_model(),
-        "nproc": os.cpu_count(),
-        "rustc": sh("rustc", "--version"),
-        "profile": "release",
-        "kernel_workers": workers,
-        "wait_workers": args.wait_workers,
-        "loadavg": load,
-    }
-
-
-# ---------------------------------------------------------------- suite
-
-def target_dir():
-    return Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
-
-
-def suite_history_dirs():
-    """Where scripts/test's history may be: this checkout's target dir, and —
-    from a worktree — the main checkout's, which is where the suite usually
-    ran. A worktree's own `target/` is normally a fresh build with no history."""
-    dirs = [target_dir()]
-    common = sh("git", "rev-parse", "--git-common-dir")
-    if common:
-        main = (ROOT / common).resolve().parent / "target"
-        if main not in dirs:
-            dirs.append(main)
-    return dirs
-
-
-def suite_run_history_latest():
-    """Latest passing run summary per lane from `target/test-run-history.tsv`."""
-    path = next((d / "test-run-history.tsv" for d in suite_history_dirs()
-                 if (d / "test-run-history.tsv").is_file()), None)
-    if path is None:
-        return {}
-    lines = [l for l in path.read_text().splitlines() if l.strip()]
-    if len(lines) < 2:
-        return {}
-    cols = lines[0].split("\t")
-    out = {}
-    for line in lines[1:]:
-        cells = line.split("\t")
-        row = {cols[i]: (cells[i] if i < len(cells) else "") for i in range(len(cols))}
-        lane = row.get("lane")
-        if not lane or row.get("failed") != "0":
-            continue
-        if row.get("outcome") and row["outcome"] != "pass":
-            continue
-        if not row.get("outcome") and row.get("passed") in (None, "", "0"):
-            continue
-        def fnum(k):
-            v = row.get(k, "")
-            try:
-                return float(v) if v != "" else None
-            except ValueError:
-                return None
-        out[lane] = {
-            "run": row.get("run", ""),
-            "git_sha": row.get("git_sha", ""),
-            "wall_s": fnum("wall_s"),
-            "target_sum_s": fnum("target_sum_s"),
-            "cpu_s": fnum("cpu_s"),
-            "daemon_cpu_s": fnum("daemon_cpu_s"),
-            "peak_rss_mib": fnum("peak_rss_mib"),
-            "daemon_peak_rss_mib": fnum("daemon_peak_rss_mib"),
-            "min_avail_mib": fnum("min_avail_mib"),
-        }
-    return out
-
-
-def suite_timings():
-    """Latest run per lane of the runner's append-only history. Rows are
-    `run\\tseconds\\tlabel\\tcpu[\\tpeak_rss_mib]` (cpu = user+sys seconds, empty
-    when the wrapper could not report it; absent before 2026-09-17; peak RSS
-    added 2026-12-04); rows from before the run column (`seconds\\tlabel`) count
-    as one undated run."""
-    out = {}
-    latest_summaries = suite_run_history_latest()
-    for lane in ("full", "fast", "pr"):
-        path = next((d / f"test-target-timings-{lane}.tsv" for d in suite_history_dirs()
-                     if (d / f"test-target-timings-{lane}.tsv").is_file()), None)
-        if path is None:
-            continue
-        runs = {}
-        for line in path.read_text().splitlines():
-            cells = line.split("\t")
-            cpu = None
-            rss = None
-            if len(cells) >= 5:
-                run, secs, label, cpu, rss = cells[:5]
-            elif len(cells) == 4:
-                run, secs, label, cpu = cells
-            elif len(cells) == 3:
-                run, secs, label = cells
-            elif len(cells) == 2:
-                run, (secs, label) = "undated", cells
-            else:
-                continue
-            try:
-                runs.setdefault(run, []).append([
-                    label,
-                    float(secs),
-                    float(cpu) if cpu else None,
-                    float(rss) if rss else None,
-                ])
-            except ValueError:
-                continue
-        if not runs:
-            continue
-        dated = [k for k in runs if k != "undated"]
-        latest = max(dated) if dated else "undated"
-        # Undated rows are several runs on top of each other: the last row
-        # per target is the latest run's.
-        by_label = {label: (secs, cpu, rss) for label, secs, cpu, rss in runs[latest]}
-        targets = sorted(([l, s, c] for l, (s, c, _) in by_label.items()), key=lambda r: -r[1])
-        target_rss_mib = {l: round(r, 1) for l, (_, _, r) in by_label.items() if r is not None}
-        cpus = [c for _, _, c in targets if c is not None]
-        entry = {
-            "run": latest,
-            "runs_on_file": len(runs),
-            "targets": targets,
-            "sum_s": round(sum(s for _, s, _ in targets), 2),
-            "cpu_sum_s": round(sum(cpus), 2) if cpus else None,
-            "source": str(path),
-            "note": "seconds per test binary at kernel width one under the suite's parallel scheduler; "
-                    "the third cell is the binary's CPU seconds (user+sys) against the runner's 300 s rail",
-        }
-        if target_rss_mib:
-            entry["target_rss_mib"] = target_rss_mib
-        if lane in latest_summaries:
-            entry["summary"] = latest_summaries[lane]
-        out[lane] = entry
-        tests = test_times(path.parent / f"test-times-{lane}.tsv", latest)
-        if tests:
-            out[lane].update(tests)
-        decls = suite_decls(path.parent / f"suite-decls-{lane}", latest, out[lane])
-        if decls:
-            out[lane]["decls"] = decls
-    return out
-
-
-# What a snapshot keeps of a suite-wide declaration run: the heaviest modules
-# and declarations by summed time, and every test with this much declaration
-# time. The raw per-thread tables stay under target/ like the corpus's.
-SUITE_DECLS_TOP = 120
-SUITE_DECLS_TEST_KEEP_NS = 50_000_000
-SUITE_PHASE_KEEP = ["kernel_gate_ns", "decl_type_ns", "decl_body_ns", "decl_emit_ns", "lower_ns", "elab_whnf_ns"]
-
-
-def suite_decls(d: Path, run: str, lane: dict):
-    """Aggregate the per-test-thread `--timings` tables a HEATHER_SUITE_DECLS
-    run left (scripts/run-test-targets.mjs) — only when the directory is
-    stamped with the same run as the lane's target rows.
-
-    The unit of repetition is the point: the same module elaborated from
-    source by fifteen tests is one row here with `tests` = 15, where the
-    target table shows fifteen unrelated seconds."""
-    stamp = d / "run.txt"
-    if not stamp.is_file() or stamp.read_text().strip() != run:
-        return None
-    labels = {}
-    for label, _s, _c in lane.get("targets", []):
-        labels.setdefault(Path(label).stem, label)
-    phases_total = {}
-    modules, items, tests = {}, {}, {}
-    for f in sorted(d.glob("*.tsv")):
-        parts = f.name[:-4].split(".")
-        if len(parts) != 3:
-            continue
-        exe, thread, _n = parts
-        # A family binary's thread is `<member file>::<test>`; the member is
-        # the target the runner labelled (docs/infrastructure/elab-test-families-design.md).
-        if exe.startswith("family_") and "::" in thread:
-            exe, thread = thread.split("::", 1)
-        label = labels.get(exe, exe)
-        t = Timings(f)
-        rows = t.scoped("item")
-        if not rows:
-            continue
-        key = (label, thread)
-        tt = tests.setdefault(key, {"items": 0, "total_ns": 0, "kernel_gate_ns": 0})
-        for r in rows:
-            name, mod = t.name(r), r[t.ix["module"]]
-            total = t.cell(r, "total_ns")
-            gate = t.cell(r, "kernel_gate_ns")
-            tt["items"] += 1
-            tt["total_ns"] += total
-            tt["kernel_gate_ns"] += gate
-            for c in t.columns:
-                if c.endswith("_ns") and c != "total_ns":
-                    phases_total[c] = phases_total.get(c, 0) + t.cell(r, c)
-            m = modules.setdefault(mod, {"tests": set(), "rows": 0, "total_ns": 0, **{k: 0 for k in SUITE_PHASE_KEEP},
-                                         "conv_misses": 0, "eval_steps": 0})
-            m["tests"].add(key)
-            m["rows"] += 1
-            m["total_ns"] += total
-            for k in SUITE_PHASE_KEEP:
-                m[k] += t.cell(r, k)
-            m["conv_misses"] += t.cell(r, "conv_misses")
-            m["eval_steps"] += t.cell(r, "eval_steps")
-            it = items.setdefault(name, {"tests": set(), "count": 0, "total_ns": 0, "kernel_gate_ns": 0, "max_ns": 0})
-            it["tests"].add(key)
-            it["count"] += 1
-            it["total_ns"] += total
-            it["kernel_gate_ns"] += gate
-            it["max_ns"] = max(it["max_ns"], total)
-    if not tests:
-        return None
-    mod_rows = sorted(modules.items(), key=lambda kv: -kv[1]["total_ns"])[:SUITE_DECLS_TOP]
-    item_rows = sorted(items.items(), key=lambda kv: -kv[1]["total_ns"])[:SUITE_DECLS_TOP]
-    return {
-        "source": str(d),
-        "tests_with_rows": len(tests),
-        "rows": sum(v["items"] for v in tests.values()),
-        "total_ns": sum(v["total_ns"] for v in tests.values()),
-        "phases": dict(sorted(phases_total.items(), key=lambda kv: -kv[1])),
-        "modules": [dict(name=k, tests=len(v["tests"]), **{x: y for x, y in v.items() if x != "tests"}) for k, v in mod_rows],
-        "items": [dict(name=k, tests=len(v["tests"]), **{x: y for x, y in v.items() if x != "tests"}) for k, v in item_rows],
-        "tests": sorted(([label, test, v["items"], v["total_ns"], v["kernel_gate_ns"]] for (label, test), v in tests.items()
-                         if v["total_ns"] >= SUITE_DECLS_TEST_KEEP_NS), key=lambda r: -r[3]),
-        "note": "declaration rows (--timings item scope) of every test thread, summed across the suite; "
-                "`tests` counts the tests that elaborated a module or declaration; time outside any declaration "
-                "(image replay, generators, the test's own work) is the test's seconds minus these",
-    }
-
-
-# Tests below this are summed per binary but not kept one by one: a snapshot
-# is committed, and most of the suite's ~3k tests are milliseconds.
-TEST_KEEP_S = 0.05
-
-
-def test_times(path: Path, run: str):
-    """The runner's per-test seconds (scripts/run-test-targets.mjs writes the
-    latest run per lane) when they belong to the same run as the target rows;
-    a stale table from an older run is ignored rather than mixed in."""
-    if not path.is_file():
-        return None
-    rows = [l.split("\t") for l in path.read_text().splitlines()[1:]]
-    rows = [r for r in rows if len(r) == 5 and r[0] == run]
-    if not rows:
-        return None
-    totals = {}
-    kept = []
-    for _, target, test, secs, status in rows:
-        t = totals.setdefault(target, [0, 0.0, 0])  # tests, seconds summed, ignored
-        t[0] += 1
-        if status == "ignored":
-            t[2] += 1
-        if secs:
-            t[1] += float(secs)
-            if float(secs) >= TEST_KEEP_S:
-                kept.append([target, test, float(secs), status])
-    kept.sort(key=lambda r: -r[2])
-    return {
-        "tests": kept,
-        "test_totals": {k: [n, round(sec, 3), ign] for k, (n, sec, ign) in totals.items()},
-        "tests_note": f"seconds per test inside its binary (libtest --report-time; up to RUST_TEST_THREADS=2 run at once); "
-                      f"tests under {TEST_KEEP_S}s are counted in test_totals only",
-    }
-
-
-# ---------------------------------------------------------------- corpus
-
-class Timings:
-    """A `--timings` TSV by column name (the reader discipline of scripts/timings)."""
-
-    def __init__(self, path: Path):
-        lines = path.read_text().splitlines()
-        self.columns = lines[0].split("\t")
-        self.rows = [l.split("\t") for l in lines[1:]]
-        self.rows = [r for r in self.rows if len(r) == len(self.columns)]
-        self.ix = {c: i for i, c in enumerate(self.columns)}
-
-    def cell(self, row, col):
-        raw = row[self.ix[col]].strip() if col in self.ix else ""
-        return int(raw) if raw.lstrip("-").isdigit() else 0
-
-    def scoped(self, kind):
-        i = self.ix["scope"]
-        return [r for r in self.rows if r[i] == kind]
-
-    def numeric_columns(self):
-        return [c for c in self.columns if c not in ("scope", "module", "item")]
-
-    def name(self, row):
-        m, i = row[self.ix["module"]], row[self.ix["item"]]
-        return f"{m}::{i}" if m and i else (i or m)
-
-
-def summarize(tsv: Path):
-    t = Timings(tsv)
-    runs = t.scoped("run")
-    run = {c: t.cell(runs[0], c) for c in t.numeric_columns()} if runs else {}
-    modules = []
-    items = t.scoped("item")
-    per_module = {}
-    for r in items:
-        per_module[r[t.ix["module"]]] = per_module.get(r[t.ix["module"]], 0) + 1
-    for r in t.scoped("module"):
-        name = r[t.ix["module"]]
-        modules.append({
-            "name": name,
-            "total_ns": t.cell(r, "total_ns"),
-            "kernel_gate_ns": t.cell(r, "kernel_gate_ns"),
-            "image_decode_ns": t.cell(r, "image_decode_ns"),
-            "image_recheck_ns": t.cell(r, "image_recheck_ns"),
-            "image_publish_ns": t.cell(r, "image_publish_ns"),
-            "items": per_module.get(name, 0),
-        })
-    totals = sorted(t.cell(r, "total_ns") for r in items)
-    top = sorted(items, key=lambda r: -t.cell(r, "total_ns"))[:TOP_ITEMS]
-    # Gate nanoseconds per evaluator step, over every item that stepped at
-    # least OUTLIER_MIN_STEPS times (a three-step item's ratio is noise): the
-    # median is the file's ordinary step, and `outliers` keeps the items
-    # farthest above it whether or not their totals reach `top`.
-    stepped = [r for r in items if t.cell(r, "eval_steps") >= OUTLIER_MIN_STEPS]
-    per_step = sorted(t.cell(r, "kernel_gate_ns") / t.cell(r, "eval_steps") for r in stepped)
-    median = per_step[len(per_step) // 2] if per_step else 0
-    outliers = sorted(stepped, key=lambda r: -t.cell(r, "kernel_gate_ns") / t.cell(r, "eval_steps"))[:TOP_ITEMS]
-
-    def pct(p):
-        return totals[min(len(totals) - 1, int(len(totals) * p))] if totals else 0
-
-    return {
-        "run": run,
-        "modules": modules,
-        "items": {
-            "count": len(totals),
-            "sum_total_ns": sum(totals),
-            "p50_total_ns": pct(0.5),
-            "p90_total_ns": pct(0.9),
-            "max_total_ns": totals[-1] if totals else 0,
-            "top": [dict(name=t.name(r), **{c: t.cell(r, c) for c in ITEM_KEEP}) for r in top],
-            "per_step_median_ns": median,
-            "outliers": [dict(name=t.name(r), **{c: t.cell(r, c) for c in ITEM_KEEP}) for r in outliers],
-        },
-    }
-
-
-def run_check(args, heather: Path, file: str, search, cache, tsv: Path, workers: int, root: Path = ROOT):
-    """One capped release `heather check` (or `compile-x86`, for a
-    COMPILE_X86 path) over the sources at `root`; wall, CPU and peak RSS
-    from wait4. `cache` is the cache directory, or None for the command with
-    no cache at all (`ab --mode bare`)."""
-    if file in COMPILE_X86:
-        # compile-x86 refuses an output that exists, and writes the
-        # certificate beside it; both are scratch.
-        assembly = tsv.with_suffix(".s")
-        for p in (assembly, assembly.with_suffix(".certificate.hthr")):
-            p.unlink(missing_ok=True)
-        cmd = [str(heather), "compile-x86", file, *COMPILE_X86[file], "-o", str(assembly)]
-    else:
-        cmd = [str(heather), "check"]
-    for d in search:
-        cmd += ["-L", d]
-    if cache is not None:
-        cmd += ["--cache-dir", str(cache)]
-    cmd += ["--kernel-workers", str(workers), "--timings", str(tsv)]
-    if file not in COMPILE_X86:
-        cmd.append(file)
-
-    def limits():
-        resource.setrlimit(resource.RLIMIT_AS, (args.mem_gib << 30, args.mem_gib << 30))
-        resource.setrlimit(resource.RLIMIT_CPU, (args.cpu_secs, args.cpu_secs))
-
-    env = dict(os.environ)
-    env.pop("HEATHER_TIMINGS", None)
-    # The rails are `limits()` above; the workspace's default `heather`
-    # rail (`.heather/config.toml`) would lower the CPU one under them.
-    env.setdefault("HEATHER_LIMITS", "off")
-    t0 = time.perf_counter()
-    p = subprocess.Popen(cmd, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         text=True, preexec_fn=limits, env=env)
-    output = p.stdout.read()
-    _, status, ru = os.wait4(p.pid, 0)
-    p.returncode = os.waitstatus_to_exitcode(status)
-    wall = time.perf_counter() - t0
-    lines = [l for l in output.splitlines() if l.strip()]
-    summary = next((l for l in reversed(lines) if ": ok" in l or "error" in l.lower()), lines[-1] if lines else "")
-    mode = {
-        "wall_s": round(wall, 3),
-        "cpu_s": round(ru.ru_utime + ru.ru_stime, 3),
-        "max_rss_mb": round(ru.ru_maxrss / 1024, 1),
-        "exit": p.returncode,
-        "summary": summary[:300],
-    }
-    if p.returncode == 0 and tsv.is_file():
-        mode.update(summarize(tsv))
-    else:
-        mode["output_tail"] = lines[-8:]
-    return mode
-
-
-def measure_file(args, heather, file, search, raw_dir: Path):
-    path = ROOT / file
-    stem = path.stem
-    cache = Path(tempfile.mkdtemp(prefix=f"heather-perf-{stem}-"))
-    entry = {"path": file, "search": search}
-    original = path.read_bytes()
-    try:
-        # `wait` is the cold check at the CLI's default gate width — the
-        # number a person sits through. The three attributed modes run at
-        # width one, where the run row's phases are honest (a worker's gate
-        # time is not on the main thread's clock) and comparable with the
-        # suite's width-one timings. `wait` goes first so that the cold
-        # run publishes into an empty cache too.
-        modes = [("wait", args.wait_workers), ("cold", args.kernel_workers_effective),
-                 ("warm", args.kernel_workers_effective), ("edit", args.kernel_workers_effective)]
-        if args.wait_workers == args.kernel_workers_effective:
-            modes = modes[1:]
-        for mode, workers in modes:
-            if mode == "edit":
-                path.write_bytes(original + EDIT_PROBE.encode())
-            if mode == "cold":
-                shutil.rmtree(cache, ignore_errors=True)
-                cache.mkdir()
-            tsv = raw_dir / f"{stem}-{mode}.tsv"
-            print(f"  {file} {mode} (width {workers}) …", end="", flush=True)
-            entry[mode] = run_check(args, heather, file, search, cache, tsv, workers)
-            entry[mode]["kernel_workers"] = workers
-            entry[mode]["raw"] = str(tsv.relative_to(ROOT)) if tsv.is_relative_to(ROOT) else str(tsv)
-            m = entry[mode]
-            print(f" {m['wall_s']:.2f}s wall, {m['cpu_s']:.1f}s cpu, {m['max_rss_mb']:.0f} MB"
-                  + ("" if m["exit"] == 0 else f"  EXIT {m['exit']}: {m['summary']}"), flush=True)
-            if mode == "edit":
-                path.write_bytes(original)
-    finally:
-        path.write_bytes(original)
-        shutil.rmtree(cache, ignore_errors=True)
-    return entry
-
-
-def find_heather(args):
-    if args.heather:
-        return Path(args.heather)
-    p = target_dir() / "release" / "heather"
-    if not p.is_file():
-        sys.exit(f"error: no release binary at {p}; build with `cargo build --release -p heather-cli` "
-                 f"(outside any ulimit — mold needs the address space) or pass --heather")
-    return p
-
-
-PERF_HISTORY_HEADER = (
-    "run\tgit_sha\tenv\tkind\tlabel\tscope\tfiles\tcold_s\twarm_s\tedit_s\tmax_rss_mib\tsuite_full_wall_s\tsuite_full_peak_rss_mib\n"
-)
-
-
-def append_perf_history(stamp, git_sha, env_name, kind, label, scope, files,
-                        cold_s=None, warm_s=None, edit_s=None, max_rss_mib=None,
-                        suite_full_wall_s=None, suite_full_peak_rss_mib=None):
-    """Append one compact summary row to `target/perf-run-history.tsv` (capped at 2000 rows)."""
-    path = target_dir() / "perf-run-history.tsv"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
-        path.write_text(PERF_HISTORY_HEADER)
-    fmt = lambda v, d=2: "" if v is None else f"{v:.{d}f}"
-    clean = lambda s: (s or "").replace("\t", " ").replace("\n", " ")
-    row = "\t".join([
-        stamp, clean(git_sha), clean(env_name), clean(kind), clean(label), clean(scope),
-        str(files), fmt(cold_s), fmt(warm_s), fmt(edit_s), fmt(max_rss_mib, 1),
-        fmt(suite_full_wall_s), fmt(suite_full_peak_rss_mib, 1),
-    ])
-    with path.open("a") as f:
-        f.write(row + "\n")
-    lines = [l for l in path.read_text().splitlines() if l.strip()]
-    if len(lines) > 2000:
-        path.write_text(lines[0] + "\n" + "\n".join(lines[-1999:]) + "\n")
-
-
-def cmd_snapshot(args):
-    heather = find_heather(args)
-    env = environment(args)
-    args.kernel_workers_effective = env["kernel_workers"]
-    if args.no_wait:
-        args.wait_workers = env["kernel_workers"]
-    stamp = now_stamp()
-    snap = {
-        "schema": SCHEMA,
-        "stamp": stamp,
-        "label": args.label or "",
-        "commit": sh("git", "rev-parse", "--short", "HEAD"),
-        "commit_full": sh("git", "rev-parse", "HEAD"),
-        "dirty": bool(sh("git", "status", "--porcelain", "--untracked-files=no")),
-        "env": env,
-        "tests": {} if args.no_tests else suite_timings(),
-        "files": [],
-    }
-    print(f"snapshot {stamp} env={env['source']} host={env['host']} commit={snap['commit']}"
-          f"{' (dirty)' if snap['dirty'] else ''} workers={env['kernel_workers']} load={env['loadavg']}")
-    for lane, t in snap["tests"].items():
-        print(f"  suite {lane}: run {t['run']}, {len(t['targets'])} targets, {t['sum_s']:.0f}s summed")
-    if not args.no_files:
-        corpus = list(CORPUS[args.corpus])
-        for spec in args.file or []:
-            path, _, dirs = spec.partition(":")
-            corpus.append((path, [d for d in dirs.split(",") if d]))
-        if args.only:
-            corpus = [c for c in corpus if any(o in c[0] for o in args.only)]
-        raw_dir = target_dir() / "perf" / stamp.replace(":", "")
-        raw_dir.mkdir(parents=True, exist_ok=True)
-        for file, search in corpus:
-            snap["files"].append(measure_file(args, heather, file, search, raw_dir))
-    SNAPSHOTS.mkdir(parents=True, exist_ok=True)
-    out = SNAPSHOTS / f"{stamp.replace(':', '')}-{env['source']}.json"
-    out.write_text(json.dumps(snap, indent=1) + "\n")
-    print(f"wrote {out.relative_to(ROOT)}")
-    mode_sum = lambda m: (
-        sum(f[m]["wall_s"] for f in snap["files"] if isinstance(f.get(m), dict) and "wall_s" in f[m])
-        if snap["files"] else None
-    )
-    rss_vals = [
-        f[m]["max_rss_mb"]
-        for f in snap["files"]
-        for m in ("cold", "warm", "edit", "wait")
-        if isinstance(f.get(m), dict) and f[m].get("max_rss_mb") is not None
-    ]
-    full_summary = snap["tests"].get("full", {}).get("summary", {})
-    append_perf_history(
-        stamp=stamp,
-        git_sha=snap["commit"],
-        env_name=env["source"],
-        kind="snapshot",
-        label=snap["label"],
-        scope=args.corpus,
-        files=len(snap["files"]),
-        cold_s=mode_sum("cold"),
-        warm_s=mode_sum("warm"),
-        edit_s=mode_sum("edit"),
-        max_rss_mib=max(rss_vals) if rss_vals else None,
-        suite_full_wall_s=full_summary.get("wall_s"),
-        suite_full_peak_rss_mib=full_summary.get("peak_rss_mib"),
-    )
-    args.snapshot = out.name
-    args.against = "prev"
-    args.top = 10
-    cmd_report(args)
-
-
-# ---------------------------------------------------------------- report
-
-def load_all():
-    snaps = []
-    for p in sorted(SNAPSHOTS.glob("*.json")):
-        try:
-            s = json.loads(p.read_text())
-        except json.JSONDecodeError as e:
-            print(f"warning: {p}: {e}", file=sys.stderr)
-            continue
-        s["_path"] = p
-        snaps.append(s)
-    return snaps
-
-
-def pick(snaps, spec):
-    if not snaps:
-        sys.exit("error: no snapshots in perf/snapshots; run `scripts/perf snapshot`")
-    if not spec or spec == "latest":
-        return snaps[-1]
-    for s in reversed(snaps):
-        if spec in s["_path"].name or spec == s["stamp"] or spec == s.get("commit"):
-            return s
-    sys.exit(f"error: no snapshot matches {spec}")
-
-
-def previous(snaps, snap):
-    """The snapshot before `snap` from the same environment: seconds compare
-    only within one environment."""
-    before = [s for s in snaps if s["stamp"] < snap["stamp"] and s["env"]["source"] == snap["env"]["source"]]
-    return before[-1] if before else None
-
-
-def secs(ns):
-    return ns / 1e9
-
-
-def fmt_s(v):
-    return f"{v:7.2f}s"
-
-
-def delta(a, b, is_time):
-    if a is None or b is None or a == 0:
-        return ""
-    d = (b - a) / a * 100
-    # Seconds repeat to a few percent on one box; counts are exact.
-    if is_time and abs(d) < 10:
-        return "   ≈"
-    return f"{d:+5.0f}%"
-
-
-def phase_totals(snap, mode="cold"):
-    """Self-time per phase summed over the corpus' run rows. `other_ns` is
-    the run row's own unattributed remainder."""
-    tot = {}
-    for f in snap["files"]:
-        run = f.get(mode, {}).get("run") or {}
-        for c, v in run.items():
-            if c.endswith("_ns") and c != "total_ns":
-                tot[c] = tot.get(c, 0) + v
-    return dict(sorted(tot.items(), key=lambda kv: -kv[1]))
-
-
-def cmd_report(args):
-    snaps = load_all()
-    snap = pick(snaps, getattr(args, "snapshot", None))
-    against = None
-    if getattr(args, "against", None):
-        against = previous(snaps, snap) if args.against == "prev" else pick(snaps, args.against)
-    e = snap["env"]
-    print(f"== {snap['stamp']}  {e['source']}  {e['host']}  {e['cpu']}  {e['nproc']} cpus  "
-          f"workers {e['kernel_workers']}  commit {snap['commit']}{' (dirty)' if snap['dirty'] else ''}"
-          f"{'  ' + snap['label'] if snap.get('label') else ''}")
-    if against:
-        print(f"   against {against['stamp']}  {against['env']['source']}  commit {against['commit']}")
-    top = args.top
-
-    # --- suite
-    for lane, t in snap.get("tests", {}).items():
-        cpu_sum = t.get("cpu_sum_s")
-        cpu_note = f", {cpu_sum:.0f} CPU-s" if cpu_sum is not None else ""
-        print(f"\n-- suite ({lane} lane, run {t['run']}): {len(t['targets'])} targets, "
-              f"{t['sum_s']:.0f}s summed at width one{cpu_note}")
-        prev = {}
-        if against and lane in against.get("tests", {}):
-            prev = {row[0]: row[1] for row in against["tests"][lane]["targets"]}
-        # Rows are [label, seconds] before 2026-09-17 and [label, seconds, cpu] after.
-        for row in t["targets"][:top]:
-            label, s = row[0], row[1]
-            cpu = row[2] if len(row) > 2 else None
-            cpu_cell = f"{cpu:7.1f} CPU-s" if cpu is not None else " " * 13
-            print(f"   {fmt_s(s)} {delta(prev.get(label), s, True):>6} {cpu_cell}  {label}")
-        rest = t["targets"][top:]
-        if rest:
-            print(f"   {fmt_s(sum(row[1] for row in rest))}                       … {len(rest)} more")
-        if t.get("decls"):
-            dd = t["decls"]
-            print(f"   declarations: {dd['rows']:,} rows in {dd['tests_with_rows']} tests, {dd['total_ns'] / 1e9:.0f}s summed; "
-                  f"heaviest modules (summed over the tests that elaborate them):")
-            for m in dd["modules"][:top]:
-                print(f"   {fmt_s(m['total_ns'] / 1e9)}  {m['tests']:4} tests  gate {m['kernel_gate_ns'] / max(m['total_ns'], 1) * 100:3.0f}%  {m['name']}")
-        if t.get("tests"):
-            n = sum(v[0] for v in t["test_totals"].values())
-            summed = sum(v[1] for v in t["test_totals"].values())
-            print(f"   slowest tests ({n} tests, {summed:.0f}s summed inside their binaries):")
-            for target, test, seconds, _ in t["tests"][:top]:
-                print(f"   {fmt_s(seconds)}  {target}::{test}")
-
-    # --- files
-    if snap["files"]:
-        print(f"\n-- corpus: wall seconds through the release CLI (wait = cold at width {e.get('wait_workers', '?')}; "
-              f"at width {e['kernel_workers']}: cold = empty cache, warm = images replayed, edit = one declaration appended)")
-        print(f"   {'file':34} {'wait':>7} {'cold':>8} {'':>6} {'warm':>8} {'edit':>8} {'':>6} | {'gate%':>5} {'decls':>5} "
-              f"{'misses':>8} {'':>6} {'queries':>10} {'steps':>10} {'rescope':>11} {'rss MB':>7}")
-        prev_files = {f["path"]: f for f in (against or {}).get("files", [])}
-        for f in snap["files"]:
-            c, w, ed = f.get("cold", {}), f.get("warm", {}), f.get("edit", {})
-            pf = prev_files.get(f["path"], {})
-            run = c.get("run", {})
-            q = run.get("conv_shortcut_hits", 0) + run.get("conv_memo_hits", 0) + run.get("conv_misses", 0)
-            prun = pf.get("cold", {}).get("run", {})
-            pq = prun.get("conv_shortcut_hits", 0) + prun.get("conv_memo_hits", 0) + prun.get("conv_misses", 0)
-            gate = run.get("kernel_gate_ns", 0) / max(run.get("total_ns", 1), 1) * 100
-            bad = "".join(f"  {m} EXIT {f[m]['exit']}" for m in ("cold", "warm", "edit") if f.get(m, {}).get("exit", 0) != 0)
-            wait = f.get("wait", {}).get("wall_s")
-            print(f"   {f['path']:34} {wait if wait is not None else float('nan'):7.2f} {c.get('wall_s', 0):8.2f} {delta(pf.get('cold', {}).get('wall_s'), c.get('wall_s'), True):>6} "
-                  f"{w.get('wall_s', 0):8.2f} {ed.get('wall_s', 0):8.2f} {delta(pf.get('edit', {}).get('wall_s'), ed.get('wall_s'), True):>6} | "
-                  f"{gate:5.0f} {c.get('items', {}).get('count', 0):5d} {run.get('conv_misses', 0):8,d} "
-                  f"{delta(prun.get('conv_misses'), run.get('conv_misses'), False):>6} {q:10,d} {run.get('eval_steps', 0):10,d} "
-                  f"{run.get('shift_global_nodes', 0):11,d} {c.get('max_rss_mb', 0):7.0f}{bad}")
-
-        # --- phases
-        tot = phase_totals(snap)
-        total = sum(tot.values()) or 1
-        print("\n-- where cold time goes (self time per phase, summed over the corpus' run rows)")
-        line = []
-        for c, v in tot.items():
-            if v / total < 0.005:
-                break
-            line.append(f"{c[:-3]} {v / total * 100:.0f}%")
-        print("   " + ", ".join(line))
-        # Per file, the phases that do not fit the gate story.
-        print("   per file, the largest non-gate phase:")
-        for f in snap["files"]:
-            run = f.get("cold", {}).get("run") or {}
-            phases = sorted(((c, v) for c, v in run.items() if c.endswith("_ns") and c not in ("total_ns", "kernel_gate_ns")),
-                            key=lambda kv: -kv[1])
-            if phases and run.get("total_ns"):
-                c, v = phases[0]
-                print(f"   {f['path']:34} {c[:-3]:14} {v / run['total_ns'] * 100:4.0f}% of {secs(run['total_ns']):.1f}s")
-
-        # --- concentration and heaviest declarations
-        print("\n-- concentration: how much of a file is its heaviest declaration (cold, item total)")
-        for f in snap["files"]:
-            it = f.get("cold", {}).get("items")
-            if not it or not it["count"]:
-                continue
-            top5 = sum(i["total_ns"] for i in it["top"][:5])
-            print(f"   {f['path']:34} top1 {it['max_total_ns'] / max(it['sum_total_ns'], 1) * 100:3.0f}%  "
-                  f"top5 {top5 / max(it['sum_total_ns'], 1) * 100:3.0f}%  p50 {it['p50_total_ns'] / 1e6:7.1f}ms  "
-                  f"p90 {it['p90_total_ns'] / 1e6:7.1f}ms  max {it['max_total_ns'] / 1e6:8.1f}ms  ({it['count']} items)")
-        # A module in two closures (omega under omega and under calc_parser)
-        # has its items twice; the first, largest reading stands for it.
-        allitems, seen = [], set()
-        for f in snap["files"]:
-            for i in f.get("cold", {}).get("items", {}).get("top", []):
-                allitems.append((f["path"], i))
-        allitems.sort(key=lambda fi: -fi[1]["total_ns"])
-        allitems = [fi for fi in allitems if not (fi[1]["name"] in seen or seen.add(fi[1]["name"]))]
-        print(f"\n-- heaviest declarations across the corpus (cold; ms, gate share, misses, steps, gate µs per step, "
-              f"nodes rescoped by shift_global; one reading per declaration)")
-        for path, i in allitems[:top]:
-            print(f"   {item_line(i)}  {Path(path).stem}: {i['name']}")
-
-        # --- per-step outliers: the family a total-sorted table hides
-        print(f"\n-- per-step outliers: gate µs per evaluator step at least {OUTLIER_FACTOR}× the file's median "
-              f"(what each step touches, not how many; rescope = nodes copied rescoping globals)")
-        found = False
-        for f in snap["files"]:
-            it = f.get("cold", {}).get("items", {})
-            # Snapshots before 2026-09-18 kept no outlier list; fall back to
-            # the top-by-total items, whose median is then a heavy one.
-            rows = [i for i in it.get("outliers", it.get("top", [])) if i.get("eval_steps", 0) >= OUTLIER_MIN_STEPS]
-            if not rows:
-                continue
-            median = it.get("per_step_median_ns") or sorted(i["kernel_gate_ns"] / i["eval_steps"] for i in rows)[len(rows) // 2]
-            for i in sorted(rows, key=lambda i: -i["kernel_gate_ns"] / i["eval_steps"]):
-                if i["kernel_gate_ns"] / i["eval_steps"] < OUTLIER_FACTOR * median:
-                    break
-                found = True
-                print(f"   {item_line(i)}  {Path(f['path']).stem}: {i['name']}   (file median {median / 1e3:.1f} µs/step)")
-        if not found:
-            print("   none among the kept items")
-    print()
-
-
-def item_line(i):
-    """One heaviest-declaration row: total, gate share, the largest
-    elaborator phase, misses, steps, gate µs per step, rescoped nodes. Keys a
-    snapshot predates read as zero."""
-    gate = i["kernel_gate_ns"] / max(i["total_ns"], 1) * 100
-    phases = ("decl_body_ns", "decl_type_ns", "decl_emit_ns", "elab_whnf_ns", "lower_ns")
-    elab_name = max(phases, key=lambda k: i.get(k, 0))
-    elab = i.get(elab_name, 0)
-    steps = i.get("eval_steps", 0)
-    per_step = i["kernel_gate_ns"] / steps / 1e3 if steps else float("nan")
-    return (f"{i['total_ns'] / 1e6:9.1f}ms  gate {gate:3.0f}%  {elab_name[:-3]:9} {elab / max(i['total_ns'], 1) * 100:3.0f}%  "
-            f"misses {i.get('conv_misses', 0):7,d}  steps {steps:10,d}  {per_step:7.1f} µs/step  "
-            f"rescope {i.get('shift_global_nodes', 0):11,d}")
-
-
-def cmd_history(args):
-    """Print recent rows from `target/test-run-history.tsv` and `target/perf-run-history.tsv`."""
-    limit = args.limit
-    test_path = next((d / "test-run-history.tsv" for d in suite_history_dirs()
-                      if (d / "test-run-history.tsv").is_file()), None)
-    print("== test run history ==")
-    if test_path is None:
-        print("  (no target/test-run-history.tsv yet; run scripts/test)")
-    else:
-        lines = [l for l in test_path.read_text().splitlines() if l.strip()]
-        if len(lines) >= 2:
-            cols = lines[0].split("\t")
-            rows = []
-            for line in lines[1:]:
-                cells = line.split("\t")
-                row = {cols[i]: (cells[i] if i < len(cells) else "") for i in range(len(cols))}
-                if args.lane and row.get("lane") != args.lane:
-                    continue
-                rows.append(row)
-            print(f"  {'run':20} {'sha':9} {'lane':5} {'wall':>7} {'cpu+d':>7} {'rss':>8} {'daemon':>8} {'avail':>8} {'jobs':>4} {'pass/fail':>10}")
-            for r in rows[-limit:]:
-                wall = f"{float(r['wall_s']):.1f}s" if r.get("wall_s") else "-"
-                cpu_tot = (float(r["cpu_s"]) if r.get("cpu_s") else 0.0) + (float(r["daemon_cpu_s"]) if r.get("daemon_cpu_s") else 0.0)
-                cpu_str = f"{cpu_tot:.0f}s" if r.get("cpu_s") else "-"
-                rss = f"{float(r['peak_rss_mib']) / 1024:.2f}G" if r.get("peak_rss_mib") else "-"
-                drss = f"{float(r['daemon_peak_rss_mib']) / 1024:.2f}G" if r.get("daemon_peak_rss_mib") else "-"
-                avail = f"{float(r['min_avail_mib']) / 1024:.1f}G" if r.get("min_avail_mib") else "-"
-                pf = f"{r.get('passed', '?')}/{r.get('failed', '?')}"
-                if r.get("outcome") == "incomplete":
-                    pf += " INCOMPLETE"
-                print(f"  {r.get('run', '')[:19]:20} {r.get('git_sha', ''):9} {r.get('lane', ''):5} {wall:>7} {cpu_str:>7} {rss:>8} {drss:>8} {avail:>8} {r.get('jobs', ''):>4} {pf:>10}")
-    perf_path = target_dir() / "perf-run-history.tsv"
-    print("\n== perf run history ==")
-    if not perf_path.is_file():
-        print("  (no target/perf-run-history.tsv yet; run scripts/perf snapshot or ab)")
-    else:
-        lines = [l for l in perf_path.read_text().splitlines() if l.strip()]
-        if len(lines) >= 2:
-            cols = lines[0].split("\t")
-            rows = [{cols[i]: (c[i] if i < len(c) else "") for i in range(len(cols))}
-                    for c in (l.split("\t") for l in lines[1:])]
-            print(f"  {'run':20} {'sha':9} {'kind':8} {'scope':12} {'cold':>7} {'warm':>7} {'rss':>8}  label")
-            for r in rows[-limit:]:
-                cold = f"{float(r['cold_s']):.1f}s" if r.get("cold_s") else "-"
-                warm = f"{float(r['warm_s']):.1f}s" if r.get("warm_s") else "-"
-                rss = f"{float(r['max_rss_mib']):.0f}M" if r.get("max_rss_mib") else "-"
-                print(f"  {r.get('run', '')[:19]:20} {r.get('git_sha', ''):9} {r.get('kind', ''):8} {r.get('scope', '')[:12]:12} {cold:>7} {warm:>7} {rss:>8}  {r.get('label', '')}")
-
-
-def cmd_list(args):
-    for s in load_all():
-        e = s["env"]
-        files = ", ".join(Path(f["path"]).stem for f in s["files"])
-        lanes = "/".join(s.get("tests", {}).keys()) or "-"
-        print(f"{s['stamp']}  {e['source']:8} {s['commit']:8} {'dirty' if s['dirty'] else '     '}  "
-              f"suite {lanes:9} files {len(s['files']):2d}  {files[:60]}{'  ' + s['label'] if s.get('label') else ''}")
-
-
-MODES = ("wait", "cold", "warm", "edit")
-
-
-def checkout_roots():
-    """This checkout first, then every other worktree of the repository."""
-    roots = [ROOT]
-    for line in sh("git", "worktree", "list", "--porcelain").splitlines():
-        if line.startswith("worktree "):
-            r = Path(line[len("worktree "):])
-            if r not in roots:
-                roots.append(r)
-    return roots
-
-
-def raw_table(rel, roots=None):
-    """A snapshot's raw `--timings` table, if it is still on disk. The raw
-    tables are not committed (`target/perf/<stamp>/`) and the path is recorded
-    relative to the checkout that took the snapshot, so it is looked for under
-    every worktree; an old one, or one from a removed worktree, finds nothing."""
-    if not rel:
-        return None
-    p = Path(rel)
-    cands = [p] if p.is_absolute() else [r / p for r in (roots or checkout_roots())]
-    return next((c for c in cands if c.suffix == ".tsv" and c.is_file()), None)
-
-
-def cmd_serve(args):
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    from urllib.parse import parse_qs, urlsplit
-
-    def payload():
-        snaps, roots = load_all(), checkout_roots()
-        for s in snaps:
-            s["_path"] = s["_path"].name
-            for f in s.get("files", []):
-                for m in MODES:
-                    if isinstance(f.get(m), dict):
-                        f[m]["raw_ok"] = raw_table(f[m].get("raw"), roots) is not None
-        return json.dumps(snaps).encode()
-
-    def raw(query):
-        # Looked up by (snapshot, file, mode), never by a path the request names.
-        q = {k: v[0] for k, v in parse_qs(query).items()}
-        snap = next((s for s in load_all() if s["_path"].name == q.get("snap")), None)
-        f = next((f for f in (snap or {}).get("files", []) if f["path"] == q.get("file")), None)
-        mode = (f or {}).get(q.get("mode")) if q.get("mode") in MODES else None
-        path = raw_table(mode.get("raw")) if isinstance(mode, dict) else None
-        return path.read_bytes() if path else None
-
-    class Handler(BaseHTTPRequestHandler):
-        def send(self, body, ctype):
-            self.send_response(200)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
-
-        def do_GET(self):
-            url = urlsplit(self.path)
-            path = url.path
-            if path in ("/", "/index.html"):
-                self.send(WEB.read_bytes(), "text/html; charset=utf-8")
-            elif path == "/api/snapshots":
-                self.send(payload(), "application/json")
-            elif path == "/api/raw":
-                body = raw(url.query)
-                if body is None:
-                    self.send_error(404, "raw table not on disk")
-                else:
-                    self.send(body, "text/tab-separated-values; charset=utf-8")
-            else:
-                self.send_error(404)
-
-        def log_message(self, *_):
-            pass
-
-    server = ThreadingHTTPServer((args.host, args.port), Handler)
-    url = f"http://{args.host}:{server.server_address[1]}/"
-    print(f"serving the perf dashboard at {url} (read-only; Ctrl-C to stop)", flush=True)
-    if args.open:
-        import webbrowser
-        webbrowser.open(url)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-
-
-# ---------------------------------------------------------------- A/B
-
-# Where built binaries and their before-trees are parked. A binary is *copied*
-# here the moment it is built: `cargo build` writes one path, and an A/B run
-# builds twice, so measuring `target/release/heather` directly would measure
-# the second build twice over.
-AB_DIR = "perf-ab"
-# The file an A/B run probes to read a binary's `--timings` header. Small
-# enough that two runs of it cost nothing, real enough to produce every
-# column.
-AB_PROBE_FILE = "lib/std/num/nat.hthr"
-
-
-def sha256_file(path: Path):
-    import hashlib
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def run_or_die(cmd, cwd, what, env=None):
-    p = subprocess.run(cmd, cwd=cwd, text=True, capture_output=True,
-                       env={**os.environ, **(env or {})})
-    if p.returncode != 0:
-        tail = "\n".join((p.stdout + p.stderr).splitlines()[-15:])
-        sys.exit(f"error: {what} failed ({' '.join(map(str, cmd))}):\n{tail}")
-    return p.stdout
-
-
-def build_binary(tree: Path, target: Path, label: str, touch: bool):
-    """One release build of `tree` into `target`, parked under AB_DIR as
-    `heather-<label>`.
-
-    `touch` exists for the furnace: a checkout there is an rsync of the
-    working tree, so source mtimes are the *local* ones, and `target/` lives
-    on a volume that survives instances. Against a newer target dir cargo
-    judges a reverted tree fresh and hands back the binary it already had —
-    two builds across a revert then produce byte-identical binaries and an
-    A/B that compares one binary with itself. The caller does not get to
-    forget this: `cmd_ab` compares the two hashes and refuses if they match.
-    """
-    if touch:
-        for p in (tree / "crates").rglob("*.rs"):
-            p.touch()
-    print(f"  building {label} in {tree} (target {target}) …", end="", flush=True)
-    t0 = time.perf_counter()
-    run_or_die(["cargo", "build", "--release", "-p", "heather-cli", "--bin", "heather"],
-               cwd=tree, what=f"the {label} build", env={"CARGO_TARGET_DIR": str(target)})
-    built = target / "release" / "heather"
-    if not built.is_file():
-        sys.exit(f"error: the {label} build left no binary at {built}")
-    parked = target_dir() / AB_DIR / f"heather-{label}"
-    parked.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(built, parked)
-    print(f" {time.perf_counter() - t0:.0f}s", flush=True)
-    return parked
-
-
-def before_tree_from_base(base: str):
-    """A git worktree at `base`, reused across runs and keyed by its commit so
-    the expensive cold build is paid once. Needs `.git`, which a furnace
-    checkout does not have — use `--patch` there."""
-    if not sh("git", "rev-parse", "--git-dir"):
-        sys.exit("error: --base needs a git checkout; on a furnace box (a plain copy, no .git) "
-                 "use --patch with a diff of the change instead")
-    sha = sh("git", "rev-parse", base)
-    if not sha:
-        sys.exit(f"error: --base {base} does not resolve to a commit")
-    root = target_dir() / AB_DIR / sha[:12]
-    tree = root / "tree"
-    if not (tree / "Cargo.toml").is_file():
-        shutil.rmtree(tree, ignore_errors=True)
-        tree.parent.mkdir(parents=True, exist_ok=True)
-        print(f"  checking out {base} ({sha[:12]}) at {tree}")
-        run_or_die(["git", "worktree", "add", "--detach", str(tree), sha], cwd=ROOT,
-                   what="git worktree add")
-    return tree, root / "target", sha[:12]
-
-
-class ReversePatch:
-    """The before tree as *this* tree with the change taken out, for boxes
-    without git. Restores on the way out and verifies it did: every file the
-    patch touches is hashed before and re-hashed after, because a half-applied
-    restore leaves the working tree silently wrong and nothing else here would
-    notice."""
-
-    def __init__(self, patch: Path):
-        self.patch = patch
-        self.files = []
-        for line in patch.read_text(errors="replace").splitlines():
-            if line.startswith("+++ b/"):
-                self.files.append(line[6:].split("\t")[0])
-        self.before = {f: self._hash(f) for f in self.files}
-
-    def _hash(self, rel):
-        p = ROOT / rel
-        return sha256_file(p) if p.is_file() else None
-
-    def _patch(self, reverse):
-        cmd = ["patch", "-p1", "--batch", "--forward"] + (["-R"] if reverse else [])
-        p = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True,
-                           input=self.patch.read_text(errors="replace"))
-        if p.returncode != 0:
-            # `--forward` *skips* a hunk that looks already-applied (or, under
-            # `-R`, already-reversed) and still exits nonzero, so a patch whose
-            # change is simply not in this tree fails exactly like a conflict
-            # does. Worth naming: it is the likeliest cause on the reverse pass,
-            # and it means nothing was touched rather than half of it.
-            hint = ("\n  on the reverse pass this is most often a change that is not in this tree "
-                    "at all — `patch` skips a hunk it reads as already-reversed and exits nonzero "
-                    "just as it does for a conflict, so check whether the diff is against the tree "
-                    "you think" if reverse else "")
-            sys.exit(f"error: `{' '.join(cmd)}` failed; the working tree may be half-patched — "
-                     f"check `git status` before doing anything else:{hint}\n{p.stdout}{p.stderr}")
-
-    def __enter__(self):
-        print(f"  reverting {len(self.files)} file(s) with {self.patch.name}")
-        self._patch(reverse=True)
-        return ROOT
-
-    def reverted_hashes(self):
-        """The patch-touched files as they are with the change taken *out*.
-
-        The source-patch mode's provenance check needs these: its assertion is
-        "the two source trees differ", the mirror of the binary mode's "the two
-        binaries differ", and there is no hash of the reverted tree until the
-        tree has been reverted once.
-        """
-        with self:
-            return {f: self._hash(f) for f in self.files}
-
-    def __exit__(self, *_):
-        self._patch(reverse=False)
-        bad = [f for f in self.files if self._hash(f) != self.before[f]]
-        if bad:
-            sys.exit("error: restoring the working tree did not reproduce it; these files differ "
-                     "from how this run found them: " + ", ".join(bad))
-        print(f"  working tree restored and verified ({len(self.files)} file(s))")
+def counts_instructions():
+    if not shutil.which("perf"):
         return False
+    probe = subprocess.run(["perf", "stat", "-x,", "-e", "instructions:u", "true"], capture_output=True, text=True)
+    return probe.returncode == 0 and re.match(r"\d+,", probe.stderr or "") is not None
 
 
-def source_patch_setup(args):
-    """The provenance check, inverted, for a change to `lib/` or a showcase.
-
-    A binary A/B asserts that the two binaries differ over one source tree.
-    A *source* round is the other way round — one binary over two source trees
-    — and the assertion has to be inverted with it, or the mode silently
-    measures one tree against itself, which is the exact failure the binary
-    mode's hash check exists to catch.
-
-    Two refusals, both mirrors of that check:
-
-    - a patch that names no files, or whose reversal leaves every file it names
-      byte-identical: the two source trees are the same one;
-    - a patch that touches code the **binary** is built from, which breaks the
-      mode's premise that the binary is fixed. That case is what `--patch` is
-      for, and it rebuilds the before side.
-    """
-    if args.marker:
-        sys.exit("error: --marker asserts a `--timings` column the *after binary* adds, and "
-                 "--source-patch measures one binary on both sides; drop it")
-    picked = [f for f, v in (("--patch", args.patch), ("--before", args.before),
-                             ("--after", args.after)) if v]
-    if picked or args.base != "HEAD":
-        sys.exit("error: --source-patch is the one-binary mode; "
-                 + ", ".join(picked + (["--base"] if args.base != "HEAD" else []))
-                 + " selects binaries and cannot be combined with it. Use --heather to skip the build.")
-    patch = Path(args.source_patch)
-    if not patch.is_file():
-        sys.exit(f"error: no patch at {patch}")
-    rp = ReversePatch(patch)
-    if not rp.files:
-        sys.exit(f"error: {patch.name} names no files (no `+++ b/` lines), so there is nothing to "
-                 f"reverse. A `git diff` of the change is what this wants.")
-    built = [f for f in rp.files if f.startswith("crates/") or f.startswith("Cargo.")]
-    if built:
-        sys.exit("error: --source-patch holds the binary fixed, but this patch changes code the binary "
-                 "is built from: " + ", ".join(built[:5]) +
-                 ". Use --patch (or --base), which rebuilds the before side, for a compiler change.")
-    reverted = rp.reverted_hashes()
-    moved = [f for f in rp.files if reverted[f] != rp.before[f]]
-    if not moved:
-        sys.exit(f"error: reversing {patch.name} leaves every file it names byte-identical, so this "
-                 f"would compare one source tree with itself. The patch is probably already reversed "
-                 f"in this tree, or is a diff against something else.")
-    return rp, moved
+COUNTING = None
 
 
-def side(source, which):
-    """The context a sample runs in: for `--source-patch`, the `before` side is
-    measured with the change reversed and the `after` side as the tree stands.
-    Re-entered per sample so the two sides stay *interleaved* — the property
-    the whole harness is built around — rather than measured in two blocks."""
-    return source if (source is not None and which == "before") else nullcontext()
+def run(command, cpus=None, check=True):
+    """Run a command alone. Returns its costs, and what it printed."""
+    global COUNTING
+    if COUNTING is None:
+        COUNTING = counts_instructions()
+    command = [str(c) for c in command]
+    with tempfile.NamedTemporaryFile("r", suffix=".perf") as counted:
+        full = command
+        if COUNTING:
+            full = ["perf", "stat", "-x,", "-e", "instructions:u", "-o", counted.name, "--", *full]
+        if cpus:
+            full = ["taskset", "-c", cpus, *full]
+        # The same cap as scripts/capped, since a runaway check can take everything.
+        full = ["bash", "-c", f'ulimit -v {MEMORY >> 10}; ulimit -t 3600; ulimit -c 0; exec "$@"', "-", *full]
+        start = time.perf_counter()
+        process = subprocess.Popen(full, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        output = process.stdout.read()
+        _, status, usage = os.wait4(process.pid, 0)
+        wall = time.perf_counter() - start
+        process.returncode = os.waitstatus_to_exitcode(status)
+        if check and process.returncode:
+            sys.exit(f"{' '.join(command)}\nfailed:\n{output[-3000:]}")
+        found = re.search(r"^(\d+),", counted.read(), re.M) if COUNTING else None
+    return {
+        "wall": wall,
+        "cpu": usage.ru_utime + usage.ru_stime,
+        "peak": usage.ru_maxrss * 1024,
+        "instructions": int(found[1]) if found else None,
+    }, output
 
 
-def timing_columns(args, heather: Path, raw_dir: Path, label: str, root: Path = ROOT):
-    """A binary's `--timings` header, as a behavioural fingerprint.
+def best(runs):
+    """The least disturbed of several runs, by each cost."""
+    return {k: min((r[k] for r in runs), default=None) if all(r[k] is not None for r in runs) else None for k in runs[0]}
 
-    Hashes say two binaries differ; they do not say *which* is which. A round
-    that adds a counter can be identified by the column it emits, and that
-    check costs one run of the smallest corpus file.
-    """
-    tsv = raw_dir / f"probe-{label}.tsv"
-    cache = Path(tempfile.mkdtemp(prefix=f"heather-ab-probe-{label}-"))
+
+def summary(path):
+    """What the page needs of a profile."""
+    jobs = json.loads(path.read_text())["jobs"]
+    phases = collections.defaultdict(lambda: [0, 0, 0])
+    modules, helped, declarations = [], [], []
+    for job in jobs:
+        own = collections.Counter()
+        for name, detail, count, mine, total in job["phases"]:
+            if job["kind"] == "main" and name == "build":
+                continue  # waits for the others
+            if name.startswith("wait"):
+                own[name] += mine
+                continue
+            row = phases[(job["kind"] == "main", name, detail)]
+            for i, x in enumerate((count, mine, total)):
+                row[i] += x
+            own[name] += mine
+        if job["kind"] == "module":
+            modules.append([job["name"], job["start"], job["end"], dict(own)])
+        # Other threads can help with a module. They take most of it as stated.
+        if job["kind"] == "proofs":
+            helped.append([job["name"], job["start"], job["end"], dict(own)])
+        if job["kind"] in ("module", "proofs"):
+            declarations += [[time, kernel, job["name"], name] for name, time, kernel in job["declarations"]]
+    main = next(j for j in jobs if j["kind"] == "main")
+    at, alone = main["start"], []
+    declarations.sort(reverse=True)
+    return {
+        "phases": [[alone_, name, detail, *row] for (alone_, name, detail), row in phases.items()],
+        "modules": modules,
+        "helped": helped,
+        "parsing": [[j["start"], j["end"]] for j in jobs if j["kind"] == "parse"],
+        "end": max(j["end"] for j in jobs),
+        "declarations": declarations[:150],
+        "declared": len(declarations),
+        "half": halfway([d[0] for d in declarations]),
+    }
+
+
+def halfway(times):
+    """How many of the slowest declarations take half of the time."""
+    left = sum(times) / 2
+    for i, t in enumerate(times):
+        left -= t
+        if left <= 0:
+            return i + 1
+    return 0
+
+
+def size(paths):
+    texts = [p.read_bytes() for p in paths]
+    return {"files": len(texts), "lines": sum(t.count(b"\n") for t in texts), "bytes": sum(map(len, texts))}
+
+
+def say(message):
+    print(f"[{time.strftime('%H:%M:%S')}] {message}", flush=True)
+
+
+def measure_part(name, work, heather, quick):
+    """Cold, warm and edited checks of one directory of the library."""
+    where = work / "lib" / name
+    root = where if name in ALONE else work / "lib"
+    cache = work / f"cache-{name}"
+    profile = work / "profile.json"
+
+    def check(*more, **options):
+        return run([heather, "check", "--root", root, "--cache", cache, "--json", *more, where], **options)[0]
+
+    part = {"what": PARTS[name], **size(sorted(where.rglob("*.hthr")))}
+    say(f"{name}: cold")
+    part["cold"] = check("--profile", profile)
+    part["cold profile"] = summary(profile)
+    say(f"{name}: warm and edits")
+    runs = [check("--profile", profile) for _ in range(3)]
+    part["warm"], part["warm profile"] = best(runs), summary(profile)
+
+    def edited(file, text, times=2):
+        path, runs = work / "lib" / file, []
+        before = path.read_text()
+        for i in range(times):
+            path.write_text(before + text.format(i))
+            runs.append(check())
+        path.write_text(before)
+        return best(runs)
+
+    if name == "std":
+        part["edit a comment"] = edited(CORE, "// Edited {}.\n")
+        part["edit a leaf"] = edited(LEAF, "fn edited_{}(x: Nat) → Nat {{ x }}\n")
+        part["edit the core"] = edited(CORE, "theorem edited_{}(x: Nat): x == x {{ Refl() }}\n", 1)
+        if not quick:
+            say(f"{name}: cold on one core")
+            shutil.rmtree(cache)
+            part["one core"] = check(cpus="2")
+    return part
+
+
+def commands(work, heather):
+    """Everything else that people wait for."""
+    say("other commands")
+    one = work / "one.hthr"
+    one.write_text("theorem same(x: Nat): x == x { Refl() }\n")
+    wire = work / "one.k1"
+    lib = work / "lib"
+    first = ROOT / "examples" / "first-steps"
+    rows = [
+        ("one theorem, no imports", ["check", one]),
+        ("the first example, no cache", ["check", "--root", lib, first / "sums.hthr"]),
+        ("format all of the library", ["fmt", "--check", "--quiet", lib]),
+        ("write the derivative rules as declarations", ["wire", "--root", lib, lib / LEAF, "-o", wire]),
+        ("replay them in the fast kernel", ["replay", wire, "--arena"]),
+        ("replay them in the small kernel", ["replay", wire, "--partial"]),
+    ]
+    found = {}
+    for what, arguments in rows:
+        # The formatter's exit status says whether anything would change.
+        found[what] = best([run([heather, *arguments], check=arguments[0] != "fmt")[0] for _ in range(3)])
+    return found
+
+
+def busy_threads():
+    """How many threads are at work now. The load average still counts what ended minutes ago."""
+    def ticks():
+        times = [int(x) for x in Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:9]]
+        return times[3] + times[4], sum(times)
     try:
-        run_check(args, heather, AB_PROBE_FILE, [], cache, tsv, 1, root)
-    finally:
-        shutil.rmtree(cache, ignore_errors=True)
-    if not tsv.is_file():
-        return []
-    return tsv.read_text().splitlines()[0].split("\t")
+        (idle, total) = ticks()
+        time.sleep(1)
+        (idle, total) = (ticks()[0] - idle, ticks()[1] - total)
+        return round(os.cpu_count() * (1 - idle / total), 1)
+    except (OSError, ValueError, IndexError):
+        return round(os.getloadavg()[0], 1)
 
 
-def ab_sample(args, heather, file, search, raw_dir, label, i, root: Path = ROOT):
-    """One cold check: a fresh cache dir, so the run elaborates and gates
-    everything rather than replaying somebody's images. `--mode bare` is the
-    command with no cache at all, which is what a plain `heather check`
-    runs: the scratch directory is made and never named to it."""
-    scratch = Path(tempfile.mkdtemp(prefix=f"heather-ab-{label}-"))
-    cache = None if args.mode == "bare" else scratch
-    tsv = raw_dir / f"{Path(file).stem}-{label}-{i}.tsv"
-    try:
-        if args.mode in ("warm", "edit"):
-            # warm/edit need a seeded cache: one throwaway run first.
-            run_check(args, heather, file, search, cache, raw_dir / f"seed-{label}-{i}.tsv", args.workers, root)
-        path = root / file
-        original = path.read_bytes()
-        try:
-            if args.mode == "edit":
-                path.write_bytes(original + EDIT_PROBE.encode())
-            out = run_check(args, heather, file, search, cache, tsv, args.workers, root)
-        finally:
-            path.write_bytes(original)
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
-    if out["exit"] != 0:
-        sys.exit(f"error: the {label} binary failed on {file}: {out['summary']}\n"
-                 + "\n".join(out.get("output_tail", [])))
-    out["columns"] = Timings(tsv).columns if tsv.is_file() else []
+def machine():
+    model = next((l.split(":")[1].strip() for l in Path("/proc/cpuinfo").read_text().splitlines() if l.startswith("model name")), "?") \
+        if Path("/proc/cpuinfo").exists() else platform.processor()
+    return {"cpu": model, "threads": os.cpu_count(), "load": busy_threads()}
+
+
+def values(record):
+    """The main numbers of a run, by name. These go into the history."""
+    out = {}
+    for name, part in record["parts"].items():
+        for mode in ("cold", "one core", "warm", "edit a comment", "edit a leaf", "edit the core"):
+            if mode in part:
+                out[f"{name}, {mode}"] = {k: v if v is None else round(v, 3) for k, v in part[mode].items()}
+    for what, cost in record["commands"].items():
+        out[what] = {k: v if v is None else round(v, 4) for k, v in cost.items()}
     return out
 
 
-def med(xs):
-    xs = sorted(xs)
-    return xs[len(xs) // 2] if xs else 0
-
-
-# An item has to be worth this much before an A/B ranks it: a 0.4 ms
-# declaration separates cleanly on two samples through scheduling alone, and a
-# table of ±30 % on sub-millisecond items buries the one row that matters.
-AB_ITEM_FLOOR_NS = 5_000_000
-# A delta below this is reported as no change however cleanly the samples
-# separate — disjointness answers "did it move", not "does it matter".
-AB_EPSILON_PCT = 1.0
-
-
-def spread_verdict(a, b):
-    """Whether the samples actually separate. A median delta smaller than the
-    per-sample spread is not a result, and saying so is the whole point of
-    running more than one sample: a desktop under load once read a −8.9 %
-    kernel-gate win as −2.9 % and invented a +35 % per-item regression that a
-    quiet box puts at −1.3 % (issues/signature-rescope-multiplicity.md)."""
-    if len(a) < 2 or len(b) < 2:
-        return "one sample"
-    ma, mb = med(a), med(b)
-    if ma and abs((mb - ma) / ma * 100) < AB_EPSILON_PCT:
-        return "no change"
-    if max(b) < min(a) or max(a) < min(b):
-        return "disjoint"
-    return "OVERLAPPING"
-
-
-def fmt_count(v):
-    return f"{v:,}" if isinstance(v, int) else str(v)
-
-
-def pct(a, b):
-    return f"{(b - a) / a * 100:+.1f}%" if a else ("new" if b else "—")
-
-
-def module_samples(args, before, after):
-    """Interleave complete edit sequences. Each side seeds its own stores."""
-    bench = runpy.run_path(str(ROOT / "scripts/bench-modules"))
-    cases = {}
-    # Real closures can take minutes to seed. Keep the default synthetic.
-    real = [name for name in bench["REAL"] if name in (args.only or ())]
-    if real and (args.module_size or args.history):
-        sys.exit("--module-size and --history apply only to synthetic graphs")
-    for graph in ("direct", "cycle", *real):
-        if args.only and not any(o in graph for o in args.only):
-            continue
-        sizes = (args.module_size,) if args.module_size else bench["SIZES"]
-        for size in (None,) if graph in real else sizes:
-            case = graph if size is None else f"{graph}/{size}"
-            print(f"   sampling {case}", flush=True)
-            for _ in range(args.samples):
-                for side, binary in (("before", before), ("after", after)):
-                    if size is None:
-                        raw = target_dir() / AB_DIR / "raw" / side if args.samples == 1 else None
-                        sequence = bench["real_sample"](binary.resolve(), graph, instructions=args.instructions,
-                                                       timings_dir=raw)
-                    else:
-                        sequence = bench["sample"](binary.resolve(), graph == "cycle", size,
-                                                   instructions=args.instructions, history=args.history)
-                    for stage, (counts, total, phases) in sequence:
-                        name = f"{case}/{stage}"
-                        runs = cases.setdefault(name, {"before": [], "after": []})
-                        if runs[side] and runs[side][0]["counts"] != counts:
-                            sys.exit(f"unstable module counters for {name} ({side})")
-                        runs[side].append(dict(counts=counts, total=total, **phases))
-    if not cases:
-        graphs = ", ".join(("direct", "cycle", *bench["REAL"]))
-        sys.exit(f"choose a module graph with --only ({graphs})")
-    return cases
-
-
-def report_module_samples(cases):
-    print("\n   median milliseconds, before → after (overlapping samples are inconclusive)")
-    print(f"   {'case':21} {'decoded':>11} {'module KiB':>15}   {'load':>15} {'spread':>12}   "
-          f"{'store':>15} {'spread':>12}   {'total':>19} {'spread':>12}")
-    for name, runs in cases.items():
-        b, a = (runs[side][0]["counts"] for side in ("before", "after"))
-
-        def times(key, width):
-            x, y = ([r[key] for r in runs[side]] for side in ("before", "after"))
-            pair = f"{med(x):{width}.3f}→{med(y):{width}.3f}"
-            return f"{pair} {spread_verdict(x, y):>12}"
-
-        kib = "→".join(f"{c['module_bytes'] / 1024:7.1f}" for c in (b, a))
-        print(f"   {name:21} {b['decoded']:5}→{a['decoded']:5} {kib}   "
-              f"{times('load', 7)}   {times('store', 7)}   {times('total', 9)}")
-        if "retry" in runs["before"][0]:
-            print(f"     suspended attempts (ms) {times('retry', 9)}")
-        if "instructions" in runs["before"][0]:
-            x, y = ([r["instructions"] for r in runs[side]] for side in ("before", "after"))
-            print(f"     user instructions {med(x)/1e6:.2f}M → {med(y)/1e6:.2f}M "
-                  f"({pct(med(x), med(y))}, {spread_verdict(x, y)})")
-        if "module_written" in b and (
-            b["module_written"] != a["module_written"] or b["bundle_written"] != a["bundle_written"]
-        ):
-            def written(c):
-                mod, scc = c["module_written"], c["bundle_written"]
-                return f"{mod/1024:.1f} module + {scc/1024:.1f} bundle = {(mod+scc)/1024:.1f} KiB"
-            print(f"     published {written(b)} → {written(a)}")
-        for k in sorted(set(a) | set(b)):
-            if k not in ("decoded", "module_bytes", "module_written", "bundle_written") and a.get(k) != b.get(k):
-                print(f"     {k} {b.get(k)} → {a.get(k)}")
-
-
-def cmd_ab(args):
-    args.workers = args.kernel_workers
-    args.source_mode = False
-    if args.replay:
-        path = Path(args.replay) if args.replay != "last" else target_dir() / AB_DIR / "last.json"
-        if not path.is_file():
-            sys.exit(f"error: no A/B record at {path}; run `scripts/perf ab` first")
-        rec = json.loads(path.read_text())
-        args.source_mode = rec.get("source", False)
-        print(f"\n== A/B (replayed from {path}): {rec['label']} ==")
-        for line in rec["header"]:
-            print(line)
-        if "modules" in rec:
-            return report_module_samples(rec["modules"])
-        for file, runs in rec["files"]:
-            print(f"\n-- {file} (replayed; no re-measurement) --")
-            args.samples = len(runs["before"])
-            report_ab(args, runs)
-        return
-    if (args.instructions or args.history) and args.mode != "modules":
-        sys.exit("--instructions and --history require --mode modules")
-    if args.module_size is not None and (args.mode != "modules" or args.module_size < 2):
-        sys.exit("--module-size requires --mode modules and a size of at least 2")
-    if args.mode == "modules" and (
-        args.samples < 1 or args.workers != 1 or args.source_patch or args.whole_tree or args.file
-    ):
-        sys.exit("module comparisons use generated inputs, width one and at least one sample")
-    raw_dir = target_dir() / AB_DIR / "raw"
-    shutil.rmtree(raw_dir, ignore_errors=True)
-    raw_dir.mkdir(parents=True, exist_ok=True)
-
-    # --- what is held fixed and what varies: two binaries over one source
-    # tree, or (--source-patch) one binary over two source trees
-    provenance = {}
-    source = None
-    roots = {"before": ROOT, "after": ROOT}
-    if args.whole_tree and (args.source_patch or args.patch or args.before or args.after or args.base == "HEAD"):
-        sys.exit("error: --whole-tree runs the before binary over its own commit's sources, so it needs "
-                 "--base COMMIT and none of --patch, --source-patch, --before or --after")
-    if args.source_patch:
-        source, moved_files = source_patch_setup(args)
-        args.source_mode = True
-        before_bin = after_bin = (Path(args.heather) if args.heather
-                                  else build_binary(ROOT, target_dir(), "fixed", args.touch))
-        provenance["before"] = f"this tree with {source.patch.name} reversed"
-        provenance["after"] = "this working tree"
-    elif args.before and args.after:
-        before_bin, after_bin = Path(args.before), Path(args.after)
-        provenance["before"] = f"given: {before_bin}"
-        provenance["after"] = f"given: {after_bin}"
-    else:
-        after_bin = build_binary(ROOT, target_dir(), "after", args.touch)
-        provenance["after"] = f"this working tree ({sh('git', 'rev-parse', '--short', 'HEAD') or '?'}"\
-                              f"{'+dirty' if sh('git', 'status', '--porcelain', '--untracked-files=no') else ''})"
-        if args.patch:
-            with ReversePatch(Path(args.patch)):
-                before_bin = build_binary(ROOT, target_dir(), "before", True)
-            provenance["before"] = f"this tree with {Path(args.patch).name} reversed"
-        else:
-            tree, target, sha = before_tree_from_base(args.base)
-            before_bin = build_binary(tree, target, "before", args.touch)
-            provenance["before"] = f"worktree at {args.base} ({sha})"
-            if args.whole_tree:
-                roots["before"] = tree
-                provenance["before"] += ", over its own sources"
-
-    hb, ha = sha256_file(before_bin), sha256_file(after_bin)
-    e = environment(args)
-    label = args.label or (f"{source.patch.name} (source) → working tree" if source else
-                           f"{Path(args.patch).name if args.patch else args.base} → working tree")
-    header = []
-
-    def say(line):
-        header.append(line)
-        print(line, flush=True)
-
-    print(f"\n== A/B: {label} ==")
-    say(f"   before  {hb[:12]}  {provenance['before']}")
-    say(f"   after   {ha[:12]}  {provenance['after']}")
-    if source:
-        # The provenance assertion, mirrored: here the binary is *supposed* to
-        # be the same on both sides, and it is the two source trees that have
-        # to differ. `source_patch_setup` has already refused a patch that
-        # leaves every file it names byte-identical, and one that touches code
-        # the binary is built from.
-        say(f"   provenance: one binary ({'given: ' + args.heather if args.heather else 'built from '
-            'this working tree'}), {len(moved_files)} source file(s) differ between the sides "
-            f"({', '.join(moved_files[:4])}{', …' if len(moved_files) > 4 else ''})")
-    else:
-        if hb == ha:
-            sys.exit("error: the two binaries are byte-identical, so this would compare one binary with "
-                     "itself. Either the change does not affect the built code, or a build was skipped as "
-                     "fresh — pass --touch (and see `build_binary` on why a furnace checkout needs it). "
-                     "For a change to `lib/` or a showcase, which is one binary over two source trees, "
-                     "use --source-patch.")
-
-        cols_b = timing_columns(args, before_bin, raw_dir, "before", roots["before"])
-        cols_a = timing_columns(args, after_bin, raw_dir, "after")
-        gained, lost = [c for c in cols_a if c not in cols_b], [c for c in cols_b if c not in cols_a]
-        fingerprint = "identical `--timings` columns"
-        if gained or lost:
-            fingerprint = ("after adds " + ", ".join(gained) if gained else "") + \
-                          ("; " if gained and lost else "") + \
-                          ("after drops " + ", ".join(lost) if lost else "")
-        say(f"   provenance: binaries differ, {fingerprint}")
-        if args.marker:
-            if args.marker not in cols_a or args.marker in cols_b:
-                sys.exit(f"error: --marker {args.marker} should appear in the after binary's --timings "
-                         f"header and not the before one; got after={args.marker in cols_a} "
-                         f"before={args.marker in cols_b}. The binaries are not the trees you think.")
-            say(f"   marker {args.marker}: in after only, as asserted")
-    load = e["loadavg"][0] if e["loadavg"] else 0.0
-    say(f"   {e['source']} {e['host']} {e['cpu']} {e['nproc']} cpus, width {args.workers}, "
-        f"mode {args.mode}, {args.samples} interleaved samples, loadavg {e['loadavg']}")
-    if args.mode == "modules":
-        say(f"   buffered timings, user instructions={args.instructions}, extended history={args.history}")
-    if load > max(1.0, e["nproc"] * 0.25):
-        say(f"   WARNING: 1-minute load average {load:.1f} on {e['nproc']} cpus. Seconds from this "
-            f"run are not trustworthy; counters still are. Re-run on a quiet box before quoting a "
-            f"time delta or believing a per-item regression.")
-
-    record = {"label": label, "header": header, "stamp": now_stamp(), "env": e,
-              "source": bool(source),
-              "before": {"sha256": hb, "from": provenance["before"]},
-              "after": {"sha256": ha, "from": provenance["after"]}, "files": []}
-    if args.mode == "modules":
-        record["modules"] = module_samples(args, before_bin, after_bin)
-        out = target_dir() / AB_DIR / "last.json"
-        out.write_text(json.dumps(record, indent=1) + "\n")
-        report_module_samples(record["modules"])
-        print(f"\n   replay with scripts/perf ab --replay ({out})")
-        return
-
-    # --- the corpus
-    only = args.only if args.only is not None else ["calc_parser"]
-    if source and args.only is None and not args.file:
-        # A source round is about the files the patch touched, so measuring the
-        # default showcase would be measuring something else. Where a patched
-        # file is in the corpus, that is the corpus; where none is, the change
-        # reaches the corpus only through an import and the report says so,
-        # because "no change" would otherwise read as a finding.
-        hit = [c for c in CORPUS[args.corpus] if c[0] in moved_files]
-        if hit:
-            only = [c[0] for c in hit]
-            say(f"   corpus: the patched file(s) in it — {', '.join(only)}")
-        else:
-            say(f"   NOTE: no file this patch touches is in the `{args.corpus}` corpus, so it is "
-                f"measured only through whatever imports it. Name the consumer with "
-                f"`--file PATH[:DIR,DIR]` — `docs/showcase/calc_text.hthr` is not in the corpus "
-                f"— it is 4:24 a check; `scripts/showcase check calc_text -- --timings F.tsv` "
-                f"is how it is measured by hand.")
-    corpus = [c for c in CORPUS[args.corpus] if any(o in c[0] for o in only)]
-    for spec in args.file or []:
-        path, _, dirs = spec.partition(":")
-        corpus.append((path, [d for d in dirs.split(",") if d]))
-    if not corpus and not args.file:
-        sys.exit(f"error: no corpus file matches {only}")
-
-    for file, search in corpus:
-        runs = {"before": [], "after": []}
-        print(f"\n-- {file} --")
-        for i in range(1, args.samples + 1):
-            for which, binary in (("before", before_bin), ("after", after_bin)):
-                with side(source, which):
-                    out = ab_sample(args, binary, file, search, raw_dir, which, i, roots[which])
-                runs[which].append(out)
-                print(f"   sample {i} {which:6} {out['wall_s']:7.2f}s wall  "
-                      f"{secs(out['run'].get('kernel_gate_ns', 0)):6.2f}s gate  "
-                      f"{out['max_rss_mb']:.0f} MB", flush=True)
-        report_ab(args, runs)
-        record["files"].append([file, runs])
-
-    out = target_dir() / AB_DIR / "last.json"
-    out.write_text(json.dumps(record, indent=1) + "\n")
-    after_walls = [
-        sorted(r["wall_s"] for r in runs["after"])[len(runs["after"]) // 2]
-        for _, runs in record["files"] if runs["after"]
-    ]
-    after_rss = [
-        r["max_rss_mb"]
-        for _, runs in record["files"]
-        for r in runs["after"]
-        if r.get("max_rss_mb") is not None
-    ]
-    med_sum = sum(after_walls) if after_walls else None
-    append_perf_history(
-        stamp=record["stamp"],
-        git_sha=sh("git", "rev-parse", "--short", "HEAD"),
-        env_name=e["source"],
-        kind="ab",
-        label=label,
-        scope=f"{args.mode}:{args.corpus}",
-        files=len(record["files"]),
-        cold_s=med_sum if args.mode == "cold" else None,
-        warm_s=med_sum if args.mode == "warm" else None,
-        edit_s=med_sum if args.mode == "edit" else None,
-        max_rss_mib=max(after_rss) if after_rss else None,
-    )
-    print(f"\n   raw `--timings` tables in {raw_dir}; this report is replayable with "
-          f"`scripts/perf ab --replay` ({out})")
-
-
-def report_ab(args, runs):
-    """Counters first and seconds second, because they answer different
-    questions. A counter that moved is exact on one tree; seconds are the claim
-    that needs the spread beside it.
-
-    What a moved counter *means* depends on which mode this is, and that is the
-    one thing source mode changes here. For two binaries over one source tree a
-    move is a **behaviour** change — the round was about speed and something
-    else shifted. For one binary over two source trees the move is the
-    **result**: term growth is what a source round trades for readability, so
-    the moved columns are ranked by how far they moved instead of listed
-    alphabetically as an anomaly."""
-    source = getattr(args, "source_mode", False)
-    rb = [r["run"] for r in runs["before"]]
-    ra = [r["run"] for r in runs["after"]]
-    counters = [c for c in rb[0] if not c.endswith("_ns")]
-
-    same, moved = [], []
-    for c in sorted(set(counters) | {c for c in ra[0] if not c.endswith("_ns")}):
-        vb = {r.get(c, 0) for r in rb}
-        va = {r.get(c, 0) for r in ra}
-        if len(vb) > 1 or len(va) > 1:
-            moved.append((c, f"unstable within one binary: before {sorted(vb)} after {sorted(va)}"))
-            continue
-        b, a = vb.pop(), va.pop()
-        (same if b == a else moved).append((c, (b, a)))
-
-    if source:
-        print("\n   counters (exact on one tree; for a source change a move here is the RESULT — "
-              "term growth is what the round traded, ranked by how far it moved)")
-        moved.sort(key=lambda m: (0, 0.0) if isinstance(m[1], str) else
-                   (1, -(abs(m[1][1] - m[1][0]) / m[1][0] if m[1][0] else float("inf"))))
-    else:
-        print("\n   counters (exact on one tree; a move here is a behaviour change, not a speed one)")
-    if moved:
-        for c, v in moved:
-            if isinstance(v, str):
-                print(f"     {c:24} {v}")
-            else:
-                print(f"     {c:24} {fmt_count(v[0]):>15} → {fmt_count(v[1]):>15}  {pct(*v)}")
-    else:
-        print("     nothing moved")
-    print(f"     identical across both binaries and every sample: {len(same)} columns "
-          f"({', '.join(c for c, _ in same[:6])}{', …' if len(same) > 6 else ''})")
-
-    print("\n   seconds (noisy; the verdict is whether the samples separate at all)")
-    print(f"     {'metric':14}{'before samples':>26}{'after samples':>26}{'median':>9}  verdict")
-    rows = [("wall", [r["wall_s"] for r in runs["before"]], [r["wall_s"] for r in runs["after"]])]
-    for phase in ("kernel_gate_ns", "total_ns"):
-        rows.append((phase[:-3],
-                     [secs(r["run"].get(phase, 0)) for r in runs["before"]],
-                     [secs(r["run"].get(phase, 0)) for r in runs["after"]]))
-    rows.append(("max_rss_mb", [r["max_rss_mb"] for r in runs["before"]],
-                 [r["max_rss_mb"] for r in runs["after"]]))
-    for name, b, a in rows:
-        v = spread_verdict(b, a)
-        note = {"disjoint": "separate", "OVERLAPPING": "SPREAD EXCEEDS THE DELTA — not a result",
-                "one sample": "one sample — no verdict", "no change": "no change"}[v]
-        print(f"     {name:14}{' '.join(f'{x:7.2f}' for x in b):>26}"
-              f"{' '.join(f'{x:7.2f}' for x in a):>26}{pct(med(b), med(a)):>9}  {note}")
-
-    # --- per item, by the metric the round is about
-    def items(rs, key):
-        """One value per item per sample. A snapshot keeps the heaviest items
-        *and* the per-step outliers, and a heavy item with an expensive step is
-        in both lists — counted twice it would look like a sample reported it
-        twice and be dropped as incomplete below."""
-        out = {}
-        for r in rs:
-            for name, v in {it["name"]: it.get(key, 0)
-                            for it in r["items"]["top"] + r["items"]["outliers"]}.items():
-                out.setdefault(name, []).append(v)
-        return out
-
-    ib, ia = items(runs["before"], args.item_metric), items(runs["after"], args.item_metric)
-    # Only items every sample on both sides reported: a snapshot keeps the
-    # heaviest N items and the per-step outliers, so an item near that cut
-    # enters and leaves the list between samples and its "delta" is really
-    # the cut moving.
-    n_each = len(runs["before"])
-    shared = [n for n in ib if n in ia and len(ib[n]) == n_each and len(ia[n]) == n_each]
-    partial = len([n for n in ib if n in ia]) - len(shared)
-    floor = AB_ITEM_FLOOR_NS if args.item_metric.endswith("_ns") else 0
-    ranked = [n for n in shared if max(med(ib[n]), med(ia[n])) >= floor]
-    small = len(shared) - len(ranked)
-    ranked = sorted(ranked, key=lambda n: -abs(med(ia[n]) - med(ib[n])))[:args.top]
-    unit = "s" if args.item_metric.endswith("_ns") else ""
-    print(f"\n   per item, by |Δ {args.item_metric}| (median of {n_each}; of the heaviest items a "
-          f"snapshot keeps)")
-    if not ranked:
-        print(f"     nothing above the floor of {floor / 1e6:.0f} ms" if floor else "     nothing to rank")
-        return
-    for n in ranked:
-        b, a = med(ib[n]), med(ia[n])
-        cell = (f"{secs(b):8.3f}{unit} → {secs(a):8.3f}{unit}" if unit
-                else f"{fmt_count(int(b)):>13} → {fmt_count(int(a)):>13}")
-        print(f"     {n[-52:]:53}{cell}  {pct(b, a):>8}  "
-              f"{spread_verdict(ib[n], ia[n]).replace('disjoint', 'separate')}")
-    skipped = []
-    if small:
-        skipped.append(f"{small} under the {floor / 1e6:.0f} ms floor")
-    if partial:
-        skipped.append(f"{partial} reported by only some samples (the kept-items cut moved)")
-    if skipped:
-        print("     not ranked: " + ", ".join(skipped))
-
-
-
-# ---------------------------------------------------------------- selftest
-
-def cmd_ab_selftest(_args):
-    """Assertions over the A/B report's pure logic.
-
-    Not in `scripts/test`: there is no python test lane in this repo (the only
-    tested script is the node runner, `scripts/test-target-runner.test.mjs`).
-    Run it by hand after touching `report_ab`. Both cases below are bugs this
-    report actually shipped with for an afternoon.
-    """
-    import io
-    import contextlib
-
-    fails = []
-
-    def check(name, cond, detail=""):
-        print(f"  {'ok  ' if cond else 'FAIL'} {name}{'' if cond else ': ' + detail}")
-        if not cond:
-            fails.append(name)
-
-    check("a delta inside the spread is not a result",
-          spread_verdict([10.0, 12.0], [11.0, 13.0]) == "OVERLAPPING")
-    check("disjoint sample sets separate",
-          spread_verdict([10.0, 10.2], [9.0, 9.1]) == "disjoint")
-    check("a disjoint but tiny delta is no change",
-          spread_verdict([100.0, 100.1], [100.4, 100.5]) == "no change")
-    check("one sample yields no verdict", spread_verdict([1.0], [2.0]) == "one sample")
-    check("pct names a new counter", pct(0, 7) == "new")
-    check("pct on zero-to-zero is neither", pct(0, 0) == "—")
-
-    # A synthetic pair of runs: one heavy item that improved, one heavy item in
-    # *both* the top and the outlier list (the dedupe bug: counted twice, it
-    # looked like a sample had reported it twice and was dropped as
-    # incomplete), and one sub-millisecond item that separates on noise (the
-    # floor bug: ranked at ±30 % above the item that mattered).
-    def run(gate_heavy, gate_both, gate_tiny, counters):
-        heavy = {"name": "m::heavy", "kernel_gate_ns": gate_heavy}
-        both = {"name": "m::both", "kernel_gate_ns": gate_both}
-        tiny = {"name": "m::tiny", "kernel_gate_ns": gate_tiny}
-        return {"wall_s": 1.0, "max_rss_mb": 1.0,
-                "run": dict(kernel_gate_ns=gate_heavy + gate_both, total_ns=0, **counters),
-                "items": {"top": [heavy, both, tiny], "outliers": [both]}}
-
-    runs = {
-        "before": [run(900_000_000, 500_000_000, 400_000, dict(conv_misses=7, moved_counter=10)),
-                   run(910_000_000, 505_000_000, 300_000, dict(conv_misses=7, moved_counter=10))],
-        "after": [run(700_000_000, 400_000_000, 500_000, dict(conv_misses=7, moved_counter=4)),
-                  run(710_000_000, 405_000_000, 600_000, dict(conv_misses=7, moved_counter=4))],
+def measure(args):
+    programs = Path(args.programs or HEATHER.parent)
+    if not args.programs:
+        say("building")
+        subprocess.run(["cargo", "build", "--release", "-p", "heather-k1-cli", "-p", "heather-k1-bench"], cwd=ROOT, check=True)
+    record = {
+        "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "commit": git("rev-parse", "HEAD"),
+        "subject": git("log", "-1", "--format=%s"),
+        "changed": bool(git("status", "--porcelain", "--", "crates", "lib", "Cargo.toml", "Cargo.lock")),
+        "machine": machine(),
+        "parts": {},
     }
+    if record["machine"]["load"] > 2:
+        say(f"warning: the machine is busy (load {record['machine']['load']}). Trust the instructions, not the seconds")
+    OUT.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=OUT, prefix="work-") as work:
+        work = Path(work)
+        shutil.copytree(ROOT / "lib", work / "lib")
+        # A build in the checkout may replace the program meanwhile.
+        heather = shutil.copy2(programs / HEATHER.name, work / "heather")
+        bench = shutil.copy2(programs / BENCH.name, work / "bench")
+        record["commands"] = commands(work, heather)
+        for name in QUICK if args.quick else PARTS:
+            record["parts"][name] = measure_part(name, work, heather, args.quick)
+        say("slopes")
+        slopes = subprocess.run([ROOT / "scripts" / "capped", bench, "--limit", "20" if args.quick else "100"], cwd=ROOT,
+                                env={**os.environ, "MEMORY_GIB": "16", "CPU_SECONDS": "600"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if slopes.returncode:
+            sys.exit(f"the slopes failed:\n{slopes.stderr[-3000:]}")
+        record["slopes"] = json.loads(slopes.stdout)
+    record["load after"] = busy_threads()
+    record["tests"] = tests()
+    RUNS.mkdir(parents=True, exist_ok=True)
+    name = f"{record['at'].replace(':', '')}-{record['commit'][:9]}.json"
+    (RUNS / name).write_text(json.dumps(record, separators=(",", ":")))
+    if args.record:
+        HISTORY.parent.mkdir(exist_ok=True)
+        with HISTORY.open("a") as out:
+            line = {k: record[k] for k in ("at", "commit", "subject", "changed", "machine")}
+            out.write(json.dumps({**line, "values": values(record)}, separators=(",", ":"), ensure_ascii=False) + "\n")
+    page(record)
+    others = runs()
+    if len(others) > 1:
+        compare(json.loads(others[-2].read_text()), record)
 
-    class A:
-        item_metric, top, samples = "kernel_gate_ns", 10, 2
 
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        report_ab(A(), runs)
-    out = buf.getvalue()
+def tests():
+    """How long each test binary took in the last full run of scripts/test."""
+    path = ROOT / "target" / "test-times.json"
+    if not path.exists():
+        return None
+    rows = sorted(((seconds, peak, name) for name, (seconds, peak) in json.loads(path.read_text()).items()), reverse=True)
+    return {"at": datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "rows": rows}
 
-    check("an item in both the top and outlier lists is still ranked", "m::both" in out,
-          "the dedupe in `items()` regressed")
-    check("a sub-millisecond item is below the floor", "m::tiny" not in out,
-          "AB_ITEM_FLOOR_NS is not being applied")
-    check("the heavy item is ranked", "m::heavy" in out)
-    check("a moved counter is reported", "moved_counter" in out)
-    check("an unmoved counter is not listed as moved",
-          "conv_misses" not in out.split("seconds (noisy")[0].split("identical across")[0])
-    check("the unmoved count is reported", "identical across both binaries" in out)
 
-    # Source mode reads the same table the other way up: the binary is fixed,
-    # the sources differ, and a moved counter is the round's result rather than
-    # an alarm — so the heading says so and the moved columns are ranked by how
-    # far they moved (the readability-for-term-growth trade a showcase round
-    # makes: issues/perf-ab-source-patch.md).
-    def src_run(small_move, big_move):
-        r = run(900_000_000, 500_000_000, 400_000,
-                dict(small_counter=small_move, big_counter=big_move))
-        return r
+def runs():
+    return sorted(RUNS.glob("*.json"))
 
-    src = {"before": [src_run(100, 10), src_run(100, 10)],
-           "after": [src_run(110, 40), src_run(110, 40)]}
 
-    class S:
-        item_metric, top, samples, source_mode = "kernel_gate_ns", 10, 2, True
+def exponent(points, key):
+    """How the cost grows with the size, from the last three sizes that say anything."""
+    import math
+    rows = [(p["n"], p[key]) for p in points if p.get(key) and p[key] >= 50_000][-3:]
+    if len(rows) < 3:
+        return None
+    return math.log(rows[-1][1] / rows[0][1]) / math.log(rows[-1][0] / rows[0][0])
 
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        report_ab(S(), src)
-    sout = buf.getvalue()
-    counters_block = sout.split("seconds (noisy")[0]
 
-    check("source mode says a moved counter is the result", "is the RESULT" in counters_block,
-          "the source-mode counter heading regressed")
-    check("binary mode still says a moved counter is a behaviour change",
-          "behaviour change" in out.split("seconds (noisy")[0])
-    check("source mode ranks the furthest-moved counter first",
-          counters_block.index("big_counter") < counters_block.index("small_counter"),
-          "moved counters are not sorted by relative move in source mode")
+def compare(old, new):
+    print(f"\n{old['commit'][:9]} → {new['commit'][:9]}  ({old['subject']} → {new['subject']})")
+    a, b = values(old), values(new)
+    print(f"{'':44}{'seconds':>22}{'instructions':>16}")
+    for name in b:
+        if name not in a:
+            continue
+        x, y = a[name], b[name]
+        count = f"{y['instructions'] / x['instructions'] - 1:+9.1%}" if x["instructions"] and y["instructions"] else ""
+        print(f"{name:44}{x['wall']:8.2f} → {y['wall']:8.2f}  {count:>14}")
+    before = {c["name"]: c for c in old["slopes"]["cases"]}
+    for case in new["slopes"]["cases"]:
+        was = before.get(case["name"])
+        if not was:
+            continue
+        sizes = {p["n"]: p for p in was["points"]}
+        shared = [(sizes[p["n"]], p) for p in case["points"] if p["n"] in sizes]
+        if not shared:
+            continue
+        x, y = shared[-1]
+        # Steps don't depend on the machine, so any change is real.
+        for what, i in (("elaborator", 0), ("kernel", 1), ("small kernel", 2)):
+            if abs(y["steps"][i] - x["steps"][i]) > 0.03 * max(x["steps"][i], 1000):
+                print(f"{case['name'] + ', ' + str(y['n']):44}{x['steps'][i]:>10} → {y['steps'][i]} {what} steps")
 
-    print(f"\n{len(fails)} failed" if fails else "\nall ok")
-    sys.exit(1 if fails else 0)
+
+def ab(args):
+    """The same work with two programs in turns, so that a busy machine disturbs both alike."""
+    revision = git("rev-parse", "--verify", args.revision + "^{commit}")
+    if not revision:
+        sys.exit(f"no commit {args.revision}")
+    tree = OUT / "base"
+    OUT.mkdir(parents=True, exist_ok=True)
+    if not tree.exists():
+        subprocess.run(["git", "-C", ROOT, "worktree", "add", "--detach", tree, revision], check=True)
+    subprocess.run(["git", "-C", tree, "checkout", "--quiet", "--detach", revision], check=True)
+    for where in (tree, ROOT):
+        subprocess.run(["cargo", "build", "--release", "-p", "heather-k1-cli"], cwd=where, check=True)
+    programs = {revision[:9]: tree / "target/release/heather", "this checkout": HEATHER}
+    costs = {(p, m): [] for p in programs for m in ("cold", "warm")}
+    with tempfile.TemporaryDirectory(dir=OUT, prefix="ab-") as work:
+        for i in range(args.times):
+            for label, program in programs.items():
+                cache = Path(work) / f"cache-{i}-{label[:4]}"
+                for mode in ("cold", "warm"):
+                    say(f"{label}: {mode}")
+                    costs[label, mode].append(run([program, "check", "--root", "lib", "--cache", cache, "--json", args.what])[0])
+                shutil.rmtree(cache)
+    first, second = programs
+    print(f"\n{args.what}, {args.times} runs each, checked by both programs")
+    for mode in ("cold", "warm"):
+        x, y = costs[first, mode], costs[second, mode]
+        for key, scale, unit in (("instructions", 1e9, "G instructions"), ("cpu", 1, "s of CPU"), ("wall", 1, "s"), ("peak", 1 << 20, "MiB")):
+            if x[0][key] is None:
+                continue
+            p, q = (statistics.median(r[key] for r in rows) / scale for rows in (x, y))
+            spread = max((max(r[key] for r in rows) - min(r[key] for r in rows)) / scale / m for rows, m in ((x, p), (y, q)))
+            verdict = "" if abs(q / p - 1) > spread else f"  (runs differ by {spread:.1%}, so this says nothing)"
+            print(f"{mode:5} {p:9.2f} → {q:9.2f} {unit:15} {q / p - 1:+7.1%}{verdict}")
+
+
+def page(record):
+    history = [json.loads(line) for line in HISTORY.read_text().splitlines()] if HISTORY.exists() else []
+    if not any(h["at"] == record["at"] for h in history):
+        line = {k: record[k] for k in ("at", "commit", "subject", "changed", "machine")}
+        history.append({**line, "values": values(record), "unrecorded": True})
+    data = json.dumps({"run": record, "history": history}, separators=(",", ":")).replace("</", "<\\/")
+    text = (ROOT / "scripts" / "perf.html").read_text()
+    path = OUT / "index.html"
+    path.write_text(text.replace("/*DATA*/null", data))
+    print(f"wrote {path.relative_to(ROOT)}")
 
 
 def main():
-    p = argparse.ArgumentParser(prog="perf", description="perf snapshots and the dashboard that reads them")
-    sub = p.add_subparsers(dest="cmd", required=True)
-
-    sp = sub.add_parser("snapshot", help="measure the suite history and the corpus; write one JSON")
-    sp.add_argument("--corpus", choices=CORPUS, default="quick")
-    sp.add_argument("--file", action="append", metavar="PATH[:DIR,DIR]", help="extra corpus file with its -L dirs")
-    sp.add_argument("--only", action="append", metavar="SUBSTR", help="restrict the corpus to matching paths")
-    sp.add_argument("--no-tests", action="store_true", help="skip the suite history")
-    sp.add_argument("--no-files", action="store_true", help="skip the corpus")
-    sp.add_argument("--env", help="environment name (default: local on the desktop, furnace under /work)")
-    sp.add_argument("--label", help="a few words about why this snapshot was taken")
-    sp.add_argument("--kernel-workers", type=int, help="gate width for the attributed runs (default 1: honest phases, comparable to the suite)")
-    sp.add_argument("--wait-workers", type=int, default=int(os.environ.get("HEATHER_KERNEL_WORKERS", "8")),
-                    help="gate width for the `wait` cold run — what a person sits through (default: HEATHER_KERNEL_WORKERS or the CLI's 8)")
-    sp.add_argument("--no-wait", action="store_true", help="skip the `wait` run")
-    sp.add_argument("--heather", help="release binary (default: $CARGO_TARGET_DIR/release/heather)")
-    sp.add_argument("--mem-gib", type=int, default=8, help="address-space cap per check (default 8)")
-    sp.add_argument("--cpu-secs", type=int, default=600, help="CPU cap per check (default 600)")
-    sp.set_defaults(fn=cmd_snapshot)
-
-    sp = sub.add_parser("report", help="what is slow and where it comes from; deltas against the previous snapshot")
-    sp.add_argument("snapshot", nargs="?", help="stamp, file name fragment or commit (default: latest)")
-    sp.add_argument("--against", metavar="prev|SNAPSHOT", default="prev",
-                    help="compare against the previous same-environment snapshot (default) or a named one; `none` for no deltas")
-    sp.add_argument("--top", type=int, default=12)
-    sp.set_defaults(fn=lambda a: (setattr(a, "against", None if a.against == "none" else a.against), cmd_report(a)))
-
-    sp = sub.add_parser("ab-selftest", help="assertions over the A/B report's pure logic (run by hand)")
-    sp.set_defaults(fn=cmd_ab_selftest)
-
-    sp = sub.add_parser("list", help="snapshots on record")
-    sp.set_defaults(fn=cmd_list)
-
-    sp = sub.add_parser("history", help="recent test and perf run history (wall time, CPU, peak RSS)")
-    sp.add_argument("--lane", choices=("full", "fast", "pr"), help="filter test history to one lane")
-    sp.add_argument("--limit", type=int, default=15, help="number of recent rows to print (default 15)")
-    sp.set_defaults(fn=cmd_history)
-
-    sp = sub.add_parser("serve", help="the dashboard")
-    sp.add_argument("--host", default="127.0.0.1")
-    sp.add_argument("--port", type=int, default=8766)
-    sp.add_argument("--open", action="store_true")
-    sp.set_defaults(fn=cmd_serve)
-
-    sp = sub.add_parser("ab", help="two binaries, interleaved, with their provenance asserted")
-    sp.add_argument("--base", default="HEAD",
-                    help="commit the `before` binary is built from, in a reused git worktree (default HEAD, "
-                         "i.e. this tree's uncommitted change is the `after`)")
-    sp.add_argument("--patch", metavar="FILE",
-                    help="instead of a worktree, build `before` by reversing this diff in place and "
-                         "restoring it afterwards — for a checkout without git, which is what a furnace box is")
-    sp.add_argument("--source-patch", metavar="FILE",
-                    help="the other A/B: hold the BINARY fixed and reverse this diff over the *sources* "
-                         "between samples — for a change to `lib/` or a showcase, where the two trees "
-                         "differ and the binary does not. Refuses a patch that touches `crates/` (that "
-                         "is --patch) or one whose reversal changes nothing. A moved counter is then the "
-                         "result, not an alarm")
-    sp.add_argument("--heather", metavar="BIN",
-                    help="with --source-patch: the fixed binary to measure, instead of building one")
-    sp.add_argument("--whole-tree", action="store_true",
-                    help="with --base: run the before binary in its worktree, over that commit's sources — "
-                         "for a round that changed the compiler and `lib/` together, where neither binary "
-                         "can check the other side's library. Counters then compare two whole trees")
-    sp.add_argument("--before", metavar="BIN", help="skip building: measure this binary as `before`")
-    sp.add_argument("--after", metavar="BIN", help="skip building: measure this binary as `after`")
-    sp.add_argument("--marker", metavar="COLUMN",
-                    help="assert this `--timings` column is emitted by the after binary and not the before one; "
-                         "the strongest provenance check there is, when the round adds a counter")
-    sp.add_argument("--touch", action="store_true",
-                    help="touch every crate source before each build, so cargo cannot judge a tree fresh that "
-                         "it has already built newer artifacts for (always do this on furnace)")
-    sp.add_argument("--samples", type=int, default=3, help="interleaved before/after pairs (default 3)")
-    sp.add_argument("--instructions", action="store_true",
-                    help="measure user instructions with Linux perf stat in modules mode")
-    sp.add_argument("--history", action="store_true",
-                    help="include a series of distinct edits through compaction in modules mode")
-    sp.add_argument("--module-size", type=int, help="run one size with --mode modules (minimum 2)")
-    sp.add_argument("--mode", choices=("cold", "warm", "edit", "bare", "modules"), default="cold",
-                    help="cold: an empty cache directory (default); warm: images replayed; edit: one "
-                         "declaration appended; bare: no cache at all, a plain `heather check`; "
-                         "modules: interleave scripts/bench-modules sequences (direct and cycle by default, "
-                         "or --only induct, staged, swiss or search)")
-    sp.add_argument("--corpus", choices=CORPUS, default="quick")
-    sp.add_argument("--only", action="append", metavar="SUBSTR",
-                    help="restrict the corpus to matching paths (default: the showcase alone — an A/B "
-                         "is usually about one workload, and every file costs two binaries times --samples)")
-    sp.add_argument("--file", action="append", metavar="PATH[:DIR,DIR]", help="extra file with its -L dirs")
-    sp.add_argument("--item-metric", default="kernel_gate_ns", help="what the per-item table ranks by")
-    sp.add_argument("--top", type=int, default=12)
-    sp.add_argument("--label", help="a few words about what this A/B is testing")
-    sp.add_argument("--env", help="environment name (default: local on the desktop, furnace under /work)")
-    sp.add_argument("--kernel-workers", type=int, default=1,
-                    help="gate width (default 1: item timings are only comparable at one width)")
-    sp.add_argument("--wait-workers", type=int, default=1, help=argparse.SUPPRESS)
-    sp.add_argument("--mem-gib", type=int, default=12, help="address-space cap per check (default 12)")
-    sp.add_argument("--cpu-secs", type=int, default=900, help="CPU cap per check (default 900)")
-    sp.add_argument("--replay", nargs="?", const="last", metavar="PATH",
-                    help="re-render the last A/B's report (or a saved one) without measuring anything")
-    sp.set_defaults(fn=cmd_ab)
-
-    args = p.parse_args()
-    args.fn(args)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--record", action="store_true")
+    parser.add_argument("--programs", metavar="DIR", help="use the programs in this directory instead of building them")
+    sub = parser.add_subparsers(dest="command")
+    p = sub.add_parser("compare")
+    p.add_argument("runs", nargs="*")
+    p = sub.add_parser("page")
+    p.add_argument("run", nargs="?")
+    p = sub.add_parser("ab")
+    p.add_argument("revision")
+    p.add_argument("--what", default="lib/std")
+    p.add_argument("--times", type=int, default=3)
+    args = parser.parse_args()
+    load = lambda p: json.loads(Path(p).read_text())
+    if args.command == "compare":
+        chosen = args.runs or runs()[-2:]
+        if len(chosen) != 2:
+            sys.exit("needs two runs")
+        compare(*map(load, chosen))
+    elif args.command == "page":
+        page(load(args.run or runs()[-1]))
+    elif args.command == "ab":
+        ab(args)
+    else:
+        measure(args)
 
 
 if __name__ == "__main__":

@@ -15,6 +15,8 @@ entry resolves imports from its own directory unless you supply `--root`.
 With `--root`, all inputs are one graph, and each module is checked once, as
 soon as its imports are. `--timings` prints the slowest modules and the
 longest chain of imports, which no number of cores can shorten.
+`--profile FILE` writes what each phase and each declaration took as JSON
+(see [perf/README.md](../../perf/README.md)).
 A wire output requires one entry and includes its imports. A denied
 axiom anywhere in the import graph prevents publication. Without `--cache`,
 each module is still checked in its own scope, in a temporary directory.

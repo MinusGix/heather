@@ -62,6 +62,19 @@ its own relocated registry view and records the tables it reads.
 
 ## Incremental builds
 
+`check_files`, which `heather check` uses, opens nothing that did not change.
+Each checked module leaves a receipt in `receipts/`: a hash of its text, a
+hash of what its imports offered, what it offers itself, and how many
+declarations and axioms it has. If both hashes are the same as before, the
+module is still correct and offers the same, so it is neither parsed nor
+opened. An edit of a proof or a comment therefore stops at the edited module.
+A module that has to be checked again needs the declarations of its imports,
+so those are opened from their segments. What a module offers includes its
+proofs only if there is an axiom among them or their imports.
+`src/receipt.rs` says what goes into each hash.
+
+`build_file` and `build_files` open every module, for callers that link them.
+
 For flat functions, theorems, axioms, inductives (including mutual blocks),
 structs and coinductive records, call
 `heather_k1_modules::build_file(cache, entry, root)`. It uses the same
@@ -81,7 +94,9 @@ bodies that can unfold. While a declaration is elaborated, the module asks
 answer is vacant, the declaration isn't published. The driver fills the slot
 and elaborates that one declaration again, after everything that it finished
 already. This is also how an ambiguous name is found when just one of its
-meanings was loaded.
+meanings was loaded. The attempt that asked is lost, so it ends soon after, and
+what is likely to be asked for is loaded early: the lemmas that `ground` uses, and
+each instance once its class and its types are loaded.
 
 A theorem from `register omega` counts as asked for when `omega` needs facts
 and every name in the term that it is about is loaded.
@@ -95,6 +110,31 @@ Imported tactics audit original proofs for assumptions. Other checks keep
 proofs and module-local unfoldings opaque. The arena checks all published
 rows. Full project verification still replays the closed graph.
 
+### Several threads on one module
+
+Modules are checked side by side, and one starts as soon as its imports are done. A
+long chain of slow modules would still leave most threads without work. So a thread
+with nothing to do helps with a module that takes longer than loading its imports
+([`together.rs`](src/together.rs)). It gets a copy of the module as it is between two
+declarations, and goes on from there. Each one claims every theorem that no other has
+claimed and proves it. The others are taken as they are stated, which is enough, since
+nothing can depend on a proof:
+
+```heather
+fn double(n: Nat) -> Nat { n + n }                      // everyone
+theorem small: double(2) == 4 { Refl() }                // the first thread
+theorem large: double(500) == 1000 { Refl() }           // the second
+theorem both<α>(x: α): x == x { Refl() }                // one, and the others wait
+```
+
+The proof of `both` could say that `α` has to be a small type, so the statement isn't
+known before.
+
+In the end all have to agree on every definition and statement, and each proof comes
+from the thread that found it. If something differs, one thread checks the module
+again. The cache has the same bytes either way. A module that uses `grind` or its own
+tactics stays on one thread, because those look at whether something is proved.
+
 The loader takes what a checked declaration doesn't say, such as labels and
 parameter modes, from the syntax of its module. It elaborates source again only
 for default arguments. Generated derivations and compact checks that fail use
@@ -106,7 +146,7 @@ unfold to. Other graphs retain aggregate interface dependencies
 and registry read stamps. A live tactic client with imported axioms also
 pins opaque proof hashes to prevent stale assumption audits.
 
-The `K1DB/modules10/elab39` cache key covers the linked slot order and spacing that affects
+The `K1DB/modules10/elab42` cache key covers the linked slot order and spacing that affects
 generic arguments or bind arrows. Nominal interfaces include
 the declaration tokens without trivia, the canonical K1 block and generated
 signatures. Each constant has a slot. Families precede constructors and

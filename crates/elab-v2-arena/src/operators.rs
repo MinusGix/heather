@@ -116,7 +116,7 @@ impl Elab<'_, '_> {
     fn opened(&mut self, x: E, d: usize) -> Result<E> {
         self.a.tick(d)?;
         let node = self.a.get(x);
-        if let App(f, instance) = node && let Global(id, _) = self.a.head_args(f).0
+        if let App(f, instance) = node && let Global(id, _) = self.a.head_of(f)
             && let Some(&(of, _)) = self.module.observations.get(&id) && let family = &self.module.families[&of] && family.class && family.eta
             && self.a.head_args(f).1.len() == family.params.len()
         {

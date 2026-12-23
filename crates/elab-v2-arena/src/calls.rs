@@ -180,13 +180,13 @@ impl Arena {
             None => return Ok(false),
         };
         let y = self.expose(module, y, &|k| k == i, d + 1)?;
-        if !matches!(self.head_args(y).0, Global(j, _) if j == i) { return Ok(false) }
+        if !matches!(self.head_of(y), Global(j, _) if j == i) { return Ok(false) }
         self.same_parts(module, x, y, d, defer)
     }
 
     /// Whether both sides match on a value of one type.
     fn same_match(&self, x: E, y: E) -> bool {
-        matches!((self.head_args(x).0, self.head_args(y).0), (Rec(i, _), Rec(j, _)) if i == j)
+        matches!((self.head_of(x), self.head_of(y)), (Rec(i, _), Rec(j, _)) if i == j)
     }
 
     fn same_parts(&mut self, module: &Module, x: E, y: E, d: usize, defer: bool) -> Result<bool> {

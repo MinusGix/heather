@@ -138,10 +138,12 @@ specific situation gives a clear reason not to:
   an error at the use. See the Names section of `crates/k1-modules/README.md`.
 - **Performance measurement**: don't spend time benchmarking ordinary feature
   or refactor rounds unless you added an inference route on a hot path or the
-  task is specifically about performance. When you *do* measure, read
-  `perf/CLAUDE.md` for method. `scripts/perf` and `scripts/bench` still drive
-  the previous toolchain. `crates/k1-bench` has the K1 measurements. In docs,
-  describe costs by shape/scaling rather than fragile wall-clock numbers.
+  task is specifically about performance. When you *do* measure, use
+  `scripts/perf` (`perf/README.md`): it times cold, warm and edited checks and
+  the slopes of each construct, and writes `target/perf/index.html`.
+  `scripts/perf ab master` judges a change. A construct that costs more than it
+  should gets a program in `crates/k1-bench/src/lib.rs`. In docs, describe
+  costs by shape/scaling rather than fragile wall-clock numbers.
 - **Issue tracker (`issues/*.md`)**: managed via `scripts/issue`
   (`issues/README.md`). Issue files are the single source of truth; don't
   commit an `INDEX.md`.

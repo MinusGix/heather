@@ -24,6 +24,7 @@ pub trait Imports: Send + Sync {
     fn access(&self, slot: u32) -> Access;
 }
 
+#[derive(Clone)]
 pub(super) struct Demand {
     offer: Arc<dyn Imports>,
     loaded: Vec<bool>,
@@ -190,9 +191,10 @@ impl Module {
 
     /// Call this before publishing. Something that is still vacant could give
     /// the declaration another meaning.
-    pub(super) fn settled(&self) -> Result<()> {
-        ensure(self.names.demand.as_ref().is_none_or(|d| d.wanted.borrow().is_empty()), "an import isn't loaded yet")
-    }
+    pub(super) fn settled(&self) -> Result<()> { ensure(!self.lacks_import(), "an import isn't loaded yet") }
+
+    /// Whether the declaration asked for an import, so that it begins again.
+    pub(super) fn lacks_import(&self) -> bool { self.names.demand.as_ref().is_some_and(|d| !d.wanted.borrow().is_empty()) }
 
     pub(super) fn on_demand(&self) -> bool { self.names.demand.is_some() }
 
@@ -231,6 +233,7 @@ impl Module {
         self.at(slot, |m| {
             let cp = m.db.get_mut().checkpoint();
             let (arity, decl) = decode(m.db.get_mut()).map_err(|e| Error::kernel(e, "import term"))?;
+            let _kernel = trace::phase_of(trace::KERNEL, "imports");
             let id = m.db.get_mut().add_checked(cp, arity, decl, CERTIFICATE_GAS).map_err(|e| Error::kernel(e, "invalid import"))?;
             m.record_params(id..id + 1, arity);
             m.count = id as usize + 1;
@@ -257,7 +260,9 @@ impl Module {
             let checked = omega::input(m.db.get_mut(), block, global).map_err(|e| Error::kernel(e, "import block"))?;
             match &checked {
                 Checked::Block(b) => {
+                    let checking = trace::phase_of(trace::KERNEL, "imports");
                     let range = m.db.get_mut().add_ind(b, GAS).map_err(|e| Error::kernel(e, "invalid import"))?;
+                    drop(checking);
                     let mut ctor = range.start + b.members.len() as u32;
                     let mut members = vec![];
                     ensure(form.0.len() == b.members.len(), "import block")?;
@@ -288,6 +293,7 @@ impl Module {
                     m.register_block(range, b, members, lends, |m, key, id, modes| { m.instances.insert(key, id, modes); });
                 }
                 Checked::Coind(b) => {
+                    let _kernel = trace::phase_of(trace::KERNEL, "imports");
                     let range = m.db.get_mut().add_coind(b, GAS).map_err(|e| Error::kernel(e, "invalid import"))?;
                     let [f] = form.0.as_slice() else { return Err("import block".into()) };
                     let params = f.expanded(b.params.len())?;

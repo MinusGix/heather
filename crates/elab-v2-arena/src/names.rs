@@ -20,7 +20,7 @@ pub enum Access {
 
 // Keep common global names inline to offset the cost of retaining Def
 // roots for conversion. The length byte distinguishes all byte strings.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Names {
     pub demand: Option<hydration::Demand>,
     // The module that is speaking, unless it is the last one in `origins`.

@@ -2,6 +2,7 @@
 //! This keeps names and de Bruijn indices independent of the caller's AST.
 use super::*;
 
+#[derive(Clone)]
 pub(super) struct DefaultArg {
     pub name: String,
     pub value: Option<k1_arena::ExprId>,

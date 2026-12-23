@@ -1,6 +1,6 @@
 use crate::{Error, LevelExpr as L, Result, nesting};
 use std::{
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::{Hash, Hasher},
     ops::Deref,
     sync::Arc,
 };
@@ -29,10 +29,12 @@ impl Drop for Data {
 }
 impl Data {
     fn take_children(&mut self, work: &mut Vec<Expr>) {
+        // What is still in use elsewhere can't be deep to drop.
+        let mut take = |child: Expr| if Arc::strong_count(&child.0) == 1 { work.push(child) };
         match std::mem::replace(&mut self.node, Nat) {
             Var(_) | Const(..) | Sort(_) | Unit(_) | Triv(_) | Empty(_) | SEmpty(_) | Nat
             | Zero | NatLit(_) | NatBig(_) => {}
-            Fst(a) | Snd(a) | Squash(a) | UnsquashEmpty(a) | Succ(a) => work.push(a),
+            Fst(a) | Snd(a) | Squash(a) | UnsquashEmpty(a) | Succ(a) => take(a),
             Pi(a, b)
             | Lam(a, b)
             | Sigma(a, b)
@@ -41,11 +43,11 @@ impl Data {
             | SRefl(a, b)
             | MkSquash(a, b)
             | ElimEmpty(a, b)
-            | ElimSEmpty(a, b) => work.extend([a, b]),
+            | ElimSEmpty(a, b) => [a, b].into_iter().for_each(take),
             Pair(a, b, c) | Id(a, b, c) | SEq(a, b, c) | J(a, b, c) | ElimSquash(a, b, c) => {
-                work.extend([a, b, c])
+                [a, b, c].into_iter().for_each(take)
             }
-            ElimNat(a, b, c, d) => work.extend([a, b, c, d]),
+            ElimNat(a, b, c, d) => [a, b, c, d].into_iter().for_each(take),
         }
     }
 }
@@ -202,7 +204,7 @@ impl Node {
                 .max(c.loose_bvars())
                 .max(d.loose_bvars()),
         };
-        let mut h = DefaultHasher::new();
+        let mut h = crate::hash::Fixed::default();
         self.hash(&mut h);
         Expr(Arc::new(Data {
             node: self,

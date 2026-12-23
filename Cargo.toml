@@ -12,6 +12,7 @@ members = [
     "crates/k1-k0-check",
     "crates/k1-modules",
     "crates/k1-bench",
+    "crates/trace",
     "crates/k1-store",
     "crates/k1-cli",
     "crates/k1-corpus",

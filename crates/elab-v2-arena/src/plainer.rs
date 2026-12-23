@@ -58,7 +58,7 @@ impl Arena {
     /// the record says more. The two come from equal terms, but needn't be
     /// equal themselves.
     fn names_record(&mut self, module: &Module, x: E, record: E) -> Result<bool> {
-        let (Global(name, _), Global(ctor, _)) = (self.head_args(x).0, self.head_args(record).0) else { return Ok(false) };
+        let (Global(name, _), Global(ctor, _)) = (self.head_of(x), self.head_of(record)) else { return Ok(false) };
         if name == ctor || !self.is_closed(x) || self.unsolved(x)? + self.unsolved(record)? > 0 { return Ok(false) }
         Ok(self.equal_within(module, x, record))
     }
@@ -70,7 +70,7 @@ impl Arena {
         let (Global(ctor, _), args) = self.head_args(x) else { return false };
         let Some(family) = module.built_by(ctor).and_then(|id| module.families.get(&id)).filter(|f| f.eta && !f.class) else { return false };
         let fields = args.get(family.params.len()..).unwrap_or_default();
-        !fields.is_empty() && fields.iter().all(|&f| matches!(self.head_args(f).0, Meta(_)))
+        !fields.is_empty() && fields.iter().all(|&f| matches!(self.head_of(f), Meta(_)))
     }
 
     /// The part of two equal terms that both have, writing out the names of
@@ -93,7 +93,7 @@ impl Arena {
         // A definition only mentions earlier ones, so the later name goes first.
         loop {
             self.tick(0)?;
-            let (p, q) = (self.head_args(a).0, self.head_args(b).0);
+            let (p, q) = (self.head_of(a), self.head_of(b));
             if same_head(p, q) { break }
             let named = |n| if let Global(id, _) = n && module.names_type(id) { Some(id) } else { None };
             match (named(p), named(q)) {
@@ -103,7 +103,7 @@ impl Arena {
             }
         }
         match (self.get(a), self.get(b)) {
-            (App(f, s), App(g, t)) if same_head(self.head_args(a).0, self.head_args(b).0) => {
+            (App(f, s), App(g, t)) if same_head(self.head_of(a), self.head_of(b)) => {
                 let (f, s) = (self.plainer(module, f, g, seen)?, self.plainer(module, s, t, seen)?);
                 self.put(App(f, s))
             }

@@ -48,10 +48,11 @@ impl Eq for Symbol {}
 impl Hash for Symbol {
     fn hash<H: Hasher>(&self, state: &mut H) { state.write_u64(self.0.hash) }
 }
+/// Not alphabetical. The hashes nearly always decide, without the text.
 impl Ord for Symbol {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         if self == other { return std::cmp::Ordering::Equal }
-        (&self.module, &self.name).cmp(&(&other.module, &other.name))
+        (self.0.hash, &self.module, &self.name).cmp(&(other.0.hash, &other.module, &other.name))
     }
 }
 impl PartialOrd for Symbol {
@@ -67,6 +68,7 @@ impl std::fmt::Debug for Symbol {
 fn equal_names_are_one_symbol() {
     let (a, b) = (Symbol::new("m", "x"), Symbol::new("m", "x"));
     assert!(a == b && Symbol::find("m", "x") == Some(a));
-    assert!(Symbol::new("m", "y") > a && Symbol::new("m::x", "") != a);
+    let c = Symbol::new("m", "y");
+    assert!(a != c && a.cmp(&c) == c.cmp(&a).reverse() && Symbol::new("m::x", "") != a);
     assert_eq!(format!("{a:?}"), r#"Symbol { module: "m", name: "x" }"#);
 }

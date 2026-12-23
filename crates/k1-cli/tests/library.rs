@@ -2,7 +2,7 @@
 //! with the fast one (docs/trust-base.md).
 use heather_k1::{Decl, wire};
 use heather_k1_modules::{Build, build_files, files};
-use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}, process::Command};
+use std::{collections::BTreeSet, fs, path::{Path, PathBuf}, process::Command};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
@@ -24,12 +24,8 @@ fn build(paths: &[&str], skip: &[&str]) -> Build {
     }
     entries.retain(|path| !skip.iter().any(|skip| path.with_extension("").starts_with(lib.join(skip))));
     entries.sort();
-    let mut sources = BTreeMap::new();
-    for entry in entries {
-        let text = fs::read_to_string(&entry).unwrap();
-        for file in files::discover(&entry, Some(&lib), text).unwrap() { sources.entry(file.name.clone()).or_insert(file); }
-    }
-    build_files(&Path::new(ROOT).join("target/k1-cache"), &sources.into_values().collect::<Vec<_>>()).unwrap()
+    let sources = files::discover_all(&entries.iter().map(|p| p.as_path()).collect::<Vec<_>>(), &lib).unwrap();
+    build_files(&Path::new(ROOT).join("target/k1-cache"), &sources).unwrap()
 }
 
 /// Replay these modules. `slow` proofs, and no more, may need over `steps`

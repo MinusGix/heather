@@ -4,33 +4,34 @@
 //! Explicit exports narrow the forwarded names without changing those slots.
 //! Ambiguous names are errors.
 //! Cache integrity assumes local writers: checksums detect damage, not forgery.
-use heather_k1::hash::HashMap;
+use heather_trace as trace;
+use heather_k1::hash::{HashMap, HashSet};
 use heather_elab_v2_arena::{Access, BlockForm, Form, Module, Lends, derive_wire};
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
-use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::Path, time::Duration};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::Path, sync::OnceLock, time::Duration};
 pub mod files;
 mod nominal;
 mod lazy;
 mod symbol;
 pub use symbol::Symbol;
-#[allow(unused_imports)] // k1-bench includes this file as a private module.
 pub use lazy::{Client, Statements};
 pub use heather_elab_v2_arena::registry;
 mod registry_cache;
 use heather_elab_v2_arena::sha;
 mod reference;
-#[allow(unused_imports)] // k1-bench includes this file as a private module.
 pub use reference::{Report, reference};
+mod receipt;
 mod schedule;
 mod storage;
-#[allow(unused_imports)]
+mod together;
 pub use registry::{
     DesignationRow, InstanceRow, RegistryDelta, RegistryReads, RegistryRow, RegistryView,
 };
+use receipt::Receipt;
 use schedule::Finished;
 use sha::{Sha256, digest};
-#[allow(unused_imports)] // k1-bench also includes this file as a private module.
+use together::{Crew, Turn, Walker};
 pub use storage::{Segment, prune_registry_sidecars};
 
 pub type Hash = [u8; 32];
@@ -61,12 +62,13 @@ impl Declared {
 
 #[derive(Debug, Default)]
 pub struct Build {
+    /// Every module, except after `check_files`.
     pub modules: Modules,
     /// Only misses enter the elaborator. Hits are the complement.
     pub checked: BTreeSet<String>,
     pub batches: Vec<Vec<String>>,
     pub declared: BTreeMap<String, Declared>,
-    /// How long each module took, whether checked or read from the cache.
+    /// How long each of `modules` took, whether checked or read from the cache.
     pub times: BTreeMap<String, Duration>,
 }
 
@@ -122,7 +124,7 @@ fn render(name: &str, e: io::Error, project: &Project<'_>) -> io::Error {
     let at = |unit: &Unit<'_>, r: &Refusal| files::diagnostic(&unit.label, unit.source, r.span, &r.message);
     let message = match e.get_ref().and_then(|e| e.downcast_ref::<Refusal>()) {
         Some(r) => at(&project[r.module.as_deref().unwrap_or(name)], r),
-        None => format!("{}: error: cannot build module: {e}", project[name].label),
+        None => format!("{}: error: cannot build module: {e}", project.0[name].label),
     };
     io::Error::new(e.kind(), message)
 }
@@ -423,12 +425,22 @@ fn import_signature(ast: &mut s::Ast<'_>, index: usize, phase: u8, sig: &Signatu
     if (phase == 1 && Module::uses_tactics(ast, span))
         || (phase == 2 && Module::uses_order(ast, span)) { return }
     let (_, id) = leaf(ast, ast.roots[index]);
+    state(ast, id, Some((sig.univ_params, &sig.ty)));
+}
+
+/// Whether the proof of a theorem can narrow its universes.
+fn infers_universe(ast: &s::Ast<'_>, id: s::DeclId) -> bool {
+    matches!(&ast[id].kind.item, Item::Theorem(h, ..) if h.params.iter().any(|p| matches!(ast[p.kind.ty].kind, s::Expr::InferredSort)))
+}
+
+/// Leave the body out of a declaration. The type that it was found to have is
+/// needed if the body can narrow its universes.
+fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
     // Restore proof-specialized small universes from the checked Pi
     // telescope. Each remaining inferred sort can generalize at most one
     // parameter. Keep the proof for more complex constraints (e.g. two
     // binders unified by its body). Replay still compares the entire type.
-    if let Item::Theorem(h, ..) | Item::Fn(h, ..) = &ast[id].kind.item {
-        let mut ty = &sig.ty;
+    if let Some((univ_params, mut ty)) = known && let Item::Theorem(h, ..) | Item::Fn(h, ..) = &ast[id].kind.item {
         let mut arity = h.universes.len();
         let mut small = Vec::new();
         for p in &h.params {
@@ -442,7 +454,7 @@ fn import_signature(ast: &mut s::Ast<'_>, index: usize, phase: u8, sig: &Signatu
                 }
             }
         }
-        if usize::from(sig.univ_params) != arity { return }
+        if usize::from(univ_params) != arity { return }
         for i in small { ast.exprs[i.0 as usize].kind = s::Expr::Sort(None) }
     }
     let item = &mut ast.decls[id.0 as usize].kind.item;
@@ -459,6 +471,7 @@ fn elaborate(m: &mut Module, ast: &mut s::Ast<'_>, imported: bool) -> Result<Out
     let start = m.len();
     let mut batch = Vec::new();
     m.extend_in_place(ast, imported, |d| batch.push(d)).map_err(rejected)?;
+    let _phase = (!imported).then(|| trace::phase("export"));
     exported(m, start, &batch)
 }
 
@@ -494,7 +507,7 @@ struct Import<'a> {
 // supplies arithmetic until omega takes precedence. Replay sibling prefixes
 // in that same environment, preserving dependency order within each phase.
 fn imports<'a>(unit: &'a Unit<'a>, segment: &'a Segment, plan: &mut Vec<Import<'a>>) {
-    let mut phase = segment.arithmetic_phase();
+    let mut phase = segment.phase;
     let mut row = 0;
     let mut first = 0;
     let mut start = 0;
@@ -520,6 +533,19 @@ fn imports<'a>(unit: &'a Unit<'a>, segment: &'a Segment, plan: &mut Vec<Import<'
 
 fn phase_of(name: &str) -> u8 {
     if name.starts_with("#omega/") { 2 } else if name.starts_with("#order/") { 1 } else { 0 }
+}
+
+/// What one pass over a module found, by its roots. A walker that left early
+/// has fewer.
+struct Pass {
+    /// The first root that it went over. There is nothing for the ones before.
+    first: usize,
+    roots: Vec<Output>,
+    delta: RegistryDelta,
+    reads: RegistryReads,
+    /// What each root declares, apart from proofs of theorems. Empty for a
+    /// pass that no other has to agree with.
+    prints: Vec<Hash>,
 }
 
 struct Compiled {
@@ -617,19 +643,6 @@ fn compare(seg: &Segment, locals: &[usize], slots: &[Symbol], rows: Output,
     Ok(())
 }
 
-fn compile(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>,
-    view: &RegistryView, scope: Option<&BTreeSet<Symbol>>)
-    -> Result<(Compiled, Module)>
-{
-    let mut restarts = 0;
-    if prefix.is_none() && !slots.is_empty() && unit.derives.is_empty() {
-        if let Ok(result) = lazy::Index::new(deps, slots, scope, view)?.compile(name, unit) { return Ok(result) }
-        restarts = 1;
-    }
-    let (output, m) = compile_full(name, unit, deps, slots, prefix, view, scope)?;
-    Ok((Compiled { restarts, ..output }, m))
-}
-
 fn compile_full(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>,
     view: &RegistryView, scope: Option<&BTreeSet<Symbol>>) -> Result<(Compiled, Module)>
 {
@@ -639,13 +652,14 @@ fn compile_full(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbo
     let live = view.table("tactic").iter().any(|row| row.tactic()
         .is_some_and(|(_, name)| ast.symbols.contains(&name.rsplit("::").next().unwrap())));
     let mut m = with_imports(name, deps, slots, prefix.filter(|_| !live), live, view, scope)?;
-    let output = compile_local(unit, ast, &mut m, &mut |_, _| Ok(false))?;
-    Ok((output, m))
+    let pass = pass::<()>(unit, 0, &mut m, &mut Everything, None)?;
+    Ok((assemble(unit, pass, None, 0)?, m))
 }
 
 fn with_imports(name: &str, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>, live: bool,
     view: &RegistryView, scope: Option<&BTreeSet<Symbol>>) -> Result<Module>
 {
+    let loading = trace::phase_of("load imports", "all");
     let mut m = if let Some(m) = prefix {
         m
     } else {
@@ -654,6 +668,7 @@ fn with_imports(name: &str, deps: &[Import<'_>], slots: &[Symbol], prefix: Optio
         m
     };
     if m.len() != slots.len() { return Err(invalid("import width")) }
+    drop(loading);
 
     m.enter(name);
     if let Some(scope) = scope {
@@ -665,29 +680,99 @@ fn with_imports(name: &str, deps: &[Import<'_>], slots: &[Symbol], prefix: Optio
     Ok(m)
 }
 
-/// Loads what the module asked for, and tells whether that was anything. The
-/// flag tells whether the module published something in spite of it.
-type Load<'a> = dyn FnMut(&mut Module, bool) -> Result<bool> + 'a;
+/// What loads the imports of a module.
+trait Load {
+    /// Load what the module asked for, and tell whether that was anything. The
+    /// flag tells whether the module published something in spite of it.
+    fn supply(&mut self, m: &mut Module, published: bool) -> Result<bool>;
+    /// Which imports are loaded, as far as that matters.
+    fn slots(&self) -> &[bool];
+}
+
+/// All of them are there.
+struct Everything;
+impl Load for Everything {
+    fn supply(&mut self, _: &mut Module, _: bool) -> Result<bool> { Ok(false) }
+    fn slots(&self) -> &[bool] { &[] }
+}
+
+/// A module on the way through its declarations, for another walker.
+struct Fork {
+    module: Module,
+    slots: Vec<bool>,
+    /// The root that comes next.
+    next: usize,
+}
 
 /// Do one step. If it asked for more imports, do just that step again.
-fn attempt<T>(m: &mut Module, load: &mut Load<'_>, mut step: impl FnMut(&mut Module) -> Result<T>) -> Result<T> {
+fn attempt<T>(m: &mut Module, load: &mut dyn Load, mut step: impl FnMut(&mut Module) -> Result<T>) -> Result<T> {
     let (start, reads) = (m.len(), m.registry_reads());
     loop {
         let result = step(m);
-        if !load(m, m.len() != start)? { return result }
+        if !load.supply(m, m.len() != start)? { return result }
         m.restore_reads(reads.clone());
     }
 }
 
-fn compile_local(unit: &Unit<'_>, mut ast: s::Ast<'_>, m: &mut Module, load: &mut Load<'_>) -> Result<Compiled> {
+/// Go over the declarations of a module from one on, perhaps with others.
+fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn Load, walker: Option<&Walker<'_, '_, Fork, T>>) -> Result<Pass> {
+    let mut ast = unit.ast();
+    let tactics = Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX });
+    let mut roots = Vec::with_capacity(unit.widths.len());
+    roots.resize_with(first, Vec::new);
+    for (i, root) in std::mem::take(&mut ast.roots).into_iter().enumerate().skip(first) {
+        let turn = walker.map_or(Ok(Turn::Check), |w| w.turn(i))?;
+        if turn == Turn::Leave { break }
+        ast.roots.push(root);
+        let (_, id) = leaf(&ast, root);
+        let open = walker.filter(|_| infers_universe(&ast, id));
+        // Another one would have to wait for what an open theorem states.
+        if turn == Turn::Check && open.is_none() && let Some(w) = walker {
+            w.hire(|| {
+                if tactics { m.prepare_tactics(); }
+                Fork { module: m.copy(), slots: load.slots().to_vec(), next: i }
+            })
+        }
+        if turn == Turn::State {
+            let known = open.map(|w| w.statement(i)).transpose()?;
+            state(&mut ast, id, known.as_ref().map(|(params, ty)| (*params, ty)));
+        }
+        let rows = attempt(m, load, |m| elaborate(m, &mut ast, false))?;
+        ast.roots.clear();
+        if turn == Turn::Check && let Some(w) = open && let Some((Decl::Def { univ_params, ty, .. }, _)) = rows.last() {
+            w.publish(i, (*univ_params, ty.clone()));
+        }
+        roots.push(rows);
+    }
+    if unit.rows.iter().any(|row| row.0 == "bool_taut") && roots.len() == unit.widths.len() {
+        attempt(m, load, |m| m.register_bool_taut().map_err(invalid))?;
+    }
+    let (delta, reads) = m.take_registry();
+    let prints = if walker.is_none_or(Walker::alone) { vec![] } else {
+        let _phase = trace::phase("compare walkers");
+        roots[first..].iter().map(print).collect::<Result<_>>()?
+    };
+    Ok(Pass { first, roots, delta, reads, prints })
+}
+
+/// What a root declares, without how its theorem is proved.
+fn print(rows: &Output) -> Result<Hash> {
+    let decls: Vec<_> = rows.iter().flat_map(|(d, block)| {
+        let d = match d {
+            Decl::Def { univ_params, ty, reducible: false, .. } => Decl::Axiom { univ_params: *univ_params, ty: ty.clone() },
+            d => d.clone(),
+        };
+        [Some(d), block.clone()].into_iter().flatten()
+    }).collect();
+    Ok(digest(&wire::encode(&decls).map_err(invalid)?))
+}
+
+fn assemble(unit: &Unit<'_>, pass: Pass, touched: Option<Vec<usize>>, restarts: usize) -> Result<Compiled> {
     // Helpers are emitted immediately before the root that requested them.
     // Record their source boundary and kinds, including roots after blocks.
     let mut output = Vec::new();
     let mut layout = Vec::new();
-    for (root, &width) in std::mem::take(&mut ast.roots).into_iter().zip(&unit.widths) {
-        ast.roots.push(root);
-        let rows = attempt(m, load, |m| elaborate(m, &mut ast, false))?;
-        ast.roots.clear();
+    for (rows, &width) in pass.roots.into_iter().zip(&unit.widths) {
         let extra = rows.len().checked_sub(width).ok_or_else(|| invalid("declaration count"))?;
         if extra != 0 {
             layout.extend(u32::try_from(output.len()).map_err(invalid)?.to_le_bytes());
@@ -704,11 +789,7 @@ fn compile_local(unit: &Unit<'_>, mut ast: s::Ast<'_>, m: &mut Module, load: &mu
         }
         output.extend(rows);
     }
-    if unit.rows.iter().any(|row| row.0 == "bool_taut") {
-        attempt(m, load, |m| m.register_bool_taut().map_err(invalid))?;
-    }
-    let (delta, reads) = m.take_registry();
-    Ok(Compiled { output, layout, delta, reads, touched: None, restarts: 0 })
+    Ok(Compiled { output, layout, delta: pass.delta, reads: pass.reads, touched, restarts })
 }
 
 fn remap(term: &Expr, mut slot: impl FnMut(u32) -> k::Result<u32>) -> Result<Expr> {
@@ -760,7 +841,39 @@ fn canonical_hash(slots: &[Symbol],
     Ok(digest(&bytes))
 }
 
-type Project<'a> = BTreeMap<String, Unit<'a>>;
+/// Part of every key in the cache. It changes when the elaborator may
+/// produce something else for the same text.
+const KEY: &[u8] = b"K1DB/modules10/elab50";
+
+/// The files of a project. Each is parsed when it is first needed.
+struct Project<'a>(BTreeMap<String, File<'a>>);
+struct File<'a> {
+    label: String,
+    source: &'a str,
+    imports: Vec<String>,
+    unit: OnceLock<Unit<'a>>,
+}
+
+impl<'a> File<'a> {
+    fn parse(&self) -> Result<&Unit<'a>> {
+        if let Some(unit) = self.unit.get() { return Ok(unit) }
+        let _phase = trace::phase("parse");
+        let mut unit = parse_unit(&self.label, self.source)?;
+        unit.imports.clone_from(&self.imports);
+        Ok(self.unit.get_or_init(|| unit))
+    }
+}
+impl<'a> std::ops::Index<&str> for Project<'a> {
+    type Output = Unit<'a>;
+    fn index(&self, name: &str) -> &Unit<'a> { self.0[name].unit.get().expect("a module is parsed before its users") }
+}
+impl<'a> FromIterator<(String, Unit<'a>)> for Project<'a> {
+    fn from_iter<T: IntoIterator<Item = (String, Unit<'a>)>>(units: T) -> Self {
+        Self(units.into_iter().map(|(name, unit)| {
+            (name, File { label: unit.label.clone(), source: unit.source, imports: unit.imports.clone(), unit: unit.into() })
+        }).collect())
+    }
+}
 
 // Selecting a carrier also selects its constructors and own members.
 // Use the origin block even when the selection crosses another facade.
@@ -790,11 +903,11 @@ fn visibility(unit: &Unit<'_>, done: &impl Finished, slots: &[Symbol])
 {
     let facade = unit.filters.iter().any(|f| f.export);
     let source = |s: &&Symbol| !s.name.starts_with(['#', '$']);
-    let own: BTreeSet<_> = unit.rows.iter().map(|r| r.0.as_str()).collect();
+    let own: HashSet<_> = unit.rows.iter().map(|r| r.0.as_str()).collect();
     // Importing a module gives each name the meaning it has there, so its
     // own declaration also hides an import of that name from its importers.
     let shadowed = || slots.iter().filter(source).filter(|s| own.contains(s.name.as_str())).cloned();
-    let mut names = BTreeSet::new();
+    let mut names = HashSet::default();
     if !facade && unit.filters.iter().all(|f| f.selection.is_none())
         && unit.imports.iter().all(|dep| done[dep.as_str()].hidden.is_empty() && done[dep.as_str()].scope.is_none())
         && slots.iter().filter(source).all(|s| names.insert(s.name.as_str()))
@@ -853,13 +966,13 @@ fn visibility(unit: &Unit<'_>, done: &impl Finished, slots: &[Symbol])
     Ok((Some(scope), hidden))
 }
 
-fn import_plan<'a>(order: &[String], project: &'a Project<'a>, done: &'a impl Finished)
+fn import_plan<'a>(order: &[String], project: &'a Project<'_>, done: &'a impl Finished)
     -> Result<(Vec<Symbol>, Vec<Import<'a>>)>
 {
     let mut slots = Vec::new();
     let mut deps = Vec::new();
     for module in order {
-        imports(&project[module], &done[module.as_str()], &mut deps);
+        imports(&project[module.as_str()], &done[module.as_str()], &mut deps);
     }
     deps.sort_by_key(|part| part.phase);
     let mut helpers = BTreeSet::new();
@@ -876,14 +989,15 @@ fn import_plan<'a>(order: &[String], project: &'a Project<'a>, done: &'a impl Fi
     Ok((slots, deps))
 }
 
-fn build_one(name: &str, project: &Project<'_>, done: &impl Finished, dir: &Path,
+fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finished, dir: &Path,
     prefix: Option<Module>) -> Result<(Segment, Option<Module>)>
 {
+    let planning = trace::phase("plan imports");
     let unit = &project[name];
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
     // Declaration flags record the local tactic installations seen so far.
-    let mut context = b"K1DB/modules10/elab47".to_vec();
+    let mut context = KEY.to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for (dep, filter) in unit.imports.iter().zip(&unit.filters) {
@@ -971,8 +1085,20 @@ fn build_one(name: &str, project: &Project<'_>, done: &impl Finished, dir: &Path
     // directives with no slots. Siblings require fresh resolution.
     let prefix = prefix.filter(|_| !selective && matches!(unit.imports.as_slice(),
         [parent] if done[parent.as_str()].slots == slots && !done[parent.as_str()].rows_opaque()));
+    drop(planning);
     let (mut seg, checked) = storage::materialize(dir, name, unit, context, slots, (order, registry, targets),
-        |slots, view| compile(name, unit, &deps, slots, prefix, view, scope.as_ref()))?;
+        |slots, view| {
+            let mut restarts = 0;
+            if prefix.is_none() && !slots.is_empty() && unit.derives.is_empty() {
+                let indexing = trace::phase("index imports");
+                let index = lazy::Index::new(&deps, slots, scope.as_ref(), view)?;
+                drop(indexing);
+                if let Ok(result) = index.compile(crew, name, unit) { return Ok(result) }
+                restarts = 1;
+            }
+            let (output, m) = compile_full(name, unit, &deps, slots, prefix, view, scope.as_ref())?;
+            Ok((Compiled { restarts, ..output }, m))
+        })?;
     hidden.extend(unit.private.iter().map(|n| symbol(name, n)));
     seg.hidden = hidden;
     seg.scope = scope;
@@ -993,12 +1119,13 @@ fn parse_unit<'a>(label: &str, source: &'a str) -> Result<Unit<'a>> {
 
 /// Build a complete source snapshot. Publish only after joining a batch.
 pub fn build(cache: &Path, sources: &[(&str, &str)]) -> Result<Build> {
-    let mut project = Project::new();
-    for &(name, src) in sources {
-        let unit = parse_unit(name, src)?;
-        if project.insert(name.into(), unit).is_some() { return Err(invalid(("duplicate", name))) }
+    let mut project = Project(BTreeMap::new());
+    for &(name, source) in sources {
+        let imports = parse_unit(name, source)?.imports;
+        let file = File { label: name.to_owned(), source, imports, unit: OnceLock::new() };
+        if project.0.insert(name.into(), file).is_some() { return Err(invalid(("duplicate", name))) }
     }
-    build_project(cache, &project)
+    build_project(cache, &project, true)
 }
 
 /// Build the reachable flat and nominal declarations with persistent K1DB segments.
@@ -1011,34 +1138,39 @@ pub fn build_file(cache: &Path, entry: &Path, root: Option<&Path>) -> Result<Bui
 
 /// Build a source snapshot that was already discovered.
 pub fn build_files(cache: &Path, files: &[files::Source]) -> Result<Build> {
-    let mut project = Project::new();
-    let units = schedule::map(files, |file| parse_unit(&files::label(&file.path), &file.text));
-    for (file, unit) in files.iter().zip(units) {
-        let mut unit = unit?;
-        unit.imports.clone_from(&file.imports);
-        if project.insert(file.name.clone(), unit).is_some() {
+    build_project(cache, &project(files)?, true)
+}
+
+/// As `build_files`, but `modules` leaves out those that an earlier check
+/// found correct, unless a changed one needs their declarations.
+pub fn check_files(cache: &Path, files: &[files::Source]) -> Result<Build> {
+    build_project(cache, &project(files)?, false)
+}
+
+fn project(files: &[files::Source]) -> Result<Project<'_>> {
+    let mut project = Project(BTreeMap::new());
+    for file in files {
+        let entry = File { label: files::label(&file.path), source: &file.text, imports: file.imports.clone(), unit: OnceLock::new() };
+        if project.0.insert(file.name.clone(), entry).is_some() {
             return Err(invalid(("duplicate module", &file.path)))
         }
     }
-    build_project(cache, &project)
+    Ok(project)
 }
 
-fn build_project(cache: &Path, project: &Project<'_>) -> Result<Build> {
+fn build_project(cache: &Path, project: &Project<'_>, all: bool) -> Result<Build> {
     let mut pending = BTreeMap::new();
     let mut users: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut ready = Vec::new();
-    for (name, unit) in project {
-        if unit.imports.is_empty() { ready.push(name.clone()) }
-        pending.insert(name.as_str(), unit.imports.len());
-        for dep in &unit.imports {
-            if !project.contains_key(dep) { return Err(invalid((name, "missing import", dep))) }
+    for (name, file) in &project.0 {
+        if file.imports.is_empty() { ready.push(name.clone()) }
+        pending.insert(name.as_str(), file.imports.len());
+        for dep in &file.imports {
+            if !project.0.contains_key(dep) { return Err(invalid((name, "missing import", dep))) }
             users.entry(dep).or_default().push(name);
         }
     }
-    let mut result = Build {
-        declared: project.iter().map(|(name, unit)| (name.clone(), unit.declared.clone())).collect(),
-        ..Build::default()
-    };
+    let mut result = Build::default();
     while !ready.is_empty() {
         let batch = std::mem::take(&mut ready);
         for name in &batch {
@@ -1052,9 +1184,34 @@ fn build_project(cache: &Path, project: &Project<'_>) -> Result<Build> {
     }
     let blocked: Vec<_> = pending.iter().filter(|(_, n)| **n > 0).collect();
     if !blocked.is_empty() { return Err(invalid(("import cycle blocks", blocked))) }
-    let dir = cache.join("segments");
-    fs::create_dir_all(&dir)?;
-    schedule::run(&mut result, project, &dir)?;
+    let dirs = ["segments", "receipts"].map(|dir| cache.join(dir));
+    dirs.iter().try_for_each(fs::create_dir_all)?;
+    // A text with a receipt was parsed before. All others are parsed first,
+    // since no module is checked while one doesn't parse.
+    let files: Vec<_> = project.0.iter().collect();
+    let read = schedule::map(&files, |(name, file)| {
+        let _job = trace::job("parse", || (*name).clone());
+        let reading = trace::phase("read receipts");
+        let text = digest(file.source.as_bytes());
+        let old = if all { None } else { Receipt::read(&dirs[1], name) }.filter(|old| old.text == text);
+        drop(reading);
+        if old.is_none() { file.parse()?; }
+        Ok((name.as_str(), (text, old)))
+    });
+    let mut receipts = HashMap::default();
+    let mut failed = Vec::new();
+    for (row, (name, _)) in read.into_iter().zip(&files) {
+        match row {
+            Ok((name, found)) => { receipts.insert(name, found); }
+            Err(e) => failed.push((name.as_str(), e)),
+        }
+    }
+    // The first in the order of imports, as for all other errors.
+    if !failed.is_empty() {
+        let first = result.batches.iter().flatten().find_map(|name| failed.iter().position(|(n, _)| n == name));
+        return Err(failed.swap_remove(first.unwrap()).1)
+    }
+    schedule::run(&mut result, project, &dirs, receipts)?;
     Ok(result)
 }
 

@@ -104,65 +104,119 @@ fn frame(root: &Path, path: PathBuf, text: String) -> Result<Frame, String> {
     })
 }
 
+fn canonical(path: &Path) -> Result<PathBuf, String> {
+    path.canonicalize()
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// The entry is a filesystem path. Bare imports start at root, which defaults
 /// to the entry directory. Canonical paths coalesce symlink and relative aliases.
 pub fn discover(entry: &Path, root: Option<&Path>, text: String) -> Result<Vec<Source>, String> {
-    let canonical = |p: &Path| {
-        p.canonicalize()
-            .map_err(|e| format!("{}: {e}", p.display()))
-    };
     let entry = canonical(entry)?;
     let root = match root {
         Some(dir) => canonical(dir)?,
         None => entry.parent().ok_or("expected entry file")?.to_owned(),
     };
-    if !root.is_dir() {
-        return Err(format!("{}: expected a directory", root.display()));
-    }
-    let mut stack = vec![frame(&root, entry.clone(), text)?];
-    let mut visited = HashMap::from_iter([(entry, Some(0))]);
+    let mut found = Search::new(root)?;
+    let first = frame(&found.root, entry, text)?;
+    found.visit(first)?;
+    Ok(found.order)
+}
+
+/// Several entries under one root, as one list. Each file is read once.
+pub fn discover_all(entries: &[&Path], root: &Path) -> Result<Vec<Source>, String> {
+    let mut found = Search::new(canonical(root)?)?;
+    let root = &found.root;
+    let frames = super::schedule::map(entries, |entry| {
+        let text = fs::read_to_string(entry).map_err(|e| format!("{}: {e}", entry.display()))?;
+        frame(root, canonical(entry)?, text)
+    });
+    // The first error is the one that reading them in turn would find.
+    let mut first = None;
     let mut order = Vec::new();
-    while let Some(top) = stack.last_mut() {
-        let Some((path, span)) = top.pending.next() else {
-            let file = stack.pop().unwrap().file;
-            visited.insert(file.path.clone(), None);
-            order.push(file);
-            continue;
-        };
-        let name = module_name(&root, &path);
-        top.file.imports.push(name.clone());
-        match visited.get(&path) {
-            Some(None) => continue,
-            Some(Some(index)) => {
-                let mut chain: Vec<_> = stack[*index..]
-                    .iter()
-                    .map(|f| f.file.name.as_str())
-                    .collect();
-                chain.push(&name);
-                let file = &stack.last().unwrap().file;
-                return Err(diagnostic(
-                    &label(&file.path),
-                    &file.text,
-                    span,
-                    &format!("import cycle: {}", chain.join(" -> ")),
-                ));
+    for frame in frames {
+        match frame {
+            Ok(frame) => {
+                order.push(frame.file.path.clone());
+                found.read.insert(frame.file.path.clone(), frame);
             }
-            None => {
-                let text = fs::read_to_string(&path).map_err(|e| {
-                    diagnostic(
-                        &label(&top.file.path),
-                        &top.file.text,
-                        span,
-                        &format!("cannot read {}: {e}", path.display()),
-                    )
-                })?;
-                let child = frame(&root, path.clone(), text)?;
-                visited.insert(path, Some(stack.len()));
-                stack.push(child);
-            }
+            Err(e) => { first = Some(e); break }
         }
     }
-    Ok(order)
+    for path in order {
+        // Another entry may have imported it.
+        if let Some(frame) = found.read.remove(&path) { found.visit(frame)? }
+    }
+    first.map_or(Ok(found.order), Err)
+}
+
+struct Search {
+    root: PathBuf,
+    /// Entries that nothing has imported so far.
+    read: HashMap<PathBuf, Frame>,
+    /// The place on the stack, or nothing once the file is in `order`.
+    visited: HashMap<PathBuf, Option<usize>>,
+    order: Vec<Source>,
+}
+
+impl Search {
+    fn new(root: PathBuf) -> Result<Self, String> {
+        if !root.is_dir() {
+            return Err(format!("{}: expected a directory", root.display()));
+        }
+        Ok(Self { root, read: HashMap::default(), visited: HashMap::default(), order: Vec::new() })
+    }
+
+    fn visit(&mut self, entry: Frame) -> Result<(), String> {
+        self.visited.insert(entry.file.path.clone(), Some(0));
+        let mut stack = vec![entry];
+        while let Some(top) = stack.last_mut() {
+            let Some((path, span)) = top.pending.next() else {
+                let file = stack.pop().unwrap().file;
+                self.visited.insert(file.path.clone(), None);
+                self.order.push(file);
+                continue;
+            };
+            let name = module_name(&self.root, &path);
+            top.file.imports.push(name.clone());
+            match self.visited.get(&path) {
+                Some(None) => continue,
+                Some(Some(index)) => {
+                    let mut chain: Vec<_> = stack[*index..]
+                        .iter()
+                        .map(|f| f.file.name.as_str())
+                        .collect();
+                    chain.push(&name);
+                    let file = &stack.last().unwrap().file;
+                    return Err(diagnostic(
+                        &label(&file.path),
+                        &file.text,
+                        span,
+                        &format!("import cycle: {}", chain.join(" -> ")),
+                    ));
+                }
+                None => {
+                    let child = match self.read.remove(&path) {
+                        Some(frame) => frame,
+                        None => {
+                            let text = fs::read_to_string(&path).map_err(|e| {
+                                diagnostic(
+                                    &label(&top.file.path),
+                                    &top.file.text,
+                                    span,
+                                    &format!("cannot read {}: {e}", path.display()),
+                                )
+                            })?;
+                            frame(&self.root, path.clone(), text)?
+                        }
+                    };
+                    self.visited.insert(path, Some(stack.len()));
+                    stack.push(child);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Prefer a path relative to the working directory.

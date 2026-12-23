@@ -19,7 +19,7 @@ mod calls;
 mod fast;
 #[path = "words.rs"]
 mod words;
-pub(super) use {fast::Op, words::WordType};
+pub(super) use {fast::Op, value::Rows, words::WordType};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Decl {
@@ -27,6 +27,7 @@ pub enum Decl {
     Def(E, E),
     Theorem(E, E),
 }
+#[derive(Clone)]
 pub(super) struct Entry {
     params: u16,
     ty: E,
@@ -37,12 +38,12 @@ impl Arena {
     fn checker(&mut self, params: u16, fuel: Fuel) -> Checker<'_> {
         Checker {
             ctx: std::mem::take(&mut self.context),
+            vm: value::Values::new(std::mem::take(&mut self.rows)),
             base: self.prefix.len(),
             db: self,
             params,
             f: fuel,
             trying: false,
-            vm: value::Values::new(),
         }
     }
     /// Publish only after checking both type and body. Only Def unfolds.

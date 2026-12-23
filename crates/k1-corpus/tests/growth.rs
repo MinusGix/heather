@@ -7,13 +7,11 @@
 //! `GROWTH=write scripts/test -p heather-k1-corpus --test growth`.
 #![forbid(unsafe_code)]
 
-#[path = "support/statements.rs"]
-mod library;
-
 use heather_elab_v2_arena::Module;
+use heather_k1_bench::{CASES, Case};
 use heather_k1::{Decl, Env, Error, wire};
 use heather_syntax_v2::parse_file;
-use library::{LIMITS, load, statements};
+use heather_k1_bench::library::{LIMITS, load, statements};
 use std::{collections::BTreeMap, fmt::Write, fs};
 
 const MEASURES: [&str; 4] = ["elaborator steps", "kernel steps", "small kernel steps", "bytes"];
@@ -27,84 +25,6 @@ const SLACK: f64 = 1.2;
 /// A body that takes more costs this much, and is then assumed.
 const SMALL: u64 = 10_000_000;
 const TABLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/growth.tsv");
-
-fn join(n: usize, sep: &str, f: impl Fn(usize) -> String) -> String {
-    (0..n).map(f).collect::<Vec<_>>().join(sep)
-}
-
-struct Case {
-    name: &'static str,
-    /// Library module that the program imports, if any.
-    import: &'static str,
-    /// The smallest size.
-    size: usize,
-    source: fn(usize) -> String,
-    /// The issue about a case that grows too fast, and the measures that do.
-    issue: Option<(&'static str, &'static [usize])>,
-}
-const fn case(name: &'static str, size: usize, source: fn(usize) -> String) -> Case {
-    Case { name, import: "", size, source, issue: None }
-}
-
-/// `C0` to `Cn`, each with a law about the operation at the bottom.
-fn classes(n: usize) -> String {
-    let mut s = String::from("class C0<A> { add as +: A → A → A }\n");
-    for i in 1..=n { writeln!(s, "class C{i}<A> extends C{}<A> {{ p{i}: ∀ x: A, x + x == x + x }}", i - 1).unwrap(); }
-    s
-}
-
-const CASES: &[Case] = &[
-    case("definitions", 200, |n| join(n, "\n", |i| match i {
-        0 => "fn f0(x: Nat) → Nat { Succ(x) }".into(),
-        _ => format!("fn f{i}(x: Nat) → Nat {{ f{}(Succ(x)) }}", i - 1),
-    })),
-    case("parameters", 10, |n| format!("fn first({}) → Nat {{ x0 }}\nfn call(y: Nat) → Nat {{ first({}) }}",
-        join(n, ", ", |i| format!("x{i}: Nat")), join(n, ", ", |_| "y".into()))),
-    case("implicit arguments", 10, |n| format!("fn same<A>(x: A, y: A) → A {{ x }}\nfn nest(x: Nat) → Nat {{ {}x{} }}",
-        "same(".repeat(n), ", x)".repeat(n))),
-    case("lets in a row", 200, |n| format!("fn lets(x0: Nat) → Nat {{ {} x{n} }}",
-        join(n, " ", |i| format!("let x{} = Succ(x{i});", i + 1)))),
-    Case { issue: Some(("small-kernel-repeats-shared-terms", &[2])), ..case("lets used twice", 3, |n| format!("fn pair(x: Nat, y: Nat) → Nat {{ x }}\nfn lets(x0: Nat) → Nat {{ {} x{n} }}",
-        join(n, " ", |i| format!("let x{} = pair(x{i}, x{i});", i + 1)))) },
-    case("record fields", 10, |n| format!("struct R {{ {} }}\nfn make(x: Nat) → R {{ R {{ {} }} }}\nfn last(r: R) → Nat {{ r.f{} }}",
-        join(n, ", ", |i| format!("f{i}: Nat")), join(n, ", ", |i| format!("f{i}: x")), n - 1)),
-    case("nested records", 5, |n| format!("struct R0 {{ x: Nat, p: x == x }}\n{}\nfn deep(r: R{n}) → Nat {{ r{}.x }}",
-        join(n, "\n", |i| format!("struct R{} {{ parent: R{i}, q: parent == parent }}", i + 1)), ".parent".repeat(n))),
-    case("class hierarchy", 5, classes),
-    case("class literal", 4, |n| format!("{}inst fn all → C{n}<Nat> {{ C{n} {{ add: λ a b => a, {} }} }}", classes(n),
-        join(n, ", ", |i| format!("p{}: λ a => Refl()", i + 1)))),
-    case("constructors", 10, |n| format!("inductive T {{ {} }}\nfn code(t: T) → Nat {{ match t {{ {} }} }}",
-        join(n, ", ", |i| format!("K{i}")), join(n, ", ", |i| format!("K{i} => {i}")))),
-    Case { issue: Some(("match-arms-quadratic", &[0])), ..case("pairs of constructors", 4, |n| {
-        let arms = join(n, ", ", |i| format!("K{i} => {i}"));
-        format!("inductive T {{ {} }}\nfn code(s, t: T) → Nat {{ match s {{ {} }} }}",
-            join(n, ", ", |i| format!("K{i}")), join(n, ", ", |i| format!("K{i} => match t {{ {arms} }}")))
-    }) },
-    case("mutual types", 5, |n| format!("mutual {{ inductive A {{ Leaf, {} }} inductive B {{ Tip, {} }} }}",
-        join(n, ", ", |i| format!("A{i}(b: B)")), join(n, ", ", |i| format!("B{i}(a: A)")))),
-    case("instances", 20, |n| format!("class Pick<A> {{ pick as +: A → A → A }}\n{}\nfn use(x: T0) → T0 {{ x + x }}",
-        join(n, "\n", |i| format!("inductive T{i} {{ K{i} }}\ninst fn at{i} → Pick<T{i}> {{ Pick {{ pick: λ x y => x }} }}")))),
-    case("instance depth", 5, |n| format!("axiom C0(A: Sort): Sort;\ninst axiom first(): C0(Nat);\n{}\naxiom read(inst d: C{n}(Nat)): Nat;\nfn query → Nat {{ read() }}",
-        join(n, "\n", |i| format!("axiom C{0}(A: Sort): Sort;\ninst axiom d{i}(inst p: C{i}(Nat)): C{0}(Nat);", i + 1)))),
-    case("sum of numbers", 10, |n| format!("fn sum(x: Nat) → Nat {{ {} }}", join(n, " + ", |_| "x".into()))),
-    case("rw", 4, |n| format!("axiom a(n: Nat): Nat;\ntheorem t({}): a(0) == a({n}) {{ by rw({}) }}",
-        join(n, ", ", |i| format!("h{i}: a({i}) == a({})", i + 1)), join(n, ", ", |i| format!("h{i}")))),
-    case("simp", 4, |n| format!("axiom a(n: Nat): Nat;\ntheorem t({}): a(0) == a({n}) {{ by simp({}) }}",
-        join(n, ", ", |i| format!("h{i}: a({i}) == a({n})")), join(n, ", ", |i| format!("h{i}")))),
-    Case { issue: Some(("small-kernel-repeats-shared-terms", &[2])), ..case("omega", 4, |n| format!("theorem t(x0: Nat, {}): x0 <= x{n} {{ by omega }}",
-        join(n, ", ", |i| format!("x{0}: Nat, h{i}: x{i} <= x{0}", i + 1)))) },
-    case("ring", 2, |n| format!("theorem t({}: Nat): {} == {} {{ by ring }}",
-        join(n + 1, ", ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{i}")), join(n + 1, " + ", |i| format!("x{}", n - i)))),
-    Case { import: "std/order.hthr", ..case("calc", 4, |n| format!("axiom a(n: Nat): Nat;\ntheorem t({}): a(0) == a({n}) {{ calc {{ {} }} }}",
-        join(n, ", ", |i| format!("h{i}: a({i}) == a({})", i + 1)),
-        join(n, ", ", |i| match i { 0 => "a(0) == a(1) := h0".into(), _ => format!("== a({}) := h{i}", i + 1) }))) },
-    Case { import: "std/data/bitvec/core.hthr", ..case("word arithmetic", 50, |n| format!("fn f(a0, a1: BitVec(64)) → BitVec(64) {{ {} a{} }}",
-        join(n, " ", |i| format!("let a{} = BitVec::add(a{}, a{i});", i + 2, i + 1)), n + 1)) },
-    Case { import: "std/data/bitvec/core.hthr", ..case("choices in a row", 50, |n| format!("fn f(a0, a1: BitVec(64)) → BitVec(64) {{ {} a{} }}",
-        join(n, " ", |i| format!("let a{2} = match BitVec::unsigned_lt_bit(a{1}, a{0}) {{ true => BitVec::add(a{0}, a{1}), false => a{0} }};", i, i + 1, i + 2)), n + 1)) },
-    Case { import: "std/tactic/bv_decide.hthr", ..case("bv_decide", 4, |n|
-        format!("theorem t(x, y: BitVec({n})): BitVec::add(x, y) == BitVec::add(y, x) {{ by bv_decide }}")) },
-];
 
 /// Costs at the sizes n, 2n and 4n. Each program has a namespace of its own.
 fn measure(case: &Case) -> [Cost; 3] {
