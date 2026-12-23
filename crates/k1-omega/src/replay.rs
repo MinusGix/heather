@@ -238,12 +238,12 @@ impl Work<'_> {
     pub(super) fn replay(
         &mut self,
         inputs: &[Bound],
-        weights: &BTreeMap<u32, i128>,
+        weights: &solver::Map,
         gap: i128,
     ) -> Result<Expr> {
         let l = self.l;
         let mut level = Vec::new();
-        for (&i, &k) in weights {
+        for (i, k) in weights.iter() {
             self.f.tick()?;
             let x = &inputs[i as usize];
             level.push(if k == 1 {
