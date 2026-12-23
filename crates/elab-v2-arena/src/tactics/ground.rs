@@ -437,6 +437,8 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let mut proof = self.solve(state.clone())?;
         self.near = None;
         if proof.is_none() {
+            // Most of these would fail, but only after every case.
+            if self.el.again && self.is_vague()? { return Err(err("ground: a fact isn't known in full")) }
             (self.splits, self.stuck) = (0, None);
             proof = self.solve(state)?;
         }
@@ -445,6 +447,13 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         };
         let vars = self.context.clone();
         self.abstracted(proof, &vars)
+    }
+
+    /// Whether something in the context isn't known yet.
+    fn is_vague(&mut self) -> Result<bool> {
+        for i in 0..self.el.ctx.len() { if self.el.a.unsolved(self.el.ctx[i].1)? != 0 { return Ok(true) } }
+        for i in 0..self.el.lets.len() { if self.el.a.unsolved(self.el.lets[i].3)? != 0 { return Ok(true) } }
+        Ok(false)
     }
 
     /// Make our variables for those of the context, whose claims are facts.

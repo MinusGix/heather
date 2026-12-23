@@ -878,6 +878,8 @@ struct Elab<'a, 'b> {
     late: Vec<Late>,
     /// Whether the goal around this place still has to say what is unknown in it.
     waiting: bool,
+    /// Whether what fails here is tried again once more is known.
+    again: bool,
     /// The sides of proofs by `Refl()` in such a place, with the types of the
     /// context, to be matched when nothing else fills them.
     guesses: Vec<(Vec<E>, E, E)>,
@@ -944,6 +946,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             recursive_parent: None,
             late: vec![],
             waiting: false,
+            again: false,
             guesses: vec![],
             unfilled: vec![],
             open_holes: false,
@@ -1047,7 +1050,7 @@ impl<'a> Elab<'a, '_> {
             // for it. The type of the whole call is compared with the goal.
             _ if self.is_open_number(i, t, d)? && !self.a.arguments_need(rest, d)? => self.a.fresh(self.ctx, t)?,
             // `Some(0)` still has a number that waits for its type.
-            _ => match self.while_waiting(true, |el| el.tried(|el| { el.leaves = true; el.check(i, t, d) }))? {
+            _ => match self.while_waiting(true, |el| el.first_tried(|el| { el.leaves = true; el.check(i, t, d) }))? {
                 Ok(x) => return Ok(x),
                 Err(e) => return self.postpone(i, t, e),
             },
@@ -1128,6 +1131,14 @@ impl<'a> Elab<'a, '_> {
     /// Run `f`, and undo everything it did if it fails.
     fn tried<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<std::result::Result<T, Box<Error>>> {
         self.undoing(|x| x.is_err(), f)
+    }
+
+    /// [Self::tried], where a failure isn't the last word.
+    fn first_tried<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<std::result::Result<T, Box<Error>>> {
+        let outer = std::mem::replace(&mut self.again, true);
+        let result = self.tried(f);
+        self.again = outer;
+        result
     }
 
     /// Run `f`, and undo everything it did.
@@ -1238,7 +1249,7 @@ impl<'a> Elab<'a, '_> {
             }
             // The others may still find what is unknown in this type.
             let value = if unknown != 0 {
-                match self.while_waiting(self.waiting || self.late.len() > base, |el| el.tried(|el| el.check(source, ty, d + 1)))? {
+                match self.while_waiting(self.waiting || self.late.len() > base, |el| el.first_tried(|el| el.check(source, ty, d + 1)))? {
                     Ok(value) => value,
                     Err(e) => {
                         self.late.push(Late { source, ty, hole, depth, failed: Some((e, unknown)) });
