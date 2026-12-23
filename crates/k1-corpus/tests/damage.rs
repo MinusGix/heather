@@ -275,9 +275,9 @@ fn near_misses_get_no_shortcut() {
     }
 }
 
-/// Division of a number that starts with an unknown stops after one step.
+/// Operations on numbers that end in an unknown. A division stops after one step.
 #[test]
-fn stuck_divisions_agree() {
+fn stuck_operations_agree() {
     let (mut module, mut decls) = load("std/num/nat.hthr");
     for (i, (equal, left, right)) in [
         (true, "divmod(40 + x, 7)", "divmod(Succ(39 + x), 7)"),
@@ -291,6 +291,19 @@ fn stuck_divisions_agree() {
         (false, "divmod(40 + x, 7)", "divmod(40 + y, 7)"),
         (false, "divmod(40 + x, 7)", "divmod(40 + x, 8)"),
         (false, "rem(divmod(7 + x, 7))", "rem(divmod(x, 7))"),
+        // Only the start of one number is known.
+        (true, "divmod(7, 3 + y)", "divmod_step(2 + y, divmod(6, 3 + y))"),
+        (true, "divmod(0, 3 + y)", "DivMod::mk(0, 0)"),
+        (false, "divmod(7, 3 + y)", "divmod(7, 3)"),
+        (false, "divmod(x, 3 + y)", "divmod(x, 3)"),
+        (true, "mul(2, 3 + y)", "(3 + y) + mul(1, 3 + y)"),
+        (true, "mul(2 + x, 3)", "3 + mul(1 + x, 3)"),
+        (false, "mul(2, 3 + y)", "6"),
+        (false, "mul(2 + x, 3)", "6"),
+        (false, "pow(2, 3 + y)", "8"),
+        (false, "pow(2 + x, 3)", "8"),
+        (true, "pow(0, 0)", "1"),
+        (false, "pow(0, y)", "0"),
     ].into_iter().enumerate() {
         let src = format!("theorem stuck{i}(x, y: Nat): {left} == {right} {{ Refl() }}");
         let ast = parse_file(&src);

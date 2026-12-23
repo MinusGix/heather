@@ -1214,6 +1214,9 @@ fn a_vacant_id_is_unknown_until_it_is_filled() {
     assert_eq!(env.fill(1, &axiom(Nat.expr()), GAS), Err(Error::InvalidBlock));
     assert_eq!(env.len(), 3);
     assert_eq!(env.def_eq(0, &Const(0, vec![]).expr(), &Const(1, vec![]).expr(), GAS), Ok(true));
+    // The last one may be filled too, with nothing after it.
+    env.leave(4);
+    assert_eq!(env.fill(3, &alias(1), GAS), Ok(3..4));
 }
 
 #[test]
