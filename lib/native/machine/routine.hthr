@@ -51,8 +51,8 @@ namespace Native {
     // The first `n` of these places hold the words from `k` on, one after another.
     fn from_word(ps: List<Nat>) → Nat → Nat → Know() {
         match ps {
-            Nil => |_, _| Nil,
-            Cons(p, _) with (rest) => |n, k| match n {
+            Nil => λ _ _ => Nil,
+            Cons(p, _) with (rest) => λ n k => match n {
                 Zero => Nil,
                 Succ(n) => Cons((p, Arg::at_(k)), rest(n, Succ(k)))
             }
@@ -61,8 +61,8 @@ namespace Native {
 
     fn nth_way(ways: Ways()) → Nat → List<Ty> {
         match ways {
-            Nil => |_| Nil,
-            Cons(w, _) with (rest) => |k| match k {
+            Nil => λ _ => Nil,
+            Cons(w, _) with (rest) => λ k => match k {
                 Zero => w,
                 Succ(k) => rest(k)
             }
@@ -94,18 +94,18 @@ namespace Native {
     }
 
     fn edges(v: Convention, params: List<Ty>, ways: Ways()) → Edges {
-        let first = len(v.kept);
-        let out = after_params(params)(first);
-        Edges::mk(first, out, own_areas(params)(0), from_word(append(v.kept, v.args))(out)(0), |l| append(from_word(v.kept)(first)(0), from_word(v.results)(after_params(nth_way(ways)(l))(0))(out)))
+        let first := len(v.kept);
+        let out := after_params(params)(first);
+        Edges::mk(first, out, own_areas(params)(0), from_word(append(v.kept, v.args))(out)(0), λ l => append(from_word(v.kept)(first)(0), from_word(v.results)(after_params(nth_way(ways)(l))(0))(out)))
     }
 
     // The buffers with these numbers may change.
-    fn changing(areas: List<Nat>) → Nat → Bool { |i| within(i, areas) }
+    fn changing(areas: List<Nat>) → Nat → Bool { λ i => within(i, areas) }
 
     fn param_descs(x: Edges, params: List<Ty>) → Table<Desc> { push_params(params, Nil)(Table::empty(), x.first, x.areas) }
 
     // Where each way to return has its words, and the areas of the buffers it gives back.
-    fn ways_back(x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Nat → Way { |l| Way::mk(x.out, sent_to((see(code)(param_descs(x, params))).sent, l)) }
+    fn ways_back(x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Nat → Way { λ l => Way::mk(x.out, sent_to((see(code)(param_descs(x, params))).sent, l)) }
 
     // The buffers that the code changes.
     fn changes(x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → List<Nat> { (see(code)(param_descs(x, params))).wrote }
@@ -132,9 +132,9 @@ namespace Native {
     fn has_places(v: Convention, params: List<Ty>, ways: Ways()) → Bool { and_then(leb(after_params(params)(0), len(v.args)), and_then(leb(most_words(ways), len(v.results)), and_then(clear_of(0, v.kept), way(many_ways(ways), clear_of(0, v.results), true)))) }
 
     fn finish_with(p: Plan, v: Convention, params: List<Ty>, ways: Ways(), picked: Picked) → Finished {
-        let x = edges(v, params, ways);
-        let n = plan_slots(p)(0);
-        let done = assign(n, picked.code)(p, x.ends, x.start);
+        let x := edges(v, params, ways);
+        let n := plan_slots(p)(0);
+        let done := assign(n, picked.code)(p, x.ends, x.start);
         Finished::mk(and_then(has_places(v, params, ways), and_then(picked.ok, done.ok)), picked.code, done.code, n)
     }
 
@@ -147,15 +147,15 @@ namespace Native {
     // The returns from way `k` on, for this many ways.
     fn returns(n: Nat, many: Bool, count: Nat) → Nat → List<List<AsmLine>> {
         match count {
-            Zero => |_| Nil,
-            Succ(_) with (rest) => |k| Cons(lines_of(return_code(n, many, k)), rest(Succ(k)))
+            Zero => λ _ => Nil,
+            Succ(_) with (rest) => λ k => Cons(lines_of(return_code(n, many, k)), rest(Succ(k)))
         }
     }
 
     fn starts(rs: List<List<AsmLine>>) → Nat → Nat → Nat {
         match rs {
-            Nil => |at_, _| at_,
-            Cons(r, _) with (rest) => |at_, k| match k {
+            Nil => λ at_ _ => at_,
+            Cons(r, _) with (rest) => λ at_ k => match k {
                 Zero => at_,
                 Succ(k) => rest(at_ + code_size(r), k)
             }
@@ -170,13 +170,13 @@ namespace Native {
     }
 
     // How long the flow is, when the first return comes after it.
-    fn flow_length(flow: Native::Flow<Ins, Test>) → Nat { flow_size(|i| code_size(lines_of(ins_code(i))), |t| code_size(lines_of([compare_code(t)])), flow)(Some(0)) }
+    fn flow_length(flow: Native::Flow<Ins, Test>) → Nat { flow_size(λ i => code_size(lines_of(ins_code(i))), λ t => code_size(lines_of([compare_code(t)])), flow)(Some(0)) }
 
     // The room on the stack, the flow, and then the returns, one for each way.
     fn whole_lines(n: Nat, flow: Native::Flow<Ins, Test>, many: Bool, count: Nat) → List<AsmLine> {
-        let start = lines_of(stack_by(AluOp::sub, n));
-        let size = code_size(start);
-        let rs = returns(n, many, count)(0);
+        let start := lines_of(stack_by(AluOp::sub, n));
+        let size := code_size(start);
+        let rs := returns(n, many, count)(0);
         append(start, append(flow_lines(flow)(size, starts(rs)(size + flow_length(flow)), Some(0)), all_lines(rs)))
     }
 

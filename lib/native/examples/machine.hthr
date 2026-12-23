@@ -10,13 +10,13 @@ import native::machine::compiled;
 
 namespace Native {
     // The compiler's tests passed for these.
-    theorem sum_compiles: (compile_native(sum_native)).ok == true { Refl() }
+    theorem sum_compiles: (compile_native(sum_native)).ok = true { Refl() }
 
-    theorem memchr_compiles: (compile_native(memchr_native)).ok == true { Refl() }
+    theorem memchr_compiles: (compile_native(memchr_native)).ok = true { Refl() }
 
-    theorem memcmp_compiles: (compile_native(memcmp_native)).ok == true { Refl() }
+    theorem memcmp_compiles: (compile_native(memcmp_native)).ok = true { Refl() }
 
-    theorem memcpy_compiles: (compile_native(memcpy_native)).ok == true { Refl() }
+    theorem memcpy_compiles: (compile_native(memcpy_native)).ok = true { Refl() }
 
     // A program with one routine.
     fn sum_only → Program() { Program::with_native(Program::empty(), sum_native) }

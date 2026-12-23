@@ -143,7 +143,7 @@ namespace Native {
 
     // Word code runs on the same kind of machine as the instructions. The frame only
     // says which memory isn't the program's.
-    fn word_machine({ own: Rights }, f: Frame(own)) → Machine<WordIns, Ask, Mach> { Machine::mk(|i, s, t| Pair<WordFine(f, i, s), t == word_after(i, s)>, |q, s, b| ask_holds(q, s) == b) }
+    fn word_machine({ own: Rights }, f: Frame(own)) → Machine<WordIns, Ask, Mach> { Machine::mk(λ i s t => Pair<WordFine(f, i, s), t = word_after(i, s)>, λ q s b => ask_holds(q, s) = b) }
 
     // ## Operands in places
     // The same operation with the operand at each position given by `at_`.
@@ -204,34 +204,34 @@ namespace Native {
     fn Agree(xs: List<Arg>, at_: Nat → Arg, w, s: Mach) → Sort {
         match xs generalizing (at_) {
             Nil => Unit,
-            Cons(x, xs) => Pair<arg_value(s, at_(0)) == arg_value(w, x), Agree(xs, |j| at_(Succ(j)), w, s)>
+            Cons(x, xs) => Pair<arg_value(s, at_(0)) = arg_value(w, x), Agree(xs, λ j => at_(Succ(j)), w, s)>
         }
     }
 
-    theorem same_ask(q: Ask, x, y: Arg, w, s: Mach, p: arg_value(s, x) == arg_value(w, q.left), r: arg_value(s, y) == arg_value(w, q.right)): ask_holds(ask_with(q, x, y), s) == ask_holds(q, w) { cong_args(|a: Bits(64), b: Bits(64)| Cond::holds(Scalar::compareFlags(Act::low(q.size, a), Act::low(q.size, b))(no_flags()), q.cond), p, r) }
+    theorem same_ask(q: Ask, x, y: Arg, w, s: Mach, p: arg_value(s, x) = arg_value(w, q.left), r: arg_value(s, y) = arg_value(w, q.right)): ask_holds(ask_with(q, x, y), s) = ask_holds(q, w) { cong_args(λ(a: Bits(64))(b: Bits(64)) => Cond::holds(Scalar::compareFlags(Act::low(q.size, a), Act::low(q.size, b))(no_flags()), q.cond), p, r) }
 
-    theorem same_index(i: Option<Pair<Arg, Scale>>, at_: Nat → Arg, w, s: Mach, h: Agree(index_args(i), at_, w, s)): index_at(s, index_with(i, at_(0))) == index_at(w, i) {
+    theorem same_index(i: Option<Pair<Arg, Scale>>, at_: Nat → Arg, w, s: Mach, h: Agree(index_args(i), at_, w, s)): index_at(s, index_with(i, at_(0))) = index_at(w, i) {
         match i generalizing (h) {
             None => Refl(),
-            Some(i) => map_eq(|a: Bits(64)| Act::scaled(a, i.snd), _, _, h.fst)
+            Some(i) => map_eq(λ(a: Bits(64)) => Act::scaled(a, i.snd), _, _, h.fst)
         }
     }
 
-    theorem same_at_address(r: At, x: Arg, at_: Nat → Arg, w, s: Mach, p: arg_value(s, x) == arg_value(w, r.base), h: Agree(index_args(r.index), at_, w, s)): at_address(s, at_with(r, x, at_(0))) == at_address(w, r) { cong_args(|a: Bits(64), b: Bits(64)| BitVec::add(BitVec::add(a, b), r.far), p, same_index(r.index, at_, w, s, h)) }
+    theorem same_at_address(r: At, x: Arg, at_: Nat → Arg, w, s: Mach, p: arg_value(s, x) = arg_value(w, r.base), h: Agree(index_args(r.index), at_, w, s)): at_address(s, at_with(r, x, at_(0))) = at_address(w, r) { cong_args(λ(a: Bits(64))(b: Bits(64)) => BitVec::add(BitVec::add(a, b), r.far), p, same_index(r.index, at_, w, s, h)) }
 
-    theorem op_same(o: WordOp, at_: Nat → Arg, w, s: Mach, mem: s.mem == w.mem, h: Agree(op_args(o), at_, w, s)): op_value(op_with(o, at_), s) == op_value(o, w) {
+    theorem op_same(o: WordOp, at_: Nat → Arg, w, s: Mach, mem: s.mem = w.mem, h: Agree(op_args(o), at_, w, s)): op_value(op_with(o, at_), s) = op_value(o, w) {
         match o generalizing (h) {
-            alu(o, size, x, y) => cong_args(|a: Bits(64), b: Bits(64)| put_over(size, a, AluOp::apply(Act::low(size, a), Act::low(size, b), o)), h.fst, h.snd.fst),
-            times(size, x, y) => cong_args(|a: Bits(64), b: Bits(64)| put_over(Size16Up::size(size), a, product_low(Size16Up::size(size), Act::low(Size16Up::size(size), a), Act::low(Size16Up::size(size), b))), h.fst, h.snd.fst),
-            flip_bits(size, x) => map_eq(|a: Bits(64)| put_over(size, a, BitVec::complement(Act::low(size, a))), _, _, h.fst),
-            negate(size, x) => map_eq(|a: Bits(64)| put_over(size, a, UnaryOp::apply(Act::low(size, a), UnaryOp::neg)), _, _, h.fst),
-            flag(q, x) => cong_args(|a: Bits(64), b: Bool| put_over(Size::b8, a, Bits::ofBool(8, b)), h.fst, same_ask(q, at_(1), at_(2), w, s, h.snd.fst, h.snd.snd.fst)),
-            choose(q, x, y) => chain(map_eq(|b: Bool| way(b, arg_value(s, at_(1)), arg_value(s, at_(0))), _, _, same_ask(q, at_(2), at_(3), w, s, h.snd.snd.fst, h.snd.snd.snd.fst)), cong_args(|a: Bits(64), b: Bits(64)| way(ask_holds(q, w), b, a), h.fst, h.snd.fst)),
-            shift(o, size, x, k) => map_eq(|a: Bits(64)| put_over(size, a, ShiftOp::apply(Act::low(size, a), Bits::field(k, 0, Scalar::countBits(size)), o)), _, _, h.fst),
-            shift_by(o, size, x, y) => cong_args(|a: Bits(64), b: Bits(64)| put_over(size, a, ShiftOp::apply(Act::low(size, a), low_count(size, b), o)), h.fst, h.snd.fst),
-            extend(sign, from, x) => map_eq(|a: Bits(64)| Sign::extend(64, Act::low(Size32Down::size(from), a), sign), _, _, h.fst),
-            sum(x, a) => map_eq(|b: Bits(64)| BitVec::add(b, a), _, _, h.fst),
-            load(size, r) => cong_args(|m: Bytewise, a: Linear| Bits::zext(64, Bytewise::word(m, Size::bits(size), Size::bytes(size), a)), mem, same_at_address(r, at_(0), |j| at_(Succ(j)), w, s, h.fst, h.snd))
+            alu(o, size, x, y) => cong_args(λ(a: Bits(64))(b: Bits(64)) => put_over(size, a, AluOp::apply(Act::low(size, a), Act::low(size, b), o)), h.fst, h.snd.fst),
+            times(size, x, y) => cong_args(λ(a: Bits(64))(b: Bits(64)) => put_over(Size16Up::size(size), a, product_low(Size16Up::size(size), Act::low(Size16Up::size(size), a), Act::low(Size16Up::size(size), b))), h.fst, h.snd.fst),
+            flip_bits(size, x) => map_eq(λ(a: Bits(64)) => put_over(size, a, BitVec::complement(Act::low(size, a))), _, _, h.fst),
+            negate(size, x) => map_eq(λ(a: Bits(64)) => put_over(size, a, UnaryOp::apply(Act::low(size, a), UnaryOp::neg)), _, _, h.fst),
+            flag(q, x) => cong_args(λ(a: Bits(64))(b: Bool) => put_over(Size::b8, a, Bits::ofBool(8, b)), h.fst, same_ask(q, at_(1), at_(2), w, s, h.snd.fst, h.snd.snd.fst)),
+            choose(q, x, y) => chain(map_eq(λ(b: Bool) => way(b, arg_value(s, at_(1)), arg_value(s, at_(0))), _, _, same_ask(q, at_(2), at_(3), w, s, h.snd.snd.fst, h.snd.snd.snd.fst)), cong_args(λ(a: Bits(64))(b: Bits(64)) => way(ask_holds(q, w), b, a), h.fst, h.snd.fst)),
+            shift(o, size, x, k) => map_eq(λ(a: Bits(64)) => put_over(size, a, ShiftOp::apply(Act::low(size, a), Bits::field(k, 0, Scalar::countBits(size)), o)), _, _, h.fst),
+            shift_by(o, size, x, y) => cong_args(λ(a: Bits(64))(b: Bits(64)) => put_over(size, a, ShiftOp::apply(Act::low(size, a), low_count(size, b), o)), h.fst, h.snd.fst),
+            extend(sign, from, x) => map_eq(λ(a: Bits(64)) => Sign::extend(64, Act::low(Size32Down::size(from), a), sign), _, _, h.fst),
+            sum(x, a) => map_eq(λ(b: Bits(64)) => BitVec::add(b, a), _, _, h.fst),
+            load(size, r) => cong_args(λ(m: Bytewise)(a: Linear) => Bits::zext(64, Bytewise::word(m, Size::bits(size), Size::bytes(size), a)), mem, same_at_address(r, at_(0), λ j => at_(Succ(j)), w, s, h.fst, h.snd))
         }
     }
 
@@ -257,9 +257,9 @@ namespace Native {
         }
     }
 
-    theorem owns_right(a: Arg, d: Nat, h: owns(a, d) == true): a == Arg::at_(d) {
+    theorem owns_right(a: Arg, d: Nat, h: owns(a, d) = true): a = Arg::at_(d) {
         match a generalizing (h) {
-            at_(l) => map_eq(|l: Nat| Arg::at_(l), l, d, same_sound(l, d, h)),
+            at_(l) => map_eq(λ(l: Nat) => Arg::at_(l), l, d, same_sound(l, d, h)),
             imm(_) => impossible_ft(h)
         }
     }
@@ -274,17 +274,17 @@ namespace Native {
         }
     }
 
-    theorem same_arg_right(a, b: Arg, h: same_arg(a, b) == true): a == b {
+    theorem same_arg_right(a, b: Arg, h: same_arg(a, b) = true): a = b {
         match a generalizing (h) {
             at_(l) => flip(owns_right(b, l, h)),
             imm(c) => match b generalizing (h) {
                 at_(_) => impossible_ft(h),
-                imm(d) => map_eq(|c: Bits(64)| Arg::imm(c), c, d, BitVec::eq_of_eq_bit(64, c, d, h))
+                imm(d) => map_eq(λ(c: Bits(64)) => Arg::imm(c), c, d, BitVec::eq_of_eq_bit(64, c, d, h))
             }
         }
     }
 
-    theorem at_value(a: Arg, s: Mach, h: is_at(a) == true): s.at(place_of(a)) == arg_value(s, a) {
+    theorem at_value(a: Arg, s: Mach, h: is_at(a) = true): s.at(place_of(a)) = arg_value(s, a) {
         match a generalizing (h) {
             at_(l) => Refl(),
             imm(_) => impossible_ft(h)
@@ -347,70 +347,70 @@ namespace Native {
     // One instruction after another.
     fn after_all(is_: List<Ins>) → Mach → Mach {
         match is_ {
-            Nil => |s| s,
-            Cons(i, _) with (rest) => |s| rest(ins_after(i, s))
+            Nil => λ s => s,
+            Cons(i, _) with (rest) => λ s => rest(ins_after(i, s))
         }
     }
 
     fn AllMem({ own: Rights }, f: Frame(own), is_: List<Ins>) → Mach → Sort {
         match is_ {
-            Nil => |_| Unit,
-            Cons(i, _) with (rest) => |s| Pair<InsMem(f, i, s), rest(ins_after(i, s))>
+            Nil => λ _ => Unit,
+            Cons(i, _) with (rest) => λ s => Pair<InsMem(f, i, s), rest(ins_after(i, s))>
         }
     }
 
     // `d` holds `x`, and no other place changed.
     struct Got(s, t: Mach, d: Nat, x: Bits(64)) {
-        there: t.at(d) == x,
-        others: (k: Nat) → (d == k → Empty) → t.at(k) == s.at(k),
-        mem: t.mem == s.mem
+        there: t.at(d) = x,
+        others: (k: Nat) → (d = k → Empty) → t.at(k) = s.at(k),
+        mem: t.mem = s.mem
     }
 
-    theorem got_set(s: Mach, d: Nat, x, y: Bits(64), p: x == y): Got(s, Mach::set(s, d, x), d, y) { Got::mk(chain(put_same(s.at, d, x), p), |k, no| put_other(s.at, d, k, x, no), Refl()) }
+    theorem got_set(s: Mach, d: Nat, x, y: Bits(64), p: x = y): Got(s, Mach::set(s, d, x), d, y) { Got::mk(chain(put_same(s.at, d, x), p), λ k no => put_other(s.at, d, k, x, no), Refl()) }
 
-    theorem test_same(q: Ask, s: Mach, h: is_at(q.left) == true): test_holds(test_for(q), s) == ask_holds(q, s) { map_eq(|a: Bits(64)| Cond::holds(Scalar::compareFlags(Act::low(q.size, a), Act::low(q.size, arg_value(s, q.right)))(no_flags()), q.cond), _, _, at_value(q.left, s, h)) }
+    theorem test_same(q: Ask, s: Mach, h: is_at(q.left) = true): test_holds(test_for(q), s) = ask_holds(q, s) { map_eq(λ(a: Bits(64)) => Cond::holds(Scalar::compareFlags(Act::low(q.size, a), Act::low(q.size, arg_value(s, q.right)))(no_flags()), q.cond), _, _, at_value(q.left, s, h)) }
 
-    theorem index_same(i: Option<Pair<Arg, Scale>>, s: Mach, h: index_is_at(i) == true): index_value(s, index_ref(i)) == index_at(s, i) {
+    theorem index_same(i: Option<Pair<Arg, Scale>>, s: Mach, h: index_is_at(i) = true): index_value(s, index_ref(i)) = index_at(s, i) {
         match i generalizing (h) {
             None => Refl(),
-            Some(i) => map_eq(|a: Bits(64)| Act::scaled(a, i.snd), _, _, at_value(i.fst, s, h))
+            Some(i) => map_eq(λ(a: Bits(64)) => Act::scaled(a, i.snd), _, _, at_value(i.fst, s, h))
         }
     }
 
-    theorem ref_same(r: At, s: Mach, h: at_ok(r) == true): ref_address(s, ref_for(r)) == at_address(s, r) {
-        let ok = both_true(_, _, h);
-        cong_args(|a: Bits(64), b: Bits(64)| BitVec::add(BitVec::add(a, b), r.far), at_value(r.base, s, ok.fst), index_same(r.index, s, ok.snd))
+    theorem ref_same(r: At, s: Mach, h: at_ok(r) = true): ref_address(s, ref_for(r)) = at_address(s, r) {
+        let ok := both_true(_, _, h);
+        cong_args(λ(a: Bits(64))(b: Bits(64)) => BitVec::add(BitVec::add(a, b), r.far), at_value(r.base, s, ok.fst), index_same(r.index, s, ok.snd))
     }
 
     // In place of the word at `d`, the operand that is there.
-    theorem owned(g: Bits(64) → Bits(64), a: Arg, d: Nat, s: Mach, h: owns(a, d) == true): g(s.at(d)) == g(arg_value(s, a)) { map_eq(|a: Arg| g(arg_value(s, a)), Arg::at_(d), a, flip(owns_right(a, d, h))) }
+    theorem owned(g: Bits(64) → Bits(64), a: Arg, d: Nat, s: Mach, h: owns(a, d) = true): g(s.at(d)) = g(arg_value(s, a)) { map_eq(λ(a: Arg) => g(arg_value(s, a)), Arg::at_(d), a, flip(owns_right(a, d, h))) }
 
-    theorem emit_right({ own: Rights }, f: Frame(own), o: WordOp, d: Nat, s: Mach, ok: emit_ok(o, d) == true, mem: OpMem(f, o, s)): Pair<AllMem(f, emit(o, d))(s), Got(s, after_all(emit(o, d))(s), d, op_value(o, s))> {
+    theorem emit_right({ own: Rights }, f: Frame(own), o: WordOp, d: Nat, s: Mach, ok: emit_ok(o, d) = true, mem: OpMem(f, o, s)): Pair<AllMem(f, emit(o, d))(s), Got(s, after_all(emit(o, d))(s), d, op_value(o, s))> {
         match o generalizing (ok, mem) {
-            alu(o, size, x, y) => (((), ()), got_set(s, d, _, _, owned(|a| put_over(size, a, AluOp::apply(Act::low(size, a), Act::low(size, arg_value(s, y)), o)), x, d, s, ok))),
+            alu(o, size, x, y) => (((), ()), got_set(s, d, _, _, owned(λ a => put_over(size, a, AluOp::apply(Act::low(size, a), Act::low(size, arg_value(s, y)), o)), x, d, s, ok))),
             times(size, x, y) => {
-                let b = both_true(_, _, ok);
-                (((), ()), got_set(s, d, _, _, chain(owned(|a| put_over(Size16Up::size(size), a, product_low(Size16Up::size(size), Act::low(Size16Up::size(size), a), Act::low(Size16Up::size(size), s.at(place_of(y))))), x, d, s, b.fst), map_eq(|c: Bits(64)| put_over(Size16Up::size(size), arg_value(s, x), product_low(Size16Up::size(size), Act::low(Size16Up::size(size), arg_value(s, x)), Act::low(Size16Up::size(size), c))), _, _, at_value(y, s, b.snd)))))
+                let b := both_true(_, _, ok);
+                (((), ()), got_set(s, d, _, _, chain(owned(λ a => put_over(Size16Up::size(size), a, product_low(Size16Up::size(size), Act::low(Size16Up::size(size), a), Act::low(Size16Up::size(size), s.at(place_of(y))))), x, d, s, b.fst), map_eq(λ(c: Bits(64)) => put_over(Size16Up::size(size), arg_value(s, x), product_low(Size16Up::size(size), Act::low(Size16Up::size(size), arg_value(s, x)), Act::low(Size16Up::size(size), c))), _, _, at_value(y, s, b.snd)))))
             },
-            flip_bits(size, x) => (((), ()), got_set(s, d, _, _, owned(|a| put_over(size, a, BitVec::complement(Act::low(size, a))), x, d, s, ok))),
-            negate(size, x) => (((), ()), got_set(s, d, _, _, owned(|a| put_over(size, a, UnaryOp::apply(Act::low(size, a), UnaryOp::neg)), x, d, s, ok))),
+            flip_bits(size, x) => (((), ()), got_set(s, d, _, _, owned(λ a => put_over(size, a, BitVec::complement(Act::low(size, a))), x, d, s, ok))),
+            negate(size, x) => (((), ()), got_set(s, d, _, _, owned(λ a => put_over(size, a, UnaryOp::apply(Act::low(size, a), UnaryOp::neg)), x, d, s, ok))),
             flag(q, x) => {
-                let b = both_true(_, _, ok);
-                (((), ()), got_set(s, d, _, _, chain(owned(|a| put_over(Size::b8, a, Bits::ofBool(8, test_holds(test_for(q), s))), x, d, s, b.fst), map_eq(|c: Bool| put_over(Size::b8, arg_value(s, x), Bits::ofBool(8, c)), _, _, test_same(q, s, b.snd)))))
+                let b := both_true(_, _, ok);
+                (((), ()), got_set(s, d, _, _, chain(owned(λ a => put_over(Size::b8, a, Bits::ofBool(8, test_holds(test_for(q), s))), x, d, s, b.fst), map_eq(λ(c: Bool) => put_over(Size::b8, arg_value(s, x), Bits::ofBool(8, c)), _, _, test_same(q, s, b.snd)))))
             },
             choose(q, x, y) => {
-                let b = both_true(_, _, ok);
-                let c = both_true(_, _, b.snd);
-                (((), ()), got_set(s, d, _, _, chain(owned(|a| way(test_holds(test_for(q), s), s.at(place_of(y)), a), x, d, s, b.fst), cong_args(|c: Bool, a: Bits(64)| way(c, a, arg_value(s, x)), test_same(q, s, c.snd), at_value(y, s, c.fst)))))
+                let b := both_true(_, _, ok);
+                let c := both_true(_, _, b.snd);
+                (((), ()), got_set(s, d, _, _, chain(owned(λ a => way(test_holds(test_for(q), s), s.at(place_of(y)), a), x, d, s, b.fst), cong_args(λ(c: Bool)(a: Bits(64)) => way(c, a, arg_value(s, x)), test_same(q, s, c.snd), at_value(y, s, c.fst)))))
             },
-            shift(o, size, x, k) => (((), ()), got_set(s, d, _, _, owned(|a| put_over(size, a, ShiftOp::apply(Act::low(size, a), Bits::field(k, 0, Scalar::countBits(size)), o)), x, d, s, ok))),
+            shift(o, size, x, k) => (((), ()), got_set(s, d, _, _, owned(λ a => put_over(size, a, ShiftOp::apply(Act::low(size, a), Bits::field(k, 0, Scalar::countBits(size)), o)), x, d, s, ok))),
             shift_by(o, size, x, y) => {
-                let b = both_true(_, _, ok);
-                (((), ()), got_set(s, d, _, _, chain(owned(|a| put_over(size, a, ShiftOp::apply(Act::low(size, a), low_count(size, s.at(1)), o)), x, d, s, b.fst), owned(|c| put_over(size, arg_value(s, x), ShiftOp::apply(Act::low(size, arg_value(s, x)), low_count(size, c), o)), y, 1, s, b.snd))))
+                let b := both_true(_, _, ok);
+                (((), ()), got_set(s, d, _, _, chain(owned(λ a => put_over(size, a, ShiftOp::apply(Act::low(size, a), low_count(size, s.at(1)), o)), x, d, s, b.fst), owned(λ c => put_over(size, arg_value(s, x), ShiftOp::apply(Act::low(size, arg_value(s, x)), low_count(size, c), o)), y, 1, s, b.snd))))
             },
-            extend(sign, from, x) => (((), ()), got_set(s, d, _, _, map_eq(|a: Bits(64)| Sign::extend(64, Act::low(Size32Down::size(from), a), sign), _, _, at_value(x, s, ok)))),
-            sum(x, a) => (((), ()), got_set(s, d, _, _, map_eq(|b: Bits(64)| BitVec::add(b, a), _, _, at_value(x, s, ok)))),
-            load(size, r) => ((eq_subst_l(|a: Linear| CanRead(f, Range::mk(a, Size::bytes(size))), ref_same(r, s, ok), mem), ()), got_set(s, d, _, _, map_eq(|a: Linear| Bits::zext(64, Bytewise::word(s.mem, Size::bits(size), Size::bytes(size), a)), _, _, ref_same(r, s, ok))))
+            extend(sign, from, x) => (((), ()), got_set(s, d, _, _, map_eq(λ(a: Bits(64)) => Sign::extend(64, Act::low(Size32Down::size(from), a), sign), _, _, at_value(x, s, ok)))),
+            sum(x, a) => (((), ()), got_set(s, d, _, _, map_eq(λ(b: Bits(64)) => BitVec::add(b, a), _, _, at_value(x, s, ok)))),
+            load(size, r) => ((eq_subst_l(λ(a: Linear) => CanRead(f, Range::mk(a, Size::bytes(size))), ref_same(r, s, ok), mem), ()), got_set(s, d, _, _, map_eq(λ(a: Linear) => Bits::zext(64, Bytewise::word(s.mem, Size::bits(size), Size::bytes(size), a)), _, _, ref_same(r, s, ok))))
         }
     }
 }

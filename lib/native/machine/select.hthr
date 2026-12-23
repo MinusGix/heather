@@ -96,8 +96,8 @@ namespace Native {
 
     fn place_descs({ ts: Scope() }, us: List<Ty>, ds: Table<Desc>, now: Versions()) → Places(ts, us) → Nat → Desc {
         match us {
-            Nil => |_, _| Desc::gone,
-            Cons(u, _) with (ih) => |xs, j| match j {
+            Nil => λ _ _ => Desc::gone,
+            Cons(u, _) with (ih) => λ xs j => match j {
                 Zero => desc_at(ds, now, xs.fst.n),
                 Succ(j) => ih(xs.snd, j)
             }
@@ -204,8 +204,8 @@ namespace Native {
     }
 
     fn two_bits(k: Logic, a, b: Desc, n: Nat) → Chosen {
-        let x = settle(a, n);
-        let y = settle(b, x.next);
+        let x := settle(a, n);
+        let y := settle(b, x.next);
         Chosen::mk(and_then(is_bit(a), is_bit(b)), append(x.code, append(y.code, [WordIns::def(y.next, WordOp::alu(logic_op(k), Size::b32, x.arg, y.arg))])), Desc::held(Arg::at_(y.next)), y.next + 1, Nil)
     }
 
@@ -233,10 +233,10 @@ namespace Native {
 
     // `may` says which areas can be written to.
     fn choose_op(may: Nat → Bool, o: Op, at_: Nat → Desc, now: Versions(), n: Nat) → Chosen {
-        let x = word_arg(at_(0));
-        let y = word_arg(at_(1));
-        let one = is_word(at_(0));
-        let two = and_then(one, is_word(at_(1)));
+        let x := word_arg(at_(0));
+        let y := word_arg(at_(1));
+        let one := is_word(at_(0));
+        let two := and_then(one, is_word(at_(1)));
         match o {
             word(w, v) => just(true, Desc::word(Arg::imm(BitVec::resize(v, 64))), n),
             flag(b) => just(true, Desc::known(b), n),
@@ -256,19 +256,19 @@ namespace Native {
             logic(k) => two_bits(k, at_(0), at_(1), n),
             invert => just(is_bit(at_(0)), invert_desc(at_(0)), n),
             select(w) => {
-                let c = select_word(at_(0), y, word_arg(at_(2)), n);
+                let c := select_word(at_(0), y, word_arg(at_(2)), n);
                 Chosen::mk(and_then(and_then(is_word(at_(1)), is_word(at_(2))), c.ok), c.code, c.desc, c.next, c.wrote)
             },
             resize(v, w) => way(narrower(v, w), word_is(one, n, WordOp::extend(Sign::unsigned, from_size(v), x)), just(one, at_(0), n)),
             signed_resize(v, w) => way(narrower(v, w), word_is(one, n, WordOp::extend(Sign::signed, from_size(v), x)), just(one, at_(0), n)),
             word_of_bit(_) => {
-                let b = settle(at_(0), n);
+                let b := settle(at_(0), n);
                 Chosen::mk(is_bit(at_(0)), b.code, Desc::word(b.arg), b.next, Nil)
             },
             bit_of_word(w) => Chosen::mk(two, [WordIns::def(n, WordOp::shift_by(ShiftOp::shr, size_of(w), x, y)), WordIns::def(n + 1, WordOp::alu(AluOp::and, Size::b64, Arg::at_(n), Arg::imm(BitVec::ofNat(1))))], Desc::held(Arg::at_(n + 1)), n + 1 + 1, Nil),
             load(w) => word_is(and_then(is_buffer(at_(0)), is_word(at_(1))), n, WordOp::load(size_of(w), place_in(w, buf_of(at_(0)).ptr, y))),
             store(w) => {
-                let b = buf_of(at_(0));
+                let b := buf_of(at_(0));
                 Chosen::mk(and_then(and_then(is_buffer(at_(0)), and_then(may(b.area), arg_below(b.ptr, n))), and_then(is_word(at_(1)), is_word(at_(2)))), [WordIns::store(size_of(w), place_in(w, b.ptr, y), word_arg(at_(2)))], Desc::buffer(Buf::mk(b.ptr, b.size, b.area, Succ(version_of(now, b.area)))), n, [b.area])
             },
             size(_) => just(is_buffer(at_(0)), Desc::word(buf_of(at_(0)).size), n)
@@ -294,8 +294,8 @@ namespace Native {
 
     fn after_params(us: List<Ty>) → Nat → Nat {
         match us {
-            Nil => |n| n,
-            Cons(u, _) with (rest) => |n| rest(n + words_in(u))
+            Nil => λ n => n,
+            Cons(u, _) with (rest) => λ n => rest(n + words_in(u))
         }
     }
 
@@ -326,8 +326,8 @@ namespace Native {
 
     fn push_params(us: List<Ty>, now: Versions()) → Table<Desc> → Nat → List<Nat> → Table<Desc> {
         match us {
-            Nil => |ds, _, _| ds,
-            Cons(u, _) with (rest) => |ds, base, areas| rest(Table::push(ds, param_desc(u, base, areas, now)), base + words_in(u), later_areas(u, areas))
+            Nil => λ ds _ _ => ds,
+            Cons(u, _) with (rest) => λ ds base areas => rest(Table::push(ds, param_desc(u, base, areas, now)), base + words_in(u), later_areas(u, areas))
         }
     }
 
@@ -341,22 +341,22 @@ namespace Native {
 
     fn send(us: List<Ty>) → (Nat → Desc) → Nat → List<Nat> → Nat → Sent {
         match us {
-            Nil => |_, _, _, n| Sent::mk(true, Nil, Nil, n),
-            Cons(u, _) with (more) => |at_, base, areas, n| {
-                let later = |j: Nat| at_(Succ(j));
+            Nil => λ _ _ _ n => Sent::mk(true, Nil, Nil, n),
+            Cons(u, _) with (more) => λ at_ base areas n => {
+                let later := λ(j: Nat) => at_(Succ(j));
                 match u {
                     word(_) => {
-                        let r = more(later, base + 1, areas, n);
+                        let r := more(later, base + 1, areas, n);
                         Sent::mk(and_then(is_word(at_(0)), r.ok), r.code, Cons((base, word_arg(at_(0))), r.moves), r.next)
                     },
                     bit => {
-                        let x = settle(at_(0), n);
-                        let r = more(later, base + 1, areas, x.next);
+                        let x := settle(at_(0), n);
+                        let r := more(later, base + 1, areas, x.next);
                         Sent::mk(and_then(is_bit(at_(0)), r.ok), append(x.code, r.code), Cons((base, x.arg), r.moves), r.next)
                     },
                     buffer(_) => {
-                        let b = buf_of(at_(0));
-                        let r = more(later, base + 2, later_areas(u, areas), n);
+                        let b := buf_of(at_(0));
+                        let r := more(later, base + 2, later_areas(u, areas), n);
                         Sent::mk(and_then(and_then(is_buffer(at_(0)), same(b.area, first_area(areas))), r.ok), r.code, Cons((base, b.ptr), Cons((base + 1, b.size), r.moves)), r.next)
                     }
                 }
@@ -389,8 +389,8 @@ namespace Native {
 
     fn areas_of({ ts: Scope() }, us: List<Ty>, ds: Table<Desc>) → Places(ts, us) → List<Nat> {
         match us {
-            Nil => |_| Nil,
-            Cons(u, _) with (rest) => |xs| match u {
+            Nil => λ _ => Nil,
+            Cons(u, _) with (rest) => λ xs => match u {
                 buffer(_) => Cons(buf_of(or_gone(Table::get(ds, xs.fst.n))).area, rest(xs.snd)),
                 _ => rest(xs.snd)
             }
@@ -445,27 +445,27 @@ namespace Native {
 
     fn see({ outs: Ways() }, { ts: Scope() }, c: Native::Code(outs, ts)) → Table<Desc> → Seen {
         match c {
-            jump(outs, ts, us, l, xs) => |ds| Seen::mk(Nil, [(label_number(l), areas_of(us, ds)(xs))]),
-            set(outs, ts, o, xs, _) with (rest) => |ds| {
-                let area = first_area(areas_of(takes(o), ds)(xs));
-                let r = rest(Table::push(ds, Desc::buffer(Buf::mk(zero_arg(), zero_arg(), area, 0))));
+            jump(outs, ts, us, l, xs) => λ ds => Seen::mk(Nil, [(label_number(l), areas_of(us, ds)(xs))]),
+            set(outs, ts, o, xs, _) with (rest) => λ ds => {
+                let area := first_area(areas_of(takes(o), ds)(xs));
+                let r := rest(Table::push(ds, Desc::buffer(Buf::mk(zero_arg(), zero_arg(), area, 0))));
                 Seen::mk(way(is_store(o), joined_areas([area], r.wrote), r.wrote), r.sent)
             },
-            branch(outs, ts, c, _, _) with (left_, right_) => |ds| {
-                let a = left_(ds);
-                let b = right_(ds);
+            branch(outs, ts, c, _, _) with (left_, right_) => λ ds => {
+                let a := left_(ds);
+                let b := right_(ds);
                 Seen::mk(joined_areas(a.wrote, b.wrote), append(a.sent, b.sent))
             },
-            block(outs, ts, us, _, _) with (first, then) => |ds| {
-                let a = first(ds);
-                let b = then(push_params(us, Nil)(ds, 0, sent_to(a.sent, 0)));
+            block(outs, ts, us, _, _) with (first, then) => λ ds => {
+                let a := first(ds);
+                let b := then(push_params(us, Nil)(ds, 0, sent_to(a.sent, 0)));
                 Seen::mk(joined_areas(a.wrote, b.wrote), append(sent_out(a.sent), b.sent))
             },
-            repeat(outs, ts, us, begin_, _) with (body) => |ds| {
-                let a = body(push_params(us, Nil)(ds, 0, areas_of(us, ds)(begin_)));
+            repeat(outs, ts, us, begin_, _) with (body) => λ ds => {
+                let a := body(push_params(us, Nil)(ds, 0, areas_of(us, ds)(begin_)));
                 Seen::mk(a.wrote, sent_out(a.sent))
             },
-            call(_, _, _, _, _) => |_| Seen::mk(Nil, Nil)
+            call(_, _, _, _, _) => λ _ => Seen::mk(Nil, Nil)
         }
     }
 
@@ -484,7 +484,7 @@ namespace Native {
     }
 
     fn with_way(w: Way, ways: Nat → Way) → Nat → Way {
-        |l| match l {
+        λ l => match l {
             Zero => w,
             Succ(l) => ways(l)
         }
@@ -521,33 +521,33 @@ namespace Native {
     // its parameters.
     fn select_code({ outs: Ways() }, { ts: Scope() }, may: Nat → Bool, c: Native::Code(outs, ts)) → Nat → Table<Desc> → Versions() → (Nat → Way) → Picked {
         match c {
-            jump(outs, ts, us, l, xs) => |n, ds, now, ways| {
-                let to = ways(label_number(l));
+            jump(outs, ts, us, l, xs) => λ n ds now ways => {
+                let to := ways(label_number(l));
                 hand_over(send(us)(place_descs(us, ds, now)(xs), to.base, to.areas, n), to.base, Picked::mk(true, Native::Flow::go(label_number(l)), Nil))
             },
-            set(outs, ts, o, xs, _) with (rest) => |n, ds, now, ways| {
-                let x = choose_op(may, o, place_descs(takes(o), ds, now)(xs), now, n);
-                let r = rest(x.next, Table::push(ds, x.desc), bump_all(now, x.wrote), ways);
+            set(outs, ts, o, xs, _) with (rest) => λ n ds now ways => {
+                let x := choose_op(may, o, place_descs(takes(o), ds, now)(xs), now, n);
+                let r := rest(x.next, Table::push(ds, x.desc), bump_all(now, x.wrote), ways);
                 Picked::mk(and_then(x.ok, r.ok), run_words(x.code, r.code), append(x.wrote, r.wrote))
             },
-            branch(outs, ts, c, _, _) with (left_, right_) => |n, ds, now, ways| two_ways(desc_at(ds, now, c.n), left_(n, ds, now, ways), right_(n, ds, now, ways)),
-            block(outs, ts, us, first, _) with (one, two) => |n, ds, now, ways| {
-                let m = after_params(us)(n);
-                let areas = sent_to(see(first)(ds).sent, 0);
-                let a = one(m, ds, now, with_way(Way::mk(n, areas), ways));
-                let later = bump_all(now, a.wrote);
-                let b = two(m, push_params(us, later)(ds, n, areas), later, ways);
+            branch(outs, ts, c, _, _) with (left_, right_) => λ n ds now ways => two_ways(desc_at(ds, now, c.n), left_(n, ds, now, ways), right_(n, ds, now, ways)),
+            block(outs, ts, us, first, _) with (one, two) => λ n ds now ways => {
+                let m := after_params(us)(n);
+                let areas := sent_to(see(first)(ds).sent, 0);
+                let a := one(m, ds, now, with_way(Way::mk(n, areas), ways));
+                let later := bump_all(now, a.wrote);
+                let b := two(m, push_params(us, later)(ds, n, areas), later, ways);
                 Picked::mk(and_then(and_then(all_may(may, a.wrote), a.ok), b.ok), Native::Flow::block(a.code, b.code), append(a.wrote, b.wrote))
             },
-            repeat(outs, ts, us, begin_, body) with (round) => |n, ds, now, ways| {
-                let m = after_params(us)(n);
-                let areas = areas_of(us, ds)(begin_);
-                let wrote = see(body)(push_params(us, now)(ds, n, areas)).wrote;
-                let later = bump_all(now, wrote);
-                let a = round(m, push_params(us, later)(ds, n, areas), later, with_way(Way::mk(n, areas), ways));
+            repeat(outs, ts, us, begin_, body) with (round) => λ n ds now ways => {
+                let m := after_params(us)(n);
+                let areas := areas_of(us, ds)(begin_);
+                let wrote := see(body)(push_params(us, now)(ds, n, areas)).wrote;
+                let later := bump_all(now, wrote);
+                let a := round(m, push_params(us, later)(ds, n, areas), later, with_way(Way::mk(n, areas), ways));
                 hand_over(send(us)(place_descs(us, ds, now)(begin_), n, areas, m), n, Picked::mk(and_then(and_then(all_may(may, wrote), all_within(a.wrote, wrote)), a.ok), Native::Flow::repeat(a.code), wrote))
             },
-            call(_, _, _, _, _) => |_, _, _, _| not_picked()
+            call(_, _, _, _, _) => λ _ _ _ _ => not_picked()
         }
     }
 
@@ -555,8 +555,8 @@ namespace Native {
     // Its parameters are the first words. Each buffer gets an area of its own.
     fn own_areas(us: List<Ty>) → Nat → List<Nat> {
         match us {
-            Nil => |_| Nil,
-            Cons(u, _) with (rest) => |k| match u {
+            Nil => λ _ => Nil,
+            Cons(u, _) with (rest) => λ k => match u {
                 buffer(_) => Cons(k, rest(Succ(k))),
                 _ => rest(k)
             }

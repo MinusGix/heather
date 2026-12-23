@@ -30,28 +30,28 @@ import self::ins;
 namespace Native {
     fn same_line(xs: List<Byte>) → List<Byte> → Bool {
         match xs {
-            Nil => |ys| match ys {
+            Nil => λ ys => match ys {
                 Nil => true,
                 Cons(_, _) => false
             },
-            Cons(x, _) with (rest) => |ys| match ys {
+            Cons(x, _) with (rest) => λ ys => match ys {
                 Nil => false,
                 Cons(y, ys) => and_then(same(BitVec::toNat(x), BitVec::toNat(y)), rest(ys))
             }
         }
     }
 
-    theorem same_line_right(xs: List<Byte>): (ys: List<Byte>) → same_line(xs)(ys) == true → xs == ys {
+    theorem same_line_right(xs: List<Byte>): (ys: List<Byte>) → same_line(xs)(ys) = true → xs = ys {
         match xs {
-            Nil => |ys, h| match ys generalizing (h) {
+            Nil => λ ys h => match ys generalizing (h) {
                 Nil => Refl(),
                 Cons(_, _) => impossible_ft(h)
             },
-            Cons(x, xs) with (ih) => |ys, h| match ys generalizing (h) {
+            Cons(x, xs) with (ih) => λ ys h => match ys generalizing (h) {
                 Nil => impossible_ft(h),
                 Cons(y, ys) => {
-                    let b = both_true(_, _, h);
-                    cong_args(|x: Byte, xs: List<Byte>| Cons(x, xs), BitVec::toNat_inj(x, y, same_sound(_, _, b.fst)), ih(ys, b.snd))
+                    let b := both_true(_, _, h);
+                    cong_args(λ(x: Byte)(xs: List<Byte>) => Cons(x, xs), BitVec::toNat_inj(x, y, same_sound(_, _, b.fst)), ih(ys, b.snd))
                 }
             }
         }
@@ -64,12 +64,12 @@ namespace Native {
         }
     }
 
-    theorem one_of_right(bytes: List<Byte>, all: List<List<Byte>>, h: one_of(bytes, all) == true): Member(bytes, all) {
+    theorem one_of_right(bytes: List<Byte>, all: List<List<Byte>>, h: one_of(bytes, all) = true): Member(bytes, all) {
         match all generalizing (h) {
             Nil => impossible_ft(h),
             Cons(xs, all) with (ih) => match bool_dec(same_line(bytes)(xs)) {
-                Inl(p) => eq_subst_l(|b: List<Byte>| Member(b, Cons(xs, all)), same_line_right(bytes)(xs, p), Member::head(all)),
-                Inr(p) => Member::tail(xs, all, ih(chain(flip(map_eq(|b: Bool| way(b, true, one_of(bytes, all)), _, _, p)), h)))
+                Inl(p) => eq_subst_l(λ(b: List<Byte>) => Member(b, Cons(xs, all)), same_line_right(bytes)(xs, p), Member::head(all)),
+                Inr(p) => Member::tail(xs, all, ih(chain(flip(map_eq(λ(b: Bool) => way(b, true, one_of(bytes, all)), _, _, p)), h)))
             }
         }
     }
@@ -91,28 +91,28 @@ namespace Native {
         }
     }
 
-    theorem any_processor(cpu: CpuModel, apx: Bool): Dialect::Extends(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), plain_processor) { Dialect::Extends::mk(Refl(), |h| h, |f, h| impossible_ft(h), le_of_leb(0, _, Refl()), |h| impossible_ft(h)) }
+    theorem any_processor(cpu: CpuModel, apx: Bool): Dialect::Extends(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), plain_processor) { Dialect::Extends::mk(Refl(), λ h => h, λ f h => impossible_ft(h), le_of_leb(0, _, Refl()), λ h => impossible_ft(h)) }
 
-    theorem some_bytes(bytes: List<Byte>, h: has_bytes(bytes) == true): 0 < List::length(bytes) {
+    theorem some_bytes(bytes: List<Byte>, h: has_bytes(bytes) = true): 0 < List::length(bytes) {
         match bytes generalizing (h) {
             Nil => impossible_ft(h),
             Cons(_, _) => by omega
         }
     }
 
-    theorem lines_decode(ls: List<AsmLine>, h: well_encoded(ls) == true): Code::AllRight(ls) {
+    theorem lines_decode(ls: List<AsmLine>, h: well_encoded(ls) = true): Code::AllRight(ls) {
         match ls generalizing (h) {
             Nil => (),
             Cons(l, rest) with (ih) => {
-                let b = both_true(_, _, h);
-                let c = both_true(_, _, b.fst);
-                (AsmLine::Right::mk(some_bytes(l.bytes, c.fst), |cpu, apx| RoundTrip::portableEncodingsDecode(plain_processor, _, l.instr, l.bytes, any_processor(cpu, apx), one_of_right(l.bytes, _, c.snd))), ih(b.snd))
+                let b := both_true(_, _, h);
+                let c := both_true(_, _, b.fst);
+                (AsmLine::Right::mk(some_bytes(l.bytes, c.fst), λ cpu apx => RoundTrip::portableEncodingsDecode(plain_processor, _, l.instr, l.bytes, any_processor(cpu, apx), one_of_right(l.bytes, _, c.snd))), ih(b.snd))
             }
         }
     }
 
     // ## The routine as bytes
-    theorem one_more(n: Nat): 1 + n == Succ(n) { by omega }
+    theorem one_more(n: Nat): 1 + n = Succ(n) { by omega }
 
     // The program has these bytes in its code from `la` on.
     fn bytes_of_lines(ls: List<AsmLine>) → List<Byte> {
@@ -124,23 +124,23 @@ namespace Native {
 
     theorem held_parts(own: Rights, xs, ys: List<Byte>): (la: Linear) → Rights::Holds(own, la, append(xs, ys)) → Pair<Rights::Holds(own, la, xs), Rights::Holds(own, BitVec::add(la, BitVec::ofNat(List::length(xs))), ys)> {
         match xs {
-            Nil => |la, h| ((), eq_subst_l(|a: Linear| Rights::Holds(own, a, ys), Linear::plus_zero(la), h)),
-            Cons(_, xs) with (ih) => |la, h| {
-                let two = ih(_, h.snd);
-                ((h.fst, two.fst), eq_subst_r(|a: Linear| Rights::Holds(own, a, ys), chain(Linear::plus_plus(la, 1, List::length(xs)), map_eq(|n: Nat| BitVec::add(la, BitVec::ofNat(n)), _, _, one_more(List::length(xs)))), two.snd))
+            Nil => λ la h => ((), eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, ys), Linear::plus_zero(la), h)),
+            Cons(_, xs) with (ih) => λ la h => {
+                let two := ih(_, h.snd);
+                ((h.fst, two.fst), eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, ys), chain(Linear::plus_plus(la, 1, List::length(xs)), map_eq(λ(n: Nat) => BitVec::add(la, BitVec::ofNat(n)), _, _, one_more(List::length(xs)))), two.snd))
             }
         }
     }
 
     theorem lines_from_bytes(own: Rights, ls: List<AsmLine>): (la: Linear) → Rights::Holds(own, la, bytes_of_lines(ls)) → Code::Placed(own, la, ls) {
         match ls {
-            Nil => |_, _| (),
-            Cons(l, _) with (ih) => |la, h| {
-                let two = held_parts(own, l.bytes, _)(la, h);
+            Nil => λ _ _ => (),
+            Cons(l, _) with (ih) => λ la h => {
+                let two := held_parts(own, l.bytes, _)(la, h);
                 (two.fst, ih(_, two.snd))
             }
         }
     }
 
-    theorem code_there(own: Rights, la: Linear, ls: List<AsmLine>, ok: well_encoded(ls) == true, h: Rights::Holds(own, la, bytes_of_lines(ls))): Lines(own, la, ls) { (lines_decode(ls, ok), lines_from_bytes(own, ls)(la, h)) }
+    theorem code_there(own: Rights, la: Linear, ls: List<AsmLine>, ok: well_encoded(ls) = true, h: Rights::Holds(own, la, bytes_of_lines(ls))): Lines(own, la, ls) { (lines_decode(ls, ok), lines_from_bytes(own, ls)(la, h)) }
 }

@@ -196,51 +196,51 @@ namespace Native {
         }
     }
 
-    fn InsFine({ own: Rights }, f: Frame(own), i: Ins, s: Mach) → Sort { Pair<ins_ok(f.slots, i) == true, InsMem(f, i, s)> }
+    fn InsFine({ own: Rights }, f: Frame(own), i: Ins, s: Mach) → Sort { Pair<ins_ok(f.slots, i) = true, InsMem(f, i, s)> }
 
-    theorem bool_dec(b: Bool): Or<b == true, b == false> {
+    theorem bool_dec(b: Bool): Or<b = true, b = false> {
         match b {
             true => Inl(Refl()),
             false => Inr(Refl())
         }
     }
 
-    theorem both_true(a, b: Bool, h: and_then(a, b) == true): Pair<a == true, b == true> {
+    theorem both_true(a, b: Bool, h: and_then(a, b) = true): Pair<a = true, b = true> {
         match a generalizing (h) {
             true => (Refl(), h),
             false => impossible_ft(h)
         }
     }
 
-    theorem reg_ok(l: Nat, h: is_reg(l) == true): l < 15 { le_of_leb(Succ(l), 15, h) }
+    theorem reg_ok(l: Nat, h: is_reg(l) = true): l < 15 { le_of_leb(Succ(l), 15, h) }
 
-    theorem frame_ok({ own: Rights }, f: Frame(own), l: Nat, h: in_frame(f.slots, l) == true): Within(f, l) { le_of_leb(Succ(l), 15 + f.slots, h) }
+    theorem frame_ok({ own: Rights }, f: Frame(own), l: Nat, h: in_frame(f.slots, l) = true): Within(f, l) { le_of_leb(Succ(l), 15 + f.slots, h) }
 
-    theorem arg_is_ok({ own: Rights }, f: Frame(own), a: Arg, h: arg_ok(f.slots, a) == true): ArgIn(f, a) {
+    theorem arg_is_ok({ own: Rights }, f: Frame(own), a: Arg, h: arg_ok(f.slots, a) = true): ArgIn(f, a) {
         match a generalizing (h) {
             at_(l) => frame_ok(f, l, h),
             imm(_) => ()
         }
     }
 
-    theorem index_is_ok(i: Option<Pair<Nat, Scale>>, h: index_ok(i) == true): IndexIn(i) {
+    theorem index_is_ok(i: Option<Pair<Nat, Scale>>, h: index_ok(i) = true): IndexIn(i) {
         match i generalizing (h) {
             None => (),
             Some(i) => reg_ok(i.fst, h)
         }
     }
 
-    theorem ref_is_ok(r: Ref, h: ref_ok(r) == true): RefIn(r) {
-        let b = both_true(_, _, h);
+    theorem ref_is_ok(r: Ref, h: ref_ok(r) = true): RefIn(r) {
+        let b := both_true(_, _, h);
         (reg_ok(r.base, b.fst), index_is_ok(r.index, b.snd))
     }
 
-    theorem test_is_ok({ own: Rights }, f: Frame(own), t: Test, h: test_ok(f.slots, t) == true): TestIn(f, t) {
-        let b = both_true(_, _, h);
+    theorem test_is_ok({ own: Rights }, f: Frame(own), t: Test, h: test_ok(f.slots, t) = true): TestIn(f, t) {
+        let b := both_true(_, _, h);
         (reg_ok(t.left, b.fst), arg_is_ok(f, t.right, b.snd))
     }
 
-    fn machine({ own: Rights }, f: Frame(own)) → Machine<Ins, Test, Mach> { Machine::mk(|i, s, t| Pair<InsFine(f, i, s), t == ins_after(i, s)>, |t, s, b| Pair<test_ok(f.slots, t) == true, test_holds(t, s) == b>) }
+    fn machine({ own: Rights }, f: Frame(own)) → Machine<Ins, Test, Mach> { Machine::mk(λ i s t => Pair<InsFine(f, i, s), t = ins_after(i, s)>, λ t s b => Pair<test_ok(f.slots, t) = true, test_holds(t, s) = b>) }
 
     // ## The processor's instructions
     fn ref_of(r: Ref) → Address {
@@ -301,44 +301,44 @@ namespace Native {
 
 namespace Native {
     // ## The processor does the same
-    fn InsDoes({ own: Rights }, f: Frame(own), v: View, i: Instr, s: Mach) → Sort { (u: Undefined) → Does(own, Act::run(u, i), v, |_, w| Holds(own, f, s, w)) }
+    fn InsDoes({ own: Rights }, f: Frame(own), v: View, i: Instr, s: Mach) → Sort { (u: Undefined) → Does(own, Act::run(u, i), v, λ _ w => Holds(own, f, s, w)) }
 
     theorem alu_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), o: AluOp, size: Size, d: Nat, a: Arg, below_: d < 15, in_: ArgIn(f, a)): InsDoes(f, v, Instr::arithmetic(Arithmetic::alu(o, size, Ndd::inPlace(RmwOperands::reg(at_reg(size, d), arg_source(size, a))), FlagEffect::set)), ins_after(Ins::alu(o, size, d, a), s)) {
-        |u| Does::bind(_, _, v, _, read_source(h, size, a, in_, _, Does::bind(_, _, v, _, Does::bind(_, _, v, _, read_reg(h, size, d, below_, _, Does::bind(_, _, v, _, write_reg(h, size, d, below_, _, _, |w, g| ((), set_flags(g, _)))))))))
+        λ u => Does::bind(_, _, v, _, read_source(h, size, a, in_, _, Does::bind(_, _, v, _, Does::bind(_, _, v, _, read_reg(h, size, d, below_, _, Does::bind(_, _, v, _, write_reg(h, size, d, below_, _, _, λ w g => ((), set_flags(g, _)))))))))
     }
 
-    theorem copy_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), d: Nat, a: Arg, below_: d < 15, in_: ArgIn(f, a)): InsDoes(f, v, Instr::move(Move::mov(Size::b64, TwoOperands::reg(at_reg(Size::b64, d), arg_source(Size::b64, a)))), ins_after(Ins::copy(d, a), s)) { |u| Does::bind(_, _, v, _, read_source(h, Size::b64, a, in_, _, write_reg(h, Size::b64, d, below_, _, _, |w, g| g))) }
+    theorem copy_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), d: Nat, a: Arg, below_: d < 15, in_: ArgIn(f, a)): InsDoes(f, v, Instr::move(Move::mov(Size::b64, TwoOperands::reg(at_reg(Size::b64, d), arg_source(Size::b64, a)))), ins_after(Ins::copy(d, a), s)) { λ u => Does::bind(_, _, v, _, read_source(h, Size::b64, a, in_, _, write_reg(h, Size::b64, d, below_, _, _, λ w g => g))) }
 
     // What an address operand gives, for any use of it.
-    theorem slot_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), l: Nat, Q: Linear → View → Sort, then: Q(slot_at(f, sub(l, 15)), v)): Does(own, Act::address(slot_address(l)), v, Q) { Does::near_address(Gpr::rsp, _, f.sp, v, _, map_eq(|x: Bits(64)| Some(x), _, _, h.sp), then) }
+    theorem slot_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), l: Nat, Q: Linear → View → Sort, then: Q(slot_at(f, sub(l, 15)), v)): Does(own, Act::address(slot_address(l)), v, Q) { Does::near_address(Gpr::rsp, _, f.sp, v, _, map_eq(λ(x: Bits(64)) => Some(x), _, _, h.sp), then) }
 
-    theorem slot_writes({ own: Rights }, f: Frame(own), j: Nat, h: j < f.slots): Rights::Writes(own, Range::mk(slot_at(f, j), 8)) { |a, in_| f.writes(a, slot_inside(f, j, h, a, in_)) }
+    theorem slot_writes({ own: Rights }, f: Frame(own), j: Nat, h: j < f.slots): Rights::Writes(own, Range::mk(slot_at(f, j), 8)) { λ a in_ => f.writes(a, slot_inside(f, j, h, a, in_)) }
 
     theorem save_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), d, l: Nat, on_stack: 15 <= d, in_: Within(f, d), below_: l < 15): InsDoes(f, v, Instr::move(Move::mov(Size::b64, TwoOperands::mem(slot_address(d), RegImm::reg(at_reg(Size::b64, l))))), ins_after(Ins::save(d, l), s)) {
-        |u| {
-            let j = sub(d, 15);
-            let n = slot_number(d, f.slots, j, sub_add_cancel(15, d, on_stack), in_);
-            have goal: Holds(own, f, Mach::set(s, d, s.at(l)), v with { mem = Bytewise::write(v.mem, 8, slot_at(f, j), s.at(l)) }) = eq_subst_r(|k: Nat| Holds(own, f, Mach::set(s, k, s.at(l)), v with { mem = Bytewise::write(v.mem, 8, slot_at(f, j), s.at(l)) }), n.snd, holds_slot(h, j, n.fst, s.at(l)));
+        λ u => {
+            let j := sub(d, 15);
+            let n := slot_number(d, f.slots, j, sub_add_cancel(15, d, on_stack), in_);
+            have goal: Holds(own, f, Mach::set(s, d, s.at(l)), v with { mem = Bytewise::write(v.mem, 8, slot_at(f, j), s.at(l)) }) := eq_subst_r(λ(k: Nat) => Holds(own, f, Mach::set(s, k, s.at(l)), v with { mem = Bytewise::write(v.mem, 8, slot_at(f, j), s.at(l)) }), n.snd, holds_slot(h, j, n.fst, s.at(l)));
             Does::bind(_, _, v, _, read_reg(h, Size::b64, l, below_, _, Does::bind(_, _, v, _, slot_does(h, d, _, Does::store(Size::b64, slot_at(f, j), _, v, _, slot_writes(f, j, n.fst), goal)))))
         }
     }
 
-    theorem times_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size16Up, d, l: Nat, below_: d < 15, in_: Within(f, l)): InsDoes(f, v, Instr::arithmetic(Arithmetic::imul(size, Ndd::inPlace(reg(d)), place_operand(Size16Up::size(size), l), FlagEffect::set)), ins_after(Ins::times(size, d, l), s)) { |u| Does::bind(_, _, v, _, read_reg(h, Size16Up::size(size), d, below_, _, Does::bind(_, _, v, _, read_place(h, Size16Up::size(size), l, in_, _, Does::bind(_, _, v, _, ((), write_reg(holds_flags(h, _), Size16Up::size(size), d, below_, _, _, |w, g| g))))))) }
+    theorem times_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size16Up, d, l: Nat, below_: d < 15, in_: Within(f, l)): InsDoes(f, v, Instr::arithmetic(Arithmetic::imul(size, Ndd::inPlace(reg(d)), place_operand(Size16Up::size(size), l), FlagEffect::set)), ins_after(Ins::times(size, d, l), s)) { λ u => Does::bind(_, _, v, _, read_reg(h, Size16Up::size(size), d, below_, _, Does::bind(_, _, v, _, read_place(h, Size16Up::size(size), l, in_, _, Does::bind(_, _, v, _, ((), write_reg(holds_flags(h, _), Size16Up::size(size), d, below_, _, _, λ w g => g))))))) }
 
-    theorem flip_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, d: Nat, below_: d < 15): InsDoes(f, v, Instr::arithmetic(Arithmetic::not(size, Ndd::inPlace(RmwDest::reg(at_reg(size, d))))), ins_after(Ins::flip_bits(size, d), s)) { |u| Does::bind(_, _, v, _, ((), Does::bind(_, _, v, _, Does::bind(_, _, v, _, read_reg(h, size, d, below_, _, Does::bind(_, _, v, _, write_reg(h, size, d, below_, _, _, |w, g| ((), ((), g))))))))) }
+    theorem flip_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, d: Nat, below_: d < 15): InsDoes(f, v, Instr::arithmetic(Arithmetic::not(size, Ndd::inPlace(RmwDest::reg(at_reg(size, d))))), ins_after(Ins::flip_bits(size, d), s)) { λ u => Does::bind(_, _, v, _, ((), Does::bind(_, _, v, _, Does::bind(_, _, v, _, read_reg(h, size, d, below_, _, Does::bind(_, _, v, _, write_reg(h, size, d, below_, _, _, λ w g => ((), ((), g))))))))) }
 
-    theorem negate_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, d: Nat, below_: d < 15): InsDoes(f, v, Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, size, Ndd::inPlace(RmwDest::reg(at_reg(size, d))), FlagEffect::set)), ins_after(Ins::negate(size, d), s)) { |u| Does::bind(_, _, v, _, ((), Does::bind(_, _, v, _, Does::bind(_, _, v, _, read_reg(h, size, d, below_, _, Does::bind(_, _, v, _, write_reg(h, size, d, below_, _, _, |w, g| ((), set_flags(g, _))))))))) }
+    theorem negate_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, d: Nat, below_: d < 15): InsDoes(f, v, Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, size, Ndd::inPlace(RmwDest::reg(at_reg(size, d))), FlagEffect::set)), ins_after(Ins::negate(size, d), s)) { λ u => Does::bind(_, _, v, _, ((), Does::bind(_, _, v, _, Does::bind(_, _, v, _, read_reg(h, size, d, below_, _, Does::bind(_, _, v, _, write_reg(h, size, d, below_, _, _, λ w g => ((), set_flags(g, _))))))))) }
 
-    theorem sum_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), d, l: Nat, a: Bits(64), below_: d < 15, below_l: l < 15): InsDoes(f, v, Instr::move(Move::lea(Size16Up::b64, reg(d), Does::near(reg(l), a))), ins_after(Ins::sum(d, l, a), s)) { |u| Does::bind(_, _, v, _, Does::near_address(reg(l), a, s.at(l), v, _, holds_reg(h, l, below_l), write_reg(h, Size::b64, d, below_, _, _, |w, g| g))) }
+    theorem sum_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), d, l: Nat, a: Bits(64), below_: d < 15, below_l: l < 15): InsDoes(f, v, Instr::move(Move::lea(Size16Up::b64, reg(d), Does::near(reg(l), a))), ins_after(Ins::sum(d, l, a), s)) { λ u => Does::bind(_, _, v, _, Does::near_address(reg(l), a, s.at(l), v, _, holds_reg(h, l, below_l), write_reg(h, Size::b64, d, below_, _, _, λ w g => g))) }
 
-    theorem count_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, k: Option<Bits(8)>, Q: Nat → View → Sort, then: Q(shift_count(size, s, k), v)): Does(own, Act::count(count_of(k)), v, |c, w| Q(Bits::field(c, 0, Scalar::countBits(size)), w)) {
+    theorem count_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, k: Option<Bits(8)>, Q: Nat → View → Sort, then: Q(shift_count(size, s, k), v)): Does(own, Act::count(count_of(k)), v, λ c w => Q(Bits::field(c, 0, Scalar::countBits(size)), w)) {
         match k generalizing (then) {
             Some(k) => ((), then),
             None => read_reg(h, Size::b8, 1, le_of_leb(2, 15, Refl()), _, then)
         }
     }
 
-    theorem either_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, b: Bool, g: Flags → Flags, w: View, h: Holds(own, f, s, w)): Does(own, if b { Act::pure(()) } else { Act::setFlags(g) }, w, |_, w| Holds(own, f, s, w)) {
+    theorem either_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, b: Bool, g: Flags → Flags, w: View, h: Holds(own, f, s, w)): Does(own, if b { Act::pure(()) } else { Act::setFlags(g) }, w, λ _ w => Holds(own, f, s, w)) {
         match b {
             true => ((), h),
             false => set_flags(h, g)
@@ -346,14 +346,14 @@ namespace Native {
     }
 
     // What is left to do once the count is known.
-    fn shift_by(u: Undefined, o: ShiftOp, size: Size, d: Nat, k: Option<Bits(8)>, n: Nat) → Act(Unit) { Act::bind(Act::update(RegMem::reg(at_reg(size, d)), |a| ShiftOp::apply(a, n, o)), |a| if beq(n, 0) { Act::pure(()) } else { Act::effect(u.flags, ShiftOp::flags(a, ShiftOp::apply(a, n, o), n, ShiftOp::carry(a, ShiftOp::apply(a, n, o), n, o), ShiftCount::isDirect(count_of(k), Ndd::inPlace(RegMem::reg(at_reg(size, d)))), Act::loose(u, Size::bits(size), n, o), o), FlagEffect::set) }) }
+    fn shift_by(u: Undefined, o: ShiftOp, size: Size, d: Nat, k: Option<Bits(8)>, n: Nat) → Act(Unit) { Act::bind(Act::update(RegMem::reg(at_reg(size, d)), λ a => ShiftOp::apply(a, n, o)), λ a => if beq(n, 0) { Act::pure(()) } else { Act::effect(u.flags, ShiftOp::flags(a, ShiftOp::apply(a, n, o), n, ShiftOp::carry(a, ShiftOp::apply(a, n, o), n, o), ShiftCount::isDirect(count_of(k), Ndd::inPlace(RegMem::reg(at_reg(size, d)))), Act::loose(u, Size::bits(size), n, o), o), FlagEffect::set) }) }
 
-    theorem shift_by_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), u: Undefined, o: ShiftOp, size: Size, d: Nat, k: Option<Bits(8)>, n: Nat, below_: d < 15): Does(own, shift_by(u, o, size, d, k, n), v, |_, w| Holds(own, f, over(s, size, d, ShiftOp::apply(Act::low(size, s.at(d)), n, o)), w)) { Does::bind(_, _, v, _, Does::bind(_, _, v, _, read_reg(h, size, d, below_, _, Does::bind(_, _, v, _, write_reg(h, size, d, below_, _, _, |w, g| ((), either_does(beq(n, 0), _, w, g))))))) }
+    theorem shift_by_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), u: Undefined, o: ShiftOp, size: Size, d: Nat, k: Option<Bits(8)>, n: Nat, below_: d < 15): Does(own, shift_by(u, o, size, d, k, n), v, λ _ w => Holds(own, f, over(s, size, d, ShiftOp::apply(Act::low(size, s.at(d)), n, o)), w)) { Does::bind(_, _, v, _, Does::bind(_, _, v, _, read_reg(h, size, d, below_, _, Does::bind(_, _, v, _, write_reg(h, size, d, below_, _, _, λ w g => ((), either_does(beq(n, 0), _, w, g))))))) }
 
-    theorem shift_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), o: ShiftOp, size: Size, d: Nat, k: Option<Bits(8)>, below_: d < 15): InsDoes(f, v, Instr::shift(Shift::shift(o, size, Ndd::inPlace(RegMem::reg(at_reg(size, d))), count_of(k), FlagEffect::set)), ins_after(Ins::shift(o, size, d, k), s)) { |u| Does::bind(Act::count(count_of(k)), |c| shift_by(u, o, size, d, k, Bits::field(c, 0, Scalar::countBits(size))), v, _, count_does(h, size, k, |n, w| Does(own, shift_by(u, o, size, d, k, n), w, |_, w| Holds(own, f, ins_after(Ins::shift(o, size, d, k), s), w)), shift_by_does(h, u, o, size, d, k, shift_count(size, s, k), below_))) }
+    theorem shift_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), o: ShiftOp, size: Size, d: Nat, k: Option<Bits(8)>, below_: d < 15): InsDoes(f, v, Instr::shift(Shift::shift(o, size, Ndd::inPlace(RegMem::reg(at_reg(size, d))), count_of(k), FlagEffect::set)), ins_after(Ins::shift(o, size, d, k), s)) { λ u => Does::bind(Act::count(count_of(k)), λ c => shift_by(u, o, size, d, k, Bits::field(c, 0, Scalar::countBits(size))), v, _, count_does(h, size, k, λ n w => Does(own, shift_by(u, o, size, d, k, n), w, λ _ w => Holds(own, f, ins_after(Ins::shift(o, size, d, k), s), w)), shift_by_does(h, u, o, size, d, k, shift_count(size, s, k), below_))) }
 
     // ## Tests
-    theorem compare_free({ n: Nat }, a, b: Bits(n), f, g: Flags, c: Cond): Cond::holds(Scalar::compareFlags(a, b)(f), c) == Cond::holds(Scalar::compareFlags(a, b)(g), c) {
+    theorem compare_free({ n: Nat }, a, b: Bits(n), f, g: Flags, c: Cond): Cond::holds(Scalar::compareFlags(a, b)(f), c) = Cond::holds(Scalar::compareFlags(a, b)(g), c) {
         match c {
             overflow => Refl(),
             noOverflow => Refl(),
@@ -375,57 +375,57 @@ namespace Native {
     }
 
     // The flags say whether the test holds.
-    fn Compared({ own: Rights }, f: Frame(own), t: Test, s: Mach, w: View) → Sort { Pair<Holds(own, f, s, w), Cond::holds(w.flags, t.cond) == test_holds(t, s)> }
+    fn Compared({ own: Rights }, f: Frame(own), t: Test, s: Mach, w: View) → Sort { Pair<Holds(own, f, s, w), Cond::holds(w.flags, t.cond) = test_holds(t, s)> }
 
-    theorem compare_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), t: Test, in_: TestIn(f, t), u: Undefined): Does(own, Act::run(u, compare_code(t)), v, |_, w| Compared(f, t, s, w)) { Does::bind(_, _, v, _, read_reg(h, t.size, t.left, in_.fst, _, Does::bind(_, _, v, _, read_source(h, t.size, t.right, in_.snd, _, ((), (holds_flags(h, _), compare_free(_, _, _, _, t.cond))))))) }
+    theorem compare_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), t: Test, in_: TestIn(f, t), u: Undefined): Does(own, Act::run(u, compare_code(t)), v, λ _ w => Compared(f, t, s, w)) { Does::bind(_, _, v, _, read_reg(h, t.size, t.left, in_.fst, _, Does::bind(_, _, v, _, read_source(h, t.size, t.right, in_.snd, _, ((), (holds_flags(h, _), compare_free(_, _, _, _, t.cond))))))) }
 
-    theorem flag_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, t: Test, h: Compared(f, t, s, v), d: Nat, below_: d < 15): InsDoes(f, v, Instr::bitOps(BitOps::setcc(t.cond, RegMem::reg(at_reg(Size::b8, d)))), ins_after(Ins::flag(t, d), s)) { |u| Does::bind(Act::flags, _, v, _, ((), write_reg(h.fst, Size::b8, d, below_, _, _, |w, g| eq_subst_r(|b: Bool| Holds(own, f, over(s, Size::b8, d, Bits::ofBool(8, b)), w), h.snd, g)))) }
+    theorem flag_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, t: Test, h: Compared(f, t, s, v), d: Nat, below_: d < 15): InsDoes(f, v, Instr::bitOps(BitOps::setcc(t.cond, RegMem::reg(at_reg(Size::b8, d)))), ins_after(Ins::flag(t, d), s)) { λ u => Does::bind(Act::flags, _, v, _, ((), write_reg(h.fst, Size::b8, d, below_, _, _, λ w g => eq_subst_r(λ(b: Bool) => Holds(own, f, over(s, Size::b8, d, Bits::ofBool(8, b)), w), h.snd, g)))) }
 
-    theorem if_way<A>(b, c: Bool, p: b == c, x, y: A): (if b { x } else { y }) == way(c, x, y) {
+    theorem if_way<A>(b, c: Bool, p: b = c, x, y: A): (if b { x } else { y }) = way(c, x, y) {
         match b generalizing (p) {
-            true => map_eq(|c: Bool| way(c, x, y), _, _, p),
-            false => map_eq(|c: Bool| way(c, x, y), _, _, p)
+            true => map_eq(λ(c: Bool) => way(c, x, y), _, _, p),
+            false => map_eq(λ(c: Bool) => way(c, x, y), _, _, p)
         }
     }
 
-    theorem choose_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, t: Test, h: Compared(f, t, s, v), d, l: Nat, below_: d < 15, in_: Within(f, l)): InsDoes(f, v, Instr::move(Move::cmovcc(t.cond, Size16Up::b64, Ndd::inPlace(reg(d)), place_operand(Size::b64, l))), ins_after(Ins::choose(t, d, l), s)) { |u| Does::bind(Act::flags, _, v, _, ((), Does::bind(_, _, v, _, read_reg(h.fst, Size::b64, d, below_, _, Does::bind(_, _, v, _, read_place(h.fst, Size::b64, l, in_, _, write_reg(h.fst, Size::b64, d, below_, _, _, |w, g| eq_subst_r(|x: Bits(64)| Holds(own, f, Mach::set(s, d, x), w), if_way(_, _, h.snd, s.at(l), s.at(d)), g)))))))) }
+    theorem choose_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, t: Test, h: Compared(f, t, s, v), d, l: Nat, below_: d < 15, in_: Within(f, l)): InsDoes(f, v, Instr::move(Move::cmovcc(t.cond, Size16Up::b64, Ndd::inPlace(reg(d)), place_operand(Size::b64, l))), ins_after(Ins::choose(t, d, l), s)) { λ u => Does::bind(Act::flags, _, v, _, ((), Does::bind(_, _, v, _, read_reg(h.fst, Size::b64, d, below_, _, Does::bind(_, _, v, _, read_place(h.fst, Size::b64, l, in_, _, write_reg(h.fst, Size::b64, d, below_, _, _, λ w g => eq_subst_r(λ(x: Bits(64)) => Holds(own, f, Mach::set(s, d, x), w), if_way(_, _, h.snd, s.at(l), s.at(d)), g)))))))) }
 
     // ## Memory
     theorem ref_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), r: Ref, in_: RefIn(r), Q: Linear → View → Sort, then: Q(ref_address(s, r), v)): Does(own, Act::address(ref_of(r)), v, Q) {
         match r generalizing (in_, then) {
             Ref::mk(b, i, d) => match i generalizing (in_, then) {
-                None => Does::near_address(reg(b), d, s.at(b), v, Q, holds_reg(h, b, in_.fst), eq_subst_r(|a: Linear| Q(BitVec::add(a, d), v), Linear::plus_zero(s.at(b)), then)),
+                None => Does::near_address(reg(b), d, s.at(b), v, Q, holds_reg(h, b, in_.fst), eq_subst_r(λ(a: Linear) => Q(BitVec::add(a, d), v), Linear::plus_zero(s.at(b)), then)),
                 Some(i) => Does::scaled_address(reg(b), reg(i.fst), i.snd, d, s.at(b), s.at(i.fst), v, Q, holds_reg(h, b, in_.fst), holds_reg(h, i.fst, in_.snd), then)
             }
         }
     }
 
-    theorem ref_reads({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, r: Ref, in_: RefIn(r), can: CanRead(f, Range::mk(ref_address(s, r), Size::bytes(size))), Q: Bits(Size::bits(size)) → View → Sort, then: Q(Bytewise::word(s.mem, Size::bits(size), Size::bytes(size), ref_address(s, r)), v)): Does(own, Act::readMem(size, ref_of(r)), v, Q) { Does::bind(_, _, v, _, ref_does(h, r, in_, _, Does::load(size, ref_address(s, r), v, Q, can.fst, eq_subst_l(|x: Bits(Size::bits(size))| Q(x, v), read_outside(h, _, _, _, can.snd), then)))) }
+    theorem ref_reads({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, r: Ref, in_: RefIn(r), can: CanRead(f, Range::mk(ref_address(s, r), Size::bytes(size))), Q: Bits(Size::bits(size)) → View → Sort, then: Q(Bytewise::word(s.mem, Size::bits(size), Size::bytes(size), ref_address(s, r)), v)): Does(own, Act::readMem(size, ref_of(r)), v, Q) { Does::bind(_, _, v, _, ref_does(h, r, in_, _, Does::load(size, ref_address(s, r), v, Q, can.fst, eq_subst_l(λ(x: Bits(Size::bits(size))) => Q(x, v), read_outside(h, _, _, _, can.snd), then)))) }
 
-    theorem widen8(x: Bits(8)): Bits::zext(64, Bits::zext(32, x)) == Bits::zext(64, x) { by bv_decide }
+    theorem widen8(x: Bits(8)): Bits::zext(64, Bits::zext(32, x)) = Bits::zext(64, x) { by bv_decide }
 
-    theorem widen16(x: Bits(16)): Bits::zext(64, Bits::zext(32, x)) == Bits::zext(64, x) { by bv_decide }
+    theorem widen16(x: Bits(16)): Bits::zext(64, Bits::zext(32, x)) = Bits::zext(64, x) { by bv_decide }
 
-    theorem widen64(x: Bits(64)): x == Bits::zext(64, x) { by bv_decide }
+    theorem widen64(x: Bits(64)): x = Bits::zext(64, x) { by bv_decide }
 
     theorem load_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, d: Nat, r: Ref, below_: d < 15, in_: RefIn(r), can: CanRead(f, Range::mk(ref_address(s, r), Size::bytes(size)))): InsDoes(f, v, load_code(size, d, ref_of(r)), ins_after(Ins::load(size, d, r), s)) {
         match size generalizing (can) {
-            b8 => |u| Does::bind(_, _, v, _, ref_reads(h, Size::b8, r, in_, can, _, write_reg(h, Size::b32, d, below_, _, _, |w, g| eq_subst_r(|x: Bits(64)| Holds(own, f, Mach::set(s, d, x), w), widen8(_), g)))),
-            b16 => |u| Does::bind(_, _, v, _, ref_reads(h, Size::b16, r, in_, can, _, write_reg(h, Size::b32, d, below_, _, _, |w, g| eq_subst_r(|x: Bits(64)| Holds(own, f, Mach::set(s, d, x), w), widen16(_), g)))),
-            b32 => |u| Does::bind(_, _, v, _, ref_reads(h, Size::b32, r, in_, can, _, write_reg(h, Size::b32, d, below_, _, _, |w, g| g))),
-            b64 => |u| Does::bind(_, _, v, _, ref_reads(h, Size::b64, r, in_, can, _, write_reg(h, Size::b64, d, below_, _, _, |w, g| eq_subst_r(|x: Bits(64)| Holds(own, f, Mach::set(s, d, x), w), widen64(_), g))))
+            b8 => λ u => Does::bind(_, _, v, _, ref_reads(h, Size::b8, r, in_, can, _, write_reg(h, Size::b32, d, below_, _, _, λ w g => eq_subst_r(λ(x: Bits(64)) => Holds(own, f, Mach::set(s, d, x), w), widen8(_), g)))),
+            b16 => λ u => Does::bind(_, _, v, _, ref_reads(h, Size::b16, r, in_, can, _, write_reg(h, Size::b32, d, below_, _, _, λ w g => eq_subst_r(λ(x: Bits(64)) => Holds(own, f, Mach::set(s, d, x), w), widen16(_), g)))),
+            b32 => λ u => Does::bind(_, _, v, _, ref_reads(h, Size::b32, r, in_, can, _, write_reg(h, Size::b32, d, below_, _, _, λ w g => g))),
+            b64 => λ u => Does::bind(_, _, v, _, ref_reads(h, Size::b64, r, in_, can, _, write_reg(h, Size::b64, d, below_, _, _, λ w g => eq_subst_r(λ(x: Bits(64)) => Holds(own, f, Mach::set(s, d, x), w), widen64(_), g))))
         }
     }
 
-    theorem store_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, r: Ref, l: Nat, below_: l < 15, in_: RefIn(r), can: CanWrite(f, Range::mk(ref_address(s, r), Size::bytes(size)))): InsDoes(f, v, Instr::move(Move::mov(size, TwoOperands::mem(ref_of(r), RegImm::reg(at_reg(size, l))))), ins_after(Ins::store(size, r, l), s)) { |u| Does::bind(_, _, v, _, read_reg(h, size, l, below_, _, Does::bind(_, _, v, _, ref_does(h, r, in_, _, Does::store(size, ref_address(s, r), _, v, _, can.fst, holds_store(h, Size::bytes(size), _, _, can.snd)))))) }
+    theorem store_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), size: Size, r: Ref, l: Nat, below_: l < 15, in_: RefIn(r), can: CanWrite(f, Range::mk(ref_address(s, r), Size::bytes(size)))): InsDoes(f, v, Instr::move(Move::mov(size, TwoOperands::mem(ref_of(r), RegImm::reg(at_reg(size, l))))), ins_after(Ins::store(size, r, l), s)) { λ u => Does::bind(_, _, v, _, read_reg(h, size, l, below_, _, Does::bind(_, _, v, _, ref_does(h, r, in_, _, Does::store(size, ref_address(s, r), _, v, _, can.fst, holds_store(h, Size::bytes(size), _, _, can.snd)))))) }
 
     theorem extend_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), sign: Sign, from: Size32Down, d, l: Nat, below_: d < 15, in_: Within(f, l)): InsDoes(f, v, extend_code(sign, from, d, l), ins_after(Ins::extend(sign, from, d, l), s)) {
         match sign {
-            signed => |u| Does::bind(_, _, v, _, read_place(h, Size32Down::size(from), l, in_, _, write_reg(h, Size::b64, d, below_, _, _, |w, g| g))),
+            signed => λ u => Does::bind(_, _, v, _, read_place(h, Size32Down::size(from), l, in_, _, write_reg(h, Size::b64, d, below_, _, _, λ w g => g))),
             unsigned => match from {
-                b8 => |u| Does::bind(_, _, v, _, read_place(h, Size::b8, l, in_, _, write_reg(h, Size::b32, d, below_, _, _, |w, g| eq_subst_r(|x: Bits(64)| Holds(own, f, Mach::set(s, d, x), w), widen8(_), g)))),
-                b16 => |u| Does::bind(_, _, v, _, read_place(h, Size::b16, l, in_, _, write_reg(h, Size::b32, d, below_, _, _, |w, g| eq_subst_r(|x: Bits(64)| Holds(own, f, Mach::set(s, d, x), w), widen16(_), g)))),
-                b32 => |u| Does::bind(_, _, v, _, read_source(h, Size::b32, Arg::at_(l), in_, _, write_reg(h, Size::b32, d, below_, _, _, |w, g| g)))
+                b8 => λ u => Does::bind(_, _, v, _, read_place(h, Size::b8, l, in_, _, write_reg(h, Size::b32, d, below_, _, _, λ w g => eq_subst_r(λ(x: Bits(64)) => Holds(own, f, Mach::set(s, d, x), w), widen8(_), g)))),
+                b16 => λ u => Does::bind(_, _, v, _, read_place(h, Size::b16, l, in_, _, write_reg(h, Size::b32, d, below_, _, _, λ w g => eq_subst_r(λ(x: Bits(64)) => Holds(own, f, Mach::set(s, d, x), w), widen16(_), g)))),
+                b32 => λ u => Does::bind(_, _, v, _, read_source(h, Size::b32, Arg::at_(l), in_, _, write_reg(h, Size::b32, d, below_, _, _, λ w g => g)))
             }
         }
     }
