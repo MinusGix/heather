@@ -11,6 +11,11 @@ use heather_k1::hash::HashMap;
 use heather_k1_tactics::{Poly, combination};
 
 const HOME: &str = "std::tactic::arith::ring";
+/// Where the names that `ring` uses are declared. A proof doesn't have to
+/// import them, or to have them mean the same thing.
+const HOMES: [&str; 3] = [HOME, "std::data::list::core", "std::num::int"];
+/// The classes that say which ring a type has.
+const RINGS: &str = "std::algebra::ring";
 const NAMES: &[&str] = &["RingLaws", "RingExpr", "RingPoly", "norm", "sound_rel", "sound_with_rel", "hyp_rel", "hyp_add_rel"];
 
 /// A term and its type.
@@ -35,7 +40,7 @@ impl crate::Module {
     /// What `ring` takes from the library, for a driver that loads on demand.
     pub fn ring_names() -> impl Iterator<Item = String> {
         NAMES.iter().map(|name| format!("{HOME}::{name}"))
-            .chain(["List", "Int"].map(str::to_owned))
+            .chain(["std::data::list::core::List", "std::num::int::Int"].map(str::to_owned))
     }
 }
 
@@ -43,7 +48,8 @@ impl Elab<'_, '_> {
     /// `None` when there are no ring laws for this relation.
     pub(super) fn relation_ring(&mut self, expected: Local, args: &[Node<Arg>], d: usize) -> Result<Option<E>> {
         if self.module.library(HOME, "RingLaws").is_none() { return Ok(None) }
-        let expected = self.a.zonk(expected)?;
+        // In the arm of a match, the goal is still to be read at the pattern.
+        let expected = self.a.beta(expected)?;
         let Some((relation, left, right)) = self.sides(expected)? else { return Ok(None) };
         // Another argument or the goal may still fill in the rest.
         if self.a.unsolved(expected)? > 0 { return Err(err("tactic needs a fully resolved goal and rules")) }
@@ -154,23 +160,62 @@ impl Elab<'_, '_> {
         }
     }
 
-    fn reader(&mut self, relation: Local) -> Result<Option<Reader>> {
-        let id = self.module.library(HOME, "RingLaws").unwrap();
+    /// The laws of the ring that a type has. On a type like `Rat`, `x ≈ y` is
+    /// the function that its instance names, and that doesn't lead back to it.
+    fn carrier_laws(&mut self, relation: Local) -> Result<Option<Typed>> {
+        let Some(id) = self.module.library(RINGS, "CommRing::ring_laws") else { return Ok(None) };
+        let (S::Global(own, ls), args) = self.a.head_args(relation) else { return Ok(None) };
+        let ty = self.a.fields(self.module, own, ls, &args)?;
+        let ty = self.a.whnf(self.module, ty, 0)?;
+        let S::Pi(carrier, _) = self.a.get(ty) else { return Ok(None) };
         let mark = self.a.mark();
+        let (f, ty) = self.global(id, None)?;
+        let (f, ty) = (self.a.put(S::App(f, carrier))?, self.a.whnf(self.module, ty, 0)?);
+        let S::Pi(_, ty) = self.a.get(ty) else { return Ok(None) };
+        let ty = self.a.sub(ty, carrier)?;
+        let ty = self.a.whnf(self.module, ty, 0)?;
+        let S::Pi(class, ty) = self.a.get(ty) else { return Ok(None) };
+        let ring = match self.algebra_instance(class) {
+            Ok(ring) => ring,
+            Err(e) if e.is_resource_error() => return Err(e),
+            Err(_) => { self.a.rollback(mark); return Ok(None) }
+        };
+        let (laws, ty) = (self.a.put(S::App(f, ring))?, self.a.sub(ty, ring)?);
+        if let S::App(_, found) = self.a.get(ty) && self.same(found, relation)? { return Ok(Some((laws, ty))) }
+        self.a.rollback(mark);
+        Ok(None)
+    }
+
+    /// `RingLaws<A>(ops, relation)`, and its arguments with their types.
+    fn laws_type(&mut self, given: [Option<Local>; 3]) -> Result<(Local, Vec<Typed>)> {
+        let id = self.module.library(HOME, "RingLaws").unwrap();
         let (mut ty, mut kind) = self.global(id, None)?;
-        let mut holes = vec![];
-        for given in [None, None, Some(relation)] {
+        let mut args = vec![];
+        for given in given {
             kind = self.a.whnf(self.module, kind, 0)?;
             let S::Pi(dom, rest) = self.a.get(kind) else { return Err(err("ring laws arity")) };
             let arg = match given { Some(x) => x, None => self.a.fresh(self.ctx, dom)? };
-            holes.push((arg, dom));
+            args.push((arg, dom));
             ty = self.a.put(S::App(ty, arg))?;
             kind = self.a.sub(rest, arg)?;
         }
+        Ok((ty, args))
+    }
+
+    fn reader(&mut self, relation: Local) -> Result<Option<Reader>> {
+        let mark = self.a.mark();
+        let (mut ty, mut holes) = self.laws_type([None, None, Some(relation)])?;
         let value = match self.algebra_instance(ty) {
             Ok(value) => value,
             Err(e) if e.is_resource_error() => return Err(e),
-            Err(_) => { self.a.rollback(mark); return Ok(None) }
+            Err(_) => {
+                self.a.rollback(mark);
+                let Some((value, found)) = self.carrier_laws(relation)? else { return Ok(None) };
+                let [carrier, ops, _] = self.a.head_args(found).1[..] else { return Err(err("ring laws arity")) };
+                (ty, holes) = self.laws_type([Some(carrier), Some(ops), Some(relation)])?;
+                self.a.attempt(self.module, ty, found, true)?;
+                value
+            }
         };
         let (carrier, ops, ops_ty) = (self.a.zonk(holes[0].0)?, self.a.zonk(holes[1].0)?, self.a.zonk(holes[1].1)?);
         let ty = self.a.zonk(ty)?;
@@ -209,7 +254,8 @@ impl Elab<'_, '_> {
             let own = matches!(self.a.head_args(t).0, S::Global(id, _)
                 if self.module.declared_name(id).is_some_and(|name| matches!(name, "Ring::sub" | "Ring::neg")));
             if !r.unfold && !own { break }
-            let next = self.a.unfold(self.module, t)?;
+            let mut next = self.a.unfold(self.module, t)?;
+            if next == t { next = self.recursion_step(t)? }
             if next == t { break }
             t = next;
         }
@@ -217,6 +263,25 @@ impl Elab<'_, '_> {
             if self.same(t, number)? { return self.ring_leaf(r, number) }
         }
         self.ring_leaf(r, x)
+    }
+
+    /// A recursion on a number, such as `x^(n + 1)`, taken one step further.
+    fn recursion_step(&mut self, t: Local) -> Result<Local> {
+        let (S::ElimNat(motive, base, step, n), args) = self.a.head_args(t) else { return Ok(t) };
+        let n = self.a.whnf(self.module, n, 0)?;
+        let before = match self.a.get(n) {
+            S::Zero | S::Lit(0) => {
+                let base = self.a.apply(base, &args)?;
+                return self.a.beta(base)
+            }
+            S::Succ(k) => k,
+            S::Lit(n) => self.a.put(S::Lit(n - 1))?,
+            _ => return Ok(t),
+        };
+        let rest = self.a.put(S::ElimNat(motive, base, step, before))?;
+        let next = self.a.apply(step, &[before, rest])?;
+        let next = self.a.apply(next, &args)?;
+        self.a.beta(next)
     }
 
     /// Which operation of the ring a function is.
@@ -246,8 +311,8 @@ impl Elab<'_, '_> {
         let [n] = args[..] else { return Ok(None) };
         let n = self.a.whnf(self.module, n, 0)?;
         let n = match self.a.get(n) { S::Lit(n) => i128::from(n), S::Zero => 0, _ => return Ok(None) };
-        Ok(if Some(id) == self.module.known("OfNat") { Some(n) }
-            else if Some(id) == self.module.known("NegSucc") { Some(-n - 1) } else { None })
+        Ok(if Some(id) == self.ring_id("OfNat").ok() { Some(n) }
+            else if Some(id) == self.ring_id("NegSucc").ok() { Some(-n - 1) } else { None })
     }
 
     fn ring_node(&mut self, name: &str, args: &[Local]) -> Result<Local> {
@@ -318,7 +383,7 @@ impl Elab<'_, '_> {
     }
 
     fn ring_id(&self, name: &str) -> Result<u32> {
-        self.module.library(HOME, name).or_else(|| self.module.known(name))
+        HOMES.iter().find_map(|home| self.module.library(home, name)).or_else(|| self.module.known(name))
             .ok_or_else(|| err(format!("ring needs `{name}` from the library")))
     }
 

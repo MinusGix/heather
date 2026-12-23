@@ -248,15 +248,18 @@ impl Elab<'_, '_> {
         let decorated = explicit || levels.is_some();
         let mut receiver = None;
         let mut global = None;
+        let (with_carrier, mut types) = (std::cell::OnceCell::new(), types);
         let named = args.iter().any(|a| a.kind.name.is_some());
         let (mut x, mut t) = match &self.ast[h].kind {
             X::Project(obj, f) => {
                 let (mut v, ty) = self.infer(*obj, d)?;
                 let mut ty = self.a.whnf(self.module, ty, d)?;
                 let field = self.ast[f.kind];
+                let mut bound = false;
                 if matches!(self.a.get(ty), Sort(_)) && matches!(self.a.get(v), Var(_))
                     && let Some(pair) = self.bound_receiver(v, field)? {
                     (v, ty) = pair;
+                    bound = true;
                 }
                 if let Sigma(a, b) = self.a.get(ty) {
                     ensure(!decorated, "expected global")?;
@@ -307,7 +310,14 @@ impl Elab<'_, '_> {
                 let id = self.module.method(receiver_type, &key).ok_or_else(|| self.module.ambiguity(&key)
                     .unwrap_or_else(|| tactics::err(format!("unknown field or method `{field}` on `{owner}`"))))?;
                 self.may_change(whole, id)?;
-                receiver = Some((v, ty));
+                // `K.f(x)` is `Class::f<K>(x)` when `f` finds the class itself.
+                if bound && self.module.modes.get(&id).is_some_and(|ps| ps.iter().any(|p| p.mode == Mode::Inst)) {
+                    let carrier = s::Arg { name: None, value: *obj };
+                    let first = s::Node { span: self.ast[*obj].span, kind: carrier };
+                    types = with_carrier.get_or_init(|| [&[first], types].concat());
+                } else {
+                    receiver = Some((v, ty));
+                }
                 global = Some(id);
                 self.global(id, levels)?
             }

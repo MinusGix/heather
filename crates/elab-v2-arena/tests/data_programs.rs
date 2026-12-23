@@ -494,6 +494,56 @@ fn class_laws_use_the_operators_of_the_class() {
     refuse(&format!("{RING}theorem bad<K: Ring>({{ x, y: K }}, h: x ≈ y): y ≈ x {{ K.symm(x, y, h) }}"), "expected function");
 }
 
+const TWO: &str = "inst fn nats -> Ring<Nat> { Ring {
+        same: λ x y => Nat, symm: λ x y h => 0, trans: λ x y z h g => 0,
+        zero: 5, neg: λ x => x, add: λ x y => x, add_comm: λ x y => 0, zero_add: λ x => 0, neg_add: λ x => 0,
+    } }\n";
+
+/// A literal of a class gives the fields of its parents too.
+#[test]
+fn a_class_literal_gives_inherited_fields() {
+    accept(&format!("{RING}{TWO}theorem at: nats.zero == 5 {{ Refl() }} theorem up: nats.add(4, 5) == 4 {{ Refl() }}"));
+    let bad = |from: &str, to: &str, why: &str| refuse(&format!("{RING}{}", TWO.replace(from, to)), why);
+    bad("zero: 5,", "zero: 5, one: 1,", "unknown field `one`");
+    bad("zero: 5,", "", "missing required field `zero`");
+    bad("same: λ x y => Nat, ", "", "missing required field `same`");
+    bad("zero: 5,", "zero: 5, zero: 6,", "duplicate field `zero`");
+    accept(&format!("{RECORDS}fn all -> Cpu {{ Cpu {{ a: 1, b: 2, cpl: 3, other: 4, id: 5 }} }}
+        theorem same: all.cpl == 3 {{ Refl() }}
+        fn some(u: User) -> Regs {{ Regs {{ user: u, cpl: 3, other: 4 }} }}"));
+    refuse(&format!("{RECORDS}fn f(u: User) -> Regs {{ Regs {{ user: u, a: 1, cpl: 3, other: 4 }} }}"), "`a` is part of `user`");
+}
+
+/// `K.f(x)` for a function `f` of the class, not only for a field.
+#[test]
+fn functions_of_a_class_are_called_on_the_type() {
+    let twice = "fn Ring::twice<K: Ring>(x: K) -> K { x + x }
+        theorem Ring::flip<K: Ring>({ x, y: K }, h: x ≈ y): y ≈ x { K.symm(h) }\n";
+    accept(&format!("{RING}{twice}
+        theorem at<K: Ring>(x: K): K.twice(x) == Ring::twice(x) {{ Refl() }}
+        theorem back<K: Ring>({{ x, y: K }}, h: x ≈ y): y ≈ x {{ K.flip(h) }}"));
+    refuse(&format!("{RING}{twice}fn f<K: Ring>(x: K) -> K {{ K.thrice(x) }}"), "unknown observation or method");
+}
+
+/// `1 + 1` has the type that is expected, like `1`.
+#[test]
+fn sums_of_numbers_take_the_expected_type() {
+    let two = RING.replace("neg_add:", "one as 1: A, neg_add:");
+    accept(&format!("{two}
+        theorem at<K: Ring>(x: K, h: x ≈ 1 + 1): x ≈ K.add(K.one, K.one) {{ h }}
+        fn Always<K: Ring>(f: Nat -> K, c: K) -> Sort {{ ∀ n: Nat, f(n) == c }}
+        theorem constant<K: Ring>(c: K): Always(λ _ => c, c) {{ λ _ => Refl() }}
+        theorem later<K: Ring>(x: K): Always(λ _ => K.one, K.one) {{ constant(1) }}"));
+    refuse(&format!("{two}theorem at<K: Ring>(x: K, h: x ≈ 1 + 1): x ≈ 1 {{ h }}"), "type mismatch");
+}
+
+#[test]
+fn an_empty_match_ends_a_contradiction() {
+    accept("fn any<A>(h: Empty) -> A { match h {} }
+        theorem t(P: Sort, h: Empty): P { match h {} }");
+    refuse("fn f(n: Nat) -> Nat { match n {} }", "");
+}
+
 /// A declaration in a section is the one with the parameters written out.
 #[test]
 fn section_parameters_go_in_front_of_every_declaration() {

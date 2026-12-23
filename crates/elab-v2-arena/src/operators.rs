@@ -244,10 +244,16 @@ impl Elab<'_, '_> {
         Ok((self.a.apply(f, &[x, y])?, t))
     }
 
-    /// Whether this is written as a number, such as `1` or `-1`.
+    /// Whether this is written with numbers alone, such as `1`, `-1` or `1 + 1`.
     pub(super) fn is_number(&self, mut x: Index) -> bool {
-        while let X::Unary(heather_syntax_v2::Unary::Neg, y) | X::Group(y) = self.ast[x].kind { x = y; }
-        matches!(self.ast[x].kind, X::Nat(_))
+        loop {
+            match self.ast[x].kind {
+                X::Unary(heather_syntax_v2::Unary::Neg, y) | X::Group(y) => x = y,
+                X::Binary(Binary::Add | Binary::Sub | Binary::Mul, a, b) if self.is_number(b) => x = a,
+                X::Nat(_) => return true,
+                _ => return false,
+            }
+        }
     }
 
     /// Two operands of one type. A number takes the type of the other side.

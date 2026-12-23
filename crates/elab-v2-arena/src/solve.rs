@@ -212,6 +212,24 @@ nodes!(Nat, Zero; Sort, Unit, Triv, Empty, SEmpty;
     SRefl(a:0,b:0), ElimSEmpty(a:0,b:0), Squash(a:0), MkSquash(a:0,b:0),
     ElimSquash(a:0,b:0,c:0), UnsquashEmpty(a:0), Succ(a:0), ElimNat(a:0,b:0,c:0,d:0));
 
+/// The results within one rewrite of a large term. An operation of a class
+/// names the chain of classes that it comes from, once for each class, so the
+/// paths to a node can far outnumber the nodes.
+#[derive(Default)]
+struct Rewriting {
+    /// The new term, by the old one, the binders passed, the rewrite and the
+    /// shift.
+    done: HashMap<(ExprId, u32, u32, u32), ExprId>,
+    // Rewrites can be nested. Zero stands for none.
+    current: u32,
+    started: u32,
+    visits: u32,
+}
+
+impl Rewriting {
+    fn large(&self) -> bool { self.visits > 64 }
+}
+
 struct Slot {
     site: Option<super::Span>,
     ty: ExprId,
@@ -240,6 +258,7 @@ pub(super) struct Arena {
     big: Vec<Vec<u64>>,
     shared: Vec<ExprId>,
     shared_used: usize,
+    rewriting: Rewriting,
     hasher: std::hash::BuildHasherDefault<heather_k1::hash::Fixed>,
     // Don't look for finished terms again until this few steps are left.
     pub(super) next_ask: usize,
@@ -510,6 +529,21 @@ impl Arena {
         Ok(x)
     }
 
+    /// Shift, substitute or rename the variables of `x`.
+    fn rewrite(&mut self, x: ExprId, d: usize, op: Op<'_>) -> Result<ExprId> {
+        let outer = (self.rewriting.current, self.rewriting.visits);
+        self.rewriting.started += 1;
+        (self.rewriting.current, self.rewriting.visits) = (self.rewriting.started, 0);
+        let result = self.walk(x, 0, d, op);
+        (self.rewriting.current, self.rewriting.visits) = outer;
+        if outer.0 == 0 {
+            self.rewriting.started = 0;
+            self.rewriting.done.clear();
+            self.rewriting.done.shrink_to(1 << 12);
+        }
+        result
+    }
+
     // One traversal for shifting, substitution, pattern inversion and zonking.
     fn walk(&mut self, x: ExprId, cut: u32, d: usize, op: Op<'_>) -> Result<ExprId> {
         // Nothing here can change. Without this, a term with much sharing is
@@ -525,6 +559,12 @@ impl Arena {
             return self.spine(x, d);
         }
         let original = self.get(x);
+        let key = (x, cut, self.rewriting.current, if let Op::Shift(n) = op { n } else { 0 });
+        let remembers = !matches!(op, Op::Zonk) && !matches!(original, Var(_));
+        if remembers {
+            self.rewriting.visits += 1;
+            if self.rewriting.large() && let Some(&y) = self.rewriting.done.get(&key) { return Ok(y) }
+        }
         let mut go = |y, c| self.walk(y, c, d + 1, op);
         let node = match original {
             Var(i) if i >= cut => match op {
@@ -533,9 +573,14 @@ impl Arena {
                 Op::Sub(a) if i == cut => return self.walk(a, 0, d + 1, Op::Shift(cut)),
                 Op::Sub(_) => Var(i - 1),
                 Op::Prefix(args) => {
-                    let value = args.iter().rev().nth((i - cut) as usize).ok_or("invalid parameter index")?;
-                    return self.shift(*value, cut);
+                    let value = *args.iter().rev().nth((i - cut) as usize).ok_or("invalid parameter index")?;
+                    return if cut == 0 { Ok(value) } else { self.walk(value, 0, d + 1, Op::Shift(cut)) };
                 }
+                Op::Apply(args) => match args.iter().rev().nth((i - cut) as usize) {
+                    Some(&value) if cut == 0 => return Ok(value),
+                    Some(&value) => return self.walk(value, 0, d + 1, Op::Shift(cut)),
+                    None => Var(i - args.len() as u32),
+                },
                 Op::Invert(xs) => Var(cut + xs.lookup(i - cut).ok_or("scope escape")?),
                 Op::Abstract(vars) => Var(match vars.iter().rev().position(|&v| v == Some(i - cut)) {
                     Some(j) => cut + j as u32,
@@ -551,6 +596,8 @@ impl Arena {
         };
         if matches!(op, Op::Zonk) {
             self.remember(x, y)
+        } else if remembers && self.rewriting.large() {
+            self.rewriting.done.insert(key, y);
         }
         Ok(y)
     }
@@ -586,13 +633,23 @@ impl Arena {
         };
         self.remember(x, y);
         while self.stack.len() > start {
-            let id = self.stack.pop().unwrap();
+            let mut id = self.stack.pop().unwrap();
             if let App(f, arg) = self.get(id) {
                 let a = self.walk(arg, 0, d + 1, Op::Zonk)?;
                 y = if let Lam(_, body) = self.get(y)
                     && !matches!(self.get(f), Lam(..))
                 {
-                    let r = self.walk(body, 0, d + 1, Op::Sub(a))?;
+                    // A solution takes every name in scope. Give it all of
+                    // them at once, or each one rewrites the types of the rest.
+                    let (mut body, mut args) = (body, vec![a]);
+                    while let Lam(_, rest) = self.get(body) && self.stack.len() > start
+                        && let next = self.stack[self.stack.len() - 1] && let App(_, arg) = self.get(next)
+                    {
+                        self.stack.pop();
+                        args.push(self.walk(arg, 0, d + 1, Op::Zonk)?);
+                        (id, body) = (next, rest);
+                    }
+                    let r = self.rewrite(body, d + 1, Op::Apply(&args))?;
                     self.walk(r, 0, d + 1, Op::Zonk)?
                 } else if f == y && a == arg {
                     id
@@ -626,25 +683,25 @@ impl Arena {
             Var(i) => Some(i),
             _ => None,
         }).collect();
-        self.walk(body, 0, 0, Op::Abstract(&vars))
+        self.rewrite(body, 0, Op::Abstract(&vars))
     }
 
     pub fn shift(&mut self, x: ExprId, n: u32) -> Result<ExprId> {
         if n == 0 || matches!(self.get(x), Nat | Sort(_) | Lit(_) | Big(_) | Zero | Global(..)) {
             return Ok(x);
         }
-        self.walk(x, 0, 0, Op::Shift(n))
+        self.rewrite(x, 0, Op::Shift(n))
     }
     // Parameter domains are open over exactly the preceding telescope.
     pub fn instantiate_domain(&mut self, dom: ExprId, args: &[ExprId]) -> Result<ExprId> {
-        self.walk(dom, 0, 0, Op::Prefix(args))
+        self.rewrite(dom, 0, Op::Prefix(args))
     }
 
     pub fn sub(&mut self, x: ExprId, a: ExprId) -> Result<ExprId> {
         match self.get(x) {
             Nat | Sort(_) | Lit(_) | Big(_) | Zero | Global(..) => Ok(x),
             Var(0) => Ok(a),
-            _ => self.walk(x, 0, 0, Op::Sub(a)),
+            _ => self.rewrite(x, 0, Op::Sub(a)),
         }
     }
     pub fn zonk(&mut self, x: ExprId) -> Result<ExprId> {
@@ -679,10 +736,10 @@ impl Arena {
             domains.push(a);
             ty = b;
         }
-        let mut body = match self.walk(rhs, 0, 0, Op::Invert(&vars)) {
+        let mut body = match self.rewrite(rhs, 0, Op::Invert(&vars)) {
             Err(e) if e.message == "scope escape" && self.prune(module, &vars, rhs)? => {
                 let rhs = self.zonk(rhs)?;
-                self.walk(rhs, 0, 0, Op::Invert(&vars))?
+                self.rewrite(rhs, 0, Op::Invert(&vars))?
             }
             body => body?,
         };
@@ -738,7 +795,7 @@ impl Arena {
             let mut others = Inverse::default();
             for i in 1..=k as u32 { others.push(i); }
             ty = self.zonk(ty)?;
-            ty = match self.walk(ty, 0, 0, Op::Invert(&others)) {
+            ty = match self.rewrite(ty, 0, Op::Invert(&others)) {
                 Err(e) if e.message == "scope escape" => return Ok(false),
                 ty => ty?,
             };
@@ -1048,6 +1105,8 @@ enum Op<'a> {
     Shift(u32),
     Sub(ExprId),
     Prefix(&'a [ExprId]),
+    /// Several arguments at once, the last one for the innermost variable.
+    Apply(&'a [ExprId]),
     Invert(&'a Inverse),
     Abstract(&'a [Option<u32>]),
     Zonk,
@@ -1345,6 +1404,27 @@ mod scaling {
         let (x, y) = (copy(&mut a, 3)?, copy(&mut a, 4)?);
         a.levels.fuel = 1000;
         a.unify(x, y)
+    }
+    /// A term with 60 nodes and 2^60 paths to its variable.
+    #[test]
+    fn rewrites_visit_a_shared_part_once() -> Result<()> {
+        let mut a = Arena::default();
+        a.reset();
+        let f = a.put(Global(0, 0))?;
+        let build = |a: &mut Arena, leaf| (0..60).try_fold(leaf, |x, _| {
+            let half = a.put(App(f, x))?;
+            a.put(App(half, x))
+        });
+        let (v0, v1, nat) = (a.put(Var(0))?, a.put(Var(1))?, a.put(Nat)?);
+        let (x, up, at) = (build(&mut a, v0)?, build(&mut a, v1)?, build(&mut a, nat)?);
+        let before = a.levels.fuel;
+        assert_eq!(a.shift(x, 1)?, up);
+        assert_eq!(a.sub(x, nat)?, at);
+        // Under a binder, the shift of what is put in depends on the depth.
+        let inner = a.put(Lam(nat, up))?;
+        assert_eq!(a.sub(inner, v0)?, inner);
+        assert!(before - a.levels.fuel < 10_000);
+        Ok(())
     }
     #[test]
     fn descending_shared_spines_are_linear() -> Result<()> {

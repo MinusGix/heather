@@ -875,6 +875,8 @@ impl<'a> Elab<'a, '_> {
             X::Lambda(ps, _) if self.awaits_domain(ps, t, d)? => self.a.fresh(self.ctx, t)?,
             _ if self.a.unsolved(t)? == 0 => return self.check(i, t, d),
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => self.a.fresh(self.ctx, t)?,
+            // A number is a `Nat` only if nothing says that it is another type.
+            _ if self.has_operators() && self.is_number(i) && self.a.open_head(t) => self.a.fresh(self.ctx, t)?,
             _ => match self.tried(|el| el.check(i, t, d))? {
                 Ok(x) => return Ok(x),
                 Err(e) => return self.postpone(i, t, e),
@@ -1009,6 +1011,14 @@ impl<'a> Elab<'a, '_> {
             &X::If { cond, capture, yes, no } => return self.conditional((cond, capture, yes, no), Some(t), d + 1).map(|r| r.0),
             X::Path(_) if let Some(name) = self.unbound_tactic(i)
                 && self.module.producers.contains_key(name) => return self.by_call(name, &[], t, d + 1),
+            &X::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul), x, y)
+                if t != E::NAT && self.has_operators() && self.is_number(i) => {
+                let t = self.a.zonk(t)?;
+                if self.a.is_ground(t) && t != E::NAT {
+                    let (x, y) = (self.check(x, t, d + 1)?, self.check(y, t, d + 1)?);
+                    if let Some((v, _)) = self.declared_binary(op, x, y, t)? { return Ok(v) }
+                }
+            }
             X::Unary(s::Unary::Neg, x) if self.is_number(*x) && self.has_operators() => {
                 let t = self.a.zonk(t)?;
                 if self.a.is_ground(t) && let Some((neg, _)) = self.operator_at(operators::NEGATE, t)? {
@@ -1036,6 +1046,8 @@ impl<'a> Elab<'a, '_> {
                 return self.a.put(Pair(t, x, y));
             }
             X::Call(h, args) if !args.is_empty() && self.unbound(*h, "AnonCtor") => return self.anonymous(args, t, d),
+            X::Call(h, args) if args.iter().any(|a| a.kind.name.is_some())
+                && let Some(value) = self.inherited_literal(*h, args, t, d)? => return Ok(value),
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "SRefl") => {
                 let goal = self.a.whnf(self.module, t, d)?;
                 let SEq(a, x, _) = self.a.get(goal) else { return Err("expected strict equality".into()) };
