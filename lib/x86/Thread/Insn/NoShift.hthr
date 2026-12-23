@@ -1,0 +1,29 @@
+// This file is ours.
+import std::data::bitvec;
+import std::num;
+import std::tactic;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::Nat;
+import x86::Syntax::General;
+
+// A shift by zero gives the same word.
+theorem shift_none(sz: Size, op: ShiftOp, a: Bits(Size::bits(sz))): ShiftOp::apply(a, 0, op) == a {
+    match sz generalizing (a) {
+        b8 => match op {
+            _ => by bv_decide
+        },
+        b16 => match op {
+            _ => by bv_decide
+        },
+        b32 => match op {
+            _ => by bv_decide
+        },
+        b64 => match op {
+            _ => by bv_decide
+        }
+    }
+}

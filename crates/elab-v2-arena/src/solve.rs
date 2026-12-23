@@ -237,6 +237,9 @@ pub(super) struct Arena {
     nodes: Vec<Node>,
     /// For each node, a bound on the variables it mentions from outside.
     loose: Vec<u32>,
+    /// Bit `i` says that variable `i` is free in the term. The top bit stands
+    /// for every variable from 63 on.
+    free: Vec<u64>,
     // Kept across declarations. Source and tactics mention few of these.
     big: Vec<Vec<u64>>,
     shared: Vec<ExprId>,
@@ -249,6 +252,10 @@ pub(super) struct Arena {
     /// Answers found in attempts. Without them, terms compared in a failed
     /// one would be compared again after unfolding, at every level.
     decided: HashMap<(ExprId, ExprId), bool>,
+    /// Terms after a shift or a substitution: which one, the term, and the
+    /// binders above it. A value put under a binder is copied, and without
+    /// this once for every path to each of its parts.
+    moved: HashMap<(u8, u32, ExprId, u32), ExprId>,
     /// Calls whose arguments couldn't be compared.
     pub(super) abandoned: HashSet<(ExprId, ExprId)>,
     /// What the source called some binders, for printing. In node order.
@@ -304,9 +311,11 @@ impl Arena {
         self.slots.truncate(s);
         self.nodes.truncate(n);
         self.loose.truncate(n);
+        self.free.truncate(n);
         while self.labels.last().is_some_and(|l| l.0.index() >= n) { self.labels.pop(); }
         self.parts.clear();
         self.normal.clear();
+        self.moved.clear();
         // These name nodes and depend on solutions.
         self.decided.clear();
         self.abandoned.clear();
@@ -343,6 +352,7 @@ impl Arena {
         // Canonical closed atoms share their zonk and export entries.
         self.nodes.extend([Nat, Sort(0)]);
         self.loose.extend([0, 0]);
+        self.free.extend([0, 0]);
         self.levels.reset();
         self.fuel = super::GAS;
         self.next_ask = usize::MAX;
@@ -428,13 +438,16 @@ impl Arena {
             let old = self.share(node, id);
             if old != id { return Ok(old); }
         }
-        let mut loose = if let Var(i) = node { i.saturating_add(1) } else { 0 };
+        let (mut loose, mut free) = if let Var(i) = node { (i.saturating_add(1), 1 << i.min(63)) } else { (0, 0) };
         node.map(|x, bind| {
             loose = loose.max(self.loose[x.index()].saturating_sub(bind));
+            let inner = self.free[x.index()];
+            free |= inner >> bind | inner & 1 << 63;
             Ok(x)
         })?;
         self.nodes.push(node);
         self.loose.push(loose);
+        self.free.push(free);
         Ok(id)
     }
     /// Make a binder that the source gives a name.
@@ -511,6 +524,11 @@ impl Arena {
         // Nothing here can change. Without this, a term with much sharing is
         // copied once for every path to it.
         if !matches!(op, Op::Zonk) && self.loose[x.index()] <= cut { return Ok(x) }
+        // If the variable isn't here, it doesn't matter what it stands for.
+        let op = match op {
+            Op::Sub(_) if cut < 63 && self.free[x.index()] >> cut & 1 == 0 => Op::Drop,
+            op => op,
+        };
         self.tick(d)?;
         if matches!(op, Op::Zonk)
             && let Some(Some(y)) = self.normal.get(x.0 as usize)
@@ -520,6 +538,13 @@ impl Arena {
         if matches!(op, Op::Zonk) && matches!(self.get(x), App(..) | Meta(_)) {
             return self.spine(x, d);
         }
+        let key = match op {
+            Op::Shift(n) if self.sharing() => Some((0, n, x, cut)),
+            Op::Sub(a) if self.sharing() => Some((1, a.0, x, cut)),
+            Op::Drop if self.sharing() => Some((2, 0, x, cut)),
+            _ => None,
+        };
+        if let Some(&y) = key.and_then(|k| self.moved.get(&k)) { return Ok(y); }
         let original = self.get(x);
         let mut go = |y, c| self.walk(y, c, d + 1, op);
         let node = match original {
@@ -527,7 +552,7 @@ impl Arena {
                 Op::Shift(n) => Var(i.checked_add(n).ok_or("index overflow")?),
                 Op::Sub(a) if i == cut && cut == 0 => return Ok(a),
                 Op::Sub(a) if i == cut => return self.walk(a, 0, d + 1, Op::Shift(cut)),
-                Op::Sub(_) => Var(i - 1),
+                Op::Sub(_) | Op::Drop => Var(i - 1),
                 Op::Prefix(args) => {
                     let value = args.iter().rev().nth((i - cut) as usize).ok_or("invalid parameter index")?;
                     return self.shift(*value, cut);
@@ -548,6 +573,7 @@ impl Arena {
         if matches!(op, Op::Zonk) {
             self.remember(x, y)
         }
+        if let Some(k) = key { self.moved.insert(k, y); }
         Ok(y)
     }
     fn remember(&mut self, x: ExprId, y: ExprId) {
@@ -799,6 +825,24 @@ impl Arena {
         }
         Ok(true)
     }
+    /// `x`, or `y` if `x` is large and `y` has fewer distinct parts.
+    pub(super) fn shorter(&mut self, x: ExprId, y: ExprId) -> Result<ExprId> {
+        if self.parts(x, 256)?.is_some() { return Ok(x); }
+        let Some(n) = self.parts(y, 4096)? else { return Ok(x) };
+        Ok(if self.parts(x, n)?.is_some() { x } else { y })
+    }
+    /// How many distinct parts a term has, if at most `limit`.
+    fn parts(&mut self, x: ExprId, limit: usize) -> Result<Option<usize>> {
+        let (mut todo, mut seen) = (vec![x], HashSet::default());
+        while let Some(e) = todo.pop() {
+            self.tick(0)?;
+            let e = self.solved(e);
+            if !seen.insert(e) { continue; }
+            if seen.len() > limit { return Ok(None); }
+            todo.extend(self.get(e).children());
+        }
+        Ok(Some(seen.len()))
+    }
     /// Whether two terms are written the same, seeing through solved
     /// metavariables. Copies of a term needn't share an ID, and unfolding
     /// both can cost millions of steps. Gives up on very large terms.
@@ -1026,6 +1070,8 @@ impl Inverse {
 enum Op<'a> {
     Shift(u32),
     Sub(ExprId),
+    /// Lower the variables past one that doesn't occur.
+    Drop,
     Prefix(&'a [ExprId]),
     Invert(&'a Inverse),
     Abstract(&'a [Option<u32>]),

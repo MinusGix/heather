@@ -1,0 +1,260 @@
+// The model finds, loads and stores a memory operand as `Act` says. This file is ours.
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Address;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::Choice::{ Choice };
+import x86::Config::Config;
+import x86::Init::Basic;
+import x86::Insn::ReadWrite;
+import x86::Machine::Prog;
+import x86::Machine::Memory;
+import x86::Sem::Access;
+import x86::Sem::Fault;
+import x86::Sem::Physical;
+import x86::Sem::Registers;
+import x86::Sem::Segmentation;
+import x86::Sem::Sem;
+import x86::State::Control;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::State::Virt;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::Operand;
+import x86::Thread::Act;
+import x86::Thread::Ends::{ Ends, Refused, Views };
+import x86::Thread::Follows;
+import x86::Thread::LoadStore;
+import x86::Thread::Locate;
+import x86::Thread::Low;
+import x86::Thread::Machine::Lists;
+import x86::Thread::Operands;
+import x86::Thread::Pieces;
+import x86::Thread::Quiet;
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+theorem and_false(b: Bool): (b && false) == false {
+    match b {
+        true => Refl(),
+        false => Refl()
+    }
+}
+
+theorem or_true(b: Bool): (b || true) == true {
+    match b {
+        true => Refl(),
+        false => Refl()
+    }
+}
+
+// For an operand in the user's half, no check of a segment or of an address fails.
+record InHalf(la: Linear, n: Nat) {
+    first: Low(la),
+    last: Low(Segmentation::lastByte(la, n))
+}
+
+namespace InHalf {
+    theorem start(q: Regs, seg: Seg, zero: Act::flat(seg) == true, la: Linear): Segmentation::start(Regs::asUser(q), seg, la) == la {
+        have plain: Size32Up::wrap(Size32Up::b64, bv(0, 64) + la) == la = chain(Linear::wrap(bv(0, 64) + la), BitVec::zero_add(la));
+        match seg generalizing (zero) {
+            fs => impossible_ft(zero),
+            gs => impossible_ft(zero),
+            _ => plain
+        }
+    }
+
+    theorem range(q: Regs, la: Linear, n: Nat, h: InHalf(la, n)): Segmentation::canonicalRange(Regs::asUser(q), la, n) == true { chain(map_eq(|b: Bool| b && Segmentation::canonical(Regs::asUser(q), Segmentation::lastByte(la, n)), _, _, Low::canonical((Regs::asUser(q)).cr4, la, h.first)), Low::canonical((Regs::asUser(q)).cr4, Segmentation::lastByte(la, n), h.last)) }
+
+    theorem checked(q: Regs, seg: Seg, la: Linear, n: Nat, h: InHalf(la, n)): Segmentation::checked(Regs::asUser(q), seg, la, n) == Prog::ret(la) { map_eq(|b: Bool| if b { Prog::ret(la) } else { Segmentation::refuse(seg) }, _, true, range(q, la, n, h)) }
+
+    theorem linear(q: Regs, seg: Seg, zero: Act::flat(seg) == true, la: Linear, n: Nat, kind: AccessKind, h: InHalf(la, n)): Segmentation::linear(Regs::asUser(q), seg, la, n, kind) == Prog::ret(la) { chain(map_eq(|b: Bool| if b { Segmentation::checked(Regs::asUser(q), seg, Segmentation::start(Regs::asUser(q), seg, la), n) } else { Segmentation::checkedData(Regs::asUser(q), seg, Segmentation::start(Regs::asUser(q), seg, la), n) }, beq(kind, AccessKind::execute) || true, true, or_true(_)), chain(map_eq(|a: Linear| Segmentation::checked(Regs::asUser(q), seg, a, n), _, _, start(q, seg, zero, la)), checked(q, seg, la, n, h))) }
+
+    theorem no_lass(q: Regs, la: Linear, n: Nat, kind: AccessKind, h: InHalf(la, n)): Segmentation::lassViolation(Regs::asUser(q), Access::ofUser(kind), la, n) == false { chain(map_eq(|b: Bool| q.cr4.lass && true && (b || (Bits::msb(Segmentation::lastByte(la, n)) || false)), Bits::msb(la), false, Low::positive(la, h.first)), chain(map_eq(|b: Bool| q.cr4.lass && true && (b || false), Bits::msb(Segmentation::lastByte(la, n)), false, Low::positive(Segmentation::lastByte(la, n), h.last)), and_false(q.cr4.lass && true))) }
+
+    // The rest of `linearAddress`, once the segment has given `la`.
+    fn rest(r: Regs, s: Seg, offset: Bits(64), size: Nat, kind: AccessKind, la: Linear) → Sem(Bits(64)) {
+        let based = beq(s, Seg::fs) || beq(s, Seg::gs);
+        let base = Segmentation::longModeBase(r, s);
+        let refused: Sem(Unit) = Sem::raise(Segmentation::fault(s));
+        <- Sem::whenShownIf(Choice::offsetCheckedBeforeBase, based && (! Segmentation::canonicalRange(r, offset, size)), refused);
+        <- Sem::whenShownIf(Access::baseCheck(Regs::addressWidth(r)), based && (! Segmentation::canonicalBase(r, base)), refused);
+        <- Sem::whenShownIf(Choice::basedWrapFaults, based && Segmentation::wrapsUp(base, offset, size) && Bits::msb(la), refused);
+        <- Sem::when(bne(kind, AccessKind::execute), Access::checkLass(s, la, size, kind));
+        Sem::pure(la)
+    }
+
+    theorem unchecked(env: Env, q: Regs, seg: Seg, la: Linear, n: Nat, kind: AccessKind, h: InHalf(la, n), c: Bool): Sem::bind(Sem::when(c, Access::checkLass(seg, la, n, kind)), |_| Sem::pure(la))(env, Regs::asUser(q)) == Prog::ret(MkPair(la, Regs::asUser(q))) {
+        match c {
+            true => map_eq(|b: Bool| Sem::bind(Sem::raiseIf(b, Segmentation::fault(seg)), |_| Sem::pure(la))(env, Regs::asUser(q)), _, false, no_lass(q, la, n, kind, h)),
+            false => Refl()
+        }
+    }
+
+    theorem address(env: Env, q: Regs, seg: Seg, zero: Act::flat(seg) == true, la: Linear, n: Nat, kind: AccessKind, h: InHalf(la, n)): Access::linearAddress(seg, la, n, kind)(env, Regs::asUser(q)) == Prog::ret(MkPair(la, Regs::asUser(q))) {
+        have flat: rest(Regs::asUser(q), seg, la, n, kind, la)(env, Regs::asUser(q)) == Prog::ret(MkPair(la, Regs::asUser(q))) = match seg generalizing (zero) {
+            fs => impossible_ft(zero),
+            gs => impossible_ft(zero),
+            es => unchecked(env, q, Seg::es, la, n, kind, h, bne(kind, AccessKind::execute)),
+            cs => unchecked(env, q, Seg::cs, la, n, kind, h, bne(kind, AccessKind::execute)),
+            ss => unchecked(env, q, Seg::ss, la, n, kind, h, bne(kind, AccessKind::execute)),
+            ds => unchecked(env, q, Seg::ds, la, n, kind, h, bne(kind, AccessKind::execute))
+        };
+        chain(map_eq(|t: Prog<Linear>| Prog::bind(Prog::bind(t, |a| Prog::ret(MkPair(a, Regs::asUser(q)))), |x| rest(Regs::asUser(q), seg, la, n, kind, x.fst)(env, x.snd)), Segmentation::linear(Regs::asUser(q), seg, la, n, kind), Prog::ret(la), linear(q, seg, zero, la, n, kind, h)), flat)
+    }
+
+    // The rest of `linearAligned`, once `linearAddress` has given its answer.
+    fn answered(s: Seg, offset: Bits(64), size: Nat, kind: AccessKind, x: Sum<Exception, Linear>) → Sem(Bits(64)) {
+        match x {
+            inr(la) => {
+                <- Access::checkAlignment(la, size);
+                Sem::pure(la)
+            },
+            inl(e) => {
+                let start <- Access::linearAddress(s, offset, 1, kind);
+                let r <- Sem::regs;
+                let misaligned = Access::checksAlignment(r) && Regs::in64BitMode(r) && ble(size, 8) && bne(Bits::toNat(start) % size, 0);
+                <- Sem::whenShown(if misaligned { Choice::endBeforeAlignment } else { Choice::endFaultsFirst }, Sem::raise(e));
+                <- Access::checkAlignment(start, size);
+                <- Sem::void(Access::translateLinear(start, kind));
+                Sem::raise(e)
+            }
+        }
+    }
+
+    theorem aligned(env: Env, q: Regs, seg: Seg, zero: Act::flat(seg) == true, la: Linear, n: Nat, kind: AccessKind, h: InHalf(la, n)): Access::linearAligned(seg, la, n, kind)(env, Regs::asUser(q)) == Prog::ret(MkPair(la, Regs::asUser(q))) {
+        let odd = bne(Bits::toNat(la) % n, 0);
+        let doubt = if ble(n, 8) { Fault::alignmentFault } else { Sem::whenShown(if beq(Bits::toNat(la) % 16, 0) { Choice::wideAlignmentChecked } else { Choice::vectorAlignmentChecked }, Fault::alignmentFault) };
+        have ok: answered(seg, la, n, kind, Sum::inr(la))(env, Regs::asUser(q)) == Prog::ret(MkPair(la, Regs::asUser(q))) = map_eq(|b: Bool| Sem::bind(Sem::when(b && true && odd, doubt), |_| Sem::pure(la))(env, Regs::asUser(q)), q.cr0.am && false, false, and_false(q.cr0.am));
+        chain(map_eq(|t: Prog<Pair<Linear, Regs>>| Sem::bind(Sem::attempt(|_, _| t), answered(seg, la, n, kind))(env, Regs::asUser(q)), _, Prog::ret(MkPair(la, Regs::asUser(q))), address(env, q, seg, zero, la, n, kind, h)), ok)
+    }
+}
+
+theorem eight_bytes(sz: Size): Size::bits(sz) == 8 * Size::bytes(sz) {
+    match sz {
+        _ => Refl()
+    }
+}
+
+theorem some_bytes(sz: Size): Lt(0, Size::bytes(sz)) {
+    match sz {
+        _ => le_of_leb(1, _, Refl())
+    }
+}
+
+theorem few_bytes(sz: Size): Le(Size::bytes(sz), 4096) {
+    match sz {
+        _ => le_of_leb(_, 4096, Refl())
+    }
+}
+
+theorem bytes_same(m, m': Bytewise, h: SameBytes(m, m'), la: Linear, n: Nat): List::map(m, Linear::span(la, n)) == List::map(m', Linear::span(la, n)) {
+    match n generalizing (la) {
+        Zero => Refl(),
+        Succ(k) => Prog::cons_eq(h(la), bytes_same(m, m', h, la + bv(1, 64), k))
+    }
+}
+
+namespace Act {
+    // Where the `n` bytes at `la` are, for an access of this kind.
+    fn find(f: Frames, kind: AccessKind, la: Linear, n: Nat) → Act(Loc) {
+        |v| Outcome(value = List::map(Frames::place(f), Linear::span(la, n)), view = v, needs = [match kind {
+            read => Need::reads(la, n),
+            write => Need::writes(la, n),
+            _ => Need::never
+        }])
+    }
+}
+
+namespace Follows {
+    theorem allowed(cx: Running, kind: AccessKind, la: Linear, n: Nat, some: Lt(0, n), wide: Le(n, 4096), v: View, met: Meets(cx.own, (Act::find(cx.frames, kind, la, n)(v)).needs)): Allows(cx.own, kind, la, n) {
+        have each: (j: Nat) → Lt(j, n) → Rights::Permits(cx.own, kind, la + bv(j, 64)) = match kind generalizing (met) {
+            read => met.fst,
+            write => met.fst,
+            _ => false_elim(met.fst)
+        };
+        have first: Rights::Permits(cx.own, kind, la) = eq_subst_r(|a: Linear| Rights::Permits(cx.own, kind, a), Linear::plus_zero(la), each(0, some));
+        Allows(fits = fits_low(_, n, pow(2, 47), 4096, pow(2, 64), cx.low(kind, la, first), wide, le_of_leb(_, _, Refl())), each = each)
+    }
+
+    theorem in_half(cx: Running, kind: AccessKind, la: Linear, n: Nat, some: Lt(0, n), h: Allows(cx.own, kind, la, n)): InHalf(la, n) { InHalf(first = Low::of_nat(la, cx.low(kind, la, Allows::here(some, h))), last = Low::of_nat(_, cx.low(kind, _, h.each(n - 1, last_below(n, some))))) }
+
+    theorem located(cx: Running, seg: Seg, zero: Act::flat(seg) == true, la: Linear, n: Nat, kind: AccessKind, some: Lt(0, n), wide: Le(n, 4096)): Follows(cx, false, false, Access::locate(seg, la, n, kind), |_| Act::find(cx.frames, kind, la, n)) {
+        at_user(cx := cx, a := false, b := false, Access::locate(seg, la, n, kind), |_| Act::find(cx.frames, kind, la, n), |v, q, s, m, w, same, clean, met| {
+            let place = Frames::place(cx.frames);
+            have allows: Allows(cx.own, kind, la, n) = allowed(cx, kind, la, n, some, wide, v, met(Undefined::some));
+            let user = Regs::asUser(q);
+            let Done = |a: Pair<Loc, Regs>, s: Regs, m: Bytewise| Sigma(|u: Undefined| Good<_>(cx, false, Act::find(cx.frames, kind, la, n)(v), a, s, m));
+            let Fault = |e: Exception, s: Regs, m: Bytewise| Refused(cx.own, cx.again, cx.env.start, e, s, m);
+            have quiet: Prog::Finds(cx.own, cx.frames, m, la, n, Physical::locate(la, n, Access::ofUser(kind))) = Prog::quiet_locate(own := cx.own, f := cx.frames, m := m, kind, la, n, some, wide, allows);
+            have found: Prog::Runs(cx.own, place, Done, Fault, Prog::bind(Physical::locate(la, n, Access::ofUser(kind)), |l| Prog::ret(MkPair(l, user))), s, m) = Prog::runs_bind(|l: Loc| Prog::ret(MkPair(l, user)), Physical::locate(la, n, Access::ofUser(kind)), s, m, Prog::quiet_runs(own := cx.own, place := place, m := m, s, |l, e| (Undefined::some, Good(value = e, regs = w, mem = same, clean = clean)), |e, h| Refused(la = h.la, kind = h.kind, cause = h.cause, what = h.what, may = h.may, again = clean(Refl())), Physical::locate(la, n, Access::ofUser(kind)), quiet));
+            have plain: Access::locate(seg, la, n, kind)(cx.env, user) == Prog::bind(Physical::locate(la, n, Access::ofUser(kind)), |l| Prog::ret(MkPair(l, user))) = map_eq(|t: Prog<Pair<Linear, Regs>>| Prog::bind(t, |x| Access::locatePages(x.fst, n, kind)(cx.env, x.snd)), _, Prog::ret(MkPair(la, user)), InHalf::aligned(cx.env, q, seg, zero, la, n, kind, in_half(cx, kind, la, n, some, allows)));
+            eq_subst_r(|t: Prog<Pair<Loc, Regs>>| Prog::Runs(cx.own, place, Done, Fault, t, s, m), flip(plain), found)
+        })
+    }
+
+    theorem word_same(m, m': Bytewise, h: SameBytes(m, m'), w, n: Nat, la: Linear): Bytewise::word(m, w, n, la) == Bytewise::word(m', w, n, la) { map_eq(|bs: List<Byte>| Bits::ofBytes(w, bs), _, _, bytes_same(m, m', h, la, n)) }
+
+    theorem loaded(cx: Running, sz: Size, la: Linear): Follows(cx, false, false, Access::load(Size::bits(sz), List::map(Frames::place(cx.frames), Linear::span(la, Size::bytes(sz)))), |_| Act::load(sz, la)) {
+        |v, p, s, m, w, same, clean, met| {
+            let place = Frames::place(cx.frames);
+            let loc = List::map(place, Linear::span(la, Size::bytes(sz)));
+            have quiet: Prog::Quiet(cx.own, place, m, |_| Empty, |x| x == Bytewise::word(m, Size::bits(sz), Size::bytes(sz), la), Physical::load(cx.env.cpu, Atomicity::ordinary, Size::bits(sz), loc)) = Prog::quiet_load(own := cx.own, place := place, m := m, fault := |_| Empty, cx.env.cpu, Size::bits(sz), Size::bytes(sz), la, eight_bytes(sz), (met(Undefined::some)).fst);
+            Prog::runs_bind(|x: Bits(Size::bits(sz))| Prog::ret(MkPair(x, p)), Physical::load(cx.env.cpu, Atomicity::ordinary, Size::bits(sz), loc), s, m, Prog::quiet_runs(own := cx.own, place := place, m := m, s, |x, e| (Undefined::some, Good(value = chain(e, word_same(m, v.mem, same, _, _, la)), regs = w, mem = same, clean = clean)), |_, h| false_elim(h), Physical::load(cx.env.cpu, Atomicity::ordinary, Size::bits(sz), loc), quiet))
+        }
+    }
+
+    theorem working_mem(cx: Running, v: View, p: Regs, w: Working(cx, v, p), m: Bytewise): Working(cx, v with { mem = m }, p) { working_at(v with { mem = m }, p, w.paging, registers_at(v with { mem = m }, p, w.regs.user, w.regs.gpr, w.regs.flags, w.regs.rip, w.regs.kept)) }
+
+    theorem stored(cx: Running, { b: Bool }, sz: Size, la: Linear, x: Bits(Size::bits(sz))): Follows(cx, b, true, Access::store(List::map(Frames::place(cx.frames), Linear::span(la, Size::bytes(sz))), x), |_| Act::store(sz, la, x)) {
+        |v, p, s, m, w, same, _, met| {
+            let place = Frames::place(cx.frames);
+            let loc = List::map(place, Linear::span(la, Size::bytes(sz)));
+            Prog::runs_bind(|x: Unit| Prog::ret(MkPair(x, p)), Physical::store(cx.env.cpu, Atomicity::ordinary, StoreKind::plain, loc, x), s, m, Prog::runs_store(own := cx.own, place := place, cx.env.cpu, Size::bytes(sz), la, x, (met(Undefined::some)).fst, le_trans(_, 4096, _, few_bytes(sz), le_of_leb(4096, pow(2, 64), Refl())), s, m, |m', e| (Undefined::some, Good(value = Refl(), regs = working_mem(cx, v, p, w, Bytewise::write(v.mem, Size::bytes(sz), la, x)), mem = |a| chain(e(a), map_eq(|old: Byte| if blt(Bits::toNat(a - la), Size::bytes(sz)) { Bits::lane(x, 8, Bits::toNat(a - la)) } else { old }, _, _, same(a))), clean = |e| impossible_tf(e)))))
+        }
+    }
+
+    // ## Memory operands
+    // Locate an operand and go on with where it is.
+    theorem at_operand_from<β>({ cx: Running }, { c: Bool }, v: View, a: Address, sz: Size, kind: AccessKind, f: Loc → Sem(β), y: Linear → Act(β), next: (la: Linear) → la == (Act::address(a)(v)).value → From(cx, false, c, (Act::address(a)(v)).view, f(List::map(Frames::place(cx.frames), Linear::span(la, Size::bytes(sz)))), |_| y(la))): From(cx, false, c, v, Sem::bind(ReadWrite::locateMem(a, Size::bytes(sz), kind), f), |_| Act::bind(Act::address(a), |la| Act::bind(Act::find(cx.frames, kind, la, Size::bytes(sz)), |_| y(la)))) {
+        let n = Size::bytes(sz);
+        have by_segment: (flat: Bool) → Act::flat(a.seg) == flat → ((la: Linear) → la == (Act::addressOf(flat, a)(v)).value → From(cx, false, c, (Act::addressOf(flat, a)(v)).view, f(List::map(Frames::place(cx.frames), Linear::span(la, n))), |_| y(la))) → From(cx, false, c, v, Sem::bind(ReadWrite::effectiveAddress(a), |la| Sem::bind(Access::locate(a.seg, la, n, kind), f)), |_| Act::bind(Act::addressOf(flat, a), |la| Act::bind(Act::find(cx.frames, kind, la, n), |_| y(la)))) = |flat| match flat {
+            true => |zero, next| then_from(cx := cx, a := false, b := false, c := c, ReadWrite::effectiveAddress(a), |la| Sem::bind(Access::locate(a.seg, la, n, kind), f), Act::offset(a), |la, _| Act::bind(Act::find(cx.frames, kind, la, n), |_| y(la)), v, offset(cx := cx, b := false, a)(v), |la, here| then_from(cx := cx, a := false, b := false, c := c, Access::locate(a.seg, la, n, kind), f, Act::find(cx.frames, kind, la, n), |_, _| y(la), (Act::offset(a)(v)).view, located(cx, a.seg, zero, la, n, kind, some_bytes(sz), few_bytes(sz))((Act::offset(a)(v)).view), |l, e| eq_subst_r(|l: Loc| From(cx, false, c, (Act::offset(a)(v)).view, f(l), |_| y(la)), flip(e), next(la, here)))),
+            false => |_, _| |p, s, m, w, same, clean, met| false_elim((met(Undefined::some)).fst)
+        };
+        by_segment(Act::flat(a.seg), Refl(), next)
+    }
+
+    theorem at_operand<β>({ cx: Running }, { c: Bool }, a: Address, sz: Size, kind: AccessKind, f: Loc → Sem(β), y: Linear → Act(β), next: (la: Linear) → Follows(cx, false, c, f(List::map(Frames::place(cx.frames), Linear::span(la, Size::bytes(sz)))), |_| y(la))): Follows(cx, false, c, Sem::bind(ReadWrite::locateMem(a, Size::bytes(sz), kind), f), |_| Act::bind(Act::address(a), |la| Act::bind(Act::find(cx.frames, kind, la, Size::bytes(sz)), |_| y(la)))) { |v| at_operand_from(cx := cx, c := c, v, a, sz, kind, f, y, |la, _| next(la)((Act::address(a)(v)).view)) }
+
+    theorem each_join<A>({ P: A → Sort }, xs, ys: List<A>, h: Each(P, xs), g: Each(P, ys)): Each(P, append(xs, ys)) {
+        match xs generalizing (h) {
+            Nil => g,
+            Cons(x, rest) => MkPair(h.fst, each_join(rest, ys, h.snd, g))
+        }
+    }
+
+    // A need that is there anyway may be asked for twice.
+    theorem twice({ own: Rights }, xs: List<Need>, n: Need, h: Meets(own, append(xs, [n]))): Meets(own, append(xs, [n, n])) {
+        let r = each_append(xs, [n], h);
+        each_join(xs, [n, n], r.fst, MkPair(r.snd.fst, r.snd))
+    }
+
+    theorem read_mem(cx: Running, sz: Size, a: Address): Follows(cx, false, false, ReadWrite::readMem(sz, a), |_| Act::readMem(sz, a)) {
+        let long = Act::bind(Act::address(a), |la| Act::bind(Act::find(cx.frames, AccessKind::read, la, Size::bytes(sz)), |_| Act::load(sz, la)));
+        covered(cx := cx, a := false, b := false, ReadWrite::readMem(sz, a), |_| long, |_| Act::readMem(sz, a), |_, v| covers(long(v), Act::readMem(sz, a)(v), Refl(), Refl(), |met| twice((Act::address(a)(v)).needs, _, met)), at_operand(cx := cx, c := false, a, sz, AccessKind::read, |l| Access::load(Size::bits(sz), l), |la| Act::load(sz, la), |la| loaded(cx, sz, la)))
+    }
+
+    theorem write_mem(cx: Running, sz: Size, a: Address, x: Bits(Size::bits(sz))): Follows(cx, false, true, ReadWrite::writeMem(sz, a, x), |_| Act::writeMem(sz, a, x)) {
+        let long = Act::bind(Act::address(a), |la| Act::bind(Act::find(cx.frames, AccessKind::write, la, Size::bytes(sz)), |_| Act::store(sz, la, x)));
+        covered(cx := cx, a := false, b := true, ReadWrite::writeMem(sz, a, x), |_| long, |_| Act::writeMem(sz, a, x), |_, v| covers(long(v), Act::writeMem(sz, a, x)(v), Refl(), Refl(), |met| twice((Act::address(a)(v)).needs, _, met)), at_operand(cx := cx, c := true, a, sz, AccessKind::write, |l| Access::store(l, x), |la| Act::store(sz, la, x), |la| stored(cx, b := false, sz, la, x)))
+    }
+}

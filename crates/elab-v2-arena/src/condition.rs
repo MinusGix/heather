@@ -663,6 +663,7 @@ impl Elab<'_, '_> {
     }
 
     /// Put another term for each choice by this bit, given its two arms.
+    #[allow(clippy::type_complexity)]
     fn chose(&mut self, x: E, bit: E, with: &mut dyn FnMut(&mut Self, [E; 2], bool) -> Result<E>, d: usize) -> Result<E> {
         self.replaced(x, bit, &mut |el, elim, rest| {
             let App(f, second) = el.a.get(elim) else { return Err("expected a choice".into()) };

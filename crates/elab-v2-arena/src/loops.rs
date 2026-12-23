@@ -180,7 +180,7 @@ impl Elab<'_, '_> {
 
     /// A function on the state and its type. `by` binders are between the
     /// state's own type and here.
-    fn from_state(&mut self, state: &State, by: usize, (x, ty): Typed) -> Result<Typed> {
+    fn over_state(&mut self, state: &State, by: usize, (x, ty): Typed) -> Result<Typed> {
         let (x, ty) = (self.on_state(state, x)?, self.on_state(state, ty)?);
         let dom = self.a.shift(state.ty, by as u32)?;
         Ok((self.a.put(Lam(dom, x))?, self.pi(dom, ty)?))
@@ -508,22 +508,22 @@ impl Elab<'_, '_> {
             Head::While(..) => {
                 let less = (self.a.put(Lam(claim.0, less))?, self.pi(claim.0, goal)?);
                 for part in [(m, E::NAT), (claim.0, sort), decision, (whole, out), less, (here, result)] {
-                    parts.push(self.from_state(&state, 0, part)?);
+                    parts.push(self.over_state(&state, 0, part)?);
                 }
                 ("Loop::repeat", ["Loop::repeat_unfold", "Loop::repeat_next"])
             }
             Head::Count(_, n) => {
-                let (f, ty) = self.from_state(&state, lead, (whole, out))?;
+                let (f, ty) = self.over_state(&state, lead, (whole, out))?;
                 parts.extend([(n, E::NAT), (self.a.put(Lam(E::NAT, f))?, self.pi(E::NAT, ty)?)]);
                 ("Loop::count", ["Loop::count_unfold", "Loop::count_next"])
             }
             Head::CountBy(_, n, by) => {
-                let (f, ty) = self.from_state(&state, lead, (whole, out))?;
+                let (f, ty) = self.over_state(&state, lead, (whole, out))?;
                 parts.extend([by, n, (self.a.put(Lam(n.1, f))?, self.pi(n.1, ty)?)]);
                 ("Loop::count_by", ["Loop::count_by_unfold", "Loop::count_by_next"])
             }
             Head::Each(_, item, _) => {
-                let (f, ty) = self.from_state(&state, lead, (whole, out))?;
+                let (f, ty) = self.over_state(&state, lead, (whole, out))?;
                 // The body can't see the rest of the list.
                 let (f, ty) = (self.a.sub(f, E::NAT)?, self.a.sub(ty, E::NAT)?);
                 parts.push((self.a.put(Lam(item, f))?, self.pi(item, ty)?));

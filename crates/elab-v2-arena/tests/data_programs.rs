@@ -296,6 +296,22 @@ fn the_expected_type_picks_the_constructor() {
     refuse("inductive Size { b8, b16 } inductive Wide { b16, b32 } fn f -> Size { b32 }", "type mismatch");
 }
 
+/// `Refl()` could match the two sides by taking `v` and `w` to be the same. The
+/// goal says that they differ, however deep the proof is.
+#[test]
+fn reflexivity_waits_for_the_goal() {
+    let source = "
+        struct V { a: Nat -> Nat, b: Nat, c: Nat }
+        struct H(v: V, w: V) { x: (r: Nat) -> Id(Nat, v.a(r), w.a(r)), z: Id(Nat, v.c, w.c) }
+        struct Both<P, Q> { left: P, right: Q }
+        fn set(v: V) -> V { v with { b = Succ(v.b) } }
+        fn under_a_binder(v: V) -> H(v, set(v)) { H(x = |_| Refl(), z = Refl()) }
+        fn inside_another(v: V) -> Both<H(v, set(v)), Id(Nat, v.c, (set(v)).c)> { Both(left = H(x = |_| Refl(), z = Refl()), right = Refl()) }
+    ";
+    accept(source);
+    refuse(&source.replace("b = Succ(v.b)", "c = Succ(v.c)"), "K1 rejected declaration");
+}
+
 #[test]
 fn arguments_wait_for_the_type_they_need() {
     // `_` in the inner call is only known from the result type.

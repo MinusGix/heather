@@ -1,4 +1,5 @@
-// Everything here: the translated model, two examples, and recorded comparisons
+// Everything here: the translated model, what one thread sees of it with programs
+// proved on it, two examples, and recorded comparisons
 // with Rattle's Lean model and with real processors.
 import x86::Chip::Claim;
 import x86::Examples::Add;
@@ -12,4 +13,7 @@ import x86::Tests::Recorded;
 import x86::Tests::Run;
 import x86::Tests::Step;
 import x86::Theory::Theorems;
+import x86::Thread::Programs::Machine;
+import x86::Thread::Programs::Wrong;
+import x86::Thread::Touches;
 import x86::Virt::Vmx::Start;

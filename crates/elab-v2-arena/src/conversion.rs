@@ -135,7 +135,7 @@ impl Arena {
                 }
                 Global(id, ls) => {
                     // Known numbers go straight to the kernel's arithmetic.
-                    if !asked && !args.is_empty() && module.db.borrow().shortcut(id) {
+                    if !asked && !args.is_empty() && module.db.borrow().counts(id) {
                         asked = true;
                         if let Some(x) = self.ask_head(module, original)? { return Ok(x); }
                     }

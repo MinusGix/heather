@@ -636,8 +636,8 @@ impl Reader<'_, '_, '_> {
 
     fn needs_after(&mut self, from: usize, by: usize) -> Result<Local> {
         let mut out = self.t.put(N::Unit(0))?;
-        for id in self.called[from..].to_vec().into_iter().rev() {
-            let one = self.need(id, by)?;
+        for i in (from..self.called.len()).rev() {
+            let one = self.need(self.called[i], by)?;
             out = self.t.call("Pair", &[one, out])?;
         }
         Ok(out)
