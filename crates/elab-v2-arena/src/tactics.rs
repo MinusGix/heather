@@ -605,7 +605,8 @@ impl Elab<'_, '_> {
                     left_distrib: left_distrib.clone(),
                 };
                 if self.rat_goal(&goal) {
-                    simp.rat_ring(&goal, self.rat_ids()?, &laws)
+                    let (raw, path) = self.state().omega.as_ref().ok_or_else(||err("missing Nat arithmetic"))?.product();
+                    simp.rat_ring(&goal, self.rat_ids()?, &laws, Some((raw, path)))
                 } else {
                     simp.nat_ring(&goal,&laws)
                 }.map_err(ProofError::from)

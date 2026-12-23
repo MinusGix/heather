@@ -1137,6 +1137,8 @@ fn imported_numeric_carriers() {
     let run = || std_project(&cache, "proof", "import std::num::rat;
         theorem signed(x,y,z: Int, h: iLe(x,y), k: iLe(y,z)): iLe(x,z) { by omega() }
         theorem linear(x: Int): iLe(x,x) { by linarith() }
+        theorem products(n, k: Nat): rSame(MkRat(OfNat(n * k), k), MkRat(OfNat(k * (2 * n)), 2 * k + 1)) { by ring }
+        theorem below(x: Nat): rSame(MkRat(NegSucc(x), 0), MkRat(NegSucc(x + x + 1), 1)) { by ring }
         theorem fractions(x: Nat): rSame(MkRat(OfNat(x),0), MkRat(OfNat(x+x),1)) { by ring() }");
     run().verify_project_k1(10_000_000).unwrap();
     checked(&run(), &[]);

@@ -25,7 +25,11 @@ impl Simp<'_> {
     /// Compare like-signed fractions, including polynomial numerators and
     /// denominator indices. K1 must convert the lifted path to the exact
     /// original rSame target, including both denominator successors.
-    pub fn rat_ring(&self, goal: &Expr, ids: RatIds, laws: &NatLemmas) -> Result<Expr> {
+    ///
+    /// The target computes to an equality of products. If the `mul` of `laws`
+    /// doesn't compute, `computing` is the multiplication that does and a
+    /// proof that it equals `mul` as a function.
+    pub fn rat_ring(&self, goal: &Expr, ids: RatIds, laws: &NatLemmas, computing: Option<(u32, &Expr)>) -> Result<Expr> {
         let [x, y] = args(goal, ids.same)?;
         let [a, b] = args(&x, ids.mk_rat)?;
         let [c, d] = args(&y, ids.mk_rat)?;
@@ -37,11 +41,27 @@ impl Simp<'_> {
                 let [c] = args(&c, ids.neg_succ)?;
                 (Succ(a).expr(), Succ(c).expr(), ids.neg_of_nat)
             };
+        let sides = [[left, Succ(d).expr()], [right, Succ(b).expr()]];
+        let products = |mul: &Expr, by: usize| -> Result<[Expr; 2]> {
+            let [[a, b], [c, d]] = &sides;
+            let product = |x: &Expr, y: &Expr| Ok(mul.apps([lift(x, by)?, lift(y, by)?]));
+            Ok([product(a, b)?, product(c, d)?])
+        };
+        let cross = |[lhs, rhs]: [Expr; 2]| Id(Nat.expr(), lhs, rhs).expr();
         let mul = Const(laws.mul, vec![]).expr();
-        let lhs = mul.apps([left, Succ(d).expr()]);
-        let rhs = mul.apps([right, Succ(b).expr()]);
-        let cross = Id(Nat.expr(), lhs.clone(), rhs.clone()).expr();
-        let path = self.nat_ring_candidate(&cross, laws)?;
+        let mut path = self.nat_ring_candidate(&cross(products(&mul, 0)?), laws)?;
+        let mut sides = products(&mul, 0)?;
+        if let Some((raw, same)) = computing {
+            // Carry `lhs = rhs` from `mul` back to `raw`.
+            let raw = Const(raw, vec![]).expr();
+            let binary = Pi(Nat.expr(), Pi(Nat.expr(), Nat.expr()).expr()).expr();
+            sides = products(&raw, 0)?;
+            let back = Pi(cross(products(&Var(1).expr(), 2)?), cross(products(&raw, 3)?)).expr();
+            let motive = Lam(binary.clone(), Lam(Id(binary, raw.clone(), Var(0).expr()).expr(), back).expr()).expr();
+            let stay = Lam(cross(sides.clone()), Var(0).expr()).expr();
+            path = J(motive, stay, same.clone()).expr().app(path);
+        }
+        let [lhs, rhs] = sides;
         let proof = cong(
             Nat.expr(),
             Const(ids.int, vec![]).expr(),
