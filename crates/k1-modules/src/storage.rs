@@ -35,6 +35,8 @@ pub struct Segment {
     pub(super) dependencies: Vec<String>,
     imports: Vec<String>,
     pub(super) slots: Vec<Symbol>,
+    /// What arithmetic its imports install. See `imports` in `lib.rs`.
+    pub(super) phase: u8,
     pub(super) hidden: BTreeSet<Symbol>,
     pub(super) scope: Option<BTreeSet<Symbol>>,
     rows: Vec<Signature>,
@@ -48,10 +50,6 @@ pub struct Segment {
 impl Segment {
     pub(super) fn rows_opaque(&self) -> bool {
         self.rows.iter().any(|row| row.module_opaque)
-    }
-    pub(super) fn arithmetic_phase(&self) -> u8 {
-        self.slots[..self.slots.len() - self.rows.len()].iter()
-            .map(|s| phase_of(&s.name)).max().unwrap_or(0)
     }
     pub(super) fn local_symbol(&self, i: usize) -> &Symbol {
         &self.slots[self.slots.len() - self.rows.len() + i]
@@ -574,8 +572,9 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
                     .is_some_and(|sym| sym.name == generated && sym.module == name))
             { return Err(invalid("stale derivation")) }
         }
+        let phase = slots[..slots.len() - rows.len()].iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
         Ok((Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone(),
-            imports: unit.imports.clone(), hidden: BTreeSet::new(), scope: None, slots, rows, blocks, interface: exported.finish(), signatures,
+            imports: unit.imports.clone(), hidden: BTreeSet::new(), scope: None, slots, phase, rows, blocks, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout))
     };
     let translated = match File::open(&path).and_then(open) {

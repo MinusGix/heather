@@ -5,7 +5,7 @@
 //! Ambiguous names are errors.
 //! Cache integrity assumes local writers: checksums detect damage, not forgery.
 use heather_trace as trace;
-use heather_k1::hash::HashMap;
+use heather_k1::hash::{HashMap, HashSet};
 use heather_elab_v2_arena::{Access, BlockForm, Form, Module, Lends, derive_wire};
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
@@ -495,7 +495,7 @@ struct Import<'a> {
 // supplies arithmetic until omega takes precedence. Replay sibling prefixes
 // in that same environment, preserving dependency order within each phase.
 fn imports<'a>(unit: &'a Unit<'a>, segment: &'a Segment, plan: &mut Vec<Import<'a>>) {
-    let mut phase = segment.arithmetic_phase();
+    let mut phase = segment.phase;
     let mut row = 0;
     let mut first = 0;
     let mut start = 0;
@@ -768,7 +768,7 @@ fn canonical_hash(slots: &[Symbol],
 
 /// Part of every key in the cache. It changes when the elaborator may
 /// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules10/elab40";
+const KEY: &[u8] = b"K1DB/modules10/elab41";
 
 /// The files of a project. Each is parsed when it is first needed.
 struct Project<'a>(BTreeMap<String, File<'a>>);
@@ -828,11 +828,11 @@ fn visibility(unit: &Unit<'_>, done: &impl Finished, slots: &[Symbol])
 {
     let facade = unit.filters.iter().any(|f| f.export);
     let source = |s: &&Symbol| !s.name.starts_with(['#', '$']);
-    let own: BTreeSet<_> = unit.rows.iter().map(|r| r.0.as_str()).collect();
+    let own: HashSet<_> = unit.rows.iter().map(|r| r.0.as_str()).collect();
     // Importing a module gives each name the meaning it has there, so its
     // own declaration also hides an import of that name from its importers.
     let shadowed = || slots.iter().filter(source).filter(|s| own.contains(s.name.as_str())).cloned();
-    let mut names = BTreeSet::new();
+    let mut names = HashSet::default();
     if !facade && unit.filters.iter().all(|f| f.selection.is_none())
         && unit.imports.iter().all(|dep| done[dep.as_str()].hidden.is_empty() && done[dep.as_str()].scope.is_none())
         && slots.iter().filter(source).all(|s| names.insert(s.name.as_str()))
