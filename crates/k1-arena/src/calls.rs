@@ -65,8 +65,11 @@ impl Checker<'_> {
         if self.vm.abandoned.contains(&keys) { return Ok(false); }
         // An attempt within an attempt shares its limits, and running out
         // ends both. Otherwise nested calls could each use up a full share.
+        let noted = self.noted();
         if self.trying {
-            return self.same_spines(p, q);
+            let answer = self.same_spines(p, q);
+            if !matches!(answer, Ok(true)) { self.forget_noted(noted) }
+            return answer;
         }
         let limit = (self.f.remaining() / 8).min(TRIAL);
         let portion = self.f.portion(limit);
@@ -75,6 +78,7 @@ impl Checker<'_> {
         self.trying = true;
         let answer = self.same_spines(p, q);
         self.trying = false;
+        if !matches!(answer, Ok(true)) { self.forget_noted(noted) }
         whole.charge((limit - self.f.remaining()) as usize)?;
         if let Some(count) = &mut self.count { count.settle(self.f.remaining()); count.refill(whole.remaining()); }
         self.f = whole;

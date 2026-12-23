@@ -120,7 +120,10 @@ impl Elab<'_, '_> {
     /// proof of the new one, and proves the old one by that. With a proof of the
     /// old one it proves the new one.
     fn restated(&mut self, first: &Node<Arg>, start: Local, given: Option<Local>, d: usize) -> Result<(Local, Local, Local)> {
-        self.fill_for_tactic(&[start])?;
+        self.with_filled(&[start], |el| el.restated_now(first, start, given, d))
+    }
+
+    fn restated_now(&mut self, first: &Node<Arg>, start: Local, given: Option<Local>, d: usize) -> Result<(Local, Local, Local)> {
         self.resolve_known()?;
         let start = self.a.zonk(start)?;
         let start = self.a.beta(start)?;
