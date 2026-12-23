@@ -14,7 +14,35 @@ import self::graph;
 import self::find;
 
 namespace Native {
+    fn one_of<A>(first: Bool, a, b: A) → A {
+        match first {
+            true => a,
+            false => b
+        }
+    }
+
+    theorem one_of_is<A>(P: A → Sort, first: Bool, a, b: A, i: P(a), j: P(b)): P(one_of(first, a, b)) {
+        match first {
+            true => i,
+            false => j
+        }
+    }
+
     // ## Adding an operation
+    // Operations on buffers happen where the program has them, so their results aren't
+    // computed again somewhere else.
+    fn in_order(o: Op) → Bool {
+        match o {
+            data(_, _) => true,
+            load(_) => true,
+            store(_) => true,
+            size(_) => true,
+            _ => false
+        }
+    }
+
+    fn cheap_form(f: Node) → Option<Node> { one_of(in_order(f.op), None, Some(f)) }
+
     namespace Graph {
         fn cost(p: Property, G: Graph(p), n: Nat) → Nat {
             match Table::get(G.classes, n) {
@@ -45,7 +73,7 @@ namespace Native {
         // A new class, for the operation `o` on these classes. It gets the next number.
         fn enter(p: Property, G: Graph(p), price: Op → Nat, o: Op, ns: List<Nat>, known: p.About(gives(o))) → Graph(p) {
             let f = Node::mk(o, ns);
-            used_by(p, G.classes.size, ns)(noted(p, push(p, G, Class::mk(gives(o), known, [f], Some(f), price(o) + costs(p, G, ns), Nil, None, None)), G.classes.size, f))
+            used_by(p, G.classes.size, ns)(noted(p, push(p, G, Class::mk(gives(o), known, [f], cheap_form(f), price(o) + costs(p, G, ns), Nil, None, None)), G.classes.size, f))
         }
 
         // A new class of which only this is known.
@@ -64,7 +92,7 @@ namespace Native {
     theorem enter_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), price: Op → Nat, o: Op, ns: List<Nat>, known: p.About(gives(o)), vs: Vals(takes(o)), a: HeldAll(g, takes(o))(ns, vs), fine: Fine(o)(vs), is: p.Is(gives(o), known, compute(o)(vs))): Holds(p, Table::push(g, Value::mk(gives(o), compute(o)(vs))), vals, Graph::enter(p, G, price, o, ns, known)) {
         let w = Value::mk(gives(o), compute(o)(vs));
         let i: NodeIs(Table::push(g, w), Node::mk(o, ns), w) = NodeIs::mk(vs, all_grows(g, _, grows_push(g, w), takes(o))(ns, vs, a), fine, Refl());
-        used_by_holds(p, _, vals, G.classes.size, ns)(_, shelf_holds(p, _, vals, _, push_holds(p, g, vals, G, h, _, w, ClassIs::mk(compute(o)(vs), get_next(g, w), is, (i, ()), i, (), ())), _))
+        used_by_holds(p, _, vals, G.classes.size, ns)(_, shelf_holds(p, _, vals, _, push_holds(p, g, vals, G, h, _, w, ClassIs::mk(compute(o)(vs), get_next(g, w), is, (i, ()), one_of_is(|f: Option<Node>| MaybeIs(Table::push(g, w), f, w), in_order(o), None, Some(Node::mk(o, ns)), (), i), (), ())), _))
     }
 
     theorem fresh_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), t: Ty, known: p.About(t), held: Option<Nat>, v: Val(t), is: p.Is(t, known, v), at_: At(vals, held, Value::mk(t, v))): Holds(p, Table::push(g, Value::mk(t, v)), vals, Graph::fresh(p, G, t, known, held)) { push_holds(p, g, vals, G, h, _, Value::mk(t, v), ClassIs::mk(v, get_next(g, Value::mk(t, v)), is, (), (), (), at_)) }
@@ -91,13 +119,6 @@ namespace Native {
     struct Cheap {
         form: Option<Node>,
         cost: Nat
-    }
-
-    fn one_of<A>(first: Bool, a, b: A) → A {
-        match first {
-            true => a,
-            false => b
-        }
     }
 
     fn cheaper(a, b: Cheap) → Cheap {
@@ -146,13 +167,6 @@ namespace Native {
         match es {
             Nil => |_, b| b,
             Cons(_, _) with (ih) => |a, b| (a.fst, ih(a.snd, b))
-        }
-    }
-
-    theorem one_of_is<A>(P: A → Sort, first: Bool, a, b: A, i: P(a), j: P(b)): P(one_of(first, a, b)) {
-        match first {
-            true => i,
-            false => j
         }
     }
 
@@ -240,25 +254,12 @@ namespace Native {
         // Class `n` is computed like this too, for nothing.
         fn write(p: Property, G: Graph(p), n: Nat, f: Node) → Graph(p) { noted(p, edit(p, G, n, with_literal(p, f)), n, f) }
 
-        fn settled(p: Property, G: Graph(p), n: Nat, f: Option<Node>) → Graph(p) {
-            match f {
-                None => G,
-                Some(f) => match find(p, G, f.op, f.args) {
-                    None => write(p, G, n, f),
-                    Some(m) => join(p, G, m, n)
-                }
-            }
-        }
-
         fn worked_out(p: Property, c: Option<Class(p)>) → Option<Node> {
             match c {
                 None => None,
                 Some(c) => written(c.ty, p.only(c.ty, c.known))
             }
         }
-
-        // If only one value is left for this class, it is a constant.
-        fn settle(p: Property, G: Graph(p), n: Nat) → Graph(p) { settled(p, G, n, worked_out(p, Table::get(G.classes, n))) }
     }
 
     theorem write_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, f: Node, w: Value, x: Table::get(g, n) == Some(w), i: NodeIs(g, f, w)): Holds(p, g, vals, Graph::write(p, G, n, f)) {
@@ -266,24 +267,6 @@ namespace Native {
             let i = carry(NodeIs(g, f), w, _, Option::some_inj(_, _, chain(flip(x), j.here)), i);
             ClassIs::mk(j.v, j.here, j.known, (i, j.forms), i, j.head, j.held)
         }), _)
-    }
-
-    theorem settled_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, w: Value, x: Table::get(g, n) == Some(w), f: Option<Node>): MaybeIs(g, f, w) → Holds(p, g, vals, Graph::settled(p, G, n, f)) {
-        match f {
-            None => |_| h,
-            Some(f) => |i| {
-                let go: (o: Option<Nat>) → Graph::find(p, G, f.op, f.args) == o → Holds(p, g, vals, match o {
-                    None => Graph::write(p, G, n, f),
-                    Some(m) => Graph::join(p, G, m, n)
-                }) = |o| match o {
-                    None => |_| write_holds(p, g, vals, G, h, n, f, w, x, i),
-                    Some(m) => |q| match find_is(p, g, vals, G, h, f.op, f.args, m, q) {
-                        ⟨u, (y, j)⟩ => join_holds(p, g, vals, G, h, m, n, w, chain(y, mapped(Some::<Value>, node_once(g, f, u, w, j, i))), x)
-                    }
-                };
-                go(_, Refl())
-            }
-        }
     }
 
     theorem worked_out_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, w: Value, x: Table::get(g, n) == Some(w), o: Option<Class(p)>): Table::get(G.classes, n) == o → MaybeIs(g, Graph::worked_out(p, o), w) {
@@ -295,6 +278,4 @@ namespace Native {
             }
         }
     }
-
-    theorem settle_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), n: Nat, w: Value, x: Table::get(g, n) == Some(w)): Holds(p, g, vals, Graph::settle(p, G, n)) { settled_holds(p, g, vals, G, h, n, w, x, _)(worked_out_is(p, g, vals, G, h, n, w, x, _)(Refl())) }
 }
