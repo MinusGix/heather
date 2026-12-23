@@ -37,7 +37,7 @@ impl Replay {
             Err(Error::Depth)
                 if matches!(
                     (name, self.env.len()),
-                    ("std::text::char", 871) | ("k1::syntax::parser", 2456)
+                    ("std::text::char", 891) | ("k1::syntax::parser", 2468)
                 ) =>
             {
                 // Subsequent global indices require this declaration.

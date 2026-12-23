@@ -32,6 +32,8 @@ pub mod live;
 mod names;
 use names::Names;
 mod ring;
+mod ideal;
+pub use ideal::{combination, Poly};
 mod rat;
 pub use rat::RatIds;
 mod rw;

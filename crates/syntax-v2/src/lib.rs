@@ -3,9 +3,11 @@
 
 mod hash;
 mod fmt;
+mod wrap;
 mod lex;
 mod parser;
-pub use fmt::{format_ast, format_source};
+mod section;
+pub use fmt::{format_ast, format_source, format_width};
 pub use lex::{Token, Kind, lex};
 pub use parser::{parse_decl, parse_file};
 
@@ -270,7 +272,12 @@ pub enum Unary { Neg, Not, Explicit }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Binary {
-    Arrow, Iff, Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Rem, Then, Compose,
+    Arrow, Iff,
+    /// `P ∨ Q` and `P ∧ Q`, of propositions.
+    Disj, Conj,
+    /// `a || b` and `a && b`, of values.
+    Or, And,
+    Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Rem, Then, Compose,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

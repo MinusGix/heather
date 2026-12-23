@@ -186,6 +186,11 @@ impl<'a> Index<'a> {
             })).ok_or_else(|| invalid("unknown designation class"))
     }
 
+    /// The classes that say what the operators among these tokens mean.
+    fn operator_classes<'t>(&self, tokens: impl Iterator<Item = &'t str>, view: &RegistryView) -> Result<BTreeSet<usize>> {
+        tokens.flat_map(Module::declared_rows).flat_map(|op| view.designations(op)).map(|row| self.class_of(row)).collect()
+    }
+
     pub(super) fn compile(&self, name: &str, unit: &Unit<'_>) -> Result<(Compiled, Module)> {
         let Found { value, module, touched, restarts } = self.within(name, unit, |m, load| compile_local(unit, unit.ast(), m, load))?;
         Ok((Compiled { touched: Some(touched), restarts, ..value }, module))
@@ -206,8 +211,9 @@ impl<'a> Index<'a> {
         }
         let uses = |name| ast.symbols.contains(&name);
         if uses("read") { for name in Module::read_names() { seed(&name) } }
+        if uses("ring") { for name in Module::ring_names() { seed(&name) } }
         let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &unit.source[t.span]).collect();
-        for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord")] {
+        for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
             if tokens.contains(op) { seed(class); }
         }
         // The lexer leaves the two halves of a shift apart.
@@ -215,6 +221,7 @@ impl<'a> Index<'a> {
         let links = tokens.iter().copied().chain(shifts).flat_map(|op| view.designations(op))
             .map(|row| Ok((row, self.class_of(row)?))).collect::<Result<Vec<_>>>()?;
         wanted.extend(links.iter().map(|l| l.1));
+        wanted.extend(self.operator_classes(tokens.iter().copied(), view)?);
         let tactics = Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX });
         let mut registered = RegistryDelta::default();
         registered.entries.extend(ast.symbols.iter().filter_map(|name| self.tactics.get(name)).flatten().copied().cloned());
@@ -311,7 +318,9 @@ impl<'a> Index<'a> {
                     let owner = &self.deps[self.rows[id as usize].part];
                     access(open, owner.segment.private.contains(&s.name))
                 };
+                m.scope_operators(|id| seg.slots.contains(&self.slots[id as usize]));
                 m.import_source(slot, &seg.name, scope, ast, |d| batch.push(d)).map_err(|e| inside(&seg.name, rejected(e)))?;
+                m.scope_operators(|_| true);
                 compare(seg, &locals, self.slots, exported(m, i, &batch)?, link)
             }
         }
@@ -330,6 +339,14 @@ impl Loaded<'_, '_> {
             new.push(i);
             let r = index.rows[i];
             if index.slots[i].name.starts_with('#') { pending.extend(&index.helpers); continue }
+            let dep = &index.deps[r.part];
+            if i == r.first && !dep.unit.forms.contains_key(&r.root) {
+                // This is elaborated again, so its operators need their meaning.
+                let source = dep.unit.ast();
+                let span = source[leaf(&source, source.roots[r.root]).1].span;
+                let tokens = source.tokens.iter().filter(|t| span.start <= t.span.start && t.span.end <= span.end);
+                pending.extend(index.operator_classes(tokens.map(|t| &dep.unit.source[t.span]), &dep.segment.registry_view)?);
+            }
             if i == r.first { pending.extend(r.first + 1..r.first + r.width); } else { pending.push(r.first); }
             let seg = index.deps[r.part].segment;
             // A block mentions everything that its generated rows do.

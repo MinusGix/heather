@@ -1,0 +1,139 @@
+# Making Heather code read well again
+
+The library used to look better than it does. The move to K1 left behind most
+of the notation, `calc`, `≈`, method calls and class bounds that made it
+readable. This page lists every piece to bring back or improve, and where each
+one stands. The rules for code people write now are in
+[the style guide](../style-guide.md) and
+[definitions, data and proofs](program-and-proof-style.md).
+
+`scripts/surface` counts the old and new spellings in the library, so progress
+is a number. The library before the move is at the tag
+`legacy-final-2026-12`.
+
+**A missing language feature is work to do. It is never a reason to write
+around it, and never a reason to keep a worse spelling.**
+
+## Where we are going
+
+The same theorem, from `lib/std/analysis/calculus/derivative.hthr`. Today:
+
+```
+theorem DerivOn::sub<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, f, g, p, q: A → A, hf: DerivOn(o, lt, le, d, f, p), hg: DerivOn(o, lt, le, d, g, q)): DerivOn(o, lt, le, d, |x: A| Ring::sub(o, f(x), g(x)), |x: A| Ring::sub(o, p(x), q(x))) { DerivOn::add(o, eq, lt, le, k, d, f, |x: A| o.inv(g(x)), p, |x: A| o.inv(q(x)), hf, DerivOn::neg(o, eq, lt, le, k, d, g, q, hg)) }
+```
+
+What it should be:
+
+```
+theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Deriv(d, λ x => f(x) - g(x), λ x => p(x) - q(x)) {
+    hf.add(hg.neg())
+}
+```
+
+## Decided
+
+| Question | Answer |
+|---|---|
+| Lambdas | `λ x => e` only. `\|x\| e` and `fun x => e` go. |
+| Theorems | `theorem t(…): P { proof }` only. `= proof;` goes. |
+| Equality in a statement | `a = b`. `a == b` is then only the test that gives a `Bool`. |
+| `let` and `have` | `:=` only. |
+| Assigning in a loop | `:=` too. |
+| Propositions | `∧ ∨ ¬ ↔ ∃`. `&& \|\| !` are for `Bool`. |
+| Long signatures | `{` on its own line when the signature is broken over lines. A signature on one line keeps `{` at its end. |
+| Line width | No limit. A very long line is a sign that something makes us write it, and that is what to fix. The formatter keeps the author's line breaks. |
+| Blank lines | The formatter keeps one where the author left one. |
+| Trailing commas | Present when there is one item per line, and absent otherwise. |
+| Constructors | `SquashOut::mk(x)` or `SquashOut { out: x }`, not `MkSquashOut(x)`. |
+| Names | `Trunc::exit`, not `Trunc_exit`. What belongs to a type or a construction is in its namespace. |
+
+The notes from July that give `let x = …` are out of date.
+
+## The pieces
+
+Each row is one of: **done**, **building**, **next**, **open** (agreed, not
+started) or **discuss**.
+
+### Operators and notation
+
+| Piece | State | Issue |
+|---|---|---|
+| `+ - * < <= ≈`, prefix `-`, `0` and `1` for any class that declares them | done | [[operators-for-any-class]] |
+| Operators declared with the class: `add as +: K → K → K` | done | [[operators-for-any-class]] |
+| `P ∧ Q`, `P ∨ Q` and `P ↔ Q` as propositions | done | [[proposition-operators]] |
+| `P ↔ Q` and `Iff<P, Q>` are one type, with `.mp` and `.mpr` | done | [[proposition-operators]] |
+| The library's own classes declare their operators, and no class names are built into the elaborator | with the pilot | [[operators-for-any-class]] |
+| `[a] ++ xs` | open | [[list-literal-left-of-append]] |
+| `⟨a, b⟩` for a witness or a conjunction, as a value and as a pattern | done | [[k1-anonymous-constructor-literals]] |
+| `x ^ n`, `∑ i < n, f(i)`, `x / 2`, `2` and `\|x\|` for any class | open | [[k1-math-notation]] |
+| `(a, b)` for `Pair<A, B>` | open | [[k1-anonymous-constructor-literals]] |
+| `∃ x, P(x)` without writing the type | open | [[proposition-operators]] |
+
+### Proofs
+
+| Piece | State | Issue |
+|---|---|---|
+| `calc` with a tactic as a step, over any relation, mixing `=`, `≈`, `<=` and `<` | done | [[k1-calc-step-tactics]] |
+| `ring` over `≈`, for any class with the laws, using equations | done | [[ring-for-any-class]] |
+| `apply f; give a; b`, in proofs and programs | done, and hardly used | [[k1-open-goals]] |
+| Named goals filled later, and tactics over every goal | open, lost in the move to K1 | [[k1-open-goals]] |
+| A tactic for bounds: `\|x\| <= a` and `\|y\| <= b` give `\|x * y\| <= a * b` | open | [[k1-math-notation]] |
+| `linarith` for any ordered field | open | [[ring-for-any-class]] |
+| `rw` in goals that are not equations, and along `≈` | open | [[rewrite-on-any-goal]] |
+| Goals print in the spelling we write | after the formatter pass | [[one-spelling-pass]] |
+
+### Classes and arguments
+
+| Piece | State | Issue |
+|---|---|---|
+| One hierarchy from `Add` and `Setoid` to `OrderedField`, with the operations in the class. `RingOps` and `RealField` go | proposed, see [the design](algebra-hierarchy-design.md) | [[one-algebra-hierarchy]] |
+| Two parents share what they have in common, and a class's laws can use its own operators | next, the hierarchy needs it | [[classes-share-parents]] |
+| A class bound no longer copies the whole file | next, being looked at with the import work | [[class-bounds-copy-the-file]] |
+| Library theorems over a class bound | the pilot is written over `RealField`, ten files to go | [[class-bounds-in-the-library]] |
+| `section<K: OrderedField> { … }` shares parameters | next | [[k1-section-parameters]] |
+| Method calls on a hypothesis: `hf.add(hg)` where `hf: Deriv(…)` | open | [[method-calls-on-propositions]] |
+| Structs for arguments that travel together | discuss, with examples | [[structs-for-repeated-arguments]] |
+
+### Names
+
+| Piece | State | Issue |
+|---|---|---|
+| `Thing::mk(…)` and `Thing { … }` in place of `MkThing(…)` | open, both already work | [[constructors-without-mk]] |
+| Names that should be in a namespace | open, needs reading | [[names-into-namespaces]] |
+| `camelCase` names | discuss | [[names-into-namespaces]] |
+
+### Formatter and tools
+
+| Piece | State | Issue |
+|---|---|---|
+| One spelling: `λ`, `∧`, `∃`, `:=`, `=`, `{ proof }` | after the pilot | [[one-spelling-pass]] |
+| Keep the author's line breaks and blank lines, and place `{` | done | [[formatter-keeps-line-breaks]] |
+| Trailing commas when there is one item per line | open | [[formatter-keeps-line-breaks]] |
+| A page for browsing the library and marking what is wrong: `scripts/library serve` | done | [[library-browser]] |
+| Examples and code in docs checked by the formatter | open | [[one-spelling-pass]] |
+| Comments that say what a file is for | discuss | [[stdlib-doc-comment-audit]] |
+
+## Order
+
+1. Operators for any class, `≈`, and `∧ ∨ ↔`.
+2. `calc` (done).
+3. The pilot: `lib/std/analysis/calculus/derivative.hthr` over one class. Minus
+   likes the result, but not the class under it. So next: shared parents and
+   sections, then the hierarchy, then `field.hthr` again on top of it, with
+   bounds in a file of their own. The other ten files wait for that.
+4. The formatter pass over the library, once the pilot looks right. It touches
+   nearly every file, so it needs a moment when no other branch is open. It is
+   one commit that changes only the spelling, and every file must elaborate to
+   the same terms from an empty cache.
+
+Names can move at any time, a family at a time, with the `rename` tool.
+
+## To talk about
+
+- **Structs.** `lib/std/data/hash/swiss_table.hthr` passes `m, p, c, s, n, e` to 42
+  declarations. `lib/std/algebra/pcm.hthr` passes `same, op, valid, d` to 19.
+  Which of these are one thing with a name?
+- **Long parameter lists.** 329 of about 15,000 declarations take 12 or more.
+  `DerivOn::chain_close` takes 41. Its proof probably needs a new shape, not a
+  struct.
+- **`camelCase`.** About 450 names in `lib/std`.

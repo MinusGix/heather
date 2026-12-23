@@ -1,5 +1,6 @@
 import self::semiring;
 import std::core::logic;
+import std::core::relation::laws;
 
 // Apartness carries evidence of separation in one of two directions.
 // Weak order is characterized by refuting the opposite strict inequality.
@@ -168,6 +169,45 @@ theorem PseudoOrder::le_trans<A>(rel, lt, le: A → A → Sort, ctx: PseudoOrder
         Inr(yx) => ctx.strict.not_lt_of_le(x, y, hxy, yx),
     })
 }
+
+// What two steps of `calc` give together on an ordered carrier. That `<=`
+// and `<` join needs a located order.
+inst fn strict_same_same<A>(implicit rel, lt, le: A → A → Sort, inst d: StrictOrder<A>(rel, lt, le)) → RelTransitive<A>(rel) { MkRelTransitive(d.eqv.join) }
+
+inst fn strict_same_back<A>(implicit rel, lt, le: A → A → Sort, inst d: StrictOrder<A>(rel, lt, le)) → Symmetric<A>(rel) { MkSymmetric(d.eqv.swap) }
+
+inst fn strict_lt_lt<A>(implicit rel, lt, le: A → A → Sort, inst d: StrictOrder<A>(rel, lt, le)) → RelTransitive<A>(lt) { MkRelTransitive(d.lt_trans) }
+
+inst fn strict_same_lt<A>(implicit rel, lt, le: A → A → Sort, inst d: StrictOrder<A>(rel, lt, le)) → Trans<A>(rel, lt, lt) { MkTrans(StrictOrder::lt_of_same_l(rel, lt, le, d)) }
+
+inst fn strict_lt_same<A>(implicit rel, lt, le: A → A → Sort, inst d: StrictOrder<A>(rel, lt, le)) → Trans<A>(lt, rel, lt) { MkTrans(λ x y z h g => StrictOrder::lt_of_same_r(rel, lt, le, d, x, y, z, d.eqv.swap(y, z, g), h)) }
+
+inst fn strict_same_le<A>(implicit rel, lt, le: A → A → Sort, inst d: StrictOrder<A>(rel, lt, le)) → Trans<A>(rel, le, le) { MkTrans(StrictOrder::le_of_same_l(rel, lt, le, d)) }
+
+inst fn strict_le_same<A>(implicit rel, lt, le: A → A → Sort, inst d: StrictOrder<A>(rel, lt, le)) → Trans<A>(le, rel, le) { MkTrans(λ x y z h g => StrictOrder::le_of_same_r(rel, lt, le, d, x, y, z, d.eqv.swap(y, z, g), h)) }
+
+inst fn pseudo_le_le<A>(implicit rel, lt, le: A → A → Sort, inst d: PseudoOrder<A>(rel, lt, le)) → RelTransitive<A>(le) { MkRelTransitive(PseudoOrder::le_trans(rel, lt, le, d)) }
+
+inst fn pseudo_le_lt<A>(implicit rel, lt, le: A → A → Sort, inst d: PseudoOrder<A>(rel, lt, le)) → Trans<A>(le, lt, lt) { MkTrans(PseudoOrder::lt_of_le_of_lt(rel, lt, le, d)) }
+
+inst fn pseudo_lt_le<A>(implicit rel, lt, le: A → A → Sort, inst d: PseudoOrder<A>(rel, lt, le)) → Trans<A>(lt, le, lt) { MkTrans(PseudoOrder::lt_of_lt_of_le(rel, lt, le, d)) }
+
+// Every ordered structure leads to its order.
+inst fn pseudo_strict<A>(implicit rel, lt, le: A → A → Sort, inst d: PseudoOrder<A>(rel, lt, le)) → StrictOrder<A>(rel, lt, le) { d.strict }
+
+inst fn ordered_add_monoid_strict<A>(implicit ops: RingOps<A>, implicit rel, lt, le: A → A → Sort, inst d: OrderedAddMonoid<A>(ops, rel, lt, le)) → StrictOrder<A>(rel, lt, le) { d.strict }
+
+inst fn ordered_add_group_monoid<A>(implicit ops: RingOps<A>, implicit rel, lt, le: A → A → Sort, inst d: OrderedAddGroup<A>(ops, rel, lt, le)) → OrderedAddMonoid<A>(ops, rel, lt, le) { d.add }
+
+inst fn ordered_located_monoid_order<A>(implicit ops: RingOps<A>, implicit rel, lt, le: A → A → Sort, inst d: LocatedAddMonoid<A>(ops, rel, lt, le)) → PseudoOrder<A>(rel, lt, le) { MkPseudoOrder(d.add.strict, d.cotrans) }
+
+inst fn ordered_located_group_order<A>(implicit ops: RingOps<A>, implicit rel, lt, le: A → A → Sort, inst d: LocatedAddGroup<A>(ops, rel, lt, le)) → PseudoOrder<A>(rel, lt, le) { MkPseudoOrder(d.group.add.strict, d.cotrans) }
+
+inst fn ordered_semiring_located<A>(implicit ops: RingOps<A>, implicit rel, lt, le: A → A → Sort, inst d: OrderedSemiring<A>(ops, rel, lt, le)) → LocatedAddMonoid<A>(ops, rel, lt, le) { d.located }
+
+inst fn ordered_ring_semiring<A>(implicit ops: RingOps<A>, implicit rel, lt, le: A → A → Sort, inst d: OrderedRing<A>(ops, rel, lt, le)) → OrderedSemiring<A>(ops, rel, lt, le) { d.sem }
+
+inst fn ordered_field_ring<A>(implicit ops: RingOps<A>, implicit rel, lt, le: A → A → Sort, inst d: OrderedField<A>(ops, rel, lt, le)) → OrderedRing<A>(ops, rel, lt, le) { d.ring }
 
 theorem PseudoOrder::apart_cotrans<A>(rel, lt, le: A → A → Sort, ctx: PseudoOrder<A>(rel, lt, le), x, y, z: A, h: ApartBy(lt, x, y)): Or<ApartBy(lt, x, z), ApartBy(lt, z, y)> {
     match h {

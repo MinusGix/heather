@@ -91,8 +91,7 @@ expr ::= name | qualified::name | numeral | character | string
        | match code expr as type { code-arms }
        | j(proof, λ endpoint path => motive, case)
        | squash(expr) | squash_ind(expr, motive, case)
-       | calc { expr = expr := proof, = expr := proof, ... }
-       | calc { expr ≈ expr := proof, ≈ expr := proof, ... }
+       | calc { proposition := proof, rel expr := proof, ... }
        | refl | trivial | decide | omega | absurd(proof)
        | ?name | ?
        | code { expr } | $name | ${expr}

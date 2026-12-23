@@ -402,6 +402,147 @@ fn recursion_on_parts_of_parts() {
         "expected structural argument");
 }
 
+const LOGIC: &str = "struct And<P, Q> { left: P, right: Q } inductive Or<P, Q> { inl(p: P), inr(q: Q) }
+    struct Iff<P, Q> { mp: P -> Q, mpr: Q -> P }\n";
+
+#[test]
+fn connectives_join_propositions() {
+    accept(&format!("{LOGIC}
+        fn swap(P, Q: Sort, h: P ∧ Q) -> Q ∧ P {{ And {{ left: h.right, right: h.left }} }}
+        fn left(P, Q, R: Sort, h: P ∧ Q ∨ R) -> Or<And<P, Q>, R> {{ h }}
+        fn chain(P, Q, R: Sort, h: P ∧ Q ∧ R) -> Q {{ h.right.left }}
+        fn there(P, Q: Sort, h: P ↔ Q, p: P) -> Q {{ h.mp(p) }}
+        fn weaker(P, Q, R: Sort, h: P ∨ Q ↔ R) -> Iff<Or<P, Q>, R> {{ h }}"));
+    accept(&format!("{LOGIC}inductive Bool {{ false, true }} fn f(a, b: Bool) -> Sort {{ a = b ∧ b = a }}"));
+    refuse(&format!("{LOGIC}inductive Bool {{ false, true }} fn f(a, b: Bool) -> Sort {{ a ∧ b }}"), "joins propositions");
+    refuse("fn f(P, Q: Sort) -> Sort { P ∧ Q }", "needs `And`");
+}
+
+const FIELD: &str = "class Field<K> { zero as 0: K, one as 1: K, neg as -: K -> K, add as +: K -> K -> K, mul as *: K -> K -> K,
+    same as ≈: K -> K -> Sort, lt as <: K -> K -> Sort, le as <=: K -> K -> Sort, refl: (x: K) -> same(x, x) }\n";
+
+#[test]
+fn a_class_gives_operators_a_meaning() {
+    accept(&format!("{FIELD}
+        theorem a<K: Field>(x, y: K): x + y ≈ K.add(x, y) {{ K.refl(x + y) }}
+        theorem b<K: Field>(x, y: K, h: 0 < x): K.lt(K.zero, x) {{ h }}
+        theorem c<K: Field>(x, y: K, h: y > x): x < y {{ h }}
+        theorem d<K: Field>(x, y: K): x - y ≈ x + -y {{ K.refl(_) }}
+        theorem e<K: Field>(x: K, h: 1 <= x * x): K.le(K.one, K.mul(x, x)) {{ h }}
+        theorem f<K: Field>(f, g: K -> K, x: K): (λ (y: K) => f(y) + g(y))(x) ≈ f(x) + g(x) {{ K.refl(_) }}"));
+    // Two classes can share an operator, and the innermost one in scope wins.
+    accept(&format!("{FIELD}class Join<J> {{ join as +: J -> J -> J }}
+        fn a<K: Field, J: Join>(x: K, s: J) -> J {{ let y := x + x; s + s }}
+        theorem b<K: Field>(j: Join<K>, x: K): (x + x) == j.join(x, x) {{ Refl() }}"));
+    // A class passes its operators on to those that extend it.
+    accept(&format!("{FIELD}class Ring<K> extends Field<K> {{ two: K }}
+        theorem a<K: Ring>(x: K): (x + K.two) == K.add(x, K.two) {{ Refl() }}"));
+}
+
+#[test]
+fn an_instance_gives_operators_a_meaning() {
+    let bit = "inductive Bit { off, on } fn xor(a, b: Bit) -> Bit { match a { off => b, on => match b { off => on, on => off } } }
+        class Sum<K> { zero as 0: K, add as +: K -> K -> K } instance Sum<Bit> { zero := off, add := xor }\n";
+    accept(&format!("{bit}theorem a(x: Bit): (0 + x) == xor(off, x) {{ Refl() }} theorem b: (on + on) == off {{ Refl() }}"));
+    let other = "class Meet<K> { meet as +: K -> K -> K }";
+    accept(&format!("{bit}{other} instance Meet<Bit> {{ meet := xor }} fn a(x: Bit) -> Bit {{ x + x }}"));
+    refuse(&format!("{bit}{other} instance Meet<Bit> {{ meet := λ x y => x }} fn a(x: Bit) -> Bit {{ x + x }}"), "`+` has two meanings here");
+    refuse(&format!("{bit}inductive Other {{ o }} fn a(x: Other) -> Other {{ x + x }}"), "no class gives `+` a meaning for `Other`");
+    refuse(&format!("{bit}fn a(x: Bit) -> Sort {{ x ≈ x }}"), "no class gives");
+}
+
+#[test]
+fn a_class_declares_operators_it_can_have() {
+    refuse("class C<K> { add as +: K -> K }", "a different number of values");
+    refuse("class C<K> { a as +: K -> K -> K, b as +: K -> K -> K }", "another field already has this operator");
+    refuse("class C<K, L> { add as +: K -> L -> K }", "one type parameter");
+    refuse("struct C<K> { add as +: K -> K -> K }", "only a class");
+    refuse("class C<K> { and as &&: K -> K -> K }", "can't give this operator a meaning");
+}
+
+#[test]
+fn numbers_take_the_type_of_the_other_side() {
+    accept(&format!("{FIELD}
+        fn half<K: Field>(x: K) -> K {{ x }}
+        theorem a<K: Field>({{ x: K }}, h: 0 < half(x)): K.lt(0, x) {{ h }}
+        theorem b<K: Field>(x: K): -1 * x ≈ K.mul(K.neg(K.one), x) {{ K.refl(_) }}
+        theorem c<K: Field>(f: K -> K, h: f(-1) ≈ 0): f(K.neg(K.one)) ≈ 0 {{ h }}"));
+}
+
+/// A theorem about any class with an operation, used where the goal names the
+/// function that the instance gives for it.
+#[test]
+fn a_general_theorem_fits_the_functions_an_instance_names() {
+    let ring = "class Add<A> { add as +: A -> A -> A }
+        class Magma<A> extends Add<A> { law: ∀ x, y: A, x + y == x + y }
+        theorem keep<K: Magma>({ x, y, z: K }, h: x + y == z): x + y == z { h }
+        fn f(a, b: Nat) -> Nat { match a { 0 => b, Succ(n) => Succ(f(n, b)) } }
+        fn g(a, b: Nat) -> Nat { match a { 0 => 0, Succ(n) => Succ(g(n, b)) } }
+        inst fn natMagma -> Magma<Nat> { MkMagma(MkAdd(f), λ x y => Refl()) }";
+    accept(&format!("{ring}
+        theorem at(x, y, z: Nat, h: f(x, y) == z): f(x, y) == z {{ keep(h) }}"));
+    refuse(&format!("{ring}
+        theorem at(x, y, z: Nat, h: f(x, y) == z): g(x, y) == z {{ keep(h) }}"), "type mismatch");
+}
+
+const RING: &str = "class Setoid<A> {
+        same as ≈: A -> A -> Sort,
+        symm: ∀ { x, y: A }, x ≈ y -> y ≈ x,
+        trans: ∀ { x, y, z: A }, x ≈ y -> y ≈ z -> x ≈ z,
+    }
+    class Ring<A> extends Setoid<A> {
+        zero as 0: A, neg as -: A -> A, add as +: A -> A -> A,
+        add_comm: ∀ x, y: A, x + y ≈ y + x,
+        zero_add: ∀ x: A, 0 + x ≈ x,
+        neg_add: ∀ x: A, -x + x ≈ 0,
+    }\n";
+
+/// The laws of a class are written with its own operators and its parent's,
+/// and a law leaves out the arguments that its field puts in braces.
+#[test]
+fn class_laws_use_the_operators_of_the_class() {
+    accept(&format!("{RING}
+        theorem add_zero<K: Ring>(x: K): x + 0 ≈ x {{ K.trans(K.add_comm(x, 0), K.zero_add(x)) }}
+        theorem add_neg<K: Ring>(x: K): x + -x ≈ 0 {{ K.trans(K.add_comm(x, -x), K.neg_add(x)) }}
+        theorem back<K: Ring>({{ x, y: K }}, h: x ≈ y): y ≈ x {{ K.symm(h) }}
+        theorem same<K: Ring>(x: K): K.add(x, 0) == x + 0 {{ Refl() }}"));
+    refuse(&format!("{RING}theorem bad<K: Ring>(x: K): x ≈ x + 0 {{ K.zero_add(x) }}"), "type mismatch");
+    refuse(&format!("{RING}theorem bad<K: Ring>({{ x, y: K }}, h: x ≈ y): y ≈ x {{ K.symm(x, y, h) }}"), "expected function");
+}
+
+/// A declaration in a section is the one with the parameters written out.
+#[test]
+fn section_parameters_go_in_front_of_every_declaration() {
+    accept(&format!("{RING}
+        section<K: Ring>(x: K) {{
+            fn twice -> K {{ x + x }}
+            theorem keep({{ y: K }}, h: x ≈ y): x ≈ y {{ h }}
+            namespace Deep {{ section<B>(b: B) {{ fn first<C>(c: C) -> K {{ x }} }} }}
+        }}
+        section<K: Ring>({{ d: K -> Sort }}, all: ∀ x: K, d(x)) {{ theorem at(x: K): d(x) {{ all(x) }} }}
+        fn twiceOut<K: Ring>(x: K) -> K {{ x + x }}
+        fn firstOut<K: Ring, B, C>(x: K, b: B, c: C) -> K {{ x }}
+        theorem one<K: Ring>(x: K): twice(x) == twiceOut(x) {{ Refl() }}
+        theorem two<K: Ring>(x: K): Deep::first(x, 1, 2) == firstOut(x, 1, 2) {{ Refl() }}
+        theorem three<K: Ring>(d: K -> Sort, all: ∀ x: K, d(x)): d(0) {{ at(all, 0) }}"));
+}
+
+const EXISTS: &str = "inductive Exists<A>(P: A -> Sort) { MkExists(x: A, h: P(x)) }\n";
+
+#[test]
+fn angle_brackets_build_and_take_apart_a_single_constructor() {
+    accept(&format!("{LOGIC}{EXISTS}
+        fn swap(P, Q: Sort, h: P ∧ Q) -> Q ∧ P {{ let ⟨p, q⟩ := h; ⟨q, p⟩ }}
+        fn turn(P, Q, R: Sort, h: P ∧ Q ∧ R) -> R ∧ P ∧ Q {{ let ⟨p, q, r⟩ := h; ⟨r, p, q⟩ }}
+        fn pick(P, Q, R: Sort, h: (P ∧ Q) ∧ R) -> Q {{ match h {{ ⟨⟨_, q⟩, _⟩ => q }} }}
+        fn some(P, Q: Nat -> Sort, h: ∃ n: Nat, P(n) ∧ Q(n)) -> ∃ n: Nat, Q(n) ∧ P(n) {{ let ⟨n, p, q⟩ := h; ⟨n, q, p⟩ }}
+        fn two(P: Nat -> Nat -> Sort, h: ∀ x, y: Nat, P(x, y)) -> ∃ x, y: Nat, P(x, y) {{ ⟨0, 1, h(0, 1)⟩ }}"));
+    refuse(&format!("{LOGIC}fn f(P, Q: Sort, h: P ∨ Q) -> P {{ let ⟨p, q⟩ := h; p }}"), "a type with one constructor apart");
+    refuse(&format!("{LOGIC}fn f(P, Q: Sort, p: P) -> P ∨ Q {{ ⟨p, p⟩ }}"), "builds a type with one constructor");
+    refuse(&format!("{LOGIC}fn f(P, Q: Sort, p: P) -> P ∧ Q {{ ⟨p⟩ }}"), "wrong number of values");
+    refuse(&format!("{LOGIC}fn f(P, Q: Sort, h: P ∧ Q) -> P {{ let ⟨p, q, r⟩ := h; p }}"), "one constructor");
+}
+
 #[test]
 fn iff_is_a_pair_of_implications() {
     accept("fn Same(a: Nat) -> Sort { a == 1 ↔ 1 == a }

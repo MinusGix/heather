@@ -33,9 +33,8 @@ theorem sort_len(xs: List<Nat>): len(insertion_sort(xs)) == len(xs) {
     match xs {
         Nil => Refl(),
         Cons(x, t) with (ih) => calc {
-            len(insertion_sort(Cons(x, t)))
-            = Succ(len(insertion_sort(t))) := insert_len(x, insertion_sort(t)),
-            = Succ(len(t)) := lift_succ(len(insertion_sort(t)), len(t), ih),
+            len(insertion_sort(Cons(x, t))) == Succ(len(insertion_sort(t))) := insert_len(x, insertion_sort(t)),
+            == Succ(len(t)) := lift_succ(len(insertion_sort(t)), len(t), ih),
         },
     }
 }

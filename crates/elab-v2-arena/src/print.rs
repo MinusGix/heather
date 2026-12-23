@@ -31,6 +31,9 @@ const ATOM: u8 = 15;
 /// The power of an operator, and those of its operands.
 fn powers(op: &str) -> (u8, u8, u8) {
     let own = match op {
+        "↔" => return (2, 2, 3),
+        "∨" => return (3, 4, 3),
+        "∧" => return (4, 5, 4),
         "||" => 3,
         "&&" => 4,
         "|" => 6,
@@ -376,8 +379,8 @@ impl<'a> Printer<'a> {
     }
 
     fn sigma(&mut self, t: E, a: E, b: E) -> (u8, String) {
-        // Both directions of an equivalence.
-        if let (Pi(p, q), Pi(r, s)) = (self.a.get(a), self.a.get(b)) && !self.mentions(q, 0)
+        // Both directions of an equivalence, where there is no `Iff`.
+        if self.m.library("std::core::logic", "Iff").is_none() && let (Pi(p, q), Pi(r, s)) = (self.a.get(a), self.a.get(b)) && !self.mentions(q, 0)
             && let Ok(p) = self.a.shift(p, 2) && self.same(p, s) && self.same(q, r)
         {
             let Pi(p, _) = self.a.get(a) else { unreachable!() };
@@ -453,6 +456,14 @@ impl<'a> Printer<'a> {
                     // `¬¬P` needs no brackets.
                     let inner = text.strip_prefix("(¬").and_then(|x| x.strip_suffix(')')).filter(|_| matches!(self.a.head_args(p).0, Global(i, _) if i == id));
                     return (NOT, inner.map_or_else(|| format!("¬{text}"), |x| format!("¬¬{x}")))
+                }
+                if let [p, q] = args[..] && let Some(op) = [("And", "∧"), ("Or", "∨"), ("Iff", "↔")].into_iter()
+                    .find(|(name, _)| self.is(id, "std::core::logic", name)).map(|x| x.1)
+                    && self.m.library("std::core::logic", if op == "∧" { "And" } else if op == "∨" { "Or" } else { "Iff" }) == Some(id)
+                {
+                    let (own, l, r) = powers(op);
+                    let (p, q) = (self.term(p, l, false), self.term(q, r, false));
+                    return (own, format!("{p} {op} {q}"))
                 }
                 if let [ty, family] = args[..] && let Lam(_, body) = self.a.get(family) && self.is(id, "std::core::logic", "Exists") {
                     let ty_text = self.term(ty, 0, false);
@@ -662,6 +673,10 @@ impl<'a> Printer<'a> {
         let field = &f.projections[field];
         let linked = LINKED.into_iter().find(|op| m.operator(op).is_some_and(|(c, name)| c == class && name == field));
         if let Some(op) = linked { return (given.len() == if op == "!" { 1 } else { 2 }).then_some((op, given)) }
+        if let Some((op, operands)) = f.operators.iter().find(|o| f.projections[o.1] == *field).and_then(|o| operators::shown(&o.0)) {
+            let designated = matches!(op, "+" | "-" | "*" | "/" | "%" | "<" | "<=") && operands == 2 && m.operator(op).is_some();
+            return (given.len() == operands && !designated && self.a.get(*args.first()?) != Nat).then_some((op, given))
+        }
         // For `Nat` the operators mean the functions above.
         if !m.is_arithmetic(class) || self.a.get(*args.first()?) == Nat { return None }
         let (op, n, kind) = match field.as_str() {
@@ -705,7 +720,8 @@ impl<'a> Printer<'a> {
             if let Global(instance, _) = self.a.head_args(base).0 && self.name(instance).is_some_and(|n| n.starts_with('$')) { return None }
             let base = self.receiver(base, &f.projections[field]);
             let text = format!("{base}.{}", f.projections[field]);
-            let rest: Vec<_> = args[at + 1..].iter().map(|&x| (x, true)).collect();
+            let hidden = f.hidden.iter().find(|h| h.0 == field).map_or(&[][..], |h| &h.1);
+            let rest: Vec<_> = args[at + 1..].iter().enumerate().filter(|(i, _)| !hidden.get(*i).is_some_and(|&h| h)).map(|(_, &x)| (x, true)).collect();
             return Some((ATOM, self.applied(text, &rest)));
         }
         let family = m.built_by(id)?;

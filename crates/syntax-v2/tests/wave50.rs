@@ -40,7 +40,7 @@ fn theorem_separator_skips_only_generic_arguments() {
 
 #[test]
 fn block_tail_and_assignment_are_distinct() {
-    let src = "fn f -> Type { x = v; a = b ∧ c = d }";
+    let src = "fn f -> Type { x = v; a = b && c = d }";
     let ast = parse_decl(src).unwrap();
     let Item::Fn(_, _, body) = ast[ast.roots[0]].kind.item else { panic!() };
     let Expr::Block(stmts, Some(tail)) = &ast[body].kind else { panic!() };
@@ -54,7 +54,7 @@ fn block_tail_and_assignment_are_distinct() {
 #[test]
 fn generic_domains_and_legacy_binders() {
     for (surface, core) in [
-        ("Or<A, B ∧ C>", "Or<A, B && C>"),
+        ("Or<A, B∧C>", "Or<A, B ∧ C>"),
         ("And<a ≠ b, (x: A) → P(x)>", "And<a != b, Pi(|x: A| P(x))>"),
         ("Or<F(λ x y => f(x, y)), B>", "Or<F(|x: _, y: _| f(x, y)), B>"),
         ("x y ⊢ f(x, y)", "|x: _, y: _| f(x, y)"),

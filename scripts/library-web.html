@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heather library</title>
+<!-- Served by `scripts/library serve`. No external requests. -->
+<style>
+:root {
+  --bg:#f7f4ee; --panel:#fffefa; --sunk:#f1ede7; --fg:#281f30; --muted:#685f70; --line:#e2dcd6;
+  --accent:#922850; --accent-bg:#f7e6eb; --kw:#7a3a86; --type:#23627a; --op:#99511e; --num:#31725a; --warn:#99511e;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg:#17141e; --panel:#211d29; --sunk:#2c2735; --fg:#f5ede5; --muted:#bbaec4; --line:#3d3546;
+    --accent:#fd93b1; --accent-bg:#472737; --kw:#d9a5e6; --type:#92cfe6; --op:#efb784; --num:#9cc9af; --warn:#efb784;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100vh; display: grid; grid-template: auto 1fr / 300px 1fr; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; }
+button, select, input { font: inherit; color: inherit; }
+button, select { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.on { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+header { grid-column: 1 / 3; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+header b { margin-right: 4px; }
+#q { flex: 0 1 360px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunk); }
+#say { margin-left: auto; color: var(--muted); }
+nav { overflow: auto; padding: 8px 6px 40px; border-right: 1px solid var(--line); }
+nav details { padding-left: 12px; } nav > details { padding-left: 0; }
+nav summary { cursor: pointer; padding: 1px 4px; color: var(--muted); }
+nav a { display: flex; justify-content: space-between; gap: 8px; margin-left: 12px; padding: 1px 6px; border-radius: 5px; color: var(--fg); text-decoration: none; }
+nav a:hover { background: var(--sunk); } nav a.on { background: var(--accent-bg); color: var(--accent); }
+nav small, .where { color: var(--muted); font-size: 12px; } nav small.m { color: var(--accent); font-weight: 600; }
+main { overflow: auto; padding: 18px 26px 60vh; }
+h1 { font-size: 20px; margin: 0 0 2px; } .doc { max-width: 78ch; color: var(--muted); margin: 4px 0; white-space: pre-line; }
+article { margin: 14px 0; padding: 10px 14px; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 6px; }
+article.marked { border-left-color: var(--accent); } article.at { box-shadow: 0 0 0 2px var(--accent); }
+.bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 4px; }
+.bar .grow { flex: 1; } .bar button { padding: 0 8px; font-size: 12px; }
+.hint { font-size: 11px; color: var(--warn); border: 1px solid currentColor; border-radius: 9px; padding: 0 7px; }
+pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.55 ui-monospace, "JetBrains Mono", Menlo, monospace; }
+pre a { color: inherit; text-decoration: none; } pre a:hover { text-decoration: underline; color: var(--accent); }
+.k { color: var(--kw); } .t { color: var(--type); } .o { color: var(--op); } .n { color: var(--num); } .c { color: var(--muted); }
+.note { width: 100%; margin-top: 8px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunk); }
+.hit { display: block; padding: 3px 8px; border-radius: 5px; color: var(--fg); text-decoration: none; } .hit:hover { background: var(--sunk); }
+@media (max-width: 760px) { body { grid-template: auto 34vh 1fr / 1fr; } header { grid-column: 1; } nav { border-right: 0; border-bottom: 1px solid var(--line); } main { padding: 12px; } }
+</style>
+</head>
+<body>
+<header>
+  <b>Heather library</b>
+  <input id="q" type="search" placeholder="Find a name (Enter: search the code)" aria-label="Find">
+  <select id="hint" aria-label="Show declarations with"><option value="">Any declaration</option></select>
+  <button id="proofs" aria-pressed="false">Show proofs</button>
+  <button id="marked">Marks</button>
+  <span id="say" role="status"></span>
+</header>
+<nav id="tree" aria-label="Modules"></nav>
+<main id="main" tabindex="-1"></main>
+<script>
+const $ = s => document.querySelector(s), KINDS = ["iffy", "wrong", "rename", "make a struct", "good"];
+let files = [], marks = {}, names = new Map(), proofs = false, now = null;
+const el = (tag, set = {}, ...kids) => { const e = Object.assign(document.createElement(tag), set); e.append(...kids); return e; };
+const module = p => p.replace(/^lib\//, "").replace(/\.hthr$/, "");
+const link = (p, name) => "#" + encodeURIComponent(p) + (name ? "@" + encodeURIComponent(name) : "");
+const marksIn = p => Object.keys(marks).filter(k => k.startsWith(p + "#")).length;
+
+const WORDS = new Set("theorem fn struct inductive coinductive codata class axiom instance inst record def match with as let have by if else for while return var const calc extends requires namespace pub spec decreases in".split(" "));
+const TOKEN = /(\/\/[^\n]*)|("(?:\\.|[^"\\])*")|([\p{L}_][\p{L}\p{N}_']*(?:::[\p{L}_][\p{L}\p{N}_']*)*)|(\d\w*)|(→|=>|==|:=|<=|>=|!=|&&|\|\||[≈∧∨¬↔∃λ≫∘+*<>=|-])/gu;
+
+// A name means the one inside the nearest namespace, when there is just one.
+function resolve(word, space) {
+  for (let s = space; ; s = s.slice(0, s.lastIndexOf("::"))) {
+    const found = names.get(s ? s + "::" + word : word);
+    if (found) return found.length === 1 ? found[0] : null;
+    if (!s) return null;
+    if (!s.includes("::")) s = "::";
+  }
+}
+function code(text, space) {
+  const out = document.createDocumentFragment(); let at = 0;
+  for (const m of text.matchAll(TOKEN)) {
+    out.append(text.slice(at, m.index)); at = m.index + m[0].length;
+    const word = m[3];
+    if (!word) { out.append(el("span", { className: m[1] ? "c" : m[5] ? "o" : "n", textContent: m[0] })); continue; }
+    if (WORDS.has(word)) { out.append(el("span", { className: "k", textContent: word })); continue; }
+    const to = resolve(word, space), kind = /^[A-Z]/.test(word.split("::").at(-1)) ? "t" : "";
+    out.append(to ? el("a", { className: kind, textContent: word, href: link(...to), title: module(to[0]) }) : kind ? el("span", { className: kind, textContent: word }) : word);
+  }
+  out.append(text.slice(at)); return out;
+}
+
+// Where the body starts: the last brace of the first line that is not closed on it, or the first one at the top.
+function parts(text) {
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "(" || c === "[") depth++; else if (c === ")" || c === "]") depth--;
+    else if (depth === 0 && c === "{") return [text.slice(0, i).trimEnd(), text.slice(i)];
+    else if (depth === 0 && c === "=" && text[i - 1] === " " && text[i + 1] === " " && /;$/.test(text)) return [text.slice(0, i).trimEnd(), text.slice(i)];
+  }
+  return [text, ""];
+}
+// Give each parameter of a long statement a line. Only on this page: the file is unchanged.
+function spread(text) {
+  if (text.length < 110) return text;
+  let out = "", depth = 0, angle = 0, first = true;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "<") angle++; if (c === ">" && !"-=".includes(text[i - 1])) angle = Math.max(0, angle - 1);
+    if ("([{".includes(c)) { depth++; out += c; if (depth === 1 && c === "(" && first) out += "\n    "; continue; }
+    if (")]}".includes(c)) { depth--; if (depth === 0 && c === ")" && first) { out += "\n"; first = false; } out += c; continue; }
+    // A shared type covers the names before it, so `f, g: A` stays together.
+    if (c === "," && depth === 1 && first && /^ (?:inst |\{ )?[\p{L}_][\w']*(?:, [\p{L}_][\w']*)*:/u.test(text.slice(i + 1)) && /:/.test(out.slice(out.lastIndexOf("\n")))) { out += ",\n   "; continue; }
+    out += c;
+  }
+  return out;
+}
+
+async function mark(key, change, card) {
+  const m = { ...marks[key], ...change };
+  const r = await fetch("/api/mark", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, mark: m }) });
+  if (!r.ok) { $("#say").textContent = "Couldn't save the mark"; return; }
+  marks = await r.json(); $("#say").textContent = "Saved"; paint(key, card); tree(); count();
+}
+function paint(key, card) {
+  const m = marks[key]; card.classList.toggle("marked", !!m);
+  for (const b of card.querySelectorAll("button[data-kind]")) { const on = m?.kind === b.dataset.kind; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }
+  card.querySelector(".note").hidden = !m;
+}
+function card(path, d) {
+  const key = path + "#" + d.name, [head, body] = parts(d.text), space = d.name.split("::").slice(0, -1).join("::");
+  const data = !/theorem|fn|instance|axiom/.test(d.kind);
+  const a = el("article", { id: d.name });
+  const at = `${path}:${d.line}`, source = el("button", { textContent: `source: ${path.split("/").at(-1)}:${d.line}`, title: "Show where this is in the source" });
+  const copy = el("button", { textContent: "copy" }), open = el("button", { textContent: "open in editor" }), place = el("div", { className: "bar", hidden: true }, el("code", { textContent: at }), copy, open);
+  source.setAttribute("aria-expanded", "false");
+  source.onclick = () => { place.hidden = !place.hidden; source.setAttribute("aria-expanded", !place.hidden); };
+  copy.onclick = async () => { await navigator.clipboard.writeText(at); $("#say").textContent = "Copied " + at; };
+  open.onclick = async () => {
+    const r = await fetch("/api/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, line: d.line }) });
+    $("#say").textContent = r.ok ? (await r.json()).error || "Opened " + at : "Couldn't open it";
+  };
+  const bar = el("div", { className: "bar" }, source, ...d.hints.map(h => el("span", { className: "hint", textContent: h })), el("span", { className: "grow" }));
+  for (const kind of KINDS) { const b = el("button", { textContent: kind }); b.dataset.kind = kind; b.onclick = () => mark(key, { kind: marks[key]?.kind === kind ? "" : kind }, a); bar.append(b); }
+  const note = el("input", { className: "note", placeholder: "What is wrong, or what it should be", value: marks[key]?.note || "" });
+  note.setAttribute("aria-label", "Note"); note.onchange = () => mark(key, { note: note.value.trim() }, a);
+  const pre = el("pre", {}, code(data ? d.text : spread(head), space));
+  a.append(bar, place); if (d.doc.length) a.append(el("p", { className: "doc", textContent: d.doc.join("\n") })); a.append(pre);
+  if (body && !data) {
+    const rest = el("pre", { hidden: !proofs }), b = el("button", { textContent: proofs ? "hide body" : "body" });
+    const fill = () => { if (!rest.firstChild) rest.append(code(body, space)); }; if (proofs) fill();
+    b.onclick = () => { fill(); rest.hidden = !rest.hidden; b.textContent = rest.hidden ? "body" : "hide body"; };
+    bar.insertBefore(b, bar.querySelector("button[data-kind]")); a.append(rest);
+  }
+  a.append(note); paint(key, a); return a;
+}
+
+function tree() {
+  const root = {}, open = new Set([...document.querySelectorAll("nav details[open]")].map(d => d.dataset.path)), hint = $("#hint").value;
+  for (const f of files) {
+    const n = hint ? f.decls.filter(d => d[3].includes(hint)).length : f.decls.length; if (!n) continue;
+    const steps = module(f.path).split("/"); let at = root;
+    for (const s of steps.slice(0, -1)) at = at[s + "/"] ??= {};
+    at[steps.at(-1)] = [f, n];
+  }
+  const draw = (node, path) => Object.entries(node).sort(([a], [b]) => b.endsWith("/") - a.endsWith("/") || a.localeCompare(b)).map(([name, x]) => {
+    if (Array.isArray(x)) {
+      const m = marksIn(x[0].path);
+      return el("a", { href: link(x[0].path), className: now === x[0].path ? "on" : "" }, name, el("small", { className: m ? "m" : "", textContent: m ? `${m} / ${x[1]}` : x[1] }));
+    }
+    const here = path + name, d = el("details", { open: open.has(here) || (now || "").startsWith("lib/" + here) }, el("summary", { textContent: name }), ...draw(x, here));
+    d.dataset.path = here; return d;
+  });
+  $("#tree").replaceChildren(...draw(root, ""));
+}
+function count() { const n = Object.keys(marks).length; $("#marked").textContent = n ? `Marks (${n})` : "Marks"; }
+function hits(title, rows) {
+  now = null; tree();
+  $("#main").replaceChildren(el("h1", { textContent: title }), ...rows.map(([p, name, extra]) => el("a", { className: "hit", href: link(p, name) }, el("code", { textContent: name }), " ", el("span", { className: "where", textContent: module(p) + (extra ? " · " + extra : "") }))));
+  $("#main").scrollTop = 0;
+}
+async function show() {
+  const [p, name] = location.hash.slice(1).split("@").map(decodeURIComponent);
+  if (!p) return hits("Pick a module, or search", []);
+  if (p === "marks") return listMarks();
+  const r = await fetch("/api/file?path=" + encodeURIComponent(p)); if (!r.ok) return hits("No such module", []);
+  const f = await r.json(), hint = $("#hint").value, same = now === p; now = p; tree();
+  const decls = f.decls.filter(d => !hint || d.hints.includes(hint) || d.name === name);
+  $("#main").replaceChildren(el("h1", { textContent: module(p).replaceAll("/", "::") }), el("p", { className: "doc", textContent: f.doc.join("\n") || "No comment says what this file is for." }),
+    el("p", { className: "where", textContent: [p, ...f.imports].join("  ·  ") }), ...decls.map(d => card(p, d)));
+  const at = name && document.getElementById(name);
+  if (at) { at.classList.add("at"); at.scrollIntoView({ block: "start" }); } else if (!same) $("#main").scrollTop = 0;
+}
+function listMarks() {
+  const rows = Object.entries(marks).sort().map(([k, m]) => { const i = k.indexOf("#"); return [k.slice(0, i), k.slice(i + 1), [m.kind, m.note].filter(Boolean).join(": ")]; });
+  hits(rows.length ? "Marks" : "No marks yet", rows);
+  if (!rows.length) return;
+  const b = el("button", { textContent: "Copy as a list" });
+  b.onclick = async () => { await navigator.clipboard.writeText(await (await fetch("/api/marks")).text()); $("#say").textContent = "Copied"; };
+  $("#main h1").after(b);
+}
+let timer;
+$("#q").oninput = () => { clearTimeout(timer); timer = setTimeout(() => {
+  const words = $("#q").value.toLowerCase().split(/\s+/).filter(Boolean); if (!words.length) return show();
+  const rows = []; for (const f of files) for (const d of f.decls) if (words.every(w => d[0].toLowerCase().includes(w))) rows.push([f.path, d[0], d[1]]);
+  rows.sort((a, b) => a[1].length - b[1].length);
+  hits(rows.length > 200 ? `${rows.length} names, the shortest 200` : `${rows.length} names`, rows.slice(0, 200));
+}, 120); };
+$("#q").onkeydown = async e => { if (e.key !== "Enter" || !$("#q").value.trim()) return; clearTimeout(timer);
+  const rows = await (await fetch("/api/search?q=" + encodeURIComponent($("#q").value))).json(); hits(rows.length === 300 ? "The first 300 with this in their code" : `${rows.length} with this in their code`, rows.map(r => r.slice(0, 2))); };
+$("#hint").onchange = () => now ? show() : tree();
+$("#proofs").onclick = () => { proofs = !proofs; $("#proofs").classList.toggle("on", proofs); $("#proofs").setAttribute("aria-pressed", proofs); if (now) show(); };
+$("#marked").onclick = () => location.hash === "#marks" ? listMarks() : location.hash = "marks";
+window.onhashchange = show;
+(async () => {
+  const data = await (await fetch("/api/index")).json(); files = data.files; marks = data.marks;
+  const totals = {};
+  for (const f of files) for (const [name, , , hints] of f.decls) { (names.get(name) || names.set(name, []).get(name)).push([f.path, name]); for (const h of hints) totals[h] = (totals[h] || 0) + 1; }
+  for (const [h, n] of Object.entries(totals).sort((a, b) => b[1] - a[1])) $("#hint").append(el("option", { value: h, textContent: `${h} (${n})` }));
+  $("#say").textContent = `${files.reduce((n, f) => n + f.decls.length, 0).toLocaleString()} declarations`; count(); tree(); show();
+})();
+</script>
+</body>
+</html>

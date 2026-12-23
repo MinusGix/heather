@@ -230,7 +230,7 @@ impl Search<'_> {
                 }
             }
         }
-        let memo_key = a.ground_term_key(ty);
+        let memo_key = a.pattern_key(ty);
         if let Some(ref mk) = memo_key && failed.contains(mk) {
             return Err("no instance".into());
         }

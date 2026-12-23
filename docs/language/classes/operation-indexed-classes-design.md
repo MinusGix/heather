@@ -14,6 +14,10 @@ to answer). The operators round is *behind* this document and consumes §7.
 This is a decision record, not a round slice: §13 cuts it into implementing
 rounds with their own acceptance lists.
 
+**2026-12-22:** a proposal keeps this for one operation or relation, and puts the
+operations of a ring in the class:
+[algebra-hierarchy-design.md](../../library/algebra-hierarchy-design.md).
+
 ---
 
 ## 1. The problem, in one line

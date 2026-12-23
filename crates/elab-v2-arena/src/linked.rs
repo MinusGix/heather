@@ -32,6 +32,7 @@ impl Module {
     /// beside others that may have given `+` a meaning it never saw.
     pub fn scope_operators(&mut self, known: impl Fn(u32) -> bool) {
         self.unlinked = self.links.iter().filter(|(_, (class, _))| !known(*class)).map(|(op, _)| op.clone()).collect();
+        self.scope_operator_classes(known);
     }
 
     pub fn registry_delta(&self) -> &RegistryDelta { &self.delta }
@@ -131,6 +132,13 @@ impl Elab<'_, '_> {
     }
 }
 
+fn fmt_operator(op: Binary) -> &'static str {
+    match op {
+        Binary::Add => "+", Binary::Sub => "-", Binary::Mul => "*", Binary::Div => "/", Binary::Rem => "%",
+        Binary::Lt => "<", Binary::Le => "<=", Binary::Gt => ">", _ => ">=",
+    }
+}
+
 impl Elab<'_, '_> {
     pub(super) fn predecessor(&mut self, x: E, d: usize) -> Result<(E, E)> {
         let motive = self.a.put(Lam(E::NAT, E::NAT))?;
@@ -166,20 +174,15 @@ impl Elab<'_, '_> {
     pub(super) fn algebra_binary(&mut self, op: Binary, a: Index, b: Index, d: usize)
         -> Result<(E, E)>
     {
-        let (x, y, carrier) = if matches!(self.ast[a].kind, X::Nat(_)) {
-            let (y, ty) = self.infer(b, d)?;
-            (self.check(a, ty, d)?, y, ty)
-        } else {
-            let (x, ty) = self.infer(a, d)?;
-            (x, self.check(b, ty, d)?, ty)
-        };
+        let (x, y, carrier) = self.operands(a, b, d)?;
         let (field, slot) = match op {
             Binary::Add => ("add", 0),
             Binary::Mul => ("mul", 1),
             Binary::Le | Binary::Ge => ("le", 2),
             Binary::Lt | Binary::Gt => ("lt", 3),
             Binary::Sub => ("sub", 4),
-            _ => unreachable!(),
+            Binary::Div => ("/", 5),
+            _ => ("%", 5),
         };
         let carrier = self.a.zonk(carrier)?;
         let (x, y) = if matches!(op, Binary::Gt | Binary::Ge) { (y, x) } else { (x, y) };
@@ -193,7 +196,12 @@ impl Elab<'_, '_> {
         } else if carrier == E::NAT && op == Binary::Sub && let Some(sub) = self.module.known("sub") {
             self.a.put(Global(sub, 0))?
         } else {
-            self.arithmetic_field(carrier, field)?.ok_or("missing algebra instance for operator")?.0
+            if carrier != E::NAT && let Some(term) = self.declared_binary(op, x, y, carrier)? { return Ok(term) }
+            let found = if slot < 5 { self.arithmetic_field(carrier, field)? } else { None };
+            let Some((f, _)) = found else {
+                return Err(self.meaningless(fmt_operator(op), carrier))
+            };
+            f
         };
         let ty = if matches!(slot, 2 | 3) { self.a.put(Sort(0))? } else { carrier };
         Ok((self.a.apply(f, &[x, y])?, ty))

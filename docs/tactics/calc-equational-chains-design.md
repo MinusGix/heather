@@ -1,5 +1,7 @@
 # calc chains: justification, contexts, and the relations it does not chain
 
+> This describes the toolchain before K1. See [calc](calc-design.md) for what works now.
+
 Design record for `issues/calc-equational-chains.md`, 2026-08-18. The issue's
 title says "instead of trans/j towers", and the first thing this round did was
 notice that the *form* already exists: `calc` landed 2026-07-24 as pure parser

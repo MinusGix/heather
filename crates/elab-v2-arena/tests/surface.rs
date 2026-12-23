@@ -138,7 +138,7 @@ fn generated_names_and_diagnostics() {
     for (expr, head, form) in [
         ("0 ++ 1", "Concat", "++"),
         ("[Nat; 1]", "Vec", "[T; n]"),
-        ("⟨0⟩", "AnonCtor", "⟨…⟩"),
+        ("⟨0⟩", "one constructor", "⟨…⟩"),
         ("0 ≈ 1", "Same", "≈"),
         ("¬Empty", "Not", "¬"),
     ] {

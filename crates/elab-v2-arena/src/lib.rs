@@ -29,6 +29,7 @@ mod instance;
 pub mod registry;
 pub mod sha;
 mod linked;
+mod operators;
 mod registrations;
 mod hydration;
 pub use hydration::{BlockForm, Form, Imports};
@@ -262,6 +263,9 @@ pub struct Module {
     links: HashMap<String, (u32, String)>,
     // Operators that the module being replayed knows nothing of.
     unlinked: Vec<String>,
+    // Classes that declare operators, and those a replayed module doesn't know.
+    operator_classes: Vec<u32>,
+    hidden_classes: Vec<u32>,
     // Compare types the kernel would otherwise compare, to locate a rejection.
     explaining: bool,
 }
@@ -315,6 +319,8 @@ impl Module {
             head_names: Default::default(),
             links: HashMap::default(),
             unlinked: vec![],
+            operator_classes: vec![],
+            hidden_classes: vec![],
             explaining: false,
         }
     }
@@ -402,6 +408,7 @@ impl Module {
         if let Some(e) = ast.errors.first() {
             return Err(Error { span: e.span, .."parse error".into() });
         }
+        if ast.has_sections() { ast.to_mut().splice_sections(); }
         // Reuse small working sets across incremental edits and namespace
         // boundaries. No scratch ID is visible after the next reset.
         self.grind.begin(ast, self.count);
@@ -804,6 +811,9 @@ struct Elab<'a, 'b> {
     moved: Vec<(usize, usize)>,
     // The names declared with `mut`.
     vars: Vec<SymId>,
+    // The operators that the class being declared gives a meaning to, with the
+    // context positions of their fields. Its later fields can use them.
+    symbols: Vec<(String, usize)>,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
 }
 impl<'a, 'b> Elab<'a, 'b> {
@@ -811,6 +821,7 @@ impl<'a, 'b> Elab<'a, 'b> {
     fn new(ast: &'a s::Ast<'a>, module: &'b Module, a: &'b mut Arena, ctx: &'b mut Vec<(Option<SymId>, E)>, children: &'b mut Vec<Child>) -> Self {
         Self {
             ast, module, a, ctx, children,
+            symbols: vec![],
             function: None,
             deep: false,
             recursive_defaults: &[],
@@ -1053,10 +1064,9 @@ impl<'a> Elab<'a, '_> {
     fn check_inner(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         self.a.tick(d)?;
         match &self.ast[i].kind {
-            X::Nat(n) if t != E::NAT && self.has_algebra()
-                && matches!(self.ast[*n], "0" | "1") && self.a.is_ground(t) => {
-                let field = if self.ast[*n] == "0" { "zero" } else { "one" };
-                if let Some((v, ty)) = self.arithmetic_field(t, field)? {
+            X::Nat(n) if t != E::NAT && self.has_operators() && matches!(self.ast[*n], "0" | "1") => {
+                let t = self.a.zonk(t)?;
+                if self.a.is_ground(t) && let Some((v, ty)) = self.operator_at(self.ast[*n], t)? {
                     self.a.attempt(self.module, ty, t, true)?;
                     return Ok(v);
                 }
@@ -1064,6 +1074,13 @@ impl<'a> Elab<'a, '_> {
             &X::If { cond, capture, yes, no } => return self.conditional((cond, capture, yes, no), Some(t), d + 1).map(|r| r.0),
             X::Path(_) if let Some(name) = self.unbound_tactic(i)
                 && self.module.producers.contains_key(name) => return self.by_call(name, &[], t, d + 1),
+            X::Unary(s::Unary::Neg, x) if self.is_number(*x) && self.has_operators() => {
+                let t = self.a.zonk(t)?;
+                if self.a.is_ground(t) && let Some((neg, _)) = self.operator_at(operators::NEGATE, t)? {
+                    let x = self.check(*x, t, d + 1)?;
+                    return self.a.put(App(neg, x))
+                }
+            }
             X::By(block) => return self.by(*block, t, d + 1),
             X::Hole(name) => return Err(self.hole(name.map(|n| n.kind), t)),
             // This call ran before its statement.
@@ -1083,6 +1100,7 @@ impl<'a> Elab<'a, '_> {
                 let y = self.check(xs[1], b, d + 1)?;
                 return self.a.put(Pair(t, x, y));
             }
+            X::Call(h, args) if !args.is_empty() && self.unbound(*h, "AnonCtor") => return self.anonymous(args, t, d),
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "SRefl") => {
                 let goal = self.a.whnf(self.module, t, d)?;
                 let SEq(a, x, _) = self.a.get(goal) else { return Err("expected strict equality".into()) };
@@ -1141,6 +1159,10 @@ impl<'a> Elab<'a, '_> {
                 self.locals.retain(|&i| i < start);
                 return Ok(x);
             }
+            X::Call(h, args) if let Some(steps) = self.steps(*h, args) => {
+                let (x, u) = self.calculation(steps, d + 1)?;
+                return self.proved(x, u, t);
+            }
             X::Call(h, args) => {
                 if !self.module.constructors.is_empty()
                     && let Some(x) = self.expected_constructor(*h, args, t, d + 1)?
@@ -1184,6 +1206,8 @@ impl<'a> Elab<'a, '_> {
             self.a.attempt(self.module, ty, t, true)?;
             return Ok(parent);
         }
+        // It may need the operations that instances supply.
+        if !self.pending.is_empty() { self.resolve_known()?; }
         let mut comparison = self.a.attempt(self.module, u, t, true);
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.a.attempt(self.module, u, t, true);
@@ -1268,7 +1292,7 @@ impl<'a> Elab<'a, '_> {
         let (a, x, l) = if let Some(i) = carrier {
             let (a, l) = self.ty(i, d)?;
             (a, self.check(x, a, d)?, l)
-        } else if matches!(self.ast[x].kind, X::Nat(_)) && self.has_algebra() {
+        } else if matches!(self.ast[x].kind, X::Nat(_)) && self.has_operators() {
             let (y, a) = self.infer(y, d)?;
             let x = self.check(x, a, d)?;
             let level = self.carrier_level(a, d)?;
@@ -1328,13 +1352,12 @@ impl<'a> Elab<'a, '_> {
             X::Binary(op, a, b) if let Some((class, method)) = self.module.designated(op) => {
                 return self.linked_call(class, method, [*a, *b], d);
             }
-            X::Unary(s::Unary::Neg, a) if self.has_algebra() => {
-                let (x, carrier) = self.infer(*a, d)?;
-                let (neg, _) = self.arithmetic_field(carrier, "neg")?.ok_or("missing negation instance")?;
-                return Ok((self.a.put(App(neg, x))?, carrier));
-            }
+            X::Unary(s::Unary::Neg, a) if self.has_operators() => return self.negation(*a, d),
             X::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul | Binary::Lt | Binary::Le
-                | Binary::Gt | Binary::Ge), a, b) if self.has_algebra() => {
+                | Binary::Gt | Binary::Ge), a, b) if self.has_operators() => {
+                return self.algebra_binary(*op, *a, *b, d);
+            }
+            X::Binary(op @ (Binary::Div | Binary::Rem), a, b) if self.has_declared() => {
                 return self.algebra_binary(*op, *a, *b, d);
             }
             X::Binary(Binary::Ne, a, b) => {
@@ -1377,6 +1400,8 @@ impl<'a> Elab<'a, '_> {
                 let (b, r) = self.ty(*b, d)?;
                 (Pi(a, self.a.shift(b, 1)?), Sort(self.a.levels.max(l, r)?))
             }
+            X::Binary(op @ (Binary::Conj | Binary::Disj | Binary::Iff), a, b)
+                if let Some(term) = self.connective(*op, *a, *b, d)? => return Ok(term),
             X::Binary(Binary::Iff, a, b) => {
                 // Both directions, as a pair.
                 let (a, i) = self.ty(*a, d)?;
@@ -1401,9 +1426,16 @@ impl<'a> Elab<'a, '_> {
                 return Ok((x, t));
             }
             X::Path(_) => return self.call(i, &[], false, d),
+            X::Call(h, args) if let Some(steps) = self.steps(*h, args) => return self.calculation(steps, d),
             X::Call(h, args) if let [a, b] = args.as_slice()
                 && let Some((class, method)) = self.module.designated_call(self.ast, *h) => {
                 return self.linked_call(class, method, [a.kind.value, b.kind.value], d);
+            }
+            X::Call(h, args) if self.has_declared() && let [a, b] = args.as_slice() && self.written_approx(*h) => {
+                return match self.similar(a.kind.value, b.kind.value, d)? {
+                    Ok(term) => Ok(term),
+                    Err(missing) => self.call(*h, args, true, d).map_err(|e| missing.unwrap_or(e)),
+                }
             }
             X::Call(h, args) => return self.call(*h, args, true, d),
             _ => return Err("unsupported expression".into()),

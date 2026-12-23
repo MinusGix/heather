@@ -30,8 +30,23 @@ namespace Entry {
 Indent four spaces per level. Give each field, variant or method of a
 `struct`, `inductive`, `codata` or `class` its own line. Empty bodies can
 use `{}`. Use `→` for return types and function types. Use a colon before
-a theorem's goal. Skip manual alignment padding. The formatter has no
-line-width limit.
+a theorem's goal. Skip manual alignment padding. There is no line-width
+limit. When a line gets very long, look for what makes it long.
+
+## One spelling each
+
+Agreed with Minus on 2026-12-22. The formatter does not make these changes yet
+([[one-spelling-pass]]), so write new code this way.
+
+- A lambda is `λ x => e`.
+- A theorem ends in a block: `theorem t(…): P { proof }`.
+- A statement says `a = b`. `a == b` is the test that gives a `Bool`.
+- `let` and `have` use `:=`, and so does assignment in a loop.
+- A signature broken over lines has its `{` on a line of its own. A signature on
+  one line ends with it.
+
+[The surface plan](library/surface-plan.md) lists the notation that is still
+missing, and where each piece stands.
 
 ## Names and construction
 
@@ -90,9 +105,17 @@ instance<A: Default> Default<Option<A>> {
 
 ## Logic and composition
 
-Write `¬P`, `¬(a == b)`, `∃ x: T, P(x)` and `P → Q`. The formatter
+Write `¬P`, `¬(a = b)`, `∃ x: T, P(x)` and `P → Q`. The formatter
 recognizes unqualified `Not(P)` and typed single-binder calls such as
-`Exists<T>(|x: T| P(x))`. Use `≈` for the library's `Same` relation.
+`Exists<T>(|x: T| P(x))`. Use `≈` for
+equality up to a class's own relation.
+
+Write `P ∧ Q`, `P ∨ Q` and `P ↔ Q` for propositions, and keep `&&`, `||` and `!`
+for `Bool`. Give a class its operators where it is declared:
+
+```heather
+class Field<K> { zero as 0: K, add as +: K → K → K, same as ≈: K → K → Sort }
+```
 
 Write `f ≫ g` for forward composition and `g ∘ f` for function composition.
 Both associate to the left and bind more tightly than multiplication.
@@ -114,8 +137,7 @@ Avoid a one-use helper such as `atanh_split` when a single tactic
 closes the goal. Use the bounds directly on algebraic theorems.
 
 ```heather
-theorem ring_sq<A: CommRing>(x, y: A):
-    (x + y) * (x - y) == x * x - y * y = by ring;
+theorem ring_sq<A: CommRing>(x, y: A): (x + y) * (x - y) = x * x - y * y { by ring }
 ```
 
 Prefer these tactics to repetitive `match` or `J` proofs. Give intermediate facts

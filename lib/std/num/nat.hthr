@@ -2,6 +2,7 @@ import self::sub_repr;
 import std::core::bool;
 import std::core::option;
 import std::core::pair;
+import std::core::relation::laws;
 
 // Addition, order and congruence from num/nat. Use K1's arithmetic operations.
 theorem nat_cong(f: Nat → Nat, a, b: Nat, p: a == b): f(a) == f(b) { by rw(p) }
@@ -1611,3 +1612,14 @@ theorem equation_self(n: Nat): equation(n, n) == reflexive_answer(n) {
         Succ(k) with (ih) => next_correct(k, equation(k, k), ih),
     }
 }
+
+theorem lt_of_le_lt(a, b, c: Nat, h: a <= b, g: b < c): a < c = by omega;
+
+// What two steps of `calc` give together.
+inst fn nat_le_le() → RelTransitive<Nat>(Le) { MkRelTransitive(le_trans) }
+
+inst fn nat_lt_lt() → RelTransitive<Nat>(Lt) { MkRelTransitive(lt_trans) }
+
+inst fn nat_le_lt() → Trans<Nat>(Le, Lt, Lt) { MkTrans(lt_of_le_lt) }
+
+inst fn nat_lt_le() → Trans<Nat>(Lt, Le, Lt) { MkTrans(lt_of_lt_of_le) }

@@ -35,7 +35,7 @@ fn check(package: &str, expected: (usize, usize, usize)) {
         "analysis" => vec![
             "UnifContOn::ivt_nonconst", "Contraction::fixed_point", "DerivOn::mul",
             "DerivOn::poly", "CReal::exp_rat_strict_mono", "CReal::atanh_strict_mono",
-            "CReal::log_image_mono", "DerivOn::quotient", "DerivOn::mean_value",
+            "CReal::log_image_mono", "Deriv::quotient", "DerivOn::mean_value",
             "DerivOn::mono", "DerivOn::zero_const", "taylor_remainder",
             "exp_taylor_remainder", "taylor_polynomial_remainder", "reciprocal_taylor_remainder",
             "uniform_integral", "HasIntegral::bound", "integral_derivative", "derivative_integral",
@@ -95,7 +95,7 @@ fn check(package: &str, expected: (usize, usize, usize)) {
     eprintln!(
         "{package} {local_files} files, {counts:?} declarations and theorems, creal {creal:?}"
     );
-    assert_eq!(creal, (218, 168), "shared CReal declarations and theorems");
+    assert_eq!(creal, (228, 168), "shared CReal declarations and theorems");
     assert!(required.is_empty(), "missing {package} theorems {required:?}");
     assert_eq!((local_files, counts.0, counts.1), expected);
 }
@@ -116,7 +116,7 @@ fn float() {
 
 #[test]
 fn analysis() {
-    run("analysis", (17, 437, 344));
+    run("analysis", (18, 474, 370));
 }
 
 #[test]

@@ -130,3 +130,26 @@ theorem DerivOn::range<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: Ordere
 }
 
 theorem DerivOn::poly<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, r: A, b: BoundedOn(o, le, d, |x: A| x, r), c: Nat → A, n: Nat): DerivOn(o, lt, le, d, |x: A| rangeSum(o, n, |i: Nat| o.mul(c(i), OrderedField::npow(o, x, i))), |x: A| rangeSum(o, n, |i: Nat| o.mul(c(i), OrderedField::npow_deriv(o, eq, lt, le, k, x, i)))) { DerivOn::range(o, eq, lt, le, k, d, |i: Nat, x: A| o.mul(c(i), OrderedField::npow(o, x, i)), |i: Nat, x: A| o.mul(c(i), OrderedField::npow_deriv(o, eq, lt, le, k, x, i)), n, |i: Nat, hi: i < n| DerivOn::scale(o, eq, lt, le, k, d, c(i), |x: A| OrderedField::npow(o, x, i), |x: A| OrderedField::npow_deriv(o, eq, lt, le, k, x, i), DerivOn::pow(o, eq, lt, le, k, d, r, b, i))) }
+
+// The other files of `calculus` use these. `calculus::derivative` has the same
+// facts over `RealField`.
+fn DerivOnInterval<A>(o: RingOps<A>, lt, le: A → A → Sort, a, b: A, f, p: A → A) → Sort { DerivOn(o, lt, le, |x: A| Within(le, a, x, b), f, p) }
+
+theorem DerivOn::subinterval<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b, c, t: A, f, p: A → A, ac: le(a, c), tb: le(t, b), hf: DerivOnInterval(o, lt, le, a, b, f, p)): DerivOnInterval(o, lt, le, c, t, f, p) {
+    let r: PseudoOrder<A>(eq, lt, le) = MkPseudoOrder(k.ring.sem.located.add.strict, k.ring.sem.located.cotrans);
+    DerivOn::restrict(o, lt, le, |x: A| Within(le, a, x, b), |x: A| Within(le, c, x, t), f, p, |x: A, h: Within(le, c, x, t)| MkAnd(PseudoOrder::le_trans(eq, lt, le, r, a, c, x, ac, h.left), PseudoOrder::le_trans(eq, lt, le, r, x, t, b, h.right, tb)), hf)
+}
+
+theorem calculus_neg_one_mul<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), x: A): eq(o.mul(o.inv(o.one), x), o.inv(x)) {
+    let s = k.ring.sem.sr.semiring;
+    s.eqv.join(o.mul(o.inv(o.one), x), o.inv(o.mul(o.one, x)), o.inv(x), Ring::neg_mul(o, eq, MkRing(s, k.ring.inv_r), o.one, x), OrderedAddGroup::inv_respects(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, o.mul(o.one, x), x, s.one_mul(x)))
+}
+
+theorem DerivOn::neg<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, f, p: A → A, hf: DerivOn(o, lt, le, d, f, p)): DerivOn(o, lt, le, d, |x: A| o.inv(f(x)), |x: A| o.inv(p(x))) {
+    let c = o.inv(o.one);
+    DerivOn::congr(o, eq, lt, le, k, d, |x: A| o.mul(c, f(x)), |x: A| o.inv(f(x)), |x: A| o.mul(c, p(x)), |x: A| o.inv(p(x)), |x: A, h: d(x)| calculus_neg_one_mul(o, eq, lt, le, k, f(x)), |x: A, h: d(x)| calculus_neg_one_mul(o, eq, lt, le, k, p(x)), DerivOn::scale(o, eq, lt, le, k, d, c, f, p, hf))
+}
+
+theorem DerivOn::sub<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), d: A → Sort, f, g, p, q: A → A, hf: DerivOn(o, lt, le, d, f, p), hg: DerivOn(o, lt, le, d, g, q)): DerivOn(o, lt, le, d, |x: A| Ring::sub(o, f(x), g(x)), |x: A| Ring::sub(o, p(x), q(x))) { DerivOn::add(o, eq, lt, le, k, d, f, |x: A| o.inv(g(x)), p, |x: A| o.inv(q(x)), hf, DerivOn::neg(o, eq, lt, le, k, d, g, q, hg)) }
+
+theorem calculus_sub_respects<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: OrderedField<A>(o, eq, lt, le), a, b, x, y: A, ha: eq(a, x), hb: eq(b, y)): eq(Ring::sub(o, a, b), Ring::sub(o, x, y)) { k.ring.sem.sr.semiring.sum.respect(a, x, o.inv(b), o.inv(y), ha, OrderedAddGroup::inv_respects(o, eq, lt, le, analysis_group(o, eq, lt, le, k).group, b, y, hb)) }

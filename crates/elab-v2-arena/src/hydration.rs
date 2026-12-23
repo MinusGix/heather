@@ -66,6 +66,9 @@ struct MemberForm {
     ctors: Vec<CtorForm>,
     projections: Vec<String>,
     lends: Vec<(usize, Lends)>,
+    /// Operators as written.
+    operators: Vec<(String, usize)>,
+    hidden: Vec<(usize, Vec<bool>)>,
 }
 
 #[derive(Debug, Clone)]
@@ -92,6 +95,7 @@ impl BlockForm {
                 generic: h.params.partition_point(|p| p.kind.generic),
                 params: h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect(),
                 class: nominal::is_class(ast, h), parents: 0, ctors: vec![], projections: vec![], lends: vec![],
+                operators: vec![], hidden: vec![],
             };
             match item {
                 Item::Inductive(_, _, cs) => form.ctors.extend(cs.iter().map(|c| {
@@ -110,6 +114,12 @@ impl BlockForm {
                     if matches!(item, Item::Struct(..)) {
                         form.lends = fs.iter().enumerate()
                             .filter_map(|(i, f)| Some((parents.len() + i, Lends::of_field(ast, f.kind.value)?))).collect();
+                        form.hidden = nominal::hidden_fields(ast, fs, parents.len());
+                        form.operators = ast.syntax.iter().filter_map(|note| {
+                            let s::Surface::Alias(name, op) = note else { return None };
+                            let i = fs.iter().position(|f| f.kind.name.span == name.span)?;
+                            Some((ast[op.kind].to_owned(), parents.len() + i))
+                        }).collect();
                         let name = format!("Mk{own}");
                         form.ctors.push(CtorForm { published: format!("{scope}{name}"), name, shared: false, labels: form.projections.clone() });
                     }
@@ -253,7 +263,8 @@ impl Module {
                                     FieldDecl::Plain(_) => None,
                                 }).collect(),
                             })).collect(),
-                            defaults: vec![], field_defaults: vec![],
+                            defaults: vec![], field_defaults: vec![], hidden: f.hidden.clone(),
+                            operators: f.operators.iter().map(|(op, i)| (m.field_operator(op, &decl.ctors[0].fields[*i]).0.to_owned(), *i)).collect(),
                         });
                     }
                     let lends = form.0.iter().flat_map(|f| f.lends.iter().cloned()).collect();
@@ -267,7 +278,7 @@ impl Module {
                         name: f.name.clone(), class: false, parents: vec![], projections: f.projections.clone(),
                         modes: params.iter().map(|p| if p.0 == Mode::Inst { Mode::Inst } else { Mode::Explicit }).collect(),
                         labels: params.into_iter().map(|p| p.1).collect(),
-                        ctors: vec![], defaults: vec![], field_defaults: vec![],
+                        ctors: vec![], defaults: vec![], field_defaults: vec![], operators: vec![], hidden: vec![],
                     });
                 }
                 Checked::Term(_) => return Err("import block".into()),

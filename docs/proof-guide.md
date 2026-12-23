@@ -13,9 +13,18 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
 - `Refl()` proves an equality whose sides compute to the same value. Nat `*`
   does not compute this way. Use `by ring`.
 - `by omega` proves linear Nat arithmetic from the hypotheses in scope.
-- `by ring` proves polynomial identities. It takes no arguments and does not
-  accept function applications such as `f(n)` as unknowns. State the identity
+- `by ring` proves polynomial identities. For `=` it takes no arguments and does
+  not accept function applications such as `f(n)` as unknowns. State the identity
   for a variable and apply it, as `sums.hthr` does.
+- `by ring` also proves `a ≈ b` when the library has `RingLaws` for `≈`. There
+  `f(n)` can be an unknown, and `by ring(h, g)` uses the equations `h` and `g`:
+  from `h: a * x ≈ 1` it proves `b * a * x ≈ b`. If it fails, it says by how much
+  the sides differ. `std::analysis::field` has such a class, `RealField`.
+- `⟨a, b, c⟩` builds a value of the one constructor its type has, such as `∃` or
+  `∧`, and `let ⟨x, hx, hy⟩ := h;` takes one apart. What is left over for the last
+  field builds that field, so `∃ x: Nat, P(x) ∧ Q(x)` takes three values. `(a, b)`
+  is for plain pairs.
+- `∀ x, y: Nat, P(x, y)` and `∃ x, y: Nat, P(x, y)` bind several names of one type.
 - `by bv_decide` proves claims about words of a known size and about single bits:
   arithmetic, masks, shifts, slices, carries, signed and unsigned comparisons. It uses
   the hypotheses in scope and shows values for a false claim. Put
@@ -26,8 +35,11 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
   [what it reads and what it refuses](native/compiler-design.md#7-reading-a-function).
 - `by rw(h, k)` rewrites the goal with equations. What a type is called doesn't matter: a fact
   about `Byte` also rewrites `Bits(8)`.
-- `calc { a = b := p, = c := q, }` chains proof terms. A step cannot be a
-  bare `by ...`. Name it with `have` first.
+- `calc { a = b := p, <= c := by omega, }` chains statements. A step takes any
+  proof, and the next one continues from its right end. `=`, `≈`, `<=` and `<`
+  mix, and so does your own relation, `Prefix(_, c) := q`, once it has an
+  instance of `Trans` from `std::core::relation::laws`. Along `>=` and `>` a
+  chain goes down. See [what it joins and what it refuses](tactics/calc-design.md).
 - `?goal` prints what is left to prove and the hypotheses in scope. Goals and
   errors show terms the way you write them (`s.a`, `if`, `match`, `s with { … }`,
   `"Hi"`), and nothing is computed first, so a goal can be pasted into a `have`.
@@ -39,7 +51,9 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
   - `?3` is something the elaborator still has to find.
 - `match` on an argument is induction. Call the theorem on the smaller value. A part
   of a part is smaller too: `Cons(a, Cons(b, rest))` may recurse on `rest`.
-- `a ↔ b` is a pair of functions: `h.fst` goes from left to right, `h.snd` back.
+- `P ∧ Q`, `P ∨ Q` and `P ↔ Q` are `And<P, Q>`, `Or<P, Q>` and `Iff<P, Q>`. With
+  `h: P ↔ Q`, `h.mp` goes from left to right and `h.mpr` back. `&&` and `||` are
+  for `Bool`.
 - Arms that the type rules out aren't needed, such as a constructor for 8-bit registers
   when the value is a 16-bit one.
 - `match (a, b) { (red, y) => …, (_, blue) => …, other => … }` tests several
@@ -60,7 +74,7 @@ target/release/heather check --root lib --cache target/k1-cache --deny-axioms ex
 - State lemmas about words for any size `n`, and use them at 64, unless
   `by bv_decide` proves them there. With `n` left open,
   terms are compared as written. At 64, two words that differ are unfolded bit by
-  bit, and `by rw(…)` or `calc` can run out of steps.
+  bit, and `by rw(…)` can run out of steps.
 - `"Hi"` is a `String` and `'é'` a `Char`, with `import std::text::string;`. `b"Hi\n"` is a list of
   bytes, `List<BitVec(8)>`, and `b'H'` one byte, with `import std::data::bitvec::core;`.
 - `designation & := Class::method;` lets an operator work on your own types. It

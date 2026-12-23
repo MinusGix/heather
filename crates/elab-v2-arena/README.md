@@ -240,7 +240,10 @@ proofs leave the checked prefix and callback stream untouched.
   that names a value of an indexed family keeps the value it named.
 - Recursion may go to a part of a part, as in `Cons(a, Cons(b, rest))`, also
   through a function field.
-- `a ↔ b` is a pair of `a → b` and `b → a`.
+- `P ∧ Q`, `P ∨ Q` and `P ↔ Q` are `And`, `Or` and `Iff` from `std::core::logic`.
+  Without that module `P ↔ Q` is a pair of `P → Q` and `Q → P`.
+- `class C<K> { add as +: K → K → K }` gives `+` a meaning at every type with a
+  `C` (`src/operators.rs`).
 - An arm that names the matched value gets the constructor it matched, also
   in a recursive fold. A call under a function field, as in
   `next(|b| bind(k(b), f))`, uses that field's hypothesis.

@@ -89,6 +89,7 @@ macro_rules! nodes {
                 Ok(x)
             }
             pub fn is_ground(&self, root: ExprId) -> bool {
+                if self.holes[root.index()] { return false; }
                 let mut todo = vec![root];
                 let mut seen = HashSet::default();
                 while let Some(x) = todo.pop() {
@@ -109,7 +110,7 @@ macro_rules! nodes {
                 let mut seen = HashSet::default();
                 let mut found = vec![];
                 while let Some(x) = todo.pop() {
-                    if !seen.insert(x) { continue; }
+                    if !self.holes[x.index()] || !seen.insert(x) { continue; }
                     match self.get(x) {
                         Meta(m) => if !found.contains(&m) { found.push(m) },
                         Var(_) | Lit(_) | Big(_) | Global(..) | Rec(..) $(| $atom)* $(| $level(_))* => {}
@@ -118,19 +119,12 @@ macro_rules! nodes {
                 }
                 Ok(found.len())
             }
-            /// Canonical ground term key including resolved universe levels and every
-            /// child node. Returns `None` on metas, unresolved levels, or >4,096 nodes.
-            pub fn ground_term_key(&mut self, root: ExprId) -> Option<Vec<u64>> {
-                fn push_level(levels: &mut super::levels::Levels, l: u32, out: &mut Vec<u64>) -> Option<()> {
-                    let v = levels.tactic_level(l).ok()?;
-                    out.push(v.floor());
-                    out.push(v.offsets().len() as u64);
-                    for &(p, o) in v.offsets() {
-                        out.push(p as u64);
-                        out.push(o);
-                    }
-                    Some(())
-                }
+            /// A key for a zonked term, with every child node and the resolved
+            /// universe levels. Unsolved metas and levels are numbered in order, so
+            /// terms that differ only in their choice have the same key. Includes
+            /// what is known about the levels. Returns `None` above 4,096 nodes.
+            pub fn pattern_key(&mut self, root: ExprId) -> Option<Vec<u64>> {
+                let (mut metas, mut open) = (Vec::new(), Vec::new());
                 let mut out = Vec::new();
                 let mut todo = vec![root];
                 let mut steps = 0usize;
@@ -138,9 +132,10 @@ macro_rules! nodes {
                     steps += 1;
                     if steps > 4096 { return None; }
                     let node = self.get(x);
-                    out.push(node.tag()? as u64);
+                    // Only a meta has no tag.
+                    out.push(node.tag().map_or(u64::MAX, |t| t as u64));
                     match node {
-                        Meta(_) => return None,
+                        Meta(m) => out.push(super::levels::number(&mut metas, m.0) as u64),
                         Var(i) => out.push(i as u64),
                         Lit(n) => out.push(n),
                         Big(i) => {
@@ -153,14 +148,15 @@ macro_rules! nodes {
                             out.push(n as u64);
                             for j in 0..n {
                                 let l = self.levels.args(args)[j];
-                                push_level(&mut self.levels, l, &mut out)?;
+                                self.levels.pattern(l, &mut open, &mut out)?;
                             }
                         }
                         $($atom => {},)*
-                        $($level(l) => push_level(&mut self.levels, l, &mut out)?,)*
+                        $($level(l) => self.levels.pattern(l, &mut open, &mut out)?,)*
                         $($tag($($x),+) => { $(todo.push($x);)+ })*
                     }
                 }
+                self.levels.waiting(&mut open, &mut out)?;
                 Some(out)
             }
         }
@@ -240,6 +236,9 @@ pub(super) struct Arena {
     /// Bit `i` says that variable `i` is free in the term. The top bit stands
     /// for every variable from 63 on.
     free: Vec<u64>,
+    /// For each node, whether a metavariable is written anywhere in it. If
+    /// not, no solution can change it.
+    holes: Vec<bool>,
     // Kept across declarations. Source and tactics mention few of these.
     big: Vec<Vec<u64>>,
     shared: Vec<ExprId>,
@@ -324,6 +323,7 @@ impl Arena {
         self.nodes.truncate(n);
         self.loose.truncate(n);
         self.free.truncate(n);
+        self.holes.truncate(n);
         while self.labels.last().is_some_and(|l| l.0.index() >= n) { self.labels.pop(); }
         self.parts.clear();
         self.normal.clear();
@@ -366,6 +366,7 @@ impl Arena {
         self.nodes.extend([Nat, Sort(0)]);
         self.loose.extend([0, 0]);
         self.free.extend([0, 0]);
+        self.holes.extend([false, false]);
         self.levels.reset();
         self.fuel = super::GAS;
         self.next_ask = usize::MAX;
@@ -459,15 +460,18 @@ impl Arena {
             if old != id { return Ok(old); }
         }
         let (mut loose, mut free) = if let Var(i) = node { (i.saturating_add(1), 1 << i.min(63)) } else { (0, 0) };
+        let mut holes = matches!(node, Meta(_));
         node.map(|x, bind| {
             loose = loose.max(self.loose[x.index()].saturating_sub(bind));
             let inner = self.free[x.index()];
             free |= inner >> bind | inner & 1 << 63;
+            holes |= self.holes[x.index()];
             Ok(x)
         })?;
         self.nodes.push(node);
         self.loose.push(loose);
         self.free.push(free);
+        self.holes.push(holes);
         Ok(id)
     }
     /// Make a binder that the source gives a name.
@@ -543,7 +547,7 @@ impl Arena {
     fn walk(&mut self, x: ExprId, cut: u32, d: usize, op: Op<'_>) -> Result<ExprId> {
         // Nothing here can change. Without this, a term with much sharing is
         // copied once for every path to it.
-        if !matches!(op, Op::Zonk) && self.loose[x.index()] <= cut { return Ok(x) }
+        if if matches!(op, Op::Zonk) { !self.holes[x.index()] } else { self.loose[x.index()] <= cut } { return Ok(x) }
         // If the variable isn't here, it doesn't matter what it stands for.
         let op = match op {
             Op::Sub(_) if cut < 63 && self.free[x.index()] >> cut & 1 == 0 => Op::Drop,
@@ -690,9 +694,7 @@ impl Arena {
         }
     }
     pub fn zonk(&mut self, x: ExprId) -> Result<ExprId> {
-        if self.trail.is_empty() || matches!(self.get(x), Var(_) | Nat | Sort(_) | Global(..) | Lit(_) | Big(_) | Zero) {
-            return Ok(x);
-        }
+        if self.trail.is_empty() || !self.holes[x.index()] { return Ok(x); }
         self.walk(x, 0, 0, Op::Zonk)
     }
 
@@ -842,6 +844,7 @@ impl Arena {
         while self.stack.len() > start {
             self.tick(0)?;
             let e = self.stack.pop().unwrap();
+            if !self.holes[e.index()] { continue }
             if let Meta(id) = self.get(e) {
                 ensure(id != m, "occurs check")?;
                 self.stack.extend(self.slots[id.0 as usize].solution);
@@ -953,8 +956,18 @@ impl Arena {
                         eq.active = false;
                         self.retired.push(j);
                         let (a, b) = (eq.lhs, eq.rhs);
-                        self.compare(module, a, b, 0, true)?;
-                        self.settle_names(module, a, b)?;
+                        let before = self.mark();
+                        match self.compare(module, a, b, 0, true) {
+                            // It can look like this while another hole is open,
+                            // such as the instance of an inner operation.
+                            Err(e) if e.message == "type mismatch" => {
+                                self.rollback(before);
+                                let (a, b) = (self.zonk(a)?, self.zonk(b)?);
+                                if !self.holes[a.index()] && !self.holes[b.index()] { return Err(e) }
+                                self.wait(a, b)?;
+                            }
+                            result => { result?; self.settle_names(module, a, b)?; }
+                        }
                     }
                 }
             }
@@ -989,11 +1002,69 @@ impl Arena {
             }
         }
     }
+    /// Compare these once one of their holes is filled.
+    fn wait(&mut self, a: ExprId, b: ExprId) -> Result<()> {
+        let equation = self.waiting.len();
+        self.waiting.push(Equation {
+            lhs: a,
+            rhs: b,
+            active: true,
+        });
+        // An argument can become a pattern variable before the head
+        // itself is assigned, so watch the whole zonked equation.
+        let mut todo = vec![a, b];
+        while let Some(x) = todo.pop() {
+            self.tick(0)?;
+            if !self.holes[x.index()] { continue }
+            let x = self.solved(x);
+            if let Meta(meta) = self.get(x) {
+                let previous = self.slots[meta.0 as usize]
+                    .watch
+                    .replace(self.watches.len());
+                self.watches.push(Watch {
+                    meta,
+                    equation,
+                    previous,
+                });
+            } else {
+                todo.extend(self.get(x).children())
+            }
+        }
+        Ok(())
+    }
     // Two successors leave their predecessors to compare. Those come back to
     // the loop above, since a number can have thousands of them.
     fn compare_heads(&mut self, module: &Module, a: ExprId, b: ExprId, start: usize, d: usize, defer: bool) -> Result<Option<(ExprId, ExprId)>> {
         self.tick(d)?;
+        // As written, which is what a hole takes below.
         let original = (a,b);
+        let (a, wait_a) = self.settle(module, a, d)?;
+        let (b, wait_b) = self.settle(module, b, d)?;
+        if self.alike(a, b)? { return Ok(None) }
+        // The other side may be the function that the instance will name, so
+        // don't unfold it before the instance is found.
+        let differ = |x: Node, y: Node| !matches!((x, y), (Global(i, _), Global(j, _)) if i == j);
+        if (defer || self.trying) && wait_a.is_some() != wait_b.is_some() && self.flex(a).is_none() && self.flex(b).is_none()
+            && differ(self.head_args(a).0, self.head_args(b).0)
+        {
+            ensure(!self.trying, super::calls::UNDECIDED)?;
+            self.wait(a, b)?;
+            return Ok(None);
+        }
+        // A hole takes a call as written below, so don't compute it first.
+        if !self.trying && self.flex(a).is_some() != self.flex(b).is_some() {
+            let (hole, value) = if self.flex(a).is_some() { (a, original.1) } else { (b, original.0) };
+            let value = self.zonk(value)?;
+            if matches!(self.head_args(value).0, Global(..)) {
+                let mark = self.mark();
+                let hole = self.zonk(hole)?;
+                match self.assign(module, hole, value) {
+                    Ok(true) => return Ok(None),
+                    Err(e) if e.is_resource_error() => return Err(e),
+                    _ => self.rollback(mark),
+                }
+            }
+        }
         let Some((a, b)) = self.unlike(module, a, b, d)? else { return Ok(None) };
         let a = self.whnf(module, a, d)?;
         let b = self.whnf(module, b, d)?;
@@ -1029,30 +1100,7 @@ impl Arena {
         if left.or(right).is_some() {
             ensure(!self.trying, super::calls::UNDECIDED)?;
             ensure(defer, "non-pattern")?;
-            let equation = self.waiting.len();
-            self.waiting.push(Equation {
-                lhs: a,
-                rhs: b,
-                active: true,
-            });
-            // An argument can become a pattern variable before the head
-            // itself is assigned, so watch the whole zonked equation.
-            let mut todo = vec![a, b];
-            while let Some(x) = todo.pop() {
-                self.tick(0)?;
-                if let Meta(meta) = self.get(x) {
-                    let previous = self.slots[meta.0 as usize]
-                        .watch
-                        .replace(self.watches.len());
-                    self.watches.push(Watch {
-                        meta,
-                        equation,
-                        previous,
-                    });
-                } else {
-                    todo.extend(self.get(x).children())
-                }
-            }
+            self.wait(a, b)?;
             return Ok(None);
         }
         let mut eq = |x, y| self.compare(module, x, y, d + 1, defer);

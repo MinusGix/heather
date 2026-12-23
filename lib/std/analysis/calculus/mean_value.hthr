@@ -1,4 +1,4 @@
-import std::analysis::calculus::derivative;
+import std::analysis::real::limit;
 import std::analysis::closed_interval;
 import std::analysis::real::function;
 import std::analysis::sequence;

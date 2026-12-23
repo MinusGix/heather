@@ -1,8 +1,7 @@
 import stored;
 theorem to_bits_inj<A, B>(encode: A -> B, decode: B -> A, x, y: A, left: decode(encode(x)) == x, right: decode(encode(y)) == y, h: encode(x) == encode(y)): x == y := calc {
-    x
-    = decode(encode(x)) := reverse_eq(decode(encode(x)), x, left),
-    = decode(encode(y)) := transport(decode, encode(x), encode(y), h),
-    = y := right,
+    x == decode(encode(x)) := reverse_eq(decode(encode(x)), x, left),
+    == decode(encode(y)) := transport(decode, encode(x), encode(y), h),
+    == y := right,
 };
 theorem byte_injective(x, y: Nat, h: byte_put(x) == byte_put(y)): x == y = to_bits_inj(byte_put, byte_get, x, y, byte_roundtrip(x), byte_roundtrip(y), h);

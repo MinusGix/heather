@@ -111,12 +111,12 @@ fn run(package: &'static str, expected: Counts) {
 
 #[test]
 fn relation() {
-    run("core/relation", (6, 240, 156));
+    run("core/relation", (7, 246, 156));
 }
 
 #[test]
 fn algebra() {
-    run("algebra", (19, 818, 549));
+    run("algebra", (19, 821, 548));
 }
 
 #[test]

@@ -90,13 +90,19 @@ theorem RootStage::cut_width<A>(o: RingOps<A>, eq, lt, le: A → A → Sort, k: 
     let a = s.located.add;
     let q = a.strict.eqv;
     let m = s.sr.semiring;
-    let d = o.mul(t, u);
-    let h = q.join(o.mul(o.add(c, t), u), o.mul(o.one, u), u, m.productRespect(o.add(c, t), o.one, u, u, sum, q.selfRel(u)), m.one_mul(u));
-    let j = q.join(o.add(o.mul(c, u), d), o.mul(o.add(c, t), u), u, q.swap(o.mul(o.add(c, t), u), o.add(o.mul(c, u), d), m.dist.distrib_r(c, t, u)), h);
-    let z = OrderedAddMonoid::add_le_cancel_r(o, eq, lt, le, a, v, o.mul(c, u), d, StrictOrder::le_of_same_r(eq, lt, le, a.strict, o.add(v, d), u, o.add(o.mul(c, u), d), j, cut));
     let b = OrderedField::npow(o, c, n);
-    let i = q.join(o.mul(o.mul(b, c), w), o.mul(o.mul(c, b), w), o.mul(c, o.mul(b, w)), m.productRespect(o.mul(b, c), o.mul(c, b), w, w, s.sr.comm(b, c), q.selfRel(w)), m.productAssoc(c, b, w));
-    PseudoOrder::le_trans(eq, lt, le, MkPseudoOrder(a.strict, s.located.cotrans), v, o.mul(c, u), o.mul(o.mul(b, c), w), z, StrictOrder::le_of_same_r(eq, lt, le, a.strict, o.mul(c, u), o.mul(c, o.mul(b, w)), o.mul(o.mul(b, c), w), i, OrderedSemiring::mul_le_mono_l(o, eq, lt, le, s, u, o.mul(b, w), c, width, pc)))
+    let shrunk = OrderedAddMonoid::add_le_cancel_r(o, eq, lt, le, a, v, o.mul(c, u), o.mul(t, u), calc {
+        le(o.add(v, o.mul(t, u)), u) := cut,
+        eq(o.mul(o.one, u), _) := m.one_mul(u),
+        eq(o.mul(o.add(c, t), u), _) := m.productRespect(o.add(c, t), o.one, u, u, sum, q.selfRel(u)),
+        eq(_, o.add(o.mul(c, u), o.mul(t, u))) := m.dist.distrib_r(c, t, u),
+    });
+    calc {
+        le(v, o.mul(c, u)) := shrunk,
+        le(_, o.mul(c, o.mul(b, w))) := OrderedSemiring::mul_le_mono_l(o, eq, lt, le, s, u, o.mul(b, w), c, width, pc),
+        eq(o.mul(o.mul(c, b), w), _) := m.productAssoc(c, b, w),
+        eq(o.mul(o.mul(b, c), w), _) := m.productRespect(o.mul(b, c), o.mul(c, b), w, w, s.sr.comm(b, c), q.selfRel(w)),
+    }
 }
 
 class RootBracket<A>(o: RingOps<A>, lt, le: A → A → Sort, a, b: A, f: A → A, c, w: A, n: Nat) {

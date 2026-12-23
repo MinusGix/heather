@@ -13,6 +13,8 @@ pub(super) struct State {
     pub omega: Option<NatArithLemmas>,
     pub decreases: Option<decreases::Support>,
     pub order: Option<Order>,
+    /// What `ring` knows about the operations of `omega`.
+    pub ring: std::sync::OnceLock<Vec<k::Expr>>,
     pub pending: Vec<k::Decl>,
     pub(super) use_order: bool,
     pub dispatching: bool,
@@ -23,7 +25,6 @@ pub(super) struct Order {
     start: u32,
     pub laws: NatOrder,
     pub ops: [u32; 4],
-    pub ring: std::sync::OnceLock<Vec<k::Expr>>,
 }
 
 impl From<k::Error> for Box<Error> {
@@ -91,7 +92,7 @@ impl Module {
                 laws.le(z.clone(),z.clone()), laws.lt(z.clone(),z)]
                 .map(|t| crate::tactics::constant(&t).ok_or(k::Error::Mismatch));
             state.pending.extend(block);
-            state.order = Some(Order { start, laws, ring: Default::default(), ops: [add?,mul?,le?,lt?] });
+            state.order = Some(Order { start, laws, ops: [add?,mul?,le?,lt?] });
         }
         Ok(())
     }
@@ -228,7 +229,7 @@ impl Module {
         if result.is_err() && (new_omega || new_order) {
             state.env.truncate(self.count);
             state.pending.clear();
-            if new_omega { state.omega = None }
+            if new_omega { state.omega = None; state.ring = Default::default() }
             if new_order { state.order = None }
         }
         result
@@ -352,6 +353,12 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
     let mut rewrite = false;
     let mut requested = (false,false);
     let start = ast.exprs.partition_point(|n| n.span.end <= span.start);
+    let mut need = |name: &str| match name {
+        "omega" | "cutsat" | "le_unique" | "ring" | "abel" => requested.0 = true,
+        "rw_then" | "rewrite" => rewrite = true,
+        "linarith_chain" | "linarith" => requested.1 = true,
+        _ => {}
+    };
     ast.exprs[start..].iter().take_while(|n| n.span.end <= span.end).for_each(|n| {
         let mut i = match n.kind {
             X::By(i) => i,
@@ -363,12 +370,7 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
                     let name = ast[p[0].kind];
                     if !matches!(name, "defer" | "apply") {
                         by = true;
-                        match name {
-                            "omega" | "cutsat" | "le_unique" => requested.0 = true,
-                            "rw_then" | "rewrite" => rewrite = true,
-                            "calc" | "linarith_chain" | "linarith" | "ring" | "abel" => requested.1 = true,
-                            _ => {}
-                        }
+                        need(name);
                     }
                 }
                 return;
@@ -381,12 +383,7 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
             let name = ast[p[0].kind];
             if !matches!(name, "defer" | "apply") {
                 by = true;
-                match name {
-                    "omega" | "cutsat" | "le_unique" => requested.0 = true,
-                    "rw_then" | "rewrite" => rewrite = true,
-                    "calc" | "linarith_chain" | "linarith" | "ring" | "abel" => requested.1 = true,
-                    _ => {}
-                }
+                need(name);
             }
         } else {
             by = true;
@@ -398,10 +395,6 @@ pub(super) fn requested(ast: &s::Ast<'_>, span: Span, cold: bool) -> (bool,bool,
     if requested.1 && ast.exprs[start..].iter().take_while(|n| n.span.end <= span.end)
         .any(|n| matches!(&n.kind, X::Path(p) if p.last().is_some_and(|n| ast[n.kind] == "iLe"))) {
         requested.0 = true;
-    }
-    if requested.0 && ast.exprs[start..].iter().take_while(|n| n.span.end <= span.end)
-        .any(|n| matches!(&n.kind, X::Path(p) if p.last().is_some_and(|n| ast[n.kind] == "rSame"))) {
-        requested.1 = true;
     }
     (by, requested.0, requested.1)
 }

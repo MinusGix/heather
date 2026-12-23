@@ -50,7 +50,7 @@ theorem lift_succ(a, b: Nat, h: a == b): Succ(a) == Succ(b) = by rw(h);
 theorem transport<A, B>(f: A -> B, a, b: A, h: a == b): f(a) == f(b) = by rw(h);
 theorem reverse_eq<A>(a, b: A, h: a == b): b == a = by rw(h);
 theorem offset_step(n: Nat): n < n + 1 = by omega;
-theorem offset_refl(n: Nat): n == n = by calc(n);
+theorem offset_refl(n: Nat): n == n = Refl();
 theorem le_self(n: Nat): n <= n = omega();
 theorem le_next(n: Nat): n <= n + 1 = omega();
 theorem zero_small: 0 < 2 = omega();

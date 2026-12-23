@@ -104,7 +104,7 @@ impl Elab<'_, '_> {
             }
             ("Concat", _) => return Err("define Concat in scope to use ++".into()),
             ("Not", _) => return Err("define Not in scope to use ¬".into()),
-            ("AnonCtor", _) => return Err("define AnonCtor in scope to use ⟨…⟩".into()),
+            ("AnonCtor", _) => return Err("`⟨…⟩` needs a type here that says what it builds".into()),
             ("Same", _) => return Err("define Same in scope to use ≈".into()),
             ("Vec", _) => return Err("define Vec in scope to use [T; n]".into()),
             ("Add" | "Mul" | "Le" | "Lt", [x, y]) => {

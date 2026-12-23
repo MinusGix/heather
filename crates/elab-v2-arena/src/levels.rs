@@ -24,6 +24,10 @@ struct Slot {
     value: Option<L>,
     cache: Option<(u64, L)>,
 }
+/// The position of `x` in `seen`, which it joins if it is new.
+pub(super) fn number<T: PartialEq>(seen: &mut Vec<T>, x: T) -> usize {
+    seen.iter().position(|y| *y == x).unwrap_or_else(|| { seen.push(x); seen.len() - 1 })
+}
 pub(super) type Mark = (usize, usize, usize, usize, usize);
 impl Levels {
     pub fn bind(&mut self, ast: &s::Ast<'_>, h: &s::Header) -> Result<()> {
@@ -248,6 +252,29 @@ impl Levels {
 
     // A tactic may use open header parameters as rigid constants. Leave
     // their original slot numbers in proofs for subsequent inference.
+    /// Append `a` to a key. The levels in `open` have no value yet, and are
+    /// known by their position there.
+    pub fn pattern(&mut self, a: u32, open: &mut Vec<u16>, out: &mut Vec<u64>) -> Option<()> {
+        let value = self.resolve(a).ok()?;
+        out.extend([value.floor(), value.offsets().len() as u64]);
+        for &(p, o) in value.offsets() {
+            let fixed = (p as usize) < self.rigid;
+            let p = if fixed { p as usize } else { self.rigid + number(open, p) };
+            out.extend([p as u64, o]);
+        }
+        Some(())
+    }
+    /// Append the equations that wait for a level in `open`.
+    pub fn waiting(&mut self, open: &mut Vec<u16>, out: &mut Vec<u64>) -> Option<()> {
+        for i in 0..self.pending.len() {
+            let (a, b) = self.pending[i];
+            let sides = [self.resolve(a).ok()?, self.resolve(b).ok()?];
+            if sides.iter().any(|l| l.offsets().iter().any(|(p, _)| open.contains(p))) {
+                for l in [a, b] { self.pattern(l, open, out)?; }
+            }
+        }
+        Some(())
+    }
     pub fn tactic_level(&mut self, a: u32) -> Result<L> {
         let value = self.resolve(a)?;
         for &(p, _) in value.offsets() {

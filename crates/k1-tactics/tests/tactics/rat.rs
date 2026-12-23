@@ -107,7 +107,7 @@ fn fractions_replay() {
     let same = |a, b| c(ids.same).apps([a, b]);
     let g = same(frac(s(v(0)), v(0)), frac(s(v(1)), v(1)));
     for goal in [goal(ids, ids.of_nat), goal(ids, ids.neg_succ), g] {
-        let p = simp.rat_ring(&goal, ids, &laws).unwrap();
+        let p = simp.rat_ring(&goal, ids, &laws, None).unwrap();
         ds.push(Decl::Def {
             univ_params: 0,
             reducible: false,
@@ -116,7 +116,7 @@ fn fractions_replay() {
         });
     }
     assert!(
-        simp.rat_ring(&same(frac(s(z()), v(0)), frac(s(z()), v(1))), ids, &laws)
+        simp.rat_ring(&same(frac(s(z()), v(0)), frac(s(z()), v(1))), ids, &laws, None)
             .is_err()
     );
     k1::wire::replay(&k1::wire::encode(&ds).unwrap(), Default::default()).unwrap();
@@ -132,7 +132,7 @@ fn rat_ring_latency() {
     let mut times = vec![];
     for _ in 0..31 {
         let t = std::time::Instant::now();
-        simp.rat_ring(&g, ids, &laws).unwrap();
+        simp.rat_ring(&g, ids, &laws, None).unwrap();
         times.push(t.elapsed());
     }
     times.remove(0);
