@@ -145,7 +145,7 @@ namespace Native {
             set(outs, ts, o, xs, _) with (rest) => |e, r, h, p| rest(_, r, small_push(e, compute(o)(read(takes(o), e)(xs)), h, small_compute(o)(_, p.fst, small_read(takes(o), e, h)(xs))), p.snd),
             branch(outs, ts, c, _, _) with (yes, no) => |e, r, h| small_taken(small_left(outs)(r), look(e, c), _, _, yes(e, r, h), no(e, r, h)),
             block(outs, ts, us, _, _) with (first, then) => |e, r, h, p| small_after(Vals(us), outs, _, r, small_all(us), |v, g| then(push_vals(us)(ts, e, v), r, small_push_all(us)(ts, e, v, h, g)), p.witness)(first(e, p.witness, h, p.proof.fst), p.proof.snd),
-            repeat(outs, ts, us, start, _) with (body) => |e, r, h, p| small_rounds(us, outs, _, |s, x, g| body(push_vals(us)(ts, e, s), x, small_push_all(us)(ts, e, s, h, g)), _, r, p)(small_read(us, e, h)(start)),
+            repeat(outs, ts, us, begin_, _) with (body) => |e, r, h, p| small_rounds(us, outs, _, |s, x, g| body(push_vals(us)(ts, e, s), x, small_push_all(us)(ts, e, s, h, g)), _, r, p)(small_read(us, e, h)(begin_)),
             call(outs, ts, f, xs, ls) => |e, r, h, p| along(small_left(outs), p.proof.snd, small_route(outs, f.ways)(ls, p.witness, keeps(f, _, p.witness, small_read(f.params, e, h)(xs), p.proof.fst)))
         }
     }

@@ -1,0 +1,29 @@
+// Division at several widths, and routines with more words than registers that a
+// division leaves free.
+import std::word;
+import native::native;
+import native::forms;
+
+fn quotient_8(x, y: u8) → u8 { x / y }
+
+fn quotient_8_native → Native(quotient_8) { by read }
+
+fn remainder_16(x, y: u16) → u16 { x % y }
+
+fn remainder_16_native → Native(remainder_16) { by read }
+
+fn divided_mix(a, b, c, d: u32) → u32 { ((a / b) ^ (c % b)) + a % d + d / c + (a ^ b ^ c ^ d) }
+
+fn divided_mix_native → Native(divided_mix) { by read }
+
+fn divided_often(a, b, c, d, e, g: u64) → u64 {
+    let p := a / b;
+    let q := c % d;
+    let r := e / g;
+    let s := a % e;
+    let t := b / c;
+    let u := d % g;
+    (p ^ q) + (r ^ s) + (t ^ u) + a + b + c + d + e + g + a / (g ^ p)
+}
+
+fn divided_often_native → Native(divided_often) { by read }

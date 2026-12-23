@@ -60,7 +60,7 @@ if (( $# == 0 )); then
   # C0 still uses unqualified imports relative to its own directory.
   "${check[@]}" --root lib/c0 lib/c0/entry.hthr
   MEMORY_GIB=16 CPU_SECONDS=1500 "${check[@]}" --timings --root lib \
-    lib/std lib/k1/entry.hthr lib/native/entry.hthr lib/x86/entry.hthr "$together" > "$library_log" 2>&1 &
+    lib/std lib/native lib/k1/entry.hthr lib/x86/entry.hthr "$together" > "$library_log" 2>&1 &
   library=$!
   cargo test --workspace --no-run
   library_status=0
