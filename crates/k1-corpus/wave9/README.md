@@ -63,9 +63,9 @@ end-of-list read across the length theorem.
 Run from the repository root with Bash and Rust installed.
 
 ```sh
-cargo test -p heather-k1-corpus --test wave7 --test wave8 --test wave9 -- --test-threads=4
+scripts/test -p heather-k1-corpus --test wave7 --test wave8 --test wave9 -- --test-threads=4
 cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
-cargo test --release -p heather-k1-corpus --test wave7 --test wave8 --test wave9 -- --ignored --nocapture --test-threads=1
+scripts/test --release -p heather-k1-corpus --test wave7 --test wave8 --test wave9 -- --ignored --nocapture --test-threads=1
 ```
 
 Base `44b9d678a`, Linux x86-64, Intel Xeon Platinum 8573C, four CPU

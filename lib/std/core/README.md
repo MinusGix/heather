@@ -46,9 +46,9 @@ The archived name audit checked 359 named declarations against the base sources,
 ## Verification
 
 ```sh
-cargo test -p heather-k1-corpus --test full_core -- --test-threads=4
+scripts/test -p heather-k1-corpus --test full_core -- --test-threads=4
 cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
-cargo test -p heather-k1-modules --test project std_facade_opaque_edits
+scripts/test -p heather-k1-modules --test project std_facade_opaque_edits
 ```
 
 The corpus test elaborates and replays core with its shared list dependency.
