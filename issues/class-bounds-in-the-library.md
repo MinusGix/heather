@@ -18,9 +18,10 @@ makes all of it `<K: OrderedField>`, and the arguments are then found.
 - [x] Pilot: `lib/std/analysis/calculus/derivative.hthr` over that class.
 - [ ] `limit.hthr` keeps six declarations in the old form for `mean_value`,
   `taylor` and `integral`. Remove them when those files are converted.
-- [ ] `RealField` has a field `ofInt` with no law, only because `RingOps` has one.
-- [ ] `section<K: OrderedField> { … }` gives the parameter to every declaration
-  inside. Today it says `unknown name`.
+- [ ] `RealField` is replaced by the hierarchy in [[one-algebra-hierarchy]].
+- [ ] `Bound` and `Bounded` move to a file of their own.
+- [ ] The derivative files use `section`, once it has parameters
+  ([[k1-section-parameters]]).
 - [ ] The other ten files, once the pilot looks right.
 
 Tracked in `docs/library/surface-plan.md`.

@@ -65,6 +65,7 @@ started) or **discuss**.
 | The library's own classes declare their operators, and no class names are built into the elaborator | with the pilot | [[operators-for-any-class]] |
 | `[a] ++ xs` | open | [[list-literal-left-of-append]] |
 | `⟨a, b⟩` for a witness or a conjunction, as a value and as a pattern | done | [[k1-anonymous-constructor-literals]] |
+| `x ^ n`, `∑ i < n, f(i)`, `x / 2`, `2` and `\|x\|` for any class | open | [[k1-math-notation]] |
 | `(a, b)` for `Pair<A, B>` | open | [[k1-anonymous-constructor-literals]] |
 | `∃ x, P(x)` without writing the type | open | [[proposition-operators]] |
 
@@ -74,6 +75,9 @@ started) or **discuss**.
 |---|---|---|
 | `calc` with a tactic as a step, over any relation, mixing `=`, `≈`, `<=` and `<` | next | [[k1-calc-step-tactics]] |
 | `ring` over `≈`, for any class with the laws, using equations | done | [[ring-for-any-class]] |
+| `apply f; give a; b`, in proofs and programs | done, and hardly used | [[k1-open-goals]] |
+| Named goals filled later, and tactics over every goal | open, lost in the move to K1 | [[k1-open-goals]] |
+| A tactic for bounds: `\|x\| <= a` and `\|y\| <= b` give `\|x * y\| <= a * b` | open | [[k1-math-notation]] |
 | `linarith` for any ordered field | open | [[ring-for-any-class]] |
 | `rw` in goals that are not equations, and along `≈` | open | [[rewrite-on-any-goal]] |
 | Goals print in the spelling we write | after the formatter pass | [[one-spelling-pass]] |
@@ -82,8 +86,10 @@ started) or **discuss**.
 
 | Piece | State | Issue |
 |---|---|---|
-| One ordered-field class with its own `≈`, used as `<K: RealField>` | building: `field.hthr` and the pilot exist, ten files to go | [[class-bounds-in-the-library]] |
-| `section<K: OrderedField> { … }` shares parameters | open | [[class-bounds-in-the-library]] |
+| One hierarchy from `Add` and `Setoid` to `OrderedField`, with the operations in the class. `RingOps` and `RealField` go | proposed | [[one-algebra-hierarchy]] |
+| Two parents share what they have in common, and a class's laws can use its own operators | next, the hierarchy needs it | [[classes-share-parents]] |
+| Library theorems over a class bound | the pilot is written over `RealField`, ten files to go | [[class-bounds-in-the-library]] |
+| `section<K: OrderedField> { … }` shares parameters | next | [[k1-section-parameters]] |
 | Method calls on a hypothesis: `hf.add(hg)` where `hf: Deriv(…)` | open | [[method-calls-on-propositions]] |
 | Structs for arguments that travel together | discuss, with examples | [[structs-for-repeated-arguments]] |
 
@@ -110,8 +116,10 @@ started) or **discuss**.
 
 1. Operators for any class, `≈`, and `∧ ∨ ↔`.
 2. `calc`.
-3. The pilot: `lib/std/analysis/calculus/derivative.hthr` over one class. It is
-   written, and we have not looked at it together yet.
+3. The pilot: `lib/std/analysis/calculus/derivative.hthr` over one class. Minus
+   likes the result, but not the class under it. So next: shared parents and
+   sections, then the hierarchy, then `field.hthr` again on top of it, with
+   bounds in a file of their own. The other ten files wait for that.
 4. The formatter pass over the library, once the pilot looks right. It touches
    nearly every file, so it needs a moment when no other branch is open. It is
    one commit that changes only the spelling, and every file must elaborate to
