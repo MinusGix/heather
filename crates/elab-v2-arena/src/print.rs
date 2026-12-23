@@ -673,7 +673,8 @@ impl<'a> Printer<'a> {
             "rLe" => Some(("<=", 2)), "rLt" => Some(("<", 2)), "rzero" => Some(("0", 0)), "rone" => Some(("1", 0)),
             _ => None,
         } && args.len() == n && m.is_taken("rationalCommRing") { return Some((op, args)) }
-        if let [x, y] = args[..] && let Some(op) = [("div", "/"), ("mod", "%")].into_iter().find(|x| self.is(id, "std::num::nat", x.0)) {
+        if let [x, y] = args[..] && let Some(op) = [("div", "/", Binary::Div), ("mod", "%", Binary::Rem)].into_iter()
+            .find(|x| self.is(id, "std::num::nat", x.0) && plain(x.2)) {
             return Some((op.1, vec![x, y]))
         }
         if let Some((op, given)) = self.meant(t) && !matches!(op, "count" | "[]") {
@@ -878,9 +879,9 @@ impl<'a> Printer<'a> {
         }
         let family = m.built_by(id)?;
         let f = &m.families[&family];
-        let fields = args.get(f.params.len()..)?;
+        let (params, fields) = args.split_at_checked(f.params.len())?;
         if !f.eta || fields.len() != f.projections.len() { return None }
-        let (base, changes) = self.changes(family, fields)?;
+        let (base, changes) = self.changes(family, params, fields)?;
         let base = self.term(base, UPDATE, false);
         let changes: Vec<_> = changes.into_iter().map(|(name, x)| format!("{name} = {}", self.term(x, 0, true))).collect();
         Some((UPDATE, format!("{base} with {{ {} }}", changes.join(", "))))
@@ -904,26 +905,28 @@ impl<'a> Printer<'a> {
     }
 
     /// The record that a constructor call changes, and the fields it sets.
-    fn changes(&mut self, family: u32, fields: &[E]) -> Option<(E, Vec<(String, E)>)> {
+    fn changes(&mut self, family: u32, params: &[E], fields: &[E]) -> Option<(E, Vec<(String, E)>)> {
         let m = self.m;
         let f = &m.families[&family];
         let mut base = None;
         for (i, &x) in fields.iter().enumerate() {
-            let found = self.kept(family, i, x).or_else(|| {
+            let found = self.kept(family, params, i, x).or_else(|| {
                 // A parent changed in place shows the record it belongs to.
-                let (parent, inner) = self.parent_fields(f, i, x)?;
-                let (old, _) = self.changes(parent, &inner)?;
-                self.kept(family, i, old)
+                let (parent, args) = self.parent_fields(f, i, x)?;
+                let (outer, inner) = args.split_at(m.families[&parent].params.len());
+                let (old, _) = self.changes(parent, outer, inner)?;
+                self.kept(family, params, i, old)
             });
             if let Some(x) = found { base = Some(x); break }
         }
         let base = base?;
         let mut changes = vec![];
         for (i, &x) in fields.iter().enumerate() {
-            if let Some(old) = self.kept(family, i, x) && self.same(old, base) { continue }
-            if let Some((parent, inner)) = self.parent_fields(f, i, x)
-                && let Some((old, more)) = self.changes(parent, &inner)
-                && let Some(old) = self.kept(family, i, old) && self.same(old, base)
+            if let Some(old) = self.kept(family, params, i, x) && self.same(old, base) { continue }
+            if let Some((parent, args)) = self.parent_fields(f, i, x)
+                && let (outer, inner) = args.split_at(m.families[&parent].params.len())
+                && let Some((old, more)) = self.changes(parent, outer, inner)
+                && let Some(old) = self.kept(family, params, i, old) && self.same(old, base)
             {
                 changes.extend(more);
                 continue
@@ -933,18 +936,21 @@ impl<'a> Printer<'a> {
         (!changes.is_empty()).then_some((base, changes))
     }
 
+    /// The parent built at field `i`, and what its constructor is given.
     fn parent_fields(&self, f: &Family, i: usize, x: E) -> Option<(u32, Vec<E>)> {
         let &parent = f.parents.get(i)?;
         let (Global(ctor, _), args) = self.a.head_args(x) else { return None };
         let p = self.m.families.get(&parent)?;
         (self.m.built_by(ctor) == Some(parent) && args.len() == p.params.len() + p.projections.len())
-            .then(|| (parent, args[p.params.len()..].to_vec()))
+            .then_some((parent, args))
     }
 
     // `s`, if this is field `i` of `s`.
-    fn kept(&self, family: u32, i: usize, x: E) -> Option<E> {
+    // An update can't change the type, so `s` has these parameters.
+    fn kept(&mut self, family: u32, params: &[E], i: usize, x: E) -> Option<E> {
         let (Global(id, _), args) = self.a.head_args(x) else { return None };
-        (self.projection(id)? == (family, i) && args.len() == self.m.families[&family].params.len() + 1).then(|| *args.last().unwrap())
+        let (&s, own) = args.split_last()?;
+        (self.projection(id)? == (family, i) && own.len() == params.len() && own.iter().zip(params).all(|(&x, &y)| self.same(x, y))).then_some(s)
     }
 
     // Text and lists
@@ -1030,7 +1036,7 @@ impl<'a> Printer<'a> {
         // A record taken apart.
         if let (Global(id, _), of) = self.a.head_args(args[0]) && let Some((family, 0)) = self.projection(id)
             && let f = &self.m.families[&family] && f.eta && args.len() == f.projections.len()
-            && let Some(&base) = of.last() && args.iter().enumerate().all(|(i, &x)| self.kept(family, i, x).is_some_and(|x| self.same(x, base)))
+            && let Some((&base, params)) = of.split_last() && args.iter().enumerate().all(|(i, &x)| self.kept(family, params, i, x).is_some_and(|x| self.same(x, base)))
         {
             let scrutinee = self.term(base, 1, false);
             let (pattern, body) = self.arm(head, &f.ctors[0], known);
