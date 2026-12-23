@@ -107,12 +107,22 @@ namespace Native {
         }
     }
 
-    fn moved_to(ms: List<Pair<Nat, Arg>>, s: Mach, k: Nat) → Bits(64) {
+    // What `d` gets, if it gets something.
+    fn move_for(ms: List<Pair<Nat, Arg>>, d: Nat) → Option<Arg> {
         match ms {
-            Nil => s.at(k),
-            Cons(m, _) with (rest) => way(same(m.fst, k), arg_value(s, m.snd), rest)
+            Nil => None,
+            Cons(m, _) with (rest) => way(same(m.fst, d), Some(m.snd), rest)
         }
     }
+
+    fn arg_or(o: Option<Arg>, s: Mach, k: Nat) → Bits(64) {
+        match o {
+            None => s.at(k),
+            Some(a) => arg_value(s, a)
+        }
+    }
+
+    fn moved_to(ms: List<Pair<Nat, Arg>>, s: Mach, k: Nat) → Bits(64) { arg_or(move_for(ms, k), s, k) }
 
     fn word_after(i: WordIns, s: Mach) → Mach {
         match i {
