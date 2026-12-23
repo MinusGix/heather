@@ -83,6 +83,9 @@ and elaborates that one declaration again, after everything that it finished
 already. This is also how an ambiguous name is found when just one of its
 meanings was loaded.
 
+A theorem from `register omega` counts as asked for when `omega` needs facts
+and every name in the term that it is about is loaded.
+
 Some imports can't come late: a declaration with default arguments, which is
 elaborated from source among the names before it, the generated arithmetic
 helpers, and `grind` rules, whose order matters. Then the driver begins the
