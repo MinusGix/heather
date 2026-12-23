@@ -24,14 +24,14 @@ impl Arena {
 
     /// The weak head normal form of `x`, if the kernel can tell.
     pub(super) fn ask_head(&mut self, module: &Module, x: E) -> Result<Option<E>> {
-        let Some(t) = self.finished(module, &[x])? else { return Ok(None) };
+        let Some(t) = self.finished(&[x])? else { return Ok(None) };
         let params = self.levels.tactic_params();
         let Some(t) = self.lend(|fuel| module.db.borrow_mut().evaluate(params, &t[0], fuel)) else { return Ok(None) };
         self.proof(module, &t, &mut HashMap::default(), 0).map(Some)
     }
     /// Whether `x` and `y` are equal, if the kernel can tell.
     pub(super) fn ask_same(&mut self, module: &Module, x: E, y: E) -> Result<Option<bool>> {
-        let Some(t) = self.finished(module, &[x, y])? else { return Ok(None) };
+        let Some(t) = self.finished(&[x, y])? else { return Ok(None) };
         let params = self.levels.tactic_params();
         Ok(self.lend(|fuel| module.db.borrow_mut().agree(params, &t[0], &t[1], fuel)))
     }
@@ -47,7 +47,7 @@ impl Arena {
     }
 
     /// Export terms that have no holes and no free variables.
-    fn finished(&mut self, module: &Module, roots: &[E]) -> Result<Option<Vec<k::Expr>>> {
+    fn finished(&mut self, roots: &[E]) -> Result<Option<Vec<k::Expr>>> {
         let start = self.levels.fuel;
         let mut seen = HashSet::default();
         let mut todo: Vec<_> = roots.iter().map(|&x| (x, 0)).collect();
@@ -86,11 +86,6 @@ impl Arena {
                 }
             }
             out.push(memo[&self.solved(root)].clone());
-        }
-        // The kernel may unfold any of these. If a cached import left out its
-        // body, the file has to be checked again with it.
-        for (x, _) in seen {
-            if let Global(id, _) = self.get(x) { module.request_body(id); }
         }
         Ok(Some(out))
     }

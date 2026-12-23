@@ -17,6 +17,32 @@ fn push(ast: &mut s::Ast<'_>, span: Span, kind: X) -> Index {
     id
 }
 
+/// What an expansion added to the syntax. A file can have many declarations
+/// with bounds, so they all share one tree and each one cleans up after itself.
+pub(super) struct Expansion {
+    exprs: usize,
+    symbols: usize,
+    params: Vec<(s::DeclId, Vec<s::Node<s::Param>>)>,
+}
+
+impl Expansion {
+    pub fn undo(self, ast: &mut Cow<'_, s::Ast<'_>>) {
+        if self.params.is_empty() { return }
+        let ast = ast.to_mut();
+        ast.exprs.truncate(self.exprs);
+        ast.symbols.truncate(self.symbols);
+        for (id, params) in self.params { *params_mut(ast, id) = params; }
+    }
+}
+
+fn params_mut<'a>(ast: &'a mut s::Ast<'_>, id: s::DeclId) -> &'a mut Vec<s::Node<s::Param>> {
+    match &mut ast.decls[id.0 as usize].kind.item {
+        Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..)
+        | Item::Struct(h, ..) | Item::Inductive(h, ..) | Item::Coinductive(h, ..) => &mut h.params,
+        _ => unreachable!(),
+    }
+}
+
 impl Module {
     fn bounds(&self, ast: &s::Ast<'_>, ty: Index) -> Option<Vec<Index>> {
         let mut todo = vec![ty];
@@ -38,11 +64,16 @@ impl Module {
         Some(bounds)
     }
 
-    pub(super) fn expand_bounds(&self, ast: &mut Cow<'_, s::Ast<'_>>, root: s::DeclId) {
-        if let Item::Mutual(ids) = &ast[root].kind.item {
-            for id in ids.clone() { self.expand_bounds(ast, id); }
-            return;
-        }
+    /// Expand the bounds of a declaration. The syntax is copied only if it is
+    /// borrowed.
+    pub(super) fn expand_bounds(&self, ast: &mut Cow<'_, s::Ast<'_>>, root: s::DeclId) -> Expansion {
+        let mut done = Expansion { exprs: ast.exprs.len(), symbols: ast.symbols.len(), params: vec![] };
+        let members = if let Item::Mutual(ids) = &ast[root].kind.item { ids.clone() } else { vec![root] };
+        for id in members { self.expand_header(ast, id, &mut done); }
+        done
+    }
+
+    fn expand_header(&self, ast: &mut Cow<'_, s::Ast<'_>>, root: s::DeclId, done: &mut Expansion) {
         let Some(h) = header(&ast[root].kind.item) else { return };
         let n = h.params.partition_point(|p| p.kind.generic);
         let resolved: Vec<_> = h.params[..n].iter().enumerate().filter_map(|(i, p)| {
@@ -73,11 +104,8 @@ impl Module {
             }
         }
         params.splice(n..n, dictionaries);
-        match &mut ast.decls[root.0 as usize].kind.item {
-            Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..)
-            | Item::Struct(h, ..) | Item::Inductive(h, ..) | Item::Coinductive(h, ..) => h.params = params,
-            _ => unreachable!(),
-        }
+        let written = std::mem::replace(params_mut(ast, root), params);
+        done.params.push((root, written));
     }
 }
 

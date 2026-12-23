@@ -112,7 +112,7 @@ impl Elab<'_, '_> {
 
     #[cold]
     pub(super) fn mismatch(&mut self, mut e: Box<Error>, expected: Local, found: Local) -> Box<Error> {
-        if e.message == "type mismatch" && self.module.demand.is_none() {
+        if e.message == "type mismatch" && !self.module.on_demand() {
             let found = self.a.beta(found).unwrap_or(found);
             let [expected, found] = self.format_both(expected, found);
             e.shown = Some(format!("type mismatch\nexpected: {expected}\n   found: {found}").into());

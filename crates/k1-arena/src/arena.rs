@@ -111,6 +111,9 @@ enum Probe {
     Expr(u64),
 }
 
+#[path = "slots.rs"]
+mod slots;
+pub use slots::Later;
 #[path = "rewind.rs"]
 mod rewind;
 pub use rewind::Checkpoint;
@@ -118,7 +121,7 @@ pub use rewind::Checkpoint;
 #[derive(Default)]
 pub struct Arena {
     nodes: Vec<Node>,
-    prefix: Vec<check::Entry>,
+    prefix: slots::Prefix,
     // Empty between transactions. Keep small allocations across declarations.
     context: Vec<ExprId>,
     kinds: HashMap<u32, check::Kind>,

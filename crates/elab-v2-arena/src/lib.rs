@@ -30,6 +30,7 @@ pub mod sha;
 mod linked;
 mod registrations;
 mod hydration;
+pub use hydration::{BlockForm, Form, Imports};
 pub use linked::OPERATOR_PRELUDE;
 pub use registry::{RegistryDelta, RegistryReads};
 mod levels;
@@ -174,6 +175,17 @@ pub enum Checked {
     Block(IndBlock),
     Coind(Box<CoIndDecl>),
 }
+impl Checked {
+    /// How many slots it takes.
+    fn width(&self) -> usize {
+        match self {
+            Checked::Term(_) => 1,
+            Checked::Coind(b) => 2 + b.fields.len(),
+            Checked::Block(b) if b.eta => 2 + b.members[0].ctors[0].fields.len(),
+            Checked::Block(b) => b.members.iter().map(|m| 2 + m.ctors.len()).sum(),
+        }
+    }
+}
 #[derive(Default)]
 struct Scratch {
     arena: Arena,
@@ -212,9 +224,10 @@ impl Parameter {
 
 pub struct Module {
     grind: tactics::grind::Index,
-    demand: Option<Box<hydration::Demand>>,
     registrations: registrations::Entries,
     producers: hooks::Producers,
+    // Imported slots that were filled after later ones, in that order.
+    late: Vec<u32>,
     derivations: derive_wire::Prefix,
     tactics: Option<Box<omega::State>>,
     intern: bool,
@@ -268,7 +281,7 @@ impl Module {
         }
         Self {
             grind: Default::default(),
-            demand: None,
+            late: vec![],
             scratch: None,
             registrations: Default::default(),
             producers: Default::default(),
@@ -337,6 +350,21 @@ impl Module {
         result
     }
 
+    /// The same as [Self::extend_with], or with `imported` as
+    /// [Self::extend_import], for syntax that can change on the way. It is as
+    /// before afterwards. Use this to elaborate a file one declaration at a
+    /// time: the others copy the file if a declaration in it has class bounds.
+    pub fn extend_in_place(&mut self, ast: &mut s::Ast<'_>, imported: bool, accept: impl FnMut(Checked))
+        -> std::result::Result<(), Error>
+    {
+        let mut tree = Cow::Owned(std::mem::take(ast));
+        self.importing = imported;
+        let result = self.extend_tree(&mut tree, accept);
+        self.importing = false;
+        *ast = tree.into_owned();
+        result
+    }
+
     pub fn arena(&self) -> std::cell::Ref<'_, k1_arena::Arena> {
         self.db.borrow()
     }
@@ -365,13 +393,18 @@ impl Module {
     pub fn extend(&mut self, ast: &s::Ast<'_>) -> std::result::Result<(), Error> {
         self.extend_with(ast, drop)
     }
-    pub fn extend_with(&mut self, ast: &s::Ast<'_>, mut accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
+    pub fn extend_with(&mut self, ast: &s::Ast<'_>, accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
+        self.extend_tree(&mut Cow::Borrowed(ast), accept)
+    }
+
+    fn extend_tree(&mut self, ast: &mut Cow<'_, s::Ast<'_>>, mut accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
         if let Some(e) = ast.errors.first() {
             return Err(Error { span: e.span, .."parse error".into() });
         }
         // Reuse small working sets across incremental edits and namespace
         // boundaries. No scratch ID is visible after the next reset.
         self.grind.begin(ast, self.count);
+        let roots = ast.roots.clone();
         let mut scratch = self.scratch.take().unwrap_or_default();
         // A file can introduce prerequisites before its first omega proof.
         // Stage their IDs too: switching arenas after publication is unsafe.
@@ -385,7 +418,7 @@ impl Module {
             candidate.grind.begin(ast, 0);
             candidate.producers.clone_from(&self.producers);
             let mut staged = vec![];
-            let result = candidate.items(ast, &ast.roots, &mut |d| staged.push(d), &mut scratch);
+            let result = candidate.items(ast, &roots, &mut |d| staged.push(d), &mut scratch);
             if candidate.tactics.as_ref().is_some_and(|state| state.omega.is_some() || state.decreases.is_some()) {
                 *self = candidate;
                 staged.into_iter().for_each(accept);
@@ -396,7 +429,7 @@ impl Module {
             }
             // Rebuild any accepted prefix in the original arena on failure.
         }
-        let result = self.items(ast, &ast.roots, &mut accept, &mut scratch);
+        let result = self.items(ast, &roots, &mut accept, &mut scratch);
         if scratch.arena.small() && scratch.memo.capacity() <= 1024 && scratch.children.capacity() <= 1024 {
             self.scratch = Some(scratch);
         }
@@ -417,34 +450,41 @@ impl Module {
     }
 
     fn items(
-        &mut self, ast: &s::Ast<'_>, roots: &[s::DeclId],
+        &mut self, ast: &mut Cow<'_, s::Ast<'_>>, roots: &[s::DeclId],
         accept: &mut dyn FnMut(Checked), scratch: &mut Scratch,
     ) -> Result<()> {
         if roots.len() > 1 {
             self.names.reserve(roots.len());
         }
         let mut published = Vec::new();
-        let mut expanded = Cow::Borrowed(ast);
         for &root in roots {
-            // Child items of a namespace record their own publications.
-            let nested = matches!(ast[root].kind.item, Item::Namespace(..));
+            let start = self.scope.len();
+            if let Item::Namespace(n, children) = &ast[root].kind.item {
+                self.scope.push_str(ast[n.kind]);
+                self.scope.push_str("::");
+                let children = children.clone();
+                let result = self.items(ast, &children, accept, scratch);
+                self.scope.truncate(start);
+                result.map_err(|e| e.at(ast[root].span))?;
+                continue
+            }
             let mut emit = |d: Checked| {
-                if !nested { published.push(d.clone()) }
+                published.push(d.clone());
                 accept(d)
             };
-            let start = self.scope.len();
             for n in Self::qualifier(ast, root) {
                 self.scope.push_str(ast[n.kind]);
                 self.scope.push_str("::");
             }
-            self.expand_bounds(&mut expanded, root);
-            let ast = &expanded;
+            let expansion = self.expand_bounds(ast, root);
+            let first = self.count as u32;
             let result = self.item(ast, root, &mut emit, scratch)
                 .or_else(|e| self.retry_tactics(ast, root, &mut emit, scratch, e))
                 .or_else(|e| self.explain(ast, root, &mut emit, scratch, e));
             self.scope.truncate(start);
+            expansion.undo(ast);
             result.map_err(|e| e.at(ast[root].span))?;
-            self.derivations.pending.append(&mut published);
+            self.derivations.append(first, &mut published);
         }
         Ok(())
     }
@@ -456,7 +496,7 @@ impl Module {
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, rejected: Box<Error>,
     ) -> Result<()> {
-        if rejected.message != "K1 rejected declaration" || rejected.resource || self.demand.is_some() {
+        if rejected.message != "K1 rejected declaration" || rejected.resource || self.on_demand() {
             return Err(rejected);
         }
         self.explaining = true;
@@ -480,15 +520,6 @@ impl Module {
             Item::Register(table, path) => return self.register_entry(ast, *table, path),
             Item::LinkedDesignation(op, path) => return self.link(ast, *op, path),
             _ => {}
-        }
-        if let Item::Namespace(n, children) = item {
-            let start = self.scope.len();
-            self.scope.push_str(ast[n.kind]);
-            self.scope.push_str("::");
-            let result = self.items(ast, children, accept, scratch);
-            self.scope.truncate(start);
-            result?;
-            return Ok(());
         }
         let members = if let Item::Mutual(ids) = item { ids } else { std::slice::from_ref(&root) };
         for &id in members { Self::refuse_ownership(ast, id)?; }
@@ -607,6 +638,7 @@ impl Module {
         let ty = arena.zonk(ty)?;
         let body = body.map(|x| arena.zonk(x)).transpose()?;
         let sealed = self.importing && matches!(Self::modifier(ast, root), Some("interface" | "priv"));
+        self.settled()?;
         let cp = self.db.get_mut().checkpoint();
         let inputs = (|| {
             let loops = self.export_loops(&named, sealed, arena, memo, univ_params)?;
@@ -661,10 +693,7 @@ impl Module {
         if matches!(item, Item::Theorem(..)) {
             self.grind.publish(self.db.get_mut(), id, ty);
         }
-        if let Decl::Def(_, body) = decl {
-            self.definitions.resize(id as usize, None);
-            self.definitions.push(Some(body));
-        }
+        if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
         let modes: Vec<_> =
             if instance || h.params.iter().any(|p| p.kind.mode != Mode::Explicit) {
                 h.params.iter().map(|p| Parameter::named(p.kind.mode.calling(), ast[p.kind.name.kind])).collect()
@@ -679,6 +708,13 @@ impl Module {
         if let Some(lends) = lends { self.lends.insert(id, lends); }
         accept(checked);
         Ok(())
+    }
+
+    /// The body that a definition unfolds to.
+    fn unfolds(&mut self, id: u32, body: k1_arena::ExprId) {
+        let i = id as usize;
+        if self.definitions.len() <= i { self.definitions.resize(i + 1, None); }
+        self.definitions[i] = Some(body);
     }
 
     fn add_instance(&mut self, key: Vec<instance::Head>, id: u32, modes: Vec<Mode>) {

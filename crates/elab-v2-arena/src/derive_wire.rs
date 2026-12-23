@@ -52,9 +52,9 @@ fn error(e: builder::Error) -> Box<Error> {
 // A reference prefix is needed only for field types requiring normalization.
 #[derive(Default)]
 pub(super) struct Prefix {
-    pub(super) pending: Vec<Checked>,
+    /// By first slot, in order.
+    pub(super) pending: Vec<(u32, Checked)>,
     indexed: usize,
-    slots: u32,
     blocks: HashMap<u32, usize>,
     replayed: usize,
     env: k::Env,
@@ -62,25 +62,31 @@ pub(super) struct Prefix {
 
 impl Prefix {
     fn index(&mut self) {
-        for (i, d) in self.pending.iter().enumerate().skip(self.indexed) {
-            self.slots += match d {
-                Checked::Term(_) => 1,
-                Checked::Coind(b) => 2 + b.fields.len() as u32,
-                Checked::Block(b) => {
-                    self.blocks.insert(self.slots, i);
-                    if b.eta { 2 + b.members[0].ctors[0].fields.len() as u32 } else { b.members.iter().map(|m| 2 + m.ctors.len() as u32).sum() }
-                }
-            };
+        for (i, (slot, d)) in self.pending.iter().enumerate().skip(self.indexed) {
+            if let Checked::Block(_) = d { self.blocks.insert(*slot, i); }
         }
         self.indexed = self.pending.len();
+    }
+
+    pub(super) fn append(&mut self, mut slot: u32, batch: &mut Vec<Checked>) {
+        for d in batch.drain(..) {
+            let next = slot + d.width() as u32;
+            self.pending.push((slot, d));
+            slot = next;
+        }
+    }
+
+    pub(super) fn insert(&mut self, slot: u32, d: Checked) {
+        let i = self.pending.partition_point(|p| p.0 < slot);
+        self.pending.insert(i, (slot, d));
     }
 }
 
 impl Module {
     fn sync_prefix(&mut self, end: usize) -> Result<()> {
         while self.derivations.replayed < end {
-            let d = &self.derivations.pending[self.derivations.replayed];
-            let decl = self.reference_input(d, self.arity(self.derivations.env.len() as u32))
+            let (slot, d) = &self.derivations.pending[self.derivations.replayed];
+            let decl = self.reference_input(d, self.arity(*slot))
                 .map_err(|e| error(e.into()))?;
             self.derivations.env.add(&decl, 100_000_000).map_err(|e| error(e.into()))?;
             self.derivations.replayed += 1;
@@ -95,7 +101,7 @@ impl Module {
         self.fresh(&name)?;
         self.derivations.index();
         let &index = self.derivations.blocks.get(&target).ok_or("expected single inductive family")?;
-        let d = &self.derivations.pending[index];
+        let d = &self.derivations.pending[index].1;
         let k::Decl::IndBlock(block) = self.reference_input(d, self.arity(target))
             .map_err(|e| error(e.into()))? else { return Err("expected inductive target".into()) };
         let payload_hash = payload(&block)?;
@@ -119,10 +125,7 @@ impl Module {
         }.map_err(error)?;
         self.record_params(id..id + 1, univ_params);
         self.count = id as usize + 1;
-        if let Decl::Def(_, body) = decl {
-            self.definitions.resize(id as usize, None);
-            self.definitions.push(Some(body));
-        }
+        if let Decl::Def(_, body) = decl { self.unfolds(id, body); }
         self.register(&name, id, vec![]);
         self.delta.entries.push(registry::RegistryRow {
             table: format!("derive::{}", req.kind), head: req.target,

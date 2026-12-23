@@ -56,9 +56,9 @@ fn check_wire(bytes: &[u8], limits: Limits, db: &mut Arena, adaptive: bool) -> R
 
 impl Arena {
     /// Decode one untrusted module declaration, relocating Const IDs through
-    /// the owner's slot map. Call add after checking the pinned signature.
-    pub fn decode_local(&mut self, bytes: &[u8], slots: &[u32]) -> Result<(u16, Decl)> {
-        let mut r = Reader::new(bytes, Limits::default(), self, Some(slots), false)?;
+    /// `slot`. Call add after checking the pinned signature.
+    pub fn decode_local(&mut self, bytes: &[u8], slot: &mut dyn FnMut(u32) -> Result<u32>) -> Result<(u16, Decl)> {
+        let mut r = Reader::new(bytes, Limits::default(), self, Some(slot), false)?;
         if r.declarations()? != 1 {
             return Err(Error::Wire);
         }
@@ -83,7 +83,7 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    fn new(bytes: &'a [u8], limits: Limits, db: &mut Arena, slots: Option<&[u32]>, mut adaptive: bool) -> Result<Self> {
+    fn new(bytes: &'a [u8], limits: Limits, db: &mut Arena, mut slot: Option<&mut dyn FnMut(u32) -> Result<u32>>, mut adaptive: bool) -> Result<Self> {
         let mut r = Self {
             data: bytes.strip_prefix(b"K1\0\x02").ok_or(Error::Wire)?,
             limits,
@@ -115,9 +115,7 @@ impl<'a> Reader<'a> {
                 }
                 Const => {
                     let mut id = r.u32()?;
-                    if let Some(map) = slots {
-                        id = *map.get(id as usize).ok_or(Error::Unknown(id))?;
-                    }
+                    if let Some(slot) = &mut slot { id = slot(id)?; }
                     let args = r.list(|r| Ok(db.intern_level(&r.level()?)?.0))?;
                     db.push(Const, [id, 0, 0, 0], &args)?
                 }

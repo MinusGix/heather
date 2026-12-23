@@ -42,8 +42,13 @@ pub struct Assumptions {
 }
 
 impl Assumptions {
-    pub fn slots(&self) -> usize {
-        self.slots as usize
+    /// Go on at `slot`. The ones before it are vacant or audited.
+    pub fn leave(&mut self, slot: u32) -> Result<()> {
+        if slot < self.slots {
+            return Err(k1::Error::InvalidBlock);
+        }
+        self.slots = slot;
+        Ok(())
     }
     pub fn blocks(&self) -> usize {
         self.blocks
@@ -52,7 +57,7 @@ impl Assumptions {
     /// Advance over an audited axiom-free initial segment without
     /// exporting its opaque bodies. Later blocks cannot be referenced by it.
     pub fn clean_prefix(&mut self, blocks: usize, slots: usize) -> Result<()> {
-        if !self.tainted.is_empty() || blocks < self.blocks || slots < self.slots() {
+        if !self.tainted.is_empty() || blocks < self.blocks || slots < self.slots as usize {
             return Err(k1::Error::InvalidBlock);
         }
         self.slots = slots.try_into().map_err(|_| k1::Error::Overflow)?;

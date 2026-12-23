@@ -1,7 +1,12 @@
-//! The persistent layout remains the complete postorder. Only the temporary
-//! checking arena is compact. Never expose its IDs to the segment writer.
+//! Load just the imports that a module uses. Every import keeps the slot that it
+//! has in the complete postorder, and the slots of the others stay vacant. So
+//! what is elaborated doesn't depend on which imports were loaded, or when.
+//!
+//! The tokens of the source tell most of what it uses. For the rest, the
+//! elaborator says what a declaration asked for, and just that one is redone.
 use super::*;
-use std::cell::RefCell;
+use heather_elab_v2_arena::Imports;
+use std::{cell::RefCell, sync::Arc};
 
 struct Source<'a> {
     ast: s::Ast<'a>,
@@ -17,6 +22,64 @@ struct Row {
     width: usize,
 }
 
+/// What the elaborator can ask for while it runs.
+struct Catalog {
+    ids: HashMap<Symbol, u32>,
+    /// The first slot with a name, and for each slot the next one with its name.
+    names: HashMap<&'static str, u32>,
+    next: Vec<u32>,
+    access: Vec<Access>,
+    instances: HashMap<String, Vec<(Vec<String>, u32)>>,
+}
+
+const END: u32 = u32::MAX;
+
+impl Catalog {
+    fn new(slots: &[Symbol], scope: Option<&BTreeSet<Symbol>>, private: &[bool], view: &RegistryView) -> Self {
+        let ids: HashMap<_, _> = slots.iter().enumerate().map(|(i, &s)| (s, i as u32)).collect();
+        let mut names = HashMap::default();
+        let mut next = vec![END; slots.len()];
+        for (i, s) in slots.iter().enumerate().rev() {
+            if s.name.starts_with('#') { continue }
+            next[i] = names.insert(s.text(), i as u32).unwrap_or(END);
+        }
+        let mut open = vec![scope.is_none(); slots.len()];
+        for id in scope.into_iter().flatten().filter_map(|s| ids.get(s)) { open[*id as usize] = true; }
+        let access = open.into_iter().zip(private).map(|(open, &private)| access(open, private)).collect();
+        let instances = view.all_instances().iter().map(|(class, rows)|
+            (class.clone(), rows.iter().map(|r| (r.heads.clone(), r.decl_id)).collect())).collect();
+        Self { ids, names, next, access, instances }
+    }
+
+    // Slots for a source name, including a full module path to one of them.
+    fn each(&self, name: &str, found: &mut dyn FnMut(u32)) {
+        let mut id = self.names.get(name).copied().unwrap_or(END);
+        if id == END {
+            for (i, _) in name.match_indices("::") {
+                if let Some(id) = Symbol::find(&name[..i], &name[i + 2..]).and_then(|s| self.ids.get(&s)) { found(*id) }
+            }
+        }
+        while id != END {
+            found(id);
+            id = self.next[id as usize];
+        }
+    }
+}
+
+impl Imports for Catalog {
+    fn named(&self, name: &str, found: &mut dyn FnMut(u32)) {
+        self.each(name, &mut |id| if self.access[id as usize] != Access::Private { found(id) })
+    }
+
+    fn instances(&self, key: &[String], found: &mut dyn FnMut(u32)) {
+        for (heads, id) in self.instances.get(&key[0]).into_iter().flatten() {
+            if heads.len() == key.len() - 1 && heads.iter().zip(&key[1..]).all(|(a, b)| a == "_" || b == "_" || a == b) { found(*id) }
+        }
+    }
+
+    fn access(&self, slot: u32) -> Access { self.access[slot as usize] }
+}
+
 pub(super) struct Index<'a> {
     deps: &'a [Import<'a>],
     slots: &'a [Symbol],
@@ -28,9 +91,27 @@ pub(super) struct Index<'a> {
     tactics: HashMap<&'a str, Vec<&'a RegistryRow>>,
     rules: HashMap<&'a str, Vec<&'a RegistryRow>>,
     rows: Vec<Row>,
-    ids: HashMap<&'a Symbol, usize>,
-    names: HashMap<&'a str, Vec<usize>>,
+    catalog: Arc<Catalog>,
     scope: Option<&'a BTreeSet<Symbol>>,
+}
+
+/// The imports of one module so far.
+struct Loaded<'i, 'a> {
+    index: &'i Index<'a>,
+    slots: Vec<bool>,
+    /// Live producers audit the proofs that they use, too.
+    live: bool,
+    grind: bool,
+    /// What to begin again with. Some imports can't come late.
+    restart: Option<Vec<usize>>,
+}
+
+/// What loading on demand came to.
+struct Found<T> {
+    value: T,
+    module: Module,
+    touched: Vec<usize>,
+    restarts: usize,
 }
 
 impl<'a> Index<'a> {
@@ -59,15 +140,8 @@ impl<'a> Index<'a> {
                 if rows.len() != first + width { return Err(invalid("import boundary")) }
             }
         }
-        let mut names = HashMap::<_, Vec<_>>::default();
-        let mut ids = HashMap::default();
-        for (i, sym) in slots.iter().enumerate() {
-            ids.insert(sym, i);
-            if sym.name.starts_with('#') { continue }
-            names.entry(sym.name.as_str()).or_default().push(i);
-        }
         // Validate the entire namespace, including unused registrations,
-        // before projecting the checked subset into a smaller numbering.
+        // before loading a part of it.
         let mut tactics = HashMap::<_, Vec<_>>::default();
         let mut rules = HashMap::<_, Vec<_>>::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
@@ -86,74 +160,43 @@ impl<'a> Index<'a> {
             }
         }
         let helpers = slots.iter().enumerate().filter_map(|(i, s)| s.name.starts_with('#').then_some(i)).collect();
-        Ok(Self { deps, slots, rows, ids, names, scope, helpers, tactics, rules, view, sources: RefCell::default() })
+        let catalog = Arc::new(Catalog::new(slots, scope, &private_slots(deps), view));
+        Ok(Self { deps, slots, rows, catalog, scope, helpers, tactics, rules, view, sources: RefCell::default() })
     }
 
-    fn private(&self, i: usize) -> bool {
-        self.deps[self.rows[i].part].segment.private.contains(&self.slots[i].name)
+    fn global(&self, owner: &Segment, id: u32) -> k::Result<u32> {
+        owner.symbol(id).and_then(|s| self.catalog.ids.get(s)).copied().ok_or(k::Error::Unknown(id))
     }
 
-    fn global(&self, owner: &Segment, id: u32) -> k::Result<usize> {
-        owner.symbol(id).and_then(|s| self.ids.get(s)).copied().ok_or(k::Error::Unknown(id))
-    }
-
-    // Follow the checked wire, including private references and recursive
-    // blocks. A worklist avoids recursion along long chains of definitions.
-    fn close(&self, selected: &mut BTreeSet<usize>, unfold: &BTreeSet<usize>,
-        full: bool, live: bool, bodies: &mut HashMap<usize, Expr>) -> Result<()> {
-        let mut pending: Vec<_> = selected.iter().copied().collect();
-        selected.clear();
-        while let Some(i) = pending.pop() {
-            if !selected.insert(i) { continue }
-            let r = self.rows[i];
-            if self.slots[i].name.starts_with('#') {
-                selected.extend(self.helpers.iter().copied());
-                continue
-            }
-            let dep = &self.deps[r.part];
-            let seg = dep.segment;
-            let sig = &seg.declarations()[r.local];
-            if r.width > 1 && i == r.first { pending.extend(r.first+1..r.first+r.width); }
-            else if i != r.first { pending.push(r.first); }
-            let mut visit = |e: &Expr| remap(e, |id| {
-                pending.push(self.global(seg, id)?);
-                Ok(id)
-            });
-            visit(&sig.ty)?;
-            if let Some(block) = seg.blocks.get(&r.local) { nominal::map(block, &mut visit)?; }
-            if (sig.reducible() && (full || unfold.contains(&i) || !dep.unit.flat.contains_key(&r.root)))
-                || (live && sig.proof.is_some()) {
-                if let std::collections::hash_map::Entry::Vacant(e) = bodies.entry(i) {
-                    e.insert(seg.import_body(r.local)?);
-                }
-                visit(&bodies[&i])?;
-            }
-        }
-        Ok(())
-    }
-
-    // Slots for a source name, including a full module path to one of them.
     fn named(&self, name: &str) -> Vec<usize> {
-        if let Some(ids) = self.names.get(name) { return ids.clone() }
-        name.match_indices("::").filter_map(|(i, _)| {
-            self.ids.get(&Symbol { module: name[..i].into(), name: name[i + 2..].into() }).copied()
-        }).collect()
+        let mut out = vec![];
+        self.catalog.each(name, &mut |id| out.push(id as usize));
+        out
+    }
+
+    /// The class of an operator, as the module that linked it meant it.
+    fn class_of(&self, row: &DesignationRow) -> Result<usize> {
+        let owner = self.deps.iter().find(|d| d.segment.registry_delta.designations.contains(row))
+            .ok_or_else(|| invalid("unknown designation"))?.segment;
+        let ids = self.named(&row.class_sym);
+        ids.iter().copied().find(|&i| self.slots[i].module == owner.name)
+            .or_else(|| ids.iter().copied().find(|&i| {
+                let s = &self.slots[i];
+                owner.scope.as_ref().map_or_else(|| owner.slots.contains(s), |scope| scope.contains(s))
+            })).ok_or_else(|| invalid("unknown designation class"))
     }
 
     pub(super) fn compile(&self, name: &str, unit: &Unit<'_>) -> Result<(Compiled, Module)> {
-        let (mut output, back, m) = self.within(name, unit, |m| compile_local(unit, unit.ast(), m))?;
-        expand(&mut output, &back, self.slots.len())?;
-        output.touched = Some(back);
-        Ok((output, m))
+        let Found { value, module, touched, restarts } = self.within(name, unit, |m, load| compile_local(unit, unit.ast(), m, load))?;
+        Ok((Compiled { touched: Some(touched), restarts, ..value }, module))
     }
 
-    /// Run something in a module that has just the imports it asks for. It runs
-    /// again whenever it asked for more. Also returns the slots it got.
-    fn within<T>(&self, name: &str, unit: &Unit<'_>, run: impl Fn(&mut Module) -> Result<T>) -> Result<(T, Vec<usize>, Module)> {
+    /// Run something in a module that has just the imports it asks for.
+    fn within<T>(&self, name: &str, unit: &Unit<'_>, run: impl Fn(&mut Module, &mut Load<'_>) -> Result<T>) -> Result<Found<T>> {
         let view = self.view;
         let ast = unit.ast();
-        let mut selected = BTreeSet::new();
-        let mut seed = |name: &str| selected.extend(self.named(name));
+        let mut wanted = BTreeSet::new();
+        let mut seed = |name: &str| wanted.extend(self.named(name));
         for name in &ast.symbols { seed(name); }
         for (name, ..) in &unit.rows { seed(name); }
         for expr in &ast.exprs {
@@ -161,184 +204,198 @@ impl<'a> Index<'a> {
                 seed(&path.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"));
             }
         }
-        if ast.symbols.contains(&"read") { for name in Module::read_names() { seed(&name) } }
+        let uses = |name| ast.symbols.contains(&name);
+        if uses("read") { for name in Module::read_names() { seed(&name) } }
         let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &unit.source[t.span]).collect();
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord")] {
             if tokens.contains(op) { seed(class); }
         }
         // The lexer leaves the two halves of a shift apart.
         let shifts = [("<", "<<"), (">", ">>")].into_iter().filter(|(half, _)| tokens.contains(half)).map(|s| s.1);
-        let links: Vec<_> = tokens.iter().copied().chain(shifts).flat_map(|op| view.designations(op)).collect();
-        for row in &links { seed(&row.class_sym); }
+        let links = tokens.iter().copied().chain(shifts).flat_map(|op| view.designations(op))
+            .map(|row| Ok((row, self.class_of(row)?))).collect::<Result<Vec<_>>>()?;
+        wanted.extend(links.iter().map(|l| l.1));
         let tactics = Module::uses_tactics(&ast, s::Span { start: 0, end: u32::MAX });
-        let live_rows: Vec<_> = ast.symbols.iter().filter_map(|name| self.tactics.get(name)).flatten().copied().collect();
-        let live = !live_rows.is_empty();
-        selected.extend(live_rows.iter().map(|r| r.decl_id as usize));
+        let mut registered = RegistryDelta::default();
+        registered.entries.extend(ast.symbols.iter().filter_map(|name| self.tactics.get(name)).flatten().copied().cloned());
+        let live = !registered.entries.is_empty();
+        // `read` takes whatever is registered for native code.
+        if uses("read") { registered.entries.extend(view.table("native").iter().cloned()); }
+        wanted.extend(registered.entries.iter().map(|r| r.decl_id as usize));
         let arithmetic = ast.exprs.iter().any(|e| matches!(e.kind,
             s::Expr::Binary(s::Binary::Add | s::Binary::Mul | s::Binary::Lt | s::Binary::Le
                 | s::Binary::Gt | s::Binary::Ge, ..)));
         // A measured function or loop finds proofs about what its conditions say.
         let measured = ["decreases", "while", "for"].iter().any(|t| tokens.contains(t));
-        if measured { selected.extend(Module::condition_names(|t| tokens.contains(t)).flat_map(|name| self.named(name))); }
+        if measured { wanted.extend(Module::condition_names(|t| tokens.contains(t)).flat_map(|name| self.named(name))); }
         // What a function that lends returns.
-        if tokens.contains("mut") { selected.extend(Module::condition_names(|t| t == "mut").flat_map(|name| self.named(name))); }
+        if tokens.contains("mut") { wanted.extend(Module::condition_names(|t| t == "mut").flat_map(|name| self.named(name))); }
         if tactics || arithmetic || measured {
-            selected.extend(self.helpers.iter().copied());
+            wanted.extend(self.helpers.iter().copied());
         }
-        let mut full = tactics || live || measured;
-        let mut unfold = BTreeSet::new();
-        let mut bodies = HashMap::default();
+        let mut wanted: Vec<_> = wanted.into_iter().collect();
+        let mut restarts = 0;
         loop {
-            self.close(&mut selected, &unfold, full, live, &mut bodies)?;
-            let mut delta = RegistryDelta::default();
-            delta.entries.extend(live_rows.iter().copied().cloned());
-            // `read` takes whatever is registered for native code.
-            if ast.symbols.contains(&"read") {
-                delta.entries.extend(view.table("native").iter().cloned());
-                let before = selected.len();
-                selected.extend(delta.entries.iter().map(|r| r.decl_id as usize));
-                if selected.len() != before { continue }
-            }
-            if ast.symbols.contains(&"grind") {
-                for &i in &selected {
-                    if let Some(entries) = self.rules.get(self.slots[i].name.as_str()) {
-                        delta.entries.extend(entries.iter().copied().cloned());
-                    }
-                }
-                let before = selected.len();
-                selected.extend(delta.entries.iter().map(|r| r.decl_id as usize));
-                if selected.len() != before { continue }
-            }
-            let back: Vec<_> = selected.iter().copied().collect();
-            let dense: HashMap<_, _> = back.iter().enumerate().map(|(i, &j)| (j, i as u32)).collect();
-            let slots: Vec<_> = back.iter().map(|&i| self.slots[i].clone()).collect();
-            for entry in &mut delta.entries { entry.decl_id = dense[&(entry.decl_id as usize)]; }
+            let mut loaded = Loaded { index: self, slots: vec![false; self.slots.len()], live, grind: uses("grind"), restart: None };
             let mut m = Module::with_interning(true);
-            m.track_imports();
-            let attempt = (|| {
-                let mut part = None;
-                for &i in &back {
-                    let r = self.rows[i];
-                    if i != r.first { continue }
-                    let dep = &self.deps[r.part];
-                    let seg = dep.segment;
-                    if part != Some(r.part) {
-                        m.enter(&seg.name);
-                        if self.scope.is_some() {
-                            m.import_scope(|id| {
-                                let s = &slots[id as usize];
-                                access(s.module == seg.name || seg.scope.as_ref().map_or_else(
-                                    || seg.dependencies.contains(&s.module), |scope| scope.contains(s)),
-                                    self.private(back[id as usize]))
-                            });
-                        }
-                        part = Some(r.part);
-                    }
-                    let link = |term: &Expr| remap(term, |id| {
-                        dense.get(&self.global(seg, id)?).copied().ok_or(k::Error::Unknown(id))
-                    });
-                    let sig = &seg.declarations()[r.local];
-                    if sig.name.starts_with('#') {
-                        let start = m.len();
-                        let batch = m.import_support(&sig.name).map_err(invalid)?;
-                        let rows = exported(&m, start, &batch)?;
-                        let locals: Vec<_> = (r.local..r.local+r.width).collect();
-                        compare(seg, &locals, &slots, rows, link)?;
-                    } else if let Some((params, lends)) = dep.unit.flat.get(&r.root) {
-                        let ty = link(&sig.ty)?;
-                        let univ_params = sig.univ_params;
-                        let decl = if let Some(body) = bodies.get(&i) {
-                            Decl::Def { univ_params, ty, body: link(body)?, reducible: sig.reducible() }
-                        } else { Decl::Axiom { univ_params, ty } };
-                        m.import_flat(&sig.name, &decl, params, lends.as_ref(), sig.reducible() && !bodies.contains_key(&i))
-                            .map_err(invalid)?;
-                    } else {
-                        // Preserve the original AST for metadata (field names,
-                        // parent projections, modes and defaults). Parse once
-                        // per selected part, including across solver retries.
-                        let mut sources = self.sources.borrow_mut();
-                        let source = sources.entry(r.part).or_insert_with(|| {
-                            let mut ast = dep.unit.ast();
-                            let roots = std::mem::take(&mut ast.roots);
-                            Source { ast, roots }
-                        });
-                        source.ast.roots.clear();
-                        source.ast.roots.push(source.roots[r.root]);
-                        if r.width == 1 && sig.proof.is_some() && !live {
-                            // Signature specialization mutates syntax, so
-                            // never share that AST with a later live audit.
-                            let mut ast = dep.unit.ast();
-                            ast.roots = source.ast.roots.clone();
-                            import_signature(&mut ast, 0, dep.phase, sig);
-                            let rows = elaborate(&mut m, &ast, true).map_err(|e| inside(&seg.name, e))?;
-                            compare(seg, &[r.local], &slots, rows, link)?;
-                        } else {
-                            let rows = elaborate(&mut m, &source.ast, true).map_err(|e| inside(&seg.name, e))?;
-                            let locals: Vec<_> = (r.local..r.local+r.width).collect();
-                            compare(seg, &locals, &slots, rows, link)?;
-                        }
-                    }
-                }
-                if m.len() != back.len() { return Err(invalid("compact width")) }
-                for row in &links { m.import_designation(row).map_err(invalid)?; }
-                m.enter(name);
-                if let Some(scope) = self.scope {
-                    m.import_scope(|id| access(scope.contains(&slots[id as usize]), self.private(back[id as usize])));
-                }
-                m.import_registrations(&RegistryView::merge(&[&delta])).map_err(invalid)?;
-                m.take_registry();
-                run(&mut m)
-            })();
-            let (requests, queries) = m.import_requests();
-            let before = (selected.len(), unfold.len());
-            for name in m.missing_imports() {
-                selected.extend(self.named(&name));
-            }
-            unfold.extend(requests.iter().map(|&id| back[id as usize]));
-            for key in queries {
-                for row in view.instances(&key[0]) {
-                    if row.heads.len() == key.len()-1 && row.heads.iter().zip(&key[1..])
-                        .all(|(a,b)| a == "_" || b == "_" || a == b) {
-                        selected.insert(row.decl_id as usize);
-                    }
-                }
-            }
-            if before != (selected.len(), unfold.len()) { continue }
-            // Kernel conversion can request delta reduction independently of
-            // elaborator WHNF (e.g. Refl). Retry with just the selected
-            // definitions and their transparent dependency closure.
-            if attempt.is_err() && !full && back.iter().any(|&i| {
-                let r = self.rows[i];
-                !bodies.contains_key(&i) && self.deps[r.part].segment.declarations()[r.local].reducible()
-            }) {
-                full = true;
+            loaded.begin(&mut m, name, &wanted, &links, registered.clone())?;
+            let result = run(&mut m, &mut |m, published| loaded.supply(m, published));
+            let touched = (0..self.slots.len()).filter(|&i| loaded.slots[i]).collect();
+            if let Some(more) = loaded.restart {
+                wanted = [touched, more].concat();
+                restarts += 1;
                 continue
             }
-            return Ok((attempt?, back, m))
+            return Ok(Found { value: result?, module: m, touched, restarts })
+        }
+    }
+
+    /// Import the declaration that starts at a slot.
+    fn import(&self, m: &mut Module, i: usize, live: bool) -> Result<()> {
+        let r = self.rows[i];
+        let dep = &self.deps[r.part];
+        let seg = dep.segment;
+        let slot = i as u32;
+        let sig = &seg.declarations()[r.local];
+        let locals: Vec<_> = (r.local..r.local + r.width).collect();
+        let link = |term: &Expr| remap(term, |id| self.global(seg, id));
+        if sig.name.starts_with('#') {
+            let batch = m.import_support(slot, &sig.name).map_err(invalid)?;
+            return compare(seg, &locals, self.slots, exported(m, i, &batch)?, link)
+        }
+        let mut global = |id| self.global(seg, id);
+        match dep.unit.forms.get(&r.root) {
+            Some(Shape::Block(form)) => {
+                let block = seg.blocks.get(&r.local).ok_or_else(|| invalid("missing block"))?;
+                m.import_block(slot, form, block, &mut global).map_err(invalid)
+            }
+            Some(Shape::Terms(form, measured)) => locals.into_iter().enumerate().try_for_each(|(j, local)| {
+                let sig = &seg.declarations()[local];
+                let left = r.width - j;
+                let main = if *measured { left == 2 } else { left == 1 };
+                let slot = slot + j as u32;
+                let form = Form {
+                    params: if main || left == 1 { form.params.clone() } else { vec![] },
+                    lends: form.lends.clone().filter(|_| main),
+                    instance: form.instance,
+                };
+                let anonymous = sig.name.starts_with('$').then(|| format!("$instance{slot}"));
+                let bytes = if sig.reducible() || live && sig.proof.is_some() { seg.body_bytes(local)? } else { seg.signature_bytes(local) };
+                m.import_term(slot, anonymous.as_ref().unwrap_or(&sig.name), &form, |db| db.decode_local(bytes, &mut global)).map_err(invalid)
+            }),
+            None => {
+                // Elaborate the source again, which has the default arguments.
+                // Parse it once for each part.
+                let mut sources = self.sources.borrow_mut();
+                let source = sources.entry(r.part).or_insert_with(|| {
+                    let mut ast = dep.unit.ast();
+                    let roots = std::mem::take(&mut ast.roots);
+                    Source { ast, roots }
+                });
+                source.ast.roots.clear();
+                source.ast.roots.push(source.roots[r.root]);
+                // Specializing a signature changes the syntax, so do that to
+                // another copy.
+                let mut own;
+                let ast = if r.width == 1 && sig.proof.is_some() && !live {
+                    own = dep.unit.ast();
+                    own.roots.clone_from(&source.ast.roots);
+                    import_signature(&mut own, 0, dep.phase, sig);
+                    &mut own
+                } else { &mut source.ast };
+                let mut batch = vec![];
+                let scope = |id: u32| {
+                    if self.scope.is_none() { return Access::Open }
+                    let s = &self.slots[id as usize];
+                    let open = s.module == seg.name || seg.scope.as_ref().map_or_else(|| seg.dependencies.contains(&s.module), |scope| scope.contains(s));
+                    let owner = &self.deps[self.rows[id as usize].part];
+                    access(open, owner.segment.private.contains(&s.name))
+                };
+                m.import_source(slot, &seg.name, scope, ast, |d| batch.push(d)).map_err(|e| inside(&seg.name, rejected(e)))?;
+                compare(seg, &locals, self.slots, exported(m, i, &batch)?, link)
+            }
         }
     }
 }
 
-fn expand(compiled: &mut Compiled, back: &[usize], count: usize) -> Result<()> {
-    let id = |i: u32| {
-        let i = i as usize;
-        u32::try_from(if i < back.len() { back[i] } else { count + (i - back.len()) })
-            .map_err(|_| k::Error::Overflow)
-    };
-    let link = |term: &Expr| remap(term, id);
-    for (decl, block) in &mut compiled.output {
-        match decl {
-            Decl::Axiom { ty, .. } => *ty = link(ty)?,
-            Decl::Def { ty, body, .. } => { *ty = link(ty)?; *body = link(body)?; }
-            _ => return Err(invalid("flat output")),
+impl Loaded<'_, '_> {
+    /// Mark these slots and what they mention, with the bodies that can unfold.
+    /// Returns the new ones in order.
+    fn close(&mut self, wanted: &[usize]) -> Result<Vec<usize>> {
+        let index = self.index;
+        let mut pending = wanted.to_vec();
+        let mut new = vec![];
+        while let Some(i) = pending.pop() {
+            if std::mem::replace(&mut self.slots[i], true) { continue }
+            new.push(i);
+            let r = index.rows[i];
+            if index.slots[i].name.starts_with('#') { pending.extend(&index.helpers); continue }
+            if i == r.first { pending.extend(r.first + 1..r.first + r.width); } else { pending.push(r.first); }
+            let seg = index.deps[r.part].segment;
+            // A block mentions everything that its generated rows do.
+            if i != r.first && seg.blocks.contains_key(&(r.local - (i - r.first))) { continue }
+            let mut visit = |body| -> Result<()> {
+                for s in seg.constants(r.local, body)? {
+                    pending.push(*index.catalog.ids.get(s).ok_or_else(|| invalid(("missing import", s)))? as usize);
+                }
+                Ok(())
+            };
+            visit(false)?;
+            let sig = &seg.declarations()[r.local];
+            if sig.reducible() || self.live && sig.proof.is_some() { visit(true)?; }
         }
-        if let Some(d) = block { *d = nominal::map(d, link)?; }
+        new.sort_unstable();
+        Ok(new)
     }
-    for slot in compiled.delta.entries.iter_mut().map(|r| &mut r.decl_id)
-        .chain(compiled.delta.instances.iter_mut().map(|r| &mut r.decl_id)) {
-        *slot = id(*slot).map_err(invalid)?;
+
+    fn rules(&self, slots: &[usize]) -> impl Iterator<Item = &RegistryRow> {
+        slots.iter().filter(|_| self.grind).filter_map(|&i| self.index.rules.get(self.index.slots[i].name.as_str())).flatten().copied()
     }
-    Ok(())
+
+    /// Load what the source is known to use.
+    fn begin(&mut self, m: &mut Module, name: &str, wanted: &[usize], links: &[(&DesignationRow, usize)], mut registered: RegistryDelta) -> Result<()> {
+        let index = self.index;
+        let mut new = self.close(wanted)?;
+        let mut all = vec![];
+        while !new.is_empty() {
+            let rules: Vec<_> = self.rules(&new).cloned().collect();
+            all.append(&mut new);
+            new = self.close(&rules.iter().map(|r| r.decl_id as usize).collect::<Vec<_>>())?;
+            registered.entries.extend(rules);
+        }
+        all.sort_unstable();
+        let mut runs: Vec<(u32, String)> = vec![];
+        let mut first = 0;
+        for dep in index.deps {
+            if !dep.rows.is_empty() && runs.last().is_none_or(|r| r.1 != dep.segment.name) { runs.push((first, dep.segment.name.clone())); }
+            first += dep.rows.len() as u32;
+        }
+        m.expect(name, runs, index.slots.len(), index.catalog.clone());
+        for i in all { if i == index.rows[i].first { index.import(m, i, self.live)?; } }
+        for &(row, class) in links { m.import_designation(row, class as u32).map_err(invalid)?; }
+        m.begin();
+        m.import_registrations(&RegistryView::merge(&[&registered])).map_err(invalid)
+    }
+
+    /// Load what the module asked for. Tells whether that was anything.
+    fn supply(&mut self, m: &mut Module, published: bool) -> Result<bool> {
+        let wanted: Vec<_> = m.take_wanted().into_iter().map(|i| i as usize).collect();
+        if wanted.is_empty() { return Ok(false) }
+        let new = self.close(&wanted)?;
+        let index = self.index;
+        // Source sees the names that are loaded before it, helpers change what
+        // `+` means, and the order of rules matters.
+        let early = |i: usize| {
+            let r = index.rows[i];
+            index.slots[i].name.starts_with('#') || !index.deps[r.part].unit.forms.contains_key(&r.root)
+        };
+        if published || new.iter().any(|&i| early(i)) || self.rules(&new).next().is_some() {
+            self.restart = Some(new);
+            return Err(invalid("begin again"))
+        }
+        for i in new { if i == index.rows[i].first { index.import(m, i, self.live)?; } }
+        Ok(true)
+    }
 }
 
 /// A pinned dependency snapshot for repeated, non-publishing editor checks.
@@ -397,7 +454,7 @@ impl Statements<'_> {
         if !ast.roots.iter().any(|&root| states(&ast, root)) { return Ok(vec![]) }
         let mut parts = vec![];
         imports(unit, seg, &mut parts);
-        let run = |m: &mut Module| {
+        let run = |m: &mut Module, load: &mut Load<'_>| {
             let mut ast = unit.ast();
             let roots = std::mem::take(&mut ast.roots);
             let mut rows = seg.declarations().iter().peekable();
@@ -413,19 +470,20 @@ impl Statements<'_> {
                     let sig = if width == 0 { None } else { rows.nth(width - 1) };
                     if width == 1 && !installs && let Some(sig) = sig { import_signature(&mut ast, 0, part.phase, sig); }
                     let stated = width == 1 && states(&ast, roots[i]);
-                    elaborate(m, &ast, false)?;
+                    attempt(m, load, |m| elaborate(m, &mut ast, false))?;
                     ast.roots.clear();
                     if !stated { continue }
                     let id = m.len() as u32 - 1;
-                    found.push((sig.unwrap().name.clone(), m.read_back(id, &leaf(&ast, roots[i]).0).map_err(rejected)?));
+                    let back = attempt(m, load, |m| m.read_back(id, &leaf(&ast, roots[i]).0).map_err(rejected))?;
+                    found.push((sig.unwrap().name.clone(), back));
                 }
             }
             Ok(found)
         };
         // As when compiling, load everything where the short way fails.
         let scope = seg.scope.as_ref();
-        if !slots.is_empty() && let Ok((found, ..)) = Index::new(&deps, &slots, scope, &seg.registry_view)?.within(name, unit, run) { return Ok(found) }
-        run(&mut with_imports(name, &deps, &slots, None, false, &seg.registry_view, scope)?)
+        if !slots.is_empty() && let Ok(found) = Index::new(&deps, &slots, scope, &seg.registry_view)?.within(name, unit, run) { return Ok(found.value) }
+        run(&mut with_imports(name, &deps, &slots, None, false, &seg.registry_view, scope)?, &mut |_, _| Ok(false))
     }
 }
 
@@ -437,12 +495,12 @@ impl Client<'_> {
         if unit.imports != self.original.imports || unit.filters != self.original.filters {
             return Err(invalid("imports changed"))
         }
-        let (out, m) = if unit.derives.is_empty() && let Ok(result) = self.index.compile(&self.name, &unit) {
+        let (out, _) = if unit.derives.is_empty() && let Ok(result) = self.index.compile(&self.name, &unit) {
             result
         } else {
             compile_full(&self.name, &unit, self.index.deps, self.index.slots, None, self.index.view, self.index.scope)?
         };
-        Ok(m.len() - out.output.len())
+        Ok(out.touched.map_or(self.index.slots.len(), |t| t.len()))
     }
 }
 
@@ -466,7 +524,8 @@ mod tests {
             let unit = &client.original;
             let (small, m) = index.compile("client", unit)?;
             let (all, full) = compile_full("client", unit, index.deps, index.slots, None, index.view, index.scope)?;
-            assert_eq!(m.len() + 2, full.len());
+            assert_eq!(small.touched.as_ref().unwrap().len() + 2, index.slots.len());
+            assert_eq!((small.restarts, m.len()), (0, full.len()));
             assert_eq!(small.output, all.output);
             assert_eq!(small.layout, all.layout);
             assert_eq!(small.delta, all.delta);

@@ -8,6 +8,10 @@ struct Body {
     location: Option<store::BodyRef>,
     signature: std::ops::Range<usize>,
     decoded: OnceLock<Decl>,
+    // For importers: the checked wire bytes, and the constants that occur in
+    // the declaration without its body, and in the body.
+    bytes: OnceLock<Vec<u8>>,
+    constants: [OnceLock<Vec<Symbol>>; 2],
 }
 
 #[derive(Debug)]
@@ -17,6 +21,8 @@ pub struct Segment {
     pub(super) private: BTreeSet<String>,
     /// Number of imported slots in this build's elaboration arena on a miss.
     pub hydrated: usize,
+    /// How often that elaboration began again from the first declaration.
+    pub restarts: usize,
     pub(super) source: String,
     path: PathBuf,
     registry_hash: Hash,
@@ -95,14 +101,34 @@ impl Segment {
         Ok(Some(b.decoded.get_or_init(|| decl)))
     }
 
-    // Use a short-lived decode during compilation. Do not retain a second
-    // copy of the unfolding after the elaboration arena has been discarded.
-    pub(super) fn import_body(&self, i: usize) -> Result<Expr> {
-        let mut file = self.file.lock().map_err(|_| invalid("file lock"))?;
-        let bytes = self.bodies[i].read(&mut *file)?;
-        let Decl::Def { body, .. } = self.check_body(i, &bytes)?
-            else { return Err(invalid("expected body")) };
-        Ok(body)
+    /// The signature of a flat row, as wire bytes.
+    pub(super) fn signature_bytes(&self, i: usize) -> &[u8] { &self.signatures[self.bodies[i].signature.clone()] }
+
+    /// A definition with its body, as wire bytes. Many modules import the
+    /// same ones, so keep the bytes once they are checked.
+    pub(super) fn body_bytes(&self, i: usize) -> Result<&[u8]> {
+        let b = &self.bodies[i];
+        if let Some(bytes) = b.bytes.get() { return Ok(bytes) }
+        let bytes = b.read(&mut *self.file.lock().map_err(|_| invalid("file lock"))?)?;
+        self.check_body(i, &bytes)?;
+        Ok(b.bytes.get_or_init(|| bytes))
+    }
+
+    /// The constants that a row mentions, or with `body` those in its body.
+    /// Generated rows of a block mention what the block does.
+    pub(super) fn constants(&self, i: usize, body: bool) -> Result<&[Symbol]> {
+        let cell = &self.bodies[i].constants[usize::from(body)];
+        if let Some(found) = cell.get() { return Ok(found) }
+        let mut ids = BTreeSet::new();
+        let mut visit = |id| { ids.insert(id); Ok(id) };
+        if let Some(block) = self.blocks.get(&i) {
+            nominal::map(block, |e| remap(e, &mut visit))?;
+        } else {
+            let bytes = if body { self.body_bytes(i)? } else { self.signature_bytes(i) };
+            k1_arena::Arena::new(false).decode_local(bytes, &mut visit).map_err(invalid)?;
+        }
+        let found = ids.into_iter().map(|id| self.symbol(id).copied().ok_or_else(|| invalid(k::Error::Unknown(id)))).collect::<Result<_>>()?;
+        Ok(cell.get_or_init(|| found))
     }
 
     fn check_body(&self, i: usize, bytes: &[u8]) -> Result<Decl> {
@@ -370,7 +396,7 @@ fn read_registry(data: &mut &[u8], path: &Path, imports: &registry_cache::Import
         for _ in 0..number(data)? {
             let id = number(data)? as usize;
             if id > original.len() { return Err(invalid("instance slot")) }
-            original.insert(id, Symbol { module: string(data)?, name: string(data)? });
+            original.insert(id, Symbol::new(&string(data)?, &string(data)?));
         }
     }
     let delta = if expected == [0; 32] {
@@ -407,7 +433,7 @@ fn rebase(seg: &Segment, imports: &[Symbol], layout: Vec<u8>) -> Result<Compiled
         let sym = seg.symbol(*id).ok_or_else(|| invalid("registry slot"))?;
         *id = slots.iter().position(|s| s == sym).ok_or_else(|| invalid("removed slot"))? as u32;
     }
-    Ok(Compiled { output, layout, delta, reads: seg.registry_reads.clone(), touched: None })
+    Ok(Compiled { output, layout, delta, reads: seg.registry_reads.clone(), touched: None, restarts: 0 })
 }
 
 pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: Vec<u8>,
@@ -505,7 +531,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
             let start = signatures.len();
             if i >= block_end { signatures.extend_from_slice(data) }
             let signature = start..signatures.len();
-            bodies.push(Body { location, signature, decoded: OnceLock::new() });
+            bodies.push(Body { location, signature, decoded: OnceLock::new(), bytes: OnceLock::new(), constants: Default::default() });
         }
         // Check the sidecar against the actual target, even on a warm hit.
         // The module key also pins the complete source and import interfaces.
@@ -524,7 +550,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
                     .is_some_and(|sym| sym.name == generated && sym.module == name))
             { return Err(invalid("stale derivation")) }
         }
-        Ok((Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone(),
+        Ok((Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone(),
             imports: unit.imports.clone(), hidden: BTreeSet::new(), scope: None, slots, rows, blocks, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout))
     };
@@ -547,6 +573,8 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
         }
     };
     let (schema, all) = expand(unit, &compiled.layout, name, &slots)?;
+    let hydrated = compiled.touched.as_ref().map_or(slots.len(), Vec::len);
+    let restarts = compiled.restarts;
     let mut header = key.to_vec();
     let (registry_hash, delta) = encode_delta(&compiled.delta)?;
     registry_header(&mut header, &imports, &slots, registry_hash, &compiled.reads);
@@ -568,7 +596,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
     drop(bytes);
     let mut segment = open(file)?.0;
     segment.registry_view = imports.view;
-    if let Some(m) = &checked { segment.hydrated = m.len() - segment.rows.len(); }
+    if checked.is_some() { (segment.hydrated, segment.restarts) = (hydrated, restarts); }
     Ok((segment, checked))
 }
 
@@ -669,10 +697,11 @@ impl Build {
             }
             let sig = &row.rows[0];
             let ReplayRow { signature, body, slots, .. } = row;
-            let (params, Local::Axiom(ty)) = db.decode_local(signature, slots).map_err(invalid)?
+            let mut local = |id: u32| slots.get(id as usize).copied().ok_or(k::Error::Unknown(id));
+            let (params, Local::Axiom(ty)) = db.decode_local(signature, &mut local).map_err(invalid)?
                 else { return Err(invalid("signature")) };
             let decl = if let Some(bytes) = body {
-                let (arity, d) = db.decode_local(bytes, slots).map_err(invalid)?;
+                let (arity, d) = db.decode_local(bytes, &mut local).map_err(invalid)?;
                 let actual = match d {
                     Local::Def(t, _) if sig.reducible() => t,
                     Local::Theorem(t, _) if sig.proof.is_some() => t,

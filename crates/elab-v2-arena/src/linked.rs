@@ -37,6 +37,9 @@ impl Module {
     pub fn registry_delta(&self) -> &RegistryDelta { &self.delta }
     pub fn registry_reads(&self) -> RegistryReads { self.reads.borrow().clone() }
 
+    /// Forget the reads of an attempt that is made again.
+    pub fn restore_reads(&mut self, reads: RegistryReads) { *self.reads.get_mut() = reads; }
+
     /// Begin a new export boundary without dropping the imported scope.
     pub fn take_registry(&mut self) -> (RegistryDelta, RegistryReads) {
         (std::mem::take(&mut self.delta), self.reads.take())
@@ -59,6 +62,7 @@ impl Module {
         let head = self.global_name(id);
         let table = ast[table.kind].to_owned();
         if self.register_typed(&table, &head, id)? { return Ok(()) }
+        self.settled()?;
         let payload_hash = sha::digest(head.as_bytes());
         if table == "native" { self.registrations.native.push(id); }
         self.delta.entries.push(RegistryRow { table, head, decl_id: id, priority: 0, payload_hash });
@@ -80,6 +84,7 @@ impl Module {
         let method_sym = format!("{class_sym}::{method}");
         ensure(self.links.get(op).is_none_or(|(c, m)| *c == class && m == method),
             "conflicting designation")?;
+        self.settled()?;
         self.links.insert(op.into(), (class, method.into()));
         self.delta.designations.push(DesignationRow { op: op.into(), class_sym, method_sym });
         Ok(())
