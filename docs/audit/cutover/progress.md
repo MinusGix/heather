@@ -28,7 +28,7 @@ Not found on `origin`:
 | 4 | Library | 1,053 | 813,718 | `04-library.md` | pending | pending |
 | 5 | Tests | 1,191 | 266,788 | `05-tests.md` | pending | pending |
 | 6 | Kernel & trust | 55 | 64,309 | `06-kernel-trust.md` | **done** (55/55) | **done** (0 removed, 2 reclass, 8 conf) |
-| 7 | Commands | 52 | 58,652 | `07-commands.md` | pending | pending |
+| 7 | Commands | 52 | 58,652 | `07-commands.md` | **done** (52/52) | **done** (0 removed, 8 reclass, 11 conf) |
 | 8 | Editors & web | 56 | 11,785 | `08-editors-web.md` | **done** (56/56) | **done** (0 removed, 7 reclass, 12 conf) |
 | 9 | Performance | 132 | 342,093 | `09-performance.md` | pending | pending |
 | 10 | Native programs | 228 | 41,100 | `10-native-programs.md` | pending | pending |

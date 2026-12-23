@@ -17,34 +17,34 @@ crates/cache/tests/end_to_end.rs	1444	05-tests	none	unread
 crates/cache/tests/merkle.rs	770	05-tests	none	unread			
 crates/cache/tests/module_images.rs	533	05-tests	none	unread			
 crates/cache/tests/sha256.rs	220	05-tests	none	unread			
-crates/cli/Cargo.toml	56	07-commands	none	unread			
-crates/cli/examples/relational_context.rs	158	07-commands	none	unread			
-crates/cli/src/args/help.rs	618	07-commands	none	unread			
-crates/cli/src/args/json.rs	48	07-commands	none	unread			
-crates/cli/src/args/mod.rs	1506	07-commands	none	unread			
-crates/cli/src/args/spec.rs	2837	07-commands	none	unread			
-crates/cli/src/args/tests.rs	452	07-commands	none	unread			
+crates/cli/Cargo.toml	56	07-commands	crates/k1-cli/Cargo.toml	compared	C	C-01..C-19	Replaced by zero-dep heather-k1-cli
+crates/cli/examples/relational_context.rs	158	07-commands	none	compared	D	C-19	Explicitly temporary driver retired with legacy cli
+crates/cli/src/args/help.rs	618	07-commands	crates/k1-cli/src/help.rs	compared	C	C-01	12 command pages present; lost -h summary, 7 help topics, help --json
+crates/cli/src/args/json.rs	48	07-commands	none	compared	C	C-01	Machine-readable heather-cli-spec/1 help --json schema lost
+crates/cli/src/args/mod.rs	1506	07-commands	crates/k1-cli/src/args.rs	compared	C	C-01	Lost --flag=value, attached short flags, flag typo hints, version alias, coded cli/* errors
+crates/cli/src/args/spec.rs	2837	07-commands	crates/k1-cli/src/help.rs	compared	C	C-01,C-10	Single-table CLI/env/switch/trace spec replaced by per-command arrays; 41/42 env vars & topics gone
+crates/cli/src/args/tests.rs	452	07-commands	crates/k1-cli/src/args.rs	compared	C	C-01	CLI arg parser tests retired with legacy parser
 crates/cli/src/audit_obj.rs	822	10-native-programs	none	unread			
-crates/cli/src/cache_cmd.rs	410	07-commands	none	unread			
-crates/cli/src/color.rs	353	07-commands	none	unread			
-crates/cli/src/config.rs	785	07-commands	none	unread			
-crates/cli/src/daemon.rs	4001	07-commands	none	unread			
-crates/cli/src/daemon/timing.rs	238	07-commands	none	unread			
-crates/cli/src/diff.rs	133	07-commands	none	unread			
-crates/cli/src/env_cmd.rs	232	07-commands	none	unread			
-crates/cli/src/eval.rs	539	07-commands	none	unread			
-crates/cli/src/expect.rs	296	07-commands	none	unread			
-crates/cli/src/explain.rs	122	07-commands	none	unread			
-crates/cli/src/explain_import.rs	741	07-commands	none	unread			
-crates/cli/src/export_k0.rs	1937	07-commands	none	unread			
-crates/cli/src/fix.rs	120	07-commands	none	unread			
-crates/cli/src/fmt.rs	100	07-commands	none	unread			
-crates/cli/src/lib.rs	58	07-commands	none	unread			
+crates/cli/src/cache_cmd.rs	410	07-commands	crates/k1-cli/src/gc.rs	compared	D	C-13	Shared cache status/prune dropped per Decision 1; gc prunes orphan .k1r sidecars only
+crates/cli/src/color.rs	353	07-commands	none	compared	C	C-04	ANSI terminal color + NO_COLOR/TERM=dumb layer lost
+crates/cli/src/config.rs	785	07-commands	none	compared	A	C-02	Workspace .heather/config.toml and ~/.heather/config.toml loader lost
+crates/cli/src/daemon.rs	4001	07-commands	crates/k1-cli/src/watch.rs	compared	A	C-11	Resident heather daemon lost; watch is subprocess-only with degraded standalone-file support
+crates/cli/src/daemon/timing.rs	238	07-commands	none	compared	A	C-11	Daemon timing diagnostics retired with daemon
+crates/cli/src/diff.rs	133	07-commands	none	compared	A	C-07	Unified LCS diff renderer for heather fix --diff lost
+crates/cli/src/env_cmd.rs	232	07-commands	crates/k1-cli/src/lib.rs	compared	E	C-10	heather env [--json] reduced to 1 library: line in heather --version
+crates/cli/src/eval.rs	539	07-commands	crates/k1-cli/src/run.rs	compared	E	C-09	heather eval [--type/--limit/--check] replaced by narrower C99 heather run (Nat/Bool/List<Nat> only)
+crates/cli/src/expect.rs	296	07-commands	none	compared	A	C-12	// expect-error directive checker (--expectations) lost
+crates/cli/src/explain.rs	122	07-commands	none	compared	A	C-06	heather explain [<code>] lost; 25 docs/diagnostics/*.md files orphaned
+crates/cli/src/explain_import.rs	741	07-commands	none	compared	A	C-08	heather explain-import human/JSON analysis lost
+crates/cli/src/export_k0.rs	1937	07-commands	crates/k1-cli/src/replay.rs	compared	E	C-16	export k0 (.k0/.k0b/--emit-k0-5) replaced by K1 wire + replay (no K0 CLI export)
+crates/cli/src/fix.rs	120	07-commands	none	compared	A	C-07	heather fix multi-pass LintFix autofixer with rollback lost
+crates/cli/src/fmt.rs	100	07-commands	crates/k1-cli/src/lib.rs	compared	C	C-14	heather fmt back with --write/--quiet/project mode, but defaults to stdout and fails on parse errors
+crates/cli/src/lib.rs	58	07-commands	crates/k1-cli/src/lib.rs	compared	C	C-01..C-19	Replaced by k1-cli crate root
 crates/cli/src/lift_obj.rs	1665	10-native-programs	none	unread			
-crates/cli/src/limits.rs	378	07-commands	none	unread			
+crates/cli/src/limits.rs	378	07-commands	scripts/capped	compared	E	C-03	In-process --limits / HEATHER_LIMITS / setrlimit replaced by external scripts/capped
 crates/cli/src/linked.rs	2168	10-native-programs	none	unread			
-crates/cli/src/loader.rs	1658	07-commands	none	unread			
-crates/cli/src/main.rs	3588	07-commands	none	unread			
+crates/cli/src/loader.rs	1658	07-commands	crates/k1-modules/src/files.rs	compared	B	C-19	Replaced by k1-modules file loader; cyclic file imports refused (planned in projects doc)
+crates/cli/src/main.rs	3588	07-commands	crates/k1-cli/src/lib.rs	compared	C	C-01..C-19	CLI dispatcher replaced by k1-cli (12 commands vs 36 leaf commands)
 crates/cli/src/native.rs	2647	10-native-programs	none	unread			
 crates/cli/src/native/allocator.rs	555	10-native-programs	none	unread			
 crates/cli/src/native/answers.rs	656	10-native-programs	none	unread			
@@ -63,33 +63,33 @@ crates/cli/src/native/verified/levels.rs	85	10-native-programs	none	unread
 crates/cli/src/native/verified/shared.rs	282	10-native-programs	none	unread			
 crates/cli/src/native/verified/spans.rs	137	10-native-programs	none	unread			
 crates/cli/src/native/verified/translation.rs	208	10-native-programs	none	unread			
-crates/cli/src/new_cmd.rs	328	07-commands	none	unread			
-crates/cli/src/owned.rs	2528	07-commands	none	unread			
-crates/cli/src/owned/entry.rs	170	07-commands	none	unread			
-crates/cli/src/owned/program.rs	244	07-commands	none	unread			
-crates/cli/src/owned/staged.rs	1605	07-commands	none	unread			
-crates/cli/src/owned_image.rs	1719	07-commands	none	unread			
-crates/cli/src/perf_fit.rs	869	07-commands	none	unread			
-crates/cli/src/perf_heatmap.rs	2806	07-commands	none	unread			
-crates/cli/src/perf_mine_rules.rs	2362	07-commands	none	unread			
-crates/cli/src/perf_obj.rs	2258	07-commands	none	unread			
-crates/cli/src/perf_sim.rs	4874	07-commands	none	unread			
-crates/cli/src/perf_superopt.rs	1562	07-commands	none	unread			
-crates/cli/src/probe.rs	2532	07-commands	none	unread			
-crates/cli/src/project.rs	481	07-commands	none	unread			
-crates/cli/src/rails.rs	453	07-commands	none	unread			
-crates/cli/src/report.rs	1144	07-commands	none	unread			
-crates/cli/src/runs.rs	508	07-commands	none	unread			
-crates/cli/src/sat.rs	46	07-commands	none	unread			
-crates/cli/src/semantic.rs	8750	07-commands	none	unread			
-crates/cli/src/show.rs	413	07-commands	none	unread			
-crates/cli/src/showcase.rs	195	07-commands	none	unread			
-crates/cli/src/switches.rs	212	07-commands	none	unread			
-crates/cli/src/targets.rs	229	07-commands	none	unread			
-crates/cli/src/toolchain.rs	557	07-commands	none	unread			
-crates/cli/src/web_bundle.rs	145	07-commands	none	unread			
-crates/cli/src/world.rs	223	07-commands	none	unread			
-crates/cli/src/x.rs	75	07-commands	none	unread			
+crates/cli/src/new_cmd.rs	328	07-commands	crates/k1-cli/src/new.rs	compared	D	C-13	Templates dropped per Decision 3; new lost --name and init lost optional <dir> (C)
+crates/cli/src/owned.rs	2528	07-commands	crates/k1-cli/src/build/owned.rs	compared	B	C-18	User owned fn CLI compilation replaced by 16 hardcoded k1-owned kernels while new native compiler builds
+crates/cli/src/owned/entry.rs	170	07-commands	none	compared	B	C-18	User owned fn entry lowering retired pending new native compiler
+crates/cli/src/owned/program.rs	244	07-commands	none	compared	B	C-18	User owned fn program/ELF runner retired pending new native compiler
+crates/cli/src/owned/staged.rs	1605	07-commands	none	compared	B	C-18	Staged owned fn proof driver retired pending new native compiler
+crates/cli/src/owned_image.rs	1719	07-commands	none	compared	B	C-18	Owned native image cache retired with legacy native compiler
+crates/cli/src/perf_fit.rs	869	07-commands	none	compared	A	C-17	heather obj fit empirical CPU calibrator lost
+crates/cli/src/perf_heatmap.rs	2806	07-commands	none	compared	A	C-17	ANSI/JSON/HTML assembly heatmap and optimizer waterfall lost
+crates/cli/src/perf_mine_rules.rs	2362	07-commands	none	compared	A	C-17	heather obj mine-rules corpus optimizer rule miner lost
+crates/cli/src/perf_obj.rs	2258	07-commands	none	compared	B	C-17	heather obj perf static x86-64 processor model agreed to return in compiler-design.md:617-618
+crates/cli/src/perf_sim.rs	4874	07-commands	none	compared	A	C-17	heather obj sim OoO/cache/branch simulator lost
+crates/cli/src/perf_superopt.rs	1562	07-commands	none	compared	A	C-17	heather obj superopt bv_decide bitvector superoptimizer lost
+crates/cli/src/probe.rs	2532	07-commands	none	compared	A	C-16	heather dev probe tactic failure harvester and proof-compression ladder lost
+crates/cli/src/project.rs	481	07-commands	crates/k1-cli/src/project.rs	compared	D	C-13	heather.toml loader back (simplified per Decisions 1-3; [targets.*] and version deferred)
+crates/cli/src/rails.rs	453	07-commands	none	compared	E	C-03	SIGXCPU/SIGABRT/SIGINT signal rail diagnostics and exit codes 2/3/4/130/141 lost
+crates/cli/src/report.rs	1144	07-commands	crates/k1-cli/src/check.rs	compared	C	C-04	Streaming JSONL events, --format short, --max-output, --all-warnings replaced by success-only summary JSON
+crates/cli/src/runs.rs	508	07-commands	none	compared	A	C-05	target/heather/runs/ run-record persistence lost
+crates/cli/src/sat.rs	46	07-commands	crates/sat/examples/dimacs.rs	compared	E	C-16	heather dev sat CLI (exit codes 10/20) gone despite crates/sat staying in workspace
+crates/cli/src/semantic.rs	8750	07-commands	crates/k1-modules/src/lib.rs	compared	C	C-12	Replaced by K1DB module segments; no --only slice replay
+crates/cli/src/show.rs	413	07-commands	none	compared	A	C-05	heather show [run:ref] inspector lost
+crates/cli/src/showcase.rs	195	07-commands	none	compared	A	C-19	docs/showcase/showcases.tsv runner lost; 43 showcase files orphaned
+crates/cli/src/switches.rs	212	07-commands	none	compared	A	C-10	-Z switches and 16 --trace channels lost (timing partly replaced by --profile/--watch)
+crates/cli/src/targets.rs	229	07-commands	none	compared	A	C-05	Target selectors (module, module::decl, file:line, @failed, @changed) lost
+crates/cli/src/toolchain.rs	557	07-commands	crates/k1-cli/src/project.rs	compared	D	C-13	heather-toolchain and semver ranges dropped per Decision 2
+crates/cli/src/web_bundle.rs	145	07-commands	none	compared	A	C-16	heather export web removed with crates/web
+crates/cli/src/world.rs	223	07-commands	none	compared	D	C-19	--world already obsolete/ignored before cutover
+crates/cli/src/x.rs	75	07-commands	none	compared	A	C-15	heather x <task> repository task runner lost
 crates/cli/tests/check.rs	1830	05-tests	none	unread			
 crates/cli/tests/check_only_demand.rs	280	05-tests	none	unread			
 crates/cli/tests/cli_spec.rs	251	05-tests	none	unread			
