@@ -723,6 +723,8 @@ impl<'a> Printer<'a> {
         let field = &f.projections[field];
         let linked = LINKED.into_iter().find(|op| m.operator(op).is_some_and(|(c, name)| c == class && name == field));
         if let Some(op) = linked { return (given.len() == if op == "!" { 1 } else { 2 }).then_some((op, given)) }
+        // With everything shown, so is the proof that an inverse takes.
+        if self.full && f.operators.iter().any(|o| o.0 == declared::INVERSE && f.projections[o.1] == *field) { return None }
         if let Some((op, operands)) = f.operators.iter().find(|o| f.projections[o.1] == *field).and_then(|o| declared::shown(&o.0)) {
             let designated = matches!(op, "+" | "-" | "*" | "/" | "%" | "<" | "<=") && operands == 2 && m.operator(op).is_some();
             return (given.len() == operands && !designated && self.a.get(*args.first()?) != Nat).then_some((op, given))
@@ -901,6 +903,13 @@ impl<'a> Printer<'a> {
 
     fn infix(&mut self, op: &str, args: &[E]) -> (u8, String) {
         match *args {
+            // The proof that it has an inverse goes without saying.
+            [x, _] if op == declared::INVERSE => (ATOM, format!("{}⁻¹", self.term(x, ATOM, false))),
+            [x, y] if op == "*" && let Some((declared::INVERSE, over)) = self.operation(y) => {
+                let (own, l, r) = powers("/");
+                let (x, y) = (self.term(x, l, false), self.term(over[0], r, false));
+                (own, format!("{x} / {y}"))
+            }
             [x] => (PREFIX, format!("{op}{}", self.term(x, PREFIX, false))),
             [x, y] => {
                 let (own, l, r) = powers(op);

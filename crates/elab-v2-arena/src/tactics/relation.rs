@@ -33,7 +33,7 @@ pub(super) struct Reader {
     /// Whether to look inside definitions for operations.
     pub unfold: bool,
     /// Which of the operations a function is, for those seen so far.
-    seen: HashMap<Local, Option<usize>>,
+    pub seen: HashMap<Local, Option<usize>>,
 }
 
 /// An expression as the library sees it, and the polynomial that it is.
@@ -110,6 +110,15 @@ impl Elab<'_, '_> {
             };
             let ((x, p), (y, q)) = (self.read_ring(r, x, d)?, self.read_ring(r, y, d)?);
             given.push((x, y, (h, ty), p.sub(&q).ok_or_else(large)?));
+        }
+        // `x * x⁻¹ ≈ 1` is known for each inverse, also for one inside another.
+        let mut at = 0;
+        while !goal.is_zero() && at < r.atoms.len() {
+            if let Some((h, ty)) = self.inverse_law(r.atoms[at])? && let Some((_, x, y)) = self.sides(ty)? {
+                let ((x, p), (y, q)) = (self.read_ring(r, x, d)?, self.read_ring(r, y, d)?);
+                given.push((x, y, (h, ty), p.sub(&q).ok_or_else(large)?));
+            }
+            at += 1;
         }
         let xs = self.ring_atoms(r)?;
         let mut proof = None;
@@ -320,6 +329,43 @@ impl Elab<'_, '_> {
             if self.same(f, own)? { found = Some(i); break }
         }
         r.seen.insert(f, found);
+        Ok(found)
+    }
+
+    /// For `x⁻¹`, the law of its class that `x * x⁻¹ ≈ 1`.
+    pub(super) fn inverse_law(&mut self, t: Local) -> Result<Option<Typed>> {
+        let t = self.a.zonk(t)?;
+        let t = self.a.beta(t)?;
+        let (S::Global(id, _), args) = self.a.head_args(t) else { return Ok(None) };
+        let Some(&(class, _)) = self.module.observations.get(&id) else { return Ok(None) };
+        let Some(f) = self.module.families.get(&class).filter(|f| f.class) else { return Ok(None) };
+        let field = f.operators.iter().find(|o| o.0 == crate::declared::INVERSE).map(|o| o.1);
+        if field != Some((id - class - 2) as usize) || args.len() != f.params.len() + 3 { return Ok(None) }
+        let mut ty = self.neutral_type(args[f.params.len()], 0)?;
+        ty = self.a.whnf(self.module, ty, 0)?;
+        let (law, ty) = self.project(args[f.params.len()], ty, "mul_inv")?;
+        let mut ty = ty;
+        for &x in &args[f.params.len() + 1..] {
+            ty = self.a.whnf(self.module, ty, 0)?;
+            let S::Pi(_, rest) = self.a.get(ty) else { return Ok(None) };
+            ty = self.a.sub(rest, x)?;
+        }
+        let law = self.a.apply(law, &args[f.params.len() + 1..])?;
+        Ok(Some((law, self.a.beta(ty)?)))
+    }
+
+    /// The unknowns that are `n⁻¹` for a number `n` above zero.
+    pub(super) fn numeral_inverses(&mut self, r: &mut Reader, d: usize) -> Result<Vec<(usize, i128)>> {
+        let mut found = vec![];
+        for i in 0..r.atoms.len() {
+            let Some((_, ty)) = self.inverse_law(r.atoms[i])? else { continue };
+            // `n * n⁻¹` is `n` times one unknown.
+            let Some((_, x, _)) = self.sides(ty)? else { continue };
+            let p = self.read_ring(r, x, d)?.1;
+            let mut terms = p.terms();
+            if let (Some((n, powers)), None) = (terms.next(), terms.next()) && n > 0
+                && powers.iter().enumerate().all(|(j, &k)| k == u32::from(i == j)) { found.push((i, n)); }
+        }
         Ok(found)
     }
 

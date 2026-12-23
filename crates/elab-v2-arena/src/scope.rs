@@ -63,7 +63,7 @@ enum Found {
 }
 
 impl Arena {
-    fn fingerprint(&mut self, x: E, memo: &mut HashMap<E, Print>, d: usize) -> Result<Print> {
+    pub(super) fn fingerprint(&mut self, x: E, memo: &mut HashMap<E, Print>, d: usize) -> Result<Print> {
         use std::hash::{Hash, Hasher};
         if let Some(&found) = memo.get(&x) { return Ok(found) }
         self.tick(d)?;
@@ -256,7 +256,8 @@ impl Elab<'_, '_> {
         };
         let x = &s.open[i];
         *self.ctx = x.ctx.clone();
-        let known = if self.is_statement(x)? { self.known_names(x)? } else { vec![] };
+        // `sign` looks in scope itself, and picks the same proof each time.
+        let known = if x.tactic.as_deref() != Some("sign") && self.is_statement(x)? { self.known_names(x)? } else { vec![] };
         let goal = self.a.zonk(x.ty)?;
         let mut fits = false;
         // The same relation first. Another name for it is only looked through

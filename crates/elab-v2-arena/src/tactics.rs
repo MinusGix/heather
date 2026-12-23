@@ -16,6 +16,7 @@ mod linear;
 mod ordered;
 mod read;
 mod relation;
+mod sign;
 
 pub(super) fn err(message: impl Into<String>) -> Box<Error> {
     Box::new(Error { message: message.into(), .."tactic failed".into() })
@@ -40,7 +41,7 @@ pub(super) fn constant(e: &E) -> Option<u32> {
 
 pub(super) fn is_tactic(name: &str) -> bool {
     matches!(name, "decide" | "bv_decide" | "grind" | "abel" | "ring" | "linarith" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
-        | "omega" | "le_unique" | "cutsat" | "rw" | "rw_then" | "rewrite" | "simp" | "finite_cases" | "rewrite_exact"
+        | "omega" | "sign" | "le_unique" | "cutsat" | "rw" | "rw_then" | "rewrite" | "simp" | "finite_cases" | "rewrite_exact"
         | "ground" | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply" | "read")
 }
 
@@ -81,6 +82,10 @@ impl Elab<'_, '_> {
             "bv_decide" => return self.bv_decide(args, goal, d),
             "ground" => return self.ground(args, goal, d),
             "read" => return self.read(args, goal, d),
+            "sign" => {
+                if let Some(a) = args.first() { return Err(err("sign takes no arguments. It uses what is in scope").at(a.span)) }
+                return self.sign(goal, d)
+            }
             _ => {}
         }
         self.synchronized()?;

@@ -178,6 +178,68 @@ fn linarith_adds_up_inequalities_of_any_ordered_ring() {
     }
 }
 
+/// `x⁻¹` and `x / y` find the proof that they need, and `ring` and `linarith` know what they are.
+#[test]
+fn division_finds_out_that_a_number_is_apart_from_zero() {
+    let dir = Dir::new("division");
+    let lib = format!("{ROOT}/lib");
+    let run = |theorems: &str| {
+        dir.write("main.hthr", &format!("import std::num::rat::field;\n{theorems}"));
+        dir.check(&["main.hthr", "--root", &lib, "--cache", &format!("{ROOT}/target/k1-cache")])
+    };
+    let (ok, text) = run("section<K: OrderedField> {
+        theorem parts({ a, b: K }, ha: 0 < a, hb: 0 <= b): 0 < a * (b + 1) { by sign }
+        theorem below({ x, y: K }, hx: 0 < x, hy: y < 0): x / y < 0 { by sign }
+        theorem square({ x: K }, h: x < 0 ∨ 0 < x): 0 < (x * x)⁻¹ { by sign }
+        theorem count(m: Nat): 0 < (K.of_nat(Succ(m)))⁻¹ { by sign }
+        theorem a_sum({ c: K }, h: c < 1): (1 - c)⁻¹ * (1 - c) ≈ 1 { by ring }
+        theorem everywhere(f, g: K → K, apart: ∀ x: K, g(x) < 0 ∨ 0 < g(x)): ∀ x: K, f(x) / g(x) * g(x) ≈ f(x) { λ x => by ring }
+        theorem halves(x: K): x / (1 + 1) + x / (1 + 1) ≈ x { by ring }
+        theorem quarters(x: K): x / (1 + 1) / (1 + 1) ≈ x / (1 + 1 + 1 + 1) { by ring }
+        theorem fractions(a, b, x, y: K, hx: 0 < x, hy: 0 < y): a / x + b / y ≈ (a * y + b * x) / (x * y) { by ring }
+        theorem again(x: K, h: 0 < x): x⁻¹⁻¹ ≈ x { by ring }
+        theorem with_two_proofs(x: K, h, g: 0 < x): K.inv(x, Inr(h)) ≈ K.inv(x, Inr(g)) { by ring }
+        theorem shares({ x, y, z, e: K }, h: x < e / (1 + 1) / (1 + 1), g: y < e / (1 + 1 + 1 + 1), i: z < e / (1 + 1)): x + y + z < e { by linarith }
+    }
+    // What a proof finds out later doesn't change what `x⁻¹` means.
+    theorem stable<K: OrderedField>(P: K → Sort, c: K, h: c < 1, p: P((1 - c)⁻¹)): P((1 - c)⁻¹) {
+        have pos: 0 < 1 - c := by linarith;
+        have apart: 1 - c < 0 ∨ 0 < 1 - c := Inr(pos);
+        have same: P((1 - c)⁻¹) := p;
+        same
+    }
+    theorem two_facts<K: OrderedField>(P: K → Sort, x: K, h: 0 < x, g: x < 0 ∨ 0 < x, p: P(x⁻¹)): P(x⁻¹) { p }
+    // A definition can divide, and a library can add a rule about its own.
+    fn size<K: OrderedField>(x: K) → K { x * x - x + 1 }
+    theorem size_pos<K: OrderedField>({ x: K }): 0 < size(x) {
+        have h: 0 <= (x - 1 / (1 + 1)) * (x - 1 / (1 + 1)) := by sign;
+        by linarith
+    }
+    register sign size_pos;
+    fn over_size<K: OrderedField>(x: K) → K { x / size(x) }
+    theorem rational({ x, y: Rat }, h: 0 < x, g: 0 < y): 0 < x / y ∧ y * (x / y) ≈ x { ⟨by sign, by ring⟩ }");
+    assert!(ok, "{text}");
+    for (source, reason) in [
+        ("fn f<K: OrderedField>(x, y: K) → K { x / y }", "error: nothing here says that `y` is above or below 0\n"),
+        ("theorem t<K: OrderedField>(x, y: K, h: ¬(y ≈ 0)): x / y ≈ x / y { K.refl(_) }", "nothing here says that `y` is above or below 0\n"),
+        ("fn f<K: OrderedField>(a, b, c: K, ha: 0 < a, hb: 0 <= b) → K { c / (a * b) }",
+            "nothing here says that `b` is above or below 0, only that it is not below 0\n"),
+        ("fn f<K: OrderedField>(x: K) → K { x / 0 }", "this is 0, and 0 has no inverse\n"),
+        ("fn f<K: OrderedField>(n: Nat) → K { 1 / K.of_nat(n) }", "nothing here proves `0 < n`\n"),
+        ("fn f<K: OrderedRing>(x: K, h: 0 < x) → K { x⁻¹ }", "no class gives `⁻¹` a meaning for `K`"),
+        ("theorem t<K: OrderedField>(x, y: K, h: 0 < x, e: x < y): 0 < (x - y) / x { by sign }", "it is the other way around: `(x + -y) / x` is below 0"),
+        ("theorem t<K: OrderedField>(x, y: K, h: x < y): x <= y { by sign }", "and this is `x <= y`. Try `linarith`"),
+        ("theorem t<K: OrderedField>(P: K → Sort, x: K, h, i: 0 < x, p: P(K.inv(x, Inr(i)))): P(x⁻¹) { p }", "expected: P(K.inv(x, @Inr(x < 0, 0 < x, h)))"),
+        ("theorem worse<K: OrderedField>({ x, y: K }, h: 0 < y * x): 0 < x * y { by linarith }\nregister sign worse;",
+            "`worse` can't be a rule for `sign`: it asks for the sign of something that isn't a part of the number it is about"),
+        ("theorem less<K: OrderedField>({ x, y: K }, h: x < y): x <= y { by linarith }\nregister sign less;", "`less` can't be a rule for `sign`: it doesn't end in"),
+        ("theorem any<K: OrderedField>({ x: K }, h: 1 < x): 0 < x { by linarith }\nregister sign any;", "it is about any number, and not about an operation"),
+    ] {
+        let (ok, text) = run(source);
+        assert!(!ok && text.contains(reason), "{source}: {text}");
+    }
+}
+
 /// Proofs that a call leaves out are looked up in scope.
 #[test]
 fn a_call_can_leave_out_proofs_that_are_in_scope() {

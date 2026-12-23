@@ -66,6 +66,10 @@ impl Module {
         self.settled()?;
         let payload_hash = sha::digest(head.as_bytes());
         if table == "native" { self.registrations.native.push(id); }
+        if table == "sign" {
+            self.sign_rule(id)?;
+            self.registrations.sign.push(id);
+        }
         self.delta.entries.push(RegistryRow { table, head, decl_id: id, priority: 0, payload_hash });
         Ok(())
     }

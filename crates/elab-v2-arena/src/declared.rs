@@ -14,6 +14,7 @@ use k1_arena::check::{FieldDecl, IndDecl};
 /// How a table row says that a class declares an operator.
 const DECLARED: &str = "as ";
 pub(super) const NEGATE: &str = "unary -";
+pub(super) const INVERSE: &str = "⁻¹";
 
 impl Module {
     /// The operator that a field written `as op` has, and how many values it takes.
@@ -67,7 +68,7 @@ impl Module {
     /// The rows of the classes that the operators in a source can mean.
     pub fn declared_rows<'a>(token: &str) -> impl Iterator<Item = &'a str> {
         let rows: &[&str] = match token {
-            "+" => &["as +"], "-" => &["as -", "as unary -", "as +"], "*" => &["as *"], "/" => &["as /"], "%" => &["as %"],
+            "+" => &["as +"], "-" => &["as -", "as unary -", "as +"], "*" => &["as *"], "/" => &["as /", "as ⁻¹", "as *"], "⁻" => &["as ⁻¹"], "%" => &["as %"],
             "<" | ">" => &["as <"], "<=" | ">=" | "≤" | "≥" => &["as <="], "≈" => &["as ≈"], "0" => &["as 0"], "1" => &["as 1"],
             _ => &[],
         };
@@ -219,6 +220,30 @@ impl Elab<'_, '_> {
         Ok(None)
     }
 
+    /// `x⁻¹`. The class says what has to be known about `x`, and `sign` finds it.
+    pub(super) fn inverse(&mut self, (x, carrier): (E, E), at: Index, d: usize) -> Result<Option<(E, E)>> {
+        let Some((f, t)) = self.declared(INVERSE, carrier)? else { return Ok(None) };
+        let short = || Error::from("operator arity");
+        let t = self.a.whnf(self.module, t, 0)?;
+        let Pi(_, rest) = self.a.get(t) else { return Err(short().into()) };
+        let t = self.a.sub(rest, x)?;
+        let t = self.a.whnf(self.module, t, 0)?;
+        let Pi(claim, rest) = self.a.get(t) else { return Err(short().into()) };
+        if !self.pending.is_empty() { self.resolve_known()?; }
+        let claim = self.a.zonk(claim)?;
+        let proof = if self.a.unsolved(claim)? > 0 { self.proved_later(at, (claim, rest), "sign".into())? } else {
+            self.by_call("sign", &[], claim, d).map_err(|e| if e.is_resource_error() { e } else { e.at(self.ast[at].span) })?
+        };
+        Ok(Some((self.a.apply(f, &[x, proof])?, self.a.sub(rest, proof)?)))
+    }
+
+    /// `x / y` is `x * y⁻¹`, as `x - y` is `x + -y`.
+    pub(super) fn quotient(&mut self, [x, y]: [E; 2], carrier: E, at: Index, d: usize) -> Result<Option<(E, E)>> {
+        let Some((mul, t)) = self.declared("*", carrier)? else { return Ok(None) };
+        let Some((y, _)) = self.inverse((y, carrier), at, d)? else { return Ok(None) };
+        self.apply_declared(mul, t, &[x, y]).map(Some)
+    }
+
     fn apply_declared(&mut self, f: E, mut t: E, given: &[E]) -> Result<(E, E)> {
         for &v in given {
             t = self.a.whnf(self.module, t, 0)?;
@@ -292,6 +317,8 @@ pub(super) fn shown(op: &str) -> Option<(&'static str, usize)> {
         NEGATE => ("-", 1), "0" => ("0", 0), "1" => ("1", 0),
         "+" => ("+", 2), "-" => ("-", 2), "*" => ("*", 2), "/" => ("/", 2), "%" => ("%", 2),
         "<" => ("<", 2), "<=" => ("<=", 2), "≈" => ("≈", 2),
+        // The number, and the proof that it has an inverse.
+        INVERSE => (INVERSE, 2),
         _ => return None,
     })
 }

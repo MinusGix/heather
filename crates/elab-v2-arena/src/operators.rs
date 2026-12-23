@@ -192,6 +192,7 @@ impl Elab<'_, '_> {
         let ty = if relation { self.a.put(Sort(0))? } else { carrier };
         if carrier == E::NAT && let Some(x) = self.nat_arithmetic(symbol, given, b, d)? { return Ok((x, ty)) }
         if carrier != E::NAT && let Some(found) = self.declared_operation(symbol, carrier, &given)? { return Ok(found) }
+        if symbol == "/" && let Some(found) = self.quotient(given, carrier, b, d)? { return Ok(found) }
         self.operated(symbol, carrier, given, d).map(|x| (x, ty))
     }
 

@@ -173,14 +173,14 @@ impl<'a> Index<'a> {
         let mut tactics = HashMap::<_, Vec<_>>::default();
         let mut rules = HashMap::<_, Vec<_>>::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("omega")) {
+            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("omega")).chain(view.table("sign")) {
             let target = if let Some((_, name)) = row.tactic() {
                 tactics.entry(name.rsplit("::").next().unwrap()).or_default().push(row);
                 name
             } else if let Some(rule) = row.grind_rule() {
                 rules.entry(rule.trigger).or_default().push(row);
                 rule.lemma
-            } else if row.table == "native" {
+            } else if matches!(&*row.table, "native" | "sign") {
                 row.head.as_str()
             } else if let Some((_, name)) = row.fact() {
                 name
@@ -276,9 +276,11 @@ impl<'a> Index<'a> {
         if uses("ground") { for name in Module::ground_names() { seed(name) } }
         if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Nat(..))) { seed("Operator::Literal"); }
         if ast.exprs.iter().any(|e| matches!(&e.kind, s::Expr::Tuple(xs) if xs.len() == 2)) { seed("Pair::mk"); }
-        if uses("ring") || uses("linarith") { for name in Module::ring_names() { seed(&name) } }
-        if uses("linarith") { for name in Module::order_names() { seed(&name) } }
+        // `x⁻¹` finds its proof with `sign`, and that asks `linarith`.
         let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &unit.source[t.span]).collect();
+        let signs = uses("sign") || ["⁻", "/"].iter().any(|t| tokens.contains(t)) && !view.designations("as ⁻¹").is_empty();
+        if uses("ring") || uses("linarith") || signs { for name in Module::ring_names() { seed(&name) } }
+        if uses("linarith") || signs { for name in Module::order_names() { seed(&name) } }
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
             if tokens.contains(op) { seed(class); }
         }
@@ -294,6 +296,7 @@ impl<'a> Index<'a> {
         let live = !registered.entries.is_empty();
         // `read` takes whatever is registered for native code.
         if uses("read") { registered.entries.extend(view.table("native").iter().cloned()); }
+        if signs { registered.entries.extend(view.table("sign").iter().cloned()); }
         wanted.extend(registered.entries.iter().map(|r| r.decl_id as usize));
         let arithmetic = ast.exprs.iter().any(|e| matches!(e.kind,
             s::Expr::Binary(s::Binary::Add | s::Binary::Mul | s::Binary::Lt | s::Binary::Le
