@@ -1194,3 +1194,26 @@ fn equal_spellings_with_universes_are_not_evaluated() {
     // Another universe is another spelling, so this has to count.
     assert_eq!(env.def_eq(0, &at(z()), &at(L::constant(1)), 200), Err(Error::Fuel));
 }
+
+/// A step that reads or copies a large number or level pays by its size. A
+/// file of 2 MB with one number could otherwise keep a replay busy for hours.
+#[test]
+fn large_atoms_cost_more_fuel() {
+    let big = |words: usize| { let mut n = vec![0; words]; n[words - 1] = 1; NatBig(n).expr() };
+    let wide = |params: u16| (0..params).fold(z(), |l, i| l.max(&L::param(i)));
+    // Take one off, and drop the result.
+    let step = |n: Expr| ElimNat(lam(nat(), nat()), zero(), lam(nat(), lam(nat(), zero())), n).expr();
+    let env = Env::default();
+    for (small, large) in [(big(2), big(1600)), (Sort(wide(2)).expr(), Sort(wide(1600)).expr())] {
+        assert!(env.infer(1600, &small, 1).is_ok());
+        assert_eq!(env.infer(1600, &large, 100), Err(Error::Fuel));
+        assert!(env.infer(1600, &large, 101).is_ok());
+    }
+    let need = |n: Expr| (0..).find(|&gas| env.whnf(0, &step(n.clone()), gas).is_ok()).unwrap();
+    // Once to infer the number's type, and once to take one off.
+    assert_eq!(need(big(1600)) - need(big(2)), 200);
+    // Two equal numbers, each written out.
+    assert_eq!(env.def_eq(0, &big(2), &big(2), 20), Ok(true));
+    assert_eq!(env.def_eq(0, &big(1600), &big(1600), 200), Err(Error::Fuel));
+    assert_eq!(env.def_eq(0, &big(1600), &big(1600), 2000), Ok(true));
+}
