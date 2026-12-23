@@ -119,10 +119,18 @@ pub enum Kind {
 #[derive(Clone, Default, Debug)]
 pub struct Draft(Env);
 impl Draft {
-    /// Put a definition at a vacant ID or at the end, or an axiom if there is no body.
-    pub fn assume(&mut self, id: u32, univ_params: u16, ty: Expr, body: Option<Expr>) {
+    /// Put a definition, a theorem or an axiom at a vacant ID or at the end.
+    /// Types have more entries than one, which only [Env::add] makes.
+    pub fn assume(&mut self, id: u32, d: Decl) -> Result<()> {
+        let (univ_params, ty, kind) = match d {
+            Decl::Def { univ_params, ty, body, reducible: true } => (univ_params, ty, Kind::Def(body)),
+            Decl::Def { univ_params, ty, .. } => (univ_params, ty, Kind::Opaque),
+            Decl::Axiom { univ_params, ty } => (univ_params, ty, Kind::Axiom),
+            _ => return Err(Error::InvalidBlock),
+        };
         self.0.leave(id as usize + 1);
-        self.0.0[id as usize] = Some(Entry { univ_params, ty, kind: body.map_or(Kind::Axiom, Kind::Def) });
+        self.0.0[id as usize] = Some(Entry { univ_params, ty, kind });
+        Ok(())
     }
 }
 impl std::ops::Deref for Draft {

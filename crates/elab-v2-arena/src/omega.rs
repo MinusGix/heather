@@ -223,14 +223,17 @@ impl Module {
         // tactic opens code that comes with its proof.
         let native = self.names.imported("native::native", "Native");
         let add = |id: u32, env: &mut k::Draft| -> Result<()> {
-            let (univ_params, ty, body) = match self.entry(id)? {
-                k::Decl::Def { univ_params, ty, body, .. } => (univ_params, ty, Some(body)),
-                k::Decl::Axiom { univ_params, ty } => (univ_params, ty, None),
-                block if (id as usize) < env.len() => { env.fill(id, &block, GAS)?; return Ok(()) }
-                block => { env.add(&block, GAS)?; return Ok(()) }
-            };
-            let code = native.is_some() && matches!(**ty.spine().0, k::Node::Const(id, _) if Some(id) == native);
-            env.assume(id, univ_params, ty, body.filter(|_| !code));
+            let mut decl = self.entry(id)?;
+            if let k::Decl::Def { univ_params, ty, .. } = &decl
+                && let k::Node::Const(head, _) = **ty.spine().0 && Some(head) == native
+            {
+                decl = k::Decl::Axiom { univ_params: *univ_params, ty: ty.clone() };
+            }
+            match &decl {
+                k::Decl::Def { .. } | k::Decl::Axiom { .. } => env.assume(id, decl)?,
+                _ if (id as usize) < env.len() => { env.fill(id, &decl, GAS)?; }
+                _ => { env.add(&decl, GAS)?; }
+            }
             Ok(())
         };
         for &id in &self.late[state.late..] {

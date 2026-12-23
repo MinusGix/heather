@@ -1168,7 +1168,7 @@ impl Elab<'_, '_> {
             let (unknowns, telescope, wanted) = atoms.telescope(hyp_types, wanted)?;
             match laws.prove(&telescope, &wanted, GAS) {
                 Ok(decl) => {
-                    self.state().env.check_decl(&decl, GAS).map_err(omega_kernel_error)?;
+                    self.recheck(&decl)?;
                     let k::Decl::Def { body, .. } = decl else { return Err(err("omega expected a proof")) };
                     return Ok(body.apps(unknowns.into_iter().chain(hyps)));
                 }
@@ -1201,23 +1201,29 @@ impl Elab<'_, '_> {
             }
         })?;
         if large { return certificate_body(decl, domains_in.len()) }
-        checked_omega(&self.state().env, &ctx, goal, short_arithmetic(laws, &ctx, goal), decl)
+        // Keep the solver's fragment, diagnostics and resource limits. For
+        // elementary goals a single installed law can replace a much larger
+        // refutation certificate. A failed probe leaves the proof intact.
+        if let Some(short) = short_arithmetic(laws, &ctx, goal) {
+            let candidate = k::Decl::Def {
+                univ_params: 0, ty: bind(&ctx, goal.clone(), false),
+                body: bind(&ctx, short.clone(), true), reducible: false,
+            };
+            if self.state().env.check_decl(&candidate, 10_000).is_ok() { return Ok(short) }
+        }
+        self.recheck(&decl)?;
+        certificate_body(decl, ctx.len())
+    }
+
+    /// The fast kernel checks each finished proof. Only if it refused one is
+    /// it worth finding out here whether a certificate was at fault.
+    fn recheck(&self, decl: &k::Decl) -> Result<()> {
+        if !self.module.explaining { return Ok(()) }
+        self.state().env.check_decl(decl, GAS).map(drop).map_err(omega_kernel_error)
     }
 }
 
-fn checked_omega(env: &k::Env, ctx: &[E], goal: &E, short: Option<E>, decl: k::Decl) -> Result<E> {
-    // Keep the solver's fragment, diagnostics and resource limits. For
-    // elementary goals a single installed law can replace a much larger
-    // refutation certificate. A failed probe leaves the proof intact.
-    if let Some(short) = short {
-        let candidate = k::Decl::Def {
-            univ_params: 0, ty: bind(ctx, goal.clone(), false),
-            body: bind(ctx, short.clone(), true), reducible: false,
-        };
-        if env.check_decl(&candidate, 10_000).is_ok() {
-            return Ok(short);
-        }
-    }
+fn checked_omega(env: &k::Env, ctx: &[E], decl: k::Decl) -> Result<E> {
     env.check_decl(&decl, GAS).map_err(omega_kernel_error)?;
     certificate_body(decl, ctx.len())
 }
@@ -1232,12 +1238,12 @@ fn certificate_body(decl: k::Decl, context: usize) -> Result<E> {
 }
 
 #[test]
-fn omega_reports_rejected_certificate_after_failed_short_proof() {
+fn omega_reports_rejected_certificate() {
     let goal = Id(Nat.expr(), Zero.expr(), Zero.expr()).expr();
     let decl = k::Decl::Def {
         univ_params: 0, ty: goal.clone(), body: Zero.expr(), reducible: false,
     };
-    let error = checked_omega(&k::Env::default(), &[], &goal, Some(Zero.expr()), decl).unwrap_err();
+    let error = checked_omega(&k::Env::default(), &[], decl).unwrap_err();
     assert_eq!(error.message, "omega proof failed: tactic kernel: Mismatch");
 }
 

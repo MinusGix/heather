@@ -301,7 +301,7 @@ fn closed_replay_without_hypotheses() {
 
 #[test]
 fn order_declarations_replay_with_opaque_bodies_after_a_prefix() {
-    let mut env = Env::default();
+    let mut env = k1::Draft::default();
     let prefix = Decl::Def {
         univ_params: 0,
         ty: n(),
@@ -440,7 +440,7 @@ fn continuation_rewrites_the_previous_predicate_argument() {
 
 #[test]
 fn long_order_paths_replay() {
-    let mut env = Env::default();
+    let mut env = k1::Draft::default();
     let (o, decls) = NatOrder::install_with_decls(&mut env).unwrap();
     for len in [8, 16, 32, 64, 128] {
         let ctx = [n(), o.le(v(0), v(0))];

@@ -2,6 +2,7 @@
 //! Addition and multiplication recurse on the first argument, with
 //! (S a)*b = b + a*b. Lt a b reduces to Le (S a) b.
 use super::*;
+use k1::{Draft, Entry};
 
 /// Absolute IDs of closed monomorphic constants. Addition computes on
 /// its first argument and Lt x y computes to Le (S x) y. Multiplication
@@ -124,15 +125,42 @@ fn def(env: &mut Installer<'_>, ctx: &[Expr], ty: Expr, body: Expr, reducible: b
         body: reducible.then(|| body.clone()),
     });
     let decl = Decl::Def { univ_params: 0, ty, body, reducible };
-    let id = env.kernel.add(&decl, 1_000_000)?.start;
+    let id = env.kernel.add(&decl)?;
     if let Some(decls) = &mut env.decls {
         decls.push(decl);
     }
     Ok(id)
 }
 
+/// Where the laws go.
+enum Kernel<'a> {
+    Checking(&'a mut Env),
+    /// Something else checks the laws, once for all who use them.
+    Assuming(&'a mut Draft),
+}
+
+impl Kernel<'_> {
+    fn add(&mut self, decl: &Decl) -> k1::Result<u32> {
+        match self {
+            Self::Checking(env) => Ok(env.add(decl, 1_000_000)?.start),
+            Self::Assuming(draft) => {
+                let id = draft.len() as u32;
+                draft.assume(id, decl.clone())?;
+                Ok(id)
+            }
+        }
+    }
+
+    fn decl(&self, id: u32) -> k1::Result<&Entry> {
+        match self {
+            Self::Checking(env) => env.decl(id),
+            Self::Assuming(draft) => draft.decl(id),
+        }
+    }
+}
+
 struct Installer<'a> {
-    kernel: &'a mut Env,
+    kernel: Kernel<'a>,
     block: Vec<ExpectedDef>,
     decls: Option<&'a mut Vec<Decl>>,
 }
@@ -204,11 +232,11 @@ impl NatArithLemmas {
 
     /// Append the checked, axiom-free block and return its read-only IDs.
     pub fn install(env: &mut Env) -> k1::Result<Self> {
-        Self::append(env, None)
+        Self::append(Kernel::Checking(env), None)
     }
 
-    fn append(env: &mut Env, decls: Option<&mut Vec<Decl>>) -> k1::Result<Self> {
-        let mut dst = Installer { kernel: env, block: Vec::new(), decls };
+    fn append(kernel: Kernel<'_>, decls: Option<&mut Vec<Decl>>) -> k1::Result<Self> {
+        let mut dst = Installer { kernel, block: Vec::new(), decls };
         let (ids, unique, product) = NatArithIds::build(&mut dst)?;
         Ok(Self { ids, unique, product, block: dst.block.into() })
     }
@@ -216,9 +244,9 @@ impl NatArithLemmas {
     /// Also return every installed definition in insertion order, including
     /// private auxiliaries and opaque bodies. Replay at the same prefix length
     /// with [Env::add] to reuse the handle. Both installers append incrementally.
-    pub fn install_with_decls(env: &mut Env) -> k1::Result<(Self, Vec<Decl>)> {
+    pub fn install_with_decls(draft: &mut Draft) -> k1::Result<(Self, Vec<Decl>)> {
         let mut decls = Vec::new();
-        let laws = Self::append(env, Some(&mut decls))?;
+        let laws = Self::append(Kernel::Assuming(draft), Some(&mut decls))?;
         Ok((laws, decls))
     }
 

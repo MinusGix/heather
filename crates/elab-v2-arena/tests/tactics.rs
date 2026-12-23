@@ -728,7 +728,7 @@ fn a_chain_without_the_relation_laws_says_what_to_import() {
 #[test]
 fn calculation_publishes_exact_order_block_after_prefix() {
     let mut m = elaborate("axiom keep: Nat;").unwrap();
-    let mut expected = heather_k1::Env::default();
+    let mut expected = heather_k1::Draft::default();
     expected.add(&heather_k1::Decl::Axiom { univ_params:0, ty:heather_k1::Node::Nat.expr() },10_000).unwrap();
     let mut published = vec![];
     m.extend_with(&parse_file("theorem same: keep == keep { have low: keep <= keep := by linarith; Refl() }"),

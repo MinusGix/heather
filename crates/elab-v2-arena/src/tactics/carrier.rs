@@ -123,5 +123,5 @@ fn signed(env: &k::Env, laws: &NatArithLemmas, int: u32, le: u32, ctx: &[E], goa
     let body = relocate(&body, first, int, laws.add, &mut k::Fuel::new(GAS))?;
     let body = bind(ctx, body.apps((0..ctx.len()).rev().map(var)), true);
     let decl = k::Decl::Def { univ_params: 0, reducible: false, ty: bind(ctx, goal.clone(), false), body };
-    Ok(checked_omega(env, ctx, goal, None, decl).ok())
+    Ok(checked_omega(env, ctx, decl).ok())
 }

@@ -156,7 +156,7 @@ mod tests {
     use super::*;
     #[test]
     fn case_order_replay() {
-        let mut env = Env::default();
+        let mut env = k1::Draft::default();
         let (l, mut ds) = NatArithLemmas::install_with_decls(&mut env).unwrap();
         let int = env.len() as u32;
         let (o, d) = int::IntOrder::install(&mut env, &l).unwrap();

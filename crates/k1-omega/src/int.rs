@@ -212,14 +212,14 @@ impl IntOrder {
 
 #[cfg(test)]
 mod tests {
-    use super::{Constraint, Env, IntOrder, Linear, NatArithLemmas};
+    use super::{Constraint, IntOrder, Linear, NatArithLemmas};
     use Constraint::*;
     use Linear::{Add, NegSucc, OfNat, Scale, Sub, Var};
     const F: u64 = 10_000_000;
 
     #[test]
     fn signed_replay() {
-        let mut env = Env::default();
+        let mut env = k1::Draft::default();
         let (l, mut ds) = NatArithLemmas::install_with_decls(&mut env).unwrap();
         let (o, d) = IntOrder::install(&mut env, &l).unwrap();
         ds.push(d);

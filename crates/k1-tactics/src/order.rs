@@ -2,7 +2,7 @@
 //! and multiplication recurse on the left and x < y means S x <= y.
 use k1::hash::HashSet;
 use super::*;
-use k1::{Kind, LevelExpr};
+use k1::{Draft, Kind, LevelExpr};
 
 fn n() -> Expr {
     Nat.expr()
@@ -130,8 +130,10 @@ impl NatOrder {
     /// Install as in [Self::install] and return the exact declarations in
     /// insertion order, including proof bodies erased by the kernel. Replay
     /// after the same prefix, since constant references are absolute.
-    pub fn install_with_decls(env: &mut Env) -> Result<(Self, Vec<Decl>)> {
-        let order = Self::install(env)?;
+    pub fn install_with_decls(draft: &mut Draft) -> Result<(Self, Vec<Decl>)> {
+        let base = draft.len() as u32;
+        let order = Self::build(base)?;
+        for (id, d) in (base..).zip(&order.block) { draft.assume(id, d.clone())?; }
         let decls = order.block.clone();
         Ok((order, decls))
     }

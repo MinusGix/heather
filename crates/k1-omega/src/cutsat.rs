@@ -93,7 +93,7 @@ mod tests {
     const F: u64 = 10_000_000;
     #[test]
     fn cuts_replay() {
-        let mut env = Env::default();
+        let mut env = k1::Draft::default();
         let (l, mut ds) = NatArithLemmas::install_with_decls(&mut env).unwrap();
         let twice = |x| c(l.mul).apps([NatLit(2).expr(), x]);
         let le = |x, y| c(l.le).apps([x, y]);

@@ -322,7 +322,7 @@ fn library() {
 
 #[test]
 fn bad_law_rejected() {
-    let mut env = Env::default();
+    let mut env = k1::Draft::default();
     let (laws, mut decls) = NatArithLemmas::install_with_decls(&mut env).unwrap();
     let ty = env.decl(laws.absurd).unwrap().ty.clone();
     decls[laws.absurd as usize] = Decl::Axiom { univ_params: 0, ty };
@@ -343,7 +343,7 @@ fn bad_law_rejected() {
 
 #[test]
 fn replay_installed_block() {
-    let mut env = Env::default();
+    let mut env = k1::Draft::default();
     let (laws, decls) = NatArithLemmas::install_with_decls(&mut env).unwrap();
     assert_eq!(decls.len(), env.len());
     let mut replay = Env::default();
@@ -558,7 +558,7 @@ fn match_selects_arithmetic_goal() {
 
 #[test]
 fn sealed_uniqueness_and_mul_comm_replay() {
-    let mut env = Env::default();
+    let mut env = k1::Draft::default();
     let (l, mut ds) = NatArithLemmas::install_with_decls(&mut env).unwrap();
     let le = |i| c(l.le).apps([v(i + 1), v(i)]);
     let ctx = [n(), n(), le(0), le(1)];

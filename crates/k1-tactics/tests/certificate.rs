@@ -5,7 +5,7 @@ use heather_k1_tactics::{
 use k1::{Decl, Env, Expr, LevelExpr, Node::*};
 
 struct Module {
-    env: Env,
+    env: k1::Draft,
     ctx: Vec<Expr>,
     cert: Decl,
     names: Vec<&'static str>,
@@ -40,7 +40,7 @@ impl Host for Module {
 
 #[test]
 fn live_arithmetic_checks_goal_and_replays() {
-    let mut env = Env::default();
+    let mut env = k1::Draft::default();
     let (o, mut ds) = NatOrder::install_with_decls(&mut env).unwrap();
     let v = |i| Var(i).expr();
     let ctx = vec![Nat.expr(), Nat.expr(), o.lt(v(1), v(0)), o.le(v(1), v(2))];
@@ -103,7 +103,7 @@ fn large_convertible_formulas_need_no_table_or_solver() {
     ];
     ds.push(ds[1].clone());
     let mut host = Module {
-        env: Env::default(),
+        env: k1::Draft::default(),
         ctx: vec![n; 16],
         cert: ds[0].clone(),
         names: vec!["Bool", "both", "BAtom", "BAnd"],

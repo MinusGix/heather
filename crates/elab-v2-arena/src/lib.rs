@@ -589,7 +589,8 @@ impl Module {
             return Err(rejected);
         }
         self.explaining = true;
-        let again = self.item(ast, root, accept, scratch);
+        let again = self.item(ast, root, accept, scratch)
+            .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
         self.explaining = false;
         again.map_err(|found| match found.shown {
             Some(_) => Box::new(Error { message: rejected.message, ..*found }),
