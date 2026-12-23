@@ -258,6 +258,10 @@ fn near_misses_get_no_shortcut() {
         (false, "fn divmod_reset(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
             match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
                 select(leb(p, rem(ih)), DivMod::mk(Succ(quot(ih)), 0), DivMod::mk(quot(ih), 0)) } } }"),
+        // The step takes the remainder apart, and compares nothing.
+        (false, "fn divmod_split(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
+            match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) => match rem(ih) {
+                Zero => DivMod::mk(Succ(quot(ih)), 0), Succ(j) => DivMod::mk(quot(ih), Succ(Succ(j))) } } } }"),
         // Right, but a step has an answer before it knows the last one.
         (false, "fn divmod_apart(n, d: Nat) -> DivMod { match n { Zero => DivMod::mk(0, 0), Succ(k) with (ih) =>
             match d { Zero => DivMod::mk(0, Succ(k)), Succ(p) =>
