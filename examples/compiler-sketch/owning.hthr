@@ -1,7 +1,15 @@
 // Ownership for the compiler's language: which programs may change their buffers in
-// place, and a proof that those do what the function says. It works on the real language
+// place, and a proof that those do what the functions say. It works on the real language
 // of lib/native, with loops, blocks, branches and calls.
 // docs/language/ownership-k1-design.md explains it. Nothing imports this.
+//
+// In order: a machine that changes memory, the check, whole routines, why the check is
+// right (`in_place_right` is the theorem), and programs, some of them refused.
+//
+// Left out: constant tables, freeing a block, lending a part of a buffer, and running out
+// of memory (`Roomy` says that there is always a free block). Memory is blocks of numbers
+// here, not bytes at addresses. The guesses look at the body of a loop several times, so
+// deeply nested loops take long. The compiler would use versions for that.
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop;
@@ -17,6 +25,10 @@ import native::op::{ Native::gives, Native::takes };
 import native::code;
 import native::move;
 import native::program;
+import std::word;
+import std::data::list::buffer;
+import native::native;
+import native::forms;
 
 namespace Native {
     // # A machine that changes memory
@@ -620,7 +632,8 @@ namespace Native {
                 let names := names_or(arriving(m, Cons((0, hs), a.sent)));
                 let to := Label::mk(m, names);
                 let start_ := pass(may, to, of_places(holds, ks), reg_at(|i| i, ks));
-                let wrote := append(start_.wrote, look_ahead(deal, body)(from(ts.size, holds, held_at(names)), m + len(names)).wrote);
+                let first := append(start_.wrote, look_ahead(deal, body)(from(ts.size, holds, held_at(names)), m + len(names)).wrote);
+                let wrote := append(first, round(known_at(ts.size, holds, first, names), m + len(names), with_label(to, labels)).wrote);
                 let b := round(known_at(ts.size, holds, wrote, names), m + len(names), with_label(to, labels));
                 Checked::mk(first_of(first_of(names_fit(m, names), start_.why), first_of(b.why, refuse_if(Bool::not(Bool::and(all_may(may, wrote), all_within(b.wrote, wrote))), Refused::no_plan))), wrote)
             },
@@ -1661,7 +1674,8 @@ namespace Native {
             let names = names_or(arriving(m, Cons((0, hs), a.sent)));
             let to = Label::mk(m, names);
             let start_ = pass(may, to, of_places(holds, ks), reg_at(|i| i, ks));
-            let wrote = append(start_.wrote, (look_ahead(deal, c)(from(ts.size, holds, held_at(names)), m + len(names))).wrote);
+            let guess = append(start_.wrote, (look_ahead(deal, c)(from(ts.size, holds, held_at(names)), m + len(names))).wrote);
+            let wrote = append(guess, (check(may, deal, c)(known_at(ts.size, holds, guess, names), m + len(names), with_label(to, labels))).wrote);
             let b = check(may, deal, c)(known_at(ts.size, holds, wrote, names), m + len(names), with_label(to, labels));
             let ok1 = first_none(_, _, ok);
             let ok2 = first_none(_, _, ok1.fst);
@@ -1669,7 +1683,7 @@ namespace Native {
             let two = both_are(all_may(may, wrote), all_within(b.wrote, wrote), not_false(_, refused_not(_, Refused::no_plan, ok3.snd)));
             let can = all_may_right(may, wrote, two.fst);
             let fit = fits_right(m, names, ok2.fst);
-            let ready = Ready::mk::<may, us, wrote, holds, names, at_, m, mem, read(us, e)(begin_), reg_at(regs, ks), mem>(came_more(start_.wrote, wrote, |i, h| in_left(i, start_.wrote, _, h), pass_right(w, to, of_places(holds, ks), reg_at(regs, ks), place_known(holds, regs, ks), reg_at(|i| i, ks), ok2.snd)), all_later(us)(read(us, e)(begin_), of_places(holds, ks), held_at(names), reg_at(regs, ks), reg_at(regs, ks), mem, mem, |_| Refl(), |i, a, p| {
+            let ready = Ready::mk::<may, us, wrote, holds, names, at_, m, mem, read(us, e)(begin_), reg_at(regs, ks), mem>(came_more(start_.wrote, wrote, |i, h| in_left(i, guess, _, in_left(i, start_.wrote, _, h)), pass_right(w, to, of_places(holds, ks), reg_at(regs, ks), place_known(holds, regs, ks), reg_at(|i| i, ks), ok2.snd)), all_later(us)(read(us, e)(begin_), of_places(holds, ks), held_at(names), reg_at(regs, ks), reg_at(regs, ks), mem, mem, |_| Refl(), |i, a, p| {
                 let x = pass_known(may, to, of_places(holds, ks), reg_at(|i| i, ks), ok2.snd, i, a, p);
                 ⟨x.witness, (x.proof, Refl())⟩
             }, args_shown(e, holds, regs, mem, h, us)(begin_)));
@@ -2100,4 +2114,344 @@ namespace Native {
             call(outs, ts, f, xs, ls) => |s, r, q, h, g| chain(flip(h.proof.snd), chain(mapped(|x: Out| Out::mk(route_number(f.ways)(ls, x.label), x.vals, x.mem), one(f, _, _, h.witness, g.witness, h.proof.fst, g.proof.fst)), g.proof.snd))
         }
     }
+}
+
+namespace Native {
+    fn InPlaceWithin(M, N: DoesInPlace()) → Sort { (f: Routine) → (cs: Regs()) → (mem: Memory()) → (x: Out) → M(f, cs, mem, x) → N(f, cs, mem, x) }
+
+    theorem acts_within(M, N: DoesInPlace(), w: InPlaceWithin(M, N), outs: Ways(), ts: Scope(), c: Code(outs, ts)): (s: State) → (r: Out) → Acts(M, outs, ts, c)(s, r) → Acts(N, outs, ts, c)(s, r) {
+        match c {
+            jump(_, _, _, _, _) => |s, r, h| h,
+            set(outs, ts, o, xs, _) with (rest) => |s, r, h| (h.fst, rest(_, r, h.snd)),
+            branch(outs, ts, c, _, _) with (yes, no) => |s, r| taken_maps(_, _, _, _, _, _, Refl(), yes(s, r), no(s, r)),
+            block(outs, ts, us, _, _) with (first, then) => |s, r, h| ⟨h.witness, (first(s, h.witness, h.proof.fst), after_same(sorted(h.witness), _, _, r, |y| then(enter(ts.size, s.regs, y), r))(h.proof.snd))⟩,
+            repeat(outs, ts, us, begin_, _) with (body) => |s, r, h| rounds_same(_, _, |y, z, h| ⟨h.witness, (body(enter(ts.size, s.regs, y), h.witness, h.proof.fst), h.proof.snd)⟩, _, r, h),
+            call(outs, ts, f, xs, ls) => |s, r, h| ⟨h.witness, (w(f, _, _, h.witness, h.proof.fst), h.proof.snd)⟩
+        }
+    }
+
+    theorem acts_once_within(M, N: DoesInPlace(), w: InPlaceWithin(M, N), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, cs: Regs(), mem: Memory(), x: Out): ActsOnce(M, f, body, cs, mem, x) → ActsOnce(N, f, body, cs, mem, x) {
+        match body {
+            None => |h| h,
+            Some(c) => acts_within(M, N, w, f.ways, Table::of_list(f.params), c)(State::mk(cs, mem), x)
+        }
+    }
+
+    theorem acts_next(p: Program(), n: Nat): InPlaceWithin(ActsTo(p, n), ActsTo(p, Succ(n))) {
+        match n {
+            Zero => |f, cs, mem, x, h| false_elim(h),
+            Succ(k) with (ih) => |f, cs, mem, x| acts_once_within(ActsTo(p, k), ActsTo(p, Succ(k)), ih, f, p(f), cs, mem, x)
+        }
+    }
+
+    theorem acts_more(p: Program(), n, k: Nat): InPlaceWithin(ActsTo(p, n), ActsTo(p, k + n)) {
+        match k {
+            Zero => |f, cs, mem, x, h| h,
+            Succ(k) with (ih) => |f, cs, mem, x, h| acts_next(p, k + n)(f, cs, mem, x, ih(f, cs, mem, x, h))
+        }
+    }
+
+    theorem acts_once_one(M: DoesInPlace(), one: OneOut(M), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, cs: Regs(), mem: Memory(), x, y: Out): ActsOnce(M, f, body, cs, mem, x) → ActsOnce(M, f, body, cs, mem, y) → x == y {
+        match body {
+            None => |h, _| false_elim(h),
+            Some(c) => acts_one(M, one, f.ways, Table::of_list(f.params), c)(State::mk(cs, mem), x, y)
+        }
+    }
+
+    theorem acts_to_one(p: Program(), n: Nat): OneOut(ActsTo(p, n)) {
+        match n {
+            Zero => |f, cs, mem, x, y, h, _| false_elim(h),
+            Succ(k) with (ih) => |f, cs, mem, x, y| acts_once_one(ActsTo(p, k), ih, f, p(f), cs, mem, x, y)
+        }
+    }
+
+    theorem swap_depth(p: Program(), n, m: Nat, f: Routine, cs: Regs(), mem: Memory(), x: Out, h: ActsTo(p, m)(f, cs, mem, x)): ActsTo(p, n + m)(f, cs, mem, x) { acts_more(p, m, n)(f, cs, mem, x, h) }
+
+    theorem in_place_one(p: Program()): OneOut(ReturnsInPlace(p)) {
+        |f, cs, mem, x, y, h, g| {
+            let deep = h.witness + g.witness;
+            acts_to_one(p, deep)(f, cs, mem, x, y, carry(|n: Nat| ActsTo(p, n)(f, cs, mem, x), g.witness + h.witness, deep, by omega, swap_depth(p, g.witness, h.witness, f, cs, mem, x, h.proof)), swap_depth(p, h.witness, g.witness, f, cs, mem, y, g.proof))
+        }
+    }
+
+    // So whatever a run does, it is what `in_place_right` says.
+    theorem each_run_right(p: Program(), deal: Routine → Deal, ok: AllChecked(p, deal), f: Routine, vs: Vals(f.params), x: Left(f.ways), cs: Regs(), mem: Memory(), begins: Begins(f, deal(f), cs, mem), shown: AllShown(f.params)(vs)(param_holds(f.params))(cs)(mem), goes: Returns(p)(f, vs, x), out: Out, runs: ReturnsInPlace(p)(f, cs, mem, out)): Pair<AtLabel(f.ways)(x)(ways_of(f, deal(f)))(out.label)(out.vals)(out.mem), Came(may_in(len(f.params), deal(f)), param_holds(f.params), cs, len(f.params), (deal(f)).taken, mem, held_at((deal(f)).back(out.label)), out.vals, out.mem)> {
+        let k = in_place_right(p, deal, ok, f, vs, x, cs, mem, begins, shown, goes);
+        carry(|o: Out| Pair<AtLabel(f.ways)(x)(ways_of(f, deal(f)))(o.label)(o.vals)(o.mem), Came(may_in(len(f.params), deal(f)), param_holds(f.params), cs, len(f.params), (deal(f)).taken, mem, held_at((deal(f)).back(o.label)), o.vals, o.mem)>, k.out, out, in_place_one(p)(f, cs, mem, k.out, out, k.runs, runs), (k.arrives, k.came))
+    }
+}
+
+namespace Native {
+    // ## Checking a program that is written out
+    theorem moved_checked(deal: Routine → Deal, name: Nat, a, b: List<Ty>, u, v: Ways(), p: Option<a == b>, q: Option<u == v>, c: Code(u, Table::of_list(a)), d: Code(v, Table::of_list(b)), ok: check_routine(deal, Routine::mk(name, a, u), c) == None): moved(a, b, u, v, p, q, c) == Some(d) → check_routine(deal, Routine::mk(name, b, v), d) == None {
+        match p {
+            None => |h| Option::none_ne_some(d, h, _),
+            Some(p) => match q {
+                None => |h| Option::none_ne_some(d, h, _),
+                Some(q) => |h| carry(|d: Code(v, Table::of_list(b))| check_routine(deal, Routine::mk(name, b, v), d) == None, _, d, Option::some_inj(_, _, h), J(|v: Ways(), q: u == v| check_routine(deal, Routine::mk(name, b, v), carry(|w: Ways()| Code(w, Table::of_list(b)), u, v, q, carry(|a: List<Ty>| Code(u, Table::of_list(a)), a, b, p, c))) == None, J(|b: List<Ty>, p: a == b| check_routine(deal, Routine::mk(name, b, u), carry(|a: List<Ty>| Code(u, Table::of_list(a)), a, b, p, c)) == None, ok, p), q))
+            }
+        }
+    }
+
+    theorem none_checked(deal: Routine → Deal): AllChecked(Program::empty(), deal) { |f, c, h| Option::none_ne_some(c, h, _) }
+
+    theorem one_checked(deal: Routine → Deal, p: Program(), rest: AllChecked(p, deal), r: Routine, c: Code(r.ways, Table::of_list(r.params)), ok: check_routine(deal, r, c) == None, f: Routine, d: Code(f.ways, Table::of_list(f.params)), o: Option<Code(f.ways, Table::of_list(f.params))>, is_: (d: Code(f.ways, Table::of_list(f.params))) → o == Some(d) → check_routine(deal, f, d) == None): (match o {
+        None => p(f),
+        Some(c) => Some(c)
+    }) == Some(d) → check_routine(deal, f, d) == None {
+        match o generalizing (is_) {
+            None => rest(f, d),
+            Some(x) => |h| is_(d, h)
+        }
+    }
+
+    theorem with_checked(deal: Routine → Deal, p: Program(), rest: AllChecked(p, deal), r: Routine, c: Code(r.ways, Table::of_list(r.params)), ok: check_routine(deal, r, c) == None): AllChecked(Program::with (p, r, c), deal) {
+        |f, d, h| match same_or(same(r.name, f.name)) {
+            Inl(t) => {
+                let o = moved(r.params, f.params, r.ways, f.ways, same_all(same_ty, r.params)(f.params), same_all(same_all(same_ty), r.ways)(f.ways), c);
+                one_checked(deal, p, rest, r, c, ok, f, d, o, |d, h| moved_checked(deal, f.name, r.params, f.params, r.ways, f.ways, _, _, c, d, carry(|n: Nat| check_routine(deal, Routine::mk(n, r.params, r.ways), c) == None, r.name, f.name, same_sound(_, _, t), ok), h))(carry(|b: Bool| (match b {
+                    false => p(f),
+                    true => match o {
+                        None => p(f),
+                        Some(c) => Some(c)
+                    }
+                }) == Some(d), same(r.name, f.name), true, t, h))
+            },
+            Inr(t) => rest(f, d, carry(|b: Bool| (match b {
+                false => p(f),
+                true => match moved(r.params, f.params, r.ways, f.ways, same_all(same_ty, r.params)(f.params), same_all(same_all(same_ty), r.ways)(f.ways), c) {
+                    None => p(f),
+                    Some(c) => Some(c)
+                }
+            }) == Some(d), same(r.name, f.name), false, t, h))
+        }
+    }
+
+    // ## A buffer that is lent and comes back
+    // Parameter 0 may be changed, and the result lies in its place.
+    fn lends_first → Deal { Deal::mk([0], |_| [Held::is_(0)]) }
+
+    theorem only_first(others: List<Held>, no: (i, a: Nat) → held_at(others)(i) == Held::is_(a) → Empty): (i, a: Nat) → held_at(Cons(Held::is_(0), others))(i) == Held::is_(a) → Pair<i == 0, a == 0> {
+        |i, a| match i {
+            Zero => |p| (Refl(), flip(same_name(p))),
+            Succ(i) => |p| false_elim(no(i, a, p))
+        }
+    }
+
+    theorem back_at(w: Width, ys: List<BitVec(bits(w))>, labels: Nat → Label, l: Nat, vals: Regs(), now: Memory(), h: AtLabel([[Ty::buffer(w)]])(Inl((ys, ())))(labels)(l)(vals)(now)): Pair<l == 0, AllShown([Ty::buffer(w)])((ys, ()))(held_at((labels(0)).names))(vals)(now)> {
+        match l generalizing (h) {
+            Zero => (Refl(), h),
+            Succ(_) => false_elim(h)
+        }
+    }
+
+    // For a routine that takes one buffer and some words, and returns the buffer: the
+    // block of the argument holds the result, and every other block is as it was.
+    theorem lent_back(p: Program(), ok: AllChecked(p, |_| lends_first()), name: Nat, w: Width, us: List<Ty>, plain: (i, a: Nat) → held_at(param_names(us)(1))(i) == Held::is_(a) → Empty, xs, ys: List<BitVec(bits(w))>, vs: Vals(us), goes: Returns(p)(Routine::mk(name, Cons(Ty::buffer(w), us), [[Ty::buffer(w)]]), (xs, vs), Inl((ys, ()))), cs: Regs(), mem: Memory(), here: mem(cs(0)) == Some(contents(xs)), others: AllShown(us)(vs)(held_at(param_names(us)(1)))(|i| cs(Succ(i)))(mem), out: Out, runs: ReturnsInPlace(p)(Routine::mk(name, Cons(Ty::buffer(w), us), [[Ty::buffer(w)]]), cs, mem, out)): Pair<out.mem(cs(0)) == Some(contents(ys)), (c: Nat) → (cs(0) == c → Empty) → Filled(mem(c)) → out.mem(c) == mem(c)> {
+        let f = Routine::mk(name, Cons(Ty::buffer(w), us), [[Ty::buffer(w)]]);
+        let first = only_first(param_names(us)(1), plain);
+        let begins: Begins(f, lends_first(), cs, mem) = World::mk(|i, a, p| mapped(cs, chain((first(i, a, p)).fst, flip((first(i, a, p)).snd))), |i, a, p| carry(|a: Nat| a < Succ(len(us)), 0, a, flip((first(i, a, p)).snd), succ_above(len(us))), |i, a, p| carry(|a: Nat| Filled(mem(cs(a))), 0, a, flip((first(i, a, p)).snd), ⟨contents(xs), here⟩), |i, j, a, b, p, q, _, no, _| no(chain((first(i, a, p)).snd, flip((first(j, b, q)).snd))));
+        let all = each_run_right(p, |_| lends_first(), ok, f, (xs, vs), Inl((ys, ())), cs, mem, begins, (here, others), goes, out, runs);
+        let end = back_at(w, ys, ways_of(f, lends_first()), out.label, out.vals, out.mem, all.fst);
+        let place: out.vals(0) == cs(0) = match all.snd.origin(0, 0, Refl()) {
+            kept(_, q, _, _) => q,
+            own(q, _) => q(succ_above(len(us)))
+        };
+        (chain(mapped(out.mem, flip(place)), end.snd.fst), |c, no, h| all.snd.frame(c, Theirs::mk(h, |i, a, p, _, e| no(chain(mapped(cs, flip((first(i, a, p)).snd)), e)))))
+    }
+}
+
+// # Programs
+fn fill(xs: List<u8>, n: u64, v: u8, room: n.toNat() <= len(xs)) → List<u8> {
+    let mut to = Buffer::mk(xs, room);
+    for i in n {
+        to[i] := v;
+    }
+    to.items
+}
+
+fn fill_native → Native(fill) { by read }
+
+fn program → Native::Program() { Native::Program::with_native(Native::Program::empty(), fill_native()) }
+
+theorem fill_checked: Native::AllChecked(program(), |_| Native::lends_first()) { Native::with_checked(|_| Native::lends_first(), Native::Program::empty(), Native::none_checked(|_| Native::lends_first()), fill_native().routine, fill_native().code, Refl()) }
+
+theorem no_more(i, a: Nat): Native::held_at([Native::Held::other, Native::Held::other])(i) == Native::Held::is_(a) → Empty {
+    match i {
+        Zero => |p| Native::not_area(Native::Held::other, a, |no| no, p),
+        Succ(i) => |p| Native::other_not(i, a, p)
+    }
+}
+
+// `fill` in place: the block that held `xs` holds `fill(xs, n, v)` after any run.
+theorem fill_in_place(xs: List<u8>, n: u64, v: u8, room: n.toNat() <= len(xs), size: len(xs) < pow(2, 64), b: Nat, mem: Native::Memory(), here: mem(b) == Some(Native::contents(xs)), out: Native::Out, runs: Native::ReturnsInPlace(program())(fill_native().routine, Native::reg_at(|x| x, [b, n.toNat(), v.toNat()]), mem, out)): Pair<out.mem(b) == Some(Native::contents(fill(xs, n, v, room))), (c: Nat) → (b == c → Empty) → Native::Filled(mem(c)) → out.mem(c) == mem(c)> { Native::lent_back(program(), fill_checked, _, _, _, no_more, xs, fill(xs, n, v, room), (n, (v, ())), Native::runs(fill_native(), program(), Native::link(fill_native(), program(), Refl(), ()))(xs, (size, ()))(n, ((), ()))(v, ((), ()))(room), Native::reg_at(|x| x, [b, n.toNat(), v.toNat()]), mem, here, (Refl(), (Refl(), ())), out, runs) }
+
+fn owns({ A: Sort }, { f: A }, n: Native(f), d: Native::Deal) → Option<Native::Refused> { Native::check_routine(|_| d, n.routine, n.code) }
+
+// ## One round of a sort
+// Carries the largest of the first `i + 1` bytes up to place `i`.
+fn carry_up(xs: List<u8>, i: u64, h: i.toNat() < len(xs)) → List<u8> {
+    let mut to = Buffer::mk(xs, (by omega: i.toNat() + 1 <= len(xs)));
+    for k in i {
+        let x = to[k];
+        let y = to[k + 1];
+        to[k] := if x < y { x } else { y };
+        to[k + 1] := if x < y { y } else { x };
+    }
+    to.items
+}
+
+fn carry_up_native → Native(carry_up) { by read }
+
+theorem carry_up_checked: owns(carry_up_native(), Native::lends_first()) == None { Refl() }
+
+// ## Code written by hand
+// The reader can't produce these yet. The check and the theorem are about any code.
+namespace Native {
+    fn at_place({ ts: Scope() }, { t: Ty }, n: Nat, ok: Table::get(ts, n) == Some(t)) → Place(ts, t) { Place::mk(n, Squash::mk(ok)) }
+
+    fn bytes → Ty { Ty::buffer(Width::w8) }
+
+    fn count → Ty { Ty::word(Width::w64) }
+
+    // Gives a buffer with more room, and takes the old one.
+    fn grow → Routine { Routine::mk(1, [bytes()], [[bytes()]]) }
+
+    fn grow_deal → Deal { Deal::mk([0], |_| [Held::is_(1)]) }
+
+    fn push_many → Routine { Routine::mk(2, [bytes(), count()], [[bytes()]]) }
+
+    fn push_deal → Deal { Deal::mk([0], |_| [Held::is_(2)]) }
+
+    fn deals(f: Routine) → Deal { on_side(same(f.name, 1), grow_deal(), push_deal()) }
+
+    // for i in n { let b = if i < len(b) { b } else { grow(b) }; b[i] := 7; }
+    fn push_many_code → Code([[bytes()]], Table::of_list([bytes(), count()])) {
+        Code::set(_, _, Op::word(Width::w64, 0), (), Code::repeat(_, _, [count(), bytes()], (at_place(2, Refl()), (at_place(0, Refl()), ())),
+            Code::set(_, _, Op::compare(Compare::below, Width::w64), (at_place(3, Refl()), (at_place(1, Refl()), ())), Code::branch(_, _, at_place(5, Refl()),
+                Code::block(_, _, [bytes()],
+                    Code::set(_, _, Op::size(Width::w8), (at_place(4, Refl()), ()), Code::set(_, _, Op::compare(Compare::below, Width::w64), (at_place(3, Refl()), (at_place(6, Refl()), ())), Code::branch(_, _, at_place(7, Refl()),
+                        Code::jump(_, _, _, In::here(_, _), (at_place(4, Refl()), ())),
+                        Code::call(_, _, grow(), (at_place(4, Refl()), ()), (In::here(_, _), ()))))),
+                    Code::set(_, _, Op::word(Width::w8, 7), (), Code::set(_, _, Op::store(Width::w8), (at_place(6, Refl()), (at_place(3, Refl()), (at_place(7, Refl()), ()))),
+                        Code::set(_, _, Op::word(Width::w64, 1), (), Code::set(_, _, Op::arith(Arith::plus, Width::w64), (at_place(3, Refl()), (at_place(9, Refl()), ())),
+                            Code::jump(_, _, _, In::here(_, _), (at_place(10, Refl()), (at_place(8, Refl()), ())))))))),
+                Code::jump(_, _, _, In::there(_, _, _, In::here(_, _)), (at_place(4, Refl()), ()))))))
+    }
+
+    theorem push_many_checked: check_routine(deals, push_many(), push_many_code()) == None { Refl() }
+
+    // ## An allocator is a routine
+    // `grow` gives back a buffer with the bytes `ys`, whatever they are.
+    inductive Grows: (f: Routine) → Vals(f.params) → Left(f.ways) → Sort {
+        copied(xs, ys: List<BitVec(8)>): Grows(grow(), (xs, ()), Inl((ys, ())))
+    }
+
+    // On the machine it takes a block that is free. The old one isn't touched.
+    inductive Allocates: Routine → Regs() → Memory() → Out → Sort {
+        took(cs: Regs(), mem: Memory(), b: Nat, free: mem(b) == None, ys: List<Nat>): Allocates(grow(), cs, mem, Out::mk(0, |_| b, change(mem, b, Some(ys))))
+    }
+
+    fn Roomy → Sort { (mem: Memory()) → Exists<Nat>(|b| mem(b) == None) }
+
+    theorem not_free(mem: Memory(), b: Nat, free: mem(b) == None, h: Filled(mem(b))): Empty { Option::none_ne_some(h.witness, chain(flip(free), h.proof), _) }
+
+    theorem not_one(a: Nat, p: a == 1, h: a < 1): Empty { by omega }
+
+    theorem grow_kept(room: Roomy(), ys: List<BitVec(8)>, cs: Regs(), mem: Memory()): Kept(Allocates, grow(), grow_deal(), cs, mem, Inl((ys, ()))) {
+        let b = room(mem);
+        let one = one_name(1);
+        Kept::mk(Out::mk(0, |_| b.witness, change(mem, b.witness, Some(contents(ys)))), Allocates::took(cs, mem, b.witness, b.proof, contents(ys)), (changed_here(mem, b.witness, Some(contents(ys))), ()), Came::mk(|i, a, p| ⟨contents(ys), changed_here(mem, b.witness, Some(contents(ys)))⟩, |i, a, p| Origin::own(|low| false_elim(not_one(a, flip(one(i, a, p)), low)), |h| not_free(mem, b.witness, b.proof, h.filled)), |i, j, a, c, p, q, _, no, _| no(chain(flip(one(i, a, p)), one(j, c, q))), |c, h| changed_there(mem, b.witness, c, Some(contents(ys)), |e| not_free(mem, b.witness, b.proof, carry(|c: Nat| Filled(mem(c)), c, b.witness, flip(e), h.filled)))))
+    }
+
+    theorem grow_good(room: Roomy(), f: Routine, vs: Vals(f.params), x: Left(f.ways), h: Grows(f, vs, x)): (cs: Regs()) → (mem: Memory()) → Kept(Allocates, f, deals(f), cs, mem, x) {
+        match h {
+            copied(xs, ys) => |cs, mem| grow_kept(room, ys, cs, mem)
+        }
+    }
+
+    // The buffer that grew is the caller's, and every block that wasn't lent is as it was.
+    theorem push_many_right(room: Roomy(), vs: Vals(push_many().params), x: Left(push_many().ways), cs: Regs(), mem: Memory(), begins: Begins(push_many(), push_deal(), cs, mem), shown: AllShown(push_many().params)(vs)(param_holds(push_many().params))(cs)(mem), goes: Goes(Grows, push_many().ways, Table::of_list(push_many().params), push_many_code())(start(push_many().params, vs), x)): Kept(|_, _, _, x| Acts(Allocates, push_many().ways, Table::of_list(push_many().params), push_many_code())(State::mk(cs, mem), x), push_many(), push_deal(), cs, mem, x) { routine_right(Grows, Allocates, deals, |f, vs, x, cs, mem, _, _, h| grow_good(room, f, vs, x, h)(cs, mem), push_many(), push_many_code(), push_many_checked, vs, x, cs, mem, begins, shown, goes) }
+}
+
+// # Refused
+// ## By name, for functions that the reader reads
+// Reads `xs` after its place in memory was changed.
+fn first_then(xs: List<u8>, h: 0 < len(xs)) → Pair<u8, List<u8>> {
+    let mut to = Buffer::mk(xs, h);
+    to[(0: u64)] := 7;
+    (xs[(0: u64)], to.items)
+}
+
+fn first_then_native → Native(first_then) { by read }
+
+// `xs` (0) is used, but the result of the store (3) has taken its place.
+theorem read_too_late: owns(first_then_native(), Native::lends_first()) == Some(Native::Refused::used_up(0, 3)) { Refl() }
+
+// A caller who only lends `xs` for reading doesn't want it changed.
+theorem only_lent_for_reading: owns(first_then_native(), Native::Deal::mk([], |_| [])) == Some(Native::Refused::only_read(0)) { Refl() }
+
+fn pick(xs, ys: List<u8>, c: u8) → List<u8> { if c == 0 { xs } else { ys } }
+
+fn pick_native → Native(pick) { by read }
+
+// Given both buffers, `pick` hands one on. That is a join of two different buffers.
+theorem picks_one: owns(pick_native(), Native::Deal::mk([0, 1], |_| [Native::Held::is_(3)])) == None { Refl() }
+
+// It can't bring `ys` back in the place of `xs`.
+theorem comes_back_elsewhere: owns(pick_native(), Native::lends_first()) == Some(Native::Refused::elsewhere(1)) { Refl() }
+
+// It can't give `ys` away when that was only lent.
+theorem gives_away_a_loan: owns(pick_native(), Native::Deal::mk([0], |_| [Native::Held::is_(3)])) == Some(Native::Refused::only_read(1)) { Refl() }
+
+fn twice(xs: List<u8>) → Pair<List<u8>, List<u8>> { (xs, xs) }
+
+fn twice_native → Native(twice) { by read }
+
+// One buffer can't become two that can be changed.
+theorem given_twice: owns(twice_native(), Native::Deal::mk([0], |_| [Native::Held::is_(1), Native::Held::is_(2)])) == Some(Native::Refused::shared(0, 0)) { Refl() }
+
+// To read, both can be the same.
+theorem read_twice: owns(twice_native(), Native::Deal::mk([], |_| [Native::Held::is_(0), Native::Held::is_(0)])) == None { Refl() }
+
+// ## Around calls, loops and joins
+namespace Native {
+    // Takes one buffer to change and one to read, and gives the first back.
+    fn copy → Routine { Routine::mk(1, [bytes(), bytes()], [[bytes()]]) }
+
+    fn copies(f: Routine) → Deal { on_side(same(f.name, 1), lends_first(), Deal::mk([0, 1], |_| [Held::is_(2)])) }
+
+    fn user → Routine { Routine::mk(2, [bytes(), bytes()], [[bytes()]]) }
+
+    fn copy_code(from_: Place(Table::of_list([bytes(), bytes()]), bytes())) → Code([[bytes()]], Table::of_list([bytes(), bytes()])) { Code::call(_, _, copy(), (at_place(0, Refl()), (from_, ())), (In::here(_, _), ())) }
+
+    theorem copy_between: check_routine(copies, user(), copy_code(at_place(1, Refl()))) == None { Refl() }
+
+    // `copy(&mut xs, xs)`.
+    theorem copy_to_itself: check_routine(copies, user(), copy_code(at_place(0, Refl()))) == Some(Refused::shared(0, 0)) { Refl() }
+
+    // The buffer goes to `grow`, and is read afterwards.
+    fn after_grow → Code([[bytes()]], Table::of_list([bytes(), count()])) { Code::block(_, _, [bytes()], Code::call(_, _, grow(), (at_place(0, Refl()), ()), (In::here(_, _), ())), Code::set(_, _, Op::size(Width::w8), (at_place(0, Refl()), ()), Code::jump(_, _, _, In::here(_, _), (at_place(2, Refl()), ())))) }
+
+    theorem read_after_grow: check_routine(deals, push_many(), after_grow()) == Some(Refused::used_up(0, 2)) { Refl() }
+
+    fn push_reads(f: Routine) → Deal { on_side(same(f.name, 1), grow_deal(), Deal::mk([], |_| [Held::is_(2)])) }
+
+    theorem grows_a_loan: check_routine(push_reads, push_many(), push_many_code()) == Some(Refused::only_read(0)) { Refl() }
+
+    // Each round changes the first buffer, and passes the second one on. Both start as `xs`.
+    fn two_copies → Code([[bytes()]], Table::of_list([bytes(), count()])) {
+        Code::repeat(_, _, [bytes(), bytes()], (at_place(0, Refl()), (at_place(0, Refl()), ())), Code::set(_, _, Op::word(Width::w8, 7), (), Code::set(_, _, Op::store(Width::w8), (at_place(2, Refl()), (at_place(1, Refl()), (at_place(4, Refl()), ()))),
+            Code::jump(_, _, _, In::here(_, _), (at_place(5, Refl()), (at_place(3, Refl()), ()))))))
+    }
+
+    theorem two_copies_in_a_loop: check_routine(|_| lends_first(), push_many(), two_copies()) == Some(Refused::used_up(3, 5)) { Refl() }
+
+    // The loop changes `xs`, which every round reads.
+    fn reads_the_old → Code([[bytes()]], Table::of_list([bytes(), count()])) {
+        Code::repeat(_, _, [bytes()], (at_place(0, Refl()), ()), Code::set(_, _, Op::load(Width::w8), (at_place(0, Refl()), (at_place(1, Refl()), ())), Code::set(_, _, Op::store(Width::w8), (at_place(2, Refl()), (at_place(1, Refl()), (at_place(3, Refl()), ()))),
+            Code::jump(_, _, _, In::here(_, _), (at_place(4, Refl()), ())))))
+    }
+
+    theorem reads_the_old_one: check_routine(|_| lends_first(), push_many(), reads_the_old()) == Some(Refused::used_up(0, 2)) { Refl() }
 }
