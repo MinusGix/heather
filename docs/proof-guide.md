@@ -180,7 +180,7 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 - **A number takes the type that is expected**, also inside `Some(0)`, `Cons(1, xs)` or `[1, 2]`. In `x + 1` it is the
   type of `x`. After `let mut i = 0`, the first use of `i` that needs another type decides. With nothing to tell, it
   is a `Nat`. A number that doesn't fit is an error, and never cut off. In a call inside another generic call, write the
-  type, as in `f(g(1: u8))` ([issue](../issues/number-in-a-nested-generic-call-k1.md)).
+  type, as in `f(g((1: u8)))` ([issue](../issues/number-in-a-nested-generic-call-k1.md)).
 - Nothing is converted silently. `x + n` with a word and a `Nat` is a type error. Write `x.toNat() + n`.
 - **`xs[i]`** takes a number or a word, reads, and with `xs[i] := v;` writes. `omega` finds that `i` is in range from
   the tests around it and the hypotheses. If it can't, the error shows values for which it isn't: `counterexample to

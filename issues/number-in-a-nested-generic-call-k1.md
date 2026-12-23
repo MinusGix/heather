@@ -35,7 +35,7 @@ fn stated(x: u8, h: x == 1) → u8 { needs(1, x, h) }
 
 `same(1)`, `y + same(1)` and `Some(same(1))` work. In `stated`, a later argument's
 type mentions the number, so it isn't left open. Writing the type helps:
-`same(1: u8)`.
+`same((1: u8))`.
 
 The encoder session is making one mechanism out of the ways in which arguments
 wait. Do this after that. `docs/native/compiler-design.md` §5 describes numbers.
