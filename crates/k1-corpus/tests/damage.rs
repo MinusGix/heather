@@ -792,6 +792,16 @@ fn near_misses_get_no_word_shortcut() {
             {}", map("same_skips", "Skips", "b"))),
         (false, format!("inductive Later: Nat → Sort {{ NoLater: Later(1), AddLater(n: Nat, b: Bool, rest: Later(n)): Later(Succ(n)) }}
             {}", map("same_later", "Later", "b"))),
+        // The rest is always empty, or of a length that isn't one less.
+        (false, format!("inductive Ones: Nat → Sort {{ NoOnes: Ones(0), AddOnes(n: Nat, b: Bool, rest: Ones(0)): Ones(Succ(n)) }}
+            {}", map("same_ones", "Ones", "b"))),
+        (false, "inductive Halves: Nat → Sort { NoHalves: Halves(0), AddHalves(n: Nat, b: Bool, rest: Halves(half(n))): Halves(Succ(n)) }
+            fn same_halves({ n: Nat }, w: Halves(n)) -> Halves(n) { match w {
+                NoHalves => NoHalves, AddHalves(k, b, _) with (ih) => AddHalves(k, b, ih) } }".replace("half(n)", "BitVec::high_bits(n)")),
+        // A second word of another length, a carry that is a number, and a longer result.
+        (false, "fn add_from_empty({ n: Nat }, a: BitVec(n), b: BitVec(0), c: Bool) -> BitVec(n) { a }".into()),
+        (false, "fn add_to_pair({ n: Nat }, a, b: BitVec(n), c: Nat) -> BitVec(n) { a }".into()),
+        (false, "fn add_all({ n: Nat }, a, b: BitVec(n), c: Bool) -> BitVec(Succ(n)) { BCons(n, c, a) }".into()),
         (true, "fn invert({ n: Nat }, x: BitVec(n)) -> BitVec(n) { match x {
             BNil => BNil, BCons(k, b, _) with (ih) => BCons(k, Bool::not(b), ih) } }".into()),
         // Wrong only at one place in a long word.
