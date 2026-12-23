@@ -159,13 +159,18 @@ namespace Native {
         }
     }
 
-    fn routine_lines(f: Finished, ways: Ways()) → List<AsmLine> {
-        let start = lines_of(stack_by(AluOp::sub, f.slots));
-        let rs = returns(f.slots, many_ways(ways), len(ways))(0);
+    // How long the flow is, when the first return comes after it.
+    fn flow_length(flow: Native::Flow<Ins, Test>) → Nat { flow_size(|i| code_size(lines_of(ins_code(i))), |t| code_size(lines_of([compare_code(t)])), flow)(Some(0)) }
+
+    // The room on the stack, the flow, and then the returns, one for each way.
+    fn whole_lines(n: Nat, flow: Native::Flow<Ins, Test>, many: Bool, count: Nat) → List<AsmLine> {
+        let start = lines_of(stack_by(AluOp::sub, n));
         let size = code_size(start);
-        let end = size + flow_size(|i| code_size(lines_of(ins_code(i))), |t| code_size(lines_of([compare_code(t)])), f.flow)(Some(0));
-        append(start, append(flow_lines(f.flow)(size, starts(rs)(end), Some(0)), all_lines(rs)))
+        let rs = returns(n, many, count)(0);
+        append(start, append(flow_lines(flow)(size, starts(rs)(size + flow_length(flow)), Some(0)), all_lines(rs)))
     }
+
+    fn routine_lines(f: Finished, ways: Ways()) → List<AsmLine> { whole_lines(f.slots, f.flow, many_ways(ways), len(ways)) }
 
     fn bytes_of_lines(ls: List<AsmLine>) → List<Byte> {
         match ls {
