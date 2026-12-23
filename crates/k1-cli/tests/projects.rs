@@ -140,6 +140,21 @@ fn init_keeps_what_is_there() {
 }
 
 #[test]
+fn init_stops_at_a_gitignore_it_cannot_read() {
+    let home = Home::new("unreadable");
+    let latin = b"caf\xe9/\n*.o\n";
+    fs::create_dir(home.0.join("old")).unwrap();
+    fs::write(home.0.join("old/.gitignore"), latin).unwrap();
+    home.refuses("old", &["init"], &["cannot read .gitignore: ", "Nothing was changed"]);
+    assert_eq!(fs::read(home.0.join("old/.gitignore")).unwrap(), latin);
+    assert_eq!(home.names("old"), [".gitignore"]);
+
+    fs::write(home.0.join("old/.gitignore"), "*.o\n").unwrap();
+    home.ok("old", &["init"]);
+    assert_eq!(home.read("old/.gitignore"), "*.o\n/target\n");
+}
+
+#[test]
 fn a_failed_import_says_what_to_write() {
     let home = Home::hello("imports");
     home.write("hello/src/shapes/square.hthr", "import super::missing;");

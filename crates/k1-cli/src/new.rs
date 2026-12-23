@@ -80,12 +80,17 @@ pub fn init() -> Result<(), String> {
 /// Returns whether the starter was written.
 fn create(dir: &Path) -> Result<bool, String> {
     let full = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
+    // First, since a file that can't be read must stop this before it writes.
+    let ignore = full.join(".gitignore");
+    let ignored = match fs::read_to_string(&ignore) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("cannot read {}: {e}\nNothing was changed. Repair or move the file, and run `heather init` again.", label(&ignore))),
+    };
     let src = full.join("src");
     fs::create_dir_all(&src).map_err(|e| format!("{}: {e}", label(&src)))?;
     let starter = super::Args::collect(&src)?.is_empty();
     if starter { write(&src.join("main.hthr"), STARTER)? }
-    let ignore = full.join(".gitignore");
-    let ignored = fs::read_to_string(&ignore).unwrap_or_default();
     if !ignored.lines().any(|line| line.trim().trim_matches('/') == "target") {
         let end = if ignored.is_empty() || ignored.ends_with('\n') { "" } else { "\n" };
         fs::write(&ignore, format!("{ignored}{end}/target\n")).map_err(|e| format!("{}: {e}", label(&ignore)))?
