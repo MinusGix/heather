@@ -1400,6 +1400,7 @@ impl Elab<'_, '_> {
     }
 
     // Check an arm of a split that may also collect what lies below.
+    #[allow(clippy::too_many_arguments)]
     fn collected(
         &mut self, rows: &[Row], ctor: (&str, usize, usize), refined: Option<Refined>,
         goal: E, below: bool, matrix: &mut Matrix<'_>, d: usize,

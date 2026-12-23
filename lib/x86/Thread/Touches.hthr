@@ -1,0 +1,737 @@
+// What each instruction may change: the registers it writes, and whether it sets flags or stores.
+// Everything else stays as it was. This file is ours.
+import std::core::bool::{ impossible_tf };
+import std::core::loop::{ chain, flip };
+import x86::Insn::General::Shift;
+import std::num;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::ChipResult::{ ChipResult };
+import x86::Init::Basic;
+import x86::Insn::General::Arithmetic;
+import x86::Insn::General::BitOps;
+import x86::Insn::General::FlagChange;
+import x86::Insn::ReadWrite;
+import x86::State::Control;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::LoadStore;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::Act;
+import x86::Thread::Arith;
+import x86::Thread::Machine::Lists::{ self_nat };
+import x86::Insn::General::Arithmetic;
+
+namespace Gprs {
+    fn value(g: Gprs, r: Gpr) → Bits(64) {
+        match r {
+            rax => g.rax,
+            rcx => g.rcx,
+            rdx => g.rdx,
+            rbx => g.rbx,
+            rsp => g.rsp,
+            rbp => g.rbp,
+            rsi => g.rsi,
+            rdi => g.rdi,
+            r8 => g.r8,
+            r9 => g.r9,
+            r10 => g.r10,
+            r11 => g.r11,
+            r12 => g.r12,
+            r13 => g.r13,
+            r14 => g.r14,
+            r15 => g.r15,
+            _ => bv(0, 64)
+        }
+    }
+
+    // Writing one register leaves the others.
+    theorem value_set(g: Gprs, r: Gpr, x: Bits(64), other: Gpr, apart: beq(Gpr::position(r), Gpr::position(other)) == false): value(set(g, r, x), other) == value(g, other) {
+        match r generalizing (apart) {
+            rax => match other generalizing (apart) {
+                rax => impossible_tf(apart),
+                _ => Refl()
+            },
+            rcx => match other generalizing (apart) {
+                rcx => impossible_tf(apart),
+                _ => Refl()
+            },
+            rdx => match other generalizing (apart) {
+                rdx => impossible_tf(apart),
+                _ => Refl()
+            },
+            rbx => match other generalizing (apart) {
+                rbx => impossible_tf(apart),
+                _ => Refl()
+            },
+            rsp => match other generalizing (apart) {
+                rsp => impossible_tf(apart),
+                _ => Refl()
+            },
+            rbp => match other generalizing (apart) {
+                rbp => impossible_tf(apart),
+                _ => Refl()
+            },
+            rsi => match other generalizing (apart) {
+                rsi => impossible_tf(apart),
+                _ => Refl()
+            },
+            rdi => match other generalizing (apart) {
+                rdi => impossible_tf(apart),
+                _ => Refl()
+            },
+            r8 => match other generalizing (apart) {
+                r8 => impossible_tf(apart),
+                _ => Refl()
+            },
+            r9 => match other generalizing (apart) {
+                r9 => impossible_tf(apart),
+                _ => Refl()
+            },
+            r10 => match other generalizing (apart) {
+                r10 => impossible_tf(apart),
+                _ => Refl()
+            },
+            r11 => match other generalizing (apart) {
+                r11 => impossible_tf(apart),
+                _ => Refl()
+            },
+            r12 => match other generalizing (apart) {
+                r12 => impossible_tf(apart),
+                _ => Refl()
+            },
+            r13 => match other generalizing (apart) {
+                r13 => impossible_tf(apart),
+                _ => Refl()
+            },
+            r14 => match other generalizing (apart) {
+                r14 => impossible_tf(apart),
+                _ => Refl()
+            },
+            r15 => match other generalizing (apart) {
+                r15 => impossible_tf(apart),
+                _ => Refl()
+            },
+            _ => Refl()
+        }
+    }
+
+    // Whether the register at position `k` is one of these.
+    fn among(regs: List<Gpr>, k: Nat) → Bool {
+        match regs {
+            Nil => false,
+            Cons(r, rest) => if beq(Gpr::position(r), k) { true } else { among(rest, k) }
+        }
+    }
+
+    theorem first(r: Gpr, rest: List<Gpr>): among(Cons(r, rest), Gpr::position(r)) == true { eq_subst_r(|b: Bool| (if b { true } else { among(rest, Gpr::position(r)) }) == true, flip(self_nat(Gpr::position(r))), Refl()) }
+
+    theorem later(first, r: Gpr, rest: List<Gpr>, h: among(rest, Gpr::position(r)) == true): among(Cons(first, rest), Gpr::position(r)) == true {
+        have either: (b: Bool) → (if b { true } else { among(rest, Gpr::position(r)) }) == true = |b| match b {
+            true => Refl(),
+            false => h
+        };
+        either(beq(Gpr::position(first), Gpr::position(r)))
+    }
+
+    theorem apart(regs: List<Gpr>, r, other: Gpr, h: among(regs, Gpr::position(r)) == true, k: among(regs, Gpr::position(other)) == false): beq(Gpr::position(r), Gpr::position(other)) == false {
+        have either: (b: Bool) → beq(Gpr::position(r), Gpr::position(other)) == b → b == false = |b| match b {
+            true => |e| impossible_tf(chain(flip(h), chain(map_eq(among(regs), _, _, same_sound(_, _, e)), k))),
+            false => |_| Refl()
+        };
+        either(beq(Gpr::position(r), Gpr::position(other)), Refl())
+    }
+}
+
+// What an instruction may change.
+record Touched {
+    regs: List<Gpr>,
+    flags: Bool,
+    mem: Bool
+}
+
+// `w` is `v`, except where `t` allows a change.
+record Held(t: Touched, v, w: View) {
+    gpr: (r: Gpr) → Gprs::among(t.regs, Gpr::position(r)) == false → Gprs::value(w.gpr, r) == Gprs::value(v.gpr, r),
+    flags: t.flags == false → w.flags == v.flags,
+    rip: w.rip == v.rip,
+    mem: t.mem == false → w.mem == v.mem,
+    kept: w.kept == v.kept
+}
+
+namespace Held {
+    theorem same(t: Touched, v: View): Held(t, v, v) { Held(gpr = |_, _| Refl(), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()) }
+
+    theorem then({ t: Touched }, { u, v, w: View }, a: Held(t, u, v), b: Held(t, v, w)): Held(t, u, w) { Held(gpr = |r, h| chain(b.gpr(r, h), a.gpr(r, h)), flags = |h| chain(b.flags(h), a.flags(h)), rip = chain(b.rip, a.rip), mem = |h| chain(b.mem(h), a.mem(h)), kept = chain(b.kept, a.kept)) }
+}
+
+namespace Touched {
+    fn Writes(t: Touched, r: Gpr) → Sort { Gprs::among(t.regs, Gpr::position(r)) == true }
+
+    fn reg({ sz: Size }, r: Reg(sz)) → Gpr {
+        match r {
+            low(_, g) => g,
+            high(h) => HighByte::gpr(h)
+        }
+    }
+
+    // What a result in this operand touches.
+    fn dest({ sz: Size }, x: RegMem(sz), flags: Bool) → Touched {
+        match x {
+            reg(r) => Touched(regs = [reg(r)], flags = flags, mem = false),
+            mem(_) => Touched(regs = Nil, flags = flags, mem = true)
+        }
+    }
+
+    fn Reaches'({ sz: Size }, t: Touched, x: RegMem(sz)) → Sort {
+        match x {
+            reg(r) => Writes(t, reg(r)),
+            mem(_) => t.mem == true
+        }
+    }
+
+    theorem dest_reaches({ sz: Size }, x: RegMem(sz), flags: Bool): Reaches'(dest(x, flags), x) {
+        match x {
+            reg(r) => Gprs::first(reg(r), Nil),
+            mem(_) => Refl()
+        }
+    }
+
+    theorem dest_flags({ sz: Size }, x: RegMem(sz), flags: Bool): (dest(x, flags)).flags == flags {
+        match x {
+            reg(r) => Refl(),
+            mem(_) => Refl()
+        }
+    }
+
+    fn none → Touched { Touched(regs = Nil, flags = false, mem = false) }
+
+    fn one(r: Gpr, flags: Bool) → Touched { Touched(regs = [r], flags = flags, mem = false) }
+
+    fn unlocked({ sz: Size }, x: RmwDest(sz)) → RegMem(sz) {
+        match x {
+            reg(r) => RegMem::reg(r),
+            mem(_, a) => RegMem::mem(a)
+        }
+    }
+}
+
+namespace Instr {
+    // What each instruction touches. An instruction that isn't covered touches nothing, and needs what
+    // can't be had.
+    fn touches(i: Instr) → Touched {
+        match i {
+            move(i) => match i {
+                mov(_, p) => Touched::dest(TwoOperands::left(p), false),
+                extend(_, _, dst, _, _) => Touched::one(dst, false),
+                cwd(_) => Touched::one(Gpr::rdx, false),
+                lea(_, dst, _) => Touched::one(dst, false),
+                cmovcc(_, _, d, _) => match d {
+                    inPlace(dst) => Touched::one(dst, false),
+                    _ => Touched::none
+                },
+                _ => Touched::none
+            },
+            stack(i) => match i {
+                push(_, _) => Touched(regs = [Gpr::rsp], flags = false, mem = true),
+                pop(_, d) => match d {
+                    reg(r) => Touched(regs = [Gpr::rsp, Touched::reg(r)], flags = false, mem = false),
+                    mem(_) => Touched::none
+                },
+                _ => Touched::none
+            },
+            arithmetic(i) => match i {
+                alu(_, _, d, _) => match d {
+                    inPlace(p) => Touched::dest(Act::target(p), true),
+                    _ => Touched::none
+                },
+                withCarry(_, _, d) => match d {
+                    inPlace(p) => Touched::dest(Act::target(p), true),
+                    _ => Touched::none
+                },
+                unary(_, _, d, _) => match d {
+                    inPlace(d) => Touched::dest(Touched::unlocked(d), true),
+                    _ => Touched::none
+                },
+                not(_, d) => match d {
+                    inPlace(d) => Touched::dest(Touched::unlocked(d), false),
+                    _ => Touched::none
+                },
+                cmp(_, _) => Touched(regs = Nil, flags = true, mem = false),
+                test(_, _, _) => Touched(regs = Nil, flags = true, mem = false),
+                mul(_, sz, _, _) => Touched(regs = [Gpr::rax, Touched::reg(Arithmetic::upperHalf(sz))], flags = true, mem = false),
+                imul(_, d, _, _) => match d {
+                    inPlace(dst) => Touched::one(dst, true),
+                    _ => Touched::none
+                },
+                imulImm(_, dst, _, _, _) => Touched::one(dst, true),
+                div(_, sz, _, _) => Touched(regs = [Gpr::rax, Touched::reg(Arithmetic::upperHalf(sz))], flags = true, mem = false),
+                _ => Touched::none
+            },
+            shift(i) => match i {
+                shift(_, _, d, _, _) => match d {
+                    inPlace(d) => Touched::dest(d, true),
+                    _ => Touched::none
+                },
+                shiftx(_, _, dst, _, _) => Touched::one(dst, false),
+                rorx(_, dst, _, _) => Touched::one(dst, false),
+                _ => Touched::none
+            },
+            bitOps(i) => match i {
+                scan(_, _, dst, _) => Touched::one(dst, true),
+                countZeros(_, _, dst, _, _) => Touched::one(dst, true),
+                popcnt(_, dst, _, _) => Touched::one(dst, true),
+                setcc(_, dst) => Touched::dest(dst, false),
+                _ => Touched::none
+            },
+            _ => Touched::none
+        }
+    }
+}
+
+// Whatever `x` does, it touches no more than `t`.
+fn Keeps({ α: Sort }, t: Touched, x: Act(α)) → Sort { (v: View) → Held(t, v, (x(v)).view) }
+
+namespace Keeps {
+    theorem pure({ t: Touched }, { α: Sort }, a: α): Keeps(t, Act::pure(a)) { |v| Held::same(t, v) }
+
+    theorem never({ t: Touched }, { α: Sort }, a: α): Keeps(t, Act::never(a)) { |v| Held::same(t, v) }
+
+    theorem need({ t: Touched }, n: Need): Keeps(t, Act::need(n)) { |v| Held::same(t, v) }
+
+    theorem flags({ t: Touched }): Keeps(t, Act::flags) { |v| Held::same(t, v) }
+
+    theorem setFlags({ t: Touched }, f: Flags → Flags, h: t.flags == true): Keeps(t, Act::setFlags(f)) { |v| Held(gpr = |_, _| Refl(), flags = |n| impossible_tf(chain(flip(h), n)), rip = Refl(), mem = |_| Refl(), kept = Refl()) }
+
+    theorem effect({ t: Touched }, own: Flags, c: FlagChange, e: FlagEffect, h: t.flags == true): Keeps(t, Act::effect(own, c, e)) {
+        match e {
+            _ => |v| Held(gpr = |_, _| Refl(), flags = |n| impossible_tf(chain(flip(h), n)), rip = Refl(), mem = |_| Refl(), kept = Refl())
+        }
+    }
+
+    theorem bind({ t: Touched }, { α, β: Sort }, x: Act(α), y: α → Act(β), h: Keeps(t, x), g: (a: α) → Keeps(t, y(a))): Keeps(t, Act::bind(x, y)) { |v| Held::then(h(v), g((x(v)).value)((x(v)).view)) }
+
+    theorem gpr({ t: Touched }, g: Gpr): Keeps(t, Act::gpr(g)) {
+        |v| match g {
+            _ => Held::same(t, v)
+        }
+    }
+
+    theorem setGpr({ t: Touched }, g: Gpr, x: Bits(64), h: Touched::Writes(t, g)): Keeps(t, Act::setGpr(g, x)) {
+        |v| match g generalizing (h) {
+            rax => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rax, x, r, Gprs::apart(t.regs, Gpr::rax, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
+            rcx => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rcx, x, r, Gprs::apart(t.regs, Gpr::rcx, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
+            rdx => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rdx, x, r, Gprs::apart(t.regs, Gpr::rdx, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
+            rbx => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rbx, x, r, Gprs::apart(t.regs, Gpr::rbx, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
+            rsp => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rsp, x, r, Gprs::apart(t.regs, Gpr::rsp, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
+            rbp => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rbp, x, r, Gprs::apart(t.regs, Gpr::rbp, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
+            rsi => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rsi, x, r, Gprs::apart(t.regs, Gpr::rsi, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
+            rdi => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::rdi, x, r, Gprs::apart(t.regs, Gpr::rdi, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
+            r8 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r8, x, r, Gprs::apart(t.regs, Gpr::r8, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
+            r9 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r9, x, r, Gprs::apart(t.regs, Gpr::r9, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
+            r10 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r10, x, r, Gprs::apart(t.regs, Gpr::r10, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
+            r11 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r11, x, r, Gprs::apart(t.regs, Gpr::r11, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
+            r12 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r12, x, r, Gprs::apart(t.regs, Gpr::r12, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
+            r13 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r13, x, r, Gprs::apart(t.regs, Gpr::r13, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
+            r14 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r14, x, r, Gprs::apart(t.regs, Gpr::r14, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
+            r15 => Held(gpr = |r, k| Gprs::value_set(v.gpr, Gpr::r15, x, r, Gprs::apart(t.regs, Gpr::r15, r, h, k)), flags = |_| Refl(), rip = Refl(), mem = |_| Refl(), kept = Refl()),
+            _ => Held::same(t, v)
+        }
+    }
+
+    theorem rip({ t: Touched }): Keeps(t, Act::rip) { |v| Held::same(t, v) }
+
+    theorem load({ t: Touched }, sz: Size, la: Linear): Keeps(t, Act::load(sz, la)) { |v| Held::same(t, v) }
+
+    theorem store({ t: Touched }, sz: Size, la: Linear, x: Bits(Size::bits(sz)), h: t.mem == true): Keeps(t, Act::store(sz, la, x)) { |v| Held(gpr = |_, _| Refl(), flags = |_| Refl(), rip = Refl(), mem = |n| impossible_tf(chain(flip(h), n)), kept = Refl()) }
+
+    theorem origin({ t: Touched }, o: AddrOrigin): Keeps(t, Act::origin(o)) {
+        match o {
+            rip => rip,
+            regs(None, None) => pure(bv(0, 64)),
+            regs(Some(b), None) => gpr(b),
+            regs(None, Some(i)) => bind(Act::gpr(i.reg), |x| Act::pure(Act::scaled(x, i.scale)), gpr(i.reg), |x| pure(Act::scaled(x, i.scale))),
+            regs(Some(b), Some(i)) => bind(Act::gpr(b), |x| Act::bind(Act::gpr(i.reg), |y| Act::pure(x + Act::scaled(y, i.scale))), gpr(b), |x| bind(Act::gpr(i.reg), |y| Act::pure(x + Act::scaled(y, i.scale)), gpr(i.reg), |y| pure(x + Act::scaled(y, i.scale))))
+        }
+    }
+
+    theorem address({ t: Touched }, a: Address): Keeps(t, Act::address(a)) {
+        have offset: Keeps(t, Act::offset(a)) = match a {
+            MkAddress(seg, o, disp, size) => match size {
+                b64 => bind(Act::origin(o), |x| Act::pure(Act::moved(x, disp)), origin(o), |x| pure(Act::moved(x, disp))),
+                _ => never(bv(0, 64))
+            }
+        };
+        have either: (flat: Bool) → Keeps(t, Act::addressOf(flat, a)) = |flat| match flat {
+            true => offset,
+            false => never(bv(0, 64))
+        };
+        either(Act::flat(a.seg))
+    }
+
+    theorem readReg({ t: Touched }, { sz: Size }, r: Reg(sz)): Keeps(t, Act::readReg(r)) {
+        match r {
+            low(sz', g) => bind(Act::gpr(g), |x| Act::pure(Act::low(sz', x)), gpr(g), |x| pure(Act::low(sz', x))),
+            high(h) => bind(Act::gpr(HighByte::gpr(h)), |x| Act::pure(Bits::slice(x, 8, 8)), gpr(HighByte::gpr(h)), |x| pure(Bits::slice(x, 8, 8)))
+        }
+    }
+
+    theorem writeReg({ t: Touched }, { sz: Size }, r: Reg(sz), x: Bits(Size::bits(sz)), h: Touched::Writes(t, Touched::reg(r))): Keeps(t, Act::writeReg(r, x)) {
+        match r generalizing (x, h) {
+            low(sz', g) => {
+                let value = |old: Bits(64)| Act::merged(sz', old, x);
+                bind(Act::gpr(g), |old| Act::setGpr(g, value(old)), gpr(g), |old| setGpr(g, value(old), h))
+            },
+            high(h') => bind(Act::gpr(HighByte::gpr(h')), |old| Act::setGpr(HighByte::gpr(h'), Bits::splice(old, 8, x)), gpr(HighByte::gpr(h')), |old| setGpr(HighByte::gpr(h'), Bits::splice(old, 8, x), h))
+        }
+    }
+
+    theorem readMem({ t: Touched }, sz: Size, a: Address): Keeps(t, Act::readMem(sz, a)) { bind(Act::address(a), Act::load(sz), address(a), load(sz)) }
+
+    theorem readRegImm({ t: Touched }, { sz: Size }, x: RegImm(sz)): Keeps(t, Act::readRegImm(x)) {
+        match x {
+            reg(r) => readReg(r),
+            imm(k) => pure(k)
+        }
+    }
+
+    theorem readRegMemImm({ t: Touched }, { sz: Size }, x: RegMemImm(sz)): Keeps(t, Act::readRegMemImm(x)) {
+        match x {
+            reg(r) => readReg(r),
+            mem(a) => readMem(sz, a),
+            imm(k) => pure(k)
+        }
+    }
+
+    theorem source({ t: Touched }, { sz: Size }, x: RmwOperands(sz)): Keeps(t, Act::source(x)) {
+        match x {
+            reg(_, s) => readRegMemImm(s),
+            mem(unlocked, _, s) => readRegImm(s),
+            mem(locked, _, _) => never(bv(0, Size::bits(sz)))
+        }
+    }
+
+    theorem unlocked({ t: Touched }, { sz: Size }, x: RmwDest(sz)): Keeps(t, Act::unlocked(x)) {
+        match x {
+            reg(r) => pure(α := RegMem(sz), RegMem::reg(r)),
+            mem(unlocked, a) => pure(α := RegMem(sz), RegMem::mem(a)),
+            mem(locked, a) => never(α := RegMem(sz), RegMem::mem(a))
+        }
+    }
+
+    theorem update({ t: Touched }, { sz: Size }, x: RegMem(sz), f: Bits(Size::bits(sz)) → Bits(Size::bits(sz)), h: Touched::Reaches'(t, x)): Keeps(t, Act::update(x, f)) {
+        match x generalizing (h) {
+            reg(r) => bind(Act::readReg(r), |old| Act::bind(Act::writeReg(r, f(old)), |_| Act::pure(old)), readReg(r), |old| bind(Act::writeReg(r, f(old)), |_| Act::pure(old), writeReg(r, f(old), h), |_| pure(old))),
+            mem(a) => bind(Act::address(a), |la| Act::bind(Act::load(sz, la), |old| Act::bind(Act::store(sz, la, f(old)), |_| Act::pure(old))), address(a), |la| bind(Act::load(sz, la), |old| Act::bind(Act::store(sz, la, f(old)), |_| Act::pure(old)), load(sz, la), |old| bind(Act::store(sz, la, f(old)), |_| Act::pure(old), store(sz, la, f(old), h), |_| pure(old))))
+        }
+    }
+
+    theorem count({ t: Touched }, c: ShiftCount): Keeps(t, Act::count(c)) {
+        match c {
+            cl => bind(Act::gpr(Gpr::rcx), |x| Act::pure(Bits::zext(8, x)), gpr(Gpr::rcx), |x| pure(Bits::zext(8, x))),
+            imm(k) => pure(k)
+        }
+    }
+
+    theorem offset({ t: Touched }, a: Address): Keeps(t, Act::offset(a)) {
+        match a {
+            MkAddress(seg, o, disp, size) => match size {
+                b64 => bind(Act::origin(o), |x| Act::pure(Act::moved(x, disp)), origin(o), |x| pure(Act::moved(x, disp))),
+                _ => never(bv(0, 64))
+            }
+        }
+    }
+
+    theorem readGpr({ t: Touched }, sz: Size, g: Gpr): Keeps(t, Act::readGpr(sz, g)) { bind(Act::gpr(g), |x| Act::pure(Act::low(sz, x)), gpr(g), |x| pure(Act::low(sz, x))) }
+
+    theorem writeGpr({ t: Touched }, sz: Size, g: Gpr, x: Bits(Size::bits(sz)), h: Touched::Writes(t, g)): Keeps(t, Act::writeGpr(sz, g, x)) {
+        let value = |old: Bits(64)| Act::merged(sz, old, x);
+        bind(Act::gpr(g), |old| Act::setGpr(g, value(old)), gpr(g), |old| setGpr(g, value(old), h))
+    }
+
+    theorem writeMem({ t: Touched }, sz: Size, a: Address, x: Bits(Size::bits(sz)), h: t.mem == true): Keeps(t, Act::writeMem(sz, a, x)) { bind(Act::address(a), |la| Act::store(sz, la, x), address(a), |la| store(sz, la, x, h)) }
+
+    theorem readRegMem({ t: Touched }, { sz: Size }, x: RegMem(sz)): Keeps(t, Act::readRegMem(x)) {
+        match x {
+            reg(r) => readReg(r),
+            mem(a) => readMem(sz, a)
+        }
+    }
+
+    theorem readRight({ t: Touched }, { sz: Size }, x: TwoOperands(sz)): Keeps(t, Act::readRight(x)) {
+        match x {
+            reg(_, s) => readRegMemImm(s),
+            mem(_, s) => readRegImm(s)
+        }
+    }
+
+    theorem writeRegMem({ t: Touched }, { sz: Size }, x: RegMem(sz), k: Bits(Size::bits(sz)), h: Touched::Reaches'(t, x)): Keeps(t, Act::writeRegMem(x, k)) {
+        match x generalizing (h) {
+            reg(r) => writeReg(r, k, h),
+            mem(a) => writeMem(sz, a, k, h)
+        }
+    }
+
+    theorem move(i: Move): Keeps(Instr::touches(Instr::move(i)), Act::move(i)) {
+        match i {
+            mov(_, p) => bind(Act::readRight(p), Act::writeRegMem(TwoOperands::left(p)), readRight(p), |k| writeRegMem(TwoOperands::left(p), k, Touched::dest_reaches(TwoOperands::left(p), false))),
+            extend(sign, size, dst, from, src) => bind(Act::readRegMem(src), |x| Act::writeGpr(Size16Up::size(size), dst, Sign::extend(Size16Up::bits(size), x, sign)), readRegMem(src), |x| writeGpr(Size16Up::size(size), dst, Sign::extend(Size16Up::bits(size), x, sign), Gprs::first(dst, Nil))),
+            cwd(size) => bind(Act::readGpr(Size16Up::size(size), Gpr::rax), |x| Act::writeGpr(Size16Up::size(size), Gpr::rdx, Bits::sshiftRight(x, Size16Up::bits(size))), readGpr(Size16Up::size(size), Gpr::rax), |x| writeGpr(Size16Up::size(size), Gpr::rdx, Bits::sshiftRight(x, Size16Up::bits(size)), Refl())),
+            lea(size, dst, src) => bind(Act::offset(src), |x| Act::writeGpr(Size16Up::size(size), dst, Act::low(Size16Up::size(size), x)), offset(src), |x| writeGpr(Size16Up::size(size), dst, Act::low(Size16Up::size(size), x), Gprs::first(dst, Nil))),
+            cmovcc(cond, size, d, src) => match d {
+                inPlace(dst) => {
+                    let sz = Size16Up::size(size);
+                    let last = |f: Flags, old, new: Bits(Size::bits(sz))| Act::writeGpr(sz, dst, if Cond::holds(f, cond) { new } else { old });
+                    bind(Act::flags, |f| Act::bind(Act::readGpr(sz, dst), |old| Act::bind(Act::readRegMem(src), last(f, old))), flags, |f| bind(Act::readGpr(sz, dst), |old| Act::bind(Act::readRegMem(src), last(f, old)), readGpr(sz, dst), |old| bind(Act::readRegMem(src), last(f, old), readRegMem(src), |new| writeGpr(sz, dst, if Cond::holds(f, cond) { new } else { old }, Gprs::first(dst, Nil)))))
+                },
+                _ => never(())
+            },
+            nop => pure(()),
+            _ => never(())
+        }
+    }
+
+    theorem lowProduct({ t: Touched }, u: Undefined, sz: Size, dst: Gpr, a, b: Bits(Size::bits(sz)), e: FlagEffect, h: Touched::Writes(t, dst), k: t.flags == true): Keeps(t, Act::lowProduct(u, sz, dst, a, b, e)) {
+        let product = Sign::product(Sign::signed, a, b);
+        let c = Arithmetic::productFlags(ChipResult::imul, a, b, Sign::overflows(Sign::signed, Size::bits(sz), product));
+        bind(Act::effect(u.flags, c, e), |_| Act::writeGpr(sz, dst, Bits::slice(product, 0, Size::bits(sz))), effect(u.flags, c, e, k), |_| writeGpr(sz, dst, Bits::slice(product, 0, Size::bits(sz)), h))
+    }
+
+    // Two results, then the flags.
+    theorem writeBoth({ t: Touched }, sz: Size, a, b: Bits(Size::bits(sz)), own: Flags, c: FlagChange, e: FlagEffect, h: Touched::Writes(t, Gpr::rax), h': Touched::Writes(t, Touched::reg(Arithmetic::upperHalf(sz))), k: t.flags == true): Keeps(t, Act::bind(Act::writeGpr(sz, Gpr::rax, a), |_| Act::bind(Act::writeReg(Arithmetic::upperHalf(sz), b), |_| Act::effect(own, c, e)))) { bind(Act::writeGpr(sz, Gpr::rax, a), |_| Act::bind(Act::writeReg(Arithmetic::upperHalf(sz), b), |_| Act::effect(own, c, e)), writeGpr(sz, Gpr::rax, a, h), |_| bind(Act::writeReg(Arithmetic::upperHalf(sz), b), |_| Act::effect(own, c, e), writeReg(Arithmetic::upperHalf(sz), b, h'), |_| effect(own, c, e, k))) }
+
+    theorem mul({ t: Touched }, u: Undefined, sign: Sign, sz: Size, src: RegMem(sz), e: FlagEffect, h: Touched::Writes(t, Gpr::rax), h': Touched::Writes(t, Touched::reg(Arithmetic::upperHalf(sz))), k: t.flags == true): Keeps(t, Act::arithmetic(u, Arithmetic::mul(sign, sz, src, e))) {
+        let last = |a, b: Bits(Size::bits(sz))| {
+            let product = Sign::product(sign, a, b);
+            Act::bind(Act::writeGpr(sz, Gpr::rax, Bits::slice(product, 0, Size::bits(sz))), |_| Act::bind(Act::writeReg(Arithmetic::upperHalf(sz), Bits::slice(product, Size::bits(sz), Size::bits(sz))), |_| Act::effect(u.flags, Arithmetic::productFlags(Sign::pick(ChipResult::mul, ChipResult::imul, sign), a, b, Sign::overflows(sign, Size::bits(sz), product)), e)))
+        };
+        bind(Act::readGpr(sz, Gpr::rax), |a| Act::bind(Act::readRegMem(src), last(a)), readGpr(sz, Gpr::rax), |a| bind(Act::readRegMem(src), last(a), readRegMem(src), |b| {
+            let product = Sign::product(sign, a, b);
+            writeBoth(sz, Bits::slice(product, 0, Size::bits(sz)), Bits::slice(product, Size::bits(sz), Size::bits(sz)), u.flags, Arithmetic::productFlags(Sign::pick(ChipResult::mul, ChipResult::imul, sign), a, b, Sign::overflows(sign, Size::bits(sz), product)), e, h, h', k)
+        }))
+    }
+
+    fn quotient(u: Undefined, sign: Sign, sz: Size, e: FlagEffect, high, low, b: Bits(Size::bits(sz))) → Act(Unit) {
+        let a = BitVec::append(high, low);
+        let dividend = Sign::magnitude(sign, (2 * Size::bits(sz)) + 1, a);
+        let divisor = Sign::magnitude(sign, (2 * Size::bits(sz)) + 1, b);
+        let quotient = Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend / divisor);
+        let remainder = Scalar::negateIf(Sign::negative(a, sign), dividend % divisor);
+        Act::bind(Act::need(Need::holds(! (beq(Bits::toNat(b), 0) || Sign::overflows(sign, Size::bits(sz), quotient)))), |_| Act::bind(Act::writeGpr(sz, Gpr::rax, Bits::zext(Size::bits(sz), quotient)), |_| Act::bind(Act::writeReg(Arithmetic::upperHalf(sz), Bits::zext(Size::bits(sz), remainder)), |_| Act::effect(u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(Size::bits(sz) + Size::bits(sz), b)]), e))))
+    }
+
+    theorem quotient_keeps({ t: Touched }, u: Undefined, sign: Sign, sz: Size, e: FlagEffect, high, low, b: Bits(Size::bits(sz)), h: Touched::Writes(t, Gpr::rax), h': Touched::Writes(t, Touched::reg(Arithmetic::upperHalf(sz))), k: t.flags == true): Keeps(t, quotient(u, sign, sz, e, high, low, b)) {
+        let a = BitVec::append(high, low);
+        let dividend = Sign::magnitude(sign, (2 * Size::bits(sz)) + 1, a);
+        let divisor = Sign::magnitude(sign, (2 * Size::bits(sz)) + 1, b);
+        let quotient = Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend / divisor);
+        let remainder = Scalar::negateIf(Sign::negative(a, sign), dividend % divisor);
+        |v| writeBoth(sz, Bits::zext(Size::bits(sz), quotient), Bits::zext(Size::bits(sz), remainder), u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(Size::bits(sz) + Size::bits(sz), b)]), e, h, h', k)(v)
+    }
+
+    theorem div({ t: Touched }, u: Undefined, sign: Sign, sz: Size, src: RegMem(sz), e: FlagEffect, h: Touched::Writes(t, Gpr::rax), h': Touched::Writes(t, Touched::reg(Arithmetic::upperHalf(sz))), k: t.flags == true): Keeps(t, Act::arithmetic(u, Arithmetic::div(sign, sz, src, e))) { bind(Act::readReg(Arithmetic::upperHalf(sz)), |high| Act::bind(Act::readGpr(sz, Gpr::rax), |low| Act::bind(Act::readRegMem(src), quotient(u, sign, sz, e, high, low))), readReg(Arithmetic::upperHalf(sz)), |high| bind(Act::readGpr(sz, Gpr::rax), |low| Act::bind(Act::readRegMem(src), quotient(u, sign, sz, e, high, low)), readGpr(sz, Gpr::rax), |low| bind(Act::readRegMem(src), quotient(u, sign, sz, e, high, low), readRegMem(src), |b| quotient_keeps(u, sign, sz, e, high, low, b, h, h', k)))) }
+
+    theorem unary(u: Undefined, op: UnaryOp, sz: Size, d: RmwDest(sz), e: FlagEffect): Keeps(Touched::dest(Touched::unlocked(d), true), Act::arithmetic(u, Arithmetic::unary(op, sz, Ndd::inPlace(d), e))) {
+        let change = |a: Bits(Size::bits(sz))| FlagChange::exact(|f| UnaryOp::flags(a, UnaryOp::apply(a, op), f, op));
+        let f = |a: Bits(Size::bits(sz))| UnaryOp::apply(a, op);
+        have rest: (x: RegMem(sz)) → Keeps(Touched::dest(x, true), Act::bind(Act::update(x, f), |a| Act::effect(u.flags, change(a), e))) = |x| bind(Act::update(x, f), |a| Act::effect(u.flags, change(a), e), update(x, f, Touched::dest_reaches(x, true)), |a| effect(u.flags, change(a), e, Touched::dest_flags(x, true)));
+        match d {
+            reg(r) => |v| rest(RegMem::reg(r))(v),
+            mem(lock, a) => match lock {
+                unlocked => |v| rest(RegMem::mem(a))(v),
+                locked => |v| Held::then(Held::same(_, v), rest(RegMem::mem(a))(v))
+            }
+        }
+    }
+
+    theorem complement(u: Undefined, sz: Size, d: RmwDest(sz)): Keeps(Touched::dest(Touched::unlocked(d), false), Act::arithmetic(u, Arithmetic::not(sz, Ndd::inPlace(d)))) {
+        let f: Bits(Size::bits(sz)) → Bits(Size::bits(sz)) = |a| BitVec::complement(a);
+        have rest: (x: RegMem(sz)) → Keeps(Touched::dest(x, false), Act::bind(Act::update(x, f), |_| Act::pure(()))) = |x| bind(Act::update(x, f), |_| Act::pure(()), update(x, f, Touched::dest_reaches(x, false)), |_| pure(()));
+        match d {
+            reg(r) => |v| rest(RegMem::reg(r))(v),
+            mem(lock, a) => match lock {
+                unlocked => |v| rest(RegMem::mem(a))(v),
+                locked => |v| Held::then(Held::same(_, v), rest(RegMem::mem(a))(v))
+            }
+        }
+    }
+
+    theorem arithmetic(u: Undefined, i: Arithmetic): Keeps(Instr::touches(Instr::arithmetic(i)), Act::arithmetic(u, i)) {
+        match i {
+            alu(op, sz, d, e) => match d {
+                inPlace(p) => {
+                    let last = |b, a: Bits(Size::bits(sz))| Act::effect(u.flags, AluOp::flags(a, b, AluOp::apply(a, b, op), op), e);
+                    bind(Act::source(p), |b| Act::bind(Act::update(Act::target(p), |a| AluOp::apply(a, b, op)), last(b)), source(p), |b| bind(Act::update(Act::target(p), |a| AluOp::apply(a, b, op)), last(b), update(Act::target(p), |a| AluOp::apply(a, b, op), Touched::dest_reaches(Act::target(p), true)), |a| effect(u.flags, AluOp::flags(a, b, AluOp::apply(a, b, op), op), e, Touched::dest_flags(Act::target(p), true))))
+                },
+                _ => never(())
+            },
+            withCarry(op, sz, d) => match d {
+                inPlace(p) => {
+                    let last = |f: Flags, b, a: Bits(Size::bits(sz))| Act::setFlags(|f'| CarryOp::flags(a, b, CarryOp::apply(f.cf, a, b, op), f', op));
+                    let rest = |f: Flags, b: Bits(Size::bits(sz))| Act::bind(Act::update(Act::target(p), |a| CarryOp::apply(f.cf, a, b, op)), last(f, b));
+                    bind(Act::flags, |f| Act::bind(Act::source(p), rest(f)), flags, |f| bind(Act::source(p), rest(f), source(p), |b| bind(Act::update(Act::target(p), |a| CarryOp::apply(f.cf, a, b, op)), last(f, b), update(Act::target(p), |a| CarryOp::apply(f.cf, a, b, op), Touched::dest_reaches(Act::target(p), true)), |a| setFlags(|f'| CarryOp::flags(a, b, CarryOp::apply(f.cf, a, b, op), f', op), Touched::dest_flags(Act::target(p), true)))))
+                },
+                _ => never(())
+            },
+            unary(op, sz, d, e) => match d {
+                inPlace(d) => unary(u, op, sz, d, e),
+                _ => never(())
+            },
+            not(sz, d) => match d {
+                inPlace(d) => complement(u, sz, d),
+                _ => never(())
+            },
+            cmp(sz, p) => {
+                let last = |a, b: Bits(Size::bits(sz))| Act::setFlags(Scalar::compareFlags(a, b));
+                bind(Act::readRegMem(TwoOperands::left(p)), |a| Act::bind(Act::readRight(p), last(a)), readRegMem(TwoOperands::left(p)), |a| bind(Act::readRight(p), last(a), readRight(p), |b| setFlags(Scalar::compareFlags(a, b), Refl())))
+            },
+            test(sz, left, right) => {
+                let last = |a, b: Bits(Size::bits(sz))| Act::setFlags(Act::changed(u.flags, Arithmetic::logicFlags(a & b)));
+                bind(Act::readRegMem(left), |a| Act::bind(Act::readRegImm(right), last(a)), readRegMem(left), |a| bind(Act::readRegImm(right), last(a), readRegImm(right), |b| setFlags(Act::changed(u.flags, Arithmetic::logicFlags(a & b)), Refl())))
+            },
+            mul(sign, sz, src, e) => mul(u, sign, sz, src, e, Refl(), Gprs::later(Gpr::rax, Touched::reg(Arithmetic::upperHalf(sz)), [Touched::reg(Arithmetic::upperHalf(sz))], Gprs::first(Touched::reg(Arithmetic::upperHalf(sz)), Nil)), Refl()),
+            imul(size, d, src, e) => match d {
+                inPlace(dst) => {
+                    let sz = Size16Up::size(size);
+                    let last = |a, b: Bits(Size::bits(sz))| Act::lowProduct(u, sz, dst, a, b, e);
+                    bind(Act::readGpr(sz, dst), |a| Act::bind(Act::readRegMem(src), last(a)), readGpr(sz, dst), |a| bind(Act::readRegMem(src), last(a), readRegMem(src), |b| lowProduct(u, sz, dst, a, b, e, Gprs::first(dst, Nil), Refl())))
+                },
+                _ => never(())
+            },
+            imulImm(size, dst, src, k, e) => bind(Act::readRegMem(src), |a| Act::lowProduct(u, Size16Up::size(size), dst, a, k, e), readRegMem(src), |a| lowProduct(u, Size16Up::size(size), dst, a, k, e, Gprs::first(dst, Nil), Refl())),
+            div(sign, sz, src, e) => div(u, sign, sz, src, e, Refl(), Gprs::later(Gpr::rax, Touched::reg(Arithmetic::upperHalf(sz)), [Touched::reg(Arithmetic::upperHalf(sz))], Gprs::first(Touched::reg(Arithmetic::upperHalf(sz)), Nil)), Refl()),
+            _ => never(())
+        }
+    }
+
+    theorem shift(u: Undefined, i: Shift): Keeps(Instr::touches(Instr::shift(i)), Act::shift(u, i)) {
+        match i {
+            shift(op, sz, d, c, e) => match d {
+                inPlace(d) => {
+                    let mask = |c': Bits(8)| Bits::field(c', 0, Scalar::countBits(sz));
+                    let last = |k: Nat, a: Bits(Size::bits(sz)), none: Bool| if none { Act::pure(()) } else {
+                        let x = ShiftOp::apply(a, k, op);
+                        Act::effect(u.flags, ShiftOp::flags(a, x, k, ShiftOp::carry(a, x, k, op), ShiftCount::isDirect(c, Ndd::inPlace(d)), Act::loose(u, Size::bits(sz), k, op), op), e)
+                    };
+                    let rest = |k: Nat| Act::bind(Act::update(d, |a| ShiftOp::apply(a, k, op)), |a| last(k, a, beq(k, 0)));
+                    let t = Touched::dest(d, true);
+                    have ends: (k: Nat, a: Bits(Size::bits(sz)), none: Bool) → Keeps(t, last(k, a, none)) = |k, a, none| match none {
+                        true => pure(()),
+                        false => effect(u.flags, _, e, Touched::dest_flags(d, true))
+                    };
+                    have rests: (k: Nat) → Keeps(t, rest(k)) = |k| bind(Act::update(d, |a| ShiftOp::apply(a, k, op)), |a| last(k, a, beq(k, 0)), update(d, |a| ShiftOp::apply(a, k, op), Touched::dest_reaches(d, true)), |a| ends(k, a, beq(k, 0)));
+                    bind(Act::count(c), |c'| rest(mask(c')), count(c), |c'| rests(mask(c')))
+                },
+                _ => never(())
+            },
+            shiftx(plain, size, dst, src, c) => {
+                let sz = Size32Up::size(size);
+                let value = |c: Bits(64), x: Bits(Size::bits(sz))| ShiftOp::apply(x, Bits::field(c, 0, Scalar::countBits(sz)), PlainShift::op(plain));
+                bind(Act::gpr(c), |c| Act::bind(Act::readRegMem(src), |x| Act::writeGpr(sz, dst, value(c, x))), gpr(c), |c| bind(Act::readRegMem(src), |x| Act::writeGpr(sz, dst, value(c, x)), readRegMem(src), |x| writeGpr(sz, dst, value(c, x), Gprs::first(dst, Nil))))
+            },
+            rorx(size, dst, src, c) => {
+                let sz = Size32Up::size(size);
+                let value = |x: Bits(Size::bits(sz))| ShiftOp::apply(x, Bits::toNat(c), ShiftOp::ror);
+                bind(Act::readRegMem(src), |x| Act::writeGpr(sz, dst, value(x)), readRegMem(src), |x| writeGpr(sz, dst, value(x), Gprs::first(dst, Nil)))
+            },
+            _ => never(())
+        }
+    }
+
+    fn scanWrite(u: Undefined, start: Half, sz: Size, dst: Gpr, x, old: Bits(Size::bits(sz)), empty: Bool) → Act(Unit) { if empty { if u.free && beq(sz, Size::b32) { Act::writeGpr(sz, dst, old) } else { Act::pure(()) } } else { Act::writeGpr(sz, dst, Bits::ofNat(Size::bits(sz), Half::firstSet(x, start))) } }
+
+    theorem scan_write({ t: Touched }, u: Undefined, start: Half, sz: Size, dst: Gpr, x, old: Bits(Size::bits(sz)), empty: Bool, h: Touched::Writes(t, dst)): Keeps(t, scanWrite(u, start, sz, dst, x, old, empty)) {
+        have either: (c: Bool) → Keeps(t, if c { Act::writeGpr(sz, dst, old) } else { Act::pure(()) }) = |c| match c {
+            true => writeGpr(sz, dst, old, h),
+            false => pure(())
+        };
+        match empty {
+            true => either(u.free && beq(sz, Size::b32)),
+            false => writeGpr(sz, dst, Bits::ofNat(Size::bits(sz), Half::firstSet(x, start)), h)
+        }
+    }
+
+    theorem bitOps(u: Undefined, i: BitOps): Keeps(Instr::touches(Instr::bitOps(i)), Act::bitOps(u, i)) {
+        match i {
+            scan(start, size, dst, src) => {
+                let sz = Size16Up::size(size);
+                let zero = |x: Bits(Size::bits(sz))| beq(Bits::toNat(x), 0);
+                let flags = |x: Bits(Size::bits(sz))| Act::setFlags(|f| u.flags with { zf = zero(x), df = f.df });
+                let rest = |x, old: Bits(Size::bits(sz))| Act::bind(scanWrite(u, start, sz, dst, x, old, zero(x)), |_| flags(x));
+                bind(Act::readRegMem(src), |x| Act::bind(Act::readGpr(sz, dst), rest(x)), readRegMem(src), |x| bind(Act::readGpr(sz, dst), rest(x), readGpr(sz, dst), |old| bind(scanWrite(u, start, sz, dst, x, old, zero(x)), |_| flags(x), scan_write(u, start, sz, dst, x, old, zero(x), Gprs::first(dst, Nil)), |_| setFlags(|f| u.flags with { zf = zero(x), df = f.df }, Refl()))))
+            },
+            countZeros(start, size, dst, src, e) => {
+                let sz = Size16Up::size(size);
+                let value = |x: Bits(Size::bits(sz))| Bits::ofNat(Size::bits(sz), Half::zeros(x, start));
+                let change = |x: Bits(Size::bits(sz))| FlagChange::leaving(|f: Flags| f with { cf = beq(Bits::toNat(x), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]);
+                let last = |x: Bits(Size::bits(sz))| Act::effect(u.flags, change(x), e);
+                bind(Act::readRegMem(src), |x| Act::bind(Act::writeGpr(sz, dst, value(x)), |_| last(x)), readRegMem(src), |x| bind(Act::writeGpr(sz, dst, value(x)), |_| last(x), writeGpr(sz, dst, value(x), Gprs::first(dst, Nil)), |_| effect(u.flags, change(x), e, Refl())))
+            },
+            popcnt(size, dst, src, e) => {
+                let sz = Size16Up::size(size);
+                let value = |x: Bits(Size::bits(sz))| Bits::ofNat(Size::bits(sz), List::length(Bits::onePositions(x)));
+                let change = |x: Bits(Size::bits(sz))| FlagChange::exact(Flags::only(Flag::zf, beq(Bits::toNat(x), 0)));
+                let last = |x: Bits(Size::bits(sz))| Act::effect(u.flags, change(x), e);
+                bind(Act::readRegMem(src), |x| Act::bind(Act::writeGpr(sz, dst, value(x)), |_| last(x)), readRegMem(src), |x| bind(Act::writeGpr(sz, dst, value(x)), |_| last(x), writeGpr(sz, dst, value(x), Gprs::first(dst, Nil)), |_| effect(u.flags, change(x), e, Refl())))
+            },
+            setcc(cond, dst) => bind(Act::flags, |f| Act::writeRegMem(dst, Bits::ofBool(8, Cond::holds(f, cond))), flags, |f| writeRegMem(dst, Bits::ofBool(8, Cond::holds(f, cond)), Touched::dest_reaches(dst, false))),
+            _ => never(())
+        }
+    }
+
+    theorem push({ t: Touched }, sz: Size, x: Bits(Size::bits(sz)), h: Touched::Writes(t, Gpr::rsp), k: t.mem == true): Keeps(t, Act::push(sz, x)) {
+        let to = |sp: Bits(64)| sp + BitVec::neg(Bits::ofNat(64, Size::bytes(sz)));
+        bind(Act::gpr(Gpr::rsp), |sp| Act::bind(Act::store(sz, to(sp), x), |_| Act::setGpr(Gpr::rsp, to(sp))), gpr(Gpr::rsp), |sp| bind(Act::store(sz, to(sp), x), |_| Act::setGpr(Gpr::rsp, to(sp)), store(sz, to(sp), x, k), |_| setGpr(Gpr::rsp, to(sp), h)))
+    }
+
+    theorem pop({ t: Touched }, sz: Size, h: Touched::Writes(t, Gpr::rsp)): Keeps(t, Act::pop(sz)) {
+        let up = |sp: Bits(64)| sp + Bits::ofNat(64, Size::bytes(sz));
+        let rest = |sp: Bits(64), x: Bits(Size::bits(sz))| Act::bind(Act::setGpr(Gpr::rsp, up(sp)), |_| Act::pure(x));
+        bind(Act::gpr(Gpr::rsp), |sp| Act::bind(Act::load(sz, sp), rest(sp)), gpr(Gpr::rsp), |sp| bind(Act::load(sz, sp), rest(sp), load(sz, sp), |x| bind(Act::setGpr(Gpr::rsp, up(sp)), |_| Act::pure(x), setGpr(Gpr::rsp, up(sp), h), |_| pure(x))))
+    }
+
+    theorem stack(i: StackInstr): Keeps(Instr::touches(Instr::stack(i)), Act::stack(i)) {
+        match i {
+            push(size, src) => bind(Act::readRegMemImm(src), Act::push(Size16Up::size(size)), readRegMemImm(src), |x| push(Size16Up::size(size), x, Refl(), Refl())),
+            pop(size, d) => match d {
+                reg(r) => bind(Act::pop(Size16Up::size(size)), Act::writeReg(r), pop(Size16Up::size(size), Refl()), |x| writeReg(r, x, Gprs::later(Gpr::rsp, Touched::reg(r), [Touched::reg(r)], Gprs::first(Touched::reg(r), Nil)))),
+                mem(a) => never(())
+            },
+            _ => never(())
+        }
+    }
+}
+
+namespace Instr {
+    fn branches(i: Instr) → Bool {
+        match i {
+            branch(_) => true,
+            _ => false
+        }
+    }
+}
+
+namespace Keeps {
+    theorem instr(u: Undefined, i: Instr, h: Instr::branches(i) == false): Keeps(Instr::touches(i), Act::run(u, i)) {
+        match i generalizing (h) {
+            move(i) => move(i),
+            stack(i) => stack(i),
+            arithmetic(i) => arithmetic(u, i),
+            shift(i) => shift(u, i),
+            bitOps(i) => bitOps(u, i),
+            branch(_) => impossible_tf(h),
+            _ => never(())
+        }
+    }
+}

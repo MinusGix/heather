@@ -56,6 +56,11 @@ struct Read { code: Local, proof: Fun, value: Fun, left: Fun }
 
 /// Where a value is, and which value.
 type Place = ((usize, Ty), Key);
+/// A type with several constructors: which one and its levels, what it is given,
+/// and the constructors.
+type Choices = (u32, u32, Vec<Local>, Vec<u32>);
+/// One way to make such a value: the constructor, and what it hands over.
+type Way = (Local, Vec<Local>, Vec<Ty>);
 
 /// A step before the rest of the code.
 enum Step {
@@ -233,7 +238,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     }
 
     /// Constructors of a type with several of them, or with none.
-    fn choices(&mut self, ty: Local) -> Result<Option<(u32, u32, Vec<Local>, Vec<u32>)>> {
+    fn choices(&mut self, ty: Local) -> Result<Option<Choices>> {
         let ty = self.t.whnf(ty)?;
         let (N::Global(id, ls), args) = self.t.el.a.head_args(ty) else { return Ok(None) };
         if id == self.boolean || id == self.list || id == self.word { return Ok(None) }
@@ -488,7 +493,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     }
 
     /// The type of a choice, and what each constructor hands over.
-    fn choice(&mut self, ty: Local) -> Result<Option<(Local, Vec<(Local, Vec<Local>, Vec<Ty>)>)>> {
+    fn choice(&mut self, ty: Local) -> Result<Option<(Local, Vec<Way>)>> {
         let Some((id, ls, params, ctors)) = self.choices(ty)? else { return Ok(None) };
         let ty = self.t.put(N::Global(id, ls))?;
         let ty = self.t.apply(ty, &params)?;

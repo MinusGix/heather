@@ -1,0 +1,904 @@
+// The same instructions as in `Act`, but each part takes apart what the one before it computed. So
+// after a few instructions the registers are written out: one that nothing wrote is the very word it
+// was, and reading it does not run those instructions again. `Mirrors::run` says that this is `Act`.
+// This file is ours.
+import std::num;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::ChipResult::{ ChipResult };
+import x86::Init::Basic;
+import x86::Insn::General::Arithmetic;
+import x86::Insn::General::BitOps;
+import x86::Insn::General::FlagChange;
+import x86::Insn::General::Shift;
+import x86::Insn::ReadWrite;
+import x86::State::Control;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::LoadStore;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import std::core::loop::{ chain, flip };
+import x86::Thread::Act;
+import x86::Thread::Next;
+
+// A view with its parts side by side. It is not a record, so a `match` on it computes it.
+inductive State {
+    MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15: Bits(64), flags: Flags, rip: Linear, mem: Bytewise, kept: Kept)
+}
+
+inductive Result<α> {
+    MkResult(value: α, state: State, needs: List<Need>)
+}
+
+namespace State {
+    fn of(v: View) → State { MkState(v.gpr.rax, v.gpr.rcx, v.gpr.rdx, v.gpr.rbx, v.gpr.rsp, v.gpr.rbp, v.gpr.rsi, v.gpr.rdi, v.gpr.r8, v.gpr.r9, v.gpr.r10, v.gpr.r11, v.gpr.r12, v.gpr.r13, v.gpr.r14, v.gpr.r15, v.flags, v.rip, v.mem, v.kept) }
+
+    fn view(s: State) → View {
+        match s {
+            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => MkView(MkGprs(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15'), flags', rip', mem', kept')
+        }
+    }
+
+    theorem view_of(v: View): view(of(v)) == v { Refl() }
+}
+
+namespace Result {
+    fn after<α>(ns: List<Need>, r: Result<α>) → Result<α> {
+        match ns {
+            Nil => r,
+            Cons(n, ns) => match r {
+                MkResult(a, s, ms) => MkResult(a, s, append(Cons(n, ns), ms))
+            }
+        }
+    }
+
+    fn then<α, β>(r: Result<α>, f: α → State → Result<β>) → Result<β> {
+        match r {
+            MkResult(a, s, ns) => after(ns, f(a, s))
+        }
+    }
+
+    // The same outcome of a view.
+    fn plain<α>(r: Result<α>) → Outcome<α> {
+        match r {
+            MkResult(a, s, ns) => Outcome(value = a, view = State::view(s), needs = ns)
+        }
+    }
+
+    theorem plain_after<α>(ns: List<Need>, r: Result<α>): plain(after(ns, r)) == Outcome(value = (plain(r)).value, view = (plain(r)).view, needs = append(ns, (plain(r)).needs)) {
+        match r {
+            MkResult(a, s, ms) => match ns {
+                Nil => Refl(),
+                Cons(n, ns) => Refl()
+            }
+        }
+    }
+}
+
+fn Eager(α: Sort) → Sort { State → Result<α> }
+
+namespace Eager {
+    fn pure<α>(a: α) → Eager(α) { |s| MkResult(a, s, Nil) }
+
+    fn bind<α, β>(x: Eager(α), f: α → Eager(β)) → Eager(β) { |s| Result::then(x(s), f) }
+
+    fn need(n: Need) → Eager(Unit) { |s| MkResult((), s, [n]) }
+
+    fn never<α>(a: α) → Eager(α) { |s| MkResult(a, s, [Need::never]) }
+
+    fn flags → Eager(Flags) {
+        |s| match s {
+            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => MkResult(flags', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil)
+        }
+    }
+
+    fn setFlags(f: Flags → Flags) → Eager(Unit) {
+        |s| match s {
+            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', f(flags'), rip', mem', kept'), Nil)
+        }
+    }
+
+    fn rip → Eager(Linear) {
+        |s| match s {
+            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => MkResult(rip', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil)
+        }
+    }
+
+    fn jump(la: Linear) → Eager(Unit) {
+        |s| match s {
+            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', la, mem', kept'), [Need::lands(la)])
+        }
+    }
+
+    fn gpr(g: Gpr) → Eager(Bits(64)) {
+        |s| match s {
+            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => match g {
+                rax => MkResult(rax', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rcx => MkResult(rcx', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rdx => MkResult(rdx', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rbx => MkResult(rbx', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rsp => MkResult(rsp', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rbp => MkResult(rbp', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rsi => MkResult(rsi', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rdi => MkResult(rdi', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r8 => MkResult(r8', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r9 => MkResult(r9', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r10 => MkResult(r10', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r11 => MkResult(r11', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r12 => MkResult(r12', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r13 => MkResult(r13', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r14 => MkResult(r14', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r15 => MkResult(r15', MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                _ => MkResult(bv(0, 64), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), [Need::never])
+            }
+        }
+    }
+
+    fn setGpr(g: Gpr, x: Bits(64)) → Eager(Unit) {
+        |s| match s {
+            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => match g {
+                rax => MkResult((), MkState(x, rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rcx => MkResult((), MkState(rax', x, rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rdx => MkResult((), MkState(rax', rcx', x, rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rbx => MkResult((), MkState(rax', rcx', rdx', x, rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rsp => MkResult((), MkState(rax', rcx', rdx', rbx', x, rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rbp => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', x, rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rsi => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', x, rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                rdi => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', x, r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r8 => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', x, r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r9 => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', x, r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r10 => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', x, r11', r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r11 => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', x, r12', r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r12 => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', x, r13', r14', r15', flags', rip', mem', kept'), Nil),
+                r13 => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', x, r14', r15', flags', rip', mem', kept'), Nil),
+                r14 => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', x, r15', flags', rip', mem', kept'), Nil),
+                r15 => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', x, flags', rip', mem', kept'), Nil),
+                _ => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), [Need::never])
+            }
+        }
+    }
+
+    fn load(sz: Size, la: Linear) → Eager(Bits(Size::bits(sz))) {
+        |s| match s {
+            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => MkResult(Bytewise::word(mem', Size::bits(sz), Size::bytes(sz), la), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept'), [Need::reads(la, Size::bytes(sz))])
+        }
+    }
+
+    fn store(sz: Size, la: Linear, x: Bits(Size::bits(sz))) → Eager(Unit) {
+        |s| match s {
+            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => MkResult((), MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', Bytewise::write(mem', Size::bytes(sz), la, x), kept'), [Need::writes(la, Size::bytes(sz))])
+        }
+    }
+
+    fn origin(o: AddrOrigin) → Eager(Bits(64)) {
+        match o {
+            rip => rip,
+            regs(None, None) => pure(bv(0, 64)),
+            regs(Some(b), None) => gpr(b),
+            regs(None, Some(i)) => bind(gpr(i.reg), |x| pure(Act::scaled(x, i.scale))),
+            regs(Some(b), Some(i)) => bind(gpr(b), |x| bind(gpr(i.reg), |y| pure(x + Act::scaled(y, i.scale))))
+        }
+    }
+
+    // The offset, for a 64-bit address.
+    fn offset(a: Address) → Eager(Bits(64)) {
+        match a.addressSize {
+            b64 => bind(origin(a.origin), |x| pure(Act::moved(x, a.disp))),
+            _ => never(bv(0, 64))
+        }
+    }
+
+    fn addressOf(flat: Bool, a: Address) → Eager(Linear) { if flat { offset(a) } else { never(bv(0, 64)) } }
+
+    fn address(a: Address) → Eager(Linear) { addressOf(Act::flat(a.seg), a) }
+
+    fn readGpr(sz: Size, g: Gpr) → Eager(Bits(Size::bits(sz))) { bind(gpr(g), |x| pure(Act::low(sz, x))) }
+
+    // A 32-bit result clears the upper half; a narrower one keeps the other bits.
+    // Only the narrow sizes mention the old value. A chain of updates would otherwise double each time.
+    fn writeGpr(sz: Size, g: Gpr, x: Bits(Size::bits(sz))) → Eager(Unit) {
+        match sz generalizing (x) {
+            b64 => bind(gpr(g), |_| setGpr(g, x)),
+            b32 => bind(gpr(g), |_| setGpr(g, Bits::zext(64, x))),
+            _ => bind(gpr(g), |old| setGpr(g, Bits::splice(old, 0, x)))
+        }
+    }
+
+    fn readReg({ sz: Size }, r: Reg(sz)) → Eager(Bits(Size::bits(sz))) {
+        match r {
+            low(sz', g) => readGpr(sz', g),
+            high(h) => bind(gpr(HighByte::gpr(h)), |x| pure(Bits::slice(x, 8, 8)))
+        }
+    }
+
+    fn writeReg({ sz: Size }, r: Reg(sz), x: Bits(Size::bits(sz))) → Eager(Unit) {
+        match r generalizing (x) {
+            low(sz', g) => writeGpr(sz', g, x),
+            high(h) => bind(gpr(HighByte::gpr(h)), |old| setGpr(HighByte::gpr(h), Bits::splice(old, 8, x)))
+        }
+    }
+
+    fn readMem(sz: Size, a: Address) → Eager(Bits(Size::bits(sz))) { bind(address(a), load(sz)) }
+
+    fn writeMem(sz: Size, a: Address, x: Bits(Size::bits(sz))) → Eager(Unit) { bind(address(a), |la| store(sz, la, x)) }
+
+    fn readRegMem({ sz: Size }, x: RegMem(sz)) → Eager(Bits(Size::bits(sz))) {
+        match x {
+            reg(r) => readReg(r),
+            mem(a) => readMem(sz, a)
+        }
+    }
+
+    fn readRegImm({ sz: Size }, x: RegImm(sz)) → Eager(Bits(Size::bits(sz))) {
+        match x {
+            reg(r) => readReg(r),
+            imm(v) => pure(v)
+        }
+    }
+
+    fn readRegMemImm({ sz: Size }, x: RegMemImm(sz)) → Eager(Bits(Size::bits(sz))) {
+        match x {
+            reg(r) => readReg(r),
+            mem(a) => readMem(sz, a),
+            imm(v) => pure(v)
+        }
+    }
+
+    fn readRight({ sz: Size }, x: TwoOperands(sz)) → Eager(Bits(Size::bits(sz))) {
+        match x {
+            reg(_, s) => readRegMemImm(s),
+            mem(_, s) => readRegImm(s)
+        }
+    }
+
+    fn writeRegMem({ sz: Size }, x: RegMem(sz), v: Bits(Size::bits(sz))) → Eager(Unit) {
+        match x {
+            reg(r) => writeReg(r, v),
+            mem(a) => writeMem(sz, a, v)
+        }
+    }
+
+    // Read an operand, write `f` of it back, and return the old value. An operand in memory must be
+    // readable and writable.
+    fn update({ sz: Size }, x: RegMem(sz), f: Bits(Size::bits(sz)) → Bits(Size::bits(sz))) → Eager(Bits(Size::bits(sz))) {
+        match x {
+            reg(r) => bind(readReg(r), |old| bind(writeReg(r, f(old)), |_| pure(old))),
+            mem(a) => bind(address(a), |la| bind(load(sz, la), |old| bind(store(sz, la, f(old)), |_| pure(old))))
+        }
+    }
+
+    fn effect(own: Flags, c: FlagChange, e: FlagEffect) → Eager(Unit) { setFlags(Act::effected(own, c, e)) }
+
+    // ## Instructions
+    fn move(i: Move) → Eager(Unit) {
+        match i {
+            mov(_, p) => bind(readRight(p), writeRegMem(TwoOperands::left(p))),
+            extend(sign, size, dst, _, src) => bind(readRegMem(src), |x| writeGpr(Size16Up::size(size), dst, Sign::extend(Size16Up::bits(size), x, sign))),
+            cwd(size) => bind(readGpr(Size16Up::size(size), Gpr::rax), |x| writeGpr(Size16Up::size(size), Gpr::rdx, Bits::sshiftRight(x, Size16Up::bits(size)))),
+            lea(size, dst, src) => bind(offset(src), |x| writeGpr(Size16Up::size(size), dst, Act::low(Size16Up::size(size), x))),
+            // The source is read even if the condition fails.
+            cmovcc(cond, size, inPlace(dst), src) => bind(flags, |f| bind(readGpr(Size16Up::size(size), dst), |old| bind(readRegMem(src), |new| writeGpr(Size16Up::size(size), dst, if Cond::holds(f, cond) { new } else { old })))),
+            nop => pure(()),
+            _ => never(())
+        }
+    }
+
+    fn source({ sz: Size }, x: RmwOperands(sz)) → Eager(Bits(Size::bits(sz))) {
+        match x {
+            reg(_, s) => readRegMemImm(s),
+            mem(unlocked, _, s) => readRegImm(s),
+            mem(locked, _, _) => never(bv(0, Size::bits(sz)))
+        }
+    }
+
+    fn unlocked({ sz: Size }, x: RmwDest(sz)) → Eager(RegMem(sz)) {
+        match x {
+            reg(r) => pure(RegMem::reg(r)),
+            mem(unlocked, a) => pure(RegMem::mem(a)),
+            mem(locked, a) => never(RegMem::mem(a))
+        }
+    }
+
+    // The low half of a signed product.
+    fn lowProduct(u: Undefined, size: Size, dst: Gpr, a, b: Bits(Size::bits(size)), e: FlagEffect) → Eager(Unit) {
+        let product = Sign::product(Sign::signed, a, b);
+        bind(effect(u.flags, Arithmetic::productFlags(ChipResult::imul, a, b, Sign::overflows(Sign::signed, Size::bits(size), product)), e), |_| writeGpr(size, dst, Bits::slice(product, 0, Size::bits(size))))
+    }
+
+    fn arithmetic(u: Undefined, i: Arithmetic) → Eager(Unit) {
+        match i {
+            alu(op, _, inPlace(p), e) => bind(source(p), |b| bind(update(Act::target(p), |a| AluOp::apply(a, b, op)), |a| effect(u.flags, AluOp::flags(a, b, AluOp::apply(a, b, op), op), e))),
+            withCarry(op, _, inPlace(p)) => bind(flags, |f| bind(source(p), |b| bind(update(Act::target(p), |a| CarryOp::apply(f.cf, a, b, op)), |a| setFlags(|f'| CarryOp::flags(a, b, CarryOp::apply(f.cf, a, b, op), f', op))))),
+            unary(op, _, inPlace(d), e) => bind(unlocked(d), |d| bind(update(d, |a| UnaryOp::apply(a, op)), |a| effect(u.flags, FlagChange::exact(|f| UnaryOp::flags(a, UnaryOp::apply(a, op), f, op)), e))),
+            not(_, inPlace(d)) => bind(unlocked(d), |d| bind(update(d, |a| BitVec::complement(a)), |_| pure(()))),
+            cmp(_, p) => bind(readRegMem(TwoOperands::left(p)), |a| bind(readRight(p), |b| setFlags(Scalar::compareFlags(a, b)))),
+            test(_, left, right) => bind(readRegMem(left), |a| bind(readRegImm(right), |b| setFlags(Act::changed(u.flags, Arithmetic::logicFlags(a & b))))),
+            mul(sign, size, src, e) => bind(readGpr(size, Gpr::rax), |a| bind(readRegMem(src), |b| {
+                let product = Sign::product(sign, a, b);
+                bind(writeGpr(size, Gpr::rax, Bits::slice(product, 0, Size::bits(size))), |_| bind(writeReg(Arithmetic::upperHalf(size), Bits::slice(product, Size::bits(size), Size::bits(size))), |_| effect(u.flags, Arithmetic::productFlags(Sign::pick(ChipResult::mul, ChipResult::imul, sign), a, b, Sign::overflows(sign, Size::bits(size), product)), e)))
+            })),
+            imul(size, inPlace(dst), src, e) => bind(readGpr(Size16Up::size(size), dst), |a| bind(readRegMem(src), |b| lowProduct(u, Size16Up::size(size), dst, a, b, e))),
+            imulImm(size, dst, src, factor, e) => bind(readRegMem(src), |a| lowProduct(u, Size16Up::size(size), dst, a, factor, e)),
+            div(sign, size, src, e) => bind(readReg(Arithmetic::upperHalf(size)), |high| bind(readGpr(size, Gpr::rax), |low| bind(readRegMem(src), |b| {
+                let a = BitVec::append(high, low);
+                let dividend = Sign::magnitude(sign, (2 * Size::bits(size)) + 1, a);
+                let divisor = Sign::magnitude(sign, (2 * Size::bits(size)) + 1, b);
+                let quotient = Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend / divisor);
+                let remainder = Scalar::negateIf(Sign::negative(a, sign), dividend % divisor);
+                bind(need(Need::holds(! (beq(Bits::toNat(b), 0) || Sign::overflows(sign, Size::bits(size), quotient)))), |_| bind(writeGpr(size, Gpr::rax, Bits::zext(Size::bits(size), quotient)), |_| bind(writeReg(Arithmetic::upperHalf(size), Bits::zext(Size::bits(size), remainder)), |_| effect(u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(Size::bits(size) + Size::bits(size), b)]), e))))
+            }))),
+            _ => never(())
+        }
+    }
+
+    fn count(c: ShiftCount) → Eager(Bits(8)) {
+        match c {
+            cl => readGpr(Size::b8, Gpr::rcx),
+            imm(k) => pure(k)
+        }
+    }
+
+    // A shift by zero keeps the flags. After a longer shift some flags are undefined.
+    fn shift(u: Undefined, i: Shift) → Eager(Unit) {
+        match i {
+            shift(op, size, inPlace(d), c, e) => bind(count(c), |c'| {
+                let k = Bits::field(c', 0, Scalar::countBits(size));
+                bind(update(d, |a| ShiftOp::apply(a, k, op)), |a| if beq(k, 0) { pure(()) } else {
+                    let x = ShiftOp::apply(a, k, op);
+                    effect(u.flags, ShiftOp::flags(a, x, k, ShiftOp::carry(a, x, k, op), ShiftCount::isDirect(c, Ndd::inPlace(d)), Act::loose(u, Size::bits(size), k, op), op), e)
+                })
+            }),
+            shiftx(plain, size, dst, src, c) => bind(gpr(c), |c| bind(readRegMem(src), |x| writeGpr(Size32Up::size(size), dst, ShiftOp::apply(x, Bits::field(c, 0, Scalar::countBits(Size32Up::size(size))), PlainShift::op(plain))))),
+            rorx(size, dst, src, c) => bind(readRegMem(src), |x| writeGpr(Size32Up::size(size), dst, ShiftOp::apply(x, Bits::toNat(c), ShiftOp::ror))),
+            _ => never(())
+        }
+    }
+
+    fn bitOps(u: Undefined, i: BitOps) → Eager(Unit) {
+        match i {
+            // BSF and BSR. The other flags are undefined. A scan of zero keeps the destination, except
+            // that a 32-bit one may clear its upper half.
+            scan(start, size, dst, src) => bind(readRegMem(src), |x| bind(readGpr(Size16Up::size(size), dst), |old| {
+                let empty = beq(Bits::toNat(x), 0);
+                bind(if empty { if u.free && beq(Size16Up::size(size), Size::b32) { writeGpr(Size16Up::size(size), dst, old) } else { pure(()) } } else { writeGpr(Size16Up::size(size), dst, Bits::ofNat(Size::bits(Size16Up::size(size)), Half::firstSet(x, start))) }, |_| setFlags(|f| u.flags with { zf = empty, df = f.df }))
+            })),
+            countZeros(start, size, dst, src, e) => bind(readRegMem(src), |x| bind(writeGpr(Size16Up::size(size), dst, Bits::ofNat(Size::bits(Size16Up::size(size)), Half::zeros(x, start))), |_| effect(u.flags, FlagChange::leaving(|f: Flags| f with { cf = beq(Bits::toNat(x), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]), e))),
+            popcnt(size, dst, src, e) => bind(readRegMem(src), |x| bind(writeGpr(Size16Up::size(size), dst, Bits::ofNat(Size::bits(Size16Up::size(size)), List::length(Bits::onePositions(x)))), |_| effect(u.flags, FlagChange::exact(Flags::only(Flag::zf, beq(Bits::toNat(x), 0))), e))),
+            setcc(cond, dst) => bind(flags, |f| writeRegMem(dst, Bits::ofBool(8, Cond::holds(f, cond)))),
+            _ => never(())
+        }
+    }
+
+    fn moveStack(delta: Bits(64)) → Eager(Unit) { bind(gpr(Gpr::rsp), |sp| setGpr(Gpr::rsp, sp + delta)) }
+
+    // The same, in its shortest form. RET n drops n more bytes.
+    fn dropStack(delta: Bits(64)) → Eager(Unit) { bind(gpr(Gpr::rsp), |sp| setGpr(Gpr::rsp, Act::moved(sp, delta))) }
+
+    fn push(sz: Size, x: Bits(Size::bits(sz))) → Eager(Unit) {
+        let bytes = BitVec::neg(Bits::ofNat(64, Size::bytes(sz)));
+        bind(gpr(Gpr::rsp), |sp| bind(store(sz, sp + bytes, x), |_| setGpr(Gpr::rsp, sp + bytes)))
+    }
+
+    fn pop(sz: Size) → Eager(Bits(Size::bits(sz))) { bind(gpr(Gpr::rsp), |sp| bind(load(sz, sp), |x| bind(setGpr(Gpr::rsp, sp + Bits::ofNat(64, Size::bytes(sz))), |_| pure(x)))) }
+
+    fn stack(i: StackInstr) → Eager(Unit) {
+        match i {
+            push(size, src) => bind(readRegMemImm(src), push(Size16Up::size(size))),
+            pop(size, reg(r)) => bind(pop(Size16Up::size(size)), writeReg(r)),
+            _ => never(())
+        }
+    }
+
+    // Jumps to a 64-bit address.
+    fn branch(i: Branch) → Eager(Unit) {
+        match i {
+            jcc(cond, b64, by) => bind(flags, |f| if Cond::holds(f, cond) { bind(rip, |pc| jump(pc + by)) } else { pure(()) }),
+            jmp(b64, by) => bind(rip, |pc| jump(pc + by)),
+            jmpIndirect(_, b64, to) => bind(readRegMem(to), jump),
+            call(b64, by) => bind(rip, |pc| bind(push(Size::b64, pc), |_| jump(pc + by))),
+            callIndirect(_, b64, to) => bind(readRegMem(to), |to| bind(rip, |pc| bind(push(Size::b64, pc), |_| jump(to)))),
+            ret(b64, extra) => bind(pop(Size::b64), |to| bind(jump(to), |_| dropStack(Bits::zext(64, extra)))),
+            _ => never(())
+        }
+    }
+
+    // What the instruction does once the instruction pointer has moved past it.
+    fn run(u: Undefined, i: Instr) → Eager(Unit) {
+        match i {
+            move(i) => move(i),
+            stack(i) => stack(i),
+            arithmetic(i) => arithmetic(u, i),
+            shift(i) => shift(u, i),
+            bitOps(i) => bitOps(u, i),
+            branch(i) => branch(i),
+            _ => never(())
+        }
+    }
+
+    fn next(u: Undefined, i: Instr, n: Nat) → Eager(Unit) {
+        |s| match s {
+            MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', kept') => run(u, i)(MkState(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip' + bv(n, 64), mem', kept'))
+        }
+    }
+}
+
+// `x` says of a view that is written out what `y` says of it.
+record Mirrors(α: Sort, x: Eager(α), y: Act(α)) {
+    at: (s: State) → Result::plain(x(s)) == y(State::view(s))
+}
+
+namespace Mirrors {
+    theorem pure({ α: Sort }, a: α): Mirrors(_, Eager::pure(a), Act::pure(a)) { Mirrors(at = |_| Refl()) }
+
+    theorem never({ α: Sort }, a: α): Mirrors(_, Eager::never(a), Act::never(a)) { Mirrors(at = |_| Refl()) }
+
+    theorem need(n: Need): Mirrors(_, Eager::need(n), Act::need(n)) { Mirrors(at = |_| Refl()) }
+
+    theorem bind({ α, β: Sort }, { x: Eager(α) }, { x': Act(α) }, { f: α → Eager(β) }, { f': α → Act(β) }, h: Mirrors(_, x, x'), k: (a: α) → Mirrors(_, f(a), f'(a))): Mirrors(_, Eager::bind(x, f), Act::bind(x', f')) {
+        let go = |o: Outcome<α>| {
+            let b = f'(o.value, o.view);
+            Outcome(value = b.value, view = b.view, needs = append(o.needs, b.needs))
+        };
+        have rest: (r: Result<α>) → Result::plain(Result::then(r, |a, s| f(a)(s))) == go(Result::plain(r)) = |r| match r {
+            MkResult(a, s, ns) => chain(Result::plain_after(ns, f(a)(s)), map_eq(|b: Outcome<β>| Outcome(value = b.value, view = b.view, needs = append(ns, b.needs)), _, _, (k(a)).at(s)))
+        };
+        Mirrors(at = |s| chain(rest(x(s)), map_eq(go, _, _, h.at(s))))
+    }
+
+    theorem flags: Mirrors(_, Eager::flags, Act::flags) {
+        Mirrors(at = |s| match s {
+            MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Refl()
+        })
+    }
+
+    theorem setFlags(f: Flags → Flags): Mirrors(_, Eager::setFlags(f), Act::setFlags(f)) {
+        Mirrors(at = |s| match s {
+            MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Refl()
+        })
+    }
+
+    theorem effect(own: Flags, c: FlagChange, e: FlagEffect): Mirrors(_, Eager::effect(own, c, e), Act::effect(own, c, e)) { setFlags(Act::effected(own, c, e)) }
+
+    theorem rip: Mirrors(_, Eager::rip, Act::rip) {
+        Mirrors(at = |s| match s {
+            MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Refl()
+        })
+    }
+
+    theorem jump(la: Linear): Mirrors(_, Eager::jump(la), Act::jump(la)) {
+        Mirrors(at = |s| match s {
+            MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Refl()
+        })
+    }
+
+    theorem gpr(g: Gpr): Mirrors(_, Eager::gpr(g), Act::gpr(g)) {
+        Mirrors(at = |s| match s {
+            MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => match g {
+                _ => Refl()
+            }
+        })
+    }
+
+    theorem setGpr(g: Gpr, x: Bits(64)): Mirrors(_, Eager::setGpr(g, x), Act::setGpr(g, x)) {
+        Mirrors(at = |s| match s {
+            MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => match g {
+                _ => Refl()
+            }
+        })
+    }
+
+    theorem load(sz: Size, la: Linear): Mirrors(_, Eager::load(sz, la), Act::load(sz, la)) {
+        Mirrors(at = |s| match s {
+            MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Refl()
+        })
+    }
+
+    theorem store(sz: Size, la: Linear, x: Bits(Size::bits(sz))): Mirrors(_, Eager::store(sz, la, x), Act::store(sz, la, x)) {
+        Mirrors(at = |s| match s {
+            MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => Refl()
+        })
+    }
+
+    theorem origin(o: AddrOrigin): Mirrors(_, Eager::origin(o), Act::origin(o)) {
+        match o {
+            rip => rip,
+            regs(None, None) => pure(bv(0, 64)),
+            regs(Some(b), None) => gpr(b),
+            regs(None, Some(i)) => bind(gpr(i.reg), |x| pure(Act::scaled(x, i.scale))),
+            regs(Some(b), Some(i)) => bind(gpr(b), |x| bind(gpr(i.reg), |y| pure(x + Act::scaled(y, i.scale))))
+        }
+    }
+
+    theorem address(a: Address): Mirrors(_, Eager::address(a), Act::address(a)) {
+        have offset: Mirrors(_, Eager::offset(a), Act::offset(a)) = match a {
+            MkAddress(seg, o, disp, size) => match size {
+                b64 => bind(origin(o), |x| pure(Act::moved(x, disp))),
+                _ => never(bv(0, 64))
+            }
+        };
+        have either: (flat: Bool) → Mirrors(_, Eager::addressOf(flat, a), Act::addressOf(flat, a)) = |flat| match flat {
+            true => offset,
+            false => never(bv(0, 64))
+        };
+        either(Act::flat(a.seg))
+    }
+
+    theorem writeGpr(sz: Size, g: Gpr, x: Bits(Size::bits(sz))): Mirrors(_, Eager::writeGpr(sz, g, x), Act::writeGpr(sz, g, x)) {
+        match sz generalizing (x) {
+            b8 => {
+                let value = |old: Bits(64)| Act::merged(Size::b8, old, x);
+                bind(gpr(g), |old| setGpr(g, value(old)))
+            },
+            b16 => {
+                let value = |old: Bits(64)| Act::merged(Size::b16, old, x);
+                bind(gpr(g), |old| setGpr(g, value(old)))
+            },
+            b32 => {
+                let value = |old: Bits(64)| Act::merged(Size::b32, old, x);
+                bind(gpr(g), |old| setGpr(g, value(old)))
+            },
+            b64 => {
+                let value = |old: Bits(64)| Act::merged(Size::b64, old, x);
+                bind(gpr(g), |old| setGpr(g, value(old)))
+            }
+        }
+    }
+
+    theorem readReg({ sz: Size }, r: Reg(sz)): Mirrors(_, Eager::readReg(r), Act::readReg(r)) {
+        match r {
+            low(sz', g) => bind(gpr(g), |x| pure(Act::low(sz', x))),
+            high(h) => bind(gpr(HighByte::gpr(h)), |x| pure(Bits::slice(x, 8, 8)))
+        }
+    }
+
+    theorem writeReg({ sz: Size }, r: Reg(sz), x: Bits(Size::bits(sz))): Mirrors(_, Eager::writeReg(r, x), Act::writeReg(r, x)) {
+        match r generalizing (x) {
+            low(sz', g) => writeGpr(sz', g, x),
+            high(h) => bind(gpr(HighByte::gpr(h)), |old| setGpr(HighByte::gpr(h), Bits::splice(old, 8, x)))
+        }
+    }
+
+    theorem readMem(sz: Size, a: Address): Mirrors(_, Eager::readMem(sz, a), Act::readMem(sz, a)) { bind(address(a), load(sz)) }
+
+    theorem readRegImm({ sz: Size }, x: RegImm(sz)): Mirrors(_, Eager::readRegImm(x), Act::readRegImm(x)) {
+        match x {
+            reg(r) => readReg(r),
+            imm(k) => pure(k)
+        }
+    }
+
+    theorem readRegMemImm({ sz: Size }, x: RegMemImm(sz)): Mirrors(_, Eager::readRegMemImm(x), Act::readRegMemImm(x)) {
+        match x {
+            reg(r) => readReg(r),
+            mem(a) => readMem(sz, a),
+            imm(k) => pure(k)
+        }
+    }
+
+    theorem source({ sz: Size }, x: RmwOperands(sz)): Mirrors(_, Eager::source(x), Act::source(x)) {
+        match x {
+            reg(_, s) => readRegMemImm(s),
+            mem(unlocked, _, s) => readRegImm(s),
+            mem(locked, _, _) => never(bv(0, Size::bits(sz)))
+        }
+    }
+
+    theorem unlocked({ sz: Size }, x: RmwDest(sz)): Mirrors(_, Eager::unlocked(x), Act::unlocked(x)) {
+        match x {
+            reg(r) => pure(α := RegMem(sz), RegMem::reg(r)),
+            mem(unlocked, a) => pure(α := RegMem(sz), RegMem::mem(a)),
+            mem(locked, a) => never(α := RegMem(sz), RegMem::mem(a))
+        }
+    }
+
+    theorem update({ sz: Size }, x: RegMem(sz), f: Bits(Size::bits(sz)) → Bits(Size::bits(sz))): Mirrors(_, Eager::update(x, f), Act::update(x, f)) {
+        match x {
+            reg(r) => bind(readReg(r), |old| bind(writeReg(r, f(old)), |_| pure(old))),
+            mem(a) => bind(address(a), |la| bind(load(sz, la), |old| bind(store(sz, la, f(old)), |_| pure(old))))
+        }
+    }
+
+    theorem count(c: ShiftCount): Mirrors(_, Eager::count(c), Act::count(c)) {
+        match c {
+            cl => bind(gpr(Gpr::rcx), |x| pure(Bits::zext(8, x))),
+            imm(k) => pure(k)
+        }
+    }
+
+    theorem offset(a: Address): Mirrors(_, Eager::offset(a), Act::offset(a)) {
+        match a {
+            MkAddress(seg, o, disp, size) => match size {
+                b64 => bind(origin(o), |x| pure(Act::moved(x, disp))),
+                _ => never(bv(0, 64))
+            }
+        }
+    }
+
+    theorem readGpr(sz: Size, g: Gpr): Mirrors(_, Eager::readGpr(sz, g), Act::readGpr(sz, g)) { bind(gpr(g), |x| pure(Act::low(sz, x))) }
+
+    theorem writeMem(sz: Size, a: Address, x: Bits(Size::bits(sz))): Mirrors(_, Eager::writeMem(sz, a, x), Act::writeMem(sz, a, x)) { bind(address(a), |la| store(sz, la, x)) }
+
+    theorem readRegMem({ sz: Size }, x: RegMem(sz)): Mirrors(_, Eager::readRegMem(x), Act::readRegMem(x)) {
+        match x {
+            reg(r) => readReg(r),
+            mem(a) => readMem(sz, a)
+        }
+    }
+
+    theorem readRight({ sz: Size }, x: TwoOperands(sz)): Mirrors(_, Eager::readRight(x), Act::readRight(x)) {
+        match x {
+            reg(_, s) => readRegMemImm(s),
+            mem(_, s) => readRegImm(s)
+        }
+    }
+
+    theorem writeRegMem({ sz: Size }, x: RegMem(sz), k: Bits(Size::bits(sz))): Mirrors(_, Eager::writeRegMem(x, k), Act::writeRegMem(x, k)) {
+        match x {
+            reg(r) => writeReg(r, k),
+            mem(a) => writeMem(sz, a, k)
+        }
+    }
+
+    theorem move(i: Move): Mirrors(_, Eager::move(i), Act::move(i)) {
+        match i {
+            mov(_, p) => bind(readRight(p), writeRegMem(TwoOperands::left(p))),
+            extend(sign, size, dst, from, src) => bind(readRegMem(src), |x| writeGpr(Size16Up::size(size), dst, Sign::extend(Size16Up::bits(size), x, sign))),
+            cwd(size) => bind(readGpr(Size16Up::size(size), Gpr::rax), |x| writeGpr(Size16Up::size(size), Gpr::rdx, Bits::sshiftRight(x, Size16Up::bits(size)))),
+            lea(size, dst, src) => bind(offset(src), |x| writeGpr(Size16Up::size(size), dst, Act::low(Size16Up::size(size), x))),
+            cmovcc(cond, size, d, src) => match d {
+                inPlace(dst) => {
+                    let sz = Size16Up::size(size);
+                    bind(flags, |f| bind(readGpr(sz, dst), |old| bind(readRegMem(src), |new| writeGpr(sz, dst, if Cond::holds(f, cond) { new } else { old }))))
+                },
+                _ => never(())
+            },
+            nop => pure(()),
+            _ => never(())
+        }
+    }
+
+    theorem lowProduct(u: Undefined, sz: Size, dst: Gpr, a, b: Bits(Size::bits(sz)), e: FlagEffect): Mirrors(_, Eager::lowProduct(u, sz, dst, a, b, e), Act::lowProduct(u, sz, dst, a, b, e)) {
+        let product = Sign::product(Sign::signed, a, b);
+        let c = Arithmetic::productFlags(ChipResult::imul, a, b, Sign::overflows(Sign::signed, Size::bits(sz), product));
+        bind(effect(u.flags, c, e), |_| writeGpr(sz, dst, Bits::slice(product, 0, Size::bits(sz))))
+    }
+
+    theorem mul(u: Undefined, sign: Sign, sz: Size, src: RegMem(sz), e: FlagEffect): Mirrors(_, Eager::arithmetic(u, Arithmetic::mul(sign, sz, src, e)), Act::arithmetic(u, Arithmetic::mul(sign, sz, src, e))) {
+        let both = bind(readGpr(sz, Gpr::rax), |a| bind(readRegMem(src), |b| {
+            let product = Sign::product(sign, a, b);
+            bind(writeGpr(sz, Gpr::rax, Bits::slice(product, 0, Size::bits(sz))), |_| bind(writeReg(Arithmetic::upperHalf(sz), Bits::slice(product, Size::bits(sz), Size::bits(sz))), |_| effect(u.flags, Arithmetic::productFlags(Sign::pick(ChipResult::mul, ChipResult::imul, sign), a, b, Sign::overflows(sign, Size::bits(sz), product)), e)))
+        }));
+        both
+    }
+
+    theorem div(u: Undefined, sign: Sign, sz: Size, src: RegMem(sz), e: FlagEffect): Mirrors(_, Eager::arithmetic(u, Arithmetic::div(sign, sz, src, e)), Act::arithmetic(u, Arithmetic::div(sign, sz, src, e))) {
+        let both = bind(readReg(Arithmetic::upperHalf(sz)), |high| bind(readGpr(sz, Gpr::rax), |low| bind(readRegMem(src), |b| {
+            let a = BitVec::append(high, low);
+            let dividend = Sign::magnitude(sign, (2 * Size::bits(sz)) + 1, a);
+            let divisor = Sign::magnitude(sign, (2 * Size::bits(sz)) + 1, b);
+            let quotient = Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend / divisor);
+            let remainder = Scalar::negateIf(Sign::negative(a, sign), dividend % divisor);
+            bind(need(Need::holds(! (beq(Bits::toNat(b), 0) || Sign::overflows(sign, Size::bits(sz), quotient)))), |_| bind(writeGpr(sz, Gpr::rax, Bits::zext(Size::bits(sz), quotient)), |_| bind(writeReg(Arithmetic::upperHalf(sz), Bits::zext(Size::bits(sz), remainder)), |_| effect(u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(Size::bits(sz) + Size::bits(sz), b)]), e))))
+        })));
+        both
+    }
+
+    theorem arithmetic(u: Undefined, i: Arithmetic): Mirrors(_, Eager::arithmetic(u, i), Act::arithmetic(u, i)) {
+        match i {
+            alu(op, sz, d, e) => match d {
+                inPlace(p) => {
+                    let both = bind(source(p), |b| bind(update(Act::target(p), |a| AluOp::apply(a, b, op)), |a| effect(u.flags, AluOp::flags(a, b, AluOp::apply(a, b, op), op), e)));
+                    both
+                },
+                _ => never(())
+            },
+            withCarry(op, sz, d) => match d {
+                inPlace(p) => {
+                    let both = bind(flags, |f| bind(source(p), |b| bind(update(Act::target(p), |a| CarryOp::apply(f.cf, a, b, op)), |a| setFlags(|f'| CarryOp::flags(a, b, CarryOp::apply(f.cf, a, b, op), f', op)))));
+                    both
+                },
+                _ => never(())
+            },
+            unary(op, sz, d, e) => match d {
+                inPlace(d) => {
+                    let change = |a: Bits(Size::bits(sz))| FlagChange::exact(|f| UnaryOp::flags(a, UnaryOp::apply(a, op), f, op));
+                    let both = bind(unlocked(d), |d| bind(update(d, |a| UnaryOp::apply(a, op)), |a| effect(u.flags, change(a), e)));
+                    both
+                },
+                _ => never(())
+            },
+            not(sz, d) => match d {
+                inPlace(d) => {
+                    let flip: Bits(Size::bits(sz)) → Bits(Size::bits(sz)) = |a| BitVec::complement(a);
+                    let both = bind(unlocked(d), |d| bind(update(d, flip), |_| pure(())));
+                    both
+                },
+                _ => never(())
+            },
+            cmp(sz, p) => {
+                let both = bind(readRegMem(TwoOperands::left(p)), |a| bind(readRight(p), |b| setFlags(Scalar::compareFlags(a, b))));
+                both
+            },
+            test(sz, left, right) => {
+                let both = bind(readRegMem(left), |a| bind(readRegImm(right), |b| setFlags(Act::changed(u.flags, Arithmetic::logicFlags(a & b)))));
+                both
+            },
+            mul(sign, sz, src, e) => mul(u, sign, sz, src, e),
+            imul(size, d, src, e) => match d {
+                inPlace(dst) => {
+                    let sz = Size16Up::size(size);
+                    let both = bind(readGpr(sz, dst), |a| bind(readRegMem(src), |b| lowProduct(u, sz, dst, a, b, e)));
+                    both
+                },
+                _ => never(())
+            },
+            imulImm(size, dst, src, k, e) => {
+                let both = bind(readRegMem(src), |a| lowProduct(u, Size16Up::size(size), dst, a, k, e));
+                both
+            },
+            div(sign, sz, src, e) => div(u, sign, sz, src, e),
+            _ => never(())
+        }
+    }
+
+    theorem shift(u: Undefined, i: Shift): Mirrors(_, Eager::shift(u, i), Act::shift(u, i)) {
+        match i {
+            shift(op, sz, d, c, e) => match d {
+                inPlace(d) => {
+                    have ends: (k: Nat, a: Bits(Size::bits(sz)), none: Bool) → Mirrors(_, if none { Eager::pure(()) } else { Eager::effect(u.flags, ShiftOp::flags(a, ShiftOp::apply(a, k, op), k, ShiftOp::carry(a, ShiftOp::apply(a, k, op), k, op), ShiftCount::isDirect(c, Ndd::inPlace(d)), Act::loose(u, Size::bits(sz), k, op), op), e) }, if none { Act::pure(()) } else { Act::effect(u.flags, ShiftOp::flags(a, ShiftOp::apply(a, k, op), k, ShiftOp::carry(a, ShiftOp::apply(a, k, op), k, op), ShiftCount::isDirect(c, Ndd::inPlace(d)), Act::loose(u, Size::bits(sz), k, op), op), e) }) = |k, a, none| match none {
+                        true => pure(()),
+                        false => effect(u.flags, _, e)
+                    };
+                    let both = bind(count(c), |c'| bind(update(d, |a| ShiftOp::apply(a, Bits::field(c', 0, Scalar::countBits(sz)), op)), |a| ends(Bits::field(c', 0, Scalar::countBits(sz)), a, beq(Bits::field(c', 0, Scalar::countBits(sz)), 0))));
+                    both
+                },
+                _ => never(())
+            },
+            shiftx(plain, size, dst, src, c) => {
+                let sz = Size32Up::size(size);
+                let value = |c: Bits(64), x: Bits(Size::bits(sz))| ShiftOp::apply(x, Bits::field(c, 0, Scalar::countBits(sz)), PlainShift::op(plain));
+                let both = bind(gpr(c), |c| bind(readRegMem(src), |x| writeGpr(sz, dst, value(c, x))));
+                both
+            },
+            rorx(size, dst, src, c) => {
+                let sz = Size32Up::size(size);
+                let value = |x: Bits(Size::bits(sz))| ShiftOp::apply(x, Bits::toNat(c), ShiftOp::ror);
+                let both = bind(readRegMem(src), |x| writeGpr(sz, dst, value(x)));
+                both
+            },
+            _ => never(())
+        }
+    }
+
+    theorem scan_write(u: Undefined, sz: Size, dst: Gpr, old, new: Bits(Size::bits(sz)), empty: Bool): Mirrors(_, if empty { if u.free && beq(sz, Size::b32) { Eager::writeGpr(sz, dst, old) } else { Eager::pure(()) } } else { Eager::writeGpr(sz, dst, new) }, if empty { if u.free && beq(sz, Size::b32) { Act::writeGpr(sz, dst, old) } else { Act::pure(()) } } else { Act::writeGpr(sz, dst, new) }) {
+        have either: (c: Bool) → Mirrors(_, if c { Eager::writeGpr(sz, dst, old) } else { Eager::pure(()) }, if c { Act::writeGpr(sz, dst, old) } else { Act::pure(()) }) = |c| match c {
+            true => writeGpr(sz, dst, old),
+            false => pure(())
+        };
+        match empty {
+            true => either(u.free && beq(sz, Size::b32)),
+            false => writeGpr(sz, dst, new)
+        }
+    }
+
+    theorem bitOps(u: Undefined, i: BitOps): Mirrors(_, Eager::bitOps(u, i), Act::bitOps(u, i)) {
+        match i {
+            scan(start, size, dst, src) => {
+                let sz = Size16Up::size(size);
+                let zero = |x: Bits(Size::bits(sz))| beq(Bits::toNat(x), 0);
+                let both = bind(readRegMem(src), |x| bind(readGpr(sz, dst), |old| bind(scan_write(u, sz, dst, old, Bits::ofNat(Size::bits(sz), Half::firstSet(x, start)), zero(x)), |_| setFlags(|f| u.flags with { zf = zero(x), df = f.df }))));
+                both
+            },
+            countZeros(start, size, dst, src, e) => {
+                let sz = Size16Up::size(size);
+                let value = |x: Bits(Size::bits(sz))| Bits::ofNat(Size::bits(sz), Half::zeros(x, start));
+                let both = bind(readRegMem(src), |x| bind(writeGpr(sz, dst, value(x)), |_| effect(u.flags, FlagChange::leaving(|f: Flags| f with { cf = beq(Bits::toNat(x), 0), zf = beq(Half::zeros(x, start), 0) }, [Flag::pf, Flag::af, Flag::sf, Flag::of], Half::pick(ChipResult::tzcnt, ChipResult::lzcnt, start), _, [x]), e)));
+                both
+            },
+            popcnt(size, dst, src, e) => {
+                let sz = Size16Up::size(size);
+                let value = |x: Bits(Size::bits(sz))| Bits::ofNat(Size::bits(sz), List::length(Bits::onePositions(x)));
+                let both = bind(readRegMem(src), |x| bind(writeGpr(sz, dst, value(x)), |_| effect(u.flags, FlagChange::exact(Flags::only(Flag::zf, beq(Bits::toNat(x), 0))), e)));
+                both
+            },
+            setcc(cond, dst) => {
+                let both = bind(flags, |f| writeRegMem(dst, Bits::ofBool(8, Cond::holds(f, cond))));
+                both
+            },
+            _ => never(())
+        }
+    }
+
+    theorem push(sz: Size, x: Bits(Size::bits(sz))): Mirrors(_, Eager::push(sz, x), Act::push(sz, x)) {
+        let to = |sp: Bits(64)| sp + BitVec::neg(Bits::ofNat(64, Size::bytes(sz)));
+        let both = bind(gpr(Gpr::rsp), |sp| bind(store(sz, to(sp), x), |_| setGpr(Gpr::rsp, to(sp))));
+        both
+    }
+
+    theorem pop(sz: Size): Mirrors(_, Eager::pop(sz), Act::pop(sz)) { bind(gpr(Gpr::rsp), |sp| bind(load(sz, sp), |x| bind(setGpr(Gpr::rsp, sp + Bits::ofNat(64, Size::bytes(sz))), |_| pure(x)))) }
+
+    theorem stack(i: StackInstr): Mirrors(_, Eager::stack(i), Act::stack(i)) {
+        match i {
+            push(size, src) => {
+                let both = bind(readRegMemImm(src), push(Size16Up::size(size)));
+                both
+            },
+            pop(size, d) => match d {
+                reg(r) => {
+                    let both = bind(pop(Size16Up::size(size)), writeReg(r));
+                    both
+                },
+                mem(a) => never(())
+            },
+            _ => never(())
+        }
+    }
+
+    theorem dropStack(delta: Bits(64)): Mirrors(_, Eager::dropStack(delta), Act::dropStack(delta)) { bind(gpr(Gpr::rsp), |sp| setGpr(Gpr::rsp, Act::moved(sp, delta))) }
+
+    theorem branch(i: Branch): Mirrors(_, Eager::branch(i), Act::branch(i)) {
+        match i {
+            jcc(cond, b64, by') => {
+                have either: (c: Bool) → Mirrors(_, if c { Eager::bind(Eager::rip, |pc| Eager::jump(pc + by')) } else { Eager::pure(()) }, if c { Act::bind(Act::rip, |pc| Act::jump(pc + by')) } else { Act::pure(()) }) = |c| match c {
+                    true => {
+                        let both = bind(rip, |pc| jump(pc + by'));
+                        both
+                    },
+                    false => pure(())
+                };
+                let both = bind(flags, |f| either(Cond::holds(f, cond)));
+                both
+            },
+            jmp(b64, by') => {
+                let both = bind(rip, |pc| jump(pc + by'));
+                both
+            },
+            jmpIndirect(_, b64, to) => {
+                let both = bind(readRegMem(to), |to| jump(to));
+                both
+            },
+            call(b64, by') => {
+                let both = bind(rip, |pc| bind(push(Size::b64, pc), |_| jump(pc + by')));
+                both
+            },
+            callIndirect(_, b64, to) => {
+                let both = bind(readRegMem(to), |to| bind(rip, |pc| bind(push(Size::b64, pc), |_| jump(to))));
+                both
+            },
+            ret(b64, extra) => {
+                let both = bind(pop(Size::b64), |to| bind(jump(to), |_| dropStack(Bits::zext(64, extra))));
+                both
+            },
+            _ => never(())
+        }
+    }
+
+    theorem run(u: Undefined, i: Instr): Mirrors(_, Eager::run(u, i), Act::run(u, i)) {
+        match i {
+            move(i) => move(i),
+            stack(i) => stack(i),
+            arithmetic(i) => arithmetic(u, i),
+            shift(i) => shift(u, i),
+            bitOps(i) => bitOps(u, i),
+            branch(i) => branch(i),
+            _ => never(())
+        }
+    }
+
+    theorem next(u: Undefined, i: Instr, n: Nat): Mirrors(_, Eager::next(u, i, n), Act::next(u, i, n)) {
+        Mirrors(at = |s| match s {
+            MkState(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, kept) => (run(u, i)).at(_)
+        })
+    }
+}

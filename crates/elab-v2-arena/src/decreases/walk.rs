@@ -295,7 +295,7 @@ impl Walk<'_> {
                 let t = abstract_all(&t, &raise(&lower(&call, len - j)?)?)?;
                 Ok(k::Fuel::new(GAS).sub(&t, &kv(j - at))?)
             };
-            for j in at..len { scope[j].1 = change(&scope[j].1, j)? }
+            for (j, s) in scope.iter_mut().enumerate().skip(at) { s.1 = change(&s.1, j)? }
             (ty, proof) = (change(&ty, len)?, change(&proof, len)?);
             scope.insert(at, (Given::Value(value), result));
         }
@@ -317,7 +317,7 @@ impl Walk<'_> {
         if !inside(t) { return Ok(None) }
         let (head, args) = t.spine();
         if args.len() == self.n + 1 && matches!(**head, Var(_)) && inside(head)
-            && !within(t, 0, depth) && !args[..self.n].iter().any(|a| inside(a))
+            && !within(t, 0, depth) && !args[..self.n].iter().any(&inside)
         {
             return Ok(Some(k::Fuel::new(GAS).replace(t, &vec![Zero.expr(); depth], 0, 0)?));
         }

@@ -229,8 +229,27 @@ It needs GCC 14.2.0, and refuses output it doesn't recognise.
 
 The previous toolchain had a proved optimizing compiler. It's archived under the tag
 `legacy-final-2026-12` and doesn't run on K1. The
-[plan to rebuild it](native/rattle-x86-model-design.md) would leave one named
-assumption about the hardware: that the processor behaves as the model says.
+[plan to rebuild it](native/compiler-design.md) replaces the hand-written instruction
+meanings with [Rattle's model of the processor](native/rattle-x86-port.md).
+
+### Proofs about machine code in `lib/x86/Thread`
+
+These are for the compiler that's being built. `heather build` doesn't use them yet.
+They prove what given bytes do on Rattle's full model, in every run that meets the
+assumptions. They use no axioms. They rest on:
+
+- **The processor behaves as the model says.** Real ones agreed in
+  [12,257 cases](native/rattle-x86-port.md#checking-it-against-real-processors), and 29 more are
+  undecided. Those are single instructions. Page tables, store buffers and interrupts, which these
+  proofs also rely on, were not compared with a processor.
+- **The program starts as the proof says**: its bytes, its registers and its memory are in
+  place (`Shows`).
+- **The system leaves the thread undisturbed** (`Undisturbed`). Nobody else writes its memory
+  or page tables while it runs, and the kernel brings it back as it was after each interrupt.
+
+The last two are hypotheses in the theorem, so you can read them there. The last one isn't quite true of
+Linux, which may change page tables while a thread runs, and nobody has proved that any
+run meets all of them. [In detail](native/compiler-design.md#11-the-machine-underneath).
 
 ## What Heather doesn't promise
 

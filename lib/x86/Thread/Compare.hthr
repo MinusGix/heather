@@ -1,0 +1,50 @@
+// Facts about words that programs need: what a condition says after CMP, and a few identities. This
+// file is ours.
+import std::core::bool::{ impossible_ft };
+import std::core::loop::{ chain, flip };
+import std::data::bitvec;
+import std::num;
+import std::tactic;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::State::Control;
+import x86::Std::BitVec;
+import x86::Syntax::General;
+import x86::Thread::Machine::Lists::{ self_nat };
+
+namespace Compare {
+    theorem same_zero(n: Nat): beq(bv(0, n), bv(0, n)) == true { self_nat(Bits::toNat(bv(0, n))) }
+
+    // JE and JNE, in the words that a path through a program asks with.
+    theorem equal({ n: Nat }, a, b: Bits(n), h: beq(a - b, bv(0, n)) == true): a == b { chain(flip(BitVec::sub_add_cancel(a, b)), chain(map_eq(|x: Bits(n)| x + b, _, _, BitVec::toNat_inj(a - b, bv(0, n), same_sound(_, _, h))), BitVec::zero_add(b))) }
+
+    theorem unequal({ n: Nat }, a, b: Bits(n), h: beq(a - b, bv(0, n)) == false, e: a == b): Empty {
+        have none: a - b == bv(0, n) = chain(map_eq(|x: Bits(n)| a - x, _, _, flip(e)), chain(BitVec::sub_eq_add_neg(a, a), BitVec::add_neg(a)));
+        impossible_ft(chain(flip(h), eq_subst_r(|x: Bits(n)| beq(x, bv(0, n)) == true, flip(none), same_zero(n))))
+    }
+
+    // JB and JAE: the carry says which is smaller, without signs.
+    theorem below64(a, b: Bits(64)): Bits::msb(((BitVec::complement(a)) & b) | (((BitVec::complement(a)) | b) & (a - b))) == blt(Bits::toNat(a), Bits::toNat(b)) { by bv_decide }
+
+    theorem below32(a, b: Bits(32)): Bits::msb(((BitVec::complement(a)) & b) | (((BitVec::complement(a)) | b) & (a - b))) == blt(Bits::toNat(a), Bits::toNat(b)) { by bv_decide }
+
+    theorem below8(a, b: Bits(8)): Bits::msb(((BitVec::complement(a)) & b) | (((BitVec::complement(a)) | b) & (a - b))) == blt(Bits::toNat(a), Bits::toNat(b)) { by bv_decide }
+}
+
+namespace Bits {
+    // XOR of a register with itself.
+    theorem cleared(x: Bits(64)): zext(64, zext(32, x) ^ zext(32, x)) == bv(0, 64) { by bv_decide }
+
+    // What was put in the low part of a register is read back from there.
+    theorem low8(old: Bits(64), x: Bits(8)): zext(8, splice(old, 0, x)) == x { by bv_decide }
+
+    theorem low16(old: Bits(64), x: Bits(16)): zext(16, splice(old, 0, x)) == x { by bv_decide }
+
+    theorem low32(x: Bits(32)): zext(32, zext(64, x)) == x { by bv_decide }
+
+    // Moving a word up by three places multiplies it by 8.
+    theorem times8(x: Bits(64)): (x << 3) == bv(8, 64) * x { by bv_decide }
+
+    theorem only_lane(x: Bits(8)): lane(x, 8, 0) == x { by bv_decide }
+}

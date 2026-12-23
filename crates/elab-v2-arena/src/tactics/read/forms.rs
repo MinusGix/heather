@@ -33,6 +33,8 @@ enum Kind {
 pub(super) enum Reason { Is(Fun), Small(usize, Ty, Fun), By(Local, Rc<Vec<Reason>>) }
 
 pub(super) type Found = Vec<Option<Src>>;
+/// The parameters of a rule, the reasons for them, and where its places are.
+type Filled = (Vec<Local>, Vec<Reason>, HashMap<usize, (usize, Ty)>);
 
 /// A number, the word that holds it, and why.
 pub(super) struct Number { pub m: Local, pub x: Local, pub width: Width, pub at: usize, pub why: Reason }
@@ -201,7 +203,7 @@ impl Reader<'_, '_, '_> {
     // Use.
 
     /// Read what a rule needs, and give each of its parameters.
-    fn fill(&mut self, rule: &Rule, found: Found, line: &mut Line) -> Result<(Vec<Local>, Vec<Reason>, HashMap<usize, (usize, Ty)>)> {
+    fn fill(&mut self, rule: &Rule, found: Found, line: &mut Line) -> Result<Filled> {
         let count = rule.binders.len();
         let mut found = found;
         // Tests on numbers don't say how wide the words should be.
@@ -338,9 +340,8 @@ impl Reader<'_, '_, '_> {
         for _ in 0..8 {
             let (N::Global(id, _), args) = self.t.el.a.head_args(x) else { break };
             if id == self.to_nat { return self.width(args[0]) }
-            if let Some(rules) = self.rules.get(&id) {
-                if rules.iter().any(|r| matches!(r.does, Does::Holds { .. })) { return Ok(Some(Width::W64)) }
-            }
+            if let Some(rules) = self.rules.get(&id)
+                && rules.iter().any(|r| matches!(r.does, Does::Holds { .. })) { return Ok(Some(Width::W64)) }
             let Some(&Some(body)) = self.t.el.module.definitions.get(id as usize) else { break };
             let ls = vec![0; self.t.el.module.arity(id).into()];
             let ls = self.t.el.a.levels.list(ls)?;

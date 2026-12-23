@@ -1,0 +1,347 @@
+// An instruction that starts again, after a page fault that already saved its new flags, still ends
+// as it would have. This file is ours.
+import std::core::bool::{ impossible_ft };
+import std::core::loop::{ chain, flip };
+import x86::Insn::General::Shift;
+import std::num;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Base::Table;
+import x86::Config::ChipResult::{ ChipResult };
+import x86::Init::Basic;
+import x86::Insn::General::Arithmetic;
+import x86::Insn::General::BitOps;
+import x86::Insn::General::FlagChange;
+import x86::Insn::General::Shift;
+import x86::Insn::ReadWrite;
+import x86::State::Control;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Option;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::LoadStore;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import x86::Thread::Act;
+
+// The outcome, but for the flags.
+fn Outcome::withFlags<α>(o: Outcome<α>, f: Flags) → Outcome<α> { Outcome(value = o.value, view = o.view with { flags = f }, needs = o.needs) }
+
+// `x` neither reads the flags nor changes them.
+fn Blind<α>(x: Act(α)) → Sort { (v: View, f: Flags) → x(v with { flags = f }) == Outcome::withFlags(x(v), f) }
+
+// From a view that already has the new flags, `x` has the same outcome.
+fn Again(x: Undefined → Act(Unit)) → Sort { (u, u': Undefined, v: View) → x(u', v with { flags = (x(u, v)).view.flags }) == x(u', v) }
+
+namespace Blind {
+    theorem pure({ α: Sort }, a: α): Blind<_>(Act::pure(a)) { |_, _| Refl() }
+
+    theorem never({ α: Sort }, a: α): Blind<_>(Act::never(a)) { |_, _| Refl() }
+
+    theorem bind({ α, β: Sort }, x: Act(α), y: α → Act(β), h: Blind<_>(x), g: (a: α) → Blind<_>(y(a))): Blind<_>(Act::bind(x, y)) {
+        let after = |o: Outcome<α>| {
+            let b = y(o.value, o.view);
+            Outcome(value = b.value, view = b.view, needs = append(o.needs, b.needs))
+        };
+        |v, f| chain(map_eq(after, _, _, h(v, f)), map_eq(|b: Outcome<β>| Outcome(value = b.value, view = b.view, needs = append((x(v)).needs, b.needs)), _, _, g((x(v)).value, (x(v)).view, f)))
+    }
+
+    theorem gpr(g: Gpr): Blind<_>(Act::gpr(g)) {
+        |v, f| match g {
+            _ => Refl()
+        }
+    }
+
+    theorem setGpr(g: Gpr, x: Bits(64)): Blind<_>(Act::setGpr(g, x)) {
+        |v, f| match g {
+            _ => Refl()
+        }
+    }
+
+    theorem rip: Blind<_>(Act::rip) { |_, _| Refl() }
+
+    theorem load(sz: Size, la: Linear): Blind<_>(Act::load(sz, la)) { |_, _| Refl() }
+
+    theorem store(sz: Size, la: Linear, x: Bits(Size::bits(sz))): Blind<_>(Act::store(sz, la, x)) { |_, _| Refl() }
+
+    theorem origin(o: AddrOrigin): Blind<_>(Act::origin(o)) {
+        match o {
+            rip => rip,
+            regs(None, None) => pure(bv(0, 64)),
+            regs(Some(b), None) => gpr(b),
+            regs(None, Some(i)) => bind(Act::gpr(i.reg), |x| Act::pure(Act::scaled(x, i.scale)), gpr(i.reg), |x| pure(Act::scaled(x, i.scale))),
+            regs(Some(b), Some(i)) => bind(Act::gpr(b), |x| Act::bind(Act::gpr(i.reg), |y| Act::pure(x + Act::scaled(y, i.scale))), gpr(b), |x| bind(Act::gpr(i.reg), |y| Act::pure(x + Act::scaled(y, i.scale)), gpr(i.reg), |y| pure(x + Act::scaled(y, i.scale))))
+        }
+    }
+
+    theorem address(a: Address): Blind<_>(Act::address(a)) {
+        have offset: Blind<_>(Act::offset(a)) = match a {
+            MkAddress(seg, o, disp, size) => match size {
+                b64 => bind(Act::origin(o), |x| Act::pure(Act::moved(x, disp)), origin(o), |x| pure(Act::moved(x, disp))),
+                _ => never(bv(0, 64))
+            }
+        };
+        have either: (flat: Bool) → Blind<_>(Act::addressOf(flat, a)) = |flat| match flat {
+            true => offset,
+            false => never(bv(0, 64))
+        };
+        either(Act::flat(a.seg))
+    }
+
+    theorem readReg({ sz: Size }, r: Reg(sz)): Blind<_>(Act::readReg(r)) {
+        match r {
+            low(sz', g) => bind(Act::gpr(g), |x| Act::pure(Act::low(sz', x)), gpr(g), |x| pure(Act::low(sz', x))),
+            high(h) => bind(Act::gpr(HighByte::gpr(h)), |x| Act::pure(Bits::slice(x, 8, 8)), gpr(HighByte::gpr(h)), |x| pure(Bits::slice(x, 8, 8)))
+        }
+    }
+
+    theorem writeReg({ sz: Size }, r: Reg(sz), x: Bits(Size::bits(sz))): Blind<_>(Act::writeReg(r, x)) {
+        match r generalizing (x) {
+            low(sz', g) => {
+                let value = |old: Bits(64)| Act::merged(sz', old, x);
+                bind(Act::gpr(g), |old| Act::setGpr(g, value(old)), gpr(g), |old| setGpr(g, value(old)))
+            },
+            high(h) => bind(Act::gpr(HighByte::gpr(h)), |old| Act::setGpr(HighByte::gpr(h), Bits::splice(old, 8, x)), gpr(HighByte::gpr(h)), |old| setGpr(HighByte::gpr(h), Bits::splice(old, 8, x)))
+        }
+    }
+
+    theorem readMem(sz: Size, a: Address): Blind<_>(Act::readMem(sz, a)) { bind(Act::address(a), Act::load(sz), address(a), load(sz)) }
+
+    theorem readRegImm({ sz: Size }, x: RegImm(sz)): Blind<_>(Act::readRegImm(x)) {
+        match x {
+            reg(r) => readReg(r),
+            imm(k) => pure(k)
+        }
+    }
+
+    theorem readRegMemImm({ sz: Size }, x: RegMemImm(sz)): Blind<_>(Act::readRegMemImm(x)) {
+        match x {
+            reg(r) => readReg(r),
+            mem(a) => readMem(sz, a),
+            imm(k) => pure(k)
+        }
+    }
+
+    theorem source({ sz: Size }, x: RmwOperands(sz)): Blind<_>(Act::source(x)) {
+        match x {
+            reg(_, s) => readRegMemImm(s),
+            mem(unlocked, _, s) => readRegImm(s),
+            mem(locked, _, _) => never(bv(0, Size::bits(sz)))
+        }
+    }
+
+    theorem unlocked({ sz: Size }, x: RmwDest(sz)): Blind<_>(Act::unlocked(x)) {
+        match x {
+            reg(r) => pure(RegMem::reg(r)),
+            mem(unlocked, a) => pure(RegMem::mem(a)),
+            mem(locked, a) => never(RegMem::mem(a))
+        }
+    }
+
+    theorem update({ sz: Size }, x: RegMem(sz), f: Bits(Size::bits(sz)) → Bits(Size::bits(sz))): Blind<_>(Act::update(x, f)) {
+        match x {
+            reg(r) => bind(Act::readReg(r), |old| Act::bind(Act::writeReg(r, f(old)), |_| Act::pure(old)), readReg(r), |old| bind(Act::writeReg(r, f(old)), |_| Act::pure(old), writeReg(r, f(old)), |_| pure(old))),
+            mem(a) => bind(Act::address(a), |la| Act::bind(Act::load(sz, la), |old| Act::bind(Act::store(sz, la, f(old)), |_| Act::pure(old))), address(a), |la| bind(Act::load(sz, la), |old| Act::bind(Act::store(sz, la, f(old)), |_| Act::pure(old)), load(sz, la), |old| bind(Act::store(sz, la, f(old)), |_| Act::pure(old), store(sz, la, f(old)), |_| pure(old))))
+        }
+    }
+
+    theorem count(c: ShiftCount): Blind<_>(Act::count(c)) {
+        match c {
+            cl => bind(Act::gpr(Gpr::rcx), |x| Act::pure(Bits::zext(8, x)), gpr(Gpr::rcx), |x| pure(Bits::zext(8, x))),
+            imm(k) => pure(k)
+        }
+    }
+}
+
+namespace Again {
+    // The second change of flags makes up for the first.
+    fn Overrides(g: Undefined → Flags → Flags) → Sort { (u, u': Undefined, f: Flags) → g(u', g(u, f)) == g(u', f) }
+
+    theorem setFlags(g: Undefined → Flags → Flags, h: Overrides(g)): Again(|u| Act::setFlags(g(u))) { |u, u', v| map_eq(|f: Flags| Outcome(value = (), view = v with { flags = f }, needs = Nil), _, _, h(u, u', v.flags)) }
+
+    theorem pure: Again(|_| Act::pure(())) {
+        |u, u', v| match v {
+            MkView(gpr, flags, rip, mem, kept) => Refl()
+        }
+    }
+
+    theorem bind({ α: Sort }, x: Act(α), y: α → Undefined → Act(Unit), h: Blind<_>(x), g: (a: α) → Again(y(a))): Again(|u| Act::bind(x, |a| y(a, u))) {
+        |u, u', v| {
+            let f = (y((x(v)).value, u, (x(v)).view)).view.flags;
+            let after = |o: Outcome<α>| {
+                let b = y(o.value, u', o.view);
+                Outcome(value = b.value, view = b.view, needs = append(o.needs, b.needs))
+            };
+            chain(map_eq(after, _, _, h(v, f)), map_eq(|b: Outcome<Unit>| Outcome(value = b.value, view = b.view, needs = append((x(v)).needs, b.needs)), _, _, g((x(v)).value, u, u', (x(v)).view)))
+        }
+    }
+
+    theorem effect(c: Undefined → FlagChange, e: FlagEffect, h: Overrides(|u| Act::changed(u.flags, c(u)))): Again(|u| Act::effect(u.flags, c(u), e)) {
+        match e {
+            set => setFlags(|u| Act::changed(u.flags, c(u)), h),
+            keep => setFlags(|u, f| f, |_, _, _| Refl())
+        }
+    }
+
+    theorem alu_flags({ n: Nat }, a, b, x: Bits(n), op: AluOp): Overrides(|u| Act::changed(u.flags, AluOp::flags(a, b, x, op))) {
+        |u, u', f| match op {
+            _ => Refl()
+        }
+    }
+
+    theorem unary_flags({ n: Nat }, a, x: Bits(n), op: UnaryOp): Overrides(|u| Act::changed(u.flags, FlagChange::exact(|f| UnaryOp::flags(a, x, f, op)))) {
+        |u, u', f| match op {
+            _ => Refl()
+        }
+    }
+
+    theorem rotate_flags({ n: Nat }, r: ChipResult, a, x: Bits(n), k: Nat, carry: Bool): Overrides(|u| Act::changed(u.flags, Shift::rotateFlags(r, a, x, k, carry))) {
+        let set = Shift::movedFlags(a, x, carry);
+        let change = |one: Bool| if one { FlagChange::exact(set) } else { FlagChange::leaving(set, [Flag::of], r, _, [a, x, Bits::ofNat(n, k)]) };
+        have either: (one: Bool) → Overrides(|u| Act::changed(u.flags, change(one))) = |one| match one {
+            true => |_, _, _| Refl(),
+            false => |_, _, _| Refl()
+        };
+        either(beq(k, 1))
+    }
+
+    // Which flags are undefined may differ between the two runs.
+    theorem shift_flags({ n: Nat }, r: ChipResult, a, x: Bits(n), k: Nat, carry: Bool, freeCarry, freeOverflow: Undefined → Bool): Overrides(|u| Act::changed(u.flags, Shift::shiftFlags(r, a, x, k, carry, freeCarry(u), freeOverflow(u)))) {
+        let change = |c, o: Bool| {
+            let cf: List<Flag> = if c { [Flag::cf] } else { Nil };
+            let of: List<Flag> = if o { [Flag::of] } else { Nil };
+            |own: Flags, f: Flags| Act::undefined(own, Cons(Flag::af, append(cf, of)), Scalar::resultFlags(x, Shift::movedFlags(a, x, carry, f)))
+        };
+        have every: (c, o, c', o': Bool, own, own', f: Flags) → change(c', o')(own', change(c, o)(own, f)) == change(c', o')(own', f) = |c, o, c', o', own, own', f| match c {
+            true => match o {
+                true => match c' {
+                    true => match o' {
+                        true => Refl(),
+                        false => Refl()
+                    },
+                    false => match o' {
+                        true => Refl(),
+                        false => Refl()
+                    }
+                },
+                false => match c' {
+                    true => match o' {
+                        true => Refl(),
+                        false => Refl()
+                    },
+                    false => match o' {
+                        true => Refl(),
+                        false => Refl()
+                    }
+                }
+            },
+            false => match o {
+                true => match c' {
+                    true => match o' {
+                        true => Refl(),
+                        false => Refl()
+                    },
+                    false => match o' {
+                        true => Refl(),
+                        false => Refl()
+                    }
+                },
+                false => match c' {
+                    true => match o' {
+                        true => Refl(),
+                        false => Refl()
+                    },
+                    false => match o' {
+                        true => Refl(),
+                        false => Refl()
+                    }
+                }
+            }
+        };
+        |u, u', f| every(freeCarry(u), freeOverflow(u) && bne(k, 1), freeCarry(u'), freeOverflow(u') && bne(k, 1), u.flags, u'.flags, f)
+    }
+
+    theorem moved_flags({ n: Nat }, a, x: Bits(n), k: Nat, carry, direct: Bool, bits: Nat, op: ShiftOp): Overrides(|u| Act::changed(u.flags, ShiftOp::flags(a, x, k, carry, direct, Act::loose(u, bits, k, op), op))) {
+        match op {
+            rol => rotate_flags(if direct { ChipResult::rolImm } else { ChipResult::rol }, a, x, k, carry),
+            ror => rotate_flags(if direct { ChipResult::rorImm } else { ChipResult::ror }, a, x, k, carry),
+            shl => shift_flags(ChipResult::shl, a, x, k, carry, |u| ble(bits, k) && u.free, |_| true),
+            shr => shift_flags(ChipResult::shr, a, x, k, carry, |u| ble(bits, k) && u.free, |_| true),
+            sar => shift_flags(ChipResult::sar, a, x, k, carry, |_| false, |u| u.free)
+        }
+    }
+}
+
+namespace Instr {
+    // Forms that may save new flags before they fault: a processor may do so if the operand is in
+    // memory.
+    fn savesFlags(i: Instr) → Bool {
+        match i {
+            arithmetic(alu(_, _, inPlace(_), _)) => true,
+            arithmetic(unary(_, _, inPlace(_), _)) => true,
+            shift(shift(_, _, inPlace(_), _, _)) => true,
+            _ => false
+        }
+    }
+}
+
+namespace Again {
+    theorem alu(op: AluOp, sz: Size, p: RmwOperands(sz), e: FlagEffect): Again(|u| Act::arithmetic(u, Arithmetic::alu(op, sz, Ndd::inPlace(p), e))) { bind(Act::source(p), |b, u| Act::bind(Act::update(Act::target(p), |a| AluOp::apply(a, b, op)), |a| Act::effect(u.flags, AluOp::flags(a, b, AluOp::apply(a, b, op), op), e)), Blind::source(p), |b| bind(Act::update(Act::target(p), |a| AluOp::apply(a, b, op)), |a, u| Act::effect(u.flags, AluOp::flags(a, b, AluOp::apply(a, b, op), op), e), Blind::update(Act::target(p), |a| AluOp::apply(a, b, op)), |a| effect(|_| AluOp::flags(a, b, AluOp::apply(a, b, op), op), e, alu_flags(a, b, AluOp::apply(a, b, op), op)))) }
+
+    theorem unary(op: UnaryOp, sz: Size, d: RmwDest(sz), e: FlagEffect): Again(|u| Act::arithmetic(u, Arithmetic::unary(op, sz, Ndd::inPlace(d), e))) {
+        let change = |a: Bits(Size::bits(sz))| FlagChange::exact(|f| UnaryOp::flags(a, UnaryOp::apply(a, op), f, op));
+        bind(Act::unlocked(d), |d, u| Act::bind(Act::update(d, |a| UnaryOp::apply(a, op)), |a| Act::effect(u.flags, change(a), e)), Blind::unlocked(d), |d| bind(Act::update(d, |a| UnaryOp::apply(a, op)), |a, u| Act::effect(u.flags, change(a), e), Blind::update(d, |a| UnaryOp::apply(a, op)), |a| effect(|_| change(a), e, unary_flags(a, UnaryOp::apply(a, op), op))))
+    }
+
+    // The flags of a shift by `k`; none if it is zero.
+    fn shifted(op: ShiftOp, sz: Size, direct: Bool, e: FlagEffect, k: Nat, a: Bits(Size::bits(sz)), none: Bool, u: Undefined) → Act(Unit) {
+        if none { Act::pure(()) } else {
+            let x = ShiftOp::apply(a, k, op);
+            Act::effect(u.flags, ShiftOp::flags(a, x, k, ShiftOp::carry(a, x, k, op), direct, Act::loose(u, Size::bits(sz), k, op), op), e)
+        }
+    }
+
+    theorem shifted_again(op: ShiftOp, sz: Size, direct: Bool, e: FlagEffect, k: Nat, a: Bits(Size::bits(sz)), none: Bool): Again(shifted(op, sz, direct, e, k, a, none)) {
+        match none {
+            true => pure,
+            false => effect(|u| ShiftOp::flags(a, ShiftOp::apply(a, k, op), k, ShiftOp::carry(a, ShiftOp::apply(a, k, op), k, op), direct, Act::loose(u, Size::bits(sz), k, op), op), e, moved_flags(a, ShiftOp::apply(a, k, op), k, ShiftOp::carry(a, ShiftOp::apply(a, k, op), k, op), direct, Size::bits(sz), op))
+        }
+    }
+
+    fn shiftBy(op: ShiftOp, sz: Size, d: RegMem(sz), direct: Bool, e: FlagEffect, k: Nat, u: Undefined) → Act(Unit) { Act::bind(Act::update(d, |a| ShiftOp::apply(a, k, op)), |a| shifted(op, sz, direct, e, k, a, beq(k, 0), u)) }
+
+    theorem shift_by(op: ShiftOp, sz: Size, d: RegMem(sz), direct: Bool, e: FlagEffect, k: Nat): Again(shiftBy(op, sz, d, direct, e, k)) { bind(Act::update(d, |a| ShiftOp::apply(a, k, op)), |a| shifted(op, sz, direct, e, k, a, beq(k, 0)), Blind::update(d, |a| ShiftOp::apply(a, k, op)), |a| shifted_again(op, sz, direct, e, k, a, beq(k, 0))) }
+
+    theorem shift(op: ShiftOp, sz: Size, d: RegMem(sz), c: ShiftCount, e: FlagEffect): Again(|u| Act::shift(u, Shift::shift(op, sz, Ndd::inPlace(d), c, e))) { bind(Act::count(c), |c'| shiftBy(op, sz, d, ShiftCount::isDirect(c, Ndd::inPlace(d)), e, Bits::field(c', 0, Scalar::countBits(sz))), Blind::count(c), |c'| shift_by(op, sz, d, ShiftCount::isDirect(c, Ndd::inPlace(d)), e, Bits::field(c', 0, Scalar::countBits(sz)))) }
+
+    theorem instr(i: Instr, saves: Instr::savesFlags(i) == true): Again(|u| Act::run(u, i)) {
+        match i generalizing (saves) {
+            arithmetic(x) => match x generalizing (saves) {
+                alu(op, sz, d, e) => match d generalizing (saves) {
+                    inPlace(p) => alu(op, sz, p, e),
+                    _ => impossible_ft(saves)
+                },
+                unary(op, sz, d, e) => match d generalizing (saves) {
+                    inPlace(d) => unary(op, sz, d, e),
+                    _ => impossible_ft(saves)
+                },
+                _ => impossible_ft(saves)
+            },
+            shift(x) => match x generalizing (saves) {
+                shift(op, sz, d, c, e) => match d generalizing (saves) {
+                    inPlace(d) => shift(op, sz, d, c, e),
+                    _ => impossible_ft(saves)
+                },
+                _ => impossible_ft(saves)
+            },
+            _ => impossible_ft(saves)
+        }
+    }
+}

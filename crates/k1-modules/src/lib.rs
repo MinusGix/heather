@@ -141,6 +141,9 @@ struct Filter {
     selection: Option<BTreeSet<String>>,
 }
 
+/// The parameters of a function, and what it lends.
+type Flat = (Vec<(s::Mode, String)>, Option<Lends>);
+
 struct Unit<'a> {
     label: String,
     import_spans: Vec<s::Span>,
@@ -151,7 +154,7 @@ struct Unit<'a> {
     // Name, kind and frontend facts (including named/implicit parameters).
     rows: Vec<Row>,
     widths: Vec<usize>,
-    flat: HashMap<usize, (Vec<(s::Mode, String)>, Option<Lends>)>,
+    flat: HashMap<usize, Flat>,
     tokens: Hash,
     derives: Vec<derive_wire::Request>,
 }
@@ -818,7 +821,7 @@ fn build_one(name: &str, project: &Project<'_>, done: &Modules, dir: &Path,
     let mut seen = BTreeSet::new();
     let mut order = Vec::new();
     // Declaration flags record the local tactic installations seen so far.
-    let mut context = b"K1DB/modules10/elab20".to_vec();
+    let mut context = b"K1DB/modules10/elab21".to_vec();
     field(&mut context, name.as_bytes());
     context.extend((unit.imports.len() as u64).to_le_bytes());
     for (dep, filter) in unit.imports.iter().zip(&unit.filters) {

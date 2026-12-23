@@ -733,6 +733,11 @@ struct Elab<'a, 'b> {
     recursive_defaults: &'b [(usize, E)],
     recursive_parent: Option<u32>,
     late: Vec<Late>,
+    // Whether the goal around this place still has to say what is unknown in it.
+    waiting: bool,
+    // The sides of proofs by `Refl()` in such a place, to be matched when
+    // nothing else fills them.
+    guesses: Vec<(E, E)>,
     children: &'b mut Vec<Child>,
     a: &'b mut Arena,
     lets: Vec<(Option<SymId>, usize, E, E)>,
@@ -772,6 +777,8 @@ impl<'a, 'b> Elab<'a, 'b> {
             recursive_defaults: &[],
             recursive_parent: None,
             late: vec![],
+            waiting: false,
+            guesses: vec![],
             lets: vec![],
             pending: vec![],
             inferred: vec![],
@@ -846,7 +853,7 @@ impl<'a> Elab<'a, '_> {
         self.check_at(i, t, d, false)
     }
     fn check_at(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
-        let base = self.late.len();
+        let base = (self.late.len(), self.guesses.len());
         let x = self.check_inner(i, t, d, body).map_err(|e| e.at(self.ast[i].span));
         self.close(base, x, d)
     }
@@ -858,15 +865,31 @@ impl<'a> Elab<'a, '_> {
         let hole = match &self.ast[i].kind {
             X::Hole(None) => self.implicit(t)?,
             X::Lambda(ps, _) if self.awaits_domain(ps, t, d)? => self.a.fresh(self.ctx, t)?,
-            _ if self.a.unsolved(t)? == 0 => return self.check(i, t, d),
+            _ if self.a.unsolved(t)? == 0 => return self.while_waiting(false, |el| el.check(i, t, d)),
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => self.a.fresh(self.ctx, t)?,
-            _ => match self.tried(|el| el.check(i, t, d))? {
+            _ => match self.while_waiting(true, |el| el.tried(|el| el.check(i, t, d)))? {
                 Ok(x) => return Ok(x),
                 Err(e) => return self.postpone(i, t, e),
             },
         };
         self.late.push(Late { source: i, ty: t, hole, depth: self.ctx.len(), failed: None });
         Ok(hole)
+    }
+
+    fn while_waiting<T>(&mut self, waiting: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = std::mem::replace(&mut self.waiting, waiting);
+        let result = f(self);
+        self.waiting = outer;
+        result
+    }
+
+    /// Match the sides noted since `base`, as far as they are still open.
+    fn guess(&mut self, base: usize) -> Result<()> {
+        for (x, y) in self.guesses.split_off(base) {
+            if self.a.unsolved(x)? + self.a.unsolved(y)? != 0
+                && let Err(e) = self.tried(|el| el.a.match_calls(el.module, x, y))? && e.is_resource_error() { return Err(e) }
+        }
+        Ok(())
     }
 
     /// Leave an argument that failed for a second try, since its type wasn't
@@ -894,7 +917,7 @@ impl<'a> Elab<'a, '_> {
         let mark = self.a.mark();
         let (pending, inferred) = (self.pending.clone(), self.inferred.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.late.len(), self.loops.len(), self.choices.len(),
-            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len()];
+            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guesses.len()];
         let result = f(self);
         if result.as_ref().is_err_and(|e| e.is_resource_error()) { return result.map(Ok) }
         if undo(&result) {
@@ -911,6 +934,7 @@ impl<'a> Elab<'a, '_> {
             self.ends.truncate(sizes[9]);
             self.moved.truncate(sizes[10]);
             self.vars.truncate(sizes[11]);
+            self.guesses.truncate(sizes[12]);
             self.a.rollback(mark);
         }
         Ok(result)
@@ -930,15 +954,15 @@ impl<'a> Elab<'a, '_> {
         Ok(false)
     }
 
-    fn close<T>(&mut self, base: usize, result: Result<T>, d: usize) -> Result<T> {
-        if self.late.len() == base { return result }
-        let result = result.and_then(|x| self.settle(base, d).map(|()| x));
-        self.late.truncate(base);
+    fn close<T>(&mut self, (late, guesses): (usize, usize), result: Result<T>, d: usize) -> Result<T> {
+        if self.late.len() == late && (self.waiting || self.guesses.len() == guesses) { return result }
+        let result = result.and_then(|x| self.settle((late, guesses), d).map(|()| x));
+        self.late.truncate(late);
         result
     }
 
     /// Finish the arguments left open since `base`, those with known types first.
-    fn settle(&mut self, base: usize, d: usize) -> Result<()> {
+    fn settle(&mut self, (base, guesses): (usize, usize), d: usize) -> Result<()> {
         while self.late.len() > base {
             // An argument that failed can wait for what the untried ones find.
             // Plain holes are filled by the others, so they come last.
@@ -958,7 +982,13 @@ impl<'a> Elab<'a, '_> {
             let next = best.1;
             let Late { source, ty, hole, depth, failed } = self.late.remove(next);
             let unknown = self.a.unsolved(ty)?;
-            if let Some((e, before)) = failed && unknown >= before { return Err(e) }
+            if let Some((e, before)) = failed && unknown >= before {
+                // All that is left to try is to guess.
+                if self.waiting || self.guesses.len() == guesses { return Err(e) }
+                self.guess(guesses)?;
+                self.late.push(Late { source, ty, hole, depth, failed: Some((e, before)) });
+                continue;
+            }
             ensure(depth == self.ctx.len(), "argument left open under a binder")?;
             if matches!(self.ast[source].kind, X::Hole(_)) {
                 let found = self.a.whnf(self.module, hole, d)?;
@@ -969,17 +999,17 @@ impl<'a> Elab<'a, '_> {
             }
             // The others may still find what is unknown in this type.
             let value = if unknown != 0 && self.late.len() > base {
-                match self.tried(|el| el.check(source, ty, d + 1))? {
+                match self.while_waiting(true, |el| el.tried(|el| el.check(source, ty, d + 1)))? {
                     Ok(value) => value,
                     Err(e) => {
                         self.late.push(Late { source, ty, hole, depth, failed: Some((e, unknown)) });
                         continue
                     }
                 }
-            } else { self.check(source, ty, d + 1)? };
+            } else { self.while_waiting(self.waiting && unknown != 0, |el| el.check(source, ty, d + 1))? };
             self.a.attempt(self.module, hole, value, true).map_err(|e| e.at(self.ast[source].span))?;
         }
-        Ok(())
+        if self.waiting { Ok(()) } else { self.guess(guesses) }
     }
     fn check_inner(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         self.a.tick(d)?;
@@ -1028,6 +1058,10 @@ impl<'a> Elab<'a, '_> {
                 let Id(a, x, y) = self.a.get(goal) else {
                     return Err("expected equality".into());
                 };
+                if self.waiting && self.a.unsolved(x)? + self.a.unsolved(y)? != 0 {
+                    self.guesses.push((x, y));
+                    return self.a.put(Refl(a, x));
+                }
                 if self.module.explaining
                     && self.a.attempt(self.module, x, y, true).is_err_and(|e| e.message == "type mismatch") {
                     return Err(self.unequal(t, x, y, d));
@@ -1036,6 +1070,9 @@ impl<'a> Elab<'a, '_> {
                 if self.a.unsolved(x)? + self.a.unsolved(y)? != 0
                     && let Err(e) = self.tried(|el| el.a.match_calls(el.module, x, y))? && e.is_resource_error() { return Err(e) }
                 // K1 decides endpoint conversion, including transparent global unfolding.
+                // Either end will do. The other may be a long computation, which K1
+                // would then have to compare with itself.
+                let x = self.a.shorter(x, y)?;
                 return self.a.put(Refl(a, x));
             }
             X::Lambda(ps, body) if matches!(self.a.get(t), Pi(..))
@@ -1205,7 +1242,7 @@ impl<'a> Elab<'a, '_> {
         Ok((self.a.put(Id(a, x, y))?, self.a.put(Sort(l))?))
     }
     fn infer(&mut self, i: Index, d: usize) -> Result<(E, E)> {
-        let base = self.late.len();
+        let base = (self.late.len(), self.guesses.len());
         let x = self.infer_open(i, d);
         self.close(base, x, d)
     }

@@ -977,7 +977,8 @@ impl<'a> Printer<'a> {
         let mut name = None;
         if facts {
             let used = arms.iter().any(|&x| self.mentions(x, 0));
-            name = Some(self.bind(used.then(|| "h".into()), E::NAT, used)).filter(|_| used);
+            let h = self.bind(used.then(|| "h".into()), E::NAT, used);
+            name = used.then_some(h);
         }
         let yes = self.term(arms[0], 0, known);
         let no = self.term(arms[1], 0, true);

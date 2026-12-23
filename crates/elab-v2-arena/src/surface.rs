@@ -61,7 +61,7 @@ impl Elab<'_, '_> {
         self.a.attempt(self.module, ty, goal, true)?;
         // The goal has now given the class its arguments, and with them the
         // types of fields written as plain lambdas.
-        self.settle(0, 0)?;
+        self.settle((0, 0), 0)?;
         Ok(term)
     }
 

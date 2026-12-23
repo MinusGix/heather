@@ -140,7 +140,7 @@ fn printed_code_is_checked_code() {
         let code = blocks(&read(doc), &["heather"]);
         assert!(!code.is_empty(), "{doc}");
         for block in code {
-            if examples.iter().any(|e| *e == block) { continue }
+            if examples.contains(&block) { continue }
             fs::write(checkout.0.join("printed.hthr"), &block).unwrap();
             let (ok, output) = checkout.check("printed.hthr");
             assert!(ok, "{doc}: {output}\n{block}");

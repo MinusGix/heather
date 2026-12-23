@@ -644,19 +644,95 @@ the one below:
 **The region view does most of the work.** A function is proved against only what it was lent, and the theorem
 holds inside any larger memory. Two functions on separate regions need no argument about each other.
 
-**The one-thread view is the first thing to build.** Its assumptions have to be stated openly:
+**Built, in `lib/x86/Thread`:** all five views, for every run of the full machine. `memchr`, `memcpy` and `sum` are proved
+from their bytes to the full machine, and so is a function that calls `sum`.
 
-- the pages the program uses are mapped, and stay mapped
-- no other processor or device writes this thread's memory
-- an interrupt returns with everything as it was
+**What the one-thread theorem says.** `one_thread` in [`Theorem`](../../lib/x86/Thread/Theorem.hthr): take any run of the full
+machine in which the thread is undisturbed. If the thread shows a view `v`, and its instructions lead from `v` to
+`Q`, then the run gets to a moment where the thread shows a view in `Q`. No processor that runs it is stuck or
+stopped on the way. So it's about every allowed run, and it says that the run gets there.
+
+**What it assumes:**
+
+- *At the start* ([`Shows`](../../lib/x86/Thread/Shows.hthr)): the thread's bytes are in ordinary cached memory, different bytes
+  in different places, below 2^47, and none in its page tables. It can't write its own code. No other processor has
+  a store waiting for those bytes. The processor is in ordinary 64-bit user mode, with no debugger, alignment
+  checks, shadow stack, indirect-branch tracking, address tags or user interrupts, and isn't in a virtual
+  machine that the model knows of.
+- *During the run* ([`Undisturbed`](../../lib/x86/Thread/Assumptions.hthr)):
+  - No other processor or device writes the thread's memory or its page tables while it runs, except to mark an entry
+    accessed or dirty.
+  - After an interrupt or a page fault the kernel brings the thread back with the same view. It may be on another
+    processor, in other physical memory, with other page tables.
+  - The kernel doesn't interrupt the same instruction forever.
+  - Processors keep running.
+
+**How this fits a real Linux process:**
+
+- *Pages don't have to stay mapped.* We had planned to assume that they do, which is false for ordinary processes. A page fault
+  on an access that the thread is allowed counts as a visit to the kernel, so lazily mapped and swapped pages are covered.
+- *Page tables that another processor changes while the thread runs aren't covered*, and Linux does that when it takes a page
+  away or moves it. [The issue](../../issues/x86-thread-assumptions-on-linux.md) says what would cover it.
+- *Two addresses with the same physical memory aren't covered.* Linux maps every page that was read and never written to one
+  shared page of zeros, so a program that reads two such pages breaks the assumption. So does one that maps a file twice.
+- *Signals, debuggers and shared memory* break the assumptions. So does code that writes code, and a shadow stack, which
+  some distributions turn on.
+- *No run is shown to meet the assumptions.* Nobody has proved that they don't contradict each other.
+
+**What the back end builds on:**
+
+| To | Use |
+| --- | --- |
+| show that bytes are these instructions | `Code::decoded`, which computes ([`Decoded`](../../lib/x86/Thread/Decoded.hthr)) |
+| prove a piece of code without a loop | `Program::run`. It computes from the code what has to be shown: each access is allowed, and the result holds. A conditional jump gives one case for each way, and says how the test came out ([`Program`](../../lib/x86/Thread/Program.hthr)) |
+| prove a loop | `Eventually::loop`, with an invariant for each number of turns left ([`Rules`](../../lib/x86/Thread/Rules.hthr)) |
+| put pieces one after another | `Eventually::then` |
+| call a function that's already proved | `View::calls` and `View::resumes` ([`Calls`](../../lib/x86/Thread/Calls.hthr), and [an example](../../lib/x86/Thread/Programs/Call.hthr)) |
+| say that ranges don't overlap, and read memory after a write | `Range::Apart`, `Bytewise::word_written`, `write_elsewhere` ([`Ranges`](../../lib/x86/Thread/Ranges.hthr)) |
+| use a proof about some memory inside more memory | `Eventually::inside`. What wasn't given for writing stays as it was ([`Inside`](../../lib/x86/Thread/Inside.hthr)) |
+| get to the full machine | `Eventually::on_machine` ([`Machine`](../../lib/x86/Thread/Programs/Machine.hthr)) |
+| know what an instruction can change | `Touches` ([`Touches`](../../lib/x86/Thread/Touches.hthr)) |
+
+**Instructions.** One function, [`Act`](../../lib/x86/Thread/Act.hthr), says what each instruction does to a view, using the model's own
+arithmetic. One theorem says that the full model does the same (`Insn/Run`). It covers the 64-bit integer
+instructions in all four sizes: moves, extensions, LEA, CMOV, the ALU operations, multiply and divide, shifts and
+rotates, bit scans and counts, SETcc, push, pop to a register, jumps, calls and returns.
+
+It doesn't cover: BSWAP, the BT family, ANDN, BEXTR, BZHI, BLSR, PDEP and PEXT, CRC32, MULX, ADCX and ADOX, double shifts,
+rotates through the carry, LEAVE, pop to memory, locked forms, XCHG, FS and GS, 32-bit addresses, the APX forms, string
+instructions, or anything with vectors. If the code generator uses one of these, the proof asks for something false.
+[The issue](../../issues/x86-view-more-instructions.md) says how to add one.
+
+**What an instruction leaves undefined** is chosen anew at each step, so a proof can't use it.
+
+**No special tactic was needed.** `Program::run` computes the steps, and `bv_decide` and `omega` do the words
+and the counting. The proofs of a loop's turn are still 10 to 20 lines each, mostly about indexes. That part should come from the
+compiler.
+
+**Wrong programs.** `memchr` without the right to read its buffer, `memchr` that reads one byte too far, and `memcpy` that
+returns the wrong register: for each, what `Program::run` asks for is
+[proved false](../../lib/x86/Thread/Programs/Wrong.hthr). That says the rule can't be used on them. It doesn't say
+that no proof exists by another way.
+
+**Checking time grows with the length of the code**, for code without jumps:
+
+| Instructions | Elaborator steps, registers only | Kernel time | Steps, every 4th a load | Kernel time |
+| --- | --- | --- | --- | --- |
+| 32 | 0.79 million | 3 ms | 0.80 million | 10 ms |
+| 64 | 1.56 million | 6 ms | 1.59 million | 22 ms |
+| 128 | 3.11 million | 10 ms | 3.21 million | 110 ms |
+
+The steps are exact. The times are from a busy machine, where the last one was 24 ms on another run. Checking that 128
+instructions' bytes decode takes 32,000 steps.
+
+A path is one declaration, and one declaration may take 10 million steps. So about 400 instructions fit in
+a path. Longer code needs a stop in between. The code after an `if` is followed once for each way,
+so several `if`s in a row need stops where they meet.
 
 Threads later mean a weaker assumption and another view, not another machine.
 
 **Encoding.** We use Rattle's own encoder and decoder, and port upstream's proof that they agree. That is
 about 32,000 lines of proof upstream, and it is under way.
-
-**Tactics.** Each view needs one to match: stepping through an instruction, reading memory
-after writes, deciding whether two ranges overlap, and `bv_decide` for the words.
 
 **The operating system.** We want a small model of Unix in pieces, not one model of Linux:
 
@@ -788,7 +864,7 @@ fixed what the parts say to each other, so several can be made strong at the sam
 
 | | Part | Strong when |
 | --- | --- | --- |
-| A | **Machine views** (§11): one thread, regions, every integer instruction we emit, and the tactics | hand-written `memchr` and `memcpy` are short proofs against the full model |
+| A | **Machine views** (§11): one thread, regions, integer instructions, and how code composes. **Built** | hand-written `memchr` and `memcpy` are short proofs against the full model |
 | B | **The language and its reader** (§6, §7): numbers as places, all word sizes, buffers with writes, nested loops, calls, recursion | the library's own list, string and number functions are read, without a proof by hand |
 | C | **The optimizer** (§9): e-graph, rules, facts, loops, the report of missing facts | on the test programs it finds everything that `gcc -O2` does without vectors, and a rule in a user's file works |
 | D | **The way down** (§10, §12): registers, frames, instruction choice, layout, object files, and the processor model back | every program from B compiles, with no failure branch, and choices follow the model |

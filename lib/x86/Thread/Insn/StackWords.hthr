@@ -1,0 +1,11 @@
+// The stack pointer of 64-bit code is a whole register. This file is ours.
+import std::data::bitvec;
+import std::num;
+import std::tactic;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+
+theorem whole_slice(x: Bits(64)): Bits::zext(64, Bits::slice(x, 0, 64)) == x { by bv_decide }
+
+theorem whole_splice(old, x: Bits(64)): Bits::splice(old, 0, Bits::slice(x, 0, 64)) == x { by bv_decide }
