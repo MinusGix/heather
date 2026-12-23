@@ -269,15 +269,14 @@ namespace Native {
     // this many levels deep.
     fn room(c: Compiled, depth: Nat) → Routine → Nat { room_below(c.calls, c.layout.slots, depth) }
 
-    // The routines call each other, but none can call itself. So the room is the same however
-    // deep one looks.
-    fn no_recursion(c: Compiled, parts: List<Part>) → Bool {
-        let n := len(parts);
-        let once := room(c, n);
-        let again := room(c, Succ(n));
+    fn all_leb(parts: List<Part>, a, b: Routine → Nat) → Bool {
         match parts {
             Nil => true,
-            Cons(x, _) with (rest) => and_then(same(again(x.f), once(x.f)), rest)
+            Cons(x, _) with (rest) => and_then(leb(a(x.f), b(x.f)), rest)
         }
     }
+
+    // The same room is enough however deep the calls go. That is so if no routine can call
+    // itself, not even by way of others.
+    fn no_recursion(c: Compiled, parts: List<Part>) → Bool { all_leb(parts, room(c, Succ(len(parts))), room(c, len(parts))) }
 }
