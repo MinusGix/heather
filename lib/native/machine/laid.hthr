@@ -148,6 +148,13 @@ namespace Native {
 }
 
 namespace Native {
+    theorem bool_dec(b: Bool): Or<b = true, b = false> {
+        match b {
+            true => Inl(Refl()),
+            false => Inr(Refl())
+        }
+    }
+
     theorem twice(b: Bool): b = Bool::not(Bool::not(b)) {
         match b {
             true => Refl(),
