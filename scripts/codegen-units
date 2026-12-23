@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What a crate's codegen units hold, by size: scripts/codegen-units [--crate heather_elab] [--top 20].
+"""What a crate's codegen units hold, by size: scripts/codegen-units [--crate heather_elab_v2_arena] [--top 20].
 
 rustc compiles a dev build of a workspace crate as up to 256 codegen units and
 reuses the ones an edit did not touch. Which unit a function lands in is not the
@@ -54,7 +54,7 @@ def owner(symbol):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--crate', default='heather_elab', help='crate name as rustc spells it (default heather_elab)')
+    ap.add_argument('--crate', default='heather_elab_v2_arena', help='crate name as rustc spells it (default heather_elab_v2_arena)')
     ap.add_argument('--top', type=int, default=20, help='units to list (default 20)')
     ap.add_argument('--target-dir', default=os.environ.get('CARGO_TARGET_DIR', 'target'))
     ap.add_argument('--profile', default='debug')
