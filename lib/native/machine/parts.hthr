@@ -1,0 +1,193 @@
+// A program as a list of routines, and which routines each of them calls.
+// docs/native/compiler-design.md, section 10, explains it.
+import std::core;
+import std::core::bool::{ impossible_ft };
+import std::core::loop;
+import std::num::nat;
+import std::data::list::list::{ map, nth_map_some };
+import x86::Std::List;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::native;
+import self::flow;
+import self::laid;
+import self::convention;
+import self::select;
+
+namespace Native {
+    // ## The routines
+    struct Part {
+        f: Routine,
+        code: Native::Code(f.ways, Table::of_list(f.params))
+    }
+
+    fn part({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Part { Part::mk(n.routine, n.code) }
+
+    // The code of `x`, if this is its routine: the same name, and the same types.
+    fn the_code(x: Part, f: Routine) → Option<Native::Code(f.ways, Table::of_list(f.params))> {
+        match same(x.f.name, f.name) {
+            false => None,
+            true => moved(x.f.params, f.params, x.f.ways, f.ways, same_all(same_ty, x.f.params)(f.params), same_all(same_all(same_ty), x.f.ways)(f.ways), x.code)
+        }
+    }
+
+    fn or_later<A>(x, later: Option<A>) → Option<A> {
+        match x {
+            None => later,
+            Some(x) => Some(x)
+        }
+    }
+
+    // The program that the list stands for. If two have the same name and types, the first counts.
+    fn program_of(parts: List<Part>) → Program() {
+        match parts {
+            Nil => λ _ => None,
+            Cons(x, _) with (rest) => λ f => or_later(the_code(x, f), rest(f))
+        }
+    }
+
+    // Which part a routine is, counted from 0. For one that isn't there it is one too far.
+    fn place_of(parts: List<Part>) → Routine → Nat {
+        match parts {
+            Nil => λ _ => 0,
+            Cons(x, _) with (rest) => λ f => match the_code(x, f) {
+                None => Succ(rest(f)),
+                Some(_) => 0
+            }
+        }
+    }
+
+    fn if_there<A>(x: Option<A>, no: A) → A {
+        match x {
+            None => no,
+            Some(x) => x
+        }
+    }
+
+    theorem none_is_some<A>(x: A, h: None::<A> = Some(x)): Empty { impossible_ft(map_eq(λ(o: Option<A>) => match o {
+        None => false,
+        Some(_) => true
+    }, _, _, h)) }
+
+    theorem moved_part(name: Nat, a, b: List<Ty>, u, w: Ways(), p: Option<a = b>, q: Option<u = w>, c: Native::Code(u, Table::of_list(a)), d: Native::Code(w, Table::of_list(b)), h: moved(a, b, u, w, p, q, c) = Some(d)): Part::mk(Routine::mk(name, a, u), c) = Part::mk(Routine::mk(name, b, w), d) {
+        match p generalizing (h) {
+            None => false_elim(none_is_some(_, h)),
+            Some(p) => match q generalizing (h) {
+                None => false_elim(none_is_some(_, h)),
+                Some(q) => J(λ(b: List<Ty>)(p: a = b) => (d: Native::Code(w, Table::of_list(b))) → moved(a, b, u, w, Some(p), Some(q), c) = Some(d) → Part::mk(Routine::mk(name, a, u), c) = Part::mk(Routine::mk(name, b, w), d), J(λ(w: Ways())(q: u = w) => (d: Native::Code(w, Table::of_list(a))) → moved(a, a, u, w, Some(Refl()), Some(q), c) = Some(d) → Part::mk(Routine::mk(name, a, u), c) = Part::mk(Routine::mk(name, a, w), d), λ d h => map_eq(λ(o: Option<Native::Code(u, Table::of_list(a))>) => Part::mk(Routine::mk(name, a, u), if_there(o, c)), _, _, h), q), p)(d, h)
+            }
+        }
+    }
+
+    theorem the_code_is(x: Part, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), h: the_code(x, f) = Some(c)): x = Part::mk(f, c) {
+        match x generalizing (h) {
+            Part::mk(g, code) => match g generalizing (code, h) {
+                Routine::mk(name, a, u) => match f generalizing (c, h) {
+                    Routine::mk(name', b, w) => {
+                        have by_name: ((z: Bool) → same(name, name') = z → (match z {
+                            false => None,
+                            true => moved(a, b, u, w, same_all(same_ty, a)(b), same_all(same_all(same_ty), u)(w), code)
+                        }) = Some(c) → Part::mk(Routine::mk(name, a, u), code) = Part::mk(Routine::mk(name', b, w), c)) := λ z => match z {
+                            false => λ _ h => false_elim(none_is_some(_, h)),
+                            true => λ p h => eq_subst_r(λ(n: Nat) => Part::mk(Routine::mk(name, a, u), code) = Part::mk(Routine::mk(n, b, w), c), same_sound(name, name', p), moved_part(name, a, b, u, w, _, _, code, c, h))
+                        };
+                        by_name(_, Refl(), h)
+                    }
+                }
+            }
+        }
+    }
+
+    theorem place_right(parts: List<Part>, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), h: program_of(parts)(f) = Some(c)): nth(parts, place_of(parts)(f)) = Some(Part::mk(f, c)) {
+        match parts generalizing (h) {
+            Nil => false_elim(none_is_some(_, h)),
+            Cons(x, parts) with (ih) => {
+                have by_code: ((o: Option<Native::Code(f.ways, Table::of_list(f.params))>) → the_code(x, f) = o → or_later(o, program_of(parts)(f)) = Some(c) → nth(Cons(x, parts), match o {
+                    None => Succ(place_of(parts)(f)),
+                    Some(_) => 0
+                }) = Some(Part::mk(f, c))) := λ o => match o {
+                    None => λ _ h => ih(h),
+                    Some(d) => λ p h => map_eq(λ(x: Part) => Some(x), _, _, the_code_is(x, f, c, chain(p, h)))
+                };
+                by_code(_, Refl(), h)
+            }
+        }
+    }
+
+    // ## The calls
+    fn calls_in({ outs: Ways() }, { ts: Scope() }, c: Native::Code(outs, ts)) → List<Routine> {
+        match c {
+            jump(_, _, _, _, _) => Nil,
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(_, _, _, _, _) with (yes, no) => append(yes, no),
+            block(_, _, _, _, _) with (first, then) => append(first, then),
+            repeat(_, _, _, _, _) with (body) => body,
+            call(_, _, f, _, _) => [f]
+        }
+    }
+
+    // The same outcomes, but only of these routines.
+    fn Among(D: native::code::Native::Does(), fs: List<Routine>) → native::code::Native::Does() { λ f vs r => Pair<D(f, vs, r), Member(f, fs)> }
+
+    fn AllIn(xs, ys: List<Routine>) → Sort { (f: Routine) → Member(f, xs) → Member(f, ys) }
+
+    theorem member_first(f: Routine, xs, ys: List<Routine>, h: Member(f, xs)): Member(f, append(xs, ys)) {
+        match h {
+            Member::head(xs) => Member::head(append(xs, ys)),
+            Member::tail(x, xs, _) with (ih) => Member::tail(x, append(xs, ys), ih)
+        }
+    }
+
+    theorem member_second(f: Routine, xs, ys: List<Routine>, h: Member(f, ys)): Member(f, append(xs, ys)) {
+        match xs {
+            Nil => h,
+            Cons(x, xs) with (ih) => Member::tail(x, append(xs, ys), ih)
+        }
+    }
+
+    // Code only calls the routines that it names.
+    theorem goes_among(D: native::code::Native::Does(), fs: List<Routine>, outs: Ways(), ts: Scope(), c: Native::Code(outs, ts)): AllIn(calls_in(c), fs) → (e: Env(ts)) → (r: Left(outs)) → Goes(D, outs, ts, c)(e, r) → Goes(Among(D, fs), outs, ts, c)(e, r) {
+        match c {
+            jump(_, _, _, _, _) => λ _ e r h => h,
+            set(_, _, _, _, _) with (rest) => λ all e r h => (h.fst, rest(all, _, r, h.snd)),
+            branch(_, _, _, _, _) with (yes, no) => λ all e r => taken_maps(_, _, _, _, _, _, Refl(), yes(λ f m => all(f, member_first(f, _, _, m)), e, r), no(λ f m => all(f, member_second(f, _, _, m)), e, r)),
+            block(outs, ts, us, _, _) with (first, then) => λ all e r h => ⟨h.witness, (first(λ f m => all(f, member_first(f, _, _, m)), e, h.witness, h.proof.fst), after_same(h.witness, _, _, r, λ v => then(λ f m => all(f, member_second(f, _, _, m)), push_vals(us)(ts, e, v), r))(h.proof.snd))⟩,
+            repeat(outs, ts, us, begin_, _) with (body) => λ all e r h => rounds_same(_, _, λ s x => body(all, push_vals(us)(ts, e, s), x), _, r, h),
+            call(outs, ts, f, xs, ls) => λ all e r h => ⟨h.witness, ((h.proof.fst, all(f, Member::head(Nil))), h.proof.snd)⟩
+        }
+    }
+
+    // ## Room on the stack
+    fn most(fs: List<Routine>, room: Routine → Nat) → Nat {
+        match fs {
+            Nil => 0,
+            Cons(f, _) with (rest) => way(leb(rest, room(f)), room(f), rest)
+        }
+    }
+
+    theorem most_right(fs: List<Routine>, room: Routine → Nat, f: Routine, h: Member(f, fs)): room(f) <= most(fs, room) {
+        match h {
+            Member::head(fs) => match bool_dec(leb(most(fs, room), room(f))) {
+                Inl(p) => eq_subst_l(λ(b: Bool) => room(f) <= way(b, room(f), most(fs, room)), p, le_refl(room(f))),
+                Inr(p) => eq_subst_l(λ(b: Bool) => room(f) <= way(b, room(f), most(fs, room)), p, le_of_not_le(_, _, λ e => impossible_ft(chain(flip(p), leb_true(_, _, e)))))
+            },
+            Member::tail(g, fs, _) with (ih) => match bool_dec(leb(most(fs, room), room(g))) {
+                Inl(p) => eq_subst_l(λ(b: Bool) => room(f) <= way(b, room(g), most(fs, room)), p, le_trans(_, _, _, ih, le_of_leb(_, _, p))),
+                Inr(p) => eq_subst_l(λ(b: Bool) => room(f) <= way(b, room(g), most(fs, room)), p, ih)
+            }
+        }
+    }
+
+    // The words of stack that a routine needs below its own slots, when calls go this many
+    // levels deep: for each level the slots of the routine and its return address.
+    fn room_below(calls: Routine → List<Routine>, slots: Routine → Nat, depth: Nat) → Routine → Nat {
+        match depth {
+            Zero => λ _ => 0,
+            Succ(_) with (ih) => λ f => most(calls(f), λ g => Succ(slots(g)) + ih(g))
+        }
+    }
+}
