@@ -1,18 +1,18 @@
 ---
 title: See what’s left to prove while you type
-reviewed: 2026-12-17
+reviewed: 2026-12-23
 ---
 ## Done when
 You can open the first example in an editor, put the cursor in a proof and see what you know and what’s left to show. Break a line and fix it, and the error disappears without restarting anything.
 
 ## Evidence
-Heather’s language server can already tell an editor the goal at the cursor. Zed can start the server. The VS Code extension currently highlights the code but doesn’t ask Heather about it.
+The language server went away with the previous toolchain on 2026-12-21, so no editor can show a goal or an error today. What's left is coloring: a grammar for VS Code and one for Zed. On the command line, `?goal` prints the goal and what you know, and `heather watch` checks again after each change.
 
 ## Remaining
-Make one editor easy to set up from the release instructions. Try a real lesson from start to finish, including a missing import and a mistake in the proof. Say which features work in each editor.
+Build a language server on today's checker. Make one editor easy to set up from the release instructions. Try a real lesson from start to finish, including a missing import and a mistake in the proof. Say which features work in each editor.
 
 ## Resume
-Try the binary search example with a clean editor profile. Check the goal before and after an unsaved edit against `crates/lsp/tests/protocol.rs`. Compare the Zed path with the work to wire up the VS Code client before choosing the first walkthrough.
+Another session is designing the server, so ask for its branch first. Until it lands, the useful experiment is the information itself: check `examples/first-steps/hole.hthr`, compare what `?goal` prints with what a reader needs at the cursor, and time a second check of a file that imports `std::std`.
 
 ## Handoff
-See [[vscode-lsp-client]], [[web-infoview-goals-at-cursor]], `editors/zed/README.md`, `editors/vscode/README.md` and `crates/lsp/src/main.rs`. Check the current server against the setup docs, particularly when edits trigger a check.
+See [[lsp-from-the-meta-layer]], [[vscode-lsp-client]] and [[web-infoview-goals-at-cursor]]. `editors/zed/README.md` still describes the removed server. The old one is `git show legacy-final-2026-12:crates/lsp/src/main.rs`, and `crates/lsp/tests/protocol.rs` in the same tag is a good list of what it could answer.

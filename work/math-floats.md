@@ -1,19 +1,19 @@
 ---
 title: Connect Heather’s floating-point proofs to x86 results
-reviewed: 2026-12-17
+reviewed: 2026-12-23
 milestone: [math-float, float-bits]
 ---
 ## Done when
 For a floating-point addition, you can start from the bits in two registers and prove which bits the CPU model puts back, even for a halfway rounding case or a tiny result.
 
 ## Evidence
-Heather has a rounding theory. In one hardware comparison all 15,840 division and square-root examples agreed with the library. That still leaves untested inputs.
+The rounding theory is in `lib/std/float`: rounding, error bounds, the operations and the elementary functions. The proofs that compared it with a processor model used the old model, which had floating-point instructions. The new model, `lib/x86`, has no meaning for them yet.
 
 ## Remaining
-Start by adding two finite numbers. Prove how reading the bits, rounding the answer and writing the bits back fit together. Say which CPU settings matter and what happens to exceptional results.
+Reading and writing the bits of a float, which is needed on either side. Then the instruction in the model. Say which CPU settings matter and what happens to exceptional results.
 
 ## Resume
-Trace one binary32 add from a bit pattern through the SSE model and back. Check subnormal inputs, signed zero and overflow. State MXCSR assumptions, NaN payload and flag coverage explicitly.
+Start with the bits, which need no processor: `encode` and `decode` for binary32, and a proof that one undoes the other on numbers. Include subnormal inputs, both zeros, infinities and what happens to a NaN. `lib/std/float/p3109/codes.hthr` does this for another family of formats.
 
 ## Handoff
-See [[float-ops-agree-with-sse-model]], [[float-conformance-vectors]] and [[float-ieee-interchange-encoding]]. Keep `scripts/float-conformance/run` as an independent check against hardware.
+See [[float-ieee-interchange-encoding]], [[float-ops-agree-with-sse-model]] and [[float-conformance-vectors]]. `scripts/float-conformance/run` compares with real hardware. Its generator writes old syntax, so it needs a port. Keep it as an independent check.
