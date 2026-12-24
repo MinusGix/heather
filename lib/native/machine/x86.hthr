@@ -89,7 +89,7 @@ namespace Native {
         let two := first_line(own, la, _, _, there);
         let b := both_true(_, _, ok);
         let up := raised(sign, wide, s);
-        Eventually::then(one_runs(f, v, la, _, raise_plain(sign, wide), s, up, at_, h, two.fst, λ v h => raise_does(h, sign, wide)), λ w g => one_runs(f, w, _, _, Refl(), up, _, g.snd, g.fst, two.snd, λ v h => div_does(h, sign, wide, l, frame_ok(f, l, b.fst), _, _, low_merged(wide, _, _), map_eq(Act::low(long(wide)), _, _, put_other(s.at, 2, 0, _, λ e => zero_not_two(e))), map_eq(Act::low(long(wide)), _, _, put_other(s.at, 2, l, _, λ e => ne_of_same(l, 2, Bool::not_true_split(_, b.snd))(flip(e)))), can)))
+        Eventually::then(one_runs(f, v, la, _, raise_plain(sign, wide), s, up, at_, h, two.fst, λ v h => raise_does(h, sign, wide)), λ w g => one_runs(f, w, _, _, Refl(), up, _, g.snd, g.fst, two.snd, λ v h => div_does(h, sign, wide, l, frame_ok(f, l, b.fst), _, _, low_merged(wide, _, _), map_eq(Act::low(long(wide)), _, _, put_other(s.at, 2, 0, _, λ e => zero_not_two(e))), map_eq(Act::low(long(wide)), _, _, put_other(s.at, 2, l, _, λ e => ne_of_same(l, 2, Bool::not_true_split(_, b.snd))(e))), can)))
     }
 
     theorem pair_runs({ own: Rights }, f: Frame(own), v: View, la: Linear, k: Paired, l: Nat, s: Mach, ok: ins_ok(f.slots, Ins::pair(k, l)) = true, can: Possible(k)(Act::low(long(is_wide(k)), s.at(0)), Act::low(long(is_wide(k)), s.at(l))), at_: v.rip = la, h: Holds(own, f, s, v), there: Lines(own, la, lines_of(ins_code(Ins::pair(k, l))))): Gets(own, frame_shown(f), v, past_lines(la, lines_of(ins_code(Ins::pair(k, l)))), ins_after(Ins::pair(k, l), s)) {
@@ -202,7 +202,7 @@ namespace Native {
 
     fn address_from(at_: Site, k, d, i: Nat) → List<AsmLine> { [address_line(d, from_to(at_.here + k, 7, i))] }
 
-    theorem address_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), d: Nat, by_, to: Bits(64), below_: d < 15, is_: BitVec::add(v.rip, by_) = to): InsDoes(f, v, Instr::move(Move::lea(Size16Up::b64, reg(d), ahead(by_))), Mach::set(s, d, to)) { λ u => Does::bind(_, _, v, _, ((), eq_subst_l(λ(x: Bits(64)) => Does(own, Act::writeGpr(Size::b64, reg(d), Act::low(Size::b64, x)), v, λ _ w => Holds(own, f, Mach::set(s, d, to), w)), chain(Does::moved_is(v.rip, by_), is_), write_reg(h, Size::b64, d, below_, _, _, λ w g => g)))) }
+    theorem address_does({ own: Rights }, { f: Frame(own) }, { s: Mach }, { v: View }, h: Holds(own, f, s, v), d: Nat, by_, to: Bits(64), below_: d < 15, is_: BitVec::add(v.rip, by_) = to): InsDoes(f, v, Instr::move(Move::lea(Size16Up::b64, reg(d), ahead(by_))), Mach::set(s, d, to)) { λ u => Does::bind(_, _, v, _, ((), eq_subst_l(λ(x: Bits(64)) => Does(own, Act::writeGpr(Size::b64, reg(d), Act::low(Size::b64, x)), v, λ _ w => Holds(own, f, Mach::set(s, d, to), w)), Does::moved_is(v.rip, by_).trans(is_), write_reg(h, Size::b64, d, below_, _, _, λ w g => g)))) }
 
     // The lines of an instruction that is `k` bytes into the routine.
     fn code_of_step(at_: Site, k: Nat, i: PlaceStep()) → List<AsmLine> {
@@ -237,8 +237,8 @@ namespace Native {
 
     theorem address_runs({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site, program: InProgram(own, f, conv, K, base, at_), d, i, k: Nat, s: Mach, v: View, Q: Mach → Sort, can: Pair<is_reg(d) = true, Q(Mach::set(s, d, constant_at(K.home, i)))>, h: Holds(own, f, s, v), here: v.rip = after_bytes(base, k), there: Lines(own, after_bytes(base, k), address_from(at_, k, d, i))): Goes_past(f, Q, past_lines(after_bytes(base, k), address_from(at_, k, d, i)), s, v) {
         let by_ := from_to(at_.here + k, 7, i);
-        have begins: v.rip = after_bytes(K.home, at_.here + k) := chain(here, chain(map_eq(λ(a: Linear) => after_bytes(a, k), _, _, program.here), after_two(K.home, at_.here, k)));
-        have goes: BitVec::add(after_bytes(v.rip, 7), by_) = constant_at(K.home, i) := chain(map_eq(λ(a: Linear) => BitVec::add(after_bytes(a, 7), by_), _, _, begins), jump_there(K.home, at_.here + k, 7, i));
+        have begins: v.rip = after_bytes(K.home, at_.here + k) := here.trans(map_eq(λ(a: Linear) => after_bytes(a, k), _, _, program.here).trans(after_two(K.home, at_.here, k)));
+        have goes: BitVec::add(after_bytes(v.rip, 7), by_) = constant_at(K.home, i) := map_eq(λ(a: Linear) => BitVec::add(after_bytes(a, 7), by_), _, _, begins).trans(jump_there(K.home, at_.here + k, 7, i));
         Arrives::runs(s, v, gets_some(frame_shown(f), Mach::set(s, d, constant_at(K.home, i)), v, _), line_does(own, f.sound, λ w => Holds(own, f, Mach::set(s, d, constant_at(K.home, i)), w), v, _, _, _, Refl(), here, there, λ u => address_does((frame_shown(f)).moved(s, v, _, h), d, by_, _, reg_ok(d, can.fst), goes, u)), λ w g => Arrives::now(Mach::set(s, d, constant_at(K.home, i)), w, (can.snd, g)))
     }
 
@@ -269,11 +269,11 @@ namespace Native {
         let k := is_.witness;
         let p := is_.proof;
         have is_past: past_lines(la, ls) = past_lines(after_bytes(base, k), code_of_step(at_, k, i)) := cong_args(λ(a: Linear)(ls: List<AsmLine>) => past_lines(a, ls), p.fst, p.snd);
-        have goal: Goes_past(f, Q, past_lines(after_bytes(base, k), code_of_step(at_, k, i)), s, v) := step_does(f, conv, K, base, at_, program, i, k, s, v, Q, can, h, chain(here, p.fst), eq_subst_r(λ(a: Linear) => Lines(own, a, code_of_step(at_, k, i)), p.fst, eq_subst_r(λ(ls: List<AsmLine>) => Lines(own, la, ls), p.snd, there)), low_at(_, _, flip(is_past), low));
-        Arrives::weaken(s, v, goal, λ t w g => (g.fst, (g.snd.fst, chain(g.snd.snd, flip(is_past)))))
+        have goal: Goes_past(f, Q, past_lines(after_bytes(base, k), code_of_step(at_, k, i)), s, v) := step_does(f, conv, K, base, at_, program, i, k, s, v, Q, can, h, here.trans(p.fst), eq_subst_r(λ(a: Linear) => Lines(own, a, code_of_step(at_, k, i)), p.fst, eq_subst_r(λ(ls: List<AsmLine>) => Lines(own, la, ls), p.snd, there)), low_at(_, _, is_past.symm, low));
+        Arrives::weaken(s, v, goal, λ t w g => (g.fst, (g.snd.fst, Eq::trans(g.snd.snd, is_past))))
     }
 
-    fn written({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site, program: InProgram(own, f, conv, K, base, at_)) → Written<PlaceStep(), Test, Mach>(own, machine(f, conv, K)) { Written::mk(frame_shown(f), Writes(base, at_), λ t => lines_of([compare_code(t)]), λ t => t.cond, step_written(f, conv, K, base, at_, program), λ t la s b v is_ h at_ there => Eventually::weaken(compare_runs(f, t, la, s, v, test_is_ok(f, t, is_.fst), h, at_, there), λ w g => (g.fst, chain(g.snd, is_.snd)))) }
+    fn written({ own: Rights }, f: Frame(own), conv: Routine → Convention, K: Calls, base: Linear, at_: Site, program: InProgram(own, f, conv, K, base, at_)) → Written<PlaceStep(), Test, Mach>(own, machine(f, conv, K)) { Written::mk(frame_shown(f), Writes(base, at_), λ t => lines_of([compare_code(t)]), λ t => t.cond, step_written(f, conv, K, base, at_, program), λ t la s b v is_ h at_ there => Eventually::weaken(compare_runs(f, t, la, s, v, test_is_ok(f, t, is_.fst), h, at_, there), λ w g => (g.fst, g.snd.trans(is_.snd)))) }
 
     theorem step_sized(at_: Site, i: PlaceStep(), k: Nat): code_size(code_of_step(at_, k, i)) = step_size(i) {
         match i {

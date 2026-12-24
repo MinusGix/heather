@@ -73,8 +73,8 @@ namespace Follows {
         have value: (op: ShiftOp, v: View, c, free: Bool) → c == Act::loose(freed(free), n, k, op) → From(cx, b, b, v, Sem::pure(c), goal(op)) = |op, v, c, free, e| picked(cx := cx, a := b, b := b, v, Sem::pure(c), |_| Act::pure(c), goal(op), |_| freed(free), |_| covers(Act::pure(c)(v), goal(op, freed(free))(v), e, Refl(), |met| met), pure(cx := cx, b := b, c)(v));
         have long: (op: ShiftOp, v: View) → ((free: Bool) → (ble(n, k) && free) == Act::loose(freed(free), n, k, op)) → From(cx, b, b, v, Sem::bind(Sem::quirk(Quirk::longShiftFreesCarry), |q| Sem::pure(ble(n, k) && q)), goal(op)) = |op, v, e| quirk(cx := cx, a := b, b := b, Quirk::longShiftFreesCarry, |q| Sem::pure(ble(n, k) && q), goal(op), v, |q| value(op, v, ble(n, k) && q, q, e(q)));
         match op {
-            rol => |v| value(ShiftOp::rol, v, false, false, flip(and_false(ble(n, k)))),
-            ror => |v| value(ShiftOp::ror, v, false, false, flip(and_false(ble(n, k)))),
+            rol => |v| value(ShiftOp::rol, v, false, false, and_false(ble(n, k))),
+            ror => |v| value(ShiftOp::ror, v, false, false, and_false(ble(n, k))),
             shl => |v| long(ShiftOp::shl, v, |_| Refl()),
             shr => |v| long(ShiftOp::shr, v, |_| Refl()),
             sar => |v| |p, s, m, w, same, clean, met| |c| value(ShiftOp::sar, v, c, c, Refl())(p, s, m, w, same, clean, met)

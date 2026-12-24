@@ -101,7 +101,7 @@ theorem fetched_result<M>(access: X86FetchAccess<M>, memory: M, span: X86Instruc
 theorem fetched_bytes_same_length<M>(access: X86FetchAccess<M>, memory: M, start: BitVec(64), left, right: List<BitVec(8)>, left_read: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, left)), right_read: X86FetchedFrom<M>(access, memory, X86InstructionBytes::mk(start, right)), length: len(left) == len(right)): left == right {
     let first := fetched_result(access, memory, X86InstructionBytes::mk(start, left), left_read);
     let second := fetched_result(access, memory, X86InstructionBytes::mk(start, right), right_read);
-    let same := chain(flip(first), chain(cong_fn(|n: Nat| fetch_instruction_bytes(access, memory, n, start), length), second));
+    let same := first.symm.trans(cong_fn(|n: Nat| fetch_instruction_bytes(access, memory, n, start), length).trans(second));
     Option::some_inj(left, right, cong_fn(|result: InstructionFetch| match result {
         FetchedBytes(bytes) => Some(bytes),
         FetchDenied(_) => None<List<BitVec(8)>>,

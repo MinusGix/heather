@@ -44,7 +44,7 @@ theorem Search::topological<V: Compare>({ g: Graph<V> }, acyclic: Acyclic(g), { 
                 V.eq_bit(b, x),
             );
             have first: (∀ a ∈ [x, ..inner], ¬g.edge(a, x)) := λ a m e => acyclic(a, x, e, match m {
-                Inl(same) => ⟨Nil, flip(same)⟩,
+                Inl(same) => ⟨Nil, same.symm⟩,
                 Inr(m) => Search::reaches(inside, a, List::has_iff_mem(inner, a).mpr(m)),
             });
             Topological::join(g, later, [x, ..inner], back, rest, ⟨first, below⟩)

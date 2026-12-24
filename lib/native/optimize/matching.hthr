@@ -47,9 +47,9 @@ namespace Native {
 
         theorem equal_turned({ n: Nat }, x, y: BitVec(n)): BitVec::eq_bit(x, y) == BitVec::eq_bit(y, x) {
             let one: (a, b: BitVec(n)) → (c: Bool) → BitVec::eq_bit(a, b) == c → (d: Bool) → BitVec::eq_bit(b, a) == d → c == d = |a, b, c| match c {
-                true => |p, d, q| chain(flip(chain(cong_args(BitVec::eq_bit::<n>, flip(BitVec::eq_of_eq_bit(n, a, b, p)), BitVec::eq_of_eq_bit(n, a, b, p)), p)), q),
+                true => |p, d, q| Eq::trans(cong_args(BitVec::eq_bit::<n>, BitVec::eq_of_eq_bit(n, a, b, p).symm, BitVec::eq_of_eq_bit(n, a, b, p)).trans(p), q),
                 false => |p, d| match d {
-                    true => |q| chain(flip(p), chain(cong_args(BitVec::eq_bit::<n>, flip(BitVec::eq_of_eq_bit(n, b, a, q)), BitVec::eq_of_eq_bit(n, b, a, q)), q)),
+                    true => |q| Eq::trans(p, cong_args(BitVec::eq_bit::<n>, BitVec::eq_of_eq_bit(n, b, a, q).symm, BitVec::eq_of_eq_bit(n, b, a, q)).trans(q)),
                     false => |_| Refl()
                 }
             };
@@ -99,9 +99,9 @@ namespace Native {
 
         theorem node_turned(g: Table<Value>, o: Op, ns: List<Nat>, w: Value): commutes(o) == true → NodeIs(g, Node::mk(o, ns), w) → NodeIs(g, Node::mk(o, turned(ns)), w) {
             match o {
-                arith(k, u) => |q, i| NodeIs::mk((i.vs.snd.fst, (i.vs.fst, ())), held_turned(g, Ty::word(u), ns, i.vs, i.args), (), chain(i.is, mapped(|x: BitVec(bits(u))| Value::mk(Ty::word(u), x), arith_turned(k, i.vs.fst, i.vs.snd.fst)(q)))),
-                compare(k, u) => |q, i| NodeIs::mk((i.vs.snd.fst, (i.vs.fst, ())), held_turned(g, Ty::word(u), ns, i.vs, i.args), (), chain(i.is, mapped(|x: Bool| Value::mk(Ty::bit, x), compare_turned(k, i.vs.fst, i.vs.snd.fst)(q)))),
-                logic(k) => |q, i| NodeIs::mk((i.vs.snd.fst, (i.vs.fst, ())), held_turned(g, Ty::bit, ns, i.vs, i.args), (), chain(i.is, mapped(|x: Bool| Value::mk(Ty::bit, x), logic_turned(k, i.vs.fst, i.vs.snd.fst)))),
+                arith(k, u) => |q, i| NodeIs::mk((i.vs.snd.fst, (i.vs.fst, ())), held_turned(g, Ty::word(u), ns, i.vs, i.args), (), i.is.trans(mapped(|x: BitVec(bits(u))| Value::mk(Ty::word(u), x), arith_turned(k, i.vs.fst, i.vs.snd.fst)(q)))),
+                compare(k, u) => |q, i| NodeIs::mk((i.vs.snd.fst, (i.vs.fst, ())), held_turned(g, Ty::word(u), ns, i.vs, i.args), (), i.is.trans(mapped(|x: Bool| Value::mk(Ty::bit, x), compare_turned(k, i.vs.fst, i.vs.snd.fst)(q)))),
+                logic(k) => |q, i| NodeIs::mk((i.vs.snd.fst, (i.vs.fst, ())), held_turned(g, Ty::bit, ns, i.vs, i.args), (), i.is.trans(mapped(|x: Bool| Value::mk(Ty::bit, x), logic_turned(k, i.vs.fst, i.vs.snd.fst)))),
                 _ => |q| impossible_ft(q)
             }
         }
@@ -159,13 +159,13 @@ namespace Native {
         theorem meets_is(g: Table<Value>, t: Ty, vars: List<Ty>, o: Option<Nat>, n: Nat, s, r: Found(), v: Vals(Cons(t, vars))): meets(o, n, s) == Some(r) → Suits(g, Cons(t, vars))(r, v) → Pair<Suits(g, Cons(t, vars))(Cons(o, s), v), Table::get(g, n) == Some(Value::mk(t, v.fst))> {
             match o {
                 None => |q, i| {
-                    let i = carry(|r: Found()| Suits(g, Cons(t, vars))(r, v), r, _, flip(Option::some_inj(_, _, q)), i);
+                    let i = carry(|r: Found()| Suits(g, Cons(t, vars))(r, v), r, _, Option::some_inj(_, _, q).symm, i);
                     (((), i.snd), i.fst)
                 },
                 Some(m) => {
                     let go: (d: Or::<m == n, m == n → Empty>) → once_more(m, n, d, s) == Some(r) → Suits(g, Cons(t, vars))(r, v) → Pair<Suits(g, Cons(t, vars))(Cons(Some(m), s), v), Table::get(g, n) == Some(Value::mk(t, v.fst))> = |d| match d {
                         Inl(e) => |q, i| {
-                            let i = carry(|r: Found()| Suits(g, Cons(t, vars))(r, v), r, Cons(Some(m), s), flip(Option::some_inj(_, _, q)), i);
+                            let i = carry(|r: Found()| Suits(g, Cons(t, vars))(r, v), r, Cons(Some(m), s), Option::some_inj(_, _, q), i);
                             (i, carry(|n: Nat| Table::get(g, n) == Some(Value::mk(t, v.fst)), m, n, e, i.fst))
                         },
                         Inr(_) => |q, _| Option::none_ne_some(r, q)(_)
@@ -185,7 +185,7 @@ namespace Native {
                     Nil => |q, _| Option::none_ne_some(r, q)(_),
                     Cons(o, s) => |q, i| match Option::map_split(bind(vars, t, x)(s, n), |s| Cons(o, s), r, q) {
                         ⟨e, a⟩ => {
-                            let i = carry(|r: Found()| Suits(g, Cons(u, vars))(r, v), r, _, flip(a.right), i);
+                            let i = carry(|r: Found()| Suits(g, Cons(u, vars))(r, v), r, _, a.right.symm, i);
                             let b = ih(s, n, e, v.snd, a.left, i.snd);
                             ((i.fst, b.fst), b.snd)
                         }
@@ -286,7 +286,7 @@ namespace Native {
                 Cons(f, _) with (ih) => |i| {
                     let one: (q: Option<o == f.op>) → AllOf(P, as_op(o, f, q, then)) = |q| match q {
                         None => (),
-                        Some(e) => both_orders_are(g, P, o, w, then, k, f.args, carry(|o: Op| NodeIs(g, Node::mk(o, f.args), w), f.op, o, flip(e), i.fst))
+                        Some(e) => both_orders_are(g, P, o, w, then, k, f.args, carry(|o: Op| NodeIs(g, Node::mk(o, f.args), w), f.op, o, e, i.fst))
                     };
                     all_append(P, _, _)(one(same_op(o, f.op)), ih(i.snd))
                 }
@@ -305,7 +305,7 @@ namespace Native {
                 None => |_| (),
                 Some(c) => |q| {
                     let i = h.each(n, c, q);
-                    or_only_are(g, w, c.forms, _)(worked_out_is(p, g, vals, G, h, n, w, x, Some(c))(q), carry(NodesAre(g, c.forms), _, w, Option::some_inj(_, _, chain(flip(i.here), x)), i.forms))
+                    or_only_are(g, w, c.forms, _)(worked_out_is(p, g, vals, G, h, n, w, x, Some(c))(q), carry(NodesAre(g, c.forms), _, w, Option::some_inj(_, _, Eq::trans(i.here, x)), i.forms))
                 }
             }
         }
@@ -327,7 +327,7 @@ namespace Native {
                             Some(r) => |q| rest(ns, w.snd, a.snd, r, then, |e, f| k(e, |v, i| {
                                 let j = f(v, i);
                                 let b = bind_is(g, vars, t, x)(s, m, r, v, q, j.fst);
-                                (b.fst, (both_same(Value::inj(t, _, _, Option::some_inj(_, _, chain(flip(b.snd), root_is(p, g, vals, G, h, n, _, a.fst)))), j.snd.fst), j.snd.snd))
+                                (b.fst, (both_same(Value::inj(t, _, _, Option::some_inj(_, _, Eq::trans(b.snd, root_is(p, g, vals, G, h, n, _, a.fst)))), j.snd.fst), j.snd.snd))
                             }))
                         };
                         go(_, Refl())
@@ -338,7 +338,7 @@ namespace Native {
                     Cons(n, ns) => ways_are(g, P, o, Value::mk(gives(o), w.fst), _, |args, i| inside(args, i.vs, i.args, s, _, |r, f| rest(ns, w.snd, a.snd, r, then, |e, d| k(e, |v, j| {
                         let y = d(v, j);
                         let z = f(v, y.fst);
-                        (z.fst, (both_same(chain(mapped(compute(o), z.snd.fst), flip(value_same(o, _, _, i.is))), y.snd.fst), ((z.snd.snd, carry(Fine(o), _, _, flip(z.snd.fst), i.fine)), y.snd.snd)))
+                        (z.fst, (both_same(mapped(compute(o), z.snd.fst).trans(value_same(o, _, _, i.is).symm), y.snd.fst), ((z.snd.snd, carry(Fine(o), _, _, z.snd.fst, i.fine)), y.snd.snd)))
                     }))), _)(forms_are(p, g, vals, G, h, Graph::root(p, G, n), _, root_is(p, g, vals, G, h, n, _, a.fst), _)(Refl()))
                 }
             }

@@ -68,14 +68,14 @@ namespace Elf {
     theorem numbers({ r: Range }, { from, end: Nat }, w: Low(r, from, end), a: Linear, h: Range::Has(r, a)): BitVec::toNat(a) = from + BitVec::toNat(BitVec::sub(a, r.start)) {
         let k := BitVec::toNat(BitVec::sub(a, r.start));
         have small: BitVec::toNat(r.start) + k < pow(2, 47) := eq_subst_l(λ(n: Nat) => n + k < pow(2, 47), w.start, inside_end(_, _, _, _, _, h, w.size, w.low));
-        chain(map_eq(λ(x: Linear) => BitVec::toNat(x), _, _, flip(Linear::reach(r.start, a))), chain(place_number(r.start, k, small), map_eq(λ(n: Nat) => n + k, _, _, w.start)))
+        Eq::trans(map_eq(λ(x: Linear) => BitVec::toNat(x), _, _, Linear::reach(r.start, a)), place_number(r.start, k, small).trans(map_eq(λ(n: Nat) => n + k, _, _, w.start)))
     }
 
     theorem below_all({ r: Range }, { from, end: Nat }, w: Low(r, from, end), a: Linear, h: Range::Has(r, a)): BitVec::toNat(a) < pow(2, 47) { eq_subst_l(λ(n: Nat) => n < pow(2, 47), numbers(w, a, h), inside_end(_, _, _, _, _, h, w.size, w.low)) }
 
     theorem no_place(x, y, n, m, from, from', end, end': Nat, h: x < n, g: y < m, e: from + n = end, e': from' + m = end', le: end <= from', same_: from + x = from' + y): Empty { by omega }
 
-    theorem before({ r, s: Range }, { from, end, from', end': Nat }, w: Low(r, from, end), w': Low(s, from', end'), le: end <= from'): Range::Apart(r, s) { λ a x y => no_place(_, _, _, _, _, _, _, _, x, y, w.size, w'.size, le, chain(flip(numbers(w, a, x)), numbers(w', a, y))) }
+    theorem before({ r, s: Range }, { from, end, from', end': Nat }, w: Low(r, from, end), w': Low(s, from', end'), le: end <= from'): Range::Apart(r, s) { λ a x y => no_place(_, _, _, _, _, _, _, _, x, y, w.size, w'.size, le, Eq::trans(numbers(w, a, x), numbers(w', a, y))) }
 
     theorem low_number(n, size, end: Nat, h: n + size = end, low: end <= pow(2, 47)): n < pow(2, 64) { by omega }
 
@@ -152,7 +152,7 @@ namespace Elf {
         }
     }
 
-    theorem none_not_some({ A: Sort }, o: Option<A>, x: A, h: o = None, g: o = Some(x)): Empty { Native::none_is_some(x, chain(flip(h), g)) }
+    theorem none_not_some({ A: Sort }, o: Option<A>, x: A, h: o = None, g: o = Some(x)): Empty { Native::none_is_some(x, Eq::trans(h, g)) }
 
     theorem item_some(s: Segment, a: Linear, b: Byte, h: item(s, a) = Some(b)): Range::Has(s.range, a) {
         match lt_or_ge(BitVec::toNat(BitVec::sub(a, s.start)), len(s.content)) {
@@ -180,7 +180,7 @@ namespace Elf {
             let a := BitVec::add(d.start, BitVec::ofNat(i));
             have in_: is_in(d.range, a) = true := is_in_true(d.range, a, Range::at(d.start, len(d.content), i, small));
             have is_: item(d, a) = nth(d.content, i) := item_at(d, i, size_low(_, _, _, _, p.d_low.size, p.d_low.low, small));
-            chain(not_past(d.content)(i, small), map_eq(λ(o: Option<u8>) => Some(native::op::Native::or_zero(o)), _, _, flip(chain(map_eq(λ(b: Bool) => if b { item(d, a) } else { item(t, a) }, _, _, in_), is_))))
+            Eq::trans(not_past(d.content)(i, small), map_eq(λ(o: Option<u8>) => Some(native::op::Native::or_zero(o)), _, _, map_eq(λ(b: Bool) => if b { item(d, a) } else { item(t, a) }, _, _, in_).trans(is_)))
         }, λ no => false_elim(not_same(_, may, no)), λ _ => can, λ no => false_elim(no(may)))
     }
 
@@ -190,8 +190,8 @@ namespace Elf {
         Mapped::mk(λ a h => Inl(is_in_true(_, _, h)), λ i small => {
             let a := BitVec::add(t.start, BitVec::ofNat(i));
             have out: is_in(d.range, a) = false := not_in(d.range, a, λ h => p.d_t(a, h, Range::at(t.start, len(t.content), i, small)));
-            chain(not_past(t.content)(i, small), map_eq(λ(o: Option<u8>) => Some(native::op::Native::or_zero(o)), _, _, flip(chain(map_eq(λ(b: Bool) => if b { item(d, a) } else { item(t, a) }, _, _, out), each(i, small)))))
-        }, λ _ => Loaded::mk(offers, eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, t.content), Linear::plus_zero(t.start), holds_from(own, t.start, t.content)(0, λ i below => chain(map_eq(λ(n: Nat) => item(t, BitVec::add(t.start, BitVec::ofNat(n))), _, _, Native::zero_first(i)), each(i, below)))), eq_subst_l(λ(n: Nat) => n + len(t.content) < pow(2, 47), p.t_low.start, low)), λ no => false_elim(not_same(_, no, may)), λ _ a h can => writes_out(features, d, t, stack, p, a, can, h))
+            Eq::trans(not_past(t.content)(i, small), map_eq(λ(o: Option<u8>) => Some(native::op::Native::or_zero(o)), _, _, map_eq(λ(b: Bool) => if b { item(d, a) } else { item(t, a) }, _, _, out).trans(each(i, small))))
+        }, λ _ => Loaded::mk(offers, eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, t.content), Linear::plus_zero(t.start), holds_from(own, t.start, t.content)(0, λ i below => map_eq(λ(n: Nat) => item(t, BitVec::add(t.start, BitVec::ofNat(n))), _, _, Native::zero_first(i)).trans(each(i, below)))), eq_subst_l(λ(n: Nat) => n + len(t.content) < pow(2, 47), p.t_low.start, low)), λ no => false_elim(not_same(_, no, may)), λ _ a h can => writes_out(features, d, t, stack, p, a, can, h))
     }
 
     // What the first thread has. `v` says what is in the registers that nothing is assumed of.

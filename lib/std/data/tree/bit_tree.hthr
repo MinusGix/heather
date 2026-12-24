@@ -53,7 +53,7 @@ namespace BitLevels {
         if small: n <= 64 {
             BitVec::bit_at_zero(64, x)
         } else {
-            trans(_, _, _, map_eq(λ w => BitVec::bit_at(w, x % 64), _, _, word_empty((n + 63) / 64, x / 64)), BitVec::bit_at_zero(64, _))
+            map_eq(λ w => BitVec::bit_at(w, x % 64), _, _, word_empty((n + 63) / 64, x / 64)).trans(BitVec::bit_at_zero(64, _))
         }
     }
 
@@ -86,9 +86,9 @@ namespace BitLevels {
                 if inside: x < 64 * len(ws) { inside } else {
                     have none: (level(ws, above)).has(x) = false := {
                         have gone: word(ws, x / 64) = 0 := word_past(ws, x / 64, by omega);
-                        trans(_, _, _, map_eq(λ w => BitVec::bit_at(w, x % 64), _, _, gone), BitVec::bit_at_zero(64, _))
+                        map_eq(λ w => BitVec::bit_at(w, x % 64), _, _, gone).trans(BitVec::bit_at_zero(64, _))
                     };
-                    impossible_ft(trans(_, _, _, sym(_, _, none), there))
+                    impossible_ft(Eq::trans(none, there))
                 }
             },
         }
@@ -191,7 +191,7 @@ namespace BitTree {
     theorem max_none({ t: BitTree }, none: t.max() = None, z: ℕ): t.has(z) = false {
         if here: t.has(z) {
             have inside := below_room(here);
-            trans(_, _, _, sym(_, _, here), prev_le_none(none, z, by omega))
+            here.trans(prev_le_none(none, z, by omega))
         } else {
             here
         }
@@ -234,7 +234,7 @@ namespace BitTree {
     theorem room_foldl(xs: List<ℕ>, t: BitTree): (foldl(xs, add, t)).room() = t.room() {
         match xs generalizing (t) {
             Nil => Refl(),
-            Cons(x, _) with (ih) => trans(_, _, _, ih(t.add(x)), room_add(t, x)),
+            Cons(x, _) with (ih) => ih(t.add(x)).trans(room_add(t, x)),
         }
     }
 

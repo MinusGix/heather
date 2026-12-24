@@ -13,7 +13,7 @@ fn Dominates<V: Compare>(g: Graph<V>, s, a, b: V) → Sort { ∀ via: List<V>, P
 // The last node of a path is on it.
 theorem Path::last<V: Compare>(g: Graph<V>, a, b: V, via: List<V>): Path(g, a, via, b) → b ∈ [a, ..via] {
     match via generalizing (a) {
-        Nil => λ p => Inl(flip(p)),
+        Nil => λ p => Inl(Eq::symm(p)),
         Cons(x, _) with (ih) => λ p => Inr(ih(x, p.right))
     }
 }
@@ -36,10 +36,10 @@ theorem Path::cut<V: Compare>(g: Graph<V>, a, x, y: V, via: List<V>): Path(g.cut
             let ⟨e, other⟩ := g.edge_cut(a, x, z).mp(p.left);
             let ⟨rest, out⟩ := ih(z).mp(p.right);
             ⟨⟨e, rest⟩, λ m => match m {
-                Inl(e) => other(flip(e)),
+                Inl(e) => other(e),
                 Inr(m) => out(m),
             }⟩
-        }, λ h => ⟨g.edge_cut(a, x, z).mpr(⟨h.left.left, λ e => h.right(Inl(flip(e)))⟩), ih(z).mpr(⟨h.left.right, λ m => h.right(Inr(m))⟩)⟩⟩
+        }, λ h => ⟨g.edge_cut(a, x, z).mpr(⟨h.left.left, λ e => h.right(Inl(e.symm))⟩), ih(z).mpr(⟨h.left.right, λ m => h.right(Inr(m))⟩)⟩⟩
     }
 }
 
@@ -50,7 +50,7 @@ namespace Dominates<V: Compare> {
 
     theorem trans({ g: Graph<V> }, { s, a, b, c: V }, h: Dominates(g, s, a, b), k: Dominates(g, s, b, c)): Dominates(g, s, a, c) {
         λ via p => match k(via, p) {
-            Inl(e) => match h(Nil, flip(e)) {
+            Inl(e) => match h(Nil, e.symm) {
                 Inl(e) => Inl(e),
                 Inr(none) => match none {},
             },
@@ -80,7 +80,7 @@ namespace Dominates<V: Compare> {
         let ⟨via, p⟩ := there;
         let ⟨ws, p, once, _⟩ := Path::simple(g, s, b, via, p);
         match h(ws, p) {
-            Inl(first) => match k(Nil, flip(first)) {
+            Inl(first) => match k(Nil, first.symm) {
                 Inl(e) => by rw(first, e),
                 Inr(none) => match none {},
             },
@@ -90,7 +90,7 @@ namespace Dominates<V: Compare> {
                 match mem_append([s, ..xs], [a], b, k(xs ++ [a], start)) {
                     Inl(m) => match List::nodup_apart([s, ..xs], [a, ..ys], b, once, m, Path::last(g, a, b, ys, rest)) {},
                     Inr(m) => match m {
-                        Inl(e) => flip(e),
+                        Inl(e) => e,
                         Inr(none) => match none {},
                     },
                 }
@@ -173,7 +173,7 @@ namespace Reaches<V: Compare> {
         have way: (∀ ys: List<V>, Path(g, b, ys, c) → a ∉ ys → Reaches(g.cut(a), b, c)) := λ ys q no => ⟨ys, Path::cut(g, a, b, c, ys).mpr(⟨q, no⟩)⟩;
         match k(ws, p) {
             Inl(e) => {
-                have same: a = s := match h(Nil, flip(e)) {
+                have same: a = s := match h(Nil, e.symm) {
                     Inl(e) => e,
                     Inr(none) => match none {},
                 };

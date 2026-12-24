@@ -158,7 +158,7 @@ namespace FinSet<A: Compare, B: Compare> {
                 Inl(same) => same,
                 Inr(no) => {
                     have yes: clash(a, b) := by ground(A.eq_bit(a, b), B.eq_bit(f(a), f(b)));
-                    impossible_ft(chain(flip(found), FinSet::any_iff(s, λ a => s.any(clash(a))).mpr(⟨a, ha, FinSet::any_iff(s, clash(a)).mpr(⟨b, hb, yes⟩)⟩)))
+                    impossible_ft(found.symm.trans(FinSet::any_iff(s, λ a => s.any(clash(a))).mpr(⟨a, ha, FinSet::any_iff(s, clash(a)).mpr(⟨b, hb, yes⟩)⟩)))
                 },
             };
             have inside: s.image(f) ⊆ t := λ b m => {
@@ -202,7 +202,7 @@ theorem FinSet::size_of<A: Compare>(xs: List<A>): NoDup(xs) → FinSet::of(xs).s
                 rw(List::has_distinct(t, x));
                 Condition::is_false(_, λ again => once.fst(List::has_iff_mem(t, x).mp(again)))
             };
-            chain(List::len_insert_new(t.distinct(), new), next_eq(ih(once.snd)))
+            List::len_insert_new(t.distinct(), new).trans(next_eq(ih(once.snd)))
         }
     }
 }

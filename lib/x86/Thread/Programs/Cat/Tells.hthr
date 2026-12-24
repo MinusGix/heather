@@ -82,7 +82,7 @@ namespace Cat {
         about: (t: List<Byte>) → o.numbers.about(Linux::Request::write(bv(2, 64), t)) = About::errors,
     }
 
-    theorem World::Only::then({ j: About }, { l, l': List<Linux::Reply> }, { o, o', o'': World }, first: World::Only(j, l, o.numbers, o, o'), next: World::Only(j, l', o'.numbers, o', o'')): World::Only(j, l', o.numbers, o, o'') { World::Only(numbers = chain(next.numbers, first.numbers), mine = next.mine, others = λ i other => chain(next.others(i, other), first.others(i, other))) }
+    theorem World::Only::then({ j: About }, { l, l': List<Linux::Reply> }, { o, o', o'': World }, first: World::Only(j, l, o.numbers, o, o'), next: World::Only(j, l', o'.numbers, o', o'')): World::Only(j, l', o.numbers, o, o'') { World::Only(numbers = next.numbers.trans(first.numbers), mine = next.mine, others = λ i other => next.others(i, other).trans(first.others(i, other))) }
 
     // One text.
     theorem speaks({ own: Rights }, { base: Linear }, { plan: World::Plan }, { answers: About → List<Linux::Reply> }, { at: List<Linux::Request> → About → List<Linux::Request> }, { o: World }, c: Speaker(own, base, plan, answers, at, o), rest: List<Linux::Request>, t: List<Byte>, ts: List<List<Byte>>, { s: Sink }, { o': World }, next: Nat, near: next < 1000, number: s.number = bv(2, 64), only: World::Only(About::errors, s.answers, o.numbers, o, o'), owes: World::Owes(plan, answers, o', at(s.asks_all(Cons(t, ts)) ++ rest)), w: View, k: Telling, ready: Ready(own, base, k, bit(s.broken), next, t, w)): Proceeds(mine(own), Spoken(base, plan, answers, at, rest, ts, next, k, s.after(t), o), λ o => World::Within(plan, answers, World::all_asked(o)), o', w) {
@@ -90,9 +90,9 @@ namespace Cat {
         have about: (t: List<Byte>) → o'.numbers.about(Linux::Request::write(bv(2, 64), t)) = About::errors := λ t => eq_subst_l(λ(n: Numbers) => n.about(Linux::Request::write(bv(2, 64), t)) = About::errors, only.numbers, c.about(t));
         have lands: Bits::toNat(w.gpr.r13) < pow(2, 47) := eq_subst_l(λ(a: Linear) => Bits::toNat(a) < pow(2, 47), ready.r13, c.low(next, near));
         Proceeds::mono(λ o'' w' h => {
-            have saved: telling(w') = k := chain(map_eq(saved_telling, _, _, h.wrote.same), ready.same);
+            have saved: telling(w') = k := map_eq(saved_telling, _, _, h.wrote.same).trans(ready.same);
             have rdi: w'.gpr.rdi = w.gpr.rdi := map_eq(λ(k: Saved) => k.rdi, _, _, h.wrote.same);
-            Spoken(rip = chain(h.wrote.rip, ready.r13), rdi = chain(rdi, ready.rdi), r8 = h.wrote.flag, same = saved, number = chain(Sink::after_number(s, t), number), only = World::Only::then(only, h.only), owes = h.owes)
+            Spoken(rip = h.wrote.rip.trans(ready.r13), rdi = rdi.trans(ready.rdi), r8 = h.wrote.flag, same = saved, number = Sink::after_number(s, t).trans(number), only = World::Only::then(only, h.only), owes = h.owes)
         }, writes(at := at, c.writes, (s.after(t)).asks_all(ts) ++ rest, s, number, o', about, only.mine, t, owes, w, lands, ready.rip, ready.rdi, ready.r8, ready.piece))
     }
 
@@ -100,7 +100,7 @@ namespace Cat {
         have mem: w.mem = k.mem := map_eq(λ(k: Telling) => k.mem, _, _, says.same);
         have piece: Piece(own, t, w.gpr.rsi, size, k.mem) := eq_subst_l(λ(start: Linear) => Piece(own, t, start, size, k.mem), says.rsi, piece);
         have piece: Piece(own, t, w.gpr.rsi, w.gpr.rdx, k.mem) := eq_subst_l(λ(size: Bits(64)) => Piece(own, t, w.gpr.rsi, size, k.mem), says.rdx, piece);
-        Ready(rip = says.rip, rdi = chain(says.rdi, errors), r8 = says.r8, r13 = says.r13, piece = eq_subst_l(λ(mem: Bytewise) => Piece(own, t, w.gpr.rsi, w.gpr.rdx, mem), mem, piece), same = says.same)
+        Ready(rip = says.rip, rdi = says.rdi.trans(errors), r8 = says.r8, r13 = says.r13, piece = eq_subst_l(λ(mem: Bytewise) => Piece(own, t, w.gpr.rsi, w.gpr.rdx, mem), mem, piece), same = says.same)
     }
 
     // From one text to the next, if some instructions lead there.
@@ -167,7 +167,7 @@ namespace Cat {
                 have still: Linux::Text(own, w4.mem, base + bv(553, 64), texts) := Linux::Text::found(e.only.finds, base + bv(553, 64), texts, there);
                 Proceeds::then(speaks(c, rest, text, [b"\n"], 461, le_of_leb(_, _, Refl()), h3.number, h3.only, h3.owes, w4, k4, Ready::as (ready, Refl(), h3.r8)), λ o5 w5 h5 => Proceeds::then(says_next(c, rest, b"\n", Nil, h5, 482, le_of_leb(_, _, Refl()), k4, says_the_line(p, w5, h5.rip, h5.rdi, h5.same, h5.r8, still)), λ o6 w6 h6 => Proceeds::runs(o6, w6, Next(base, telling(w6), w6.gpr.r8), says_no_more(p, w6, h6.rip), λ w7 h7 => {
                     let last := (s.after_all([b"cat: ", name, b": ", text])).after(b"\n");
-                    have all: telling(w7) = k4.saying(bit(last.broken)) := chain(h7.same, chain(map_eq(λ(k: Telling) => k.saying(w6.gpr.r8), _, _, h6.same), map_eq(λ(b: Bits(64)) => k4.saying(b), _, _, h6.r8)));
+                    have all: telling(w7) = k4.saying(bit(last.broken)) := h7.same.trans(map_eq(λ(k: Telling) => k.saying(w6.gpr.r8), _, _, h6.same).trans(map_eq(λ(b: Bits(64)) => k4.saying(b), _, _, h6.r8)));
                     have mem: w7.mem = w4.mem := map_eq(λ(k: Telling) => k.mem, _, _, all);
                     Proceeds::ends(o6, w7, Complained(rip = h7.rip, same = eq_subst_l(λ(mem: Bytewise) => telling(w7) = (k.now(mem)).saying(bit(last.broken)), mem, all), kept = eq_subst_l(λ(mem: Bytewise) => Range::Only(k.notes, k.mem, mem), mem, e.only), only = h6.only, owes = h6.owes))
                 })))

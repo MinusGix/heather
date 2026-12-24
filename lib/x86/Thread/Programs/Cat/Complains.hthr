@@ -76,7 +76,7 @@ namespace Cat {
     fn Telling::bad(k: Telling) → Telling { k with { r15 = bv(1, 64) } }
 
     // The same for the first instruction of a run.
-    theorem lands_from({ base, here: Linear }, { n: Nat }, at: here = base + bv(n, 64), size, more: Nat): (here + bv(size, 64)) + bv(more, 64) = base + bv((n + size) + more, 64) { chain(map_eq(λ(a: Linear) => (a + bv(size, 64)) + bv(more, 64), _, _, at), lands(base, n, size, more)) }
+    theorem lands_from({ base, here: Linear }, { n: Nat }, at: here = base + bv(n, 64), size, more: Nat): (here + bv(size, 64)) + bv(more, 64) = base + bv((n + size) + more, 64) { map_eq(λ(a: Linear) => (a + bv(size, 64)) + bv(more, 64), _, _, at).trans(lands(base, n, size, more)) }
 
     // "cat: "
     theorem says_cat({ own: Rights }, { base: Linear }, p: Program(mine(own), base, code), v: View, at: v.rip = base + bv(188, 64)): Eventually(mine(own), Says(base, (telling(v)).bad, bv(2, 64), v.gpr.r14, base + bv(226, 64), base + bv(553, 64), bv(5, 64)), v) {
@@ -108,25 +108,25 @@ namespace Cat {
     // The name. Its bytes are counted up to the zero at its end.
     theorem counts({ own: Rights }, { base: Linear }, p: Program(mine(own), base, code), t: List<Byte>, v: View, at: v.rip = base + bv(231, 64), there: Linux::Text(own, v.mem, v.gpr.rsi + v.gpr.rdx, t ++ [bv(0, 8)]), whole: List::any(t, λ b => beq(b, bv(0, 8))) = false): Eventually(mine(own), Says(base, telling(v), v.gpr.rdi, v.gpr.r8, base + bv(255, 64), v.gpr.rsi, v.gpr.rdx + bv(len(t), 64)), v) {
         match t generalizing (v, at, there, whole) {
-            Nil => Program::run(own := Rights::using(own, features), base := base, lines := code, p, [231, 503], Says(base, telling(v), v.gpr.rdi, v.gpr.r8, base + bv(255, 64), v.gpr.rsi, v.gpr.rdx + bv(0, 64)), 231, v, at, λ us => (reads_byte(v, _, there.fst.fst), (λ _ => Says(rip = Refl(), rdi = Refl(), r8 = Refl(), r13 = lands(base, 243, 7, 5), rsi = Refl(), rdx = flip(Linear::plus_zero(v.gpr.rdx)), same = Refl()), λ more => false_elim(Compare::unequal(_, _, more, chain(Bytewise::one_byte(v.mem, v.gpr.rsi + v.gpr.rdx), there.fst.snd)))))),
+            Nil => Program::run(own := Rights::using(own, features), base := base, lines := code, p, [231, 503], Says(base, telling(v), v.gpr.rdi, v.gpr.r8, base + bv(255, 64), v.gpr.rsi, v.gpr.rdx + bv(0, 64)), 231, v, at, λ us => (reads_byte(v, _, there.fst.fst), (λ _ => Says(rip = Refl(), rdi = Refl(), r8 = Refl(), r13 = lands(base, 243, 7, 5), rsi = Refl(), rdx = Linear::plus_zero(v.gpr.rdx), same = Refl()), λ more => false_elim(Compare::unequal(_, _, more, Bytewise::one_byte(v.mem, v.gpr.rsi + v.gpr.rdx).trans(there.fst.snd)))))),
             Cons(b, t) with (later) => {
                 let ⟨some, whole⟩ := Bool::or_false_split(_, _, whole);
                 let After := Says(base, telling(v), v.gpr.rdi, v.gpr.r8, base + bv(255, 64), v.gpr.rsi, v.gpr.rdx + bv(Succ(len(t)), 64));
                 have one: Eventually(mine(own), Counts(base, v), v) := Program::run(own := Rights::using(own, features), base := base, lines := code, p, [231, 503], Counts(base, v), 231, v, at, λ us => (reads_byte(v, _, there.fst.fst), (λ end => {
-                    have zero: b = bv(0, 8) := chain(flip(there.fst.snd), chain(flip(Bytewise::one_byte(v.mem, v.gpr.rsi + v.gpr.rdx)), Compare::equal(_, _, end)));
-                    impossible_tf(chain(flip(chain(map_eq(λ(b: Byte) => beq(b, bv(0, 8)), _, _, zero), Refl())), some))
+                    have zero: b = bv(0, 8) := Eq::trans(there.fst.snd, Bytewise::one_byte(v.mem, v.gpr.rsi + v.gpr.rdx).symm.trans(Compare::equal(_, _, end)));
+                    impossible_tf(Eq::trans(map_eq(λ(b: Byte) => beq(b, bv(0, 8)), _, _, zero).trans(Refl()), some))
                 }, λ _ => Counts(rip = Refl(), rdi = Refl(), r8 = Refl(), rsi = Refl(), rdx = Refl(), same = Refl()))));
                 Eventually::then(one, λ w h => {
                     have mem: w.mem = v.mem := map_eq(λ(k: Telling) => k.mem, _, _, h.same);
                     have next: (w.gpr.rsi + w.gpr.rdx) = (v.gpr.rsi + v.gpr.rdx) + bv(1, 64) := {
                         rw(h.rsi, h.rdx);
-                        flip(BitVec::add_assoc(v.gpr.rsi, v.gpr.rdx, bv(1, 64)))
+                        BitVec::add_assoc(v.gpr.rsi, v.gpr.rdx, bv(1, 64)).symm
                     };
                     have text: Linux::Text(own, w.mem, w.gpr.rsi + w.gpr.rdx, t ++ [bv(0, 8)]) := {
                         rw(next, mem);
                         there.snd
                     };
-                    Eventually::weaken(later(w, h.rip, text, whole), λ w' g => Says(rip = g.rip, rdi = chain(g.rdi, h.rdi), r8 = chain(g.r8, h.r8), r13 = g.r13, rsi = chain(g.rsi, h.rsi), rdx = chain(g.rdx, chain(map_eq(λ(x: Bits(64)) => x + bv(len(t), 64), _, _, h.rdx), Linear::plus_plus(v.gpr.rdx, 1, len(t)))), same = chain(g.same, h.same)))
+                    Eventually::weaken(later(w, h.rip, text, whole), λ w' g => Says(rip = g.rip, rdi = g.rdi.trans(h.rdi), r8 = g.r8.trans(h.r8), r13 = g.r13, rsi = g.rsi.trans(h.rsi), rdx = g.rdx.trans(map_eq(λ(x: Bits(64)) => x + bv(len(t), 64), _, _, h.rdx).trans(Linear::plus_plus(v.gpr.rdx, 1, len(t)))), same = g.same.trans(h.same)))
                 })
             }
         }
@@ -144,7 +144,7 @@ namespace Cat {
                 rw(place, mem);
                 name.there
             };
-            Eventually::weaken(counts(p, t, w, h.rip, text, name.whole), λ w' g => Says(rip = g.rip, rdi = chain(g.rdi, h.rdi), r8 = chain(g.r8, h.r8), r13 = g.r13, rsi = chain(g.rsi, h.rsi), rdx = chain(g.rdx, chain(map_eq(λ(x: Bits(64)) => x + bv(len(t), 64), _, _, h.rdx), BitVec::zero_add(_))), same = chain(g.same, h.same)))
+            Eventually::weaken(counts(p, t, w, h.rip, text, name.whole), λ w' g => Says(rip = g.rip, rdi = g.rdi.trans(h.rdi), r8 = g.r8.trans(h.r8), r13 = g.r13, rsi = g.rsi.trans(h.rsi), rdx = g.rdx.trans(map_eq(λ(x: Bits(64)) => x + bv(len(t), 64), _, _, h.rdx).trans(BitVec::zero_add(_))), same = g.same.trans(h.same)))
         })
     }
 

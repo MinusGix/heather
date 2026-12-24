@@ -95,7 +95,7 @@ theorem Plain::answers<X, Y>(does: X → Y): Answers(Plain { does: does }, does)
 }
 
 theorem Counting::answers<X, Y, F: Operation<X, Y>>({ f: F }, { like: X → Y }, h: Answers(f, like), n: ℕ): Answers(Counting { does: f, calls: n }, like) {
-    λ xs => chain(Counting::alike(f, n)(xs), h(xs))
+    λ xs => Counting::alike(f, n)(xs).trans(h(xs))
 }
 
 // Then they give the same answer now, and can't be told apart later.

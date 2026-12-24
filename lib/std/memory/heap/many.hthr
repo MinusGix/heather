@@ -34,8 +34,8 @@ theorem in_pages_both(log, more: List<Ask>): in_pages(append(more, log)) = appen
     match more {
         Nil => Refl(),
         Cons(a, more) with (ih) => match a {
-            took(n) => trans(_, _, _, cong(append(took_pages(n)), _, _, ih), sym(_, _, append_assoc(_, _, _))),
-            gave(n) => trans(_, _, _, cong(append(gave_pages(n)), _, _, ih), sym(_, _, append_assoc(_, _, _)))
+            took(n) => Eq::trans(cong(append(took_pages(n)), _, _, ih), append_assoc(_, _, _)),
+            gave(n) => Eq::trans(cong(append(gave_pages(n)), _, _, ih), append_assoc(_, _, _))
         }
     }
 }
@@ -62,7 +62,7 @@ theorem large_longer(log, more: List<Ask>, is: large(log) = true): large(append(
     match more {
         Nil => is,
         Cons(a, more) with (ih) => match a {
-            took(n) => trans(_, _, _, cong(λ(b: Bool) => ! leb(n, 512) || b, _, _, ih), or_on(_)),
+            took(n) => cong(λ(b: Bool) => ! leb(n, 512) || b, _, _, ih).trans(or_on(_)),
             gave(_) => ih
         }
     }
@@ -137,6 +137,6 @@ namespace Tally({ count, first: Nat }, { start: Blocks() }, { log: List<Ask> }, 
                 still_most(none, t.most(c, h), more_pages(c, h, less_left(most_longer(c, log, times(Succ(k), Ask::took(512))))))
             }
         });
-        too_many(t.all, sum_change(17, P, more, 16, by omega, λ c _ not => sym(_, _, plus_none_of(cong(λ(b: Bool) => if b { Succ(k) } else { 0 }, _, _, not_true(_, λ e => not(same_sound(c, 16, e))))))), Refl(), least, sum_both(17, pages_of(count, start), extra), few)
+        too_many(t.all, sum_change(17, P, more, 16, by omega, λ c _ not => plus_none_of(cong(λ(b: Bool) => if b { Succ(k) } else { 0 }, _, _, not_true(_, λ e => not(same_sound(c, 16, e)))))), Refl(), least, sum_both(17, pages_of(count, start), extra), few)
     }
 }

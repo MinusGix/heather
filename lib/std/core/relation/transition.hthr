@@ -36,7 +36,7 @@ theorem StarN::cast<A>(R: A → A → Sort, n: Nat, a, a2, b, b2: A, same_start:
 
 theorem StarN::snoc<A>(R: A → A → Sort, n: Nat): (a, b, c: A) → StarN<A>(R, n, a, b) → R(b, c) → StarN<A>(R, Succ(n), a, c) {
     match n {
-        Zero => λ a b c same step => StarN::one<A>(R, a, c, j(rel_symm(same), λ s _ => R(s, c), step)),
+        Zero => λ a b c same step => StarN::one<A>(R, a, c, j(same.symm, λ s _ => R(s, c), step)),
         Succ(k) with (ih) => λ a b c run step => StarN::cons<A>(R, Succ(k), a, run.witness, c, run.proof.left, ih(run.witness, b, c, run.proof.right, step)),
     }
 }
@@ -44,7 +44,7 @@ theorem StarN::snoc<A>(R: A → A → Sort, n: Nat): (a, b, c: A) → StarN<A>(R
 // Concatenate by induction on the length of the first run.
 theorem StarN::append<A>(R: A → A → Sort, m: Nat): (n: Nat) → (a, b, c: A) → StarN<A>(R, m, a, b) → StarN<A>(R, n, b, c) → StarN<A>(R, m + n, a, c) {
     match m {
-        Zero => λ n a b c same rest => j(rel_symm(same), λ s _ => StarN<A>(R, n, s, c), rest),
+        Zero => λ n a b c same rest => j(same.symm, λ s _ => StarN<A>(R, n, s, c), rest),
         Succ(_) with (ih) => λ n a b c first rest => ⟨first.witness, first.proof.left, ih(n, first.witness, b, c, first.proof.right, rest)⟩,
     }
 }
@@ -117,7 +117,7 @@ theorem Plus::trans_star<A>(R: A → A → Sort, a, b, c: A, first: Plus<A>(R, a
 
 theorem StarN::then_plus<A>(R: A → A → Sort, n: Nat): (a, b, c: A) → StarN<A>(R, n, a, b) → Plus<A>(R, b, c) → Plus<A>(R, a, c) {
     match n {
-        Zero => λ a b c same plus => j(rel_symm(same), λ s _ => Plus<A>(R, s, c), plus),
+        Zero => λ a b c same plus => j(same.symm, λ s _ => Plus<A>(R, s, c), plus),
         Succ(k) => λ a b c first plus => Plus::cons<A>(R, a, first.witness, c, first.proof.left, Star::trans<A>(R, first.witness, b, c, ⟨k, first.proof.right⟩, Plus::star<A>(R, b, c, plus))),
     }
 }
@@ -190,10 +190,10 @@ fn Stuck<A>(R: A → A → Sort, a: A) → Sort { (b: A) → ¬R(a, b) }
 // Runs of one length from one state end at one state.
 theorem StarN::determined<A>(R: A → A → Sort, det: Deterministic<A>(R), n: Nat): (a, b, c: A) → StarN<A>(R, n, a, b) → StarN<A>(R, n, a, c) → b = c {
     match n {
-        Zero => λ a b c left right => rel_comp_eq(rel_symm(left), right),
+        Zero => λ a b c left right => Eq::trans(left, right),
         Succ(k) with (ih) => λ a b c left right => {
             let met = det(a, left.witness, right.witness, left.proof.left, right.proof.left);
-            ih(left.witness, b, c, left.proof.right, StarN::cast<A>(R, k, right.witness, left.witness, c, c, rel_symm(met), Refl(), right.proof.right))
+            ih(left.witness, b, c, left.proof.right, StarN::cast<A>(R, k, right.witness, left.witness, c, c, met, Refl(), right.proof.right))
         },
     }
 }
@@ -206,7 +206,7 @@ theorem StarN::determined_prefix<A>(R: A → A → Sort, det: Deterministic<A>(R
             Zero => λ same => Inr(⟨Succ(k), StarN::cast<A>(R, Succ(k), a, c, b, b, same, Refl(), left)⟩),
             Succ(l) => λ run => {
                 let met = det(a, left.witness, run.witness, left.proof.left, run.proof.left);
-                ih(l, left.witness, b, c, left.proof.right, StarN::cast<A>(R, l, run.witness, left.witness, c, c, rel_symm(met), Refl(), run.proof.right))
+                ih(l, left.witness, b, c, left.proof.right, StarN::cast<A>(R, l, run.witness, left.witness, c, c, met, Refl(), run.proof.right))
             },
         },
     }
@@ -226,7 +226,7 @@ theorem Star::from_stuck<A>(R: A → A → Sort, a, b: A, stuck: Stuck<A>(R, a),
 theorem Star::stuck_determined<A>(R: A → A → Sort, det: Deterministic<A>(R), a, b, c: A, left: Star<A>(R, a, b), left_stuck: Stuck<A>(R, b), right: Star<A>(R, a, c), right_stuck: Stuck<A>(R, c)): b = c {
     match Star::determined_prefix<A>(R, det, a, b, c, left, right) {
         Inl(on) => Star::from_stuck<A>(R, b, c, left_stuck, on),
-        Inr(on) => rel_symm(Star::from_stuck<A>(R, c, b, right_stuck, on)),
+        Inr(on) => Star::from_stuck<A>(R, c, b, right_stuck, on),
     }
 }
 
@@ -263,7 +263,7 @@ theorem Pending::runs<I, S>(step: I → S → S, code: List<I>): (rest: List<I>)
 theorem Pending::step_from_det<I, S>(step: I → S → S, code: List<I>, state: S): (b, c: Pending<I, S>) → Pending::StepFrom<I, S>(step, code, state, b) → Pending::StepFrom<I, S>(step, code, state, c) → b = c {
     match code {
         Nil => λ b c no _ => false_elim(no),
-        Cons(_, _) => λ b c left right => rel_comp_eq(left, rel_symm(right)),
+        Cons(_, _) => λ b c left right => Eq::trans(left, right),
     }
 }
 
@@ -475,7 +475,7 @@ theorem StarDiagram::backward<A, B, I>(S: A → A → Sort, T: B → B → Sort,
     ⟨answer.witness, match answer.proof.proof.left {
         Inl(plus) => ahead(plus),
         Inr(stutter) => match Star::cases<B>(T, b, b3, stutter.left) {
-            Inl(same) => Inr(⟨stutter.right, j(rel_symm(same), λ e _ => Match(answer.witness, a2, e), answer.proof.proof.right)⟩),
+            Inl(same) => Inr(⟨stutter.right, j(same.symm, λ e _ => Match(answer.witness, a2, e), answer.proof.proof.right)⟩),
             Inr(plus) => ahead(plus),
         },
     }⟩
@@ -588,7 +588,7 @@ fn StarDiagram::forever_n<A, B, I>(S: A → A → Sort, T: B → B → Sort, lt:
 
 theorem ForeverN::tail<B, I>(T: B → B → Sort, lt: I → I → Sort, i: I, b: B, f: ForeverN<B, I>(T, lt, i, b)): ForeverN<B, I>(T, lt, f.path(1).fst, f.path(1).snd) {
     let x = f.path(1);
-    j(rel_symm(Pair::ext((x.fst, x.snd), x, Refl(), Refl())), λ y _ => Forever<Pair<I, B>>(IndexedAnswer<B, I>(T, lt), y), Forever::tail<Pair<I, B>>(IndexedAnswer<B, I>(T, lt), (i, b), f))
+    j(Pair::ext((x.fst, x.snd), x, Refl(), Refl()), λ y _ => Forever<Pair<I, B>>(IndexedAnswer<B, I>(T, lt), y), Forever::tail<Pair<I, B>>(IndexedAnswer<B, I>(T, lt), (i, b), f))
 }
 
 // A decreasing index permits only finitely many waits. A waiting
@@ -625,7 +625,7 @@ theorem residual_step<B, I>(T: B → B → Sort, lt: I → I → Sort, wf: WellF
         Inl(same) => match ForeverN::first_plus<B, I>(T, lt, x.index, wf(x.index), x.target, x.rest) {
             ⟨index, found⟩ => match found {
                 ⟨c, result⟩ => match result.left {
-                    ⟨m, plus⟩ => ⟨ResidualRun::mk(m, index, c, plus.right, result.right), j(rel_symm(same), λ y _ => T(y, m), plus.left)⟩,
+                    ⟨m, plus⟩ => ⟨ResidualRun::mk(m, index, c, plus.right, result.right), j(same.symm, λ y _ => T(y, m), plus.left)⟩,
                 },
             },
         },

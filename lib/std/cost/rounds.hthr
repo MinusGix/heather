@@ -80,7 +80,7 @@ theorem Loop::watched_result<S, R, M>(l: Loop<S, R>, watch: S → M → M, s: S,
     let result = Loop::run(l, s);
     Loop::watched_rule(
         l, watch, λ t _ => Loop::run(l, t) = result, λ r _ => r = result,
-        λ t _ h => Pass::fold_keeps(l.step(t), Loop::run(l), chain(flip(Loop::run_unfold(l, t)), h)),
+        λ t _ h => Pass::fold_keeps(l.step(t), Loop::run(l), Loop::run_unfold(l, t).symm.trans(h)),
         s, seen, Refl()
     )
 }

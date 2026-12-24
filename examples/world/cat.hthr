@@ -163,6 +163,6 @@ theorem cat_on_linux<I: Receive, R: Receive, D: Open<R>, O: Takes, E: Writes>(ar
     λ zero => {
         let ⟨said, _, arrived⟩ := zero_says(Program { main: start(args) }, input, to, (errors, disk), zero);
         let ⟨whole, prints⟩ := does(said);
-        ⟨whole, chain(arrived, writer_text(prints))⟩
+        ⟨whole, arrived.trans(writer_text(prints))⟩
     }
 }

@@ -151,7 +151,7 @@ namespace Native {
                         },
                         different(no) => match Places::strip_right(c, d) {
                             within(rest, is_) => {
-                                let some = |n: rest == Nil| no(flip(chain(flip(Places::mapped(|r: Places::Path()| append(r, c), n)), is_)));
+                                let some = |n: rest == Nil| no(Places::mapped(|r: Places::Path()| append(r, c), n).symm.trans(is_));
                                 rw(-is_);
                                 rw(find_further(rest, c, _, _, read_same(c)(v, o, x, at_)));
                                 rw(find_further(rest, c, _, _, at_));
@@ -160,7 +160,7 @@ namespace Native {
                                 Refl()
                             },
                             outside(out) => match Places::strip_right(d, c) {
-                                within(rest, is_) => above_same(c)(v, o, x, at_, rest, d, is_, |n| no(chain(flip(Places::mapped(|r: Places::Path()| append(r, d), n)), is_))),
+                                within(rest, is_) => above_same(c)(v, o, x, at_, rest, d, is_, |n| no(Places::mapped(|r: Places::Path()| append(r, d), n).symm.trans(is_))),
                                 outside(out2) => Places::mapped(cell_if, read_apart(c, d)(v, o, Places::Apart::mk(out2, out)))
                             }
                         }

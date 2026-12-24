@@ -14,7 +14,7 @@ theorem eg_next_nodes<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool, k: Nat, p
         None => Refl(),
         Some(p) => {
             let b := eg_merge(g, p.fst, p.snd, ECong<R>);
-            trans(eg_settle_some(b, eq, k).nodes, b.nodes, g.nodes, ih(b), eg_merge_nodes(g, p.fst, p.snd, ECong<R>))
+            ih(b).trans(eg_merge_nodes(g, p.fst, p.snd, ECong<R>))
         },
     }
 }
@@ -31,5 +31,5 @@ theorem eg_close_nodes<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool): eg_clos
 theorem eg_rebuild_nodes<Op, R>(g: EGraph<Op, R>, eq: Op → Op → Bool, rule: ERewrite<Op, R>): eg_rebuild_with(g, eq, rule).nodes == eg_intern(rule.rhs, g, eq).g.nodes {
     let rhs := eg_intern(rule.rhs, g, eq);
     let b := eg_union(rhs.g, rule.lhs, rhs.id, rule.reason);
-    trans(eg_close(b, eq).nodes, b.nodes, rhs.g.nodes, eg_close_nodes(b, eq), eg_merge_nodes(rhs.g, rule.lhs, rhs.id, EGiven(rule.reason)))
+    eg_close_nodes(b, eq).trans(eg_merge_nodes(rhs.g, rule.lhs, rhs.id, EGiven(rule.reason)))
 }

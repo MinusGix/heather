@@ -108,7 +108,7 @@ fn Said::answer(line: Option<Text>) → List<Said> {
 theorem heard<T>({ said: T → List<Said> }, { terminal: T }, got: Pair<Option<Text>, T>, h: Said::Hears(said, terminal, got)): said(got.snd) = said(terminal) ++ Said::answer(got.fst) {
     match got {
         (Some(_), _) => h,
-        (None, _) => chain(h, flip(append_nil(_))),
+        (None, _) => Eq::trans(h, append_nil(_)),
     }
 }
 

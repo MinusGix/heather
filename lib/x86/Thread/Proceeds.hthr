@@ -141,7 +141,7 @@ namespace Numbers {
                 match Answer::of(a.word) {
                     did(_) => match self.file(a.word) {
                         None => Inl(Refl()),
-                        Some(_) => Inr(λ h => none_some(flip(h)))
+                        Some(_) => Inr(λ h => none_some(h.symm))
                     },
                     _ => Inl(())
                 }

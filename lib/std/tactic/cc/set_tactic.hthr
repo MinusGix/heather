@@ -34,7 +34,7 @@ theorem sets_quote_agrees<S, A>(d: DecSet<S, A>, x: A, atom: S → BExpr, v: Nat
         SBin(c, a, b) with (l, r) => {
             let p := sets_quote(atom, a);
             let q := sets_quote(atom, b);
-            trans(set_eval(d, x, SBin(c, a, b)), set_conn_bit(c, eval(p, v), eval(q, v)), eval(sets_conn(c, p, q), v), cong_binary(set_conn_bit(c), set_eval(d, x, a), set_eval(d, x, b), eval(p, v), eval(q, v), l, r), sets_conn_agrees(c, p, q, v))
+            cong_binary(set_conn_bit(c), set_eval(d, x, a), set_eval(d, x, b), eval(p, v), eval(q, v), l, r).trans(sets_conn_agrees(c, p, q, v))
         },
     }
 }
@@ -71,7 +71,7 @@ fn sets_obligation(fs: List<SetClaim>, g: SetClaim) → BExpr { BOr(BNot(sets_qu
 
 fn sets_check(n: Nat, v: Nat → Bool, fs: List<SetClaim>, g: SetClaim) → Bool { bool_check(n, v, sets_obligation(fs, g), BLit(true)) }
 
-theorem sets_mp(a, b: Bool, h: a == true, step: either(neg(a), b) == true): b == true { trans(b, either(neg(a), b), true, sym(either(neg(a), b), b, cong(|z: Bool| either(neg(z), b), a, true, h)), step) }
+theorem sets_mp(a, b: Bool, h: a == true, step: either(neg(a), b) == true): b == true { cong(|z: Bool| either(neg(z), b), a, true, h).symm.trans(step) }
 
 theorem sets_prove(n: Nat, v: Nat → Bool, fs: List<SetClaim>, g: SetClaim, facts: eval(sets_quote_facts(fs), v) == true, ok: sets_check(n, v, fs, g) == true): eval(sets_quote_goal(g), v) == true { sets_mp(eval(sets_quote_facts(fs), v), eval(sets_quote_goal(g), v), facts, bool_check_sound(n, v, sets_obligation(fs, g), BLit(true), ok)) }
 
@@ -79,14 +79,14 @@ theorem sets_unsigned(e: BExpr, v: Nat → Bool, b: Bool): eval(sets_signed(e, b
     let a := eval(e, v);
     match b {
         true => |h: a == true| h,
-        false => |h: neg(a) == true| sym(false, a, equal_sound(false, a, h)),
+        false => |h: neg(a) == true| equal_sound(false, a, h),
     }
 }
 
 theorem sets_prove_at<S, A>(d: DecSet<S, A>, env: SetEnv<S, A>(d), x: A, atom: S → BExpr, v: Nat → Bool, agrees: (s: S) → d.has(s, x) == eval(atom(s), v), e: SetExpr<S>, b: Bool, n: Nat, fs: List<SetClaim>, facts: eval(sets_quote_facts(fs), v) == true, ok: sets_check(n, v, fs, SetLiteral(sets_quote(atom, e), b)) == true): d.has(set_denote(d, env, e), x) == b {
     let q := sets_quote(atom, e);
     let verdict := sets_prove(n, v, fs, SetLiteral(q, b), facts, ok);
-    trans(d.has(set_denote(d, env, e), x), set_eval(d, x, e), b, set_expr_agrees(d, env, x, e), trans(set_eval(d, x, e), eval(q, v), b, sets_quote_agrees(d, x, atom, v, agrees, e), sets_unsigned(q, v, b, verdict)))
+    set_expr_agrees(d, env, x, e).trans(sets_quote_agrees(d, x, atom, v, agrees, e).trans(sets_unsigned(q, v, b, verdict)))
 }
 
 // K1's snapshot interface does not run the old live lookup and Synth

@@ -43,7 +43,7 @@ namespace List<A: Compare> {
             PNil => Refl(),
             PCons(x, s, t, _) with (ih) => by ground(ih),
             PSwap(x, y, t) => by ground(),
-            PTrans(s, t, u, _, _) with (first, second) => trans(s.count(a), t.count(a), u.count(a), first, second)
+            PTrans(s, t, u, _, _) with (first, second) => first.trans(second)
         }
     }
 }

@@ -28,7 +28,7 @@ namespace Native {
 
     theorem not_both(p, q, n: Nat, h: p <= n, g: n < q, k: q <= p): Empty { by omega }
 
-    theorem two_of(w: Nat): mul(2, w) = w + w { chain(mul_comm(2, w), mul_two(w)) }
+    theorem two_of(w: Nat): mul(2, w) = w + w { mul_comm(2, w).trans(mul_two(w)) }
 
     theorem half_there(w: Nat, h: 2 <= w): 1 <= div(w, 2) { by omega }
 
@@ -44,7 +44,7 @@ namespace Native {
     theorem below_of_not(a, b: Nat, h: ble(a, b) = false): b < a {
         match below_or_ge(b, a) {
             Inl(small) => small,
-            Inr(big) => impossible_tf(chain(flip(leb_true(a, b, big)), h))
+            Inr(big) => impossible_tf(Eq::trans(leb_true(a, b, big), h))
         }
     }
 
@@ -90,7 +90,7 @@ namespace Native {
     theorem least_product(q, p, w: Nat, pos: 1 <= w, two: 2 <= q, h: w < p): q + w + 1 <= mul(q, p) {
         have grows: mul(q, Succ(w)) <= mul(q, p) := mul_le_mono_l(q, _, _, h);
         have parts: mul(q, Succ(w)) = q + mul(q, w) := mul_succ(q, w);
-        have more: w + w <= mul(q, w) := eq_subst_l(λ(k: Nat) => k <= mul(q, w), flip(two_of(w)), mul_le_mono_r(w, 2, q, two));
+        have more: w + w <= mul(q, w) := eq_subst_l(λ(k: Nat) => k <= mul(q, w), two_of(w), mul_le_mono_r(w, 2, q, two));
         least_sum(q, w, _, _, _, pos, grows, parts, more)
     }
 
@@ -103,14 +103,14 @@ namespace Native {
     theorem first_step(p: Nat → Bool, k, n: Nat): first_from(p, k, Succ(n)) = way(p(k), k, first_from(p, Succ(k), n)) {
         have one_on: Succ(k) + n = k + Succ(n) := by omega;
         match bool_dec(p(k)) {
-            Inl(e) => chain(map_eq(λ(b: Bool) => List::headD(match b {
+            Inl(e) => Eq::trans(map_eq(λ(b: Bool) => List::headD(match b {
                 true => Cons(k, List::filter(p, List::range'(Succ(k), n))),
                 false => List::filter(p, List::range'(Succ(k), n))
-            }, k + Succ(n)), _, _, e), flip(map_eq(λ(b: Bool) => way(b, k, first_from(p, Succ(k), n)), _, _, e))),
-            Inr(e) => chain(map_eq(λ(b: Bool) => List::headD(match b {
+            }, k + Succ(n)), _, _, e), map_eq(λ(b: Bool) => way(b, k, first_from(p, Succ(k), n)), _, _, e)),
+            Inr(e) => Eq::trans(map_eq(λ(b: Bool) => List::headD(match b {
                 true => Cons(k, List::filter(p, List::range'(Succ(k), n))),
                 false => List::filter(p, List::range'(Succ(k), n))
-            }, k + Succ(n)), _, _, e), chain(map_eq(List::headD(List::filter(p, List::range'(Succ(k), n))), _, _, flip(one_on)), flip(map_eq(λ(b: Bool) => way(b, k, first_from(p, Succ(k), n)), _, _, e))))
+            }, k + Succ(n)), _, _, e), Eq::trans(map_eq(List::headD(List::filter(p, List::range'(Succ(k), n))), _, _, one_on.symm), map_eq(λ(b: Bool) => way(b, k, first_from(p, Succ(k), n)), _, _, e)))
         }
     }
 
@@ -119,18 +119,18 @@ namespace Native {
         match x {
             BNil => λ _ _ _ => Refl(),
             BCons(n, b, x) with (ih) => λ p k h => {
-                have here: p(k) = b := chain(map_eq(p, _, _, flip(add_zero_right(k))), h(0));
-                have later: ((i: Nat) → p(Succ(k) + i) = BitVec::bit_at(x, i)) := λ i => chain(map_eq(p, _, _, past_one(k, i)), h(Succ(i)));
+                have here: p(k) = b := Eq::trans(map_eq(p, _, _, add_zero_right(k)), h(0));
+                have later: ((i: Nat) → p(Succ(k) + i) = BitVec::bit_at(x, i)) := λ i => map_eq(p, _, _, past_one(k, i)).trans(h(Succ(i)));
                 let rest := ih(p, Succ(k), later);
-                chain(first_step(p, k, n), chain(map_eq(λ(b: Bool) => way(b, k, first_from(p, Succ(k), n)), _, _, here), match b {
-                    true => flip(add_zero_right(k)),
-                    false => chain(rest, past_one(k, _))
+                first_step(p, k, n).trans(map_eq(λ(b: Bool) => way(b, k, first_from(p, Succ(k), n)), _, _, here).trans(match b {
+                    true => add_zero_right(k).symm,
+                    false => rest.trans(past_one(k, _))
                 }))
             }
         }
     }
 
-    theorem lowest_one({ n: Nat }, x: Bits(n)): Lanes::trailingZeros(x) = BitVec::trailing_zeros(x) { chain(map_eq(List::headD(Bits::onePositions(x)), _, _, flip(none_before(n))), chain(first_is(x)(Bits::bit(x), 0, λ i => map_eq(BitVec::bit_at(x), _, _, none_before(i))), none_before(_))) }
+    theorem lowest_one({ n: Nat }, x: Bits(n)): Lanes::trailingZeros(x) = BitVec::trailing_zeros(x) { map_eq(List::headD(Bits::onePositions(x)), _, _, none_before(n)).trans(first_is(x)(Bits::bit(x), 0, λ i => map_eq(BitVec::bit_at(x), _, _, none_before(i))).trans(none_before(_))) }
 
     // ## From above
     // `r` is the number of the highest one in `n`.
@@ -152,8 +152,8 @@ namespace Native {
         let p := pow(2, w);
         let q := div(n, p);
         have parts: mul(q, p) + mod(n, p) = n := div_mul_add_mod(n, p);
-        have one: ((k: Nat) → pow(2, w + k) = mul(pow(2, k), p)) := λ k => chain(pow_add(2, w, k), mul_comm(_, _));
-        (eq_subst_l(λ(k: Nat) => k <= n, one(r), at_most(n, _, _, _, parts, mul_le_mono_r(p, _, _, h.fst))), eq_subst_l(λ(k: Nat) => n < k, chain(map_eq(λ(k: Nat) => pow(2, k), _, _, flip(past_one_right(w, r))), one(Succ(r))), next_product(n, _, _, p, _, parts, mod_lt(n, p, pow_two_pos(w)), mul_le_mono_r(p, Succ(q), _, h.snd))))
+        have one: ((k: Nat) → pow(2, w + k) = mul(pow(2, k), p)) := λ k => pow_add(2, w, k).trans(mul_comm(_, _));
+        (eq_subst_l(λ(k: Nat) => k <= n, one(r), at_most(n, _, _, _, parts, mul_le_mono_r(p, _, _, h.fst))), eq_subst_l(λ(k: Nat) => n < k, Eq::trans(map_eq(λ(k: Nat) => pow(2, k), _, _, past_one_right(w, r)), one(Succ(r))), next_product(n, _, _, p, _, parts, mod_lt(n, p, pow_two_pos(w)), mul_le_mono_r(p, Succ(q), _, h.snd))))
     }
 
     theorem doubled_low(d, x, p, a: Nat, h: p <= x, k: a = p + p): a <= (x + x) + d { by omega }
@@ -164,8 +164,8 @@ namespace Native {
 
     theorem lowest_digit({ n: Nat }, b: Bool, x: BitVec(n), r: Nat, empty: BitVec::toNat(x) = 0, h: of_bit(b) = Succ(r)): Highest(BitVec::toNat(BCons(n, b, x)), r) {
         match b generalizing (h) {
-            true => eq_subst_l(λ(r: Nat) => Highest((BitVec::toNat(x) + BitVec::toNat(x)) + 1, r), flip(succ_inj(_, _, h)), eq_subst_l(λ(k: Nat) => Highest((k + k) + 1, 0), empty, (le_refl(1), le_refl(2)))),
-            false => false_elim(succ_ne_zero(r, flip(h)))
+            true => eq_subst_l(λ(r: Nat) => Highest((BitVec::toNat(x) + BitVec::toNat(x)) + 1, r), succ_inj(_, _, h), eq_subst_l(λ(k: Nat) => Highest((k + k) + 1, 0), empty, (le_refl(1), le_refl(2)))),
+            false => false_elim(succ_ne_zero(r, h))
         }
     }
 
@@ -176,8 +176,8 @@ namespace Native {
             Zero => λ _ _ => Refl(),
             Succ(fuel) with (ih) => λ w pos => {
                 have large: ble(pow(2, w), 1) = false := no_leb(_, _, λ e => not_both(_, _, _, e, le_refl(2), pow_le_pow_r(2, 1, w, le_of_leb(1, 2, Refl()), pos)));
-                chain(map_eq(λ(b: Bool) => if b { w + Nat::log2Fuel(fuel, 2 * w, 1 / pow(2, w)) } else { if ble(2, w) { Nat::log2Fuel(fuel, w / 2, 1) } else { 0 } }, _, _, large), match bool_dec(ble(2, w)) {
-                    Inl(e) => chain(map_eq(λ(b: Bool) => if b { Nat::log2Fuel(fuel, w / 2, 1) } else { 0 }, _, _, e), ih(w / 2, half_there(w, le_of_leb(_, _, e)))),
+                map_eq(λ(b: Bool) => if b { w + Nat::log2Fuel(fuel, 2 * w, 1 / pow(2, w)) } else { if ble(2, w) { Nat::log2Fuel(fuel, w / 2, 1) } else { 0 } }, _, _, large).trans(match bool_dec(ble(2, w)) {
+                    Inl(e) => map_eq(λ(b: Bool) => if b { Nat::log2Fuel(fuel, w / 2, 1) } else { 0 }, _, _, e).trans(ih(w / 2, half_there(w, le_of_leb(_, _, e)))),
                     Inr(e) => map_eq(λ(b: Bool) => if b { Nat::log2Fuel(fuel, w / 2, 1) } else { 0 }, _, _, e)
                 })
             }
@@ -218,15 +218,15 @@ namespace Native {
     // The library counts the same from the top.
     theorem length_highest({ n: Nat }, x: BitVec(n)): (r: Nat) → BitVec::bit_length(x) = Succ(r) → Highest(BitVec::toNat(x), r) {
         match x {
-            BNil => λ r no => false_elim(succ_ne_zero(r, flip(no))),
+            BNil => λ r no => false_elim(succ_ne_zero(r, no)),
             BCons(n, b, x) with (ih) => λ r h => match nat_cases(BitVec::bit_length(x)) {
                 Inl(none) => {
-                    have empty: BitVec::toNat(x) = 0 := chain(map_eq(λ(x: BitVec(n)) => BitVec::toNat(x), _, _, BitVec::eq_zero_of_bit_length(n, x, none)), BitVec::toNat_zero(n));
-                    have at_: of_bit(b) = Succ(r) := chain(flip(BitVec::bit_length_low(n, x, b, none)), h);
+                    have empty: BitVec::toNat(x) = 0 := map_eq(λ(x: BitVec(n)) => BitVec::toNat(x), _, _, BitVec::eq_zero_of_bit_length(n, x, none)).trans(BitVec::toNat_zero(n));
+                    have at_: of_bit(b) = Succ(r) := Eq::trans(BitVec::bit_length_low(n, x, b, none), h);
                     lowest_digit(b, x, r, empty, at_)
                 },
                 Inr(more) => {
-                    have r_is: r = Succ(more.witness) := succ_inj(_, _, chain(flip(h), BitVec::bit_length_high(n, x, b, more.witness, more.proof)));
+                    have r_is: r = Succ(more.witness) := succ_inj(_, _, Eq::trans(h, BitVec::bit_length_high(n, x, b, more.witness, more.proof)));
                     let below := ih(more.witness, more.proof);
                     eq_subst_l(λ(r: Nat) => Highest(BitVec::toNat(BCons(n, b, x)), r), r_is, one_more(b, x, _, below))
                 }
@@ -236,8 +236,8 @@ namespace Native {
 
     theorem highest_one({ n: Nat }, x: Bits(n), some: 1 <= Bits::toNat(x)): BitVec::bit_length(x) = Succ(Nat::log2(Bits::toNat(x))) {
         match nat_cases(BitVec::bit_length(x)) {
-            Inl(none) => false_elim(not_none(_, some, chain(map_eq(λ(x: BitVec(n)) => BitVec::toNat(x), _, _, BitVec::eq_zero_of_bit_length(n, x, none)), BitVec::toNat_zero(n)))),
-            Inr(more) => chain(more.proof, map_eq(λ(r: Nat) => Succ(r), _, _, highest_once(_, _, _, length_highest(x)(_, more.proof), log2_highest(_, some))))
+            Inl(none) => false_elim(not_none(_, some, map_eq(λ(x: BitVec(n)) => BitVec::toNat(x), _, _, BitVec::eq_zero_of_bit_length(n, x, none)).trans(BitVec::toNat_zero(n)))),
+            Inr(more) => more.proof.trans(map_eq(λ(r: Nat) => Succ(r), _, _, highest_once(_, _, _, length_highest(x)(_, more.proof), log2_highest(_, some))))
         }
     }
 }

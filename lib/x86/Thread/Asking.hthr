@@ -115,7 +115,7 @@ namespace Told {
             Nil => match t {
                 Nil => {
                     rw(File::send_all);
-                    Sent(sink = Refl(), asked = flip(append_nil(asked)))
+                    Sent(sink = Refl(), asked = append_nil(asked))
                 },
                 Cons(b, t) => {
                     rw(SendAll::all_once, SendAll::some_once);
@@ -125,7 +125,7 @@ namespace Told {
             Cons(a, rest) with (later) => match t {
                 Nil => {
                     rw(File::send_all);
-                    Sent(sink = Refl(), asked = flip(append_nil(asked)))
+                    Sent(sink = Refl(), asked = append_nil(asked))
                 },
                 Cons(b, t) => {
                     let t := Cons(b, t);
@@ -137,13 +137,13 @@ namespace Told {
                         Answer::interrupted => {
                             have next := goes(sent ++ Nil, t);
                             rw(SendAll::all_once) in next;
-                            Goes(sink = next.sink, asked = chain(next.asked, append_assoc(asked, [write], _)))
+                            Goes(sink = next.sink, asked = next.asked.trans(append_assoc(asked, [write], _)))
                         },
                         Answer::failed(_) => Goes(sink = Refl(), asked = stops),
                         Answer::did(n) => if some: 0 < n {
                             if whole: n.toNat() <= len(t) {
                                 have next := goes(sent ++ take(t, n.toNat()), drop(t, n.toNat()));
-                                Goes(sink = next.sink, asked = chain(next.asked, append_assoc(asked, [write], _)))
+                                Goes(sink = next.sink, asked = next.asked.trans(append_assoc(asked, [write], _)))
                             } else { Goes(sink = Refl(), asked = stops) }
                         } else { Goes(sink = Refl(), asked = stops) }
                     };
@@ -179,7 +179,7 @@ namespace Told {
                                     have all := sends(number, answers, asked, sent, t);
                                     Wrote(sink = all.sink, asked = all.asked)
                                 },
-                                Some(_) => Wrote(sink = Refl(), asked = flip(append_nil(asked)))
+                                Some(_) => Wrote(sink = Refl(), asked = append_nil(asked))
                             }
                         }
                     }
@@ -203,16 +203,16 @@ namespace Told {
 
     theorem writes_all(c: Pen, ts: List<List<Byte>>): WroteAll(c, ts, write_all(c, ts)) {
         match ts generalizing (c) {
-            Nil => WroteAll(sink = Refl(), asked = flip(append_nil(calls(c)))),
+            Nil => WroteAll(sink = Refl(), asked = append_nil(calls(c))),
             Cons(t, ts) with (later) => {
                 have one := writes(c, t);
                 have more := later(Careful::write(c, t));
-                WroteAll(sink = chain(more.sink, map_eq(λ(s: Sink) => s.after_all(ts), _, _, one.sink)), asked = {
+                WroteAll(sink = more.sink.trans(map_eq(λ(s: Sink) => s.after_all(ts), _, _, one.sink)), asked = {
                     have asks: calls(Careful::write(c, t)) ++ (state(Careful::write(c, t))).asks_all(ts) = (calls(c) ++ (state(c)).asks(t)) ++ ((state(c)).after(t)).asks_all(ts) := {
                         rw(one.asked, one.sink);
                         Refl()
                     };
-                    chain(more.asked, chain(asks, append_assoc(_, _, _)))
+                    more.asked.trans(asks.trans(append_assoc(_, _, _)))
                 })
             }
         }
@@ -288,7 +288,7 @@ namespace Reading {
         }
     }
 
-    theorem next_came(from: OpenFile): Input::next(Input::new(File { raw: from })) = came(receive_some(from)) { chain(Input::next_is(Input::new(File { raw: from }), Refl(), Refl()), fetched(receive_some(from))) }
+    theorem next_came(from: OpenFile): Input::next(Input::new(File { raw: from })) = came(receive_some(from)) { Input::next_is(Input::new(File { raw: from }), Refl(), Refl()).trans(fetched(receive_some(from))) }
 
     // What comes behind one call.
     fn step(answer: Answer<List<Byte>>, after: OpenFile) → Pair<Option<List<Byte>>, Input<File<OpenFile>>> {
@@ -312,7 +312,7 @@ namespace Reading {
                     Nil => Refl(),
                     Cons(_, _) => Refl()
                 },
-                Answer::interrupted => flip(next_came(after)),
+                Answer::interrupted => next_came(after),
                 Answer::failed(_) => Refl()
             }
         }
@@ -347,7 +347,7 @@ namespace Reading {
         on_is(Input::next(from))
     }
 
-    theorem all_step(from: OpenFile): all(Input::new(File { raw: from })) = on(step((OpenFile::receive(from)).fst, (OpenFile::receive(from)).snd)) { chain(all_next(Input::new(File { raw: from })), map_eq(on, _, _, next_is(from))) }
+    theorem all_step(from: OpenFile): all(Input::new(File { raw: from })) = on(step((OpenFile::receive(from)).fst, (OpenFile::receive(from)).snd)) { all_next(Input::new(File { raw: from })).trans(map_eq(on, _, _, next_is(from))) }
 
     theorem reads(number: Bits(64), place: Nat, answers: List<Linux::Reply>, asked: List<Linux::Request>): All(Reads::of(number, answers), number, place, asked, all(Input::new(file(number, place, answers, asked)))) {
         match answers generalizing (asked) {
@@ -363,11 +363,11 @@ namespace Reading {
                 have one: (answer: Answer<List<Byte>>) → All(Reads::once(number, answer, Reads::of(number, rest)), number, place, asked, on(step(answer, after))) := λ answer => match answer {
                     Answer::did(t) => match t {
                         Nil => All(pieces = Refl(), trouble = Refl(), asked = Refl(), number = Refl(), place = Refl()),
-                        Cons(c, t) => All(pieces = map_eq(λ(l: List<List<Byte>>) => Cons(Cons(c, t), l), _, _, more.pieces), trouble = more.trouble, asked = chain(more.asked, asked'), number = more.number, place = more.place)
+                        Cons(c, t) => All(pieces = map_eq(λ(l: List<List<Byte>>) => Cons(Cons(c, t), l), _, _, more.pieces), trouble = more.trouble, asked = more.asked.trans(asked'), number = more.number, place = more.place)
                     },
                     Answer::interrupted => {
                         rw(all_next) in more;
-                        All(pieces = more.pieces, trouble = more.trouble, asked = chain(more.asked, asked'), number = more.number, place = more.place)
+                        All(pieces = more.pieces, trouble = more.trouble, asked = more.asked.trans(asked'), number = more.number, place = more.place)
                     },
                     Answer::failed(_) => All(pieces = Refl(), trouble = Refl(), asked = Refl(), number = Refl(), place = Refl())
                 };
@@ -471,15 +471,15 @@ namespace Shelf {
     theorem opens(name: List<Byte>, answers: List<Linux::Reply>, before: List<Linux::Request>, files: Nat → List<Linux::Reply>, count: Nat, asked: Nat → List<Linux::Request>): tries(Shelf { thing: Thing { answers: answers, asked: before }, files: files, count: count, asked: asked }, name) = opened(Opens::of(name, answers), before, files, count, asked) {
         have once: (d: Shelf) → tries(d, name) = settled(open(d, name), λ d => tries(d, name)) := λ d => insist_is(λ d => List::length(d.thing.answers), λ d => open(d, name), λ d => fewer(d, name), d);
         match answers generalizing (before) {
-            Nil => chain(once(_), Refl()),
+            Nil => once(_).trans(Refl()),
             Cons(a, rest) with (later) => {
                 let after := Shelf { thing: Thing { answers: rest, asked: before ++ [Opens::open(name)] }, files: files, count: count, asked: asked };
                 have any: (answer: Answer<Bits(64)>) → settled(given(after, a.word, answer), λ d => tries(d, name)) = opened(Opens::once(name, a, answer, rest, Opens::of(name, rest)), before, files, count, asked) := λ answer => match answer {
                     Answer::did(_) => Refl(),
-                    Answer::interrupted => chain(later(before ++ [Opens::open(name)]), once_more(Opens::of(name, rest), Opens::open(name), before, files, count, asked)),
+                    Answer::interrupted => later(before ++ [Opens::open(name)]).trans(once_more(Opens::of(name, rest), Opens::open(name), before, files, count, asked)),
                     Answer::failed(_) => Refl()
                 };
-                chain(once(_), any(Answer::of(a.word)))
+                once(_).trans(any(Answer::of(a.word)))
             }
         }
     }

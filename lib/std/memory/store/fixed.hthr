@@ -28,7 +28,7 @@ theorem pages_on(level, more: Nat): pages_at(level) <= pages_at(more + level) {
         Zero => le_refl(_),
         Succ(more) with (ih) => le_trans(_, _, _, ih, {
             have longer := new_pages_longer(λ _ => 0, in_pages(growing(more + level)), in_pages([Ask::took(words_at(Succ(Succ(more + level)))), Ask::gave(words_at(more + level))]));
-            eq_subst_r(λ(log: List<Ask>) => pages_at(more + level) <= new_pages(λ _ => 0, log), sym(_, _, in_pages_both(growing(more + level), [Ask::took(words_at(Succ(Succ(more + level)))), Ask::gave(words_at(more + level))])), longer)
+            eq_subst_r(λ(log: List<Ask>) => pages_at(more + level) <= new_pages(λ _ => 0, log), in_pages_both(growing(more + level), [Ask::took(words_at(Succ(Succ(more + level)))), Ask::gave(words_at(more + level))]), longer)
         })
     }
 }
@@ -77,7 +77,7 @@ theorem words256({ n: Nat }, is: n = 256): 131072 = 512 * n { by omega }
 theorem region256: Region(256) {
     have product: (512 * 256: u64) = 131072 := Refl();
     have number: (131072: u64).toNat() = 131072 := by omega;
-    Region::mk(by omega, trans(_, _, _, cong(λ(x: u64) => x.toNat(), _, _, product), trans(_, _, _, number, words256(pages256))))
+    Region::mk(by omega, cong(λ(x: u64) => x.toNat(), _, _, product).trans(number.trans(words256(pages256))))
 }
 
 namespace Store<M: Moves>({ s0: State<M, 256> }) {

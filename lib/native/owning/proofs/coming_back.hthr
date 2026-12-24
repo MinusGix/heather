@@ -91,7 +91,7 @@ namespace Native {
                     Nil => |_, _, _, h| h,
                     Cons(u, _) with (ih) => |xs, vs| match xs {
                         Nil => |_, h| h,
-                        Cons(x, xs) => |s, h| (Places::along(Kept_or(u, vs.fst), flip(s.fst), h.fst), ih(xs, vs.snd, s.snd, h.snd))
+                        Cons(x, xs) => |s, h| (Places::along(Kept_or(u, vs.fst), s.fst, h.fst), ih(xs, vs.snd, s.snd, h.snd))
                     }
                 }
             }
@@ -145,8 +145,8 @@ namespace Native {
                 match us {
                     Nil => |_, _, _, _, _| Refl(),
                     Cons(u, us) with (ih) => |from, base, vs, same_, h| {
-                        have at_: regs(from) == handed(S, n, from_regs(base)) := chain(Places::mapped(regs, flip(first_sum(from))), chain(same_(0, first_low(_)), Places::mapped(|m: Nat| handed(S, n, from_regs(m)), first_sum(base))));
-                        (Places::along(Kept_or(u, out_val(S, u)(vs.fst)), flip(at_), handed_kept(S, n, u, vs.fst, _, Places::along(|m: Nat| Kept(u)(vs.fst)(from_regs(m)), first_sum(base), h(0, Value::mk(u, vs.fst), Refl())))), ih(Succ(from), Succ(base), vs.snd, |i, low| chain(Places::mapped(regs, flip(next_sum(from, i))), chain(same_(Succ(i), next_low(_, _, low)), Places::mapped(|m: Nat| handed(S, n, from_regs(m)), next_sum(base, i)))), |i, v, e| Places::along(|m: Nat| Kept(v.ty)(v.val)(from_regs(m)), next_sum(base, i), h(Succ(i), v, e))))
+                        have at_: regs(from) == handed(S, n, from_regs(base)) := Eq::trans(Places::mapped(regs, first_sum(from)), same_(0, first_low(_)).trans(Places::mapped(|m: Nat| handed(S, n, from_regs(m)), first_sum(base))));
+                        (Places::along(Kept_or(u, out_val(S, u)(vs.fst)), at_, handed_kept(S, n, u, vs.fst, _, Places::along(|m: Nat| Kept(u)(vs.fst)(from_regs(m)), first_sum(base), h(0, Value::mk(u, vs.fst), Refl())))), ih(Succ(from), Succ(base), vs.snd, |i, low| Eq::trans(Places::mapped(regs, next_sum(from, i)), same_(Succ(i), next_low(_, _, low)).trans(Places::mapped(|m: Nat| handed(S, n, from_regs(m)), next_sum(base, i)))), |i, v, e| Places::along(|m: Nat| Kept(v.ty)(v.val)(from_regs(m)), next_sum(base, i), h(Succ(i), v, e))))
                     }
                 }
             }
@@ -158,11 +158,11 @@ namespace Native {
                     lent(c, ours, is_) => {
                         let T = thing_lent(S, ps, h, o, fine, ours.j, ours.low);
                         let rest = ours.rest;
-                        have seen: u(c) == cell_if(find(rest)(renamed(inward(ps), T.thing))) := chain(left(c, Places::rooted_in(Places::ours_in(ours))), chain(Places::mapped(tree_of(lent(ps, o)), flip(ours.is_)), chain(tree_is(_, _, |e| one_path(rest, ours.j, e)), Places::mapped(cell_if, find_further(rest, [ours.j], _, _, chain(lent_find(ps, o, ours.j, T.one.loan, T.one.there), Places::mapped(|x: Thing| Some(renamed(inward(ps), x)), T.seen)))))));
-                        have back_ := chain(Places::mapped(Places::outward(S), seen), chain(out_cell(S, _), chain(Places::mapped(recell(Names_out(S)), cells_renamed(inward(ps), Names_in(S, ps), |q, some| in_same(S, ps, h, q, some), T.thing, T.along, rest)), in_and_out(S, ps, h, T.thing, T.along, rest))));
-                        have at_q: append(rest, T.one.at) == q := chain(flip((way_known(ps, S, h, ours.j, T.one.loan, T.one.at, T.one.there, T.one.is_, rest)).snd), chain(Places::mapped(Places::outer(S), ours.is_), is_));
-                        have was := chain(tree(append(rest, T.one.at)), chain(tree_is(o, _, |e| over_some(rest, T.one.at, T.some, e)), Places::mapped(cell_if, find_further(rest, T.one.at, o, T.thing, T.there_))));
-                        chain(back_, chain(flip(was), Places::mapped(t, at_q)))
+                        have seen: u(c) == cell_if(find(rest)(renamed(inward(ps), T.thing))) := left(c, Places::rooted_in(Places::ours_in(ours))).trans(Eq::trans(Places::mapped(tree_of(lent(ps, o)), ours.is_), tree_is(_, _, |e| one_path(rest, ours.j, e)).trans(Places::mapped(cell_if, find_further(rest, [ours.j], _, _, lent_find(ps, o, ours.j, T.one.loan, T.one.there).trans(Places::mapped(|x: Thing| Some(renamed(inward(ps), x)), T.seen)))))));
+                        have back_ := Places::mapped(Places::outward(S), seen).trans(out_cell(S, _).trans(Places::mapped(recell(Names_out(S)), cells_renamed(inward(ps), Names_in(S, ps), |q, some| in_same(S, ps, h, q, some), T.thing, T.along, rest)).trans(in_and_out(S, ps, h, T.thing, T.along, rest))));
+                        have at_q: append(rest, T.one.at) == q := Eq::trans((way_known(ps, S, h, ours.j, T.one.loan, T.one.at, T.one.there, T.one.is_, rest)).snd, Places::mapped(Places::outer(S), ours.is_).trans(is_));
+                        have was := tree(append(rest, T.one.at)).trans(tree_is(o, _, |e| over_some(rest, T.one.at, T.some, e)).trans(Places::mapped(cell_if, find_further(rest, T.one.at, o, T.thing, T.there_))));
+                        back_.trans(Eq::trans(was, Places::mapped(t, at_q)))
                     }
                 };
                 on(_, Places::inner_right(len(ps), S, q))
@@ -194,7 +194,7 @@ namespace Native {
                     None => Refl(),
                     Some(c) => {
                         have same_ := same_outward(ps, ways, c);
-                        chain(flip(out_same(S, loans_of(ps)(ways), spots, c, Places::along(|o: Place()| Option::IsSome(o), flip(same_), some))), Places::mapped(as_cell, same_))
+                        out_same(S, loans_of(ps)(ways), spots, c, Places::along(|o: Place()| Option::IsSome(o), same_, some)).symm.trans(Places::mapped(as_cell, same_))
                     }
                 }
             }
@@ -203,8 +203,8 @@ namespace Native {
                 match v generalizing (h) {
                     mk(t, v) => match t generalizing (v, h) {
                         owning(k) => match k generalizing (v, h) {
-                            place => ⟨ps, (at_, |some| chain(h, back_name(S, ps, ways, spots, v, some)))⟩,
-                            look => ⟨ps, (at_, |some| chain(h, back_name(S, ps, ways, spots, v, some)))⟩,
+                            place => ⟨ps, (at_, |some| Eq::trans(h, back_name(S, ps, ways, spots, v, some)))⟩,
+                            look => ⟨ps, (at_, |some| Eq::trans(h, back_name(S, ps, ways, spots, v, some)))⟩,
                             owners => ()
                         },
                         _ => h
@@ -219,7 +219,7 @@ namespace Native {
                         Nil => |_, h| h,
                         Cons(p, ps) => |low, h| {
                             let two = Places::and_parts_(_, _, low);
-                            (Place_at::mk(h.fst.value, chain(entered_low(g, base, us, vs, n, le_of_leb(_, _, two.fst)), h.fst.there), h.fst.is_, h.fst.ref_), ih(ps, two.snd, h.snd))
+                            (Place_at::mk(h.fst.value, entered_low(g, base, us, vs, n, le_of_leb(_, _, two.fst)).trans(h.fst.there), h.fst.is_, h.fst.ref_), ih(ps, two.snd, h.snd))
                         }
                     }
                 }
@@ -231,7 +231,7 @@ namespace Native {
                     Inl(h) => {
                         have at_ := k.places;
                         rw(h.fst) in at_;
-                        Places::along(|ps: List<Place()>| Places::grafted(len(loans_of(ps)(K.ways)), S, s.tree, u)(q) == s.tree(q), flip(at_), Refl())
+                        Places::along(|ps: List<Place()>| Places::grafted(len(loans_of(ps)(K.ways)), S, s.tree, u)(q) == s.tree(q), Eq::symm(at_), Refl())
                     },
                     Inr(h) => {
                         have left_: Leaves(us, vs, first_owners(params)(from_on(0, len(params))), start_values(params, args), v) := leaves_;
@@ -240,14 +240,14 @@ namespace Native {
                             None => Unit,
                             Some(n) => Exists<Thing>(|l| Pair<Owners_at(start_values(params, args), n, l), Same_tree(v, l)>)
                         }) → Same_tree(v, lent(loans_of(k.ps)(K.ways), k.was)) = |_, _, b| match b {
-                            none => |e, _| Option::none_ne_some(_, chain(flip(e), h.snd.fst), _),
+                            none => |e, _| Option::none_ne_some(_, Eq::trans(e, h.snd.fst), _),
                             one(n, o, there_) => |e, w| {
                                 let ⟨l, two⟩ = w;
-                                Places::along(Same_tree(v), chain(owners_inj(one_value(start_values(params, args), n, two.fst, there_)), Option::some_inj(_, _, chain(flip(e), h.snd.fst))), two.snd)
+                                Places::along(Same_tree(v), owners_inj(one_value(start_values(params, args), n, two.fst, there_)).trans(Option::some_inj(_, _, Eq::trans(e, h.snd.fst))), two.snd)
                             }
                         };
                         let same_ = on(_, _, given_back_right(params, start_values(params, args))(from_on(0, len(params)), args, args_from(start_values(params, args), params)(0, args, |i| start_is(params, args, i))), Refl(), left_);
-                        unchanged_back(S, loans_of(k.ps)(K.ways), spots, k.was, k.fine, s.tree, u, h.fst, |c, yes| chain(rooted_(c, yes), same_(c)), q)
+                        unchanged_back(S, loans_of(k.ps)(K.ways), spots, k.was, k.fine, s.tree, u, h.fst, |c, yes| rooted_(c, yes).trans(same_(c)), q)
                     }
                 }
             }
@@ -265,7 +265,7 @@ namespace Native {
                         rw(is_.fst) in from_;
                         have left_: Leaves(us, vs, first_owners(params)(from_on(0, len(params))), start_values(params, args), v) := leaves_;
                         rw(some_) in left_;
-                        ⟨k.was, (chain(entered_low(g, base, us, vs, n, two.snd), chain(Places::mapped(g, flip(only_one(o, n, from_))), is_.snd)), |fits, q| chain(tree(q), comes_back(S, loans_of(k.ps)(K.ways), spots, k.was, l, k.fine, fits, apart, s.tree, u, h.fst, |c, yes| chain(rooted_(c, yes), left_(c)), q)))⟩
+                        ⟨k.was, (entered_low(g, base, us, vs, n, two.snd).trans(Eq::trans(Places::mapped(g, only_one(o, n, from_)), is_.snd)), |fits, q| tree(q).trans(comes_back(S, loans_of(k.ps)(K.ways), spots, k.was, l, k.fine, fits, apart, s.tree, u, h.fst, |c, yes| rooted_(c, yes).trans(left_(c)), q)))⟩
                     }
                 }
             }
@@ -276,8 +276,8 @@ namespace Native {
                 |n, in_| {
                     let two = in_below(base, K.was, n, in_);
                     let ⟨o, old⟩ = k.newest(n, two.fst);
-                    let stays_: (q: Places::Path()) → C.t.tree(q) == s.tree(q) = |q| chain(C.tree(q), not_changed(g, s, K, f.params, params, k, C.S, C.spots, C.v.tree, _, |c, yes| Places::side_true(_, _, _, yes), us, vs, none_, leaves_, q));
-                    ⟨o, (chain(entered_low(g, base, us, vs, n, two.snd), old.fst), |q| chain(stays_(q), old.snd(q)))⟩
+                    let stays_: (q: Places::Path()) → C.t.tree(q) == s.tree(q) = |q| C.tree(q).trans(not_changed(g, s, K, f.params, params, k, C.S, C.spots, C.v.tree, _, |c, yes| Places::side_true(_, _, _, yes), us, vs, none_, leaves_, q));
+                    ⟨o, (entered_low(g, base, us, vs, n, two.snd).trans(old.fst), |q| stays_(q).trans(old.snd(q)))⟩
                 }
             }
 
@@ -363,11 +363,11 @@ namespace Native {
                         let U = said(_, _, _, _, d);
                         let e = same_code(U.code);
                         have below_: all_below(base, K.refs) == true := is_yes(_, _, U.none);
-                        let M = made(base, fit.snd, Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(q), flip(e.fst), fine));
+                        let M = made(base, fit.snd, Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(q), e.fst, fine));
                         let t = Places::State::mk(M.regs, q.tree);
                         let h = entered(g, base, us, vs);
-                        let E: Entered(base, us, vs, Met::mk(now_back(K, base, first_owners(us)(from_on(base, len(us)))), map(us, is_back(K.refs))), g, s, t) = Entered::mk(|n, lt| chain(M.low(n, lt), low(n, lt_of_lt_of_le(n, base, size, lt, fit.snd))), |i, v, at_| Places::along(|j: Is| Right(j, v, h, M.regs(base + i)), flip(back_at(us, K.refs)(vs, i, v, at_)), back_right(C.S, k.ps, K.ways, C.spots, K.refs, h, more_below(g, base, us, vs, K.refs)(k.ps, below_, k.places), v, _, M.kept(i, _, out_nth(C.S, us)(vs, i, v, at_)))), Places::along(|t: Places::Tree()| Owned(now_back(K, base, first_owners(us)(from_on(base, len(us)))), h, t), flip(tree), behind_right(Z, f, cs, g, s, K, params, size, free, r, k, C, base, us, vs, below_, leaves_)));
-                        let end_ = chain(Places::mapped(|m: List<Option<Met>>| Places::at_or(m, None)(l), flip(e.snd)), ends_at(l, _));
+                        let E: Entered(base, us, vs, Met::mk(now_back(K, base, first_owners(us)(from_on(base, len(us)))), map(us, is_back(K.refs))), g, s, t) = Entered::mk(|n, lt| M.low(n, lt).trans(low(n, lt_of_lt_of_le(n, base, size, lt, fit.snd))), |i, v, at_| Places::along(|j: Is| Right(j, v, h, M.regs(base + i)), back_at(us, K.refs)(vs, i, v, at_), back_right(C.S, k.ps, K.ways, C.spots, K.refs, h, more_below(g, base, us, vs, K.refs)(k.ps, below_, k.places), v, _, M.kept(i, _, out_nth(C.S, us)(vs, i, v, at_)))), Places::along(|t: Places::Tree()| Owned(now_back(K, base, first_owners(us)(from_on(base, len(us)))), h, t), tree, behind_right(Z, f, cs, g, s, K, params, size, free, r, k, C, base, us, vs, below_, leaves_)));
+                        let end_ = Places::mapped(|m: List<Option<Met>>| Places::at_or(m, None)(l), e.snd.symm).trans(ends_at(l, _));
                         Places::along(|c: Places::Code| Lands(L, q, c, Label::block(base, ts), Places::at_or(ends, None)(l), l, us, vs, g, s), e.fst, Lands::mk(Some(l), t, through_then(L, _, Places::Code::leave(l))(q, t, t, Some(l), M.runs, (Refl(), Refl())), (Refl(), ⟨_, (end_, E)⟩)))
                     },
                     round(base, ts, now) => |d| {
@@ -375,10 +375,10 @@ namespace Native {
                         let e = same_code(U.code);
                         let two = Places::and_parts_(_, _, is_yes(_, _, U.none));
                         let words = not_either(_, _, not_true_(_, two.fst));
-                        let M = made(base, fit.snd, Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(q), flip(e.fst), fine));
+                        let M = made(base, fit.snd, Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(q), e.fst, fine));
                         let t = Places::State::mk(M.regs, q.tree);
                         let h = entered(g, base, us, vs);
-                        let E: Entered(base, us, vs, Met::mk(Now::these(now), all_good(us)), g, s, t) = Entered::mk(|n, lt| chain(M.low(n, lt), low(n, lt_of_lt_of_le(n, base, size, lt, fit.snd))), |i, v, at_| Places::along(|j: Is| Right(j, v, h, M.regs(base + i)), flip(good_at(us)(vs, i, v, at_)), still_good(C.S, v, word_at(us)(vs, i, v, words.fst, at_), h, _, M.kept(i, _, out_nth(C.S, us)(vs, i, v, at_)))), |n, in_| Places::along(|t: Places::Tree()| Owned(Now::these(below(base, K.was)), h, t), flip(tree), still_same(Z, f, cs, g, s, K, params, size, free, r, k, C, base, us, vs, leaves_, no_owners_left(us, g)(0, vs, words.snd)))(n, all_there(now, _, n)(two.snd, in_)));
+                        let E: Entered(base, us, vs, Met::mk(Now::these(now), all_good(us)), g, s, t) = Entered::mk(|n, lt| M.low(n, lt).trans(low(n, lt_of_lt_of_le(n, base, size, lt, fit.snd))), |i, v, at_| Places::along(|j: Is| Right(j, v, h, M.regs(base + i)), good_at(us)(vs, i, v, at_), still_good(C.S, v, word_at(us)(vs, i, v, words.fst, at_), h, _, M.kept(i, _, out_nth(C.S, us)(vs, i, v, at_)))), |n, in_| Places::along(|t: Places::Tree()| Owned(Now::these(below(base, K.was)), h, t), tree.symm, still_same(Z, f, cs, g, s, K, params, size, free, r, k, C, base, us, vs, leaves_, no_owners_left(us, g)(0, vs, words.snd)))(n, all_there(now, _, n)(two.snd, in_)));
                         Places::along(|c: Places::Code| Lands(L, q, c, Label::round(base, ts, now), Places::at_or(ends, None)(l), l, us, vs, g, s), e.fst, Lands::mk(Some(l), t, through_then(L, _, Places::Code::leave(l))(q, t, t, Some(l), M.runs, (Refl(), Refl())), (Refl(), E)))
                     },
                     way(_, _, _, _, _) => |d| impossible_ft(Places::mapped(is_drawn, d))
@@ -403,10 +403,10 @@ namespace Native {
                 match os {
                     Nil => |_, _, _, h| false_elim(h),
                     Cons(us, _) with (ih) => |w, base, r| match r {
-                        Inl(_) => |h| ⟨0, chain(h.which, Places::mapped(Places::Cell::num, flip(first_sum(w))))⟩,
+                        Inl(_) => |h| ⟨0, Eq::trans(h.which, Places::mapped(Places::Cell::num, first_sum(w)))⟩,
                         Inr(r) => |h| {
                             let ⟨i, e⟩ = ih(Succ(w), base + len(us), r, h);
-                            ⟨Succ(i), chain(e, Places::mapped(Places::Cell::num, flip(next_sum(w, i))))⟩
+                            ⟨Succ(i), Eq::trans(e, Places::mapped(Places::Cell::num, next_sum(w, i)))⟩
                         }
                     }
                 }
@@ -463,33 +463,33 @@ namespace Native {
                             Cons(o2, os) => |d| {
                                 let A = and_then(_, _, _, _, d);
                                 let B = and_then(_, _, _, _, A.then);
-                                let fine = Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(q), flip((same_code(B.then)).fst), fine);
+                                let fine = Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(q), (same_code(B.then)).fst.symm, fine);
                                 let test = Places::Op::word(Succ(free), is_way(w), [free]);
                                 // The number that says which way it was.
                                 let ⟨i, number_⟩ = way_number(all, _, _, C.v, Cons(us, Cons(o2, os)))(w, Succ(pre), r, left);
-                                have reg: q.regs(free) == Places::Cell::num(w + i) := chain(tag, Places::mapped(handed(C.S, n), number_));
+                                have reg: q.regs(free) == Places::Cell::num(w + i) := tag.trans(Places::mapped(handed(C.S, n), number_));
                                 let bit_ = is_way(w)([w + i]);
                                 let p = Places::State::mk(Places::set(q.regs, Succ(free), Places::Cell::num(bit_)), q.tree);
                                 let step_: Places::Runs(L, does(test))(q, None, p) = (Refl(), Z.speaks.op(test, q, p, Places::Does::word(Succ(free), is_way(w), [free], [w + i], q, (reg, Refl()))));
                                 let later = fine.snd(p, step_)(bit_, set_here(q.regs, Succ(free), _));
-                                let low2 = |m: Nat, lt: m < size| chain(set_other(q.regs, Succ(free), _, m, |e| not_free(size, free, m, wide, lt, e)), low(m, lt));
-                                let res2: (i: Nat) → i < total(Cons(us, Cons(o2, os))) → p.regs(from + i) == handed(C.S, n, C.v.regs(Succ(pre) + i)) = |i, lt| chain(set_other(q.regs, Succ(free), _, from + i, |e| not_result(free, pre, i, e)), res(i, lt));
+                                let low2 = |m: Nat, lt: m < size| set_other(q.regs, Succ(free), _, m, |e| not_free(size, free, m, wide, lt, e)).trans(low(m, lt));
+                                let res2: (i: Nat) → i < total(Cons(us, Cons(o2, os))) → p.regs(from + i) == handed(C.S, n, C.v.regs(Succ(pre) + i)) = |i, lt| set_other(q.regs, Succ(free), _, from + i, |e| not_result(free, pre, i, e)).trans(res(i, lt));
                                 from_as(B.then, match r generalizing (left, number_, reg) {
                                     Inl(vs) => {
                                         have same_: bit_ == 1 := {
-                                            have w_: Places::Cell::num(w + i) == Places::Cell::num(w) := chain(flip(number_), left.which);
-                                            chain(Places::mapped(|m: Nat| is_way(w)([m]), number_in(_, _, w_)), Places::side_true(same(w, w), 1, 0, same_itself(w)))
+                                            have w_: Places::Cell::num(w + i) == Places::Cell::num(w) := Eq::trans(number_, left.which);
+                                            Places::mapped(|m: Nat| is_way(w)([m]), number_in(_, _, w_)).trans(Places::side_true(same(w, w), 1, 0, same_itself(w)))
                                         };
                                         let R = this(rs.fst)(vs, left, A.code, A.inner, p, tree, low2, |i, lt| res2(i, first_part(i, len(us), _, lt)), later.fst(Places::mapped(|m: Nat| same(m, 0), same_)), A.first);
-                                        Reaches_from::mk(R.x, R.t, Inl(⟨p, (step_, ⟨bit_, (Z.speaks.number(p, Succ(free), bit_, set_here(q.regs, Succ(free), _)), (|_| R.runs, |no| impossible_ft(chain(flip(Places::mapped(|m: Nat| same(m, 0), same_)), no))))⟩)⟩), arrives_first(ls, A.inner, B.inner, g, s, R.x, R.t, outs, _, R.arrives))
+                                        Reaches_from::mk(R.x, R.t, Inl(⟨p, (step_, ⟨bit_, (Z.speaks.number(p, Succ(free), bit_, set_here(q.regs, Succ(free), _)), (|_| R.runs, |no| impossible_ft(Places::mapped(|m: Nat| same(m, 0), same_).symm.trans(no))))⟩)⟩), arrives_first(ls, A.inner, B.inner, g, s, R.x, R.t, outs, _, R.arrives))
                                     },
                                     Inr(r2) => {
                                         have same_: bit_ == 0 := {
                                             let ⟨j, e⟩ = way_number(all, _, _, C.v, Cons(o2, os))(Succ(w), Succ(pre) + len(us), r2, left);
-                                            chain(Places::mapped(|m: Nat| is_way(w)([m]), number_in(_, _, chain(flip(number_), e))), Places::side_false(same(Succ(w) + j, w), 1, 0, later_way(w, j)))
+                                            Eq::trans(Places::mapped(|m: Nat| is_way(w)([m]), number_in(_, _, Eq::trans(number_, e))), Places::side_false(same(Succ(w) + j, w), 1, 0, later_way(w, j)))
                                         };
-                                        let R = ih(rs.snd, Succ(w), pre + len(us), p, tree, low2, chain(set_other(q.regs, Succ(free), _, free, |e| not_next(free, e)), tag), |i, lt| Places::along(|m: Nat| p.regs(m) == handed(C.S, n, C.v.regs(Succ(pre + len(us)) + i)), sum_there(Succ(Succ(free)), pre, len(us), i), Places::along(|m: Nat| p.regs(from + (len(us) + i)) == handed(C.S, n, C.v.regs(m)), sum_here(pre, len(us), i), res2(len(us) + i, second_part(i, len(us), _, lt)))), r2, left, B.code, B.inner, later.snd(Places::mapped(|m: Nat| same(m, 0), same_)), Places::along(|m: Nat| ways_on(ls, K, Cons(o2, os))(routes(outs, Cons(o2, os))(rs.snd), Succ(w), m, free) == Drawn::ok(B.code, B.inner), add_assoc(Succ(Succ(free)), pre, len(us)), B.first));
-                                        Reaches_from::mk(R.x, R.t, Inl(⟨p, (step_, ⟨bit_, (Z.speaks.number(p, Succ(free), bit_, set_here(q.regs, Succ(free), _)), (|no| impossible_tf(chain(flip(Places::mapped(|m: Nat| same(m, 0), same_)), no)), |_| R.runs))⟩)⟩), arrives_second(ls, A.inner, B.inner, g, s, R.x, R.t, outs, _, R.arrives))
+                                        let R = ih(rs.snd, Succ(w), pre + len(us), p, tree, low2, set_other(q.regs, Succ(free), _, free, |e| not_next(free, e)).trans(tag), |i, lt| Places::along(|m: Nat| p.regs(m) == handed(C.S, n, C.v.regs(Succ(pre + len(us)) + i)), sum_there(Succ(Succ(free)), pre, len(us), i), Places::along(|m: Nat| p.regs(from + (len(us) + i)) == handed(C.S, n, C.v.regs(m)), sum_here(pre, len(us), i), res2(len(us) + i, second_part(i, len(us), _, lt)))), r2, left, B.code, B.inner, later.snd(Places::mapped(|m: Nat| same(m, 0), same_)), Places::along(|m: Nat| ways_on(ls, K, Cons(o2, os))(routes(outs, Cons(o2, os))(rs.snd), Succ(w), m, free) == Drawn::ok(B.code, B.inner), add_assoc(Succ(Succ(free)), pre, len(us)), B.first));
+                                        Reaches_from::mk(R.x, R.t, Inl(⟨p, (step_, ⟨bit_, (Z.speaks.number(p, Succ(free), bit_, set_here(q.regs, Succ(free), _)), (|no| impossible_tf(Places::mapped(|m: Nat| same(m, 0), same_).symm.trans(no)), |_| R.runs))⟩)⟩), arrives_second(ls, A.inner, B.inner, g, s, R.x, R.t, outs, _, R.arrives))
                                     }
                                 })
                             }

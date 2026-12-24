@@ -99,7 +99,7 @@ theorem count_words_right<K: Hash + Compare>(words: List<K>, k: K): count_words(
             _ + 1 => Refl()
         }
     };
-    Loop::each_rule(count_words::loop, Refl(), λ rest m => more(m.get(k), rest.count(k)) = times(words.count(k)), λ w rest m so_far => trans(_, _, _, more_after(m, w, rest, k), so_far), words, HashMap::new, start)
+    Loop::each_rule(count_words::loop, Refl(), λ rest m => more(m.get(k), rest.count(k)) = times(words.count(k)), λ w rest m so_far => more_after(m, w, rest, k).trans(so_far), words, HashMap::new, start)
 }
 
 // The order of the words makes no difference, not even to where they are in memory.

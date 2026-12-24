@@ -95,7 +95,7 @@ namespace Tty {
         match answer {
             Answer::did(n) => {
                 let n := n.toNat();
-                have length: len(a.text(n)) = n := chain(SendAll::len_is(a.text(n)), Linux::firsts_length(a.bytes, n));
+                have length: len(a.text(n)) = n := SendAll::len_is(a.text(n)).trans(Linux::firsts_length(a.bytes, n));
                 rw(In::given);
                 if few: n <= In::room { le_trans(_, _, _, le_of_same(length), few) } else { () }
             },

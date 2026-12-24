@@ -137,7 +137,7 @@ fn rounds<A, S>(body: A → S → S, xs: List<A>, s: S) → S {
 theorem rounds_run<A, S>(body: A → S → S, xs: List<A>, s: S): Loop::run(Loop::each(body), (xs, s)) = rounds(body, xs, s) {
     match xs {
         Nil => Loop::each_done(body, s),
-        Cons(a, rest) => chain(Loop::each_unfold(body, _, Refl(), a, rest, s), rounds_run(body, rest, body(a, s))),
+        Cons(a, rest) => Loop::each_unfold(body, _, Refl(), a, rest, s).trans(rounds_run(body, rest, body(a, s))),
     }
 }
 

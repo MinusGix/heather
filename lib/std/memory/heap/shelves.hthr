@@ -285,7 +285,7 @@ namespace Shelves<L, count: u64, last: u64> {
                 fits
             },
             Inr(not) => {
-                rw(s.with_other(size, i, k, low, t.index(count.toNat()), λ is => not(t.same_index(here, at, at_here, trans(_, _, _, is, index)))));
+                rw(s.with_other(size, i, k, low, t.index(count.toNat()), λ is => not(t.same_index(here, at, at_here, is.trans(index)))));
                 s.fitting(t, at)
             }
         }
@@ -429,16 +429,16 @@ namespace Shelves<L, count: u64, last: u64> {
             None => λ _ => Refl(),
             Some(u) => λ is => {
                 have ⟨at, word⟩ := spot_at_some(is);
-                table(u, at, λ same => not(trans(_, _, _, word, cong(λ(t: Spot) => t.word(count.toNat()), _, _, same))))
+                table(u, at, λ same => not(word.trans(cong(λ(t: Spot) => t.word(count.toNat()), _, _, same))))
             }
         };
         have there_too: (∀ x: Nat, ¬(x = t.word(count.toNat())) → ∀ o: Option<Spot>, s.at_word(x) = o → after.words_by(o) = s.words_by(o)) := λ x not o => match o {
             None => λ _ => Refl(),
             Some(u) => λ is => {
                 have ⟨at, word⟩ := spot_at_some(is);
-                have other: ¬(u = t) := λ same => not(trans(_, _, _, word, cong(λ(t: Spot) => t.word(count.toNat()), _, _, same)));
+                have other: ¬(u = t) := λ same => not(word.trans(cong(λ(t: Spot) => t.word(count.toNat()), _, _, same)));
                 have few := s.not_more(u, at);
-                trans(_, _, _, cong(λ(n: Nat) => List::part(after.words, 512 * u.page(count.toNat()), 512 * n), _, _, table(u, at, other)), List::same_part(s.words, after.words, _, _, λ i from to => words(i, match u.apart(t, at, there, other) {
+                cong(λ(n: Nat) => List::part(after.words, 512 * u.page(count.toNat()), 512 * n), _, _, table(u, at, other)).trans(List::same_part(s.words, after.words, _, _, λ i from to => words(i, match u.apart(t, at, there, other) {
                     Inl(before) => Inl(in_front_of(to, few, before)),
                     Inr(behind) => Inr(comes_after(from, behind))
                 })))
@@ -486,7 +486,7 @@ namespace Shelving({ count, last: u64 }) {
             have all: (row_of(count.toNat(), j) + i.toNat() * pages_in(j)) + pages_in(j) <= row_of(count.toNat(), j) + 2 * count.toNat() := in_row;
             by omega
         };
-        have product: (size.pages * i).toNat() = i.toNat() * pages_in(j) := trans(_, _, _, small_product(size.pages, i, by omega), turn);
+        have product: (size.pages * i).toNat() = i.toNat() * pages_in(j) := small_product(size.pages, i, by omega).trans(turn);
         have row: size.row.toNat() = row_of(count.toNat(), j) := is.row;
         have all: (512 * (count + size.row + size.pages * i)).toNat() = 512 * (count.toNat() + (row_of(count.toNat(), j) + i.toNat() * pages_in(j))) := {
             have small: row_of(count.toNat(), j) + i.toNat() * pages_in(j) <= 41943040 := by omega;
@@ -518,7 +518,7 @@ namespace Shelving({ count, last: u64 }) {
             rw(is.pages);
             by omega
         };
-        trans(_, _, _, BitVec::toNat_udiv(page_behind(count, b) - size.row, size.pages, positive), {
+        BitVec::toNat_udiv(page_behind(count, b) - size.row, size.pages, positive).trans({
             rw(rest, is.pages);
             (div_mod_unique(t.number * pages_in(t.size), pages_in(t.size), t.number, 0, by omega, by omega)).left
         })
@@ -555,7 +555,7 @@ namespace Shelves<L, count: u64, last: u64> {
             λ i stop so_far => {
                 if low: i < size.places {
                     have ⟨on, off⟩ := Condition::also_fails(_, _, stop, Condition::on(low));
-                    have none: s.pages_at(size, i, low) = 0 := trans(_, _, _, s.pages_same(size, i, _, _), Condition::not_not(BitVec::eq_decide, Condition::no(Condition::not(BitVec::eq_decide), off)));
+                    have none: s.pages_at(size, i, low) = 0 := s.pages_same(size, i, _, _).trans(Condition::not_not(BitVec::eq_decide, Condition::no(Condition::not(BitVec::eq_decide), off)));
                     have here := s.read_at(size, i, low);
                     rw(spot_index(s.shelving, size, is, i, low)) in here;
                     Inl(⟨low, by omega⟩)
@@ -605,7 +605,7 @@ namespace Shelves<L, count: u64, last: u64> {
     theorem table_other(s: Shelves<L, count, last>, size: Size(count), { j: Nat }, is: IsSize(count, size, j), there: j <= last.toNat(), i, k: u64, low: i < size.places): ∀ u: Spot, u.There(count.toNat(), last.toNat()) → ¬(u = Spot::mk(j, i.toNat())) → number_at(s.held_with(size, i, k, low), u.index(count.toNat())) = number_at(s.held, u.index(count.toNat())) {
         have index := spot_index(s.shelving, size, is, i, low);
         have here := spot_there(size, is, there, i, low);
-        λ u at not => s.with_other(size, i, k, low, u.index(count.toNat()), λ same => not(u.same_index(Spot::mk(j, i.toNat()), at, here, trans(_, _, _, same, index))))
+        λ u at not => s.with_other(size, i, k, low, u.index(count.toNat()), λ same => not(u.same_index(Spot::mk(j, i.toNat()), at, here, same.trans(index))))
     }
 
     theorem table_here(s: Shelves<L, count, last>, size: Size(count), { j: Nat }, is: IsSize(count, size, j), i, k: u64, low: i < size.places): number_at(s.held_with(size, i, k, low), (Spot::mk(j, i.toNat())).index(count.toNat())) = k.toNat() {
@@ -635,12 +635,12 @@ namespace Shelves<L, count: u64, last: u64> {
                             have all: 512 * n <= 512 * (n + t.page(n)) := by omega;
                             all
                         },
-                        was: trans(_, _, _, s.held_here(t, there), none),
-                        now: trans(_, _, _, after.held_here(t, there), here),
+                        was: s.held_here(t, there).trans(none),
+                        now: after.held_here(t, there).trans(here),
                         all: {
                             have sums := in_places_change(n, last.toNat(), number_at(after.held), number_at(s.held), t, there, other);
                             rw(here, none) in sums;
-                            trans(_, _, _, sym(_, _, nothing_more(_)), sums)
+                            nothing_more(_).symm.trans(sums)
                         }
                     }
                 }, λ(no: ¬(i < size.places ∧ k <= count)) => false_elim(no(⟨low, few⟩)))
@@ -684,7 +684,7 @@ namespace Shelves<L, count: u64, last: u64> {
                 rw(q);
                 page_in_place(inside, few, out)
             })),
-            here: trans(_, _, _, after.held_here(t, there), sym(_, _, s.held_here(t, there)))
+            here: after.held_here(t, there).trans(s.held_here(t, there).symm)
         }
     }
 }
@@ -735,11 +735,11 @@ namespace Shelves<L: PageCalls, count: u64, last: u64> {
                         Inr(behind) => Inr(by omega)
                     }
                 })),
-                now: trans(_, _, _, after.held_here(t, there), none),
+                now: after.held_here(t, there).trans(none),
                 all: {
                     have sums := in_places_change(n, last.toNat(), number_at(after.held), number_at(s.held), t, there, other);
                     rw(none, here) in sums;
-                    trans(_, _, _, sums, nothing_more(_))
+                    sums.trans(nothing_more(_))
                 }
             }
         }, λ(no: ¬(i < size.places ∧ k <= count)) => false_elim(no(⟨low, few⟩)))
@@ -803,9 +803,9 @@ namespace Shelves<L, count: u64, last: u64> {
                                 Inl(before) => Inl(before),
                                 Inr(behind) => Inr(by omega)
                             })),
-                            here: trans(_, _, _, after.held_here(t, there), sym(_, _, s.held_here(t, there)))
+                            here: after.held_here(t, there).trans(s.held_here(t, there).symm)
                         },
-                        now: trans(_, _, _, cong(λ(ws: List<u64>) => take(ws, len(xs)), _, _, after.words_here(t, there)), trans(_, _, _, take_take(_, _, _, short), List::written_here(s.words, xs, _, fits)))
+                        now: cong(λ(ws: List<u64>) => take(ws, len(xs)), _, _, after.words_here(t, there)).trans(take_take(_, _, _, short).trans(List::written_here(s.words, xs, _, fits)))
                     }
                 }, λ no => false_elim(no(fits)))
             }
@@ -830,7 +830,7 @@ instance<L: PageCalls>({ count, last: u64 }) Moves<Shelves<L, count, last>> {
         };
         at(_, Refl())
     },
-    same := λ s after held => in_places_same(_, _, _, _, λ t there => trans(_, _, _, sym(_, _, after.held_here(t, there)), trans(_, _, _, held(_), s.held_here(t, there)))),
+    same := λ s after held => in_places_same(_, _, _, _, λ t there => Eq::trans(after.held_here(t, there), held(_).trans(s.held_here(t, there)))),
     placed := λ s k some room => s.placed(k, some, room),
     went := λ s words p b i _ low => s.went(words, p, b, i, low),
     came := λ s words b i p _ low => s.came(words, b, i, p, low),
@@ -864,7 +864,7 @@ namespace Numbers({ n: u64 }) {
                 rw(is);
                 cong(number_or, _, _, nth_put_at_same(s.words, _, 0, _))
             },
-            Inr(not) => trans(_, _, _, cong(number_or, _, _, nth_put_at_other(s.words, _, 0, _, t, not)), so_far(t, by omega))
+            Inr(not) => Eq::trans(cong(number_or, _, _, nth_put_at_other(s.words, _, 0, _, t, not)), so_far(t, by omega))
         }, s, λ t no => false_elim(nat_succ_not_le_zero(_, no)))
     }
 }

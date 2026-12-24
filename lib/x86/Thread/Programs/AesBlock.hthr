@@ -104,7 +104,7 @@ namespace AesBlock {
     // ## What the instructions leave in XMM0
     fn stepped(r: AesRound, x, k: Bits(128)) → Bits(128) { Made::by (Operands::applied(|_, _| Lanes::zipLanes(128, |s, k| AesRound::apply(s, r) ⊕ k), 128, 128), (x, (x, (k, ())))) }
 
-    theorem stepped_is(r: AesRound, x, k: Bits(128)): stepped(r, x, k) == AesRound::apply(x, r) ⊕ k { chain(Operands::applied_is(|_, _| Lanes::zipLanes(128, |s, k| AesRound::apply(s, r) ⊕ k), x, x, k), Lanes::one_block(|s, k| AesRound::apply(s, r) ⊕ k, x, k)) }
+    theorem stepped_is(r: AesRound, x, k: Bits(128)): stepped(r, x, k) == AesRound::apply(x, r) ⊕ k { Operands::applied_is(|_, _| Lanes::zipLanes(128, |s, k| AesRound::apply(s, r) ⊕ k), x, x, k).trans(Lanes::one_block(|s, k| AesRound::apply(s, r) ⊕ k, x, k)) }
 
     // ## The code
     fn target(v: View) → Range { Range::mk(v.gpr.rdi, 16) }
@@ -154,33 +154,33 @@ namespace AesBlock {
         have key0: Rights::Reads(own, Range::mk(v.gpr.rsi, 16)) := eq_subst_r(|p: Linear| Rights::Reads(own, Range::mk(p, 16)), here, g.keys(0, by omega));
         have some: 0 < rounds(v) := g.some;
         have all: Succ(0) + sub(rounds(v), 1) == rounds(v) := by omega;
-        Program::run(own := Rights::using(own, features), base := base, lines := code(middle, last), p, [14], Turning(middle, v, base, sub(rounds(v), 1)), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| (Rights::reading(v.gpr.rdi, 16, |a, at| Inr(g.block(a, at))), (Rights::reading(v.gpr.rsi, 16, key0), Turning(i = 0, s = _, left = all, count = Bits::cleared(v.gpr.rcx), keys = flip(here), block = chain(Quad::xored_is(load(v.mem, v.gpr.rdi), load(v.mem, v.gpr.rsi)), cong_fn(λ p => load(v.mem, v.gpr.rdi) ⊕ load(v.mem, p), flip(here))), at = Refl(), up = chain(Refl(), g.call.up)))))
+        Program::run(own := Rights::using(own, features), base := base, lines := code(middle, last), p, [14], Turning(middle, v, base, sub(rounds(v), 1)), 0, v, Eq::trans(start, Linear::plus_zero(base)), |us| (Rights::reading(v.gpr.rdi, 16, |a, at| Inr(g.block(a, at))), (Rights::reading(v.gpr.rsi, 16, key0), Turning(i = 0, s = _, left = all, count = Bits::cleared(v.gpr.rcx), keys = here, block = Quad::xored_is(load(v.mem, v.gpr.rdi), load(v.mem, v.gpr.rsi)).trans(cong_fn(λ p => load(v.mem, v.gpr.rdi) ⊕ load(v.mem, p), here.symm)), at = Refl(), up = Eq::trans(Refl(), g.call.up)))))
     }
 
     fn after(v: View, x: Bits(128)) → Bytewise { Bytewise::write(v.mem, 16, v.gpr.rdi, x) }
 
     theorem elsewhere(v: View, x: Bits(128), r: Range, h: Range::Apart(target(v), r)): Bytewise::Agree(after(v, x), v.mem, r) { Bytewise::write_elsewhere(v.mem, 16, v.gpr.rdi, x, r, h) }
 
-    theorem next_place(p: Linear, i: Nat): p + bv(16 * i, 64) + bv(16, 64) == p + bv(16 * Succ(i), 64) { chain(Linear::plus_plus(p, 16 * i, 16), cong_fn(λ k => p + bv(k, 64), by omega)) }
+    theorem next_place(p: Linear, i: Nat): p + bv(16 * i, 64) + bv(16, 64) == p + bv(16 * Succ(i), 64) { Eq::trans(Linear::plus_plus(p, 16 * i, 16), cong_fn(λ k => p + bv(k, 64), by omega)) }
 
     theorem turn({ own: Rights }, { base: Linear }, middle, last: AesRound, p: Program(Rights::using(own, features), base, code(middle, last)), v: View, g: Given(own, v), k: Nat, i: Nat, s: Mess, left: Succ(i) + k == rounds(v), count: s.rcx == bv(i, 64), keys: s.rsi == v.gpr.rsi + bv(16 * i, 64), block: s.low0 == held(middle, v, i), up: s.flags.df == false):
         Eventually(Rights::using(own, features), Eventually::Around(Turning(middle, v, base), Done(middle, last, v), k), head(v, base, s))
     {
-        have place: s.rsi + bv(16, 64) == v.gpr.rsi + bv(16 * Succ(i), 64) := chain(cong_fn(λ p => p + bv(16, 64), keys), next_place(v.gpr.rsi, i));
-        have counted: s.rcx + bv(1, 64) == bv(Succ(i), 64) := chain(cong_fn(λ x => x + bv(1, 64), count), Bits::count_up(i));
-        have key1: Rights::Reads(own, Range::mk(s.rsi + bv(16, 64), 16)) := eq_subst_r(|p: Linear| Rights::Reads(own, Range::mk(p, 16)), flip(place), g.keys(Succ(i), by omega));
+        have place: s.rsi + bv(16, 64) == v.gpr.rsi + bv(16 * Succ(i), 64) := cong_fn(λ p => p + bv(16, 64), keys).trans(next_place(v.gpr.rsi, i));
+        have counted: s.rcx + bv(1, 64) == bv(Succ(i), 64) := cong_fn(λ x => x + bv(1, 64), count).trans(Bits::count_up(i));
+        have key1: Rights::Reads(own, Range::mk(s.rsi + bv(16, 64), 16)) := eq_subst_r(|p: Linear| Rights::Reads(own, Range::mk(p, 16)), place, g.keys(Succ(i), by omega));
         let fetched := load(v.mem, s.rsi + bv(16, 64));
         have key_is: fetched == key(v, Succ(i)) := cong_fn(load(v.mem), place);
         let x := stepped(last, s.low0, fetched);
         have back: Bytewise::word(after(v, x), 64, 8, v.gpr.rsp) == View::returnTo(v) := Bytewise::same_word(after(v, x), v.mem, 64, 8, v.gpr.rsp, elsewhere(v, x, View::top(v), g.below));
         have stored: load(after(v, x), v.gpr.rdi) == x := Bytewise::word_written(v.mem, 128, 16, v.gpr.rdi, x, Refl(), le_of_leb(16, pow(2, 64), Refl()));
         Program::run(own := Rights::using(own, features), base := base, lines := code(middle, last), p, [14], Eventually::Around(Turning(middle, v, base), Done(middle, last, v), k), 14, head(v, base, s), Refl(), |us| (Rights::reading(s.rsi + bv(16, 64), 16, key1), (|end| {
-            have all: Succ(i) == rounds(v) := Bits::counted(Succ(i), v.gpr.rdx, by omega, chain(flip(counted), Compare::equal(s.rcx + bv(1, 64), v.gpr.rdx, end)));
-            have value: load(after(v, x), v.gpr.rdi) == done(middle, last, v, rounds(v)) := chain(stored, chain(stepped_is(last, s.low0, fetched), chain(eq_congr(cong_fn(λ x k => AesRound::apply(x, last) ⊕ k, block), key_is), cong_fn(done(middle, last, v), all))));
-            (Rights::writing(v.gpr.rdi, 16, |a, at| g.block(a, at)), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), flip(back), g.call.lands), Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = chain(Refl(), up)), block = value, rest = |a, no| elsewhere(v, x, Range::mk(a, 1), |b, at, here| no(eq_subst_r(|b: Linear| Range::Has(target(v), b), Range::only(a, b, here), at)), a, Range::itself(a)))))))
+            have all: Succ(i) == rounds(v) := Bits::counted(Succ(i), v.gpr.rdx, by omega, counted.symm.trans(Compare::equal(s.rcx + bv(1, 64), v.gpr.rdx, end)));
+            have value: load(after(v, x), v.gpr.rdi) == done(middle, last, v, rounds(v)) := stored.trans(stepped_is(last, s.low0, fetched).trans(eq_congr(cong_fn(λ x k => AesRound::apply(x, last) ⊕ k, block), key_is).trans(cong_fn(done(middle, last, v), all))));
+            (Rights::writing(v.gpr.rdi, 16, |a, at| g.block(a, at)), (Rights::reading(v.gpr.rsp, 8, g.call.readable), (eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), back, g.call.lands), Eventually::Around::left(Done(returned = HasReturned(rip = back, rsp = Refl(), saved = Refl(), kept = Refl(), up = Eq::trans(Refl(), up)), block = value, rest = |a, no| elsewhere(v, x, Range::mk(a, 1), |b, at, here| no(eq_subst_r(|b: Linear| Range::Has(target(v), b), Range::only(a, b, here), at)), a, Range::itself(a)))))))
         }, |more| {
-            have some: Succ(i) < rounds(v) := turns_left(Succ(i), k, rounds(v), left, |e| Compare::unequal(s.rcx + bv(1, 64), v.gpr.rdx, more, chain(counted, chain(cong_fn(λ j => bv(j, 64), e), BitVec::ofNat_toNat(v.gpr.rdx)))));
-            Eventually::Around::turned(k - 1, turn_down(Succ(i), k, rounds(v), left, some), Turning(i = Succ(i), s = _, left = turn_kept(Succ(i), k, rounds(v), left, some), count = counted, keys = place, block = chain(stepped_is(middle, s.low0, fetched), eq_congr(cong_fn(λ x k => AesRound::apply(x, middle) ⊕ k, block), key_is)), at = Refl(), up = chain(Refl(), up)))
+            have some: Succ(i) < rounds(v) := turns_left(Succ(i), k, rounds(v), left, |e| Compare::unequal(s.rcx + bv(1, 64), v.gpr.rdx, more, counted.trans(cong_fn(λ j => bv(j, 64), e).trans(BitVec::ofNat_toNat(v.gpr.rdx)))));
+            Eventually::Around::turned(k - 1, turn_down(Succ(i), k, rounds(v), left, some), Turning(i = Succ(i), s = _, left = turn_kept(Succ(i), k, rounds(v), left, some), count = counted, keys = place, block = stepped_is(middle, s.low0, fetched).trans(eq_congr(cong_fn(λ x k => AesRound::apply(x, middle) ⊕ k, block), key_is)), at = Refl(), up = Eq::trans(Refl(), up)))
         })))
     }
 
@@ -189,7 +189,7 @@ namespace AesBlock {
         let mine = Rights::using(own, features);
         let Inv = Turning(middle, v, base);
         let Q = Done(middle, last, v);
-        Eventually::then(own := mine, P := Inv(sub(rounds(v), 1)), Q := Q, v := v, first(middle, last, p, v, g, start), |w, h| Eventually::loop(own := mine, Inv, Q := Q, |k, w, h| Eventually::along(own := mine, Q := Eventually::Around(Inv, Q, k), flip(h.at), turn(middle, last, p, v, g, k, h.i, h.s, h.left, h.count, h.keys, h.block, h.up)), sub(rounds(v), 1), w, h))
+        Eventually::then(own := mine, P := Inv(sub(rounds(v), 1)), Q := Q, v := v, first(middle, last, p, v, g, start), |w, h| Eventually::loop(own := mine, Inv, Q := Q, |k, w, h| Eventually::along(own := mine, Q := Eventually::Around(Inv, Q, k), h.at, turn(middle, last, p, v, g, k, h.i, h.s, h.left, h.count, h.keys, h.block, h.up)), sub(rounds(v), 1), w, h))
     }
 
     // ## In the words of the standard
@@ -198,9 +198,9 @@ namespace AesBlock {
         let input := load(v.mem, v.gpr.rdi);
         let now := held(AesRound::aesenc, v);
         Aes::cipher_by(w, AesRounds::state(input), _, λ k => AesRounds::state(now(k)),
-            λ there => chain(AesRounds::add_key(input, key(v, 0)), cong_fn(Aes::add_round_key(AesRounds::state(input)), keys(0, there))),
-            λ k there => chain(AesRounds::aesenc(now(k), key(v, Succ(k))), cong_fn(Aes::round(AesRounds::state(now(k))), keys(Succ(k), there))),
-            λ there => chain(AesRounds::aesenclast(now(nr - 1), key(v, nr)), cong_fn(Aes::last_round(AesRounds::state(now(nr - 1))), keys(nr, there))))
+            λ there => AesRounds::add_key(input, key(v, 0)).trans(cong_fn(Aes::add_round_key(AesRounds::state(input)), keys(0, there))),
+            λ k there => AesRounds::aesenc(now(k), key(v, Succ(k))).trans(cong_fn(Aes::round(AesRounds::state(now(k))), keys(Succ(k), there))),
+            λ there => AesRounds::aesenclast(now(nr - 1), key(v, nr)).trans(cong_fn(Aes::last_round(AesRounds::state(now(nr - 1))), keys(nr, there))))
     }
 
     // With AESDEC it goes through the inverse cipher, if they are the keys of `Aes::eq_schedule`, the last one
@@ -209,10 +209,10 @@ namespace AesBlock {
         let input := load(v.mem, v.gpr.rdi);
         let now := held(AesRound::aesdec, v);
         let dw := Aes::eq_schedule(w);
-        have key_is: ∀ i, j: Nat, i <= nr → j = sub(nr, i) → ∀ there: j <= nr, AesRounds::state(key(v, i)) == Aes::round_key(dw, j, there) := λ i j h e there => chain(keys(i, by omega, h), Aes::same_at(Aes::round_key(dw), flip(e), _, _));
-        chain(Aes::eq_inv_cipher_by(dw, AesRounds::state(input), _, λ k => AesRounds::state(now(k)),
-            λ there => chain(AesRounds::add_key(input, key(v, 0)), cong_fn(Aes::add_round_key(AesRounds::state(input)), key_is(0, nr, by omega, by omega, there))),
-            λ k h there => chain(AesRounds::aesdec(now(k), key(v, Succ(k))), cong_fn(Aes::eq_inv_round(AesRounds::state(now(k))), key_is(Succ(k), sub(sub(nr, 1), k), by omega, by omega, there))),
-            λ there => chain(AesRounds::aesdeclast(now(sub(nr, 1)), key(v, nr)), cong_fn(Aes::eq_inv_last_round(AesRounds::state(now(sub(nr, 1)))), key_is(nr, 0, by omega, by omega, there)))), Aes::eq_inv_cipher_is(AesRounds::state(input), w))
+        have key_is: ∀ i, j: Nat, i <= nr → j = sub(nr, i) → ∀ there: j <= nr, AesRounds::state(key(v, i)) == Aes::round_key(dw, j, there) := λ i j h e there => Eq::trans(keys(i, by omega, h), Aes::same_at(Aes::round_key(dw), e, _, _));
+        Aes::eq_inv_cipher_by(dw, AesRounds::state(input), _, λ k => AesRounds::state(now(k)),
+            λ there => AesRounds::add_key(input, key(v, 0)).trans(cong_fn(Aes::add_round_key(AesRounds::state(input)), key_is(0, nr, by omega, by omega, there))),
+            λ k h there => AesRounds::aesdec(now(k), key(v, Succ(k))).trans(cong_fn(Aes::eq_inv_round(AesRounds::state(now(k))), key_is(Succ(k), sub(sub(nr, 1), k), by omega, by omega, there))),
+            λ there => AesRounds::aesdeclast(now(sub(nr, 1)), key(v, nr)).trans(cong_fn(Aes::eq_inv_last_round(AesRounds::state(now(sub(nr, 1)))), key_is(nr, 0, by omega, by omega, there)))).trans(Aes::eq_inv_cipher_is(AesRounds::state(input), w))
     }
 }

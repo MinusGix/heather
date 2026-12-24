@@ -50,7 +50,7 @@ namespace Native {
             }
         }
 
-        theorem head_is(p: Property, g, vals: Table<Value>, n: Nat, c: Class(p), i: ClassIs(p, g, vals, n, c), w: Value, q: Table::get(g, n) == Some(w)): At(g, c.head, w) { carry(At(g, c.head), Value::mk(c.ty, i.v), w, Option::some_inj(_, _, chain(flip(i.here), q)), i.head) }
+        theorem head_is(p: Property, g, vals: Table<Value>, n: Nat, c: Class(p), i: ClassIs(p, g, vals, n, c), w: Value, q: Table::get(g, n) == Some(w)): At(g, c.head, w) { carry(At(g, c.head), Value::mk(c.ty, i.v), w, Option::some_inj(_, _, Eq::trans(i.here, q)), i.head) }
 
         theorem onward_is(g: Table<Value>, n: Nat, further: Nat → Nat, w: Value, q: Table::get(g, n) == Some(w), ih: (n: Nat) → Table::get(g, n) == Some(w) → Table::get(g, further(n)) == Some(w), m: Option<Nat>): At(g, m, w) → Table::get(g, Graph::onward(n, further, m)) == Some(w) {
             match m {
@@ -96,14 +96,14 @@ namespace Native {
                 Cons(u, _) with (ih) => |ns, v, w| match ns {
                     Nil => |a, _| false_elim(a),
                     Cons(n, ns) => |a, b| match (v, w) {
-                        ((x, v), (y, w)) => both_same(Value::inj(u, x, y, Option::some_inj(_, _, chain(flip(a.fst), b.fst))), ih(ns, v, w, a.snd, b.snd))
+                        ((x, v), (y, w)) => both_same(Value::inj(u, x, y, Option::some_inj(_, _, Eq::trans(a.fst, b.fst))), ih(ns, v, w, a.snd, b.snd))
                     }
                 }
             }
         }
 
         // What an operation on these classes gives.
-        theorem node_gives(g: Table<Value>, o: Op, ns: List<Nat>, w: Value, i: NodeIs(g, Node::mk(o, ns), w), vs: Vals(takes(o)), a: HeldAll(g, takes(o))(ns, vs)): w == Value::mk(gives(o), compute(o)(vs)) { chain(i.is, mapped(|v: Vals(takes(o))| Value::mk(gives(o), compute(o)(v)), all_same(g, takes(o))(ns, i.vs, vs, i.args, a))) }
+        theorem node_gives(g: Table<Value>, o: Op, ns: List<Nat>, w: Value, i: NodeIs(g, Node::mk(o, ns), w), vs: Vals(takes(o)), a: HeldAll(g, takes(o))(ns, vs)): w == Value::mk(gives(o), compute(o)(vs)) { i.is.trans(mapped(|v: Vals(takes(o))| Value::mk(gives(o), compute(o)(v)), all_same(g, takes(o))(ns, i.vs, vs, i.args, a))) }
 
         fn same_numbers(xs: List<Nat>) → (ys: List<Nat>) → Option<xs == ys> {
             match xs {
@@ -186,7 +186,7 @@ namespace Native {
                         false => has_node(f, fs)
                     }) == true → NodeIs(g, f, w) = |o| match o {
                         None => |q| ih(q, a.snd),
-                        Some(r) => |_| carry(|e: Node| NodeIs(g, e, w), e, f, flip(r), a.fst)
+                        Some(r) => |_| carry(|e: Node| NodeIs(g, e, w), e, f, r, a.fst)
                     };
                     go(same_node(f, e), q)
                 }
@@ -259,6 +259,6 @@ namespace Native {
         theorem find_is(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), o: Op, ns: List<Nat>, n: Nat, q: Graph::find(p, G, o, ns) == Some(n)): Exists<Value>(|w| Pair<Table::get(g, n) == Some(w), NodeIs(g, Node::mk(o, ns), w)>) { has_is(p, g, vals, G, h, n, Node::mk(o, ns), first_with_is(p, g, vals, G, h, Node::mk(o, ns), n, Shelf::find(G.shelf)(key_of(o, ns)))(q)) }
 
         // One operation on the same classes gives one value.
-        theorem node_once(g: Table<Value>, f: Node, v, w: Value, a: NodeIs(g, f, v), b: NodeIs(g, f, w)): v == w { chain(node_gives(g, f.op, f.args, v, a, b.vs, b.args), flip(b.is)) }
+        theorem node_once(g: Table<Value>, f: Node, v, w: Value, a: NodeIs(g, f, v), b: NodeIs(g, f, w)): v == w { node_gives(g, f.op, f.args, v, a, b.vs, b.args).trans(b.is.symm) }
     }
 }

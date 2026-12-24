@@ -7,7 +7,7 @@ fn as_word(n: Nat) → u64 { BitVec::ofNat(n) }
 
 theorem as_word_small(n: Nat, small: n <= 512): (as_word(n)).toNat() = n {
     have low: leb(Succ(n), 1024) = true := leb_true(_, _, by omega);
-    sym(_, _, Word::literal_value(10, 64, n, low, Refl()))
+    Word::literal_value(10, 64, n, low, Refl())
 }
 
 theorem as_word_below(n: Nat, w: u64, low: n < w.toNat()): (as_word(n)).toNat() = n { BitVec::toNat_ofNat(64, n, lt_trans(_, _, _, low, BitVec::toNat_lt_pow(w))) }

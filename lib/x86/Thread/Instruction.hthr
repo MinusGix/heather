@@ -98,7 +98,7 @@ namespace Follows {
     theorem at_user_from({ α: Sort }, { cx: Running }, { a, b: Bool }, v: View, code: Sem(α), x: Undefined → Act(α), h: (q, s: Regs, m: Bytewise) → Working(cx, v, Regs::asUser(q)) → SameBytes(m, v.mem) → (a == false → Clean(cx, s, m)) → Attains(cx, b, v, x, code(cx.env, Regs::asUser(q)), s, m)): From(cx, a, b, v, code, x) {
         |p, s, m, w, same, clean| {
             let e = w.regs.user.switches;
-            eq_subst_r(|q: Regs| Attains(cx, b, v, x, code(cx.env, q), s, m), flip(e), h(p, s, m, eq_subst_r(|q: Regs| Working(cx, v, q), e, w), same, clean))
+            eq_subst_r(|q: Regs| Attains(cx, b, v, x, code(cx.env, q), s, m), e, h(p, s, m, eq_subst_r(|q: Regs| Working(cx, v, q), e, w), same, clean))
         }
     }
 
@@ -110,7 +110,7 @@ namespace Follows {
     }
 
     // The same code, said another way for a user's registers.
-    theorem same_code({ α: Sort }, { cx: Running }, { a, b: Bool }, v: View, code, code': Sem(α), x: Undefined → Act(α), tree: (env: Env, q: Regs) → code(env, Regs::asUser(q)) == code'(env, Regs::asUser(q)), h: From(cx, a, b, v, code', x)): From(cx, a, b, v, code, x) { at_user_from(cx := cx, a := a, b := b, v, code, x, |q, s, mem, w, same, clean| eq_subst_r(|t: Prog<Pair<α, Regs>>| Attains(cx, b, v, x, t, s, mem), flip(tree(cx.env, q)), h(Regs::asUser(q), s, mem, w, same, clean))) }
+    theorem same_code({ α: Sort }, { cx: Running }, { a, b: Bool }, v: View, code, code': Sem(α), x: Undefined → Act(α), tree: (env: Env, q: Regs) → code(env, Regs::asUser(q)) == code'(env, Regs::asUser(q)), h: From(cx, a, b, v, code', x)): From(cx, a, b, v, code, x) { at_user_from(cx := cx, a := a, b := b, v, code, x, |q, s, mem, w, same, clean| eq_subst_r(|t: Prog<Pair<α, Regs>>| Attains(cx, b, v, x, t, s, mem), tree(cx.env, q), h(Regs::asUser(q), s, mem, w, same, clean))) }
 
     // No data breakpoint is set.
     theorem unwatched(cx: Running, { a, b: Bool }, d: Choice, m: Sem(Unit), v: View, x: Undefined → Act(Unit), h: From(cx, a, b, v, m, x)): From(cx, a, b, v, Breakpoint::watchingAccesses(d, m), x) { same_code(α := Unit, cx := cx, a := a, b := b, v, Breakpoint::watchingAccesses(d, m), m, x, unwatched_tree(d, m), h) }
@@ -124,7 +124,7 @@ namespace Follows {
 
     theorem no_endbranch_at(env: Env, user: InUser(env.start), p: Regs): ControlFlow::checkEndbranch(env, p) == Prog::ret(((), p)) {
         match env generalizing (user) {
-            Env::mk(cpu, start) => eq_subst_r(|r: Regs| ControlFlow::checkEndbranch(Env(cpu = cpu, start = r), p) == Prog::ret(((), p)), flip(user.switches), no_endbranch_tree(cpu, p, start))
+            Env::mk(cpu, start) => eq_subst_r(|r: Regs| ControlFlow::checkEndbranch(Env(cpu = cpu, start = r), p) == Prog::ret(((), p)), user.switches, no_endbranch_tree(cpu, p, start))
         }
     }
 
@@ -132,7 +132,7 @@ namespace Follows {
         match c {
             true => |v, p, s, m, w, same, clean| {
                 have none: ControlFlow::checkEndbranch(cx.env, p) == Prog::ret(((), p)) = no_endbranch_at(cx.env, user, p);
-                eq_subst_r(|t: Prog<Pair<Unit, Regs>>| Attains(cx, false, v, |_| Act::pure(()), t, s, m), flip(none), pure(cx := cx, b := false, ())(v)(p, s, m, w, same, clean))
+                eq_subst_r(|t: Prog<Pair<Unit, Regs>>| Attains(cx, false, v, |_| Act::pure(()), t, s, m), none, pure(cx := cx, b := false, ())(v)(p, s, m, w, same, clean))
             },
             false => pure(cx := cx, b := false, ())
         }
@@ -160,7 +160,7 @@ namespace Follows {
     theorem begins(cx: Running): Follows(cx, false, false, Sem::modifyRegs(begin), |_| Act::pure(())) {
         at_user(cx := cx, a := false, b := false, Sem::modifyRegs(begin), |_| Act::pure(()), |v, q, s, m, w, same, clean, _| {
             let q' = begin(Regs::asUser(q));
-            (Undefined::some, Good(value = Refl(), regs = working_at(v, q', w.switches, registers_at(v, q', user_at(q', Refl(), w.regs.user.host), w.regs.gpr, w.regs.flags, chain(Linear::wrap(q.rip), w.regs.rip), w.regs.vec, w.regs.kept)), mem = same, clean = clean))
+            (Undefined::some, Good(value = Refl(), regs = working_at(v, q', w.switches, registers_at(v, q', user_at(q', Refl(), w.regs.user.host), w.regs.gpr, w.regs.flags, Linear::wrap(q.rip).trans(w.regs.rip), w.regs.vec, w.regs.kept)), mem = same, clean = clean))
         })
     }
 

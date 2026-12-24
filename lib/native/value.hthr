@@ -272,7 +272,7 @@ namespace Native {
 
         theorem as_own(t: Ty, x: Val(t)): as_ty(Value::mk(t, x), t) == Some(x) { cong(carried(t, Value::mk(t, x)), same_ty(t, t), Some(Refl()), same_ty_self(t)) }
 
-        theorem inj(t: Ty, x, y: Val(t), p: Value::mk(t, x) == Value::mk(t, y)): x == y { Option::some_inj(x, y, chain(flip(as_own(t, x)), chain(cong(|v: Value| as_ty(v, t), Value::mk(t, x), Value::mk(t, y), p), as_own(t, y)))) }
+        theorem inj(t: Ty, x, y: Val(t), p: Value::mk(t, x) == Value::mk(t, y)): x == y { Option::some_inj(x, y, Eq::trans(as_own(t, x), cong(|v: Value| as_ty(v, t), Value::mk(t, x), Value::mk(t, y), p).trans(as_own(t, y)))) }
     }
 
     // ## Several values
@@ -300,9 +300,9 @@ namespace Native {
         }
     }
 
-    theorem has_some<A>(o: Option<A>, x: A, p: o == Some(x)): Has(o) { carry(Has<A>, Some(x), o, flip(p), ()) }
+    theorem has_some<A>(o: Option<A>, x: A, p: o == Some(x)): Has(o) { carry(Has<A>, Some(x), o, p, ()) }
 
-    theorem known_is<A>(o: Option<A>, h: Squash(Has(o)), x: A, p: o == Some(x)): known(o, h) == x { Option::some_inj(known(o, h), x, chain(flip(known_right(o, h)), p)) }
+    theorem known_is<A>(o: Option<A>, h: Squash(Has(o)), x: A, p: o == Some(x)): known(o, h) == x { Option::some_inj(known(o, h), x, Eq::trans(known_right(o, h), p)) }
 
     theorem same_ty_found(t, u: Ty, p: t == u): Has(same_ty(t, u)) { J(|u: Ty, _: t == u| Has(same_ty(t, u)), has_some(same_ty(t, t), Refl(), same_ty_self(t)), p) }
 
@@ -316,7 +316,7 @@ namespace Native {
         }
     }
 
-    theorem held_own(t: Ty, x: Val(t), u: Ty, q: t == u): (v: Val(u)) → Value::as_ty(Value::mk(t, x), u) == Some(v) → Value::mk(t, x) == Value::mk(u, v) { J(|u: Ty, _: t == u| (v: Val(u)) → Value::as_ty(Value::mk(t, x), u) == Some(v) → Value::mk(t, x) == Value::mk(u, v), |v, p| cong(|v: Val(t)| Value::mk(t, v), x, v, Option::some_inj(x, v, chain(flip(Value::as_own(t, x)), p))), q) }
+    theorem held_own(t: Ty, x: Val(t), u: Ty, q: t == u): (v: Val(u)) → Value::as_ty(Value::mk(t, x), u) == Some(v) → Value::mk(t, x) == Value::mk(u, v) { J(|u: Ty, _: t == u| (v: Val(u)) → Value::as_ty(Value::mk(t, x), u) == Some(v) → Value::mk(t, x) == Value::mk(u, v), |v, p| cong(|v: Val(t)| Value::mk(t, v), x, v, Option::some_inj(x, v, Eq::trans(Value::as_own(t, x), p))), q) }
 
     theorem held_typed(w: Value, u: Ty, q: w.ty == u): (v: Val(u)) → Value::as_ty(w, u) == Some(v) → w == Value::mk(u, v) {
         match w generalizing (q) {
