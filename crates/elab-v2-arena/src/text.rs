@@ -53,6 +53,16 @@ impl Elab<'_, '_> {
         Ok((self.a.put(App(make, list.0))?, string))
     }
 
+    /// `b"…"` as a list of what is expected, which can have a name as `u8` has.
+    pub(super) fn bytes_of(&mut self, source: &str, ty: E, d: usize) -> Result<Option<E>> {
+        let ty = self.a.whnf(self.module, ty, d)?;
+        let (Global(list, _), &[element]) = (self.a.head_of(ty), &self.a.head_args(ty).1[..]) else { return Ok(None) };
+        if self.module.known("List") != Some(list) || self.a.unsolved(element)? != 0 { return Ok(None) }
+        let (byte, items) = self.bytes(&scalars(&source[2..source.len() - 1], true)?)?;
+        if self.a.whnf(self.module, element, d)? != byte { return Ok(None) }
+        Ok(Some(self.sequence(element, &items, d)?.0))
+    }
+
     fn text_type(&mut self, name: &str, constructor: &str) -> Result<(E, E)> {
         let found = self.module.known(name)
             .and_then(|id| Some((id, self.module.families.get(&id)?.named_constructor(constructor)?)));

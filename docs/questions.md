@@ -50,6 +50,8 @@ A yes takes the recommendation. The link has the reasons.
 | **243** | Do you still use the build machine `furnace`? | If not, its issue is closed | |
 | **244** | Do the areas "language" and "infrastructure" get milestones? | Yes, two: *every error is reported and names what is missing*, and *after a change to one proof the answer comes in about a second* | |
 | **202** | Should Dijkstra's and Kruskal's algorithms get the graphs of `lib/std/graph`? Today each has its own type, and [two files](../lib/std/graph/README.md#what-should-be-replaced-later) say what their results mean | Yes, by the thread that has maps and trees, which owns `lib/std/data/graph` | |
+| **231** | May one write `x ^ r` for a real exponent `r`? Today it is `power(x, r)`, and `x ^ n` takes a natural number | Yes, where the type of `r` is known. A number like the `2` in `x ^ 2` stays natural | |
+| **232** | Is `π` a name for `pi`? | Yes, like `ℕ` for `Nat`, and `heather fmt` writes it | |
 | **250** | Do all maps get one class, so that a program can be written for any of them? It would have `get`, `insert`, `remove` and `to_map`, and the laws that say what they do | Yes, but after the tries. Until then every map has the same names and the same statements as `FinMap`, which [`TreeMap`](../lib/std/data/tree/tree_map.hthr) shows | |
 | **245** | Number theory and costs are done, and finite sets are close. Which mathematics comes next? Polynomials and matrices, probability, or something else | Polynomials and matrices. Much builds on them: codes, linear programs, fast multiplication | Free sessions |
 | **120** | When does a hash table shrink? `HashMap` has room for 3, 6, 12, 24, … entries, and today it moves back as soon as the smaller table is enough. Then the same entries always give the same table, whatever was done before. The price: adding and removing one entry again and again, just at a border, moves all of them each time | As it is. A program that can't afford a move takes `Table`, which has a fixed size | |
@@ -62,6 +64,8 @@ A yes takes the recommendation. The link has the reasons.
 | **283** | Does today's `Tac<Expr>` go away when requests with typed answers exist? No file in `lib` runs one | Yes, and nothing is added to it until then | |
 | **284** | Should the type of a tactic say whether "no" means "it is false" or "I didn't find it"? | Yes, two types: `Answer` and `Step` | |
 | **285** | When a solver is compiled one day, does its answer count as a proof? | No. It finds, and the kernel checks | |
+| **151** | Going through an input reads `for line in &mut input { … }`, as in Rust. Afterwards `input` is what is left. Is that the spelling? | Yes. `for line in input` stays for a list, which doesn't change | |
+| **152** | Does `main` get its things by the names of its parameters? `fn main(args: List<Text>, input: &mut R, out: &mut W, errors: &mut E) → u8`. The names would be `args`, `input`, `out`, `errors`, `disk` and `clock`, in any order, and the answer is the exit status | Yes. A type can't say which it is, since `out` and `errors` are both `Write`. A name that isn't one of these is an error | Step 7 of [the outside world](language/outside-world-design.md#12-what-to-build) |
 
 Reasons: [60 to 69](infrastructure/issue-review-2026-12.md#questions-for-minus),
 [160 and 161](native/x86-vectors.md#floating-point-and-mxcsr), [162 and 163](native/x86-instructions.md#string-instructions),
@@ -119,6 +123,25 @@ s ⊆ t         s ∖ t          ∑ x ∈ s, f(x)             {1, 2}
 `a ∈ s` would stand for `s.has(a) = true`, so that proofs stay as they are. Read: [the issue](../issues/finite-set-notation.md).
 Waits: the lost proofs about trees, maps and heaps would be written with it from the start.
 
+### 230. How does one write the derivative of a function that doesn't exist everywhere?
+
+`log(x)` needs a proof of `0 < x`. Other libraries say that `log(x)` is `0` elsewhere, but nothing decides whether a real number is positive.
+So the calculus has two forms today, and the second is long:
+
+```heather
+theorem exp::deriv: HasDeriv(exp, exp)
+theorem log::deriv(ha: 0 < a): DerivOn(λ x => a <= x, λ x hx => log(x, …), λ x hx => K.inv(x, …))
+
+theorem log::deriv: HasDeriv(λ x => log(x), λ x => 1 / x, on = λ x => 0 < x)      // proposed
+```
+
+- (a) One form, with the place where the function exists. It is the whole line if nothing is said, and `positivity` finds the proofs as it does in `log(x)`. The rules for
+  sums, products and compositions are proved once. *Recommended.*
+- (b) Both forms, as now, and each rule twice.
+
+Read: [the issue](../issues/real-functions-and-derivatives.md).
+Waits: derivatives of `power(x, r)` and `tan`, and a rule for inverse functions, which would replace the estimates for `log` and `sqrt`.
+
 ### 67. What does a program without an end mean?
 
 - (a) A tree of results, `CoTree<B>(E)`. You agreed to it on 31 October.
@@ -126,6 +149,18 @@ Waits: the lost proofs about trees, maps and heaps would be written with it from
 
 They answer different questions. *Recommended:* `Run` for a `while` that needn't end, such as a server, and `CoTree` for a `partial fn` that calls itself and returns a value.
 Read: [programs that may never end](language/outside-world-design.md#9-programs-that-may-never-end).
+
+### 150. Is a server a loop that ends?
+
+A server's loop is `for request in &mut input { … }`, an ordinary function, although nobody knows when the requests end. This is honest because the theorem about `main` speaks of the first `n` system calls,
+for every `n`. After a year, a server has made some number of calls. Take the input that gives the answers of that year and then ends: `main` makes the same calls with it.
+So what is proved about the calls of `main`, for every input that ends, holds at every moment of a run without an end.
+
+- (a) This way. `Run` (question 67) is only for a `while` that waits for nothing, and there `yes | head` needs a word about an output that fails some day. *Recommended.* The library is written like this, and all seven programs are ordinary functions.
+- (b) `Run` for every program that may not end. Then a loop over a terminal has another type than a loop over a file, and so has everything that calls it.
+
+Read: [programs that may never end](language/outside-world-design.md#9-programs-that-may-never-end), at "Perhaps `Run` isn't needed", and [the statement about `main`](language/outside-world-design.md#7-what-we-assume-about-linux).
+Waits: the theorem about `main`.
 
 ### 280. How does one write a tactic?
 
@@ -159,8 +194,12 @@ Files that show the style of new library code. The others will be written like t
 - [gcd.hthr](../lib/std/number/gcd.hthr) and [chinese.hthr](../lib/std/number/chinese.hthr): number theory, and
   [its README](../lib/std/number/README.md) with an example of each part
 - [derivative.hthr](https://github.com/MinusGix/heather/blob/claude/build-notation/lib/std/analysis/calculus/derivative.hthr): calculus with `f * g` and `hf.add(hg)`
+- [exp.hthr](../lib/std/analysis/functions/exp.hthr) and [sin_cos.hthr](../lib/std/analysis/functions/sin_cos.hthr): functions on the reals, and
+  [their README](../lib/std/analysis/functions/README.md) with an example of each part
 - [vec.hthr](../lib/std/memory/vec.hthr): the list that grows, as programs will use it
 - [merge_sort.hthr](../lib/std/cost/merge_sort.hthr) and [growth.hthr](../lib/std/cost/growth.hthr): how much work a program does
+- [write.hthr](../lib/std/world/write.hthr): writing, buffers and failures, and
+  [grep.hthr](../examples/world/grep.hthr), a program down to Linux
 - [multiset.hthr](../lib/std/finite/multiset.hthr): finite things
 
 ## For later

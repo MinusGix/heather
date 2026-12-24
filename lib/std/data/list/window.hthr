@@ -110,6 +110,43 @@ theorem nth_window<A>(xs: List<A>, { start, end, i: ℕ }, h: start + i < end): 
     trans(_, _, _, nth_of_take(drop(xs, start), index_sub(end, start), i, by omega), nth_from(xs, start, i))
 }
 
+// Two lists begin alike if they have the same items there.
+theorem take_same<A>(xs, ys: List<A>, n: ℕ, in_xs: n <= len(xs), in_ys: n <= len(ys), same: ∀ k: ℕ, k < n → nth(xs, k) = nth(ys, k)): take(xs, n) = take(ys, n) {
+    match n generalizing (xs, ys, in_xs, in_ys, same) {
+        Zero => trans(_, _, _, take_zero(xs), sym(_, _, take_zero(ys))),
+        Succ(m) with (ih) => match (xs, ys) {
+            (Nil, _) => match (by omega: Empty) {},
+            (Cons(_, _), Nil) => match (by omega: Empty) {},
+            (Cons(x, s), Cons(y, t)) => {
+                have first: x = y := Option::some_inj(_, _, same(0, by omega));
+                rw(first);
+                cong(Cons(y), _, _, ih(s, t, by omega, by omega, λ k h => same(Succ(k), by omega)))
+            },
+        },
+    }
+}
+
+theorem take_next<A>(xs: List<A>, n: ℕ, { a: A }, h: nth(xs, n) = Some(a)): take(xs, n + 1) = append(take(xs, n), [a]) {
+    match xs generalizing (n, h) {
+        Nil => Option::none_ne_some(_, h, _),
+        Cons(x, t) with (ih) => match n {
+            Zero => {
+                have same: x = a := Option::some_inj(_, _, h);
+                rw(same);
+                cong(Cons(a), _, _, take_zero(t))
+            },
+            Succ(m) => cong(Cons(x), _, _, ih(m, h)),
+        },
+    }
+}
+
+theorem len_window<A>(xs: List<A>, start, end: ℕ, h: end <= len(xs)): len(window(xs, start, end)) = end - start {
+    let size := index_sub_is(end, start);
+    let whole := index_sub_is(len(xs), start);
+    have rest: len(drop(xs, start)) = index_sub(len(xs), start) := len_drop(xs, start);
+    trans(_, _, _, len_take(drop(xs, start), index_sub(end, start), by omega), size)
+}
+
 // After a write, the new items are where they were put, and all others are as before.
 theorem nth_put_window<A>(xs: List<A>, start: ℕ, ys: List<A>, i: ℕ, h: start <= len(xs), inside: i < len(ys)): nth(put_window(xs, start, ys), start + i) = nth(ys, i) {
     let rest := append(ys, drop(drop(xs, start), len(ys)));
@@ -152,6 +189,11 @@ theorem take_window<A>(xs: List<A>, low, high: ℕ, h: low <= high): append(take
             (Succ(l), Succ(k)) => cong(Cons(x), _, _, ih(l, k, by omega)),
         },
     }
+}
+
+theorem take_of_window<A>(xs: List<A>, { start, end, n: ℕ }, h: start + n <= end): take(window(xs, start, end), n) = window(xs, start, start + n) {
+    let size := index_sub_is(end, start);
+    trans(_, _, _, take_take(drop(xs, start), index_sub(end, start), n, by omega), cong(take(drop(xs, start)), _, _, sym(_, _, window_width(start, n))))
 }
 
 theorem window_window<A>(xs: List<A>, start, end, low, high: ℕ, h: start + high <= end): window(window(xs, start, end), low, high) = window(xs, start + low, start + high) {

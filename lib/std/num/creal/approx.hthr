@@ -1,0 +1,105 @@
+// A real number `x` and its rational approximations: `x.at(n)` is within `1 / 2^n` of it.
+export import std::num::creal::field;
+export import std::algebra::bound;
+
+// The number `x` to `n` binary places.
+struct Digits(x: CReal, n: ℕ) {
+    value: Rat,
+    near: |x - ofRat(value)| <= ofRat(inv_pow2(n)),
+}
+
+// `|x| <= e` says the same as `rabs(x) <= e`, for the function that computes.
+theorem Rat::abs_iff(x, e: Rat): |x| <= e ↔ rabs(x) <= e {
+    ⟨λ h => abs_le(x, e, h.left, h.right), λ h => ⟨by linarith(h, neg_abs_le(x)), by linarith(h, rle_abs(x))⟩⟩
+}
+
+theorem Rat::small_pow2({ k, m: ℕ }, h: 2 * k < m): inv_pow2(m) < inv_succ(k) {
+    calc {
+        inv_pow2(m) <= inv_succ(m) := inv_pow2_le_inv_succ(m),
+        <= inv_succ(finer(k)) := inv_succ_antitone(finer(k), m, by omega),
+        < inv_succ(k) := inv_succ_half_lt(k),
+    }
+}
+
+// Steps from a number to its approximation and back, in any ordered field.
+namespace Bound<K: OrderedField>({ x, y, a, b, r, s, t, u: K }) {
+    // Close approximations `a` and `b` belong to numbers that are close.
+    theorem of_near(hx: |x - a| <= t, hy: |y - b| <= t, h: |a - b| <= s, total: s ≈ r + (t + t)): |x - y| <= r + (t + t + t + t) { by linarith }
+
+    theorem near(hx: |x - a| <= s, hy: |y - b| <= t, h: |x - y| <= r, total: u ≈ r + (s + t)): |a - b| <= u { by linarith }
+
+    theorem of_ends(low: a - t <= x, high: x <= a + t): |x - a| <= t { by linarith }
+}
+
+namespace ofRat {
+    theorem add_two(p, q, r: Rat): ofRat(p + (q + r)) ≈ ofRat(p) + (ofRat(q) + ofRat(r)) {
+        CReal::field.trans(add(p, q + r), CReal::field.add_congr(CReal::field.refl(_), add(q, r)))
+    }
+
+    theorem near({ p, q, e: Rat }, h: |p - q| <= e): |ofRat(p) - ofRat(q)| <= ofRat(e) {
+        ⟨Order::le_congr(le(h.left), neg(e), sub(p, q)), Order::le_congr(le(h.right), sub(p, q), CReal::field.refl(_))⟩
+    }
+
+    theorem near_of({ p, q, e: Rat }, h: |ofRat(p) - ofRat(q)| <= ofRat(e)): |p - q| <= e {
+        have eq: ofRat(p) - ofRat(q) ≈ ofRat(p - q) := CReal::field.symm(sub(p, q));
+        ⟨le_of_le(Order::le_congr(h.left, CReal::field.symm(neg(e)), eq)), le_of_le(Order::le_congr(h.right, eq, CReal::field.refl(_)))⟩
+    }
+}
+
+theorem CReal::near(x: CReal, m, n: ℕ): |x.at(m) - x.at(n)| <= inv_pow2(m) + inv_pow2(n) { Rat::abs_iff(_, _).mpr(x.regular(m, n)) }
+
+// A rational bound of all approximations, up to their own error, is one of `x`.
+theorem CReal::le_rat({ x: CReal }, { q: Rat }, h: ∀ m: ℕ, x.at(m) <= q + inv_pow2(m)): x <= ofRat(q) {
+    CReal::le_iff(_, _).mpr(λ gap => {
+        let m := gap.start + Succ(2 * gap.k);
+        by linarith(h(m), gap.persists(m, by omega), Rat::small_pow2((by omega: 2 * gap.k < m)))
+    })
+}
+
+theorem CReal::rat_le({ x: CReal }, { q: Rat }, h: ∀ m: ℕ, q - inv_pow2(m) <= x.at(m)): ofRat(q) <= x {
+    CReal::le_iff(_, _).mpr(λ gap => {
+        let m := gap.start + Succ(2 * gap.k);
+        by linarith(h(m), gap.persists(m, by omega), Rat::small_pow2((by omega: 2 * gap.k < m)))
+    })
+}
+
+theorem CReal::near_at(x: CReal, n: ℕ): |x - ofRat(x.at(n))| <= ofRat(inv_pow2(n)) {
+    have low: ofRat(x.at(n) - inv_pow2(n)) <= x := rat_le(λ m => by linarith(near(x, m, n)));
+    have high: x <= ofRat(x.at(n) + inv_pow2(n)) := le_rat(λ m => by linarith(near(x, m, n)));
+    Bound::of_ends(Order::le_congr(low, ofRat::sub(_, _), CReal::field.refl(x)), Order::le_congr(high, CReal::field.refl(x), ofRat::add(_, _)))
+}
+
+inst fn CReal::archimedean → Archimedean<CReal> {
+    Archimedean {
+        below_nat: λ x => {
+            let ⟨n, above⟩ := std::num::rat::archimedean(x.at(0) + inv_pow2(0));
+            have high: x <= ofRat(x.at(0) + inv_pow2(0)) := by linarith(CReal::near_at(x, 0), ofRat::add(x.at(0), inv_pow2(0)));
+            ⟨n, by linarith(high, ofRat::lt(above), ofRat::of_nat(n))⟩
+        },
+    }
+}
+
+// The rational numbers lie dense among the real ones.
+theorem CReal::between({ x, y: CReal }, h: x < y): ∃ q: Rat, x < ofRat(q) ∧ ofRat(q) < y {
+    let ⟨q, low, high⟩ := point_between(x, y, CReal::lt_iff(x, y).mp(h));
+    ⟨q, CReal::lt_iff(_, _).mpr(low), CReal::lt_iff(_, _).mpr(high)⟩
+}
+
+theorem CReal::pow2_pos(n: ℕ): 0 < ofRat(inv_pow2(n)) { CReal::field.lt_congr(ofRat::lt(inv_pow2_pos(n)), ofRat::zero, CReal::field.refl(_)) }
+
+theorem CReal::small_pow2({ e: CReal }, he: 0 < e): ∃ n: ℕ, ofRat(inv_pow2(n)) < e {
+    let ⟨q, low, high⟩ := CReal::between(he);
+    let ⟨n, small⟩ := archimedean_inv_pow2(q, ofRat::lt_of_lt(by linarith(low, ofRat::zero)));
+    ⟨n, by linarith(ofRat::lt(small), high)⟩
+}
+
+// How far two real numbers are apart, said by their approximations.
+theorem CReal::near_iff(x, y: CReal, r: Rat): Near(x, y, r) ↔ |x - y| <= ofRat(r) {
+    ⟨λ h => Bound::of_close(λ e he => {
+        let ⟨d, pos, total⟩ := OrderedField::quarter(he);
+        let ⟨n, small⟩ := CReal::small_pow2(pos);
+        have close: |ofRat(x.at(n)) - ofRat(y.at(n))| <= ofRat(r + (inv_pow2(n) + inv_pow2(n))) := ofRat::near(Rat::abs_iff(_, _).mpr(h(n, n)));
+        let near := Bound::of_near(CReal::near_at(x, n), CReal::near_at(y, n), close, ofRat::add_two(r, inv_pow2(n), inv_pow2(n)));
+        near.weaken(CReal::field.refl(_), by linarith(total, small))
+    }), λ h m n => Rat::abs_iff(_, _).mp(ofRat::near_of(Bound::near(CReal::near_at(x, m), CReal::near_at(y, n), h, ofRat::add_two(r, inv_pow2(m), inv_pow2(n)))))⟩
+}

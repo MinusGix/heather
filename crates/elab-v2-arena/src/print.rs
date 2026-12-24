@@ -45,6 +45,8 @@ fn powers(op: &str) -> (u8, u8, u8) {
         "^" => return (12, PREFIX + 1, 12),
         "⊕" => 7,
         "≫" | "∘" => return (12, PREFIX, PREFIX),
+        // `a ++ b ++ c` is `a ++ (b ++ c)`.
+        "++" => return (10, 11, 10),
         _ => return (COMPARE, COMPARE + 1, COMPARE + 1),
     };
     (own, own, own + 1)
@@ -92,6 +94,12 @@ impl Elab<'_, '_> {
     pub(super) fn format_local(&mut self, t: E, depth: usize) -> String {
         let names = self.context_names(depth);
         self.format_named(t, names, LENGTH)
+    }
+
+    /// The same, after the steps that are plain to see.
+    pub(super) fn format_plain(&mut self, t: E, depth: usize) -> String {
+        let t = self.a.plain(self.module, t, 0).unwrap_or(t);
+        self.format_local(t, depth)
     }
 
     /// A term whose type is plain, so that a numeral can stand for itself.
@@ -607,6 +615,11 @@ impl<'a> Printer<'a> {
                 let (own, l, r) = powers("^");
                 let (x, y) = (self.term(x, l, known), self.term(y, r, true));
                 (own, format!("{x} ^ {y}"))
+            }
+            notation::JOINED => {
+                let (own, l, r) = powers("++");
+                let (x, y) = (self.term(x, l, known), self.term(y, r, known));
+                (own, format!("{x} ++ {y}"))
             }
             notation::WITHIN => {
                 let (x, y) = (self.term(x, 0, false), self.term(y, COMPARE + 1, true));

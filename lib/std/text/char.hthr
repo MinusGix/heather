@@ -40,6 +40,13 @@ theorem scalar_sound(code: Nat, p: scalar(code)): And::<code < 1114112, ¬And::<
     And::mk::<code < 1114112, ¬And::<55296 <= code, code < 57344>>(le_of_leb(Succ(code), 1114112, eq_true_of_is_true(leb(Succ(code), 1114112), parts.left)), outside_interval(code, 55296, 57344, parts.right))
 }
 
+theorem interval_bounds(code, lo, hi: Nat, p: Bool::IsTrue(Bool::and(leb(lo, code), leb(Succ(code), hi)))): And::<lo <= code, code < hi> {
+    let parts = Bool::is_true_and(leb(lo, code), leb(Succ(code), hi), p);
+    ⟨le_of_leb(lo, code, eq_true_of_is_true(leb(lo, code), parts.left)), le_of_leb(Succ(code), hi, eq_true_of_is_true(leb(Succ(code), hi), parts.right))⟩
+}
+
+theorem scalar_complete(code: ℕ, top: code < 0x110000, gap: ¬(0xd800 <= code ∧ code < 0xe000)): scalar(code) { Bool::is_true_and_intro(leb(Succ(code), 1114112), Bool::not(surrogate(code)), Bool::is_true_of_eq(leb(Succ(code), 1114112), leb_true(Succ(code), 1114112, top)), Bool::is_true_not_intro(surrogate(code), λ inside => gap(interval_bounds(code, 55296, 57344, inside)))) }
+
 fn char_eq_bit(a, b: Char) → Bool { same(a.code, b.code) }
 
 theorem char_eq_bit_reflects(a, b: Char): Reflects(a == b, char_eq_bit(a, b)) {
@@ -85,11 +92,6 @@ theorem selected_of_match<A>(b: Bool, v, w: A): selected_value(b, v) == Some(w) 
 theorem digit_selected(c: Char, n: Nat, h: digit_of(c) == Some(n)): And::<Bool::IsTrue(is_digit(c)), digit_val(c) == n> { selected_of_match(is_digit(c), digit_val(c), n, h) }
 
 theorem digit_difference(code, value: Nat, e: value + 48 == code, upper: code < 58): value < 10 { by omega }
-
-theorem interval_bounds(code, lo, hi: Nat, p: Bool::IsTrue(Bool::and(leb(lo, code), leb(Succ(code), hi)))): And::<lo <= code, code < hi> {
-    let parts = Bool::is_true_and(leb(lo, code), leb(Succ(code), hi), p);
-    ⟨le_of_leb(lo, code, eq_true_of_is_true(leb(lo, code), parts.left)), le_of_leb(Succ(code), hi, eq_true_of_is_true(leb(Succ(code), hi), parts.right))⟩
-}
 
 theorem digit_val_lt(c: Char, p: Bool::IsTrue(is_digit(c))): digit_val(c) < 10 {
     let bounds = interval_bounds(c.code, 48, 58, p);
