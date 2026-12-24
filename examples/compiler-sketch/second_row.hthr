@@ -23,6 +23,8 @@ import native::machine::frame;
 import native::machine::ins;
 import native::machine::row;
 import native::machine::wide;
+import native::machine::words;
+import native::machine::chosen;
 
 namespace Native {
     namespace SecondRow {
@@ -43,5 +45,89 @@ namespace Native {
 
         // The registers that it doesn't write show what they did.
         theorem others_show({ n, w: Nat }, op: PackedOp, lane: Size, d, l, r: Xmm, { x: Lanes(n, Bits(w)) }, { s: Mach }, h: In(n, w, x, r, s), apart: Xmm::number(r) = Xmm::number(d) → Empty): In(n, w, x, r, ins_after(Ins::wide(Wide::wide_two(VecTwo::two_lanes(op, lane), d, l)), s)) { InLanes::same(Wide::wide_other(s, d, r, _, apart), h) }
+
+        // ## In word code
+        // Each register of a value is made by an instruction of its own. Value `q` goes to the words
+        // `d + 2 * q` and the next one.
+        fn for_each(make: Nat → VecOp, d: Nat, count: Nat) → Nat → List<WordIns> {
+            match count {
+                Zero => λ _ => Nil,
+                Succ(_) with (more) => λ q => Cons(WordIns::vector(VecIns::vec_def(d + 2 * q, make(q))), more(Succ(q)))
+            }
+        }
+
+        // Nothing before word `d` is written, and nothing in memory.
+        struct Before(d: Nat, s, t: Mach) {
+            words: Below(d, s.at, t.at),
+            mem: t.mem = s.mem
+        }
+
+        // The operation only looks at words before `d` and at the memory.
+        fn Looks(d: Nat, o: VecOp) → Sort { ∀ s, t: Mach, Before(d, s, t) → vec_value(o, t) = vec_value(o, s) }
+
+        struct Filled(make: Nat → VecOp, d, count, q: Nat, s, t, u: Mach) {
+            made: ∀ i: Nat, i < count → both_at(u.at, d + 2 * (q + i)) = vec_value(make(q + i), s),
+            before: Before(d + 2 * q, t, u)
+        }
+
+        theorem for_each_fills(make: Nat → VecOp, d, m: Nat, looks: ∀ q: Nat, q < m → Looks(d, make(q)), s: Mach, count: Nat): (q: Nat) → q + count <= m → (t: Mach) → Before(d, s, t) → Filled(make, d, count, q, s, t, run_all(for_each(make, d, count)(q))(t)) {
+            match count {
+                Zero => λ q _ t _ => Filled::mk(λ i none => false_elim(by omega), Before::mk(λ _ _ => Refl(), Refl())),
+                Succ(count) with (ih) => λ q inside t h => {
+                    let x := vec_value(make(q), t);
+                    let t' := put_both(t, d + 2 * q, x);
+                    have still: Below(d + 2 * q, t.at, t'.at) := λ k less => Wide::below_both(t, d + 2 * q, d + 2 * q, k, x, by omega, less);
+                    let r := ih(Succ(q), by omega, t', Before::mk(λ k less => chain(still(k, by omega), h.words(k, less)), h.mem));
+                    let u := run_all(for_each(make, d, count)(Succ(q)))(t');
+                    have here: both_at(u.at, d + 2 * q) = vec_value(make(q), s) := chain(eq_congr(cong_fn(TwoWords::joined, r.before.words(d + 2 * q, by omega)), r.before.words(Succ(d + 2 * q), by omega)), chain(Wide::both_there(t, d + 2 * q, x), looks(q, by omega, s, t, h)));
+                    let At := λ(k: Nat) => both_at(u.at, d + 2 * k) = vec_value(make(k), s);
+                    Filled::mk(λ i less => match i generalizing (less) {
+                        Zero => eq_subst_l(At, (by omega: q + 0 = q), here),
+                        Succ(i) => eq_subst_l(At, (by omega: q + Succ(i) = Succ(q) + i), r.made(i, by omega))
+                    }, Before::mk(λ k less => chain(r.before.words(k, by omega), still(k, less)), r.before.mem))
+                }
+            }
+        }
+
+        // The whole value, from the first register on.
+        fn code_for(make: Nat → VecOp, d, count: Nat) → List<WordIns> { for_each(make, d, count)(0) }
+
+        theorem code_fills(make: Nat → VecOp, d, count: Nat, looks: ∀ q: Nat, q < count → Looks(d, make(q)), s: Mach): Filled(make, d, count, 0, s, s, run_all(code_for(make, d, count))(s)) { for_each_fills(make, d, count, looks, s, count)(0, by omega, s, Before::mk(λ _ _ => Refl(), Refl())) }
+
+        theorem made_at({ make: Nat → VecOp }, { d, count: Nat }, { s, u: Mach }, r: Filled(make, d, count, 0, s, s, u), q: Nat, less: q < count): both_at(u.at, d + 2 * q) = vec_value(make(q), s) {
+            eq_subst_l(λ(k: Nat) => both_at(u.at, d + 2 * k) = vec_value(make(k), s), (by omega: 0 + q = q), r.made(q, less))
+        }
+
+        // The registers of a value are in neighbouring words from `d` on.
+        fn from_(d: Nat) → Nat → Nat { λ q => d + 2 * q }
+
+        fn both_code(o: VecTwo, a, b, d, count: Nat) → List<WordIns> { code_for(λ q => VecOp::vec_two(o, a + 2 * q, b + 2 * q), d, count) }
+
+        theorem same_both({ s, t: Mach }, { d, p: Nat }, h: Before(d, s, t), less: Succ(p) < d): both_at(t.at, p) = both_at(s.at, p) { eq_congr(cong_fn(TwoWords::joined, h.words(p, by omega)), h.words(Succ(p), less)) }
+
+        // **An operation on each lane,** with as many instructions as the value has registers.
+        theorem both_code_shows({ n, p: Nat }, op: PackedOp, lane: Size, a, b, d, count: Nat, { x, y: Lanes(n, Bits(Size::bits(lane))) }, { s: Mach }, h: Shows(n, Size::bits(lane), p, count, x, from_(a), s), g: Shows(n, Size::bits(lane), p, count, y, from_(b), s), first: a + 2 * count <= d, second: b + 2 * count <= d, room: p <= 128 / Size::bits(lane)): Shows(n, Size::bits(lane), p, count, Lanes::both(λ a b => PackedOp::apply(a, b, op), x, y), from_(d), run_all(both_code(VecTwo::two_lanes(op, lane), a, b, d, count))(s)) {
+            let o := VecTwo::two_lanes(op, lane);
+            let done := code_fills(λ q => VecOp::vec_two(o, a + 2 * q, b + 2 * q), d, count, λ q less s t e => cong_args(two_value(o), same_both(e, by omega), same_both(e, by omega)), s);
+            both_shows(λ a b => PackedOp::apply(a, b, op), h, g, room, λ q less => made_at(done, q, less))
+        }
+
+        // What lies in earlier words stays.
+        theorem earlier_shows({ n, w, p, count: Nat }, { x: Lanes(n, Bits(w)) }, { a, d: Nat }, { s, t: Mach }, h: Shows(n, w, p, count, x, from_(a), s), e: Before(d, s, t), first: a + 2 * count <= d): Shows(n, w, p, count, x, from_(a), t) { λ q less => InLanes::same(same_both(e, by omega), h(q, less)) }
+
+        // **Neighbours in memory,** 16 bytes for each register. `base` is the address of the list, and
+        // `i` the number of its first word.
+        fn load_code(base, i: Nat, scale: Scale, d, count: Nat) → List<WordIns> { code_for(λ q => VecOp::vec_load(At::mk(Arg::at_(base), Some((Arg::at_(i), scale)), BitVec::ofNat(16 * q))), d, count) }
+
+        theorem load_code_reads(base, i: Nat, scale: Scale, d, count: Nat, s: Mach, b: base < d, j: i < d, q: Nat, less: q < count):
+            both_at((run_all(load_code(base, i, scale, d, count))(s)).at, d + 2 * q) = Bytewise::word(s.mem.bytes, 128, 16, at_address(s, At::mk(Arg::at_(base), Some((Arg::at_(i), scale)), BitVec::ofNat(16 * q))))
+        {
+            let done := code_fills(λ q => VecOp::vec_load(At::mk(Arg::at_(base), Some((Arg::at_(i), scale)), BitVec::ofNat(16 * q))), d, count, λ q _ s t e => {
+                let far: Bits(64) := BitVec::ofNat(16 * q);
+                have place: at_address(t, At::mk(Arg::at_(base), Some((Arg::at_(i), scale)), far)) = at_address(s, At::mk(Arg::at_(base), Some((Arg::at_(i), scale)), far)) := cong_args(λ(x, y: Bits(64)) => BitVec::add(BitVec::add(x, Act::scaled(y, scale)), far), e.words(base, b), e.words(i, j));
+                cong_args(λ(m: Memory)(a: Linear) => Bytewise::word(m.bytes, 128, 16, a), e.mem, place)
+            }, s);
+            made_at(done, q, less)
+        }
     }
 }

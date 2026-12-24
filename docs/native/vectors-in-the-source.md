@@ -292,7 +292,11 @@ A value is two neighbouring words of the word code too, and the number of the fi
 **One theorem is behind the whole second table,** and behind `pshufd`: `two_does` says that an instruction with two registers does its function on two pairs of places, for any function. An operation more is a name, its function from the processor's rules, its instruction, and one line of proof.
 The function comes straight from those rules, so nothing here says again what `paddd` does.
 
-[`second_row.hthr`](../../examples/compiler-sketch/second_row.hthr) has what the next steps need, tried beside the compiler: a value of `n` lanes in as many registers as it takes. `both_shows` says that if each register of it is right, so is the value.
+[`second_row.hthr`](../../examples/compiler-sketch/second_row.hthr) has what the next steps need, tried beside the compiler: a value of `n` lanes in as many registers as it takes. `Shows` says that each register has its part of the lanes.
+
+- `for_each_fills`: a list with one instruction for each register gives each its value, and leaves the words before it and the memory alone. It is one theorem for any operation and any number of registers.
+- `both_code_shows`: so "this on each lane" is `count` instructions, and the result shows `Lanes::both(f, x, y)`.
+- `load_code_reads`: neighbours in memory are `count` loads, 16 bytes apart.
 
 ### Types and operations
 
