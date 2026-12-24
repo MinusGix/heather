@@ -1,10 +1,10 @@
 ---
 title: Report a default's kernel-only failure at the call, not the declaration
-status: open
+status: closed
 labels: [frontend,elaboration,defaults,diagnostics]
 area: language
 created: 2026-10-12
-updated: 2026-10-23
+updated: 2026-12-24
 ---
 
 A default whose failure only the kernel sees is reported at the
@@ -41,3 +41,4 @@ marker's span with the same message the elaboration failure gets.
   own error and belongs where it is reported. This issue keeps the
   discharges (`refl`, `decide`) and the values whose fit only a call decides
   (`pick<A>(x: A, k: Nat := x)` at `A := Bool`, `named_arguments.rs`).
+- 2026-12-24: Closed: merged into [[messages-that-dont-say-what-is-wrong]]. It has a row there.

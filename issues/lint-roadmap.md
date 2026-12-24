@@ -79,3 +79,8 @@ needs no lint.
 - `--review` gives the second table.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/lint-roadmap.md`.
+
+## From merged issues
+
+- [[lint-proof-apply]]: With `--review`, a proof `outer(middle(inner(h)))` of three or more steps could be offered as `apply outer; apply middle; …`. A matter of taste, so last.
+- [[match-motive-surface-audit]]: In 2026-10, 180 of 379 sampled motives in the library were unnecessary. The new library has about 830 written motives and 410 calls of `J`. Another way to write a motive, `match e return …`, was turned down, because `return` leaves a function.

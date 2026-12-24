@@ -78,3 +78,17 @@ Refused today, all of them worked in the old toolchain unless you find otherwise
 - Milestones: use `none` without brackets, or leave the option out. `hih-foreign-code` is for proofs about another compiler's object files.
 - Owners across groups: only the first error is reported → I's `check-reports-every-error` (exists). Ranges, slices, early exit → A's `pure-imperative-statements`. `omega` and division, large constants, long `∧` → F. Decimal and hex literals, `x / y`, `xs.len()`, `++` → E. `decreases` on pairs → J's `well-founded-order-combinators` (exists). `x86-calls-stack-frames` (C) owns calls, `elf64-structured-image` (C) object files, `static-linux-programs` (C) programs. The loop that is read twice → B's `native-reader-one-loop-for-all-values`. Limits and crashes of the checker → I's `limits-flag`.
 - Be quick: you have read your issues. Decide in batches with a small script that calls `decide.py`, and probe only where the answer changes the decision.
+
+## The second list: another agent's audit of what was lost (2026-12-24)
+
+Twelve reports with 216 findings, in `S/audit/docs/audit/cutover/`. Its authors only read code and ran nothing, so every claim is a claim. `S/audit.py` (run it without arguments for help) shows the findings of a report and records what became of each:
+
+- `has ISSUE`: an open issue covers it. **Read that issue** and add what the audit knows and it doesn't: the counts of old uses, the old file, a better example. If the issue has no `lost-in-cutover` label and it is a loss, add it.
+- `part ISSUE`: some of the claim is wrong. Say what.
+- `new ISSUE`: no issue covers it. File one with `decide.py new … --lost --group <yours>`, as good as your others: the need, a small example, what to reuse.
+- `untrue "why"`: today's Heather can do this. Name the program you ran (`--tried`) or the file.
+- `meant "why"`: dropped or replaced on purpose. Name the decision (a design document, Minus's words in a document) or the better way that exists. "The code is gone" isn't enough.
+
+Rules: **run** what the audit claims about the language and tactics; the checker here is built. Check a theorem's *statement*, not its name: many theorems were renamed or replaced by one general theorem, and a proof that `by ground` or `by omega` now finds in one line isn't lost. For "N → M theorems" claims, take a sample of about 10 old statements per folder that a user would want, and say how many are lost, renamed, or found by a tactic. The audit's baseline is older than our master. Findings about K1's own bugs (such as `slots.rs`, being fixed elsewhere) get `has`/`meant` with a word on where.
+
+At the end, report to me: counts per verdict; what the audit got wrong; and your **best candidates for Minus's list of at most fifteen things to bring back first**. For each: what a user can't do today, a two-line example, the size (small: a day; medium: a few days; large), the files it touches, the issue. For library work also say which folder of `lib/std` it is and whether several people could do the folders side by side.
