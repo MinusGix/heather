@@ -1,8 +1,8 @@
 //! Object files with code from the compiler in Heather, linked into C programs.
 //! What the code does is proved. These check what the proof assumes: that a
 //! linker, a loader and a C compiler do what `lib/native/object` and the
-//! convention say, and that the header fits.
-use std::{fs, path::PathBuf, process::Command};
+//! convention say, and that the header fits. Programs that need no linker are here too.
+use std::{fs, path::PathBuf, process::{Command, Stdio}};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
@@ -746,6 +746,67 @@ fn a_function_without_code_is_refused_with_the_reason() {
 
 /// The types of a function say which way it goes, and the output says which way
 /// it went.
+const PRINTS: &str = r#"import std::std;
+import std::world::output;
+
+fn greet<F: Send>(out: &mut F, loud: Bool) { let _ := out.send(if loud { b"HELLO\n" } else { b"hello\n" }); }
+
+fn dots(out: &mut Output) { for _ in b"abc" { let _ := out.send(b"."); } }
+
+fn main(errors: &mut Errors, out: &mut Output) → u8 {
+    dots(&mut out);
+    greet(&mut out, true);
+    greet(&mut errors, false);
+    match out.send(b"end\n") {
+        Answer::did(_) => 200,
+        Answer::interrupted => 1,
+        Answer::failed(_) => 2,
+    }
+}
+"#;
+
+#[test]
+fn a_main_becomes_a_program_without_a_linker() {
+    let at = Place::new("program");
+    at.write("prints.hthr", PRINTS);
+    let said = at.beside(&["build", "prints.hthr", "--proof", "proof.hthr"]);
+    assert!(said.contains("Proved: when Linux starts the program, ") && said.ends_with("wrote prints, proof.hthr\n"), "{said}");
+    let start = |to: Stdio| Command::new(at.0.join("prints")).env_clear().stdout(to).stderr(Stdio::piped()).output().unwrap();
+    let out = start(Stdio::piped());
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(200), &b"...HELLO\nend\n"[..], &b"hello\n"[..]));
+    // The answer of Linux decides, and here it says that there is no room.
+    let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    assert_eq!(start(full.into()).status.code(), Some(2));
+    // The proof is about these bytes, from the first instruction to the exit status.
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let proof = at.read("proof.hthr");
+    assert!(proof.contains("theorem made: whole.Made(main, file)"), "{proof}");
+    at.write("wrong.hthr", &proof.replacen("\\x7f\\x45", "\\x7f\\x46", 1));
+    let (good, said) = at.heather(&["check", "wrong.hthr"]);
+    assert!(!good, "{said}");
+}
+
+#[test]
+fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
+    let at = Place::new("mains");
+    let again = "fn again(out: &mut Output, n: u64) → Unit decreases n.toNat() { if n = 0 { () } else { let _ := out.send(b\".\"); again(&mut out, n - 1) } }\nfn again_native → Native(again) { by read }\nregister native again_native;\n";
+    for (before, main, args, why) in [
+        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It can lend `out: &mut Output` and `errors: &mut Errors`"),
+        ("", "fn main(a: &mut Output, b: &mut Output) { let _ := a.send(b\"a\"); }", &[], "it takes `&mut Output` twice"),
+        ("", "fn main() → u64 { 42 }", &[], "it returns `u64`, and a program can only return its exit status, a `u8`"),
+        (again, "fn main(out: &mut Output) { again(&mut out, 5) }", &[], "it calls itself, or a function that it calls does. So no number says how much stack is enough"),
+        ("", "fn other(n: u64) → u64 { n }", &[], "f.hthr has no `fn main`"),
+        ("", "fn main() {}", &["--obj", "f.o"], "--obj is for an object file, and no function is exported"),
+        ("", "fn f(n: u64) → u64 { n }", &["--export", "f", "--out", "f"], "--out is for a program"),
+        ("", "fn f(out: &mut Output) { let _ := out.send(b\"a\"); }", &["--export", "f", "--obj", "f.o"], "only a program can lend it `out: &mut Output`"),
+        ("", "fn main() {}", &["--out", "f.hthr"], "overwrite"),
+    ] {
+        at.write("f.hthr", &format!("{IMPORTS}import std::std;\nimport std::world::output;\nimport native::native::{{ Native }};\nimport native::lent;\n{before}{main}\n"));
+        let (good, said) = at.heather(&[&["build", "f.hthr"], args].concat());
+        assert!(!good && said.contains(why), "{main}\n{said}");
+    }
+}
+
 #[test]
 fn wrong_requests_are_refused() {
     let at = Place::new("requests");

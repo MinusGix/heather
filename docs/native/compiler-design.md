@@ -1545,7 +1545,9 @@ fn greet<F: Send>(out: &mut F) { let _ := out.send(b"Hello!\n"); }
 fn main(out: &mut Output) { greet(&mut out) }       // a call of `write`
 ```
 
-*A whole program* is [`Native::Standalone`](../../lib/native/whole.hthr): the routines, which one is `main`, and what that is lent. `ok` tests it, and without recursion the stack it takes is one number for all runs. `hello` in [examples](../../lib/native/examples/hello.hthr) goes from the function to the machine.
+*A whole program* is [`Native::Standalone`](../../lib/native/whole.hthr): the routines, which one is `main`, what that is lent, and whether it returns the exit status. `ok` tests it, and without recursion the stack it takes is one number for all runs.
+`Standalone::Made` is the theorem. `heather build main.hthr` writes such a program with this proof (`crates/k1-cli/src/build/native/program.rs`), and [`hello`](../../lib/native/examples/hello.hthr) shows the steps in one file.
+It begins with a call of `main` and `exit_group`. A status is in the lowest byte of RAX, where each routine leaves its first result, so `movzx edi, al` is all that is added for it. *Example:* `fn main() → u8 { 42 }` ends with 42.
 
 **What is left.** The routine `read` changes a buffer of its caller, so its summary names that buffer beside the input, and Linux has to leave everything else as it was. A program can test which answer it got, but not yet compute with the number
 in `did(n)`, since that is a `Nat`. And a program that calls itself is refused, because no number says how much stack is enough for it.

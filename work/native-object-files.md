@@ -17,14 +17,15 @@ reviewed: 2026-12-24
 - A function that can't be compiled is refused by name and with the reason. So is a `spec fn`, and a file with an axiom.
 - There is one way to load imports, on demand, and a module is elaborated once. So an error is the error of the file: [[loading-on-demand-misses-facts]]. A file with one mistake that imports all 502 modules of `lib/std`, in three orders, gives that mistake each time. Wrong arguments of `heather run` are refused before anything is compiled.
 - Small wrong files are refused, and a file with a symbol at the wrong place is proved to break the claim (`lib/native/examples/object.hthr`).
-- 50fad5656 is ready. It has claude/next 59fe881b4. The full `scripts/test` ran on 903fb618d, the merge before it: 1204 passed, 2 failed, 17 ignored, and the lints pass. The two were the counts of the formatter in `k1_in_k1`, which claude/next has repaired since. On 50fad5656 `k1_in_k1`, `growth`, `diagnostics`, `front_door`, `library` and `editor_incremental` pass. All of `lib/` checks with `--deny-axioms` (43,469 declarations in 1,397 files on the merge, and from an empty cache on 903fb618d, with 1,938 in 25 files of `lib/c0`), and no module is elaborated twice.
+- `fn main(out: &mut Output) → u8` becomes a program without a linker: `heather build main.hthr` writes it, `heather run main.hthr` starts it, and its proof goes from the first instruction to the exit status. A test starts one with an output that is full, and it ends with the status that `main` gives for that.
 
 ## Remaining
 - A file has one section, the code, with the tables of constants in front of it. There are no relocations.
 - A debugger shows the names of all routines, but no lines of the source. There are no tables for unwinding (`.eh_frame`), so it guesses who called one.
 - A called function needs `register native` in Heather first, as the reader says.
 - `heather run` takes 1.5 seconds and a build of five functions 4. Most of it is opening all modules and loading the model of x86: [[proof-loads-what-it-mentions]]. The first one of a user takes about a minute.
-- The theorem about the program of `heather run` ends at its first system call. [[executables-without-a-linker]] says what is missing for programs of one's own.
+- When `heather run` calls a function, the theorem ends at the system call that writes the answer. A `main` has the whole way, but no arguments, no input and no files yet: [[executables-without-a-linker]].
+- `heather build` compiles a program in one step, so a long one may take more steps than a proof may. An object file is made routine by routine (`object/placed`).
 - Heather can't call C yet: [[c-functions-are-axioms]].
 
 ## Decision

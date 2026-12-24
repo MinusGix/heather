@@ -35,7 +35,7 @@ fn hello(out: &mut Output) {
 fn hello_native → Native(hello) { by read }
 
 namespace Native {
-    fn hello_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [part(hello_native), part(write_native)], name: hello_native.routine.name, lent: [Lent::output] } }
+    fn hello_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [part(hello_native), part(write_native)], name: hello_native.routine.name, lent: [Lent::output], status: false } }
 
     theorem hello_ok: hello_program.ok = true { Refl() }
 

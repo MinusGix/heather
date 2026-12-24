@@ -180,7 +180,24 @@ keeps what it checked, so the next check is quick. `heather run` compiles the
 function to machine code and calls it, and needs no other compiler. `heather watch` checks again
 whenever you save. `heather init` makes a project of a folder you already have.
 
-`heather build` compiles the functions that `heather.toml` lists, for C:
+A file with a `fn main` is a program. Write this to `src/hello.hthr`:
+
+```heather
+import std::std;
+import std::world::output;
+
+fn main(out: &mut Output) { let _ := out.send(b"Hello!\n"); }
+```
+
+```console
+$ heather run src/hello.hthr
+Hello!
+```
+
+`heather build src/hello.hthr` keeps the program, in `target/hello`. `main` can also take
+`errors: &mut Errors`, and return its exit status as a `u8`.
+
+`heather build` without a file compiles the functions that `heather.toml` lists, for C:
 
 ```console
 $ heather build

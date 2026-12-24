@@ -311,6 +311,10 @@ file, the program gets to the system call that writes the function's result, or 
 - **There is enough stack.** The theorem names the number of words, except for functions that call themselves.
 - **Linux writes the bytes that it is asked to write**, and the command shows them as the right value. The theorem ends at the system call, and Rust code does the rest.
 
+**A program made from `fn main`** has a theorem about the whole run (`Standalone::Made` in [`lib/native/whole`](../lib/native/whole.hthr)): from the first instruction on it asks Linux for what `main` asks for,
+in the same order for each of the output and the errors, and then for its end with the status that `main` returns. It rests on the first two points, on what Linux does with a system call (`Heeds`, below), and not on Rust code. What the theorem doesn't say
+is in which order it asks the output and the errors, since `main` has them as two values that know nothing of each other.
+
 ### Proofs about machine code in `lib/x86/Thread`
 
 The compiler's theorem is built on these.
