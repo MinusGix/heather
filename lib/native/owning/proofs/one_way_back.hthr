@@ -109,11 +109,11 @@ namespace Native {
                 let u = Table::push_all(ys)(t);
                 match given {
                     true => |comes| {
-                        let l = landed(C, H, h, t, size2, long2, m2, H.long(m2), h.ours, None, |x, no| Option::none_ne_some(x, no, _), values, ys)(comes);
+                        let l = landed(C, H, h, t, size2, long2, m2, moving_long(H, m2), h.ours, None, |x, no| Option::none_ne_some(x, no, _), values, ys)(comes);
                         Way_state::mk(Behind_call::mk(l.size.trans(mapped(|n: Nat| h.size + len(C.moving) + n, many)), l.heap, l.heap_long, on.places, on.lent, on.things, Refl(), |v, free| still_free(on, v, free), g), (mapped(|n: Nat| vals_at(u, Outline::from_on(h.size + len(C.moving), n)), many)).symm.trans(l.there))
                     },
                     false => |comes| {
-                        let l = landed(C, H, h, t, size2, long2, m2, H.long(m2), h.ours, Some(h.heap), |x, is| (Option::some_inj(_, _, is)).symm, values, ys)(comes);
+                        let l = landed(C, H, h, t, size2, long2, m2, moving_long(H, m2), h.ours, Some(h.heap), |x, is| (Option::some_inj(_, _, is)).symm, values, ys)(comes);
                         Way_state::mk(Behind_call::mk(l.size.trans(mapped(|n: Nat| h.size + n, many)), l.heap, l.heap_long, on.places, on.lent, on.things, Refl(), |v, free| still_free(on, v, free), g), (mapped(|n: Nat| vals_at(u, Outline::from_on(h.size, n)), many)).symm.trans(l.there))
                     }
                 }

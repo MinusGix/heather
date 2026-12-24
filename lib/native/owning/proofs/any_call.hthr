@@ -56,7 +56,7 @@ namespace Native {
                 let ys = append(H.moving(ro.after), ro.things);
                 let u = Table::push_all(ys)(t);
                 let g = grows_all(ys)(t);
-                let l = landed(C, H, h, t, s.size.trans(on.size.symm), (mapped(|xs: List<Nat>| len(xs), on.heap)).trans(s.heap_long), ro.after, H.long(ro.after), h.ours, None, |x, no| Option::none_ne_some(x, no, _), ro.things, ys)(Refl());
+                let l = landed(C, H, h, t, s.size.trans(on.size.symm), (mapped(|xs: List<Nat>| len(xs), on.heap)).trans(s.heap_long), ro.after, moving_long(H, ro.after), h.ours, None, |x, no| Option::none_ne_some(x, no, _), ro.things, ys)(Refl());
                 let w = over(ks, ro.w, outside(e));
                 let f_ = with_found_ok(_, _, d, is);
                 have each: (k: Lent) → (ns: List<Nat>) → thing_now(next, back, k) == Found::ok(ns) → Found_thing(u, k, w, ns) = |k, ns| match n: newest(back, k) {

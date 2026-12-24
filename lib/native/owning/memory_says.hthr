@@ -118,6 +118,8 @@ namespace Native {
                 }
             }
 
+            fn types(vs: List<Value>) → List<Ty> { map(vs, |v| v.ty) }
+
             fn word_value(x: u64) → Value { Value::mk(w64_, x) }
 
             fn bit_value(b: Bool) → Value { Value::mk(Ty::bit, b) }
@@ -151,9 +153,9 @@ namespace Native {
             // `bs`.
             struct Heap_is<X>(C: Heap_code) {
                 steady: List<Value>,
+                steady_types: types(steady) == C.steady,
                 moving: X → List<Value>,
-                // As many as the code has registers for.
-                long: (m: X) → len(moving(m)) == len(C.moving),
+                moving_types: (m: X) → types(moving(m)) == C.moving,
                 Holds: X → Contents() → Sort
             }
 

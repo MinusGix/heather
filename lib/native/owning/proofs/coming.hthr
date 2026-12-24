@@ -288,8 +288,6 @@ namespace Native {
             }
 
             // # All of them
-            fn types(zs: List<Value>) → List<Ty> { map(zs, |z| z.ty) }
-
             theorem spot_some(at_: u64, slots: List<Option<u64>>): 0 < len(slots) → spot(at_, slots) == Some(BitVec::toNat(at_)) {
                 match slots {
                     Nil => |no| false_elim(lt_irrefl(0, no)),
