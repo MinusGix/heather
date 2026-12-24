@@ -387,6 +387,7 @@ namespace Again {
 record Fits(s: Step, stored: Bool, rest: List<Step>) {
     early: (stored && Step::faults(s)) == false,
     unseen: Steps::savesFlags(rest) == true → Step::looks(s) == false,
+    unread: Steps::tears(rest) == true → Step::reads(s) == false,
     rest: Steps::fit(stored || Step::stores(s), rest) == true
 }
 
@@ -398,9 +399,12 @@ theorem not_true(b: Bool, h: (! b) == true): b == false {
 }
 
 theorem Fits::first({ s: Step }, { stored: Bool }, { rest: List<Step> }, h: Steps::fit(stored, Cons(s, rest)) == true): Fits(s, stored, rest) {
-    let k = Bool::and_true_split(! (stored && Step::faults(s)), ! (Steps::savesFlags(rest) && Step::looks(s)) && Steps::fit(stored || Step::stores(s), rest), h);
-    let l = Bool::and_true_split(! (Steps::savesFlags(rest) && Step::looks(s)), Steps::fit(stored || Step::stores(s), rest), k.right);
-    Fits(early = not_true(_, k.left), unseen = |saves| eq_subst_r(|b: Bool| (b && Step::looks(s)) == false, saves, not_true(_, l.left)), rest = l.right)
+    let later = Steps::fit(stored || Step::stores(s), rest);
+    let untorn = ! (Steps::tears(rest) && Step::reads(s));
+    let k = Bool::and_true_split(! (stored && Step::faults(s)), ! (Steps::savesFlags(rest) && Step::looks(s)) && (untorn && later), h);
+    let l = Bool::and_true_split(! (Steps::savesFlags(rest) && Step::looks(s)), untorn && later, k.right);
+    let j = Bool::and_true_split(untorn, later, l.right);
+    Fits(early = not_true(_, k.left), unseen = |saves| eq_subst_r(|b: Bool| (b && Step::looks(s)) == false, saves, not_true(_, l.left)), unread = |tears| eq_subst_r(|b: Bool| (b && Step::reads(s)) == false, tears, not_true(_, j.left)), rest = j.right)
 }
 
 theorem Tell::saves_last(t: Tell, h: Tell::leaves(t) == false): Tell::savesFlags(t) == false {

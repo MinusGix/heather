@@ -39,6 +39,7 @@ import x86::Thread::Locate;
 import x86::Thread::Low;
 import x86::Thread::Machine::Lists;
 import x86::Thread::Memory;
+import x86::Thread::Mends;
 import x86::Thread::Operands;
 import x86::Thread::Pieces;
 import x86::Thread::Quiet;
@@ -160,6 +161,9 @@ namespace Follows {
     // The views from which the instruction may start again include those with the new flags.
     fn Persists(cx: Running, f: Flags) → Sort { (w: View) → cx.again(w) → cx.again(w with { flags = f }) }
 
+    // They include those with a part of the new memory `m`, when a store was stopped halfway.
+    fn Endures(cx: Running, m: Bytewise) → Sort { (w: View) → cx.again(w) → (m': Bytewise) → Bytewise::Between(w.mem, m, m') → cx.again(w with { mem = m' }) }
+
     theorem rebuilt<α>({ cx: Running }, { c: Bool }, { o: Outcome<α> }, x: Pair<α, Regs>, { s: Regs }, { m: Bytewise }, g: Good<_>(cx, c, o, x, s, m)): Good<_>(cx, c, o, (x.fst, x.snd), s, m) {
         match x generalizing (g) {
             (a, r) => g
@@ -211,4 +215,10 @@ namespace Follows {
             Prog::runs_bind(handle, Prog::bind(Prog::attempt(Prog::bind(inner, drop)), mark), s, m, Prog::runs_bind(mark, Prog::attempt(Prog::bind(inner, drop)), s, m, Prog::runs_attempt(own := cx.own, place := place, done := caught, fault := bad, Prog::bind(inner, drop), s, m, packed)))
         }
     }
+}
+
+// What an instruction that does `x` from view `v` needs of the views from which it may start again.
+record Stays(cx: Running, saves, tears: Bool, x: Undefined → Act(Unit), v: View) {
+    flags: saves == true → (u: Undefined) → Follows::Persists(cx, (x(u, v)).view.flags),
+    mem: tears == true → (u: Undefined) → Follows::Endures(cx, (x(u, v)).view.mem)
 }

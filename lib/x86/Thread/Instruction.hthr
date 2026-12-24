@@ -53,6 +53,7 @@ import x86::Machine::Request;
 import x86::Syntax::Instr;
 import x86::Thread::Insn::Branches;
 import x86::Thread::Memory;
+import x86::Thread::Mends;
 import x86::Thread::Next;
 import x86::Insn::ExecUnit;
 import x86::Isa;
@@ -70,15 +71,14 @@ namespace View {
     // The views after the instruction at `v`: one for each choice of what it leaves undefined.
     fn Next(v: View, i: Instr, n: Nat) → Views { |w| Sigma(|u: Undefined| w == (Act::next(u, i, n)(v)).view) }
 
-    // The view `v` with the flags that the instruction may already have saved.
-    record Flagged(v: View, i: Instr, n: Nat, w: View) {
-        saves: Instr::savesFlags(i) == true,
-        u: Undefined,
-        at: w == v with { flags = (Act::next(u, i, n)(v)).view.flags }
+    // `w` is a view from which the instruction at `v` may start again after a page fault: `v` itself, or
+    // `v` with the flags or a part of the memory that the instruction already changed. All that matters
+    // is that it still ends in the same way, and needs no more.
+    record Restarts(own: Rights, v: View, i: Instr, n: Nat, w: View) {
+        rip: w.rip == v.rip,
+        same: (u: Undefined) → View::Alike((Act::next(u, i, n)(w)).view, (Act::next(u, i, n)(v)).view),
+        needs: (u: Undefined) → Meets(own, (Act::next(u, i, n)(v)).needs) → Meets(own, (Act::next(u, i, n)(w)).needs)
     }
-
-    // The views from which it may start again after a page fault.
-    fn Restarts(v: View, i: Instr, n: Nat) → Views { |w| Or::<w == v, Flagged(v, i, n, w)> }
 }
 
 theorem by_de(P: Regs → Sort, h: (c: Bool, q: Regs) → P(Regs::asUser(q with { cr4 = q.cr4 with { de = c } })), q: Regs): P(Regs::asUser(q)) { h(q.cr4.de, q) }
@@ -153,7 +153,7 @@ namespace Follows {
         }
     }
 
-    theorem run_instr(cx: Running, user: InUser(cx.env.start), i: Instr, v: View, keeps: Instr::savesFlags(i) == true → (u: Undefined) → Persists(cx, (Act::run(u, i)(v)).view.flags)): From(cx, false, true, v, Instr::run(i), |u| Act::run(u, i)) {
+    theorem run_instr(cx: Running, user: InUser(cx.env.start), i: Instr, v: View, keeps: Stays(cx, Instr::savesFlags(i), Instr::tears(i), |u| Act::run(u, i), v)): From(cx, false, true, v, Instr::run(i), |u| Act::run(u, i)) {
         let rest = |r: Regs| Sem::bind(Sem::when(! Instr::isBranchTarget(r, i), ControlFlow::checkEndbranch), |_| Instr::dispatch(i));
         let long = |u: Undefined| Act::bind(Act::pure(()), |_| Act::run(u, i));
         have each: (r: Regs) → From(cx, false, true, v, rest(r), |u| Act::run(u, i)) = |r| covered_from(cx := cx, a := false, b := true, v, rest(r), long, |u| Act::run(u, i), |u| covers(long(u)(v), Act::run(u, i)(v), Refl(), Refl(), |met| met), step(cx := cx, a := false, b := false, c := true, Sem::when(! Instr::isBranchTarget(r, i), ControlFlow::checkEndbranch), |_| Instr::dispatch(i), Act::pure(()), |_, u| Act::run(u, i), v, no_endbranch(cx, user, ! Instr::isBranchTarget(r, i))(v), dispatch(cx, i, v, run(cx, i, v, keeps))));
@@ -182,7 +182,7 @@ namespace Follows {
     // User code is not run step by step.
     theorem no_step(cx: Running, { b: Bool }, i: Instr, q: Regs): Follows(cx, b, b, Cycle::singleStep(i, Regs::asUser(q)), |_| Act::pure(())) { nothing(cx, b := b, Cycle::singleStep(i, Regs::asUser(q)), |_, _| Refl()) }
 
-    theorem with_traps(cx: Running, user: InUser(cx.env.start), i: Instr, q: Regs, v: View, keeps: Instr::savesFlags(i) == true → (u: Undefined) → Persists(cx, (Act::run(u, i)(v)).view.flags)): From(cx, false, true, v, Instr::runWithTraps(Regs::asUser(q), i), |u| Act::run(u, i)) {
+    theorem with_traps(cx: Running, user: InUser(cx.env.start), i: Instr, q: Regs, v: View, keeps: Stays(cx, Instr::savesFlags(i), Instr::tears(i), |u| Act::run(u, i), v)): From(cx, false, true, v, Instr::runWithTraps(Regs::asUser(q), i), |u| Act::run(u, i)) {
         let code = Instr::runWithTraps(Regs::asUser(q), i);
         let watch = Breakpoint::watchingAccesses(Instr::trapChoice(i), Instr::run(i));
         let tail = |u: Undefined| Act::bind(Act::run(u, i), |_| Act::pure(()));

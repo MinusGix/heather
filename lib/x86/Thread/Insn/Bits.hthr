@@ -178,7 +178,7 @@ namespace Follows {
         }), h)
     }
 
-    theorem bit_ops(cx: Running, i: BitOps, v: View, keeps: Instr::savesFlags(Instr::bitOps(i)) == true → (u: Undefined) → Persists(cx, (Act::bitOps(u, i)(v)).view.flags)): From(cx, false, true, v, BitOps::run(i), |u| Act::bitOps(u, i)) {
+    theorem bit_ops(cx: Running, i: BitOps, v: View, keeps: Stays(cx, Instr::savesFlags(Instr::bitOps(i)), Instr::tears(Instr::bitOps(i)), |u| Act::bitOps(u, i), v)): From(cx, false, true, v, BitOps::run(i), |u| Act::bitOps(u, i)) {
         have loads: (i: BitOps) → Follows(cx, false, false, BitOps::run(i), |u| Act::bitOps(u, i)) → From(cx, false, true, v, BitOps::run(i), |u| Act::bitOps(u, i)) = |i, h| later(cx := cx, a := false, code := BitOps::run(i), x := |u| Act::bitOps(u, i), h)(v);
         match i generalizing (keeps) {
             scan(start, size, dst, src) => loads(BitOps::scan(start, size, dst, src), scan(cx, start, size, dst, src)),

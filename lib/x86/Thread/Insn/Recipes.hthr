@@ -206,7 +206,7 @@ namespace Follows {
         either(_, |h| h)
     }
 
-    theorem told_last(cx: Running, t: Tell, x: Tell::In(t), stored: Bool, early: (stored && Tell::faults(t)) == false, v: View, keeps: Tell::savesFlags(t) == true → (u: Undefined) → Persists(cx, (Act::told(u, t, x)(v)).view.flags)): From(cx, stored, true, v, Tell::model(t, x), |u| Act::told(u, t, x)) {
+    theorem told_last(cx: Running, t: Tell, x: Tell::In(t), stored: Bool, early: (stored && Tell::faults(t)) == false, v: View, keeps: Stays(cx, Tell::savesFlags(t), Tell::tears(t), |u| Act::told(u, t, x), v)): From(cx, stored, true, v, Tell::model(t, x), |u| Act::told(u, t, x)) {
         match stored generalizing (early) {
             true => match t generalizing (x, early, keeps) {
                 reg(_, r) => ends(cx, true, ReadWrite::writeReg(r, x), |_| Act::writeReg(r, x), write_reg(cx := cx, b := true, r, x))(v),
@@ -221,32 +221,32 @@ namespace Follows {
                 flags => ends(cx, false, FlagEffect::write(x.fst, x.snd), |u| Act::effect(u.flags, x.fst, x.snd), effect(cx := cx, b := false, x.fst, x.snd))(v),
                 setFlags => ends(cx, false, Registers::setFlags(x), |_| Act::setFlags(x), set_flags(cx := cx, b := false, x))(v),
                 bitTest => ends(cx, false, BitOps::setBitTestFlags(x), |u| Act::setFlags(Act::bitTested(u.flags, x)), bit_test(cx := cx, b := false, x))(v),
-                bitChange(op, sz, a) => change_bit(cx, op, sz, a, x, v, keeps(Refl())),
-                shiftIn(direction, size, d, c, e) => shift_in(cx, direction, size, d, c, e, x.fst, x.snd, v, keeps(Refl()))
+                bitChange(op, sz, a) => change_bit(cx, op, sz, a, x, v, keeps.flags(Refl())),
+                shiftIn(direction, size, d, c, e) => shift_in(cx, direction, size, d, c, e, x.fst, x.snd, v, keeps.flags(Refl()))
             }
         }
     }
 
-    theorem recipe(cx: Running, { steps: List<Step> }, r: Recipe(steps), stored: Bool, fits: Steps::fit(stored, steps) == true, v: View, keeps: Steps::savesFlags(steps) == true → (u: Undefined) → Persists(cx, (Act::recipe(u, r)(v)).view.flags)): From(cx, stored, true, v, Recipe::model(r), |u| Act::recipe(u, r)) {
+    theorem recipe(cx: Running, { steps: List<Step> }, r: Recipe(steps), stored: Bool, fits: Steps::fit(stored, steps) == true, v: View, keeps: Stays(cx, Steps::savesFlags(steps), Steps::tears(steps), |u| Act::recipe(u, r), v)): From(cx, stored, true, v, Recipe::model(r), |u| Act::recipe(u, r)) {
         match r generalizing (stored, fits, v, keeps) {
             done => ends(cx, stored, Sem::pure(()), |_| Act::pure(()), pure(cx := cx, b := stored, ()))(v),
             ask(a, rest, x, next) with (rec) => {
                 let h = Fits::first(fits);
                 let o = Act::asked(a, x)(v);
-                step(cx := cx, a := stored, b := stored || Ask::stores(a), c := true, Ask::model(a, x), |y| Recipe::model(next(y)), Act::asked(a, x), |y, u| Act::recipe(u, next(y)), v, asked(cx, a, x, stored, h.early)(v), rec(o.value, _, h.rest, o.view, keeps))
+                step(cx := cx, a := stored, b := stored || Ask::stores(a), c := true, Ask::model(a, x), |y| Recipe::model(next(y)), Act::asked(a, x), |y, u| Act::recipe(u, next(y)), v, asked(cx, a, x, stored, h.early)(v), rec(o.value, _, h.rest, o.view, Stays(flags = keeps.flags, mem = keeps.mem)))
             },
             tell(t, rest, x, next, late) with (rec) => {
                 let h = Fits::first(fits);
                 let o = Act::told(Undefined::some, t, x)(v);
-                have later: Steps::savesFlags(rest) == true → (u: Undefined) → Persists(cx, (Act::recipe(u, next)(o.view)).view.flags) = |saves, u| eq_subst_r(|w: Act(Unit)| Persists(cx, (Act::recipe(u, next)((w(v)).view)).view.flags), told_same(t, x, late, u, Undefined::some), keeps(or_right(Tell::savesFlags(t), saves), u));
+                have later: Stays(cx, Steps::savesFlags(rest), Steps::tears(rest), |u| Act::recipe(u, next), o.view) = Stays(flags = |saves, u| eq_subst_r(|w: Act(Unit)| Persists(cx, (Act::recipe(u, next)((w(v)).view)).view.flags), told_same(t, x, late, u, Undefined::some), keeps.flags(or_right(Tell::savesFlags(t), saves), u)), mem = |tears, u| eq_subst_r(|w: Act(Unit)| Endures(cx, (Act::recipe(u, next)((w(v)).view)).view.mem), told_same(t, x, late, u, Undefined::some), keeps.mem(or_right(Tell::tears(t), tears), u)));
                 told_then(cx, t, x, stored, h.early, late, v, Recipe::model(next), |u| Act::recipe(u, next), rec(_, h.rest, o.view, later))
             },
-            last(t, x) => told_last(cx, t, x, stored, (Fits::first(fits)).early, v, |saves| keeps(chain(Bool::or_false_r(Tell::savesFlags(t)), saves)))
+            last(t, x) => told_last(cx, t, x, stored, (Fits::first(fits)).early, v, Stays(flags = |saves| keeps.flags(chain(Bool::or_false_r(Tell::savesFlags(t)), saves)), mem = |tears| keeps.mem(chain(Bool::or_false_r(Tell::tears(t)), tears))))
         }
     }
 
     // An instruction whose code is its recipe.
-    theorem described(cx: Running, code: Sem(Unit), o: Option<Described>, h: Recipe::Runs(code, o), fits: Described::fit(o) == true, v: View, keeps: Described::savesFlags(o) == true → (u: Undefined) → Persists(cx, (Act::described(u, o)(v)).view.flags)): From(cx, false, true, v, code, |u| Act::described(u, o)) {
+    theorem described(cx: Running, code: Sem(Unit), o: Option<Described>, h: Recipe::Runs(code, o), fits: Described::fit(o) == true, v: View, keeps: Stays(cx, Described::savesFlags(o), Described::tears(o), |u| Act::described(u, o), v)): From(cx, false, true, v, code, |u| Act::described(u, o)) {
         match o generalizing (h, fits, keeps) {
             Some(d) => eq_subst_r(|code: Sem(Unit)| From(cx, false, true, v, code, |u| Act::recipe(u, d.recipe)), flip(h), recipe(cx, d.recipe, false, fits, v, keeps)),
             None => never(cx := cx, a := false, b := true, code, ())(v)
