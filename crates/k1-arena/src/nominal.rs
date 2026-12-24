@@ -164,12 +164,12 @@ impl Checker<'_> {
     fn push(&mut self, ty: E, kind: Kind) -> Result<()> {
         let i = self.next()?;
         i.checked_add(1).ok_or(Error::Overflow)?;
-        self.db.kinds.insert(i, kind);
         self.db.prefix.push(Entry {
             params: self.params,
             ty,
             body: None,
-        });
+        })?;
+        self.db.kinds.insert(i, kind);
         Ok(())
     }
     pub(super) fn global(&mut self, id: u32, u: u16) -> Result<E> {

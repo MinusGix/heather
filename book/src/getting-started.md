@@ -180,8 +180,13 @@ whenever you save. `heather init` makes a project of a folder you already have.
 
 ```console
 $ heather build
+Nothing is proved about this object file: sum works with Nat, which has no code of its own yet, so it went through C.
 wrote target/hello.o, target/hello.h (export sum)
 ```
+
+A function on machine words, such as `u64` and `List<u8>`, gets machine code that is
+proved to do what the function says. `Nat` has no such code yet, so this one goes through a
+C compiler, and nothing is proved about the result.
 
 A function can be proved correct and still be one that Heather can't compile yet,
 such as one that uses `*`. `heather build` and `heather run` say so.
