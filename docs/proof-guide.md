@@ -240,7 +240,7 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 ```
 
 - `u8`, `u16`, `u32` and `u64` are names for `BitVec(8)` and so on. `x.toNat()` is the number that a word holds.
-- `+ - * / %`, `-x`, `& | ^`, `<<`, `>>` and the comparisons work on words, without signs. `x + y` *is*
+- `+ - * / %`, `-x`, `& | ⊕`, `<<`, `>>` and the comparisons work on words, without signs. `x + y` *is*
   `BitVec::add(x, y)`, so theorems about one are about the other. Arithmetic wraps, `x / 0` is the largest word, and
   `x % 0` is `x`. The count of a shift can be a number or a word.
 - **A number takes the type that is expected**, also inside `Some(0)`, `Cons(1, xs)` or `[1, 2]`. In `x + 1` it is the
