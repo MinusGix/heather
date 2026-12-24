@@ -56,6 +56,13 @@ namespace OrderedRing<K: OrderedRing> {
 
     theorem of_nat_succ_pos(n: Nat): 0 < K.of_nat(Succ(n)) { by linarith(K.of_nat_nonneg(n)) }
 
+    theorem of_nat_le({ m, n: Nat }, h: m <= n): K.of_nat(m) <= K.of_nat(n) {
+        have parts: m + (n - m) = n := by omega;
+        by linarith(K.of_nat_nonneg(n - m), K.of_nat_add(m, n - m), K.of_nat_congr(parts))
+    }
+
+    theorem of_nat_lt({ m, n: Nat }, h: m < n): K.of_nat(m) < K.of_nat(n) { by linarith(of_nat_le((h: Succ(m) <= n))) }
+
     theorem le_of_sums(n: Nat, { x, y, l, r: K }, h: l <= r, same: (K.of_nat(n) + 1) * (y - x) ≈ r - l): x <= y {
         K.le_of_not_lt(λ back => {
             have gap: 0 < x - y := by linarith;
@@ -99,6 +106,11 @@ namespace OrderedRing<K: OrderedRing> {
     }
 
     theorem mul_le({ x, y, z: K }, h: x <= y, hz: 0 <= z): x * z <= y * z { by linarith(K.mul_nonneg(K.sub_nonneg(h), hz)) }
+
+    theorem le_of_mul_le({ c, x, y: K }, hc: 0 < c, h: c * x <= c * y): x <= y {
+        apply K.le_of_not_lt;
+        λ back => by linarith(K.mul_pos(hc, K.sub_pos(back)))
+    }
 
     // `by linarith` uses these to take a fact many times at once.
     theorem le_times(n: Nat, { x, y: K }, h: x <= y): K.of_nat(n) * x <= K.of_nat(n) * y {
