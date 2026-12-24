@@ -42,6 +42,7 @@ import self::select;
 import self::shows;
 import self::names;
 import self::chosen;
+import self::part_of_buffer;
 import self::counted;
 
 namespace Native {
@@ -134,7 +135,15 @@ namespace Native {
                 let low := buffer_known(next, now, at_(0), b.fst, olds(0));
                 store_right(A, who, next, n, now, _, w, buf_of(at_(0)), touch((buf_of(at_(0))).area), word_arg(at_(1)), word_arg(at_(2)), v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst, s, buffer_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, b.fst), map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, word_right(A, who, next, n, Width::w64, _, _, s, h.snd.fst, c.fst)), word_right(A, who, next, n, w, _, _, s, h.snd.snd.fst, c.snd), fine, low, stores.allowed(_, low, d.fst), λ j below free => stores.others(_, j, low, below, free), d.snd)
             },
-            size(w) => no_code(A, who, next, n, now, _, _, Ty::word(Width::w64), _, s, size_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, ok), ())
+            size(w) => no_code(A, who, next, n, now, _, _, Ty::word(Width::w64), _, s, size_right(A, who, next, n, w, v.fst, at_(0), s, h.fst, ok), ()),
+            prefix(w) => {
+                let b := both_true(_, _, ok);
+                no_code(A, who, next, n, now, _, _, Ty::buffer(w), _, s, prefix_right(A, who, next, n, now, w, v.fst, v.snd.fst, at_(0), at_(1), s, h.fst, h.snd.fst, olds(0), fine, b.fst, b.snd), as_old(next, now, at_(0), b.fst, olds(0)))
+            },
+            suffix(w) => {
+                let b := both_true(_, _, ok);
+                suffix_right(A, who, next, n, now, _, w, v.fst, v.snd.fst, at_(0), at_(1), s, h.fst, h.snd.fst, olds(0), fine, b.fst, b.snd)
+            }
         }
     }
 }

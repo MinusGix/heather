@@ -311,6 +311,34 @@ namespace Native {
         }
     }
 
+    // ## Parts of a buffer
+    // They lie in the area of the buffer, and are as old as it is. The first `i` words start
+    // where it starts, so no code is needed.
+    fn first_part(b: Buf, i: Arg) → Buf { Buf::mk(b.ptr, i, b.area, b.version) }
+
+    fn scale_shift(w: Width) → Bits(8) {
+        match w {
+            w8 => BitVec::ofNat(0),
+            w16 => BitVec::ofNat(1),
+            w32 => BitVec::ofNat(2),
+            w64 => BitVec::ofNat(3)
+        }
+    }
+
+    // How many bytes `i` words have.
+    fn in_bytes(w: Width, i: Arg, n: Nat) → Settled {
+        match w {
+            w8 => Settled::mk(Nil, i, n),
+            _ => Settled::mk([WordIns::def(n, WordOp::shift(ShiftOp::shl, Size::b64, i, scale_shift(w)))], Arg::at_(n), n + 1)
+        }
+    }
+
+    // What comes after the first `i` words.
+    fn second_part(ok: Bool, w: Width, b: Buf, i: Arg, n: Nat) → Chosen {
+        let k := in_bytes(w, i, n);
+        Chosen::mk(ok, append(k.code, [WordIns::def(k.next, WordOp::alu(AluOp::add, Size::b64, b.ptr, k.arg)), WordIns::def(k.next + 1, WordOp::alu(AluOp::sub, Size::b64, b.size, i))]), Desc::buffer(Buf::mk(Arg::at_(k.next), Arg::at_(k.next + 1), b.area, b.version)), k.next + 1 + 1, Nil)
+    }
+
     // A longer word is the same word, if it is clear there already.
     fn must_clear(v, w: Width, d: Desc) → Bool { and_then(narrower(v, w), narrower(v, high_of(d))) }
 
@@ -358,7 +386,9 @@ namespace Native {
                 let b := buf_of(at_(0));
                 Chosen::mk(and_then(and_then(is_buffer(at_(0)), and_then(can(b.area), arg_below(b.ptr, n))), and_then(is_word(at_(1)), is_word(at_(2)))), [WordIns::store(size_of(w), place_in(w, b.ptr, y), word_arg(at_(2)))], Desc::buffer(Buf::mk(b.ptr, b.size, b.area, version_of(bump_all(now, touch(b.area)), b.area))), n, touch(b.area))
             },
-            size(_) => just(has_size(at_(0)), Desc::word(size_arg(at_(0))), n)
+            size(_) => just(has_size(at_(0)), Desc::word(size_arg(at_(0))), n),
+            prefix(_) => just(and_then(is_buffer(at_(0)), is_word(at_(1))), Desc::buffer(first_part(buf_of(at_(0)), y)), n),
+            suffix(w) => second_part(and_then(is_buffer(at_(0)), is_word(at_(1))), w, buf_of(at_(0)), y, n)
         }
     }
 }

@@ -5,6 +5,7 @@ import std::core;
 import std::core::loop;
 import std::num::nat;
 import std::data::bitvec::core;
+import std::data::list::window::{ index_sub_is };
 import std::data::list::words;
 import self::table;
 import self::value;
@@ -86,11 +87,15 @@ namespace Native {
 
     theorem small_start(us: List<Ty>, v: Vals(us), h: small_all(us)(v)): Small(start(us, v)) { small_push_all(us)(Table::empty(), no_values(), v, small_none(), h) }
 
+    theorem less_left(n, k, m: Nat, h: n < m): sub(n, k) < m { by omega }
+
     // The operations keep to it.
     theorem small_compute(o: Op): (v: Vals(takes(o))) → Fine(o)(v) → small_all(takes(o))(v) → small(gives(o))(compute(o)(v)) {
         match o {
             data(_, _) => |_, h, _| h,
             store(_) => |v, _, h| carry(|n: Nat| n < pow(2, 64), _, _, flip(length_replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst)), h.fst),
+            prefix(_) => |v, f, h| carry(|n: Nat| n < pow(2, 64), _, _, flip(len_take(v.fst, _, f)), le_trans(_, _, _, nat_lift_le(_, _, f), h.fst)),
+            suffix(_) => |v, _, h| carry(|n: Nat| n < pow(2, 64), _, _, flip(chain(len_drop(v.fst, _), index_sub_is(_, _))), less_left(_, _, _, h.fst)),
             _ => |_, _, _| ()
         }
     }
