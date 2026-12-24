@@ -542,7 +542,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 ("Op::data", "Form::data", vec![self.t.width(w)?, x, small])
             }
             Ty::Thing(_) => return self.refuse(x, "what a program is lent can only come from outside"),
-            Ty::Lanes(..) | Ty::Answers(_) => return self.refuse(x, "this puts lanes together one by one, and there is no operation for that. Use `Lanes::all` for one word in every lane, or `Lanes::load` for words of a buffer"),
+            Ty::Lanes(..) | Ty::Answers(_) => unreachable!("lanes that are written out have an operation of their own"),
         };
         let op = self.t.call(op, &args[..args.len().min(2)])?;
         let proof = self.t.call(rule, &args)?;
@@ -599,7 +599,16 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                     // `true`, or a list or word whose parts are written out.
                     let args = fields.iter().map(|f| self.t.term(f)).collect::<Result<Vec<_>>>()?;
                     let x = self.t.apply(x, &args)?;
-                    if self.t.el.a.is_closed(x) || t.has_lanes() { return self.constant_of(x, t, line) }
+                    match t {
+                        Ty::Lanes(n, w) => return self.made_of(x, w, n, line),
+                        Ty::Answers(n) if let Some((rule, found)) = self.answers_of(x, n)? => {
+                            let key = self.key(x)?;
+                            return self.value_of(View::Run(key, Run::Same(rule, found)), ty, line)
+                        }
+                        Ty::Answers(_) => return self.refuse(x, "a vector register holds 16 bytes, and this many answers don't fill one or more of them"),
+                        _ if self.t.el.a.is_closed(x) => return self.constant_of(x, t, line),
+                        _ => {}
+                    }
                     return self.refuse(x, "this builds a buffer or word one piece at a time")
                 }
                 let N::Global(id, ls) = self.t.el.a.get(head) else {
