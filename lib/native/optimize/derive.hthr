@@ -223,9 +223,11 @@ namespace Native {
                 load(w) => |_| Range::all(bits(w)),
                 store(_) => |a| a.fst,
                 size(_) => |a| sized(a.fst),
+                owning(o) => |_| no_fact(Owning::gives(o)),
                 prefix(_) => |a| first_length(a.snd.fst),
                 suffix(_) => |a| rest_length(a.fst, a.snd.fst),
-                known => |_| Some(true)
+                known => |_| Some(true),
+                random => |a| a.fst
             }
         }
 
@@ -250,9 +252,11 @@ namespace Native {
                 load(w) => |_, _, _, _| all_right(bits(w), _),
                 store(_) => |a, v, i, _| carry(|n: Nat| Pair<a.fst.least <= n, at_most_some(n, a.fst.most)>, _, _, flip(length_replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst)), i.fst),
                 size(_) => |a, v, i, f| sized_right(a.fst, _, i.fst.fst, i.fst.snd, f),
+                owning(o) => |_, _, _, _| no_fact_right(Owning::gives(o))(_),
                 prefix(_) => |a, v, i, f| first_length_right(v.fst, a.snd.fst, _, i.snd.fst, f),
                 suffix(_) => |a, v, i, _| rest_length_right(v.fst, a.fst, a.snd.fst, _, i.fst.fst, i.fst.snd, i.snd.fst),
-                known => |_, _, _, _| Refl()
+                known => |_, _, _, _| Refl(),
+                random => |_, _, i, _| i.fst
             }
         }
 
@@ -464,6 +468,7 @@ namespace Native {
                 suffix(_) => |a| leb(a.snd.fst.hi, a.fst.least),
                 data(_, xs) => |_| leb(Succ(len(xs)), pow(2, 64)),
                 known => |a| is_true(a.fst),
+                owning(_) => |_| false,
                 _ => |_| true
             }
         }
@@ -523,6 +528,7 @@ namespace Native {
                 suffix(_) => |a, _, i, t| le_trans(_, _, _, i.snd.fst.snd, le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
                 data(_, _) => |_, _, _, t| yes_le(_, _, t),
                 known => |a, v, i, t| is_true_right(a.fst, v.fst)(t, i.fst),
+                owning(_) => |_, _, _, t| impossible_ft(t),
                 _ => |_, _, _, _| ()
             }
         }

@@ -105,7 +105,13 @@ impl Ast<'_> {
 impl Body<'_, '_> {
     fn bind(&mut self, x: &Expr) {
         match x {
-            Expr::Match(x, _, _, arms) => for arm in arms { self.pattern(arm.kind.pat, *x, 0) },
+            Expr::Match(x, _, _, arms) => for arm in arms {
+                self.pattern(arm.kind.pat, *x, 0);
+                // `with (ih)` binds names too, but not to a part of anything.
+                for &p in arm.kind.ih.iter().flatten() {
+                    if let Pattern::Path(path, None) = &self.ast[p].kind && let [name] = &path[..] { self.bound.entry(name.kind).or_default(); }
+                }
+            },
             Expr::Block(ss, _) => for &s in ss {
                 match &self.ast[s].kind {
                     Stmt::Bind { name, value, .. } => self.bound.entry(name.kind).or_default().push(Bound::Same(*value)),

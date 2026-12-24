@@ -40,6 +40,7 @@ mod declared;
 mod guess;
 mod operators;
 mod notation;
+mod sets;
 mod two_types;
 mod registrations;
 mod hydration;
@@ -1241,8 +1242,9 @@ impl<'a> Elab<'a, '_> {
         self.proving = outer;
         let (x, t) = found?;
         let t = self.a.whnf(self.module, t, d)?;
-        let Sort(l) = self.a.get(t) else {
-            return Err("expected type".into());
+        let (x, l) = if let Sort(l) = self.a.get(t) { (x, l) } else {
+            let claim = self.as_claim(i, x, t, d)?.ok_or("expected type")?;
+            (claim, self.carrier_level(claim, d)?)
         };
         // A term checked against this type must see which instances it uses.
         if !self.pending.is_empty() { self.resolve_known()?; }
@@ -1619,6 +1621,7 @@ impl<'a> Elab<'a, '_> {
             X::Nat(n) if t != E::NAT => if let Some(x) = self.literal_of(self.ast[*n], t, d)? { return Ok(x) },
             X::Str(s) if self.ast[*s].starts_with("b\"") => if let Some(x) = self.bytes_of(self.ast[*s], t, d)? { return Ok(x) },
             X::Binary(..) | X::Unary(s::Unary::Not, _) if let Some((x, _)) = self.tested_bit(i, Some(t), d)? => return Ok(x),
+            X::Path(_) | X::Call(..) if let Some(x) = self.made_from_list(i, t, d)? => return Ok(x),
             X::Binary(..) | X::Unary(s::Unary::Neg, _) | X::Call(..) if let Some(x) = self.numeric(i, t, d)? => return Ok(x),
             &X::Unary(s::Unary::Neg, a) if matches!(self.a.get(self.a.solved(t)), Pi(..)) && self.awaits_type(a, d) => {
                 let x = self.check(a, t, d + 1)?;
@@ -1863,6 +1866,7 @@ impl<'a> Elab<'a, '_> {
         if self.module.forward && matches!(self.ast[i].kind, X::Call(..)) { self.aim = Some(t); }
         let found = self.infer_open(i, d + 1)?;
         let (x, u) = self.with_rest(i, t, found, d)?;
+        if self.crossed(u, t)? && let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
         // A solved declaration body is checked against this exact signature
         // by K1. Avoid normalizing both equality endpoints twice. Nested
         // checks and comparisons that could solve implicits still run here.
@@ -1888,7 +1892,18 @@ impl<'a> Elab<'a, '_> {
         if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && self.resolve_known()? {
             comparison = self.equate(u, t);
         }
-        if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") && let Some(x) = self.fitted(x, u, t, d)? { return Ok(x) }
+        if comparison.as_ref().is_err_and(|e| e.message == "type mismatch") {
+            let goal = self.a.whnf(self.module, t, d)?;
+            if matches!(self.a.get(goal), Sort(_)) && let Some(claim) = self.as_claim(i, x, u, d)? {
+                let level = self.carrier_level(claim, d)?;
+                let sort = self.a.put(Sort(level))?;
+                self.equate(sort, goal)?;
+                return Ok(claim)
+            }
+            self.refuse_claim(i, goal)?;
+            if let Some(x) = self.fitted(x, u, t, d)? { return Ok(x) }
+            if let Some(x) = self.turned_to((x, u), t, d)? { return Ok(x) }
+        }
         if !matches!(self.ast[i].kind, X::Path(_)) && let Refl(carrier, _) = self.a.get(x)
             && let Id(expected, _, _) = self.a.get(t)
             && comparison.as_ref().is_err_and(|e| e.message == "type mismatch")
@@ -2032,7 +2047,7 @@ impl<'a> Elab<'a, '_> {
         let (a, x, l) = if let Some(i) = carrier {
             let (a, l) = self.ty(i, d)?;
             (a, self.check(x, a, d)?, l)
-        } else if self.only_numbers(x) && !self.only_numbers(y) && let Ok((y, a)) = self.tried(|el| el.infer(y, d))? {
+        } else if (self.only_numbers(x) && !self.only_numbers(y) || self.only_listed(x) && !self.only_listed(y)) && let Ok((y, a)) = self.tried(|el| el.infer(y, d))? {
             let x = self.check(x, a, d)?;
             let level = self.carrier_level(a, d)?;
             return Ok((self.a.put(Id(a, x, y))?, self.a.put(Sort(level))?));
@@ -2118,6 +2133,10 @@ impl<'a> Elab<'a, '_> {
             &X::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem | Binary::Lt | Binary::Le
                 | Binary::Gt | Binary::Ge | Binary::Divides), a, b) => return self.arithmetic(op, a, b, None, d),
             &X::Binary(Binary::Compose, g, f) => return self.composed(g, f, d),
+            &X::Ranged(test) => {
+                let t = self.ranged(test, d)?;
+                (self.a.get(t), Sort(self.carrier_level(t, d)?))
+            }
             X::Binary(Binary::Ne, a, b) => {
                 let (eq, sort) = self.identity(None, *a, *b, d)?;
                 let empty = self.a.put(Empty(0))?;

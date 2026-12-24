@@ -317,10 +317,9 @@ the state intact and returns the violated disequality plus an oriented
 proof path through the proposed edge. The [EGraph adapter](../../lib/std/data/egraph/diseq.hthr)
 checks a full merge log or a speculative suffix against these constraints.
 
-The optional [Kruskal path index](../../lib/std/algo/kruskal_paths.hthr)
-uses the unannotated proof forest with edge weights as reasons. It agrees
-with `UnionFind.connected_total` on all ids and returns oriented paths
-made of selected edges. This adds a pass over the chosen forest only
+The optional [index of ways](../../lib/std/graph/ways.hthr) in the forest of Kruskal's algorithm
+uses the unannotated proof forest with edge weights as reasons. It returns oriented paths
+made of selected edges, exactly if there are any. This adds a pass over the chosen forest only
 when the caller requests explanations.
 
 ### 4.2 Okasaki Skew Binary Random-Access Lists (RAL)

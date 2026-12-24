@@ -107,7 +107,7 @@ pub(super) fn parts(ast: &s::Ast<'_>, i: Index, out: &mut Vec<Index>, stmts: &mu
             }
             out.extend(tail);
         }
-        X::Path(_) | X::Nat(_) | X::Str(_) | X::Hole(_) | X::InferredSort | X::Known(_) | X::Sort(_) => {}
+        X::Path(_) | X::Nat(_) | X::Str(_) | X::Hole(_) | X::InferredSort | X::Ranged(_) | X::Known(_) | X::Sort(_) => {}
     }
 }
 
@@ -125,6 +125,40 @@ pub(super) fn is_loop(ast: &s::Ast<'_>, id: s::StmtId) -> bool {
 }
 
 impl Elab<'_, '_> {
+    /// What a test `x: t` says where a proposition is expected: `g.edge(a, b)`
+    /// stands for `g.edge(a, b) = true`. The logical signs are the ones for
+    /// propositions there, so that there is one way to say "both".
+    pub(super) fn as_claim(&mut self, i: Index, x: E, t: E, d: usize) -> Result<Option<E>> {
+        let Some(bool) = self.module.library(BOOL, "Bool") else { return Ok(None) };
+        let t = self.a.whnf(self.module, t, d)?;
+        if !matches!(self.a.get(t), Global(id, _) if id == bool) { return Ok(None) }
+        let mut at = i;
+        while let X::Group(x) = self.ast[at].kind { at = x }
+        let signs = match self.ast[at].kind {
+            X::Binary(s::Binary::And, ..) => Some(("&&", "∧")),
+            X::Binary(s::Binary::Or, ..) => Some(("||", "∨")),
+            X::Unary(s::Unary::Not, _) => Some(("!", "¬")),
+            _ => None,
+        };
+        if let Some((test, claim)) = signs {
+            return Err(tactics::err(format!("a proposition is expected here, and `{test}` is for tests. Write `{claim}`")).at(self.ast[at].span))
+        }
+        let yes = self.truth(t, true)?;
+        self.a.put(Id(t, x, yes)).map(Some)
+    }
+
+    /// The other way round: `∧` and `∨` where a test is expected.
+    pub(super) fn refuse_claim(&self, mut i: Index, expected: E) -> Result<()> {
+        if !matches!(self.a.get(expected), Global(id, _) if self.module.library(BOOL, "Bool") == Some(id)) { return Ok(()) }
+        while let X::Group(x) = self.ast[i].kind { i = x }
+        let (claim, test) = match self.ast[i].kind {
+            X::Binary(s::Binary::Conj, ..) => ("∧", "&&"),
+            X::Binary(s::Binary::Disj, ..) => ("∨", "||"),
+            _ => return Ok(()),
+        };
+        Err(tactics::err(format!("a test is expected here, and `{claim}` is for propositions. Write `{test}`")).at(self.ast[i].span))
+    }
+
     /// Whether an arm contains a proof to find, which could use its facts.
     pub(super) fn wants_facts(&self, arm: Index) -> bool {
         let (mut todo, mut stmts) = (vec![arm], vec![]);

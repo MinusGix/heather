@@ -175,3 +175,13 @@ theorem T::half_ex: T::half(9) = 4 { Refl() }
 fn Nat::steps(n: ℕ) → ℕ decreases n { if 1 < n { (n / 2).steps() + 1 } else { 0 } }
 
 theorem steps_ex: (100).steps() = 6 { Refl() }
+
+// `with` can give a hypothesis the name of the function. The calls mean that then.
+fn mirrored(t: Tree) → ℕ → ℕ {
+    match t {
+        Leaf => λ x => x,
+        Node(_, v, _) with (mirrored, _) => λ x => mirrored(x + 1) + v
+    }
+}
+
+theorem mirrored_ex: mirrored(Node(Leaf, 5, Leaf), 1) = 7 { Refl() }

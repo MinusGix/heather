@@ -124,6 +124,17 @@ int main(void) {
 }
 "#;
 
+/// `Pages::new`, `take` and `give` are larger than the other functions here. All three have many
+/// sums with constants in the places of the table.
+#[test]
+fn the_heap_runs_in_c() {
+    let place = Place::new("heap");
+    let from = format!("{ROOT}/examples/compiler-sketch/heap_for_c");
+    place.ok(&["build", &format!("{from}.hthr"), "--export", "empty_heap", "--export", "take", "--export", "give", "--obj", "heap.o", "--header", "heap.h"]);
+    place.run("cc", &["-O2", "-I.", "-o", "heap", &format!("{from}.c"), "heap.o"]);
+    place.run("./heap", &["check"]);
+}
+
 #[test]
 fn a_c_program_links_and_calls_proved_code() {
     let at = Place::new("call");
@@ -196,13 +207,22 @@ fn odd(i: u64, small: i.toNat() < 5) → u16 { odds()[i] }
 fn the_odds(n: u64) → List<u16> { odds() }
 fn odd_or(xs: List<u16>, some: 5 <= len(xs), b: Bool, i: u64, small: i.toNat() < 5) → u16 { if b { odds()[i] } else { xs[i] } }
 fn both_halves(x, y: u64) → Pair<u64, u64> { (x * y, Native::high_half(x, y)) }
-fn tenth(x: u64) → u64 { Native::high_half(x, 14757395258967641293) >> 3 }
+// Each constant takes another way: a word as its factor, one of 65 bits, and a shift first.
+fn tenth(x: u64) → u64 { x / 10 }
+fn seventh(x: u64) → u64 { x / 7 }
+fn fourteenth(x: u64) → u64 { x / 14 }
+fn after_seconds(x: u64) → u64 { x % 1000000000 }
+fn by_the_largest(x: u64) → u64 { x / 18446744073709551615 }
 "#;
 const SHAPES_CALLER: &str = r#"
 #define _DEFAULT_SOURCE
 #include "shapes.h"
 #include <stdio.h>
 #define CHECK(x) do { if (!(x)) { printf("%s\n", #x); return 1; } } while (0)
+
+static bool divided(uint64_t x) {
+    return tenth(x) == x / 10 && seventh(x) == x / 7 && fourteenth(x) == x / 14 && after_seconds(x) == x % 1000000000 && by_the_largest(x) == x / UINT64_MAX;
+}
 
 int main(void) {
     struct sort_of_result r = sort_of(0, 1);
@@ -246,7 +266,11 @@ int main(void) {
     for (int i = 0; i < 20000; i++) {
         struct both_halves_result p = both_halves(x, y);
         __extension__ unsigned __int128 all = (unsigned __int128)x * y;
-        CHECK(p.first == (uint64_t)all && p.second == (uint64_t)(all >> 64) && tenth(x) == x / 10);
+        CHECK(p.first == (uint64_t)all && p.second == (uint64_t)(all >> 64));
+        /* Words of all lengths, and the neighbours of multiples: there a factor that is too small shows. */
+        uint64_t z = x >> (i % 64);
+        CHECK(divided(z) && divided(z / 10 * 10 - 1) && divided(z / 7 * 7) && divided(z / 7 * 7 - 1) && divided(z / 14 * 14 - 1));
+        CHECK(divided(z / 1000000000 * 1000000000 - 1) && divided(~z));
         y = x;
         x ^= x << 13; x ^= x >> 7; x ^= x << 17;
     }
@@ -300,7 +324,7 @@ fn the_facts_that_would_have_helped_are_named() {
 fn the_header_fits_the_code() {
     let at = Place::new("shapes");
     at.write("shapes.hthr", &format!("{IMPORTS}{SHAPES}"));
-    let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied", "odd", "the_odds", "odd_or", "both_halves", "tenth"].map(|name| ["--export", name]).concat();
+    let exports = ["sort_of", "halves", "same_bits", "six", "count_down", "taken", "copied", "odd", "the_odds", "odd_or", "both_halves", "tenth", "seventh", "fourteenth", "after_seconds", "by_the_largest"].map(|name| ["--export", name]).concat();
     at.ok(&[&["build", "shapes.hthr", "--obj", "shapes.o", "--header", "shapes.h"], &exports[..]].concat());
     let header = at.read("shapes.h");
     for part in ["enum { sort_of_nothing, sort_of_small, sort_of_flagged, sort_of_large };", " * Tested at the start. If one of these doesn't hold, the program stops there:\n *   - room: n.toNat() <= len(to)\n",
@@ -647,6 +671,127 @@ fn arguments_on_the_stack_are_where_c_has_them() {
     }
 }
 
+/// More words of results than there are registers for. The others come back in the
+/// caller's first slots, where the arguments on the stack were. C has no such results, so
+/// it calls functions that use them.
+const RESULTS: &str = r#"
+struct Ten { a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64, j: u64 }
+
+fn spread(x, y: u64) → Ten { Ten::mk(x, y, x + y, x - y, x * y, x ⊕ y, x + 1, y + 1, x + x, y + y) }
+fn spread_native → Native(spread) { by read }
+register native spread_native;
+
+fn gather(x, y: u64) → u64 { let t := spread(x, y); t.a + 2 * t.b + 3 * t.c + 4 * t.d + 5 * t.e + 6 * t.f + 7 * t.g + 8 * t.h + 9 * t.i + 10 * t.j }
+
+// With two ways to return, register rax says which one it was.
+inductive Parts { all(t: Ten, k: u64), one(x: u8), none }
+fn parts(x, y: u64) → Parts { if x < y { Parts::all(spread(x, y), x) } else { if x == y { Parts::none } else { Parts::one(x.resize(8)) } } }
+fn parts_native → Native(parts) { by read }
+register native parts_native;
+fn part(x, y: u64) → u64 { match parts(x, y) { all(t, k) => t.a - t.b + t.c * t.d + t.e - t.f + t.g * t.h - t.i + t.j * k, one(x) => x.resize(64), none => 7 } }
+
+// Seven arguments and ten words of results: both are in the caller's first slots.
+fn shifted(a, b, c, d, e, f, g: u64) → Ten { Ten::mk(g, a, b, c, d, e, f, a + g, b ⊕ f, c - e) }
+fn shifted_native → Native(shifted) { by read }
+register native shifted_native;
+fn round_of(a, b, c, d, e, f, g: u64) → u64 { let t := shifted(a, b, c, d, e, f, g); let u := shifted(t.j, t.i, t.h, t.g, t.f, t.e, t.d); t.a + 3 * u.a - t.b * u.b + t.c * u.c - u.d + 5 * u.e + u.f * t.f - u.g + 7 * u.h + t.i * u.i - 11 * u.j }
+
+// Five buffers come back, in another order.
+struct Five { a: List<u8>, b: List<u8>, c: List<u8>, d: List<u8>, e: List<u8> }
+fn moved(a, b, c, d, e: List<u8>) → Five { Five::mk(e, c, a, b, d) }
+fn moved_native → Native(moved) { by read }
+register native moved_native;
+fn read_moved(a, b, c, d, e: List<u8>, i: u64, ha: i.toNat() < len(a), hb: i.toNat() < len(b), hc: i.toNat() < len(c), hd: i.toNat() < len(d), he: i.toNat() < len(e)) → u8 {
+    let m := moved(a, b, c, d, e);
+    let n := moved(m.a, m.b, m.c, m.d, m.e);
+    n.a[i] + 2 * n.b[i] + 4 * n.c[i] + 8 * n.d[i] + 16 * n.e[i]
+}
+"#;
+const RESULTS_CALLER: &str = r#"
+#include "results.h"
+static uint64_t plain_gather(uint64_t x, uint64_t y) { return x + 2 * y + 3 * (x + y) + 4 * (x - y) + 5 * (x * y) + 6 * (x ^ y) + 7 * (x + 1) + 8 * (y + 1) + 18 * x + 20 * y; }
+static uint64_t plain_part(uint64_t x, uint64_t y) { return x > y ? (uint8_t)x : x == y ? 7 : x - y + (x + y) * (x - y) + x * y - (x ^ y) + (x + 1) * (y + 1) - 2 * x + 2 * y * x; }
+static void plain_shifted(const uint64_t *a, uint64_t *t) { uint64_t r[10] = {a[6], a[0], a[1], a[2], a[3], a[4], a[5], a[0] + a[6], a[1] ^ a[5], a[2] - a[4]}; for (int i = 0; i < 10; i++) t[i] = r[i]; }
+static uint64_t plain_round(const uint64_t *a) {
+    uint64_t t[10], u[10]; plain_shifted(a, t);
+    uint64_t b[7] = {t[9], t[8], t[7], t[6], t[5], t[4], t[3]}; plain_shifted(b, u);
+    return t[0] + 3 * u[0] - t[1] * u[1] + t[2] * u[2] - u[3] + 5 * u[4] + u[5] * t[5] - u[6] + 7 * u[7] + t[8] * u[8] - 11 * u[9];
+}
+static uint64_t x = 88172645463325252u;
+static uint64_t next(void) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; return x; }
+int main(void) {
+    for (int k = 0; k < 20000; k++) {
+        uint64_t a[7]; for (int j = 0; j < 7; j++) a[j] = next() >> (k % 3 * 28);
+        if (gather(a[0], a[1]) != plain_gather(a[0], a[1])) return 1;
+        if (part(a[0], a[1]) != plain_part(a[0], a[1]) || part(a[2], a[2]) != 7) return 2;
+        if (round_of(a[0], a[1], a[2], a[3], a[4], a[5], a[6]) != plain_round(a)) return 3;
+        uint8_t p[5][3]; for (int i = 0; i < 5; i++) for (int j = 0; j < 3; j++) p[i][j] = next();
+        // Twice (a, b, c, d, e) to (e, c, a, b, d).
+        for (uint64_t i = 0; i < 3; i++)
+            if (read_moved(p[0], 3, p[1], 3, p[2], 3, p[3], 3, p[4], 3, i) != (uint8_t)(p[3][i] + 2 * p[0][i] + 4 * p[4][i] + 8 * p[2][i] + 16 * p[1][i])) return 4;
+    }
+    return 0;
+}
+"#;
+
+#[test]
+fn results_on_the_stack_come_back_to_the_caller() {
+    let at = Place::new("results");
+    at.write("results.hthr", &format!("{IMPORTS}{RESULTS}"));
+    at.write("caller.c", RESULTS_CALLER);
+    let exports = ["gather", "part", "round_of", "read_moved"].map(|name| ["--export", name]).concat();
+    at.ok(&[&["build", "results.hthr", "--obj", "results.o", "--header", "results.h"], &exports[..]].concat());
+    for level in ["-O0", "-O2"] {
+        at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "results.o", "-o", "caller"]);
+        at.run("./caller", &[]);
+    }
+}
+
+/// The library's `copy_over` is a routine that the compiler doesn't make. The file has it once, after
+/// the tables. Lists of all lengths are copied, with other values around the call.
+const COPIES: &str = "import std::word;
+import std::data::list::copied;
+fn over(to, from: List<u8>) → List<u8> { copy_over(to, from) }
+fn small → List<u8> { [5, 6, 255] }
+fn twice(to, from: List<u8>, a, b: u8) → List<u8> {
+    let first := copy_over(to, small());
+    let c := a * b;
+    let mut out := copy_over(first, from);
+    if h: 0 < len(out) { out[0] := out[0] + c + a; }
+    out
+}
+";
+const COPIES_CALLER: &str = r#"
+#include <assert.h>
+#include <string.h>
+#include "copies.h"
+int main(void) {
+    static uint8_t from[300], to[300], want[300];
+    for (int n = 0; n < 40; n++) for (int m = 0; m < 40; m++) for (int both = 0; both < 2; both++) {
+        for (int i = 0; i < 300; i++) { from[i] = (uint8_t)(i * 7 + 1); to[i] = want[i] = (uint8_t)(i * 5 + 2); }
+        if (both) memcpy(want + 100, "\5\6\377", (size_t)(n < 3 ? n : 3));
+        memcpy(want + 100, from + 100, (size_t)(n < m ? n : m));
+        if (both && n) want[100] = (uint8_t)(want[100] + 77 * m + 77);
+        if (both) twice(to + 100, (uint64_t)n, from + 100, (uint64_t)m, 77, (uint8_t)m);
+        else over(to + 100, (uint64_t)n, from + 100, (uint64_t)m);
+        assert(!memcmp(to, want, 300));
+    }
+    return 0;
+}
+"#;
+
+#[test]
+fn a_copy_is_one_instruction() {
+    let at = Place::new("copies");
+    at.write("copies.hthr", COPIES);
+    at.write("caller.c", COPIES_CALLER);
+    at.beside(&["build", "copies.hthr", "--export", "over", "--export", "twice", "--obj", "copies.o", "--header", "copies.h", "--proof", "proof.hthr"]);
+    assert_eq!(at.symbols("copies.o").iter().filter(|name| *name == "t Native::Given::copy").count(), 1);
+    at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "caller.c", "copies.o", "-o", "caller"]);
+    at.run("./caller", &[]);
+    at.beside(&["check", "proof.hthr"]);
+}
+
 /// What a function has is one of two buffers, or of a buffer and a table, or its own buffer
 /// after a call of itself. Tables are used by functions, by one that they call, and by a test
 /// of a precondition. The file has each table once.
@@ -738,7 +883,8 @@ fn a_function_without_code_is_refused_with_the_reason() {
             let (file, object) = (format!("f{i}.hthr"), format!("f{i}.o"));
             at.write(&file, &format!("{IMPORTS}{}\n", source.replace("LONG", long)));
             let (good, said) = at.heather(&["build", &file, "--export", "f", "--obj", &object]);
-            assert!(!good && said.starts_with(&format!("{file}: cannot compile f: ")) && said.contains(why), "{source}\n{said}");
+            // The first of all builds says before this that it checks the compiler.
+            assert!(!good && said.lines().any(|line| line.starts_with(&format!("{file}: cannot compile f: "))) && said.contains(why), "{source}\n{said}");
             assert!(!at.0.join(object).exists());
         });
     });

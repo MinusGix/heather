@@ -650,6 +650,7 @@ namespace Native {
             word(_) => Refl(),
             bit => Refl(),
             thing(_) => Refl(),
+            owning(_) => Refl(),
             buffer(_) => Refl()
         }
     }
@@ -672,6 +673,7 @@ namespace Native {
                 word(_) => ih(xs.snd),
                 bit => ih(xs.snd),
                 thing(_) => ih(xs.snd),
+                owning(_) => ih(xs.snd),
                 buffer(w) => chain(map_eq(λ(a: Nat) => Cons(a, areas_of(us, ds)(xs.snd)), _, _, same_place(ds, ds', h, w, xs.fst)), map_eq(λ(more: List<Nat>) => Cons(area_at(ds', xs.fst.n), more), _, _, ih(xs.snd)))
             }
         }
@@ -755,6 +757,7 @@ namespace Native {
                 word(_) => λ ok => ih(xs.snd, base + 1, n, (both_true(_, _, ok)).snd),
                 bit => λ ok => ih(xs.snd, base + 1, (settle(desc_at(ds, now, xs.fst.n), n)).next, (both_true(_, _, ok)).snd),
                 thing(_) => λ ok => ih(xs.snd, base + 0, n, (both_true(_, _, ok)).snd),
+                owning(_) => λ ok => impossible_ft(ok),
                 buffer(w) => λ ok => {
                     let b := both_true(_, _, ok);
                     let more := sent_areas(us)(place_descs(us, ds, now)(xs.snd));
@@ -829,9 +832,11 @@ namespace Native {
                 }
             },
             size(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            owning(_) => impossible_ft(ok),
             prefix(_) => OpAgrees::mk(Refl(), λ _ => still_area(now, or_gone(Table::get(ds, xs.fst.n)), (both_true(_, _, ok)).fst)),
             suffix(_) => OpAgrees::mk(Refl(), λ _ => still_area(now, or_gone(Table::get(ds, xs.fst.n)), (both_true(_, _, ok)).fst)),
-            known => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad))
+            known => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            random => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad))
         }
     }
 
@@ -1000,6 +1005,7 @@ namespace Native {
                 word(_) => ih(base + 1, k),
                 bit => ih(base + 1, k),
                 thing(_) => ih(base + 0, k),
+                owning(_) => ih(base + 1, k),
                 buffer(_) => map_eq(λ(more: List<Nat>) => Cons(k, more), _, _, ih(base + 2, Succ(k)))
             }
         }

@@ -7,50 +7,40 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ## Holds up work
 
-### 190. What is the running time of a function?
+### 415. Does what follows `i < n` know that `i < n`?
 
-You asked on 24 December whether counting questions is the "real" complexity, or whether it should come from the compiler's language. [The answer, with an example](library/cost-design.md#is-that-the-real-complexity): it isn't the real one, and yes.
-
-- A binary search in a *linked* list asks 20 questions about a million elements, and still walks through the list to get to the middle. So "few questions" isn't "fast".
-- The compiler's language is data, so two programs for the same function can have different times. An operation has a price, and the time is the sum.
-- The program stays as one writes it. The compiler works out the dearest round, 9 operations for `lower_bound`. A person proves only how many rounds there are:
+One can write `i < n` after four signs now. After `∀` the rest knows it, so `xs[i]` is allowed there. After `∃` it doesn't, and after `∑` only for a matrix, not for a list:
 
 ```heather
-theorem lower_bound_time(…): lower_bound_native.time(xs, n, c) <= 9 * (n.log2() + 1) + 3
+theorem all_small(xs: List<ℕ>, h: ∀ i < len(xs), xs[i] < 10): …          // works
+theorem found(xs: List<ℕ>, v: ℕ): (∃ i < len(xs), xs[i] = v) ↔ …         // refused: nothing shows that i is in range
+fn total(xs: List<ℕ>) → ℕ { ∑ i < len(xs), xs[i] }                        // refused, for the same reason
 ```
 
-- (a) This is what running time means. Counting what is handed in stays for claims about a method, such as "no sort can do with fewer comparisons". *Recommended,* and a trial with `lower_bound` starts now.
-- (b) Handing in stays the main way.
+- (a) The rest always knows it, after `∀`, `∃`, `∑` and `∏`. One rule to remember. *Recommended.*
+- (b) As it is. For a list one writes `∑ x ∈ xs, x`, and for `∃` the bound stands twice.
 
-Waits: more programs with a cost, such as hash tables and Dijkstra's algorithm.
+What (a) costs: `∃ i < n, P` is "a pair of `i < n` and `P`" today. Where `P` uses the bound, the second half depends on the first. A proof is `⟨i, inside, h⟩` both times. For `∑` over a list there are two ways,
+an `else 0` that nobody sees until a goal prints it, or a sum whose terms get the proof. The [one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory) needs the second one anyway.
 
-### 404. How library code is written
+### 416. `A × B` for the type of a pair
 
-You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts and your answers to 400 to 409, and [this file](library/matrices/5-after.hthr) shows most of it.
-
-#### 404. One type for a matrix, kept as it is in memory
-
-You said two things about matrices: no junk values outside, and that a second type `Rows` for programs is wonky. One change can do both:
+A pair is written `(a, b)`, and its type `Pair<A, B>`, on about 2,000 lines:
 
 ```heather
-// today: a function for proofs, and a second type for programs
-struct Matrix<K, m, n> { entry: ℕ → ℕ → K }                 // says 0 outside
-struct Rows<K, m, n> { items: List<K>, full: m * n <= len(items) }
-
-// proposed: one type, row after row in one block
-struct Matrix<K, m, n> { items: Array<K, m * n> }           // there is nothing outside
-
-fn Matrix::mul as *(A: Matrix<K, m, n>, B: Matrix<K, n, p>) → Matrix<K, m, p> {
-    Matrix::build(λ i j => ∑ k < n, A[i, k] * B[k, j])
-}
-theorem Matrix::build_at(f, i, j): (Matrix::build(f))[i, j] = f(i, j)
+fn Vec::zip<A, B>(xs: Vec<A>, ys: Vec<B>) → Vec<Pair<A, B>>      // today
+fn Vec::zip<A, B>(xs: Vec<A>, ys: Vec<B>) → Vec<A × B>           // proposed
 ```
 
-`build` computes each entry once and keeps it. A proof uses `build_at` and never sees where an entry lies. [The design](library/matrices-design.md#one-type-kept-as-it-is-in-memory) has what is won and lost.
+- (a) `A × B`, and `Pair<A, B>` goes away, in goals too. `A × B × C` fits `(a, b, c)`. *Recommended:* you like the signs of mathematics, and one way to write a thing.
+- (b) `Pair<A, B>` stays.
 
-*Recommended:* this one, if the trial shows that `mul_assoc`, `solve` and the determinant don't get longer. The trial does the same proofs with a function that asks for proofs, `entry: ∀ i < m, ∀ j < n, K`, to compare. Nothing waits for you here, except if you see it differently.
+It would be done with the spelling pass over `lib/`. More in [the issue](../issues/product-type-sign.md).
 
-For lists where nobody can know that an item is there, it is `rows.get(i).unwrap_or([])`.
+### Answered on 24 December
+
+99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
+[one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory). With them goes 234: a vector is a type of its own.
 
 ### Needs some thought, and holds up little
 
@@ -177,13 +167,14 @@ A program can run out of memory, and Heather says so in its theorems. [The desig
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
-| **234** | Is a vector a matrix with one column? | Yes. Then `(A * B) * x ≈ A * (B * x)` is the theorem about three matrices, and `A * X ≈ B` solves for many right sides at once | Step 2 |
 | **235** | A matrix with `m + n` rows where `n + m` are expected: may one write `↑A`? `omega` proves that the sizes are equal, and nothing about the entries changes | Yes. It is the same rule as for `↑n`: the step is always written, and its target is found | |
 | **181** | What is `Divides(d, n)`: `n % d = 0`, or `∃ k, n = d * k`? | The first, as now. It can be evaluated, and `Divides::factor(h)` gives the `k` | |
 | **182** | May one write `a ≡ b (mod n)` for `a % n = b % n`? (`d ∣ n` is agreed) | Yes | |
 | **183** | Numbers mod a prime are a field without an order, where `x⁻¹` needs `¬(x ≈ 0)`. Real numbers can't have that one, since nothing decides whether a real number is zero. Is `Field` the name for the first kind, next to `OrderedField`? | Yes, and `lib/std/algebra/field.hthr` is the place for both | |
 | **231** | May one write `x ^ r` for a real exponent `r`? Today it is `power(x, r)`, and `x ^ n` takes a natural number | Yes, where the type of `r` is known. A number like the `2` in `x ^ 2` stays natural | |
 | **232** | Is `π` a name for `pi`? | Yes, like `ℕ` for `Nat`, and `heather fmt` writes it | |
+| **417** | Do goals print `ℕ` or `Nat`? | `ℕ`, as `heather fmt` writes it in files | |
+| **418** | Is `2 * A` for a square matrix each entry times 2, and not the matrix 2 of the ring? Both give the same | Each entry times 2 | |
 | **245** | Number theory and costs are done, and finite sets are close. Which mathematics comes next? Polynomials and matrices, probability, or something else | Polynomials and matrices. Much builds on them: codes, linear programs, fast multiplication | Matrices have begun, in a new folder that can go again. What comes after them waits |
 
 ### Fast arithmetic for cryptography
@@ -203,9 +194,11 @@ A number mod `2^255 - 19` is too long for one word, so a program keeps it in fiv
 | **241** | May a theorem be used above the place where it is written? You decided yes on 13 December, for the old toolchain | Inside one file, for theorems. Circles between files later, if packages need them | |
 | **251** | In a pattern with braces, how does a field get another name? `P { a := x }` is written like `C(a := x)` and a call. `P { a: x }` would be like making one, `P { a: 3 }`. `P { a, .. }` works either way | `:=`, as it is now. The colon says a type nearly everywhere else | |
 | **250** | Do all maps get one class, so that a program can be written for any of them? It would have `get`, `insert`, `remove` and `to_map`, and the laws that say what they do | Yes, but after the tries. Until then every map has the same names and the same statements as `FinMap`, which [`TreeMap`](../lib/std/data/tree/tree_map.hthr) shows | |
-| **202** | Should Dijkstra's and Kruskal's algorithms get the graphs of `lib/std/graph`? Today each has its own type, and [two files](../lib/std/graph/README.md#what-should-be-replaced-later) say what their results mean | Yes, by the thread that has maps and trees, which owns `lib/std/data/graph` | |
+| **202** | Should Dijkstra's and Kruskal's algorithms get the graphs of `lib/std/graph`? Each had its own type | Yes. [Both have them](../lib/std/graph/README.md) since 2026-12-24, and it can go back | |
 | **66** | May a file say that something must be refused? `failing "only when both sides compute" { theorem wrong: 1 = 2 { Refl() } }` | Yes, after a check reports every error | |
 | **69** | May four small syntax ideas be closed? They are `x \|> f`, `Result<T, enum EOF \| Unexpected(Char)>`, `type WellFormed(d: D) = …` and `instance Default<Nat> ⟨0⟩` | Yes | |
+| **419** | `f(a = b)` gives the parameter `a` a value. A proposition as an argument is `f((a = b))`. Is that fine? | Yes. The message says so when one forgets it | |
+| **420** | Does `let { a, b } := x` come back? It takes the fields `a` and `b` out of `x`. The parser knows more forms that are [refused today](../issues/unread-syntax-to-restore.md) | This one yes. The others go from the parser, unless somebody misses them | |
 
 ### Tools and tests
 

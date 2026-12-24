@@ -190,6 +190,13 @@ pub enum Surface {
     Index(ExprId),
     /// `∑ i < n, f`, or `∑ i <= n, f` if the flag is set.
     Range(ExprId, Name, bool),
+    /// `∑ x ∈ s, f`, which is the call `s.sum(λ x => f)`.
+    Over(ExprId, Name),
+    /// `∀ i < n, P`, which is `∀ i: _, i < n → P`. If the flag isn't set, it is
+    /// `∃ i < n, P`, which is `∃ i: _, i < n ∧ P`.
+    Each(ExprId, bool),
+    /// `a ∉ s`, which is the call `¬(a ∈ s)`.
+    NotIn(ExprId),
     LoopMeasure(StmtId, ExprId),
     Modifier(DeclId, Name),
     Tactics(DeclId),
@@ -347,6 +354,8 @@ pub enum Expr {
     Str(SymId),
     Hole(Option<Name>),
     InferredSort,
+    /// The type of `i` in `i < n` or `i ∈ s`, for `∀ i < n, …`.
+    Ranged(ExprId),
     /// A declaration by its number. Only the elaborator writes this.
     Known(u32),
     Sort(Option<ExprId>),

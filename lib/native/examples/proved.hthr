@@ -35,3 +35,8 @@ fn scaled_down(xs: List<u64>, n, a, b: u64, fits: n.toNat() <= len(xs), h: ¬(b 
 }
 
 fn scaled_down_native → Native(scaled_down) { by read }
+
+// Which bit says that the page of a block is free. All of 32 pages are in the first word.
+fn free_bit(b: u64) → u64 { if b >> 9 < 32 { 393 + 18 * (1 + (b >> 9 >> 6)) + (b >> 9) } else { 0 } }
+
+fn free_bit_native → Native(free_bit) { by read }

@@ -1241,6 +1241,13 @@ impl Arena {
         Ok(t)
     }
 }
+/// Whether an expression is a name, outside of the scopes that give the name
+/// another meaning.
+fn refers_to(expr: &s::Node<X>, sym: SymId, scopes: &HashMap<SymId, Vec<Span>>) -> bool {
+    matches!(&expr.kind, X::Path(path) if path.len() == 1 && path[0].kind == sym)
+        && !scopes.get(&sym).is_some_and(|ranges| ranges.iter().any(|r| r.start <= expr.span.start && expr.span.end <= r.end))
+}
+
 impl Elab<'_, '_> {
     // A constructor telescope has no let bindings. Parameters and earlier
     // fields shadow block names in both recursive fields and explicit results.
@@ -1251,6 +1258,8 @@ impl Elab<'_, '_> {
         };
         let X::Path(path) = &self.ast[head].kind else { return None };
         let name = self.name(head)?;
+        // `x ≈ y` is not about a type that is called `Same`.
+        if self.has_declared() && self.written_approx(head) { return None }
         self.local(path[0].kind).is_none().then_some(name)
     }
 
@@ -1369,6 +1378,8 @@ impl Elab<'_, '_> {
         for node in nodes {
             match &node.kind {
                 X::Match(_, _, _, nested) => self.arm_scopes(nested, &mut scopes),
+                X::If { capture: Some(name), yes, no, .. } => scopes.entry(name.kind).or_default()
+                    .extend([yes, no].map(|&x| self.ast[x].span)),
                 X::Lambda(params, body) => for p in params {
                     scopes.entry(p.kind.name.kind).or_default().push(self.ast[*body].span);
                 },
@@ -1595,6 +1606,7 @@ impl Elab<'_, '_> {
             let step = self.a.binder(Lam(ty, step), Some(pred.kind))?;
             return Ok(((self.a.put(ElimNat(motive, base, step, x))?, goal), vec![]));
         }
+        if args.is_empty() && !dependent && equation.is_none() && !self.proving { self.no_outer_value(scrutinee, arms)?; }
         let mut rows = vec![];
         for (i, arm) in arms.iter().enumerate() {
             let pat = arm.kind.pat;
@@ -1628,6 +1640,27 @@ impl Elab<'_, '_> {
         Ok((result, matrix.leaves))
     }
 
+    /// `ih` is this `match` for a smaller value. There, an arm that names the
+    /// value would still get the one from outside, and not the smaller one.
+    fn no_outer_value(&self, scrutinee: Index, arms: &[s::Node<s::Arm>]) -> Result<()> {
+        let ast = self.ast;
+        let named = |&p: &s::PatId| match &ast[p].kind { Pattern::Path(path, None) if let [n] = &path[..] => Some(ast[n.kind]), _ => None };
+        let Some(result) = arms.iter().flat_map(|a| a.kind.ih.iter().flatten()).find_map(named) else { return Ok(()) };
+        let (X::Path(path), Some(last)) = (&ast[strip_wrappers(ast, scrutinee)].kind, arms.last()) else { return Ok(()) };
+        let [name] = path.as_slice() else { return Ok(()) };
+        let nodes = &ast.exprs[scrutinee.0 as usize + 1..=last.kind.body.0 as usize];
+        let scopes = self.recursive_scopes(arms, nodes);
+        let Some(at) = nodes.iter().find(|x| refers_to(x, name.kind, &scopes)) else { return Ok(()) };
+        let value = ast[name.kind];
+        let call = match self.function {
+            Some((h, target)) if target == scrutinee => format!("call `{}` itself", ast[h.name.kind]),
+            _ => "make this a function that calls itself,".into(),
+        };
+        Err(tactics::err(format!("`{value}` is the value from outside this `match`, also in the recursive result `{result}`. \
+            If you mean that one, name it before the `match`: `let whole := {value};`. \
+            If you mean the value at this point, {call} instead of using `with ({result})`")).at(at.span))
+    }
+
     /// Where the context has a value that is a variable.
     fn place_of(&self, x: E) -> Option<usize> {
         if let Var(i) = self.a.get(x) { Some(self.ctx.len() - 1 - i as usize) } else { None }
@@ -1648,12 +1681,8 @@ impl Elab<'_, '_> {
         let mut changed = 0u64;
         let nodes = if last == scrutinee { recursion::inside(self.ast, last) } else { &self.ast.exprs[scrutinee.0 as usize + 1..=last.0 as usize] };
         let scopes = self.recursive_scopes(arms, nodes);
-        let refers_to = |id: Index, sym| {
-            let expr = &self.ast[id];
-            matches!(&expr.kind, X::Path(path) if sym == h.name.kind && path.len() > 1 && self.is_own(path)) || matches!(&expr.kind, X::Path(path) if path.len() == 1 && path[0].kind == sym)
-                && !scopes.get(&sym).is_some_and(|ranges| ranges.iter().any(|r|
-                    r.start <= expr.span.start && expr.span.end <= r.end))
-        };
+        let refers_to = |id: Index, sym| refers_to(&self.ast[id], sym, &scopes)
+            || matches!(&self.ast[id].kind, X::Path(path) if sym == h.name.kind && path.len() > 1 && self.is_own(path));
         for node in nodes {
             if let X::Call(f, args) = &node.kind && refers_to(*f, h.name.kind) {
                 let (inputs, _) = self.recursive_inputs(h, args)?;
