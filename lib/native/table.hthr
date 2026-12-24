@@ -9,6 +9,34 @@ import std::data::bitvec::nat;
 namespace Native {
     theorem mapped<A, B>(f: A → B, { x, y: A }, p: x == y): f(x) == f(y) { by rw(p) }
 
+    // Two numbers compared, with an answer that computes.
+    fn at_next(n, m: Nat, p: Option<n == m>) → Option<Succ(n) == Succ(m)> {
+        match p {
+            None => None,
+            Some(p) => Some(J(|x: Nat, _: n == x| Succ(n) == Succ(x), Refl(), p))
+        }
+    }
+
+    fn same_count(n: Nat) → (m: Nat) → Option<n == m> {
+        match n {
+            Zero => |m| match m {
+                Zero => Some(Refl()),
+                Succ(_) => None
+            },
+            Succ(n) with (ih) => |m| match m {
+                Zero => None,
+                Succ(m) => at_next(n, m, ih(m))
+            }
+        }
+    }
+
+    theorem same_count_self(n: Nat): same_count(n)(n) == Some(Refl()) {
+        match n {
+            Zero => Refl(),
+            Succ(n) with (ih) => mapped(at_next(n, n), ih)
+        }
+    }
+
     // A tree of 1, 3, 7, 15, … values. The first is on top, then come the `half` values of the
     // near tree, and then those of the far one.
     inductive Tree<A> {

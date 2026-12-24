@@ -143,11 +143,16 @@ namespace Native {
             }
 
             // # Any operation
-            // All but `into`, which the outline refuses to use.
+            // All but `into` and those on blocks, which the outline refuses to use.
             fn Covered_op(o: Native::Op) → Sort {
                 match o {
                     owning(o) => match o {
                         into(_, _) => Empty,
+                        take_block(_) => Empty,
+                        write_block(_) => Empty,
+                        read_block(_) => Empty,
+                        size_of_block(_) => Empty,
+                        part_of_block(_) => Empty,
                         _ => Unit
                     },
                     _ => Unit
@@ -167,6 +172,11 @@ namespace Native {
                             Places::along(|t: Step| Follows(Z.language, a, size, h, s, t), E.same_, swap_right(Z, sh, p, q, n, vs, args, fine, ok.fst, ok.snd, x, known.fst))
                         },
                         into(_, _) => false_elim(covers),
+                        take_block(_) => false_elim(covers),
+                        write_block(_) => false_elim(covers),
+                        read_block(_) => false_elim(covers),
+                        size_of_block(_) => false_elim(covers),
+                        part_of_block(_) => false_elim(covers),
                         _ => step_right(Z.speaks, sh, _, far, (), ns, vs, args, fine, x, far_, step, e)
                     },
                     _ => step_right(Z.speaks, sh, _, far, (), ns, vs, args, fine, x, far_, step, e)

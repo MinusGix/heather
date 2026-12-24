@@ -46,7 +46,8 @@ namespace Native {
                     owning(k) => match k generalizing (v, r, is_) {
                         place => chain(e, Places::mapped(as_cell, flip(is_))),
                         look => chain(e, Places::mapped(as_cell, flip(is_))),
-                        owners => impossible_ft(r)
+                        owners => impossible_ft(r),
+                        block(_) => impossible_ft(r)
                     },
                     _ => impossible_ft(r)
                 }
@@ -57,6 +58,7 @@ namespace Native {
                 match u generalizing (v, r, h) {
                     owning(k) => match k generalizing (v, r, h) {
                         owners => (),
+                        block(_) => (),
                         _ => impossible_tf(r)
                     },
                     thing(_) => (),

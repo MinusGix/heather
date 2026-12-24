@@ -364,6 +364,7 @@ namespace Native {
                     thing(_) => Option::none_ne_some(_, flip(ok), _),
                     owning(k) => match k generalizing (r, o, ok) {
                         owners => impossible_tf(o),
+                        block(_) => Option::none_ne_some(_, flip(ok), _),
                         _ => impossible_tf(r)
                     },
                     _ => ((), ok)

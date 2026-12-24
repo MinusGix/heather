@@ -20,7 +20,8 @@ namespace Native {
                         owning(k) => match k generalizing (v) {
                             place => v,
                             look => v,
-                            owners => None
+                            owners => None,
+                            block(_) => None
                         },
                         _ => None
                     }
@@ -70,7 +71,8 @@ namespace Native {
                     owning(k) => match k {
                         place => |p, c| c == as_cell(p),
                         look => |p, c| c == as_cell(p),
-                        owners => |_, _| Unit
+                        owners => |_, _| Unit,
+                        block(_) => |_, _| Unit
                     }
                 }
             }

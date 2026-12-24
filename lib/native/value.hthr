@@ -120,26 +120,6 @@ namespace Native {
         }
     }
 
-    fn at_next(n, m: Nat, p: Option<n == m>) → Option<Succ(n) == Succ(m)> {
-        match p {
-            None => None,
-            Some(p) => Some(J(|x: Nat, _: n == x| Succ(n) == Succ(x), Refl(), p))
-        }
-    }
-
-    fn same_count(n: Nat) → (m: Nat) → Option<n == m> {
-        match n {
-            Zero => |m| match m {
-                Zero => Some(Refl()),
-                Succ(_) => None
-            },
-            Succ(n) with (ih) => |m| match m {
-                Zero => None,
-                Succ(m) => at_next(n, m, ih(m))
-            }
-        }
-    }
-
     fn at_lanes(n, m: Nat, k, l: LaneTy, p: Option<n == m>, q: Option<k == l>) → Option<Ty::lanes(n, k) == Ty::lanes(m, l)> {
         match p {
             None => None,
@@ -199,13 +179,6 @@ namespace Native {
         match k {
             word(a) => cong(at_lane_ty(a, a), same_width(a, a), Some(Refl()), same_width_self(a)),
             bit => Refl()
-        }
-    }
-
-    theorem same_count_self(n: Nat): same_count(n)(n) == Some(Refl()) {
-        match n {
-            Zero => Refl(),
-            Succ(n) with (ih) => cong(at_next(n, n), same_count(n)(n), Some(Refl()), ih)
         }
     }
 
