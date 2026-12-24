@@ -19,11 +19,11 @@ the format for a file with segments, a writer that is proved against it, what is
 
 Input is there: `for piece in &mut input { … }`, with a page of the program for it. The goal is [`examples/world/cat.hthr`](../examples/world/cat.hthr) as it is. For that, in this order:
 
-1. A buffer in front of the output, `Buffered`. It joins texts (`waiting ++ t`), and code can't make one. A page and a count can stand for it: `t` is copied behind what is there, and the page is sent when it is full. *Example:* `complain` writes five short texts, which is one call instead of five.
+1. *The design is in [output-with-a-page](output-with-a-page.md).* A buffer in front of the output, `Buffered`. It joins texts (`waiting ++ t`), and code can't make one. A page and a count can stand for it: `t` is copied behind what is there, and the page is sent when it is full. *Example:* `complain` writes five short texts, which is one call instead of five.
 2. **Done on 2026-12-24:** files by name. `main` is lent a [`StandardDisk`](../lib/std/world/disk.hthr), and `print_file` of `cat.hthr` compiles as it stands. The disk has one page, for the name and then for what comes, so one file can be open at a time. *Left:* more than one page for a program (`Native::Room`), so that it can have its input and a disk.
 3. The arguments of the command line, `args: List<Text>`. `Linux::Begins` says where they are, and `cat` reads them with code written by hand (`lib/x86/Thread/Programs/Cat`). A list of texts is no buffer of words, so the reader needs a form for it: the place of the first pointer, and how many there are.
 4. `main` for any types that it asks for (`O: Write`, `D: Files<R>`), started by `run` of `std::world::main`. `run` also tells an `Err` of `main` on `errors`, and makes the status 1 if the end of the output couldn't be written. Today `main` can return its status, and no `Result`.
-5. Texts that are computed, such as `why.text` for an error without a name (`error 21`), and constants that are joined.
+5. Texts that are computed, such as `why.text` for an error without a name (`error 21`), and constants that are joined. The same design covers them.
 
 Three other pieces of work touch this. `write` returns a `Result` now, and `out.write(piece?)?` in a loop compiles, as do `return`, `break` and `e?` in a function that is lent things ([out of two loops at once](native-return-out-of-two-loops.md) not yet). [The design](../docs/language/outside-world-design.md) says what each promises.
 
