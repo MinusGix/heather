@@ -35,7 +35,7 @@ There are two views, and a theorem that connects them.
 struct Matrix<m: ℕ, n: ℕ, K> { entry: ℕ → ℕ → K }
 
 // For programs: row after row in one list.
-struct Rows<m: ℕ, n: ℕ, K> { items: List<K>, full: len(items) = m * n }
+struct Rows<m: ℕ, n: ℕ, K> { items: List<K>, full: m * n <= len(items) }
 ```
 
 Two matrices are the same, `A ≈ B`, when all entries inside are. A product is `∑ k < n, A[i, k] * B[k, j]`, as in a book.
@@ -151,12 +151,14 @@ In the order in which I would like them. I leave all of them to whoever has the 
 
 The first file does without them, with `A.mul(B)` and `A.transpose`. When the symbols come, only the spelling changes.
 
-## Not decided
+## Programs
 
-- `mul_into_right` has 35 lines, and two of its three loops only say "everything up to here is written". That is the same for each program that fills a matrix. One theorem about
-  `out[i, j] := value(i, j)` should do it, as `Written` does for lists. Planned.
-- The compiler. `matmul_32` of `bench/programs` compiles with `Rows<32, 32, u32>` for its arguments and its result, with 64-bit words as counters (tried), and so does a sum over
-  `Rows<1, n.toNat(), u32>`, whose size is only known when it runs. C passes a pointer and a length, and the size of the matrix is listed under "Assumed about the caller". For now, the proof that the
-  result is long enough has to be a theorem of its own ([[publishing-a-function-with-loops-panics]]). The theorem that connects `matmul_32` with `R.matrix.mul(S.matrix)` is planned.
+- `mul_into_right` has 35 lines, and two of its three loops only say "everything up to here is written". That is the same for each program that fills a matrix. `Rows::fill_rule` in
+  [rows.hthr](../../lib/std/linear/rows.hthr) says it once. With it, the theorem of a program has two parts: where the place `(i, j)` is, and that the value written there is the entry. For `matmul_32`
+  the first is arithmetic ([[omega-forgets-products-of-its-numbers]]), and the second is the inner loop.
+- The compiler. `matmul_32` of [`bench/programs`](../../bench/programs/matmul/matmul.hthr) takes and returns `Rows<32, 32, u32>`, with 64-bit words as counters, and so does a sum over
+  `Rows<1, n.toNat(), u32>`, whose size is only known when it runs. Two theorems meet there. [matmul.hthr](../../bench/programs/matmul/matmul.hthr) proves
+  `(matmul_32(to, a, b)).matrix ≈ a.matrix.mul(b.matrix)`, and [compiled.hthr](../../bench/programs/matmul/compiled.hthr) proves the same of a call of the machine code. C passes a pointer and a
+  length, and the size of the matrix is listed under "Assumed about the caller", where it was tested before ([[proof-in-an-argument-is-not-tested]]).
 
 Questions 233 to 235 in [questions.md](../questions.md) are about this page.

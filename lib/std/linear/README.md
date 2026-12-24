@@ -16,6 +16,10 @@ theorem four_at_once<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B:
 | --- | --- |
 | [matrix.hthr](matrix.hthr) | `Matrix<m, n, K>` and `Vector<n, K>`, `mul`, `transpose`, `dot`, and that the matrices of size `n × n` are a semiring |
 | [paths.hthr](paths.hthr) | The powers of a matrix count the ways through a graph |
+| [rows.hthr](rows.hthr) | `Rows<m, n, K>`, a matrix in memory, for programs. `R.matrix` is the matrix that it means |
+
+`matmul_32` in [bench/programs/matmul](../../../bench/programs/matmul/matmul.hthr) is a program on `Rows` with the theorem that it computes the product.
+
 
 - Write `A ≈ B`, not `A = B`. It says that all entries are the same.
 - `A.at(i, j)` and `x[i]` ask for a position inside. In a sum, write `A.entry(i, k)`: there, nothing knows yet that `k < n`
