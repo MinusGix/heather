@@ -681,7 +681,7 @@ std::memory::heap::setup::Pages::pattern_word
 std::memory::heap::setup::low_word
 std::memory::heap::setup::page_start
 std::memory::heap::setup::word_step
-std::memory::heap::shelves::$instance110
+std::memory::heap::shelves::$instance
 std::memory::heap::shelves::Numbers::clear::loop_eq
 std::memory::heap::shelves::Numbers::clear_is
 std::memory::heap::shelves::Shelves::came

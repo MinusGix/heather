@@ -273,9 +273,7 @@ namespace FenwickTree<A: AddCommMonoid> {
                     rw(sum_after(xs, i, d, start(j), has));
                     calc {
                         slot(add_from(xs, i, d), j) + sum_below(xs, start(j)) ≈ (slot(xs, j) + d) + sum_below(xs, start(j)) := A.add_congr(slot_with(len(xs), xs, i, j, d, by omega, by omega, ⟨has, by omega⟩), A.refl(_)),
-                        ≈ slot(xs, j) + (d + sum_below(xs, start(j))) := A.add_assoc(_, _, _),
-                        ≈ slot(xs, j) + (sum_below(xs, start(j)) + d) := A.add_congr(A.refl(_), A.add_comm(_, _)),
-                        ≈ (slot(xs, j) + sum_below(xs, start(j))) + d := A.symm(A.add_assoc(_, _, _)),
+                        _ ≈ (slot(xs, j) + sum_below(xs, start(j))) + d := by abel,
                     }
                 } else {
                     have without: ¬(start(j) <= i ∧ i <= j) := λ h => has(h.left);

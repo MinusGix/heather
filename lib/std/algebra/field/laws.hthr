@@ -83,6 +83,12 @@ fn FieldLaws::field<K: FieldLaws> → OrderedField<K> {
         lt_split: K.lt_split,
         le_of_not_lt: λ x y h => h,
         not_lt_of_le: λ x y h => h,
+        le_refl: K.lt_irrefl,
+        le_trans: λ x y z h g back => match K.lt_split(back, y) {
+            Inl(zy) => g(zy),
+            Inr(yx) => h(yx),
+        },
+        le_of_same: λ x y h back => K.lt_irrefl(y, K.lt_congr(back, K.refl(y), h)),
         le_antisymm: λ x y h g => K.same_of_not_lt(g, h),
         zero_lt_one: K.zero_lt_one,
         add_lt: K.add_lt,

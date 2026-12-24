@@ -17,7 +17,6 @@ import self::ins;
 import self::words;
 import self::know;
 import self::calling;
-import self::multiply;
 import self::names;
 import self::renamed;
 import self::select::{ Native::settle };
@@ -792,16 +791,6 @@ namespace Native {
         }
     }
 
-    theorem product_agrees(ok: Bool, w: Width, x, y: Arg, n: Nat, p: Option<Steps>): (multiply_by(ok, w, x, y, n, p)).wrote = Nil {
-        match p {
-            None => Refl(),
-            Some(p) => match p.second {
-                None => Refl(),
-                Some(_) => Refl()
-            }
-        }
-    }
-
     theorem op_agrees(ahead: Bool, can: Nat → Bool, touch: Nat → List<Nat>, { ts: Scope() }, ds: Table<Desc>, now: Versions(), n: Nat, o: Op, xs: Places(ts, takes(o)), ok: (choose_op(ahead, can, touch, o, place_descs(takes(o), ds, now)(xs), now, n)).ok = true): OpAgrees(o, choose_op(ahead, can, touch, o, place_descs(takes(o), ds, now)(xs), now, n), first_area(areas_of(takes(o), ds)(xs)), touch) {
         let wrote_ := λ(x: Chosen) => x.wrote;
         match o generalizing (xs, ok) {
@@ -809,7 +798,7 @@ namespace Native {
             flag(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
             data(_, _) => impossible_ft(ok),
             arith(k, _) => match k generalizing (ok) {
-                times => OpAgrees::mk(product_agrees(_, _, _, _, _, _), λ bad => impossible_ft(bad)),
+                times => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
                 _ => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad))
             },
             unary(k, w) => match k generalizing (ok) {

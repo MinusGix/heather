@@ -1,6 +1,7 @@
 // How many bits are set in a list of words.
-import std::word;
 import std::data::bitvec::count;
+import std::data::list::sum;
+import std::word;
 
 fn count_bits(xs: List<u64>) → u64 {
     let mut total = 0;
@@ -11,8 +12,8 @@ fn count_bits(xs: List<u64>) → u64 {
 }
 
 // The answer is how many bits are set in all the words, if that fits in a word.
-theorem count_bits_adds(xs: List<u64>, fits: sum_map(xs, BitVec::count_ones) < 2 ^ 64): count_bits(xs).toNat() == sum_map(xs, BitVec::count_ones) {
-    apply Loop::each_rule(count_bits::loop, Refl(), λ rest total => sum_map(rest, BitVec::count_ones) + total.toNat() == sum_map(xs, BitVec::count_ones), start = by omega);
+theorem count_bits_adds(xs: List<u64>, fits: xs.sum(BitVec::count_ones) < 2 ^ 64): count_bits(xs).toNat() == xs.sum(BitVec::count_ones) {
+    apply Loop::each_rule(count_bits::loop, Refl(), λ rest total => rest.sum(BitVec::count_ones) + total.toNat() == xs.sum(BitVec::count_ones), start = by omega);
     ?keeps := λ x rest total before => {
         have here: x.popcount().toNat() == x.count_ones() := BitVec::popcount_toNat(x);
         have next: (total + x.popcount()).toNat() == total.toNat() + x.count_ones() := by omega;

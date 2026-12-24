@@ -131,13 +131,12 @@ fn algebra_bounds() {
     let entry = root.join("std/algebra.hthr");
     let sources =
         files::discover(&entry, Some(&root), fs::read_to_string(&entry).unwrap()).unwrap();
-    assert!(sources.iter().any(|f| f.name == "std::algebra::classes"));
+    assert!(sources.iter().any(|f| f.name == "std::algebra::ring::classes"));
     let mut module = Module::with_interning(true);
     let mut env = Env::default();
     let mut scopes = scopes::Scopes::default();
     for f in &sources { replay(&mut module, &mut env, &mut scopes, &f.name, &f.text, &f.imports) }
-    // The examples use the classes over kernel equality.
-    let imports = ["std::algebra::classes".to_owned()];
+    let imports = ["std::algebra::ring".to_owned()];
     let start = Instant::now();
     replay(
         &mut module,
@@ -146,8 +145,8 @@ fn algebra_bounds() {
         "algebra examples",
         r#"
         theorem ring_sq<A: CommRing>(x, y: A):
-            (x + y) * (x - y) == x * x - y * y = by ring;
-        theorem commute<A: CommRing>(x, y: A): x + y == y + x = by abel;
+            (x + y) * (x - y) ≈ x * x - y * y { by ring }
+        theorem commute<A: CommRing>(x, y: A): x + y ≈ y + x { by ring }
     "#, &imports);
     eprintln!("both kernels checked algebra in {:?}", start.elapsed());
 }
