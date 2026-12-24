@@ -99,6 +99,8 @@ The largest gaps:
   with new numbers, encoded, hashed, and then encoded once more. The hash alone,
   with its copy, is 7% of std in a profile. Writing the bytes once from the kernel's own form
   and hashing those should save most of that. This is a sixth idea, and smaller.
+For types it is done: they are hashed from the kernel's form (`crates/k1-modules/src/content.rs`), which paid for comparing
+every import with what was checked. Definitions and proofs still have the other hash.
 
 ## 1. Imports: check once, load when needed
 

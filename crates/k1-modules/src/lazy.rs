@@ -400,7 +400,9 @@ impl<'a> Index<'a> {
                 restarts += 1;
                 continue
             }
-            return Ok(Found { value: result?, module: m, touched, restarts })
+            let value = result?;
+            Contents::new(self.deps, self.slots).check(&m)?;
+            return Ok(Found { value, module: m, touched, restarts })
         }
     }
 
@@ -420,11 +422,9 @@ impl<'a> Index<'a> {
         let seg = dep.segment;
         let slot = i as u32;
         let sig = &seg.declarations()[r.local];
-        let locals: Vec<_> = (r.local..r.local + r.width).collect();
-        let link = |term: &Expr| remap(term, |id| self.global(seg, id));
         if sig.name.starts_with('#') {
-            let batch = m.import_support(slot, &sig.name).map_err(invalid)?;
-            return compare(seg, &locals, self.slots, exported(m, i, &batch)?, link)
+            m.import_support(slot, &sig.name).map_err(invalid)?;
+            return Ok(())
         }
         let mut global = |id| self.global(seg, id);
         match dep.unit.forms.get(&r.root) {
@@ -432,7 +432,7 @@ impl<'a> Index<'a> {
                 let block = seg.blocks.get(&r.local).ok_or_else(|| invalid("missing block"))?;
                 m.import_block(slot, form, block, &mut global).map_err(invalid)
             }
-            Some(Shape::Terms(form, measured)) => locals.into_iter().enumerate().try_for_each(|(j, local)| {
+            Some(Shape::Terms(form, measured)) => (r.local..r.local + r.width).enumerate().try_for_each(|(j, local)| {
                 let sig = &seg.declarations()[local];
                 let left = r.width - j;
                 // After a function with a measure come `f#agrees` and `f_eq`.
@@ -476,7 +476,6 @@ impl<'a> Index<'a> {
                     import_signature(&mut own, 0, dep.phase, sig);
                     &mut own
                 } else { &mut source.ast };
-                let mut batch = vec![];
                 let scope = |id: u32| {
                     if self.scope.is_none() { return Access::Open }
                     let s = &self.slots[id as usize];
@@ -484,10 +483,10 @@ impl<'a> Index<'a> {
                     let owner = &self.deps[self.rows[id as usize].part];
                     access(open, owner.segment.private.contains(&s.name))
                 };
-                m.import_source(slot, &seg.name, scope, ast, |d| batch.push(d)).map_err(|e| inside(&seg.name, rejected(e)))?;
+                m.import_source(slot, &seg.name, scope, ast, |_| {}).map_err(|e| inside(&seg.name, rejected(e)))?;
                 m.scope_operators(|_| true);
                 m.restore_links(links);
-                compare(seg, &locals, self.slots, exported(m, i, &batch)?, link)
+                Ok(())
             }
         }
     }
@@ -804,6 +803,68 @@ mod tests {
             assert!(find(&one, &bad).is_err());
             Ok(())
         }).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Whatever goes wrong between modules, a theorem says the same everywhere.
+    /// Here the imports get the wrong numbers.
+    #[test]
+    fn imports_are_what_was_checked() {
+        let dir = std::env::temp_dir().join(format!("k1-content-{}", std::process::id()));
+        let base = "fn three → Nat { 3 }
+            fn four → Nat { 4 }
+            theorem small: three = 3 { Refl() }";
+        let same = "import base; theorem same: three = 3 { small }";
+        let build = build(&dir, &[("base", base), ("client", same)]).unwrap();
+        build.with_client("client", |client| {
+            let index = &client.index;
+            let find = |index: &Index<'_>, source| {
+                let crew = Crew::new(1);
+                let _busy = crew.at_work();
+                index.compile(&crew, "client", &Unit::parse_in(source, index.slots).unwrap()).err().map(|e| e.to_string())
+            };
+            assert_eq!(find(index, same), None);
+
+            // `small` says `four = 3` where it is used, which isn't so.
+            let mut mixed = Index::new(index.deps, index.slots, index.scope, index.view)?;
+            let ids = &mut Arc::get_mut(&mut mixed.catalog).unwrap().ids;
+            let [three, four] = ["three", "four"].map(|name| Symbol::new("base", name));
+            let (a, b) = (ids[&three], ids[&four]);
+            ids.insert(three, b);
+            ids.insert(four, a);
+            let error = find(&mixed, "import base; theorem wrong: four = 3 { small }").unwrap();
+            assert!(error.contains("`small` is not what was checked in `base`"), "{error}");
+            Ok(())
+        }).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A module from the cache names what it rests on, and that is compared
+    /// too. So a key that misses something can't bring back an old result.
+    #[test]
+    fn a_kept_module_rests_on_the_same() {
+        let dir = std::env::temp_dir().join(format!("k1-kept-{}", std::process::id()));
+        let written = |base: &str, old: Option<&(Vec<u8>, Vec<Symbol>)>| {
+            let build = build(&dir, &[("base", base), ("client", "import base;")]).unwrap();
+            build.with_client("client", |client| {
+                let Index { deps, slots, .. } = client.index;
+                let contents = Contents::new(deps, slots);
+                let top = slots.iter().position(|s| &*s.name == "top").unwrap() as u32;
+                let mut bytes = vec![];
+                storage::write_used(&mut bytes, &[top].into(), &contents);
+                let (old, names) = old.map_or((&bytes, slots), |(old, names)| (old, names));
+                let same = storage::read_used(&mut &old[..], names, slots, &contents).map_err(|e| e.to_string());
+                Ok(((bytes.clone(), slots.to_vec()), same.map(|used| used == [top].into())))
+            }).unwrap()
+        };
+        let first = "fn low → Nat { 0 } fn top → Nat { low }";
+        let (old, same) = written(first, None);
+        assert_eq!(same, Ok(true));
+        // Another number is no change. What `top` rests on is one.
+        assert_eq!(written("fn new → Nat { 5 } fn low → Nat { 0 } fn top → Nat { low }", Some(&old)).1, Ok(true));
+        assert!(written("fn low → Nat { 1 } fn top → Nat { low }", Some(&old)).1.unwrap_err().contains("an import has changed"));
+        assert!(written("fn high → Nat { 0 } fn top → Nat { high }", Some(&old)).1.unwrap_err().contains("an import has changed"));
+        assert_eq!(written(first, Some(&old)).1, Ok(true));
         fs::remove_dir_all(dir).unwrap();
     }
 
