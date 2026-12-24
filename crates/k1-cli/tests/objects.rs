@@ -298,7 +298,7 @@ fn a_function_without_code_is_refused_with_the_reason() {
         let (at, long) = (&at, &long);
         scope.spawn(move || {
             let (file, object) = (format!("f{i}.hthr"), format!("f{i}.o"));
-            at.write(&file, &format!("{IMPORTS}{}\n", source.replace("LONG", &long)));
+            at.write(&file, &format!("{IMPORTS}{}\n", source.replace("LONG", long)));
             let (good, said) = at.heather(&["build", &file, "--export", "f", "--obj", &object]);
             assert!(!good && said.starts_with(&format!("{file}: cannot compile f: ")) && said.contains(why), "{source}\n{said}");
             assert!(!at.0.join(object).exists());

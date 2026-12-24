@@ -255,8 +255,8 @@ impl Elab<'_, '_> {
         let known: HashSet<u32> = rules.iter().map(|r| r.about).collect();
         let mut used = HashSet::default();
         let mut all = !self.operations_in(s, x, &known, &mut used)?;
-        for i in 0..s.rules.len() {
-            let mut todo = vec![s.rules[i].ty];
+        for rule in &s.rules {
+            let mut todo = vec![rule.ty];
             while let Some(x) = todo.pop() {
                 if let S::Global(id, _) = self.a.get(x) && known.contains(&id) { used.insert(id); }
                 todo.extend(self.a.get(x).children());
@@ -599,9 +599,8 @@ impl Elab<'_, '_> {
         let part = self.format_local(x, self.ctx.len());
         if self.is_zero(s, x)? { return Ok(if sign == Sign::Apart { "this is 0, and 0 has no inverse".into() } else { format!("this is 0, and not {}", if sign == Sign::Pos { "above it" } else { "below it" }) }) }
         let mut text = format!("nothing here says that {}", sign.says(&part));
-        for i in 0..s.known.len() {
-            let known = (s.known[i].x, s.known[i].sign);
-            if self.a.equal_within(self.module, known.0, x) { text += &format!(", only that {}", known.1.says("it").replace('`', "")); break }
+        for known in &s.known {
+            if self.a.equal_within(self.module, known.x, x) { text += &format!(", only that {}", known.sign.says("it").replace('`', "")); break }
         }
         Ok(text)
     }
