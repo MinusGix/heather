@@ -541,15 +541,28 @@ So most theorems don't mention it, and `heather check` lists it for those that d
 
 I'd take (a), and let a program ask for (b). Question 113. With (b) the pages are there already, and large blocks have to share them. Either they are moved to addresses side by side, or holes come back into the count. [Question 121](#16-questions-for-minus) is about this, and the heap is written so that they are moved.
 
-**What is assumed of Linux for that** ([mover.hthr](../../lib/std/memory/heap/mover.hthr), for the session of [the outside world](../language/outside-world-design.md) to agree with, [issue](../../issues/heap-asks-linux-to-move-pages.md)):
+**How pages are moved** ([shelves.hthr](../../lib/std/memory/heap/shelves.hthr)). Say 20 pages of the heap are free, and no two of them side by side. A block of 20 pages gets a *place* behind the heap, and Linux moves the free pages there, one after the other. What was at one address is at another then, and no word is copied (`mremap`). When the block is given back, its pages come back to the heap.
 
-> As long as at most `most` pages have a place, there is another place, which nobody has, and pages can be moved to it and back. Nothing changes but what was asked for.
+```
+heap:     [a][.][b][.][c][.] …             . is free
+places:                       [.][.][.] …   the same pages, now side by side
+```
 
-- *A place* is a row of addresses behind the heap, from `mmap`. *Moving* is `mremap` with an address, with `MREMAP_FIXED` and `MREMAP_DONTUNMAP`. So the old address stays ours, and the page can come back.
-- *How large `most` is* depends on one number of Linux: a process has at most 65,530 pieces of address space (`vm.max_map_count`). A page that is elsewhere needs two at most. Tried on Linux 6.18: 65,459 moves went well, and the next one failed with "no memory". So half of it, some 32,000 pages or 125 MiB, is a safe number for a program that has few other pieces. A larger room needs a larger `vm.max_map_count`, or its large blocks are refused earlier.
-- *If Linux says no anyway,* the assumption is false, and the program stops with a message that says so. It doesn't go on.
-- *Nothing is said about what a page holds* after a move. The heap doesn't need it, as §7 says for all new memory.
-- The assumption can't contradict itself: [pretend.hthr](../../lib/std/memory/heap/pretend.hthr) is a small Linux in Heather for which all of it is proved.
+The places are the program's own memory from the beginning, like the heap. That sounds like a lot: 16 MiB for a heap of 1 MiB. But a page that nobody has written to is only an address, and takes no memory. So a program can write to the same addresses from its first instruction to its last, and nobody has to say what it may do when.
+
+*Is there always another place?* There is a row of places for 2 pages, one for 4, one for 8, and so on, and each row has twice as many pages as the heap. A block gets a place that isn't twice too large. So if all places of a size were taken, their blocks would have as many pages as the heap, and there would be none for another. That is a theorem, [`never_full`](../../lib/std/memory/heap/places.hthr).
+
+**What is assumed of Linux for that,** the class `PageCalls`:
+
+> A call changes the bytes that it names, and no others.
+
+[The outside world](../language/outside-world-design.md#7-what-we-assume-about-linux) assumes the same of every call. In the first draft there was more, and it wasn't needed:
+
+- *That a page really moves* isn't assumed. No promise says what new memory holds (§7). If Linux refuses, the block is right all the same. It uses the page that is at that address already, so the program takes one page of memory more than its room.
+- *Linux can refuse* because a process has at most 65,530 pieces of address space (`vm.max_map_count`). The heap needs about two and a half for each of its pages, so up to some 80 MiB this doesn't happen. A larger heap works too, but may take more memory than its room.
+- The assumption can't contradict itself: [pretend.hthr](../../lib/std/memory/heap/pretend.hthr) has two small ones in place of Linux, one that moves pages and one that refuses every call. A heap is right with both.
+
+[`linux_server_right`](../../lib/std/memory/store/fixed.hthr) is the theorem about the server in 1 MiB with this, whatever Linux answers. What the machine's side needs for the two calls is written down for its session in [this issue](../../issues/heap-asks-linux-to-move-pages.md), with [what was tried in C](../../examples/compiler-sketch/shelves.c).
 
 **The theorem about a program,** in the words of [the outside world](../language/outside-world-design.md#7-what-we-assume-about-linux):
 
@@ -813,11 +826,11 @@ Each step is useful if the next one never comes.
 | --- | --- | --- | --- |
 | 1 | **The types:** `Vec`, `Buffer(n)`, `Slots(n)` in `lib/std`, with their meaning and theorems. No compiler | a hash table with marks is written and proved with them | nothing. **Done:** [lib/std/memory](../../lib/std/memory/README.md). [Question 120](#16-questions-for-minus) is about its size |
 | 2 | **A second way to return,** "ran out" | a routine calls one that may run out, and both theorems say so | nothing, it turned out: the code has it already. [Written down](ran-out.md), with two questions for the others, and proved for [one program](../../examples/compiler-sketch/ran_out.hthr) |
-| 3 | **A heap:** pages, and classes for small blocks, where an empty page goes back to all. Written in Heather and compiled like everything else | it meets the contract `Heap` of the sketch, with real addresses. `classes_right` and `served` hold for it | 2. **Done** for a region that somebody hands to it: [lib/std/memory/heap](../../lib/std/memory/README.md#the-heap). Blocks of more than a page too, with (b) of [question 121](#16-questions-for-minus). More memory from Linux, and the calls that move pages, are step 7 |
+| 3 | **A heap:** pages, and classes for small blocks, where an empty page goes back to all. Written in Heather and compiled like everything else | it meets the contract `Heap` of the sketch, with real addresses. `classes_right` and `served` hold for it | 2. **Done** for a region that somebody hands to it: [lib/std/memory/heap](../../lib/std/memory/README.md#the-heap). Blocks of more than a page too, with (b) of [question 121](#16-questions-for-minus). More memory from Linux is step 7, and so are the machine code and the proof for the [two calls](../../issues/heap-asks-linux-to-move-pages.md) that move pages |
 | 4 | **`push` and giving back** | `Vec` grows in a loop. "Right, or it needs more than there is" and "nothing is lost" hold for the bytes | 3, and ownership: assumptions 1, 3 and 6 |
 | 5 | **`attempt` and `NeverStops`,** with their messages. `attempt_change` too, if it is agreed | the server of §2 compiles, `goes_on` is proved, and its three broken versions are refused with those texts. The import of §11 runs with too little memory and has whole rows, in the form that is agreed by then. One theorem joins the source's `attempt` with the machine's | 4, and ownership: assumption 4, and 7 for `attempt_change` |
 | 6 | **The need:** `needs` on the code before the optimizer, "it never holds more than before" for each pass, bounds for the library's containers | `fill_needs` for a real `Vec`, in a few lines. `heather build` prints the list | 4. The optimizer [agrees](ran-out.md#who-has-to-look-at-what): today it keeps every call, so there the line costs nothing |
-| 7 | **Programs:** pages and the first stack from Linux, `Backed`, the theorem about `main` | the server runs for a day in 1 MiB, and answers `busy` when it should. [The program and its theorem](../../lib/std/memory/README.md#a-server-in-1-mib) are there, on lists of words | 5, and part G |
+| 7 | **Programs:** pages and the first stack from Linux, the two calls that move pages, `Backed`, the theorem about `main` | the server runs for a day in 1 MiB, and answers `busy` when it should. [The program and its theorem](../../lib/std/memory/README.md#a-server-in-1-mib) are there, on lists of words | 5, and part G |
 | 8 | **Arenas,** two heaps, small arrays in the frame, long chains without stack | a parser that never heard of arenas runs in one | 5, and ownership: assumption 2 |
 
 **What would help with a heap in one's own hands,** and is small: `v.push(&mut a, 1) && w.push(&mut b, 2)` is [refused today](../../issues/lending-after-and-or.md), since the second call may not run. It could be read as the `if` that it is.
@@ -932,7 +945,7 @@ In that server the table only grows. Nobody else wants the memory there, and `re
 A server gets 1 MiB. Its hash table grows and asks for 80 KiB. Today's heap says no to every block over 4 KiB, since a block has to lie in one page.
 
 - (a) One piece of memory, and a large block takes pages side by side. It works without an operating system. But there can be holes: 20 pages are free, and no 20 in a row. The number of §6 then has to be several times as large as what is held, for the worst case.
-- (b) A number of pages, 256 here. Small blocks come from pages as now. For a large block, Linux moves free pages to addresses side by side (`mremap`). There are plenty of addresses, so there are no holes, and "it held more than there was" stays the truth. The price is a call to Linux for each large block, and one more thing that Linux can refuse: a process may have about 65,000 such pieces. That needs an assumption next to `Backed`. A vector that grows makes few of these calls.
+- (b) A number of pages, 256 here. Small blocks come from pages as now. For a large block, Linux moves free pages to addresses side by side (`mremap`). There are plenty of addresses, so there are no holes, and "it held more than there was" stays the truth. The price is a call to Linux for each large block, and one more thing that Linux can refuse: a process may have about 65,000 such pieces. Then the program takes more memory than its room, but goes on. A vector that grows makes few of these calls.
 
 *Recommended:* (b), and (a) later for programs without an operating system. The theorems count pages already, and don't ask where they lie.
 
@@ -942,4 +955,4 @@ A server gets 1 MiB. Its hash table grows and asks for 80 KiB. Today's heap says
 - **Everything else stayed as it was.** The contract of a heap didn't change, and `served` holds with the same proof. A block of 700 words counts as two of a page.
 - **Moving isn't free.** On Linux 6.18 a page took 3 to 6 µs there and back, so some 80 µs for the 20 pages of the table above. As many new pages from Linux took about 10 µs. So a program with a fixed room pays for that when its free pages lie apart, and otherwise not.
 
-If you choose (a), the mover goes, and with it `away.hthr`, `moves.hthr` and the half of `whole.hthr` that is about it. The search for free pages side by side stays.
+If you choose (a), the mover goes, and with it `away.hthr`, `moves.hthr`, `places.hthr`, `shelves.hthr` and the half of `whole.hthr` that is about it. The search for free pages side by side stays.
