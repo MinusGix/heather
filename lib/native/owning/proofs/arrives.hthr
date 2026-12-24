@@ -174,8 +174,7 @@ namespace Native {
                         place => kept_value(sh, x, _, is_, ok),
                         look => kept_value(sh, x, _, is_, ok),
                         owners => ()
-                    },
-                    lanes(_, _) => kept_value(sh, x, _, is_, ok)
+                    }
                 }
             }
 

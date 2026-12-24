@@ -104,7 +104,7 @@ namespace Native {
                         let low_a := low_right(_, _, _, a.snd);
                         let low_b := low_right(_, _, _, b.snd);
                         let count := registers_for(m, w);
-                        new_lanes(A, who, next, n, now, _, m, w, _, s, both_code_made(f, o, _, _, n, count, s, low_a, low_b), each_code_shows(k, w, e, _, _, n, count, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), shown(A, who, n, m, w, v.snd.fst, at_(1), s, h.snd.fst, b.fst), low_a, low_b, in_register(w)), low_from(n, count, _, le_refl(_)))
+                        new_lanes(A, who, next, n, now, _, m, w, _, s, both_code_made(f, o, _, _, n, count, s, low_a, low_b, lane_op_real(k, w, o, e)), each_code_shows(k, w, e, _, _, n, count, shown(A, who, n, m, w, v.fst, at_(0), s, h.fst, a.fst), shown(A, who, n, m, w, v.snd.fst, at_(1), s, h.snd.fst, b.fst), low_a, low_b, in_register(w)), low_from(n, count, _, le_refl(_)))
                     }
                 },
                 every_lane(w) => {
