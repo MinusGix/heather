@@ -252,7 +252,7 @@ class Master(unittest.TestCase):
         base = self.commit("start", "add ok")
         self.branch("claude/next", base, words="a")
         self.branch("claude/words", base, words="b")
-        self.assertIn("claude/words has a conflict in\nwords", self.call("try-merge", "claude/words", status=2))
+        self.assertIn("claude/words has a conflict in\nwords", self.call("try-merge", "origin/claude/words", status=2).replace("origin/", ""))
         self.assertIn("no branch `claude/other`", self.call("try-merge", "claude/other", status=2))
         self.git("checkout", "--quiet", "claude/next")
         self.assertIn("nothing new fails", self.call("try-merge", "--", "-p", "a", "--test", "t"))
