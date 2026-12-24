@@ -175,7 +175,7 @@ namespace Follows {
     theorem begins(cx: Running): Follows(cx, false, false, Sem::modifyRegs(begin), |_| Act::pure(())) {
         at_user(cx := cx, a := false, b := false, Sem::modifyRegs(begin), |_| Act::pure(()), |v, q, s, m, w, same, clean, _| {
             let q' = begin(Regs::asUser(q));
-            (Undefined::some, Good(value = Refl(), regs = working_at(v, q', w.paging, registers_at(v, q', user_at(q', Refl(), w.regs.user.host), w.regs.gpr, w.regs.flags, chain(Linear::wrap(q.rip), w.regs.rip), w.regs.kept)), mem = same, clean = clean))
+            (Undefined::some, Good(value = Refl(), regs = working_at(v, q', w.switches, registers_at(v, q', user_at(q', Refl(), w.regs.user.host), w.regs.gpr, w.regs.flags, chain(Linear::wrap(q.rip), w.regs.rip), w.regs.kept)), mem = same, clean = clean))
         })
     }
 

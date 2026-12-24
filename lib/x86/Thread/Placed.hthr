@@ -2,6 +2,8 @@
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop::{ chain, flip };
 import std::num;
+import x86::Config::Feature;
+import x86::Thread::Features;
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Init::Basic;
@@ -30,8 +32,25 @@ record AsmLine::Right(l: AsmLine) {
     decodes: Decodes(l.bytes, l.instr)
 }
 
+// The same for a processor with these features.
+record AsmLine::RightWith(features: List<Feature>, l: AsmLine) {
+    some: Lt(0, AsmLine::size(l)),
+    decodes: DecodesWith(features, l.bytes, l.instr)
+}
+
+theorem AsmLine::RightWith::of(features: List<Feature>, l: AsmLine, h: AsmLine::Right(l)): AsmLine::RightWith(features, l) { AsmLine::RightWith(some = h.some, decodes = Decodes::with_features(features, l.bytes, l.instr, h.decodes)) }
+
 namespace Code {
     fn AllRight(lines: List<AsmLine>) → Sort { Each(AsmLine::Right, lines) }
+
+    fn RightWith(features: List<Feature>, lines: List<AsmLine>) → Sort { Each(AsmLine::RightWith(features), lines) }
+
+    theorem right_with(features: List<Feature>, lines: List<AsmLine>, h: AllRight(lines)): RightWith(features, lines) {
+        match lines generalizing (h) {
+            Nil => (),
+            Cons(l, rest) => (AsmLine::RightWith::of(features, l, h.fst), right_with(features, rest, h.snd))
+        }
+    }
 
     // The program has this lines from `la` on.
     fn Placed(own: Rights, la: Linear, lines: List<AsmLine>) → Sort {
@@ -41,15 +60,15 @@ namespace Code {
         }
     }
 
-    theorem right_from(lines: List<AsmLine>, k: Nat, h: AllRight(lines)): AllRight(from(lines, k)) {
+    theorem right_from(features: List<Feature>, lines: List<AsmLine>, k: Nat, h: RightWith(features, lines)): RightWith(features, from(lines, k)) {
         match lines generalizing (k, h) {
             Nil => (),
             Cons(l, rest) => {
-                have inside: (c: Bool) → AllRight(if c { Nil } else { from(rest, k - AsmLine::size(l)) }) = |c| match c {
+                have inside: (c: Bool) → RightWith(features, if c { Nil } else { from(rest, k - AsmLine::size(l)) }) = |c| match c {
                     true => (),
-                    false => right_from(rest, k - AsmLine::size(l), h.snd)
+                    false => right_from(features, rest, k - AsmLine::size(l), h.snd)
                 };
-                have here: (c: Bool) → AllRight(if c { Cons(l, rest) } else { if blt(k, AsmLine::size(l)) { Nil } else { from(rest, k - AsmLine::size(l)) } }) = |c| match c {
+                have here: (c: Bool) → RightWith(features, if c { Cons(l, rest) } else { if blt(k, AsmLine::size(l)) { Nil } else { from(rest, k - AsmLine::size(l)) } }) = |c| match c {
                     true => h,
                     false => inside(blt(k, AsmLine::size(l)))
                 };
@@ -83,7 +102,7 @@ namespace Code {
     }
 
     // A place that holds a line is one that a jump may go to.
-    theorem lands(own: Rights, sound: Rights::Sound(own), la: Linear, rest: List<AsmLine>, h: Placed(own, la, rest), right: AllRight(rest), met: Meets(own, Path::landing(la, rest))): Lt(Bits::toNat(la), pow(2, 47)) {
+    theorem lands(own: Rights, sound: Rights::Sound(own), la: Linear, rest: List<AsmLine>, h: Placed(own, la, rest), right: RightWith(own.features, rest), met: Meets(own, Path::landing(la, rest))): Lt(Bits::toNat(la), pow(2, 47)) {
         match rest generalizing (h, right, met) {
             Nil => met.fst,
             Cons(l, more) => match l generalizing (h, right) {

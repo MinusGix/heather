@@ -2,6 +2,7 @@
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop::{ chain, flip };
 import std::num;
+import x86::Thread::Features;
 import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -153,7 +154,7 @@ namespace Label {
 }
 
 namespace Running {
-    theorem untroubled({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { I, K: Views }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c, c': Processor }, { m, m': Memory<Fin(n)> }, { rest: Prog<Regs> }, h: Running(_, cpu, isRam, own, I, K, f, t, j, c, m, rest), i: Untroubled(_, cpu, isRam, own, f, t, j, c, h.mem, c', m')): Running(_, cpu, isRam, own, I, K, f, t, j, c', m', rest) { Running(start = h.start, mem = h.mem, backed = i.backed, plain = eq_subst_l(|r: Regs| Plain(Regs::paging(r)), i.regs, h.plain), status = chain(i.status, h.status), paging = chain(same_image(Regs::paging, i.regs), h.paging), runs = eq_subst_l(|r: Regs| Prog::Runs(own, Frames::place(f), |r', _, m| Ends(K, h.start, r', m), |e, r', m| Refused(own, I, h.start, e, r', m), rest, r, h.mem), i.regs, h.runs)) }
+    theorem untroubled({ n: Nat }, { cpu: CpuModel }, { isRam: PAddr → Bool }, { own: Rights }, { I, K: Views }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { c, c': Processor }, { m, m': Memory<Fin(n)> }, { rest: Prog<Regs> }, h: Running(_, cpu, isRam, own, I, K, f, t, j, c, m, rest), i: Untroubled(_, cpu, isRam, own, f, t, j, c, h.mem, c', m')): Running(_, cpu, isRam, own, I, K, f, t, j, c', m', rest) { Running(start = h.start, mem = h.mem, backed = i.backed, plain = eq_subst_l(|r: Regs| Plain(Regs::paging(r)), i.regs, h.plain), status = chain(i.status, h.status), switches = chain(same_image(Regs::switches, i.regs), h.switches), runs = eq_subst_l(|r: Regs| Prog::Runs(own, Frames::place(f), |r', _, m| Ends(K, h.start, r', m), |e, r', m| Refused(own, I, h.start, e, r', m), rest, r, h.mem), i.regs, h.runs)) }
 }
 
 namespace At {

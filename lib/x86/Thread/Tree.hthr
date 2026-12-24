@@ -20,6 +20,8 @@ import x86::State::Regs;
 import x86::State::Translation;
 import x86::Std::BitVec;
 import x86::Std::List;
+import x86::Config::Feature;
+import x86::Thread::Features;
 import std::num;
 
 fn Linear → Sort { Bits(64) }
@@ -27,13 +29,18 @@ fn Linear → Sort { Bits(64) }
 // The bytes of a thread's memory, by linear address.
 fn Bytewise → Sort { Linear → Byte }
 
-// What a thread may do with each byte of its address space. A byte it may write may also be read.
+// What a thread may do with each byte of its address space, and which features of the processor it may
+// use. A byte it may write may also be read.
 record Rights {
     reads: Linear → Bool,
     writes: Linear → Bool,
     // The program, which never changes.
-    code: Linear → Option<Byte>
+    code: Linear → Option<Byte>,
+    features: List<Feature>
 }
+
+// The same rights with these features, which a theorem about a program can name.
+fn Rights::using(own: Rights, features: List<Feature>) → Rights { own with { features = features } }
 
 namespace Rights {
     fn Readable(own: Rights, la: Linear) → Sort { Or::<own.reads(la) == true, own.writes(la) == true> }
@@ -95,7 +102,7 @@ namespace Prog {
                 fetch(loc) => Sigma(|bytes: Stored| Pair<Pair<loc == Bytes::loc(Stored::at(place, bytes)), Each(|x| own.code(x.fst) == Some(x.snd), bytes)>, rec(Some(List::map(|x| x.snd, bytes)), r, m)>),
                 load(loc) => Sigma(|las: List<Linear>| Pair<Pair<loc == List::map(place, las), Each(Rights::Readable(own), las)>, rec(Bits::ofBytes(8 * List::length(loc), List::map(m, las)), r, m)>),
                 store(kind, bytes) => Sigma(|s: Stored| Pair<Pair<Pair<kind == StoreKind::plain, bytes == Stored::at(place, s)>, Each(|x| own.writes(x.fst) == true, s)>, rec((), r, Stored::after(s, m))>),
-                persist(f) => Pair<Regs::paging(f(r)) == Regs::paging(r), rec((), f(r), m)>,
+                persist(f) => Pair<Regs::switches(f(r)) == Regs::switches(r), rec((), f(r), m)>,
                 // Every near jump asks for this one.
                 fence(f) => Pair<f == Fence::discardRewritten, rec((), r, m)>,
                 _ => Empty

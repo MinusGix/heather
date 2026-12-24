@@ -3,8 +3,6 @@
 //
 // `own` is what the program was given, `all` what the whole thread has. This file is ours.
 import std::num;
-// workaround: [[import-order-breaks-tactics]]. This has to come before `Assumptions`.
-import x86::Thread::Placed;
 import x86::Base::Lts;
 import x86::Base::Table;
 import x86::Config::Config;
@@ -17,14 +15,17 @@ import x86::Thread::Assumptions;
 import x86::Thread::Calls;
 import x86::Thread::Ends::{ Views };
 import x86::Thread::Inside;
+import x86::Thread::Placed;
 import x86::Thread::Program;
 import x86::Thread::Programs::Memchr;
 import x86::Thread::Programs::Memcpy;
+import x86::Thread::Programs::Popcount;
 import x86::Thread::Programs::Call;
 import x86::Thread::Programs::Sum;
 import x86::Thread::Shows;
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::Theorem;
+import x86::Thread::Theorem::{ Arrives };
 import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Thread::View::{ View };
@@ -49,3 +50,6 @@ theorem Memcpy::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights },
 theorem Sum::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(own, all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(own, v.rip, Sum::code), given: Sum::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(own, v.mem, Sum::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := own, all := all, sub, run := run, calm := calm, Q := Sum::Done(v), t := t, v := v, at, Sum::works(own := own, base := v.rip, p, v, given, Refl())) }
 
 theorem SumPlusOne::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(own, all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(own, v.rip, SumPlusOne::code), sum: Program(own, v.rip + bv(9, 64), Sum::code), given: SumPlusOne::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(own, v.mem, SumPlusOne::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := own, all := all, sub, run := run, calm := calm, Q := SumPlusOne::Done(v), t := t, v := v, at, SumPlusOne::works(own := own, base := v.rip, p, sum, v, given, Refl())) }
+
+// The thread may use BMI1, and its processor has it.
+theorem Popcount::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, Popcount::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(Rights::using(own, Popcount::features), v.rip, Popcount::code), given: Called(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, Popcount::features), v.mem, Popcount::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, Popcount::features), all := all, sub, run := run, calm := calm, Q := Popcount::Done(v), t := t, v := v, at, Popcount::works(own := own, base := v.rip, p, v, given, Refl())) }

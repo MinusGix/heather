@@ -3,6 +3,7 @@
 // that is not covered needs `never`. Values and flags come from the model's own arithmetic.
 // `Follows` proves that the full model does this and nothing else. This file is ours.
 import std::num;
+import x86::Config::Feature;
 import x86::Arith::Scalar;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -38,6 +39,8 @@ inductive Need {
     lands(la: Linear),
     // The values allow it: a divisor is not zero, a quotient fits.
     holds(b: Bool),
+    // The thread may use the vector registers that this feature stands for: `sse2` or `avx`.
+    uses(f: Feature),
     never
 }
 
@@ -48,6 +51,7 @@ namespace Need {
             writes(la, bytes) => (j: Nat) → Lt(j, bytes) → own.writes(la + bv(j, 64)) == true,
             lands(la) => Lt(Bits::toNat(la), pow(2, 47)),
             holds(b) => b == true,
+            uses(f) => List::contains(own.features, f) == true,
             never => Empty
         }
     }

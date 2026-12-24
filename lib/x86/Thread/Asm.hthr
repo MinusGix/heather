@@ -20,9 +20,14 @@ namespace Asm {
     // Memory at a register, or at one register plus a scaled other.
     fn at(base: Gpr) → Address { Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(base), None), disp = bv(0, 64), addressSize = Size16Up::b64) }
 
+    // Memory `d` bytes after a register.
+    fn after(base: Gpr, d: Nat) → Address { Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(base), None), disp = bv(d, 64), addressSize = Size16Up::b64) }
+
     fn index(base, index: Gpr, scale: Scale) → Address { Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(base), Some(Index(reg = index, scale = scale))), disp = bv(0, 64), addressSize = Size16Up::b64) }
 
     fn mov(sz: Size, dst, src: Gpr) → Instr { Instr::move(Move::mov(sz, TwoOperands::reg(Reg::low(sz, dst), RegMemImm::reg(Reg::low(sz, src))))) }
+
+    fn movImm(sz: Size, dst: Gpr, x: Nat) → Instr { Instr::move(Move::mov(sz, TwoOperands::reg(Reg::low(sz, dst), RegMemImm::imm(bv(x, Size::bits(sz)))))) }
 
     fn load(sz: Size, dst: Gpr, src: Address) → Instr { Instr::move(Move::mov(sz, TwoOperands::reg(Reg::low(sz, dst), RegMemImm::mem(src)))) }
 
@@ -33,6 +38,13 @@ namespace Asm {
     fn aluLoad(op: AluOp, sz: Size, dst: Gpr, src: Address) → Instr { Instr::arithmetic(Arithmetic::alu(op, sz, Ndd::inPlace(RmwOperands::reg(Reg::low(sz, dst), RegMemImm::mem(src))), FlagEffect::set)) }
 
     fn inc(sz: Size, dst: Gpr) → Instr { Instr::arithmetic(Arithmetic::unary(UnaryOp::inc, sz, Ndd::inPlace(RmwDest::reg(Reg::low(sz, dst))), FlagEffect::set)) }
+
+    fn blsr(size: Size32Up, dst, src: Gpr) → Instr { Instr::bitOps(BitOps::bls(BlsOp::blsr, size, dst, RegMem::reg(Reg::low(Size32Up::size(size), src)), FlagEffect::set)) }
+
+    // The carry chains of ADCX and ADOX, and the multiplication that keeps the flags.
+    fn adx(op: AdxOp, dst, src: Gpr) → Instr { Instr::arithmetic(Arithmetic::adx(op, Size32Up::b64, Ndd::inPlace(dst), RegMem::reg(Reg::low(Size::b64, src)))) }
+
+    fn mulx(high, low: Gpr, src: Address) → Instr { Instr::arithmetic(Arithmetic::mulx(Size32Up::b64, high, low, RegMem::mem(src))) }
 
     fn cmp(sz: Size, a, b: Gpr) → Instr { Instr::arithmetic(Arithmetic::cmp(sz, TwoOperands::reg(Reg::low(sz, a), RegMemImm::reg(Reg::low(sz, b))))) }
 

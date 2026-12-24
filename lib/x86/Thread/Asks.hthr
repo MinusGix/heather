@@ -72,7 +72,16 @@ namespace Path {
     theorem needing(own: Rights, ns: List<Need>, { P, P': Sort }, f: P → P', h: Needing(own, ns, P)): Needing(own, ns, P') {
         match ns generalizing (h) {
             Nil => f(h),
-            Cons(n, ns) => (h.fst, needing(own, ns, P := P, P' := P', f, h.snd))
+            Cons(n, ns) => match n generalizing (h) {
+                uses(x) => {
+                    have either: (c: Bool) → (if c { Needing(own, ns, P) } else { Empty }) → if c { Needing(own, ns, P') } else { Empty } = |c| match c {
+                        true => |h| needing(own, ns, P := P, P' := P', f, h),
+                        false => |h| h
+                    };
+                    either(List::contains(own.features, x), h)
+                },
+                _ => (h.fst, needing(own, ns, P := P, P' := P', f, h.snd))
+            }
         }
     }
 

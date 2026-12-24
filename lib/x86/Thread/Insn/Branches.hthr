@@ -98,7 +98,7 @@ namespace Follows {
 
     fn setRip(la: Linear) → Act(Unit) { |v| Outcome(value = (), view = v with { rip = la }, needs = Nil) }
 
-    theorem set_rip(cx: Running, { b: Bool }, la: Linear): Follows(cx, b, b, Sem::modifyRegs(|r| r with { rip = la }), |_| setRip(la)) { |v, p, s, m, w, same, clean, _| (Undefined::some, Good(value = Refl(), regs = working_at(v with { rip = la }, p with { rip = la }, w.paging, registers_at(v with { rip = la }, p with { rip = la }, user_at(p with { rip = la }, map_eq(|q: Regs| q with { rip = la }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), w.regs.gpr, w.regs.flags, Refl(), w.regs.kept)), mem = same, clean = clean)) }
+    theorem set_rip(cx: Running, { b: Bool }, la: Linear): Follows(cx, b, b, Sem::modifyRegs(|r| r with { rip = la }), |_| setRip(la)) { |v, p, s, m, w, same, clean, _| (Undefined::some, Good(value = Refl(), regs = working_at(v with { rip = la }, p with { rip = la }, w.switches, registers_at(v with { rip = la }, p with { rip = la }, user_at(p with { rip = la }, map_eq(|q: Regs| q with { rip = la }, p, Regs::asUser(p), w.regs.user.switches), w.regs.user.host), w.regs.gpr, w.regs.flags, Refl(), w.regs.kept)), mem = same, clean = clean)) }
 
     theorem fence(cx: Running, { b: Bool }): Follows(cx, b, b, Access::fence(Fence::discardRewritten), |_| Act::pure(())) { |v, p, s, m, w, same, clean, _| (Refl(), (Undefined::some, Good(value = Refl(), regs = w, mem = same, clean = clean))) }
 

@@ -38,10 +38,13 @@ namespace Eventually {
     theorem weaken({ own: Rights }, { P, Q: Views }, { v: View }, first: Eventually(own, P, v), implies: (w: View) → P(w) → Q(w)): Eventually(own, Q, v) { then(own := own, P := P, Q := Q, v := v, first, |w, h| Eventually::now(w, implies(w, h))) }
 
     // One instruction. What follows has to work for every choice of what it leaves undefined.
-    theorem instr({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, bytes: List<Byte>, i: Instr, decodes: Decodes(bytes, i), here: Rights::Holds(own, v.rip, bytes), met: (u: Undefined) → Meets(own, (Act::next(u, i, List::length(bytes))(v)).needs), then: (u: Undefined) → Eventually(own, Q, (Act::next(u, i, List::length(bytes))(v)).view)): Eventually(own, Q, v) {
+    theorem instr_with({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, bytes: List<Byte>, i: Instr, decodes: DecodesWith(own.features, bytes, i), here: Rights::Holds(own, v.rip, bytes), met: (u: Undefined) → Meets(own, (Act::next(u, i, List::length(bytes))(v)).needs), then: (u: Undefined) → Eventually(own, Q, (Act::next(u, i, List::length(bytes))(v)).view)): Eventually(own, Q, v) {
         let n = List::length(bytes);
         Eventually::step(v, View::Restarts(v, i, n), View::Next(v, i, n), Inl(Refl()), |w, again| InstrAt::steps(own, sound, v, i, bytes, decodes, here, met, w, again), |w, k| along(own := own, Q := Q, flip(k.snd), then(k.fst)))
     }
+
+    // One that every processor has.
+    theorem instr({ own: Rights }, sound: Rights::Sound(own), { Q: Views }, v: View, bytes: List<Byte>, i: Instr, decodes: Decodes(bytes, i), here: Rights::Holds(own, v.rip, bytes), met: (u: Undefined) → Meets(own, (Act::next(u, i, List::length(bytes))(v)).needs), then: (u: Undefined) → Eventually(own, Q, (Act::next(u, i, List::length(bytes))(v)).view)): Eventually(own, Q, v) { instr_with(own := own, sound, Q := Q, v, bytes, i, Decodes::with_features(own.features, bytes, i, decodes), here, met, then) }
 
     // Done, or at the head of the loop again with a smaller measure.
     inductive Around(Inv: Nat → Views, Q: Views, k: Nat, w: View) {

@@ -40,7 +40,7 @@ import x86::Thread::Programs::Memcpy;
 
 namespace Wrong {
     // Only the return address may be read.
-    fn own → Rights { Rights::mk(reads = |a| blt(Bits::toNat(a - bv(0x2000, 64)), 8), writes = |_| false, code = |_| None) }
+    fn own → Rights { Rights::mk(reads = |a| blt(Bits::toNat(a - bv(0x2000, 64)), 8), writes = |_| false, code = |_| None, features = Nil) }
 
     fn rest → Kept { Kept(fsBase = bv(0, 64), gsBase = bv(0, 64), vec = Table::const_(bv(0, 512)), mask = Table::const_(bv(0, 64)), x87 = X87::initial, mxcsr = Mxcsr::initial, tiles = Tiles::initial) }
 

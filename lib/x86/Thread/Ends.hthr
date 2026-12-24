@@ -1,5 +1,6 @@
 // Where one instruction may leave a thread: at a view, or at a page fault. This file is ours.
 import std::num;
+import x86::Thread::Features;
 import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -17,11 +18,11 @@ import x86::Thread::View;
 // A set of views.
 fn Views → Sort(1) { View → Sort }
 
-// The registers and the memory are those of a view in `K`, and the registers that control paging are
+// The registers and the memory are those of a view in `K`, and the switches are
 // as they were in `start`.
 record Ends(K: Views, start, r: Regs, m: Bytewise) {
     view: View,
-    paging: Regs::paging(r) == Regs::paging(start),
+    switches: Regs::switches(r) == Regs::switches(start),
     regs: View::Registers(view, r),
     mem: (la: Linear) → m(la) == view.mem(la),
     post: K(view)
