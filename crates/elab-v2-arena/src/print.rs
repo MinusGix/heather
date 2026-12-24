@@ -1263,7 +1263,12 @@ impl<'a> Printer<'a> {
     /// Whether this is a proof from what is in scope that `xs[i]` doesn't find.
     /// It takes the oldest that says it.
     fn is_later(&mut self, proof: E) -> bool {
-        let (Var(i), given) = self.a.head_args(proof) else { return false };
+        let (head, given) = self.a.head_args(proof);
+        // For `A[i, j]` there is one proof for each number.
+        if let (Global(id, _), [_, _, row, column]) = (head, &given[..]) && self.is(id, "std::core::logic", "And::mk") {
+            return self.is_later(*row) || self.is_later(*column)
+        }
+        let Var(i) = head else { return false };
         // What a function in scope gives.
         if !given.is_empty() { return true }
         let Some(own) = self.scope.len().checked_sub(i as usize + 1) else { return true };

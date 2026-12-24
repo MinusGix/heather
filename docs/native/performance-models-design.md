@@ -1,5 +1,7 @@
 # Mechanistic performance models, calibration, and proof-carrying optimization
 
+**This is the design for the previous compiler.** [A model of the processor](processor-model-design.md) takes its place, and says what is built today.
+
 Status: **design draft** (2026-12-13, updated 2026-12-14). Complements
 [`docs/native/performance-modeling-showcase.md`](performance-modeling-showcase.md)
 (Zen 3 field report, late-operand `LEA` case study & live tooling showcase),

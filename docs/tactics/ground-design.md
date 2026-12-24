@@ -43,7 +43,8 @@ the value of usually means that its name isn't listed.
 3. **Learn** (`learn.rs`). Each fact is evaluated, rewritten and taken apart. An
    equation between constructors gives one for each field, or a contradiction. `(a && b)
    == true` gives both halves. A test `beq(a, b) == true` gives `a == b` if its type
-   has a `LawfulEq`. An implication is used once its condition is known.
+   has a `LawfulEq`. An implication is used once its condition is known. The condition can be made of `∧`, `∨`
+   and `¬`: `¬(p ∧ q)` is known if `¬p` or `¬q` is.
 4. **Rewrite** (`rules.rs`). Equations replace their left side everywhere. Listed rules
    are matched up to evaluation.
 5. **Arithmetic** (`numbers.rs`). Claims about numbers go to `omega`, the ones closest
@@ -58,6 +59,9 @@ the value of usually means that its name isn't listed.
 Before all that, it looks at the claims as they are written (`unopened`). If the goal is among them, or
 `omega` can prove it from those about numbers with every call as an unknown, nothing has to be opened. So
 `f(x) < 5` and `5 <= f(x)` contradict each other without a look at `f`.
+
+Then it looks whether the listed facts contradict each other, without the context. That can be large and have nothing to
+do with them. Until then not even its types are opened.
 
 It then tries with the goal and the listed facts only, then with the whole context.
 Many contexts hold a lot that has nothing to do with the goal. For a goal without
