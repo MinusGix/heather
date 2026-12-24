@@ -85,7 +85,9 @@ I tried it with today's reader:
 
 So `raw_vec.hthr` needs two changes. `len` becomes a `u64`. And `room` stays in the type, but isn't stored a second time: it is the size of the block, as `len(xs)` is that of a buffer.
 
-**One real snag: a room that no word holds.** `grow` asks for twice as many places. In the source that is a `ℕ` and always works. In a word it can be too large. Nobody can prove that it isn't, and nobody has to, because no heap has so much. So `take` gets its size as a sum of two words, and if that is too large, it has run out. This has to be so in the reader's theorem too: "it computes `f`, or it asks for more than 2⁶⁴ places".
+**One real snag: a room that no word holds.** `grow` asks for twice as many places. In the source that is a `ℕ` and always works. In a word it can be too large. Nobody can prove that it isn't, and nobody has to, because no heap has so much. So `take` gets its size as a sum of two words, and if that is too large, it has run out.
+
+**For the user this is the same as "it ran out", and so it is one case in the theorem.** That case says: *the program came to a `take` of `n` places, and there weren't `n` places.* Whether `n` is a million or more than 2⁶⁴ makes no difference in it. The reader's theorem speaks of the same point: "it computes `f`, or it comes to a `take` of more places than a word can count". The step then turns both reasons into one.
 
 ## 3. The law
 
@@ -121,7 +123,24 @@ It is a block whose places hold blocks. The type of the step doesn't change, onl
 - *Giving it back* means giving back each inner one first. The block doesn't know which places are written, but its type does: "the first `len`". So **a type with a block of owners has to say how it is given back**, as `drop` in Rust. Without that it is refused.
 - *`&mut xss[i]`* that lives longer than one line is a reference into a block, and there the check of ownership begins.
 
+## Rules for the block
+
+[The proofs about references](../language/ownership-k1-design.md#what-would-have-made-it-small) became large for reasons that one can avoid from the start:
+
+1. **A block has one name for good.** Not "the rest of the first list", which is only right for one routine and until something moves. A call works on the same heap with the same names, and nothing is renamed on the way in or out. *Example:* that a write leaves all other blocks alone is half a line in [`blocks_in_heap.hthr`](../../examples/compiler-sketch/blocks_in_heap.hthr):
+
+   ```heather
+   λ c other => stays(h, s, _, c, trans(_, _, _, now(c), another(other)))
+   ```
+
+   For the trees of the check it is a part of what is true of all memory, and is shown again for each operation and each call.
+2. **What the compiler finds out, it compares, and nobody proves how it was found.** Which blocks are ours at a label is a proposal. A test says whether it fits at each jump, and one theorem says that the test is enough. Such a set has a few blocks, so the comparison is cheap. For the check of references [it isn't](../../issues/ownership-compare-tables.md).
+3. **Values, and no registers that are written again.** A changed block is a new value, as everywhere in the compiler's language.
+4. **Each theorem about whole programs comes with a program** that meets all its conditions: `remember`, two vectors that grow in turn, and the primes.
+
 ## A program that is refused
+
+The law can't see this mistake, since both vectors are fine values. So the compiler has to, and it names both lines: the one that changed the block, and the one that uses the old one.
 
 ```heather
 let old := seen;
