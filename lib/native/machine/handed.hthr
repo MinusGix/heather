@@ -1,0 +1,280 @@
+// A call from a program that may have mixed up its buffers. The caller says of each buffer
+// only that it can be read, and written if the routine changes it. Whether they are separate
+// is tested, and if they are, each one is exactly the bytes that the pointer and the length
+// say.
+// docs/native/compiler-design.md, section 12, explains it.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import std::num::nat::{ sub, div, mod, mul };
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import x86::Thread::Pieces;
+import x86::Thread::View;
+import x86::Thread::Steps::{ Eventually };
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::clear;
+import native::guard;
+import self::laid;
+import self::frame;
+import self::convention;
+import self::facts;
+import self::select;
+import self::shows;
+import self::landed;
+import self::ins;
+import self::does::{ Native::Arg };
+import self::calling;
+import self::callee;
+import self::finished;
+import self::called;
+import self::called_back;
+import self::routine;
+import self::guarded;
+import self::separate;
+
+namespace Native {
+    // ## The bytes of a buffer
+    theorem byte_place(k, b, n: Nat, h: k < n * b): div(k, b) < n { div_lt_of_lt_mul(k, b, n, eq_subst_r(λ(m: Nat) => k < m, mul_comm(n, b), h)) }
+
+    theorem byte_parts(k, b: Nat): b * div(k, b) + mod(k, b) = k { chain(map_eq(λ(m: Nat) => m + mod(k, b), _, _, mul_comm(b, div(k, b))), div_mul_add_mod(k, b)) }
+
+    theorem item_end(b, n, i: Nat, h: i < n): b * i + b <= n * b { eq_subst_r(λ(m: Nat) => m <= n * b, chain(mul_comm(Succ(i), b), chain(mul_succ(b, i), add_comm(b, b * i))), mul_le_mono_r(b, Succ(i), n, h)) }
+
+    theorem some_bytes(w: Width): 0 < bytes_of(w) {
+        match w {
+            w8 => by omega,
+            w16 => by omega,
+            w32 => by omega,
+            w64 => by omega
+        }
+    }
+
+    // An address among the bytes of a buffer is in one of its items.
+    theorem in_item(w: Width, p: Bits(64), n: Nat, a: Linear, h: Range::Has(Range::mk(p, n * bytes_of(w)), a)): Range::Has(element(w, p, div(BitVec::toNat(BitVec::sub(a, p)), bytes_of(w))), a) {
+        let b := bytes_of(w);
+        let k := BitVec::toNat(BitVec::sub(a, p));
+        let start_ := BitVec::add(p, BitVec::ofNat(b * div(k, b)));
+        have there: BitVec::add(start_, BitVec::ofNat(mod(k, b))) = a := chain(Linear::plus_plus(p, b * div(k, b), mod(k, b)), chain(map_eq(λ(m: Nat) => BitVec::add(p, BitVec::ofNat(m)), _, _, byte_parts(k, b)), Linear::reach(p, a)));
+        eq_subst_r(λ(a: Linear) => Range::Has(element(w, p, div(k, b)), a), there, Range::at(start_, b, mod(k, b), mod_lt(k, b, some_bytes(w))))
+    }
+
+    // And every item is among them.
+    theorem item_in(w: Width, p: Bits(64), n, i: Nat, below: i < n): Range::Inside(element(w, p, i), Range::mk(p, n * bytes_of(w))) { Range::part(p, n * bytes_of(w), bytes_of(w) * i, bytes_of(w), item_end(bytes_of(w), n, i, below)) }
+
+    // The size that the caller says is the number of bytes.
+    theorem size_right(words: Nat → Bits(64), s: Span, n: Nat, count: words(s.at_ + 1) = BitVec::ofNat(n), small: bytes_of(s.width) * n < pow(2, 64)): BitVec::toNat(span_size(words, s)) = n * bytes_of(s.width) {
+        let b := bytes_of(s.width);
+        have product: span_size(words, s) = BitVec::ofNat(n * b) := chain(map_eq(λ(x: Bits(64)) => BitVec::mul(x, BitVec::ofNat(b)), _, _, count), flip(BitVec::ofNat_mul(64, n, b)));
+        chain(map_eq(λ(x: Bits(64)) => BitVec::toNat(x), _, _, product), BitVec::toNat_ofNat(64, n * b, eq_subst_r(λ(m: Nat) => m < pow(2, 64), mul_comm(b, n), small)))
+    }
+
+    theorem bytes_inside(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, h: Lies(w, m, r, p, xs)): Range::Inside(Range::mk(p, len(xs) * bytes_of(w)), r) { λ a in_ => h.inside(_, byte_place(_, _, _, in_), a, in_item(w, p, len(xs), a, in_)) }
+
+    theorem lies_exactly(w: Width, m: Bytewise, r: Range, p: Bits(64), xs: List<BitVec(bits(w))>, h: Lies(w, m, r, p, xs)): Lies(w, m, Range::mk(p, len(xs) * bytes_of(w)), p, xs) { Lies::mk(h.small, λ i below => item_in(w, p, len(xs), i, below), h.words) }
+
+    // ## All buffers of a call
+    // The words of the arguments are from number `c` on.
+    fn Handed(words: Nat → Bits(64), c: Nat, s: Mach) → Sort { (i: Nat) → s.at(c + i) = words(i) }
+
+    theorem one_further(a, c, n, m: Nat, e: a = c + n): a + m = c + (n + m) { by omega }
+
+    theorem handed_at({ words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), { a, n: Nat }, e: a = c + n): s.at(a) = words(n) { chain(map_eq(s.at, _, _, e), h(n)) }
+
+    theorem span_exact(at_: Nat → Range, w: Width, a, k, v: Nat, xs: List<BitVec(bits(w))>, { words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), n: Nat, e: a = c + n, g: BufShows(at_, w, Buf::mk(Arg::at_(a), Arg::at_(a + 1), k, v), xs, s)): span_range(words, Span::mk(n, w)) = Range::mk(s.at(a), len(xs) * bytes_of(w)) { cong_args(Range::mk, flip(handed_at(h, e)), size_right(words, Span::mk(n, w), len(xs), chain(flip(handed_at(h, one_further(a, c, n, 1, e))), g.size), g.lies.small)) }
+
+    // The caller has said of an area that has them all what it says of these bytes.
+    theorem spans_inside({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), { words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), us: List<Ty>): (vs: Vals(us)) → (a, n, k: Nat) → a = c + n → ParamsAt(A, us)(vs)(a)(own_areas(us)(k))(s) → (i, m: Nat) → m = k + i → Range::Inside(span_ranges(words, spans(us)(n))(i), A.at_(m)) {
+        match us {
+            Nil => λ _ _ _ _ _ _ _ _ _ x in_ => false_elim(below_zero(_, in_)),
+            Cons(u, us) with (ih) => match u {
+                word(w) => λ vs a n k e g => ih(vs.snd, a + 1, n + 1, k, one_further(a, c, n, 1, e), g.snd),
+                bit => λ vs a n k e g => ih(vs.snd, a + 1, n + 1, k, one_further(a, c, n, 1, e), g.snd),
+                buffer(w) => λ vs a n k e g i m is_ => match i generalizing (is_) {
+                    Zero => eq_subst_l(λ(m: Nat) => Range::Inside(span_range(words, Span::mk(n, w)), A.at_(m)), chain(is_, no_step(k)), eq_subst_l(λ(r: Range) => Range::Inside(r, A.at_(k)), span_exact(A.at_, w, a, k, _, vs.fst, h, n, e, g.fst), bytes_inside(w, s.mem, A.at_(k), s.at(a), vs.fst, g.fst.lies))),
+                    Succ(i) => ih(vs.snd, a + 2, n + 2, Succ(k), one_further(a, c, n, 2, e), g.snd, i, m, by omega)
+                }
+            }
+        }
+    }
+
+    // The arguments are the same when each buffer is exactly those bytes.
+    theorem given_exactly({ own: Rights }, { f: Frame(own) }, { may, may': Nat → Bool }, A: Areas(own, f, may), B: Areas(own, f, may'), { words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), us: List<Ty>): (vs: Vals(us)) → (a, n, k: Nat) → a = c + n → ((i, m: Nat) → m = k + i → B.at_(m) = span_ranges(words, spans(us)(n))(i)) → ParamsAt(A, us)(vs)(a)(own_areas(us)(k))(s) → ParamsAt(B, us)(vs)(a)(own_areas(us)(k))(s) {
+        match us {
+            Nil => λ _ _ _ _ _ _ _ => (),
+            Cons(u, us) with (ih) => match u {
+                word(w) => λ vs a n k e r g => (g.fst, ih(vs.snd, a + 1, n + 1, k, one_further(a, c, n, 1, e), r, g.snd)),
+                bit => λ vs a n k e r g => (g.fst, ih(vs.snd, a + 1, n + 1, k, one_further(a, c, n, 1, e), r, g.snd)),
+                buffer(w) => λ vs a n k e r g => (BufShows::mk(g.fst.size, eq_subst_l(λ(r: Range) => Lies(w, s.mem, r, s.at(a), vs.fst), chain(r(0, k, flip(no_step(k))), span_exact(A.at_, w, a, k, _, vs.fst, h, n, e, g.fst)), lies_exactly(w, s.mem, A.at_(k), s.at(a), vs.fst, g.fst.lies))), ih(vs.snd, a + 2, n + 2, Succ(k), one_further(a, c, n, 2, e), λ i m is_ => r(Succ(i), m, by omega), g.snd))
+            }
+        }
+    }
+
+    // ## What a caller says
+    // The words of the arguments, wherever they are.
+    fn passed({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise) → Nat → Bits(64) { λ i => (entered(f, regs, m)).at(seen_inside(o.slots(g), nth_place((o.conv(g)).args)(i))) }
+
+    // Where the buffers are, by the pointers and the lengths among them.
+    fn handed_ranges({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise) → Nat → Range { span_ranges(passed(f, o, g, regs, m), spans(g.params)(0)) }
+
+    // Which buffers the routine changes. The first one has number 0 here, and 1 in the
+    // compiler, whose 0 is the constants.
+    fn changes(o: Layout, g: Routine) → Nat → Bool { λ i => changing((o.sums(g)).wrote)(Succ(i)) }
+
+    // No buffer that the routine changes has a byte in common with another one.
+    fn HandedSeparate({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise) → Sort { Separate(handed_ranges(f, o, g, regs, m), changes(o, g)) }
+
+    // The thread is at a routine, with these arguments. All buffers can be read, and the
+    // ones that the routine changes can be written. Nothing is said about how they lie. The
+    // routine's constants are counted from `home`.
+    struct HandedOver(own: Rights, f: Frame(own), o: Layout, g: Routine, home, at_: Linear, vs: Vals(g.params), to: Linear, regs: Nat → Bits(64), x: View) {
+        areas: Areas(own, f, λ _ => false),
+        has: HasConstants(own, f, λ _ => false, areas, o, home),
+        writes: (i: Nat) → changing((o.sums(g)).wrote)(i) = true → CanWrite(f, areas.at_(i)),
+        arrived: Arrived(own, f, o.slots(g), λ _ => false, areas, at_, to, regs, x),
+        given: GivenInside(areas, o.slots(g), o.conv(g), g.params, vs, entered(f, regs, x.mem))
+    }
+
+    // The routine returns `r`, and has changed nothing but the bytes of its buffers.
+    struct ComesBack(own: Rights, f: Frame(own), o: Layout, g: Routine, r: Left(g.ways), to: Linear, regs: Nat → Bits(64), x: View) {
+        areas: Areas(own, f, changing((o.sums(g)).wrote)),
+        exact: (i: Nat) → areas.at_(Succ(i)) = handed_ranges(f, o, g, regs, x.mem)(i),
+        comes: Comes(o, g, r, f, areas, to, regs, x)
+    }
+
+    struct Handled(own: Rights, f: Frame(own), o: Layout, g: Routine, r: Left(g.ways), to: Linear, regs: Nat → Bits(64), x: View) {
+        separate: HandedSeparate(f, o, g, regs, x.mem) → ComesBack(own, f, o, g, r, to, regs, x),
+        mixed: (HandedSeparate(f, o, g, regs, x.mem) → Empty) → Eventually(own, Stopped(own, f, x), x)
+    }
+
+    // **A call of `g` at `at_` with these arguments** comes back with `r` if the buffers are
+    // separate, and stops the program if they aren't. The code of `g` itself starts at `home`.
+    fn Handles(own: Rights, o: Layout, below: Nat, home, at_: Linear, g: Routine, vs: Vals(g.params), r: Left(g.ways)) → Sort(1) { (f: Frame(own)) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (to: Linear) → (regs: Nat → Bits(64)) → (x: View) → HandedOver(own, f, o, g, home, at_, vs, to, regs, x) → Handled(own, f, o, g, r, to, regs, x) }
+
+    // **A call of `g` at `at_` with these arguments** stops the program, however the buffers lie.
+    fn Refuses(own: Rights, o: Layout, below: Nat, home, at_: Linear, g: Routine, vs: Vals(g.params)) → Sort(1) { (f: Frame(own)) → f.slots = all_slots(o.slots(g), o.conv(g)) → below <= f.under → (to: Linear) → (regs: Nat → Bits(64)) → (x: View) → HandedOver(own, f, o, g, home, at_, vs, to, regs, x) → Eventually(own, Stopped(own, f, x), x) }
+
+    // ## Separate buffers
+    // The state in which the routine finds its arguments.
+    fn found_words({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise) → Mach { first_words(append((from_inside(o.slots(g), o.conv(g))).kept, (from_inside(o.slots(g), o.conv(g))).args), entered(f, regs, m)) }
+
+    theorem handed_words({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise): Handed(passed(f, o, g, regs, m), Succ(len((o.conv(g)).kept)), found_words(f, o, g, regs, m)) {
+        let u := from_inside(o.slots(g), o.conv(g));
+        λ i => map_eq((entered(f, regs, m)).at, _, _, chain(places_later(u.kept, u.args)(i), nth_inside(o.slots(g), (o.conv(g)).args)(i)))
+    }
+
+    theorem from_one(i: Nat): Succ(i) = 1 + i { by omega }
+
+    theorem handed_inside({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), i: Nat): Range::Inside(handed_ranges(f, o, g, regs, x.mem)(i), h.areas.at_(Succ(i))) { spans_inside(h.areas, handed_words(f, o, g, regs, x.mem), g.params)(vs, Succ(len((o.conv(g)).kept)), 0, 1, flip(no_step(_)), h.given, i, Succ(i), from_one(i)) }
+
+    // The areas that the routine's theorem is about: the constants as they are, and of each
+    // buffer only its own bytes. Nobody can write to the constants, so no buffer that
+    // changes has one of them.
+    fn exact_areas({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), apart: HandedSeparate(f, o, g, regs, x.mem)) → Areas(own, f, changing((o.sums(g)).wrote)) {
+        let A := h.areas;
+        let inside := handed_inside(h);
+        let ranges := handed_ranges(f, o, g, regs, x.mem);
+        let at_ := λ(i: Nat) => match i {
+            Zero => A.at_(0),
+            Succ(i) => ranges(i)
+        };
+        Areas::mk(at_, λ i => match i {
+            Zero => λ j _ on a in_ _ => A.fixed(a, in_, (h.writes(0, on)).fst(a, in_)),
+            Succ(i) => λ j => match j {
+                Zero => λ _ on a in_ bad => A.fixed(a, bad, (h.writes(Succ(i), on)).fst(a, inside(i, a, in_))),
+                Succ(j) => λ no on => apart(i, j, no, on)
+            }
+        }, λ i => match i {
+            Zero => A.reads(0),
+            Succ(i) => read_part(f, _, _, inside(i), A.reads(Succ(i)))
+        }, λ i => match i {
+            Zero => h.writes(0),
+            Succ(i) => λ on => write_part(f, _, _, inside(i), h.writes(Succ(i), on))
+        }, A.constants, A.few, A.full, A.fixed)
+    }
+
+    theorem exact_has({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), apart: HandedSeparate(f, o, g, regs, x.mem)): HasConstants(own, f, changing((o.sums(g)).wrote), exact_areas(h, apart), o, home) { HasConstants::mk(h.has.same_, h.has.home) }
+
+    theorem exact_given({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), apart: HandedSeparate(f, o, g, regs, x.mem)): GivenInside(exact_areas(h, apart), o.slots(g), o.conv(g), g.params, vs, entered(f, regs, x.mem)) { given_exactly(h.areas, exact_areas(h, apart), handed_words(f, o, g, regs, x.mem), g.params)(vs, Succ(len((o.conv(g)).kept)), 0, 1, flip(no_step(_)), λ i m is_ => map_eq((exact_areas(h, apart)).at_, _, _, chain(is_, flip(from_one(i)))), h.given) }
+
+    theorem exact_arrived({ own: Rights }, { f: Frame(own) }, { o: Layout }, { g: Routine }, { home, at_: Linear }, { vs: Vals(g.params) }, { to: Linear }, { regs: Nat → Bits(64) }, { x: View }, h: HandedOver(own, f, o, g, home, at_, vs, to, regs, x), apart: HandedSeparate(f, o, g, regs, x.mem)): Arrived(own, f, o.slots(g), changing((o.sums(g)).wrote), exact_areas(h, apart), at_, to, regs, x) {
+        let a := h.arrived;
+        Arrived::mk(a.at_, a.sp, a.regs, a.kept, a.to_low, a.back, a.stocked)
+    }
+
+    // ## The two kinds of entry
+    // The pairs of buffers that have to be tested.
+    fn mixable(o: Layout, g: Routine) → List<Pair<Span, Span>> { pairs(spans(g.params)(0))(changes(o, g)) }
+
+    theorem found_separate({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise, h: pairs_apart(passed(f, o, g, regs, m), mixable(o, g)) = true): HandedSeparate(f, o, g, regs, m) { pairs_right(passed(f, o, g, regs, m), spans(g.params)(0))(changes(o, g), h) }
+
+    theorem found_mixed({ own: Rights }, f: Frame(own), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise, h: HandedSeparate(f, o, g, regs, m) → Empty): pairs_apart(passed(f, o, g, regs, m), mixable(o, g)) = false {
+        match bool_dec(pairs_apart(passed(f, o, g, regs, m), mixable(o, g))) {
+            Inl(yes) => false_elim(h(found_separate(f, o, g, regs, m, yes))),
+            Inr(no) => no
+        }
+    }
+
+    // Without a pair that could be mixed up, nothing has to be tested.
+    theorem never_mixed({ own: Rights }, f: Frame(own), o: Layout, g: Routine, none: mixable(o, g) = Nil, regs: Nat → Bits(64), m: Bytewise): HandedSeparate(f, o, g, regs, m) { found_separate(f, o, g, regs, m, map_eq(pairs_apart(passed(f, o, g, regs, m)), _, _, none)) }
+
+    theorem handles_plainly(own: Rights, o: Layout, below: Nat, home, base: Linear, g: Routine, none: mixable(o, g) = Nil, vs: Vals(g.params), r: Left(g.ways), h: Serves(own, o, below, home, base, g, vs, r)): Handles(own, o, below, home, base, g, vs, r) { λ f slots enough to regs x call => Handled::mk(λ apart => ComesBack::mk(exact_areas(call, apart), λ i => Refl(), h(f, slots, enough, _, exact_has(call, apart), to, regs, x, exact_arrived(call, apart), exact_given(call, apart))), λ no => false_elim(no(never_mixed(f, o, g, none, regs, x.mem)))) }
+
+    theorem refuses_plainly(own: Rights, o: Layout, below: Nat, home, base: Linear, g: Routine, none: mixable(o, g) = Nil, vs: Vals(g.params), h: Stops(own, o, below, home, base, g, vs)): Refuses(own, o, below, home, base, g, vs) {
+        λ f slots enough to regs x call => {
+            let apart := never_mixed(f, o, g, none, regs, x.mem);
+            h(f, slots, enough, _, exact_has(call, apart), to, regs, x, exact_arrived(call, apart), exact_given(call, apart))
+        }
+    }
+
+    // The guard takes the six words of arguments that come in registers, whatever they mean.
+    fn raw → Routine { Routine::mk(0, words(6), Nil) }
+
+    theorem raw_given({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), o: Layout, g: Routine, regs: Nat → Bits(64), m: Bytewise): GivenInside(A, o.slots(g), o.conv(g), words(6), first_six(passed(f, o, g, regs, m)), entered(f, regs, m)) {
+        let c := Succ(len((o.conv(g)).kept));
+        let h := handed_words(f, o, g, regs, m);
+        (handed_at(h, by omega), (handed_at(h, by omega), (handed_at(h, by omega), (handed_at(h, by omega), (handed_at(h, by omega), (handed_at(h, by omega), ()))))))
+    }
+
+    // What the code of a guard for `g` has to say.
+    fn Tells(own: Rights, o: Layout, g: Routine, p: Layout, name, more: Nat, at_: Linear) → Sort(1) { (words: Nat → Bits(64)) → Serves(own, p, more, at_, at_, guard_of(name, raw), first_six(words), answered(pairs_apart(words, mixable(o, g)))) }
+
+    theorem told({ own: Rights }, { p: Layout }, { more: Nat }, { at_: Linear }, { name: Nat }, { q: Routine }, { ws: Vals(q.params) }, { a, b: Bool }, is_: a = b, h: Serves(own, p, more, at_, at_, guard_of(name, q), ws, answered(a))): Serves(own, p, more, at_, at_, guard_of(name, q), ws, answered(b)) { J(λ(b: Bool)(_: a = b) => Serves(own, p, more, at_, at_, guard_of(name, q), ws, answered(b)), h, is_) }
+
+    theorem handles_tested(own: Rights, o: Layout, below: Nat, home, base: Linear, g: Routine, p: Layout, name, more, far: Nat, h: Guarded(own, o, below, base, g, raw, p, name, more, far), tells: Tells(own, o, g, p, name, more, after_bytes(base, far)), vs: Vals(g.params), r: Left(g.ways), then: Serves(own, o, below, home, after_bytes(base, guard_size), g, vs, r)): Handles(own, o, below, home, base, g, vs, r) {
+        λ f slots enough to regs x call => {
+            let words := passed(f, o, g, regs, x.mem);
+            Handled::mk(λ apart => {
+                let A := exact_areas(call, apart);
+                let arr := exact_arrived(call, apart);
+                have yes: pairs_apart(words, mixable(o, g)) = true := pairs_needed(words, spans(g.params)(0))(changes(o, g), apart);
+                ComesBack::mk(A, λ i => Refl(), after_yes(own, o, below, base, g, raw, p, name, more, far, h, home, f, slots, enough, A, exact_has(call, apart), to, regs, x, arr, vs, exact_given(call, apart), r, then, guard_answers(own, o, below, base, g, raw, p, name, more, far, h, f, slots, enough, A, to, regs, x, arr, first_six(words), raw_given(A, o, g, regs, x.mem), true, told(yes, tells(words)))))
+            }, λ mixed => refused(own, o, g, base, far, h.there, f, slots, regs, x, guard_answers(own, o, below, base, g, raw, p, name, more, far, h, f, slots, enough, call.areas, to, regs, x, call.arrived, first_six(words), raw_given(call.areas, o, g, regs, x.mem), false, told(found_mixed(f, o, g, regs, x.mem, mixed), tells(words)))))
+        }
+    }
+
+    theorem refuses_tested(own: Rights, o: Layout, below: Nat, home, base: Linear, g: Routine, p: Layout, name, more, far: Nat, h: Guarded(own, o, below, base, g, raw, p, name, more, far), tells: Tells(own, o, g, p, name, more, after_bytes(base, far)), vs: Vals(g.params), then: Stops(own, o, below, home, after_bytes(base, guard_size), g, vs)): Refuses(own, o, below, home, base, g, vs) {
+        λ f slots enough to regs x call => {
+            let words := passed(f, o, g, regs, x.mem);
+            let ask := λ(b: Bool)(is_: pairs_apart(words, mixable(o, g)) = b) => guard_answers(own, o, below, base, g, raw, p, name, more, far, h, f, slots, enough, call.areas, to, regs, x, call.arrived, first_six(words), raw_given(call.areas, o, g, regs, x.mem), b, told(is_, tells(words)));
+            match bool_dec(pairs_apart(words, mixable(o, g))) {
+                Inl(yes) => {
+                    let apart := found_separate(f, o, g, regs, x.mem, yes);
+                    stops_after(own, o, below, base, g, raw, p, name, more, far, h, home, f, slots, enough, exact_areas(call, apart), exact_has(call, apart), to, regs, x, exact_arrived(call, apart), vs, exact_given(call, apart), then, ask(true, yes))
+                },
+                Inr(no) => refused(own, o, g, base, far, h.there, f, slots, regs, x, ask(false, no))
+            }
+        }
+    }
+}

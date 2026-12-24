@@ -16,9 +16,9 @@ import native::op;
 import native::code;
 import native::program;
 import native::native;
-import native::machine::select;
 import native::machine::convention;
 import native::machine::ins;
+import native::machine::select;
 import native::machine::routine;
 import native::machine::called_back;
 import native::machine::target;
@@ -27,6 +27,7 @@ import native::machine::program;
 import native::machine::compiled;
 import self::write;
 import self::exported;
+import self::guarded;
 
 namespace Native {
     // ## Why there is no code
@@ -75,18 +76,44 @@ namespace Native {
         }
     }
 
+    // Code for a function, with a guard if there are parts for one.
+    fn whole_code(parts: List<Part>, f: Routine, asking: List<Part>) → Option<CodeFor> {
+        match asking {
+            Nil => plain_code(parts, f),
+            Cons(g, _) => tested_code(parts, f, asking, g.f)
+        }
+    }
+
+    // Why the tests in front of the code have none themselves.
+    fn no_tests(c: Compiled, f: Routine, asking: List<Part>) → List<u8> {
+        let six := b"has to be tested at each call, and only the first six words of arguments can be";
+        if pairs_ok(mixable(c.layout, f)) {
+            match asking {
+                Nil => append(b"that its buffers are separate can't be tested: ", refusal((compile_guard([separate_part(c.layout, f)])).layout.sums, [separate_part(c.layout, f)])),
+                Cons(g, _) => if leb(args_count(g.f), 6) { append(b"its preconditions can't be tested: ", refusal((compile_guard(asking)).layout.sums, asking)) } else { append(b"a precondition ", six) }
+            }
+        } else { append(b"that its buffers are separate ", six) }
+    }
+
     // For a function that can be compiled: a one, the number of changed buffers, which ones
     // (counted from 0; the compiler counts from 1, since its 0 is the program's constants),
     // whether the stack that it needs is always the same, the words of stack for the
-    // functions that it calls, its own words, and the code. Otherwise a zero and the reason.
-    fn outcome(parts: List<Part>, f: Routine) → Nat {
+    // functions that it calls and for the guard, its own words, the bytes in front of its own
+    // code, and all the code. Otherwise a zero and the reason.
+    fn outcome(parts: List<Part>, f: Routine, asking: List<Part>) → Nat {
         let c := compile_native(Target::usual, parts);
         let wrote := (c.layout.sums(f)).wrote;
-        let stack := match stack_below(c, parts, f) {
-            None => Cons(BitVec::ofNat(0), Elf::number_bytes(8)(0)),
-            Some(words) => Cons(BitVec::ofNat(1), Elf::number_bytes(8)(words))
-        };
-        1 * as_number(if c.ok { Cons(BitVec::ofNat(1), Cons(BitVec::ofNat(len(wrote)), append(map(wrote, λ i => BitVec::ofNat(sub(i, 1))), append(stack, append(Elf::number_bytes(8)(c.layout.slots(f)), c.bytes))))) } else { Cons(BitVec::ofNat(0), refusal(c.layout.sums, parts)) })(1)
+        let no := λ(why: List<u8>) => Cons(BitVec::ofNat(0), why);
+        1 * as_number(match whole_code(parts, f, asking) {
+            None => no(if c.ok { no_tests(c, f, asking) } else { refusal(c.layout.sums, parts) }),
+            Some(made) => {
+                let stack := match made.stack {
+                    None => Cons(BitVec::ofNat(0), Elf::number_bytes(8)(0)),
+                    Some(words) => Cons(BitVec::ofNat(1), Elf::number_bytes(8)(words))
+                };
+                Cons(BitVec::ofNat(1), Cons(BitVec::ofNat(len(wrote)), append(map(wrote, λ i => BitVec::ofNat(sub(i, 1))), append(stack, append(Elf::number_bytes(8)(c.layout.slots(f)), append(Elf::number_bytes(8)(made.front), made.bytes))))))
+            }
+        })(1)
     }
 }
 

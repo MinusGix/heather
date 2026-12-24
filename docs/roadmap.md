@@ -245,14 +245,13 @@ the details.
   compile. The compiler is written in Heather and the kernel runs it.
 - The model of the processor is a port of Rattle's (`lib/x86`), much more
   complete than the old one, and compared with recorded runs of real processors.
-- `heather build` writes an object file with a proof, for one function on words
-  and buffers, and C can link it (`lib/native/object`).
-- Not there yet: calls, tables of constants, memory from the
+- `heather build` writes an object file with a proof, for functions on words
+  and buffers, and C can link it (`lib/native/object`). What code can decide about
+  a call from C is tested at its start. `heather run` runs the same code. Nothing
+  goes through C any more.
+- Not there yet: tables of constants, memory from the
   system, the check that callers respect in-place changes, and programs with a
   `main`. The old compiler had all of these.
-- Functions on `Nat`, and `heather run`, still go through C, without a proof. Minus
-  decided on 2026-12-23 that this goes away
-  ([the steps](../issues/no-c-in-the-build.md)).
 - Heather's own front end and checker exist in Heather (`lib/k1`) and agree
   with the Rust ones on five library files. Only the kernel can run them.
 

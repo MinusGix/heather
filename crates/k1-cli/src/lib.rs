@@ -15,7 +15,7 @@ mod watch;
 use args::Args;
 use files::diagnostic;
 use heather_k1::wire;
-use heather_k1_modules::files;
+use heather_k1_modules::{Caches, files};
 use heather_syntax_v2 as syntax;
 use std::{
     env, fs,
@@ -25,29 +25,32 @@ use std::{
     time::Instant,
 };
 
-/// Every command elaborates through the module builder. Without a cache the
-/// checked modules live in a private directory for the length of the run.
+/// Every command elaborates through the module builder. Without a cache or a
+/// project, the checked modules live in a private directory for the length of
+/// the run, except for those of the library.
 struct Workspace {
-    dir: PathBuf,
+    own: PathBuf,
+    library: PathBuf,
     _scratch: Option<build::Scratch>,
 }
 
 impl Workspace {
-    fn new(cache: Option<&Path>) -> Result<Self, String> {
-        let scratch = cache.is_none().then(build::Scratch::new).transpose()?;
-        let dir = cache.or(scratch.as_ref().map(|s| s.0.as_path())).unwrap();
-        Ok(Self {
-            dir: dir.to_owned(),
-            _scratch: scratch,
-        })
+    /// `--cache` keeps everything in one folder.
+    fn new(cache: Option<&Path>, project: Option<PathBuf>) -> Result<Self, String> {
+        if let Some(dir) = cache { return Ok(Self { own: dir.into(), library: dir.into(), _scratch: None }) }
+        let scratch = project.is_none().then(build::Scratch::new).transpose()?;
+        let own = project.unwrap_or_else(|| scratch.as_ref().unwrap().0.clone());
+        Ok(Self { library: library::cache().unwrap_or_else(|| own.clone()), own, _scratch: scratch })
     }
 
+    fn caches(&self) -> Caches<'_> { Caches { own: &self.own, library: &self.library } }
+
     fn build(&self, files: &[files::Source]) -> Result<heather_k1_modules::Build, String> {
-        heather_k1_modules::build_files(&self.dir, files).map_err(|e| e.to_string())
+        heather_k1_modules::build_files(self.caches(), files).map_err(|e| e.to_string())
     }
 
     fn check(&self, files: &[files::Source]) -> Result<heather_k1_modules::Build, String> {
-        heather_k1_modules::check_files(&self.dir, files).map_err(|e| e.to_string())
+        heather_k1_modules::check_files(self.caches(), files).map_err(|e| e.to_string())
     }
 }
 
@@ -107,8 +110,6 @@ const CHECK: (&[&str], &[&str]) = (&["--json", "--deny-axioms", "--timings"],
 fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
     let usage = |message: String| help::hint(command, &message);
     match command {
-        "build" if rest.first() == Some(&"--owned") => build::owned::build(&rest[1..]),
-        "verify-cert" => build::owned::verify(rest),
         "build" => build::run(rest),
         "new" => match Args::parse(rest, &[], &[]).map_err(usage)?.paths[..] {
             [path] => new::new(path),

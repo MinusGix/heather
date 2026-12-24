@@ -19,9 +19,8 @@ page disagree, the page is wrong and needs fixing.
 You don't have to trust the tactics, the solvers, the library or whoever wrote the
 proof, human or AI. They only produce proofs, and the kernel checks every one.
 
-**For a compiled program, you trust much more today.** Ordinary builds go through
-an unproved C generator and your C compiler. See
-[Compiled programs](#compiled-programs).
+**For a compiled program, you trust a little more:** what is written down about the
+processor, the linker and the caller. See [Compiled programs](#compiled-programs).
 
 ## From source to verdict
 
@@ -222,21 +221,9 @@ plan is then a second fast kernel, and in the end one written and proved in Heat
 A proof about a Heather function is about the function. Whether the machine code does
 the same thing depends on how you built it.
 
-| Build | What connects the proof to the machine code |
-| --- | --- |
-| `heather build`, functions on machine words and buffers | A kernel-checked proof about the exact object file. [What it rests on](#object-files). |
-| `heather build`, functions on `Nat` | **Nothing proved**, and the output says so. You trust Heather's C generator, your C compiler and the linker. |
-| `heather build --owned` | A kernel-checked proof about the exact bytes, for 16 built-in functions only. |
-
-The `--owned` proofs still rest on these:
-
-- The meaning of each instruction, which was written by hand and needs review
-  against Intel's manual. Nothing proves it matches real chips.
-- The Rust code that chooses the theorem and matches it to the object file.
-- What the caller promises, such as valid pointers and memory that doesn't overlap.
-
-Its [README](../crates/k1-owned/README.md#what-still-needs-trust) has the full list.
-It needs GCC 14.2.0, and refuses output it doesn't recognise.
+`heather build` and `heather run` have one compiler, which is written and proved in Heather. It makes code for functions
+on machine words, `Bool` and lists of words, and refuses all others. No C compiler takes part.
+[What the proof rests on](#object-files) is below.
 
 The previous toolchain had a proved optimizing compiler. It's archived under the tag
 `legacy-final-2026-12` and doesn't run on K1. The
@@ -248,7 +235,7 @@ meanings with [Rattle's model of the processor](native/rattle-x86-port.md).
 `heather build` runs a compiler that is written and proved in Heather, and the kernel checks each file that it
 writes. The theorem (`Elf::Exported` in [`lib/native/object`](../lib/native/object/exported.hthr)) says: whoever
 links and loads this file, and calls the address of the name with the arguments in place, gets what the Heather
-function returns. It uses no axioms. It rests on what the [next section](#proofs-about-machine-code-in-libx86thread) says about the
+function returns, or the program stops because something that is tested at the entry doesn't hold. It uses no axioms. It rests on what the [next section](#proofs-about-machine-code-in-libx86thread) says about the
 processor and the system, and on these:
 
 - **The linker and the loader follow the format** (`Elf::Linked`). Our description of it is
@@ -256,8 +243,10 @@ processor and the system, and on these:
   addresses, where the program may run it and read it (for its tables of constants), and a symbol's address is where its section starts plus the symbol's value.
   Nothing is assumed about a file that `Elf::read` refuses. That these assumptions *can* hold for every file that we
   write is proved (`can_be_linked`). That your linker meets them is not. Four of them were tried.
-- **The caller follows the C convention of Linux**, leaves enough room on the stack (the header says how much, except for functions that call themselves), and meets the function's preconditions, which C can't check:
-  buffers that are as long as it says, a buffer that is changed and overlaps no other, and what the header lists.
+- **The caller follows the C convention of Linux**, leaves enough room on the stack (the header says how much, except for functions that call themselves), and passes
+  buffers that are as long as it says. The buffers can be read, and written if the function changes them, and don't contain the function's own part of the stack or its code.
+- **What the header lists as assumed holds.** Preconditions that code can decide are tested at each call, and so is that a buffer that changes has
+  no byte in common with another one. The theorem covers these tests. [Who makes sure of a precondition](native/compiler-design.md#who-makes-sure-of-a-precondition) has an example of each kind.
 - **The header fits the code.** It is written by Rust code that nobody proved, and tested with C programs.
 - **The command says what it did.** Rust code states the theorem and writes the bytes that it names. With
   `--proof` you can read the theorem, check it again, and compare its bytes with the file.
