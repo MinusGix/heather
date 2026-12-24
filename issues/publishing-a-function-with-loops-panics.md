@@ -1,6 +1,6 @@
 ---
 title: The elaborator panics: "unpublished batch: InvalidBlock", for two loops and a proof by omega after them
-status: open
+status: closed
 labels: [elaborator,crash,loops]
 area: language
 milestone: [none]
@@ -49,3 +49,7 @@ It came up with `matmul_32` of `bench/programs` on `Rows<32, 32, u32>`, a matrix
 ## Done when
 
 The program checks, and an error while a batch is published is reported and not a panic.
+
+## Log
+
+- 2026-12-24: The program checks. Fixed in affc4d56e.

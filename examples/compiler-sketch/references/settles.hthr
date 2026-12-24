@@ -16,6 +16,8 @@ import self::rules_right;
 import self::table;
 import self::table_right;
 import self::calls_right;
+import self::behind;
+import self::behind_right;
 import self::check;
 import self::named_right;
 import self::flow_right;
@@ -215,6 +217,28 @@ namespace Places {
                 Nil => W,
                 Cons(e, xs) with (ih) => on_either(is_nothing(e.says.back), Within(P), within_same(ih, e.who, dim_row(dim(t, xs), e.who), |_, _, _, _, _, a| within_put(ih, _, _, a), |_| ih), ih)
             }
+        }
+
+        theorem within_blinds({ P: Source → Sort }, { t: Rows() }, W: Within(P, t), xs: List<Near>): Within(P, blind_each(t, xs)) {
+            match xs {
+                Nil => W,
+                Cons(e, xs) with (ih) => on_either(is_apart(e.says.back), Within(P), ih, within_same(ih, e.who, blind(blind_each(t, xs), e.who), |_, _, _, _, _, a| on_either(_, Within(P), within_put(ih, _, _, a), ih), |_| ih))
+            }
+        }
+
+        theorem within_ahead({ P: Source → Sort }, { t: Known }, W: Within(P, t.rows), k: Nat, rs: List<Nat>): Within(P, (ahead(k, t, rs)).rows) {
+            let go: (js: List<Nat>) → Within(P, blind_all(t.rows, js)) = |js| match js {
+                Nil => W,
+                Cons(_, _) with (ih) => within_blinds(ih, _)
+            };
+            let all: (js: List<Nat>) → Within(P, match js {
+                Nil => t.rows,
+                Cons(j, js) => blind_all(t.rows, reaching(k, t.rows, Succ(k))(Cons(j, js)))
+            }) = |js| match js {
+                Nil => W,
+                Cons(_, _) => go(_)
+            };
+            all(_)
         }
 
         theorem within_dims({ P: Source → Sort }, { v: Rows() }, W: Within(P, v), k: Nat, t: Rows(), c: Call, steady: Nat → Bool, m: Nat): Within(P, dim_all(k, t, c, steady, v)(m)) {
@@ -1187,22 +1211,23 @@ namespace Places {
 
         theorem fair_lend(j: Nat, way, w: Way): All_fair(no_lend(j, way, w)) {
             match way {
-                along => (),
                 read => match w {
                     along => (),
+                    behind => (),
                     _ => ()
                 },
                 write => match w {
                     write => (),
                     _ => ()
-                }
+                },
+                _ => ()
             }
         }
 
         theorem fair_op(k: Nat, ways: Nat → Way, p: Known, o: Op): All_fair(no_op(k, ways, p, o)) {
             fair_first(_, _, fair_each(is_ended(k, p), fair_ended(k, p), needs(o)), match o {
-                lend(_, j, way) => fair_first(_, _, fair_or(_, Why::closed(j), ()), fair_first(_, _, fair_lend(j, way, ways(j)), fair_or(_, Why::holds_mut(Name::root(j)), ()))),
-                same(_, r, _) => fair_first(_, _, fair_or(_, Why::constant(Name::reg(r)), ()), fair_or(_, Why::holds_mut(Name::reg(r)), ())),
+                lend(_, j, way) => fair_first(_, _, fair_or(_, Why::closed(j), ()), fair_lend(j, way, ways(j))),
+                same(_, r, _) => fair_or(_, Why::constant(Name::reg(r)), ()),
                 store_word(r, _) => fair_or(_, Why::constant(Name::reg(r)), ()),
                 store_ref(r, x) => fair_first(_, _, fair_or(_, Why::constant(Name::reg(r)), ()), fair_first(_, _, fair_or(_, Why::ended(x), ()), fair_or(_, Why::stale(r), ()))),
                 _ => ()
@@ -1378,8 +1403,14 @@ namespace Places {
             match c {
                 skip => |_, _, _, _, W| (W, |_| ()),
                 only(_) => |_, _, _, _, W| (W, |_| ()),
-                op(o) => |P, own, t, _, W| unless_calm(P, _, _, fair_op(k, ways, t, o), |h| within_op(W, k, _, lends_owner(P, k, own, ways, t, o, now(t), unused(k, t), h))),
-                call(c) => |P, _, t, _, W| unless_calm(P, _, _, fair_call(k, firm, ways, t, G(c.routine), c), |_| within_call(W, k, _, _, _, _)),
+                op(o) => |P, own, t, _, W| {
+                    let t = ahead(k, t, written(o));
+                    unless_calm(P, _, _, fair_op(k, ways, t, o), |h| within_op(within_ahead(W, k, written(o)), k, _, lends_owner(P, k, own, ways, t, o, now(t), unused(k, t), h)))
+                },
+                call(c) => |P, _, t, _, W| {
+                    let rs = loose_lent(G(c.routine), c);
+                    unless_calm(P, _, _, fair_call(k, firm, ways, ahead(k, t, rs), G(c.routine), c), |_| within_call(within_ahead(W, k, rs), k, _, _, _, _))
+                },
                 seq(a, _) with (first, then) => |P, own, t, F, W| then_calm(W, _, _, flow_fine(G, ends, k, firm, ways, a)(t, F), then(P, own), first(P, own, t, F, W)),
                 branch(_, _, _) with (yes, no) => |P, own, t, F, W| ways_calm(W, _, _, yes(P, own, t, F, W), no(P, own, t, F, W)),
                 block(_) with (body) => |P, own, t, F, W| closed_calm(W, _, body(P, own, t, F, W)),

@@ -1,0 +1,23 @@
+// What a loop `for i in n` over a machine word leaves behind.
+import std::word;
+import std::num;
+import std::core::loop;
+import std::data::bitvec::loop;
+
+theorem round_number(i, n: u64, low: i < n): (i + 1).toNat() = Succ(i.toNat()) { by omega }
+
+theorem round_low(i, n: u64, low: i < n): (i + 1).toNat() <= n.toNat() { by omega }
+
+theorem round_first(n: u64): (0: u64).toNat() <= n.toNat() { by omega }
+
+theorem round_last(i, n: Nat, stop: ¬(i < n), low: i <= n): n = i { by omega }
+
+// `for i in n` with a word `n`: what holds after each round, for the number of rounds.
+theorem Loop::words_rule<S>({ n: u64 }, { body: (i: u64) → S → i < n → S }, l: Loop<Pair<u64, S>, S>, same: l = Loop::count_by(BitVec::op_count(n := 64), n, body), Holds: Nat → S → Sort, keeps: ∀ i: u64, ∀ s: S, ∀ low: i < n, Holds(i.toNat(), s) → Holds(Succ(i.toNat()), body(i, s, low)), s: S, start: Holds(0, s)): Holds(n.toNat(), Loop::run(l, (0, s))) {
+    Loop::repeat_rule(l, same,
+        λ p => p.fst.toNat() <= n.toNat() ∧ Holds(p.fst.toNat(), p.snd),
+        Holds(n.toNat()),
+        λ p low inv => ⟨round_low(p.fst, n, low), eq_subst_l(λ(k: Nat) => Holds(k, body(p.fst, p.snd, low)), round_number(p.fst, n, low), keeps(p.fst, p.snd, low, inv.right))⟩,
+        λ p stop inv => eq_subst_l(λ(k: Nat) => Holds(k, p.snd), round_last(_, _, stop, inv.left), inv.right),
+        (0, s), ⟨round_first(n), start⟩)
+}

@@ -45,6 +45,7 @@ import native::outside;
 import self::given;
 import self::convention;
 import self::frame;
+import self::row;
 import self::shows;
 import self::landed;
 import self::across;
@@ -233,14 +234,15 @@ namespace Native {
                     let v := Linux::behind(w, Linux::Service::write, a, u);
                     let g := set_numbers(x.gpr, Sink::file(k), 1) with { rax = a.word, rcx = u.rcx, r11 = u.r11 };
                     have regs_: v.gpr = g := map_eq(λ(h: Gprs) => h with { rax = a.word, rcx = u.rcx, r11 = u.r11 }, _, _, at_call.gpr);
-                    let t' := entered(f, reg_words(g), Memory::mk(x.mem, o'));
+                    let words_ := with_row(reg_words(g), v);
+                    let t' := entered(f, words_, Memory::mk(x.mem, o'));
                     have own_: 0 < f.slots := eq_subst_l(λ(n: Nat) => 0 < n, slots, le_of_leb(1, 1, Refl()));
                     have at_: v.rip = BitVec::add(past_lines(la, number_lines(Sink::file(k), 1)), BitVec::ofNat(2)) := map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(2)), _, _, at_call.rip);
                     have sp: v.gpr.rsp = slot_at(f, 0) := chain(map_eq(λ(g: Gprs) => g.rsp, _, _, regs_), flip(arr.sp));
                     have back: Bytewise::word(v.mem, 64, 8, slot_at(f, 0)) = to := eq_subst_l(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, 0)) = to, at_call.mem, arr.back);
                     Walk::on_its_own(o', v, _, ret_runs(f, 0, own_, to, arr.to_low, v, _, at_, code.ret, sp, back), λ z came => {
                         have mem: z.mem = x.mem := chain(came.mem, at_call.mem);
-                        have home': Home(own, f, 0, t', to, z) := Home::mk(came.rip, chain(came.sp, chain(map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8)), _, _, sp), next_slot(f, 0))), λ l below => chain(map_eq(λ(xs: List<Bits(64)>) => nth(xs, l), _, _, chain(came.regs, map_eq(all_regs, _, _, regs_))), chain(reg_words_right(g, l, below), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(way_true(_, _, _, leb_true(Succ(l), 15, below)))))), λ j below => chain(map_eq(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, j)), _, _, mem), flip(entered_slot(f, reg_words(g), Memory::mk(x.mem, o'), j))), λ a _ => map_eq(λ(m: Bytewise) => m(a), _, _, mem), chain(came.kept, chain(at_call.kept, arr.kept)));
+                        have home': Home(own, f, 0, t', to, z) := Home::mk(came.rip, chain(came.sp, chain(map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8)), _, _, sp), next_slot(f, 0))), λ l below => chain(map_eq(λ(xs: List<Bits(64)>) => nth(xs, l), _, _, chain(came.regs, map_eq(all_regs, _, _, regs_))), chain(reg_words_right(g, l, below), map_eq(λ(x: Bits(64)) => Some(x), _, _, flip(chain(way_true(_, _, _, leb_true(Succ(l), 15, below)), below_row(reg_words(g), v, l, below)))))), λ j below => chain(map_eq(λ(m: Bytewise) => Bytewise::word(m, 64, 8, slot_at(f, j)), _, _, mem), flip(entered_slot(f, words_, Memory::mk(x.mem, o'), j, below))), λ a _ => map_eq(λ(m: Bytewise) => m(a), _, _, mem), chain(came.kept, chain(at_call.kept, arr.kept)), row_seen(row_same(row_there(reg_words(g), v), λ p big => entered_wide(f, words_, Memory::mk(x.mem, o'), p, big)), came.vec));
                         Walk::there(o', z, ⟨t', (Refl(), ⟨0, Came::mk(home', λ i => i, AsTold::mk(Nil, Refl(), means_first(few_of(Given::params(Given::write(k))), le_of_leb(_, _, Refl()))), (map_eq(λ(x: Thing) => ((Thing::ask(x, r)).fst).word, _, _, given.fst.snd), ((Refl(), chain(asked_thing(k, o, r), map_eq(λ(x: Thing) => (Thing::ask(x, r)).snd, _, _, given.fst.snd))), ())), λ no => impossible_ft(no), λ j below => for_each(11, λ j => t'.at(seen_inside(0, nth_place((Given::convention(Given::write(k))).kept)(j))) = s.at(seen_inside(0, nth_place((Given::convention(Given::write(k))).kept)(j))), (reg(2, le_of_leb(_, _, Refl())), (reg(3, le_of_leb(_, _, Refl())), (reg(5, le_of_leb(_, _, Refl())), (reg(6, le_of_leb(_, _, Refl())), (reg(7, le_of_leb(_, _, Refl())), (reg(9, le_of_leb(_, _, Refl())), (reg(10, le_of_leb(_, _, Refl())), (reg(11, le_of_leb(_, _, Refl())), (reg(12, le_of_leb(_, _, Refl())), (reg(13, le_of_leb(_, _, Refl())), (reg(14, le_of_leb(_, _, Refl())), ()))))))))))), j, below), OnlyMay::mk(λ a _ => Refl(), other_things(k, o, r)))⟩)⟩)
                     })
                 })

@@ -3,3 +3,5 @@
 export import self::nat;
 export import self::int;
 export import self::rat;
+// `by ring` computes with it.
+import std::tactic::arith::ring;

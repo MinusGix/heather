@@ -7,62 +7,80 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ## Holds up work
 
-### 170. A library function for copying bytes
+### 190 and 191. How to say how much work a program does
 
-Programs copy bytes with a loop today:
+This is about computational complexity: "binary search asks at most `log₂ n + 1` questions". [One example, from beginning to end](library/cost-design.md#one-example-from-beginning-to-end) goes through it in nine steps. In short:
 
-```heather
-for i in n { out[i] := from[i]; }          // one byte in each round
-out.copy_from(from, n);                    // the proposal: a function of the library
-```
-
-The processor has an instruction that copies a whole piece of memory, `rep movsb`. It is 7 to 55 times as fast as our loop, depending on the size ([measured](../bench/what-would-help.md)). The function would become this instruction.
-A program also gets easier to prove: the loop in [copy_bytes.hthr](../bench/programs/copy_bytes/copy_bytes.hthr) needs a proof of 20 lines, and the function brings its theorem along. That the instruction
-copies is [proved from its bytes](../lib/x86/Thread/Programs/RepMovs.hthr) already.
-
-The compiler should also find such loops by itself, and that is [an issue of its own](../issues/optimizer-loop-that-copies.md). It comes second, because a loop that looks a little different would lose the speed.
-
-- (a) The function now, and loops later. *Recommended.*
-- (b) Only loops.
-
-Waits: `copy_bytes`, and 163 has to come first.
-
-### 163. The direction flag
-
-`rep movsb` can copy upwards or downwards. A switch in the processor says which, the direction flag. If it stood the wrong way, `copy` would write to the memory *before* its target.
-
-Every C compiler on Linux follows one rule here: the flag says "upwards" at each call and at each return. Our theorems about functions don't mention it yet. So a compiled function can't know how the flag stands when it is called.
-
-- (a) The rule goes into what every function is promised and has to keep, next to the rules for the stack and for the registers that a function gives back. No compiled code gets longer. *Recommended.*
-- (b) `copy` sets the flag itself with one more instruction, `cld`. Then nothing is promised.
-
-Waits: 170. It touches the statement about every program in `lib/x86`, so it is a change of its own.
-
-### 190 to 193. How to say how much work a program does
-
-This is about computational complexity: "merge sort needs at most `n * ⌈log₂ n⌉` comparisons". One can't just write `cost(f) <= …`, because two functions that return the same are *equal* in Heather, also if one of them does twice the work:
+- A function in Heather is what it returns. A search that asks everything twice returns the same, so it is *equal* to a good one, and there can be no `cost(search)`.
+- So the search doesn't compare by itself. It asks somebody who is handed in, and that one can count:
 
 ```heather
-fn once(x: ℕ, slow: ℕ → ℕ) → ℕ { let y = slow(x); y + y }
-fn twice(x: ℕ, slow: ℕ → ℕ) → ℕ { slow(x) + slow(x) }        // once = twice, so cost(once) = cost(twice)
+let mut before = Counting { does: Plain { does: less }, calls: 0 };
+let place = search(&mut before, [2, 3, 5, 7, 11, 13, 17, 19], 11);      // 4
+before.calls                                                            // 3, and the theorem says at most 4
 ```
 
-So the function gets the comparison from outside, and may change it. A program passes an ordinary one. A proof passes one that counts:
-
-```heather
-let mut counting = Counting { does: less, calls: 0 };
-let sorted = merge_sort(&mut counting, xs);
-// the theorem: counting.calls <= len(xs) * len(xs).log2_up()
-```
-
-It is built and proved for [merge sort](../lib/std/cost/merge_sort.hthr), binary search and the list that grows. The [design](library/cost-design.md) compares it with four other ways.
-
-- **190.** Is this the way for the rest of the library? *Recommended: yes.*
-- **191.** Does everybody else get a plain `sort(xs)` that passes an ordinary comparison? *Recommended: yes,* for the few functions where the number of calls matters.
-- **192.** To prove something about a function that calls itself, one follows each way through its body. That rule is written by hand today, 30 lines for `merge`. Should Heather make it? *Recommended: yes.* It helps every proof about such a function, not only those about cost.
-- **193.** Is `⌈log₂ n⌉` written like that, or `n.log2_up()` as now? *Recommended:* as now, until `⌊x⌋` and `⌈x⌉` exist for the real numbers.
+- **190.** Is this the way for the rest of the library? The example has the other three ways next to it. *Recommended: yes.*
+- **191.** Then `sort` needs a comparison at each call, `merge_sort(&mut before, xs)`. Does everybody else get a plain `sort(xs)`, which hands in an ordinary one? *Recommended: yes.*
 
 Waits: more programs with a cost, such as hash tables and Dijkstra's algorithm.
+
+### 400 and 404. How library code is written
+
+You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts and your answers to 401 to 407, and [this file](library/matrices/5-after.hthr) shows most of it.
+
+#### 404. No values for places outside a matrix
+
+You said: a matrix should ask for proofs that a place is inside, and no junk values. Today an entry is a function of *all* numbers, and says 0 outside:
+
+```heather
+struct Matrix<K, m, n> { entry: ℕ → ℕ → K }                              // today
+fn of(rows) { Matrix { entry: λ i j => rows.get(i).unwrap_or([]).get(j).unwrap_or(0) } }
+
+struct Matrix<K, m, n> { entry: ∀ i < m, ∀ j < n, K }                    // as you want it
+fn of(rows) { Matrix { entry: λ i j => rows[i][j] } }
+```
+
+`A[7, 9]` is refused in both, when it isn't inside. The difference is in definitions and in what a goal can show.
+
+The second form was tried on 24 December and lost, for three reasons. Two are weaknesses of our tools:
+
+1. **Sums.** `∑ k < n, A[i, k] * B[k, j]` needs `k < n` inside of the sum, and the library's sum gives its terms no proof. The trial had a second kind of sum. There should be one kind, and it gives the proof.
+2. **Two proofs of `k < n` are two different things to the checker,** so `A[i, k]` with one isn't `A[i, k]` with the other, and `rw` finds nothing. The kernel has a way out that the trial didn't use: a proposition in bars, `∥k < n∥`, says *that* it holds, and all proofs of it are the same.
+3. **`m + n` rows where `n + m` are expected** needs a step that changes the proofs. That is `↑A` (question 235).
+
+A new trial does the same proofs with one kind of sum and with the bars. It is a guess that this is enough. *Recommended:* if `mul_assoc`, `solve` and the determinant don't get longer, the library changes. Nothing waits for you here, except if you see it differently.
+
+For lists where nobody can know that an item is there, it is `rows.get(i).unwrap_or([])`.
+
+#### 400. Where a type says its size
+
+You decided `Matrix<K, m, n>`: first what is in it, then the sizes, all in `<…>`. Three other types have a size, and each writes it in its own way:
+
+```heather
+Buffer<A>(n)       Buffer<A, n>       // a list with room for at most `n` items
+Lanes(4, u32)      Lanes<u32, 4>      // four numbers side by side, which the processor adds at once
+Vector<A>(n)       Vector<A, n>       // a list of exactly `n` items
+// today           (a)
+```
+
+- (a) All like `Matrix`. Round brackets are then for a type that only has a number, `BitVec(8)`, and for one that says something, `Distance(g, s, a, d)`: "the way from `s` to `a` in `g` has length `d`". *Recommended,* and it goes on like this.
+- (b) Only `Matrix` and its vectors.
+
+#### 408. May `a = b` stand for `b = a`?
+
+You thought about it on 24 December. `h.symm` turns an equation around. With this, one leaves it out:
+
+```heather
+theorem t(h: a = b): b = a { h.symm }      // today
+theorem t(h: a = b): b = a { h }           // proposed
+```
+
+- (a) The elaborator does it ([the issue](../issues/equality-orientation-ergonomics.md)), and writes `h.symm` into the proof. It tries this only where a whole equation is expected, both types are known, and the straight way fails. The kernel doesn't change. `omega`, `linarith` and `ground` take both directions already, and in `rw(h)` the direction keeps its meaning. *Recommended,* after a count of how many of the 1,600 lines in `lib/std` with `flip`, `sym` or `symm` get shorter.
+- (b) The kernel treats both as the same. No: this is trusted code, and the proofs `h` and `h.symm` are different things there.
+- (c) No. One sees each turn.
+
+What it doesn't do: an equation inside of something, as in `∀ x, f(x) = g(x)` or `p ∧ a = b`, still has to be turned by hand.
 
 ### Needs some thought, and holds up little
 
@@ -89,7 +107,7 @@ Waits: nothing before the compiler's part of the memory work.
 - (a) Refuse a trait on a reference if one of its methods writes. *Recommended for the start.*
 - (b) Every generic function carries along what may be changed.
 
-You said that this needs thought. Nothing will be built that depends on it. [The question in the design](language/ownership-k1-design.md#questions).
+You said that this needs thought. Nothing will be built that depends on it. [The question in the design](language/ownership-k1-design.md#12-the-order-of-work-and-the-questions).
 
 #### 67. What does a program without an end mean?
 
@@ -179,8 +197,8 @@ A program can run out of memory, and Heather says so in its theorems. [The desig
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
-| **120** | When does a hash table shrink? `HashMap` has room for 3, 6, 12, 24, … entries, and today it moves back as soon as the smaller table is enough. Then the same entries always give the same table, whatever was done before. The price: adding and removing one entry again and again, just at a border, moves all of them each time | As it is. A program that can't afford a move takes `Table`, which has a fixed size | |
-| **121** | A server has a fixed room of 1 MiB, and its hash table asks for 80 KiB. Is the room one piece of memory, or a number of pages? In one piece there can be holes: 20 pages are free, and no 20 in a row | A number of pages. For a large block, Linux moves free pages to addresses side by side, so there are no holes | Step 7 of the memory design |
+| **120** | When does a hash table shrink? `HashMap` has room for 3, 6, 12, 24, … entries, and today it moves back as soon as the smaller table is enough. Then the same entries always give the same table, whatever was done before. The price: adding and removing one entry again and again, just at a border, moves all of them each time | As it is. A program that can't afford a move takes `Table`, which has a fixed size. When the memory is nearly full, `remove` can be refused, since moving needs room too | |
+| **121** | A server has a fixed room of 1 MiB, and its hash table asks for 80 KiB. Is the room one piece of memory, or a number of pages? In one piece there can be holes: 20 pages are free, and no 20 in a row | A number of pages. For a large block, Linux moves free pages to addresses side by side, so there are no holes. The heap is [written this way](../lib/std/memory/README.md#the-heap) for now, and it can be undone | Step 7 of the memory design |
 
 ### Mathematics
 

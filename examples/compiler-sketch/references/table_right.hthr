@@ -1616,7 +1616,7 @@ namespace Places {
             let f = facts(k, t);
             let js = homes(k, near_of(row_at(t, up(k, r))));
             let v = use_one(k, t, up(k, r), Use::read);
-            let a_ = kind_all(t, js);
+            let a_ = seen_as(kind_in(row_at(t, up(k, r))), kind_all(t, js));
             let U = used_right(k, t, up(k, r), Use::read, G, h);
             let u = every(k, |j| Bool::or(not_in(f, r, j), f.use_(Name::root(j))));
             let row = |y: Name| meet_all(k, |j| on_side(not_in(f, r, j), Know::apart, f.know(Name::root(j), y)));
