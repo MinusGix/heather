@@ -32,8 +32,8 @@ fn set(out: &mut Vec<u8>, register: u8, value: u64) {
     out.extend(value.to_le_bytes())
 }
 
-/// The file. `memory` begins with room for the registers.
-fn program(code: &[u8], passed: &[u64], memory: &[u8]) -> Vec<u8> {
+/// The file. The call goes to `start` in the code, and `memory` begins with room for the registers.
+fn program(code: &[u8], start: usize, passed: &[u64], memory: &[u8]) -> Vec<u8> {
     let mut text = Vec::new();
     for (&register, &value) in PASSED.iter().zip(passed) { set(&mut text, register, value) }
     text.push(0xe8); // call, past what follows
@@ -48,7 +48,7 @@ fn program(code: &[u8], passed: &[u64], memory: &[u8]) -> Vec<u8> {
     text.extend([0x0f, 0x05]);
     for (register, value) in [(RAX, 60), (RDI, 0)] { set(&mut text, register, value) }
     text.extend([0x0f, 0x05]);
-    let distance = (text.len() - call - 4) as u32;
+    let distance = (text.len() + start - call - 4) as u32;
     text[call..call + 4].copy_from_slice(&distance.to_le_bytes());
     text.extend(code);
 
@@ -68,9 +68,9 @@ fn program(code: &[u8], passed: &[u64], memory: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Call the code. There is no answer if a precondition didn't hold, since that ends the
+/// Call the code at `start`. There is no answer if a precondition didn't hold, since that ends the
 /// program with an illegal instruction.
-pub fn call(code: &[u8], arguments: &[Argument]) -> Result<Option<Answer>, String> {
+pub fn call(code: &[u8], start: usize, arguments: &[Argument]) -> Result<Option<Answer>, String> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err("the code is for Linux on x86-64, and this is another system".into())
     }
@@ -91,7 +91,7 @@ pub fn call(code: &[u8], arguments: &[Argument]) -> Result<Option<Answer>, Strin
     let path = dir.0.join("program");
     let failed = |e| format!("cannot start {}: {e}", path.display());
     let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o700).open(&path).map_err(failed)?;
-    file.write_all(&program(code, &passed, &memory)).map_err(failed)?;
+    file.write_all(&program(code, start, &passed, &memory)).map_err(failed)?;
     drop(file);
     let out = Command::new(&path).stdin(Stdio::null()).output().map_err(failed)?;
     if out.status.signal() == Some(ILLEGAL) { return Ok(None) }
