@@ -1,7 +1,7 @@
 # add_big: a carry from one word to the next
 
-2026-12-24 02:13 UTC, commit c6a199d86  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 04:33 UTC, commit 0d0b992e7  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The compiler needs the buffer and the carry from one loop, and makes two. The reader's branch has repaired this, and then C can't take the three words that come back. The second form has a store right after a loop.
@@ -10,16 +10,16 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 1,024 | 3.82 (3.93) | 3.65 (3.80) | 3.20 (3.35) |
-| 65,536 | 3.55 (3.93) | 3.57 (3.74) | 3.12 (3.27) |
-| 1,048,576 | 3.54 (4.06) | 3.59 (3.66) | 3.32 (3.55) |
+| 1,024 | 4.00 (4.01) | 4.01 (4.01) | 3.52 (3.52) |
+| 65,536 | 3.92 (3.92) | 3.92 (3.92) | 3.43 (3.43) |
+| 1,048,576 | 4.16 (4.36) | 4.13 (4.69) | 3.59 (3.60) |
 | instructions | 12.02 | 12.02 | 5.05 |
 | bytes of code | 67 | 67 | 91 |
 
 The compiler refuses `add_big`:
 
 ```
-it needs a buffer as it was before it changed, in a loop or after a call
+its result takes 3 words, and C can receive two
 ```
 
 The compiler refuses `add_big_to`:

@@ -1,20 +1,20 @@
 # crc32: a table of constants, and a load that waits for another
 
-2026-12-24 02:13 UTC, commit c6a199d86  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 04:33 UTC, commit 0d0b992e7  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-As fast as gcc, since each byte waits for the load before it. The table comes from the caller, because the compiler refuses a table of constants.
+As fast as gcc, since each byte waits for the load before it. The table comes from the caller, because the compiler refuses a table of constants. **This was written for older machine code.**
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 7.08 (7.68) | 7.10 (7.44) | 7.12 (7.53) | 7.12 (7.46) |
-| 524,288 | 7.19 (7.62) | 7.45 (7.72) | 7.08 (8.20) | 7.20 (7.57) |
-| 16,777,216 | 7.72 (8.05) | 7.58 (8.11) | 7.65 (8.21) | 7.49 (8.22) |
-| instructions | 14.03 | 9.03 | 9.03 | 6.55 |
-| bytes of code | 73 | 51 | 51 | 132 |
+| 16,384 | 6.86 (6.86) | 7.85 (7.85) | 7.85 (7.85) | 7.68 (7.86) |
+| 524,288 | 6.85 (6.94) | 7.94 (7.94) | 7.94 (7.94) | 7.95 (7.97) |
+| 16,777,216 | 6.87 (7.00) | 8.02 (8.03) | 8.01 (8.01) | 7.92 (8.22) |
+| instructions | 11.06 | 9.03 | 9.03 | 6.55 |
+| bytes of code | 107 | 51 | 51 | 132 |
 
 The compiler refuses `crc32`:
 
@@ -93,29 +93,36 @@ In front of each instruction is how often it runs for one byte. A dot stands for
 
 ```
 Heather                                     gcc -O2
-       ·  mov rax,0x0                              ·  test rsi,rsi
-       ·  movabs rsi,0xffffffff                    ·  je L2
-L1:                                                ·  add rsi,rdi
-    1.00  cmp rax,rcx                              ·  mov eax,0xffffffff
-    1.00  jae L2                                   ·  nop DWORD PTR [rax]
-    1.00  mov r8,rax                        L1:
-    1.00  add r8,0x1                            1.00  mov edx,eax
-    1.00  movzx eax,BYTE PTR [rdx+rax*1]        1.00  xor al,BYTE PTR [rdi]
-    1.00  mov r9,rsi                            1.00  add rdi,0x1
-    1.00  shr r9d,0x8                           1.00  movzx eax,al
-    1.00  xor esi,eax                           1.00  shr edx,0x8
-    1.00  movzx eax,sil                         1.00  xor edx,DWORD PTR [rax*4+0x4e3d40]
-    1.00  mov eax,DWORD PTR [rdi+rax*4]         1.00  mov eax,edx
-    1.00  xor r9d,eax                           1.00  cmp rsi,rdi
-    1.00  mov rax,r8                            1.00  jne L1
-    1.00  mov rsi,r9                               ·  not eax
-    1.00  jmp L1                                   ·  ret
-L2:                                                   nop
-       ·  mov rax,rsi                       L2:
-       ·  not eax                                     xor eax,eax
-       ·  ret                                         ret
-          nop DWORD PTR [rax+0x0]                     cs nop WORD PTR [rax+rax*1+0x0]
-                                                      nop DWORD PTR [rax]
+       ·  call 402192 <crc32_lent+0x52>            ·  test rsi,rsi
+       ·  cmp eax,0x0                              ·  je L2
+       ·  jne L1                                   ·  add rsi,rdi
+          ud2                                      ·  mov eax,0xffffffff
+L1:                                                ·  nop DWORD PTR [rax]
+       ·  mov rax,0x0                       L1:
+       ·  movabs rsi,0xffffffff                 1.00  mov edx,eax
+L2:                                             1.00  xor al,BYTE PTR [rdi]
+    1.00  cmp rax,rcx                           1.00  add rdi,0x1
+    1.00  jae L3                                1.00  movzx eax,al
+    1.00  movzx r8d,BYTE PTR [rdx+rax*1]        1.00  shr edx,0x8
+    1.00  mov r9,rsi                            1.00  xor edx,DWORD PTR [rax*4+0x4e3d40]
+    1.00  xor r9d,r8d                           1.00  mov eax,edx
+    1.00  movzx r8d,r9b                         1.00  cmp rsi,rdi
+    1.00  mov r8d,DWORD PTR [rdi+r8*4]          1.00  jne L1
+    1.00  add rax,0x1                              ·  not eax
+    1.00  shr esi,0x8                              ·  ret
+    1.00  xor esi,r8d                                 nop
+    1.00  jmp L2                            L2:
+L3:                                                   xor eax,eax
+       ·  not esi                                     ret
+       ·  mov rax,rsi                                 cs nop WORD PTR [rax+rax*1+0x0]
+       ·  ret                                         nop DWORD PTR [rax]
+       ·  mov rax,0xff
+       ·  mov r10,0x0
+       ·  cmp rax,rsi
+       ·  setb r10b
+       ·  mov rax,r10
+       ·  ret
+          nop DWORD PTR [rax+rax*1+0x0]
 ```
 
-`code` in bench/programs.toml is `7965c463abeca065` for this machine code.
+`code` in bench/programs.toml is `e9e47a640209fdb2` for this machine code.

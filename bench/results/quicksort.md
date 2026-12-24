@@ -1,7 +1,7 @@
 # quicksort: recursion, and a partition
 
-2026-12-24 02:13 UTC, commit c6a199d86  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 04:33 UTC, commit 0d0b992e7  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The loop of `partition` gives back the buffer and a place, and the compiler makes two loops. Recursion itself is fine.
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 4,096 | 136.77 (145.70) | 144.78 (152.50) | 132.19 (153.03) |
-| 131,072 | 222.39 (236.82) | 202.44 (213.53) | 191.79 (254.35) |
-| 1,048,576 | 275.39 (314.45) | 254.22 (284.52) | 232.83 (250.24) |
+| 4,096 | 148.97 (150.35) | 148.87 (149.98) | 137.66 (138.24) |
+| 131,072 | 220.93 (222.42) | 213.33 (215.28) | 199.50 (201.72) |
+| 1,048,576 | 260.17 (261.61) | 250.29 (252.75) | 235.49 (237.23) |
 | instructions | 89.41 | 90.86 | 94.60 |
 | bytes of code | 10 | 134 | 5 |
 

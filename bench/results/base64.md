@@ -1,7 +1,7 @@
 # base64: bytes cut into pieces, and four stores in a round
 
-2026-12-24 02:13 UTC, commit c6a199d86  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 04:33 UTC, commit 0d0b992e7  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The table of letters is refused. The second form borrows the letters, and there the test `i.toNat() + 2 < len(xs)` is a sum that can't be read.
@@ -10,9 +10,9 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 4,096 | 1.79 (1.92) | 1.80 (2.46) | 1.28 (1.32) |
-| 131,072 | 1.87 (1.93) | 1.76 (3.39) | 1.27 (1.32) |
-| 4,194,304 | 1.98 (2.16) | 1.89 (3.60) | 1.52 (1.66) |
+| 4,096 | 1.97 (1.98) | 1.97 (1.97) | 1.31 (1.31) |
+| 131,072 | 1.94 (1.96) | 1.91 (1.96) | 1.31 (1.31) |
+| 4,194,304 | 2.07 (2.60) | 2.07 (2.58) | 1.39 (1.91) |
 | instructions | 12.35 | 12.35 | 9.04 |
 | bytes of code | 161 | 161 | 178 |
 
