@@ -279,7 +279,12 @@ namespace Native {
             plan: List<Nat> → Plan
         }
 
-        fn noted_set(k: Nat, xs: List<Nat>, rest: Notes) → Notes { Notes::mk(Places::merge(Places::all_of(xs))(Places::below(k, rest.live)), rest.jumps, rest.size + 1, rest.tests, |after| Plan::step(rest.plan(after))) }
+        // What only `known` uses is never written.
+        fn noted_set(k: Nat, xs: List<Nat>, rest: Notes) → Notes {
+            let used = Places::has(k, rest.live);
+            let live = Places::below(k, rest.live);
+            Notes::mk(one_of(used, Places::merge(Places::all_of(xs))(live), live), rest.jumps, one_of(used, rest.size + 1, rest.size), rest.tests, |after| Plan::step(rest.plan(after)))
+        }
 
         // For a test `a && b`, the side for `false` is written twice if it is small: a jump, or little
         // more. For `a || b` it is the other side.

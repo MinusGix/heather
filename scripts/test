@@ -99,9 +99,10 @@ if [[ $scope == full || $scope == checks ]]; then
   done > "$together"
   check=(scripts/capped "$CARGO_TARGET_DIR/release/heather" check --deny-axioms --cache "$CARGO_TARGET_DIR/k1-cache")
   library_log=$(mktemp)
+  profile="$CARGO_TARGET_DIR/library-profile.json"
   # C0 still uses unqualified imports relative to its own directory.
   "${check[@]}" --root lib/c0 lib/c0/entry.hthr
-  MEMORY_GIB=16 CPU_SECONDS=1500 "${check[@]}" --timings --root lib \
+  MEMORY_GIB=16 CPU_SECONDS=1500 "${check[@]}" --timings --profile "$profile" --root lib \
     lib/std lib/native lib/k1/entry.hthr lib/x86/entry.hthr "$together" > "$library_log" 2>&1 &
   library=$!
   if [[ $scope == full ]]; then
@@ -121,8 +122,12 @@ if [[ $scope == full || $scope == checks ]]; then
   if (( library_status != 0 )); then exit "$library_status"; fi
   # Imports are loaded on demand. If that misses something, the module is
   # checked again with all of them, and an editor shows an error that isn't there.
-  if grep 'start over with all imports' "$library_log"; then
-    echo "These modules are correct, but loading on demand missed something that they need."
+  # Only the profile has all of these: --timings leaves out what takes no time.
+  # The cache goes, or the next run would find such a module there and say nothing.
+  if again=$(grep -o '"start over with all imports","[^"]*"' "$profile"); then
+    echo "These modules are correct, but loading on demand missed something that they need:"
+    cut -d'"' -f4 <<< "$again" | sort
+    rm -rf "$CARGO_TARGET_DIR/k1-cache"
     exit 1
   fi
   step=

@@ -605,8 +605,28 @@ scaled:
 [`missing.hthr`](../../lib/native/optimize/missing.hthr) goes through the finished code once more with the same graph. At each value it asks which rules fit but for a condition that is neither known nor known to be false, and at each
 loop which operations stay in it since they may not be allowed before it. It is a function on code like the rest, so [an example](../../lib/native/examples/missing.hthr) can state what it says. Normal builds don't pay for it.
 
-What it doesn't have yet: the names of a loop's values (they are `v5`), the place in the source, and the name of the rule. And today the fact has to come from a test in the program. That a *proof* in the source counts
-too is [question 301](#19-open-questions).
+What it doesn't have yet: the names of a loop's values (they are `v5`), the place in the source, and the name of the rule.
+
+**What the source proves counts too.** The operation `known(b)` takes a bit. Its condition is that the bit is `true`, and on the machine it is nothing. In a program, `proved(h)` writes it:
+
+```rust
+fn low_byte(x: u64, h: x < 256) → u64 { if Native::proved(h) { x & 255 } else { 0 } }
+```
+
+Nothing is left of this but `x`: the test is `true`, and after it the graph knows `x < 256`, as in the arm of a test. `h` can be a proof of anything that can be decided on words, bits and lengths.
+[proved.hthr](../../lib/native/examples/proved.hthr) has two more uses:
+
+- `i < j` is proved, so a write at `i` leaves what was read at `j`, and it isn't loaded again.
+- A divisor is proved not to be 0. So the division moves out of the loop, where it wouldn't be allowed otherwise.
+
+*What came out more general:* every operation of the old program has a condition, and the program meets it. So the walk learns from all of them, with one theorem: after `xs[i]` it is known that `i` is below the length, and
+after `x / y` that `y` isn't 0. `known` is the operation that has only a condition. For another kind of knowledge than ranges, this is one more function of its `Derivation`, `needs`.
+
+*How facts stay.* A `known` is written before the graph learns it, since its test is only `true` from then on. The thin pass keeps it until the last round, and leaves it out of the final code, together with what only it uses.
+The planner doesn't count it either.
+
+*For the reader:* the source above has to name the fact. What is wanted is that every hypothesis counts. For each `h: P` that is in scope and can be read as a test, the reader would add
+`set(Op::known, b, …)` and not use the result. The optimizer is ready for that, since a fact that nobody uses costs no code.
 
 ### Why an e-graph
 
@@ -931,8 +951,9 @@ done:   mov  rax, rcx
 
 *Proved here:* wherever the code is loaded in the lower half of the addresses, each jump lands on the line that its label names.
 
-**5. Bytes.** Each line is tested to be one of the encodings that Rattle's encoder gives, and the encoder's theorem says that every
-processor with 64-bit mode reads it back as the same instruction.
+**5. Bytes.** The bytes of each line are what Rattle's encoder gives, and the encoder's theorem says that every
+processor with 64-bit mode reads them back as the same instruction. Only jumps, calls and the addresses of constants are written by hand, because their length may not depend on the distance.
+These are tested to be one of the encodings that the encoder allows.
 
 The bytes have run: `sum`, `memchr`, `memcmp` and `memcpy` were each called 200,000 times from C on random input, with the
 results compared to C and all kept registers compared. There was no difference. (One thing is left out above: the
@@ -1059,7 +1080,7 @@ what a store changes, has to say something new. So **each buffer that comes to a
 - *Recursion* starts from nothing: a routine that nobody has looked at counts as one that never returns. Each round adds the ways to return that it finds, until nothing changes.
 
 *What is proved.* While the program runs, each number means one of the caller's buffers, and which one is a function that the proof carries and the compiler never sees. The lists only have to allow it (`names_fit`), and
-that is what each jump is tested for. If two numbers aren't in each other's lists, they mean different buffers, so a store to one leaves the other. `renamed.hthr` has the theorems.
+that holds at every jump ([`agrees`](#every-test-that-can-still-say-no)). If two numbers aren't in each other's lists, they mean different buffers, so a store to one leaves the other. `renamed.hthr` has the theorems.
 
 *What is lost.* The lists speak about each buffer, and not about which way was taken. After `let zs := if b { xs } else { ys }`, a store to `zs` makes `xs` old also where a second test of `b` would show that it can't be `xs`.
 
@@ -1152,14 +1173,33 @@ The aim is that a program is refused only for something that its author can see.
 | code and frames below 2 GiB, and fewer than 2³² ways to return | the author | stays, as a condition on sizes |
 | every routine that is called is given to `compile` | the author | stays |
 | the plan for the registers passes, `assign` | nobody | done: `needs_no_plan`, below |
-| the moves into a label's words are in order, `sorted_out` | nobody should | a theorem about `send`, by recursion on the types |
-| what goes to a label fits what is known there: which buffers it may be, and which have changed (`names_fit`) | nobody should | a theorem that `see`, which collects this, and `select_code` find the same, by recursion on the code |
-| the summaries of the routines have settled, `settle` | nobody should | each round adds to a list or is the last, and there are only as many entries as buffers |
-| each routine agrees with its summary | nobody should | follows from the two before |
-| the convention names places that may be used, `of_regs` and `has_places` | nobody should | one check of the convention itself |
-| each line has an encoding for the target, `well_encoded` | nobody should | the encoder's theorem for each form of instruction that we emit |
+| the moves into a label's words are in order, `sorted_out` | nobody | done: `sent_sorted` |
+| what goes to a label fits what is known there: which buffers it may be, and which have changed (`names_fit`) | nobody | done: `agrees`, below |
+| the summaries of the routines have settled, `settle`, and each routine agrees with its own | nobody | done: `always_fits` |
+| the convention names places that may be used, `of_regs` and `has_places` | nobody | done for C's convention: `has_code`. Another convention is tested once |
+| a store goes to a buffer that the callers were told of, `may_through` | nobody should | `see` reports what changes on the ways out of a routine. A store on a way that never ends isn't on one. So `see` has to say, too, what changes at all |
+| the encoder knows each instruction, and takes the bytes of our jumps for right, `well_encoded` | nobody should | for each form of instruction that we emit, a theorem that the encoder has bytes for it. That the bytes are right is proved (`encoded_routine`), except for jumps |
 
-Apart from the old buffers and the table of constants, none of these refuses any of the examples. But that is experience, and not a theorem.
+Apart from the old buffers and the table of constants, none of these refuses any of the examples.
+
+**The translation agrees with the look ahead.** `see` runs before `select_code` and says which buffers go to each label, and which have changed on the way. The translation relies on that at every jump. It used to
+test it there. Now `agrees` proves it for all code:
+
+```heather
+theorem agrees(sums, few, may, all, c: Code(outs, ts)): (n, k, names, ds, now, ways) → …
+    → (select_code(sums, few, may, all, c)(n, k, names, ds, now, ways)).ok = true
+    → All_welcome(outs, ways, see(sums, c)(ds, names, k))
+    → Agreed(k, select_code(sums, few, may, all, c)(n, k, names, ds, now, ways), see(sums, c)(ds, names, k))
+```
+
+In words: if each label has room for what `see` said goes there, then what the translation sends there fits, and it changes nothing on the way that `see` didn't say. It is proved by recursion on the code, and
+the numbers of the buffers, their versions and the labels outside can be anything. A `Picked` has two bits for this. `ok` is for what an author can see, and it is worked out. `fits` is for the agreement. Nobody works it
+out when a program is compiled.
+
+*A loop* needs what is true in every round, so `look_around` looks again until nothing new comes out. That a certain number of looks is enough would be a proof about counting. It isn't needed: if the looks run out,
+each buffer may be any of them. That is less than could be known, and it is right for every loop. `settle` does the same for the summaries of routines that call each other. Neither has happened.
+
+`has_code` puts the pieces together. For C's convention there are four things that can keep a routine from having code: its own code (`ok`), more than eight words of results, in it or in what it calls, and a frame of 2 GiB.
 
 **A plan can never fail**, because none is needed. `in_slots` makes code without any choice: each word has a slot of its own, an instruction takes its operands to the registers 0
 to 3, computes there, and puts the result back.
@@ -1357,6 +1397,8 @@ bytes that we emit.
   - The kernel doesn't interrupt the same instruction forever. A `rep movsb` may stop halfway as often as it likes, but
     has to finish at some point.
   - Processors keep running.
+- *Of a system call* (`Heeds` in [`Conversation`](../../lib/x86/Thread/Conversation.hthr)), for programs that make some: if the thread is back
+  from one, it shows a view that is an answer to it. It may never be back.
 
 **How this fits a real Linux process:**
 
@@ -1382,6 +1424,7 @@ bytes that we emit.
 | say that ranges don't overlap, and read memory after a write | `Range::Apart`, `Bytewise::word_written`, `write_elsewhere` ([`Ranges`](../../lib/x86/Thread/Ranges.hthr)) |
 | use a proof about some memory inside more memory | `Eventually::inside`. What wasn't given for writing stays as it was ([`Inside`](../../lib/x86/Thread/Inside.hthr)) |
 | get to the full machine | `Eventually::on_machine` ([`Machine`](../../lib/x86/Thread/Programs/Machine.hthr)) |
+| say what a program asks the kernel for, also one without an end | `Talks` ([`Talks`](../../lib/x86/Thread/Talks.hthr)). `calls_of_a_run` takes it to the full machine ([`Conversation`](../../lib/x86/Thread/Conversation.hthr), and [an example](../../lib/x86/Thread/Programs/Hello.hthr)) |
 | know what an instruction can change | `Touches` ([`Touches`](../../lib/x86/Thread/Touches.hthr)) |
 
 **Instructions.** One function, [`Act`](../../lib/x86/Thread/Act.hthr), says what each instruction does to a view, using the model's own
@@ -1439,9 +1482,9 @@ it later, and the programs above don't notice.
 
 **Built** up to the bytes of one routine: `compile` (§10) returns them, and `ok = true` is checked by the kernel with `Refl()`, in
 [examples/machine.hthr](../../lib/native/examples/machine.hthr). That is stage 1 below, and it is cheap: evaluating `compile` for one of the four functions there takes
-between 2.0 and 5.3 million kernel steps, about a tenth of a second. The cost grows with the length of the code, at about 40,000 steps for a byte. Two
-thirds of it is encoding, where each instruction is encoded once for its bytes and again for the test. `encodePortablyDecodes` can replace the test. As one theorem may take 10 million steps, `Refl()` does for
-about 250 bytes: `lower_bound` (451 bytes, 19 million steps, half a second) is past that until its loop is there once. So there is no need for a test of a stage in place of running it.
+between 2.0 and 5.3 million kernel steps, about a tenth of a second. The cost grows with the length of the code, at about 40,000 steps for a byte. More
+than half of it is encoding, about 100,000 steps for each different instruction, and the kernel encodes each only once. As one theorem may take 10 million steps, `Refl()` does for
+about 250 bytes: `lower_bound` (451 bytes, 18 million steps, half a second) is past that until its loop is there once. So there is no need for a test of a stage in place of running it.
 
 ### The object file
 
@@ -1551,10 +1594,10 @@ arguments. Then the theorem says only that some number is enough. The header has
 | | code | steps |
 | --- | --- | --- |
 | `sum` | 92 bytes | 3.7 million |
-| `memchr` | 124 | 4.4 |
-| `memcmp` | 158 | 5.4 |
-| `lower_bound` | 451 | 19 |
-| `memcpy` | 47 | 2.0 |
+| `memchr` | 124 | 4.1 |
+| `memcmp` | 158 | 5.0 |
+| `lower_bound` | 451 | 18 |
+| `memcpy` | 47 | 2.1 |
 | the test that two buffers are separate | 160 | 6.8 |
 | the test of `n <= len(to)` and `n <= len(from)` | 31 | 1.2 |
 | the file with all five and their tests | 1,806 | 1.5 |
@@ -1637,7 +1680,7 @@ For Minus. Each works in the recommended way today.
 
 **Agreed:** automatic as in Rust, with room for your own proofs, and the checker itself proved. References can be returned and stored. The details
 are proposed: [Ownership for the new compiler](../language/ownership-k1-design.md) has the design, the programs that decide it, a proved prototype
-([`references.hthr`](../../examples/compiler-sketch/references.hthr)), and the steps. It corrects one thing below: there is no fact `Unique(xs)`. A reference is a place, several names may mean
+([`references`](../../examples/compiler-sketch/references/rules.hthr)), and the steps. It corrects one thing below: there is no fact `Unique(xs)`. A reference is a place, several names may mean
 the same one, and only `Apart` is a proposition.
 
 [A worked example](../language/outside-world-design.md#6-how-the-compiler-changes-things-in-place) follows one program through this step, and
@@ -1819,9 +1862,9 @@ Mine first where I have a preference.
 
 300. **Do we add an operation for the high half of a product?** `x / 10` on `u32` is a multiplication and a shift today, and on `u64` it stays a `div`, which takes several times as long: the product needs 128 bits. *Recommended:* yes,
     `Op::high_product(w64)`. The proofs in [reciprocal.hthr](../../lib/native/optimize/reciprocal.hthr) hold for any width, and `mul` gives that half anyway. It needs one case in the machine stage.
-301. **How does a fact that is proved in the source reach the optimizer?** With `fn low(x: u64, h: x < 256) → u64 { x & 255 }`, the reader drops `h`, and the `& 255` stays. *Recommended:* an operation `known(b)` that takes a bit and gives
-    nothing. Its condition is that the bit is `true`, which `h` proves, and on the machine it is nothing. The optimizer learns `b` there as after a test. The proofs that places are apart, from the
-    [operations on places](place-operations.md), could come in the same way. It touches the reader and the operations.
+301. **How does a fact that is proved in the source reach the optimizer?** *Built as recommended,* on the side of the operations and the optimizer: `known(b)`, whose condition is that `b` is `true`, and which is no code ([section 9](#finding-facts)).
+    A program says `if proved(h) { x & 255 } else { 0 }`. *Still open, for the reader:* that hypotheses count by themselves, as in `fn low(x: u64, h: x < 256) → u64 { x & 255 }`. *Recommended:* the reader adds a `known` for each hypothesis in
+    scope that it can read as a test. The proofs that places are apart, from the [operations on places](place-operations.md), can come in the same way.
 302. **Is every `rule theorem` in an imported file used?** Today yes, so importing a library can change what a function compiles to, and never what it returns. *Recommended:* keep that. The other way is a list in `heather.toml`, which people would forget.
 303. **Who moves the test of a loop to its end?** `memcpy` has two jumps in each round and gcc's has one. *Recommended:* the machine stage, when it puts blocks in order: it is about where code stands and not about what is computed.
 304. **How large may code get for speed?** A loop is split or written out up to 48 operations in all. *Recommended:* leave such numbers in the [planner](../../lib/native/optimize/planner.hthr) until the model of the processor is

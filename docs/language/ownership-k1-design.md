@@ -5,7 +5,7 @@ references and data couldn't hold them. Minus rejected that as half a method, an
 
 Minus has answered the questions (§12), but hasn't read this closely yet. The operations that it adds to the compiler's language are on [a page of their own](../native/place-operations.md).
 
-What is called *proved* is in [`references.hthr`](../../examples/compiler-sketch/references.hthr), without axioms, for a small language with references, loops and calls. What programs mean is in
+What is called *proved* is in the folder [`references`](../../examples/compiler-sketch/references) (start with `rules.hthr`), without axioms, for a small language with references, loops and calls. What programs mean is in
 [`meaning.hthr`](../../examples/compiler-sketch/meaning.hthr), and ranges are in [`places.hthr`](../../examples/compiler-sketch/places.hthr). Nothing is built in the elaborator, so error messages and new words are proposals.
 
 ## 1. In short
@@ -84,7 +84,7 @@ This stays easy to do. The rule is a layer of its own on top of the check for ad
 
 ## 3. The programs that decide it
 
-Each one shows what you write, what it means, what the check knows, and what the machine does. The names in brackets are the tests in `references.hthr`.
+Each one shows what you write, what it means, what the check knows, and what the machine does. The names in brackets are the tests in [`programs.hthr`](../../examples/compiler-sketch/references/programs.hthr).
 The prototype has lists of nodes and cells. It has no ranges, no `&T` and no types with several shapes, so some programs are marked **not in the prototype**.
 
 ### An iterator that gives out `&mut`
@@ -572,7 +572,7 @@ So the goal of step 2, 100 names in a second, is reached with some room. One mor
 - *Storing into an owner* goes through the names that have to do with the owner, and those that have to do with what is stored.
 - *`far`, your own proofs that places are apart.* For 100 places in one array the list itself has 5,000 entries. A real program should say `i ≠ j` once for a range (step 6).
 
-**What is proved** about the short table, in `references.hthr`, namespace `Short`:
+**What is proved** about the short table, [`table.hthr`](../../examples/compiler-sketch/references/table.hthr):
 
 - `short_right`: after every operation, storing a reference included, it says no more than the rules of §5. So what is proved for the rules about places and memory holds for it.
 - `call_world`: the same behind a call, down to the machine.

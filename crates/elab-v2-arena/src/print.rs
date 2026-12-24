@@ -161,7 +161,7 @@ impl Elab<'_, '_> {
         let ctx = &self.ctx[..];
         ctx[..depth].iter().enumerate().map(|(i, &(name, _))| match name.map(|n| (n, self.ast[n])) {
             // An unnamed bound is reached through the type it is on.
-            Some((_, "$bound")) if let App(_, x) = self.a.get(ctx[i].1) && let Var(of) = self.a.get(x)
+            Some((_, "$bound")) if let (_, args) = self.a.head_args(ctx[i].1) && let Some(&x) = args.first() && let Var(of) = self.a.get(x)
                 && let Some((Some(n), _)) = ctx[..i].iter().rev().nth(of as usize) => format!("{BOUND}{}", self.ast[*n]),
             None => match self.starts.iter().rev().find(|s| s.0 == i) {
                 Some(&(_, n)) => self.ast[n].to_owned(),
@@ -384,7 +384,14 @@ impl<'a> Printer<'a> {
     fn global(&mut self, id: u32) -> String {
         let text = match self.name(id) {
             Some(name) => self.m.spelling(id, &name, !name.contains("::") && self.scope.iter().any(|x| **x == *name)),
-            None => format!("#{id}"),
+            // Where a class has the sign `*`, a product is written `mul(a, b)`.
+            None => match self.m.arith_op(id) {
+                Some(op) => {
+                    let name = match op { "+" => "add", "*" => "mul", "<=" => "Le", _ => "Lt" };
+                    self.m.library("std::num::nat", name).map_or_else(|| format!("std::num::nat::{name}"), |id| self.m.spelling(id, name, self.scope.iter().any(|x| **x == *name)))
+                }
+                None => format!("#{id}"),
+            },
         };
         self.write(text)
     }
@@ -1090,8 +1097,8 @@ impl<'a> Printer<'a> {
             let at = f.params.len() + f.indices;
             let base = *args.get(at)?;
             // An instance without a name is found again from the arguments.
-            if let Global(instance, _) = self.a.head_of(base) && self.name(instance).is_some_and(|n| n.starts_with('$')) { return None }
-            let base = self.receiver(base, &f.projections[field]);
+            let unnamed = if let Global(instance, _) = self.a.head_of(base) { self.name(instance).is_some_and(|n| n.starts_with('$')) } else { false };
+            let base = if unnamed { self.term(*args.first().filter(|_| f.class)?, ATOM, false) } else { self.receiver(base, &f.projections[field]) };
             let text = format!("{base}.{}", f.projections[field]);
             let hidden = f.hidden.iter().find(|h| h.0 == field).map_or(&[][..], |h| &h.1);
             let rest: Vec<_> = args[at + 1..].iter().enumerate().filter(|(i, _)| !hidden.get(*i).is_some_and(|&h| h)).map(|(_, &x)| (x, true)).collect();

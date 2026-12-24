@@ -86,6 +86,23 @@ namespace Native {
     // One for each buffer that goes there.
     fn Homes → Sort { List<Maybe> }
 
+    fn numbers_below(k: Nat) → List<Nat> {
+        match k {
+            Zero => Nil,
+            Succ(k) with (rest) => Cons(k, rest)
+        }
+    }
+
+    fn any_from(k, n: Nat) → Nat → Homes() {
+        match n {
+            Zero => λ _ => Nil,
+            Succ(_) with (rest) => λ j => Cons(Maybe::mk(numbers_below(k), numbers_below(j)), rest(Succ(j)))
+        }
+    }
+
+    // Of `n` buffers nothing is known: each may be any older one, and any before it here.
+    fn any_homes(k, n: Nat) → Homes() { any_from(k, n)(0) }
+
     fn nth_maybe(a: Homes()) → Nat → Maybe {
         match a {
             Nil => λ _ => Maybe::mk(Nil, Nil),

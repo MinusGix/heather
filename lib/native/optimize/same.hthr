@@ -334,6 +334,10 @@ namespace Native {
                 size(v) => match b {
                     size(w) => same_one(Op::size, widths(v, w)),
                     _ => None
+                },
+                known => match b {
+                    known => Some(Refl()),
+                    _ => None
                 }
             }
         }
@@ -358,7 +362,8 @@ namespace Native {
                 bit_of_word(w) => 640 + width_number(w),
                 load(w) => 650 + width_number(w),
                 store(w) => 660 + width_number(w),
-                size(w) => 670 + width_number(w)
+                size(w) => 670 + width_number(w),
+                known => 611
             }
         }
     }

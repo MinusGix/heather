@@ -70,6 +70,8 @@ pub struct Ast<'s> {
     pub selections: Vec<(DeclId, Vec<Name>)>,
     /// The names of the equations in `match h: x`, by the `match`, in order.
     pub equations: Vec<(ExprId, Name)>,
+    /// The `match`es that were written as `let (a, b) := v;`, in order.
+    pub parts: Vec<ExprId>,
     /// Sparse syntax annotations for forms without a dedicated core variant.
     pub syntax: Vec<Surface>,
     pub stmts: Vec<Node<Stmt>>,
@@ -84,6 +86,9 @@ impl Ast<'_> {
     pub fn equation(&self, id: ExprId) -> Option<Name> {
         self.equations.binary_search_by_key(&id.0, |e| e.0.0).ok().map(|i| self.equations[i].1)
     }
+
+    /// Whether this `match` was written as `let (a, b) := v;`.
+    pub fn takes_apart(&self, id: ExprId) -> bool { self.parts.binary_search_by_key(&id.0, |x| x.0).is_ok() }
 
     /// Whether another declaration beside this constructor's type has the same
     /// name. Such a constructor is published as `Type::name` alone, and one

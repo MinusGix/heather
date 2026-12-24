@@ -1,0 +1,87 @@
+// Finding the first place that passes a test, `n` places at a time.
+import std::core::loop;
+import std::number::division;
+import std::word;
+import self::core;
+
+// The first place from `i` on that passes, or `m`.
+fn first_from(m: Nat, test: (i: Nat) → i < m → Bool, i: Nat) → Nat {
+    let mut i = i;
+    while i < m && ! test(i, by omega) {
+        i := i + 1;
+    }
+    i
+}
+
+record First(m: Nat, test: (i: Nat) → i < m → Bool, lo, i: Nat) {
+    from: lo <= i,
+    within: i <= m,
+    before: ∀ k: Nat, ∀ h: k < m, lo <= k → k < i → test(k, h) = false,
+    here: ∀ h: i < m, test(i, h) = true
+}
+
+namespace First(m: Nat, test: (i: Nat) → i < m → Bool) {
+    theorem same_test({ i, k: Nat }, e: i = k, h: i < m, g: k < m): test(i, h) = test(k, g) { J(λ k _ => ∀ g: k < m, test(i, h) = test(k, g), λ g => cong_fn(test(i), le_unique(_, _, h, g)), e)(g) }
+
+    theorem unique({ lo, i, k: Nat }, p: First(m, test, lo, i), q: First(m, test, lo, k)): i = k {
+        have on: i <= m := p.within;
+        have on': k <= m := q.within;
+        if less: i < k {
+            false_elim(impossible_ft(chain(flip(q.before(i, by omega, p.from, less)), p.here(by omega))))
+        } else if more: k < i {
+            false_elim(impossible_ft(chain(flip(p.before(k, by omega, q.from, more)), q.here(by omega))))
+        } else { by omega }
+    }
+
+    theorem of_loop(lo: Nat, h: lo <= m): First(m, test, lo, first_from(m, test, lo)) {
+        apply Loop::repeat_rule(first_from::loop(m, test), Refl(), λ i => lo <= i ∧ i <= m ∧ (∀ k: Nat, ∀ h: k < m, lo <= k → k < i → test(k, h) = false), λ i => First(m, test, lo, i), start = ⟨by omega, h, λ k h from less => false_elim(by omega)⟩);
+        ?keeps := λ i more so_far => {
+            have inside: i < m := Condition::yes(Nat::le_decide(), Condition::also_left(_, _, more));
+            ⟨by omega, by omega, λ k h from less => if same: k = i {
+                chain(same_test(m, test, same, h, _), data_flip_yes(_, Condition::also_right(_, _, more)))
+            } else { so_far.right.right(k, h, from, by omega) }⟩
+        };
+        ?done := λ i stop so_far => First(from = so_far.left, within = so_far.right.left, before = so_far.right.right, here = λ h => {
+            have ⟨h', no⟩ := Condition::also_fails(_, _, stop, decide_bit_of(Nat::le_decide(), h));
+            chain(same_test(m, test, Refl(), h, _), data_flip_no(_, no))
+        });
+    }
+
+    // Places that don't pass can be skipped.
+    theorem skip(lo: Nat, h: lo <= m, none: ∀ k: Nat, ∀ h: k < m, k < lo → test(k, h) = false): first_from(m, test, lo) = first_from(m, test, 0) {
+        have p: First(m, test, lo, first_from(m, test, lo)) := of_loop(m, test, lo, h);
+        unique(m, test, First(from = by omega, within = p.within, before = λ k h _ less => if early: k < lo { none(k, h, early) } else { p.before(k, h, by omega, less) }, here = p.here), of_loop(m, test, 0, by omega))
+    }
+}
+
+namespace Lanes {
+    // Goes over the blocks until one has a place that passes, and looks for it there.
+    fn first(n, m: Nat, test: (i: Nat) → i < m → Bool, block: (i: Nat) → i + n <= m → Lanes(n, Bool)) → Nat {
+        let k = first_from(m / n, λ k h => any(block(n * k, round_there(n, m, k, h))), 0);
+        first_from(m, test, n * k)
+    }
+
+    theorem none_in_block({ n, m: Nat }, { test: (i: Nat) → i < m → Bool }, { block: (i: Nat) → i + n <= m → Lanes(n, Bool) }, gives: Gives(n, m, test, block), i: Nat, there: i + n <= m, none: any(block(i, there)) = false, k: Nat, h: k < m, from: i <= k, to: k < i + n): test(k, h) = false {
+        let j := k - i;
+        have split: k = i + j := by omega;
+        have inside: i + j < m := by omega;
+        have fails: test(i + j, inside) = false := any_bit_refute(_, _, none, _, nth_mem(_, j, _, gives(i, j, there, inside, by omega)));
+        chain(First::same_test(m, test, split, h, inside), fails)
+    }
+
+    theorem first_same(n, m: Nat, { test: (i: Nat) → i < m → Bool }, { block: (i: Nat) → i + n <= m → Lanes(n, Bool) }, gives: Gives(n, m, test, block)): first(n, m, test, block) = first_from(m, test, 0) {
+        let passes := λ(k: Nat)(h: k < m / n) => any(block(n * k, round_there(n, m, k, h)));
+        let k := first_from(m / n, passes, 0);
+        have found: First(m / n, passes, 0, k) := First::of_loop(m / n, passes, 0, by omega);
+        have in_all: k <= m / n := found.within;
+        have so_far: ∀ c: Nat, c <= k → ∀ i: Nat, ∀ h: i < m, i < n * c → test(i, h) = false := λ c => match c {
+            Zero => λ _ i h less => false_elim(by omega),
+            Succ(c) with (before) => λ in_it i h less => if early: i < n * c { before(by omega, i, h, early) } else {
+                have next: n * Succ(c) = n * c + n := by ring;
+                have round: c < m / n := by omega;
+                none_in_block(gives, n * c, _, found.before(c, round, by omega, in_it), i, h, by omega, by omega)
+            }
+        };
+        First::skip(m, test, n * k, le_trans(_, _, _, Nat::mul_le(le_refl(n), found.within), Nat::mul_div_le(m, n)), so_far(k, le_refl(k)))
+    }
+}
