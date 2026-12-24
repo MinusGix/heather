@@ -15,8 +15,8 @@ the format for a file with segments, a writer that is proved against it, what is
 **What is missing for a program of one's own.** *Example:* `fn main → u8 { 42 }` should become a file that ends with the status 42.
 
 1. A command that keeps such a file. Today only `heather run` makes one, for one call with its arguments in it.
-2. The end of a program. The claim stops at the first system call, since nothing says yet what a system call does. [Programs and the outside world](../docs/language/outside-world-design.md) has a model for that. To use it, the assumption about the start
-   also has to say that the processor lets the program make system calls.
+2. The end of a program. The claim stops at the first system call, since nothing says yet what a system call does. [Programs and the outside world](../docs/language/outside-world-design.md) has a model for that. Its theorem about
+   all calls of a run needs `Rights::Sound` and what the thread has at its first instruction, which `Started` gives, and that the thread's features allow system calls.
 3. The arguments of the command line, which Linux puts above the stack pointer. `Started` says nothing about them.
 4. Tables of constants are in the segment that may be run. They could have one that may only be read. The format already describes it.
 

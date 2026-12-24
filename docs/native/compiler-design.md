@@ -1725,7 +1725,10 @@ the result, and asks Linux to write the first segment to the output. The claim, 
 
 Before the command starts the file, the kernel checks that its bytes are those of `call_file` for the arguments that were given (`program_written`). The claim ends at the system call. What Linux does with the bytes isn't in it, and
 neither is the Rust code that reads the arguments and shows the result as `42`. It asks for enough stack, as the header does for C: a function that calls itself has no fixed number.
-The words of `Started` are those of `lib/x86/Thread`, so [programs that do more than one system call](../language/outside-world-design.md) can start from the same assumption.
+
+*In a real run:* `Started(file, room, own, x)` is about the rights `own` of the thread and what it has at its first instruction, `x`. If the thread stands there at some time `t` of a run of the whole machine
+([`Stands`](../../lib/x86/Thread/Programs/Machine.hthr)), `one_thread` takes `Runs` to that run. [Programs that talk to the system](../language/outside-world-design.md) can start from the same two facts. They also need that `own` allows system calls,
+and `can_be_started` works for any such list of features. So there is one assumption about a file that Linux starts, for `heather run` and for whole programs.
 
 **The header isn't proved.** The command writes it from the convention that the proof uses, and the source gives the names. A result with several ways to return has an `enum` with the constructors' names, such as `memchr_None`. What a caller has to know is in comments: what is tested, what is assumed, and which
 buffers change. A test calls one function of each shape from C.
