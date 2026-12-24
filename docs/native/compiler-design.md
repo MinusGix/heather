@@ -846,13 +846,13 @@ Time against `gcc -O2`, version 13, without vectors, on one Xeon of a cloud mach
 | --- | --- | --- | --- | --- |
 | `sum`, `memchr`, `memcmp` | 10 and 11, 14 and 14, 20 and 26 | 1 | 2.3 to 3 | |
 | `table_sum` | 22 and 23 | about 1 | | |
-| `memcpy` | 10 and 9 | 1.25 | 1.5 | a jump: gcc has the test at the end of a round |
-| `lower_bound` | 20 and 19 | 1.5 | 5.5 | the same, and two moves |
+| `memcpy` | 10 and 9 | 1.25, before the test was at the end of a round | 1.5 | |
+| `lower_bound` | 20 and 19 | 1 | 5.5 | |
 | `sort` | 25 and 21 | 2.5 | *refused* | gcc walks with a pointer, and this processor forwards a store faster to an address without an index |
 | `scaled` | 25 and 21 | 0.12 | | gcc divides in every round. With `-O3` it splits the loop as we do |
 | `four_products` | 16 and 10 | 0.75 | | gcc keeps the loop at `-O2` |
 
-What is left is in the machine stage: the order of blocks ([question 303](#19-open-questions)), which address to use, and which register a value goes to. CRC-32 is as fast as gcc's, since each byte waits for the load before it.
+What is left is in the machine stage: which address to use, and which register a value goes to. CRC-32 is as fast as gcc's, since each byte waits for the load before it.
 
 [The race](../../bench/results/README.md) has more programs, with the machine code of each, and `scripts/race` measures them again. In the middle our code took 4 times as long as that of `gcc -O2` before the optimizer. Now it
 is less than 2, and half of the programs that compile are as fast.
@@ -993,7 +993,7 @@ as "a loop with two exits".
 | --- | --- | --- | --- |
 | Instruction choice, `select_code` | the language → code on *words*, numbered without end | each value is what its *description* says | `code_right` |
 | Places, `assign`, or `in_slots` | words → registers and stack slots | the listed places hold the listed words | `assign_right`, `in_slots_right` |
-| Layout, `place` | a tree → lines, one after the other, with jumps | the processor is at the address of label `l` | `place_joined`, `laid_runs` |
+| Layout, `place` | a tree → pieces in [any order](#the-order-of-the-pieces) → lines, with jumps | the processor is at an address of label `l` | `order_right`, `laid_runs` |
 | Frame and return | the flow → a routine that can be called | the caller finds its registers and stack again | `whole_runs` |
 | Calls | one routine → a program of routines | a call instruction does what the caller's proof assumes of it | `calls_run`, `serves_to` |
 | Encoding | lines → bytes | every 64-bit processor reads the bytes as these instructions | `lines_decode` |
@@ -1009,6 +1009,7 @@ cleans up after it:
 | Description | Meaning | Example |
 | --- | --- | --- |
 | `word(a)` | the low bits of a word, or a constant | `7`, or word 3. The upper bits may be anything |
+| `narrow(a, high)` | the same, and from bit `high` on the word is clear | after `mov eax, [p]`, all of `rax` is the 32-bit word |
 | `known(b)` | a bit that is known | |
 | `asked(q)` | a comparison that hasn't been made | `i < n` becomes one `cmp` and one jump, at the branch |
 | `held(a)` | a word that is 0 or 1 | a bit that crosses a label |
@@ -1031,6 +1032,58 @@ Registers and slots have numbers in one row: 0 to 14 are registers, and from 15 
 wants back is no special case. What it holds at the start is a word like any other, and the convention says that this word must be there
 again at the end.
 
+### The order of the pieces
+
+A `Flow` is a tree, and code is a row of bytes. Someone has to say what comes after what, and where a jump is needed. The plain way is to write the tree down from left to right. For a loop that gives two jumps in each round, one to
+leave and one to go back:
+
+```
+again:  cmp  rax, rsi                          cmp  rax, rsi
+        jae  done                              jae  done
+        …                              again:  …
+        jmp  again                             cmp  rax, rsi
+done:   …                                      jb   again
+                                       done:   …
+```
+
+On the right the test is at the end, as gcc does it, and a round has one jump. The test is there twice, so the first round needs no jump either.
+
+**This is one mechanism and not a rule for loops.** `cut` takes the code apart into *pieces*. A piece is a run of instructions that ends with where it goes on: at one piece, or at one of two after a test. An order is any list
+of pieces. A piece may come twice, as the test above does. Then every piece ends with as few jumps as possible: none, if it goes on at the next one in the list. And the theorem has no condition on the list at all:
+
+```heather
+theorem order_right(…, f: Flow<I, C>, order: List<Nat>, …): Laid(…, lines of f in this order, f, …)
+```
+
+A list that names no piece twice, one that names some three times, and one that forgets half of them all give right code. (What is forgotten comes last, and the first piece always comes first.) For that, a label is no longer *an* address. It is a list of
+addresses, and a jump may go to each. At each of them the same code follows.
+
+So the order can come from anywhere, as the plan for the registers does. `good_order` in [order.hthr](../../lib/native/machine/order.hthr) proposes one, and nothing is proved about it:
+
+- In a loop, the pieces up to the first test that can leave it move to the end. If they have at most five instructions, they also stay where they were, so that nothing has to jump to the test at the start. Otherwise the loop starts with a jump.
+- Pieces in a loop from which no way leads back to its start go behind the loop. An example is the arm that has found something, and returns.
+- All other pieces stay in the order in which they were written.
+
+The first rule is only for loops that end with a plain jump back. In `do … while`, the test is at the end already.
+
+*What it doesn't know:* which arm is taken more often. If the reader or a person could say so, it would be one more input to `good_order`.
+
+### Clearing what is clear
+
+The language says `(xs[i] as u64) * (ys[i] as u64)`. Making a word of 32 bits longer is an instruction, `mov esi, esi`, since the upper half may be anything after, say, an addition of bytes. But after a load it is clear, because
+every processor with 64-bit mode clears the upper half when it writes the lower one. In `dot`, two of ten instructions did that for nothing.
+
+Which operations leave which bits clear is known once and for all, from the operation alone:
+
+```heather
+fn high_after(o: WordOp) → Width          // load of a byte: w8, `add` with 32 bits: w32, `add` with 64 bits: w64
+
+theorem clear_after(o: WordOp, s: Mach): Clear_from(high_after(o), op_value(o, s))
+```
+
+A description has this with it, `narrow(a, high)`, and `resize` from `v` to `w` bits makes no code if `high` is at most `v`. The theorem that every operation gives a right description has a second half for it, so no operation needs a case of its own
+there. This isn't known across labels. A total of 32 bits that a loop hands on, and that is made longer after the loop, costs one instruction there.
+
 ### `sum`, through every stage
 
 ```heather
@@ -1048,7 +1101,7 @@ v1 = 0                       v0 is the buffer
 v2 = size v0
 repeat (v4 = 0, v5 = 0) {    v4 is the index, v5 the total
     v6 = v4 < v2
-    if v6 { v9 = load v0 v4;  v10 = v5 + v9;  v8 = v4 + 1;  again (v8, v10) }
+    if v6 { v9 = load v0 v4;  v8 = v4 + 1;  v10 = v5 + v9;  again (v8, v10) }
     else  { return v5 }
 }
 ```
@@ -1063,10 +1116,10 @@ waits until the branch. The addition is done on 32 bits, since nobody looks at t
 w3, w4 := 0, 0
 repeat {
     if w3 below w1 {
-        w5 := w3 + 1
-        w6 := byte at [w0 + w3]
-        w7 := w4 + w6         (32 bits)
-        w3, w4 := w5, w7
+        w5 := byte at [w0 + w3]
+        w6 := w3 + 1
+        w7 := w4 + w5         (32 bits)
+        w3, w4 := w6, w7
     } else { w0 := w4;  leave }
 }
 ```
@@ -1080,24 +1133,25 @@ caller wants back are never touched, so nothing is saved.
 *Tested here:* before each instruction, the places that it reads hold the right words. At the end of a round, `rax` and `rcx` hold
 the *new* `w3` and `w4`, as they did at the start.
 
-**4. Lines.** The code for a label that comes next needs no jump. A branch with one side that only leaves becomes one conditional jump.
+**4. Lines.** The code is cut into four pieces: the start, the test, the body and the end. Their order is start, test, body, test, end, so the test is there twice. A piece whose way goes on at the next one needs no jump.
 
 ```
-        mov  rax, 0
-        mov  rcx, 0
-again:  cmp  rax, rsi
-        jae  done
-        mov  rdx, rax
-        add  rdx, 1
-        movzx eax, byte [rdi + rax]
-        add  ecx, eax
-        mov  rax, rdx
-        jmp  again
-done:   mov  rax, rcx
+        mov   eax, 0            the upper half gets clear too
+        mov   ecx, 0
+        cmp   rax, rsi
+        jae   done
+again:  movzx edx, byte [rdi + rax]
+        add   rax, 1
+        add   ecx, edx
+        cmp   rax, rsi
+        jb    again
+done:   mov   rax, rcx
         ret
 ```
 
-*Proved here:* wherever the code is loaded in the lower half of the addresses, each jump lands on the line that its label names.
+This is the whole output, 42 bytes. The loop has the five instructions that gcc gives.
+
+*Proved here:* wherever the code is loaded in the lower half of the addresses, each jump lands where the code of its label starts. The test stands at two addresses, and both are right.
 
 **5. Bytes.** The bytes of each line are what Rattle's encoder gives, and the encoder's theorem says that every
 processor with 64-bit mode reads them back as the same instruction. Only jumps, calls and the addresses of constants are written by hand, because their length may not depend on the distance.
@@ -1109,20 +1163,45 @@ results compared to C and all kept registers compared. There was no difference.
 `lower_bound` (a search in a sorted table), the in-place `sort`, five more that change buffers in loops, arms and calls, and division at every width, signed and unsigned, ran 200,000 times too, without a difference. Two routines there divide four
 and seven times and use all of the results at the end, so that words have to go to the stack.
 
-### Division, an instruction that takes registers of its own
+### Division, and the high half of a product
 
-On the processor, `div` divides the number in `rdx:rax`, and puts the quotient in `rax` and the remainder in `rdx`. In the word code that is hidden: `w9 := w6 divided by w7`. It appears when places are
-assigned, in three parts:
+On the processor, `div` divides the number in `rdx:rax`, and puts the quotient in `rax` and the remainder in `rdx`. `mul` multiplies `rax` by a word, and puts the low half of the product in `rax` and the high half in
+`rdx`. Both have one operand in `rax`, and both give two results, one in each of these registers. So they are one instruction here, `pair`, and [`Paired`](../../lib/native/machine/divide.hthr) says which one:
+
+| | the result in `rax` | the result in `rdx` | needs |
+| --- | --- | --- | --- |
+| `divide(sign, wide)` | the quotient | the remainder | the divisor isn't zero, and it isn't the smallest number divided by -1 |
+| `product` | the low half | the high half | nothing |
+
+In the word code the registers are hidden: `w9 := the second result of w6 and w7`. They appear when places are assigned, and everything there is proved once for both:
 
 - *The meaning.* `quotient_right` and `remainder_right` say that the processor gives the `udiv`, `sdiv`, `urem` and `srem` of the
-  language. The upper half is set in the same step, to zeros or to copies of the sign, and `quotient_fits` shows that the processor doesn't stop with an error. For that
-  it needs what the source has proved: the divisor isn't zero, and it isn't the smallest number divided by -1.
+  language. The upper half of the dividend is set in the same step, to zeros or to copies of the sign, and `quotient_fits` shows that the processor doesn't stop with an error. `upper_half` says that the upper
+  half of the product is its quotient by 2⁶⁴, which is how the operation `high_product` is defined.
 - *The places.* `assign` asks for the first operand in `rax`, and then **forgets** what was in the register that the result isn't in (`dropped`). If a word was only there and is needed later, a later test
   fails. So the plan must have moved it away before, and this needs no rule of its own.
-- *Narrow words.* 8 and 16 bits are made 32 bits long first, and the low part of the result is proved right.
+- *Narrow words.* For a division, 8 and 16 bits are made 32 bits long first, and the low part of the result is proved right. A narrow product needs no high half: it fits in a longer word.
+
+With `high_product`, `x / 10` on `u64` is four instructions and no division:
+
+```
+movabs rcx, 0xcccccccccccccccd
+mov    rax, rdi
+mul    rcx
+shr    rdx, 3
+```
+
+A program can also ask for it by name: `Native::high_half(x, y)`. When it wants both halves, as arithmetic on long numbers does, that is an `imul` and a `mul` today, although `mul` gives both. One operation
+with two results would save the `imul`.
 
 Counting on `rdx` to be free is how the plan went wrong at first: it moved a word to a register whose own word had just been copied to `rax`, which the division was about to use up.
 The test refused it. That is what the test is for.
+
+### A sum in another register
+
+`x + 5` puts its result over `x`, so if `x` is needed again, there would be a copy first. `lea` adds a constant to one register and puts the sum in another. So a constant that is added to or taken from a whole word asks
+for no particular place (`far_sum`), and which instruction it is depends on what the plan does: `add` if the place is the same, and otherwise `lea`. `emit_right` holds for both. *Not done:* a sum of two words in a third
+register, and sums of 32 bits, for which `lea` clears the upper half as `add` does.
 
 ### Counting bits
 
@@ -1439,28 +1518,16 @@ The model is never part of a proof about the result.
 
 ### What the optimizer should send
 
-Time stamp ticks for a byte, over 4,096 bytes that are in the cache. Each is the best of 300 runs, and came out the same (±0.02) in at least three of
-six repetitions, on one Xeon of a cloud machine. gcc is version 13 with `-O2` and without vectors.
-
-| | ours | gcc | why |
-| --- | --- | --- | --- |
-| `sum` | 0.72 | 0.64 | the index is copied twice in each round |
-| `memchr` | 1.28 | 0.64 | the test is made twice, and turned into a 0 or 1 and back |
-| `memcmp` | 1.28 | 0.64 | the same |
-| `memcpy` | 0.64 | 0.43 | |
-| `lower_bound`, 4,096 entries, random keys, ticks for a call | 282 | 144 | `/ 2` is a real `div` in each round, and the test is turned into a 0 or 1 |
-
-The reader used to make a loop for each value that a loop gives back. Then these took 1.44, 1.60, 1.91, 0.64 and 800.
-By hand, `sum` without the two copies of the index takes 0.64, the same as gcc. A loop with its test at the bottom made no
-difference on this processor. **So instruction choice and registers are close to what we want, and the rest is in the code that arrives.** In order of what it brings:
+This list was written before the optimizer, from the code that the reader gave. The optimizer follows it now, and [the race](../../bench/results/README.md) has today's times.
 
 | Please send | Instead of | Because |
 | --- | --- | --- |
+| one loop that gives back all its values | one for each value | half of the time in `sum` |
 | a branch in a branch for `a && b` | a block that gives back a bit, and a branch on it | a bit that crosses a label costs three instructions and a second test |
 | nothing that isn't used, loops and parameters included | dead operations | this stage doesn't look for them. An unused parameter holds a register |
 | the new index computed **last** in a round | first | then it takes the place of the old one. Otherwise the old one is still needed, which costs two copies in each round |
-| constants at their use | one value at the start | a constant in an instruction is free. As a value that crosses a loop it holds a register |
-| shifts for division by powers of two, and multiplication by a reciprocal for other constants | `divide` | 17 to 102 cycles in the tables, against 1 to 4 |
+| constants at their use | one value at the start | a constant in an instruction is free. As a value that crosses a loop it holds a register. One that needs more than 31 bits is the exception: it is an instruction of its own |
+| shifts for division by powers of two, and multiplication by a reciprocal for other constants, with `high_product` for `u64` | `divide` | 17 to 102 cycles in the tables, against 1 to 5 |
 
 **What it must not undo, and needn't do:**
 
@@ -1481,8 +1548,9 @@ processors in the tables, and the counts are what this stage makes of the operat
 | add, subtract, and, or, xor, negate, invert, shift by a constant | 1 | |
 | compare | 1 with the branch or choice that uses it, 3 when kept as a value | |
 | `size`, `resize` to a smaller width, a constant, a bit that is known | 0 | |
-| `resize` to a larger width | 1 | |
+| `resize` to a larger width | 0 or 1 | nothing if the bits above are [clear already](#clearing-what-is-clear): after a load, an operation on 32 bits, or a shift to the right |
 | multiply | 1, with a latency of 3 or 4 | |
+| `high_product` | 1 to 3, with a latency of 3 or 4 | takes `rax` and `rdx`, so often a move before it and one after |
 | shift by a variable | 2 | the count must be in `rcx` |
 | load | 1, with a latency of 4 or 5 | |
 | store | 1 | |
@@ -2006,13 +2074,13 @@ Mine first where I have a preference.
 
 **From the optimizer** (§9). None of these holds anything up: the recommendation is what is built, or nothing is.
 
-300. **Do we add an operation for the high half of a product?** `x / 10` on `u32` is a multiplication and a shift today, and on `u64` it stays a `div`, which takes several times as long: the product needs 128 bits. *Recommended:* yes,
-    `Op::high_product(w64)`. The proofs in [reciprocal.hthr](../../lib/native/optimize/reciprocal.hthr) hold for any width, and `mul` gives that half anyway. It needs one case in the machine stage.
+300. **Do we add an operation for the high half of a product?** *Built as recommended,* on the side of the operations and the machine stage: [`Op::high_product`](#division-and-the-high-half-of-a-product), always on `u64`, since a shorter product fits in a
+    longer word. *Still open, for the optimizer:* the rule that turns `x / 10` on `u64` into it. The proofs in [reciprocal.hthr](../../lib/native/optimize/reciprocal.hthr) hold for any width.
 301. **How does a fact that is proved in the source reach the optimizer?** *Built as recommended,* on the side of the operations and the optimizer: `known(b)`, whose condition is that `b` is `true`, and which is no code ([section 9](#finding-facts)).
     A program says `if proved(h) { x & 255 } else { 0 }`. *Still open, for the reader:* that hypotheses count by themselves, as in `fn low(x: u64, h: x < 256) → u64 { x & 255 }`. *Recommended:* the reader adds a `known` for each hypothesis in
     scope that it can read as a test. The proofs that places are apart, from the [operations on places](place-operations.md), can come in the same way.
 302. **Is every `rule theorem` in an imported file used?** Today yes, so importing a library can change what a function compiles to, and never what it returns. *Recommended:* keep that. The other way is a list in `heather.toml`, which people would forget.
-303. **Who moves the test of a loop to its end?** `memcpy` has two jumps in each round and gcc's has one. *Recommended:* the machine stage, when it puts blocks in order: it is about where code stands and not about what is computed.
+303. **Who moves the test of a loop to its end?** `memcpy` has two jumps in each round and gcc's has one. *Built as recommended,* by the machine stage when it puts [the pieces in order](#the-order-of-the-pieces): it is about where code stands and not about what is computed.
 304. **How large may code get for speed?** A loop is split or written out up to 48 operations in all. *Recommended:* leave such numbers in the [planner](../../lib/native/optimize/planner.hthr) until the model of the processor is
     back, and give users no switch for them now.
 

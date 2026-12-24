@@ -1,0 +1,151 @@
+// What is clear above the result of an operation.
+// `mov eax, [p]` clears the upper half of `rax`, so making its word longer needs no code.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::data::bitvec::core;
+import std::data::bitvec::resize;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Std::BitVec;
+import x86::Syntax::General;
+import x86::Syntax::General::{ Sign };
+import x86::Syntax::Operand;
+import x86::Thread::Act;
+import native::table;
+import native::value;
+import native::op;
+import self::ins;
+import self::words;
+import self::facts;
+
+namespace Native {
+    // The processor clears the upper half of a word that gets a result of 32 bits.
+    fn high_put(size: Size) → Width {
+        match size {
+            b32 => Width::w32,
+            _ => Width::w64
+        }
+    }
+
+    fn high_loaded(size: Size) → Width {
+        match size {
+            b8 => Width::w8,
+            b16 => Width::w16,
+            b32 => Width::w32,
+            b64 => Width::w64
+        }
+    }
+
+    // From this bit on the result is clear.
+    fn high_after(o: WordOp) → Width {
+        match o {
+            alu(_, size, _, _) => high_put(size),
+            times(size, _, _) => high_put(Size16Up::size(size)),
+            flip_bits(size, _) => high_put(size),
+            negate(size, _) => high_put(size),
+            shift(_, size, _, _) => high_put(size),
+            shift_by(_, size, _, _) => high_put(size),
+            extend(sign, from, _) => match sign {
+                unsigned => high_loaded(Size32Down::size(from)),
+                signed => Width::w64
+            },
+            load(size, _) => high_loaded(size),
+            _ => Width::w64
+        }
+    }
+
+    fn Clear_from(h: Width, x: Bits(64)) → Sort { BitVec::resize(low_part(h, x), 64) = x }
+
+    theorem clear_half(x: Bits(64), y: Bits(32)): BitVec::resize(Act::low(Size::b32, Act::merged(Size::b32, x, y)), 64) = Act::merged(Size::b32, x, y) { by bv_decide }
+
+    theorem clear_put(size: Size, x: Bits(64), y: Bits(Size::bits(size))): Clear_from(high_put(size), put_over(size, x, y)) {
+        match size generalizing (y) {
+            b8 => word_low64(_),
+            b16 => word_low64(_),
+            b32 => clear_half(x, y),
+            b64 => word_low64(_)
+        }
+    }
+
+    theorem clear_loaded(size: Size, y: Bits(Size::bits(size))): Clear_from(high_loaded(size), Bits::zext(64, y)) {
+        match size generalizing (y) {
+            b8 => map_eq(λ(x: Bits(8)) => BitVec::resize(x, 64), _, _, word_low8(y)),
+            b16 => map_eq(λ(x: Bits(16)) => BitVec::resize(x, 64), _, _, word_low16(y)),
+            b32 => map_eq(λ(x: Bits(32)) => BitVec::resize(x, 64), _, _, word_low32(y)),
+            b64 => word_low64(_)
+        }
+    }
+
+    theorem clear_after(o: WordOp, s: Mach): Clear_from(high_after(o), op_value(o, s)) {
+        match o {
+            alu(_, size, _, _) => clear_put(size, _, _),
+            times(size, _, _) => clear_put(Size16Up::size(size), _, _),
+            scan(_, _, _) => word_low64(_),
+            flip_bits(size, _) => clear_put(size, _, _),
+            negate(size, _) => clear_put(size, _, _),
+            flag(_, _) => word_low64(_),
+            choose(_, _, _) => word_low64(_),
+            shift(_, size, _, _) => clear_put(size, _, _),
+            shift_by(_, size, _, _) => clear_put(size, _, _),
+            extend(sign, from, _) => match sign {
+                unsigned => clear_loaded(Size32Down::size(from), _),
+                signed => word_low64(_)
+            },
+            sum(_, _) => word_low64(_),
+            load(size, _) => clear_loaded(size, _)
+        }
+    }
+
+    theorem clear_bit(b: Bool): Clear_from(Width::w8, bit_word(b)) {
+        match b {
+            true => Refl(),
+            false => Refl()
+        }
+    }
+
+    // ## Making it longer changes nothing
+    theorem still_clear8_8(x: Bits(64), h: BitVec::resize(Act::low(Size::b8, x), 64) = x): Sign::extend(64, Act::low(Size::b8, x), Sign::unsigned) = x { by bv_decide }
+
+    theorem still_clear8_16(x: Bits(64), h: BitVec::resize(Act::low(Size::b8, x), 64) = x): Sign::extend(64, Act::low(Size::b16, x), Sign::unsigned) = x { by bv_decide }
+
+    theorem still_clear16_16(x: Bits(64), h: BitVec::resize(Act::low(Size::b16, x), 64) = x): Sign::extend(64, Act::low(Size::b16, x), Sign::unsigned) = x { by bv_decide }
+
+    theorem still_clear8_32(x: Bits(64), h: BitVec::resize(Act::low(Size::b8, x), 64) = x): Sign::extend(64, Act::low(Size::b32, x), Sign::unsigned) = x { by bv_decide }
+
+    theorem still_clear16_32(x: Bits(64), h: BitVec::resize(Act::low(Size::b16, x), 64) = x): Sign::extend(64, Act::low(Size::b32, x), Sign::unsigned) = x { by bv_decide }
+
+    theorem still_clear32_32(x: Bits(64), h: BitVec::resize(Act::low(Size::b32, x), 64) = x): Sign::extend(64, Act::low(Size::b32, x), Sign::unsigned) = x { by bv_decide }
+
+    theorem still_clear(a, w, h: Width, x: Bits(64), c: Clear_from(h, x), longer_: narrower(a, w) = true, small: narrower(a, h) = false): Sign::extend(64, Act::low(Size32Down::size(from_size(a)), x), Sign::unsigned) = x {
+        match a generalizing (longer_, small) {
+            w8 => match h generalizing (c, small) {
+                w8 => still_clear8_8(x, c),
+                w16 => impossible_tf(small),
+                w32 => impossible_tf(small),
+                w64 => impossible_tf(small)
+            },
+            w16 => match h generalizing (c, small) {
+                w8 => still_clear8_16(x, c),
+                w16 => still_clear16_16(x, c),
+                w32 => impossible_tf(small),
+                w64 => impossible_tf(small)
+            },
+            w32 => match h generalizing (c, small) {
+                w8 => still_clear8_32(x, c),
+                w16 => still_clear16_32(x, c),
+                w32 => still_clear32_32(x, c),
+                w64 => impossible_tf(small)
+            },
+            w64 => match w generalizing (longer_) {
+                w8 => impossible_ft(longer_),
+                w16 => impossible_ft(longer_),
+                w32 => impossible_ft(longer_),
+                w64 => impossible_ft(longer_)
+            }
+        }
+    }
+
+    theorem longer_clear(a, w, h: Width, x: Bits(64), c: Clear_from(h, x), longer_: narrower(a, w) = true, small: narrower(a, h) = false): low_part(w, x) = BitVec::resize(low_part(a, x), bits(w)) { chain(map_eq(low_part(w), _, _, flip(still_clear(a, w, h, x, c, longer_, small))), wider_right(a, w, x, longer_)) }
+}
