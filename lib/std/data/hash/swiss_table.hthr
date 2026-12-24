@@ -1,4 +1,5 @@
 // Logical map operations and physical probe invariants for Swiss tables.
+import std::data::list::sum;
 import std::data::vec::ring_buffer;
 import std::data::vec::sorted_vec;
 
@@ -262,9 +263,9 @@ namespace CtrlWord {
     fn count_empty(w: CtrlWord) → Nat { CtrlWord::count_below(byte_is_empty, w, 8) }
 }
 
-fn list_count_full(c: List<CtrlWord>) → Nat { sum_map(c, CtrlWord::count_full) }
+fn list_count_full(c: List<CtrlWord>) → Nat { c.sum(CtrlWord::count_full) }
 
-fn list_count_empty(c: List<CtrlWord>) → Nat { sum_map(c, CtrlWord::count_empty) }
+fn list_count_empty(c: List<CtrlWord>) → Nat { c.sum(CtrlWord::count_empty) }
 
 theorem bad_compare(a, b: Nat, h: a < b, p: b <= a): False { by omega }
 
@@ -319,9 +320,10 @@ theorem list_count_full_add_empty_le(c: List<CtrlWord>): list_count_full(c) + li
     }
 }
 
-theorem list_count_word_put(f: CtrlWord → Nat, c: List<CtrlWord>, g: Nat, v: CtrlWord, h: g < len(c)): sum_map(replace(c, g, v), f) + f(CtrlWord::at(c, g)) == sum_map(c, f) + f(v) {
-    let e = cong_fn(lookup_option_payload(CtrlWord::empty()), at_nth(c, g, h));
-    J(|x: CtrlWord, p: list_at(c, g, h) == x| sum_map(replace(c, g, v), f) + f(x) == sum_map(c, f) + f(v), sum_map_update(c, f, g, |y: CtrlWord| v, h), sym(CtrlWord::at(c, g), list_at(c, g, h), e))
+theorem list_count_word_put(f: CtrlWord → Nat, c: List<CtrlWord>, g: Nat, v: CtrlWord, h: g < len(c)): replace(c, g, v).sum(f) + f(CtrlWord::at(c, g)) = c.sum(f) + f(v) {
+    have there: CtrlWord::at(c, g) = list_at(c, g, h) := cong_fn(lookup_option_payload(CtrlWord::empty()), at_nth(c, g, h));
+    rw(there);
+    List::sum_update(c, f, g, λ _ => v, at_nth(c, g, h))
 }
 
 theorem list_count_full_put(c: List<CtrlWord>, g: Nat, v: CtrlWord, h: g < len(c)): list_count_full(replace(c, g, v)) + CtrlWord::count_full(CtrlWord::at(c, g)) == list_count_full(c) + CtrlWord::count_full(v) { list_count_word_put(CtrlWord::count_full, c, g, v, h) }

@@ -22,7 +22,7 @@ const NAT: &str = "std::num::nat";
 const HOMES: [&str; 4] = [HOME, "std::data::list::core", "std::num::int", NAT];
 /// The class of the rings that `ring` works for.
 const CLASS: (&str, &str) = ("std::algebra::ring::classes", "CommRing");
-const NAMES: &[&str] = &["RingExpr", "RingPoly", "RingExpr::norm", "RingExpr::same_of_norm", "RingExpr::same_with",
+const NAMES: &[&str] = &["RingExpr", "RingPoly", "RingExpr::norm", "RingExpr::reads_unknown", "RingExpr::same_of_norm", "RingExpr::same_with",
     "RingExpr::zero_of_same", "RingExpr::zero_add_zero", "RingExpr::Reads", "RingExpr::read_same", "RingExpr::same_of_reads",
     "NatExpr", "NatExpr::to_ring", "NatExpr::all_to_int", "NatExpr::integers", "NatExpr::same_of_int", "NatExpr::int_of_same",
     "NatExpr::Reads", "NatExpr::read_same", "NatExpr::same_of_reads"];
@@ -78,8 +78,8 @@ impl crate::Module {
 }
 
 impl Elab<'_, '_> {
-    /// Whether an import declares what `ring` rests on.
-    pub(super) fn has_ring(&self) -> bool { self.module.library(HOME, "RingExpr::same_of_norm").is_some() }
+    /// Whether an import declares what `ring` rests on. Every reading needs this instance.
+    pub(super) fn has_ring(&self) -> bool { self.module.library(HOME, "RingExpr::reads_unknown").is_some_and(|id| self.module.knows(id)) }
 
     /// `None` when no ring has this relation.
     pub(super) fn relation_ring(&mut self, expected: Local, args: &[Node<Arg>], d: usize) -> Result<Option<E>> {
@@ -236,19 +236,23 @@ impl Elab<'_, '_> {
     /// the proof, like `<` on `Nat` at its first use. No class has it.
     pub(super) fn unpublished(&self, id: u32) -> bool { id as usize >= self.module.len() }
 
-    /// The ring whose `≈` this relation is.
-    fn ring_of(&mut self, relation: Local) -> Result<Option<(Local, Typed)>> {
+    /// The type whose values this relates.
+    pub(super) fn related_type(&mut self, relation: Local) -> Result<Option<Local>> {
         let (S::Global(own, ls), args) = self.a.head_args(relation) else {
-            let S::Lam(carrier, _) = self.a.get(relation) else { return Ok(None) };
-            return self.ring_on(carrier, relation)
+            return Ok(if let S::Lam(carrier, _) = self.a.get(relation) { Some(carrier) } else { None })
         };
         if self.unpublished(own) { return Ok(None) }
         let ty = self.a.fields(self.module, own, ls, &args)?;
         let ty = self.a.whnf(self.module, ty, 0)?;
-        let S::Pi(carrier, _) = self.a.get(ty) else { return Ok(None) };
+        Ok(if let S::Pi(carrier, _) = self.a.get(ty) { Some(carrier) } else { None })
+    }
+
+    /// The ring whose `≈` this relation is.
+    fn ring_of(&mut self, relation: Local) -> Result<Option<(Local, Typed)>> {
+        let Some(carrier) = self.related_type(relation)? else { return Ok(None) };
         if let Some(found) = self.ring_on(carrier, relation)? { return Ok(Some(found)) }
         // The `≈` of a named ring `R` is `R.same`, or that of a part of `R`.
-        let mut from = args.last().copied();
+        let mut from = if matches!(self.a.get(relation), S::Lam(..)) { None } else { self.a.head_args(relation).1.last().copied() };
         while let Some(x) = from {
             let ty = self.neutral_type(x, 0)?;
             let ty = self.a.whnf(self.module, ty, 0)?;

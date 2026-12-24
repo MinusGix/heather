@@ -30,6 +30,20 @@ After the first step the goal has a proof of its own for `i < count`, and not `l
 
 **What works today:** a theorem about the inner `if` for every `low`, and `inner(count, word, i, _)` in the branch. Or the rules in `lists.hthr`: `one_round` in [bits.hthr](../lib/std/memory/heap/bits.hthr) still uses them. `Condition::if_rule` is in [std::core::loop](../lib/std/core/loop.hthr) since 2026-12-24, beside `choose_is`. The others are still in `lists.hthr`. They have nothing to do with memory, and `std::core::condition` is where one looks.
 
+## After a round of a loop
+
+The same happens to the state after a round, which is a pair of parts of one `if`:
+
+```heather
+struct Good(a, b: u64) { ok: a = a }
+theorem plain(x, y, a, b: u64): Good((if x < y { (a, b) } else { (b, a) }).fst, b) { if on: x < y { ?a } else { ?b } }
+theorem parts(x, y, a, b: u64): Good((((if x < y { (a, b) } else { (b, a) }).fst, b): Pair<u64, u64>).fst, b) { if on: x < y { ?a } else { ?b } }
+```
+
+In `plain` the goal of `?a` is `Good(a, b)`. In `parts` it is still `Good((if x < y { (a, b) } else { (b, a) }).fst, b)`. So no `if` in a loop with two variables takes its step.
+And in binary search, `if on: xs[m] < c` doesn't fit even without that: the proof that `m` is in range is found from other facts than in the program. The test should come from the goal, `if on: _`
+([question 424](../docs/tactics/proofs-that-follow-the-program-design.md#10-questions)). `Bool::either` in [loops.hthr](../examples/loops-sketch/loops.hthr) does it by hand.
+
 ## Done when
 
 The goal has `low` where the program has it, and `some_pick` checks as it is. Then the rules in `lists.hthr` and `Condition::either` in `bits.hthr` can go, if nothing else needs them.

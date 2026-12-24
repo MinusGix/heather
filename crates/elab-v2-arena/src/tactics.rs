@@ -5,7 +5,6 @@ use k::{Expr as E, Node::*, Kind, LevelExpr as L};
 use s::{Arg, Node};
 use heather_k1_tactics::{CalcRel, CalcStep, NatLemmas, ProofError, RwStep, Simp};
 use heather_k1_omega::{NatArithLemmas, OmegaError};
-mod algebra;
 mod bv;
 mod calc;
 pub(super) mod facts;
@@ -19,6 +18,7 @@ pub(super) mod reading;
 mod say;
 mod relation;
 mod positivity;
+mod sums;
 pub(super) use positivity::SignRule;
 pub(super) use step::Congruences;
 mod step;
@@ -676,21 +676,28 @@ impl Elab<'_, '_> {
         if name == "linarith" && let Some(proof) = self.ordered_linarith(expected, args, d)? {
             return Ok(proof);
         }
-        if name == "linarith" && args.is_empty() && let Some(proof) = self.generic_linarith(expected)? {
+        if name == "linarith" && args.is_empty() && let Some(proof) = self.rat_linarith(expected)? {
             return Ok(proof);
         }
         if name == "ring" && let Some(proof) = self.relation_ring(expected, args, d)? {
             return Ok(proof);
         }
-        // Preserve the existing constructor and setoid views before
-        // attempting normalization with an identity-based dictionary.
         if matches!(name, "abel" | "omega" | "linarith" | "ring" | "le_unique" | "cutsat")
             && let Some(proof) = self.carrier_proof(name, expected, args, d)? {
             return Ok(proof);
         }
-        if args.is_empty() && matches!(name, "abel" | "ring")
-            && let Some(proof) = self.generic_algebra(name, expected)? {
-            return Ok(proof);
+        if name == "abel" {
+            if let Some(proof) = self.sum_proof(expected)? { return Ok(proof) }
+            let goal = self.a.beta(expected)?;
+            if !matches!(self.a.get(goal), super::Id(..)) {
+                return Err(err("`abel` proves equations between sums, for `Nat` and for a type with an `AddCommMonoid` instance. This goal is no such equation"))
+            }
+        }
+        if name == "ring" && args.is_empty() {
+            let goal = self.a.beta(expected)?;
+            if self.sums_of(goal)?.is_some() {
+                return Err(err("`ring` needs a type with a `CommRing` instance, and this one only has a `+`. `by abel` proves equations that change the order of a sum"))
+            }
         }
         if name == "decide" {
             if !args.is_empty() { return Err(err("decide takes no arguments")) }

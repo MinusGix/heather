@@ -45,7 +45,7 @@ namespace Native {
         // `by_` is a distance that fits in four bytes with a sign.
         fn Near(by_: Bits(64)) → Sort { by_ = signed_far(Bits::zext(32, by_)) }
 
-        theorem near_sub(x, y: Bits(64), a: BitVec::unsigned_lt_bit(x, BitVec::ofNat(2147483648)) = true, b: BitVec::unsigned_lt_bit(y, BitVec::ofNat(2147483648)) = true): BitVec::sub(x, y) = signed_far(Bits::zext(32, BitVec::sub(x, y))) { by bv_decide }
+        theorem near_sub(x, y: BitVec(64), a: BitVec::unsigned_lt_bit(x, BitVec::ofNat(2147483648)) = true, b: BitVec::unsigned_lt_bit(y, BitVec::ofNat(2147483648)) = true): BitVec::sub(x, y) = signed_far(Bits::zext(32, BitVec::sub(x, y))) { by bv_decide }
 
         theorem near_small(x: Bits(64), a: BitVec::unsigned_lt_bit(x, BitVec::ofNat(2147483648)) = true): x = signed_far(Bits::zext(32, x)) { by bv_decide }
 

@@ -113,7 +113,7 @@ impl Module {
         let Item::Axiom(h, t) = &ast[root].kind.item else { return Err("not a statement".into()) };
         let mut a = Arena::default();
         a.reset();
-        a.levels.bind(&ast, h)?;
+        a.levels.bind(&ast, &[h])?;
         let (mut ctx, mut children) = (vec![], vec![]);
         let mut el = Elab::new(&ast, self, &mut a, &mut ctx, &mut children);
         el.params(&h.params, 0)?;

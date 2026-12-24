@@ -310,6 +310,8 @@ pub struct Module {
     defaults: HashMap<u32, Vec<defaults::DefaultArg>>,
     /// The functions and fields that take something as `&mut`.
     lends: HashMap<u32, Lends>,
+    /// The equation of each function that a measure defines.
+    equations: HashMap<u32, u32>,
     // Sorted (first constructor, family) ranges for named calls.
     constructors: Vec<(u32, u32)>,
     modes: HashMap<u32, Vec<Parameter>>,
@@ -404,6 +406,7 @@ impl Module {
             scope: String::new(),
             defaults: HashMap::default(),
             lends: HashMap::default(),
+            equations: HashMap::default(),
             constructors: vec![],
             modes: HashMap::default(),
             count: 0,
@@ -667,7 +670,10 @@ impl Module {
             self.presumed.set(false);
             self.asked.set(false);
             self.plan = None;
-            let expansion = self.expand_bounds(ast, root);
+            let expansion = match self.expand_bounds(ast, root) {
+                Ok(expansion) => expansion,
+                Err(e) => { self.scope.truncate(start); return Err(e) }
+            };
             let first = self.count as u32;
             let outer = trace::watched();
             let mut timed = trace::declaration(|| self.title(ast, root));
@@ -790,18 +796,14 @@ impl Module {
             item,
             Item::Mutual(_) | Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..)
         ) {
-            if let Item::Mutual(ids) = item {
-                for &id in ids {
-                    if let Some(m) = decreases::measure_for(ast, id) {
-                        return Err(Box::new(Error {
-                            span: ast[m].span,
-                            .."mutual decreases groups are not supported yet".into()
-                        }));
-                    }
-                }
-            }
+            if let Item::Mutual(ids) = item && ast.is_recursion(root) { return self.together(ast, ids, accept, scratch) }
             ensure(!ast[root].kind.instance, "instance block")?;
             let cp = self.db.get_mut().checkpoint();
+            if let Some(members) = ast.arguments_of(root) {
+                return self.arguments(ast, root, members, accept, scratch).inspect_err(|_| {
+                    self.db.get_mut().rewind(cp).expect("unpublished block");
+                })
+            }
             let block = self.block(ast, item, arena, ctx, accept).inspect_err(|_| {
                 self.db.get_mut().rewind(cp).expect("unpublished block");
             })?;
@@ -827,7 +829,7 @@ impl Module {
         let name = if anonymous { format!("$instance{}", self.len()).into() }
             else { self.qualified(ast[h.name.kind]) };
         if self.written.get_mut().is_none() { self.fresh(&name).map_err(|e| e.at(h.name.span))?; }
-        arena.levels.bind(ast, h)?;
+        arena.levels.bind(ast, &[h])?;
         let mut el = Elab::new(ast, self, arena, ctx, children);
         el.naming = (!anonymous).then_some((h.name.kind, "declaration"));
         let instance = ast[root].kind.instance;

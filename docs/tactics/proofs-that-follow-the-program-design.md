@@ -1,0 +1,517 @@
+# Proofs that follow the program
+
+A design, 2026-12-24, for [this issue](../../issues/proofs-that-follow-the-program.md). **Agreed the same day, and being built.** [Section 10](#10-questions) has the answers.
+
+Minus, about the proof of [`cat`](../../examples/world/cat.hthr): "Ideally we'd in some sense be unwrapping logically in a way that you could just naturally read." And about a block with its own words for loops:
+"we could make `follow` a tactic for transforming the goal from the unfolded `cat` definition with then other tactics or theorems for 'transfer property across loop' or 'accumulate properties across loop' etc. To avoid making a secondary DSL".
+
+Code here is marked. **Checked** code is in [`examples/loops-sketch`](../../examples/loops-sketch/loops.hthr), which the tests check without axioms. A **sketch** is how it could look, and no program has read it.
+
+## 1. In short
+
+- **`follow f;` is one step.** It opens `f` in the goal up to its first loop. `rw(f)` does most of that today. What it lacks is the names of the variables.
+- **Ordinary theorems carry facts through the loop.** Four are written and checked, forwards: what is true before each round is true at the end.
+- **What is left is a goal about one round,** for any tactic.
+- **All four programs have a checked proof in this shape,** with today's Heather: `cat`, `checksum`, binary search and the walk of union-find. The proofs follow the program. The noise that is left comes from a few gaps, and only one of them is about `follow`.
+- **I recommend this way.** The most useful piece to build first is not `follow` but an `apply` that sees by itself what the goal says about the end of the loop.
+
+## 2. `follow`
+
+### What it does
+
+`follow cat;` replaces the call of `cat` in the goal by its text, computes what can be computed, and stops at the first loop, or at the first `if` or `match` on something unknown. Calls of other functions stay closed.
+
+In the words of [the design for tactics](../metaprogramming/tactics-in-heather-design.md#10-what-minus-said-and-what-follows) it is a *step*: `follow cat; rest` is `rest`, moved along the equation of `cat`. Nothing is searched, and there is nothing to prove about it.
+
+### What a goal looks like after it
+
+This is the goal of `cat_does`, printed by today's `rw(cat)`. The other two parts of it are left out:
+
+```
+goal: O.text(Loop::run(cat::loop<R, D, O, E>, (names, (disk, (out, (errors, true))))).snd.fst) == O.text(out) ++ joined(map(…, shown)) ∧ …
+```
+
+It is all there: the loop, where it starts, and what the goal wants of its end. One can't read it, since `.snd.fst` is `out`, and `cat::loop` is a name that nobody wrote. After `follow` (sketch):
+
+```
+goal: now.out.text = out.text ++ joined(map(files, shown)) ∧ now.errors.text = … ∧ now.fine = all_bit(files, well)
+where now is the end of
+    for name in names                    // cat.hthr:44
+    from (disk: disk, out: out, errors: errors, fine: true)
+```
+
+And `while` in binary search:
+
+```
+today:  Found(xs, c, n.toNat(), Loop::run(lower_bound::loop(xs, c, n, fits), (0, n)).fst.toNat())
+
+after:  goal: Found(xs, c, n.toNat(), now.lo.toNat())
+        where now is the end of
+            while lo < hi && hi <= n     // search.hthr:16
+            from (lo: 0, hi: n)
+```
+
+A round shows it even more. This is one of four goals in `cat`, and it says "the output grows by what this file has":
+
+```
+today:  O.text((if !one<R>(now.fst, name, now.snd.fst, now.snd.snd.fst).fst { (one<R>(now.fst, name, now.snd.fst,
+        now.snd.snd.fst).snd.fst, (one<R>(now.fst, name, now.snd.fst, now.snd.snd.fst).snd.snd.fst, (…, false))) }
+        else { (…, now.snd.snd.snd) }).snd.fst) == O.text(now.snd.fst) ++ shown(reads<R>(now.fst, name).fst)
+
+after:  goal: then.out.text = now.out.text ++ shown(reads(now.disk, name).fst)
+        where then is what one(now.disk, name, now.out, now.errors) leaves
+```
+
+So **the names need two things**: a [tuple with names](../../issues/tuples-with-names.md) as the state of a loop, and a way to print a value that occurs often once, under `where`. The elaborator knows the names already, and drops them.
+
+### A function that calls another
+
+`cat` calls `one` for each file, and `one_does` says what `one` does. Nobody wants to see the inside of `one` again.
+
+- `follow cat` doesn't open `one`. In the goal of a round it is a call.
+- The theorem is used by its name: `by ground(one_does)`. It should fit itself to the call in the goal.
+
+Today one has to write `one_does(disk, name, out_now, errors_now)`. Without the arguments, `ground` first *opens* `one`, and then finds no call that the theorem could be about. The rule that I'd want: **a function with a theorem in the list stays closed** ([question 425](#10-questions)).
+It also keeps proofs of large programs small: each function is opened once, in the proof of its own theorem.
+
+### An `if`
+
+`if on: xs[m] < c { … } else { … }` in a proof takes the program's step already, when the test is the program's. In a loop that fails for two reasons:
+
+- After a round, the state is a pair `((if …).fst, (if …).snd)`, with the program's `if` in it once for each variable. The step doesn't look there. [The issue](../../issues/rules-for-an-if-that-uses-its-test.md) has three lines that show it.
+- `xs[m]` contains a proof that `m` is in range. The one in the program was found from the facts there, and the one in the proof from others. The kernel doesn't take them for the same.
+
+The step can't repair the second by itself, and I take a rule from it: **a proof must never have to repeat an expression of the program that has such a proof in it.** So the test comes from the goal: `if on: _ { … } else { … }` is about the next test in it ([question 424](#10-questions)).
+
+## 3. The theorems
+
+**Checked**, in [`loops.hthr`](../../examples/loops-sketch/loops.hthr). First the plain one, for `for x in xs`. `done` is what the loop has been through:
+
+```heather
+theorem Loop::each_keeps(l, same, Keeps: List<A> → S → Sort,
+    start: Keeps([], s),
+    round: ∀ done: List<A>, ∀ x: A, ∀ now: S, Keeps(done, now) → Keeps(done ++ [x], body(x, now))
+): Keeps(xs, Loop::run(l, (xs, s)))
+```
+
+For `while` there is no `done`, and at the end the test is false: `Loop::while_keeps`.
+
+### If a round depends on the rounds before
+
+What a file gives in `cat` depends on the disk, and each file that is opened leaves another disk. "A round adds `f(name)`" is false then, and with `each_keeps` one needs a lemma about `found(disk, done ++ [name])` for each function like `found`. I wrote it that way first, and it is no pleasure.
+
+What covers it is one function, which goes through a list while something changes:
+
+```heather
+fn List::through<A, B, D>(xs: List<A>, world: D, step: D → A → Pair<B, D>) → Pair<List<B>, D>
+
+let (files, after) := names.through(disk, reads);          // each file, read from the disk that the ones before it left
+```
+
+And the theorem speaks of what was *read*, and no longer of the names:
+
+```heather
+theorem Loop::each_reads(l, same, world: S → D, step: D → A → Pair<B, D>, Keeps: List<B> → S → Sort, xs, s,
+    start: Keeps([], s),
+    round: ∀ read: List<B>, ∀ x: A, ∀ now: S, Keeps(read, now) → {
+        let (b, after) := step(world(now), x);
+        let then := body(x, now);
+        world(then) = after ∧ Keeps(read ++ [b], then)
+    }
+): {
+    let (read, after) := xs.through(world(s), step);
+    let end := Loop::run(l, (xs, s));
+    world(end) = after ∧ Keeps(read, end)
+}
+```
+
+In words: *`world` is the disk among the variables. If each round reads one thing from it with `step`, then what is true of the things read so far is true at the end of all of them.* No lemma about `done ++ [name]` is left, only the laws of `map` and `++`.
+
+`Loop::each_adds` is the same for something that only grows. Its round says what *one* round adds, and has no `so_far`: `seen(then) = seen(now) ++ adds(b)`. For `cat` this is word for word what `one_does` says.
+
+### What a loop doesn't change
+
+[`changes disk, out;`](../../issues/theorems-say-what-changes.md) says in a theorem that everything else is as before. Does a loop need it too?
+
+- **What the loop never assigns** needs nothing. It isn't part of the state, so it is the same in the goal before and after. `n` and `x` in the walk of union-find are such.
+- **What it assigns only in some rounds** needs a sentence, because it depends on what happened. In `cat`, `errors` stays as it was *if all went well*. That is one more thing that the loop keeps (checked, `cat_is_quiet`):
+
+```heather
+have kept := Loop::each_keeps(cat::loop<R, D, O, E>, Refl(), λ _ now => now.snd.snd.snd = true → now.snd.snd.fst = errors, …);
+// with names:  apply Loop::keeps(λ _ now => now.fine → now.errors = errors);
+```
+
+This is the line that `changes` in `cat_joins` will need. It doesn't follow from `cat_tells`, which speaks about the *text* of `errors`: two values with the same text needn't be the same.
+
+### `Loop::finds`
+
+It has no loop yet that it could be about. `return` inside of a loop is refused today ("use a block tail expression instead of return"), and so the new `cat`, which leaves the loop with `?`, can't be written either. Underneath it is prepared: a round can end the loop with a result (`Pass::Done`),
+and `Loop::rule` asks for what is true of it. When `return` works, `keeps` gets one more part: `?left`, a goal for each way to leave the loop early. I expect `finds` to be a small theorem on top of that.
+
+## 4. Four ways, on four programs
+
+### Way A: `follow`, and theorems about loops
+
+**Sketch.** It needs the pieces of [section 6](#6-what-to-build-in-this-order). `follow` and `?end` are new, `?start` and `?round` are named goals as today.
+
+`cat`. What is seen, and what one file adds to it:
+
+```heather
+{
+    follow cat;
+    apply Loop::reads(reads, λ files now =>
+        now.out.text = out.text ++ files.flat_map(shown)
+        ∧ now.errors.text = errors.text ++ files.flat_map(complaint)
+        ∧ now.fine = files.all(well));
+    ?start := by ground();
+    ?round := λ files name now so_far => by ground(so_far, one_does);
+}
+```
+
+`checksum`. Two loops, in the order of the program:
+
+```heather
+{
+    let sums: CommMonoid<u32>(+) := BitVec::add_monoid;
+    let left := sums.left(xs);                                  // the sum of what comes from a place on
+    follow checksum;
+
+    // sixteen at a time
+    apply Loop::keeps(λ now => now.totals.sum() + left(now.i.toNat()) = sum(xs));
+    ?start := by ground(BitVec::zero_add, drop_zero);
+    ?round := λ now more so_far => by ground(so_far, sums.take_lanes, (now.i + 16).toNat() = now.i.toNat() + 16);
+    ?end := λ now over so_far => {
+        // one at a time
+        apply Loop::keeps(λ now => now.total + left(now.i.toNat()) = sum(xs));
+        ?start := so_far;
+        ?round := λ now more so_far => by ground(so_far, sums.take_one, (now.i + 1).toNat() = now.i.toNat() + 1);
+        ?end := λ now over so_far => by ground(so_far, sums.none_left(xs, now.i.toNat(), by omega), BitVec::add_zero);
+    };
+}
+```
+
+Binary search. `Between` says that all numbers below `lo` are smaller than `c`, and none from `hi` on:
+
+```heather
+{
+    follow lower_bound;
+    apply Loop::keeps(λ now => Between(xs, c, n, now.lo, now.hi));
+    ?start := Between::all(xs, c, n);
+    ?round := λ now more so_far => {
+        let (lo, hi) := now;
+        let m := lo + (hi - lo) / 2;
+        if less: _ {
+            so_far.after(sorted, fits, m, by omega, less)
+        } else {
+            so_far.before(sorted, fits, m, by omega, by omega, less)
+        }
+    };
+    ?end := λ now over so_far => so_far.found(over);
+}
+```
+
+The line `let m := …` is in the program too. It can be repeated, since it has no proof in it, but it would be nicer if the round came with the names of the program's own `let`s.
+
+Union-find. `Walk` says that the walk is still below the same top, and that the steps that are allowed are enough:
+
+```heather
+{
+    follow root;
+    apply Loop::keeps(λ now => Walk(n, top, depth, x, now.parents, now.at, now.left));
+    ?start := Walk::begins(leads, inside);
+    ?round := λ now more walk => if on: _ { walk.climbs(more, on) } else { walk.stays(on) };
+    ?end := λ now over walk => walk.ends(over);
+}
+```
+
+| | |
+| --- | --- |
+| **One reads** | What the loop keeps, then why. Each loop is one `apply`, and what follows the loop is in its `?end` |
+| **If a step fails** | The message of the tactic that fails, in the goal of that round. [Section 5](#5-what-the-messages-say) has real ones |
+| **Underneath** | A call of a theorem. `follow` adds one step along an equation. The kernel sees the same term as today |
+| **It costs** | Five small pieces, four of which other proofs want too |
+
+### Way B: today's Heather, forwards
+
+**Checked.** The same proofs, without anything new. This is the one for `cat`, whole:
+
+```heather
+{
+    have ⟨_, all⟩ := Loop::each_reads(cat::loop<R, D, O, E>, Refl(), λ now => now.fst, reads<R, D>, λ files now => match now {
+        (_, out_now, errors_now, fine) => out_now.text = out.text ++ joined(map(files, shown)) ∧ errors_now.text = errors.text ++ joined(map(files, complaint)) ∧ fine = all_bit(files, well)
+    }, names, (disk, (out, (errors, true))), start = ⟨flip(append_nil(O.text(out))), flip(append_nil(E.text(errors))), Refl()⟩, round = ?round);
+    ?round := λ files name now so_far => match now {
+        (disk, out_now, errors_now, fine) => {
+            let ⟨shows, says, fine_is⟩ := so_far;
+            rw(map_append, map_append, joined_append, joined_append, all_bit_append, -append_assoc(O.text(out), _, _), -append_assoc(E.text(errors), _, _), -shows, -says, -fine_is);
+            by ground(one_does(disk, name, out_now, errors_now), reads, append_nil, joined, all_bit)
+        }
+    };
+    all
+}
+```
+
+The others are whole in [checksum.hthr](../../examples/loops-sketch/checksum.hthr) (25 lines), [search.hthr](../../examples/loops-sketch/search.hthr) (23) and [root.hthr](../../examples/loops-sketch/root.hthr) (13).
+
+- `checksum` shows what the direction does. [Today's proof](../../bench/programs/checksum/checksum.hthr) begins with the *second* loop, because the first has to say what the second will do with its result. Forwards, the first fact is called `by_sixteen`, and the second loop starts with it.
+- `cat` got a little *longer* than [it is today](../../examples/world/cat.hthr): 11 lines for 10, and 829 characters for 625. It says forwards what it does, but the state is written as a tuple three times, and the laws of `++` are called by name.
+  So the direction alone doesn't answer Minus. The names and the way in which `one_does` is used do.
+- In the two others, the `if` had to be a theorem that is told what to prove (`Bool::either`), and its test came back as `leb(Succ(…), …) = true`.
+
+| | |
+| --- | --- |
+| **One reads** | The same story as in A, with positions in place of names |
+| **If a step fails** | The right line, and a state that one has to decode |
+| **Underneath** | As in A |
+| **It costs** | Nothing in the checker. The theorems go into `lib/std/core/loop.hthr`, and what adds up over `++` gets its lemma |
+
+### Way C: everything in the program
+
+**Sketch**, as in Dafny or Verus. The program says what it keeps and what it gives, and the theorem falls out:
+
+```heather
+fn lower_bound(xs: List<u32>, c: u32, n: u64, fits: n.toNat() <= len(xs), sorted: Sorted(xs)) → (found: u64, is: Found(xs, c, n, found)) {
+    let mut lo = 0;
+    let mut hi = n;
+    while lo < hi keeps so_far: Between(xs, c, n, lo, hi) {
+        let m = lo + (hi - lo) / 2;
+        if less: xs[m] < c {
+            lo := m + 1;
+            keeps so_far.after(sorted, fits, m, by omega, less);
+        } else {
+            hi := m;
+            keeps so_far.before(sorted, fits, m, by omega, by omega, less);
+        }
+    }
+    (lo, so_far.found(by omega))
+}
+
+fn checksum(xs: List<u32>) → (total: u32, is: total = sum(xs)) {
+    let n: u64 = BitVec::ofNat(len(xs));                         // needs len(xs) < 2^64 now, for a program that never did
+    let mut totals: Lanes<u32, 16> = Lanes::all(16, 0);
+    let mut i: u64 = 0;
+    while i.toNat() + 16 <= n.toNat() keeps so_far: totals.sum() + left(xs, i.toNat()) = sum(xs) {
+        totals := Lanes::both(+, totals, Lanes::load(xs, i.toNat(), 16, by omega));
+        i := i + 16;
+        keeps by ground(so_far, take_lanes);
+    }
+    let mut total = totals.sum();
+    while i < n keeps so_far: total + left(xs, i.toNat()) = sum(xs) {
+        total := total + xs[i];
+        i := i + 1;
+        keeps by ground(so_far, take_one);
+    }
+    (total, by ground(so_far, none_left))
+}
+
+fn cat<…>(disk: &mut D, names: List<Text>, out: &mut O, errors: &mut E) → (fine: Bool, does: Cat(was, names, out, errors, fine)) {
+    ghost let was := (disk: disk, out: out.text, errors: errors.text);
+    ghost let mut files: List<Reading> := [];
+    let mut fine := true;
+    for name in names, done keeps so_far:
+        (files, disk) = done.through(was.disk, reads)
+        ∧ out.text = was.out ++ files.flat_map(shown)
+        ∧ errors.text = was.errors ++ files.flat_map(complaint)
+        ∧ fine = files.all(well)
+    {
+        ghost files.push((reads(disk, name)).fst);
+        if ! one(&mut disk, name, &mut out, &mut errors) { fine := false; }
+        keeps by ground(so_far, one_does, List::through);
+    }
+    (fine, so_far)
+}
+
+fn root(k: ℕ, parents: &mut Buffer(u32, k), n, x: u64, ghost top, depth: ℕ → ℕ, leads: Roots(n, up(parents), top, depth), inside: x < n) → (at: u64, is: at = top(x) ∧ Roots(n, up(parents), top, depth)) {
+    let mut at = x;
+    while next := parents[at].resize(64); next != at keeps walk: Walk(n, top, depth, x, parents, at) decreases depth(at) {
+        parents[at] := parents[next];
+        at := next;
+        keeps walk.climbs(…);
+    }
+    (at, walk.ends(…))
+}
+```
+
+| | |
+| --- | --- |
+| **One reads** | One text. For `root` this is the best of all ways: the counter `left` and the test `at < n` go away, since the facts are there when the program needs them |
+| **If a step fails** | "`keeps` isn't true after this round", at the line in the program |
+| **Underneath** | The state gets a proof, which isn't there at run time. The result is a pair with a proof |
+| **It costs** | `ghost` values, `keeps`, results with a proof, and a reader of native code that leaves out all three. The largest of the four |
+
+What speaks against it as the only way: a program can have *several* theorems, and here it has one, chosen when it was written. `cat` gets two in [its new version](../library/cat-after.hthr): one for when all is well, and one for what each answer means. `checksum` would ask each caller for `len(xs) < 2^64`, which only the theorem needs.
+And whoever reads the program reads its proof too.
+
+### Way D: from line to line
+
+**Sketch**, as in Iris, VST or Lean's `mvcgen`. The proof is at a line of the program, and a step goes to the next. One theorem about `Shows(code, Q)` for each form of code, and a tactic that uses the one that fits:
+
+```heather
+{
+    steps lower_bound;
+    // at `while`: lo = 0, hi = n
+    while_ (λ (lo, hi) => Between(xs, c, n, lo, hi));
+    ?start := …;
+    { let_ m; if_ less; { set_ lo; close so_far.after(…) } { set_ hi; close so_far.before(…) } }
+    // after `while`
+    close so_far.found(…);
+}
+```
+
+I didn't write the other three out. They look alike, with a step for each line, and that is the finding: **it says a lot that the program has said.** It earns its place where the state is *not* a value: memory that is shared, pointers, several threads.
+There one needs a logic with its own rules anyway. For functions like these four, `follow` computes all the lines between two loops in one go. [`Account`](../../lib/std/cost/native/loops.hthr), the way in which running times are proved, has the same shape and the same trouble with names.
+
+### Side by side
+
+| | A: `follow` | B: today, forwards | C: in the program | D: line by line |
+| --- | --- | --- | --- | --- |
+| The proof has | the ideas | the ideas, and tuples | the ideas, inside of the program | the ideas, and the lines |
+| Several theorems about one program | yes | yes | no | yes |
+| Facts that the *program* needs (`xs[m]`) | no | no | **yes** | no |
+| New words | `follow`, `if on: _` | none | `keeps`, `ghost` | one for each form of code |
+| A new kind of loop | a new theorem | a new theorem | the language | a new theorem and a new step |
+| Fits "a tactic is a typed function" | yes | yes | it isn't a tactic | yes, with a type for code in the middle |
+
+The block `follow cat { for name in names, done { keeps …; } }` from the issue read well and is out, since it was a language of its own. Way A has all that it had, except that `done` and `now` are ordinary parameters.
+
+## 5. What the messages say
+
+Three mistakes in the checked proofs, and what today's Heather says. They are better than I thought.
+
+**A round doesn't keep what I claim.** I forgot in `cat` that `errors` grows, and wrote `errors_now.text = errors.text`:
+
+```
+cat.hthr:127:13: error: ground: can't prove `E.text(complain(errors_now, name, ?191)) == E.text(errors)`
+```
+
+This is exactly the reason, followed by 25 lines of facts. In way A it would say where it comes from:
+
+```
+cat.hthr:127: the round for `name` doesn't keep `now.errors.text = errors.text`:
+    can't prove `(complain(now.errors, name, why)).text = errors.text`
+    where one(now.disk, name, now.out, now.errors) went wrong with `why`
+```
+
+**The wrong half in binary search.** The right line, and the right reason: what is expected is that the number at `m` is smaller, and what is found is that it isn't. It is written so:
+
+```
+expected: leb(Succ(xs[now.fst + (now.snd - now.fst) / 2].toNat()), c.toNat()) == true
+   found: leb(Succ(xs[now.fst + (now.snd - now.fst) / 2].toNat()), c.toNat()) == false
+```
+
+**The start of the second loop in `checksum`.** The right place, and a goal of 400 characters, in which the run of the first loop occurs four times.
+
+So **messages need no work of their own.** A named goal says which part failed, and names for the state repair the rest. There is one exception: if the hidden parts of a theorem don't fit, the error is at the statement of the whole proof ("type mismatch", and not where). That cost me the most time.
+
+## 6. What to build, in this order
+
+Each is useful without the ones after it.
+
+| | Piece | What it does | Touches |
+| --- | --- | --- | --- |
+| 1 | **The theorems** | `each_keeps`, `each_reads`, `each_adds`, `while_keeps` move to `lib/std/core/loop.hthr`, with `List::through`. New proofs go forwards | the library |
+| 2 | **`apply` sees what the goal says about a value.** If a theorem ends in `Q(t)`, and `Q` is one of its parameters, `apply` takes `Q` from the goal by looking for `t` in it | `?end`, for loops and for every induction theorem. Without it one writes the goal down once more. [Issue](../../issues/apply-finds-what-the-goal-says-about-a-value.md) | `apply` |
+| 2b | **`apply` for a goal with an arrow.** Today it leaves no goals if what is to be proved is itself `A → B`. [Issue](../../issues/apply-leaves-no-goals-if-the-goal-has-an-arrow.md) | claims such as `now.fine → …` | `apply` |
+| 3 | **The next test in the goal,** `if on: _`, also in the parts of a pair | rounds with an `if` | `condition.rs`, which can find that test already |
+| 4 | **A function with a theorem in the list stays closed,** in `ground` | `by ground(one_does)` | `ground` |
+| 5 | **Names for the state of a loop,** as [tuples with names](../../issues/tuples-with-names.md). Underneath they are the pairs of today, so the proofs that exist go on working | goals, messages, `now.out` | `loops.rs`, printing |
+| 6 | **`follow`** | the rest: it stops at the first loop, and prints it under `where` | a step like `rw` |
+
+1 to 4 make the four proofs short. 5 and 6 make them readable.
+
+## 7. "Proper proof programming"
+
+Where does one write an ordinary *function* that builds such a proof? **When several proofs have the same parts, and one wants to put them together.** In `cat` the loop keeps three things, each of a well known kind. So let "something that a loop keeps" be a value:
+
+```heather
+// Checked: loops.hthr
+struct Kept(body, world, step, s) {
+    says: List<B> → S → Sort,                                                        // what is true after `read` was read
+    start: says([], s),
+    round: ∀ read x now, says(read, now) → says(read ++ [(step(world(now), x)).fst], body(x, now)),
+}
+
+fn Kept::adds(seen: S → Text, adds: B → Text, each: …) → Kept(…)                     // something grows
+fn Kept::all(fine: S → Bool, test: B → Bool, …, each: …) → Kept(…)                   // something was true each time
+fn Kept::and(one, other: Kept(…)) → Kept(…)                                          // both
+```
+
+These are three small functions. `adds` proves once and for all that growing texts add up, with the laws of `++`, and `and` puts two such proofs together. The proof of `cat` is then a list of what it keeps (checked, here without the arguments that A would find by itself):
+
+```heather
+Kept::and(Kept::adds(λ now => now.out.text, shown, ?out),
+    Kept::and(Kept::adds(λ now => now.errors.text, complaint, ?errors),
+        Kept::all(λ now => now.fine, well, Refl(), ?fine)))
+```
+
+What is left are four goals about one round, without `so_far` and without any law of lists. Each is one part of `one_does`, and all four have the same proof.
+
+It needs no new language: a proof is a value, so functions make proofs, and their type says that they are right. The other places where I'd write such a function:
+
+- **For a new kind of loop.** `each_reads` is one: it is proved from `each_rule`, and the user never sees how. A loop that goes over two lists, or that doubles its step, gets a theorem in the same way.
+- **For the parts of a large invariant.** `Walk` in union-find has four fields and three functions: `climbs`, `stays` and `ends`. The proof about the program calls them, and one can read it without knowing the fields.
+- **To compute a claim, and not only its proof.** `Kept::says` is computed from the parts. Nobody writes the long `∧`.
+
+Is `Kept` better than one `λ files now => … ∧ … ∧ …`? For three things of known kinds yes. For `Between` or `Walk`, where the parts need each other, no. I'd teach `Loop::keeps` first.
+
+## 8. `while … keeps` in the program, and the proof beside it
+
+They answer different questions, and both are needed:
+
+- **What the program needs to run belongs into the program.** `xs[m]` needs `m < len(xs)`. The union-find reads `parents[at]`, and needs `at < n`. Today the program tests such facts again in each round (`hi <= n`, `at < n`), or counts down a number that only shows the end (`left`).
+- **What only a theorem says belongs beside it.** That `at` is still below the same top doesn't matter to anyone who runs it.
+
+They meet in one rule: **what the program keeps, the proof has.** `while lo < hi keeps hi <= n` puts `hi <= n` into the state. `Loop::keeps` then gives it to `?round` and `?end` as a hypothesis, next to the test. Nobody proves it twice, and the claim gets shorter: `Between` loses its field `fits`.
+
+For union-find the line goes right through the middle:
+
+| Fact | Who needs it | Where |
+| --- | --- | --- |
+| `at < n`, and every parent is below `n` | the program, for `parents[at]` | `keeps` in the program. For the parents it is best in the type: a struct with the buffer and the proof, as `Buffer(A, n)` has its length |
+| No walk goes in a circle | the program, to end without a counter | `decreases depth(at)`. `depth` is a function that only proofs use, so this one needs `ghost`, or stays a counter |
+| The top stays the same, the way gets shorter | the theorem | beside it, in `Walk` |
+
+So I'd build `keeps` in programs as [its issue](../../issues/loop-invariant-in-source-k1.md) has it, with the same word and nothing else of way C. `ghost` can wait until a program needs it that isn't union-find.
+
+## 9. What I'd do next
+
+1. The theorems into the library. `checksum` gets the proof in its new order, and `lower_bound` the proof that it finds the right place, which it doesn't have yet.
+2. `apply` that takes the claim from the goal, and `if on: _`.
+3. Then the long proof about Kruskal on lists of words. It has more loops than these four programs together, and is the first large test. Its walk to the root is done with `root_is`.
+
+## 10. Questions
+
+Minus answered on 2026-12-24, "build it":
+
+- **421:** "Dunno. I like the current version. There may be a better notion, unsure." So `follow f;` is built as recommended, and nothing else should rest on its exact form. Whoever has used it in ten proofs writes down here what was in the way.
+- **422:** "Aim for one name yeah, there may be nuances that need distinct names but usually you should be abstracted over caring about that."
+- **423, 424:** yes.
+- **425, 426, 427:** as recommended.
+
+**421. Is `follow f;` right as a step that opens `f` up to its first loop, and does nothing else?** It doesn't go into the loop, and doesn't open the functions that `f` calls.
+*Recommended: yes.* The alternative is that `follow` also uses the loop's theorem, as in `follow cat keeping (λ files now => …)`. That is one line less, and one can't see where the loop's goals come from.
+
+**422. May one name do for all loops?** `Loop::keeps` for `for x in xs`, for `for i in n` and for `while`. What the claim gets differs: `λ done now`, `λ i now`, `λ now`.
+
+```heather
+apply Loop::keeps(λ now => …);            // or Loop::while_keeps, Loop::each_keeps, Loop::count_keeps
+```
+
+*Recommended: yes.* The loop in the goal says which it is. Until `apply` can do that, the three have their own names, as in the sketch. A distinct name stays only where the proof has to say something else, and then the name says what.
+
+**423. Does the state of a loop become a tuple with names?** `now.out` in place of `now.snd.fst`, with the names of the source. *Recommended: yes*, with the pair of today underneath, so that the old rules and their dozens of uses stay as they are. If two variables have the same name, the later one gets it, as in the source.
+
+**424. May a proof say "the next test in the goal"?**
+
+```heather
+if less: _ { … } else { … }
+```
+
+*Recommended: yes.* `less` has the test as its type, and the editor shows it. One could write the test too, as today, and it is compared with the one in the goal. The danger is that a changed program silently changes which test is meant. Its two branches then no longer fit, and the error is there.
+
+**425. Does `ground` leave a function closed if it is given a theorem about it?** `by ground(one_does)` uses the theorem and doesn't open `one`. `by ground(one_does, one)` does both. *Recommended: yes.* It may slow or break some proofs that rely on both, so it needs one run over the library.
+
+**426. Is `keeps` only for what the program needs?** One *can* write all of `Between` behind `while lo < hi keeps …`, and nothing would forbid it.
+*Recommended: yes, as a rule of style:* the program says what it needs to run, the theorem what it does. Then a program has as many theorems as one likes.
+
+**427. Do we want `ghost` values,** variables that a program carries only for its proof, such as the list of files read so far in way C? *Recommended: not now.* The proofs beside the program get by without them (`through` is that list). The one place where I missed them is the end of the walk in union-find.

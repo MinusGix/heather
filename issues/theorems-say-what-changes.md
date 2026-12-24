@@ -1,5 +1,5 @@
 ---
-title: "`changes disk, out;`, so that a theorem needn't say what stays the same"
+title: A theorem that needn't say what stays the same
 status: open
 labels: [design, proofs, ergonomics]
 area: language
@@ -10,43 +10,33 @@ milestone: [lang-proof-modularity]
 
 Minus, 2026-12-24, about `cat_joins` in [the sketch of cat](../docs/library/cat-after.hthr): "having to explicitly reproduce errors is kinda eh, in some sense that's something we want to just let pass through us."
 
-A function that is lent four things and changes two of them has a theorem with two lines that say nothing happened:
+`cat` is lent four things. The theorem about the good case is about `out`, and had a line more, `errors.text = was.errors`, so that whoever calls `cat` still knows it.
 
-```heather
-answer = Ok(true)
-∧ out.text = was.out ++ texts.flatten()
-∧ errors.text = was.errors            // nothing was written there
-```
+## Now: one full theorem, and small ones that follow from it
 
-If one leaves the line out, the theorem doesn't say it, and whoever calls `cat` has lost what they knew about `errors`. So it can't just be dropped.
+Minus: "can we define cat_joins in terms of cat_tells then?" Yes, and then the line isn't needed.
 
-## Proposed
+- **`cat_tells` is the full one.** It says what happens to each thing in each case. For files that are all whole its line about `errors` *is* "nothing was added", since no file has a complaint.
+- **`cat_joins` says only what somebody asks about,** and follows from `cat_tells`. It is silent about `errors`. Whoever needs that takes `cat_tells`.
 
-```heather
-{
-    changes disk, out;
-    let was := out.text;
-    let answer := cat(&mut disk, names, &mut out, &mut errors);
+**What it asks of the full theorem.** It has to say when the bad case can happen. The first sketch said only "`Err`: what arrived is a beginning". From that nobody can conclude that there is no `Err` when the output takes everything. Now it says that there was no room. That is the general rule: a case that a caller
+wants to exclude needs its reason in the theorem.
 
-    answer = Ok(true) ∧ out.text = was ++ texts.flatten()
-}
-```
+## Turned down: `changes disk, out;` in the statement
 
-- **It stands for the missing lines:** for each thing that the block lends and that isn't named, `errors = errors before`. That is stronger than the line about the text, since it is about the whole thing, and simpler to use: `rw` puts the old one in place.
-- **What is named and not described** (`disk` here) may have changed in any way. The reader sees that the theorem leaves something open.
-- **A part can be named:** `changes app.out;` leaves `app.log` as it was.
-- **Without `changes`** a theorem means what it means today. Nothing is assumed silently.
-- **The proof gets one goal for each,** and for a function that never touches the thing it is `Refl()`.
+It stood for "everything else is as before". Minus: "I don't wholly like the changes syntax. It feels like wrong layer". The right layers are there already:
 
-A theorem that uses another one gets these equations with it, and `ground` rewrites with them by itself. That is what makes "it passes through us" true for the caller as well.
+- **What a function can never touch, its type says.** Only what it takes as `&mut` can change. If a function gets `errors` and never uses it, it shouldn't take it.
+- **What it leaves alone in some cases** is a fact about values, and belongs into the case.
 
-Dafny has the same idea under the name `modifies`. There it is asked of every method. Here it is offered, since a function without `&mut` for a thing can't change it anyway, and its type says so already.
+## Still open
 
-## Questions
+A function with ten things that it may change, and a theorem about each path. Then the full theorem is long, whatever the form. Two ways to look at when there is such a program: one struct that holds the ten (`app`), with `app.log = was.log` found by computing. Or a pure function that says what the program adds, as `new` in the sketch, with all other theorems about that function
+([[linked-views]]).
 
-- Should the compiler find it by itself for simple cases, "`cat_joins` never touches `errors`", and offer to add the line?
-- Does `changes` also help at a loop: "this loop changes `out` and `fine`"? That is known from the text of the loop, so it could always be there ([[proofs-that-follow-the-program]]).
+## The same text isn't the same value
 
-## Done when
+Found when the proofs were tried ([the design](../docs/tactics/proofs-that-follow-the-program-design.md#what-a-loop-doesnt-change)): `cat_tells` speaks about the *text* of `errors`. For any `E: Write`, two values with the same text may differ. Whoever needs that `errors` itself is as before has a theorem of its own,
+`cat_is_quiet` in [cat.hthr](../examples/loops-sketch/cat.hthr), checked for the `cat` of today: `fine = true → errors = was`.
 
-`cat_joins` checks as written, and a theorem about `main` that uses it knows that `errors` is as before, without a line about it.
+At a loop nothing is needed. What it never assigns isn't part of its state. For what it assigns only in some rounds one says when: `now.fine → now.errors = errors`.
