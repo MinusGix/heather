@@ -150,7 +150,7 @@ namespace State({ count: u64 }) {
             None => λ _ no => none_or_some(no),
             Some(k) => λ is same => {
                 have it: k = m := Option::some_inj(_, _, same);
-                eq_subst_l(λ(k: u64) => ∀ is: s.live(b) = Some(k), P(s.given(b, m.toNat(), Some(k), is)), it, λ is => Condition::either(P, λ(_: m.toNat() = m.toNat()) => at(_), λ no => false_elim(no(Refl()))))(is)
+                eq_subst_l(λ(k: u64) => ∀ is: s.live(b) = Some(k), P(s.given(b, m.toNat(), Some(k), is)), it, λ is => if h: m.toNat() = m.toNat() { at(_) } else { false_elim(h(Refl())) })(is)
             }
         }
     }

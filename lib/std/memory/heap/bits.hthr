@@ -8,13 +8,7 @@ import std::memory::lists;
 
 // What holds on both sides of an `if` holds for it.
 theorem Condition::either<P, A>(inst d: Decide<P>, { x, y: A }, Q: A → Sort, yes: P → Q(x), no: ¬P → Q(y)): Q(if P { x } else { y }) {
-    if h: P {
-        rw(Condition::taken(h));
-        yes(h)
-    } else {
-        rw(Condition::skipped(h));
-        no(h)
-    }
+    if h: P { yes(h) } else { no(h) }
 }
 
 // # Finding one

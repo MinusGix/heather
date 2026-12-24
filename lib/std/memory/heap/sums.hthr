@@ -92,18 +92,3 @@ theorem sum_least(n: Nat, f, g: Nat → Nat, less: ∀ i: Nat, i < n → f(i) <=
         }
     }
 }
-
-// A sum that isn't 0 has a part that isn't.
-theorem sum_some(n: Nat, f: Nat → Nat): 0 < sum(n, f) → ∃ i: Nat, i < n ∧ 0 < f(i) {
-    match n {
-        Zero => λ some => false_elim(nat_succ_not_le_zero(_, some)),
-        Succ(m) with (ih) => λ some => match zero_or_more(f(m)) {
-            Inl(none) => {
-                have all: 0 < f(m) + sum(m, f) := some;
-                have ⟨i, low, more⟩ := ih(by omega);
-                ⟨i, by omega, more⟩
-            },
-            Inr(more) => ⟨m, by omega, more⟩
-        }
-    }
-}

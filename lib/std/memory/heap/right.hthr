@@ -561,28 +561,22 @@ namespace Pages({ count: u64 }) {
         }
     }
 
-    theorem take_is(s: Pages(count), n: u64): Pages::take(s, n) = if n <= 512 { s.take_at(n, s.place_for(class_of(n), class_small(n))) } else { (None, s) } { Refl() }
-
     theorem take_at_right(s: Pages(count), { first: Nat }, { live: Blocks() }, r: Right(count, s, first, live), n: u64, small: n.toNat() <= 512, place: Option<u64>): PlaceChoice(count.toNat(), first, live, kind_of(n), place) → TakeRight(count, s, first, live, n, (s.take_at(n, place)).fst, (s.take_at(n, place)).snd) {
         match place {
             None => λ full => ⟨Refl(), Inr(Full::mk(full.left, full.right))⟩,
-            Some(b) => λ g => Bool::if_rule(_, _, _, λ(r: Pair<Option<u64>, Pages(count)>) => TakeRight(count, s, first, live, n, r.fst, r.snd), λ h => s.taken(r, b, n, class_small(n), in_memory(b, count, Condition::yes(Nat::le_decide, h)), small, g), λ h => false_elim(Condition::no(Nat::le_decide, h)(page_below(b, count, g.high))))
+            Some(b) => λ g => if h: b >> 9 < count { s.taken(r, b, n, class_small(n), in_memory(b, count, h), small, g) } else { false_elim(h(page_below(b, count, g.high))) }
         }
     }
 
     // `take` finds room if there is some, and then the block is in use.
     theorem take_right(s: Pages(count), { first: Nat }, { live: Blocks() }, r: Right(count, s, first, live), n: u64): TakeRight(count, s, first, live, n, (Pages::take(s, n)).fst, (Pages::take(s, n)).snd) {
-        let Q := λ(r: Pair<Option<u64>, Pages(count)>) => TakeRight(count, s, first, live, n, r.fst, r.snd);
-        have large: ¬(n <= 512) → Q((None, s)) := λ large => ⟨Refl(), Inl(more_than(n, large))⟩;
-        eq_subst_l(Q, s.take_is(n), Condition::either(Q, λ(small: n <= 512) => s.take_at_right(r, n, small, _, s.place_for_right(r, class_of(n), class_small(n))), large))
+        if small: n <= 512 { s.take_at_right(r, n, small, _, s.place_for_right(r, class_of(n), class_small(n))) } else { ⟨Refl(), Inl(more_than(n, small))⟩ }
     }
 
     // And `give` ends that.
     theorem give_right(s: Pages(count), { first: Nat }, { live: Blocks() }, r: Right(count, s, first, live), b, n: u64, had: live(b.toNat()) = Some(n)): Right(count, Pages::give(s, b, n), first, with (live, b.toNat(), None)) {
         let after := with (live, b.toNat(), None);
         have a: Added(count.toNat(), first, after, live, b.toNat(), n) := Added::given(r.lie, b.toNat(), n, had);
-        Bool::if_rule(_, _, _, λ(s: Pages(count)) => Right(count, s, first, after),
-            λ h => s.mark_right(first, live, after, class_of(n), b, false, class_small(n), in_memory(b, count, Condition::yes(Nat::le_decide, h)), r, a.page.left, sym(_, _, cong(λ(o: Option<u64>) => o.is_some(), _, _, a.was)), λ x other => sym(_, _, a.others(x, other)), Inr(a.kind_now()), a.kind_before(), a.lie_back(r.lie)),
-            λ h => false_elim(Condition::no(Nat::le_decide, h)(page_below(b, count, a.page.right))))
+        if h: b >> 9 < count { s.mark_right(first, live, after, class_of(n), b, false, class_small(n), in_memory(b, count, h), r, a.page.left, sym(_, _, cong(λ(o: Option<u64>) => o.is_some(), _, _, a.was)), λ x other => sym(_, _, a.others(x, other)), Inr(a.kind_now()), a.kind_before(), a.lie_back(r.lie)) } else { false_elim(h(page_below(b, count, a.page.right))) }
     }
 }

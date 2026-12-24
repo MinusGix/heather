@@ -88,15 +88,11 @@ theorem same_loop<S, R>(k, l: Loop<S, R>, agree: ∀ s: S, ∀ run: S → R, Loo
     Loop::rule(k, λ t => Loop::run(l, t) = end, λ r => r = end, λ t is => same_pass(k.step(t), Loop::run(l), end, trans(_, _, _, agree(t, Loop::run(l)), trans(_, _, _, sym(_, _, Loop::run_unfold(l, t)), is))), s, Refl())
 }
 
-fn go(count, i: u64, low: i < count, here: u64) → Pass<u64, Option<u64>>(words_left(count), i) { if here == 0 { Again(Lower::mk(i + 1, Squash::mk(by omega))) } else { Done(Some(64 * i + here.ctz())) } }
-
-theorem go_same(count, i: u64, p, q: i < count, { x, y: u64 }, same: x = y): go(count, i, p, x) = go(count, i, q, y) {
-    rw(same, le_unique(_, _, p, q));
-    Refl()
-}
-
 theorem look_same(count: u64, word, other: (i: u64) → i < count → u64, same: ∀ i: u64, ∀ low: i < count, word(i, low) = other(i, low), i: u64): find_from(count, word, i) = find_from(count, other, i) {
-    Bool::if_rule(_, _, _, λ p => p = find_from(count, other, i), λ h => sym(_, _, Bool::if_taken(h, λ e => go_same(count, i, Condition::yes(Nat::le_decide, e), Condition::yes(Nat::le_decide, h), trans(_, _, _, sym(_, _, same(i, _)), same_word(word, Refl(), _, _))))), λ h => sym(_, _, Bool::if_skipped(h)))
+    if low: i < count {
+        rw(same(i, _));
+        Refl()
+    } else { Refl() }
 }
 
 theorem first_set_same(count: u64, word, other: (i: u64) → i < count → u64, same: ∀ i: u64, ∀ low: i < count, word(i, low) = other(i, low)): first_set(count, word) = first_set(count, other) {
@@ -135,17 +131,6 @@ fn first_of(count, n: u64, place: Option<u64>) → Option<u64> { if n <= 512 { i
 
 theorem page_word_is(count, p, i: u64, fits: (512 * count).toNat() = 512 * count.toNat(), page: p < count, low: i.toNat() < 8): (8 * p + i).toNat() = 8 * p.toNat() + i.toNat() { by omega }
 
-theorem match_same({ x, y, u, v: Option<u64> }, first: x = y, second: u = v): (match x {
-    Some(p) => Some(p),
-    None => u
-}) = (match y {
-    Some(p) => Some(p),
-    None => v
-}) {
-    rw(first, second);
-    Refl()
-}
-
 namespace Pages({ count: u64 }) {
     fn SameTable(s, t: Pages(count)) → Type { ∀ i: Nat, i < table_end(count.toNat()) → nth(t.words, i) = nth(s.words, i) }
 
@@ -168,7 +153,8 @@ namespace Pages({ count: u64 }) {
     theorem same_page_for({ s, t: Pages(count) }, table: SameTable(s, t), c: u64, next: (c + 1).toNat() < 18, zero: (0: u64).toNat() < 18): t.page_for(c, next, zero) = s.page_for(c, next, zero) {
         have open: t.page_in(c + 1, next) = s.page_in(c + 1, next) := same_page_in(table, c + 1, next);
         have free: t.page_in(0, zero) = s.page_in(0, zero) := same_page_in(table, 0, zero);
-        match_same(open, free)
+        rw(open, free);
+        Refl()
     }
 
     // What `place_for` does with the page that it finds.
@@ -187,17 +173,10 @@ namespace Pages({ count: u64 }) {
     theorem same_place_on({ s, t: Pages(count) }, table: SameTable(s, t), c: u64, h: c.toNat() < 17, page: Option<u64>): t.place_on(c, h, page) = s.place_on(c, h, page) {
         match page {
             None => Refl(),
-            Some(p) => {
-                let found := λ(j: Option<u64>) => match j {
-                    None => None,
-                    Some(j) => Some(512 * p + j)
-                };
-                Bool::if_rule(_, _, _, λ(r: Option<u64>) => r = s.place_on(c, h, Some(p)), λ on => {
-                    let low := Condition::yes(Nat::le_decide, on);
-                    have there: s.place_on(c, h, Some(p)) = found(s.place_in(c, p, h, low)) := Bool::if_taken(on, λ e => cong(λ(k: p < count) => found(s.place_in(c, p, h, k)), _, _, le_unique(_, _, Condition::yes(Nat::le_decide, e), low)));
-                    trans(_, _, _, cong(found, _, _, same_place_in(table, c, p, h, low)), sym(_, _, there))
-                }, λ off => sym(_, _, Bool::if_skipped(off)))
-            }
+            Some(p) => if low: p < count {
+                rw(same_place_in(table, c, p, h, _));
+                Refl()
+            } else { Refl() }
         }
     }
 
@@ -206,14 +185,12 @@ namespace Pages({ count: u64 }) {
     theorem answer_is(s: Pages(count), n: u64, place: Option<u64>): (s.take_at(n, place)).fst = in_region(count, place) {
         match place {
             None => Refl(),
-            Some(b) => Bool::if_rule(_, _, _, λ(r: Pair<Option<u64>, Pages(count)>) => r.fst = in_region(count, Some(b)), λ on => sym(_, _, Condition::taken(Condition::yes(Nat::le_decide, on))), λ off => sym(_, _, Condition::skipped(Condition::no(Nat::le_decide, off))))
+            Some(b) => if b >> 9 < count { Refl() } else { Refl() }
         }
     }
 
     theorem first_is(s: Pages(count), n: u64): (Pages::take(s, n)).fst = first_of(count, n, s.place_for(class_of(n), class_small(n))) {
-        let place := s.place_for(class_of(n), class_small(n));
-        let Q := λ(r: Pair<Option<u64>, Pages(count)>) => r.fst = first_of(count, n, place);
-        eq_subst_l(Q, s.take_is(n), Condition::either(Q, λ(small: n <= 512) => trans(_, _, _, s.answer_is(n, place), sym(_, _, Condition::taken(small))), λ large => sym(_, _, Condition::skipped(large))))
+        if small: n <= 512 { s.answer_is(n, _) } else { Refl() }
     }
 
     // `take` picks the same block in two heaps where the same blocks are in use, whatever was
