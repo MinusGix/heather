@@ -27,13 +27,10 @@ theorem Int::bounds_of_step(b: Int, s: IntDivMod, h: DivModBounds(b, s)): 0 <= i
 namespace Int {
     theorem of_nat_lt(m, n: ℕ, h: m < n): OfNat(m) < OfNat(n) { (ofNat_lt_iff(m, n)).mp(h) }
 
-    theorem of_nat_mul(m, n: ℕ): OfNat(m * n) = OfNat(m) * OfNat(n) {
-        rw(Nat::mul_eq(m, n));
-        Refl()
-    }
+    theorem of_nat_mul(m, n: ℕ): OfNat(m * n) = OfNat(m) * OfNat(n) { Refl() }
 
     theorem of_nat_div_add_mod(a, b: ℕ): OfNat(b) * OfNat(a / b) + OfNat(a % b) = OfNat(a) {
-        have parts: OfNat(mul(a / b, b) + a % b) = OfNat(a) := by rw(div_mul_add_mod(a, b));
+        have parts: OfNat((a / b) * b + a % b) = OfNat(a) := by rw(div_mul_add_mod(a, b));
         by ring(parts)
     }
 
@@ -186,11 +183,11 @@ namespace Nat {
         mod_eq(_, parts)
     }
 
-    theorem mod_sub_mul({ t, n, q: ℕ }, h: n * q <= t): (t - mul(n, q)) % n = t % n {
+    theorem mod_sub_mul({ t, n, q: ℕ }, h: n * q <= t): (t - n * q) % n = t % n {
         have ⟨k, hk⟩ := le_split(h);
-        have rest: t - mul(n, q) = k := by omega;
-        have whole: t = mul(n, q) + k := by omega;
-        have parts: OfNat(k) = OfNat(mul(n, q) + k) + OfNat(n) * -OfNat(q) := by ring;
+        have rest: t - n * q = k := by omega;
+        have whole: t = n * q + k := by omega;
+        have parts: OfNat(k) = OfNat(n * q + k) + OfNat(n) * -OfNat(q) := by ring;
         rw(-whole) in parts;
         rw(rest);
         mod_eq(_, parts)

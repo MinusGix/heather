@@ -357,8 +357,8 @@ fn omega_and_holes_use_source_names() {
     assert!(sum(11, "!= 21").contains("error: omega: gave up after 512 cases"), "{}", sum(11, "!= 21"));
     let text = run("import std::num;\ntheorem t(low, high: Nat, h: low < high): low < high + 1 = ?goal;");
     assert!(text.ends_with("goal: low < high + 1\ncontext:\n  low: Nat\n  high: Nat\n  h: low < high\n"), "{text}");
-    let text = run("import std::num;\ntheorem t: 2 * 3 == 6 = Refl();");
-    assert!(text.contains("goal: 2 * 3 == 6\nNat `*` does not compute here. Use `by ring`"), "{text}");
+    let text = run("import std::num;\ntheorem t: 2 * 3 == 7 = Refl();");
+    assert!(text.contains("goal: 2 * 3 == 7\n left: 6\nright: 7"), "{text}");
 }
 
 #[test]
@@ -677,7 +677,7 @@ fn goals_print_as_source() {
         ("P: Nat -> Type, Q: Nat -> Type", "(P(3) ↔ Q(3)) -> (∃ x: Nat, P(x)) -> 1 != 2"),
         ("a, b, c: Nat", "a * (b + c) - 1 <= a - (b - c)"),
         ("b: Bool", "(if b { 1 } else { 2 }) == 1"),
-        ("a, b: Nat", "mul(a, b) == a * b"),
+        ("a, b: Nat", "a * b == b * a"),
         ("f, g: Nat -> Nat", "f * g + 1 == g"),
         ("a, b: u8", "a + 1 == b * 2 - 3"),
         ("a, b: u64", "a & 255 == b >> 8"),

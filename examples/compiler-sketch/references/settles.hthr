@@ -18,6 +18,7 @@ import self::calls_right;
 import self::check;
 import self::named_right;
 import self::flow_right;
+import self::opened_right;
 import self::check_right;
 
 namespace Places {
@@ -1329,18 +1330,37 @@ namespace Places {
             }
         }
 
+        theorem fair_below(n: Nat, why: Nat → Option<Why>, h: (i: Nat) → All_fair(why(i))): All_fair(first_below(n, why)) {
+            match n {
+                Zero => (),
+                Succ(i) with (ih) => fair_first(_, _, ih, h(i))
+            }
+        }
+
         // # The theorem
         // The check never gives up on a loop. It asks for signatures that are in order, as `passes_check`
         // does too.
-        theorem never_restless(G: Nat → Signature, ends: (i: Nat) → in_order((G(i)).count, (G(i)).finish) == true, g: Signature, c: Code, start: in_order(g.count, g.start) == true): check_code(G, g, c) == Found::refused(Why::restless) → Empty {
-            let go: (r: Found) → Calm(Starts_with(g.count, g.start), r) → keeps_promise(g, r) == Found::refused(Why::restless) → Empty = |r| match r {
-                refused(w) => |fair, e| along(Calm(Starts_with(g.count, g.start)), e, fair),
-                ok(n, xs) => |_| match n {
-                    None => |e| along(Is_ok, e, ()),
-                    Some(t) => on_either(keeps_word(g, t), |r: Found| r == Found::refused(Why::restless) → Empty, |e| along(Is_ok, e, ()), |e| along(|r: Found| Calm(Starts_with(g.count, g.start), r), e, ()))
+        theorem never_restless(G: Nat → Signature, ends: (i: Nat) → in_order((G(i)).count, (G(i)).finish) == true, g: Signature, own: Nat, c: Code, start: in_order(g.count, g.start) == true): check_code(G, g, own, c) == Found::refused(Why::restless) → Empty {
+            let k = g.count + own;
+            let t = opened(g.count, own, g.start);
+            let F = opened_fine(g.count, own, g.start, in_order_right(_, _, start));
+            let P = Starts_with(k, t);
+            let left: (t: Known) → All_fair(left_behind(g, own, t)) = |t| fair_below(own, _, |j| fair_first(_, _, fair_below(_, _, |r| fair_or(_, Why::outlives(Name::reg(r), g.count + j), ())), fair_below(_, _, |i| fair_or(_, Why::outlives(Name::root(i), g.count + j), ()))));
+            let promise: (w: Option<Why>) → All_fair(w) → (b: Bool) → (t: Known) → (xs: List<Option<Known>>) → unless(w, on_side(b, Found::ok(Some(t), xs), Found::refused(Why::promise))) == Found::refused(Why::restless) → Empty = |w| match w {
+                Some(_) => |fair, _, _, _, e| along(Calm(P), e, fair),
+                None => |_, b, _, _| match b {
+                    true => |e| along(Is_ok, e, ()),
+                    false => |e| along(Calm(P), e, ())
                 }
             };
-            go(_, flow_calm(G, |i| in_order_right(_, _, ends(i)), g.count, firm_of(g), open_in(g), c)(Starts_with(g.count, g.start), |j, low| owners_there(g.count, j, g.start.rows, low, g.start.rows.size), g.start, in_order_right(_, _, start), within_itself(g.count, g.start)))
+            let go: (r: Found) → Calm(P, r) → keeps_promise(g, own, r) == Found::refused(Why::restless) → Empty = |r| match r {
+                refused(_) => |fair, e| along(Calm(P), e, fair),
+                ok(n, xs) => |_| match n {
+                    None => |e| along(Is_ok, e, ()),
+                    Some(t) => promise(_, left(t), _, t, xs)
+                }
+            };
+            go(_, flow_calm(G, |i| in_order_right(_, _, ends(i)), k, firm_of(g), open_in(g), c)(P, |j, low| owners_there(k, j, t.rows, low, t.rows.size), t, F, within_itself(k, t)))
         }
     }
 }

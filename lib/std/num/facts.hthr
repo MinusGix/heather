@@ -6,10 +6,10 @@ namespace Nat {
 
     theorem div_between(q, r, n, d: Nat, e: q + r == n, h: r < d): And::<q <= n, n < q + d> { ⟨by omega, by omega⟩ }
 
-    theorem div_known(n, d: Nat): Or::<d <= 0, And::<mul(div(n, d), d) <= n, n < mul(div(n, d), d) + d>> {
+    theorem div_known(n, d: Nat): Or::<d <= 0, And::<div(n, d) * d <= n, n < div(n, d) * d + d>> {
         match divmod_spec(n, d).right {
             Inl(h) => Inl(h),
-            Inr(h) => Inr(div_between(mul(div(n, d), d), mod(n, d), n, d, div_mul_add_mod(n, d), h))
+            Inr(h) => Inr(div_between(div(n, d) * d, mod(n, d), n, d, div_mul_add_mod(n, d), h))
         }
     }
 

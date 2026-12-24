@@ -25,11 +25,14 @@
 //   and where two ways meet.
 // - `turns_right`, `call_turns_right`: it ends every name that the rules end.
 // - `named_right`, `flow_right`: the same in the names of a program, for any code.
+// - `own_right`, `opened_right`: a routine may have variables of its own. The first is about the values
+//   and the machine, the second about the table.
 // - `compare`: the rules and the table side by side on examples, to see that nothing is refused
 //   without a reason.
 //
-// Left out: shared references, types with several shapes, ranges of an array, owners that are
-// local to a function, generics with traits, threads, freeing memory and running out of it.
+// Left out: shared references, types with several shapes, ranges of an array, generics with traits,
+// threads, freeing memory and running out of it. A routine gives back the block of its own variables,
+// and not the blocks that hang under them.
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
@@ -362,7 +365,9 @@ namespace Places {
         stored: (j: Nat) → (c, p: Path()) → f.use_(Name::root(j)) == true → Under(c, [j]) → s.tree(c) == Cell::ref(p) → Live(s.tree, at_, p, m.mem.at(at_(c))),
         known: (x, y: Name) → (p, q: Path()) → Holds(s, x, p) → Spot(s, y, q) → Fact(f.know(x, y), p, q),
         split: (i, j: Nat) → (c, e, p, q: Path()) → f.split(i, j) == true → (c == e → Empty) → Under(c, [i]) → Under(e, [j]) → s.tree(c) == Cell::ref(p) → s.tree(e) == Cell::ref(q) → Apart(p, q),
-        born: (x: Name) → (p: Path()) → Holds(s, x, p) → Born(k, s0, f.not_from(x), p)
+        born: (x: Name) → (p: Path()) → Holds(s, x, p) → Born(k, s0, f.not_from(x), p),
+        // There is something in a register that may be used.
+        holds: (r: Nat) → f.use_(Name::reg(r)) == true → s.regs(r) == Cell::none → Empty
     }
 
     // An address that these trees don't use.
@@ -741,7 +746,7 @@ namespace Places {
     // name that holds it at the start.
     fn lifted(k: Nat, f: Facts, c: Call) → Facts {
         Facts::mk(|x| match x {
-            reg(r) => from_arg(arg(c.passed, r), true, |a| f.use_(Name::reg(a))),
+            reg(r) => from_arg(arg(c.passed, r), false, |a| f.use_(Name::reg(a))),
             root(j) => from_arg(arg(c.lent, j), true, |a| use_around(k, f, a))
         }, |x, y| from_arg(who(c, y), unset(y), |b| match x {
             reg(r) => from_arg(arg(c.passed, r), Know::apart, |a| f.know(Name::reg(a), Name::reg(b))),
@@ -1165,7 +1170,8 @@ namespace Places {
     // # Whole programs
     // Two routines are built in, since the operations above restructure nothing.
     inductive Body {
-        code(c: Code),
+        // `own` is the number of variables that belong to the routine and can be lent.
+        code(own: Nat, c: Code),
         // Puts a new node with the cells `0 … last` at the lent place, with 0 in each.
         fresh(last: Nat),
         // Exchanges what lies at the two lent places, like `mem::swap`.
@@ -1173,10 +1179,34 @@ namespace Places {
     }
 
     struct Routine {
+        // How many places it is lent.
+        count: Nat,
         // It is only for an empty cell, which holds no places. That is part of what a call of it means.
         empty: Bool,
         body: Body
     }
+
+    // ## Variables that belong to a routine
+    // `let mut x = 0;` makes one more owner, which the caller doesn't know. A routine that is lent `n`
+    // places has them behind those, as the owners `n … n + own - 1`. Each holds the number 0 first.
+    fn is_own_cell(n, own: Nat, c: Path()) → Bool {
+        match c {
+            Nil => false,
+            Cons(j, c) => Bool::and(eq_path(c, Nil), Bool::and(leb(n, j), leb(Succ(j), n + own)))
+        }
+    }
+
+    fn with_own(n, own: Nat, s: State) → State { State::mk(s.regs, |c| on_side(is_own_cell(n, own, c), Cell::num(0), s.tree(c))) }
+
+    // When the routine is done, they are gone, and so is a reference to them.
+    fn still_ours(n: Nat, v: Cell) → Cell {
+        match v {
+            ref(p) => on_side(rooted(n, p), v, Cell::none),
+            _ => v
+        }
+    }
+
+    fn without_own(n: Nat, s: State) → State { State::mk(|r| still_ours(n, s.regs(r)), |c| on_side(rooted(n, c), s.tree(c), Cell::none)) }
 
     // What `fresh` and `swap` mean.
     fn built(last: Nat) → Tree() {
@@ -1245,23 +1275,42 @@ namespace Places {
 
     fn take(m: Memory, b: Nat) → Memory { Memory::mk(taken(m, b), cleared(m, b), still_room(m, b)) }
 
+    // The routine's own variables lie in a block of memory, its frame. It is taken at the start, and
+    // free again at the end. So a reference to one of them would lead to memory of somebody else.
+    fn with_frame(n, b: Nat, m: Machine) → Machine { Machine::mk(m.regs, |j| on_side(leb(Succ(j), n), m.roots(j), Adr::mk(b, j)), take(m.mem, b)) }
+
+    fn given_back(m: Memory, b: Nat) → Nat → Bool { |x| Bool::and(Bool::not(same(x, b)), m.used(x)) }
+
+    theorem room_again(m: Memory, b: Nat): Exists<Nat>(|n| (x: Nat) → n <= x → given_back(m, b)(x) == false) {
+        let none_: (c: Bool) → Bool::and(c, false) == false = |c| match c {
+            true => Refl(),
+            false => Refl()
+        };
+        let ⟨n, h⟩ = m.room;
+        ⟨n, |x, le| chain(mapped(Bool::and(Bool::not(same(x, b))), h(x, le)), none_(_))⟩
+    }
+
+    fn free(m: Memory, b: Nat) → Memory { Memory::mk(given_back(m, b), m.at, room_again(m, b)) }
+
+    fn without_frame(b: Nat, m, v: Machine) → Machine { Machine::mk(v.regs, m.roots, free(v.mem, b)) }
+
     fn Builds_there(last: Nat) → Machine → Machine → Sort { |m, u| Exists<Nat>(|b| Pair<m.mem.used(b) == false, u == Machine::mk(m.regs, m.roots, write(take(m.mem, b), m.roots(0), Word::adr(Adr::mk(b, 0))))>) }
 
     fn Swaps_there() → Machine → Machine → Sort { |m, u| u == Machine::mk(m.regs, m.roots, write(write(m.mem, m.roots(0), m.mem.at(m.roots(1))), m.roots(1), m.mem.at(m.roots(0)))) }
 
     // ## The two languages
     // `d` bounds how deep calls go. Every run that ends has such a bound.
-    fn Routine_does(G: Nat → Routine, L: Language(State)) → Body → State → State → Sort {
-        |b| match b {
-            code(c) => |s, u| Runs(L, c)(s)(None)(u),
+    fn Routine_does(L: Language(State), r: Routine) → State → State → Sort {
+        match r.body {
+            code(own, c) => |s, u| Exists<State>(|v| Pair<Runs(L, c)(with_own(r.count, own, s))(None)(v), u == without_own(r.count, v)>),
             fresh(last) => Builds(last),
             swap => Swaps()
         }
     }
 
-    fn Routine_acts(G: Nat → Routine, L: Language(Machine)) → Body → Machine → Machine → Sort {
-        |b| match b {
-            code(c) => |s, u| Runs(L, c)(s)(None)(u),
+    fn Routine_acts(L: Language(Machine), r: Routine) → Machine → Machine → Sort {
+        match r.body {
+            code(own, c) => |m, u| Exists<Nat>(|b| Pair<m.mem.used(b) == false, Exists<Machine>(|v| Pair<Runs(L, c)(with_frame(r.count, b, m))(None)(v), u == without_frame(b, m, v)>)>),
             fresh(last) => Builds_there(last),
             swap => Swaps_there()
         }
@@ -1270,14 +1319,14 @@ namespace Places {
     fn Meaning(G: Nat → Routine, d: Nat) → Language(State) {
         match d {
             Zero => Language::mk(Does, |_, _, _| Empty, |s, r, n| s.regs(r) == Cell::num(n)),
-            Succ(_) with (deeper) => Language::mk(Does, |c, s, t| Pair<Sent((G(c.routine)).empty, c, s), Exists<State>(|u| Pair<Routine_does(G, deeper)((G(c.routine)).body)(enter(c, s))(u), t == leave(c, s, u)>)>, |s, r, n| s.regs(r) == Cell::num(n))
+            Succ(_) with (deeper) => Language::mk(Does, |c, s, t| Pair<Sent((G(c.routine)).empty, c, s), Exists<State>(|u| Pair<Routine_does(deeper, G(c.routine))(enter(c, s))(u), t == leave(c, s, u)>)>, |s, r, n| s.regs(r) == Cell::num(n))
         }
     }
 
     fn Machinery(G: Nat → Routine, d: Nat) → Language(Machine) {
         match d {
             Zero => Language::mk(Acts, |_, _, _| Empty, |m, r, n| m.regs(r) == Word::num(n)),
-            Succ(_) with (deeper) => Language::mk(Acts, |c, m, t| Exists<Machine>(|u| Pair<Routine_acts(G, deeper)((G(c.routine)).body)(enter_machine(c, m))(u), t == leave_machine(c, m, u)>), |m, r, n| m.regs(r) == Word::num(n))
+            Succ(_) with (deeper) => Language::mk(Acts, |c, m, t| Exists<Machine>(|u| Pair<Routine_acts(deeper, G(c.routine))(enter_machine(c, m))(u), t == leave_machine(c, m, u)>), |m, r, n| m.regs(r) == Word::num(n))
         }
     }
 

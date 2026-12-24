@@ -65,6 +65,8 @@ namespace Native {
         compare(k: Compare, w: Width),
         shift(k: Shift, w: Width),
         divide(k: Divide, w: Width),
+        // The upper 64 bits of a product of 128.
+        high_product,
         // Single bits.
         logic(k: Logic),
         invert,
@@ -95,6 +97,7 @@ namespace Native {
             compare(_, w) => two(w),
             shift(_, w) => two(w),
             divide(_, w) => two(w),
+            high_product => two(Width::w64),
             logic(_) => [Ty::bit, Ty::bit],
             invert => [Ty::bit],
             select(w) => [Ty::bit, Ty::word(w), Ty::word(w)],
@@ -119,6 +122,7 @@ namespace Native {
             compare(_, _) => Ty::bit,
             shift(_, w) => Ty::word(w),
             divide(_, w) => Ty::word(w),
+            high_product => Ty::word(Width::w64),
             logic(_) => Ty::bit,
             invert => Ty::bit,
             select(w) => Ty::word(w),
@@ -181,6 +185,9 @@ namespace Native {
         }
     }
 
+    // Of a product of twice the length.
+    fn high_half({ n: Nat }, x, y: BitVec(n)) → BitVec(n) { BitVec::ofNat(div(mul(BitVec::toNat(x), BitVec::toNat(y)), pow(2, n))) }
+
     fn logic_of(k: Logic, a, b: Bool) → Bool {
         match k {
             and => Bool::and(a, b),
@@ -211,6 +218,7 @@ namespace Native {
             compare(k, _) => |v| compare_of(k, v.fst, v.snd.fst),
             shift(k, _) => |v| shift_of(k, v.fst, v.snd.fst),
             divide(k, _) => |v| divide_of(k, v.fst, v.snd.fst),
+            high_product => |v| high_half(v.fst, v.snd.fst),
             logic(k) => |v| logic_of(k, v.fst, v.snd.fst),
             invert => |v| Bool::not(v.fst),
             select(_) => |v| Bool::select(v.fst, v.snd.fst, v.snd.snd.fst),

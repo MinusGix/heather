@@ -93,7 +93,7 @@ namespace Native {
     // Buffers that two calls change, one after the other.
     theorem trade_first_compiles: (compile_native(Target::usual, usual_rules, [part(trade_first_native()), part(put_first_native())])).ok = true { Refl() }
 
-    theorem fill_often_compiles: (compile_native(Target::usual, usual_rules, [part(fill_often_native()), part(fill_native())])).ok = true { Refl() }
+    theorem fill_often_compiles: (compile_native(Target::usual, usual_rules, [part(fill_often_native()), part(fill_native())])).ok = true { chain(Refl(), Refl()) }
 
     theorem fill_twice_compiles: (compile_native(Target::usual, usual_rules, [part(fill_twice_native())])).ok = true { Refl() }
 

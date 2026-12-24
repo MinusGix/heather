@@ -23,7 +23,7 @@ fn wave2() {
         fixture!(bool, 15, 9),
         // The first omega proof also installs 59 arithmetic declarations
         // (52 opaque). Replay and axiom checks cover the entire prefix.
-        fixture!(nat, 80, 69),
+        fixture!(nat, 81, 70),
         fixture!(option, 14, 5),
         fixture!(list, 16, 9),
         fixture!(result, 8, 2),

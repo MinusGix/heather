@@ -80,15 +80,15 @@ namespace Word {
 
     theorem sub_known(n: Nat, x, y: BitVec(n)): Or::<And::<y.toNat() <= x.toNat(), (x - y).toNat() + y.toNat() == x.toNat()>, And::<x.toNat() < y.toNat(), (x - y).toNat() + y.toNat() == x.toNat() + pow(2, n)>> { difference_known((x - y).toNat(), pow(2, n), x.toNat(), y.toNat(), overflow_weight(n, BitVec::borrow_out(x, y, false)), BitVec::borrow_out(x, y, false), BitVec::toNat_lt_pow(x - y), BitVec::toNat_sub_bits(x, y, false), Refl()) }
 
-    theorem mul_known(n: Nat, x, y: BitVec(n)): Or::<And::<mul(x.toNat(), y.toNat()) < pow(2, n), (x * y).toNat() == mul(x.toNat(), y.toNat())>, pow(2, n) <= mul(x.toNat(), y.toNat())> { fits_or_not(mul(x.toNat(), y.toNat()), pow(2, n), (x * y).toNat(), BitVec::toNat_mul_mod(x, y)) }
+    theorem mul_known(n: Nat, x, y: BitVec(n)): Or::<And::<x.toNat() * y.toNat() < pow(2, n), (x * y).toNat() == x.toNat() * y.toNat()>, pow(2, n) <= x.toNat() * y.toNat()> { fits_or_not(x.toNat() * y.toNat(), pow(2, n), (x * y).toNat(), BitVec::toNat_mul_mod(x, y)) }
 
-    theorem udiv_known(n: Nat, x, y: BitVec(n)): Or::<y.toNat() <= 0, And::<(x / y).toNat() <= x.toNat(), And::<mul((x / y).toNat(), y.toNat()) <= x.toNat(), x.toNat() < mul((x / y).toNat(), y.toNat()) + y.toNat()>>> { quotient_known(x.toNat(), y.toNat(), (x / y).toNat(), (x % y).toNat(), BitVec::udivrem_spec(x, y).left, BitVec::udivrem_spec(x, y).right) }
+    theorem udiv_known(n: Nat, x, y: BitVec(n)): Or::<y.toNat() <= 0, And::<(x / y).toNat() <= x.toNat(), And::<(x / y).toNat() * y.toNat() <= x.toNat(), x.toNat() < (x / y).toNat() * y.toNat() + y.toNat()>>> { quotient_known(x.toNat(), y.toNat(), (x / y).toNat(), (x % y).toNat(), BitVec::udivrem_spec(x, y).left, BitVec::udivrem_spec(x, y).right) }
 
     theorem urem_known(n: Nat, x, y: BitVec(n)): And::<(x % y).toNat() <= x.toNat(), Or::<y.toNat() <= 0, (x % y).toNat() < y.toNat()>> { ⟨BitVec::toNat_urem_le(x, y), BitVec::toNat_urem_lt_or(x, y)⟩ }
 
-    theorem shift_left_known(n: Nat, x: BitVec(n), k: Nat): Or::<And::<mul(pow(2, k), x.toNat()) < pow(2, n), (x << k).toNat() == mul(pow(2, k), x.toNat())>, pow(2, n) <= mul(pow(2, k), x.toNat())> { fits_or_not(mul(pow(2, k), x.toNat()), pow(2, n), (x << k).toNat(), BitVec::toNat_shift_left_mod(n, x, k)) }
+    theorem shift_left_known(n: Nat, x: BitVec(n), k: Nat): Or::<And::<pow(2, k) * x.toNat() < pow(2, n), (x << k).toNat() == pow(2, k) * x.toNat()>, pow(2, n) <= pow(2, k) * x.toNat()> { fits_or_not(pow(2, k) * x.toNat(), pow(2, n), (x << k).toNat(), BitVec::toNat_shift_left_mod(n, x, k)) }
 
-    theorem shift_right_known(n: Nat, x: BitVec(n), k: Nat): And::<(x >> k).toNat() <= x.toNat(), And::<mul(pow(2, k), (x >> k).toNat()) <= x.toNat(), x.toNat() < mul(pow(2, k), (x >> k).toNat()) + pow(2, k)>> { shifted_known(x.toNat(), (x >> k).toNat(), pow(2, k), BitVec::toNat_shift_right_le(n, x, k), BitVec::toNat_shift_right_lt(n, x, k), pow_two_pos(k)) }
+    theorem shift_right_known(n: Nat, x: BitVec(n), k: Nat): And::<(x >> k).toNat() <= x.toNat(), And::<pow(2, k) * (x >> k).toNat() <= x.toNat(), x.toNat() < pow(2, k) * (x >> k).toNat() + pow(2, k)>> { shifted_known(x.toNat(), (x >> k).toNat(), pow(2, k), BitVec::toNat_shift_right_le(n, x, k), BitVec::toNat_shift_right_lt(n, x, k), pow_two_pos(k)) }
 
     theorem band_known(n: Nat, x, y: BitVec(n)): And::<(x & y).toNat() <= x.toNat(), (x & y).toNat() <= y.toNat()> { ⟨part_le((x & y).toNat(), (x & BitVec::complement(y)).toNat(), x.toNat(), BitVec::toNat_band_add_complement(n, x, y)), J(|w: BitVec(n), e: y & x == w| w.toNat() <= y.toNat(), part_le((y & x).toNat(), (y & BitVec::complement(x)).toNat(), y.toNat(), BitVec::toNat_band_add_complement(n, y, x)), BitVec::band_comm(n, y, x))⟩ }
 

@@ -16,7 +16,7 @@ theorem product({ n: ℕ }, x, y: Mod(n), k: ℕ): (x * y) ^ k = x ^ k * y ^ k {
 theorem twice({ n: ℕ }, x: Mod(n), j, k: ℕ): (x ^ j) ^ k = x ^ (j * k) { by ring }
 ```
 
-`x ^ (j + k)` and `x ^ (k + 2)` work. For a monomial below a power, the exponents can be multiplied. The second also needs `j * k` as an exponent, which is the sealed product ([[nat-times-sealed-in-refl]]).
+`x ^ (j + k)` and `x ^ (k + 2)` work. For a monomial below a power, the exponents can be multiplied. The second also needs `j * k` as an exponent.
 
 A lemma does it by `rw` only for a type's own `=`: `rw(Semiring::pow_add(x, a, b))` in a goal `… = …` over `Mod(n)` says "no theorem says that this respects `≈`", although `≈` is `=` there. So `lib/std/number/modular.hthr` states `pow_twice` and `one_pow` again for `Mod(n)`.
 

@@ -35,13 +35,11 @@ struct Vec<A> {
 
 fn Vec::new<A> → Vec<A> { Vec { buffer: Nil, size: 0 } }
 
-// `n + n` and not `2 * n`, so that the example computes
-// (`issues/nat-times-sealed-in-refl.md`).
-fn Vec::saved<A>(v: Vec<A>) → ℕ { v.size + v.size - len(v.buffer) }
+fn Vec::saved<A>(v: Vec<A>) → ℕ { 2 * v.size - len(v.buffer) }
 
 // The elements of a full buffer, in one that is twice as large.
 fn larger<A, F: Operation<A, A>>(copy: &mut F, old: List<A>, free: A) → List<A> {
-    let places = max(1, len(old) + len(old));
+    let places = max(1, 2 * len(old));
     let mut new: Buffer(A, places) = Buffer { items: replicate(places, free), room: by omega };
     for i in len(old) {
         new[i] := copy.call(old[i]);
@@ -76,8 +74,8 @@ theorem nine_pushes: {
     ⟨Refl(), Refl(), Refl()⟩
 }
 
-theorem larger_places<A, F: Operation<A, A>>(copy: F, old: List<A>, free: A): len(old) + len(old) <= len(larger(copy, old, free).fst) {
-    have room: ∀ b: Buffer(A, max(1, len(old) + len(old))), len(old) + len(old) <= len(b.items) := λ b => {
+theorem larger_places<A, F: Operation<A, A>>(copy: F, old: List<A>, free: A): 2 * len(old) <= len(larger(copy, old, free).fst) {
+    have room: ∀ b: Buffer(A, max(1, 2 * len(old))), 2 * len(old) <= len(b.items) := λ b => {
         let all := b.room;
         by omega
     };
@@ -99,20 +97,20 @@ theorem larger_cost<A, F: Operation<A, A>, K: OrderedRing>({ spent: F → K }, {
 // What a vector has saved and the next push pays is enough to make room for it.
 theorem make_room_cost<A, F: Operation<A, A>, K: OrderedRing>({ spent: F → K }, { price: K }, meter: Meter(spent, λ _ => price), nonneg: 0 <= price, copy: F, v: Vec<A>, free: A): {
     let after = make_room(copy, v, free);
-    spent(after.fst) + K.of_nat((after.snd.size + 1) + (after.snd.size + 1) - len(after.snd.buffer)) * price <= spent(copy) + K.of_nat(v.size + v.size - len(v.buffer) + 2) * price
+    spent(after.fst) + K.of_nat(2 * (after.snd.size + 1) - len(after.snd.buffer)) * price <= spent(copy) + K.of_nat(2 * v.size - len(v.buffer) + 2) * price
 } {
     either_case(
         (v.size = len(v.buffer)),
-        λ(after: Pair<F, Vec<A>>) => spent(after.fst) + K.of_nat((after.snd.size + 1) + (after.snd.size + 1) - len(after.snd.buffer)) * price <= spent(copy) + K.of_nat(v.size + v.size - len(v.buffer) + 2) * price,
+        λ(after: Pair<F, Vec<A>>) => spent(after.fst) + K.of_nat(2 * (after.snd.size + 1) - len(after.snd.buffer)) * price <= spent(copy) + K.of_nat(2 * v.size - len(v.buffer) + 2) * price,
         Refl(),
         λ full => {
             let copies := larger_cost(meter, copy, v.buffer, free);
             let places := larger_places(copy, v.buffer, free);
             let new = larger(copy, v.buffer, free).fst;
-            let enough := K.of_nat_le((by omega: len(v.buffer) + ((v.size + 1) + (v.size + 1) - len(new)) <= v.size + v.size - len(v.buffer) + 2));
-            by linarith(copies, K.mul_le(enough, nonneg), K.of_nat_add(len(v.buffer), (v.size + 1) + (v.size + 1) - len(new)))
+            let enough := K.of_nat_le((by omega: len(v.buffer) + (2 * (v.size + 1) - len(new)) <= 2 * v.size - len(v.buffer) + 2));
+            by linarith(copies, K.mul_le(enough, nonneg), K.of_nat_add(len(v.buffer), 2 * (v.size + 1) - len(new)))
         },
-        λ _ => K.add_le(K.le_refl(_), K.mul_le(K.of_nat_le((by omega: (v.size + 1) + (v.size + 1) - len(v.buffer) <= v.size + v.size - len(v.buffer) + 2)), nonneg))
+        λ _ => K.add_le(K.le_refl(_), K.mul_le(K.of_nat_le((by omega: 2 * (v.size + 1) - len(v.buffer) <= 2 * v.size - len(v.buffer) + 2)), nonneg))
     )
 }
 
@@ -126,7 +124,7 @@ theorem push_cost<A, F: Operation<A, A>, K: OrderedRing>({ spent: F → K }, { p
     have stored: len(replace(room.buffer, room.size, x)) = len(room.buffer) := length_replace(_, _, _);
     let cost := make_room_cost(meter, nonneg, copy, v, x);
     rw(-stored) in cost;
-    K.le_trans(cost, by linarith(K.of_nat_add(v.size + v.size - len(v.buffer), 2)))
+    K.le_trans(cost, by linarith(K.of_nat_add(2 * v.size - len(v.buffer), 2)))
 }
 
 theorem push_all_cost<A, F: Operation<A, A>, K: OrderedRing>({ spent: F → K }, { price: K }, meter: Meter(spent, λ _ => price), nonneg: 0 <= price, copy: F, v: Vec<A>, xs: List<A>): {

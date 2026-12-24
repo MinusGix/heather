@@ -16,7 +16,7 @@ fn limbs({ n: ℕ }, b: Mod(n), xs: List<ℕ>) → Mod(n) {
     }
 }
 
-fn scale_limbs(x: ℕ, ys: List<ℕ>) → List<ℕ> { map(ys, λ y => mul(x, y)) }
+fn scale_limbs(x: ℕ, ys: List<ℕ>) → List<ℕ> { map(ys, λ y => x * y) }
 
 fn add_limbs(xs, ys: List<ℕ>) → List<ℕ> {
     match xs generalizing (ys) {
@@ -47,7 +47,7 @@ fn push_limb(low: ℕ, xs: List<ℕ>) → List<ℕ> {
 }
 
 // `b * xs`: the last limb comes back at the bottom.
-fn wrap_limbs(c: ℕ, xs: List<ℕ>) → List<ℕ> { push_limb(mul(c, last_limb(xs)), xs) }
+fn wrap_limbs(c: ℕ, xs: List<ℕ>) → List<ℕ> { push_limb(c * last_limb(xs), xs) }
 
 fn mul_limbs(c: ℕ, xs, ys: List<ℕ>) → List<ℕ> {
     match xs {
@@ -64,8 +64,7 @@ theorem scale_limbs_value({ n: ℕ }, b: Mod(n), x: ℕ, ys: List<ℕ>): limbs(b
         },
         Cons(y, rest) with (ih) => {
             have product: (Mod::of_nat(x): Mod(n)) * Mod::of_nat(y) = Mod::of_nat(x * y) := Mod::of_nat_mul(n, x, y);
-            rw(Nat::mul_eq(x, y)) in product;
-            have step: Mod::of_nat(mul(x, y)) + b * limbs(b, scale_limbs(x, rest)) = Mod::of_nat(x) * (Mod::of_nat(y) + b * limbs(b, rest)) := by ring(ih, product);
+            have step: Mod::of_nat(x * y) + b * limbs(b, scale_limbs(x, rest)) = Mod::of_nat(x) * (Mod::of_nat(y) + b * limbs(b, rest)) := by ring(ih, product);
             step
         },
     }
@@ -115,9 +114,8 @@ theorem wrap_limbs_value({ n: ℕ }, { b: Mod(n) }, { c: ℕ }, xs: List<ℕ>, h
         },
         Cons(x, rest) => {
             let last := last_limb(Cons(x, rest));
-            have pushed: limbs(b, wrap_limbs(c, Cons(x, rest))) + b ^ len(Cons(x, rest)) * Mod::of_nat(last) = Mod::of_nat(mul(c, last)) + b * limbs(b, Cons(x, rest)) := push_limb_value(b, mul(c, last), x, rest);
+            have pushed: limbs(b, wrap_limbs(c, Cons(x, rest))) + b ^ len(Cons(x, rest)) * Mod::of_nat(last) = Mod::of_nat(c * last) + b * limbs(b, Cons(x, rest)) := push_limb_value(b, c * last, x, rest);
             have product: (Mod::of_nat(c): Mod(n)) * Mod::of_nat(last) = Mod::of_nat(c * last) := Mod::of_nat_mul(n, c, last);
-            rw(Nat::mul_eq(c, last)) in product;
             by ring(pushed, product, h)
         },
     }
@@ -148,11 +146,11 @@ theorem len_add_limbs(xs, ys: List<ℕ>, same: len(xs) = len(ys)): len(add_limbs
 
 theorem len_mul_limbs(c: ℕ, xs, ys: List<ℕ>): len(mul_limbs(c, xs, ys)) = len(ys) {
     match xs {
-        Nil => len_map(ys, λ y => mul(0, y)),
+        Nil => len_map(ys, λ y => 0 * y),
         Cons(x, rest) with (ih) => {
             let more := mul_limbs(c, rest, ys);
             have wrapped: len(wrap_limbs(c, more)) = len(ys) := trans(_, _, _, len_push_limb(_, more), ih);
-            have scaled: len(scale_limbs(x, ys)) = len(ys) := len_map(ys, λ y => mul(x, y));
+            have scaled: len(scale_limbs(x, ys)) = len(ys) := len_map(ys, λ y => x * y);
             trans(_, _, _, len_add_limbs(_, _, trans(_, _, _, scaled, sym(_, _, wrapped))), wrapped)
         },
     }
@@ -225,7 +223,7 @@ theorem mul_limbs_le(c: ℕ, { xs, ys, zs, ws: List<ℕ> }, h: LimbsLe(xs, zs), 
     match h {
         LimbsNil => scale_limbs_le(le_refl(0), g),
         LimbsCons(x, z, xs, zs, first, _) with (ih) => {
-            have last: mul(c, last_limb(mul_limbs(c, xs, ys))) <= mul(c, last_limb(mul_limbs(c, zs, ws))) := mul_le_mono(_, _, _, _, le_refl(c), last_limb_le(ih));
+            have last: c * last_limb(mul_limbs(c, xs, ys)) <= c * last_limb(mul_limbs(c, zs, ws)) := mul_le_mono(_, _, _, _, le_refl(c), last_limb_le(ih));
             add_limbs_le(scale_limbs_le(first, g), push_limb_le(last, ih))
         },
     }
@@ -247,7 +245,7 @@ fn carry_out(base, low: ℕ, xs: List<ℕ>) → ℕ {
     }
 }
 
-fn reduce_limbs(base, c: ℕ, xs: List<ℕ>) → List<ℕ> { add_limbs([mul(c, carry_out(base, 0, xs))], carry_limbs(base, 0, xs)) }
+fn reduce_limbs(base, c: ℕ, xs: List<ℕ>) → List<ℕ> { add_limbs([c * carry_out(base, 0, xs)], carry_limbs(base, 0, xs)) }
 
 theorem carry_limbs_value({ n, base: ℕ }, { b: Mod(n) }, same: b = Mod::of_nat(base), low: ℕ, xs: List<ℕ>): limbs(b, carry_limbs(base, low, xs)) + b ^ len(xs) * Mod::of_nat(carry_out(base, low, xs)) = Mod::of_nat(low) + limbs(b, xs) {
     match xs generalizing (low) {
@@ -279,12 +277,9 @@ theorem carry_limbs_value({ n, base: ℕ }, { b: Mod(n) }, same: b = Mod::of_nat
 theorem reduce_limbs_value({ n, base, c: ℕ }, { b: Mod(n) }, same: b = Mod::of_nat(base), xs: List<ℕ>, h: b ^ len(xs) = Mod::of_nat(c)): limbs(b, reduce_limbs(base, c, xs)) = limbs(b, xs) {
     let carry := carry_out(base, 0, xs);
     have first: limbs(b, carry_limbs(base, 0, xs)) + b ^ len(xs) * Mod::of_nat(carry) = Mod::of_nat(0) + limbs(b, xs) := carry_limbs_value(same, 0, xs);
-    have product: (Mod::of_nat(c): Mod(n)) * Mod::of_nat(carry) = Mod::of_nat(mul(c, carry)) := {
-        rw(-Nat::mul_eq(c, carry));
-        Mod::of_nat_mul(n, c, carry)
-    };
-    have step: Mod::of_nat(mul(c, carry)) + b * 0 + limbs(b, carry_limbs(base, 0, xs)) = limbs(b, xs) := by ring(first, product, h);
-    trans(_, _, _, add_limbs_value(b, [mul(c, carry)], carry_limbs(base, 0, xs)), step)
+    have product: (Mod::of_nat(c): Mod(n)) * Mod::of_nat(carry) = Mod::of_nat(c * carry) := Mod::of_nat_mul(n, c, carry);
+    have step: Mod::of_nat(c * carry) + b * 0 + limbs(b, carry_limbs(base, 0, xs)) = limbs(b, xs) := by ring(first, product, h);
+    trans(_, _, _, add_limbs_value(b, [c * carry], carry_limbs(base, 0, xs)), step)
 }
 
 theorem carry_out_le(base: ℕ, { x, y: ℕ }, { xs, ys: List<ℕ> }, h: x <= y, g: LimbsLe(xs, ys)): carry_out(base, x, xs) <= carry_out(base, y, ys) {
@@ -295,7 +290,7 @@ theorem carry_out_le(base: ℕ, { x, y: ℕ }, { xs, ys: List<ℕ> }, h: x <= y,
 }
 
 // The largest limbs that one pass can leave.
-fn reduce_bound(base, c: ℕ, xs: List<ℕ>) → List<ℕ> { add_limbs([mul(c, carry_out(base, 0, xs))], map(xs, λ _ => base - 1)) }
+fn reduce_bound(base, c: ℕ, xs: List<ℕ>) → List<ℕ> { add_limbs([c * carry_out(base, 0, xs)], map(xs, λ _ => base - 1)) }
 
 theorem carry_limbs_le({ base: ℕ }, pos: 0 < base, low: ℕ, { xs, ys: List<ℕ> }, g: LimbsLe(xs, ys)): LimbsLe(carry_limbs(base, low, xs), map(ys, λ _ => base - 1)) {
     have below: ∀ r: ℕ, r < base → r <= base - 1 := λ r h => by omega;
@@ -306,7 +301,7 @@ theorem carry_limbs_le({ base: ℕ }, pos: 0 < base, low: ℕ, { xs, ys: List<�
 }
 
 theorem reduce_limbs_le({ base: ℕ }, pos: 0 < base, c: ℕ, { xs, ys: List<ℕ> }, g: LimbsLe(xs, ys)): LimbsLe(reduce_limbs(base, c, xs), reduce_bound(base, c, ys)) {
-    have carry: mul(c, carry_out(base, 0, xs)) <= mul(c, carry_out(base, 0, ys)) := mul_le_mono(_, _, _, _, le_refl(c), carry_out_le(base, le_refl(0), g));
+    have carry: c * carry_out(base, 0, xs) <= c * carry_out(base, 0, ys) := mul_le_mono(_, _, _, _, le_refl(c), carry_out_le(base, le_refl(0), g));
     add_limbs_le(LimbsCons(_, _, _, _, carry, LimbsNil), carry_limbs_le(pos, 0, g))
 }
 

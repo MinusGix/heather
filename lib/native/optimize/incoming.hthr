@@ -97,6 +97,14 @@ namespace Native {
 
         fn no_more(us: List<Ty>) → More(us) { More::mk(Nil, Nil, Nil, Terms::none, |_| ()) }
 
+        // A test that may hold at the start of every round, of the same kinds of values.
+        record Guess(us: List<Ty>) {
+            cs: List<Ty>,
+            from: List<Nat>,
+            test: Terms(append(us, cs), [Ty::bit]),
+            fine: (v: Vals(append(us, cs))) → Allowed(test, v)
+        }
+
         // What a new loop carries besides the values of the old one: how to find the classes of
         // more values from the classes of those.
         struct Extra(p: Property, us: List<Ty>) {
