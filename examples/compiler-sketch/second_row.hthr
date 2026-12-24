@@ -945,5 +945,74 @@ namespace Native {
                 }
             }
         }
+
+        // ## Adding up a value of several registers
+        // The upper half of the registers goes onto the lower one, until one register is left.
+        theorem in_half(q, count, p, j, n: Nat, whole: mul(count, p) = n, less: q < count, small: j < p): mul(q, p) + j < n {
+            have next: mul(Succ(q), p) <= mul(count, p) := mul_le_mono_r(p, Succ(q), count, less);
+            have one: mul(Succ(q), p) = p + mul(q, p) := Refl();
+            by omega
+        }
+
+        theorem regroup(a, b, c: Nat): a + (b + c) = a + b + c { by omega }
+
+        theorem second_half(q, count, p, j, n: Nat, whole: mul(count, p) = n): n + (mul(q, p) + j) = mul(count + q, p) + j {
+            chain(regroup(n, mul(q, p), j), cong_fn(λ a => a + j, flip(chain(add_mul_distr(count, q, p), cong_fn(λ a => a + mul(q, p), whole)))))
+        }
+
+        theorem lower_shows({ n, w, p, count: Nat }, { x: Lanes<Bits(w), n + n> }, { places: Nat → Nat }, { s: Mach }, h: Shows(n + n, w, p, count + count, x, places, s), whole: mul(count, p) = n): Shows(n, w, p, count, Lanes::lower(x), places, s) {
+            λ q less j small => chain(Lanes::nth_lower(x, mul(q, p) + j, in_half(q, count, p, j, n, whole, less, small)), h(q, by omega)(j, small))
+        }
+
+        theorem upper_shows({ n, w, p, count: Nat }, { x: Lanes<Bits(w), n + n> }, { places: Nat → Nat }, { s: Mach }, h: Shows(n + n, w, p, count + count, x, places, s), whole: mul(count, p) = n): Shows(n, w, p, count, Lanes::upper(x), λ q => places(count + q), s) {
+            λ q less j small => chain(Lanes::nth_upper(x, mul(q, p) + j), chain(cong_fn(nth(x.items), second_half(q, count, p, j, n, whole)), h(count + q, by omega)(j, small)))
+        }
+
+        theorem halved_code_shows({ o: VecTwo }, { w: Nat }, { f: Bits(w) → Bits(w) → Bits(w) }, does_: Lanewise(o, w, f), { n, p: Nat }, a, d, count: Nat, { x: Lanes<Bits(w), n + n> }, { s: Mach }, h: Shows(n + n, w, p, count + count, x, from_(a), s), whole: mul(count, p) = n, free: a + 2 * (count + count) <= d, room: p <= 128 / w): Shows(n, w, p, count, Lanes::halved(f, x), from_(d), run_all(both_code(o, a, a + 2 * count, d, count))(s)) {
+            have high: Shows(n, w, p, count, Lanes::upper(x), from_(a + 2 * count), s) := λ q less => InLanes::same(cong_fn(both_at(s.at), (by omega: a + 2 * count + 2 * q = a + 2 * (count + q))), upper_shows(h, whole)(q, less));
+            both_code_shows(does_, a, a + 2 * count, d, count, lower_shows(h, whole), high, by omega, by omega, room)
+        }
+
+        // `2 ^ t` registers.
+        fn wide_code(o: VecTwo, t: Nat) → Nat → Nat → List<WordIns> {
+            match t {
+                Zero => λ _ _ => Nil,
+                Succ(t) with (rest) => λ a d => append(both_code(o, a, a + 2 * halved_times(t), d, halved_times(t)), rest(d)(d + 2 * halved_times(t)))
+            }
+        }
+
+        fn wide_end(t: Nat) → Nat → Nat → Nat {
+            match t {
+                Zero => λ a _ => a,
+                Succ(t) with (rest) => λ _ d => rest(d)(d + 2 * halved_times(t))
+            }
+        }
+
+        fn lanes_of(p, t: Nat) → Nat {
+            match t {
+                Zero => p,
+                Succ(_) with (half) => half + half
+            }
+        }
+
+        theorem lanes_are(p, t: Nat): mul(halved_times(t), p) = lanes_of(p, t) {
+            match t {
+                Zero => (by omega: p + 0 = p),
+                Succ(t) with (ih) => chain(add_mul_distr(halved_times(t), halved_times(t), p), eq_congr(cong_fn(λ(a, b: Nat) => a + b, ih), ih))
+            }
+        }
+
+        // **One register is left, and it adds up to the same.**
+        theorem wide_code_shows({ o: VecTwo }, { w: Nat }, { f: Bits(w) → Bits(w) → Bits(w) }, does_: Lanewise(o, w, f), laws: CommMonoid<Bits(w)>(f), p: Nat, room: p <= 128 / w, t: Nat): (a, d: Nat) → a + 2 * halved_times(t) <= d → (s: Mach) → (x: Lanes<Bits(w), lanes_of(p, t)>) → Shows(lanes_of(p, t), w, p, halved_times(t), x, from_(a), s) → ∃ y: Lanes<Bits(w), p>, Pair<InLanes(y, 0, p, both_at((run_all(wide_code(o, t)(a)(d))(s)).at, wide_end(t)(a)(d))), Lanes::together(f, laws.laws.monoid.unit, y) = Lanes::together(f, laws.laws.monoid.unit, x)> {
+            match t {
+                Zero => λ a d _ s x h => ⟨x, (InLanes::same(cong_fn(both_at(s.at), (by omega: a = a + 2 * 0)), h(0, by omega)), Refl())⟩,
+                Succ(t) with (ih) => λ a d free s x h => {
+                    let m := halved_times(t);
+                    let t1 := run_all(both_code(o, a, a + 2 * m, d, m))(s);
+                    let r := ih(d, d + 2 * m, le_refl(_), t1, Lanes::halved(f, x), halved_code_shows(does_, a, d, m, h, lanes_are(p, t), free, room));
+                    ⟨r.witness, (eq_subst_l(λ(u: Mach) => InLanes(r.witness, 0, p, both_at(u.at, wide_end(t)(d)(d + 2 * m))), run_append(both_code(o, a, a + 2 * m, d, m), wide_code(o, t)(d)(d + 2 * m), s), r.proof.fst), chain(r.proof.snd, Lanes::together_halved(laws, x)))⟩
+                }
+            }
+        }
     }
 }
