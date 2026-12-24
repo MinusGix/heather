@@ -124,7 +124,8 @@ impl Questions {
         if heather_k1_modules::unchecked(workspace.caches(), &self.files) > 100 {
             eprintln!("Checking the compiler, which is a part of the library, before its first use. This takes a minute or more, once.");
         }
-        let built = workspace.build(&self.files)?;
+        // The program ends soon after this, and taking all terms apart takes a while.
+        let built = std::mem::ManuallyDrop::new(workspace.build(&self.files)?);
         // The proof would be worth as much as the axiom.
         for file in &self.files {
             if let Some(name) = built.declared.get(&file.name).and_then(|d| d.axioms.first()) {

@@ -176,6 +176,9 @@ impl Segment {
         Ok(b.bytes.get_or_init(|| bytes))
     }
 
+    /// Whether the body of a row was read already.
+    pub(super) fn has_read(&self, i: usize) -> bool { self.bodies[i].constants[1].get().is_some() }
+
     /// The constants that a row mentions, or with `body` those in its body.
     /// Generated rows of a block mention what the block does.
     pub(super) fn constants(&self, i: usize, body: bool) -> Result<&[Symbol]> {

@@ -19,7 +19,7 @@ reviewed: 2026-12-24
 - A file has only code: no tables of constants and no relocations.
 - A function has what it calls in its own code, so two that call the same one have a copy each.
 - A called function needs `register native` in Heather first, as the reader says.
-- A build of five functions takes 7 seconds, most of it for loading the compiler's proofs. The first one of a user takes about a minute. `heather run` takes about 3.5 seconds.
+- A build of five functions takes 5 seconds, and `heather run` 1.8. Most of it is for loading the compiler's proofs: [[proof-loads-what-it-mentions]]. The first one of a user takes about a minute.
 - The program that `heather run` starts has no theorem of its own: [[executables-without-a-linker]].
 - Heather can't call C yet: [[c-functions-are-axioms]].
 

@@ -88,6 +88,9 @@ pub struct Signature {
 impl Signature {
     pub fn reducible(&self) -> bool { self.unfolding.is_some() }
     pub fn is_theorem(&self) -> bool { self.proof.is_some() && !self.module_opaque }
+    /// Whether an importer looks at its body. A tactic written in Heather
+    /// looks at proofs.
+    fn opens(&self, live: bool) -> bool { self.reducible() || live && self.proof.is_some() }
 }
 
 fn invalid(e: impl std::fmt::Debug) -> io::Error {
@@ -206,6 +209,8 @@ struct Unit<'a> {
     filters: Vec<Filter>,
     private: BTreeSet<String>,
     source: &'a str,
+    /// Every name in the text, once.
+    symbols: Vec<&'a str>,
     imports: Vec<String>,
     // Name, kind and frontend facts (including named/implicit parameters).
     rows: Vec<Row>,
@@ -444,7 +449,7 @@ impl<'a> Unit<'a> {
                 rows.push((name, tag, facts));
             }
         }
-        Ok(Self { label: String::new(), declared: Declared::of(&ast), import_spans, source, imports, filters, private, rows, widths, forms, tokens, derives, runs })
+        Ok(Self { label: String::new(), declared: Declared::of(&ast), import_spans, source, symbols: ast.symbols, imports, filters, private, rows, widths, forms, tokens, derives, runs })
     }
 
     /// Whether each row is a declaration of its own that no search finds.
@@ -1244,12 +1249,14 @@ impl Caches<'_> {
 
 /// How many of these files a check may have to look at. Imports come first.
 pub fn unchecked(caches: Caches<'_>, files: &[files::Source]) -> usize {
-    let mut offers = HashMap::default();
-    for file in files {
-        let text = digest(file.text.as_bytes());
-        let imports: Option<Vec<_>> = file.imports.iter().map(|name| Some((name.as_str(), *offers.get(name.as_str())?))).collect();
+    let receipts = schedule::map(files, |file| {
         let dir = if file.library { caches.library } else { caches.own };
-        if let (Some(imports), Some(old)) = (imports, Receipt::read(&dir.join(RECEIPTS), &file.name))
+        (digest(file.text.as_bytes()), Receipt::read(&dir.join(RECEIPTS), &file.name))
+    });
+    let mut offers = HashMap::default();
+    for (file, (text, old)) in files.iter().zip(receipts) {
+        let imports: Option<Vec<_>> = file.imports.iter().map(|name| Some((name.as_str(), *offers.get(name.as_str())?))).collect();
+        if let (Some(imports), Some(old)) = (imports, old)
             && old.text == text && old.matches(receipt::stamp(&file.name, text, &imports))
         {
             offers.insert(file.name.as_str(), old.offer);
