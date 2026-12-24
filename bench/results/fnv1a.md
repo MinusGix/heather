@@ -1,7 +1,7 @@
 # fnv1a: a chain in which each round waits for the last
 
-2026-12-24 21:04 UTC, commit 63513ff0a  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 20:32 UTC, commit 72f2826f6  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 Each byte waits for the multiplication before it, so there is nothing to win but the loop. The number to multiply with is written again in each round, which costs an instruction and no time.
@@ -10,9 +10,9 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 3.98 (3.84–4.00) | 3.90 (3.70–3.99) | 3.97 (3.92–3.99) | 3.95 (3.86–3.98) |
-| 524,288 | 3.99 (3.95–4.00) | 3.94 (3.90–3.98) | 3.97 (3.87–3.99) | 3.95 (3.75–3.97) |
-| 16,777,216 | 4.30 (4.09–4.33) | 4.25 (4.10–4.34) | 4.27 (4.21–4.41) | 4.27 (4.18–4.29) |
+| 16,384 | 3.96 (3.79–4.00) | 4.00 (3.87–4.01) | 4.00 (4.00–4.00) | 3.99 (3.97–4.00) |
+| 524,288 | 4.00 (3.92–4.00) | 4.00 (3.96–4.00) | 4.00 (3.98–4.00) | 3.99 (3.88–4.00) |
+| 16,777,216 | 4.25 (4.21–4.28) | 4.21 (4.16–4.25) | 4.21 (4.18–4.26) | 4.20 (4.18–4.24) |
 | instructions | 7.02 | 6.03 | 6.03 | 3.80 |
 | bytes of code | 62 | 52 | 51 | 167 |
 

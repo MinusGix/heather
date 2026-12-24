@@ -1,7 +1,7 @@
 # quicksort: recursion, and a partition
 
-2026-12-24 21:04 UTC, commit 63513ff0a  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 20:32 UTC, commit 72f2826f6  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are only there for the proof. They always hold, and the optimizer leaves them out. What is left are calls: gcc writes `partition` into `sort`, and turns the last call into a loop.
@@ -10,9 +10,9 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 155.44 (153.92–157.66) | 148.90 (143.60–161.79) | 152.36 (150.74–155.60) | 144.51 (140.61–150.53) |
-| 131,072 | 222.49 (220.06–228.95) | 217.57 (210.63–225.84) | 222.21 (219.17–228.22) | 217.04 (205.48–246.90) |
-| 1,048,576 | 265.31 (260.19–269.63) | 259.43 (246.14–279.00) | 261.67 (251.29–267.75) | 256.27 (244.85–296.95) |
+| 4,096 | 156.53 (154.42–157.88) | 146.39 (141.81–152.83) | 152.88 (148.87–153.45) | 145.71 (139.43–149.91) |
+| 131,072 | 222.40 (220.03–229.71) | 219.19 (206.92–226.34) | 221.76 (221.22–223.20) | 212.10 (205.23–216.83) |
+| 1,048,576 | 262.38 (257.41–269.65) | 257.87 (245.17–267.32) | 260.65 (251.08–261.74) | 252.68 (243.32–255.81) |
 | instructions | 113.23 | 89.41 | 90.86 | 94.60 |
 | bytes of code | 586 | 10 | 134 | 5 |
 

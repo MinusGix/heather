@@ -1,7 +1,7 @@
 # add_big: a carry from one word to the next
 
-2026-12-24 21:04 UTC, commit 63513ff0a  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 20:32 UTC, commit 72f2826f6  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 As fast as gcc, and the carry comes without a jump. gcc has four instructions fewer, and that costs nothing here, since each word waits for the carry of the last. This is the second form, with a buffer for the sum. The first gives back three words, and C can receive two.
@@ -10,9 +10,9 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 3.87 (3.74–4.04) | 3.89 (3.70–4.09) | 4.04 (3.87–4.08) | 3.45 (3.41–3.51) |
-| 65,536 | 3.93 (3.63–4.01) | 3.72 (3.51–3.93) | 3.92 (3.68–3.99) | 3.41 (3.39–3.48) |
-| 1,048,576 | 4.53 (4.34–4.69) | 4.50 (3.97–4.81) | 4.40 (4.04–4.59) | 3.71 (3.56–3.81) |
+| 1,024 | 4.06 (3.93–4.11) | 4.06 (3.92–4.10) | 4.08 (3.90–4.10) | 3.58 (3.48–3.59) |
+| 65,536 | 4.01 (4.00–4.03) | 4.00 (3.88–4.00) | 3.97 (3.88–4.00) | 3.50 (3.50–3.50) |
+| 1,048,576 | 4.59 (4.32–5.03) | 8.11 (4.88–14.41) | 8.25 (5.04–16.04) | 3.89 (3.80–3.98) |
 | instructions | 16.29 | 12.02 | 12.02 | 5.05 |
 | bytes of code | 530 | 67 | 67 | 91 |
 
