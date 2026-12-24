@@ -302,9 +302,9 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 - `f::loop_eq(i, total)` says what one round does, for any values of the variables:
   `Loop::run(f::loop, (i, total))` is a choice between the next round and the result.
   Use it as you use `f_eq`, usually in an induction.
-- A proof about a loop often needs no induction. `Loop::keeps` ([keeps.hthr](../lib/std/core/keeps.hthr)) takes the loop,
+- A proof about a loop often needs no induction. `Loop::keeps` ([loop.hthr](../lib/std/loop.hthr)) takes the loop,
   a claim that every round keeps, the state before the first round, and what one wants of the result.
-  `import std::word;` brings it, or `import std::core::keeps;`:
+  `import std::word;` brings it, or `import std::loop;`:
 
   ```heather
   Loop::keeps(below::loop(n), λ i s => s + i == up_to(i), (0, 0), Q = λ s => s + n == up_to(n),

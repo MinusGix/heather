@@ -2,7 +2,7 @@
 // `std::core::loop`, with the name `f::loop`. Its state holds the variables that
 // the body assigns, in the order of their declarations.
 import std::core;
-import std::core::keeps;
+import std::loop;
 
 fn sum_to(n: Nat) → Nat {
     var i = n;
