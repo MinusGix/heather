@@ -62,7 +62,7 @@ pub fn run(flags: &[&str]) -> Result<(), String> {
         Some(option) => Err(format!("{option} is for {needs}")),
         None => Ok(()),
     };
-    let object = || only(&["--obj", "--header", "--report"], "an object file, and no function is exported. Name one with --export");
+    let object = || only(&["--obj", "--header", "--report", "--json"], "an object file, and no function is exported. Name one with --export");
     let program = || only(&["--out"], "a program, which `fn main` becomes if nothing is exported");
     // Without a file, build what the project has.
     if args.paths.is_empty() && args.get("--root").is_none() {
@@ -98,7 +98,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
         }
         if has_main {
             let file = files::label(&target.join(&project.name));
-            build_program(&workspace, &roots, &main_of(&main), args.get("--out").unwrap_or(&file), args.get("--proof"))?
+            build_program(&workspace, &roots, &main_of(&main), args.get("--out").unwrap_or(&file), args.get("--proof"), report == Reporting::Json)?
         }
         return Ok(())
     }
@@ -118,7 +118,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
             }
             None => stem.into(),
         };
-        return build_program(&workspace, roots, &main_of(Path::new(path)), args.get("--out").unwrap_or(&file), args.get("--proof"))
+        return build_program(&workspace, roots, &main_of(Path::new(path)), args.get("--out").unwrap_or(&file), args.get("--proof"), false)
     }
     program()?;
     let obj = args.get("--obj").ok_or("missing --obj")?;
@@ -137,7 +137,7 @@ pub(super) fn main_of(path: &Path) -> Export<'static> {
     Export { entry: path.into(), name: "main", prefix: "", refuse: Box::new(move |message: &str| format!("{label}: {message}")) }
 }
 
-fn build_program(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, out: &str, proof: Option<&str>) -> Result<(), String> {
+fn build_program(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, out: &str, proof: Option<&str>, quiet: bool) -> Result<(), String> {
     let written: Vec<_> = [Some(out), proof].into_iter().flatten().collect();
     check_targets(&written, &files::discover_all(&[main.entry.as_path()], roots.clone())?)?;
     let made = native::program::make(workspace, roots, main, proof.is_some())?;
@@ -147,7 +147,7 @@ fn build_program(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>,
     let mut staged = vec![program];
     if let Some(proof) = proof { staged.push(Stage::write(proof, made.proof.as_bytes())?) }
     publish(staged)?;
-    println!("{}\nwrote {}", native::program::report(), written.join(", "));
+    if !quiet { println!("{}\nwrote {}", native::program::report(), written.join(", ")) }
     Ok(())
 }
 

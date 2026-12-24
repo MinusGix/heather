@@ -1,6 +1,6 @@
 ---
 title: The small kernel unfolds two terms that are spelled the same, if one has a `Succ` or many parts
-status: open
+status: closed
 labels: [kernel, performance]
 area: kernel
 milestone: [none]
@@ -34,3 +34,4 @@ Related: [[small-kernel-repeats-shared-terms]].
   `examples.hthr`. With 5 million steps they don't finish, and before they did. The limit in `crates/k1-cli/tests/library.rs` went from 695 to 697. Each part of `second_part` finishes
   alone. All of them together in one `∃ … ∧ … ∧ …` have more than 32 nodes, and `64 * w` in it is then unfolded. `three` compares `512 * (3: u64).toNat()`, and I didn't find
   out more about it. When this is repaired, the limit should go back to 695 or lower.
+- 2026-12-24: The look at the spelling now goes through all kinds of terms, up to 4,096 nodes, and happens for whole terms, too ([[small-kernel-opens-numbers-under-succ]]). `second_part` finishes in 5 million steps. `three` doesn't: it computes with a number in a word ([[small-kernel-doubles-its-work-with-each-bit]]).

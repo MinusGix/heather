@@ -347,3 +347,9 @@ impl Fuel {
         .expr())
     }
 }
+
+#[cfg(test)]
+impl Expr {
+    /// A closed term, as if its hash were `hash`.
+    pub(crate) fn forged(node: Node, hash: u64) -> Self { Expr(Arc::new(Data { node, loose: 0, hash })) }
+}
