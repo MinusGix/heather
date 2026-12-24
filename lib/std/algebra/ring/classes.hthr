@@ -100,6 +100,11 @@ class Semiring<A> extends Setoid<A>, AddCommMonoid<A>, MulMonoid<A>, Distrib<A> 
     mul_zero: ∀ x: A, x * 0 ≈ 0,
 }
 
+// `ℕ` is one, and every `CommRing`.
+class CommSemiring<A: Semiring> {
+    mul_comm: ∀ x, y: A, x * y ≈ y * x,
+}
+
 namespace Semiring<K: Semiring> {
     // The power `x * … * x`, and `f(0) + … + f(n - 1)`.
     fn pow as ^(x: K, n: Nat) → K {
@@ -140,6 +145,8 @@ class Ring<A> extends Semiring<A>, Neg<A> {
 class CommRing<A> extends Ring<A> {
     mul_comm: ∀ x, y: A, x * y ≈ y * x,
 }
+
+instance<K: CommRing> CommSemiring<K> { mul_comm := K.mul_comm }
 
 // `by ring` proves all of these and rests on them, so here they are by hand.
 namespace Ring<K: Ring> {
