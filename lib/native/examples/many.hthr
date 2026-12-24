@@ -59,4 +59,4 @@ fn band(x: u64) → u64 {
     }
 }
 
-fn band_native → Native(band) { by read }
+fn band::native → Native(band) { by read }

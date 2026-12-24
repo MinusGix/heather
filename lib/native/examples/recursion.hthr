@@ -6,12 +6,12 @@ import native::forms;
 // Two calls, and work after them.
 fn fibonacci(n: u64) → u64 decreases n.toNat() { if n < 2 { n } else { fibonacci(n - 1) + fibonacci(n - 2) } }
 
-fn fibonacci_native → Native(fibonacci) { by read }
+fn fibonacci::native → Native(fibonacci) { by read }
 
 // Another argument, a proof, and a call that comes last.
 fn add_up(xs: List<u8>, n: u64, total: u8, room: n.toNat() <= len(xs)) → u8 decreases n.toNat() { if n == 0 { total } else { add_up(xs, n - 1, total + xs[n - 1], by omega) } }
 
-fn add_up_native → Native(add_up) { by read }
+fn add_up::native → Native(add_up) { by read }
 
 // The result of a call decides what comes next.
 inductive Side {
@@ -30,11 +30,11 @@ fn side(n: u64) → Side decreases n.toNat() {
     }
 }
 
-fn side_native → Native(side) { by read }
+fn side::native → Native(side) { by read }
 
 // A caller, once the function has code.
-register native fibonacci_native;
+register native fibonacci::native;
 
 fn two_fibonacci(n, m: u64) → u64 { fibonacci(n) ⊕ fibonacci(n + m) }
 
-fn two_fibonacci_native → Native(two_fibonacci) { by read }
+fn two_fibonacci::native → Native(two_fibonacci) { by read }
