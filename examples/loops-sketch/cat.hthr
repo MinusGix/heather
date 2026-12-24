@@ -1,5 +1,5 @@
-// `cat`, with a proof that goes the way the program goes. The program and what it says about one file (`one_does`) are those of
-// examples/world/cat.hthr. Only the proof about the loop is new.
+// `cat`, with a proof that goes the way the program goes. The program and what it says about one file (`one_does`) are those that
+// examples/world/cat.hthr had until 24 December 2026. Only the proof about the loop is new.
 import std::world;
 import std::world::number;
 import std::core::loop;
@@ -96,18 +96,30 @@ theorem complain_adds<E: Writes>(errors: E, name: Text, why: Error): {
     errors.text = was ++ b"cat: " ++ name ++ b": " ++ why.text ++ b"\n"
 } { by ground(complain, E.adds(_, _), append_assoc) }
 
+// What a name gives, if the file is opened, read to its end and closed.
+fn gives<R: Fetch, D: Files<R>>(disk: &mut D, name: Text) → Result<R, Error> {
+    let file := disk.open(name);
+    match file {
+        Ok(file) => {
+            disk.close((drained(Input::new(file))).inner);
+        },
+        Err(_) => {},
+    }
+    file
+}
+
 theorem one_does<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, name: Text, out: O, errors: E): {
     let shows := out.text;
     let says := errors.text;
     let mut then := disk;
-    let file := (name, Files::gives(&mut then, name));
+    let file := (name, gives(&mut then, name));
     let fine := one(&mut disk, name, &mut out, &mut errors);
     disk = then ∧ out.text = shows ++ shown(file) ∧ errors.text = says ++ complaint(file) ∧ fine = well(file)
-} { by ground(one, Files::gives, well, shown, trouble, complaint, show_is<R, D, O>(_, _, _), copy_adds<Input<R>, O>(_, _), complain_adds<E>(_, _, _), append_nil) }
+} { by ground(one, gives, well, shown, trouble, complaint, show_is<R, D, O>(_, _, _), copy_adds<Input<R>, O>(_, _), complain_adds<E>(_, _, _), append_nil) }
 
 // # The loop
 // Reads one file: what the name gives, and the disk after it.
-fn reads<R: Fetch, D: Files<R>>(disk: &mut D, name: Text) → Pair<Text, Result<R, Error>> { (name, Files::gives(&mut disk, name)) }
+fn reads<R: Fetch, D: Files<R>>(disk: &mut D, name: Text) → Pair<Text, Result<R, Error>> { (name, gives(&mut disk, name)) }
 
 // With `each_reads`: one fact about all three, and one goal about one round.
 theorem cat_does<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, names: List<Text>, out: O, errors: E): {
