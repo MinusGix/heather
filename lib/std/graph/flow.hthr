@@ -188,7 +188,7 @@ theorem Table::room_lt<V: Compare, L: Joined>(
 struct Flow<V: Compare, L: Joined> {
     graph: Graph<V>,
     pass: V → L → L,
-    mono: ∀ a: V, ∀ x, y: L, x <= y → pass(a, x) <= pass(a, y),
+    mono: ∀ a: V, Monotone(pass(a)),
 }
 
 namespace Flow<V: Compare, L: Joined> {

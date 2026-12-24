@@ -174,7 +174,7 @@ namespace Native {
         }
     }
 
-    fn of_regs(v: Convention) → Bool { and_then(all_given(v.over, v.args), and_then(all_regs_(v.results), all_given(v.over, v.kept))) }
+    fn of_regs(v: Convention) → Bool { and_then(all_given(v.over, v.args), and_then(all_given(v.over, v.results), all_given(v.over, v.kept))) }
 
     theorem nth_given(k: Nat, ps: List<Nat>, h: all_given(k, ps) = true): (i: Nat) → nth_place(ps)(i) < 15 + k {
         match ps generalizing (h) {
@@ -279,6 +279,20 @@ namespace Native {
         }
     }
 
+    // Afterwards the caller has in a register, or in one of these slots, what the callee left there.
+    theorem resumed_there({ own: Rights }, f: Frame(own), n, k: Nat, room: Succ(n) <= f.under, few: k <= f.slots, s, t: Mach, m: Memory, to: Linear, w: View, home: Home(own, inner(f, n, k, room, few), n, t, to, w), p: Nat, h: p < 15 + k): (resumed(f, k, s, t, w.mem, m)).at(p) = t.at(seen_inside(n, p)) {
+        match bool_dec(leb(15, p)) {
+            Inl(q) => {
+                let i := sub(p, 15);
+                have big: 15 <= p := le_of_leb(_, _, q);
+                have small: i < k := slot_small(p, k, h, big);
+                have by_slot: (resumed(f, k, s, t, w.mem, m)).at(15 + i) = t.at(seen_inside(n, 15 + i)) := chain(resumed_first(f, k, s, t, w.mem, m, i, small, slot_not_wide(i, f.slots, f.under, lt_of_lt_of_le(_, _, _, small, few), f.small)), chain(map_eq(Bytewise::word(w.mem, 64, 8), _, _, flip(slots_meet(f, n, k, room, few, i))), chain(home.slots(Succ(n) + i, inner_slot(n, i, k, small)), map_eq(t.at, _, _, flip(chain(way_true(_, _, _, leb_true(_, _, slot_first(i))), seen_slot(n, i)))))));
+                eq_subst_r(λ(p: Nat) => (resumed(f, k, s, t, w.mem, m)).at(p) = t.at(seen_inside(n, p)), slot_again(p, big), by_slot)
+            },
+            Inr(q) => chain(resumed_reg(f, k, s, t, w.mem, m, p, lt_of_not_le(p, 15, λ e => impossible_tf(chain(flip(leb_true(_, _, e)), q)))), map_eq(t.at, _, _, flip(way_false(_, _, _, q))))
+        }
+    }
+
     // Among all the words that a routine starts with, its arguments come after the kept ones.
     theorem argument_inside(n: Nat, v: Convention, j: Nat): nth_place(append((from_inside(n, v)).kept, (from_inside(n, v)).args))(Succ(len(v.kept)) + j) = seen_inside(n, nth_place(v.args)(j)) {
         let u := from_inside(n, v);
@@ -307,8 +321,10 @@ namespace Native {
         chain(one, map_eq(at_, _, _, flip(chain(renamed_new(who, c.next, _, j), map_eq(who, _, _, sent)))))
     }
 
+    theorem first_reg(k: Nat): 0 < 15 + k { by omega }
+
     // The results reach the caller.
-    theorem results_return({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), few: Nat, D: native::code::Native::Does(), sums: Routine → Summary, { xs: Nat → Bits(64) }, { m0: Memory }, { R: (Nat → Bits(64)) → Memory → Sort }, c: Call, { vs: Vals(c.f.params) }, r: Left(c.f.ways), go: MayCall(own, f, may, A, few, D, sums(c.f), c, xs, m0, R, vs, r), v: Convention, regs_: of_regs(v) = true, j: Frame(own), inside: Range::Inside(frame_range(j), frame_range(f)), fit: CallFits(may, c.names, c.next, go.who, numbered(c.areas), (sums(c.f)).wrote), s: Mach, e: Mach, to: Linear, w: View, l: Nat, t, u: Mach, m: Memory, regs: (p: Nat) → p < 15 → u.at(p) = t.at(p), n: Nat, came: Came(own, j, n, changing((sums(c.f)).wrote), inner_areas(A, go.who, j, inside, numbered(c.areas), (sums(c.f)).wrote, fit), few_of(c.f.params), v, c.f.ways, (sums(c.f)).back, r, e, to, w, l, t), same_: (i: Nat) → Bytewise::Agree(m.bytes, t.mem.bytes, A.at_(i)), things: Same_things(m, t.mem), mem: Wrote(own, f, may, A, go.who, c.next, all_contacts(c.names, numbered(c.areas), (sums(c.f)).wrote), s.mem, m)): Returned(own, f, may, A, few, go.who, sums(c.f), c, r, s.mem, λ i => u.at(nth_place(result_places(v, c.f.ways))(i)), m, l) {
+    theorem results_return({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), few: Nat, D: native::code::Native::Does(), sums: Routine → Summary, { xs: Nat → Bits(64) }, { m0: Memory }, { R: (Nat → Bits(64)) → Memory → Sort }, c: Call, { vs: Vals(c.f.params) }, r: Left(c.f.ways), go: MayCall(own, f, may, A, few, D, sums(c.f), c, xs, m0, R, vs, r), v: Convention, regs_: of_regs(v) = true, j: Frame(own), inside: Range::Inside(frame_range(j), frame_range(f)), fit: CallFits(may, c.names, c.next, go.who, numbered(c.areas), (sums(c.f)).wrote), s: Mach, e: Mach, to: Linear, w: View, l: Nat, t, u: Mach, m: Memory, n: Nat, regs: (p: Nat) → p < 15 + v.over → u.at(p) = t.at(seen_inside(n, p)), came: Came(own, j, n, changing((sums(c.f)).wrote), inner_areas(A, go.who, j, inside, numbered(c.areas), (sums(c.f)).wrote, fit), few_of(c.f.params), v, c.f.ways, (sums(c.f)).back, r, e, to, w, l, t), same_: (i: Nat) → Bytewise::Agree(m.bytes, t.mem.bytes, A.at_(i)), things: Same_things(m, t.mem), mem: Wrote(own, f, may, A, go.who, c.next, all_contacts(c.names, numbered(c.areas), (sums(c.f)).wrote), s.mem, m)): Returned(own, f, may, A, few, go.who, sums(c.f), c, r, s.mem, λ i => u.at(nth_place(result_places(v, c.f.ways))(i)), m, l) {
         let ways := c.f.ways;
         let who := go.who;
         let us := nth_way(ways)(l);
@@ -316,11 +332,11 @@ namespace Native {
         let inner := came.who_;
         let all := few_of(c.f.params);
         have size: len(numbered(c.areas)) = all := map_eq(λ(k: Nat) => first_own + k, _, _, go.size);
-        have result_regs: all_regs_(v.results) = true := (both_true(_, _, (both_true(_, _, regs_)).snd)).fst;
+        have result_places_: all_given(v.over, v.results) = true := (both_true(_, _, (both_true(_, _, regs_)).snd)).fst;
         let who_ := after_call(who, c, inner, l);
         have means: Means(few, names_back(c.names, c.next, numbered(c.areas), told.homes), c.next + buffers_in(us), who_) := called_means(few, c.names, c.next, who, go.means, go.first, numbered(c.areas), numbered_known(c.areas, c.next, le_trans(_, _, _, go.means.all, go.first), go.known), told.homes, buffers_in(us), inner, told_means(all, numbered(c.areas), size, told.homes, _, inner, told.means));
         have carried: AllCarried(λ i j => Carried(area_at(under(A, who), numbered(c.areas))(inner(i)), t.mem.bytes, A.at_(who_(j)), m.bytes), us)(own_areas(us)(all), own_areas(us)(c.next)) := back_carried(λ i => area_at(under(A, who), numbered(c.areas))(inner(i)), λ i => A.at_(who_(i)), t.mem.bytes, m.bytes, us)(all, c.next, λ j small => (back_there(A.at_, who, c, all, size, inner, _, l, told.means, j, small), same_(who_(c.next + j))));
-        Returned::mk(who_, λ i small => renamed_old(who, c.next, _, i, small), told.homes, told.known, means, λ many => chain(map_eq(λ(b: Bool) => u.at(nth_place(way(b, Cons(0, v.results), v.results))(0)), _, _, many), chain(regs(0, le_of_leb(1, 15, Refl())), came.way_(many))), label_carried(λ i => area_at(under(A, who), numbered(c.areas))(inner(i)), λ i => A.at_(who_(i)), first_words(v.results, t), Mach::mk(λ i => u.at(nth_place(result_places(v, ways))(i)), m), things, 0, results_from(ways), ways)(r, all, c.next, l, λ i _ => chain(map_eq(u.at, _, _, places_shifted(many_ways(ways), v.results, i)), chain(regs(_, nth_reg(v.results, result_regs)(i)), map_eq(λ(i: Nat) => t.at(nth_place(v.results)(i)), _, _, flip(zero_first(i))))), carried, came.results), mem)
+        Returned::mk(who_, λ i small => renamed_old(who, c.next, _, i, small), told.homes, told.known, means, λ many => chain(map_eq(λ(b: Bool) => u.at(nth_place(way(b, Cons(0, v.results), v.results))(0)), _, _, many), chain(regs(0, first_reg(v.over)), came.way_(many))), label_carried(λ i => area_at(under(A, who), numbered(c.areas))(inner(i)), λ i => A.at_(who_(i)), first_words(all_inside(n, v.results), t), Mach::mk(λ i => u.at(nth_place(result_places(v, ways))(i)), m), things, 0, results_from(ways), ways)(r, all, c.next, l, λ i _ => chain(map_eq(u.at, _, _, places_shifted(many_ways(ways), v.results, i)), chain(regs(_, nth_given(v.over, v.results, result_places_)(i)), chain(map_eq(t.at, _, _, flip(nth_inside(n, v.results)(i))), map_eq(λ(i: Nat) => t.at(nth_place(all_inside(n, v.results))(i)), _, _, flip(zero_first(i)))))), carried, came.results), mem)
     }
 
     // What the callee keeps, and the caller's other slots.
@@ -396,7 +412,7 @@ namespace Native {
                                 chain(memory_out(f, s.mem.bytes, w.mem, a, out), came.home.mem(a, λ bad => out(inside(a, bad))))
                             };
                             let u := resumed(f, over, s, t, w.mem, m);
-                            let returned := results_return(A, mine, D, o.sums, c, r, go, v_, d.regs, j, inside, fit, s, e, back, w, l, t, u, m, λ p small => resumed_reg(f, over, s, t, w.mem, m, p, small), n, came, in_areas, λ _ => Refl(), wrote);
+                            let returned := results_return(A, mine, D, o.sums, c, r, go, v_, d.regs, j, inside, fit, s, e, back, w, l, t, u, m, n, resumed_there(f, n, over, room, few, s, t, m, back, w, came.home), came, in_areas, λ _ => Refl(), wrote);
                             have q: Q(u) := go.then(_, m, l, returned)(u, PlacesBack::mk(kept_places(f, v_, n, s, e, t, w.mem, m, λ p small => entered_reg(j, s.at, x_, p, small), came.kept), λ i _ => Refl(), Refl()));
                             have slots: ((i: Nat) → i < f.slots → Bytewise::word(w.mem, 64, 8, slot_at(f, i)) = u.at(15 + i)) := λ i small => match bool_dec(leb(over, i)) {
                                 Inl(q) => {
