@@ -16,6 +16,23 @@ import native::machine::parts;
 import native::machine::program;
 import native::machine::compiled;
 
+fn both_firsts(xs: List<u8>, some: 0 < len(xs)) → u8 {
+    let mut ys = xs;
+    ys[0] := 1;
+    xs[0] + ys[0]
+}
+
+fn both_firsts_native → native::native::Native(both_firsts) { by read }
+
+fn first_or_clear(xs: &mut List<u8>, clear: Bool, some: 0 < len(xs)) → u8 {
+    if clear {
+        xs[0] := 0;
+        1
+    } else { xs[0] }
+}
+
+fn first_or_clear_native → native::native::Native(first_or_clear) { by read }
+
 namespace Native {
     // The compiler's tests passed for these.
     fn sum_only → List<Part> { [part(sum_native)] }
@@ -28,8 +45,15 @@ namespace Native {
 
     theorem memcpy_compiles: (compile_native(Target::usual, [part(memcpy_native)])).ok = true { Refl() }
 
-    // Narrow words, and several divisions. `lower_bound` and `divided_often` compile as
-    // well, but take more steps than the kernel allows for one theorem.
+    // `ys` is `xs` with another first word, and there is one place in memory for both. The
+    // sum wants the first word of each, so it is refused.
+    theorem both_firsts_refused: (compile_native(Target::usual, [part(both_firsts_native)])).ok = false { Refl() }
+
+    // The arm that doesn't store still has the buffer that it was given.
+    theorem first_or_clear_compiles: (compile_native(Target::usual, [part(first_or_clear_native)])).ok = true { Refl() }
+
+    // Narrow words, and several divisions. `divided_often` compiles as well, but takes
+    // more steps than the kernel allows for one theorem.
     theorem quotient_8_compiles: (compile_native(Target::usual, [part(quotient_8_native)])).ok = true { Refl() }
 
     theorem remainder_16_compiles: (compile_native(Target::usual, [part(remainder_16_native)])).ok = true { Refl() }

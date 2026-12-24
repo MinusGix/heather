@@ -96,7 +96,7 @@ namespace Native {
             Cons(us, rest) with (ih) => λ ls k back x l ok fit tag_is few there => {
                 let to := ways(label_number(ls.fst));
                 let sent := send(us)(descs_from(us)(base, back(0)), to.base, to.areas, n);
-                let one := hand_over(sent, to.base, Picked::mk(true, Native::Flow::go(label_number(ls.fst)), Nil));
+                let one := hand_over(sent, to.base, Picked::mk(true, Native::Flow::go(label_number(ls.fst)), mark_only(label_number(ls.fst))));
                 let others := take_routes(rest)(ls.snd, Succ(k), λ j => back(Succ(j)), tag, base, n, ways);
                 let q := Ask::mk(Cond::equal, Size::b32, Arg::at_(tag), Arg::imm(way_number(k)));
                 // Way `k`, for its values.
@@ -105,7 +105,7 @@ namespace Native {
                     let c := both_true(_, _, b.fst);
                     let x := send_right(A, us)(vs, descs_from(us)(base, back(0)), to.base, to.areas, n, s, descs_shown(A, n, s, us)(vs, base, back(0), fit(0), there), c.fst);
                     let k := handed(A, us, vs, to.base, n, low_(_), to.areas, sent, s, x, c.snd);
-                    run_words_ends(f, K, append(sent.code, [WordIns::moves(sent.moves)]), Native::Flow::go(label_number(ls.fst)), _)(s, k.fine, (at_leave(A, ls.fst, vs, _)(ways, k.params), (k.at_, k.mem)))
+                    run_words_ends(f, K, append(sent.code, [WordIns::moves(sent.moves)]), Native::Flow::go(label_number(ls.fst)), _)(s, k.fine, (at_leave(A, ls.fst, vs, _)(ways, k.params), (k.at_, wrote_nothing(A, label_number(ls.fst), _, _, k.mem))))
                 };
                 match x generalizing (there) {
                     Inl(vs) => match l generalizing (tag_is, there) {

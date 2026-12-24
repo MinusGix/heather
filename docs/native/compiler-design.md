@@ -802,20 +802,27 @@ The test refused it. That is what the test is for.
 
 ### A program that is refused
 
-The in-place `sort` of the examples has this inner loop, which moves larger words up, and gives back two values, the buffer and the place
-where it stopped:
-
 ```heather
-while j > 0 && a[j - 1] > x { a[j] := a[j - 1];  j := j - 1; }
+fn both_firsts(xs: List<u8>, some: 0 < len(xs)) → u8 {
+    let mut ys = xs;
+    ys[0] := 1;
+    xs[0] + ys[0]
+}
 ```
 
-The reader makes *a loop for each value that a loop gives back*. The first loop computes `a`, and throws `j` away. The second
-starts again **from the old `a`**, to compute `j`. As functions both are right. On the machine, the first loop has already
-moved the words in the only copy there is.
+As a function this is fine: `xs` and `ys` are two lists. In memory there is one buffer, and after the store the old first word is gone. So `xs` has an old
+version, its description is `gone`, and the test fails. This is the right answer, as the bytes would have returned something wrong. Loading `xs[0]` before the
+store makes it compile. Copying the buffer would as well, and a compiler shouldn't do that without being asked. Once ownership is checked (§13), the language refuses such a
+program before it gets here, and names the line.
 
-So the second loop reads a buffer with an old version, its description is `gone`, and the test fails. This is the right answer: the
-bytes would have returned something wrong. The missing piece isn't here. One loop has to give back both values, in the reader or
-in the first pass of the optimizer ([issue](../../issues/native-reader-one-loop-for-all-values.md)). Copying the buffer would also make it compile, and nobody would want that.
+**Versions belong to ways, not to lines.** In
+
+```heather
+if ahead { a[j] := a[j - 1]; go on } else { stop }
+```
+
+the code for `stop` comes after the store in the listing, but no way leads from one to the other. So for each label, the compiler keeps the areas that may have changed *on the
+way there* (`Marks`), or that no way leads there. Code after a block starts with what may have changed on the ways to it. `Lands` promises this of the label that the code gets to.
 
 ### Calls
 
@@ -871,6 +878,25 @@ program. We haven't yet *proved* that there is always a plan that passes. Of the
 | tables of constants | bytes after the code, an area that can be read, and an address relative to the instruction |
 | more than six words of arguments, or more than eight of results | places in the caller's frame |
 | a function that changes a buffer *and* gives back something else, when it is called | the reader must make one call for both. Today it makes one for each, and the second one wants the old buffer. This is the same change as one loop for all results |
+
+**Every test that can still say no.** The aim is that a program is refused only for something that its author can see. These are all the tests, and what each needs so that it is a theorem instead:
+
+| The test | Who sees it | What it needs |
+| --- | --- | --- |
+| an operation has no instructions yet: counting bits, tables | nobody should | the instructions |
+| a value of an old buffer is used, or one buffer is given twice to a call that changes it | the author, in the source | ownership (§13). Then a theorem: a program that keeps to it never has a `gone` description |
+| at most 6 words of arguments, 8 of results | nobody should | places in the caller's frame |
+| code and frames below 2 GiB, and fewer than 2³² ways to return | the author | stays, as a condition on sizes |
+| every routine that is called is given to `compile` | the author | stays |
+| the plan for the registers passes, `assign` | nobody should | the slot plan below |
+| the moves into a label's words are in order, `sorted_out` | nobody should | a theorem about `send`, by recursion on the types |
+| what a round changes is within what `see` said before | nobody should | a theorem that `see` and `select_code` find the same areas, by recursion on the code |
+| the summaries of the routines have settled, `settle` | nobody should | each round adds an area or is the last, and there are only as many areas as buffers |
+| each routine agrees with its summary | nobody should | follows from the two before |
+| the convention names registers that may be used, `of_regs` and `has_places` | nobody should | one check of the convention itself |
+| each line has an encoding for the target, `well_encoded` | nobody should | the encoder's theorem for each form of instruction that we emit |
+
+Apart from the first three rows, none of these refuses any of the examples. But that is experience, and not a theorem.
 
 **How a plan can never fail.** Give each word its own slot, and compute through two or three registers that hold nothing in between.
 Such a plan passes for a simple reason: each word is always where its number says. So the work is one theorem, "`assign` accepts the
