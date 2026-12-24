@@ -84,6 +84,7 @@ impl Module {
             scope: self.scope.clone(),
             defaults: self.defaults.clone(),
             lends: self.lends.clone(),
+            equations: self.equations.clone(),
             constructors: self.constructors.clone(),
             modes: self.modes.clone(),
             count: self.count,

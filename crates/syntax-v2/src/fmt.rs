@@ -58,6 +58,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 LoopInvariant(id, _) | CompoundAssign(id, _) |
                 Require(id, _) | Invert(id, _) => { a.statements.insert(id, entry); }
                 Character(_) => {} // Literal symbols include their quotes.
+                Arguments(..) => {} // Only made after the text is read.
                 DotHole(id) | BorrowMut(id) | PrefixCapture(id) | WithinFor(id, _, _) |
                 Goal(id, _) | Decreasing(id, _) | Induction(id) | CodeBlock(id) |
                 CodeMatch(id) | Injection(id, _) | RestUpdate(id) | HaveParts(id) | WithinUntyped(id, _) |

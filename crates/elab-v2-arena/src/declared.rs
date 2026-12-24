@@ -534,4 +534,4 @@ pub(super) fn shown(op: &str) -> Option<(&'static str, usize)> {
     })
 }
 
-fn spelled(op: &str) -> &str { op.strip_prefix("unary ").unwrap_or(op) }
+pub(super) fn spelled(op: &str) -> &str { op.strip_prefix("unary ").unwrap_or(op) }

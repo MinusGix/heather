@@ -41,20 +41,14 @@ import self::late;
 import self::choose;
 import self::rounds;
 import self::emit;
+import self::words;
+import self::through;
 import self::missing;
+import self::round;
 
 namespace Native {
     namespace Optimize {
         namespace Report {
-            fn Text → Sort { Missing::Text() }
-
-            fn for_all<A, B>(xs: List<A>, f: A → List<B>) → List<B> {
-                match xs {
-                    Nil => Nil,
-                    Cons(x, _) with (ih) => append(f(x), ih)
-                }
-            }
-
             // ## Which uses count
             // Many rules only offer another way, and a cheaper one is taken in the end.
             fn same_node(G: Graph(facts()), a, b: Node) → Bool {
@@ -106,48 +100,64 @@ namespace Native {
                 }
             }
 
-            // ## A use in words
+            // ## Steps
             fn new_side(names: List<Text()>, G: Graph(facts()), n: Nat, way: Option<Node>) → Text() {
                 match way {
-                    None => Missing::class_shown(names, G, 4)(Missing::op_shown, n),
-                    Some(f) => Missing::op_shown(f.op, map(f.args, Missing::class_shown(names, G, 4)(Missing::part_shown)))
+                    None => class_shown(names, G, 4)(op_shown, n),
+                    Some(f) => node_shown(names, G, f)
                 }
             }
 
-            fn old_side(names: List<Text()>, G: Graph(facts()), f: Node) → Text() { Missing::op_shown(f.op, map(f.args, Missing::class_shown(names, G, 4)(Missing::part_shown))) }
+            fn price_of(price: Op → Nat, os: List<Op>) → Nat {
+                match os {
+                    Nil => 0,
+                    Cons(o, _) with (ih) => price(o) + ih
+                }
+            }
 
-            // A choice whose test has an answer. It comes from a rule that writes a choice, and nobody
-            // wrote it.
-            fn is_decided(G: Graph(facts()), f: Node) → Bool {
+            // `x + 0`, `x * 1` and `x && true` are `x`.
+            fn is_neutral(G: Graph(facts()), n: Nat) → Bool {
+                match known_shown(G, n) {
+                    None => false,
+                    Some(x) => Bool::or(Bool::or(same_text(x)(b"0"), same_text(x)(b"1")), Bool::or(same_text(x)(b"true"), same_text(x)(b"false")))
+                }
+            }
+
+            // What isn't worth a line: a mark is only a mark, a choice whose test has an answer comes from a rule
+            // that writes a choice, and an operation with a neutral number or bit is there since something
+            // turned out to be known, which has a line of its own.
+            fn is_dull(G: Graph(facts()), f: Node, n: Nat) → Bool {
                 match f.op {
-                    select(_) => match (facts()).only(Ty::bit, Graph::known_of(facts(), Ty::bit, Table::get(G.classes, Graph::root(facts(), G, Graph::head_or(0, f.args))))) {
-                        None => false,
-                        Some(_) => true
-                    },
+                    random => true,
+                    logic(_) => holds_for_one(f.args, is_neutral(G)),
+                    select(_) => has_answer(G, Graph::head_or(0, f.args)),
+                    _ => Bool::and(in_list(n, Graph::roots(facts(), G, f.args)), holds_for_one(f.args, is_neutral(G)))
+                }
+            }
+
+            fn is_a_load(o: Op) → Bool {
+                match o {
+                    load(_) => true,
                     _ => false
                 }
             }
 
+            // The gain is that of this use, and not of the rule: what the operation cost, less what the new side
+            // costs with these constants. If other rules make a part of that cheaper, they have the gain. An
+            // operation that the old side needed for its arguments may go away too, so it can be more.
             // Some rules only write a value as other rules expect it. Then both sides look the same. For a
             // load it means that some stores before it don't matter.
-            fn seems_same(o: Op, old: Text()) → List<Text()> {
-                match o {
-                    load(_) => [append(Missing::quoted(old), b" doesn't need the stores before it")],
-                    _ => Nil
-                }
-            }
-
-            fn use_shown(names: List<Text()>, G: Graph(facts()), u: Use) → List<Text()> {
-                let old = old_side(names, G, u.old);
+            fn use_shown(names: List<Text()>, price: Op → Nat, G: Graph(facts()), u: Use) → List<Hint> {
+                let old = node_shown(names, G, u.old);
                 let new = new_side(names, G, u.n, u.way);
-                one_of(Missing::same_text(old)(new), seems_same(u.old.op, old), [Missing::joined([Missing::quoted(old), b" is ", Missing::quoted(new), b" by the rule ", Missing::quoted(u.rule)])])
+                one_of(same_text(old)(new), one_of(is_a_load(u.old.op), [hint(Kind::step, 1, old, b" doesn't need the stores before it")], Nil), [hint(Kind::step, std::num::nat::sub(price(u.old.op), price_of(price, u.brings)), old, joined([b" is ", quoted(new)])) with { rule = u.rule }])
             }
 
-            fn use_line(names: List<Text()>, G: Graph(facts()), all: List<Nat>, u: Use) → List<Text()> {
+            fn use_line(names: List<Text()>, price: Op → Nat, G: Graph(facts()), all: List<Nat>, u: Use) → List<Hint> {
                 let n = Graph::root(facts(), G, u.n);
                 match Table::get(G.classes, n) {
                     None => Nil,
-                    Some(c) => one_of(Bool::and(Bool::not(is_decided(G, u.old)), Bool::and(in_list(n, all), is_way(G, u.way, c.cheap))), use_shown(names, G, u), Nil)
+                    Some(c) => one_of(Bool::and(Bool::not(Bool::or(is_dull(G, u.old, n), is_found(known_shown(G, n)))), Bool::and(in_list(n, all), is_way(G, u.way, c.cheap))), use_shown(names, price, G, u), Nil)
                 }
             }
 
@@ -163,48 +173,87 @@ namespace Native {
                 }
             }
 
-            // What the stretch must have: its loads and stores, and what it uses that no other of its
-            // operations made.
-            fn wanted(G: Graph(facts()), s: Missing::Stretch) → List<Nat> {
-                let made = Graph::roots(facts(), G, s.made);
-                let used = Graph::roots(facts(), G, s.used);
+            // What the stretch must have: its loads and stores, and what it computes that no other of its
+            // operations uses.
+            fn wanted(G: Graph(facts()), s: Stretch) → List<Nat> {
+                let made = Graph::roots(facts(), G, map(s.did, |d: Did| d.n));
+                let used = for_all(s.did, |d: Did| Graph::roots(facts(), G, d.node.args));
                 for_all(made, |n| one_of(Bool::or(stays_in_order(G, n), Bool::not(in_list(n, used))), [n], Nil))
             }
 
             // The uses come with the last one first.
-            fn uses(names: List<Text()>, G: Graph(facts()), s: Missing::Stretch) → List<Text()> {
+            fn uses(names: List<Text()>, price: Op → Nat, G: Graph(facts()), s: Stretch) → List<Hint> {
                 let all = for_all(append(wanted(G, s), Graph::roots(facts(), G, s.last)), written(G, 6));
-                for_all(rev_fast(G.used), use_line(names, G, all))
+                for_all(rev_fast(G.used), use_line(names, price, G, all))
             }
 
+            // ## Tests and values that are known
             // A value as the operation that it was made for, also if its answer is known.
             fn old_or_known(names: List<Text()>, G: Graph(facts()), n: Nat) → Text() {
                 match Table::get(G.classes, Graph::root(facts(), G, n)) {
                     None => b"_",
                     Some(c) => match c.first {
-                        None => Missing::class_shown(names, G, 4)(Missing::op_shown, n),
-                        Some(f) => old_side(names, G, f)
+                        None => class_shown(names, G, 4)(op_shown, n),
+                        Some(f) => node_shown(names, G, f)
                     }
                 }
             }
 
-            fn answered(names: List<Text()>, G: Graph(facts()), n: Nat) → List<Text()> {
-                match Table::get(G.classes, Graph::root(facts(), G, n)) {
-                    None => Nil,
-                    Some(c) => match Missing::constant_shown(c.ty, (facts()).only(c.ty, c.known)) {
-                        None => Nil,
-                        Some(b) => match c.first {
-                            None => Nil,
-                            Some(f) => [Missing::joined([b"the test ", Missing::quoted(old_side(names, G, f)), b" always gives ", Missing::quoted(b)])]
-                        }
-                    }
+            fn all_known(G: Graph(facts()), ns: List<Nat>) → Bool {
+                match ns {
+                    Nil => true,
+                    Cons(n, _) with (ih) => Bool::and(is_found(known_shown(G, n)), ih)
                 }
             }
 
-            fn tested(names: List<Text()>, G: Graph(facts()), n: Option<Nat>) → List<Text()> {
-                match n {
+            // A constant, and a test that is made of others.
+            fn is_no_question(o: Op) → Bool {
+                match o {
+                    word(_, _) => true,
+                    flag(_) => true,
+                    logic(_) => true,
+                    invert => true,
+                    known => true,
+                    random => true,
+                    word_of_bit(_) => true,
+                    data(_, _) => true,
+                    _ => false
+                }
+            }
+
+            fn answer_shown(o: Op, x: Text()) → Text() {
+                match o {
+                    compare(_, _) => one_of(same_text(x)(b"true"), b" always holds", b" never holds"),
+                    _ => joined([b" is always ", quoted(x)])
+                }
+            }
+
+            // Whether the operation has a known answer here. Between constants that is no news.
+            fn answer(names: List<Text()>, price: Op → Nat, G: Graph(facts()), d: Did) → List<Hint> {
+                let known = known_shown(G, d.n);
+                let says = match known {
                     None => Nil,
-                    Some(n) => answered(names, G, n)
+                    Some(x) => answer_shown(d.node.op, x)
+                };
+                one_of(is_no_question(d.node.op), Nil, [hint(Kind::gone, price(d.node.op) + 1, node_shown(names, G, d.node), says) with { data = all_known(G, d.node.args), asked = Some(Asked::mk(d.path, d.place, known)) }])
+            }
+
+            // A choice between two words is made in place of a jump. A jump that is guessed wrong one time in
+            // four costs that much.
+            fn choice(names: List<Text()>, G: Graph(facts()), d: Did) → List<Hint> {
+                match d.node.op {
+                    select(_) => {
+                        let c = Graph::head_or(0, d.node.args);
+                        one_of(has_answer(G, c), Nil, [hint(Kind::step, choice_enough(false), old_or_known(names, G, c), b" chooses between two words, and there is no jump")])
+                    },
+                    _ => Nil
+                }
+            }
+
+            fn is_news(h: Hint) → Bool {
+                match h.kind {
+                    gone => Bool::not(h.data),
+                    _ => true
                 }
             }
 
@@ -220,15 +269,15 @@ namespace Native {
 
             // What was said, and where the code goes on.
             struct Here {
-                lines: List<Text()>,
+                lines: List<Hint>,
                 to: Table<Nat>,
                 graph: Graph(facts())
             }
 
-            fn Here::saying(x: List<Text()>, h: Here) → Here() { h with { lines = append(x, h.lines) } }
+            fn Here::saying(x: List<Hint>, h: Here) → Here() { h with { lines = append(x, h.lines) } }
 
             // `xs` are computed before the loop, one after the other.
-            fn before(names: List<Text()>, make: Maker(facts()), xs: List<Early>) → (us: Scope()) → Table<Nat> → Graph(facts()) → Here() {
+            fn before(names: List<Text()>, price: Op → Nat, make: Maker(facts()), xs: List<Early>) → (us: Scope()) → Table<Nat> → Graph(facts()) → Here() {
                 match xs {
                     Nil => |_, to, G| Here::mk(Nil, to, G),
                     Cons(x, _) with (ih) => |us, to, G| match places_at(us, takes(x.op))(x.args) {
@@ -236,7 +285,7 @@ namespace Native {
                         Some(ps) => {
                             let ns = Graph::roots(facts(), G, args(takes(x.op), us, to)(ps));
                             let m = make(x.op, ns, G);
-                            let line = append(Missing::quoted(old_side(names, G, Node::mk(x.op, ns))), b" is computed once, before the loop");
+                            let line = hint(Kind::around, price(x.op), node_shown(names, G, Node::mk(x.op, ns)), b" is computed once, before the loop");
                             Here::saying(one_of(is_constant(x.op), Nil, [line]), ih(Table::push(us, gives(x.op)), Table::push(to, m.n), m.graph))
                         }
                     }
@@ -252,49 +301,176 @@ namespace Native {
 
             // Values that go from one round to the next, where they were computed anew. A round begins
             // with them.
-            fn carried(names: List<Text()>, make: Maker(facts()), us: List<Ty>, m: More(us), ks: List<Nat>, G: Graph(facts())) → Pair<List<Text()>, Graph(facts())> {
-                let shown = Missing::terms_shown(names, G, append(us, m.cs), m.ts, m.news)(Missing::op_shown, ks);
+            fn carried(names: List<Text()>, make: Maker(facts()), us: List<Ty>, m: More(us), ks: List<Nat>, G: Graph(facts())) → Pair<List<Hint>, Graph(facts())> {
+                let shown = terms_shown(names, G, append(us, m.cs), m.ts, m.news)(op_shown, ks);
                 let P = Graph::place(facts(), make, append(us, m.cs), m.ts, m.news)(ks, G);
-                (map(shown, |x| append(Missing::quoted(x), b" goes from one round to the next, with a sum in each")), hold_all(P.graph, G.classes.size, P.ns))
+                (map(shown, |x| hint(Kind::around, 3, x, b" goes from one round to the next, with a sum in each")), hold_all(P.graph, G.classes.size, P.ns))
             }
 
-            fn split(names: List<Text()>, h: Here, k: Nat) → Text() { append(b"there is a loop for each answer to ", Missing::quoted(old_or_known(names, h.graph, number_in(h.to, k)))) }
+            fn split(names: List<Text()>, h: Here, k: Nat) → Hint() { hint(Kind::around, 2, old_or_known(names, h.graph, number_in(h.to, k)), b" is tested once, and there is a loop for each answer") }
 
             // A counted loop is written out with a last test, which ends it.
-            fn written_out(peel: Nat) → List<Text()> {
+            fn written_out(peel: Nat) → List<Hint> {
                 match peel {
                     Zero => Nil,
                     Succ(n) => match n {
-                        Zero => [b"no round leads to another, so there is no loop"],
-                        Succ(_) => [Missing::joined([b"the loop has ", Missing::number_shown(n), one_of(leb(n, 1), b" round, which is written out", b" rounds, which are written out")])]
+                        Zero => [hint(Kind::around, 0, Nil, b"no round leads to another, so there is no loop")],
+                        Succ(_) => [hint(Kind::around, 2, Nil, joined([b"the loop has ", number_shown(n), one_of(leb(n, 1), b" round, which is written out", b" rounds, which are written out")]))]
                     }
                 }
             }
 
-            fn around(names: List<Text()>, make: Maker(facts()), us: Scope(), vs: List<Ty>, plan: Plan, to: Table<Nat>, G: Graph(facts()), inner: Pair<Table<Nat>, Graph(facts())>) → Pair<List<Text()>, Graph(facts())> {
+            fn around(names: List<Text()>, price: Op → Nat, make: Maker(facts()), us: Scope(), vs: List<Ty>, plan: Plan, to: Table<Nat>, G: Graph(facts()), known: List<Nat>, inner: Pair<Table<Nat>, Graph(facts())>) → Pair<List<Hint>, Graph(facts())> {
                 let m = Plan::carried(plan, vs);
-                let h = before(names, make, Plan::early(plan))(us, to, G);
+                let h = before(names, price, make, Plan::early(plan))(us, to, G);
                 let c = carried(names, make, vs, m, append(map(range_from(us.size, len(vs)), number_in(inner.fst)), map(m.from, number_in(to))), inner.snd);
-                (Missing::joined_lists([written_out(Plan::peel(plan)), h.lines, map(Plan::splits(plan), split(names, h)), c.fst]), c.snd)
+                let start = map(known, |n| hint(Kind::around, 0, old_or_known(names, inner.snd, n), b" holds at the start of each round"));
+                (for_all([written_out(Plan::peel(plan)), start, h.lines, map(Plan::splits(plan), split(names, h)), c.fst], |x| x), c.snd)
+            }
+
+            // ## Marks
+            // Why the jump on a test stays, though the source says that nobody can guess it. `ahead` is what
+            // an arm computes, and `label` where it goes then.
+            struct Arm {
+                ahead: Nat,
+                label: Nat,
+                why: Option<Text()>
+            }
+
+            fn label_number(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)) → Nat {
+                match l {
+                    here(_, _) => 0,
+                    there(_, _, _, _) with (ih) => ih + 1
+                }
+            }
+
+            fn first_reason(a, b: Option<Text()>) → Option<Text()> {
+                match a {
+                    None => b,
+                    Some(a) => Some(a)
+                }
+            }
+
+            // An operation that is only allowed behind the test, or that has to stay in order, before others
+            // with `later`. Most have a name for this, and the rest only count if there is none.
+            fn stays_behind(o: Op, later: Option<Text()>) → Option<Text()> {
+                match o {
+                    load(_) => Some(b"an arm has a load, which is only allowed behind the test"),
+                    store(_) => Some(b"an arm has a store, which has to stay behind the test"),
+                    divide(_, _) => Some(b"an arm has a division, which is only allowed behind the test"),
+                    _ => first_reason(later, one_of(always(o), None, Some(b"an arm has an operation that is only allowed behind the test")))
+                }
+            }
+
+            fn arm(outs: Ways(), us: Scope(), c: Code(outs, us)) → Arm() {
+                match c {
+                    jump(outs, _, vs, l, _) => Arm::mk(0, label_number(outs, vs, l), None),
+                    set(_, _, o, _, _) with (rest) => Arm::mk(usual_price(o) + rest.ahead, rest.label, stays_behind(o, rest.why)),
+                    branch(_, _, _, _, _) with (yes, no) => Arm::mk(0, 0, first_reason(yes.why, first_reason(no.why, Some(b"an arm has another test, which stays a jump")))),
+                    block(_, _, _, _, _) with (first, then) => Arm::mk(first.ahead + then.ahead, then.label, first_reason(first.why, then.why)),
+                    repeat(_, _, _, _, _) => Arm::mk(0, 0, Some(b"an arm has a loop")),
+                    call(_, _, _, _, _) => Arm::mk(0, 0, Some(b"an arm calls a function"))
+                }
+            }
+
+            fn why_jump(a, b: Arm) → Text() {
+                match first_reason(a.why, b.why) {
+                    Some(x) => x,
+                    None => match same(a.label, b.label) {
+                        false => b"the arms go on in different places",
+                        true => joined([b"both arms would be computed, which is ", number_shown(a.ahead + b.ahead), b" cycles of work, and with the values to choose at most ", number_shown(choice_enough(true)), b" are worth it"])
+                    }
+                }
+            }
+
+            // Whether both parts of `a && b`, or of `a || b`, get a jump. Then the side that both lead to is
+            // written twice, or has a label.
+            fn is_apart(o: Op, how: Apart) → Bool {
+                match o {
+                    logic(k) => match k {
+                        and => match how {
+                            copies(_, no) => no,
+                            label(yes, _) => Bool::not(yes)
+                        },
+                        or => match how {
+                            copies(yes, _) => yes,
+                            label(yes, _) => yes
+                        },
+                        xor => false
+                    },
+                    _ => false
+                }
+            }
+
+            fn apart(names: List<Text()>, price: Op → Nat, G: Graph(facts()), how: Apart, n: Nat) → List<Hint> {
+                match Table::get(G.classes, Graph::root(facts(), G, n)) {
+                    None => Nil,
+                    Some(c) => match one_of(has_answer(G, n), None, c.first) {
+                        None => Nil,
+                        Some(f) => one_of(is_apart(f.op, how), [hint(Kind::step, price(f.op) + 1, node_shown(names, G, f), b" has a jump for each part")], Nil)
+                    }
+                }
+            }
+
+            fn mark(names: List<Text()>, G: Graph(facts()), ms: Marks(), outs: Ways(), us: Scope(), k, n: Nat, yes, no: Code(outs, us)) → List<Hint> {
+                let why = append(b" is still a jump, though the source says that nobody can guess it: ", why_jump(arm(outs, us, yes), arm(outs, us, no)));
+                one_of(Places::has(k, ms), match known_shown(G, n) {
+                    None => [hint(Kind::mark, 0, old_or_known(names, G, n), why)],
+                    Some(x) => [hint(Kind::mark, 0, Nil, append(b"a test with a mark", why)) with { asked = Some(Asked::mk(0, k, Some(x))) }]
+                }, Nil)
             }
 
             // ## The report
-            // What was done to this routine, a line for each step. `names` are its parameters.
-            fn steps(rules: Rules(), names: List<Text()>, x: Part) → List<Text()> {
-                let t = usual_tools(rules);
+            // What was done to this routine, and which marks changed nothing, in the order of the code.
+            fn done(t: Tools(facts()), names: List<Text()>, x: Part) → List<Hint> {
                 let w = worker(facts(), t, steps_deep());
                 let code = prepared(x.f.ways, x.f.params, x.code);
-                let start = Missing::comes_in(x.f.params, Table::empty(), Graph::empty(facts()));
-                let say = Missing::Say::mk(|G, s, test| append(uses(names, G, s), tested(names, G, test)), |us, vs, _, plan, to, G, inner| around(names, w.make, us, vs, plan, to, G, inner));
-                Missing::once(Missing::in_code(say, t, w, _, _, code)(planned(x.f.ways, x.f.params, code), start.fst, start.snd, Missing::no_stretch()))
+                let say = Say::mk(|G, s| append(uses(names, t.price, G, s), for_all(rev_fast(s.did), |d| append(answer(names, t.price, G, d), choice(names, G, d)))), |us, vs, _, plan, to, G, known, inner| around(names, t.price, w.make, us, vs, plan, to, G, known, inner), |G, ms, how, outs, us, k, n, yes, no| append(apart(names, t.price, G, how, n), mark(names, G, ms, outs, us, k, n, yes, no)));
+                once(those(same_answers(all_seen(say, t, x.f, code, planned(x.f.ways, x.f.params, code))), is_news))
             }
 
-            fn text(xs: List<Text()>) → Text() { Missing::joined(map(xs, |line| append(line, b"\n"))) }
+            // A line for each step. `names` are the parameters.
+            fn did(rules: Rules(), names: List<Text()>, x: Part) → List<Text()> { map(those(done(usual_tools(rules), names, x), |h| Bool::not(is_mark(h))), sentence) }
 
-            // The two parts of what `heather build --report` prints.
-            fn did_text(rules: Rules(), names: List<Text()>, x: Part) → Text() { text(steps(rules, names, x)) }
+            // The marks `Native::unguessable` that changed nothing.
+            fn no_use(rules: Rules(), names: List<Text()>, x: Part) → List<Text()> { map(those(done(usual_tools(rules), names, x), is_mark), sentence) }
 
-            fn help_text(rules: Rules(), names: List<Text()>, x: Part) → Text() { text(Missing::lines(rules, names, x)) }
+            // ## For the command line
+            // A line for each thing, with a tab between its fields. `heather build` prints as much of it as
+            // somebody wants.
+            fn fields(xs: List<Text()>) → Text() {
+                match xs {
+                    Nil => b"\n",
+                    Cons(x, rest) with (ih) => match rest {
+                        Nil => append(x, ih),
+                        Cons(_, _) => append(x, append(b"\t", ih))
+                    }
+                }
+            }
+
+            fn kind_shown(k: Kind) → Text() {
+                match k {
+                    step => b"step",
+                    gone => b"known",
+                    around => b"loop",
+                    mark => b"mark",
+                    fact => b"fact",
+                    test => b"test",
+                    left => b"left"
+                }
+            }
+
+            fn as_fields(h: Hint) → Text() { fields([kind_shown(h.kind), number_shown(loops_deep(h)), number_shown(h.gain), one_of(h.data, b"data", Nil), h.what, h.says, h.rule, h.needs]) }
+
+            fn round_fields(name: Text(), r: Pair<Nat, Tally>) → Text() { fields([name, number_shown(r.fst), number_shown(r.snd.operations), number_shown(r.snd.loads), number_shown(r.snd.stores), number_shown(r.snd.tests)]) }
+
+            // What a round does before and after, then what was done, and then what would help and what is
+            // left, each with the largest gain first.
+            fn everything(rules: Rules(), names: List<Text()>, x: Part) → Text() {
+                let t = usual_tools(rules);
+                let code = last_code(t, x);
+                joined([fields([b"params", number_shown(len(x.f.params))]), round_fields(b"before", dearest_round(_, _, x.code)), round_fields(b"after", dearest_round(_, _, code)), joined(map(best_first(done(t, names, x)), as_fields)), joined(map(help(t, names, x.f, code), as_fields))])
+            }
         }
     }
 }

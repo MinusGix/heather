@@ -1,6 +1,6 @@
 ---
 title: A recursive call can't use the function's qualified name
-status: open
+status: closed
 labels: [frontend,elaborator,ergonomics]
 area: language
 created: 2026-12-22
@@ -22,3 +22,7 @@ declaration being checked under either spelling.
 Found while moving the library's `Type_name` definitions into namespaces.
 `crates/syntax-v2/examples/rename.rs` writes recursive calls bare because of
 this.
+
+## Log
+
+- 2026-12-24: Done: `T::half(k)`, `half(k)` and, on a value of the type, `k.half()` all mean the function itself.
