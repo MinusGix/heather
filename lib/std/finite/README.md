@@ -20,9 +20,9 @@ theorem absorb<A: Compare>(s, t: FinSet<A>): s | (s & t) = s {
 | [sorted.hthr](sorted.hthr) | `xs.count(a)`, `Sorted`, insertion sort, and that a list has one sorted permutation (`List::sort_unique`) |
 | [multiset.hthr](multiset.hthr) | `Multiset`: `+`, `-`, `<=`, `size`, `filter`, `image`. `Multiset::of(xs) = Multiset::of(ys)` says that `ys` is a permutation of `xs` |
 | [distinct.hthr](distinct.hthr) | Lists in order and without repetitions |
-| [set.hthr](set.hthr) | `FinSet`: `\|`, `&`, `-`, `⊕`, `<=` for inclusion, `size`, `filter`, `image`, `all`, `any`, and induction |
+| [set.hthr](set.hthr) | `FinSet`: `\|`, `&`, `-`, `⊕`, `<=` for inclusion, `size`, `filter`, `image`, `all`, `any`, `find`, and induction |
 | [entries.hthr](entries.hthr) | Lists of keys with values |
-| [map.hthr](map.hthr) | `FinMap`: `get`, `insert`, `remove`, `keep`, `restrict`, `merge`, `map_values`, `keys` |
+| [map.hthr](map.hthr) | `FinMap`: `get`, `insert`, `remove`, `keep`, `restrict`, `merge`, `map_values`, `keys`, and `tabulate(s, f)` for a function on a set |
 | [sum.hthr](sum.hthr) | `s.sum(f)` over lists, multisets, sets and maps, for every commutative `+`, and `s.prod(f)` |
 | [counting.hthr](counting.hthr) | Inclusion and exclusion, sizes of subsets and images, the pigeonhole principle |
 | [product.hthr](product.hthr) | Pairs, subsets and lists of length `n` over a set: `m * n`, `2 ^ n` and `m ^ n` of them |
