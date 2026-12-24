@@ -26,10 +26,12 @@ fn select<A>(b: Bool, x, y: A) -> A {
     }
 }
 theorem select_true<A>(b: Bool, x, y: A, h: b == True): select(b, x, y) == x {
-    by rewrite(h, Refl(x))
+    rw(h);
+    Refl(x)
 }
 theorem select_false<A>(b: Bool, x, y: A, h: b == False): select(b, x, y) == y {
-    by rw_then(h, Refl(y))
+    rw(h);
+    Refl(y)
 }
 fn retain<A>(x: A, r: Pair<A, List<A>>) -> Pair<A, List<A>> {
     Pair::mk(r.fst, Cons(x, r.snd))

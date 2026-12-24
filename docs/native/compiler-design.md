@@ -507,7 +507,7 @@ things that are used once stay in the code in their order, outside the e-graph, 
 ### Rules
 
 ```heather
-rule theorem clear_bits(x, y: BitVec(64)): x - (x & y) == x & (x ^ y) { by bv_decide }
+rule theorem clear_bits(x, y: BitVec(64)): x - (x & y) == x & (x ⊕ y) { by bv_decide }
 ```
 
 This theorem checks today. The word `rule` doesn't exist in K1 yet. The author states a fact about
@@ -1085,7 +1085,10 @@ an object file with an exported C function, then a static program for Linux.
 ## 13. Ownership
 
 **Agreed:** automatic as in Rust, with room for your own proofs, and the checker itself proved. The details
-are proposed.
+are proposed: [Ownership for the new compiler](../language/ownership-k1-design.md) has the design, whole programs, a proved prototype with loops and calls
+([`owning.hthr`](../../examples/compiler-sketch/owning.hthr)), and the steps. It corrects one thing below: being the only name of a buffer isn't a fact about a value that one can
+prove, so only `Apart` is a proposition.
+
 [A worked example](../language/outside-world-design.md#6-how-the-compiler-changes-things-in-place) follows one program through this step, and
 [`in_place.hthr`](../../examples/compiler-sketch/in_place.hthr) proves it for straight-line code.
 

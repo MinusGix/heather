@@ -48,7 +48,7 @@ OMITTED = {("X86.Base.Table", "ext"),
 RELATIONS = {"≤": "Le", "<": "Lt"}
 NAMES = {"◌∈◌": "Member", "◌⧺◌": "joined", "◌⸬◌": "added"}
 OPERATORS = {"+": "+", "-": "-", "*": "*", "/": "/", "%": "%", "&&": "&&", "||": "||",
-             "&&&": "&", "|||": "|", "^^^": "^", "<<<": "<<", ">>>": ">>"}
+             "&&&": "&", "|||": "|", "^^^": "⊕", "<<<": "<<", ">>>": ">>"}
 # Types that upstream leaves to inference and Heather needs in place, by module,
 # function and local name. Heather checks them like any other.
 ANNOTATIONS = {("X86.Decode.GeneralField", "match", "toReg"): "DecodeM(CfcmovOperands(Size16Up::size(sz)))"}

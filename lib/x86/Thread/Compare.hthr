@@ -34,7 +34,7 @@ namespace Compare {
 
 namespace Bits {
     // XOR of a register with itself.
-    theorem cleared(x: Bits(64)): zext(64, zext(32, x) ^ zext(32, x)) == bv(0, 64) { by bv_decide }
+    theorem cleared(x: Bits(64)): zext(64, zext(32, x) ⊕ zext(32, x)) == bv(0, 64) { by bv_decide }
 
     // What was put in the low part of a register is read back from there.
     theorem low8(old: Bits(64), x: Bits(8)): zext(8, splice(old, 0, x)) == x { by bv_decide }

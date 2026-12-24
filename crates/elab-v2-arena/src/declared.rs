@@ -11,9 +11,11 @@ use super::*;
 use heather_syntax_v2::Kind;
 use k1_arena::check::{FieldDecl, IndDecl};
 
-/// How a table row says that a class declares an operator.
-const DECLARED: &str = "as ";
+/// How a table row says that a class or a function declares an operator.
+pub(super) const DECLARED: &str = "as ";
 pub(super) const NEGATE: &str = "unary -";
+/// `of_nat as 2: Nat → A` gives every numeral from 2 up its meaning.
+pub(super) const NUMERAL: &str = "2";
 
 impl Module {
     /// The operator that a field written `as op` has, and how many values it takes.
@@ -69,6 +71,8 @@ impl Module {
         let rows: &[&str] = match token {
             "+" => &["as +"], "-" => &["as -", "as unary -", "as +"], "*" => &["as *"], "/" => &["as /"], "%" => &["as %"],
             "<" | ">" => &["as <"], "<=" | ">=" | "≤" | "≥" => &["as <="], "≈" => &["as ≈"], "0" => &["as 0"], "1" => &["as 1"],
+            "^" => &["as ^"], "∑" => &["as ∑"], "∏" => &["as ∏"], "|" => &["as |_| <="],
+            _ if token.starts_with(|c: char| c.is_ascii_digit()) => &["as 2"],
             _ => &[],
         };
         rows.iter().copied()
@@ -79,7 +83,7 @@ impl Module {
 
     /// Keep the classes that the source knows. See [Module::scope_operators].
     pub fn scope_operator_classes(&mut self, known: impl Fn(u32) -> bool) {
-        self.hidden_classes = self.operator_classes.iter().copied().filter(|&id| !known(id)).collect();
+        self.hidden_classes = self.operator_classes.iter().copied().chain(self.notations.iter().map(|n| n.1)).filter(|&id| !known(id)).collect();
     }
 
     fn declares_operators(&self) -> bool { !self.operator_classes.is_empty() }
@@ -143,6 +147,20 @@ impl Elab<'_, '_> {
             let Global(id, _) = self.a.head_of(ty) else { continue };
             let field = method(&self.module.families[&id]).unwrap();
             return self.project(value, ty, &field).map(Some)
+        }
+        Ok(None)
+    }
+
+    /// A type in the context that has its own numbers and gives this operator a
+    /// meaning, so that `0 < 2` could be about it.
+    pub(super) fn numbers_of(&mut self, op: &str) -> Result<Option<String>> {
+        for i in 0..self.ctx.len() as u32 {
+            let ty = self.ctx[self.ctx.len() - 1 - i as usize].1;
+            let (Global(id, _), args) = self.a.head_args(ty) else { continue };
+            let (Some(&a), true) = (args.first(), self.module.families.get(&id).is_some_and(|f| f.class)) else { continue };
+            let a = self.a.shift(a, i + 1)?;
+            if !matches!(self.a.get(a), Var(_)) { continue }
+            if self.declared_here(op, a)?.is_some() && self.declared_here(NUMERAL, a)?.is_some() { return Ok(Some(self.format_local(a, self.ctx.len()))) }
         }
         Ok(None)
     }
@@ -219,7 +237,7 @@ impl Elab<'_, '_> {
         Ok(None)
     }
 
-    fn apply_declared(&mut self, f: E, mut t: E, given: &[E]) -> Result<(E, E)> {
+    pub(super) fn apply_declared(&mut self, f: E, mut t: E, given: &[E]) -> Result<(E, E)> {
         for &v in given {
             t = self.a.whnf(self.module, t, 0)?;
             let Pi(_, rest) = self.a.get(t) else { return Err("operator arity".into()) };
@@ -289,7 +307,7 @@ impl Elab<'_, '_> {
 /// How an operator is written, and how many values it takes.
 pub(super) fn shown(op: &str) -> Option<(&'static str, usize)> {
     Some(match op {
-        NEGATE => ("-", 1), "0" => ("0", 0), "1" => ("1", 0),
+        NEGATE => ("-", 1), "0" => ("0", 0), "1" => ("1", 0), NUMERAL => (NUMERAL, 1),
         "+" => ("+", 2), "-" => ("-", 2), "*" => ("*", 2), "/" => ("/", 2), "%" => ("%", 2),
         "<" => ("<", 2), "<=" => ("<=", 2), "≈" => ("≈", 2),
         _ => return None,

@@ -134,11 +134,17 @@ fn Injective<A, B>(f: A → B) → Sort { (x: A) → (y: A) → f(x) == f(y) →
 
 fn Surjective<A, B>(f: A → B) → Sort { (y: B) → ∃ x: A, f(x) == y }
 
-theorem image_bound<A, B>(a: Fintype<A>, b: Fintype<B>, f: A → B, d: NoDup(map(a.elems, f))): card(a) <= card(b) = by rw_then(-len_map(a.elems, f), nodup_len_le(b, map(a.elems, f), d));
+theorem image_bound<A, B>(a: Fintype<A>, b: Fintype<B>, f: A → B, d: NoDup(map(a.elems, f))): card(a) <= card(b) {
+    rw(-len_map(a.elems, f));
+    nodup_len_le(b, map(a.elems, f), d)
+}
 
 theorem card_le_of_injective<A, B>(a: Fintype<A>, b: Fintype<B>, f: A → B, inj: Injective(f)): card(a) <= card(b) { image_bound(a, b, f, nodup_map(a.elems, f, inj, a.nodup)) }
 
-theorem card_le_of_surjective<A, B>(a: Fintype<A>, b: Fintype<B>, f: A → B, sur: Surjective(f)): card(b) <= card(a) = by rw_then(-len_map(a.elems, f), nodup_sub_len(b.elems, map(a.elems, f), b.nodup, |y: B, m: Mem(y, b.elems)| mem_move(f(sur(y).witness), y, map(a.elems, f), sur(y).proof, mem_map(sur(y).witness, a.elems, f, a.complete(sur(y).witness)))));
+theorem card_le_of_surjective<A, B>(a: Fintype<A>, b: Fintype<B>, f: A → B, sur: Surjective(f)): card(b) <= card(a) {
+    rw(-len_map(a.elems, f));
+    nodup_sub_len(b.elems, map(a.elems, f), b.nodup, |y: B, m: Mem(y, b.elems)| mem_move(f(sur(y).witness), y, map(a.elems, f), sur(y).proof, mem_map(sur(y).witness, a.elems, f, a.complete(sur(y).witness))))
+}
 
 theorem card_eq_of_bijective<A, B>(a: Fintype<A>, b: Fintype<B>, f: A → B, inj: Injective(f), sur: Surjective(f)): card(a) == card(b) { equal_size(card(a), card(b), card_le_of_injective(a, b, f, inj), card_le_of_surjective(a, b, f, sur)) }
 

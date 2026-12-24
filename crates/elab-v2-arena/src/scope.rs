@@ -27,6 +27,8 @@ pub(super) struct Unfilled {
     pub locals: Vec<usize>,
     /// What to run if nothing in scope fits.
     pub tactic: Option<Rc<str>>,
+    /// What the function calls this argument.
+    pub name: Option<String>,
 }
 
 /// A name in scope, with what it stands for and its type.
@@ -55,7 +57,7 @@ struct Search<'s> {
 /// Tells terms apart, also after they were undone. It leaves out universes.
 type Print = [u64; 2];
 
-enum Found {
+pub(super) enum Found {
     One,
     None(Option<(usize, String)>),
     /// Two hypotheses for one of the holes, which say different things.
@@ -102,7 +104,7 @@ impl Elab<'_, '_> {
     /// Remember a hole that nothing filled so far.
     pub(super) fn leave_open(&mut self, source: Index, ty: E, hole: E, proof: bool, tactic: Option<Rc<str>>) {
         if self.open_holes { return }
-        self.unfilled.push(Unfilled { source, ty, hole, proof, tactic, ctx: self.ctx.clone(), lets: self.lets.clone(), locals: self.locals.clone() });
+        self.unfilled.push(Unfilled { source, ty, hole, proof, tactic, name: None, ctx: self.ctx.clone(), lets: self.lets.clone(), locals: self.locals.clone() });
     }
 
     /// An argument that the call at `source` leaves to a tactic.
@@ -142,7 +144,7 @@ impl Elab<'_, '_> {
         let open = self.fill_for_tactic(needs)?;
         let mut result = run(self);
         let Err(e) = &mut result else { return result };
-        if e.is_resource_error() || Self::starts_again(e) { return result }
+        if e.is_resource_error() || e.wants_more() { return result }
         match open {
             Open::Needed(missing) => return Err(missing),
             Open::Nearby(why) => {
@@ -153,11 +155,6 @@ impl Elab<'_, '_> {
             Open::Nothing => {}
         }
         result
-    }
-
-    /// Whether the declaration has to begin again, with what a tactic needs.
-    fn starts_again(e: &Error) -> bool {
-        e.message == tactics::SYNC || e.message == hooks::SYNC || e.message == omega::MISSING_ARITHMETIC
     }
 
     fn fill_for_tactic(&mut self, needs: &[E]) -> Result<Open> {
@@ -190,7 +187,7 @@ impl Elab<'_, '_> {
     }
 
     /// The holes that are still open, those together that depend on each other.
-    fn groups(&mut self) -> Result<Vec<Vec<Unfilled>>> {
+    pub(super) fn groups(&mut self) -> Result<Vec<Vec<Unfilled>>> {
         let mut groups: Vec<(HashSet<MetaId>, Vec<Unfilled>)> = vec![];
         for x in self.unfilled.clone() {
             let found = self.a.whnf(self.module, x.hole, 0)?;
@@ -221,7 +218,7 @@ impl Elab<'_, '_> {
     }
 
     /// Fill all of these, or none.
-    fn fill(&mut self, open: &[Unfilled], stated: bool) -> Result<Found> {
+    pub(super) fn fill(&mut self, open: &[Unfilled], stated: bool) -> Result<Found> {
         self.elsewhere(|el| el.fill_here(open, stated))
     }
 
@@ -313,7 +310,7 @@ impl Elab<'_, '_> {
         let Some(tactic) = x.tactic.as_deref().filter(|_| unknown == 0 && !fits) else { return Ok(false) };
         let result = self.tried(|el| {
             let proof = el.run_default(x, goal, tactic).inspect_err(|e| {
-                if Self::starts_again(e) {
+                if e.wants_more() {
                     s.again = Some(e.clone());
                 } else {
                     s.failed = Some((i, e.shown.as_deref().unwrap_or(&e.message).to_owned()));
@@ -339,7 +336,7 @@ impl Elab<'_, '_> {
         proof
     }
 
-    fn same_relation(&self, x: E, y: E) -> bool {
+    pub(super) fn same_relation(&self, x: E, y: E) -> bool {
         match (self.a.head_of(self.a.solved(x)), self.a.head_of(self.a.solved(y))) {
             (Global(i, _), Global(j, _)) => i == j,
             (x, y) => std::mem::discriminant(&x) == std::mem::discriminant(&y),
@@ -384,7 +381,7 @@ impl Elab<'_, '_> {
     /// Whether to look for a proof of this. A type that mentions no value, like
     /// `List(A)`, is that of data. In a function that also goes for one that
     /// says less than what it contains, like `Vec(A, n)`.
-    fn is_statement(&mut self, x: &Unfilled) -> Result<bool> {
+    pub(super) fn is_statement(&mut self, x: &Unfilled) -> Result<bool> {
         let ty = self.a.zonk(x.ty)?;
         Ok(self.says_something(ty)? && (x.proof || !self.holds_data(ty, &mut vec![], 0)?))
     }
@@ -428,7 +425,7 @@ impl Elab<'_, '_> {
     }
 
     /// Whether these are types, or functions to them.
-    fn is_sort(&mut self, mut ty: E) -> Result<bool> {
+    pub(super) fn is_sort(&mut self, mut ty: E) -> Result<bool> {
         loop {
             ty = self.a.solved(ty);
             match self.a.get(ty) {
@@ -440,7 +437,7 @@ impl Elab<'_, '_> {
     }
 
     /// Whether a value tells more than its type does.
-    fn holds_data(&mut self, ty: E, families: &mut Vec<u32>, d: usize) -> Result<bool> {
+    pub(super) fn holds_data(&mut self, ty: E, families: &mut Vec<u32>, d: usize) -> Result<bool> {
         self.a.tick(d)?;
         let orders = self.orders();
         let ty = self.a.expose(self.module, ty, &|id| orders.contains(&id), d)?;
@@ -523,6 +520,8 @@ impl Elab<'_, '_> {
             let tactic = tactics.and_then(|ps| ps.get(at)).and_then(|p| p.tactic.as_deref()).map(Rc::from);
             at += 1;
             self.leave_open(i, dom, hole, true, tactic);
+            let name = self.label(head, at - 1);
+            if let Some(left) = self.unfilled.last_mut().filter(|l| l.hole == hole) { left.name = name; }
             x = self.a.put(App(x, hole))?;
             let next = self.a.sub(rest, hole)?;
             ty = self.a.zonk(next)?;
@@ -566,6 +565,11 @@ impl Elab<'_, '_> {
             let name = self.head_text(x.source);
             return Ok(tactics::err(format!("nothing here says what one argument of `{name}` is, a `{ty}`. Write it out")).at(span))
         }
+        // All that the call lacks, and not only what was looked at first.
+        let source = x.source;
+        if !written && open.len() < self.unfilled.iter().filter(|x| x.source == source).count() && let Some(e) = self.all_missing(source)? { return Ok(e) }
+        let x = &open[first.unwrap_or(0)];
+        (*self.ctx, self.lets) = (x.ctx.clone(), x.lets.clone());
         let who = if written { "`_`".to_owned() } else { format!("`{}`", self.head_text(x.source)) };
         let needs = if written { "stands for a proof of" } else { "needs" };
         let mut text = if let [one] = &wanted[..] {
@@ -591,6 +595,27 @@ impl Elab<'_, '_> {
         Ok(tactics::err(text).at(span))
     }
 
+    /// Several proofs that one call lacks, if they have nothing to do with each
+    /// other.
+    fn all_missing(&mut self, source: Index) -> Result<Option<Box<Error>>> {
+        let mut wanted = vec![];
+        let mut alone = 0;
+        for group in self.groups()? {
+            let before = wanted.len();
+            if !group.iter().any(|x| x.source == source) || matches!(self.fill(&group, false)?, Found::One) { continue }
+            for x in group {
+                (*self.ctx, self.lets) = (x.ctx.clone(), x.lets.clone());
+                if !self.is_statement(&x)? { continue }
+                let ty = self.format_local(x.ty, x.ctx.len());
+                wanted.push(x.name.map_or(ty.clone(), |name| format!("{name}: {ty}")));
+            }
+            alone += usize::from(wanted.len() > before);
+        }
+        if alone < 2 { return Ok(None) }
+        let text = format!("`{}` needs these, and nothing in scope proves them:\n  {}", self.head_text(source), wanted.join("\n  "));
+        Ok(Some(tactics::err(text).at(self.ast[source].span)))
+    }
+
     /// Whether two statements mention a variable for a value that both know.
     fn share_a_name(&mut self, x: E, y: E) -> Result<bool> {
         for i in 0..self.ctx.len() as u32 {
@@ -610,7 +635,7 @@ impl Elab<'_, '_> {
     }
 
     /// A callee as it is written.
-    fn head_text(&self, i: Index) -> String {
+    pub(super) fn head_text(&self, i: Index) -> String {
         match &self.ast[i].kind {
             X::Call(h, _) | X::Group(h) | X::Generic(h, ..) | X::Universes(h, _) | X::Unary(s::Unary::Explicit, h) => self.head_text(*h),
             X::Path(p) => p.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::"),

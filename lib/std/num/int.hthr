@@ -656,7 +656,10 @@ theorem add_respects(a, x, b, y: Int, p: iSame(a, x), q: iSame(b, y)): iSame(iad
 
 theorem mul_respects(a, x, b, y: Int, p: iSame(a, x), q: iSame(b, y)): iSame(imul(a, b), imul(x, y)) = binary_cong(imul, a, x, b, y, p, q);
 
-theorem le_respects(a, x, b, y: Int, p: iSame(a, x), q: iSame(b, y), h: iLe(a, b)): iLe(x, y) = by rw_then(-q, -p, h);
+theorem le_respects(a, x, b, y: Int, p: iSame(a, x), q: iSame(b, y), h: iLe(a, b)): iLe(x, y) {
+    rw(-q, -p);
+    h
+}
 
 theorem lt_respects(a, x, b, y: Int, p: iSame(a, x), q: iSame(b, y), h: iLt(a, b)): iLt(x, y) = le_respects(isucc(a), isucc(x), b, y, icong(isucc, a, x, p), q, h);
 
