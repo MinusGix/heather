@@ -22,3 +22,8 @@ with a `CommRing` instance, and there is none here". The old `ring` did both.
 
 What isn't `+`, `*`, `^` or a number should be an unknown, the same term twice being the same unknown. Then
 `next` in `examples/first-steps/sums.hthr` needs no extra lemma, and the note in the proof guide can go.
+
+## From the audit of 2026-12-24
+
+- The audit counts `ring` 707 times in 71 files, 258 of them with equations, `ring(h)`. On `Nat`, `Int` and words `ring(h)` is refused: "`ring` can use equations for a type with a `CommRing` instance, and there is none here". `examples/first-steps/sums.hthr` needs a helper theorem and a `calc` for what was `ring(k.triangle_closed())`.
+- The old one also read maps between number types (`Rat::ofInt(a + b)`) and cleared denominators.

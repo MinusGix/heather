@@ -43,3 +43,7 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/rewrite-ev
 - [[rewrite-inherited-field-head]]: The first case was `x.clone() + y = x + y` with a law stated in a class that extends the one that `clone` comes from.
 - [[rewrite-setoid-iff-goals]]: For `P ↔ Q` each direction uses the change once forward and once backward, so the relation has to be symmetric.
 - [[rewrite-setoid-sequenced-arguments]]: The same holds for a `λ` beside an argument and for two parts of a constructor.
+
+## From the audit of 2026-12-24
+
+- The audit counts `rewrite(…)` 3,286 times in 399 files, `in :=` 889 times and `at :=` 69 times. `in`, `≈`, goals that aren't equations and the statement form work today. Choosing several places, `at := [0, 2]`, doesn't.

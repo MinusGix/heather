@@ -46,3 +46,8 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/grind-port
 - [[consumer-proof-resources]]: The proofs were about inserting into and removing from a hash table (SwissTable). Six conclusions from one set of equations overflowed the stack or asked for 4.8 GB, and it depended on which equations were in scope.
 - [[egraph-scaling-structures]]: For graphs with hundreds of nodes the proved graph library needs a table of signatures, the smaller class joined into the larger, and lookups that don't scan. Its soundness theorem allows this: each join is checked in the graph where it is made, so a faster search needs no new proof.
 - [[dependent-field-injectivity]]: A field whose type depends on an earlier one: from `Mk(a, p) = Mk(b, q)` with `Mk(n: Nat, p: n = n)` follows `a = b`, and then `p` and `q` are equal along that equation. The old checker gave only the first. `by ground` gives neither today.
+
+## From the audit of 2026-12-24
+
+- The audit counts `cs_grind` 429 times in 53 files, the 18 `solver_…` tactics 447 times in 40, `cdcl_cc` 92 times and `by grind` 129 times. `by ground` is used about 2,000 times today; `by grind` not once.
+- Proved parts that nothing uses: `lib/std/tactic/cc/{hgrind_core,dag_grind,egraph_conflict,forest_cc,incremental_grind}.hthr` and `lib/std/tactic/sat/{cdcl,lrat}.hthr`.

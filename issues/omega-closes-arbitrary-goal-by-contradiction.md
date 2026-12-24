@@ -52,3 +52,7 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/omega-clos
 
 - [[omega-guard-opens-recursion-and-case-arms]]: A test inside the arm of a match that is already decided, such as `match Some(p) { None => false, Some(p) => … && leb(len(args), 6) }`, has to be read too: the old proofs about call layouts needed `len(args) <= 6` from it.
 - [[omega-guard-reads-nat-match]]: The float format needed `F.half() <= mag` from `(match bexp { Zero => true, Succ(_) => leb(F.half(), mag) }) = true` and `0 < bexp`.
+
+## From the audit of 2026-12-24
+
+- The audit counts `omega` 11,771 times in 617 files, and `omega(facts)` 5,921 times in 301 of them. Old code: `crates/elab/src/omega.rs` and `omega_cert.rs`, 10,700 lines together. Taking extra facts is the small part; `<`, `+`, `-` and constant factors on `Int` the medium one.

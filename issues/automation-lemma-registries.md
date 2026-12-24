@@ -32,3 +32,7 @@ Missing, and there in the old library: tables for `mono`, `norm_num` and casts, 
 - `mono` and `norm_num` read tables when they come back.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/automation-lemma-registries.md`.
+
+## From the audit of 2026-12-24
+
+- The audit counts `register def` 288 times, `registered(T)` 221 times and `name_of` 1,888 times, nearly all inside tactics written in Heather. So the tables come back with [[host-elaboration-interface]].

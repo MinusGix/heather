@@ -44,3 +44,8 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/omega-dark
 ## From merged issues
 
 - [[omega-bv-omega-cutsat-subsumption]]: The plan was a small fast `omega` in Rust for the modules that CutSat itself imports, and the proved CutSat for everything above. In December 2026 all 73 files that used `bv_omega` passed through it. Limits that it met: products of coefficients near `2^64`, and proofs with many steps needed a balanced tree of facts to check in time.
+
+## From the audit of 2026-12-24
+
+- `by cutsat` exists today only as a way to replay cuts that the user writes down. The old one searched for them, also with "4 divides n", and stood behind `omega` in all 617 files. Its proved parts, `lib/std/tactic/arith/cutsat/{cert,diag,solver}.hthr`, are used by nothing.
+- `n % 4 = 1 ⊢ n % 2 = 1` fails with the counterexample `n = 0, n % 2 = 0`, which breaks the premise.

@@ -48,3 +48,7 @@ A whole proof along a function is [[induct-through-result-matches]]. The equatio
 Old code: `git show legacy-final-2026-12:crates/elab/src/hypothesis_cases.rs` and `hypothesis_invert.rs` beside it.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/cases-on-hypothesis-tactic.md`.
+
+## From the audit of 2026-12-24
+
+- The audit counts `cases h;` 72 times in 15 files and `invert h;` 33 times in 8. `docs/kernel/k1-language-cut-list.md` dropped the two words as statements, and allows them as a tactic.

@@ -39,3 +39,7 @@ A rough count in `lib/std`: 157 recursive functions test something that they com
 Old design: `docs/tactics/functional-induction-design.md`.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/induct-through-result-matches.md`.
+
+## From the audit of 2026-12-24
+
+- The audit counts `induct f(…)` 80 times in 26 files, and `f::induct` by name 9 times. Old code: `crates/elab/src/function_induction.rs`. The equations of each branch are [[definition-branch-equations]].

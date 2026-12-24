@@ -40,3 +40,7 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/bv-omega-d
 ## From merged issues
 
 - [[bv-omega-word-arithmetic-modulo]]: A borrow should be a case of the division, not a refusal. The coefficients reach `2^64` times a small number, so they need more than 64 bits, and products of two of them more than 128.
+
+## From the audit of 2026-12-24
+
+- The audit counts `bv_omega` 589 times in 79 files. Its simple sums work with `omega` today: `a < 100, b < 100 ⊢ (a + b).toNat() = a.toNat() + b.toNat()` on `u32`.

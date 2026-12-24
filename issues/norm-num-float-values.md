@@ -33,3 +33,7 @@ The proved engine is `lib/std/tactic/arith/norm_num`, and nothing uses it. Bound
 [[interval-evaluation-budget]].
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/norm-num-float-values.md`.
+
+## From the audit of 2026-12-24
+
+- The audit counts `norm_num` 92 times in 5 files and `intervals` 66 times in 7. `lib/std/tactic/arith/norm_num.hthr` has proved parts that nothing uses.

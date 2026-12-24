@@ -48,3 +48,7 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/simp-tacti
 
 - [[simp-adoption-native-gaps]]: Gaps that the old `simp` met on real proofs: a law whose left side is a call that the goal has already computed (it should be computed the same way), a field of a record that is a function, a condition that comes from membership in a list, and the order in which two laws are tried. Looking for conditions with `omega` at every place is expensive, so it needs a budget.
 - [[simp-blocked-instance-hides-later-ones]]: Example: three writes to a list at `i`, `x`, `i`. The law that swaps two writes needs `x < i`. It doesn't hold for the outer pair, does for the inner one, and only then the two writes at `i` meet.
+
+## From the audit of 2026-12-24
+
+- The audit counts `simp_only` 215 times in 18 files and `simp_check` 16 times. Today `by simp` is used once in `lib`. Seven lines in `lib` say `register simp …;` and nothing reads them ([[automation-lemma-registries]]).

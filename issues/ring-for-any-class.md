@@ -42,3 +42,8 @@ Old text: `git show legacy-final-2026-12:docs/tactics/nonlinear-arithmetic-desig
 ## From merged issues
 
 - [[sos-certificate-oracle]]: Such a search is called `psatz` in Coq and `sos` in HOL Light and Isabelle. The first goal that `nlinarith` refuses with a short list of hints is the time to build it. A pure Rust solver such as Clarabel would do.
+
+## From the audit of 2026-12-24
+
+- The audit counts `linarith` 1,045 times in 50 files, `nlinarith` 63 times in 6 and `positivity` twice. Old code: `crates/elab/src/linarith.rs`.
+- `b <= a ⊢ ¬(a < b)` fails with "endpoint mismatch", although a premise of that form is read. That is a small fix.

@@ -63,3 +63,8 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/host-elabo
 
 - [[tactic-host-record-fields]]: A third gap of the old host: when a hole is solved, its type has to be compared with the solution's type, or a hole that occurs only in types stays open. And a theorem about a class has to be usable for a goal about a known type such as `Rat`.
 - [[elabcode-abstraction-layer]]: The idea behind it (2026-08-11): programs that write programs shouldn't touch kernel terms, but a small syntax tree that a normal function can read. Turning a term into the tree and back should give the same term.
+
+## From the audit of 2026-12-24
+
+- 261 files imported the old `tactic.hthr`. Its helper modules `snapshot_query`, `reflect`, `fact_request` and `relation_context` are gone too.
+- 28 files in `lib/std/tactic` hold proved parts that no tactic uses. Where each belongs: `arith/cutsat/*` [[omega-dark-grey-shadows]]; `arith/norm_num` [[norm-num-float-values]]; `cc/simp*` [[simp-tactic]]; `cc/{hgrind_core,dag_grind,forest_cc*,incremental_grind*,egraph_conflict}` and `sat/{cdcl*,lrat}` [[grind-port]]; `cc/set_tactic` [[sets-tactic]]; `core/mono*` [[mono-failure-under-upcast-cost]]; `core/wlog` [[wlog-tactic]]; `core/{proof_context,quotation,reflect_kit,same}` here.

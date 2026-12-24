@@ -38,3 +38,7 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/cast-carri
 ## From merged issues
 
 - [[cast-from-at-class-carrier]]: No proof needed `cast_from` in a class by December 2026. The case came from generic proofs that pass a map as a parameter.
+
+## From the audit of 2026-12-24
+
+- `reflect(h)`, which turned a computed answer into the claim it stands for, was used 14 times in 3 files. It is a small part of the same need.
