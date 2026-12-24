@@ -24,9 +24,12 @@ import self::needs;
 import self::away;
 import self::mover;
 import self::room;
+import self::runs;
 import self::whole;
 import self::state;
 import self::alone;
+import self::sizes;
+import self::finds;
 
 namespace Pages({ count: u64 }) {
     // Word `i` of the block at `b`.
@@ -153,18 +156,50 @@ struct Fresh(count: u64, s: Own(count), n, b: Nat, r: Room<Alone(count), count>)
     took: s.Took(n, now)
 }
 
+// `n` words can't be had. Up to a page: no page is free, and no place among the blocks of this size.
+// For more: there are not so many free pages side by side.
+fn Nowhere(count: u64, s: Own(count), n: Nat) → Sort { (n <= 512 ∧ Full(count.toNat(), table_pages(count.toNat()), s.known, as_word(n))) ∨ (512 < n ∧ ∀ p: Nat, ¬FreeRun(count, s.room.pages, p, whole(n))) }
+
+theorem State::large_none({ count: u64 }, s: Own(count), n: u64, large: 512 < n.toNat(), no: (Room::take(s.room, n)).fst = None): ∀ p: Nat, ¬FreeRun(count, s.room.pages, p, whole(n.toNat())) {
+    rw(Room::take) in no;
+    have pages: (whole_pages(n)).toNat() = whole(n.toNat()) := size_of_pages(n, large);
+    if small: n <= 512 { false_elim(by omega) } else {
+        rw(Condition::skipped(small)) in no;
+        if low: n <= 512 * count {
+            rw(Condition::taken(low)) in no;
+            have none: s.room.pages.run(whole_pages(n)) = None := match run: s.room.pages.run(whole_pages(n)) {
+                None => Refl(),
+                Some(p) => none_or_some(sym(_, _, no))
+            };
+            λ p run => s.room.pages.run_none(whole_pages(n), {
+                have some := whole_some(n.toNat(), large);
+                by omega
+            }, none, p, eq_subst_l(λ(k: Nat) => FreeRun(count, s.room.pages, p, k), pages, run))
+        } else {
+            λ p run => {
+                have more := past_words(low, s.room.pages.region.fits);
+                have ⟨inside, _⟩ := run(count.toNat(), more_than_all(le_refl(_), more, Refl()));
+                by omega
+            }
+        }
+    }
+}
+
 fn TakeSays(count: u64, s: Own(count), n: u64, r: Option<u64>, after: Room<Alone(count), count>) → Type {
     match r {
-        None => after = s.room ∧ s.Refused(n.toNat()),
+        None => after = s.room ∧ s.Refused(n.toNat()) ∧ Nowhere(count, s, n.toNat()),
         Some(b) => Fresh(count, s, n.toNat(), b.toNat(), after)
     }
 }
 
-theorem State::answer_says({ count: u64 }, s: Own(count), n: u64, r: Option<u64>, after: Room<Alone(count), count>, a: Answered(count, s.room, s.live, s.mine, s.far, n, r, after)): TakeSays(count, s, n, r, after) {
-    match r generalizing (a) {
+theorem State::answer_says({ count: u64 }, s: Own(count), n: u64, r: Option<u64>, after: Room<Alone(count), count>, none: r = None → (Room::take(s.room, n)).fst = None, a: Answered(count, s.room, s.live, s.mine, s.far, n, r, after)): TakeSays(count, s, n, r, after) {
+    match r generalizing (none, a) {
         None => ⟨a.left, match a.right {
-            Inl(no) => Inl(⟨no.left, eq_subst_l(λ(w: u64) => Full(count.toNat(), table_pages(count.toNat()), s.known, w), BitVec::ofNat_toNat(n), no.right)⟩),
-            Inr(large) => Inr(large)
+            Inl(no) => {
+                have full := eq_subst_l(λ(w: u64) => Full(count.toNat(), table_pages(count.toNat()), s.known, w), BitVec::ofNat_toNat(n), no.right);
+                ⟨Inl(⟨no.left, full⟩), Inl(⟨no.left, full⟩)⟩
+            },
+            Inr(large) => ⟨Inr(large), Inr(⟨large.left, s.large_none(n, large.left, none(Refl()))⟩)⟩
         }⟩,
         Some(b) => {
             have ⟨here, size⟩ := s.found_right(a);
@@ -173,7 +208,7 @@ theorem State::answer_says({ count: u64 }, s: Own(count), n: u64, r: Option<u64>
     }
 }
 
-theorem State::take_says({ count: u64 }, s: Own(count), n: u64): TakeSays(count, s, n, (Room::take(s.room, n)).fst, (Room::take(s.room, n)).snd) { s.answer_says(n, _, _, s.whole.answer(n)) }
+theorem State::take_says({ count: u64 }, s: Own(count), n: u64): TakeSays(count, s, n, (Room::take(s.room, n)).fst, (Room::take(s.room, n)).snd) { s.answer_says(n, _, _, λ is => is, s.whole.answer(n)) }
 
 // Giving a block back in the memory is giving it back.
 theorem State::give_says({ count: u64 }, s: Own(count), b, n: u64, ws: List<u64>, had: s.block(b.toNat()) = Some(ws), long: len(ws) = n.toNat()): (s.give(b.toNat(), len(ws))).room = Room::give(s.room, b, n) {

@@ -84,7 +84,7 @@ theorem Unused::short({ count: u64 }, { was: Own(count) }, u: Unused(count, was)
 
 theorem Fixed::taken({ count: u64 }, s: Fixed(count), log: List<Ask>, h: Fixed(count), bs: Contents, t: Fixed::Now(count, s, log, h, bs), n: u64, r: Option<u64>, after: Room<Alone(count), count>, a: TakeSays(count, t.now, n, r, after)): Takes(λ log h bs => Fixed::Now(count, s, log, h, bs), Fixed::Short(count), log, bs, n.toNat(), r, Fixed::mk(after, h.small)) {
     match r generalizing (a) {
-        None => NoBlock::mk(Fixed::Now::mk(t.was, t.unused, t.now, t.first, sym(_, _, a.left), t.heard, t.blocks), t.unused.short(_, State::refused_little(t.was, log, t.now, t.heard, _, a.right))),
+        None => NoBlock::mk(Fixed::Now::mk(t.was, t.unused, t.now, t.first, sym(_, _, a.left), t.heard, t.blocks), t.unused.short(_, State::refused_little(t.was, log, t.now, t.heard, _, a.right.left))),
         Some(b) => {
             let f: Fresh(count, t.now, n.toNat(), b.toNat(), after) := a;
             NewBlock::mk(f.found, f.long, trans(_, _, _, sym(_, _, t.blocks(b.toNat())), f.free), Fixed::Now::mk(t.was, t.unused, f.now, t.first, f.same, Heard::took(_, _, _, _, t.heard, f.took), Contents::goes_on(b.toNat(), Some(f.found), f.here, f.others, t.blocks)))
