@@ -292,7 +292,8 @@ A value is two neighbouring words of the word code too, and the number of the fi
 **One theorem is behind the whole second table,** and behind `pshufd`: `two_does` says that an instruction with two registers does its function on two pairs of places, for any function. An operation more is a name, its function from the processor's rules, its instruction, and one line of proof.
 The function comes straight from those rules, so nothing here says again what `paddd` does.
 
-[`second_row.hthr`](../../examples/compiler-sketch/second_row.hthr) has what the next steps need, tried beside the compiler: a value of `n` lanes in as many registers as it takes. `Shows` says that each register has its part of the lanes.
+[`lib/native/machine/lanes`](../../lib/native/machine/lanes) has the code for each operation on lanes, with a value of `n` lanes in as many registers as it takes. `Shows` says that each register has its part of the lanes.
+A theorem about the value (`…_shows`) comes with one about the code itself (`…_made`): it can run, it only reads words that are there, and it changes nothing from before.
 
 - `for_each_fills`: a list with one instruction for each register gives each its value, and leaves the words before it and the memory alone. It is one theorem for any operation and any number of registers.
 - `lane_op` chooses the instruction for one of the compiler's operations and the width of a lane, and `lane_op_right` says that it does that operation on each lane. PAND, POR and PXOR go by lanes of 64 bits and are right for every width (`bitwise_lanes`). Of the products, SSE2 only has the one of 16 bits.
@@ -400,7 +401,7 @@ The first two steps are done, and the other lines are guesses. `Ty::thing`, a ty
 - **`sse2` belongs to the target** (`Target::features`). So the theorem about a compiled program asks that the system has switched SSE on, also for a program without vectors. System V passes floating-point numbers in these registers, so it is on wherever such a program can run.
 - **A list of copies can hold both kinds.** A copy that has a vector register on either side takes both halves, and any other takes one word. So labels, loops and calls needed nothing new.
 
-**For the third step,** `each` for the operations of `Arith`, `all`, `load` and `together` are proved from what they mean in the source to their word code, in `second_row.hthr`. What it still needs is the type in `value` and `op`, a description of a value of lanes in `Desc`, and the arms of `select` and `landed` that use these theorems. Comparisons without a sign are open too: SSE2 has none, so the highest bit of both sides has to be turned over first.
+**For the third step,** `each` for the operations of `Arith`, `all`, `load` and `together` are proved from what they mean in the source to their word code, in `lib/native/machine/lanes`. What it still needs is the type in `value` and `op`, a description of a value of lanes in `Desc`, and the arms of `select` and `landed` that use these theorems. Comparisons without a sign are open too: SSE2 has none, so the highest bit of both sides has to be turned over first.
 
 ## Recommendation
 

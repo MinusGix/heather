@@ -1,0 +1,134 @@
+// A value of lanes in registers: each register has its part of the lanes. Code for such a value writes one
+// register after another, and this file says what it leaves alone.
+// docs/native/vectors-in-the-source.md explains it.
+import std::num::nat::{ mul, sub };
+import x86::Thread::LaneRegs;
+import native::machine::chosen;
+import native::machine::wide;
+import self::code;
+
+namespace Native {
+    namespace Spread {
+        // Register `q` of the value has `p` lanes of `w` bits.
+        fn Shows(n, w, p, count: Nat, x: Lanes<Bits(w), n>, r: Registers, s: Mach) → Sort { ∀ q: Nat, q < count → InLanes(x, mul(q, p), p, both_at(s.at, register(r, q))) }
+
+        // `count` registers lie before word `d`.
+        fn Low(r: Registers, count, d: Nat) → Sort { ∀ q: Nat, q < count → Succ(register(r, q)) < d }
+
+        fn low_registers(r: Registers, count, d: Nat) → Bool { leb(register(r, sub(count, 1)) + 2, d) }
+
+        theorem last_one(q, count: Nat, less: q < count): q <= sub(count, 1) {
+            by omega
+        }
+
+        theorem low_right(r: Registers, count, d: Nat, h: low_registers(r, count, d) = true): Low(r, count, d) {
+            λ q less => {
+                have near: r.step * q <= r.step * sub(count, 1) := mul_le_mono_l(r.step, q, sub(count, 1), last_one(q, count, less));
+                have last: register(r, sub(count, 1)) + 2 <= d := le_of_leb(_, _, h);
+                by omega
+            }
+        }
+
+        theorem low_from(a, count, d: Nat, h: a + 2 * count <= d): Low(from_(a), count, d) { λ q less => by omega }
+
+        theorem low_more({ r: Registers }, { count, d, e: Nat }, h: Low(r, count, d), le: d <= e): Low(r, count, e) { λ q less => lt_of_lt_of_le(_, d, e, h(q, less), le) }
+
+        theorem one_less(k, d: Nat, h: Succ(k) < d): k < d { by omega }
+
+        // ## What code leaves alone
+        // Nothing before word `d` is written, and nothing in memory.
+        struct Before(d: Nat, s, t: Mach) {
+            words: Below(d, s.at, t.at),
+            mem: t.mem = s.mem
+        }
+
+        theorem before_itself(d: Nat, s: Mach): Before(d, s, s) { Before::mk(λ _ _ => Refl(), Refl()) }
+
+        theorem same_both({ s, t: Mach }, { d, p: Nat }, h: Before(d, s, t), less: Succ(p) < d): both_at(t.at, p) = both_at(s.at, p) { eq_congr(cong_fn(TwoWords::joined, h.words(p, by omega)), h.words(Succ(p), less)) }
+
+        // What lies in earlier words stays.
+        theorem earlier_shows({ n, w, p, count: Nat }, { x: Lanes<Bits(w), n> }, { r: Registers }, { d: Nat }, { s, t: Mach }, h: Shows(n, w, p, count, x, r, s), e: Before(d, s, t), low: Low(r, count, d)): Shows(n, w, p, count, x, r, t) { λ q less => InLanes::same(same_both(e, low(q, less)), h(q, less)) }
+
+        // The code may run. It leaves the words below `n` and the memory alone, and the words from `m` on are
+        // still free.
+        struct Made(own: Rights, f: Frame(own), n: Nat, is_: List<WordIns>, m: Nat, s: Mach) {
+            fine: AllFine(f, is_)(s),
+            le: n <= m,
+            before: Before(n, s, run_all(is_)(s))
+        }
+
+        theorem made_nothing({ own: Rights }, f: Frame(own), n: Nat, s: Mach): Made(own, f, n, Nil, n, s) { Made::mk((), le_refl(n), before_itself(n, s)) }
+
+        theorem made_then({ own: Rights }, { f: Frame(own) }, { n, m, k: Nat }, { xs, ys: List<WordIns> }, { s: Mach }, h: Made(own, f, n, xs, m, s), g: Made(own, f, m, ys, k, run_all(xs)(s))): Made(own, f, n, append(xs, ys), k, s) {
+            Made::mk(fine_append(f, xs, ys)(s, h.fine, g.fine), le_trans(_, _, _, h.le, g.le), eq_subst_l(Before(n, s), run_append(xs, ys)(s), Before::mk(λ k less => chain(g.before.words(k, le_trans(_, _, _, less, h.le)), h.before.words(k, less)), chain(g.before.mem, h.before.mem))))
+        }
+
+        // One new value of 128 bits.
+        theorem made_one({ own: Rights }, f: Frame(own), n, m: Nat, le: n + 2 <= m, o: VecOp, s: Mach, can: VecFine(f, VecIns::vec_def(n, o), s)): Made(own, f, n, [WordIns::vector(VecIns::vec_def(n, o))], m, s) {
+            Made::mk((can, ()), by omega, Before::mk(λ k less => Wide::below_both(s, n, n, k, vec_value(o, s), le_refl(n), less), Refl()))
+        }
+
+        // One new word.
+        theorem made_word({ own: Rights }, f: Frame(own), n: Nat, v: VecIns, x: Bits(64), s: Mach, can: VecFine(f, v, s), is_: vec_after(v, s) = Mach::set(s, n, x)): Made(own, f, n, [WordIns::vector(v)], Succ(n), s) {
+            Made::mk((can, ()), by omega, eq_subst_l(Before(n, s), is_, Before::mk(λ k less => put_other(s.at, n, k, x, above(k, n, less)), Refl())))
+        }
+
+        // ## One instruction for each register
+        // The operation only looks at words before `d` and at the memory.
+        fn Looks(d: Nat, o: VecOp) → Sort { ∀ s, t: Mach, Before(d, s, t) → vec_value(o, t) = vec_value(o, s) }
+
+        struct Filled(make: Nat → VecOp, d, count, q: Nat, s, t, u: Mach) {
+            made: ∀ i: Nat, i < count → both_at(u.at, d + 2 * (q + i)) = vec_value(make(q + i), s),
+            before: Before(d + 2 * q, t, u)
+        }
+
+        theorem for_each_fills(make: Nat → VecOp, d, m: Nat, looks: ∀ q: Nat, q < m → Looks(d, make(q)), s: Mach, count: Nat): (q: Nat) → q + count <= m → (t: Mach) → Before(d, s, t) → Filled(make, d, count, q, s, t, run_all(for_each(make, d, count)(q))(t)) {
+            match count {
+                Zero => λ q _ t _ => Filled::mk(λ i none => false_elim(by omega), before_itself(_, t)),
+                Succ(count) with (ih) => λ q inside t h => {
+                    let x := vec_value(make(q), t);
+                    let t' := put_both(t, d + 2 * q, x);
+                    have still: Below(d + 2 * q, t.at, t'.at) := λ k less => Wide::below_both(t, d + 2 * q, d + 2 * q, k, x, by omega, less);
+                    let r := ih(Succ(q), by omega, t', Before::mk(λ k less => chain(still(k, by omega), h.words(k, less)), h.mem));
+                    let u := run_all(for_each(make, d, count)(Succ(q)))(t');
+                    have here: both_at(u.at, d + 2 * q) = vec_value(make(q), s) := chain(eq_congr(cong_fn(TwoWords::joined, r.before.words(d + 2 * q, by omega)), r.before.words(Succ(d + 2 * q), by omega)), chain(Wide::both_there(t, d + 2 * q, x), looks(q, by omega, s, t, h)));
+                    let At := λ(k: Nat) => both_at(u.at, d + 2 * k) = vec_value(make(k), s);
+                    Filled::mk(λ i less => match i generalizing (less) {
+                        Zero => eq_subst_l(At, (by omega: q + 0 = q), here),
+                        Succ(i) => eq_subst_l(At, (by omega: q + Succ(i) = Succ(q) + i), r.made(i, by omega))
+                    }, Before::mk(λ k less => chain(r.before.words(k, by omega), still(k, less)), r.before.mem))
+                }
+            }
+        }
+
+        theorem code_fills(make: Nat → VecOp, d, count: Nat, looks: ∀ q: Nat, q < count → Looks(d, make(q)), s: Mach): Filled(make, d, count, 0, s, s, run_all(code_for(make, d, count))(s)) { for_each_fills(make, d, count, looks, s, count)(0, by omega, s, before_itself(d, s)) }
+
+        // Register `q` has what its instruction computes from the words that were there before all of them.
+        theorem made_at({ make: Nat → VecOp }, { d, count: Nat }, { s, u: Mach }, r: Filled(make, d, count, 0, s, s, u), q: Nat, less: q < count): both_at(u.at, d + 2 * q) = vec_value(make(q), s) {
+            eq_subst_l(λ(k: Nat) => both_at(u.at, d + 2 * k) = vec_value(make(k), s), (by omega: 0 + q = q), r.made(q, less))
+        }
+
+        theorem for_each_fine({ own: Rights }, f: Frame(own), make: Nat → VecOp, d, m: Nat, s: Mach, can: ∀ q: Nat, q < m → ∀ t: Mach, Before(d, s, t) → VecFine(f, VecIns::vec_def(d + 2 * q, make(q)), t), count: Nat): (q: Nat) → q + count <= m → (t: Mach) → Before(d, s, t) → AllFine(f, for_each(make, d, count)(q))(t) {
+            match count {
+                Zero => λ _ _ _ _ => (),
+                Succ(count) with (ih) => λ q inside t h => (can(q, by omega, t, h), ih(Succ(q), by omega, _, Before::mk(λ k less => chain(Wide::below_both(t, d + 2 * q, d, k, vec_value(make(q), t), by omega, less), h.words(k, less)), h.mem)))
+            }
+        }
+
+        theorem code_made({ own: Rights }, f: Frame(own), make: Nat → VecOp, d, count: Nat, looks: ∀ q: Nat, q < count → Looks(d, make(q)), s: Mach, can: ∀ q: Nat, q < count → ∀ t: Mach, Before(d, s, t) → VecFine(f, VecIns::vec_def(d + 2 * q, make(q)), t)): Made(own, f, d, code_for(make, d, count), d + 2 * count, s) {
+            let r := code_fills(make, d, count, looks, s);
+            Made::mk(for_each_fine(f, make, d, count, s, can, count)(0, by omega, s, before_itself(d, s)), by omega, Before::mk(λ k less => r.before.words(k, by omega), r.before.mem))
+        }
+
+        // ## Instructions on two registers
+        theorem both_looks(o: VecTwo, a, b: Registers, d, count: Nat, first: Low(a, count, d), second: Low(b, count, d)): ∀ q: Nat, q < count → Looks(d, VecOp::vec_two(o, register(a, q), register(b, q))) { λ q less s t e => cong_args(two_value(o), same_both(e, first(q, less)), same_both(e, second(q, less))) }
+
+        theorem both_code_makes(o: VecTwo, a, b: Registers, d, count: Nat, s: Mach, first: Low(a, count, d), second: Low(b, count, d), q: Nat, less: q < count): both_at((run_all(both_code(o, a, b, d, count))(s)).at, d + 2 * q) = two_value(o, both_at(s.at, register(a, q)), both_at(s.at, register(b, q))) {
+            made_at(code_fills(λ q => VecOp::vec_two(o, register(a, q), register(b, q)), d, count, both_looks(o, a, b, d, count, first, second), s), q, less)
+        }
+
+        theorem both_code_made({ own: Rights }, f: Frame(own), o: VecTwo, a, b: Registers, d, count: Nat, s: Mach, first: Low(a, count, d), second: Low(b, count, d)): Made(own, f, d, both_code(o, a, b, d, count), d + 2 * count, s) {
+            code_made(f, λ q => VecOp::vec_two(o, register(a, q), register(b, q)), d, count, both_looks(o, a, b, d, count, first, second), s, λ _ _ _ _ => ())
+        }
+    }
+}
