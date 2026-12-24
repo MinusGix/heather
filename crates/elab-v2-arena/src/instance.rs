@@ -194,15 +194,28 @@ impl Elab<'_, '_> {
         }
         Ok(found == 1)
     }
+    /// Says which instance there isn't.
+    #[cold]
+    fn not_found(&mut self, mut e: Box<Error>, goal: &Goal) -> Box<Error> {
+        if e.message == "no instance" && !self.module.on_demand() {
+            let mut ctx = goal.ctx.clone();
+            std::mem::swap(self.ctx, &mut ctx);
+            let class = self.format_plain(goal.ty, self.ctx.len());
+            std::mem::swap(self.ctx, &mut ctx);
+            e.shown = Some(format!("no instance of `{class}`").into());
+        }
+        e
+    }
+
     pub fn resolve(&mut self) -> Result<()> {
         let mut found = vec![];
-        for goal in self.pending.drain(..) {
+        for goal in std::mem::take(&mut self.pending) {
             // What waited for the others can tell which class this is.
             if !found.is_empty() && self.a.unsolved(goal.ty)? != 0 { self.a.fill(self.module, &std::mem::take(&mut found))?; }
             let mut failed: HashSet<Vec<u64>> = HashSet::default();
             let mut hit_cycle = false;
             let search = Search { ctx: &goal.ctx, locals: &goal.locals };
-            let value = search.search(self.module, self.a, goal.ty, &mut vec![], &mut failed, &mut hit_cycle)?;
+            let value = search.search(self.module, self.a, goal.ty, &mut vec![], &mut failed, &mut hit_cycle).map_err(|e| self.not_found(e, &goal))?;
             found.push((goal.hole, value));
         }
         self.a.fill(self.module, &found)?;

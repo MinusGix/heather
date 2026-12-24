@@ -50,3 +50,7 @@ than one error ([[check-reports-every-error]]), and codes
 
 Each line prints what the last column asks for, with a test in
 `crates/k1-cli/tests/diagnostics.rs`.
+
+## Log
+
+- 2026-12-24: `no instance` names the class and the type: "no instance of `Write<F>`". Still open: which condition of an instance failed, as in "because it needs `S<Bool>`".
