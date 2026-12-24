@@ -45,3 +45,4 @@ Force each element once. Reusable for the printed form:
 ## From merged issues
 
 - [[eval-prints-ofnat-list-out-of-fuel]]: The test for lost sharing: the table of a regex for [0-9a-f]+ with 3 states, 24 numbers mapped through BitVec::ofNat. 6 words printed, 24 ran out of fuel, while the kernel computed with all of them at once.
+- [[eval-ignores-expectations]]: When it comes back, it has to work in a file that also has errors: the old one refused to evaluate anything if a test of a refusal was in the file.

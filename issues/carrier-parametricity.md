@@ -1,10 +1,10 @@
 ---
 title: Free theorems for functions generic in an effect carrier, proved in the language
-status: open
+status: closed
 labels: [effects,relations,proofs,design]
 area: tactics
 created: 2026-11-08
-updated: 2026-11-08
+updated: 2026-12-24
 ---
 
 Minus (2026-11-08, on `docs/language/effects-locality-design.md` §5.6): a function
@@ -48,3 +48,7 @@ parameter `C`, class dictionaries over it, `mut self` threading
 - **[[effect-interfaces-over-carriers]]** owns the interfaces.
 - **[[relational-transfer-core]]** owns the respectful relator this
   states the simulation with.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[certified-parametricity]]. Its first customer; use 1 and 2 of the new text.

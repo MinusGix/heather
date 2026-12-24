@@ -27,3 +27,7 @@ names for them.
 The old library had 1,175 uses of `trans` and 416 of `cong_fn`, many of them for this.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/monoid-normalisation.md`.
+
+## From merged issues
+
+- [[relational-algebra-normalization]]: Also up to `≈`, and for unions, where `a ∪ a ≈ a` holds as well. Only laws that the operation has may be used: without `a ∪ a ≈ a` the number of copies counts. The old example was `(a ∪ b) ∪ (c ∪ d) ≈ (a ∪ c) ∪ (b ∪ d)`.
