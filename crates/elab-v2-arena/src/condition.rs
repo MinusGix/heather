@@ -67,6 +67,8 @@ impl Module {
         classes.map(|class| format!("Operator::{class}")).chain([
             "Bool", "And", "Or", "Exists", "Not", "sub", "div", "mod", "mul", "pow", "le_of_leb", "Nat::large_power", "Nat::power_gap", "Nat::power_value",
             "BitVec::toNat", "BitVec::ofNat", "Word::literal_value", "iLe", "rSame",
+            "Condition::not_left", "Condition::not_right", "Condition::not_both", "Condition::not_not",
+            "Nat::le_decide", "Nat::eq_decide", "Decide::not_dec", "Decide::and_dec", "Decide::or_dec",
         ].map(str::to_owned))
     }
 }
