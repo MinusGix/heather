@@ -67,6 +67,11 @@ const REFUSED: &[(&str, &str)] = &[
         ":9: error: type mismatch\n"),
     ("fn t({ m, n: ℕ }, A: Matrix<m, n, Int>, i: ℕ, h: i < m) → Int { A[i, 2] }",
         "nothing here shows that this position is in range: counterexample to 2 < n [n = 0"),
+    ("fn t({ m, n: ℕ }, A: Matrix<m, n, Int>, i: ℕ, h: i < n) → Int { A[i, i] }",
+        "nothing here shows that this position is in range: counterexample to i < m [m = 0"),
+    // A goal has the short form for the proofs that it finds, and shows others.
+    ("theorem t({ m, n: ℕ }, T: Grid(m, n), i, j: ℕ, row: i < m, column: j < n, again: j < n): T[i, j] = T.at((i, j), ⟨row, again⟩) { ?goal }",
+        "goal: T[i, j] == Grid::at(T, (i, j), And::mk(row, again))\n"),
     ("theorem t<K: Semiring>({ m, n, p, q: ℕ }, A: Matrix<m, n, K>, B, C, D: Matrix<n, p, K>, h: B ≈ C): A * B ≈ A * D { rw(h) }",
         "after `rw` this is left to prove. Write `rw(…);` and then its proof\n"),
     // Which functions can be written like this.
