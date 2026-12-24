@@ -100,6 +100,7 @@ What the step needs from a heap is then the same for all three: the types of its
 | [`owning/memory_says.hthr`](../../lib/native/owning/memory_says.hthr) | **the statement: `Step_right` and `Prints_a_beginning`.** Not proved |
 | [`owning/heap_in_code.hthr`](../../lib/native/owning/heap_in_code.hthr) | *proved:* every memory that keeps the class `Remembers` does what the statement asks of a heap, once its four routines are compiled |
 | [`owning/fixed_code.hthr`](../../lib/native/owning/fixed_code.hthr) | *proved:* these four for a room of a size that never changes, blocks of several pages included |
+| [`owning/growing_code.hthr`](../../lib/native/owning/growing_code.hthr) | *proved:* these four for the memory that asks Linux |
 | [`examples/blocks.hthr`](../../lib/native/owning/examples/blocks.hthr), [`blocks_print.hthr`](../../lib/native/owning/examples/blocks_print.hthr) | six routines by hand in the compiler's code, run before and after the step |
 | [`examples/blocks_met.hthr`](../../lib/native/owning/examples/blocks_met.hthr) | *proved:* `remember`, two vectors in turn, and the primes meet every condition of the statement, and a block of 600 words |
 | [`examples/blocks_refused.hthr`](../../lib/native/owning/examples/blocks_refused.hthr) | what the step refuses and why. Beside most of them is a twin that differs in one number, and that it takes |
@@ -192,8 +193,8 @@ So three of the conditions couldn't be met by any program. `blocks_met.hthr` can
 - **On "ran out" nothing is given back.** The program ends there. For `attempt` that has to change, and the statement gets a third sentence in case 2.
 - **The step gives a block back where control leaves its scope,** and not yet [right after its last use](#1-the-block), which is the rule. The statement is the same for both. The step will get the moment as a proposal: it may give back any block of ours anywhere, and a later use is refused as `gone`. So nobody has to prove how the last use was found.
 - **A block that a routine only reads can't go around a loop.** It is refused as `only_lent`.
-- **Reading a part of a block as a buffer** (`part_of_block`). The step refuses it (`no_parts`), until a routine can be called on a part of the heap. The memory session builds that.
-- **The memory that asks Linux has no compiled routines yet.** Its model keeps `Remembers`, so what is missing is a `RoutinesDo` for it. The witnesses are all for a fixed room.
+- **Reading a part of a block as a buffer** (`part_of_block`). The step refuses it (`no_parts`). A routine can be called on a part of the memory from Linux now, through its [second entrance](compiler-design.md#more-memory-while-the-program-runs). For the step that is one routine more in `Heap_code`: it gets the heap, where the part begins and how long it is, and the other arguments.
+- **The memory that asks Linux has its routines since then:** [`growing_code.hthr`](../../lib/native/owning/growing_code.hthr) has `RoutinesDo` and `In_code` for it. The step puts it into the primes ([`primes_on_linux.hthr`](../../lib/native/owning/examples/primes_on_linux.hthr)), and that is a program that runs. The witnesses in `blocks_met` are for a fixed room.
 - **For a fixed room, the reason for a no is weak once a block of more than a page was asked for:** `Fixed::Short` says only that. A free page may lie between two that are taken. The memory that asks Linux gives a better one.
 
 ## 2. What the reader needs

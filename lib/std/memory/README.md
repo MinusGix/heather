@@ -37,6 +37,7 @@ A program that is written for any `M: Memory` ([memory.hthr](memory.hthr)) doesn
 | | What it is | When it says no |
 | --- | --- | --- |
 | [growing](memory/growing.hthr) | asks Linux when it has no room left | Linux refused (`Out_of_memory`) |
+| [watched](memory/watched.hthr) | any of these, and it writes down what it is asked for. For theorems about how often a program asks | as the one in it |
 | [fixed](memory/fixed.hthr) | a room whose size never changes | the requests need more pages than there are (`Fixed::Short`) |
 | [arena](memory/arena.hthr) | each block right behind the last one, and nothing is given back before the end | all that was ever taken is more than the room |
 

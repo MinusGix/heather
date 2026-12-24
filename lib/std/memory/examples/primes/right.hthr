@@ -111,8 +111,18 @@ theorem rest_began(limit: u64, i: u64, out: Output, primes: Vec<u64>): Began(out
 }
 
 // # The rounds
-// What is left to do from round `k` on gives the output of the whole.
-fn Rest(limit: u64, out0: Output, k: Nat, out: Output, xs: List<u64>) → Sort { ∀ i: u64, i.toNat() = k → (Loop::run(print_primes::loop(limit), (i, (out, Vec::mk(xs))))).fst = print_primes(out0, limit) }
+// All rounds of `print_primes`: what is printed, and the primes.
+fn all_rounds(limit: u64, out: Output) → Pair<Output, Vec<u64>> { Loop::run(print_primes::loop(limit), (0, (out, Vec::mk(Nil)))) }
+
+theorem none_yet: Vec::new<u64> = Vec::mk(Nil) { Refl() }
+
+theorem print_primes_is(limit: u64, out: Output): print_primes(out, limit) = (all_rounds(limit, out)).fst {
+    rw(print_primes);
+    cong(λ(v: Vec<u64>) => (Loop::run(print_primes::loop(limit), (0, (out, v)))).fst, _, _, none_yet)
+}
+
+// What is left to do from round `k` on ends as the whole.
+fn Rest(limit: u64, out0: Output, k: Nat, out: Output, xs: List<u64>) → Sort { ∀ i: u64, i.toNat() = k → Loop::run(print_primes::loop(limit), (i, (out, Vec::mk(xs)))) = all_rounds(limit, out0) }
 
 // The memory was asked for more than it could give when the list had `room_at(step)` primes. What is
 // printed is the beginning of what `print_primes` prints.
@@ -149,13 +159,9 @@ theorem Rest::next({ limit: u64 }, { out0: Output }, { n: u64 }, { out: Output }
     }⟩
 }
 
-theorem Rest::began({ limit: u64 }, { out0: Output }, { n: u64 }, { out: Output }, { xs: List<u64> }, r: Rest(limit, out0, n.toNat(), out, xs)): Began(out, print_primes(out0, limit)) { eq_subst_r(λ(all: Output) => Began(out, all), r(n, Refl()), rest_began(limit, n, out, Vec::mk(xs))) }
-
-theorem none_yet: Vec::new<u64> = Vec::mk(Nil) { Refl() }
-
-theorem print_primes_is(limit: u64, out: Output): print_primes(out, limit) = (Loop::run(print_primes::loop(limit), (0, (out, Vec::mk(Nil))))).fst {
-    rw(print_primes);
-    cong(λ(v: Vec<u64>) => (Loop::run(print_primes::loop(limit), (0, (out, v)))).fst, _, _, none_yet)
+theorem Rest::began({ limit: u64 }, { out0: Output }, { n: u64 }, { out: Output }, { xs: List<u64> }, r: Rest(limit, out0, n.toNat(), out, xs)): Began(out, print_primes(out0, limit)) {
+    rw(print_primes_is);
+    eq_subst_r(λ(all: Pair<Output, Vec<u64>>) => Began(out, all.fst), r(n, Refl()), rest_began(limit, n, out, Vec::mk(xs)))
 }
 
 theorem next_few({ k, n: Nat }, few: k <= n, { m: Nat }, more: m = k + 1): m <= Succ(n) { by omega }
@@ -168,7 +174,7 @@ theorem Along::start<M: Remembers>({ s, h: M }, { bs: Contents }, now: M.Now(s, 
     Going::mk(Nil, Lies::new(now), le_refl(0), λ i none => {
         have is: i = 0 := BitVec::toNat_inj(_, _, none);
         rw(is);
-        print_primes_is(limit, out)
+        Refl()
     })
 }
 
@@ -209,15 +215,21 @@ fn Prints<M: Remembers>(s: M, limit: u64, out0: Output, fine: Bool, out: Output)
     }
 }
 
+// After the last round it has printed what the whole prints, and has the same primes.
+theorem Going::ends<M: Remembers>({ s, h: M }, { limit: u64 }, { out0, out: Output }, { v: VecAt }, a: Going(s, limit, out0, limit.toNat(), h, out, v)): (out, Vec::mk(a.xs)) = all_rounds(limit, out0) {
+    have over: ¬(limit < limit) := λ no => by omega;
+    have last := a.rest(limit, Refl());
+    rw(Loop::words_done(print_primes::loop(limit), Refl(), limit, _, over)) in last;
+    last
+}
+
 theorem Along::prints<M: Remembers>({ s, h: M }, { limit: u64 }, { out0, out: Output }, { v: VecAt }, fine: Bool, a: Along(s, limit, out0, limit.toNat(), h, out, v, fine)): Prints(s, limit, out0, fine, out) {
     match fine generalizing (a) {
         false => a,
         true => {
             let a: Going(s, limit, out0, limit.toNat(), h, out, v) := a;
-            have over: ¬(limit < limit) := λ no => by omega;
-            have last := a.rest(limit, Refl());
-            rw(Loop::words_done(print_primes::loop(limit), Refl(), limit, _, over)) in last;
-            last
+            rw(print_primes_is);
+            cong(λ(all: Pair<Output, Vec<u64>>) => all.fst, _, _, a.ends)
         }
     }
 }

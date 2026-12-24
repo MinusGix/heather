@@ -81,7 +81,40 @@ fn main(memory: &mut Growing, out: &mut Output, errors: &mut Errors) → u8 {
 }
 ```
 
-And `print_primes_on` is written from `print_primes`, [30 lines](../../lib/std/memory/examples/primes/on_memory.hthr). `heather build` will do both one day, for a `main` that only has `out`. [From `Vec` to memory](push-to-memory.md) is about this step.
+And `print_primes_on` is written from `print_primes`, [30 lines](../../lib/std/memory/examples/primes/on_memory.hthr).
+
+**Without a memory in its hands it runs too, but not from the source yet.** The compiler's language has [blocks of one's own](push-to-memory.md), and there `print_primes` and `push` know of no address and no memory. A step of the compiler puts one in. With the memory that asks Linux that gives a [program](../../lib/native/owning/examples/primes_on_linux.hthr) of 8,363 bytes, which prints the same 95 primes and makes the same two requests. Three pieces are left until `heather build` does all of it:
+
+| | Piece | Whose |
+| --- | --- | --- |
+| 1 | The reader makes that code from `Vec`: a form for a block whose places aren't written yet | [ownership](push-to-memory.md#2-what-the-reader-needs), and the reader |
+| 2 | The proof of the step: the program after it does what the one before does, or it ran out | [ownership](push-to-memory.md#the-proof-in-pieces) |
+| 3 | `heather build` calls the step, and lends the memory to a `main` that doesn't ask for one | this page's. It needs 1 |
+
+Nothing more is needed from the machine code.
+
+## How often does it ask?
+
+That can be said in a theorem. `Watched` is a memory that writes down what it is asked for, and does everything else as the memory in it. The program is written for any `M: Memory`, so it runs on this one too, and nothing is added to it:
+
+```heather
+let h := Watched::of(memory);
+let ran := print_primes_on(h, out, 500);
+ran.snd.fst.log        // [gave(64), took(128), gave(32), took(64), gave(16), took(32), gave(8), took(16), gave(4), took(8), took(4)]
+```
+
+The last one comes first. So the list had a block of 4 words, then one of 8, and so on up to 128, and each time the old one went back.
+
+| Proved | |
+| --- | --- |
+| **The primes below 500 ask six times,** and for just these blocks. In any memory that has enough for them | [`asks_six_times`](../../lib/std/memory/examples/primes/asks.hthr) |
+| In a room of 16 pages there is always enough, so there it holds without a condition | `room_is_asked_six_times` |
+| For any limit: 4, 8, 16 and so on, up to the first that has room for all primes, and nothing else | `primes_ask_for` |
+| **`squares(n)` asks once,** in any memory and for any `n`. Its length is known from the start | [`squares_ask_once`](../../lib/std/memory/examples/squares.hthr) |
+
+*Six questions to the memory are two to Linux.* The first one brings 16 pages, and the other five blocks fit in there too.
+
+These theorems speak of the program with the memory in its hands, `print_primes_on`. In `print_primes` itself nobody can see a memory, so nothing can be said about it there.
 
 ## What is proved
 
