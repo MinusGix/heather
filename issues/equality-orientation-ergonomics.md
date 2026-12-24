@@ -49,3 +49,4 @@ convention in the meantime ([[let-else-sugar]]).
 - 2026-12-24: Open again. Minus: "I have considered making so `a = b` and `b = a` are just automatically converted between, but its more complexity." The proposal is the second candidate above: where a whole
   equation is expected, both types are known and the straight way fails, the elaborator tries `h.symm` and writes it into the proof. `rw(h)` keeps its direction, and the kernel stays as it is. First count how many of the
   1,610 lines in `lib/std` with `flip`, `sym` or `symm` get shorter. Question 408 in `docs/questions.md`.
+- 2026-12-24: Decided. Minus said yes to the narrow rule (question 408): only where both sides are known, only after the straight way fails, written into the proof by the elaborator, and nothing in the kernel. `rw(h)` keeps its direction.
