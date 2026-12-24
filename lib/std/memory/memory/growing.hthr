@@ -130,6 +130,20 @@ theorem Space::on_long<R>(s: Space, start, n: u64, there: Space::Has(s, start, n
     List::len_written(s.words, _, start.toNat(), eq_subst_l(λ(k: Nat) => start.toNat() + k <= len(s.words), long, fits))
 }
 
+theorem piece_take_is(ws: List<u64>, count, n: u64, region: Region(count), long: len(ws) = (512 * count).toNat()): piece_take(ws, count, n, region, long) = ((Room::take(piece(ws, count, region, long), n)).fst, ((Room::take(piece(ws, count, region, long), n)).snd).pages.words) {
+    rw(piece_take);
+    match Room::take(piece(ws, count, region, long), n) {
+        (b, room) => Refl()
+    }
+}
+
+theorem piece_take_long(ws: List<u64>, count, n: u64, region: Region(count), long: len(ws) = (512 * count).toNat()): len((piece_take(ws, count, n, region, long)).snd) = (512 * count).toNat() {
+    rw(piece_take_is(ws, count, n, region, long));
+    trans(_, _, _, Room::take_long(piece(ws, count, region, long), n), long)
+}
+
+theorem piece_give_long(ws: List<u64>, count, b, n: u64, region: Region(count), long: len(ws) = (512 * count).toNat()): len((piece_give(ws, count, b, n, region, long)).snd) = (512 * count).toNat() { trans(_, _, _, Room::give_long(piece(ws, count, region, long), b, n), long) }
+
 // # The memory
 struct Growing {
     space: Space,
@@ -172,15 +186,16 @@ theorem piece_there({ start, count, long: u64 }, yes: is_piece(start, count, lon
     PieceThere::mk(region_of(count, le_of_leb(_, _, first), le_of_leb(_, _, second)), inside_is(third))
 }
 
+theorem Growing::has(h: Growing, { start, n: u64 }, there: start.toNat() + n.toNat() <= h.long.toNat()): Space::Has(h.space, start, n) { eq_subst_r(λ(k: Nat) => start.toNat() + n.toNat() <= k, h.known, there) }
+
 namespace Growing {
     // Nothing yet. `linux` is what the program is lent.
     fn new(linux: Thing) → Growing { Growing::mk(Space { words: Nil, linux: linux }, 0, Refl(), by omega) }
 
     // `f` works on the `n` words from `start` on. It has to leave as many as there were.
     fn on<R>(self: &mut Growing, start, n: u64, there: start.toNat() + n.toNat() <= self.long.toNat(), f: (ws: List<u64>) → len(ws) = n.toNat() → Pair<R, List<u64>>, keeps: ∀ ws: List<u64>, ∀ long: len(ws) = n.toNat(), len((f(ws, long)).snd) = n.toNat()) → R {
-        have there: Space::Has(self.space, start, n) := eq_subst_r(λ(k: Nat) => start.toNat() + n.toNat() <= k, self.known, there);
-        let done := Space::on(self.space, start, n, there, f);
-        self := Growing::mk(done.snd, self.long, trans(_, _, _, self.known, sym(_, _, Space::on_long(self.space, start, n, there, f, keeps))), self.small);
+        let done := Space::on(self.space, start, n, self.has(there), f);
+        self := Growing::mk(done.snd, self.long, trans(_, _, _, self.known, sym(_, _, Space::on_long(self.space, start, n, self.has(there), f, keeps))), self.small);
         done.fst
     }
 
@@ -208,26 +223,30 @@ namespace Growing {
 
     fn count_of(h: Growing, j: u64) → u64 { h.at(2 + 2 * j) }
 
-    // `n` words from piece `j`.
-    fn take_in(self: &mut Growing, j, n: u64) → Option<u64> {
-        let start := self.start_of(j);
-        let count := self.count_of(j);
+    fn on_piece(self: &mut Growing, start, count, n: u64, p: PieceThere(start, count, self.long)) → Option<u64> { self.on(start, 512 * count, p.there, λ ws long => piece_take(ws, count, n, p.region, long), λ ws long => piece_take_long(ws, count, n, p.region, long)) }
+
+    // `n` words from the piece that begins at word `start` and has `count` pages.
+    fn take_from(self: &mut Growing, start, count, n: u64) → Option<u64> {
         if yes: is_piece(start, count, self.long) {
-            let p := piece_there(yes);
-            match self.on(start, 512 * count, p.there, λ ws long => piece_take(ws, count, n, p.region, long), λ ws long => trans(_, _, _, Room::take_long(piece(ws, count, p.region, long), n), long)) {
+            match self.on_piece(start, count, n, piece_there(yes)) {
                 None => None,
                 Some(b) => Some(start + b)
             }
         } else { None }
     }
 
-    fn give_in(self: &mut Growing, j, b, n: u64) {
-        let start := self.start_of(j);
-        let count := self.count_of(j);
+    fn give_to(self: &mut Growing, start, count, b, n: u64) {
         if yes: is_piece(start, count, self.long) {
             let p := piece_there(yes);
-            self.on(start, 512 * count, p.there, λ ws long => piece_give(ws, count, b - start, n, p.region, long), λ ws long => trans(_, _, _, Room::give_long(piece(ws, count, p.region, long), b - start, n), long));
+            self.on(start, 512 * count, p.there, λ ws long => piece_give(ws, count, b - start, n, p.region, long), λ ws long => piece_give_long(ws, count, b - start, n, p.region, long));
         }
+    }
+
+    // Piece `j` of the list.
+    fn take_in(self: &mut Growing, j, n: u64) → Option<u64> { self.take_from(self.start_of(j), self.count_of(j), n) }
+
+    fn give_in(self: &mut Growing, j, b, n: u64) {
+        self.give_to(self.start_of(j), self.count_of(j), b, n);
     }
 
     // `n` words from any of them. The newest one is asked first.
@@ -369,7 +388,7 @@ namespace Growing {
 
     // What `f` says about `n` words.
     fn see<R>(h: Growing, b, n: u64, f: List<u64> → R) → R {
-        if there: inside(b, n, h.long) { Space::see(h.space, b, n, eq_subst_r(λ(k: Nat) => b.toNat() + n.toNat() <= k, h.known, inside_is(there)), λ ws _ => f(ws)) } else { f(Nil) }
+        if there: inside(b, n, h.long) { Space::see(h.space, b, n, h.has(inside_is(there)), λ ws _ => f(ws)) } else { f(Nil) }
     }
 }
 

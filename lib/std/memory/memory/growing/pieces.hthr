@@ -178,3 +178,95 @@ theorem look_changed(ps: List<Piece>, order: InOrder(ps), i: Nat, p, q: Piece, a
         }
     }
 }
+
+theorem end_changed(ps: List<Piece>, i: Nat, p, q: Piece, at: nth(ps, i) = Some(p), start: q.start = p.start, count: q.count = p.count): end_of(replace(ps, i, q)) = end_of(ps) {
+    match ps generalizing (i, at) {
+        Nil => nil_nth(at),
+        Cons(r, rest) => match i generalizing (at) {
+            Zero => {
+                have is: r = p := Option::some_inj(_, _, at);
+                have here: q.start + 512 * q.count.toNat() = p.start + 512 * p.count.toNat() := {
+                    rw(start, count);
+                    Refl()
+                };
+                rw(is);
+                here
+            },
+            Succ(_) => Refl()
+        }
+    }
+}
+
+theorem in_order_changed(ps: List<Piece>, order: InOrder(ps), i: Nat, p, q: Piece, at: nth(ps, i) = Some(p), start: q.start = p.start, count: q.count = p.count): InOrder(replace(ps, i, q)) {
+    match ps generalizing (order, i, at) {
+        Nil => nil_nth(at),
+        Cons(r, rest) with (ih) => match i generalizing (at) {
+            Zero => {
+                have is: r = p := Option::some_inj(_, _, at);
+                have ⟨first, before⟩ := order;
+                rw(is) in first;
+                (trans(_, _, _, start, first), before)
+            },
+            Succ(i) => {
+                have ⟨first, before⟩ := order;
+                (trans(_, _, _, first, sym(_, _, end_changed(rest, i, p, q, at, start, count))), ih(before, i, at))
+            }
+        }
+    }
+}
+
+// Where a block is: in the newest piece that doesn't begin behind it.
+struct Found(ps: List<Piece>, b: Nat) {
+    i: Nat,
+    p: Piece,
+    at: nth(ps, i) = Some(p),
+    from: p.start <= b,
+    is: look(ps)(b) = p.heap.block(b - p.start),
+    newer: ∀ j: Nat, ∀ q: Piece, j < i → nth(ps, j) = Some(q) → b < q.start
+}
+
+fn find(ps: List<Piece>, b: Nat, ws: List<u64>, had: look(ps)(b) = Some(ws)) → Found(ps, b) {
+    match ps generalizing (had) {
+        Nil => none_or_some(had),
+        Cons(p, rest) with (ih) => match le_dec(p.start, b) {
+            Inl(from) => Found::mk(0, p, Refl(), from, look_here(p, rest, b, from), λ j _ no _ => false_elim(nat_succ_not_le_zero(j, no))),
+            Inr(before) => {
+                let f := ih(trans(_, _, _, sym(_, _, look_before(p, rest, b, before)), had));
+                Found::mk(Succ(f.i), f.p, f.at, f.from, trans(_, _, _, look_before(p, rest, b, before), f.is), λ j q low at => match j generalizing (low, at) {
+                    Zero => {
+                        have is: p = q := Option::some_inj(_, _, at);
+                        rw(-is);
+                        by omega
+                    },
+                    Succ(j) => f.newer(j, q, by omega, at)
+                })
+            }
+        }
+    }
+}
+
+// Behind the last piece there is nothing.
+theorem look_past(ps: List<Piece>, order: InOrder(ps), b: Nat, past: end_of(ps) <= b): look(ps)(b) = None {
+    match ps generalizing (order, past) {
+        Nil => Refl(),
+        Cons(p, rest) => {
+            have past: p.start + 512 * p.count.toNat() <= b := past;
+            have none: (∀ o: Option<List<u64>>, p.heap.block(b - p.start) = o → o = None) := λ o => match o {
+                None => λ _ => Refl(),
+                Some(ws) => λ had => {
+                    have low := State::block_low(p.heap, _, ws, had);
+                    false_elim(by omega)
+                }
+            };
+            trans(_, _, _, look_here(p, rest, b, by omega), none(_, Refl()))
+        }
+    }
+}
+
+// A new piece without blocks changes nothing.
+theorem look_more(p: Piece, ps: List<Piece>, order: InOrder(ps), start: p.start = end_of(ps), none: ∀ c: Nat, p.heap.block(c) = None, b: Nat): look(Cons(p, ps))(b) = look(ps)(b) {
+    match le_dec(p.start, b) {
+        Inl(from) => trans(_, _, _, look_here(p, ps, b, from), trans(_, _, _, none(_), sym(_, _, look_past(ps, order, b, by omega)))),
+        Inr(before) => look_before(p, ps, b, before)
+    }
+}
