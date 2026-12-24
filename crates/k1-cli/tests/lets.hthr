@@ -1,0 +1,46 @@
+// A value that a `let` names is computed once, also if it is used inside of a function
+// that runs often. Checked by `a_let_is_computed_once`.
+import std::core;
+import std::data::list::list;
+
+fn table<A>(n: ℕ, f: ℕ → A) → List<A> {
+    match n generalizing (f) {
+        0 => Nil,
+        k + 1 => Cons(f(0), table(k, λ i => f(Succ(i)))),
+    }
+}
+
+// The entries of a matrix, kept as rows. Without the rows, each round of `power` would
+// ask the round before for the same entries again and again.
+fn kept(entry: ℕ → ℕ → ℕ) → ℕ → ℕ → ℕ {
+    let rows := table(4, λ i => table(4, entry(i)));
+    λ i j => or_pad(nth(or_pad(nth(rows, i), Nil), j), 0)
+}
+
+fn sum(n: ℕ, f: ℕ → ℕ) → ℕ {
+    match n generalizing (f) {
+        0 => 0,
+        k + 1 => f(0) + sum(k, λ i => f(Succ(i))),
+    }
+}
+
+fn power(n: ℕ) → ℕ → ℕ → ℕ {
+    match n {
+        0 => λ i j => if i = j { 1 } else { 0 },
+        k + 1 with (before) => kept(λ i j => sum(4, λ x => before(i, x) * (if x + j < 2 { 1 } else { 0 }))),
+    }
+}
+
+theorem fibonacci: (power(48))(0, 0) = 7778742049 { Refl() }
+
+// The type of the answer needs to know what `n` is.
+struct From {
+    f: ℕ → ℕ,
+    start: ℕ,
+    is: f(0) = start
+}
+
+fn from(m: ℕ) → From {
+    let n := m + 1;
+    From { f: λ i => i + n, start: m + 1, is: Refl() }
+}
