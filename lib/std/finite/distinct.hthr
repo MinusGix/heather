@@ -12,6 +12,14 @@ fn List::has<A: Compare>(xs: List<A>, a: A) → Bool {
     }
 }
 
+// The place of `x` in a list, counted from 0.
+fn List::place<A: Compare>(xs: List<A>, x: A) → ℕ {
+    match xs {
+        Nil => 0,
+        Cons(y, _) with (later) => if x = y { 0 } else { Succ(later) }
+    }
+}
+
 // Each element is below the ones after it, so none occurs twice.
 fn Increasing<A: Order>(xs: List<A>) → Sort { Pairwise(xs, A.lt) }
 

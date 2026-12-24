@@ -12,6 +12,13 @@ fn Option::or<A>(o, other: Option<A>) → Option<A> {
     }
 }
 
+theorem Option::cases<A>(o: Option<A>): o = None ∨ (∃ a: A, o = Some(a)) {
+    match o {
+        None => Inl(Refl()),
+        Some(a) => Inr(⟨a, Refl()⟩),
+    }
+}
+
 theorem Option::or_none<A>(o: Option<A>): o.or(None) = o {
     match o {
         None => Refl(),
@@ -142,5 +149,12 @@ theorem List::lookup_tabulate<K: Compare, V>(xs: List<K>, f: K → V, a: K): (ma
             rw(same);
             by ground(K.eq_bit(x, x))
         } else { by ground(ih, same) }
+    }
+}
+
+theorem List::mem_of_lookup<K: Compare, V: Type>(xs: List<Pair<K, V>>, a: K, v: V): xs.lookup(a) = Some(v) → Mem((a, v), xs) {
+    match xs {
+        Nil => λ none => by ground(),
+        Cons(e, t) with (ih) => λ found => if here: a = e.fst { Inl(by ground(found, here)) } else { Inr(ih(by ground(found, K.eq_bit(a, e.fst)))) }
     }
 }
