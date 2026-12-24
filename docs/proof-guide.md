@@ -268,9 +268,24 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 
 - `fn f(…) → T decreases m { … }` may call itself wherever `m` goes down. `omega` finds
   that from the hypotheses in scope, and each arm of an `if`, `&&`, `||`, `!` or `match`
-  knows how its test came out. Without `decreases`, a function can call itself only in the
-  arms of a `match` on a parameter, if that is the whole body. Its name never means another
-  function: `BitVec::mul` calls the one for numbers as `std::num::nat::mul`.
+  knows how its test came out. `decreases m` is needed only if no simple number goes down.
+  These are tried: a part of a parameter, a parameter that is a number, the length of a
+  list, the size of a value, the distance of two numbers, and their sum. The message for a
+  recursion that isn't accepted names what was tried. A theorem can call itself in the same way.
+- The name of a function never means another one in its own body: `BitVec::mul` calls the one
+  for numbers as `std::num::nat::mul`.
+- Functions that call each other stand next to each other, and so do theorems that use each
+  other. No word says so. Each function has its own equation. If the functions are on types of
+  one `mutual` block, a `match` has the arms of its own type:
+
+  ```heather
+  fn even(n: Nat) → Bool { match n { Zero => true, Succ(k) => odd(k) } }
+  fn odd(n: Nat) → Bool { match n { Zero => false, Succ(k) => even(k) } }
+  theorem next(n: Nat): even(Succ(n)) = odd(n) { even_eq(Succ(n)) }
+  ```
+
+  `Refl()` computes `even(4)`, but proves `next` no more than for other functions with a
+  measure. [together.hthr](../crates/k1-cli/tests/together.hthr) has more, with a small parser.
 - `f_eq(args)` proves that a call equals the body. After it, `Condition::taken(h)` and
   `Condition::skipped(h)` pick the side of an `if` whose test holds or fails:
   `chain(f_eq(i, s), Condition::taken(h))`. `Refl()` can take a step only while the measure
