@@ -761,6 +761,28 @@ theorem mem_filter<A>(xs: List<A>, a: A, p: A → Bool, m: Mem(a, filter(xs, p))
 
 theorem mem_filter_holds<A>(xs: List<A>, a: A, p: A → Bool, m: Mem(a, filter(xs, p))): p(a) == true { filter_member(xs, a, p, m).snd }
 
+theorem mem_filter_of<A>(xs: List<A>, a: A, p: A → Bool, m: Mem(a, xs), h: p(a) = true): Mem(a, filter(xs, p)) {
+    match xs generalizing (m) {
+        Nil => m,
+        Cons(x, rest) => {
+            have cases: ∀ b: Bool, p(x) = b → Mem(a, choose(b, Cons(x, filter(rest, p)), filter(rest, p))) := λ b => match b {
+                true => λ _ => match m {
+                    Inl(same) => Inl(same),
+                    Inr(later) => Inr(mem_filter_of(rest, a, p, later, h)),
+                },
+                false => λ no => match m {
+                    Inl(same) => {
+                        rw(same) in h;
+                        impossible_tf(trans(_, _, _, sym(_, _, h), no))
+                    },
+                    Inr(later) => mem_filter_of(rest, a, p, later, h),
+                },
+            };
+            cases(p(x), Refl())
+        },
+    }
+}
+
 theorem pairwise_nth<A>(xs: List<A>, r: A → A → Sort, i, j: Nat, a, b: A): Pairwise(xs, r) → i < j → nth(xs, i) == Some(a) → nth(xs, j) == Some(b) → r(a, b) {
     match xs generalizing (i, j) {
         Nil => |u: Unit, h: i < j, e: None<A> == Some(a), q: None<A> == Some(b)| false_elim(lookup_none_ne_some(a, e)),
@@ -1157,6 +1179,34 @@ fn count_from(a, n: Nat) → List<Nat> {
     match n generalizing (a) {
         Zero => Nil,
         Succ(i) with (ih) => Cons(a, ih(Succ(a)))
+    }
+}
+
+theorem mem_count_from(k, a, m: ℕ): Mem(m, count_from(a, k)) ↔ a <= m ∧ m < a + k {
+    match k generalizing (a) {
+        0 => ⟨λ h => false_elim(h), λ h => false_elim(by omega)⟩,
+        i + 1 => {
+            have rest: Mem(m, count_from(Succ(a), i)) ↔ Succ(a) <= m ∧ m < Succ(a) + i := mem_count_from(i, Succ(a), m);
+            ⟨?down, ?up⟩;
+            ?down := λ h => match h {
+                Inl(same) => ⟨by omega, by omega⟩,
+                Inr(later) => {
+                    have bounds: Succ(a) <= m ∧ m < Succ(a) + i := rest.mp(later);
+                    ⟨by omega, by omega⟩
+                },
+            };
+            ?up := λ h => match eq_dec(m, a) {
+                Inl(same) => Inl(same),
+                Inr(other) => Inr(rest.mpr(⟨by omega, by omega⟩)),
+            };
+        },
+    }
+}
+
+theorem count_from_rises(k, a: ℕ): Pairwise(count_from(a, k), λ x y => x < y) {
+    match k generalizing (a) {
+        0 => Triv,
+        i + 1 => pairwise_cons(_, a, count_from(Succ(a), i), λ m h => ((mem_count_from(i, Succ(a), m)).mp(h)).left, count_from_rises(i, Succ(a))),
     }
 }
 
