@@ -664,6 +664,24 @@ graph without a thought about scopes. That solved what the sketch couldn't do:
 - **Choosing by cost.** Each class knows its cheapest form. The prices are [one function](../../lib/native/optimize/price.hthr) from operations to numbers, and a model of a processor
   takes its place later.
 
+**What has one spelling is written in one way.** `x + 1 + 2 + 3 + 4` has a form for each order of its numbers, and rules that turn each into the others find them all: with a fifth number, the kernel ran out of steps. So
+a rule's *effect* decides how it is used. The compiler works it out from the two sides, by counting their operations once the constants are computed. Nobody has to say it, and it holds for a user's rules too.
+
+| Effect of the rule | Example | What happens |
+| --- | --- | --- |
+| It saves an operation | `(x + 1) + 2` is `x + 3` | The new side **takes the place** of the operation, which gets no class |
+| The same operations in another order, and it is about a constant | `(x + 3) + y` is `(x + y) + 3` | It takes the place if that is cheaper, as when the 3 meets a number there. The old side stays if a part of it was computed already |
+| Everything else | `a & b ⊕ ~a & c` | Both forms stay in the class, and the cheaper one is picked at the end |
+
+Two more things belong to this:
+
+- **A known value has one form.** 8 is 8, and the rules don't see that it was also 3 + 5. They took it apart again.
+- **Nothing that was known is lost.** What takes an operation's place also learns what the operation's arguments said about the result. If `p = b >> 9` is smaller than 32, `p >> 6` is 0. It becomes `b >> 15`, and that alone wouldn't show it.
+
+The price is that a pattern has to be written as the graph has it. A rule about `(x + 1) + 2` never fits, since that is `x + 3`. A subtraction of a constant is the sum with its negative (`sub_known`), so the rules about sums are enough for both.
+
+*Where this can go wrong:* a rule that saves an operation is always used, also where the old form would have shared a part with another value. The price guard covers the case where that part is already computed, and not the one where it comes later. No program of the race or of the examples got slower.
+
 **One walk uses it** ([walk.hthr](../../lib/native/optimize/walk.hthr)). It goes through the old code once. What the code computes goes into the graph, and nothing is written. Something is written only
 when a value is *needed*: by a jump, a test, a call, or an operation on a buffer. Then its cheapest form is written there, and what that needs before it. So dead code never appears, and a computation
 that only one side of a test needs is written on that side.
@@ -811,6 +829,23 @@ sketch, with its list, ran out of steps at 80 operations. Five things keep it st
 - When classes are joined, some forms say the same as others. The old one goes away when the current one arrives, and a class that uses both is looked at once. Else patterns through several operations match each copy.
 - A test tells the graph something, and that tells it more. This stops where nothing is new.
 
+*Rows of operations that rules turn into each other* grow in line as well. [A test](../../crates/k1-bench/tests/optimizer_grows_in_line.rs) counts the steps for 4, 8 and 16 operations in a row, for 20 kinds of row: sums, differences, products and shifts with numbers, numbers with variables between them,
+array places, a hash, the digits of a number, and numbers that turn out to be known late. It fails if the second half of a row costs more than its share, or if the code gets longer. Whoever adds a rule that applies to its own result adds a row there.
+
+Millions of steps for the graph alone, before and after there was one spelling. "Over" means that the kernel stopped, at some 180 million:
+
+| | 4, before | 16, before | 4 | 16 |
+| --- | --: | --: | --: | --: |
+| `x + 3 + 5 + …` | 28 | over | 0.5 | 1.4 |
+| `(x + 3) * 5`, again and again | over | over | 1.3 | 4.8 |
+| `x \| 3 \| 5 \| …` | 4.2 | 168 | 0.5 | 1.7 |
+| `x + (y + 3) + (z + 5) + …` | 85 | over | 1.9 | 8.0 |
+| `(x + y) * 31 + 3`, again and again | 68 | over | 2.2 | 10 |
+| `x * 10 + (y - 48)`, again and again | 0.8 | 2.4, with 56 operations left | 3.1 | 12, with 50 left |
+| `x + y + z + …`, without numbers | 0.4 | 1.0 | 0.4 | 1.2 |
+
+Of the 20 kinds, 12 ran out of steps before they got to 16. So it wasn't one pair of rules: nearly every rule about a constant did this with the rule that moves constants outward, or with itself.
+
 *Tests inside each other* cost no more than others: rows of 4, 8, 16 and 32 tests on one value take 0.5, 1.0, 2.2 and 5.4 million steps. It was the square of their number before, and 58 million for the last one. All tests that
 are known to be false are in one class, the constant `false`, and two places went through all of them again for each new one. A fact is told now only to the ways to compute the class that it is about, and not to those of the constant that this
 turns out to be. And a class that is a constant already isn't looked at again, since a new fact says nothing more about it. [optimized.hthr](../../lib/native/examples/optimized.hthr) has a row of 24 tests that fails if this comes back.
@@ -848,7 +883,7 @@ In the race's `parse_decimal`, `total < K || total == K && d < 6` took 15 of 26 
 | `a` is random, and `b` is true whenever `a` isn't | **3.6, 8.3** | **3.6, 8.5** |
 
 So a jump mostly wins a little, and more the more `b` costs. It loses a lot in the last row, where nobody can guess `a`, though the whole test is easy to guess. For a dear `b` such data gets slower with this rule: 5 cycles for a word here. An example is "a lower case letter, or in this
-table" on ordinary text. The program doesn't show it, so this needs the same word from the programmer as `lower_bound` (`Native::unguessable`, 305). In the race, no program gets slower. With 1 in place of 3 no program of the five that test most would change either, so the race doesn't decide between the two.
+table" on ordinary text. The program doesn't show it, so the programmer has to say it, with [`Native::unguessable`](#a-choice-in-place-of-a-jump) on `a`. Then both are computed. In the race, no program gets slower. With 1 in place of 3 no program of the five that test most would change either, so the race doesn't decide between the two.
 
 ### Labels
 
@@ -892,8 +927,35 @@ The guess was measured on the race, with the choices that it refuses written [by
 | `merge` of 131,072 words, which it can't | 11.2 | 11.0 | jump |
 | `lower_bound`, a random search | 193 | 50 | jump, and here that is wrong |
 
-So 2 is right for programs that go forward, where a wrong choice costs four times the time and the best one wins nothing. In a binary search nobody can guess the test, and a choice would be four times as fast. gcc and rustc make a jump there too. The program
-doesn't show the difference, so the programmer has to say it. Today that is `Bool::select(c, x, y)`, which is always a choice. It doesn't help in this very loop, since `omega` can't look into it. Question 305 is about a better way.
+So 2 is right for programs that go forward, where a wrong choice costs four times the time and the best one wins nothing. In a binary search nobody can guess the test. gcc and rustc make a jump there too.
+
+**The programmer can say so:**
+
+```rust
+if Native::unguessable(xs[m] < c) { lo := m + 1; } else { hi := m; }
+```
+
+This says something about the data, and not which instruction to use. `unguessable(P)` *is* the claim `P`, so for `if`, `omega` and every proof the program is the same, and `below_ten_is` in [guessing.hthr](../../lib/native/examples/guessing.hthr) shows it by
+computation. Only the way to decide it has a mark. That becomes `Op::random`, which gives its bit back and has no code. The passes ask for it three times:
+
+- Steering doesn't matter for such a test, since the processor would guess wrong half of the time and not have the next word on its way.
+- The arms may cost 8 and not 4, since one wrong guess in two costs twice as much as one in four.
+- In `a || b` with a marked `a`, `b` gets [no jump of its own](#tests), whatever it costs.
+
+Then a rule, `random_is`, says that the operation is its argument, and the mark is gone. If an arm has a load, there is a jump in spite of the mark, since the load may only be allowed there. Nothing reports that yet.
+
+A search in the race, with the mark on its comparison. Cycles for one search, by the number of words:
+
+| | 4,096 | 131,072 | 4,194,304 |
+| --- | --: | --: | --: |
+| without the mark | 197 | 338 | 1007 |
+| with it | 58 | 151 | 953 |
+| `gcc -O2` | 212 | 354 | 1104 |
+
+With the largest table the time is spent waiting for memory. The two are nearly equal there, probably since a jump that is guessed right has already asked for the next word. Fetching early could give that to the choice as well.
+
+The race itself has no mark, since the compiler should find this out by itself one day.
+The marked search tests `hi <= n` in each round, 165 instructions and not 126, because of what the next paragraph says.
 
 *What it doesn't do:* what a test says is forgotten in arms that became a choice. In `if x < 100 { (x + y) & 255 } else { 0 }` the walk could use `x < 100`, and after the choice it can't
 ([issue](../../issues/optimizer-choice-forgets-the-test.md)).
@@ -2354,10 +2416,8 @@ Mine first where I have a preference.
 304. **How large may code get for speed?** A loop is split or written out up to 48 operations in all. *Recommended:* leave such numbers in the [planner](../../lib/native/optimize/planner.hthr) until the model of the processor is
     back, and give users no switch for them now.
 
-305. **How does a programmer say that nobody can guess a test?** In `lower_bound` the compiler makes a jump, and [a choice would be four times as fast](#a-choice-in-place-of-a-jump) for random searches. *Agreed on 2026-12-24:* a mark on the test, such as
-    `if Native::unguessable(xs[m] < c) { lo := m + 1; } else { hi := m; }`. It means nothing, so `if`, `omega` and all proofs stay as they are, and only the optimizer reads it. It says something about the data, which is what the programmer knows, and not which
-    instruction to use. The other ways: `Bool::select` everywhere, which hides the test from proofs, or the compiler recognises that a loop halves something, which is a guess about a guess.
-    Minus added that the mark mustn't replace a compiler that finds this out by itself, with a model of the processor as we had before: [the issue](../../issues/optimizer-infers-from-a-processor-model.md).
+305. **How does a programmer say that nobody can guess a test?** *Built as recommended,* `if Native::unguessable(xs[m] < c) { … }`: see [a choice in place of a jump](#a-choice-in-place-of-a-jump). Minus agreed on 24 December 2026, and wants the compiler to find
+    this out by itself as well, [from a model of the processor](../../issues/optimizer-infers-from-a-processor-model.md).
 
 Settled on 2026-12-22: no new kind of `fn` for asking for code, loops nest, the encoder's proof is ported, e-graphs from the start,
 and the kernel starts the compiler, which then runs by itself.

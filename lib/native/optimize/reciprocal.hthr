@@ -215,7 +215,7 @@ namespace Native {
 
             fn divide(w: Width) → Equation {
                 let old = Terms::op(Op::divide(Divide::quotient, w), Nil, quotient_of(w), Terms::none);
-                Equation::mk(Nil, [false, true], sides(w), Op::divide(Divide::quotient, w), quotient_of(w), 0, Terms::none, |k| {
+                Equation::mk(Nil, [false, true], sides(w), Op::divide(Divide::quotient, w), quotient_of(w), Effect::reshaped, 0, Terms::none, |k| {
                     let go: (c: Option<BitVec(bits(w))>) → k.snd.fst == c → Option<Same(sides(w), Ty::word(w), old, 0, Terms::none, k)> = |c| match c {
                         None => |_| None,
                         Some(c) => |q| {
