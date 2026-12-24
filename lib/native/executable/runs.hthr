@@ -187,7 +187,7 @@ namespace Elf {
     }
 
     // The function's name in the file.
-    fn name_of(all: Native::Contents, e: Native::Export) → Named { e.function(len(Native::code_of(all))) }
+    fn name_of(all: Native::Contents, e: Native::Export) → Named { e.function(all, len(Native::code_of(all))) }
 
     // The program that calls it.
     fn program_for(all: Native::Contents, e: Native::Export, facts: Native::Facts, vs: Native::Vals(e.f.params)) → Option<List<u8>> { call_file(Native::file_code(all, [e]), (name_of(all, e)).start, facts.layout(all.tables), e.f, vs) }
