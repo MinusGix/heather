@@ -1,38 +1,8 @@
 //! `heather run` compiles one function, calls it and prints the answer.
-use super::{Workspace, build::{self, Export, Program, Scratch}, files, project};
-use heather_k1_codegen::AbiType;
-use std::{fs, path::Path, process::Command};
+mod start;
 
-const NAME: &str = "heather_run";
-/// What a program gets in one call, and the longest list it can give back.
-const SLOTS: usize = 1 << 24;
-const ANSWERS: usize = 1 << 20;
-
-fn kind(ty: AbiType) -> &'static str {
-    match ty {
-        AbiType::U64 => "a number",
-        AbiType::Bool => "true or false",
-        AbiType::U64Slice => "a list such as 10,20,12",
-        AbiType::Value => "a value",
-    }
-}
-
-/// The C text of an argument, and what has to be declared for it.
-fn argument(i: usize, ty: AbiType, text: &str) -> Option<(String, String)> {
-    let number = |text: &str| text.trim().parse::<u64>().ok().map(|n| format!("UINT64_C({n})"));
-    match ty {
-        AbiType::U64 => Some((String::new(), number(text)?)),
-        AbiType::Bool => matches!(text, "true" | "false").then(|| (String::new(), text.to_owned())),
-        AbiType::U64Slice => {
-            let text = text.trim();
-            let items = text.strip_prefix('[').and_then(|t| t.strip_suffix(']')).unwrap_or(text);
-            if items.trim().is_empty() { return Some((String::new(), "NULL, 0".into())) }
-            let items = items.split(',').map(number).collect::<Option<Vec<_>>>()?;
-            Some((format!("    static const uint64_t x{i}[] = {{{}}};\n", items.join(", ")), format!("x{i}, {}", items.len())))
-        }
-        AbiType::Value => None,
-    }
-}
+use super::{Workspace, build::{Export, native::{self, Compiled, Type}}, project};
+use start::{Answer, Argument};
 
 pub fn run(function: &str, args: &[&str]) -> Result<(), String> {
     let refuse = |message: &str| message.to_owned();
@@ -53,52 +23,92 @@ pub fn run(function: &str, args: &[&str]) -> Result<(), String> {
             (project::Work { project: Some(project), roots, files: vec![] }, export)
         }
     };
-    let sources = files::discover_all(&[&export.entry], work.roots.clone())?;
-    let program = Program::new(&Workspace::new(work.cache().as_deref())?, &sources, &[export])?;
-    let (params, result) = (&program.functions[0].params, program.functions[0].result);
-    if params.len() != args.len() {
-        let wants = if params.is_empty() { "no arguments".into() } else { params.iter().map(|ty| kind(*ty)).collect::<Vec<_>>().join(", then ") };
-        return Err(format!("{function} takes {wants}. You gave {}.", if args.is_empty() { "nothing".into() } else { args.join(" ") }))
-    }
-    let (mut declared, mut passed) = (String::new(), vec!["&arena".to_owned()]);
-    for (i, (&ty, text)) in params.iter().zip(args).enumerate() {
-        let (declaration, value) = argument(i, ty, text).ok_or_else(|| format!("`{text}` is not {}, which {function} takes{}.", kind(ty),
-            if params.len() == 1 { String::new() } else { format!(" as argument {}", i + 1) }))?;
-        declared += &declaration;
-        passed.push(value)
-    }
-    let print = match result {
-        AbiType::Bool => "puts(answer ? \"true\" : \"false\");",
-        AbiType::U64Slice => {
-            declared += &format!("    static uint64_t out[{ANSWERS}];\n");
-            passed.push(format!("out, {ANSWERS}"));
-            "putchar('['); for (size_t i = 0; i < answer; i++) printf(i ? \", %\" PRIu64 : \"%\" PRIu64, out[i]); puts(\"]\");"
-        }
-        _ => "printf(\"%\" PRIu64 \"\\n\", answer);",
-    };
-    let main = format!("#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include \"module.h\"\nint main(void) {{\n{declared}    \
-        Arena arena = {{malloc({SLOTS} * sizeof(Slot)), {SLOTS}, OK}};\n    if (!arena.slots) return 10 + NO_SPACE;\n    \
-        {} answer = {NAME}({});\n    if (arena.fault) return 10 + arena.fault;\n    {print}\n    return 0;\n}}\n",
-        match result { AbiType::Bool => "bool", AbiType::U64Slice => "size_t", _ => "uint64_t" }, passed.join(", "));
-    let c = program.c(&[NAME], true).map_err(|e| format!("cannot run {function}: {e}"))?;
-    let dir = Scratch::new()?;
-    let put = |name: &str, text: &str| { let path = dir.0.join(name); fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?; Ok::<_, String>(path) };
-    put("module.h", &c.header)?;
-    let (module, main) = (put("module.c", &c.implementation)?, put("main.c", &main)?);
-    let exe = dir.0.join("program");
-    build::compile(&["-std=c99".as_ref(), module.as_os_str(), main.as_os_str()], &exe, "2", None)?;
-    stopped(function, &exe)
+    let workspace = Workspace::new(None, work.cache())?;
+    let made = native::make(&workspace, &work.roots, std::slice::from_ref(&export), false)?;
+    println!("{}", answer(function, &made.functions[0], args)?);
+    Ok(())
 }
 
-fn stopped(function: &str, exe: &Path) -> Result<(), String> {
-    let status = Command::new(exe).status().map_err(|e| format!("cannot run {}: {e}", exe.display()))?;
-    // The order of the faults in runtime.h.
-    let why = match status.code() {
-        Some(0) => return Ok(()),
-        Some(11) => "it needs more memory than `heather run` gives it",
-        Some(12) => "a number, in the answer or on the way to it, is too big for 64 bits",
-        Some(14) => "its calls are nested too deep",
-        _ => return Err(format!("{function} stopped: {status}")),
+fn count(function: &str, wants: &[&str], args: &[&str]) -> Result<(), String> {
+    if wants.len() == args.len() { return Ok(()) }
+    let wants = if wants.is_empty() { "no arguments".into() } else { wants.join(", then ") };
+    Err(format!("{function} takes {wants}. You gave {}.", if args.is_empty() { "nothing".into() } else { args.join(" ") }))
+}
+
+fn wrong(function: &str, text: &str, wants: &str, i: usize, all: usize) -> String {
+    format!("`{text}` is not {wants}, which {function} takes{}.", if all == 1 { String::new() } else { format!(" as argument {}", i + 1) })
+}
+
+/// The items of `[1, 2]`, or of `1,2`.
+fn items(text: &str) -> impl Iterator<Item = &str> {
+    let text = text.trim();
+    let text = text.strip_prefix('[').and_then(|t| t.strip_suffix(']')).unwrap_or(text);
+    text.split(',').filter(move |_| !text.trim().is_empty())
+}
+
+impl Type {
+    fn wants(self) -> String {
+        let below = |bits: u32| if bits < 64 { format!(" up to {}", (1u64 << bits) - 1) } else { String::new() };
+        match self {
+            Self::Bit => "true or false".into(),
+            Self::Word(bits) => format!("a number{}", below(bits)),
+            Self::Buffer(bits) => format!("a list such as 10,20,12{}", if bits < 64 { format!(", with numbers{}", below(bits)) } else { String::new() }),
+        }
+    }
+
+    fn argument(self, text: &str) -> Option<Argument> {
+        let word = |text: &str, bits: u32| text.trim().parse::<u64>().ok().filter(|n| bits == 64 || n >> bits == 0);
+        Some(match self {
+            Self::Bit => Argument::Word(match text { "true" => 1, "false" => 0, _ => return None }),
+            Self::Word(bits) => Argument::Word(word(text, bits)?),
+            Self::Buffer(bits) => {
+                let items = items(text).map(|item| word(item, bits)).collect::<Option<Vec<_>>>()?;
+                let bytes = items.iter().flat_map(|n| n.to_le_bytes()[..bits as usize / 8].to_vec()).collect();
+                Argument::Array { bytes, length: items.len() }
+            }
+        })
+    }
+
+    /// What the next registers of the result stand for.
+    fn show(self, words: &mut impl Iterator<Item = u64>, answer: &Answer) -> Option<String> {
+        let word = words.next()?;
+        Some(match self {
+            Self::Bit => (word & 1 == 1).to_string(),
+            // The rest of the register can be anything.
+            Self::Word(bits) => (word & u64::MAX >> (64 - bits)).to_string(),
+            Self::Buffer(bits) => {
+                let items = answer.array(word, words.next()?, bits as usize / 8)?;
+                format!("[{}]", items.iter().map(u64::to_string).collect::<Vec<_>>().join(", "))
+            }
+        })
+    }
+}
+
+/// Call the function, and write the result as Heather would.
+fn answer(function: &str, compiled: &Compiled<'_>, args: &[&str]) -> Result<String, String> {
+    if let Some(p) = compiled.params.iter().find(|p| !p.sure) {
+        let what = if p.passed.is_empty() { format!("a proof, `{}`", p.text) } else { format!("`{}`, which has a proof in it", p.text) };
+        return Err(format!("{function} needs {what}. The command line has no way to give one, and the code can't test it.\nWrite a function that takes the other arguments and calls it."))
+    }
+    let types: Vec<_> = compiled.params.iter().flat_map(|p| &p.passed).collect();
+    let wants: Vec<_> = types.iter().map(|t| t.wants()).collect();
+    count(function, &wants.iter().map(String::as_str).collect::<Vec<_>>(), args)?;
+    let passed = types.iter().zip(args).enumerate()
+        .map(|(i, (ty, text))| ty.argument(text).ok_or_else(|| wrong(function, text, &wants[i], i, args.len())))
+        .collect::<Result<Vec<_>, _>>()?;
+    let answer = start::call(&compiled.answer.code, &passed).map_err(|e| format!("cannot run {function}: {e}"))?;
+    let Some(answer) = answer else {
+        let tested: Vec<_> = compiled.params.iter().filter(|p| p.passed.is_empty()).map(|p| format!("`{}`", p.text)).collect();
+        return Err(format!("{function} stopped, because {} not hold for these arguments.", match &tested[..] { [one] => format!("{one} does"), all => format!("one of {} does", all.join(", ")) }))
     };
-    Err(format!("{function} stopped: {why}."))
+    let (way, mut words) = answer.words(compiled.ways.len());
+    let shown = compiled.ways.get(way).and_then(|(name, types)| {
+        let values = types.iter().map(|ty| ty.show(&mut words, &answer)).collect::<Option<Vec<_>>>()?;
+        Some(match (&name[..], &values[..]) {
+            ("", [value]) => value.clone(),
+            (name, []) if !name.is_empty() => name.to_owned(),
+            _ => format!("{name}({})", values.join(", ")),
+        })
+    });
+    shown.ok_or_else(|| format!("cannot run {function}: its answer makes no sense, which is a mistake in Heather"))
 }

@@ -21,7 +21,7 @@ impl Project {
         check(&self.0.join(cache), &files).map_err(|e| e.to_string())
     }
 
-    fn check(&self, entry: &str) -> Build { self.run(check_files, "cache", entry).unwrap() }
+    fn check(&self, entry: &str) -> Build { self.run(|dir, files| check_files(dir, files), "cache", entry).unwrap() }
 }
 
 impl Drop for Project {
@@ -125,7 +125,7 @@ fn receipts_change_no_answer() {
         // Mostly go back to the first text, so that most projects are correct.
         let text = if random(3) > 0 { 0 } else { random(texts.len()) };
         p.write(name, texts[text]);
-        match (p.run(check_files, "cache", "top"), p.run(build_files, "other", "top")) {
+        match (p.run(|dir, files| check_files(dir, files), "cache", "top"), p.run(|dir, files| build_files(dir, files), "other", "top")) {
             (Ok(short), Ok(full)) => {
                 assert_eq!(short.checked, full.checked);
                 assert_eq!(format!("{:?}", short.declared), format!("{:?}", full.declared));

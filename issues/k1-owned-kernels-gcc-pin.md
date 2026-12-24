@@ -28,3 +28,4 @@ kernels are deleted once the new compiler covers them ([[no-c-in-the-build]]).
 ## Log
 
 - 2026-12-24: Closed: merged into [[no-c-in-the-build]]. The sixteen kernels go away with the C path
+- 2026-12-24: The kernels and their tests are deleted

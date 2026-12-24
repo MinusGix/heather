@@ -1,0 +1,71 @@
+// Rewriting under a binder by computing: sums with their bodies as data.
+// docs/metaprogramming/tactics-in-heather-design.md explains it.
+import std::core;
+import std::core::loop;
+import std::num;
+import std::data::list::core;
+
+// ## Sums as data. In `sum(n, body)`, letter 0 of `body` is the index.
+
+inductive Sum { number(n: Nat), letter(i: Nat), plus(a, b: Sum), sum(n, body: Sum) }
+
+fn letters(xs: List<Nat>, i: Nat) → Nat {
+    match xs generalizing (i) {
+        Nil => 0,
+        Cons(x, rest) with (ih) => match i { Zero => x, Succ(j) => ih(j) },
+    }
+}
+
+fn total(n: Nat, f: Nat → Nat) → Nat { match n { Zero => 0, Succ(k) => total(k, f) + f(k) } }
+
+fn value(xs: List<Nat>, s: Sum) → Nat {
+    match s generalizing (xs) {
+        number(n) => n,
+        letter(i) => letters(xs, i),
+        plus(a, b) with (x, y) => x(xs) + y(xs),
+        sum(n, body) with (count, each) => total(count(xs), λ i => each(Cons(i, xs))),
+    }
+}
+
+// Two functions that agree everywhere have the same sum. No equality of functions is needed.
+theorem total_same(n: Nat, f, g: Nat → Nat, h: ∀ i: Nat, f(i) = g(i)): total(n, f) = total(n, g) {
+    match n { Zero => Refl(), Succ(k) => cong_args(add, total_same(k, f, g, h), h(k)) }
+}
+
+fn add_unless_zero(a, b: Sum) → Sum {
+    match b { number(n) => match n { Zero => a, Succ(k) => plus(a, number(Succ(k))) }, other => plus(a, other) }
+}
+
+theorem add_unless_zero_same(xs: List<Nat>, a, b: Sum): value(xs, add_unless_zero(a, b)) = value(xs, a) + value(xs, b) {
+    match b {
+        number(n) => match n { Zero => { have e: value(xs, a) = value(xs, a) + 0 := by omega; e }, Succ(_) => Refl() },
+        letter(_) => Refl(), plus(_, _) => Refl(), sum(_, _) => Refl(),
+    }
+}
+
+// Drops `+ 0`, at any depth.
+fn tidy(s: Sum) → Sum {
+    match s {
+        number(n) => number(n),
+        letter(i) => letter(i),
+        plus(a, b) => add_unless_zero(tidy(a), tidy(b)),
+        sum(n, body) => sum(tidy(n), tidy(body)),
+    }
+}
+
+// It never changes the value, for any values of the letters.
+theorem tidy_same(xs: List<Nat>, s: Sum): value(xs, tidy(s)) = value(xs, s) {
+    match s generalizing (xs) {
+        number(n) => Refl(),
+        letter(i) => Refl(),
+        plus(a, b) with (x, y) => chain(add_unless_zero_same(xs, tidy(a), tidy(b)), cong_args(add, x(xs), y(xs))),
+        sum(n, body) with (count, each) => chain(
+            cong_fn(λ (m: Nat) => total(m, λ i => value(Cons(i, xs), tidy(body))), count(xs)),
+            total_same(value(xs, n), λ i => value(Cons(i, xs), tidy(body)), λ i => value(Cons(i, xs), body), λ i => each(Cons(i, xs)))),
+    }
+}
+
+// The question written by hand: `f` is not needed, the letters are n and m.
+theorem example(n, m: Nat): total(n, λ i => total(i, λ j => j + m + 0) + 0) = total(n, λ i => total(i, λ j => j + m)) {
+    flip(tidy_same([n, m], sum(letter(0), plus(sum(letter(0), plus(plus(letter(0), letter(3)), number(0))), number(0)))))
+}

@@ -28,6 +28,7 @@ Kernels:
 Compiler:
 
 - [The native compiler](native/compiler-design.md) is the main reference for compilation to x86-64: the design in short, a section for each piece, the order of work and the open questions.
+- [How a value is kept in machine words](native/representations-design.md): a proposal for libraries that choose another way, such as a null pointer for `None`.
 - [Compilation in Heather](compilation-vision.md): the settled principles of native compilation.
 - [Arithmetic mod a large prime](native/field-arithmetic-design.md): a proposal for `2^255 - 19` and `2^130 - 5` on limbs. The multiplication is proved.
 - [ARM](native/arm-design.md): a proposal for where the model of the processor comes from, what of the compiler stays the same, and how to test without an ARM machine. One page.
@@ -84,7 +85,7 @@ same is true of older documents that this page doesn't list.
 | `language/classes/` | Traits and instances, operator designations, dispatch, `Decide` |
 | `language/matching/` | The dependent match compiler, nested patterns, equation binding, `if let` |
 | `language/recursion/` | `decreases`, course-of-values, mutual recursion, recursion at the top |
-| `metaprogramming/` | Reflection, meta defs, generators, the host elaboration interface, registered values |
+| `metaprogramming/` | **Start with `tactics-in-heather-design.md`**: six ways to write tactics and generators in Heather, compared on the same problems. The rest is about the previous toolchain: reflection, meta defs, generators, the host elaboration interface, registered values |
 | `tactics/` | `rewrite`, `simp`, `grind`, `omega`, `linarith`, `ring`, `calc`, `norm_num`, `mono`, `induct`, `bv_decide`, `ground` |
 | `native/` | The compiler: program logic, FunctionIR, one compiler, procedures, exports, layout, `runtime fn` setups, datarepr, support library discovery (`support-library-discovery.md`), the emitted code's benchmarks |
 | `itrees/` | Interaction trees and coinductive itrees |

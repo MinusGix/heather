@@ -1,0 +1,73 @@
+// Functions with preconditions, and what the tests at their entry look at.
+// docs/native/compiler-design.md, section 12, explains it.
+import std::word;
+import std::data::list::buffer;
+import native::native;
+import native::forms;
+import native::guard;
+
+namespace Guards {
+    fn first_items(xs: List<u8>, n: u64, c: u8, fits: n.toNat() <= len(xs), some: c != 0) → u8 { c }
+
+    fn first_items_native → Native(first_items) { by read }
+
+    fn first_items_guard → Guard(first_items_native) { by read }
+
+    // The guard takes the values that a call passes. Both preconditions can be decided.
+    theorem first_items_asks(xs: List<u8>, n: u64, c: u8): first_items_guard.asks((xs, (n, (c, ())))) == Bool::and(leb(n.toNat(), len(xs)), ! (c == 0)) { Refl() }
+
+    theorem first_items_tested: first_items_guard.tested == [true, true] { Refl() }
+
+    // The arguments of a struct are put together again.
+    struct Span {
+        from: u64,
+        to: u64
+    }
+
+    fn inside(xs: List<u8>, s: Span, order: s.from <= s.to, high: s.to.toNat() < len(xs), low: s.from.toNat() < len(xs), more: xs[s.from] != 0) → u8 { xs[s.to] }
+
+    fn inside_native → Native(inside) { by read }
+
+    fn inside_guard → Guard(inside_native) { by read }
+
+    // The last one needs the proof of the one before it, and isn't tested.
+    theorem inside_tested: inside_guard.tested == [true, true, true, false] { Refl() }
+
+    theorem inside_open: inside_guard.open == [true, true] { Refl() }
+
+    // A struct with a proof in it. Not every word is one of these, and nothing tests that.
+    struct Digit {
+        value: u64,
+        small: value < 10
+    }
+
+    fn times(d: Digit, x: u64, more: x < d.value) → u64 { d.value * x }
+
+    fn times_native → Native(times) { by read }
+
+    fn times_guard → Guard(times_native) { by read }
+
+    theorem times_open: times_guard.open == [false, true] { Refl() }
+
+    theorem times_tested: times_guard.tested == [false] { Refl() }
+
+    // Two lists can be compared, but the compiler has no code for that.
+    fn known(xs: List<u8>, same: xs == [1, 2]) → u8 { 1 }
+
+    fn known_native → Native(known) { by read }
+
+    fn known_guard → Guard(known_native) { by read }
+
+    theorem known_tested: known_guard.tested == [false] { Refl() }
+
+    // Nothing to test.
+    fn sum_of(x, y: u8) → u8 { x + y }
+
+    fn sum_of_native → Native(sum_of) { by read }
+
+    fn sum_of_guard → Guard(sum_of_native) { by read }
+
+    theorem sum_of_tested: sum_of_guard.tested == [] { Refl() }
+
+    theorem sum_of_always(x, y: u8): sum_of_guard.asks((x, (y, ()))) == true { Refl() }
+}

@@ -18,7 +18,11 @@ A yes takes the recommendation. The link has the reasons.
 | **68** | Are interaction trees still a focus? | No: "steady", and mathematics in third place | |
 | **69** | May four small syntax ideas be closed? They are `x \|> f`, `Result<T, enum EOF \| Unexpected(Char)>`, `type WellFormed(d: D) = …` and `instance Default<Nat> ⟨0⟩` | Yes | |
 | **25** | Where are the library's checked modules kept? The first `heather build` checks the compiler's proofs, 41 seconds. With a cache in each project, each new project would wait that long | The library's in one place for all projects, a project's own in its `target/cache` | |
-| **26** | `heather run` lets the kernel compute the bytes and starts them. Should it also check the written proof about them, as `heather build` does? It would take twice as long | No | |
+| **26** | `heather run` checks the proof about the bytes before it starts them, as `heather build` does. Is that worth its time? A run takes about 3.5 seconds | Yes. You want to refuse whatever isn't sure (answer 23) | |
+| **27** | A library can say how a type is kept in words, such as `Option<Handle>` as one pointer where `None` is null. Does a type have one such way, or can each function choose? | One for a type | The first such type |
+| **28** | Who may say it for a type that isn't theirs? Two libraries could both do it for `Option<Handle>` | Only the module that declares one of the types in it, here `Handle` | The first such type |
+| **29** | C calls `memcpy(to, 4, from, 4, 9)`. The code tests `n <= len(to)` first. What happens when that fails? | The program stops there, with "Illegal instruction". Nothing was changed, and nobody can overlook it. An error result would have no room in `memcpy`, and C can forget to look | |
+| **30** | `parse.hthr` has an axiom that `digits` doesn't use. May `digits` be built? | Not for now: a file with an axiom, or one that imports it, is refused. Later the kernel could say which axioms a proof uses | |
 | **130** | Where does the editor keep checked modules of files in no project, such as those of `lib/`? Today they go away with the editor, so the first file of `lib/native` is slow each time | The same place as in 25 | |
 | **131** | May `heather check` go on after an error, as the editor does, and report every error? | Yes, next | |
 | **132** | Zed has no panel for extensions. How does it show the goal? | When you hover, and a real panel in VS Code | |
@@ -44,13 +48,19 @@ A yes takes the recommendation. The link has the reasons.
 | **245** | Number theory and costs are done, and finite sets are close. Which mathematics comes next? Polynomials and matrices, probability, or something else | Polynomials and matrices. Much builds on them: codes, linear programs, fast multiplication | Free sessions |
 | **170** | How does a loop that copies bytes become `rep movsb`? It is 7 to 55 times as fast. The compiler can recognise the loop, or the library has a function `copy` that becomes this instruction | The function. A loop that looks a little different would lose the speed without a word. Recognising loops can come later, as a rule that reports what it missed | |
 | **171** | When do vectors come? They bring 1.5 to 6.5 times in `sum`, `dot`, `reverse`, `count_bits` and `matmul`, and are the most work of all | After the changes without vectors, which bring us from 4 times `gcc -O2` to 1.1 or 1.2 times | |
+| **281** | May every theorem stand after `by`, without `register tactic`? `by monoid` would use the theorem `monoid` and find its arguments | Yes | |
+| **282** | What does a generator make? A description of the type as data, with ordinary functions and theorems on it, or new declarations such as `red_is_not_blue`? | Descriptions first. The other way only for what needs a name or a fast program | |
+| **283** | Does today's `Tac<Expr>` go away when requests with typed answers exist? No file in `lib` runs one | Yes, and nothing is added to it until then | |
+| **284** | Should the type of a tactic say whether "no" means "it is false" or "I didn't find it"? | Yes, two types: `Answer` and `Step` | |
+| **285** | When a solver is compiled one day, does its answer count as a proof? | No. It finds, and the kernel checks | |
 
 Reasons: [60 to 69](infrastructure/issue-review-2026-12.md#questions-for-minus),
 [180](../issues/nat-times-sealed-in-refl.md), [181 and 182](../issues/divides-and-congruence-notation.md),
 [183](../issues/division-mod-a-prime.md), [184 to 186](native/field-arithmetic-design.md#questions), [270 to 272](native/arm-design.md#questions),
 [240](infrastructure/projects-and-packaging-design.md#6-decisions-for-minus),
 [241](../issues/declarations-in-any-order.md), [242](../issues/testing-architecture.md), [243](../issues/furnace-concurrent-jobs.md),
-[244](../issues/enabling-area-directions.md), [170 and 171](../bench/what-would-help.md), changes 4 and 3. 25 and 26 are in the compiler design on the branch `claude/object-files`.
+[244](../issues/enabling-area-directions.md), [170 and 171](../bench/what-would-help.md), changes 4 and 3,
+[25, 26, 29 and 30](native/compiler-design.md#questions-about-object-files), [27 and 28](native/representations-design.md#questions-for-minus).
 
 ## Needs some thought
 
@@ -87,6 +97,23 @@ You said that this needs thought. Nothing will be built that depends on it. [The
 They answer different questions. *Recommended:* `Run` for a `while` that needn't end, such as a server, and `CoTree` for a `partial fn` that calls itself and returns a value.
 Read: [programs that may never end](language/outside-world-design.md#9-programs-that-may-never-end).
 
+### 280. How does one write a tactic?
+
+As a function whose type says that the answer is right. This one decides every equation of its kind, and both answers carry their proof:
+
+```heather
+fn solve(e: Equation) → Answer(e)
+```
+
+The elaborator only turns the goal into `e`, and the kernel evaluates `solve(e)`.
+
+- (a) This way, and requests to the elaborator with typed answers where no small language covers the goals. *Recommended.*
+- (b) Only requests: a tactic is a program that asks about the goal and builds a term.
+- (c) A language of its own for tactics, with patterns and backtracking.
+
+Read: [in short, and one program step by step](metaprogramming/tactics-in-heather-design.md#1-in-short), then [side by side](metaprogramming/tactics-in-heather-design.md#6-side-by-side).
+Waits: everything about tactics and generators in Heather.
+
 ## Worth reading
 
 In this order. The parts named are enough to object to the design.
@@ -94,7 +121,7 @@ In this order. The parts named are enough to object to the design.
 1. **[Ownership](language/ownership-k1-design.md)**: §1, §2, the programs in §3, and §6. It has your answers now, and the compiler is built on it next.
 2. **[Memory](native/memory-design.md)**: §1, §2, and in §11 the program with five tables. You have agreed to its questions, except 111.
 3. **[What to bring back first](infrastructure/issue-review-2026-12.md#what-to-bring-back-first)**: fifteen things that the change of kernels lost, in order. Is the order right?
-4. **[The review of the two kernels](kernel/k1-review-2026-12.md)**: "The short version" and "What is left".
+4. **[Tactics written in Heather](metaprogramming/tactics-in-heather-design.md)**: §1 and §3. It goes with question 280.
 5. **[A small elaborator that does a lot](elaborator/small-elaborator-design.md)**: §1, §2 and §6. It has been a proposal since 22 December.
 
 Files that show the style of new library code. The others will be written like them:
