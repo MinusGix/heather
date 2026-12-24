@@ -436,7 +436,8 @@ impl<'a> Index<'a> {
             Some(Shape::Terms(form, measured)) => locals.into_iter().enumerate().try_for_each(|(j, local)| {
                 let sig = &seg.declarations()[local];
                 let left = r.width - j;
-                let main = if *measured { left == 2 } else { left == 1 };
+                // After a function with a measure come `f#agrees` and `f_eq`.
+                let main = if *measured { left == 3 } else { left == 1 };
                 let slot = slot + j as u32;
                 let form = Form {
                     params: if main || left == 1 { form.params.clone() } else { vec![] },
@@ -519,14 +520,17 @@ impl Loaded<'_, '_> {
             if index.slots[i].name.starts_with('#') { pending.extend(&index.helpers); continue }
             let dep = &index.deps[r.part];
             if i == r.first && !dep.unit.forms.contains_key(&r.root) {
-                // This is elaborated again, so its operators need their meaning.
+                // This is elaborated again, so its operators need their meaning,
+                // and its loops and measures the theorems about them.
                 let source = dep.unit.ast();
                 let span = source[leaf(&source, source.roots[r.root]).1].span;
-                let view = &dep.segment.registry_view;
-                for row in written(dep.unit.source, &source, span).into_iter().flat_map(Module::declared_rows).flat_map(|op| view.designations(op)) {
+                let (view, tokens) = (&dep.segment.registry_view, written(dep.unit.source, &source, span));
+                for row in tokens.iter().copied().flat_map(Module::declared_rows).flat_map(|op| view.designations(op)) {
                     pending.push(index.class_of(row)?);
                 }
                 pending.extend(index.links(dep, &source, r.root)?.into_iter().map(|l| l.1));
+                let forms = ["decreases", "while", "for", "mut"].iter().any(|t| tokens.contains(t));
+                if forms { pending.extend(Module::condition_names(|t| tokens.contains(t)).flat_map(|name| index.named(name))); }
             }
             if i == r.first { pending.extend(r.first + 1..r.first + r.width); } else { pending.push(r.first); }
             let seg = index.deps[r.part].segment;

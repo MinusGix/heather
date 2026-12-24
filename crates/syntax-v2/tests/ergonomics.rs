@@ -8,12 +8,14 @@ fn binding_and_pattern_round_trips() {
         "fn f -> M { match <- get() { Some(x) => pure(x), _ => none } }",
         "fn f -> T { if let Some(v) = o { v } else { d } }",
         "fn f -> T { a < -b }",
+        // As after `if`, a statement needs no `else`.
+        "fn f -> T { var x = a; if let Some(v) = o { x = v; } x }",
     ] {
         let printed = format_ast(&parse_decl(src).unwrap());
         assert_eq!(printed, format_ast(&parse_decl(&printed).unwrap()));
         assert!(!printed.contains("#match"));
     }
-    for bad in ["let x < -a; x", "match < -a { _ => x }", "if let Some(x) = o { x }"] {
+    for bad in ["let x < -a; x", "match < -a { _ => x }"] {
         assert!(parse_decl(&format!("fn f -> T {{ {bad} }}")).is_err());
     }
 }

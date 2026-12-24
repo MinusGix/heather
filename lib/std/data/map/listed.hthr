@@ -87,7 +87,7 @@ namespace Trie<K: Compare, V: Type> {
                             by ground(along, here)
                         } else {
                             have away: (way(a) = Some(Nil) → Some(e) = None) := λ g => match same(h.apart(a, e.fst, Nil, g, here)) {};
-                            trans(_, _, _, Condition::skipped(same), trans(_, _, _, below, along_node(Some(e), l, r, way(a), _, away)))
+                            trans(_, _, _, below, along_node(Some(e), l, r, way(a), _, away))
                         }
                     },
                 }

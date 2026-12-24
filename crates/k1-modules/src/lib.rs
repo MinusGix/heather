@@ -200,8 +200,8 @@ impl Filter {
 /// How to import a root from its checked declarations. With default arguments
 /// it has no shape, and is elaborated again.
 enum Shape {
-    /// The form is that of the last one, and with the flag also of the one
-    /// before it: a function with a measure, and its equation.
+    /// The form is that of the last one, and with the flag also of the third
+    /// from the end: a function with a measure, and its equation.
     Terms(Form, bool),
     Block(BlockForm),
 }

@@ -168,6 +168,9 @@ impl Elab<'_, '_> {
                         .library_loop(id, loops::Head::While(cond, measure), body, inner, d + 1)
                         .map_err(|e| e.at(stmt.span)))?;
                 }
+                Stmt::For { iter, capture, body } if let Some(from) = self.marked(iter) => {
+                    self.source_loop(id, from, capture.kind, body, slots, d).map_err(|e| e.at(stmt.span))?;
+                }
                 Stmt::For { iter, capture, body } => {
                     self.lending(iter, slots, d, |el, slots| el.update(slots, vec![body], Some(capture.kind),
                         |el, inner, _| el.counted(iter, capture.kind, d + 1)

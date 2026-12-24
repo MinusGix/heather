@@ -42,7 +42,7 @@ A small change in another area is fine if you say so in the commit. For a large 
 Object files, the kernel review, the scripts, the third step of the notation, and the designs of ownership and memory are in.
 `claude/next` holds what is being tested together before it goes to `master`: the optimizer, the functions on real numbers with their digits, UTF-8 and edit distance, the ownership prototype, and imports that are complete at the first try.
 
-1. The optimizer, then reader, outside world and memory, in whatever order they are tested. Machine code with tables of constants is in. Object files, more x86 instructions and matches that know their case are on `master`.
+1. The optimizer, then reader and memory, in whatever order they are tested. Machine code with tables of constants is in, and so is the outside world with its library `std::world`. Object files, more x86 instructions and matches that know their case are on `master`.
 2. Repairs to language features that the change of kernels lost. The editor, private instances, and a name that never means another declaration are in.
 3. The spelling pass over `lib/`. No other branch may have open changes there.
 4. Library work, many threads at once, one folder each.

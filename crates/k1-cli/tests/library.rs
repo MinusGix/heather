@@ -119,7 +119,7 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 
 /// Proofs about words rely on the arithmetic of the fast kernel, and the small
 /// one counts in unary. A few steps are enough to tell which they are. Some of
-/// these would finish with more. In `std/number` that is 63 of 472: 40 compute
+/// these would finish with more. In `std/number` that is 63 of 522: 40 compute
 /// with numbers, and 23 are `ring` on `Mod(n)` and equations of functions. In
 /// `std/finite` and `std/graph` it is 79: 21 compute examples, and the others
 /// are about pairs, sets and tables. In `std/memory` it is 71, nearly all about
@@ -129,9 +129,11 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 /// Fenwick trees and windows 12 more. The UTF-8 check has 28 and the edit
 /// distance 20. Of those 20, 16 don't finish with 20 times the steps either,
 /// among them the program with one row: sums of words are counted in unary
-/// (issues/small-kernel-opens-structures-first.md).
+/// (issues/small-kernel-opens-structures-first.md). In `std/world` it is 47, and 4
+/// in `std/core/source`: texts, a `match` on error numbers, and equations of loops
+/// (issues/small-kernel-repeats-shared-terms.md).
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000, 472)
+    check("std", &["std"], &done, 5_000_000, 522)
 }

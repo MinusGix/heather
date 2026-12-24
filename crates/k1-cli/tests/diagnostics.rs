@@ -482,6 +482,16 @@ fn a_loop_says_why_it_was_refused() {
         let text = run(&format!("import std::core;\nfn f(n: Nat) → Nat decreases n {{ var x = n; {body} x }}"));
         assert!(text.starts_with("main.hthr:2:") && text.contains(reason), "{body}: {text}");
     }
+    // A loop that takes everything from an input.
+    for (import, params, body, reason) in [
+        ("", "xs: &mut List<Nat>", "for x in &mut xs { }", "main.hthr:3:42: error: `for x in &mut …` needs `std::core::source`. Import it"),
+        ("import std::core::source; ", "xs: &mut List<Nat>", "for x in &mut xs { }", "main.hthr:3:42: error: nothing comes from a `List<Nat>`. Say what does with an instance of `Operator::Source`"),
+        ("import std::core::source; ", "xs: List<Nat>", "for x in &mut xs { }", "main.hthr:3:37: error: `xs` can't be lent, since it isn't `mut`"),
+        ("import std::core::source; ", "xs: &mut List<Nat>", "for x in &mut xs { let y = xs; }", "error: this loop takes everything that comes from `xs`, so its body can't use `xs`"),
+    ] {
+        let text = run(&format!("import std::core;\n{import}import std::data::list::core;\nfn f({params}) {{ {body} }}"));
+        assert!(text.contains(reason), "{body}: {text}");
+    }
     let text = run("import std::core;\nnamespace f { fn loop() → Nat { 0 } }\nfn f(n: Nat) → Nat { for i in n { } n }");
     assert!(text.contains("main.hthr:3:") && text.contains("the loop here is declared as `f::loop`, but this module already declares that name"), "{text}");
     dir.write("bare.hthr", "fn f(n: Nat) → Nat { var x = 0; for i in n { x = i; } x }");
@@ -655,18 +665,18 @@ fn goals_print_as_source() {
     // Each is written as it should be shown, except where a goal says more.
     for (params, statement) in [
         ("a: App", "twice(a).log == 7"),
-        ("a: App", "(a with { log = 3 }).out == a.out"),
+        ("a: App", "twice(a with { log = 3 }).out == a.out"),
         ("n: Nat", "(if n < 3 { 1 } else { 2 }) == 1"),
         ("a, b: Nat", r#"(if a == b && !(a <= b) { "x" } else { "y" }) == "x""#),
         ("n: Nat", "(match n { 0 => 1, Succ(k) with (ih) => ih + k }) == n"),
         ("s: String", r#"s == "Hi""#),
         ("s: String", r#"s == "a\n\"b\"" -> 'x' == '\''"#),
         ("n, i, t: Nat", "Loop::run(sum::loop(n), (t, i)) == Loop::run(sum::loop(n), (i, t))"),
-        ("xs: List<Nat>", "append([1, 2, 3], xs) == Nil"),
+        ("xs: List<Nat>", "[1, 2, 3] ++ xs == Nil"),
         ("a, b: Nat", "(a, b) == (b, a)"),
         ("P: Nat -> Type, Q: Nat -> Type", "(P(3) ↔ Q(3)) -> (∃ x: Nat, P(x)) -> 1 != 2"),
         ("a, b, c: Nat", "a * (b + c) - 1 <= a - (b - c)"),
-        ("b: Bool", "(if false { 1 } else { 2 }) == 1"),
+        ("b: Bool", "(if b { 1 } else { 2 }) == 1"),
         ("a, b: Nat", "mul(a, b) == a * b"),
         ("f, g: Nat -> Nat", "f * g + 1 == g"),
         ("a, b: u8", "a + 1 == b * 2 - 3"),
@@ -676,6 +686,9 @@ fn goals_print_as_source() {
     ] { shows(params, statement, statement) }
     shows("xs: List<Nat>", "(match xs { Nil => 0, Cons(x, r) => x }) == 0", "(match xs { Nil => 0, Cons(x, _) => x }) == 0");
     shows("n: Nat", "(|x: Nat| x + 1) == (|x: Nat| 1 + x)", "(|x: Nat| x + 1) == (|x| 1 + x)");
+    // Steps that anybody sees are taken.
+    shows("a: App", "(a with { log = 3 }).log == a.log", "3 == a.log");
+    shows("b: Bool", "(if false { 1 } else { 2 }) == 1", "2 == 1");
     // A cut is visible.
     let long = (100..400).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
     shows("xs: List<Nat>", &format!("xs == [{long}]"), "xs == [100, 101, 102, 103, 104, 105, 106, 107, …]");

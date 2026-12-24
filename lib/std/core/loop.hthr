@@ -287,6 +287,15 @@ theorem each_keeps<A, S>(body: A → S → S, I: List<A> → S → Sort, keeps: 
 // What holds with `rest` to go, for each `rest`, holds at the end for `Nil`.
 theorem Loop::each_rule<A, S>({ body: A → S → S }, l: Loop<Pair<List<A>, S>, S>, same: l == Loop::each(body), I: List<A> → S → Sort, keeps: (a: A) → (rest: List<A>) → (s: S) → I(Cons(a, rest), s) → I(rest, body(a, s)), list: List<A>, s: S, start: I(list, s)): I(Nil, Loop::run(l, (list, s))) { eq_subst_l(λ l => I(Nil, Loop::run(l, (list, s))), same, each_keeps(body, I, keeps, list, s, start)) }
 
+// What no round changes is the same at the end. `what` may look at the rest of the list,
+// and so it can be what is done already together with what the rest will do.
+theorem Loop::each_same<A, S, B>({ body: A → S → S }, l: Loop<Pair<List<A>, S>, S>, same: l = Loop::each(body), what: List<A> → S → B, round: ∀ a: A, ∀ rest: List<A>, ∀ s: S, what(rest, body(a, s)) = what(Cons(a, rest), s), list: List<A>, s: S): what(Nil, Loop::run(l, (list, s))) = what(list, s) {
+    Loop::each_rule(l, same, λ rest now => what(rest, now) = what(list, s), λ a rest now h => {
+        rw(round(a, rest, now));
+        h
+    }, list, s, Refl())
+}
+
 fn FixpointExt<A, B>(m: A → Nat, F: (a: A) → ((b: A) → m(b) < m(a) → B) → B) → Sort { (a: A) → (h1, h2: (b: A) → m(b) < m(a) → B) → ((b: A) → (p: m(b) < m(a)) → h1(b, p) == h2(b, p)) → F(a, h1) == F(a, h2) }
 
 theorem join_eq<A>(x, y, z: A, xy: x == y, yz: y == z): x == z { by rw(xy, yz) }
