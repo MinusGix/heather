@@ -154,6 +154,7 @@ impl Needs {
         // `positivity` asks `linarith`.
         let signs = uses("positivity");
         if uses("ring") || uses("linarith") || signs { Module::ring_names().for_each(|name| add(&name)); }
+        if uses("abel") || uses("ring") { Module::sum_names().for_each(|name| add(&name)); }
         if uses("linarith") || signs { Module::order_names().for_each(|name| add(&name)); }
         let tokens = written(source, ast, s::Span { start: 0, end: u32::MAX });
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {

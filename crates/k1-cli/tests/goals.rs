@@ -29,6 +29,10 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("theorem t: ∃ n: Nat, n = 3 { ⟨?n, ?p⟩; ?n := 3; ?p := Refl(); }", &["only a proof can come later, and this is a `Nat`. Write the value here"]),
     ("theorem t<K: Order>(x, y, z: K, h: x < y, k: y <= z): x < z { apply Order::lt_of_lt_of_le(h); k }",
         &["nothing is left to prove after `Order::lt_of_lt_of_le`. Leave out `apply`"]),
+    // A type that only has a `+` has `abel`, and `ring` says so.
+    ("theorem t<K: AddCommMonoid>(x, y: K): x + y ≈ y + x { by ring }", &["`ring` needs a type with a `CommRing` instance, and this one only has a `+`. `by abel` proves"]),
+    ("theorem t<K: AddCommMonoid>(x, y: K): x + y ≈ x + (y + y) { by abel }", &["abel failed: the two sides don't add up the same things"]),
+    ("theorem t<A: Setoid>(x, y: A, h: x ≈ y): y ≈ x { by abel }", &["`abel` proves equations between sums, for `Nat` and for a type with an `AddCommMonoid` instance"]),
     // Every case that a tactic can't prove.
     ("inductive Color { Red, Green, Blue }
         fn code(c: Color) → Nat { match c { Red => 1, Green => 5, Blue => 4 } }
@@ -47,7 +51,7 @@ const REFUSED: &[(&str, &[&str])] = &[
         &["rw can't change `a` to `b` in `f(a)`: no theorem says that this respects `≈`. One that does can be added with `register rw name;`"]),
     ("theorem t<A: Setoid, B: Setoid>(f: A → B → A, a, b: A, c: B, h: a ≈ b): f(a, c) ≈ f(b, c) { rw(h); A.refl(_) }",
         &["rw can't change `a` to `b` in `f(a, c)`: no theorem says that this respects `≈`."]),
-    ("register rw Order::lt_of_lt_of_le;", &["`Order::lt_of_lt_of_le` can't be a rule of `rw`. One says `f(x) ≈ f(y)`, or takes a statement and proves it about other values"]),
+    ("register rw Order::le_of_lt;", &["`Order::le_of_lt` can't be a rule of `rw`. One says `f(x) ≈ f(y)`, or takes a statement and proves it about other values"]),
     ("register rw Order::le_congruent;", &["unknown register target"]),
     ("theorem t(a, b: Nat, h: a = b, p: b < 3): a < 4 { let q := { rw(h); p }; by omega }", &["`rw` works on a goal, and nothing here says what to prove"]),
     ("theorem t(a: Nat): 0 <= a / 2 { induct a / 2 { 0 => by omega, Succ(n) => by omega } }",
