@@ -31,3 +31,5 @@ the theorem leaves out on purpose is in [the plan](../docs/kernel/k1-metatheory.
   all of them are checked, and turn η on after that. `raw` already refused a block where one mentions another, so they accept the same blocks as before.
 - 2026-12-24: Step 3. `accept` in `lean/k1/K1/Accept.lean` checks a declaration and returns the proof. It accepts all of
   `std/core` and 96% of `std`, and refuses none. For the rest it is too slow: [[k1-lean-checker-too-slow]].
+- 2026-12-24: `check` writes what it has read again and compares it with the file. The test `std_core_in_the_checker_in_lean` runs with
+  the others where Lean is installed.

@@ -121,7 +121,7 @@ by the rules. A proof of `Empty` from them would need `Sort(3)` or higher somewh
 ### 2. The kernel program
 
 No proof says either Rust kernel follows the rules. The [checker in Lean](../lean/k1/README.md#a-checker-that-runs) has
-such a proof, but it is slow, and no test runs it yet. The evidence for the Rust kernels is that they are
+such a proof, but it is slow. A test runs it on `std/core` where Lean is installed. For everything else, the evidence for the Rust kernels is that they are
 small, have never disagreed on a library proof that both could finish, and pass tests
 that feed them bad proofs. Some tests break library proofs at random, or make up terms
 and types, and compare the two kernels' answers. The
