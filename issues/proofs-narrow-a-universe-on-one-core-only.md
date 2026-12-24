@@ -1,6 +1,6 @@
 ---
 title: A module is checked twice if a proof narrows a universe of its statement
-status: open
+status: closed
 labels: [modules,performance]
 area: language
 created: 2026-12-24
@@ -26,3 +26,7 @@ Nothing wrong is accepted: the disagreement is noticed, and the second check set
 ## Done when
 
 An edit of `lib/std/data/tree/fenwick.hthr` has no line `check again on one core` in `--timings`.
+
+## Log
+
+- 2026-12-24: Repaired the first way: `measure_induction`, `strong_induction` and `by_halves` take a claim in any universe. An edit of each module of std, native and x86, once, found two more, `std::world::linux` (about ten theorems by `insist_rule`) and `std::world::lines` (`Read::induct`), which were newer than the count above. There the classes now say that a file or a source is in the lowest universe (`class Send<F: Type>`), so nothing is left open. The second way wasn't taken: each core would wait for every theorem over a class, and modules of algebra would lose their parallel check on every edit. An induction principle whose claim is `→ Sort` can bring this back; `--timings` names the module.

@@ -43,8 +43,6 @@ namespace Places {
 
         theorem fewer_kinds({ k: Nat }, { t, v: Rows() }, { kind: Name → Kind }, F: Fewer(k, t, v), K: Kinds(k, t, kind)): Kinds(k, v, kind) { |i, h| chain(K(i, F.was(i, h)), flip(F.kind(i, h))) }
 
-        theorem fewer_weaker({ k: Nat }, { t, v: Rows() }, F: Fewer(k, t, v)): Weaker(facts(k, v), facts(k, t)) { facts_weaker(k, v, facts(k, t), |x, i, e, h| chain(read_use(k, t, x, i, e), F.use_(i, h)), |x, y, i, j, e, g, h, b| mild_same(_, _, flip(chain(read_pair(k, t, x, y, i, j, e, g, F.was(i, h), F.was(j, b)), mapped(|s: Says| s.to, flip(F.near(i, j, h, b)))))), |i, j, low, less, h, b, no| and_true(_, _, and_true(_, _, leb_true(_, _, low), leb_true(_, _, less)), and_true(_, _, and_true(_, _, here_there(_, F.was(i, h)), here_there(_, F.was(j, b))), mapped(Bool::not, chain(mapped(|s: Says| s.both, flip(F.near(i, j, h, b))), no)))), |x, i, e, h, z, n| chain(read_from(k, t, x, i, e, z), and_true(_, _, here_there(_, F.was(i, h)), along(|xs: List<Source>| missing(xs, z) == true, F.from(i, h), n)))) }
-
         theorem turn_all(k: Nat, u: Kind → Use, f: Facts, kind: Name → Kind, t: Rows(), T: Turn, G: Good(k, t), R: Turns(k, t, T), W: Weaker(facts(k, t), f), K: Kinds(k, t, kind), ys: List<Nat>): Still(k, u, t, ys) → Turned(k, t, f, kind, use_all(k, u, t, ys), used_names(k, f, kind, u, T, ys)) {
             match ys {
                 Nil => |_| Turned::mk(fewer_self(G), R, W, K),

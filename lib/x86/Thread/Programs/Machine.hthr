@@ -26,6 +26,7 @@ import x86::Thread::Programs::Memcpy;
 import x86::Thread::Programs::MulAdd;
 import x86::Thread::Programs::MulRow;
 import x86::Thread::Programs::Popcount;
+import x86::Thread::Programs::Sha256Blocks;
 import x86::Thread::Programs::Sha256Rounds;
 import x86::Thread::Programs::RepMovs;
 import x86::Thread::Programs::RepStos;
@@ -70,6 +71,9 @@ theorem MemchrAvx::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights
 
 // Four rounds of SHA-256. XMM registers belong to SSE2, and SHA256RNDS2 to the SHA extensions.
 theorem Sha256Rounds::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, Sha256Rounds::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(Rights::using(own, Sha256Rounds::features), v.rip, Sha256Rounds::code), given: Sha256Rounds::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, Sha256Rounds::features), v.mem, Sha256Rounds::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, Sha256Rounds::features), all := all, sub, run := run, calm := calm, Q := Sha256Rounds::Done(v), t := t, v := v, at, Sha256Rounds::works(own := own, base := v.rip, p, v, given, Refl())) }
+
+// SHA-256 of whole blocks, with PSHUFB and PALIGNR from SSSE3.
+theorem Sha256Blocks::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, Sha256Blocks::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(Rights::using(own, Sha256Blocks::features), v.rip, Sha256Blocks::code), given: Sha256Blocks::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, Sha256Blocks::features), v.mem, Sha256Blocks::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, Sha256Blocks::features), all := all, sub, run := run, calm := calm, Q := Sha256Blocks::Done(v), t := t, v := v, at, Sha256Blocks::works(own := own, base := v.rip, p, v, given, Refl())) }
 
 // One block of AES in either direction. AESENC and the others have a feature of their own.
 theorem AesBlock::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, AesBlock::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), middle, last: AesRound, p: Program(Rights::using(own, AesBlock::features), v.rip, AesBlock::code(middle, last)), given: AesBlock::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, AesBlock::features), v.mem, AesBlock::Done(middle, last, v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, AesBlock::features), all := all, sub, run := run, calm := calm, Q := AesBlock::Done(middle, last, v), t := t, v := v, at, AesBlock::works(middle, last, own := own, base := v.rip, p, v, given, Refl())) }

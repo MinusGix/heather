@@ -1,5 +1,6 @@
 // The heap of `std::memory::heap` as two functions that C can call. `heap_for_c.c` runs them
-// and counts. Building them needs the reader of the branch `claude/reader`, until it is merged.
+// and counts. That worked on 2026-12-24 with the compiler of that morning. With today's, the proof
+// takes too many steps (issues/heap-functions-too-large-to-compile.md).
 import std::word;
 import std::num;
 import std::memory::lists;

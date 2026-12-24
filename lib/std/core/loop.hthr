@@ -302,7 +302,7 @@ theorem join_eq<A>(x, y, z: A, xy: x == y, yz: y == z): x == z { by rw(xy, yz) }
 
 theorem reverse<A>(a, b: A, e: a == b): b == a { by rw(e) }
 
-theorem measure_induction<A>(m: A → Nat, P: A → Sort, step: (a: A) → ((b: A) → m(b) < m(a) → P(b)) → P(a), k: Nat): (a: A) → m(a) < k → P(a) {
+theorem measure_induction.[u]<A>(m: A → Nat, P: A → Sort(u), step: (a: A) → ((b: A) → m(b) < m(a) → P(b)) → P(a), k: Nat): (a: A) → m(a) < k → P(a) {
     match k {
         Zero => λ a h => false_elim(below_zero(m(a), h)),
         Succ(j) with (ih) => λ a h => step(a, λ b p => ih(b, descend(m(b), m(a), j, p, h))),

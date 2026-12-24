@@ -359,6 +359,9 @@ namespace Places {
         // The owner `j` surely doesn't hold one place twice, or only for reading.
         fn not_twice(r: Row, j: Nat) → Bool { Bool::or(only_reads(kind_in(r)), every_near(|e: Near| Bool::not(Bool::and(same(j, e.who), e.says.both)), near_of(r))) }
 
+        // An `&mut` that one sees through an `&` is an `&`.
+        fn seen_as(r, a: Kind) → Kind { on_side(only_reads(r), Kind::reads, a) }
+
         fn kind_all(t: Rows(), js: List<Nat>) → Kind {
             match js {
                 Nil => Kind::none,
@@ -372,6 +375,7 @@ namespace Places {
         fn takes_turn(way: Way) → Bool {
             match way {
                 along => false,
+                behind => false,
                 _ => true
             }
         }
@@ -389,7 +393,7 @@ namespace Places {
                 load_word(_, r) => enter(k, use_one(k, t, up(k, r), Use::read), Use::none, true, true, Kind::none, Nil, Nil),
                 load_ref(_, r, far) => {
                     let js = homes(k, near_of(row_at(t, up(k, r))));
-                    let a = kind_all(t, js);
+                    let a = seen_as(kind_in(row_at(t, up(k, r))), kind_all(t, js));
                     let t = use_one(k, t, up(k, r), Use::read);
                     enter(k, t, use_of(a), all_homes(|j| usable(row_at(t, j)), js), all_homes(|j| Bool::and(is_mine(row_at(t, j)), not_twice(row_at(t, j), j)), js), a, except(k, numbers(k, far), merge_all(|j| stored(k, j, near_of(row_at(t, j))), js)), joined(|j| from_of(row_at(t, j)), js))
                 },
