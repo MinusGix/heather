@@ -16,6 +16,15 @@ mod linear;
 mod ordered;
 mod read;
 mod relation;
+mod step;
+
+/// Refuse a rule that the tactic could never use.
+pub(super) fn rule(tactic: &str, name: &str, ty: &heather_k1::Expr) -> Result<()> {
+    if tactic == "rw" && !step::respects(ty) {
+        return Err(err(format!("`{name}` can't be a rule of `rw`. One says `f(x) ≈ f(y)`, or takes a statement and proves it about other values, as `add_congr` and `lt_congr` do")))
+    }
+    Ok(())
+}
 
 pub(super) fn err(message: impl Into<String>) -> Box<Error> {
     Box::new(Error { message: message.into(), .."tactic failed".into() })
@@ -40,7 +49,7 @@ pub(super) fn constant(e: &E) -> Option<u32> {
 
 pub(super) fn is_tactic(name: &str) -> bool {
     matches!(name, "decide" | "bv_decide" | "grind" | "abel" | "ring" | "linarith" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
-        | "omega" | "le_unique" | "cutsat" | "rw" | "rw_then" | "rewrite" | "simp" | "finite_cases" | "rewrite_exact"
+        | "omega" | "le_unique" | "cutsat" | "rw" | "simp" | "finite_cases" | "rewrite_exact"
         | "ground" | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply" | "read")
 }
 
@@ -58,6 +67,9 @@ impl Elab<'_, '_> {
         result
     }
     fn call_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
+        self.with_filled(&[goal], |el| el.run_tactic(name, args, goal, d))
+    }
+    fn run_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         if let Some(producer) = self.module.producers.get(name) {
             return self.produce(producer.as_ref(), args, goal, d);
         }
@@ -121,8 +133,9 @@ impl Elab<'_, '_> {
     /// Whether the small kernel has what a tactic that asks it will need. The
     /// declaration starts over once it does.
     fn synchronized(&self) -> Result<()> {
-        if self.module.tactics.as_ref().is_some_and(|s| s.dispatching) { return Ok(()) }
-        Err(err(SYNC))
+        if !self.module.tactics.as_ref().is_some_and(|s| s.dispatching) { return Err(err(SYNC)) }
+        // The declaration starts over with what it asked for, whatever this finds.
+        self.module.settled()
     }
 
     #[cold]
@@ -392,7 +405,7 @@ impl Elab<'_, '_> {
     }
 
     /// The orders of `Nat`, `<=` and `<`.
-    fn orders(&self) -> Vec<u32> {
+    pub(super) fn orders(&self) -> Vec<u32> {
         let Some(state) = &self.module.tactics else { return vec![] };
         let (order, omega) = (state.order.iter().flat_map(|o| [o.ops[2], o.ops[3]]), state.omega.iter().flat_map(|o| [o.le, o.lt]));
         order.chain(omega).collect()
@@ -400,7 +413,7 @@ impl Elab<'_, '_> {
 
     /// The names in scope and their types. One that a later name hides is
     /// listed only if something shown here is about it.
-    fn format_context(&mut self, goal: &str) -> String {
+    pub(super) fn format_context(&mut self, goal: &str) -> String {
         let names = self.context_names(self.ctx.len());
         let mut lines = Vec::new();
         for (idx, name) in names.into_iter().enumerate() {
@@ -433,9 +446,10 @@ impl Elab<'_, '_> {
     // Producers may discard any input. Check deferred conversions (notably
     // Refl endpoints) before dispatch, under the locals used by term or type.
     fn checked_argument(&mut self, i: Index, x: Local, ty: Local) -> Result<(E,E)> {
-        self.resolve()?;
-        let term = self.kernel_term(x)?;
-        let ty = self.kernel_term(ty)?;
+        let (term, ty) = self.with_filled(&[x, ty], |el| {
+            el.resolve()?;
+            Ok((el.kernel_term(x)?, el.kernel_term(ty)?))
+        })?;
         let (ctx, levels) = self.tactic_ctx(&ty, std::slice::from_ref(&term))?;
         let candidate = k::Decl::Def {
             univ_params: levels, ty: bind(&ctx, ty.clone(), false),
@@ -584,25 +598,17 @@ impl Elab<'_, '_> {
                 "`ring` can use equations for a type with a `CommRing` instance, and there is none here").at(args[0].span)),
             "ext_pi"|"omega" if !args.is_empty() =>
                 return Err(err(format!("{name} takes no arguments")).at(args[0].span)),
-            "ext_pi"|"ext_sigma"|"omega"|"ring"|"abel"|"rw"|"rw_then"|"rewrite"|
+            "ext_pi"|"ext_sigma"|"omega"|"ring"|"abel"|"rw"|
             "simp"|"finite_cases"|"rewrite_exact"|"frame"|"chain_eq"|"congr_args"|"nat_ring" => args,
             _ if self.module.registrations.ambiguous.contains(name) => return Err(err(format!(
                 "tactic `{name}` is ambiguous: imported modules register it for different declarations"))),
             _ => return Err(err(format!("unknown tactic `{name}`"))),
         };
         let mut options = Vec::new();
-        let mut types = Vec::new();
         let mut stated = Vec::new();
-        let continuation = matches!(name,"rw_then"|"rewrite");
-        let proofs = if name=="rw" || continuation {
-            let (rules,body) = if continuation {
-                let Some((body,rules)) = args.split_last().filter(|(_,rules)|!rules.is_empty()) else {
-                    return Err(err(format!("expected {name}(rule, ..., body)")))
-                };
-                (rules,Some(body))
-            } else { (args,None) };
+        let proofs = if name=="rw" {
             let mut proofs = Vec::new();
-            for a in rules {
+            for a in args {
                 let (mut rule,occ) = match &self.ast[a.kind.value].kind {
                     X::Tuple(xs) if xs.len()==2 => {
                         let n = &self.ast[xs[1]];
@@ -617,15 +623,9 @@ impl Elab<'_, '_> {
                 } else { false };
                 options.push((reverse,occ));
                 let (x, t) = self.infer(rule,d)?;
-                let (proof, ty) = self.typed_rule(rule,x,t)?;
+                let (proof, _) = self.typed_rule(rule,x,t)?;
                 stated.push(t);
                 proofs.push(proof);
-                types.push(ty);
-            }
-            if let Some(body) = body {
-                let (proof, ty) = self.rule(body.kind.value,d)?;
-                proofs.push(proof);
-                types.push(ty);
             }
             proofs
         } else if matches!(name, "ring" | "abel") {
@@ -649,16 +649,10 @@ impl Elab<'_, '_> {
         }
         // Match branches can leave the motive applied to a constructor.
         // Keep predicate applications intact for occurrence selection.
-        let goal = if continuation { self.beta(&goal,false,&[])? }
-            else if name!="frame" && !self.rat_goal(&goal) && !matches!(*goal,Id(..)) {
+        let goal = if name!="frame" && !self.rat_goal(&goal) && !matches!(*goal,Id(..)) {
                 let domains = self.domains()?;
                 self.state().env.whnf_in(self.a.levels.tactic_params(),&domains,&goal,GAS)?
             } else { goal };
-        if continuation && !self.lets.is_empty()
-            && let Ok(term) = self.rewrite_with_locals(&goal, &options, &types, &proofs)
-        {
-            return Ok(term);
-        }
         let (ctx,levels) = self.tactic_ctx(&goal,&proofs)?;
         let mut simp = Simp::in_context(&self.state().env,levels,&ctx);
         let mut steps = args;
@@ -757,11 +751,10 @@ impl Elab<'_, '_> {
                 steps = &args[2..];
                 simp.frame(&goal,&proofs[2..],&proofs[0],&proofs[1])
             }
-            "rw"|"rw_then"|"rewrite" => {
+            "rw" => {
                 let rules = proofs.iter().zip(&options).map(|(proof,&(reverse,occ))|
                     RwStep { proof:proof.clone(),reverse,occ }).collect::<Vec<_>>();
-                if continuation { simp.rw_then(&goal,&rules,&proofs[rules.len()]) }
-                else { simp.rw(&goal,&rules) }
+                simp.rw(&goal,&rules)
             }
             "ext_pi" => simp.ext_pi(&goal).map_err(ProofError::from),
             "ext_sigma" => {
@@ -788,16 +781,14 @@ impl Elab<'_, '_> {
         };
         // The rule or the goal may name the function where the other has the
         // operation of a class.
-        if (name=="rw" || continuation) && let Err(e @ ProofError::Rewrite { .. }) = result {
+        if name=="rw" && let Err(e @ ProofError::Rewrite { .. }) = result {
             let error = self.tactic_error(name,steps,&proofs,&goal,e);
             let Some((goal,proofs)) = self.settled_rewrite(expected,&stated,&proofs,d)? else { return Err(error) };
-            let goal = if continuation { self.beta(&goal,false,&[])? } else { goal };
             let rules = proofs.iter().zip(&options).map(|(proof,&(reverse,occ))|
                 RwStep { proof:proof.clone(),reverse,occ }).collect::<Vec<_>>();
             let (ctx,levels) = self.tactic_ctx(&goal,&proofs)?;
             let simp = Simp::in_context(&self.state().env,levels,&ctx);
-            return if continuation { simp.rw_then(&goal,&rules,&proofs[rules.len()]) }
-                else { simp.rw(&goal,&rules) }.map_err(|_| error)
+            return simp.rw(&goal,&rules).map_err(|_| error)
         }
         result.map_err(|e| {
             let mut error = self.tactic_error(name,steps,&proofs,&goal,e);
@@ -808,26 +799,6 @@ impl Elab<'_, '_> {
             error
         })
     }
-    // A local argument can expand to an entire omega derivation. Rewrite
-    // under fresh hypotheses so the producer need not repeatedly infer
-    // those proofs. If matching needs a concrete term, retry the ordinary path
-    // (which also reports errors in the original context).
-    fn rewrite_with_locals(&mut self, goal: &E, options: &[(bool, Option<usize>)],
-        types: &[E], proofs: &[E]) -> Result<E> {
-        let (mut ctx, levels) = self.tactic_ctx(goal, types)?;
-        let mut fuel = k::Fuel::new(GAS);
-        for (i, ty) in types.iter().enumerate() {
-            ctx.push(fuel.shift(ty, i, 0)?);
-        }
-        let goal = fuel.shift(goal, types.len(), 0)?;
-        let steps = options.iter().enumerate().map(|(i, &(reverse, occ))| RwStep {
-            proof: var(options.len() - i), reverse, occ,
-        }).collect::<Vec<_>>();
-        let proof = Simp::in_context(&self.state().env, levels, &ctx)
-            .rw_then(&goal, &steps, &var(0)).map_err(|_| err("abstract rewrite failed"))?;
-        Ok(fuel.replace(&proof, proofs, 0, 0)?)
-    }
-
     fn linarith(&mut self, name: &str, expected: Local, steps: &[Node<Arg>], d: usize) -> Result<E> {
         let mut terms = vec![];
         let mut weights = vec![];

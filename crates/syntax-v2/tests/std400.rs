@@ -1,4 +1,4 @@
-use heather_syntax_v2::{Ast, Binary, Expr, Item, Surface, format_ast, parse_decl, parse_file};
+use heather_syntax_v2::{Ast, Binary, Expr, Item, Surface, format_ast, format_source, parse_decl, parse_file};
 
 #[path = "std400/shape.rs"]
 mod shape;
@@ -58,7 +58,7 @@ fn arithmetic_range_body_stops_at_comparison() {
     let Item::Axiom(_, ty) = ast[ast.roots[0]].kind.item else { panic!() };
     let Expr::Binary(Binary::Eq, left, _) = ast[ty].kind else { panic!() };
     let Expr::Call(_, args) = &ast[left].kind else { panic!() };
-    let Expr::Lambda(_, body) = ast[args[2].kind.value].kind else { panic!() };
+    let Expr::Lambda(_, body) = ast[args[1].kind.value].kind else { panic!() };
     assert!(matches!(ast[body].kind, Expr::Binary(Binary::Add, ..)));
     assert_eq!(ast.syntax.iter().filter(|s| matches!(s, Surface::Range(..))).count(), 2);
 }
@@ -92,10 +92,12 @@ fn control_flow_and_literals() {
 }
 
 #[test]
-fn proof_statements_and_obligations() {
+fn proof_statements_and_goals() {
     round_trip("
-        theorem t: P { induct f(x) { True => { invert e as a, b; a }, False => by solve(fixed := [x]) } }
-        fn f -> T { g(x) decreasing next on decreasing next := smaller; on ?dec1 := p; }
+        theorem t: P { induct x { True => { invert e as a, b; a }, False => by solve(fixed := [x]) } }
+        theorem g: P { f(x, ?up, ?down); ?up := p; ?down: a < b := λ h => { rw(h, -k) in q; rw(q); r }; }
+        theorem h: P { have q: Q := g(?low); ?low := p; match q { A => k(?a), B => l(?b) }; ?a := c; ?b := d; }
+        theorem i: P { apply f(x, up := p); λ h => { apply g; ?low := h; ?up: Q := c; } }
         fn h -> T { within Eventually for i: Nat { require ok: i < n; use(ok) } }
         fn k -> T { within Squash { let ⟨x, y⟩ <- pair; x } }
         instance Bind<|A: Type| Result<A, E>> { bind := λ x f => x.and_then(f) }
@@ -108,7 +110,7 @@ fn malformed_forms_do_not_escape_into_the_next_declaration() {
         "record R { x: T := }", "codata T { K(x:) }", "axiom a: $;",
         "axiom a: ${};", "axiom a: ∑ i < n, ;", "axiom a: x << ;",
         "axiom a: x[];", "axiom a: 'ab';", r"axiom a: '\u{D800}';",
-        "fn f -> T { x on ?n := ; }", "fn f -> T { λ Refl() => x }",
+        "fn f -> T { g(?n); ?n := ; }", "fn f -> T { λ Refl() => x }",
     ] {
         assert!(parse_decl(bad).is_err(), "{bad}");
         let src = format!("{bad}\nrecord Next {{ x: T }}");
@@ -163,5 +165,20 @@ fn typed_ascriptions_before_operators() {
             _ => format!("(x: T){suffix}"),
         };
         assert!(format_ast(&ast).contains(&expected), "{src}");
+    }
+}
+
+/// What the author wrote stays, where there are two ways to write it.
+#[test]
+fn mathematical_notation_is_kept() {
+    for source in [
+        "fn pow as ^<K: Semiring>(x: K, n: ℕ) -> K {\n    match n {\n        0 => 1,\n        m + 2 with (ih) => x * ih,\n        Succ(m) => 1,\n    }\n}\n",
+        "fn Bound as |_| <=<K: OrderedRing>(x, e: K) -> Type {\n    -e <= x ∧ x <= e\n}\n",
+        "axiom p<K: CommRing>(x: K, n: Nat): ∑ i <= n, 2 * x ^ i ≈ ∏ _ < n + 1, (x ⊕ 2);\n",
+        "axiom q<K: OrderedRing>(x, e: K, h: |x - 1| <= e): |x| <= e + 1;\n",
+    ] {
+        round_trip(source);
+        assert_eq!(format_ast(&parse_file(source)), source);
+        assert_eq!(format_source(source).unwrap(), source.replace("->", "→"));
     }
 }

@@ -3,7 +3,7 @@
 use heather_k1::hash::HashMap;
 use heather_syntax_v2::{self as syntax, Item, Span};
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -19,15 +19,147 @@ struct Frame {
     pending: std::vec::IntoIter<(PathBuf, Span)>,
 }
 
-fn module_name(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
+/// The folders where imports start. A project has its own files and the
+/// library. `a::b` is in the library if the project has no `a`.
+#[derive(Clone)]
+pub struct Roots {
+    start: PathBuf,
+    /// The folder with `std`, or what to tell someone who imports from it.
+    library: Result<PathBuf, String>,
+}
+
+impl From<&Path> for Roots {
+    fn from(start: &Path) -> Self { Self { start: start.to_owned(), library: Err(String::new()) } }
+}
+impl From<&PathBuf> for Roots {
+    fn from(start: &PathBuf) -> Self { start.as_path().into() }
+}
+
+impl Roots {
+    pub fn new(start: &Path, library: &Result<PathBuf, String>) -> Result<Self, String> {
+        Self { start: start.to_owned(), library: library.clone() }.canonical()
+    }
+
+    fn canonical(&self) -> Result<Self, String> {
+        let start = canonical(&self.start)?;
+        if !start.is_dir() {
+            return Err(format!("{}: expected a directory", start.display()));
+        }
+        let library = self.library.as_deref().map_err(String::clone).and_then(canonical);
+        Ok(Self { start, library })
+    }
+
+    /// The folder that a file belongs to. One may contain the other.
+    fn of(&self, path: &Path) -> &Path {
+        match &self.library {
+            Ok(library) if path.starts_with(library)
+                && !(path.starts_with(&self.start) && self.start.starts_with(library)) => library,
+            _ => &self.start,
+        }
+    }
+
+    /// Whether this file is part of the library and not of what is checked.
+    pub fn in_library(&self, path: &Path) -> bool { self.of(path) != self.start }
+
+    /// The folder that has the module path `names`, for an import in `from`.
+    fn holding(&self, from: &Path, names: &[&str]) -> &Path {
+        let own = self.of(from);
+        match &self.library {
+            Ok(library) if !has(own, names[0]) && has(library, names[0]) => library,
+            _ => own,
+        }
+    }
+
+    /// The file of a module, if there is one.
+    pub fn locate(&self, module: &[&str]) -> Option<PathBuf> {
+        Some(file(self.holding(&self.start, module), module)).filter(|path| path.is_file())
+    }
+
+    /// Why there is no module of this name, as further lines of a message.
+    pub fn no_module(&self, module: &[&str]) -> String {
+        self.advice(&self.start, module, &file(self.holding(&self.start, module), module))
+    }
+
+    /// What to write instead of an import that names no file.
+    fn advice(&self, from: &Path, names: &[&str], looked: &Path) -> String {
+        let library = self.library.as_deref().ok();
+        let written = |path: &[&str]| path.join("::");
+        let last = names[names.len() - 1];
+        if !matches!(names[0], "self" | "super") {
+            if from.parent().is_some_and(|dir| dir != self.of(from) && file(dir, names).is_file()) {
+                return format!("\nFor the file beside this one, write `import self::{};`", written(names))
+            }
+            if names.len() == 1 && library.is_some_and(|dir| file(&dir.join("std"), names).is_file()) {
+                return format!("\nDid you mean `std::{last}`?")
+            }
+        }
+        let mut found = beside(looked);
+        if names.len() == 1 && let Some(library) = library { found.extend(beside(&file(library, names))) }
+        if let Some(near) = nearest(last, found.iter().map(String::as_str)) {
+            let mut names = names.to_vec();
+            *names.last_mut().unwrap() = near;
+            return format!("\nDid you mean `{}`?", written(&names))
+        }
+        // `import std::num::gcd;`, where `gcd` is in the module `std::num`.
+        if let [module @ .., name] = names && !module.is_empty() && looked.parent().is_some_and(|dir| dir.with_extension("hthr").is_file()) {
+            let module = written(module);
+            return format!("\n`{module}` is a module. To choose a name from it, write `import {module}::{{{name}}};`")
+        }
+        String::new()
+    }
+}
+
+fn file(root: &Path, module: &[&str]) -> PathBuf {
+    let mut path = root.to_owned();
+    path.extend(module);
+    path.set_extension("hthr");
+    path
+}
+
+fn has(root: &Path, name: &str) -> bool { root.join(name).is_dir() || file(root, &[name]).is_file() }
+
+/// The modules and folders in the same place as this file.
+fn beside(path: &Path) -> Vec<String> {
+    let entries = path.parent().and_then(|dir| fs::read_dir(dir).ok()).into_iter().flatten().flatten();
+    entries.filter_map(|entry| {
+        let name = entry.file_name().into_string().ok()?;
+        match name.strip_suffix(".hthr") {
+            Some(module) => Some(module.to_owned()),
+            None => entry.path().is_dir().then_some(name),
+        }
+    }).collect()
+}
+
+/// The word that `written` was probably meant to be.
+pub fn nearest<'a>(written: &str, known: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    // One letter too many, too few or wrong, or two that changed places.
+    let distance = |a: &str, b: &str| {
+        let (a, b): (Vec<_>, Vec<_>) = (a.chars().collect(), b.chars().collect());
+        let mut rows = vec![(0..=b.len()).collect::<Vec<_>>()];
+        for i in 0..a.len() {
+            let mut row = vec![i + 1];
+            for j in 0..b.len() {
+                let mut best = (rows[i][j] + usize::from(a[i] != b[j])).min(row[j] + 1).min(rows[i][j + 1] + 1);
+                if i > 0 && j > 0 && a[i] == b[j - 1] && a[i - 1] == b[j] { best = best.min(rows[i - 1][j - 1] + 1) }
+                row.push(best)
+            }
+            rows.push(row)
+        }
+        rows[a.len()][b.len()]
+    };
+    let near = known.into_iter().map(|word| (distance(written, word), word)).min()?;
+    (near.0 <= (written.chars().count() / 3).clamp(1, 3)).then_some(near.1)
+}
+
+fn module_name(roots: &Roots, path: &Path) -> String {
+    path.strip_prefix(roots.of(path))
         .unwrap_or(path)
         .with_extension("")
         .to_string_lossy()
         .replace(std::path::MAIN_SEPARATOR, "::")
 }
 
-fn frame(root: &Path, path: PathBuf, text: String) -> Result<Frame, String> {
+fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
     if text.len() > u32::MAX as usize {
         return Err(format!(
             "{}: source exceeds 32-bit span limit",
@@ -47,7 +179,8 @@ fn frame(root: &Path, path: PathBuf, text: String) -> Result<Frame, String> {
         };
         let span = ast[id].span;
         let names: Vec<_> = parts.iter().map(|n| ast[n.kind]).collect();
-        let mut target = root.to_owned();
+        let own = roots.of(&path);
+        let mut target = roots.holding(&path, &names).to_owned();
         let mut rest = names.as_slice();
         if matches!(rest.first(), Some(&"self" | &"super")) {
             target = path.parent().unwrap().to_owned();
@@ -55,8 +188,8 @@ fn frame(root: &Path, path: PathBuf, text: String) -> Result<Frame, String> {
                 rest = tail;
             }
             while let ["super", tail @ ..] = rest {
-                if target == root || !target.pop() {
-                    return Err(diagnostic(&label, &text, span, "import escapes root"));
+                if target == own || !target.pop() {
+                    return Err(diagnostic(&label, &text, span, &escapes(own)));
                 }
                 rest = tail;
             }
@@ -76,23 +209,22 @@ fn frame(root: &Path, path: PathBuf, text: String) -> Result<Frame, String> {
                 &label,
                 &text,
                 span,
-                &format!(
-                    "cannot import {} ({}): {reason}{}",
-                    names.join("::"),
-                    target.display(),
-                    if names[0] == "std" {
-                        "\nPass `--root lib` to import Heather's library from a checkout"
-                    } else { "" }
-                ),
+                &format!("cannot import {} ({}): {reason}", names.join("::"), target.display()),
             )
         };
-        let resolved = target.canonicalize().map_err(|e| fail(e.to_string()))?;
-        if !resolved.starts_with(root) {
-            return Err(fail("import escapes root".into()));
+        if names[0] == "std" && !target.is_file() && let Err(missing) = &roots.library && !missing.is_empty() {
+            return Err(diagnostic(&label, &text, span, &format!("cannot import {}: {missing}", names.join("::"))))
+        }
+        let resolved = target.canonicalize().map_err(|e| fail(match e.kind() {
+            io::ErrorKind::NotFound => format!("there is no such file{}", roots.advice(&path, &names, &target)),
+            _ => e.to_string(),
+        }))?;
+        if roots.of(&resolved) != roots.holding(&path, &names) || !resolved.starts_with(roots.of(&resolved)) {
+            return Err(fail(escapes(own)));
         }
         pending.push((resolved, span));
     }
-    let name = module_name(root, &path);
+    let name = module_name(roots, &path);
     Ok(Frame {
         file: Source {
             path,
@@ -103,6 +235,8 @@ fn frame(root: &Path, path: PathBuf, text: String) -> Result<Frame, String> {
         pending: pending.into_iter(),
     })
 }
+
+fn escapes(root: &Path) -> String { format!("import escapes root {}, the folder where imports start", root.display()) }
 
 fn canonical(path: &Path) -> Result<PathBuf, String> {
     path.canonicalize()
@@ -117,19 +251,19 @@ pub fn discover(entry: &Path, root: Option<&Path>, text: String) -> Result<Vec<S
         Some(dir) => canonical(dir)?,
         None => entry.parent().ok_or("expected entry file")?.to_owned(),
     };
-    let mut found = Search::new(root)?;
-    let first = frame(&found.root, entry, text)?;
+    let mut found = Search::new(root.as_path().into())?;
+    let first = frame(&found.roots, entry, text)?;
     found.visit(first)?;
     Ok(found.order)
 }
 
-/// Several entries under one root, as one list. Each file is read once.
-pub fn discover_all(entries: &[&Path], root: &Path) -> Result<Vec<Source>, String> {
-    let mut found = Search::new(canonical(root)?)?;
-    let root = &found.root;
+/// Several entries as one list. Each file is read once.
+pub fn discover_all(entries: &[&Path], roots: impl Into<Roots>) -> Result<Vec<Source>, String> {
+    let mut found = Search::new(roots.into())?;
+    let roots = &found.roots;
     let frames = super::schedule::map(entries, |entry| {
         let text = fs::read_to_string(entry).map_err(|e| format!("{}: {e}", entry.display()))?;
-        frame(root, canonical(entry)?, text)
+        frame(roots, canonical(entry)?, text)
     });
     // The first error is the one that reading them in turn would find.
     let mut first = None;
@@ -151,7 +285,7 @@ pub fn discover_all(entries: &[&Path], root: &Path) -> Result<Vec<Source>, Strin
 }
 
 struct Search {
-    root: PathBuf,
+    roots: Roots,
     /// Entries that nothing has imported so far.
     read: HashMap<PathBuf, Frame>,
     /// The place on the stack, or nothing once the file is in `order`.
@@ -160,11 +294,8 @@ struct Search {
 }
 
 impl Search {
-    fn new(root: PathBuf) -> Result<Self, String> {
-        if !root.is_dir() {
-            return Err(format!("{}: expected a directory", root.display()));
-        }
-        Ok(Self { root, read: HashMap::default(), visited: HashMap::default(), order: Vec::new() })
+    fn new(roots: Roots) -> Result<Self, String> {
+        Ok(Self { roots: roots.canonical()?, read: HashMap::default(), visited: HashMap::default(), order: Vec::new() })
     }
 
     fn visit(&mut self, entry: Frame) -> Result<(), String> {
@@ -177,7 +308,7 @@ impl Search {
                 self.order.push(file);
                 continue;
             };
-            let name = module_name(&self.root, &path);
+            let name = module_name(&self.roots, &path);
             top.file.imports.push(name.clone());
             match self.visited.get(&path) {
                 Some(None) => continue,
@@ -207,7 +338,7 @@ impl Search {
                                     &format!("cannot read {}: {e}", path.display()),
                                 )
                             })?;
-                            frame(&self.root, path.clone(), text)?
+                            frame(&self.roots, path.clone(), text)?
                         }
                     };
                     self.visited.insert(path, Some(stack.len()));

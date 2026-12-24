@@ -205,7 +205,7 @@ impl Ground<'_, '_, '_> {
             self.hopeless.insert(key);
             return Ok(None)
         };
-        let proof = self.copy(proof)?;
+        // No law of `omega` has universes, so this needs no `copy`.
         atoms.extend(facts.iter().map(|f| f.proof));
         self.el.a.instantiate_domain(proof, &atoms).map(Some)
     }

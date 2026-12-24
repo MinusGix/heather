@@ -1,5 +1,7 @@
 //! One table supplies the overview and each command's own page.
 
+use heather_k1_modules::files::nearest;
+
 struct Page {
     name: &'static str,
     summary: &'static str,
@@ -8,16 +10,36 @@ struct Page {
 
 const PAGES: &[Page] = &[
     Page {
+        name: "new",
+        summary: "Start a project in a new folder",
+        text: "heather new <name>
+
+Creates the folder with a heather.toml, a .gitignore and src/main.hthr, which
+has a function and a proof about it. In the folder, `heather check`,
+`heather run` and `heather build` need no options.",
+    },
+    Page {
+        name: "init",
+        summary: "Make this folder a project",
+        text: "heather init
+
+As `heather new`, in a folder that exists. Files that are there stay as they
+are. Without any .hthr file in src, you get the same starter.",
+    },
+    Page {
         name: "check",
         summary: "Check programs and proofs",
-        text: "heather check <file|dir>... [options]
+        text: "heather check [<file|dir>...] [options]
 
-  --root <dir>       Directory that `import a::b;` starts from
-                     (default: the directory of each checked file)
-  --cache <dir>      Keep checked modules here and reuse them
+In a project, checks every file in src, or only the ones you name.
+
   --deny-axioms      Fail if any checked file declares an axiom
-  --wire-out <file>  Also write the checked declarations (one input only)
   --json             Print the summary as JSON
+  --root <dir>       Directory that `import a::b;` starts from (default: src of
+                     the file's project, or the file's own directory)
+  --cache <dir>      Keep checked modules here and reuse them (default: the
+                     project's target/cache)
+  --wire-out <file>  Also write the checked declarations (one input only)
   --timings          Print where the time went, the slowest modules and the
                      longest chain of imports
   --profile <file>   Write every phase, module and declaration with its time,
@@ -25,46 +47,76 @@ const PAGES: &[Page] = &[
   --watch <name>     Also write what was done for this declaration of the one
                      input, in detail. `scripts/perf why` shows it
 
+`import std::…;` reads Heather's library, which `heather --version` shows.
 Directories select .hthr files recursively. `self::` and `super::` import
 relative to the importing file. The first error is printed as
 path:line:column with the source line.
 
-  heather check --root lib --cache target/k1-cache lib/std/num.hthr",
+  heather check
+  heather check src/main.hthr",
+    },
+    Page {
+        name: "watch",
+        summary: "Check again whenever a file changes",
+        text: "heather watch [<file|dir>...] [options]
+
+Takes what `heather check` takes, and waits for changes in the project, or in
+the --root directory. Press Ctrl-C to stop.",
+    },
+    Page {
+        name: "run",
+        summary: "Call a function and print the answer",
+        text: "heather run <module::function> [<argument>...]
+       heather run <file.hthr>::<function> [<argument>...]
+
+Compiles the function with the C compiler and calls it. An argument is a
+number, true or false, or a list of numbers such as 10,20,12.
+
+  heather run main::sum 10,20,12",
     },
     Page {
         name: "build",
         summary: "Compile functions to a C-callable object",
-        text: "heather build <file.hthr> --export <fn>... --obj <out.o> [options]
+        text: "heather build [options]
+       heather build <file.hthr> --export <fn>... --obj <out.o> [options]
+
+In a project, compiles the functions that heather.toml lists to
+target/<name>.o, with a C header beside it:
+
+  [build]
+  exports = [\"main::sum\"]
 
   --export <fn>      Function to export. Repeat for several
   --obj <file>       Object file to write
   --header <file>    Also write a C header
   --emit-c <file>    Also write the generated C
-  --root <dir>       Import root (default: the file's directory)
+  --root <dir>       Import root (default: as for `heather check`)
   --opt <level>      0, 1, 2 (default), 3 or s
   --target <triple>  Passed to a compiler that supports --target=
 
 heather build --owned <kernel> --obj <out.o> [--header <out.h>]
               [--emit-c <out.c>] [--cert <out.cert>]
 
-The second form builds one of the certified kernels shipped with Heather.
+The last form builds one of the certified kernels shipped with Heather.
 --cert also writes <cert>.k1w, which verify-cert requires.",
-    },
-    Page {
-        name: "verify-cert",
-        summary: "Rebuild a certified kernel and compare it",
-        text: "heather verify-cert --cert <cert> --obj <obj> --emit-c <c> [--json] [--oracle]",
     },
     Page {
         name: "fmt",
         summary: "Format source files",
-        text: "heather fmt <file|dir>... [--check|--write] [--quiet]
+        text: "heather fmt [<file|dir>...] [--check|--write] [--quiet]
+
+In a project, formats every file in src if you name none.
 
   --write  Replace files that need formatting
   --check  Exit 1 if any file needs formatting
   --quiet  Print errors only
 
 Without --write or --check, prints the formatted source.",
+    },
+    Page {
+        name: "verify-cert",
+        summary: "Rebuild a certified kernel and compare it",
+        text: "heather verify-cert --cert <cert> --obj <obj> --emit-c <c> [--json] [--oracle]",
     },
     Page {
         name: "wire",
@@ -101,10 +153,19 @@ Stop every process that uses the cache first.",
 pub fn overview() -> String {
     let mut out = String::from("Usage: heather <command> [options]\n\nCommands:\n");
     for page in PAGES {
+        // The rest is for tools, and for looking into Heather itself.
+        if page.name == "verify-cert" { out.push_str("\nFor tools:\n") }
         out.push_str(&format!("  {:<12} {}\n", page.name, page.summary));
     }
-    out.push_str("\nRun `heather <command> --help` for its options.");
+    out.push_str("\nStart with `heather new hello`. Run `heather <command> --help` for its options.");
     out
+}
+
+pub fn unknown(command: &str) -> String {
+    match nearest(command, PAGES.iter().map(|page| page.name)) {
+        Some(near) => format!("unknown command {command}\nDid you mean `heather {near}`?"),
+        None => format!("unknown command {command}\n\n{}", overview()),
+    }
 }
 
 pub fn page(command: &str) -> Option<String> {

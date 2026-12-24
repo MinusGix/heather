@@ -40,5 +40,5 @@ namespace Masks {
     fn anyWithin(bits: Bits(64)) → Sem(Bits(64)) { Sem::pure((<- Sem::anyBits(64)) & bits) }
 
     // `v` with any of `bits` flipped.
-    fn disturb(bits, v: Bits(64)) → Sem(Bits(64)) { if beq(bits, bv(0, 64)) { Sem::pure(v) } else { Sem::pure(v ^ (<- anyWithin(bits))) } }
+    fn disturb(bits, v: Bits(64)) → Sem(Bits(64)) { if beq(bits, bv(0, 64)) { Sem::pure(v) } else { Sem::pure(v ⊕ (<- anyWithin(bits))) } }
 }

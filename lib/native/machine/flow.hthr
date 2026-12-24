@@ -1,0 +1,43 @@
+// Machine code before it has addresses: instructions one after another, and the
+// same few ways to go on that the compiler's own language has. This file knows
+// nothing about the instructions, so it serves any processor.
+// docs/native/compiler-design.md, section 10, explains it.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+
+namespace Native {
+    // `I` is one instruction, and `C` a test to branch on.
+    inductive Flow<I, C> {
+        // Leave to a label, counted from the inside.
+        go(l: Nat),
+        run(i: I, rest: Flow<I, C>),
+        branch(c: C, yes, no: Flow<I, C>),
+        // Do the first part, and go on with the second when it leaves to label 0.
+        block(first, then: Flow<I, C>),
+        // Leaving to label 0 is the next round.
+        repeat(body: Flow<I, C>)
+    }
+
+    // What the instructions of a machine with states `S` do: from which states they
+    // may run, with which state after, and how a test may come out. A call is an
+    // instruction here, so these are relations.
+    struct Machine<I, C, S> {
+        Step: I → S → S → Sort,
+        Test: C → S → Bool → Sort
+    }
+
+    // Started in the state `s`, the code leaves to label `l` in the state `t`.
+    inductive Ends<I, C, S>(m: Machine<I, C, S>): Flow<I, C> → S → Nat → S → Sort {
+        go(l: Nat, s: S): Ends(m, Flow::go(l), s, l, s),
+        run(i: I, rest: Flow<I, C>, s, u, t: S, l: Nat, step: m.Step(i, s, u), then: Ends(m, rest, u, l, t)): Ends(m, Flow::run(i, rest), s, l, t),
+        yes(c: C, a, b: Flow<I, C>, s, t: S, l: Nat, is_: m.Test(c, s, true), then: Ends(m, a, s, l, t)): Ends(m, Flow::branch(c, a, b), s, l, t),
+        no(c: C, a, b: Flow<I, C>, s, t: S, l: Nat, is_: m.Test(c, s, false), then: Ends(m, b, s, l, t)): Ends(m, Flow::branch(c, a, b), s, l, t),
+        // The first part leaves the block, or goes on with the second.
+        past(a, b: Flow<I, C>, s, t: S, l: Nat, first: Ends(m, a, s, Succ(l), t)): Ends(m, Flow::block(a, b), s, l, t),
+        into(a, b: Flow<I, C>, s, u, t: S, l: Nat, first: Ends(m, a, s, 0, u), then: Ends(m, b, u, l, t)): Ends(m, Flow::block(a, b), s, l, t),
+        // The last round, and one with more after it.
+        last(a: Flow<I, C>, s, t: S, l: Nat, round: Ends(m, a, s, Succ(l), t)): Ends(m, Flow::repeat(a), s, l, t),
+        next(a: Flow<I, C>, s, u, t: S, l: Nat, round: Ends(m, a, s, 0, u), rest: Ends(m, Flow::repeat(a), u, l, t)): Ends(m, Flow::repeat(a), s, l, t)
+    }
+}

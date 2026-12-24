@@ -35,7 +35,8 @@ theorem chars_injective(s, t: String): s.chars == t.chars -> s == t {
     }
 }
 theorem cong_chars(s, t: String, p: s == t): s.chars == t.chars {
-    by rw_then(p, Refl(t.chars))
+    rw(p);
+    Refl(t.chars)
 }
 theorem len_nil: string_len(String::mk(Nil<Char>)) == 0 {
     Refl()

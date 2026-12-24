@@ -181,6 +181,7 @@ mod tests {
     use heather_k1::{Decl, Node, wire};
 
     #[test]
+    #[ignore = "needs GCC 14.2.0; goes with the C path"]
     fn reject_tampering_on_disk_for_every_export() {
         let dir = std::env::temp_dir().join(format!("owned-artifacts-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();

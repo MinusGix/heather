@@ -17,7 +17,10 @@ inductive Or<P, Q> {
 
 theorem sym<A>({ x, y: A }, h: x == y): y == x = by rw(h);
 
-theorem trans<A>({ x, y, z: A }, h: x == y, g: y == z): x == z = by rw_then(-g, h);
+theorem trans<A>({ x, y, z: A }, h: x == y, g: y == z): x == z {
+    rw(-g);
+    h
+}
 
 theorem cong_fn<A, B>(f: A → B, { a, b: A }, h: a == b): f(a) == f(b) = by rw(h);
 

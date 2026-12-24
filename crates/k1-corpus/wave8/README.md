@@ -58,9 +58,9 @@ expression-position `simp()`, `omega()` and `calc`. The bounded proofs use
 Run from the workspace root with Bash and Rust installed.
 
 ```sh
-cargo test -p heather-k1-corpus --test wave8
+scripts/test -p heather-k1-corpus --test wave8
 cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
-cargo test --release -p heather-k1-corpus --test wave8 wave8_bench -- --ignored --nocapture
+scripts/test --release -p heather-k1-corpus --test wave8 wave8_bench -- --ignored --nocapture
 ```
 
 The [Wave 9 release comparison](../wave9/README.md#release-measurements)

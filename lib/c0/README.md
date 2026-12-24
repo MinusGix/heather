@@ -236,9 +236,9 @@ cargo build --release --bin heather
 target/release/heather check --root lib/c0 --deny-axioms --cache /tmp/k1-c0-cache --json lib/c0/entry.hthr
 cargo build --bin heather-k1
 python3 crates/syntax-v2/tests/sweep.py
-cargo test -p heather-k1-corpus --test full_c0
+scripts/test -p heather-k1-corpus --test full_c0
 cargo clippy --no-deps --all-targets -p heather-k1-corpus -- -D warnings
-cargo test --release -p heather-k1-corpus --test full_c0 full_c0_bench -- --ignored --exact --nocapture
+scripts/test --release -p heather-k1-corpus --test full_c0 full_c0_bench -- --ignored --exact --nocapture
 ```
 
 The regular test elaborates the project, rejects proof holes and axioms,

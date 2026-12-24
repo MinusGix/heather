@@ -17,7 +17,7 @@ and there a step such as `(a * b) * x ≈ b` is a page of `join`, `respect` and
   `ring(h, g)` uses equations. It needs a `CommRing`.
 - [x] `linarith` proves `<`, `<=` and `≈` for any `OrderedRing`, from what is in scope
   and from `linarith(h, g)`.
-- [ ] A tactic for a plain `Order`, which has no `+` to add facts with.
+- [x] `linarith` finds a chain in a plain `Order`, which has no `+` to add facts with.
 - [ ] `linarith` multiplies pairs of facts, so that `by linarith` alone proves
   `x * y <= a * b` from bounds.
 

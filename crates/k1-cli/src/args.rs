@@ -5,7 +5,7 @@ use std::{fs, path::Path};
 pub struct Args<'a> {
     options: HashMap<&'a str, &'a str>,
     pub exports: Vec<&'a str>,
-    paths: Vec<&'a str>,
+    pub paths: Vec<&'a str>,
 }
 
 impl<'a> Args<'a> {
@@ -39,9 +39,6 @@ impl<'a> Args<'a> {
                 return Err(format!("duplicate option {key}"));
             }
         }
-        if result.paths.is_empty() {
-            return Err("missing input path".into());
-        }
         Ok(result)
     }
     pub fn get(&self, key: &str) -> Option<&'a str> {
@@ -53,10 +50,14 @@ impl<'a> Args<'a> {
     pub fn one(&self) -> Result<&'a str, String> {
         match self.paths.as_slice() {
             [path] => Ok(path),
+            [] => Err("missing input path".into()),
             _ => Err("expected exactly one input path".into()),
         }
     }
     pub fn files(&self) -> Result<Vec<String>, String> {
+        if self.paths.is_empty() {
+            return Err("missing input path".into());
+        }
         let mut files = Vec::new();
         for path in &self.paths {
             if Path::new(path).is_dir() {
@@ -71,6 +72,13 @@ impl<'a> Args<'a> {
         }
         files.sort();
         files.dedup();
+        Ok(files)
+    }
+    /// The .hthr files in a folder, which may have none.
+    pub fn collect(dir: &Path) -> Result<Vec<String>, String> {
+        let mut files = Vec::new();
+        collect(dir, &mut files).map_err(|e| format!("{}: {e}", dir.display()))?;
+        files.sort();
         Ok(files)
     }
 }

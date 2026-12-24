@@ -40,6 +40,7 @@ pub struct Segment {
     pub(super) hidden: HashSet<Symbol>,
     pub(super) scope: Option<HashSet<Symbol>>,
     rows: Vec<Signature>,
+    names: OnceLock<Hash>,
     pub(super) blocks: BTreeMap<usize, Decl>,
     interface: Hash,
     // Packed one-axiom envelopes for direct replay, independent of Signature.ty.
@@ -55,6 +56,34 @@ impl Segment {
         &self.slots[self.slots.len() - self.rows.len() + i]
     }
     pub(super) fn import_count(&self) -> usize { self.slots.len() - self.rows.len() }
+    /// Its own rows that are instances, in order.
+    fn instance_rows(&self) -> BTreeSet<usize> {
+        self.registry_delta.instances.iter().filter_map(|r| (r.decl_id as usize).checked_sub(self.import_count())).collect()
+    }
+    /// The part of an importer's key for the names that it gets from here: the
+    /// rows in `range` without the `dropped` ones. Its instances don't count.
+    /// Those have hashes for each class, so that one more changes only the
+    /// modules that look for it.
+    pub(super) fn offer(&self, range: std::ops::Range<usize>, dropped: &[usize], context: &mut Vec<u8>) {
+        let instances = self.instance_rows();
+        // One hash for all of them, or every importer would read every name
+        // that it can see.
+        context.extend(self.names.get_or_init(|| {
+            let mut all = Vec::new();
+            for i in (0..self.rows.len()).filter(|i| !instances.contains(i)) {
+                let sym = self.local_symbol(i);
+                field(&mut all, sym.module.as_bytes());
+                field(&mut all, sym.name.as_bytes());
+            }
+            digest(&all)
+        }));
+        let mut place = |i: usize| context.extend(((i - instances.range(..i).count()) as u64).to_le_bytes());
+        place(range.start);
+        place(range.end);
+        let dropped: Vec<_> = dropped.iter().filter(|i| !instances.contains(i)).collect();
+        for &&i in &dropped { place(i); }
+        context.extend((dropped.len() as u64).to_le_bytes());
+    }
     /// Everything here that importers see, except for its proofs and for what
     /// its own imports offer.
     pub(super) fn outline(&self) -> Vec<u8> {
@@ -459,22 +488,18 @@ fn rebase(seg: &Segment, imports: &[Symbol], layout: Vec<u8>) -> Result<Compiled
     Ok(Compiled { output, layout, delta, reads: seg.registry_reads.clone(), touched: None, restarts: 0 })
 }
 
-pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: Vec<u8>,
+pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, context: Vec<u8>,
     slots: Vec<Symbol>, (dependencies, imports, targets): (Vec<String>, registry_cache::Imports, BTreeMap<String, Hash>),
     compile: impl FnOnce(&[Symbol], &RegistryView) -> Result<(Compiled, Module)>)
     -> Result<(Segment, Option<Module>)>
 {
     let reading = trace::phase("read cache");
-    context.extend(((slots.len() - imports.instances.len()) as u64).to_le_bytes());
-    for (i, sym) in slots.iter().enumerate() {
-        if imports.instances.contains_key(&(i as u32)) { continue }
-        field(&mut context, sym.module.as_bytes());
-        field(&mut context, sym.name.as_bytes());
-    }
-    // Local names are already bound by the token hash. Instance names
-    // participate through per-class hashes instead of the public context.
-    let mut input = Sha256::new();
-    input.update(&context);
+    // Local names are already bound by the token hash. The interface starts
+    // with the same context.
+    let mut visible = Sha256::new();
+    visible.update(&context);
+    drop(context);
+    let mut input = visible.clone();
     input.update(&unit.tokens);
     let key = input.finish();
     let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
@@ -497,8 +522,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
         let layout = data.to_vec();
         let (schema, slots) = expand(unit, data, name, &original)?;
         if db.len() != schema.len() + 1 { return Err(invalid("row count")) }
-        let mut exported = Sha256::new();
-        exported.update(&context);
+        let mut exported = visible.clone();
         if let Some((forwarded, _)) = &imports.flat { exported.update(forwarded); }
         exported.update(&imports.stamp(&registry_reads));
         let instance_ids: BTreeSet<_> = delta.instances.iter().map(|r| r.decl_id as usize).collect();
@@ -576,7 +600,7 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
         }
         let phase = slots[..slots.len() - rows.len()].iter().map(|s| phase_of(&s.name)).max().unwrap_or(0);
         Ok((Segment { name: name.into(), private: unit.private.clone(), hydrated: 0, restarts: 0, source: unit.source.into(), path: path.clone(), registry_hash, file: Mutex::new(file), dependencies: dependencies.clone(),
-            imports: unit.imports.clone(), hidden: HashSet::default(), scope: None, slots, phase, rows, blocks, interface: exported.finish(), signatures,
+            imports: unit.imports.clone(), hidden: HashSet::default(), scope: None, slots, phase, rows, names: OnceLock::new(), blocks, interface: exported.finish(), signatures,
             bodies, registry_delta: delta, registry_reads, registry_view: RegistryView::default() }, layout))
     };
     let kept = if trace::rechecks(name) { Err(invalid("watched")) } else { File::open(&path).and_then(open) };
@@ -633,6 +657,53 @@ pub(super) fn materialize(dir: &Path, name: &str, unit: &Unit<'_>, mut context: 
 pub struct Linked {
     pub decls: Vec<Decl>,
     pub symbols: Vec<Symbol>,
+}
+
+impl Linked {
+    /// Put a placeholder where these constants need nothing, in types, bodies
+    /// or proofs. The numbering stays. A kernel then goes over a fraction of
+    /// a library, and still over every proof that the constants rest on.
+    pub fn keep(&mut self, roots: impl IntoIterator<Item = u32>) -> Result<()> {
+        let mut starts = Vec::with_capacity(self.decls.len());
+        let mut next = 0;
+        for decl in &self.decls {
+            starts.push(next);
+            next += nominal::layout(decl).map_or(1, |(_, width)| width as u32);
+        }
+        let mut pending: Vec<_> = roots.into_iter().collect();
+        let mut kept = vec![false; self.decls.len()];
+        let mut terms: Vec<Expr> = Vec::new();
+        let mut seen = HashSet::default();
+        while let Some(id) = pending.pop() {
+            let i = starts.partition_point(|&start| start <= id).checked_sub(1).ok_or_else(|| invalid(id))?;
+            if std::mem::replace(&mut kept[i], true) { continue }
+            let decl = &self.decls[i];
+            match decl {
+                Decl::Def { ty, body, .. } => terms.extend([ty.clone(), body.clone()]),
+                Decl::Axiom { ty, .. } => terms.push(ty.clone()),
+                block => { nominal::map(block, |term| { terms.push(term.clone()); Ok(term.clone()) })?; }
+            }
+            // A measured function is followed by two theorems that say what it
+            // computes. Code generation looks for them there.
+            if matches!(decl, Decl::Def { reducible: true, .. }) {
+                pending.extend((starts[i] + 1..=starts[i] + 2).filter(|&id| id < next
+                    && self.symbols[id as usize].name.starts_with(&self.symbols[starts[i] as usize].name)))
+            }
+            while let Some(term) = terms.pop() {
+                if !seen.insert(term.clone()) { continue }
+                if let Node::Const(id, _) = &*term { pending.push(*id) }
+                term.map(&mut terms, |terms, part, _| { terms.push(part.clone()); Ok(part.clone()) },
+                    |_, level| Ok(level.clone())).map_err(invalid)?;
+            }
+        }
+        let decls = std::mem::take(&mut self.decls);
+        for (decl, kept) in decls.into_iter().zip(kept) {
+            if kept { self.decls.push(decl); continue }
+            let width = nominal::layout(&decl).map_or(1, |(_, width)| width);
+            self.decls.extend((0..width).map(|_| Decl::Axiom { univ_params: 0, ty: Node::Nat.expr() }))
+        }
+        Ok(())
+    }
 }
 
 struct ReplayRow<'a> {

@@ -170,6 +170,8 @@ namespace HasIntegral<K: OrderedField>({ f: K → K }, { a, b, u: K }) {
     }
 }
 
+register rw HasIntegral::congr;
+
 // The integral over `[a, b]` is the one over `[a, z]` plus the one over
 // `[z, b]`, but the cuts of the three don't fit together. What does is a `g`
 // that gains about as much as the integral on every part of `[a, b]`.

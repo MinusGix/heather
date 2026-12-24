@@ -193,7 +193,8 @@ fn indexed_rules() {
         theorem nested(b: Bool,n: Nat): Succ(pick(b,n)) == Succ(n) = by grind;
         fn choose(b: Bool,x,y: Nat) -> Nat { if b { x } else { y } }
         theorem choice(b: Bool,x,y: Nat,h: x == y): choose(b,x,y) == y {
-            by rw_then(h, pick_same(b,y))
+            rw(h);
+            pick_same(b,y)
         }
         theorem implied(b: Bool,x,y: Nat,h: x == y): choose(b,x,y) == y = by grind;
         theorem explicit(b: Bool,n: Nat): pick(b,pick(b,n)) == n = by grind(pick_same,choice);

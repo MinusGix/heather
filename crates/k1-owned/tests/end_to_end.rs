@@ -4,6 +4,7 @@ use heather_k1_owned::{ALL, Kernel::*};
 use std::{fs, process::Command};
 
 #[test]
+#[ignore = "needs GCC 14.2.0; goes with the C path"]
 fn checked_statements_and_negative_replay() {
     for k in ALL {
         let (_, cert) = k.compile().unwrap();
@@ -25,6 +26,7 @@ fn checked_statements_and_negative_replay() {
 }
 
 #[test]
+#[ignore = "needs GCC 14.2.0; goes with the C path"]
 fn new_exports_link_and_preserve_guards() {
     let dir = std::env::temp_dir().join(format!("hy-caller-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();

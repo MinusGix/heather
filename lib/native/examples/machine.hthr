@@ -1,0 +1,38 @@
+// Functions as machine code, and what is proved of the bytes.
+import std::word;
+import std::num;
+import native::native;
+import native::program;
+import native::examples::buffers;
+import native::examples::buffers::{ sum };
+import native::examples::division;
+import native::machine::routine;
+import native::machine::compiled;
+
+namespace Native {
+    // The compiler's tests passed for these.
+    theorem sum_compiles: (compile_native(sum_native)).ok = true { Refl() }
+
+    theorem memchr_compiles: (compile_native(memchr_native)).ok = true { Refl() }
+
+    theorem memcmp_compiles: (compile_native(memcmp_native)).ok = true { Refl() }
+
+    theorem memcpy_compiles: (compile_native(memcpy_native)).ok = true { Refl() }
+
+    // Narrow words, and several divisions. `lower_bound` and `divided_often` compile as
+    // well, but take more steps than the kernel allows for one theorem.
+    theorem quotient_8_compiles: (compile_native(quotient_8_native)).ok = true { Refl() }
+
+    theorem remainder_16_compiles: (compile_native(remainder_16_native)).ok = true { Refl() }
+
+    theorem divided_mix_compiles: (compile_native(divided_mix_native)).ok = true { Refl() }
+
+    // A program with one routine.
+    fn sum_only → Program() { Program::with_native(Program::empty(), sum_native) }
+
+    theorem sum_returns: Runs(sum_native, sum_only) { runs(sum_native, sum_only, link(sum_native, sum_only, Refl(), ())) }
+}
+
+// The bytes for `sum`, called with a pointer in `rdi` and a length in `rsi`, come back
+// with the sum in `rax`.
+theorem sum_right(xs: List<u8>, small: len(xs) < pow(2, 64)): Native::Answers(Native::system_v(sum_native.routine.ways), sum_native.routine.params, sum_native.routine.ways, Native::compile_native(sum_native), (xs, ()), Inl((sum(xs), ()))) { Native::native_answers(sum_native, Native::sum_compiles, Native::sum_only, Refl(), (xs, ()), Inl((sum(xs), ())), Native::sum_returns(xs, (small, ()))) }

@@ -220,7 +220,14 @@ impl Elab<'_, '_> {
         Ok((x, t))
     }
 
-    pub(super) fn call(
+    pub(super) fn call(&mut self, h: Index, args: &[s::Node<s::Arg>], call: bool, d: usize) -> Result<(E, E)> {
+        let outer = self.proving;
+        let result = self.call_with(h, args, call, d);
+        self.proving = outer;
+        result
+    }
+
+    fn call_with(
         &mut self,
         h: Index,
         args: &[s::Node<s::Arg>],
@@ -293,13 +300,13 @@ impl Elab<'_, '_> {
                         let family = self.module.families.get(&id).ok_or("unknown receiver")?;
                         if family.projections.iter().any(|s| s == field) {
                             ensure(!decorated, "expected global")?;
-                            return self.field_call((v, ty), field, args, types, d);
+                            return self.field_call((v, ty), field, args, types, whole, d);
                         }
                         if !family.parents.is_empty()
                             && let Some((parent, ty)) = self.a.inherited(self.module, v, ty,
                                 |_, f| f.projections.iter().any(|s| s == field))? {
                             ensure(!decorated, "expected global")?;
-                            return self.field_call((parent, ty), field, args, types, d);
+                            return self.field_call((parent, ty), field, args, types, whole, d);
                         }
                         family.owner.as_str()
                     }
@@ -376,7 +383,7 @@ impl Elab<'_, '_> {
                     && !self.children.is_empty()
                 {
                     ensure(!decorated, "recursive calls inherit universes")?;
-                    return self.recursive_call(header, args, types, d);
+                    return self.recursive_call(h, header, args, types, d);
                 } else if let Some(mut id) = self.module.call_head(&name, types.len(), args.len()).or_else(|| self.owned_constructor(p)) {
                     let literal = named && self.ast.tokens.get(self.ast.tokens.partition_point(|t| t.span.start < end))
                         .is_some_and(|t| t.kind == s::Kind::LBrace);
@@ -442,6 +449,7 @@ impl Elab<'_, '_> {
             return self.positional(x, t, args, types, d);
         }
         let id = global.unwrap();
+        self.proving = self.proves(id);
         let modes = self.module.modes.get(&id).map_or(&[][..], Vec::as_slice);
         let defaults =
             if call && !self.module.defaults.is_empty() { self.module.defaults.get(&id) } else { None };
@@ -481,10 +489,11 @@ impl Elab<'_, '_> {
                 }
             }
             let mut left_out = self.left_out((id, t), args, d)?;
+            let mut left = Telescope::new(t);
             for param in modes {
                 let mut mode = param.mode;
                 if left_out > 0 && mode == Mode::Explicit { (mode, left_out) = (Mode::Implicit, left_out - 1) }
-                let (a, b) = self.a.function(self.module, t, d)?;
+                let (a, b) = self.a.next_argument(self.module, &mut left, d)?;
                 let arg = match mode {
                     Mode::Implicit => {
                         let x = self.implicit(a)?;
@@ -493,21 +502,22 @@ impl Elab<'_, '_> {
                     }
                     Mode::Inst => self.defer(a)?,
                     _ => {
-                        let Some(arg) = inputs.next() else { return Ok((x, t)) };
+                        let Some(arg) = inputs.next() else { return Ok((x, self.a.whole(&mut left)?)) };
                         match failed.take() {
                             Some(e) => self.postpone(arg.kind.value, a, e)?,
-                            None if aim.is_some() => self.leave(arg.kind.value, (a, b), d)?,
-                            None => self.argument(arg.kind.value, (a, b), d)?,
+                            None if aim.is_some() => self.leave(arg.kind.value, (a, left.after(b)), d)?,
+                            None => self.argument(arg.kind.value, (a, left.after(b)), d)?,
                         }
                     }
                 };
                 x = self.a.put(App(x, arg))?;
-                t = self.a.supply(self.module, b, arg)?;
+                self.a.give(self.module, &mut left, b, arg)?;
             }
+            t = self.a.whole(&mut left)?;
             if inputs.len() == 0 { self.aim_at(t, aim)?; }
             return self.positional(x, t, inputs.as_slice(), &[], d);
         }
-        let (x, t) = self.arrange((x, t), receiver, (types, args), defaults.map(Vec::as_slice), aim.is_some(), d)?;
+        let (x, t) = self.arrange((x, t), receiver, (types, args), defaults.map(Vec::as_slice), aim.is_some(), h, d)?;
         self.aim_at(t, aim)?;
         Ok((x, t))
     }
@@ -560,6 +570,7 @@ impl Elab<'_, '_> {
 
     fn recursive_call(
         &mut self,
+        at: Index,
         header: &s::Header,
         args: &[s::Node<s::Arg>],
         types: &[s::Node<s::Arg>],
@@ -576,9 +587,14 @@ impl Elab<'_, '_> {
             let value = if let Some(arg) = input {
                 self.check(arg, dom, d)?
             } else if matches!(param.kind.mode, Mode::Explicit | Mode::Mut) {
-                let &(_, default) = self.recursive_defaults.iter().find(|(j, _)| *j == i)
-                    .ok_or("missing recursive argument")?;
-                self.a.apply(default, &values)?
+                match self.recursive_defaults.iter().find(|(j, _)| *j == i).ok_or("missing recursive argument")?.1.clone() {
+                    defaults::Given::Value(default) => self.a.apply(default, &values)?,
+                    defaults::Given::Tactic(name) => {
+                        let hole = self.implicit(dom)?;
+                        self.leave_open(at, dom, hole, self.proving, Some(name));
+                        hole
+                    }
+                }
             } else {
                 let offset = (self.ctx.len() - i) as u32;
                 let ty = self.a.shift(self.ctx[i].1, offset)?;
@@ -660,11 +676,12 @@ impl Elab<'_, '_> {
 
     fn arrange(
         &mut self,
-        (mut x, mut t): (E, E),
+        (mut x, t): (E, E),
         mut receiver: Option<(E, E)>,
         (types, args): (&[s::Node<s::Arg>], &[s::Node<s::Arg>]),
         defaults: Option<&[defaults::DefaultArg]>,
         late: bool,
+        at: Index,
         d: usize,
     ) -> Result<(E, E)> {
         let Global(id, ls) = self.a.get(x) else { unreachable!() };
@@ -698,10 +715,12 @@ impl Elab<'_, '_> {
             }
         }
         let mut prefix = vec![];
+        let mut left = Telescope::new(t);
         let mut args = args.iter().filter(|a| a.kind.name.is_none()).peekable();
         for i in 0.. {
             let mode = modes.get(i).map_or(Mode::Explicit, |p| p.mode);
             let value = defaults.and_then(|ps| ps.get(i)).and_then(|p| p.value);
+            let tactic = defaults.and_then(|ps| ps.get(i)).and_then(|p| p.tactic.as_deref());
             let input = if let Some(a) = types.get(i) {
                 Some(a.kind.value)
             } else if let Some(j) = supplied.iter().position(|&(pos, _)| pos == i) {
@@ -718,12 +737,14 @@ impl Elab<'_, '_> {
                 && receiver.is_none()
                 && args.peek().is_none()
                 && value.is_none()
+                && tactic.is_none()
+                && supplied.is_empty()
             {
                 break;
             }
-            let (a, b) = self.a.function(self.module, t, d)?;
+            let (a, b) = self.a.next_argument(self.module, &mut left, d)?;
             let arg = if let Some(input) = input {
-                if late { self.leave(input, (a, b), d)? } else { self.argument(input, (a, b), d)? }
+                if late { self.leave(input, (a, left.after(b)), d)? } else { self.argument(input, (a, left.after(b)), d)? }
             } else if mode == Mode::Inst {
                 self.defer(a)?
             } else if mode == Mode::Implicit {
@@ -732,7 +753,12 @@ impl Elab<'_, '_> {
                 self.equate(ty, a)?;
                 v
             } else if let Some(arg) = args.next() {
-                if late { self.leave(arg.kind.value, (a, b), d)? } else { self.argument(arg.kind.value, (a, b), d)? }
+                if late { self.leave(arg.kind.value, (a, left.after(b)), d)? } else { self.argument(arg.kind.value, (a, left.after(b)), d)? }
+            } else if let Some(tactic) = tactic {
+                self.proved_later(at, (a, left.after(b)), tactic.into())?
+            } else if value.is_none() {
+                // A later one is given by its name.
+                self.proof_from_scope(at, (a, left.after(b)), modes.get(i).and_then(Parameter::label))?
             } else {
                 let default = self.a.import(self.module, value.ok_or("missing argument")?, ls, d)?;
                 self.a.apply(default, &prefix)?
@@ -741,10 +767,10 @@ impl Elab<'_, '_> {
                 prefix.push(arg)
             }
             x = self.a.put(App(x, arg))?;
-            t = self.a.supply(self.module, b, arg)?;
+            self.a.give(self.module, &mut left, b, arg)?;
         }
         ensure(supplied.is_empty(), "unreachable named argument")?;
-        Ok((x, t))
+        Ok((x, self.a.whole(&mut left)?))
     }
 
     // A saturated positional constructor can take its uniform prefix
@@ -802,44 +828,63 @@ impl Elab<'_, '_> {
         Ok(x)
     }
 
-    /// `x.field(args)`, where the field can have arguments in braces.
-    fn field_call(&mut self, (x, ty): (E, E), field: &str, args: &[s::Node<s::Arg>], types: &[s::Node<s::Arg>], d: usize) -> Result<(E, E)> {
+    /// `x.field(args)`, where the field can have arguments in braces, and names
+    /// for some of them.
+    fn field_call(&mut self, (x, ty): (E, E), field: &str, args: &[s::Node<s::Arg>], types: &[s::Node<s::Arg>], at: Index, d: usize) -> Result<(E, E)> {
         let (mut f, mut t) = self.project(x, ty, field)?;
         let Global(id, _) = self.a.head_of(ty) else { unreachable!() };
         let family = &self.module.families[&id];
-        let hidden = family.hidden.iter().find(|h| family.projections[h.0] == field);
-        let Some((_, hidden)) = hidden.filter(|_| !args.is_empty()) else { return self.positional(f, t, args, types, d) };
+        let hidden = family.hidden.iter().find(|h| family.projections[h.0] == field).map_or(&[][..], |h| &h.1);
+        let mut named: Vec<_> = args.iter().filter(|a| a.kind.name.is_some()).collect();
+        if args.is_empty() || hidden.is_empty() && named.is_empty() { return self.positional(f, t, args, types, d) }
         ensure(types.is_empty(), "unexpected type arguments")?;
-        let mut args = args.iter();
-        for &hidden in hidden {
+        let called = family.called.iter().find(|h| family.projections[h.0] == field).map_or(&[][..], |h| &h.1);
+        for a in &named {
+            if !called.iter().any(|c| c == self.ast[a.kind.name.unwrap().kind]) { return Err("unknown named argument".into()) }
+        }
+        let mut args = args.iter().filter(|a| a.kind.name.is_none());
+        for i in 0.. {
+            if i >= hidden.len() && named.is_empty() { break }
             let head = self.a.whnf(self.module, t, d)?;
             let Pi(a, b) = self.a.get(head) else { return Err("expected function".into()) };
-            let v = if hidden { self.implicit(a)? } else {
-                let Some(arg) = args.next() else { return Ok((f, t)) };
-                ensure(arg.kind.name.is_none(), "unexpected named argument")?;
-                self.argument(arg.kind.value, (a, b), d)?
-            };
+            let own = named.iter().position(|a| called.get(i).is_some_and(|c| c == self.ast[a.kind.name.unwrap().kind]));
+            let v = if let Some(j) = own { self.argument(named.remove(j).kind.value, (a, b.into()), d)? }
+                else if hidden.get(i) == Some(&true) { self.implicit(a)? }
+                else if let Some(arg) = args.next() { self.argument(arg.kind.value, (a, b.into()), d)? }
+                else if named.is_empty() { return Ok((f, t)) }
+                else { self.proof_from_scope(at, (a, b.into()), called.get(i).map(String::as_str))? };
             f = self.a.put(App(f, v))?;
             t = self.a.sub(b, v)?;
         }
-        self.positional(f, t, args.as_slice(), &[], d)
+        let rest: Vec<_> = args.cloned().collect();
+        self.positional(f, t, &rest, &[], d)
+    }
+
+    /// An argument that a call leaves out, although it gives a later one.
+    fn proof_from_scope(&mut self, at: Index, (a, rest): (E, Rest<'_>), name: Option<&str>) -> Result<E> {
+        let hole = self.implicit(a)?;
+        let proof = self.proving && !self.gives_data(rest);
+        self.leave_open(at, a, hole, proof, None);
+        if let Some(left) = self.unfilled.last_mut().filter(|l| l.hole == hole) { left.name = name.filter(|n| !n.is_empty()).map(str::to_owned); }
+        Ok(hole)
     }
 
     pub(super) fn positional(
         &mut self,
         mut x: E,
-        mut t: E,
+        t: E,
         args: &[s::Node<s::Arg>],
         types: &[s::Node<s::Arg>],
         d: usize,
     ) -> Result<(E, E)> {
+        let mut left = Telescope::new(t);
         for arg in types.iter().chain(args) {
             ensure(arg.kind.name.is_none(), "unexpected named argument")?;
-            let (a, b) = self.a.function(self.module, t, d)?;
-            let v = self.argument(arg.kind.value, (a, b), d)?;
+            let (a, b) = self.a.next_argument(self.module, &mut left, d)?;
+            let v = self.argument(arg.kind.value, (a, left.after(b)), d)?;
             x = self.a.put(App(x, v))?;
-            t = self.a.supply(self.module, b, v)?;
+            self.a.give(self.module, &mut left, b, v)?;
         }
-        Ok((x, t))
+        Ok((x, self.a.whole(&mut left)?))
     }
 }

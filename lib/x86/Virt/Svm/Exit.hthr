@@ -120,7 +120,7 @@ namespace SvmGuest {
     // Unusually CS keeps more of its attributes or has any A, AVL and G, and the interrupt mask of
     // encrypted guests is set.
     fn openBits(x: Vmcb::Slot) → Sem(Vmcb::Slot) {
-        let code = (Vmcb::pack(Virt::rights((<- Sem::regs).cs)) ^ x.value) | Masks::bitsAt([0, 8, 11]);
+        let code = (Vmcb::pack(Virt::rights((<- Sem::regs).cs)) ⊕ x.value) | Masks::bitsAt([0, 8, 11]);
         let bits: Option<Bits(64)> = List::lookup(x.offset, [(Vmcb::attrib(Save::cs), code), (Vmcb::interruptShadow, bv(2, 64))]);
         Sem::pure(x with { value = (<- Option::getD(Option::map(Vmcb::usual(x.value), bits), Sem::pure(x.value))) })
     }
@@ -185,7 +185,7 @@ namespace SvmGuest {
     // keep an older copy.
     fn cache(g: SvmGuest, code: Nat, idle: Bool, slots: List<Vmcb::Slot>) → Sem(Unit) {
         let saved = Vmcb::fill(g.vmcb, slots);
-        let copy <- if bne(code, SvmExit::shutdown) { Sem::pure(saved) } else { Sem::pure(saved ^ ((<- Sem::anyBits(16384)) << (8 * Save::start))) };
+        let copy <- if bne(code, SvmExit::shutdown) { Sem::pure(saved) } else { Sem::pure(saved ⊕ ((<- Sem::anyBits(16384)) << (8 * Save::start))) };
         let stale <- Sem::showsIf(Choice::refusedVmrunKeepsCopy, idle);
         let other: Pair<PAddr, Vmcb> → Bool = |x| bne(x.fst, g.address) || bne(Vmcb::guestAsid(x.snd), Vmcb::guestAsid(copy));
         Sem::when(! stale, Virt::setVirt(|s| s with { vmcbCache = Cons((g.address, copy), List::filter(other, s.vmcbCache)) }))

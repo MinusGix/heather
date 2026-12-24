@@ -39,7 +39,10 @@ inst fn Setoid::equivalence<K: Setoid> → Equivalence<K>(K.same) {
     Equivalence { rel_refl: K.refl, rel_sym: λ x y h => K.symm(h), rel_trans: λ x y z h g => K.trans(h, g) }
 }
 
-theorem Setoid::same_of_eq<K: Setoid>({ x, y: K }, h: x = y): x ≈ y { by rw_then(h, K.refl(y)) }
+theorem Setoid::same_of_eq<K: Setoid>({ x, y: K }, h: x = y): x ≈ y {
+    rw(h);
+    K.refl(y)
+}
 
 // The laws of `+` alone, for a type that has an equality.
 class AddCommMonoid<A: Setoid> extends Zero<A>, Add<A> {
@@ -48,6 +51,8 @@ class AddCommMonoid<A: Setoid> extends Zero<A>, Add<A> {
     add_comm: ∀ x, y: A, x + y ≈ y + x,
     zero_add: ∀ x: A, 0 + x ≈ x,
 }
+
+register rw AddCommMonoid::add_congr;
 
 namespace AddCommMonoid<K: AddCommMonoid> {
     theorem add_zero(x: K): x + 0 ≈ x { K.trans(K.add_comm(x, 0), K.zero_add(x)) }
@@ -77,40 +82,56 @@ class MulMonoid<A: Setoid> extends One<A>, Mul<A> {
     mul_one: ∀ x: A, x * 1 ≈ x,
 }
 
+register rw MulMonoid::mul_congr;
+
 // How `*` goes over `+`, from both sides.
 class Distrib<A: Setoid + Add + Mul> {
     add_mul: ∀ x, y, z: A, (x + y) * z ≈ x * z + y * z,
     mul_add: ∀ x, y, z: A, x * (y + z) ≈ x * y + x * z,
 }
 
+// A numeral from `2` up is `of_nat` of it. It is a field so that a type can say how
+// it makes a number, as `Rat` does without adding up ones.
 class Semiring<A> extends Setoid<A>, AddCommMonoid<A>, MulMonoid<A>, Distrib<A> {
+    of_nat as 2: Nat → A,
+    of_nat_zero: of_nat(0) ≈ 0,
+    of_nat_succ: ∀ n: Nat, of_nat(Succ(n)) ≈ of_nat(n) + 1,
     zero_mul: ∀ x: A, 0 * x ≈ 0,
     mul_zero: ∀ x: A, x * 0 ≈ 0,
 }
 
 namespace Semiring<K: Semiring> {
-    // The number `1 + … + 1`, the power `x * … * x`, and `f(0) + … + f(n - 1)`.
-    fn of_nat(n: Nat) → K {
-        match n {
-            0 => 0,
-            Succ(m) => of_nat(m) + 1
-        }
-    }
-
-    fn pow(x: K, n: Nat) → K {
+    // The power `x * … * x`, and `f(0) + … + f(n - 1)`.
+    fn pow as ^(x: K, n: Nat) → K {
         match n {
             0 => 1,
-            Succ(m) => pow(x, m) * x
+            m + 1 => pow(x, m) * x
         }
     }
 
-    fn sum(n: Nat, f: Nat → K) → K {
+    fn prod as ∏(n: Nat, f: Nat → K) → K {
+        match n {
+            0 => 1,
+            m + 1 => prod(m, f) * f(m)
+        }
+    }
+
+    fn sum as ∑(n: Nat, f: Nat → K) → K {
         match n {
             0 => 0,
-            Succ(m) => sum(m, f) + f(m)
+            m + 1 => sum(m, f) + f(m)
+        }
+    }
+
+    theorem pow_congr({ x, y: K }, h: x ≈ y, n: Nat): x ^ n ≈ y ^ n {
+        match n {
+            0 => K.refl(1),
+            _ + 1 with (ih) => K.mul_congr(ih, h)
         }
     }
 }
+
+register rw Semiring::pow_congr;
 
 class Ring<A> extends Semiring<A>, Neg<A> {
     add_neg: ∀ x: A, x + -x ≈ 0,
@@ -170,3 +191,5 @@ namespace Ring<K: Ring> {
         })
     }
 }
+
+register rw Ring::neg_congr;

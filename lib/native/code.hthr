@@ -111,7 +111,7 @@ namespace Native {
             set(outs, ts, o, xs, _) with (rest) => |e, r| Pair<Fine(o)(read(takes(o), e)(xs)), rest(push(e, compute(o)(read(takes(o), e)(xs))), r)>,
             branch(outs, ts, c, _, _) with (yes, no) => |e, r| Taken(look(e, c), yes(e, r), no(e, r)),
             block(outs, ts, us, _, _) with (first, then) => |e, r| Exists<Or::<Vals(us), Left(outs)>>(|x| Pair<first(e, x), After(x, |v| then(push_vals(us)(ts, e, v), r), r)>),
-            repeat(outs, ts, us, start, _) with (body) => |e, r| Rounds::<Vals(us), Left(outs)>(|s, x| body(push_vals(us)(ts, e, s), x), read(us, e)(start), r),
+            repeat(outs, ts, us, begin_, _) with (body) => |e, r| Rounds::<Vals(us), Left(outs)>(|s, x| body(push_vals(us)(ts, e, s), x), read(us, e)(begin_), r),
             call(outs, ts, f, xs, ls) => |e, r| Exists<Left(f.ways)>(|x| Pair<D(f, read(f.params, e)(xs), x), route(outs, f.ways)(ls, x) == r>)
         }
     }
@@ -166,7 +166,7 @@ namespace Native {
                 let here = first(e, h.witness, g.witness, h.proof.fst, g.proof.fst);
                 after_agree(|v, r| Goes(D, outs, Table::push_all(us)(ts), b)(push_vals(us)(ts, e, v), r), |v| then(push_vals(us)(ts, e, v)), g.witness, r, q)(along(|x| After(x, |v| Goes(D, outs, Table::push_all(us)(ts), b)(push_vals(us)(ts, e, v), r), r), here, h.proof.snd), g.proof.snd)
             },
-            repeat(outs, ts, us, start, b) with (body) => |e, r, q, h, g| rounds_agree<Vals(us), Left(outs)>(|s, x| Goes(D, Cons(us, outs), Table::push_all(us)(ts), b)(push_vals(us)(ts, e, s), x), |s| body(push_vals(us)(ts, e, s)), read(us, e)(start), r, h, q, g),
+            repeat(outs, ts, us, begin_, b) with (body) => |e, r, q, h, g| rounds_agree<Vals(us), Left(outs)>(|s, x| Goes(D, Cons(us, outs), Table::push_all(us)(ts), b)(push_vals(us)(ts, e, s), x), |s| body(push_vals(us)(ts, e, s)), read(us, e)(begin_), r, h, q, g),
             call(outs, ts, f, xs, ls) => |e, r, q, h, g| chain(flip(h.proof.snd), chain(mapped(route(outs, f.ways)(ls), one(f, _, h.witness, g.witness, h.proof.fst, g.proof.fst)), g.proof.snd))
         }
     }

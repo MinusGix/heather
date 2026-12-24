@@ -29,7 +29,7 @@ namespace Operator {
         neg: A → A
     }
 
-    // `x & y`, `x | y` and `x ^ y`.
+    // `x & y`, `x | y` and `x ⊕ y`.
     class Bits<A: Sort> {
         both: A → A → A,
         either: A → A → A,
@@ -48,10 +48,11 @@ namespace Operator {
         le: A → A → Sort,
     }
 
-    // A number written where an `A` is expected. It has to be below `limit`.
+    // Numbers of a type that isn't a ring, or that has a largest one. A number that is
+    // written where an `A` is expected has to be below `limit`.
     class Literal<A: Sort> {
         limit: Option<Nat>,
-        literal: Nat → A,
+        literal as 2: Nat → A,
     }
 
     // A type whose values count something, such as an index.
