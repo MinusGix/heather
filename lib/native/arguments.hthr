@@ -100,7 +100,7 @@ namespace Arguments {
     // It stops at a zero or behind the last byte.
     fn Stops(t: Text, i: u64) → Sort { Before(t, i) ∧ marked(drop(t, i.toNat())) = b"" }
 
-    theorem byte_is(t: Text, i: u64, inside: i.toNat() < len(t)): byte(t, i) = BitVec::resize(at(t, i.toNat(), inside), 64) {
+    theorem byte_is(t: Text, i: u64, inside: i.toNat() < len(t)): byte(t, i) = wide(t, i.toNat(), inside) {
         rw(byte);
         if here: i.toNat() < len(t) {
             map_eq(λ(b: u8) => (BitVec::resize(b, 64): u64), _, _, at_of_nth(t, i.toNat(), _, at(t, i.toNat(), inside), (read_index(t, i.toNat(), inside)).found))
