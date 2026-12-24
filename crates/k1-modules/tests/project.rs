@@ -765,9 +765,9 @@ fn registry_sidecar_lifecycle_and_diamond_cutoff() {
     let cache = Cache::new();
     let project = |extra: &str| build(&cache.0, &[
         ("top", "import left; import right; fn useX -> Nat { x }"),
-        ("left", "import core; axiom z: Nat; register simp z;"),
-        ("right", "import core; register simp x;"),
-        ("core", &format!("axiom x: Nat; register simp x; {extra}")),
+        ("left", "import core; axiom z: Nat; register native z;"),
+        ("right", "import core; register native x;"),
+        ("core", &format!("axiom x: Nat; register native x; fn two -> Nat {{ 2 }} theorem two_is: two == 2 = Refl(); {extra}")),
     ]).unwrap();
     let cold = project("");
     let base = &cold.modules["core"];
@@ -793,7 +793,7 @@ fn registry_sidecar_lifecycle_and_diamond_cutoff() {
         checked(&project(""), &["core"]);
         assert!(fs::symlink_metadata(base.registry_path()).unwrap().is_file());
     }
-    let rows = warm.modules["top"].registry_view.table("simp");
+    let rows = warm.modules["top"].registry_view.table("native");
     assert_eq!(rows.iter().map(|r| r.head.as_str()).collect::<Vec<_>>(), ["x", "z"]);
     assert_eq!(Some(rows[1].decl_id), top.id("left", "z"));
     assert_eq!(warm.modules["top"].registry_view, top.registry_view);
@@ -803,10 +803,10 @@ fn registry_sidecar_lifecycle_and_diamond_cutoff() {
         checked(&project(""), &["core"]);
         assert_eq!(base.load_registry().unwrap(), base.registry_delta);
     }
-    let changed = project("register grind x;");
+    let changed = project("register grind two_is;");
     checked(&changed, &["core"]);
     assert_eq!(changed.modules["top"].registry_view.table("grind").len(), 1);
-    assert!(build(&cache.0, &[("bad", "register simp missing;")]).is_err());
+    assert!(build(&cache.0, &[("bad", "register native missing;")]).is_err());
 }
 
 #[test]
@@ -817,7 +817,7 @@ fn linked_imports_track_reads_and_relocate_pure_hits() {
             axiom Other(A: Sort): Sort;
             inst fn left -> Pick(Nat) {{ Pick::mk(|x: Nat, y: Nat| x) }}
             designation + := Pick::pick; {extra}")),
-        ("pure", "import base; fn one -> Nat { 1 } fn two -> Nat { Succ(one) } register simp two;"),
+        ("pure", "import base; fn one -> Nat { 1 } fn two -> Nat { Succ(one) } register native two;"),
         ("user", "import base; fn selected -> Nat { 1 + 2 }"),
         ("app", "import pure; import user; fn copy -> Nat { two }"),
     ]).unwrap();
@@ -977,7 +977,7 @@ fn aggregate_imports_when() {
     let b = std_project(&c, "aggregate", "import std::core::when;");
     assert_eq!(b.modules.len(), 19);
     assert_eq!(b.modules.values().map(|m| m.registry_delta.instances.len()).sum::<usize>(), 50);
-    assert_eq!(b.modules["std::core::when"].registry_delta.entries.len(), 11);
+    assert_eq!(b.modules["std::core::when"].registry_delta.entries.len(), 10);
 }
 
 /// What calls leave out of a law, and the parameters of a section, reach
@@ -1055,6 +1055,24 @@ fn proof_constrains_inferred_universe() {
         ("b", "import a; theorem useIt: 1 == 1 = specialized(1);"),
     ]).unwrap();
     assert_eq!(b.modules["a"].declarations()[1].univ_params, 0);
+}
+
+/// After an error, a module is checked again with all of its imports, and these
+/// are stated without their proofs.
+#[test]
+fn a_proof_that_narrows_a_bound_hides_no_error() {
+    let c = Cache::new();
+    let base = "class One<A> { one: A }
+        axiom small(T: Sort, x: T): x == x;
+        theorem narrow<M: One>(x: M): x == x = small(M, x);
+        theorem wide<M: One>(x: M): x == x = Refl();
+        theorem mixed<A, M: One, n: Nat>(a: A, x: M): x == x = small(M, x);";
+    let run = |app: &str| build(&c.0, &[("base", base), ("app", app)]);
+    let b = run("import base; theorem use(x: Nat): x == x = small(Nat, x);").unwrap();
+    let universes = |name: &str| b.modules["base"].declarations().iter().find(|d| d.name == name).unwrap().univ_params;
+    assert_eq!((universes("narrow"), universes("wide"), universes("mixed")), (0, 1, 1));
+    let error = run("import base; fn wrong -> Nat { nonsense }").unwrap_err().to_string();
+    assert!(error.contains("unknown name `nonsense`"), "{error}");
 }
 
 #[test]

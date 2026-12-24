@@ -39,3 +39,7 @@ The error comes from `compare` in `crates/k1-modules/src/lib.rs`, which only fin
 their meaning through an import. [[constructor-hidden-by-function]] and [[constructors-shadow-functions]] are about the same kind of clash.
 
 It came up with the first version of `lib/std/cost/operation.hthr`. The message names a theorem that is fine, so it took a while to find.
+
+## Log
+
+- 2026-12-24: Still there on `claude/next` at c0f470174, which has 4cb9d5e2c. So the cause is another one than in [[import-fails-if-a-proof-fixes-a-universe]].
