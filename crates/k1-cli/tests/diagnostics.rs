@@ -207,6 +207,9 @@ fn a_call_can_leave_out_proofs_that_are_in_scope() {
     // Any proof will do in a theorem.
     theorem two(n: Nat, a, b: 0 < n): 0 < n + 1 {{ both_sides }}
     fn one(n: Nat, h: 0 < n) → Nat {{ takes(n, _) }}
+    // Two proofs of the same thing: the older one, whatever comes after it.
+    fn two(n: Nat, h, g: 0 < n) → Nat {{ takes(n, _) }}
+    theorem oldest(n: Nat, h, g: 0 < n): two(n, h, g) = takes(n, h) {{ Refl() }}
     fn place(x: Nat, xs: List<Nat>, h: Has(x, xs)) → Nat {{ at(x, xs, _) }}"));
     assert!(ok, "{text}");
     for (source, reason) in [
@@ -219,8 +222,6 @@ fn a_call_can_leave_out_proofs_that_are_in_scope() {
         // `v` depends on which of the two it is.
         ("theorem t<K: OrderedField>({ m, u: K }, hm: 0 <= m, hu: 0 < u, hw: 0 < m): ∃ v: K, m * v <= u { let ⟨v, pv, hv⟩ := factor(_, _); ⟨v, by linarith⟩ }",
             "both `hw` and `hu` fit `_`, and what follows depends on which it is"),
-        // The proof is a part of what the function returns.
-        ("fn two(n: Nat, h, g: 0 < n) → Nat { takes(n, _) }", "both `g` and `h` fit `_`, and the proof is a part of this value"),
         // A tactic says more about a value that it can't find.
         ("fn twice(n: Nat) → Nat { n + n }
         theorem named(n, r: Nat, e: twice(n) = r): r = twice(n) { by ground(e) }
