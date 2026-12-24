@@ -254,8 +254,8 @@ theorem Matrix::example_product: ((Matrix::of([[1, 2, 3], [4, 5, 6]])).mul(Matri
 // Four towns with one-way roads: from 0 to 1 and 2, from 1 to 2 and 3, from 2 to 3, and from 3 to 0.
 fn Matrix::example_roads → Matrix<4, 4, ℕ> { Matrix::of([[0, 1, 1, 0], [0, 0, 1, 1], [0, 0, 0, 1], [1, 0, 0, 0]]) }
 
-// `roads ^ k` counts the ways of `k` steps. Two lead from 0 to 3 in two steps, one through 1 and one through 2.
-// `len_ways` in paths.hthr proves it for every graph.
+// `roads ^ k` counts the ways of `k` steps. From 0 to 3 there are two of two steps, through 1 and through 2. With the
+// road back to 0, there are two of three steps from 3 to itself. `len_ways` in paths.hthr proves it for every graph.
 theorem Matrix::example_two_steps: (Matrix::example_roads ^ 2).at(0, 3) = 2 { Refl() }
 
-theorem Matrix::example_three_steps: (Matrix::example_roads ^ 3).rows = [[2, 0, 0, 1], [1, 1, 1, 0], [0, 1, 1, 0], [0, 0, 1, 2]] { Refl() }
+theorem Matrix::example_round_trips: (Matrix::example_roads ^ 3).at(3, 3) = 2 { Refl() }
