@@ -23,7 +23,9 @@ theorem len_gather<A>(n: ℕ, f: ℕ → List<A>): len(gather(n, f)) = ∑ i < n
 }
 
 // A graph has the places `0`, …, `n - 1`, and a road from `i` to `j` if `road(i, j)`.
-fn Matrix::roads(n: ℕ, road: ℕ → ℕ → Bool) → Matrix<ℕ, n, n> { Matrix { entry: λ i j => if road(i, j) { 1 } else { 0 } } }
+fn Matrix::roads(n: ℕ, road: ℕ → ℕ → Bool) → Matrix<ℕ, n, n> { Matrix::build(λ i j _ _ => if road(i, j) { 1 } else { 0 }) }
+
+theorem Matrix::roads_at({ n: ℕ }, { road: ℕ → ℕ → Bool }, { i, j: ℕ }, { row: i < n }, { column: j < n }): (Matrix::roads(n, road))[i, j] = if road(i, j) { 1 } else { 0 } { Matrix::build_at }
 
 // All ways of `k` steps from `i` to `j`, each as the places that it visits. The last step comes from some `l`.
 fn ways(n: ℕ, road: ℕ → ℕ → Bool, k, i, j: ℕ) → List<List<ℕ>> {
@@ -34,31 +36,28 @@ fn ways(n: ℕ, road: ℕ → ℕ → Bool, k, i, j: ℕ) → List<List<ℕ>> {
 }
 
 theorem len_ways(n: ℕ, road: ℕ → ℕ → Bool, k, i: ℕ, from: i < n): ∀ j: ℕ, ∀ to: j < n, len(ways(n, road, k, i, j)) = ((Matrix::roads(n, road)) ^ k)[i, j] {
+    let R := Matrix::roads(n, road);
     match k {
-        0 => λ j _ => {
-            // workaround: [[if-does-not-look-into-a-field]]. It should be the `if` alone.
+        0 => λ j to => {
             have here: (len(ways(n, road, 0, i, j)) = if i = j { 1 } else { 0 }) := if same: i = j { Refl() } else { Refl() };
-            here
+            chain(here, flip(Matrix::scalar_at))
         },
-        k + 1 with (before) => λ j _ => {
-            let A := (Matrix::roads(n, road)) ^ k;
+        k + 1 with (before) => λ j to => {
             let last: ℕ → List<List<ℕ>> := λ l => if road(l, j) { map(ways(n, road, k, i, l), λ way => way ++ [j]) } else { [] };
-            have each: (∀ l: ℕ, l < n → len(last(l)) = A.entry(i, l) * (if road(l, j) { 1 } else { 0 })) := λ l inside => if there: road(l, j) {
-                calc {
-                    len(map(ways(n, road, k, i, l), λ way => way ++ [j])) = len(ways(n, road, k, i, l)) := len_map,
-                    = A[i, l] := before(l, inside),
-                    = A[i, l] * 1 := by omega,
-                }
-            } else {
-                by omega
+            have each: (∀ l: ℕ, ∀ inside: l < n, len(last(l)) = (R ^ k)[i, l] * R[l, j]) := λ l inside => {
+                have entry: (R[l, j] = if road(l, j) { 1 } else { 0 }) := Matrix::roads_at;
+                rw(entry);
+                if there: road(l, j) { chain(len_map, chain(before(l, inside), by ring)) } else { by ring }
             };
             calc {
                 len(gather(n, last)) = ∑ l < n, len(last(l)) := len_gather(n, last),
-                = ∑ l < n, A[i, l] * (if road(l, j) { 1 } else { 0 }) := AddCommMonoid::sum_congr(n, each),
+                = AddCommMonoid::sum_below(n, λ l inside => len(last(l))) := AddCommMonoid::sum_is_below(n, _),
+                = AddCommMonoid::sum_below(n, λ l inside => (R ^ k)[i, l] * R[l, j]) := AddCommMonoid::below_congr<ℕ>(n, each),
+                = (R ^ Succ(k))[i, j] := flip(Matrix::mul_at),
             }
         },
     }
 }
 
 // The two ways from 0 to 1 in the example of matrix.hthr. Now one sees which they are.
-theorem example_ways: ways(3, λ i j => same(Matrix::example_roads.entry(i, j), 1), 3, 0, 1) = [[0, 1, 0, 1], [0, 2, 0, 1]] { Refl() }
+theorem example_ways: ways(3, λ i j => or_pad(nth(or_pad(nth(Matrix::example_roads.rows, i), []), j), 0) = 1, 3, 0, 1) = [[0, 1, 0, 1], [0, 2, 0, 1]] { Refl() }

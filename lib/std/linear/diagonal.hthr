@@ -1,0 +1,28 @@
+// Diagonal matrices. A product with one needs no sums: it multiplies each row by one number.
+//
+//     A * B ≈ A.scale_rows(B)        if A.is_diagonal()
+export import self::matrix;
+import std::core;
+
+fn Matrix::is_diagonal<K: Semiring>({ n: ℕ }, A: Matrix<K, n, n>) → Sort { ∀ i, j: ℕ, ∀ row: i < n, ∀ column: j < n, ¬(i = j) → A[i, j] ≈ 0 }
+
+// Row `i` of `B`, times the number in row `i` on the diagonal of `A`.
+fn Matrix::scale_rows<K: Mul>({ n, p: ℕ }, A: Matrix<K, n, n>, B: Matrix<K, n, p>) → Matrix<K, n, p> { Matrix::build(λ i j row column => A[i, i] * B[i, j]) }
+
+theorem Matrix::scale_rows_at<K: Mul>({ n, p: ℕ }, { A: Matrix<K, n, n> }, { B: Matrix<K, n, p> }, { i, j: ℕ }, { row: i < n }, { column: j < p }): (A.scale_rows(B))[i, j] = A[i, i] * B[i, j] { Matrix::build_at }
+
+namespace Matrix<K: Semiring>({ n: ℕ }) {
+    // Of the sum for an entry, only the term on the diagonal isn't 0.
+    theorem mul_diagonal({ p: ℕ }, A: Matrix<K, n, n>, B: Matrix<K, n, p>, d: A.is_diagonal()): A * B ≈ A.scale_rows(B) {
+        λ i j row column => {
+            rw(Matrix::mul_at, Matrix::scale_rows_at);
+            K.below_single(i, row, λ k low other => by rw(d(i, k, row, low, λ same => other(flip(same))), K.zero_mul))
+        }
+    }
+
+    theorem scalar_is_diagonal(c: K): (Matrix::scalar(c): Matrix<K, n, n>).is_diagonal() { λ i j row column other => K.same_of_eq(Matrix::scalar_other(other)) }
+}
+
+fn Matrix::example_weights → Matrix<ℕ, 3, 3> { [[2, 0, 0], [0, 3, 0], [0, 0, 5]] }
+
+theorem Matrix::example_scaled: Matrix::example_weights.scale_rows(Matrix::example_right) = [[2, 4], [9, 12], [25, 30]] { Refl() }

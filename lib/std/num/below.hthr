@@ -1,0 +1,53 @@
+// Proofs of `k < n`, for functions that ask for one: `f: (k: ℕ) → k < n → A`.
+//
+// They have names so that they are written in the same way everywhere. Two proofs that `omega` found in different places are different terms.
+import std::core;
+import std::num;
+import std::num::nat;
+
+theorem wider({ k, n: ℕ }, low: k < n): k < Succ(n) { by omega }
+
+theorem newest(n: ℕ): n < Succ(n) { by omega }
+
+theorem first_low(n: ℕ): 0 < Succ(n) { by omega }
+
+theorem next_low({ k, n: ℕ }, low: k < n): Succ(k) < Succ(n) { by omega }
+
+theorem earlier({ k, n: ℕ }, low: Succ(k) < n): k < n { by omega }
+
+// `f(i)` and `f(j)` for the same number, written in two ways. `rw(same)` can't do it, since the proof has to change too.
+theorem same_term<A>({ n: ℕ }, f: (k: ℕ) → k < n → A, { i, j: ℕ }, same: i = j, { low: i < n }, { low': j < n }): f(i, low) = f(j, low') {
+    have any: ∀ low: i < n, f(i, low) = f(j, low') := {
+        rw(same);
+        λ low => by rw(le_unique(_, _, low, low'))
+    };
+    any(low)
+}
+
+// `∥k < n∥` doesn't say which proof it was, so all of them are the same. Since `k < n` can be tested, one gets a proof back.
+theorem bare({ k, n: ℕ }, low: ∥k < n∥): k < n { Squash::recover_with(low, if h: k < n { Inl(h) } else { Inr(h) }) }
+
+// Whether all numbers below `n` have the property `P`.
+fn all_below_or_not({ n: ℕ }, { P: (k: ℕ) → k < n → Sort }, test: ∀ k: ℕ, ∀ low: k < n, P(k, low) ∨ ¬P(k, low)) → (∀ k: ℕ, ∀ low: k < n, P(k, low)) ∨ ¬(∀ k: ℕ, ∀ low: k < n, P(k, low)) {
+    match n generalizing (P, test) {
+        0 => Inl(λ k low => false_elim(by omega)),
+        m + 1 with (before) => {
+            let first: (k: ℕ) → k < m → Sort := λ k low => P(k, wider(low));
+            have test_first: (∀ k: ℕ, ∀ low: k < m, first(k, low) ∨ ¬first(k, low)) := λ k low => test(k, wider(low));
+            match before(first, test_first) {
+                Inr(no) => Inr(λ all => no(λ k low => all(k, wider(low)))),
+                Inl(yes) => match test(m, newest(m)) {
+                    Inr(no) => Inr(λ all => no(all(m, newest(m)))),
+                    Inl(last) => Inl(λ k low => if same: k = m {
+                        rw(same_term(P, same, low := low, low' := newest(m)));
+                        last
+                    } else {
+                        have small: k < m := by omega;
+                        rw(same_term(P, Refl(k), low := low, low' := wider(small)));
+                        yes(k, small)
+                    }),
+                },
+            }
+        },
+    }
+}

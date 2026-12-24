@@ -1,0 +1,38 @@
+// An array from a function: `Array::build(λ k low => k * k)` with the type `[ℕ; 4]` has the items 0, 1, 4 and 9. The function gets the proof
+// that `k < n`, and it is asked once for each item.
+export import self::array;
+import std::core;
+import std::data::list::list;
+import std::num;
+import std::num::below;
+
+// `[f(0), …, f(n - 1)]`, and `f` gets the proof that `k < n`.
+fn List::build<A>(n: ℕ, f: (k: ℕ) → k < n → A) → List<A> {
+    match n {
+        0 => [],
+        m + 1 with (ih) => Cons(f(0, first_low(m)), ih(λ k low => f(Succ(k), next_low(low)))),
+    }
+}
+
+theorem List::len_build<A>(n: ℕ, f: (k: ℕ) → k < n → A): len(List::build(n, f)) = n {
+    match n generalizing (f) {
+        0 => Refl(),
+        m + 1 with (ih) => cong_fn(λ n => Succ(n), ih(_)),
+    }
+}
+
+theorem List::nth_build<A>(n: ℕ, f: (k: ℕ) → k < n → A, i: ℕ, low: i < n): nth(List::build(n, f), i) = Some(f(i, low)) {
+    match n generalizing (f, i, low) {
+        0 => false_elim(by omega),
+        m + 1 with (ih) => match i {
+            0 => cong_fn(λ x => Some(x), same_term(f, Refl())),
+            k + 1 => chain(ih(λ k low => f(Succ(k), next_low(low)), k, by omega), cong_fn(λ x => Some(x), same_term(f, Refl()))),
+        },
+    }
+}
+
+namespace Array<A>({ n: ℕ }) {
+    fn build(f: (k: ℕ) → k < n → A) → [A; n] { Array::of(List::build(n, f), List::len_build(n, f)) }
+
+    theorem build_at({ f: (k: ℕ) → k < n → A }, { i: ℕ }, { low: i < n }): (Array::build(f))[i] = f(i, low) { at_of_nth(_, i, _, _, List::nth_build(n, f, i, low)) }
+}

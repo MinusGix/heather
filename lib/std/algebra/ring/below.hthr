@@ -1,0 +1,122 @@
+// `K.sum_below(n, λ k low => f(k, low))` is `∑ k < n, f(k)` for terms that only exist below `n`: they get a proof `low` of `k < n`.
+// So `K.sum_below(n, λ k low => A[i, k] * x[k])` is allowed, where `A[i, k]` asks for `k < n`.
+//
+// `sum_is_below` says that it is the sum of sums.hthr for terms that don't look at the proof. The theorems have the names from there, with
+// `below` in place of `sum`. workaround: [[sum-body-knows-its-range]]. It should be written `∑ k < n, …`, and then one kind is enough.
+export import self::sums;
+export import std::num::below;
+import std::core;
+import std::num;
+
+namespace AddCommMonoid<K: AddCommMonoid> {
+    // `∑ k < n, f(k)`, and `f` gets the proof that `k < n`.
+    fn sum_below(n: ℕ, f: (k: ℕ) → k < n → K) → K {
+        match n {
+            0 => 0,
+            m + 1 with (ih) => ih(λ k low => f(k, wider(low))) + f(m, newest(m)),
+        }
+    }
+
+    theorem below_congr(n: ℕ, { f, g: (k: ℕ) → k < n → K }, h: ∀ k: ℕ, ∀ low: k < n, f(k, low) ≈ g(k, low)): K.sum_below(n, f) ≈ K.sum_below(n, g) {
+        match n {
+            0 => K.refl,
+            m + 1 with (ih) => K.add_congr(ih(_, _, λ k low => h(k, _)), h(m, _)),
+        }
+    }
+
+    theorem below_zero(n: ℕ, { f: (k: ℕ) → k < n → K }, h: ∀ k: ℕ, ∀ low: k < n, f(k, low) ≈ 0): K.sum_below(n, f) ≈ 0 {
+        match n {
+            0 => K.refl,
+            m + 1 with (ih) => K.trans(K.add_congr(ih(_, λ k low => h(k, _)), h(m, _)), K.zero_add),
+        }
+    }
+
+    theorem below_add(n: ℕ, f, g: (k: ℕ) → k < n → K): K.sum_below(n, λ k low => f(k, low) + g(k, low)) ≈ K.sum_below(n, f) + K.sum_below(n, g) {
+        match n {
+            0 => K.symm(K.zero_add),
+            m + 1 with (ih) => K.trans(K.add_congr(ih(_, _), K.refl), K.add_add_comm),
+        }
+    }
+
+    theorem below_swap(m, n: ℕ, f: (i: ℕ) → i < m → (j: ℕ) → j < n → K):
+        K.sum_below(m, λ i row => K.sum_below(n, f(i, row))) ≈ K.sum_below(n, λ j column => K.sum_below(m, λ i row => f(i, row, j, column)))
+    {
+        match m {
+            0 => K.symm(K.below_zero(n, λ _ _ => K.refl)),
+            k + 1 with (ih) => K.trans(K.add_congr(ih(_), K.refl), K.symm(K.below_add(n, _, _))),
+        }
+    }
+
+    // The first term, and the others.
+    theorem below_first(n: ℕ, f: (k: ℕ) → k < Succ(n) → K): K.sum_below(Succ(n), f) ≈ f(0, first_low(n)) + K.sum_below(n, λ k low => f(Succ(k), next_low(low))) {
+        match n generalizing (f) {
+            0 => K.trans(K.add_comm(0, _), K.add_congr(K.same_of_eq(same_term(f, Refl())), K.refl)),
+            m + 1 with (ih) => calc {
+                K.sum_below(Succ(Succ(m)), f)
+                    ≈ f(0, wider(first_low(m))) + K.sum_below(m, λ k low => f(Succ(k), wider(next_low(low)))) + f(Succ(m), newest(Succ(m))) := K.add_congr(ih(λ k low => f(k, wider(low))), K.refl),
+                ≈ f(0, first_low(Succ(m))) + (K.sum_below(m, λ k low => f(Succ(k), next_low(wider(low)))) + f(Succ(m), next_low(newest(m)))) := K.trans(K.add_assoc, K.add_congr(K.same_of_eq(same_term(f, Refl())),
+                    K.add_congr(K.below_congr(m, λ k low => K.same_of_eq(same_term(f, Refl()))), K.same_of_eq(same_term(f, Refl()))))),
+            }
+        }
+    }
+
+    // Only the term at `p` isn't 0.
+    theorem below_single({ n: ℕ }, { f: (k: ℕ) → k < n → K }, p: ℕ, inside: p < n, others: ∀ k: ℕ, ∀ low: k < n, ¬(k = p) → f(k, low) ≈ 0): K.sum_below(n, f) ≈ f(p, inside) {
+        match n {
+            0 => false_elim(by omega),
+            m + 1 with (ih) => if last: p = m {
+                K.trans(K.add_congr(K.below_zero(m, λ k low => others(k, _, by omega)), K.same_of_eq(same_term(f, flip(last)))), K.zero_add)
+            } else {
+                have low: p < m := by omega;
+                calc {
+                    K.sum_below(Succ(m), f) ≈ f(p, wider(low)) + 0 := K.add_congr(ih(_, low, λ k low other => others(k, _, other)), others(m, _, by omega)),
+                    ≈ f(p, wider(low)) := K.add_zero,
+                    ≈ f(p, inside) := K.same_of_eq(same_term(f, Refl())),
+                }
+            },
+        }
+    }
+
+    // Only the terms at `p` and `p + 1` aren't 0.
+    theorem below_pair({ n: ℕ }, { f: (k: ℕ) → k < n → K }, p: ℕ, inside: Succ(p) < n, others: ∀ k: ℕ, ∀ low: k < n, ¬(k = p) → ¬(k = Succ(p)) → f(k, low) ≈ 0): K.sum_below(n, f) ≈ f(p, earlier(inside)) + f(Succ(p), inside) {
+        match n {
+            0 => false_elim(by omega),
+            m + 1 with (ih) => if last: Succ(p) = m {
+                have low: p < m := by omega;
+                have one := K.below_single(p, low, λ k low other => others(k, wider(low), other, by omega));
+                K.add_congr(K.trans(one, K.same_of_eq(same_term(f, Refl()))), K.same_of_eq(same_term(f, flip(last))))
+            } else {
+                have low: Succ(p) < m := by omega;
+                calc {
+                    K.sum_below(Succ(m), f) ≈ f(p, wider(earlier(low))) + f(Succ(p), wider(low)) + 0 := K.add_congr(ih(_, low, λ k low => others(k, wider(low))), others(m, _, by omega, by omega)),
+                    ≈ f(p, wider(earlier(low))) + f(Succ(p), wider(low)) := K.add_zero,
+                    ≈ f(p, earlier(inside)) + f(Succ(p), inside) := K.add_congr(K.same_of_eq(same_term(f, Refl())), K.same_of_eq(same_term(f, Refl()))),
+                }
+            },
+        }
+    }
+}
+
+// One kind of sum is enough.
+theorem AddCommMonoid::sum_is_below<K: AddCommMonoid>(n: ℕ, f: ℕ → K): ∑ k < n, f(k) = K.sum_below(n, λ k _ => f(k)) {
+    match n {
+        0 => Refl(),
+        m + 1 with (ih) => cong_fn(λ before => before + f(m), ih),
+    }
+}
+
+namespace Semiring<K: Semiring> {
+    theorem mul_below(c: K, n: ℕ, f: (k: ℕ) → k < n → K): c * K.sum_below(n, f) ≈ K.sum_below(n, λ k low => c * f(k, low)) {
+        match n {
+            0 => K.mul_zero,
+            m + 1 with (ih) => K.trans(K.mul_add, K.add_congr(ih(_), K.refl)),
+        }
+    }
+
+    theorem below_mul(n: ℕ, f: (k: ℕ) → k < n → K, c: K): K.sum_below(n, f) * c ≈ K.sum_below(n, λ k low => f(k, low) * c) {
+        match n {
+            0 => K.zero_mul,
+            m + 1 with (ih) => K.trans(K.add_mul, K.add_congr(ih(_), K.refl)),
+        }
+    }
+}

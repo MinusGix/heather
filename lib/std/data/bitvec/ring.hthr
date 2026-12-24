@@ -198,3 +198,6 @@ namespace BitVec {
         trans(truncate(n, extra, neg(x)), sub(z, y), neg(y), truncate_sub(n, extra, zero(), x), map_eq(|w: BitVec(n)| sub(w, y), z, zero(), truncate_zero(n, extra)))
     }
 }
+
+// `≈` on words is `=`, and then on matrices of words too.
+instance<n: ℕ> Discrete<BitVec(n)> { eq_of_same := λ x y h => h }

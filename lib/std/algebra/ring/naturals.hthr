@@ -37,3 +37,5 @@ instance CommSemiring<Nat> { mul_comm := mul_comm }
 inst fn Nat::same_decidable → DecidableRel<Nat>(λ m n => m = n) { DecidableRel::mk(λ m n => eq_dec(m, n)) }
 
 inst fn Nat::short → Short<Nat> { Short { short: λ n => ⟨n, Refl()⟩ } }
+
+instance Discrete<Nat> { eq_of_same := λ m n h => h }

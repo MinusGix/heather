@@ -74,3 +74,5 @@ instance Operator::Rem<Int> {
 }
 
 inst fn Int::short → Short<Int> { Short { short: λ x => ⟨x, Refl()⟩ } }
+
+instance Discrete<Int> { eq_of_same := λ x y h => h }

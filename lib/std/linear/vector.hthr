@@ -1,0 +1,146 @@
+// Vectors: `n` numbers, with `x + y` and the product `x.dot(y)`.
+//
+// `x[i]` asks for `i < n`, and `omega` proves that at the place where it is written. `x ≈ y` says that all entries are the same. Where
+// `x[i] ≈ y[i]` means `x[i] = y[i]`, as for whole numbers, `x = y` follows (`Vector::eq_of_same`).
+export import std::algebra::ring::below;
+export import std::algebra::ring::naturals;
+import std::core;
+export import std::core::relation::laws;
+export import std::data::list::list;
+export import std::data::vec::build;
+export import std::num;
+
+struct Vector<K, n: ℕ> {
+    items: [K; n]
+}
+
+// The bars say that it doesn't matter which proof one has. Write `x[i]`.
+fn Vector::entry<K>({ n: ℕ }, x: Vector<K, n>, i: ℕ, inside: ∥i < n∥) → K { x.items.at(i, bare(inside)) }
+
+// `x[i]`
+instance<K, n: ℕ> Operator::Index<Vector<K, n>, ℕ, K> {
+    within := λ x i => i < n,
+    get := λ x i inside => x.entry(i, Squash::mk(inside))
+}
+
+// The same place, written in two ways. `rw(same)` can't do it, since the proof would have to change too.
+// workaround: [[rw-changes-a-proof-in-bars]].
+theorem Vector::same_place<K>({ n: ℕ }, x: Vector<K, n>, { i, j: ℕ }, same: i = j, { low: i < n }, { low': j < n }): x[i] = x[j] { same_term(n := n, λ k low => x[k], same) }
+
+// `[1, 2, 3]` where a `Vector<K, 3>` is expected.
+fn Vector::of<K>({ n: ℕ }, numbers: List<K>, size: len(numbers) = n) → Vector<K, n> { Vector { items: Array::of(numbers, size) } }
+
+instance<K, n: ℕ> Operator::FromList<Vector<K, n>, K> {
+    fits := λ numbers => len(numbers) = n,
+    from_list := λ numbers size => Vector::of(numbers, size)
+}
+
+namespace Vector<K>({ n: ℕ }) {
+    // The entries as a list, to look at a result.
+    fn list(x: Vector<K, n>) → List<K> { x.items.value }
+
+    // Each entry is computed once.
+    fn build(f: (i: ℕ) → i < n → K) → Vector<K, n> { Vector { items: Array::build(f) } }
+
+    theorem build_at({ f: (i: ℕ) → i < n → K }, { i: ℕ }, { inside: i < n }): (Vector::build(f))[i] = f(i, inside) { chain(Array::at_irrel(_, _, _, inside), Array::build_at) }
+
+    theorem ext({ x, y: Vector<K, n> }, same: ∀ i: ℕ, ∀ inside: i < n, x[i] = y[i]): x = y {
+        have items: x.items = y.items := x.items.ext(y.items, λ i inside => chain(Array::at_irrel(_, _, _, _), chain(same(i, inside), Array::at_irrel(_, _, _, _))));
+        cong_fn(λ all => Vector::mk<K, n>(all), items)
+    }
+}
+
+// # The same vector
+
+fn Vector::Same<K>({ n: ℕ }, same: K → K → Sort, x, y: Vector<K, n>) → Sort { ∀ i: ℕ, ∀ inside: i < n, same(x[i], y[i]) }
+
+instance<K: Setoid, n: ℕ> Setoid<Vector<K, n>> {
+    same := λ x y => Vector::Same(K.same, x, y),
+    refl := λ x i _ => K.refl,
+    symm := λ x y h i inside => K.symm(h(i, inside)),
+    trans := λ x y z h g i inside => K.trans(h(i, inside), g(i, inside))
+}
+
+fn Vector::same_or_not<K>({ n: ℕ }, { same: K → K → Sort }, test: DecidableRel<K>(same), x, y: Vector<K, n>) → Vector::Same(same, x, y) ∨ ¬Vector::Same(same, x, y) {
+    all_below_or_not(n := n, λ i inside => test.rel_dec(x[i], y[i]))
+}
+
+// So `if x ≈ y { … }` compares all entries.
+inst fn Vector::test<K>({ n: ℕ }, { same: K → K → Sort }, inst test: DecidableRel<K>(same), { x, y: Vector<K, n> }) → Decide<Vector::Same(same, x, y)> {
+    let answer := Vector::same_or_not(test, x, y);
+    Decide { dec: answer, bit: or_bit(answer), reflects: or_bit_reflects(answer) }
+}
+
+// For vectors that are written down, `Vector::by_test(Refl())` proves `x ≈ y`.
+theorem Vector::by_test<K>({ n: ℕ }, { same: K → K → Sort }, { x, y: Vector<K, n> }, inst test: DecidableRel<K>(same), equal: or_bit(Vector::same_or_not(test, x, y)) = true): Vector::Same(same, x, y) {
+    or_bit_reflects(Vector::same_or_not(test, x, y)).left(equal)
+}
+
+theorem Vector::entry_congr<K: Setoid>({ n: ℕ }, { x, y: Vector<K, n> }, h: x ≈ y, { i: ℕ }, { inside: ∥i < n∥ }): x.entry(i, inside) ≈ y.entry(i, inside) { K.trans(K.same_of_eq(Refl()), K.trans(h(i, bare(inside)), K.same_of_eq(Refl()))) }
+
+// So `rw(h)` with `h: x ≈ y` changes `x[i]`.
+register rw Vector::entry_congr;
+
+theorem Vector::eq_of_same<K: Setoid + Discrete>({ n: ℕ }, { x, y: Vector<K, n> }, h: x ≈ y): x = y { Vector::ext(λ i inside => K.eq_of_same(h(i, inside))) }
+
+// # Sums and the product
+
+namespace Vector<K: AddCommMonoid>({ n: ℕ }) {
+    fn add(x, y: Vector<K, n>) → Vector<K, n> { Vector::build(λ i inside => x[i] + y[i]) }
+
+    fn zero → Vector<K, n> { Vector::build(λ _ _ => 0) }
+}
+
+// `x + y` and `0`, for every length.
+instance<K: AddCommMonoid, n: ℕ> AddCommMonoid<Vector<K, n>> {
+    zero := Vector::zero,
+    add := Vector::add,
+    add_congr := λ x x' y y' h g i inside => {
+        rw(Vector::add, Vector::build_at, Vector::build_at);
+        K.add_congr(h(i, inside), g(i, inside))
+    },
+    add_assoc := λ x y z i inside => {
+        rw(Vector::add, Vector::build_at, Vector::build_at, Vector::build_at, Vector::build_at);
+        K.add_assoc
+    },
+    add_comm := λ x y i inside => {
+        rw(Vector::add, Vector::build_at, Vector::build_at);
+        K.add_comm
+    },
+    zero_add := λ x i inside => {
+        rw(Vector::add, Vector::zero, Vector::build_at, Vector::build_at);
+        K.zero_add
+    }
+}
+
+namespace Vector<K: AddCommMonoid>({ n: ℕ }) {
+    theorem add_at({ x, y: Vector<K, n> }, { i: ℕ }, { inside: i < n }): (x + y)[i] = x[i] + y[i] { Vector::build_at }
+
+    theorem zero_at({ i: ℕ }, { inside: i < n }): (0: Vector<K, n>)[i] = 0 { Vector::build_at }
+}
+
+fn Vector::dot<K: Semiring>({ n: ℕ }, x, y: Vector<K, n>) → K { K.sum_below(n, λ i inside => x[i] * y[i]) }
+
+theorem Vector::dot_congr<K: Semiring>({ n: ℕ }, { x, x', y, y': Vector<K, n> }, h: x ≈ x', g: y ≈ y'): x.dot(y) ≈ x'.dot(y') { K.below_congr(n, λ i inside => K.mul_congr(h(i, inside), g(i, inside))) }
+
+register rw Vector::dot_congr;
+
+theorem Vector::dot_comm<K: CommSemiring>({ n: ℕ }, x, y: Vector<K, n>): x.dot(y) ≈ y.dot(x) { K.below_congr(n, λ _ _ => K.mul_comm) }
+
+namespace Vector<K: Semiring>({ n: ℕ }) {
+    theorem dot_zero(x: Vector<K, n>): x.dot(0) ≈ 0 {
+        K.below_zero(n, λ i inside => {
+            rw(Vector::zero_at);
+            K.mul_zero
+        })
+    }
+
+    theorem zero_dot(x: Vector<K, n>): (0: Vector<K, n>).dot(x) ≈ 0 {
+        K.below_zero(n, λ i inside => {
+            rw(Vector::zero_at);
+            K.zero_mul
+        })
+    }
+}
+
+theorem Vector::example_dot: ([1, 2, 3]: Vector<ℕ, 3>).dot([4, 5, 6]) = 32 { Refl() }
