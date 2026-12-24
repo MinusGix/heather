@@ -764,6 +764,11 @@ impl<'a> Printer<'a> {
                     && self.ast[a.kind.value].span.end <= op.span.start => {
                     todo.extend([E(a.kind.value), S(" ≈ "), E(b.kind.value)]);
                 }
+                // `x ⋄ y`, where the head is the name of the parameter `op as ⋄`.
+                Call(f, args) if let [a, b] = args.as_slice() && matches!(&self.ast[*f].kind, Path(path) if path.len() == 1)
+                    && self.ast[a.kind.value].span.end <= self.ast[*f].span.start && self.ast[*f].span.end - self.ast[*f].span.start == "⋄".len() as u32 => {
+                    todo.extend([E(a.kind.value), S(" ⋄ "), E(b.kind.value)]);
+                }
                 Call(_, args) if self.notes.calculations.contains(&id) => {
                     self.text("calc ");
                     self.braces(|p| {

@@ -815,7 +815,7 @@ impl Elab<'_, '_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn arrange(
+    pub(super) fn arrange(
         &mut self,
         (mut x, t): (E, E),
         mut receiver: Option<((E, E), usize)>,

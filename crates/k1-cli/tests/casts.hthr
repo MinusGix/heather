@@ -1,0 +1,67 @@
+// `↑x`, the same number in a larger type.
+import std::algebra;
+import std::core;
+import std::data::bitvec;
+import std::float::dyadic;
+import std::num;
+import std::num::creal::field;
+import std::num::natural;
+import std::num::rat::field;
+import std::number::modular;
+import std::tactic;
+
+// The place says which type is wanted.
+fn whole(n: ℕ, i: ℤ) → ℤ { i + ↑n }
+
+fn turned(n: ℕ, i: ℤ) → ℤ { ↑n + i }
+
+fn half(n: ℕ) → ℚ { ↑n / 2 }
+
+// The shortest way is taken, through ℤ and ℚ here.
+fn real(i: ℤ, x: ℝ) → ℝ { x * ↑i + ↑(i + 1) }
+
+fn exact(n: ℕ) → Dyadic { ↑n }
+
+fn from_exact(x: Dyadic) → ℝ { ↑x }
+
+fn listed(n: ℕ) → List<ℤ> { [↑n, 2] }
+
+fn later(n: ℕ) → ℤ {
+    let m: ℤ := ↑n;
+    m * 2
+}
+
+// In a class it is the function that numerals use, and `of_int` for an integer.
+fn in_a_class<K: Ring>(n: ℕ, i: ℤ, x: K) → K { ↑n * x + ↑i }
+
+fn longer(x: u32) → u64 { ↑x + 1 }
+
+fn any_longer({ w: ℕ }, x: BitVec(w)) → BitVec(w + 3) { ↑x }
+
+// The terms are the ones that one wrote before.
+theorem a_whole_number(n: ℕ): (↑n: ℤ) = OfNat(n) { Refl() }
+
+theorem a_fraction(i: ℤ): (↑i: ℚ) = ofInt(i) { Refl() }
+
+theorem a_real(i: ℤ): (↑i: ℝ) = ofRat(ofInt(i)) { Refl() }
+
+theorem a_long_word(x: u32): (↑x: u64) = x.resize(64) { Refl() }
+
+theorem an_element<K: Semiring>(n: ℕ): (↑n: K) = K.of_nat(n) { Refl() }
+
+// It binds tighter than `^`.
+theorem power_of_it<K: CommRing>(n, k: ℕ): (↑n ^ k: K) = (↑n) ^ k { Refl() }
+
+theorem sum(m, n: ℕ): (↑(m + n): ℤ) = ↑m + ↑n { by ring }
+
+theorem in_a_ring<K: CommRing>(m, n: ℕ, x: K): ↑(m + n) * x ≈ ↑m * x + ↑n * x { by ring }
+
+theorem power({ n: ℕ }, a, k: ℕ): (↑a: Mod(n)) ^ k = ↑(a ^ k) {
+    match k {
+        0 => Refl(),
+        k + 1 with (ih) => calc {
+            (↑a: Mod(n)) ^ Succ(k) = ↑(a ^ k) * ↑a := by rw(-ih),
+            _ = ↑(a ^ k * a) := Mod::of_nat_mul(n, a ^ k, a),
+        },
+    }
+}

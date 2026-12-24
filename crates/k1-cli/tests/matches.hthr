@@ -523,7 +523,7 @@ theorem found(x: ℕ, h: Is(x + x)): 4 = 4 { doubles(_, x, h, Refl(), Refl()) }
 
 // ## Lists
 
-fn ends(xs: List<ℕ>) → ℕ {
+fn first_and_last(xs: List<ℕ>) → ℕ {
     match xs {
         [] => 0,
         [x] => x,
@@ -532,7 +532,7 @@ fn ends(xs: List<ℕ>) → ℕ {
     }
 }
 
-theorem ends_is: ends([]) = 0 ∧ ends([7]) = 7 ∧ ends([3, 4]) = 7 ∧ ends([1, 2, 3, 4]) = 5 { ⟨Refl(), Refl(), Refl(), Refl()⟩ }
+theorem first_and_last_is: first_and_last([]) = 0 ∧ first_and_last([7]) = 7 ∧ first_and_last([3, 4]) = 7 ∧ first_and_last([1, 2, 3, 4]) = 5 { ⟨Refl(), Refl(), Refl(), Refl()⟩ }
 
 // A pattern is the same thing as the constructor, and builds the same list.
 theorem same_thing(xs: List<ℕ>): (match xs { [] => 0, [x, .._] => x }) = (match xs { Nil => 0, Cons(x, _) => x }) { Refl() }
