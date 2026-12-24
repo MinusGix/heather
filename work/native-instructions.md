@@ -14,7 +14,7 @@ The compiler can use any instruction that makes ordinary code fast, and a proof 
 
 ## Remaining
 - No locked forms, AVX-512, x87, FS or GS. [[x86-view-more-instructions]] has the list.
-- The compiler doesn't choose any of the new instructions yet. [How a program gets vectors](../docs/native/vectors-in-the-source.md) is a proposal with a checked example, and nothing of it is built.
+- The compiler doesn't choose any of the new instructions yet. [How a program gets vectors](../docs/native/vectors-in-the-source.md) has the plan. Its library part is done (`lib/std/data/lanes.hthr`, `lib/std/crypto/sha2_lanes.hthr`). Next is a second row of registers in `lib/native/machine`, after the merges of machine code, reader and optimizer.
 - A proof can't change how floating point rounds, or say which floating-point flags were raised.
 - If a proof compares two long vector values in the wrong form, the kernel computes them bit by bit and runs out of steps ([[k1-projection-against-a-slice]]). Stating the fact for any function avoids it.
 
