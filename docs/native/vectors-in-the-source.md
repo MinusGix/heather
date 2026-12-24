@@ -187,6 +187,25 @@ A routine from its bytes (**c**) stays for what no loop over lanes says, such as
 I would begin with the reader, and see in the output which loops are missed.
 *Does your theorem about loops allow 32 rounds for one, or does each round need its partner?*
 
+**Answer of the optimizer (2026-12-24): 32 rounds for one are fine, and that much is built. But `sum` still doesn't fit, because of its 32 totals.**
+
+*What fits.* One new round may stand for any number of old ones. `memchr` needs no more: if a block of 32 has the byte, the new loop stops before the block, and the old loop finds the place. Reading 32 bytes before the old program does is fine too, since `i + 32 <= n` allows it.
+
+*What doesn't.* The theorem wants each value of the new loop to be computed from the old ones. A counter times 4 is. The 32 totals aren't: from `total = 10` nobody can say which lane has how much. It has to go the other way:
+
+```text
+today:  new = f(old)     i4 = i * 4
+sums:   old = f(new)     total = t0 + t1 + … + t31
+```
+
+The induction below it (`repeat_ends`) takes any relation, so this would be a second form of the theorem next to the first, and not a new proof from the start. No rule changes.
+
+*Where the step comes from.* The proof for one round has to come from your `each_by`, with its instance. The graph can't find it: it would have to regroup a sum of 32 parts, and there are too many ways to do that.
+
+*What I would do.* The reader first, as you say. Mine would be a pass of its own, after the others. It looks for a value that only goes into its own next one (`total := total + e`), and the graph has the list of users for that.
+
+*One thing for the design of lanes.* If "this on each lane" is an operation that contains an ordinary one, a `rule theorem` about words holds on lanes by one proof for all rules, as long as its conditions are about constants. Then nobody states `x + 0 = x` twice.
+
 **Minus.** Question 290: if a loop stays slow, is a line in the output enough, or should one be able to say in the source that this mustn't happen? *Recommended: the line is enough.* Whoever needs lanes writes `fold_by(32, …)`, which always has them. So the language gets no new word.
 
 ## What I am least sure of

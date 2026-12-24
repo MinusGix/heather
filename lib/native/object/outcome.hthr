@@ -21,6 +21,7 @@ import native::machine::target;
 import native::machine::parts;
 import native::machine::program;
 import native::machine::compiled;
+import native::compile;
 import native::machine::convention;
 import native::machine::encoded;
 import native::machine::handed;
@@ -132,14 +133,15 @@ namespace Native {
     // For a routine that comes after `before`, in a file with these tables: a one, the buffers that it changes, those
     // that each way to return gives back, the pairs of buffers that callers may not mix up
     // with the words that their test takes, its words of stack, and its code. Or a zero and the reason why there is none.
-    fn outcome(tables: List<u8>, before: List<Placed>, guard: Bool, start: Nat, x: Part) → Nat {
+    fn outcome(rules: Optimize::Rules(), tables: List<u8>, before: List<Placed>, guard: Bool, start: Nat, x: Part) → Nat {
+        let better := Optimize::improved_part(Optimize::usual_tools(rules), x);
         let trial := λ(facts: Facts) => file_layout(Contents::mk(tables, append(before, [Placed::mk(x, guard, start, facts, Nil)])));
-        let own := own_summary((trial(Facts::mk(Nil, Nil, 0))).conv, (file_layout(Contents::mk(tables, before))).sums, x);
+        let own := own_summary((trial(Facts::mk(Nil, Nil, 0))).conv, (file_layout(Contents::mk(tables, before))).sums, better);
         let facts := Facts::mk(own.wrote, listed(len(x.f.ways))(own.back), 0);
         let o := trial(facts);
-        let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), x);
+        let m := build(o.conv, o.sums, o.constants, choose_plan(o.conv), better);
         let lines := routine_lines(Site::mk(start, o.start), m.done, x.f.ways);
-        1 * as_number(if and_then(m.ok, well_encoded(Target::usual, lines)) { Cons(as_byte(1), append(listed_bytes(facts.wrote), Cons(as_byte(len(facts.back)), append(back_bytes(facts.back), append(listed_bytes(mixed(x.f, mixable(o, x.f))), append(Elf::number_bytes(8)(m.done.slots), bytes_of_lines(lines))))))) } else { Cons(as_byte(0), unfit(o.conv, o.sums, x)) })(1)
+        1 * as_number(if and_then(m.ok, well_encoded(Target::usual, lines)) { Cons(as_byte(1), append(listed_bytes(facts.wrote), Cons(as_byte(len(facts.back)), append(back_bytes(facts.back), append(listed_bytes(mixed(x.f, mixable(o, x.f))), append(Elf::number_bytes(8)(m.done.slots), bytes_of_lines(lines))))))) } else { Cons(as_byte(0), unfit(o.conv, o.sums, better)) })(1)
     }
 
     // ## The whole file

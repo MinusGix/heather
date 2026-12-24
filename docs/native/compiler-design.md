@@ -405,18 +405,12 @@ that nothing reaches. The language's meaning stayed as it was.
 
 ## 8. Results that carry their proofs
 
-**Agreed**, and built for optimizations in [knowledge.hthr](../../lib/native/knowledge.hthr).
+**Agreed.** A stage returns its result, and one theorem about the stage says what is true of every result. For the optimizer:
 
 ```heather
-// New code, and the proof that it leaves as the old code did.
-record Improved(outs, ts, old) {
-    code: Code(outs, ts),
-    keeps: (e) → (r) → Goes(outs, ts, old, e, r) → Goes(outs, ts, code, e, r)
-}
+// However a routine leaves with these values, its new code leaves in the same way.
+theorem improved_goes(…, c: Code(outs, …)): Goes(D, outs, _, c)(start(vs, v), x) → Goes(D, outs, _, improved(…)(c))(start(vs, v), x)
 ```
-
-`after` joins two passes, and their proofs with them. `best` takes whichever result some measure prefers, and
-there is nothing to prove about the measure. `searched` turns any search with a proved test into a pass.
 
 The same shape everywhere else:
 
@@ -460,49 +454,21 @@ No theorem about a caller looks into the code of what it calls. A program with o
 
 ## 9. Optimizations
 
-**Agreed:** they are theorems, anyone can add them, and we go to e-graphs directly. **Proposed:** the rest.
-
-### Small pieces
-
-Most optimizations are simple and local, and should be written that way. **Proposed**, and working in the sketch: nobody writes
-a whole pass. There are three small kinds of piece.
-
-| Piece | It says | It sees |
-| --- | --- | --- |
-| **Property** | something that can be known about *one value*: it is a constant, it lies in a range | one value |
-| **Derivation** | what an operation's result is like, given what its arguments are like | one operation |
-| **Rule** | the same value, computed in another way | one operation, and what is known about its arguments |
+**Agreed:** optimizations are theorems, anyone can add them, and we go to e-graphs directly. **Built** in
+[`lib/native/optimize`](../../lib/native/optimize/walk.hthr): the graph, rules from theorems, facts, and the walk over a program that uses them.
+[`compile_native`](../../lib/native/compile.hthr) runs it on every routine, and there is no way around it. Its theorem says that *the bytes* return what
+*the source* says, so it covers the optimizer. Of the loop optimizations, moving work out, stepping along a line (strength reduction), splitting on a test and writing out a few known rounds are built. `heather build --missing-facts` says which facts would have helped.
 
 ```heather
-// x + 0 is x.
-fn plus_nought → Local(constant()) { … Instead::argument(v0(), …BitVec::add_zero…) … }
-
-fn simple → Knowledge { pieces(constant(), computing(), [plus_nought(), write_out()]) }
+// The machine code of a program. `rules` are what the optimizer may use.
+compile_native(target, usual_rules, [part(sum_native)])      // the rules of the library
+compile_native(target, by rules, [part(sum_native)])         // all rules that are in scope
 ```
 
-None of them mentions scopes, labels, loops or the rest of the program. A rule names only the operation's own arguments: "the first
-one", "the two swapped". `pieces` lifts any list of them to a pass, by one proof for all. A property has a second benefit: `and_also`
-combines any two into one, and a rule can then use both. That is an old idea
-([Lerner, Grove and Chambers, 2002](https://doi.org/10.1145/503272.503298)) with a proof attached.
+`heather build` takes the second: every `rule theorem` in the files that a program imports.
 
-| Optimization | Pieces |
-| --- | --- |
-| Constant folding, dead branches (*in the sketch*) | a property and one rule |
-| `x + 0`, `x * 8` (*the first is in the sketch*) | a rule each |
-| `x - x` | a rule, once rules can ask whether two arguments are the same value. The e-graph knows |
-| Bounds checks, `Nat` to words, narrower words | a property (ranges) and a few rules |
-| Skipping a second null or tag test | a property (which constructor) |
-| Common subexpressions (*in the sketch*) | nothing to write: the e-graph does it |
-
-**Underneath is one general interface**, `Knowledge`: what can be known about all values in scope together, how an
-operation or a test adds to it, and what it improves. One theorem, `walk_goes`, says that walking through code with *any* knowledge
-gives code that does the same. Only a few things need it directly. The e-graph is one, since an equation is about several values, and memory
-(which bytes of which buffer were written) is another. Whoever adds an optimization doesn't see it.
-
-**Rules are safe for values, but buffers and the world need one more thing.** A pass that preserves every value could still bring
-an *old* buffer back to life, since its value is known. That would force a copy, and for the outside world it would be impossible. GHC has
-[had trouble](https://mail.haskell.org/pipermail/ghc-devs/2016-January/011211.html) of this kind with its world token. So operations on
-things that are used once stay in the code in their order, outside the e-graph, and a pass has to show that it uses them once too.
+In a file, each routine is compiled by itself (§12), and so it is improved by itself. `made` runs the optimizer once for a routine, and tests the bytes that come out. How much stack a function needs depends on what it calls, and what those call. This is worked out from the code *before* the optimizer.
+So `made` also tests that the new code [calls only what the old code called](../../lib/native/optimize/calls.hthr). Then it needs no more stack, which is a theorem.
 
 ### Rules
 
@@ -510,11 +476,110 @@ things that are used once stay in the code in their order, outside the e-graph, 
 rule theorem clear_bits(x, y: BitVec(64)): x - (x & y) == x & (x ⊕ y) { by bv_decide }
 ```
 
-This theorem checks today. The word `rule` doesn't exist in K1 yet. The author states a fact about
-*values*. The reader turns both sides into operations, once, when the rule is declared, and refuses there if it
-can't. So nobody writes rules about the intermediate language, unless they want to.
+This is a theorem about values, in the user's own file. With `rule` in front, it is also an optimization. When it is declared, both sides are read into operations, by the
+same reader that reads programs. Nobody writes rules about the intermediate language. More examples are in [rules.hthr](../../lib/native/examples/rules.hthr), and
+[the library's own rules](../../lib/native/optimize/standard.hthr) are written in the same way.
 
-A hypothesis, such as `k < 64`, becomes a question to the knowledge at the place where the rule is tried.
+| A rule can say | How | When it is used |
+| --- | --- | --- |
+| a condition | `h: x < 256` | the optimizer *knows* it at that point, from a range or a test on the way |
+| that something is a constant | `kc: Constant(c)` | the value is known. What the right side computes from constants alone is computed by the compiler |
+| all widths at once | `{ n: Nat }` or `w: Width` | it becomes one rule for each of 8, 16, 32 and 64 bits |
+
+So a division by a power of two is a theorem with three conditions, and `/ 2` gives a shift:
+
+```heather
+rule theorem div_power(w: Width, x, c: BitVec(bits(w)), kc: Constant(c), p: popcount(c) == 1, …): x / c == x >> ctz(c)
+```
+
+**A wrong rule is refused where it is stated**, since it isn't a theorem. A theorem that can't be a rule is refused there too, with the reason:
+
+- the left side isn't an operation on something, so it would fit everywhere
+- the left side doesn't mention one of the variables, so nobody could say what it stands for
+- a side has an `if`, a `match`, a loop, a call or an operation on a buffer
+- a variable isn't a word or a bit, or a condition isn't a test that a program could make
+- no width fulfills the conditions
+
+### Small pieces
+
+**Built**, as in the sketch: nobody writes a whole pass. There are three small kinds of piece ([pieces.hthr](../../lib/native/optimize/pieces.hthr)).
+
+| Piece | It says | It sees |
+| --- | --- | --- |
+| **Property** | something that can be known about *one value*: it lies in a range, it is this bit | one value |
+| **Derivation** | what an operation's result is like, given its arguments. And back: what the arguments are like, given the result | one operation |
+| **Rule** | the same value, computed in another way | an expression, and what is known about its variables |
+
+A rule can also **compute its new side** from the constants. `x / 10` has no shift, and the factor that replaces it differs for each constant. So
+[reciprocal.hthr](../../lib/native/optimize/reciprocal.hthr) has a function that proposes a factor, tests it, and gives an expression with its proof, or none. The proof uses the tests only. How the
+factor was found doesn't matter, and a wrong formula there could only lose the optimization. A `rule theorem` can't say this, since all its conditions are read at once: a shift in the second can't rely
+on the first. So this rule is a value of the type `Equation`, brought in with `register rule`, as any file can.
+
+None of them mentions scopes, labels, loops or the rest of the program. *New against the sketch:* a rule matches through several operations, a derivation goes in both
+directions, and it can say that an operation is *allowed*. The last one is needed since a rule may only bring a shift or a division where it is known to be allowed.
+
+The derivation back is what makes tests useful. After `if i < n { … }` the graph knows that `i < n` is true, and from it that `i` is smaller than the largest `n`, and that
+`n` isn't 0. A second test for the same thing goes away, as does one that follows from the ranges.
+
+| Optimization | What it takes |
+| --- | --- |
+| Constants, dead branches, tests that follow from others | the property `facts` (ranges, bits) |
+| Algebra, `x * 8`, `x / 8`, `x % 8` | a rule each |
+| `x / 10`, `x % 10` for words of up to 32 bits | a rule that computes the factor |
+| Reading a place after a store to it, or beside it | a rule about `load(store(b, i, v), j)` |
+| Common subexpressions, `x - x`, a load that was made before | nothing: the graph does it |
+| Skipping a second null or tag test | a property (which constructor). *Not built: there are no such values yet* |
+
+### The graph
+
+A **class** is a value, and the graph holds all ways that it knows to compute it ([graph.hthr](../../lib/native/optimize/graph.hthr)). What it means that a graph is true is short:
+
+> There is a table `g` with a value for each class. Whatever the graph says about a class is true of that value.
+
+`g` exists only in proofs. The values of the program are in it, wherever they are computed, and so are values that no code computes. So a rule can add an expression to the
+graph without a thought about scopes. That solved what the sketch couldn't do:
+
+- **Rules through several operations**, since the operations in between are classes, whether they are in the code or not.
+- **Joining two values that turn out equal later.** One class then speaks for both. What was computed from the other is looked at again, up to a fixed depth.
+- **Choosing by cost.** Each class knows its cheapest form. The prices are [one function](../../lib/native/optimize/price.hthr) from operations to numbers, and a model of a processor
+  takes its place later.
+
+**One walk uses it** ([walk.hthr](../../lib/native/optimize/walk.hthr)). It goes through the old code once. What the code computes goes into the graph, and nothing is written. Something is written only
+when a value is *needed*: by a jump, a test, a call, or an operation on a buffer. Then its cheapest form is written there, and what that needs before it. So dead code never appears, and a computation
+that only one side of a test needs is written on that side.
+
+*Why it is safe on every path:* a value is written where it is needed, in a way of which the graph knows that it is allowed. Values that several parts need are placed before the
+parts divide. Where, a plan says, and a bad plan makes slow code, never wrong code.
+
+**What came out differently.** We expected `Knowledge`, one interface for everything that can be known about all values in scope. With the graph it has only one user, so it is gone. Scopes were the
+hard part of it, and the graph doesn't have any.
+
+### Buffers, memory and the world stay in order
+
+**An operation on a buffer is written by the walk where the program has it, and nowhere else.** The graph knows its result, but no way to compute it. So the graph can't bring an old buffer back to
+life. It can only drop an operation: a load whose value is at hand isn't made again. The order of loads and stores is the order of the source.
+
+*This answers the question of the ownership thread about `memory` (`place-operations.md` on its branch)*, which is used in order, and where the old one is gone after a store:
+
+- **Loads and stores stay where they are at first.** It takes one line for each new operation, in the function `in_order`. The code after the ownership check needs nothing else from the optimizer.
+- **The two laws come in as rules that never write a load or store** ([stored.hthr](../../lib/native/optimize/stored.hthr), *built* for buffers). `load(store(b, i, v), j)` is `v` if `i` is `j`, and else
+  what `b` has there. A load that the program makes finds its value at hand by this, or stays as it is. No code moves over a store.
+- **A store that nobody reads** is dead code, not a rule. The walk leaves it out if nothing needs the buffer after it. If a later store overwrites it, it still stays: *not built*.
+- **Laws about whole buffers must not become rules**, such as "writing back what is there changes nothing", because its right side is the old buffer. `rule theorem` refuses operations on buffers for this reason.
+
+*Missing:* a theorem which says that code that uses each buffer once still does after the optimizer. The walk keeps it, but only the test in the machine stage says so. The statement depends on how ownership is
+written down for the code after the check, so it comes after that.
+
+### What leaves nothing behind
+
+What nothing uses is left out first, by a pass of its own ([thin.hthr](../../lib/native/optimize/thin.hthr)). It isn't only about operations:
+
+- a value that goes through a label or around a loop, and that nobody reads. A loop index that only counts for itself goes away too
+- a value that is the same at every jump to its label. It is taken from where it was before
+- a loop that gives nothing
+
+**It can't fail:** it is a function on any code, and its theorem has no condition. The walk is the same. No step of the optimizer tests its result and goes back to the old code, except one: writing an operation compares the
+numbers of places with the scope. It is proved that this test always passes where a run comes.
 
 ### Finding facts
 
@@ -526,14 +591,24 @@ the person proving something ask the same question, so there should be one answe
 3. theorems marked for it, `rule theorem`s included, applied up to a limited depth
 4. `omega` and `bv_decide`, with a limit on work
 
-What it finds is kept, with its proof, for as long as its context lasts. "Not found" is kept too. In a source
-proof this is a tactic. In the compiler it is part of the knowledge. Since code means what the source says, a
-fact about source values is a fact about the values in the code.
+The optimizer has the first three. A condition of a rule is asked in this way: it holds if the graph has it as a true test, or if it follows from the ranges of what is in it. As a tactic for source proofs this isn't built.
 
-When an optimization doesn't happen for lack of a fact, the compiler can say which. That turns "why is
-this slow?" into a statement that you can go and prove.
+When an optimization doesn't happen for lack of a fact, the compiler says which. `heather build --missing-facts` prints:
 
-### Rewriting or e-graphs
+```text
+low_byte:
+  `(x + y) & 255` is `x + y`, if this is known: `(x + y) <= 255`
+scaled:
+  `a / b` is computed in every round, and could be before the loop, if this is known: `b != 0`
+```
+
+[`missing.hthr`](../../lib/native/optimize/missing.hthr) goes through the finished code once more with the same graph. At each value it asks which rules fit but for a condition that is neither known nor known to be false, and at each
+loop which operations stay in it since they may not be allowed before it. It is a function on code like the rest, so [an example](../../lib/native/examples/missing.hthr) can state what it says. Normal builds don't pay for it.
+
+What it doesn't have yet: the names of a loop's values (they are `v5`), the place in the source, and the name of the rule. And today the fact has to come from a test in the program. That a *proof* in the source counts
+too is question 31.
+
+### Why an e-graph
 
 An e-graph keeps all the equal forms of a value and picks the best at the end. Plain rewriting picks as it goes.
 
@@ -546,28 +621,91 @@ pass as values are created.
 
 - **Their rules are written by a few experts who make sure they don't fight.** Ours come from anyone.
   With plain rewriting, one library's rule can undo another's, or hide the form a third one needs. An
-  e-graph makes the order of rules irrelevant, and that is worth more to us than the 2%.
+  e-graph makes the order of rules matter much less, and that is worth more to us than the 2%.
 - **We have more to choose between.** Conditional rules with real proofs, several representations, and
   large steps such as `fast == clear`, not only small local rules.
-- **Proof costs little.** What the e-graph must keep true is short: every equation in it holds for all
-  values in scope that fit what is known. With the engine proved, no explanation has to be produced or
+- **Proof costs little.** With the engine proved, no explanation has to be produced or
   replayed. Provers that do replay them [work hard to keep them small](https://arxiv.org/pdf/2209.03398).
 
-So I agree: **e-graph from the start**, as the main `Knowledge`, with the small rules above feeding it. Built like Cranelift's: a value enters the graph when it
-is created, rules apply then, and loops and memory stay in the code around it. We add a
-second round of full search where the cost model says that it matters, with a limit on work.
+Ours is built like Cranelift's: a value enters the graph when it is created, and rules apply then, up to a depth of 3. A second walk over the result is possible, and changed none of the examples.
 
-*What the sketch has:* the core of one, as a `Knowledge`. A value can have several forms, and rules made from theorems add
-them. `x + y` and `y + x` become one value because of the library's `add_comm`. The same rule for
-subtraction is refused where it is stated.
+**The library's [e-graph](../../lib/std/data/egraph.hthr) isn't used.** It has no statement that its equations are true, and its maps are far too slow in the kernel. What we took from it is the idea of
+the cheapest form.
 
-*What it doesn't have:* the small rules above as its input (its rules still mention scopes), rules that match through several operations, choosing by cost, and joining two values that turn
-out equal later. It also searches a plain list, so the kernel managed 40 operations in 0.2 s and ran out of steps at 80. A real one needs
-an index, and places as numbers (§6). The library already has [an e-graph](../../lib/std/data/egraph.hthr) with proofs about
-choosing the cheapest form. It has no statement yet that its equations are true.
+**What it costs.** The work grows in proportion to the program: 25, 50, 100 and 200 operations take 0.9, 1.7, 3.5 and 6.9 million steps of the kernel, with all rules of the library. Without rules it is a quarter of that. The
+sketch, with its list, ran out of steps at 80 operations. Five things keep it straight:
 
-*What no e-graph does:* loops, order, registers. Loops also need care, because a value differs from round
-to round, and `x == x + 0` makes a cycle. Our scopes help, since each round's values are new.
+- Classes are found by number in a [table](../../lib/native/table.hthr), and expressions and rules by a number made from their operation. Nothing is hashed with a random seed.
+- A rule says what each argument has to look like, such as "a constant" or "made by an addition". Most rules are left out by that, before anything is matched.
+- What a joined class touches again has a depth limit.
+- When classes are joined, some forms say the same as others. The old one goes away when the current one arrives, and a class that uses both is looked at once. Else patterns through several operations match each copy.
+- A test tells the graph something, and that tells it more. This stops where nothing is new.
+
+*Tests on one value inside each other* cost more than a straight line, since each new fact about the value looks at all its users again. `character_width` in [loops.hthr](../../lib/native/examples/loops.hthr) has 21
+operations and takes 9 million steps, and `utf8_valid` of the race takes about half of the 100 million that a build may use.
+
+For small functions, the optimizer pays for itself: `sum` with it compiles in fewer steps than `sum` without it, because the stages after it have less to do.
+
+### Tests
+
+A branch on `a && b` becomes one on `a` and then one on `b`, and the same for `a || b` and `!a`. The side that both lead to is then there twice, so this happens where it is small, which it is in the usual case: a jump out of a loop.
+What tests are made of is in the graph, as with every value. [testing.hthr](../../lib/native/optimize/testing.hthr) has this, and the split of a loop, which is the same step.
+
+### Labels
+
+In the intermediate language `a && b` is a block that gives back a bit, and a branch on it. The walk copies a small part behind a label to each jump that leads there. Where the jump
+brings a constant, the test behind the label is then known, and two tests with a bit in between become two branches. The [plan](../../lib/native/optimize/planner.hthr) decides how much is copied:
+up to 8 operations for each jump more than one if there is a test to win, and 2 otherwise. These are guesses, and need no proof.
+
+Where the part is too large for that, single jumps can still go past the label. The plan looks at the code behind it once more for each jump that brings a known value, and if little of it is left, that jump
+gets this little as its own code. So in `while i < n && xs[i] < 10 { … }` each test that fails leaves the loop directly, however long the loop is. `leading_number` in the examples shows it.
+A bit that is known is written as a constant from then on, and its test isn't computed again.
+
+### What it does to the examples
+
+Operations without the constants, which are mostly part of an instruction. The first number is outside the loops, the second one inside.
+[optimized.hthr](../../lib/native/examples/optimized.hthr) says them as theorems, so they can't get worse unseen.
+
+| | before | after | bytes before | after |
+| --- | --- | --- | --- | --- |
+| `sum` | 2 + 8 | 1 + 4 | 92 | 42 |
+| `memchr` | 1 + 8 | 0 + 4 | 124 | 58 |
+| `memcmp` | 5 + 8 | 0 + 7 | 158 | 83 |
+| `memcpy` | 0 + 4 | 0 + 4 | 47 | 39 |
+| `lower_bound` | 0 + 36 | 0 + 8 | 454 | 77 |
+| `sort` | 0 + 56 | 0 + 12 | *refused* | 106 |
+| `crc32` | 2 + 9 | 1 + 10 | | 73, and the table |
+| `fill_sum`, with `a * b + 7` in its loop | 0 + 14 | 2 + 5 | | |
+| `table_sum`, with `y * w + x` in the inner loop | 0 + 36 | 0 + 9 | | |
+| `scaled`, which divides `a / b` in its loop | 0 + 14, with 2 divisions | 2 + 10, one division, before the loop | | |
+| `four_products`, a loop of 4 rounds | 0 + 12 | 15 + 0 | | |
+| `column_sum`, which adds up `xs[k * 32 + j]` | 0 + 12, with 2 products | 0 + 5, no product | | |
+| `leading_number`, with `i < n && xs[i] - 48 < 10` | 0 + 39 | 0 + 8 | | |
+| `digit`, which is `(x / 10, x % 10)` | 2, both divisions | 6, no division | | |
+
+What a loop does once when it ends counts as inside where it stands there. That is why `crc32` seems to get worse: its last operation has moved to the exit.
+A table of constants isn't counted here. Its place is computed once, before the loop.
+
+`sort` had no code because the reader writes a loop once for each of its results, and the copies used an old buffer. The copies compute the same values, so they are the same classes, and all but one go away.
+
+### Next to gcc
+
+Time against `gcc -O2`, version 13, without vectors, on one Xeon of a cloud machine: the best of 300 runs, six times. What counts is the shape. The last digits differ from day to day.
+
+| | instructions, ours and gcc's | time, if gcc takes 1 | before the optimizer | what is left |
+| --- | --- | --- | --- | --- |
+| `sum`, `memchr`, `memcmp` | 10 and 11, 14 and 14, 20 and 26 | 1 | 2.3 to 3 | |
+| `table_sum` | 22 and 23 | about 1 | | |
+| `memcpy` | 10 and 9 | 1.25 | 1.5 | a jump: gcc has the test at the end of a round |
+| `lower_bound` | 20 and 19 | 1.5 | 5.5 | the same, and two moves |
+| `sort` | 25 and 21 | 2.5 | *refused* | gcc walks with a pointer, and this processor forwards a store faster to an address without an index |
+| `scaled` | 25 and 21 | 0.12 | | gcc divides in every round. With `-O3` it splits the loop as we do |
+| `four_products` | 16 and 10 | 0.75 | | gcc keeps the loop at `-O2` |
+
+What is left is in the machine stage: the order of blocks (question 33), which address to use, and which register a value goes to. CRC-32 is as fast as gcc's, since each byte waits for the load before it.
+
+[The race](../../bench/results/README.md) has more programs, with the machine code of each, and `scripts/race` measures them again. In the middle our code took 4 times as long as that of `gcc -O2` before the optimizer. Now it
+is less than 2, and half of the programs that compile are as fast.
 
 ### Loops
 
@@ -578,26 +716,44 @@ round keeps the relation and both leave together.
 | --- | --- | --- |
 | Buffer fields in registers | those fields as values | writing them back gives the buffer |
 | Strength reduction | one more value `j` | `j = 4 * i` |
-| Work moved out (*in the sketch*) | one more value outside | it is what the round would compute |
+| Work moved out | nothing: it is computed before | it is what the round would compute |
 | A check moved out | nothing | a fact, such as `i <= n` |
 | Unrolling | nothing | one round here is two there |
 | Vectors | wider values | each lane is one round |
 | Two loops into one | both states | each is where it was |
 | Recursion with a result to build | the partial result | joined with the rest, it is the answer |
 
+**The theorem is built**, for a relation of the form "the new loop carries the old values, and more values that are computed from them". It covers strength reduction, work moved out, unrolling, and rounds that stand
+before the loop. The plan says which of them happen. *What came out more general:* the theorem doesn't mention expressions. It takes whatever classes the graph can find from those of a round, as long as their values depend on the
+round's values only. So the values may use what was there before the loop, and other ways to find them need no new theorem about loops.
+
+**Moving work out is built.** The plan looks for values that don't change from round to round, and the walk computes them before the loop. It does so only where the graph knows that the operation is
+allowed there. A round that didn't need the value, or a loop without rounds, then has the work done for
+nothing. That costs a little and changes nothing.
+
+**Splitting on a test is built.** Operations in Heather come with tests that C doesn't have: a division gives a constant for 0, a shift by a word tests that it is small. In a loop the answer is often the same in each
+round, and the test keeps the division inside. So the walk makes the test once, before the loop, and writes the loop for each answer. Each of the two has learnt the answer, so the test is gone, and the division is
+allowed before the loop. It is the same proof as for a branch, with the same code on both sides. The limit is 48 operations for all copies together. Nested loops count with their copies, so code grows by a factor
+and not exponentially.
+
+**A few known rounds are written out.** Where a loop counts from one constant to another, and all its rounds together have at most 48 operations, they stand one after the other, and the graph works out that the last test ends it.
+This uses the rounds that may stand before a loop. The plan only guesses their number. A wrong guess leaves a loop behind the rounds.
+
+**Stepping along a line is built** (strength reduction, [steps.hthr](../../lib/native/optimize/steps.hthr)). If `k` goes up by a constant in each round, so does `k * 32 + j`. The plan finds such lines and has the loop
+carry them. Nothing says how they step: three rules bring constants to the outside, so the graph finds out that `(k + 1) * 32 + j` is `(k * 32 + j) + 32`, and that this is cheaper. It costs a register, so
+the plan does it only for a line that saves a product or two operations, in a loop with no other loop or call in it, and while at most eight values are kept. In the race's `matmul` there are more, so the line stays
+as it was. It would pay there too, if the machine stage saved a register around the loop and not in each round.
+
+The theorem also covers several rounds in one when their number isn't known. No plan asks for it yet, since a model of the processor should say when it pays.
+
 A user can give their own relation. It is an invariant, which is what people prove about loops anyway.
 
-### How the common passes are written
+### How the other passes are written
 
 | Pass | In this design |
 | --- | --- |
-| Constants, copies, common subexpressions, algebra | small pieces, or nothing at all |
-| Dead code | walk backwards with the values still needed. One theorem |
 | Placing calls inside | a `block` around moved code (§6). *Whether* to is a guess and needs no proof |
-| Jumping over a test whose answer is known | knowledge about a label's arguments, then a direct jump |
 | Specializing to a known argument | read the function again with the argument filled in. Heather already computes |
-| Loops | the relation above |
-| Memory: reads after writes, dead writes | knowledge, with facts about which ranges are apart (§13) |
 | Choosing instructions | rules whose right side is an instruction (§10) |
 | `fast == clear` | a rule on whole functions |
 
@@ -640,7 +796,7 @@ and no memory has changed but this part of the stack and the buffers that `f` wr
 For `sum` this joins up with what the reader proves, and the whole chain is one statement. The `0` is the stack for calls:
 
 ```heather
-theorem sum_right(xs: List<u8>, small: len(xs) < pow(2, 64)): Answers(compile_native(Target::usual, [part(sum_native)]), 0, sum_native.routine, (xs, ()), Inl((sum(xs), ())))
+theorem sum_right(xs: List<u8>, small: len(xs) < pow(2, 64)): Answers(compile_native(Target::usual, usual_rules, [part(sum_native)]), 0, sum_native.routine, (xs, ()), Inl((sum(xs), ())))
 ```
 
 ### The stages, and what each gives the next
@@ -857,10 +1013,10 @@ A table is part of the code's section and not of one for data. That saves the ob
 ### A program that is refused
 
 ```heather
-fn both_firsts(xs: List<u8>, some: 0 < len(xs)) → u8 {
+fn first_replaced(xs: List<u8>, some: 0 < len(xs)) → Pair<u8, List<u8>> {
     let mut ys = xs;
     ys[0] := 1;
-    xs[0] + ys[0]
+    (xs[0], ys)
 }
 ```
 
@@ -914,7 +1070,7 @@ fn mix(a, b: u64) → u64 { (a * b) ⊕ (a + b) }
 
 fn twice(a, b: u64) → u64 { let c = mix(a, b); mix(c, c - a) }
 
-theorem twice_right(a, b: u64): Answers(compile_native(Target::usual, [part(twice_native()), part(mix_native())]), 1, twice_native().routine, (a, (b, ())), Inl((twice(a, b), ())))
+theorem twice_right(a, b: u64): Answers(compile_native(Target::usual, usual_rules, [part(twice_native()), part(mix_native())]), 1, twice_native().routine, (a, (b, ())), Inl((twice(a, b), ())))
 ```
 
 `mix` and `twice` lie one after the other in the bytes. The `1` is one word of stack, for the address that `mix` returns to.
@@ -1633,9 +1789,8 @@ Mine first where I have a preference.
 
 1. **How do loops without an end compose** (§14)? The [design](../language/outside-world-design.md#11-the-open-questions-one-by-one) has this and
    others.
-2. **How does a rule on several operations enter the walk** (§9)? A `Local` rule returns one operation today and should
-   return a short piece of code.
-3. **How does the e-graph join two values** that turn out equal later (§9)? Each scope can see only some of them.
+2. *Answered:* a rule on several operations is an expression on each side (§9).
+3. *Answered:* two values that turn out equal later are joined, and scopes don't matter, since a class isn't tied to one (§9).
 4. **Does a representation get its own proof style** (§6), or is "memory represents this value" one more fact in the shared
    library of §13?
 5. **What does a published `Compiled(f)` contain** (§5): bytes, code, or both, so that callers can place it inside?
@@ -1659,6 +1814,18 @@ Mine first where I have a preference.
 12. **Who removes the double loops** (§10)? *Settled:* the reader. It makes [one loop for all the results of a loop](../../issues/native-reader-one-loop-for-all-values.md).
 13. **Do we take a plan from outside?** *Settled:* not now. `compile_with` stays open for one. What is wanted first is a proof about our own planner: a program that the compiler supports
    always gets a plan that passes. The conditions that remain, such as the size limit and the number of words of arguments, should be things that one can see in the program.
+
+**From the optimizer** (§9). None of these holds anything up: the recommendation is what is built, or nothing is.
+
+30. **Do we add an operation for the high half of a product?** `x / 10` on `u32` is a multiplication and a shift today, and on `u64` it stays a `div`, which takes several times as long: the product needs 128 bits. *Recommended:* yes,
+    `Op::high_product(w64)`. The proofs in [reciprocal.hthr](../../lib/native/optimize/reciprocal.hthr) hold for any width, and `mul` gives that half anyway. It needs one case in the machine stage.
+31. **How does a fact that is proved in the source reach the optimizer?** With `fn low(x: u64, h: x < 256) → u64 { x & 255 }`, the reader drops `h`, and the `& 255` stays. *Recommended:* an operation `known(b)` that takes a bit and gives
+    nothing. Its condition is that the bit is `true`, which `h` proves, and on the machine it is nothing. The optimizer learns `b` there as after a test. The proofs that places are apart, from the
+    [operations on places](place-operations.md), could come in the same way. It touches the reader and the operations.
+32. **Is every `rule theorem` in an imported file used?** Today yes, so importing a library can change what a function compiles to, and never what it returns. *Recommended:* keep that. The other way is a list in `heather.toml`, which people would forget.
+33. **Who moves the test of a loop to its end?** `memcpy` has two jumps in each round and gcc's has one. *Recommended:* the machine stage, when it puts blocks in order: it is about where code stands and not about what is computed.
+34. **How large may code get for speed?** A loop is split or written out up to 48 operations in all. *Recommended:* leave such numbers in the [planner](../../lib/native/optimize/planner.hthr) until the model of the processor is
+    back, and give users no switch for them now.
 
 Settled on 2026-12-22: no new kind of `fn` for asking for code, loops nest, the encoder's proof is ported, e-graphs from the start,
 and the kernel starts the compiler, which then runs by itself.
