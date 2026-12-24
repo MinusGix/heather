@@ -10,6 +10,29 @@ fn matrices_are_written_as_in_a_book() {
     assert!(ok, "{text}");
 }
 
+/// The matrices of the library, from a file that imports them.
+const IMPORTED: &str = "import std::linear;
+theorem steps<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>, D: Matrix<q, r, K>):
+    A * B * C * D ≈ A * (B * (C * D))
+{
+    calc {
+        A * B * C * D ≈ A * B * (C * D) := Matrix::mul_assoc(_, _, _),
+        ≈ A * (B * (C * D)) := Matrix::mul_assoc(_, _, _),
+    }
+}
+theorem inside<K: Semiring>({ m, n: ℕ }, A: Matrix<m, n, K>, B, C: Matrix<n, n, K>, h: B ≈ C): A * B ≈ A * C { by rw(h) }
+// One step is the other way round.
+theorem both_ways<K: Semiring>({ m, n: ℕ }, A, B, C, D: Matrix<m, n, K>, h: A ≈ B, g: C ≈ B, e: C = D): A ≈ D {
+    calc { A ≈ B := h, C ≈ B := g, C = D := e }
+}
+";
+
+#[test]
+fn the_library_has_them() {
+    let (ok, text) = check("imported-matrices", &[IMPORTED.to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
 /// Each source, after the program above, and what its message has to say.
 const REFUSED: &[(&str, &str)] = &[
     // Goals are printed with the symbols. An entry shows as what the instance of `Index` does.

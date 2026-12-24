@@ -30,6 +30,18 @@ same: λ A B => ∀ i < m, ∀ j < n, A[i, j] ≈ B[i, j],
 
 It goes with `∀ x ∈ xs, P(x)` in [[list-membership-notation]]. Minus agreed on 24 December 2026.
 
+## What is there (2026-12-24)
+
+All of the above, also with `∈`. `crates/k1-cli/tests/ranges.hthr` has it in theorems, in structures and in functions to `Sort`.
+
+- **After `∃` the body doesn't know `i < n`.** `∃ i < len(xs), xs[i] = 1` is refused, since it is `∃ i, i < len(xs) ∧ xs[i] = 1`, and the second half of an `∧` can't use a proof of the first.
+  An `∃` over the proof, `∃ i: ℕ, ∃ inside: i < len(xs), xs[i] = 1`, can. Making `∃ i < n` mean that would help here, and it would no longer be the statement with `∧` that
+  the library proves in most places.
+- One name for each range: `∀ i < n, ∀ j < n, …`. `∀ i, j < n, …` is refused and the message says that.
+- `∀ x ∈ xs` takes the type of `x` from the function that has the sign `∈`.
+
+What is left is the library, about 230 places in three spellings.
+
 ## Done when
 
 The two lines above check, and `lib/std/algebra/ring/sums.hthr` states its theorems this way.

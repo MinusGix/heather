@@ -69,12 +69,11 @@ namespace Prime {
 
     // A product mod a prime is `0` only when a factor is.
     theorem mul_eq_zero({ p: ℕ }, h: Prime(p), { x, y: Mod(p) }, g: x * y = 0): x = 0 ∨ y = 0 {
-        match Mod::eq_dec(x, 0) {
-            Inl(zero) => Inl(zero),
-            Inr(other) => {
-                have ⟨z, hz⟩ := invertible(h, other);
-                Inr(by ring(hz, g))
-            },
+        if zero: x = 0 {
+            Inl(zero)
+        } else {
+            have ⟨z, hz⟩ := invertible(h, zero);
+            Inr(by ring(hz, g))
         }
     }
 }
