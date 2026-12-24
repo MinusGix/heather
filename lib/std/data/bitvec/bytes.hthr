@@ -2,7 +2,7 @@ import self::core;
 import self::resize;
 import std::data::vec::vector;
 
-fn byte_snoc(k: Nat, v: Vector<BitVec(8)>(k), b: BitVec(8)) → Vector<BitVec(8)>(Succ(k)) { snoc(k, v, b) }
+fn byte_snoc(k: Nat, v: Array<BitVec(8), k>, b: BitVec(8)) → Array<BitVec(8), Succ(k)> { snoc(k, v, b) }
 
 // A nonempty vector splits into a byte and a vector one byte shorter.
 namespace BitVec {
@@ -20,7 +20,7 @@ namespace BitVec {
         }
     }
 
-    fn byte_tail(k: Nat, v: Vector<BitVec(8)>(Succ(k))) → Vector<BitVec(8)>(k) { vector_pack(k, vec_tail(v.value), byte_tail_length(k, v.value, vector_entries_len(Succ(k), v))) }
+    fn byte_tail(k: Nat, v: Array<BitVec(8), Succ(k)>) → Array<BitVec(8), k> { vector_pack(k, vec_tail(v.value), byte_tail_length(k, v.value, vector_entries_len(Succ(k), v))) }
 
     theorem byte_list_cons(k: Nat, xs: List<BitVec(8)>): len(xs) == Succ(k) → Cons(byte_head(xs), vec_tail(xs)) == xs {
         match xs {
@@ -40,23 +40,23 @@ namespace BitVec {
 fn byte_width(k: Nat) → Nat { mul(k, 8) }
 
 namespace BitVec {
-    fn bytes_le(k: Nat, w: BitVec(byte_width(k))) → Vector<BitVec(8)>(k) {
+    fn bytes_le(k: Nat, w: BitVec(byte_width(k))) → Array<BitVec(8), k> {
         match k generalizing (w) {
             Zero => vnil<BitVec(8)>(),
             Succ(j) with (ih) => vcons(j, take_low(8, byte_width(j), w), ih(drop_low(8, byte_width(j), w))),
         }
     }
 
-    fn of_bytes_le({ k: Nat }, v: Vector<BitVec(8)>(k)) → BitVec(byte_width(k)) {
+    fn of_bytes_le({ k: Nat }, v: Array<BitVec(8), k>) → BitVec(byte_width(k)) {
         match k generalizing (v) {
             Zero => BNil,
             Succ(j) with (ih) => concat(byte_head(v.value), ih(byte_tail(j, v))),
         }
     }
 
-    fn bytes_be(k: Nat, w: BitVec(byte_width(k))) → Vector<BitVec(8)>(k) { vector_reverse(k, bytes_le(k, w)) }
+    fn bytes_be(k: Nat, w: BitVec(byte_width(k))) → Array<BitVec(8), k> { vector_reverse(k, bytes_le(k, w)) }
 
-    fn of_bytes_be({ k: Nat }, v: Vector<BitVec(8)>(k)) → BitVec(byte_width(k)) { of_bytes_le(vector_reverse(k, v)) }
+    fn of_bytes_be({ k: Nat }, v: Array<BitVec(8), k>) → BitVec(byte_width(k)) { of_bytes_le(vector_reverse(k, v)) }
 
     fn with_byte_be(k: Nat, w: BitVec(byte_width(k)), r: Nat, b: BitVec(8)) → BitVec(byte_width(k)) { of_bytes_be(vector_update(k, bytes_be(k, w), r, b)) }
 
@@ -71,12 +71,12 @@ namespace BitVec {
                 let v := bytes_le(j, hi);
                 let t := byte_tail(j, vcons(j, lo, v));
                 let eq := vector_entries_inj(j, t, v, Refl());
-                trans(concat(lo, of_bytes_le(t)), concat(lo, hi), w, cong(|x: BitVec(byte_width(j))| concat(lo, x), of_bytes_le(t), hi, trans(of_bytes_le(t), of_bytes_le(v), hi, cong(|xs: Vector<BitVec(8)>(j)| of_bytes_le(xs), t, v, eq), ih(hi))), concat_take_drop(8, byte_width(j), w))
+                trans(concat(lo, of_bytes_le(t)), concat(lo, hi), w, cong(|x: BitVec(byte_width(j))| concat(lo, x), of_bytes_le(t), hi, trans(of_bytes_le(t), of_bytes_le(v), hi, cong(|xs: Array<BitVec(8), j>| of_bytes_le(xs), t, v, eq), ih(hi))), concat_take_drop(8, byte_width(j), w))
             },
         }
     }
 
-    theorem bytes_le_of_bytes_le(k: Nat, v: Vector<BitVec(8)>(k)): bytes_le(k, of_bytes_le(v)) == v {
+    theorem bytes_le_of_bytes_le(k: Nat, v: Array<BitVec(8), k>): bytes_le(k, of_bytes_le(v)) == v {
         match k generalizing (v) {
             Zero => vector_entries_inj(0, vnil<BitVec(8)>(), v, byte_list_nil(v.value, vector_entries_len(0, v))),
             Succ(j) with (ih) => {
@@ -94,17 +94,17 @@ namespace BitVec {
 namespace BitVec {
     theorem of_bytes_be_bytes_be(k: Nat, w: BitVec(byte_width(k))): of_bytes_be(bytes_be(k, w)) == w {
         let v := bytes_le(k, w);
-        trans(of_bytes_be(bytes_be(k, w)), of_bytes_le(v), w, cong(|xs: Vector<BitVec(8)>(k)| of_bytes_le(xs), vector_reverse(k, vector_reverse(k, v)), v, reverse_reverse(k, v)), of_bytes_le_bytes_le(k, w))
+        trans(of_bytes_be(bytes_be(k, w)), of_bytes_le(v), w, cong(|xs: Array<BitVec(8), k>| of_bytes_le(xs), vector_reverse(k, vector_reverse(k, v)), v, reverse_reverse(k, v)), of_bytes_le_bytes_le(k, w))
     }
 
-    theorem bytes_be_of_bytes_be(k: Nat, v: Vector<BitVec(8)>(k)): bytes_be(k, of_bytes_be(v)) == v {
+    theorem bytes_be_of_bytes_be(k: Nat, v: Array<BitVec(8), k>): bytes_be(k, of_bytes_be(v)) == v {
         let r := vector_reverse(k, v);
         trans(bytes_be(k, of_bytes_be(v)), vector_reverse(k, r), v, cong(vector_reverse<BitVec(8)>(k), bytes_le(k, of_bytes_be(v)), r, bytes_le_of_bytes_le(k, r)), reverse_reverse(k, v))
     }
 
-    theorem byte_swap_of_bytes_le(k: Nat, v: Vector<BitVec(8)>(k)): byte_swap(k, of_bytes_le(v)) == of_bytes_be(v) { cong(|xs: Vector<BitVec(8)>(k)| of_bytes_be(xs), bytes_le(k, of_bytes_le(v)), v, bytes_le_of_bytes_le(k, v)) }
+    theorem byte_swap_of_bytes_le(k: Nat, v: Array<BitVec(8), k>): byte_swap(k, of_bytes_le(v)) == of_bytes_be(v) { cong(|xs: Array<BitVec(8), k>| of_bytes_be(xs), bytes_le(k, of_bytes_le(v)), v, bytes_le_of_bytes_le(k, v)) }
 
-    theorem byte_swap_of_bytes_be(k: Nat, v: Vector<BitVec(8)>(k)): byte_swap(k, of_bytes_be(v)) == of_bytes_le(v) { cong(|xs: Vector<BitVec(8)>(k)| of_bytes_le(xs), bytes_be(k, of_bytes_be(v)), v, bytes_be_of_bytes_be(k, v)) }
+    theorem byte_swap_of_bytes_be(k: Nat, v: Array<BitVec(8), k>): byte_swap(k, of_bytes_be(v)) == of_bytes_le(v) { cong(|xs: Array<BitVec(8), k>| of_bytes_le(xs), bytes_be(k, of_bytes_be(v)), v, bytes_be_of_bytes_be(k, v)) }
 
     theorem byte_swap_byte_swap(k: Nat, w: BitVec(byte_width(k))): byte_swap(k, byte_swap(k, w)) == w { trans(byte_swap(k, byte_swap(k, w)), of_bytes_be(bytes_be(k, w)), w, byte_swap_of_bytes_le(k, bytes_be(k, w)), of_bytes_be_bytes_be(k, w)) }
 }
@@ -130,14 +130,14 @@ namespace BitVec {
 }
 
 namespace BitVec {
-    theorem of_bytes_le_cons(k: Nat, b: BitVec(8), v: Vector<BitVec(8)>(k)): of_bytes_le(vcons(k, b, v)) == concat(b, of_bytes_le(v)) {
+    theorem of_bytes_le_cons(k: Nat, b: BitVec(8), v: Array<BitVec(8), k>): of_bytes_le(vcons(k, b, v)) == concat(b, of_bytes_le(v)) {
         let t := byte_tail(k, vcons(k, b, v));
-        map_eq(|xs: Vector<BitVec(8)>(k)| concat(b, of_bytes_le(xs)), t, v, vector_entries_inj(k, t, v, Refl()))
+        map_eq(|xs: Array<BitVec(8), k>| concat(b, of_bytes_le(xs)), t, v, vector_entries_inj(k, t, v, Refl()))
     }
 
-    theorem of_bytes_be_snoc(k: Nat, v: Vector<BitVec(8)>(k), b: BitVec(8)): of_bytes_be(byte_snoc(k, v, b)) == concat(b, of_bytes_be(v)) {
+    theorem of_bytes_be_snoc(k: Nat, v: Array<BitVec(8), k>, b: BitVec(8)): of_bytes_be(byte_snoc(k, v, b)) == concat(b, of_bytes_be(v)) {
         let r := vector_reverse(k, v);
-        trans(of_bytes_be(byte_snoc(k, v, b)), of_bytes_le(vcons(k, b, r)), concat(b, of_bytes_be(v)), map_eq(|xs: Vector<BitVec(8)>(Succ(k))| of_bytes_le(xs), vector_reverse(Succ(k), byte_snoc(k, v, b)), vcons(k, b, r), reverse_snoc(k, v, b)), of_bytes_le_cons(k, b, r))
+        trans(of_bytes_be(byte_snoc(k, v, b)), of_bytes_le(vcons(k, b, r)), concat(b, of_bytes_be(v)), map_eq(|xs: Array<BitVec(8), Succ(k)>| of_bytes_le(xs), vector_reverse(Succ(k), byte_snoc(k, v, b)), vcons(k, b, r), reverse_snoc(k, v, b)), of_bytes_le_cons(k, b, r))
     }
 }
 
@@ -146,7 +146,7 @@ namespace BitVec {
 
     theorem concat_nil_byte(x: BitVec(8)): concat(x, BNil) == x = trans(concat(x, BNil), resize(x, 8), x, zeros_over_resize(8, 0, x), resize_self(8, x));
 
-    fn four_bytes(b0, b1, b2, b3: BitVec(8)) → Vector<BitVec(8)>(4) { vcons(3, b0, vcons(2, b1, vcons(1, b2, vcons(0, b3, vnil<BitVec(8)>())))) }
+    fn four_bytes(b0, b1, b2, b3: BitVec(8)) → Array<BitVec(8), 4> { vcons(3, b0, vcons(2, b1, vcons(1, b2, vcons(0, b3, vnil<BitVec(8)>())))) }
 
     theorem of_bytes_le_four(b0, b1, b2, b3: BitVec(8)): of_bytes_le(four_bytes(b0, b1, b2, b3)) == concat(b0, concat(b1, concat(b2, b3))) = map_eq(|top: BitVec(8)| concat(b0, concat(b1, concat(b2, top))), concat(b3, BNil), b3, concat_nil_byte(b3));
 

@@ -3,31 +3,31 @@ import std::data::list::list;
 // Squashed length evidence lets list equality determine vector equality.
 fn has_length<A>(n: Nat, xs: List<A>) → Sort { len(xs) == n }
 
-fn Vector<A>(n: Nat) → Sort { Restricted<List<A>>(has_length<A>(n)) }
+fn Array<A, n: Nat> → Sort { Restricted<List<A>>(has_length<A>(n)) }
 
-fn vector_pack<A>(n: Nat, xs: List<A>, h: len(xs) == n) → Vector<A>(n) { Restricted::mk(xs, Squash::mk(h)) }
+fn vector_pack<A>(n: Nat, xs: List<A>, h: len(xs) == n) → Array<A, n> { Restricted::mk(xs, Squash::mk(h)) }
 
-fn vector_entries<A>(n: Nat, v: Vector<A>(n)) → List<A> { v.value }
+fn vector_entries<A>(n: Nat, v: Array<A, n>) → List<A> { v.value }
 
-theorem vector_entries_len<A>(n: Nat, v: Vector<A>(n)): len(v.value) == n { recover(v.valid, eq_dec(len(v.value), n)) }
+theorem vector_entries_len<A>(n: Nat, v: Array<A, n>): len(v.value) == n { recover(v.valid, eq_dec(len(v.value), n)) }
 
-theorem vector_entries_inj<A>(n: Nat, v, w: Vector<A>(n)): v.value == w.value → v == w { project_inj(has_length<A>(n), v, w) }
+theorem vector_entries_inj<A>(n: Nat, v, w: Array<A, n>): v.value == w.value → v == w { project_inj(has_length<A>(n), v, w) }
 
-fn vnil<A>() → Vector<A>(0) { vector_pack(0, Nil<A>, Refl()) }
+fn vnil<A>() → Array<A, 0> { vector_pack(0, Nil<A>, Refl()) }
 
-fn vcons<A>(n: Nat, x: A, v: Vector<A>(n)) → Vector<A>(Succ(n)) { vector_pack(Succ(n), Cons(x, v.value), next_eq(vector_entries_len(n, v))) }
+fn vcons<A>(n: Nat, x: A, v: Array<A, n>) → Array<A, Succ(n)> { vector_pack(Succ(n), Cons(x, v.value), next_eq(vector_entries_len(n, v))) }
 
 theorem vector_snoc_len(a, b, c: Nat, p: a == b + 1, q: b == c): a == Succ(c) { by omega }
 
-fn snoc<A>(n: Nat, v: Vector<A>(n), x: A) → Vector<A>(Succ(n)) { vector_pack(Succ(n), append(v.value, [x]), vector_snoc_len(len(append(v.value, [x])), len(v.value), n, len_append(v.value, [x]), vector_entries_len(n, v))) }
+fn snoc<A>(n: Nat, v: Array<A, n>, x: A) → Array<A, Succ(n)> { vector_pack(Succ(n), append(v.value, [x]), vector_snoc_len(len(append(v.value, [x])), len(v.value), n, len_append(v.value, [x]), vector_entries_len(n, v))) }
 
-fn vector_reverse<A>(n: Nat, v: Vector<A>(n)) → Vector<A>(n) { vector_pack(n, rev(v.value), trans(len(rev(v.value)), len(v.value), n, rev_len(v.value), vector_entries_len(n, v))) }
+fn vector_reverse<A>(n: Nat, v: Array<A, n>) → Array<A, n> { vector_pack(n, rev(v.value), trans(len(rev(v.value)), len(v.value), n, rev_len(v.value), vector_entries_len(n, v))) }
 
-theorem reverse_snoc<A>(n: Nat, v: Vector<A>(n), x: A): vector_reverse(Succ(n), snoc(n, v, x)) == vcons(n, x, vector_reverse(n, v)) { vector_entries_inj(Succ(n), vector_reverse(Succ(n), snoc(n, v, x)), vcons(n, x, vector_reverse(n, v)), rev_append(v.value, [x])) }
+theorem reverse_snoc<A>(n: Nat, v: Array<A, n>, x: A): vector_reverse(Succ(n), snoc(n, v, x)) == vcons(n, x, vector_reverse(n, v)) { vector_entries_inj(Succ(n), vector_reverse(Succ(n), snoc(n, v, x)), vcons(n, x, vector_reverse(n, v)), rev_append(v.value, [x])) }
 
-theorem reverse_reverse<A>(n: Nat, v: Vector<A>(n)): vector_reverse(n, vector_reverse(n, v)) == v { vector_entries_inj(n, vector_reverse(n, vector_reverse(n, v)), v, rev_involutive(v.value)) }
+theorem reverse_reverse<A>(n: Nat, v: Array<A, n>): vector_reverse(n, vector_reverse(n, v)) == v { vector_entries_inj(n, vector_reverse(n, vector_reverse(n, v)), v, rev_involutive(v.value)) }
 
-theorem vector_entries_snoc<A>(n: Nat, v: Vector<A>(n), x: A): vector_entries(Succ(n), snoc(n, v, x)) == append(v.value, [x]) { Refl() }
+theorem vector_entries_snoc<A>(n: Nat, v: Array<A, n>, x: A): vector_entries(Succ(n), snoc(n, v, x)) == append(v.value, [x]) { Refl() }
 
 fn vec_tail<A>(xs: List<A>) → List<A> {
     match xs {
@@ -36,14 +36,14 @@ fn vec_tail<A>(xs: List<A>) → List<A> {
     }
 }
 
-fn vector_of<A>(xs: List<A>, k: Nat, pad: A) → Vector<A>(k) {
+fn vector_of<A>(xs: List<A>, k: Nat, pad: A) → Array<A, k> {
     match k generalizing (xs) {
         Zero => vnil<A>(),
         Succ(j) with (ih) => vcons(j, or_pad(nth(xs, 0), pad), ih(vec_tail(xs))),
     }
 }
 
-fn vector_at<A>(xs: List<A>, start, k: Nat, pad: A) → Vector<A>(k) { vector_of(drop(xs, start), k, pad) }
+fn vector_at<A>(xs: List<A>, start, k: Nat, pad: A) → Array<A, k> { vector_of(drop(xs, start), k, pad) }
 
 theorem vector_of_drop<A>(xs: List<A>, pad: A, k, start: Nat): vector_of(drop(xs, start), k, pad) == vector_at(xs, start, k, pad) { Refl() }
 
@@ -89,47 +89,47 @@ theorem entries_vector_of<A>(k: Nat, pad: A, xs: List<A>): len(xs) == k → vect
     }
 }
 
-theorem vector_of_entries_exact<A>(k: Nat, pad: A, v: Vector<A>(k)): vector_of(v.value, k, pad) == v { vector_entries_inj(k, vector_of(v.value, k, pad), v, entries_vector_of(k, pad, v.value, vector_entries_len(k, v))) }
+theorem vector_of_entries_exact<A>(k: Nat, pad: A, v: Array<A, k>): vector_of(v.value, k, pad) == v { vector_entries_inj(k, vector_of(v.value, k, pad), v, entries_vector_of(k, pad, v.value, vector_entries_len(k, v))) }
 
-theorem vector_of_entries<A>(k: Nat, pad: A, v: Vector<A>(k), rest: List<A>): vector_of(append(v.value, rest), k, pad) == v { trans(vector_of(append(v.value, rest), k, pad), vector_of(v.value, k, pad), v, vector_of_append(k, pad, v.value, rest, le_cast(len(v.value), k, len(v.value), len(v.value), vector_entries_len(k, v), Refl(), le_refl(len(v.value)))), vector_of_entries_exact(k, pad, v)) }
+theorem vector_of_entries<A>(k: Nat, pad: A, v: Array<A, k>, rest: List<A>): vector_of(append(v.value, rest), k, pad) == v { trans(vector_of(append(v.value, rest), k, pad), vector_of(v.value, k, pad), v, vector_of_append(k, pad, v.value, rest, le_cast(len(v.value), k, len(v.value), len(v.value), vector_entries_len(k, v), Refl(), le_refl(len(v.value)))), vector_of_entries_exact(k, pad, v)) }
 
-theorem vec_inside<A>(n: Nat, v: Vector<A>(n), i: Nat, h: i < n): i < len(v.value) { lt_cast(i, i, n, len(v.value), Refl(), sym(len(v.value), n, vector_entries_len(n, v)), h) }
+theorem vec_inside<A>(n: Nat, v: Array<A, n>, i: Nat, h: i < n): i < len(v.value) { lt_cast(i, i, n, len(v.value), Refl(), sym(len(v.value), n, vector_entries_len(n, v)), h) }
 
-fn vector_index<A>(n: Nat, v: Vector<A>(n), i: Nat, h: i < n) → A { list_at(v.value, i, vec_inside(n, v, i, h)) }
+fn vector_index<A>(n: Nat, v: Array<A, n>, i: Nat, h: i < n) → A { list_at(v.value, i, vec_inside(n, v, i, h)) }
 
-fn vector_get<A>(n: Nat, v: Vector<A>(n), i: Nat, pad: A) → A { or_pad(nth(v.value, i), pad) }
+fn vector_get<A>(n: Nat, v: Array<A, n>, i: Nat, pad: A) → A { or_pad(nth(v.value, i), pad) }
 
-theorem vector_entries_nth<A>(n: Nat, v: Vector<A>(n), i: Nat, h: i < n): nth(v.value, i) == Some(vector_index(n, v, i, h)) { at_nth(v.value, i, vec_inside(n, v, i, h)) }
+theorem vector_entries_nth<A>(n: Nat, v: Array<A, n>, i: Nat, h: i < n): nth(v.value, i) == Some(vector_index(n, v, i, h)) { at_nth(v.value, i, vec_inside(n, v, i, h)) }
 
-theorem vector_index_irrel<A>(n: Nat, v: Vector<A>(n), i: Nat, h, g: i < n): vector_index(n, v, i, h) == vector_index(n, v, i, g) { at_of_nth_eq(v.value, v.value, i, i, vec_inside(n, v, i, h), vec_inside(n, v, i, g), Refl()) }
+theorem vector_index_irrel<A>(n: Nat, v: Array<A, n>, i: Nat, h, g: i < n): vector_index(n, v, i, h) == vector_index(n, v, i, g) { at_of_nth_eq(v.value, v.value, i, i, vec_inside(n, v, i, h), vec_inside(n, v, i, g), Refl()) }
 
-theorem vector_get_inside<A>(n: Nat, v: Vector<A>(n), i: Nat, pad: A, h: i < n): vector_get(n, v, i, pad) == vector_index(n, v, i, h) { cong(|o: Option<A>| or_pad(o, pad), nth(v.value, i), Some(vector_index(n, v, i, h)), vector_entries_nth(n, v, i, h)) }
+theorem vector_get_inside<A>(n: Nat, v: Array<A, n>, i: Nat, pad: A, h: i < n): vector_get(n, v, i, pad) == vector_index(n, v, i, h) { cong(|o: Option<A>| or_pad(o, pad), nth(v.value, i), Some(vector_index(n, v, i, h)), vector_entries_nth(n, v, i, h)) }
 
-theorem vector_get_past<A>(n: Nat, v: Vector<A>(n), i: Nat, pad: A, h: n <= i): vector_get(n, v, i, pad) == pad { cong(|o: Option<A>| or_pad(o, pad), nth(v.value, i), None<A>, nth_past_end(v.value, i, le_cast(n, len(v.value), i, i, sym(len(v.value), n, vector_entries_len(n, v)), Refl(), h))) }
+theorem vector_get_past<A>(n: Nat, v: Array<A, n>, i: Nat, pad: A, h: n <= i): vector_get(n, v, i, pad) == pad { cong(|o: Option<A>| or_pad(o, pad), nth(v.value, i), None<A>, nth_past_end(v.value, i, le_cast(n, len(v.value), i, i, sym(len(v.value), n, vector_entries_len(n, v)), Refl(), h))) }
 
-fn vector_update<A>(n: Nat, v: Vector<A>(n), i: Nat, a: A) → Vector<A>(n) { vector_pack(n, update(v.value, i, |x: A| a), trans(len(update(v.value, i, |x: A| a)), len(v.value), n, len_update(v.value, i, |x: A| a), vector_entries_len(n, v))) }
+fn vector_update<A>(n: Nat, v: Array<A, n>, i: Nat, a: A) → Array<A, n> { vector_pack(n, update(v.value, i, |x: A| a), trans(len(update(v.value, i, |x: A| a)), len(v.value), n, len_update(v.value, i, |x: A| a), vector_entries_len(n, v))) }
 
-theorem vector_entries_update<A>(n: Nat, v: Vector<A>(n), i: Nat, a: A): vector_entries(n, vector_update(n, v, i, a)) == update(v.value, i, |x: A| a) { Refl() }
+theorem vector_entries_update<A>(n: Nat, v: Array<A, n>, i: Nat, a: A): vector_entries(n, vector_update(n, v, i, a)) == update(v.value, i, |x: A| a) { Refl() }
 
-theorem vector_index_update_same<A>(n: Nat, v: Vector<A>(n), i, j: Nat, a: A, h: j < n, e: j == i): vector_index(n, vector_update(n, v, i, a), j, h) == a {
+theorem vector_index_update_same<A>(n: Nat, v: Array<A, n>, i, j: Nat, a: A, h: j < n, e: j == i): vector_index(n, vector_update(n, v, i, a), j, h) == a {
     rw(-e);
     at_update_same(v.value, j, |x: A| a, vec_inside(n, vector_update(n, v, j, a), j, h), vec_inside(n, v, j, h))
 }
 
-theorem vector_index_update_other<A>(n: Nat, v: Vector<A>(n), i, j: Nat, a: A, h: j < n, ne: (j == i) → Empty): vector_index(n, vector_update(n, v, i, a), j, h) == vector_index(n, v, j, h) { at_update_other(v.value, i, |x: A| a, j, vec_inside(n, vector_update(n, v, i, a), j, h), vec_inside(n, v, j, h), ne) }
+theorem vector_index_update_other<A>(n: Nat, v: Array<A, n>, i, j: Nat, a: A, h: j < n, ne: (j == i) → Empty): vector_index(n, vector_update(n, v, i, a), j, h) == vector_index(n, v, j, h) { at_update_other(v.value, i, |x: A| a, j, vec_inside(n, vector_update(n, v, i, a), j, h), vec_inside(n, v, j, h), ne) }
 
-theorem vector_get_update_same<A>(n: Nat, v: Vector<A>(n), i: Nat, a, pad: A, h: i < n): vector_get(n, vector_update(n, v, i, a), i, pad) == a {
+theorem vector_get_update_same<A>(n: Nat, v: Array<A, n>, i: Nat, a, pad: A, h: i < n): vector_get(n, vector_update(n, v, i, a), i, pad) == a {
     let w = vector_update(n, v, i, a);
     trans(vector_get(n, w, i, pad), vector_index(n, w, i, h), a, vector_get_inside(n, w, i, pad, h), vector_index_update_same(n, v, i, i, a, h, Refl()))
 }
 
-theorem vector_get_update_other<A>(n: Nat, v: Vector<A>(n), i, j: Nat, a, pad: A, ne: (j == i) → Empty): vector_get(n, vector_update(n, v, i, a), j, pad) == vector_get(n, v, j, pad) { cong(|o: Option<A>| or_pad(o, pad), nth(update(v.value, i, |x: A| a), j), nth(v.value, j), nth_update_other(v.value, i, |x: A| a, j, ne)) }
+theorem vector_get_update_other<A>(n: Nat, v: Array<A, n>, i, j: Nat, a, pad: A, ne: (j == i) → Empty): vector_get(n, vector_update(n, v, i, a), j, pad) == vector_get(n, v, j, pad) { cong(|o: Option<A>| or_pad(o, pad), nth(update(v.value, i, |x: A| a), j), nth(v.value, j), nth_update_other(v.value, i, |x: A| a, j, ne)) }
 
-theorem vector_update_past<A>(n: Nat, v: Vector<A>(n), i: Nat, a: A, h: n <= i): vector_update(n, v, i, a) == v { vector_entries_inj(n, vector_update(n, v, i, a), v, update_past(v.value, i, |x: A| a, le_cast(n, len(v.value), i, i, sym(len(v.value), n, vector_entries_len(n, v)), Refl(), h))) }
+theorem vector_update_past<A>(n: Nat, v: Array<A, n>, i: Nat, a: A, h: n <= i): vector_update(n, v, i, a) == v { vector_entries_inj(n, vector_update(n, v, i, a), v, update_past(v.value, i, |x: A| a, le_cast(n, len(v.value), i, i, sym(len(v.value), n, vector_entries_len(n, v)), Refl(), h))) }
 
-theorem vector_update_self<A>(n: Nat, v: Vector<A>(n), i: Nat, pad: A): vector_update(n, v, i, vector_get(n, v, i, pad)) == v { vector_entries_inj(n, vector_update(n, v, i, vector_get(n, v, i, pad)), v, update_same(v.value, pad, i)) }
+theorem vector_update_self<A>(n: Nat, v: Array<A, n>, i: Nat, pad: A): vector_update(n, v, i, vector_get(n, v, i, pad)) == v { vector_entries_inj(n, vector_update(n, v, i, vector_get(n, v, i, pad)), v, update_same(v.value, pad, i)) }
 
-theorem vector_ext<A>(n: Nat, v, w: Vector<A>(n), eq: (i: Nat) → (h: i < n) → vector_index(n, v, i, h) == vector_index(n, w, i, h)): v == w {
+theorem vector_ext<A>(n: Nat, v, w: Array<A, n>, eq: (i: Nat) → (h: i < n) → vector_index(n, v, i, h) == vector_index(n, w, i, h)): v == w {
     vector_entries_inj(n, v, w, ext_nth(v.value, w.value, trans(len(v.value), n, len(w.value), vector_entries_len(n, v), sym(len(w.value), n, vector_entries_len(n, w))), |i: Nat, h: i < len(v.value)| {
         let b = lt_cast(i, i, len(v.value), n, Refl(), vector_entries_len(n, v), h);
         let x = vector_index(n, v, i, b);
@@ -148,7 +148,7 @@ theorem vec_overwrite<A>(xs: List<A>, i: Nat, a, b: A): update(update(xs, i, |z:
     }
 }
 
-theorem vector_update_update_same<A>(n: Nat, v: Vector<A>(n), i: Nat, a, b: A): vector_update(n, vector_update(n, v, i, a), i, b) == vector_update(n, v, i, b) { vector_entries_inj(n, vector_update(n, vector_update(n, v, i, a), i, b), vector_update(n, v, i, b), vec_overwrite(v.value, i, a, b)) }
+theorem vector_update_update_same<A>(n: Nat, v: Array<A, n>, i: Nat, a, b: A): vector_update(n, vector_update(n, v, i, a), i, b) == vector_update(n, v, i, b) { vector_entries_inj(n, vector_update(n, vector_update(n, v, i, a), i, b), vector_update(n, v, i, b), vec_overwrite(v.value, i, a, b)) }
 
 theorem vec_commute<A>(xs: List<A>, i, k: Nat, a, b: A): ((i == k) → Empty) → update(update(xs, i, |z: A| a), k, |z: A| b) == update(update(xs, k, |z: A| b), i, |z: A| a) {
     match xs generalizing (i, k) {
@@ -166,7 +166,7 @@ theorem vec_commute<A>(xs: List<A>, i, k: Nat, a, b: A): ((i == k) → Empty) �
     }
 }
 
-theorem vector_update_update_apart<A>(n: Nat, v: Vector<A>(n), i, k: Nat, a, b: A, ne: (i == k) → Empty): vector_update(n, vector_update(n, v, i, a), k, b) == vector_update(n, vector_update(n, v, k, b), i, a) { vector_entries_inj(n, vector_update(n, vector_update(n, v, i, a), k, b), vector_update(n, vector_update(n, v, k, b), i, a), vec_commute(v.value, i, k, a, b, ne)) }
+theorem vector_update_update_apart<A>(n: Nat, v: Array<A, n>, i, k: Nat, a, b: A, ne: (i == k) → Empty): vector_update(n, vector_update(n, v, i, a), k, b) == vector_update(n, vector_update(n, v, k, b), i, a) { vector_entries_inj(n, vector_update(n, vector_update(n, v, i, a), k, b), vector_update(n, vector_update(n, v, k, b), i, a), vec_commute(v.value, i, k, a, b, ne)) }
 
 theorem vec_tail_nth<A>(xs: List<A>, j: Nat): nth(vec_tail(xs), j) == nth(xs, Succ(j)) {
     match xs {

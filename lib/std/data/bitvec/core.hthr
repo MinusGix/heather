@@ -374,7 +374,7 @@ namespace BitVec {
         }
     }
 
-    fn from_bits({ n: Nat }, bits: Vector<Bool>(n)) → BitVec(n) { tabulate(n, |j: Nat| vector_get(n, bits, j, false)) }
+    fn from_bits({ n: Nat }, bits: Array<Bool, n>) → BitVec(n) { tabulate(n, |j: Nat| vector_get(n, bits, j, false)) }
 
     theorem nil_eq_from_bits(): BNil == from_bits(vnil<Bool>()) { Refl() }
 

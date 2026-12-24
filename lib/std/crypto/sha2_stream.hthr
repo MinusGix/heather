@@ -363,10 +363,10 @@ namespace Sha2 {
 }
 
 namespace Sha2 {
-    theorem word_of_bytes(k: Nat, v: Vector<BitVec(8)>(k)): parse_piece(k, vector_entries(k, v)) == BitVec::of_bytes_be(v) {
+    theorem word_of_bytes(k: Nat, v: Array<BitVec(8), k>): parse_piece(k, vector_entries(k, v)) == BitVec::of_bytes_be(v) {
         let w := BitVec::of_bytes_be(v);
         let h := BitVec::bytes_be_of_bytes_be(k, v);
-        trans(parse_piece(k, vector_entries(k, v)), parse_piece(k, spelling(k, w)), w, map_eq(|xs: Vector<BitVec(8)>(k)| parse_piece(k, vector_entries(k, xs)), v, BitVec::bytes_be(k, w), sym(BitVec::bytes_be(k, w), v, h)), word_of_spelled(k, w))
+        trans(parse_piece(k, vector_entries(k, v)), parse_piece(k, spelling(k, w)), w, map_eq(|xs: Array<BitVec(8), k>| parse_piece(k, vector_entries(k, xs)), v, BitVec::bytes_be(k, w), sym(BitVec::bytes_be(k, w), v, h)), word_of_spelled(k, w))
     }
 
     theorem spelling_update(k: Nat, w: BitVec(byte_width(k)), r: Nat, b: BitVec(8)): spelling(k, BitVec::with_byte_be(k, w, r, b)) == vector_entries(k, vector_update(k, BitVec::bytes_be(k, w), r, b)) {
