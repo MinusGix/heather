@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # scripts/test [cargo test arguments...]
 # scripts/test --isolate PACKAGE TARGET TEST
+# scripts/test --checks
 # Without arguments it checks the libraries and runs every test,
 # several test binaries at once (scripts/run-test-binaries, which
-# HEATHER_TEST_JOBS bounds). Focused runs go through cargo alone.
+# HEATHER_TEST_JOBS bounds). Focused runs go through cargo alone. --checks
+# does what comes before the tests: the scripts, the build and the libraries.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Keep the checkout's exit and scope separate from the recorded master
-# evidence. This also runs when a preflight or build fails before the
-# runner can emit a suite line. Sentinel parses that line on stdout.
+# evidence. This also runs when a check or a build fails before the runner
+# can emit a suite line. scripts/sentinel reads that line, and `stopped at`.
 checkout=$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 export HEATHER_TEST_START_SHA="$checkout"
 scope=full
@@ -24,27 +26,35 @@ case "${1:-}" in
     scope="isolated $2 $3::$4"
     set -- -p "$2" --test "$3" "$4" -- --exact
     ;;
+  --checks) scope=checks ;;
   ?*) scope=focused ;;
 esac
 report_checkout() {
   local code=$?
   if [[ -n $library ]]; then kill "$library" 2>/dev/null || true; fi
-  rm -f ${counts:+"$counts"} ${library_log:+"$library_log"}
+  if (( code != 0 )) && [[ -n $step ]]; then echo "== stopped at: $step =="; fi
   printf '\n== Checkout %s (%s) exited %d ==\n' "$checkout" "$scope" "$code" >&2
-  scripts/master-status --cached >&2 || echo 'Master verification unavailable.' >&2
+  local failures=()
+  if [[ -n $counts ]]; then mapfile -t failures < <(sed 1d "$counts"); fi
+  scripts/master-status --cached -- "${failures[@]}" >&2 || echo 'Master verification unavailable.' >&2
+  rm -f ${counts:+"$counts"} ${library_log:+"$library_log"}
 }
-counts= library= library_log=
+counts= library= library_log= step=
 trap report_checkout EXIT
 suite_started=$SECONDS
 
 # Keep nested corpus builds in the same target directory as the outer build.
 export CARGO_TARGET_DIR="$(realpath -m "${CARGO_TARGET_DIR:-target}")"
 export RUST_TEST_THREADS="${RUST_TEST_THREADS:-4}"
-if (( $# == 0 )); then
-  python3 scripts/test-master-status.py
+if [[ $scope == full || $scope == checks ]]; then
+  step='tests of the scripts'
+  python3 scripts/test-sentinel.py
   python3 scripts/test-run-test-binaries.py
+  step='release build'
   cargo build --release -p heather-k1-cli --bin heather
+  step='format of lib/'
   "$CARGO_TARGET_DIR/release/heather" fmt --check lib
+  step='library check'
   # The library is checked beside the build of the tests. Neither keeps every
   # core busy for long. All areas are one graph of modules, so each module is
   # checked once, as soon as its imports are. `std_together` imports every area
@@ -61,12 +71,18 @@ if (( $# == 0 )); then
   MEMORY_GIB=16 CPU_SECONDS=1500 "${check[@]}" --timings --root lib \
     lib/std lib/native lib/k1/entry.hthr lib/x86/entry.hthr "$together" > "$library_log" 2>&1 &
   library=$!
-  cargo test --workspace --no-run
+  if [[ $scope == full ]]; then
+    step='build of the tests'
+    cargo test --workspace --no-run
+    step='library check'
+  fi
   library_status=0
   wait "$library" || library_status=$?
   library=
   cat "$library_log"
   if (( library_status != 0 )); then exit "$library_status"; fi
+  step=
+  if [[ $scope == checks ]]; then exit 0; fi
 fi
 
 # Allow room for mold's 8 GiB virtual reservation during nested release builds.
@@ -81,7 +97,8 @@ else
 fi 2>&1 | awk -v out="$counts" '
   { print; fflush() }
   /^test result:/ { passed += $4; failed += $6; ignored += $8 }
-  END { printf "%d %d %d\n", passed, failed, ignored > out }'
+  /^test .* \.\.\. FAILED$/ { sub(/^test /, ""); sub(/( - should panic.*)? \.\.\. FAILED$/, ""); names = names $0 "\n" }
+  END { printf "%d %d %d\n%s", passed, failed, ignored, names > out }'
 status=$?
 set -e
 read -r passed failed ignored < "$counts"
