@@ -311,7 +311,8 @@ namespace Native {
             Given::write(k) => match k {
                 Sink::output => Member::head(_),
                 Sink::errors => Member::tail(_, _, Member::head(_))
-            }
+            },
+            Given::receive => Member::tail(_, _, Member::tail(_, _, Member::head(_)))
         }
     }
 

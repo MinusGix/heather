@@ -155,19 +155,23 @@ namespace Native {
         }
     }
 
+    // A buffer that Linux filled is as long as before.
+    theorem small_received(v: Vals(Given::params(Given::receive))): small_all(Given::params(Given::receive))(v) → small_left(Given::ways(Given::receive))(Given::does(Given::receive)(v)) { |h| ((), ((), (along(|n: Nat| n < pow(2, 64), flip(buffer_filled_length(_, len(v.snd.fst))), h.snd.fst), ()))) }
+
     // The answer of a system call is a word.
-    theorem small_gives(f: Routine, v: Vals(f.params), x: Left(f.ways), d: Option<Vals(f.params) → Left(f.ways)>): given(f) == d → Gives(f, d, v, x) → small_left(f.ways)(x) {
+    theorem small_gives(f: Routine, v: Vals(f.params), x: Left(f.ways), d: Option<Vals(f.params) → Left(f.ways)>, h: small_all(f.params)(v)): given(f) == d → Gives(f, d, v, x) → small_left(f.ways)(x) {
         match d {
             None => |_, no| false_elim(no),
-            Some(d) => |is, p| along(small_left(f.ways), p, given_each(|f, d| (v: Vals(f.params)) → small_left(f.ways)(d(v)), |c| match c {
-                Given::write(_) => |_| ((), ((), ()))
-            }, f, d, is, v))
+            Some(d) => |is, p| along(small_left(f.ways), p, given_each(|f, d| (v: Vals(f.params)) → small_all(f.params)(v) → small_left(f.ways)(d(v)), |c| match c {
+                Given::write(_) => |_, _| ((), ((), ())),
+                Given::receive => |v| small_received(v)
+            }, f, d, is, v, h))
         }
     }
 
     theorem small_once(D: Does(), keeps: Keeps(D), f: Routine, body: Option<Code(f.ways, Table::of_list(f.params))>, v: Vals(f.params), x: Left(f.ways), h: small_all(f.params)(v)): RunsOnce(D, f, body, v, x) → small_left(f.ways)(x) {
         match body {
-            None => small_gives(f, v, x, _, Refl()),
+            None => small_gives(f, v, x, _, h, Refl()),
             Some(c) => small_goes(D, keeps, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, small_start(f.params, v, h))
         }
     }
