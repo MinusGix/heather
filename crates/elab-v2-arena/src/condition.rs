@@ -21,6 +21,10 @@ enum Shape {
     Then(Box<Condition>, Box<Condition>, bool),
 }
 
+/// What a value of type `ty` becomes in a goal. `same` proves that they are equal.
+#[derive(Clone, Copy)]
+pub(super) struct Change { pub ty: E, pub new: E, pub same: E }
+
 impl Condition {
     pub(super) fn is_bit(&self) -> bool { matches!(self.shape, Shape::Bit) }
 
@@ -702,7 +706,7 @@ impl Elab<'_, '_> {
             // The test can be in the arm of a `match` on a constructor.
             let plain = self.a.plain(self.module, shown, d)?;
             for shown in [shown, plain] {
-                if self.chose(shown, c.bit, &mut |_, arms, _| Ok(arms[0]), d)? == shown { continue }
+                if self.chose(shown, c.bit, None, &mut |_, arms, _| Ok(arms[0]), d)? == shown { continue }
                 let x = self.chosen_in(&c, shown, name, &mut |el, b, goal| arm(if b { yes } else { no })(el, b, goal), d)?;
                 return Ok((x, goal))
             }
@@ -780,9 +784,10 @@ impl Elab<'_, '_> {
                 let bit = el.a.shift(c.bit, by)?;
                 let e = el.a.put(Var(by - 1))?;
                 let first = el.state_shape(c.bool, false)?.base_first;
-                let goal = el.chose(goal, bit, &mut |el, arms, rest| {
+                let (ty, new) = (el.a.shift(c.bool, by)?, el.truth(c.bool, yes)?);
+                let goal = el.chose(goal, bit, Some(Change { ty, new, same: e }), &mut |el, arms, same| {
                     let mut x = arms[usize::from(yes == first)];
-                    if rest { x = el.a.put(App(x, e))? }
+                    if let Some(same) = same { x = el.a.put(App(x, same))? }
                     el.a.beta(x)
                 }, d)?;
                 let goal = el.named_facts(goal, c, yes, name.is_some(), outer)?;
@@ -797,10 +802,13 @@ impl Elab<'_, '_> {
         let (inside, bit) = (self.a.shift(goal, 2)?, self.a.shift(bit, 1)?);
         let (b, e) = (self.a.put(Var(1))?, self.a.put(Var(0))?);
         let shape = self.state_shape(c.bool, false)?;
-        let result = self.replaced(inside, bit, &mut |el, elim, rest| {
-            let x = el.a.put(App(elim, b))?;
-            if rest { el.a.put(App(x, e)) } else { Ok(x) }
-        }, d)?;
+        let ty = self.a.shift(bool, 1)?;
+        let result = {
+            self.ctx.extend([(None, c.bool), (None, says)]);
+            let x = self.replaced(inside, bit, Some(Change { ty, new: b, same: e }), &mut |el, elim, same| el.on_new(elim, b, same), d);
+            self.ctx.truncate(outer);
+            x?
+        };
         let motive = self.a.put(Pi(says, result))?;
         let level = self.carrier_level(goal, d)?;
         let elim = self.state_elim_over(c.bool, motive, level)?;
@@ -959,43 +967,117 @@ impl Elab<'_, '_> {
 
     /// Put another term for each choice by this bit, given its two arms.
     #[allow(clippy::type_complexity)]
-    fn chose(&mut self, x: E, bit: E, with: &mut dyn FnMut(&mut Self, [E; 2], bool) -> Result<E>, d: usize) -> Result<E> {
-        self.replaced(x, bit, &mut |el, elim, rest| {
+    fn chose(&mut self, x: E, bit: E, change: Option<Change>, with: &mut dyn FnMut(&mut Self, [E; 2], Option<E>) -> Result<E>, d: usize) -> Result<E> {
+        self.replaced(x, bit, change, &mut |el, elim, same| {
             let App(f, second) = el.a.get(elim) else { return Err("expected a choice".into()) };
             let App(_, first) = el.a.get(f) else { return Err("expected a choice".into()) };
-            with(el, [first, second], rest)
+            with(el, [first, second], same)
         }, d)
     }
 
     /// Whether an eliminator in `x` is applied to this value.
     pub(super) fn chooses_by(&mut self, x: E, value: E, d: usize) -> Result<bool> {
         let mut found = false;
-        self.replaced(x, value, &mut |_, elim, _| { found = true; Ok(elim) }, d)?;
+        self.replaced(x, value, None, &mut |_, elim, _| { found = true; Ok(elim) }, d)?;
         Ok(found)
     }
 
-    /// Put another term for each eliminator applied to this bit. The flag
-    /// says whether it is also applied to `Refl()`, for arms with facts.
-    pub(super) fn replaced(&mut self, x: E, bit: E, with: &mut dyn FnMut(&mut Self, E, bool) -> Result<E>, d: usize) -> Result<E> {
+    /// Put another term for each eliminator applied to this value. It gets the
+    /// eliminator, and for arms with facts the equation that they are given.
+    /// With a `change`, what comes after the new term still has its type.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn replaced(&mut self, x: E, old: E, change: Option<Change>, with: &mut dyn FnMut(&mut Self, E, Option<E>) -> Result<E>, d: usize) -> Result<E> {
         self.a.tick(d)?;
         let node = self.a.get(x);
-        match node {
+        let node = match node {
             Lam(..) | Pi(..) | Sigma(..) => return Ok(x),
-            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.splits_on(f) && self.a.alike(b, bit)? => return with(self, f, true),
-            App(f, b) if self.splits_on(f) && self.a.alike(b, bit)? => return with(self, f, false),
-            _ => {}
-        }
-        let node = node.map(|child, _| self.replaced(child, bit, with, d + 1))?;
+            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.splits_on(f) && self.a.alike(b, old)? =>
+                return with(self, f, Some(change.map_or(refl, |c| c.same))),
+            App(f, b) if self.splits_on(f) && self.a.alike(b, old)? => return with(self, f, None),
+            App(f, a) => {
+                let f2 = self.replaced(f, old, change, with, d + 1)?;
+                let mut a2 = self.replaced(a, old, change, with, d + 1)?;
+                if let Some(change) = change && f2 != f && (a2 == a || matches!(self.a.get(a2), Refl(..))) {
+                    a2 = self.along_with([f, f2], [a, a2], old, change, d + 1)?;
+                }
+                App(f2, a2)
+            }
+            node => node.map(|child, _| self.replaced(child, old, change, with, d + 1))?,
+        };
         Ok(match node {
             Fst(p) if let Pair(_, a, _) = self.a.get(p) => a,
             Snd(p) if let Pair(_, _, b) = self.a.get(p) => b,
             node => {
                 let y = self.a.put(node)?;
                 if y == x { return Ok(x) }
+                if let App(f, _) = node && matches!(self.a.get(f), Lam(..)) { return self.a.beta(y) }
                 let part = matches!(node, App(..)) && matches!(self.a.head_of(y), Global(id, _) if self.module.observations.contains_key(&id));
                 if part { self.a.plain_step(self.module, y, d)?.unwrap_or(y) } else { y }
             }
         })
+    }
+
+    /// The eliminator on the new value, with the equation if its arms take one.
+    pub(super) fn on_new(&mut self, elim: E, new: E, same: Option<E>) -> Result<E> {
+        let x = self.a.put(App(elim, new))?;
+        match same {
+            Some(same) => self.a.put(App(x, same)),
+            None => Ok(x),
+        }
+    }
+
+    /// `f(a)` becomes `f2(a2)`, and `f2` can want an argument of another type:
+    /// a proof about `b` in `also(b, λ h => …)`, when `b` changes. Then it gets
+    /// `a`, carried along the equation of the change.
+    fn along_with(&mut self, [f, f2]: [E; 2], [a, a2]: [E; 2], old: E, change: Change, d: usize) -> Result<E> {
+        let (Some(dom), Some(dom2)) = (self.domain_of(f, d)?, self.domain_of(f2, d)?) else { return Ok(a2) };
+        if dom == dom2 { return Ok(a2) }
+        if a2 != a && let (Id(_, x, y), Refl(_, z)) = (self.a.get(dom2), self.a.get(a2)) && self.a.alike(x, z)? && self.a.alike(y, z)? { return Ok(a2) }
+        // The type for any value `v` with an equation `e` in the place of the change.
+        let [old1, ty1, v] = [self.a.shift(old, 1)?, self.a.shift(change.ty, 1)?, self.a.put(Var(0))?];
+        let says = self.a.put(Id(ty1, old1, v))?;
+        let [f, old, ty] = [self.a.shift(f, 2)?, self.a.shift(old, 2)?, self.a.shift(change.ty, 2)?];
+        let [v, e] = [self.a.put(Var(1))?, self.a.put(Var(0))?];
+        let outer = self.ctx.len();
+        self.ctx.extend([(None, change.ty), (None, says)]);
+        let any = self.replaced(f, old, Some(Change { ty, new: v, same: e }), &mut |el, elim, same| el.on_new(elim, v, same), d)
+            .and_then(|f| self.domain_of(f, d));
+        self.ctx.truncate(outer);
+        let Some(any) = any? else { return Ok(a2) };
+        let along = |el: &mut Self, goal: E, base: E| -> Result<E> {
+            let motive = el.a.put(Lam(says, goal))?;
+            let motive = el.a.put(Lam(change.ty, motive))?;
+            el.a.put(J(motive, base, change.same))
+        };
+        // A function of a proof stays one, so that its body can still be read.
+        let before = self.a.shift(dom, 2)?;
+        if let (Pi(from, _), Pi(_, result), Pi(now, result2)) = (self.a.get(dom), self.a.get(before), self.a.get(any)) && result == result2 {
+            let same = self.a.shift(change.same, 1)?;
+            let now2 = self.a.sub(now, same)?;
+            let now2 = self.a.sub(now2, change.new)?;
+            let from3 = self.a.shift(from, 3)?;
+            let goal = self.a.put(Pi(now, from3))?;
+            let last = self.a.put(Var(0))?;
+            let id = self.a.put(Lam(from, last))?;
+            let back = along(self, goal, id)?;
+            let [a, back] = [self.a.shift(a, 1)?, self.a.shift(back, 1)?];
+            let h = self.a.put(App(back, last))?;
+            let body = self.a.put(App(a, h))?;
+            let body = self.a.beta(body)?;
+            return self.a.put(Lam(now2, body))
+        }
+        along(self, any, a)
+    }
+
+    /// What a function takes, as far as its form tells.
+    fn domain_of(&mut self, f: E, d: usize) -> Result<Option<E>> {
+        if let Lam(dom, _) = self.a.get(f) { return Ok(Some(dom)) }
+        let ty = match self.neutral_type(f, d) {
+            Err(e) if e.is_resource_error() => return Err(e),
+            Err(_) => return Ok(None),
+            Ok(ty) => self.a.whnf(self.module, ty, d)?,
+        };
+        Ok(if let Pi(dom, _) = self.a.get(ty) { Some(dom) } else { None })
     }
 
     /// Whether the next argument is what this eliminator takes apart.

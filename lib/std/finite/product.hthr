@@ -6,6 +6,7 @@
 // workaround: [[set-literal-as-first-argument]]. `[x]` will do where this says `FinSet::of([x])` as the first argument.
 export import self::counting;
 import std::core::loop;
+import std::data::list::mem;
 import std::num::nat;
 import std::tactic::ground;
 

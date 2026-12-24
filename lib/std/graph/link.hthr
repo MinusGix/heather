@@ -5,6 +5,7 @@
 export import self::spanning;
 import std::core::condition;
 import std::core::loop;
+import std::data::list::mem;
 import std::tactic::ground;
 
 // An edge that can be walked both ways, and what it costs.
@@ -88,14 +89,11 @@ namespace Link<V: Compare> {
         f.graph(nodes).edge(x, y) ↔ (∃ e ∈ f, ((e.a = x ∧ e.b = y) ∨ (e.b = x ∧ e.a = y)))
     {
         rw(Graph::edge_of(nodes, λ x y => f.any(λ e => e.joins(x, y)), x, y));
-        let some := List::any_iff(f, λ e => e.joins(x, y));
+        let some := List::any_iff(xs = f, p = λ e => e.joins(x, y));
         ⟨λ h => {
             let ⟨e, m, joined⟩ := some.mp(by ground(h));
             ⟨e, m, e.joins_iff(x, y).mp(joined)⟩
-        }, λ h => {
-            let ⟨e, m, ends⟩ := h;
-            by ground(some.mpr(⟨e, m, e.joins_iff(x, y).mpr(ends)⟩), within(e, m), ends)
-        }⟩
+        }, λ ⟨e, m, ends⟩ => by ground(some.mpr(⟨e, m, e.joins_iff(x, y).mpr(ends)⟩), within(e, m), ends)⟩
     }
 
     theorem graph_undirected(f: List<Link<V>>, nodes: FinSet<V>): Undirected(f.graph(nodes)) {

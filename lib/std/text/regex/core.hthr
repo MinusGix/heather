@@ -23,8 +23,8 @@ namespace Regex {
             NoMatch => false,
             Eps => true,
             Range(_, _) => false,
-            Seq(a, b) => a.nullable && b.nullable,
-            Alt(a, b) => a.nullable || b.nullable,
+            Seq(a, b) => a.nullable() && b.nullable(),
+            Alt(a, b) => a.nullable() || b.nullable(),
             Star(_) => true,
         }
     }
@@ -35,13 +35,13 @@ namespace Regex {
             NoMatch => NoMatch,
             Eps => NoMatch,
             Range(lo, hi) => if lo <= c && c <= hi { Eps } else { NoMatch },
-            Seq(a, b) => if a.nullable { Alt(Seq(a.deriv(c), b), b.deriv(c)) } else { Seq(a.deriv(c), b) },
+            Seq(a, b) => if a.nullable() { Alt(Seq(a.deriv(c), b), b.deriv(c)) } else { Seq(a.deriv(c), b) },
             Alt(a, b) => Alt(a.deriv(c), b.deriv(c)),
             Star(s) => Seq(s.deriv(c), Star(s)),
         }
     }
 
-    fn matches(r: Regex, w: List<ℕ>) → Bool { foldl(w, deriv, r).nullable }
+    fn matches(r: Regex, w: List<ℕ>) → Bool { foldl(w, deriv, r).nullable() }
 }
 
 // # The spelling
@@ -51,138 +51,115 @@ namespace Regex {
 namespace Regex {
     fn codes(s: String) → List<ℕ> { map(s.chars, λ c => c.code) }
 
-    // Reads an `A` from the front, and gives what is left.
-    fn Reads(A: Sort) → Sort { List<ℕ> → Option<Pair<A, List<ℕ>>> }
-
     fn one(c: ℕ) → Regex { Range(c, c) }
 
-    fn special → List<ℕ> { codes("()*+?[\\]|") }
-
-    // What is in a class, up to its `]`. A `-` in front of it is a character.
-    fn class_items(cs: List<ℕ>) → Option<Pair<List<Regex>, List<ℕ>>> {
-        match cs {
-            [] => None,
-            [c, ..rest] => if c == ']'.code { Some(([], rest)) } else {
-                match rest {
-                    [dash, hi, ..later] => if dash == '-'.code && hi != ']'.code {
-                        let (more, rest) := class_items(later)?;
-                        Some(([Range(c, hi), ..more], rest))
-                    } else {
-                        let (more, rest) := class_items(rest)?;
-                        Some(([one(c), ..more], rest))
-                    },
-                    _ => {
-                        let (more, rest) := class_items(rest)?;
-                        Some(([one(c), ..more], rest))
-                    },
-                }
-            },
+    // In these lists the last one that was read comes first.
+    fn in_a_row(rs: List<Regex>) → Regex {
+        match rs {
+            [] => Eps,
+            [r] => r,
+            [r, ..before] => Seq(in_a_row(before), r),
         }
     }
 
     fn any_of(rs: List<Regex>) → Regex {
         match rs {
             [] => NoMatch,
-            [r, ..rest] => foldl(rest, Alt, r),
+            [r] => r,
+            [r, ..before] => Alt(any_of(before), r),
         }
     }
 
-    fn all_of(rs: List<Regex>) → Regex {
-        match rs {
-            [] => Eps,
-            [r, ..rest] => foldl(rest, Seq, r),
+    // What was read since the last `(`: the branches that a `|` has ended, and the parts
+    // of the one that is being read.
+    struct Open {
+        branches: List<Regex>,
+        parts: List<Regex>,
+    }
+
+    namespace Open {
+        fn new() → Open { Open { branches: [], parts: [] } }
+
+        fn then(o: Open, r: Regex) → Open { Open { branches: o.branches, parts: [r, ..o.parts] } }
+
+        fn next_branch(o: Open) → Open { Open { branches: [in_a_row(o.parts), ..o.branches], parts: [] } }
+
+        fn closed(o: Open) → Regex { any_of(o.next_branch().branches) }
+
+        // `*`, `+` and `?` change the part before them. There has to be one.
+        fn change(o: Open, f: Regex → Regex) → Option<Open> {
+            match o.parts {
+                [] => None,
+                [r, ..before] => Some(Open { branches: o.branches, parts: [f(r), ..before] }),
+            }
         }
     }
 
-    // `inner` reads what is in parentheses.
-    fn atom(inner: Reads(Regex)) → Reads(Regex) {
-        λ cs => match cs {
-            [] => None,
-            [c, ..rest] => if c == '('.code {
-                let (r, rest) := inner(rest)?;
-                match rest {
-                    [] => None,
-                    [end, ..rest] => if end == ')'.code { Some((r, rest)) } else { None },
-                }
-            } else if c == '['.code {
-                let (items, rest) := class_items(rest)?;
-                Some((any_of(items), rest))
-            } else if c == '\\'.code {
-                match rest {
-                    [] => None,
-                    [c, ..rest] => Some((one(c), rest)),
-                }
-            } else if c ∈ special { None } else { Some((one(c), rest)) },
-        }
+    // The `-z` of `a-z`. In front of the `]` a `-` is a character.
+    struct RangeEnd(cs: List<ℕ>) {
+        hi: ℕ,
+        rest: List<ℕ>,
+        shorter: len(rest) < len(cs),
     }
 
-    // `*`, `+` and `?` after `r`.
-    fn postfix(cs: List<ℕ>) → Regex → Pair<Regex, List<ℕ>> {
+    fn range_end(cs: List<ℕ>) → Option<RangeEnd(cs)> {
         match cs {
-            [] => λ r => (r, []),
-            [c, ..rest] => λ r => {
-                let repeated := if c == '*'.code { Some(Star(r)) } else if c == '+'.code { Some(Seq(r, Star(r))) } else if c == '?'.code { Some(Alt(Eps, r)) } else { None };
-                match repeated {
-                    Some(r) => postfix(rest)(r),
-                    None => (r, cs),
-                }
-            },
-        }
-    }
-
-    // One after the other, up to a `|`, a `)` or the end. Each takes a character at least,
-    // so `fuel` is enough if it is more than there are.
-    fn sequence(inner: Reads(Regex), fuel: ℕ) → Reads(List<Regex>) {
-        match fuel {
-            0 => λ _ => None,
-            Succ(fuel) => λ cs => {
-                let ends := match cs {
-                    [] => true,
-                    [c, .._] => c == '|'.code || c == ')'.code,
-                };
-                if ends { Some(([], cs)) } else {
-                    let (r, rest) := atom(inner, cs)?;
-                    let (r, rest) := postfix(rest)(r);
-                    let (more, rest) := sequence(inner, fuel, rest)?;
-                    Some(([r, ..more], rest))
-                }
-            },
-        }
-    }
-
-    fn alternatives(inner: Reads(Regex), fuel: ℕ) → Reads(List<Regex>) {
-        match fuel {
-            0 => λ _ => None,
-            Succ(fuel) => λ cs => {
-                let (first, rest) := sequence(inner, Succ(fuel), cs)?;
-                match rest {
-                    [] => Some(([all_of(first)], [])),
-                    [c, ..later] => if c == '|'.code {
-                        let (more, rest) := alternatives(inner, fuel, later)?;
-                        Some(([all_of(first), ..more], rest))
-                    } else { Some(([all_of(first)], rest)) },
-                }
-            },
-        }
-    }
-
-    // `fuel` is also how deep parentheses can be.
-    fn expression(fuel: ℕ) → Reads(Regex) {
-        match fuel {
-            0 => λ _ => None,
-            Succ(fuel) => λ cs => {
-                let (rs, rest) := alternatives(expression(fuel), Succ(fuel), cs)?;
-                Some((any_of(rs), rest))
-            },
-        }
-    }
-
-    fn parse_codes(cs: List<ℕ>) → Option<Regex> {
-        match expression(len(cs) + 1, cs) {
-            Some((r, [])) => Some(r),
+            [dash, hi, ..rest] => if dash == '-'.code && hi != ']'.code { Some(RangeEnd { shorter: by omega, hi, rest }) } else { None },
             _ => None,
         }
     }
+
+    // `outside` has what each `(` that is still open came after.
+    fn read(cs: List<ℕ>, now: Open, outside: List<Open>) → Option<Regex> decreases len(cs) {
+        match cs {
+            [] => match outside {
+                [] => Some(now.closed()),
+                [_, .._] => None,
+            },
+            [c, ..rest] => if c == '('.code {
+                read(rest, Open::new(), [now, ..outside])
+            } else if c == ')'.code {
+                match outside {
+                    [] => None,
+                    [before, ..outside] => read(rest, before.then(now.closed()), outside),
+                }
+            } else if c == '|'.code {
+                read(rest, now.next_branch(), outside)
+            } else if c == '*'.code {
+                read(rest, now.change(Star)?, outside)
+            } else if c == '+'.code {
+                read(rest, now.change(λ r => Seq(r, Star(r)))?, outside)
+            } else if c == '?'.code {
+                read(rest, now.change(λ r => Alt(Eps, r))?, outside)
+            } else if c == '['.code {
+                read_class(rest, [], now, outside)
+            } else if c == ']'.code {
+                None
+            } else if c == '\\'.code {
+                match rest {
+                    [] => None,
+                    [c, ..rest] => read(rest, now.then(one(c)), outside),
+                }
+            } else {
+                read(rest, now.then(one(c)), outside)
+            },
+        }
+    }
+
+    // What is in a class, up to its `]`.
+    fn read_class(cs: List<ℕ>, items: List<Regex>, now: Open, outside: List<Open>) → Option<Regex> decreases len(cs) {
+        match cs {
+            [] => None,
+            [c, ..rest] => if c == ']'.code { read(rest, now.then(any_of(items)), outside) } else {
+                match range_end(rest) {
+                    Some(⟨hi, rest, _⟩) => read_class(rest, [Range(c, hi), ..items], now, outside),
+                    None => read_class(rest, [one(c), ..items], now, outside),
+                }
+            },
+        }
+    }
+
+    fn parse_codes(cs: List<ℕ>) → Option<Regex> { read(cs, Open::new(), []) }
 
     fn parse(s: String) → Option<Regex> { parse_codes(codes(s)) }
 

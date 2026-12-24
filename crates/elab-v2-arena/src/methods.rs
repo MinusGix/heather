@@ -45,7 +45,7 @@ impl Elab<'_, '_> {
         let mut end = self.a.zonk(ty)?;
         while let Pi(_, rest) = self.a.get(end) { end = rest; }
         if !matches!(self.a.head_of(end), Global(..) | Id(..)) { return Ok((x, ty)) }
-        self.fill_rest(obj, (x, ty))
+        self.fill_rest(obj, (x, ty), usize::MAX)
     }
 
     /// A method in the namespace of the type's name, or of what that stands for.

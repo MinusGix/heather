@@ -17,6 +17,10 @@ pub use parser::{parse_decl, parse_file, parse_imports};
 
 use std::ops::Index;
 
+/// The name of a parameter that was written as a pattern, as in `λ (a, b) => a + b`.
+/// The body takes it apart.
+pub const PART: &str = "#part";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
     pub start: u32,
@@ -77,6 +81,9 @@ pub struct Ast<'s> {
     pub equations: Vec<(ExprId, Name)>,
     /// The `match`es that were written as `let (a, b) := v;`, in order.
     pub parts: Vec<ExprId>,
+    /// For an `apply` that something below it can leave: a block that first gives what is
+    /// below it names, and then writes these there. By the `apply`, in order.
+    pub named_first: Vec<(ExprId, ExprId)>,
     /// The names in `(out: a, errors: b)`, by the tuple, in order.
     pub labels: Vec<(ExprId, Vec<Name>)>,
     /// Whether `return` or `e?` is anywhere.
@@ -110,6 +117,11 @@ impl Ast<'_> {
     /// Whether this `match` was written as `let (a, b) := v;`.
     pub fn labels_of(&self, id: ExprId) -> Option<&[Name]> {
         self.labels.binary_search_by_key(&id.0, |x| x.0.0).ok().map(|i| &self.labels[i].1[..])
+    }
+
+    /// The block for an `apply` that something below it can leave.
+    pub fn names_first(&self, id: ExprId) -> Option<ExprId> {
+        self.named_first.binary_search_by_key(&id.0, |x| x.0.0).ok().map(|i| self.named_first[i].1)
     }
 
     pub fn takes_apart(&self, id: ExprId) -> bool { self.parts.binary_search_by_key(&id.0, |x| x.0).is_ok() }

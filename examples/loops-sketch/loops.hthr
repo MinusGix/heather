@@ -7,6 +7,13 @@ import std::data::list::pointwise;
 import std::world::number;
 import std::tactic::ground;
 
+theorem all_bit_append<A>(xs, ys: List<A>, f: A → Bool): all_bit(xs ++ ys, f) = (all_bit(xs, f) && all_bit(ys, f)) {
+    match xs {
+        Nil => Refl(),
+        Cons(x, rest) => by ground(all_bit_append(rest, ys, f), all_bit),
+    }
+}
+
 // # What a loop keeps, as a value
 // What a loop keeps, as a value: what is true after `read` was read, and why it stays true.
 struct Kept<A, B, D, S>(body: A → S → S, world: S → D, step: D → A → Pair<B, D>, s: S) {
