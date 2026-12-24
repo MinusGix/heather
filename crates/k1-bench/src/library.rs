@@ -18,6 +18,7 @@ pub fn load(entry: &str) -> (Module, Vec<Decl>) {
     for file in files::discover(&entry, Some(root), fs::read_to_string(&entry).unwrap()).unwrap() {
         let mut ast = parse_file(&file.text);
         ast.roots.drain(..file.imports.len());
+        module.enter(&file.name);
         extend(&mut module, &ast, &mut decls).unwrap_or_else(|e| panic!("{}: {e}", file.name));
     }
     (module, decls)

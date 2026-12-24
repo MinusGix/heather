@@ -497,6 +497,7 @@ impl Module {
         arena.levels.bind(ast, h)?;
 
         let mut el = Elab::new(ast, self, arena, ctx, children);
+        el.naming = Some((h.name.kind, "declaration"));
 
         // The caller refused `mut`, so this only allows `&mut`.
         let _ = el.header(h, true)?;
@@ -532,6 +533,7 @@ impl Module {
         let name = h.name.kind;
         let hidden = h.params.iter().any(|p| p.kind.name.kind == name);
         el.measured = Some(Measured { header: h, measure: measure_ty });
+        el.naming = Some((h.name.kind, "function"));
         el.facts.push(k);
         el.ctx.push(((!hidden).then_some(name), callback));
         let expected = el.a.shift(ret_ty, 1)?;

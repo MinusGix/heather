@@ -103,22 +103,22 @@ namespace Mod {
 
     theorem zero_add({ n: ℕ }, x: Mod(n)): add(of(0), x) = x {
         rw(-of_value(x), of_add(n, 0, x.value));
-        by rw(zero_add(x.value))
+        by rw(std::num::int::zero_add(x.value))
     }
 
     theorem one_mul({ n: ℕ }, x: Mod(n)): mul(of(1), x) = x {
         rw(-of_value(x), of_mul(n, 1, x.value));
-        by rw(one_mul(x.value))
+        by rw(std::num::int::one_mul(x.value))
     }
 
     theorem zero_mul({ n: ℕ }, x: Mod(n)): mul(of(0), x) = of(0) {
         rw(-of_value(x), of_mul(n, 0, x.value));
-        by rw(zero_mul(x.value))
+        by rw(std::num::int::zero_mul(x.value))
     }
 
     theorem add_neg({ n: ℕ }, x: Mod(n)): add(x, neg(x)) = of(0) {
         rw(-of_value(x), of_neg(n, x.value), of_add(n, x.value, -x.value));
-        by rw(add_neg(x.value))
+        by rw(std::num::int::add_neg(x.value))
     }
 
     inst fn comm_ring(implicit n: ℕ) → CommRing<Mod(n)> {

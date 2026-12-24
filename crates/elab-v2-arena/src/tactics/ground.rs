@@ -35,6 +35,8 @@ const LEMMAS: &[&str] = &[
     "Ground::not_false", "Ground::not_true", "Ground::or_right", "Ground::positive", "Ground::product",
     "Ground::rest", "Ground::word_apart", "Ground::zero_left", "Ground::zero_right", "And", "LawfulEq",
     "DecidableEq", "mul_comm", "BitVec::toNat_inj", "BitVec::toNat_lt_pow", "BitVec::toNat_ofNat_mod",
+    "std::num::nat::div_div", "std::num::nat::div_mod_eq_mod_div", "std::num::nat::div_mod_unique",
+    "std::num::nat::mod_mul_mod", "std::num::nat::sub_add_cancel", "std::num::nat::sub_le",
 ];
 
 impl crate::Module {
@@ -323,6 +325,7 @@ impl Elab<'_, '_> {
     fn function_named(&self, i: Index) -> Option<u32> {
         let X::Path(p) = &self.ast[i].kind else { return None };
         if self.local(p[0].kind).is_some() || self.lets.iter().any(|l| l.0 == Some(p[0].kind)) { return None }
+        if self.is_own(p) { return None }
         let id = self.module.lookup(&p.iter().map(|n| self.ast[n.kind]).collect::<Vec<_>>().join("::"))?;
         matches!(self.module.definitions.get(id as usize), Some(Some(_))).then_some(id)
     }

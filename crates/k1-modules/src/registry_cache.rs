@@ -1,7 +1,7 @@
 //! Import-scoped registry dependencies for the segment cache.
 use heather_k1::hash::{HashMap, HashSet};
 use super::registry::*;
-use super::{Finished, Hash, Symbol, Unit, digest, field, invalid};
+use super::{Finished, Hash, Module, Symbol, Unit, digest, field, invalid};
 use std::{collections::BTreeMap, io::Result};
 
 type Hashes = BTreeMap<String, Hash>;
@@ -38,10 +38,16 @@ pub(super) fn registered<'a>(order: &[String], done: &'a impl Finished, slots: &
         deltas.push((seg, delta));
     }
     let view = RegistryView::merge(&deltas.iter().map(|d| &d.1).collect::<Vec<_>>());
-    for rows in view.all_designations().values() {
-        if let [a, b, ..] = rows.as_slice() && !heather_elab_v2_arena::Module::declares(a) {
-            return Err(invalid(format_args!("imported modules give `{}` two meanings, `{}` and `{}`",
-                a.op, a.method_sym, b.method_sym)))
+    // Two classes can have one name, so ask for the class and not for the row.
+    let mut links: HashMap<&str, (&Symbol, &DesignationRow)> = HashMap::default();
+    for (seg, _) in &deltas {
+        for row in seg.registry_delta.designations.iter().filter(|r| matches!(Module::linked_operator(r), Some((_, false)))) {
+            let class = seg.known_as(&row.class_sym).ok_or_else(|| invalid("unknown designation class"))?;
+            let (old, first) = *links.entry(&row.op).or_insert((class, row));
+            if (old, &first.method_sym) != (class, &row.method_sym) {
+                return Err(invalid(format_args!("imported modules give `{}` two meanings, `{}::{}` and `{}::{}`",
+                    row.op, old.module, first.method_sym, class.module, row.method_sym)))
+            }
         }
     }
     Ok((deltas, view))
