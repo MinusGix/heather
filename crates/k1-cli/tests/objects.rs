@@ -370,7 +370,7 @@ fn preconditions_are_tested_before_anything_else() {
     at.write("tested.hthr", &format!("{IMPORTS}{TESTED}"));
     let exports = ["joined", "halved", "fibonacci", "filled", "widened", "copied", "doubled", "digit", "listed"].map(|name| ["--export", name]).concat();
     let said = at.ok(&[&["build", "tested.hthr", "--obj", "tested.o", "--header", "tested.h"], &exports[..]].concat());
-    for part in ["\n  joined: a: i.toNat() < len(xs); b: j.toNat() < len(ys)\n", "\n  digit: d: Digit, with a proof in it that isn't passed; low: d.value < 5\n", "xs_length is 0; h: xs == [1, 2]\n",
+    for part in ["\n  joined: a: i.toNat() < len(xs); b: j.toNat() < len(ys)\n", "\n  digit: d: Digit, with a proof in it that isn't passed; low: d.value < 5 (not tested: ", "xs_length is 0; h: xs == [1, 2] (not tested: this proposition has no `Decide` instance",
         "c: 3 <= len(ys); to has no byte in common with xs or ys\n"] {
         assert!(said.contains(part), "{part}\n{said}");
     }

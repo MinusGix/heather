@@ -444,7 +444,7 @@ impl<'a> Search<'a> {
             Some(ways) if matches!(key[0], Head::Global(id) if Some(id) == ways.borrow().class) && a.unsolved(ty)? == 0 => a.pattern_key(ty),
             _ => None,
         };
-        let (Some(ways), Some(claim)) = (self.ways, claim) else { return self.search_with(module, a, ty, key, path, failed, hit_cycle) };
+        let (Some(ways), Some(claim)) = (self.ways, claim) else { return self.search_with(module, a, (ty, key), path, failed, hit_cycle) };
         let first = match ways.borrow().known.get(&claim).cloned() {
             Some(Way::None) => return Err(NONE.into()),
             Some(Way::From(first) | Way::Good(first)) => first,
@@ -452,7 +452,7 @@ impl<'a> Search<'a> {
         };
         ways.borrow_mut().open.push(Choices { first, taken: vec![] });
         let mut cycle = false;
-        let found = self.search_with(module, a, ty, key, path, failed, &mut cycle);
+        let found = self.search_with(module, a, (ty, key), path, failed, &mut cycle);
         *hit_cycle |= cycle;
         let mut ways = ways.borrow_mut();
         let taken = ways.open.pop().unwrap().taken;
@@ -468,8 +468,7 @@ impl<'a> Search<'a> {
         &self,
         module: &Module,
         a: &mut Arena,
-        ty: E,
-        key: Key,
+        (ty, key): (E, Key),
         path: &mut Vec<(Head, usize, E)>,
         failed: &mut HashSet<Vec<u64>>,
         hit_cycle: &mut bool,
