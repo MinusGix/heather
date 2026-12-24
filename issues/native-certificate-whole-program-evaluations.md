@@ -1,29 +1,49 @@
 ---
-title: Audit the function certificate for statements that are one evaluation of the whole program
+title: Compiling and checking should cost in proportion to the code
 status: open
 labels: [native,certificates,scaling]
 area: heather-in-heather
-milestone: [nh-library]
+milestone: [nc-way-down]
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
-A `compile-x86` certificate proves some of its facts by one kernel evaluation over the whole program or the whole code. Two of them ran out of the kernel's fuel as programs grew and were restated a function at a time: `{prefix}_evaluable` ([[function-ir-evaluable-quadratic]]) and `{prefix}_quiet` (2026-11-12, with the scanner's automaton under `scan_token`; `program_quiet_drop`, `function_ir_writes.hthr`). Each was found by an export failing, not before.
+Compiling a function and checking the result should cost in proportion to its code. A program of 20,000 instructions is then a hundred times the
+work of one with 200, and not ten thousand times.
 
-Still one evaluation each in `crates/cli/src/native/verified.rs`:
+Today (`docs/native/compiler-design.md` §11 and §12):
 
-- `{prefix}_holes` (`code.no_holes()`), `{prefix}_reads` (`code.blocks_read_own()`), `{prefix}_laid` (`code.laid_out()`): walks of all the emitted code.
-- `{prefix}_entry_at`: the label map of all the code, applied at one label.
-- `{prefix}_lowers`: assembled from per-function `_emits_k`, so already in parts ([[native-function-emission-in-parts]] owns what is left there).
+| | Cost | Limit |
+| --- | --- | --- |
+| `compile` in the kernel | about 40,000 steps for each byte, two thirds of it encoding | 10 million steps for a theorem, so about 250 bytes |
+| a proof about machine code without jumps | 0.79, 1.56, 3.11 million steps for 32, 64, 128 instructions | about 400 instructions in a path |
 
-SHA-256's compression is the next program several times the automaton's size ([[sha2-compress-native]]).
+So `theorem lower_bound_compiles: (compile_native(lower_bound_native)).ok = true { Refl() }` can't be checked: it needs 19 million steps for 451 bytes. SHA-256
+is several thousand bytes.
 
-## What to do
+## What should happen
 
-- Measure each statement's `eval_steps` on `scan_token`'s certificate (`--only <theorem> --timings`, CLAUDE.md) and see which grow faster than the code.
-- Give each walk over code a `drop` lemma of the same shape as `program_quiet_drop` (a head check and the rest), or state it per function beside `_emits_k`, where the code of one function is already a literal.
-- Add a control: an export in `native_linked.rs` large enough that a whole-program statement would not fit, so the next one is found by a test.
+- The bytes are encoded once. Today they are encoded again for the test, which `encodePortablyDecodes` can replace.
+- Nothing is computed for the whole program at each statement. A long function is checked in parts, and the parts are joined by a
+  theorem, so that the limit is on a part.
+- `scripts/perf` has a series that compiles functions of growing length, so that a cost that isn't linear is seen.
+
+## Mistakes of the old compiler
+
+Each made it slow, and none was visible on small functions:
+
+- which values are still needed was worked out again at every place where two ways meet. Computing it once for the whole function took a sort from 49.0 to
+  44.2 million steps, and more on longer ones.
+- a mark for value number *n* was a list of length *n*. A tree makes it the logarithm.
+- "is this value in the list?" was asked for each use. Asking smaller questions took it from 37 to 19 steps for each element.
+- the frame's layout was worked out for each statement
+- a statement about the whole program was evaluated in each function's proof
+- the *search* for optimizations took half of the time for SHA-256. It needs no proof, so it can run outside the kernel, and the
+  kernel only follows what was found.
 
 ## Done when
 
-No statement of the certificate is one evaluation whose cost grows with the whole program, or each that remains is listed here with its measured slope and why it is safe.
+`lower_bound_compiles` checks by `Refl()`, and a function with 5,000 instructions costs about ten times as much as one with 500, with the numbers in
+`scripts/perf`.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/native-certificate-whole-program-evaluations.md`.

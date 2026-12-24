@@ -1,0 +1,13 @@
+{"slug": "native-reader-one-loop-for-all-values", "group": "B", "decision": "keep", "reason": "Already about today, with the four cases and the wanted result; belongs to part B", "lost": false, "minus": false}
+{"slug": "bytes-level-passes", "group": "B", "decision": "rewrite", "reason": "The optimizer isn't built; what the old one found, and what it missed, is the test list for the new one", "lost": true, "minus": false}
+{"slug": "optimizer-rules-as-theorems", "group": "B", "decision": "rewrite", "reason": "The word rule is accepted and does nothing today; the old compiler used such theorems", "lost": true, "minus": false}
+{"slug": "bytes-level-branchless-select", "group": "B", "decision": "rewrite", "reason": "An if always becomes a jump today; the old compiler could use setb and cmov", "lost": true, "minus": false}
+{"slug": "rotate-idiom-pass", "group": "B", "decision": "rewrite", "reason": "Two shifts and an or stay three instructions today; the old rule made one ror at 32 bits", "lost": true, "minus": false}
+{"slug": "function-ir-divide-rows-remaining", "group": "B", "decision": "rewrite", "reason": "Every division is a real div today; the old compiler multiplied for most constants", "lost": true, "minus": false}
+{"slug": "bytes-level-copy-and-halfwords", "group": "B", "decision": "rewrite", "reason": "Bytes can only be read and written one at a time today; the old compiler joined them", "lost": true, "minus": false}
+{"slug": "function-ir-branch-arms-meet-by-placement", "group": "B", "decision": "rewrite", "reason": "Alive as the theorem that every program gets a plan, which Minus wants first", "lost": false, "minus": false}
+{"slug": "function-ir-values-in-kept-registers", "group": "B", "decision": "rewrite", "reason": "Alive for calls and loops of the new compiler; the old one did it, with counts", "lost": true, "minus": false}
+{"slug": "native-certificate-whole-program-evaluations", "group": "B", "decision": "rewrite", "reason": "One issue for the cost of compiling and checking, with today's numbers and the old mistakes", "lost": false, "minus": false}
+{"slug": "bytes-level-out-of-room", "group": "B", "decision": "rewrite", "reason": "Recursion isn't compiled today; the need for a stated stack and a clean stop is the same", "lost": true, "minus": false}
+{"slug": "facts-on-demand", "group": "B", "decision": "rewrite", "reason": "The new design has the same plan, and nothing of it is built", "lost": true, "minus": false}
+{"slug": "verified-lowering-instruction-coverage", "group": "B", "decision": "rewrite", "reason": "Today's list of operations that are read and then have no code", "lost": true, "minus": false}

@@ -1,62 +1,48 @@
 ---
-title: "Facts on demand: open producers, search with a budget, a compiler that skips what it cannot prove"
+title: One place that finds facts for proofs and for the compiler, and names the missing one
 status: open
-labels: [compiler, design, traits, tactics]
+labels: [compiler, design, traits, tactics, lost-in-cutover]
 area: heather-in-heather
-milestone: [hih-native-heather]
+milestone: [nc-optimizer]
 created: 2026-11-01
-updated: 2026-11-09
+updated: 2026-12-24
 ---
 
-`docs/compilation-vision.md` §6.2 (Minus, 2026-11-01): facts are open classes
-with lazy dispatch methods, the cheap producer first and a fuel-bounded
-search last, a check being a search with a small budget, and a failed search
-skipping the optimization. This issue owns making that real.
-`docs/native/facts-on-demand-design.md` is the design and the record of the first
-round.
+Writing a proof and optimizing code ask the same questions: is `i < n` here? Can this sum overflow? Are these two buffers apart? There should be one place that
+answers, for both:
 
-## What landed (2026-11-01)
+```
+fn first_two(xs: List<u8>, n: u64, h: n.toNat() <= len(xs)) → u64 {
+    if 1 < n { xs[0].as_u64() + xs[1].as_u64() } else { 0 }
+}
+```
 
-- **Search rules**: an evidence rule whose premise has a default
-  (`h: i < n := omega`) is built as a call, so the tactic runs in the goal's
-  context, and is tried after every plain rule (`crates/elab/src/resolve.rs`,
-  `is_search_rule`). No image change.
-- **`Synth`**, a host request running `:= infer`'s search at a handle,
-  refused with the trace when nothing answers
-  (`docs/metaprogramming/host-elaboration-interface-design.md` §21).
-- **`request` / `request_in` / `budgeted`** (`lib/std/tactic/fact_request.hthr`):
-  producers, then the requester's fallbacks under a request budget, each
-  answer checked at the goal; `None` means skip.
-- **`InBounds` over a checked-reads language** (`lib/lang/facts/`): the
-  compiler proved once for any facts (`Compiled::runs`), producers (verified
-  range analysis, user lemmas), the compiler's budgeted exhaustive check,
-  and the `compile_reads` generator. Probes:
-  `lib/_tests/std/tactic/fact_request_tests.hthr`,
-  `lib/_tests/lang/facts/read_facts_tests.hthr`.
+Today `xs[1]` is allowed because `omega` runs in the source. The compiler has no search of its own: `lib/native/knowledge.hthr` can carry facts through
+code and nothing collects them. Someone whose code is slow because of one unknown fact isn't told.
 
-## What is left here
+The previous toolchain had a first version: a request for a fact, with a list of ways to find it and a limit on the work, and a verified range analysis
+as one of them.
 
-- Facts over `rt` code once `runtime fn` reflects bodies: the same request
-  over `rt` reads, with a call's facts as the request's locals (design §8).
-- Ordering several search rules about one fact by cost, or letting a check
-  closed by computation be a plain-rule premise despite Paterson's condition
-  (design §8 (a)–(c)).
-- A `fact` marker, only if facts and propositions ever need to differ.
+## What should happen
 
-## What it assumes from elsewhere
+Minus's wish: write `h: i < n := by …` and have what is known found. `docs/native/compiler-design.md` §9 ("Finding facts") has the order: what the context
+says, analyses such as ranges, theorems that are marked for it, then `omega` and `bv_decide` with a limit.
 
-- **[[infer-proposition-evidence]]** owns evidence rules and their search.
-  Assumed: rules about one relation coexist and each is a kernel-gated
-  trial.
-- **[[runtime-fn-reflected-language]]** owns `rt`. Assumed: its reads can be
-  addressed by a generator the way `prog_read(p, i)` is here.
-- **[[unique-fact]]** owns the second fact.
+- An answer is a proof, about exactly the function or the place that was asked about. It is kept as long as its context lasts, and so is "not found".
+- "Not found" never stops the compiler. It skips the optimization and **says which fact was missing**.
+- A library can add an analysis. Analyses can use each other's results, and one can be asked for by itself, outside the
+  compiler.
+- Both sides of a test are known where they matter. In the old compiler, with `let a := x < y; let b := y < z;` made before the branches, the arm where both failed knew
+  only one of the two.
+- Two facts give a third: `a <= b` and `b <= c` give `a <= c`.
 
-## Log
+## Done when
 
-- 2026-11-01: Filed with the first round: search rules, `Synth`, `request`,
-  and `InBounds` end to end (of four reads, three checks dropped by the
-  range analysis, the range analysis and the exhaustive check; the fourth,
-  a real out-of-bounds read, kept).
-- 2026-11-05: gardener: cites a file it shares with [[regex-dfa-compiler]] (`docs/compilation-vision.md`).
-- 2026-11-09: 2026-11-09: a framework that makes each new analysis a lattice, transfers and local lemmas is filed as [[dataflow-checked-fixpoints]], with [[word-abstract-domains]] as its numeric domains (docs/surveys/native-mathematics-survey.md §5–6).
+A range analysis and a user's own theorem both remove a test in an example, and a third example is reported with the missing fact, which, once proved in the source,
+removes the test.
+
+## Worth reusing
+
+`docs/native/facts-on-demand-design.md`, `git show legacy-final-2026-12:lib/std/tactic/fact_request.hthr`, and `lib/lang/facts/` in the same tag.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/facts-on-demand.md`.

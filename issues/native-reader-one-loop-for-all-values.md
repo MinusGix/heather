@@ -3,7 +3,7 @@ title: The reader makes a loop for each value that a loop gives back
 status: open
 labels: [k1,native,reader]
 area: heather-in-heather
-milestone: [none]
+milestone: [nc-reader]
 created: 2026-12-23
 updated: 2026-12-24
 ---

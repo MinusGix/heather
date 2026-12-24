@@ -1,54 +1,50 @@
 ---
-title: Lower boolean-comparison selects in bytes_level to SETcc / CMOVcc
+title: Compute a choice without a jump when the jump is hard to predict
 status: open
-labels: [native,ownership,bytes-level,perf]
+labels: [native, ownership, bytes-level, perf, lost-in-cutover]
 area: heather-in-heather
-milestone: [nh-ownership]
+milestone: [nc-optimizer, nc-way-down]
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-24
 ---
 
-In `crates/linked/generated/eytzinger_lower_bound.s`, the inner search step
+In a search, the next step depends on a comparison that nobody can predict. A jump there is guessed wrong half of the time, and each
+wrong guess costs 13 to 17 cycles. The code should compute the answer without a jump:
 
-```heather
-let step: u64 = if v < x { 1 } else { 0 };
-i := (i << 1) + step;
+```
+fn step(i, v, x: u64) → u64 { (i << 1) + (if v < x { 1 } else { 0 }) }
+fn step_native → Native(step) { by read }
 ```
 
-lowers to a conditional jump diamond (`cmp r10, rdx; jae +8; mov r10d, 1; jmp +6; mov r10d, 0`,
-bytes `49 39 d2 73 08 41 ba 01 00 00 00 eb 06 41 ba 00 00 00 00`) instead of a
-branchless `setb` (or `cmov`).
+This compiles today, but `if` always becomes a branch. The compiler has an operation `select` (`Op::select`, in `lib/native/op.hthr`),
+and the way down can turn it into `cmov`. Nothing in a source function leads there.
 
-## Measurements
+Measured with the old compiler, on a search in 4,096 entries (Eytzinger order), nanoseconds for a lookup:
 
-From `scripts/bench-native --ds ds/eytzinger/` (`crates/linked/benches/native/data_structures.rs`):
+| Keys | with a jump | the same in Rust |
+| --- | --- | --- |
+| random | 38.38 | 9.38 |
+| skewed | 29.04 | 23.29 |
 
-| Workload | Rust `-O3` | `std` | Linked Heather | Ratio vs Rust |
-|---|---:|---:|---:|---:|
-| `random/256` | 5.62 ns | 5.24 ns | 22.08 ns | 3.93× |
-| `skewed/256` | 6.69 ns | 5.43 ns | 15.02 ns | 2.24× |
-| `random/4096` | 9.38 ns | 9.27 ns | 38.38 ns | 4.09× |
-| `skewed/4096` | 10.72 ns | 9.24 ns | 20.36 ns | 1.90× |
-| `random/65536` | 25.30 ns | 33.92 ns | 61.11 ns | 2.41× |
-| `skewed/65536` | 23.29 ns | 25.35 ns | 29.04 ns | 1.25× |
+It then learned to use `setb` and `cmov` here.
 
-The contrast between `skewed/65536` (1.25×, predictable branch) and `random/4096`
-(4.09×, ~50% branch misprediction) isolates the branch penalty directly.
+## What should happen
 
-## Notes
-
-- `x86_64.hthr` already models both `SETcc` and all 16 `Cmov` forms, and
-  `eytzinger_lower_bound.s` already emits `setb cl` (`0f 92 c1`) for the shift
-  guard in the post-loop recovery.
-- A proved instruction-selection rule (or `Branch(cmp, Lit(1), Lit(0))` /
-  `Branch(cmp, a, b)` lowering in `bytes_level`) would make Eytzinger and
-  similar branchless kernels genuinely branchless without changing source
-  semantics.
-- Follow-up: a no-op-semantics `prefetch` intrinsic would also let Eytzinger
-  hide L3/DRAM latency at large `N` (matching Khuong–Morin).
+- `step` becomes a comparison, `setb` or `adc`, and no jump.
+- `if c { a } else { b }` becomes `select` when both sides are cheap and can't go wrong, and the answer is hard to predict.
+  A branch that is guessed right is cheaper, so this is a choice by the cost model, and the author can ask for one or the other.
+- A load may only move out of its branch when it is allowed in both cases.
+- **A hint to fetch memory early.** The same search gains from `prefetch`. It has no meaning, so it needs a function that returns its argument and
+  that the compiler knows. The old one had it.
 
 ## Done when
 
-- `eytzinger_lower_bound` lowers `if v < x { 1 } else { 0 }` without a
-  conditional jump, certified with `--deny-axioms`, and `ds/eytzinger/random/*`
-  closes the gap to `skewed/*`.
+`lower_bound` in `lib/native/examples` has no jump that depends on a key, and its time on random keys is close to gcc's (800 against 144 ticks
+today, for this and other reasons).
+
+## Worth reusing
+
+`git show legacy-final-2026-12:lib/native/bytes_level/bytes_level_branchless.hthr`, `bytes_level_cmov.hthr`,
+`bytes_level_prefetch.hthr`.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/bytes-level-branchless-select.md`.
