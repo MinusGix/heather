@@ -256,7 +256,7 @@ processor and the system, and on these:
   addresses, where the program may run it, and a symbol's address is where its section starts plus the symbol's value.
   Nothing is assumed about a file that `Elf::read` refuses. That these assumptions *can* hold for every file that we
   write is proved (`can_be_linked`). That your linker meets them is not. Four of them were tried.
-- **The caller follows the C convention of Linux**, leaves enough room on the stack, and meets the function's preconditions, which C can't check:
+- **The caller follows the C convention of Linux**, leaves enough room on the stack (the header says how much, except for functions that call themselves), and meets the function's preconditions, which C can't check:
   buffers that are as long as it says, a buffer that is changed and overlaps no other, and what the header lists.
 - **The header fits the code.** It is written by Rust code that nobody proved, and tested with C programs.
 - **The command says what it did.** Rust code states the theorem and writes the bytes that it names. With
