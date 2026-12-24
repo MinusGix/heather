@@ -24,9 +24,9 @@ theorem lower_bound_time(…): lower_bound_native.time(xs, n, c) <= 9 * (n.log2(
 
 Waits: more programs with a cost, such as hash tables and Dijkstra's algorithm.
 
-### 404 and 408. How library code is written
+### 404. How library code is written
 
-You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts and your answers to 400 to 407 and 409, and [this file](library/matrices/5-after.hthr) shows most of it.
+You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts and your answers to 400 to 409, and [this file](library/matrices/5-after.hthr) shows most of it.
 
 #### 404. No values for places outside a matrix
 
@@ -51,21 +51,6 @@ The second form was tried on 24 December and lost, for three reasons. Two are we
 A new trial does the same proofs with one kind of sum and with the bars. It is a guess that this is enough. *Recommended:* if `mul_assoc`, `solve` and the determinant don't get longer, the library changes. Nothing waits for you here, except if you see it differently.
 
 For lists where nobody can know that an item is there, it is `rows.get(i).unwrap_or([])`.
-
-#### 408. May `a = b` stand for `b = a`?
-
-You thought about it on 24 December. `h.symm` turns an equation around. With this, one leaves it out:
-
-```heather
-theorem t(h: a = b): b = a { h.symm }      // today
-theorem t(h: a = b): b = a { h }           // proposed
-```
-
-- (a) The elaborator does it ([the issue](../issues/equality-orientation-ergonomics.md)), and writes `h.symm` into the proof. It tries this only where a whole equation is expected, both types are known, and the straight way fails. The kernel doesn't change. `omega`, `linarith` and `ground` take both directions already, and in `rw(h)` the direction keeps its meaning. *Recommended,* after a count of how many of the 1,600 lines in `lib/std` with `flip`, `sym` or `symm` get shorter.
-- (b) The kernel treats both as the same. No: this is trusted code, and the proofs `h` and `h.symm` are different things there.
-- (c) No. One sees each turn.
-
-What it doesn't do: an equation inside of something, as in `∀ x, f(x) = g(x)` or `p ∧ a = b`, still has to be turned by hand.
 
 ### Needs some thought, and holds up little
 

@@ -212,12 +212,30 @@ namespace Places {
     }
 
     // How a reference to an owner is taken: with `&mut`, with `&`, or only to go along with a call,
-    // because something points into it. `behind` goes along with an `&`, and nobody writes there.
+    // because something points into it. The routine may write to what goes `along`. Nobody writes to
+    // what is `behind` an `&`, or what goes along `unwritten`.
     inductive Way {
         write,
         read,
         along,
-        behind
+        behind,
+        unwritten
+    }
+
+    // What goes along has no turn, and takes none.
+    fn takes_turn(way: Way) → Bool {
+        match way {
+            write => true,
+            read => true,
+            _ => false
+        }
+    }
+
+    fn writes_along(way: Way) → Bool {
+        match way {
+            along => true,
+            _ => false
+        }
     }
 
     // What is taken from an array or a slice: one cell, or a slice of its own. `long` is then the
@@ -1238,15 +1256,16 @@ namespace Places {
         }
     }
 
-    // Both kinds in one owner count as `&mut`.
+    // An owner that holds both kinds counts as holding `&`. An `&mut` may be used as an `&`, and never the
+    // other way round.
     fn kind_or(a, b: Kind) → Kind {
         match a {
             none => b,
-            reads => match b {
-                writes => Kind::writes,
-                _ => Kind::reads
+            writes => match b {
+                reads => Kind::reads,
+                _ => Kind::writes
             },
-            writes => Kind::writes
+            reads => Kind::reads
         }
     }
 
@@ -1338,6 +1357,7 @@ namespace Places {
             lend(d, _, way) => match way {
                 along => new_name(T, d, false, |_| true),
                 behind => new_name(T, d, false, |_| true),
+                unwritten => new_name(T, d, false, |_| true),
                 _ => taken(new_name(T, d, true, |_| true), d)
             },
             same(d, r, _) => taken(new_name(T, d, true, free_from(T, Name::reg(r))), d),
@@ -1392,9 +1412,9 @@ namespace Places {
     }
 
     // The names that are lent only for going along come first.
-    fn used_call(k: Nat, f: Facts, kind: Name → Kind, T: Turn, c: Call, open: Nat → Bool) → Turn {
-        let T = used_lent(f, kind, along_of, T, c.lent)(|j| Bool::not(open(j)));
-        let T = used_lent(f, kind, use_of, T, c.lent)(open);
+    fn used_call(k: Nat, f: Facts, kind: Name → Kind, T: Turn, c: Call, how: Nat → Way) → Turn {
+        let T = used_lent(f, kind, along_of, T, c.lent)(|j| writes_along(how(j)));
+        let T = used_lent(f, kind, use_of, T, c.lent)(|j| takes_turn(how(j)));
         used_stored(f, kind, c, used_regs(f, kind, T, c.passed), k)
     }
 
@@ -1601,6 +1621,27 @@ namespace Places {
     fn Builds(last: Nat) → State → State → Sort { |s, u| Pair<Plain(s.tree([0])), u == State::mk(s.regs, built(last))> }
 
     fn Swaps() → State → State → Sort { |s, u| Pair<Pair<There(s.tree, [0]), There(s.tree, [1])>, u == State::mk(s.regs, |c| s.tree(crossed(c)))> }
+
+    fn other(j: Nat) → Nat {
+        match j {
+            Zero => 1,
+            Succ(i) => match i {
+                Zero => 0,
+                Succ(_) => j
+            }
+        }
+    }
+
+    fn crossed_name(x: Name) → Name {
+        match x {
+            reg(_) => x,
+            root(j) => Name::root(other(j))
+        }
+    }
+
+    // What was stored in the owner 0 is stored in 1 now, and the other way round. The owners' own places
+    // stay where they are.
+    fn crossed_facts(f: Facts) → Facts { Facts::mk(|x| f.use_(crossed_name(x)), |x, y| f.know(crossed_name(x), y), |i, j| f.split(other(i), other(j)), |x, z| f.not_from(crossed_name(x), z)) }
 
     // On the machine: find a block that isn't in use, fill it with 0, and store its address.
     fn cleared(m: Memory, b: Nat) → Adr → Word { |a| on_side(same(a.block, b), Word::num(0), m.at(a)) }

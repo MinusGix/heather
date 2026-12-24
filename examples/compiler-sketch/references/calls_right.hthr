@@ -1077,28 +1077,28 @@ namespace Places {
         }
 
         // The table before the routine runs, with what was put back, and with the results.
-        fn before_call(k: Nat, t: Rows(), c: Call, open, steady: Nat → Bool) → Rows() { dim_all(k, t, c, steady, use_sent(k, t, c, open))(count(c)) }
+        fn before_call(k: Nat, t: Rows(), c: Call, how: Nat → Way, steady: Nat → Bool) → Rows() { dim_all(k, t, c, steady, use_sent(k, t, c, how))(count(c)) }
 
-        fn put_all(k: Nat, t: Rows(), c: Call, open, steady: Nat → Bool, end: Rows()) → Rows() { put_each(k, homes_of(k, t, c), left_in(k, t, c, end), before_call(k, t, c, open, steady))(count(c)) }
+        fn put_all(k: Nat, t: Rows(), c: Call, how: Nat → Way, steady: Nat → Bool, end: Rows()) → Rows() { put_each(k, homes_of(k, t, c), left_in(k, t, c, end), before_call(k, t, c, how, steady))(count(c)) }
 
-        struct Steps(k: Nat, t: Rows(), c: Call, open, steady: Nat → Bool, end: Rows(), d: Nat) {
-            used_: Fewer(k, t, use_sent(k, t, c, open)),
-            dims: Fewer(k, use_sent(k, t, c, open), before_call(k, t, c, open, steady)),
-            around: Around(k, t, before_call(k, t, c, open, steady), put_all(k, t, c, open, steady, end), c, steady, end, d),
-            size: (put_all(k, t, c, open, steady, end)).size == t.size,
-            back: Given_back(k, c, put_all(k, t, c, open, steady, end), end, result(k, t, c, end), c.back, put_all(k, t, c, open, steady, end), out_as((put_all(k, t, c, open, steady, end)).size, Nil), d, after_routine(k, t, c, end, before_call(k, t, c, open, steady)))
+        struct Steps(k: Nat, t: Rows(), c: Call, how: Nat → Way, steady: Nat → Bool, end: Rows(), d: Nat) {
+            used_: Fewer(k, t, use_sent(k, t, c, how)),
+            dims: Fewer(k, use_sent(k, t, c, how), before_call(k, t, c, how, steady)),
+            around: Around(k, t, before_call(k, t, c, how, steady), put_all(k, t, c, how, steady, end), c, steady, end, d),
+            size: (put_all(k, t, c, how, steady, end)).size == t.size,
+            back: Given_back(k, c, put_all(k, t, c, how, steady, end), end, result(k, t, c, end), c.back, put_all(k, t, c, how, steady, end), out_as((put_all(k, t, c, how, steady, end)).size, Nil), d, after_routine(k, t, c, end, before_call(k, t, c, how, steady)))
         }
 
-        theorem call_steps(k: Nat, t: Rows(), c: Call, open, steady: Nat → Bool, end: Rows(), d: Nat, G: Good(k, t), F: Call_fits(k, t, c, end, d), L: Vague(facts(k, t), c, end)): Steps(k, t, c, open, steady, end, d) {
+        theorem call_steps(k: Nat, t: Rows(), c: Call, how: Nat → Way, steady: Nat → Bool, end: Rows(), d: Nat, G: Good(k, t), F: Call_fits(k, t, c, end, d), L: Vague(facts(k, t), c, end)): Steps(k, t, c, how, steady, end, d) {
             let m = count(c);
             let y_ = result(k, t, c, end);
-            let A = fewer_all(along_of, G, each(up(k), along_regs(c, open)));
-            let U: Fewer(k, t, use_sent(k, t, c, open)) = fewer_past(A, fewer_all(use_of, A.good, turns(k, t, c, open)));
-            let Q = all_dimmed(k, t, c, steady, use_sent(k, t, c, open), U.good, m);
-            let u = before_call(k, t, c, open, steady);
+            let A = fewer_all(along_of, G, each(up(k), along_regs(c, how)));
+            let U: Fewer(k, t, use_sent(k, t, c, how)) = fewer_past(A, fewer_all(use_of, A.good, turns(k, t, c, how)));
+            let Q = all_dimmed(k, t, c, steady, use_sent(k, t, c, how), U.good, m);
+            let u = before_call(k, t, c, how, steady);
             let W: Fewer(k, t, u) = fewer_past(U, Q.fewer);
             let P = put_back_right(k, homes_of(k, t, c), left_in(k, t, c, end), u, W.good, |j, i| homes_low(k, t, c, j, i), |j, n, over| came_fresh(k, t, c, row_at(end, j), _, G, F.big, n, along(|m: Nat| m <= n, W.size, over)), m);
-            let w = put_all(k, t, c, open, steady, end);
+            let w = put_all(k, t, c, how, steady, end);
             let size: w.size == t.size = chain(P.size, W.size);
             let n0 = w.size;
             let both_: (i, j: Nat) → Here(row_at(w, i)) → Here(row_at(w, j)) → (beside_results(w, end, y_)).says(i)(j) == pair_of(w, i, j) = |i, j, a, b| chain(at_old(n0, i, here_below(w, i, a), _, _), at_old(n0, j, here_below(w, j, b), _, _));
@@ -1117,13 +1117,13 @@ namespace Places {
         }
 
         // `end` is what we believe of the routine's table.
-        theorem call_right(k: Nat, t: Rows(), c: Call, open, steady: Nat → Bool, end: Rows(), d: Nat, G: Good(k, t), F: Call_fits(k, t, c, end, d), L: Vague(facts(k, t), c, end)): Called(k, t, c, steady, end, after_routine(k, t, c, end, before_call(k, t, c, open, steady))) {
-            let S = call_steps(k, t, c, open, steady, end, d, G, F, L);
+        theorem call_right(k: Nat, t: Rows(), c: Call, how: Nat → Way, steady: Nat → Bool, end: Rows(), d: Nat, G: Good(k, t), F: Call_fits(k, t, c, end, d), L: Vague(facts(k, t), c, end)): Called(k, t, c, steady, end, after_routine(k, t, c, end, before_call(k, t, c, how, steady))) {
+            let S = call_steps(k, t, c, how, steady, end, d, G, F, L);
             let P = S.around.put_;
             let W = S.around.fewer;
             let D = S.back;
-            let w = put_all(k, t, c, open, steady, end);
-            let v = after_routine(k, t, c, end, before_call(k, t, c, open, steady));
+            let w = put_all(k, t, c, how, steady, end);
+            let v = after_routine(k, t, c, end, before_call(k, t, c, how, steady));
             let big: k <= w.size = along(|n: Nat| k <= n, flip(S.size), F.big);
             let steady_t: Steady(k, t, w) = steady_same(S.size, |i, a| W.was(i, P.here_(i, a)), |i, j, a, b, h, l| chain(P.regs(i, j, a, b), W.near(i, j, P.here_(i, h), P.here_(j, l))), |i, a, h| chain(P.regs_from(i, a), W.from(i, P.here_(i, h))));
             Called::mk(D.good, steady_past(steady_t, D.steady), call_weaker(S.around, D.named, v, D.reads, |i, low| D.before(i, le_le(_, _, _, low, big)), |x, i, e, h| kind_right(D, chain(F.size, flip(S.size)), big, x, i, e, h)))
@@ -1133,10 +1133,10 @@ namespace Places {
         // table `end`, so it did about what we believe of it.
         theorem done_believed({ k: Nat }, { s0: Start }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, { c: Call }, { g, h: Facts }, { steady, fixed: Nat → Bool }, { u: State }, { mu: Machine }, { to: Path() → Adr }, W: Weaker(h, g), D: Done(k, s0, f, s, m, at_, c, g, steady, fixed, u, mu, to)): Done(k, s0, f, s, m, at_, c, h, steady, fixed, u, mu, to) { Done::mk(D.w, D.ok, D.fit, D.firm_, D.stays_, world_weaker(W, D.world), D.kept) }
 
-        theorem call_world({ k: Nat }, { s0: Start }, { t: Rows() }, { s: State }, { m: Machine }, { at_: Path() → Adr }, { c: Call }, { end: Rows() }, { steady, fixed: Nat → Bool }, { u: State }, { mu: Machine }, { to: Path() → Adr }, open: Nat → Bool, d: Nat, G: Good(k, t), F: Call_fits(k, t, c, end, d), D: Done(k, s0, facts(k, t), s, m, at_, c, facts(count(c), end), steady, fixed, u, mu, to)): Exists<Path() → Adr>(|to| World(k, s0, facts(k, after_call(k, t, c, open, steady, end)), leave(c, s, u), leave_machine(c, m, mu), to)) {
+        theorem call_world({ k: Nat }, { s0: Start }, { t: Rows() }, { s: State }, { m: Machine }, { at_: Path() → Adr }, { c: Call }, { end: Rows() }, { steady, fixed: Nat → Bool }, { u: State }, { mu: Machine }, { to: Path() → Adr }, how: Nat → Way, d: Nat, G: Good(k, t), F: Call_fits(k, t, c, end, d), D: Done(k, s0, facts(k, t), s, m, at_, c, facts(count(c), end), steady, fixed, u, mu, to)): Exists<Path() → Adr>(|to| World(k, s0, facts(k, after_call(k, t, c, how, steady, end)), leave(c, s, u), leave_machine(c, m, mu), to)) {
             let B = believed_right(k, t, c, F.there_, end, F.good, F.alone);
             let D = done_believed(B.weaker, D);
-            ⟨Layout(D), world_weaker((call_right(k, t, c, open, steady, believed(k, t, c, end), d, G, fits_believed(F, B), B.vague_)).right, back_right(D))⟩
+            ⟨Layout(D), world_weaker((call_right(k, t, c, how, steady, believed(k, t, c, end), d, G, fits_believed(F, B), B.vague_)).right, back_right(D))⟩
         }
     }
 }

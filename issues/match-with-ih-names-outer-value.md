@@ -91,3 +91,7 @@ For `[7, 7]` the first counts `[2, 2]`, and the second `[2, 1]`.
 - `let all = xs;` before the match must stay allowed, so the test is about the name and not about the value.
 - A refusal test for the message, and one each for the two ways out, `generalizing`, a theorem, and an arm that binds the name again.
 - `free`, `mono_carrier` and `mono_dictionary` need the `let` first. The table above is from a search by text. The check itself will find what that missed.
+
+## Log
+
+- 2026-12-24: Another one of these: `only_these` in `examples/compiler-sketch/references/programs.hthr`, a function that changes one kind of node in a program and leaves the others. The arm `_ => c` gave back the whole program at every node. It is written with one arm for each constructor now.
