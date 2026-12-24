@@ -144,8 +144,8 @@ theorem lower_bound_finds<N: Natural, A, F: Operation<Pair<A, A>, Bool>>(
         let mid := middle(lo, hi, more.left);
         let here := at_nth(xs, (lo + (hi - lo) / 2).toNat(), _);
         apply either_branch(_, λ(then: Sigma(λ(_: F) => Sigma(λ(_: N) => N))) => Answers(then.fst, less) ∧ Between(less, xs, key, n.toNat(), then.snd.fst.toNat(), then.snd.snd.toNat()));
-        ?yes := λ yes => ⟨after, Between::above(order, sorted, known, mid, here, chain(flip(agree), yes))⟩;
-        ?no := λ no => ⟨after, Between::below(order, sorted, known, mid, here, chain(flip(agree), no))⟩;
+        ?yes := λ yes => ⟨after, Between::above(order, sorted, known, mid, here, agree.symm.trans(yes))⟩;
+        ?no := λ no => ⟨after, Between::below(order, sorted, known, mid, here, agree.symm.trans(no))⟩;
     };
     ?end := λ now over so_far => {
         let (asked, (lo, hi)) := now;

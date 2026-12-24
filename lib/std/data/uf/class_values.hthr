@@ -31,7 +31,7 @@ namespace ClassValues<R, V> {
         ClassValues {
             classes: s.classes,
             values: update(s.values, s.classes.root(i), λ _ => v),
-            sized: trans(_, _, _, len_update(s.values, _, _), s.sized),
+            sized: len_update(s.values, _, _).trans(s.sized),
         }
     }
 
@@ -49,7 +49,7 @@ namespace ClassValues<R, V> {
 
     // From now on `a` equals `b`, and their class has the value `v`.
     fn join(s: ClassValues<R, V>, a, b: ℕ, reason: R, v: V) → ClassValues<R, V> {
-        let joined := ClassValues { classes: s.classes.add(a, b, reason), values: s.values, sized: trans(_, _, _, s.sized, sym(_, _, s.classes.size_add(a, b, reason))) };
+        let joined := ClassValues { classes: s.classes.add(a, b, reason), values: s.values, sized: s.sized.trans(s.classes.size_add(a, b, reason).symm) };
         joined.set(a, v)
     }
 
@@ -83,7 +83,7 @@ namespace ClassValues<R, V> {
             rw(s.sized);
             s.classes.root_below(inside)
         };
-        ⟨at(s.values, _, low), trans(_, _, _, s.get_inside(inside), at_nth(s.values, _, low))⟩
+        ⟨at(s.values, _, low), s.get_inside(inside).trans(at_nth(s.values, _, low))⟩
     }
 
     // Equal numbers have one value.
@@ -95,10 +95,10 @@ namespace ClassValues<R, V> {
 
     theorem get_of(values: List<V>, i: ℕ): (of<R, V>(values)).get(i) = nth(values, i) {
         if inside: i < len(values) {
-            trans(_, _, _, (of<R, V>(values)).get_inside(inside), cong(nth(values), _, _, uf_new_find(_, i, inside)))
+            (of<R, V>(values)).get_inside(inside).trans(cong(nth(values), _, _, uf_new_find(_, i, inside)))
         } else {
             have outside: len(values) <= i := by omega;
-            trans(_, _, _, (of<R, V>(values)).get_outside(outside), sym(_, _, nth_past_end(values, i, outside)))
+            (of<R, V>(values)).get_outside(outside).trans(nth_past_end(values, i, outside).symm)
         }
     }
 
@@ -116,8 +116,8 @@ namespace ClassValues<R, V> {
     // and no other one.
     theorem get_set_other(s: ClassValues<R, V>, { i, j: ℕ }, v: V, in_i: i < s.size(), other: s.classes.equal(i, j) = false): s.set(i, v).get(j) = s.get(j) {
         if in_j: j < s.size() {
-            have apart: ¬(s.classes.root(j) = s.classes.root(i)) := λ e => by ground(other, (s.classes.equal_iff(in_i, in_j)).mpr(sym(_, _, e)));
-            trans(_, _, _, s.set(i, v).get_inside(in_j), nth_update_other(s.values, s.classes.root(i), λ _ => v, s.classes.root(j), apart))
+            have apart: ¬(s.classes.root(j) = s.classes.root(i)) := λ e => by ground(other, (s.classes.equal_iff(in_i, in_j)).mpr(e));
+            s.set(i, v).get_inside(in_j).trans(nth_update_other(s.values, s.classes.root(i), λ _ => v, s.classes.root(j), apart))
         } else {
             s.set(i, v).get_outside(by omega)
         }
@@ -141,7 +141,7 @@ namespace ClassValues<R, V> {
     // value `v`, and the others have what they had.
     theorem get_join(s: ClassValues<R, V>, { a, b: ℕ }, reason: R, v: V, in_a: a < s.size(), in_b: b < s.size(), i: ℕ): s.join(a, b, reason, v).get(i) = if s.classes.equal(a, i) || s.classes.equal(b, i) { Some(v) } else { s.get(i) } {
         let t := s.classes.add(a, b, reason);
-        let joined := ClassValues { classes: t, values: s.values, sized: trans(_, _, _, s.sized, sym(_, _, s.classes.size_add(a, b, reason))) };
+        let joined := ClassValues { classes: t, values: s.values, sized: Eq::trans(s.sized, s.classes.size_add(a, b, reason)) };
         have here: t.equal(a, i) = (s.classes.equal(a, i) || s.classes.equal(b, i)) := s.classes.equal_add(reason, in_a, in_b, i);
         have in_t: a < t.size() := {
             rw(s.classes.size_add(a, b, reason));
@@ -152,13 +152,13 @@ namespace ClassValues<R, V> {
             joined.get_set_same(v, one)
         } else {
             // Another class: its value stands where it stood.
-            trans(_, _, _, joined.get_set_other(v, in_t, one), {
+            Eq::trans(joined.get_set_other(v, in_t, one), {
                 if in_i: i < s.size() {
                     have new_i: i < t.size() := {
                         rw(s.classes.size_add(a, b, reason));
                         in_i
                     };
-                    trans(_, _, _, joined.get_inside(new_i), cong(nth(s.values), _, _, s.classes.add_other(reason, in_a, in_b, in_i, one)))
+                    joined.get_inside(new_i).trans(cong(nth(s.values), _, _, s.classes.add_other(reason, in_a, in_b, in_i, one)))
                 } else {
                     have outside: t.size() <= i := {
                         rw(s.classes.size_add(a, b, reason));

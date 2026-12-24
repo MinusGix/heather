@@ -25,7 +25,7 @@ namespace Marked<A, n: Nat> {
     theorem agrees(s: Marked<A, n>): s.marks.items = map(s.slots.slots, λ slot => slot.is_some()) { Squash::recover_with(s.agree, List::same_or_not(Bool::eq_dec, _, _)) }
 
     // There is a mark for each slot.
-    theorem has_marks(s: Marked<A, n>): s.marks.len() = n { trans(_, _, _, cong(len, _, _, s.agrees()), trans(_, _, _, len_map(s.slots.slots, _), s.slots.has_size())) }
+    theorem has_marks(s: Marked<A, n>): s.marks.len() = n { cong(len, _, _, s.agrees()).trans(len_map(s.slots.slots, _).trans(s.slots.has_size())) }
 }
 
 register omega Marked::has_marks;
@@ -36,10 +36,10 @@ namespace Marked<A, n: Nat> {
             rw(s.agrees());
             List::nth_marks(s.slots.slots, i, by omega)
         };
-        Option::some_inj(_, _, trans(_, _, _, sym(_, _, s.marks.get_at(i, by omega)), mark))
+        Option::some_inj(_, _, s.marks.get_at(i, by omega).symm.trans(mark))
     }
 
-    theorem written(s: Marked<A, n>, i: Nat, h: i < n, marked: s.marks[i] = true): s.slots.Written(i) { Bool::is_true_of_eq(_, trans(_, _, _, sym(_, _, s.mark_is_right(i, h)), marked)) }
+    theorem written(s: Marked<A, n>, i: Nat, h: i < n, marked: s.marks[i] = true): s.slots.Written(i) { Bool::is_true_of_eq(_, s.mark_is_right(i, h).symm.trans(marked)) }
 
     // What is in slot `i`. The mark is read first, and the slot only if it is `true`.
     fn get(self: Marked<A, n>, i: Nat) → Option<A> {
@@ -54,10 +54,10 @@ namespace Marked<A, n: Nat> {
             λ o => o = s.slots.look(i),
             λ(h: i < n) => Bool::if_rule(
                 s.marks[i], _, _, λ o => o = s.slots.look(i),
-                λ marked => sym(_, _, s.slots.look_get(i, s.written(i, h, marked))),
-                λ unmarked => sym(_, _, Option::not_some(_, trans(_, _, _, sym(_, _, s.mark_is_right(i, h)), unmarked)))
+                λ marked => s.slots.look_get(i, s.written(i, h, marked)).symm,
+                λ unmarked => Option::not_some(_, s.mark_is_right(i, h).symm.trans(unmarked)).symm
             ),
-            λ(past: ¬(i < n)) => sym(_, _, s.slots.look_past(i, by omega))
+            λ(past: ¬(i < n)) => s.slots.look_past(i, by omega).symm
         )
     }
 
@@ -101,7 +101,7 @@ instance<A, n: Nat, I: Operator::Position> Operator::Store<Marked<A, n>, I, A> {
 }
 
 // # What each operation does
-theorem Marked::get_new<A>(n, i: Nat): Marked::new<A, n>().get(i) = None { trans(_, _, _, Marked::get_is_look(_, i), Slots::look_new(n, i)) }
+theorem Marked::get_new<A>(n, i: Nat): Marked::new<A, n>().get(i) = None { Marked::get_is_look(_, i).trans(Slots::look_new(n, i)) }
 
 theorem Marked::get_set<A, n: Nat>(s: Marked<A, n>, i: Nat, x: A, h: i < n, j: Nat): {
     let was := s;
@@ -128,11 +128,11 @@ theorem Marked::took_out<A, n: Nat>(s: Marked<A, n>, i: Nat, full: s.slots.Writt
     let was := s;
     let x := s.take_out(i, full);
     was.Took(i, (Some(x), s))
-} { ⟨trans(_, _, _, sym(_, _, s.slots.look_get(i, full)), sym(_, _, s.get_is_look(i))), s.get_take_out(i, full)⟩ }
+} { ⟨s.slots.look_get(i, full).symm.trans(s.get_is_look(i).symm), s.get_take_out(i, full)⟩ }
 
 theorem Marked::took_nothing<A, n: Nat>(s: Marked<A, n>, i: Nat, empty: s.slots.look(i) = None): s.Took(i, (None, s)) {
-    have none: s.get(i) = None := trans(_, _, _, s.get_is_look(i), empty);
-    ⟨sym(_, _, none), List::already_empty(s.get, i, none)⟩
+    have none: s.get(i) = None := s.get_is_look(i).trans(empty);
+    ⟨none.symm, List::already_empty(s.get, i, none)⟩
 }
 
 theorem Marked::get_take<A, n: Nat>(s: Marked<A, n>, i: Nat): {
@@ -145,7 +145,7 @@ theorem Marked::get_take<A, n: Nat>(s: Marked<A, n>, i: Nat): {
         λ(h: i < n) => Bool::if_rule(
             s.marks[i], _, _, s.Took(i),
             λ marked => s.took_out(i, s.written(i, h, marked)),
-            λ unmarked => s.took_nothing(i, Option::not_some(_, trans(_, _, _, sym(_, _, s.mark_is_right(i, h)), unmarked)))
+            λ unmarked => s.took_nothing(i, Option::not_some(_, s.mark_is_right(i, h).symm.trans(unmarked)))
         ),
         λ(past: ¬(i < n)) => s.took_nothing(i, s.slots.look_past(i, by omega))
     )
@@ -153,7 +153,7 @@ theorem Marked::get_take<A, n: Nat>(s: Marked<A, n>, i: Nat): {
 
 // Two of them are equal if the same is in each slot. The marks follow from that.
 theorem Marked::ext<A, n: Nat>({ s, t: Marked<A, n> }, same: ∀ i: Nat, s.get(i) = t.get(i)): s = t {
-    have slots: s.slots = t.slots := Slots::ext(λ i => trans(_, _, _, sym(_, _, s.get_is_look(i)), trans(_, _, _, same(i), t.get_is_look(i))));
+    have slots: s.slots = t.slots := Slots::ext(λ i => s.get_is_look(i).symm.trans(same(i).trans(t.get_is_look(i))));
     have marks: s.marks = t.marks := Buffer::ext({
         rw(s.agrees(), t.agrees(), slots);
         Refl()

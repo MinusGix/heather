@@ -122,7 +122,7 @@ theorem uf_read_other(ps: List<Nat>, i, v, j: Nat, h: j == i → Empty): uf_read
 theorem uf_set_here(ps: List<Nat>, i, v: Nat, r: Nat → Nat → Sort, h: UFEdges(ps, r), e: r(i, v)): r(i, uf_read(uf_set(ps, i, v), i)) {
     match lt_or_ge(i, len(ps)) {
         Inl(u) => J(|a: Nat, p: v == a| r(i, a), e, nflip(uf_read_set(ps, i, v, u))),
-        Inr(u) => J(|xs: List<Nat>, p: ps == xs| r(i, uf_read(xs, i)), h(i), sym(uf_set(ps, i, v), ps, update_past(ps, i, |x: Nat| v, u))),
+        Inr(u) => J(|xs: List<Nat>, p: ps == xs| r(i, uf_read(xs, i)), h(i), update_past(ps, i, |x: Nat| v, u).symm),
     }
 }
 
@@ -165,7 +165,7 @@ theorem uf_compress_edges(fuel: Nat, ps: List<Nat>, i: Nat, r: Nat → Nat → S
 
 theorem uf_compress_den<A>(s: UnionFind, i: Nat, den: Nat → A, h: UFParents<A>(s.parent, den)): Pair<UFParents<A>(uf_find_compress(s, i).fst.parent, den), den(i) == den(uf_find_compress(s, i).snd)> { uf_compress_edges(s.n, s.parent, i, |a, b: Nat| den(a) == den(b), h, |a: Nat| Refl(), |a, b, c: Nat| trans(den(a), den(b), den(c))) }
 
-theorem uf_find_den<A>(s: UnionFind, i: Nat, den: Nat → A, h: UFParents<A>(s.parent, den)): den(i) == den(uf_find(s, i)) { trans(den(i), den(uf_compress(s.n, s.parent, i).snd), den(uf_walk(s.n, s.parent, i)), uf_compress_den<A>(s, i, den, h).snd, cong(den, uf_compress(s.n, s.parent, i).snd, uf_walk(s.n, s.parent, i), uf_compress_root(s.n, s.parent, i))) }
+theorem uf_find_den<A>(s: UnionFind, i: Nat, den: Nat → A, h: UFParents<A>(s.parent, den)): den(i) == den(uf_find(s, i)) { uf_compress_den<A>(s, i, den, h).snd.trans(cong(den, uf_compress(s.n, s.parent, i).snd, uf_walk(s.n, s.parent, i), uf_compress_root(s.n, s.parent, i))) }
 
 theorem uf_choose_prop(test: Bool, s, t: UnionFind, p: UnionFind → Sort, h: p(s), g: p(t)): p(choose(test, s, t)) {
     match test {
@@ -182,7 +182,7 @@ theorem uf_link_parents<A>(s: UnionFind, a, b: Nat, den: Nat → A, h: UFParents
     let x = uf_read(s.rank, a);
     let y = uf_read(s.rank, b);
     let r = |i, j: Nat| den(i) == den(j);
-    uf_choose_parents<A>(same(a, b), s, uf_link_distinct(s, a, b), den, h, uf_choose_parents<A>(leb(Succ(x), y), uf_attach(s, a, b, false), uf_attach(s, b, a, same(x, y)), den, uf_set_edges(s.parent, a, b, r, h, e), uf_set_edges(s.parent, b, a, r, h, sym(den(a), den(b), e))))
+    uf_choose_parents<A>(same(a, b), s, uf_link_distinct(s, a, b), den, h, uf_choose_parents<A>(leb(Succ(x), y), uf_attach(s, a, b, false), uf_attach(s, b, a, same(x, y)), den, uf_set_edges(s.parent, a, b, r, h, e), uf_set_edges(s.parent, b, a, r, h, e.symm)))
 }
 
 theorem uf_union_step<A>(inside: Bool, s: UnionFind, a, b: Nat, den: Nat → A, h: UFParents<A>(s.parent, den), e: den(a) == den(b)): UFLabels<A>((match inside {
@@ -200,7 +200,7 @@ theorem uf_union_step<A>(inside: Bool, s: UnionFind, a, b: Nat, den: Nat → A, 
             let v = uf_find_compress(u.fst, b);
             let p = uf_compress_den<A>(s, a, den, h);
             let q = uf_compress_den<A>(u.fst, b, den, p.fst);
-            uf_link_parents<A>(v.fst, u.snd, v.snd, den, q.fst, trans(den(u.snd), den(a), den(v.snd), sym(den(a), den(u.snd), p.snd), trans(den(a), den(b), den(v.snd), e, q.snd)))
+            uf_link_parents<A>(v.fst, u.snd, v.snd, den, q.fst, Eq::trans(p.snd, e.trans(q.snd)))
         },
     }
 }
@@ -326,12 +326,12 @@ theorem uf_count_index(a, n, i: Nat): i < n → uf_read(count_from(a, n), i) == 
         Zero => |h: i < 0| false_elim(below_empty(i, h)),
         Succ(k) with (ih) => match i {
             Zero => |h: 0 < Succ(k)| Refl(),
-            Succ(j) => |h: Succ(j) < Succ(k)| trans(uf_read(count_from(Succ(a), k), j), j + Succ(a), Succ(j) + a, ih(Succ(a), j, below_tail(j, k, h)), uf_count_shift(j, a)),
+            Succ(j) => |h: Succ(j) < Succ(k)| ih(Succ(a), j, below_tail(j, k, h)).trans(uf_count_shift(j, a)),
         },
     }
 }
 
-theorem uf_new_root(n, i: Nat, h: i < n): i == uf_read(uf_new(n).parent, i) { nflip(trans(uf_read(count_from(0, n), i), i + 0, i, uf_count_index(0, n, i, h), plus_zero_right(i))) }
+theorem uf_new_root(n, i: Nat, h: i < n): i == uf_read(uf_new(n).parent, i) { nflip(uf_count_index(0, n, i, h).trans(plus_zero_right(i))) }
 
 theorem uf_new_rank(n, i: Nat, h: i < n): uf_read(uf_new(n).rank, i) == 0 { cong_fn(|o: Option<Nat>| Option::unwrap_or(o, 0), nth_replicate(0, n, i, h)) }
 
@@ -352,7 +352,7 @@ theorem uf_compress_len_step(stop: Bool, ps: List<Nat>, i: Nat, q: Pair<List<Nat
 }).fst) == len(ps) {
     match stop {
         true => Refl(),
-        false => trans(len(uf_set(q.fst, i, q.snd)), len(q.fst), len(ps), len_update(q.fst, i, |x: Nat| q.snd), h),
+        false => len_update(q.fst, i, |x: Nat| q.snd).trans(h),
     }
 }
 
@@ -382,7 +382,7 @@ theorem uf_compress_direct(k: Nat, ps: List<Nat>, i: Nat): i < k → i < len(ps)
     }
 }
 
-theorem uf_find_compress_direct(s: UnionFind, i: Nat, h: UFValid(s), u: i < s.n): uf_read(uf_find_compress(s, i).fst.parent, i) == uf_find(s, i) { trans(uf_read(uf_find_compress(s, i).fst.parent, i), uf_compress(s.n, s.parent, i).snd, uf_find(s, i), uf_compress_direct(s.n, s.parent, i, u, J(|x: Nat, p: s.n == x| i < x, u, nflip(h.snd.fst))), uf_compress_root(s.n, s.parent, i)) }
+theorem uf_find_compress_direct(s: UnionFind, i: Nat, h: UFValid(s), u: i < s.n): uf_read(uf_find_compress(s, i).fst.parent, i) == uf_find(s, i) { Eq::trans(uf_compress_direct(s.n, s.parent, i, u, J(|x: Nat, p: s.n == x| i < x, u, nflip(h.snd.fst))), uf_compress_root(s.n, s.parent, i)) }
 
 // Pushing a singleton preserves every old edge and adds exactly one root.
 theorem uf_snoc_old(xs: List<Nat>, x, n, i: Nat, e: len(xs) == n, u: i < n): uf_read(append(xs, [x]), i) == uf_read(xs, i) { cong_fn(|o: Option<Nat>| Option::unwrap_or(o, 0), nth_append_lt(xs, [x], i, J(|j: Nat, p: n == j| i < j, u, nflip(e)))) }
@@ -394,7 +394,7 @@ theorem uf_snoc_new(xs: List<Nat>, x, n: Nat, e: len(xs) == n): uf_read(append(x
 
 theorem uf_snoc_inc(m, n: Nat, e: m == n): m + 1 == Succ(n) = by omega;
 
-theorem uf_snoc_len(xs: List<Nat>, x, n: Nat, e: len(xs) == n): len(append(xs, [x])) == Succ(n) { trans(len(append(xs, [x])), len(xs) + 1, Succ(n), len_append(xs, [x]), uf_snoc_inc(len(xs), n, e)) }
+theorem uf_snoc_len(xs: List<Nat>, x, n: Nat, e: len(xs) == n): len(append(xs, [x])) == Succ(n) { len_append(xs, [x]).trans(uf_snoc_inc(len(xs), n, e)) }
 
 theorem uf_count_snoc_prefix(xs: List<Nat>, n, k: Nat, e: len(xs) == n): k <= n → uf_count_roots(append(xs, [n]), k) == uf_count_roots(xs, k) {
     match k {
@@ -408,7 +408,7 @@ theorem uf_count_snoc_prefix(xs: List<Nat>, n, k: Nat, e: len(xs) == n): k <= n 
 
 theorem uf_push_count(s: UnionFind, h: UFValid(s)): uf_count_roots(uf_push(s).fst.parent, Succ(s.n)) == Succ(s.comps) {
     let ys = uf_push(s).fst.parent;
-    binary(|b: Bool, x: Nat| choose(b, Succ(x), x), same(s.n, uf_read(ys, s.n)), true, uf_count_roots(ys, s.n), s.comps, J(|i: Nat, p: s.n == i| same(s.n, i) == true, same_self(s.n), nflip(uf_snoc_new(s.parent, s.n, s.n, h.snd.fst))), trans(uf_count_roots(ys, s.n), uf_count_roots(s.parent, s.n), s.comps, uf_count_snoc_prefix(s.parent, s.n, s.n, h.snd.fst, le_refl(s.n)), h.snd.snd.snd))
+    binary(|b: Bool, x: Nat| choose(b, Succ(x), x), same(s.n, uf_read(ys, s.n)), true, uf_count_roots(ys, s.n), s.comps, J(|i: Nat, p: s.n == i| same(s.n, i) == true, same_self(s.n), nflip(uf_snoc_new(s.parent, s.n, s.n, h.snd.fst))), uf_count_snoc_prefix(s.parent, s.n, s.n, h.snd.fst, le_refl(s.n)).trans(h.snd.snd.snd))
 }
 
 theorem uf_push_find_fresh(s: UnionFind, h: UFValid(s)): uf_find(uf_push(s).fst, s.n) == s.n { uf_walk_fixed(Succ(s.n), uf_push(s).fst.parent, s.n, nflip(uf_snoc_new(s.parent, s.n, s.n, h.snd.fst))) }
@@ -474,11 +474,11 @@ theorem uf_write_roots(ps, qs: List<Nat>, n, i, v: Nat, h: UFSameRoots(ps, qs, n
         Inl(t) => {
             let g = force_false(same(i, v), |p: same(i, v) == true| ne(same_sound(i, v, p)));
             let r = J(|x: Nat, p: v == x| same(i, x) == false, g, nflip(uf_read_set(qs, i, v, u)));
-            J(|x: Nat, p: i == x| UFRootBit(ps, x) == UFRootBit(uf_set(qs, i, v), x), trans(UFRootBit(ps, i), false, UFRootBit(uf_set(qs, i, v), i), f, sym(UFRootBit(uf_set(qs, i, v), i), false, r)), same_sound(i, j, t))
+            J(|x: Nat, p: i == x| UFRootBit(ps, x) == UFRootBit(uf_set(qs, i, v), x), f.trans(r.symm), same_sound(i, j, t))
         },
         Inr(b) => {
             let step = uf_read_other(qs, i, v, j, |e: j == i| ne_of_same(i, j, b, nflip(e)));
-            trans(UFRootBit(ps, j), UFRootBit(qs, j), UFRootBit(uf_set(qs, i, v), j), h(j, w), cong_fn(same(j), nflip(step)))
+            h(j, w).trans(cong_fn(same(j), nflip(step)))
         },
     }
 }
@@ -491,7 +491,7 @@ theorem uf_roots_step(stop: Bool, s: UnionFind, i: Nat, q: Pair<List<Nat>, Nat>,
         true => |t: UFRootBit(s.parent, i) == true, j: Nat, v: j < s.n| Refl(),
         false => |f: UFRootBit(s.parent, i) == false| {
             let edge = h.fst.fst(i, u);
-            let length = trans(len(q.fst), len(s.parent), s.n, sz, h.snd.fst);
+            let length = sz.trans(h.snd.fst);
             uf_write_roots(s.parent, q.fst, s.n, i, q.snd, prev, J(|x: Nat, p: s.n == x| i < x, u, nflip(length)), f, uf_shortcut_ne(s.rank, i, uf_read(s.parent, i), q.snd, edge.snd, path(edge.fst).snd, f))
         },
     }
@@ -516,7 +516,7 @@ theorem uf_count_roots_congr(ps, qs: List<Nat>, k: Nat): UFSameRoots(ps, qs, k) 
 
 theorem uf_find_compress_valid(s: UnionFind, i: Nat, h: UFValid(s), u: i < s.n): UFValid(uf_find_compress(s, i).fst) {
     let qs = uf_compress(s.n, s.parent, i).fst;
-    let length = trans(len(qs), len(s.parent), s.n, uf_compress_len(s.n, s.parent, i), h.snd.fst);
+    let length = uf_compress_len(s.n, s.parent, i).trans(h.snd.fst);
     let count = uf_count_roots_congr(s.parent, qs, s.n, uf_compress_roots(s.n, s, h, i, u));
-    (uf_compress_ranked(s, i, h.fst), (length, (h.snd.snd.fst, trans(uf_count_roots(qs, s.n), uf_count_roots(s.parent, s.n), s.comps, nflip(count), h.snd.snd.snd))))
+    (uf_compress_ranked(s, i, h.fst), (length, (h.snd.snd.fst, nflip(count).trans(h.snd.snd.snd))))
 }
