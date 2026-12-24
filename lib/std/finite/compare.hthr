@@ -7,6 +7,7 @@
 // `y < x` holds, or from `Compare::along`, which numbers its values.
 export import std::algebra::order;
 import std::core;
+import std::core::condition;
 import std::algebra::binomial;
 import std::num::int::ring;
 
@@ -63,6 +64,24 @@ namespace Compare<A: Compare> {
     }
 }
 
+// A test from a decision, and a test for `P` from one for a claim that says the same.
+fn Decide::of<P>(dec: P ∨ ¬P) → Decide<P> { Decide { dec: dec, bit: or_bit(dec), reflects: or_bit_reflects(dec) } }
+
+fn Decide::along<P, Q>(same: P ↔ Q, test: Decide<P>) → Decide<Q> {
+    Decide {
+        dec: match test.dec {
+            Inl(p) => Inl(same.mp(p)),
+            Inr(no) => Inr(λ q => no(same.mpr(q))),
+        },
+        bit: test.bit,
+        reflects: ⟨λ yes => same.mp(test.reflects.left(yes)), λ no q => test.reflects.right(no, same.mpr(q))⟩,
+    }
+}
+
+theorem Decide::says<P>(inst test: Decide<P>): (if P { true } else { false }) = true ↔ P {
+    ⟨λ h => if p: P { p } else { impossible_ft(trans(_, _, _, sym(_, _, Condition::skipped(p)), h)) }, λ p => Condition::taken(p)⟩
+}
+
 theorem Order::not_le_of_lt<A: Order>({ x, y: A }, h: x < y): ¬(y <= x) { λ back => A.not_lt_of_le(back, h) }
 
 fn Compare::of<A: Order>(compare: ∀ x, y: A, x < y ∨ x = y ∨ y < x) → Compare<A> {
@@ -83,8 +102,8 @@ fn Compare::of<A: Order>(compare: ∀ x, y: A, x < y ∨ x = y ∨ y < x) → Co
         }),
     };
     Compare {
-        le_decide: λ x y => Decide { dec: le(x, y), bit: or_bit(le(x, y)), reflects: or_bit_reflects(le(x, y)) },
-        eq_decide: λ x y => Decide { dec: eq(x, y), bit: or_bit(eq(x, y)), reflects: or_bit_reflects(eq(x, y)) },
+        le_decide: λ x y => Decide::of(le(x, y)),
+        eq_decide: λ x y => Decide::of(eq(x, y)),
         compare,
     }
 }

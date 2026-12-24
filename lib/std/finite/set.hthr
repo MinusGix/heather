@@ -216,9 +216,9 @@ namespace FinSet<A: Compare> {
         if h: s.all(t.has) = true { Inl((all_iff(s, t.has)).mp(h)) } else { Inr(λ le => h((all_iff(s, t.has)).mpr(le))) }
     }
 
-    inst fn eq_test({ s, t: FinSet<A> }) → Decide<s = t> { Decide { dec: eq_dec(s, t), bit: or_bit(eq_dec(s, t)), reflects: or_bit_reflects(eq_dec(s, t)) } }
+    inst fn eq_test({ s, t: FinSet<A> }) → Decide<s = t> { Decide::of(eq_dec(s, t)) }
 
-    inst fn le_test({ s, t: FinSet<A> }) → Decide<s <= t> { Decide { dec: le_dec(s, t), bit: or_bit(le_dec(s, t)), reflects: or_bit_reflects(le_dec(s, t)) } }
+    inst fn le_test({ s, t: FinSet<A> }) → Decide<s <= t> { Decide::of(le_dec(s, t)) }
 
     // To prove `P(s)` for every set, prove it for the empty one, and that one new
     // element keeps it.
