@@ -65,6 +65,8 @@ namespace Native {
         compare(k: Compare, w: Width),
         shift(k: Shift, w: Width),
         divide(k: Divide, w: Width),
+        // The upper 64 bits of a product of 128.
+        high_product,
         // Single bits.
         logic(k: Logic),
         invert,
@@ -77,7 +79,10 @@ namespace Native {
         // Buffers. `size` is how many words one has.
         load(w: Width),
         store(w: Width),
-        size(w: Width)
+        size(w: Width),
+        // A bit that is `true`, because the source proves it. There is no code for this. It is how
+        // the optimizer hears of it.
+        known
     }
 
     fn two(w: Width) → List<Ty> { [Ty::word(w), Ty::word(w)] }
@@ -92,6 +97,7 @@ namespace Native {
             compare(_, w) => two(w),
             shift(_, w) => two(w),
             divide(_, w) => two(w),
+            high_product => two(Width::w64),
             logic(_) => [Ty::bit, Ty::bit],
             invert => [Ty::bit],
             select(w) => [Ty::bit, Ty::word(w), Ty::word(w)],
@@ -101,7 +107,8 @@ namespace Native {
             bit_of_word(w) => two(w),
             load(w) => [Ty::buffer(w), Ty::word(Width::w64)],
             store(w) => [Ty::buffer(w), Ty::word(Width::w64), Ty::word(w)],
-            size(w) => [Ty::buffer(w)]
+            size(w) => [Ty::buffer(w)],
+            known => [Ty::bit]
         }
     }
 
@@ -115,6 +122,7 @@ namespace Native {
             compare(_, _) => Ty::bit,
             shift(_, w) => Ty::word(w),
             divide(_, w) => Ty::word(w),
+            high_product => Ty::word(Width::w64),
             logic(_) => Ty::bit,
             invert => Ty::bit,
             select(w) => Ty::word(w),
@@ -124,7 +132,8 @@ namespace Native {
             bit_of_word(_) => Ty::bit,
             load(w) => Ty::word(w),
             store(w) => Ty::buffer(w),
-            size(_) => Ty::word(Width::w64)
+            size(_) => Ty::word(Width::w64),
+            known => Ty::bit
         }
     }
 
@@ -176,6 +185,9 @@ namespace Native {
         }
     }
 
+    // Of a product of twice the length.
+    fn high_half({ n: Nat }, x, y: BitVec(n)) → BitVec(n) { BitVec::ofNat(div(mul(BitVec::toNat(x), BitVec::toNat(y)), pow(2, n))) }
+
     fn logic_of(k: Logic, a, b: Bool) → Bool {
         match k {
             and => Bool::and(a, b),
@@ -206,6 +218,7 @@ namespace Native {
             compare(k, _) => |v| compare_of(k, v.fst, v.snd.fst),
             shift(k, _) => |v| shift_of(k, v.fst, v.snd.fst),
             divide(k, _) => |v| divide_of(k, v.fst, v.snd.fst),
+            high_product => |v| high_half(v.fst, v.snd.fst),
             logic(k) => |v| logic_of(k, v.fst, v.snd.fst),
             invert => |v| Bool::not(v.fst),
             select(_) => |v| Bool::select(v.fst, v.snd.fst, v.snd.snd.fst),
@@ -215,7 +228,8 @@ namespace Native {
             bit_of_word(_) => |v| BitVec::bit_at(v.fst, BitVec::toNat(v.snd.fst)),
             load(_) => |v| word_at(v.fst, BitVec::toNat(v.snd.fst)),
             store(_) => |v| replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst),
-            size(_) => |v| BitVec::ofNat(len(v.fst))
+            size(_) => |v| BitVec::ofNat(len(v.fst)),
+            known => |_| true
         }
     }
 
@@ -246,6 +260,7 @@ namespace Native {
             store(_) => |v| BitVec::toNat(v.snd.fst) < len(v.fst),
             size(_) => |v| len(v.fst) < pow(2, 64),
             data(_, xs) => |_| len(xs) < pow(2, 64),
+            known => |v| v.fst == true,
             _ => |_| Unit
         }
     }

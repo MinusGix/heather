@@ -1,0 +1,11 @@
+// A heap in a given piece of memory, and what a program needs from any heap.
+//
+// `contract.hthr` has the promises, `Heap` and `Limit`. `heap(count)` and `limit(count)` keep
+// them on `count` pages of 512 words. `pages.hthr` is the program, and says what it costs.
+export import self::heap::contract;
+export import self::heap::pages;
+export import self::heap::state;
+export import self::heap::same;
+export import self::heap::needs;
+export import self::heap::fewer;
+export import self::heap::limit;

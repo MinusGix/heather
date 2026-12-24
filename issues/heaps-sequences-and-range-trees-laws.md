@@ -39,16 +39,16 @@ the queue after every operation.
 **What lost its heap.** `graph/dijkstra.hthr` is proved right, and finds the next
 vertex by looking through the whole list of candidates. The old one used the
 indexed heap, and could use `PriorityQueue`. `lib/std/sys/regalloc.hthr` proves that no two values share a register at
-the same time, and has lost two theorems: nothing is spilled when at most `k`
-values live at once (`regalloc_zero_spills_of_pressure_le_k`), and the check with an
-interval tree accepts exactly the right answers.
+the same time, and has lost a theorem: nothing is spilled when at most `k`
+values live at once (`regalloc_zero_spills_of_pressure_le_k`). That the check with an
+interval tree accepts exactly the right answers is `verify_reg_iff`, since 2026-12-24.
 
 ## How to divide it
 
 1. `graph/dijkstra.hthr` with `PriorityQueue`.
 2. `tree/seg_tree.hthr` and `set/sparse.hthr`.
 
-`regalloc` waits for the interval tree.
+3. The theorem about spills in `regalloc`.
 
 ## Done when
 

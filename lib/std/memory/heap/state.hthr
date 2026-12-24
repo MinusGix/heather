@@ -1,0 +1,260 @@
+// The heap in a given piece of memory keeps the promises of `Heap`.
+import std::word;
+import std::num;
+import std::data::list::window;
+import std::memory::lists;
+import self::bits;
+import self::sizes;
+import self::table;
+import self::blocks;
+import self::numbers;
+import self::pages;
+import self::right;
+import self::setup;
+import self::contents;
+import self::contract;
+
+// A heap on its way: the words, and what is in use. The second is only for the proof, and
+// the table in the words says the same.
+struct State(count: u64) {
+    pages: Pages(count),
+    live: Blocks(),
+    right: Right(count, pages, table_pages(count.toNat()), live)
+}
+
+theorem behind_table(n, b: Nat, low: 512 * table_pages(n) <= b): table_end(n) <= b {
+    have all: 512 * ((table_end(n) + 511) / 512) <= b := low;
+    by omega
+}
+
+theorem if_here<A>({ c, b: Nat }, x, y: A, is: c = b): x = (if same(c, b) { x } else { y }) {
+    rw(is);
+    cong(λ(t: Bool) => if t { x } else { y }, _, _, sym(_, _, same_self(b)))
+}
+
+theorem if_other<A>({ c, b: Nat }, x, y: A, not: ¬(c = b)): y = (if same(c, b) { x } else { y }) { cong(λ(t: Bool) => if t { x } else { y }, _, _, sym(_, _, not_true(_, λ e => not(same_sound(c, b, e))))) }
+
+theorem not_large({ n, m: Nat }, same: m = n, small: n <= 512, large: 512 < m): Empty { by omega }
+
+// # Writing to a block
+theorem more_than_same({ b, c: Nat }, more: b <= c, other: ¬(c = b)): b < c {
+    match eq_dec(c, b) {
+        Inl(is) => false_elim(other(is)),
+        Inr(_) => by omega
+    }
+}
+
+theorem past_all({ b, c, i, k, m: Nat }, long: k = m, apart: b + m <= c, from: c <= i): b + k <= i { by omega }
+
+theorem in_front({ i, b, end: Nat }, low: i < end, far: end <= b): i < b { by omega }
+
+namespace Pages({ count: u64 }) {
+    fn write(s: Pages(count), b: Nat, xs: List<u64>, room: b + len(xs) <= len(s.words)) → Pages(count) { Pages::mk(put_window(s.words, b, xs), eq_subst_l(λ(n: Nat) => 512 * count.toNat() <= n, List::len_written(s.words, xs, b, room), s.room), s.region) }
+
+    theorem write_front(s: Pages(count), b: Nat, xs: List<u64>, room: b + len(xs) <= len(s.words), far: table_end(count.toNat()) <= b, i, k: Nat, low: i < table_end(count.toNat())): (s.write(b, xs, room)).has(i, k) = s.has(i, k) {
+        cong(λ(o: Option<u64>) => match o {
+            None => false,
+            Some(w) => BitVec::bit_at(w, k)
+        }, _, _, List::written_other(s.words, xs, b, i, room, Inl(in_front(low, far))))
+    }
+}
+
+// What is right about the table stays right if the table stays.
+theorem Right::stays({ count: u64 }, { s: Pages(count) }, { first: Nat }, { live: Blocks() }, r: Right(count, s, first, live), after: Pages(count), same: ∀ i, k: Nat, i < table_end(count.toNat()) → after.has(i, k) = s.has(i, k)): Right(count, after, first, live) {
+    have sets: (∀ set, p: Nat, set < 18 → p < 64 * (rows(count)).toNat() → after.in_set(set, p) = s.in_set(set, p)) := λ set p small low => same(_, _, set_in(count.toNat(), _, p, set, s.region.rows_is(), low, small));
+    Right {
+        used: λ x low => trans(_, _, _, same(_, _, used_in(count.toNat(), x, low)), r.used(x, low)),
+        free: λ p low => trans(_, _, _, sets(0, p, by omega, s.region.in_rows(p, low)), r.free(p, low)),
+        open: λ c p small low => trans(_, _, _, sets(c + 1, p, by omega, s.region.in_rows(p, low)), r.open(c, p, small, low)),
+        past: λ set p small high low => trans(_, _, _, sets(set, p, small, low), r.past(set, p, small, high, low)),
+        starts: λ c j low small => trans(_, _, _, same(_, _, starts_in(count.toNat(), c, j, low, small)), r.starts(c, j, low, small)),
+        lie: r.lie
+    }
+}
+
+namespace State({ count: u64 }) {
+    fn new(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)) → State(count) { State::mk(Pages::new(words, room, region), λ _ => None, Pages::new_right(words, room, region)) }
+
+    // # What a program sees
+    fn held(s: State(count), b: Nat, o: Option<u64>) → Option<List<u64>> { o.map(λ n => List::part(s.pages.words, b, n.toNat())) }
+
+    fn block(s: State(count), b: Nat) → Option<List<u64>> { s.held(b, s.live(b)) }
+
+    fn Took(s: State(count), n: Nat, after: State(count)) → Sort { ∃ b: Nat, Added(count.toNat(), table_pages(count.toNat()), s.live, after.live, b, as_word(n)) ∧ (kind(s.live, b / 512) = None → NoOpen(count.toNat(), s.live, kind_of(as_word(n)))) }
+
+    fn Refused(s: State(count), n: Nat) → Sort { 512 < n ∨ Full(count.toNat(), table_pages(count.toNat()), s.live, as_word(n)) }
+
+    // A block that was there and still is holds the same.
+    theorem same_block(s, after: State(count), kept: Kept(count, s.pages, after.pages), b: Nat, same: after.live(b) = s.live(b)): after.block(b) = s.block(b) {
+        have at: (∀ o: Option<u64>, s.live(b) = o → after.held(b, o) = s.held(b, o)) := λ o => match o {
+            None => λ _ => Refl(),
+            Some(n) => λ here => {
+                have ⟨low, _⟩ := s.right.lie.inside(b, n, here);
+                cong(λ(xs: List<u64>) => Some(xs), _, _, List::same_part(s.pages.words, after.pages.words, b, n.toNat(), λ i from _ => kept.words(i, behind_table(count.toNat(), i, le_trans(_, _, _, low, from)))))
+            }
+        };
+        trans(_, _, _, cong(after.held(b), _, _, same), at(s.live(b), Refl()))
+    }
+
+    // The place of a block is a word.
+    theorem place_word(s: State(count), b: Nat, n: u64, here: s.live(b) = Some(n)): (as_word(b)).toNat() = b {
+        have ⟨_, high⟩ := s.right.lie.inside(b, n, here);
+        have ⟨small, _, page, _⟩ := s.right.lie.placed(b, n, here);
+        have ⟨parts, _⟩ := split_512(b);
+        have fits: (512 * count).toNat() = 512 * count.toNat() := s.pages.region.fits;
+        as_word_below(b, 512 * count, by omega)
+    }
+
+    // # Taking
+    // What `Pages::take` answered, for a program.
+    fn answer(s: State(count), n: Nat, small: n <= 512, r: Option<u64>, after: Pages(count), kept: Kept(count, s.pages, after)) → TakeRight(count, s.pages, table_pages(count.toNat()), s.live, as_word(n), r, after) → Answer(State::block, State::Took, State::Refused, s, n) {
+        match r {
+            None => λ no => Answer::no(match no.right {
+                Inl(large) => false_elim(not_large(as_word_small(n, small), small, large)),
+                Inr(full) => Inr(full)
+            }),
+            Some(b) => λ t => {
+                let place := b.toNat();
+                let now := State::mk(after, _, t.right);
+                have ⟨_, high⟩ := t.right.lie.inside(place, as_word(n), t.added.now);
+                have size: len(List::part(after.words, place, (as_word(n)).toNat())) = n := trans(_, _, _, List::len_part(after.words, place, _, le_trans(_, _, _, high, after.room)), as_word_small(n, small));
+                Answer::yes(place, List::part(after.words, place, (as_word(n)).toNat()), now, size, cong(s.held(place), _, _, t.added.was), λ c => match eq_dec(c, place) {
+                    Inl(is) => trans(_, _, _, trans(_, _, _, cong(now.block, _, _, is), cong(now.held(place), _, _, t.added.now)), if_here(_, _, is)),
+                    Inr(not) => trans(_, _, _, s.same_block(now, kept, c, t.added.others(c, not)), if_other(_, _, not))
+                }, ⟨place, t.added, t.last⟩)
+            }
+        }
+    }
+
+    fn take(s: State(count), n: Nat) → Answer(State::block, State::Took, State::Refused, s, n) {
+        match le_dec(n, 512) {
+            Inl(small) => s.answer(n, small, (Pages::take(s.pages, as_word(n))).fst, (Pages::take(s.pages, as_word(n))).snd, s.pages.take_kept(as_word(n)), s.pages.take_right(s.right, as_word(n))),
+            Inr(large) => Answer::no(Inl(by omega))
+        }
+    }
+
+    // # Giving back
+    // Only what a program has can be given back. Then this is `Pages::give`.
+    fn given(s: State(count), b, n: Nat, o: Option<u64>) → s.live(b) = o → State(count) {
+        match o {
+            None => λ _ => s,
+            Some(m) => λ here => if m.toNat() = n { State::mk(Pages::give(s.pages, as_word(b), m), with (s.live, (as_word(b)).toNat(), None), s.pages.give_right(s.right, as_word(b), m, trans(_, _, _, cong(s.live, _, _, s.place_word(b, m, here)), here))) } else { s }
+        }
+    }
+
+    fn give(s: State(count), b, n: Nat) → State(count) { s.given(b, n, s.live(b), Refl()) }
+
+    // What holds for `Pages::give` holds for this, if the block is there.
+    theorem given_is(s: State(count), b: Nat, m: u64, P: State(count) → Sort, at: ∀ right: Right(count, Pages::give(s.pages, as_word(b), m), table_pages(count.toNat()), with (s.live, (as_word(b)).toNat(), None)), P(State::mk(Pages::give(s.pages, as_word(b), m), _, right)), o: Option<u64>): ∀ is: s.live(b) = o, o = Some(m) → P(s.given(b, m.toNat(), o, is)) {
+        match o {
+            None => λ _ no => none_or_some(no),
+            Some(k) => λ is same => {
+                have it: k = m := Option::some_inj(_, _, same);
+                eq_subst_l(λ(k: u64) => ∀ is: s.live(b) = Some(k), P(s.given(b, m.toNat(), Some(k), is)), it, λ is => if h: m.toNat() = m.toNat() { at(_) } else { false_elim(h(Refl())) })(is)
+            }
+        }
+    }
+
+    theorem held_some(s: State(count), b: Nat, old: List<u64>, o: Option<u64>): s.held(b, o) = Some(old) → ∃ m: u64, o = Some(m) ∧ List::part(s.pages.words, b, m.toNat()) = old {
+        match o {
+            None => λ no => none_or_some(no),
+            Some(m) => λ had => ⟨m, Refl(), Option::some_inj(_, _, had)⟩
+        }
+    }
+
+    // What a program knows of a block, for the proof.
+    theorem size_of_block(s: State(count), b: Nat, old: List<u64>, had: s.block(b) = Some(old)): ∃ m: u64, s.live(b) = Some(m) ∧ len(old) = m.toNat() {
+        have ⟨m, here, is⟩ := s.held_some(b, old, s.live(b), had);
+        have ⟨_, high⟩ := s.right.lie.inside(b, m, here);
+        ⟨m, here, trans(_, _, _, cong(λ(xs: List<u64>) => len(xs), _, _, sym(_, _, is)), List::len_part(s.pages.words, b, m.toNat(), le_trans(_, _, _, high, s.pages.room)))⟩
+    }
+
+    theorem give_right(s: State(count), b: Nat, old: List<u64>, had: s.block(b) = Some(old), c: Nat): (s.give(b, len(old))).block(c) = (if same(c, b) { None } else { s.block(c) }) {
+        have ⟨m, here, long⟩ := s.size_of_block(b, old, had);
+        have place: (as_word(b)).toNat() = b := s.place_word(b, m, here);
+        rw(long);
+        s.given_is(b, m, λ after => after.block(c) = (if same(c, b) { None } else { s.block(c) }), λ right => {
+            let after := State::mk(Pages::give(s.pages, as_word(b), m), with (s.live, (as_word(b)).toNat(), None), right);
+            match eq_dec(c, b) {
+                Inl(is) => trans(_, _, _, cong(after.held(c), after.live(c), None, trans(_, _, _, cong(after.live, _, _, trans(_, _, _, is, sym(_, _, place))), with_here(s.live, (as_word(b)).toNat(), None))), if_here(None, s.block(c), is)),
+                Inr(not) => trans(_, _, _, s.same_block(after, s.pages.give_kept(as_word(b), m), c, with_other(s.live, _, None, c, λ is => not(trans(_, _, _, is, place)))), if_other(None, _, not))
+            }
+        }, s.live(b), Refl(), here)
+    }
+
+    // # Writing
+    theorem write_room(s: State(count), b: Nat, m: u64, here: s.live(b) = Some(m), xs: List<u64>, long: len(xs) = m.toNat()): b + len(xs) <= len(s.pages.words) {
+        rw(long);
+        le_trans(_, _, _, (s.right.lie.inside(b, m, here)).right, s.pages.room)
+    }
+
+    theorem write_far(s: State(count), b: Nat, m: u64, here: s.live(b) = Some(m)): table_end(count.toNat()) <= b { behind_table(count.toNat(), b, (s.right.lie.inside(b, m, here)).left) }
+
+    fn written(s: State(count), b: Nat, xs: List<u64>, m: u64, here: s.live(b) = Some(m), long: len(xs) = m.toNat()) → State(count) { State::mk(s.pages.write(b, xs, s.write_room(b, m, here, xs, long)), s.live, s.right.stays(_, s.pages.write_front(b, xs, _, s.write_far(b, m, here)))) }
+
+    theorem reads_back(s: State(count), b: Nat, m: u64, here: s.live(b) = Some(m), xs: List<u64>, long: len(xs) = m.toNat()): List::part((s.written(b, xs, m, here, long)).pages.words, b, m.toNat()) = xs { trans(_, _, _, cong(List::part(put_window(s.pages.words, b, xs), b), _, _, sym(_, _, long)), List::written_here(s.pages.words, xs, b, s.write_room(b, m, here, xs, long))) }
+
+    // Blocks don't overlap, so the others hold what they held.
+    theorem others_stay(s: State(count), b: Nat, m: u64, here: s.live(b) = Some(m), xs: List<u64>, long: len(xs) = m.toNat(), c: Nat, other: ¬(c = b), o: Option<u64>): s.live(c) = o → (s.written(b, xs, m, here, long)).held(c, o) = s.held(c, o) {
+        match o {
+            None => λ _ => Refl(),
+            Some(k) => λ there => cong(λ(xs: List<u64>) => Some(xs), _, _, List::same_part(s.pages.words, _, c, k.toNat(), λ i from to => List::written_other(s.pages.words, xs, b, i, s.write_room(b, m, here, xs, long), match lt_or_ge(c, b) {
+                Inl(before) => {
+                    have apart: c + k.toNat() <= b := s.right.lie.apart(c, b, k, m, there, here, before);
+                    Inl(in_front(to, apart))
+                },
+                Inr(after) => {
+                    have apart: b + m.toNat() <= c := s.right.lie.apart(b, c, m, k, here, there, more_than_same(after, other));
+                    Inr(past_all(long, apart, from))
+                }
+            })))
+        }
+    }
+
+    fn written_if(s: State(count), b: Nat, xs: List<u64>, m: u64, here: s.live(b) = Some(m), long: Or<len(xs) = m.toNat(), len(xs) = m.toNat() → Empty>) → State(count) {
+        match long {
+            Inl(long) => s.written(b, xs, m, here, long),
+            Inr(_) => s
+        }
+    }
+
+    theorem written_if_is(s: State(count), b: Nat, xs: List<u64>, m: u64, here: s.live(b) = Some(m), long: len(xs) = m.toNat(), P: State(count) → Sort, at: ∀ long: len(xs) = m.toNat(), P(s.written(b, xs, m, here, long)), d: Or<len(xs) = m.toNat(), len(xs) = m.toNat() → Empty>): P(s.written_if(b, xs, m, here, d)) {
+        match d {
+            Inl(long) => at(long),
+            Inr(no) => false_elim(no(long))
+        }
+    }
+
+    fn storing(s: State(count), b: Nat, xs: List<u64>, o: Option<u64>) → s.live(b) = o → State(count) {
+        match o {
+            None => λ _ => s,
+            Some(m) => λ here => s.written_if(b, xs, m, here, eq_dec(len(xs), m.toNat()))
+        }
+    }
+
+    fn store(s: State(count), b: Nat, xs: List<u64>) → State(count) { s.storing(b, xs, s.live(b), Refl()) }
+
+    theorem storing_is(s: State(count), b: Nat, xs: List<u64>, m: u64, long: len(xs) = m.toNat(), P: State(count) → Sort, at: ∀ here: s.live(b) = Some(m), ∀ long: len(xs) = m.toNat(), P(s.written(b, xs, m, here, long)), o: Option<u64>): ∀ is: s.live(b) = o, o = Some(m) → P(s.storing(b, xs, o, is)) {
+        match o {
+            None => λ _ no => none_or_some(no),
+            Some(k) => λ is same => {
+                have it: k = m := Option::some_inj(_, _, same);
+                eq_subst_l(λ(k: u64) => ∀ is: s.live(b) = Some(k), P(s.storing(b, xs, Some(k), is)), it, λ is => s.written_if_is(b, xs, m, is, long, P, at(is), _))(is)
+            }
+        }
+    }
+
+    theorem store_right(s: State(count), b: Nat, old, xs: List<u64>, had: s.block(b) = Some(old), same_len: len(xs) = len(old), c: Nat): (s.store(b, xs)).block(c) = (if same(c, b) { Some(xs) } else { s.block(c) }) {
+        have ⟨m, here, size⟩ := s.size_of_block(b, old, had);
+        s.storing_is(b, xs, m, trans(_, _, _, same_len, size), λ after => after.block(c) = (if same(c, b) { Some(xs) } else { s.block(c) }), λ here long => {
+            let after := s.written(b, xs, m, here, long);
+            match eq_dec(c, b) {
+                Inl(is) => trans(_, _, _, trans(_, _, _, cong(after.block, _, _, is), cong(after.held(b), _, _, here)), trans(_, _, _, cong(λ(xs: List<u64>) => Some(xs), _, _, s.reads_back(b, m, here, xs, long)), if_here(_, _, is))),
+                Inr(not) => trans(_, _, _, s.others_stay(b, m, here, xs, long, c, not, s.live(c), Refl()), if_other(_, _, not))
+            }
+        }, s.live(b), Refl(), here)
+    }
+}
+
+// So this is a heap.
+fn heap(count: u64) → Heap<State(count)> { Heap::mk(State::block, State::Took, State::Refused, State::take, State::give, State::store, State::give_right, State::store_right) }

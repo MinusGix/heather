@@ -34,3 +34,7 @@ Tracked in `docs/library/surface-plan.md`.
 
 - [[carrier-division-through-class]]: `Rat` keeps a division of its own (`rdiv`, `div_mul_cancel`, `apart_div`, … in `lib/std/num/rat.hthr`) and `CReal` another (`cdiv`). With `/` stated once for `OrderedField`, they should become the class's at their instance. Two things belong to `Rat` alone: a closed divisor such as in `1 / 2` is decided by computing, and `¬(b ≈ 0)` is enough to divide.
 - [[inverse-power-notation]]: The previous library had `x⁻¹`, `x / y` and `x ^ n` with an integer `n` at `Rat` and `CReal`, where a negative power asks for a proof that `x` is apart from 0 and `x ^ (-1)` agrees with `x⁻¹`. No junk value `0⁻¹ = 0`. Laws for integer exponents were never written: `x ^ (m + n)`, `(x * y) ^ n`, `(x ^ m) ^ n`. Today `rpow` in `lib/std/num/rat.hthr` has the integer power, without notation.
+
+## Log
+
+- 2026-12-24: `m + 1` as `Succ(m)` also matters in types: `Matrix<m + 1, 2, K>` is refused where `Matrix<Succ(m), 2, K>` is expected, and `Matrix<1 + m, 2, K>` fits. With the change, all three are one type.

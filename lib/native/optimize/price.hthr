@@ -24,6 +24,7 @@ namespace Native {
                     _ => 1
                 },
                 divide(_, _) => 25,
+                high_product => 4,
                 select(_) => 2,
                 unary(k, _) => match k {
                     count_ones => 3,
