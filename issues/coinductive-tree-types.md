@@ -43,7 +43,7 @@ The tail of `cons(n, s)` gives the same numbers as `s`, and `cons(n, s).tail.tai
 
 Both change `crates/k1`, `crates/k1-arena`, `lib/k1` and the proofs in `lean/k1`. `docs/kernel/k1-metatheory.md` points out that independent fields have a very simple model, so the first question is what its proofs would need.
 
-Without a kernel change, an elaborator could build such a type from its finite approximations. Then the equations hold as theorems and not by `Refl()`. That should be tried on `CoTree` first.
+Without a kernel change there are two ways, and the same document tried both (§3) before the old kernel got its rule. A pair of a state type and a machine is what `CoTree` is today: it computes, and it is too large. A sequence of finite approximations is small, and its observations don't compute.
 
 How such types are written is another question: [[codata-up-to-friends-round-2]].
 

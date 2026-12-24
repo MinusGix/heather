@@ -65,3 +65,4 @@
 {"id": "D-11", "verdict": "has", "issues": ["web-tutorial-worlds", "wasm-build"], "reason": "As E-06 to E-08", "tried": ""}
 {"id": "D-12", "verdict": "part", "issues": ["docs-links-and-commands", "k1-legacy-scripts"], "reason": "Counted: 720 broken links of 1,902 in docs today, since the map with 189 is deleted. work/ is up to date on this branch", "tried": ""}
 {"id": "D-13", "verdict": "has", "issues": ["docs-links-and-commands"], "reason": "New issue: links and commands in all documents", "tried": ""}
+{"id": "E-02", "verdict": "has", "issues": ["lsp-from-the-meta-layer"], "reason": "Hover and the goal at the cursor are its first two wishes", "tried": ""}
