@@ -86,6 +86,9 @@ pub const CASES: &[Case] = &[
         join(n, " ", |i| format!("let a{2} = match BitVec::unsigned_lt_bit(a{1}, a{0}) {{ true => BitVec::add(a{0}, a{1}), false => a{0} }};", i, i + 1, i + 2)), n + 1)) },
     Case { import: "std/tactic/bv_decide.hthr", ..case("bv_decide", 4, |n|
         format!("theorem t(x, y: BitVec({n})): BitVec::add(x, y) == BitVec::add(y, x) {{ by bv_decide }}")) },
+    // Each bit of the result depends on all bits below it.
+    Case { import: "std/tactic/bv_decide.hthr", issue: Some(("bv-decide-literal-cost", &[0, 1])), ..case("bv_decide, carries", 32, |n|
+        format!("theorem t(x: BitVec({n})): BitVec::neg(x) == BitVec::add(BitVec::complement(x), BitVec::ofNat(1)) {{ by bv_decide }}")) },
     case("evaluated recursion", 100, |n| format!("fn twice(n: Nat) → Nat {{ match n {{ Zero => 0, Succ(m) => Succ(Succ(twice(m))) }} }}\ntheorem t: twice({n}) == {} {{ Refl() }}", 2 * n)),
     // Each number is one more than the one before, and two comparisons read it.
     Case { import: "std/data/list/list.hthr", ..case("numbers of a range", 50, |n| format!("fn from(x, n: Nat) → List<Nat> {{ match n generalizing (x) {{ Zero => Nil, Succ(m) => Cons(x, from(Succ(x), m)) }} }}
