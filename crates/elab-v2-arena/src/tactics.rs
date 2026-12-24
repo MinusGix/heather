@@ -676,6 +676,8 @@ impl Elab<'_, '_> {
                 }
                 rest
             }
+            "ring" if !args.is_empty() && !self.has_ring() => return Err(err(
+                "`ring` needs `import std::tactic::arith::ring;` to use equations").at(args[0].span)),
             "ring" if !args.is_empty() => return Err(err(
                 "`ring` can use equations for a type with a `CommRing` instance, and there is none here").at(args[0].span)),
             "ext_pi"|"omega" if !args.is_empty() =>
@@ -729,6 +731,11 @@ impl Elab<'_, '_> {
             let more = self.module.has_facts() || self.takes_apart(&domains);
             return match self.omega_once(&domains, &goal, &[], more, false) {
                 Err(_) if more => self.omega_facts(&goal),
+                // The numbers in the goal can still be too large to count up to, or
+                // the counterexample can have a product that isn't one.
+                Err(first) if self.module.operations().is_some() => self.omega_facts(&goal).map_err(|e| {
+                    if first.resource || e.message.contains("can't work out") { e } else { first }
+                }),
                 done => done,
             }
         }
@@ -1034,6 +1041,9 @@ impl Elab<'_, '_> {
             ProofError::Kernel(k) => {
                 let message = match k {
                     k::Error::Mismatch => format!("{name} could not prove the equality"),
+                    k::Error::Fuel if name == "ring" && !self.has_ring() =>
+                        "ring takes only small numbers and few terms here. `import std::tactic::arith::ring;` for any size".into(),
+                    k::Error::Fuel if matches!(name, "ring" | "abel") => format!("{name} failed: too many terms"),
                     k::Error::Fuel => format!("{name} exhausted its rewrite or kernel budget"),
                     k::Error::Expected(what) => format!("{name} expected a {what}"),
                     _ => format!("{name} failed: {k:?}"),

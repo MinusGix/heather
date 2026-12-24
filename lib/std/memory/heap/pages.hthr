@@ -1,4 +1,5 @@
-// A heap: it hands out blocks of a piece of memory, and takes them back.
+// The pages of a heap: blocks of at most a page, from a piece of memory, and back again.
+// Larger ones are in `room.hthr`.
 //
 //     let mut h := Pages::new(words, room, region);   // 3 pages of 512 words
 //     h.take(3)            // Some(512): words 512, 513 and 514 are yours
@@ -6,7 +7,7 @@
 //     h.take(4)            // Some(1024): another size, so another page
 //     h.give(515, 3);      // with the size that it was asked for
 //     h.take(3)            // Some(515)
-//     h.take(513)          // None: a block has at most a page
+//     h.take(513)          // None: that is more than a page
 //
 // It means a map from the beginnings of the blocks in use to their sizes, `live`, and
 // `Right(count, h, first, live)` says that the heap agrees with it. `new_right`, `take_right`
@@ -25,10 +26,11 @@
 // done before.
 //
 // The table takes a little more than 1/64 of the memory. `take` and `give` look at 18 words
-// of it, some of them twice. `take` has to find a page too: it goes over one word for each
-// 64 pages until it finds a bit, and again if the class has no page with room. That is up to
-// 4 words for 1 MiB, and up to 4096 for 1 GiB, which is too many. Compiled, a `take` and a
-// `give` of a small block are some 360 instructions, about three times the time of `malloc`
+// of it, some of them twice, and at two more if a page is new in a set or leaves it. `take`
+// has to find a page too: one word tells which of 64 rows have one, and a row has the bits
+// of 64 pages. That is 2 words for up to 16 MiB, and up to 65 for 1 GiB, and as many again
+// if the class has no page with room. Before there was a word for 64 rows, a `take` and a
+// `give` of a small block were some 360 instructions, about three times the time of `malloc`
 // and `free` (`examples/compiler-sketch/heap_for_c.c`).
 //
 // Nobody can be given a block that somebody has, whatever is asked for. But `give` believes
@@ -80,8 +82,20 @@ namespace Pages({ count: u64 }) {
     // set `c + 1` those with blocks of class `c` that have room for more.
     fn row(s: Pages(count), set, r: u64, h: set.toNat() < 18, k: r < rows(count)) → u64 { s.get(row_at(count, set, r), s.region.row_in(set, r, h, k)) }
 
+    // Which of the rows `64 * t` to `64 * t + 63` of a set aren't 0.
+    fn top(s: Pages(count), set, t: u64, h: set.toNat() < 18, k: t < tops(count)) → u64 { s.get(top_at(count, set, t), s.region.top_in(set, t, h, k)) }
+
+    // Give a row the word `now`, where page `p` is, and write down on top of it whether that is 0.
+    fn put_row(self: &mut Pages(count), set, p, now: u64, h: set.toNat() < 18, k: p < count) {
+        self.set(row_at(count, set, p >> 6), now, self.region.row_in(set, p >> 6, h, self.region.row_of(p, k)));
+        self.put(top_at(count, set, p >> 6 >> 6), p >> 6, now != 0, self.region.top_in(set, p >> 6 >> 6, h, self.region.top_of(p >> 6, self.region.row_of(p, k))));
+    }
+
+    // Most often the bit is as it should be, and then there is nothing to write.
     fn put_page(self: &mut Pages(count), set, p: u64, on: Bool, h: set.toNat() < 18, k: p < count) {
-        self.put(row_at(count, set, p >> 6), p, on, self.region.row_in(set, p >> 6, h, self.region.row_of(p, k)));
+        let row := self.row(set, p >> 6, h, self.region.row_of(p, k));
+        let now := with_bit(row, p, on);
+        if now == row { () } else { self.put_row(set, p, now, h, k) }
     }
 
     // # Setting it up
@@ -121,7 +135,16 @@ namespace Pages({ count: u64 }) {
     // A place in page `p` where a block of class `c` can begin.
     fn place_in(s: Pages(count), c, p: u64, h: c.toNat() < 17, k: p < count) → Option<u64> { first_set(8, λ i low => s.starts_word(c, i, h, low) & (s.used_word(p, i, k, low)).complement()) }
 
-    fn page_in(s: Pages(count), set: u64, h: set.toNat() < 18) → Option<u64> { first_set(rows(count), λ r low => s.row(set, r, h, low)) }
+    // The first page in row `r` of a set.
+    fn page_in_row(s: Pages(count), set, r: u64, h: set.toNat() < 18) → Option<u64> { if low: r < rows(count) { Some(64 * r + (s.row(set, r, h, low)).ctz()) } else { None } }
+
+    // The first page in a set: the first row that isn't 0, and then the first bit in it.
+    fn page_in(s: Pages(count), set: u64, h: set.toNat() < 18) → Option<u64> {
+        match first_set(tops(count), λ t low => s.top(set, t, h, low)) {
+            None => None,
+            Some(r) => s.page_in_row(set, r, h)
+        }
+    }
 
     // A page for a block of class `c`: one that has some already and room for more, or else a
     // free one.

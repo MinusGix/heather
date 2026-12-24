@@ -1,6 +1,6 @@
 ---
 title: omega fails with "needs a synchronized kernel context" after enough other declarations
-status: open
+status: closed
 labels: [elaborator,tactics,modules]
 area: language
 created: 2026-12-24
@@ -63,3 +63,7 @@ reached. That leaves the returns at the start of `retry_tactics`. The likely one
 declaration should start again with it ([[declarations-restart-for-imports]]), but the first message is what comes out. This isn't confirmed.
 
 `shifted_low` and `middle_low` stand in `lib/native/optimize/powers.hthr` because of this.
+
+## Log
+
+- 2026-12-24: The example checks. `omega` searched a list of expressions as if it were sorted, and what came before decided their order (1c5793945). `shifted_low` and `middle_low` can go back from `powers.hthr` to `standard.hthr`; not done here.

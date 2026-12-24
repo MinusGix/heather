@@ -18,4 +18,4 @@ Spaces, bases and the dimension are a [trial](../docs/library/matrices/4-spaces.
 [The design](../docs/library/matrices-design.md) says how spaces and the dimension are done, in "Spaces and the dimension".
 
 ## Handoff
-See [[finite-linear-algebra]]. The design lists what the language lacks. `A * B` and `Aᵀ` are there since 2026-12-24. The most important that is left is [[matrix-symbols]] for `c * v` in a space, and `A[i, j]`, which is question 233. Questions 233 to 236 are for Minus, and the file follows what they recommend.
+See [[finite-linear-algebra]]. The design lists what the language lacks. The most important for somebody who computes with matrices: [[heather-eval]], [[holes-at-int-and-rat-are-refused]], [[by-rw-along-a-setoid]] and [[match-computes-the-goal-too-far]]. Questions 234 to 236 are for Minus, and the files follow what they recommend.

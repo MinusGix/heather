@@ -125,7 +125,7 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 
 /// Proofs about words rely on the arithmetic of the fast kernel, and the small
 /// one counts in unary. A few steps are enough to tell which they are. Some of
-/// these would finish with more. In `std/number` that is 64 of 865: 41 compute
+/// these would finish with more. In `std/number` that is 63 of 1113: 40 compute
 /// with numbers, and 23 are `ring` on `Mod(n)` and equations of functions. In
 /// `std/finite` and `std/graph` it is 79: 21 compute examples, and the others
 /// are about pairs, sets and tables. In `std/memory` it is 71 about its hash
@@ -142,20 +142,23 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 /// (issues/small-kernel-opens-structures-first.md). In `std/world` it is 47, and 4
 /// in `std/core/source`: texts, a `match` on error numbers, and equations of loops
 /// (issues/small-kernel-repeats-shared-terms.md). `std/data/lanes`, and SHA-2 by
-/// four, have 60 for the last reason: loops over buffers and what is proved of them.
+/// four, have 70: loops that count with a word, and what is proved of them. That such a
+/// loop ends is a fact about words below 2^64, and each loop carries a copy of its proof
+/// (issues/proofs-in-definitions-as-theorems.md).
 /// AES and GCM have 92: the examples of the standards, facts about all 256 bytes,
 /// words of 128 bits, and what is proved with them. `std/linear` has 4: systems of
 /// equations that are solved, and a loop that fills a buffer.
 /// The heap in `std/memory`
-/// has 136: it computes with words, and more steps help few of them. One more
-/// case in the small kernel would leave 92 of those
+/// has 267, and the hash table on its blocks 111: they compute with words, and more
+/// steps help few of them. When the heap had 134, one more
+/// case in the small kernel would have left 92 of those
 /// (issues/small-kernel-opens-numbers-under-succ.md). Two of them, `same::second_part` and
 /// `examples::three`, are here since `*` on `ℕ` computes
 /// (issues/small-kernel-compares-equal-spellings-by-unfolding.md).
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000, 865)
+    check("std", &["std"], &done, 5_000_000, 1113)
 }
 
 /// What `omega` proves about a shift. The small kernel would never finish if it

@@ -14,12 +14,10 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `3 * 5 = 15`, also for large numbers. `mul(a, b)` is the same as `a * b`.
   `a * b = b * a` doesn't compute. Use `by ring`.
 - `by omega` proves linear Nat arithmetic from the hypotheses in scope, and `P ∧ Q` if it proves both.
-- `by ring` proves polynomial identities. For `=` it takes no arguments and does
-  not accept function applications such as `f(n)` as unknowns. State the identity
-  for a variable and apply it, as `sums.hthr` does.
-- `by ring` also proves `a ≈ b` in any `CommRing`. There
-  `f(n)` can be an unknown, and `by ring(h, g)` uses the equations `h` and `g`:
-  from `h: a * x ≈ 1` it proves `b * a * x ≈ b`. If it fails, it says by how much
+- `by ring` proves polynomial identities on `Nat` and in any `CommRing`, with numbers of any
+  size and powers such as `(a + b) ^ 3`. `f(n)` can be an unknown, and `by ring(h, g)` uses
+  the equations `h` and `g`: from `h: a * x ≈ 1` it proves `b * a * x ≈ b`, and
+  `sums.hthr` uses the claim for `k`. If it fails, it says by how much
   the sides differ. The rings and ordered fields in `std::algebra::field` are such classes.
 - `by linarith` proves `<`, `<=`, `≈` or a contradiction in any `OrderedRing`, such as
   the fields above, when it follows by adding up what is known. It takes whole
