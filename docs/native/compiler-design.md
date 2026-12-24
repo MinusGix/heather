@@ -884,7 +884,7 @@ In the race's `parse_decimal`, `total < K || total == K && d < 6` took 15 of 26 
 | `a` is random, and `b` is true whenever `a` isn't | **3.6, 8.3** | **3.6, 8.5** |
 
 So a jump mostly wins a little, and more the more `b` costs. It loses a lot in the last row, where nobody can guess `a`, though the whole test is easy to guess. For a dear `b` such data gets slower with this rule: 5 cycles for a word here. An example is "a lower case letter, or in this
-table" on ordinary text. The program doesn't show it, so this needs the same word from the programmer as `lower_bound` (question 305). In the race, no program gets slower. With 1 in place of 3 no program of the five that test most would change either, so the race doesn't decide between the two.
+table" on ordinary text. The program doesn't show it, so this needs the same word from the programmer as `lower_bound` (`Native::unguessable`, 305). In the race, no program gets slower. With 1 in place of 3 no program of the five that test most would change either, so the race doesn't decide between the two.
 
 ### Labels
 
@@ -2321,9 +2321,10 @@ Mine first where I have a preference.
 304. **How large may code get for speed?** A loop is split or written out up to 48 operations in all. *Recommended:* leave such numbers in the [planner](../../lib/native/optimize/planner.hthr) until the model of the processor is
     back, and give users no switch for them now.
 
-305. **How does a programmer say that nobody can guess a test?** In `lower_bound` the compiler makes a jump, and [a choice would be four times as fast](#a-choice-in-place-of-a-jump) for random searches. *Recommended:* a mark on the test, such as
+305. **How does a programmer say that nobody can guess a test?** In `lower_bound` the compiler makes a jump, and [a choice would be four times as fast](#a-choice-in-place-of-a-jump) for random searches. *Agreed on 2026-12-24:* a mark on the test, such as
     `if Native::unguessable(xs[m] < c) { lo := m + 1; } else { hi := m; }`. It means nothing, so `if`, `omega` and all proofs stay as they are, and only the optimizer reads it. It says something about the data, which is what the programmer knows, and not which
     instruction to use. The other ways: `Bool::select` everywhere, which hides the test from proofs, or the compiler recognises that a loop halves something, which is a guess about a guess.
+    Minus added that the mark mustn't replace a compiler that finds this out by itself, with a model of the processor as we had before: [the issue](../../issues/optimizer-infers-from-a-processor-model.md).
 
 Settled on 2026-12-22: no new kind of `fn` for asking for code, loops nest, the encoder's proof is ported, e-graphs from the start,
 and the kernel starts the compiler, which then runs by itself.

@@ -39,6 +39,7 @@ mod declared;
 mod guess;
 mod operators;
 mod notation;
+mod two_types;
 mod registrations;
 mod hydration;
 mod info;
@@ -49,6 +50,7 @@ pub use info::{GoalAt, InfoItem, InfoKind, TypeAt, goal_at, member_at, type_at};
 pub use linked::OPERATOR_PRELUDE;
 pub use registry::{RegistryDelta, RegistryReads};
 mod levels;
+mod missing;
 mod names;
 pub use names::Access;
 use heather_trace as trace;
@@ -80,6 +82,10 @@ pub struct Error {
     /// Text for the reader in place of `message`, naming the terms involved.
     shown: Option<Box<str>>,
 }
+const HOLE: &str = "unsolved hole `";
+const REJECTED: &str = "K1 rejected declaration";
+const HAS_HOLE: &str = "this declaration has a hole";
+
 // `message` is the stable reason. The shown text depends on local names.
 impl PartialEq for Error {
     fn eq(&self, other: &Self) -> bool {
@@ -88,6 +94,10 @@ impl PartialEq for Error {
 }
 impl Error {
     pub fn is_resource_error(&self) -> bool { self.resource }
+    /// Whether this is about a hole that someone wrote, such as `?goal`.
+    pub fn is_hole(&self) -> bool { self.message.starts_with(HOLE) }
+    /// Whether this says no more than that there was a hole. See [Module::list_holes].
+    pub fn is_from_hole(&self) -> bool { self.is_hole() || [HAS_HOLE, solve::UNSOLVED].contains(&&*self.message) }
 
     /// The cases that one proof fails in, as one error.
     fn each(by: &str, failed: Vec<(String, Box<Error>)>, of: usize, what: &str) -> Option<Box<Error>> {
@@ -328,6 +338,10 @@ pub struct Module {
     format_on_demand: bool,
     /// Whether an error left that out. See [Self::told_less].
     told_less: std::cell::Cell<bool>,
+    /// What isn't there because its declaration failed. See [Self::leave_out].
+    missing: missing::Missing,
+    /// The holes found so far, if someone wants all of them. See [Self::list_holes].
+    holes: Option<std::cell::RefCell<Vec<Error>>>,
     // Record on-demand editor info (goals, types, block scopes). Off by default.
     record_info: bool,
     info: std::cell::RefCell<Vec<InfoItem>>,
@@ -406,6 +420,8 @@ impl Module {
             explaining: false,
             format_on_demand: false,
             told_less: Default::default(),
+            missing: Default::default(),
+            holes: None,
             record_info: false,
             info: Default::default(),
             stop: None,
@@ -451,6 +467,20 @@ impl Module {
         let all = !self.on_demand() || self.format_on_demand;
         if !all { self.told_less.set(true) }
         all
+    }
+
+    /// Go on after a hole, as if a value was there, and keep what it says. A
+    /// declaration with a hole still fails.
+    pub fn list_holes(&mut self, on: bool) { self.holes = on.then(Default::default); }
+
+    /// The holes since the last call, each once.
+    pub fn take_holes(&mut self) -> Vec<Error> {
+        let mut found: Vec<Error> = vec![];
+        // A declaration can be tried in several ways. The last one knows most.
+        for e in self.holes.as_mut().map(|h| std::mem::take(h.get_mut())).unwrap_or_default().into_iter().rev() {
+            if !found.iter().any(|old| old.span == e.span) { found.push(e) }
+        }
+        found
     }
 
     pub fn set_recording_info(&mut self, on: bool) {
@@ -509,7 +539,7 @@ impl Module {
     pub fn extend_with(&mut self, ast: &s::Ast<'_>, accept: impl FnMut(Checked)) -> std::result::Result<(), Error> {
         let mut ast = Cow::Borrowed(ast);
         if ast.has_sections() { ast.to_mut().splice_sections(); }
-        if let Some((span, message)) = ast.unread() { return Err(Error { span, message, .."unread form".into() }) }
+        if let Some((span, message)) = ast.unread().into_iter().next() { return Err(Error { span, message, .."unread form".into() }) }
         self.extend_tree(&mut ast, accept)
     }
 
@@ -682,7 +712,9 @@ impl Module {
         let result = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
         self.certain = false;
-        result.map_err(|_| original)
+        // If a hole has no other answer than the guess that the kernel refused,
+        // the hole is what to look at.
+        result.map_err(|again| if original.message == REJECTED && again.is_hole() { again } else { original })
     }
 
     /// The kernel rejects a whole declaration. Elaborate it again, comparing
@@ -692,13 +724,17 @@ impl Module {
         &mut self, ast: &s::Ast<'_>, root: s::DeclId,
         accept: &mut impl FnMut(Checked), scratch: &mut Scratch, rejected: Box<Error>,
     ) -> Result<()> {
-        if rejected.message != "K1 rejected declaration" || rejected.resource || !self.tells_all() {
+        // Nothing asks the kernel about a declaration with a hole, so something
+        // else in it can be wrong too.
+        let hole = self.holes.is_some() && rejected.is_from_hole();
+        if !hole && (rejected.message != REJECTED || rejected.resource) || !self.tells_all() {
             return Err(rejected);
         }
         self.explaining = true;
         let again = self.item(ast, root, accept, scratch)
             .or_else(|e| self.retry_tactics(ast, root, accept, scratch, e));
         self.explaining = false;
+        if hole { return again.map_err(|found| if found.is_from_hole() { rejected } else { found }) }
         again.map_err(|found| match found.shown {
             Some(_) => Box::new(Error { message: rejected.message, ..*found }),
             None => rejected,
@@ -830,7 +866,9 @@ impl Module {
                     Err(e) => return Err(e),
                 })
             } else { None };
-            el.resolve()?;
+            let resolved = el.resolve();
+            el.describe_passed();
+            resolved?;
             el.all_filled()?;
             el.link_universes()?;
             if let (Some(parent), Some(term)) = (el.recursive_parent, body) {
@@ -854,7 +892,7 @@ impl Module {
         let univ_params = arena.levels.generalize()?;
         if matches!(item, Item::Theorem(..)) { arena.settle_proof(ty)?; }
         arena.finish()?;
-        let named = match (item, b) {
+        let mut named = match (item, b) {
             (Item::Fn(..), Some(b)) if !instance => self.named_loops(ast, h, &name, b, &mut found, arena)?,
             _ => vec![],
         };
@@ -865,48 +903,67 @@ impl Module {
             return Err(end)
         }
         let ty = arena.zonk(ty)?;
-        let body = body.map(|x| arena.zonk(x)).transpose()?;
+        let mut body = body.map(|x| arena.zonk(x)).transpose()?;
+        if !named.is_empty() {
+            let same = &mut loops::Settled::default();
+            for loops::Named { found, .. } in &mut named {
+                for x in [&mut found.term, &mut found.ty, &mut found.equation.0, &mut found.equation.1] { *x = arena.settled(*x, same, 0)? }
+            }
+            body = body.map(|x| arena.settled(x, same, 0)).transpose()?;
+        }
         self.settled()?;
-        let cp = self.db.get_mut().checkpoint();
-        let exporting = trace::phase("export");
-        let inputs = (|| {
-            let loops = self.export_loops(&named, arena, memo, univ_params)?;
-            let defaults = self.export_defaults(ast, h, arena, defaults, memo, univ_params)?;
-            let mut export = |x| arena.export(self, x, memo, 0);
-            let mut ty = export(ty)?;
-            let mut body = body.map(export).transpose()?;
-            // Export each domain independently of the depth of the telescope.
-            for &(_, dom) in ctx.iter().rev() {
-                let dom = arena.zonk(dom)?;
-                let dom = arena.export(self, dom, memo, 0)?;
-                ty = self.db.get_mut().make(k1_arena::Tag::Pi, &[dom, ty])?;
-                if let Some(x) = body {
-                    body = Some(self.db.get_mut().make(k1_arena::Tag::Lam, &[dom, x])?);
+        // With variables for some `let`s first. A type can need the value of one.
+        let waiting = self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty());
+        let mut bound = match body {
+            Some(x) if matches!(item, Item::Fn(..)) && named.is_empty() && !waiting && arena.has_lets && arena.repeats(self, x)? => Some(arena.bind_lets(self, x, &mut HashMap::default(), 0)?).filter(|&y| y != x),
+            _ => None,
+        };
+        let (id, ty, decl, checked, defaults) = loop {
+            let cp = self.db.get_mut().checkpoint();
+            let exporting = trace::phase("export");
+            let inputs = (|| {
+                let loops = self.export_loops(&named, arena, memo, univ_params)?;
+                let defaults = self.export_defaults(ast, h, arena, defaults.clone(), memo, univ_params)?;
+                let mut export = |x| arena.export(self, x, memo, 0);
+                let mut ty = export(ty)?;
+                let mut body = bound.or(body).map(export).transpose()?;
+                // Export each domain independently of the depth of the telescope.
+                for &(_, dom) in ctx.iter().rev() {
+                    let dom = arena.zonk(dom)?;
+                    let dom = arena.export(self, dom, memo, 0)?;
+                    ty = self.db.get_mut().make(k1_arena::Tag::Pi, &[dom, ty])?;
+                    if let Some(x) = body {
+                        body = Some(self.db.get_mut().make(k1_arena::Tag::Lam, &[dom, x])?);
+                    }
                 }
-            }
-            Ok((ty, body, defaults, loops))
-        })();
-        let (ty, body, defaults, loops) = match inputs {
-            Ok(pair) => pair,
-            Err(e) => {
-                self.db.get_mut().rewind(cp).expect("unpublished inputs");
-                return Err(e);
-            }
-        };
-        let decl = match body {
-            Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
-            Some(b) => Decl::Theorem(ty, b),
-            None => Decl::Axiom(ty),
-        };
-        let checked = Checked::Term(CheckedTerm { decl, univ_params });
-        drop(exporting);
-        let checking = trace::phase_of(trace::KERNEL, "declarations");
-        let id = if !loops.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
-            self.publish(univ_params, &loops, &checked, arena.fuel, accept)
-                .map(|range| range.start)
-                .inspect_err(|_| self.db.get_mut().rewind(cp).expect("unpublished batch"))
-        } else {
-            self.db.get_mut().add_checked(cp, univ_params, decl, arena.fuel)
+                Ok((ty, body, defaults, loops))
+            })();
+            let holes = self.holes.as_ref().is_some_and(|found| !found.borrow().is_empty());
+            let (ty, body, defaults, loops) = match if holes { Err(HAS_HOLE.into()) } else { inputs } {
+                Ok(pair) => pair,
+                Err(e) => {
+                    self.db.get_mut().rewind(cp).expect("unpublished inputs");
+                    return Err(e);
+                }
+            };
+            let decl = match body {
+                Some(b) if matches!(item, Item::Fn(..)) => Decl::Def(ty, b),
+                Some(b) => Decl::Theorem(ty, b),
+                None => Decl::Axiom(ty),
+            };
+            let checked = Checked::Term(CheckedTerm { decl, univ_params });
+            drop(exporting);
+            let checking = trace::phase_of(trace::KERNEL, "declarations");
+            let id = if !loops.is_empty() || self.tactics.as_ref().is_some_and(|s| !s.pending.is_empty()) {
+                self.publish(univ_params, &loops, &checked, arena.fuel, accept)
+                    .map(|range| range.start)
+                    .inspect_err(|e| if self.db.get_mut().rewind(cp).is_err() { panic!("the copy had no error, but here part of the batch is in: {e:?}") })
+            } else {
+                self.db.get_mut().add_checked(cp, univ_params, decl, arena.fuel)
+            };
+            drop(checking);
+            if id.is_err() && bound.take().is_some() { memo.clear(); continue }
+            break (id, ty, decl, checked, defaults)
         };
         self.count_opened("declarations");
         let id = id.map_err(|e| {
@@ -914,10 +971,9 @@ impl Module {
                     "K1 depth limit exceeded checking declaration"
                 } else if e == k::Error::Fuel && arena.fuel == CERTIFICATE_GAS {
                     LONG_CERTIFICATE
-                } else { "K1 rejected declaration" };
+                } else { REJECTED };
                 Error::kernel(e, msg).at(b.map_or(ast[t].span, |i| ast[i].span))
             })?;
-        drop(checking);
         if univ_params != 0 {
             self.arities.insert(id, univ_params);
         }
@@ -1067,6 +1123,8 @@ struct Elab<'a, 'b> {
     /// The next term to check is an argument, and what it leaves open can wait
     /// for the arguments after it.
     leaves: bool,
+    /// Holes that were passed, to say more about them at the end.
+    passed: Vec<tactics::Passed>,
     /// Where the context has the argument of an operator on functions.
     points: Vec<usize>,
     /// Operands that are no functions, found out for the operator around them.
@@ -1118,6 +1176,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             vars: vec![],
             guessed: vec![],
             leaves: false,
+            passed: vec![],
             starts: vec![],
             points: vec![],
             values: heather_k1::hash::HashSet::default(),
@@ -1276,6 +1335,18 @@ impl<'a> Elab<'a, '_> {
     /// Match the sides noted since `base`, as far as they are still open. Those
     /// for outer calls come last and say more about the holes.
     fn guess(&mut self, base: usize) -> Result<()> {
+        if self.guesses.len() > base && !self.module.certain && !self.module.explaining {
+            // If this fills only some holes, matching the sides costs more than before.
+            let filled = self.tried(|el| {
+                ensure(el.a.presume_functions(el.module)?, "nothing to presume")?;
+                for i in base..el.guesses.len() {
+                    let (_, x, y) = el.guesses[i];
+                    ensure(el.a.unsolved(x)? + el.a.unsolved(y)? == 0, "open sides")?;
+                }
+                Ok(())
+            })?;
+            if filled.is_ok() { self.module.presumed.set(true); }
+        }
         for (scope, x, y) in self.guesses.split_off(base).into_iter().rev() {
             if self.a.unsolved(x)? + self.a.unsolved(y)? == 0 { continue }
             if trace::watched() {
@@ -1383,7 +1454,7 @@ impl<'a> Elab<'a, '_> {
         // `f` can take entries off these, as well as add some.
         let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
-            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len()];
+            self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len()];
         let written = self.module.written.borrow().as_ref().map_or(0, |w| w.len());
         let (span, steps) = (trace::span("attempt", None, String::new), self.a.levels.steps());
         let result = f(self);
@@ -1413,6 +1484,7 @@ impl<'a> Elab<'a, '_> {
             if let Some(w) = &mut *self.module.written.borrow_mut() { w.truncate(written); }
             self.equations.truncate(sizes[15]);
             self.arms.truncate(sizes[16]);
+            self.passed.truncate(sizes[17]);
             self.a.rollback(mark);
         }
         Ok(result)
@@ -1489,8 +1561,10 @@ impl<'a> Elab<'a, '_> {
                 continue;
             }
             ensure(depth == self.ctx.len(), "argument left open under a binder")?;
-            if let X::Hole(Some(name)) = self.ast[source].kind { return Err(self.hole(Some(name.kind), ty).at(self.ast[source].span)) }
+            if let X::Hole(Some(name)) = self.ast[source].kind { self.pass_hole(name.kind, ty, source)?; continue }
             if matches!(self.ast[source].kind, X::Hole(None)) {
+                // It is known if nothing in it is open. Computing it can take long.
+                if self.a.unsolved(hole)? == 0 { continue }
                 let found = self.a.whnf(self.module, hole, d)?;
                 if self.a.open_head(found) { self.leave_open(source, ty, hole, proof, None); }
                 continue;
@@ -1551,7 +1625,8 @@ impl<'a> Elab<'a, '_> {
             X::Path(_) if let Some(name) = self.unbound_tactic(i)
                 && self.module.producers.contains_key(name) => return self.by_call(name, &[], t, d + 1),
             X::By(block) => return self.by(*block, t, d + 1),
-            X::Hole(name) => return Err(self.hole(name.map(|n| n.kind), t)),
+            X::Hole(None) => return Err(self.hole(None, t)),
+            &X::Hole(Some(name)) => { self.pass_hole(name.kind, t, i)?; return self.a.fresh(self.ctx, t) }
             // This call ran before its statement.
             X::Call(..) if self.ran.iter().any(|r| r.0 == i) => {}
             &X::Group(x) => {
@@ -1671,7 +1746,15 @@ impl<'a> Elab<'a, '_> {
                         self.ctx.push((Some(p.kind.name.kind), dom));
                     } else {
                         self.params(std::slice::from_ref(p), d)?;
-                        self.equate(self.ctx.last().unwrap().1, dom)?;
+                        // `λ => e`, where the parser put both at the `λ`.
+                        let unwritten = self.ast[p.kind.ty].span == p.kind.name.span;
+                        let given = self.ctx.last().unwrap().1;
+                        if unwritten && self.tried(|el| el.equate(given, dom))?.is_err() {
+                            let ty = self.format_local(dom, self.ctx.len() - 1);
+                            return Err(tactics::err(format!("`λ =>` makes a function of `Unit`, and this one takes a `{ty}`. If the argument isn't used, write `λ _ =>`"))
+                                .at(p.kind.name.span))
+                        }
+                        self.equate(given, dom)?;
                     }
                     goal = cod;
                 }
@@ -2024,7 +2107,7 @@ impl<'a> Elab<'a, '_> {
             }
             X::Unary(s::Unary::Neg, a) => return self.negated(*a, None, d),
             &X::Binary(op @ (Binary::Add | Binary::Sub | Binary::Mul | Binary::Div | Binary::Rem | Binary::Lt | Binary::Le
-                | Binary::Gt | Binary::Ge), a, b) => return self.arithmetic(op, a, b, None, d),
+                | Binary::Gt | Binary::Ge | Binary::Divides), a, b) => return self.arithmetic(op, a, b, None, d),
             &X::Binary(Binary::Compose, g, f) => return self.composed(g, f, d),
             X::Binary(Binary::Ne, a, b) => {
                 let (eq, sort) = self.identity(None, *a, *b, d)?;

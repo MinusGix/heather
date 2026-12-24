@@ -18,14 +18,14 @@ Every function on words, buffers, and structs and choices of them is read, with 
 ## Remaining
 - Tests with a product of two words, `i * width + j < n`: [[native-reader-product-of-two-words]]. That needs the upper half of a multiplication as an operation.
 - `heather build` stops at about 100 operations, because the kernel runs the compiler for its proof, and that takes a million steps for each.
-- An `if` with a `let` or two changes in it doubles the kernel's work: [[block-values-under-binders]].
+- A row of `match`es whose arms name what is in the value doubles the kernel's work, and more than about 15 run out of steps: [[block-values-under-binders]]. `if`s with `let`s in them no longer do.
 - [[native-reader-dependent-arms]] waits for a program that needs it.
 
 ## Decision
 None is open.
 
 ## Resume
-When vectors are decided: a rule that asks for an instance, and one whose pattern has an operation under a `λ`. The [answer on that page](../docs/native/vectors-in-the-source.md#who-has-to-look-at-what) says what was tried. And [question 100](../docs/questions.md#100-may-the-kernel-remember-a-type-by-only-the-variables-that-its-term-mentions), about what the kernel remembers, waits for Minus: without it, functions with many `if`s that have a `let` in them don't check.
+When vectors are decided: a rule that asks for an instance, and one whose pattern has an operation under a `λ`. The [answer on that page](../docs/native/vectors-in-the-source.md#who-has-to-look-at-what) says what was tried. And Minus said yes to question 100: the kernel may remember a type by the variables that its term mentions. The [issue](../issues/block-values-under-binders.md) says what is to be built.
 
 ## Handoff
 - [read.rs](../crates/elab-v2-arena/src/tactics/read.rs) makes code and proof together. `read/view.rs` says what an expression is (`View`, and `Run` for what has to run), `choice.rs` holds choices as a number and fields, `terms.rs` keeps scopes as balanced trees, `native.rs` does whole functions, calls and recursion, and `blame.rs` next to it finds the place in the source.

@@ -1,5 +1,5 @@
 // Equalities with reasons, in a small program that computes.
-import self::equalities;
+import self::constraints;
 
 // 0 = 1 by 10, 2 = 1 by 20, and 3 = 4 by 30.
 fn three → Equalities<ℕ> { Equalities::new(5).add(0, 1, 10).add(2, 1, 20).add(3, 4, 30) }
@@ -15,3 +15,13 @@ theorem no_reason: three().explain(0, 3) = None { Refl() }
 
 // The union-find with checkpoints is back where it was.
 theorem undone: buf_rollback(buf_unions(buf_checkpoint(buf_new<ℕ>(5)), [UfEdge::mk(0, 1, 10), UfEdge::mk(1, 2, 20)])) = buf_new(5) { buf_undo(buf_new(5), _) }
+
+// One value for each class: 0 and 1 become equal, and together they have 5 + 1.
+fn sums → ClassValues<ℕ, ℕ> { (ClassValues::of([5, 1, 7])).join(0, 1, 10, 5 + 1) }
+
+theorem one_value: sums().get(0) = Some(6) ∧ sums().get(1) = Some(6) ∧ sums().get(2) = Some(7) { ⟨Refl(), Refl(), Refl()⟩ }
+
+// 0 must stay apart from 2. So 0 = 1 is fine, and 1 = 2 after it isn't.
+fn refused → Result<Constraints<ℕ, ℕ>, UfConflict<ℕ, ℕ>> { ((Constraints::new<ℕ, ℕ>(3)).keep_apart(0, 2, 70)).and_then(λ s => (s.join(0, 1, 10)).and_then(λ s => s.join(1, 2, 20))) }
+
+theorem because: refused() = Err(UfConflict::mk(UfEdge::mk(0, 2, 70), [UfStep::mk(UfEdge::mk(0, 1, 10), true), UfStep::mk(UfEdge::mk(1, 2, 20), true)])) { Refl() }

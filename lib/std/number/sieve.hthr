@@ -22,7 +22,7 @@ fn sieve(n: ℕ) → List<ℕ> { sieve_from(n, count_from(2, n - 2)) }
 
 theorem primes_below_30: sieve(30) = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29] { Refl() }
 
-theorem mem_strike(p, x: ℕ, xs: List<ℕ>): Mem(x, strike(p, xs)) ↔ Mem(x, xs) ∧ ¬Divides(p, x) {
+theorem mem_strike(p, x: ℕ, xs: List<ℕ>): Mem(x, strike(p, xs)) ↔ Mem(x, xs) ∧ ¬(p ∣ x) {
     ⟨λ m => ⟨mem_filter(xs, x, _, m), ?apart⟩, λ h => mem_filter_of(xs, x, _, h.left, ?kept)⟩;
     ?apart := Condition::yes(Condition::not(Nat::eq_decide), mem_filter_holds(xs, x, _, m));
     ?kept := decide_bit_of(Condition::not(Nat::eq_decide), h.right);
@@ -74,14 +74,14 @@ namespace Unstruck {
     }
 
     theorem strike({ n, p: ℕ }, { rest: List<ℕ> }, h: Unstruck(n, Cons(p, rest))): Unstruck(n, std::number::sieve::strike(p, rest)) {
-        have inside: ∀ m: ℕ, Mem(m, std::number::sieve::strike(p, rest)) → Mem(m, rest) ∧ ¬Divides(p, m) := λ m => (mem_strike(p, m, rest)).mp;
+        have inside: ∀ m: ℕ, Mem(m, std::number::sieve::strike(p, rest)) → Mem(m, rest) ∧ ¬(p ∣ m) := λ m => (mem_strike(p, m, rest)).mp;
         Unstruck {
             rising: pairwise_filter(rest, _, _, h.rising.snd),
             large: λ m g => h.large(m, mem_cons(m, p, rest, (inside(m, g)).left)),
             small: λ m g => h.small(m, mem_cons(m, p, rest, (inside(m, g)).left)),
             least: λ m g => {
                 let ⟨old, other⟩ := inside(m, g);
-                have divides: Divides(least_factor(m), m) := least_factor_divides(h.large(m, mem_cons(m, p, rest, old)));
+                have divides: least_factor(m) ∣ m := least_factor_divides(h.large(m, mem_cons(m, p, rest, old)));
                 match h.least(m, mem_cons(m, p, rest, old)) {
                     Inl(same) => {
                         rw(same) in divides;
@@ -141,7 +141,7 @@ theorem mem_sieve_from(size, n: ℕ, xs: List<ℕ>, room: len(xs) < size, h: Uns
                     ?all := λ g => match g.left {
                         Inl(same) => Inl(same),
                         Inr(later) => {
-                            have apart: ¬Divides(p, q) := λ divides => {
+                            have apart: ¬(p ∣ q) := λ divides => {
                                 have same: p = q := h.first_prime.same_of_divides(g.right, divides);
                                 have less: p < q := h.rising.fst(q, later);
                                 by omega

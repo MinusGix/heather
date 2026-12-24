@@ -41,7 +41,7 @@ In the first arm there is a variable more. The kernel remembers the type of an o
 It is right only if the key also fixes the types of these variables, and whatever those mention. In `k1-arena` it does: `fresh` gives each variable a number that is never used again, and `var_ty` belongs to the number. A key with positions would be wrong.
 The number of keys isn't constant, because a term has another spelling at each depth (`Var(1)` becomes `Var(2)`). That makes `n²` and not `2ⁿ`.
 
-That is [question 100](../docs/questions.md#100-may-the-kernel-remember-a-type-by-only-the-variables-that-its-term-mentions) for Minus, since it changes the trusted kernel. It isn't built before the answer. The growth test has the program as "matches that change it", and says when this is fixed.
+It changes the trusted kernel, and Minus said yes on 2026-12-24 (question 100). Before it is used, a test lets the kernel work out every remembered type again and compares the two. It stays only if it is clearly faster. The growth test has the program as "matches that change it", and says when this is fixed.
 
 **Not:** a variable for the old `t` around each `match`. Then `t` is there once, but the arms don't know its value anymore, and proofs in them that need it fail.
 
@@ -51,5 +51,6 @@ That is [question 100](../docs/questions.md#100-may-the-kernel-remember-a-type-b
 
 ## Log
 
+- 2026-12-24: The elaborator's own steps for this no longer double: `mentions` walked a shared value once for each use. The kernel's still do.
 - 2026-12-24: this issue was about blocks first. An `if` with a `let` in it, or one that changes two variables, doubled the work too. The result of a block was one level deeper than the values in it: `(λ _: u64. t * 2 + t)(t * 2)`. Now `closed_block` ([block.rs](../crates/elab-v2-arena/src/block.rs)) writes the result as one more argument,
   `(λ x: u64. λ _: Unit. x)(t * 2 + t)(lets)`, and 80 in a row check. The growth test has "lets in ifs" and "ifs that change two" for it. The previous toolchain had come to the same form ([its page about blocks](../docs/language/let-and-blocks-design.md), section 11).

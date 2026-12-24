@@ -41,8 +41,8 @@ failing "only when both sides compute" {
 Minus liked the block on 2026-10-24 and worried about noise beside theorems. A plain
 `heather check` could honour a block, while the comment needs an option. A block could also name the
 theorem that it guards, so that an editor can link and fold it. The comment is less to build and the old matcher can be
-taken over: `git show legacy-final-2026-12:crates/cli/src/expect.rs`. Tests need the checker to go on
-after an error ([[check-reports-every-error]]).
+taken over: `git show legacy-final-2026-12:crates/cli/src/expect.rs`. The checker goes on
+after an error ([[check-reports-every-error]]), so one file can hold many such tests.
 
 ## Done when
 

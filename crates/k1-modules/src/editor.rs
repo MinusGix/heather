@@ -141,6 +141,20 @@ struct Start {
 }
 
 impl Start {
+    fn of<'r>(text: &str, ast: &s::Ast<'_>, runs: impl Iterator<Item = (&'r str, &'r Vec<String>)>, view: &RegistryView, scope: Option<Symbols>) -> Self {
+        Self {
+            needs: lazy::Needs::of(text, ast, &implied_by(ast, runs), view),
+            scope,
+            shadowed: BTreeSet::new(),
+            derives: ast.roots.iter().any(|&root| {
+                let id = leaf(ast, root).1;
+                matches!(ast[id].kind.item, Item::Axiom(..)) && matches!(derive_wire::request(ast, id), Ok(Some(_)))
+            }),
+            producer: ast.decls.iter().any(|d| matches!(d.kind.item, Item::Register(table, _) if ast[table.kind] == "tactic")),
+            skip: BTreeSet::new(),
+        }
+    }
+
     /// Nothing looks at an earlier proof, so editing one changes nothing else.
     fn proofs_are_private(&self) -> bool {
         !self.needs.grind && !self.needs.live() && !self.producer && !self.derives
@@ -152,7 +166,6 @@ struct Checkpoint {
     root: usize,
     module: Mutex<Module>,
     slots: Vec<bool>,
-    broken: BTreeSet<String>,
     bool_taut: bool,
     /// How long it took to get here.
     spent: Duration,
@@ -162,7 +175,7 @@ impl Checkpoint {
     fn module(&self) -> Module { self.module.lock().unwrap().copy() }
 }
 
-/// What a check found out about one root. The diagnostics are relative to it.
+/// What a check found out about one root.
 #[derive(Clone)]
 struct CachedRoot {
     token_hash: Hash,
@@ -174,7 +187,11 @@ struct CachedRoot {
     failed: bool,
     slot_delta: usize,
     loaded_changed: bool,
-    diagnostics: Vec<Diagnostic>,
+    /// Each with the root that it is in, which its place is relative to. The
+    /// reader of machine code finds errors in functions above.
+    diagnostics: Vec<(usize, Diagnostic)>,
+    /// Whether another root has a diagnostic in this one.
+    pointed_at: bool,
 }
 
 /// How far a check came. After an interrupted one, `roots` are only the first.
@@ -221,7 +238,7 @@ impl Load for DemandProbe {
 impl PinnedUpstream {
     /// Check these files and prepare what all checks of their user need.
     fn new(cache: &Path, module_name: String, imports: Vec<(String, Filter)>, fingerprint: Hash, files: Vec<files::Source>) -> Result<Self> {
-        let build = if files.is_empty() { Build::default() } else { build_files(cache, &files)? };
+        let build = if files.is_empty() { Build::default() } else { build_project(cache.into(), &project(&files)?, true, false)? };
         let order = import_order(imports.iter().map(|i| &i.0), &build.modules);
         let mut pinned = Self { module_name, imports, fingerprint, files, build, order,
             slots: vec![], slot_names: HashSet::default(), view: RegistryView::default(), runs: vec![] };
@@ -375,18 +392,8 @@ impl EditorSession {
             (found.module_name, found.direct_imports, Some(found.upstream))
         };
         result.upstream = upstream.as_deref().or(kept.as_ref().map(|p| &p.files[..])).unwrap_or_default().iter().map(|f| f.path.clone()).collect();
-        errors.extend(ast.errors.iter().map(|e| Diagnostic::error(e.span, e.describe(text))));
-
-        let mut filters = BTreeMap::new();
-        let mut roots = std::mem::take(&mut ast.roots);
-        let mut first = true;
-        roots.retain(|&root| {
-            let (scope, id) = leaf(&ast, root);
-            if !matches!(ast[id].kind.item, Item::Import(_)) { first = false; return true }
-            let span = ast[id].span;
-            if first && scope.is_empty() { filters.insert(span.start, Filter::of(&ast, id)); } else { errors.push(Diagnostic::error(span, LATE_IMPORT)); }
-            false
-        });
+        errors.extend(misread(text, &ast));
+        let (roots, filters) = without_imports(&mut ast, errors);
         let (names, spans): (Vec<_>, Vec<_>) = direct.iter().filter(|(_, span)| filters.contains_key(&span.start)).cloned().unzip();
         let filters: Vec<_> = spans.iter().map(|span: &s::Span| filters[&span.start].clone()).collect();
         let imports: Vec<_> = names.iter().cloned().zip(filters.iter().cloned()).collect();
@@ -401,25 +408,16 @@ impl EditorSession {
         let upstream = self.upstream.clone().unwrap();
         if stop.asked() { return Ok(()) }
 
-        let own: Vec<_> = roots.iter().flat_map(|&root| { let (scope, id) = leaf(&ast, root); declared_names(&ast, &scope, id) }).collect();
+        let own = all_names(&ast, &roots);
         let mut hidden = vec![];
         let (scope, _) = visibility_of(&names, &filters, &spans, &own.iter().map(String::as_str).collect(), &upstream.build.modules, &upstream.slots, &mut hidden);
         errors.extend(hidden.into_iter().map(|(span, message)| Diagnostic::error(span, message)));
 
         ast.errors.clear();
         ast.roots.clone_from(&roots);
-        let implied = implied_by(&ast, upstream.runs.iter().map(|(name, tactics)| (name.as_str(), tactics)));
-        let start = Arc::new(Start {
-            needs: lazy::Needs::of(text, &ast, &implied, &upstream.view),
-            scope,
-            shadowed: own.iter().filter(|name| upstream.slot_names.contains(*name)).cloned().collect(),
-            derives: roots.iter().any(|&root| {
-                let id = leaf(&ast, root).1;
-                matches!(ast[id].kind.item, Item::Axiom(..)) && matches!(derive_wire::request(&ast, id), Ok(Some(_)))
-            }),
-            producer: ast.decls.iter().any(|d| matches!(d.kind.item, Item::Register(table, _) if ast[table.kind] == "tactic")),
-            skip: skip.clone(),
-        });
+        let runs = upstream.runs.iter().map(|(name, tactics)| (name.as_str(), tactics));
+        let shadowed = own.iter().filter(|name| upstream.slot_names.contains(*name)).cloned().collect();
+        let start = Arc::new(Start { shadowed, skip: skip.clone(), ..Start::of(text, &ast, runs, &upstream.view, scope) });
         let infos: Vec<_> = roots.iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
         let old = self.state.clone().filter(|old| old.start == start);
         let plan = old.as_deref().and_then(|old| Resume::plan(old, &infos));
@@ -460,6 +458,89 @@ impl EditorSession {
         }
         Ok(())
     }
+}
+
+/// What the parser found.
+fn misread(text: &str, ast: &s::Ast<'_>) -> Vec<Diagnostic> {
+    let errors = ast.errors.iter().map(|e| (e.span, e.describe(text)));
+    errors.chain(ast.unread()).map(|(span, message)| Diagnostic::error(span, message)).collect()
+}
+
+/// The declarations, and what each import chooses, by where it is.
+fn without_imports(ast: &mut s::Ast<'_>, errors: &mut Vec<Diagnostic>) -> (Vec<s::DeclId>, BTreeMap<u32, Filter>) {
+    let mut filters = BTreeMap::new();
+    let mut roots = std::mem::take(&mut ast.roots);
+    let mut first = true;
+    roots.retain(|&root| {
+        let (scope, id) = leaf(ast, root);
+        if !matches!(ast[id].kind.item, Item::Import(_)) { first = false; return true }
+        let span = ast[id].span;
+        if first && scope.is_empty() { filters.insert(span.start, Filter::of(ast, id)); } else { errors.push(Diagnostic::error(span, LATE_IMPORT)); }
+        false
+    });
+    (roots, filters)
+}
+
+fn all_names(ast: &s::Ast<'_>, roots: &[s::DeclId]) -> Vec<String> {
+    roots.iter().flat_map(|&root| { let (scope, id) = leaf(ast, root); declared_names(ast, &scope, id) }).collect()
+}
+
+/// All that is wrong with a module.
+pub(super) struct Mistakes {
+    pub errors: Vec<Diagnostic>,
+    /// Declarations that use one with an error, and which that is.
+    pub left_out: Vec<(String, (s::Span, String))>,
+}
+
+/// Go over a module that failed as an editor does, to find every error in it.
+/// All that it imports is there. What can't be read, or what can't be imported,
+/// comes alone: the names that are missing for that reason are no errors.
+pub(super) fn every_error(name: &str, project: &Project<'_>, done: &impl Finished) -> Result<Mistakes> {
+    let file = &project.0[name];
+    let text = file.source;
+    let mut ast = scoped_ast(text);
+    let refused = file.refused.iter().map(|(span, message)| Diagnostic::error(*span, message));
+    let mut errors: Vec<_> = refused.collect();
+    for e in misread(text, &ast) { if !errors.iter().any(|old| old.span == e.span) { errors.push(e) } }
+    let (roots, filters) = without_imports(&mut ast, &mut errors);
+    errors.sort_by_key(|e| (e.span.start, e.span.end));
+    if !errors.is_empty() { return Ok(Mistakes { errors, left_out: vec![] }) }
+
+    let spans: Vec<_> = file.unit.get().ok_or_else(|| invalid("not parsed"))?.import_spans.clone();
+    let filters: Vec<_> = filters.into_values().collect();
+    let order = import_order(&file.imports, done);
+    let (slots, deps) = import_plan(&order, project, done)?;
+    let (_, view) = registry_cache::registered(&order, done, &slots)?;
+    let own = all_names(&ast, &roots);
+    let mut hidden = vec![];
+    let (scope, _) = visibility_of(&file.imports, &filters, &spans, &own.iter().map(String::as_str).collect(), done, &slots, &mut hidden);
+    if !hidden.is_empty() {
+        return Ok(Mistakes { errors: hidden.into_iter().map(|(span, message)| Diagnostic::error(span, message)).collect(), left_out: vec![] })
+    }
+    ast.roots.clone_from(&roots);
+    let runs = deps.iter().flat_map(|d| &d.unit.runs).map(|(name, tactics)| (*name, tactics));
+    let start = Arc::new(Start::of(text, &ast, runs, &view, scope));
+    let infos: Vec<_> = roots.iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
+    let index = lazy::Index::new(&deps, &slots, start.scope.as_ref(), &view)?;
+    let (outcome, follows) = index.within_text(name, text, &ast, own.iter().map(String::as_str), None, |_, m, load| {
+        let mut walk = Walk::new(text, &ast, &roots, &infos, m, load, Stop::default());
+        let outcome = walk.check(&start, None, None, &mut |_| {}, &|_| {})?;
+        Ok((outcome, walk.follows))
+    })?.value;
+    // Whatever uses a declaration that was left out misses the same one.
+    let mut cause: BTreeMap<String, (s::Span, String)> = BTreeMap::new();
+    let mut left_out = vec![];
+    for (i, info) in infos.iter().enumerate().filter(|(i, _)| outcome.state.roots[*i].failed) {
+        let id = leaf(&ast, roots[i]).1;
+        let instance = instance_type(&ast, id).map(|ty| text[ast[ty].span].to_owned());
+        let name = instance.as_ref().filter(|_| info.name.ends_with("instance")).unwrap_or(&info.name);
+        let missed = follows.get(&i).and_then(|used| cause.get(used)).cloned();
+        if let Some(missed) = &missed { left_out.push((name.clone(), missed.clone())) }
+        let missed = missed.unwrap_or_else(|| (info.span, name.clone()));
+        for name in declared_names(&ast, &info.scope, id).into_iter().chain(instance) { cause.insert(name, missed.clone()); }
+    }
+    let errors = outcome.diagnostics.into_iter().filter(|d| d.severity == Severity::Error).collect();
+    Ok(Mistakes { errors, left_out })
 }
 
 /// What a check starts from instead of the first declaration.
@@ -517,15 +598,15 @@ struct Walk<'w> {
     infos: &'w [RootInfo],
     m: &'w mut Module,
     load: &'w mut dyn Load,
-    /// Names of declarations that failed and have no statement.
-    broken: BTreeSet<String>,
+    /// The roots that fail because of one that did before, and what they use of it.
+    follows: BTreeMap<usize, String>,
     bool_taut: bool,
     stop: Stop,
 }
 
 impl<'w> Walk<'w> {
     fn new(text: &'w str, ast: &'w s::Ast<'w>, roots: &'w [s::DeclId], infos: &'w [RootInfo], m: &'w mut Module, load: &'w mut dyn Load, stop: Stop) -> Self {
-        Self { text, ast, work: ast.clone(), roots, infos, m, load, broken: BTreeSet::new(), bool_taut: false, stop }
+        Self { text, ast, work: ast.clone(), roots, infos, m, load, follows: BTreeMap::new(), bool_taut: false, stop }
     }
 
     /// Elaborate one root as it is in `work`. An error that isn't the answer
@@ -535,6 +616,7 @@ impl<'w> Walk<'w> {
         self.work.roots.push(self.roots[i]);
         self.m.stop_when(Some(stop.clone()));
         self.m.set_format_on_demand(explain);
+        self.m.take_missed();
         let answer = attempt(self.m, self.load, |m| {
             let mut batch = vec![];
             Ok(m.extend_in_place(&mut self.work, |d| batch.push(d)).map(|()| batch))
@@ -570,15 +652,13 @@ impl<'w> Walk<'w> {
             let stop = self.stop.clone();
             if let Ok(batch) = self.root(i, false, &stop)? { return Ok(batch) }
         }
-        for name in declared_names(self.ast, &self.infos[i].scope, id) {
-            self.broken.insert(name.rsplit("::").next().unwrap().to_owned());
-            self.broken.insert(name);
-        }
+        let instance = instance_type(self.ast, id).map(|ty| (self.ast, ty, &self.text[self.ast[ty].span]));
+        self.m.leave_out(declared_names(self.ast, &self.infos[i].scope, id), instance);
         Ok(vec![])
     }
 
     fn checkpoint(&self, root: usize, spent: Duration) -> Arc<Checkpoint> {
-        Arc::new(Checkpoint { root, module: self.m.copy().into(), slots: self.load.slots().to_vec(), broken: self.broken.clone(), bool_taut: self.bool_taut, spent })
+        Arc::new(Checkpoint { root, module: self.m.copy().into(), slots: self.load.slots().to_vec(), bool_taut: self.bool_taut, spent })
     }
 
     fn check(&mut self, start: &Arc<Start>, plan: Option<&Resume<'_>>, limit: Option<Duration>, on_decl: &mut dyn FnMut(DeclNotice<'_>), save: &dyn Fn(FileState)) -> Result<Outcome> {
@@ -587,7 +667,7 @@ impl<'w> Walk<'w> {
         let mut spent = Duration::ZERO;
         let mut first = 0;
         if let Some(plan) = plan {
-            (self.broken, self.bool_taut, spent, first) = (plan.from.broken.clone(), plan.from.bool_taut, plan.from.spent, plan.first);
+            (self.bool_taut, spent, first) = (plan.from.bool_taut, plan.from.spent, plan.first);
             state.checkpoints.extend(plan.old.checkpoints.iter().take_while(|cp| cp.root <= plan.from.root).cloned());
             self.keep(&mut state.roots, &mut diagnostics, plan.old, 0..first);
             for (i, root) in plan.old.roots.iter().enumerate().take(first).skip(plan.from.root) {
@@ -616,8 +696,10 @@ impl<'w> Walk<'w> {
                 return Ok(Outcome { state, diagnostics, checked: 0, stopped: true })
             };
             spent += began.elapsed();
-            diagnostics.extend(moved(&root.diagnostics, info.span.start));
+            diagnostics.extend(self.placed(&root.diagnostics));
+            let others: Vec<_> = root.diagnostics.iter().map(|d| d.0).filter(|&j| j < i).collect();
             state.roots.push(root);
+            for j in others { state.roots[j].pointed_at = true; }
             // Nothing after an edited proof can depend on it, as long as the
             // theorem says the same.
             if let Some(plan) = plan && plan.proof_only && i == plan.first
@@ -635,10 +717,17 @@ impl<'w> Walk<'w> {
         Ok(Outcome { state, diagnostics, checked, stopped: self.stop.asked() })
     }
 
+    fn placed(&self, diagnostics: &[(usize, Diagnostic)]) -> impl Iterator<Item = Diagnostic> {
+        diagnostics.iter().map(|(root, d)| {
+            let by = self.infos[*root].span.start;
+            Diagnostic { span: s::Span { start: d.span.start + by, end: d.span.end + by }, ..d.clone() }
+        })
+    }
+
     /// Take over what an earlier check found for these roots.
     fn keep(&self, roots: &mut Vec<CachedRoot>, diagnostics: &mut Vec<Diagnostic>, old: &FileState, which: std::ops::Range<usize>) {
         for i in which {
-            diagnostics.extend(moved(&old.roots[i].diagnostics, self.infos[i].span.start));
+            diagnostics.extend(self.placed(&old.roots[i].diagnostics));
             roots.push(old.roots[i].clone());
         }
     }
@@ -651,7 +740,7 @@ impl<'w> Walk<'w> {
         let (count, loaded) = (self.m.len(), self.load.slots().to_vec());
         let limited = Stop { deadline: limit.map(|d| Instant::now() + d), ..self.stop.clone() };
         let too_long = |what: &str| Diagnostic::error(info.span, format!("checking `{}` hit the {what} limit; edit it to try again", info.name));
-        let answer = if start.skip.contains(&info.token_hash) { Err(too_long("memory or time")) } else {
+        let answer = if start.skip.contains(&info.token_hash) { Err(vec![too_long("memory or time")]) } else {
             let mut answer = self.root(i, false, &limited)?;
             // The first run doesn't print terms, since most failures there
             // only mean that an import is missing.
@@ -660,12 +749,16 @@ impl<'w> Walk<'w> {
                 if again.is_err() { answer = again; }
             }
             // Look at this first: a stopped elaboration fails in any way.
-            answer.map_err(|e| if limited.asked() { too_long("time") } else { self.explain(info, &e) })
+            match answer {
+                Ok(batch) => Ok(batch),
+                Err(_) if limited.asked() => Err(vec![too_long("time")]),
+                Err(e) => Err(self.explain(i, &e, &limited)?),
+            }
         };
         if self.stop.asked() { return Ok(None) }
         let (batch, found) = match answer {
-            Ok(batch) => (batch, None),
-            Err(found) => (self.leave_out(i)?, Some(found)),
+            Ok(batch) => (batch, vec![]),
+            Err(found) => (self.leave_out(i)?, found),
         };
         if self.stop.asked() { return Ok(None) }
         let slot_delta = self.m.len().saturating_sub(count);
@@ -673,22 +766,40 @@ impl<'w> Walk<'w> {
         Ok(Some(CachedRoot {
             token_hash: info.token_hash, raw_hash: info.raw_hash, sig_hash: info.sig_hash, is_theorem: info.is_theorem,
             stmt_known, stmt_hash, slot_delta,
-            failed: found.is_some(),
+            failed: !found.is_empty(),
             loaded_changed: self.load.slots() != loaded.as_slice(),
-            diagnostics: found.into_iter().map(|d| Diagnostic {
-                span: s::Span { start: d.span.start.saturating_sub(info.span.start), end: d.span.end.saturating_sub(info.span.start) }, ..d
+            diagnostics: found.into_iter().map(|d| {
+                let inside = |j: &usize| { let at = self.infos[*j].span; at.start <= d.span.start && d.span.end <= at.end };
+                let root = Some(i).filter(inside).or_else(|| (0..i).find(inside)).unwrap_or(i);
+                let by = self.infos[root].span.start;
+                (root, Diagnostic { span: s::Span { start: d.span.start.saturating_sub(by), end: d.span.end.saturating_sub(by) }, ..d })
             }).collect(),
+            pointed_at: false,
         }))
     }
 
-    /// The error of a root, or a hint if it only follows from an earlier one.
-    fn explain(&self, info: &RootInfo, e: &heather_elab_v2_arena::Error) -> Diagnostic {
-        let span = if e.span.end == 0 { info.span } else { e.span };
-        let message = e.to_string();
-        match mentions_broken(self.text, &self.work, info.span, span, &message, &self.broken) {
-            Some(broken) => Diagnostic { span, severity: Severity::Hint, message: format!("depends on broken declaration `{broken}`") },
-            None => Diagnostic::error(span, message),
+    /// The errors of a root, or a hint if it only follows from an earlier one.
+    fn explain(&mut self, i: usize, e: &heather_elab_v2_arena::Error, stop: &Stop) -> Result<Vec<Diagnostic>> {
+        let infos = self.infos;
+        let info = &infos[i];
+        let place = |span: s::Span| if span.end == 0 { info.span } else { span };
+        let (span, message) = (place(e.span), e.to_string());
+        if let Some(broken) = self.m.take_missed() {
+            let hint = Diagnostic { span, severity: Severity::Hint, message: format!("depends on broken declaration `{broken}`") };
+            self.follows.insert(i, broken);
+            return Ok(vec![hint])
         }
+        if !e.is_hole() { return Ok(vec![Diagnostic::error(span, message)]) }
+        // Go on after each hole, as if something of its type was there.
+        self.m.list_holes(true);
+        let answer = self.root(i, true, stop);
+        let holes = self.m.take_holes();
+        self.m.list_holes(false);
+        let after = answer?.err().filter(|e| !e.is_from_hole());
+        let mut found: Vec<_> = holes.into_iter().chain(after).map(|e| Diagnostic::error(place(e.span), e.to_string())).collect();
+        if !found.iter().any(|d| d.span == span) { found.push(Diagnostic::error(span, message)) }
+        found.sort_by_key(|d| (d.span.start, d.span.end));
+        Ok(found)
     }
 }
 
@@ -718,14 +829,10 @@ fn statement(m: &Module, batch: &[Checked]) -> (Option<(u16, Expr)>, Option<Hash
 
 fn unchanged(old: &CachedRoot, new: &RootInfo) -> bool {
     // An error can be at a place that depends on spaces.
-    old.token_hash == new.token_hash && (old.diagnostics.is_empty() || old.raw_hash == new.raw_hash)
+    old.token_hash == new.token_hash && (old.diagnostics.is_empty() && !old.pointed_at || old.raw_hash == new.raw_hash)
 }
 
 fn first_change(old: &[CachedRoot], new: &[RootInfo]) -> usize { old.iter().zip(new).take_while(|(old, new)| unchanged(old, new)).count() }
-
-fn moved(diagnostics: &[Diagnostic], by: u32) -> impl Iterator<Item = Diagnostic> {
-    diagnostics.iter().map(move |d| Diagnostic { span: s::Span { start: d.span.start + by, end: d.span.end + by }, ..d.clone() })
-}
 
 impl RootInfo {
     fn of(text: &str, ast: &s::Ast<'_>, root: s::DeclId) -> Self {
@@ -749,41 +856,6 @@ fn fingerprint(files: &[files::Source]) -> Hash {
         field(&mut bytes, file.text.as_bytes());
     }
     digest(&bytes)
-}
-
-fn mentions_broken<'a>(
-    source: &str,
-    ast: &s::Ast<'_>,
-    decl_span: s::Span,
-    err_span: s::Span,
-    err_msg: &str,
-    broken: &'a BTreeSet<String>,
-) -> Option<&'a str> {
-    if broken.is_empty() {
-        return None;
-    }
-    let err_start = ast.tokens.partition_point(|t| t.span.start < err_span.start);
-    let err_end = ast.tokens.partition_point(|t| t.span.start < err_span.end);
-    for t in &ast.tokens[err_start..err_end] {
-        let tok = &source[t.span];
-        if let Some(found) = broken.get(tok) {
-            return Some(found.as_str());
-        }
-    }
-    for name in broken {
-        if err_msg.contains(&format!("`{name}`")) {
-            return Some(name.as_str());
-        }
-    }
-    let start = ast.tokens.partition_point(|t| t.span.start < decl_span.start);
-    let end = ast.tokens.partition_point(|t| t.span.start < decl_span.end);
-    for t in &ast.tokens[start..end] {
-        let tok = &source[t.span];
-        if let Some(found) = broken.get(tok) {
-            return Some(found.as_str());
-        }
-    }
-    None
 }
 
 fn root_hash(source: &str, ast: &s::Ast<'_>, scope: &str, span: s::Span) -> Hash {
@@ -810,6 +882,14 @@ fn decl_display_name(ast: &s::Ast<'_>, scope: &str, id: s::DeclId) -> String {
         Item::Register(table, _) => format!("register {}", ast[table.kind]),
         Item::LinkedDesignation(op, _) => format!("designation {}", ast[op.kind]),
         _ => "declaration".into(),
+    }
+}
+
+/// What an instance is for, as in `Add<Point>`.
+fn instance_type(ast: &s::Ast<'_>, id: s::DeclId) -> Option<s::ExprId> {
+    match &ast[id].kind.item {
+        Item::Fn(_, ty, _) | Item::Theorem(_, ty, _) | Item::Axiom(_, ty) if ast[id].kind.instance => Some(*ty),
+        _ => None,
     }
 }
 
@@ -855,7 +935,8 @@ fn detect_unused_imports(source: &str, ast: &s::Ast<'_>, build: &Build, imports:
                     | s::Binary::Lt
                     | s::Binary::Le
                     | s::Binary::Gt
-                    | s::Binary::Ge,
+                    | s::Binary::Ge
+                    | s::Binary::Divides,
                 ..
             )
         )

@@ -115,7 +115,7 @@ impl Host for Live<'_, '_> {
         let slot = if state.pending.is_empty() { &mut *cached } else { &mut temporary };
         let lib = slot.get_or_insert_with(|| CompiledTacticLib::new(k1_arena::Arena::new(true)));
         let db = lib.sync(m.count, |db, id| m.mirror(db, id))?;
-        for d in &state.pending { omega::replay(db, d)?; }
+        for d in &state.pending { omega::replay(db, d, CERTIFICATE_GAS)?; }
         let cp = db.checkpoint();
         let result = (|| {
             let ctx = self.0.domains().iter().map(|d| db.import(d)).collect::<k::Result<Vec<_>>>()?;

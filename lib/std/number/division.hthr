@@ -9,7 +9,7 @@ import std::core::loop;
 
 namespace Nat {
     // A proof for `n` may use the claim for every smaller number.
-    theorem strong_induction(P: ℕ → Sort, step: ∀ n: ℕ, (∀ m: ℕ, m < n → P(m)) → P(n), n: ℕ): P(n) {
+    theorem strong_induction.[u](P: ℕ → Sort(u), step: ∀ n: ℕ, (∀ m: ℕ, m < n → P(m)) → P(n), n: ℕ): P(n) {
         measure_induction(λ m => m, P, step, Succ(n), n, by omega)
     }
 
