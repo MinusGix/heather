@@ -33,3 +33,7 @@ The planned `induct f(x)` will cover the case where the proof follows the functi
 ## Done when
 
 `hf_le` checks, and a theorem that calls itself on something that isn't smaller is refused with the condition that failed.
+
+## Log
+
+- 2026-12-24: `lib/std/cost` has three such proofs. `merge_rule` and `merge_sort_rule` in `merge_sort.hthr` state the claim for all inputs with `len(xs) < n`, prove that by induction on `n`, and instantiate it. `search_from_cost` in `binary_search.hthr` carries an extra `n` with `size < n` in its statement. The two rules are the induction principles of `merge` and `merge_sort`, written by hand, so `induct merge(f, xs, ys)` ([[induct-through-result-matches]]) would replace them.

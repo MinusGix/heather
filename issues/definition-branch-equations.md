@@ -38,3 +38,7 @@ The old rules worth keeping: a test on `P` is stated with `P` and `¬P`, not wit
 `use1` can be proved without writing the branch's result, and a function with `decreases` needs one step, not two.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/definition-branch-equations.md`.
+
+## Log
+
+- 2026-12-24: From `lib/std/cost/merge_sort.hthr`. After `rw(merge_eq(Cons(x, more), Cons(y, rest)))` the goal still says `match Cons(x, more) { Nil => …, Cons(head, tail) => match Cons(y, rest) { … } }`, so a reader sees the whole body and not the `if` that is left. `Condition::taken(h)` works on it. For a function with `decreases`, `by ground(log)` and `by ground(log_eq)` don't prove `n < 2 ⊢ log(n) = 0`, and `by grind(log_eq)` says "constant pattern binding every parameter". A branch that uses its test fits neither `Condition::taken` nor a lemma: [[lemma-about-an-if-that-uses-its-test]].
