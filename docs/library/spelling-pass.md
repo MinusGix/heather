@@ -105,6 +105,8 @@ git merge origin/claude/next
 scripts/equations --jobs 2 lib/std lib/native lib/x86        # for calls that came from other branches
 ```
 
+On `claude/costs`, with 12 files of its own in `lib/`, the first run took 7 minutes for the folders of those files, beside other work. The merge had no conflict, and what then differed from the pass was those 12 files. The last run ends at once if there is nothing to do.
+
 Without the first step, git sees a conflict in each line that `claude/next` has changed since your last merge. `-X ours` is right only for this one commit. If it brings a call to a proof that your branch has rewritten, the check of `lib/` says so.
 
 The library has to check before. A second run changes nothing, and a file that is half converted comes out as if it had been done at once. It writes the files only at the end, so a run that is cut off can simply start again.
