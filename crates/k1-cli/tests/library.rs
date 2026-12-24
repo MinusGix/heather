@@ -80,6 +80,7 @@ const RESULTS: &[(&str, &str, &str)] = &[
         PriorityQueue::get_first SummaryMap::first_least Deque::to_list_pop_front Deque::to_list_pop_back \
         UnionFind::union_joins Equalities::explain_walks Equalities::explain_given Equalities::walk_equal Equalities::equal_values buf_undo \
         rh_lookup_some_iff finite_image_union tree_image_composition tree_of_list_image span_minus_has"),
+    ("std", "std::graph", "Weighted::get_distances Weighted::no_distance"),
     ("std", "std::sys", "verify_reg_iff"),
     ("std", "std::text", "Utf8::decode_iff Utf8::encode_injective Utf8::valid_iff Utf8::valid_up_to_is Regex::utf8_string \
         List::distance_way List::distance_least List::distance_symm List::distance_triangle List::distance_end EditRow::distance_is"),
@@ -121,7 +122,7 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 
 /// Proofs about words rely on the arithmetic of the fast kernel, and the small
 /// one counts in unary. A few steps are enough to tell which they are. Some of
-/// these would finish with more. In `std/number` that is 63 of 568: 40 compute
+/// these would finish with more. In `std/number` that is 63 of 575: 40 compute
 /// with numbers, and 23 are `ring` on `Mod(n)` and equations of functions. In
 /// `std/finite` and `std/graph` it is 79: 21 compute examples, and the others
 /// are about pairs, sets and tables. In `std/memory` it is 71, nearly all about
@@ -129,7 +130,8 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 /// steps, 36 of the 79 finish and 26 of the 71. The trees, tries,
 /// heaps and union-find in `std/data` have 53 for the same reasons, of which the
 /// 7 for `BitTree` and `Eytzinger` finish with 20 times the steps, and
-/// Fenwick trees and windows 12 more. The UTF-8 check has 28 and the edit
+/// Fenwick trees and windows 12 more. Dijkstra's algorithm and `lower` in the
+/// priority queue have 11. The UTF-8 check has 28 and the edit
 /// distance 20. Of those 20, 16 don't finish with 20 times the steps either,
 /// among them the program with one row: sums of words are counted in unary
 /// (issues/small-kernel-opens-structures-first.md). In `std/world` it is 47, and 4
@@ -139,5 +141,5 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000, 568)
+    check("std", &["std"], &done, 5_000_000, 575)
 }
