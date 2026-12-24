@@ -120,6 +120,7 @@ namespace Native {
             prefix(_) => |v, f, h| carry(|n: Nat| n < pow(2, 64), _, _, flip(len_take(v.fst, _, f)), le_trans(_, _, _, nat_lift_le(_, _, f), h.fst)),
             suffix(_) => |v, _, h| carry(|n: Nat| n < pow(2, 64), _, _, flip(chain(len_drop(v.fst, _), index_sub_is(_, _))), less_left(_, _, _, h.fst)),
             lanes(_, o) => match o {
+                store_lanes(_) => |v, f, h| carry(|n: Nat| n < pow(2, 64), _, _, flip(lanes_stored(v.fst, _, v.snd.snd.fst, f)), h.fst),
                 _ => |_, _, _| ()
             },
             _ => |_, _, _| ()

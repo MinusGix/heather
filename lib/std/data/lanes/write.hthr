@@ -12,7 +12,21 @@ namespace Lanes {
         by omega
     }
 
-    fn store<A>({ n, m: Nat }, out: Buffer(A, m), i: Nat, x: Lanes<A, n>, there: i + n <= m) → Buffer(A, m) { Buffer::set_all(out, i, x.items, room(x, there)) }
+    // `x` in place of the `n` items from place `i` on.
+    fn put<A>({ n: Nat }, xs: List<A>, i: Nat, x: Lanes<A, n>, there: i + n <= len(xs)) → List<A> { stored(xs, i, x.items) }
+
+    theorem len_put<A>({ n: Nat }, xs: List<A>, i: Nat, x: Lanes<A, n>, there: i + n <= len(xs)): len(put(xs, i, x, there)) = len(xs) { len_stored(xs, i, x.items, room(x, there)) }
+
+    // Writes them to the places from `i` on.
+    fn store<A>({ n, m: Nat }, out: Buffer(A, m), i: Nat, x: Lanes<A, n>, there: i + n <= m) → Buffer(A, m) {
+        have inside: i + n <= len(out.items) := le_trans(_, _, _, there, out.room);
+        Buffer::mk(put(out.items, i, x, inside), eq_subst_l(λ k => m <= k, len_put(out.items, i, x, inside), out.room))
+    }
+
+    theorem store_is<A>({ n, m: Nat }, out: Buffer(A, m), i: Nat, x: Lanes<A, n>, there: i + n <= m): Buffer::set_all(out, i, x.items, room(x, there)) = store(out, i, x, there) {
+        have same: (Buffer::set_all(out, i, x.items, room(x, there))).items = (store(out, i, x, there)).items := Refl();
+        Buffer::same_items(Buffer::set_all(out, i, x.items, room(x, there)), same, _)
+    }
 
     // The lanes that are there now.
     fn present<A>(n: Nat, { m: Nat }, out: Buffer(A, m), i: Nat, there: i + n <= m) → Lanes<A, n> { load(out.items, i, n, le_trans(_, _, _, there, out.room)) }
@@ -41,7 +55,7 @@ namespace Lanes {
     {
         let x := block(i, there, present(n, b, i, there));
         have full: len(x.items) = n := x.full;
-        Written::up_to(cong_fn(add(i), full), Written::many(b, i, x.items, room(x, there), λ j h less => gives(b, i, j, there, h, by omega)))
+        eq_subst_r(λ after => Written(m, value, i, i + n, b, after), store_is(b, i, x, there), Written::up_to(cong_fn(add(i), full), Written::many(b, i, x.items, room(x, there), λ j h less => gives(b, i, j, there, h, by omega))))
     }
 
     theorem write_same<A>(n, m: Nat, { value: (i: Nat) → i < m → A → A }, { block: (i: Nat) → i + n <= m → Lanes<A, n> → Lanes<A, n> }, gives: GivesNew(n, m, value, block), out: Buffer(A, m)): write(n, m, value, block, out) = write_each(m, value, out) {

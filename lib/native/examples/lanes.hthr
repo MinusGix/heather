@@ -83,6 +83,38 @@ fn two_gib_along(xs: List<u64>, h: 268435455 + 4 <= len(xs)) → u64 { Lanes::to
 
 fn two_gib_along_native → Native(two_gib_along) { by read }
 
+// # Writing
+// Two loads, and then two stores to where the other load was from. The first four words of each eight change
+// places with the last four.
+fn crossed(xs: List<u32>, n: u64, fits: n.toNat() <= len(xs)) → List<u32> {
+    let mut to: Buffer(u32, n.toNat()) = Buffer::mk(xs, fits);
+    let mut i: u64 = 0;
+    while i.toNat() + 8 <= n.toNat() {
+        have more: i.toNat() + 8 <= n.toNat() := by omega;
+        let low = Lanes::present(4, to, i.toNat(), by omega);
+        let high = Lanes::present(4, to, (i + 4).toNat(), by omega);
+        to := Lanes::store(to, i.toNat(), high, by omega);
+        to := Lanes::store(to, (i + 4).toNat(), low, by omega);
+        i := i + 8;
+    }
+    to.items
+}
+
+fn crossed_native → Native(crossed) { by read }
+
+// Each load sees what the stores before it wrote, of lanes and of single words.
+fn over_one_another(xs, ys: List<u16>, i: u64, h: i.toNat() + 20 <= len(xs), k: 16 <= len(ys)) → List<u16> {
+    let mut to: Buffer(u16, i.toNat() + 20) = Buffer::mk(xs, h);
+    to := Lanes::store(to, i.toNat(), Lanes::load(ys, 0, 16, k), by omega);
+    to[i + 5] := 7;
+    let middle = Lanes::present(8, to, (i + 4).toNat(), by omega);
+    to := Lanes::store(to, (i + 12).toNat(), Lanes::both(λ a b => a + b, middle, middle), by omega);
+    to[i + 12] := to[i + 13] + 1;
+    to.items
+}
+
+fn over_one_another_native → Native(over_one_another) { by read }
+
 // # Tests
 // A comparison gives `Lanes<Bool, n>`, and `Lanes::bits` a word with a bit for each lane. A function with
 // several operations is done one operation at a time, each with all lanes.
