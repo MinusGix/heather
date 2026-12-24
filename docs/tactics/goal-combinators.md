@@ -1,5 +1,8 @@
 # Goal combinators
 
+> K1 has neither of these. `match (a, b) { _ => t }` runs `t` in every case
+> ([working on goals](../language/working-on-goals-design.md)). What follows is about the previous toolchain.
+
 `split_all` and `all_goals` separate finite case analysis from the proof used
 at each resulting goal:
 

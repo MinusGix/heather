@@ -44,6 +44,9 @@ pub struct DesignationRow {
     pub method_sym: String,
 }
 
+/// The tactics that take rules by `register tactic name;`.
+pub const LAWS: &[&str] = &["rw"];
+
 /// Declarative tactic/deriver/reflection metadata row.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RegistryRow {
@@ -76,6 +79,12 @@ impl RegistryRow {
             "lemma" => TacticEntry::Lemma,
             _ => return None,
         }, name))
+    }
+
+    /// A rule of a tactic: a theorem, or a class and the name of one of its laws.
+    pub fn law(&self) -> Option<(&str, Option<&str>)> {
+        if !LAWS.contains(&&*self.table) { return None }
+        Some(self.head.split_once('\0').map_or((&*self.head, None), |(class, law)| (class, Some(law))))
     }
 
     /// A theorem for `omega`: the names in the term it is about, and its own.

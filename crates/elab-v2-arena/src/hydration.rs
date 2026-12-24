@@ -49,7 +49,8 @@ impl Demand {
 /// checked type.
 #[derive(Debug, Clone, Default)]
 pub struct Form {
-    /// The parameters as written, unless all of them are explicit.
+    /// The parameters as written, unless all of them are explicit. A theorem
+    /// always has them, since its goals are named after them.
     pub params: Vec<(Mode, String)>,
     /// How many of them are generic. Dictionaries for bounds follow those.
     pub generic: usize,
@@ -80,6 +81,7 @@ struct MemberForm {
     /// Operators as written.
     operators: Vec<(String, usize)>,
     hidden: Vec<(usize, Vec<bool>)>,
+    called: Vec<(usize, Vec<String>)>,
 }
 
 #[derive(Debug, Clone)]
@@ -106,7 +108,7 @@ impl BlockForm {
                 generic: h.params.partition_point(|p| p.kind.generic),
                 params: h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect(),
                 class: nominal::is_class(ast, h), parents: 0, ctors: vec![], projections: vec![], lends: vec![],
-                operators: vec![], hidden: vec![],
+                operators: vec![], hidden: vec![], called: vec![],
             };
             match item {
                 Item::Inductive(_, _, cs) => form.ctors.extend(cs.iter().map(|c| {
@@ -126,6 +128,7 @@ impl BlockForm {
                         form.lends = fs.iter().enumerate()
                             .filter_map(|(i, f)| Some((parents.len() + i, Lends::of_field(ast, f.kind.value)?))).collect();
                         form.hidden = nominal::hidden_fields(ast, fs, parents.len());
+                        form.called = nominal::called_fields(ast, fs, parents.len());
                         form.operators = ast.syntax.iter().filter_map(|note| {
                             let s::Surface::Alias(name, op) = note else { return None };
                             let i = fs.iter().position(|f| f.kind.name.span == name.span)?;
@@ -299,7 +302,7 @@ impl Module {
                                     FieldDecl::Plain(_) => None,
                                 }).collect(),
                             })).collect(),
-                            defaults: vec![], field_defaults: vec![], hidden: f.hidden.clone(),
+                            defaults: vec![], field_defaults: vec![], hidden: f.hidden.clone(), called: f.called.clone(),
                             operators: f.operators.iter().map(|(op, i)| (m.field_operator(op, &decl.ctors[0].fields[*i]).0.to_owned(), *i)).collect(),
                         });
                     }
@@ -315,7 +318,7 @@ impl Module {
                         name: f.name.clone(), class: false, parents: vec![], projections: f.projections.clone(),
                         modes: params.iter().map(|p| if p.0 == Mode::Inst { Mode::Inst } else { Mode::Explicit }).collect(),
                         labels: params.into_iter().map(|p| p.1).collect(),
-                        ctors: vec![], defaults: vec![], field_defaults: vec![], operators: vec![], hidden: vec![],
+                        ctors: vec![], defaults: vec![], field_defaults: vec![], operators: vec![], hidden: vec![], called: vec![],
                     });
                 }
                 Checked::Term(_) => return Err("import block".into()),

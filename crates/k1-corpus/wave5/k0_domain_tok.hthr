@@ -2,11 +2,13 @@ theorem chain_le_of_le_aux<D>(le: D -> D -> Sort, r: Pi(|x: D| le(x, x)), t: Pi(
     match d {
         Zero => |i: Nat| {
             let eq: i + Zero == i := by omega;
-            by rewrite(eq, r(s(i)))
+            rw(eq);
+            r(s(i))
         },
         Succ(d1) with (ih) => |i: Nat| {
             let eq: i + Succ(d1) == Succ(i + d1) := by omega;
-            by rw_then(eq, t(s(i), s(i + d1), s(Succ(i + d1)), ih(i), hch(i + d1)))
+            rw(eq);
+            t(s(i), s(i + d1), s(Succ(i + d1)), ih(i), hch(i + d1))
         },
     }
 }
@@ -31,5 +33,6 @@ theorem gap(i: Nat): Pi(|j: Nat| i <= j -> Gap(i, j)) {
 }
 theorem chain_le_of_le<D>(le: D -> D -> Sort, r: Pi(|x: D| le(x, x)), t: Pi(|x, y, z: D| le(x, y) -> le(y, z) -> le(x, z)), s: Nat -> D, hch: Pi(|k: Nat| le(s(k), s(Succ(k)))), i, j: Nat, hij: i <= j): le(s(i), s(j)) {
     let g := gap(i, j, hij);
-    by rewrite(-g.eq, chain_le_of_le_aux(le, r, t, s, hch, g.dist, i))
+    rw(-g.eq);
+    chain_le_of_le_aux(le, r, t, s, hch, g.dist, i)
 }

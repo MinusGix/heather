@@ -19,26 +19,26 @@ fn wave6() {
     // Fenwick, Assoc and List Window are transitive dependencies.
     // Feature columns follow the patterns below, excluding the nat_sub definition.
     let expected = [
-        ("support", 11, 3, [0, 0, 0, 0, 3, 0, 0]),
-        ("bounded_list", 6, 2, [0, 0, 0, 0, 0, 0, 0]),
-        ("deque", 9, 4, [2, 0, 0, 0, 0, 0, 0]),
-        ("assoc", 5, 2, [0, 0, 0, 0, 0, 0, 0]),
-        ("list_annotate", 4, 3, [0, 0, 0, 0, 0, 0, 0]),
-        ("min_heap", 6, 3, [0, 1, 0, 0, 0, 0, 0]),
-        ("list_window", 8, 4, [0, 0, 0, 0, 1, 0, 0]),
-        ("seg_tree", 7, 3, [0, 0, 0, 0, 0, 0, 0]),
-        ("skew_list", 5, 2, [0, 0, 0, 0, 0, 0, 0]),
-        ("slot_map", 9, 3, [0, 0, 0, 0, 0, 0, 0]),
-        ("sorted_vec", 5, 4, [0, 0, 1, 0, 0, 0, 0]),
-        ("triangular_probe", 4, 3, [0, 0, 0, 0, 0, 0, 0]),
-        ("fenwick", 10, 4, [0, 0, 0, 0, 1, 0, 0]),
-        ("union_find", 6, 3, [0, 2, 0, 0, 0, 0, 0]),
-        ("collections", 2, 2, [0, 0, 0, 0, 0, 0, 0]),
-        ("indexed_heap", 7, 5, [0, 1, 0, 2, 0, 0, 1]),
-        ("interval_tree", 7, 4, [0, 0, 1, 0, 0, 1, 0]),
-        ("ring_buffer", 5, 4, [0, 0, 0, 1, 1, 0, 0]),
-        ("static_btree", 6, 5, [1, 0, 0, 4, 0, 0, 0]),
-        ("entry", 3, 3, [0, 0, 0, 1, 0, 0, 0]),
+        ("support", 11, 3, [0, 0, 0, 3, 0, 0]),
+        ("bounded_list", 6, 2, [0, 0, 0, 0, 0, 0]),
+        ("deque", 9, 4, [2, 0, 0, 0, 0, 0]),
+        ("assoc", 5, 2, [0, 0, 0, 0, 0, 0]),
+        ("list_annotate", 4, 3, [0, 0, 0, 0, 0, 0]),
+        ("min_heap", 6, 3, [0, 1, 0, 0, 0, 0]),
+        ("list_window", 8, 4, [0, 0, 0, 1, 0, 0]),
+        ("seg_tree", 7, 3, [0, 0, 0, 0, 0, 0]),
+        ("skew_list", 5, 2, [0, 0, 0, 0, 0, 0]),
+        ("slot_map", 9, 3, [0, 0, 0, 0, 0, 0]),
+        ("sorted_vec", 5, 4, [0, 1, 0, 0, 0, 0]),
+        ("triangular_probe", 4, 3, [0, 0, 0, 0, 0, 0]),
+        ("fenwick", 10, 4, [0, 0, 0, 1, 0, 0]),
+        ("union_find", 6, 3, [0, 2, 0, 0, 0, 0]),
+        ("collections", 2, 2, [0, 0, 0, 0, 0, 0]),
+        ("indexed_heap", 7, 5, [0, 1, 2, 0, 0, 1]),
+        ("interval_tree", 7, 4, [0, 1, 0, 0, 1, 0]),
+        ("ring_buffer", 5, 4, [0, 0, 1, 1, 0, 0]),
+        ("static_btree", 6, 5, [1, 0, 4, 0, 0, 0]),
+        ("entry", 3, 3, [0, 0, 1, 0, 0, 0]),
     ];
     assert_eq!(fs::read_dir(&root).unwrap().count(), expected.len());
     assert_eq!(sources.len(), expected.len());
@@ -49,15 +49,14 @@ fn wave6() {
         assert!(!file.text.contains("sorry"), "{name}");
         let mut calls = [
             "by rw(",
-            "by rewrite(",
-            "by rw_then(",
+            "    rw(",
             "by omega",
             "nat_sub(",
             "calc {",
             "linarith_chain(",
         ]
         .map(|pattern| file.text.matches(pattern).count());
-        calls[4] -= file.text.matches("fn nat_sub(").count();
+        calls[3] -= file.text.matches("fn nat_sub(").count();
         assert_eq!(calls, features, "{name}");
         let mut ast = parse_file(&file.text);
         assert_eq!(heather_syntax_v2::format_ast(&ast), file.text, "{name}");

@@ -15,7 +15,8 @@ theorem insert_empty(x: Nat): sorted_insert(Nil, x) == Cons(x, Nil) {
     Refl()
 }
 theorem insert_transport(xs, ys: List<Nat>, x, y: Nat, h: xs == ys, p: x == y): sorted_insert(xs, x) == sorted_insert(ys, y) {
-    by rw_then(h, p, Refl(sorted_insert(ys, y)))
+    rw(h, p);
+    Refl(sorted_insert(ys, y))
 }
 theorem insert_middle: sorted_insert(Cons(1, Cons(3, Nil)), 2) == Cons(1, Cons(2, Cons(3, Nil))) {
     Refl()

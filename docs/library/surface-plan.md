@@ -78,13 +78,14 @@ started) or **discuss**.
 |---|---|---|
 | `calc` with a tactic as a step, over any relation, mixing `=`, `≈`, `<=` and `<` | done | [[k1-calc-step-tactics]] |
 | `ring` over `≈`, for any class with the laws, using equations | done | [[ring-for-any-class]] |
-| `apply f; give a; b`, in proofs and programs | done, and hardly used | [[k1-open-goals]] |
-| Named goals filled later, and tactics over every goal | open, lost in the move to K1 | [[k1-open-goals]] |
+| `apply f(…); rest`, and goals by name: `f(?h); ?h := p;` | done, see [the design](../language/working-on-goals-design.md) | [[k1-open-goals]] |
+| One tactic in every case, `match x { _ => t }`, with every failure listed | done | [[k1-open-goals]] |
+| `induct f(x)`, one goal for each branch of `f` | later, with verified programs. Refused until then | [[k1-open-goals]] |
 | A tactic for bounds: `\|x\| <= a` and `\|y\| <= b` give `\|x * y\| <= a * b` | open | [[k1-math-notation]] |
 | `linarith` for any ordered ring, using what is in scope and `linarith(h, g)` | done | [[ring-for-any-class]] |
-| A smaller tactic for a plain `Order`, without `+` | open | [[ring-for-any-class]] |
+| `linarith` for a plain `Order`, without `+` | done | [[ring-for-any-class]] |
 | Theorems that find their arguments and proofs in scope | done, see [the design](../language/proofs-from-scope-design.md); used in `derivative.hthr` | [[proofs-from-the-context]] |
-| `rw` in goals that are not equations, and along `≈` | open | [[rewrite-on-any-goal]] |
+| `rw(h); p` in any goal, and along `≈` with `register rw` | done, and the library is converted in one later round | [[rewrite-on-any-goal]] |
 | Goals print in the spelling we write | after the formatter pass | [[one-spelling-pass]] |
 
 ### Classes and arguments

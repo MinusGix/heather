@@ -110,7 +110,10 @@ theorem series_neg_of_sums(s, t: Series, h: Pi(|k: Nat| rSame(series_sum(s, k), 
 
 theorem sin_rat_series(a: Rat): sin_rat(a) == series_real(sin_series(a)) = Refl();
 
-theorem sin_rat_respects(a, b: Rat, h: rSame(a, b)): RealSame(sin_rat(a), sin_rat(b)) = by rw_then(sin_rat_series(a), sin_rat_series(b), series_same_terms(sin_series(a), sin_series(b), sin_term_respects(a, b, h)));
+theorem sin_rat_respects(a, b: Rat, h: rSame(a, b)): RealSame(sin_rat(a), sin_rat(b)) {
+    rw(sin_rat_series(a), sin_rat_series(b));
+    series_same_terms(sin_series(a), sin_series(b), sin_term_respects(a, b, h))
+}
 
 theorem cos_sum_neg(a: Rat, k: Nat): rSame(series_sum(cos_series(rneg(a)), k), series_sum(cos_series(a), k)) = series_sums_same(cos_series(rneg(a)), cos_series(a), cos_term_neg(a), k);
 

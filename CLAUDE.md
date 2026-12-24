@@ -25,8 +25,8 @@ For K1 builds and library checks follow [README.md](README.md),
 - **Be willing to file issues (`scripts/issue`).** When you hit a language
   wart, missing tactic capability, confusing diagnostic, or perf trap that
   forces a workaround, file (or update) an issue so it gets fixed at the root
-  instead of calcifying into folklore. See `docs/agent-policy.md` for how
-  dependency requests and workaround markers work.
+  instead of calcifying into folklore. See `docs/agent-policy.md` for what
+  to fix yourself, what to ask, and how to mark a workaround.
 - **Writing Heather proofs or library code?** Read **`docs/proof-guide.md`**
   first (concise map of tactics and surface syntax) so you don't hand-roll
   boilerplate the language already automates.

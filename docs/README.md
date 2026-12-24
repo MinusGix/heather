@@ -24,6 +24,7 @@ CLAUDE.md says when each one applies.
 - [Division](language/division-design.md): `x⁻¹`, `x / y`, and the tactic `positivity` that finds the proof they need.
 - [Method calls, operators on functions, and bundles](language/calls-and-bundles-design.md): `hf.add(hg)`, `f * g`, and structs for arguments that travel together.
 - [Programs and the outside world](language/outside-world-design.md) says how programs read, write, wait and run forever: they are lent things with `&mut`, without effects or an `Io` value.
+- [Ownership for the new compiler](language/ownership-k1-design.md): when a function may change its buffers in place, what one writes, the proof, and what we take from the old checker.
 - [Adopting Rattle's x86 model](native/rattle-x86-model-design.md) says why the compiler is proved against that machine model, and the order of work.
 - [The x86 model in `lib/x86`](native/rattle-x86-port.md) lists what is translated, every difference from upstream, and how it is compared with Rattle's Lean model.
 - [Native priority graph](native/priorities.md) groups parallel work, proof boundaries and integration tests.
@@ -39,7 +40,7 @@ CLAUDE.md says when each one applies.
 - `library/program-and-proof-style.md`: how definitions, data and proofs about programs should read.
 - `testing-generated-terms.md`: the axes a test of generated terms varies.
 - `test-value-audit.md`: when a claim is a Rust test and when a theorem.
-- `agent-policy.md`: what a thread may decide and what it asks.
+- `agent-policy.md`: how agents work here: what to do alone, what to ask, and what to review.
 
 ## Folders
 
