@@ -6,6 +6,8 @@
 //     17 * 8 words         for each class, a bit for each word of a page: can one begin there?
 //     18 words, and again  for every 64 pages, a bit for each page: is it free (word 0), and
 //                          does it have blocks of class `c` and room for more (word `c + 1`)?
+//     a word, and again    for every 64 pages, a bit for each page: is it part of a block that
+//                          lies elsewhere?
 import std::word;
 import std::num;
 import std::memory::lists;
@@ -22,14 +24,19 @@ fn pattern_at(count, c, i: u64) → u64 { 8 * count + 8 * c + i }
 
 fn row_at(count, set, r: u64) → u64 { 8 * count + 136 + 18 * r + set }
 
+fn away_at(count, r: u64) → u64 { 8 * count + 136 + 18 * rows(count) + r }
+
 theorem plus(x, y, top: u64, a, b: Nat, is: x.toNat() = a, too: y.toNat() = b, low: a + b <= top.toNat()): (x + y).toNat() = a + b { by omega }
 
-// How many words the table has, and how many pages. Nobody gets these.
-fn table_words(count: u64) → u64 { 8 * count + 136 + 18 * rows(count) }
+// How many words the table has, and how many pages. Nobody gets these. The bits for pages that
+// are elsewhere begin at `table_end`.
+fn table_words(count: u64) → u64 { away_at(count, rows(count)) }
 
 fn table_end(count: Nat) → Nat { 8 * count + 136 + 18 * ((count + 63) / 64) }
 
-fn table_pages(count: Nat) → Nat { (table_end(count) + 511) / 512 }
+fn table_size(count: Nat) → Nat { table_end(count) + (count + 63) / 64 }
+
+fn table_pages(count: Nat) → Nat { (table_size(count) + 511) / 512 }
 
 theorem less_same({ a, b, c: Nat }, less: a < b, same: b = c): a < c { by omega }
 
@@ -43,16 +50,23 @@ theorem row_covers(count, r, p: Nat, is: r = (count + 63) / 64, low: p < count):
 
 // Up to 44 pages, which are 176 KiB, the table fits in one.
 theorem small_table(count: Nat, some: 1 <= count, small: count <= 44): table_pages(count) = 1 {
-    have is: (8 * count + 136 + 18 * ((count + 63) / 64) + 511) / 512 = 1 := by omega;
+    have is: (8 * count + 136 + 18 * ((count + 63) / 64) + (count + 63) / 64 + 511) / 512 = 1 := by omega;
     is
 }
 
 theorem less_last({ a, b, c: Nat }, same: a = b, less: b <= c): a <= c { by omega }
 
-theorem end_in(count: Nat, some: 1 <= count): table_end(count) <= 512 * count {
-    have all: 8 * count + 136 + 18 * ((count + 63) / 64) <= 512 * count := by omega;
+theorem size_in(count: Nat, some: 1 <= count): table_size(count) <= 512 * count {
+    have all: 8 * count + 136 + 18 * ((count + 63) / 64) + (count + 63) / 64 <= 512 * count := by omega;
     all
 }
+
+theorem end_before(count: Nat): table_end(count) <= table_size(count) {
+    have all: 8 * count + 136 + 18 * ((count + 63) / 64) <= 8 * count + 136 + 18 * ((count + 63) / 64) + (count + 63) / 64 := by omega;
+    all
+}
+
+theorem away_low(count, q, r: Nat, some: 1 <= count, is: q = (count + 63) / 64, low: r <= q): 8 * count + 136 + 18 * q + r <= 512 * count { by omega }
 
 theorem up_64(count: u64, a: Nat, is: (count + 63).toNat() = a): ((count + 63) >> 6).toNat() = a / 64 { by omega }
 
@@ -117,14 +131,24 @@ namespace Region({ count: u64 }) {
 
     theorem in_rows(s: Region(count), p: Nat, low: p < count.toNat()): p < 64 * (rows(count)).toNat() { row_covers(count.toNat(), _, p, s.rows_is(), low) }
 
-    theorem words_is(s: Region(count)): (table_words(count)).toNat() = table_end(count.toNat()) {
+    theorem away_is(s: Region(count), r: u64, low: r.toNat() <= (rows(count)).toNat()): (away_at(count, r)).toNat() = table_end(count.toNat()) + r.toNat() {
         have some: 1 <= count.toNat() := s.some;
         have fits: (512 * count).toNat() = 512 * count.toNat() := s.fits;
-        have low: (rows(count)).toNat() <= count.toNat() := rows_low(_, _, some, s.rows_is());
+        have few: (rows(count)).toNat() <= count.toNat() := rows_low(_, _, some, s.rows_is());
         have eight: (8 * count).toNat() = 8 * count.toNat() := by omega;
         have row: (18 * rows(count)).toNat() = 18 * (rows(count)).toNat() := by omega;
-        trans(_, _, _, plus(_, 18 * rows(count), 512 * count, _, _, plus(8 * count, 136, 512 * count, _, 136, eight, Refl(), by omega), row, by omega), cong(λ(r: Nat) => 8 * count.toNat() + 136 + 18 * r, _, _, s.rows_is()))
+        have front: (8 * count + 136 + 18 * rows(count)).toNat() = 8 * count.toNat() + 136 + 18 * (rows(count)).toNat() := plus(_, 18 * rows(count), 512 * count, _, _, plus(8 * count, 136, 512 * count, _, 136, eight, Refl(), by omega), row, by omega);
+        trans(_, _, _, plus(_, r, 512 * count, _, _, front, Refl(), eq_subst_l(λ(n: Nat) => 8 * count.toNat() + 136 + 18 * (rows(count)).toNat() + r.toNat() <= n, fits, away_low(_, _, _, some, s.rows_is(), low))), cong(λ(q: Nat) => 8 * count.toNat() + 136 + 18 * q + r.toNat(), _, _, s.rows_is()))
     }
 
-    theorem words_in(s: Region(count)): (table_words(count)).toNat() <= 512 * count.toNat() { less_last(s.words_is(), end_in(count.toNat(), s.some)) }
+    theorem words_is(s: Region(count)): (table_words(count)).toNat() = table_size(count.toNat()) { trans(_, _, _, s.away_is(rows(count), le_refl(_)), cong(λ(r: Nat) => table_end(count.toNat()) + r, _, _, s.rows_is())) }
+
+    theorem words_in(s: Region(count)): (table_words(count)).toNat() <= 512 * count.toNat() { less_last(s.words_is(), size_in(count.toNat(), s.some)) }
+
+    theorem away_before(s: Region(count), r: u64, low: r < rows(count)): (away_at(count, r)).toNat() < table_size(count.toNat()) {
+        have less: r.toNat() < (count.toNat() + 63) / 64 := less_same(low, s.rows_is());
+        less_of_same(s.away_is(r, by omega), by omega)
+    }
+
+    theorem away_in(s: Region(count), r: u64, low: r < rows(count)): (away_at(count, r)).toNat() < 512 * count.toNat() { lt_of_lt_of_le(_, _, _, s.away_before(r, low), size_in(count.toNat(), s.some)) }
 }

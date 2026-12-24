@@ -68,7 +68,7 @@ namespace Pages({ count: u64 }) {
 
     // Two heaps with the same blocks in use have the same table, word for word.
     theorem same_table({ s, t: Pages(count) }, { first: Nat }, { live: Blocks() }, a: Right(count, s, first, live), b: Right(count, t, first, live), i: Nat, low: i < table_end(count.toNat())): nth(t.words, i) = nth(s.words, i) {
-        have inside: i < 512 * count.toNat() := lt_of_lt_of_le(_, _, _, low, end_in(count.toNat(), s.region.some));
+        have inside: i < 512 * count.toNat() := lt_of_lt_of_le(_, _, _, low, le_trans(_, _, _, end_before(count.toNat()), size_in(count.toNat(), s.region.some)));
         have words: at(t.words, i, t.in_words(inside)) = at(s.words, i, s.in_words(inside)) := BitVec::ext_bit_at(64, _, _, λ k small => trans(_, _, _, sym(_, _, bit_at_word(t.words, i, t.in_words(inside), k)), trans(_, _, _, same_bits(a, b, i, k, low, small), bit_at_word(s.words, i, s.in_words(inside), k))));
         trans(_, _, _, at_nth(t.words, i, t.in_words(inside)), trans(_, _, _, cong(λ(w: u64) => Some(w), _, _, words), sym(_, _, at_nth(s.words, i, s.in_words(inside)))))
     }

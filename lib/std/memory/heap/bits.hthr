@@ -25,6 +25,17 @@ fn find_from(count: u64, word: (i: u64) → i < count → u64, i: u64) → Pass<
 // The first bit that is set in `count` words, counted from bit 0 of the first word.
 fn first_set(count: u64, word: (i: u64) → i < count → u64) → Option<u64> { Loop::run(Loop::mk(words_left(count), λ i => find_from(count, word, i)), 0) }
 
+fn count_word(count: u64, word: (i: u64) → i < count → u64, i, n: u64) → u64 { if low: i < count { n + word(i, low).popcount() } else { n } }
+
+// How many bits are set in `count` words.
+fn count_set(count: u64, word: (i: u64) → i < count → u64) → u64 {
+    let mut n: u64 := 0;
+    for i in count {
+        n := count_word(count, word, i, n);
+    }
+    n
+}
+
 // Bit `k` of these words.
 fn bit_in(count: u64, word: (i: u64) → i < count → u64, k: Nat) → Type { ∃ i: u64, ∃ low: i < count, k / 64 = i.toNat() ∧ BitVec::bit_at(word(i, low), k % 64) = true }
 

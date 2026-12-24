@@ -1,0 +1,83 @@
+// Who puts pages side by side that lie apart.
+//
+// When the free pages of a heap are scattered, it can still give a block of many pages, if
+// somebody moves them. The heap says which pages, and where to. On Linux:
+//
+//     place(k)       mmap      a place for `k` pages side by side. Nothing is there yet
+//     out(p, b, i)   mremap    page `p` of the heap is now the `i`-th page of the place `b`
+//     back(b, i, p)  mremap    and now it is page `p` of the heap again
+//     done(b, k)     munmap    nobody needs the place `b` for `k` pages any more
+//
+// Places are counted in words from the beginning of the heap, and lie behind it.
+import std::word;
+import std::num;
+import std::memory::lists;
+
+class Mover<M> {
+    // How many pages may have a place at one time.
+    most: u64,
+    place: &mut M → u64 → u64,
+    out: &mut M → u64 → u64 → u64 → Unit,
+    back: &mut M → u64 → u64 → u64 → Unit,
+    done: &mut M → u64 → u64 → Unit,
+}
+
+// What there is outside of the heap.
+struct Places {
+    // Where it begins: how many words the heap has.
+    begin: Nat,
+    // How many pages the place that begins at word `x` has. 0: nobody has it.
+    held: Nat → Nat,
+    // What is there.
+    words: Nat → List<u64>,
+    // How many pages all of them have.
+    all: Nat
+}
+
+// Nothing but the place `b` is different.
+struct Besides(s, after: Places, b: Nat) {
+    begin: after.begin = s.begin,
+    held: ∀ x: Nat, ¬(x = b) → after.held(x) = s.held(x),
+    words: ∀ x: Nat, ¬(x = b) → after.words(x) = s.words(x)
+}
+
+// Not even its size. What it holds may be different.
+struct SameSize(s, after: Places, b: Nat) {
+    besides: Besides(s, after, b),
+    here: after.held(b) = s.held(b)
+}
+
+struct NewPlace(s, after: Places, b, k: Nat) {
+    besides: Besides(s, after, b),
+    behind: s.begin <= b,
+    was: s.held(b) = 0,
+    now: after.held(b) = k,
+    all: after.all = s.all + k
+}
+
+struct NoPlace(s, after: Places, b, k: Nat) {
+    besides: Besides(s, after, b),
+    now: after.held(b) = 0,
+    all: after.all + k = s.all
+}
+
+struct Wrote(s, after: Places, b: Nat, xs: List<u64>) {
+    size: SameSize(s, after, b),
+    now: take(after.words(b), len(xs)) = xs
+}
+
+// Assumed of Linux: as long as at most `most` pages have a place, there is another one, which
+// nobody has, and pages can be moved to it and back. Nothing changes but what was asked for.
+class Moves<M: Mover> {
+    seen: M → Places,
+    long: ∀ m: M, ∀ x: Nat, len((seen(m)).words(x)) = 512 * (seen(m)).held(x),
+    part: ∀ m: M, ∀ x: Nat, (seen(m)).held(x) <= (seen(m)).all,
+    same: ∀ m, after: M, (∀ x: Nat, (seen(after)).held(x) = (seen(m)).held(x)) → (seen(after)).all = (seen(m)).all,
+    placed: ∀ m: M, ∀ k: u64, 1 <= k.toNat() → (seen(m)).all + k.toNat() <= (M.most).toNat() → NewPlace(seen(m), seen((M.place(m, k)).snd), ((M.place(m, k)).fst).toNat(), k.toNat()),
+    went: ∀ m: M, ∀ p, b, i: u64, 512 * p.toNat() < (seen(m)).begin → i.toNat() < (seen(m)).held(b.toNat()) → SameSize(seen(m), seen(M.out(m, p, b, i)), b.toNat()),
+    came: ∀ m: M, ∀ b, i, p: u64, 512 * p.toNat() < (seen(m)).begin → i.toNat() < (seen(m)).held(b.toNat()) → SameSize(seen(m), seen(M.back(m, b, i, p)), b.toNat()),
+    left: ∀ m: M, ∀ b, k: u64, (seen(m)).held(b.toNat()) = k.toNat() → NoPlace(seen(m), seen(M.done(m, b, k)), b.toNat(), k.toNat()),
+    // The program writes to a place.
+    write: M → Nat → List<u64> → M,
+    wrote: ∀ m: M, ∀ b: Nat, ∀ xs: List<u64>, len(xs) <= 512 * (seen(m)).held(b) → Wrote(seen(m), seen(write(m, b, xs)), b, xs),
+}

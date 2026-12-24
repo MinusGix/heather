@@ -1,0 +1,370 @@
+// A Linux for the proof, which moves up to 16 pages.
+//
+// Every assumption in `Moves` holds here. So none contradicts another. It has 16 places for
+// 16 pages each, from word 65536 on. So a heap for it has at most 128 pages.
+import std::word;
+import std::num;
+import std::data::list::window;
+import std::memory::lists;
+import self::bits;
+import self::sums;
+import self::numbers;
+import self::contents;
+import self::mover;
+import self::state;
+
+fn place_of(i: Nat) → Nat {
+    match i {
+        Zero => 65536,
+        Succ(_) with (before) => before + 8192
+    }
+}
+
+theorem place_of_is(i: Nat): place_of(i) = 8192 * i + 65536 {
+    match i {
+        Zero => by omega,
+        Succ(i) with (ih) => {
+            have next: place_of(i) + 8192 = 8192 * Succ(i) + 65536 := by omega;
+            next
+        }
+    }
+}
+
+theorem same_place_of({ i, j: Nat }, same: place_of(i) = place_of(j)): i = j {
+    rw(place_of_is(i), place_of_is(j)) in same;
+    by omega
+}
+
+theorem behind_all(i: Nat): 65536 <= place_of(i) {
+    rw(place_of_is(i));
+    by omega
+}
+
+theorem place_is_word(i: Nat, low: i < 16): (as_word(place_of(i))).toNat() = place_of(i) {
+    have small: place_of(i) <= 196608 := {
+        rw(place_of_is(i));
+        by omega
+    };
+    as_word_up_to(place_of(i), 196608, small)
+}
+
+// Which place begins at word `x`, of the first `n`.
+fn place_at(x, n: Nat) → Option<Nat> {
+    match n {
+        Zero => None,
+        Succ(i) with (rest) => if same(x, place_of(i)) { Some(i) } else { rest }
+    }
+}
+
+theorem place_at_is(i: Nat): ∀ n: Nat, i < n → place_at(place_of(i), n) = Some(i) {
+    λ n => match n {
+        Zero => λ no => false_elim(nat_succ_not_le_zero(_, no)),
+        Succ(m) with (ih) => λ low => match eq_dec(i, m) {
+            Inl(is) => {
+                rw(is);
+                cong(λ(b: Bool) => if b { Some(m) } else { place_at(place_of(m), m) }, _, _, same_self(place_of(m)))
+            },
+            Inr(not) => trans(_, _, _, cong(λ(b: Bool) => if b { Some(m) } else { place_at(place_of(i), m) }, _, _, not_true(_, λ e => not(same_place_of(same_sound(_, _, e))))), ih(by omega))
+        }
+    }
+}
+
+theorem place_at_some(x, i: Nat): ∀ n: Nat, place_at(x, n) = Some(i) → x = place_of(i) ∧ i < n {
+    λ n => match n {
+        Zero => λ no => none_or_some(no),
+        Succ(m) with (ih) => match eq_dec(x, place_of(m)) {
+            Inl(is) => λ found => {
+                have here: place_at(x, Succ(m)) = Some(m) := cong(λ(b: Bool) => if b { Some(m) } else { place_at(x, m) }, _, _, trans(_, _, _, cong(λ(x: Nat) => same(x, place_of(m)), _, _, is), same_self(_)));
+                have one: m = i := Option::some_inj(_, _, trans(_, _, _, sym(_, _, here), found));
+                rw(-one);
+                ⟨is, by omega⟩
+            },
+            Inr(not) => λ found => {
+                have rest: place_at(x, Succ(m)) = place_at(x, m) := cong(λ(b: Bool) => if b { Some(m) } else { place_at(x, m) }, _, _, not_true(_, λ e => not(same_sound(_, _, e))));
+                have ⟨is, low⟩ := ih(trans(_, _, _, sym(_, _, rest), found));
+                ⟨is, by omega⟩
+            }
+        }
+    }
+}
+
+// The first place with nothing, of the first `n`.
+fn some_empty(held: Nat → Nat, n: Nat) → Option<Nat> {
+    match n {
+        Zero => None,
+        Succ(i) with (rest) => if same(held(i), 0) { Some(i) } else { rest }
+    }
+}
+
+theorem empty_or_full(held: Nat → Nat): ∀ n: Nat, (∃ i: Nat, some_empty(held, n) = Some(i) ∧ i < n ∧ held(i) = 0) ∨ n <= sum(n, held) {
+    λ n => match n {
+        Zero => Inr(le_refl(0)),
+        Succ(m) with (ih) => match eq_dec(held(m), 0) {
+            Inl(is) => Inl(⟨m, cong(λ(b: Bool) => if b { Some(m) } else { some_empty(held, m) }, _, _, trans(_, _, _, cong(λ(x: Nat) => same(x, 0), _, _, is), same_self(0))), by omega, is⟩),
+            Inr(not) => match ih {
+                Inl(some) => {
+                    have ⟨i, is, low, none⟩ := some;
+                    Inl(⟨i, trans(_, _, _, cong(λ(b: Bool) => if b { Some(m) } else { some_empty(held, m) }, _, _, not_true(_, λ e => not(same_sound(_, _, e)))), is), by omega, none⟩)
+                },
+                Inr(full) => {
+                    have all: Succ(m) <= held(m) + sum(m, held) := by omega;
+                    Inr(all)
+                }
+            }
+        }
+    }
+}
+
+theorem nothing_long: 0 = 512 * 0 { by omega }
+
+struct Shelf {
+    // How many pages each place has, and what is there.
+    held: Nat → Nat,
+    words: Nat → List<u64>,
+    long: ∀ i: Nat, len(words(i)) = 512 * held(i)
+}
+
+fn Shelf::empty → Shelf { Shelf::mk(λ _ => 0, λ _ => Nil, λ _ => nothing_long) }
+
+namespace Shelf {
+    fn held_at(m: Shelf, o: Option<Nat>) → Nat {
+        match o {
+            None => 0,
+            Some(i) => m.held(i)
+        }
+    }
+
+    fn words_at(m: Shelf, o: Option<Nat>) → List<u64> {
+        match o {
+            None => Nil,
+            Some(i) => m.words(i)
+        }
+    }
+
+    fn seen(m: Shelf) → Places { Places::mk(65536, λ x => m.held_at(place_at(x, 16)), λ x => m.words_at(place_at(x, 16)), sum(16, m.held)) }
+
+    // Place `i` has these words now.
+    fn put(m: Shelf, i, k: Nat, xs: List<u64>, long: len(xs) = 512 * k) → Shelf {
+        Shelf::mk(λ j => if same(j, i) { k } else { m.held(j) }, λ j => if same(j, i) { xs } else { m.words(j) }, λ j => {
+            have at: (∀ b: Bool, len(if b { xs } else { m.words(j) }) = 512 * (if b { k } else { m.held(j) })) := λ b => match b {
+                true => long,
+                false => m.long(j)
+            };
+            at(same(j, i))
+        })
+    }
+}
+
+// These words over the first of what was there. The length stays.
+fn over_first(old, xs: List<u64>) → List<u64> {
+    match (old, xs) {
+        (Nil, _) => Nil,
+        (Cons(w, old), Nil) => Cons(w, old),
+        (Cons(_, old), Cons(x, xs)) => Cons(x, over_first(old, xs))
+    }
+}
+
+theorem over_first_long(old: List<u64>): ∀ xs: List<u64>, len(over_first(old, xs)) = len(old) {
+    match old {
+        Nil => λ _ => Refl(),
+        Cons(_, _) with (ih) => λ xs => match xs {
+            Nil => Refl(),
+            Cons(_, xs) => cong(λ(n: Nat) => Succ(n), _, _, ih(xs))
+        }
+    }
+}
+
+theorem over_first_there(old: List<u64>): ∀ xs: List<u64>, len(xs) <= len(old) → take(over_first(old, xs), len(xs)) = xs {
+    match old {
+        Nil => λ xs => match xs {
+            Nil => λ _ => Refl(),
+            Cons(_, _) => λ no => false_elim(nat_succ_not_le_zero(_, no))
+        },
+        Cons(_, _) with (ih) => λ xs => match xs {
+            Nil => λ _ => Refl(),
+            Cons(x, xs) => λ room => cong(λ(xs: List<u64>) => Cons(x, xs), _, _, ih(xs, by omega))
+        }
+    }
+}
+
+namespace Shelf {
+    // The program asks for `k` pages, and gets a place that nobody has.
+    fn place_in(m: Shelf, k: u64, o: Option<Nat>) → Pair<u64, Shelf> {
+        match o {
+            None => (0, m),
+            Some(i) => (as_word(place_of(i)), m.put(i, k.toNat(), replicate(512 * k.toNat(), 0), len_replicate(_, _)))
+        }
+    }
+
+    fn place(self: &mut Shelf, k: u64) → u64 {
+        let (b, after) := place_in(self, k, some_empty(self.held, 16));
+        self := after;
+        b
+    }
+
+    fn done_at(m: Shelf, o: Option<Nat>) → Shelf {
+        match o {
+            None => m,
+            Some(i) => m.put(i, 0, Nil, nothing_long)
+        }
+    }
+
+    fn write_at(m: Shelf, o: Option<Nat>, xs: List<u64>) → Shelf {
+        match o {
+            None => m,
+            Some(i) => m.put(i, m.held(i), over_first(m.words(i), xs), trans(_, _, _, over_first_long(m.words(i), xs), m.long(i)))
+        }
+    }
+}
+
+// What a page holds when it comes is not said anywhere, so this Linux doesn't carry the words
+// from one place to another.
+instance Mover<Shelf> {
+    most := 16,
+    place := Shelf::place,
+    out := λ m _ _ _ => m,
+    back := λ m _ _ _ => m,
+    done := λ m b _ => m.done_at(place_at(b.toNat(), 16))
+}
+
+namespace Shelf {
+    theorem put_besides(m: Shelf, i, k: Nat, xs: List<u64>, long: len(xs) = 512 * k): Besides(m.seen, (m.put(i, k, xs, long)).seen, place_of(i)) {
+        let after := m.put(i, k, xs, long);
+        have other: (∀ x: Nat, ¬(x = place_of(i)) → ∀ j: Nat, place_at(x, 16) = Some(j) → same(j, i) = false) := λ x not j is => not_true(_, λ e => {
+            have ⟨here, _⟩ := place_at_some(x, j, 16, is);
+            not(trans(_, _, _, here, cong(place_of, _, _, same_sound(_, _, e))))
+        });
+        have held: (∀ x: Nat, ¬(x = place_of(i)) → ∀ o: Option<Nat>, place_at(x, 16) = o → after.held_at(o) = m.held_at(o)) := λ x not o => match o {
+            None => λ _ => Refl(),
+            Some(j) => λ is => cong(λ(b: Bool) => if b { k } else { m.held(j) }, _, _, other(x, not, j, is))
+        };
+        have words: (∀ x: Nat, ¬(x = place_of(i)) → ∀ o: Option<Nat>, place_at(x, 16) = o → after.words_at(o) = m.words_at(o)) := λ x not o => match o {
+            None => λ _ => Refl(),
+            Some(j) => λ is => cong(λ(b: Bool) => if b { xs } else { m.words(j) }, _, _, other(x, not, j, is))
+        };
+        Besides::mk(Refl(), λ x not => held(x, not, _, Refl()), λ x not => words(x, not, _, Refl()))
+    }
+
+    theorem put_held(m: Shelf, i, k: Nat, xs: List<u64>, long: len(xs) = 512 * k, low: i < 16): (m.put(i, k, xs, long)).seen.held(place_of(i)) = k { trans(_, _, _, cong((m.put(i, k, xs, long)).held_at, _, _, place_at_is(i, 16, low)), cong(λ(b: Bool) => if b { k } else { m.held(i) }, _, _, same_self(i))) }
+
+    theorem put_words(m: Shelf, i, k: Nat, xs: List<u64>, long: len(xs) = 512 * k, low: i < 16): (m.put(i, k, xs, long)).seen.words(place_of(i)) = xs { trans(_, _, _, cong((m.put(i, k, xs, long)).words_at, _, _, place_at_is(i, 16, low)), cong(λ(b: Bool) => if b { xs } else { m.words(i) }, _, _, same_self(i))) }
+
+    theorem put_all(m: Shelf, i, k: Nat, xs: List<u64>, long: len(xs) = 512 * k, low: i < 16): (m.put(i, k, xs, long)).seen.all + m.held(i) = m.seen.all + k { trans(_, _, _, sum_change(16, (m.put(i, k, xs, long)).held, m.held, i, low, λ j _ not => cong(λ(b: Bool) => if b { k } else { m.held(j) }, _, _, not_true(_, λ e => not(same_sound(_, _, e))))), cong(λ(b: Bool) => m.seen.all + (if b { k } else { m.held(i) }), _, _, same_self(i))) }
+
+    theorem held_here(m: Shelf, i: Nat, low: i < 16): m.seen.held(place_of(i)) = m.held(i) { cong(m.held_at, _, _, place_at_is(i, 16, low)) }
+}
+
+theorem nil_of_none(xs: List<u64>, room: len(xs) <= 512 * 0): xs = Nil {
+    match xs {
+        Nil => Refl(),
+        Cons(_, xs) => {
+            have some: Succ(len(xs)) <= 512 * 0 := room;
+            false_elim(by omega)
+        }
+    }
+}
+
+theorem enough_left({ all, k, n: Nat }, some: 1 <= k, room: all + k <= n, full: n <= all): Empty { by omega }
+
+theorem nothing_there({ h, x: Nat }, is: h = 0, all: x + h = 0): x = 0 { by omega }
+
+namespace Shelf {
+    fn Same(m: Shelf, b: Nat, after: Shelf) → Sort { SameSize(m.seen, after.seen, b) }
+
+    theorem unchanged(m: Shelf, b: Nat): m.Same(b, m) { SameSize::mk(Besides::mk(Refl(), λ _ _ => Refl(), λ _ _ => Refl()), Refl()) }
+
+    theorem placed(m: Shelf, k: u64, some: 1 <= k.toNat(), room: m.seen.all + k.toNat() <= 16): NewPlace(m.seen, ((Shelf::place(m, k)).snd).seen, ((Shelf::place(m, k)).fst).toNat(), k.toNat()) {
+        match empty_or_full(m.held, 16) {
+            Inl(place) => {
+                have ⟨i, is, low, none⟩ := place;
+                let xs := replicate(512 * k.toNat(), (0: u64));
+                let after := m.put(i, k.toNat(), xs, len_replicate(_, _));
+                have at := place_is_word(i, low);
+                have new: NewPlace(m.seen, after.seen, place_of(i), k.toNat()) := NewPlace {
+                    besides: m.put_besides(i, k.toNat(), xs, len_replicate(_, _)),
+                    behind: behind_all(i),
+                    was: trans(_, _, _, m.held_here(i, low), none),
+                    now: m.put_held(i, k.toNat(), xs, len_replicate(_, _), low),
+                    all: {
+                        have sums := m.put_all(i, k.toNat(), xs, len_replicate(_, _), low);
+                        rw(none) in sums;
+                        trans(_, _, _, sym(_, _, nothing_more(_)), sums)
+                    }
+                };
+                eq_subst_l(λ(o: Option<Nat>) => NewPlace(m.seen, ((m.place_in(k, o)).snd).seen, ((m.place_in(k, o)).fst).toNat(), k.toNat()), is, eq_subst_l(λ(b: Nat) => NewPlace(m.seen, after.seen, b, k.toNat()), at, new))
+            },
+            Inr(full) => false_elim(enough_left(some, room, full))
+        }
+    }
+
+    theorem no_place(m: Shelf, b, k: Nat, had: m.seen.held(b) = k, o: Option<Nat>, is: place_at(b, 16) = o): NoPlace(m.seen, (m.done_at(o)).seen, b, k) {
+        match o {
+            None => {
+                have none: k = 0 := trans(_, _, _, sym(_, _, had), cong(m.held_at, _, _, is));
+                rw(none);
+                NoPlace::mk((m.unchanged(b)).besides, trans(_, _, _, had, none), nothing_more(_))
+            },
+            Some(i) => {
+                have ⟨here, low⟩ := place_at_some(b, i, 16, is);
+                have held: m.held(i) = k := trans(_, _, _, sym(_, _, m.held_here(i, low)), trans(_, _, _, cong(m.seen.held, _, _, sym(_, _, here)), had));
+                rw(here);
+                NoPlace::mk(m.put_besides(i, 0, Nil, nothing_long), m.put_held(i, 0, Nil, nothing_long, low), {
+                    have sums := m.put_all(i, 0, Nil, nothing_long, low);
+                    rw(held) in sums;
+                    trans(_, _, _, sums, nothing_more(_))
+                })
+            }
+        }
+    }
+
+    theorem wrote(m: Shelf, b: Nat, xs: List<u64>, room: len(xs) <= 512 * m.seen.held(b), o: Option<Nat>, is: place_at(b, 16) = o): Wrote(m.seen, (m.write_at(o, xs)).seen, b, xs) {
+        match o {
+            None => {
+                have none: m.seen.held(b) = 0 := cong(m.held_at, _, _, is);
+                have empty: xs = Nil := {
+                    rw(none) in room;
+                    nil_of_none(xs, room)
+                };
+                rw(empty);
+                Wrote::mk(m.unchanged(b), take_zero(_))
+            },
+            Some(i) => {
+                have ⟨here, low⟩ := place_at_some(b, i, 16, is);
+                have long := trans(_, _, _, over_first_long(m.words(i), xs), m.long(i));
+                have held: m.seen.held(b) = m.held(i) := trans(_, _, _, cong(m.seen.held, _, _, here), m.held_here(i, low));
+                have fits: len(xs) <= len(m.words(i)) := {
+                    rw(m.long(i), -held);
+                    room
+                };
+                let ws := over_first(m.words(i), xs);
+                rw(here);
+                Wrote::mk(SameSize::mk(m.put_besides(i, m.held(i), ws, long), trans(_, _, _, m.put_held(i, m.held(i), ws, long, low), sym(_, _, m.held_here(i, low)))), trans(_, _, _, cong(λ(ws: List<u64>) => take(ws, len(xs)), _, _, m.put_words(i, m.held(i), ws, long, low)), over_first_there(m.words(i), xs, fits)))
+            }
+        }
+    }
+}
+
+instance Moves<Shelf> {
+    seen := Shelf::seen,
+    long := λ m x => {
+        have at: (∀ o: Option<Nat>, len(m.words_at(o)) = 512 * m.held_at(o)) := λ o => match o {
+            None => nothing_long,
+            Some(i) => m.long(i)
+        };
+        at(place_at(x, 16))
+    },
+    part := λ m x => {
+        have at: (∀ o: Option<Nat>, place_at(x, 16) = o → m.held_at(o) <= m.seen.all) := λ o => match o {
+            None => λ _ => by omega,
+            Some(i) => λ is => sum_part(16, m.held, i, (place_at_some(x, i, 16, is)).right)
+        };
+        at(_, Refl())
+    },
+    same := λ m after held => sum_same(16, _, _, λ i low => trans(_, _, _, sym(_, _, after.held_here(i, low)), trans(_, _, _, held(place_of(i)), m.held_here(i, low)))),
+    placed := λ m k some room => m.placed(k, some, room),
+    went := λ m _ b _ _ _ => m.unchanged(b.toNat()),
+    came := λ m b _ _ _ _ => m.unchanged(b.toNat()),
+    left := λ m b k had => m.no_place(b.toNat(), k.toNat(), had, _, Refl()),
+    write := λ m b xs => m.write_at(place_at(b, 16), xs),
+    wrote := λ m b xs room => m.wrote(b, xs, room, _, Refl())
+}

@@ -1,4 +1,5 @@
-// A heap: it hands out blocks of a piece of memory, and takes them back.
+// The pages of a heap: blocks of at most a page, from a piece of memory, and back again.
+// Larger ones are in `room.hthr`.
 //
 //     let mut h := Pages::new(words, room, region);   // 3 pages of 512 words
 //     h.take(3)            // Some(512): words 512, 513 and 514 are yours
@@ -6,7 +7,7 @@
 //     h.take(4)            // Some(1024): another size, so another page
 //     h.give(515, 3);      // with the size that it was asked for
 //     h.take(3)            // Some(515)
-//     h.take(513)          // None: a block has at most a page
+//     h.take(513)          // None: that is more than a page
 //
 // It means a map from the beginnings of the blocks in use to their sizes, `live`, and
 // `Right(count, h, first, live)` says that the heap agrees with it. `new_right`, `take_right`

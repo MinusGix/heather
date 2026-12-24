@@ -1,0 +1,142 @@
+// How much memory is enough for a list of requests, when some are for more than a page. Then a
+// request counts as so many of a page.
+import std::word;
+import std::num;
+import std::memory::lists;
+import self::bits;
+import self::sums;
+import self::sizes;
+import self::table;
+import self::blocks;
+import self::numbers;
+import self::right;
+import self::contract;
+import self::needs;
+import self::runs;
+import self::steps;
+import self::whole;
+
+fn in_pages(log: List<Ask>) → List<Ask> {
+    match log {
+        Nil => Nil,
+        Cons(a, _) with (rest) => match a {
+            took(n) => append(took_pages(n), rest),
+            gave(n) => append(gave_pages(n), rest)
+        }
+    }
+}
+
+// 700 words need two pages. Two blocks of 700 words at one time need four, and one after the
+// other two.
+theorem two_blocks: new_pages(λ _ => 0, in_pages([Ask::took(700), Ask::took(700)])) = 4 ∧ new_pages(λ _ => 0, in_pages([Ask::took(700), Ask::gave(700), Ask::took(700)])) = 2 { ⟨Refl(), Refl()⟩ }
+
+theorem in_pages_both(log, more: List<Ask>): in_pages(append(more, log)) = append(in_pages(more), in_pages(log)) {
+    match more {
+        Nil => Refl(),
+        Cons(a, more) with (ih) => match a {
+            took(n) => trans(_, _, _, cong(append(took_pages(n)), _, _, ih), sym(_, _, append_assoc(_, _, _))),
+            gave(n) => trans(_, _, _, cong(append(gave_pages(n)), _, _, ih), sym(_, _, append_assoc(_, _, _)))
+        }
+    }
+}
+
+// Is there a request for more than a page?
+fn large(log: List<Ask>) → Bool {
+    match log {
+        Nil => false,
+        Cons(a, _) with (before) => match a {
+            took(n) => ! leb(n, 512) || before,
+            gave(_) => before
+        }
+    }
+}
+
+theorem or_on(b: Bool): (b || true) = true {
+    match b {
+        true => Refl(),
+        false => Refl()
+    }
+}
+
+theorem large_longer(log, more: List<Ask>, is: large(log) = true): large(append(more, log)) = true {
+    match more {
+        Nil => is,
+        Cons(a, more) with (ih) => match a {
+            took(n) => trans(_, _, _, cong(λ(b: Bool) => ! leb(n, 512) || b, _, _, ih), or_on(_)),
+            gave(_) => ih
+        }
+    }
+}
+
+theorem large_first(n: Nat, log: List<Ask>, more: 512 < n): large(Cons(Ask::took(n), log)) = true { cong(λ(b: Bool) => ! b || large(log), _, _, leb_false(n, 512, more)) }
+
+// # `k` pages at once
+fn with_more(k: Nat, log: List<Ask>) → List<Ask> { append(times(k, Ask::took(512)), log) }
+
+theorem and_one({ x, y, k: Nat }, before: x = y + k): x + 1 = y + Succ(k) { by omega }
+
+theorem as_before(n: Nat): n = n + 0 { by omega }
+
+theorem took_more(log: List<Ask>): ∀ k: Nat, took_of(with_more(k, log), 16) = took_of(log, 16) + k ∧ gave_of(with_more(k, log), 16) = gave_of(log, 16) {
+    λ k => match k {
+        Zero => ⟨as_before(_), Refl()⟩,
+        Succ(k) with (ih) => ⟨and_one(ih.left), ih.right⟩
+    }
+}
+
+theorem most_so({ t, g, t2, g2, k, m: Nat }, took: t2 = t + k, gave: g2 = g, most: t2 + 1 - g2 <= m): t + Succ(k) - g <= m { by omega }
+
+theorem most_with(log: List<Ask>, k: Nat): took_of(log, 16) + Succ(k) - gave_of(log, 16) <= most(with_more(Succ(k), log), 16) {
+    have ⟨took, gave⟩ := took_more(log, k);
+    have last: took_of(with_more(k, log), 16) + 1 - gave_of(with_more(k, log), 16) <= most(with_more(Succ(k), log), 16) := {
+        rw(most_same(with_more(k, log), Refl()));
+        le_max_r(_, _)
+    };
+    most_so(took, gave, last)
+}
+
+theorem most_longer(c: Nat, log, more: List<Ask>): most(log, c) <= most(append(more, log), c) {
+    match more {
+        Nil => le_refl(_),
+        Cons(a, more) with (ih) => le_trans(_, _, _, ih, most_more(a, append(more, log), c))
+    }
+}
+
+// A page has room for one block of a page.
+theorem page_each(n: Nat): pages_for(16, n) = n ∧ mul(per_page(16), n) = n {
+    have one: (n + 0) / 1 = n := by omega;
+    ⟨one, mul_left_one(n)⟩
+}
+
+theorem pages_enough({ p, p0, f0, g, t, z, k, m, q: Nat }, blocks: p + f0 + g = p0 + z + t, none: z = 0, most: t + k - g <= m, needs: q = m - f0): p + k <= p0 + q { by omega }
+
+theorem too_many({ r, r0, s, s0, s1, a, m, k, u, v: Nat }, all: r + s = r0 + s0, change: s + v = s1 + u, up: v = u + k, least: s1 <= a, parts: a = s0 + m, few: r < k): r0 < m { by omega }
+
+theorem plus_none_of({ p, i: Nat }, none: i = 0): p + i = p { by omega }
+
+namespace Tally({ count, first: Nat }, { start: Blocks() }, { log: List<Ask> }, { live: Blocks() }) {
+    // If fewer than `k` pages are free, there were fewer at the start than the list needs with
+    // `k` more.
+    theorem refused_pages(t: Tally(count, first, start, log, live), l: Lie(count, first, live), k: Nat, few: free_pages(count, first, live) < Succ(k)): free_pages(count, first, start) < new_pages(free_of(count, start), with_more(Succ(k), log)) {
+        let P := pages_of(count, live);
+        let i := λ(c: Nat) => if same(c, 16) { Succ(k) } else { 0 };
+        let more := λ(c: Nat) => P(c) + i(c);
+        let extra := λ(c: Nat) => pages_for(c, most(with_more(Succ(k), log), c) - free_of(count, start, c));
+        have least: sum(17, more) <= sum(17, λ c => pages_of(count, start, c) + extra(c)) := sum_least(17, _, _, λ c h => match eq_dec(c, 16) {
+            Inl(is) => {
+                rw(is);
+                have blocks: pages_of(count, live, 16) + free_of(count, start, 16) + gave_of(log, 16) = pages_of(count, start, 16) + free_of(count, live, 16) + took_of(log, 16) := {
+                    have all := t.blocks(16);
+                    rw((page_each(pages_of(count, live, 16))).right, (page_each(pages_of(count, start, 16))).right) in all;
+                    all
+                };
+                pages_enough(blocks, nothing_open(no_open(count, first, live, l)), most_with(log, k), (page_each(_)).left)
+            },
+            Inr(not) => {
+                have none: more(c) = P(c) := plus_none_of(cong(λ(b: Bool) => if b { Succ(k) } else { 0 }, _, _, not_true(_, λ e => not(same_sound(c, 16, e)))));
+                still_most(none, t.most(c, h), more_pages(c, h, less_left(most_longer(c, log, times(Succ(k), Ask::took(512))))))
+            }
+        });
+        too_many(t.all, sum_change(17, P, more, 16, by omega, λ c _ not => sym(_, _, plus_none_of(cong(λ(b: Bool) => if b { Succ(k) } else { 0 }, _, _, not_true(_, λ e => not(same_sound(c, 16, e))))))), Refl(), least, sum_both(17, pages_of(count, start), extra), few)
+    }
+}
