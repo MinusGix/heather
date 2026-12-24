@@ -640,10 +640,56 @@ namespace Places {
 
         fn check_code(G: Nat → Signature, g: Signature, own: Nat, c: Code) → Found { keeps_promise(g, own, flow(G, g.count + own, firm_of(g), way_in(g), c)(opened(g.count, own, g.start))) }
 
-        // The two that are built in. `fresh` counts on nothing. `swap` wants trees with no places in them.
+        // ## The two that are built in
+        // `fresh` counts on nothing. `swap` may have any signature that passes `swap_fits`. This one is for
+        // trees with no places in them.
         fn fresh_sig() → Signature { Signature::mk(1, Nil, Nil, Known::mk(Native::Table::empty(), Nil), begins(1, Nil, Nil), true) }
 
-        fn swap_sig() → Signature { Signature::mk(2, Nil, Nil, begins(2, Nil, Nil), begins(2, Nil, Nil), false) }
+        // Afterwards each of the two holds what one of them held before.
+        fn from_both(p: Known, j: Nat) → Known {
+            match row_at(p.rows, j) {
+                gone(_) => p,
+                here(use_, mine, a, near, _) => Known::mk(Native::Table::put(p.rows, j, Row::here(use_, mine, a, near, [Source::name(Name::root(0)), Source::name(Name::root(1))])), p.now)
+            }
+        }
+
+        fn after_swap(p: Known) → Known { from_both(from_both(p, 0), 1) }
+
+        fn swap_sig() → Signature { Signature::mk(2, Nil, Nil, begins(2, Nil, Nil), after_swap(begins(2, Nil, Nil)), false) }
+
+        // What is stored in the first two owners lies in the others. If it were in one of the two, it would
+        // be on the wrong side after `swap`.
+        fn all_elsewhere(k: Nat, p: Known) → Bool {
+            every(names_in(k, p), |i| {
+                let f = what(k, p);
+                let x = name(k, i);
+                Bool::or(Bool::not(f.use_(x)), Bool::and(is_apart(f.know(x, Name::root(0))), is_apart(f.know(x, Name::root(1)))))
+            })
+        }
+
+        // What `x` holds at the end, and its turn, were those of the other one.
+        fn crossed_from(g: Signature, x: Name) → Bool {
+            match row_named(g.count, g.finish, x) {
+                gone(_) => true,
+                here(_, _, _, _, from) => {
+                    let was = row_named(g.count, g.start, crossed_name(x));
+                    Bool::and(there(was), all_from(from, from_of(was)))
+                }
+            }
+        }
+
+        fn crossed_turn(g: Signature) → Bool {
+            let k = g.count;
+            let n = names_in(k, g.finish);
+            every(n, |i| {
+                let x = name(k, i);
+                let was = row_named(k, g.start, crossed_name(x));
+                let mine = is_mine(row_named(k, g.finish, x));
+                Bool::and(le_bit(mine, is_mine(was)), Bool::and(every(n, |j| Bool::or(same(i, j), le_bit(is_from(k, g.start, crossed_name(x), crossed_name(name(k, j))), is_from(k, g.finish, x, name(k, j))))), Bool::or(Bool::not(mine), keeps_kind(kind_in(was), kind_in(row_named(k, g.finish, x))))))
+            })
+        }
+
+        fn swap_fits(g: Signature) → Bool { Bool::and(Bool::and(Bool::not(g.empty), leb(2, g.count)), Bool::and(Bool::and(Bool::not(firm_of(g)(0)), Bool::not(firm_of(g)(1))), Bool::and(all_elsewhere(g.count, g.start), Bool::and(tells(g.count, names_in(g.count, g.finish), what(g.count, g.finish), crossed_facts(what(g.count, g.start)), crossed_from(g)), crossed_turn(g))))) }
 
         // # Is it in order?
         // What a signature says is written by a person or a program. So it is checked once that the
@@ -687,12 +733,12 @@ namespace Places {
             body: Body
         }
 
-        // The two that are built in have the signatures above, whatever is written there.
+        // `fresh` has the signature above, whatever is written there.
         fn sig_of(p: Program) → Signature {
             match p.body {
                 code(_, _) => p.sig,
                 fresh(_) => fresh_sig(),
-                swap => swap_sig()
+                swap => p.sig
             }
         }
 
@@ -713,7 +759,8 @@ namespace Places {
         fn passes_check(P: Nat → Program, p: Program) → Bool {
             match p.body {
                 code(own, c) => Bool::and(Bool::and(in_order(p.sig.count, p.sig.start), in_order(p.sig.count, p.sig.finish)), is_ok(check_code(sigs(P), p.sig, own, c))),
-                _ => true
+                fresh(_) => true,
+                swap => Bool::and(Bool::and(in_order(p.sig.count, p.sig.start), in_order(p.sig.count, p.sig.finish)), swap_fits(p.sig))
             }
         }
     }

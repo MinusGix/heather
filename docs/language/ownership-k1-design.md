@@ -256,6 +256,20 @@ for x in out { *x := 0; }
 **The check** has an entry for each owner: the places that are stored somewhere in it. When `x` goes into `out`, that entry gets everything that is known of `x`. `push` moves the blocks of `out`, and the stored places lie in `xs`, which is apart. So they stay good.
 *Checked:* `collects`, where `out` is a list of nodes that is built in the loop. Two elements of such a list can be used at once if their numbers differ (`two_from_list`).
 
+**Two such things can also be swapped:**
+
+```heather
+let mut a := &mut xs[0];
+let mut b := &mut xs[1];
+let z := a;
+swap(&mut a, &mut b);
+*a := 5;  *b := 5;                    // fine
+*z := 5;                              // refused after *b := 5: `z` may be what `b` holds now
+```
+
+Afterwards the check no longer knows which of the two holds which place, only that each came from one of them. That is what the signature of `swap` says, as in Rust, where both have the same type `T`. `swap` has a proof for *every* signature in which the stored places lie outside of `a` and `b`. A place inside of them would be on the wrong side afterwards.
+*Checked:* `swaps_slots`, `swaps_readers` for `&`, `written_between` and `taken_before` refused. *Signatures that are refused:* `swap_into_itself`, `swap_says_same`.
+
 ### A row of a table
 
 ```heather
@@ -869,7 +883,6 @@ The limit is the sum of all that. It took 1,360 lines, more than I expected, bec
 - *Types.* A run on values that makes no sense, like reading a number where a reference is, has no meaning, so the theorem says nothing about it. One such condition was missing in the check and is there now: what a lent thing points to has to be lent too (`along_right`, and `list_not_lent` is refused). In
   Rust this is a lifetime bound. One won't have to write anything: what a lent thing points to goes along by itself. `it.next()` lends the list too.
 - *That nothing is refused needlessly* isn't proved. The rules and the table are compared on 29 examples, and earlier on about 1,000 random programs, without a difference.
-- *`swap` of trees that hold references* is refused. The rule "what is stored in it points elsewhere and goes along unchanged" is missing.
 - *The run on the machine exists,* but I didn't prove that it is the only one. The machine does one thing at each step, except for which free block it takes.
 - Memory is blocks of words, not bytes.
 

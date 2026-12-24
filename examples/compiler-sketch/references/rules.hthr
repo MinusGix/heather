@@ -1602,6 +1602,27 @@ namespace Places {
 
     fn Swaps() → State → State → Sort { |s, u| Pair<Pair<There(s.tree, [0]), There(s.tree, [1])>, u == State::mk(s.regs, |c| s.tree(crossed(c)))> }
 
+    fn other(j: Nat) → Nat {
+        match j {
+            Zero => 1,
+            Succ(i) => match i {
+                Zero => 0,
+                Succ(_) => j
+            }
+        }
+    }
+
+    fn crossed_name(x: Name) → Name {
+        match x {
+            reg(_) => x,
+            root(j) => Name::root(other(j))
+        }
+    }
+
+    // What was stored in the owner 0 is stored in 1 now, and the other way round. The owners' own places
+    // stay where they are.
+    fn crossed_facts(f: Facts) → Facts { Facts::mk(|x| f.use_(crossed_name(x)), |x, y| f.know(crossed_name(x), y), |i, j| f.split(other(i), other(j)), |x, z| f.not_from(crossed_name(x), z)) }
+
     // On the machine: find a block that isn't in use, fill it with 0, and store its address.
     fn cleared(m: Memory, b: Nat) → Adr → Word { |a| on_side(same(a.block, b), Word::num(0), m.at(a)) }
 

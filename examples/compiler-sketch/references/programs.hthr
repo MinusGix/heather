@@ -779,6 +779,72 @@ namespace Places {
         // Something that may move all of `shop`.
         theorem not_the_whole(): tries_shop(append(five_spots(), append([spot_in(12, 0)], five_fills()))) == Answer::no(Why::ended(6)) { Refl() }
 
+        // # `swap` of things that hold references
+        // fn swap<T>(a, b: &mut T), where `T` holds references of the kind `a`. They lead into the owner 2.
+        fn kind_at(j: Nat, a: Kind, p: Known) → Known {
+            match row_at(p.rows, j) {
+                gone(_) => p,
+                here(use_, mine, _, near, from) => Known::mk(Native::Table::put(p.rows, j, Row::here(use_, mine, a, near, from)), p.now)
+            }
+        }
+
+        fn both_lie(j: Nat, a: Kind) → Known { kind_at(1, a, kind_at(0, a, begins(3, [(0, may_lie_in(j)), (1, may_lie_in(j))], Nil))) }
+
+        // Two `&` may be the same place. So the caller needn't know that they are apart.
+        fn maybe_shared(p: Known, j: Nat) → Known {
+            let twice = |i: Nat| Near::mk(i, Says::mk(Know::apart, Know::apart, same(i, j), false, true));
+            match row_at(p.rows, j) {
+                gone(_) => p,
+                here(use_, mine, a, near, from) => Known::mk(Native::Table::put(p.rows, j, Row::here(use_, mine, a, [Near::mk(2, about(near, 2)), twice(1), twice(0)], from)), p.now)
+            }
+        }
+
+        fn swap_with(start: Known, way: Way) → Program { Program::mk(Signature::mk(3, [false, false, true], [Way::write, Way::write, way], start, after_swap(start), false), Body::swap) }
+
+        fn swap_muts() → Program { swap_with(both_lie(2, Kind::writes), Way::along) }
+
+        fn swap_refs() → Program { swap_with(maybe_shared(maybe_shared(both_lie(2, Kind::reads), 0), 1), Way::read) }
+
+        fn swapping() → List<Program> { append(library(), [swap_muts(), swap_refs()]) }
+
+        theorem swaps_pass(): (passes_check(table_of(swapping()), swap_muts()), passes_check(table_of(swapping()), swap_refs())) == (true, true) { Refl() }
+
+        // What is stored in the first tree may lie in the second one.
+        theorem swap_into_itself(): passes_check(table_of(swapping()), swap_with(both_lie(1, Kind::writes), Way::along)) == false { Refl() }
+
+        // It says that each still holds what it held.
+        theorem swap_says_same(): passes_check(table_of(swapping()), Program::mk(Signature::mk(3, [false, false, true], [Way::write, Way::write, Way::along], both_lie(2, Kind::writes), both_lie(2, Kind::writes), false), Body::swap)) == false { Refl() }
+
+        // It says that it moves nothing.
+        theorem swap_not_steady(): passes_check(table_of(swapping()), Program::mk(Signature::mk(3, [true, true, true], [Way::write, Way::write, Way::along], both_lie(2, Kind::writes), after_swap(both_lie(2, Kind::writes)), false), Body::swap)) == false { Refl() }
+
+        // let mut a = &mut xs[0]; let mut b = &mut xs[1];        `a` and `b` are the owners 0 and 1.
+        fn two_slots() → List<Code> { [let_(12, 5), let_(10, 0), let_(11, 1), lend(0, 0), lend(1, 1), lend(4, 2), step(5, 4, 10), step_far(6, 4, 11, regs([5])), store_ref(0, 5), store_ref(1, 6)] }
+
+        fn swap_slots(i: Nat) → List<Code> { [along_(2, 2), call(i, [0, 1, 2], Nil, Nil)] }
+
+        fn slots(c: List<Code>) → Answer { check(swapping(), 3, plain(3, 1), one_after(append(two_slots(), c))) }
+
+        // swap(&mut a, &mut b); *a = 5; *b = 5; *a = 5;
+        theorem swaps_slots(): slots(append(swap_slots(6), [load_ref(7, 0), load_ref(8, 1), store(7, 12), store(8, 12), store(7, 12)])) == Answer::fine { Refl() }
+
+        // let z = a; swap(&mut a, &mut b); *z = 5; *b = 5;        `z` is the place that is in `b` now.
+        theorem taken_before(): slots(append([load_ref(9, 0)], append(swap_slots(6), [store(9, 12), load_ref(8, 1), store(8, 12), store(9, 12)]))) == Answer::no(Why::ended(9)) { Refl() }
+
+        // swap(&mut a, &mut b); xs[0] = 5; *a = 5;
+        theorem written_between(): slots(append(swap_slots(6), [lend(4, 2), step(4, 4, 10), store(4, 12), load_ref(7, 0), store(7, 12)])) == Answer::no(Why::ended(7)) { Refl() }
+
+        // The same with `&`, into one list: let a = &xs[0]; let b = &xs[0]; swap(&mut a, &mut b); *a; xs[0]; *b;
+        fn two_readers(i: Nat) → List<Code> { [let_(12, 5), let_(10, 0), lend(0, 0), lend(1, 1), look(4, 2), step(5, 4, 10), step(6, 4, 10), store_ref(0, 5), store_ref(1, 6), look(2, 2), call(i, [0, 1, 2], Nil, Nil), load_ref(7, 0), load(13, 7), step(9, 4, 10), load(13, 9), load_ref(8, 1), load(13, 8)] }
+
+        theorem swaps_readers(): slots(two_readers(7)) == Answer::fine { Refl() }
+
+        // The `swap` for `&mut` would forget that they are only for reading.
+        theorem readers_as_muts(): slots(two_readers(6)) == Answer::no(Why::constant(reg(2))) { Refl() }
+
+        // The `swap` for trees with nothing in them.
+        theorem plain_swap_of_refs(): slots([along_(2, 2), swap_(0, 1)]) == Answer::no(Why::escapes(Call::mk(1, [0, 1], Nil, Nil, Nil))) { Refl() }
+
         // # A method on `&mut self`, and the fields that it leaves alone
         // A struct goes in as its fields, each an owner. The method is written for all of them, and a call
         // lends those that its code touches. Nobody writes that down: `touched` reads it off the code.
