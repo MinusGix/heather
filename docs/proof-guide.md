@@ -255,7 +255,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   this form, as in `entry(k: ℕ, inside: ∥k < n∥)`. Then `entry(k, p)` and `entry(k, q)` are one term, for a
   statement and for every tactic, and `rw` with `i = j` takes the proof along. A proof `h: k < n` can be given as it
   is. `omega` and `ground` read `∥k < n∥` and prove it, and it does where `k < n` is wanted, since that can be tested.
-  Goals show such a proof as `_`. Take it in bars in a theorem about `entry(k, h)` too: then `_` finds it at each use.
+  `h.left` works on `h: ∥P ∧ Q∥` as well, and is a proof of `∥P∥`. Goals show such a proof as `_`. Take it in bars
+  in a theorem about `entry(k, h)` too: then `_` finds it at each use.
 - `theorem f(n, d: Nat, pos: 0 < d := by omega)` runs `omega` at each call that leaves
   `pos` out, if nothing in scope proves it.
 - `class Order<A: Setoid> { … }` is a class that needs another one. `<K: Order>`
