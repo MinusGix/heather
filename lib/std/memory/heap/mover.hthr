@@ -92,7 +92,7 @@ class Moves<M: Mover> {
     placed: ∀ m: M, ∀ k: u64, 1 <= k.toNat() → (seen(m)).all + k.toNat() <= (M.most).toNat() → NewPlace(seen(m), seen((M.place(m, k)).snd), ((M.place(m, k)).fst).toNat(), k.toNat()),
     went: ∀ m: M, ∀ words: List<u64>, ∀ p, b, i: u64, 512 * p.toNat() < (seen(m)).begin → i.toNat() < (seen(m)).held(b.toNat()) → SameSize(seen(m), seen((M.out(m, words, p, b, i)).fst), b.toNat()) ∧ OnlyPages(words, (M.out(m, words, p, b, i)).snd, p.toNat(), 1),
     came: ∀ m: M, ∀ words: List<u64>, ∀ b, i, p: u64, 512 * p.toNat() < (seen(m)).begin → i.toNat() < (seen(m)).held(b.toNat()) → SameSize(seen(m), seen((M.back(m, words, b, i, p)).fst), b.toNat()) ∧ OnlyPages(words, (M.back(m, words, b, i, p)).snd, p.toNat(), 1),
-    left: ∀ m: M, ∀ b, k: u64, (seen(m)).held(b.toNat()) = k.toNat() → NoPlace(seen(m), seen(M.done(m, b, k)), b.toNat(), k.toNat()),
+    left: ∀ m: M, ∀ b, k: u64, 1 <= k.toNat() → (seen(m)).held(b.toNat()) = k.toNat() → NoPlace(seen(m), seen(M.done(m, b, k)), b.toNat(), k.toNat()),
     // The program writes to a place.
     write: M → Nat → List<u64> → M,
     wrote: ∀ m: M, ∀ b: Nat, ∀ xs: List<u64>, len(xs) <= 512 * (seen(m)).held(b) → Wrote(seen(m), seen(write(m, b, xs)), b, xs),

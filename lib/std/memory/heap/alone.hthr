@@ -45,7 +45,7 @@ instance({ count: u64 }) Moves<Alone(count)> {
     placed := λ _ _ some room => false_elim(none_asked(some, room)),
     went := λ _ _ _ _ i _ no => false_elim(none_held(i.toNat(), no)),
     came := λ _ _ _ i _ _ no => false_elim(none_held(i.toNat(), no)),
-    left := λ _ b k none => {
+    left := λ _ b k _ none => {
         rw(-none);
         NoPlace::mk((Alone::unchanged(count, b.toNat())).besides, Refl(), Refl())
     },

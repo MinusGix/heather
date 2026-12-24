@@ -524,7 +524,7 @@ namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, fa
         have size: w_k.toNat() = k := size_of_pages(n, f.large);
         have all: k <= how_many_away(room.pages) := le_of_both(M.part(room.mover, B), f.held, w.total);
         have came: Came(count, room, empty, live, mine, B, k) := eq_subst_r(λ(k: Nat) => Came(count, room, empty, live, mine, B, k), size, Room::bring_back_right(room, w.tidy, b, w_k, eq_subst_l(λ(k: Nat) => k <= how_many_away(room.pages), size, all), w.begin, trans(_, _, _, f.held, sym(_, _, size))));
-        have left: NoPlace(elsewhere(empty), elsewhere(after), B, k) := eq_subst_r(NoPlace(elsewhere(empty), elsewhere(after), B), size, M.left(empty.mover, b, w_k, trans(_, _, _, came.outside.here, trans(_, _, _, f.held, sym(_, _, size)))));
+        have left: NoPlace(elsewhere(empty), elsewhere(after), B, k) := eq_subst_r(NoPlace(elsewhere(empty), elsewhere(after), B), size, M.left(empty.mover, b, w_k, eq_subst_l(λ(k: Nat) => 1 <= k, size, whole_some(n.toNat(), f.large)), trans(_, _, _, came.outside.here, trans(_, _, _, f.held, sym(_, _, size)))));
         have begin: (elsewhere(after)).begin = (elsewhere(room)).begin := trans(_, _, _, left.besides.begin, came.outside.besides.begin);
         have held: (∀ x: Nat, ¬(x = B) → (elsewhere(after)).held(x) = (elsewhere(room)).held(x)) := λ x not => trans(_, _, _, left.besides.held(x, not), came.outside.besides.held(x, not));
         have sizes: (∀ x: Nat, (elsewhere(empty)).held(x) = (elsewhere(room)).held(x)) := λ x => match eq_dec(x, B) {
