@@ -1,6 +1,6 @@
 # From `Vec` to memory
 
-Status: **2026-12-24: the block and the step are built, and [three pieces of the proof](#the-proof-in-pieces) are done.** The statement itself isn't proved. Minus prefers this way: `Vec` is a type of the library, made of an owned block, and the compiler knows only blocks. [What is built](#what-is-built-and-the-statement) has the statement that is to be proved, for a look before the proof. What the page says about the source is checked in two sketches, [`blocks.hthr`](../../examples/compiler-sketch/blocks.hthr) and [`blocks_in_heap.hthr`](../../examples/compiler-sketch/blocks_in_heap.hthr).
+Status: **2026-12-24: the block and the step are built, and [most pieces of the proof](#the-proof-in-pieces) are done.** The statement itself isn't proved. Minus prefers this way: `Vec` is a type of the library, made of an owned block, and the compiler knows only blocks. [What is built](#what-is-built-and-the-statement) has the statement that is to be proved, for a look before the proof. What the page says about the source is checked in two sketches, [`blocks.hthr`](../../examples/compiler-sketch/blocks.hthr) and [`blocks_in_heap.hthr`](../../examples/compiler-sketch/blocks_in_heap.hthr).
 
 ## In short
 
@@ -96,7 +96,7 @@ What the step needs from a heap is then the same for all three: the types of its
 | | |
 | --- | --- |
 | [`owning/op.hthr`](../../lib/native/owning/op.hthr) | the five operations of the compiler's language |
-| [`owning/memory.hthr`](../../lib/native/owning/memory.hthr) | the step, 582 lines. It gives new code, or says why not |
+| [`owning/memory.hthr`](../../lib/native/owning/memory.hthr) | the step, 583 lines. It gives new code, or says why not |
 | [`owning/memory_says.hthr`](../../lib/native/owning/memory_says.hthr) | **the statement: `Step_right` and `Prints_a_beginning`.** Not proved |
 | [`owning/heap_in_code.hthr`](../../lib/native/owning/heap_in_code.hthr) | *proved:* every memory that keeps the class `Remembers` does what the statement asks of a heap, once its four routines are compiled |
 | [`owning/fixed_code.hthr`](../../lib/native/owning/fixed_code.hthr) | *proved:* these four for a room of a size that never changes, blocks of several pages included |
@@ -176,8 +176,10 @@ So three of the conditions couldn't be met by any program. `blocks_met.hthr` can
 | **done** | [`one_block.hthr`](../../lib/native/owning/proofs/one_block.hthr) | For take, write, read, size and give: what happens to this block, and that every other block of ours still has its name, its place and its words. What isn't ours is as it was |
 | **done** | [`raw_runs.hthr`](../../lib/native/owning/proofs/raw_runs.hthr) | The step writes code without types. If that leaves to a label with some values, so does the code with types that `typed` finds |
 | **done** | [`ends.hthr`](../../lib/native/owning/proofs/ends.hthr) | Rules for a jump, an operation, a branch, a sequence, a loop and a call. Nothing in them knows of blocks |
-| next | in step | Which number of the new code has which value of the old one, and that each of the five keeps this |
-| | control | The step at each kind of code, with the rules above |
+| **done** | [`in_step.hthr`](../../lib/native/owning/proofs/in_step.hthr), [`five_in_step.hthr`](../../lib/native/owning/proofs/five_in_step.hthr) | Which number of the new code has which value of the old one (`In_step`). Every operation keeps it, with one theorem for all, `go_on` |
+| **done** | [`five_ends.hthr`](../../lib/native/owning/proofs/five_ends.hthr) | The calls that the step writes for the five. If what comes after them ends well, so do they |
+| **done** | [`giving_back.hthr`](../../lib/native/owning/proofs/giving_back.hthr) | Any number of blocks goes back, while others are on their way to somebody and still lie there |
+| next | control | The step at each kind of code. A label is what is in step behind it |
 | | calls, whole programs | `Step_right`, and `Prints_a_beginning` |
 
 - **A block's name is the number of the value that has it.** `who(c)` is the name of the block at `c`. So two values can't have the same block, and no theorem has to say it.

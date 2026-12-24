@@ -322,8 +322,8 @@ namespace Native {
             // The numbers of the heap, and then these.
             fn heap_and(C: Heap_code, now: Now, ns: List<Nat>) → List<Nat> { append(Outline::from_on(0, len(C.steady)), append(now.heap, ns)) }
 
-            // The heap is what comes next, and then there are `more` values.
-            fn new_heap(C: Heap_code, now: Now, more: Nat) → Now { now_with(now, now.size + len(C.moving) + more, Outline::from_on(now.size, len(C.moving)), now.ours, now.places) }
+            // The heap is what comes next.
+            fn new_heap(C: Heap_code, now: Now) → Now { now_with(now, now.size + len(C.moving), Outline::from_on(now.size, len(C.moving)), now.ours, now.places) }
 
             // ## Handing on and giving back
             // These blocks go away for good. The value that is being made has them.
@@ -334,14 +334,15 @@ namespace Native {
                 }
             }
 
+            // As it is when `v` was given back.
+            fn now_given(C: Heap_code, now: Now, v: Nat) → Now { now_with(now, now.size + len(C.moving), Outline::from_on(now.size, len(C.moving)), without(now.ours, [v]), now.places) }
+
+            // Those of them that are ours and blocks.
             fn give_back(C: Heap_code, vs: List<Nat>) → Now → (Now → Out) → Out {
                 match vs {
                     Nil => |now, more| more(now),
                     Cons(v, _) with (ih) => |now, more| match now.places(v) {
-                        block(start, size) => {
-                            let next = new_heap(C, now, 0);
-                            on_code(ih(now_with(next, next.size, next.heap, without(now.ours, [v]), now.places), more), call_then(give_routine(C), heap_and(C, now, [start, size]), C.moving))
-                        },
+                        block(start, size) => on_side(Places::has(now.ours, v), on_code(ih(now_given(C, now, v), more), call_then(give_routine(C), heap_and(C, now, [start, size]), C.moving)), ih(now, more)),
                         here(_) => ih(now, more)
                     }
                 }
@@ -417,7 +418,7 @@ namespace Native {
             // Behind a label.
             fn behind(C: Heap_code, l: Label, us: List<Ty>, n: Nat, now: Now) → Now {
                 let now = now_with(now, now.size, now.heap, l.keeps, now.places);
-                come(us)(n, on_side(l.heap, new_heap(C, now, 0), now))
+                come(us)(n, on_side(l.heap, new_heap(C, now), now))
             }
 
             // ## Operations
@@ -442,12 +443,12 @@ namespace Native {
                     take_block(w) => args(w, |x| {
                         // The size, the answer, where it begins, and then the heap.
                         let size = now.size;
-                        let next = new_heap(C, now_with(now, size + 3, now.heap, now.ours, now.places), 0);
+                        let next = new_heap(C, now_with(now, size + 3, now.heap, now.ours, now.places));
                         let after = now_with(next, next.size, next.heap, Cons(n, now.ours), put_at(now.places, n, Where::block(size + 2, size)));
                         both(more(after), leave_ran_out(ls, mine, Nil, after), |more, out| Raw::set(sum_, [x(0), x(1)], call_then(take_routine(C), heap_and(C, now, [x(0), x(1)]), Cons(Ty::bit, Cons(w64_, C.moving)), Raw::branch(size + 1, more, out))))
                     }),
                     write_block(w) => args(w, |x| hand_on([Places::at_or(xs, 0)(0)])(now, |now| {
-                        let next = new_heap(C, now, 0);
+                        let next = new_heap(C, now);
                         let after = now_with(next, next.size, next.heap, Cons(n, now.ours), put_at(now.places, n, Where::block(x(0), x(1))));
                         on_code(more(after), call_then(set_word_routine(C), heap_and(C, now, [x(0), x(2), x(3)]), C.moving))
                     })),
@@ -465,7 +466,7 @@ namespace Native {
                 match ways {
                     Nil => |_, _, _, c| c,
                     Cons(us, more) with (ih) => |to, up, now, c| {
-                        let back = on_side(given, new_heap(C, now, 0), now);
+                        let back = on_side(given, new_heap(C, now), now);
                         let then = leave_to(C, ls, up, Places::at_or(to, 0)(0), Outline::from_on(back.size, len(flat(us))), now_with(back, back.size + len(flat(us)), back.heap, back.ours, back.places));
                         ih(Places::Short::tail(to), up - 1, now, both(c, then, Raw::block(with_heap(C, given, us))))
                     }
@@ -488,7 +489,7 @@ namespace Native {
                         let read = sent_in(false, f.params)(takes, xs);
                         let call_ = Raw::call(routine_with(C, f), heap_and(C, now, ns), Outline::from_on(0, Succ(len(f.ways))));
                         let theirs = things_of(f.params);
-                        let next = new_heap(C, now, len(theirs));
+                        let next = new_heap(C, now);
                         match first_gone(read, append(now.ours, now.lent)) {
                             Some(v) => Out::no(gone_(now, v)),
                             None => both(ways_back(C, ls, true, f.ways)(to, len(f.ways), now, Out::ok(call_)), leave_ran_out(ls, mine, numbered(theirs)(now.size + len(C.moving)), next), Raw::block(ran_out(C, f.params)))

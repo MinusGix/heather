@@ -78,6 +78,15 @@ namespace Native {
                 others: Others_same(v, who, bs, names, now)
             }
 
+            // Each name is from before and not that of `v`, or `New(c, u)` says what it is.
+            fn Names_from(who, names: Names(), v: Nat, New: Nat → Nat → Sort) → Sort { (c, u: Nat) → names(c) == Some(u) → Or<Pair<who(c) == Some(u), u == v → Empty>, New(c, u)> }
+
+            // `n` has what lies at `at_`, if that has places.
+            fn Has_it(n: Nat, at_: u64, slots: List<Option<u64>>) → Nat → Nat → Sort { |c, u| Pair<u == n, Pair<0 < len(slots), c == BitVec::toNat(at_)>> }
+
+            // What `v` has lies only there.
+            fn Only_there(who: Names(), v: Nat, at_: u64, slots: List<Option<u64>>) → Sort { (c: Nat) → who(c) == Some(v) → Pair<0 < len(slots), c == BitVec::toNat(at_)> }
+
             // # Tidy stays tidy
             // Something is put at `b`, and it has a name, or nothing is there now and no name. It wasn't one of the others.
             theorem tidy_put(was: Contents(), given: List<Nat>, who: Names(), bs: Contents(), t: Tidy(was, given, who, bs), b: Nat, name: Option<Nat>, ws: Option<List<u64>>, named: There(name) → There(ws), known: There(ws) → There(name), nobodys: (c: Nat) → Places::has(given, c) == false → There(was(c)) → c == b → Empty): Tidy(was, given, put_in(who, b, name), with_block(bs, b, ws)) {
@@ -116,6 +125,25 @@ namespace Native {
                 }
             }
 
+            // Where the name at `b` is another one now, and `v` had nothing else.
+            theorem from_put(who: Names(), b, v: Nat, name: Option<Nat>, once: (c: Nat) → who(c) == Some(v) → c == b, c, u: Nat, has_: put_in(who, b, name)(c) == Some(u)): Or<Pair<who(c) == Some(u), u == v → Empty>, Pair<name == Some(u), c == b>> {
+                match is_or_not(c, b) {
+                    Inl(is) => Inr(((mapped(put_in(who, b, name), is).trans(put_here(who, b, name))).symm.trans(has_), is)),
+                    Inr(other) => {
+                        have old: who(c) == Some(u) = (put_else(who, b, name, c, other)).symm.trans(has_);
+                        Inl((old, |is| other(once(c, old.trans(mapped(|u: Nat| Some(u), is))))))
+                    }
+                }
+            }
+
+            // `n` has it now.
+            theorem from_new(who: Names(), at_: u64, v, n: Nat, slots: List<Option<u64>>, some: 0 < len(slots), once: (c: Nat) → who(c) == Some(v) → c == BitVec::toNat(at_)): Names_from(who, put_in(who, BitVec::toNat(at_), Some(n)), v, Has_it(n, at_, slots)) {
+                |c, u, has_| match from_put(who, BitVec::toNat(at_), v, Some(n), once, c, u, has_) {
+                    Inl(before) => Inl(before),
+                    Inr(here) => Inr(((Option::some_inj(_, _, here.fst)).symm, (some, here.snd)))
+                }
+            }
+
             // # What is in the places
             theorem new_kept(n: Nat, ws: List<u64>, long: len(ws) == n): Kept_places(unwritten(n), ws) {
                 (len_replicate(n, None).trans(long.symm), |i, x, is| {
@@ -148,7 +176,8 @@ namespace Native {
                 fits: both_(a, b) < pow(2, 64),
                 to: Changed(C, K.is_, was, given, n, who, bs, after),
                 lies: Lies(to.now, at_, a + b, unwritten(both_(a, b))),
-                named: Has_name(to.names, n, at_, unwritten(both_(a, b)))
+                named: Has_name(to.names, n, at_, unwritten(both_(a, b))),
+                from: Names_from(who, to.names, n, Has_it(n, at_, unwritten(both_(a, b))))
             }
 
             // There is no room, and all is as it was.
@@ -164,23 +193,23 @@ namespace Native {
 
             theorem none_fits(n: Nat, none: n == 0): n < pow(2, 64) { carry(|n: Nat| n < pow(2, 64), _, _, none.symm, by omega) }
 
-            fn take_none<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), was: Contents(), given: List<Nat>, n: Nat, who: Names(), bs: Contents(), t: Tidy(was, given, who, bs), m: X, holds: K.is_.Holds(m, bs), a, b: u64, e: both_(a, b) == 0) → Taken_block(C, D, K, was, given, n, who, bs, m, a, b) {
+            fn take_none<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), was: Contents(), given: List<Nat>, n: Nat, who: Names(), bs: Contents(), t: Tidy(was, given, who, bs), new_: (c: Nat) → who(c) == Some(n) → Empty, m: X, holds: K.is_.Holds(m, bs), a, b: u64, e: both_(a, b) == 0) → Taken_block(C, D, K, was, given, n, who, bs, m, a, b) {
                 let r = K.takes_none(m, bs, holds, a, b, e);
                 let fits = none_fits(_, e);
                 let none = len_replicate(both_(a, b), None::<u64>).trans(e);
-                Taken_block::mk(r.at_, r.after, r.does_, fits, nothing_changed(C, K.is_, n, t, r.now), lies_none(none, len_replicate(_, _).trans(sum_is(a, b, fits))), |some| false_elim(lt_irrefl(0, carry(|k: Nat| 0 < k, _, _, none, some))))
+                Taken_block::mk(r.at_, r.after, r.does_, fits, nothing_changed(C, K.is_, n, t, r.now), lies_none(none, len_replicate(_, _).trans(sum_is(a, b, fits))), |some| false_elim(lt_irrefl(0, carry(|k: Nat| 0 < k, _, _, none, some))), |c, u, has_| Inl((has_, |is| new_(c, has_.trans(mapped(|u: Nat| Some(u), is))))))
             }
 
-            fn take_one<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), was: Contents(), given: List<Nat>, n: Nat, who: Names(), bs: Contents(), t: Tidy(was, given, who, bs), m: X, holds: K.is_.Holds(m, bs), a, b: u64) → Or<Taken_block(C, D, K, was, given, n, who, bs, m, a, b), No_room(C, D, K, bs, m, a, b)> {
+            fn take_one<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), was: Contents(), given: List<Nat>, n: Nat, who: Names(), bs: Contents(), t: Tidy(was, given, who, bs), new_: (c: Nat) → who(c) == Some(n) → Empty, m: X, holds: K.is_.Holds(m, bs), a, b: u64) → Or<Taken_block(C, D, K, was, given, n, who, bs, m, a, b), No_room(C, D, K, bs, m, a, b)> {
                 match e: both_(a, b) {
-                    Zero => Inl(take_none(C, D, K, was, given, n, who, bs, t, m, holds, a, b, e)),
+                    Zero => Inl(take_none(C, D, K, was, given, n, who, bs, t, new_, m, holds, a, b, e)),
                     Succ(k) => match K.takes(m, bs, holds, a, b, carry(|k: Nat| 0 < k, _, _, e, some_more(k))) {
                         Inl(r) => {
                             let at_ = BitVec::toNat(r.at_);
                             let tidy = tidy_put(was, given, who, bs, t, at_, Some(n), Some(r.found), |_| some_there(Refl()), |_| some_there(Refl()), free_is_nobodys(t, r.free));
                             let only: (u: Nat) → who(at_) == Some(u) → u == n = |u, is| false_elim(t.ours(at_, some_there(is), r.free));
                             Inl(Taken_block::mk(r.at_, r.after, r.does_, r.fits, Changed::mk(put_in(who, at_, Some(n)), with_block(bs, at_, Some(r.found)), r.now, tidy, others_put(n, who, bs, at_, Some(n), Some(r.found), only)),
-                                Lies::mk(len_replicate(_, _).trans(sum_is(a, b, r.fits)), |_| Lies_there::mk(r.found, put_here(bs, at_, Some(r.found)), new_kept(_, r.found, r.long))), |_| put_here(who, at_, Some(n))))
+                                Lies::mk(len_replicate(_, _).trans(sum_is(a, b, r.fits)), |_| Lies_there::mk(r.found, put_here(bs, at_, Some(r.found)), new_kept(_, r.found, r.long))), |_| put_here(who, at_, Some(n)), from_new(who, r.at_, n, n, unwritten(both_(a, b)), carry(|k: Nat| 0 < k, _, _, (len_replicate(both_(a, b), None::<u64>)).symm, carry(|k: Nat| 0 < k, _, _, e.symm, some_more(k))), |c, has_| false_elim(new_(c, has_)))))
                         },
                         Inr(no) => Inr(No_room::mk(no.witness.at_, no.witness.after, no.witness.does_, no.witness.now, no.proof))
                     }
@@ -194,12 +223,13 @@ namespace Native {
                 does_: Heap_does(D, K.is_.steady, K.is_.moving, set_word_routine(C), m, [word_value(at_), word_value(i), word_value(x)], Nil, after),
                 to: Changed(C, K.is_, was, given, v, who, bs, after),
                 lies: Lies(to.now, at_, size, replace(slots, BitVec::toNat(i), Some(x))),
-                named: Has_name(to.names, n, at_, replace(slots, BitVec::toNat(i), Some(x)))
+                named: Has_name(to.names, n, at_, replace(slots, BitVec::toNat(i), Some(x))),
+                from: Names_from(who, to.names, v, Has_it(n, at_, replace(slots, BitVec::toNat(i), Some(x))))
             }
 
             theorem has_places(n, i: Nat, low: i < n): 0 < n { by omega }
 
-            fn write_one<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), was: Contents(), given: List<Nat>, v, n: Nat, who: Names(), bs: Contents(), t: Tidy(was, given, who, bs), m: X, holds: K.is_.Holds(m, bs), at_, size, i, x: u64, slots: List<Option<u64>>, lies: Lies(bs, at_, size, slots), named: Has_name(who, v, at_, slots), low: BitVec::toNat(i) < len(slots)) → Written_block(C, D, K, was, given, v, n, who, bs, m, at_, size, i, x, slots) {
+            fn write_one<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), was: Contents(), given: List<Nat>, v, n: Nat, who: Names(), bs: Contents(), t: Tidy(was, given, who, bs), m: X, holds: K.is_.Holds(m, bs), at_, size, i, x: u64, slots: List<Option<u64>>, lies: Lies(bs, at_, size, slots), named: Has_name(who, v, at_, slots), once: Only_there(who, v, at_, slots), low: BitVec::toNat(i) < len(slots)) → Written_block(C, D, K, was, given, v, n, who, bs, m, at_, size, i, x, slots) {
                 let some = has_places(_, _, low);
                 let l = lies.there(some);
                 let mine = named(some);
@@ -209,7 +239,7 @@ namespace Native {
                 let tidy = tidy_put(was, given, who, bs, t, at2, Some(n), Some(ws), |_| some_there(Refl()), |_| some_there(Refl()), ours_is_nobodys(t, mine));
                 let only: (u: Nat) → who(at2) == Some(u) → u == v = |u, is| Option::some_inj(_, _, Eq::trans(is, mine));
                 Written_block::mk(r.witness, r.proof.snd, Changed::mk(put_in(who, at2, Some(n)), with_block(bs, at2, Some(ws)), r.proof.fst, tidy, others_put(v, who, bs, at2, Some(n), Some(ws), only)),
-                    Lies::mk(length_replace(slots, _, Some(x)).trans(lies.size), |_| Lies_there::mk(ws, put_here(bs, at2, Some(ws)), written_kept(slots, l.ws, l.kept, BitVec::toNat(i), x, low))), |_| put_here(who, at2, Some(n)))
+                    Lies::mk(length_replace(slots, _, Some(x)).trans(lies.size), |_| Lies_there::mk(ws, put_here(bs, at2, Some(ws)), written_kept(slots, l.ws, l.kept, BitVec::toNat(i), x, low))), |_| put_here(who, at2, Some(n)), from_new(who, at_, v, n, replace(slots, BitVec::toNat(i), Some(x)), carry(|k: Nat| 0 < k, _, _, (length_replace(slots, BitVec::toNat(i), Some(x))).symm, some), |c, has_| (once(c, has_)).snd))
             }
 
             // # Reading
@@ -237,17 +267,14 @@ namespace Native {
                 after: X,
                 does_: Heap_does(D, K.is_.steady, K.is_.moving, give_routine(C), m, [word_value(at_), word_value(size)], Nil, after),
                 to: Changed(C, K.is_, was, given, v, who, bs, after),
-                gone: (c: Nat) → to.names(c) == Some(v) → Empty
+                from: Names_from(who, to.names, v, |_, _| Empty)
             }
-
-            // What `v` has lies only there.
-            fn Only_there(who: Names(), v: Nat, at_: u64, slots: List<Option<u64>>) → Sort { (c: Nat) → who(c) == Some(v) → Pair<0 < len(slots), c == BitVec::toNat(at_)> }
 
             fn give_one<X>(C: Heap_code, D: Does(), K: In_code::<X>(C, D), was: Contents(), given: List<Nat>, v: Nat, who: Names(), bs: Contents(), t: Tidy(was, given, who, bs), m: X, holds: K.is_.Holds(m, bs), at_, size: u64, slots: List<Option<u64>>, lies: Lies(bs, at_, size, slots), named: Has_name(who, v, at_, slots), once: Only_there(who, v, at_, slots)) → Given_back(C, D, K, was, given, v, who, bs, m, at_, size) {
                 match e: len(slots) {
                     Zero => {
                         let r = K.gives_none(m, bs, holds, at_, size, lies.size.symm.trans(e));
-                        Given_back::mk(r.witness, r.proof.snd, nothing_changed(C, K.is_, v, t, r.proof.fst), |c, has_| lt_irrefl(0, carry(|k: Nat| 0 < k, _, _, e, (once(c, has_)).fst)))
+                        Given_back::mk(r.witness, r.proof.snd, nothing_changed(C, K.is_, v, t, r.proof.fst), |c, u, has_| Inl((has_, |is| lt_irrefl(0, carry(|k: Nat| 0 < k, _, _, e, (once(c, has_.trans(mapped(|u: Nat| Some(u), is)))).fst)))))
                     },
                     Succ(k) => {
                         let some: 0 < len(slots) = carry(|k: Nat| 0 < k, _, _, e, some_more(k));
@@ -257,9 +284,9 @@ namespace Native {
                         let r = K.gives(m, bs, holds, at_, size, l.ws, l.here, Eq::trans(l.kept.fst, lies.size), carry(|n: Nat| 0 < n, _, _, l.kept.fst, some));
                         let tidy = tidy_put(was, given, who, bs, t, at2, None, None, |no| false_elim(no(Refl())), |no| false_elim(no(Refl())), ours_is_nobodys(t, mine));
                         let only: (u: Nat) → who(at2) == Some(u) → u == v = |u, is| Option::some_inj(_, _, Eq::trans(is, mine));
-                        Given_back::mk(r.witness, r.proof.snd, Changed::mk(put_in(who, at2, None), with_block(bs, at2, None), r.proof.fst, tidy, others_put(v, who, bs, at2, None, None, only)), |c, has_| match is_or_not(c, at2) {
-                            Inl(is) => some_there(has_, mapped(put_in(who, at2, None), is).trans(put_here(who, at2, None))),
-                            Inr(other) => other((once(c, Eq::trans(put_else(who, at2, None, c, other), has_))).snd)
+                        Given_back::mk(r.witness, r.proof.snd, Changed::mk(put_in(who, at2, None), with_block(bs, at2, None), r.proof.fst, tidy, others_put(v, who, bs, at2, None, None, only)), |c, u, has_| match from_put(who, at2, v, None, |c, has_| (once(c, has_)).snd, c, u, has_) {
+                            Inl(before) => Inl(before),
+                            Inr(no) => Option::none_ne_some(u, no.fst, _)
                         })
                     }
                 }
