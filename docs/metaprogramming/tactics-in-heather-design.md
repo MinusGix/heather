@@ -392,7 +392,7 @@ Because `tidy_same` is about all `xs`, it holds under the binder without any tri
 | a counterexample | `Answer(e)`, with `fails(…)` | §3 |
 | what is left | `Step(env, P)` | `sets.hthr` |
 | a bound | `fn bound(p: Program) → ∃ n: Nat, cost(p) <= n` | no |
-| a program | `fn mix_native → Native(mix) { by read }` gives machine code with its proof | yes, in `lib/native` |
+| a program | `fn mix::native → Native(mix) { by read }` gives machine code with its proof | yes, in `lib/native` |
 | a suggestion | `List<Part>`, text with terms in it | `explain` in `monoid.hthr` |
 
 ## 6. Side by side
@@ -425,7 +425,7 @@ fn balanced(a, b: List<u8>) → Bool {
     for c in (32: u8) { if occurs(a, c) != occurs(b, c) { ok := false; } }
     ok
 }
-fn balanced_native → Native(balanced) { by read }
+fn balanced::native → Native(balanced) { by read }
 ```
 
 This was checked by hand on 2026-12-24 and isn't in the examples, because it needs `lib/native`. A compiled solver would be a fast *finder*. Whether its answer may also count as a proof is question 285.
@@ -561,7 +561,7 @@ So the general form of a solver isn't "prove `P`" but **"find a result that has 
 ```heather
 fn solve(e: Equation) → Answer(e)                          // yes or a counterexample
 fn search(…) → Step(env, P)                                // what is left, and why that is enough
-fn mix_native → Native(mix) { by read }                    // machine code that computes `mix`: this is so today
+fn mix::native → Native(mix) { by read }                    // machine code that computes `mix`: this is so today
 fn derive(f: Formula) → (p: Formula, right: Deriv(all, value(f), value(p)))         // sketch
 ```
 

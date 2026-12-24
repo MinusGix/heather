@@ -5,7 +5,7 @@ import native::forms;
 
 fn at_most(n, limit: u64) → u64 { if n.toNat() <= limit.toNat() { n } else { limit } }
 
-fn at_most_native → Native(at_most) { by read }
+fn at_most::native → Native(at_most) { by read }
 
 fn add_all(n: u64, step: u8) → u8 {
     let mut total = 0;
@@ -15,4 +15,4 @@ fn add_all(n: u64, step: u8) → u8 {
     total
 }
 
-fn add_all_native → Native(add_all) { by read }
+fn add_all::native → Native(add_all) { by read }

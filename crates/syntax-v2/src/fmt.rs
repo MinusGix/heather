@@ -616,6 +616,10 @@ impl<'a> Printer<'a> {
                 _ if let Some(Surface::Goal(_, name)) = self.notes.extra.get(&id) => { self.text("?"); self.name(*name); }
                 Path(path) => self.path(path),
                 Nat(s) | Str(s) => self.text(self.ast[*s]),
+                Format(values, end) => {
+                    for &(text, value) in values { todo.extend([S(self.ast[text]), E(value)]); }
+                    todo.push(S(self.ast[*end]));
+                }
                 Hole(None) if matches!(self.notes.extra.get(&id), Some(Surface::DotHole(_))) => self.text("·"),
                 Hole(None) if matches!(self.notes.extra.get(&id), Some(Surface::QuestionHole(_))) => self.text("?"),
                 Hole(None) => self.text("_"),
@@ -972,6 +976,12 @@ pub fn format_width(source: &str, width: Option<usize>, pack: bool) -> Result<St
         }
         crate::wrap::Wrap::new(&ast, tokens, &mut layout, &mut at, flat, width, pack).run();
     }
+    // A value in `f"…{x}…"` stays on its line.
+    let mut values = 0;
+    for (token, style) in tokens.iter().zip(&mut layout) {
+        if values > 0 { style.lines = 0; }
+        match token.kind { Kind::FormatStart => values += 1, Kind::FormatEnd => values -= 1, _ => {} }
+    }
     let mut out = String::with_capacity(source.len());
     for (i, (&token, style)) in tokens.iter().zip(layout).enumerate() {
         // A closing bracket's comments stand inside it.
@@ -1232,6 +1242,9 @@ fn space_between(source: &str, a: Token, b: Token) -> bool {
     let separated = a.span.end != b.span.start;
     match (a.kind, b.kind) {
         // Adjacency disambiguates generics, shifts, ranges and bind arrows.
+        // `{{` is a brace in the text.
+        (FormatStart | FormatMiddle, LBrace) => true,
+        (FormatStart | FormatMiddle, _) | (_, FormatMiddle | FormatEnd) => false,
         (Then | Compose, _) | (_, Then | Compose) => true,
         (_, Lt) | (Lt, Minus) | (Gt, Gt) | (Dot, Dot) | (Pipe, Minus) => separated,
         (Question, Ident) => false,

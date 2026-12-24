@@ -136,6 +136,7 @@ pub(super) fn sure_steps(ast: &s::Ast<'_>, i: Index) -> Vec<Index> {
             X::Binary(Binary::Arrow, ..) => {}
             X::Binary(_, a, b) => { then(*a); then(*b) }
             X::Tuple(xs) => xs.iter().for_each(|&x| then(x)),
+            X::Format(values, _) => values.iter().for_each(|v| then(v.1)),
             X::If { cond: x, .. } | X::Match(x, ..) => then(*x),
             X::Block(ss, Some(x)) if ss.is_empty() => then(*x),
             &X::Try(x) => { then(x); todo.push((i, true)) }

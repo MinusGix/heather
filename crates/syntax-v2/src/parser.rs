@@ -1142,6 +1142,22 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         result
     }
 
+    /// No `}` of this piece of `f"…"` is alone.
+    fn whole_braces(&self) -> Parsed<()> {
+        let Token { span, kind } = self.ast[self.pos];
+        let text = &self.source[span];
+        let inside = matches!(kind, FormatMiddle | FormatEnd) as usize;
+        let mut rest = &text[inside..];
+        while let Some(i) = rest.find('}') {
+            if !rest[i..].starts_with("}}") {
+                let start = span.start + (text.len() - rest.len() + i) as u32;
+                return error_at(Token { span: Span { start, end: start + 1 }, kind: Kind::RBrace }, "}}, which stands for one brace in f\"…\"")
+            }
+            rest = &rest[i + 2..];
+        }
+        Ok(())
+    }
+
     fn expr(&mut self) -> Parsed<ExprId> {
         self.nested(|p| p.pratt(Context::Value))
     }
@@ -1287,7 +1303,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                             return Some(j);
                         }
                         return (!matches!(ts[j+1].kind,
-                            Ident | Nat | Str | Sort | Hole | At | Minus | Bang | Not |
+                            Ident | Nat | Str | Format | FormatStart | Sort | Hole | At | Minus | Bang | Not |
                             Match | If | Corec | By | LAngle | Exists)).then_some(j);
                     }
                 }
@@ -1309,7 +1325,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 // A lambda or existential can bind at the top of a type argument.
                 Colon | Pipe => {}
                 Semi if brackets > 0 => {}
-                Ident | Nat | Str | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus | Exists | Star | Minus | Slash | Percent |
+                Ident | Nat | Str | Format | FormatStart | FormatMiddle | FormatEnd | Sort | Hole | Scope | Dot | Comma | Arrow | Question | Plus | Exists | Star | Minus | Slash | Percent |
                 Not | Squash | Assign | Eq | Then | Compose | Approx | Divides | Concat | Ge | Le | Ne | And | Or | Conj | Disj | Iff => {}
                 // Operators without a kind of their own, as in `Decide<a ∈ s>`.
                 Invalid => {}
@@ -1678,7 +1694,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                             || self.kind() == LParen && !self.typed_binder_group()
                             || self.kind() == Invalid && (self.inverse() || self.transposed() || self.symbol_infix(0).is_some())
                             || matches!(self.kind(), Pipe | Then | Compose | Concat | Approx | LBracket | Scope
-                                | Assign | Dot | RParen | Comma | RBracket | RAngle | Semi | Question | RBrace))
+                                | Assign | Dot | RParen | Comma | RBracket | RAngle | Semi | Question | RBrace | FormatMiddle | FormatEnd))
                     {
                         let name = param.kind.name;
                         let kind = if self.ast[name.kind] == "_" { Expr::Hole(None) }
@@ -2282,6 +2298,27 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     self.ast.syntax.push(Surface::Character(ExprId(self.ast.exprs.len() as u32)));
                 }
                 Expr::Str(literal.kind)
+            }
+            Format => {
+                self.whole_braces()?;
+                Expr::Format(vec![], self.symbol().kind)
+            }
+            FormatStart => {
+                let mut values = vec![];
+                loop {
+                    self.whole_braces()?;
+                    let text = self.symbol().kind;
+                    if self.kind() == FormatEnd { return self.error("a value between the braces. Write `{{` and `}}` for the braces themselves") }
+                    values.push((text, self.scoped(Self::expr)?));
+                    match self.kind() {
+                        FormatMiddle => {}
+                        FormatEnd => break,
+                        Colon => return self.error("}. A width or a base is a call, as in `{n.hex(8)}`"),
+                        _ => return self.error("} after a value in f\"…\""),
+                    }
+                }
+                self.whole_braces()?;
+                Expr::Format(values, self.symbol().kind)
             }
             Hole if self.end_above => { let span = self.bump().span; return Ok(self.head(span, ":end")) }
             Hole => { self.bump(); Expr::Hole(None) }

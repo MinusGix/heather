@@ -227,6 +227,13 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   bit, and `by rw(…)` can run out of steps.
 - `"Hi"` is a `String` and `'é'` a `Char`, with `import std::text::string;`. `b"Hi\n"` is a list of
   bytes, `List<BitVec(8)>`, and `b'H'` one byte, with `import std::data::bitvec::core;`.
+- `f"cat: {name}: {why}\n"` is a text with values in it, with `import std::text::show;` (`std::world` has it too).
+  In braces stands any expression on one line, and `{{` is a brace. It means its parts joined,
+  `b"cat: " ++ name ++ b": " ++ why.text ++ b"\n"`, so `Refl()` and `by ground` see through it, and goals print it
+  like this again. Two of them one after the other are one text `by ground(append_assoc)`.
+  `{n.hex(8)}` is a number with a width: such things are ordinary functions. What a value looks like says
+  `instance Show<Color> { shown := λ c => … }`, or `generate show(Color);`, which writes it as in a program:
+  `Circle(3)`, `Point { x: 1, y: 2 }` ([examples](../crates/k1-cli/tests/format.hthr)).
 - `generate decidable_eq(Color);` after a type of your own makes `a == b`, `if a = b` and `by decide` work for its
   values ([examples](../crates/k1-cli/tests/equality.hthr)). A field can have any type that is compared like this. If the type has parameters, a function that compares its values asks for `<A: DecEq>`.
 - `designation & := Class::method;` lets an operator work on your own types. It
@@ -332,19 +339,29 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 - `f::loop_eq(i, total)` says what one round does, for any values of the variables:
   `Loop::run(f::loop, (i, total))` is a choice between the next round and the result.
   Use it as you use `f_eq`, usually in an induction.
-- An invariant often needs no induction. The rules take the loop and `Refl()`, then what holds
-  before each round, with proofs that a round keeps it and that it holds at the start:
+- A proof about a loop often needs no induction. `Loop::keeps` ([keeps.hthr](../lib/std/core/keeps.hthr)) takes the loop,
+  a claim that every round keeps, the state before the first round, and what one wants of the result.
+  `import std::word;` brings it, or `import std::core::keeps;`:
 
-  | Loop | Rule | The invariant is about |
+  ```heather
+  Loop::keeps(below::loop(n), λ i s => s + i == up_to(i), (0, 0), Q = λ s => s + n == up_to(n),
+      round = λ i s h same => by omega)
+  ```
+
+  | Loop | The claim is about | `round` gets, before the claim |
   |---|---|---|
-  | `while` | `Loop::repeat_rule` | the state. It also takes what to conclude, and why it follows once the test fails |
-  | `for i in n` | `Loop::count_rule` | the number of the round and the state. It holds for `n` at the end |
-  | `for i in w`, with a word `w` | `Loop::count_by_rule` | the same: a number, which the word holds |
-  | the same, and the body uses `i` as a word | `Loop::word_rule` in `std::data::bitvec::loop_rule` | `i.toNat()` and the state |
-  | two loops that write a matrix, row after row | `Rows::fill_rule` in `std::linear::rows` | nothing: it takes the matrix, where an entry belongs, and that each value is the entry |
-  | `for x in xs` | `Loop::each_rule` | the rest of the list and the state. It holds for `Nil` at the end |
-  | `for x in xs` | `Loop::each_same` | nothing: it takes a value of the rest and the state that no round changes, and says that it is the same at the end |
+  | `for x in xs` | `λ done now`: the elements that are done, and the variables | `done x now` |
+  | `for i in n` | `λ i now`: the number of the round, and the variables | `i now h`, with `h: i < n` |
+  | `for i in w`, with a word `w` | `λ i now`: the same, with a number `i` | `i now h`, with a word `i` |
+  | `while` | `λ now`: the variables | `now h`, where `h` is the test |
 
+  `start` says that the claim holds before the first round, and `end` that it gives `Q` at the end. For a `while`, `end`
+  gets the state, that the test fails, and the claim. `by ground` tries both if you leave them out. After
+  `apply Loop::keeps(…);` each of the three that is missing is a goal. If a goal shows as `Pair<…>.Round(…)`, write its
+  `λ` and look again ([why](../issues/goal-is-a-field-of-a-known-instance.md)).
+- `Loop::reads` is for a list whose elements stand for something that changes on the way, as the names of files do. Its
+  claim is about what was read. `Loop::each_same` says that a value that no round changes is the same at the end, and
+  `Loop::each_rule` is about the rest of the list in place of the elements that are done. `Rows::fill_rule` in `std::linear::rows` is for two loops that write a matrix, row after row.
 - A loop with `return` or `e?` in it gives `Stay(state)` or `Leave(result)`, and the function matches on that. With `break` alone it gives the state.
   In `f::loop_eq` the round stands in `Leaving::then(round, λ next => …)`, which computes once the round is known, so
   `if h: x = c { … } else { … }` or a `match` takes the step. The rules have `until` in their names, `Loop::repeat_until_rule`,

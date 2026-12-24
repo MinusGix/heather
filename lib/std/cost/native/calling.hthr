@@ -29,11 +29,11 @@ import native::table;
 import native::value;
 
 namespace Native {
-    theorem mix_time: mix_native.call_time_le(operations, λ a b => 3) { mix_native.call_time_of(mix_native.time_counted(Refl())) }
+    theorem mix_time: mix::native.call_time_le(operations, λ a b => 3) { mix::native.call_time_of(mix::native.time_counted(Refl())) }
 
     // `mix` gets 3, and 1 for the call, two times.
-    theorem twice_time: twice_native.call_time_le(operations, λ a b => 9) {
-        twice_native.call_time_by(λ all linked others depth _ a small b small2 => {
+    theorem twice_time: twice::native.call_time_le(operations, λ a b => 9) {
+        twice::native.call_time_by(λ all linked others depth _ a small b small2 => {
             let mix := mix_time(all, linked.needs.fst, others, depth);
             CallAccount {
                 says: (4, (4, done)),
@@ -93,8 +93,8 @@ namespace Native {
         }
     }
 
-    theorem fibonacci_time: fibonacci_native.call_time_le(operations, λ n => fibonacci_steps(n.toNat())) {
-        fibonacci_native.call_time_by(λ all linked others depth so_far n small => CallAccount {
+    theorem fibonacci_time: fibonacci::native.call_time_le(operations, λ n => fibonacci_steps(n.toNat())) {
+        fibonacci::native.call_time_by(λ all linked others depth so_far n small => CallAccount {
             says: (left(n.toNat(), 1), (left(n.toNat(), 2), done)),
             holds: ⟨λ _ => (), λ on => {
                 let large := two_or_more(n, on);

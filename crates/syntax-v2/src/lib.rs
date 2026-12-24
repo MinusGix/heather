@@ -357,6 +357,9 @@ pub enum Expr {
     Path(Path),
     Nat(SymId),
     Str(SymId),
+    /// `f"…{x}…{y}…"`: the text before each value, and the text at the end. A piece has
+    /// its quote or braces, `}…{`.
+    Format(Vec<(SymId, ExprId)>, SymId),
     Hole(Option<Name>),
     InferredSort,
     /// The type of `i` in `i < n` or `i ∈ s`, for `∀ i < n, …`.

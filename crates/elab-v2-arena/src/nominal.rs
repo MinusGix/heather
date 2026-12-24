@@ -1810,6 +1810,7 @@ impl Elab<'_, '_> {
                                 }
                             }
                             Pattern::Path(..) => row.columns.push((pos, Test::Path(p))),
+                            Pattern::Tuple(_) if self.only_value(p, self.ctx[pos].1, d)? => {}
                             Pattern::Tuple(_) => row.columns.push((pos, Test::Tuple(p, 0))),
                             Pattern::Field(..) | Pattern::Rest => return Err("expected a constructor around this field".into()),
                         }
@@ -2042,6 +2043,11 @@ impl Elab<'_, '_> {
         } else if self.deep {
             self.part_children(x, n, &[(0, 0, 0)]);
         }
+    }
+
+    /// Whether this is `()` for a value of `Unit`, which has no other.
+    fn only_value(&mut self, pat: s::PatId, ty: E, d: usize) -> Result<bool> {
+        Ok(matches!(&self.ast[pat].kind, Pattern::Tuple(ps) if ps.is_empty()) && matches!(self.a.whnf(self.module, ty, d)?, t if matches!(self.a.get(t), Unit(_))))
     }
 
     /// Refuse a pattern that can't be about a value of this type.
@@ -2905,6 +2911,7 @@ impl Elab<'_, '_> {
                         }
                     }
                     Pattern::Path(..) if i < fields => row.columns.push((start + i, Test::Path(p))),
+                    Pattern::Tuple(_) if i < fields && self.only_value(p, self.ctx[start + i].1, d)? => continue,
                     Pattern::Tuple(_) if i < fields => row.columns.push((start + i, Test::Tuple(p, 0))),
                     _ => return Err("expected binder or constructor".into()),
                 }

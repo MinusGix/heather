@@ -14,7 +14,7 @@ Someone who knows a good way to compute something writes it as a theorem in thei
 rule theorem clear_bits(x, y: BitVec(64)): x - (x & y) == x & (x ⊕ y) { by bv_decide }
 
 fn low(x, m: u64) → u64 { x - (x & m) }
-fn low_native → Native(low) { by read }
+fn low::native → Native(low) { by read }
 ```
 
 **This works** (`lib/native/examples/rules.hthr`, and `heather build` takes every rule in the files that a program imports). The compiler's own rules are written in the same way, in `lib/native/optimize/standard.hthr`.

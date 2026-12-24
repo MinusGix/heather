@@ -1138,6 +1138,22 @@ fn formatting_matches_heather_fmt_exactly() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Nothing in `f"…"` says the name of the class that it uses.
+#[test]
+fn a_text_with_values_uses_its_import() {
+    let dir = temp_dir("format-import");
+    let main = dir.join("main.hthr");
+    let source = "import std::text::show;\nimport other;\n\nfn unread<A>(it: A) → Nat { 0 }\n\nfn unseen(many: Nat) → Nat { unread(f\"{many}\") }\n";
+    fs::write(&main, source).unwrap();
+    fs::write(dir.join("other.hthr"), "fn helper(n: Nat) → Nat { n }\n").unwrap();
+    let uri = uri_of(&main);
+    let mut client = LspClient::start_in(&dir);
+    client.open(&uri, source);
+    let found = client.diagnostics(&uri);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!((&found[0]["code"], &found[0]["range"]["start"]["line"]), (&json!("unused-import"), &json!(1)));
+}
+
 #[test]
 fn unused_import_warning_and_quick_fixes() {
     let dir = temp_dir("quickfix");
