@@ -83,7 +83,7 @@ namespace BitVec {
                 let hi := of_bytes_le(t);
                 let rest := bytes_le(j, drop_low(8, byte_width(j), concat(lo, hi)));
                 let eq := trans(rest, bytes_le(j, hi), t, cong(bytes_le(j), drop_low(8, byte_width(j), concat(lo, hi)), hi, drop_low_concat(lo, hi)), ih(t));
-                trans(bytes_le(Succ(j), concat(lo, hi)), Array::cons(lo, t), v, binary(λ (x: BitVec(8)) (v: [BitVec(8); j]) => Array::cons(x, v), take_low(8, byte_width(j), concat(lo, hi)), lo, rest, t, take_low_concat(lo, hi), eq), Array::value_inj(Array::cons(lo, t), v, byte_list_cons(j, v.value, v.len_value)))
+                trans(bytes_le(Succ(j), concat(lo, hi)), Array::cons(lo, t), v, binary(λ(x: BitVec(8))(v: [BitVec(8); j]) => Array::cons(x, v), take_low(8, byte_width(j), concat(lo, hi)), lo, rest, t, take_low_concat(lo, hi), eq), Array::value_inj(Array::cons(lo, t), v, byte_list_cons(j, v.value, v.len_value)))
             },
         }
     }
@@ -97,7 +97,7 @@ namespace BitVec {
 
     theorem bytes_be_of_bytes_be(k: Nat, v: [BitVec(8); k]): bytes_be(k, of_bytes_be(v)) == v {
         let r := v.rev();
-        trans(bytes_be(k, of_bytes_be(v)), r.rev(), v, cong(λ (x: [BitVec(8); k]) => x.rev(), bytes_le(k, of_bytes_be(v)), r, bytes_le_of_bytes_le(k, r)), v.rev_rev)
+        trans(bytes_be(k, of_bytes_be(v)), r.rev(), v, cong(λ(x: [BitVec(8); k]) => x.rev(), bytes_le(k, of_bytes_be(v)), r, bytes_le_of_bytes_le(k, r)), v.rev_rev)
     }
 
     theorem byte_swap_of_bytes_le(k: Nat, v: [BitVec(8); k]): byte_swap(k, of_bytes_le(v)) == of_bytes_be(v) { cong(|xs: [BitVec(8); k]| of_bytes_be(xs), bytes_le(k, of_bytes_le(v)), v, bytes_le_of_bytes_le(k, v)) }

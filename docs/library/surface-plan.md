@@ -41,7 +41,11 @@ theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Der
 | Long signatures | `{` on its own line when the signature is broken over lines. A signature on one line keeps `{` at its end. |
 | Line width | No limit. A very long line is a sign that something makes us write it, and that is what to fix. The formatter keeps the author's line breaks. |
 | Blank lines | The formatter keeps one where the author left one. |
-| Trailing commas | Present when there is one item per line, and absent otherwise. |
+| Trailing commas | Present when there is one item per line, and absent otherwise. The last arm of a `match` too. |
+| Where a long signature breaks | By what the parameters are, and not by the length of the line: values, plain facts about one value, and each condition on its own line (Minus, 2026-12-24, [[formatter-keeps-line-breaks]]). |
+| `if` over several lines | All branches are open, or none. |
+| `calc` | `_ = b := h`. The left side stays, since something else that computes to it can stand there. |
+| Brackets that do nothing | The formatter takes them out: `f(x).left`. |
 | Constructors | `SquashOut::mk(x)` or `SquashOut { out: x }`. `MkSquashOut` doesn't exist any more. Pairs are `(a, b)`, and proofs of `∧`, `↔` and `∃` are `⟨p, q⟩`. |
 | Names | `Trunc::exit`, not `Trunc_exit`. What belongs to a type or a construction is in its namespace. |
 | Calls | A function that is called has its `()`: `it.next()`, `xs.partition()`, `xs.len()`. A field has none: `p.fst`. A proof has none either: `h.symm`, `hf.neg` ("Proofs are effectively non-data/non-computed", Minus, 2026-12-24). With nothing before the dot it is the same: `Vec::new()`. |
@@ -250,7 +254,7 @@ before the dot.
 | `fn empty → T` | 224 declared so, 402 as `fn empty() → T` | `fn empty() → T`, and `T::empty()` where it is used | `rename` finds the uses | Yes, and it is the same term |
 | `inst fn` around a dictionary | 253 | `instance`, unless its name is used | `rename` | Yes, the style guide says so already |
 
-`Buffer<A>(n)` and `Matrix<K, m, n>` are two ways to give a type its size, and an older type named `Buffer` has a third, `Buffer(A, n)`. All become `Buffer<A, n>` (Minus, 2026-12-24), as `Lanes<A, n>` is already. The list `Vector<A>(n)` becomes `Array<A, n>`. Who uses `Vector<A>(n)` is in [[methods-on-the-vector-type]].
+`Buffer<A>(n)` and `Matrix<K, m, n>` are two ways to give a type its size, and an older type named `Buffer` has a third, `Buffer(A, n)`. All become `Buffer<A, n>` (Minus, 2026-12-24), as `Lanes<A, n>` is already. The list `Vector<A>(n)` is `Array<A, n>` now, with `v[i]` and `v.push(x)`, in [array.hthr](../../lib/std/data/vec/array.hthr).
 
 The newer files have less of this, but not none. What the "files that show the style" have of it:
 
@@ -286,6 +290,42 @@ The newer files have less of this, but not none. What the "files that show the s
 3. The repair of `lib/std/linear`, after `claude/matrices` is merged: that branch changes the same lines and has four more files in the same style.
 4. Lists as a whole: `rename`, then `scripts/dot-calls`. The names and the order are in [[names-into-namespaces]]. It changes about 270 files in `lib/std`, so it needs a moment
    when few branches are open, best the one of the [spelling pass](spelling-pass.md).
+
+## Minus's reading of six files, 2026-12-24
+
+Three that were meant to be good, [rsa](../../lib/std/number/rsa.hthr), [clock](../../lib/std/world/clock.hthr) and [solve](../../lib/std/graph/solve.hthr), and three that aren't yet,
+[seg_tree](../../lib/std/data/tree/seg_tree.hthr), [rat](../../lib/std/num/rat.hthr) and [window](../../lib/std/data/list/window.hthr).
+
+| Remark | What came of it | State |
+|---|---|---|
+| `match Mod::eq_dec(x, 0)` is weird | `if zero: x = 0 { … } else { … }` | done in `lib/std/number` |
+| `Mod::of_nat(a)` everywhere | `↑a`, see 411 below | open, [[casting-standard]] |
+| What does the theorem of RSA mean, is there a function? | `PublicKey`, `SecretKey`, `encrypt`, `decrypt` and `decrypt_encrypt` | done |
+| A theorem whose statement runs a program is nice | `let time := clock.now(); was <= time` in [clock.hthr](../../lib/std/world/clock.hthr#L59). It works today, with a block after the colon | done |
+| What is `Operator::Order`? Is there a proper hierarchy? | The class behind `<` and `<=`, without laws. There is no hierarchy, see 414 below | discuss, [[one-order-hierarchy]] |
+| `Monotone(f)` should have a name | In [operators.hthr](../../lib/std/num/operators.hthr#L103), and used in `std/graph`. `Injective(f)` exists, and is written out in full at 7 places in 5 files | done for `Monotone` |
+| `have absurd: Empty`, and then a `match` without arms | `False` is a name for it. `false_elim(by omega)` is one step, and later `by omega` alone | `solve.hthr` done, [[omega-closes-any-goal]] |
+| An `if` with one branch closed and one open | All open, or none. 158 places in 101 files | next, [[formatter-keeps-line-breaks]] |
+| `seg_` in front of every name | `SegTree::len` and `t.len()`. `scripts/prefixes` finds 115 such files with 2,301 names | open, [[names-into-namespaces]] |
+| `op` needs a symbol, and shouldn't be passed everywhere | [A trial](seg-tree-after.hthr): `op` is part of the type, and is written `⋄` | open, [[symbol-on-a-parameter]] |
+| `SegMonoid` should be a monoid | `Monoid<A>(op)` in [algebra.hthr](../../lib/std/algebra/algebra.hthr), with instances for `+`, `*`, `min` and more | in the trial |
+| `seg_two_le`, `seg_build_split` | They go. With `decreases xs.len()` there is no number to count down, and so no proof about it | in the trial |
+| `rat.hthr` is horribly ugly | Its own instance does the rest by `ring` and `linarith` | open, [[rat-by-its-instance]] |
+| `window_drop_prefix` isn't about windows | It and eight more are facts about `take`, `drop` and `-`. They go to the lists | with the list pass, [[names-into-namespaces]] |
+| `append(take(xs, start), …)` reads inside out | `xs.take(start) ++ ys ++ xs.drop(start + ys.len())` | with the list pass |
+
+Decided (Minus, 2026-12-24):
+
+- **410.** `⋄` is the symbol for an operation that has none of its own, and any parameter may carry a symbol: `op as ⋄: A → A → A` ([[symbol-on-a-parameter]]).
+- **411.** `↑a` works for `Mod(n)`, as for every semiring: `(↑a: Mod(n)) ^ k = ↑(a ^ k)` ([[casting-standard]]).
+- **412.** Lemmas about a function live in a namespace with its name, `window::len` and `totient::pos`. The function itself belongs to the type that it is about, so that `xs.window(1, 3)` works.
+- **413.** No type of its own for a window, for now. It would be nice if a window and the slice `&mut xs[1..3]` were one thing, so this can come back with [the slices](../language/ownership-k1-design.md).
+- What makes a value and what works on it are written differently: `SegTree::of(op, xs)`, and then `l.join(r)`, not `join(l, r)`.
+- A lemma stands in the file of what it is about. The three about primes behind RSA are in `euler.hthr` now.
+
+To talk about:
+
+- **414. One hierarchy of orders.** There are two today, and neither has what a set with `⊆` needs. *Recommended:* `Preorder`, `PartialOrder` and `LinearOrder` by type, with `<=`, and lattices on top of them ([[one-order-hierarchy]]).
 
 ## Order
 

@@ -8,9 +8,11 @@ pub fn count(ast: &Ast<'_>, counts: &mut (usize, usize)) {
         if matches!(item, Item::Theorem(..)) {
             counts.1 += 1;
         }
-        assert!(names.insert(name));
+        counts.0 += 1;
+        // An instance has no name of its own.
+        let unnamed = ast.syntax.iter().any(|s| matches!(s, Surface::Instance(id) if std::ptr::eq(&ast[*id].kind.item, item)));
+        assert!(unnamed || names.insert(name.clone()), "two declarations are called {name}");
     }
-    counts.0 += names.len();
 }
 
 // A reopened namespace shares its qualified names with earlier blocks.

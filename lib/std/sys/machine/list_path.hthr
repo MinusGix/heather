@@ -30,7 +30,7 @@ theorem List::prefix_below<A>(n: Nat, xs: List<A>, v: [A; n], h: List::prefix(xs
 
 theorem List::prefix_some<A>(n: Nat, xs: List<A>, v: [A; n], h: List::prefix(xs, n) == Some(v)): v.value == take(xs, n) {
     let u := Array::of(take(xs, n), len_take(xs, n, List::prefix_below(n, xs, v, h)));
-    cong_fn(λ (x: [A; n]) => x.value, Option::some_inj(v, u, path_trans(path_sym(h), List::prefix_pack(xs, n, u, List::prefix_below(n, xs, v, h), Refl()))))
+    cong_fn(λ(x: [A; n]) => x.value, Option::some_inj(v, u, path_trans(path_sym(h), List::prefix_pack(xs, n, u, List::prefix_below(n, xs, v, h), Refl()))))
 }
 
 theorem List::prefix_present<A>(n: Nat, xs: List<A>, h: n <= len(xs)): ∃ v: [A; n], List::prefix(xs, n) == Some(v) {

@@ -1303,7 +1303,7 @@ impl<'a> Printer<'a> {
         Some((ATOM, format!("[{}]", parts.join(", "))))
     }
 
-    /// `[A; n]` stands for `Array<A, n>`, whatever `Array` means here.
+    /// `[A; n]`, where the name `Array` means the one of the library.
     fn array(&mut self, id: u32, args: &[E]) -> Option<(u8, String)> {
         let &[item, length] = args else { return None };
         if self.full || !self.is(id, "std::data::vec::array", "Array") { return None }
