@@ -58,10 +58,6 @@ namespace Heap<A: Compare> {
         }
     }
 
-    theorem merge_le({ x, y: A }, h: x <= y, a, b, c, d: Heap<A>): node(a, x, b).merge(node(c, y, d)) = node(b.merge(node(c, y, d)), x, a) { Condition::taken(h) }
-
-    theorem merge_gt({ x, y: A }, h: ¬(x <= y), a, b, c, d: Heap<A>): node(a, x, b).merge(node(c, y, d)) = node(node(a, x, b).merge(d), y, c) { Condition::skipped(h) }
-
     // Nothing is lost, and nothing is there twice.
     theorem items_merge(h: Heap<A>): ∀ k: Heap<A>, h.merge(k).items() = h.items() + k.items() {
         match h {
@@ -200,16 +196,6 @@ namespace Tree<K: Compare, V> {
             leaf => node(leaf, a, w, leaf),
             node(l, k, v, r) with (into_l, into_r) => if a = k { node(l, a, w, r) } else { if a <= k { node(into_l, k, v, r) } else { node(l, k, v, into_r) } }
         }
-    }
-
-    theorem insert_here({ a, k: K }, h: a = k, l, r: Tree<K, V>, v, w: V): node(l, k, v, r).insert(a, w) = node(l, a, w, r) { Condition::taken(h) }
-
-    theorem insert_left({ a, k: K }, no: ¬(a = k), le: a <= k, l, r: Tree<K, V>, v, w: V): node(l, k, v, r).insert(a, w) = node(l.insert(a, w), k, v, r) {
-        trans(_, _, _, Condition::skipped(no), Condition::taken(le))
-    }
-
-    theorem insert_right({ a, k: K }, no: ¬(a = k), gt: ¬(a <= k), l, r: Tree<K, V>, v, w: V): node(l, k, v, r).insert(a, w) = node(l, k, v, r.insert(a, w)) {
-        trans(_, _, _, Condition::skipped(no), Condition::skipped(gt))
     }
 
     // Inserting into the tree is inserting into the map.
