@@ -6,23 +6,21 @@ reviewed: 2026-12-24
 Every function that `by read` accepts compiles to x86-64 bytes, with a theorem that calling the bytes gives what the function gives. A C program can link the result.
 
 ## Evidence
-- `sum` over a list of bytes is 92 bytes of machine code, and `sum_right` says that calling them returns `sum(xs)`, wherever the code, the stack and the buffer are.
+- `sum` over a list of bytes is 48 bytes of machine code, and `sum_right` says that calling them returns `sum(xs)`, wherever the code, the stack and the buffer are.
 - `twice_right` says the same for a routine that calls another, and `fibonacci_room` how much stack a recursive one needs: two words for each level.
 - `needs_no_plan`: the choice of registers is never a reason to refuse a routine. If a plan doesn't pass, there is code that keeps each word in a slot of its own.
-- 67 of the 69 routines in `lib/native/examples` compile, among them all five with calls.
+- Every routine in `lib/native/examples` compiles, among them those with calls.
 - Tables of constants lie in front of the code, once in each file. `crc32` with its table of 1024 bytes gave the same as a plain C version for 3,000 buffers. `constants_there`: every table that a program uses is found.
 - Arguments beyond the sixth word are on the stack, as in C. Functions of 8 to 11 words that call each other gave the same as C for 20,000 random inputs each.
 - Preconditions and overlapping buffers are tested at a call from C also for functions with more than six words of arguments. The test finds the others on the stack, and gives them back. It may use a table of constants.
 - A buffer may be one of several, depending on a test, in a loop that swaps two, or after a recursive call. The compiler knows which ones it can be, and a C program has chosen between buffers and tables.
 - Words that only wait for the end of a loop are saved before it. `matmul_32` has no saves in its loops, and runs in 3.3 cycles for a product and not 4.1.
 - Counting ones and zeros needs no newer processor. The three operations were compared with C at each width, for 2 million inputs.
-- `sum`, `memchr`, `memcmp`, `memcpy`, binary search, division at every width and `twice` were each called 200,000 times from C, with the same answers and with all registers that C wants back unchanged. `fibonacci`, `side` and `add_up` ran for all small arguments.
-- For the byte loops the code takes 1.5 to 3 times as long as gcc `-O2` without vectors, and for binary search 5.6 times. Most of the difference is in the code that arrives: loops are there two or three times.
+- `sum`, `memchr`, `memcmp`, `memcpy`, binary search, `sort`, division at every width and `twice` were each called 200,000 times from C, with the same answers and with all registers that C wants back unchanged. `fibonacci`, `side` and `add_up` ran for all small arguments.
 - On 126a89c6f, which has `claude/next` fef251cf8: `scripts/test` gives 1153 passed, 1 failed, 17 ignored, and the lints pass. The one is `the_rest_of_std_in_the_small_kernel` (424 unfinished, 412 allowed). It fails with the same number on fef251cf8 alone, and nothing in `lib/std` is different here.
 
 ## Remaining
-- Refused: `sort` and `planned`, which the reader reads twice. Changing a table of constants.
-- The reader also makes a call for each result, so a callee that changes a buffer and gives back a word can't be called.
+- Refused: changing a table of constants.
 - More than eight words of results.
 - Some tests on a program are still ours and should be theorems, such as that the summaries of routines settle. Section 10 of the design lists every test that can refuse a program.
 - Outside loops, words that live across a call go to the stack. A last call isn't a jump.
@@ -33,9 +31,9 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 None is open. Questions 8 to 13 at the end of the [design](../docs/native/compiler-design.md) have their answers there.
 
 ## Resume
-The tests that should be theorems, and then last calls as jumps: a program that is refused is worse than a slow one. A loop that swaps two buffers and gives both back compiles only with `claude/reader`, since the reader here reads it twice. With both branches together, five such programs compile, and `found_before_compiles` in the examples needs more kernel steps than a proof may take.
+The tests that should be theorems, and then last calls as jumps: a program that is refused is worse than a slow one. A loop that swaps two buffers and gives both back compiles, now that the reader reads it once.
 
-The reader has a session of its own (`claude/reader`). A change that reads every loop and call once is on `claude/fervent-gauss-9xhxga`, with [its issue](../issues/native-reader-one-loop-for-all-values.md).
+The reader has a session of its own (`claude/reader`). It reads every loop and call once now.
 
 ## Handoff
 - `lib/native/machine/`: `select` and `selected` (words), `sequence` and `counted` (counting bits), `plan` (guess), `assign` (test and proof), `slots` (code that needs no plan), `place` and `laid` (jumps), `encoded` (bytes), `called` (the frame and the return), `finished` (one routine), `no_plan` (`needs_no_plan`).

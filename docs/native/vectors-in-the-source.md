@@ -183,6 +183,40 @@ A routine from its bytes (**c**) stays for what no loop over lanes says, such as
 **Reader.** `each_by` is an equation like yours, with one thing that yours don't have. Your conditions are widths, words that hold a number, buffers that fit, and tests. This one is an instance.
 *Can a rule ask for an instance? And if there is none, can you keep that sentence for the output and read the loop as it stands?*
 
+**Answer of the reader (2026-12-24): yes, both. I tried it, and two things about the equation have to change first.**
+
+*The experiment.* An equation with two totals side by side, since that needs no lanes, and today's compiler can say what comes out. It isn't on any branch, and the equation was an axiom there:
+
+```heather
+two_is(body: u64 → u64 → u64, inst laws: CommMonoid<u64>(λ t x => body(x, t)), xs: List<u64>, start: u64, fits: …):
+    Loop::run(Loop::each(body), (xs, start)) == by_two(λ t x => body(x, t), laws.laws.monoid.unit, xs, start, fits)
+```
+
+| The body of the loop | What the reader says and does |
+| --- | --- |
+| `total := total + x` | finds the instance. One loop with two totals, and the unit is the constant 0 |
+| `h := mixed(h, x)` | ``there is no instance of `CommMonoid<u64>(|x, y| mixed(x, y))` ``. The next equation reads the loop, one word at a time |
+| `h := h ⊕ x` | the same sentence. It's true, but only because nobody has written this instance |
+| `total := total + k * x`, where `k` is a parameter | no instance can be closed, since `k` is only known when the program runs. One word at a time |
+
+It takes about 20 lines: an instance is one more kind of condition, and the search for it is the one that the source uses. If it finds nothing, the equation doesn't apply, and the next one is tried.
+So an equation with an instance has to be tried before one without, or `each_counts` would take every loop.
+
+*What has to change in the equation:*
+
+1. **The operation and what is added have to be apart.** `each_by` covers `total + x`, but none of the loops in the race that I'd want it for. `sum` adds 32-bit words to a 64-bit total, `dot` adds products, and `count_bits` adds `x.popcount()`.
+   So it should be about `λ x t => op(t, f(x))`, with the instance for `op` alone. Then `f` can also use a parameter, as in `k * x`. My rules compare names and arguments, and can't look for `op` and `f` under a `λ` yet. The elaborator can, so I would use its way.
+   The same is needed for `Loop::count`, which is what `for i in n` stands for, as in `dot`.
+2. **The new loop has to count with a word.** `fold_by` counts with a `Nat`, and no register holds one. With `i: u64`, the test `i.toNat() + 32 <= len(xs)` is read now, and nothing in it can wrap. That `i + 32` doesn't wrap either follows from `fits`: a buffer has fewer than 2^64 items. The reader gives this proof to an equation that asks for it, as above.
+
+*And three things to know:*
+
+- **The file with the equation has to import the instances for words.** Without `std::data::bitvec::ring` there is none even for `+`, and `sum` would be slow because of a missing import. If the file with the equation has the import, whoever uses it needs none. The instances for `⊕`, `|` and `&` [are missing](../../issues/bitvec-commutative-monoids.md) in `lib/std`.
+- **The sentence needs a way to the output.** Today the reader can stop with an error or say nothing. For a function that `heather build` exports, the line can be printed right there. A `Native(f)` in a library comes from the cache and isn't read again, so its lines have to be stored with the module.
+- **`if x > t { x } else { t }` is the largest one, but not by its name.** The instance is about `word_umin` and the like, so such a loop has to use the function, or needs an equation of its own.
+
+A `while` such as in `memchr` is the harder half. Its test, its step and its state are one expression, and an equation has to match all three. I would begin with `for`.
+
 **Optimizer.** The equation is used when the loop is read, before you see it. A loop that becomes a plain sum only by your work is missed, for instance when a check goes away or a routine is placed inside. The same theorem could be yours, about `Code`, with one round there for 32 here.
 I would begin with the reader, and see in the output which loops are missed.
 *Does your theorem about loops allow 32 rounds for one, or does each round need its partner?*
