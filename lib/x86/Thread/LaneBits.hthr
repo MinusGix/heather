@@ -26,6 +26,8 @@ namespace Lanes {
 
     theorem in_lane(w, m, m', b, n: Nat, e: m' == w + m, h: b < w, g: m' <= n): m + b < n { by omega }
 
+    theorem inner_index(a, a', c, d, b: Nat, e: a == a', g: d == a' + c): a + (c + b) == d + b { by omega }
+
     theorem under(a, b, c, r: Nat, h: a <= b, e: b + r == c): a <= c { by omega }
 
     // Bit `b` of lane `j` is a bit of the vector.
@@ -61,12 +63,37 @@ namespace Lanes {
 
     theorem bit_of(n, w: Nat, f: Nat → Bits(w), j, b: Nat, h: Lt(j, n / w), g: Lt(b, w)): Bits::bit(Bits::ofLanes(n, w, f), w * j + b) == Bits::bit(f(j), b) { chain(Nat::bit_ofNat(n, _, w * j + b, fits(n, w, j, b, h, g)), chain(list_digit(List::map(f, List::range(n / w)), j, b, g), map_eq(|x: Bits(w)| Bits::bit(x, b), _, _, get(f, bv(0, w), n / w, j, h)))) }
 
+    // Lane `j` of a vector that was made of a list of lanes.
+    theorem of_list(n: Nat, { w: Nat }, xs: List<Bits(w)>, j: Nat, h: Lt(j, n / w)): Bits::lane(Bits::ofList(n, xs), w, j) == List::getD(xs, j, bv(0, w)) { BitVec::ext_bit_at(w, _, List::getD(xs, j, bv(0, w)), |b, g| chain(lane_bit(Bits::ofList(n, xs), w, j, b, g), chain(Nat::bit_ofNat(n, _, w * j + b, fits(n, w, j, b, h, g)), list_digit(xs, j, b, g)))) }
+
     // Lane `j` of a vector that was made lane by lane.
     theorem of(n, w: Nat, f: Nat → Bits(w), j: Nat, h: Lt(j, n / w)): Bits::lane(Bits::ofLanes(n, w, f), w, j) == f(j) { BitVec::ext_bit_at(w, _, f(j), |b, g| chain(lane_bit(Bits::ofLanes(n, w, f), w, j, b, g), bit_of(n, w, f, j, b, h, g))) }
 
     theorem zip({ n: Nat }, w: Nat, f: Bits(w) → Bits(w) → Bits(w), x, y: Bits(n), j: Nat, h: Lt(j, n / w)): Bits::lane(zipLanes(w, f, x, y), w, j) == f(Bits::lane(x, w, j), Bits::lane(y, w, j)) { of(n, w, |i| f(Bits::lane(x, w, i), Bits::lane(y, w, i)), j, h) }
 
     theorem map({ n: Nat }, w: Nat, f: Bits(w) → Bits(w), x: Bits(n), j: Nat, h: Lt(j, n / w)): Bits::lane(mapLanes(w, f, x), w, j) == f(Bits::lane(x, w, j)) { of(n, w, |i| f(Bits::lane(x, w, i)), j, h) }
+
+    // A lane of a lane that is `h` times as wide.
+    theorem inner({ n: Nat }, x: Bits(n), m, w, h, i, j: Nat, wide: m == w * h, g: Lt(j, h)): Bits::lane(Bits::lane(x, m, i), w, j) == Bits::lane(x, w, h * i + j) {
+        BitVec::ext_bit_at(w, _, _, |b, l| {
+            have inside: Lt(w * j + b, m) = in_lane(w, w * j, w * Succ(j), b, m, mul_succ(w, j), l, le_trans(_, _, _, mul_le_mono_l(w, Succ(j), h, g), at_most_same(_, _, flip(wide))));
+            have at: m * i + (w * j + b) == w * (h * i + j) + b = inner_index(m * i, w * (h * i), w * j, w * (h * i + j), b, chain(map_eq(|m: Nat| m * i, _, _, wide), mul_assoc(w, h, i)), mul_add_distr(w, h * i, j));
+            chain(lane_bit(Bits::lane(x, m, i), w, j, b, l), chain(lane_bit(x, m, i, w * j + b, inside), chain(map_eq(Bits::bit(x), _, _, at), flip(lane_bit(x, w, h * i + j, b, l)))))
+        })
+    }
+
+    // The only lane of a vector is the vector.
+    theorem only({ n: Nat }, x: Bits(n)): Bits::lane(x, n, 0) == x { BitVec::ext_bit_at(n, _, x, |b, h| chain(lane_bit(x, n, 0, b, h), map_eq(|m: Nat| Bits::bit(x, m + b), _, _, mul_zero(n)))) }
+
+    // Two words are the same if their bytes are.
+    theorem same_bytes(k: Nat, x, y: Bits(8 * k), h: (q: Nat) → Lt(q, k) → Bits::lane(x, 8, q) == Bits::lane(y, 8, q)): x == y {
+        BitVec::ext_bit_at(8 * k, x, y, |i, l| {
+            let c = in_byte(i);
+            have fits: Lt(8 * c.byte + c.bit, 8 * k) = eq_subst_r(|i: Nat| Lt(i, 8 * k), c.is, l);
+            have inside: Lt(c.byte, k) = byte_in(c.byte, c.bit, k, fits);
+            eq_subst_r(|i: Nat| Bits::bit(x, i) == Bits::bit(y, i), flip(c.is), chain(flip(lane_bit(x, 8, c.byte, c.bit, c.small)), chain(map_eq(|z: Bits(8)| Bits::bit(z, c.bit), _, _, h(c.byte, inside)), lane_bit(y, 8, c.byte, c.bit, c.small))))
+        })
+    }
 
     theorem copies(n: Nat, { w: Nat }, x: Bits(w), j: Nat, h: Lt(j, n / w)): Bits::lane(Shuffle::replicate(n, x), w, j) == x { of(n, w, |_| x, j, h) }
 }

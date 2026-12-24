@@ -22,6 +22,7 @@ import x86::Thread::Programs::MemchrAvx;
 import x86::Thread::Programs::Memcpy;
 import x86::Thread::Programs::MulRow;
 import x86::Thread::Programs::Popcount;
+import x86::Thread::Programs::Sha256Rounds;
 import x86::Thread::Programs::Call;
 import x86::Thread::Programs::Sum;
 import x86::Thread::Shows;
@@ -61,3 +62,6 @@ theorem MulRow::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights },
 
 // AVX2 for the vectors, and BMI1 for TZCNT.
 theorem MemchrAvx::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, MemchrAvx::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(Rights::using(own, MemchrAvx::features), v.rip, MemchrAvx::code), given: Memchr::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, MemchrAvx::features), v.mem, Memchr::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, MemchrAvx::features), all := all, sub, run := run, calm := calm, Q := Memchr::Done(v), t := t, v := v, at, MemchrAvx::works(own := own, base := v.rip, p, v, given, Refl())) }
+
+// Four rounds of SHA-256. XMM registers belong to SSE2, and SHA256RNDS2 to the SHA extensions.
+theorem Sha256Rounds::on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(Rights::using(own, Sha256Rounds::features), all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), p: Program(Rights::using(own, Sha256Rounds::features), v.rip, Sha256Rounds::code), given: Sha256Rounds::Given(own, v)): Arrives(n, cfg, all, run, calm, Eventually::Keeping(Rights::using(own, Sha256Rounds::features), v.mem, Sha256Rounds::Done(v)), t) { Eventually::on_machine(n := n, cfg := cfg, own := Rights::using(own, Sha256Rounds::features), all := all, sub, run := run, calm := calm, Q := Sha256Rounds::Done(v), t := t, v := v, at, Sha256Rounds::works(own := own, base := v.rip, p, v, given, Refl())) }

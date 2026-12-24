@@ -71,6 +71,23 @@ namespace Asm {
 
     fn tzcnt(size: Size16Up, dst, src: Gpr) → Instr { Instr::bitOps(BitOps::countZeros(Half::low, size, dst, RegMem::reg(Reg::low(Size16Up::size(size), src)), FlagEffect::set)) }
 
+    // ## SSE
+    fn movdqu(dst: Xmm, a: Address) → Instr { Instr::simdMove(SimdMove::mov(Alignment::unaligned, Lane::b64, VecForm::legacy, Xmm::reg(dst), VecMem::mem(a))) }
+
+    fn movdquStore(a: Address, src: Xmm) → Instr { Instr::simdMove(SimdMove::movStore(Alignment::unaligned, Lane::b64, VecForm::legacy, a, Xmm::reg(src))) }
+
+    fn movdqa(dst, src: Xmm) → Instr { Instr::simdMove(SimdMove::mov(Alignment::aligned, Lane::b64, VecForm::legacy, Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))) }
+
+    // PADDB to PADDQ, PXOR and the like.
+    fn simd(op: PackedOp, lane: Size, dst, src: Xmm) → Instr { Instr::simdInt(SimdInt::binary(op, lane, OrMmx::vec(Packed::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))))) }
+
+    // PUNPCKLBW to PUNPCKHQDQ.
+    fn punpck(half: Half, lane: Lane, dst, src: Xmm) → Instr { Instr::simdShuffle(SimdShuffle::unpck(half, lane, OrMmx::vec(Packed::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))))) }
+
+    fn pshufd(dst, src: Xmm, control: Nat) → Instr { Instr::simdShuffle(SimdShuffle::shuffle(ShuffleOp::pshufd, OrMmx::vec(Unary::legacy(Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))), bv(control, 8))) }
+
+    fn sha(op: ShaOp, dst, src: Xmm) → Instr { Instr::crypto(Crypto::sha(op, Xmm::reg(dst), VecMem::reg(Xmm::reg(src)))) }
+
     // ## AVX
     // VMOVD and VMOVQ from a general register.
     fn vmov(size: Size16Up, dst: Xmm, src: Gpr) → Instr { Instr::simdMove(SimdMove::movFromInt(Encoding::vex, size, Xmm::reg(dst), GprMem::reg(src))) }
