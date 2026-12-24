@@ -10,7 +10,6 @@ import std::num::nat;
 import std::num::nat::{ sub, div, mod, mul };
 import std::data::bitvec::core;
 import std::data::bitvec::nat;
-import std::data::bitvec::ring;
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Std::BitVec;
