@@ -17,6 +17,9 @@ const QUESTIONS: &str = "the questions";
 const PROOF: &str = "the proof";
 
 /// The modules that the proof is written with.
+/// What tells which facts would have helped the optimizer.
+const MISSING: &[&str] = &["native", "optimize", "missing"];
+
 const LIBRARY: [&[&str]; 4] = [&["native", "native"], &["native", "forms"], &["native", "object", "exported"], &["native", "object", "outcome"]];
 
 /// A value that fits in a register, or a buffer of them.
@@ -59,8 +62,8 @@ struct Callee { id: u32, name: String, calls: Vec<usize> }
 
 /// Compile the functions and check the proof about the file. Returns the
 /// object file, the header and the proof.
-pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], names: &[&str], keep_proof: bool) -> Result<Output, String> {
-    let library = LIBRARY.iter()
+pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], names: &[&str], keep_proof: bool, missing: bool) -> Result<Output, String> {
+    let library = LIBRARY.iter().chain(missing.then_some(&MISSING))
         .map(|module| roots.locate(module).ok_or_else(|| format!("there is no module `{}`{}", module.join("::"), roots.no_module(module))))
         .collect::<Result<Vec<_>, _>>()?;
     let mut entries: Vec<&Path> = exports.iter().map(|e| e.entry.as_path()).collect();
@@ -88,6 +91,7 @@ pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Expo
         Ok(own_names.iter().find(|f| f.0 == path).ok_or("expected entry file")?.1.clone())
     };
     let mut imports = LIBRARY.map(|m| m.join("::")).to_vec();
+    if missing { imports.push(MISSING.join("::")) }
     for (_, name) in &own_names { if !imports.contains(name) { imports.push(name.clone()) } }
     // A file with `register native` can have code that these functions call, and
     // the optimizer uses each `rule theorem`.
@@ -99,6 +103,7 @@ pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Expo
     // First let the kernel work out what the bytes are.
     files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports });
     let built = workspace.build(&files)?;
+    let mut facts = Vec::new();
     let (functions, object) = built.with_client(QUESTIONS, |client| {
         let mut functions = Vec::new();
         for ((export, module), &name) in exports.iter().zip(&modules).zip(names) {
@@ -123,8 +128,17 @@ pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Expo
             let shape = trial.body(1).and_then(|body| shape(&trial, body)).ok_or_else(|| refuse("it has no C type"))?;
             if shape.passed.len() != params.len() { return Err(refuse("it has no C type")) }
             let params = params.into_iter().zip(shape.passed).map(|((name, text), passed)| Param { name, text, passed }).collect();
-            let compiled = Compiled { name, path, signature, params, ways: shape.ways, answer };
+            let compiled = Compiled { name, path: path.clone(), signature, params, ways: shape.ways, answer };
             compiled.result().map_err(refuse_text(&refuse))?;
+            if missing {
+                let source = format!("{}namespace Trial {{\n    fn missing → Nat {{ 1 * native::object::outcome::Native::as_number(Native::Optimize::Missing::report(rules, {}, Native::part(code)))(1) }}\n}}\n", source(&[]), compiled.value_names());
+                let found = client.elaborate(&source).map_err(|e| e.to_string()).and_then(|mut trial| text(&mut trial, 3));
+                facts.push(match found {
+                    Ok(lines) if lines.is_empty() => format!("{name}: no fact is missing that a rule asks for."),
+                    Ok(lines) => format!("{name}:\n{}", String::from_utf8_lossy(&lines).lines().map(|l| format!("  {l}\n")).collect::<String>().trim_end()),
+                    Err(why) => format!("{name}: can't say which facts are missing: {why}"),
+                })
+            }
             functions.push(compiled);
         }
         let source = format!("{head}namespace Trial {{\n    fn outcome → Nat {{ Elf::file_outcome({}) }}\n}}\n", list(&functions));
@@ -144,10 +158,11 @@ pub(super) fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Expo
         }
     })?;
     drop(checked);
-    Ok(Output { object, header: header(&functions), proof })
+    Ok(Output { object, header: header(&functions), proof, facts })
 }
 
-pub(super) struct Output { pub object: Vec<u8>, pub header: String, pub proof: String }
+/// `facts` says for each function which facts would have helped the optimizer.
+pub(super) struct Output { pub object: Vec<u8>, pub header: String, pub proof: String, pub facts: Vec<String> }
 
 /// What was made, and what someone who uses it can rely on.
 pub(super) fn report(names: &[&str]) -> String {
@@ -405,6 +420,11 @@ pub(super) fn bad_name(name: &str) -> Option<&'static str> {
 }
 
 impl Compiled<'_> {
+    /// The names of the values that the routine takes, as a list in Heather.
+    fn value_names(&self) -> String {
+        let all = self.params.iter().flat_map(|p| (0..p.passed.len()).map(move |i| if p.passed.len() == 1 { p.name.clone() } else { format!("{}.{}", p.name, i + 1) }));
+        format!("[{}]", all.map(|name| format!("b\"{}\"", name.bytes().map(|b| format!("\\x{b:02x}")).collect::<String>())).collect::<Vec<_>>().join(", "))
+    }
     /// The C type of the result, and the struct that it needs, if any.
     fn result(&self) -> Result<(String, String), String> {
         let words = |way: &[Type]| way.iter().map(|t| t.words()).sum::<usize>();

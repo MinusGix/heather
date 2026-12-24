@@ -114,6 +114,9 @@ header to `target`. The first build in a new cache checks `lib/native`, which ta
 - A result with several constructors is a struct: `way` is the constructor's number. The comments in the header say what each one is.
 - C can't pass proofs, so the caller has to meet the preconditions that the header lists. The proof says nothing about other calls.
 - `--proof <file>` keeps the proof. It is a Heather module, and `heather check --root lib --deny-axioms <file>` checks it again.
+- `--missing-facts` also says which facts would have made the code better, for example that `(x + y) & 255` is `x + y`, if `(x + y) <= 255` is known. It names the rules that fit but for a
+  condition that the compiler doesn't know, and work that stays in a loop since it may not be allowed before it. After an `if` that tests a condition, it is known.
+  A name such as `v5` stands for a value of a loop.
 - [What the proof rests on](../../docs/trust-base.md#object-files) is short, and worth reading.
 - An export with the name of a C library function, such as `memchr`, replaces it in the whole program. Compile the callers with
   `-fno-builtin`, or choose another name.

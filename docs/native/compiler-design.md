@@ -457,7 +457,7 @@ No theorem about a caller looks into the code of what it calls. A program with o
 **Agreed:** optimizations are theorems, anyone can add them, and we go to e-graphs directly. **Built** in
 [`lib/native/optimize`](../../lib/native/optimize/walk.hthr): the graph, rules from theorems, facts, and the walk over a program that uses them.
 [`compile_native`](../../lib/native/compile.hthr) runs it on every routine, and there is no way around it. Its theorem says that *the bytes* return what
-*the source* says, so it covers the optimizer. Of the loop optimizations, moving work out is built. The report of missing facts doesn't exist yet.
+*the source* says, so it covers the optimizer. Of the loop optimizations, moving work out is built. `heather build --missing-facts` says which facts would have helped.
 
 ```heather
 // The machine code of a program. `rules` are what the optimizer may use.
@@ -590,8 +590,20 @@ the person proving something ask the same question, so there should be one answe
 
 The optimizer has the first three. A condition of a rule is asked in this way: it holds if the graph has it as a true test, or if it follows from the ranges of what is in it. As a tactic for source proofs this isn't built.
 
-When an optimization doesn't happen for lack of a fact, the compiler can say which. That turns "why is
-this slow?" into a statement that you can go and prove. *Not built yet.*
+When an optimization doesn't happen for lack of a fact, the compiler says which. `heather build --missing-facts` prints:
+
+```text
+low_byte:
+  `(x + y) & 255` is `x + y`, if this is known: `(x + y) <= 255`
+scaled:
+  `a / b` is computed in every round, and could be before the loop, if this is known: `b != 0`
+```
+
+[`missing.hthr`](../../lib/native/optimize/missing.hthr) goes through the finished code once more with the same graph. At each value it asks which rules fit but for a condition that is neither known nor known to be false, and at each
+loop which operations stay in it since they may not be allowed before it. It is a function on code like the rest, so [an example](../../lib/native/examples/missing.hthr) can state what it says. Normal builds don't pay for it.
+
+What it doesn't have yet: the names of a loop's values (they are `v5`), the place in the source, and the name of the rule. And today the fact has to come from a test in the program. That a *proof* in the source counts
+too is question 31.
 
 ### Why an e-graph
 

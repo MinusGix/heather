@@ -119,7 +119,7 @@ impl Program {
 pub fn run(flags: &[&str]) -> Result<(), String> {
     let args = Args::parse(
         flags,
-        &[],
+        &["--missing-facts"],
         &[
             "--export", "--obj", "--header", "--proof", "--root", "--cache", "--emit-c", "--opt", "--target",
         ],
@@ -149,7 +149,7 @@ To compile a function of a file that is in no project, see `heather build --help
         fs::create_dir_all(&target).map_err(|e| format!("{}: {e}", files::label(&target)))?;
         let made = |ending| files::label(&target.join(format!("{}.{ending}", project.name)));
         let (obj, header) = (made("o"), made("h"));
-        let out = Output { obj: args.get("--obj").unwrap_or(&obj), header: Some(args.get("--header").unwrap_or(&header)), proof: args.get("--proof"), c: args.get("--emit-c"), opt, target: args.get("--target") };
+        let out = Output { obj: args.get("--obj").unwrap_or(&obj), header: Some(args.get("--header").unwrap_or(&header)), proof: args.get("--proof"), c: args.get("--emit-c"), opt, target: args.get("--target"), missing: args.has("--missing-facts") };
         return build(&Workspace::new(Some(args.get("--cache").map_or(target.join("cache"), PathBuf::from).as_path()))?, &roots, &exports, &out)
     }
     let path = args.one()?;
@@ -160,12 +160,12 @@ To compile a function of a file that is in no project, see `heather build --help
     let work = project::work(&args)?;
     let exports: Vec<_> = args.exports.iter()
         .map(|&name| Export { entry: path.into(), name, prefix: "", refuse: Box::new(move |message: &str| format!("{path}: {message}")) }).collect();
-    let out = Output { obj, header: args.get("--header"), proof: args.get("--proof"), c: args.get("--emit-c"), opt, target: args.get("--target") };
+    let out = Output { obj, header: args.get("--header"), proof: args.get("--proof"), c: args.get("--emit-c"), opt, target: args.get("--target"), missing: args.has("--missing-facts") };
     build(&Workspace::new(args.get("--cache").map(PathBuf::from).or(work[0].cache()).as_deref())?, &work[0].roots, &exports, &out)
 }
 
-/// The files to write. The last three are for the way through C.
-struct Output<'a> { obj: &'a str, header: Option<&'a str>, proof: Option<&'a str>, c: Option<&'a str>, opt: Option<&'a str>, target: Option<&'a str> }
+/// The files to write. `c`, `opt` and `target` are for the way through C.
+struct Output<'a> { missing: bool, obj: &'a str, header: Option<&'a str>, proof: Option<&'a str>, c: Option<&'a str>, opt: Option<&'a str>, target: Option<&'a str> }
 
 impl<'a> Output<'a> {
     /// An option that asks for C.
@@ -230,20 +230,21 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
         for (Export { refuse, .. }, name) in exports.iter().zip(&names) {
             if let Some(why) = native::bad_name(name) { return Err(refuse(&format!("cannot compile {name}: {why}"))) }
         }
-        let made = native::build(workspace, roots, exports, &names, out.proof.is_some())?;
+        let made = native::build(workspace, roots, exports, &names, out.proof.is_some(), out.missing)?;
         let mut staged = vec![Stage::write(out.obj, &made.object)?];
         for (path, text) in [(out.header, made.header), (out.proof, made.proof)] {
             if let Some(out) = path { staged.push(Stage::write(out, text.as_bytes())?) }
         }
         publish(staged)?;
         println!("{}\nwrote {} (export {})", native::report(&names), written.join(", "), names.join(", "));
+        if out.missing { println!("\nFacts that would have helped the optimizer:\n{}", made.facts.join("\n")) }
         return Ok(())
     }
     if let (Some(number), Some(other)) = (numbers, find(|u| u.others && !u.numbers)) {
         return Err((exports[other].refuse)(&format!("{} works with numbers of type Nat, which only the way through C has, and {} doesn't. Build them into two files", exports[number].name, exports[other].name)))
     }
-    if out.proof.is_some() {
-        return Err(format!("--proof needs functions on machine words and buffers. {}", match (out.asks_for_c(), numbers) {
+    if let Some(option) = out.proof.map(|_| "--proof").or(out.missing.then_some("--missing-facts")) {
+        return Err(format!("{option} needs functions on machine words and buffers. {}", match (out.asks_for_c(), numbers) {
             (Some(option), _) => format!("{option} asks for C, and nothing proves what a C compiler does."),
             (_, Some(i)) => format!("{} works with Nat, and goes through C, where nothing is proved.", exports[i].name),
             _ => String::new(),
