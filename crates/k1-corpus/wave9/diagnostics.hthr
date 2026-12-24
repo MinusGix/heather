@@ -22,6 +22,6 @@ theorem commit_keeps(e: Failure): committed(e).expected == e.expected = Refl();
 theorem commit_later(a, b: Nat, e: Failure, h: less(a, b) == True): commit_offsets(a, b, e) == committed(e) = by rw(h);
 theorem commit_idle(a, b: Nat, e: Failure, h: less(a, b) == False): commit_offsets(a, b, e) == e = by rw(h);
 fn is_committed(r: Retry) -> Bool {
-    Retry::decidable_eq(r, Committed, Bool, |p: r == Committed| True, |q: (r == Committed) -> Empty| False)
+    DecEq::cases(r, Committed, |t: Bool| Bool, |p: r == Committed| True, |q: (r == Committed) -> Empty| False)
 }
 theorem committed_flag: is_committed(Committed) == True = Refl();

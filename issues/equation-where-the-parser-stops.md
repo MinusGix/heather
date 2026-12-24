@@ -26,21 +26,21 @@ theorem g(x, b: ℕ, e: x = b): 0 = 0 { holds(x = b, e) }
 |---|---|
 | `a`, `b` | "expected ;, found `:=`", at the `:=`, which is right where it is |
 | `d`, `f` | "expected ), found `=`" |
-| `g` | "unknown named argument" |
+| `g` | "there is no parameter `x` here. If this argument is an equation, write it in parentheses: `(x = …)`" |
 
 The same types are fine as the statement of a theorem. All of them check with parentheses.
 
 - In `a` and `b` the type is read up to its second `=`, since an `=` may also begin the value (`let x: T = v`). A statement that has `:=` further on could be read to there.
   When `=` for a value is gone ([[one-spelling-pass]]) there is nothing left to guess. The type is read in `crates/syntax-v2/src/parser.rs`, with `Context::Binding`.
 - `d` and `f` can only be equations, since the name of an argument is one word.
-- `g` really has two meanings. The message should say that `(x = b)` is an equation.
+- `g` really has two meanings. Its message says what to write (2026-12-24).
 
 `lib/std/cost/union_find.hthr` has such parentheses in the type of a `have`.
 
 ## Done when
 
-`a`, `b`, `d` and `f` check, and `g` says what to write.
+`a`, `b`, `d` and `f` check.
 
 ## Log
 
-- 2026-12-24: - 2026-12-24: Also in the body of a `fn` that returns a `Sort`, behind an arrow in parentheses: `fn f(G: Sort, a, b: ℕ) → Sort { G ∧ (a <= b → a = b) }` says "expected type" at the second `a`. The same type is read in the statement of a theorem, and with `(a = b)` in parentheses. Found in lib/std/cost/native/notes.hthr, where a struct with two fields reads better anyway.
+- 2026-12-24: Also in the body of a `fn` that returns a `Sort`, behind an arrow in parentheses: `fn f(G: Sort, a, b: ℕ) → Sort { G ∧ (a <= b → a = b) }` says "expected type" at the second `a`. The same type is read in the statement of a theorem, and with `(a = b)` in parentheses. Found in lib/std/cost/native/notes.hthr, where a struct with two fields reads better anyway.

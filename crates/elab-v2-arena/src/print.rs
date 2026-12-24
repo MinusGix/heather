@@ -83,9 +83,10 @@ impl Module {
         self.arith_op(op).map(|_| op)
     }
 
-    pub(super) fn kernel_term(&self, t: &k::Expr, params: u16, ast: Option<&s::Ast<'_>>, names: Vec<String>) -> String {
+    pub(super) fn kernel_term(&self, t: &k::Expr, params: u16, ast: Option<&s::Ast<'_>>, names: Vec<String>, itself: Option<(String, usize)>) -> String {
         let mut a = Arena::default();
         a.reset();
+        a.itself = itself;
         a.levels.assume(params);
         let Ok(t) = a.proof(self, t, &mut HashMap::default(), 0) else { return "…".into() };
         Printer::new(self, &mut a, ast, names).show(t, LENGTH)
@@ -168,7 +169,7 @@ impl Elab<'_, '_> {
 
     /// The same for a term of the tactics, which keep their own.
     pub(super) fn tactic_term(&self, t: &k::Expr) -> String {
-        self.module.kernel_term(t, self.a.levels.tactic_params(), Some(self.ast), self.context_names(self.ctx.len()))
+        self.module.kernel_term(t, self.a.levels.tactic_params(), Some(self.ast), self.context_names(self.ctx.len()), self.a.itself.clone())
     }
 
     // A name that a later one hides can't be written, so it is marked.
@@ -270,7 +271,7 @@ impl<'a> Printer<'a> {
         text
     }
 
-    /// A statement as the source writes it, with its parameters in front.
+    /// A statement as the source writes it after the name of a theorem.
     /// `instance` says which of them stand for an instance.
     pub(super) fn statement(&mut self, mut t: E, instance: impl Fn(usize) -> bool) -> String {
         (self.a.levels.fuel, self.a.next_ask) = (FUEL, usize::MAX);
@@ -283,7 +284,7 @@ impl<'a> Printer<'a> {
             t = b;
         }
         let goal = self.term(t, 0, false);
-        if params.is_empty() { goal } else { format!("({}): {goal}", params.join(", ")) }
+        if params.is_empty() { format!(": {goal}") } else { format!("({}): {goal}", params.join(", ")) }
     }
 
     fn write(&mut self, text: impl Into<String>) -> String {
@@ -712,6 +713,11 @@ impl<'a> Printer<'a> {
                 let mut head = t;
                 while let App(f, _) = self.a.get(head) { head = f; }
                 let head = self.term(head, ATOM, false);
+                // The proof that a measure goes down isn't written either.
+                let args = match &self.a.itself {
+                    Some((name, arity)) if !self.full && *name == head && args.len() == arity + 1 => &args[..*arity],
+                    _ => &args[..],
+                };
                 (ATOM, self.applied(head, &args.iter().map(|&x| (x, true)).collect::<Vec<_>>()))
             }
         }

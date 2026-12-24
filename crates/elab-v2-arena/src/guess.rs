@@ -79,7 +79,7 @@ impl Elab<'_, '_> {
 impl Module {
     /// Elaborate a declaration, again for each number that turns out to have
     /// another type.
-    pub(super) fn item(&mut self, ast: &s::Ast<'_>, root: s::DeclId, accept: &mut impl FnMut(Checked), scratch: &mut Scratch) -> Result<()> {
+    pub(super) fn item_guessing(&mut self, ast: &s::Ast<'_>, root: s::DeclId, accept: &mut impl FnMut(Checked), scratch: &mut Scratch) -> Result<()> {
         loop {
             let known = self.guesses.borrow().len();
             match self.item_once(ast, root, accept, scratch) {

@@ -1,10 +1,14 @@
 import self::nat;
+import std::core::condition;
+import std::core::equality;
 import std::core::relation::laws;
 
 inductive Int {
     OfNat(n: Nat),
     NegSucc(n: Nat)
 }
+
+generate decidable_eq(Int);
 
 fn int(n: Nat) → Int { OfNat(n) }
 
