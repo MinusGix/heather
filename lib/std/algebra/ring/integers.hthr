@@ -120,7 +120,7 @@ namespace Semiring<K: Semiring> {
 }
 
 namespace Ring<K: Ring> {
-    fn of_int(z: Int) → K {
+    fn of_int as ↑(z: Int) → K {
         match z {
             OfNat(n) => K.count(n),
             NegSucc(n) => -K.count(Succ(n)),

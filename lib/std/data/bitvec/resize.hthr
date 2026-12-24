@@ -6,6 +6,9 @@ import self::nat;
 namespace BitVec {
     fn resize({ n: Nat }, x: BitVec(n), w: Nat) → BitVec(w) { ofNat(toNat(x)) }
 
+    // `↑x`, where a word that is at least as long is expected. The value is `x.resize(m)`.
+    fn widen as ↑({ n, m: Nat }, x: BitVec(n), fits: n <= m := by omega) → BitVec(m) { resize(x, m) }
+
     fn as_u8({ n: Nat }, x: BitVec(n)) → BitVec(8) { resize(x, 8) }
 
     fn as_u16({ n: Nat }, x: BitVec(n)) → BitVec(16) { resize(x, 16) }
