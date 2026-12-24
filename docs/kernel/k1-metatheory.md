@@ -597,6 +597,97 @@ open contexts, typed inversion and a computational interpretation into
 the base. **Stay with Acc + Below** unless such proofs and a measured
 benefit are available.
 
+## Plan: data types keep the logic consistent
+
+*2026-12-24, for the rules at `da43266103b9`.* Nearly all of the library uses data types,
+and no proof says that K1's rules for them are safe. This plan is for a Lean theorem in
+[`lean/k1`](../../lean/k1/README.md):
+
+> Take any list of declarations that follow the rules, with inductive blocks and
+> coinductive records, without axioms, and with universes up to 3. No closed term has type
+> `Empty`.
+
+The proof gives each type a set and shows that every rule is true of sets. `Empty` is the
+empty set, so nothing is in it. This works today for the core rules (`K1.Model`).
+
+The work is tracked in [an issue](../../issues/k1-data-types-consistent-in-lean.md).
+
+**Size:** about 2,500 to 3,500 lines of Lean in steps 1 to 5. That's my estimate from
+reading. For comparison, the core rules took 2,100 lines (`Sets.lean` and `Model.lean`). The
+part where I expected the hard mathematics, step 0, is done and took 224 lines. What is
+left is mostly bookkeeping with de Bruijn indices, and `ZFSet.{4}` is large enough.
+
+| Step | What | Lines |
+| --- | --- | --- |
+| 0 | Sets for mutual indexed families and indexed records. **Done** | 224 |
+| 1 | Prove the core for K1's own rules, not for a stricter version | 200 to 300 |
+| 2 | Write down in Lean what a declaration adds | 500 to 700 |
+| 3 | Give telescopes, constructor fields and recursive positions their sets | 600 to 800 |
+| 4 | Show that each new constant is in its type, and that its reduction is true | 900 to 1,200 |
+| 5 | Add the new rules to the main induction, and conclude | 300 to 500 |
+
+**Step 0, done.** `treeSet` is a block and `recordSet` a record, each with its
+constructor, eliminator, computation rules and universe. Two questions were open:
+
+- *Can members of a block have different sorts?* Say `A : Sort 0` and `B : Sort 1` in one
+  block, where `B` contains an `A`. One big set of trees for both would be too large for
+  `A`. `tree_restrict` shows that a tree in `A` only uses constructors that `A` can reach,
+  and those are small.
+- *Is it safe that ι doesn't compare parameters?* `Rec p … (C p' f)` reduces without a look
+  at whether `p` and `p'` agree. For typed terms it's safe. The constructor's value doesn't
+  mention `p'`, a tree determines its label, children and index (`tree_inv`), and a
+  function determines its domain (`piSet_domain`). So this proof doesn't need injectivity
+  of `Const` applied to arguments, which subject reduction does.
+
+**Step 1.** `K1.Model` asks for more than K1 does. For `(λ x: A. b) a → b[a]` it wants a proof
+that `a : A`, and similar for `Succ`, `MkSquash` and `UnsquashEmpty`. K1 only knows that
+the whole term has a type. Getting from there to `a : A` seems to need injectivity of Π, and
+in sets Π isn't injective. There is a way around it. Strengthen the induction, so that a
+typed term also has well-behaved parts: in `f a`, the value of `f` is a function on some
+set that contains the value of `a`. For a λ that set must be its own domain, by
+`piSet_domain`. This is an argument on paper. I went through every reduction with it, and
+haven't proved it in Lean. Do this step first. It is useful alone, because the
+checker in `CheckSound` is proved sound for K1's rules and not for the stricter ones.
+
+**Step 2.** `Nominal.lean` has the shape of declarations and the positivity check. Missing are
+the generated types of families, constructors, recursors, projections and `Corec`, and the
+reductions. Don't add each of them to `Step`: every proof in the 43 modules goes through
+its cases. Add one case, "a reduction that the signature lists", and one comparison for structures
+with η. The proofs about the bare signature list none, so they close these cases as they
+do for definitions today. The generated types are long and easy to get wrong. Compare them
+with what `crates/k1` generates for the blocks in its tests, by exporting both.
+
+**Step 3.** Parameters are part of the environment. A label is a constructor's number with a
+tuple of its plain fields, a position is a recursive field with a tuple of its
+arguments. Later fields can't mention a recursive one, and `Nominal.Raw` says so. The
+values of indices and arguments therefore depend on the label only. `eval_raw` in
+`Model.lean` is this kind of lemma.
+
+**Step 4.** The largest step. A recursor takes parameters, motives, minor premises, indices and a
+tree, each shifted past the others. The mathematics is `tree_rec` and `record_corec`. A
+structure with η has one constructor and only plain fields, so its set is a set of tuples.
+
+**Step 5.** `Related`, `Compatible` and `Equal` in `Model.lean` each get a case. A declaration
+extends `SigValid`, like definitions do.
+
+**Good first milestone:** steps 1 to 5 for a block with one member, without
+indices. That covers lists and options, and shows whether the estimates hold. Then add
+indices and more members, for which step 0 is ready, then records.
+
+### What this theorem won't say
+
+- **Every universe.** The bound is a number in Lean. With the universes as a parameter, any
+  fixed bound works, at one more universe of Lean each. One proof for all bounds needs the other
+  model, `K1.RawConv`. It covers all levels, but no definitions at all. Adding definitions
+  and data types there is a second project, probably larger than this one. The library
+  writes nothing above `Sort(1)`. I didn't measure which levels its generic definitions are
+  used at.
+- **That K isn't provable.** In sets, any two proofs of an equality are equal.
+- **That checking always ends**, or that reduction preserves types.
+- **That the Rust kernels follow the rules.** `CheckSound` has a checker in Lean for the core. It
+  would need data types too, perhaps 1,000 lines. After that, that checker could check the
+  library itself, which says more than a comparison of Rust with Rust.
+
 ## Lean 4 twin and trust boundary
 
 Use two layers, unbounded inductive derivations and a partial executable
