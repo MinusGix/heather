@@ -1,70 +1,34 @@
 ---
-title: The numeral crate's limb arithmetic compiled from Heather and linked into heather
+title: Arithmetic on large numbers, compiled and proved
 status: open
 labels: [native,self-hosting,kernel,design]
 area: heather-in-heather
-milestone: [nh-library]
+milestone: [nc-numbers]
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
-A third linked target, after the lexer and SHA-256 (Minus, 2026-11-10:
-"Another useful target would numeral eventually. This may be slower as we
-don't have a proper optimizer yet but we will eventually").
+Minus named large numbers as a good third target for Heather's own compiler, after the lexer and
+SHA-256 (2026-11-10). The code is small, the checker relies on it, and each operation has a
+specification of one line: the result is the right number.
 
-`crates/numeral` is the arbitrary-precision natural every stage shares: the
-lexer reads a literal into it, the kernel's `Term::NatLit` carries it, and
-the kernel relies on `is_zero`, `pred` and `limbs`. It is small, it is in
-the trusted base, and its operations are loops over little-endian `u64`
-limbs: `pred` (a borrow walking up), `succ`, `mul_add` (a limb times a
-`u64` plus a carry, what `parse` folds over digits), `div_rem` by a `u64`
-(what `Display` folds), `bits`, `bit`, and the comparison. Each has a
-one-line specification over `Nat`, which is what makes it a good target:
-the theorem a linked export carries is "this is the number".
+## What should happen
 
-## What it needs that the first two targets do not
+- The value of a list of words as a `Nat`, lowest word first, in the library.
+- Compiled functions that work on words in place: add one, subtract one, compare, multiply by a word
+  and add a word, divide by a word. Those are what reading, printing and comparing numbers need. Each
+  has a theorem on `Nat`.
+- A number can become one word longer or shorter. The caller owns the memory and gets the new length.
+- Then general addition and multiplication.
 
-- **A wide multiply and a divide.** `mul_add` is a 64×64→128 product plus
-  two carries; `div_rem` divides a 128-bit value by a 64-bit one. Both are
-  [[x86-wide-multiply-and-carry]]'s (`MUL`, `DIV`, `ADC`/`SBB` or the
-  flag-free forms), with `bitvec`'s wide-product laws
-  ([[bitvec-rotates-and-wide-ops]]).
-- **A buffer the callee writes and whose length changes.** `pred` and
-  `mul_add` return a number with one limb fewer or more. Under
-  [[native-library-exports-design]]'s contract the caller owns the memory,
-  so the export is "limbs in place, new length returned", with the Rust
-  side keeping `Arc<[u64]>` and the normal-form invariant (`Big` exactly
-  past `u64::MAX`, top limb nonzero) stated as the export's postcondition.
-- **The specification.** A limb list's value as a `Nat` (little-endian,
-  base 2^64) and each operation's equation against `Nat`'s. The library
-  has the single-word half (`bitvec_nat`); the list half is new and is
-  [[machine-words-modular-ring]]'s neighbour.
-
-## What it does not need
-
-Nothing here is secret-dependent, so no constant-time theorem, and nothing
-allocates on the Heather side.
-
-## Order
-
-After `sha2-compress-native`'s buffer-held state (the first export that
-writes memory) and after the wide multiply. The Rust stays the fallback
-and the oracle: the tests are the crate's own (`display_round_trips_in_every_radix`,
-`order_is_numeric_and_pred_borrows_across_limbs`) run over both, plus a
-differential over varied limb vectors, as `crates/linked/tests` does for
-the hashes.
-
-## Speed
-
-Linked code is slower than rustc's today (every live register saved around
-a call, a frame per leaf, no instruction selection past the obvious). That is
-accepted for this target: numerals past one limb are rare, and the small
-case never leaves Rust. Record the ratio with the export, so the optimizer
-work has a number to move.
+It needs the product of two words and a division of two words by one
+([[x86-wide-multiply-and-carry]]), and code that changes memory in place. It doesn't have to run in
+constant time. `docs/native/compiler-design.md` part F, one generic routine at `u8`, `u64` and `Nat`,
+needs the same functions.
 
 ## Done when
 
-`pred`, `mul_add`, `div_rem` and the comparison are `runtime fn`s proved
-against the `Nat` specification, linked through `crates/linked` under the
-regeneration gate, and `crates/numeral` calls them behind a switch with
-its tests and the whole suite unchanged.
+These functions are compiled and proved, and give the same answers as the Rust code that the checker
+uses today, on random numbers of many lengths.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/numeral-linked.md`.

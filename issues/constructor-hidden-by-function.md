@@ -2,6 +2,8 @@
 title: A function `Type::name` silently hides the constructor of the same name
 status: open
 labels: [elaborator,names]
+area: language
+milestone: [none]
 created: 2026-12-22
 updated: 2026-12-22
 ---

@@ -15,7 +15,7 @@ Every function that `by read` accepts compiles to x86-64 bytes, with a theorem t
 - Refused: calls (5 routines), counting bits (3), tables of constants (2), and `sort` and `planned`, which the reader reads twice.
 - More than six words of arguments, or eight of results.
 - No theorem yet that there is always a plan for the registers. All refusals of the examples have one of the reasons above.
-- No object file. The bytes were loaded by a test program.
+- Object files are in a [note of their own](native-object-files.md).
 - Nothing follows the processor model yet.
 
 ## Decision

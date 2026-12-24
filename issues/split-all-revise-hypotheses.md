@@ -1,10 +1,10 @@
 ---
 title: split_all: revise hypotheses that mention the scrutinee it splits
-status: open
+status: closed
 labels: [tactics,proofs,elaboration]
 area: tactics
 created: 2026-10-02
-updated: 2026-11-17
+updated: 2026-12-24
 ---
 
 When `split_all` splits a scrutinee, the motive covers only the goal. A
@@ -31,3 +31,4 @@ Related: [[split-all-reduce-defined-heads]].
 - 2026-11-05: gardener: cites a file it shares with [[literal-classes-need-importing]] (`docs/archive/native-programs-read-like-programs-design.md`); [[split-all-through-recursive-definitions]] (`docs/tactics/goal-combinators.md`); [[tactic-composition-ergonomics]] (`docs/tactics/goal-combinators.md`).
 - 2026-11-15: A hypothesis with a test of its own (`h: is_digit(c) = True`) is now reverted at split_all's root and split as a premise; a premise binder is split before it is introduced, and a case where it reads `False = True` is closed (docs/tactics/program-proof-tactics-design.md §3 A, lib/_tests/std/tactic/split_all_tests.hthr). Left: a hypothesis with no test of its own that a later split substitutes into is still not revised.
 - 2026-11-17: Route offered: `split_all` reads each hypothesis that is an equation with one stuck side through `matching::hypothesis_through_calls` (goal-motive-synthesis-design §4.7) and generalizes it into its own motive at that reading, so the case split and `split_all` share one rule for which hypotheses are refined. See also [[cases-on-hypothesis-tactic]].
+- 2026-12-24: Closed: done. split_all doesn't come back; ground and match revise the facts that mention the value they split. docs/language/working-on-goals-design.md, Decided; I ran: (if b { n } else { n + 1 }) < 3 ⊢ n < 3 by ground(), and f(b) < 3, b = true ⊢ f(true) < 3 by match b { _ => by ground() }, both check

@@ -4,7 +4,7 @@ status: open
 labels: [mathematics,analysis]
 area: mathematics
 created: 2026-10-27
-updated: 2026-10-28
+updated: 2026-12-24
 ---
 
 Layer F of `docs/library/analysis-foundations-design.md` (§10): every perturbation
@@ -27,7 +27,7 @@ Scope:
 - a width-expansion probe in the shape of Roberts–Yaida–Hanin (a statistic
   of a toy network at order `1/n` with an `O(n⁻²)` remainder over a finite
   dataset);
-- a probe reading `Format::gamma` bounds as `n·u + O(u²)` at `u → 0⁺`,
+- a probe reading `gamma` (`lib/std/float/error.hthr`) bounds as `n·u + O(u²)` at `u → 0⁺`,
   without restating the float library.
 
 Exponentially small terms and perturbation of differential equations
@@ -39,3 +39,5 @@ belong to [[grid-based-transseries]].
 - **[[certified-expansions]]**: the expansion statement.
 - **[[taylor-model-enclosures]]**: bounds uniform in `ε` over `|ε| ≤ r`; the
   general theorem waits for them rather than shipping the polynomial case first.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/regular-perturbation-expansions.md`.

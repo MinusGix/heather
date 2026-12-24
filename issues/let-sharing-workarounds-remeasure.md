@@ -1,10 +1,10 @@
 ---
 title: Re-measure the shared and extra-function workarounds now that a let is one node
-status: open
+status: closed
 labels: [elaboration,sharing,performance,native]
 area: language
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-24
 ---
 
 [[elaborated-let-sharing-lost]] made a block `let`'s value one node at all
@@ -40,3 +40,4 @@ and filed against it.
 ## Log
 
 - 2026-12-01: Evidence for the evaluation question (measured 2026-12-01 on a parallel branch, before `reshare` landed): the kernel evaluator keeps no per-node value cache (`eval_tm` steps the syntax; a value is computed once only when a λ binds it into the environment), so one node per value does not by itself make a `let` evaluate once. The evaluate-once spelling already in the language is `have x = e;`, the same β-redex as `shared(e, λ x => …)` (docs/language/have-design.md §1). It elaborates in a plain `fn` (`refl` still computes through it) and a `runtime fn` accepts it; not yet probed is whether the reflector reads a `have` as one value. Where the value need not be visible to conversion, `have` is the candidate replacement for both workarounds; docs/proof-patterns.md now says so.
+- 2026-12-24: Closed: done. A shared `let` costs one node, and the workarounds went with the old library. Measured 2026-12-24: 10, 20 and 40 lets, each used twice by the next, take the same time; `Let` is a term of the kernel in crates/k1/src/lib.rs

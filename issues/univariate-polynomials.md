@@ -5,34 +5,30 @@ labels: [stdlib,mathematics,algebra,polynomial]
 area: mathematics
 milestone: [math-number-theory]
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
-Area 4 of the 2026-11-10 ranking. Independent of the gcd round.
-
-`lib/std/tactic/ring.hthr` normalises polynomial expressions and exports
-no polynomial type. `hurwitz.hthr` has formal series. Clients waiting:
-[[power-series-evaluation]], [[taylor-model-enclosures]],
-[[finite-linear-algebra]] (characteristic polynomials later), the
-polynomial algebra of `ml-gaussian-states`, CRC and GF(2^n).
+The library has no polynomial type. `ring` normalises polynomial expressions
+(`lib/std/tactic/arith`) but keeps the type to itself, and `lib/std/algebra/hurwitz.hthr` has
+formal series. Waiting for it: [[power-series-evaluation]], [[taylor-model-enclosures]], the
+polynomial algebra of [[ml-gaussian-states]], CRC and GF(2^n).
 
 ## Scope
 
-- `Poly(R)` as coefficient lists up to trailing zeros (a setoid, or
-  normalised when `R` decides zero; decide in the round and record why),
-  the `CommRing` instance, evaluation as a ring homomorphism, Horner.
-- Degree and leading coefficient where `R` decides zero; division with
-  remainder by a monic polynomial; the factor theorem; a nonzero
-  polynomial over an integral domain has at most `degree` roots.
-- Truncation to and from [[formal-power-series]]'s jets.
-- `GF(2)[x]` as the instance at `Bool`/`ZMod(2)` with carry-less
-  multiplication on words as its computation, for CRC and GHASH.
+- `Poly(R)` as coefficient lists up to trailing zeros. Decide whether equality is `≈` or lists
+  are normalised when `R` can test for zero, and write down why. An instance of `CommRing`,
+  evaluation as a ring homomorphism, Horner's rule.
+- Degree and leading coefficient where `R` can test for zero; division with remainder by a monic
+  polynomial; the factor theorem; a nonzero polynomial over an integral domain has at most
+  `degree` roots.
+- Truncation to and from [[formal-power-series]].
+- `GF(2)[x]`, with multiplication without carries on words as its computation, for CRC and
+  GHASH.
 
-## Done when
+`Deriv::poly` (`lib/std/analysis/calculus/derivative.hthr`) differentiates `∑ c(i)·x^i` given as a
+function `c`. It should become a statement about `Poly`.
 
-Evaluation is a homomorphism cited by one analysis client, and CRC-32 of
-a literal buffer is stated as a polynomial remainder and evaluated.
+Done when an analysis client cites that evaluation is a homomorphism, and the CRC-32 of a
+literal buffer is stated as a polynomial remainder and evaluated.
 
-## What it assumes from elsewhere
-
-- **[[semiring-ring-structure-api]]** owns the ring classes.
+The text before the move to K1: `git show legacy-final-2026-12:issues/univariate-polynomials.md`.

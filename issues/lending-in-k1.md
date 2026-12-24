@@ -4,7 +4,8 @@ status: open
 labels: [elaborator,syntax]
 area: heather-in-heather
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
+milestone: [nc-ownership]
 ---
 
 `&mut` works in K1: in parameters, at calls, in methods and in class fields.
@@ -44,3 +45,10 @@ The first is small. The other two make a call depend on a proof search, which fi
 ## Done when
 
 `&mut xs[i]` works, or is given up with a reason. Everything else that this issue asked for is done.
+
+## From merged issues
+
+- [[parameter-modes-later]]: two elements at once, which is point 2 above. Its other wishes work today: a condition may
+  lend (`if next(&mut t) { t } else { … }`), and a statement that would lose an answer is refused with "`next` also gives
+  an answer, which would be lost here". The index of `f(&mut xs[i], &mut i)` has to be read once, before the call
+  ([the design](../docs/language/ownership-k1-design.md), §8).

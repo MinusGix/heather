@@ -1,12 +1,12 @@
 ---
 title: omega's guard round: open a recursion past its first element and a case arm's match
-status: open
+status: closed
 thread: Make compiler correctness proofs elegant
 labels: [tactics,omega,proofs]
 area: tactics
 milestone: [tac-general]
 created: 2026-11-16
-updated: 2026-11-16
+updated: 2026-12-24
 ---
 
 `omega`'s guard round (`split_bool_guards`, `crates/elab/src/omega_cert.rs`) reads a guard written with `&&` and opens a Bool definition by one δ step, but stops at two shapes `known` now reads (issues/bool-guard-facts-by-known.md):
@@ -19,3 +19,7 @@ updated: 2026-11-16
 ## Done when
 
 `omega(h)` proves `c <= 8` from `h: all_fit([a, b, c]).IsTrue()`, and `omega(f)` proves `args.len() <= 6` in `Layout::call_fits_parts`.
+
+## Log
+
+- 2026-12-24: Closed: merged into [[omega-closes-arbitrary-goal-by-contradiction]]. Same need: read tests that return a Bool. ground does it today, omega doesn't.

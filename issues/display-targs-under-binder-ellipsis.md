@@ -1,10 +1,10 @@
 ---
 title: A type argument that mentions a display binder still prints as `<…>`
-status: open
+status: closed
 labels: [frontend,diagnostics]
 area: language
 created: 2026-09-17
-updated: 2026-09-17
+updated: 2026-12-24
 ---
 
 `Elaborator::display_targs` recovers a declaration's monomorphized type
@@ -75,3 +75,4 @@ fix this case could not print at all.
 - 2026-09-17: Filed from the [[pi-codomain-record-mismatch-panics-kernel]] fix,
   which turned this case from a process abort into an ellipsis and stopped
   there deliberately.
+- 2026-12-24: Closed: done. A type under a binder is printed in full. Tried on 2026-12-24 with the current checker: the goal prints `(a: A) -> Both<P(a), R>`. crates/elab-v2-arena/src/print.rs

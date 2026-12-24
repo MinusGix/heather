@@ -1,10 +1,10 @@
 ---
 title: Reuse process-accepted semantic worlds across consumers
-status: open
+status: closed
 labels: [tooling,elaboration,performance,caching,design]
 area: infrastructure
 created: 2026-08-30
-updated: 2026-08-30
+updated: 2026-12-24
 ---
 
 `SemanticSession` safely reconstructs a world from disk images, but every new
@@ -40,3 +40,6 @@ sharing, never by allocation address or unchecked deserialization.
 - **[[semantic-cache-lifecycle]]** owns persistent-disk cleanup, not resident
   world lifetime.
 
+## Log
+
+- 2026-12-24: Closed: merged into [[declaration-slice-replay]]. One process answering many questions about unchanged imports is the same need

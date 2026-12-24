@@ -1,10 +1,10 @@
 ---
 title: Move words between homes, and fix a calling convention for native procedures
-status: open
+status: closed
 labels: [native,x86]
 area: heather-in-heather
 created: 2026-10-28
-updated: 2026-11-11
+updated: 2026-12-24
 milestone: [nh-procedures]
 ---
 
@@ -32,3 +32,4 @@ arguments and results go.
 - 2026-11-11: docs/native/native-procedures-are-functions-design.md §2.3 proposes the convention for U5 of [[native-one-compiler]]: the function compiler's (six argument registers, RBX, RBP and R12 to R15 kept, the first result in RAX), the callee saving what it uses, R10 carried in RBX across a call. Per-procedure homes and moves between homes stay here.
 - 2026-11-11: U5's step 5b fixed half the convention: the callee saves. A procedure's entry stores every pool register the program's homes use and its exit puts them back, so a caller's registers and frame are as they were across a call and the caller pushes nothing. What stays here: the saved set is the program's (homes are global), so a procedure that uses two registers still saves all the program's; per-procedure homes would make it the procedure's own. RBX is scratch and unsaved, which an export changes.
 - 2026-11-11: U5's step 5c fixed the rest of the convention in code ([[native-one-compiler]]): one call sequence for a procedure and a function (`Prog::calls`), results in RAX, RDX, RCX, RSI, RDI, R8 (`result_registers()`), and a procedure keeping RBX and of R12 to R15 and RBP those a word of the program lives in (`Homes::kept`). R10 stays a home that no callee keeps; every caller carries it in RBX. What stays here is unchanged: the kept set is still read off the program's homes and not the procedure's, and there are no moves between homes.
+- 2026-12-24: Closed: merged into [[function-ir-values-in-kept-registers]]. Direct moves exist; a convention of our own is kept there

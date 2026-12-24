@@ -1,29 +1,32 @@
 ---
-title: Double rounding through round to odd
+title: "Round to odd: its laws, and rounding twice"
 status: open
-labels: [mathematics,floating-point]
+labels: [mathematics, floating-point, lost-in-cutover]
 area: mathematics
 milestone: [math-float]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-23
 ---
 
-Rounding to odd at `p + 2` bits and then to nearest at `p` bits equals
-rounding to nearest at `p` (Boldo and Melquiond's double-rounding theorem):
-the use design §5.4 of `docs/library/floating-point-design.md` had in mind for
-round to odd, and the reason P3109 offers `ToOdd`.
+Rounding to odd is what makes it safe to round twice: round to odd with two more bits of
+precision, then to nearest, and you get the same as rounding to nearest at once (Boldo and
+Melquiond). It is how a compiler can compute in a wide format and convert, and why P3109
+offers `ToOdd`.
 
-## What it assumes from elsewhere
+Today `round_odd` and `round_dir` (`lib/std/float/project.hthr`) are functions with no
+theorem about their results.
 
-- **`lib/std/num/float/project.hthr`** owns `Format::round_odd` and its
-  exactness (`round_odd_even_exact`, docs/library/float-p3109-design.md §6).
-  Assumed here: only that an even result inside the range is exact.
+1. **Bring back what was proved.** The result of `round_odd` is one of the two
+   neighbours (`Format::round_odd_faithful`), an even result inside the range is exact
+   (`Format::round_odd_even_exact`), and the same for rounding toward and away from zero
+   (`round_dir_faithful`). Old file:
+   `git show legacy-final-2026-12:lib/std/num/float/project.hthr`.
+2. **Then the theorem on rounding twice**, which was never written. The formats are a
+   narrow `F` and a wide `G` with two more fraction bits and a range that contains
+   `F`'s. The odd rounding lands on a midpoint of `F` only when the value is that
+   midpoint, because a midpoint of `F` is an even float of `G`, and
+   `round_odd_even_exact` makes it exact.
 
-## Notes
+Design: `docs/library/float-p3109-design.md` §6.
 
-The two formats are a narrow `F` and a wide `G` with two more fraction
-bits and a range that contains `F`'s. The proof is usually stated as: the
-odd rounding lands on a midpoint of `F` only when the value is that
-midpoint, because a midpoint of `F` is an even float of `G` and
-`round_odd_even_exact` makes it exact. Conversion from `G` to `F` is
-`Format::round_dyadic` of the `G` float's dyadic.
+The text before the move to K1: `git show legacy-final-2026-12:issues/float-double-rounding.md`.

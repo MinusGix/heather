@@ -1,11 +1,11 @@
 ---
 title: rt: prove that a pure term's lowered region stores nothing and calls only pure functions
-status: open
+status: closed
 labels: [native,runtime,proof]
 area: heather-in-heather
 milestone: [nh-library]
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
 `FTm::lower` (lib/native/runtime/rt_file_lower.hthr) lowers a pure term
@@ -44,3 +44,7 @@ The primitive table (`Tm::lower_prim`) is the long part of the walk, and
 the check is cheap beside the certificate. Do it when the generator's
 cost per function is measured, or when the loop lowering (4c-2) wants the
 same two facts of a loop's pure regions.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. A check inside the old lowering of functions beside writers. docs/native/compiler-design.md §18: rt and its regions are left behind

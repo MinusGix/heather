@@ -1,10 +1,10 @@
 ---
 title: E-graph structures for large graphs: signature table, union by rank, logarithmic lookup
-status: open
+status: closed
 labels: [stdlib,performance]
 area: tactics
 created: 2026-11-02
-updated: 2026-11-08
+updated: 2026-12-24
 ---
 
 The e-graph library's costs are shapes chosen for goal-sized graphs
@@ -32,3 +32,4 @@ Not scheduled: wait for a client whose timings show the graph dominating
   two children, and closure is incremental over a signature index with a
   dirty list (egg's rebuilding). Left: union by rank with the edge forest
   kept apart is still open; a merge relabels the representatives array, lazily.
+- 2026-12-24: Closed: merged into [[grind-port]]. An engine detail of the same tactic; the graph library isn't used by any tactic now.

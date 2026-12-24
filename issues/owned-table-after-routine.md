@@ -1,52 +1,47 @@
 ---
-title: Constant tables after the routine, read by LEA to a checked label
+title: Tables of constants in machine code
 status: open
-labels: [native,x86,optimizer,perf]
+labels: [native, x86, optimizer, perf, lost-in-cutover]
 area: heather-in-heather
 created: 2026-12-18
-updated: 2026-12-18
+updated: 2026-12-24
+milestone: [nc-way-down]
 ---
 
-A constant table read (`Stmt::Table`, `TableRead`) in an `owned fn` is
-laid out in place (`table_read_prog`, `lib/std/arch/x86_64/x86_64_stack_runs.hthr`):
-`lea r,[rip+5]; jmp past; <entries>; mov r,[r+i*8]`. In a loop every read
-takes a jump over its own data, and the data sits in the loop's code
-(`examples/owned-native/matchers.hthr` `ident_run`: two reads per byte,
-2714 bytes of code). Wanted: entries after the routine, read through
-`lea r,[rip+disp32]`, the base hoisted out of the loop where the plan
-allows ([[rt-fixed-arrays-and-tables]]'s first layout).
+A checksum, a hash and a scanner look things up in tables of constants. The reader
+accepts them. `crc32` in `lib/native/examples/crc32.hthr` computes its table in the source, and `by
+read` makes code for it. **But no machine code comes out**: the last stage has no place for
+the entries, and says only `ok = false`. `crc32` and `table` are two of the 12 examples (of 69) that don't compile.
 
-## Why in place today
+```heather
+fn power(i: u64, h: i.toNat() < 4) → u64 {
+    let t: List<u64> = [1, 10, 100, 1000];
+    t[i]
+}
+```
 
-A construct's proof sees only the program emitted up to it
-(`out.prog.Within(site.program)`), so an inline table needs no premise about
-bytes placed later (`Site::moves_table_read`). A table after the routine
-needs one, and threading a new premise beside `laid` reaches 237 theorems.
+## What should happen
 
-## Design
+- The entries lie once in the program, after the code. Two functions with one table share it.
+- Each entry has the size of its type. In the old toolchain a scanner of 2714 bytes had
+  2048 bytes of table, because each class of a character took a whole word.
+- The table is found relative to the instruction (`lea r, [rip + d]`), and the address is
+  computed once, before the loop. The old code first put a table in the middle of the
+  loop and jumped over it on each round.
+- The proof is about the bytes, as for everything else. If the distance is wrong, the theorem doesn't check.
+- The table can't be written.
 
-- A new `Asm` item `LeaTable(dest, label, entries)`: a 7-byte `LEA` whose
-  displacement is the label's. `Prog::laid_out` (and `LabelTable::checked`,
-  with its soundness) also checks that the label names an item that is
-  `table_piece(entries)` and is unique. `laid` then gives the read its table:
-  a lemma from `laid_out` and `asm_back(program, k) = At(_, _, LeaTable(d, L, E))`
-  to the table item at `labels(L)`, then `Stack::table_word_at` as now.
-- The label is a function of the entries (an injective encoding above the
-  emitter's name range), so the emitter needs no new state; a collision fails
-  `laid_out` and refuses, never miscompiles.
-- `Program::lower` appends each distinct table after the last routine, and
-  its composition proof gains one `within_step` per table.
-- Hoisting the base out of the loop is a second step (a register holding a
-  code address across the loop; the file has no such holding yet).
+## Done when
 
-## Cost
+`crc32` compiles, `(compile_native(crc_native)).ok = true` is a theorem in
+`lib/native/examples/machine.hthr`, and its loop has one load from the table for each byte.
 
-The item reaches `lib/std/arch/x86_64` (`x86_64_asm`, `x86_64_asm_runs`,
-`x86_64_asm_table`, `x86_64_layout`, `x86_64_shorten*`, `x86_64_stack_runs`),
-`lib/c0`, `lib/native/perf/x86_64_cost`/`_ct`, `lib/std/os/linux/linux_x86_64_wp`,
-and the Rust mirrors (`crates/cli/src/native/labels.rs`, `verified.rs`,
-`export_k0.rs`, `lift_obj.rs`). Every native and ownership module then
-re-elaborates cold, which on a 15 GB box needs the build planner fixed first
-([[build-planner-tactic-cycle]]). Several sessions; not started (2026-12-18).
-Coordinate with the chunked layout of tables past 256 entries
-(`table_chunks`/`table_pieces`, branch claude/epic-darwin-1k89i2).
+## What it assumes from elsewhere
+
+- **[[elf64-structured-image]]** owns object files, where a table may get a section of its own.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/owned-table-after-routine.md`.
+
+## From merged issues
+
+- [[rt-fixed-arrays-and-tables]]: The customers are SHA-256 (64 round constants) and scanners with a transition table.

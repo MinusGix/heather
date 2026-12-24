@@ -1,10 +1,10 @@
 ---
 title: Shard the full lane's longest unit-test binary (heather-cli, ~58 s of a 64 s lane) by test
-status: open
+status: closed
 labels: [testing,performance]
 area: infrastructure
 created: 2026-09-24
-updated: 2026-09-24
+updated: 2026-12-24
 ---
 
 The full lane's single longest target is `heather-cli (crates/cli/src/main.rs)`: 20 unit tests, ~111 s summed, run by one libtest process at two threads, so ~58 s wall against the lane's 64 s (2026-09-24, desktop, warm verdicts). Five `native::calls::callable::tests::slow_acceptance_*` tests are 10–35 s each.
@@ -18,3 +18,4 @@ Trigger: the full lane's wall matters more than it does today, or this target gr
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[perf-instrumentation-consolidation]] (`crates/cli/src/main.rs`).
+- 2026-12-24: Closed: done. No single long test program holds up a run now; long ones run beside the others. scripts/run-test-binaries starts the binaries by their last time and memory; the library tests that were long are checked by heather itself on many threads (crates/k1-modules/src/schedule.rs)

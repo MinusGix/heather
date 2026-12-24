@@ -1,10 +1,10 @@
 ---
 title: Two proofs of a computed proposition are compared by computing it
-status: open
+status: closed
 labels: [native,runtime-fn,performance,kernel]
 area: heather-in-heather
 created: 2026-11-12
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
 Found scaling a `runtime fn` of a laid record ([[sha256-context-type]]). A function of seventeen field statements compiled, pinned and proved, and then its link (`program_spanned_answers`'s `linked` argument) ran out of the elaborator's comparison budget. Thirteen statements passed.
@@ -20,3 +20,7 @@ What is left for the kernel or the elaborator to decide:
 - The other `IsTrue` premises of the link's theorems (`named`, `fitted`, `fits`) sit in proofs, which are compared only if two copies of a proof meet. None has been seen to. If one does, the same change applies.
 
 Related: [[runtime-link-compares-functions]] (the same statement, a different pair compared), [[conversion-fuel-failure-says-where]] (this took a day of probes to find, and a counter per argument would have named it).
+
+## Log
+
+- 2026-12-24: Closed: done. Two unknown proofs of a proposition that takes 1,000 steps to compute compare at once under a call. crates/k1-arena/src/calls.rs, docs/kernel/k1-fast-kernel-design.md §7; run on 2026-12-24

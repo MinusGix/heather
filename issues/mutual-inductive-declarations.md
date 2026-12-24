@@ -16,7 +16,7 @@ including the case where the index types depend on the tag
 `crates/syntax` has no mutual inductive declaration, and
 [[indexed-families]] leaves mutual declarations out of its scope.
 
-The customer is [[heather-coq-port]]. heather-coq's syntax has four mutual
+The customer is `heather-coq-port`. heather-coq's syntax has four mutual
 sorts (`ty`, `tm`, `ctx`, `lsub`), and its typing has seven mutual
 judgments with 236 rules (`docs/heather-coq-port-assessment.md` §4.1).
 Writing the Σ-tag encoding by hand at that size is not practical.

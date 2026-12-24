@@ -1,11 +1,11 @@
 ---
 title: Move the remaining run predicates onto the transition library
-status: open
+status: closed
 labels: [relation,native,semantics]
 area: heather-in-heather
 milestone: [hih-passes]
 created: 2026-11-09
-updated: 2026-11-09
+updated: 2026-12-23
 ---
 
 [[transition-systems-and-simulations]] made the three native step closures
@@ -37,3 +37,4 @@ definition; record why for each one that does not fit.
 ## Log
 
 - 2026-11-09: Checked the shapes: `LoopRuns` (wp: a Pi over invariant states to RunsAs a trace; function_ir: counted passes with an exit bit) and `Site::Runs` are not reflexive-transitive closures of one step, so they would not shrink by becoming `Star`. `ExecuteSteps` (8 uses) and `SimPaid` (as a plus diagram over tree Tau steps) are the two that fit.
+- 2026-12-23: Closed: merged into [[relation-combinator-shape]]. The old native run predicates are gone; the runs that remain apart are named in the joint issue

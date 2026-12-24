@@ -1,10 +1,10 @@
 ---
 title: A perf diary and dashboard: what is slow now, and where it comes from
-status: open
+status: closed
 labels: [tooling,performance,measurement,testing,meta]
 area: infrastructure
 created: 2026-09-17
-updated: 2026-09-17
+updated: 2026-12-24
 ---
 
 Every perf issue in the tracker opens with "re-measure first", and the
@@ -94,3 +94,4 @@ rules: seconds within one environment, counts across; a diary, not a gate.
 - 2026-09-17: the body-elaboration dig the full corpus asked for: `HEATHER_CONV_MISS_TRACE=step_mono` (value-metrics build) put every one of its 13,188 misses under `elab_check_skel_slots` ← `elab_match_wf`, and a switch experiment attributed 88% of the item to the redundant-match-motive lint's probe ([[lint-redundant-match-motive]] log): a lint, not conversion. The dashboard's per-family split found it; the item trace named the site; the on/off run measured it in one afternoon. Corpus-wide the probe was 45% of ir_v1, 20% of the x86 model, 8% of function_ir, 3% of the showcase and 0 of omega.
 - 2026-09-17: after the replay-verdict and review-mode rounds the full corpus reads kernel_gate 61% / decl_body 15% cold, and the `edit` mode is the largest non-kernel number (showcase 8.3 s, of which ~4 s re-elaborates unchanged declarations the verdict store then admits); the design pass for that is `docs/infrastructure/declaration-slice-replay-design.md` / [[declaration-slice-replay]]. The suite runner check found nothing to change: it already orders longest-first from its history and its 7-way bound is the wall (481 target-s / 7 = 69 s against 71 s measured); a job-count sweep is logged on [[certgen-harness-cost]].
 - 2026-11-05: gardener: cites a file it shares with [[signature-rescope-multiplicity]] (`perf/README.md`).
+- 2026-12-24: Closed: done. One command records and shows what is slow and where it comes from. scripts/perf writes a page with the slowest modules and declarations; perf/README.md, From the whole to one declaration; perf/history.jsonl

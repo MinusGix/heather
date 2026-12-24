@@ -1,10 +1,10 @@
 ---
 title: "Carrier-directed infix subtraction notation"
-status: open
+status: closed
 labels: [frontend,syntax,notation,stdlib,ergonomics]
 area: language
 created: 2026-08-20
-updated: 2026-10-14
+updated: 2026-12-24
 ---
 
 `Nat` and `Int` both expose `sub`, but their laws still read
@@ -34,3 +34,4 @@ continuing to recognize prefix `-` and `->` unambiguously.
 - 2026-10-14: `Rat` now designates binary `-` too ([[rational-order-completion]]), and its distance laws (`abs_sub_comm`, `dist_triangle`, the showcase's `two_halves_close`) are checked in as `(x -y).abs()`.
 - 2026-10-21: The formatter still treats `-` as prefix-only and writes infix subtraction tight; [[fmt-infix-minus-tight]].
 - 2026-10-21: [[fmt-infix-minus-tight]] closed: the formatter spaces binary `-` from the parse and the library is reformatted, so subtraction reads `a - b` again.
+- 2026-12-24: Closed: done. `-` works on `Nat` and `Int`, and groups to the left. Tried on 2026-12-24 with the current checker: `m - 0 = m`, `a - b - c` and `-a - b` check. lib/std/algebra/ring/classes.hthr
