@@ -128,6 +128,39 @@ error: the list may have more items than there is room for
 
 (The message is a proposal. Today it is `omega` that refuses `n <= 512`.) The program itself isn't refused. It compiles, with the theorem that has the second case.
 
+## Beside the arguments
+
+A `main` can also ask for the arguments of the command line: `fn main(args: List<Text>, out: &mut Output)` ([how](compiler-design.md)). Both are memory that is there when the program starts, so both stand in `Room`: `Room { width, count, args }` has `count` words of memory, and `args` says whether the program wants its arguments.
+
+**The memory comes first in the call, and the arguments after it.**
+
+| Register | With memory | Without |
+| --- | --- | --- |
+| `rdi`, `rsi` | the memory, and how many words it has | the address of the stack, and the stack as a list of bytes |
+| `rdx` | the address of the stack | how many bytes that list has |
+| `rcx`, `r8` | the stack as a list of bytes, and how many it has | |
+
+The address is there as a number of its own, since the arguments are found by the addresses that Linux has written on the stack.
+
+**Nothing overlaps,** and the proof about the start says so for each pair:
+
+| | Why it is apart from the others |
+| --- | --- |
+| The constants of the program | nobody may write there |
+| Memory of a fixed size | it is a part of the file, and Linux puts no stack where a part of the file is |
+| The arguments | they are above the stack pointer, and calls use what is below it |
+| Memory from Linux, which comes later | it is asked for between 64 GiB and 32 TiB more. The file ends before that, and the stack is above 2⁴⁶ |
+
+**The heap that asks Linux doesn't change the start.** It is something that `main` is lent, as `out` is, and takes no register. So `args` and a growing heap have nothing to settle between them but the last line of the table.
+
+*Tried, 2026-12-24:* `claude/object-files` and `claude/ownership-design` (8f4db7266) put together. Only `machine/main.hthr` had conflicts, in six places. With them resolved, all of `lib/std`, `lib/native`, `lib/k1` and `lib/x86` checked, without axioms. What the second of the two to be merged has to do:
+
+- `main_area` has the memory, the stack, and `no_bytes` where it had `nowhere`. `one_of` and `not_both` take that empty area as an argument.
+- `Mine`, which says that an area may be written to and that calls don't use it, also says that it is apart from `later_range`. Then the memory and the arguments both have it.
+- `RoomFor` says the same of the part of the stack that calls use, as `calls`.
+- `args_find` and `main_finds` take `Can_grow`.
+- `Room::mk(Width::w64, 8192)` in the primes gets a third argument, `false`.
+
 ## How the size is chosen
 
 | | |
