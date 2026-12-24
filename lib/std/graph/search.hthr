@@ -188,6 +188,23 @@ namespace Led<V: Compare> {
     }
 }
 
+// So a node that isn't in `seen` has an edge from one with an earlier place.
+theorem Led::earlier<V: Compare>(g: Graph<V>, seen, xs: List<V>, b: V):
+    Led(g, seen, xs) → xs.has(b) = true → seen.has(b) = false → (∃ a: V, g.edge(a, b) = true ∧ (seen.has(a) = true ∨ (xs.has(a) = true ∧ xs.place(a) < xs.place(b))))
+{
+    match xs generalizing (seen) {
+        Nil => λ _ none => impossible_ft(none),
+        Cons(x, t) with (ih) => λ led m new => if here: b = x {
+            let ⟨a, there, e⟩ := led.left;
+            rw(here);
+            ⟨a, e, Inl((List::has_iff_mem(_, _)).mpr(there))⟩
+        } else {
+            let ⟨a, e, there⟩ := ih([x, ..seen], led.right, by ground(m, V.eq_bit(b, x), here), by ground(new, V.eq_bit(b, x), here));
+            ⟨a, e, by ground(there, V.eq_bit(a, x), V.eq_bit(b, x), here)⟩
+        }
+    }
+}
+
 theorem Search::led<V: Compare>({ g: Graph<V> }, { seen, todo, found: List<V> }, h: Search(g, seen, todo, found)):
     ∀ from: List<V>, (∀ x: V, todo.has(x) = true → ∃ a: V, Mem(a, from) ∧ g.edge(a, x) = true) → Led(g, from, found)
 {
