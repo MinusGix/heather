@@ -35,6 +35,7 @@ Compiler:
 - [Adopting Rattle's x86 model](native/rattle-x86-model-design.md) says why the compiler is proved against that machine model, and the order of work.
 - [The x86 model in `lib/x86`](native/rattle-x86-port.md) lists what is translated, every difference from upstream, and how it is compared with Rattle's Lean model.
 - [Instructions in the one-thread view](native/x86-instructions.md) lists what proofs about machine code can use, and how to add an instruction. [Vectors](native/x86-vectors.md) says how XMM and YMM registers look there.
+- [Vectors in the source](native/vectors-in-the-source.md): a proposal for how a loop over single bytes becomes one over 32 at a time, on x86-64 and on ARM. One page, with a checked example.
 - [The race against C and Rust](../bench/README.md): how fast the compiled code is, why, and [what would help most](../bench/what-would-help.md).
 
 Language:
@@ -47,6 +48,7 @@ Language:
 - [Programs and the outside world](language/outside-world-design.md) says how programs read, write, wait and run forever: they are lent things with `&mut`, without effects or an `Io` value.
 - [Ownership for the new compiler](language/ownership-k1-design.md): what a reference is, which ones may still be used, what one writes, the proof, and what we take from the old checker.
 - [Operations on places](native/place-operations.md): what references add to the compiler's language. One page, for whoever works on the reader, the optimizer or machine code.
+- [Running out of memory](native/ran-out.md), as a second way to return: what comes back, what a caller does, the two theorems, and what it costs. One page, for the same readers.
 - [Memory](native/memory-design.md): who gives it, what happens when there is none left, what new memory holds, who gives it back, and why that needs no effects.
 
 Proofs, library and tests:

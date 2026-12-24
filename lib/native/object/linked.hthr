@@ -63,19 +63,21 @@ namespace Elf {
         (Loaded::mk(two.fst, reach), Loaded::mk(eq_subst_r(λ(n: Nat) => Rights::Holds(own, BitVec::add(la, BitVec::ofNat(n)), ys), length_same(xs), two.snd), eq_subst_l(λ(n: Nat) => n + len(ys) < pow(2, 47), place_number(la, len(xs), reach), after_reach(_, _, _, _, _, h.low, len_append(xs, ys)))))
     }
 
+    // Where the code of a file that we write starts. Section 2 has it.
+    fn Linked::code({ file: List<u8> }, { own: Rights }, { address: List<u8> → Linear }, l: Linked(file, own, address)) → Linear { l.place(2) }
+
     // The code of a file is in memory from `base` on, and each function where the file says.
-    struct CodeThere(own: Rights, address: List<u8> → Linear, code: List<u8>, fs: List<Function>) {
-        base: Linear,
+    struct CodeThere(own: Rights, address: List<u8> → Linear, base: Linear, code: List<u8>, fs: List<Function>) {
         there: Loaded(own, base, code),
         at_: (f: Function) → Mem(f, fs) → address(f.name) = BitVec::add(base, BitVec::ofNat(f.start))
     }
 
     // **Whoever links and loads a file that we write finds the code in memory, and each
     // function in it at the address of its name.**
-    theorem code_there({ code: List<u8> }, { fs: List<Function> }, { file: List<u8> }, written: object(code, fs) = Some(file), { own: Rights }, { address: List<u8> → Linear }, l: Linked(file, own, address)): CodeThere(own, address, code, fs) {
+    theorem code_there({ code: List<u8> }, { fs: List<Function> }, { file: List<u8> }, written: object(code, fs) = Some(file), { own: Rights }, { address: List<u8> → Linear }, l: Linked(file, own, address)): CodeThere(own, address, l.code, code, fs) {
         have is_: l.object = object_of(code, fs) := Option::some_inj(_, _, chain(flip(l.says), object_reads(code, fs, file, written)));
         have there: Loaded(own, l.place(2), code) := l.loaded(2, Section::mk(b".text", Use::code, code), map_eq(λ(o: Object) => numbered(o.sections, 2), _, _, is_), Refl());
-        CodeThere::mk(l.place(2), there, λ f in_ => l.symbols(symbol_of(f), eq_subst_l(λ(o: Object) => Mem(symbol_of(f), o.symbols), is_, mem_map(f, fs, symbol_of, in_))))
+        CodeThere::mk(there, λ f in_ => l.symbols(symbol_of(f), eq_subst_l(λ(o: Object) => Mem(symbol_of(f), o.symbols), is_, mem_map(f, fs, symbol_of, in_))))
     }
 
     // ## The assumption can hold

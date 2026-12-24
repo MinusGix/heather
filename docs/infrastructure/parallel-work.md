@@ -40,9 +40,9 @@ A small change in another area is fine if you say so in the commit. For a large 
 ## Order
 
 Object files, the kernel review, the scripts, the third step of the notation, and the designs of ownership and memory are in.
-`claude/next` holds what is being tested together before it goes to `master`. Nothing at the moment.
+`claude/next` holds what is being tested together before it goes to `master`: machine code (tables of constants, any number of arguments), and imports that are loaded in advance.
 
-1. Reader, optimizer, machine code and the outside world, in whatever order they are tested. Object files, more x86 instructions and matches that know their case are on `master`.
+1. Machine code, then reader, optimizer and the outside world, in whatever order they are tested. Object files, more x86 instructions and matches that know their case are on `master`.
 2. Repairs to language features that the change of kernels lost. The editor, private instances, and a name that never means another declaration are in.
 3. The spelling pass over `lib/`. No other branch may have open changes there.
 4. Library work, many threads at once, one folder each.

@@ -270,7 +270,7 @@ processor and the system, and on these:
 
 - **The linker and the loader follow the format** (`Elf::Linked`). Our description of it is
   [`Elf::read`](../lib/native/object/format.hthr). They put the code section in memory unchanged, in the lower half of the
-  addresses, where the program may run it, and a symbol's address is where its section starts plus the symbol's value.
+  addresses, where the program may run it and read it (for its tables of constants), and a symbol's address is where its section starts plus the symbol's value.
   Nothing is assumed about a file that `Elf::read` refuses. That these assumptions *can* hold for every file that we
   write is proved (`can_be_linked`). That your linker meets them is not. Four of them were tried.
 - **The caller follows the C convention of Linux**, leaves enough room on the stack (the header says how much, except for functions that call themselves), and passes
