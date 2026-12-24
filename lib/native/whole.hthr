@@ -1,0 +1,153 @@
+// A whole program: from a function in Heather to a file that Linux starts.
+//
+// The function gets things of the program, such as its input and its output, and gives them back.
+// The file has its bytes. The theorem is about the machine that runs the file, and says that it asks
+// Linux for what the function asks for.
+// docs/native/compiler-design.md, section 10, "System calls", explains it.
+import std::core;
+import std::num::nat;
+import std::data::list::list;
+import std::world::thing;
+import x86::Config::Config;
+import x86::Thread::Image;
+import x86::Thread::Linux;
+import x86::Thread::Outside;
+import x86::Thread::Proceeds;
+import x86::Thread::Programs::Files;
+import x86::Thread::Start;
+import x86::Thread::Talks;
+import x86::Thread::Theorem;
+import x86::Thread::WholeRun;
+import self::table;
+import self::value;
+import self::outside;
+import self::scope;
+import self::code;
+import self::program;
+import self::native;
+import self::compile;
+import self::executable::format;
+import self::machine::target;
+import self::machine::program;
+import self::machine::compiled;
+import self::machine::main;
+import self::optimize::program;
+
+namespace Native {
+    // The parts of a program, and which of them is its `main`. That is lent `lends`, and before them
+    // a buffer of `buffer` bytes to work with, if that isn't 0. Its calls go at most `depth` levels
+    // deep.
+    struct Standalone {
+        target: Target,
+        rules: Optimize::Rules(),
+        parts: List<Part>,
+        name: Nat,
+        buffer: Nat,
+        lends: List<Lent>,
+        depth: Nat
+    }
+
+    // What a function of the output leaves, as the values that its routine returns.
+    fn leaves_output(main: Out → Out, o: World) → Vals([Ty::thing(Lent::output)]) { ((main(o.output)).thing, ()) }
+
+    // And one of the input and the output.
+    fn leaves_both(main: x86::Thread::Outside::In → Out → Pair<x86::Thread::Outside::In, Out>, o: World) → Vals([Ty::thing(Lent::input), Ty::thing(Lent::output)]) {
+        let got := main(o.input, o.output);
+        (got.fst.thing, (got.snd.thing, ()))
+    }
+
+    namespace Standalone {
+        fn routine(self: Standalone) → Routine { main_routine(self.name, self.buffer, self.lends) }
+
+        fn compiled(self: Standalone) → Compiled { compile_native(self.target, self.rules, self.parts) }
+
+        // The words of stack for the routines that it calls.
+        fn below(self: Standalone) → Nat { room(self.compiled, self.depth)(self.routine) }
+
+        fn file(self: Standalone) → Executable { main_program(self.compiled, self.below, self.buffer, self.routine) }
+
+        // What is tested, once for each program.
+        fn ok(self: Standalone) → Bool { (self.compiled).ok && main_ok(self.compiled, self.below, self.buffer, self.routine) && only_lent(self.lends, changing(((self.compiled).layout.sums(self.routine)).wrote)) }
+
+        theorem all_three(a, b, c: Bool, h: (a && b && c) = true): Pair<a = true, Pair<b = true, c = true>> { by ground(h) }
+
+        // The routine leaves the things as `after` says, whatever is in its buffer at first.
+        struct Does(self: Standalone, after: World → Vals(lent_types(self.lends))) {
+            there: IsPart(self.parts, self.routine),
+            runs: (o: World) → (xs: List<BitVec(8)>) → len(xs) = self.buffer → RunsTo(program_of(self.parts), Succ(self.depth))(self.routine, main_given(self.buffer, self.lends, xs, o), Inl(after(o)))
+        }
+
+        // `plan` has the requests that the things got.
+        fn Plans(self: Standalone, after: World → Vals(lent_types(self.lends)), asks: (About → List<Linux::Reply>) → About → List<Linux::Request>) → Sort { (answers: About → List<Linux::Reply>) → (i: About) → asks(answers)(i) = asks_of(self.lends, after(World::start(answers)))(i) }
+
+        // The file works, whatever Linux answers and whatever arguments it gets.
+        theorem works(self: Standalone, after: World → Vals(lent_types(self.lends)), does: self.Does(after), ok: self.ok = true, asks: (About → List<Linux::Reply>) → About → List<Linux::Request>, plans: self.Plans(after, asks), command: Command): self.file.Works(command, λ answers o => World::Within(World::Plan { asks: asks, last: About::process }, answers, World::all_asked(o))) {
+            let t := all_three(_, _, _, ok);
+            let conv := usual_convention;
+            main_works(self.target, conv, choose_plan(conv), Optimize::improved_parts(self.rules, self.parts), self.below, self.name, self.buffer, self.lends, t.snd.fst, after, λ o xs long => native_runs(self.target, self.rules, self.parts, t.fst, self.depth, self.routine, does.there, _, _, does.runs(o, xs, long)), λ answers o => World::Within(World::Plan { asks: asks, last: About::process }, answers, World::all_asked(o)), λ answers => fits_lent(self.lends, _, after(World::start(answers)), t.snd.snd, answers, asks, plans(answers)), command)
+        }
+
+        // **On the full machine.** Linux started the file. Then its calls are those of the plan, and
+        // then the end of the program, and it gets to each of them.
+        theorem on_machine(self: Standalone, after: World → Vals(lent_types(self.lends)), does: self.Does(after), ok: self.ok = true, asks: (About → List<Linux::Reply>) → About → List<Linux::Request>, plans: self.Plans(after, asks), { n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, self.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(World::Plan { asks: asks, last: About::process }), calls, u) { started.follows_plan(Refl(), World::Plan { asks: asks, last: About::process }, self.works(after, does, ok, asks, plans, command), did) }
+
+        // ## The bytes of the file
+        // One segment, right after the headers, and it is there to be run.
+        fn contents(self: Standalone) → Elf::Program { Elf::one_part(main_bytes(self.compiled, self.buffer, self.routine)) }
+
+        fn elf(self: Standalone) → Option<List<u8>> { Elf::program_file(self.contents) }
+
+        // By the rules of the format, these bytes say what the theorem above is about.
+        theorem is_file(self: Standalone, bytes: List<u8>, written: self.elf = Some(bytes)): Elf::Is(bytes, self.file.image) { Elf::Is(program = self.contents, says = Elf::program_reads(self.contents, bytes, written), same = Refl()) }
+    }
+
+    // ## The plans of functions
+    // Of one that writes, it is `World::writes`.
+    theorem plans_output(main: Out → Out, answers: About → List<Linux::Reply>, i: About): (World::writes(main)).asks(answers)(i) = asks_of([Lent::output], leaves_output(main, World::start(answers)))(i) {
+        match i {
+            process => Refl(),
+            disk => Refl(),
+            clock => Refl(),
+            file(n) => match n {
+                0 => Refl(),
+                1 => Refl(),
+                2 => Refl(),
+                Succ(Succ(Succ(_))) => Refl()
+            }
+        }
+    }
+
+    // One that reads its input and writes to its output. These are the requests of both, and then
+    // the program ends with the status 0.
+    fn asks_both(got: Pair<x86::Thread::Outside::In, Out>) → About → List<Linux::Request> {
+        World::each([Linux::Request::exit(bv(0, 64))], Nil, Nil, λ n => match n {
+            0 => got.fst.thing.asked,
+            1 => got.snd.thing.asked,
+            _ => Nil
+        })
+    }
+
+    fn passes(main: x86::Thread::Outside::In → Out → Pair<x86::Thread::Outside::In, Out>) → World::Plan {
+        World::Plan {
+            asks: λ answers => {
+                let o := World::start(answers);
+                asks_both(main(o.input, o.output))
+            },
+            last: About::process
+        }
+    }
+
+    theorem plans_both(main: x86::Thread::Outside::In → Out → Pair<x86::Thread::Outside::In, Out>, answers: About → List<Linux::Reply>, i: About): (passes(main)).asks(answers)(i) = asks_of([Lent::input, Lent::output], leaves_both(main, World::start(answers)))(i) {
+        match i {
+            process => Refl(),
+            disk => Refl(),
+            clock => Refl(),
+            file(n) => match n {
+                0 => Refl(),
+                1 => Refl(),
+                2 => Refl(),
+                Succ(Succ(Succ(_))) => Refl()
+            }
+        }
+    }
+}

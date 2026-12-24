@@ -25,6 +25,7 @@ import native::given;
 import native::outside;
 import self::convention;
 import self::names;
+import self::direction;
 import self::encoded;
 import self::x86;
 
@@ -33,37 +34,59 @@ namespace Native {
         // The text is where Linux wants it, so only the number of the file and of the call are
         // missing. All registers but those of the two numbers and the two that SYSCALL spoils
         // are kept.
+        //
+        // `receive` gives the buffer back, and it is still in rsi and rdx.
         fn convention(c: Given) → Convention {
             match c {
-                write(_) => Convention::mk([3, 2], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0)
+                write(_) => Convention::mk([3, 2], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
+                receive => Convention::mk([3, 2], [0, 3, 2], [5, 6, 7, 9, 10, 11, 12, 13, 14], 0)
             }
         }
 
-        // It changes nothing but the thing that it asks.
+        // It changes nothing but the thing that it asks, and `receive` changes its buffer.
         fn summary(c: Given) → Summary {
             match c {
                 write(k) => Summary::mk([Lent::area(Sink::lent(k))], λ l => match l {
                     Zero => Some(Nil),
                     Succ(_) => None
+                }),
+                receive => Summary::mk([Lent::area(Lent::input), first_own], λ l => match l {
+                    Zero => Some([Maybe::mk([first_own], Nil)]),
+                    Succ(_) => None
                 })
             }
         }
 
-        // The instructions in front of the SYSCALL. After it there is only a return.
-        fn before(c: Given) → List<Instr> {
+        // The number of the file, and the number that Linux has for the call.
+        fn file(c: Given) → Nat {
             match c {
-                write(k) => [Asm::movImm(Size::b32, Gpr::rdi, Sink::file(k)), Asm::movImm(Size::b32, Gpr::rax, 1)]
+                write(k) => Sink::file(k),
+                receive => 0
             }
         }
 
-        fn bytes(c: Given) → List<Byte> { append(bytes_of_lines(lines_of(before(c))), append(SysCall::bytes, bytes_of_lines(lines_of([Asm::ret])))) }
+        fn call(c: Given) → Nat {
+            match c {
+                write(_) => 1,
+                receive => 0
+            }
+        }
+
+        // The instructions in front of the SYSCALL.
+        fn before(c: Given) → List<Instr> { [Asm::movImm(Size::b32, Gpr::rdi, file(c)), Asm::movImm(Size::b32, Gpr::rax, call(c))] }
+
+        // Behind the SYSCALL. Nothing is known of the flags there, so DF has to be cleared again.
+        fn after → List<Instr> { [clear_up, Asm::ret] }
+
+        fn bytes(c: Given) → List<Byte> { append(bytes_of_lines(lines_of(before(c))), append(SysCall::bytes, bytes_of_lines(lines_of(after)))) }
 
         theorem named_self(c: Given): named(name(c)) = Some(c) {
             match c {
                 write(k) => match k {
                     Sink::output => Refl(),
                     Sink::errors => Refl()
-                }
+                },
+                receive => Refl()
             }
         }
     }
@@ -84,7 +107,8 @@ namespace Native {
             write(k) => match k {
                 Sink::output => Refl(),
                 Sink::errors => Refl()
-            }
+            },
+            receive => Refl()
         }
     }
 }

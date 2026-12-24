@@ -109,7 +109,7 @@ namespace Native {
             Inl(small) => backed_welcome(e.out, few, _, _, told(l), h(l, small)),
             Inr(over) => eq_subst_l(λ(us: List<Ty>) => Welcome(back(l), buffers_in(us), exit_to(seen_of(conv, sums, x))(l)), no_way(ways)(l, over), none_welcome(back(l), _))
         };
-        let it := agrees(sums, few, changing((sums(x.f)).wrote), all, x.code)(e.out + most_words(ways), few, Nil, param_descs(e, params), Nil, back, first_size(params, Nil, e.first, own_areas(params)(first_own)), λ _ => le_refl(few), ok, room);
+        let it := agrees(sums, few, changing((sums(x.f)).wrote), all, x.code)(no_access, e.out + most_words(ways), few, Nil, param_descs(e, params), Nil, back, first_size(params, Nil, e.first, own_areas(params)(first_own)), λ _ => le_refl(few), ok, room);
         both_hold(_, _, it.fst, told_as(len(ways))(told, _, λ l small is_ => unmarked(few, _, few, _, told(l), h(l, small), _, it.snd(l), is_)))
     }
 

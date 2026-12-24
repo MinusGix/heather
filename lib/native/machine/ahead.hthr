@@ -1,0 +1,242 @@
+// Which accesses to memory get their address before.
+//
+// A processor can hand a stored word to the load that reads it next, without the cache. An
+// Intel one does that only if neither address has an index. So where the next round of a loop
+// reads what this one stored, the address is worked out first:
+//
+//   mov ecx, [rdi+4*rax]        lea r10, [rdi+4*rax]
+//                               mov ecx, [r10]
+//
+// Nothing here has to be right: both ways are proved (`choose_right` in `self::every_op`), and
+// this is a good one. docs/native/compiler-design.md, section 10, explains it.
+import std::core;
+import std::core::loop;
+import std::num::nat;
+import std::num::nat::{ sub };
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import self::laid;
+import self::names;
+
+namespace Native {
+    // A place in a buffer, by the numbers of two values: the buffer and the index.
+    struct Spot {
+        buffer: Nat,
+        index: Nat
+    }
+
+    fn is_at_spot(x: Spot, xs: List<Spot>) → Bool {
+        match xs {
+            Nil => false,
+            Cons(y, _) with (rest) => way(same(x.buffer, y.buffer), way(same(x.index, y.index), true, rest), rest)
+        }
+    }
+
+    // The places whose address is worked out first.
+    struct Ahead {
+        loads: List<Spot>,
+        stores: List<Spot>
+    }
+
+    fn no_access → Ahead { Ahead::mk(Nil, Nil) }
+
+    // How far out a label is.
+    fn label_number({ outs: Ways() }, { us: List<Ty> }, l: In<List<Ty>>(outs, us)) → Nat {
+        match l {
+            here(_, _) => 0,
+            there(_, _, _, _) with (ih) => Succ(ih)
+        }
+    }
+
+    fn value_numbers({ ts: Scope() }, us: List<Ty>) → Places(ts, us) → List<Nat> {
+        match us {
+            Nil => λ _ => Nil,
+            Cons(_, _) with (rest) => λ xs => Cons(xs.fst.n, rest(xs.snd))
+        }
+    }
+
+    fn spot_of({ ts: Scope() }, o: Op) → Places(ts, takes(o)) → Spot {
+        match o {
+            load(_) => λ xs => Spot::mk(xs.fst.n, xs.snd.fst.n),
+            store(_) => λ xs => Spot::mk(xs.fst.n, xs.snd.fst.n),
+            _ => λ _ => Spot::mk(0, 0)
+        }
+    }
+
+    fn is_ahead(a: Ahead, o: Op, x: Spot) → Bool {
+        match o {
+            load(_) => is_at_spot(x, a.loads),
+            store(_) => is_at_spot(x, a.stores),
+            _ => false
+        }
+    }
+
+    // ## Where a value comes from
+    // A store gives its buffer a new number, and so does a label to what comes there. For each
+    // number, the one that it had at first in this round.
+    fn First → Sort { Nat → Nat }
+
+    fn comes_from(first: First(), n, from: Nat) → First() { λ k => way(same(k, n), from, first(k)) }
+
+    // What a jump passes on, by the first numbers.
+    struct Jump {
+        label: Nat,
+        passed: List<Nat>
+    }
+
+    fn jumps_to(js: List<Jump>, l: Nat) → List<List<Nat>> {
+        match js {
+            Nil => Nil,
+            Cons(j, _) with (rest) => way(same(j.label, l), Cons(j.passed, rest), rest)
+        }
+    }
+
+    // Seen from outside a label.
+    fn jumps_out(js: List<Jump>) → List<Jump> {
+        match js {
+            Nil => Nil,
+            Cons(j, _) with (rest) => match j.label {
+                Zero => rest,
+                Succ(l) => Cons(Jump::mk(l, j.passed), rest)
+            }
+        }
+    }
+
+    fn all_pass(ways: List<List<Nat>>, p, n: Nat) → Bool {
+        match ways {
+            Nil => true,
+            Cons(xs, _) with (rest) => way(same(nth_place(xs)(p), n), rest, false)
+        }
+    }
+
+    // The parameters of a label have the numbers from `n` on. One that is the same on all ways
+    // comes from there.
+    fn params_from(ways: List<List<Nat>>, n: Nat, first: First(), xs: List<Nat>) → Nat → First() {
+        match xs {
+            Nil => λ _ => first,
+            Cons(x, _) with (rest) => λ p => {
+                let more := rest(Succ(p));
+                way(all_pass(ways, p, x), comes_from(more, n + p, x), more)
+            }
+        }
+    }
+
+    fn after_label(ways: List<List<Nat>>, n: Nat, first: First()) → First() {
+        match ways {
+            Nil => first,
+            Cons(xs, _) => params_from(ways, n, first, xs)(0)
+        }
+    }
+
+    // ## What a loop does in a round
+    // A load or a store: its own numbers, and the first ones.
+    struct Access {
+        own: Spot,
+        first: Spot
+    }
+
+    // The longest way through it, its loads and stores, and its jumps. A loop inside it, or a
+    // call, takes so long that nothing waits.
+    struct Round {
+        length: Nat,
+        loads: List<Access>,
+        stores: List<Access>,
+        jumps: List<Jump>
+    }
+
+    fn too_long → Nat { 100 }
+
+    fn long_round → Round { Round::mk(too_long, Nil, Nil, Nil) }
+
+    fn with_op_in(o: Op, x: Access, r: Round) → Round {
+        match o {
+            load(_) => Round::mk(Succ(r.length), Cons(x, r.loads), r.stores, r.jumps),
+            store(_) => Round::mk(Succ(r.length), r.loads, Cons(x, r.stores), r.jumps),
+            _ => Round::mk(Succ(r.length), r.loads, r.stores, r.jumps)
+        }
+    }
+
+    fn both_parts(length: Nat, a, b: Round) → Round { Round::mk(length, append(a.loads, b.loads), append(a.stores, b.stores), append(a.jumps, b.jumps)) }
+
+    fn is_put(o: Op) → Bool {
+        match o {
+            store(_) => true,
+            _ => false
+        }
+    }
+
+    fn all_first(first: First(), ns: List<Nat>) → List<Nat> {
+        match ns {
+            Nil => Nil,
+            Cons(n, _) with (rest) => Cons(first(n), rest)
+        }
+    }
+
+    fn round_of({ outs: Ways() }, { ts: Scope() }, c: Native::Code(outs, ts)) → First() → Round {
+        match c {
+            jump(_, _, us, l, xs) => λ first => Round::mk(1, Nil, Nil, [Jump::mk(label_number(l), all_first(first, value_numbers(us)(xs)))]),
+            set(_, ts, o, xs, _) with (rest) => λ first => {
+                let own := spot_of(o)(xs);
+                let here := Spot::mk(first(own.buffer), first(own.index));
+                with_op_in(o, Access::mk(own, here), rest(way(is_put(o), comes_from(first, ts.size, here.buffer), first)))
+            },
+            branch(_, _, _, _, _) with (yes, no) => λ first => {
+                let a := yes(first);
+                let b := no(first);
+                both_parts(Succ(way(leb(a.length, b.length), b.length, a.length)), a, b)
+            },
+            block(_, ts, _, _, _) with (inner, then) => λ first => {
+                let a := inner(first);
+                let b := then(after_label(jumps_to(a.jumps, 0), ts.size, first));
+                both_parts(a.length + b.length, Round::mk(a.length, a.loads, a.stores, jumps_out(a.jumps)), b)
+            },
+            repeat(_, _, _, _, _) => λ _ => long_round,
+            call(_, _, _, _, _) => λ _ => long_round
+        }
+    }
+
+    // ## The pairs
+    // This store writes where the load `x` reads in the next round: a jump back passes the same
+    // buffer on, and the index of the store for the index of the load. `n` is the number of the
+    // loop's first parameter. An index that stays as it is doesn't count: mostly that is a way
+    // through the loop that stores nothing, as in the partition of quicksort.
+    fn read_next(n: Nat, x, y: Spot, back: List<Nat>) → Bool {
+        let b := sub(x.buffer, n);
+        let i := sub(x.index, n);
+        leb(n, x.buffer) && leb(n, x.index) && same(x.buffer, y.buffer) && Bool::not(same(x.index, y.index)) && leb(Succ(i), len(back)) && same(nth_place(back)(b), x.buffer) && same(nth_place(back)(i), y.index)
+    }
+
+    fn some_back(n: Nat, x, y: Spot, backs: List<List<Nat>>) → Bool {
+        match backs {
+            Nil => false,
+            Cons(b, _) with (rest) => way(read_next(n, x, y, b), true, rest)
+        }
+    }
+
+    fn some_access(pairs: Spot → Bool, ys: List<Access>) → Bool {
+        match ys {
+            Nil => false,
+            Cons(y, _) with (rest) => way(pairs(y.first), true, rest)
+        }
+    }
+
+    fn own_spots(pairs: Spot → Bool, xs: List<Access>) → List<Spot> {
+        match xs {
+            Nil => Nil,
+            Cons(x, _) with (rest) => way(pairs(x.first), Cons(x.own, rest), rest)
+        }
+    }
+
+    // In a longer round the stored word has arrived anyway.
+    fn short_round → Nat { 20 }
+
+    // The accesses in a loop whose parameters have the numbers from `n` on.
+    fn ahead_in({ outs: Ways() }, { ts: Scope() }, n: Nat, body: Native::Code(outs, ts)) → Ahead {
+        let r := round_of(body)(λ k => k);
+        let backs := jumps_to(r.jumps, 0);
+        way(leb(r.length, short_round), Ahead::mk(own_spots(λ x => some_access(λ y => some_back(n, x, y, backs), r.stores), r.loads), own_spots(λ y => some_access(λ x => some_back(n, x, y, backs), r.loads), r.stores)), no_access)
+    }
+}
