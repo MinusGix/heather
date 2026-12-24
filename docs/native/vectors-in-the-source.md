@@ -186,7 +186,11 @@ Ticks for one call, the least of 10,000, on one Xeon of a cloud machine. Where t
 ## The processor
 
 **The first version needs no new target.** The default, x86-64-v1, has registers of 128 bits. The theorem about the bytes gets one condition: the kernel has switched these registers on (`Switches::sse`). Every 64-bit system does that before it starts a program, but the model doesn't take it for granted.
-An earlier version of this page said that there would be no condition. That was wrong. A program without lanes keeps the theorem that it has today.
+An earlier version of this page said that there would be no condition. That was wrong.
+
+*How the condition gets there.* The optimizer's branch lets a target name what all its processors have, for `cmov`: `Target::features` is a list, and `Loaded` says that the thread may use all of it. So this step is one entry in that list, `Feature::sse2`.
+What a thread may use is in `own.features`, and [`Offers`](../../lib/x86/Thread/Features.hthr) already ties `sse2` there to `Switches::sse`. No theorem gets a new parameter.
+The price: every compiled program then has the condition, also one without lanes, since there is one list for the target. I'd accept that, because each 64-bit system meets it. The other way is a list for each program, made from its instructions, and that would be a parameter of `Loaded` and `Answers`.
 
 With `--cpu x86-64-v3` the same loop gets AVX2, and the condition grows: the processor has these features. The [view of one thread](x86-vectors.md) has that already, as `Code::RightWith(features, code)`. The rest is in [the issue about levels](../../issues/native-processor-levels.md).
 
@@ -427,7 +431,9 @@ A `while` such as in `memchr` is the harder half. Its test, its step and its sta
 | `for i in m { out[i] := value(i, out[i]); }` | `Loop::change_in_lanes(n, m, some, out, value, fits)`. `value` has to be given | no |
 | `while i < m && test(i) { i := i + 1; }`, with a word `i` | `Loop::search_in_lanes(n, some, start, fits)` | no |
 
-`some` is `0 < n`, and for groups `0 < n * g`. The first three are in [`word`](../../lib/std/data/lanes/word.hthr), the next two in [`write`](../../lib/std/data/lanes/write.hthr), and the last in [`first`](../../lib/std/data/lanes/first.hthr).
+`some` is `0 < n`, and for groups `0 < n * g`. The first five are in [`word`](../../lib/std/data/lanes/word.hthr), and the last in [`first`](../../lib/std/data/lanes/first.hthr).
+
+*A loop with several of these in it* is `Loop::each_widened(some, xs, fits, body)` or `Loop::count_widened(some, fits, body)`. The body is made of the parts [above](#one-program): `add` for a total, `write` or `change` for a buffer, and `both` for two of them. All bodies in the table are one such part, so these two would be enough for the first five rows.
 A block on the right is `Lanes::of(n, λ j => …)`, except for the first and the third, which read the list. `of_both`, `of_each`, `of_all`, `of_load`, `of_load_at` and `of_lanes` take it apart.
 
 **Optimizer.** The equation is used when the loop is read, before you see it. A loop that becomes a plain sum only by your work is missed, for instance when a check goes away or a routine is placed inside. The same theorem could be yours, about `Code`, with one round there for 32 here.
