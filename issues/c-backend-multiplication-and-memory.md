@@ -34,3 +34,4 @@ What matters until then is that a first project doesn't run into it.
 ## Log
 
 - 2026-12-24: Closed: merged into [[no-c-in-the-build]]. Both limits are the C backend's, which goes away
+- 2026-12-24: The C backend is deleted. `heather new` writes a function on `u64` now, where `*` compiles and there is no such limit on memory

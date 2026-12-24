@@ -1,4 +1,5 @@
-//! `read` turns an ordinary function into native code, for a goal `Native(f)`.
+//! `read` turns an ordinary function into native code, for a goal `Native(f)`,
+//! and its preconditions into code that tests them, for a goal `Guard(n)`.
 //!
 //! Every part of the source is read into code together with the proof that the
 //! code computes that part. The two are only ever made by a theorem of
@@ -15,6 +16,7 @@ use std::rc::Rc;
 
 mod choice;
 mod forms;
+mod guard;
 mod native;
 mod terms;
 mod view;
@@ -106,13 +108,30 @@ impl Elab<'_, '_> {
         self.resolve()?;
         self.a.fuel = crate::CERTIFICATE_GAS;
         let goal = self.a.zonk(goal)?;
+        let (native, guard, args) = {
+            let mut t = Terms::new(self, d)?;
+            let goal = t.whnf(goal)?;
+            let (head, args) = t.el.a.head_args(goal);
+            let is = |id: Option<u32>| matches!(head, N::Global(g, _) if Some(g) == id);
+            (is(Some(t.id("NativeCode"))), is(t.optional("GuardCode")), args)
+        };
+        ensure(native || guard, "`read` proves `Native(f)` for a function `f`, or `Guard(n)` for its native code")?;
+        ensure(args.iter().all(|&x| self.a.is_closed(x)), "`read` needs a function that doesn't depend on anything local")?;
+        if guard { return self.guard([args[0], args[1], args[2]], d) }
+        self.reading(d, |reader| {
+            let (a, f) = (reader.t.copy(args[0])?, reader.t.copy(args[1])?);
+            reader.native(a, f)
+        })
+    }
+
+    /// Read something, with what its calls need in the context. That has to be
+    /// known before anything is read.
+    fn reading<T>(&mut self, d: usize, run: impl Fn(&mut Reader) -> Result<T>) -> Result<T> {
         let mut called = vec![];
         loop {
             let mut reader = Reader::new(self, d)?;
             reader.called.clone_from(&called);
-            let out = reader.function(goal)?;
-            // What the calls need is part of the context, so it has to be
-            // known before anything is read.
+            let out = run(&mut reader)?;
             if reader.called == called { return Ok(out) }
             called = reader.called;
         }

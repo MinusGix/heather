@@ -4,27 +4,36 @@ use heather_k1_modules::files::label;
 use std::{fs, io::{self, Write}, path::Path};
 
 const EXPORT: &str = "main::sum";
-const STARTER: &str = "import std::core;
-import std::num;
+const STARTER: &str = "import std::word;
+import std::tactic::bv_decide;
 
-// Adds up a list. Try it: heather run main::sum 10,20,12
-fn sum(xs: List<Nat>) → Nat {
+// What it means to add up a list. Like everything on u64, it wraps around at 2^64.
+fn total(xs: List<u64>) → u64 {
     match xs {
         Nil => 0,
-        Cons(x, rest) => x + sum(rest),
+        Cons(x, rest) => x + total(rest),
     }
 }
 
-// Both sides compute to 42.
-theorem sums_to_42(): sum([10, 20, 12]) = 42 { Refl() }
-
-// For all lists: adding up two lists, one after the other, gives the sum of
-// their sums. In the second case, `omega` uses the theorem on the shorter list.
-theorem sum_append(xs, ys: List<Nat>): sum(append(xs, ys)) = sum(xs) + sum(ys) {
-    match xs {
-        Nil => by omega,
-        Cons(x, rest) => by omega,
+// A loop that does it. Try it: heather run main::sum 10,20,12
+fn sum(xs: List<u64>) → u64 {
+    let mut so_far = 0;
+    for x in xs {
+        so_far := so_far + x;
     }
+    so_far
+}
+
+// Both sides compute to 42.
+theorem sums_to_42: sum([10, 20, 12]) = 42 { Refl() }
+
+// For all lists, the loop is right. What stays true from round to round is that
+// `so_far` and the total of the rest make up the total of the whole list.
+theorem sum_is_total(xs: List<u64>): sum(xs) = total(xs) {
+    have at_the_end: sum(xs) + total(Nil) = total(xs) :=
+        Loop::each_rule(sum::loop, Refl(), λ rest so_far => so_far + total(rest) = total(xs),
+            λ x rest so_far before => by bv_decide, xs, 0, by bv_decide);
+    by bv_decide
 }
 ";
 
