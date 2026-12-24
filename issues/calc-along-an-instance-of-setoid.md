@@ -41,3 +41,7 @@ Nobody should have to write that. It hits every such type: `Matrix` in `lib/std/
 ## Done when
 
 The example checks without the second instance, and a chain of `A ≈ B ≈ C` with matrices of size `m × n` too.
+
+## Log
+
+- 2026-12-24: In `lib/std/linear`, one instance now serves matrices over any numbers: `RelTransitive<Matrix<m, n, K>>(λ A B => Matrix::Same(same, A, B))`, given one for `same`. The one before, for `(Matrix::setoid<m, n, K>).same`, was found for a variable `K` only, and `calc` refused to join steps between matrices of fractions.

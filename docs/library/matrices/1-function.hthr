@@ -22,7 +22,7 @@ theorem Matrix::beside_assoc<K: Setoid>({ m, n, p, q: ℕ }, A: Matrix<m, n, K>,
     (A.beside(B)).beside(C).resize(m, n + (p + q)) ≈ A.beside(B.beside(C))
 {
     λ i j _ _ => {
-        rw(Matrix::at, Matrix::resize, Matrix::beside);
+        rw(Matrix::resize, Matrix::beside);
         if a: j < n {
             have b: j < n + p := by omega;
             rw(Condition::taken(b));

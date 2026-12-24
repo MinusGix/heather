@@ -49,7 +49,7 @@ Force each element once. Reusable for the printed form:
 
 ## Log
 
-- 2026-12-24: 2026-12-24: The first thing a user of [std::linear](../lib/std/linear/README.md) misses. They have a system of equations and want to see the answer of `solve(A, b)`, or `(A * A).rows`. `heather run` takes functions on words and buffers only. What works today is a proof that is refused, and only for numbers: `theorem t: (A * A).at(0, 0) = 0 { Refl() }` prints `left: 11`. For a list there is no such line:
+- 2026-12-24: The first thing a user of [std::linear](../lib/std/linear/README.md) misses. They have a system of equations and want to see the answer of `solve(A, b)`, or `(A * A).rows`. `heather run` takes functions on words and buffers only. What works today is a proof that is refused, and only for numbers: `theorem t: (A * A).at(0, 0) = 0 { Refl() }` prints `left: 11`. For a list there is no such line:
 
     ```heather
     import std::data::list::list;

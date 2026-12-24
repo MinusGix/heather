@@ -45,7 +45,7 @@ Left as it is: a goal shows an entry as `A.entry(i, j)`, which is what `A[i, j]`
 - 2026-12-24: A space over `K` needs the same: `c * v` for a number `c: K` and a vector `v: V`. A class can declare `scale as *: K → V → V` today, and then `c * v` is refused with "expected: `K`, found: `V`", since both sides are read with one type. The [fourth trial](../docs/library/matrices/4-spaces.hthr) writes `v.scale(c)`, with the vector first, because a method is looked up by the first argument.
 - 2026-12-24: For `A[i, j]`, only the parser is missing. `omega` proves `i < m ∧ j < n`, and a sum knows its range. `A[(i, j)]` with an `Operator::Index` over pairs is a test in `crates/k1-cli/tests/notation.hthr`. For vectors, `dot` is `∑ i < n, x[i] * y[i]` now. As soon as `A[i, j]` can be written, `A.at(i, j)` can go. It leaves its proofs in the term, which broke `std_reads_back` twice ([[printed-statement-shows-a-found-proof]]).
 - 2026-12-24: `lib/std/linear/matrix.hthr` is written with `A * B` and `Aᵀ`. `dot_transpose` is one `rw` now. Goals show `A * B` for square matrices too.
-- 2026-12-24: 2026-12-24: `lib/std/linear`, the program `matmul_32` and the trials 4 and 5 are written with `A * B` and `Aᵀ`. A script changed 73 lines, and no proof had to change. What is left is `c * v` in a space, where both types are variables:
+- 2026-12-24: `lib/std/linear`, the program `matmul_32` and the trials 4 and 5 are written with `A * B` and `Aᵀ`. A script changed 73 lines, and no proof had to change. What is left is `c * v` in a space, where both types are variables:
 
     ```heather
     import std::core;

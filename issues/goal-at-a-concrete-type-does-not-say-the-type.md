@@ -43,4 +43,16 @@ The types of `x` and `y` would say it.
 
 ## Log
 
-- 2026-12-24: 2026-12-24: `lib/std/linear` doesn't need the workaround any more. `A ≈ B` is `Matrix::Same(same, A, B)` there, with the relation `same` of the entries as an argument. At `Rat` this is `rSame`, and the instance `DecidableRel<Rat>(rSame)` is found. `Vector::ext(K := Rat, …)` in [4-spaces.hthr](../docs/library/matrices/4-spaces.hthr) still needs it, so the issue stays open.
+- 2026-12-24: `lib/std/linear` doesn't need the workaround any more. `A ≈ B` is `Matrix::Same(same, A, B)` there, with the relation `same` of the entries as an argument. At `Rat` this is `rSame`, and the instance `DecidableRel<Rat>(rSame)` is found. `Vector::ext(K := Rat, …)` in [4-spaces.hthr](../docs/library/matrices/4-spaces.hthr) still needs it, so the issue stays open.
+- 2026-12-24: `rw` with a theorem that has no arguments yet meets the same. For a variable `K: Semiring`, `rw(Matrix::mul_assoc)` finds its place. For matrices of natural numbers it doesn't:
+
+    ```heather
+    import std::linear;
+
+    theorem b(A: Matrix<2, 2, ℕ>): A * A * A ≈ A { rw(Matrix::mul_assoc); ?goal }
+    ```
+
+    > error: rw takes proofs of `=` and `≈`, and this proves `?22 * ?23 * ?24 ≈ ?22 * (?23 * ?24)`
+
+    The message contradicts itself, since that is a `≈`. `rw(Matrix::mul_assoc(A, A, A))` works, and so does `rw(Matrix::pow_fast(A, 50))`, where `rw(Matrix::pow_fast)` is refused.
+- 2026-12-24: The same for the numbers alone: `theorem r(x, y, z: Rat, h: x ≈ y): z * x ≈ z * y { rw(h); … }` says "rw can't change `x` to `y` in `rmul(z, x)`". The rule is about `*` of a class, and `rmul` is what that is for `Rat`. `by ring(h)` proves it.

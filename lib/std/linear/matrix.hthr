@@ -16,8 +16,9 @@
 export import std::algebra::ring::sums;
 export import std::algebra::ring::naturals;
 import std::core;
+export import std::core::relation::laws;
 import std::core::relation::props;
-import std::data::list::list;
+export import std::data::list::list;
 import std::data::list::tabulate;
 export import std::num;
 export import std::tactic::ground;
@@ -72,8 +73,8 @@ inst fn Matrix::setoid<m: ℕ, n: ℕ, K: Setoid> → Setoid<Matrix<m, n, K>> {
 }
 
 // `calc` goes along `≈`. workaround: [[calc-along-an-instance-of-setoid]].
-inst fn Matrix::steps<K: Setoid>({ m, n: ℕ }) → Trans<Matrix<m, n, K>>((Matrix::setoid<m, n, K>).same, (Matrix::setoid<m, n, K>).same, (Matrix::setoid<m, n, K>).same) {
-    Trans::mk(λ A B C h g => (Matrix::setoid).trans(h, g))
+inst fn Matrix::steps<K>({ m, n: ℕ }, { same: K → K → Sort }, inst entries: RelTransitive<K>(same)) → RelTransitive<Matrix<m, n, K>>(λ A B => Matrix::Same(same, A, B)) {
+    RelTransitive::mk(λ A B C h g i j row column => entries.rel_trans(_, _, _, h(i, j, row, column), g(i, j, row, column)))
 }
 
 // Whether all numbers below `n` have the property `P`.

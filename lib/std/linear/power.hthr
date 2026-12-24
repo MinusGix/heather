@@ -48,6 +48,21 @@ theorem Matrix::pow_fast<K: Semiring + Short>({ n: ℕ }, A: Matrix<n, n, K>, k:
     };
 }
 
+// What one step doesn't change, no number of steps does.
+theorem Matrix::pow_fixed<K: Semiring>({ n, p: ℕ }, A: Matrix<n, n, K>, X: Matrix<n, p, K>, stays: A * X ≈ X, k: ℕ): A ^ k * X ≈ X {
+    match k {
+        0 => Matrix::identity_mul(X),
+        k + 1 with (before) => {
+            // workaround: [[match-computes-the-goal-too-far]]. It should be the two lines inside.
+            have next: A ^ k * A * X ≈ X := {
+                rw(Matrix::mul_assoc(A ^ k, A, X), stays);
+                before
+            };
+            next
+        },
+    }
+}
+
 // `F ^ k` has Fibonacci's numbers `k + 1`, `k` and `k - 1`.
 fn Matrix::example_fibonacci → Matrix<2, 2, ℕ> { Matrix::of([[1, 1], [1, 0]]) }
 

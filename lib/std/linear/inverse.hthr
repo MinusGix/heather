@@ -111,6 +111,24 @@ theorem Inverse::none_is_right<K: CommRing>({ n: ℕ }, A, B: Matrix<n, n, K>, y
     Solved::none_is_right(A, (Matrix::identity<n, K>).column(j), y, gone, K.trans(dot_unit(y, j, inside), one), B.column(j), Vector::ext(λ i row => right(i, j, row, inside)))
 }
 
+// With an inverse, `A * x ≈ b` has one solution, and here it is.
+theorem Matrix::solution_iff<K: CommRing + DecidableField>({ n: ℕ }, A, B: Matrix<n, n, K>, inverse: A * B ≈ Matrix::identity, x, b: Vector<n, K>): A * x ≈ b ↔ x ≈ B * b {
+    ⟨
+        λ solves => calc {
+            x ≈ Matrix::identity * x := (Matrix::setoid).symm(Matrix::identity_mul(x)),
+            ≈ B * A * x := by rw(A.other_side(B, inverse)),
+            ≈ B * (A * x) := Matrix::mul_assoc(B, A, x),
+            ≈ B * b := by rw(solves),
+        },
+        λ is => calc {
+            A * x ≈ A * (B * b) := by rw(is),
+            ≈ A * B * b := (Matrix::setoid).symm(Matrix::mul_assoc(A, B, b)),
+            ≈ Matrix::identity * b := by rw(inverse),
+            ≈ b := Matrix::identity_mul(b),
+        }
+    ⟩
+}
+
 // # An example
 
 fn Inverse::is<K: CommRing>({ n: ℕ }, inst test: DecidableRel<K>(K.same), { A: Matrix<n, n, K> }, s: Inverse<n, K>(A), B: Matrix<n, n, K>) → Bool {
