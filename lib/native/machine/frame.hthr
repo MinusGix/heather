@@ -123,25 +123,30 @@ namespace Native {
         fn set(s: Mach, l: Nat, x: Bits(64)) → Mach { Mach::mk(put(s.at, l, x), s.mem) }
     }
 
-    // The part of the stack that the slots are in. It is the thread's to write.
+    // The part of the stack that a routine may use, from `low` up. It is the thread's to
+    // write. First come `under` words for the routines that it calls, and then its own
+    // slots, where the stack pointer is.
     struct Frame(own: Rights) {
         sound: Rights::Sound(own),
+        low: Linear,
+        under: Nat,
         sp: Linear,
+        starts: sp = BitVec::add(low, BitVec::ofNat(8 * under)),
         slots: Nat,
-        writes: Rights::Writes(own, Range::mk(sp, 8 * slots)),
-        small: 8 * slots < pow(2, 31),
+        writes: Rights::Writes(own, Range::mk(low, 8 * (under + slots))),
+        small: 8 * (under + slots) < pow(2, 31),
         kept: Kept
     }
 
     fn slot_at({ own: Rights }, f: Frame(own), j: Nat) → Linear { BitVec::add(f.sp, BitVec::ofNat(8 * j)) }
 
-    fn frame_range({ own: Rights }, f: Frame(own)) → Range { Range::mk(f.sp, 8 * f.slots) }
+    fn frame_range({ own: Rights }, f: Frame(own)) → Range { Range::mk(f.low, 8 * (f.under + f.slots)) }
 
     struct Holds(own: Rights, f: Frame(own), s: Mach, v: View) {
         regs: (l: Nat) → l < 15 → nth(all_regs(v.gpr), l) = Some(s.at(l)),
         sp: v.gpr.rsp = f.sp,
         slots: (j: Nat) → j < f.slots → Bytewise::word(v.mem, 64, 8, slot_at(f, j)) = s.at(15 + j),
-        // The slots aren't part of the program's own memory.
+        // This part of the stack isn't the program's own memory.
         mem: (a: Linear) → (Range::Has(frame_range(f), a) → Empty) → v.mem(a) = s.mem(a),
         kept: v.kept = f.kept
     }
@@ -180,26 +185,31 @@ namespace Native {
 
 namespace Native {
     // ## Slots
-    // How far an address is from the start of the slots.
-    fn along_({ own: Rights }, f: Frame(own), a: Linear) → Nat { Bits::toNat(BitVec::sub(a, f.sp)) }
+    // How far an address is from the start of the routine's part of the stack.
+    fn along_({ own: Rights }, f: Frame(own), a: Linear) → Nat { Bits::toNat(BitVec::sub(a, f.low)) }
 
-    theorem slot_below(i, j, n, p, q: Nat, i8: i < 8, h: j < n, small: 8 * n < p, up: p <= q): 8 * j + i < q { by omega }
+    theorem same_far(u, j, i: Nat): 8 * u + (8 * j + i) = 8 * (u + j) + i { by omega }
 
-    theorem slot_small(i, j, n: Nat, i8: i < 8, h: j < n, small: 8 * n < pow(2, 31)): 8 * j + i < pow(2, 64) { slot_below(i, j, n, _, _, i8, h, small, le_of_leb(pow(2, 31), pow(2, 64), Refl())) }
+    // The same address, seen from the start of the slots and from the start of the part.
+    theorem from_low({ own: Rights }, f: Frame(own), j, i: Nat): BitVec::add(slot_at(f, j), BitVec::ofNat(i)) = BitVec::add(f.low, BitVec::ofNat(8 * (f.under + j) + i)) { chain(Linear::plus_plus(f.sp, 8 * j, i), chain(map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8 * j + i)), _, _, f.starts), chain(Linear::plus_plus(f.low, 8 * f.under, 8 * j + i), map_eq(λ(n: Nat) => BitVec::add(f.low, BitVec::ofNat(n)), _, _, same_far(f.under, j, i))))) }
 
-    theorem in_slot({ own: Rights }, f: Frame(own), j: Nat, h: j < f.slots, a: Linear, in_: Range::Has(Range::mk(slot_at(f, j), 8), a)): along_(f, a) = 8 * j + Bits::toNat(BitVec::sub(a, slot_at(f, j))) {
+    theorem slot_below(i, j, n, u, p, q: Nat, i8: i < 8, h: j < n, small: 8 * (u + n) < p, up: p <= q): 8 * (u + j) + i < q { by omega }
+
+    theorem slot_small(i, j, n, u: Nat, i8: i < 8, h: j < n, small: 8 * (u + n) < pow(2, 31)): 8 * (u + j) + i < pow(2, 64) { slot_below(i, j, n, u, _, _, i8, h, small, le_of_leb(pow(2, 31), pow(2, 64), Refl())) }
+
+    theorem in_slot({ own: Rights }, f: Frame(own), j: Nat, h: j < f.slots, a: Linear, in_: Range::Has(Range::mk(slot_at(f, j), 8), a)): along_(f, a) = 8 * (f.under + j) + Bits::toNat(BitVec::sub(a, slot_at(f, j))) {
         let i := Bits::toNat(BitVec::sub(a, slot_at(f, j)));
-        have a_is: BitVec::add(f.sp, BitVec::ofNat(8 * j + i)) = a := chain(flip(Linear::plus_plus(f.sp, 8 * j, i)), Linear::reach(slot_at(f, j), a));
-        chain(flip(map_eq(λ(x: Linear) => Bits::toNat(BitVec::sub(x, f.sp)), _, _, a_is)), Linear::between(f.sp, 8 * j + i, slot_small(i, j, f.slots, in_, h, f.small)))
+        have a_is: BitVec::add(f.low, BitVec::ofNat(8 * (f.under + j) + i)) = a := chain(flip(from_low(f, j, i)), Linear::reach(slot_at(f, j), a));
+        chain(flip(map_eq(λ(x: Linear) => Bits::toNat(BitVec::sub(x, f.low)), _, _, a_is)), Linear::between(f.low, 8 * (f.under + j) + i, slot_small(i, j, f.slots, f.under, in_, h, f.small)))
     }
 
-    theorem slot_in_frame(i, j, n, o: Nat, p: o = 8 * j + i, i8: i < 8, h: j < n): o < 8 * n { by omega }
+    theorem slot_in_frame(i, j, n, u, o: Nat, p: o = 8 * (u + j) + i, i8: i < 8, h: j < n): o < 8 * (u + n) { by omega }
 
-    theorem slots_differ(o, i, j, k, l: Nat, p: o = 8 * j + i, q: o = 8 * l + k, i8: i < 8, k8: k < 8, no: j = l → Empty): Empty { by omega }
+    theorem slots_differ(o, i, j, k, l, u: Nat, p: o = 8 * (u + j) + i, q: o = 8 * (u + l) + k, i8: i < 8, k8: k < 8, no: j = l → Empty): Empty { by omega }
 
-    theorem slot_inside({ own: Rights }, f: Frame(own), j: Nat, h: j < f.slots): Range::Inside(Range::mk(slot_at(f, j), 8), frame_range(f)) { λ a in_ => slot_in_frame(_, j, f.slots, _, in_slot(f, j, h, a, in_), in_, h) }
+    theorem slot_inside({ own: Rights }, f: Frame(own), j: Nat, h: j < f.slots): Range::Inside(Range::mk(slot_at(f, j), 8), frame_range(f)) { λ a in_ => slot_in_frame(_, j, f.slots, f.under, _, in_slot(f, j, h, a, in_), in_, h) }
 
-    theorem slots_apart({ own: Rights }, f: Frame(own), j, k: Nat, h: j < f.slots, g: k < f.slots, no: j = k → Empty): Range::Apart(Range::mk(slot_at(f, j), 8), Range::mk(slot_at(f, k), 8)) { λ a x y => slots_differ(_, _, j, _, k, in_slot(f, j, h, a, x), in_slot(f, k, g, a, y), x, y, no) }
+    theorem slots_apart({ own: Rights }, f: Frame(own), j, k: Nat, h: j < f.slots, g: k < f.slots, no: j = k → Empty): Range::Apart(Range::mk(slot_at(f, j), 8), Range::mk(slot_at(f, k), 8)) { λ a x y => slots_differ(_, _, j, _, k, f.under, in_slot(f, j, h, a, x), in_slot(f, k, g, a, y), x, y, no) }
 
     theorem not_has(m, n: Nat, h: m < n → Empty): n < Succ(m) { below_next_le(n, m, le_of_not_lt(m, n, h)) }
 
