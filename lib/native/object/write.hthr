@@ -272,76 +272,113 @@ namespace Elf {
         }
     }
 
-    // ## Functions in a file
-    // A function that other files can call, and where it is in the code.
-    struct Function {
+    // ## Names in a file
+    // What a name in the file stands for, and where that is in the code.
+    struct Named {
         name: List<u8>,
+        what: What,
         start: Nat,
         size: Nat
     }
 
-    fn all_names(fs: List<Function>) → List<u8> {
+    fn all_names(fs: List<Named>) → List<u8> {
         match fs {
             Nil => Nil,
             Cons(f, _) with (more) => append(f.name, Cons(0, more))
         }
     }
 
-    // The first name is at `name`.
-    fn symbol_rows(fs: List<Function>) → Nat → List<Row(symbol_widths)> {
-        match fs {
-            Nil => λ _ => Nil,
-            Cons(f, _) with (more) => λ name => Cons((name, (18, (0, (2, (f.start, (f.size, ())))))), more(name + Succ(len(f.name))))
+    fn what_number(shared: Bool, w: What) → Nat {
+        match shared {
+            false => match w {
+                data => 1,
+                function => 2
+            },
+            true => match w {
+                data => 17,
+                function => 18
+            }
         }
     }
 
-    // What the format says about them. The code is in section 2.
-    fn symbol_of(f: Function) → Symbol { Symbol::mk(f.name, 2, f.start, f.size) }
+    theorem what_read(shared: Bool, w: What): what_of(shared, what_number(shared, w)) = Some(w) {
+        match shared {
+            false => match w {
+                data => Refl(),
+                function => Refl()
+            },
+            true => match w {
+                data => Refl(),
+                function => Refl()
+            }
+        }
+    }
 
-    fn symbols_of(fs: List<Function>) → List<Symbol> { map(fs, symbol_of) }
+    // The first name is at `name`.
+    fn symbol_rows(shared: Bool, fs: List<Named>) → Nat → List<Row(symbol_widths)> {
+        match fs {
+            Nil => λ _ => Nil,
+            Cons(f, _) with (more) => λ name => Cons((name, (what_number(shared, f.what), (0, (2, (f.start, (f.size, ())))))), more(name + Succ(len(f.name))))
+        }
+    }
+
+    // What the format says about one. The code is in section 2.
+    fn symbol_of(f: Named) → Symbol { Symbol::mk(f.name, f.what, 2, f.start, f.size) }
+
+    fn symbols_of(fs: List<Named>) → List<Symbol> { map(fs, symbol_of) }
 
     // The names of the sections come first. Each of the numbers 1, 9, 15 and 23 is a place here,
     // and 39 is the end.
     fn section_names → List<u8> { b"\x00.symtab\x00.text\x00.strtab\x00.note.GNU-stack\x00" }
 
-    fn table_rows(fs: List<Function>) → List<Row(symbol_widths)> { Cons(none_row(symbol_widths), symbol_rows(fs)(39)) }
+    // The rows after "none", and the names that they are about. `inside` are those that other
+    // files can't use.
+    fn named_rows(inside, fs: List<Named>) → List<Row(symbol_widths)> { append(symbol_rows(false, inside)(39), symbol_rows(true, fs)(39 + len(all_names(inside)))) }
+
+    fn table_rows(inside, fs: List<Named>) → List<Row(symbol_widths)> { Cons(none_row(symbol_widths), named_rows(inside, fs)) }
+
+    fn file_names(inside, fs: List<Named>) → List<u8> { append(section_names, append(all_names(inside), all_names(fs))) }
+
+    fn symbol_part(inside, fs: List<Named>) → Part { Part::mk(1, Kind::symbols, Use::none, 3, Succ(len(inside)), 8, 24, rows_bytes(symbol_widths, table_rows(inside, fs))) }
+
+    fn code_part(code: List<u8>) → Part { Part::mk(9, Kind::bytes, Use::code, 0, 0, 16, 0, code) }
 
     // An empty section named `.note.GNU-stack` tells the linker that the code doesn't need a
     // stack that can be run.
-    fn parts_of(code: List<u8>, fs: List<Function>) → List<Part> {
+    fn parts_of(code: List<u8>, inside, fs: List<Named>) → List<Part> {
         [
-            Part::mk(1, Kind::symbols, Use::none, 3, 1, 8, 24, rows_bytes(symbol_widths, table_rows(fs))),
-            Part::mk(9, Kind::bytes, Use::code, 0, 0, 16, 0, code),
-            Part::mk(15, Kind::names, Use::none, 0, 0, 1, 0, append(section_names, all_names(fs))),
+            symbol_part(inside, fs),
+            code_part(code),
+            Part::mk(15, Kind::names, Use::none, 0, 0, 1, 0, file_names(inside, fs)),
             Part::mk(23, Kind::bytes, Use::none, 0, 0, 1, 0, Nil)
         ]
     }
 
-    fn object_of(code: List<u8>, fs: List<Function>) → Object {
+    fn object_of(code: List<u8>, inside, fs: List<Named>) → Object {
         Object::mk([
-            Section::mk(b".symtab", Use::none, rows_bytes(symbol_widths, table_rows(fs))),
+            Section::mk(b".symtab", Use::none, rows_bytes(symbol_widths, table_rows(inside, fs))),
             Section::mk(b".text", Use::code, code),
-            Section::mk(b".strtab", Use::none, append(section_names, all_names(fs))),
+            Section::mk(b".strtab", Use::none, file_names(inside, fs)),
             Section::mk(b".note.GNU-stack", Use::none, Nil)
-        ], symbols_of(fs))
+        ], symbols_of(inside), symbols_of(fs))
     }
 
-    // A name has no zero in it, and a function is inside of the code, which has this size.
-    fn all_right(fs: List<Function>, room: Nat) → Bool {
+    // A name has no zero in it, and what it stands for is inside of the code, which has this size.
+    fn all_right(fs: List<Named>, room: Nat) → Bool {
         match fs {
             Nil => true,
             Cons(f, _) with (more) => plain_name(f.name) && leb(f.start + f.size, room) && more
         }
     }
 
-    // The names differ, too, and all numbers fit in their fields.
-    fn can_write(code: List<u8>, fs: List<Function>) → Bool { all_right(fs, len(code)) && all_differ(map(symbols_of(fs), λ s => s.name)) && rows_fit(symbol_widths, table_rows(fs)) && file_fits(3, parts_of(code, fs)) }
+    // The names for other files differ, too, and all numbers fit in their fields.
+    fn can_write(code: List<u8>, inside, fs: List<Named>) → Bool { all_right(inside, len(code)) && all_right(fs, len(code)) && all_differ(map(symbols_of(fs), λ s => s.name)) && rows_fit(symbol_widths, table_rows(inside, fs)) && file_fits(3, parts_of(code, inside, fs)) }
 
-    // An object file with this code and these functions in it.
-    fn object(code: List<u8>, fs: List<Function>) → Option<List<u8>> { if can_write(code, fs) { Some(file_of(3, parts_of(code, fs))) } else { None } }
+    // An object file with this code. Other files can use `fs`, and `inside` are names for people.
+    fn object(code: List<u8>, inside, fs: List<Named>) → Option<List<u8>> { if can_write(code, inside, fs) { Some(file_of(3, parts_of(code, inside, fs))) } else { None } }
 
     // ## What the format says about it
-    theorem symbol_read(f: Function, names, more: List<u8>, parts: List<Part>, part: Part, name: Nat, at_name: drop(names, name) = append(f.name, Cons(0, more)), plain: plain_name(f.name) = true, section: numbered(parts, 2) = Some(part), room: leb(f.start + f.size, len(part.content)) = true): read_symbol(names, parts, (name, (18, (0, (2, (f.start, (f.size, ()))))))) = Some(symbol_of(f)) { chain(found(_, _, _, chain(map_eq(read_name, _, _, at_name), name_read(f.name, more)(plain))), chain(found(_, _, _, section), passed(_, _, room))) }
+    theorem symbol_read(shared: Bool, f: Named, names, more: List<u8>, parts: List<Part>, part: Part, name: Nat, at_name: drop(names, name) = append(f.name, Cons(0, more)), plain: plain_name(f.name) = true, section: numbered(parts, 2) = Some(part), room: leb(f.start + f.size, len(part.content)) = true): read_symbol(shared, names, parts, (name, (what_number(shared, f.what), (0, (2, (f.start, (f.size, ()))))))) = Some(symbol_of(f)) { chain(found(_, _, _, chain(map_eq(read_name, _, _, at_name), name_read(f.name, more)(plain))), chain(found(_, _, _, what_read(shared, f.what)), chain(found(_, _, _, section), passed(_, _, room)))) }
 
     // From a function to the next: its name and the zero after it are now before it.
     theorem name_after(front, name, more, names: List<u8>, h: names = append(front, append(name, Cons(0, more)))): names = append(append(front, append(name, [0])), more) { chain(h, flip(chain(append_assoc(front, append(name, [0]), more), map_eq(append(front), _, _, append_assoc(name, [0], more))))) }
@@ -350,15 +387,18 @@ namespace Elf {
 
     theorem name_length(front, name: List<u8>, at_: Nat, h: len(front) = at_): len(append(front, append(name, [0]))) = at_ + Succ(len(name)) { chain(len_append(front, _), sums(_, _, _, _, h, one_more(_, _, _, len_append(name, [0]), Refl()))) }
 
-    theorem symbols_read(fs: List<Function>, names: List<u8>, parts: List<Part>, part: Part, section: numbered(parts, 2) = Some(part)): (front: List<u8>) → (name: Nat) → names = append(front, all_names(fs)) → len(front) = name → all_right(fs, len(part.content)) = true → read_symbols(names, parts, symbol_rows(fs)(name)) = Some(symbols_of(fs)) {
+    // `rest` are the names of others.
+    theorem symbols_read(shared: Bool, fs: List<Named>, names, rest: List<u8>, parts: List<Part>, part: Part, section: numbered(parts, 2) = Some(part)): (front: List<u8>) → (name: Nat) → names = append(front, append(all_names(fs), rest)) → len(front) = name → all_right(fs, len(part.content)) = true → read_symbols(shared, names, parts, symbol_rows(shared, fs)(name)) = Some(symbols_of(fs)) {
         match fs {
             Nil => λ _ _ _ _ _ => Refl(),
             Cons(f, fs) with (ih) => λ front name names_are at_name right => {
+                let more := append(all_names(fs), rest);
                 let t := both(_, _, right);
                 let u := both(_, _, t.fst);
-                have at_: drop(names, name) = append(f.name, Cons(0, all_names(fs))) := chain(map_eq(λ(xs: List<u8>) => drop(xs, name), _, _, names_are), drop_front(front, _, name, at_name));
-                have one: read_symbol(names, parts, (name, (18, (0, (2, (f.start, (f.size, ()))))))) = Some(symbol_of(f)) := symbol_read(f, names, all_names(fs), parts, part, name, at_, u.fst, section, u.snd);
-                have others: read_symbols(names, parts, symbol_rows(fs)(name + Succ(len(f.name)))) = Some(symbols_of(fs)) := ih(append(front, append(f.name, [0])), _, name_after(front, f.name, all_names(fs), names, names_are), name_length(front, f.name, name, at_name), t.snd);
+                have there: names = append(front, append(f.name, Cons(0, more))) := chain(names_are, map_eq(append(front), _, _, append_assoc(f.name, Cons(0, all_names(fs)), rest)));
+                have at_: drop(names, name) = append(f.name, Cons(0, more)) := chain(map_eq(λ(xs: List<u8>) => drop(xs, name), _, _, there), drop_front(front, _, name, at_name));
+                have one: read_symbol(shared, names, parts, (name, (what_number(shared, f.what), (0, (2, (f.start, (f.size, ()))))))) = Some(symbol_of(f)) := symbol_read(shared, f, names, more, parts, part, name, at_, u.fst, section, u.snd);
+                have others: read_symbols(shared, names, parts, symbol_rows(shared, fs)(name + Succ(len(f.name)))) = Some(symbols_of(fs)) := ih(append(front, append(f.name, [0])), _, name_after(front, f.name, more, names, there), name_length(front, f.name, name, at_name), t.snd);
                 chain(found(_, _, _, one), found(_, _, _, others))
             }
         }
@@ -374,36 +414,66 @@ namespace Elf {
 
     theorem rows_read_all(widths: List<Nat>, rows: List<Row(widths)>, count: Nat, h: rows_fit(widths, rows) = true, g: count = len(rows)): read_rows(widths, count)(rows_bytes(widths, rows)) = Some(rows) { chain(map_eq(λ(k: Nat) => read_rows(widths, k)(rows_bytes(widths, rows)), _, _, g), chain(map_eq(λ(xs: List<u8>) => read_rows(widths, len(rows))(xs), _, _, flip(append_nil(rows_bytes(widths, rows)))), rows_read(widths, rows, Nil)(h))) }
 
-    theorem table_steps(parts: List<Part>, table: Part, names: List<u8>, all, rows: List<Row(symbol_widths)>, symbols: List<Symbol>, row: table.row = 24, info: table.info = 1, whole: mod(len(table.content), 24) = 0, h: names_in(parts, table.link) = Some(names), g: read_rows(symbol_widths, div(len(table.content), 24))(table.content) = Some(all), g': after_none(symbol_widths, all) = Some(rows), k: read_symbols(names, parts, rows) = Some(symbols), differ: all_differ(map(symbols, λ s => s.name)) = true): read_table(parts, table) = Some(symbols) {
-        have good: (same(table.row, 24) && same(mod(len(table.content), 24), 0) && same(table.info, 1)) = true := by rw(row, whole, info);
-        chain(passed(_, _, good), chain(found(_, _, _, h), chain(found(_, _, _, g), chain(found(_, _, _, g'), chain(found(_, _, _, k), passed(_, _, differ))))))
+    theorem before_both(a, b, c: Nat, h: c = a + b): a <= c { by omega }
+
+    theorem table_steps(parts: List<Part>, table: Part, names: List<u8>, all, own, others: List<Row(symbol_widths)>, inside, symbols: List<Symbol>, row: table.row = 24, info: table.info = Succ(len(own)), whole: mod(len(table.content), 24) = 0, h: names_in(parts, table.link) = Some(names), g: read_rows(symbol_widths, div(len(table.content), 24))(table.content) = Some(all), g': after_none(symbol_widths, all) = Some(append(own, others)), k: read_symbols(false, names, parts, own) = Some(inside), k': read_symbols(true, names, parts, others) = Some(symbols), differ: all_differ(map(symbols, λ s => s.name)) = true): read_table(parts, table) = Some((inside, symbols)) {
+        have good: (same(table.row, 24) && same(mod(len(table.content), 24), 0)) = true := by rw(row, whole);
+        have first: without_none(table.info) = Some(len(own)) := map_eq(without_none, _, _, info);
+        have room: leb(len(own), len(append(own, others))) = true := leb_true(_, _, before_both(_, _, _, len_append(own, others)));
+        have own_read: read_symbols(false, names, parts, take(append(own, others), len(own))) = Some(inside) := chain(map_eq(read_symbols(false, names, parts), _, _, take_append_len(own, others)), k);
+        have others_read: read_symbols(true, names, parts, drop(append(own, others), len(own))) = Some(symbols) := chain(map_eq(read_symbols(true, names, parts), _, _, window_drop_prefix(own, others)), k');
+        chain(passed(_, _, good), chain(found(_, _, _, h), chain(found(_, _, _, g), chain(found(_, _, _, g'), chain(found(_, _, _, first), chain(passed(_, _, room), chain(found(_, _, _, own_read), chain(found(_, _, _, others_read), passed(_, _, differ)))))))))
     }
 
-    fn symbol_part(fs: List<Function>) → Part { Part::mk(1, Kind::symbols, Use::none, 3, 1, 8, 24, rows_bytes(symbol_widths, table_rows(fs))) }
-
-    fn code_part(code: List<u8>) → Part { Part::mk(9, Kind::bytes, Use::code, 0, 0, 16, 0, code) }
-
-    theorem object_symbols(code: List<u8>, fs: List<Function>, right: all_right(fs, len(code)) = true): read_symbols(append(section_names, all_names(fs)), parts_of(code, fs), symbol_rows(fs)(39)) = Some(symbols_of(fs)) { symbols_read(fs, append(section_names, all_names(fs)), parts_of(code, fs), code_part(code), Refl(), section_names, 39, Refl(), Refl(), right) }
-
-    theorem object_table(code: List<u8>, fs: List<Function>, right: all_right(fs, len(code)) = true, fits: rows_fit(symbol_widths, table_rows(fs)) = true, differ: all_differ(map(symbols_of(fs), λ s => s.name)) = true): read_table(parts_of(code, fs), symbol_part(fs)) = Some(symbols_of(fs)) {
-        let w := whole_rows(len(table_rows(fs)), len(rows_bytes(symbol_widths, table_rows(fs))), symbol_table_size(table_rows(fs)));
-        table_steps(parts_of(code, fs), symbol_part(fs), append(section_names, all_names(fs)), table_rows(fs), symbol_rows(fs)(39), symbols_of(fs), Refl(), Refl(), w.snd, Refl(), rows_read_all(symbol_widths, table_rows(fs), _, fits, w.fst), Refl(), object_symbols(code, fs, right), differ)
+    theorem symbol_rows_count(shared: Bool, fs: List<Named>): (name: Nat) → len(symbol_rows(shared, fs)(name)) = len(fs) {
+        match fs {
+            Nil => λ _ => Refl(),
+            Cons(f, _) with (ih) => λ name => map_eq(λ(k: Nat) => Succ(k), _, _, ih(name + Succ(len(f.name))))
+        }
     }
 
-    theorem object_steps(names: Nat, parts: List<Part>, text: List<u8>, table: Part, sections: List<Section>, symbols: List<Symbol>, h: names_in(parts, names) = Some(text), g: read_sections(text, parts) = Some(sections), k: only(symbol_tables(parts)) = Some(table), l: read_table(parts, table) = Some(symbols)): read_object(names, parts) = Some(Object::mk(sections, symbols)) { chain(found(_, _, _, h), chain(found(_, _, _, g), chain(found(_, _, _, k), found(_, _, _, l)))) }
+    theorem inside_read(code: List<u8>, inside, fs: List<Named>, right: all_right(inside, len(code)) = true): read_symbols(false, file_names(inside, fs), parts_of(code, inside, fs), symbol_rows(false, inside)(39)) = Some(symbols_of(inside)) { symbols_read(false, inside, file_names(inside, fs), all_names(fs), parts_of(code, inside, fs), code_part(code), Refl())(section_names, 39, Refl(), Refl(), right) }
 
-    theorem read_whole(code: List<u8>, fs: List<Function>, h: can_write(code, fs) = true): read(file_of(3, parts_of(code, fs))) = Some(object_of(code, fs)) {
+    theorem shared_read(code: List<u8>, inside, fs: List<Named>, right: all_right(fs, len(code)) = true): read_symbols(true, file_names(inside, fs), parts_of(code, inside, fs), symbol_rows(true, fs)(39 + len(all_names(inside)))) = Some(symbols_of(fs)) {
+        have names: file_names(inside, fs) = append(append(section_names, all_names(inside)), append(all_names(fs), Nil)) := chain(flip(append_assoc(section_names, all_names(inside), all_names(fs))), map_eq(append(append(section_names, all_names(inside))), _, _, flip(append_nil(all_names(fs)))));
+        symbols_read(true, fs, file_names(inside, fs), Nil, parts_of(code, inside, fs), code_part(code), Refl())(append(section_names, all_names(inside)), _, names, len_append(section_names, all_names(inside)), right)
+    }
+
+    theorem object_table(code: List<u8>, inside, fs: List<Named>, right: all_right(inside, len(code)) = true, right': all_right(fs, len(code)) = true, fits: rows_fit(symbol_widths, table_rows(inside, fs)) = true, differ: all_differ(map(symbols_of(fs), λ s => s.name)) = true): read_table(parts_of(code, inside, fs), symbol_part(inside, fs)) = Some((symbols_of(inside), symbols_of(fs))) {
+        let rows := table_rows(inside, fs);
+        let w := whole_rows(len(rows), len(rows_bytes(symbol_widths, rows)), symbol_table_size(rows));
+        table_steps(parts_of(code, inside, fs), symbol_part(inside, fs), file_names(inside, fs), rows, symbol_rows(false, inside)(39), symbol_rows(true, fs)(39 + len(all_names(inside))), symbols_of(inside), symbols_of(fs), Refl(), map_eq(λ(k: Nat) => Succ(k), _, _, flip(symbol_rows_count(false, inside)(39))), w.snd, Refl(), rows_read_all(symbol_widths, rows, _, fits, w.fst), Refl(), inside_read(code, inside, fs, right), shared_read(code, inside, fs, right'), differ)
+    }
+
+    theorem object_steps(names: Nat, parts: List<Part>, text: List<u8>, table: Part, sections: List<Section>, inside, symbols: List<Symbol>, h: names_in(parts, names) = Some(text), g: read_sections(text, parts) = Some(sections), k: only(symbol_tables(parts)) = Some(table), l: read_table(parts, table) = Some((inside, symbols))): read_object(names, parts) = Some(Object::mk(sections, inside, symbols)) { chain(found(_, _, _, h), chain(found(_, _, _, g), chain(found(_, _, _, k), found(_, _, _, l)))) }
+
+    // What `can_write` tests, one by one.
+    struct CanWrite(code: List<u8>, inside, fs: List<Named>) {
+        own: all_right(inside, len(code)) = true,
+        shared: all_right(fs, len(code)) = true,
+        differ: all_differ(map(symbols_of(fs), λ s => s.name)) = true,
+        rows: rows_fit(symbol_widths, table_rows(inside, fs)) = true,
+        file: file_fits(3, parts_of(code, inside, fs)) = true
+    }
+
+    theorem can_write_parts(code: List<u8>, inside, fs: List<Named>, h: can_write(code, inside, fs) = true): CanWrite(code, inside, fs) {
         let a := both(_, _, h);
         let b := both(_, _, a.fst);
         let c := both(_, _, b.fst);
-        chain(file_read(3, parts_of(code, fs), a.snd), object_steps(3, parts_of(code, fs), append(section_names, all_names(fs)), symbol_part(fs), (object_of(code, fs)).sections, symbols_of(fs), Refl(), Refl(), Refl(), object_table(code, fs, c.fst, b.snd, c.snd)))
+        let d := both(_, _, c.fst);
+        CanWrite::mk(d.fst, d.snd, c.snd, b.snd, a.snd)
+    }
+
+    theorem read_whole(code: List<u8>, inside, fs: List<Named>, h: can_write(code, inside, fs) = true): read(file_of(3, parts_of(code, inside, fs))) = Some(object_of(code, inside, fs)) {
+        let ok := can_write_parts(code, inside, fs, h);
+        chain(file_read(3, parts_of(code, inside, fs), ok.file), object_steps(3, parts_of(code, inside, fs), file_names(inside, fs), symbol_part(inside, fs), (object_of(code, inside, fs)).sections, symbols_of(inside), symbols_of(fs), Refl(), Refl(), Refl(), object_table(code, inside, fs, ok.own, ok.shared, ok.rows, ok.differ)))
     }
 
     theorem when_written(ok: Bool, file, file': List<u8>, h: (if ok { Some(file) } else { None }) = Some(file')): Pair<ok = true, file = file'> { by ground(h) }
 
-    // The format says that the file has these functions, and nothing else that runs.
-    theorem object_reads(code: List<u8>, fs: List<Function>, file: List<u8>, h: object(code, fs) = Some(file)): read(file) = Some(object_of(code, fs)) {
+    // The format says that the file has these names, and nothing else that runs.
+    theorem object_reads(code: List<u8>, inside, fs: List<Named>, file: List<u8>, h: object(code, inside, fs) = Some(file)): read(file) = Some(object_of(code, inside, fs)) {
         let w := when_written(_, _, _, h);
-        chain(map_eq(read, _, _, flip(w.snd)), read_whole(code, fs, w.fst))
+        chain(map_eq(read, _, _, flip(w.snd)), read_whole(code, inside, fs, w.fst))
     }
 }
