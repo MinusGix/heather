@@ -121,7 +121,7 @@ const RESULTS: &[(&str, &str, &str)] = &[
         round_real_correct round_quot_correct round_rat_correct fproject_correct op_add_projects op_mul_projects \
         op_fma_projects op_div_projects"),
     ("cost", "std::cost", "merge_sort_comparisons merge_sort_counted perm_merge_sort sorted_merge_sort stable_merge_sort \
-        merge_sort_is_sort search_questions search_finds search_needs search_is_halves push_all_copies count_to_flips \
+        merge_sort_is_sort search_questions search_finds search_needs search_is_halves lower_bound_finds lower_bound_questions push_all_copies count_to_flips \
         euclid_rounds UnionFind::find_in_log2_steps Recurrence::top_heavy Recurrence::balanced Recurrence::bottom_heavy \
         OrderedField::harmonic_le_log2 Int::square_not_n_log2 Loop::watched_result"),
     ("category", "std::category", "op_op recover_unit recover_forth interchange pullback_cancel_right inverse_unique \

@@ -93,6 +93,7 @@ A theorem can say how long a compiled program takes at most, such as `(13 * n + 
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
+| **203** | Which programs should be written once for every kind of number? [Binary search is](library/cost-design.md#one-program-for-every-kind-of-number): on `u64` it gives the same machine code as before, byte for byte, on ℕ a theorem about how the cost grows, and one proof is about both | Those that count places or rounds, such as searches, heaps and hash tables. Not those that are about words, such as `checksum` | The two older binary searches, which would go |
 
 ### Libraries for C, and running programs
 
