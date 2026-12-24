@@ -1,7 +1,7 @@
 // The program of `primes.hthr`, as the file that Linux starts.
 //
 // `primes_does` says that its code does what `main` says. `outcome` has the bytes of the file, after a 1.
-// That the compiler makes these bytes is one more proof, which takes 242 million steps. One proof may take
+// That the compiler makes these bytes is one more proof, which takes 218 million steps. One proof may take
 // 100 million today (issues/proof-about-a-program-in-pieces.md), so it isn't here. To have the file:
 //
 //   cargo build --release -p heather-k1-bench --example print

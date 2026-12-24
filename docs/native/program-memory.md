@@ -1,6 +1,6 @@
 # A program with memory of its own
 
-Status: **proposed, 2026-12-24.** One program is built this way and proved, from its source to the 5090 bytes that Linux starts. [What is built](#what-is-built) says where. This page is about steps 4 and 7 of the [memory design](memory-design.md#15-the-order-of-work).
+Status: **proposed, 2026-12-24.** One program is built this way and proved, from its source to the 4911 bytes that Linux starts. [What is built](#what-is-built) says where. This page is about steps 4 and 7 of the [memory design](memory-design.md#15-the-order-of-work).
 
 ## In short
 
@@ -35,7 +35,7 @@ The file has two parts:
 
 | | Address | In the file | In memory |
 | --- | --- | --- | --- |
-| the code | `0x4000E8` | 4858 bytes | the same. It may be run |
+| the code | `0x4000E8` | 4679 bytes | the same. It may be run |
 | the memory | `0x10000000` | nothing, only its size | 65,536 bytes, all 0. They may be written |
 
 The first two instructions put the address and the length of the memory into registers. Then `main` is called.
@@ -106,7 +106,7 @@ This is why `main_on_right` has no "or it ran out of memory". For a program that
 theorem made: primes_program.Made(primes_main, file)
 ```
 
-`file` is a list of 5090 bytes, and `primes_main` is `main` with the status 0. In words: by the rules of the file format, the file is this program. And on every machine where Linux starts it, with any arguments, it asks for exactly the writes that `main` makes, and then for its end. It gets to each of them. There are no axioms in it. [What is assumed of Linux](../trust-base.md) got one line longer: a part of a file may be larger in memory than in the file, and the rest is zeros. That is how the file format has always been. Until now our rules for reading a file refused it.
+`file` is a list of 4911 bytes, and `primes_main` is `main` with the status 0. In words: by the rules of the file format, the file is this program. And on every machine where Linux starts it, with any arguments, it asks for exactly the writes that `main` makes, and then for its end. It gets to each of them. There are no axioms in it. [What is assumed of Linux](../trust-base.md) got one line longer: a part of a file may be larger in memory than in the file, and the rest is zeros. That is how the file format has always been. Until now our rules for reading a file refused it.
 
 ## One that is refused
 
@@ -156,7 +156,7 @@ Why 256 MiB? What the program doesn't touch costs nothing, so it can be generous
 **Three things are missing for programs that you write:**
 
 1. **Somebody has to write `main_on`.** Until the ownership check and the reader do it, `main_on` and `main_on_right` stand in files of their own, and `heather build` has to be told of them, which it can't be yet. For the primes that is 80 lines, and 165 for the proof.
-2. **The proof about the whole program is too long.** It takes 242 million steps, and one proof may take 100 million. For the trial I raised the limit. Then it takes 10 s. The compiler works on each routine by itself, so the proof can be [cut into pieces](../../issues/proof-about-a-program-in-pieces.md).
+2. **The proof about the whole program is too long.** It takes 218 million steps, and one proof may take 100 million. For the trial I raised the limit. Then it takes 10 s. The compiler works on each routine by itself, so the proof can be [cut into pieces](../../issues/proof-about-a-program-in-pieces.md).
 3. **Blocks of more than a page.** `Room` has them, and the list uses `Pages` only. They cost two to three times as many steps, so 2 comes first.
 
-What the program costs: 5090 bytes. A bit more than half is the heap (2682), and `push` takes 590. Each digit is a system call of its own, since the text isn't collected in memory yet.
+What the program costs: 4911 bytes. A bit more than half is the heap (2565), and `push` takes 550. Each digit is a system call of its own, since the text isn't collected in memory yet.
