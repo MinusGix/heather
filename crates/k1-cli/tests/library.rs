@@ -76,7 +76,9 @@ fn replay(name: &str, build: &Build, skip: &[&str], steps: u64) {
     // today and off it tomorrow, when it takes a few steps more or less.
     let write = std::env::var_os("UNFINISHED").is_some() && list.path.exists();
     let steps = if write { steps / 5 * 4 } else { steps };
-    let decls = wire::decode(&wire::encode(&linked.decls).unwrap()).unwrap();
+    // The limits are for files from elsewhere, and all of std is larger.
+    let all = wire::Limits { nodes: u32::MAX, elements: u32::MAX, offsets: u32::MAX, declarations: u32::MAX, fuel: u64::MAX };
+    let decls = wire::decode_within(&wire::encode(&linked.decls).unwrap(), all).unwrap();
     let report = reference_where(&decls, steps, |slot| !below(&linked.symbols[slot as usize].module, skip))
         .unwrap_or_else(|(i, e)| panic!("{name}: the small kernel refuses declaration {}: {e:?}", i + 1));
     assert_eq!((report.entries, report.axioms), (linked.symbols.len(), 0));

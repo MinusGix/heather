@@ -453,7 +453,36 @@ All three things come out of it:
 
 What a kind of number must have showed on the way: the numbers up to 255. In a word of one bit, 2 is 0, and then the middle of 0 and 1 is outside of the list.
 
-**203. Which programs should be written like this?**
+**Minus read it on 2026-12-24,** and it isn't the way to write algorithms: "`F: Operation<A...>`.... blink blink, what is this? (I'm concerned about how we're writing algorithms because we want to ensure things are elegant in code and able to be reasoned about rather than an arcane embedding)". And: "Why is le and less two functions, why aren't they typeclasses, is less just le but decidable why not decidable typeclass".
+
+It should read like this, and [does so already](../../examples/loops-sketch/plain_search.hthr):
+
+```heather
+fn lower_bound<A: Compare>(xs: List<A>, key: A) → ℕ {
+    let mut lo := 0;
+    let mut hi := len(xs);
+    while lo < hi {                               // today also `&& hi <= len(xs)`, see below
+        let m := (lo + hi) / 2;
+        if xs[m] < key { lo := m + 1; } else { hi := m; }
+    }
+    lo
+}
+```
+
+What is in the way, one thing for each oddity of the file:
+
+| In the file | Why it is there | What would take it away |
+| --- | --- | --- |
+| `F: Operation<…>`, `before.call(…)` | so that questions can be counted. A program should not know that somebody counts | `Loop::round_count` counts the rounds from outside, and each round asks once. For recursive programs such as a sort: a second version that counts, made by Heather and tied to the first by a theorem |
+| `le` and `less` as arguments, `Comparison` | the order isn't that of the type, and `less` has to run while `le` is for proofs | the class `Compare`: an order in which one can find out. Another order, such as people by age, is a key: `λ p => p.age` |
+| `N: Natural` and `n` beside `xs` | so that the machine counts with words | ℕ in the source, kept as a `u64` in the machine, where all numbers are at most `len(xs)`. That is [how a type is kept](../native/representations-design.md#wider-from-the-type-down-to-the-hardware) |
+| `hi <= n` in the test | `omega` has no other way to know it | a loop that says what it keeps |
+| `nth(xs, i) = Some(x)` in place of `xs[i]` | `xs[i]` has the proof of `i < len(xs)` inside, and two such proofs count as different | [[any-two-proofs-in-bars]] |
+| `now.snd.fst`, `either_branch` | the state of a loop has no names, and a goal shows the `if` of the program with other proofs in it | tuples with names, and how goals are shown |
+
+So `Natural` stays as a class for code that is *about* kinds of numbers, and algorithms aren't converted to it.
+
+**203. Which programs should be written like this?** *Withdrawn on 2026-12-24 by the coordinating session, after the remarks above: none for now. What follows is the question as it was.*
 
 - *(a)* Those that count places or rounds: searches, heaps, union-find, hash tables and vectors. *Recommended.* Binary search exists twice today, on ℕ for the proof and on words for the code, and nothing says that the two do the same.
 - *(b)* Everything that works on numbers. Then arithmetic on words has a parameter that is always `u64`.
