@@ -234,7 +234,7 @@ another proof it is another term. State such a goal with `≈`.
 
 ## What becomes of the rest
 
-This is for the rewrite of `lib/std/algebra` and `lib/std/analysis`.
+Done in `lib/std/algebra` and `lib/std/analysis` on 2026-12-24.
 
 - **`half`** goes, with `half_pos`, `half_add_half` and `quarter`. The first is `e / 2`, the next
   two are `by positivity` and nothing at all, and a quarter is `e / 4`.

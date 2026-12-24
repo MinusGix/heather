@@ -3,7 +3,10 @@ use super::*;
 
 /// A function type, taken apart: its parameters, each over the ones before,
 /// the result over all of them, and how the function is called.
-struct Shape { params: Vec<Local>, uses: Vec<Vec<Ty>>, result: Local, ways: Vec<Vec<Ty>>, us: Vec<Ty>, choice: bool }
+pub(super) struct Shape { pub params: Vec<Local>, pub uses: Vec<Vec<Ty>>, result: Local, ways: Vec<Vec<Ty>>, pub us: Vec<Ty>, choice: bool }
+
+/// The fields of a `NativeCode`.
+pub(super) struct Made { pub name: Local, routine: Local, how: Local, pub code: Local, pub needs: Local, pub right: Local }
 
 /// A function that calls itself. It is read from its equation
 /// `f(xs) == step(xs, callback)`, where `callback` takes arguments and the
@@ -44,8 +47,15 @@ impl Reader<'_, '_, '_> {
         Ok(Some(Unfolding { step, same, agrees, ty: self.t.copy(ty)? }))
     }
 
+    /// Refuse a function that is only for proofs.
+    pub(super) fn not_spec(&mut self, id: u32) -> Result<()> {
+        if !self.t.el.module.registrations.spec.contains(&id) { return Ok(()) }
+        let f = self.t.global_id(id)?;
+        self.refuse(f, "it is a `spec fn`, which is only for proofs")
+    }
+
     /// Take a function type apart. Enters its parameters.
-    fn shape(&mut self, ty: Local) -> Result<Shape> {
+    pub(super) fn shape(&mut self, ty: Local) -> Result<Shape> {
         let (mut params, mut uses, mut rest) = (vec![], vec![], self.t.whnf(ty)?);
         while let N::Pi(a, b) = self.t.el.a.get(rest) {
             uses.push(self.parts_types(a)?);
@@ -96,14 +106,17 @@ impl Reader<'_, '_, '_> {
     }
 
     /// Native code for `f`, as a term of type `Native(f)`.
-    pub(super) fn function(&mut self, goal: Local) -> Result<Local> {
-        let goal = self.t.whnf(goal)?;
-        let native = self.t.id("NativeCode");
-        let (N::Global(id, _), args) = self.t.el.a.head_args(goal) else { return Err(err("`read` proves `Native(f)` for a function `f`")) };
-        if id != native { return Err(err("`read` proves `Native(f)` for a function `f`")) }
-        if !self.t.el.a.is_closed(goal) { return Err(err("`read` needs a function that doesn't depend on anything local")) }
-        let (a, f) = (self.t.copy(args[0])?, self.t.copy(args[1])?);
-        if let N::Global(id, _) = self.t.el.a.get(f) { self.natives.remove(&id); }
+    pub(super) fn native(&mut self, a: Local, f: Local) -> Result<Local> {
+        let N::Global(id, _) = self.t.el.a.get(f) else { return self.refuse(f, "it has no name. Define the function first") };
+        self.not_spec(id)?;
+        self.natives.remove(&id);
+        let name = self.named(id, "")?;
+        let Made { routine, how, code, needs, right, .. } = self.function(a, f, name)?;
+        self.t.call("NativeCode::mk", &[a, f, routine, how, code, needs, right])
+    }
+
+    /// The code of the closed function `f`, whose routine gets this name.
+    pub(super) fn function(&mut self, a: Local, f: Local, name: Local) -> Result<Made> {
         // The context of all that follows: a program, what the calls need of
         // it, for a recursion what holds of smaller calls, and the parameters.
         let program = self.t.global("Program")?;
@@ -114,7 +127,7 @@ impl Reader<'_, '_, '_> {
         let mut smaller = None;
         if let Some(of) = equation {
             self.t.ctx.push(Local::NAT);
-            let below = self.smaller(a, f, of)?;
+            let below = self.smaller(a, f, name, of)?;
             smaller = Some(below);
             self.t.ctx.push(below);
         }
@@ -139,7 +152,7 @@ impl Reader<'_, '_, '_> {
         }
         self.nothing_lost(&shape)?;
         let dest = self.results(&shape)?;
-        let routine = self.routine(f, &shape, &dest)?;
+        let routine = self.routine(name, &shape, &dest)?;
         let read = match equation {
             None => self.tail(e, shape.result, scope, &dest)?,
             Some(of) => {
@@ -218,16 +231,18 @@ impl Reader<'_, '_, '_> {
         while self.t.level() > 0 { right = self.t.leave(right)?; }
         let needs = self.t.lam(program, needs)?;
         let how = self.passing(a, &shape, &dest)?;
-        self.t.call("NativeCode::mk", &[a, f, routine, how, read.code, needs, right])
+        Ok(Made { name, routine, how, code: read.code, needs, right })
     }
 
-    /// The routine. Its name only has to differ from those of others.
-    fn routine(&mut self, f: Local, shape: &Shape, dest: &Dest) -> Result<Local> {
-        let N::Global(id, _) = self.t.el.a.get(f) else { return self.refuse(f, "it has no name. Define the function first") };
+    /// The name of a routine for a function. It only has to differ from those of others.
+    pub(super) fn named(&mut self, id: u32, what: &str) -> Result<Local> {
         let module = &self.t.el.module;
-        let name = format!("{}::{}", module.origin(id).unwrap_or_default(), module.global_name(id));
+        let name = format!("{}::{}{what}", module.origin(id).unwrap_or_default(), module.global_name(id));
         let digest = crate::sha::digest(name.as_bytes());
-        let name = self.t.put(N::Lit(u64::from_be_bytes(digest[..8].try_into().unwrap())))?;
+        self.t.put(N::Lit(u64::from_be_bytes(digest[..8].try_into().unwrap())))
+    }
+
+    fn routine(&mut self, name: Local, shape: &Shape, dest: &Dest) -> Result<Local> {
         let us = self.t.tys(&shape.us)?;
         self.t.call("Routine::mk", &[name, us, dest.ways])
     }
@@ -306,11 +321,11 @@ impl Reader<'_, '_, '_> {
 
     /// In `[p, needs, k]`: the routine returns what the function gives whenever
     /// the measure of the arguments is below `k`.
-    fn smaller(&mut self, a: Local, f: Local, of: Unfolding) -> Result<Local> {
+    fn smaller(&mut self, a: Local, f: Local, name: Local, of: Unfolding) -> Result<Local> {
         let shape = self.shape(a)?;
         let count = shape.params.len();
         let dest = self.results(&shape)?;
-        let routine = self.routine(f, &shape, &dest)?;
+        let routine = self.routine(name, &shape, &dest)?;
         let (mut whole, mut values) = (f, vec![]);
         for (i, &param) in shape.params.iter().enumerate() {
             let x = self.t.var(count - 1 - i)?;
@@ -402,15 +417,15 @@ impl Reader<'_, '_, '_> {
         self.t.put(N::Id(ty, got, x))
     }
 
-    fn small(&mut self, u: Ty, x: Local) -> Result<Local> { let u = self.t.ty(u)?; self.t.call("small", &[u, x]) }
+    pub(super) fn small(&mut self, u: Ty, x: Local) -> Result<Local> { let u = self.t.ty(u)?; self.t.call("small", &[u, x]) }
 
-    fn small_all(&mut self, us: &[Ty], xs: &[Local]) -> Result<Local> {
+    pub(super) fn small_all(&mut self, us: &[Ty], xs: &[Local]) -> Result<Local> {
         let (list, values) = (self.t.tys(us)?, self.t.tuple(us, xs)?);
         self.t.call("small_all", &[list, values])
     }
 
     /// The proof of `small_all(us)(xs)`, from where that of each part is.
-    fn fits(&mut self, us: &[Ty], xs: &[Local], parts: &[(Local, usize, usize)]) -> Result<Local> {
+    pub(super) fn fits(&mut self, us: &[Ty], xs: &[Local], parts: &[(Local, usize, usize)]) -> Result<Local> {
         let mut out = self.t.put(N::Triv(0))?;
         for i in (0..us.len()).rev() {
             // Part `k` of `n` in the proof `s` of an argument.
@@ -644,7 +659,7 @@ impl Reader<'_, '_, '_> {
     }
 
     /// `small_all` for some of the values, out of that for all of them.
-    fn fits_from(&mut self, us: &[Ty], xs: &[Local], from: usize, n: usize, parts: &[(Local, usize, usize)]) -> Result<Local> {
+    pub(super) fn fits_from(&mut self, us: &[Ty], xs: &[Local], from: usize, n: usize, parts: &[(Local, usize, usize)]) -> Result<Local> {
         let mut out = self.t.put(N::Triv(0))?;
         for i in (from..from + n).rev() {
             let mut s = parts[i - from].0;
@@ -659,7 +674,7 @@ impl Reader<'_, '_, '_> {
     }
 
     /// A term over parameters, for these arguments.
-    fn over_terms(&mut self, x: Local, args: &[Local]) -> Result<Local> {
+    pub(super) fn over_terms(&mut self, x: Local, args: &[Local]) -> Result<Local> {
         let mut env = self.t.src(x);
         for &a in args { env = self.t.bind(&env, x, a); }
         self.t.term(&env)

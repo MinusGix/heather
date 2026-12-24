@@ -22,7 +22,7 @@ namespace IsSup<K: OrderedField>({ s: K → Sort }, { u: K }) {
         })
     }
 
-    theorem unique({ v: K }, h: IsSup(s, u), g: IsSup(s, v)): u ≈ v { K.le_antisymm(le_upper(h, g.left), le_upper(g, h.left)) }
+    theorem unique({ v: K }, h: IsSup(s, u), g: IsSup(s, v)): u ≈ v { K.le_antisymm(h.le_upper(g.left), g.le_upper(h.left)) }
 
     theorem congr({ v: K }, h: IsSup(s, u), same: u ≈ v): IsSup(s, v) {
         ⟨λ x sx => by linarith(h.left(x, sx)), λ e he => {
@@ -49,11 +49,11 @@ register rw IsSup::congr;
 fn EventuallyBelow<K: OrderedField>(xs: Nat → K, y: K) → Sort { Eventually(λ n => y <= xs(n)) }
 
 namespace EventuallyBelow<K: OrderedField>({ xs: Nat → K }, { d: K }, { n: Nat }) {
-    theorem member(m: Nat, hm: n <= m, near: ∀ i, j: Nat, n <= i → n <= j → Bound(xs(i) - xs(j), d)): EventuallyBelow(xs, xs(m) - d) {
+    theorem member(m: Nat, hm: n <= m, near: ∀ i, j: Nat, n <= i → n <= j → |xs(i) - xs(j)| <= d): EventuallyBelow(xs, xs(m) - d) {
         ⟨n, λ i hi => by linarith(near(i, m, hi, hm))⟩
     }
 
-    theorem bound(m: Nat, hm: n <= m, near: ∀ i, j: Nat, n <= i → n <= j → Bound(xs(i) - xs(j), d)): UpperBound(EventuallyBelow(xs), xs(m) + d) {
+    theorem bound(m: Nat, hm: n <= m, near: ∀ i, j: Nat, n <= i → n <= j → |xs(i) - xs(j)| <= d): UpperBound(EventuallyBelow(xs), xs(m) + d) {
         λ y below => {
             let ⟨j, low⟩ := below;
             by linarith(low(n + j, by omega), near(n + j, m, by omega, hm))
@@ -64,10 +64,9 @@ namespace EventuallyBelow<K: OrderedField>({ xs: Nat → K }, { d: K }, { n: Nat
 theorem EventuallyBelow::located<K: OrderedField>({ xs: Nat → K }, h: CauchySeq(xs)): UpperLocated(EventuallyBelow(xs)) {
     λ a b ab => {
         // A quarter of the gap on each side of one member.
-        let d := half(half(b - a));
-        have pos: 0 < d := K.half_pos(K.half_pos(K.sub_pos(ab)));
+        let d := (b - a) / 4;
+        have pos: 0 < d := by linarith;
         let ⟨n, near⟩ := h(d, pos);
-        have quarter: d + d + d + d ≈ b - a := by linarith(K.half_add_half(half(b - a)), K.half_add_half(b - a));
         have inside: a + d < b - d := by linarith;
         match K.lt_split(inside, xs(n)) {
             Inl(low) => Inr(⟨xs(n) - d, EventuallyBelow::member(n, by omega, near), by linarith⟩),
@@ -85,7 +84,7 @@ inst fn OrderComplete::cauchy<K: OrderedField + OrderComplete> → CauchyComplet
             let ⟨x, sup⟩ := K.located_sup(⟨_, below⟩, ⟨_, above⟩, EventuallyBelow::located(h));
             ⟨x, λ e he => {
                 let ⟨n, near⟩ := h(e, he);
-                ⟨n, λ m hm => by linarith(sup.left(_, EventuallyBelow::member(m, hm, near)), IsSup::le_upper(sup, EventuallyBelow::bound(m, hm, near)))⟩
+                ⟨n, λ m hm => by linarith(sup.left(_, EventuallyBelow::member(m, hm, near)), sup.le_upper(EventuallyBelow::bound(m, hm, near)))⟩
             }⟩
         },
     }
@@ -97,10 +96,10 @@ fn BelowBoth<K: OrderedField>(x, y, z: K) → Sort { ∀ t: K, x <= t → y <= t
 theorem OrderComplete::max_exists<K: OrderedField + OrderComplete>(x, y: K): ∃ u: K, x <= u ∧ y <= u ∧ (∀ t: K, x <= t → y <= t → u <= t) {
     have left: BelowBoth(x, y, x) := λ t hx hy => hx;
     have right: BelowBoth(x, y, y) := λ t hx hy => hy;
-    have above: UpperBound(BelowBoth(x, y), (x * x + 1) + (y * y + 1)) := λ z below => {
+    have above: UpperBound(BelowBoth(x, y), (x ^ 2 + 1) + (y ^ 2 + 1)) := λ z below => {
         let hx := Bound::square_add_one(x);
         let hy := Bound::square_add_one(y);
-        below(_, by linarith(hx, hy, Bound::nonneg(hy)), by linarith(hx, hy, Bound::nonneg(hx)))
+        below(_, by linarith(hx, hy, hy.nonneg), by linarith(hx, hy, hx.nonneg))
     };
     have located: UpperLocated(BelowBoth(x, y)) := λ a b ab => match K.lt_split(ab, x) {
         Inl(low) => Inr(⟨x, left, low⟩),
@@ -110,7 +109,7 @@ theorem OrderComplete::max_exists<K: OrderedField + OrderComplete>(x, y: K): ∃
         },
     };
     let ⟨u, sup⟩ := K.located_sup(⟨x, left⟩, ⟨_, above⟩, located);
-    ⟨u, sup.left(x, left), sup.left(y, right), λ t hx hy => IsSup::le_upper(sup, λ z below => below(t, hx, hy))⟩
+    ⟨u, sup.left(x, left), sup.left(y, right), λ t hx hy => sup.le_upper(λ z below => below(t, hx, hy))⟩
 }
 
 inst fn OrderComplete::max<K: OrderedField + OrderComplete> → Max<K> {

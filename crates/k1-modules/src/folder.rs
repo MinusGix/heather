@@ -17,14 +17,31 @@ const PREFIX: &str = "checker-";
 /// Where this version of the checker keeps its results in a cache.
 pub fn folder(cache: &Path) -> PathBuf { cache.join(format!("{PREFIX}{}", hex(&digest(KEY)[..16]))) }
 
+/// The part of it that says which files were checked.
+pub(super) fn receipts(cache: &Path) -> PathBuf { folder(cache).join(PARTS[1]) }
+
 fn hex(bytes: &[u8]) -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() }
 fn is_hex(s: &str) -> bool { s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) }
 
 /// A folder in use. Nobody deletes it before this is dropped.
 #[derive(Debug)]
 pub(super) struct Folder {
-    pub dirs: [PathBuf; 2],
+    pub segments: PathBuf,
+    pub receipts: PathBuf,
     _lock: Option<File>,
+}
+
+/// The folders of a check, in the project's cache and in the library's.
+#[derive(Debug)]
+pub(super) struct Folders { own: Folder, library: Option<Folder> }
+
+impl Folders {
+    pub fn open(caches: Caches<'_>) -> Result<Self> {
+        let library = (caches.own != caches.library).then(|| Folder::open(caches.library)).transpose()?;
+        Ok(Self { own: Folder::open(caches.own)?, library })
+    }
+
+    pub fn of(&self, file: &super::File<'_>) -> &Folder { self.library.as_ref().filter(|_| file.library).unwrap_or(&self.own) }
 }
 
 impl Folder {
@@ -32,11 +49,11 @@ impl Folder {
     pub fn open(cache: &Path) -> Result<Self> {
         let dir = folder(cache);
         let lock = hold(&dir)?;
-        let dirs = PARTS.map(|part| dir.join(part));
-        dirs.iter().try_for_each(fs::create_dir_all)?;
+        let [segments, receipts] = PARTS.map(|part| dir.join(part));
+        for dir in [&segments, &receipts] { fs::create_dir_all(dir)? }
         // Failing to delete something is no reason to fail a check.
         if lock.is_some() { let _ = sweep(cache, &dir); }
-        Ok(Self { dirs, _lock: lock })
+        Ok(Self { segments, receipts, _lock: lock })
     }
 }
 
@@ -167,12 +184,28 @@ mod tests {
         let [oldest, old, last, before] = [('1', 40), ('2', 30), ('3', 10), ('4', 20)].map(|(id, age)| c.other(id, age));
         let own = Folder::open(&c.0).unwrap();
         assert!(!oldest.exists() && !old.exists() && last.exists() && before.exists());
-        assert!(own.dirs.iter().all(|dir| dir.is_dir()));
+        assert!(own.segments.is_dir() && own.receipts.is_dir());
         // Using one makes it the last.
         drop(hold(&before).unwrap());
         c.other('5', 5);
         drop(Folder::open(&c.0).unwrap());
         assert!(!last.exists() && before.exists());
+    }
+
+    #[test]
+    fn a_check_uses_the_library_s_folder_too() {
+        let (own, library) = (Cache::new("own"), Cache::new("library"));
+        let old = [&own, &library].map(|c| ['1', '2', '3'].map(|id| c.other(id, 40))[0].clone());
+        let used = Folders::open(Caches { own: &own.0, library: &library.0 }).unwrap();
+        // Each cache is swept, and nobody can delete the folder in use.
+        assert!(old.iter().all(|dir| !dir.exists()));
+        for cache in [&own, &library] {
+            let lock = File::options().write(true).open(folder(&cache.0).join(LOCK)).unwrap();
+            assert!(lock.try_lock().is_err());
+        }
+        drop(used);
+        let same = Folders::open(Caches::from(&own.0)).unwrap();
+        assert!(same.library.is_none());
     }
 
     #[test]

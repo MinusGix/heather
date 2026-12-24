@@ -136,6 +136,8 @@ pub(super) struct Goal {
     ty: E,
     ctx: Vec<(Option<SymId>, E)>,
     locals: Vec<usize>,
+    /// The call that needs it, and an argument there that is a number.
+    call: Option<(Index, Option<Index>)>,
 }
 impl Elab<'_, '_> {
     // Tactic and operator lookup is immediate. Keep unrelated implicit
@@ -152,8 +154,32 @@ impl Elab<'_, '_> {
             ty,
             ctx: self.ctx.clone(),
             locals: self.locals.clone(),
+            call: None,
         });
         Ok(hole)
+    }
+    /// The same for the function `h`, called with these arguments.
+    pub(super) fn defer_for(&mut self, ty: E, h: Index, args: &[s::Node<s::Arg>]) -> Result<E> {
+        let hole = self.defer(ty)?;
+        let number = args.iter().map(|a| a.kind.value).find(|&i| matches!(self.ast[i].kind, X::Nat(_)));
+        self.pending.last_mut().unwrap().call = Some((h, number));
+        Ok(hole)
+    }
+    /// Nothing gives what `goal` asks for.
+    fn no_instance(&mut self, goal: Goal) -> Box<Error> {
+        let ty = self.a.zonk(goal.ty).unwrap_or(goal.ty);
+        let counts = self.a.head_args(ty).1.first() == Some(&E::NAT);
+        let mut ctx = goal.ctx;
+        std::mem::swap(self.ctx, &mut ctx);
+        let shown = self.format_local(ty, self.ctx.len());
+        std::mem::swap(self.ctx, &mut ctx);
+        let mut text = format!("there is no instance of `{shown}`");
+        if counts && let Some((_, Some(number))) = goal.call && let X::Nat(n) = self.ast[number].kind {
+            let n = self.ast[n];
+            text.push_str(&format!(". Nothing says which type `{n}` has here, so it is a `Nat`. Write the type, as in `({n}: T)`"));
+        }
+        let error = tactics::err(text);
+        if let Some((h, _)) = goal.call { error.at(self.ast[h].span) } else { error }
     }
     pub fn implicit(&mut self, ty: E) -> Result<E> {
         let term = self.a.fresh(self.ctx, ty)?;
@@ -179,14 +205,17 @@ impl Elab<'_, '_> {
     }
     pub fn resolve(&mut self) -> Result<()> {
         let mut found = vec![];
-        for goal in self.pending.drain(..) {
+        for goal in std::mem::take(&mut self.pending) {
             // What waited for the others can tell which class this is.
             if !found.is_empty() && self.a.unsolved(goal.ty)? != 0 { self.a.fill(self.module, &std::mem::take(&mut found))?; }
             let mut failed: HashSet<Vec<u64>> = HashSet::default();
             let mut hit_cycle = false;
             let search = Search { ctx: &goal.ctx, locals: &goal.locals };
-            let value = search.search(self.module, self.a, goal.ty, &mut vec![], &mut failed, &mut hit_cycle)?;
-            found.push((goal.hole, value));
+            match search.search(self.module, self.a, goal.ty, &mut vec![], &mut failed, &mut hit_cycle) {
+                Ok(value) => found.push((goal.hole, value)),
+                Err(e) if e.message == NONE => return Err(self.no_instance(goal)),
+                Err(e) => return Err(e),
+            }
         }
         self.a.fill(self.module, &found)?;
         // Type holes can be solved after leaving the binder that created
@@ -201,6 +230,7 @@ impl Elab<'_, '_> {
         Ok(())
     }
 }
+const NONE: &str = "no instance";
 struct Search<'a> {
     ctx: &'a [(Option<SymId>, E)],
     locals: &'a [usize],
@@ -263,7 +293,7 @@ impl Search<'_> {
         }
         let memo_key = a.pattern_key(ty);
         if let Some(ref mk) = memo_key && failed.contains(mk) {
-            return Err("no instance".into());
+            return Err(NONE.into());
         }
         let weight = a.weight(ty)?;
         let mut decreases = path.len() < 24;
@@ -335,7 +365,7 @@ impl Search<'_> {
         } else if let Some(mk) = memo_key {
             failed.insert(mk);
         }
-        Err("no instance".into())
+        Err(NONE.into())
     }
 }
 

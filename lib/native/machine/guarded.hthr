@@ -1,0 +1,367 @@
+// A test before a routine starts. The caller's words are given to a second routine, the
+// guard, which looks at them and answers yes or no. After a yes the routine runs as if
+// nothing had happened, and after a no the thread stops before anything is changed.
+// docs/native/compiler-design.md, section 12, explains it.
+import std::core;
+import std::core::bool::{ impossible_ft, impossible_tf };
+import std::core::loop;
+import std::num::nat;
+import std::num::nat::{ sub };
+import std::data::bitvec::core;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Act;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import x86::Thread::View;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::guard;
+import self::flow;
+import self::laid;
+import self::frame;
+import self::convention;
+import self::ins;
+import self::words;
+import self::facts;
+import self::select;
+import self::shows;
+import self::chosen;
+import self::landed;
+import self::across;
+import self::selected;
+import self::know;
+import self::calling;
+import self::assign;
+import self::plan;
+import self::routine;
+import self::called;
+import self::finished;
+import x86::Thread::Calls;
+import x86::Thread::Placed;
+import x86::Std::BitVec;
+import x86::Std::List;
+import self::callee;
+import self::callee::{ Native::inner };
+import self::x86;
+import native::machine::does::{ Native::Does };
+import self::place;
+import x86::Thread::Asm;
+import x86::Thread::Follow;
+import x86::Thread::Path;
+import x86::Std::Nat;
+import self::called_back;
+
+namespace Native {
+    // ## The guard
+    // A guard gives back every register that arguments are in, so what comes after it has
+    // the same arguments. It changes no buffer.
+    fn looking(ways: Ways()) → Convention {
+        Convention::mk([4, 3, 2, 1, 5, 6], match ways {
+            Cons(_, Nil) => [0, 7, 8],
+            _ => [7, 8]
+        }, [4, 3, 2, 1, 5, 6, 9, 10, 11, 12, 13, 14])
+    }
+
+    // ## Before the routine starts
+    // All of its part of the stack is free, that for its own slots too.
+    fn unopened({ own: Rights }, f: Frame(own)) → Frame(own) { Frame::mk(f.sound, f.low, f.under + f.slots, top(f), chain(map_eq(λ(a: Linear) => BitVec::add(a, BitVec::ofNat(8 * f.slots)), _, _, f.starts), chain(Linear::plus_plus(f.low, 8 * f.under, 8 * f.slots), map_eq(λ(k: Nat) => BitVec::add(f.low, BitVec::ofNat(k)), _, _, one_part(f.under, f.slots)))), 0, eq_subst_l(λ(k: Nat) => Rights::Writes(own, Range::mk(f.low, 8 * k)), flip(plus_none(f.under + f.slots)), f.writes), eq_subst_l(λ(k: Nat) => 8 * k < pow(2, 31), flip(plus_none(f.under + f.slots)), f.small), f.kept) }
+
+    // The caller's buffers, for a routine that only looks at them. They may overlap.
+    fn seen_areas({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), g: Frame(own), inside: Range::Inside(frame_range(g), frame_range(f)), wrote: List<Nat>, none: wrote = Nil) → Areas(own, g, changing(wrote)) {
+        have no: ((i: Nat) → changing(wrote)(i) = true → Empty) := λ i on => impossible_ft(chain(flip(map_eq(λ(xs: List<Nat>) => within(i, xs), _, _, none)), on));
+        Areas::mk(A.at_, λ i _ _ on => false_elim(no(i, on)), λ i => ((A.reads(i)).fst, λ a x y => (A.reads(i)).snd(a, inside(a, x), y)), λ i on => false_elim(no(i, on)))
+    }
+
+    theorem all_same(P: Nat → Nat → Sort, h: (i: Nat) → P(i)(i), us: List<Ty>): (xs: List<Nat>) → AllCarried(P, us)(xs, xs) {
+        match us {
+            Nil => λ _ => (),
+            Cons(u, _) with (ih) => match u {
+                buffer(w) => λ xs => (h(_), ih(later_areas(Ty::buffer(w), xs))),
+                _ => λ xs => ih(xs)
+            }
+        }
+    }
+
+    // The same arguments, for another frame and another convention.
+    theorem given_again({ own: Rights }, { f, g: Frame(own) }, { may, may': Nat → Bool }, A: Areas(own, f, may), B: Areas(own, g, may'), at_: (i: Nat) → B.at_(i) = A.at_(i), v, v': Convention, same_args: v'.args = v.args, regs_: all_regs_(v.args) = true, us: List<Ty>, vs: Vals(us), regs, regs': Nat → Bits(64), m, m': Bytewise, kept: (i: Nat) → i < after_params(us)(0) → regs'(nth_place(v.args)(i)) = regs(nth_place(v.args)(i)), mem: (i: Nat) → Bytewise::Agree(m', m, A.at_(i)), h: Given(A, v, us, vs, entered(f, regs, m))): Given(B, v', us, vs, entered(g, regs', m')) {
+        have small: ((i: Nat) → nth_place(v.args)(i) < 15) := nth_reg(v.args, regs_);
+        params_carried(A, B, _, _, us)(vs, len(v.kept), len(v'.kept), own_areas(us)(0), own_areas(us)(0), λ j below => {
+            let e := entered(f, regs, m);
+            let e' := entered(g, regs', m');
+            have here: e'.at(nth_place(append(v'.kept, v'.args))(len(v'.kept) + j)) = regs'(nth_place(v.args)(j)) := chain(map_eq(e'.at, _, _, chain(places_later(v'.kept, v'.args)(j), map_eq(λ(ps: List<Nat>) => nth_place(ps)(j), _, _, same_args))), entered_reg(g, regs', m', _, small(j)));
+            have there: e.at(nth_place(append(v.kept, v.args))(len(v.kept) + j)) = regs(nth_place(v.args)(j)) := chain(map_eq(e.at, _, _, places_later(v.kept, v.args)(j)), entered_reg(f, regs, m, _, small(j)));
+            chain(here, chain(kept(j, below_part(len(v.kept), j, _, _, after_from(us)(len(v.kept)), below)), flip(there)))
+        }, all_same(λ i j => Carried(A.at_(i), m, B.at_(j), m'), λ i w p xs x => eq_subst_l(λ(r: Range) => Lies(w, m', r, p, xs), at_(i), lies_same(w, m, m', A.at_(i), p, xs, x, mem(i))), us)(own_areas(us)(0)), h)
+    }
+
+    // ## Asking the guard
+    // These hold of a guard whatever it is called with, and the compiler tests them.
+    struct Looks(o: Layout, g: Routine) {
+        regs: of_regs(o.conv(g)) = true,
+        changes: (o.sums(g)).wrote = Nil
+    }
+
+    // The thread is at `on` after the guard said `b`. All is as before but for registers
+    // that no argument is in, and the free part of the stack.
+    struct Asked(own: Rights, f: Frame(own), v: Convention, on: Linear, regs: Nat → Bits(64), x: View, b: Bool, t: Mach, w: View) {
+        now: Holds(own, unopened(f), t, w),
+        at_: w.rip = on,
+        mem: t.mem = x.mem,
+        answer: t.at(0) = bit_word(b),
+        kept: (i: Nat) → i < len(v.kept) → t.at(nth_place(v.kept)(i)) = regs(nth_place(v.kept)(i))
+    }
+
+    theorem first_answer({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), b: Bool, back: Nat → List<Nat>, l: Nat, s: Mach, h: AtLabel(A, [[Ty::bit]])(answered(b))(λ l => Way::mk(0, back(l)))(l)(s)): s.at(0) = bit_word(b) {
+        match l generalizing (h) {
+            Zero => h.fst,
+            Succ(_) => false_elim(h)
+        }
+    }
+
+    theorem asked({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), v: Convention, f_: Routine, base, to, gbase, by_: Linear, regs: Nat → Bits(64), x: View, arr: Arrived(own, f, may, A, base, to, regs, x), o: Layout, name, below: Nat, looks: Looks(o, guard_of(name, f_)), args: (o.conv(guard_of(name, f_))).args = v.args, first: nth_place((o.conv(guard_of(name, f_))).results)(0) = 0, vs: Vals(f_.params), b: Bool, serves: Serves(own, o, below, gbase, guard_of(name, f_), vs, answered(b)), room: Succ(o.slots(guard_of(name, f_))) + below <= f.under + f.slots, there: Lines(own, base, [call_line(by_)]), goes: BitVec::add(past_lines(base, [call_line(by_)]), by_) = gbase, low: Low(gbase), low_on: Low(past_lines(base, [call_line(by_)])), given: Given(A, v, f_.params, vs, entered(f, regs, x.mem))): Eventually(own, λ w => Exists<Mach>(λ t => Asked(own, f, o.conv(guard_of(name, f_)), past_lines(base, [call_line(by_)]), regs, x, b, t, w)), x) {
+        let g := guard_of(name, f_);
+        let F := unopened(f);
+        let n := o.slots(g);
+        have room1: Succ(n) <= F.under := first_room(n, below, F.under, room);
+        let j := inner(F, n, room1);
+        have whole: frame_range(F) = frame_range(f) := map_eq(λ(k: Nat) => Range::mk(f.low, 8 * k), _, _, flip(plus_none(f.under + f.slots)));
+        have inside: Range::Inside(frame_range(j), frame_range(f)) := eq_subst_r(λ(r: Range) => Range::Inside(frame_range(j), r), whole, inner_inside(F, n, room1));
+        have pushes: Range::Inside(return_range(j), frame_range(f)) := λ a in_ => eq_subst_r(λ(r: Range) => Range::Has(r, a), whole, below_most(_, F.under, F.slots, return_inside(F, n, room1, a, in_)));
+        let B := seen_areas(A, j, inside, (o.sums(g)).wrote, looks.changes);
+        let on := past_lines(base, [call_line(by_)]);
+        let y := View::called(x, on, gbase);
+        have down_: View::down(x) = top(j) := back_down(_, _, chain(inner_top(F, n, room1), arr.sp));
+        have pushed: Range::Inside(Range::mk(View::down(x), 8), frame_range(f)) := λ a in_ => pushes(a, eq_subst_r(λ(p: Linear) => Range::Has(Range::mk(p, 8), a), down_, in_));
+        have out_same: ((a: Linear) → (Range::Has(frame_range(f), a) → Empty) → y.mem(a) = x.mem(a)) := λ a out => Bytewise::write_out(x.mem, 8, View::down(x), on, a, leb_false(_, _, not_has(_, 8, λ bad => out(pushed(a, bad)))));
+        have agree: ((i: Nat) → Bytewise::Agree(y.mem, x.mem, A.at_(i))) := λ i a in_ => out_same(a, λ bad => (A.reads(i)).snd(a, bad, in_));
+        have arrived: Arrived(own, j, changing((o.sums(g)).wrote), B, gbase, on, regs, y) := Arrived::mk(Refl(), flip(down_), arr.regs, arr.kept, Caller::mk(low_on, λ a in_ => Inr(f.writes(a, pushes(a, in_)))), called_view(x, _, on, gbase, down_), λ i a in_ bad => (A.reads(i)).snd(a, pushes(a, in_), bad));
+        have regs_v: all_regs_(v.args) = true := eq_subst_r(λ(ps: List<Nat>) => all_regs_(ps) = true, args, (both_true(_, _, looks.regs)).fst);
+        have given': Given(B, o.conv(g), g.params, vs, entered(j, regs, y.mem)) := given_again(A, B, λ i => Refl(), v, o.conv(g), args, regs_v, f_.params, vs, regs, regs, x.mem, y.mem, λ i _ => Refl(), agree, given);
+        call_steps(f.sound, _, x, _, by_, gbase, arr.at_, there, goes, low, λ a in_ => f.writes(a, pushed(a, in_)), Eventually::weaken(serves(j, Refl(), rest_room(n, below, F.under, room), B, on, regs, y, arrived, given'), λ w found => match found {
+            ⟨l, t, came⟩ => {
+                let e := entered(j, regs, y.mem);
+                have kept_regs: all_regs_((o.conv(g)).kept) = true := (both_true(_, _, (both_true(_, _, looks.regs)).snd)).snd;
+                have same_: ((a: Linear) → t.mem(a) = y.mem(a)) := λ a => came.mem(a, λ i on_ _ => impossible_ft(chain(flip(map_eq(λ(xs: List<Nat>) => within(i, xs), _, _, looks.changes)), on_)));
+                let t' := Mach::mk(t.at, x.mem);
+                ⟨t', Asked::mk(Holds::mk(came.home.regs, chain(came.home.sp, inner_top(F, n, room1)), λ k small => false_elim(below_zero(k, small)), λ a out => {
+                    have out': Range::Has(frame_range(f), a) → Empty := eq_subst_r(λ(r: Range) => Range::Has(r, a) → Empty, whole, out);
+                    chain(came.home.mem(a, λ bad => out'(inside(a, bad))), chain(same_(a), out_same(a, out')))
+                }, came.home.kept), came.home.rip, Refl(), chain(map_eq(t.at, _, _, flip(first)), first_answer(B, b, _, l, _, came.results)), λ i small => chain(came.kept(i, small), entered_reg(j, regs, y.mem, _, nth_reg((o.conv(g)).kept, kept_regs)(i))))⟩
+            }
+        }))
+    }
+
+    // ## The code in front of the routine
+    // An instruction that no processor runs. The system then ends the program.
+    fn stop → Instr { Instr::move(Move::ud2) }
+
+    fn is_yes → Test { Test::mk(Cond::notEqual, Size::b32, 0, Arg::imm(BitVec::ofNat(0))) }
+
+    // Call the guard, which is `far` bytes away, test its answer, and stop after a no. The
+    // routine comes right after this.
+    fn test_lines → List<AsmLine> { lines_of([compare_code(is_yes)]) }
+
+    fn stop_lines → List<AsmLine> { lines_of([stop]) }
+
+    fn jump_at → Nat { 5 + code_size(test_lines) }
+
+    fn stop_at → Nat { jump_at + 6 }
+
+    fn guard_size → Nat { stop_at + code_size(stop_lines) }
+
+    fn guard_lines(far: Nat) → List<AsmLine> { Cons(call_line(from_to(0, 5, far)), append(test_lines, Cons(jump_if(jump_at, Cond::notEqual, guard_size), stop_lines))) }
+
+    theorem guard_sized(far: Nat): code_size(guard_lines(far)) = guard_size { Refl() }
+
+    theorem yes_holds(s: Mach, b: Bool, h: s.at(0) = bit_word(b)): test_holds(is_yes, s) = b {
+        have by_word: test_holds(is_yes, s) = Cond::holds(Scalar::compareFlags(Act::low(Size::b32, bit_word(b)), Act::low(Size::b32, BitVec::ofNat(0)))(no_flags()), Cond::notEqual) := map_eq(λ(x: Bits(64)) => Cond::holds(Scalar::compareFlags(Act::low(Size::b32, x), Act::low(Size::b32, BitVec::ofNat(0)))(no_flags()), Cond::notEqual), _, _, h);
+        chain(by_word, match b {
+            true => Refl(),
+            false => Refl()
+        })
+    }
+
+    // The thread is at an instruction that stops the program, and all that isn't the free
+    // part of the stack is as it was.
+    struct Stopped(own: Rights, f: Frame(own), x, w: View) {
+        there: Lines(own, w.rip, stop_lines),
+        mem: (a: Linear) → (Range::Has(frame_range(f), a) → Empty) → w.mem(a) = x.mem(a)
+    }
+
+    // The three parts of the guard's code.
+    struct GuardAt(own: Rights, base: Linear, far: Nat) {
+        call: Lines(own, base, [call_line(from_to(0, 5, far))]),
+        test: Lines(own, after_bytes(base, 5), test_lines),
+        jump: Lines(own, after_bytes(base, jump_at), [jump_if(jump_at, Cond::notEqual, guard_size)]),
+        stop: Lines(own, after_bytes(base, stop_at), stop_lines)
+    }
+
+    theorem guard_at(own: Rights, base: Linear, far: Nat, h: Lines(own, base, guard_lines(far))): GuardAt(own, base, far) {
+        let a := lines_append(own, base, [call_line(from_to(0, 5, far))], append(test_lines, Cons(jump_if(jump_at, Cond::notEqual, guard_size), stop_lines)), h);
+        let b := lines_append(own, _, test_lines, Cons(jump_if(jump_at, Cond::notEqual, guard_size), stop_lines), a.snd);
+        have here: Lines(own, after_bytes(base, jump_at), Cons(jump_if(jump_at, Cond::notEqual, guard_size), stop_lines)) := lines_after(own, base, 5, code_size(test_lines), test_lines, _, Refl(), b.snd);
+        let c := lines_append(own, _, [jump_if(jump_at, Cond::notEqual, guard_size)], stop_lines, here);
+        GuardAt::mk(a.fst, b.fst, c.fst, lines_after(own, base, jump_at, 6, [jump_if(jump_at, Cond::notEqual, guard_size)], _, Refl(), c.snd))
+    }
+
+    struct GuardLow(base: Linear) {
+        on: Low(after_bytes(base, 5)),
+        jump: Low(after_bytes(base, jump_at)),
+        stop: Low(after_bytes(base, stop_at)),
+        end: Low(after_bytes(base, guard_size))
+    }
+
+    theorem guard_low(own: Rights, sound: Rights::Sound(own), base: Linear, far: Nat, at_: GuardAt(own, base, far), end: Low(after_bytes(base, guard_size))): GuardLow(base) {
+        have stop: Low(after_bytes(base, stop_at)) := low_start(own, sound, _, _, at_.stop, low_at(_, _, after_two(base, stop_at, _), end));
+        have jump: Low(after_bytes(base, jump_at)) := low_start(own, sound, _, _, at_.jump, low_at(_, _, after_two(base, jump_at, 6), stop));
+        GuardLow::mk(low_start(own, sound, _, _, at_.test, low_at(_, _, after_two(base, 5, _), jump)), jump, stop, end)
+    }
+
+    // The routine that a guard stands before, and what the guard's code gets to: the routine
+    // after a yes, and the stop after a no.
+    theorem guard_goes({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), v: Convention, f_: Routine, base, to: Linear, far: Nat, regs: Nat → Bits(64), x: View, arr: Arrived(own, f, may, A, base, to, regs, x), o: Layout, name, below: Nat, looks: Looks(o, guard_of(name, f_)), args: (o.conv(guard_of(name, f_))).args = v.args, first: nth_place((o.conv(guard_of(name, f_))).results)(0) = 0, vs: Vals(f_.params), b: Bool, serves: Serves(own, o, below, after_bytes(base, far), guard_of(name, f_), vs, answered(b)), room: Succ(o.slots(guard_of(name, f_))) + below <= f.under + f.slots, there: Lines(own, base, guard_lines(far)), end: Low(after_bytes(base, guard_size)), low: Low(after_bytes(base, far)), given: Given(A, v, f_.params, vs, entered(f, regs, x.mem))): Eventually(own, λ w => Exists<Mach>(λ t => Asked(own, f, o.conv(guard_of(name, f_)), way(b, after_bytes(base, guard_size), after_bytes(base, stop_at)), regs, x, b, t, w)), x) {
+        let at_ := guard_at(own, base, far, there);
+        let lows := guard_low(own, f.sound, base, far, at_, end);
+        let F := unopened(f);
+        have goes: BitVec::add(past_lines(base, [call_line(from_to(0, 5, far))]), from_to(0, 5, far)) = after_bytes(base, far) := chain(map_eq(λ(a: Linear) => BitVec::add(after_bytes(a, 5), from_to(0, 5, far)), _, _, flip(after_none(base))), jump_there(base, 0, 5, far));
+        Eventually::then(asked(f, A, v, f_, base, to, after_bytes(base, far), from_to(0, 5, far), regs, x, arr, o, name, below, looks, args, first, vs, b, serves, room, at_.call, goes, low, lows.on, given), λ y found => match found {
+            ⟨t, h⟩ => Eventually::then(compare_runs(F, is_yes, after_bytes(base, 5), t, y, test_is_ok(F, is_yes, Refl()), h.now, h.at_, at_.test), λ z g => {
+                have here: z.rip = after_bytes(base, jump_at) := chain(g.fst.snd, chain(past_size(_, _), after_two(base, 5, _)));
+                have says: Cond::holds(z.flags, Cond::notEqual) = b := chain(g.snd, yes_holds(t, b, h.answer));
+                Eventually::weaken(forks_right(own, f.sound, frame_shown(F), t, z, after_bytes(base, jump_at), Cond::notEqual, after_bytes(base, guard_size), after_bytes(base, stop_at), here, lows.end, lows.stop, if_forks(own, base, jump_at, Cond::notEqual, guard_size, after_bytes(base, stop_at), at_.jump, Joins::here(Refl())), g.fst.fst), λ w e => ⟨t, Asked::mk(e.fst, chain(e.snd, map_eq(λ(b: Bool) => way(b, after_bytes(base, guard_size), after_bytes(base, stop_at)), _, _, says)), h.mem, h.answer, h.kept)⟩)
+            })
+        })
+    }
+
+    // ## The routine after a yes
+    // What a guard has to be for a routine with the convention `v`. The compiler tests it.
+    struct Guards(o: Layout, g: Routine, v: Convention) {
+        looks: Looks(o, g),
+        args: (o.conv(g)).args = v.args,
+        first: nth_place((o.conv(g)).results)(0) = 0,
+        keeps: all_may(λ p => within(p, (o.conv(g)).kept), append(v.kept, v.args)) = true,
+        regs: of_regs(v) = true
+    }
+
+    theorem within_last(p: Nat, xs, ys: List<Nat>, h: within(p, ys) = true): within(p, append(xs, ys)) = true {
+        match xs {
+            Nil => h,
+            Cons(x, _) with (ih) => match bool_dec(same(x, p)) {
+                Inl(e) => way_true(_, _, _, e),
+                Inr(e) => chain(way_false(_, _, _, e), ih)
+            }
+        }
+    }
+
+    theorem within_first(p: Nat, xs, ys: List<Nat>, h: within(p, xs) = true): within(p, append(xs, ys)) = true {
+        match xs generalizing (h) {
+            Nil => impossible_ft(h),
+            Cons(x, xs) with (ih) => match bool_dec(same(x, p)) {
+                Inl(e) => way_true(_, _, _, e),
+                Inr(e) => chain(way_false(_, _, _, e), ih(chain(flip(way_false(_, _, _, e)), h)))
+            }
+        }
+    }
+
+    theorem asked_kept({ own: Rights }, { f: Frame(own) }, { v: Convention }, { on: Linear }, { regs: Nat → Bits(64) }, { x: View }, { b: Bool }, { t: Mach }, { w: View }, h: Asked(own, f, v, on, regs, x, b, t, w), p: Nat, in_: within(p, v.kept) = true): t.at(p) = regs(p) {
+        let k := found_at(p, v.kept, in_);
+        eq_subst_r(λ(p: Nat) => t.at(p) = regs(p), k.is_, h.kept(k.i, k.small))
+    }
+
+    // The memory that the program knows is as before.
+    theorem asked_mem({ own: Rights }, f: Frame(own), { v: Convention }, { on: Linear }, { regs: Nat → Bits(64) }, { x: View }, { b: Bool }, { t: Mach }, { w: View }, h: Asked(own, f, v, on, regs, x, b, t, w), a: Linear, out: Range::Has(frame_range(f), a) → Empty): w.mem(a) = x.mem(a) { chain(h.now.mem(a, eq_subst_l(λ(k: Nat) => Range::Has(Range::mk(f.low, 8 * k), a) → Empty, flip(plus_none(f.under + f.slots)), out)), map_eq(λ(m: Bytewise) => m(a), _, _, h.mem)) }
+
+    // The routine starts as if it had been called right away.
+    theorem arrived_after({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), { v: Convention }, { base, on, to: Linear }, { regs: Nat → Bits(64) }, { x: View }, { b: Bool }, { t: Mach }, { w: View }, h: Asked(own, f, v, on, regs, x, b, t, w), arr: Arrived(own, f, may, A, base, to, regs, x)): Arrived(own, f, may, A, on, to, t.at, w) { Arrived::mk(h.at_, flip(h.now.sp), h.now.regs, h.now.kept, arr.caller, chain(Bytewise::same_word(_, _, 64, 8, _, λ a in_ => asked_mem(f, h, a, λ bad => above_frame(f, a, in_, bad))), arr.back), arr.apart) }
+
+    // What it returns after that is what it returns.
+    theorem came_after({ own: Rights }, f: Frame(own), { may: Nat → Bool }, A: Areas(own, f, may), v: Convention, ways: Ways(), back: Nat → List<Nat>, wrote: List<Nat>, r: Left(ways), regs, regs': Nat → Bits(64), m, m': Bytewise, same_regs: (i: Nat) → i < len(v.kept) → regs'(nth_place(v.kept)(i)) = regs(nth_place(v.kept)(i)), kept_regs: all_regs_(v.kept) = true, same_mem: (a: Linear) → (Range::Has(frame_range(f), a) → Empty) → m'(a) = m(a), to: Linear, w: View, l: Nat, t: Mach, h: Came(own, f, may, A, v, ways, back, wrote, r, entered(f, regs', m'), to, w, l, t)): Came(own, f, may, A, v, ways, back, wrote, r, entered(f, regs, m), to, w, l, Mach::mk(t.at, after_memory(f, m, t.mem))) {
+        let t' := Mach::mk(t.at, after_memory(f, m, t.mem));
+        have areas: ((i: Nat) → Bytewise::Agree(t'.mem, t.mem, A.at_(i))) := λ i a in_ => memory_out(f, m, t.mem, a, λ bad => (A.reads(i)).snd(a, bad, in_));
+        Came::mk(Home::mk(h.home.rip, h.home.sp, h.home.regs, λ a out => chain(h.home.mem(a, out), flip(memory_out(f, m, t.mem, a, out))), h.home.kept), label_carried(A, A, first_words(v.results, t), first_words(v.results, t'), 0, 0, ways)(r, back, back, l, λ j _ => Refl(), all_same(λ i j => Carried(A.at_(i), t.mem, A.at_(j), t'.mem), λ i w p xs x => lies_same(w, t.mem, t'.mem, A.at_(i), p, xs, x, areas(i)), nth_way(ways)(l))(back(l)), h.results), h.way_, λ i small => {
+            have reg_: nth_place(v.kept)(i) < 15 := nth_reg(v.kept, kept_regs)(i);
+            chain(h.kept(i, small), chain(entered_reg(f, regs', m', _, reg_), chain(same_regs(i, small), flip(entered_reg(f, regs, m, _, reg_)))))
+        }, λ a out => memory_same(f, m, t.mem, a, λ away => chain(h.mem(a, out), same_mem(a, away))))
+    }
+
+    // The routine `f` is right after the guard's code, and the guard has room. The guard
+    // takes what `q` takes.
+    struct Guarded(own: Rights, o: Layout, below: Nat, base: Linear, f, q: Routine, p: Layout, name, more, far: Nat) {
+        fits: args_count(f) <= len((o.conv(f)).args),
+        guards: Guards(p, guard_of(name, q), o.conv(f)),
+        room: Succ(p.slots(guard_of(name, q))) + more <= below + o.slots(f),
+        there: Lines(own, base, guard_lines(far)),
+        end: Low(after_bytes(base, guard_size)),
+        low: Low(after_bytes(base, far))
+    }
+
+    theorem room_moved(n, m, b, s, u, k: Nat, h: n + m <= b + s, g: b <= u, e: k = s): n + m <= u + k { by omega }
+
+    // The guard answers, and the thread is at the routine or at the stop.
+    theorem guard_answers(own: Rights, o: Layout, below: Nat, base: Linear, f, q: Routine, p: Layout, name, more, far: Nat, h: Guarded(own, o, below, base, f, q, p, name, more, far), fr: Frame(own), slots: fr.slots = o.slots(f), enough: below <= fr.under, { may: Nat → Bool }, A: Areas(own, fr, may), to: Linear, regs: Nat → Bits(64), x: View, arr: Arrived(own, fr, may, A, base, to, regs, x), ws: Vals(q.params), given: Given(A, o.conv(f), q.params, ws, entered(fr, regs, x.mem)), b: Bool, says: Serves(own, p, more, after_bytes(base, far), guard_of(name, q), ws, answered(b))): Eventually(own, λ w => Exists<Mach>(λ t => Asked(own, fr, p.conv(guard_of(name, q)), way(b, after_bytes(base, guard_size), after_bytes(base, stop_at)), regs, x, b, t, w)), x) { guard_goes(fr, A, o.conv(f), q, base, to, far, regs, x, arr, p, name, more, h.guards.looks, h.guards.args, h.guards.first, ws, b, says, room_moved(_, _, _, _, _, _, h.room, enough, slots), h.there, h.end, h.low, given) }
+
+    // The routine can start as if it had been called right away, but the registers without
+    // arguments have changed.
+    struct Ready(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), v: Convention, us: List<Ty>, vs: Vals(us), on, to: Linear, regs: Nat → Bits(64), x: View, t: Mach, y: View) {
+        arrived: Arrived(own, f, may, A, on, to, t.at, y),
+        given: Given(A, v, us, vs, entered(f, t.at, y.mem)),
+        kept: (i: Nat) → i < len(v.kept) → t.at(nth_place(v.kept)(i)) = regs(nth_place(v.kept)(i)),
+        mem: (a: Linear) → (Range::Has(frame_range(f), a) → Empty) → y.mem(a) = x.mem(a)
+    }
+
+    theorem ready(own: Rights, o: Layout, below: Nat, base: Linear, f, q: Routine, p: Layout, name, more, far: Nat, h: Guarded(own, o, below, base, f, q, p, name, more, far), fr: Frame(own), { may: Nat → Bool }, A: Areas(own, fr, may), to: Linear, regs: Nat → Bits(64), x: View, arr: Arrived(own, fr, may, A, base, to, regs, x), vs: Vals(f.params), given: Given(A, o.conv(f), f.params, vs, entered(fr, regs, x.mem)), asks: Eventually(own, λ w => Exists<Mach>(λ t => Asked(own, fr, p.conv(guard_of(name, q)), after_bytes(base, guard_size), regs, x, true, t, w)), x)): Eventually(own, λ y => Exists<Mach>(λ t => Ready(own, fr, may, A, o.conv(f), f.params, vs, after_bytes(base, guard_size), to, regs, x, t, y)), x) {
+        let v := o.conv(f);
+        let g := h.guards;
+        let u := p.conv(guard_of(name, q));
+        let keeps := all_may_right(λ q => within(q, u.kept), append(v.kept, v.args), g.keeps);
+        Eventually::weaken(asks, λ y found => match found {
+            ⟨t, a⟩ => {
+                have args: ((i: Nat) → i < after_params(f.params)(0) → t.at(nth_place(v.args)(i)) = regs(nth_place(v.args)(i))) := λ i small => asked_kept(a, _, keeps(_, within_last(_, v.kept, v.args, nth_within(v.args)(i, lt_of_lt_of_le(_, _, _, small, h.fits)))));
+                have agree: ((i: Nat) → Bytewise::Agree(y.mem, x.mem, A.at_(i))) := λ i b in_ => asked_mem(fr, a, b, λ bad => (A.reads(i)).snd(b, bad, in_));
+                ⟨t, Ready::mk(arrived_after(fr, A, a, arr), given_again(A, A, λ i => Refl(), v, v, Refl(), (both_true(_, _, g.regs)).fst, f.params, vs, regs, t.at, x.mem, y.mem, args, agree, given), λ i small => asked_kept(a, _, keeps(_, within_first(_, v.kept, v.args, nth_within(v.kept)(i, small)))), asked_mem(fr, a))⟩
+            }
+        })
+    }
+
+    // **After a yes** the call does what the routine does.
+    theorem after_yes(own: Rights, o: Layout, below: Nat, base: Linear, f, q: Routine, p: Layout, name, more, far: Nat, h: Guarded(own, o, below, base, f, q, p, name, more, far), fr: Frame(own), slots: fr.slots = o.slots(f), enough: below <= fr.under, A: Areas(own, fr, changing((o.sums(f)).wrote)), to: Linear, regs: Nat → Bits(64), x: View, arr: Arrived(own, fr, changing((o.sums(f)).wrote), A, base, to, regs, x), vs: Vals(f.params), given: Given(A, o.conv(f), f.params, vs, entered(fr, regs, x.mem)), r: Left(f.ways), then: Serves(own, o, below, after_bytes(base, guard_size), f, vs, r), asks: Eventually(own, λ w => Exists<Mach>(λ t => Asked(own, fr, p.conv(guard_of(name, q)), after_bytes(base, guard_size), regs, x, true, t, w)), x)): Comes(o, f, r, fr, A, to, regs, x) {
+        let v := o.conv(f);
+        have kept_regs: all_regs_(v.kept) = true := (both_true(_, _, (both_true(_, _, h.guards.regs)).snd)).snd;
+        Eventually::then(ready(own, o, below, base, f, q, p, name, more, far, h, fr, A, to, regs, x, arr, vs, given, asks), λ y found => match found {
+            ⟨t, now⟩ => Eventually::weaken(then(fr, slots, enough, A, to, t.at, y, now.arrived, now.given), λ w found => match found {
+                ⟨l, t2, came⟩ => ⟨l, Mach::mk(t2.at, after_memory(fr, x.mem, t2.mem)), came_after(fr, A, v, f.ways, (o.sums(f)).back, (o.sums(f)).wrote, r, regs, t.at, x.mem, y.mem, now.kept, kept_regs, now.mem, to, w, l, t2, came)⟩
+            })
+        })
+    }
+
+    // **After a no** the program stops, and the routine has done nothing.
+    theorem after_no(own: Rights, base: Linear, far: Nat, there: Lines(own, base, guard_lines(far)), fr: Frame(own), { u: Convention }, regs: Nat → Bits(64), x: View, asks: Eventually(own, λ w => Exists<Mach>(λ t => Asked(own, fr, u, after_bytes(base, stop_at), regs, x, false, t, w)), x)): Eventually(own, Stopped(own, fr, x), x) {
+        Eventually::weaken(asks, λ w found => match found {
+            ⟨t, a⟩ => Stopped::mk(eq_subst_l(λ(b: Linear) => Lines(own, b, stop_lines), a.at_, (guard_at(own, base, far, there)).stop), asked_mem(fr, a))
+        })
+    }
+
+    // ## A guard that takes what the routine takes
+    theorem guarded_serves(own: Rights, o: Layout, below: Nat, base: Linear, f: Routine, p: Layout, name, more, far: Nat, h: Guarded(own, o, below, base, f, f, p, name, more, far), vs: Vals(f.params), r: Left(f.ways), yes: Serves(own, p, more, after_bytes(base, far), guard_of(name, f), vs, answered(true)), then: Serves(own, o, below, after_bytes(base, guard_size), f, vs, r)): Serves(own, o, below, base, f, vs, r) { λ fr slots enough A to regs x arr given => after_yes(own, o, below, base, f, f, p, name, more, far, h, fr, slots, enough, A, to, regs, x, arr, vs, given, r, then, guard_answers(own, o, below, base, f, f, p, name, more, far, h, fr, slots, enough, A, to, regs, x, arr, vs, given, true, yes)) }
+
+    // A call of `g` at `at_` with these arguments stops the program.
+    fn Stops(own: Rights, o: Layout, below: Nat, at_: Linear, g: Routine, vs: Vals(g.params)) → Sort(1) { (f: Frame(own)) → f.slots = o.slots(g) → below <= f.under → (A: Areas(own, f, changing((o.sums(g)).wrote))) → (to: Linear) → (regs: Nat → Bits(64)) → (x: View) → Arrived(own, f, changing((o.sums(g)).wrote), A, at_, to, regs, x) → Given(A, o.conv(g), g.params, vs, entered(f, regs, x.mem)) → Eventually(own, Stopped(own, f, x), x) }
+
+    // If what comes after a yes stops, the call does.
+    theorem stops_after(own: Rights, o: Layout, below: Nat, base: Linear, f, q: Routine, p: Layout, name, more, far: Nat, h: Guarded(own, o, below, base, f, q, p, name, more, far), fr: Frame(own), slots: fr.slots = o.slots(f), enough: below <= fr.under, A: Areas(own, fr, changing((o.sums(f)).wrote)), to: Linear, regs: Nat → Bits(64), x: View, arr: Arrived(own, fr, changing((o.sums(f)).wrote), A, base, to, regs, x), vs: Vals(f.params), given: Given(A, o.conv(f), f.params, vs, entered(fr, regs, x.mem)), then: Stops(own, o, below, after_bytes(base, guard_size), f, vs), asks: Eventually(own, λ w => Exists<Mach>(λ t => Asked(own, fr, p.conv(guard_of(name, q)), after_bytes(base, guard_size), regs, x, true, t, w)), x)): Eventually(own, Stopped(own, fr, x), x) {
+        Eventually::then(ready(own, o, below, base, f, q, p, name, more, far, h, fr, A, to, regs, x, arr, vs, given, asks), λ y found => match found {
+            ⟨t, now⟩ => Eventually::weaken(then(fr, slots, enough, A, to, t.at, y, now.arrived, now.given), λ w s => Stopped::mk(s.there, λ a out => chain(s.mem(a, out), now.mem(a, out))))
+        })
+    }
+
+    theorem guarded_stops(own: Rights, o: Layout, below: Nat, base: Linear, f: Routine, p: Layout, name, more, far: Nat, h: Guarded(own, o, below, base, f, f, p, name, more, far), vs: Vals(f.params), no: Serves(own, p, more, after_bytes(base, far), guard_of(name, f), vs, answered(false))): Stops(own, o, below, base, f, vs) { λ fr slots enough A to regs x arr given => after_no(own, base, far, h.there, fr, regs, x, guard_answers(own, o, below, base, f, f, p, name, more, far, h, fr, slots, enough, A, to, regs, x, arr, vs, given, false, no)) }
+}

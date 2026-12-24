@@ -1312,18 +1312,20 @@ fn definitions_follow_the_elaborator_and_not_the_spelling() {
     let dir = temp_dir("meaning");
     // Two imports have a `size`, and only one of them is in scope.
     let files = [
-        ("first", "struct Box { size: Nat }\nfn size(n: Nat) -> Nat { n }\nfn Box::twice(b: Box) -> Nat { b.size + b.size }\n"),
+        ("first", "struct Box { size: Nat }\nfn size(n: Nat) -> Nat { n }\nfn Box::twice(b: Box) -> Nat { b.size + b.size }\nfn Small(n: Nat) → Sort { n = 0 }\ntheorem Small::weaken(n: Nat, h: Small(n)): Small(n) { h }\n"),
         ("second", "// The one that is meant.\nfn size(n: Nat) -> Nat { Succ(n) }\ninductive Way { Up, Down }\n"),
     ];
     for (name, text) in files { fs::write(dir.join(format!("{name}.hthr")), text).unwrap(); }
     let main = "\
-import first::{Box, Box::twice};
+import first::{Box, Box::twice, Small, Small::weaken};
 import second;
 import std::core::logic;
 fn a -> Nat { size(1) }
 fn b(x: Box) -> Nat { x.size + x.twice() }
 fn c(w: Way) -> Nat { match w { Up => 0, Down => 1 } }
 theorem d({ P, Q: Sort }, h: P ∧ Q): P { h.left }
+theorem e(n: Nat, few: Small(n)): Small(n) { few.weaken }
+fn f(x: Box) -> Nat { match x { Box::mk(size := inner) => inner } }
 ";
     let uri = uri_of(&dir.join("main.hthr"));
     let mut client = LspClient::start_in(&dir);
@@ -1341,6 +1343,9 @@ theorem d({ P, Q: Sort }, h: P ∧ Q): P { h.left }
         ("x.twice", 3, "first.hthr", 2, 8),
         ("Down =>", 1, "second.hthr", 2, 20),
         ("h.left", 3, "logic.hthr", 37, 4),
+        // The type of `few` is a definition, and the method belongs to its name.
+        ("few.weaken", 5, "first.hthr", 4, 15),
+        ("=> inner", 4, "main.hthr", 8, 48),
     ];
     for (id, (needle, skip, file, line, character)) in (10..).zip(cases) {
         let found = client.request(id, "textDocument/definition", place(needle, skip));

@@ -171,7 +171,8 @@ To see whether a change to the checker changes any result, build both versions w
 Without it every file differs. Such a build is for comparing only: it reuses
 results of any other build with the same value.
 
-Each version of the checker has a folder of its own in the cache, `checker-<hash>`. A check
+Each version of the checker has a folder of its own in the cache, `checker-<hash>`. The
+project's cache and the one that all projects share for the library (`Caches`) each have one. A check
 deletes those of other versions, except the two used last, for people who go back and forth
 between branches (`src/folder.rs`). A full folder for std, x86 and native has 94 MB. A
 process holds a lock on the folder that it uses, and a folder in use is left alone. Only

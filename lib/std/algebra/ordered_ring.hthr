@@ -141,6 +141,8 @@ namespace OrderedRing<K: OrderedRing> {
         })
     }
 
+    theorem pow_two_nonneg(x: K): 0 <= x ^ 2 { by linarith(K.square_nonneg(x)) }
+
     theorem pow_nonneg({ x: K }, hx: 0 <= x, n: Nat): 0 <= x ^ n {
         match n {
             0 => K.le_of_lt(K.zero_lt_one),
@@ -222,10 +224,19 @@ namespace OrderedRing<K: OrderedRing> {
 
     theorem nonneg_add_pos({ x, y: K }, hx: 0 <= x, hy: 0 < y): 0 < x + y { by linarith }
 
-    theorem pow_pos({ x: K }, hx: 0 < x, n: Nat): 0 < K.pow(x, n) {
+    theorem pow_pos({ x: K }, hx: 0 < x, n: Nat): 0 < x ^ n {
         match n {
             0 => K.zero_lt_one,
-            Succ(m) => K.mul_pos(pow_pos(hx, m), hx),
+            m + 1 => K.mul_pos(pow_pos(hx, m), hx),
+        }
+    }
+
+    theorem pow_two_pos({ x: K }, h: x < 0 ∨ 0 < x): 0 < x ^ 2 { by linarith(K.square_pos(h)) }
+
+    theorem pow_apart({ x: K }, h: x < 0 ∨ 0 < x, n: Nat): x ^ n < 0 ∨ 0 < x ^ n {
+        match n {
+            0 => Inr(K.zero_lt_one),
+            m + 1 => K.mul_apart(pow_apart(h, m), h),
         }
     }
 
@@ -283,6 +294,12 @@ register positivity OrderedRing::neg_apart;
 register positivity OrderedRing::pow_pos;
 
 register positivity OrderedRing::pow_nonneg;
+
+register positivity OrderedRing::pow_two_nonneg;
+
+register positivity OrderedRing::pow_two_pos;
+
+register positivity OrderedRing::pow_apart;
 
 register positivity OrderedRing::of_nat_pos;
 
