@@ -1888,6 +1888,7 @@ impl Arena {
             return Ok(None);
         }
         // A hole takes a call as written below, so don't compute it first.
+        let mut early = false;
         if !self.trying && self.flex(a).is_some() != self.flex(b).is_some() {
             let (hole, value) = if self.flex(a).is_some() { (a, original.1) } else { (b, original.0) };
             let value = self.zonk(value)?;
@@ -1897,14 +1898,17 @@ impl Arena {
                 match self.assign(module, hole, value) {
                     Ok(true) => return Ok(None),
                     Err(e) if e.is_resource_error() => return Err(e),
+                    // What `?f(?x)` is depends on `?x`, however the value is written.
+                    Ok(false) => { early = self.flex(hole).is_some() && self.unsolved(value)? == 0; self.rollback(mark) }
                     _ => self.rollback(mark),
                 }
             }
         }
         if self.eager && !self.trying && self.agree_by_arguments(module, a, b, d, defer)? { return Ok(None) }
-        let Some((a, b)) = self.unlike(module, a, b, d)? else { return Ok(None) };
-        let a = self.whnf(module, a, d)?;
-        let b = self.whnf(module, b, d)?;
+        let (a, b) = if early { (a, b) } else {
+            let Some((a, b)) = self.unlike(module, a, b, d)? else { return Ok(None) };
+            (self.whnf(module, a, d)?, self.whnf(module, b, d)?)
+        };
         // Parts of an expensive value are often expensive too.
         if self.impatient(start, d) && let Some(same) = self.ask_same(module, original.0, original.1)? {
             return ensure(same, "type mismatch").map(|()| None);
@@ -2463,6 +2467,35 @@ mod scaling {
         }
         a.finish()
     }
+}
+
+/// What `?f(?x)` is depends on `?x`, so the other side isn't computed before
+/// `?x` is known.
+#[test]
+fn a_hole_that_must_wait_does_not_compute_the_other_side() -> Result<()> {
+    let mut module = Module::default();
+    module.extend_with(&heather_syntax_v2::parse_file("fn down(n: Nat) -> Nat { match n { 0 => 0, Succ(k) => down(k) } }"), drop)?;
+    let down = module.names.get("down").unwrap();
+    let mut a = Arena::default();
+    a.reset();
+    a.levels.raise(super::GAS as usize);
+    let nat = a.put(Nat)?;
+    let function = a.put(Pi(nat, nat))?;
+    let (f, x) = (a.fresh(&[], function)?, a.fresh(&[], nat)?);
+    let left = a.put(App(f, x))?;
+    let (down, many) = (a.put(Global(down, 0))?, a.put(Lit(200))?);
+    let right = a.put(App(down, many))?;
+    let before = a.levels.steps();
+    a.attempt(&module, left, right, true)?;
+    let steps = a.levels.steps() - before;
+    assert!(steps < 100, "{steps} steps");
+    // Once `?f` is known, the two are compared.
+    let zero = a.put(Zero)?;
+    let nothing = a.put(Lam(nat, zero))?;
+    a.attempt(&module, f, nothing, true)?;
+    assert!(a.levels.steps() - before > 200);
+    assert!(a.waiting.iter().all(|w| !w.active));
+    Ok(())
 }
 
 /// Finding out what keeps a term from reducing computes it, which can take long.
