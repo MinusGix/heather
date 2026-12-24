@@ -1,7 +1,7 @@
 // Lists are compared with `==`, where their elements are.
 import self::list;
-import std::core::bool;
-import std::data::bitvec::nat;
+import std::core::condition;
+import std::core::equality;
 
 fn compares<A: DecEq> → DataDecEq<A> { DataDecEq::mk(A.eq_bit, λ x y => (A.eq_reflects(x, y)).left, λ x y no is => false_elim((A.eq_reflects(x, y)).right(no, is))) }
 
@@ -10,10 +10,6 @@ theorem same_lists<A: DecEq>(xs, ys: List<A>): Reflects((xs = ys), list_eq_bit(c
     ⟨same.yes, λ no is => false_elim(same.no(no, is))⟩
 }
 
-inst fn list_decide<A: DecEq>(implicit xs: List<A>, implicit ys: List<A>) → Decide<xs = ys> { Decide::mk(dec_of_reflects(_, same_lists(xs, ys)), _, same_lists(xs, ys)) }
-
 inst fn list_dec_eq<A: DecEq>() → DecEq<List<A>> { DecEq::mk(λ xs ys => dec_of_reflects(_, same_lists(xs, ys)), λ xs ys => list_eq_bit(compares<A>, xs, ys), same_lists) }
 
-fn same_bytes(xs, ys: List<BitVec(8)>) → Bool { xs == ys }
-
-theorem compares_bytes: same_bytes([1, 2], [1, 2, 3]) = false { Refl() }
+theorem longer_list: ([1, 2]: List<ℕ>) ≠ [1, 2, 3] { by decide }

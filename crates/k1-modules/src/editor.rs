@@ -308,7 +308,8 @@ impl EditorSession {
         ast.errors.clear();
         let mut roots = std::mem::take(&mut ast.roots);
         roots.retain(|&r| !matches!(ast[leaf(&ast, r).1].kind.item, Item::Import(_)));
-        let Some(k) = roots.iter().position(|&r| ast[r].span.start <= pos && pos <= ast[r].span.end) else { return Arc::default() };
+        let Some(k) = roots.iter().position(|&r| ast[r].span.start <= pos && pos <= ast[r].span.end
+            && ast.arguments_of(leaf(&ast, r).1).is_none()) else { return Arc::default() };
         // What is before it can change what it says.
         let hash = digest(&text.as_bytes()[..ast[roots[k]].span.end as usize]);
         if let Some((at, old, items)) = &self.info && *at == k && *old == hash { return items.clone() }
@@ -532,7 +533,8 @@ pub(super) fn every_error(name: &str, project: &Project<'_>, done: &impl Finishe
     let mut left_out = vec![];
     for (i, info) in infos.iter().enumerate().filter(|(i, _)| outcome.state.roots[*i].failed) {
         let id = leaf(&ast, roots[i]).1;
-        let instance = instance_type(&ast, id).map(|ty| text[ast[ty].span].to_owned());
+        let instance = generated(&ast, id).and_then(|req| req.instance())
+            .or_else(|| Some(text[ast[instance_type(&ast, id)?].span].to_owned()));
         let name = instance.as_ref().filter(|_| info.name.ends_with("instance")).unwrap_or(&info.name);
         let missed = follows.get(&i).and_then(|used| cause.get(used)).cloned();
         if let Some(missed) = &missed { left_out.push((name.clone(), missed.clone())) }
@@ -652,6 +654,7 @@ impl<'w> Walk<'w> {
             let stop = self.stop.clone();
             if let Ok(batch) = self.root(i, false, &stop)? { return Ok(batch) }
         }
+        if self.m.leave_out_generated(self.ast, id) { return Ok(vec![]) }
         let instance = instance_type(self.ast, id).map(|ty| (self.ast, ty, &self.text[self.ast[ty].span]));
         self.m.leave_out(declared_names(self.ast, &self.infos[i].scope, id), instance);
         Ok(vec![])
@@ -786,7 +789,8 @@ impl<'w> Walk<'w> {
         let (span, message) = (place(e.span), e.to_string());
         if let Some(broken) = self.m.take_missed() {
             let hint = Diagnostic { span, severity: Severity::Hint, message: format!("depends on broken declaration `{broken}`") };
-            self.follows.insert(i, broken);
+            // What is wrong with the parameters of a group is said already.
+            if !broken.ends_with("::#arguments") { self.follows.insert(i, broken); }
             return Ok(vec![hint])
         }
         if !e.is_hole() { return Ok(vec![Diagnostic::error(span, message)]) }
@@ -868,6 +872,7 @@ fn root_hash(source: &str, ast: &s::Ast<'_>, scope: &str, span: s::Span) -> Hash
 }
 
 fn decl_display_name(ast: &s::Ast<'_>, scope: &str, id: s::DeclId) -> String {
+    if let Some(req) = generated(ast, id) { return format!("{scope}{}", req.name()) }
     match &ast[id].kind.item {
         Item::Fn(h, ..)
         | Item::Theorem(h, ..)
@@ -885,6 +890,8 @@ fn decl_display_name(ast: &s::Ast<'_>, scope: &str, id: s::DeclId) -> String {
     }
 }
 
+fn generated(ast: &s::Ast<'_>, id: s::DeclId) -> Option<derive_wire::Request> { derive_wire::request(ast, id).ok()? }
+
 /// What an instance is for, as in `Add<Point>`.
 fn instance_type(ast: &s::Ast<'_>, id: s::DeclId) -> Option<s::ExprId> {
     match &ast[id].kind.item {
@@ -897,6 +904,7 @@ fn instance_type(ast: &s::Ast<'_>, id: s::DeclId) -> Option<s::ExprId> {
 /// but only if the whole text is without errors.
 fn declared_names(ast: &s::Ast<'_>, scope: &str, id: s::DeclId) -> Vec<String> {
     let decl = &ast[id].kind;
+    if let Some(req) = generated(ast, id) { return vec![req.name()] }
     let names = match &decl.item {
         Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..) => {
             let name = ast[h.name.kind];
@@ -905,9 +913,23 @@ fn declared_names(ast: &s::Ast<'_>, scope: &str, id: s::DeclId) -> Vec<String> {
             if let Item::Fn(_, _, body) = &decl.item && !decl.instance {
                 names.extend(Module::loop_names(ast, *body).into_iter().map(|inner| format!("{name}::{inner}")));
             }
-            if ast.syntax.iter().any(|s| matches!(s, s::Surface::Decreases(root, _) if *root == id)) {
+            if ast.has_equation(id) {
                 names.extend(["#step", "#agrees", "_eq"].map(|end| format!("{name}{end}")));
             }
+            names
+        }
+        Item::Mutual(ids) if ast.is_recursion(id) => {
+            let name = |id: s::DeclId| match &ast[id].kind.item {
+                Item::Fn(h, ..) | Item::Theorem(h, ..) => Module::qualifier(ast, id).iter().chain([&h.name]).map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"),
+                _ => String::new(),
+            };
+            let members: Vec<_> = ids.iter().map(|&id| name(id)).collect();
+            let mut names = members.clone();
+            if matches!(ast[ids[0]].kind.item, Item::Fn(..)) {
+                names.extend(members.iter().map(|m| format!("{m}_eq")));
+                names.extend(["#step", "#agrees", "_eq"].map(|end| format!("{}#all{end}", members[0])));
+            }
+            names.push(format!("{}#all", members[0]));
             names
         }
         Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..) | Item::Mutual(_) => nominal::names(ast, id).map_or(vec![], |n| n.1),

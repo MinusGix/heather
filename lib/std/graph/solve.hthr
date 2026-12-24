@@ -1,115 +1,38 @@
-// Solving equations by repeated steps.
+// Solving equations between sets by repeated steps.
 //
-// Many questions about a graph are an equation `x = f(x)`, where `x` holds what
-// is known at every node, and `f` lets each node take over what its neighbours
-// know. `solve(f, n, x)` applies `f` again and again, until nothing changes or `n`
-// steps are done. If `f` is monotone and values can't grow forever, then this is
-// the least solution above `x`.
-//
-// For sets, `FinSet::least(f, u)` needs no `n`: a set below `u` can grow at most
-// `u.size()` times. (`std::order::fixpoint` has the same for finite types.)
+// Many questions about a graph are an equation `s = f(s)`: the nodes that one can reach are
+// the first one, and all that come right after some that one can reach. `settle` in
+// `std::order::fixpoint` solves such equations, and wants to know how many steps are enough.
+// Here a set `u` with `f(u) ⊆ u` says it: a set below `u` can grow at most `u.size()` times.
 export import std::finite;
-import std::core::condition;
+export import std::order::fixpoint;
+export import std::order::semilattice;
 import std::tactic::ground;
 
-// Values that say more or less, where one can test which. `Operator::Order` is the class
-// behind `<` and `<=`. It only gives them a meaning, so the laws are here.
-class Domain<L: Operator::Order> {
-    le_refl: ∀ x: L, x <= x,
-    le_trans: ∀ { x, y, z: L }, x <= y → y <= z → x <= z,
-    le_decide: ∀ x, y: L, Decide<x <= y>,
-}
-
-inst fn Domain::le_test<L: Domain>({ x, y: L }) → Decide<x <= y> { L.le_decide(x, y) }
-
-fn Domain::solve<L: Domain>(f: L → L, n: ℕ, x: L) → L {
-    match n generalizing (x) {
-        0 => x,
-        _ + 1 with (more) => {
-            let y := f(x);
-            if y <= x { x } else { more(y) }
-        }
-    }
-}
-
-namespace Domain<L: Domain> {
-    // What each step keeps true holds in the end.
-    theorem solve_keeps(f: L → L, P: L → Sort, step: ∀ x: L, P(x) → P(f(x)), n: ℕ, x: L): P(x) → P(L.solve(f, n, x)) {
-        match n generalizing (x) {
-            0 => λ h => h,
-            m + 1 with (ih) => λ h => if f(x) <= x { h } else { ih(f(x), step(x, h)) },
-        }
-    }
-
-    // The result is below every solution above `x`, so it is the least one.
-    theorem solve_le({ f: L → L }, mono: Monotone(f), { p: L }, solution: f(p) <= p, n: ℕ, { x: L }, h: x <= p): L.solve(f, n, x) <= p {
-        L.solve_keeps(f, λ x => x <= p, λ x h => L.le_trans(mono(x, p, h), solution), n, x, h)
-    }
-
-    // If there is some solution `p`, and between `x` and `p` one can go up at most
-    // `room(x)` times, then with that many steps the result is a solution.
-    theorem solve_fixed(
-        { f: L → L },
-        mono: Monotone(f),
-        { p: L },
-        solution: f(p) <= p,
-        room: L → ℕ,
-        less: ∀ x, y: L, y <= p → x <= y → ¬(y <= x) → room(y) < room(x),
-        n: ℕ,
-        x: L,
-        below: x <= p,
-        rise: x <= f(x),
-        enough: room(x) <= n,
-    ): f(L.solve(f, n, x)) <= L.solve(f, n, x) ∧ L.solve(f, n, x) <= f(L.solve(f, n, x))
-    {
-        match n generalizing (x, below, rise, enough) {
-            0 => if stop: f(x) <= x {
-                ⟨stop, rise⟩
-            } else {
-                // `x` can still go up, but there is no room left for it.
-                have within: f(x) <= p := L.le_trans(mono(x, p, below), solution);
-                have next: room(f(x)) < room(x) := less(x, f(x), within, rise, stop);
-                false_elim(by omega)
-            },
-            m + 1 with (ih) => if stop: f(x) <= x {
-                ⟨stop, rise⟩
-            } else {
-                have within: f(x) <= p := L.le_trans(mono(x, p, below), solution);
-                have next: room(f(x)) < room(x) := less(x, f(x), within, rise, stop);
-                ih(f(x), within, mono(x, f(x), rise), by omega)
-            },
-        }
-    }
-}
-
 namespace FinSet<A: Compare> {
-    instance Domain<FinSet<A>> {
-        le_refl := FinSet::le_refl,
-        le_trans := λ s t u h g => FinSet::le_trans(h, g),
-        le_decide := λ s t => FinSet::le_test,
+    instance DecideLe<FinSet<A>> { le_decide := λ s t => FinSet::le_test }
+
+    // The least `s` with `s = f(s)`, for a monotone `f` with `f(u) ⊆ u`.
+    fn least(f: FinSet<A> → FinSet<A>, u: FinSet<A>) → FinSet<A> { settle(f, u.size(), []) }
+
+    theorem least_keeps(f: FinSet<A> → FinSet<A>, u: FinSet<A>, P: FinSet<A> → Sort, start: P([]), step: ∀ s: FinSet<A>, P(s) → P(f(s))): P(least(f, u)) {
+        settle::keeps(f, P, step, u.size(), [], start)
     }
 
-    // The least `s` with `s = f(s)`, for a monotone `f` with `f(u) <= u`.
-    fn least(f: FinSet<A> → FinSet<A>, u: FinSet<A>) → FinSet<A> { Domain::solve(f, u.size(), FinSet::empty) }
-
-    theorem least_keeps(f: FinSet<A> → FinSet<A>, u: FinSet<A>, P: FinSet<A> → Sort, start: P(FinSet::empty), step: ∀ s: FinSet<A>, P(s) → P(f(s))): P(least(f, u)) {
-        Domain::solve_keeps(f, P, step, u.size(), FinSet::empty, start)
-    }
-
-    theorem least_le({ f: FinSet<A> → FinSet<A> }, mono: Monotone(f), u: FinSet<A>, { p: FinSet<A> }, h: f(p) <= p): least(f, u) <= p {
-        Domain::solve_le(mono, h, u.size(), FinSet::empty_le(p))
+    theorem least_le({ f: FinSet<A> → FinSet<A> }, mono: Monotone(f), u: FinSet<A>, { p: FinSet<A> }, h: f(p) ⊆ p): least(f, u) ⊆ p {
+        settle::below(mono, h, u.size(), FinSet::empty_le(p))
     }
 
     // Below `u`, a larger set leaves fewer elements of `u` out.
-    theorem left_lt({ u, s, t: FinSet<A> }, inside: t <= u, h: s <= t, more: ¬(t <= s)): (u - t).size() < (u - s).size() {
+    theorem left_lt({ u, s, t: FinSet<A> }, inside: t ⊆ u, h: s ⊆ t, more: ¬(t ⊆ s)): (u ∖ t).size() < (u ∖ s).size() {
         size_lt(
             λ a m => by ground(has_diff(u, t, a), has_diff(u, s, a), h(a)),
             λ back => more(λ a m => by ground(back(a), has_diff(u, t, a), has_diff(u, s, a), inside(a))),
         )
     }
 
-    theorem least_eq({ f: FinSet<A> → FinSet<A> }, mono: Monotone(f), { u: FinSet<A> }, inside: f(u) <= u): f(least(f, u)) = least(f, u) {
-        let both := Domain::solve_fixed(mono, inside, λ s => (u - s).size(), λ s t => left_lt, u.size(), empty, empty_le(u), empty_le(_), size_le(diff_le(u, _)));
+    theorem least_eq({ f: FinSet<A> → FinSet<A> }, mono: Monotone(f), { u: FinSet<A> }, inside: f(u) ⊆ u): f(least(f, u)) = least(f, u) {
+        let both := settle::fixed_below(mono, inside, λ s => (u ∖ s).size(), λ s t => left_lt, u.size(), [], empty_le(u), empty_le(_), size_le(diff_le(u, _)));
         le_antisymm(both.left, both.right)
     }
 }

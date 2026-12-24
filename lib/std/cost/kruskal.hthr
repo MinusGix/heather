@@ -55,7 +55,7 @@ namespace UnionFind {
 }
 
 namespace Link {
-    theorem take_joining_is({ n: ℕ }, es: List<Link<ℕ>>): (∀ e: Link<ℕ>, Mem(e, es) → e.a < n ∧ e.b < n) → ∀ s: UnionFind, ∀ f: List<Link<ℕ>>,
+    theorem take_joining_is({ n: ℕ }, es: List<Link<ℕ>>): (∀ e ∈ es, e.a < n ∧ e.b < n) → ∀ s: UnionFind, ∀ f: List<Link<ℕ>>,
         UnionFind::Made(n, s) → UnionFind::Follows(n, s, f) → es.take_joining(s, f).kept = es.take_new(f) ∧ es.take_joining(s, f).steps <= len(es) * (4 * n.log2())
     {
         match es {
@@ -107,7 +107,7 @@ theorem Weighted::choose_cost({ n: ℕ }, g: Weighted<ℕ>, nodes: g.graph.nodes
     let before: Counting<Plain<Pair<Link<ℕ>, Link<ℕ>>, Bool>> := Counting { does: Link::cheaper(), calls: 0 };
     let sorted := merge_sort(before, edges).fst;
     have links: sorted = g.links() := merge_sort_counted(Link::cheaper(), edges);
-    have within: (∀ e: Link<ℕ>, Mem(e, sorted) → e.a < n ∧ e.b < n) := λ e m => {
+    have within: (∀ e ∈ sorted, e.a < n ∧ e.b < n) := λ e m => {
         rw(links) in m;
         have ends := g.graph.ends((g.mem_links(e).mp(m)).left);
         rw(nodes) in ends;

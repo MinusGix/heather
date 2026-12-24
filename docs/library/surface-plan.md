@@ -57,7 +57,7 @@ theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Der
 | A test in a statement | `g.edge(a, b)` where a proposition is expected means that it is true ([[bool-as-proposition]]). |
 | Parameters of a type | What it holds comes before the sizes, all in `<…>`: `Matrix<K, m, n>`, `Buffer<A, n>`, `Lanes<u32, 4>`, `Array<A, n>`. Round brackets are for a type that only has a number, `BitVec(8)`, and for one that says something, `Distance(g, s, a, d)`. |
 | Lists with a length | A `Vec<A>` grows. An `Array<A, n>` has exactly `n` items, and `[A; n]` is its short form, as in Rust. A `Matrix<K, m, n>` is one block, `items: Array<K, m * n>`, for proofs and for programs (2026-12-24). A `Vector<K, n>` belongs to linear algebra, with `x + y` and `x.dot(y)` (Minus, 2026-12-24). |
-| What belongs to a function | It stands below its name: `lower_bound::native` for its code, `lower_bound::time` for the theorem about its time, as `lower_bound::loop` already does (Minus, 2026-12-24). Today it is `lower_bound_native`, about 550 times. One script changes them all, once `claude/object-files` is merged. |
+| What belongs to a function | It stands below its name: `lower_bound::native` for its code, `lower_bound::time` for the theorem about its time, as `lower_bound::loop` already does (Minus, 2026-12-24). Today it is `lower_bound_native`, about 550 times. [scripts/native-names](../../scripts/native-names) changes them all, once `claude/object-files` is merged. |
 | An entry | `A[i, j]`, and `x[i]` in a vector. |
 | Code in documents | Follows the same rules as the library, also in sketches: `a * b` and `1`, not `M.mul(a, b)` and `M.one`. |
 
@@ -86,7 +86,7 @@ started) or **discuss**.
 | `*` on `ℕ` computes: `3 * 5 = 15 { Refl() }` | done | [[nat-times-sealed-in-refl]] |
 | `∀ i < n, P`, `∃ i <= n, P` and `∀ x ∈ s, P` | done in the language, and in `ring/sums.hthr` | [[bounded-forall]] |
 | `h: g.edge(a, b)` for `h: g.edge(a, b) = true` | done in the language. The library still writes `= true` | [[bool-as-proposition]] |
-| `∈ ∉ ∪ ∩ ∖ ⊆`, `∑ x ∈ s, f(x)`, and `[1, 2]` where a set is expected, as a library declares them | done in the language. `lib/std/finite` doesn't declare them yet | [[finite-set-notation]] |
+| `∈ ∉ ∪ ∩ ∖ ⊆`, `∑ x ∈ s, f(x)`, and `[1, 2]` where a set is expected, as a library declares them | done, for lists, `FinSet` and `Multiset`. `lib/std/finite` and `lib/std/graph` use them | [[finite-set-notation]] |
 | `d ∣ n` for "divides", on any type with an instance of `Divisibility`. `a ≡ b (mod n)` is open | done | [[divides-and-congruence-notation]] |
 | `λ => e` for a function of `Unit` | done | |
 | `A * B` for two types, `Aᵀ` and `A[i, j]`, as a library declares them | done, see [the design](../language/class-notation-design.md). The matrices themselves are [planned](matrices-design.md) | [[matrix-symbols]] |
@@ -249,7 +249,7 @@ before the dot.
 | `append(xs, ys)` | 1,020 in 105 | `xs ++ ys` | `rename` | Yes, and it is the same term |
 | `same(a, b)` as a `Bool` | up to 964 in 151. Some are a local name | `a == b` | `rename` | Yes, and it is the same term: the instance that decides `a = b` on `ℕ` has `same(a, b)` as its answer ([condition.hthr](../../lib/std/core/condition.hthr#L8)) |
 | `same(a, b) = true` in a statement | 72 in 25 | `a = b` | by hand, it says something else | Yes |
-| `s.has(a) = true`, `g.edge(a, b) = true` in a statement | about 840 of 1,970 `= true` | `a ∈ s`, and `g.edge(a, b)` | by a script, since it is the same term | Needs [[bool-as-proposition]], which sorts the rest |
+| `s.has(a) = true`, `g.edge(a, b) = true` in a statement | about 840 of 1,970 `= true` | `a ∈ s`, and `g.edge(a, b)` | by a script, since it is the same term | Yes. Done in `lib/std/finite` and `lib/std/graph`. [[bool-as-proposition]] sorts the rest |
 | `(f(x)).left` | 654 in 119 | `f(x).left` | `fmt` | Yes |
 | `K.add_assoc(_, _, _)` | about 700 with two or more `_` | `K.add_assoc` | try | Yes for theorems, where a proof is expected |
 | `sym(_, _, h)`, `flip(h)` | 1,103 and 229 | `h.symm`, or nothing where both sides are known | `rename` | No, see below |
@@ -306,8 +306,8 @@ Three that were meant to be good, [rsa](../../lib/std/number/rsa.hthr), [clock](
 | `Mod::of_nat(a)` everywhere | `↑a`, see 411 below | open, [[casting-standard]] |
 | What does the theorem of RSA mean, is there a function? | `PublicKey`, `SecretKey`, `encrypt`, `decrypt` and `decrypt_encrypt` | done |
 | A theorem whose statement runs a program is nice | `let time := clock.now(); was <= time` in [clock.hthr](../../lib/std/world/clock.hthr#L59). It works today, with a block after the colon | done |
-| What is `Operator::Order`? Is there a proper hierarchy? | The class behind `<` and `<=`, without laws. There is no hierarchy, see 414 below | discuss, [[one-order-hierarchy]] |
-| `Monotone(f)` should have a name | In [operators.hthr](../../lib/std/num/operators.hthr#L103), and used in `std/graph`. `Injective(f)` exists, and is written out in full at 7 places in 5 files | done for `Monotone` |
+| What is `Operator::Order`? Is there a proper hierarchy? | The class behind `<` and `<=`, without laws. There was no hierarchy, see 414 below | building, [[one-order-hierarchy]] |
+| `Monotone(f)` should have a name | In [order.hthr](../../lib/std/algebra/order.hthr#L28), and used in `std/graph`. `Injective(f)` exists, and is written out in full at 7 places in 5 files | done for `Monotone` |
 | `have absurd: Empty`, and then a `match` without arms | `False` is a name for it. `false_elim(by omega)` is one step, and later `by omega` alone | `solve.hthr` done, [[omega-closes-any-goal]] |
 | An `if` with one branch closed and one open | All open, or none. 158 places in 101 files | next, [[formatter-keeps-line-breaks]] |
 | `seg_` in front of every name | `SegTree::len` and `t.len()`. `scripts/prefixes` finds 115 such files with 2,301 names | open, [[names-into-namespaces]] |
@@ -327,9 +327,9 @@ Decided (Minus, 2026-12-24):
 - What makes a value and what works on it are written differently: `SegTree::of(op, xs)`, and then `l.join(r)`, not `join(l, r)`.
 - A lemma stands in the file of what it is about. The three about primes behind RSA are in `euler.hthr` now.
 
-To talk about:
+- **414.** One hierarchy of orders, by type: `Preorder`, `PartialOrder`, and today's `Order` as `LinearOrder` later, with joins and meets on top ([[one-order-hierarchy]]).
 
-- **414. One hierarchy of orders.** There are two today, and neither has what a set with `⊆` needs. *Recommended:* `Preorder`, `PartialOrder` and `LinearOrder` by type, with `<=`, and lattices on top of them ([[one-order-hierarchy]]).
+Other things that exist twice are listed in [[classes-made-twice]].
 
 ## Minus's reading of cat.hthr, 2026-12-24
 
@@ -338,16 +338,19 @@ To talk about:
 
 | Remark | What to do | State |
 |---|---|---|
-| How are errors done, as in Rust? | `Result` and `?` for what can fail. A write that fails is remembered, and can't be forgotten: question 155 | `?` isn't built, [[question-mark-leaves-early]] |
-| `complain` asks for format strings | `f"cat: {name}: {why}\n"`, in the program and in the theorem: question 156 | [[format-strings]] |
+| How are errors done, as in Rust? | `Result` and `?`, also for `write` and `print`. "We don't want panics. Result. Println should give result too." | decided, [[question-mark-leaves-early]], [[defer-and-results-that-nobody-looks-at]] |
+| `complain` asks for format strings | `f"cat: {name}: {why}\n"`, in the program and in the theorem | approved, [[format-strings]] |
 | `show` and `one` are questionable names | One function, `print_file`, that returns a `Result`. Then `cat` is a loop with one `if let` | with `?` |
 | `map(files, shown)` | `files.map(shown)` | with the list pass, [[names-into-namespaces]] |
 | `joined` by receiver? | It joins a list of texts. With `map` in front of it, it is `files.flat_map(shown)`. The library has five such functions under four names (`joined` twice, `concat` twice, `list_concat_monoid`): one is enough, `xss.flatten()` | with the list pass |
-| `drained(Input::new(file))` | `drained` is what is left of a file after reading all of it, and `contents` what came out. Nobody asks for one alone, so they become one value: `Found { name, text, trouble }`. Then there is no `Pair<Text, Result<R, Error>>`, no `.fst`, and `shown`, `trouble` and `well` are gone | today |
-| Statements with `∧` on one long line | Each part on its own line, with the `∧` in front. A formatter rule: if a statement with `∧` breaks, it breaks at every `∧` of the outermost level | [[formatter-keeps-line-breaks]] |
-| Some of it should be abstractions | `Found` and `disk.found(names)` carry it. What `cat` does is then three lines | today |
-| `fn main` and `start` on one line | A signature breaks by what the parameters are, and then the body has lines of its own, too | [[formatter-keeps-line-breaks]] |
-| Proofs should be more programmatic, to be read naturally | They go along the program, loop by loop, in the names of the source | a design with several ways, [[proofs-that-follow-the-program]] |
+| `drained(Input::new(file))` | `drained` is what is left of a file after reading all of it, and `contents` what came out. A theorem about the good case needs neither: `disk.read_all(names) = Ok(texts)`. One about trouble gets one value, `Reading { name, text, trouble }`, since a file that breaks off has both | today |
+| What `cat_does` says is opaque | One theorem for each case that somebody asks about: `cat_joins` (all is well, "much more elegant"), and `cat_tells`, a `match` on the answer that says what each one means. What all cases share stands above the `match`. "Kinda verbose in the prop statement but also quite elegant for pinning down what each case *means*." | with the new `cat` |
+| "Having to explicitly reproduce errors is kinda eh", and "can we define cat_joins in terms of cat_tells then?" | One full theorem, `cat_tells`, and small ones that follow from it and say only what somebody asks about. No syntax for it | [[theorems-say-what-changes]] |
+| `let was := (out: out.text, errors: errors.text)` is "beautiful" | Tuples whose parts have names | [[tuples-with-names]] |
+| What if one forgets to close a file? | It is an error (agreed), and `defer disk.close(file);` runs at every way out | [[defer-and-results-that-nobody-looks-at]] |
+| Statements with `∧` on one long line | Each part on its own line, with the `∧` in front. A formatter rule: if a statement with `∧` breaks, it breaks at every `∧` of the outermost level | in the [style guide](../style-guide.md), and for the formatter [[formatter-keeps-line-breaks]] |
+| `fn main` and `start` on one line | A signature breaks by what the parameters are, and then the body has lines of its own, too | in the [style guide](../style-guide.md), and for the formatter [[formatter-keeps-line-breaks]] |
+| Proofs should be more programmatic, to be read naturally | They go along the program, loop by loop, in the names of the source. `follow` is a tactic that opens the program in the goal, and ordinary theorems carry facts through its loops: no second language | a design with several ways, [[proofs-that-follow-the-program]] |
 
 `fn start` goes away when `main` gets its things by the names of its parameters (question 152).
 

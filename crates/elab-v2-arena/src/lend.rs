@@ -247,7 +247,7 @@ impl<'a> Elab<'a, '_> {
     pub(super) fn check_body(&mut self, i: Index, ty: E, params: &[s::Node<s::Param>], lends: Option<&Lends>) -> Result<E> {
         let own = (0..params.len()).filter(|&j| params[j].kind.mode == Mode::Mut);
         let Some(lends) = lends else {
-            if let X::Block(ss, tail) = &self.ast[i].kind && !ss.is_empty() {
+            if let X::Block(ss, tail) = &self.ast[i].kind {
                 let own: Vec<_> = own.collect();
                 if !own.is_empty() {
                     let span = self.ast[i].span;
@@ -291,6 +291,19 @@ impl<'a> Elab<'a, '_> {
         self.vars.truncate(vars);
         let changed = changed?;
         Ok(all.into_iter().zip(slots).filter(|(_, slot)| changed.contains(slot)).map(|(i, _)| i).collect())
+    }
+
+    /// A proof whose statements change parameters of the theorem.
+    pub(super) fn changing_proof(&mut self, i: Index, ty: E, params: &[s::Node<s::Param>]) -> Result<Option<E>> {
+        let X::Block(ss, tail) = &self.ast[i].kind else { return Ok(None) };
+        let own = self.changed_params(i, params)?;
+        if own.is_empty() { return Ok(None) }
+        let span = self.ast[i].span;
+        let before = std::mem::replace(&mut self.block_end, span.end);
+        if self.module.record_info { self.note_expected(span, ty); }
+        let out = self.local_block(ss, *tail, Some(ty), &own, 1);
+        self.block_end = before;
+        Ok(Some(out?.0))
     }
 
     /// What a theorem says, after the statements that lead up to it. Only the
@@ -411,7 +424,10 @@ impl<'a> Elab<'a, '_> {
         match &self.ast[h].kind {
             X::Group(x) | X::Generic(x, ..) => self.callee(*x, d),
             X::Path(p) => {
-                if let [name] = p.as_slice() {
+                if let Some(group) = self.measured.and_then(|m| m.group) && let Some(which) = self.called(p) {
+                    return Ok(Some((group.members[which].lends.clone(), None)))
+                }
+                if let Some(name) = p.last().filter(|_| p.len() == 1 || self.is_own(p)) {
                     let local = self.local(name.kind).map(|(i, _)| self.ctx.len() - 1 - i);
                     if self.lets.iter().any(|l| l.0 == Some(name.kind)) { return Ok(Some((None, None))) }
                     if let Some((own, lends)) = &self.own && *own == name.kind

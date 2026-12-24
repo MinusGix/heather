@@ -26,6 +26,7 @@ import self::log2;
 import std::algebra;
 import std::num;
 import std::num::facts;
+import std::number::division;
 
 namespace Ring<K: CommRing> {
     theorem sum_const(n: ℕ, c: K): ∑ i < n, c ≈ K.of_nat(n) * c {
@@ -250,6 +251,62 @@ namespace OrderedField<K: OrderedField> {
     theorem harmonic_le_log2(n: ℕ): K.harmonic(n) <= K.of_nat(n.log2()) + 1 { by linarith(harmonic_le(Nat::lt_two_pow_log2(n))) }
 
     theorem log2_le_harmonic({ n: ℕ }, pos: 0 < n): K.of_nat(n.log2()) + 2 <= 2 * K.harmonic(n) { le_harmonic(Nat::two_pow_log2_le(pos)) }
+}
+
+// The sieve does whole steps, and `m / 3` of them leave a rest. With the rests
+// thrown away this needs no field, and the proof is the one above.
+
+namespace Nat {
+    theorem sum_div_add(m, j, p: ℕ): ∑ i < j + p, m / Succ(i) <= (∑ i < p, m / Succ(i)) + j * (m / Succ(p)) {
+        match j {
+            0 => le_add_l(∑ i < p, m / Succ(i), 0),
+            k + 1 with (ih) => {
+                let last: ∑ i < Succ(k) + p, m / Succ(i) = (∑ i < k + p, m / Succ(i)) + m / Succ(k + p) := Refl();
+                have next: Succ(k) * (m / Succ(p)) = k * (m / Succ(p)) + m / Succ(p) := by ring;
+                let fewer := Nat::div_anti(m, by omega, (by omega: Succ(p) <= Succ(k + p)));
+                by omega
+            },
+        }
+    }
+
+    theorem sum_div_double(m: ℕ, { n, p: ℕ }, low: p <= n, high: n <= 2 * p + 1): ∑ i < n, m / Succ(i) <= (∑ i < p, m / Succ(i)) + m {
+        have parts: (n - p) + p = n := by omega;
+        let more := sum_div_add(m, n - p, p);
+        rw(parts) in more;
+        let few := Nat::mul_le((by omega: n - p <= Succ(p)), le_refl(m / Succ(p)));
+        let all := Nat::mul_div_le(m, Succ(p));
+        by omega
+    }
+
+    theorem sum_div_le_width(m: ℕ, { n, k: ℕ }, h: n < 2 ^ k): ∑ i < n, m / Succ(i) <= m * k {
+        match k generalizing (n, h) {
+            0 => {
+                let few: n < 1 := h;
+                have none: n = 0 := by omega;
+                rw(none);
+                by omega
+            },
+            j + 1 with (ih) => {
+                have next: m * Succ(j) = m * j + m := by ring;
+                match lt_or_ge(n, 2 ^ j) {
+                    Inl(less) => {
+                        let few := ih(n, less);
+                        by omega
+                    },
+                    Inr(more) => {
+                        let some := Nat::two_pow_pos(j);
+                        let double := Nat::two_pow_succ(j);
+                        let before := ih(2 ^ j - 1, by omega);
+                        let after := sum_div_double(m, (by omega: 2 ^ j - 1 <= n), by omega);
+                        by omega
+                    },
+                }
+            },
+        }
+    }
+
+    // Every second number up to `m`, every third, and so on up to every `n`-th.
+    theorem sum_div_le(n, m: ℕ): ∑ i < n, m / Succ(i) <= m * Succ(n.log2()) { sum_div_le_width(m, Nat::lt_two_pow_log2(n)) }
 }
 
 // These compute.

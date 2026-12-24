@@ -1,48 +1,57 @@
 // `cat` as it could look, after Minus's reading of examples/world/cat.hthr on 24 December 2026.
 //
-// A sketch. Nothing here is checked, since `f"…"`, `?`, `if let` with `:=` and `follow` aren't built.
-// docs/library/surface-plan.md says what each piece needs.
+// A sketch. Nothing here is checked, since `f"…"`, `?`, `defer`, a `write` that returns a `Result`
+// and `(out: …, errors: …)` aren't built. docs/library/surface-plan.md says what each piece needs.
 import std::world;
 
 // # The program
 //
 // `cat a b c`: the files one after the other. One that can't be read doesn't stop it.
 
-fn print_file<R: Fetch, D: Files<R>, O: Write>(
+// `file` is something that can be read, and `out` something that can be written. `copy` needs no more.
+fn print_file<R: Read, D: Files<R>, O: Write>(
     disk: &mut D,
     name: Text,
     out: &mut O,
-) → Result<Unit, Error> {
-    let mut file := disk.open(name)?;
-    let copied := copy(&mut file, &mut out);
-    disk.close(file);
-    copied
+) → Result<Unit, CopyError>
+{
+    let mut file := disk.open(name).map_err(CopyError::reading)?;
+    defer disk.close(file);
+    copy(&mut file, &mut out)
 }
 
-// Whether all went well.
-fn cat<R: Fetch, D: Files<R>, O: Write, E: Write>(
+// Whether every file could be read. `Err` is trouble with the output, and then there is no use in going on.
+fn cat<R: Read, D: Files<R>, O: Write, E: Write>(
     disk: &mut D,
     names: List<Text>,
     out: &mut O,
     errors: &mut E,
-) → Bool {
+) → Result<Bool, Error>
+{
     let mut fine := true;
     for name in names {
-        if let Err(why) := print_file(&mut disk, name, &mut out) {
-            errors.write(f"cat: {name}: {why}\n");
-            fine := false;
+        match print_file(&mut disk, name, &mut out) {
+            Ok(_) => {},
+            Err(CopyError::reading(why)) => {
+                errors.write(f"cat: {name}: {why}\n")?;
+                fine := false;
+            },
+            Err(CopyError::writing(why)) => return Err(why),
         }
     }
-    fine
+    Ok(fine)
 }
 
-fn main<R: Fetch, D: Files<R>, O: Write, E: Write>(
+// `args` are the words after the name of the program. An `Err` is told on `errors`, and the status is 1.
+fn main<R: Read, D: Files<R>, O: Write, E: Write>(
     args: List<Text>,
     out: &mut O,
     errors: &mut E,
     disk: &mut D,
-) → u8 {
-    if cat(&mut disk, args, &mut out, &mut errors) { 0 } else { 1 }
+) → Result<u8, Error>
+{
+    let fine := cat(&mut disk, args, &mut out, &mut errors)?;
+    Ok(if fine { 0 } else { 1 })
 }
 
 // # On a small disk
@@ -52,70 +61,71 @@ theorem poem: {
     let mut disk := Disk::of([(b"roses", b"Roses are red,\n"), (b"violets", b"violets are blue.\n")]);
     let mut out := b"";
     let mut errors := b"";
-    let fine := cat(&mut disk, [b"roses", b"lilies", b"violets"], &mut out, &mut errors);
+    let answer := cat(&mut disk, [b"roses", b"lilies", b"violets"], &mut out, &mut errors);
 
-    out = b"Roses are red,\nviolets are blue.\n"
+    answer = Ok(false)
+    ∧ out = b"Roses are red,\nviolets are blue.\n"
     ∧ errors = b"cat: lilies: no such file\n"
-    ∧ ¬fine
 } { by decide }
 
 // # What it does
 //
-// `Found` is in std::world: what there is to say about a file that a program opened and read.
-//
-//     struct Found {
-//         name: Text,
-//         text: Text,                 // what came out of it
-//         trouble: Option<Error>,     // why there wasn't more, or none at all
-//     }
+// `cat_tells` says all of it. What people ask about follows from it, and says only that.
 
-fn complaint(file: Found) → Text {
+// **What each answer means.**
+theorem cat_tells<R: Reads, D: Files<R>, O: Writes, E: Writes>(
+    disk: D,
+    names: List<Text>,
+    out: O,
+    errors: E,
+):
+{
+    let files := disk.reads(names);
+    let new := (out: files.flat_map(text), errors: files.flat_map(complaint));
+    let all := (out: out.text ++ new.out, errors: errors.text ++ new.errors);
+    let room := out.takes(new.out) ∧ errors.takes(new.errors);
+
+    match cat(&mut disk, names, &mut out, &mut errors) {
+        // It came to the end. `errors` has a line for each file that broke off, and `fine` says that
+        // there was none.
+        Ok(fine) => out.text = all.out ∧ errors.text = all.errors ∧ fine = files.all(is_whole),
+
+        // One of the two didn't take everything. What arrived is a beginning.
+        Err(_) => ¬room ∧ Begins(out.text, all.out) ∧ Begins(errors.text, all.errors),
+    }
+}
+{ … }
+
+// **All is well.** If every file can be read and the output takes everything, `cat` is what its name
+// says: the texts one after the other.
+theorem cat_joins<R: Reads, D: Files<R>, O: Writes, E: Writes>(
+    disk: D,
+    names: List<Text>,
+    out: O,
+    errors: E,
+    texts: List<Text>,
+    readable: disk.read_all(names) = Ok(texts),
+    room: out.takes(texts.flatten()),
+):
+{
+    let was := out.text;
+    let answer := cat(&mut disk, names, &mut out, &mut errors);
+
+    answer = Ok(true) ∧ out.text = was ++ texts.flatten()
+}
+{
+    // Each file is whole, so there is no complaint, and `room` leaves out `Err`.
+    by ground(cat_tells(disk, names, out, errors), readable, room)
+}
+
+// A file that breaks off in the middle has a text *and* a trouble, so `disk.reads` gives both:
+//
+//     struct Reading { name: Text, text: Text, trouble: Option<Error> }
+//
+// `disk.read_all(names)` is `Ok` with the texts if no file has trouble.
+fn complaint(file: Reading) → Text {
     match file.trouble {
         None => b"",
         Some(why) => f"cat: {file.name}: {why}\n",
     }
 }
-
-theorem cat_does<R: Fetch, D: Files<R>, O: Writes, E: Writes>(
-    disk: D,
-    names: List<Text>,
-    out: O,
-    errors: E,
-): {
-    let was := (out: out.text, errors: errors.text);
-    let files := disk.found(names);
-    let fine := cat(&mut disk, names, &mut out, &mut errors);
-
-    out.text = was.out ++ files.flat_map(λ file => file.text)
-    ∧ errors.text = was.errors ++ files.flat_map(complaint)
-    ∧ fine = files.all(λ file => file.trouble = None)
-} {
-    // The proof goes along the program. `done` are the files that were printed so far, and what
-    // `cat` keeps true is what it does, said about them.
-    follow cat {
-        for name in names, done {
-            keeps
-                out.text = was.out ++ done.flat_map(λ file => file.text)
-                ∧ errors.text = was.errors ++ done.flat_map(complaint)
-                ∧ fine = done.all(λ file => file.trouble = None);
-
-            by print_file_does(disk, name, out)
-        }
-    }
-}
-
-// If the status is 0, each file was there and could be read, and `out` has the whole of each.
-theorem main_shows<R: Fetches, D: Files<R>, O: Writes, E: Writes>(
-    args: List<Text>,
-    out: O,
-    errors: E,
-    disk: D,
-): {
-    let was := out.text;
-    let files := disk.found(args);
-    let status := main(args, &mut out, &mut errors, &mut disk);
-
-    status = 0 →
-        (∀ file ∈ files, file.is_whole)
-        ∧ out.text = was ++ files.flat_map(λ file => file.text)
-} { by cat_does(disk, args, out, errors) }

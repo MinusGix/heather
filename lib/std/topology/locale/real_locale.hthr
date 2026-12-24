@@ -15,7 +15,7 @@ theorem QInterval::le_refl(a: QInterval): QInterval::Le(a, a) { ⟨rle_refl(a.lo
 
 theorem QInterval::le_trans(a, b, c: QInterval, h: QInterval::Le(a, b), g: QInterval::Le(b, c)): QInterval::Le(a, c) { ⟨rle_trans(c.lo, b.lo, a.lo, g.left, h.left), rle_trans(a.hi, b.hi, c.hi, h.right, g.right)⟩ }
 
-inst fn interval_preorder() → Preorder<QInterval>(QInterval::Le) { Preorder::mk(QInterval::le_refl, QInterval::le_trans) }
+inst fn interval_preorder() → Relation::Preorder<QInterval>(QInterval::Le) { Relation::Preorder::mk(QInterval::le_refl, QInterval::le_trans) }
 
 fn QInterval::Holds(a: QInterval, x: Rat) → Sort { And<rLt(a.lo, x), rLt(x, a.hi)> }
 

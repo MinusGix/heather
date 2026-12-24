@@ -66,7 +66,7 @@ fn several_values_are_still_checked() {
     // It is enough that one of the values gets smaller.
     accept(&format!("{LIST}{}", r#"fn f(xs, ys: L<Nat>) -> Nat { match (xs, ys) { (cons(_, _), cons(_, r)) => Succ(f(xs, r)), _ => 0 } }
         theorem t(a, b: Nat, xs, ys: L<Nat>): f(cons(a, xs), cons(b, ys)) == Succ(f(cons(a, xs), ys)) { Refl() }"#));
-    refuse(&format!("{LIST}{}", r#"fn f(xs, ys: L<Nat>) -> Nat { match (xs, ys) { (cons(_, _), cons(_, r)) => f(xs, ys), _ => 0 } }"#), "expected recursive child");
+    refuse(&format!("{LIST}{}", r#"fn f(xs, ys: L<Nat>) -> Nat { match (xs, ys) { (cons(_, _), cons(_, r)) => f(xs, ys), _ => 0 } }"#), "None of these gets smaller at each call: `xs`, `ys` and `xs + ys`");
 }
 
 #[test]
@@ -407,8 +407,10 @@ fn recursion_on_parts_of_parts() {
             node(node(a, b), many(k)) => sum(count(1, a), sum(count(acc, b), count(7, k(3)))),
             node(_, r) => count(acc, r), many(k) => count(acc, k(acc)), leaf => acc } }
         theorem c: count(5, node(node(leaf, leaf), many(|n| leaf))) == 13 { Refl() }"));
-    refuse(&format!("{types}fn wrong(x: List<Nat>) -> Nat {{ match x {{ cons(a, cons(b, rest)) => wrong(cons(a, rest)), _ => 0 }} }}"),
-        "expected structural argument");
+    // This list isn't a part, but it is shorter.
+    accept(&format!("{types}fn shorter(x: List<Nat>) -> Nat {{ match x {{ cons(a, cons(b, rest)) => shorter(cons(a, rest)), _ => 0 }} }}"));
+    refuse(&format!("{types}fn wrong(x: List<Nat>) -> Nat {{ match x {{ cons(a, cons(b, rest)) => wrong(cons(a, cons(a, rest))), _ => 0 }} }}"),
+        "nothing shows that the recursion ends. `x` doesn't get smaller at each call");
 }
 
 const LOGIC: &str = "struct And<P, Q> { left: P, right: Q } inductive Or<P, Q> { inl(p: P), inr(q: Q) }
@@ -547,6 +549,33 @@ const PARTS: &str = "class Setoid<A> { same as ≈: A -> A -> Sort, refl: ∀ x:
     class Semi<A> extends Setoid<A>, Sum<A>, Product<A> { mul_add: ∀ x, y, z: A, x * (y + z) ≈ x * y + x * z }
     class Ordered<A> extends Semi<A>, Order<A> { pos: (0: A) < 1 }
     theorem raise<K: Order>({ x, y, z: K }, h: x < y, e: y ≈ z): x < z { K.lt_congr(h, K.refl(x), e) }\n";
+
+/// Two bounds can need classes where one is the other with more laws. Both then
+/// speak about one `<=`, whichever is written first.
+#[test]
+fn bounds_share_what_they_need_in_any_order() {
+    let orders = "class Setoid<A> { same as ≈: A -> A -> Sort }
+        class Pre<A> { le as <=: A -> A -> Sort }
+        class Part<A: Setoid> extends Pre<A> { anti: ∀ { x, y: A }, x <= y -> y <= x -> x ≈ y }
+        class Full<A: Setoid> extends Part<A> { either: A -> A -> A }
+        class Join<A: Part> { join: A -> A -> A, left: ∀ x, y: A, x <= join(x, y) }
+        class Low<A: Pre> { low: A, low_le: ∀ x: A, low <= x }\n";
+    for bounds in ["Join + Low", "Low + Join", "Low + Part + Join", "Join + Low + Full", "Low + Full + Join"] {
+        accept(&format!("{orders}
+            theorem lowest<K: {bounds}>(x: K, h: x <= K.low): x ≈ K.low {{ K.anti(h, K.low_le(x)) }}
+            theorem above<K: {bounds}>(x: K, h: K.join(K.low, x) <= K.low): K.low ≈ K.join(K.low, x) {{ K.anti(K.left(K.low, x), h) }}"));
+    }
+    // Two that have nothing to do with each other can't share one.
+    let other = "class Other<A> { less as <=: A -> A -> Sort }\n";
+    for (bounds, why) in [
+        ("Low + Other", "`<=` would have two meanings on `K`, one from `Other`, and one from `Pre`, which `Low` needs. A class that extends both has one"),
+        ("Other + Pre", "one from `Other`, and one from `Pre`. A class"),
+        ("Full + Part", "Leave out `Part`, since the other one has all of it"),
+        ("Part + Full", "Leave out `Part`, since the other one has all of it"),
+    ] { refuse(&format!("{orders}{other}theorem two<K: {bounds}>(x: K): x == x {{ Refl() }}"), why); }
+    // Each type has its own, and a dictionary with a name is no bound.
+    accept(&format!("{orders}{other}theorem own<K: Pre, J: Other>(x: K, y: J, h: x <= x, g: y <= y): x <= x {{ h }}"));
+}
 
 /// A class can need another one of its type. A class that extends both gives it
 /// the one it has, so all the parts speak about one `≈`.

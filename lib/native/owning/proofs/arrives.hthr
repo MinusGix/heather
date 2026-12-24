@@ -99,25 +99,25 @@ namespace Native {
             }
 
             // The outline's labels are those of the code.
-            fn Fits_label(l: Label, size: Nat, us: List<Ty>) → Sort {
+            fn Fits_label(l: Label, size, k: Nat, us: List<Ty>) → Sort {
                 match l {
                     block(base, vs) => Pair<vs == us, base <= size>,
                     round(base, vs, _) => Pair<vs == us, base <= size>,
-                    way(_, base, vs, all, o) => Pair<vs == us, Pair<1 <= base, Pair<base + len(us) <= all, Known_low(o, size)>>>
+                    way(w, base, vs, all, o) => Pair<vs == us, Pair<1 <= base, Pair<base + len(us) <= all, Pair<Known_low(o, size), w <= k>>>>
                 }
             }
 
             fn Fit_labels(ls: Nat → Label, size: Nat, outs: Ways()) → (k: Nat) → Sort {
                 match outs {
                     Nil => |_| Unit,
-                    Cons(us, _) with (ih) => |k| Pair<Fits_label(ls(k), size, us), ih(Succ(k))>
+                    Cons(us, _) with (ih) => |k| Pair<Fits_label(ls(k), size, k, us), ih(Succ(k))>
                 }
             }
 
-            theorem fits_at(ls: Nat → Label, size: Nat, outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)): (k: Nat) → Fit_labels(ls, size, outs)(k) → Fits_label(ls(k + label_number(outs, us, l)), size, us) {
+            theorem fits_at(ls: Nat → Label, size: Nat, outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)): (k: Nat) → Fit_labels(ls, size, outs)(k) → Fits_label(ls(k + label_number(outs, us, l)), size, k + label_number(outs, us, l), us) {
                 match l {
-                    here(_, us) => |k, h| Places::along(|n: Nat| Fits_label(ls(n), size, us), flip(at_first(k)), h.fst),
-                    there(_, us, _, x) with (ih) => |k, h| Places::along(|n: Nat| Fits_label(ls(n), size, us), flip(one_on(k, label_number(_, us, x))), ih(Succ(k), h.snd))
+                    here(_, us) => |k, h| Places::along(|n: Nat| Fits_label(ls(n), size, n, us), flip(at_first(k)), h.fst),
+                    there(_, us, _, x) with (ih) => |k, h| Places::along(|n: Nat| Fits_label(ls(n), size, n, us), flip(one_on(k, label_number(_, us, x))), ih(Succ(k), h.snd))
                 }
             }
 
@@ -168,6 +168,7 @@ namespace Native {
                     word(_) => kept_value(sh, x, _, is_, ok),
                     bit => kept_value(sh, x, _, is_, ok),
                     buffer(_) => kept_value(sh, x, _, is_, ok),
+                    lanes(_, _) => kept_value(sh, x, _, is_, ok),
                     thing(_) => (),
                     owning(k) => match k generalizing (v, is_, ok) {
                         place => kept_value(sh, x, _, is_, ok),

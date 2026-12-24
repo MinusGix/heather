@@ -888,7 +888,13 @@ fn derivation_sidecars() {
     let cache = Cache::new();
     let compile = |target| build(&cache.0, &[
         ("base", target),
-        ("proof", "import base; generate ext(P); inductive C { A, B } generate decidable_eq(C);"),
+        ("std::core::bool", "inductive Bool { False, True }
+            fn Bool::and(a, b: Bool) -> Bool { match a { False => False, True => b } }
+            class DecEq(A: Sort(0)) { eq_bit: A -> A -> Bool, eq_cases: (x: A, y: A) -> (R: Bool -> Sort(0)) -> (x == y -> R(True)) -> ((x == y -> Empty) -> R(False)) -> R(eq_bit(x, y)) }"),
+        ("std::core::equality", "import std::core::bool;
+            fn DecEq::of(implicit A: Sort(0), test: A -> A -> Bool, cases: (x: A, y: A) -> (R: Bool -> Sort(0)) -> (x == y -> R(True)) -> ((x == y -> Empty) -> R(False)) -> R(test(x, y))) -> DecEq(A) { DecEq::mk(test, cases) }
+            fn DecEq::cases(implicit A: Sort(0), inst d: DecEq(A), x: A, y: A, R: Bool -> Sort(0), yes: x == y -> R(True), no: (x == y -> Empty) -> R(False)) -> R(d.eq_bit(x, y)) { d.eq_cases(x, y, R, yes, no) }"),
+        ("proof", "import base; import std::core::equality; generate ext(P); inductive C { A, B } generate decidable_eq(C);"),
         ("app", "import proof; theorem useExt(a: P): a == a = P::ext(a, a, Refl(), Refl());"),
     ]).unwrap();
     let src = "struct P { x: Nat, y: Nat }";
@@ -979,8 +985,8 @@ fn edit_proof(source: &str) -> Option<String> {
 fn aggregate_imports_when() {
     let c = Cache::new();
     let b = std_project(&c, "aggregate", "import std::core::when;");
-    assert_eq!(b.modules.len(), 19);
-    assert_eq!(b.modules.values().map(|m| m.registry_delta.instances.len()).sum::<usize>(), 51);
+    assert_eq!(b.modules.len(), 20);
+    assert_eq!(b.modules.values().map(|m| m.registry_delta.instances.len()).sum::<usize>(), 58);
     assert_eq!(b.modules["std::core::when"].registry_delta.entries.len(), 10);
 }
 
@@ -1442,7 +1448,7 @@ fn std_client(cache: &Cache) -> Build {
 fn std_cache() {
     let cache = Cache::new();
     let cold = std_client(&cache);
-    assert_eq!(cold.modules.len(), 71);
+    assert_eq!(cold.modules.len(), 75);
     // Nothing that was elaborated is thrown away.
     for (name, segment) in &cold.modules { assert_eq!(segment.restarts, 0, "{name}"); }
     assert_eq!(cold.checked, cold.modules.keys().cloned().collect());

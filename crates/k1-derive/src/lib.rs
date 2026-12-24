@@ -1,9 +1,12 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 mod term;
-use heather_k1::{Decl, Env, Expr, FieldDecl, IndBlock, Kind, LevelExpr as L, Node, wire};
-use k1_arena::{Arena, Tag, check};
+use heather_k1::{Decl, Env, Expr, FieldDecl, Fuel, IndBlock, Kind, LevelExpr as L, Node, wire};
+use k1_arena::{Arena, check};
 use term::*;
+
+/// Which field: the number of its constructor, and its own there.
+pub type Place = (usize, usize);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -12,9 +15,9 @@ pub enum Error {
     Mutual,
     Indexed,
     Parameters,
-    FunctionField,
-    DependentField,
-    UnsupportedField,
+    FunctionField(Place),
+    DependentField(Place),
+    UnsupportedField(Place),
     NotStruct,
     TooLarge,
 }
@@ -65,14 +68,111 @@ pub fn target_type_hash(block: &IndBlock) -> Result<u64> {
         }))
 }
 
+/// How to compare the values of a field, at its type and with the instance for
+/// it. The variables are the parameters of the target, each followed by the
+/// instance for it.
+#[derive(Clone)]
+pub struct Compared {
+    /// The universe of its type.
+    pub level: L,
+    /// [Class::test] of it.
+    pub test: Expr,
+    /// [Class::cases] of it.
+    pub cases: Expr,
+}
+/// For each constructor, how to compare its fields. There is nothing to say about
+/// the type itself or one of its parameters.
+pub type Comparisons = Vec<Vec<Option<Compared>>>;
+
+/// The class whose instance is made, and what goes with it. All of it is about
+/// types in the lowest universe, and so is the instance. See [small].
+#[derive(Clone, Copy)]
+pub struct Class {
+    pub class: u32,
+    /// `(A: Sort 0) → class A → A → A → bool`.
+    pub test: u32,
+    /// `(A: Sort 0) → (d: class A) → Cases A (test A d)`.
+    pub cases: u32,
+    /// `(A: Sort 0) → (test: A → A → bool) → Cases A test → class A`.
+    pub of: u32,
+    /// The type of truth values, with `no` and `yes`.
+    pub bool: u32,
+    pub no: u32,
+    pub yes: u32,
+    /// Whether both are `yes`. It looks at the first one first.
+    pub both: u32,
+}
+impl Class {
+    fn bool(&self) -> T { call(self.bool, &[]) }
+}
+fn call(id: u32, args: &[T]) -> T { global(id, vec![]).apps(args) }
+
+/// The same block in the lowest universe. Its constants still take levels.
+pub fn small(block: &IndBlock) -> Result<IndBlock> {
+    let zeros = vec![L::zero(); block.univ_params.into()];
+    let mut fuel = Fuel::new(1_000_000);
+    let mut b = block.clone();
+    for e in &mut b.params { *e = fuel.levels(e, &zeros)?; }
+    for member in &mut b.members {
+        member.sort = member.sort.subst(&zeros)?;
+        for f in member.ctors.iter_mut().flat_map(|c| &mut c.fields) {
+            if let FieldDecl::Plain(e) = f { *e = fuel.levels(e, &zeros)?; }
+        }
+    }
+    Ok(b)
+}
+
+/// The types of the fields that need a comparison, by constructor. Their
+/// variables are the parameters of the type.
+pub fn field_types(block: &IndBlock) -> Result<Vec<Vec<Option<Expr>>>> {
+    let [member] = block.members.as_slice() else { return Err(Error::Mutual) };
+    member.ctors.iter().enumerate().map(|(i, c)| {
+        c.fields.iter().enumerate().map(|(j, f)| match f {
+            FieldDecl::Rec { tele, .. } if !tele.is_empty() => Err(Error::FunctionField((i, j))),
+            FieldDecl::Rec { .. } => Ok(None),
+            FieldDecl::Plain(e) => match &**e {
+                Node::Pi(..) => Err(Error::FunctionField((i, j))),
+                Node::Var(k) if *k as usize >= j => Ok(None),
+                _ => before_fields(e, j)?.ok_or(Error::DependentField((i, j))).map(Some),
+            },
+        }).collect()
+    }).collect()
+}
+
+/// A type that stands after `j` fields, without them. There is none if it
+/// mentions one.
+fn before_fields(e: &Expr, j: usize) -> Result<Option<Expr>> {
+    fn lower(e: &Expr, j: usize, cut: usize, found: &mut bool) -> heather_k1::Result<Expr> {
+        if e.loose_bvars() <= cut as u64 { return Ok(e.clone()) }
+        if let Node::Var(i) = &**e {
+            *found |= (*i as usize) < cut + j;
+            return Ok(Node::Var(i.saturating_sub(j as u32)).expr())
+        }
+        Ok(e.map(found, |found, x, by| lower(x, j, cut + by as usize, found), |_, l| Ok(l.clone()))?.expr())
+    }
+    let mut found = false;
+    let lowered = lower(e, j, 0, &mut found)?;
+    Ok((!found).then_some(lowered))
+}
+
+/// What to make.
+#[derive(Clone, Copy)]
+enum Goal<'a> {
+    /// The reference prefix says which universe a field is in.
+    Ext(Option<&'a Env>),
+    Equality(&'a Comparisons, Class),
+}
+
 struct Field {
     ty: T,
     level: L,
     comparison: Comparison,
 }
+#[derive(Clone)]
 enum Comparison {
     Recursive,
-    Known(T),
+    /// Its test and its cases.
+    Known(T, T),
     Unused,
 }
 struct Shape {
@@ -80,14 +180,19 @@ struct Shape {
     ty: T,
     level: L,
     high: L,
-    // None denotes the kernel's built-in Nat.
-    nominal: Option<(u32, Vec<L>, Vec<T>)>,
+    /// The recursor.
+    rec: u32,
+    levels: Vec<L>,
+    actual: Vec<T>,
     fields: Vec<Vec<Field>>,
 }
-struct Target {
+struct Target<'a> {
     shape: Shape,
     args: Tele,
+    /// The variables of `args`.
+    scope: Vec<T>,
     universes: u16,
+    goal: Goal<'a>,
 }
 struct Family<'a> {
     eta: bool,
@@ -97,11 +202,8 @@ struct Family<'a> {
     level: &'a L,
 }
 
-impl Target {
-    fn read(env: &Env, i: u32, ext: bool, depth: usize, budget: &mut usize) -> Result<Self> {
-        if depth > 4 {
-            return Err(Error::TooLarge);
-        }
+impl<'a> Target<'a> {
+    fn read(env: &Env, i: u32, goal: Goal<'a>) -> Result<Self> {
         let entry = env.decl(i)?;
         let (eta, end, params) = match entry.kind {
             Kind::Struct { params, .. } => (true, i + 2, params),
@@ -136,15 +238,14 @@ impl Target {
             Ok(fields.as_slice())
         });
         let family = Family { eta, id: i, universes: entry.univ_params, domains: &domains, level };
-        Self::build(family, rows, Some(env), ext, depth, budget)
+        Self::build(family, rows, goal)
     }
 
-    fn build<'a>(
-        family: Family<'_>,
-        rows: impl ExactSizeIterator<Item = Result<&'a [FieldDecl]>>,
-        env: Option<&Env>, ext: bool, depth: usize, budget: &mut usize,
+    fn build<'b>(
+        family: Family<'_>, rows: impl ExactSizeIterator<Item = Result<&'b [FieldDecl]>>, goal: Goal<'a>,
     ) -> Result<Self> {
         let Family { eta, id: i, universes, domains, level } = family;
+        let ext = matches!(goal, Goal::Ext(_));
         let count = rows.len();
         let rec = i.checked_add(1).and_then(|n| n.checked_add(count.try_into().ok()?))
             .ok_or(Error::TooLarge)?;
@@ -155,36 +256,44 @@ impl Target {
             return Err(Error::Parameters);
         }
         // The two case splits are quadratic, with one discriminator per row.
-        let cost = count.checked_mul(count).and_then(|n| n.checked_add(1))
-            .ok_or(Error::TooLarge)?;
-        *budget = budget.checked_sub(cost).ok_or(Error::TooLarge)?;
-        let levels: Vec<_> = (0..universes).map(L::param).collect();
+        if count > 64 { return Err(Error::TooLarge) }
+        // An instance is about the block that [small] gives.
+        let levels: Vec<_> = (0..universes).map(|p| if ext { L::param(p) } else { L::zero() }).collect();
         let mut args = Tele::default();
-        let mut actual = vec![];
-        let mut parameters = vec![];
+        let (mut actual, mut parameters, mut scope) = (vec![], vec![], vec![]);
         for dom in domains {
             let Node::Sort(u) = &**dom else {
                 return Err(Error::Parameters);
             };
             let a = args.push(&atom(dom.clone()));
             actual.push(a.clone());
-            let cmp = (!ext).then(|| args.push(&dec_eq(&a)));
-            parameters.push((a, u.clone(), cmp));
+            scope.push(a.clone());
+            let comparison = match goal {
+                Goal::Ext(_) => Comparison::Unused,
+                Goal::Equality(_, c) => {
+                    let given = args.push(&call(c.class, std::slice::from_ref(&a)));
+                    scope.push(given.clone());
+                    let at = [a.clone(), given];
+                    Comparison::Known(call(c.test, &at), call(c.cases, &at))
+                }
+            };
+            parameters.push((a, u.clone(), comparison));
         }
         let high = level.max(&L::constant(1));
         let ty = global(i, levels.clone()).apps(&actual);
         let mut fields = vec![];
-        for row in rows {
+        for (at, row) in rows.enumerate() {
             let fs = row?;
             if fs.len() > 16 {
                 return Err(Error::TooLarge);
             }
             let mut row = vec![];
             for (j, f) in fs.iter().enumerate() {
+                let place = (at, j);
                 let field = match f {
                     FieldDecl::Rec { tele, .. } => {
                         if !tele.is_empty() {
-                            return Err(Error::FunctionField);
+                            return Err(Error::FunctionField(place));
                         }
                         if ext {
                             return Err(Error::NotStruct);
@@ -195,71 +304,47 @@ impl Target {
                             comparison: Comparison::Recursive,
                         }
                     }
-                    FieldDecl::Plain(e) => match &**e {
-                        Node::Pi(..) => return Err(Error::FunctionField),
-                        Node::Var(k) if *k as usize >= j => {
-                            let (a, u, cmp) = parameters
+                    FieldDecl::Plain(e) => match (&**e, goal) {
+                        (Node::Pi(..), _) => return Err(Error::FunctionField(place)),
+                        (Node::Var(k), _) if *k as usize >= j => {
+                            let (a, u, comparison) = parameters
                                 .iter()
                                 .rev()
                                 .nth(*k as usize - j)
-                                .ok_or(Error::DependentField)?;
+                                .ok_or(Error::DependentField(place))?;
                             Field {
                                 ty: a.clone(),
                                 level: u.clone(),
-                                comparison: cmp
-                                    .clone()
-                                    .map_or(Comparison::Unused, Comparison::Known),
+                                comparison: comparison.clone(),
                             }
                         }
-                        _ if e.loose_bvars() != 0 => return Err(Error::DependentField),
-                        Node::Nat => Field {
-                            ty: atom(e.clone()),
-                            level: L::zero(),
-                            comparison: if ext { Comparison::Unused }
-                                else { Comparison::Known(Shape::nat().compare()) },
-                        },
-                        _ if ext => {
-                            let env = env.ok_or(Error::UnsupportedField)?;
+                        (_, Goal::Equality(known, _)) => {
+                            let e = before_fields(e, j)?.ok_or(Error::DependentField(place))?;
+                            let known = known.get(at).and_then(|row| row.get(j)?.as_ref())
+                                .ok_or(Error::UnsupportedField(place))?;
+                            Field {
+                                ty: open(e, &actual),
+                                level: known.level.clone(),
+                                comparison: Comparison::Known(open(known.test.clone(), &scope), open(known.cases.clone(), &scope)),
+                            }
+                        }
+                        _ if e.loose_bvars() != 0 => return Err(Error::DependentField(place)),
+                        (Node::Nat, _) => Field { ty: atom(e.clone()), level: L::zero(), comparison: Comparison::Unused },
+                        (_, Goal::Ext(env)) => {
+                            let env = env.ok_or(Error::UnsupportedField(place))?;
                             let head = env.whnf(universes, e, 100_000)?;
                             if matches!(&*head, Node::Pi(..)) {
-                                return Err(Error::FunctionField);
+                                return Err(Error::FunctionField(place));
                             }
                             let sort = env.infer(universes, e, 100_000)?;
                             let sort = env.whnf(universes, &sort, 100_000)?;
                             let Node::Sort(u) = &*sort else {
-                                return Err(Error::UnsupportedField);
+                                return Err(Error::UnsupportedField(place));
                             };
                             Field {
                                 ty: atom(e.clone()),
                                 level: u.clone(),
                                 comparison: Comparison::Unused,
-                            }
-                        }
-                        _ => {
-                            let env = env.ok_or(Error::UnsupportedField)?;
-                            // Closed aliases may unfold to a supported carrier. Keep
-                            // the declared type for projections and path motives.
-                            let head = env.whnf(universes, e, 100_000)?;
-                            let inner = match &*head {
-                                Node::Pi(..) => return Err(Error::FunctionField),
-                                Node::Nat => Shape::nat(),
-                                Node::Const(k, ls)
-                                    if ls.is_empty() && matches!(env.decl(*k)?.kind, Kind::Ind | Kind::Struct { .. }) =>
-                                {
-                                    let target = Self::read(env, *k, false, depth + 1, budget)?;
-                                    if target.universes != 0
-                                        || !matches!(&*env.decl(*k)?.ty, Node::Sort(_))
-                                    {
-                                        return Err(Error::UnsupportedField);
-                                    }
-                                    target.shape
-                                }
-                                _ => return Err(Error::UnsupportedField),
-                            };
-                            Field {
-                                ty: atom(e.clone()),
-                                level: inner.level.clone(),
-                                comparison: Comparison::Known(inner.compare()),
                             }
                         }
                     },
@@ -269,75 +354,70 @@ impl Target {
             fields.push(row);
         }
         Ok(Self {
-            shape: Shape {
-                eta, ty,
-                level: level.clone(),
-                high,
-                nominal: Some((rec, levels, actual)),
-                fields,
-            },
+            shape: Shape { eta, ty, level: level.clone(), high, rec, levels, actual, fields },
             args,
-            universes,
+            scope,
+            universes: if ext { universes } else { 0 },
+            goal,
         })
     }
-    fn terms(&self, ext: bool) -> (T, T) {
-        let (ty, body) = if ext {
-            ext_terms(self)
-        } else {
-            (dec_eq(&self.shape.ty), self.shape.compare())
+    fn terms(&self) -> (T, T) {
+        let s = &self.shape;
+        let (ty, body) = match self.goal {
+            Goal::Ext(_) => ext_terms(self),
+            Goal::Equality(_, c) => {
+                // The proof has some functions in many places. As closed terms
+                // they are written once.
+                let once = |f: T| once(self.args.lam(f)).apps(&self.scope);
+                let test = s.test(&c);
+                let tags = (0..s.fields.len()).map(|i| once(s.discriminator(i))).collect::<Vec<_>>();
+                let right = s.judge(&c, &once(test.clone()), &tags);
+                (call(c.class, std::slice::from_ref(&s.ty)), call(c.of, &[s.ty.clone(), test, right]))
+            }
         };
         (self.args.pi(ty), self.args.lam(body))
     }
 
-    fn checked(&self, env: &Env, ext: bool) -> Result<Decl> {
-        let mut arena = Arena::new(true);
-        let (ty, body) = self.terms(ext);
-        let decl = Decl::Def {
-            univ_params: self.universes,
-            ty: ty.emit(&mut arena)?,
-            body: body.emit(&mut arena)?,
-            reducible: !ext,
-        };
-        env.check_decl(&decl, 100_000_000)?;
-        Ok(decl)
-    }
 }
 
-/// Return one transparent decision procedure, leaving the prefix unchanged.
-pub fn derive_decidable_eq(env: &Env, ind_id: u32) -> Result<Decl> {
-    Target::read(env, ind_id, false, 0, &mut 4096)?.checked(env, false)
-}
 /// Return one opaque theorem with projections inlined into its type.
 pub fn derive_ext(env: &Env, ind_id: u32) -> Result<Decl> {
-    Target::read(env, ind_id, true, 0, &mut 4096)?.checked(env, true)
+    let t = Target::read(env, ind_id, Goal::Ext(Some(env)))?;
+    let mut arena = Arena::new(true);
+    let (ty, body) = t.terms();
+    let decl = Decl::Def { univ_params: t.universes, ty: ty.emit(&mut arena)?, body: body.emit(&mut arena)?, reducible: false };
+    env.check_decl(&decl, 100_000_000)?;
+    Ok(decl)
 }
 
-/// A checked family in the destination arena. Supply the corresponding reference
-/// prefix only for closed fields requiring reduction or type inference.
+/// A checked family in the destination arena.
+#[derive(Clone, Copy)]
 pub struct ArenaTarget<'a> {
     pub id: u32,
     pub block: &'a IndBlock,
-    pub prefix: Option<&'a Env>,
 }
 
-/// Publish a transparent decision procedure and return its slot and roots.
-pub fn derive_decidable_eq_arena(db: &mut Arena, target: ArenaTarget<'_>, fuel: u64)
+/// Publish an instance of `class` for the family, as a transparent definition,
+/// and return its slot and roots. The block has to be [small].
+pub fn derive_decidable_eq_arena(db: &mut Arena, target: ArenaTarget<'_>, known: &Comparisons, class: Class, fuel: u64)
     -> Result<(u32, check::Decl)>
 {
-    publish(db, target, false, fuel)
+    publish(db, target, Goal::Equality(known, class), fuel)
 }
 
 /// Publish an opaque extensionality theorem and return its slot and roots.
-pub fn derive_ext_arena(db: &mut Arena, target: ArenaTarget<'_>, fuel: u64)
+/// `prefix` has the declarations before the family. Only a field whose type has
+/// to be computed needs it.
+pub fn derive_ext_arena(db: &mut Arena, target: ArenaTarget<'_>, prefix: Option<&Env>, fuel: u64)
     -> Result<(u32, check::Decl)>
 {
-    publish(db, target, true, fuel)
+    publish(db, target, Goal::Ext(prefix), fuel)
 }
 
-fn publish(db: &mut Arena, target: ArenaTarget<'_>, ext: bool, fuel: u64)
+fn publish(db: &mut Arena, target: ArenaTarget<'_>, goal: Goal<'_>, fuel: u64)
     -> Result<(u32, check::Decl)>
 {
-    let ArenaTarget { id, block, prefix } = target;
+    let ArenaTarget { id, block } = target;
     db.decl_type(id)?;
     let [member] = block.members.as_slice() else { return Err(Error::Mutual) };
     if !member.indices.is_empty() { return Err(Error::Indexed) }
@@ -345,8 +425,8 @@ fn publish(db: &mut Arena, target: ArenaTarget<'_>, ext: bool, fuel: u64)
     let family = Family {
         eta: block.eta, id, universes: block.univ_params, domains: &block.params, level: &member.sort,
     };
-    let t = Target::build(family, rows, prefix, ext, 0, &mut 4096)?;
-    let (ty, body) = t.terms(ext);
+    let t = Target::build(family, rows, goal)?;
+    let (ty, body) = t.terms();
     let cp = db.checkpoint();
     let roots = ty.emit_id(db).and_then(|ty| Ok((ty, body.emit_id(db)?)));
     let (ty, body) = match roots {
@@ -356,12 +436,12 @@ fn publish(db: &mut Arena, target: ArenaTarget<'_>, ext: bool, fuel: u64)
             return Err(e.into());
         }
     };
-    let decl = if ext { check::Decl::Theorem(ty, body) } else { check::Decl::Def(ty, body) };
+    let decl = if matches!(goal, Goal::Ext(_)) { check::Decl::Theorem(ty, body) } else { check::Decl::Def(ty, body) };
     let slot = db.add_checked(cp, t.universes, decl, fuel)?;
     Ok((slot, decl))
 }
 
-fn ext_terms(t: &Target) -> (T, T) {
+fn ext_terms(t: &Target<'_>) -> (T, T) {
     let s = &t.shape;
     let ty = pi(&s.ty, |x| s.ext_goal(x));
     let body = lam(&s.ty, |x| {
@@ -401,51 +481,39 @@ fn empty() -> T {
 fn neg(p: &T) -> T {
     pi(p, |_| empty())
 }
-fn decision(p: &T) -> T {
-    pi(&sort(&L::zero()), |r| {
-        pi(&pi(p, |_| r.clone()), |_| {
-            pi(&pi(&neg(p), |_| r.clone()), |_| r.clone())
-        })
-    })
+/// What to do with a value of `r(bit)` where `bit` says whether `p` holds.
+struct Arms {
+    r: T,
+    yes: T,
+    no: T,
 }
-fn dec_eq(ty: &T) -> T {
-    pi(ty, |x| pi(ty, |y| decision(&id(ty, x, y))))
+impl Arms {
+    fn push(tele: &mut Tele, c: &Class, p: &T) -> Self {
+        let r = tele.push(&pi(&c.bool(), |_| sort(&L::zero())));
+        let yes = tele.push(&pi(p, |_| r.app(&call(c.yes, &[]))));
+        let no = tele.push(&pi(&neg(p), |_| r.app(&call(c.no, &[]))));
+        Self { r, yes, no }
+    }
+}
+/// `Cases A test = (x y: A) → judged (x = y) (test x y)`, and this is `judged`.
+fn judged(c: &Class, p: &T, bit: &T) -> T {
+    let mut tele = Tele::default();
+    let arms = Arms::push(&mut tele, c, p);
+    tele.pi(arms.r.app(bit))
 }
 
 impl Shape {
-    fn nat() -> Self {
-        let ty = atom(Node::Nat.expr());
-        Self {
-            ty: ty.clone(),
-            level: L::zero(),
-            high: L::constant(1),
-            eta: false, nominal: None,
-            fields: vec![
-                vec![],
-                vec![Field {
-                    ty,
-                    level: L::zero(),
-                    comparison: Comparison::Recursive,
-                }],
-            ],
-        }
-    }
     fn ctor(&self, i: usize, xs: &[T]) -> T {
-        match &self.nominal {
-            Some((rec, ls, args)) => global(rec - self.fields.len() as u32 + i as u32, ls.clone())
-                .apps(args)
-                .apps(xs),
-            None if i == 0 => atom(Node::Zero.expr()),
-            None => node(Tag::Succ, &[&xs[0]]),
-        }
+        global(self.rec - self.fields.len() as u32 + i as u32, self.levels.clone()).apps(&self.actual).apps(xs)
     }
-    // K1 minors take all fields, then the IHs for recursive fields in order.
+    // K1 minors take all fields, then the IHs for recursive fields in order. The
+    // branch gets those by field.
     fn cases(
         &self,
         x: &T,
         u: &L,
         motive: impl Fn(&T) -> T,
-        branch: impl Fn(usize, &T, &[T], &[T]) -> T,
+        branch: impl Fn(usize, &T, &[T], &[Option<T>]) -> T,
     ) -> T {
         let m = lam(&self.ty, |z| motive(z));
         let minors = self
@@ -455,33 +523,22 @@ impl Shape {
             .map(|(i, fs)| {
                 let mut tele = Tele::default();
                 let xs = fs.iter().map(|f| tele.push(&f.ty)).collect::<Vec<_>>();
-                let comparisons = fs
-                    .iter()
-                    .zip(&xs)
-                    .filter_map(|(f, v)| match &f.comparison {
-                        Comparison::Recursive => Some(tele.push(&motive(v))),
-                        Comparison::Known(cmp) => Some(cmp.app(v)),
-                        Comparison::Unused => None,
-                    })
-                    .collect::<Vec<_>>();
-                tele.lam(branch(i, &self.ctor(i, &xs), &xs, &comparisons))
+                let inner = fs.iter().zip(&xs).map(|(f, v)| {
+                    matches!(f.comparison, Comparison::Recursive).then(|| tele.push(&motive(v)))
+                }).collect::<Vec<_>>();
+                tele.lam(branch(i, &self.ctor(i, &xs), &xs, &inner))
             })
             .collect::<Vec<_>>();
-        match &self.nominal {
-            Some((first, levels, args)) if self.eta => {
-                let mut result = minors[0].clone();
-                for j in 0..self.fields[0].len() {
-                    result = result.app(&global(first + j as u32, levels.clone()).apps(args).app(x));
-                }
-                result
+        if self.eta {
+            let mut result = minors[0].clone();
+            for j in 0..self.fields[0].len() {
+                result = result.app(&global(self.rec + j as u32, self.levels.clone()).apps(&self.actual).app(x));
             }
-            Some((rec, levels, args)) => {
-                let mut ls = levels.clone();
-                ls.push(u.clone());
-                global(*rec, ls).apps(args).app(&m).apps(&minors).app(x)
-            }
-            None => node(Tag::ElimNat, &[&m, &minors[0], &minors[1], x]),
+            return result
         }
+        let mut levels = self.levels.clone();
+        levels.push(u.clone());
+        global(self.rec, levels).apps(&self.actual).app(&m).apps(&minors).app(x)
     }
     fn project(&self, x: &T, i: usize, j: usize, default: Option<&T>) -> T {
         let f = &self.fields[i][j];
@@ -526,10 +583,7 @@ impl Shape {
         }
         proof
     }
-    fn goal(&self, a: &T) -> T {
-        pi(&self.ty, |b| decision(&id(&self.ty, a, b)))
-    }
-
+    /// A type that has a value at the constructor `i` only.
     fn discriminator(&self, i: usize) -> T {
         lam(&self.ty, |z| {
             self.cases(
@@ -546,54 +600,50 @@ impl Shape {
             )
         })
     }
-    fn compare(&self) -> T {
-        lam(&self.ty, |x| {
-            self.cases(
-                x,
-                &self.high,
-                |a| self.goal(a),
-                |i, a, xs, tests| {
-                    let tag = self.discriminator(i);
-                    lam(&self.ty, |y| {
-                        self.cases(
-                            y,
-                            &self.high,
-                            |b| decision(&id(&self.ty, a, b)),
-                            |k, b, ys, _| {
-                                let p = id(&self.ty, a, b);
-                                let mut tele = Tele::default();
-                                let r = tele.push(&sort(&L::zero()));
-                                let yes = tele.push(&pi(&p, |_| r.clone()));
-                                let no = tele.push(&pi(&neg(&p), |_| r.clone()));
-                                if i != k {
-                                    // Transport unit into the empty fiber of a different constructor.
-                                    let refute = lam(&p, |path| {
-                                        transport(
-                                            &self.ty,
-                                            a,
-                                            path,
-                                            &atom(Node::Triv(L::zero()).expr()),
-                                            |z| tag.app(z),
-                                        )
-                                    });
-                                    return tele.lam(no.app(&refute));
-                                }
-                                let arms = Arms { r, yes, no };
-                                tele.lam(self.same_constructor(i, xs, ys, tests, &arms))
-                            },
-                        )
-                    })
-                },
-            )
-        })
+    /// Whether two values are equal, as a program: the same constructor, and
+    /// then field by field.
+    fn test(&self, c: &Class) -> T {
+        lam(&self.ty, |x| self.cases(x, &self.level, |_| pi(&self.ty, |_| c.bool()), |i, _, xs, inner| {
+            lam(&self.ty, |y| self.cases(y, &L::zero(), |_| c.bool(), |k, _, ys, _| {
+                if i != k { return call(c.no, &[]) }
+                let tests = self.fields[i].iter().enumerate().map(|(j, f)| match (&f.comparison, &inner[j]) {
+                    (Comparison::Known(test, _), _) => test.app(&xs[j]).app(&ys[j]),
+                    (_, same) => same.as_ref().unwrap().app(&ys[j]),
+                }).collect::<Vec<_>>();
+                all(c, &tests)
+            }))
+        }))
     }
+
+    /// That the test is right, as a way to go on after it. `test` is the
+    /// function of [Self::test], and `tags` are the [Self::discriminator]s.
+    fn judge(&self, c: &Class, test: &T, tags: &[T]) -> T {
+        let goal = |a: &T, b: &T| judged(c, &id(&self.ty, a, b), &test.app(a).app(b));
+        lam(&self.ty, |x| self.cases(x, &self.high, |a| pi(&self.ty, |b| goal(a, b)), |i, a, xs, inner| {
+            lam(&self.ty, |y| self.cases(y, &self.high, |b| goal(a, b), |k, b, ys, _| {
+                let p = id(&self.ty, a, b);
+                let mut tele = Tele::default();
+                let arms = Arms::push(&mut tele, c, &p);
+                if i == k { return tele.lam(self.same_constructor(c, test, (i, xs, ys), inner, &arms)) }
+                // Transport unit into the empty fiber of a different constructor.
+                let refute = lam(&p, |path| transport(&self.ty, a, path, &atom(Node::Triv(L::zero()).expr()), |z| tags[i].app(z)));
+                tele.lam(arms.no.app(&refute))
+            }))
+        }))
+    }
+
     // A failed field refutes whole-value equality by projecting a hypothetical path.
-    fn same_constructor(&self, i: usize, xs: &[T], ys: &[T], tests: &[T], arms: &Arms) -> T {
+    fn same_constructor(&self, c: &Class, test: &T, (i, xs, ys): (usize, &[T], &[T]), inner: &[Option<T>], arms: &Arms) -> T {
         let a = self.ctor(i, xs);
         let p = id(&self.ty, &a, &self.ctor(i, ys));
+        let fields = &self.fields[i];
+        let tests = fields.iter().enumerate().map(|(j, f)| {
+            let test = if let Comparison::Known(test, _) = &f.comparison { test } else { test };
+            test.app(&xs[j]).app(&ys[j])
+        }).collect::<Vec<_>>();
         let mut steps = vec![];
         let mut paths = vec![];
-        for (j, (f, test)) in self.fields[i].iter().zip(tests).enumerate() {
+        for (j, f) in fields.iter().enumerate() {
             let q = id(&f.ty, &xs[j], &ys[j]);
             let mut ok = Tele::default();
             paths.push(ok.push(&q));
@@ -605,20 +655,27 @@ impl Shape {
                     neq.app(&projected)
                 }))
             });
-            steps.push((test.app(&ys[j]).app(&arms.r), ok, reject));
+            let cases = match &f.comparison {
+                Comparison::Known(_, cases) => cases.app(&xs[j]),
+                _ => inner[j].clone().unwrap(),
+            };
+            // What is still to be tested stays in the type.
+            let after = &tests[j + 1..];
+            let r = lam(&c.bool(), |bit| arms.r.app(&if after.is_empty() { bit.clone() } else { call(c.both, &[bit.clone(), all(c, after)]) }));
+            steps.push((cases.app(&ys[j]).app(&r), ok, reject));
         }
         let success = arms.yes.app(&self.congruence(i, xs, ys, &paths));
         steps
             .into_iter()
             .rev()
-            .fold(success, |rest, (test, ok, reject)| {
-                test.app(&ok.lam(rest)).app(&reject)
+            .fold(success, |rest, (cases, ok, reject)| {
+                cases.app(&ok.lam(rest)).app(&reject)
             })
     }
 }
 
-struct Arms {
-    r: T,
-    yes: T,
-    no: T,
+/// Whether all of these are `yes`.
+fn all(c: &Class, tests: &[T]) -> T {
+    let Some((last, before)) = tests.split_last() else { return call(c.yes, &[]) };
+    before.iter().rev().fold(last.clone(), |rest, test| call(c.both, &[test.clone(), rest]))
 }

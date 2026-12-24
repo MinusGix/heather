@@ -281,7 +281,7 @@ impl Elab<'_, '_> {
     /// `x`, these are to be bound between its own binders and the context.
     fn results(&mut self, mut x: E, calls: &mut Vec<Typed>) -> Result<E> {
         let Some(m) = self.measured else { return Ok(x) };
-        let (n, name) = (m.header.params.len(), self.ast[m.header.name.kind]);
+        let (n, name) = (m.arity(), self.ast[m.header.name.kind]);
         x = self.a.zonk(x)?;
         // Collect the calls first. Their number moves the other variables.
         for _ in 0..2 {

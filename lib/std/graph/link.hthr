@@ -37,7 +37,7 @@ namespace Link<V: Compare> {
     }
 
     // `f` connects the ends of every edge in `es`.
-    fn Covers(f, es: List<Link<V>>) → Sort { ∀ e: Link<V>, Mem(e, es) → f.label(e.a) = f.label(e.b) }
+    fn Covers(f, es: List<Link<V>>) → Sort { ∀ e ∈ es, f.label(e.a) = f.label(e.b) }
 
     // What `f` connects, `g` connects too.
     fn Keeps(f, g: List<Link<V>>) → Sort { ∀ x, y: V, f.label(x) = f.label(y) → g.label(x) = g.label(y) }
@@ -50,7 +50,7 @@ namespace Link<V: Compare> {
 
     theorem joins_self(e: Link<V>, f: List<Link<V>>): [e, ..f].label(e.a) = [e, ..f].label(e.b) { label_cons(e, f, e.a, e.b).mpr(Inr(Inl(⟨Refl(), Refl()⟩))) }
 
-    theorem label_mem({ f: List<Link<V>> }, { e: Link<V> }): Mem(e, f) → f.label(e.a) = f.label(e.b) {
+    theorem label_mem({ f: List<Link<V>> }, { e: Link<V> }): e ∈ f → f.label(e.a) = f.label(e.b) {
         match f {
             Nil => λ none => match none {},
             Cons(d, t) with (ih) => λ m => match m {
@@ -77,15 +77,15 @@ fn Link::joins<V: Compare>(e: Link<V>, x, y: V) → Bool { (V.is_eq(e.a, x) && V
 fn List::graph<V: Compare>(f: List<Link<V>>, nodes: FinSet<V>) → Graph<V> { Graph::of(nodes, λ x y => f.any(λ e => e.joins(x, y))) }
 
 namespace Link<V: Compare> {
-    theorem joins_iff(e: Link<V>, x, y: V): e.joins(x, y) = true ↔ (e.a = x ∧ e.b = y) ∨ (e.b = x ∧ e.a = y) {
+    theorem joins_iff(e: Link<V>, x, y: V): e.joins(x, y) ↔ (e.a = x ∧ e.b = y) ∨ (e.b = x ∧ e.a = y) {
         by ground(joins, V.eq_bit(e.a, x), V.eq_bit(e.b, y), V.eq_bit(e.b, x), V.eq_bit(e.a, y))
     }
 
     // The ends of every edge are nodes.
-    fn Within(f: List<Link<V>>, nodes: FinSet<V>) → Sort { ∀ e: Link<V>, Mem(e, f) → nodes.has(e.a) = true ∧ nodes.has(e.b) = true }
+    fn Within(f: List<Link<V>>, nodes: FinSet<V>) → Sort { ∀ e ∈ f, e.a ∈ nodes ∧ e.b ∈ nodes }
 
     theorem edge_graph({ f: List<Link<V>> }, { nodes: FinSet<V> }, within: Within(f, nodes), x, y: V):
-        f.graph(nodes).edge(x, y) = true ↔ (∃ e: Link<V>, Mem(e, f) ∧ ((e.a = x ∧ e.b = y) ∨ (e.b = x ∧ e.a = y)))
+        f.graph(nodes).edge(x, y) ↔ (∃ e ∈ f, ((e.a = x ∧ e.b = y) ∨ (e.b = x ∧ e.a = y)))
     {
         rw(Graph::edge_of(nodes, λ x y => f.any(λ e => e.joins(x, y)), x, y));
         let some := List::any_iff(f, λ e => e.joins(x, y));
@@ -108,7 +108,7 @@ namespace Link<V: Compare> {
     }
 
     // In an undirected graph that has the edges of `f`, there is a way from each node to its label.
-    theorem to_label({ g: Graph<V> }, turn: Undirected(g), f: List<Link<V>>): (∀ e: Link<V>, Mem(e, f) → g.edge(e.a, e.b) = true) → ∀ x: V, Reaches(g, x, f.label(x)) {
+    theorem to_label({ g: Graph<V> }, turn: Undirected(g), f: List<Link<V>>): (∀ e ∈ f, g.edge(e.a, e.b)) → ∀ x: V, Reaches(g, x, f.label(x)) {
         match f {
             Nil => λ _ x => Reaches::refl(g, x),
             Cons(e, t) with (ih) => λ all x => {
@@ -156,23 +156,20 @@ namespace Link<V: Compare> {
 
     theorem keeps_without(f: List<Link<V>>, x, y: V): Keeps(without(f, x, y), f) { keeps_of(λ e m => label_mem(mem_filter(f, e, _, m))) }
 
-    theorem bridge(f: List<Link<V>>, x, y: V): f.Free() → (∃ e: Link<V>, Mem(e, f) ∧ e.joins(x, y) = true) → ¬(without(f, x, y).label(x) = without(f, x, y).label(y)) {
+    theorem bridge(f: List<Link<V>>, x, y: V): f.Free() → (∃ e ∈ f, e.joins(x, y)) → ¬(without(f, x, y).label(x) = without(f, x, y).label(y)) {
         match f {
             Nil => λ _ some => match some.proof.left {},
             Cons(d, t) with (ih) => λ free some same => {
                 let rest := without(t, x, y);
                 let keep := keeps_without(t, x, y);
-                if here: d.joins(x, y) = true {
+                if here: d.joins(x, y) {
                     have less: without([d, ..t], x, y) = rest := by ground(without, filter, here);
                     rw(less) in same;
                     by ground(keep(x, y, same), d.joins_iff(x, y).mp(here), free.left)
                 } else {
                     let ⟨e, m, joined⟩ := some;
-                    have there: Mem(e, t) := match m {
-                        Inl(is_d) => match here({
-                            rw(-is_d);
-                            joined
-                        }) {},
+                    have there: e ∈ t := match m {
+                        Inl(is_d) => by ground(here, is_d, joined),
                         Inr(m) => m,
                     };
                     have more: without([d, ..t], x, y) = [d, ..rest] := by ground(without, filter, here);
@@ -186,12 +183,12 @@ namespace Link<V: Compare> {
     theorem forest_graph({ f: List<Link<V>> }, { nodes: FinSet<V> }, within: Within(f, nodes), free: f.Free()): Forest(f.graph(nodes)) {
         λ h turn spans => Graph::ext(spans.nodes, λ x y => {
             let ends := Link::edge_graph(within);
-            have all: (f.graph(nodes).edge(x, y) = true → h.edge(x, y) = true) := λ there => if has: h.edge(x, y) = true { has } else {
+            have all: (f.graph(nodes).edge(x, y) → h.edge(x, y)) := λ there => if has: h.edge(x, y) { has } else {
                 let rest := without(f, x, y);
-                have others: (∀ a, b: V, h.edge(a, b) = true → rest.label(a) = rest.label(b)) := λ a b edge => {
+                have others: (∀ a, b: V, h.edge(a, b) → rest.label(a) = rest.label(b)) := λ a b edge => {
                     let ⟨e, m, is_e⟩ := ends(a, b).mp(spans.edges(a, b, edge));
-                    have stays: e.joins(x, y) = false := Condition::is_false(_, λ joined => has(by ground(e.joins_iff(x, y).mp(joined), is_e, edge, Undirected::turn(turn, a, b))));
-                    have m: Mem(e, rest) := mem_filter_of(f, e, λ e => ! e.joins(x, y), m, by rw(stays));
+                    have stays: e.joins(x, y) = false := Condition::is_false(_, λ joined => by ground(has, e.joins_iff(x, y).mp(joined), is_e, edge, Undirected::turn(turn, a, b)));
+                    have m: e ∈ rest := mem_filter_of(f, e, λ e => ! e.joins(x, y), m, by rw(stays));
                     by ground(is_e, label_mem(m))
                 };
                 have way := spans.connects(x, y).mp(Reaches::edge(there));
@@ -213,11 +210,11 @@ theorem Link::count_parts<V: Compare>(f: List<Link<V>>, s: FinSet<V>): f.Free() 
             let a := t.label(e.a);
             let b := t.label(e.b);
             have ends := within(e, Inl(Refl()));
-            have has_a: parts.has(a) = true := FinSet::has_image_of(ends.left, t.label);
-            have has_b: parts.has(b) = true := FinSet::has_image_of(ends.right, t.label);
-            have one: FinSet::single(b) <= parts := λ c h => by ground(FinSet::has_single(b, c), V.eq_bit(c, b), h, has_b);
-            have fewer: s.image([e, ..t].label) = parts - FinSet::single(b) := FinSet::ext(λ c => {
-                have goes: (s.image([e, ..t].label).has(c) = true ↔ parts.has(c) = true ∧ ¬(c = b)) := ⟨λ h => {
+            have has_a: a ∈ parts := FinSet::has_image_of(ends.left, t.label);
+            have has_b: b ∈ parts := FinSet::has_image_of(ends.right, t.label);
+            have one: [b] ⊆ parts := λ c h => by ground(FinSet::has_single(b, c), V.eq_bit(c, b), h, has_b);
+            have fewer: s.image([e, ..t].label) = parts ∖ [b] := FinSet::ext(λ c => {
+                have goes: (c ∈ s.image([e, ..t].label) ↔ c ∈ parts ∧ ¬(c = b)) := ⟨λ h => {
                     let ⟨x, m, is_c⟩ := FinSet::has_image(s, [e, ..t].label, c).mp(h);
                     have is_c: joined(a, b, t.label(x)) = c := is_c;
                     rw(-is_c);
@@ -227,17 +224,17 @@ theorem Link::count_parts<V: Compare>(f: List<Link<V>>, s: FinSet<V>): f.Free() 
                     have other: ¬(t.label(x) = b) := by ground(is_c, h.right);
                     FinSet::has_image(s, [e, ..t].label, c).mpr(⟨x, m, chain(Condition::skipped(other), is_c)⟩)
                 }⟩;
-                have less := FinSet::has_diff(parts, FinSet::single(b), c);
+                have less := FinSet::has_diff(parts, [b], c);
                 have only := FinSet::has_single(b, c);
                 if gone: c = b { by ground(goes.mp, less, only, gone) } else {
-                    have back: (parts.has(c) = true → s.image([e, ..t].label).has(c) = true) := λ h => goes.mpr(⟨h, gone⟩);
+                    have back: (c ∈ parts → c ∈ s.image([e, ..t].label)) := λ h => goes.mpr(⟨h, gone⟩);
                     by ground(goes.mp, back, less, only, gone)
                 }
             });
             rw(fewer);
             have size := FinSet::size_diff(one);
             have before := ih(free.right, λ d m => within(d, Inr(m)));
-            have single: FinSet::single(b).size() = 1 := Refl();
+            have single: FinSet::of([b]).size() = 1 := Refl();
             have longer: len([e, ..t]) = Succ(len(t)) := Refl();
             by omega
         }

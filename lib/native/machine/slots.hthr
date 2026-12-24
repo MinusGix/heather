@@ -432,9 +432,12 @@ namespace Native {
         }
     }
 
+    // An operation on two vector registers, if the processor has it.
+    fn two_emit(b: Bool, o: VecTwo) → List<Ins> { way(b, [Ins::wide(Wide::wide_two(o, Xmm::x0, Xmm::x1))], Nil) }
+
     fn vec_emit(up: Nat, o: VecOp) → List<Ins> {
         match o {
-            vec_two(o, x, y) => [Ins::wide(Wide::wide_back(Xmm::x0, up + x)), Ins::wide(Wide::wide_back(Xmm::x1, up + y)), Ins::wide(Wide::wide_two(o, Xmm::x0, Xmm::x1))],
+            vec_two(o, x, y) => Cons(Ins::wide(Wide::wide_back(Xmm::x0, up + x)), Cons(Ins::wide(Wide::wide_back(Xmm::x1, up + y)), two_emit(two_real(o), o))),
             vec_shuffle(x, which) => [Ins::wide(Wide::wide_back(Xmm::x0, up + x)), Ins::wide(Wide::wide_shuffle(Xmm::x0, Xmm::x0, which))],
             vec_from(_) => [Ins::wide(Wide::wide_from(Xmm::x0, 0))],
             vec_load(r) => [Ins::wide(Wide::wide_load(Xmm::x0, ref_for(at_with(r, Arg::at_(0), Arg::at_(1)))))]
@@ -452,6 +455,15 @@ namespace Native {
     // A value from its slots.
     theorem brought({ own: Rights }, f: Frame(own), up, n: Nat, le: up + n <= f.slots, r: Xmm, x: Nat, w, s: Mach, g: InSlots(up, n, w, s), top: 2 + x <= n): wide_at(wide_after(Wide::wide_back(r, up + x), s), r) = both_at(w.at, x) { chain(Wide::both_there(s, wide_place(r), both_at(s.at, 15 + (up + x))), both_slots(up, n, x, w, s, g, top)) }
 
+    // What that instruction does.
+    struct Two_there(own: Rights, f: Frame(own), up: Nat, n: Nat, w, s: Mach, o: VecTwo, x: Bits(128), b: Bool) {
+        ok: all_ok(f.slots, two_emit(b, o)) = true,
+        runs: AllMem(f, two_emit(b, o))(s),
+        there: wide_at(after_all(two_emit(b, o))(s), Xmm::x0) = x,
+        slots: InSlots(up, n, w, after_all(two_emit(b, o))(s)),
+        mem: (after_all(two_emit(b, o))(s)).mem = s.mem
+    }
+
     theorem vec_emit_right({ own: Rights }, f: Frame(own), up, n: Nat, le: up + n <= f.slots, o: VecOp, w, s: Mach, top: vec_top(o) <= n, fine: OpFine(f, o, w), g: InSlots(up, n, w, s), a: Agree(vec_args(o), λ j => Arg::at_(j), w, s), mem: s.mem = w.mem): VecEmitted(own, f, up, n, o, w, s) {
         match o generalizing (top, fine, a) {
             vec_two(o, x, y) => {
@@ -462,7 +474,9 @@ namespace Native {
                 have g2: InSlots(up, n, w, s2) := wide_apart(f, up, n, le, Xmm::x1, _, w, s1, g1);
                 have left_: wide_at(s2, Xmm::x0) = both_at(w.at, x) := chain(Wide::wide_other(s1, Xmm::x1, Xmm::x0, _, λ e => by omega), brought(f, up, n, le, Xmm::x0, x, w, s, g, b.fst));
                 have right_: wide_at(s2, Xmm::x1) = both_at(w.at, y) := brought(f, up, n, le, Xmm::x1, y, w, s1, g1, b.snd);
-                VecEmitted::mk(Runs_::mk(both_hold(_, _, pair_room(up, n, f.slots, x, le, b.fst), both_hold(_, _, pair_room(up, n, f.slots, y, le, b.snd), Refl())), ((), ((), ((), ())))), chain(Wide::both_there(s2, wide_place(Xmm::x0), _), cong_args(two_value(o), left_, right_)), wide_apart(f, up, n, le, Xmm::x0, _, w, s2, g2), Refl())
+                have two: Two_there(own, f, up, n, w, s2, o, two_value(o, both_at(w.at, x), both_at(w.at, y)), true) := Two_there::mk(both_hold(_, _, fine, Refl()), ((), ()), chain(Wide::both_there(s2, wide_place(Xmm::x0), _), cong_args(two_value(o), left_, right_)), wide_apart(f, up, n, le, Xmm::x0, _, w, s2, g2), Refl());
+                let it := eq_subst_l(λ(b: Bool) => Two_there(own, f, up, n, w, s2, o, two_value(o, both_at(w.at, x), both_at(w.at, y)), b), fine, two);
+                VecEmitted::mk(Runs_::mk(both_hold(_, _, pair_room(up, n, f.slots, x, le, b.fst), both_hold(_, _, pair_room(up, n, f.slots, y, le, b.snd), it.ok)), ((), ((), it.runs))), chain(it.there, Refl()), it.slots, it.mem)
             },
             vec_shuffle(x, which) => {
                 let s1 := wide_after(Wide::wide_back(Xmm::x0, up + x), s);

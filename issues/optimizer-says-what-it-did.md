@@ -104,6 +104,20 @@ would help most
   (place)   (fact, and what it would save)
 ```
 
+## What comes first
+
+Minus, 2026-12-24: "Saying everything that helped would get verbose as we add more and more arcane rules, hmm, dunno if we have a sane way to prioritize that doesn't require a cost model on everything. [...] Once we have some form of half decent cost model we can run it once on the obvious theorems maybe?"
+
+**There is one already, a rough one:** `usual_price` in [price.hthr](../lib/native/optimize/price.hthr), by which the optimizer chooses. A sum is 1, a product 3, a load 4, a division 25. So:
+
+- **Each rule has a gain, computed once,** when it is registered: the price of its left side less that of its right side. `v * 4` as `v << 2` saves 2, `x / 10` as a product and a shift about 20.
+- **A step has the gain of its rule, times the rounds.** Nobody knows how often a loop runs, so the depth of the loop decides first, and then the gain.
+- **What would help has a gain too,** in the same way: the rule's, or a whole test that goes.
+- The short form prints the best one and "and 14 smaller". So a hundred arcane rules don't make it longer.
+
+**Where it is wrong:** a price is a guess about one operation. It doesn't know that two of them run side by side, or that a load is far away. So the report says "about", and never "faster". Two things keep the guess honest: the race measures the programs, so a list of "gain that was promised" and "cycles that were saved" for its 27 programs shows
+where the prices lie. And when [the model of a processor](../docs/library/cost-design.md#several-cost-models) is there, it takes the place of `usual_price` for both.
+
 ## What it says today, on 25 programs of the race
 
 Run on `claude/next` b4077b57c with `--report`. The whole output is at the end. It falls short in both directions:

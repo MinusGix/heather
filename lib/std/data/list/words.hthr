@@ -139,26 +139,3 @@ theorem at_of_nth<A>(xs: List<A>, i: Nat, h: i < len(xs), v: A, e: nth(xs, i) ==
 theorem at_put_at_same<A>(xs: List<A>, i: Nat, v: A, h: i < len(xs), hu: i < len(put_at(xs, i, v, h))): at(put_at(xs, i, v, h), i, hu) == v { at_of_nth(put_at(xs, i, v, h), i, hu, v, nth_put_at_same(xs, i, v, h)) }
 
 theorem at_put_at_other<A>(xs: List<A>, i: Nat, v: A, h: i < len(xs), k: Nat, hu: k < len(put_at(xs, i, v, h)), hk: k < len(xs), ne: (k == i) → Empty): at(put_at(xs, i, v, h), k, hu) == at(xs, k, hk) { at_of_nth(put_at(xs, i, v, h), k, hu, at(xs, k, hk), trans(nth(put_at(xs, i, v, h), k), nth(xs, k), Some(at(xs, k, hk)), nth_put_at_other(xs, i, v, h, k, ne), read_index(xs, k, hk).found)) }
-
-fn sum_map<A>(xs: List<A>, f: A → Nat) → Nat {
-    match xs {
-        Nil => 0,
-        Cons(x, t) with (ih) => f(x) + ih
-    }
-}
-
-theorem sum_head(a, b, n: Nat): (a + n) + b == (b + n) + a { by omega }
-
-theorem sum_tail(x, a, b, c, d: Nat, h: a + b == c + d): (x + a) + b == (x + c) + d { by omega }
-
-theorem sum_replace<A>(f: A → Nat, xs: List<A>, i: Nat, v: A): (h: i < len(xs)) → sum_map(replace(xs, i, v), f) + f(at(xs, i, h)) == sum_map(xs, f) + f(v) {
-    match xs generalizing (i) {
-        Nil => |h: i < 0| false_elim(below_empty(i, h)),
-        Cons(x, t) with (ih) => match i {
-            Zero => |h: 0 < Succ(len(t))| sum_head(f(v), f(x), sum_map(t, f)),
-            Succ(j) => |h: Succ(j) < Succ(len(t))| sum_tail(f(x), sum_map(replace(t, j, v), f), f(at(t, j, below_tail(j, len(t), h))), sum_map(t, f), f(v), ih(j, below_tail(j, len(t), h))),
-        },
-    }
-}
-
-theorem sum_map_put_at<A>(f: A → Nat, xs: List<A>, i: Nat, v: A, h: i < len(xs)): sum_map(put_at(xs, i, v, h), f) + f(at(xs, i, h)) == sum_map(xs, f) + f(v) { sum_replace(f, xs, i, v, h) }

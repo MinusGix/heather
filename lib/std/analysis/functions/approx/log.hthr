@@ -239,7 +239,7 @@ theorem Approx::power_above(
         Order::le_congr(ofRat::le(Rat::ceil_le_add_one(q)), ofRat::of_nat(_), K.trans(ofRat::add(_, _), K.add_congr(K.refl(_), ofRat::one)))
     };
     rw(-whole);
-    near_power_of_two(by omega, Rat::abs_near(by linarith(large, K.zero_lt_one), h), Order::le_refl(1), large, above, close)
+    near_power_of_two(by omega, Rat::abs_near(by linarith(large, K.zero_lt_one), h), K.le_refl(1), large, above, close)
 }
 
 fn Approx::Scale::of({ x: CReal }, up: ℕ, y: Approx(x * CReal::field.of_nat(pow(2, up))), large: 32 <= x * CReal::field.of_nat(pow(2, up))) → Approx::Scale(x) {
