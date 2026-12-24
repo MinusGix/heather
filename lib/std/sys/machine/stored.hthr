@@ -428,10 +428,3 @@ namespace Stored {
 
     theorem u32_be_put_with_byte(bytes: List<BitVec(8)>, at, r: Nat, b: BitVec(8), below: r < 4, fits: at + 4 <= len(bytes)): replace_be_byte(4, bytes, at, r, b) == update(bytes, at + r, |x: BitVec(8)| b) { replace_be_byte_eq(4, bytes, at, r, b, below, fits) }
 }
-
-// K1 registers individual rewrite laws.
-register simp Stored::get_put;
-
-register simp Stored::get_put_apart;
-
-register simp Stored::len_put;

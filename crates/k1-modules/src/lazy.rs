@@ -698,12 +698,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("k1-walkers-{}", std::process::id()));
         let base = "inductive Color { Red, Blue }
             theorem kept({ α: Type }, x: α): x == x { Refl() }
+            class Plain<A> { some: A }
             fn swap(x: Color) -> Color { match x { Red => Blue, Blue => Red } }";
-        // The proof of `narrow` says that `α` is small.
+        // The proofs of `narrow` and `bounded` say that `α` is small.
         let some = |i: usize| format!("
             fn color{i} -> Color {{ swap(swap(Red)) }}
             theorem any{i}<α>(x: α): x == x {{ Refl() }}
             theorem narrow{i}<α>(x: α): x == x {{ kept(x) }}
+            theorem bounded{i}<α: Plain>(x: α): x == x {{ kept(x) }}
             theorem law{i}: swap(color{i}) == Blue {{ Refl() }}
             theorem used{i}: (color{i} == color{i}) {{ narrow{i}(color{i}) }}");
         let good = format!("import base;{}", (0..40).map(some).collect::<String>());
@@ -738,7 +740,7 @@ mod tests {
             fn spare -> Nat { 0 }";
         let src = "import base; fn first -> Color { N::id(Red) }
             theorem law: first == Red = Refl();
-            register simp law;";
+            register native law;";
         let build = build(&dir, &[("base", base), ("client", src)]).unwrap();
         build.with_client("client", |client| {
             let index = &client.index;

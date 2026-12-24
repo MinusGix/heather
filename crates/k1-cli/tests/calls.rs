@@ -1,0 +1,78 @@
+//! `h.f(…)` where the type of `h` is a name for something else, and `f * g` for
+//! functions. `docs/language/calls-and-bundles-design.md` explains them.
+mod programs;
+use programs::{check, wrong_refusals};
+
+const BELOW: &str = "import std::algebra::field;
+import std::core;
+fn Below<K: OrderedField>(f, g: K → K) → Sort { ∀ x: K, f(x) < g(x) }
+theorem Below::add<K: OrderedField>({ f, g, p, q: K → K }, h: Below(f, g), i: Below(p, q)): Below(f + p, g + q) { λ x => by linarith(h(x), i(x)) }
+theorem Below::shift<K: OrderedField>({ f: K → K }, c: K, pos: 0 < c): Below(f, f + c) { λ x => by linarith }
+theorem Below::scale<K: OrderedField>({ f, g: K → K }, h: Below(f, g), c: K, pos: 0 < c, big: f(0) < c): Below(f, g) { h }
+theorem level<K: OrderedField>(c: K): Below(λ _ => c, λ _ => c + 1) { λ x => by linarith }
+";
+
+#[test]
+fn methods_and_operators_on_functions() {
+    let (ok, text) = check("calls", &[include_str!("calls.hthr").to_owned()]).remove(0);
+    assert!(ok, "{text}");
+}
+
+#[test]
+fn a_method_that_is_not_there() {
+    let on = |goal: &str, proof: &str| format!("theorem t<K: OrderedField>(f, g, p, q: K → K, c, x: K, h: Below(f, g), i: Below(p, q), pos: 0 < x): {goal} {{ {proof} }}");
+    let refused = [
+        (on("Below(f, g)", "h.foo(i)"), "error: `Below(f, g)` has no `foo`, and there is no `Below::foo`\n"),
+        (on("Below(f, g)", "h.shift(c)"), "error: `Below::shift` takes no `Below`, so it can't follow a dot. Write `Below::shift(…)`\n"),
+        (on("0 <= x", "pos.le_of_lt"), "error: `0 < x` has no `le_of_lt`. It is a law of the class: `K.le_of_lt(pos)`\n"),
+        (on("0 <= x", "pos.foo"), "error: `0 < x` has no `foo`\n"),
+        (on("0 <= x", "K.thrice(x)"), "error: no class of `K` has `thrice`\n"),
+        // The order is the one of the statement, and it is shown as it was written.
+        (on("Below(f + p, g + q)", "i.add(h)"), "expected: Below(f + p, g + q)\n   found: Below(p + f, q + g)\n"),
+        // What is left out before a dot has to be in scope.
+        (on("Below(f + p, g + q)", "h.scale(c).add(i)"), "error: `h.scale` needs these, and nothing in scope proves them:\n"),
+        // A number before the dot is read without the goal.
+        (on("Below(λ _ => 1 + f(0), λ _ => 2 + g(0))", "level(1).add(λ _ => h(0))"),
+            "error: there is no instance of `OrderedField<Nat>`. Nothing says which type `1` has here, so it is a `Nat`. Write the type, as in `(1: T)`\n"),
+    ];
+    wrong_refusals("methods", BELOW, &refused.each_ref().map(|(source, why)| (source.as_str(), *why)));
+}
+
+#[test]
+fn a_receiver_that_changes_is_a_variable() {
+    wrong_refusals("lent", "import std::core;\nstruct Log { count: Nat }\nfn Log::write(n: Nat, to: &mut Log) { to = Log(count := n); }\n", &[
+        ("fn f(log: Log) → Log { log.write(3); log }", "error: `log` can't be lent, since it isn't `mut`."),
+        ("fn f(log: Log) → Log { Log(count := 1).write(3); log }", "error: `write` changes the value before the dot, so that has to be a variable or a field of one\n"),
+    ]);
+}
+
+#[test]
+fn an_operator_with_no_meaning_for_functions() {
+    let on = |goal: &str| format!("theorem t<K: OrderedField>(f, g: K → K, u: Nat → K → K, n: Nat → Nat): {goal} {{ ?goal }}");
+    let refused = [
+        // Written out this is clear, and guessing hides mistakes.
+        (on("u * f = u"), "error: type mismatch\n"),
+        (on("(f + n) = f"), "expected: K -> K\n   found: Nat -> Nat\n"),
+        (on("(f ∘ n) = f"), "expected: K\n   found: Nat\n"),
+        (on("f <= g"), "error: `<=` has no meaning on `K -> K`."),
+        (on("f ≈ g"), "error: no class gives `≈` a meaning for `K -> K`\n"),
+        (on("(f / g) = f"), "error: nothing here says that `g(x)` is above or below 0\n"),
+    ];
+    wrong_refusals("pointwise", BELOW, &refused.each_ref().map(|(source, why)| (source.as_str(), *why)));
+}
+
+/// `f * g` for a function made of operators on functions, also if a lambda was
+/// written, and values where a function is applied.
+#[test]
+fn goals_show_operators_on_functions() {
+    let on = |goal: &str| format!("theorem t<K: OrderedField>(f, g: K → K, c, y: K, pos: 0 < c, P: (K → K) → Sort): {goal} {{ ?goal }}");
+    let refused = [
+        (on("P(f ^ 2 * g - 3 * f)"), "\ngoal: P(f ^ 2 * g - 3 * f)\n"),
+        (on("P(-(f - g) / c + 1)"), "\ngoal: P(-(f - g) / c + 1)\n"),
+        (on("P(λ x => f(x) * (g(x) + c))"), "\ngoal: P(f * (g + c))\n"),
+        // This uses its argument in another way.
+        (on("P(λ x => f(x) * x)"), "\ngoal: P(|x| f(x) * x)\n"),
+        (on("0 < (f * g - f)(y)"), "\ngoal: 0 < f(y) * g(y) - f(y)\n"),
+    ];
+    wrong_refusals("shown", "import std::algebra::field;\n", &refused.each_ref().map(|(source, why)| (source.as_str(), *why)));
+}

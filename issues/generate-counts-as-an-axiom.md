@@ -1,6 +1,6 @@
 ---
 title: --deny-axioms refuses every file with generate
-status: open
+status: closed
 labels: [metaprogramming,cli,bug]
 area: heather-in-heather
 created: 2026-12-24
@@ -28,3 +28,8 @@ So nobody can use `generate` in a file that is checked with `--deny-axioms`, and
 ## Done when
 
 The file above passes with `--deny-axioms`, and one with a real axiom next to a `generate` still names that axiom only.
+
+## Resolution
+
+`Declared::of` asks `derive_wire::request` and leaves out what `generate` makes. It still counts as a declaration. Receipts in the cache keep the count, so the cache has a new key. The test is `a_generated_proof_is_no_axiom` in
+`crates/k1-cli/tests/cli/daily.rs`, with the file above, an `ext` in a namespace, and an axiom beside them.

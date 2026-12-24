@@ -212,6 +212,17 @@ enum Test {
     Each,
 }
 
+/// The constructor of a branch.
+#[derive(Clone, Copy)]
+struct Case<'a> {
+    name: &'a str,
+    /// The names of its fields.
+    labels: &'a [String],
+    fields: usize,
+    /// How many results of the recursion come with them.
+    ih: usize,
+}
+
 #[derive(Clone)]
 struct Row {
     arm: usize,
@@ -1309,6 +1320,7 @@ impl Elab<'_, '_> {
                 match &self.ast[pat].kind {
                     Pattern::Path(_, Some(fields)) | Pattern::Tuple(fields) =>
                         pending.extend_from_slice(fields),
+                    Pattern::Field(_, p) => pending.push(*p),
                     Pattern::Path(path, None) if path.len() == 1 =>
                         scopes.entry(path[0].kind).or_default().push(self.ast[arm.kind.body].span),
                     _ => {}
@@ -1482,6 +1494,7 @@ impl Elab<'_, '_> {
                 }
                 Pattern::Path(..) => Some(Test::Path(pat)),
                 Pattern::Tuple(_) => Some(Test::Tuple(pat, 0)),
+                Pattern::Field(..) | Pattern::Rest => return Err("expected a constructor around this field".into()),
             };
             rows.push(Row { arm: i, test, columns: vec![], bindings: vec![] });
         }
@@ -1564,6 +1577,7 @@ impl Elab<'_, '_> {
                 while let Some(p) = todo.pop() {
                     match &self.ast[p].kind {
                         Pattern::Path(_, Some(fields)) | Pattern::Tuple(fields) => todo.extend(fields),
+                        Pattern::Field(_, p) => todo.push(*p),
                         Pattern::Path(path, None) if let [name] = path.as_slice() => parts.push(name.kind),
                         _ => {}
                     }
@@ -1637,6 +1651,7 @@ impl Elab<'_, '_> {
                             }
                             Pattern::Path(..) => row.columns.push((pos, Test::Path(p))),
                             Pattern::Tuple(_) => row.columns.push((pos, Test::Tuple(p, 0))),
+                            Pattern::Field(..) | Pattern::Rest => return Err("expected a constructor around this field".into()),
                         }
                     }
                 }
@@ -1656,7 +1671,7 @@ impl Elab<'_, '_> {
         let mut result = if let Some(pos) = first {
             self.split_together(scrutinee, pos, rows, inner, &mut matrix, d)?
         } else {
-            self.specialized_branch(&Rows::new(self.ast, rows), ("", 0, 0), inner, &mut matrix, d, &[])?
+            self.specialized_branch(&Rows::new(self.ast, rows), Case { name: "", labels: &[], fields: 0, ih: 0 }, inner, &mut matrix, d, &[])?
         };
         matrix.all_proved()?;
         ensure(matrix.used.iter().all(|&u| u), "duplicate arm or unreachable pattern")?;
@@ -1823,14 +1838,14 @@ impl Elab<'_, '_> {
     // Check an arm of a split that may also collect what lies below.
     #[allow(clippy::too_many_arguments)]
     fn collected(
-        &mut self, rows: &Rows<'_>, ctor: (&str, usize, usize), refined: Option<Refined>,
+        &mut self, rows: &Rows<'_>, ctor: Case<'_>, refined: Option<Refined>,
         goal: E, below: bool, matrix: &mut Matrix<'_>, d: usize,
     ) -> Result<E> {
         if !below { return self.branch(rows, ctor, refined, goal, matrix, d) }
         let both = self.a.whnf(self.module, goal, d)?;
         let Sigma(goal, _) = self.a.get(both) else { return Err("expected Sigma".into()) };
         let value = self.branch(rows, ctor, refined, goal, matrix, d)?;
-        self.pair_below(both, value, ctor.2, d)
+        self.pair_below(both, value, ctor.ih, d)
     }
 
     // Splitting a part whose results are at hand gives those of its own parts.
@@ -1932,7 +1947,7 @@ impl Elab<'_, '_> {
             };
             let zero = self.a.put(Zero)?;
             let zero = self.refined(x, self.ctx.len(), zero, None);
-            let base = self.collected(&rows, ("Zero", 0, 0), zero, base_ty, below, matrix, d + 1)?;
+            let base = self.collected(&rows, Case { name: "Zero", labels: &[], fields: 0, ih: 0 }, zero, base_ty, below, matrix, d + 1)?;
             let saved = self.children.len();
             self.nat_child(x, matrix.recursive && annotation.is_none(), matrix.varied);
             let k = self.a.put(Var(1))?;
@@ -1940,7 +1955,7 @@ impl Elab<'_, '_> {
             let succ = self.refined(x, self.ctx.len(), succ, None);
             self.ctx.push((None, ty));
             self.ctx.push((None, ih));
-            let step = self.collected(&rows, ("Succ", 1, 1), succ, expected, below, matrix, d + 1)?;
+            let step = self.collected(&rows, Case { name: "Succ", labels: &[], fields: 1, ih: 1 }, succ, expected, below, matrix, d + 1)?;
             self.children.truncate(saved);
             self.ctx.truncate(self.ctx.len() - 2);
             let step = self.a.bind_arm(&[(None, ty), (None, ih)], self.ctx.len(), step)?;
@@ -2084,12 +2099,12 @@ impl Elab<'_, '_> {
                     // elimination as the motive.
                     let lift = (n + ih) as u32;
                     let expected = self.a.shift(goal, lift)?;
-                    let value = self.branch(&rows, (&shape.name, n, ih), refined, expected, matrix, d + 1)?;
+                    let value = self.branch(&rows, Case { name: &shape.name, labels: &shape.labels, fields: n, ih }, refined, expected, matrix, d + 1)?;
                     let index = self.a.shift(index, ih as u32)?;
                     self.guard_minor(case, goal, level, lift, index, value)?
                 } else {
                     let expected = self.specialize(motives[j], start, result, params.len(), value)?;
-                    self.collected(&rows, (&shape.name, n, ih), refined, expected, below, matrix, d + 1)?
+                    self.collected(&rows, Case { name: &shape.name, labels: &shape.labels, fields: n, ih }, refined, expected, below, matrix, d + 1)?
                 };
                 self.children.truncate(saved);
                 let minor = self.a.bind_arm(&self.ctx[start..], start, minor)?;
@@ -2243,7 +2258,7 @@ impl Elab<'_, '_> {
                 let expected = s.a.sub(expected, value)?;
                 let before = s.splits.len();
                 s.splits.extend(known.map(|known| Split { refined: Some(known), depth: start + n + ih, moved: vec![] }));
-                let body = s.branch(rows, (&shape.name, n, ih), refined, expected, matrix, d + 1)?;
+                let body = s.branch(rows, Case { name: &shape.name, labels: &shape.labels, fields: n, ih }, refined, expected, matrix, d + 1)?;
                 s.splits.truncate(before);
                 Ok(body)
             };
@@ -2457,7 +2472,7 @@ impl Elab<'_, '_> {
     }
 
     fn branch(
-        &mut self, rows: &Rows<'_>, (name, fields, ih): (&str, usize, usize), refined: Option<Refined>,
+        &mut self, rows: &Rows<'_>, ctor: Case<'_>, refined: Option<Refined>,
         goal: E, matrix: &mut Matrix<'_>, d: usize,
     ) -> Result<E> {
         let start = self.ctx.len();
@@ -2478,8 +2493,8 @@ impl Elab<'_, '_> {
             self.ctx.push((self.ctx[pos].0, dom));
             target = cod;
         }
-        matrix.case.push(name.to_owned());
-        let value = self.specialized_branch(rows, (name, fields, ih), target, matrix, d, &pending)?;
+        matrix.case.push(ctor.name.to_owned());
+        let value = self.specialized_branch(rows, ctor, target, matrix, d, &pending)?;
         matrix.case.pop();
         self.moved.truncate(moves);
         matrix.rebind = pending;
@@ -2490,8 +2505,41 @@ impl Elab<'_, '_> {
         Ok(value)
     }
 
+    /// The patterns of a constructor in the order of its fields, where some are
+    /// written `field := pattern` or `..`.
+    fn in_order(&self, (ctor, labels): (&str, &[String]), fields: usize, ps: &[s::PatId]) -> Result<Vec<s::PatId>> {
+        let mut found = vec![None; fields];
+        let (mut named, mut rest) = (false, None);
+        for (i, &p) in ps.iter().enumerate() {
+            let refuse = |message: String| Err(tactics::err(message).at(self.ast[p].span));
+            let (at, pat) = match self.ast[p].kind {
+                Pattern::Rest if i + 1 == ps.len() => { rest = Some(p); break }
+                Pattern::Rest => return refuse("`..` stands for all fields that are left, so it comes last".into()),
+                Pattern::Field(name, pat) => {
+                    named = true;
+                    let name = self.ast[name.kind];
+                    let Some(at) = labels.iter().position(|l| l == name) else {
+                        let own: Vec<_> = labels.iter().filter(|l| *l != "_").map(|l| format!("`{l}`")).collect();
+                        return refuse(if own.is_empty() { format!("the fields of `{ctor}` have no names. Write their patterns in order") }
+                            else { format!("`{ctor}` has no field `{name}`. It has {}", own.join(", ")) })
+                    };
+                    (at, pat)
+                }
+                _ if named => return refuse("a pattern without a name can't follow one with a name".into()),
+                _ => (i, p),
+            };
+            let Some(place) = found.get_mut(at) else { return refuse(format!("`{ctor}` has no field left for this pattern")) };
+            if place.replace(pat).is_some() { return refuse(format!("`{}` has a pattern already", labels[at])) }
+        }
+        let missing: Vec<_> = (0..fields).filter(|&i| rest.is_none() && found[i].is_none()).map(|i| format!("`{}`", labels[i])).collect();
+        if !missing.is_empty() {
+            return Err(tactics::err(format!("this pattern leaves out {}. Write `..` at its end for all other fields", missing.join(", "))))
+        }
+        Ok(found.into_iter().map(|p| p.or(rest).unwrap()).collect())
+    }
+
     fn specialized_branch(
-        &mut self, rows: &Rows<'_>, (name, fields, ih): (&str, usize, usize),
+        &mut self, rows: &Rows<'_>, Case { name, labels, fields, ih }: Case<'_>,
         goal: E, matrix: &mut Matrix<'_>, d: usize, pending: &[usize],
     ) -> Result<E> {
         self.a.tick(d)?;
@@ -2522,7 +2570,12 @@ impl Elab<'_, '_> {
                 }
             };
             let mut rest = None;
+            let ordered;
             let ps = match &self.ast[pat].kind {
+                Pattern::Path(_, Some(ps)) if ps.iter().any(|&p| matches!(self.ast[p].kind, Pattern::Field(..) | Pattern::Rest)) => {
+                    ordered = self.in_order((name, labels), fields, ps).map_err(|e| e.at(self.ast[pat].span))?;
+                    &ordered
+                }
                 Pattern::Path(_, ps) => ps.as_deref().unwrap_or_default(),
                 // In `⟨x, hx, hy⟩` the last field is itself `⟨hx, hy⟩`.
                 Pattern::Tuple(ps) if fields > 0 && ps.len() - from > fields => {
@@ -2547,7 +2600,7 @@ impl Elab<'_, '_> {
             for (i, &p) in ps.iter().chain(separate.unwrap_or_default()).enumerate() {
                 self.a.tick(d)?;
                 match &self.ast[p].kind {
-                    Pattern::Wild => continue,
+                    Pattern::Wild | Pattern::Rest => continue,
                     Pattern::Nat(n) if i < fields =>
                         row.columns.push((start + i, Test::Nat(natural(self.ast[*n])?))),
                     Pattern::Path(path, args) if path.len() == 1 => {
@@ -2593,7 +2646,12 @@ impl Elab<'_, '_> {
         // Keep arithmetic heads intact for the tactic's own reducer.
         let goal = if matches!(self.ast[matrix.arms[first.arm].kind.body].kind, X::By(_)) {
             goal
-        } else { self.a.whnf(self.module, goal, d)? };
+        } else {
+            // A name for a `∀` or a `∧`, as `Deriv(d, f, p)`, says more than what it stands for.
+            let written = self.a.beta(goal)?;
+            let shape = self.a.whnf(self.module, goal, d)?;
+            if matches!(self.a.get(shape), Pi(..) | Sigma(..)) && matches!(self.a.head_of(written), Global(id, _) if self.module.names_type(id)) { written } else { shape }
+        };
         // Test only what the first surviving row needs. Rows without
         // a test at this position fall through into every child, in order.
         if let Some(&(pos, _)) = first.columns.first() {

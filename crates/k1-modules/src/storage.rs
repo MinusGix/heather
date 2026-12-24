@@ -1044,7 +1044,7 @@ pub fn prune_registry_sidecars(cache: &Path) -> Result<usize> {
 fn offline_registry_gc() {
     let root = std::env::temp_dir().join(format!("k1-gc-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
-    let b = build(&root, &[("a", "axiom x: Nat; register simp x;")]).unwrap();
+    let b = build(&root, &[("a", "axiom x: Nat; register native x;")]).unwrap();
     let live = b.modules["a"].registry_path();
     drop(b);
     let segment = live.with_extension("").with_extension("k1s");

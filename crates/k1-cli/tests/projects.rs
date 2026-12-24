@@ -20,7 +20,9 @@ impl Home {
     fn bare(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("heather-projects-{}-{name}", std::process::id()));
         fs::create_dir_all(dir.join("opt/bin")).unwrap();
-        fs::copy(env!("CARGO_BIN_EXE_heather"), dir.join("opt/bin/heather")).unwrap();
+        // Not `fs::copy`: a process that another test starts meanwhile has our open
+        // file for a moment, and then the copy can't run, because it is "busy".
+        assert!(Command::new("cp").arg(env!("CARGO_BIN_EXE_heather")).arg(dir.join("opt/bin/heather")).status().unwrap().success());
         // The system can put its temporary folder behind a link.
         Self(dir.canonicalize().unwrap())
     }
