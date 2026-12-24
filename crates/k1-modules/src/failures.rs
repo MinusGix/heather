@@ -69,6 +69,9 @@ impl Failures {
         self.waiting.extend(other.waiting);
     }
 
+    /// The same without a word about a file that nobody wrote.
+    pub fn without(mut self, label: &str) -> Self { self.waiting.remove(label); self }
+
     pub fn is_empty(&self) -> bool { self.files.is_empty() }
 
     /// Every error, and at the end how many there are.
