@@ -830,16 +830,16 @@ namespace Native {
     // put them together. If that comes back with `after(o)` for each world `o`, whatever is in
     // its memory, then the started program asks for what `after` says and then for its end. And
     // that holds whatever the answers are.
-    theorem main_works(c: Compiled, tables: TablesFirst(c), below, name: Nat, r: Room, ks: List<Lent>, status: Bool, fine: main_ok(c, below, r, main_routine(name, r, ks, status), status) = true, after: World → Vals(back_types(status, ks)), answers: (o: World) → (xs: List<BitVec(bits(r.width))>) → len(xs) = r.count → Answers(c, below, main_routine(name, r, ks, status), main_given(r, ks, xs, o), Inl(after(o))), Stopped: (About → List<Linux::Reply>) → World → Sort, fits: (answers: About → List<Linux::Reply>) → Fits(ks, changing((c.layout.sums(main_routine(name, r, ks, status))).wrote), things_back(status, ks)(after(World::start(answers))), status_back(status, ks)(after(World::start(answers))), World::start(answers), Stopped(answers)), command: Command): (main_program(c, below, r, main_routine(name, r, ks, status), status)).Works(command, Stopped) {
+    theorem main_works(c: Compiled, tables: TablesFirst(c), below, name: Nat, r: Room, ks: List<Lent>, status: Bool, fine: main_ok(c, below, r, main_routine(name, r, ks, status), status) = true, after: World → Vals(back_types(status, ks)), answers: (o: World) → (xs: List<BitVec(bits(r.width))>) → len(xs) = r.count → Answers(c, below, main_routine(name, r, ks, status), main_given(r, ks, xs, o), Inl(after(o))), Stopped: (About → List<Linux::Reply>) → World → Sort, fits: (answers: About → List<Linux::Reply>) → Fits(ks, changing((c.layout.sums(main_routine(name, r, ks, status))).wrote), things_back(status, ks)(after(World::start(About::together, answers))), status_back(status, ks)(after(World::start(About::together, answers))), World::start(About::together, answers), Stopped(answers)), command: Command): (main_program(c, below, r, main_routine(name, r, ks, status), status)).Works(command, About::together, Stopped) {
         λ stack v begins given => {
             let f := main_routine(name, r, ks, status);
-            let o := World::start(given);
+            let o := World::start(About::together, given);
             let fine := main_fine(_, below, r, f, status, fine);
             let b := main_begins(c, tables, below, r, f, status, fine, begins);
             let start := b.snd;
             Proceeds::runs(o, v, λ w => WithRoom(r, v, w, past_lines(bv(main_start(r), 64), lines_of(setup(r)))), setup_runs(_, start.sound, r, start.small, v, _, start.at_, start.first), λ w ready => {
                 let g := start.begins(w, ready);
-                main_walks(g.fst, g.snd, fine.fixed, o, Standing::mk(Refl(), Refl(), Refl()), after(o), λ xs long => answers(o, xs, long, _, _, start.sound, b.fst), Stopped(given), fits(given))
+                main_walks(g.fst, g.snd, fine.fixed, o, Standing::start(given), after(o), λ xs long => answers(o, xs, long, _, _, start.sound, b.fst), Stopped(given), fits(given))
             })
         }
     }
@@ -868,8 +868,8 @@ namespace Native {
 
     // When the routine has come back, each thing was asked what the plan says. Then the program
     // keeps to the plan wherever it stops.
-    theorem fits_plan(ks: List<Lent>, may: Nat → Bool, after: Vals(lent_types(ks)), status: BitVec(8), answers: About → List<Linux::Reply>, asks: (About → List<Linux::Reply>) → About → List<Linux::Request>, last: asks(answers)(About::process) = [ends_with(status)], each: (p: World) → Ended(ks, may, after, World::start(answers), p) → (i: About) → About::same(i, About::process) = false → (p.thing(i)).asked = asks(answers)(i)): Fits(ks, may, after, status, World::start(answers), λ o => World::Within(World::Plan { asks: asks, last: About::process }, answers, World::all_asked(o))) {
-        let o := World::start(answers);
+    theorem fits_plan(ks: List<Lent>, may: Nat → Bool, after: Vals(lent_types(ks)), status: BitVec(8), answers: About → List<Linux::Reply>, asks: (About → List<Linux::Reply>) → About → List<Linux::Request>, last: asks(answers)(About::process) = [ends_with(status)], each: (p: World) → Ended(ks, may, after, World::start(About::together, answers), p) → (i: About) → About::same(i, About::process) = false → (p.thing(i)).asked = asks(answers)(i)): Fits(ks, may, after, status, World::start(About::together, answers), λ o => World::Within(World::Plan { asks: asks, last: About::process, sorts: About::together }, answers, World::all_asked(o))) {
+        let o := World::start(About::together, answers);
         have quiet: (p: World) → Ended(ks, may, after, o, p) → (p.thing(About::process)).asked = Nil := λ p e => map_eq(λ(t: Thing) => t.asked, _, _, e.others(About::process, process_unlent));
         Fits::mk(λ o' p earlier e => {
             let g := earlier(About::process);
@@ -967,19 +967,20 @@ namespace Native {
     fn main_plan(ks: List<Lent>, status: Bool, main: World → Vals(back_types(status, ks))) → World::Plan {
         World::Plan {
             asks: λ answers i => {
-                let r := main(World::start(answers));
+                let r := main(World::start(About::together, answers));
                 match i {
                     process => [ends_with(status_back(status, ks)(r))],
-                    _ => (thing_after(ks)(things_back(status, ks)(r), World::start(answers), i)).asked
+                    _ => (thing_after(ks)(things_back(status, ks)(r), World::start(About::together, answers), i)).asked
                 }
             },
-            last: About::process
+            last: About::process,
+            sorts: About::together
         }
     }
 
-    theorem fits_main(ks: List<Lent>, status: Bool, main: World → Vals(back_types(status, ks)), may: Nat → Bool, ok: keeps_rest(ks, may) = true, answers: About → List<Linux::Reply>): Fits(ks, may, things_back(status, ks)(main(World::start(answers))), status_back(status, ks)(main(World::start(answers))), World::start(answers), λ o => World::Within(main_plan(ks, status, main), answers, World::all_asked(o))) {
+    theorem fits_main(ks: List<Lent>, status: Bool, main: World → Vals(back_types(status, ks)), may: Nat → Bool, ok: keeps_rest(ks, may) = true, answers: About → List<Linux::Reply>): Fits(ks, may, things_back(status, ks)(main(World::start(About::together, answers))), status_back(status, ks)(main(World::start(About::together, answers))), World::start(About::together, answers), λ o => World::Within(main_plan(ks, status, main), answers, World::all_asked(o))) {
         fits_plan(ks, may, _, _, answers, (main_plan(ks, status, main)).asks, Refl(), λ p e i no => {
-            have as_said := map_eq(λ(t: Thing) => t.asked, _, _, same_after(ks, World::start(answers), p, i, things_back(status, ks)(main(World::start(answers))), e.are, rest_kept(e, ok, i)));
+            have as_said := map_eq(λ(t: Thing) => t.asked, _, _, same_after(ks, World::start(About::together, answers), p, i, things_back(status, ks)(main(World::start(About::together, answers))), e.are, rest_kept(e, ok, i)));
             match i generalizing (no, as_said) {
                 process => impossible_tf(no),
                 disk => as_said,

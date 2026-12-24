@@ -1,7 +1,7 @@
 # copy_bytes: is a loop recognised as a copy?
 
-2026-12-24 20:42 UTC, commit 54044eeb5 with changes  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 20:02 UTC, commit fdc6c4a4b  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 Five instructions copy one byte, and gcc sees that the loop is `memcpy`. One `rep movsb` would do the same.
@@ -10,9 +10,9 @@ Cycles for one byte: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 16,384 | 0.68 (0.64–0.68) | 0.02 (0.02–0.02) | 0.02 (0.02–0.02) | 0.02 (0.02–0.02) |
-| 524,288 | 0.69 (0.69–0.72) | 0.07 (0.07–0.07) | 0.07 (0.06–0.07) | 0.07 (0.06–0.07) |
-| 16,777,216 | 1.58 (1.52–1.65) | 0.25 (0.24–0.25) | 0.25 (0.24–0.25) | 0.25 (0.25–0.25) |
+| 16,384 | 0.68 (0.66–0.68) | 0.02 (0.02–0.02) | 0.02 (0.02–0.02) | 0.02 (0.02–0.02) |
+| 524,288 | 0.72 (0.70–0.74) | 0.07 (0.07–0.07) | 0.07 (0.07–0.07) | 0.07 (0.07–0.07) |
+| 16,777,216 | 1.69 (1.34–1.79) | 0.25 (0.24–0.27) | 0.24 (0.24–0.26) | 0.25 (0.24–0.26) |
 | instructions | 5.13 | 0.10 | 0.10 | 0.09 |
 | bytes of code | 177 | 17 | 17 | 12 |
 

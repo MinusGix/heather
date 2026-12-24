@@ -1,20 +1,20 @@
 # quicksort: recursion, and a partition
 
-2026-12-24 20:42 UTC, commit 54044eeb5 with changes  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 20:02 UTC, commit fdc6c4a4b  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are only there for the proof. They always hold, and the optimizer leaves them out. What is left are calls: gcc writes `partition` into `sort`, and turns the last call into a loop.
+One loop for the buffer and the place. Two of its three tests, `lo <= i` and `i <= j`, are always true and only there for the proof. [Without them](../what-if/never_false/quicksort.s) it takes 161 to 166 cycles, so they are half of the distance to gcc. [The rest](../../docs/native/processor-model-design.md#a-second-example-why-quicksort-is-slower-than-gccs) is waiting for wrong guesses, as in gcc's. **This was written for older machine code, with 160.26 instructions.**
 
 Cycles for one word: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 151.25 (144.91–154.12) | 147.70 (142.24–152.29) | 152.29 (151.47–152.57) | 141.71 (136.50–148.40) |
-| 131,072 | 221.83 (218.67–228.54) | 217.92 (206.88–225.23) | 221.08 (219.15–222.56) | 211.92 (205.53–217.71) |
-| 1,048,576 | 261.34 (256.66–269.98) | 257.38 (245.67–267.94) | 260.11 (258.84–261.09) | 256.48 (236.32–266.19) |
-| instructions | 113.23 | 89.41 | 90.86 | 94.60 |
-| bytes of code | 586 | 10 | 134 | 5 |
+| 4,096 | 177.29 (175.74–179.58) | 146.49 (142.01–152.21) | 152.71 (151.72–153.32) | 145.22 (142.25–151.65) |
+| 131,072 | 255.26 (252.61–261.18) | 218.03 (207.27–225.58) | 221.94 (219.20–223.15) | 212.85 (180.90–219.07) |
+| 1,048,576 | 299.75 (290.43–308.40) | 257.85 (245.22–268.07) | 258.85 (254.59–261.01) | 252.95 (244.36–257.51) |
+| instructions | 154.26 | 89.41 | 90.86 | 94.60 |
+| bytes of code | 626 | 10 | 134 | 5 |
 
 ## Heather
 
@@ -120,106 +120,87 @@ void quicksort(uint32_t *xs, size_t n) { sort(xs, 0, n); }
 In front of each instruction is how often it runs for one word. A dot stands for a few times in all, and nothing for never.
 
 ```
-Heather                                     gcc -O2
-          int3                                     ·  mov rdx,rsi
-          int3                                     ·  xor esi,esi
-          int3                                     ·  jmp <sort>
-          int3                                        nop WORD PTR [rax+rax*1+0x0]
-          int3                                 89.39  in sort
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-L1:
-    1.00  lea rax,[rcx-0x1]
-    1.00  mov r8d,DWORD PTR [rdi+rax*4]
+Heather                                      gcc -O2
+L1:                                                 ·  mov rdx,rsi
+    1.00  sub rsp,0x8                               ·  xor esi,esi
+    1.00  lea rax,[rcx-0x1]                         ·  jmp <sort>
+    1.00  mov r8d,DWORD PTR [rdi+rax*4]                nop WORD PTR [rax+rax*1+0x0]
+    1.00  mov QWORD PTR [rsp],r15               89.39  in sort
     1.00  mov r9,rdx
-    1.00  cmp rdx,rax
-    1.00  jae L4
+    1.00  mov r10,rdx
+    1.00  cmp rdx,r9
+    1.00  ja L6
 L2:
-    7.82  mov r10d,DWORD PTR [rdi+rdx*4]
-    7.82  cmp r10d,r8d
+    8.82  cmp r9,r10
+    8.82  ja L5
+    8.82  cmp r10,rax
+    8.82  jae L4
+    7.82  mov r11d,DWORD PTR [rdi+r10*4]
+    7.82  cmp r11d,r8d
     7.82  jae L3
-    4.00  mov r11d,DWORD PTR [rdi+r9*4]
-    4.00  mov DWORD PTR [rdi+rdx*4],r11d
-    4.00  mov DWORD PTR [rdi+r9*4],r10d
+    4.00  mov r15d,DWORD PTR [rdi+r9*4]
+    4.00  mov DWORD PTR [rdi+r10*4],r15d
+    4.00  mov DWORD PTR [rdi+r9*4],r11d
     4.00  add r9,0x1
-    4.00  add rdx,0x1
-    4.00  cmp rdx,rax
-    4.00  jb L2
-    0.26  jmp L4
+    4.00  add r10,0x1
+    4.00  cmp rdx,r9
+    4.00  jbe L2
+          jmp L6
 L3:
-    3.82  add rdx,0x1
-    3.82  cmp rdx,rax
-    3.82  jb L2
+    3.82  add r10,0x1
+    3.82  cmp rdx,r9
+    3.82  jbe L2
+          jmp L6
 L4:
     1.00  mov rdx,r9
+    1.00  mov r15,QWORD PTR [rsp]
     1.00  mov r9,rsi
     1.00  mov rsi,rdi
     1.00  mov rdi,r9
+    1.00  jmp L7
+L5:
+          mov rdx,r9
+          mov r15,QWORD PTR [rsp]
+          mov r9,rsi
+          mov rsi,rdi
+          mov rdi,r9
+          jmp L7
+L6:
+          mov rdx,r9
+          mov r15,QWORD PTR [rsp]
+          mov r9,rsi
+          mov rsi,rdi
+          mov rdi,r9
+L7:
     1.00  cmp rdx,rcx
-    1.00  jae L5
+    1.00  jae L8
     1.00  mov ecx,DWORD PTR [rsi+rdx*4]
     1.00  mov DWORD PTR [rsi+rax*4],ecx
     1.00  mov DWORD PTR [rsi+rdx*4],r8d
     1.00  mov rax,rdx
     1.00  mov rdx,rsi
     1.00  mov rcx,rdi
-    1.00  jmp L6
-L5:
+    1.00  jmp L9
+L8:
           mov rax,rdx
           mov rdx,rsi
           mov rcx,rdi
-L6:
+L9:
+    1.00  add rsp,0x8
     1.00  ret
-L7:
+L10:
        ·  mov eax,0x0
        ·  cmp rdx,rsi
        ·  setbe al
        ·  ret
-L8:
+L11:
     1.00  sub rsp,0x18
     1.00  cmp rdx,r8
-    1.00  ja L12
+    1.00  ja L15
     1.00  cmp r8,rcx
-    1.00  jae L11
+    1.00  jae L14
     1.00  cmp rdx,r8
-    1.00  jae L9
+    1.00  jae L12
     0.44  mov QWORD PTR [rsp],rdx
     0.44  mov QWORD PTR [rsp+0x8],r8
     0.44  mov QWORD PTR [rsp+0x10],rcx
@@ -236,12 +217,12 @@ L8:
     0.44  mov rcx,r8
     0.44  mov r8,rdi
     0.44  mov rdi,rax
-    0.44  call L8
+    0.44  call L11
     0.44  mov r8,QWORD PTR [rsp]
     0.44  mov rcx,QWORD PTR [rsp+0x8]
     0.44  add r8,0x1
     0.44  cmp r8,rcx
-    0.44  jae L13
+    0.44  jae L16
     0.33  mov QWORD PTR [rsp],r8
     0.33  mov QWORD PTR [rsp+0x8],rcx
     0.33  mov rdi,rax
@@ -258,12 +239,12 @@ L8:
     0.33  mov rsi,rdx
     0.33  mov rdx,r8
     0.33  mov r8,rax
-    0.33  call L8
-    0.33  jmp L13
-L9:
+    0.33  call L11
+    0.33  jmp L16
+L12:
     0.56  add r8,0x1
     0.56  cmp r8,rcx
-    0.56  jae L10
+    0.56  jae L13
     0.23  mov QWORD PTR [rsp],r8
     0.23  mov QWORD PTR [rsp+0x8],rcx
     0.23  mov rdx,r8
@@ -278,30 +259,30 @@ L9:
     0.23  mov rsi,rdx
     0.23  mov rdx,r8
     0.23  mov r8,rax
-    0.23  call L8
-    0.23  jmp L13
-L10:
+    0.23  call L11
+    0.23  jmp L16
+L13:
     0.33  mov rax,rdi
     0.33  mov rdx,rsi
-    0.33  jmp L13
-L11:
-          mov rax,rdi
-          mov rdx,rsi
-          jmp L13
-L12:
-          mov rax,rdi
-          mov rdx,rsi
-L13:
-    1.00  add rsp,0x18
-    1.00  ret
+    0.33  jmp L16
 L14:
-       ·  sub rsp,0x8
-       ·  cmp rdx,0x0
-       ·  jne L15
           mov rax,rdi
           mov rdx,rsi
           jmp L16
 L15:
+          mov rax,rdi
+          mov rdx,rsi
+L16:
+    1.00  add rsp,0x18
+    1.00  ret
+L17:
+       ·  sub rsp,0x8
+       ·  cmp rdx,0x0
+       ·  jne L18
+          mov rax,rdi
+          mov rdx,rsi
+          jmp L19
+L18:
        ·  mov eax,0x0
        ·  mov QWORD PTR [rsp],rdx
        ·  mov rdx,rax
@@ -316,16 +297,17 @@ L15:
        ·  mov rcx,rdx
        ·  mov rdx,rdi
        ·  mov rdi,rax
-       ·  call L8
-L16:
+       ·  call L11
+L19:
        ·  add rsp,0x8
        ·  ret
 a call starts here:
-       ·  call L7
+       ·  call L10
        ·  cmp eax,0x0
-       ·  jne L14
+       ·  jne L17
           ud2
-          nop WORD PTR [rax+rax*1+0x0]
+          cs nop WORD PTR [rax+rax*1+0x0]
+          nop DWORD PTR [rax+0x0]
 ```
 
-`instructions` in bench/programs.toml is 113.23 for this machine code.
+`instructions` in bench/programs.toml is 154.26 for this machine code.

@@ -1,0 +1,185 @@
+// The five operations on blocks, in the step.
+import std::core;
+import std::core::bool::{ impossible_tf };
+import std::num::nat;
+import std::word;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::outside;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory;
+import native::owning::memory_says;
+import self::one_block;
+import self::raw_runs;
+import self::ends;
+import self::in_step;
+import self::five_in_step;
+import self::giving_back;
+import self::labels;
+import self::handing_on;
+import self::leaving;
+import self::coming;
+import self::arriving;
+import self::asks_right;
+import self::control_says;
+import self::five_ends;
+import self::control_right;
+import self::loops_right;
+import self::ops_right;
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            // # Their arguments
+            // A block has two numbers in the new code.
+            struct Found_block(now: Now, t: Table<Value>, was: Contents(), given: List<Nat>, who: Names(), bs: Contents(), v: Nat, ns: List<Nat>, slots: List<Option<u64>>) {
+                start: Nat,
+                size: Nat,
+                is_: ns == [start, size],
+                placed: now.places(v) == Where::block(start, size),
+                here: Block_here(now, t, was, given, who, bs, v, start, size, slots)
+            }
+
+            theorem find_block({ now: Now }, { t: Table<Value> }, { was: Contents() }, { given: List<Nat> }, { who: Names() }, { bs: Contents() }, { v: Nat }, slots: List<Option<u64>>, w: Where): now.places(v) == w → Stands_at(now, t, was, given, who, bs, v, Value::mk(block_ty(Width::w64), slots), w) → (ns: List<Nat>) → find_at(now, v, w) == Found::ok(ns) → Found_block(now, t, was, given, who, bs, v, ns, slots) {
+                match w {
+                    here(_) => |_, s, _, _| impossible_tf(s.fst),
+                    block(start, size) => |placed, s, ns| match e: readable(now, v) {
+                        false => |no| found_no(no, _),
+                        true => |is| Found_block::mk(start, size, (found_ok(_, _, is)).symm, placed, carry(|slots: List<Option<u64>>| Block_here(now, t, was, given, who, bs, v, start, size, slots), _, _, (slots_inj(_, _, s.proof.fst)).symm, s.proof.snd(e)))
+                    }
+                }
+            }
+
+            // The first is a block, and the others are none.
+            struct Found_first(now: Now, t: Table<Value>, was: Contents(), given: List<Nat>, who: Names(), bs: Contents(), v: Nat, xs, ns: List<Nat>, slots: List<Option<u64>>) {
+                rest: List<Nat>,
+                more: find_all(now, xs) == Found::ok(rest),
+                start: Nat,
+                size: Nat,
+                is_: ns == Cons(start, Cons(size, rest)),
+                placed: now.places(v) == Where::block(start, size),
+                here: Block_here(now, t, was, given, who, bs, v, start, size, slots)
+            }
+
+            theorem find_first<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), v: Nat, slots: List<Option<u64>>, is: Table::get(vals, v) == Some(Value::mk(block_ty(Width::w64), slots)), xs, ns: List<Nat>, ok_: find_all(now, Cons(v, xs)) == Found::ok(ns)): Found_first(now, t, was, given, s.who, s.bs, v, xs, ns, slots) {
+                let f = both_ok(find_one(now, v), find_all(now, xs), ns, ok_);
+                let b = find_block(slots, now.places(v))(Refl(), s.values(v, _, is), f.witness, f.proof.proof.fst.fst);
+                Found_first::mk(f.proof.witness, f.proof.proof.fst.snd, b.start, b.size, f.proof.proof.snd.symm.trans(mapped(|a: List<Nat>| append(a, f.proof.witness), b.is_)), b.placed, b.here)
+            }
+
+            // One that is no block.
+            struct Found_next(now: Now, t: Table<Value>, x: Value, xs, ns: List<Nat>) {
+                n: Nat,
+                rest: List<Nat>,
+                more: find_all(now, xs) == Found::ok(rest),
+                is_: ns == Cons(n, rest),
+                there: Table::get(t, n) == Some(x)
+            }
+
+            theorem find_next<X>({ C: Heap_code }, { H: Heap_is::<X>(C) }, { was: Contents() }, { given: List<Nat> }, { now: Now }, { vals, t: Table<Value> }, { m: X }, s: In_step(C, H, was, given, now, vals, t, m), v: Nat, x: Value, is: Table::get(vals, v) == Some(x), plain: is_block(x.ty) == false, xs, ns: List<Nat>, ok_: find_all(now, Cons(v, xs)) == Found::ok(ns)): Found_next(now, t, x, xs, ns) {
+                let f = both_ok(find_one(now, v), find_all(now, xs), ns, ok_);
+                let p = find_plain(plain, now.places(v))(s.values(v, x, is), f.witness, f.proof.proof.fst.fst);
+                Found_next::mk(p.witness, f.proof.witness, f.proof.proof.fst.snd, f.proof.proof.snd.symm.trans(mapped(|a: List<Nat>| append(a, f.proof.witness), p.proof.fst)), p.proof.snd)
+            }
+
+            // # Reading
+            theorem was_written(o: Option<u64>): Option::IsSome(o) → o == Some(or_zero(o)) {
+                match o {
+                    None => |no| false_elim(no),
+                    Some(_) => |_| Refl()
+                }
+            }
+
+            theorem read_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), xs: Native::Places(ts, [block_ty(Width::w64), index()]), rest: Code(outs, Table::push(ts, w64_)), b: Right_for(A, outs, Table::push(ts, w64_), rest)): Right_for(A, outs, ts, Code::set(outs, ts, Native::Op::owning(Op::read_block(Width::w64)), xs, rest)) {
+                |ls, long, now, d, is, e, t, m, s, fits, gets| {
+                    let o = Native::Op::owning(Op::read_block(Width::w64));
+                    let now1 = at_value(ts.size, now);
+                    let s1 = at_step(s, ts.size);
+                    let slots = Native::look(e, xs.fst);
+                    let i = Native::look(e, xs.snd.fst);
+                    let fine = is_fine(A.does_, A.asks, outs, ts, o, xs, rest, e, |_, no| no, gets);
+                    let x = or_zero(place_at(slots, BitVec::toNat(i)));
+                    let f = with_found_ok(_, _, d, is);
+                    let c = on_code_ok(_, _, d, f.went);
+                    let first = find_first(s1, xs.fst.n, slots, look_held(e, xs.fst), _, f.ns, f.found);
+                    let second = find_next(s1, xs.snd.fst.n, _, look_held(e, xs.snd.fst), Refl(), Nil, first.rest, first.more);
+                    have ns: f.ns == Cons(first.start, Cons(first.size, Cons(second.n, second.rest))) = first.is_.trans(mapped(|r: List<Nat>| Cons(first.start, Cons(first.size, r)), second.is_));
+                    let on = place(C, A.plans, A.mine, outs, Table::push(ts, native::op::Native::gives(o)), rest)(ls);
+                    let next = |n: Nat| now_with(now1, now1.size + 1, now1.heap, now1.ours, put_at(now1.places, n, Where::here(now1.size)));
+                    let u = Table::push(t, word_value(x));
+                    let s2 = plain_new(s1, word_value(x), Refl(), |_| Refl(), u, grows_one(t, word_value(x)), now1.size + 1, mapped(|n: Nat| n + 1, s1.size), now1.size, (mapped(Table::get(u), s1.size)).symm.trans(Table::get_newest(t, word_value(x))));
+                    let went = carry(|n: Nat| on(next(n)) == Out::ok(c.inner), _, _, (env_size(e)).symm, c.went);
+                    let run = after_op(A, outs, ts, o, xs, rest, b, ls, long, now1, e, t, m, s1, fits, gets, fine, |_, no| false_elim(no), next(e.vals.size), c.inner, went, u, m, grows_one(t, word_value(x)), s2, stayed_same(now1, next(e.vals.size), s1.who, s1.bs, e.vals.size, |_, _, is| is));
+                    let code = (mapped(|ns: List<Nat>| call_then(word_routine(C), heap_and(C, now1, [Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(2)]), [w64_], c.inner), ns)).symm.trans(c.is_);
+                    let q = Code::set(outs, ts, o, xs, rest);
+                    carry(|d: Raw| Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e))), _, _, code, ends_as(read_ends(C, D, A.K, s1, first.start, second.n, first.here.at_, first.here.n, i, slots, first.here.begins, second.there, first.here.lies, x, was_written(_)(fine), run), loop_from_value(ts.size, fits)))
+                }
+            }
+
+            // # Its size
+            theorem size_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), xs: Native::Places(ts, [block_ty(Width::w64)]), rest: Code(outs, Table::push(ts, w64_)), b: Right_for(A, outs, Table::push(ts, w64_), rest)): Right_for(A, outs, ts, Code::set(outs, ts, Native::Op::owning(Op::size_of_block(Width::w64)), xs, rest)) {
+                |ls, long, now, d, is, e, t, m, s, fits, gets| {
+                    let o = Native::Op::owning(Op::size_of_block(Width::w64));
+                    let now1 = at_value(ts.size, now);
+                    let s1 = at_step(s, ts.size);
+                    let slots = Native::look(e, xs.fst);
+                    let x: u64 = BitVec::ofNat(len(slots));
+                    let f = with_found_ok(_, _, d, is);
+                    let first = find_first(s1, xs.fst.n, slots, look_held(e, xs.fst), _, f.ns, f.found);
+                    let on = place(C, A.plans, A.mine, outs, Table::push(ts, native::op::Native::gives(o)), rest)(ls);
+                    let next = |n, at_: Nat| now_with(now1, now1.size, now1.heap, now1.ours, put_at(now1.places, n, Where::here(at_)));
+                    let there = first.here.places.trans(mapped(|n: u64| Some(word_value(n)), (size_one(first.here.lies)).symm));
+                    let s2 = plain_new(s1, word_value(x), Refl(), |_| Refl(), t, |_, _, is| is, now1.size, s1.size, first.size, there);
+                    let went1 = carry(|ns: List<Nat>| on(next(ts.size, Places::at_or(ns, 0)(1))) == Out::ok(d), _, _, first.is_, f.went);
+                    let went = carry(|n: Nat| on(next(n, first.size)) == Out::ok(d), _, _, (env_size(e)).symm, went1);
+                    let run = after_op(A, outs, ts, o, xs, rest, b, ls, long, now1, e, t, m, s1, fits, gets, (), |_, no| false_elim(no), next(e.vals.size, first.size), d, went, t, m, |_, _, is| is, s2, stayed_same(now1, next(e.vals.size, first.size), s1.who, s1.bs, e.vals.size, |_, _, is| is));
+                    ends_as(run, loop_from_value(ts.size, fits))
+                }
+            }
+
+            // # Writing
+            theorem write_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), xs: Native::Places(ts, [block_ty(Width::w64), index(), w64_]), rest: Code(outs, Table::push(ts, block_ty(Width::w64))), b: Right_for(A, outs, Table::push(ts, block_ty(Width::w64)), rest)): Right_for(A, outs, ts, Code::set(outs, ts, Native::Op::owning(Op::write_block(Width::w64)), xs, rest)) {
+                |ls, long, now, d, is, e, t, m, s, fits, gets| {
+                    let o = Native::Op::owning(Op::write_block(Width::w64));
+                    let now1 = at_value(ts.size, now);
+                    let s1 = at_step(s, ts.size);
+                    let v = xs.fst.n;
+                    let slots = Native::look(e, xs.fst);
+                    let i = Native::look(e, xs.snd.fst);
+                    let x = Native::look(e, xs.snd.snd.fst);
+                    let fine = is_fine(A.does_, A.asks, outs, ts, o, xs, rest, e, |_, no| no, gets);
+                    let f = with_found_ok(_, _, d, is);
+                    let h = hand_on_ok([v])(_, _, d, f.went);
+                    let on1 = h.on;
+                    let c = on_code_ok(_, _, d, h.went);
+                    let first = find_first(s1, v, slots, look_held(e, xs.fst), _, f.ns, f.found);
+                    let second = find_next(s1, xs.snd.fst.n, _, look_held(e, xs.snd.fst), Refl(), _, first.rest, first.more);
+                    let third = find_next(s1, xs.snd.snd.fst.n, _, look_held(e, xs.snd.snd.fst), Refl(), Nil, second.rest, second.more);
+                    have ns: f.ns == Cons(first.start, Cons(first.size, Cons(second.n, Cons(third.n, third.rest)))) = first.is_.trans(mapped(|r: List<Nat>| Cons(first.start, Cons(first.size, r)), second.is_.trans(mapped(|r: List<Nat>| Cons(second.n, r), third.is_))));
+                    let gone = on1.gone(v, one_here(v));
+                    let on = place(C, A.plans, A.mine, outs, Table::push(ts, native::op::Native::gives(o)), rest)(ls);
+                    let next = |n: Nat, ns: List<Nat>| now_with(h.after, h.after.size + len(C.moving), Outline::from_on(h.after.size, len(C.moving)), Cons(n, h.after.ours), put_at(h.after.places, n, Where::block(Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(1))));
+                    let went1 = carry(|ns: List<Nat>| on(next(ts.size, ns)) == Out::ok(c.inner), _, _, ns, c.went);
+                    let went = carry(|n: Nat| on(next(n, [first.start, first.size])) == Out::ok(c.inner), _, _, (env_size(e)).symm, went1);
+                    let own = ours_is(s1, v, slots, look_held(e, xs.fst), gone.snd, first.start, first.size, first.placed);
+                    have others: (u: Nat) → (u == v → Empty) → Same_for(now1, h.after, u) = |u, other| {
+                        let no = one_else(v, u, other);
+                        Same_for::mk(mapped(|p: Nat → Where| p(u), on1.places), |free| (on1.spent(u, no)).symm.trans(free), on1.others(u, no), mapped(|xs: List<Nat>| Places::has(xs, u), on1.lent))
+                    };
+                    let run = write_ends(C, D, A.K, s1, h.after, v, others, on1.things, on1.lent, |u, mine| ours_before(on1, u, mine), on1.size, on1.heap, |y, has_| lost_ours(s1, v, first.start, first.size, first.placed, gone.snd, h.after, (mapped(|p: Nat → Where| p(v), on1.places)).trans(first.placed), gone.fst, mapped(|xs: List<Nat>| Places::has(xs, v), on1.lent), y, has_),
+                        first.start, first.size, second.n, third.n, slots, own, i, x, second.there, third.there, fine, |u, m2, g, s2, stayed| after_op(A, outs, ts, o, xs, rest, b, ls, long, now1, e, t, m, s1, fits, gets, fine, |_, no| false_elim(no), next(e.vals.size, [first.start, first.size]), c.inner, went, u, m2, g, s2, stayed));
+                    let code_of = |heap, ns: List<Nat>| call_then(set_word_routine(C), append(Outline::from_on(0, len(C.steady)), append(heap, [Places::at_or(ns, 0)(0), Places::at_or(ns, 0)(2), Places::at_or(ns, 0)(3)])), C.moving, c.inner);
+                    let code = (mapped(|heap: List<Nat>| code_of(heap, [first.start, first.size, second.n, third.n]), on1.heap)).symm.trans((mapped(|ns: List<Nat>| code_of(h.after.heap, ns), ns)).symm.trans(c.is_));
+                    let q = Code::set(outs, ts, o, xs, rest);
+                    carry(|d: Raw| Ends(D, d, t, Good_end(A, now, t, s.who, s.bs, ls, outs, Native::Goes(A.does_, outs, ts, q)(e), Asks(A.does_, A.asks, outs, ts, q)(e))), _, _, code, ends_as(run, loop_from_value(ts.size, fits)))
+                }
+            }
+        }
+    }
+}

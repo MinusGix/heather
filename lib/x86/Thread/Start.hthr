@@ -134,18 +134,18 @@ namespace Process {
 // # From the start on
 // Whatever Linux answers, the machine code goes from its first instruction to calls that fit to what `Stopped`
 // says, for every place of the stack and everything that a register can hold.
-fn Executable::Works(program: Executable, command: Command, Stopped: (About → List<Linux::Reply>) → World → Sort) → Sort(1) {
-    (stack: Stack) → (v: View) → Linux::Begins(program, command, stack, v) → (answers: About → List<Linux::Reply>) → Proceeds(program.rights(stack), λ _ _ => Empty, Stopped(answers), World::start(answers), v)
+fn Executable::Works(program: Executable, command: Command, sorts: Option<Nat> → About, Stopped: (About → List<Linux::Reply>) → World → Sort) → Sort(1) {
+    (stack: Stack) → (v: View) → Linux::Begins(program, command, stack, v) → (answers: About → List<Linux::Reply>) → Proceeds(program.rights(stack), λ _ _ => Empty, Stopped(answers), World::start(sorts, answers), v)
 }
 
 // **Linux started the program. Then its next call, after any number of calls, is as `Stopped` says, and it gets
 // there.**
-theorem Process::follows({ n: Nat }, { cfg: Config(n) }, { program: Executable }, { command: Command }, p: Process(n, cfg, program, command), uses: List::contains(program.features, Feature::syscall) = true, { Stopped: (About → List<Linux::Reply>) → World → Sort }, works: program.Works(command, Stopped), { calls: History }, { u: Nat }, did: p.Did(calls, u)): p.Next(World::Follows(Stopped), calls, u) {
-    calls_of_a_program(cfg, program.rights(p.stack), p.run, p.calm, p.time, p.linux, uses, Stopped, p.view, p.stands, works(p.stack, p.view, p.begins), calls, p.numbers(calls, u, did), u, did)
+theorem Process::follows({ n: Nat }, { cfg: Config(n) }, { program: Executable }, { command: Command }, p: Process(n, cfg, program, command), uses: List::contains(program.features, Feature::syscall) = true, { sorts: Option<Nat> → About }, { Stopped: (About → List<Linux::Reply>) → World → Sort }, works: program.Works(command, sorts, Stopped), { calls: History }, { u: Nat }, did: p.Did(calls, u)): p.Next(World::Follows(sorts, Stopped), calls, u) {
+    calls_of_a_program(cfg, program.rights(p.stack), p.run, p.calm, p.time, p.linux, uses, sorts, Stopped, p.view, p.stands, works(p.stack, p.view, p.begins), calls, p.numbers(calls, u, did), u, did)
 }
 
 // The same for a program that is described by what it asks each thing for.
-theorem Process::follows_plan({ n: Nat }, { cfg: Config(n) }, { program: Executable }, { command: Command }, p: Process(n, cfg, program, command), uses: List::contains(program.features, Feature::syscall) = true, plan: World::Plan, works: program.Works(command, λ answers o => World::Within(plan, answers, World::all_asked(o))), { calls: History }, { u: Nat }, did: p.Did(calls, u)): p.Next(World::Planned(plan), calls, u) {
+theorem Process::follows_plan({ n: Nat }, { cfg: Config(n) }, { program: Executable }, { command: Command }, p: Process(n, cfg, program, command), uses: List::contains(program.features, Feature::syscall) = true, plan: World::Plan, works: program.Works(command, plan.sorts, λ answers o => World::Within(plan, answers, World::all_asked(o))), { calls: History }, { u: Nat }, did: p.Did(calls, u)): p.Next(World::Planned(plan), calls, u) {
     AsksNext::allow(World::planned(plan, calls, p.numbers(calls, u, did)), p.follows(uses, works, did))
 }
 

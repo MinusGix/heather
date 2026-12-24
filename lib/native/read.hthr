@@ -198,6 +198,24 @@ namespace Native {
     // A buffer that Linux filled is as long as before.
     theorem small_received(v: Vals(LinuxCall::params(LinuxCall::receive))): small_all(LinuxCall::params(LinuxCall::receive))(v) → small_left(LinuxCall::ways(LinuxCall::receive))(LinuxCall::does(LinuxCall::receive)(v)) { |h| ((), ((), (along(|n: Nat| n < pow(2, 64), Linux::in_buffer_length(_, len(v.snd.fst)), h.snd.fst), ()))) }
 
+    // Asked or not, the buffer is as long as before.
+    theorem small_fetched(v: Vals(LinuxCall::params(LinuxCall::fetch))): small_all(LinuxCall::params(LinuxCall::fetch))(v) → small_left(LinuxCall::ways(LinuxCall::fetch))(LinuxCall::does(LinuxCall::fetch)(v)) {
+        |h| match LinuxCall::allowed(LinuxCall::fetch)(v) {
+            true => ((), ((), (along(|n: Nat| n < pow(2, 64), Linux::in_buffer_length(_, len(v.snd.snd.fst)), h.snd.snd.fst), ()))),
+            false => ((), ((), (h.snd.snd.fst, ())))
+        }
+    }
+
+    theorem small_word(k: LinuxCall, asked: Bool, a, b: Left([[Ty::word(Width::w64), Ty::thing(Lent::disk)]]), x: small_left([[Ty::word(Width::w64), Ty::thing(Lent::disk)]])(a), y: small_left([[Ty::word(Width::w64), Ty::thing(Lent::disk)]])(b)): small_left([[Ty::word(Width::w64), Ty::thing(Lent::disk)]])(match asked {
+        true => a,
+        false => b
+    }) {
+        match asked {
+            true => x,
+            false => y
+        }
+    }
+
     // The answer of a system call is a word, and a copy is as long as before.
     theorem small_gives(f: Routine, v: Vals(f.params), x: Left(f.ways), d: Option<Vals(f.params) → Left(f.ways)>, h: small_all(f.params)(v)): given(f) == d → Gives(f, d, v, x) → small_left(f.ways)(x) {
         match d {
@@ -205,7 +223,10 @@ namespace Native {
             Some(d) => |is, p| along(small_left(f.ways), p, given_each(|f, d| (v: Vals(f.params)) → small_all(f.params)(v) → small_left(f.ways)(d(v)), |c| match c {
                 Given::asks(k) => match k {
                     LinuxCall::write(_) => |_, _| ((), ((), ())),
-                    LinuxCall::receive => |v| small_received(v)
+                    LinuxCall::receive => |v| small_received(v),
+                    LinuxCall::open => |v, _| small_word(LinuxCall::open, LinuxCall::allowed(LinuxCall::open)(v), _, _, ((), ((), ())), ((), ((), ()))),
+                    LinuxCall::fetch => |v| small_fetched(v),
+                    LinuxCall::close => |v, _| small_word(LinuxCall::close, LinuxCall::allowed(LinuxCall::close)(v), _, _, ((), ((), ())), ((), ((), ())))
                 },
                 Given::copy => |v, h| (along(|n: Nat| n < pow(2, 64), copied_length(v.fst, v.snd.fst).symm, h.fst), ())
             }, f, d, is, v, h))

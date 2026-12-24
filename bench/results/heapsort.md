@@ -1,7 +1,7 @@
 # heapsort: places that double in each round, so no test may wrap
 
-2026-12-24 20:42 UTC, commit 54044eeb5 with changes  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 20:02 UTC, commit fdc6c4a4b  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The test `2 * i + 1 < m` is made in three parts, 10 instructions, so that nothing in it can wrap: `2 * i` fits, 2 <= m, and `2 * i <= m - 2`. It costs little: gcc needs two thirds of the instructions and is only a few percent faster. **This was written for older machine code, with 220.01 instructions.**
@@ -10,11 +10,11 @@ Cycles for one word: the middle of four places for the code, and from the best t
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 214.80 (209.67–227.58) | 214.67 (202.97–224.34) | 209.45 (204.52–214.93) | 199.72 (197.62–211.44) |
-| 131,072 | 353.29 (325.77–408.48) | 328.60 (313.31–331.34) | 324.74 (313.55–327.87) | 301.04 (293.23–335.96) |
-| 1,048,576 | 449.05 (444.77–472.51) | 434.79 (416.71–449.71) | 431.19 (414.55–435.47) | 399.96 (390.06–416.56) |
+| 4,096 | 221.83 (220.24–227.59) | 220.20 (211.91–224.48) | 213.91 (207.57–219.35) | 199.06 (195.56–203.14) |
+| 131,072 | 332.94 (326.82–339.81) | 329.69 (316.15–333.15) | 324.45 (310.85–327.80) | 295.89 (288.96–304.88) |
+| 1,048,576 | 460.14 (448.29–465.76) | 448.21 (434.70–455.14) | 438.18 (397.35–447.52) | 409.77 (393.05–414.88) |
 | instructions | 198.85 | 156.21 | 145.77 | 133.68 |
-| bytes of code | 413 | 73 | 283 | 289 |
+| bytes of code | 392 | 73 | 283 | 289 |
 
 ## Heather
 
@@ -188,27 +188,6 @@ L10:
        ·  cmp rdx,rsi
        ·  setbe al
        ·  ret
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
-          int3
 L11:
        ·  sub rsp,0x20
        ·  mov rax,rdx
@@ -260,7 +239,7 @@ a call starts here:
        ·  cmp eax,0x0
        ·  jne L11
           ud2
-          nop DWORD PTR [rax]
+          nop DWORD PTR [rax+rax*1+0x0]
 ```
 
 `instructions` in bench/programs.toml is 198.85 for this machine code.

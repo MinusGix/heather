@@ -272,5 +272,5 @@ instructions = 11.01
 asks = "Branches that depend on each byte, with small loops behind them"
 item = "byte"
 forms = ["json_scan"]
-why = """One comparison and then four, without a jump, for each byte of a number or word, to find where it ends. The compiler [asks the first one by itself](../../docs/native/compiler-design.md#one-word-against-many-numbers). Without it the program took 6.5 cycles. gcc has a jump for each of the four."""
+why = """One comparison and then four, without a jump, for each byte of a number or word, to find where it ends. The compiler [asks the first one by itself](../../docs/native/compiler-design.md#one-word-against-many-numbers). Without it the program took 6.5 cycles."""
 instructions = 21.03

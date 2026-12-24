@@ -321,7 +321,7 @@ theorem list_count_full_add_empty_le(c: List<CtrlWord>): list_count_full(c) + li
 }
 
 theorem list_count_word_put(f: CtrlWord → Nat, c: List<CtrlWord>, g: Nat, v: CtrlWord, h: g < len(c)): replace(c, g, v).sum(f) + f(CtrlWord::at(c, g)) = c.sum(f) + f(v) {
-    have there: CtrlWord::at(c, g) = list_at(c, g, h) := cong_fn(lookup_option_payload(CtrlWord::empty()), at_nth(c, g, h));
+    have there: CtrlWord::at(c, g) = at(c, g, h) := cong_fn(lookup_option_payload(CtrlWord::empty()), at_nth(c, g, h));
     rw(there);
     List::sum_update(c, f, g, λ _ => v, at_nth(c, g, h))
 }
