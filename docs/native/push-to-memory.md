@@ -85,7 +85,7 @@ The last row doesn't change with a room that one can see. `once` makes one vecto
 1. **The contract is the class [`Remembers`](../../lib/std/memory/memory.hthr),** and not [`Heap` and `Limit`](../../lib/std/memory/heap/contract.hthr), which the example still uses. Those have two promises that only a fixed room can keep. After a no they say nothing about the heap, but a heap that asks Linux *has* asked, so it is another heap with the same blocks. And they say that what is left depends only on what the blocks hold. With Linux it depends on what Linux says next. A fixed room, an arena and the heap that asks Linux all keep `Remembers`.
 2. **"It ran out" has to say at which request, and why.** Otherwise a heap that always says no would keep it. `Short(s, log)` is the reason. For the heap that asks Linux it says: no piece had room for these `n` words, and Linux said no to what would have been enough.
 3. **The heap is no buffer in the compiler's language.** What a routine may touch as a buffer is fixed when it is called, and this gets longer while it runs. It is one row of words from a fixed address, and a program is lent it, as it is lent its output. It takes no register. So `read` and `write` become calls, and not loads and stores in a buffer.
-4. **A part of it *is* a buffer,** for the routine that gets it. Every routine that works on a buffer gets a second entrance for that, two instructions long. So a loop over the items is a routine of its own, and runs as fast as on any buffer. (This is being built.)
+4. **A part of it *is* a buffer,** for the routine that gets it. Every routine that works on a buffer gets a second entrance for that, two instructions long. So a loop over the items is a routine of its own, and runs as fast as on any buffer. This is [built](compiler-design.md#more-memory-while-the-program-runs), and `print_primes_on` runs with it.
 
 What the step needs from a heap is then the same for all three: the types of its value, and routines for `take`, `give`, `read` and `write` with their theorems. More than one vector is no problem for any of them: [`Now::push`, `Now::give_back` and `Pushed::other`](../../lib/std/memory/vec/among.hthr) say that every other block is as it was.
 
@@ -190,7 +190,7 @@ That was my first proposal: a type for lists that grow, with `push` as an operat
 | | |
 | --- | --- |
 | **Reader** | a form for `Slots<u64, n>`, and for `len` of it as the size. Then the rule of step 2: in a program on `Vec`, a value that means `r` is kept as `r`, and each operation is replaced by the one that fits |
-| **Memory** | `RawVec` with `push`, `get` and `grow` as a loop, the theorems `push_fits` and `get_items` for it, and the heap that asks Linux, with its contract. Done: the contract, the heap in the source, and its theorems for many vectors at a time |
+| **Memory** | `RawVec` with `push`, `get` and `grow` as a loop, the theorems `push_fits` and `get_items` for it, and the heap that asks Linux, with its contract. Done: the contract, the heap in the source and as machine code, and its theorems for many vectors at a time |
 | **Ownership** (this session) | the type and the operations of the block, step 3 with its theorem, what is refused |
 | **Optimizer** | nothing for the first program. For lanes over `part`: that a buffer made before a loop stays outside of it |
 

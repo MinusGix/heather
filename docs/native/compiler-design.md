@@ -1669,13 +1669,13 @@ This was a reason to refuse a program until 24 December 2026.
 
 #### System calls
 
-*Built for writing and reading (2026-12-24).* A program that writes to a file makes a system call. The first idea was an operation for it, with a case in every stage. It takes less: **a system call is a routine.**
+*Built for writing, reading, and more memory (2026-12-24).* A program that writes to a file makes a system call. The first idea was an operation for it, with a case in every stage. It takes less: **a system call is a routine.**
 
 ```heather
 fn send_all(out: Out, t: List<u8>) → Out   // calls the routine `write`, in a loop
 ```
 
-`write` is a routine like `mix`, but its code isn't compiled. It is written by hand. One proof does for every call of this shape, two numbers, `syscall` and `ret` (`call_serves` in `machine/given_right`):
+`write` is a routine like `mix`, but its code isn't compiled. It is written by hand. One proof does for every call of this shape, some numbers, `syscall` and `ret` (`call_serves` in `machine/given_right`):
 
 ```
 write:  mov  edi, 1        the output. The errors are 2
@@ -1711,7 +1711,7 @@ For example, take `out.send_all(b"Hello!\n")` with the answers `[3]`. The meanin
 there. Its two calls are the first two of the meaning, which is all that can be said of a run that isn't over.
 
 **How the pieces meet.** [`given`](../../lib/native/given.hthr) is the list of these routines: a name, the types, and what the routine returns. A program calls one without having its code. So the meaning of a call has two cases: what the routine's code does if the program
-has it (`Some(c)`), and otherwise what `given` says. No program gives them another meaning, since the list is fixed. The names are 1 and 2, and the other routines have digests as names, which are far larger.
+has it (`Some(c)`), and otherwise what `given` says. No program gives them another meaning, since the list is fixed. The names are 1 to 5, and the other routines have digests as names, which are far larger.
 
 `compile` puts the code of the ones that the program calls behind its own routines, and says in the layout that the program asks (`Layout.asks`). A caller of such a program has to allow it. The theorem about all calls, `serves_to`, goes by how deep they are. At the bottom it needs one thing of each routine
 that is called, `CanCall`, and that comes from the compiled code or from `given_right`.
@@ -1724,6 +1724,34 @@ theorem sends_right(out: Thing, text: List<BitVec(8)>):   // examples/asks: `tex
 This goes from `Thing::ask` to the bytes. The two answers and the output after the second call are in `both_sent`.
 
 *Refused:* a function for C that makes a system call. C would get a number that doesn't depend on the arguments alone, and the statement about such functions has no place for that. An object file tests it for each routine (`calls_quiet`).
+
+#### More memory while the program runs
+
+*Built on 2026-12-24.* What a routine may touch as a buffer is fixed when it is called. The memory that Linux gives a program gets longer while it runs. So it is no buffer. A program is lent it, like its output: `Lent::memory`, with the value
+[`Space`](../../lib/std/memory/space.hthr), which is the words that are there and what Linux still answers. It takes no register, since it always starts at the same address, 2^36.
+
+| | What it is | Where |
+| --- | --- | --- |
+| **Asking** | a third system call, `LinuxCall::more`. A program may only ask for whole words right behind those that it has. For any other request the call has no meaning, so no program with a theorem can make it | [`given`](../../lib/native/given.hthr), and the proof in `machine/given_right` and `machine/grown` |
+| **Using** | a routine that works on a buffer of words gets a **second entrance**, for a part of this memory | [`entrance`](../../lib/native/entrance.hthr), and the proof in `machine/entrance` |
+
+A caller says where the part begins and how many words it has, both as numbers. Two instructions make an address from the first, and jump:
+
+```
+take:                          works on a buffer: rdi has its address, rsi its length
+        …
+take, second entrance:         rdi has the number of the first word
+        movabs r11, 0x1000000000
+        lea    rdi, [r11+8*rdi]
+        jmp    take
+```
+
+It is the same code behind it, so a loop over such a part is as fast as over any buffer. The routine doesn't know where its buffer lies. All that it proved about buffers holds, since for as long as it runs the part *is* one: the thread has the right to this range, and to nothing else that it didn't have before
+(`Walk::on_part`). The routine takes the buffer first and then only words, and it may give the buffer back at the end of its results. An entrance is made for each routine that is called this way. It is 19 bytes long, and needs no stack.
+
+**In the proofs,** the rights of a thread can grow (`Rights::having` in `lib/x86/Thread/More`): `World.given` has the ranges that Linux said yes to. Whatever holds with fewer rights holds with more, so nothing that was proved about code without memory changed.
+
+*What is missing:* `heather build` makes a program in pieces, and there an entrance is [refused for now](../../issues/entrances-in-a-program-in-pieces.md). And a call of an entrance is written by hand, ten lines each ([`growing`](../../lib/native/growing.hthr)). [The reader could write them](../../issues/reader-calls-a-part-of-the-memory.md).
 
 #### Copying
 

@@ -1,6 +1,6 @@
 # Where a program's memory comes from
 
-Status, 2026-12-24: in the source everything on this page is there and proved. Compiled, the fixed room runs, and the memory that asks Linux doesn't yet ([what runs today](#what-runs-today)).
+Status, 2026-12-24: everything on this page is there and proved, and the first two memories run as machine code ([what runs today](#what-runs-today)). What `heather build` can't do yet is to write the step from `Vec` to memory by itself.
 
 ```heather
 // Prints each prime below `limit`, found by dividing by those before it.
@@ -49,11 +49,31 @@ If it has run out, the program writes `out of memory` to its errors and ends wit
 
 | | In the source, with proof | Compiled |
 | --- | --- | --- |
-| It asks Linux | yes | **not yet.** The compiler's proofs know of memory that comes while a program runs. Two things are missing: the call to Linux itself, and code that works on a part of this memory |
-| A fixed room | yes | yes. 6,630 bytes, and it prints the 95 primes |
+| It asks Linux | yes | yes. The file has 8,628 bytes and no memory of its own |
+| A fixed room | yes | yes. 6,726 bytes, and 64 KiB of memory |
 | An arena | yes | nobody has tried |
 
-And in all three cases `heather build` can't make `print_primes_on` from `print_primes` yet. It is [30 lines by hand](../../lib/std/memory/examples/primes/on_memory.hthr). [From `Vec` to memory](push-to-memory.md) is about that step.
+This is all that the first one asks for, to print the 95 primes below 500:
+
+```
+mmap(0x1000000000, 4096, …)  = 0x1000000000      the list of the pieces
+mmap(0x1000001000, 65536, …) = 0x1000001000      the first piece
+```
+
+And this is what it does if Linux refuses (`strace` can make it do that):
+
+| Linux refuses | The program |
+| --- | --- |
+| everything | writes `out of memory`, status 71 |
+| only the 64 KiB | asks for 32 KiB, gets them, and prints all primes |
+| all but the first request | asks for 64, 32, 16 and 8 KiB, then `out of memory`, status 71 |
+
+With a limit of 200,000 there are 6 requests, each for as much as all before. If Linux refuses from the fourth on, 4,096 primes are printed, up to 38,873, and then it stops.
+
+**What is still by hand:**
+
+- `print_primes_on` is written from `print_primes`, [30 lines](../../lib/std/memory/examples/primes/on_memory.hthr). `heather build` will do that one day. [From `Vec` to memory](push-to-memory.md) is about this step.
+- The file is made with a [tool](../../lib/native/examples/primes/linux_file.hthr) and not with `heather build`. What each of its 43 routines does is proved, and what they do together. That the compiler makes just these bytes of them is computed, but not a theorem yet: in one go it is more than one proof may take, and in pieces the compiler [can't call a routine on a part of this memory yet](../../issues/entrances-in-a-program-in-pieces.md).
 
 ## What is proved
 
@@ -61,6 +81,6 @@ About the one that asks Linux, for any `limit`, and whatever Linux answers:
 
 > All primes below `limit` are printed. Or the beginning of them is, there was no room for `n` more words, and Linux refused what would have been enough for them.
 
-That is [`all_or_refused`](../../lib/std/memory/examples/primes/from_linux.hthr). For the fixed room it is [`always_enough`](../../lib/std/memory/examples/primes/in_room.hthr): all primes below 500 are printed, whatever was in the room before. Both come from one proof, [`print_primes_right`](../../lib/std/memory/examples/primes/right.hthr), which holds for any memory that keeps the promises in [`Remembers`](../../lib/std/memory/memory.hthr).
+That is [`all_or_refused`](../../lib/std/memory/examples/primes/from_linux.hthr), and for the compiled `main`, with its status and its message, [`main_on_linux_says`](../../lib/native/examples/primes/on_linux.hthr). For the fixed room it is [`always_enough`](../../lib/std/memory/examples/primes/in_room.hthr): all primes below 500 are printed, whatever was in the room before. Both come from one proof, [`print_primes_right`](../../lib/std/memory/examples/primes/right.hthr), which holds for any memory that keeps the promises in [`Remembers`](../../lib/std/memory/memory.hthr).
 
 The other reasons to say no, 32 TiB and 255 pieces, stand in the theorem as well.

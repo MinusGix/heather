@@ -1,4 +1,12 @@
 // The program of `on_linux`, as the file that Linux starts. Nothing says how much memory it may have.
+//
+// `linux_does` says that its code does what `main_on_linux` says. `linux_outcome` has the bytes of the file,
+// after a 1. That the compiler makes these bytes takes 394 million steps in one proof, and one may take 100
+// million. To have the file, with `MAX_CELLS` in crates/k1-arena/src/value.rs four times as large:
+//
+//   cargo build --release -p heather-k1-bench --example print
+//   target/release/examples/print lib target/k1-cache lib/native/examples/primes/linux_file.hthr Native::linux_outcome primes
+//   tail -c +3 primes > run && chmod +x run && ./run
 import std::std;
 import std::core;
 import std::core::loop;
