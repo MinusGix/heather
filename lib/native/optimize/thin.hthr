@@ -24,6 +24,8 @@ import self::write;
 import self::places;
 import self::labels;
 import self::entering;
+import self::lines;
+import self::looks;
 
 namespace Native {
     namespace Optimize {
@@ -51,6 +53,63 @@ namespace Native {
             thin: (w: Choices(outs)) → ThinIs(D, outs, us, old, w, s.thin(w))
         }
 
+        // ### Buffers that are needed in part
+        // The same, where of the buffers `looks` only some places are needed.
+        record Loose(outs: Ways(), w: Choices(outs)) {
+            live: List<Nat>,
+            looks: List<Look>,
+            make: Make(outs, w)
+        }
+
+        // `cs` says which places hold different words.
+        record LooseStudy(outs: Ways()) {
+            uses: Uses(outs),
+            thin: (cs: Table<Line>) → (w: Choices(outs)) → Loose(outs, w)
+        }
+
+        // The old program, where the lines are right.
+        fn InLine(outs: Ways(), us: Scope(), cs: Table<Line>, old: Env(us) → Left(outs) → Sort) → Env(us) → Left(outs) → Sort { |d, x| Pair<LinesAre(cs, d.vals), old(d, x)> }
+
+        fn LooseIs(D: Does(), outs: Ways(), us: Scope(), old: Env(us) → Left(outs) → Sort, w: Choices(outs), t: Loose(outs, w)) → Sort(1) { (to: Table<Nat>) → (os: Ways()) → (L: Labels(os, outs)(w)) → (ts: Scope()) → (e: Env(ts)) → (d: Env(us)) → (x: Left(outs)) → (Q: Left(os) → Sort) → Shown(t.live, to, d.vals, e.vals) → Looks(to, d.vals, e.vals, t.looks) → old(d, x) → Arrives(os, Q, outs)(w, L, x) → Ends(D, os, ts, t.make(to, os, L, ts))(e, Q) }
+
+        struct LooseStudyIs(D: Does(), outs: Ways(), us: Scope(), old: Env(us) → Left(outs) → Sort, s: LooseStudy(outs)): Sort(1) {
+            uses: (d: Env(us)) → (x: Left(outs)) → old(d, x) → Gave(d.vals, outs)(s.uses, x),
+            thin: (cs: Table<Line>) → (w: Choices(outs)) → LooseIs(D, outs, us, InLine(outs, us, cs, old), w, s.thin(cs)(w))
+        }
+
+        // It needs all of them, which is always right.
+        fn Loose::whole({ outs: Ways() }, { w: Choices(outs) }, t: Loose(outs, w)) → Thin(outs, w) { Thin::mk(Places::merge(places_of(t.looks))(t.live), t.make) }
+
+        theorem whole_is(D: Does(), outs: Ways(), us: Scope(), old: Env(us) → Left(outs) → Sort, w: Choices(outs), t: Loose(outs, w), a: LooseIs(D, outs, us, old, w, t)): ThinIs(D, outs, us, old, w, Loose::whole(t)) { |to, os, L, ts, e, d, x, Q, s| a(to, os, L, ts, e, d, x, Q, shown_less(_, _, to, _, _, subset_right(_, _), s), shown_looks(_, to, _, _, s, t.looks)(subset_left(_, _))) }
+
+        fn as_loose(outs: Ways(), w: Choices(outs), t: Thin(outs, w)) → Loose(outs, w) { Loose::mk(t.live, Nil, t.make) }
+
+        fn LooseStudy::whole({ outs: Ways() }, s: LooseStudy(outs), cs: Table<Line>) → Study(outs) { Study::mk(s.uses, |w| Loose::whole(s.thin(cs)(w))) }
+
+        theorem whole_study_is(D: Does(), outs: Ways(), us: Scope(), old: Env(us) → Left(outs) → Sort, s: LooseStudy(outs), a: LooseStudyIs(D, outs, us, old, s), cs: Table<Line>): StudyIs(D, outs, us, InLine(outs, us, cs, old), LooseStudy::whole(s, cs)) { StudyIs::mk(|d, x, q| a.uses(d, x, q.snd), |w| whole_is(D, outs, us, _, w, s.thin(cs)(w), a.thin(cs)(w))) }
+
+        // What it uses doesn't depend on the lines, so it is found once.
+        fn loose_study(outs: Ways(), u: Uses(outs), f: Table<Line> → Study(outs)) → LooseStudy(outs) { LooseStudy::mk(u, |cs, w| as_loose(outs, w, (f(cs)).thin(w))) }
+
+        // With the lines, more may be known of the old program.
+        theorem loose_study_is(D: Does(), outs: Ways(), us: Scope(), old: Env(us) → Left(outs) → Sort, more: Table<Line> → Env(us) → Left(outs) → Sort, less: (cs: Table<Line>) → (d: Env(us)) → (x: Left(outs)) → LinesAre(cs, d.vals) → old(d, x) → more(cs)(d, x), u: Uses(outs), f: Table<Line> → Study(outs), one: (cs: Table<Line>) → (f(cs)).uses == u, a: (cs: Table<Line>) → StudyIs(D, outs, us, more(cs), f(cs))): LooseStudyIs(D, outs, us, old, loose_study(outs, u, f)) {
+            let cs = own_lines(us.size);
+            LooseStudyIs::mk(|d, x, q| carry(|u: Uses(outs)| Gave(d.vals, outs)(u, x), _, _, one(cs), (a(cs)).uses(d, x, less(cs)(d, x, own_lines_right(us, d), q))), |cs, w, to, os, L, ts, e, d, x, Q, s, _, q, k| (a(cs)).thin(w)(to, os, L, ts, e, d, x, Q, s, less(cs)(d, x, q.fst, q.snd), k))
+        }
+
+        // A list of looks is gone through at each operation, so it has to stay short.
+        fn looks_enough → Nat { 16 }
+
+        fn few_looks(outs: Ways(), w: Choices(outs), t: Loose(outs, w)) → Loose(outs, w) { one_of(leb(len(t.looks), looks_enough), t, as_loose(outs, w, Loose::whole(t))) }
+
+        theorem few_looks_is(D: Does(), outs: Ways(), us: Scope(), old: Env(us) → Left(outs) → Sort, w: Choices(outs), t: Loose(outs, w), a: LooseIs(D, outs, us, old, w, t)): LooseIs(D, outs, us, old, w, few_looks(outs, w, t)) {
+            let go: (b: Bool) → LooseIs(D, outs, us, old, w, one_of(b, t, as_loose(outs, w, Loose::whole(t)))) = |b| match b {
+                true => a,
+                false => |to, os, L, ts, e, d, x, Q, s, _| whole_is(D, outs, us, old, w, t, a)(to, os, L, ts, e, d, x, Q, s)
+            };
+            go(_)
+        }
+
         // ## Jumps
         fn thin_jump(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us), xs: List<Nat>) → Study(outs) {
             Study::mk(used_at(outs, us, l)(given_all(xs)), |w| {
@@ -70,66 +129,148 @@ namespace Native {
         }
 
         // ## Operations
-        // Facts stay if `keep` says so. Only the optimizer has a use for them.
-        fn thin_set(keep: Bool, outs: Ways(), k: Nat, o: Op, xs: List<Nat>, rest: Study(outs)) → Study(outs) {
-            Study::mk(rest.uses, |w| {
-                let r = rest.thin(w);
-                match Bool::or(Places::has(k, r.live), Bool::and(keep, is_known(o))) {
-                    true => Thin::mk(Places::merge(Places::all_of(xs))(Places::below(k, r.live)), |to, os, L, ts| set_at(os, ts, o, moved(to, xs), r.make(Table::push(to, ts.size), os, L, Table::push(ts, gives(o))))),
-                    false => Thin::mk(r.live, |to, os, L, ts| r.make(Table::push(to, 0), os, L, ts))
-                }
-            })
+        // What is done about an operation.
+        inductive Verdict {
+            // Nothing uses it.
+            unused,
+            // A store that nobody sees. Buffer number `b` as it was before does as well.
+            skip(b: Nat),
+            write
         }
 
-        theorem thin_set_is(keep: Bool, D: Does(), outs: Ways(), us: Scope(), o: Op, xs: Places(us, takes(o)), then: Env(Table::push(us, gives(o))) → Left(outs) → Sort, rest: Study(outs), ih: StudyIs(D, outs, Table::push(us, gives(o)), then, rest)): StudyIs(D, outs, us, |d, x| Pair<Fine(o)(read(takes(o), d)(xs)), then(push(d, compute(o)(read(takes(o), d)(xs))), x)>, thin_set(keep, outs, us.size, o, numbers(us, takes(o))(xs), rest)) {
-            StudyIs::mk(|d, x, q| gave_before(d.vals, _, grows_with(d, gives(o), _), outs)(rest.uses, x, ih.uses(_, x, q.snd)), |w, to, os, L, ts, e, d, x, Q| {
-                let r = rest.thin(w);
-                let vs = read(takes(o), d)(xs);
-                let ns = numbers(us, takes(o))(xs);
-                let go: (b: Bool) → Bool::or(Places::has(us.size, r.live), Bool::and(keep, is_known(o))) == b → {
-                    let t: Thin(outs, w) = match b {
-                        true => Thin::mk(Places::merge(Places::all_of(ns))(Places::below(us.size, r.live)), |to, os, L, ts| set_at(os, ts, o, moved(to, ns), r.make(Table::push(to, ts.size), os, L, Table::push(ts, gives(o))))),
-                        false => Thin::mk(r.live, |to, os, L, ts| r.make(Table::push(to, 0), os, L, ts))
-                    };
-                    Shown(t.live, to, d.vals, e.vals) → Pair<Fine(o)(vs), then(push(d, compute(o)(vs)), x)> → Arrives(os, Q, outs)(w, L, x) → Ends(D, os, ts, t.make(to, os, L, ts))(e, Q)
-                } = |b| match b {
-                    true => |_, a, q, k| {
-                        let e2 = push(e, compute(o)(vs));
-                        let b = shown_later(_, to, d.vals, e.vals, e2.vals, grows_with(e, gives(o), compute(o)(vs)), shown_below(r.live, us.size, to, d.vals, e.vals, env_size(d), shown_less(_, _, to, _, _, subset_right(Places::all_of(ns), _), a)));
-                        set_ends(D, os, ts, o, _, _, e, Q, vs, moved_held(_, to, d.vals, e.vals, a, takes(o))(ns, subset_left(_, _), vs, numbers_are(takes(o), us, d)(xs)), q.fst, ih.thin(w)(_, os, L, _, e2, _, x, Q, shown_push(r.live, to, d.vals, e2.vals, _, ts.size, b, |_| get_pushed(e, compute(o)(vs))), q.snd, k))
+        fn skipped(v: Verdict) → Option<Nat> {
+            match v {
+                skip(b) => Some(b),
+                _ => None
+            }
+        }
+
+        fn IsUnused(v: Verdict) → Sort {
+            match v {
+                unused => Unit,
+                _ => Empty
+            }
+        }
+
+        theorem not_unused(v: Verdict, e: v == Verdict::unused, { P: Sort }, no: IsUnused(v) → Empty): P { false_elim(no(carry(IsUnused, _, _, flip(e), ()))) }
+
+        // Facts stay if `keep` says so. Only the optimizer has a use for them.
+        fn verdict(keep: Bool, cs: Table<Line>, o: Op, ns: List<Nat>, ss: List<Seen>) → Verdict {
+            match hidden_store(cs, o, ns, ss) {
+                Some(b) => Verdict::skip(b),
+                None => one_of(Bool::or(is_seen(ss), Bool::and(keep, is_known(o))), Verdict::write, Verdict::unused)
+            }
+        }
+
+        theorem verdict_unused(keep: Bool, cs: Table<Line>, o: Op, ns: List<Nat>, ss: List<Seen>): verdict(keep, cs, o, ns, ss) == Verdict::unused → is_seen(ss) == false {
+            let go: (h: Option<Nat>) → (b, c: Bool) → match h {
+                Some(b) => Verdict::skip(b),
+                None => one_of(Bool::or(b, c), Verdict::write, Verdict::unused)
+            } == Verdict::unused → b == false = |h, b, c| match h {
+                Some(_) => |e| not_unused(_, e, |x| x),
+                None => match b {
+                    true => |e| not_unused(_, e, |x| x),
+                    false => |_| Refl()
+                }
+            };
+            go(hidden_store(cs, o, ns, ss), is_seen(ss), Bool::and(keep, is_known(o)))
+        }
+
+        theorem verdict_skip(keep: Bool, cs: Table<Line>, o: Op, ns: List<Nat>, ss: List<Seen>, b: Nat): verdict(keep, cs, o, ns, ss) == Verdict::skip(b) → hidden_store(cs, o, ns, ss) == Some(b) {
+            let go: (h: Option<Nat>) → (c: Bool) → match h {
+                Some(b) => Verdict::skip(b),
+                None => one_of(c, Verdict::write, Verdict::unused)
+            } == Verdict::skip(b) → h == Some(b) = |h, c| match h {
+                Some(_) => |e| mapped(skipped, e),
+                None => match c {
+                    true => |e| mapped(skipped, e),
+                    false => |e| mapped(skipped, e)
+                }
+            };
+            go(hidden_store(cs, o, ns, ss), Bool::or(is_seen(ss), Bool::and(keep, is_known(o))))
+        }
+
+        // `r` is what is found out about the rest. It is a parameter so that it is found out once: a
+        // `let` would be put in the place of each use, and the work would double with each operation.
+        fn set_before(keep: Bool, outs: Ways(), k: Nat, o: Op, ns: List<Nat>, cs: Table<Line>, w: Choices(outs), r: Loose(outs, w)) → Loose(outs, w) {
+            let ss = seen_at(k, r.live, r.looks);
+            let live = Places::below(k, r.live);
+            let looks = looks_before(k, r.looks);
+            match verdict(keep, cs, o, ns, ss) {
+                unused => Loose::mk(live, looks, |to, os, L, ts| r.make(Table::push(to, 0), os, L, ts)),
+                skip(b) => Loose::mk(live, append(looks_of(b, |s| s, ss), looks), |to, os, L, ts| r.make(Table::push(to, number_in(to, b)), os, L, ts)),
+                write => {
+                    let a = asked(cs, o, ns, ss);
+                    few_looks(outs, w, Loose::mk(Places::merge(a.whole)(live), append(a.looks, looks), |to, os, L, ts| set_at(os, ts, o, moved(to, ns), r.make(Table::push(to, ts.size), os, L, Table::push(ts, gives(o))))))
+                }
+            }
+        }
+
+        fn loose_set(keep: Bool, outs: Ways(), k: Nat, o: Op, ns: List<Nat>, rest: LooseStudy(outs)) → LooseStudy(outs) { LooseStudy::mk(rest.uses, |cs, w| set_before(keep, outs, k, o, ns, cs, w, rest.thin(lines_after(cs, o, ns))(w))) }
+
+        theorem loose_set_is(keep: Bool, D: Does(), outs: Ways(), us: Scope(), o: Op, xs: Places(us, takes(o)), then: Env(Table::push(us, gives(o))) → Left(outs) → Sort, rest: LooseStudy(outs), ih: LooseStudyIs(D, outs, Table::push(us, gives(o)), then, rest)): LooseStudyIs(D, outs, us, |d, x| Pair<Fine(o)(read(takes(o), d)(xs)), then(push(d, compute(o)(read(takes(o), d)(xs))), x)>, loose_set(keep, outs, us.size, o, numbers(us, takes(o))(xs), rest)) {
+            let ns = numbers(us, takes(o))(xs);
+            LooseStudyIs::mk(|d, x, q| gave_before(d.vals, _, grows_with(d, gives(o), _), outs)(rest.uses, x, ih.uses(_, x, q.snd)), |cs, w| {
+                let on: (d: Env(us)) → LinesAre(cs, d.vals) → LinesAre(lines_after(cs, o, ns), push(d, compute(o)(read(takes(o), d)(xs))).vals) = |d, a| lines_after_right(cs, d.vals, a, o, ns, read(takes(o), d)(xs), numbers_are(takes(o), us, d)(xs));
+                let r = rest.thin(lines_after(cs, o, ns))(w);
+                let ss = seen_at(us.size, r.live, r.looks);
+                let live = Places::below(us.size, r.live);
+                let looks = looks_before(us.size, r.looks);
+                let old = InLine(outs, us, cs, |d, x| Pair<Fine(o)(read(takes(o), d)(xs)), then(push(d, compute(o)(read(takes(o), d)(xs))), x)>);
+                let a = asked(cs, o, ns, ss);
+                let whole = Loose::mk::<outs, w>(Places::merge(a.whole)(live), append(a.looks, looks), |to, os, L, ts| set_at(os, ts, o, moved(to, ns), r.make(Table::push(to, ts.size), os, L, Table::push(ts, gives(o)))));
+                // The rest, once its place `m` serves.
+                let goes_on: (to: Table<Nat>) → (os: Ways()) → (L: Labels(os, outs)(w)) → (ts: Scope()) → (e: Env(ts)) → (d: Env(us)) → (x: Left(outs)) → (Q: Left(os) → Sort) → (m: Nat) → Shown(live, to, d.vals, e.vals) → Looks(to, d.vals, e.vals, looks) → ServesAll(d.vals, e.vals, m, Value::mk(gives(o), compute(o)(read(takes(o), d)(xs))), ss) → old(d, x) → Arrives(os, Q, outs)(w, L, x) → Ends(D, os, ts, r.make(Table::push(to, m), os, L, ts))(e, Q) = |to, os, L, ts, e, d, x, Q, m, s, l, serves, q, k| {
+                    let both = seen_push(r.live, r.looks, to, d.vals, e.vals, us.size, env_size(d), Value::mk(gives(o), compute(o)(read(takes(o), d)(xs))), m, s, l, serves);
+                    ih.thin(lines_after(cs, o, ns))(w)(_, os, L, ts, e, push(d, compute(o)(read(takes(o), d)(xs))), x, Q, both.fst, both.snd, (on(d, q.fst), q.snd.snd), k)
+                };
+                let writes: LooseIs(D, outs, us, old, w, whole) = |to, os, L, ts, e, d, x, Q, s, l, q, k| {
+                    let l = looks_split(to, d.vals, e.vals, a.looks, looks)(l);
+                    let good = asked_right(cs, o, ns, ss, to, d.vals, e.vals, q.fst, read(takes(o), d)(xs), numbers_are(takes(o), us, d)(xs), q.snd.fst)(shown_less(_, _, to, _, _, subset_left(_, _), s), l.fst);
+                    let more = grows_with(e, gives(o), compute(o)(good.witness));
+                    set_ends(D, os, ts, o, _, _, e, Q, good.witness, good.proof.held, good.proof.fine, goes_on(to, os, L, _, push(e, compute(o)(good.witness)), d, x, Q, ts.size, shown_later(_, to, _, _, _, more, shown_less(_, _, to, _, _, subset_right(_, _), s)), looks_later(to, _, _, _, more, looks)(l.snd), near_all_serves(gives(o), d.vals, _, ts.size, _, _, get_pushed(e, _), ss)(good.proof.near), q, k))
+                };
+                let go: (v: Verdict) → verdict(keep, cs, o, ns, ss) == v → LooseIs(D, outs, us, old, w, match v {
+                    unused => Loose::mk(live, looks, |to, os, L, ts| r.make(Table::push(to, 0), os, L, ts)),
+                    skip(b) => Loose::mk(live, append(looks_of(b, |s| s, ss), looks), |to, os, L, ts| r.make(Table::push(to, number_in(to, b)), os, L, ts)),
+                    write => few_looks(outs, w, whole)
+                }) = |v| match v {
+                    unused => |p, to, os, L, ts, e, d, x, Q, s, l, q, k| goes_on(to, os, L, ts, e, d, x, Q, 0, s, l, not_seen(d.vals, e.vals, 0, _, ss, verdict_unused(keep, cs, o, ns, ss, p)), q, k),
+                    skip(b) => |p, to, os, L, ts, e, d, x, Q, s, l, q, k| {
+                        let l = looks_split(to, d.vals, e.vals, looks_of(b, |s| s, ss), looks)(l);
+                        goes_on(to, os, L, ts, e, d, x, Q, number_in(to, b), s, l.snd, hidden_store_right(cs, to, d.vals, e.vals, q.fst, o, ns, read(takes(o), d)(xs), numbers_are(takes(o), us, d)(xs), b, ss)(verdict_skip(keep, cs, o, ns, ss, b, p), l.fst), q, k)
                     },
-                    false => |n, a, q, k| ih.thin(w)(_, os, L, ts, e, _, x, Q, shown_push(r.live, to, d.vals, e.vals, _, 0, a, |h| impossible_ft(chain(flip((Bool::or_false_split(_, _, n)).left), carry(|n: Nat| Places::has(n, r.live) == true, _, _, env_size(d), h)))), q.snd, k)
+                    write => |_| few_looks_is(D, outs, us, old, w, whole, writes)
                 };
                 go(_, Refl())
             })
         }
 
         // ## Tests
-        fn thin_branch(outs: Ways(), c: Nat, yes, no: Study(outs)) → Study(outs) {
-            Study::mk(joined_uses(outs)(yes.uses, no.uses), |w| {
-                let a = yes.thin(w);
-                let b = no.thin(w);
-                Thin::mk(Places::merge([c])(Places::merge(a.live)(b.live)), |to, os, L, ts| branch_at(os, ts, number_in(to, c), a.make(to, os, L, ts), b.make(to, os, L, ts)))
-            })
+        fn test_before(outs: Ways(), c: Nat, w: Choices(outs), a, b: Loose(outs, w)) → Loose(outs, w) { few_looks(outs, w, Loose::mk(Places::merge([c])(Places::merge(a.live)(b.live)), append(a.looks, b.looks), |to, os, L, ts| branch_at(os, ts, number_in(to, c), a.make(to, os, L, ts), b.make(to, os, L, ts)))) }
+
+        fn loose_branch(outs: Ways(), c: Nat, yes, no: LooseStudy(outs)) → LooseStudy(outs) {
+            LooseStudy::mk(joined_uses(outs)(yes.uses, no.uses), |cs, w| test_before(outs, c, w, yes.thin(cs)(w), no.thin(cs)(w)))
         }
 
-        theorem thin_branch_is(D: Does(), outs: Ways(), us: Scope(), c: Place(us, Ty::bit), oldyes, oldno: Env(us) → Left(outs) → Sort, yes, no: Study(outs), a: StudyIs(D, outs, us, oldyes, yes), b: StudyIs(D, outs, us, oldno, no)): StudyIs(D, outs, us, |d, x| Taken(look(d, c), oldyes(d, x), oldno(d, x)), thin_branch(outs, c.n, yes, no)) {
-            StudyIs::mk(|d, x| {
+        theorem loose_branch_is(D: Does(), outs: Ways(), us: Scope(), c: Place(us, Ty::bit), oldyes, oldno: Env(us) → Left(outs) → Sort, yes, no: LooseStudy(outs), a: LooseStudyIs(D, outs, us, oldyes, yes), b: LooseStudyIs(D, outs, us, oldno, no)): LooseStudyIs(D, outs, us, |d, x| Taken(look(d, c), oldyes(d, x), oldno(d, x)), loose_branch(outs, c.n, yes, no)) {
+            LooseStudyIs::mk(|d, x, q| {
                 let go: (k: Bool) → Taken(k, oldyes(d, x), oldno(d, x)) → Gave(d.vals, outs)(joined_uses(outs)(yes.uses, no.uses), x) = |k| match k {
-                    true => |q| gave_first(d.vals, outs)(_, _, x, a.uses(d, x, q)),
-                    false => |q| gave_second(d.vals, outs)(_, _, x, b.uses(d, x, q))
+                    true => |r| gave_first(d.vals, outs)(_, _, x, a.uses(d, x, r)),
+                    false => |r| gave_second(d.vals, outs)(_, _, x, b.uses(d, x, r))
                 };
-                go(look(d, c))
-            }, |w, to, os, L, ts, e, d, x, Q, s, q, k| {
-                let ya = (yes.thin(w)).live;
-                let na = (no.thin(w)).live;
+                go(look(d, c), q)
+            }, |cs, w| few_looks_is(D, outs, us, _, w, _, |to, os, L, ts, e, d, x, Q, s, l, q, k| {
+                let ya = (yes.thin(cs)(w)).live;
+                let na = (no.thin(cs)(w)).live;
                 let both = subset_right([c.n], Places::merge(ya)(na));
-                let go: (t: Bool) → Taken(t, oldyes(d, x), oldno(d, x)) → Taken(t, Ends(D, os, ts, (yes.thin(w)).make(to, os, L, ts))(e, Q), Ends(D, os, ts, (no.thin(w)).make(to, os, L, ts))(e, Q)) = |t| match t {
-                    true => |q| a.thin(w)(to, os, L, ts, e, d, x, Q, shown_less(_, _, to, _, _, subset_after(_, _, _, subset_left(ya, na), both), s), q, k),
-                    false => |q| b.thin(w)(to, os, L, ts, e, d, x, Q, shown_less(_, _, to, _, _, subset_after(_, _, _, subset_right(ya, na), both), s), q, k)
+                let l = looks_split(to, d.vals, e.vals, (yes.thin(cs)(w)).looks, (no.thin(cs)(w)).looks)(l);
+                let go: (t: Bool) → Taken(t, oldyes(d, x), oldno(d, x)) → Taken(t, Ends(D, os, ts, (yes.thin(cs)(w)).make(to, os, L, ts))(e, Q), Ends(D, os, ts, (no.thin(cs)(w)).make(to, os, L, ts))(e, Q)) = |t| match t {
+                    true => |r| a.thin(cs)(w)(to, os, L, ts, e, d, x, Q, shown_less(_, _, to, _, _, subset_after(_, _, _, subset_left(ya, na), both), s), l.fst, (q.fst, r), k),
+                    false => |r| b.thin(cs)(w)(to, os, L, ts, e, d, x, Q, shown_less(_, _, to, _, _, subset_after(_, _, _, subset_right(ya, na), both), s), l.snd, (q.fst, r), k)
                 };
-                branch_ends(D, os, ts, _, _, _, e, Q, look(d, c), s.each(c.n, has_left(c.n, [c.n])(Places::merge(ya)(na), same_first(c.n)), _, look_held(d, c)), go(_, q))
-            })
+                branch_ends(D, os, ts, _, _, _, e, Q, look(d, c), s.each(c.n, has_left(c.n, [c.n])(Places::merge(ya)(na), same_first(c.n)), _, look_held(d, c)), go(_, q.snd))
+            }))
         }
 
         // ## Blocks
@@ -170,18 +311,19 @@ namespace Native {
         }
 
         // Without the first part, if no code uses its values and it can only go on behind itself.
-        fn thin_block(outs: Ways(), us: List<Ty>, k: Nat, first: Study(Cons(us, outs)), then: Study(outs)) → Study(outs) {
-            Study::mk(joined_uses(outs)(first.uses.snd, then.uses), |w| {
-                let b = then.thin(w);
-                let none = all_off(us);
-                match one_of(quiet(outs)(first.uses.snd), enough(us, b.live)(k, none, Nil), false) {
-                    true => Thin::mk(Places::below(k, b.live), |to, os, L, ts| b.make(entered(us)(none, Nil, 0, to), os, L, ts)),
-                    false => {
-                        let xs = from_outside(k, given_of(first.uses.fst));
-                        block_with(outs, us, k, w, first, b, xs, settled(us, b.live, k, coming(us, b.live)(k, xs), xs))
-                    }
+        fn block_before(outs: Ways(), us: List<Ty>, k: Nat, w: Choices(outs), first: Study(Cons(us, outs)), b: Thin(outs, w)) → Thin(outs, w) {
+            let none = all_off(us);
+            match one_of(quiet(outs)(first.uses.snd), enough(us, b.live)(k, none, Nil), false) {
+                true => Thin::mk(Places::below(k, b.live), |to, os, L, ts| b.make(entered(us)(none, Nil, 0, to), os, L, ts)),
+                false => {
+                    let xs = from_outside(k, given_of(first.uses.fst));
+                    block_with(outs, us, k, w, first, b, xs, settled(us, b.live, k, coming(us, b.live)(k, xs), xs))
                 }
-            })
+            }
+        }
+
+        fn thin_block(outs: Ways(), us: List<Ty>, k: Nat, first: Study(Cons(us, outs)), then: Study(outs)) → Study(outs) {
+            Study::mk(joined_uses(outs)(first.uses.snd, then.uses), |w| block_before(outs, us, k, w, first, then.thin(w)))
         }
 
         theorem given_of_are(g: Table<Value>, us: List<Ty>, u: Option<List<Option<Nat>>>, v: Vals(us)): There(|xs: List<Option<Nat>>| GivenAre(g, us)(xs, v), u) → GivenAre(g, us)(given_of(u), v) {
@@ -526,25 +668,45 @@ namespace Native {
         theorem thin_call_is(D: Does(), outs: Ways(), us: Scope(), f: Routine, xs: Places(us, f.params), ls: Routes(outs, f.ways)): StudyIs(D, outs, us, |d, x| Exists<Left(f.ways)>(|z| Pair<D(f, read(f.params, d)(xs), z), route(outs, f.ways)(ls, z) == x>), thin_call(outs, f, numbers(us, f.params)(xs), ls)) { StudyIs::mk(|d, x, was| carry(Gave(d.vals, outs)(call_uses(outs, f.ways)(ls)), _, x, was.proof.snd, call_gave(d.vals, outs, f.ways)(ls, was.witness)), |w, to, os, L, ts, e, d, x, Q, s, was, k| call_then_ends(D, os, ts, f, _, _, e, Q, _, moved_held(_, to, d.vals, e.vals, s, f.params)(_, |_, h| h, _, numbers_are(f.params, us, d)(xs)), was.witness, was.proof.fst, thin_landings_end(D, os, outs, ts, e, w, L, Q, f.ways)(ls, was.witness, carry(Arrives(os, Q, outs)(w, L), x, _, flip(was.proof.snd), k)))) }
 
         // ## A whole program
-        fn study(keep: Bool, outs: Ways(), us: Scope(), c: Code(outs, us)) → Study(outs) {
-            match c {
-                jump(outs, us, vs, l, xs) => thin_jump(outs, vs, l, numbers(us, vs)(xs)),
-                set(outs, us, o, xs, _) with (rest) => thin_set(keep, outs, us.size, o, numbers(us, takes(o))(xs), rest),
-                branch(outs, _, c, _, _) with (yes, no) => thin_branch(outs, c.n, yes, no),
-                block(outs, us, vs, _, _) with (first, then) => thin_block(outs, vs, us.size, first, then),
-                repeat(outs, us, vs, start, _) with (body) => thin_loop(outs, vs, us.size, numbers(us, vs)(start), body),
-                call(outs, us, f, xs, ls) => thin_call(outs, f, numbers(us, f.params)(xs), ls)
+        theorem after_more<A, B>(P, Q: A → Sort, y: B, f: (a: A) → P(a) → Q(a), z: Or<A, B>): After(z, P, y) → After(z, Q, y) {
+            match z {
+                Inl(a) => f(a),
+                Inr(_) => |e| e
             }
         }
 
-        theorem study_is(keep: Bool, D: Does(), outs: Ways(), us: Scope(), c: Code(outs, us)): StudyIs(D, outs, us, Goes(D, outs, us, c), study(keep, outs, us, c)) {
+        fn study(keep: Bool, outs: Ways(), us: Scope(), c: Code(outs, us)) → LooseStudy(outs) {
             match c {
-                jump(outs, us, vs, l, xs) => thin_jump_is(D, outs, us, vs, l, xs),
-                set(outs, us, o, xs, rest) with (ih) => thin_set_is(keep, D, outs, us, o, xs, Goes(D, outs, _, rest), _, ih),
-                branch(outs, us, c, yes, no) with (a, b) => thin_branch_is(D, outs, us, c, Goes(D, outs, us, yes), Goes(D, outs, us, no), _, _, a, b),
-                block(outs, us, vs, first, then) with (a, b) => thin_block_is(D, outs, us, vs, Goes(D, _, us, first), Goes(D, outs, _, then), _, _, a, b),
-                repeat(outs, us, vs, start, body) with (a) => thin_loop_is(D, outs, us, vs, start, Goes(D, _, _, body), _, a),
-                call(outs, us, f, xs, ls) => thin_call_is(D, outs, us, f, xs, ls)
+                jump(outs, us, vs, l, xs) => {
+                    let s = thin_jump(outs, vs, l, numbers(us, vs)(xs));
+                    loose_study(outs, s.uses, |_| s)
+                },
+                set(outs, us, o, xs, _) with (rest) => loose_set(keep, outs, us.size, o, numbers(us, takes(o))(xs), rest),
+                branch(outs, _, c, _, _) with (yes, no) => loose_branch(outs, c.n, yes, no),
+                block(outs, us, vs, _, _) with (first, then) => loose_study(outs, joined_uses(outs)(first.uses.snd, then.uses), |cs| thin_block(outs, vs, us.size, LooseStudy::whole(first, cs), LooseStudy::whole(then, lines_in(vs)(cs)))),
+                repeat(outs, us, vs, start, _) with (body) => loose_study(outs, body.uses.snd, |cs| thin_loop(outs, vs, us.size, numbers(us, vs)(start), LooseStudy::whole(body, lines_in(vs)(cs)))),
+                call(outs, us, f, xs, ls) => {
+                    let s = thin_call(outs, f, numbers(us, f.params)(xs), ls);
+                    loose_study(outs, s.uses, |_| s)
+                }
+            }
+        }
+
+        theorem study_is(keep: Bool, D: Does(), outs: Ways(), us: Scope(), c: Code(outs, us)): LooseStudyIs(D, outs, us, Goes(D, outs, us, c), study(keep, outs, us, c)) {
+            match c {
+                jump(outs, us, vs, l, xs) => loose_study_is(D, outs, us, _, |_| Goes(D, outs, us, Code::jump(outs, us, vs, l, xs)), |_, _, _, _, q| q, _, _, |_| Refl(), |_| thin_jump_is(D, outs, us, vs, l, xs)),
+                set(outs, us, o, xs, rest) with (ih) => loose_set_is(keep, D, outs, us, o, xs, Goes(D, outs, _, rest), _, ih),
+                branch(outs, us, c, yes, no) with (a, b) => loose_branch_is(D, outs, us, c, Goes(D, outs, us, yes), Goes(D, outs, us, no), _, _, a, b),
+                block(outs, us, vs, first, then) with (a, b) => {
+                    let one = |cs: Table<Line>| InLine(Cons(vs, outs), us, cs, Goes(D, _, us, first));
+                    let two = |cs: Table<Line>| InLine(outs, _, lines_in(vs)(cs), Goes(D, outs, _, then));
+                    loose_study_is(D, outs, us, _, |cs| OldBlock(outs, us, vs, one(cs), two(cs)), |cs, d, x, i, q| ⟨q.witness, ((i, q.proof.fst), after_more(|v| Goes(D, outs, _, then)(push_vals(vs)(us, d, v), x), |v| two(cs)(push_vals(vs)(us, d, v), x), x, |v, g| (lines_in_right(vs)(cs, us, d, v, i), g), q.witness)(q.proof.snd))⟩, _, _, |_| Refl(), |cs| thin_block_is(D, outs, us, vs, one(cs), two(cs), _, _, whole_study_is(D, _, us, _, _, a, cs), whole_study_is(D, outs, _, _, _, b, lines_in(vs)(cs))))
+                },
+                repeat(outs, us, vs, start, body) with (a) => {
+                    let one = |cs: Table<Line>| InLine(Cons(vs, outs), _, lines_in(vs)(cs), Goes(D, _, _, body));
+                    loose_study_is(D, outs, us, _, |cs, d, x| Rounds::<Vals(vs), Left(outs)>(OldRound(outs, us, vs, one(cs), d), read(vs, d)(start), x), |cs, d, x, i, q| rounds_same::<Vals(vs), Left(outs)>(OldRound(outs, us, vs, Goes(D, _, _, body), d), OldRound(outs, us, vs, one(cs), d), |s, _, g| (lines_in_right(vs)(cs, us, d, s, i), g), _, x, q), _, _, |_| Refl(), |cs| thin_loop_is(D, outs, us, vs, start, one(cs), _, whole_study_is(D, _, _, _, _, a, lines_in(vs)(cs))))
+                },
+                call(outs, us, f, xs, ls) => loose_study_is(D, outs, us, _, |_| Goes(D, outs, us, Code::call(outs, us, f, xs, ls)), |_, _, _, _, q| q, _, _, |_| Refl(), |_| thin_call_is(D, outs, us, f, xs, ls))
             }
         }
 
@@ -573,13 +735,17 @@ namespace Native {
             }
         }
 
+        // The lines of what a program starts with.
+        fn first_lines(us: Scope()) → Table<Line> { own_lines(us.size) }
+
         // The program `c` without what nothing uses, and with its facts if `keep` says so.
-        fn thinned(keep: Bool, outs: Ways(), us: Scope(), c: Code(outs, us)) → Code(outs, us) { ((study(keep, outs, us, c)).thin(all_chosen(outs))).make(count_up(us.size), outs, all_labels(outs, outs)(own(outs)), us) }
+        fn thinned(keep: Bool, outs: Ways(), us: Scope(), c: Code(outs, us)) → Code(outs, us) { (Loose::whole((study(keep, outs, us, c)).thin(first_lines(us))(all_chosen(outs)))).make(count_up(us.size), outs, all_labels(outs, outs)(own(outs)), us) }
 
         // If the old program leaves in some way, the new one leaves in the same way.
         theorem thinned_goes(keep: Bool, D: Does(), outs: Ways(), us: Scope(), c: Code(outs, us), d: Env(us), x: Left(outs), was: Goes(D, outs, us, c)(d, x)): Goes(D, outs, us, thinned(keep, outs, us, c))(d, x) {
-            let stays: Shown(((study(keep, outs, us, c)).thin(all_chosen(outs))).live, count_up(us.size), d.vals, d.vals) = Shown::mk(chain(count_size(us.size), flip(env_size(d))), |n, _, w, q| chain(mapped(Table::get(d.vals), count_at(us.size, n, carry(|k: Nat| n < k, _, _, env_size(d), Table::get_below(d.vals, n, w, q)))), q));
-            let r = (study_is(keep, D, outs, us, c)).thin(all_chosen(outs))(_, outs, all_labels(outs, outs)(own(outs)), us, d, d, x, |r| r == x, stays, was, all_arrive(outs, |r| r == x, outs)(own(outs), x, route_own(outs)(x)));
+            let t = (study(keep, outs, us, c)).thin(first_lines(us))(all_chosen(outs));
+            let stays: Shown((Loose::whole(t)).live, count_up(us.size), d.vals, d.vals) = Shown::mk(chain(count_size(us.size), flip(env_size(d))), |n, _, w, q| chain(mapped(Table::get(d.vals), count_at(us.size, n, carry(|k: Nat| n < k, _, _, env_size(d), Table::get_below(d.vals, n, w, q)))), q));
+            let r = whole_is(D, outs, us, _, _, t, (study_is(keep, D, outs, us, c)).thin(first_lines(us))(all_chosen(outs)))(_, outs, all_labels(outs, outs)(own(outs)), us, d, d, x, |r| r == x, stays, (own_lines_right(us, d), was), all_arrive(outs, |r| r == x, outs)(own(outs), x, route_own(outs)(x)));
             carry(Goes(D, outs, us, thinned(keep, outs, us, c))(d), r.witness, x, r.proof.snd, r.proof.fst)
         }
     }
