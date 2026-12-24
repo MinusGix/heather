@@ -77,7 +77,6 @@ std::crypto::ghash::Gcm::ups_times
 std::crypto::ghash::Gcm::ups_up
 std::crypto::ghash::Gcm::ups_when
 # std::crypto::sha2_lanes: SHA-2 by four, for the same reason as std::data::lanes
-std::crypto::sha2_lanes::Sha2::begins
 std::crypto::sha2_lanes::Sha2::compress_by_four_is
 std::crypto::sha2_lanes::Sha2::four_rounds_is
 std::crypto::sha2_lanes::Sha2::four_steps
@@ -85,7 +84,9 @@ std::crypto::sha2_lanes::Sha2::hash_by_four::loop_eq
 std::crypto::sha2_lanes::Sha2::hash_by_four_is
 std::crypto::sha2_lanes::Sha2::run_by_four::loop_eq
 std::crypto::sha2_lanes::Sha2::run_by_four_is
+std::crypto::sha2_lanes::Sha2::turn_is
 # std::crypto::sha2_schedule: SHA-2 by four, for the same reason as std::data::lanes
+std::crypto::sha2_schedule::Sha2::next_four_is
 std::crypto::sha2_schedule::Sha2::schedule_word
 # std::data: trees, tries, heaps, union-find and congruence closure are structures that hold lists and finite maps (issues/small-kernel-opens-structures-first.md)
 # std::data::bitvec: arithmetic on words, which the small kernel does in unary (issues/small-kernel-doubles-its-work-with-each-bit.md)
@@ -133,7 +134,6 @@ std::data::lanes::word::Loop::count_in_lanes
 std::data::lanes::word::Loop::each_in_groups
 std::data::lanes::word::Loop::each_in_lanes
 std::data::lanes::word::Loop::write_in_lanes
-std::data::lanes::write::Lanes::write::loop2_eq
 std::data::lanes::write::Lanes::write::loop_eq
 std::data::list::window::window_window
 std::data::map::examples::entries
@@ -441,7 +441,6 @@ std::memory::heap::whole::Whole::took_run
 std::memory::heap::whole::Whole::took_words
 std::memory::heap::whole::size_of_pages
 std::memory::marked::Marked::get_take
-std::memory::marked::Marked::took_out
 std::memory::memory::arena::$instance
 std::memory::memory::arena::Arena::begins
 std::memory::memory::arena::Arena::place
@@ -721,9 +720,7 @@ std::tactic::ground::tests::numbers_multiply
 # std::text: UTF-8, literals and the edit distance: sums of words are counted in unary (issues/small-kernel-opens-structures-first.md)
 std::text::edit_distance::List::distance_after
 std::text::edit_row::EditRow::distance
-std::text::edit_row::EditRow::distance::loop
 std::text::edit_row::EditRow::distance::loop2_eq
-std::text::edit_row::EditRow::distance::loop3
 std::text::edit_row::EditRow::distance::loop3_eq
 std::text::edit_row::EditRow::distance::loop_eq
 std::text::edit_row::EditRow::entry_is
@@ -793,6 +790,7 @@ std::world::console::cut_parts
 std::world::disk::OpenedFile::end
 std::world::disk::OpenedFile::less
 std::world::disk::StandardDisk::less
+std::world::disk::StandardDisk::opened
 std::world::disk::Thing::asked_less
 std::world::error::Error::told
 std::world::error::says_another
@@ -827,6 +825,14 @@ std::world::number::number_of_decimal
 std::world::number::number_seven
 std::world::output::$instance
 std::world::output::Thing::fewer
+std::world::paged::Paged::append_fine
+std::world::paged::Paged::put_same
+std::world::paged::Paged::put_told
+std::world::paged::Paged::same_fine
+std::world::paged::Paged::sends_same
+std::world::paged::Paged::write::loop_eq
+std::world::paged::Paged::write_append
+std::world::paged::Paged::write_byte
 std::world::pretend::$instance
 std::world::pretend::calls_so_far
 std::world::pretend::disk_full
@@ -841,5 +847,8 @@ std::world::read::copy_tells
 std::world::terminal::ask_until_eq
 std::world::terminal::says_hello
 std::world::text::each_append
+std::world::write::Buffered::cuts_same
 std::world::write::Buffered::holds_all
-std::world::write::Buffered::holds_write
+std::world::write::Buffered::write#agrees
+std::world::write::Buffered::write_eq
+std::world::write::Buffered::write_next
