@@ -116,7 +116,7 @@ In this order. The parts named are enough to object to the design.
 1. **[Ownership](language/ownership-k1-design.md)**: §1, §2, the programs in §3, and §6. It has your answers now, and the compiler is built on it next.
 2. **[Memory](native/memory-design.md)**: §1, §2, and in §11 the program with five tables. You have agreed to its questions, except 111.
 3. **[What to bring back first](infrastructure/issue-review-2026-12.md#what-to-bring-back-first)**: fifteen things that the change of kernels lost, in order. Is the order right?
-4. **[The review of the two kernels](kernel/k1-review-2026-12.md)**: "The short version" and "What is left".
+4. **[Tactics written in Heather](metaprogramming/tactics-in-heather-design.md)**: §1 and §3. It goes with question 280.
 5. **[A small elaborator that does a lot](elaborator/small-elaborator-design.md)**: §1, §2 and §6. It has been a proposal since 22 December.
 
 Files that show the style of new library code. The others will be written like them:
