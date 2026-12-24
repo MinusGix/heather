@@ -228,6 +228,7 @@ namespace Paged {
             },
         }
     }
+
     theorem write_troubled<W: Write>(p: Paged<W>, why: Error, broken: p.trouble = Some(why), t: Text): write(p, t) = (Err(why), p) {
         rw(write, broken);
         Refl()
