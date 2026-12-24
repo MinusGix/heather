@@ -1,66 +1,44 @@
 ---
-title: Compile a runtime fn that recurses, as a procedure within the program's levels
+title: Compile recursion, with a bound on the stack that one can see
 status: open
-labels: [native,runtime,recursion,design]
+labels: [native, runtime, recursion, design, lost-in-cutover]
 area: heather-in-heather
-milestone: [nh-procedures]
+milestone: [nc-way-down]
 created: 2026-11-11
-updated: 2026-11-22
+updated: 2026-12-24
 ---
 
-A `runtime fn` that calls itself other than last is refused: `rt` turns
-a measured self-call in tail position into one loop, and a compiled
-function calls only functions before it, so nothing it lowers to can
-recurse. A recursive-descent parser is the first thing Heather-in-Heather
-needs that this blocks. The milestone `nh-procedures` asks that "a
-non-tail recursive function compiles"; that holds from the builder
-(`Perform`) and not from a `runtime fn`.
+A parser for nested brackets, a walk through a tree and quicksort call themselves, and not as the last step.
+The reader accepts such functions (`lib/native/examples/recursion.hthr`). The machine
+stage refuses every function with a call, so none of them runs.
 
-`docs/native/runtime-fn-recursion-design.md` is the note this issue asked
-for. Since #806 to #812 the stack is asked for in levels of checked calls
-(`Source.levels`) and a call past them is a refusal of the compiled
-program, not part of the source's meaning; the note replaces the depth
-this issue first proposed.
+## What should happen
 
-## Scope (the note's §8)
+[The compiler's design](../docs/native/compiler-design.md#recursion) names four ways, best first:
 
-- Built (#824, #832, #836): pure recursion as procedures, the generator
-  publishing `f::ptm`, `f::guarded`, `f::unfolds`, `f::fits`, and a closed
-  `main` with its levels stated.
-- Revised 2026-11-21 (note §3 to §5): the depth is a proved bound,
-  `f::fits(d(x), x)`, inferred from the `decreases` measure (built: the
-  generator closes each call with its lifted obligation `f::obl_N`) and
-  tightened by a `depth` clause; a closed program infers its levels
-  (built); the stack is a byte budget (`runtime(stack := 1 MiB)`) checked
-  once at the recursion's entry.
-- Revised 2026-11-22 (note §2.1, §3.3, §5): every bound is one named
-  theorem `f::depth`; rewrites off the stack (the accumulator) are the
-  optimizer's, at a new level for procedures, with an opt-in heap stack;
-  a call with its room reserved keeps a recursion's callers regions.
-- Built 2026-11-22 (note §10): a recursion over words is an ordinary
-  function of its program, live a number of levels deep
-  (`Function.levels`). `compile-x86 --stack <bytes>` compiles one and a
-  caller of one, and C links them (`examples/x86-native/recursion.hthr`).
-  Left (§10.6): the definedness premise restated as the depth bound
-  `f::depth`, statements calling a recursion through its program and
-  with them the removal of the procedure lane, and a recursion over a
-  lent span (`port_depth`).
-- Then calls between `Io` functions ([[rt-effectful-callees]]) with a
-  buffer contract, and recursion over `Io` through them.
+1. The call is the last step: a loop. This works.
+2. Something small remains, such as `+ 1`: a loop that carries the partial result.
+3. The depth has a bound: real calls. **The bound becomes a condition of the theorem**, such as
+   "the stack has 16 bytes for each element".
+4. No bound: real calls with a test for room, and running out is an outcome that the theorem names.
 
-## What it assumes from elsewhere
+The measure that shows that the function ends (`decreases len(xs)`) usually bounds the depth. The
+compiler should take it from there, and let the user prove a better one: quicksort that
+calls itself on the smaller half first has depth `log2(n)`, and its measure only says `n`.
 
-- **[[native-one-compiler]]** owns U5. Assumed here: only that a
-  procedure has a frame of its own and one contract
-  (`Target::Callable`), so a recursion costs a frame a level.
-- **[[rt-effectful-callees]]** owns linking procedures from `runtime fn`s
-  and the file of words each needs. Assumed here: only that
-  `f::program` can hold a procedure.
+The old toolchain did the third. Each such function had a theorem `f::depth`, the bound could be
+given by hand, a closed program worked out its own, and `compile-x86 --stack 1048576` checked
+the room once at the start. C called the result.
 
 ## Done when
 
-A non-tail recursive `runtime fn` (`port_depth`, then a small
-recursive-descent recogniser) compiles, runs natively against its
-Heather meaning on inputs whose `f::depth` is within the program's
-levels, and stops with the call-depth status one past them, with nothing
-proved for the function in particular.
+A function that checks nested brackets compiles, its theorem has the condition on the
+stack, and an input that is too deep for the given room gives the answer "no room" and not a crash.
+
+## What it assumes from elsewhere
+
+- **[[x86-calls-stack-frames]]** owns calls and frames in machine code.
+
+The old design is `docs/native/runtime-fn-recursion-design.md`.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/runtime-fn-recursion.md`.

@@ -16,7 +16,7 @@ The old toolchain had a declaration for it:
 laid record Header { magic: u32, flags: u16, len: u16 }
 ```
 
-Today that says "expected declaration". The library still has the parts
+Today that says "expected declaration after generator, found `record`". The library still has the parts
 (`lib/std/sys/machine/laid.hthr`, `stored.hthr`, `layout.hthr`): one
 builds the list of fields by hand from functions, gives the conversion to and from the
 record, and proves that they undo each other.
