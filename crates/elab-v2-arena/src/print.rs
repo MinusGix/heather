@@ -133,15 +133,18 @@ impl Elab<'_, '_> {
     }
 
     /// The same, with these names for the context, innermost last.
-    pub(super) fn format_named(&mut self, t: E, names: Vec<String>, length: usize) -> String { self.format_in(t, names, 0, length) }
+    /// A test is shown as in the source, also where it is an argument: `rank(n < 5)`.
+    pub(super) fn format_named(&mut self, t: E, names: Vec<String>, length: usize) -> String { self.format_with(t, names, 0, length, true) }
 
     /// The first `known` of the names are those of the context.
-    fn format_in(&mut self, t: E, names: Vec<String>, known: usize, length: usize) -> String {
+    fn format_in(&mut self, t: E, names: Vec<String>, known: usize, length: usize) -> String { self.format_with(t, names, known, length, false) }
+
+    fn format_with(&mut self, t: E, names: Vec<String>, known: usize, length: usize, tests: bool) -> String {
         let t = self.a.zonk(t).unwrap_or(t);
         let t = self.a.beta_inside(t, &mut HashMap::default(), 0).unwrap_or(t);
         let types = self.ctx.iter().take(known).map(|x| x.1).enumerate().collect();
         let mut printer = Printer::new(self.module, self.a, Some(self.ast), names);
-        (printer.message, printer.types) = (true, types);
+        (printer.message, printer.types, printer.tests) = (true, types, tests);
         printer.show(t, length)
     }
 
@@ -247,6 +250,8 @@ pub(super) struct Printer<'a> {
     full: bool,
     /// For a message: `f * g` for `λ x => f(x) * g(x)`.
     message: bool,
+    /// Show `leb(Succ(n), 5)` as `n < 5`, everywhere.
+    tests: bool,
     /// The next term stands where nothing says that it is a proposition, so
     /// `p(a) = true` can't be written `p(a)`.
     in_full: bool,
@@ -254,7 +259,7 @@ pub(super) struct Printer<'a> {
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, types: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, in_full: false }
+        Self { m, a, ast, scope, types: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, tests: false, in_full: false }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -705,6 +710,7 @@ impl<'a> Printer<'a> {
                 if known && !self.full && let [_, by] = args[..] && self.is_answer(id) && let Global(by, _) = self.a.head_of(by) && self.m.instances.ids().any(|i| i == by) {
                     return (0, self.condition(t, 0))
                 }
+                if self.tests && !self.full && args.len() == 2 && let Some(claim) = self.claim(t) && self.compared(claim).is_some() { return (0, self.condition(t, 0)) }
                 if let Some(found) = self.record(id, &args).or_else(|| self.list(id, &args, known)).or_else(|| self.array(id, &args)) { return found }
                 if let [p] = args[..] && self.is(id, "std::core::logic", "Not") {
                     let member = self.test(p).unwrap_or(p);
