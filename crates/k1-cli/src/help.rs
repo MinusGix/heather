@@ -103,9 +103,11 @@ target/<name>.o, with a C header beside it:
   --header <file>    Also write a C header
   --proof <file>     Also write the proof about the object file, as a module
                      that `heather check` can check again
-  --report           Also say what the optimizer did, and which facts would have
-                     made the code better, such as `x <= 255`. After an `if` that
-                     tests one, it is known
+  --report           Also say how well the optimizer did: a line for each function,
+                     and which facts would have helped most
+  --report=<fn>      All about one function: each step, what is left in its loops,
+                     and each fact that would help, such as `x <= 255`
+  --report --json    All about each function, for a script, and nothing else
   --root <dir>       Import root (default: as for `heather check`)
   --cache <dir>      Keep checked modules here (default: as for `heather check`)
 
