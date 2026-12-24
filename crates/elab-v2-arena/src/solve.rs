@@ -962,13 +962,22 @@ impl Arena {
     pub fn is_closed(&self, x: ExprId) -> bool { self.about[x.index()].loose == 0 }
 
     pub fn depends_on(&mut self, x: ExprId, index: u32, d: usize) -> Result<bool> {
+        self.finds(x, index, d, &mut HashSet::default())
+    }
+
+    /// `without` has the terms that don't mention the variable. A term that is
+    /// used in many places is looked through once.
+    fn finds(&mut self, x: ExprId, index: u32, d: usize, without: &mut HashSet<(ExprId, u32)>) -> Result<bool> {
         if self.about[x.index()].loose <= index { return Ok(false) }
+        if let Var(i) = self.get(x) { return Ok(i == index) }
+        if without.contains(&(x, index)) { return Ok(false) }
         self.tick(d)?;
-        let mut found = self.get(x) == Var(index);
+        let mut found = false;
         self.get(x).map(|child, bind| {
-            found = found || self.depends_on(child, index + bind, d + 1)?;
+            found = found || self.finds(child, index + bind, d + 1, without)?;
             Ok(child)
         })?;
+        if !found { without.insert((x, index)); }
         Ok(found)
     }
 
