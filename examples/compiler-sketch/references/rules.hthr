@@ -210,11 +210,13 @@ namespace Places {
         }
     }
 
-    // How a reference to an owner is taken: with `&mut`, with `&`, or only to go along with a call.
+    // How a reference to an owner is taken: with `&mut`, with `&`, or only to go along with a call,
+    // because something points into it. `behind` goes along with an `&`, and nobody writes there.
     inductive Way {
         write,
         read,
-        along
+        along,
+        behind
     }
 
     // What is taken from an array or a slice: one cell, or a slice of its own. `long` is then the
@@ -1219,6 +1221,7 @@ namespace Places {
     fn kind_of(w: Way) → Kind {
         match w {
             read => Kind::reads,
+            behind => Kind::reads,
             _ => Kind::writes
         }
     }
@@ -1302,6 +1305,7 @@ namespace Places {
             word(d, _, _) => new_name(T, d, true, |_| true),
             lend(d, _, way) => match way {
                 along => new_name(T, d, false, |_| true),
+                behind => new_name(T, d, false, |_| true),
                 _ => taken(new_name(T, d, true, |_| true), d)
             },
             same(d, r, _) => taken(new_name(T, d, true, free_from(T, Name::reg(r))), d),

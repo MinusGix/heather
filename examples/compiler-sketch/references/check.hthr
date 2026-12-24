@@ -11,6 +11,7 @@ import native::table;
 import self::every;
 import self::rules;
 import self::table;
+import self::behind;
 
 namespace Places {
     namespace Short {
@@ -56,8 +57,6 @@ namespace Places {
             ended(r: Nat),
             // This one is only for reading, and the program writes with it, or takes an `&mut` from it.
             constant(x: Name),
-            // An `&` to something that holds an `&mut`.
-            holds_mut(x: Name),
             // This owner is only here because something points into it.
             closed(j: Nat),
             // Nothing says that these two are apart, and the call lends both, or returns both.
@@ -152,6 +151,7 @@ namespace Places {
         fn is_fixed(w: Way) → Bool {
             match w {
                 read => true,
+                behind => true,
                 _ => false
             }
         }
@@ -161,51 +161,46 @@ namespace Places {
 
         // May one take a reference like this to an owner that is there for `w`?
         fn no_lend(j: Nat, way, w: Way) → Option<Why> {
+            let closed_ = Some(Why::closed(j));
             match way {
-                along => None,
                 read => match w {
-                    along => Some(Why::closed(j)),
+                    along => closed_,
+                    behind => closed_,
                     _ => None
                 },
                 write => match w {
-                    along => Some(Why::closed(j)),
+                    along => closed_,
+                    behind => closed_,
                     read => Some(Why::constant(Name::root(j))),
                     write => None
-                }
-            }
-        }
-
-        // What is stored in the owners that `r` may lie in.
-        fn stored_kind(k: Nat, p: Known, r: Nat) → Kind { kind_all(p.rows, homes(k, near_of(reg_row(k, p, r)))) }
-
-        fn is_writes(a: Kind) → Bool {
-            match a {
-                writes => true,
-                _ => false
-            }
-        }
-
-        // There is no `&` to something that holds an `&mut`. What lies behind that one could still change,
-        // through a copy that was taken out before.
-        fn no_look(reads: Bool, a: Kind, x: Name) → Option<Why> { or_why(Bool::not(Bool::and(reads, is_writes(a))), Why::holds_mut(x)) }
-
-        fn is_look(way: Way) → Bool {
-            match way {
-                read => true,
-                _ => false
+                },
+                _ => None
             }
         }
 
         fn not_now(k: Nat, ways: Nat → Way, p: Known, o: Op) → Option<Why> {
             match o {
-                lend(_, j, way) => first_of(or_why(leb(Succ(j), k), Why::closed(j)), first_of(no_lend(j, way, ways(j)), no_look(is_look(way), kind_in(row_at(p.rows, j)), Name::root(j)))),
-                same(_, r, reads) => first_of(or_why(Bool::or(reads, Bool::not(only_reads(kind_now(k, p, r)))), Why::constant(Name::reg(r))), no_look(reads, stored_kind(k, p, r), Name::reg(r))),
+                lend(_, j, way) => first_of(or_why(leb(Succ(j), k), Why::closed(j)), no_lend(j, way, ways(j))),
+                same(_, r, reads) => or_why(Bool::or(reads, Bool::not(only_reads(kind_now(k, p, r)))), Why::constant(Name::reg(r))),
                 store_word(r, _) => or_why(may_write(k, ways, p, r), Why::constant(Name::reg(r))),
                 // `*r = x` uses `r` first. That may end `x`.
                 store_ref(r, x) => first_of(or_why(may_write(k, ways, p, r), Why::constant(Name::reg(r))), first_of(or_why(there(row_at(use_one(k, p.rows, up(k, now(p)(r)), Use::write), up(k, now(p)(x)))), Why::ended(x)), or_why(Bool::not(is_nil(homes(k, near_of(reg_row(k, p, r))))), Why::stale(r)))),
                 _ => None
             }
         }
+
+        // ## What a write ends besides
+        // The registers with the places that `o` writes to.
+        fn written(o: Op) → List<Nat> {
+            match o {
+                store_word(r, _) => [r],
+                store_ref(r, _) => [r],
+                _ => Nil
+            }
+        }
+
+        // What is left before a write to the places in `rs`.
+        fn ahead(k: Nat, p: Known, rs: List<Nat>) → Known { Known::mk(end_looks(k, p.rows, each(|r| up(k, now(p)(r)), rs)), p.now) }
 
         fn no_op(k: Nat, ways: Nat → Way, p: Known, o: Op) → Option<Why> { first_of(first_why(is_ended(k, p), needs(o)), not_now(k, ways, p, o)) }
 
@@ -235,9 +230,13 @@ namespace Places {
         fn open_in(g: Signature) → Nat → Bool {
             |j| match way_in(g)(j) {
                 along => false,
+                behind => false,
                 _ => true
             }
         }
+
+        // The routine may write to these.
+        fn loose_lent(g: Signature, c: Call) → List<Nat> { lent_open(c.lent)(|j| Bool::not(fixed_in(g)(j))) }
 
         // Is the routine's register `l` there at its end?
         fn gives(g: Signature, l: Nat) → Bool { there(reg_row(g.count, g.finish, l)) }
@@ -283,9 +282,9 @@ namespace Places {
             }
         }
 
-        // A routine has to know of an `&` or `&mut` that is stored in what it is lent. Otherwise an `&` could
-        // turn into an `&mut`, or it could give out an `&` to something that holds an `&mut`.
-        fn keeps_kind(was, says: Kind) → Bool { Bool::and(le_bit(only_reads(was), only_reads(says)), le_bit(is_writes(was), is_writes(says))) }
+        // A routine has to know of an `&` that is stored in what it is lent. Otherwise it could turn into
+        // an `&mut`.
+        fn keeps_kind(was, says: Kind) → Bool { le_bit(only_reads(was), only_reads(says)) }
 
         // What is stored around the place in `a` may be used, as references of the kind `says`.
         fn may_around(k: Nat, p: Known, says: Kind, a: Nat) → Bool { all_of(homes(k, near_of(reg_row(k, p, a))), |i| Bool::and(is_mine(row_at(p.rows, i)), Bool::and(not_twice(row_at(p.rows, i), i), keeps_kind(kind_in(row_at(p.rows, i)), says)))) }
@@ -530,8 +529,15 @@ namespace Places {
         fn flow(G: Nat → Signature, k: Nat, firm: Nat → Bool, ways: Nat → Way, c: Code) → Known → Found {
             match c {
                 skip => |t| Found::ok(Some(t), Nil),
-                op(o) => |t| unless(no_op(k, ways, t, o), Found::ok(Some(do_op(k, t, o)), Nil)),
-                call(c) => |t| unless(no_call(k, firm, ways, t, G(c.routine), c), Found::ok(Some(do_call(k, t, G(c.routine), c)), Nil)),
+                op(o) => |t| {
+                    let t = ahead(k, t, written(o));
+                    unless(no_op(k, ways, t, o), Found::ok(Some(do_op(k, t, o)), Nil))
+                },
+                call(c) => |t| {
+                    let g = G(c.routine);
+                    let t = ahead(k, t, loose_lent(g, c));
+                    unless(no_call(k, firm, ways, t, g, c), Found::ok(Some(do_call(k, t, g, c)), Nil))
+                },
                 seq(_, _) with (first, then) => |t| and_then(k, t, first(t), then),
                 branch(_, _, _) with (yes, no) => |t| either_way(k, t, yes(t), no(t)),
                 block(_) with (body) => |t| closed(k, t, body(t)),

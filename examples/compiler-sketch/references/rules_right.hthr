@@ -3257,6 +3257,7 @@ namespace Places {
             word(d, _, _) => |other, h| Kept_mine::mk(new_keeps(d, y, other, h), |_, _, no| false_elim(no)),
             lend(d, _, way) => match way {
                 along => |other, h| Kept_mine::mk(new_keeps(d, y, other, h), |_, _, no| false_elim(no)),
+                behind => |other, h| Kept_mine::mk(new_keeps(d, y, other, h), |_, _, no| false_elim(no)),
                 read => |other, h| Kept_mine::mk(new_keeps(d, y, other, taken(T, d, true, |_| true, h)), |_, _, no| false_elim(no)),
                 write => |other, h| Kept_mine::mk(new_keeps(d, y, other, taken(T, d, true, |_| true, h)), |_, _, no| false_elim(no))
             },

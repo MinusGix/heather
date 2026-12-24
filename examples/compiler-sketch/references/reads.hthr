@@ -1,6 +1,7 @@
 // What `&T` means: the value. As long as a program may still use an `&`, what lies there doesn't
-// change, whoever else has an `&` to it. And a routine that is lent `&x` starts with the same values
-// as with a copy of `x`.
+// change, whoever else has an `&` to it, and neither does what lies behind it: where the references
+// lead that are stored there. And a routine that is lent `&x` starts with the same values as with a
+// copy of `x`.
 //
 // In order: what a step leaves alone, `still_the_same` for the check, and `lent_or_copied`.
 import std::core;
@@ -14,6 +15,8 @@ import self::rules_right;
 import self::alike;
 import self::table;
 import self::turns_right;
+import self::behind;
+import self::behind_right;
 import self::check;
 import self::flow_right;
 import self::own_right;
@@ -25,10 +28,37 @@ namespace Places {
     // `p` is a place, and all that the step writes to is apart from it.
     fn Untouched(s, s2: State, p: Path()) → Sort { (c: Path()) → Under(c, p) → s2.tree(c) == s.tree(c) }
 
+    // The places that one gets to from `p`: `p` itself, and where the references lead that are stored
+    // in such a place.
+    inductive Seen_from(s: State, p: Path()): Path() → Sort {
+        itself: Seen_from(s, p, p),
+        behind(e, c, z: Path(), h: Seen_from(s, p, e), under: Under(c, e), cell: s.tree(c) == Cell::ref(z)): Seen_from(s, p, z)
+    }
+
+    // All that one can read from `p` is the same.
+    fn Same_to(s, s2: State, p: Path()) → Sort { (e: Path()) → Seen_from(s, p, e) → Untouched(s, s2, e) }
+
+    // Then one gets to the same places too. So this holds over any number of steps.
+    theorem same_places({ s, s2: State }, { p: Path() }, h: Same_to(s, s2, p), e: Path(), seen: Seen_from(s2, p, e)): Seen_from(s, p, e) {
+        match seen {
+            itself => Seen_from::itself,
+            behind(e, c, z, _, under, cell) with (ih) => Seen_from::behind(e, c, z, ih, under, chain(flip(h(e, ih, c, under)), cell))
+        }
+    }
+
+    theorem same_past({ s, s2, s3: State }, { p: Path() }, h: Same_to(s, s2, p), g: Same_to(s2, s3, p), again: (e: Path()) → Seen_from(s, p, e) → Seen_from(s2, p, e)): Same_to(s, s3, p) { |e, seen, c, under| chain(g(e, again(e, seen), c, under), h(e, seen, c, under)) }
+
     theorem not_both_under({ p, q: Path() }, c: Path(), a: Apart(p, q), one: Under(c, p), two: Under(c, q)): Empty {
         match comparable(c, p, q, one, two) {
             Inl(h) => a.left(h),
             Inr(h) => a.right(h)
+        }
+    }
+
+    theorem fact_apart(a: Know, p, q: Path()): is_apart(a) == true → Fact(a, p, q) → Apart(p, q) {
+        match a {
+            apart => |_, h| h,
+            _ => |no, _| impossible_ft(no)
         }
     }
 
@@ -87,6 +117,60 @@ namespace Places {
             }
         }
 
+        // ## What lies behind
+        theorem listed_as(f: Nat → Nat, rs: List<Nat>, r: Nat): Listed(rs, r) → Listed(each(f, rs), f(r)) {
+            match rs {
+                Nil => |h| h,
+                Cons(_, _) with (ih) => |h| match h {
+                    Inl(e) => Inl(mapped(f, e)),
+                    Inr(h) => Inr(ih(h))
+                }
+            }
+        }
+
+        // `z` is a place that somebody writes to, and `y` an `&` that may still be used behind that. No place
+        // that one gets to from `y` is one of those from which one gets to `z`.
+        theorem behind_far({ k: Nat }, { s0: Start }, { t: Known }, { s: State }, { m: Machine }, { at_: Path() → Adr }, F: Fine(k, t), w: World(k, s0, what(k, t), s, m, at_), rs: List<Nat>, y, r: Nat, reads: only_reads(kind_now(k, t, y)) == true, still: is_mine(reg_row(k, ahead(k, t, rs), y)) == true, in_: Listed(rs, r), there_: Here(reg_row(k, t, r)), p, z: Path(), at_y: Points(s.regs(y), p), at_r: Points(s.regs(r), z), far: Apart(p, z), e: Path(), seen: Seen_from(s, p, e)): Apart(e, z) {
+            let L = (ahead_right(F, rs)).looks;
+            let f = what(k, t);
+            let low_ = |i: Nat, low: i < k| side_true(leb(Succ(i), k), Some(i), None, leb_true(_, _, low));
+            let y_ = (L.blinded.rows(up(k, now(t)(y)))).dim.here_(mine_here(_)(still));
+            // No owner that `e` lies in is one of those.
+            let Out = |e: Path()| (i: Nat) → (c: Path()) → i < k → Under(c, e) → Under(c, [i]) → Listed(L.js, i) → Empty;
+            let first: Out(p) = |i, c, low, one, two, h| match told_bool(is_apart(f.know(Name::reg(y), Name::root(i)))) {
+                Inl(yes) => not_both_under(c, fact_apart(_, p, [i], yes, w.known(Name::reg(y), Name::root(i), p, [i], at_y, Refl())), one, two),
+                Inr(no) => {
+                    let i_ = F.good.owners(i, low);
+                    let is_ = chain(read_pair(k, t.rows, Name::reg(now(t)(y)), Name::root(i), up(k, now(t)(y)), i, Refl(), low_(i, low), y_, i_), flip(pair_back(F.good, i, up(k, now(t)(y)), i_, y_)));
+                    impossible_tf(chain(flip(still), L.blinded.over(up(k, now(t)(y)), ⟨i, (h, chain(mapped(is_apart, flip(is_)), no))⟩, reads)))
+                }
+            };
+            let go: Pair<Apart(e, z), Out(e)> = match seen {
+                itself => (far, first),
+                behind(e, c, q, _, under, cell) with (ih) => {
+                    let ⟨i, low, root⟩ = under_root(w.lies, c)(Places::there_(s.tree, c, _, cell, ()));
+                    let out = ih.snd(i, c, low, under, root);
+                    let i_ = F.good.owners(i, low);
+                    let held: Holds(s, Name::root(i), q) = ⟨c, (root, cell)⟩;
+                    (match told_bool(is_apart(f.know(Name::root(i), Name::reg(r)))) {
+                        Inl(yes) => fact_apart(_, q, z, yes, w.known(Name::root(i), Name::reg(r), q, z, held, at_r)),
+                        Inr(no) => {
+                            let is_ = chain(read_pair(k, t.rows, Name::root(i), Name::reg(now(t)(r)), i, up(k, now(t)(r)), low_(i, low), Refl(), i_, there_), flip(pair_back(F.good, up(k, now(t)(r)), i, there_, i_)));
+                            false_elim(out(L.holds(up(k, now(t)(r)), i, low, listed_as(|r| up(k, now(t)(r)), rs, r)(in_), chain(mapped(is_apart, flip(is_)), no))))
+                        }
+                    }, |j, c2, less, one, two, h| match told_bool(is_apart(f.know(Name::root(i), Name::root(j)))) {
+                        Inl(yes) => not_both_under(c2, fact_apart(_, q, [j], yes, w.known(Name::root(i), Name::root(j), q, [j], held, Refl())), one, two),
+                        Inr(no) => {
+                            let j_ = F.good.owners(j, less);
+                            let is_ = chain(read_pair(k, t.rows, Name::root(i), Name::root(j), i, j, low_(i, low), low_(j, less), i_, j_), flip(pair_back(F.good, j, i, j_, i_)));
+                            out(L.closed(j, i, low, h, chain(mapped(is_apart, flip(is_)), no)))
+                        }
+                    })
+                }
+            };
+            go.fst
+        }
+
         theorem reader_stays({ k: Nat }, { s0: Start }, { t: Known }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, what(k, t), s, m, at_), y, z: Nat, reads: only_reads(kind_now(k, t, y)) == true, writes: only_reads(kind_now(k, t, z)) == false, p, q: Path(), h: Points(s.regs(y), p), g: Points(s.regs(z), q), stay: Stays_on(k, t, y, z)): Apart(p, q) {
             match Places::either(_, _, stay) {
                 Inl(e) => impossible_tf(chain(flip(reads), chain(mapped(|x: Name| only_reads(kinds(k, t.rows)(x)), name_eq(Name::reg(now(t)(y)), Name::reg(now(t)(z)), e)), writes))),
@@ -139,33 +223,75 @@ namespace Places {
             }
         }
 
+        theorem lent_loose(xs: List<Nat>): (on: Nat → Bool) → (j, a: Nat) → arg(xs, j) == Some(a) → on(j) == true → Listed(lent_open(xs)(on), a) {
+            match xs {
+                Nil => |_, _, a, h, _| Option::none_ne_some(a, h, _),
+                Cons(x, xs) with (ih) => |on, j, a| match j {
+                    Zero => |e, yes| along(|ys: List<Nat>| Listed(ys, a), flip(side_true(_, _, _, yes)), Inl(Option::some_inj(_, _, e))),
+                    Succ(j) => |e, yes| on_either(on(0), |ys: List<Nat>| Listed(ys, a), Inr(ih(|j| on(Succ(j)), j, a, e, yes)), ih(|j| on(Succ(j)), j, a, e, yes))
+                }
+            }
+        }
+
+        theorem written_listed(o: Op, r: Nat): Written(o, r) → Listed(written(o), r) {
+            match o {
+                store_word(_, _) => |h| Inl(h),
+                store_ref(_, _) => |h| Inl(h),
+                _ => |h| false_elim(h)
+            }
+        }
+
+        theorem written_ready(k: Nat, u: Known, o: Op, r: Nat, h: first_why(is_ended(k, u), needs(o)) == None): Written(o, r) → usable(reg_row(k, u, r)) == true {
+            let at_: (o: Op) → first_why(is_ended(k, u), needs(o)) == None → (j, q: Nat) → arg(needs(o), j) == Some(q) → usable(reg_row(k, u, q)) == true = |_, h, j, q, e| not_stale(k, u, q, (none_first(_, _, none_at(_, _, h, j, q, e))).fst);
+            match o generalizing (h) {
+                store_word(q, i) => |e| along(|r: Nat| usable(reg_row(k, u, r)) == true, e, at_(Op::store_word(q, i), h, 0, q, Refl())),
+                store_ref(q, x) => |e| along(|r: Nat| usable(reg_row(k, u, r)) == true, e, at_(Op::store_ref(q, x), h, 0, q, Refl())),
+                _ => |no| false_elim(no)
+            }
+        }
+
+        theorem kind_ahead({ k: Nat }, { t: Known }, F: Fine(k, t), rs: List<Nat>, r: Nat): kind_now(k, ahead(k, t, rs), r) == kind_now(k, t, r) { ((ahead_right(F, rs)).looks.blinded.rows(up(k, now(t)(r)))).dim.kind }
+
+        // The step uses `r`, and writes there. So that is far from all that one gets to from `y`.
+        theorem step_far({ k: Nat }, { s0: Start }, { t: Known }, { s: State }, { m: Machine }, { at_: Path() → Adr }, F: Fine(k, t), w: World(k, s0, what(k, t), s, m, at_), G: Nat → Signature, c: Code, y: Nat, reads: only_reads(kind_now(k, t, y)) == true, still: Stays_there(G, k, t, y, c), r: Nat, u: Use, used_: Uses(G, kinds_now(k, t), c, r, u), hit: hits(u, kind_now(k, t, y)) == true, writes: only_reads(kind_now(k, ahead(k, t, step_writes(G, c)), r)) == false, in_: Listed(step_writes(G, c), r), ready: usable(reg_row(k, ahead(k, t, step_writes(G, c)), r)) == true, p, z: Path(), at_y: Points(s.regs(y), p), at_r: Points(s.regs(r), z), e: Path(), seen: Seen_from(s, p, e)): Apart(e, z) {
+            let rs = step_writes(G, c);
+            let A = ahead_right(F, rs);
+            let writes = chain(flip(mapped(only_reads, kind_ahead(F, rs, r))), writes);
+            behind_far(F, w, rs, y, r, reads, still.looks, in_, (A.looks.blinded.rows(up(k, now(t)(r)))).dim.here_(used_here(_)(ready)), p, z, at_y, at_r, reader_stays(w, y, r, reads, writes, p, z, at_y, at_r, still.there_.stays_(r, u, used_, hit)), e, seen)
+        }
+
         // A step of a program that passes. If the reader `y` may still be used behind it, and isn't a new
-        // one, then all that lies there is as it was. So a program that uses `y` for as long as the check
-        // lets it always reads the same value, as if it had a copy.
-        theorem still_the_same(P: Nat → Program, pass: (i: Nat) → passes_check(P, P(i)) == true, d, k: Nat, t: Known, F: Fine(k, t), firm: Nat → Bool, ways: Nat → Way, { s0, s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, begun(ways, s0), what(k, t), s, m, at_), c: Code, v: Known, xs: List<Option<Known>>, checks: flow(sigs(P), k, firm, ways, c)(t) == Found::ok(Some(v), xs), y: Nat, reads: only_reads(kind_now(k, t, y)) == true, other: makes_new(c, y) == false, may: is_ended(k, v, y) == None, s2: State, run: Runs(Meaning(routines(P), d), c)(s)(None)(s2), p: Path(), at_y: Points(s.regs(y), p)): Untouched(s, s2, p) {
+        // one, then all that one can read with it is as it was: what lies at its place, and behind the
+        // references there. So a program that uses `y` for as long as the check lets it always reads the
+        // same value, as if it had a copy.
+        theorem still_the_same(P: Nat → Program, pass: (i: Nat) → passes_check(P, P(i)) == true, d, k: Nat, t: Known, F: Fine(k, t), firm: Nat → Bool, ways: Nat → Way, { s0, s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, begun(ways, s0), what(k, t), s, m, at_), c: Code, v: Known, xs: List<Option<Known>>, checks: flow(sigs(P), k, firm, ways, c)(t) == Found::ok(Some(v), xs), y: Nat, reads: only_reads(kind_now(k, t, y)) == true, other: makes_new(c, y) == false, may: is_ended(k, v, y) == None, s2: State, run: Runs(Meaning(routines(P), d), c)(s)(None)(s2), p: Path(), at_y: Points(s.regs(y), p)): Same_to(s, s2, p) {
             let O = In_order::mk(|i| (pass_order(P, P(i), pass(i))).fst, |i| (pass_order(P, P(i), pass(i))).snd);
+            let G = sigs(P);
             match c generalizing (checks, other, run) {
                 op(o) => {
-                    let still = step_stays(sigs(P), O.ends, k, t, F, Code::op(o), firm, ways, v, xs, y, other, may, checks);
+                    let still = step_stays(G, O.ends, k, t, F, Code::op(o), firm, ways, v, xs, y, other, may, checks);
                     let does: Does(o, s, s2) = match d generalizing (run) {
                         Zero => run.snd,
                         Succ(_) => run.snd
                     };
-                    let ok = (not_refused(_, _, v, xs, checks)).fst;
-                    op_leaves(does, p, |r, q, h, at_r| reader_stays(w, y, r, reads, writer(k, ways, t, o, (none_first(_, _, ok)).snd, r, h), p, q, at_y, along(|v: Cell| Points(v, q), flip(at_r), Refl()), still.stays_(r, Use::write, written_used(_, o, r, h), Refl())))
+                    let u = ahead(k, t, written(o));
+                    let ok = none_first(_, _, (not_refused(_, _, v, xs, checks)).fst);
+                    |e, seen| op_leaves(does, e, |r, z, h, at_r| step_far(F, w, G, Code::op(o), y, reads, still, r, Use::write, written_used(_, o, r)(h), Refl(), writer(k, ways, u, o, ok.snd, r, h), written_listed(o, r)(h), written_ready(k, u, o, r, ok.fst)(h), p, z, at_y, along(|v: Cell| Points(v, z), flip(at_r), Refl()), e, seen))
                 },
                 call(c) => match d generalizing (run) {
                     Zero => false_elim(run.snd),
                     Succ(d) => {
-                        let ⟨_, sent, u, does, is_⟩ = run;
-                        let still = step_stays(sigs(P), O.ends, k, t, F, Code::call(c), firm, ways, v, xs, y, other, may, checks);
-                        let g = sigs(P)(c.routine);
+                        let ⟨_, sent, end, does, is_⟩ = run;
+                        let still = step_stays(G, O.ends, k, t, F, Code::call(c), firm, ways, v, xs, y, other, may, checks);
+                        let g = G(c.routine);
+                        let u = ahead(k, t, loose_lent(g, c));
+                        let A = ahead_right(F, loose_lent(g, c));
                         let ok = (not_refused(_, _, v, xs, checks)).fst;
-                        let R = call_done(F, firm, ways, w, c, g, O.starts_(c.routine), O.ends(c.routine), ok, sent, _, _, references_right(P, pass, d, c.routine), u, does);
-                        let T = call_tests(k, firm, ways, t, g, c, ok);
-                        along(|s2: State| Untouched(s, s2, p), flip(is_), call_leaves(R.done, p, |j, a, q, loose, lent, at_a| {
-                            let writes = constant_at(k, t, c.lent)(fixed_in(g), T.constant, j, a, lent, loose);
-                            reader_stays(w, y, a, reads, writes, p, q, at_y, at_a, still.stays_(a, _, Inr(⟨j, (lent, Refl())⟩), sent_hits(open_in(g)(j), kind_now(k, t, a), kind_now(k, t, y), writes, reads)))
+                        let R = call_done(A.goes.fine, firm, ways, world_weaker(A.less, w), c, g, O.starts_(c.routine), O.ends(c.routine), ok, sent, _, _, references_right(P, pass, d, c.routine), end, does);
+                        let T = call_tests(k, firm, ways, u, g, c, ok);
+                        along(|s2: State| Same_to(s, s2, p), flip(is_), |e, seen| call_leaves(R.done, e, |j, a, z, loose, lent, at_a| {
+                            let writes = constant_at(k, u, c.lent)(fixed_in(g), T.constant, j, a, lent, loose);
+                            step_far(F, w, G, Code::call(c), y, reads, still, a, _, Inr(⟨j, (lent, Refl())⟩), sent_hits(open_in(g)(j), kind_now(k, t, a), kind_now(k, t, y), chain(flip(mapped(only_reads, kind_ahead(F, loose_lent(g, c), a))), writes), reads), writes, lent_loose(c.lent)(|j| Bool::not(fixed_in(g)(j)), j, a, lent, mapped(Bool::not, loose)), T.lent(j, a, lent), p, z, at_y, at_a, e, seen)
                         }))
                     }
                 },
