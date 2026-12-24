@@ -1,7 +1,7 @@
 # prefix_sums: a total that is also stored in each round
 
-2026-12-24 02:13 UTC, commit c6a199d86  
-Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
+2026-12-24 04:50 UTC, commit 23cbfd8b1  
+Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 The compiler needs the buffer and the total from one loop, and makes two loops. The second would need the buffer as it was. The reader's branch has repaired this.
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 4,096 | 0.91 (0.95) | 0.91 (0.95) | 0.95 (1.00) |
-| 131,072 | 0.90 (0.98) | 0.88 (1.29) | 0.88 (0.92) |
-| 4,194,304 | 0.97 (1.05) | 0.91 (0.97) | 0.93 (1.01) |
+| 4,096 | 0.95 (1.00) | 0.97 (1.00) | 0.96 (1.00) |
+| 131,072 | 0.97 (1.02) | 0.97 (1.18) | 0.97 (1.00) |
+| 4,194,304 | 1.17 (5.06) | 2.39 (5.15) | 1.19 (4.05) |
 | instructions | 5.02 | 5.02 | 2.44 |
 | bytes of code | 31 | 31 | 127 |
 
