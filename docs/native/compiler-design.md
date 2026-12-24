@@ -1889,8 +1889,8 @@ processors in the tables, and the counts are what this stage makes of the operat
 | divide | a latency of 17 to 102 | takes `rax` and `rdx`, and one or two instructions before it. 8 and 16 bits take two more |
 | a value more than fit in registers | 2 for each use, times the rounds of the loop | |
 
-**Vector instructions** are in the machine model from the start. A vector will be one more type of value, with its own row of 16 registers ([how a program gets them, and what changes here](vectors-in-the-source.md#the-second-row-of-registers), a proposal). Nothing here
-depends on there being only one row.
+**Vectors** are one more type of value, `Ty::lanes(n, k)`, with their own row of 16 registers. A program gets them by writing `Lanes<A, n>` ([what is built, and what comes next](vectors-in-the-source.md#the-second-row-of-registers)). That a plain loop gets them
+is still a proposal.
 
 ## 11. The machine underneath
 
