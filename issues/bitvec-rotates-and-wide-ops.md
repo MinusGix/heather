@@ -1,61 +1,57 @@
 ---
-title: BitVec rotates, byte swap, widening multiply and add with carry, with cheap evaluation
+title: Laws of machine words for any width, products of double width, and carries
 status: open
-labels: [bitvec,stdlib,mathematics,performance]
+labels: [bitvec, stdlib, mathematics, performance, lost-in-cutover]
 area: heather-in-heather
-milestone: [crypto-hash]
+milestone: [none]
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
-`lib/std/bitvec` has shifts, extensions, `concat`, `split` and the ring
-ℤ/2ⁿ, but no rotate, no byte swap, no widening multiply, no add with
-carry, no population count and no leading-zero count. Hashes and ciphers
-are written in exactly these, and so are bit sets and the decimal printer.
+`lib/std/data/bitvec` has rotates, byte swap, `popcount`, `clz` and `ctz`, and
+`bv_decide` and `omega` prove much about words. These check today:
 
-Measured for `docs/native/native-lexer-crypto-roadmap.md` (probes in the project
-folder's `native-roadmap/`, release binary, cloud box, width one):
+```heather
+theorem a(x: u32): (x.rotr(3)).rotr(5) = x.rotr(8) { by bv_decide }
+theorem b(n: Nat, x, y: BitVec(n), h: x.toNat() + y.toNat() < pow(2, n)):
+    (x + y).toNat() = x.toNat() + y.toNat() { by omega }
+```
 
-| probe | kernel steps |
-|---|---|
-| a 32-bit rotate by 13 as `shift_right(13) | shift_left(19)` | 2,981 |
-| the same rotate as `drop_low(13, 19).concat(take_low(13, 19))` | 684 |
-| one 32-bit `add` | 1,388 |
-| SHA-256's Σ0 (three rotates from shifts) | 7,618 |
-| one SHA-256 round | about 21,000 |
-| sixteen rounds | 338,559 |
-| one block by a single `refl` | `OutOfFuel` at 2^20 |
+So most of the old lemmas about sums, products and masks that don't overflow
+need not come back. Four things are missing.
 
-A shift by `k` is `k` one-bit shifts, each linear in the width, so a rotate
-built from shifts pays for the count twice.
+**Changing the width, for any width.** The old library had about forty such
+laws. No tactic proves them, and no lemma does:
 
-## Scope
+```heather
+theorem c(n, k: Nat, x: BitVec(n)):
+    BitVec::truncate(n, k, BitVec::zero_extend(k, x)) = x { by simp }
+// simp could not prove the equality
+theorem d(x, y: u32):
+    (x.resize(64) * y.resize(64)).toNat() = x.toNat() * y.toNat() { by omega }
+// omega: counterexample
+```
 
-- `BitVec::rotl`/`rotr` defined by `split` and `concat` (linear in the
-  width, independent of the count), with: the shift-pair spelling as a
-  theorem, inverses, composition (`rotr(a).rotr(b) = rotr((a + b) mod n)`),
-  distribution over the bitwise operations, and the `toNat` reading.
-- `bswap` over `bytes_le`/`bytes_be`; `mul_wide` (`BitVec(n) → BitVec(n) →
-  BitVec(n + n)`, with `toNat` the product); `adc`/`sbb` returning the
-  carry, tied to `carry_add`; `popcount`, `clz`, `ctz`.
-- Each with a definition cheap under kernel evaluation, since
-  specifications are checked by evaluating them.
-- Surface symbols are a separate question (`integer-operator-symbols`
-  already took `<<` and `>>`); method names suffice here.
+Bring back the laws of `truncate`, `zero_extend`, `sign_extend` and `resize` with
+each other, with `toNat` and with shifts, and teach them to `simp` and `omega`.
+
+**Products of double width, and carries.** `mul_wide(x, y)` with both halves and
+the theorem that its `toNat` is the product. Addition and subtraction that
+also give the carry (`carry_out` in `bits.hthr` computes it alone). Long
+numbers, hashes and division by a constant use these.
+
+**Rotates at any width.** `(x.rotr(a)).rotr(b) = x.rotr(a + b)`, and rotates over
+`&`, `|` and `^`, are proved only at a fixed width.
+
+**Reading words from bytes.** The old `be_join_32`, `be_join_64`, `swap_bytes_32` and
+`swap_bytes_64` said that reading big-endian and swapping agree.
 
 ## Done when
 
-SHA-256's "abc" block is one `refl` (or two stage theorems), and `ring`
-and the bit-vector automation still read goals that mention the new
-operations through their unfolding lemmas.
+The two refused theorems above check, `mul_wide` is there with its theorem, and
+a proof in `lib/std/crypto` or `lib/native` gets shorter by using them.
 
-## What it assumes from elsewhere
+Old statements: `git show legacy-final-2026-12:lib/std/bitvec/bitvec.hthr`, and
+`bitvec_nat.hthr`, `bitvec_resize.hthr`, `bitvec_bytes.hthr` beside it.
 
-- **[[sha2-specification]]** is the first client.
-- **[[lrat-certified-bitvector-decision]]** owns deciding bit-vector
-  identities. Assumed here: nothing; the laws above are proved by hand or
-  by induction on the width.
-
-## Log
-
-- 2026-11-10: Rotates are in, as `lib/std/bitvec/bitvec_rotate.hthr`: `BitVec::rotr` and `rotl` defined as FIPS 180-4's shift pair, with `rotr_shifts`/`rotl_shifts` (the unfolding a compiled word function's proof uses) and each in terms of the other. Beside it, `lib/std/bitvec/bitvec_resize.hthr`: `BitVec::resize(w)` (`ofNat ∘ toNat`, FunctionIR's `Resize`) with its laws against `zero_extend`, `truncate`, every bitwise and arithmetic operation, both shifts and both comparisons, and `shift_pair_resize` (left and back by `m - n` is the low `n` bits, widened). Also `BitVec::bxor_all_ones` in `bitvec.hthr`. Still owed here: a rotation linear in the width alone (`drop_low` and `concat`, and its equation with the shift pair), so that evaluating a specification does not pay the count twice; and the wide operations (64×64→128, add with carry), which [[numeral-linked]] and the field arithmetic both need.
+The text before the move to K1: `git show legacy-final-2026-12:issues/bitvec-rotates-and-wide-ops.md`.
