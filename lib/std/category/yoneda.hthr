@@ -46,7 +46,7 @@ namespace Yoneda {
         })
     }
 
-    theorem fully_faithful(C: Category.[0]): fully_faithful(C, Fun(op(C), SetoidCat()), embedding(C)) { fully_faithful_of_inverse(C, Fun(op(C), SetoidCat()), embedding(C), λ a b => eval(op(C), a, hom_from(op(C), b)), λ a b => eta(op(C), a, hom_from(op(C), b)), λ a b => C.lid(a, b), λ a b s t p => p(a, C.ident(a))) }
+    theorem fully_faithful(C: Category.[0]): std::category::functor::fully_faithful(C, Fun(op(C), SetoidCat()), embedding(C)) { fully_faithful_of_inverse(C, Fun(op(C), SetoidCat()), embedding(C), λ a b => eval(op(C), a, hom_from(op(C), b)), λ a b => eta(op(C), a, hom_from(op(C), b)), λ a b => C.lid(a, b), λ a b s t p => p(a, C.ident(a))) }
 
     // Evaluating the two natural transformations gives arrows in reverse
     // directions. The inverse equations follow from eta at these arrows.

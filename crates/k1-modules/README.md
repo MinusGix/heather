@@ -18,7 +18,9 @@ links them for wire and object output.
 ## Names
 
 A declaration belongs to the module that declares it, so two modules can use
-the same name. A name in a source file means, in order:
+the same name. In its own definition a declaration's name is the declaration
+itself, and nothing else. There `half` can't be the library's, which is still
+`std::num::nat::half`. Otherwise a name in a source file means, in order:
 
 1. a declaration of the module itself,
 2. a name chosen with `import a::b::{name};`,

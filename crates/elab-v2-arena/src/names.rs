@@ -259,6 +259,20 @@ impl Module {
         (self.find(name), Cow::Owned(name.to_owned()))
     }
 
+    /// Whether a name will mean `own`, once that is declared. It is the full
+    /// name of a declaration in the scope that is open now.
+    pub(super) fn will_mean(&self, name: &str, own: &str) -> bool {
+        if !own.ends_with(name) { return false }
+        let mut scope = self.scope.as_str();
+        loop {
+            let key = format!("{scope}{name}");
+            if key == own { return true }
+            let Some(parent) = scope.strip_suffix("::") else { return false };
+            if !matches!(self.find(&key), Found::Absent) { return false }
+            scope = parent.rfind("::").map_or("", |i| &parent[..i + 2]);
+        }
+    }
+
     /// The type that a constructor builds.
     pub(super) fn built_by(&self, id: u32) -> Option<u32> {
         let end = self.constructors.partition_point(|&(first, _)| first <= id);

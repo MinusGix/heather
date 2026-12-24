@@ -108,7 +108,7 @@ theorem Above::trans<V>({ up: V → V }, { a, b, c: V }, h: Above(up, a, b), k: 
 }
 
 // `b` can be reached, and `a` dominates it.
-fn Rooted::Dominates<V: Compare>(g: Rooted<V>, a, b: V) → Sort { Reaches(g.graph, g.start, b) ∧ Dominates(g.graph, g.start, a, b) }
+fn Rooted::Dominates<V: Compare>(g: Rooted<V>, a, b: V) → Sort { Reaches(g.graph, g.start, b) ∧ std::graph::dominates::Dominates(g.graph, g.start, a, b) }
 
 // `p` can be the parent of `b`: it comes earlier, and no dominator gets lost.
 struct Parent<V: Compare>(g: Rooted<V>, b, p: V) {

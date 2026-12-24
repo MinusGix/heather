@@ -132,6 +132,8 @@ impl Elab<'_, '_> {
                 && let Some((i, _)) = self.local(path[0].kind)
             {
                 proofs.push(var(i));
+            } else if self.is_own(path) {
+                return Err(self.itself(&name, self.module.lookup(&name)).at(arg.span));
             } else if let Some(id) = self.module.lookup(&name) {
                 proofs.push(constant(id));
             } else if let Some(e) = self.module.ambiguity(&name) {

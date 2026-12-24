@@ -768,6 +768,7 @@ impl Module {
         self.fresh(&name).map_err(|e| e.at(h.name.span))?;
         arena.levels.bind(ast, h)?;
         let mut el = Elab::new(ast, self, arena, ctx, children);
+        el.naming = (!anonymous).then_some((h.name.kind, "declaration"));
         let instance = ast[root].kind.instance;
         let function = matches!(item, Item::Fn(..));
         let defaults = el.header(h, function && !instance)?;
@@ -779,6 +780,7 @@ impl Module {
                 el.own = Some((h.name.kind, lends.clone()));
             }
             el.a.finish_statement(el.module)?;
+            if let Some((_, what)) = &mut el.naming { *what = if function { "function" } else { "theorem" }; }
             if el.module.record_info { el.note_header(h, ty); }
             el.proving = matches!(item, Item::Theorem(..));
             // Only a direct match body can use its minors as the
@@ -977,6 +979,8 @@ struct Elab<'a, 'b> {
     ast: &'a s::Ast<'a>,
     module: &'b Module,
     function: Option<(&'a s::Header, Index)>,
+    /// The declaration that is being made: its name, and what it is once its type is known.
+    naming: Option<(SymId, &'static str)>,
     // Whether it calls itself on parts of parts.
     deep: bool,
     recursive_defaults: &'b [(usize, defaults::Given)],
@@ -1060,6 +1064,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             notes: vec![],
             block_end: 0,
             function: None,
+            naming: None,
             deep: false,
             recursive_defaults: &[],
             recursive_parent: None,
@@ -2054,8 +2059,7 @@ impl<'a> Elab<'a, '_> {
         let [head] = path.as_slice() else { return false };
         self.ast[head.kind] == name && self.local(head.kind).is_none()
             && !self.lets.iter().any(|l| l.0 == Some(head.kind))
-            && !(self.function.is_some_and(|(h, _)| h.name.kind == head.kind) && !self.children.is_empty())
-            && self.module.lookup(name).is_none()
+            && !self.is_own(path) && self.module.lookup(name).is_none()
     }
     /// Whether this is `Squash::mk` of the built-in `Squash`.
     fn packs(&self, i: Index) -> bool {

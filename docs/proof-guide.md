@@ -209,7 +209,9 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 
 - `fn f(…) → T decreases m { … }` may call itself wherever `m` goes down. `omega` finds
   that from the hypotheses in scope, and each arm of an `if`, `&&`, `||`, `!` or `match`
-  knows how its test came out.
+  knows how its test came out. Without `decreases`, a function can call itself only in the
+  arms of a `match` on a parameter, if that is the whole body. Its name never means another
+  function: `BitVec::mul` calls the one for numbers as `std::num::nat::mul`.
 - `f_eq(args)` proves that a call equals the body. After it, `Condition::taken(h)` and
   `Condition::skipped(h)` pick the side of an `if` whose test holds or fails:
   `chain(f_eq(i, s), Condition::taken(h))`. `Refl()` can take a step only while the measure
