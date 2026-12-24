@@ -174,7 +174,7 @@ namespace Native {
         x86::Thread::Program::Program::mk(sound, there.fst, there.snd)
     }
 
-    theorem copy_serves(own: Rights, offers: Target::Offered(Target::usual, own.features), start: Nat, all: List<BitVec(8)>, asks: Bool, words: Nat, base: Linear, there: Rights::Holds(own, after_bytes(base, start), Given::bytes(Given::copy)), vs: Vals(Given::params(Given::copy))): Serves(own, alone_layout(Given::copy, start, all, asks), words, base, after_bytes(base, start), Given::routine(Given::copy), vs, Given::does(Given::copy)(vs)) {
+    theorem copy_serves(own: Rights, offers: Target::Offered(Target::usual, own.features), start: Nat, all: List<BitVec(8)>, asks: Bool, words: Nat, base: Linear, there: Rights::Holds(own, after_bytes(base, start), Given::bytes(Given::copy)), vs: Vals(Given::params(Given::copy))): Serves(own, alone_layout(Given::copy, start, all, asks), words, base, after_bytes(base, start), Given::routine(Given::copy), vs, Inl((std::data::list::copied::copied(vs.fst, vs.snd.fst), ()))) {
         λ f may_ slots enough A home to regs o x arr given => {
             let la := after_bytes(base, start);
             let n := CopyOver::count(x);

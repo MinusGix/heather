@@ -257,10 +257,10 @@ namespace Native {
 
     // A routine with code of its own answers a routine of the program that calls it.
     theorem call_reached(own: Rights, base: Linear, o: Layout, plans: Part → Picked → Planned, parts: List<Part>, h: InMemory(own, base, o, plans, parts), words: Nat, f: Routine, c: Native::Code(f.ways, Table::of_list(f.params)), found: program_of(parts)(f) = Some(c), g: Routine, in_: Member(g, calls_in(c)), none: program_of(parts)(g) = None, vs: Vals(g.params), r: Left(g.ways), gives: Gives(g, native::given::Native::given(g), vs, r)): CanCall(own, base, o, words, g, vs, r) {
-        let P := λ(g: Routine)(d: Vals(g.params) → Left(g.ways)) => Member(g, calls_in(c)) → program_of(parts)(g) = None → (vs: Vals(g.params)) → CanCall(own, base, o, words, g, vs, d(vs));
-        have by_kind: ((d: Option<Vals(g.params) → Left(g.ways)>) → native::given::Native::given(g) = d → Gives(g, d, vs, r) → CanCall(own, base, o, words, g, vs, r)) := λ d => match d {
+        let P := λ(g: Routine)(d: Vals(g.params) → Option<Left(g.ways)>) => Member(g, calls_in(c)) → program_of(parts)(g) = None → (vs: Vals(g.params)) → (r: Left(g.ways)) → d(vs) = Some(r) → CanCall(own, base, o, words, g, vs, r);
+        have by_kind: ((d: Option<Vals(g.params) → Option<Left(g.ways)>>) → native::given::Native::given(g) = d → Gives(g, d, vs, r) → CanCall(own, base, o, words, g, vs, r)) := λ d => match d {
             None => λ _ no => false_elim(no),
-            Some(d) => λ is_ gives => J(λ(r: Left(g.ways)) _ => CanCall(own, base, o, words, g, vs, r), given_each(P, λ k in_ none vs => given_reached(own, base, o, words, k, h.calls(f, c, found, k, in_, none), vs), g, d, is_)(in_, none, vs), gives)
+            Some(d) => λ is_ gives => given_each(P, λ k in_ none vs r does => given_reached(own, base, o, words, k, h.calls(f, c, found, k, in_, none), vs, r, does), g, d, is_)(in_, none, vs, r, gives)
         };
         by_kind(_, Refl(), gives)
     }
@@ -411,7 +411,7 @@ namespace Native {
     }
 
     theorem in_all(c: Given): Member(c, Given::all) {
-        Given::each(λ c => Member(c, Given::all), Member::head(_), Member::tail(_, _, Member::head(_)), Member::tail(_, _, Member::tail(_, _, Member::head(_))), Member::tail(_, _, Member::tail(_, _, Member::tail(_, _, Member::head(_)))), c)
+        Given::each(λ c => Member(c, Given::all), Member::head(_), Member::tail(_, _, Member::head(_)), Member::tail(_, _, Member::tail(_, _, Member::head(_))), Member::tail(_, _, Member::tail(_, _, Member::tail(_, _, Member::head(_)))), Member::tail(_, _, Member::tail(_, _, Member::tail(_, _, Member::tail(_, _, Member::head(_))))), c)
     }
 
     theorem given_there(own: Rights, base: Linear, c: Given, cs: List<Given>, h: Member(c, cs)): (at_: Nat) → Rights::Holds(own, after_bytes(base, at_), given_bytes(cs)) → Rights::Holds(own, after_bytes(base, given_start(cs)(at_, Given::name(c))), Given::bytes(c)) {
@@ -440,7 +440,7 @@ namespace Native {
     theorem inside_no_call(name: Nat, rest: List<Ty>, ways: Ways(), o: Option<Given>): given_as(o, Routine::mk(name, Cons(the_words, rest), ways)) = None {
         match o {
             None => Refl(),
-            Some(c) => Given::each(λ c => given_as(Some(c), Routine::mk(name, Cons(the_words, rest), ways)) = None, Refl(), Refl(), Refl(), Refl(), c)
+            Some(c) => Given::each(λ c => given_as(Some(c), Routine::mk(name, Cons(the_words, rest), ways)) = None, Refl(), Refl(), Refl(), Refl(), Refl(), c)
         }
     }
 

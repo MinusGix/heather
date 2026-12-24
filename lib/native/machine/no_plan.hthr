@@ -89,7 +89,7 @@ namespace Native {
                 }
             }
         };
-        let Usual := λ(o: Option<Vals(f.params) → Left(f.ways)>) => P(f, match (match o {
+        let Usual := λ(o: Option<Vals(f.params) → Option<Left(f.ways)>>) => P(f, match (match o {
             None => None,
             Some(_) => Given::named(f.name)
         }) {
@@ -99,9 +99,9 @@ namespace Native {
                 None => plain_convention(f)
             }
         });
-        have by_kind: ((o: Option<Vals(f.params) → Left(f.ways)>) → native::given::Native::given(f) = o → Usual(o)) := λ o => match o {
+        have by_kind: ((o: Option<Vals(f.params) → Option<Left(f.ways)>>) → native::given::Native::given(f) = o → Usual(o)) := λ o => match o {
             None => λ _ => behind(_, Refl()),
-            Some(d) => λ is_ => eq_subst_r(Usual, is_, given_each(λ(f: Routine)(_: Vals(f.params) → Left(f.ways)) => P(f, usual_convention(f)), λ c => eq_subst_l(λ(v: Convention) => P(Given::routine(c), v), usual_given(c), theirs(c)), f, d, is_))
+            Some(d) => λ is_ => eq_subst_r(Usual, is_, given_each(λ(f: Routine)(_: Vals(f.params) → Option<Left(f.ways)>) => P(f, usual_convention(f)), λ c => eq_subst_l(λ(v: Convention) => P(Given::routine(c), v), usual_given(c), theirs(c)), f, d, is_))
         };
         by_kind(_, Refl())
     }
@@ -260,7 +260,8 @@ namespace Native {
         usual_cases(Fits, λ f => chain(way_true(_, _, _, leb_true(_, _, enough_places(args_count(f), f.ways))), leb_true(_, _, enough_with_way(_, _, _, enough_results(args_count(f), f.ways)))), λ c => match c {
             Given::asks(k) => match k {
                 LinuxCall::write(_) => Refl(),
-                LinuxCall::receive => Refl()
+                LinuxCall::receive => Refl(),
+                LinuxCall::more => Refl()
             },
             Given::copy => Refl()
         }, λ name e => {
@@ -279,7 +280,8 @@ namespace Native {
         }, λ c => match c {
             Given::asks(k) => match k {
                 LinuxCall::write(_) => λ _ => Refl(),
-                LinuxCall::receive => λ _ => Refl()
+                LinuxCall::receive => λ _ => Refl(),
+                LinuxCall::more => λ _ => Refl()
             },
             Given::copy => λ _ => Refl()
         }, λ name e over => {

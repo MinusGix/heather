@@ -165,7 +165,7 @@ namespace Native {
     }
 
     theorem not_given(f: Routine, none: native::given::Native::given(f) = None): given_of(f) = None {
-        map_eq(λ(o: Option<Vals(f.params) → Left(f.ways)>) => match o {
+        map_eq(λ(o: Option<Vals(f.params) → Option<Left(f.ways)>>) => match o {
             None => None,
             Some(_) => Given::named(f.name)
         }, _, _, none)
