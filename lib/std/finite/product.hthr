@@ -3,6 +3,7 @@
 //
 //     |s × t| = |s| * |t|      |subsets of s| = 2 ^ |s|      |lists of length n| = |s| ^ n
 export import self::counting;
+import std::core::loop;
 import std::num::nat;
 import std::tactic::ground;
 
@@ -29,7 +30,7 @@ theorem List::len_pairs<A, B>(xs: List<A>, ys: List<B>): len(list_product(xs, ys
     match xs {
         Nil => Refl(),
         Cons(x, t) with (ih) => calc {
-            len(append(map(ys, pair_with(x)), list_product(t, ys))) = len(map(ys, pair_with(x))) + len(list_product(t, ys)) := len_append(_, _),
+            len(map(ys, pair_with(x)) ++ list_product(t, ys)) = len(map(ys, pair_with(x))) + len(list_product(t, ys)) := len_append(_, _),
             = len(ys) + len(t) * len(ys) := by rw(len_map(ys, pair_with<A, B>(x)), ih),
         }
     }
@@ -46,13 +47,13 @@ namespace FinSet<A: Compare, B: Compare> {
     fn product(s: FinSet<A>, t: FinSet<B>) → FinSet<Pair<A, B>> { FinSet::of(list_product(s.elems, t.elems)) }
 
     theorem has_product(s: FinSet<A>, t: FinSet<B>, a: A, b: B): s.product(t).has((a, b)) = (s.has(a) && t.has(b)) {
-        trans(_, _, _, FinSet::has_of(_, (a, b)), List::has_product(s.elems, t.elems, a, b))
+        chain(FinSet::has_of(_, (a, b)), List::has_product(s.elems, t.elems, a, b))
     }
 
     theorem size_product(s: FinSet<A>, t: FinSet<B>): s.product(t).size() = s.size() * t.size() {
         have once: NoDup(list_product(s.elems, t.elems)) :=
             nodup_product(s.elems, t.elems, Increasing::nodup(t.elems, Increasing::recover(t.increasing)), Increasing::nodup(s.elems, Increasing::recover(s.increasing)));
-        trans(_, _, _, FinSet::size_of(_, once), List::len_pairs(s.elems, t.elems))
+        chain(FinSet::size_of(_, once), List::len_pairs(s.elems, t.elems))
     }
 }
 
@@ -89,7 +90,7 @@ theorem FinSet::le_insert<A: Compare>(x: A, s, u: FinSet<A>): u <= FinSet::singl
 fn List::subsets<A: Compare>(xs: List<A>) → List<FinSet<A>> {
     match xs {
         Nil => [FinSet::empty],
-        Cons(x, t) with (ih) => append(ih, map(ih, λ u => FinSet::single(x) | u))
+        Cons(x, t) with (ih) => ih ++ map(ih, λ u => FinSet::single(x) | u)
     }
 }
 
@@ -120,16 +121,16 @@ namespace List<A: Compare> {
                 let add: FinSet<A> → FinSet<A> := λ v => FinSet::single(x) | v;
                 rw(FinSet::of_cons(x, t));
                 ⟨λ h => cases.mpr(match mem_append(t.subsets(), _, u, h) {
-                    Inl(m) => Inl((ih(u)).mp(m)),
+                    Inl(m) => Inl(ih(u).mp(m)),
                     Inr(m) => {
                         let ⟨v, there, e⟩ := mem_map_inv(t.subsets(), add, u, m);
-                        Inr(⟨v, (ih(v)).mp(there), e⟩)
+                        Inr(⟨v, ih(v).mp(there), e⟩)
                     },
                 }), λ h => match cases.mp(h) {
-                    Inl(le) => mem_append_l(u, _, _, (ih(u)).mpr(le)),
+                    Inl(le) => mem_append_l(u, _, _, ih(u).mpr(le)),
                     Inr(⟨v, le, e⟩) => {
                         rw(-e);
-                        mem_append_r(_, _, _, mem_map(v, t.subsets(), add, (ih(v)).mpr(le)))
+                        mem_append_r(_, _, _, mem_map(v, t.subsets(), add, ih(v).mpr(le)))
                     },
                 }⟩
             }
@@ -142,9 +143,9 @@ namespace List<A: Compare> {
             Cons(x, t) with (ih) => {
                 let add: FinSet<A> → FinSet<A> := λ u => FinSet::single(x) | u;
                 calc {
-                    len(append(t.subsets(), map(t.subsets(), add))) = len(t.subsets()) + len(map(t.subsets(), add)) := len_append(_, _),
+                    len(t.subsets() ++ map(t.subsets(), add)) = len(t.subsets()) + len(map(t.subsets(), add)) := len_append(_, _),
                     = 2 ^ len(t) + 2 ^ len(t) := by rw(len_map(t.subsets(), add), ih, ih),
-                    = 2 ^ Succ(len(t)) := sym(_, _, pow_two_succ_add(len(t))),
+                    = 2 ^ Succ(len(t)) := flip(pow_two_succ_add(len(t))),
                 }
             }
         }
@@ -155,7 +156,7 @@ namespace List<A: Compare> {
             Nil => λ _ => ⟨λ none => none, Triv⟩,
             Cons(x, t) with (ih) => λ h => {
                 have out: (∀ u: FinSet<A>, Mem(u, t.subsets()) → u.has(x) = false) := λ u m => {
-                    have le: u <= FinSet::of(t) := (mem_subsets(t, u)).mp(m);
+                    have le: u <= FinSet::of(t) := mem_subsets(t, u).mp(m);
                     by ground(le(x), FinSet::has_of(t, x), Increasing::head_new(h))
                 };
                 let add: FinSet<A> → FinSet<A> := λ u => FinSet::single(x) | u;
@@ -202,7 +203,7 @@ namespace FinSet<A: Compare> {
             m + 1 with (ih) => {
                 let cons: Pair<A, List<A>> → List<A> := λ p => [p.fst, ..p.snd];
                 calc {
-                    (s.product(s.lists(m)).image(cons)).size() = s.product(s.lists(m)).size() := FinSet::size_image(_, cons, λ p q _ _ e => {
+                    s.product(s.lists(m)).image(cons).size() = s.product(s.lists(m)).size() := FinSet::size_image(_, cons, λ p q _ _ e => {
                         let ⟨first, rest⟩ := cons_inj(p.fst, q.fst, p.snd, q.snd, e);
                         Pair::ext(p, q, first, rest)
                     }),
@@ -224,16 +225,16 @@ namespace FinSet<A: Compare> {
                 let cons: Pair<A, List<A>> → List<A> := λ p => [p.fst, ..p.snd];
                 let image := FinSet::has_image(s.product(s.lists(m)), cons);
                 ⟨λ h => {
-                    let ⟨p, there, e⟩ := (image(xs)).mp(h);
+                    let ⟨p, there, e⟩ := image(xs).mp(h);
                     let parts := FinSet::has_product(s, s.lists(m), p.fst, p.snd);
-                    let ⟨size, all⟩ := (ih(p.snd)).mp(by ground(parts, there));
+                    let ⟨size, all⟩ := ih(p.snd).mp(by ground(parts, there));
                     rw(-e);
                     ⟨next_eq(size), by ground(parts, there, all)⟩
                 }, match xs {
                     Nil => λ h => by ground(),
                     Cons(x, t) => λ h => {
-                        have rest: s.lists(m).has(t) = true := (ih(t)).mpr(⟨by ground(), by ground()⟩);
-                        (image([x, ..t])).mpr(⟨(x, t), by ground(FinSet::has_product(s, s.lists(m), x, t), rest), Refl()⟩)
+                        have rest: s.lists(m).has(t) = true := ih(t).mpr(⟨by ground(), by ground()⟩);
+                        image([x, ..t]).mpr(⟨(x, t), by ground(FinSet::has_product(s, s.lists(m), x, t), rest), Refl()⟩)
                     },
                 }⟩
             }

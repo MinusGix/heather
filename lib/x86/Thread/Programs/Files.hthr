@@ -23,6 +23,7 @@ import x86::Thread::Asm;
 import x86::Thread::Image;
 import x86::Thread::Linux;
 import x86::Thread::Operands::{ none_some };
+import x86::Thread::Programs::Cat;
 import x86::Thread::Programs::Hello;
 import x86::Thread::Programs::Pass;
 import x86::Thread::Programs::WriteAll;
@@ -227,7 +228,7 @@ namespace Elf {
     }
 
     // **What Linux gives a new program is what `Started` says of its file.** The program asked for `room` words of
-    // stack, and for at least the features that the compiler writes code for.
+    // stack. `offers` says that the processor has what the compiler's code uses.
     theorem Started::of({ file: List<u8> }, { program: Program }, says: read_program(file) = Some(program), features: List<Feature>, offers: Native::Target::Offered(Native::Target::usual, features), room: Nat, command: Command, stack: Stack, v: View, begins: Linux::Begins(Executable { image: Image::of(program), features: features, room: 8 * room }, command, stack, v)): Started(file, room, (Image::of(program)).rights(stack, features), v) {
         let image := Image::of(program);
         have ordered := program_ordered(file, program, says);
@@ -257,6 +258,8 @@ record Elf::Is(file: List<u8>, image: Image) {
     same: Image::of(program) = image,
 }
 
+fn Cat::file → List<u8> { Elf::program_bytes(Elf::one_part(Code::bytes(Cat::code) ++ Cat::texts)) }
+
 fn Hello::file → List<u8> { Elf::program_bytes(Elf::one_part(Code::bytes(Hello::code) ++ Hello::text)) }
 
 fn Pass::file → List<u8> { Elf::program_bytes(Elf::one_part(Code::bytes(Pass::code) ++ Nil)) }
@@ -264,6 +267,8 @@ fn Pass::file → List<u8> { Elf::program_bytes(Elf::one_part(Code::bytes(Pass::
 fn WriteAll::file → List<u8> { Elf::program_bytes(Elf::one_part(Code::bytes(WriteAll::code) ++ WriteAll::text)) }
 
 fn Yes::file → List<u8> { Elf::program_bytes(Elf::one_part(Code::bytes(Yes::code) ++ Yes::text)) }
+
+theorem Cat::is_file: Elf::Is(Cat::file, Cat::program.image) { Elf::Is(program = Elf::one_part(Code::bytes(Cat::code) ++ Cat::texts), says = Elf::program_reads(_, _, Refl()), same = Refl()) }
 
 theorem Hello::is_file: Elf::Is(Hello::file, Hello::program.image) { Elf::Is(program = Elf::one_part(Code::bytes(Hello::code) ++ Hello::text), says = Elf::program_reads(_, _, Refl()), same = Refl()) }
 

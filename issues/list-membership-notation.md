@@ -30,6 +30,11 @@ error: expected comma or closing delimiter, found `∈`
 
 `a ∣ b` for "divides" is refused in the same way and could come with it.
 
+## What is there (2026-12-24)
+
+`x ∈ xs` is `Mem(x, xs)` for lists, `x ∉ xs` its negation, and `∀ x ∈ xs, P(x)` and `∃ x ∈ xs, P(x)` work ([[finite-set-notation]], [[bounded-forall]]). `a ∣ b` is there too.
+Left are the rules for `ground` and `simp`, `if a ∈ xs`, and the theorems in `lib/std/data/list`.
+
 ## Done when
 
 The theorem above checks, and `lib/std/data/list` states its theorems with `∈`.

@@ -114,7 +114,7 @@ impl Questions {
         let mut trial = client.elaborate(&self.question(&format!("    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&said(e)))?;
         let calls = code.callees(&mut trial, 0, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?;
         let number = trial.body(0).and_then(number);
-        let main = Compiled { name: "main", path, signature, params: vec![], ways: vec![], number, calls, guard: None, separate: None, answer: Answer::default(), facts: None };
+        let main = Compiled { name: "main", path, signature, params: vec![], ways: vec![], number, calls, guard: None, separate: None, answer: Answer::default(), report: None };
         Ok((main, Shape { lent, status }))
     }
 }

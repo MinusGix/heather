@@ -20,7 +20,7 @@ fn low_native → Native(low) { by read }
 **This works** (`lib/native/examples/rules.hthr`, and `heather build` takes every rule in the files that a program imports). The compiler's own rules are written in the same way, in `lib/native/optimize/standard.hthr`.
 What is left:
 
-- The report doesn't list which rules were used. `--missing-facts` prints both sides, the place, the rule and the fact that was missing. The whole report has an issue of its own: [[optimizer-says-what-it-did]].
+- The report lists which rules were used since 2026-12-24 ([[optimizer-says-what-it-did]]). `--report` prints both sides, the place, the rule and the fact that was missing. The whole report has an issue of its own: [[optimizer-says-what-it-did]].
 - A rule about a whole function, "use `fast` for `clear`", and one about loops.
 - A shift or a division in one condition can't rely on another condition, since all are read together.
 

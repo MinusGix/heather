@@ -120,8 +120,9 @@ functions that heather.toml lists to target/<name>.o, with a C header:
   --header <file>    Also write a C header
   --proof <file>     Also write the proof about the program or the object file,
                      as a module that `heather check` can check again
-  --missing-facts    Also say which facts would have made the code better, such
-                     as `x <= 255`. After an `if` that tests one, it is known
+  --report           Also say what the optimizer did, and which facts would have
+                     made the code better, such as `x <= 255`. After an `if` that
+                     tests one, it is known
   --root <dir>       Import root (default: as for `heather check`)
   --cache <dir>      Keep checked modules here (default: as for `heather check`)
 

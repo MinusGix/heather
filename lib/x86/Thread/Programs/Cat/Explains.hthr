@@ -1,0 +1,261 @@
+// What `cat` says of an error: one of its texts, or the number. This file is ours.
+import std::core::loop::{ chain, flip };
+import std::data::list::list;
+import std::num;
+import std::tactic;
+import std::text::decimal;
+import std::world::error;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::Isa;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::Operand;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Conversation;
+import x86::Thread::Copy;
+import x86::Thread::Encoded;
+import x86::Thread::Exchanges;
+import x86::Thread::Image;
+import x86::Thread::Linux;
+import x86::Thread::Outside;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Placed;
+import x86::Thread::Proceeds;
+import x86::Thread::Program::{ Program };
+import x86::Thread::Program;
+import x86::Thread::Programs::Cat::Calls;
+import x86::Thread::Programs::Cat::Code;
+import x86::Thread::Programs::Cat::Complains;
+import x86::Thread::Programs::Cat::Digits;
+import x86::Thread::Programs::Cat::Opens;
+import x86::Thread::Programs::Cat::Reads;
+import x86::Thread::Programs::Cat::Writes;
+import x86::Thread::Ranges::{ Range };
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::SendAll;
+import x86::Thread::Start;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::SysCallRuns;
+import x86::Thread::SystemCalls;
+import x86::Thread::Tree::{ Rights, Linear };
+import x86::Thread::View::{ View };
+import x86::Thread::View;
+import x86::Thread::WholeRun;
+
+namespace Cat {
+    // The texts in the file, by the numbers they belong to, with the place of each and what stands before and behind.
+    inductive Known(at: Nat, t: List<Byte>) {
+        there(xs, ys: List<Byte>, at: at = 553 + len(xs), is: texts = xs ++ (t ++ ys))
+    }
+
+    // Either there is a text for it, or it goes on with the digits.
+    inductive Chosen(base: Linear, v, w: View) {
+        known(at: Nat, t: List<Byte>, is: (Error::mk(v.gpr.r9)).text = t, here: Known(at, t), says: Says(base, telling(v), v.gpr.rdi, v.gpr.r8, base + bv(461, 64), base + bv(at, 64), bv(len(t), 64), w)),
+        other(is: (Error::mk(v.gpr.r9)).text = b"error " ++ std::text::decimal::decimal(Bits::toNat(v.gpr.r9)), rip: w.rip = base + bv(407, 64), rax: w.gpr.rax = v.gpr.r9, rcx: w.gpr.rcx = bv(10, 64), rsi: w.gpr.rsi = v.gpr.rsp + Asm::back(8), rdi: w.gpr.rdi = v.gpr.rdi, r8: w.gpr.r8 = v.gpr.r8, same: telling(w) = telling(v)),
+    }
+
+    theorem text_is(x: Bits(64), n: Nat, is: Bits::toNat(x) = n): (Error::mk(x)).text = Error::told(n) { map_eq(Error::told, _, _, is) }
+
+    theorem number_is(x: Bits(64), n: Nat, is: x = bv(n, 64)): Bits::toNat(x) = Bits::toNat(bv(n, 64)) { map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, is) }
+
+    theorem some_number(x: Bits(64), some: beq(x & x, bv(0, 64)) = false): ¬(Bits::toNat(x) = 0) {
+        have some := not_zero(x, some);
+        λ zero => by omega
+    }
+
+    theorem other_number(x: Bits(64), n: Nat, other: beq(x - bv(n, 64), bv(0, 64)) = false): ¬(Bits::toNat(x) = n) { λ is => Compare::unequal(x, bv(n, 64), other, chain(flip(BitVec::ofNat_toNat(x)), map_eq(λ(n: Nat) => bv(n, 64), _, _, is))) }
+
+    theorem chooses({ own: Rights }, { base: Linear }, p: Program(mine(own), base, code), v: View, at: v.rip = base + bv(279, 64)): Eventually(mine(own), Chosen(base, v), v) {
+        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [407, 503], Chosen(base, v), 279, v, at, λ us => (λ is => Chosen::known(561, b"impossible answer", text_is(v.gpr.r9, 0, is_zero(v.gpr.r9, is)), Known::there(b"cat: : \n", b"no such filepermission deniedexists alreadyis a directoryno space left", Refl(), Refl()), Says(rip = Refl(), rdi = Refl(), r8 = Refl(), r13 = lands(base, 452, 7, 2), rsi = lands_from(at, 7, 275), rdx = Refl(), same = Refl())), λ a => (λ is => Chosen::known(578, b"no such file", text_is(v.gpr.r9, 2, number_is(v.gpr.r9, 2, Compare::equal(v.gpr.r9, bv(2, 64), is))), Known::there(b"cat: : \nimpossible answer", b"permission deniedexists alreadyis a directoryno space left", Refl(), Refl()), Says(rip = Refl(), rdi = Refl(), r8 = Refl(), r13 = lands(base, 452, 7, 2), rsi = lands(base, 300, 7, 271), rdx = Refl(), same = Refl())), λ b => (λ is => Chosen::known(590, b"permission denied", text_is(v.gpr.r9, 13, number_is(v.gpr.r9, 13, Compare::equal(v.gpr.r9, bv(13, 64), is))), Known::there(b"cat: : \nimpossible answerno such file", b"exists alreadyis a directoryno space left", Refl(), Refl()), Says(rip = Refl(), rdi = Refl(), r8 = Refl(), r13 = lands(base, 452, 7, 2), rsi = lands(base, 322, 7, 261), rdx = Refl(), same = Refl())), λ c => (λ is => Chosen::known(607, b"exists already", text_is(v.gpr.r9, 17, number_is(v.gpr.r9, 17, Compare::equal(v.gpr.r9, bv(17, 64), is))), Known::there(b"cat: : \nimpossible answerno such filepermission denied", b"is a directoryno space left", Refl(), Refl()), Says(rip = Refl(), rdi = Refl(), r8 = Refl(), r13 = lands(base, 452, 7, 2), rsi = lands(base, 340, 7, 260), rdx = Refl(), same = Refl())), λ d => (λ is => Chosen::known(621, b"is a directory", text_is(v.gpr.r9, 21, number_is(v.gpr.r9, 21, Compare::equal(v.gpr.r9, bv(21, 64), is))), Known::there(b"cat: : \nimpossible answerno such filepermission deniedexists already", b"no space left", Refl(), Refl()), Says(rip = Refl(), rdi = Refl(), r8 = Refl(), r13 = lands(base, 452, 7, 2), rsi = lands(base, 358, 7, 256), rdx = Refl(), same = Refl())), λ e => (λ is => Chosen::known(635, b"no space left", text_is(v.gpr.r9, 28, number_is(v.gpr.r9, 28, Compare::equal(v.gpr.r9, bv(28, 64), is))), Known::there(b"cat: : \nimpossible answerno such filepermission deniedexists alreadyis a directory", b"", Refl(), Refl()), Says(rip = Refl(), rdi = Refl(), r8 = Refl(), r13 = lands(base, 452, 7, 2), rsi = lands(base, 376, 7, 252), rdx = Refl(), same = Refl())), λ f => Chosen::other(std::world::error::says_number(_, some_number(v.gpr.r9, a), other_number(v.gpr.r9, 2, b), other_number(v.gpr.r9, 13, c), other_number(v.gpr.r9, 17, d), other_number(v.gpr.r9, 21, e), other_number(v.gpr.r9, 28, f)), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))))))))
+    }
+
+    // # "error " in front of the digits
+    // Two bytes for nothing, and the text.
+    fn label → Bits(64) { bv(2338053693894885376, 64) }
+
+    fn labelled(v: View) → Bytewise { Bytewise::write(v.mem, 8, v.gpr.rsi + Asm::back(8), label) }
+
+    theorem labels({ own: Rights }, { base: Linear }, p: Program(mine(own), base, code), v: View, at: v.rip = base + bv(426, 64), may: Rights::Writes(own, Range(start = v.gpr.rsi + Asm::back(8), size = 8))): Eventually(mine(own), Says(base, telling(v) with { mem = labelled(v) }, v.gpr.rdi, v.gpr.r8, base + bv(461, 64), v.gpr.rsi - bv(6, 64), (v.gpr.rsp + Asm::back(8)) - (v.gpr.rsi - bv(6, 64))), v) {
+        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [503], Says(base, telling(v) with { mem = labelled(v) }, v.gpr.rdi, v.gpr.r8, base + bv(461, 64), v.gpr.rsi - bv(6, 64), (v.gpr.rsp + Asm::back(8)) - (v.gpr.rsi - bv(6, 64))), 426, v, at, λ us => (Rights::writing(v.gpr.rsi + Asm::back(8), 8, may), Says(rip = Refl(), rdi = Refl(), r8 = Refl(), r13 = lands(base, 452, 7, 2), rsi = Refl(), rdx = Refl(), same = Refl())))
+    }
+
+    theorem label_byte(k: Nat, small: k < 6): Bits::lane(label, 8, 2 + k) = List::getD(b"error ", k, bv(0, 8)) {
+        match k generalizing (small) {
+            0 => Refl(),
+            1 => Refl(),
+            2 => Refl(),
+            3 => Refl(),
+            4 => Refl(),
+            5 => Refl(),
+            _ => false_elim(by omega)
+        }
+    }
+
+    // # What stands in the notes
+    // The bytes that the digits and "error " take, near the end of the buffer.
+    fn Telling::notes(k: Telling) → Range { before(k.rsp + Asm::back(8), 28) }
+
+    fn Telling::now(k: Telling, mem: Bytewise) → Telling { k with { mem = mem } }
+
+    theorem digits_place(top: Linear): top - bv(20, 64) = (top - bv(28, 64)) + bv(8, 64) { by bv_decide }
+
+    theorem digits_inside(top: Linear): Range::Inside(before(top, 20), before(top, 28)) { eq_subst_l(λ(a: Linear) => Range::Inside(Range(start = a, size = 20), before(top, 28)), digits_place(top), Range::part(top - bv(28, 64), 28, 8, 20, le_refl(28))) }
+
+    theorem label_place'(r, l, k: Bits(64)): r + Asm::back(8) = ((r + l) - ((k + l) + bv(8, 64))) + k { by bv_decide }
+
+    theorem label_inside(r, top: Linear, l: Nat, few: l <= 20, end: r + bv(l, 64) = top): Range::Inside(Range(start = r + Asm::back(8), size = 8), before(top, 28)) {
+        let k := std::num::nat::sub(20, l);
+        have sum: k + l = 20 := by omega;
+        have sum: bv(k, 64) + bv(l, 64) = bv(20, 64) := chain(flip(BitVec::ofNat_add(64, k, l)), map_eq(λ(n: Nat) => bv(n, 64), _, _, sum));
+        have is: r + Asm::back(8) = (top - bv(28, 64)) + bv(k, 64) := chain(label_place'(r, bv(l, 64), bv(k, 64)), chain(map_eq(λ(t: Linear) => (t - ((bv(k, 64) + bv(l, 64)) + bv(8, 64))) + bv(k, 64), _, _, end), map_eq(λ(x: Bits(64)) => (top - (x + bv(8, 64))) + bv(k, 64), _, _, sum)));
+        eq_subst_l(λ(a: Linear) => Range::Inside(Range(start = a, size = 8), before(top, 28)), is, Range::part(top - bv(28, 64), 28, k, 8, by omega))
+    }
+
+    // A text stays if its bytes do.
+    theorem Linux::Text::stays({ own: Rights }, { mem, mem': Bytewise }, start: Linear, t: List<Byte>, h: Linux::Text(own, mem, start, t), same: (j: Nat) → (j < len(t)) → mem'(start + bv(j, 64)) = mem(start + bv(j, 64))): Linux::Text(own, mem', start, t) {
+        match t generalizing (start, h, same) {
+            Nil => (),
+            Cons(_, t) with (ih) => ((h.fst.fst, chain(eq_subst_r(λ(a: Linear) => mem'(a) = mem(a), Linear::plus_zero(start), same(0, by omega)), h.fst.snd)), ih(start + bv(1, 64), h.snd, λ j below => eq_subst_l(λ(a: Linear) => mem'(a) = mem(a), Linear::plus_plus(start, 1, j), same(Succ(j), by omega))))
+        }
+    }
+
+    theorem behind'(r, j: Bits(64)): (r + j) - (r + Asm::back(8)) = j + bv(8, 64) { by bv_decide }
+
+    theorem behind(r: Linear, j: Nat, few: j < 20): blt(Bits::toNat((r + bv(j, 64)) - (r + Asm::back(8))), 8) = false {
+        have small: j + 8 < 28 := by omega;
+        have is: Bits::toNat((r + bv(j, 64)) - (r + Asm::back(8))) = j + 8 := chain(map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, chain(behind'(r, bv(j, 64)), flip(BitVec::ofNat_add(64, j, 8)))), below(n := 64, j + 8, lt_of_lt_of_le(_, _, _, small, le_of_leb(28, pow(2, 64), Refl())), Refl()));
+        eq_subst_l(λ(n: Nat) => blt(n, 8) = false, is, leb_false(_, _, by omega))
+    }
+
+    theorem label_start(r: Bits(64)): r - bv(6, 64) = (r + Asm::back(8)) + bv(2, 64) { by bv_decide }
+
+    // Both texts are there after the write.
+    theorem label_there({ own: Rights }, v: View, t: List<Byte>, few: len(t) <= 20, text: Linux::Text(own, v.mem, v.gpr.rsi, t), may: Rights::Writes(own, Range(start = v.gpr.rsi + Asm::back(8), size = 8))): Linux::Text(own, labelled(v), v.gpr.rsi - bv(6, 64), b"error " ++ t) {
+        let r := v.gpr.rsi;
+        have first: Linux::Text(own, labelled(v), r - bv(6, 64), b"error ") := Linux::text_of(labelled(v), r - bv(6, 64), b"error ", λ k small => {
+            have at: (r - bv(6, 64)) + bv(k, 64) = (r + Asm::back(8)) + bv(2 + k, 64) := chain(map_eq(λ(a: Linear) => a + bv(k, 64), _, _, label_start(r)), Linear::plus_plus(r + Asm::back(8), 2, k));
+            rw(at);
+            (Inr(may(_, Range::at(r + Asm::back(8), 8, 2 + k, by omega))), chain(Bytewise::write_in(v.mem, 8, r + Asm::back(8), label, 2 + k, by omega, le_of_leb(8, pow(2, 64), Refl())), label_byte(k, small)))
+        });
+        have next: Linux::Text(own, labelled(v), r, t) := Linux::Text::stays(r, t, text, λ j small => map_eq(λ(b: Bool) => if b { Bits::lane(label, 8, Bits::toNat((r + bv(j, 64)) - (r + Asm::back(8)))) } else { v.mem(r + bv(j, 64)) }, _, _, behind(r, j, by omega)));
+        Linux::Text::then(r - bv(6, 64), b"error ", t, first, eq_subst_l(λ(a: Linear) => Linux::Text(own, labelled(v), a, t), minus_back(r, bv(6, 64)), next))
+    }
+
+    theorem label_size'(r, l: Bits(64)): (r + l) - (r - bv(6, 64)) = l + bv(6, 64) { by bv_decide }
+
+    theorem label_size(r, top: Linear, t: List<Byte>, few: len(t) <= 20, end: r + bv(len(t), 64) = top): Bits::toNat(top - (r - bv(6, 64))) = len(b"error " ++ t) {
+        rw(flip(end));
+        have long: len(b"error " ++ t) = 6 + len(t) := len_append(b"error ", t);
+        have small: len(t) + 6 < 27 := by omega;
+        have sum: Bits::toNat((r + bv(len(t), 64)) - (r - bv(6, 64))) = len(t) + 6 := chain(map_eq(λ(x: Bits(64)) => Bits::toNat(x), _, _, chain(label_size'(r, bv(len(t), 64)), flip(BitVec::ofNat_add(64, len(t), 6)))), below(n := 64, len(t) + 6, lt_of_lt_of_le(_, _, _, small, le_of_leb(27, pow(2, 64), Refl())), Refl()));
+        by omega
+    }
+
+    // # From the number of the error to its text
+    // At the routine that writes, with the text `t`, which is there. Only the notes may have changed.
+    record Explained(own: Rights, base: Linear, k: Telling, file, broken: Bits(64), t: List<Byte>, w: View) {
+        start: Linear,
+        size: Bits(64),
+        says: Says(base, k.now(w.mem), file, broken, base + bv(461, 64), start, size, w),
+        sized: Bits::toNat(size) = len(t),
+        there: Linux::Text(own, w.mem, start, t),
+        few: len(t) < 140737488355328,
+        only: Range::Only(k.notes, k.mem, w.mem),
+    }
+
+    theorem Range::Only::none(r: Range, mem: Bytewise): Range::Only(r, mem, mem) { λ _ _ => Refl() }
+
+    theorem Range::Only::wrote({ w: Nat }, m: Bytewise, n: Nat, la: Linear, x: Bits(w)): Range::Only(Range(start = la, size = n), m, Bytewise::write(m, n, la, x)) { λ a far => map_eq(λ(b: Bool) => if b { Bits::lane(x, 8, Bits::toNat(a - la)) } else { m(a) }, _, _, far) }
+
+    theorem number_told({ own: Rights }, { base: Linear }, p: Program(mine(own), base, code), v: View, at: v.rip = base + bv(407, 64), ten: v.gpr.rcx = bv(10, 64), rsi: v.gpr.rsi = v.gpr.rsp + Asm::back(8), may: Rights::Writes(own, (telling(v)).notes)): Eventually(mine(own), Explained(own, base, telling(v), v.gpr.rdi, v.gpr.r8, b"error " ++ std::text::decimal::decimal(Bits::toNat(v.gpr.rax))), v) {
+        let n := Bits::toNat(v.gpr.rax);
+        let top := v.gpr.rsp + Asm::back(8);
+        let t := std::text::decimal::decimal(n);
+        have room: Rights::Writes(own, before(v.gpr.rsi, 20)) := {
+            rw(rsi);
+            λ a here => may(a, digits_inside(top, a, here))
+        };
+        have low: n < std::num::nat::pow(10, 20) := lt_of_lt_of_le(_, _, _, BitVec::toNat_lt_pow(v.gpr.rax), le_of_leb(pow(2, 64), std::num::nat::pow(10, 20), Refl()));
+        Eventually::then(digits(p, 19, le_of_leb(21, pow(2, 64), Refl()), n, v, at, ten, room, low, le_refl(n)), λ u h => {
+            have rsp: u.gpr.rsp = v.gpr.rsp := map_eq(λ(k: Telling) => k.rsp, _, _, h.turns.same);
+            have end: u.gpr.rsi + bv(len(t), 64) = top := chain(h.end, rsi);
+            have inside: Range::Inside(Range(start = u.gpr.rsi + Asm::back(8), size = 8), before(top, 28)) := label_inside(u.gpr.rsi, top, len(t), h.few, end);
+            have here: Rights::Writes(own, Range(start = u.gpr.rsi + Asm::back(8), size = 8)) := λ a at => may(a, inside(a, at));
+            Eventually::weaken(labels(p, u, h.rip, here), λ w g => {
+                have mem: w.mem = labelled(u) := map_eq(λ(k: Telling) => k.mem, _, _, g.same);
+                have few := h.few;
+                have long: len(b"error " ++ t) = 6 + len(t) := len_append(b"error ", t);
+                have short: len(b"error " ++ t) < 27 := by omega;
+                Explained(start = u.gpr.rsi - bv(6, 64), size = top - (u.gpr.rsi - bv(6, 64)), says = Says(rip = g.rip, rdi = chain(g.rdi, h.turns.rdi), r8 = chain(g.r8, h.turns.r8), r13 = g.r13, rsi = g.rsi, rdx = chain(g.rdx, map_eq(λ(x: Linear) => (x + Asm::back(8)) - (u.gpr.rsi - bv(6, 64)), _, _, rsp)), same = chain(g.same, chain(map_eq(λ(k: Telling) => k.now(labelled(u)), _, _, h.turns.same), map_eq(λ(m: Bytewise) => (telling(v)).now(m), _, _, flip(mem))))), sized = label_size(u.gpr.rsi, top, t, h.few, end), there = {
+                    rw(mem);
+                    label_there(u, t, h.few, h.text, here)
+                }, few = lt_of_lt_of_le(_, _, _, short, le_of_leb(27, 140737488355328, Refl())), only = {
+                    rw(mem);
+                    Range::Only::then(Range::Only::wider(digits_inside(top), eq_subst_r(λ(a: Linear) => Range::Only(before(a, 20), v.mem, u.mem), rsi, h.only)), Range::Only::wider(inside, Range::Only::wrote(u.mem, 8, u.gpr.rsi + Asm::back(8), label)))
+                })
+            })
+        })
+    }
+
+    // A text of the file, taken out.
+    theorem Linux::Text::front({ own: Rights }, { mem: Bytewise }, start: Linear, xs, ys: List<Byte>, h: Linux::Text(own, mem, start, xs ++ ys)): Linux::Text(own, mem, start, xs) {
+        match xs generalizing (start, h) {
+            Nil => (),
+            Cons(_, xs) with (ih) => (h.fst, ih(start + bv(1, 64), h.snd))
+        }
+    }
+
+    theorem Known::text({ own: Rights }, { mem: Bytewise }, base: Linear, { at: Nat }, { t: List<Byte> }, known: Known(at, t), there: Linux::Text(own, mem, base + bv(553, 64), texts)): Linux::Text(own, mem, base + bv(at, 64), t) ∧ len(t) <= len(texts) {
+        match known {
+            there(xs, ys, place, is) => {
+                have here: Linux::Text(own, mem, base + bv(553, 64), xs ++ (t ++ ys)) := eq_subst_r(λ(t: List<Byte>) => Linux::Text(own, mem, base + bv(553, 64), t), is, there);
+                have behind: Linux::Text(own, mem, (base + bv(553, 64)) + bv(len(xs), 64), t ++ ys) := Linux::Text::later(base + bv(553, 64), xs, t ++ ys, here);
+                have to: (base + bv(553, 64)) + bv(len(xs), 64) = base + bv(at, 64) := chain(Linear::plus_plus(base, 553, len(xs)), map_eq(λ(n: Nat) => base + bv(n, 64), _, _, flip(place)));
+                have long: len(texts) = len(xs) + (len(t) + len(ys)) := chain(map_eq(λ(t: List<Byte>) => len(t), _, _, is), chain(len_append(xs, t ++ ys), map_eq(λ(n: Nat) => len(xs) + n, _, _, len_append(t, ys))));
+                ⟨Linux::Text::front(base + bv(at, 64), t, ys, eq_subst_r(λ(a: Linear) => Linux::Text(own, mem, a, t ++ ys), to, behind)), by omega⟩
+            }
+        }
+    }
+
+    theorem explains({ own: Rights }, { base: Linear }, p: Program(mine(own), base, code), v: View, at: v.rip = base + bv(279, 64), there: Linux::Text(own, v.mem, base + bv(553, 64), texts), may: Rights::Writes(own, (telling(v)).notes)): Eventually(mine(own), Explained(own, base, telling(v), v.gpr.rdi, v.gpr.r8, (Error::mk(v.gpr.r9)).text), v) {
+        Eventually::then(chooses(p, v, at), λ w c => match c {
+            known(at, t, is, here, says) => {
+                have mem: w.mem = v.mem := map_eq(λ(k: Telling) => k.mem, _, _, says.same);
+                let ⟨text, few⟩ := Known::text(base, here, there);
+                have few: len(t) < 140737488355328 := lt_of_le_lt(_, _, _, few, le_of_leb(_, _, Refl()));
+                have same: telling(w) = (telling(v)).now(w.mem) := chain(says.same, map_eq(λ(m: Bytewise) => (telling(v)).now(m), _, _, flip(mem)));
+                rw(is);
+                Eventually::now(w, Explained(start = base + bv(at, 64), size = bv(len(t), 64), says = Says(rip = says.rip, rdi = says.rdi, r8 = says.r8, r13 = says.r13, rsi = says.rsi, rdx = says.rdx, same = same), sized = below(n := 64, len(t), lt_of_lt_of_le(_, _, _, few, le_of_leb(140737488355328, pow(2, 64), Refl())), Refl()), there = {
+                    rw(mem);
+                    text
+                }, few = few, only = {
+                    rw(mem);
+                    Range::Only::none((telling(v)).notes, v.mem)
+                }))
+            },
+            other(is, rip, rax, rcx, rsi, rdi, r8, same) => {
+                have rsp: w.gpr.rsp = v.gpr.rsp := map_eq(λ(k: Telling) => k.rsp, _, _, same);
+                have room: Rights::Writes(own, (telling(w)).notes) := {
+                    rw(same);
+                    may
+                };
+                have start: w.gpr.rsi = w.gpr.rsp + Asm::back(8) := {
+                    rw(rsp);
+                    rsi
+                };
+                rw(is);
+                J(λ k _ => Eventually(mine(own), Explained(own, base, k, v.gpr.rdi, v.gpr.r8, b"error " ++ std::text::decimal::decimal(Bits::toNat(v.gpr.r9))), w), J(λ x _ => Eventually(mine(own), Explained(own, base, telling(w), v.gpr.rdi, v.gpr.r8, b"error " ++ std::text::decimal::decimal(Bits::toNat(x))), w), J(λ x _ => Eventually(mine(own), Explained(own, base, telling(w), x, v.gpr.r8, b"error " ++ std::text::decimal::decimal(Bits::toNat(w.gpr.rax))), w), J(λ x _ => Eventually(mine(own), Explained(own, base, telling(w), w.gpr.rdi, x, b"error " ++ std::text::decimal::decimal(Bits::toNat(w.gpr.rax))), w), number_told(p, w, rip, rcx, start, room), r8), rdi), rax), same)
+            }
+        })
+    }
+}

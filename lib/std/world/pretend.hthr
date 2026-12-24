@@ -2,6 +2,7 @@
 //
 //   Takers   takes what is written, in parts, with signals and failures
 //   Givers   gives what is read, in pieces
+//   Keyboard   both of these as one thing, with its calls in order
 //   Drawer   a small disk, with `Takers` for its drafts
 //
 // Every assumption in `linux` holds here. So none contradicts itself.
@@ -9,6 +10,8 @@ import self::text;
 import self::error;
 import self::write;
 import self::read;
+import self::terminal;
+import self::console;
 import self::files;
 import self::drafts;
 import self::linux;
@@ -109,7 +112,6 @@ fn Givers::receive(self: &mut Givers) → Answer<Text> {
 
 instance Receive<Givers> {
     receive := Givers::receive,
-    close := λ _ => (),
     left := λ file => len(file.answers),
     less := λ _ => by ground(Givers::receive, Received::Less, len)
 }
@@ -153,12 +155,114 @@ fn read(answers: List<Answer<Text>>) → Pair<Text, Option<Error>> {
     let mut input := Input::new(File { raw: Givers { answers: answers } });
     let mut all := b"";
     copy(&mut input, &mut all);
-    (all, input.close)
+    (all, input.trouble)
 }
 
 theorem past_a_signal: read([Answer::did(b"Hel"), Answer::interrupted, Answer::did(b"lo")]) = (b"Hello", None) { Refl() }
 
 theorem up_to_the_trouble: read([Answer::did(b"Hel"), Answer::failed(Error { number: 5 })]) = (b"Hel", Some(Error { number: 5 })) { Refl() }
+
+// # A terminal
+inductive Call {
+    wrote(t: Text),
+    waited,
+}
+
+// Someone types these answers, whatever they see. For someone who looks first, see `Someone`.
+struct Keyboard {
+    typed: List<Answer<Text>>,
+    shown: Text,
+    calls: List<Call>,
+}
+
+namespace Keyboard {
+    fn new(typed: List<Answer<Text>>) → Keyboard { Keyboard { typed: typed, shown: b"", calls: [] } }
+
+    fn send(self: &mut Keyboard, t: Text) → Answer<u64> {
+        self.calls := self.calls ++ [Call::wrote(t)];
+        let n: u64 := BitVec::ofNat(len(t));
+        self.shown := self.shown ++ take(t, n.toNat());
+        Answer::did(n)
+    }
+
+    fn receive(self: &mut Keyboard) → Answer<Text> {
+        self.calls := self.calls ++ [Call::waited];
+        match self.typed {
+            Nil => Answer::did(b""),
+            Cons(answer, rest) => {
+                self.typed := rest;
+                answer
+            },
+        }
+    }
+
+    // One for each answer, and one for each byte.
+    fn size(typed: List<Answer<Text>>) → Nat {
+        match typed {
+            Nil => 0,
+            Cons(answer, rest) => match answer {
+                Answer::did(t) => 1 + len(t) + size(rest),
+                _ => 1 + size(rest),
+            },
+        }
+    }
+
+    theorem more(n, m: Nat): m <= n + m { by omega }
+
+    theorem smaller(typed: List<Answer<Text>>, shown: Text, calls: List<Call>): Received::Smaller(λ keyboard => size(keyboard.typed), Keyboard { typed: typed, shown: shown, calls: calls }, receive(Keyboard { typed: typed, shown: shown, calls: calls })) {
+        match typed {
+            Nil => le_refl(_),
+            Cons(answer, rest) => match answer {
+                Answer::did(t) => match t {
+                    Nil => more(1, size(rest)),
+                    Cons(c, t) => below_next(len(Cons(c, t)) + size(rest)),
+                },
+                Answer::interrupted => more(1, size(rest)),
+                Answer::failed(_) => more(1, size(rest)),
+            },
+        }
+    }
+}
+
+instance Send<Keyboard> {
+    send := Keyboard::send,
+    signals := λ _ => 0,
+    less := λ _ _ => ()
+}
+
+instance Takes<Keyboard> {
+    sent := λ keyboard => keyboard.shown,
+    took := λ _ _ => by ground(Keyboard::send, Took, take_len)
+}
+
+instance Receive<Keyboard> {
+    receive := Keyboard::receive,
+    left := λ keyboard => len(keyboard.typed),
+    less := λ _ => by ground(Keyboard::receive, Received::Less, len)
+}
+
+instance Talk<Keyboard> {
+    apart := λ _ => by ground(Keyboard::receive),
+    size := λ keyboard => Keyboard::size(keyboard.typed),
+    smaller := λ keyboard => match keyboard {
+        Keyboard::mk(typed, shown, calls) => Keyboard::smaller(typed, shown, calls)
+    },
+    quiet := λ _ _ => le_refl(_)
+}
+
+// The question is written before the program waits, and what comes after the answer is written
+// at the end, in one call.
+theorem in_turn: {
+    let mut terminal := Console::new(File { raw: Keyboard::new([Answer::interrupted, Answer::did(b"A"), Answer::did(b"da\nmore")]) });
+    let name := ask(&mut terminal, b"Who is there? ");
+    terminal.write(b"Hello, ");
+    terminal.write(name.unwrap_or(b"nobody\n"));
+    let file := match terminal.finish {
+        complete(file, _) => file,
+        failed(file, _, _) => file,
+    };
+    file.raw.calls = [Call::wrote(b"Who is there? "), Call::waited, Call::waited, Call::waited, Call::wrote(b"Hello, Ada\n")]
+} { Refl() }
 
 // # Replacing a file
 // What is written to a draft gets these answers.

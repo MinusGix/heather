@@ -39,7 +39,7 @@ impl<'a> Export<'a> {
 pub fn run(flags: &[&str]) -> Result<(), String> {
     let args = Args::parse(
         flags,
-        &["--missing-facts"],
+        &["--report"],
         &[
             "--export", "--obj", "--header", "--out", "--proof", "--root", "--cache",
         ],
@@ -50,7 +50,7 @@ pub fn run(flags: &[&str]) -> Result<(), String> {
         Some(option) => Err(format!("{option} is for {needs}")),
         None => Ok(()),
     };
-    let object = || only(&["--obj", "--header", "--missing-facts"], "an object file, and no function is exported. Name one with --export");
+    let object = || only(&["--obj", "--header", "--report"], "an object file, and no function is exported. Name one with --export");
     let program = || only(&["--out"], "a program, which `fn main` becomes if nothing is exported");
     // Without a file, build what the project has.
     if args.paths.is_empty() && args.get("--root").is_none() {
@@ -81,7 +81,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
         if !exports.is_empty() {
             let made = |ending| files::label(&target.join(format!("{}.{ending}", project.name)));
             let (obj, header) = (made("o"), made("h"));
-            let out = Output { obj: args.get("--obj").unwrap_or(&obj), header: Some(args.get("--header").unwrap_or(&header)), proof: args.get("--proof"), missing: args.has("--missing-facts") };
+            let out = Output { obj: args.get("--obj").unwrap_or(&obj), header: Some(args.get("--header").unwrap_or(&header)), proof: args.get("--proof"), report: args.has("--report") };
             build(&workspace, &roots, &exports, &out)?;
         }
         if has_main {
@@ -112,7 +112,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
     let obj = args.get("--obj").ok_or("missing --obj")?;
     let exports: Vec<_> = args.exports.iter()
         .map(|&name| Export { entry: path.into(), name, prefix: "", refuse: Box::new(move |message: &str| format!("{path}: {message}")) }).collect();
-    let out = Output { obj, header: args.get("--header"), proof: args.get("--proof"), missing: args.has("--missing-facts") };
+    let out = Output { obj, header: args.get("--header"), proof: args.get("--proof"), report: args.has("--report") };
     build(&workspace, roots, &exports, &out)
 }
 
@@ -139,7 +139,7 @@ fn build_program(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>,
     Ok(())
 }
 
-struct Output<'a> { obj: &'a str, header: Option<&'a str>, proof: Option<&'a str>, missing: bool }
+struct Output<'a> { obj: &'a str, header: Option<&'a str>, proof: Option<&'a str>, report: bool }
 
 fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], out: &Output<'_>) -> Result<(), String> {
     let mut entries: Vec<_> = exports.iter().map(|export| export.entry.as_path()).collect();
@@ -154,14 +154,14 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
         if let Some(why) = native::bad_name(short) { return Err(refuse(&format!("cannot compile {name}: {why}"))) }
         names.push(short)
     }
-    let made = native::build(workspace, roots, exports, out.proof.is_some(), out.missing)?;
+    let made = native::build(workspace, roots, exports, out.proof.is_some(), out.report)?;
     let mut staged = vec![Stage::write(out.obj, &made.object)?];
     for (path, text) in [(out.header, &made.header), (out.proof, &made.proof)] {
         if let Some(out) = path { staged.push(Stage::write(out, text.as_bytes())?) }
     }
     publish(staged)?;
     println!("{}\nwrote {} (export {})", native::report(&made, names.len()), written.join(", "), names.join(", "));
-    if out.missing { println!("\nFacts that would have helped the optimizer:\n{}", made.facts.join("\n")) }
+    if out.report { print!("\nWhat the optimizer did, and what would help it:\n\n{}", made.report.join("\n")) }
     Ok(())
 }
 
