@@ -2,3 +2,5 @@
 // slots that are written in any order. `docs/native/memory-design.md` says how a
 // compiled program gets the room for them.
 export import self::memory::vec;
+export import self::memory::buffer;
+export import self::memory::slots;

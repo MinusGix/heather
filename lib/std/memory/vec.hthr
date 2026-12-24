@@ -11,7 +11,7 @@
 // if one of them has more room.
 //
 // What each operation does is a theorem about `items`.
-import self::at_end;
+import self::lists;
 
 struct Vec<A> {
     items: List<A>

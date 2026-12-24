@@ -1,0 +1,143 @@
+// Lists that change at their end or at one place, as an array does. `Vec`, `Buffer`
+// and `Slots` have such a list as their value.
+//
+// `nth(xs, i)` is `Some(x)` or `None`, and the theorems say what it is after a
+// change, for every `i`. `xs.slot(i)` does the same for a list of slots.
+import std::core;
+export import std::num;
+export import std::data::list::list;
+export import std::data::list::words;
+export import std::data::list::facts;
+export import std::tactic::ground;
+
+namespace List<A> {
+    theorem nth_append_last(xs: List<A>, x: A): ∀ i: Nat, nth(append(xs, [x]), i) = (if i = len(xs) { Some(x) } else { nth(xs, i) }) {
+        match xs {
+            Nil => λ i => match i {
+                0 => Refl(),
+                i + 1 => Refl()
+            },
+            Cons(_, _) with (ih) => λ i => match i {
+                0 => Refl(),
+                i + 1 => ih(i)
+            }
+        }
+    }
+
+    // All but the last item, and the last one.
+    fn split_last(xs: List<A>) → Pair<List<A>, Option<A>> {
+        match xs {
+            Nil => (Nil, None),
+            Cons(x, _) with (ih) => match ih.snd {
+                None => (Nil, Some(x)),
+                Some(last) => (Cons(x, ih.fst), Some(last))
+            }
+        }
+    }
+
+    theorem split_last_append(xs: List<A>, x: A): split_last(append(xs, [x])) = (xs, Some(x)) {
+        match xs {
+            Nil => Refl(),
+            Cons(_, _) with (ih) => by ground(ih)
+        }
+    }
+
+    theorem len_split_last(xs: List<A>): len(split_last(xs).fst) <= len(xs) {
+        match xs {
+            Nil => by omega,
+            Cons(_, _) with (ih) => by ground(ih)
+        }
+    }
+
+    theorem split_last_fits(xs: List<A>, { n: Nat }, h: len(xs) <= n): len(split_last(xs).fst) <= n {
+        have shorter: len(split_last(xs).fst) <= len(xs) := len_split_last(xs);
+        by omega
+    }
+
+    theorem put_at_fits(xs: List<A>, { i, n: Nat }, x: A, h: i < len(xs), fits: len(xs) <= n): len(put_at(xs, i, x, h)) <= n { by omega }
+
+    // Something made of a list and a proof that it fits is known by the list.
+    theorem with_fits<B>({ n: Nat }, make: (xs: List<A>) → len(xs) <= n → B, { xs, ys: List<A> }, same: xs = ys, p: len(xs) <= n, q: len(ys) <= n): make(xs, p) = make(ys, q) {
+        eq_subst_r(λ zs => ∀ r: len(zs) <= n, make(xs, p) = make(zs, r), same, λ r => cong(make(xs), _, _, le_unique(_, _, p, r)))(q)
+    }
+
+    theorem nth_replace(xs: List<A>, x: A): ∀ i, j: Nat, i < len(xs) → nth(replace(xs, i, x), j) = (if j = i { Some(x) } else { nth(xs, j) }) {
+        match xs {
+            Nil => λ i _ h => false_elim(below_empty(i, h)),
+            Cons(_, t) with (ih) => λ i j h => match (i, j) {
+                (0, 0) => Refl(),
+                (0, j + 1) => Refl(),
+                (i + 1, 0) => Refl(),
+                (i + 1, j + 1) => ih(i, j, by omega)
+            }
+        }
+    }
+}
+
+// # Slots
+theorem Option::some_get<A>(o: Option<A>): ∀ h: Bool::IsTrue(o.is_some()), o = Some(Option::get(o, h)) {
+    match o {
+        None => λ h => false_elim(h),
+        Some(_) => λ _ => Refl()
+    }
+}
+
+namespace List<A> {
+    // Slot `i` of a list of slots. Past the end nothing is written.
+    fn slot(xs: List<Option<A>>, i: Nat) → Option<A> {
+        match nth(xs, i) {
+            None => None,
+            Some(slot) => slot
+        }
+    }
+
+    theorem slot_replicate(n: Nat): ∀ i: Nat, slot(replicate(n, None<A>), i) = None {
+        match n {
+            0 => λ _ => Refl(),
+            _ + 1 with (ih) => λ i => match i {
+                0 => Refl(),
+                i + 1 => ih(i)
+            }
+        }
+    }
+
+    theorem slot_replace(xs: List<Option<A>>, x: Option<A>): ∀ i, j: Nat, i < len(xs) → slot(replace(xs, i, x), j) = (if j = i { x } else { slot(xs, j) }) {
+        match xs {
+            Nil => λ i _ h => false_elim(below_empty(i, h)),
+            Cons(_, t) with (ih) => λ i j h => match (i, j) {
+                (0, 0) => Refl(),
+                (0, j + 1) => Refl(),
+                (i + 1, 0) => Refl(),
+                (i + 1, j + 1) => ih(i, j, by omega)
+            }
+        }
+    }
+
+    theorem slot_below(xs: List<Option<A>>): ∀ i: Nat, Bool::IsTrue(slot(xs, i).is_some()) → i < len(xs) {
+        match xs {
+            Nil => λ _ h => false_elim(h),
+            Cons(_, _) with (ih) => λ i => match i {
+                0 => λ _ => by omega,
+                i + 1 => λ h => {
+                    have below: i < len(_) := ih(i, h);
+                    by omega
+                }
+            }
+        }
+    }
+
+    theorem size_replace(xs: List<Option<A>>, i: Nat, x: Option<A>, { n: Nat }, size: len(xs) = n): len(replace(xs, i, x)) = n { trans(_, _, _, length_replace(xs, i, x), size) }
+
+    theorem slots_ext(xs: List<Option<A>>): ∀ ys: List<Option<A>>, len(xs) = len(ys) → (∀ i: Nat, slot(xs, i) = slot(ys, i)) → xs = ys {
+        match xs {
+            Nil => λ ys => match ys {
+                Nil => λ _ _ => Refl(),
+                Cons(_, _) => λ size _ => by ground()
+            },
+            Cons(x, s) with (ih) => λ ys => match ys {
+                Nil => λ size _ => by ground(),
+                Cons(y, t) => λ size same => cong_cons(x, y, s, t, same(0), ih(t, by omega, λ i => same(Succ(i))))
+            }
+        }
+    }
+}
