@@ -354,3 +354,7 @@ theorem count_two(n, a, b: ℕ, soon: a <= b + 1): a <= b ∨ count_from(Succ(Su
         Inr(Refl())
     }
 }
+
+fn small(n: ℕ) → ℕ { if n < 5 { 0 } else { n } }
+
+theorem fact_before(n, m: ℕ, h: small(n) = m): 0 = m ∨ n = m { if n < 5 { Inl(h) } else { Inr(h) } }

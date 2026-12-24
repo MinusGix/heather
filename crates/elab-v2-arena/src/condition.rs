@@ -533,7 +533,9 @@ impl Elab<'_, '_> {
     pub(super) fn choose(&mut self, c: &Condition, goal: E, arms: [Index; 2], name: Option<SymId>,
         body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E>
     {
-        let [yes, no] = arms.map(|i| self.wants_facts(i));
+        // In a proof, a fact can need the step that this arm allows.
+        let proof = self.proving && self.says_something(goal)? && !self.holds_data(goal, &mut vec![], d)?;
+        let [yes, no] = arms.map(|i| proof || self.wants_facts(i));
         let yes = self.side(c, true, yes, name, goal, body)?;
         let no = self.side(c, false, no, name, goal, body)?;
         self.chosen(c, goal, [yes, no], d)

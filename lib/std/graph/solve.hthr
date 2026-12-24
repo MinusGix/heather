@@ -32,10 +32,6 @@ fn Domain::solve<L: Domain>(f: L → L, n: ℕ, x: L) → L {
 }
 
 namespace Domain<L: Domain> {
-    theorem solve_stop(f: L → L, m: ℕ, { x: L }, h: f(x) <= x): L.solve(f, Succ(m), x) = x { Condition::taken(h) }
-
-    theorem solve_step(f: L → L, m: ℕ, { x: L }, h: ¬(f(x) <= x)): L.solve(f, Succ(m), x) = L.solve(f, m, f(x)) { Condition::skipped(h) }
-
     // What each step keeps true holds in the end.
     theorem solve_keeps(f: L → L, P: L → Sort, step: ∀ x: L, P(x) → P(f(x)), n: ℕ, x: L): P(x) → P(L.solve(f, n, x)) {
         match n generalizing (x) {

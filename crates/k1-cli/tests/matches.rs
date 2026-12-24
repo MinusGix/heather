@@ -29,6 +29,10 @@ const REFUSED: &[(&str, &[&str])] = &[
     // The rest of a call has its name, also if it passes on something else.
     ("fn up(n, a, b: ℕ) → ℕ { match n generalizing (b) { 0 => 0, _ + 1 with (more) => if a <= b { 1 } else { more(b + 1) } } }\n\
       theorem t(n, a, b: ℕ): up(Succ(Succ(n)), a, b) = 1 { if a <= b { Refl() } else { ?g } }", &["\ngoal: up(Succ(n), a, b + 1) == 1\n"]),
+    // Only the call that chooses takes a step, also in the second `if`.
+    ("fn pick(a, b, c: ℕ) → ℕ { if a = 0 { c } else { if b = 0 { most(a, c) } else { a } } }\n\
+      theorem t(a, b, c: ℕ, h: zero(c) = false): zero(pick(a, b, c)) = false { if a = 0 { h } else { if b = 0 { ?f } else { ?h } } }",
+        &["\ngoal: zero(most(a, c)) == false\n"]),
     // Where the name of an equation makes no sense.
     ("fn f(a, b: ℕ) → ℕ { match h: (a, b) { (0, _) => 1, (_, _) => 2 } }", &["`match h: …` takes one value. Match on the others inside the arms\n"]),
     ("fn f(n: ℕ) → ℕ { match n: |k: ℕ| ℕ { _ => 0 } }", &["Write `as` before a type for its result"]),

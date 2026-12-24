@@ -33,6 +33,18 @@ impl Arena {
             if self.alike(x, value)? { return Ok(true) }
         }
     }
+
+    /// Whether a part of the call `x` is written out already, as in `f(if c { … } else { … })`.
+    fn shows(&mut self, module: &Module, x: E, value: E, d: usize) -> Result<bool> {
+        let mut todo = self.head_args(x).1;
+        while let Some(x) = todo.pop() {
+            self.tick(d)?;
+            if matches!(self.get(x), Lam(..) | Pi(..) | Sigma(..)) { continue }
+            if self.waits_for(module, x, value)? { return Ok(true) }
+            todo.extend(self.get(x).children());
+        }
+        Ok(false)
+    }
 }
 
 impl Arena {
@@ -227,7 +239,9 @@ impl Elab<'_, '_> {
             let inside = self.a.whnf(self.module, x, d)?;
             if inside == x { return Ok(x) }
             let inside = self.a.beta_inside(inside, &mut HashMap::default(), d)?;
-            if self.a.waits_for(self.module, inside, value)? { return self.a.with_calls(self.module, inside, x, d) }
+            if self.a.waits_for(self.module, inside, value)? && !self.a.shows(self.module, x, value, d)? {
+                return self.a.with_calls(self.module, inside, x, d)
+            }
         }
         Ok(x)
     }

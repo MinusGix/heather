@@ -18,6 +18,7 @@
 //     merge_sort_cost      each call has a price        what the whole sort costs
 //     perm_merge_sort      nothing                      the same elements come out
 //     sorted_merge_sort    it answers like an order     they come out in that order
+//     stable_merge_sort    the same                     equal ones keep the order they had
 import self::log2;
 import self::operation;
 import self::recurrence;
@@ -29,6 +30,8 @@ import std::num::facts;
 import std::algebra;
 import std::data::list::list;
 import std::data::list::facts;
+import std::finite::sorted;
+import std::tactic::ground;
 
 fn merge<A, F: Operation<Pair<A, A>, Bool>>(before: &mut F, xs, ys: List<A>) → List<A> decreases len(xs) + len(ys) {
     match xs {
@@ -289,18 +292,22 @@ theorem sorted_merge<A, F: Operation<Pair<A, A>, Bool>>({ le: A → A → Sort }
     (run(answers, hx, hy)).left
 }
 
+theorem sorted_short<A>(xs: List<A>, le: A → A → Sort, few: len(xs) < 2): Pairwise(xs, le) {
+    match xs generalizing (few) {
+        Nil => Triv,
+        Cons(x, more) => match more generalizing (few) {
+            Nil => (λ z none => match none {}, Triv),
+            Cons(_, _) => match (by omega: Empty) {},
+        },
+    }
+}
+
 theorem sorted_merge_sort<A, F: Operation<Pair<A, A>, Bool>>({ le: A → A → Sort }, { less: Pair<A, A> → Bool }, order: Comparison(le, less), before: F, answers: Answers(before, less), xs: List<A>):
     Pairwise(merge_sort(before, xs).fst, le)
 {
     let run := merge_sort_rule(
         λ f xs out g => Answers(f, less) → Pairwise(out, le) ∧ Answers(g, less),
-        λ f xs few holds => ⟨match xs generalizing (few) {
-            Nil => Triv,
-            Cons(x, more) => match more generalizing (few) {
-                Nil => (λ z none => match none {}, Triv),
-                Cons(_, _) => match (by omega: Empty) {},
-            },
-        }, holds⟩,
+        λ f xs few holds => ⟨sorted_short(xs, le, few), holds⟩,
         λ f g last xs left right many hl hr holds => {
             let ⟨lefts, then⟩ := hl(holds);
             let ⟨rights, end⟩ := hr(then);
@@ -317,6 +324,65 @@ theorem sorted_numbers(xs: List<ℕ>): {
     Pairwise(merge_sort(before, xs).fst, λ x y => x <= y)
 } {
     sorted_merge_sort(Comparison::along(λ n => n), _, Counting::answers(Plain::answers(_), 0), xs)
+}
+
+// Equal elements keep their order. Let `pick` choose elements of which none has to go
+// before another, such as all people who are 30 years old. They come out in the order in
+// which they came in, because `merge` takes from the right list only if it has to.
+theorem stable_merge<A, F: Operation<Pair<A, A>, Bool>>({ le: A → A → Sort }, { less: Pair<A, A> → Bool }, order: Comparison(le, less), pick: A → Bool, equal: ∀ x, y: A, pick(x) = true → pick(y) = true → less((x, y)) = false, before: F, answers: Answers(before, less), xs, ys: List<A>, hx: Pairwise(xs, le)):
+    filter(merge(before, xs, ys).fst, pick) = append(filter(xs, pick), filter(ys, pick))
+{
+    merge_rule(
+        λ f xs ys out g => Answers(f, less) → Pairwise(xs, le) → filter(out, pick) = append(filter(xs, pick), filter(ys, pick)),
+        λ f ys _ _ => Refl(),
+        λ f xs _ _ => flip(append_nil(filter(xs, pick))),
+        λ f g x y xs ys out yes ih holds hx => {
+            let ⟨agree, after⟩ := Answers::next(holds, (y, x));
+            have none: (pick(y) = true → filter(Cons(x, xs), pick) = Nil) := λ mine => filter_none(Cons(x, xs), pick, λ z m => {
+                let later := (sorted_cons(order, order.refl(x), hx)).fst(z, m);
+                by ground(equal(y, z, mine), order.yes(y, x, chain(flip(agree), yes)), order.no(y, z), order.trans(x, z, y, later))
+            });
+            append_filtered_right(y, filter(out, pick), filter(Cons(x, xs), pick), filter(ys, pick), pick(y), none, ih(after, hx))
+        },
+        λ f g x y xs ys out no ih holds hx => {
+            let ⟨_, after⟩ := Answers::next(holds, (y, x));
+            append_filtered(x, filter(out, pick), filter(xs, pick), filter(Cons(y, ys), pick), pick(x), ih(after, hx.snd))
+        },
+        before, xs, ys
+    )(answers, hx)
+}
+
+theorem stable_merge_sort<A, F: Operation<Pair<A, A>, Bool>>({ le: A → A → Sort }, { less: Pair<A, A> → Bool }, order: Comparison(le, less), pick: A → Bool, equal: ∀ x, y: A, pick(x) = true → pick(y) = true → less((x, y)) = false, before: F, answers: Answers(before, less), xs: List<A>):
+    filter(merge_sort(before, xs).fst, pick) = filter(xs, pick)
+{
+    let run := merge_sort_rule(
+        λ f xs out g => Answers(f, less) → (Pairwise(out, le) ∧ Answers(g, less)) ∧ filter(out, pick) = filter(xs, pick),
+        λ f xs few holds => ⟨⟨sorted_short(xs, le, few), holds⟩, Refl()⟩,
+        λ f g last xs left right many hl hr holds => {
+            let ⟨⟨lefts, then⟩, same_left⟩ := hl(holds);
+            let ⟨⟨rights, end⟩, same_right⟩ := hr(then);
+            let merged := stable_merge(order, pick, equal, last, end, left, right, lefts);
+            rw(same_left, same_right, -(filter_append(take(xs, len(xs) / 2), drop(xs, len(xs) / 2), pick)), take_append_drop) in merged;
+            ⟨sorted_merge(order, end, lefts, rights), merged⟩
+        },
+        before, xs
+    );
+    (run(answers)).right
+}
+
+// People with an age and a number, by age. Among those of 25 the second still comes before
+// the fourth, and among those of 30 the first before the third.
+theorem by_age: {
+    let before = Plain { does: λ(p: Pair<Pair<ℕ, ℕ>, Pair<ℕ, ℕ>>) => leb(Succ(p.fst.fst), p.snd.fst) };
+    merge_sort(before, [(30, 1), (25, 2), (30, 3), (25, 4)]).fst = [(25, 2), (25, 4), (30, 1), (30, 3)]
+} {
+    Refl()
+}
+
+// What has been said determines the result. For whatever can be compared, it's the same list
+// that insertion sort gives (`std::finite::sorted`), which takes up to `n * n` questions.
+theorem merge_sort_is_sort<A: Compare, F: Operation<Pair<A, A>, Bool>>(before: F, answers: Answers(before, goes_before), xs: List<A>): merge_sort(before, xs).fst = xs.sort() {
+    flip(List::sort_unique(perm_merge_sort(before, xs), sorted_merge_sort(Comparison::of(), before, answers, xs)))
 }
 
 // Ten cards are sorted with 23 questions. The bound says at most 10 * 4 = 40.
