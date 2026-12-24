@@ -814,7 +814,8 @@ namespace Native {
                 let e := still_area(now, or_gone(Table::get(ds, xs.fst.n)), (both_true(_, _, (both_true(_, _, ok)).fst)).fst);
                 OpAgrees::mk(map_eq(touch, _, _, e), λ _ => e)
             },
-            size(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad))
+            size(_) => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad)),
+            known => OpAgrees::mk(Refl(), λ bad => impossible_ft(bad))
         }
     }
 

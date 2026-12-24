@@ -594,6 +594,29 @@ So `Answers` doesn't stay word for word: it gets the lists before and after, and
 Two more things for whoever builds on it. The new contents of a buffer come with the answer, and are laid over the old ones, so its length stays. And `SYSCALL` isn't an instruction that a thread runs in `lib/x86/Thread`: the run stops in front of
 it and goes on behind it with the answer. That can be said beside `Eventually`, without a change there. The registers are one more `Convention`: R10 in the fourth place, and RCX and R11 not kept.
 
+**The form that we want from [Outside.hthr](../../lib/x86/Thread/Outside.hthr)**, for whoever proves the calls of a run. It is `Eventually` with a world beside the thread: `left`, the answers that are still to come for each thing, and
+`calls`, those made so far.
+
+```heather
+inductive Goes(own: Rights, Q, Stopped: World → Views): World → View → Sort(1) {
+    // The thread gets there by itself, and the world stays.
+    runs(o, v, h: Eventually(own, λ w => Goes(own, Q, Stopped)(o, w), v)),
+    ends(o, v, h: Q(o, v)),
+    // It is at SYSCALL, and an answer is left. For every RCX, R11 and flags, it goes on behind the instruction.
+    answered(o, v, which: Nat, at_: AtCall(own, v), some: next(o, which) = Some(a), h: (u: Undefined) → Goes(own, Q, Stopped)(after(o, which, v, a), behind(v, a, u))),
+    // It is at SYSCALL, and none is left.
+    waits(o, v, which: Nat, at_: AtCall(own, v), none: next(o, which) = None, h: Stopped(o, v))
+}
+```
+
+The names are only a sketch, and it needn't be one inductive type if two are easier. What counts for us:
+
+1. `Eventually` goes in as it is, so that the theorems for each instruction and for calls between routines stay.
+2. There is a `then`: if `Q` holds after the first part and the second part starts from there, both go together, with the *same* `Stopped`. That is how code after a system call is joined, and how a routine is called.
+3. `Stopped` can be weakened, since a caller knows less about where a callee stopped.
+4. An answer is the word in RAX and, for a call that fills a buffer, the bytes of that buffer. `after` writes these bytes and nothing else, and needs that the thread may write there.
+5. Which thing a call belongs to is said by the code, and not found out from the number in RDI.
+
 **3. A theorem for a run that isn't over.** `Answers` says what holds when a routine comes back, and `main` may never do that. For every `n`: the first `n` calls of the run are those that the meaning makes with the `n`
 answers that it got. So what is needed from the processor's side is the list of calls in a run, as each `SYSCALL` leaves the thread and comes back. `calls_so_far` in
 [`pretend.hthr`](../../lib/std/world/pretend.hthr) shows the lists for one small program.
