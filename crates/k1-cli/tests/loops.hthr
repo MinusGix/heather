@@ -316,3 +316,12 @@ fn copied(to, a: List<u32>, r: 1024 <= len(to), p: 1024 <= len(a)) → Long {
     }
     Long { items: out.items, full: { have h: 1024 <= len(out.items) := out.room; by omega } }
 }
+
+theorem long_enough(n: Nat, h: 1024 <= n): 1000 <= n { by omega }
+
+// The length that `_` stands for is found without computing it.
+fn copied_again(to, a: List<u32>, r: 1024 <= len(to), p: 1024 <= len(a)) → Long {
+    let mut out: Buffer(u32, 1024) := Buffer::mk(to, r);
+    for i in (1024: u64) { out[i] := a[i]; }
+    Long { items: out.items, full: long_enough(_, out.room) }
+}

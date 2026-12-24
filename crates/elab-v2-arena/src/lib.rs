@@ -1497,6 +1497,8 @@ impl<'a> Elab<'a, '_> {
             ensure(depth == self.ctx.len(), "argument left open under a binder")?;
             if let X::Hole(Some(name)) = self.ast[source].kind { return Err(self.hole(Some(name.kind), ty).at(self.ast[source].span)) }
             if matches!(self.ast[source].kind, X::Hole(None)) {
+                // It is known if nothing in it is open. Computing it can take long.
+                if self.a.unsolved(hole)? == 0 { continue }
                 let found = self.a.whnf(self.module, hole, d)?;
                 if self.a.open_head(found) { self.leave_open(source, ty, hole, proof, None); }
                 continue;
