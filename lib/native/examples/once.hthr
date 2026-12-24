@@ -164,6 +164,24 @@ fn third(x, y: u64) → Bool { in_order(then(then(last)))(x, y) }
 
 fn third_native → Native(third) { by read }
 
+// A `let` is where it is written, and not in both arms that use it.
+fn above_least(x, y, z: u64) → u64 {
+    let least = if x < y { x } else { y };
+    if z < 3 { least } else { least + z }
+}
+
+fn above_least_native → Native(above_least) { by read }
+
+// The same for a number that is known.
+fn at_three(x, y: u64) → Bool {
+    match 3 {
+        0 => if x < y { x == 3 } else { y == 7 },
+        Succ(_) => y < x
+    }
+}
+
+fn at_three_native → Native(at_three) { by read }
+
 // ## Once each
 theorem sum_once: Native::counts(sum_native) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
 
@@ -188,3 +206,7 @@ theorem fill_twice_once: Native::counts(fill_twice_native()) = Native::Counts::m
 theorem mark_end_once: Native::counts(mark_end_native()) = Native::Counts::mk(1, 0, 2, 2) { Refl() }
 
 theorem third_once: Native::counts(third_native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }
+
+theorem above_least_once: Native::counts(above_least_native()) = Native::Counts::mk(0, 0, 2, 0) { Refl() }
+
+theorem at_three_once: Native::counts(at_three_native()) = Native::Counts::mk(0, 0, 0, 0) { Refl() }

@@ -155,10 +155,7 @@ impl Reader<'_, '_, '_> {
             }
             if let N::Triv(_) = self.t.el.a.get(arg.x) { return Ok(self.t.bind(lam, body, arg.x)) }
         }
-        // An arm is given the results for the smaller parts, also if it doesn't use them.
-        let result = matches!(self.t.el.a.head_args(arg.x).0, N::Rec(..) | N::ElimNat(..));
-        let x = if result && !self.t.el.a.depends_on(body, 0, self.t.d)? { self.t.term(arg)? }
-            else { self.bound(lam, ty, arg, Later { value: None, body }, line)? };
+        let x = self.bound(lam, ty, arg, Later { value: None, body }, line)?;
         Ok(self.t.bind(lam, body, x))
     }
 
@@ -317,7 +314,8 @@ impl Reader<'_, '_, '_> {
                             let m = match self.t.el.a.get(n) { N::Succ(m) => m, N::Lit(k) => self.t.put(N::Lit(k - 1))?, _ => unreachable!() };
                             let parts = [motive, zero, next].iter().map(|&x| self.t.term(&self.t.child(&head, x))).collect::<Result<Vec<_>>>()?;
                             let below = self.t.put(N::ElimNat(parts[0], parts[1], parts[2], m))?;
-                            e.args.push(self.t.src(below));
+                            let below = self.result(self.t.child(&head, next).x, 1, below)?;
+                            e.args.push(below);
                             e.args.push(self.t.src(m));
                             self.t.child(&head, next)
                         }
@@ -349,6 +347,16 @@ impl Reader<'_, '_, '_> {
                 _ => { e.args.reverse(); return Ok(View::Opaque(self.t.whole(&e)?)) }
             }
         }
+    }
+
+    /// The result `x` for a smaller part, which an arm gets as its input `at`. If the
+    /// arm doesn't use it, it has a name and no code.
+    fn result(&mut self, arm: Local, at: usize, x: Local) -> Result<Src> {
+        let (src, mut body, mut under) = (self.t.src(x), arm, 0);
+        while let N::Lam(_, inner) = self.t.el.a.get(body) && under <= at { (body, under) = (inner, under + 1); }
+        if under <= at || self.t.el.a.depends_on(body, 0, self.t.d)? { return Ok(src) }
+        let named = self.t.var(0)?;
+        Ok(self.t.bind(&src, named, x))
     }
 
     /// The function being read, called from its own code.
@@ -538,14 +546,14 @@ impl Reader<'_, '_, '_> {
                 // The results for the smaller parts come after the fields.
                 let children = shape.children_of(k);
                 let mut inputs = fields.clone();
-                for (field, arity) in children {
+                for (j, &(field, arity)) in children.iter().enumerate() {
                     if arity != 0 { let x = self.t.term(&fields[field])?; return self.refuse(x, "this match recurs on a function") }
                     let mut x = rec;
                     for a in &arms { let a = self.t.term(a)?; x = self.t.apply(x, &[a])?; }
                     if indices != 0 { return self.refuse(x, "this recurs on a type with indices") }
                     let part = self.t.term(&fields[field])?;
                     let x = self.t.apply(x, &[part])?;
-                    inputs.push(self.t.src(x));
+                    inputs.push(self.result(arms[k].x, fields.len() + j, x)?);
                 }
                 e.args.extend(inputs.into_iter().rev());
                 e.head = arms[k].clone();
