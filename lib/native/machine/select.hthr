@@ -235,11 +235,15 @@ namespace Native {
         }
     }
 
-    // Where the word at this place in a buffer is.
+    // Where the word at this place in a buffer is. A place that is too far for the address goes
+    // to a register, like one that isn't known.
     fn place_in(w: Width, p, i: Arg) → At {
         match i {
             at_(_) => At::mk(p, Some((i, scale_of(w))), BitVec::ofNat(0)),
-            imm(c) => At::mk(p, None, Act::scaled(c, scale_of(w)))
+            imm(c) => match near(Act::scaled(c, scale_of(w))) {
+                None => At::mk(p, Some((i, scale_of(w))), BitVec::ofNat(0)),
+                Some(k) => At::mk(p, None, k)
+            }
         }
     }
 

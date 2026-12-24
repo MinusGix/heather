@@ -1710,7 +1710,7 @@ The aim is that a program is refused only for something that its author can see.
 | the summaries of the routines have settled, `settle`, and each routine agrees with its own | nobody | done: `always_fits` |
 | the convention names places that may be used, `of_regs` and `has_places` | nobody | done for C's convention: `has_code`. Another convention is tested once |
 | a store goes to a buffer that the callers were told of, `may_through` | nobody should | `see` reports what changes on the ways out of a routine. A store on a way that never ends isn't on one. So `see` has to say, too, what changes at all |
-| the encoder knows each instruction, and takes the bytes of our jumps for right, `well_encoded` | nobody should | for each form of instruction that we emit, a theorem that the encoder has bytes for it. That the bytes are right is proved (`encoded_routine`), except for jumps |
+| the encoder knows each instruction, and takes the bytes of our jumps for right, `well_encoded` | nobody should | for each form of instruction that we emit, a theorem that the encoder has bytes for it. An index that is a large constant did fail here (`xs[3000000000]`). Now the constant in an address has the type `Bits(32)`, so none is too large. That the bytes are right is proved (`encoded_routine`), except for jumps |
 
 Apart from the old buffers and the table of constants, none of these refuses any of the examples.
 
