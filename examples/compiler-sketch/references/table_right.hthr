@@ -816,13 +816,6 @@ namespace Places {
             }
         }
 
-        fn has(xs: List<Nat>, n: Nat) → Bool {
-            match xs {
-                Nil => false,
-                Cons(x, _) with (ih) => Bool::or(same(x, n), ih)
-            }
-        }
-
         theorem has_listed(xs: List<Nat>, n: Nat): has(xs, n) == true → Listed(xs, n) {
             match xs {
                 Nil => |h| impossible_ft(h),
@@ -2418,7 +2411,7 @@ namespace Places {
                 word(d, _, _) => t.size == up(k, d),
                 lend(d, j, _) => Pair<t.size == up(k, d), j < k>,
                 same(d, r, _) => Pair<t.size == up(k, d), Here(row_at(t, up(k, r)))>,
-                step(d, r, _, _) => Pair<t.size == up(k, d), Here(row_at(t, up(k, r)))>,
+                step(d, r, _, _, _) => Pair<t.size == up(k, d), Here(row_at(t, up(k, r)))>,
                 full(d, r) => Pair<t.size == up(k, d), Here(row_at(t, up(k, r)))>,
                 filled(d, r) => Pair<t.size == up(k, d), Here(row_at(t, up(k, r)))>,
                 load_word(d, r) => Pair<t.size == up(k, d), Here(row_at(t, up(k, r)))>,
@@ -2435,7 +2428,7 @@ namespace Places {
                 filled(d, _) => ((entered_right(k, t, Use::none, true, true, Kind::none, Nil, Nil, G)).good, word_right_(k, t, facts(k, t), d, G, fits.fst, weaker_self(facts(k, t)))),
                 lend(d, j, way) => ((entered_right(k, t, lend_use(way), true, takes_turn(way), kind_of(way), cells(k, j, near_of(row_at(t, j))), [Source::own(j)], G)).good, lend_right_(k, t, d, j, way, G, fits.fst, fits.snd)),
                 same(d, r, _) => ((entered_right(k, t, _, _, _, _, _, _, G)).good, below_right_(k, t, d, r, _, Nil, G, fits.fst, fits.snd)),
-                step(d, r, _, far) => ((entered_right(k, t, _, _, _, _, _, _, G)).good, below_right_(k, t, d, r, _, far, G, fits.fst, fits.snd)),
+                step(d, r, _, _, far) => ((entered_right(k, t, _, _, _, _, _, _, G)).good, below_right_(k, t, d, r, _, far, G, fits.fst, fits.snd)),
                 full(d, r) => {
                     let U = used_right(k, t, up(k, r), Use::read, G, fits.snd);
                     ((entered_right(k, _, Use::none, true, true, Kind::none, Nil, Nil, U.good)).good, word_right_(k, _, facts(k, t), d, U.good, chain(U.size, fits.fst), used_weaker(U)))
@@ -3251,7 +3244,7 @@ namespace Places {
                 filled(_, _) => new_(_, G, _, _, _, _, _, _),
                 lend(_, _, _) => new_(_, G, _, _, _, _, _, _),
                 same(_, _, _) => new_(_, G, _, _, _, _, _, _),
-                step(_, _, _, _) => new_(_, G, _, _, _, _, _, _),
+                step(_, _, _, _, _) => new_(_, G, _, _, _, _, _, _),
                 full(_, r) => {
                     let U = used_right(k, t, up(k, r), Use::read, G, fits.snd);
                     steady_past(steady_use(U), new_(_, U.good, _, _, _, _, _, _))

@@ -1,0 +1,185 @@
+// A value for each class of equal numbers.
+//
+//     let s := ClassValues::of([5, 1, 7]);
+//     s.join(0, 1, "p", 6)       // now 0 = 1, and their value is 6
+//     s.try_join(0, 1, "p", f)   // the same with `f(5, 1)`, which can refuse
+//
+// `get` reads the value of a number's class, and equal numbers have one value
+// (`get_equal`). `get_join` says what a number has after two classes became one.
+//
+// Values never change, so to undo something, go on with the value from before.
+import self::equalities;
+import std::core::result;
+
+struct ClassValues<R, V> {
+    classes: Equalities<R>,
+    // The value of a class stands at its root. The others are left over.
+    values: List<V>,
+    sized: len(values) = classes.size(),
+}
+
+namespace ClassValues<R, V> {
+    // Every number is alone and has its value from the list.
+    fn of(values: List<V>) → ClassValues<R, V> { ClassValues { classes: Equalities::new(len(values)), values: values, sized: Refl() } }
+
+    fn size(s: ClassValues<R, V>) → ℕ { s.classes.size() }
+
+    fn get(s: ClassValues<R, V>, i: ℕ) → Option<V> { if i < s.size() { nth(s.values, s.classes.root(i)) } else { None } }
+
+    // Another value for the whole class of `i`.
+    fn set(s: ClassValues<R, V>, i: ℕ, v: V) → ClassValues<R, V> {
+        ClassValues {
+            classes: s.classes,
+            values: update(s.values, s.classes.root(i), λ _ => v),
+            sized: trans(_, _, _, len_update(s.values, _, _), s.sized),
+        }
+    }
+
+    // One more number, which is alone and has the value `v`.
+    fn push(s: ClassValues<R, V>, v: V) → ClassValues<R, V> {
+        ClassValues {
+            classes: s.classes.push(),
+            values: s.values ++ [v],
+            sized: {
+                rw(len_append(s.values, [v]), s.sized);
+                uf_snoc_inc(s.size(), s.size(), Refl())
+            },
+        }
+    }
+
+    // From now on `a` equals `b`, and their class has the value `v`.
+    fn join(s: ClassValues<R, V>, a, b: ℕ, reason: R, v: V) → ClassValues<R, V> {
+        let joined := ClassValues { classes: s.classes.add(a, b, reason), values: s.values, sized: trans(_, _, _, s.sized, sym(_, _, s.classes.size_add(a, b, reason))) };
+        joined.set(a, v)
+    }
+
+    // The value of the class of `a` and `b`, if they had `x` and `y`. A class that is
+    // there already keeps its value.
+    fn combined<E>(s: ClassValues<R, V>, a, b: ℕ, x, y: V, combine: V → V → Result<V, E>) → Result<V, E> { if s.classes.equal(a, b) { Ok(x) } else { combine(x, y) } }
+
+    // Joins two classes if their values fit together. A number outside is ignored.
+    fn try_join<E>(s: ClassValues<R, V>, a, b: ℕ, reason: R, combine: V → V → Result<V, E>) → Result<ClassValues<R, V>, E> {
+        match (s.get(a), s.get(b)) {
+            (Some(x), Some(y)) => match s.combined(a, b, x, y, combine) {
+                Ok(v) => Ok(s.join(a, b, reason, v)),
+                Err(e) => Err(e),
+            },
+            (Some(_), None) => Ok(s),
+            (None, _) => Ok(s),
+        }
+    }
+}
+
+namespace ClassValues<R, V> {
+    theorem get_inside(s: ClassValues<R, V>, { i: ℕ }, inside: i < s.size()): s.get(i) = nth(s.values, s.classes.root(i)) { Condition::taken(inside) }
+
+    theorem get_outside(s: ClassValues<R, V>, { i: ℕ }, outside: s.size() <= i): s.get(i) = None {
+        have no: ¬(i < s.size()) := by omega;
+        Condition::skipped(no)
+    }
+
+    theorem get_some(s: ClassValues<R, V>, { i: ℕ }, inside: i < s.size()): ∃ v: V, s.get(i) = Some(v) {
+        have low: s.classes.root(i) < len(s.values) := {
+            rw(s.sized);
+            s.classes.root_below(inside)
+        };
+        ⟨list_at(s.values, _, low), trans(_, _, _, s.get_inside(inside), at_nth(s.values, _, low))⟩
+    }
+
+    // Equal numbers have one value.
+    theorem get_equal(s: ClassValues<R, V>, { i, j: ℕ }, same: s.classes.equal(i, j) = true): s.get(i) = s.get(j) {
+        let ⟨in_i, in_j⟩ := s.classes.equal_inside(same);
+        rw(s.get_inside(in_i), s.get_inside(in_j), (s.classes.equal_iff(in_i, in_j)).mp(same));
+        Refl()
+    }
+
+    theorem get_of(values: List<V>, i: ℕ): (of<R, V>(values)).get(i) = nth(values, i) {
+        if inside: i < len(values) {
+            trans(_, _, _, (of<R, V>(values)).get_inside(inside), cong(nth(values), _, _, uf_new_find(_, i, inside)))
+        } else {
+            have outside: len(values) <= i := by omega;
+            trans(_, _, _, (of<R, V>(values)).get_outside(outside), sym(_, _, nth_past_end(values, i, outside)))
+        }
+    }
+
+    // `set` changes one class,
+    theorem get_set_same(s: ClassValues<R, V>, { i, j: ℕ }, v: V, same: s.classes.equal(i, j) = true): s.set(i, v).get(j) = Some(v) {
+        let ⟨in_i, in_j⟩ := s.classes.equal_inside(same);
+        have low: s.classes.root(i) < len(s.values) := {
+            rw(s.sized);
+            s.classes.root_below(in_i)
+        };
+        rw(s.set(i, v).get_inside(in_j), -((s.classes.equal_iff(in_i, in_j)).mp(same)));
+        nth_update_here(s.values, s.classes.root(i), λ _ => v, list_at(s.values, _, low), at_nth(s.values, _, low))
+    }
+
+    // and no other one.
+    theorem get_set_other(s: ClassValues<R, V>, { i, j: ℕ }, v: V, in_i: i < s.size(), other: s.classes.equal(i, j) = false): s.set(i, v).get(j) = s.get(j) {
+        if in_j: j < s.size() {
+            have apart: ¬(s.classes.root(j) = s.classes.root(i)) := λ e => by ground(other, (s.classes.equal_iff(in_i, in_j)).mpr(sym(_, _, e)));
+            trans(_, _, _, s.set(i, v).get_inside(in_j), nth_update_other(s.values, s.classes.root(i), λ _ => v, s.classes.root(j), apart))
+        } else {
+            s.set(i, v).get_outside(by omega)
+        }
+    }
+
+    theorem get_push_old(s: ClassValues<R, V>, { i: ℕ }, v: V, inside: i < s.size()): s.push(v).get(i) = s.get(i) {
+        have low: s.classes.root(i) < len(s.values) := {
+            rw(s.sized);
+            s.classes.root_below(inside)
+        };
+        rw(s.push(v).get_inside(le_succ_r(_, _, inside)), s.get_inside(inside), s.classes.push_root(inside));
+        nth_append_lt(s.values, [v], _, low)
+    }
+
+    theorem get_push_new(s: ClassValues<R, V>, v: V): s.push(v).get(s.size()) = Some(v) {
+        rw(s.push(v).get_inside(le_refl(Succ(s.size()))), s.classes.push_alone(), -(s.sized));
+        list_nth_snoc_here(s.values, v)
+    }
+
+    // After `join(a, b, reason, v)`, the numbers that were equal to `a` or to `b` have the
+    // value `v`, and the others have what they had.
+    theorem get_join(s: ClassValues<R, V>, { a, b: ℕ }, reason: R, v: V, in_a: a < s.size(), in_b: b < s.size(), i: ℕ): s.join(a, b, reason, v).get(i) = if s.classes.equal(a, i) || s.classes.equal(b, i) { Some(v) } else { s.get(i) } {
+        let t := s.classes.add(a, b, reason);
+        let joined := ClassValues { classes: t, values: s.values, sized: trans(_, _, _, s.sized, sym(_, _, s.classes.size_add(a, b, reason))) };
+        have here: t.equal(a, i) = (s.classes.equal(a, i) || s.classes.equal(b, i)) := s.classes.equal_add(reason, in_a, in_b, i);
+        have in_t: a < t.size() := {
+            rw(s.classes.size_add(a, b, reason));
+            in_a
+        };
+        rw(-here);
+        if one: t.equal(a, i) {
+            joined.get_set_same(v, one)
+        } else {
+            // Another class: its value stands where it stood.
+            trans(_, _, _, joined.get_set_other(v, in_t, one), {
+                if in_i: i < s.size() {
+                    have new_i: i < t.size() := {
+                        rw(s.classes.size_add(a, b, reason));
+                        in_i
+                    };
+                    trans(_, _, _, joined.get_inside(new_i), cong(nth(s.values), _, _, s.classes.add_other(reason, in_a, in_b, in_i, one)))
+                } else {
+                    have outside: t.size() <= i := {
+                        rw(s.classes.size_add(a, b, reason));
+                        by omega
+                    };
+                    joined.get_outside(outside)
+                }
+            })
+        }
+    }
+
+    // `try_join` is `join` with the value that `combined` gives, or its error.
+    theorem try_join_ok<E>(s: ClassValues<R, V>, { a, b: ℕ }, { x, y, v: V }, reason: R, { combine: V → V → Result<V, E> }, at_a: s.get(a) = Some(x), at_b: s.get(b) = Some(y), h: s.combined(a, b, x, y, combine) = Ok(v)): s.try_join(a, b, reason, combine) = Ok(s.join(a, b, reason, v)) {
+        rw(at_a, at_b);
+        rw(h);
+        Refl()
+    }
+
+    theorem try_join_err<E>(s: ClassValues<R, V>, { a, b: ℕ }, { x, y: V }, { e: E }, reason: R, { combine: V → V → Result<V, E> }, at_a: s.get(a) = Some(x), at_b: s.get(b) = Some(y), h: s.combined(a, b, x, y, combine) = Err(e)): s.try_join(a, b, reason, combine) = Err(e) {
+        rw(at_a, at_b);
+        rw(h);
+        Refl()
+    }
+}

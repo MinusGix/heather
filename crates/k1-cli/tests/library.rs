@@ -79,9 +79,12 @@ const RESULTS: &[(&str, &str, &str)] = &[
         MinHeap::items_rest MinHeap::first_least MinHeap::in_order_of PriorityQueue::get_insert PriorityQueue::first_least \
         PriorityQueue::get_first SummaryMap::first_least Deque::to_list_pop_front Deque::to_list_pop_back \
         UnionFind::union_joins Equalities::explain_walks Equalities::explain_given Equalities::walk_equal Equalities::equal_values buf_undo \
+        Equalities::add_joins Equalities::given_equal ClassValues::get_equal ClassValues::get_join Constraints::stays_apart \
+        Constraints::keep_apart_conflict Constraints::join_conflict IncrementalCC::close_iff IncrementalCC::indexed Follows::values CCRun::undone \
+        kruskal_way kruskal_way_iff store_retain_some store_remove_other store_alloc_other \
         rh_lookup_some_iff finite_image_union tree_image_composition tree_of_list_image span_minus_has"),
     ("std", "std::graph", "Weighted::get_distances Weighted::no_distance"),
-    ("std", "std::sys", "verify_reg_iff regalloc_apart regalloc_ranges no_spill spills_only_if_needed"),
+    ("std", "std::sys", "Store::key_laws Store::keys_apart Store::parts_apart verify_reg_iff regalloc_apart regalloc_ranges no_spill spills_only_if_needed"),
     ("std", "std::text", "Utf8::decode_iff Utf8::encode_injective Utf8::valid_iff Utf8::valid_up_to_is Regex::utf8_string \
         List::distance_way List::distance_least List::distance_symm List::distance_triangle List::distance_end EditRow::distance_is"),
 ];
@@ -122,7 +125,7 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 
 /// Proofs about words rely on the arithmetic of the fast kernel, and the small
 /// one counts in unary. A few steps are enough to tell which they are. Some of
-/// these would finish with more. In `std/number` that is 64 of 833: 41 compute
+/// these would finish with more. In `std/number` that is 64 of 865: 41 compute
 /// with numbers, and 23 are `ring` on `Mod(n)` and equations of functions. In
 /// `std/finite` and `std/graph` it is 79: 21 compute examples, and the others
 /// are about pairs, sets and tables. In `std/memory` it is 71 about its hash
@@ -130,7 +133,9 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 /// steps, 36 of the 79 finish and 26 of the 71. The trees, tries,
 /// heaps and union-find in `std/data` have 54 for the same reasons, of which 7
 /// of the 8 for `BitTree` and `Eytzinger` finished with 20 times the steps, and
-/// Fenwick trees and windows 12 more. Dijkstra's algorithm and `lower` in the
+/// Fenwick trees and windows 12 more. The values of classes, the pairs that
+/// stay apart and congruence closure on top of the union-find have 34, of which
+/// 11 finish with 20 times the steps. Dijkstra's algorithm and `lower` in the
 /// priority queue have 11. The UTF-8 check has 28 and the edit
 /// distance 20. Of those 20, 16 don't finish with 20 times the steps either,
 /// among them the program with one row: sums of words are counted in unary
@@ -150,7 +155,7 @@ fn heather_in_heather_in_the_small_kernel() { check("k1", &["k1"], &[], ALL_STEP
 #[test]
 fn the_rest_of_std_in_the_small_kernel() {
     let done: Vec<_> = MATHEMATICS.into_iter().chain(["std/category", "std/cost"]).collect();
-    check("std", &["std"], &done, 5_000_000, 833)
+    check("std", &["std"], &done, 5_000_000, 865)
 }
 
 /// What `omega` proves about a shift. The small kernel would never finish if it
