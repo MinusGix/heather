@@ -231,6 +231,13 @@ namespace BitTree {
             ⟩
     }
 
+    theorem room_foldl(xs: List<ℕ>, t: BitTree): (foldl(xs, add, t)).room() = t.room() {
+        match xs generalizing (t) {
+            Nil => Refl(),
+            Cons(x, _) with (ih) => trans(_, _, _, ih(t.add(x)), room_add(t, x)),
+        }
+    }
+
     theorem has_foldl(xs: List<ℕ>, t: BitTree, y: ℕ): (foldl(xs, add, t)).has(y) = true ↔ t.has(y) = true ∨ Mem(y, xs) ∧ y < t.room() {
         match xs generalizing (t) {
             Nil => ⟨λ h => Inl(h), λ h => match h {

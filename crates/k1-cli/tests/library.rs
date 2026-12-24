@@ -81,7 +81,7 @@ const RESULTS: &[(&str, &str, &str)] = &[
         UnionFind::union_joins Equalities::explain_walks Equalities::explain_given Equalities::walk_equal Equalities::equal_values buf_undo \
         rh_lookup_some_iff finite_image_union tree_image_composition tree_of_list_image span_minus_has"),
     ("std", "std::graph", "Weighted::get_distances Weighted::no_distance"),
-    ("std", "std::sys", "verify_reg_iff"),
+    ("std", "std::sys", "verify_reg_iff regalloc_apart regalloc_ranges no_spill spills_only_if_needed"),
     ("std", "std::text", "Utf8::decode_iff Utf8::encode_injective Utf8::valid_iff Utf8::valid_up_to_is Regex::utf8_string \
         List::distance_way List::distance_least List::distance_symm List::distance_triangle List::distance_end EditRow::distance_is"),
 ];
