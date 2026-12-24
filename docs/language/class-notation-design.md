@@ -451,7 +451,7 @@ Only the 24 files of algebra and analysis were converted. The `Nat` powers were 
 ## What I tried, and what I didn't
 
 For the prototype: all of `lib/std` with the notation in 24 files of algebra and analysis, and the
-examples. The library itself is not converted yet. That is one later round, together with
+examples. The library was converted afterwards, `std/algebra` and `std/analysis` in one round, together with
 division, `rw` and method calls.
 
 Not done:
