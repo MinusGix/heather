@@ -118,7 +118,7 @@ struct Dijkstra::Right<V: Compare>(g: Weighted<V>, s: V, now: Dijkstra<V>) {
     // Who waits in the queue isn't known, and there is a path with this cost.
     waits: ∀ a: V, ∀ d: ℕ, now.queue.get(a) = Some(d) → now.known.get(a) = None ∧ Costs(g, s, a, d),
     // An edge from a known node leads to a known one, or to one in the queue.
-    edges: ∀ a, b: V, ∀ d: ℕ, now.known.get(a) = Some(d) → g.graph.Edge(a, b) → now.known.get(b) = None → PriorityQueue::Within(now.queue, b, d + g.weight(a, b)),
+    edges: ∀ a, b: V, ∀ d: ℕ, now.known.get(a) = Some(d) → g.graph.edge(a, b) = true → now.known.get(b) = None → PriorityQueue::Within(now.queue, b, d + g.weight(a, b)),
     begins: now.known.get(s) = None → PriorityQueue::Within(now.queue, s, 0),
 }
 
@@ -250,7 +250,7 @@ namespace Dijkstra<V: Compare> {
 
 // Each round finds the distance of one more node, so there are enough of them.
 namespace Weighted<V: Compare> {
-    theorem has_ends(g: Weighted<V>, s, a: V, way: Reaches(g.graph, s, a)): g.ends(s).Has(a) {
+    theorem has_ends(g: Weighted<V>, s, a: V, way: Reaches(g.graph, s, a)): g.ends(s).has(a) = true {
         Reaches::closed(
             λ x y _ e => FinSet::le_union_right(FinSet::single(s), g.graph.nodes)(y, (g.graph.ends(e)).right),
             FinSet::le_union_left(FinSet::single(s), g.graph.nodes)(s, by ground(FinSet::has_single(s, s), V.eq_bit(s, s))),
@@ -274,7 +274,7 @@ namespace Dijkstra<V: Compare> {
             if a = v { Refl() } else { Refl() }
         });
         rw(more);
-        FinSet::size_insert(by ground(has_found(now, v), new))
+        FinSet::size_insert(by rw(has_found(now, v), new))
     }
 
     theorem found_le({ g: Weighted<V> }, { s: V }, { now: Dijkstra<V> }, h: Right(g, s, now)): now.found() <= g.ends(s) {

@@ -94,8 +94,8 @@ namespace FinSet<A: Compare> {
     // Below `u`, a larger set leaves fewer elements of `u` out.
     theorem left_lt({ u, s, t: FinSet<A> }, inside: t <= u, h: s <= t, more: ¬(t <= s)): (u - t).size() < (u - s).size() {
         size_lt(
-            λ a m => by ground(test_diff(u, t, a), test_diff(u, s, a), h(a)),
-            λ back => more(λ a m => by ground(back(a), test_diff(u, t, a), has_diff(u, s, a), inside(a))),
+            λ a m => by ground(has_diff(u, t, a), has_diff(u, s, a), h(a)),
+            λ back => more(λ a m => by ground(back(a), has_diff(u, t, a), has_diff(u, s, a), inside(a))),
         )
     }
 

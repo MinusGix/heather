@@ -9,7 +9,7 @@ import std::tactic::ground;
 fn Path<V: Compare>(g: Graph<V>, a: V, via: List<V>, b: V) → Sort {
     match via generalizing (a) {
         Nil => a = b,
-        Cons(x, _) with (rest) => g.Edge(a, x) ∧ rest(x)
+        Cons(x, _) with (rest) => g.edge(a, x) = true ∧ rest(x)
     }
 }
 
@@ -39,7 +39,7 @@ namespace Path<V: Compare> {
     }
 
     // Every node after the first one is a node of the graph.
-    theorem inside(g: Graph<V>, a, b: V, via: List<V>): Path(g, a, via, b) → ∀ x: V, Mem(x, via) → g.nodes.Has(x) {
+    theorem inside(g: Graph<V>, a, b: V, via: List<V>): Path(g, a, via, b) → ∀ x: V, Mem(x, via) → g.nodes.has(x) = true {
         match via generalizing (a) {
             Nil => λ _ x none => match none {},
             Cons(y, _) with (ih) => λ p x m => match m {
@@ -111,7 +111,7 @@ namespace Path<V: Compare> {
 namespace Reaches<V: Compare> {
     theorem refl(g: Graph<V>, a: V): Reaches(g, a, a) { ⟨Nil, Refl()⟩ }
 
-    theorem edge({ g: Graph<V> }, { a, b: V }, h: g.Edge(a, b)): Reaches(g, a, b) { ⟨[b], h, Refl()⟩ }
+    theorem edge({ g: Graph<V> }, { a, b: V }, h: g.edge(a, b) = true): Reaches(g, a, b) { ⟨[b], h, Refl()⟩ }
 
     theorem trans({ g: Graph<V> }, { a, b, c: V }, h: Reaches(g, a, b), k: Reaches(g, b, c)): Reaches(g, a, c) {
         let ⟨xs, p⟩ := h;
@@ -125,7 +125,7 @@ namespace Reaches<V: Compare> {
     }
 
     // What goes along edges goes along paths.
-    theorem keeps({ g: Graph<V> }, P: V → Sort, step: ∀ a, b: V, P(a) → g.Edge(a, b) → P(b), { a, b: V }, start: P(a), h: Reaches(g, a, b)): P(b) {
+    theorem keeps({ g: Graph<V> }, P: V → Sort, step: ∀ a, b: V, P(a) → g.edge(a, b) = true → P(b), { a, b: V }, start: P(a), h: Reaches(g, a, b)): P(b) {
         let ⟨via, p⟩ := h;
         have all: (∀ via: List<V>, ∀ a: V, P(a) → Path(g, a, via, b) → P(b)) := λ via => match via {
             Nil => λ a here p => {
@@ -139,13 +139,13 @@ namespace Reaches<V: Compare> {
     }
 
     // A set that no edge leaves has everything that can be reached from it.
-    theorem closed({ g: Graph<V> }, { s: FinSet<V> }, out: ∀ a, b: V, s.Has(a) → g.Edge(a, b) → s.Has(b), { a, b: V }, start: s.Has(a), h: Reaches(g, a, b)): s.Has(b) {
-        keeps(λ a => s.Has(a), out, start, h)
+    theorem closed({ g: Graph<V> }, { s: FinSet<V> }, out: ∀ a, b: V, s.has(a) = true → g.edge(a, b) = true → s.has(b) = true, { a, b: V }, start: s.has(a) = true, h: Reaches(g, a, b)): s.has(b) = true {
+        keeps(λ a => s.has(a) = true, out, start, h)
     }
 }
 
 // A path as a run of the steps `R`.
-theorem Reaches::star<V: Compare>({ g: Graph<V> }, { R: V → V → Sort }, step: ∀ a, b: V, g.Edge(a, b) → R(a, b), { a, b: V }, h: Reaches(g, a, b)): Star(R, a, b) {
+theorem Reaches::star<V: Compare>({ g: Graph<V> }, { R: V → V → Sort }, step: ∀ a, b: V, g.edge(a, b) = true → R(a, b), { a, b: V }, h: Reaches(g, a, b)): Star(R, a, b) {
     have walk: (∀ via: List<V>, ∀ a: V, Path(g, a, via, b) → Star(R, a, b)) := λ via => match via {
         Nil => λ a p => {
             have same: a = b := p;

@@ -33,7 +33,7 @@ theorem Weighted::cost_append<V: Compare>(g: Weighted<V>, a, b: V, xs, ys: List<
 namespace Costs<V: Compare> {
     theorem refl(g: Weighted<V>, a: V): Costs(g, a, a, 0) { ⟨Nil, Refl(), Refl()⟩ }
 
-    theorem edge(g: Weighted<V>, { a, b: V }, h: g.graph.Edge(a, b)): Costs(g, a, b, g.weight(a, b)) { ⟨[b], ⟨h, Refl()⟩, by omega⟩ }
+    theorem edge(g: Weighted<V>, { a, b: V }, h: g.graph.edge(a, b) = true): Costs(g, a, b, g.weight(a, b)) { ⟨[b], ⟨h, Refl()⟩, by omega⟩ }
 
     theorem trans({ g: Weighted<V> }, { a, b, c: V }, { d, e: ℕ }, h: Costs(g, a, b, d), k: Costs(g, b, c, e)): Costs(g, a, c, d + e) {
         let ⟨xs, p, first⟩ := h;

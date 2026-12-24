@@ -45,9 +45,8 @@ theorem Increasing::nodup<A: Compare>(xs: List<A>): Increasing(xs) → NoDup(xs)
 namespace FinSet<A: Compare, B: Compare> {
     fn product(s: FinSet<A>, t: FinSet<B>) → FinSet<Pair<A, B>> { FinSet::of(list_product(s.elems, t.elems)) }
 
-    theorem has_product(s: FinSet<A>, t: FinSet<B>, a: A, b: B): s.product(t).Has((a, b)) ↔ s.Has(a) ∧ t.Has(b) {
-        have test: s.product(t).has((a, b)) = (s.has(a) && t.has(b)) := trans(_, _, _, FinSet::has_of(_, (a, b)), List::has_product(s.elems, t.elems, a, b));
-        by ground(test)
+    theorem has_product(s: FinSet<A>, t: FinSet<B>, a: A, b: B): s.product(t).has((a, b)) = (s.has(a) && t.has(b)) {
+        trans(_, _, _, FinSet::has_of(_, (a, b)), List::has_product(s.elems, t.elems, a, b))
     }
 
     theorem size_product(s: FinSet<A>, t: FinSet<B>): s.product(t).size() = s.size() * t.size() {
@@ -61,12 +60,12 @@ namespace FinSet<A: Compare, B: Compare> {
 //
 // A subset of `s` with one more element `x` is a subset of `s`, or one with `x` added.
 theorem FinSet::le_insert<A: Compare>(x: A, s, u: FinSet<A>): u <= FinSet::single(x) | s ↔ u <= s ∨ (∃ v: FinSet<A>, v <= s ∧ FinSet::single(x) | v = u) {
-    ⟨λ h => if there: u.Has(x) {
+    ⟨λ h => if there: u.has(x) = true {
         let rest := u - FinSet::single(x);
-        have le: rest <= s := λ a m => by ground(h(a), FinSet::test_diff(u, FinSet::single(x), a), FinSet::has_union(FinSet::single(x), s, a));
+        have le: rest <= s := λ a m => by ground(h(a), FinSet::has_diff(u, FinSet::single(x), a), FinSet::has_union(FinSet::single(x), s, a));
         have back: FinSet::single(x) | rest = u := FinSet::ext(λ a => by ground(
             FinSet::has_union(FinSet::single(x), rest, a),
-            FinSet::test_diff(u, FinSet::single(x), a),
+            FinSet::has_diff(u, FinSet::single(x), a),
             FinSet::has_single(x, a),
             A.eq_bit(a, x),
             there,
@@ -155,12 +154,12 @@ namespace List<A: Compare> {
         match xs {
             Nil => λ _ => ⟨λ none => none, Triv⟩,
             Cons(x, t) with (ih) => λ h => {
-                have out: (∀ u: FinSet<A>, Mem(u, t.subsets()) → ¬u.Has(x)) := λ u m => {
+                have out: (∀ u: FinSet<A>, Mem(u, t.subsets()) → u.has(x) = false) := λ u m => {
                     have le: u <= FinSet::of(t) := (mem_subsets(t, u)).mp(m);
                     by ground(le(x), FinSet::has_of(t, x), Increasing::head_new(h))
                 };
                 let add: FinSet<A> → FinSet<A> := λ u => FinSet::single(x) | u;
-                have there: (∀ u: FinSet<A>, add(u).Has(x)) := λ u => by ground(FinSet::has_union(FinSet::single(x), u, x), FinSet::has_single(x, x), A.eq_bit(x, x));
+                have there: (∀ u: FinSet<A>, add(u).has(x) = true) := λ u => by ground(FinSet::has_union(FinSet::single(x), u, x), FinSet::has_single(x, x), A.eq_bit(x, x));
                 have apart: (∀ u: FinSet<A>, Mem(u, t.subsets()) → ¬Mem(u, map(t.subsets(), add))) := λ u m again => {
                     let ⟨v, _, e⟩ := mem_map_inv(t.subsets(), add, u, again);
                     by ground(out(u, m), there(v), e)
@@ -215,7 +214,7 @@ namespace FinSet<A: Compare> {
         }
     }
 
-    theorem has_lists(s: FinSet<A>, n: ℕ): ∀ xs: List<A>, s.lists(n).Has(xs) ↔ len(xs) = n ∧ xs.all(s.has) = true {
+    theorem has_lists(s: FinSet<A>, n: ℕ): ∀ xs: List<A>, s.lists(n).has(xs) = true ↔ len(xs) = n ∧ xs.all(s.has) = true {
         match n {
             0 => λ xs => match xs {
                 Nil => ⟨λ _ => ⟨Refl(), Refl()⟩, λ _ => Refl()⟩,
@@ -233,7 +232,7 @@ namespace FinSet<A: Compare> {
                 }, match xs {
                     Nil => λ h => by ground(),
                     Cons(x, t) => λ h => {
-                        have rest: s.lists(m).Has(t) := (ih(t)).mpr(⟨by ground(), by ground()⟩);
+                        have rest: s.lists(m).has(t) = true := (ih(t)).mpr(⟨by ground(), by ground()⟩);
                         (image([x, ..t])).mpr(⟨(x, t), by ground(FinSet::has_product(s, s.lists(m), x, t), rest), Refl()⟩)
                     },
                 }⟩

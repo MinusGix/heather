@@ -10,7 +10,7 @@ namespace Graph<V: Compare> {
     // The nodes that an edge from `s` leads to.
     fn after(g: Graph<V>, s: FinSet<V>) → FinSet<V> { g.nodes.filter(λ b => s.any(λ a => g.edge(a, b))) }
 
-    theorem has_after(g: Graph<V>, s: FinSet<V>, b: V): g.after(s).Has(b) ↔ (∃ a: V, s.Has(a) ∧ g.Edge(a, b)) {
+    theorem has_after(g: Graph<V>, s: FinSet<V>, b: V): g.after(s).has(b) = true ↔ (∃ a: V, s.has(a) = true ∧ g.edge(a, b) = true) {
         let some := FinSet::any_iff(s, λ a => g.edge(a, b));
         rw(FinSet::has_filter(g.nodes, λ b => s.any(λ a => g.edge(a, b)), b));
         ⟨λ h => some.mp(by ground()), λ h => {
@@ -39,15 +39,15 @@ namespace Graph<V: Compare> {
         FinSet::least_eq(λ s t h => FinSet::union_mono(FinSet::le_refl(_), g.after_mono(h)), FinSet::union_mono(FinSet::le_refl(_), g.after_le(_)))
     }
 
-    theorem has_reach(g: Graph<V>, a, b: V): g.reach(a).Has(b) ↔ Reaches(g, a, b) {
+    theorem has_reach(g: Graph<V>, a, b: V): g.reach(a).has(b) = true ↔ Reaches(g, a, b) {
         have step: (∀ x: V, g.reach(a).has(x) = (FinSet::single(a).has(x) || g.after(g.reach(a)).has(x))) := λ x => {
             have same: (FinSet::single(a) | g.after(g.reach(a))).has(x) = g.reach(a).has(x) := by rw(g.reach_eq(a));
             by ground(same, FinSet::has_union(FinSet::single(a), g.after(g.reach(a)), x))
         };
-        have sound: (∀ x: V, g.reach(a).Has(x) → Reaches(g, a, x)) := FinSet::least_keeps(
+        have sound: (∀ x: V, g.reach(a).has(x) = true → Reaches(g, a, x)) := FinSet::least_keeps(
             λ s => FinSet::single(a) | g.after(s),
             FinSet::single(a) | g.nodes,
-            λ s => ∀ x: V, s.Has(x) → Reaches(g, a, x),
+            λ s => ∀ x: V, s.has(x) = true → Reaches(g, a, x),
             λ x none => impossible_ft(none),
             λ s ih x m => if same: x = a {
                 rw(same);

@@ -19,15 +19,13 @@ struct Graph<V: Compare> {
 namespace Graph<V: Compare> {
     fn edge(g: Graph<V>, a, b: V) → Bool { g.edges.has((a, b)) }
 
-    fn Edge(g: Graph<V>, a, b: V) → Sort { g.edge(a, b) = true }
-
     // Both ends of an edge are nodes.
-    theorem ends(g: Graph<V>, { a, b: V }, h: g.Edge(a, b)): g.nodes.Has(a) ∧ g.nodes.Has(b) {
+    theorem ends(g: Graph<V>, { a, b: V }, h: g.edge(a, b) = true): g.nodes.has(a) = true ∧ g.nodes.has(b) = true {
         have all: g.edges <= g.nodes.product(g.nodes) := Squash::recover_with(g.inside, FinSet::le_dec(_, _));
         by ground(all((a, b), h), FinSet::has_product(g.nodes, g.nodes, a, b))
     }
 
-    theorem ext({ g, h: Graph<V> }, nodes: g.nodes = h.nodes, edges: ∀ a, b: V, g.Edge(a, b) ↔ h.Edge(a, b)): g = h {
+    theorem ext({ g, h: Graph<V> }, nodes: g.nodes = h.nodes, edges: ∀ a, b: V, g.edge(a, b) = h.edge(a, b)): g = h {
         let one := eq_subst_r(λ n => ∀ i: ∥g.edges <= n.product(n)∥, g = Graph::mk(n, g.edges, i), nodes, λ _ => Refl());
         eq_subst_r(λ e => ∀ i: ∥e <= h.nodes.product(h.nodes)∥, g = Graph::mk(h.nodes, e, i), FinSet::ext(λ p => edges(p.fst, p.snd)), one)(h.inside)
     }
@@ -38,8 +36,9 @@ namespace Graph<V: Compare> {
         Graph { nodes: nodes, edges: edges, inside: Squash::mk(λ p m => by ground(FinSet::has_filter(nodes.product(nodes), λ p => edge(p.fst, p.snd), p))) }
     }
 
-    theorem edge_of(nodes: FinSet<V>, edge: V → V → Bool, a, b: V): of(nodes, edge).Edge(a, b) ↔ nodes.Has(a) ∧ nodes.Has(b) ∧ edge(a, b) = true {
-        by ground(FinSet::has_filter(nodes.product(nodes), λ p => edge(p.fst, p.snd), (a, b)), FinSet::has_product(nodes, nodes, a, b))
+    theorem edge_of(nodes: FinSet<V>, edge: V → V → Bool, a, b: V): of(nodes, edge).edge(a, b) = (nodes.has(a) && nodes.has(b) && edge(a, b)) {
+        rw(FinSet::has_filter(nodes.product(nodes), λ p => edge(p.fst, p.snd), (a, b)), FinSet::has_product(nodes, nodes, a, b));
+        Refl()
     }
 
     // A graph is made of its nodes and its edges.
@@ -49,18 +48,25 @@ namespace Graph<V: Compare> {
 
     fn next(g: Graph<V>, a: V) → FinSet<V> { g.nodes.filter(g.edge(a)) }
 
-    theorem has_next(g: Graph<V>, a, b: V): g.next(a).Has(b) ↔ g.Edge(a, b) { by ground(FinSet::has_filter(g.nodes, g.edge(a), b), ends(g, a := a, b := b)) }
+    theorem has_next(g: Graph<V>, a, b: V): g.next(a).has(b) = g.edge(a, b) {
+        rw(FinSet::has_filter(g.nodes, g.edge(a), b));
+        by ground(ends(g, a := a, b := b))
+    }
 
     fn reverse(g: Graph<V>) → Graph<V> { of(g.nodes, λ a b => g.edge(b, a)) }
 
-    theorem edge_reverse(g: Graph<V>, a, b: V): g.reverse().Edge(a, b) ↔ g.Edge(b, a) { by ground(edge_of(g.nodes, λ a b => g.edge(b, a), a, b), ends(g, a := b, b := a)) }
+    theorem edge_reverse(g: Graph<V>, a, b: V): g.reverse().edge(a, b) = g.edge(b, a) {
+        rw(edge_of(g.nodes, λ a b => g.edge(b, a), a, b));
+        by ground(ends(g, a := b, b := a))
+    }
 
-    theorem reverse_reverse(g: Graph<V>): g.reverse().reverse() = g { ext(Refl(), λ a b => by ground(edge_reverse(g.reverse(), a, b), edge_reverse(g, b, a))) }
+    theorem reverse_reverse(g: Graph<V>): g.reverse().reverse() = g { ext(Refl(), λ a b => trans(_, _, _, edge_reverse(g.reverse(), a, b), edge_reverse(g, b, a))) }
 
     // The part of the graph on the nodes in `s`.
     fn keep(g: Graph<V>, s: FinSet<V>) → Graph<V> { of(g.nodes & s, g.edge) }
 
-    theorem edge_keep(g: Graph<V>, s: FinSet<V>, a, b: V): g.keep(s).Edge(a, b) ↔ s.Has(a) ∧ s.Has(b) ∧ g.Edge(a, b) {
-        by ground(edge_of(g.nodes & s, g.edge, a, b), FinSet::has_inter(g.nodes, s, a), FinSet::has_inter(g.nodes, s, b), ends(g, a := a, b := b))
+    theorem edge_keep(g: Graph<V>, s: FinSet<V>, a, b: V): g.keep(s).edge(a, b) = (s.has(a) && s.has(b) && g.edge(a, b)) {
+        rw(edge_of(g.nodes & s, g.edge, a, b));
+        by ground(FinSet::has_inter(g.nodes, s, a), FinSet::has_inter(g.nodes, s, b), ends(g, a := a, b := b))
     }
 }
