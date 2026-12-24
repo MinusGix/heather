@@ -169,6 +169,8 @@ impl From<&'static str> for Box<Error> {
 }
 type Result<T> = std::result::Result<T, Box<Error>>;
 const PAIR: &str = "std::core::pair";
+/// `A × B`, the type of a pair. The parser makes it a call.
+const PRODUCT: &str = "×";
 const NOT_A_PART: &str = "expected recursive child";
 
 fn strip_groups(ast: &s::Ast<'_>, mut id: Index) -> Index {
@@ -846,6 +848,7 @@ impl Module {
                 el.own = Some((h.name.kind, lends.clone()));
             }
             if !function { el.settle_statement()?; }
+            if !el.unfilled.is_empty() { el.fill_statement()?; }
             el.a.finish_statement(el.module)?;
             if let Some((_, what)) = &mut el.naming { *what = if function { "function" } else { "theorem" }; }
             if el.module.record_info { el.note_header(h, ty); }
@@ -1299,7 +1302,7 @@ impl<'a> Elab<'a, '_> {
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => self.a.fresh(self.ctx, t)?,
             // Not one that a later argument's type mentions: that would be solved
             // for it. The type of the whole call is compared with the goal.
-            _ if self.is_open_number(i, t, d)? && !self.a.arguments_need(rest.rest, d)? => self.a.fresh(self.ctx, t)?,
+            _ if self.is_open_literal(i, t, d)? && !self.a.arguments_need(rest.rest, d)? => self.a.fresh(self.ctx, t)?,
             // `Some(0)` still has a number that waits for its type.
             _ => match self.while_waiting(true, |el| el.first_tried(|el| { el.leaves = true; el.check(i, t, d) }))? {
                 Ok(x) => return Ok(x),
@@ -1335,12 +1338,30 @@ impl<'a> Elab<'a, '_> {
         if matches!(self.ast[i].kind, X::Hole(None)) || self.a.unsolved(t)? != 0 { self.argument(i, (t, rest.into()), d) } else { self.check(i, t, d) }
     }
 
-    /// Whether this is a number of a type that something else has to tell.
-    /// It is one of `Nat` if nothing does.
-    fn is_open_number(&mut self, i: Index, t: E, d: usize) -> Result<bool> {
+    /// `(a, b, c)` as a value of `t`, which has to be `A × (B × C)`.
+    fn tuple(&mut self, i: Index, xs: &[Index], t: E, d: usize) -> Result<E> {
+        let [first, others @ ..] = xs else { return Err("expected a pair".into()) };
+        if others.is_empty() { return self.check(*first, t, d + 1) }
+        let goal = self.a.built(self.module, t, d)?;
+        let Some((make, ty)) = self.library_pair(goal)? else {
+            let ty = self.format_local(t, self.ctx.len());
+            return Err(tactics::err(format!("`(a, b, c)` is `(a, (b, c))`, and here the last {} parts have to make one `{ty}`", xs.len())).at(self.ast[i].span))
+        };
+        let Pi(a, rest) = self.a.get(ty) else { return Err("expected a pair".into()) };
+        let x = self.component_of(*first, (a, rest), d + 1)?;
+        let rest = self.a.supply(self.module, rest, x)?;
+        let Pi(b, _) = self.a.get(rest) else { return Err("expected a pair".into()) };
+        let y = self.tuple(i, others, b, d + 1)?;
+        self.a.apply(make, &[x, y])
+    }
+
+    /// Whether this is a number, or `[a, b]`, of a type that something else has
+    /// to tell. It is one of `Nat`, or a list, if nothing does.
+    fn is_open_literal(&mut self, i: Index, t: E, d: usize) -> Result<bool> {
         // Looking for a name imports it, so that comes last.
         let others = |el: &Self| el.has_declared() || el.module.library(operators::HOME, "Operator::Literal").is_some();
-        if !self.only_numbers(i) || !others(self) { return Ok(false) }
+        let open = if self.only_numbers(i) { others(self) } else { self.only_listed(i) && self.others_from_lists() };
+        if !open { return Ok(false) }
         let t = self.a.whnf(self.module, t, d)?;
         Ok(self.a.open_head(t))
     }
@@ -1546,7 +1567,7 @@ impl<'a> Elab<'a, '_> {
                     (X::Hole(_), _) => 5,
                     (X::Lambda(ps, _), _) if self.awaits_domain(ps, ty, d)? => 3,
                     _ if self.a.unsolved(ty)? == 0 => 0,
-                    _ if self.is_open_number(source, ty, d)? => 2,
+                    _ if self.is_open_literal(source, ty, d)? => 2,
                     _ => 1,
                 };
                 best = best.min((rank, i));
@@ -1664,6 +1685,12 @@ impl<'a> Elab<'a, '_> {
             X::Tuple(xs) if xs.is_empty() => {
                 let goal = self.a.whnf(self.module, t, d)?;
                 if let Unit(level) = self.a.get(goal) { return self.a.put(Triv(level)); }
+            }
+            // `(a, b, c)` is `(a, (b, c))`.
+            X::Tuple(xs) if xs.len() > 2 => {
+                let goal = self.a.built(self.module, t, d)?;
+                if self.library_pair(goal)?.is_none() { return self.check_inferred(i, t, d, body) }
+                return self.tuple(i, xs, t, d);
             }
             X::Tuple(xs) if xs.len() == 2 => {
                 let mut goal = self.a.built(self.module, t, d)?;
@@ -2056,7 +2083,7 @@ impl<'a> Elab<'a, '_> {
         let (a, x, l) = if let Some(i) = carrier {
             let (a, l) = self.ty(i, d)?;
             (a, self.check(x, a, d)?, l)
-        } else if (self.only_numbers(x) && !self.only_numbers(y) || self.only_listed(x) && !self.only_listed(y)) && let Ok((y, a)) = self.tried(|el| el.infer(y, d))? {
+        } else if self.second_tells(x, y) && let Ok((y, a)) = self.tried(|el| el.infer(y, d))? {
             let x = self.check(x, a, d)?;
             let level = self.carrier_level(a, d)?;
             return Ok((self.a.put(Id(a, x, y))?, self.a.put(Sort(level))?));
@@ -2130,6 +2157,12 @@ impl<'a> Elab<'a, '_> {
                 let t = self.a.put(Sigma(a, b))?;
                 return Ok((self.a.put(Pair(t, x, y))?, t));
             }
+            X::Tuple(xs) if xs.len() > 2 && self.module.library(PAIR, "Pair::mk").is_some() => {
+                let parts = xs.iter().map(|&x| self.infer(x, d)).collect::<Result<Vec<_>>>()?;
+                let mut parts = parts.into_iter().rev();
+                let last = parts.next().unwrap();
+                return parts.try_fold(last, |rest, x| self.paired(x, rest));
+            }
             X::Nat(n) => (self.a.number(literal(self.ast[*n])?)?, Nat),
             X::Str(s) => return self.text(self.ast[*s], d),
             X::Format(values, end) => return self.formatted(values, *end, d),
@@ -2158,6 +2191,7 @@ impl<'a> Elab<'a, '_> {
                 let (b, r) = self.ty(*b, d)?;
                 (Pi(a, self.a.shift(b, 1)?), Sort(self.a.levels.max(l, r)?))
             }
+            &X::Within(family) => return self.within_range(family, d),
             X::Binary(op @ (Binary::Conj | Binary::Disj | Binary::Iff), a, b)
                 if let Some(term) = self.connective(*op, *a, *b, d)? => return Ok(term),
             X::Binary(Binary::Iff, a, b) => {
@@ -2200,6 +2234,7 @@ impl<'a> Elab<'a, '_> {
             }
             X::Call(..) if let Some((symbol, a, b)) = self.bit_operator(i) => return self.bitwise(symbol, a, b, None, d),
             X::Call(..) if let Some(w) = self.notated(i) => return self.notation(i, w, None, d),
+            X::Call(h, args) if self.name(*h) == Some(PRODUCT) => return self.product([args[0].kind.value, args[1].kind.value], d),
             X::Call(..) if let Some((xs, at)) = self.element(i) => return self.indexed(xs, at, d),
             X::Call(h, args) if let [a] = args.as_slice() && self.unbound(*h, declared::INVERSE) => {
                 let x = self.infer(a.kind.value, d)?;

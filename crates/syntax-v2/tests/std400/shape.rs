@@ -109,7 +109,7 @@ macro_rules! variants {
 
 variants!(Item, Import(p), Register(n, p), LinkedDesignation(n, p), Fn(h, t, b), Theorem(h, t, b), Axiom(h, t), Inductive(h, t, c),
     Struct(h, t, f), Coinductive(h, t, f), Namespace(n, d), Mutual(d));
-variants!(Expr, Path(p), Nat(n), Str(s), Hole(n), InferredSort, Ranged(e), Sort(e), Group(e),
+variants!(Expr, Path(p), Nat(n), Str(s), Hole(n), InferredSort, Ranged(e), Within(e), Sort(e), Group(e),
     Tuple(es), Lambda(ps, b), Unary(op, x), Binary(op, l, r), Generic(f, args, scoped),
     Call(f, args), Universes(f, us), Project(x, n), Try(x), If {cond, capture, yes, no},
     Format(parts, end), Match(x, ns, m, arms), Corec {target, init, fields}, Block(ss, e), By(e));

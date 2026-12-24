@@ -99,7 +99,7 @@ theorem open(stop: Bool, a, b: Nat): (match stop { true => (a, b), false => (b, 
     assert!(ok, "{text}");
     dir.write("main.hthr", "import std::core;\nfn f(a: Nat) → Nat { (a, a) }\n");
     let (ok, text) = dir.check(&[&["main.hthr"], &library[..]].concat());
-    assert!(!ok && text.contains("expected: Nat\n   found: Pair<Nat, Nat>"), "{text}");
+    assert!(!ok && text.contains("expected: Nat\n   found: Nat × Nat"), "{text}");
 }
 
 /// A failed proof is tried again with the arithmetic library. Whatever happens
@@ -746,7 +746,7 @@ fn two_names_of_a_type_meet_in_the_plainer_one() {
                 fn two<A>(x: A, y: A) -> Pair<A, A> {{ Pair::mk(x, y) }}
                 fn t(z: {one}, w: {other}) -> Nat {{ let r = two(z, w); ?goal }}"));
             let (_, text) = dir.check(&["main.hthr", "--root", &format!("{ROOT}/lib"), "--cache", &format!("{ROOT}/target/k1-cache")]);
-            assert!(text.contains(&format!("  r: Pair<{met}, {met}>\n")), "{one} and {other}: {text}");
+            assert!(text.contains(&format!("  r: {met} × {met}\n")), "{one} and {other}: {text}");
         }
     }
 }
