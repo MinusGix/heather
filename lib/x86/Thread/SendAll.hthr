@@ -11,7 +11,8 @@ import std::num;
 import std::tactic::ground;
 import std::world::answer::{ Answer };
 import std::world::error::{ Error };
-import std::world::linux::{ File, index_sub_is, insist_is, Send, settled };
+import std::world::linux::{ File, insist_is, Send, settled };
+import std::world::text::{ index_sub_is };
 import x86::Base::Bits;
 import x86::Std::BitVec;
 import x86::Std::List;
@@ -55,10 +56,10 @@ namespace SendAll {
     }
 
     // How it goes on after a call.
-    fn goes_on<F: Send>(t: List<Byte>, got: Pair<Result<Bits(64), Error>, F>) → Pair<Option<Error>, F> {
+    fn goes_on<F: Send>(t: List<Byte>, got: Pair<Result<Bits(64), Error>, F>) → Pair<Result<Unit, Error>, F> {
         match got {
-            (Ok(n), after) => if 0 < n { if n.toNat() <= len(t) { File::send_all(after, drop(t, n.toNat())) } else { (Some(Error::impossible), after) } } else { (Some(Error::impossible), after) },
-            (Err(why), after) => (Some(why), after)
+            (Ok(n), after) => if 0 < n { if n.toNat() <= len(t) { File::send_all(after, drop(t, n.toNat())) } else { (Err(Error::impossible), after) } } else { (Err(Error::impossible), after) },
+            (Err(why), after) => (Err(why), after)
         }
     }
 
@@ -107,7 +108,7 @@ namespace SendAll {
                     have stops: (asked ++ [write]) = asked ++ Cons(write, calls(number, rest, Nil)) := by rw(no_calls(number, rest));
                     have goes: (t': List<Byte>) → ((File::send_all(after, t')).snd).thing.asked = asked ++ Cons(write, calls(number, rest, t')) := λ t' => later(t', asked ++ [write]).trans(append_assoc(asked, [write], calls(number, rest, t')));
                     have each: (answer: Answer<Bits(64)>) → ((goes_on(Cons(b, t), settled((answer, after), λ after => File::send_some(after, Cons(b, t))))).snd).thing.asked = asked ++ Cons(write, calls(number, rest, SendAll::rest(answer, Cons(b, t)))) := λ answer => match answer {
-                        Answer::interrupted => map_eq(λ(r: Pair<Option<Error>, Out>) => (r.snd).thing.asked, _, _, all_once(after, b, t).symm).trans(goes(Cons(b, t))),
+                        Answer::interrupted => map_eq(λ(r: Pair<Result<Unit, Error>, Out>) => (r.snd).thing.asked, _, _, all_once(after, b, t).symm).trans(goes(Cons(b, t))),
                         Answer::failed(_) => stops,
                         Answer::did(n) => if 0 < n { if n.toNat() <= len(Cons(b, t)) { goes(drop(Cons(b, t), n.toNat())) } else { stops } } else { stops }
                     };

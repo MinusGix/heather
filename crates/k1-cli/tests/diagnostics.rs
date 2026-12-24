@@ -78,6 +78,28 @@ fn constructors_have_one_name() {
     assert!(text.contains("`Box::make` isn't a constructor of `Box`"), "{text}");
 }
 
+/// An imported theorem is used like one from the same file: the goal says what a call leaves out,
+/// and the goals that `apply` leaves have the names of its parameters.
+#[test]
+fn an_import_is_called_like_a_neighbour() {
+    let dir = Dir::new("imported-calls");
+    dir.write("base.hthr", "import std::core;
+theorem back(a, b: Nat, h: a = b): b <= a { by omega }
+theorem no_more(a, b: Nat, left: a <= b, right: b <= a): a = b { by omega }
+");
+    dir.write("main.hthr", "import std::core;
+import self::base;
+theorem turned(x, y: Nat, h: x = y): x <= y { back(_, _, h) }
+theorem named(x, y, z: Nat, p: x <= z, r: z <= y, q: y + 1 <= x + 1): x = y {
+    apply no_more;
+    ?right := by omega;
+    ?left := by omega;
+}
+");
+    let (ok, text) = dir.check(&["main.hthr", "--cache", "cache"]);
+    assert!(ok, "{text}");
+}
+
 /// `[]` and `[x, ..rest]` are patterns of lists, and of nothing else.
 #[test]
 fn list_patterns_say_what_they_take() {

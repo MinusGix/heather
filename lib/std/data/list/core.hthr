@@ -4,7 +4,9 @@ inductive List<A> {
 }
 
 // `[a, b, c]` is a list. Where a `C` is expected, an instance of this says how
-// that is made from the list.
-class Operator::FromList.[u]<C: Sort(u), A: Sort>: Sort(u) {
-    from_list: List<A> → C
+// that is made from the list, and which lists fit. `omega` proves that the list
+// in the source does.
+class Operator::FromList.[u]<C: Sort(u), A: Sort>: Sort(max(1, u)) {
+    fits: List<A> → Sort := λ _ => Unit,
+    from_list: (xs: List<A>) → fits(xs) → C
 }

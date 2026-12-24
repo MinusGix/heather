@@ -9,9 +9,9 @@ use super::*;
 const PLACES: Listed = &[
     ("native::table", &["Table::mk", "Tree::one", "Tree::node", "Items::none", "Items::more", "Table::empty", "Table::of_list", "Table::push_all"]),
     ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Ty::thing", "Ty::lanes", "LaneTy::word", "LaneTy::bit", "Val", "Value", "Value::mk", "Vals", "bits"]),
-    ("native::outside", &["Lent::output", "Lent::errors", "Lent::input"]),
+    ("native::outside", &["Lent::output", "Lent::errors", "Lent::input", "Lent::disk"]),
     ("native::scope", &["Place", "Places", "Place::mk", "Env", "no_values", "push_vals"]),
-    ("native::op", &["Op::word", "Op::flag", "Op::data", "gives"]),
+    ("native::op", &["Op::word", "Op::flag", "Op::data", "Op::lanes", "LaneOp::gather_lanes", "gives"]),
     ("native::code", &["In::here", "In::there", "Left", "route", "Routine::mk", "Code::jump", "Code::set", "Code::branch", "Code::block",
         "Code::repeat", "Code::call", "Routine::params", "Routine::ways", "After"]),
     ("native::program", &["turn", "Program", "Returns", "smaller_below"]),
@@ -26,8 +26,10 @@ const PLACES: Listed = &[
     ("std::core::pair", &["Pair", "Pair::mk", "Pair::fst", "Pair::snd"]),
     ("std::data::lanes::core", &["Lanes", "Lanes::all", "Lanes::each", "Lanes::both", "Lanes::together"]),
     ("std::data::lanes::apart", &["Lanes::apart::same_one", "Lanes::apart::first_of_two", "Lanes::apart::second_of_two", "Lanes::apart::known_of_one", "Lanes::apart::known_of_two",
-        "Lanes::apart::named_one", "Lanes::apart::named_two",
-        "Lanes::apart::one_of_one", "Lanes::apart::two_of_one", "Lanes::apart::one_of_two", "Lanes::apart::two_of_two"]),
+        "Lanes::apart::named_one", "Lanes::apart::named_two", "Lanes::apart::chosen_one", "Lanes::apart::chosen_two",
+        "Lanes::apart::one_of_one", "Lanes::apart::two_of_one", "Lanes::apart::one_of_two", "Lanes::apart::two_of_two",
+        "Lanes::apart::each_alone", "Lanes::apart::both_alone", "Lanes::apart::together_alone"]),
+    ("native::lanes_forms", &["Form::lanes::made", "Form::answers::made", "Form::answers::all"]),
 ];
 
 /// The names for a goal `Guard(…)`. Without them there is no such goal.
@@ -90,7 +92,7 @@ pub(super) enum Ty { Word(Width), Bit, Buffer(Width), Thing(Lent), Lanes(u64, Wi
 /// Something of the outside world that a program is lent. It takes no register, and its type
 /// says which one it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Lent { Output, Errors, Input }
+pub(super) enum Lent { Output, Errors, Input, Disk }
 
 impl Ty {
     /// Lanes of words, or of the bits that comparing these gives.
@@ -531,7 +533,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
             Ty::Bit => self.global("Ty::bit"),
             Ty::Word(w) => { let w = self.width(w)?; self.call("Ty::word", &[w]) }
             Ty::Buffer(w) => { let w = self.width(w)?; self.call("Ty::buffer", &[w]) }
-            Ty::Thing(k) => { let k = self.global(match k { Lent::Output => "Lent::output", Lent::Errors => "Lent::errors", Lent::Input => "Lent::input" })?; self.call("Ty::thing", &[k]) }
+            Ty::Thing(k) => { let k = self.global(match k { Lent::Output => "Lent::output", Lent::Errors => "Lent::errors", Lent::Input => "Lent::input", Lent::Disk => "Lent::disk" })?; self.call("Ty::thing", &[k]) }
             Ty::Lanes(n, w) => {
                 let (n, w) = (self.number(n as usize)?, self.width(w)?);
                 let lane = self.call("LaneTy::word", &[w])?;

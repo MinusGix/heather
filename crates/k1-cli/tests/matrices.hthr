@@ -115,6 +115,8 @@ theorem three_columns({ m: ℕ }, T: Table(m, 3), i, j: ℕ, row: i < m, column:
 
 theorem one_more({ m, n: ℕ }, T: Table(m, Succ(n)), i, j: ℕ, row: i < m, column: j < Succ(n)): T[i, j] = T.entry(i, j) { at_is }
 
+theorem first_entry({ m, n: ℕ }, T: Table(Succ(m), Succ(n))): T[0, 0] = T.entry(0, 0) { at_is }
+
 theorem two_columns({ m: ℕ }, T: Table(m, 3), i: ℕ, row: i < m): T[i, 2] = T.entry(i, 2) { Refl() }
 
 // Here the entry takes both proofs as one.
