@@ -1,179 +1,103 @@
-// The grammar semantics, independent of the derivative algorithm.
-// A concatenation supplies a split. A star supplies all of its pieces,
-// including any number of empty words.
+// The words that a regular expression stands for, said without the algorithm, and the
+// proof that the algorithm finds these and no others.
 import self::core;
 import std::data::list::flatten;
+import std::tactic::ground;
 
-fn Regex::Each(P: List<Nat> → Sort, ws: List<List<Nat>>) → Sort {
-    match ws {
-        Nil => Unit,
-        Cons(x, t) with (ih) => And<P(x), ih>
+namespace Regex {
+    fn Denotes(r: Regex) → List<ℕ> → Sort {
+        match r {
+            NoMatch => λ w => Empty,
+            Eps => λ w => w = [],
+            Range(lo, hi) => λ w => ∃ c: ℕ, w = [c] ∧ lo <= c ∧ c <= hi,
+            Seq(a, b) => λ w => ∃ u, v: List<ℕ>, w = u ++ v ∧ a.Denotes(u) ∧ b.Denotes(v),
+            Alt(a, b) => λ w => a.Denotes(w) ∨ b.Denotes(w),
+            Star(s) => λ w => ∃ parts: List<List<ℕ>>, w = parts.flatten ∧ ∀ p ∈ parts, s.Denotes(p),
+        }
     }
-}
 
-struct Regex::Starred(P: List<Nat> → Sort, w: List<Nat>) {
-    pieces: List<List<Nat>>,
-    joined: w == List::flatten(pieces),
-    each: Regex::Each(P, pieces),
-}
-
-struct Regex::Split(P, Q: List<Nat> → Sort, w: List<Nat>) {
-    u: List<Nat>,
-    v: List<Nat>,
-    joined: w == append(u, v),
-    left: P(u),
-    right: Q(v),
-}
-
-struct Regex::Letter(lo, hi: Nat, w: List<Nat>) {
-    c: Nat,
-    single: w == [c],
-    inside: Regex::in_range(lo, hi, c) == true,
-}
-
-fn Regex::Denotes(r: Regex, w: List<Nat>) → Sort {
-    match r generalizing (w) {
-        NoMatch => Empty,
-        Eps => w == Nil<Nat>,
-        Range(lo, hi) => Regex::Letter(lo, hi, w),
-        Seq(a, b) with (x, y) => Regex::Split(x, y, w),
-        Alt(a, b) with (x, y) => Or<x(w), y(w)>,
-        Star(s) with (x) => Regex::Starred(x, w),
+    theorem nullable_iff(r: Regex): r.nullable ↔ r.Denotes([]) {
+        match r {
+            NoMatch => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
+            Eps => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            Range(_, _) => ⟨λ h => by ground(h), λ h => by ground(h.proof)⟩,
+            Seq(a, b) => ⟨λ h => ⟨[], [], Refl(), a.nullable_iff.mp(by ground(h)), b.nullable_iff.mp(by ground(h))⟩, λ h => {
+                let ⟨_, _, joined, left, right⟩ := h;
+                by ground(List::append_is_empty.mp(joined), left, right, a.nullable_iff.mpr, b.nullable_iff.mpr)
+            }⟩,
+            Alt(a, b) => Bool::or_true_iff(_, _).trans(iff_or_congr(a.nullable_iff, b.nullable_iff)),
+            Star(_) => ⟨λ _ => ⟨[], Refl(), λ _ h => match h {}⟩, λ _ => Refl()⟩,
+        }
     }
-}
 
-// Empty-word decisions for concatenation use the fact that both pieces
-// of a split of the empty word must themselves be empty.
-theorem Regex::move(P: List<Nat> → Sort, u, v: List<Nat>, h: u == v, d: P(u)): P(v) { J(|x: List<Nat>, e: u == x| P(x), d, h) }
-
-theorem Regex::empty_split(P, Q: List<Nat> → Sort): Iff<And<P(Nil), Q(Nil)>, Regex::Split(P, Q, Nil)> {
-    ⟨λ h => Regex::Split::mk(Nil, Nil, Refl(), h.left, h.right), λ(h: Regex::Split(P, Q, Nil)) => {
-        let e = append_nil_parts(h.u, h.v, h.joined);
-        ⟨Regex::move(P, h.u, Nil, e.fst, h.left), Regex::move(Q, h.v, Nil, e.snd, h.right)⟩
-    }⟩
-}
-
-theorem Regex::nullable_iff(r: Regex): Iff::<Regex::nullable(r) == true, Regex::Denotes(r, Nil)> {
-    match r {
-        NoMatch => ⟨λ h => impossible_ft(h), λ d => false_elim(d)⟩,
-        Eps => ⟨λ h => Refl(), λ d => Refl()⟩,
-        Range(lo, hi) => ⟨λ h => impossible_ft(h), λ(d: Regex::Letter(lo, hi, Nil)) => false_elim(nil_ne_cons(d.c, Nil, d.single))⟩,
-        Seq(a, b) with (x, y) => iff_trans(Bool::and_true_iff(Regex::nullable(a), Regex::nullable(b)), iff_trans(iff_and_congr(x, y), Regex::empty_split(Regex::Denotes(a), Regex::Denotes(b)))),
-        Alt(a, b) with (x, y) => iff_trans(Bool::or_true_iff(Regex::nullable(a), Regex::nullable(b)), iff_or_congr(x, y)),
-        Star(s) => ⟨λ h => Regex::Starred::mk(Nil, Refl(), Triv), λ d => Refl()⟩,
+    // The first character comes from `a`, or `a` matches the empty word and it comes from `b`.
+    theorem deriv_seq({ a, b: Regex }, { c: ℕ }, { w: List<ℕ> }): Seq(a, b).deriv(c).Denotes(w) ↔ Seq(a.deriv(c), b).Denotes(w) ∨ a.nullable ∧ b.deriv(c).Denotes(w) {
+        rw(deriv);
+        if empty: a.nullable { iff_or_congr(Iff::refl, ⟨λ h => ⟨empty, h⟩, λ h => h.right⟩) } else {
+            ⟨Inl, λ h => match h {
+                Inl(h) => h,
+                Inr(⟨h, _⟩) => impossible(h.symm.trans(empty)),
+            }⟩
+        }
     }
-}
 
-theorem Regex::nullable_sound(r: Regex, h: Regex::nullable(r) == true): Regex::Denotes(r, Nil) { Regex::nullable_iff(r).mp(h) }
-
-theorem Regex::or_true_r(a: Bool): Bool::or(a, true) == true {
-    match a {
-        true => Refl(),
-        false => Refl()
+    theorem deriv_iff(r: Regex, c: ℕ): ∀ w: List<ℕ>, r.deriv(c).Denotes(w) ↔ r.Denotes([c, ..w]) {
+        match r {
+            NoMatch => λ _ => Iff::refl,
+            Eps => λ _ => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
+            Range(_, _) => λ _ => ⟨λ h => ⟨c, by ground(h, deriv, Denotes), by ground(h, deriv, Denotes)⟩, λ h => {
+                let ⟨_, one, low, high⟩ := h;
+                by ground(one, low, high, deriv, Denotes)
+            }⟩,
+            Seq(a, b) => λ w => ⟨λ h => match deriv_seq.mp(h) {
+                Inl(⟨u, v, joined, left, right⟩) => ⟨[c, ..u], v, by rw(joined), a.deriv_iff(c, u).mp(left), right⟩,
+                Inr(⟨empty, right⟩) => ⟨[], [c, ..w], Refl(), a.nullable_iff.mp(empty), b.deriv_iff(c, w).mp(right)⟩,
+            }, λ h => {
+                let ⟨_, v, joined, left, right⟩ := h;
+                deriv_seq.mpr(match List::append_starts.mp(joined) {
+                    Inl(⟨none, rest⟩) => Inr(⟨a.nullable_iff.mpr({
+                        rw(-none);
+                        left
+                    }), b.deriv_iff(c, w).mpr({
+                        rw(rest);
+                        right
+                    })⟩),
+                    Inr(⟨u, front, rest⟩) => Inl(⟨u, v, rest, a.deriv_iff(c, u).mpr({
+                        rw(-front);
+                        left
+                    }), right⟩),
+                })
+            }⟩,
+            Alt(a, b) => λ w => iff_or_congr(a.deriv_iff(c, w), b.deriv_iff(c, w)),
+            Star(s) => λ _ => ⟨λ h => {
+                let ⟨u, _, joined, left, parts, whole, each⟩ := h;
+                ⟨[[c, ..u], ..parts], by rw(joined, whole), λ p m => match m {
+                    Inl(first) => {
+                        rw(first);
+                        s.deriv_iff(c, u).mp(left)
+                    },
+                    Inr(later) => each(p, later),
+                }⟩
+            }, λ h => {
+                let ⟨_, whole, each⟩ := h;
+                let ⟨first, rest, there, joined, others⟩ := List::flatten_starts(whole);
+                ⟨first, rest.flatten, joined, s.deriv_iff(c, first).mpr(each(_, there)), rest, Refl(), λ p m => each(p, others(p, m))⟩
+            }⟩,
+        }
     }
-}
 
-theorem Regex::nullable_complete(r: Regex, d: Regex::Denotes(r, Nil)): Regex::nullable(r) == true { Regex::nullable_iff(r).mpr(d) }
-
-// Splitting a nonempty word has exactly two possibilities. Either the
-// first letter belongs to the first piece, or that piece is empty.
-fn Regex::parts(P, Q: List<Nat> → Sort, c: Nat, w: List<Nat>) → Sort { Or<Regex::Split(|u: List<Nat>| P(Cons(c, u)), Q, w), And<P(Nil), Q(Cons(c, w))>> }
-
-theorem Regex::split_cons(P, Q: List<Nat> → Sort, c: Nat, w, u, v: List<Nat>): Cons(c, w) == append(u, v) → P(u) → Q(v) → Regex::parts(P, Q, c, w) {
-    match u {
-        Nil => λ e p q => Inr(⟨p, Regex::move(Q, v, Cons(c, w), e, q)⟩),
-        Cons(d, t) => λ e p q => Inl(Regex::Split::mk(t, v, cong_tail(Cons(c, w), Cons(d, append(t, v)), e), Regex::move(P, Cons(d, t), Cons(c, t), cong_fn(|j: Nat| Cons(j, t), cong_head(Cons(c, w), Cons(d, append(t, v)), c, e)), p), q)),
+    theorem matches_iff(r: Regex, w: List<ℕ>): r.matches(w) ↔ r.Denotes(w) {
+        match w {
+            [] => r.nullable_iff,
+            [c, ..rest] => r.deriv(c).matches_iff(rest).trans(r.deriv_iff(c, rest)),
+        }
     }
-}
 
-theorem Regex::join_cons(P, Q: List<Nat> → Sort, c: Nat, w: List<Nat>, h: Regex::parts(P, Q, c, w)): Regex::Split(P, Q, Cons(c, w)) {
-    match h {
-        Inl(s) => Regex::Split::mk(Cons(c, s.u), s.v, cong_fn(Cons<Nat>(c), s.joined), s.left, s.right),
-        Inr(e) => Regex::Split::mk(Nil, Cons(c, w), Refl(), e.left, e.right),
+    // So `if r.Denotes(w)` works.
+    inst fn decide({ r: Regex }, { w: List<ℕ> }) → Decide<r.Denotes(w)> {
+        have reflects: Reflects(r.Denotes(w), r.matches(w)) := ⟨r.matches_iff(w).mp, λ no d => impossible((r.matches_iff(w).mpr(d)).symm.trans(no))⟩;
+        Decide { dec: dec_of_reflects(_, reflects), bit: r.matches(w), reflects }
     }
+
+    theorem accepts_iff(r: Regex, s: String): r.accepts(s) ↔ r.Denotes(codes(s)) { r.matches_iff(codes(s)) }
 }
-
-theorem Regex::split_step(P, Q: List<Nat> → Sort, c: Nat, w: List<Nat>): Iff<Regex::parts(P, Q, c, w), Regex::Split(P, Q, Cons(c, w))> { ⟨Regex::join_cons(P, Q, c, w), λ s => Regex::split_cons(P, Q, c, w, s.u, s.v, s.joined, s.left, s.right)⟩ }
-
-// In a star the first several pieces may be empty. Repeatedly apply
-// the two-way split above until we reach a piece containing the letter.
-theorem Regex::star_step(P: List<Nat> → Sort, c: Nat, w: List<Nat>, ws: List<List<Nat>>): Cons(c, w) == List::flatten(ws) → Regex::Each(P, ws) → Regex::Split(|u: List<Nat>| P(Cons(c, u)), Regex::Starred(P), w) {
-    match ws {
-        Nil => λ e h => false_elim(cons_ne_nil(c, w, e)),
-        Cons(x, t) with (ih) => λ e h => match Regex::split_cons(P, |v: List<Nat>| v == List::flatten(t), c, w, x, List::flatten(t), e, h.left, Refl()) {
-            Inl(s) => Regex::Split::mk(s.u, s.v, s.joined, s.left, Regex::Starred::mk(t, s.right, h.right)),
-            Inr(p) => ih(p.right, h.right),
-        },
-    }
-}
-
-theorem Regex::star_cons(P: List<Nat> → Sort, c: Nat, w: List<Nat>): Iff<Regex::Split(|u: List<Nat>| P(Cons(c, u)), Regex::Starred(P), w), Regex::Starred(P, Cons(c, w))> { ⟨λ(s: Regex::Split(|u: List<Nat>| P(Cons(c, u)), Regex::Starred(P), w)) => Regex::Starred::mk(Cons(Cons(c, s.u), s.right.pieces), cong_fn(Cons<Nat>(c), s.joined.trans(cong_append_r(s.u, s.v, List::flatten(s.right.pieces), s.right.joined))), ⟨s.left, s.right.each⟩), λ d => Regex::star_step(P, c, w, d.pieces, d.joined, d.each)⟩ }
-
-theorem Regex::split_congr(P, R, Q: List<Nat> → Sort, w: List<Nat>, eq: (u: List<Nat>) → Iff<P(u), R(u)>): Iff<Regex::Split(P, Q, w), Regex::Split(R, Q, w)> { ⟨λ s => Regex::Split::mk(s.u, s.v, s.joined, eq(s.u).mp(s.left), s.right), λ s => Regex::Split::mk(s.u, s.v, s.joined, eq(s.u).mpr(s.left), s.right)⟩ }
-
-// Nullable concatenation adds a second alternative to the derivative.
-theorem Regex::branch<P, A, B>(bit: Bool, l, r: Regex, w: List<Nat>): Iff::<bit == true, P> → Iff<Regex::Denotes(l, w), A> → Iff<Regex::Denotes(r, w), B> → Iff<Regex::Denotes(Bool::select(bit, Alt(l, r), l), w), Or<A, And<P, B>>> {
-    match bit {
-        false => λ n x y => ⟨λ h => Inl(x.mp(h)), λ(d: Or<A, And<P, B>>) => match d {
-            Inl(a) => x.mpr(a),
-            Inr(b) => impossible_ft(n.mpr(b.left))
-        }⟩,
-        true => λ n x y => iff_or_congr(x, ⟨λ h => ⟨n.mp(Refl()), y.mp(h)⟩, λ b => y.mpr(b.right)⟩),
-    }
-}
-
-theorem Regex::range_branch(bit: Bool, w: List<Nat>): Iff<Regex::Denotes(Bool::select(bit, Eps, NoMatch), w), And::<w == Nil<Nat>, bit == true>> {
-    match bit {
-        false => ⟨λ h => false_elim(h), λ p => impossible_ft(p.right)⟩,
-        true => ⟨λ e => ⟨e, Refl()⟩, λ p => p.left⟩,
-    }
-}
-
-theorem Regex::range_step(lo, hi, c: Nat, w: List<Nat>): Iff<Regex::Denotes(Regex::deriv(Range(lo, hi), c), w), Regex::Letter(lo, hi, Cons(c, w))> { iff_trans(Regex::range_branch(Regex::in_range(lo, hi, c), w), ⟨λ h => Regex::Letter::mk(c, cong_fn(Cons<Nat>(c), h.left), h.right), λ(d: Regex::Letter(lo, hi, Cons(c, w))) => ⟨cong_tail(Cons(c, w), [d.c], d.single), cong_fn(Regex::in_range(lo, hi), cong_head(Cons(c, w), [d.c], c, d.single)).trans(d.inside)⟩⟩) }
-
-theorem Regex::deriv_iff(r: Regex, c: Nat, w: List<Nat>): Iff<Regex::Denotes(Regex::deriv(r, c), w), Regex::Denotes(r, Cons(c, w))> {
-    match r generalizing (w) {
-        NoMatch => iff_refl(),
-        Eps => ⟨λ h => false_elim(h), λ e => cons_ne_nil(c, w, e)⟩,
-        Range(lo, hi) => Regex::range_step(lo, hi, c, w),
-        Seq(a, b) with (x, y) => iff_trans(Regex::branch(Regex::nullable(a), Seq(Regex::deriv(a, c), b), Regex::deriv(b, c), w, Regex::nullable_iff(a), Regex::split_congr(Regex::Denotes(Regex::deriv(a, c)), |u: List<Nat>| Regex::Denotes(a, Cons(c, u)), Regex::Denotes(b), w, x), y(w)), Regex::split_step(Regex::Denotes(a), Regex::Denotes(b), c, w)),
-        Alt(a, b) with (x, y) => iff_or_congr(x(w), y(w)),
-        Star(s) with (x) => iff_trans(Regex::split_congr(Regex::Denotes(Regex::deriv(s, c)), |u: List<Nat>| Regex::Denotes(s, Cons(c, u)), Regex::Starred(Regex::Denotes(s)), w, x), Regex::star_cons(Regex::Denotes(s), c, w)),
-    }
-}
-
-theorem Regex::deriv_sound(r: Regex, c: Nat, w: List<Nat>, d: Regex::Denotes(Regex::deriv(r, c), w)): Regex::Denotes(r, Cons(c, w)) { Regex::deriv_iff(r, c, w).mp(d) }
-
-theorem Regex::deriv_complete(r: Regex, c: Nat, w: List<Nat>, d: Regex::Denotes(r, Cons(c, w))): Regex::Denotes(Regex::deriv(r, c), w) { Regex::deriv_iff(r, c, w).mpr(d) }
-
-// Fold the single-letter law. Keeping a suffix arbitrary lets a caller
-// reuse the result for a partially consumed word.
-theorem Regex::deriv_word_denotes(u: List<Nat>, r: Regex, w: List<Nat>): Iff<Regex::Denotes(Regex::deriv_word(r, u), w), Regex::Denotes(r, append(u, w))> {
-    match u generalizing (r) {
-        Nil => iff_refl(),
-        Cons(c, t) with (ih) => iff_trans(ih(Regex::deriv(r, c)), Regex::deriv_iff(r, c, append(t, w))),
-    }
-}
-
-theorem Regex::matches_iff(r: Regex, w: List<Nat>): Iff::<Regex::matches(r, w) == true, Regex::Denotes(r, w)> {
-    match w generalizing (r) {
-        Nil => Regex::nullable_iff(r),
-        Cons(c, t) with (ih) => iff_trans(ih(Regex::deriv(r, c)), Regex::deriv_iff(r, c, t)),
-    }
-}
-
-theorem Regex::matches_sound(w: List<Nat>, r: Regex, h: Regex::matches(r, w) == true): Regex::Denotes(r, w) { Regex::matches_iff(r, w).mp(h) }
-
-theorem Regex::matches_complete(w: List<Nat>, r: Regex, d: Regex::Denotes(r, w)): Regex::matches(r, w) == true { Regex::matches_iff(r, w).mpr(d) }
-
-theorem Regex::matches_refutes(r: Regex, w: List<Nat>, h: Regex::matches(r, w) == false): ¬Regex::Denotes(r, w) { λ d => bool_clash(Regex::matches(r, w), h, Regex::matches_complete(w, r, d)) }
-
-fn Regex::reflects(r: Regex, w: List<Nat>) → Reflects(Regex::Denotes(r, w), Regex::matches(r, w)) { ⟨Regex::matches_sound(w, r), Regex::matches_refutes(r, w)⟩ }
-
-fn Regex::denotes_dec(r: Regex, w: List<Nat>) → Or<Regex::Denotes(r, w), ¬Regex::Denotes(r, w)> { dec_of_reflects(Regex::matches(r, w), Regex::reflects(r, w)) }
-
-inst fn Regex::decide(implicit r: Regex, implicit w: List<Nat>) → Decide<Regex::Denotes(r, w)> { Decide::mk(Regex::denotes_dec(r, w), Regex::matches(r, w), Regex::reflects(r, w)) }
-
-theorem Regex::accepts_iff(r: Regex, s: String): Iff::<Regex::accepts(r, s) == true, Regex::Denotes(r, Regex::codes(s))> { Regex::matches_iff(r, Regex::codes(s)) }
-
-theorem RegexDefinition::apply_iff(p: RegexDefinition, s: String): Iff::<RegexDefinition::apply(p, s) == true, Regex::Denotes(p.term, Regex::codes(s))> { Regex::accepts_iff(p.term, s) }
