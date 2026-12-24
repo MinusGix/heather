@@ -79,4 +79,4 @@ diagnosing is the right behaviour.
   live, and so the claim "these should be lifted together" is tracked rather
   than asserted in a doc comment.
 - 2026-11-05: gardener: cites a file it shares with [[parametric-type-families]] (`docs/inductives/inductive-tier0-lowering.md`).
-- 2026-12-24: Closed: merged into [[constructor-equations-in-context]]. The fields of equal constructors, for a field whose type depends on another
+- 2026-12-24: Closed: merged into [[grind-port]]. The fields of equal constructors, for a field whose type depends on another

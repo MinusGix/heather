@@ -116,3 +116,6 @@
 {"slug": "lemma-selection-and-search", "group": "F", "decision": "merge", "reason": "Same feature; its ranking and the used subset are points 3 and 4 there.", "lost": false, "minus": false, "target": "lemma-search", "keep_text": "Keep a record of which goal was closed by which theorems, if it costs nothing: it is data for choosing theorems later and can't be made up afterwards."}
 {"slug": "eval-ignores-expectations", "group": "F", "decision": "merge", "reason": "eval itself is gone; its return is that issue.", "lost": false, "minus": false, "target": "heather-eval", "keep_text": "When it comes back, it has to work in a file that also has errors: the old one refused to evaluate anything if a test of a refusal was in the file."}
 {"slug": "ai-facing-tooling", "group": "F", "decision": "rewrite", "reason": "The direction stands; now five messages of today and what each should say.", "lost": false, "minus": false}
+{"slug": "sets-tactic", "group": "F", "decision": "new", "reason": "", "lost": true, "minus": false}
+{"slug": "wlog-tactic", "group": "F", "decision": "new", "reason": "", "lost": true, "minus": false}
+{"slug": "decide-uses-decide-instances", "group": "F", "decision": "new", "reason": "", "lost": true, "minus": false}

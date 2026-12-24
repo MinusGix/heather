@@ -39,8 +39,7 @@ K1 has no quoted code, which the old generators were built from. How should they
 already, `register tactic` accepts a function in it, and the kernel checks what comes out, so nothing new has to be trusted. The two built-in ones then move
 to the library.
 
-Neighbours: [[generate-in-sections]], [[generator-ctors-open-types]], [[generate-group-internal-references]], [[derive-fintype-for-enums]],
-[[decidable-equality-for-own-types]].
+Neighbours: [[derive-fintype-for-enums]], [[decidable-equality-for-own-types]].
 
 ## Done when
 
@@ -59,3 +58,6 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/generators
 - [[generated-instance-at-named-carrier]]: The refusal was "is not a type or a type former in scope, so … attaches to nothing" for an instance `Copy<Header>` made by a generator. An instance for a bare type variable should stay refused.
 - [[generator-let-recomputed-per-use]]: A `let` used eight times ran its computation eight times, and one used inside a function ran it at each call. The table for a grammar with 35 states took 8 seconds that way.
 - [[code-variable-analysis-api]]: A metaprogram must not be able to ask which variable it was given. Otherwise analysing code and then putting a value in for the variable gives another result than the other order. The way out: first replace the variables of interest by marked constants, which is a substitution, and analyse the closed result.
+- [[generate-group-internal-references]]: It came up five times in the old library: a lemma and its corollary, `is_hex` built from `is_hex::term`, the parts of a record's layout, a recursive `T::same` with laws about it. If an earlier member is refused, the error is about that one and not about the one that uses it.
+- [[generate-in-sections]]: `generate` inside a `section<A: …>` should give declarations that take the section's parameters like written ones. Decide whether the generator sees the parameters or they are added afterwards.
+- [[generator-ctors-open-types]]: Types with parameters work in the two built-in generators: `generate decidable_eq(L2);` for an `inductive L2<A>` checks. A field whose type depends on an earlier field is the hard case: give it as a function of the earlier fields, or refuse it by name.
