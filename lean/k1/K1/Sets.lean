@@ -307,7 +307,7 @@ private theorem ulift_pair2.{u, v} (a b : ZFSet.{u}) :
 
 noncomputable def singleton.{u} (a : ZFSet.{u}) : ZFSet.{u} := pair2 a a
 
-private theorem mem_singleton.{u} {z a : ZFSet.{u}} : z ∈' singleton a ↔ z = a := by
+theorem mem_singleton.{u} {z a : ZFSet.{u}} : z ∈' singleton a ↔ z = a := by
   simp [singleton, mem_pair2]
 
 private theorem ulift_singleton.{u, v} (a : ZFSet.{u}) :
@@ -324,7 +324,7 @@ private theorem ulift_pairSet.{u, v} (a b : ZFSet.{u}) :
     (ulift.{u, v} (pairSet a b)) = pairSet ((ulift.{u, v} a)) ((ulift.{u, v} b)) := by
   simp [pairSet, ulift_pair2, ulift_singleton]
 
-private theorem pairSet_inj.{u} {a b c d : ZFSet.{u}} (h : pairSet a b = pairSet c d) :
+theorem pairSet_inj.{u} {a b c d : ZFSet.{u}} (h : pairSet a b = pairSet c d) :
     a = c ∧ b = d := by
   have h1 : singleton a ∈' pairSet c d := h ▸ mem_pair2.mpr (Or.inl rfl)
   have h2 : pair2 a b ∈' pairSet c d := h ▸ mem_pair2.mpr (Or.inr rfl)
@@ -423,10 +423,10 @@ theorem sigmaSet_congr.{u} {A1 A2 : ZFSet.{u}} {B1 B2 : ZFSet.{u} → ZFSet.{u}}
 noncomputable def lamSet.{u} (A : ZFSet.{u}) (g : ZFSet.{u} → ZFSet.{u}) : ZFSet.{u} :=
   image A (fun a => pairSet a (g a))
 
-private theorem mem_lamSet.{u} {A : ZFSet.{u}} {g : ZFSet.{u} → ZFSet.{u}} {z : ZFSet.{u}} :
+theorem mem_lamSet.{u} {A : ZFSet.{u}} {g : ZFSet.{u} → ZFSet.{u}} {z : ZFSet.{u}} :
     z ∈' lamSet A g ↔ ∃ a, a ∈' A ∧ z = pairSet a (g a) := mem_image
 
-private theorem lamSet_congr.{u} {A1 A2 : ZFSet.{u}} {g1 g2 : ZFSet.{u} → ZFSet.{u}}
+theorem lamSet_congr.{u} {A1 A2 : ZFSet.{u}} {g1 g2 : ZFSet.{u} → ZFSet.{u}}
     (hA : A1 = A2) (hg : ∀ a, a ∈' A1 → g1 a = g2 a) : lamSet A1 g1 = lamSet A2 g2 := by
   subst hA; apply ext; intro z; simp only [mem_lamSet]
   exact ⟨fun ⟨a, ha, h⟩ => ⟨a, ha, by rw [h, hg a ha]⟩,
@@ -437,7 +437,7 @@ noncomputable def piSet.{u} (A : ZFSet.{u}) (B : ZFSet.{u} → ZFSet.{u}) : ZFSe
   collect ((e : ElemRep A) → ElemRep (B (repVal A e)))
     (fun fn => collect (ElemRep A) (fun e => pairSet (repVal A e) (repVal _ (fn e))))
 
-private theorem mem_piSet.{u} {A : ZFSet.{u}} {B : ZFSet.{u} → ZFSet.{u}} {f : ZFSet.{u}} :
+theorem mem_piSet.{u} {A : ZFSet.{u}} {B : ZFSet.{u} → ZFSet.{u}} {f : ZFSet.{u}} :
     f ∈' piSet A B ↔ ∃ g : ZFSet.{u} → ZFSet.{u}, (∀ a, a ∈' A → g a ∈' B a) ∧ f = lamSet A g := by
   simp only [piSet, mem_collect]
   constructor
@@ -540,7 +540,7 @@ private theorem ulift_natSet.{u, v} : (ulift.{u, v} (natSet.{u})) = natSet.{max 
 noncomputable def toNatSet.{u} (x : ZFSet.{u}) : Nat :=
   if h : ∃ n : Nat, x = natOfNat n then Classical.choose h else 0
 
-private theorem toNatSet_natOfNat.{u} (n : Nat) : toNatSet (natOfNat.{u} n) = n := by
+theorem toNatSet_natOfNat.{u} (n : Nat) : toNatSet (natOfNat.{u} n) = n := by
   have hex : ∃ k : Nat, natOfNat.{u} n = natOfNat k := ⟨n, rfl⟩
   simp only [toNatSet, hex, ↓reduceDIte]
   exact (natOfNat_inj (Classical.choose_spec hex)).symm
@@ -1062,7 +1062,7 @@ private theorem ulift_of_sub.{u, v} {x : ZFSet.{max u v}} {y : ZFSet.{u}}
     obtain ⟨e, rfl⟩ := mem_collect.mp hw
     exact e.2
 
-private theorem sub_mem_ULevel {l : Nat} (hl : l ≤ 3) {x y : ZFSet.{4}} (hy : y ∈' ULevel l)
+theorem sub_mem_ULevel {l : Nat} (hl : l ≤ 3) {x y : ZFSet.{4}} (hy : y ∈' ULevel l)
     (h : ∀ z, z ∈' x → z ∈' y) : x ∈' ULevel l := by
   have hcases : l = 0 ∨ l = 1 ∨ l = 2 ∨ l = 3 := by omega
   rcases hcases with e | e | e | e <;> simp only [ULevel, e] at hy ⊢
@@ -1071,7 +1071,7 @@ private theorem sub_mem_ULevel {l : Nat} (hl : l ≤ 3) {x y : ZFSet.{4}} (hy : 
   · obtain ⟨y, rfl⟩ := mem_U2.mp hy; exact mem_U2.mpr (ulift_of_sub.{2,4} h)
   · obtain ⟨y, rfl⟩ := mem_U3.mp hy; exact mem_U3.mpr (ulift_of_sub.{3,4} h)
 
-private theorem piSet_retype.{u} {A f : ZFSet.{u}} {B C : ZFSet.{u} → ZFSet.{u}}
+theorem piSet_retype.{u} {A f : ZFSet.{u}} {B C : ZFSet.{u} → ZFSet.{u}}
     (hf : f ∈' piSet A B) (h : ∀ a, a ∈' A → appSet f a ∈' C a) : f ∈' piSet A C := by
   obtain ⟨g, _, rfl⟩ := mem_piSet.mp hf
   exact lamSet_mem_piSet fun a ha => by simpa only [appSet_lamSet ha] using h a ha
@@ -1130,6 +1130,9 @@ theorem tree_inv {a f : ZFSet.{4}} (h : pairSet a f ∈' treeSet A B o t z) :
   | sup ha hf kids =>
     obtain ⟨rfl, rfl⟩ := pairSet_inj e
     exact ⟨ha, rfl, piSet_retype hf fun b hb => mem_treeSet.mpr (kids b hb)⟩
+
+theorem tree_node (h : x ∈' treeSet A B o t z) : ∃ a f, x = pairSet a f := by
+  cases mem_treeSet.mp h with | sup => exact ⟨_, _, rfl⟩
 
 theorem tree_index_unique {z' : ZFSet.{4}} (h : x ∈' treeSet A B o t z)
     (h' : x ∈' treeSet A B o t z') : z = z' := by

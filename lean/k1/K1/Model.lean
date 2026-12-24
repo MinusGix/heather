@@ -838,24 +838,25 @@ theorem fundamental (ok : EnvValid ν D γ) (h : Conv ν D G A x y) : Related ν
     exact fun ρ hρ a b => ok.struct i s ρ a.1 b.1 fun i f e => (c i f e ρ hρ).2
 
 /-- Restricting the local and global environments to the scope of an
-expression suffices. In particular adding a fresh global preserves old values. -/
+expression suffices, and forbidden slots don't matter. In particular adding a fresh global preserves old values. -/
 theorem eval_raw {p : Nominal.Prefix} {n : Nat} {bad : List Nat}
     {δ : Globals} {ρ σ : Env} (h : Nominal.Raw p n bad x)
-    (globals : ∀ i, i < p.base → γ i = δ i) (locals : ∀ i, i < n → ρ i = σ i) :
+    (globals : ∀ i, i < p.base → γ i = δ i) (locals : ∀ i, i < n → i ∉ bad → ρ i = σ i) :
     eval ν γ ρ x = eval ν δ σ x := by
   induction x generalizing n bad ρ σ <;> simp only [Nominal.Raw, eval] at *
   all_goals first
-    | exact locals _ h.1
+    | exact locals _ h.1 h.2
     | rw [globals _ h.1]
     | rename_i _ _ a b
       rw [a h.1 locals]
       apply congrArg
       funext z
       apply b h.2
-      intro i hi
+      intro i hi free
       cases i with
       | zero => rfl
-      | succ i => exact locals i (Nat.lt_of_succ_lt_succ hi)
+      | succ i =>
+        exact locals i (Nat.lt_of_succ_lt_succ hi) fun m => free (List.mem_map_of_mem m)
     | rename_i _ _ _ _ a b c d
       rw [b h.2.1 locals, c h.2.2.1 locals, d h.2.2.2 locals]
     | rename_i _ _ _ a b c
