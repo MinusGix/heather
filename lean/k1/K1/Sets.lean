@@ -1076,7 +1076,7 @@ private theorem piSet_retype.{u} {A f : ZFSet.{u}} {B C : ZFSet.{u} → ZFSet.{u
   obtain ⟨g, _, rfl⟩ := mem_piSet.mp hf
   exact lamSet_mem_piSet fun a ha => by simpa only [appSet_lamSet ha] using h a ha
 
-/-- A function knows its domain. So a typed β redex needs no premise about the λ's domain. -/
+/-- A function knows its domain. -/
 theorem piSet_domain.{u} {A A' f : ZFSet.{u}} {B B' : ZFSet.{u} → ZFSet.{u}}
     (h : f ∈' piSet A B) (h' : f ∈' piSet A' B') : A = A' := by
   have sub {A A' : ZFSet.{u}} {g g' : ZFSet.{u} → ZFSet.{u}} (e : lamSet A g = lamSet A' g')
@@ -1086,6 +1086,11 @@ theorem piSet_domain.{u} {A A' f : ZFSet.{u}} {B B' : ZFSet.{u} → ZFSet.{u}}
   obtain ⟨g, _, rfl⟩ := mem_piSet.mp h
   obtain ⟨g', _, e⟩ := mem_piSet.mp h'
   exact ext fun a => ⟨sub e a, sub e.symm a⟩
+
+/-- So a typed β redex needs no premise about the domain that the λ names. -/
+theorem lamSet_domain.{u} {A A' : ZFSet.{u}} {B g : ZFSet.{u} → ZFSet.{u}}
+    (h : lamSet A g ∈' piSet A' B) : A' = A :=
+  piSet_domain h (lamSet_mem_piSet (B := fun a => singleton (g a)) fun _ _ => mem_singleton.mpr rfl)
 
 variable {A A' z x : ZFSet.{4}} {B o : ZFSet.{4} → ZFSet.{4}} {t : ZFSet.{4} → ZFSet.{4} → ZFSet.{4}}
 

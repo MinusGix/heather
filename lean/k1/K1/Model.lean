@@ -254,7 +254,7 @@ inductive Conv (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr → Ex
 
 /-- Elementary comparisons. Only a typed link admits them to conversion. -/
 inductive Edge (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr → Expr → Prop where
-  | compute : Step ν D G a b → Edge ν D G T a b
+  | compute : Step D a b → Edge ν D G T a b
   | change : Conv ν D G (.Sort u) A B → Conv ν D G A x y → Edge ν D G B x y
   | unit : Edge ν D G (.Unit u) x y
   | empty : Edge ν D G (.Empty u) x y
@@ -292,29 +292,6 @@ inductive Edge (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr → Ex
   | elimNat : Conv ν D G F m n → Conv ν D G (.App m .Zero) b c →
       Conv ν D G (natStep m) s r → Conv ν D G .Nat x y →
       Edge ν D G (.App m x) (.ElimNat m b s x) (.ElimNat n c r y)
-
-/-- Computation with the local typing premises needed at redexes. -/
-inductive Step (ν : Nat → Nat) (D : Signature) : Ctx → Expr → Expr → Prop where
-  | delta : InstanceOf D i ls → D.bodyAt i ls = some e → Step ν D G (.Const i ls) e
-  | beta : HasType ν D G x A → Step ν D G (.App (.Lam A b) x) (b.subst [x])
-  | fst : Step ν D G (.Fst (.Pair T a b)) a
-  | snd : Step ν D G (.Snd (.Pair T a b)) b
-  | j : Step ν D G (.J m b (.Refl A x)) b
-  | squash : HasType ν D G x A → HasType ν D G b (squashBranch A m) → Step ν D G (.ElimSquash m b (.MkSquash A x)) (.App b x)
-  | unpack : HasType ν D G x (.Empty u) → Step ν D G (.UnsquashEmpty (.MkSquash A x)) x
-  | zero : Step ν D G (.ElimNat m b s .Zero) b
-  | litZero : Step ν D G (.ElimNat m b s (.NatLit 0)) b
-  | succ : HasType ν D G n .Nat → Step ν D G (.ElimNat m b s (.Succ n)) (.App (.App s n) (.ElimNat m b s n))
-  | litSucc : Step ν D G (.ElimNat m b s (.NatLit (n+1)))
-      (.App (.App s (.NatLit n)) (.ElimNat m b s (.NatLit n)))
-  | appFn : Step ν D G f g → Step ν D G (.App f a) (.App g a)
-  | fstArg : Step ν D G p q → Step ν D G (.Fst p) (.Fst q)
-  | sndArg : Step ν D G p q → Step ν D G (.Snd p) (.Snd q)
-  | path : Step ν D G p q → Step ν D G (.J m b p) (.J m b q)
-  | packed : Step ν D G p q → Step ν D G (.ElimSquash m b p) (.ElimSquash m b q)
-  | inner : Step ν D G p q → Step ν D G (.UnsquashEmpty p) (.UnsquashEmpty q)
-  | target : Step ν D G p q → Step ν D G (.ElimNat m b s p) (.ElimNat m b s q)
-
 end
 
 variable {ν : Nat → Nat} {D : Signature} {G : Ctx} {A x y : Expr}
@@ -325,8 +302,7 @@ theorem Conv.erase (h : Conv ν D G A x y) : K1.Conv D G A x y := by
     (motive_1 := fun g e t _ => K1.HasType D g e t)
     (motive_2 := fun g e t _ => K1.Direct D g e t)
     (motive_3 := fun g t a b _ => K1.Conv D g t a b)
-    (motive_4 := fun g t a b _ => K1.Edge D g t a b)
-    (motive_5 := fun _ a b _ => K1.Step D a b) (t := h)
+    (motive_4 := fun g t a b _ => K1.Edge D g t a b) (t := h)
   · intros; apply K1.HasType.direct <;> assumption
   · intros; apply K1.HasType.change <;> assumption
   · intros; apply K1.Direct.var <;> assumption
@@ -388,24 +364,6 @@ theorem Conv.erase (h : Conv ν D G A x y) : K1.Conv D G A x y := by
   · intros; apply K1.Edge.elimSEmpty <;> assumption
   · intros; apply K1.Edge.j <;> assumption
   · intros; apply K1.Edge.elimNat <;> assumption
-  · intros; apply K1.Step.delta <;> assumption
-  · intros; apply K1.Step.beta <;> assumption
-  · intros; apply K1.Step.fst <;> assumption
-  · intros; apply K1.Step.snd <;> assumption
-  · intros; apply K1.Step.j <;> assumption
-  · intros; apply K1.Step.squash <;> assumption
-  · intros; apply K1.Step.unpack <;> assumption
-  · intros; apply K1.Step.zero <;> assumption
-  · intros; apply K1.Step.litZero <;> assumption
-  · intros; apply K1.Step.succ <;> assumption
-  · intros; apply K1.Step.litSucc <;> assumption
-  · intros; apply K1.Step.appFn <;> assumption
-  · intros; apply K1.Step.fstArg <;> assumption
-  · intros; apply K1.Step.sndArg <;> assumption
-  · intros; apply K1.Step.path <;> assumption
-  · intros; apply K1.Step.packed <;> assumption
-  · intros; apply K1.Step.inner <;> assumption
-  · intros; apply K1.Step.target <;> assumption
 
 theorem HasType.erase (h : HasType ν D G x A) : K1.HasType D G x A :=
   (Conv.erase (.nil h)).left
@@ -553,12 +511,11 @@ private theorem fresh_eval (v : Nat → Nat) (ρ : Env) (f : Expr) :
     eval v γ ρ (fresh f) = appSet (eval v γ (drop 1 ρ) f) (ρ 0) := by
   simp only [fresh, eval, shift_eval]
 
-private theorem branch {ρ : Env} {a : V} {b m : Expr}
-    (hb : eval ν γ ρ b ∈' eval ν γ ρ (squashBranch A m))
-    (ha : a ∈' eval ν γ ρ A) :
-    appSet (eval ν γ ρ b) a ∈' squashSet (appSet (eval ν γ ρ m) unitVal) := by
-  simp only [squashBranch, eval, shift_eval] at hb
-  exact appSet_mem hb ha
+private theorem squash_branch {ρ : Env} {b m : Expr}
+    (hb : eval ν γ ρ b ∈' eval ν γ ρ (squashBranch A m)) :
+    eval ν γ ρ b ∈' piSet (eval ν γ ρ A)
+      (fun _ => squashSet (appSet (eval ν γ ρ m) unitVal)) := by
+  simpa only [squashBranch, eval, shift_eval] using hb
 
 private theorem nat_elim {ρ : Env} {b s m n : Expr}
     (hb : eval ν γ ρ b ∈' eval ν γ ρ (.App m .Zero))
@@ -583,18 +540,65 @@ private theorem left_le (v : Nat → Nat) (u w : Level) : rank v u ≤ rank v (u
 private theorem right_le (v : Nat → Nat) (u w : Level) : rank v w ≤ rank v (u.max w) := by
   simp only [rank, Level.eval_max]; omega
 
-private def Typed (v : Nat → Nat) (γ : Globals) (g : Ctx) (e t : Expr) :=
-  ∀ ρ, Sat v γ g ρ → eval v γ ρ e ∈' eval v γ ρ t
+/-- Each part of a term that a reduction can reach has a value of the right shape.
+A reduction doesn't come with types for the parts of its redex, and in sets they
+can't be read off the type of the whole, because Π isn't injective there. A
+typed term fits, whatever its type was converted to. -/
+private def Fits (v : Nat → Nat) (γ : Globals) (ρ : Env) : Expr → Prop
+  | .App f a => Fits v γ ρ f ∧ Fits v γ ρ a ∧
+      ∃ (A : V) (B : V → V), eval v γ ρ f ∈' piSet A B ∧ eval v γ ρ a ∈' A
+  | .Fst p | .Snd p => Fits v γ ρ p
+  | .ElimSquash _ b _ => ∃ A C : V, eval v γ ρ b ∈' piSet A fun _ => squashSet C
+  | .UnsquashEmpty p => eval v γ ρ p ∈' squashSet emptySet
+  | .Succ n => eval v γ ρ n ∈' natSet
+  | .ElimNat _ _ _ n => Fits v γ ρ n
+  | _ => True
 
-private def Equal (v : Nat → Nat) (γ : Globals) (g : Ctx) (a b : Expr) :=
-  ∀ ρ, Sat v γ g ρ → eval v γ ρ a = eval v γ ρ b
+private theorem fits_shift (v : Nat → Nat) (ρ : Env) (e : Expr) (n : Nat) :
+    Fits v γ ρ (e.shift n 0) ↔ Fits v γ (drop n ρ) e := by
+  induction e <;> simp_all only [Expr.shift, Expr.mapVars, Fits, ← shift_eval]
+  split <;> exact .rfl
+
+/-- A reduction keeps the value, if the terms before and after it fit. -/
+private theorem step_sound {ρ : Env} {a b : Expr}
+    (delta : ∀ {i ls e}, InstanceOf D i ls → D.bodyAt i ls = some e → γ i ls = eval ν γ ρ e)
+    (h : Step D a b) (ha : Fits ν γ ρ a) (hb : Fits ν γ ρ b) :
+    eval ν γ ρ a = eval ν γ ρ b := by
+  induction h with
+  | delta hi he => exact delta hi he
+  | beta =>
+    obtain ⟨_, _, _, _, hf, hx⟩ := ha
+    rw [eval] at hf
+    rw [eval, eval, subst_eval]
+    exact appSet_lamSet (lamSet_domain hf ▸ hx)
+  | fst => exact fstSet_pairSet _ _
+  | snd => exact sndSet_pairSet _ _
+  | j | path | packed | inner => rfl
+  | squash =>
+    obtain ⟨_, _, hf⟩ := ha
+    obtain ⟨_, _, _, _, hf', hx⟩ := hb
+    exact (mem_squashSet.mp (appSet_mem (B := fun _ => squashSet _) hf (piSet_domain hf' hf ▸ hx))).2.symm
+  | unpack => exact (mem_emptySet (mem_squashSet.mp ha).1.choose_spec).elim
+  | zero | litZero => simp only [eval, elimNatSet_zero]
+  | succ =>
+    obtain ⟨i, eq⟩ := mem_natSet.mp ha
+    simp only [eval, eq, elimNatSet_succ]
+  | litSucc => simp only [eval, natOfNat, elimNatSet_succ]
+  | appFn _ ih => simp only [eval, ih ha.1 hb.1]
+  | fstArg _ ih => exact congrArg fstSet (ih ha hb)
+  | sndArg _ ih => exact congrArg sndSet (ih ha hb)
+  | target _ ih => simp only [eval, ih ha hb]
+
+private def Typed (v : Nat → Nat) (γ : Globals) (g : Ctx) (e t : Expr) :=
+  ∀ ρ, Sat v γ g ρ → eval v γ ρ e ∈' eval v γ ρ t ∧ Fits v γ ρ e
 
 private def Related (v : Nat → Nat) (γ : Globals) (g : Ctx) (t a b : Expr) :=
-  ∀ ρ, Sat v γ g ρ → eval v γ ρ a ∈' eval v γ ρ t ∧ eval v γ ρ a = eval v γ ρ b
+  ∀ ρ, Sat v γ g ρ →
+    (eval v γ ρ a ∈' eval v γ ρ t ∧ Fits v γ ρ a) ∧ eval v γ ρ a = eval v γ ρ b
 
 private def Compatible (v : Nat → Nat) (γ : Globals) (g : Ctx) (t a b : Expr) :=
-  ∀ ρ, Sat v γ g ρ → eval v γ ρ a ∈' eval v γ ρ t → eval v γ ρ b ∈' eval v γ ρ t →
-    eval v γ ρ a = eval v γ ρ b
+  ∀ ρ, Sat v γ g ρ → eval v γ ρ a ∈' eval v γ ρ t ∧ Fits v γ ρ a →
+    eval v γ ρ b ∈' eval v γ ρ t ∧ Fits v γ ρ b → eval v γ ρ a = eval v γ ρ b
 
 /-- The semantic interface used by the mutual induction, including under binders. -/
 def EnvValid (v : Nat → Nat) (d : Signature) (g : Globals) :=
@@ -608,8 +612,7 @@ private theorem fundamental (ok : EnvValid ν D γ) (h : Conv ν D G A x y) : Re
     (motive_1 := fun g e t _ => Typed ν γ g e t)
     (motive_2 := fun g e t _ => Typed ν γ g e t)
     (motive_3 := fun g t a b _ => Related ν γ g t a b)
-    (motive_4 := fun g t a b _ => Compatible ν γ g t a b)
-    (motive_5 := fun g a b _ => Equal ν γ g a b) (t := h)
+    (motive_4 := fun g t a b _ => Compatible ν γ g t a b) (t := h)
   all_goals intros
   · assumption
   · rename_i d c
@@ -617,108 +620,117 @@ private theorem fundamental (ok : EnvValid ν D γ) (h : Conv ν D G A x y) : Re
     rw [← (c ρ hρ).2]; exact d ρ hρ
   · rename_i i a hi
     intro ρ hρ
-    rw [eval, shift_eval]; exact lookup hρ hi
+    rw [eval, shift_eval]; exact ⟨lookup hρ hi, trivial⟩
   · rename_i hi
-    exact fun ρ _ => (ok hi ρ).1
+    exact fun ρ _ => ⟨(ok hi ρ).1, trivial⟩
   · rename_i u _ _ hu
     intro ρ _
     simp only [eval, rank, Level.eval_succ, Nat.min_eq_left (show u.eval ν ≤ 3 by omega),
       Nat.min_eq_left (show u.eval ν + 1 ≤ 3 by omega)]
-    exact ULevel_succ_mem hu
+    exact ⟨ULevel_succ_mem hu, trivial⟩
   · rename_i u _ v _ _ a b
     intro ρ hρ
     simp only [eval]
-    exact piSet_mem_ULevel (bound _ _)
-      (ULevel_sub (left_le ν u v) (bound _ _) (a ρ hρ))
-      (fun z hz => ULevel_sub (right_le ν u v) (bound _ _) (b _ (extend hρ hz)))
+    exact ⟨piSet_mem_ULevel (bound _ _)
+      (ULevel_sub (left_le ν u v) (bound _ _) (a ρ hρ).1)
+      (fun z hz => ULevel_sub (right_le ν u v) (bound _ _) (b _ (extend hρ hz)).1), trivial⟩
   · rename_i u _ v _ _ a b
     intro ρ hρ
     simp only [eval]
-    exact sigmaSet_mem_ULevel (bound _ _)
-      (ULevel_sub (left_le ν u v) (bound _ _) (a ρ hρ))
-      (fun z hz => ULevel_sub (right_le ν u v) (bound _ _) (b _ (extend hρ hz)))
+    exact ⟨sigmaSet_mem_ULevel (bound _ _)
+      (ULevel_sub (left_le ν u v) (bound _ _) (a ρ hρ).1)
+      (fun z hz => ULevel_sub (right_le ν u v) (bound _ _) (b _ (extend hρ hz)).1), trivial⟩
   · rename_i body
     intro ρ hρ
     simp only [eval]
-    exact lamSet_mem_piSet fun z hz => body _ (extend hρ hz)
+    exact ⟨lamSet_mem_piSet fun z hz => (body _ (extend hρ hz)).1, trivial⟩
   · rename_i f
     intro ρ hρ
     rw [Sat] at hρ
-    rw [fresh_eval]
-    have hf := f _ hρ.1
+    obtain ⟨hf, fits⟩ := f _ hρ.1
     rw [eval] at hf
+    refine ⟨?_, (fits_shift ..).mpr fits, trivial, _, _, (shift_eval ..).symm ▸ hf, hρ.2⟩
+    rw [fresh_eval]
     have eq : push (ρ 0) (drop 1 ρ) = ρ := by funext i; cases i <;> rfl
     simpa only [eq] using appSet_mem hf hρ.2
   · rename_i f a
     intro ρ hρ
-    rw [eval, subst_eval]
-    have hf := f ρ hρ
+    obtain ⟨hf, ff⟩ := f ρ hρ
+    obtain ⟨ha, fa⟩ := a ρ hρ
     rw [eval] at hf
-    exact appSet_mem hf (a ρ hρ)
+    refine ⟨?_, ff, fa, _, _, hf, ha⟩
+    rw [eval, subst_eval]
+    exact appSet_mem hf ha
   · rename_i c a b
     intro ρ hρ
     rw [(c ρ hρ).2, eval, eval]
-    have hb := b ρ hρ
+    have hb := (b ρ hρ).1
     rw [subst_eval] at hb
-    exact mem_sigmaSet.mpr ⟨_, a ρ hρ, _, hb, rfl⟩
+    exact ⟨mem_sigmaSet.mpr ⟨_, (a ρ hρ).1, _, hb, rfl⟩, trivial⟩
   · rename_i p
     intro ρ hρ
-    have hp := p ρ hρ
+    obtain ⟨hp, fits⟩ := p ρ hρ
     rw [eval] at hp
     obtain ⟨_, ha, _, _, eq⟩ := mem_sigmaSet.mp hp
+    refine ⟨?_, fits⟩
     rw [eval, eq, fstSet_pairSet]; exact ha
   · rename_i p
     intro ρ hρ
-    have hp := p ρ hρ
+    obtain ⟨hp, fits⟩ := p ρ hρ
     rw [eval] at hp
     obtain ⟨_, _, _, hb, eq⟩ := mem_sigmaSet.mp hp
+    refine ⟨?_, fits⟩
     rw [eval, subst_eval, eval, eq, fstSet_pairSet, sndSet_pairSet]; exact hb
-  · intro ρ _; exact unitSet_mem_ULevel (bound _ _)
-  · intro ρ _; exact mem_unitSet.mpr rfl
-  · intro ρ _; exact emptySet_mem_ULevel (bound _ _)
+  · intro ρ _; exact ⟨unitSet_mem_ULevel (bound _ _), trivial⟩
+  · intro ρ _; exact ⟨mem_unitSet.mpr rfl, trivial⟩
+  · intro ρ _; exact ⟨emptySet_mem_ULevel (bound _ _), trivial⟩
   · rename_i t _
-    intro ρ hρ; exact (mem_emptySet (t ρ hρ)).elim
-  · intro ρ _; exact idSet_mem_ULevel (bound _ _) _ _
-  · intro ρ _; exact mem_idSet.mpr ⟨rfl,rfl⟩
+    intro ρ hρ; exact (mem_emptySet (t ρ hρ).1).elim
+  · intro ρ _; exact ⟨idSet_mem_ULevel (bound _ _) _ _, trivial⟩
+  · intro ρ _; exact ⟨mem_idSet.mpr ⟨rfl,rfl⟩, trivial⟩
   · rename_i p _ b
     intro ρ hρ
-    have hp := p ρ hρ
+    have hp := (p ρ hρ).1
     rw [eval] at hp
     obtain ⟨he, hp'⟩ := mem_idSet.mp hp
+    refine ⟨?_, trivial⟩
     simp only [eval, ← he, hp']
-    exact b ρ hρ
-  · intro ρ _; exact idSet_mem_ULevel (bound _ _) _ _
-  · intro ρ _; exact mem_idSet.mpr ⟨rfl,rfl⟩
-  · intro ρ _; exact emptySet_mem_ULevel (bound _ _)
+    exact (b ρ hρ).1
+  · intro ρ _; exact ⟨idSet_mem_ULevel (bound _ _) _ _, trivial⟩
+  · intro ρ _; exact ⟨mem_idSet.mpr ⟨rfl,rfl⟩, trivial⟩
+  · intro ρ _; exact ⟨emptySet_mem_ULevel (bound _ _), trivial⟩
   · rename_i t _
-    intro ρ hρ; exact (mem_emptySet (t ρ hρ)).elim
-  · intro ρ _; exact squashSet_mem_ULevel (bound _ _) _
+    intro ρ hρ; exact (mem_emptySet (t ρ hρ).1).elim
+  · intro ρ _; exact ⟨squashSet_mem_ULevel (bound _ _) _, trivial⟩
   · rename_i a
-    intro ρ hρ; exact mem_squashSet.mpr ⟨⟨_, a ρ hρ⟩,rfl⟩
+    intro ρ hρ; exact ⟨mem_squashSet.mpr ⟨⟨_, (a ρ hρ).1⟩,rfl⟩, trivial⟩
   · rename_i p _ b
     intro ρ hρ
-    have hp := p ρ hρ
+    have hp := (p ρ hρ).1
+    have hb := (b ρ hρ).1
     rw [eval] at hp
     obtain ⟨⟨z,hz⟩,eq⟩ := mem_squashSet.mp hp
+    refine ⟨?_, _, _, squash_branch hb⟩
     simp only [eval, eq]
-    exact mem_squashSet.mpr ⟨(mem_squashSet.mp (branch (b ρ hρ) hz)).1,rfl⟩
+    exact mem_squashSet.mpr ⟨(mem_squashSet.mp (appSet_mem (B := fun _ => squashSet _) (squash_branch hb) hz)).1,rfl⟩
   · rename_i p
     intro ρ hρ
-    have hp := p ρ hρ
+    have hp := (p ρ hρ).1
     simp only [eval, mem_squashSet] at hp
     obtain ⟨⟨_,ha⟩,_⟩ := hp
     exact (mem_emptySet ha).elim
-  · intro ρ _; exact natSet_mem_U0
-  · intro ρ _; exact mem_natSet.mpr ⟨0,rfl⟩
+  · intro ρ _; exact ⟨natSet_mem_U0, trivial⟩
+  · intro ρ _; exact ⟨mem_natSet.mpr ⟨0,rfl⟩, trivial⟩
   · rename_i n
     intro ρ hρ
-    obtain ⟨i,eq⟩ := mem_natSet.mp (n ρ hρ)
-    exact mem_natSet.mpr ⟨i+1, by rw [eval, eq]; rfl⟩
+    have hn := (n ρ hρ).1
+    obtain ⟨i,eq⟩ := mem_natSet.mp hn
+    exact ⟨mem_natSet.mpr ⟨i+1, by rw [eval, eq]; rfl⟩, hn⟩
   · rename_i i
-    intro ρ _; exact mem_natSet.mpr ⟨i,rfl⟩
+    intro ρ _; exact ⟨mem_natSet.mpr ⟨i,rfl⟩, trivial⟩
   · rename_i b s n
-    intro ρ hρ; exact nat_elim (b ρ hρ) (s ρ hρ) (n ρ hρ)
-  -- Paths retain membership at their left endpoint.
+    intro ρ hρ; exact ⟨nat_elim (b ρ hρ).1 (s ρ hρ).1 (n ρ hρ).1, (n ρ hρ).2⟩
+  -- Paths retain what is known of their left endpoint.
   · rename_i a
     exact fun ρ hρ => ⟨a ρ hρ, rfl⟩
   · rename_i a e c
@@ -729,33 +741,30 @@ private theorem fundamental (ok : EnvValid ν D γ) (h : Conv ν D G A x y) : Re
     intro ρ hρ
     obtain ⟨hb,eq⟩ := c ρ hρ
     exact ⟨a ρ hρ, (e ρ hρ (a ρ hρ) hb).trans eq⟩
-  -- Edges use membership of both vertices for eta and irrelevance.
+  -- Edges use membership of both vertices for eta and irrelevance, and that
+  -- both fit for reductions.
   · rename_i step
-    exact fun ρ hρ _ _ => step ρ hρ
+    exact fun ρ hρ a b => step_sound (fun hi he => (ok hi ρ).2 he) step a.2 b.2
   · rename_i c
     exact fun ρ hρ _ _ => (c ρ hρ).2
-  · intro ρ _ a b; exact (mem_unitSet.mp a).trans (mem_unitSet.mp b).symm
-  · intro ρ _ a _; exact (mem_emptySet a).elim
-  · intro ρ _ a _; exact (mem_emptySet a).elim
+  · intro ρ _ a b; exact (mem_unitSet.mp a.1).trans (mem_unitSet.mp b.1).symm
+  · intro ρ _ a _; exact (mem_emptySet a.1).elim
+  · intro ρ _ a _; exact (mem_emptySet a.1).elim
   · intro ρ _ a b
-    rw [eval] at a b
-    exact (mem_idSet.mp a).2.trans (mem_idSet.mp b).2.symm
+    exact (mem_idSet.mp a.1).2.trans (mem_idSet.mp b.1).2.symm
   · intro ρ _ a b
-    rw [eval] at a b
-    exact (mem_squashSet.mp a).2.trans (mem_squashSet.mp b).2.symm
+    exact (mem_squashSet.mp a.1).2.trans (mem_squashSet.mp b.1).2.symm
   · rename_i c
     intro ρ hρ a b
-    rw [eval] at a b
-    apply piSet_eta a b
+    apply piSet_eta a.1 b.1
     intro z hz
     have eq := (c _ (extend hρ hz)).2
     rw [fresh_eval, fresh_eval] at eq
     exact eq
   · rename_i p q
     intro ρ hρ a b
-    rw [eval] at a b
-    obtain ⟨_,_,_,_,ea⟩ := mem_sigmaSet.mp a
-    obtain ⟨_,_,_,_,eb⟩ := mem_sigmaSet.mp b
+    obtain ⟨_,_,_,_,ea⟩ := mem_sigmaSet.mp a.1
+    obtain ⟨_,_,_,_,eb⟩ := mem_sigmaSet.mp b.1
     have ep := (p ρ hρ).2
     have eq := (q ρ hρ).2
     simp only [eval, ea, eb, fstSet_pairSet, sndSet_pairSet] at ep eq
@@ -791,39 +800,6 @@ private theorem fundamental (ok : EnvValid ν D γ) (h : Conv ν D G A x y) : Re
     intro ρ hρ _ _; exact (b ρ hρ).2
   · rename_i b s n
     intro ρ hρ _ _; simp only [eval, (b ρ hρ).2, (s ρ hρ).2, (n ρ hρ).2]
-  -- Head contractions and forcing frames.
-  · rename_i hi hb
-    exact fun ρ _ => (ok hi ρ).2 hb
-  · rename_i a
-    intro ρ hρ
-    simp only [eval, subst_eval]
-    exact appSet_lamSet (a ρ hρ)
-  · intro ρ _; exact fstSet_pairSet _ _
-  · intro ρ _; exact sndSet_pairSet _ _
-  · intro ρ _; rfl
-  · rename_i a b
-    intro ρ hρ
-    exact (mem_squashSet.mp (branch (b ρ hρ) (a ρ hρ))).2.symm
-  · rename_i a
-    intro ρ hρ; exact (mem_emptySet (a ρ hρ)).elim
-  · intro ρ _; simp only [eval, elimNatSet_zero]
-  · intro ρ _; simp only [eval, elimNatSet_zero]
-  · rename_i n
-    intro ρ hρ
-    obtain ⟨i,eq⟩ := mem_natSet.mp (n ρ hρ)
-    simp only [eval, eq, elimNatSet_succ]
-  · intro ρ _; simp only [eval, natOfNat, elimNatSet_succ]
-  · rename_i f
-    intro ρ hρ; simp only [eval, f ρ hρ]
-  · rename_i p
-    intro ρ hρ; exact congrArg fstSet (p ρ hρ)
-  · rename_i p
-    intro ρ hρ; exact congrArg sndSet (p ρ hρ)
-  · intro ρ _; rfl
-  · intro ρ _; rfl
-  · intro ρ _; rfl
-  · rename_i n
-    intro ρ hρ; simp only [eval, n ρ hρ]
 
 /-- Restricting the local and global environments to the scope of an
 expression suffices. In particular adding a fresh global preserves old values. -/
@@ -908,10 +884,10 @@ theorem poly_def_valid {k : Nat} {ty e : Expr} (scheme : Scheme k ty e)
   have ok : EnvValid w (schematicSig k) globals := by
     intro j us inst
     cases inst.1
-  have mem := (fundamental ok (.nil (scheme.typing w)) baseEnv trivial).1
+  have mem := (fundamental ok (.nil (scheme.typing w)) baseEnv trivial).1.1
   obtain ⟨u, ht⟩ := scheme.formation w
   rw [stable scheme.typeClosed, stable scheme.bodyClosed, stable scheme.bodyClosed]
-  exact ⟨⟨rank w u, bound w u, (fundamental ok (.nil ht) baseEnv trivial).1⟩, mem, rfl⟩
+  exact ⟨⟨rank w u, bound w u, (fundamental ok (.nil ht) baseEnv trivial).1.1⟩, mem, rfl⟩
 
 /-- Extend either by checking each instance or by a uniform closed scheme. -/
 inductive SigValid (v : Nat → Nat) : Nat → Signature → Globals → Prop where
@@ -968,7 +944,7 @@ private theorem valid_extension (h : SigValid ν n D γ) :
         fun raw => eval_raw raw old (by simp)
       have typed : ∀ {e}, HasType ν d [] e (ty ls) →
           eval ν g baseEnv e ∈' eval ν g baseEnv (ty ls) :=
-        fun t => (fundamental (ih g (fun _ _ => rfl)) (.nil t) baseEnv trivial).1
+        fun t => (fundamental (ih g (fun _ _ => rfl)) (.nil t) baseEnv trivial).1.1
       simp only [declare, if_true, atN, ← stable ht]
       generalize body ls = b, value ls = a at entry ⊢
       cases entry with
@@ -991,7 +967,7 @@ theorem Conv.sound (h : Conv ν D G A x y) (ok : SigValid ν n D γ)
 
 theorem HasType.sound (h : HasType ν D G x A) (ok : SigValid ν n D γ)
     (ρ : Env) (hρ : Sat ν γ G ρ) : eval ν γ ρ x ∈' eval ν γ ρ A :=
-  (fundamental ok.env (.nil h) ρ hρ).1
+  (fundamental ok.env (.nil h) ρ hρ).1.1
 
 theorem consistent (ok : SigValid ν n D γ) (l : Level) (e : Expr) :
     ¬ HasType ν D [] e (.Empty l) := by

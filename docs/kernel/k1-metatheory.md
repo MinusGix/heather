@@ -612,7 +612,7 @@ empty set, so nothing is in it. This works today for the core rules (`K1.Model`)
 
 The work is tracked in [an issue](../../issues/k1-data-types-consistent-in-lean.md).
 
-**Size:** about 2,500 to 3,500 lines of Lean in steps 1 to 5. That's my estimate from
+**Size:** about 2,500 to 3,500 lines of Lean in steps 2 to 5. That's my estimate from
 reading. For comparison, the core rules took 2,100 lines (`Sets.lean` and `Model.lean`). The
 part where I expected the hard mathematics, step 0, is done and took 224 lines. What is
 left is mostly bookkeeping with de Bruijn indices, and `ZFSet.{4}` is large enough.
@@ -620,7 +620,7 @@ left is mostly bookkeeping with de Bruijn indices, and `ZFSet.{4}` is large enou
 | Step | What | Lines |
 | --- | --- | --- |
 | 0 | Sets for mutual indexed families and indexed records. **Done** | 224 |
-| 1 | Prove the core for K1's own rules, not for a stricter version | 200 to 300 |
+| 1 | Prove the core for K1's own rules, not for a stricter version. **Done** | 24 fewer |
 | 2 | Write down in Lean what a declaration adds | 500 to 700 |
 | 3 | Give telescopes, constructor fields and recursive positions their sets | 600 to 800 |
 | 4 | Show that each new constant is in its type, and that its reduction is true | 900 to 1,200 |
@@ -639,15 +639,15 @@ constructor, eliminator, computation rules and universe. Two questions were open
   function determines its domain (`piSet_domain`). So this proof doesn't need injectivity
   of `Const` applied to arguments, which subject reduction does.
 
-**Step 1.** `K1.Model` asks for more than K1 does. For `(λ x: A. b) a → b[a]` it wants a proof
-that `a : A`, and similar for `Succ`, `MkSquash` and `UnsquashEmpty`. K1 only knows that
+**Step 1, done.** `K1.Model` used to ask for more than K1 does. For `(λ x: A. b) a → b[a]` it wanted
+a proof that `a : A`, and similar for `Succ`, `MkSquash` and `UnsquashEmpty`. K1 only knows that
 the whole term has a type. Getting from there to `a : A` seems to need injectivity of Π, and
-in sets Π isn't injective. There is a way around it. Strengthen the induction, so that a
-typed term also has well-behaved parts: in `f a`, the value of `f` is a function on some
+in sets Π isn't injective. The proof avoids that. Its induction also says that a
+typed term has well-behaved parts (`Fits`): in `f a`, the value of `f` is a function on some
 set that contains the value of `a`. For a λ that set must be its own domain, by
-`piSet_domain`. This is an argument on paper. I went through every reduction with it, and
-haven't proved it in Lean. Do this step first. It is useful alone, because the
-checker in `CheckSound` is proved sound for K1's rules and not for the stricter ones.
+`piSet_domain`. No rule needed a condition that K1 doesn't have. The bound on universes is
+now the only difference between the rules in `Model.lean` and in `Typing.lean`, which
+the checker in `CheckSound` is proved to follow.
 
 **Step 2.** `Nominal.lean` has the shape of declarations and the positivity check. Missing are
 the generated types of families, constructors, recursors, projections and `Corec`, and the
@@ -670,7 +670,7 @@ structure with η has one constructor and only plain fields, so its set is a set
 **Step 5.** `Related`, `Compatible` and `Equal` in `Model.lean` each get a case. A declaration
 extends `SigValid`, like definitions do.
 
-**Good first milestone:** steps 1 to 5 for a block with one member, without
+**Good first milestone:** steps 2 to 5 for a block with one member, without
 indices. That covers lists and options, and shows whether the estimates hold. Then add
 indices and more members, for which step 0 is ready, then records.
 

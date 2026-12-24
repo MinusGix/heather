@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
 Run these commands here with Lean 4.19.0 and Bash. All 43 modules
-use only Lean and Std. The audit lists all 1,258 explicitly named public theorems.
+use only Lean and Std. The audit lists all 1,259 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -143,7 +143,7 @@ J whose path computes to the loop slot. All three cases remain open.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 1,258 public theorems are checked without admitted proofs or project axioms.
+All 1,259 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
@@ -152,12 +152,13 @@ The Lean 4.19.0 audit gives these exact dependency sets.
 | `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
 | `propext` | 11 | 3 | 2 | 0 | 0 | 5 | 0 |
 | `propext`, `Quot.sound` | 1,128 | 235 | 13 | 134 | 89 | 584 | 19 |
-| `propext`, `Classical.choice`, `Quot.sound` | 51 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 1,258 | 296 | 26 | 135 | 90 | 593 | 23 |
+| `propext`, `Classical.choice`, `Quot.sound` | 52 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Total | 1,259 | 296 | 26 | 135 | 90 | 593 | 23 |
 
-On 2026-12-24 `K1.Sets` got ten theorems about [families and records](#mutual-indexed-families-and-records).
-A build from scratch and both audits above passed with Lean 4.19.0, over 11,725
-declarations in 43 modules. The ten use choice, as `K1.Sets` does throughout.
+On 2026-12-24 `K1.Sets` got eleven theorems, about [families and records](#mutual-indexed-families-and-records)
+and the domains of functions, and `K1.Model` changed to K1's own reductions. The build and both audits above
+passed with Lean 4.19.0, over 11,710 declarations in 43 modules. The eleven use choice, as `K1.Sets`
+does throughout.
 
 Wave 12 adds 11 public GpdRaw theorems, including three previously
 private helpers. All 11 use exactly `propext` and `Quot.sound`. The
@@ -3991,12 +3992,17 @@ Deriving the lookup laws for concrete global tables remains separate.
 
 ### Local rules and interpretation
 
-The modeled computation rules require typing of the beta argument at the
-lambda domain and of the successor predecessor at Nat. Squash computation
-requires the witness at the constructor domain and the branch at
-`squashBranch A m`. Unpacking requires the witness at an Empty type.
-These premises apply under forcing frames too. The erasure theorems
-embed both judgments into `K1.Typing`. The converse remains open.
+The rules are those of `K1.Typing` with one more premise, the bound on `Sort`.
+Reductions are K1's own `Step`, which asks for no types. The erasure theorems
+embed both judgments into `K1.Typing`.
+
+A reduction of a typed term is sound although nothing gives types to the
+parts of its redex. In `(λ x: A. b) a` the whole has a type, so the λ has some
+type `Π A' B` with `a : A'`. In sets Π isn't injective, but a function determines its
+domain (`piSet_domain`), so the values of A and A' agree. The induction therefore carries
+`Fits` next to membership: every part that a reduction can reach has a value of the
+right shape. `step_sound` needs that of the terms before and after the step.
+
 `Raw.consistent_no_globals` covers unrestricted `K1.HasType` for
 signatures without globals.
 
@@ -4074,7 +4080,7 @@ that it builds, and `t a b` those of the child at b. So z is a member with its i
 * `tree_restrict` drops the labels that no tree at z can reach. With it
   `treeSet_mem_ULevel` puts each member in its own universe, also when another
   member of the block is larger. It asks nothing of the size of the indices.
-* `piSet_domain` says that a function determines its domain.
+* `piSet_domain` and `lamSet_domain` say that a function determines its domain.
 
 `recordSet O B t z` is a coinductive record at index z, with its plain observations in
 O(z) and a child at index `t z b` for each b in B(z). An element gives an answer at every

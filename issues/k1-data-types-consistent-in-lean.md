@@ -13,8 +13,10 @@ universe 3. Inductive blocks and coinductive records aren't covered, and nearly 
 library uses them.
 
 The [plan](../docs/kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent) has
-six steps. Step 0, the sets, is done (`treeSet` and `recordSet` in `K1/Sets.lean`). The rest
-is about 2,500 to 3,500 lines.
+six steps. The rest is about 2,500 to 3,500 lines.
 
-Start with step 1. It proves the core for K1's own rules, where `K1.Model` now asks for
-extra premises, and it's useful without the others.
+## Log
+
+- 2026-12-24: Step 0, the sets, is done (`treeSet` and `recordSet` in `K1/Sets.lean`).
+- 2026-12-24: Step 1 is done. The core is proved for K1's own rules, with the bound on
+  universes as the only difference. No rule needed another condition.
