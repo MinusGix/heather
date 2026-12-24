@@ -36,13 +36,12 @@ impl Kept {
 struct Asked<'x> { at: &'x [(usize, Ty)], dest: &'x Dest, labels: &'x [usize] }
 
 impl Reader<'_, '_, '_> {
-    /// Whether a field of these constructors is a choice that nothing can hold, since it has a thing in it
-    /// such as the output of a program.
+    /// Whether a field of these constructors is a choice that nothing can hold.
     fn has_no_place(&mut self, ctors: &[Way]) -> Result<bool> {
         for (_, domains, _) in ctors {
             let mut lost = false;
             for &a in domains {
-                if let Some((id, ..)) = self.choices(a)? && id != self.t.known("Or")? { lost |= self.kept(a)?.is_none(); }
+                lost = lost || self.is_nowhere(a)?;
                 self.t.ctx.push(a);
             }
             for _ in domains { self.t.ctx.pop(); }
@@ -51,17 +50,43 @@ impl Reader<'_, '_, '_> {
         Ok(false)
     }
 
+    /// Whether this is a choice that nothing can hold, since it has a thing in it such as the output of a
+    /// program, or a struct with such a choice.
+    pub(super) fn is_nowhere(&mut self, ty: Local) -> Result<bool> {
+        if self.machine(ty)?.is_some() || self.lent(ty)?.is_some() { return Ok(false) }
+        if let Some((id, ..)) = self.choices(ty)? { return Ok(id != self.t.known("Or")? && self.kept(ty)?.is_none()) }
+        let x = self.t.put(N::Triv(0))?;
+        for (_, ty) in self.fields(ty, x)?.unwrap_or_default() { if self.is_nowhere(ty)? { return Ok(true) } }
+        Ok(false)
+    }
+
+    /// A field of a struct that nothing can hold, as a match on it: what comes before the struct, and the motive.
+    pub(super) fn taken_apart(&mut self, family: u32, ls: u32, params: &[Local], field: u32) -> Result<Option<(Local, Local)>> {
+        let ty = self.t.put(N::Global(family, ls))?;
+        let ty = self.t.apply(ty, params)?;
+        if !self.is_nowhere(ty)? { return Ok(None) }
+        let head = self.t.put(N::Global(field, ls))?;
+        let head = self.t.apply(head, params)?;
+        self.t.ctx.push(ty);
+        let mut inputs = params.iter().map(|&p| self.t.shift(p, 1)).collect::<Result<Vec<_>>>()?;
+        inputs.push(self.t.var(0)?);
+        let of = self.t.el.a.fields(self.t.el.module, field, ls, &inputs)?;
+        let of = self.t.copy(of)?;
+        Ok(Some((head, self.t.leave(of)?)))
+    }
+
     /// `match (match x { p => a, q => b }) { … }` as `match x { p => match a { … }, q => match b { … } }`. So a choice in a
     /// choice is known where it is made, and nothing has to hold it. A `return` in a loop makes one, if the function
-    /// is lent a thing.
+    /// is lent a thing. It is the same for a field of a struct, `(match x { p => a, q => b }).fst`: `disk.open(name)`
+    /// gives a file or an error, and the disk.
     pub(super) fn inward(&mut self, cases: &Cases, ty: Local, line: &mut Line, dest: &Dest) -> Result<Option<Read>> {
         let View::Run(_, Run::Cases(on)) = &cases.on else { return Ok(None) };
         if !cases.extra.is_empty() || !on.extra.is_empty() { return Ok(None) }
         let motive = self.t.whnf(cases.motive)?;
         let N::Lam(whole, result) = self.t.el.a.get(motive) else { return Ok(None) };
         if self.t.el.a.depends_on(result, 0, 0)? { return Ok(None) }
-        let Some((_, ctors)) = self.choice(whole)? else { return Ok(None) };
-        if !self.has_no_place(&ctors)? { return Ok(None) }
+        let nowhere = match self.choice(whole)? { Some((_, ctors)) => self.has_no_place(&ctors)?, None => self.is_nowhere(whole)? };
+        if !nowhere { return Ok(None) }
         let from = self.scrutinee(on.motive)?;
         let (from, ways) = if on.family == self.boolean {
             let made = [self.bit(false)?, self.bit(true)?];
