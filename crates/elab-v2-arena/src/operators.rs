@@ -200,9 +200,9 @@ impl Elab<'_, '_> {
     }
 
     /// Whether `b` says what the type is, because `a` is a literal: `2 + x`,
-    /// and `[1] + m` for a multiset `m`.
+    /// and `[1] + m` for a multiset `m`. But `[x, ..rest]` is a list as `rest` is.
     pub(super) fn second_tells(&self, a: Index, b: Index) -> bool {
-        !self.only_numbers(b) && (self.only_numbers(a) || self.only_listed(a) && !self.only_listed(b))
+        !self.only_numbers(b) && (self.only_numbers(a) || self.only_listed(a) && !self.has_rest(a) && !self.only_listed(b))
     }
 
     /// The operand that says what the type is.
