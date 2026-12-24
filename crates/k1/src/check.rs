@@ -224,7 +224,7 @@ impl Checker<'_> {
     }
     fn equal_inner(&mut self, a: &Expr, b: &Expr, ty: &Expr) -> Result<bool> {
         self.f.charge(1 + a.bulk() + b.bulk())?;
-        if same_atom(a, b) {
+        if self.same(a, b)? {
             return Ok(true);
         }
         let ty = self.whnf(ty)?;
@@ -283,38 +283,31 @@ impl Checker<'_> {
         let u = self.infer(b)?;
         Ok(self.types(&t, &u)? && self.equal(a, b, &t)?)
     }
-    // Hashes only reject. Confirm small argument trees exactly before
-    // re-inferring them on dependent neutral spines. Limit speculative
-    // work even for shared DAGs and fall back to ordinary conversion.
-    fn same_argument(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
-        let mut todo = vec![(a, b)];
-        for _ in 0..32 {
-            let Some((x, y)) = todo.pop() else {
-                return Ok(true);
-            };
+    /// Whether both are written the same. Then they are equal, and evaluating
+    /// them would do the same work twice, if it ends at all. A no means nothing.
+    /// Hashes only reject. Shared parts are walked again each time, so there
+    /// is a limit.
+    pub(super) fn same(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
+        if a.structural_hash() != b.structural_hash() { return Ok(false); }
+        // A term without its parts, and the parts.
+        let open = |e: &Expr| {
+            let (mut parts, hole) = (vec![], nat());
+            let rest = e.map(&mut parts, |parts, x, _| { parts.push(x.clone()); Ok(hole.clone()) }, |_, l| Ok(l.clone()))?;
+            Ok((rest, parts))
+        };
+        let mut todo = vec![(a.clone(), b.clone())];
+        for _ in 0..4096 {
+            let Some((x, y)) = todo.pop() else { return Ok(true) };
             self.f.charge(1 + x.bulk() + y.bulk())?;
-            if same_atom(x, y) {
-                continue;
-            }
-            match (&**x, &**y) {
-                (App(f, x), App(g, y)) | (Lam(f, x), Lam(g, y)) | (Pi(f, x), Pi(g, y)) => {
-                    todo.extend([(f, g), (x, y)])
-                }
-                (Const(i, l), Const(j, r)) if i == j && l == r => {}
-                _ => return Ok(false),
-            }
+            if same_atom(&x, &y) { continue; }
+            let ((x, xs), (y, ys)) = (open(&x)?, open(&y)?);
+            if x != y { return Ok(false); }
+            todo.extend(xs.into_iter().zip(ys));
         }
         Ok(todo.is_empty())
     }
-    /// Ends of an identity type, whose type is known. Like arguments, equal
-    /// spellings need no evaluation.
-    fn end(&mut self, a: &Expr, b: &Expr, ty: &Expr) -> Result<bool> {
-        Ok(a.structural_hash() == b.structural_hash() && self.same_argument(a, b)? || self.equal(a, b, ty)?)
-    }
     fn term(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
-        if a.structural_hash() == b.structural_hash() && self.same_argument(a, b)? {
-            return Ok(true);
-        }
+        if self.same(a, b)? { return Ok(true); }
         let t = self.infer(a)?;
         self.equal(a, b, &t)
     }
@@ -328,6 +321,7 @@ impl Checker<'_> {
         result
     }
     fn rigid_inner(&mut self, a: &Expr, b: &Expr) -> Result<bool> {
+        if self.same(a, b)? { return Ok(true); }
         // Computed successors can greatly outnumber the input syntax.
         // Charge each predecessor comparison without nesting Rust calls.
         let (mut left, mut right) = (a.clone(), b.clone());
@@ -386,7 +380,7 @@ impl Checker<'_> {
             (Fst(a), Fst(b)) | (Snd(a), Snd(b)) => self.rigid(a, b)?,
             (Squash(a), Squash(b)) => self.types(a, b)?,
             (Id(t, a, b), Id(u, c, d)) | (SEq(t, a, b), SEq(u, c, d)) => {
-                self.types(t, u)? && self.end(a, c, t)? && self.end(b, d, t)?
+                self.types(t, u)? && self.equal(a, c, t)? && self.equal(b, d, t)?
             }
             (Refl(t, a), Refl(u, b)) => self.types(t, u)? && self.equal(a, b, t)?,
             (ElimEmpty(m, _), ElimEmpty(n, _)) | (ElimSEmpty(m, _), ElimSEmpty(n, _)) => {

@@ -7,3 +7,9 @@ theorem shifted(b: u64): 8 * (b >> 3).toNat() <= b.toNat() { by omega }
 theorem page_start(b: u64): 512 * (b >> 9).toNat() <= b.toNat() { by omega }
 
 theorem page_end(b: u64): b.toNat() < 512 * (b >> 9).toNat() + 512 { by omega }
+
+// `a < b` is `Succ(a) <= b`, so here the kernel meets `Succ(…)` on both sides,
+// spelled the same.
+theorem in_page(b: u64, page: Nat, low: (b >> 9).toNat() < page): b.toNat() < 512 * page { by omega }
+
+theorem in_memory(b, count: u64, low: b >> 9 < count): b.toNat() < 512 * count.toNat() { by omega }
