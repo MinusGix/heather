@@ -518,7 +518,7 @@ impl Reader<'_, '_, '_> {
         self.t.ctx.clear();
         let shape = self.shape(a)?;
         self.t.ctx = ctx;
-        if args.len() != shape.params.len() { let x = self.view_term(&View::Call { f, by, args })?; return self.refuse(x, "this function is given too few or too many arguments") }
+        if args.len() != shape.params.len() { let x = args.iter().try_fold(f, |f, a| { let a = self.t.term(a)?; self.t.apply(f, &[a]) })?; return self.refuse(x, "this function is given too few or too many arguments") }
         // Arguments first.
         let (mut value, mut terms, mut at, mut values) = (f, vec![], vec![], vec![]);
         for (i, arg) in args.iter().enumerate() {

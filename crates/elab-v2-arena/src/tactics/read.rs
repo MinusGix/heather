@@ -19,7 +19,7 @@ mod terms;
 mod view;
 use forms::{Reason, Rule};
 use terms::{Exp, Fun, Scope, Src, Terms, Ty, Width};
-use view::{Callee, Cases, View};
+use view::{Callee, Cases, Run, View};
 
 /// What a value is known by, whatever the context.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -435,7 +435,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 self.refuse(x, if called { "the function that is called here isn't known" } else { "this is not there at run time" })
             }
             other => {
-                // Something with control flow of its own.
+                // Something with control flow of its own. From here on it is known
+                // by the way it was written, for each use of it that comes later.
+                let key = if let View::Run(key, _) = &other { Some(*key) } else { None };
                 let (us, put) = self.put_all(ty)?;
                 if us.is_empty() || self.choices(ty)?.is_some() {
                     let x = self.view_term(&other)?;
@@ -455,7 +457,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let parts: Vec<_> = self.parts(ty, x)?.into_iter().map(|p| p.0).collect();
                 let values = self.t.tuple(&us, &parts)?;
                 line.steps.push(Step::Block { first, us, values: self.t.name(values)?, before });
-                self.hold(x, ty, &at)
+                let held = self.hold(x, ty, &at)?;
+                if let Some(key) = key { self.note(key, held.clone()); }
+                Ok(held)
             }
         }
     }
@@ -677,9 +681,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
 
     fn end(&mut self, view: View, ty: Local, line: &mut Line, dest: &Dest) -> Result<Read> {
         match (view, &dest.to) {
-            (View::Cases(cases), _) if cases.family == self.boolean => self.branch(*cases, ty, line, dest),
-            (View::Cases(cases), _) => self.split(*cases, ty, line, dest),
-            (View::Loop { s, r, l, start }, To::Label(_) | To::Each(_)) => self.repeat(s, r, l, start, line, dest),
+            (View::Run(_, Run::Cases(cases)), _) if cases.family == self.boolean => self.branch(*cases, ty, line, dest),
+            (View::Run(_, Run::Cases(cases)), _) => self.split(*cases, ty, line, dest),
+            (View::Run(_, Run::Loop { s, r, l, start }), To::Label(_) | To::Each(_)) => self.repeat(s, r, l, start, line, dest),
             (View::Never(h, value), _) => {
                 let (p, env) = (self.program()?, self.t.at(line.scope.env)?);
                 let r = self.out(dest, value)?;
@@ -687,7 +691,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let proof = self.t.call("read_never", &[p, dest.ways, line.scope.ts, env, r, h])?;
                 self.done(code, proof, value, dest)
             }
-            (View::Same(rule, found), _) => {
+            (View::Run(_, Run::Same(rule, found)), _) => {
                 let [ty_, x, y, is] = self.equation(&rule, found, line)?;
                 let e = self.t.exp(y);
                 let ty1 = self.t.shift(ty, 1)?;
@@ -701,7 +705,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let proof = self.t.call("with_small", &[p, dest.ways, line.scope.ts, rest.code, env, r, h])?;
                 self.done(rest.code, proof, x, dest)
             }
-            (View::Call { f, by, args }, To::Label(_) | To::Each(_)) => self.call(f, by, args, line, dest),
+            (View::Run(_, Run::Call { f, by, args }), To::Label(_) | To::Each(_)) => self.call(f, by, args, line, dest),
             (View::Make { head, params, fields }, To::Each(labels)) => {
                 let N::Global(id, ls) = self.t.el.a.get(head) else { unreachable!() };
                 let family = self.t.el.module.built_by(id).unwrap();

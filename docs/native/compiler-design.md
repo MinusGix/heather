@@ -392,6 +392,11 @@ that the theorem covers the whole result.
 of steps is steadier. Before recursion was added, it was 15,000 to 16,000 for each operation and 39,000 to 41,000 for each test, at all three sizes. At 100 tests, checking the
 source function costs more than reading it.
 
+**Everything is read once.** Code that has run is remembered under the expression that the source has for it. When the reader finds the same expression again, it takes the value
+instead of the code. So a loop that gives back a buffer and an index is one loop, and so is one whose result is a `Buffer` with its proof. The rule is the same for loops,
+calls and matches. It isn't only for speed: a second copy of a loop would start from a buffer that the first has already changed.
+[once.hthr](../../lib/native/examples/once.hthr) has theorems about how many loops, calls, branches and stores there are in the code.
+
 **What it doesn't do yet:**
 
 - Two functions that call each other. Nobody has tried it.
@@ -779,10 +784,9 @@ done:   mov  rax, rcx
 processor with 64-bit mode reads it back as the same instruction.
 
 The bytes have run: `sum`, `memchr`, `memcmp` and `memcpy` were each called 200,000 times from C on random input, with the
-results compared to C and all kept registers compared. There was no difference. (One thing is left out above: the
-real output has the loop twice. That is the reader's doing, see [below](#what-the-optimizer-should-send).)
+results compared to C and all kept registers results compared to C and all kept registers compared. There was no difference.
 
-`lower_bound` (a search in a sorted table) and division at every width, signed and unsigned, ran 200,000 times too, without a difference. Two routines there divide four
+`lower_bound` (a search in a sorted table), the in-place `sort`, five more that change buffers in loops, arms and calls, and division at every width, signed and unsigned, ran 200,000 times too, without a difference. Two routines there divide four
 and seven times and use all of the results at the end, so that words have to go to the stack.
 
 ### Division, an instruction that takes registers of its own
@@ -868,16 +872,14 @@ doesn't choose it yet. A call that comes last could also become a jump, so that 
 ### What isn't compiled yet
 
 `compile` says `ok = false` for these. For everything else, a plan that doesn't pass is a mistake in the allocator, not in the
-program. We haven't yet *proved* that there is always a plan that passes. Of the 69 routines in
-[examples](../../lib/native/examples), 62 compile. The other 7 are three that count bits, `crc32` and `table`
-(tables of constants), and `sort` and `planned`, where the reader reads an old buffer.
+program. We haven't yet *proved* that there is always a plan that passes. All routines in
+[examples](../../lib/native/examples) compile but for five: three that count bits, and `crc32` and `table`, which have tables of constants.
 
 | Missing | What it needs |
 | --- | --- |
 | counting bits, leading and trailing zeros | instructions of newer processors, or longer code for older ones (§19) |
 | tables of constants | bytes after the code, an area that can be read, and an address relative to the instruction |
 | more than six words of arguments, or more than eight of results | places in the caller's frame |
-| a function that changes a buffer *and* gives back something else, when it is called | the reader must make one call for both. Today it makes one for each, and the second one wants the old buffer. This is the same change as one loop for all results |
 
 **Every test that can still say no.** The aim is that a program is refused only for something that its author can see. These are all the tests, and what each needs so that it is a theorem instead:
 
@@ -939,18 +941,18 @@ six repetitions, on one Xeon of a cloud machine. gcc is version 13 with `-O2` an
 
 | | ours | gcc | why |
 | --- | --- | --- | --- |
-| `sum` | 1.44 | 0.63 | the loop is there twice. With one of them, written by hand, 0.72 |
-| `memchr` | 1.60 | 0.64 | the test is made twice, and turned into a 0 or 1 and back |
-| `memcmp` | 1.91 | 0.64 | the same |
+| `sum` | 0.72 | 0.64 | the index is copied twice in each round |
+| `memchr` | 1.28 | 0.64 | the test is made twice, and turned into a 0 or 1 and back |
+| `memcmp` | 1.28 | 0.64 | the same |
 | `memcpy` | 0.64 | 0.43 | |
-| `lower_bound`, 4,096 entries, random keys, ticks for a call | 800 | 144 | the loop is there three times, and `/ 2` is a real `div` in each round |
+| `lower_bound`, 4,096 entries, random keys, ticks for a call | 282 | 144 | `/ 2` is a real `div` in each round, and the test is turned into a 0 or 1 |
 
-By hand, `sum` with one loop and without the two copies of the index takes 0.64, the same as gcc. A loop with its test at the bottom made no
+The reader used to make a loop for each value that a loop gives back. Then these took 1.44, 1.60, 1.91, 0.64 and 800.
+By hand, `sum` without the two copies of the index takes 0.64, the same as gcc. A loop with its test at the bottom made no
 difference on this processor. **So instruction choice and registers are close to what we want, and the rest is in the code that arrives.** In order of what it brings:
 
 | Please send | Instead of | Because |
 | --- | --- | --- |
-| one loop that gives back all its values | one for each value | half of the time in `sum`, and `sort` can't be compiled otherwise |
 | a branch in a branch for `a && b` | a block that gives back a bit, and a branch on it | a bit that crosses a label costs three instructions and a second test |
 | nothing that isn't used, loops and parameters included | dead operations | this stage doesn't look for them. An unused parameter holds a register |
 | the new index computed **last** in a round | first | then it takes the place of the old one. Otherwise the old one is still needed, which costs two copies in each round |
@@ -1123,7 +1125,7 @@ it later, and the programs above don't notice.
 [examples/machine.hthr](../../lib/native/examples/machine.hthr). That is stage 1 below, and it is cheap: evaluating `compile` for one of the four functions there takes
 between 2.0 and 5.3 million kernel steps, about a tenth of a second. The cost grows with the length of the code, at about 40,000 steps for a byte. Two
 thirds of it is encoding, where each instruction is encoded once for its bytes and again for the test. `encodePortablyDecodes` can replace the test. As one theorem may take 10 million steps, `Refl()` does for
-about 250 bytes: `lower_bound` (451 bytes, 19 million steps, half a second) is past that until its loop is there once. So there is no need for a test of a stage in place of running it.
+about 250 bytes. All examples but `divided_often` are below that. So there is no need for a test of a stage in place of running it.
 
 **Not built:** the object file. It needs a second small language for the file format, with the claim that a loader which follows the format puts these bytes
 at some address in the lower half, so that `Answers` applies. `Answers` holds for every address, and the code has no relocations as long as it has no calls and tables, so the bytes of

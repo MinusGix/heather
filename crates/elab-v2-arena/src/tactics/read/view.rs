@@ -15,6 +15,16 @@ pub(super) enum View {
     Op(Rc<Rule>, forms::Found),
     /// A number that a word holds, by its theorem.
     Word(Rc<Rule>, forms::Found),
+    /// Nothing gets here: a proof of `Empty`, and the value it stands for.
+    Never(Local, Local),
+    /// Code has to run before this value or a field of it can be used. The key
+    /// is how the source writes it. Once it has run, `known` has the value
+    /// under that key, so the same expression never runs twice.
+    Run(Key, Run),
+}
+
+/// What there is to run.
+pub(super) enum Run {
     /// Another way to write it.
     Same(Rc<Rule>, forms::Found),
     /// A match on something that is only known at run time.
@@ -23,8 +33,6 @@ pub(super) enum View {
     Loop { s: Local, r: Local, l: Src, start: Src },
     /// A function that has code to call.
     Call { f: Local, by: Callee, args: Vec<Src> },
-    /// Nothing gets here: a proof of `Empty`, and the value it stands for.
-    Never(Local, Local),
 }
 
 #[derive(Clone)]
@@ -45,22 +53,16 @@ pub(super) struct Cases {
     pub extra: Vec<Src>,
 }
 
-impl View {
-    /// Whether code has to compute it before a field of it can be used.
-    fn stored(&self) -> bool { matches!(self, View::Cases(_) | View::Loop { .. } | View::Call { .. } | View::Same(..)) }
-}
-
 impl Reader<'_, '_, '_> {
-    /// The type of something that is stored.
-    fn type_of_view(&mut self, view: &View) -> Result<Local> {
-        let ty = match view {
-            View::Loop { r, .. } => return Ok(*r),
-            View::Same(rule, found) => {
+    fn type_of_run(&mut self, run: &Run) -> Result<Local> {
+        let ty = match run {
+            Run::Loop { r, .. } => return Ok(*r),
+            Run::Same(rule, found) => {
                 let forms::Does::Same { ty, .. } = rule.does else { unreachable!() };
                 let env = self.filled(found);
                 self.t.term(&Src { x: ty, ..env })?
             }
-            View::Cases(c) => {
+            Run::Cases(c) => {
                 let on = self.view_term(&c.on)?;
                 let mut ty = self.t.apply(c.motive, &[on])?;
                 for x in &c.extra {
@@ -71,7 +73,7 @@ impl Reader<'_, '_, '_> {
                 }
                 ty
             }
-            View::Call { f, args, .. } => {
+            Run::Call { f, args, .. } => {
                 let N::Global(id, ls) = self.t.el.a.get(*f) else { return Err(err("`read`: a call of something else than a function")) };
                 let ty = self.t.el.module.db.borrow().decl_type(id).map_err(|_| "invalid function")?;
                 let ty = self.t.el.a.import(self.t.el.module, ty, ls, 0)?;
@@ -84,7 +86,6 @@ impl Reader<'_, '_, '_> {
                 }
                 ty
             }
-            _ => return Err(err("`read`: a field of something without a type")),
         };
         self.t.whnf(ty)
     }
@@ -96,21 +97,21 @@ impl Reader<'_, '_, '_> {
             View::Opaque(x) | View::Number(x) | View::Never(_, x) => return Ok(*x),
             View::Make { head, params, fields } => (self.t.apply(*head, params)?, fields.clone()),
             View::ToNat(n, x) => { let f = self.t.global_id(self.to_nat)?; (self.t.apply(f, &[*n])?, vec![x.clone()]) }
-            View::Op(rule, found) | View::Word(rule, found) | View::Same(rule, found) => {
+            View::Op(rule, found) | View::Word(rule, found) | View::Run(_, Run::Same(rule, found)) => {
                 let mut x = self.t.global_id(rule.head)?;
                 let env = self.filled(found);
                 for &a in &rule.args { let a = self.t.term(&Src { x: a, ..env.clone() })?; x = self.t.apply(x, &[a])?; }
                 (x, vec![])
             }
-            View::Cases(c) => {
+            View::Run(_, Run::Cases(c)) => {
                 let mut args = c.arms.clone();
                 let on = self.view_term(&c.on)?;
                 args.push(self.t.src(on));
                 args.extend(c.extra.iter().cloned());
                 (c.head, args)
             }
-            View::Loop { s, r, l, start } => (self.t.call("Loop::run", &[*s, *r])?, vec![l.clone(), start.clone()]),
-            View::Call { f, args, .. } => (*f, args.clone()),
+            View::Run(_, Run::Loop { s, r, l, start }) => (self.t.call("Loop::run", &[*s, *r])?, vec![l.clone(), start.clone()]),
+            View::Run(_, Run::Call { f, args, .. }) => (*f, args.clone()),
         };
         for a in args { let a = self.t.term(&a)?; x = self.t.apply(x, &[a])?; }
         Ok(x)
@@ -174,7 +175,7 @@ impl Reader<'_, '_, '_> {
                             for i in 0..level { let x = self.t.term(&e.args[e.args.len() - 1 - i])?; same &= x == self.t.var(self.t.level() - 1 - i)?; }
                             if same {
                                 let context = Self::take(&mut e, level);
-                                if let Some(view) = self.again(&mut e) { return Ok(view) }
+                                if let Some(view) = self.again(&mut e)? { return Ok(view) }
                                 e.args.extend(context.into_iter().rev());
                             }
                         }
@@ -186,7 +187,7 @@ impl Reader<'_, '_, '_> {
                     let x = self.t.stands_for(&head, i as usize)?;
                     if e.args.is_empty() && let Some(held) = self.look(x)? { return Ok(View::Held(held)) }
                     let fun = self.t.as_fun(x);
-                    if let Some(own) = &self.recursion && fun == Some(own.callback) && let Some(view) = self.again(&mut e) { return Ok(view) }
+                    if let Some(own) = &self.recursion && fun == Some(own.callback) && let Some(view) = self.again(&mut e)? { return Ok(view) }
                     // A named value: go on with what it is.
                     e.head = match fun {
                         Some(v) => {
@@ -213,8 +214,8 @@ impl Reader<'_, '_, '_> {
                     match self.view(Exp { head: self.t.child(&head, p), args: vec![] }, line)? {
                         View::Make { fields, .. } => e.head = fields[usize::from(!first)].clone(),
                         view => {
-                            let x = if view.stored() {
-                                let ty = self.type_of_view(&view)?;
+                            let x = if let View::Run(_, run) = &view {
+                                let ty = self.type_of_run(run)?;
                                 let held = self.value_of(view, ty, line)?;
                                 self.held(held.term)?
                             } else { self.view_term(&view)? };
@@ -262,13 +263,25 @@ impl Reader<'_, '_, '_> {
     }
 
     /// The function being read, called from its own code.
-    fn again(&mut self, e: &mut Exp) -> Option<View> {
-        let own = self.recursion.as_ref()?;
+    fn again(&mut self, e: &mut Exp) -> Result<Option<View>> {
+        let own = self.recursion.as_ref().unwrap();
         let (f, count) = (own.f, own.count + 1);
-        if e.args.len() != count { return None }
+        if e.args.len() != count { return Ok(None) }
         let mut args = Self::take(e, count);
-        let less = args.pop()?;
-        Some(View::Call { f, by: Callee::Itself(less), args })
+        let less = args.pop().unwrap();
+        // The proof that the arguments are smaller is not part of what is called.
+        let mut x = f;
+        for a in &args { let a = self.t.term(a)?; x = self.t.apply(x, &[a])?; }
+        let key = self.key(x)?;
+        if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
+        Ok(Some(View::Run(key, Run::Call { f, by: Callee::Itself(less), args })))
+    }
+
+    /// What an expression is known by, with its first argument last.
+    fn spelled(&mut self, e: &Exp) -> Result<Key> {
+        let mut x = self.t.term(&e.head)?;
+        for a in e.args.iter().rev() { let a = self.t.term(a)?; x = self.t.apply(x, &[a])?; }
+        self.key(x)
     }
 
     /// The next `count` arguments, first one first.
@@ -296,26 +309,32 @@ impl Reader<'_, '_, '_> {
         }
         if let Some(rules) = self.rules.get(&id).cloned() {
             let args: Vec<_> = e.args.iter().rev().cloned().collect();
+            let key = self.spelled(e)?;
+            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
             for rule in rules {
                 if let Some(found) = self.applies(&rule, &args)? {
                     ensure(args.len() == rule.args.len(), "`read`: a rule for a function that gives a function")?;
                     return Ok(Some(match rule.does {
                         forms::Does::Op { .. } => View::Op(rule, found),
                         forms::Does::Holds { .. } => View::Word(rule, found),
-                        forms::Does::Same { .. } => View::Same(rule, found),
+                        forms::Does::Same { .. } => View::Run(key, Run::Same(rule, found)),
                     }))
                 }
             }
         }
         // A loop that no theorem puts in another form.
         if id == self.t.id("Loop::run") && have == 4 {
+            let key = self.spelled(e)?;
+            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
             let mut args = Self::take(e, 4);
             let (start, l) = (args.pop().unwrap(), args.pop().unwrap());
-            return Ok(Some(View::Loop { s: self.t.term(&args[0])?, r: self.t.term(&args[1])?, l, start }))
+            return Ok(Some(View::Run(key, Run::Loop { s: self.t.term(&args[0])?, r: self.t.term(&args[1])?, l, start })))
         }
         if let Some(&native) = self.natives.get(&id) {
+            let key = self.spelled(e)?;
+            if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
             let args = Self::take(e, have);
-            return Ok(Some(View::Call { f: self.t.put(N::Global(id, ls))?, by: Callee::Native(native), args }))
+            return Ok(Some(View::Run(key, Run::Call { f: self.t.put(N::Global(id, ls))?, by: Callee::Native(native), args })))
         }
         if let Some(&(of_struct, _)) = self.t.el.module.observations.get(&id) && self.t.el.module.families[&of_struct].eta {
             // A field of a struct.
@@ -329,7 +348,7 @@ impl Reader<'_, '_, '_> {
                 match view {
                     View::Make { mut fields, .. } => e.head = fields.swap_remove((id - of_struct - 2) as usize),
                     view => {
-                        let x = if view.stored() {
+                        let x = if let View::Run(..) = view {
                             let inputs = args[..params].iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
                             let ty = self.t.put(N::Global(of_struct, ls))?;
                             let ty = self.t.apply(ty, &inputs)?;
@@ -390,6 +409,8 @@ impl Reader<'_, '_, '_> {
             e.args.reverse();
             return Ok(Some(View::Opaque(self.t.whole(e)?)))
         }
+        let key = self.spelled(e)?;
+        if let Some(held) = self.known.get(&key) { return Ok(Some(View::Held(held.clone()))) }
         let front = Self::take(e, params + 1);
         let arms = Self::take(e, ctors);
         Self::take(e, indices);
@@ -460,7 +481,7 @@ impl Reader<'_, '_, '_> {
                     return self.refuse(x, "this takes a buffer or word apart one piece at a time. Use a loop over its places")
                 }
                 let extra = Self::take(e, e.args.len());
-                Ok(Some(View::Cases(Box::new(Cases { family, head: rec, motive: front[params], arms, on: view, extra }))))
+                Ok(Some(View::Run(key, Run::Cases(Box::new(Cases { family, head: rec, motive: front[params], arms, on: view, extra })))))
             }
         }
     }

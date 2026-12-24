@@ -1,0 +1,124 @@
+// Everything that the source says once is in the code once, however many
+// results come out of it, and in however many places they are used. For buffers
+// this isn't only about speed: a second copy would start from a buffer that the
+// first has changed.
+import std::word;
+import std::data::list::buffer;
+import native::native;
+import native::forms;
+import native::examples::buffers;
+import native::examples::sort;
+
+namespace Native {
+    // Loops, calls, branches and stores in the code.
+    struct Counts {
+        loops: Nat,
+        calls: Nat,
+        branches: Nat,
+        stores: Nat
+    }
+
+    fn Counts::plus(a, b: Counts) → Counts { Counts::mk(a.loops + b.loops, a.calls + b.calls, a.branches + b.branches, a.stores + b.stores) }
+
+    fn stores_in(o: Op) → Nat {
+        match o {
+            store(_) => 1,
+            _ => 0
+        }
+    }
+
+    fn counts_in({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → Counts {
+        match c {
+            jump(_, _, _, _, _) => Counts::mk(0, 0, 0, 0),
+            set(_, _, o, _, _) with (rest) => Counts::plus(Counts::mk(0, 0, 0, stores_in(o)), rest),
+            branch(_, _, _, _, _) with (yes, no) => Counts::plus(Counts::mk(0, 0, 1, 0), Counts::plus(yes, no)),
+            block(_, _, _, _, _) with (first, then) => Counts::plus(first, then),
+            repeat(_, _, _, _, _) with (body) => Counts::plus(Counts::mk(1, 0, 0, 0), body),
+            call(_, _, _, _, _) => Counts::mk(0, 1, 0, 0)
+        }
+    }
+
+    fn counts({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Counts { counts_in(n.code) }
+}
+
+// A loop in a loop.
+fn fill_rows(xs: List<u8>, n: u64, room: n.toNat() <= len(xs), v: u8) → List<u8> {
+    let mut to = Buffer::mk(xs, room);
+    for i in n {
+        for j in n { to[j] := v; }
+    }
+    to.items
+}
+
+fn fill_rows_native → Native(fill_rows) { by read }
+
+// A loop whose whole result is the buffer with its proof.
+fn fill(xs: List<u8>, n: u64, room: n.toNat() <= len(xs), v: u8) → Buffer(u8, n.toNat()) {
+    let mut to = Buffer::mk(xs, room);
+    for i in n { to[i] := v; }
+    to
+}
+
+fn fill_native → Native(fill) { by read }
+
+register native fill_native;
+
+// A call in a loop.
+fn fill_often(xs: List<u8>, n: u64, room: n.toNat() <= len(xs)) → List<u8> {
+    let mut to = Buffer::mk(xs, room);
+    for i in n { to := fill(to.items, n, to.room, 7); }
+    to.items
+}
+
+fn fill_often_native → Native(fill_often) { by read }
+
+// Stores in one arm of an `if`.
+fn raise(xs: List<u8>, n: u64, room: n.toNat() <= len(xs), least: u8) → List<u8> {
+    let mut to = Buffer::mk(xs, room);
+    for i in n {
+        if to[i] < least { to[i] := least; }
+    }
+    to.items
+}
+
+fn raise_native → Native(raise) { by read }
+
+// A call that changes a buffer and says something as well.
+fn put_first(xs: &mut List<u8>, v: u8, low: 0 < len(xs)) → u8 {
+    let old = xs[0];
+    xs[0] := v;
+    old
+}
+
+fn put_first_native → Native(put_first) { by read }
+
+register native put_first_native;
+
+fn trade_first(xs, ys: List<u8>, a: 0 < len(xs), b: 0 < len(ys)) → Pair<List<u8>, List<u8>> {
+    let mut xs = xs;
+    let mut ys = ys;
+    let x = put_first(&mut xs, ys[0], by omega);
+    let y = put_first(&mut ys, x, by omega);
+    (xs, ys)
+}
+
+fn trade_first_native → Native(trade_first) { by read }
+
+// ## Once each
+theorem sum_once: Native::counts(sum_native) = Native::Counts::mk(1, 0, 1, 0) { Refl() }
+
+// The loop's end and the two answers of the search.
+theorem lower_bound_once: Native::counts(lower_bound_native) = Native::Counts::mk(1, 0, 3, 0) { Refl() }
+
+// The inner loop gives back the buffer and an index. It stores twice.
+theorem sort_once: Native::counts(sort_native) = Native::Counts::mk(2, 0, 3, 2) { Refl() }
+
+theorem fill_rows_once: Native::counts(fill_rows_native()) = Native::Counts::mk(2, 0, 2, 1) { Refl() }
+
+theorem fill_once: Native::counts(fill_native()) = Native::Counts::mk(1, 0, 1, 1) { Refl() }
+
+theorem fill_often_once: Native::counts(fill_often_native()) = Native::Counts::mk(1, 1, 1, 0) { Refl() }
+
+theorem raise_once: Native::counts(raise_native()) = Native::Counts::mk(1, 0, 2, 1) { Refl() }
+
+theorem trade_first_once: Native::counts(trade_first_native()) = Native::Counts::mk(0, 2, 0, 0) { Refl() }
