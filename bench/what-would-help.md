@@ -1,0 +1,69 @@
+# What would help most
+
+Written on 2026-12-24 for commit a1a8ee2d9, with an Intel Xeon (family 6, model 207). The [last run](results/README.md) may be newer.
+
+**Today the 14 programs that compile take about 4 times as long as with `gcc -O2`, in the middle.** With each loop read once, which is done on the reader's branch, that is 2.4 times, and
+`prefix_sums`, `sha256_block` and `add_big` run too. With the changes 4 to 7, 9 and 10 made by hand it is 1.1 to 1.2 times for these 17. So nothing in the design stands in the way of code as good as gcc's without vectors.
+
+The order is by how much all 23 programs gain together. "1.3 times" means 1.3 times as fast. A range is for the three sizes.
+
+| | Change | For | What it brings |
+| --- | --- | --- | --- |
+| 1 | **Read a loop once, not once for each value.** Done on `claude/fervent-gauss-9xhxga` | reader | `lower_bound` 2.3 to 3.4 times, `utf8_valid` 3.6 to 4.1, `find_byte` 2.3 to 3.2, `parse_decimal` 2.2 to 3.0, `sum` 2.5, `fnv1a` 2.0, `count_bits` 1.9 to 2.2, `dot` 1.9, `matmul` 1.6, `hash_probe` 1.1 to 1.2. And `prefix_sums`, `sha256_block`, `add_big`, and the first forms of `bubble_pass` and `matmul` compile |
+| 2 | **Read a store that comes right after a loop**, and tests like `i + 2 < len(xs)` | reader | `insertion_sort`, `sieve`, `merge` and `levenshtein` get through. [Stores](../issues/native-reader-store-after-loop.md), [tests](../issues/native-reader-sums-in-tests.md) |
+| 3 | **Vectors** | optimizer, processor's view | `reverse` 2.3 to 6.5 times, `matmul` 6.5, `count_bits` 1.8 to 4.4, `sum` 2.6, `dot` 1.5 to 2.3, all on top of the changes below. The most work of all |
+| 4 | **A loop that copies is `rep movsb`** | optimizer or library | `copy_bytes` 55 times with 16 KB, 18 with 512 KB, 7 with 16 MB |
+| 5 | **Step a place or a pointer, and don't compute it from the counter** | optimizer | `bubble_pass` 2.4 to 3.8 times, `matmul` 2.0 |
+| 6 | **One instruction instead of several**: a shift for `/ 2`, `ror`, and `popcnt` for [newer processors](../issues/native-processor-levels.md) | optimizer, machine code | `count_bits` 2.9 to 3.6 times, `lower_bound` 1.3 to 1.5, `sha256_block` 1.2 |
+| 7 | **Test first, compute later**: `a && b` as two jumps, and a value only in the arm that uses it | optimizer | `utf8_valid` 1.4 to 2.3 times, `parse_decimal` 1.7 to 2.0, `find_byte` 1.2 to 1.9. No gain in `lower_bound` and `hash_probe` |
+| 8 | **Tables of constants** | machine code, object files | `crc32` and `base64` compile as written, and SHA-256 needn't borrow its constants. [Issue](../issues/native-tables-and-bit-counts.md) |
+| 9 | **Step the index last, in its own register**, and don't clear what is clear | optimizer, machine code | `dot` 1.7 to 1.9 times, `prefix_sums` 1.4, `sum` 1.2 to 1.3, `copy_bytes` 1.2 |
+| 10 | **Choose between two words without a jump**, if nobody can predict it | optimizer | `add_big` 3.9 to 4.3 times. Probably also `levenshtein` and `merge`, which we can't measure yet |
+
+Close behind: [saving registers before a loop, not in it](../issues/native-registers-saved-in-loops.md), for machine code. SHA-256 gains 1.1 to 1.2 times and `matmul` 1.1.
+
+**The cheapest are 6 and 9.** A shift for `/ 2` is one rule. Vectors and `rep movsb` need instructions that [our view of the processor](../issues/x86-view-more-instructions.md) doesn't have yet.
+
+## One example: `lower_bound`
+
+A search in 4,096 sorted words. The number is cycles for one search.
+
+| | cycles | instructions |
+| --- | --: | --: |
+| today: three copies of the loop | 1,190 | 980 |
+| one loop (1) | 350 | 292 |
+| and a shift for `/ 2` (6) | 232 | 212 |
+| and two jumps for `lo < hi && hi <= n` (7) | 205 | 155 |
+| `gcc -O2` | 200 | 101 |
+
+This is the part that a shift replaces. It takes 12 cycles in each of the ten rounds. Six of the moves are there because `div` works only with `rax` and `rdx`:
+
+```
+mov r9,0x2
+mov r10,rax
+mov r11,rdx
+mov rax,r8
+mov rdx,0x0          shr r8,0x1
+div r9
+mov r8,rax
+mov rax,r10
+mov rdx,r11
+```
+
+## What surprised us
+
+- **An index in the address can cost four cycles.** One pass of bubble sort stores a word and loads it again in the next round. With `[p + 4]` and `[p]` this processor hands the word over at
+  once. With `[start + i * 4 + 4]` it waits: 4.9 cycles for a word and not 1.4, with the same number of instructions. Rust writes it with an index too, and is as slow as we are.
+- **Fewer instructions aren't always faster.** Three jumps in place of three 0s and 1s save a third of the instructions of `hash_probe`, and it gets no faster, since nobody can predict them.
+- **Where each byte waits for the one before, plain code is good enough.** `crc32` is as fast as gcc's today, and `fnv1a` will be with change 1. All the rest fits in between.
+- **Checking can be slower than anything here.** A merge with three loops took 31 s to check, and 1.4 s with the last two in [a function of their own](../issues/omega-cost-after-earlier-loops.md).
+
+## How the numbers were made
+
+Change 1 is the code of the reader's branch. Changes 4 to 7, 9 and 10 were made by hand in that code, one at a time, in [what-if](what-if). Change 3 is the distance from our
+best code by hand to `gcc -O3 -march=native`. All gave the right answers. They were measured together, in a run of their own, so the cycles here can differ by some percent from the
+[last full run](results/README.md). This compares them again:
+
+```bash
+scripts/race --with one-loop=bench/what-if/reader --with shift=bench/what-if/shift --with all=bench/what-if/all lower_bound
+```

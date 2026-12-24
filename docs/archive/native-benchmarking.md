@@ -1,5 +1,8 @@
 # Benchmarking the code the compiler emits
 
+> **Archived on 2026-12-24.** This is about the compiler before K1. `scripts/bench-native`, `crates/linked` and `perf/bench/kernels`
+> are gone. [bench](../../bench/README.md) and `scripts/race` replace them, and what still holds of the advice below is there.
+
 The other harnesses measure the compiler (`docs/infrastructure/benchmarking.md`,
 `docs/infrastructure/frontend-benchmarking.md`, `docs/infrastructure/cloud-benchmarks.md`). This one
 measures what it *produces*: how fast linked Heather runs, against Rust
@@ -16,8 +19,8 @@ against Rust baselines ([Data structures](#data-structures)). Owning issue:
 
 For the [Levenshtein and CRC32 comparison](#levenshtein-and-crc32)
 against C and system zlib, run `scripts/bench-native --kernels`.
-For cross-library workloads, run [`scripts/bench-regex`](regex-benchmarks.md)
-against RE2 and optionally rebar, or [`scripts/bench-pack`](git-packs.md)
+For cross-library workloads, run [`scripts/bench-regex`](../native/regex-benchmarks.md)
+against RE2 and optionally rebar, or [`scripts/bench-pack`](../native/git-packs.md)
 for CRC table reuse and reference inflation on local Git packs.
 The linked benchmark modes run separately.
 
@@ -114,7 +117,7 @@ with setup included. All times are medians in ns/call.
 | CRC32 0 B | 1741.6 | 1754.9 | 1661.4 |
 | CRC32 64 B | 1839.9 | 1747.6 | 1570.9 |
 
-[Verified bulk fill](optimizer-design.md#124-lowering-a-counted-fill)
+[Verified bulk fill](../native/optimizer-design.md#124-lowering-a-counted-fill)
 saves about 90 ns on an empty pair, which isolates setup. The certified
 `distance` body shrank from 627 to 603 bytes and `crc32` from 810 to 785.
 Comparing all 13 Heather symbols in the two binaries found changes only
@@ -141,7 +144,7 @@ Two follow-ups from this run are worth tracking.
 
 ### Fusing the mask table guards
 
-The [registered pass](optimizer-design.md#126-registered-loop-passes)
+The [registered pass](../native/optimizer-design.md#126-registered-loop-passes)
 changes the code that builds a pattern's masks. On an in-range byte the
 compiled loop loses one comparison, its conditional jump, a jump to the
 old join and a repeated left shift. The certified body shrank from 96 to
@@ -255,7 +258,7 @@ add    rdx, 1
 mov    rdi, QWORD PTR [r10+rax*8]
 ```
 
-[Specialization](optimizer-design.md#from-a-local-certificate-to-a-specialized-call)
+[Specialization](../native/optimizer-design.md#from-a-local-certificate-to-a-specialized-call)
 can justify eliminating the guard. The new indexed load works even
 with the generic guard in place. It requires the original base and
 index to be available at the load, a checked scale of eight and a
@@ -431,7 +434,7 @@ the plan, excluding optimizer search, lowering and assembly.
 #### Recovering the fast loop automatically
 
 At `7a72bc80c`, `scan` once again uses the direct equations. The
-[standard word pass](optimizer-design.md#choosing-a-mask-or-its-complement)
+[standard word pass](../native/optimizer-design.md#choosing-a-mask-or-its-complement)
 recovers the complemented mask. The two rules still fire independently.
 The source proof of `scan_step` reduces to `refl`. In the first automatic
 schedule the code recovered the positive mask immediately after the
@@ -447,7 +450,7 @@ the original equations need fewer temporary ids. In the current report
 `no-opt` uses the direct equations. The independent distance comparison
 also includes earlier optimizer changes to table setup.
 
-**Cost of checking the optimization.** A [shared proof](owned-native-cli.md)
+**Cost of checking the optimization.** A [shared proof](../native/owned-native-cli.md)
 checks the proposed merged input separately at the executable and
 specification schemas. The kernel then checks the word patches and
 the remaining plan once. Totals below count evaluator steps for the
@@ -465,7 +468,7 @@ Relative to hand-written polarity the scan costs 1.8% more and
 distance costs 0.5% less. The generated scan certificate grew from
 224,889 to 237,857 bytes with the extra input literal.
 
-At `ccc378a14`, [matching across independent instructions](optimizer-design.md#matching-across-independent-instructions)
+At `ccc378a14`, [matching across independent instructions](../native/optimizer-design.md#matching-across-independent-instructions)
 preserved the generated assembly of both routines. For the same direct
 equations, the shared proofs took 378,319 steps for scan and 715,515
 for distance, increases of 2.3% and 1.2% over the adjacent matcher.
@@ -490,7 +493,7 @@ The counts include the small identity test.
 #### Multiple windows and register pressure
 
 At `d6965135c`, the [two native examples](../../examples/owned-native/word_scheduling.hthr)
-exercise the [standard scheduler](optimizer-design.md#multiple-windows-in-a-leaf).
+exercise the [standard scheduler](../native/optimizer-design.md#multiple-windows-in-a-leaf).
 `step_twice` repeats the Myers update with the same equality mask. Both
 `xor_or_mask` and `masked_add_carries` fire twice in a single replay
 proof. Its certified body is 123 bytes, compared with 129 bytes with
@@ -793,7 +796,7 @@ remains in both versions.
 
 #### Loop rotation
 
-At `67ae005ae` [loop rotation](optimizer-design.md#loop-rotation)
+At `67ae005ae` [loop rotation](../native/optimizer-design.md#loop-rotation)
 moves the unconditional jump out of the steady state. This is the
 fast loop of `masks` in the certified object, with labels substituted
 for addresses.
