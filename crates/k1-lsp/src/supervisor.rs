@@ -5,6 +5,7 @@
 //! mirrors open documents, and restarts the worker if a declaration hits the
 //! memory or time limit, blacklisting that declaration hash until edited.
 use crate::protocol::{range, read_message, write_message};
+use crate::worker::ScratchDir;
 use heather_syntax_v2::Span;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,6 +20,8 @@ pub struct SupervisorConfig {
     pub executable: PathBuf,
     pub memory_gib: u64,
     pub timeout_ms: u64,
+    /// Where checked modules are kept for files in no project.
+    pub cache: Option<PathBuf>,
 }
 
 enum Event {
@@ -46,6 +49,7 @@ struct ChildWorker {
 impl ChildWorker {
     fn spawn(config: &SupervisorConfig, epoch: u64, tx: mpsc::Sender<Event>) -> io::Result<Self> {
         let mut cmd = worker_command(config);
+        if let Some(dir) = &config.cache { cmd.arg("--cache").arg(dir); }
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
         let mut child = cmd.spawn()?;
         let stdin = BufWriter::new(child.stdin.take().expect("piped stdin"));
@@ -71,6 +75,14 @@ impl ChildWorker {
 
     fn send(&mut self, msg: &Value) -> io::Result<()> {
         write_message(&mut self.stdin, msg)
+    }
+
+    /// It ends by itself, unless something is wrong with it.
+    fn exit(mut self) {
+        let _ = self.send(&json!({ "jsonrpc": "2.0", "method": "exit" }));
+        let asked = Instant::now();
+        while asked.elapsed() < Duration::from_secs(1) && matches!(self.child.try_wait(), Ok(None)) { thread::sleep(Duration::from_millis(2)); }
+        self.kill();
     }
 
     fn kill(mut self) {
@@ -110,7 +122,13 @@ fn worker_command(config: &SupervisorConfig) -> Command {
     }
 }
 
-pub fn run(config: SupervisorConfig) -> Result<(), String> {
+pub fn run(mut config: SupervisorConfig) -> Result<(), String> {
+    // It outlives the workers, so that a new one doesn't check all imports again.
+    let _scratch = if config.cache.is_some() { None } else {
+        let dir = ScratchDir::new().map_err(|e| format!("cannot create LSP cache: {e}"))?;
+        config.cache = Some(dir.0.clone());
+        Some(dir)
+    };
     let (tx, rx) = mpsc::channel::<Event>();
     let client_tx = tx.clone();
     thread::spawn(move || {
@@ -194,8 +212,7 @@ pub fn run(config: SupervisorConfig) -> Result<(), String> {
 
         match event {
             Event::ClientEof => {
-                let _ = worker.send(&json!({ "jsonrpc": "2.0", "method": "exit" }));
-                worker.kill();
+                worker.exit();
                 break;
             }
             Event::ClientErr(e) => {
@@ -215,8 +232,7 @@ pub fn run(config: SupervisorConfig) -> Result<(), String> {
                         shutting_down = true;
                     }
                     Some("exit") => {
-                        let _ = worker.send(&msg);
-                        worker.kill();
+                        worker.exit();
                         break;
                     }
                     Some("textDocument/didOpen") => {

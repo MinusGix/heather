@@ -63,6 +63,7 @@ pub fn run(args: &Args) -> Result<(), String> {
         return worker::run(
             &resolver,
             WorkerConfig {
+                cache: args.get("--cache").map(PathBuf::from),
                 supervised: args.has("--supervised"),
                 timeout_ms,
             },
@@ -70,5 +71,6 @@ pub fn run(args: &Args) -> Result<(), String> {
     }
     let executable = env::current_exe().map_err(|e| format!("cannot locate heather binary: {e}"))?;
     let memory_gib = parse_u64_opt(args, "--memory-gib", "HEATHER_LSP_MEMORY_GIB", 8)?;
-    supervisor::run(SupervisorConfig { executable, memory_gib, timeout_ms })
+    let cache = args.get("--cache").map(PathBuf::from);
+    supervisor::run(SupervisorConfig { executable, memory_gib, timeout_ms, cache })
 }

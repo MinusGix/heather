@@ -1,35 +1,45 @@
-//! LSP worker: reads JSON-RPC messages on a background thread, coalesces bursts
-//! of edits, cancels out-of-date checks immediately when a newer edit arrives,
-//! and checks open buffers incrementally via `EditorSession`.
+//! The part of the server that checks files. The main thread only keeps the
+//! books: it reads what the editor and the other threads send, and never waits
+//! for a check. One thread checks a file, another answers a question.
+//!
+//! When a newer text makes a check pointless, it is asked to stop. Elaboration
+//! does so at once, but one call to the kernel or to the solver runs to its end,
+//! which can take seconds. Then nobody waits for it: the next check begins, and
+//! what the old one still finds is dropped. So the kernel needs no way to be
+//! interrupted, and an unfinished check is never taken for an answer.
 use crate::Resolver;
 use crate::actions::{code_actions, format_document};
 use crate::complete::complete;
 use crate::hover::{goal_response, hover_response};
 use crate::nav::{DeclEntry, collect_decls, definition, document_symbols, extract_workspace_roots, references, workspace_symbols};
 use crate::protocol::{byte_at, hex_decode_32, hex_encode, path_from_uri, range, read_message, write_message};
+use heather_k1::nesting;
 use heather_k1_modules::Hash;
-use heather_k1_modules::editor::{CheckControl, Diagnostic, EditorSession, Severity};
+use heather_k1_modules::editor::{CheckControl, CheckResult, Diagnostic, EditorSession, Severity, Stop};
 use heather_syntax_v2::{Span, parse_file};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{self, BufReader, BufWriter};
+use std::io::{self, BufReader, BufWriter, Write};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread::{self, Scope};
+use std::time::{Duration, Instant};
 
 pub struct WorkerConfig {
     pub supervised: bool,
     pub timeout_ms: u64,
+    /// Where checked modules are kept for files in no project.
+    pub cache: Option<PathBuf>,
 }
 
-struct ScratchDir(PathBuf);
+/// A folder that is there as long as this value.
+pub struct ScratchDir(pub PathBuf);
 
 impl ScratchDir {
-    fn new() -> io::Result<Self> {
+    pub fn new() -> io::Result<Self> {
         let base = std::env::temp_dir();
         let pid = std::process::id();
         for attempt in 0..1000u32 {
@@ -50,597 +60,482 @@ impl Drop for ScratchDir {
     }
 }
 
-pub fn run(resolver: &dyn Resolver, config: WorkerConfig) -> Result<(), String> {
-    let scratch = ScratchDir::new().map_err(|e| format!("cannot create LSP cache: {e}"))?;
-    let superseded = Arc::new(AtomicBool::new(false));
-    let reader_flag = superseded.clone();
-    let (tx, rx) = mpsc::channel::<io::Result<Option<Value>>>();
-    let reader_handle = thread::spawn(move || {
-        let stdin = io::stdin();
-        let mut reader = BufReader::new(stdin.lock());
-        loop {
-            match read_message(&mut reader) {
-                Ok(Some(msg)) => {
-                    if matches!(
-                        msg.get("method").and_then(Value::as_str),
-                        Some("textDocument/didChange" | "textDocument/didClose" | "shutdown" | "exit")
-                    ) {
-                        reader_flag.store(true, Relaxed);
-                    }
-                    if tx.send(Ok(Some(msg))).is_err() {
-                        break;
-                    }
-                }
-                Ok(None) => {
-                    reader_flag.store(true, Relaxed);
-                    let _ = tx.send(Ok(None));
-                    break;
-                }
-                Err(e) => {
-                    reader_flag.store(true, Relaxed);
-                    let _ = tx.send(Err(e));
-                    break;
-                }
-            }
-        }
-    });
+/// How long a check has to stop by itself.
+const PATIENCE: Duration = Duration::from_millis(50);
+/// How many abandoned threads may still run.
+const ABANDONED: usize = 2;
 
-    let stdout = io::stdout();
-    let mut server = Worker {
-        output: BufWriter::new(stdout.lock()),
-        resolver,
-        scratch_cache: scratch.0.clone(),
-        supervised: config.supervised,
-        decl_timeout: (config.timeout_ms > 0).then(|| Duration::from_millis(config.timeout_ms)),
-        superseded,
-        documents: BTreeMap::new(),
-        paths: BTreeMap::new(),
-        sessions: BTreeMap::new(),
-        direct_imports: BTreeMap::new(),
-        last_good_decls: BTreeMap::new(),
-        unused_imports: BTreeMap::new(),
-        skip: BTreeMap::new(),
-        workspace_roots: Vec::new(),
-        dirty: Vec::new(),
-        shutdown: false,
-        exited: false,
-    };
+const CONTENT_MODIFIED: i64 = -32801;
+const REQUEST_CANCELLED: i64 = -32800;
 
-    loop {
-        let first = match rx.recv() {
-            Ok(Ok(Some(msg))) => msg,
-            Ok(Ok(None)) | Err(_) => break,
-            Ok(Err(e)) => return Err(format!("read error: {e}")),
-        };
-        // Clear superseded BEFORE draining the batch so any edit arriving after
-        // the drain sets it back to true and cancels the check we are about to run.
-        server.superseded.store(false, Relaxed);
-        let mut batch = vec![first];
-        while let Ok(item) = rx.try_recv() {
-            match item {
-                Ok(Some(msg)) => batch.push(msg),
-                Ok(None) => {
-                    server.exited = true;
-                    break;
-                }
-                Err(e) => return Err(format!("read error: {e}")),
-            }
-        }
-
-        for msg in batch {
-            server.handle(msg).map_err(|e| format!("write error: {e}"))?;
-            if server.exited {
-                break;
-            }
-        }
-        if server.exited {
-            break;
-        }
-        server.flush_dirty().map_err(|e| format!("write error: {e}"))?;
-    }
-
-    drop(reader_handle);
-    Ok(())
+enum Event {
+    Message(Value),
+    /// The editor is gone, or sent something that isn't a message.
+    End(Option<io::Error>),
+    /// A check comes to a declaration.
+    Checking(u64, Value),
+    Checked(u64, EditorSession, CheckResult),
+    Answered(u64, EditorSession, Value),
+    Crashed,
 }
 
-struct Worker<'a, W: io::Write> {
+struct Document {
+    path: PathBuf,
+    text: Arc<str>,
+    /// Which text this is, of all that the server ever had.
+    version: u64,
+    /// What the editor calls it.
+    named: Value,
+    session: EditorSession,
+    /// The job that `session` comes from.
+    from: u64,
+    dirty: bool,
+    upstream: BTreeSet<PathBuf>,
+    unused_imports: Vec<(String, Span)>,
+    /// The declarations of the last text without syntax errors.
+    last_good: Vec<DeclEntry>,
+}
+
+/// Work on a thread of its own.
+struct Job {
+    number: u64,
+    uri: String,
+    version: u64,
+    /// The request that it answers, if it isn't a check.
+    request: Option<Value>,
+    stop: Arc<AtomicBool>,
+    stopped: Option<Instant>,
+    progress: Arc<Mutex<Option<EditorSession>>>,
+    /// It is past the imports.
+    at_declarations: bool,
+}
+
+impl Job {
+    fn stop(&mut self) {
+        self.stop.store(true, Relaxed);
+        self.stopped.get_or_insert_with(Instant::now);
+    }
+}
+
+pub fn run(resolver: &dyn Resolver, config: WorkerConfig) -> Result<(), String> {
+    let mut scratch = None;
+    let cache = match config.cache {
+        Some(dir) => dir,
+        None => scratch.insert(ScratchDir::new().map_err(|e| format!("cannot create LSP cache: {e}"))?).0.clone(),
+    };
+    let (events, inbox) = mpsc::channel();
+    let from_editor = events.clone();
+    thread::spawn(move || {
+        let mut reader = BufReader::new(io::stdin().lock());
+        loop {
+            let event = match read_message(&mut reader) {
+                Ok(Some(message)) => Event::Message(message),
+                Ok(None) => Event::End(None),
+                Err(e) => Event::End(Some(e)),
+            };
+            let last = matches!(event, Event::End(_));
+            if from_editor.send(event).is_err() || last { break }
+        }
+    });
+    thread::scope(|scope| -> Result<(), String> {
+        let mut server = Worker {
+            output: BufWriter::new(io::stdout().lock()),
+            resolver,
+            cache,
+            supervised: config.supervised,
+            decl_timeout: (config.timeout_ms > 0).then(|| Duration::from_millis(config.timeout_ms)),
+            scope,
+            events,
+            documents: BTreeMap::new(),
+            queue: Vec::new(),
+            requests: Vec::new(),
+            skip: BTreeMap::new(),
+            workspace_roots: Vec::new(),
+            can_watch: false,
+            check: None,
+            answer: None,
+            abandoned: Vec::new(),
+            jobs: 0,
+            texts: 0,
+            exited: false,
+        };
+        let result = server.serve(&inbox);
+        // Nobody waits for the threads that still run.
+        drop(scratch);
+        if let Err(e) = &result { eprintln!("heather lsp: {e}"); }
+        let _ = server.output.flush();
+        std::process::exit(i32::from(result.is_err()))
+    })
+}
+
+struct Worker<'scope, 'env, W: Write> {
     output: BufWriter<W>,
-    resolver: &'a dyn Resolver,
-    scratch_cache: PathBuf,
+    resolver: &'env dyn Resolver,
+    cache: PathBuf,
     supervised: bool,
     decl_timeout: Option<Duration>,
-    superseded: Arc<AtomicBool>,
-    documents: BTreeMap<String, String>,
-    paths: BTreeMap<String, PathBuf>,
-    sessions: BTreeMap<String, EditorSession>,
-    direct_imports: BTreeMap<String, Vec<PathBuf>>,
-    last_good_decls: BTreeMap<String, Vec<DeclEntry>>,
-    unused_imports: BTreeMap<String, Vec<(String, Span)>>,
+    scope: &'scope Scope<'scope, 'env>,
+    events: mpsc::Sender<Event>,
+    documents: BTreeMap<String, Document>,
+    /// Files to check. The last one comes first.
+    queue: Vec<String>,
+    /// Requests that nobody works on yet.
+    requests: Vec<Value>,
     skip: BTreeMap<String, BTreeSet<Hash>>,
     workspace_roots: Vec<PathBuf>,
-    dirty: Vec<String>,
-    shutdown: bool,
+    /// The editor can tell when a file on the disk changes.
+    can_watch: bool,
+    check: Option<Job>,
+    answer: Option<Job>,
+    abandoned: Vec<Job>,
+    jobs: u64,
+    texts: u64,
     exited: bool,
 }
 
-impl<W: io::Write> Worker<'_, W> {
-    fn send(&mut self, msg: Value) -> io::Result<()> {
-        write_message(&mut self.output, &msg)
-    }
-
-    fn mark_dirty(&mut self, uri: &str) {
-        if !self.dirty.iter().any(|u| u == uri) {
-            self.dirty.push(uri.to_owned());
+impl<'env, W: Write> Worker<'_, 'env, W> {
+    fn serve(&mut self, inbox: &mpsc::Receiver<Event>) -> Result<(), String> {
+        let lost = |e: io::Error| format!("write error: {e}");
+        while !self.exited {
+            let waiting = [&self.check, &self.answer].into_iter().flatten().filter_map(|job| job.stopped).min();
+            let next = match waiting.and_then(|since| PATIENCE.checked_sub(since.elapsed())) {
+                Some(left) => inbox.recv_timeout(left).ok(),
+                None => inbox.recv().ok(),
+            };
+            // Look at everything that has come before beginning anything.
+            for event in next.into_iter().chain(inbox.try_iter()) {
+                match event {
+                    Event::Message(message) => self.handle(message).map_err(lost)?,
+                    Event::End(None) => self.exited = true,
+                    Event::End(Some(e)) => return Err(format!("read error: {e}")),
+                    Event::Checking(number, notice) => if let Some(job) = self.check.as_mut().filter(|job| job.number == number) {
+                        job.at_declarations = true;
+                        if self.supervised { self.send(notice).map_err(lost)?; }
+                    },
+                    Event::Checked(number, session, result) => self.checked(number, session, result).map_err(lost)?,
+                    Event::Answered(number, session, value) => self.answered(number, session, value).map_err(lost)?,
+                    Event::Crashed => return Err("a check crashed".into()),
+                }
+                if self.exited { return Ok(()) }
+            }
+            self.abandon().map_err(lost)?;
+            self.begin().map_err(lost)?;
         }
+        Ok(())
     }
 
-    fn mark_importers_dirty(&mut self, changed_path: &Path) {
-        let affected: Vec<String> = self
-            .direct_imports
-            .iter()
-            .filter(|(_, deps)| deps.iter().any(|p| p == changed_path))
-            .map(|(uri, _)| uri.clone())
-            .collect();
-        for uri in affected {
-            self.mark_dirty(&uri);
+    fn send(&mut self, message: Value) -> io::Result<()> { write_message(&mut self.output, &message) }
+
+    fn reply(&mut self, id: Value, result: Value) -> io::Result<()> {
+        self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+    }
+
+    fn refuse(&mut self, id: Value, code: i64, message: &str) -> io::Result<()> {
+        self.send(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }))
+    }
+
+    /// The supervisor watches the time of the declaration that is checked.
+    fn idle(&mut self) -> io::Result<()> {
+        if !self.supervised { return Ok(()) }
+        self.send(json!({ "jsonrpc": "2.0", "method": "heather/internal/idle", "params": {} }))
+    }
+
+    // ---- What the editor says
+
+    fn handle(&mut self, message: Value) -> io::Result<()> {
+        let method = message.get("method").and_then(Value::as_str).unwrap_or_default();
+        let uri = message.pointer("/params/textDocument/uri").and_then(Value::as_str).unwrap_or_default().to_owned();
+        if let Some(id) = message.get("id").cloned() {
+            return match method {
+                "initialize" => {
+                    if let Some(params) = message.get("params") { self.workspace_roots = extract_workspace_roots(params); }
+                    self.can_watch = message.pointer("/params/capabilities/workspace/didChangeWatchedFiles/dynamicRegistration") == Some(&Value::Bool(true));
+                    self.reply(id, capabilities())
+                }
+                "shutdown" => self.reply(id, Value::Null),
+                "textDocument/hover" | "heather/goal" | "textDocument/definition" | "textDocument/references" | "textDocument/codeAction"
+                | "textDocument/completion" | "textDocument/documentSymbol" | "textDocument/formatting" | "workspace/symbol" => {
+                    self.requests.push(message);
+                    Ok(())
+                }
+                // The answer to something that this server asked.
+                "" => Ok(()),
+                _ => self.refuse(id, -32601, "method not supported"),
+            }
         }
-    }
-
-    fn handle(&mut self, msg: Value) -> io::Result<()> {
-        let method = msg.get("method").and_then(Value::as_str);
-        let id = msg.get("id").cloned();
-        match (method, id) {
-            (Some("initialize"), Some(id)) => {
-                if let Some(params) = msg.get("params") {
-                    self.workspace_roots = extract_workspace_roots(params);
+        match method {
+            "exit" => self.exited = true,
+            "initialized" if self.can_watch => {
+                let options = json!({ "watchers": [{ "globPattern": "**/*.hthr" }] });
+                let id = format!("heather-files-{}", std::process::id());
+                let registration = json!({ "id": id, "method": "workspace/didChangeWatchedFiles", "registerOptions": options });
+                self.send(json!({ "jsonrpc": "2.0", "id": id, "method": "client/registerCapability", "params": { "registrations": [registration] } }))?;
+            }
+            "textDocument/didOpen" => if let Some(text) = message.pointer("/params/textDocument/text").and_then(Value::as_str)
+                && let Some(path) = canonical_or_raw(&uri)
+            {
+                self.documents.insert(uri.clone(), Document {
+                    path, text: text.into(), version: 0, named: message["params"]["textDocument"]["version"].clone(), session: EditorSession::default(), from: 0, dirty: false,
+                    upstream: BTreeSet::new(), unused_imports: vec![], last_good: vec![],
+                });
+                self.changed(&uri)?;
+            },
+            "textDocument/didChange" => if let Some(text) = message.pointer("/params/contentChanges").and_then(Value::as_array)
+                .and_then(|changes| changes.last()?.get("text")?.as_str()) && let Some(doc) = self.documents.get_mut(&uri)
+            {
+                doc.text = text.into();
+                doc.named = message["params"]["textDocument"]["version"].clone();
+                self.changed(&uri)?;
+                // The file that someone types in comes before all others.
+                if let Some(job) = self.check.as_mut().filter(|job| job.uri != uri) { job.stop(); }
+            },
+            // The file on the disk now says what the editor has. Others may
+            // have changed on the disk too.
+            "textDocument/didSave" => self.disk_changed(),
+            "workspace/didChangeWatchedFiles" => self.disk_changed(),
+            "textDocument/didClose" => if let Some(doc) = self.documents.remove(&uri) {
+                self.queue.retain(|u| *u != uri);
+                self.outdated(&uri)?;
+                self.check_importers(&doc.path);
+                self.publish_diagnostics(&uri, "", &[], &[])?;
+            },
+            "$/cancelRequest" => if let Some(id) = message.pointer("/params/id").cloned() {
+                if let Some(at) = self.requests.iter().position(|r| r["id"] == id) {
+                    self.requests.remove(at);
+                    self.refuse(id, REQUEST_CANCELLED, "cancelled")?;
+                } else if let Some(job) = self.answer.as_mut().filter(|job| job.request.as_ref() == Some(&id)) {
+                    job.request = None;
+                    job.stop();
+                    self.refuse(id, REQUEST_CANCELLED, "cancelled")?;
                 }
-                self.send(json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": {
-                        "capabilities": {
-                            "textDocumentSync": {
-                                "openClose": true,
-                                "change": 1,
-                                "save": { "includeText": false }
-                            },
-                            "hoverProvider": true,
-                            "definitionProvider": true,
-                            "referencesProvider": true,
-                            "documentSymbolProvider": true,
-                            "workspaceSymbolProvider": true,
-                            "completionProvider": {
-                                "triggerCharacters": [".", ":"]
-                            },
-                            "documentFormattingProvider": true,
-                            "codeActionProvider": {
-                                "codeActionKinds": ["quickfix"]
-                            },
-                            "experimental": {
-                                "goalProvider": "heather/goal"
-                            }
-                        },
-                        "serverInfo": {
-                            "name": "heather",
-                            "version": env!("CARGO_PKG_VERSION")
-                        }
-                    }
-                }))?;
-            }
-            (Some("shutdown"), Some(id)) => {
-                self.shutdown = true;
-                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": Value::Null }))?;
-            }
-            (Some("exit"), None) => {
-                self.exited = true;
-            }
-            (Some("initialized"), None) => {}
-            (Some("textDocument/didOpen"), None) => {
-                if let Some(td) = msg.pointer("/params/textDocument")
-                    && let (Some(uri), Some(text)) = (
-                        td.get("uri").and_then(Value::as_str),
-                        td.get("text").and_then(Value::as_str),
-                    )
-                {
-                    let uri = uri.to_owned();
-                    if let Some(path) = canonical_or_raw(&uri) {
-                        self.paths.insert(uri.clone(), path.clone());
-                        self.mark_importers_dirty(&path);
-                    }
-                    self.documents.insert(uri.clone(), text.to_owned());
-                    self.sessions.entry(uri.clone()).or_default();
-                    self.mark_dirty(&uri);
-                }
-            }
-            (Some("textDocument/didChange"), None) => {
-                if let Some(uri) = msg.pointer("/params/textDocument/uri").and_then(Value::as_str)
-                    && let Some(changes) = msg.pointer("/params/contentChanges").and_then(Value::as_array)
-                    && let Some(last) = changes.last()
-                    && let Some(text) = last.get("text").and_then(Value::as_str)
-                {
-                    let uri = uri.to_owned();
-                    self.documents.insert(uri.clone(), text.to_owned());
-                    self.mark_dirty(&uri);
-                    if let Some(path) = self.paths.get(&uri).cloned() {
-                        self.mark_importers_dirty(&path);
-                    }
-                }
-            }
-            (Some("textDocument/didSave"), None) => {
-                if let Some(uri) = msg.pointer("/params/textDocument/uri").and_then(Value::as_str) {
-                    if let Some(text) = msg.pointer("/params/text").and_then(Value::as_str) {
-                        self.documents.insert(uri.to_owned(), text.to_owned());
-                    }
-                    self.mark_dirty(uri);
-                    if let Some(path) = self.paths.get(uri).cloned() {
-                        self.mark_importers_dirty(&path);
-                    }
-                }
-            }
-            (Some("textDocument/didClose"), None) => {
-                if let Some(uri) = msg.pointer("/params/textDocument/uri").and_then(Value::as_str) {
-                    self.documents.remove(uri);
-                    self.sessions.remove(uri);
-                    self.direct_imports.remove(uri);
-                    self.last_good_decls.remove(uri);
-                    self.unused_imports.remove(uri);
-                    let closed_path = self.paths.remove(uri);
-                    self.dirty.retain(|u| u != uri);
-                    self.publish_diagnostics(uri, "", &[], &[])?;
-                    if let Some(path) = closed_path {
-                        self.mark_importers_dirty(&path);
-                    }
-                }
-            }
-            (Some("heather/internal/skip"), None) => {
-                if let (Some(uri), Some(hash_hex)) = (
-                    msg.pointer("/params/uri").and_then(Value::as_str),
-                    msg.pointer("/params/hash").and_then(Value::as_str),
-                ) && let Some(hash) = hex_decode_32(hash_hex)
-                {
-                    self.skip.entry(uri.to_owned()).or_default().insert(hash);
-                }
-            }
-            (Some("textDocument/hover"), Some(id)) => {
-                // Ensure the document's latest edits in this batch are checked first.
-                self.flush_dirty()?;
-                let result = self.handle_hover(&msg);
-                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
-            }
-            (Some("heather/goal"), Some(id)) => {
-                self.flush_dirty()?;
-                let result = self.handle_goal(&msg);
-                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
-            }
-            (Some("textDocument/documentSymbol"), Some(id)) => {
-                let result = self.handle_document_symbol(&msg);
-                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
-            }
-            (Some("workspace/symbol"), Some(id)) => {
-                let result = self.handle_workspace_symbol(&msg);
-                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
-            }
-            (Some("textDocument/definition"), Some(id)) => {
-                self.flush_dirty()?;
-                let result = self.handle_definition(&msg);
-                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
-            }
-            (Some("textDocument/references"), Some(id)) => {
-                self.flush_dirty()?;
-                let result = self.handle_references(&msg);
-                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
-            }
-            (Some("textDocument/completion"), Some(id)) => {
-                let result = self.handle_completion(&msg);
-                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
-            }
-            (Some("textDocument/formatting"), Some(id)) => {
-                let result = self.handle_formatting(&msg);
-                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
-            }
-            (Some("textDocument/codeAction"), Some(id)) => {
-                self.flush_dirty()?;
-                let result = self.handle_code_action(&msg);
-                self.send(json!({ "jsonrpc": "2.0", "id": id, "result": result }))?;
-            }
-            (Some(_), Some(id)) => {
-                self.send(json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "error": { "code": -32601, "message": "method not supported" }
-                }))?;
-            }
+            },
+            "heather/internal/skip" => if let Some(uri) = message.pointer("/params/uri").and_then(Value::as_str)
+                && let Some(hash) = message.pointer("/params/hash").and_then(Value::as_str).and_then(hex_decode_32)
+            {
+                self.skip.entry(uri.to_owned()).or_default().insert(hash);
+            },
             _ => {}
         }
         Ok(())
     }
 
-    fn flush_dirty(&mut self) -> io::Result<()> {
-        let dirty = std::mem::take(&mut self.dirty);
-        if dirty.is_empty() {
-            return Ok(());
-        }
-        let overlays: BTreeMap<PathBuf, String> = self
-            .documents
-            .iter()
-            .filter_map(|(uri, text)| Some((self.paths.get(uri)?.clone(), text.clone())))
-            .collect();
-        let control = CheckControl {
-            superseded: self.superseded.clone(),
-            decl_timeout: self.decl_timeout,
-        };
+    /// A file has a new text.
+    fn changed(&mut self, uri: &str) -> io::Result<()> {
+        self.texts += 1;
+        let doc = self.documents.get_mut(uri).unwrap();
+        doc.version = self.texts;
+        let path = doc.path.clone();
+        self.outdated(uri)?;
+        self.check_importers(&path);
+        self.check_again(uri);
+        Ok(())
+    }
 
-        let mut iter = dirty.into_iter();
-        while let Some(uri) = iter.next() {
-            if self.superseded.load(Relaxed) {
-                self.mark_dirty(&uri);
-                for rest in iter {
-                    self.mark_dirty(&rest);
-                }
-                break;
+    /// What is asked about the text of a file has no answer any more.
+    fn outdated(&mut self, uri: &str) -> io::Result<()> {
+        if let Some(job) = self.check.as_mut().filter(|job| job.uri == uri) { job.stop(); }
+        let about = |r: &Value| r.pointer("/params/textDocument/uri").and_then(Value::as_str) == Some(uri);
+        let (old, rest) = std::mem::take(&mut self.requests).into_iter().partition(about);
+        self.requests = rest;
+        let mut ids: Vec<_> = Vec::<Value>::into_iter(old).map(|mut r| r["id"].take()).collect();
+        if let Some(job) = self.answer.as_mut().filter(|job| job.uri == uri) {
+            job.stop();
+            ids.extend(job.request.take());
+        }
+        ids.into_iter().try_for_each(|id| self.refuse(id, CONTENT_MODIFIED, "the text has changed"))
+    }
+
+    fn check_again(&mut self, uri: &str) {
+        if let Some(doc) = self.documents.get_mut(uri) { doc.dirty = true; }
+        self.queue.retain(|u| u != uri);
+        self.queue.push(uri.to_owned());
+    }
+
+    fn check_importers(&mut self, path: &Path) {
+        let users: Vec<_> = self.documents.iter().filter(|(_, doc)| doc.upstream.contains(path)).map(|(uri, _)| uri.clone()).collect();
+        for uri in users {
+            if let Some(job) = self.check.as_mut().filter(|job| job.uri == uri) { job.stop(); }
+            self.check_again(&uri);
+        }
+    }
+
+    /// Checking reads the files behind the imports again, and is quick if they
+    /// are the same.
+    fn disk_changed(&mut self) {
+        for uri in self.documents.keys().cloned().collect::<Vec<_>>() { self.check_again(&uri); }
+    }
+
+    // ---- Jobs
+
+    /// Go on without a job that doesn't stop.
+    fn abandon(&mut self) -> io::Result<()> {
+        let late = |job: &Option<Job>| job.as_ref().is_some_and(|job| job.stopped.is_some_and(|since| since.elapsed() >= PATIENCE));
+        if late(&self.answer) && self.abandoned.len() < ABANDONED { self.abandoned.extend(self.answer.take()); }
+        // Checking the imports again for the same file would only repeat what
+        // the job is doing. It ends there.
+        let repeats = |job: &Job| !job.at_declarations && self.next_check().is_none_or(|uri| *uri == job.uri);
+        if late(&self.check) && self.abandoned.len() < ABANDONED && !self.check.as_ref().is_some_and(repeats) {
+            let job = self.check.take().unwrap();
+            if let Some(session) = job.progress.lock().unwrap().take() && let Some(doc) = self.documents.get_mut(&job.uri) {
+                (doc.session, doc.from) = (session, job.number);
             }
-            let Some(text) = self.documents.get(&uri).cloned() else { continue };
-            let Some(path) = self.paths.get(&uri).cloned() else { continue };
-            let (roots, project_cache) = match self.resolver.resolve(&path) {
-                Ok(r) => r,
-                Err(msg) => {
-                    let diag = Diagnostic {
-                        span: heather_syntax_v2::Span { start: 0, end: 0 },
-                        severity: Severity::Error,
-                        message: msg,
-                    };
-                    self.publish_diagnostics(&uri, &text, &[diag], &[])?;
-                    continue;
-                }
-            };
-            let cache_dir = project_cache.as_deref().unwrap_or(&self.scratch_cache);
-            let skip = self.skip.get(&uri).cloned().unwrap_or_default();
-            let supervised = self.supervised;
-            let uri_ref = uri.as_str();
-            let mut notify_err: Option<io::Error> = None;
-            let session = self.sessions.entry(uri.clone()).or_default();
-            let result = session.check(
-                cache_dir,
-                &path,
-                &text,
-                &roots,
-                &overlays,
-                &skip,
-                &control,
-                &mut |notice| {
-                    if supervised && notify_err.is_none() {
-                        let msg = json!({
-                            "jsonrpc": "2.0",
-                            "method": "heather/internal/checking",
-                            "params": {
-                                "uri": uri_ref,
-                                "hash": hex_encode(&notice.hash),
-                                "name": notice.name,
-                                "start": notice.span.start,
-                                "end": notice.span.end,
-                            }
-                        });
-                        if let Err(e) = write_message(&mut self.output, &msg) {
-                            notify_err = Some(e);
-                        }
-                    }
-                },
-            );
-            if let Some(e) = notify_err {
-                return Err(e);
-            }
-            if supervised {
-                self.send(json!({
-                    "jsonrpc": "2.0",
-                    "method": "heather/internal/idle",
-                    "params": { "uri": uri_ref }
-                }))?;
-            }
-            if result.cancelled {
-                // Out-of-date edit arrived mid-check: re-queue remaining URIs
-                // and let the next batch take over immediately without emitting
-                // stale diagnostics.
-                for rest in iter {
-                    self.mark_dirty(&rest);
-                }
-                break;
-            }
-            if parse_file(&text).errors.is_empty() {
-                self.last_good_decls.insert(uri.clone(), collect_decls(&text));
-            }
-            self.direct_imports.insert(uri.clone(), result.direct_imports);
-            self.unused_imports.insert(uri.clone(), result.unused_imports.clone());
-            self.publish_diagnostics(&uri, &text, &result.diagnostics, &result.unused_imports)?;
+            self.check_again_later(&job.uri);
+            self.abandoned.push(job);
+            self.idle()?;
         }
         Ok(())
     }
 
-    fn handle_hover(&mut self, msg: &Value) -> Value {
-        let Some((uri, pos)) = position_params(msg) else { return Value::Null };
-        let Some(text) = self.documents.get(&uri).cloned() else { return Value::Null };
-        let byte = byte_at(&text, pos.0, pos.1) as u32;
-        let Some(session) = self.sessions.get_mut(&uri) else { return Value::Null };
-        let imports = session.direct_import_targets();
-        let items = session.info_at(&text, byte).to_vec();
-        let upstream = session.upstream_sources();
-        hover_response(&text, &items, upstream, &imports, byte)
-    }
-
-    fn handle_goal(&mut self, msg: &Value) -> Value {
-        let Some((uri, pos)) = position_params(msg) else { return Value::Null };
-        let Some(text) = self.documents.get(&uri).cloned() else { return Value::Null };
-        let byte = byte_at(&text, pos.0, pos.1) as u32;
-        let Some(session) = self.sessions.get_mut(&uri) else { return Value::Null };
-        let items = session.info_at(&text, byte);
-        goal_response(&text, items, byte)
-    }
-
-    fn open_docs_by_path(&self) -> BTreeMap<PathBuf, String> {
-        self.documents
-            .iter()
-            .filter_map(|(uri, text)| Some((self.paths.get(uri)?.clone(), text.clone())))
-            .collect()
-    }
-
-    fn effective_workspace_roots(&self, fallback_file: Option<&Path>) -> Vec<PathBuf> {
-        if !self.workspace_roots.is_empty() {
-            return self.workspace_roots.clone();
+    /// A check that was stopped for another file still has to be done.
+    fn check_again_later(&mut self, uri: &str) {
+        if let Some(doc) = self.documents.get_mut(uri) && !self.queue.iter().any(|u| u == uri) {
+            doc.dirty = true;
+            self.queue.insert(0, uri.to_owned());
         }
-        fallback_file
-            .and_then(Path::parent)
-            .map(|p| vec![p.to_path_buf()])
-            .unwrap_or_default()
     }
 
-    fn handle_document_symbol(&self, msg: &Value) -> Value {
-        let Some(uri) = msg.pointer("/params/textDocument/uri").and_then(Value::as_str) else {
-            return json!([]);
-        };
-        let Some(text) = self.documents.get(uri) else {
-            return json!([]);
-        };
-        Value::Array(document_symbols(text))
+    fn next_check(&self) -> Option<&String> {
+        // One of the abandoned threads may still check the imports.
+        self.queue.iter().rev().find(|uri| !self.abandoned.iter().any(|job| !job.at_declarations && job.request.is_none() && job.uri == **uri))
     }
 
-    fn handle_workspace_symbol(&self, msg: &Value) -> Value {
-        let query = msg.pointer("/params/query").and_then(Value::as_str).unwrap_or("");
-        let open_docs = self.open_docs_by_path();
-        let fallback = open_docs.keys().next().map(PathBuf::as_path);
-        let roots = self.effective_workspace_roots(fallback);
-        Value::Array(workspace_symbols(query, &open_docs, &roots))
-    }
-
-    fn handle_definition(&mut self, msg: &Value) -> Value {
-        let Some((uri, pos)) = position_params(msg) else { return Value::Null };
-        let Some(text) = self.documents.get(&uri).cloned() else { return Value::Null };
-        let Some(path) = self.paths.get(&uri).cloned() else { return Value::Null };
-        let byte = byte_at(&text, pos.0, pos.1) as u32;
-        let Some(session) = self.sessions.get_mut(&uri) else { return Value::Null };
-        let imports = session.direct_import_targets();
-        let items = session.info_at(&text, byte).to_vec();
-        let upstream = session.upstream_sources();
-        definition(&path, &text, byte, &items, upstream, &imports)
-    }
-
-    fn handle_references(&mut self, msg: &Value) -> Value {
-        let Some((uri, pos)) = position_params(msg) else { return json!([]) };
-        let Some(text) = self.documents.get(&uri).cloned() else { return json!([]) };
-        let Some(path) = self.paths.get(&uri).cloned() else { return json!([]) };
-        let include_decl = msg
-            .pointer("/params/context/includeDeclaration")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
-        let byte = byte_at(&text, pos.0, pos.1) as u32;
-        let open_docs = self.open_docs_by_path();
-        let roots = self.effective_workspace_roots(Some(&path));
-        let Some(session) = self.sessions.get_mut(&uri) else { return json!([]) };
-        let imports = session.direct_import_targets();
-        let items = session.info_at(&text, byte).to_vec();
-        let upstream = session.upstream_sources();
-        Value::Array(references(
-            &path,
-            &text,
-            byte,
-            include_decl,
-            &items,
-            upstream,
-            &imports,
-            &open_docs,
-            &roots,
-        ))
-    }
-
-    fn handle_completion(&mut self, msg: &Value) -> Value {
-        let Some((uri, pos)) = position_params(msg) else { return json!([]) };
-        let Some(text) = self.documents.get(&uri).cloned() else { return json!([]) };
-        let Some(path) = self.paths.get(&uri).cloned() else { return json!([]) };
-        let byte = byte_at(&text, pos.0, pos.1) as u32;
-        let open_docs = self.open_docs_by_path();
-        let roots = self.effective_workspace_roots(Some(&path));
-        let lib_dir = self.resolver.library_dir();
-        let last_good = self.last_good_decls.get(&uri).cloned().unwrap_or_default();
-        let (items, upstream) = match self.sessions.get_mut(&uri) {
-            Some(session) => {
-                let items = session.info_at(&text, byte).to_vec();
-                let upstream: Vec<_> = session
-                    .upstream_sources()
-                    .iter()
-                    .map(|s| heather_k1_modules::files::Source {
-                        path: s.path.clone(),
-                        text: s.text.clone(),
-                        name: s.name.clone(),
-                        imports: s.imports.clone(),
-                    })
-                    .collect();
-                (items, upstream)
+    fn begin(&mut self) -> io::Result<()> {
+        while self.check.is_none() && let Some(uri) = self.next_check().cloned() {
+            self.queue.retain(|u| *u != uri);
+            let doc = &self.documents[&uri];
+            match self.resolver.resolve(&doc.path) {
+                Ok((roots, cache)) => self.begin_check(uri, roots, cache),
+                Err(message) => {
+                    let text = doc.text.clone();
+                    self.documents.get_mut(&uri).unwrap().dirty = false;
+                    self.publish_diagnostics(&uri, &text, &[Diagnostic { span: Span { start: 0, end: 0 }, severity: Severity::Error, message }], &[])?;
+                }
             }
-            None => (Vec::new(), Vec::new()),
-        };
-        Value::Array(complete(
-            &path,
-            &text,
-            byte,
-            &items,
-            &last_good,
-            &upstream,
-            &open_docs,
-            &roots,
-            lib_dir.as_deref(),
-        ))
+        }
+        while self.answer.is_none() && let Some(at) = self.requests.iter().position(|r| self.can_answer(r)) {
+            let request = self.requests.remove(at);
+            self.begin_answer(request)?;
+        }
+        Ok(())
     }
 
-    fn handle_formatting(&self, msg: &Value) -> Value {
-        let Some(uri) = msg.pointer("/params/textDocument/uri").and_then(Value::as_str) else {
-            return json!([]);
-        };
-        let Some(text) = self.documents.get(uri) else {
-            return json!([]);
-        };
-        Value::Array(format_document(text))
+    fn job(&mut self, uri: &str, version: u64, request: Option<Value>) -> Job {
+        self.jobs += 1;
+        Job { number: self.jobs, uri: uri.to_owned(), version, request, stop: Arc::default(), stopped: None, progress: Arc::default(), at_declarations: false }
     }
 
-    fn handle_code_action(&self, msg: &Value) -> Value {
-        let Some(uri) = msg.pointer("/params/textDocument/uri").and_then(Value::as_str) else {
-            return json!([]);
-        };
-        let Some(text) = self.documents.get(uri) else {
-            return json!([]);
-        };
-        let Some(unused) = self.unused_imports.get(uri) else {
-            return json!([]);
-        };
-        let start_line = msg.pointer("/params/range/start/line").and_then(Value::as_u64).unwrap_or(0) as u32;
-        let start_char = msg.pointer("/params/range/start/character").and_then(Value::as_u64).unwrap_or(0) as u32;
-        let end_line = msg.pointer("/params/range/end/line").and_then(Value::as_u64).unwrap_or(start_line as u64) as u32;
-        let end_char = msg.pointer("/params/range/end/character").and_then(Value::as_u64).unwrap_or(start_char as u64) as u32;
-        let req_start = byte_at(text, start_line, start_char) as u32;
-        let req_end = byte_at(text, end_line, end_char) as u32;
-        Value::Array(code_actions(uri, text, req_start, req_end, unused))
+    /// Run something on a thread with room for deep terms.
+    fn spawn(&self, work: impl FnOnce(&mpsc::Sender<Event>) -> Event + Send + 'env) {
+        let events = self.events.clone();
+        nesting::spawn(self.scope, move || {
+            // The supervisor finds out which declaration it was, and begins again.
+            let event = catch_unwind(AssertUnwindSafe(|| work(&events))).unwrap_or(Event::Crashed);
+            let _ = events.send(event);
+        });
     }
 
-    fn publish_diagnostics(
-        &mut self,
-        uri: &str,
-        text: &str,
-        diags: &[Diagnostic],
-        unused_imports: &[(String, Span)],
-    ) -> io::Result<()> {
-        let mut items: Vec<Value> = diags
-            .iter()
-            .map(|d| {
-                let severity = match d.severity {
-                    Severity::Error => 1,
-                    Severity::Warning => 2,
-                    Severity::Hint => 4,
-                };
-                json!({
-                    "range": range(text, d.span),
-                    "severity": severity,
-                    "source": "heather",
-                    "message": d.message,
-                })
-            })
-            .collect();
+    fn begin_check(&mut self, uri: String, roots: heather_k1_modules::files::Roots, cache: Option<PathBuf>) {
+        let doc = &self.documents[&uri];
+        let (path, text, version, mut session) = (doc.path.clone(), doc.text.clone(), doc.version, doc.session.clone());
+        let job = self.job(&uri, version, None);
+        let overlays: BTreeMap<_, _> = self.documents.values().map(|doc| (doc.path.clone(), doc.text.to_string())).collect();
+        let cache = cache.unwrap_or_else(|| self.cache.clone());
+        let skip = self.skip.get(&uri).cloned().unwrap_or_default();
+        let control = CheckControl { superseded: job.stop.clone(), decl_timeout: self.decl_timeout, progress: job.progress.clone() };
+        let number = job.number;
+        self.check = Some(job);
+        self.spawn(move |events| {
+            let result = session.check(&cache, &path, &text, &roots, &overlays, &skip, &control, &mut |notice| {
+                let params = json!({ "uri": uri, "hash": hex_encode(&notice.hash), "name": notice.name, "start": notice.span.start, "end": notice.span.end });
+                let _ = events.send(Event::Checking(number, json!({ "jsonrpc": "2.0", "method": "heather/internal/checking", "params": params })));
+            });
+            Event::Checked(number, session, result)
+        });
+    }
+
+    fn checked(&mut self, number: u64, session: EditorSession, result: CheckResult) -> io::Result<()> {
+        let abandoned = self.abandoned.iter().position(|job| job.number == number).map(|at| self.abandoned.remove(at));
+        let current = abandoned.is_none();
+        let Some(job) = abandoned.or_else(|| self.check.take_if(|job| job.number == number)) else { return Ok(()) };
+        if current { self.idle()?; }
+        let Some(doc) = self.documents.get_mut(&job.uri) else { return Ok(()) };
+        // Also an interrupted check has something to go on from.
+        if doc.from <= number { (doc.session, doc.from) = (session, number); }
+        doc.upstream.extend(result.upstream.iter().cloned());
+        if result.cancelled || doc.version != job.version {
+            self.check_again_later(&job.uri);
+            return Ok(())
+        }
+        if self.queue.contains(&job.uri) { return Ok(()) }
+        doc.dirty = false;
+        doc.upstream = result.upstream;
+        doc.unused_imports.clone_from(&result.unused_imports);
+        let text = doc.text.clone();
+        if parse_file(&text).errors.is_empty() { doc.last_good = collect_decls(&text); }
+        self.publish_diagnostics(&job.uri, &text, &result.diagnostics, &result.unused_imports)
+    }
+
+    /// Whether a request can be answered now. Most are about what the check
+    /// of the present text finds.
+    fn can_answer(&self, request: &Value) -> bool {
+        let at_once = matches!(request["method"].as_str(), Some("textDocument/completion" | "textDocument/documentSymbol" | "textDocument/formatting"));
+        let uri = request.pointer("/params/textDocument/uri").and_then(Value::as_str);
+        at_once || uri.and_then(|uri| self.documents.get(uri)).is_none_or(|doc| !doc.dirty)
+    }
+
+    fn begin_answer(&mut self, mut request: Value) -> io::Result<()> {
+        let id = request["id"].take();
+        let method = request["method"].as_str().unwrap_or_default().to_owned();
+        let open: BTreeMap<_, _> = self.documents.values().map(|doc| (doc.path.clone(), doc.text.to_string())).collect();
+        let uri = request.pointer("/params/textDocument/uri").and_then(Value::as_str).unwrap_or_default().to_owned();
+        let doc = self.documents.get(&uri);
+        let near = doc.map(|doc| &doc.path).or(open.keys().next()).and_then(|path| path.parent());
+        let roots = if self.workspace_roots.is_empty() { near.map(Path::to_owned).into_iter().collect() } else { self.workspace_roots.clone() };
+        if method == "workspace/symbol" {
+            let job = self.job(&uri, 0, Some(id));
+            let number = job.number;
+            self.answer = Some(job);
+            self.spawn(move |_| {
+                let query = request.pointer("/params/query").and_then(Value::as_str).unwrap_or_default();
+                Event::Answered(number, EditorSession::default(), Value::Array(workspace_symbols(query, &open, &roots)))
+            });
+            return Ok(())
+        }
+        let Some(doc) = doc else { return self.reply(id, Value::Null) };
+        let question = Question {
+            method, request, uri: uri.clone(), roots, open,
+            path: doc.path.clone(), text: doc.text.clone(), session: doc.session.clone(),
+            unused_imports: doc.unused_imports.clone(), last_good: doc.last_good.clone(), library: self.resolver.library_dir(),
+        };
+        let version = doc.version;
+        let job = self.job(&uri, version, Some(id));
+        let stop = Stop { flag: job.stop.clone(), deadline: self.decl_timeout.map(|d| Instant::now() + d) };
+        let number = job.number;
+        self.answer = Some(job);
+        self.spawn(move |_| {
+            let (value, session) = question.answer(&stop);
+            Event::Answered(number, session, value)
+        });
+        Ok(())
+    }
+
+    fn answered(&mut self, number: u64, session: EditorSession, value: Value) -> io::Result<()> {
+        self.abandoned.retain(|job| job.number != number);
+        let Some(job) = self.answer.take_if(|job| job.number == number) else { return Ok(()) };
+        // It may have elaborated something that the next question is about.
+        if let Some(doc) = self.documents.get_mut(&job.uri) && doc.version == job.version && doc.from < number && !doc.dirty { doc.session = session; }
+        job.request.map_or(Ok(()), |id| self.reply(id, value))
+    }
+
+    fn publish_diagnostics(&mut self, uri: &str, text: &str, diags: &[Diagnostic], unused_imports: &[(String, Span)]) -> io::Result<()> {
+        let mut items: Vec<Value> = diags.iter().map(|d| {
+            let severity = match d.severity {
+                Severity::Error => 1,
+                Severity::Warning => 2,
+                Severity::Hint => 4,
+            };
+            json!({ "range": range(text, d.span), "severity": severity, "source": "heather", "message": d.message })
+        }).collect();
         for (name, span) in unused_imports {
             items.push(json!({
                 "range": range(text, *span),
@@ -651,22 +546,92 @@ impl<W: io::Write> Worker<'_, W> {
                 "message": format!("unused import `{name}`"),
             }));
         }
-        self.send(json!({
-            "jsonrpc": "2.0",
-            "method": "textDocument/publishDiagnostics",
-            "params": {
-                "uri": uri,
-                "diagnostics": items,
-            }
-        }))
+        let mut params = json!({ "uri": uri, "diagnostics": items });
+        if let Some(doc) = self.documents.get(uri).filter(|doc| doc.named.is_i64()) { params["version"] = doc.named.clone(); }
+        self.send(json!({ "jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": params }))
     }
 }
 
-fn position_params(msg: &Value) -> Option<(String, (u32, u32))> {
-    let uri = msg.pointer("/params/textDocument/uri")?.as_str()?.to_owned();
-    let line = msg.pointer("/params/position/line")?.as_u64()? as u32;
-    let character = msg.pointer("/params/position/character")?.as_u64()? as u32;
-    Some((uri, (line, character)))
+fn capabilities() -> Value {
+    json!({
+        "capabilities": {
+            "textDocumentSync": {
+                "openClose": true,
+                "change": 1,
+                "save": { "includeText": false }
+            },
+            "hoverProvider": true,
+            "definitionProvider": true,
+            "referencesProvider": true,
+            "documentSymbolProvider": true,
+            "workspaceSymbolProvider": true,
+            "completionProvider": {
+                "triggerCharacters": [".", ":"]
+            },
+            "documentFormattingProvider": true,
+            "codeActionProvider": {
+                "codeActionKinds": ["quickfix"]
+            },
+            "experimental": {
+                "goalProvider": "heather/goal"
+            }
+        },
+        "serverInfo": {
+            "name": "heather",
+            "version": env!("CARGO_PKG_VERSION")
+        }
+    })
+}
+
+/// A request about one file, with everything that answering it takes.
+struct Question {
+    method: String,
+    request: Value,
+    uri: String,
+    path: PathBuf,
+    text: Arc<str>,
+    session: EditorSession,
+    unused_imports: Vec<(String, Span)>,
+    last_good: Vec<DeclEntry>,
+    open: BTreeMap<PathBuf, String>,
+    roots: Vec<PathBuf>,
+    library: Option<PathBuf>,
+}
+
+impl Question {
+    fn answer(mut self, stop: &Stop) -> (Value, EditorSession) {
+        let text = self.text.clone();
+        let place = |pointer: &str| {
+            let at = self.request.pointer(pointer)?;
+            Some(byte_at(&text, at["line"].as_u64()? as u32, at["character"].as_u64()? as u32) as u32)
+        };
+        let value = match self.method.as_str() {
+            "textDocument/documentSymbol" => Value::Array(document_symbols(&text)),
+            "textDocument/formatting" => Value::Array(format_document(&text)),
+            "textDocument/codeAction" => {
+                let start = place("/params/range/start").unwrap_or(0);
+                let end = place("/params/range/end").unwrap_or(start);
+                Value::Array(code_actions(&self.uri, &text, start, end, &self.unused_imports))
+            }
+            method => {
+                let Some(byte) = place("/params/position") else { return (Value::Null, self.session) };
+                let items = self.session.info_at(&text, byte, stop);
+                let imports = self.session.direct_import_targets();
+                let upstream = self.session.upstream_sources();
+                match method {
+                    "textDocument/hover" => hover_response(&text, &items, upstream, &imports, byte),
+                    "heather/goal" => goal_response(&text, &items, byte),
+                    "textDocument/definition" => definition(&self.path, &text, byte, &items, upstream, &imports),
+                    "textDocument/references" => {
+                        let declared = self.request.pointer("/params/context/includeDeclaration").and_then(Value::as_bool).unwrap_or(true);
+                        Value::Array(references(&self.path, &text, byte, declared, &items, upstream, &imports, &self.open, &self.roots))
+                    }
+                    _ => Value::Array(complete(&self.path, &text, byte, &items, &self.last_good, upstream, &self.open, &self.roots, self.library.as_deref())),
+                }
+            }
+        };
+        (value, self.session)
+    }
 }
 
 fn canonical_or_raw(uri: &str) -> Option<PathBuf> {

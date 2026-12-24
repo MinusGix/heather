@@ -136,11 +136,7 @@ fn dispatch(command: &str, rest: &[&str]) -> Result<(), String> {
             check::run(&args, args.get("--wire-out"))
         }
         "lsp" => {
-            let args = Args::parse(
-                rest,
-                &["--worker", "--supervised"],
-                &["--memory-gib", "--timeout-secs"],
-            ).map_err(usage)?;
+            let args = Args::parse(rest, &["--worker", "--supervised"], &["--memory-gib", "--timeout-secs", "--cache"]).map_err(usage)?;
             lsp::run(&args)
         }
         "gc" => {
