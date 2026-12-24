@@ -63,7 +63,7 @@ impl<'a> From<&'a [Surface]> for Annotations<'a> {
                 Goal(id, _) | Decreasing(id, _) | Induction(id) | CodeBlock(id) |
                 CodeMatch(id) | Injection(id, _) | RestUpdate(id) | HaveParts(id) | WithinUntyped(id, _) |
                 QuestionHole(id) | OpenRange(id, _) | ArgumentMode(id) | AllGoals(id) |
-                View(id) | NamedResult(id, _) | Index(id) | Splice(id, _) | Range(id, _, _) | Over(id, _) | Each(id, _) | NotIn(id) => {
+                View(id) | NamedTuple(id, _) | Index(id) | Splice(id, _) | Range(id, _, _) | Over(id, _) | Each(id, _) | NotIn(id) => {
                     a.extra.insert(id, entry);
                 }
                 Varies(id, n) => { a.varies.insert(id, n); }
@@ -392,6 +392,15 @@ impl<'a> Printer<'a> {
 
     fn pattern(&mut self, id: PatId) {
         use Pattern::*;
+        if let Some(&rest) = self.notes.lists.get(&id) {
+            let (mut items, mut at) = (vec![], id);
+            while Some(at) != rest && let Path(_, Some(parts)) = &self.ast[at].kind && let [x, more] = parts[..] { items.push(x); at = more; }
+            self.text("[");
+            self.list(&items, ", ", |p, &x| p.pattern(x));
+            if let Some(rest) = rest { self.text(", .."); self.pattern(rest); }
+            self.text("]");
+            return;
+        }
         let args = match &self.ast[id].kind {
             Wild => { self.text("_"); return; }
             Nat(s) => { self.text(self.ast[*s]); return; }
@@ -408,22 +417,17 @@ impl<'a> Printer<'a> {
                 return;
             }
             Path(path, args) => { self.path(path); args.as_ref() }
-            Tuple(xs) if let Some(&tail) = self.notes.lists.get(&id) => {
-                self.text("["); self.list(xs, ", ", |p, &x| p.pattern(x));
-                if let Some(x) = tail {
-                    if !xs.is_empty() { self.text(", "); }
-                    self.text(".."); self.pattern(x);
-                }
-                self.text("]");
-                return;
-            }
             Tuple(xs) => Some(xs),
         };
         if let Some(xs) = args {
             let braced = self.notes.braced.contains(&id);
             if braced && matches!(self.ast[id].kind, Path(..)) { self.text(" "); }
             self.text(if braced { "{ " } else { "(" });
-            self.list(xs, ", ", |p, &x| p.pattern(x));
+            let tuple = !braced && matches!(self.ast[id].kind, Tuple(_));
+            self.list(xs, ", ", |p, &x| match p.ast[x].kind {
+                Field(n, inner) if tuple => { p.name(n); p.text(": "); p.pattern(inner); }
+                _ => p.pattern(x),
+            });
             self.text(if braced { " }" } else { ")" });
         }
     }
@@ -633,7 +637,7 @@ impl<'a> Printer<'a> {
                     todo.extend([E(*x), S(" decreasing "), S(self.ast[name.kind])]);
                 }
                 Group(x) => todo.extend([S("("), E(*x), S(")")]),
-                Tuple(_) if let Some(Surface::NamedResult(_, params)) = self.notes.extra.get(&id) => {
+                Tuple(_) if let Some(Surface::NamedTuple(_, params)) = self.notes.extra.get(&id) => {
                     self.params(params, false);
                 }
                 Tuple(xs) | Universes(_, xs) => {
@@ -759,6 +763,11 @@ impl<'a> Printer<'a> {
                     && let [op] = path.as_slice() && self.ast[op.kind] == "Same"
                     && self.ast[a.kind.value].span.end <= op.span.start => {
                     todo.extend([E(a.kind.value), S(" ≈ "), E(b.kind.value)]);
+                }
+                // `x ⋄ y`, where the head is the name of the parameter `op as ⋄`.
+                Call(f, args) if let [a, b] = args.as_slice() && matches!(&self.ast[*f].kind, Path(path) if path.len() == 1)
+                    && self.ast[a.kind.value].span.end <= self.ast[*f].span.start && self.ast[*f].span.end - self.ast[*f].span.start == "⋄".len() as u32 => {
+                    todo.extend([E(a.kind.value), S(" ⋄ "), E(b.kind.value)]);
                 }
                 Call(_, args) if self.notes.calculations.contains(&id) => {
                     self.text("calc ");

@@ -23,7 +23,7 @@ others keeps this up to date, merges tested branches into `master` and pushes it
 | **Matrices** | `lib/std/linear/`, new | number theory, on `claude/matrices` | the same |
 | **Maps and trees** | `lib/std/data/tree`, `map`, `heap`, `graph`, `uf` | issue cleanup, on `claude/blissful-goodall-qb1x8u` | the same. Each type carries the proof that it is well formed |
 | **Memory in the library** | `lib/std/memory/` | memory model | the same |
-| **Library** | the rest of `lib/std` | nobody yet | Waits for the spelling pass. Then it is split by folder |
+| **Library** | the rest of `lib/std`: `text`, `parse`, `core`, `num`, `data/list` | editor session, [folder by folder](../library/program-and-proof-style.md#5-what-a-finished-file-reads-like) | What a script can do comes from `scripts/respell` (notation), so that branches can follow |
 | **Records** | `issues/`, `work/`, `docs/roadmap.md` | issue cleanup | Others touch only the issues of their own work |
 | **Scripts** | `scripts/`, `.github/` | scripts | |
 
@@ -40,18 +40,27 @@ A small change in another area is fine if you say so in the commit. For a large 
 
 ## Order
 
-`master` moves to a commit of `claude/next` when the full suite on it is green. Whoever merges checks all of `lib/` on the merged state first, since two branches often fail only together. `claude/next` on 24 December 17:10 UTC has, among others: ownership with its proof for whole programs but for `swap`, the notation (signs for sets, `∀ i < n`, `h.symm`, `A × B`), format strings, `==` for one's own types, one hierarchy of orders, `[A; n]`, vector registers from source with comparisons, `Loop::keeps`, `solve` and the inverse of a matrix, the report of the optimizer, and `fn main` as a program without C that reads, prints and has a fixed room.
+`master` moves to a commit of `claude/next` when the full suite on it is green. Whoever merges checks all of `lib/` on the merged state first, since two branches often fail only together. In the round of 24 December, 20:00 UTC:
 
-Next in line, each when its session says that it is ready:
+- **For everyone:** `h.symm` and `h.trans(g)` in the library, tuples with names, `apply` and `if _` in proofs, ℤ, ℚ and ℝ as signs, `if a < b` for every type with a `Compare`. The checker no longer depends on which thread proves a theorem.
+- **Compiler:** the class `Memory` with three memories, the step for owned blocks with the first pieces of its proof, a program's proof in one piece for each routine, short loops in one line of 64 bytes, and names from the source in the report.
+- **The race:** seven larger programs, and four addresses for each measurement.
 
-1. The pass for `h.symm` and `h.trans(g)` over the library (`scripts/equations`, style thread). Each session runs it on its own branch before it merges the commit, as with `scripts/native-names`.
-2. `claude/early-return`: `e?`, `return`, `break` and `continue`. Then tuples with names, and `write` that returns a `Result` (files session).
-3. `claude/fast-kernel-types` (questions 100 and 104), when the kernels session has reviewed it.
-4. The heap that asks Linux when it needs more, as what `push` uses by default (memory session). Then the class `Memory` with the fixed room and the arena beside it.
-5. `claude/reader`, after it has merged `claude/next`.
-6. One `Matrix` and one `Vector` on `Array`, written as `[[3, 2], [1, 4]]` (numbers session), with ℤ, ℚ and ℝ as signs (notation).
-7. One binary search for any kind of number, with `Fits` (costs session).
-8. The rest of the spelling pass over `lib/`: `A × B`, `d ∣ a`, no `= true`, `∃` and `∧`. By a script that can run twice, so that each branch runs it too.
+Next in line, each when its session says that it is ready. The first five follow the pass for `h.symm` at the moment ([how](../library/spelling-pass.md)):
+
+1. `write` with a `Result`, then `cat` (files session). The files for the compiler are in.
+2. Arguments of a program, and one law for how a value is kept (object files).
+3. Vector registers with a product of two short words, and `Lanes::both_by` (instructions session).
+4. One `Matrix` and one `Vector` on `Array`, written as `[[3, 2], [1, 4]]` (numbers session).
+5. The regex files and the sketch of `grep` in the new style (editor session, [notes](../../work/library-style.md)). Then the library, folder by folder.
+6. `Decidable(<)`, then the rest of the spelling pass over `lib/` by a script that can run twice (notation).
+7. `rw` along `↔`, and then the trial for `Index(xs)` (issue session).
+8. `claude/reader`, after it has merged `claude/next`.
+9. Question 104 on `claude/fast-kernel-types`, when the kernels session has reviewed it. 100 is in.
+
+**The first larger program is a [grep](../../issues/grep-in-heather.md)** that can stand beside ripgrep. The files session makes the first step after `cat`, and the session for x86 instructions makes the patterns run.
+
+What the others do now: the optimizer turns tests on one word into a tree, machine code makes the last call a jump, the memory session compiles the memory that asks Linux, ownership goes on with the proof for the heap, the graph session lets Heather find what a loop keeps, and the speed session looks for what tests and builds spend their time on.
 
 ## What starts next
 
@@ -70,3 +79,6 @@ A library thread first finishes one file for Minus to read. The others are writt
 when current `master` is merged into it, the full `scripts/test` has run on that commit, and the message of the commit says so with the counts. If something fails, say
 whether master has it too, and how you know. Then run `scripts/try-merge`: it merges your commit into today's `claude/next` in a checkout of its own, checks `lib/`
 and runs the tests that branches break for each other. Say in your message which commit of `claude/next` that was.
+
+**Only the race session commits `bench/results`.** `scripts/race` writes more than thirty pages, and two branches that both have them conflict in each. Whoever wants to
+see what a change brings runs the race and says the numbers in the message of the commit, or in the issue. The pages are written again from `claude/next`.

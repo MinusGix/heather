@@ -78,7 +78,7 @@ struct SeqPut<C, V>(l: CollectionLen<C>, r: SeqRead<C, V>(l)) {
 
 fn collection_list_len<A>() → CollectionLen<List<A>> { CollectionLen::mk(len<A>) }
 
-fn collection_list_read<A>() → SeqRead<List<A>, A>(collection_list_len<A>()) { SeqRead::mk(list_at<A>) }
+fn collection_list_read<A>() → SeqRead<List<A>, A>(collection_list_len<A>()) { SeqRead::mk(λ xs i h => at(xs, i, h)) }
 
 fn collection_list_push<A>() → SeqPush<List<A>, A>(collection_list_len<A>(), collection_list_read<A>()) { SeqPush::mk(|xs: List<A>, v: A| append(xs, [v]), |xs: List<A>, v: A| len_append(xs, [v]), |xs: List<A>, v: A, h: len(xs) < len(append(xs, [v]))| at_of_nth(append(xs, [v]), len(xs), h, v, list_nth_snoc_here(xs, v)), |xs: List<A>, v: A, i: Nat, p: i < len(append(xs, [v])), q: i < len(xs)| at_of_nth_eq(append(xs, [v]), xs, i, i, p, q, nth_append_lt(xs, [v], i, q))) }
 

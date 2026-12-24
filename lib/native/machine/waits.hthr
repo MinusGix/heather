@@ -52,8 +52,8 @@ namespace Native {
     theorem Walk::ends({ own: Rights }, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View }, h: Walk(own, asks, Q, o, v)): On_the_way(Q)(o) {
         match h {
             there(o, v, holds) => ⟨o, (earlier_self(o), ⟨v, holds⟩)⟩,
-            on_its_own(o, v, K, some, _, _) with (later) => later(some.witness, some.proof),
-            calls(o, v, i, _, _, _, _, _, _) with (later) => further_on(Q, o, _, earlier_ask(o, i, Linux::request(v)), later(Spoilt(rcx = v.gpr.rcx, r11 = v.gpr.r11, flags = v.flags)))
+            by_itself(o, v, K, some, _, _) with (later) => later(some.witness, some.proof),
+            asks_for(o, v, i, _, _, _, _, _, _) with (later) => further_on(Q, o, _, earlier_ask(o, i, Linux::request(v)), later(Spoilt(rcx = v.gpr.rcx, r11 = v.gpr.r11, flags = v.flags)))
         }
     }
 
@@ -68,8 +68,8 @@ namespace Native {
     theorem Walk::proceeds({ own: Rights }, { asks: Bool }, { Q: World → Views }, { o: World }, { v: View }, h: Walk(own, asks, Q, o, v)): Standing(o) → Proceeds(own, λ o w => Pair<Standing(o), Q(o)(w)>, On_the_way(Q), o, v) {
         match h {
             there(o, v, holds) => λ stand => Proceeds::ends(o, v, (stand, holds)),
-            on_its_own(o, v, K, _, gets, _) with (later) => λ stand => Proceeds::runs(o, v, K, gets, λ w k => later(w, k, stand)),
-            calls(o, v, i, _, call, _, about, stays, next) with (later) => λ stand => Proceeds::asks(o, v, i, call, about(stand), λ _ => Walk::ends(next(Spoilt(rcx = v.gpr.rcx, r11 = v.gpr.r11, flags = v.flags))), λ _ a rest has free u => {
+            by_itself(o, v, K, _, gets, _) with (later) => λ stand => Proceeds::goes(o, v, K, gets, λ w k => later(w, k, stand)),
+            asks_for(o, v, i, _, call, _, about, stays, next) with (later) => λ stand => Proceeds::calls(o, v, i, call, about(stand), λ _ => Walk::ends(next(Spoilt(rcx = v.gpr.rcx, r11 = v.gpr.r11, flags = v.flags))), λ _ a rest has free u => {
                 let r := Linux::request(v);
                 let same := first_answer(o.thing(i), r, a, rest, has);
                 have still: Standing(World::ask(o, i, r)) := stays(stand, eq_subst_l(λ(a: Linux::Reply) => o.numbers.Free(r, a), same, free));

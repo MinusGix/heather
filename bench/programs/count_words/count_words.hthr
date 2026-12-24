@@ -1,0 +1,31 @@
+// How often is each word there? A table with open addresses holds the words and their counts side by
+// side: the word of place `i` is at `2 * i`, and its count after it. A count of 0 marks a free place.
+import std::word;
+import std::data::bitvec::facts;
+import std::data::list::buffer;
+
+fn mixed(key: u64) → u64 { (key * 0x9e3779b97f4a7c15) >> 32 }
+
+// The place of the key, or the free one where it belongs.
+fn find(k: Nat, table: Buffer(u64, k), mask, key: u64, fits: 2 * mask.toNat() + 1 < k) → u64 {
+    let mut i = mixed(key) & mask;
+    let mut tried = 0;
+    while tried < mask && table[2 * (i & mask) + 1] != 0 && table[2 * (i & mask)] != key {
+        i := i + 1;
+        tried := tried + 1;
+    }
+    i & mask
+}
+
+theorem find_is_there(k: Nat, table: Buffer(u64, k), mask, key: u64, fits: 2 * mask.toNat() + 1 < k): find(k, table, mask, key, fits) <= mask { Word::band_known(64, _, mask).right }
+
+fn count_words(xs, room: List<u64>, n, mask: u64, all: n.toNat() <= len(xs), fits: 2 * mask.toNat() + 1 < len(room)) → List<u64> {
+    let mut table = Buffer::mk(room, le_refl(len(room)));
+    for i in n {
+        let place = find(len(room), table, mask, xs[i], fits);
+        have there: place <= mask := find_is_there(len(room), table, mask, xs[i], fits);
+        table[2 * place] := xs[i];
+        table[2 * place + 1] := table[2 * place + 1] + 1;
+    }
+    table.items
+}

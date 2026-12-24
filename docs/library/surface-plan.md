@@ -51,7 +51,7 @@ theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Der
 | Calls | A function that is called has its `()`: `it.next()`, `xs.partition()`, `xs.len()`. A field has none: `p.fst`. A proof has none either: `h.symm`, `hf.neg` ("Proofs are effectively non-data/non-computed", Minus, 2026-12-24). Nothing checks it yet ([[parentheses-of-a-call]]). With nothing before the dot it is the same: `Vec::new()`. |
 | Before the dot | What a function is mostly about: `xs.map(f)`, `n.range()`, `x.dot(y)`. `gcd(a, b)` and `a.gcd(b)` are both fine. `max(a, b, c)` stays flat if it takes any number of them. What makes a value is named after its type: `Matrix::of(rows)`. |
 | Turning and joining equations | `h.symm` and `h.trans(g)`, one name each. Where `b = a` is expected and both sides are known, a proof of `a = b` is enough: the elaborator writes the `h.symm` (Minus, 2026-12-24, [[equality-orientation-ergonomics]]). |
-| Pairs | `(a, b)` has the type `A × B`. `Pair<A, B>` goes away, in goals too (Minus, 2026-12-24, [[product-type-sign]]). |
+| Pairs | `(a, b)` has the type `A × B`. `Pair<A, B>` goes away, in goals too (Minus, 2026-12-24, [[product-type-sign]]). Where the order says too little, the parts have names: `(left: List<A>, right: List<A>)` ([[tuples-with-names]]). |
 | After a bound | What follows `i < n` knows that `i < n`, after `∀`, `∃`, `∑` and `∏` alike. So `xs[i]` is allowed there (Minus, 2026-12-24, [[bounded-forall]], [[sum-body-knows-its-range]]). |
 | "For all `i` below `m`" | `∀ i < m, …` ([[bounded-forall]]). |
 | A test in a statement | `g.edge(a, b)` where a proposition is expected means that it is true ([[bool-as-proposition]]). |
@@ -82,6 +82,7 @@ started) or **discuss**.
 | `x ^ n`, `∑ i < n, f(i)`, `2` and `\|x\| <= e` for any class, declared as in `fn pow as ^(…)` | done, see [the design](../language/class-notation-design.md). Used all through `std/algebra` and `std/analysis` | [[k1-math-notation]] |
 | `⊕` for exclusive or, and `^` only for powers | done | [[bitvec-xor-complement-symbols]] |
 | `ℕ` as a second way to write `Nat` | done. Goals print `Nat` | [[k1-math-notation]] |
+| `ℤ`, `ℚ` and `ℝ` for `Int`, `Rat` and `CReal` | done, declared with the type: `struct Rat as ℚ { … }`. Goals print `Rat`, as they print `Nat` (question 417). `lib/` uses them with the spelling pass | [[signs-for-the-kinds-of-numbers]] |
 | `x / y` and `x⁻¹` for an ordered field, and `by positivity` | done, see [the design](../language/division-design.md). Used all through `std/algebra` and `std/analysis` | [[k1-math-notation]] |
 | `*` on `ℕ` computes: `3 * 5 = 15 { Refl() }` | done | [[nat-times-sealed-in-refl]] |
 | `∀ i < n, P`, `∃ i <= n, P` and `∀ x ∈ s, P` | done in the language, and in `ring/sums.hthr` | [[bounded-forall]] |
@@ -280,7 +281,6 @@ The newer files have less of this, but not none. What the "files that show the s
 
 | What one wants to write | Instead of | How often | What it takes |
 |---|---|---|---|
-| `[] => …` and `[x, ..rest] => …` | `Nil =>`, `Cons(x, rest) =>` | 1,648 and 1,647 | [[list-patterns]]. `[x, ..rest]` builds a list already |
 | `∀ i < m, ∀ j < n, A[i, j] ≈ B[i, j]` | `∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, …` | about 230, in three spellings | [[bounded-forall]] |
 | `h.symm` and `h.trans(g)`, for `=` and `≈` | `flip(h)`, `chain(h, g)`, `K.symm(h)`, `K.trans(h, g)` | about 4,270 for `=` | [[special-forms-as-declarations]]: a method on an equation |
 | `by omega` in a case that can't happen, whatever the goal is | `false_elim(by omega)`, `match (by omega: Empty) {}` | 29 and 39 | [[omega-closes-any-goal]] |
@@ -304,7 +304,7 @@ Three that were meant to be good, [rsa](../../lib/std/number/rsa.hthr), [clock](
 | Remark | What came of it | State |
 |---|---|---|
 | `match Mod::eq_dec(x, 0)` is weird | `if zero: x = 0 { … } else { … }` | done in `lib/std/number` |
-| `Mod::of_nat(a)` everywhere | `↑a`, see 411 below | open, [[casting-standard]] |
+| `Mod::of_nat(a)` everywhere | `↑a`, see 411 below | done in `lib/std/number` |
 | What does the theorem of RSA mean, is there a function? | `PublicKey`, `SecretKey`, `encrypt`, `decrypt` and `decrypt_encrypt` | done |
 | A theorem whose statement runs a program is nice | `let time := clock.now(); was <= time` in [clock.hthr](../../lib/std/world/clock.hthr#L59). It works today, with a block after the colon | done |
 | What is `Operator::Order`? Is there a proper hierarchy? | The class behind `<` and `<=`, without laws. There was no hierarchy, see 414 below | building, [[one-order-hierarchy]] |
@@ -312,7 +312,7 @@ Three that were meant to be good, [rsa](../../lib/std/number/rsa.hthr), [clock](
 | `have absurd: Empty`, and then a `match` without arms | `False` is a name for it. `false_elim(by omega)` is one step, and later `by omega` alone | `solve.hthr` done, [[omega-closes-any-goal]] |
 | An `if` with one branch closed and one open | All open, or none. 158 places in 101 files | next, [[formatter-keeps-line-breaks]] |
 | `seg_` in front of every name | `SegTree::len` and `t.len()`. `scripts/prefixes` finds 115 such files with 2,301 names | open, [[names-into-namespaces]] |
-| `op` needs a symbol, and shouldn't be passed everywhere | [A trial](seg-tree-after.hthr): `op` is part of the type, and is written `⋄` | open, [[symbol-on-a-parameter]] |
+| `op` needs a symbol, and shouldn't be passed everywhere | [A trial](seg-tree-after.hthr): `op` is part of the type, and is written `⋄` | the symbol is built, [[symbol-on-a-parameter]]. The tree is still to be rewritten |
 | `SegMonoid` should be a monoid | `Monoid<A>(op)` in [algebra.hthr](../../lib/std/algebra/algebra.hthr), with instances for `+`, `*`, `min` and more | in the trial |
 | `seg_two_le`, `seg_build_split` | They go. With `decreases xs.len()` there is no number to count down, and so no proof about it | in the trial |
 | `rat.hthr` is horribly ugly | Its own instance does the rest by `ring` and `linarith` | open, [[rat-by-its-instance]] |
@@ -347,7 +347,7 @@ Other things that exist twice are listed in [[classes-made-twice]].
 | `drained(Input::new(file))` | `drained` is what is left of a file after reading all of it, and `contents` what came out. A theorem about the good case needs neither: `disk.read_all(names) = Ok(texts)`. One about trouble gets one value, `Reading { name, text, trouble }`, since a file that breaks off has both | one value, `Found`, is done. `read_all` and the name `Reading` come with the new `cat` |
 | What `cat_does` says is opaque | One theorem for each case that somebody asks about: `cat_joins` (all is well, "much more elegant"), and `cat_tells`, a `match` on the answer that says what each one means. What all cases share stands above the `match`. "Kinda verbose in the prop statement but also quite elegant for pinning down what each case *means*." | with the new `cat` |
 | "Having to explicitly reproduce errors is kinda eh", and "can we define cat_joins in terms of cat_tells then?" | One full theorem, `cat_tells`, and small ones that follow from it and say only what somebody asks about. No syntax for it | [[theorems-say-what-changes]] |
-| `let was := (out: out.text, errors: errors.text)` is "beautiful" | Tuples whose parts have names | [[tuples-with-names]] |
+| `let was := (out: out.text, errors: errors.text)` is "beautiful" | Tuples whose parts have names | done, [[tuples-with-names]] |
 | What if one forgets to close a file? | It is an error (agreed), and `defer disk.close(file);` runs at every way out | [[defer-and-results-that-nobody-looks-at]] |
 | Statements with `∧` on one long line | Each part on its own line, with the `∧` in front. A formatter rule: if a statement with `∧` breaks, it breaks at every `∧` of the outermost level | in the [style guide](../style-guide.md), and for the formatter [[formatter-keeps-line-breaks]] |
 | `fn main` and `start` on one line | A signature breaks by what the parameters are, and then the body has lines of its own, too | in the [style guide](../style-guide.md), and for the formatter [[formatter-keeps-line-breaks]] |

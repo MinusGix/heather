@@ -1,4 +1,4 @@
-// A vector that grows: `n` pushes copy fewer than `2 * n` elements in all.
+// A vector that grows: `n` pushes copy at most `2 * n` elements in all.
 //
 // The elements are in a buffer, which has some free places at the end. Pushing
 // stores the new element in the first free place. If there is none, the elements
@@ -17,8 +17,7 @@
 // So what has been saved is 2 for each element in the second half, which is
 // `2 * size - places`. In the first half it is nothing.
 import self::amortized;
-import self::operation;
-import self::run;
+import self::rounds;
 import std::algebra;
 import std::core;
 import std::data::list::buffer;
@@ -38,43 +37,45 @@ fn Vec::new<A> → Vec<A> { Vec { buffer: Nil, size: 0 } }
 fn Vec::saved<A>(v: Vec<A>) → ℕ { 2 * v.size - len(v.buffer) }
 
 // The elements of a full buffer, in one that is twice as large.
-fn larger<A, F: Operation<A, A>>(copy: &mut F, old: List<A>, free: A) → List<A> {
-    let places = max(1, 2 * len(old));
-    let mut new: Buffer(A, places) = Buffer { items: replicate(places, free), room: by omega };
+fn larger<A>(old: List<A>, free: A) → List<A> {
+    let places := max(1, 2 * len(old));
+    let mut new: Buffer(A, places) := Buffer { items: replicate(places, free), room: by omega };
     for i in len(old) {
-        new[i] := copy.call(old[i]);
+        new[i] := old[i];
     }
     new.items
 }
 
-fn make_room<A, F: Operation<A, A>>(copy: &mut F, v: &mut Vec<A>, free: A) {
+fn push<A>(v: &mut Vec<A>, x: A) {
     if v.size = len(v.buffer) {
-        v.buffer := larger(&mut copy, v.buffer, free);
+        v.buffer := larger(v.buffer, x);
     }
-}
-
-fn push<A, F: Operation<A, A>>(copy: &mut F, v: &mut Vec<A>, x: A) {
-    make_room(&mut copy, &mut v, x);
     v.buffer := replace(v.buffer, v.size, x);
     v.size := v.size + 1;
 }
 
-fn push_all<A, F: Operation<A, A>>(copy: &mut F, v: &mut Vec<A>, xs: List<A>) {
+fn push_all<A>(v: &mut Vec<A>, xs: List<A>) {
     for x in xs {
-        push(&mut copy, &mut v, x);
+        push(&mut v, x);
     }
 }
 
+// How many elements a push copies: if there is no place left, each of them once. `larger` has a round for each.
+fn push::copies<A>(v: Vec<A>) → ℕ { if v.size = len(v.buffer) { len(v.buffer) } else { 0 } }
+
+// And all pushes together. The loop is the one of `push_all`, counted from outside.
+fn push_all::copies<A>(v: Vec<A>, xs: List<A>) → ℕ { Loop::work(push_all::loop, λ now => push::copies(now.snd), (xs, v)) }
+
 theorem nine_pushes: {
-    let mut copy = Counting { does: Plain { does: λ(x: ℕ) => x }, calls: 0 };
-    let mut v = Vec::new();
-    let _ = push_all(&mut copy, &mut v, [2, 7, 1, 8, 2, 8, 1, 8, 2]);
-    copy.calls = 15 ∧ len(v.buffer) = 16 ∧ take(v.buffer, v.size) = [2, 7, 1, 8, 2, 8, 1, 8, 2]
+    let numbers := [2, 7, 1, 8, 2, 8, 1, 8, 2];
+    let mut v := Vec::new();
+    push_all(&mut v, numbers);
+    push_all::copies(Vec::new(), numbers) = 15 ∧ len(v.buffer) = 16 ∧ take(v.buffer, v.size) = numbers
 } {
     ⟨Refl(), Refl(), Refl()⟩
 }
 
-theorem larger_places<A, F: Operation<A, A>>(copy: F, old: List<A>, free: A): 2 * len(old) <= len(larger(copy, old, free).fst) {
+theorem larger_places<A>(old: List<A>, free: A): 2 * len(old) <= len(larger(old, free)) {
     have room: ∀ b: Buffer(A, max(1, 2 * len(old))), 2 * len(old) <= len(b.items) := λ b => {
         let all := b.room;
         by omega
@@ -82,77 +83,27 @@ theorem larger_places<A, F: Operation<A, A>>(copy: F, old: List<A>, free: A): 2 
     room(_)
 }
 
-theorem larger_cost<A, F: Operation<A, A>, K: OrderedRing>({ spent: F → K }, { price: K }, meter: Meter(spent, λ _ => price), copy: F, old: List<A>, free: A): {
-    let was = copy;
-    let _ = larger(&mut copy, old, free);
-    spent(copy) <= spent(was) + K.of_nat(len(old)) * price
-} {
-    Loop::count_rule(
-        larger::loop(old), Refl(), λ i s => spent(s.0) <= spent(copy) + K.of_nat(i) * price,
-        λ i s h so_far => by linarith(so_far, meter.each(s.0, old[i])),
-        _, by linarith
-    )
-}
-
-// What a vector has saved and the next push pays is enough to make room for it.
-theorem make_room_cost<A, F: Operation<A, A>, K: OrderedRing>({ spent: F → K }, { price: K }, meter: Meter(spent, λ _ => price), nonneg: 0 <= price, copy: F, v: Vec<A>, free: A): {
-    let after = make_room(copy, v, free);
-    spent(after.fst) + K.of_nat(2 * (after.snd.size + 1) - len(after.snd.buffer)) * price <= spent(copy) + K.of_nat(2 * v.size - len(v.buffer) + 2) * price
-} {
-    either_case(
-        (v.size = len(v.buffer)),
-        λ(after: Pair<F, Vec<A>>) => spent(after.fst) + K.of_nat(2 * (after.snd.size + 1) - len(after.snd.buffer)) * price <= spent(copy) + K.of_nat(2 * v.size - len(v.buffer) + 2) * price,
-        Refl(),
-        λ full => {
-            let copies := larger_cost(meter, copy, v.buffer, free);
-            let places := larger_places(copy, v.buffer, free);
-            let new = larger(copy, v.buffer, free).fst;
-            let enough := K.of_nat_le((by omega: len(v.buffer) + (2 * (v.size + 1) - len(new)) <= 2 * v.size - len(v.buffer) + 2));
-            by linarith(copies, K.mul_le(enough, nonneg), K.of_nat_add(len(v.buffer), 2 * (v.size + 1) - len(new)))
-        },
-        λ _ => K.add_le(K.le_refl(_), K.mul_le(K.of_nat_le((by omega: 2 * (v.size + 1) - len(v.buffer) <= 2 * v.size - len(v.buffer) + 2)), nonneg))
-    )
-}
-
-// So `push` pays for two copies: what is copied and what is saved grow by 2 at most.
-theorem push_cost<A, F: Operation<A, A>, K: OrderedRing>({ spent: F → K }, { price: K }, meter: Meter(spent, λ _ => price), nonneg: 0 <= price, copy: F, v: Vec<A>, x: A): {
-    let was = spent(copy) + K.of_nat(v.saved) * price;
-    let _ = push(&mut copy, &mut v, x);
-    spent(copy) + K.of_nat(v.saved) * price <= was + 2 * price
-} {
-    let room = make_room(copy, v, x).snd;
-    have stored: len(replace(room.buffer, room.size, x)) = len(room.buffer) := length_replace(_, _, _);
-    let cost := make_room_cost(meter, nonneg, copy, v, x);
-    rw(-stored) in cost;
-    K.le_trans(cost, by linarith(K.of_nat_add(2 * v.size - len(v.buffer), 2)))
-}
-
-theorem push_all_cost<A, F: Operation<A, A>, K: OrderedRing>({ spent: F → K }, { price: K }, meter: Meter(spent, λ _ => price), nonneg: 0 <= price, copy: F, v: Vec<A>, xs: List<A>): {
-    let was = spent(copy) + K.of_nat(v.saved) * price;
-    let _ = push_all(&mut copy, &mut v, xs);
-    spent(copy) + K.of_nat(v.saved) * price <= was + K.of_nat(len(xs)) * (2 * price)
-} {
-    Loop::each_amortized(push_all::loop, Refl(), λ s => spent(s.fst) + K.of_nat(s.snd.saved) * price, 2 * price, λ x s => push_cost(meter, nonneg, s.fst, s.snd, x), xs, (copy, v))
-}
-
-// The same for an operation that counts. The first push copies nothing, and saves 1
-// where the others save 2.
-theorem push_all_copies<A, F: Operation<A, A>>(copy: F, xs: List<A>, some: 0 < len(xs)): {
-    let mut copy = Counting { does: copy, calls: 0 };
-    let mut v = Vec::new();
-    let _ = push_all(&mut copy, &mut v, xs);
-    copy.calls < 2 * len(xs)
-} {
-    match xs generalizing (some) {
-        Nil => match (by omega: Empty) {},
-        Cons(x, rest) => {
-            let start = Counting { does: copy, calls: 0 };
-            let first = Vec { buffer: [x], size: 1 };
-            have after_one: push_all(start, Vec::new(), Cons(x, rest)) = push_all(start, first, rest) := cong(λ s => (s.fst, s.snd), _, _, Loop::each_unfold(_, push_all::loop, Refl(), x, rest, (start, Vec::new())));
-            rw(after_one);
-            let copies := Counting::amortized(push_all_cost(Counting::meter::<A, A, F, Int>(), by linarith, start, first, rest));
-            have saved_one: first.saved = 1 := Refl();
-            by omega
-        },
+// A push pays for two copies: what it copies and what is saved grow by 2 at most.
+theorem push_pays<A>(x: A, v: Vec<A>): push::copies(v) + (push(v, x)).saved <= v.saved + 2 {
+    rw(push, push::copies);
+    if full: v.size = len(v.buffer) {
+        let new := larger(v.buffer, x);
+        have places := larger_places(v.buffer, x);
+        have stored: len(replace(new, v.size, x)) = len(new) := length_replace(_, _, _);
+        (by omega: len(v.buffer) + (2 * (v.size + 1) - len(replace(new, v.size, x))) <= 2 * v.size - len(v.buffer) + 2)
+    } else {
+        have stored: len(replace(v.buffer, v.size, x)) = len(v.buffer) := length_replace(_, _, _);
+        (by omega: 0 + (2 * (v.size + 1) - len(replace(v.buffer, v.size, x))) <= 2 * v.size - len(v.buffer) + 2)
     }
+}
+
+theorem push_all_pays<A>(v: Vec<A>, xs: List<A>): push_all::copies(v, xs) + (push_all(v, xs)).saved <= v.saved + len(xs) * 2 {
+    Loop::each_amortized(push_all::loop, Refl(), push::copies, Vec::saved, 2, push_pays, xs, v)
+}
+
+// Nothing is saved at the start, and at the end it doesn't matter.
+theorem push_all_copies<A>(xs: List<A>): push_all::copies(Vec::new(), xs) <= 2 * len(xs) {
+    have all := push_all_pays(Vec::new(), xs);
+    have none: (Vec::new::<A>()).saved = 0 := Refl();
+    by omega
 }

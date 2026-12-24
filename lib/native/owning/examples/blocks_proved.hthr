@@ -1,0 +1,48 @@
+// **What the theorem says of three real programs,** with four pages of memory. Nothing is assumed any more.
+import std::std;
+import std::word;
+import std::num;
+import std::data::list::list;
+import std::core::fintype::{ NoDup };
+import std::memory::heap;
+import std::memory::heap::table;
+import std::memory::heap::state;
+import std::memory::heap::in_place;
+import std::memory::lists;
+import std::memory::memory;
+import std::memory::memory::fixed;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::given;
+import native::native::{ Linked };
+import native::native;
+import native::program;
+import native::heap;
+import native::examples::primes::in_room;
+import native::owning::memory;
+import native::owning::memory_says;
+import native::owning::heap_in_code;
+import native::owning::fixed_code;
+import native::owning::examples::whole;
+import self::blocks;
+import self::blocks_print;
+import native::owning::proofs::step_right;
+import self::blocks_met;
+
+namespace Native {
+    namespace Owning {
+        namespace Blocks {
+            // `remember(9, 7)` gives 49, or it runs out.
+            theorem remember_right: InHeap::Outcome(H_, before(parts), after(parts), in_parts, 5, remember_is, Nil, (9, (7, ())), heap_, no_blocks, [w_(9), w_(7)], Nil) { remember_meets(InHeap::step_right(H_, before(parts), after(parts), plans, in_parts, step_parts)) }
+
+            // Two vectors that grow in turn.
+            theorem turns_right: InHeap::Outcome(H_, before(parts), after(parts), in_parts, 5, turns_is, Nil, (4, (3, ())), heap_, no_blocks, [w_(4), w_(3)], Nil) { turns_meet(InHeap::step_right(H_, before(parts), after(parts), plans, in_parts, step_parts)) }
+
+            // The primes below 12: they are printed, or it ran out where the old program asks for memory.
+            theorem primes_right: InHeap::Outcome(H_, before2, after2, in_printing, 8, primes_is, Nil, primes_args, heap_, no_blocks, [t_, w_(12)], Nil) { primes_meet(InHeap::step_right(H_, before2, after2, plans2, in_printing, step_printing)) }
+        }
+    }
+}

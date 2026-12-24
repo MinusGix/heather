@@ -88,10 +88,10 @@ The step can't repair the second by itself, and I take a rule from it: **a proof
 **Built**, in [`lib/std/loop.hthr`](../../lib/std/loop.hthr). One theorem is for all loops:
 
 ```heather
-Loop::keeps(length::loop, λ done out => out = len(done), (xs, 0), Q = λ out => out = len(xs), round = …)
+apply Loop::keeps(length::loop, λ done out => out = len(done));
 ```
 
-It takes the loop, what a round keeps, the state before the first round, and what one wants of the result. The loop decides what the claim is about, and what there is to prove. For `for x in xs` that is
+It takes the loop and what a round keeps. The state before the first round and what one wants of the result come from the goal (piece 2). Without `apply` one writes them: `Loop::keeps(length::loop, λ done out => …, (xs, 0), Q = λ out => out = len(xs), round = …)`. The loop decides what the claim is about, and what there is to prove. For `for x in xs` that is
 
 ```heather
 start: Keeps([], s)
@@ -102,9 +102,9 @@ end:   ∀ now: S, Keeps(xs, now) → Q(now)
 where `done` is what the loop has been through. For `for i in n` the claim gets the number of the round in its place, also if `n` is a word. For `while` it only gets the state, `round` also gets the test, and `end` that the test fails.
 
 - **How one name can do for all.** `Loop::Kind` is a class of loops, and its instance for `Loop::each(body)` says what `Claim`, `Start`, `Round` and `End` are there. A new kind of loop gets one instance, and no new theorem for users to learn. Nobody writes `same = Refl()` or a name such as `whole` any more, since the instance has the parts of the loop.
-- **Why `end` goes on to `Q`,** and doesn't stop at `Keeps(xs, …)`. So the theorem always ends in `Q(Loop::run(l, s))`, for a `while` too, whose test must have failed. That is the form in which `apply` will find `Q` in the goal (piece 2). Until then one writes `Q = …`.
+- **Why `end` goes on to `Q`,** and doesn't stop at `Keeps(xs, …)`. So the theorem always ends in `Q(Loop::run(l, s))`, for a `while` too, whose test must have failed. That is the form in which `apply` finds `Q` in the goal.
 - **What is trivial needs no word.** `by ground` tries `start` and `end` if they are left out.
-- **What it costs.** A goal shows as `Pair<List<ℕ>, ℕ>.Round(λ done out => …)` until one writes its `λ`, because the checker doesn't open [a field of an instance that it knows](../../issues/goal-is-a-field-of-a-known-instance.md). `omega` stumbles over that as well. This is worth repairing before many proofs use the theorem.
+- **What it took.** A goal showed as `Pair<List<ℕ>, ℕ>.Round(λ done out => …)`, and `omega` stumbled over it. Now [a goal says what the instance says](../../issues/goal-is-a-field-of-a-known-instance.md) (piece 1b).
 
 ### If a round depends on the rounds before
 
@@ -121,7 +121,7 @@ let (files, after) := names.through(disk, reads);          // each file, read fr
 And the theorem speaks of what was *read*, and no longer of the names:
 
 ```heather
-theorem Loop::reads(l, same, world: S → D, step: D → A → Pair<B, D>, Keeps: List<B> → S → Sort, xs, s, Q,
+theorem Loop::reads(l, world: S → D, step: D → A → Pair<B, D>, Keeps: List<B> → S → Sort, xs, s, Q,
     start: Keeps([], s),
     round: ∀ read: List<B>, ∀ x: A, ∀ now: S, Keeps(read, now) → {
         let (b, after) := step(world(now), x);
@@ -137,8 +137,6 @@ theorem Loop::reads(l, same, world: S → D, step: D → A → Pair<B, D>, Keeps
 
 In words: *`world` is the disk among the variables. If each round reads one thing from it with `step`, then what is true of the things read so far is true at the end of all of them.* No lemma about `done ++ [name]` is left, only the laws of `map` and `++`.
 
-It still takes `same`, always `Refl()`. A class could find the round too, but [`ground` reads its goal before the instance is there](../../issues/instance-that-determines-an-argument-comes-late.md).
-
 For something that only grows, `Kept::adds` (section 7) has a round without `so_far`: `seen(then) = seen(now) ++ adds(b)`. For `cat` this is word for word what `one_does` says. `each_adds` in [`std::world::text`](../../lib/std/world/text.hthr) does this for what doesn't depend on the rounds before.
 
 ### What a loop doesn't change
@@ -149,7 +147,7 @@ Often one also wants to know that something is as before. [No word is needed for
 - **What it assigns only in some rounds** needs a sentence, because it depends on what happened. In `cat`, `errors` stays as it was *if all went well*. That is one more thing that the loop keeps (checked, `cat_is_quiet`):
 
 ```heather
-Loop::keeps(cat::loop<R, D, O, E>, λ _ now => now.snd.snd.snd = true → now.snd.snd.fst = errors, …, round = …)
+Loop::keeps(cat::loop<R, D, O, E>, λ _ now => now.fine = true → now.errors = errors, …, round = …)
 // with names:  apply Loop::keeps(λ _ now => now.fine → now.errors = errors);
 ```
 
@@ -264,13 +262,14 @@ Union-find. `Walk` says that the walk is still below the same top, and that the 
 }
 ```
 
-The others are whole in [checksum.hthr](../../examples/loops-sketch/checksum.hthr) (17 lines with its statement), [search.hthr](../../examples/loops-sketch/search.hthr) (21) and [root.hthr](../../examples/loops-sketch/root.hthr) (18).
+The others are whole in [checksum.hthr](../../examples/loops-sketch/checksum.hthr) (14 lines with its statement), [search.hthr](../../examples/loops-sketch/search.hthr) (14) and [root.hthr](../../examples/loops-sketch/root.hthr) (13). They are nearly way A now: the state has names, `apply` reads the goal, and `if less: _` takes the test from it. Only `follow` is `rw(checksum)`. [plain_search.hthr](../../examples/loops-sketch/plain_search.hthr) is a binary search for any order, written as plainly as one can, and its proof has 12 lines.
 
 - `checksum` shows what the direction does. The proof before it began with the *second* loop, because the first had to say what the second will do with its result. Forwards, the first fact is called `by_sixteen`, and the second loop starts with it. [`checksum_by_hand` in the race](../../bench/programs/checksum_by_hand/checksum_by_hand.hthr) has this proof now.
 - It also shows what the *facts* do. Minus about the older proof: "The proof feels overly complex and indirect, should take some lessons from the cat code. the `let laws: CommMonoid` ... why does that have to be defined at all, etc. Wonky." The laws, `flip`, `chain` and `rw(next)` were there because the library's facts were equations about `left`. Now they say what a round needs: [`sum_start`, `sum_next` and `sum_end`](../../lib/std/data/list/sum_loop.hthr) take `so_far` and give the same claim after the round. So **a fact for a loop should have the form of its `start`, `round` or `end`**, and the arithmetic in it (`next = i + 1`) should be a default.
 - `cat` got a little *longer* than [it is today](../../examples/world/cat.hthr): 11 lines for 10, and 829 characters for 625. It says forwards what it does, but the state is written as a tuple three times, and the laws of `++` are called by name.
   So the direction alone doesn't answer Minus. The names and the way in which `one_does` is used do.
-- In the two others, the `if` had to be a theorem that is told what to prove (`Bool::either`), and its test came back as `leb(Succ(…), …) = true`.
+- In the two others, the `if` had to be a theorem that is told what to prove, and its test came back as `leb(Succ(…), …) = true`. Five lemmas were there only for that. `if less: _` took their place.
+- **A proof that a statement mentions is left to it.** `Between::after` says something about `xs[m]`, with the proof `here` that `m` is in range. If the call gives that proof, it is another one than the program's, and `less` doesn't fit. As `{ here: … }`, `less` tells which it is.
 
 | | |
 | --- | --- |
@@ -424,12 +423,12 @@ Each is useful without the ones after it.
 | | Piece | What it does | Touches |
 | --- | --- | --- | --- |
 | 1 | **The theorems.** Built | `Loop::keeps` for every loop, `Loop::reads` and `List::through`, in [`lib/std/loop.hthr`](../../lib/std/loop.hthr). New proofs go forwards | the library |
-| 1b | **A goal says what an instance says,** and not `….Round(…)`. [Issue](../../issues/goal-is-a-field-of-a-known-instance.md) | goals of `Loop::keeps`, and of every class that has a claim as a field | `goals.rs` |
-| 2 | **`apply` sees what the goal says about a value.** If a theorem ends in `Q(t)`, and `Q` is one of its parameters, `apply` takes `Q` from the goal by looking for `t` in it | `?end`, for loops and for every induction theorem. Without it one writes the goal down once more. [Issue](../../issues/apply-finds-what-the-goal-says-about-a-value.md) | `apply` |
-| 2b | **`apply` for a goal with an arrow.** Today it leaves no goals if what is to be proved is itself `A → B`. [Issue](../../issues/apply-leaves-no-goals-if-the-goal-has-an-arrow.md) | claims such as `now.fine → …` | `apply` |
-| 3 | **The next test in the goal,** `if on: _`, also in the parts of a pair | rounds with an `if` | `condition.rs`, which can find that test already |
+| 1b | **A goal says what an instance says,** and not `….Round(…)`. Built. [Issue](../../issues/goal-is-a-field-of-a-known-instance.md) | goals of `Loop::keeps`, and of every class that has a claim as a field. Those with a sign, such as `x ≈ y`, stay | `calls.rs`, `goals.rs` |
+| 2 | **`apply` sees what the goal says about a value.** Built. If a theorem ends in `Q(t)`, and `Q` is one of its parameters, `apply` takes `Q` from the goal by looking for `t` in it | `?end`, for loops and for every induction theorem. The start of the loop comes from the goal too. [Issue](../../issues/apply-finds-what-the-goal-says-about-a-value.md) | `goals.rs` |
+| 2b | **`apply` for a goal with an arrow.** Built. [Issue](../../issues/apply-leaves-no-goals-if-the-goal-has-an-arrow.md) | claims such as `now.fine → …` | `goals.rs` |
+| 3 | **The next test in the goal,** `if on: _`, also in the parts of a pair. Built. The goal has the names of the facts where the program has its own proofs of them, and `omega` reads `¬(P ∧ Q)`, for the end of `while a && b`. [Issue](../../issues/rules-for-an-if-that-uses-its-test.md) | rounds with an `if` | `condition.rs`, `facts.rs` |
 | 4 | **A function with a theorem in the list stays closed,** in `ground` | `by ground(one_does)` | `ground` |
-| 5 | **Names for the state of a loop,** as [tuples with names](../../issues/tuples-with-names.md). Underneath they are the pairs of today, so the proofs that exist go on working | goals, messages, `now.out` | `loops.rs`, printing |
+| 5 | **Names for the state of a loop,** as [tuples with names](../../issues/tuples-with-names.md). Built by the notation session. Underneath they are the pairs of before | goals, messages, `now.out` | `loops.rs`, printing |
 | 6 | **`follow`** | the rest: it stops at the first loop, and prints it under `where` | a step like `rw` |
 
 1 to 4 make the four proofs short. 5 and 6 make them readable.
@@ -491,7 +490,7 @@ So I'd build `keeps` in programs as [its issue](../../issues/loop-invariant-in-s
 ## 9. What I'd do next
 
 1. The theorems are in the library. `checksum` gets the proof in its new order, and `lower_bound` the proof that it finds the right place, which it doesn't have yet.
-2. `apply` that takes the claim from the goal, and `if on: _`.
+2. `apply` that takes the claim from the goal, and `if on: _`. Done, see the table in section 6.
 3. Then the long proof about Kruskal on lists of words. It has more loops than these four programs together, and is the first large test. Its walk to the root is done with `root_is`.
 
 ## 10. Questions
@@ -530,3 +529,85 @@ if less: _ { … } else { … }
 *Recommended: yes, as a rule of style:* the program says what it needs to run, the theorem what it does. Then a program has as many theorems as one likes.
 
 **427. Do we want `ghost` values,** variables that a program carries only for its proof, such as the list of files read so far in way C? *Recommended: not now.* The proofs beside the program get by without them (`through` is that list). The one place where I missed them is the end of the walk in union-find.
+
+**429. May a loop say what it keeps, without a name?** The plain binary search has `hi <= len(xs)` in its test only because `omega` has no other way to know it:
+
+```heather
+while lo < hi && hi <= len(xs) { … }          // today
+while lo < hi keeps hi <= len(xs) { … }       // what I asked for
+while lo < hi { … }                           // what one would like to write
+```
+
+Minus, 2026-12-24, as the coordinating session passed it on: "I lean towards that just having to be declared in the while loop or something maybe? Thoughts? I feel like 99% of the time that should just be inferred if relevant or solved for via omega?" The trial in section 11 says that this is right: every case that the repository has is found. So the third line, and no word for now.
+
+## 11. What a loop keeps, found by Heather: a trial
+
+Nothing is built. I read all loops of `lib/`, `bench/` and `examples/`, wrote those that matter without the part that is only there for a proof, and let a script guess and the real `omega` decide.
+
+**How it guesses.** Only when `omega` can't show something that the program needs, such as `m < len(xs)` for `xs[m]`. The guesses are `<=` and `<` between a variable of the loop and, in this order:
+
+1. what couldn't be shown, if it is about the variables themselves, such as `at < n`
+2. the variable's value at the start
+3. each side of the test
+4. the parts of a side, such as `n` in `i < n - j`
+
+What fails at the start goes. Then all that a round breaks goes, again and again until nothing changes. That took three passes at most.
+
+### How many there are
+
+77 `while` and 143 `for` loops belong to the current language.
+
+| | How many | Found |
+| --- | --- | --- |
+| Tests with a part that is only there for a proof | 21 | 18. The other 3 too, if the function asks for what it needs: `x < n` in `root` (twice), `j <= len(ys)` in `copy_rest` |
+| An `if` in or after a loop that always passes, such as `if j < n { a[j] := x; }` | 11 | 11, if the claim is known after the loop as well |
+
+The 21 are the binary searches (7), `both_ends`, heapsort (2), insertion sort, `partition`, the sieves (4), `largest_at`, `mark_every`, `copy_rest` and `root` (2). One claim was enough for every single thing that had to be shown, and it is mostly the one that a person would write: `hi <= n`, `j < n`, `count <= i`.
+`wanders` in [loops.hthr](../../lib/native/examples/loops.hthr) has a test `hi <= n` that looks the same and that a round breaks. It isn't found, as it should be.
+
+Each of the four is needed. With the start values alone, 10 of the 16 kinds of loop still lack something. With the test, 3. With the parts of a side, only `root`, which needs what couldn't be shown. Comparing each variable with all the others too found nothing more, so it is left out.
+
+### What it costs
+
+- **Nothing for a program that checks today.** In all of `lib/std` and `lib/native`, `omega` runs 145 times in the body of a loop, and never once fails there with a counterexample. (131 more runs stop because an import isn't loaded yet, and are repeated. Those must not start a search.)
+- **About 30 ms where it is needed.** An `omega` call for such a claim takes 0.7 ms, and a loop needs 37 on average, up to about 100 for `partition`. A program with a real mistake pays that too, before its error.
+- **The program doesn't get faster.** I wrote in 429 that the second comparison costs something in each round. For compiled code that is mostly wrong: [the optimizer makes the same guesses](../../lib/native/optimize/holding.hthr) and drops `hi <= n` already. The gain is for the reader, and in the 11 `if`s.
+
+### What a proof sees
+
+The claim has to be a part of the loop's state, with its proof, since `xs[m]` in the body needs that proof. This works today by hand: with `struct Within(n) { at: u64, inside: at <= n }` for `hi`, `lower_bound` checks with the test `lo < hi.at`, and `by read` takes it. So neither the kernels nor the compiler need anything new.
+
+- **In a proof** `?round` and `?end` of `Loop::keeps` get it as a fact without a name, as they get the test. `omega` sees it.
+- **What is shown.** `?goal`, and the editor at the word `while`:
+
+  ```
+  every round keeps, for `xs[m]` in line 21:
+    now.hi <= len(xs)
+  ```
+
+- **If the program changes.** Only what the program needs is kept, one claim for each need, and the order of the guesses is fixed. (That is how it should be built. The script kept all that hold.) So a change elsewhere in the loop doesn't bring in others. But the claim can go: with `hi := m + 2`, no guess is left, and `xs[m]` is an error as today. It should say more than today:
+
+  ```
+  nothing here shows that this position is in range: m < len(xs)
+  `hi <= len(xs)` would, and holds at the start, but this round doesn't keep it:
+      hi := m + 2        (len(xs) = 1, lo = 0, hi = 1)
+  ```
+
+- **The danger** is a proof beside the program that uses such a fact without saying so. If the program stops needing `xs[m]`, the fact goes, and an `omega` in the proof fails. So the rule of 426 stays: what the theorem needs, it says itself, in its own claim. The message above could name the fact that is gone.
+
+An easier way would be to add the claim to the test in silence, `lo < hi && hi <= len(xs)`, which is what one writes today. Then nothing at all is new underneath, and the optimizer removes it. But then a proof has to show it once more to know that `lo < hi` failed at the end, and it isn't known after the loop.
+
+### What is left over
+
+| | Example | What helps |
+| --- | --- | --- |
+| Two counters that go up together | `base64_lent`: `i` by 3 and `o` by 4 | The word in the head: `while i.toNat() + 2 < len(xs) keeps 3 * o.toNat() = 4 * i.toNat() { … }`. `omega` proves it, and that `o + 3 < len(to)` follows if `to` is long enough. Then that test can go too |
+| What is in a list | `up < n` in `root`, `x < n && y < n` and `road < m` in Kruskal's algorithm | Not a claim about numbers. A type that has the proof, as `Buffer` has for its length |
+| What a function gives | `if lo <= m && m < hi` in quicksort, where `partition` gave `m` | Its result type says it: `→ (m: u64, inside: lo <= m ∧ m < hi)` |
+| That a walk ends | `0 < left` in `root` | `decreases` with a number that only the proof has |
+
+So there is one real example for the word today. *Recommended:* build the guessing, with claims that are known after the loop too, and leave the word until there are more like `base64`.
+
+### Not known yet
+
+I wrote the 16 kinds of loop down by hand, with what their bodies do to the numbers. In a real body the claim is needed while the body is being read, so the loop has to be read again once it is found, and a loop inside another one may need a claim of its own first. The trial says nothing about how hard that is.

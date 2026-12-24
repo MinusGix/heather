@@ -1,5 +1,5 @@
-//! What a copy of the small kernel says about damaged declarations of the library. `scripts/kernel-damage` builds
-//! this twice, with two versions of `crates/k1`, and compares. The same numbers make the same damage in both.
+//! What a copy of the small kernel, or with the feature `fast` of the fast one, says about damaged declarations of the library. `scripts/kernel-damage` builds
+//! this twice, with two versions of the kernel, and compares. The same numbers make the same damage in both.
 //!
 //!     damage FILE FUEL FROM COUNT OUT        numbers FROM to FROM + COUNT
 //!     damage FILE FUEL ONLY OUT              the numbers in the file ONLY
@@ -107,6 +107,40 @@ fn damage(env: &Env, e: &Expr, place: usize, rng: &mut Rng, spare: &Expr) -> Opt
     (new != *e).then_some(new)
 }
 
+/// Checks a declaration after all of the library.
+#[cfg(not(feature = "fast"))]
+struct Judge<'a>(&'a Env);
+#[cfg(not(feature = "fast"))]
+impl<'a> Judge<'a> {
+    fn library(env: &'a Env, _: &[Decl]) -> Self { Judge(env) }
+    fn another(&self) -> Self { Judge(self.0) }
+    fn says(&mut self, d: &Decl, fuel: u64) -> Result<()> { self.0.check_decl(d, fuel).map(|_| ()) }
+}
+#[cfg(feature = "fast")]
+struct Judge(k1_arena::Arena);
+#[cfg(feature = "fast")]
+impl Judge {
+    /// The definitions are checked, and of a theorem only the statement.
+    fn library(_: &Env, decls: &[Decl]) -> Self {
+        let statements: Vec<_> = decls.iter().map(|d| match d {
+            Decl::Def { univ_params, ty, reducible: false, .. } => Decl::Axiom { univ_params: *univ_params, ty: ty.clone() },
+            d => d.clone(),
+        }).collect();
+        let all = wire::Limits { nodes: u32::MAX, elements: u32::MAX, offsets: u32::MAX, declarations: u32::MAX, fuel: u64::MAX };
+        Judge(k1_arena::Arena::from_wire(&wire::encode(&statements).unwrap(), all, true).unwrap())
+    }
+    fn another(&self) -> Self { Judge(self.0.copy()) }
+    fn says(&mut self, d: &Decl, fuel: u64) -> Result<()> {
+        let Decl::Def { univ_params, ty, body, .. } = d else { unreachable!() };
+        // Typing this checks the type, and then the body against it.
+        let claim = App(Lam(ty.clone(), Zero.expr()).expr(), body.clone()).expr();
+        let mark = self.0.checkpoint();
+        let says = self.0.import(&claim).and_then(|e| self.0.whnf(*univ_params, e, fuel)).map(|_| ());
+        self.0.rewind(mark).unwrap();
+        says
+    }
+}
+
 fn main() { nesting::deep(run) }
 fn run() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -128,8 +162,11 @@ fn run() {
     let defs: Vec<_> = decls.iter().filter_map(|d| match d { Decl::Def { univ_params, ty, body, .. } => Some((*univ_params, ty, body)), _ => None }).collect();
     let (next, out, written) = (AtomicUsize::new(0), Mutex::new(BTreeMap::new()), Mutex::new(BTreeMap::new()));
     let write = args.last().unwrap().ends_with(".k1");
+    let judge = Judge::library(&env, if write { &[] } else { &decls });
     thread::scope(|s| for _ in 0..thread::available_parallelism().map_or(1, |n| n.get()) {
-        nesting::spawn(s, || while let Some(&n) = numbers.get(next.fetch_add(1, Relaxed)) {
+        let mut judge = judge.another();
+        let (env, defs, numbers, next, out, written) = (&env, &defs, &numbers, &next, &out, &written);
+        nesting::spawn(s, move || while let Some(&n) = numbers.get(next.fetch_add(1, Relaxed)) {
             let mut rng = Rng(n.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
             for _ in 0..5 { rng.below(1); }
             let place = n as usize % PLACES.len();
@@ -140,14 +177,14 @@ fn run() {
                 // Damage the type or the proof. Or say that the proof and a damaged one are
                 // equal, which compares the two at once.
                 match rng.below(3) {
-                    0 => damage(&env, ty, place, &mut rng, spare).map(|ty| (ty, body.clone())),
-                    1 => damage(&env, body, place, &mut rng, spare).map(|body| (ty.clone(), body)),
-                    _ => damage(&env, body, place, &mut rng, spare).map(|other| (Id(ty.clone(), body.clone(), other).expr(), Refl(ty.clone(), body.clone()).expr())),
+                    0 => damage(env, ty, place, &mut rng, spare).map(|ty| (ty, body.clone())),
+                    1 => damage(env, body, place, &mut rng, spare).map(|body| (ty.clone(), body)),
+                    _ => damage(env, body, place, &mut rng, spare).map(|other| (Id(ty.clone(), body.clone(), other).expr(), Refl(ty.clone(), body.clone()).expr())),
                 }.map(|(ty, body)| Decl::Def { univ_params, ty, body, reducible: false })
             });
             let Some(d) = made else { continue };
             if write { written.lock().unwrap().insert(n, d); continue }
-            let says = match env.check_decl(&d, fuel) {
+            let says = match judge.says(&d, fuel) {
                 Ok(_) => "accepts",
                 Err(Error::Fuel | Error::Depth | Error::Overflow) => "stops",
                 Err(_) => "refuses",

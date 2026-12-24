@@ -5,13 +5,14 @@
     scripts/race sum crc32         only these programs, printed and not written
     scripts/race --check           only what compiled in the last full run: does it still, and are the answers C's?
     scripts/race --report          what the optimizer says of the programs: what would help, and which fact is missing most often
+    scripts/race --gains           what each rule of the optimizer promises and what it brings, with the rule off and on
     scripts/race --with if=DIR     also race other machine code: DIR/<program>.s for each program that has one,
                                    and DIR/../<program>.h if our compiler refuses the program
     scripts/race --rounds N        take turns N times (3)
 
 bench/README.md says how to read the results, and how to add a program.
 """
-import argparse, concurrent.futures as futures, datetime, fcntl, hashlib, json, math, os, re, shutil, subprocess, sys, time, tomllib
+import argparse, concurrent.futures as futures, datetime, fcntl, hashlib, json, math, os, re, shutil, statistics, subprocess, sys, time, tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -21,6 +22,8 @@ HEATHER = Path(os.environ.get("HEATHER", ROOT / "target/release/heather"))
 CACHE = os.environ.get("HEATHER_CACHE", ROOT / "target/k1-cache")
 JOBS = os.cpu_count() or 1
 C = ["-std=gnu11", "-Wall", "-Wextra", "-Werror", "-fno-pie", "-fcf-protection=none", "-fno-stack-protector", "-fno-asynchronous-unwind-tables"]
+# Where a loop lies in a line of 64 bytes can matter more than what is in it. So each version is timed at these places.
+PLACES = (0, 16, 32, 48)
 NAMES = {"heather": "Heather", "gcc": "gcc -O2", "gccv": "gcc -O3 -march=native", "rust": "rustc -O"}
 
 
@@ -42,9 +45,9 @@ def parallel(work, items):
 
 # ## Compiling
 
-def build_alone(program, f, *more):
+def build_alone(program, f, *more, place="projects"):
     """Each function has a project of its own, so that where its code starts doesn't depend on others."""
-    place = OUT / "projects" / f
+    place = OUT / place / f
     shutil.rmtree(place, ignore_errors=True)
     (place / "src").mkdir(parents=True)
     shutil.copy(BENCH / "programs" / program / f"{program}.hthr", place / "src")
@@ -105,8 +108,28 @@ def parts(symbol):
     return f"{symbol}.before", symbol
 
 
+def room(far):
+    """An object file that is linked before the code, so that the code starts `far` bytes after a multiple of 64."""
+    obj = OUT / f"room-{far}.o"
+    if not obj.exists(): sh("gcc", "-x", "assembler", "-c", "-", "-o", obj, input=f'.section .text,"axR",@progbits\n.p2align 6\n.skip {far}, 0x90\n.section .note.GNU-stack,"",@progbits\n')
+    return obj
+
+
+def moved(exe, far): return exe.with_name(f"{exe.name}+{far}") if far else exe
+
+
+def assembly(form, made):
+    """The machine code of a form as a file for the assembler."""
+    code, start = bytes.fromhex(made["code"]), made["start"]
+    lines = [f".globl {form}", ".p2align 4"]
+    for part, piece in zip(parts(form), (code[:start], code[start:])):
+        if piece: lines += [f".type {part}, @function", f"{part}:", *(".byte " + ",".join(map(str, piece[i:i + 16])) for i in range(0, len(piece), 16)), f".size {part}, .-{part}"]
+    return "\n".join(lines) + "\n"
+
+
 def executables(name, about, forms, also, peers):
-    """One executable for each version: {version: (path, the function's symbol)}."""
+    """The executables of each version: {version: (path, the function's symbol)}. The path is the one with the code
+    at a multiple of 64, and `moved` has the others."""
     source, place = BENCH / "programs" / name, OUT / "bin" / name
     place.mkdir(parents=True, exist_ok=True)
     symbol = about["forms"][0]
@@ -114,23 +137,17 @@ def executables(name, about, forms, also, peers):
     made = {}
 
     def link(version, obj, symbol=symbol, *flags):
-        exe = place / version
-        sh("gcc", "-O2", *C, *flags, "-no-pie", "-static", BENCH / "race.c", source / "case.c", obj, "-Wl,--gc-sections", "-z", "noexecstack", "-o", exe)
-        made[version] = (exe, symbol)
+        for far in PLACES:
+            sh("gcc", "-O2", *C, *flags, "-no-pie", "-static", BENCH / "race.c", source / "case.c", room(far), obj, "-Wl,--gc-sections", "-z", "noexecstack", "-o", moved(place / version, far))
+        made[version] = (place / version, symbol)
 
     def ours(version, assembly, header):
         symbol = re.search(r"^\.globl (\w+)", assembly, re.M)[1]
         (place / f"{version}.h").write_text(header)
-        (place / f"{version}.s").write_text(assembly)
+        (place / f"{version}.s").write_text(assembly.replace(".p2align 6", ".p2align 4"))
         sh("gcc", "-c", place / f"{version}.s", "-o", place / f"{version}.o")
         link(version, place / f"{version}.o", symbol, f'-DHEATHER="{place / version}.h"', f"-DFORM_{symbol}")
-    if form:
-        code = bytes.fromhex(forms[form]["code"])
-        start = forms[form]["start"]
-        lines = [f".globl {form}", ".p2align 6"]
-        for part, piece in zip(parts(form), (code[:start], code[start:])):
-            if piece: lines += [f".type {part}, @function", f"{part}:", *(".byte " + ",".join(map(str, piece[i:i + 16])) for i in range(0, len(piece), 16)), f".size {part}, .-{part}"]
-        ours("heather", "\n".join(lines) + "\n", forms[form]["header"])
+    if form: ours("heather", assembly(form, forms[form]), forms[form]["header"])
     for label, folder in also.items():
         if (folder / f"{name}.s").exists():
             header = folder.parent / f"{name}.h"
@@ -161,7 +178,7 @@ def count(exe, symbol, at):
         elif name and (m := re.match(r"\s*([0-9a-f]+):\s+(.*?)\s*(#.*)?$", line)): functions[name].append((int(m[1], 16), re.sub(r"\s+", " ", m[2])))
     # `run` and what the driver does aren't the program's.
     ran = {f: sum(times.get(a, 0) for a, _ in code) for f, code in functions.items()}
-    own = {f: n for f, n in ran.items() if n and f not in ("main", "run", "stopped", "count") and not f.startswith("__restore")}
+    own = {f: n for f, n in ran.items() if n and f not in ("main", "run", "stopped", "stopping", "count") and not f.startswith("__restore")}
     found = {"items": int(items), "all": sum(own.values()) + int(elsewhere), "others": {f: n for f, n in own.items() if f not in parts(symbol)},
              "start": hex(functions[symbol][0][0])[2:],
              "listing": [(hex(a)[2:], text, times.get(a, 0)) for part in parts(symbol) for a, text in functions.get(part, [])]}
@@ -176,7 +193,7 @@ def timed(exe, cpu, ms):
     for line in sh("taskset", "-c", cpu, exe, "time", ms).splitlines():
         w = line.split()
         chain = (int(w[11]) + int(w[12])) / 2 / 4096
-        found.append((int(w[1]), int(w[7]) / int(w[3]) / chain, int(w[9]) / int(w[3]) / chain))
+        found.append((int(w[1]), int(w[7]) / int(w[3]) / chain, int(w[9]) / int(w[3]) / chain, int(w[3])))
     return found
 
 
@@ -193,6 +210,7 @@ def main():
     args.add_argument("programs", nargs="*")
     args.add_argument("--check", action="store_true")
     args.add_argument("--report", action="store_true")
+    args.add_argument("--gains", action="store_true")
     args.add_argument("--with", dest="also", action="append", default=[])
     args.add_argument("--rounds", type=int, default=3)
     args.add_argument("--ms", type=int, default=30)
@@ -211,13 +229,14 @@ def main():
     if "HEATHER" not in os.environ: subprocess.run(["cargo", "build", "--release", "-q", "-p", "heather-k1-cli"], cwd=ROOT, check=True)
     forms = build_forms(chosen)
     if args.report: return report(chosen, forms)
+    if args.gains: return gains(chosen, forms, args)
     built = dict(zip(chosen, parallel(lambda p: executables(p, chosen[p], forms, also, ["gcc"] if args.check else ["gcc", "gccv", "rust"]), chosen)))
 
     # Is it right?
     wrong = [f"{p} compiled in the last run, and doesn't now: {forms[a['forms'][0]]['said']}" for p, a in chosen.items() if args.check and not built[p][1]]
     for p, (versions, _) in built.items():
-        said = dict(zip(versions, parallel(lambda v: sh(versions[v][0], "check"), versions)))
-        wrong += [f"{p}: {NAMES.get(v, v)} and gcc -O2 don't give the same answers" for v in versions if said[v] != said["gcc"]]
+        said = {v: {sh(moved(versions[v][0], far), "check") for far in PLACES} for v in versions}
+        wrong += [f"{p}: {NAMES.get(v, v)} and gcc -O2 don't give the same answers" for v in versions if said[v] != said["gcc"] or len(said[v]) > 1]
     if wrong: sys.exit("\n".join(wrong))
     print(f"{sum(f is not None for _, f in built.values())} of {len(chosen)} programs compile, and all versions give the same answers")
     for p, about in chosen.items():
@@ -229,19 +248,93 @@ def main():
     small = {p: next(int(m) for m in re.findall(r"counted = (\d+)", (BENCH / "programs" / p / "case.c").read_text())) for p in chosen}
     jobs = [(p, v) for p in chosen for v in built[p][0]]
     counts = dict(zip(jobs, parallel(lambda j: count(*built[j[0]][0][j[1]], small[j[0]]), jobs)))
-    times = {j: [] for j in jobs}
+    times = {j: {far: [] for far in PLACES} for j in jobs}
     for _ in range(args.rounds):
-        for j in jobs: times[j].append(timed(built[j[0]][0][j[1]][0], quiet(), args.ms))
+        for far in PLACES:
+            for j in jobs: times[j][far].append(timed(moved(built[j[0]][0][j[1]][0], far), quiet(), args.ms))
 
     found = {}
     for p in chosen:
         found[p] = {"form": built[p][1], "refused": {f: forms[f]["said"] for f in chosen[p]["forms"] if not forms[f]["ok"]}, "versions": {}}
         for v in built[p][0]:
             c, t = counts[p, v], times[p, v]
-            sizes = [{"size": r[0][0], "cycles": min(x[1] for x in r), "worst": max(x[1] for x in r), "half": min(x[2] for x in r)} for r in zip(*t)]
+            sizes = []
+            for i, (size, _, _, items) in enumerate(t[0][0]):
+                best = {far: min(r[i][1] for r in rounds) for far, rounds in t.items()}
+                sizes.append({"size": size, "items": items, "cycles": statistics.median(best.values()), "places": best})
             found[p]["versions"][v] = {"instructions": c["all"] / c["items"], "bytes": code_size(built[p][0][v]), "sizes": sizes, "counts": c}
     show(found)
+    # For `scripts/clock`, which compares its model with this run.
+    last = OUT / "last.json"
+    before = json.loads(last.read_text())["programs"] if last.exists() else {}
+    last.write_text(json.dumps({"programs": {p: found.get(p) or before[p] for p in programs if p in found or p in before}}))
     if not args.programs and not also: write(programs, found)
+
+
+def span(size): return f"({min(size['places'].values()):.2f}–{max(size['places'].values()):.2f})"
+
+
+def gains(programs, forms, args):
+    """Each program without each of the rules that it uses: what the model promises for a round, and what the clock says.
+
+    The model is a price for each operation. `heather build --report --json` has the cost of a round by it (`cost`), so
+    another model only has to put its number there."""
+    chosen = {p: f for p, about in programs.items() if (f := next((f for f in about["forms"] if forms[f]["ok"]), None))}
+
+    def built(job):
+        p, rule = job
+        place, done = build_alone(p, chosen[p], "--report", "--json", *(["--without", rule] if rule else []), place="gains/" + (rule or "all").rsplit("::", 1)[-1])
+        if done.returncode: return None
+        return {"report": json.loads(done.stdout), **machine_code(place / "target/race.o", chosen[p]), "header": (place / "target/race.h").read_text()}
+    full = dict(zip(chosen, parallel(built, [(p, None) for p in chosen])))
+    jobs = [(p, rule) for p in chosen for rule in sorted({r for f in full[p]["report"] for r in f["rules"]})]
+    less = dict(zip(jobs, parallel(built, jobs)))
+    # The same code without a rule: another one did it, or its value wasn't needed.
+    changed = [j for j in jobs if less[j] and less[j]["code"] != full[j[0]]["code"]]
+    also = {}
+    for p, rule in changed:
+        folder = also.setdefault(rule, OUT / "gains" / "code" / rule.replace("::", "."))
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{p}.s").write_text(assembly(chosen[p], less[p, rule]))
+    versions = dict(zip(chosen, parallel(lambda p: executables(p, {**programs[p], "forms": [chosen[p]]}, forms, {r: d for r, d in also.items() if (p, r) in changed}, ["gcc"])[0], chosen)))
+    for p, vs in versions.items():
+        said = {v: {sh(moved(exe, far), "check") for far in PLACES} for v, (exe, _) in vs.items()}
+        if wrong := [v for v in vs if said[v] != said["gcc"] or len(said[v]) > 1]: sys.exit(f"{p}: other answers than gcc -O2 without {', '.join(wrong)}")
+    small = {p: next(int(m) for m in re.findall(r"counted = (\d+)", (BENCH / "programs" / p / "case.c").read_text())) for p in chosen}
+    runs = [(p, v) for p, vs in versions.items() for v in vs if v != "gcc" and len(vs) > 2]
+    counts = dict(zip(runs, parallel(lambda j: count(*versions[j[0]][j[1]], small[j[0]]), runs)))
+    best = {j: {far: math.inf for far in PLACES} for j in runs}
+    for _ in range(args.rounds):
+        for far in PLACES:
+            for j in runs: best[j][far] = min(best[j][far], timed(moved(versions[j[0]][j[1]][0], far), quiet(), args.ms)[0][1])
+    # The place alone changes the time by up to this much around the middle, on most of the places.
+    def unsure(j): return (max(best[j].values()) - min(best[j].values())) / 4
+
+    # By loops that go on: the functions of a program that have one.
+    def cost(made): return sum(f["after"]["cost"] for f in made["report"] if f["after"]["loops_deep"])
+    def says(p, rule): return sum(l["saves"] for f in full[p]["report"] for l in f["lines"] if l["rule"] == rule and l["loops_deep"] and l["loops_deep"] == f["after"]["loops_deep"])
+    rows = []
+    for p, rule in changed:
+        on, off = counts[p, "heather"], counts[p, rule]
+        rounds = max(n for _, _, n in on["listing"]) / on["items"]
+        a, b = (statistics.median(best[p, v].values()) for v in ("heather", rule))
+        rows.append((p, rule, says(p, rule), cost(less[p, rule]) - cost(full[p]), (b - a) / rounds, (off["all"] / off["items"] - on["all"] / on["items"]) / rounds, (unsure((p, "heather")) + unsure((p, rule))) / rounds))
+    rows.sort(key=lambda r: -r[4])
+    refused = [j for j in jobs if not less[j]]
+    out = ["# What each rule promises, and what it brings", "",
+           "Written by `scripts/race --gains`, " + datetime.date.today().isoformat() + f". For {len(chosen)} programs, each of the rules that the optimizer used was left out in turn (`heather build --without=RULE`). The numbers are cycles for one round of the innermost loop, and positive if the rule helps. A bold one is more than the noise.", "",
+           "| Column | What it is |", "| --- | --- |",
+           "| the line | what `--report` promises for the uses of this rule, added up |",
+           "| the round | what the model says of the whole round: its cost without the rule, less that with it. The model is a price for each operation now. Another one only has to give this number |",
+           "| measured | the same difference by the clock, with data in the first cache, and the middle of four places for the code |",
+           "| ± | how much of that can be where the code lies: a quarter of the way from its best place to its worst, for both programs together |",
+           "| instructions | how many instructions fewer a round has with the rule |", "",
+           "| Program | Without the rule | the line | the round | measured | ± | instructions |", "| --- | --- | --: | --: | --: | --: | --: |"]
+    out += [f"| {p} | `{rule.removeprefix('Native::Optimize::')}` | {line} | {model} | {'**%.2f**' % clock if abs(clock) > 2 * noise + 0.05 else '%.2f' % clock} | {noise:.2f} | {fewer:.2f} |" for p, rule, line, model, clock, fewer, noise in rows]
+    same = [j for j in jobs if less[j] and j not in changed]
+    out += ["", f"In {len(same)} of {len(jobs)} cases the code is the same without the rule."] + ([f"Without it, these don't compile: " + ", ".join(f"{p} (`{r.removeprefix('Native::Optimize::')}`)" for p, r in refused) + "."] if refused else [])
+    print("\n".join(out))
+    if not args.programs: (RESULTS / "gains.md").write_text("\n".join(out) + "\n")
 
 
 def code_size(version):
@@ -250,11 +343,11 @@ def code_size(version):
 
 
 def show(found):
-    print("\nCycles for an item at each size, and the worst round in brackets.")
+    print("\nCycles for an item at each size: the middle of four places for the code, and from the best to the worst place.")
     for p, f in found.items():
-        print(f"\n{p:22}" + "".join(f"{s['size']:>19,}" for s in f["versions"]["gcc"]["sizes"]) + "   instructions")
+        print(f"\n{p:22}" + "".join(f"{s['size']:>25,}" for s in f["versions"]["gcc"]["sizes"]) + "   instructions")
         for v, r in f["versions"].items():
-            print(f"  {NAMES.get(v, v):20}" + "".join(f"{s['cycles']:10.2f} {'(%.2f)' % s['worst']:>8}" for s in r["sizes"]) + f"{r['instructions']:15.2f}")
+            print(f"  {NAMES.get(v, v):20}" + "".join(f"{s['cycles']:9.2f} {span(s):>15}" for s in r["sizes"]) + f"{r['instructions']:15.2f}")
 
 
 # ## The pages in bench/results
@@ -268,25 +361,30 @@ def write(programs, found):
              "processor": f"{cpu['model name']}, family {cpu['cpu family']} model {cpu['model']}, {JOBS} processors",
              "compilers": f"{sh('gcc', '--version').splitlines()[0]}, {sh('rustc', '--version').strip()}"}
     compiled = {p: f for p, f in found.items() if "heather" in f["versions"]}
-    slower = {p: speed(f, "heather") / speed(f, "gcc") for p, f in compiled.items()}
-    middle = 2 ** (sum(math.log2(r) for r in slower.values()) / len(slower)) if slower else 0
+    # Next to gcc -O2, and to all that gcc can do with this processor. The average is a geometric mean.
+    slower = {mark: {p: speed(f, "heather") / speed(f, mark) for p, f in compiled.items()} for mark in ("gcc", "gccv")}
+    middle = {mark: 2 ** (sum(map(math.log2, r.values())) / len(r)) if r else 0 for mark, r in slower.items()}
+    half = {mark: statistics.median(r.values()) if r else 0 for mark, r in slower.items()}
+    far = sum(not 0.5 < r < 2 for r in slower["gcc"].values())
     facts = f"{about['date']}, commit {about['commit']}  \n{about['processor']}  \n{about['compilers']}\n"
     rows = []
     for p, f in found.items():
         cells = [f"{speed(f, v):.2f}" if v in f["versions"] else "" for v in NAMES]
         reason = ("" if p in compiled else "**refused**: ") + programs[p].get("why", "nobody has looked into this one yet").split(". ")[0].rstrip(".")
-        rows.append(f"| [{p}]({p}.md) | {programs[p]['item']} | {' | '.join(cells)} | {'**%.1f**' % slower[p] if p in slower else ''} | {reason} |")
+        rows.append(f"| [{p}]({p}.md) | {programs[p]['item']} | {' | '.join(cells)} | {' | '.join('**%.1f**' % r[p] if p in r else '' for r in slower.values())} | {reason} |")
     (RESULTS / "README.md").write_text(f"""# Heather's compiler next to C and Rust
 
 Written by `scripts/race`. [How to read it](../README.md), and [what would help most](../what-would-help.md).
 
 {facts}
-{len(compiled)} of {len(found)} programs compile. In the middle, their code takes {middle:.1f} times as long as that of `gcc -O2`.
+{len(compiled)} of {len(found)} programs compile. In the middle, their code takes {half['gcc']:.1f} times as long as that of `gcc -O2`, and
+{half['gccv']:.1f} times as long as that of `gcc -O3 -march=native`, which uses vectors. On average it is {middle['gcc']:.2f} and {middle['gccv']:.2f}.
+A few programs move the average a lot: {far} are at least twice as fast or slow as `gcc -O2`.
 
 The numbers are cycles for one item, with data that fits in the first cache. A page for each program has the larger sizes and the machine code.
 
-| program | an item is a | Heather | gcc -O2 | gcc -O3 native | rustc -O | Heather ÷ gcc -O2 | why |
-|---|---|--:|--:|--:|--:|--:|---|
+| program | an item is a | Heather | gcc -O2 | gcc -O3 native | rustc -O | Heather ÷ gcc -O2 | ÷ gcc -O3 native | why |
+|---|---|--:|--:|--:|--:|--:|--:|---|
 """ + "\n".join(rows) + "\n")
     for p, f in found.items(): (RESULTS / f"{p}.md").write_text(page(p, programs[p], f, facts))
     last = json.loads((RESULTS / "results.json").read_text())["programs"] if (RESULTS / "results.json").exists() else {}
@@ -294,8 +392,8 @@ The numbers are cycles for one item, with data that fits in the first cache. A p
     kept = {p: {**f, "versions": {v: {k: x for k, x in r.items() if k != "counts"} for v, r in f["versions"].items()}} for p, f in found.items()}
     (RESULTS / "results.json").write_text(json.dumps({**about, "programs": kept}, indent=1, ensure_ascii=False) + "\n")
     history = RESULTS / "history.md"
-    if not history.exists(): history.write_text("# Each full run\n\n| date | commit | processor | programs that compile | Heather ÷ gcc -O2, in the middle | instructions for one item, where they changed |\n|---|---|---|--:|--:|---|\n")
-    with history.open("a") as out: out.write(f"| {about['date']} | {commit} | {about['processor']} | {len(compiled)} of {len(found)} | {middle:.2f} | {changed} |\n")
+    if not history.exists(): history.write_text("# Each full run\n\n| date | commit | processor | programs that compile | Heather ÷ gcc -O2, on average | ÷ gcc -O3 -march=native | instructions for one item, where they changed |\n|---|---|---|--:|--:|--:|---|\n")
+    with history.open("a") as out: out.write(f"| {about['date']} | {commit} | {about['processor']} | {len(compiled)} of {len(found)} | {middle['gcc']:.2f} | {middle['gccv']:.2f} | {changed} |\n")
     print(f"\nchanged since the last run: {changed}\nwrote {(RESULTS / 'README.md').relative_to(ROOT)}")
 
 
@@ -322,9 +420,9 @@ def page(name, about, f, facts):
     now = versions["heather"]["instructions"] if form else None
     old = "why" in about and changed_much(about.get("instructions"), now)
     out.append(about.get("why", "Nobody has looked into this one yet.") + (f" **This was written for older machine code, {old}.**" if old else "") + "\n")
-    out.append(f"Cycles for one {about['item']}: the best round, and the worst in brackets.\n\n| size | " + " | ".join(NAMES[v] for v in versions) + " |\n|--:|" + "--:|" * len(versions))
+    out.append(f"Cycles for one {about['item']}: the middle of four places for the code, and from the best to the worst place in brackets.\n\n| size | " + " | ".join(NAMES[v] for v in versions) + " |\n|--:|" + "--:|" * len(versions))
     for i, s in enumerate(versions["gcc"]["sizes"]):
-        out.append(f"| {s['size']:,} | " + " | ".join(f"{r['sizes'][i]['cycles']:.2f} ({r['sizes'][i]['worst']:.2f})" for r in versions.values()) + " |")
+        out.append(f"| {s['size']:,} | " + " | ".join(f"{r['sizes'][i]['cycles']:.2f} {span(r['sizes'][i])}" for r in versions.values()) + " |")
     out.append("| instructions | " + " | ".join(f"{r['instructions']:.2f}" for r in versions.values()) + " |")
     out.append("| bytes of code | " + " | ".join(str(r["bytes"]) for r in versions.values()) + " |\n")
     for refused, said in f["refused"].items(): out.append(f"The compiler refuses `{refused}`:\n\n```\n{said.split(chr(10) + 'exports = ')[0]}\n```\n")
@@ -357,4 +455,4 @@ def listing(counts):
 def often(n): return "" if n == 0 else "·" if n < 0.005 else f"{n:.2f}"
 
 
-main()
+if __name__ == "__main__": main()

@@ -37,8 +37,12 @@ structure Memo (D : Signature) where
   heads : DHashMap (Ctx × Expr × Expr) fun k => { t // Conv D k.1 k.2.1 k.2.2 t } := {}
   forced : DHashMap (Ctx × Expr × Expr) fun k => { t // Conv D k.1 k.2.1 k.2.2 t } := {}
   same : DHashMap (Ctx × Expr × Expr × Expr) fun k => PLift (Conv D k.1 k.2.1 k.2.2.1 k.2.2.2) := {}
-  /-- Comparisons that failed, and those that are open. So a question that comes up again below itself fails there. -/
+  /-- Comparisons that failed. -/
   apart : HashSet (Ctx × Expr × Expr × Expr) := {}
+  /-- Questions that wait for others, each with how many it waits below. Coming back to one of them is a no for now. -/
+  asking : HashMap (Ctx × Expr × Expr × Expr) Nat := {}
+  /-- The outermost of these that a no since then rests on. Such a no isn't remembered, since it can turn out to be a yes. -/
+  rests : Option Nat := none
   /-- What is known about functions on numbers. -/
   quick : DHashMap Nat fun i => Option (Count.Quick D i) := {}
   /-- The word types, by their number. -/
@@ -73,7 +77,7 @@ def limited {α : Type} (n : Nat) (x : M D α) : M D (Option α) := do
   let before ← get
   modify fun m => { m with steps := min n m.steps }
   let r ← tryCatch (some <$> x) fun _ => return none
-  modify fun m => { m with steps := before.steps - (min n before.steps - m.steps), apart := before.apart }
+  modify fun m => { m with steps := before.steps - (min n before.steps - m.steps), apart := before.apart, asking := before.asking, rests := before.rests }
   return r
 
 /-- A term without variables. -/
@@ -893,17 +897,31 @@ partial def same (G : Ctx) (T a b : Expr) (ha : HasType D G a T) (hb : HasType D
   if eq : a = b then return ⟨eq ▸ .nil ha⟩
   if let some p := (← get).same.get? (G, T, a, b) then return p
   if let some ⟨p⟩ := (← get).same.get? (G, T, b, a) then return ⟨p.symm⟩
-  if (← get).apart.contains (G, T, a, b) then refuse "different terms"
-  modify fun m => { m with apart := m.apart.insert (G, T, a, b) }
-  let p ← if let some (⟨c⟩, t) ← short G (T.free ||| (a.free ||| b.free)) then do
+  let question := (G, T, a, b)
+  if (← get).apart.contains question then refuse "different terms"
+  let earlier := (← get).rests
+  if let some n := (← get).asking.get? question then
+    modify fun m => { m with rests := some (min n (earlier.getD n)) }
+    refuse "different terms"
+  let depth := (← get).asking.size
+  modify fun m => { m with asking := m.asking.insert question depth, rests := none }
+  let work : M D (PLift (Conv D G T a b)) := do
+    if let some (⟨c⟩, t) ← short G (T.free ||| (a.free ||| b.free)) then
       let ⟨ha⟩ ← verify t.ctx (t.down a) (t.down T)
       let ⟨hb⟩ ← verify t.ctx (t.down b) (t.down T)
       let ⟨p⟩ ← same t.ctx _ _ _ ha hb
-      pure ⟨t.equal c p⟩
-    else do
-      tick
-      compare G T a b ha hb
-  modify fun m => { m with apart := m.apart.erase (G, T, a, b), same := m.same.insert (G, T, a, b) p }
+      return ⟨t.equal c p⟩
+    tick
+    compare G T a b ha hb
+  let p ← tryCatch work fun e => do
+    modify fun m =>
+      let final := m.rests.all (depth ≤ ·)
+      { m with
+        asking := m.asking.erase question
+        apart := if final && e matches .refused _ then m.apart.insert question else m.apart
+        rests := if final then earlier else some (min (m.rests.getD depth) (earlier.getD depth)) }
+    throw e
+  modify fun m => { m with asking := m.asking.erase question, same := m.same.insert question p, rests := earlier }
   return p
 
 /-- First whether the two are built alike, then by the head of their type. -/

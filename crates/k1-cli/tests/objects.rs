@@ -323,7 +323,7 @@ fn the_report_has_three_forms() {
     let build = ["build", "facts.hthr", "--export", "low", "--export", "sum_of", "--export", "mixed", "--export", "either", "--export", "half", "--obj", "facts.o"];
     let all = |name: &str| at.answer(&[&build[..], &[&format!("--report={name}")]].concat()).split_once(&format!("\n\n{name}\n")).unwrap().1.to_owned();
     // With the place of the expression and the name of the rule, which is a theorem.
-    let low = |value: &str, limit: u64| format!("`({value}) & {limit}` is `{value}` by the rule `Native::Optimize::Standard::and_low`, if this is known: `({value}) <= {limit}`. That would save about 1 cycle");
+    let low = |value: &str, limit: u64| format!("`({value}) & {limit}` is `{value}` by the rule `Native::Optimize::Standard::and_low`, if this is known: `({value}) <= {limit}`");
     let said = all("low");
     assert!(said.ends_with(&format!("  did\n    nothing\n\n  is left\n    no load, store, division or test\n\n  would help\n    {}27: {}\n", line("fn low"), low("x + y", 255))), "{said}");
     assert!(all("sum_of").ends_with("  would help\n    no fact that a rule asks for is missing\n"));
@@ -334,7 +334,7 @@ fn the_report_has_three_forms() {
     // The deepest loop first. An expression is written as in the source, and a name stands for its value.
     let mixed = all("mixed");
     let help: Vec<_> = mixed.split("would help\n").nth(1).unwrap().lines().take(2).collect();
-    assert!(help[0].contains(&format!("{}14: ", line("(i * k)"))) && help[0].ends_with("(i * k) <= 65535`. That would save about 1 cycle in each round"), "{mixed}");
+    assert!(help[0].contains(&format!("{}14: ", line("(i * k)"))) && help[0].ends_with("(i * k) <= 65535`"), "{mixed}");
     assert_eq!(help[1], format!("    {}10: {}", line("(both & 255)"), low("x + k", 255).replacen("(x + k) & 255", "both & 255", 1)));
     // Two loops have such an expression, so it names neither.
     let either = all("either");
@@ -344,7 +344,7 @@ fn the_report_has_three_forms() {
     let short = at.answer(&[&build[..], &["--report"]].concat());
     let row = short.lines().find(|l| l.starts_with("half ")).unwrap();
     assert!(row.contains(&format!("`(hi - lo) / 2` is `(hi - lo) >> 1` (line {})", line("(hi - lo) / 2").split(':').nth(1).unwrap())) && row.ends_with("2 tests"), "{short}");
-    assert!(short.contains("\nwould help most\n  ") && short.contains("\n    saves about 1 cycle in each round\n"), "{short}");
+    assert!(short.contains("\nwould help most\n  ") && short.contains("\n    saves about 2 cycles in each round\n"), "{short}");
 
     // Nothing but JSON, with the same lines.
     let json: serde_json::Value = serde_json::from_str(&at.answer(&[&build[..], &["--report", "--json"]].concat())).unwrap();
@@ -1075,25 +1075,24 @@ fn object_of(test: &str, text: &str) -> Vec<u8> {
     fs::read(at.0.join("one.o")).unwrap()
 }
 
-/// `lower_bound` of std::cost is written for any kind of number, any elements and any comparison
-/// that it is lent. On words that must not cost anything: the object files are equal, byte for byte.
+/// `lower_bound` of std::cost is written for any kind of number, and for elements of any type that
+/// can be compared. On words that must not cost anything: the object files are equal, byte for byte.
 #[test]
 fn a_program_for_any_kind_of_number_is_as_good_as_one_for_words() {
     let any = r#"
 import std::word;
+import std::finite::orders;
 import std::cost::lower_bound;
-import std::cost::operation;
-struct Less { }
-instance Operation<Less, Pair<u32, u32>, Bool> { call := λ less p => (BitVec::unsigned_lt_bit(p.fst, p.snd), less) }
-fn f(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 { (lower_bound(Less::mk, xs, n, key, fits)).fst }
+fn f(xs: List<u32>, key: u32) → u64 { lower_bound(xs, key) }
 "#;
     let words = r#"
 import std::word;
-fn f(xs: List<u32>, key: u32, n: u64, fits: n.toNat() <= len(xs)) → u64 {
-    let mut lo = 0;
-    let mut hi = n;
+fn f(xs: List<u32>, key: u32) → u64 {
+    let n: u64 := BitVec::ofNat(len(xs));
+    let mut lo := 0;
+    let mut hi := n;
     while lo < hi && hi <= n {
-        let m = lo + (hi - lo) / 2;
+        let m := lo + (hi - lo) / 2;
         if xs[m] < key { lo := m + 1; } else { hi := m; }
     }
     lo

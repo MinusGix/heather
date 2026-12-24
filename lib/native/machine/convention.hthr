@@ -172,7 +172,7 @@ namespace Native {
     }
 
     // The caller's number for each number that the called routine has.
-    fn numbered(areas: List<Nat>) → List<Nat> { Cons(0, Cons(1, Cons(2, Cons(3, Cons(4, Cons(5, areas)))))) }
+    fn numbered(areas: List<Nat>) → List<Nat> { Cons(0, Cons(1, Cons(2, Cons(3, Cons(4, Cons(5, Cons(6, areas))))))) }
 
     // An instruction, a call, or the address of a constant: `d` gets the place that is `k`
     // bytes into the program's constants. What the last two do depends on the program.

@@ -1,18 +1,18 @@
 # sha256_block: eight values that change places, rotations, and too few registers
 
-2026-12-24 16:43 UTC, commit 5bda407bb  
+2026-12-24 20:02 UTC, commit fdc6c4a4b  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 All words of a round are in registers, and the six that wait for the end are saved once before it. A rotation is one instruction, as with gcc. The round itself is one loop. The constants come from the caller, and could be a table now.
 
-Cycles for one byte: the best round, and the worst in brackets.
+Cycles for one byte: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 256 | 12.73 (12.97) | 10.98 (11.16) | 11.64 (12.23) | 12.30 (12.35) |
-| 8,192 | 13.55 (13.72) | 11.50 (11.73) | 11.84 (17.74) | 13.06 (13.21) |
-| 262,144 | 13.79 (14.74) | 11.99 (12.07) | 12.16 (17.40) | 13.45 (13.71) |
+| 256 | 13.26 (13.20–13.41) | 11.45 (11.40–11.80) | 11.82 (11.36–11.83) | 12.54 (12.50–12.60) |
+| 8,192 | 13.80 (13.69–14.05) | 11.76 (11.64–12.14) | 11.97 (11.91–12.15) | 13.13 (12.81–13.29) |
+| 262,144 | 14.16 (13.99–14.36) | 12.32 (12.12–12.38) | 12.29 (12.21–12.46) | 13.56 (13.22–13.68) |
 | instructions | 70.19 | 61.50 | 50.38 | 62.38 |
 | bytes of code | 1112 | 568 | 527 | 493 |
 
@@ -221,7 +221,7 @@ L4:                                                 0.02  mov r8d,r15d
     1.00  mov r13,rax                               1.00  rol r13d,0x7
     1.00  ror r13d,0x16                             1.00  xor eax,r13d
     1.00  xor r12d,r13d                             1.00  mov r13d,DWORD PTR [rsp+rdi*1-0x58]
-    1.00  mov r13,rcx                               1.00  add r13d,DWORD PTR [rdi+0x495100]
+    1.00  mov r13,rcx                               1.00  add r13d,DWORD PTR [rdi+0x496140]
     1.00  xor r13d,esi                              1.00  add rdi,0x4
     1.00  and r13d,eax                              1.00  add eax,r13d
     1.00  mov r14,rcx                               1.00  mov r13d,ecx

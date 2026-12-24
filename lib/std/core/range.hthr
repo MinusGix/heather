@@ -29,13 +29,12 @@ fn Loop::count_by_until<I, S, R>(c: Operator::Count<I>, n: I, body: (i: I) → S
 }
 
 theorem Loop::count_by_until_unfold<I, S, R>(c: Operator::Count<I>, n: I, body: (i: I) → S → c.number(i) < c.number(n) → Leaving<S, R>, result: S → R, l: Loop<Pair<I, S>, R>, known: l = Loop::count_by_until(c, n, body, result), i: I, s: S): Loop::run(l, (i, s)) = Condition::choose(Range::under(c, n, i), λ h => Leaving::then(body(i, s, h), λ t => Loop::run(l, (c.next(i), t))), result(s)) {
-    chain(Loop::repeat_until_unfold<Pair<I, S>, R>(λ s => sub(c.number(n), c.number(s.fst)), λ s => c.number(s.fst) < c.number(n), λ s => Range::under(c, n, s.fst), λ s h => Leaving::map(body(s.fst, s.snd, h), Range::next_count(c, n, s.fst, s.snd, h)), λ s => result(s.snd), l, known, (i, s)),
-        Condition::choose_same(Range::under(c, n, i), λ h => Leaving::then(Leaving::map(body(i, s, h), Range::next_count(c, n, i, s, h)), λ t => Loop::run(l, t.next)), λ h => Leaving::then(body(i, s, h), λ t => Loop::run(l, (c.next(i), t))), result(s), result(s),
-            λ h => Leaving::then_map(body(i, s, h), Range::next_count(c, n, i, s, h), λ t => Loop::run(l, t.next)), λ _ => Refl()))
+    Loop::repeat_until_unfold<Pair<I, S>, R>(λ s => sub(c.number(n), c.number(s.fst)), λ s => c.number(s.fst) < c.number(n), λ s => Range::under(c, n, s.fst), λ s h => Leaving::map(body(s.fst, s.snd, h), Range::next_count(c, n, s.fst, s.snd, h)), λ s => result(s.snd), l, known, (i, s)).trans(Condition::choose_same(Range::under(c, n, i), λ h => Leaving::then(Leaving::map(body(i, s, h), Range::next_count(c, n, i, s, h)), λ t => Loop::run(l, t.next)), λ h => Leaving::then(body(i, s, h), λ t => Loop::run(l, (c.next(i), t))), result(s), result(s),
+        λ h => Leaving::then_map(body(i, s, h), Range::next_count(c, n, i, s, h), λ t => Loop::run(l, t.next)), λ _ => Refl()))
 }
 
 theorem Loop::count_by_until_next<I, S, R>(c: Operator::Count<I>, n: I, body: (i: I) → S → c.number(i) < c.number(n) → Leaving<S, R>, result: S → R, l: Loop<Pair<I, S>, R>, known: l = Loop::count_by_until(c, n, body, result), i: I, s: S, next: R, same: ∀ h: c.number(i) < c.number(n), Leaving::then(body(i, s, h), λ t => Loop::run(l, (c.next(i), t))) = next): Loop::run(l, (i, s)) = Bool::select(Range::under(c, n, i).bit, next, result(s)) {
-    chain(Loop::count_by_until_unfold(c, n, body, result, l, known, i, s), Condition::choose_plain(Range::under(c, n, i), λ h => Leaving::then(body(i, s, h), λ t => Loop::run(l, (c.next(i), t))), result(s), next, same))
+    Loop::count_by_until_unfold(c, n, body, result, l, known, i, s).trans(Condition::choose_plain(Range::under(c, n, i), λ h => Leaving::then(body(i, s, h), λ t => Loop::run(l, (c.next(i), t))), result(s), next, same))
 }
 
 // Counting in another type is counting with the numbers in it.
@@ -50,7 +49,7 @@ theorem count_until_as<I, S, R>(c: Operator::Count<I>, x: I, body: (i: ℕ) → 
     let next := λ(p: I × S, h: c.number(p.fst) < c.number(x)) => Range::next_count(c, x, p.fst, p.snd, h);
     Loop::repeat_until_is<I × S, R>(λ s => sub(c.number(x), c.number(s.fst)), λ s => c.number(s.fst) < c.number(x), λ s => Range::under(c, x, s.fst), λ s h => Leaving::map(body(c.number(s.fst), s.snd, h), next(s, h)), λ s => result(s.snd),
         λ p => Loop::run(l, (c.number(p.fst), p.snd)),
-        λ p => chain(Loop::count_until_unfold(c.number(x), body, result, l, Refl(), c.number(p.fst), p.snd), Condition::choose_same(Range::under(c, x, p.fst), _, λ h => Leaving::then(Leaving::map(body(c.number(p.fst), p.snd, h), next(p, h)), λ t => Loop::run(l, (c.number(t.next.fst), t.next.snd))), _, _,
+        λ p => Loop::count_until_unfold(c.number(x), body, result, l, Refl(), c.number(p.fst), p.snd).trans(Condition::choose_same(Range::under(c, x, p.fst), _, λ h => Leaving::then(Leaving::map(body(c.number(p.fst), p.snd, h), next(p, h)), λ t => Loop::run(l, (c.number(t.next.fst), t.next.snd))), _, _,
             λ h => {
                 rw(Leaving::then_map);
                 J(λ k e => Leaving::then(body(c.number(p.fst), p.snd, h), λ t => Loop::run(l, (k, t))) = Leaving::then(body(c.number(p.fst), p.snd, h), λ t => Loop::run(l, (c.number(c.next(p.fst)), t))), Refl(), c.steps(p.fst, x, h))

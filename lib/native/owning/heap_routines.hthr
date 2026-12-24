@@ -1,0 +1,16 @@
+// The four routines of a heap that the new code calls (`Heap_code` in `memory`), for any `Memory`.
+import std::word;
+import std::num;
+import std::memory::memory;
+
+// `a + b` words, or `None`. More than a word can count is more than there is. A block without places is nowhere.
+fn block_take<M: Memory>(h: &mut M, a, b: u64) → Option<u64> {
+    let n := a + b;
+    if n < a { None } else if n = 0 { Some(0) } else { h.take(n) }
+}
+
+fn block_give<M: Memory>(h: &mut M, b, n: u64) {
+    if n != 0 {
+        h.give(b, n);
+    }
+}

@@ -2,7 +2,7 @@
 //! about the whole program (`Standalone` in lib/native/whole.hthr).
 use super::*;
 
-const PROGRAM: [&[&str]; 5] = [&["std", "world", "read"], &["std", "world", "input"], &["native", "lent"], &["native", "sending"], &["native", "whole"]];
+const PROGRAM: [&[&str]; 8] = [&["std", "world", "read"], &["std", "world", "input"], &["native", "lent"], &["native", "sending"], &["native", "whole"], &["native", "object", "outcome"], &["native", "object", "placed"], &["native", "object", "program"]];
 
 /// The bytes that an input can hold at a time (`zero_page` in lib/native/lent.hthr).
 const PAGE: usize = 4096;
@@ -88,46 +88,36 @@ pub(crate) fn there(source: &str) -> bool {
 /// Compile `main` with all that it calls, and have the kernel check the proof about it.
 pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, keep_proof: bool) -> Result<Program, String> {
     let exports = std::slice::from_ref(main);
-    let questions = Questions::new(roots, exports, keep_proof, &PROGRAM)?;
+    let questions = Questions::new(roots, exports, keep_proof, &PROGRAM, None)?;
     questions.ask(workspace, |client| {
         let refuse = |why: &str| refusal(main, why);
         let mut code = Code::default();
         let (function, shape) = questions.main(client, main, &questions.modules[0], &mut code)?;
-        let mut all = Vec::new();
-        code.add_called(&mut all, &function.calls, 0, CALLS);
-        let parts: Vec<_> = all.iter().map(|r| r.part.clone()).chain([function.part()]).collect();
+        let functions = [function];
+        questions.compile_all(client, exports, &functions, &mut code)?;
+        let [function] = &functions;
         let names: Vec<_> = shape.lent.iter().map(|k| k.written()).collect();
-        let definitions = format!("{RULES}\n{}{}    // The program: all its routines, and what `main` is lent.
+        let definitions = format!("{rules}\n{}    // The program: all its routines, and what `main` is lent.
     fn whole → Native::Standalone {{
         Native::Standalone {{
-            target: Native::Target::usual,
-            rules: rules,
-            parts: [{}],
+            parts: Native::routines(all),
+            code: all.compiled,
             name: main::native.routine.name,
             room: {},
             lent: [{}],
             status: {},
         }}
-    }}\n\n", shape.starts(&format!("{}::main", questions.modules[0])).0, natives(&function, &code), parts.join(", "), shape.room(), names.join(", "), shape.status);
-        let mut trial = client.elaborate(&questions.question(&format!("{definitions}    fn outcome → Nat {{ whole.outcome }}\n")))?;
+    }}\n\n", routines(&functions, &code), shape.room(), names.join(", "), shape.status, rules = questions.rules);
+        let mut trial = ask(client, "compile the program", &questions.question(&format!("{definitions}    fn outcome → Nat {{ whole.outcome }}\n")))?;
         let last = trial.len() - 1;
         let file = match &text(&mut trial, last).map_err(|e| refuse(&e))?[..] {
             [1, file @ ..] if !file.is_empty() => file.to_vec(),
-            [1, ..] => return Err(refuse("a file can't hold it: it is too large")),
-            [0] => {
-                // Some routine has no code. Looking at each by itself gives the reason.
-                questions.compile_all(client, exports, &mut [function], &mut code)?;
-                return Err(refuse("the compiler gave no answer"))
-            }
+            [1, ..] | [0] => return Err(refuse("a file can't hold it: it is too large")),
             [0, why @ ..] => return Err(refuse(&String::from_utf8_lossy(why))),
             _ => return Err(refuse("the compiler gave no answer")),
         };
-        let proof = proof(&questions.head, &definitions, &function, &shape, &code, &file);
-        client.elaborate(&proof).map_err(|e| {
-            let e = e.to_string();
-            if e.contains("ran out of steps") { refuse(&too_long("this one")) }
-            else { io::Error::other(format!("the kernel doesn't accept the proof about this program, which is a mistake in Heather:\n{e}")) }
-        })?;
+        let proof = proof(&questions.head, &definitions, function, &shape, &code, &file);
+        ask(client, "check the proof", &proof).map_err(|e| code.unproved(exports, &e))?;
         Ok(Program { file, proof })
     })
 }
@@ -156,11 +146,11 @@ impl Questions {
         let shape = Shape { lent, status };
         let (before, path) = shape.starts(&path);
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
-        let mut trial = client.elaborate(&self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&said(e)))?;
+        let mut trial = ask(client, "read the function", &self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&said(e)))?;
         let last = trial.len() - 1;
         let calls = code.callees(&mut trial, last, NEEDS).ok_or_else(|| refuse("the reader's answer isn't code"))?;
         let number = trial.body(last).and_then(number);
-        let main = Compiled { name: "main", path, signature, params: vec![], ways: vec![], number, calls, guard: None, separate: None, answer: Answer::default() };
+        let main = Compiled { name: "main", before, path, signature, params: vec![], ways: vec![], number, calls, guard: None, separate: None, answer: Answer::default() };
         Ok((main, shape))
     }
 }
@@ -187,6 +177,7 @@ fn proof(head: &str, definitions: &str, main: &Compiled<'_>, shape: &Shape, code
             {back}
         }})), Native::zeros_over(xs, long), {})", call("page"), runs)
     } else { format!("λ o _ _ => {runs}") };
+    let (each, made) = made(code, true);
     let call = call(if page { "Native::zero_page" } else { "" });
     format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.
@@ -204,13 +195,16 @@ namespace Proof {{
 
     theorem does: whole.Does(main) {{ Native::Standalone::Does::mk(⟨_, Refl()⟩, {returns}) }}
 
+    // The compiler makes this code.
+{each}    theorem right: whole.Right {{ λ ok => Native::pieces_compile(rules, all, {made}, ok) }}
+
     fn file → List<u8> {{ {} }}
 
-    // The compiler makes this file.
+    // This is the file with it.
     theorem passes: whole.passes(file) = true {{ chain(Refl(), Refl()) }}
 
     // Whoever starts the file gets what `main` says.
-    theorem made: whole.Made(main, file) {{ whole.made(main, does, file, passes) }}
+    theorem made: whole.Made(main, file) {{ whole.made(right, main, does, file, passes) }}
 }}
 ", links(code), literal(file))
 }

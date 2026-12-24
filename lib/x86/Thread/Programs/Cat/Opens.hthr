@@ -104,7 +104,7 @@ namespace Cat {
     // The numbers after it was opened, if it was.
     fn numbers(n: Numbers, got: Result<Bits(64), Error>) → Numbers {
         match got {
-            Ok(number) => Numbers { file: λ x => if beq(x, number) { Some(n.count) } else { n.file(x) }, count: Succ(n.count) },
+            Ok(number) => Numbers { file: λ x => if beq(x, number) { Some(n.count) } else { n.file(x) }, count: Succ(n.count), sorts: n.sorts },
             Err(_) => n
         }
     }

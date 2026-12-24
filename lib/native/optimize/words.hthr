@@ -248,6 +248,18 @@ namespace Native {
                 }
             }
 
+            // The same place can have another value in the next part of the code. So a value that a label or a
+            // loop brings has a number for both, and is `v8_3`: at place 8, bound in part 3. A parameter is
+            // `v1`, or its name.
+            fn bound_in(part, place: Nat) → Nat { 10000 * part + place }
+
+            fn held_shown(m: Nat) → Text() {
+                match m / 10000 {
+                    Zero => append(b"v", number_shown(m)),
+                    Succ(p) => joined([b"v", number_shown(m % 10000), b"_", number_shown(p + 1)])
+                }
+            }
+
             // How an operation is written: alone, or as part of another one.
             fn Style → Sort { Op → List<Text()> → Text() }
 
@@ -282,7 +294,7 @@ namespace Native {
                         Some(c) => or_text(constant_shown(c.ty, (facts()).only(c.ty, c.known)), match c.first {
                             Some(f) => style(f.op, map(f.args, inner(part_shown))),
                             None => match c.held {
-                                Some(m) => or_text(nth(names, m), append(b"v", number_shown(m))),
+                                Some(m) => or_text(nth(names, m), held_shown(m)),
                                 None => b"_"
                             }
                         })

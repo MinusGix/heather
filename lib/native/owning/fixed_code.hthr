@@ -1,0 +1,99 @@
+// A room of a size that never changes, in the code: a number and a buffer.
+import std::word;
+import std::num;
+import std::memory::memory;
+import std::memory::memory::fixed;
+import std::memory::heap::table;
+import std::memory::heap::pages;
+import std::memory::heap;
+import native::native::{ Native };
+import native::native;
+import native::forms;
+import native::heap;
+import native::value;
+import self::heap_routines;
+import self::memory;
+import self::memory_says;
+import self::heap_in_code;
+import native::program;
+import native::native::{ Linked };
+import std::memory::memory::growing;
+import std::data::list::list;
+
+fn fixed_block_take(count: u64, h: &mut Fixed(count), a, b: u64) → Option<u64> { block_take(&mut h, a, b) }
+
+fn fixed_block_take::native → Native(fixed_block_take) { by read }
+
+fn fixed_block_give(count: u64, h: &mut Fixed(count), b, n: u64) {
+    block_give(&mut h, b, n);
+}
+
+fn fixed_block_give::native → Native(fixed_block_give) { by read }
+
+fn fixed_word(count: u64, h: Fixed(count), b, i: u64) → u64 { h.word(b, i) }
+
+fn fixed_word::native → Native(fixed_word) { by read }
+
+fn fixed_set_word(count: u64, h: &mut Fixed(count), b, i, x: u64) {
+    h.set_word(b, i, x);
+}
+
+fn fixed_set_word::native → Native(fixed_set_word) { by read }
+
+namespace Native {
+    namespace Owning {
+        namespace InHeap {
+            fn fixed_code → Heap_code { Heap_code::mk([w64_], [Ty::buffer(Width::w64)], fixed_block_take::native.routine.name, fixed_block_give::native.routine.name, fixed_word::native.routine.name, fixed_set_word::native.routine.name) }
+
+            // They have the types that the step expects.
+            theorem fixed_take_is: take_routine(fixed_code) = fixed_block_take::native.routine { Refl() }
+
+            theorem fixed_give_is: give_routine(fixed_code) = fixed_block_give::native.routine { Refl() }
+
+            theorem fixed_word_is: word_routine(fixed_code) = fixed_word::native.routine { Refl() }
+
+            theorem fixed_set_word_is: set_word_routine(fixed_code) = fixed_set_word::native.routine { Refl() }
+        }
+    }
+}
+
+// # What the four do
+fn FixedFits({ count: u64 }, h: Fixed(count)) → Sort { len(h.room.pages.words) < pow(2, 64) }
+
+fn fixed_steady(count: u64) → List<Native::Value> { [Native::Owning::InHeap::word_value(count)] }
+
+fn fixed_moving({ count: u64 }, h: Fixed(count)) → List<Native::Value> { [Native::Value::mk(Native::Ty::buffer(Native::w64), h.room.pages.words)] }
+
+theorem taken_long({ count: u64 }, h: Fixed(count), a, b: u64): len(((block_take(h, a, b)).snd).room.pages.words) = len(h.room.pages.words) {
+    rw(block_take);
+    if a + b < a { Refl() } else { if a + b = 0 { Refl() } else { Room::take_long(h.room, a + b) } }
+}
+
+theorem given_long({ count: u64 }, h: Fixed(count), b, n: u64): len((block_give(h, b, n)).room.pages.words) = len(h.room.pages.words) {
+    rw(block_give);
+    if n != 0 { Room::give_long(h.room, b, n) } else { Refl() }
+}
+
+theorem set_long({ count: u64 }, h: Fixed(count), b, i, x: u64): len((Pages::set_word(h.room.pages, b, i, x)).words) = len(h.room.pages.words) {
+    rw(Pages::set_word);
+    if b + i < 512 * count { length_replace(_, _, _) } else { Refl() }
+}
+
+// **They do in the code what the functions say.**
+fn fixed_do(count: u64, q: Native::Program(), take_: Linked(fixed_block_take::native, q), give_: Linked(fixed_block_give::native, q), word_: Linked(fixed_word::native, q), set_: Linked(fixed_set_word::native, q)) → RoutinesDo(Native::Owning::InHeap::fixed_code, Native::Returns(q), fixed_steady(count), fixed_moving(count = count), λ(h: Fixed(count)) => FixedFits(h)) {
+    RoutinesDo::mk(
+        λ h a b fits => ⟨{
+            rw(FixedFits, taken_long(h, a, b));
+            fits
+        }, ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_block_take::native, q, take_)(count, ((), ()))(h, (fits, ()))(a, ((), ()))(b, ((), ())))⟩⟩⟩,
+        λ h b n fits => ⟨{
+            rw(FixedFits, given_long(h, b, n));
+            fits
+        }, ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_block_give::native, q, give_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(n, ((), ())))⟩⟩⟩,
+        λ h b i fits => ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_word::native, q, word_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ())))⟩⟩,
+        λ h b i x fits => ⟨eq_subst_r(λ(n: ℕ) => n < pow(2, 64), set_long(h, b, i, x).symm, fits), ⟨_, ⟨_, ((Refl(), Refl()), Native::runs(fixed_set_word::native, q, set_)(count, ((), ()))(h, (fits, ()))(b, ((), ()))(i, ((), ()))(x, ((), ())))⟩⟩⟩
+    )
+}
+
+// **A room of a size that never changes is a heap that the step may have.** `s` is the room when it was new.
+fn fixed_in_code(count: u64, s: Fixed(count), q: Native::Program(), take_: Linked(fixed_block_take::native, q), give_: Linked(fixed_block_give::native, q), word_: Linked(fixed_word::native, q), set_: Linked(fixed_set_word::native, q)) → Native::Owning::InHeap::In_code::<Fixed(count)>(Native::Owning::InHeap::fixed_code, Native::Returns(q)) { remembers_in_code(s, Native::Owning::InHeap::fixed_code, Native::Returns(q), fixed_steady(count), fixed_moving(count = count), Refl(), λ _ => Refl(), λ(h: Fixed(count)) => FixedFits(h), fixed_do(count, q, take_, give_, word_, set_)) }

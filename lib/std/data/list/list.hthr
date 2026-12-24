@@ -590,7 +590,7 @@ theorem nth_some_below<A>(xs: List<A>, i: Nat, a: A): nth(xs, i) == Some(a) → 
     }
 }
 
-theorem nth_present<A>(xs: List<A>, i: Nat, h: i < len(xs)): ∃ a: A, nth(xs, i) == Some(a) { ⟨at(xs, i, h), read_index(xs, i, h).found⟩ }
+theorem nth_present<A>(xs: List<A>, i: Nat, h: ∥i < len(xs)∥): ∃ a: A, nth(xs, i) == Some(a) { ⟨at(xs, i, h), read_index(xs, i, h).found⟩ }
 
 fn list_update<A>(xs: List<A>, i: Nat, f: A → A) → List<A> { update(xs, i, f) }
 
@@ -682,27 +682,17 @@ theorem update_other_same<A>(xs: List<A>, i, k: Nat, b, d: A, ne: (k == i) → E
     J(|o: Option<A>, e: nth(ys, k) == o| update(ys, k, |y: A| or_pad(o, d)) == ys, update_same(ys, d, k), nth_update_other(xs, i, |x: A| b, k, ne))
 }
 
-fn at_below<A>(xs: List<A>, i: Nat, h: i < len(xs)) → A { read_index(xs, i, h).val }
-
-fn list_at<A>(xs: List<A>, i: Nat, h: i < len(xs)) → A { at_below(xs, i, h) }
-
-theorem at_nth<A>(xs: List<A>, i: Nat, h: i < len(xs)): nth(xs, i) == Some(list_at(xs, i, h)) { read_index(xs, i, h).found }
-
-struct IndexBound(i, n: Nat) {
-    below: i < n
-}
-
-fn at_squashed<A>(xs: List<A>, i: Nat, h: IndexBound(i, len(xs))) → A { list_at(xs, i, h.below) }
+theorem at_nth<A>(xs: List<A>, i: Nat, h: ∥i < len(xs)∥): nth(xs, i) == Some(at(xs, i, h)) { read_index(xs, i, h).found }
 
 theorem list_nth_past_none<A>(xs: List<A>, i: Nat, h: len(xs) <= i): nth(xs, i) == None<A> { nth_past_end(xs, i, h) }
 
-theorem at_of_nth_eq<A>(xs, ys: List<A>, i, k: Nat, h: i < len(xs), g: k < len(ys), e: nth(xs, i) == nth(ys, k)): list_at(xs, i, h) == list_at(ys, k, g) { at_of_nth(xs, i, h, at(ys, k, g), e.trans(at_nth(ys, k, g))) }
+theorem at_of_nth_eq<A>(xs, ys: List<A>, i, k: Nat, h: ∥i < len(xs)∥, g: ∥k < len(ys)∥, e: nth(xs, i) == nth(ys, k)): at(xs, i, h) == at(ys, k, g) { at_of_nth(xs, i, h, at(ys, k, g), e.trans(at_nth(ys, k, g))) }
 
-theorem list_at_of_nth<A>(xs: List<A>, i: Nat, a: A, h: i < len(xs), e: nth(xs, i) == Some(a)): list_at(xs, i, h) == a { at_of_nth(xs, i, h, a, e) }
+theorem list_at_of_nth<A>(xs: List<A>, i: Nat, a: A, h: ∥i < len(xs)∥, e: nth(xs, i) == Some(a)): at(xs, i, h) == a { at_of_nth(xs, i, h, a, e) }
 
-theorem at_update_same<A>(xs: List<A>, i: Nat, f: A → A, u: i < len(update(xs, i, f)), h: i < len(xs)): list_at(update(xs, i, f), i, u) == f(list_at(xs, i, h)) { at_of_nth(update(xs, i, f), i, u, f(at(xs, i, h)), nth_update_here(xs, i, f, at(xs, i, h), at_nth(xs, i, h))) }
+theorem at_update_same<A>(xs: List<A>, i: Nat, f: A → A, u: ∥i < len(update(xs, i, f))∥, h: ∥i < len(xs)∥): at(update(xs, i, f), i, u) == f(at(xs, i, h)) { at_of_nth(update(xs, i, f), i, u, f(at(xs, i, h)), nth_update_here(xs, i, f, at(xs, i, h), at_nth(xs, i, h))) }
 
-theorem at_update_other<A>(xs: List<A>, i: Nat, f: A → A, k: Nat, u: k < len(update(xs, i, f)), h: k < len(xs), ne: (k == i) → Empty): list_at(update(xs, i, f), k, u) == list_at(xs, k, h) { at_of_nth_eq(update(xs, i, f), xs, k, k, u, h, nth_update_other(xs, i, f, k, ne)) }
+theorem at_update_other<A>(xs: List<A>, i: Nat, f: A → A, k: Nat, u: ∥k < len(update(xs, i, f))∥, h: ∥k < len(xs)∥, ne: (k == i) → Empty): at(update(xs, i, f), k, u) == at(xs, k, h) { at_of_nth_eq(update(xs, i, f), xs, k, k, u, h, nth_update_other(xs, i, f, k, ne)) }
 
 fn DataIff<P, Q> → Sort { Iff<P, Q> }
 
@@ -1624,11 +1614,7 @@ struct ListIndex(n: Nat) {
     valid: index < n
 }
 
-fn at_fin<A>(xs: List<A>, i: ListIndex(len(xs))) → A { list_at(xs, i.index, i.valid) }
-
-theorem at_squashed_append_left<A>(xs, ys: List<A>, i: Nat, p: IndexBound(i, len(append(xs, ys))), q: IndexBound(i, len(xs))): at_squashed(append(xs, ys), i, p) == at_squashed(xs, i, q) { at_of_nth_eq(append(xs, ys), xs, i, i, p.below, q.below, nth_append_lt(xs, ys, i, q.below)) }
-
-theorem at_squashed_snoc_last<A>(xs: List<A>, x: A, h: IndexBound(len(xs), len(append(xs, [x])))): at_squashed(append(xs, [x]), len(xs), h) == x { list_at_of_nth(append(xs, [x]), len(xs), x, h.below, list_nth_snoc_here(xs, x)) }
+fn at_fin<A>(xs: List<A>, i: ListIndex(len(xs))) → A { at(xs, i.index, i.valid) }
 
 fn list_times(n, c: Nat) → Nat {
     match n {

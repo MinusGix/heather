@@ -13,6 +13,8 @@ struct Places {
     operators: HashSet<u32>,
     /// The first parameter that a call writes.
     receivers: HashSet<u32>,
+    /// The names of parameters.
+    params: HashSet<u32>,
     /// The types in `mutual`, whose names have no scope of their own.
     mutual: HashSet<u32>,
 }
@@ -27,8 +29,16 @@ impl Places {
                     if matches!(d.kind.item, Item::Fn(..)) { found.operators.insert(h.name.span.start); }
                     let first = h.params.iter().find(|p| p.kind.mode.calling() == Mode::Explicit);
                     found.receivers.extend(first.map(|p| p.kind.name.span.start));
+                    found.params.extend(h.params.iter().map(|p| p.kind.name.span.start));
                 }
-                Item::Struct(_, _, fields) => found.operators.extend(fields.iter().map(|f| f.kind.name.span.start)),
+                Item::Struct(h, _, fields) => {
+                    found.params.extend(h.params.iter().map(|p| p.kind.name.span.start));
+                    found.operators.extend(std::iter::once(h.name.span.start).chain(fields.iter().map(|f| f.kind.name.span.start)));
+                }
+                Item::Inductive(h, ..) => {
+                    found.params.extend(h.params.iter().map(|p| p.kind.name.span.start));
+                    found.operators.insert(h.name.span.start);
+                }
                 Item::Mutual(ids) => found.mutual.extend(ids.iter().filter_map(|&id| match &ast[id].kind.item {
                     Item::Inductive(h, ..) => Some(h.name.span.start),
                     _ => None,
@@ -67,7 +77,7 @@ impl Ast<'_> {
             // The tree already means the same. Only the formatter needs these.
             Character(_) | BorrowMut(_) | ImplicitUnit(_) | Record(_) | Definition(_) | Induction(_) | PrefixCapture(_)
             | QuestionHole(_) | Goal(..) | Fills(..) | HaveParts(_) | BindingMatch(_) | Action(..) | RunFirst(..) | Calculation(_) | Signature(_)
-            | BracedPattern(_) => return None,
+            | BracedPattern(_) | ListPattern(..) | NamedTuple(..) => return None,
 
             Modifier(_, word) => match self[word.kind] {
                 "priv" | "interface" => return None,
@@ -86,7 +96,9 @@ impl Ast<'_> {
             }
             Qualifier(..) => return None,
             Alias(name, _) if places.operators.contains(&name.span.start) => return None,
-            Alias(_, op) => (op.span, format!("`as {}` has no meaning here. A field of a class can be written as an operator, and so can a function", self[op.kind])),
+            // The elaborator says which symbols a parameter can have.
+            Alias(name, _) if places.params.contains(&name.span.start) => return None,
+            Alias(_, op) => (op.span, format!("`as {}` has no meaning here. A field of a class can be written as an operator, and so can a function or a parameter. A type can have a sign such as `ℚ`", self[op.kind])),
             // `x.f(y)` puts `x` first.
             Receiver(name) if places.receivers.contains(&name.span.start) => return None,
             Receiver(name) => (name.span, format!("`self {0}` has to be the first parameter, since `x.f(y)` passes `x` first", self[name.kind])),
@@ -105,7 +117,6 @@ impl Ast<'_> {
             Method(name, ..) => (name.span, format!("a field can't be written as a `fn`. Write `{0}(x: A): B` in a class or structure, and `{0} := λ x => …` in an instance", self[name.kind])),
             SpecField(name) => (name.span, format!("`spec` is not supported. Write `{}` without it", self[name.kind])),
             Move(name) => (name.span, format!("`move` is not supported: {OWNERSHIP}. Leave it out")),
-            NamedResult(id, _) => (self[id].span, "a function gives back one value. Write its type as `A × B`, or declare a structure with these fields".into()),
 
             Require(id, _) => (self[id].span, "`require` is not supported. Take the proof as a parameter".into()),
             Invert(id, _) => (self[id].span, "`invert` is not supported. Write `match x { … }`".into()),
@@ -113,8 +124,6 @@ impl Ast<'_> {
             Suffices(id, ..) => (self[id].span, "`suffices` is not supported. Prove it first, with `have h: P := …;`".into()),
             LoopInvariant(_, e) => (self[e].span, "`invariant` is not supported. Leave it out, and use a rule such as `Loop::repeat_rule` in a theorem about the loop".into()),
             CodeBind(id) => (self[id].span, "`let code` is not supported".into()),
-
-            ListPattern(id, _) => (self[id].span, "a list pattern is not supported. Write `Nil` or `Cons(x, rest)`".into()),
 
             DotHole(id) => (self[id].span, "`·` is not supported. Write `λ x => …`, or `_` for a value that can be found".into()),
             Decreasing(_, name) => (name.span, format!("`decreasing {}` is not supported. Leave it out: `omega` looks for the proof in scope", self[name.kind])),

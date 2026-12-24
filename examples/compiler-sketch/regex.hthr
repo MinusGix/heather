@@ -1,0 +1,58 @@
+// How `lib/std/text/regex` should read: methods, signs, `[]`, and no `= true`. All of this checks today.
+// A model for the style of the library, see "What a finished file reads like" in docs/library/program-and-proof-style.md.
+import std::std;
+import std::finite::compare;
+import std::world::text;
+
+inductive Regex {
+    NoMatch,
+    Eps,
+    Range(lo, hi: ℕ),
+    Seq(a, b: Regex),
+    Alt(a, b: Regex),
+    Star(r: Regex)
+}
+
+namespace Regex {
+    fn nullable(r: Regex) → Bool {
+        match r {
+            NoMatch => false,
+            Eps => true,
+            Range(_, _) => false,
+            Seq(a, b) => a.nullable && b.nullable,
+            Alt(a, b) => a.nullable || b.nullable,
+            Star(_) => true,
+        }
+    }
+
+    fn deriv(r: Regex, c: ℕ) → Regex {
+        match r {
+            NoMatch => NoMatch,
+            Eps => NoMatch,
+            Range(lo, hi) => if lo <= c && c <= hi { Eps } else { NoMatch },
+            Seq(a, b) => if a.nullable { Alt(Seq(a.deriv(c), b), b.deriv(c)) } else { Seq(a.deriv(c), b) },
+            Alt(a, b) => Alt(a.deriv(c), b.deriv(c)),
+            Star(s) => Seq(s.deriv(c), Star(s)),
+        }
+    }
+
+    fn matches(r: Regex, w: List<ℕ>) → Bool decreases len(w) {
+        match w {
+            Nil => r.nullable,
+            Cons(c, rest) => (r.deriv(c)).matches(rest),
+        }
+    }
+
+    fn Denotes(r: Regex) → List<ℕ> → Type {
+        match r {
+            NoMatch => λ w => Empty,
+            Eps => λ w => w = [],
+            Range(lo, hi) => λ w => ∃ c: ℕ, w = [c] ∧ lo <= c ∧ c <= hi,
+            Seq(a, b) => λ w => ∃ u: List<ℕ>, ∃ v: List<ℕ>, w = u ++ v ∧ a.Denotes(u) ∧ b.Denotes(v),
+            Alt(a, b) => λ w => a.Denotes(w) ∨ b.Denotes(w),
+            Star(s) => λ w => ∃ parts: List<List<ℕ>>, w = parts.flatten ∧ ∀ p ∈ parts, s.Denotes(p),
+        }
+    }
+}
+
+theorem try_it: (Regex::Seq(Regex::Range(97, 122), Regex::Star(Regex::Range(48, 57)))).matches([120, 49, 50]) { Refl() }

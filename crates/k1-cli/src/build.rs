@@ -43,12 +43,16 @@ pub fn run(flags: &[&str]) -> Result<(), String> {
     let flags: Vec<_> = flags.iter().map(|&f| if f.starts_with("--report=") { "--report" } else { f }).collect();
     let args = Args::parse(
         &flags,
-        &["--report", "--json"],
+        &["--report", "--json", "--timings"],
         &[
-            "--export", "--obj", "--header", "--out", "--proof", "--root", "--cache",
+            "--export", "--obj", "--header", "--out", "--proof", "--root", "--cache", "--without", "--profile",
         ],
     )
     .map_err(|e| help::hint("build", &e))?;
+    super::check::measured(&args, || all(&args, named))
+}
+
+fn all(args: &Args, named: Option<&str>) -> Result<(), String> {
     let report = match (args.has("--report"), args.has("--json"), named) {
         (false, true, _) => return Err(help::hint("build", "--json prints the report, so it needs --report")),
         (_, true, Some(_)) => return Err(help::hint("build", "--json has all functions, so --report takes no name with it")),
@@ -93,7 +97,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
         if !exports.is_empty() {
             let made = |ending| files::label(&target.join(format!("{}.{ending}", project.name)));
             let (obj, header) = (made("o"), made("h"));
-            let out = Output { obj: args.get("--obj").unwrap_or(&obj), header: Some(args.get("--header").unwrap_or(&header)), proof: args.get("--proof"), report };
+            let out = Output { obj: args.get("--obj").unwrap_or(&obj), header: Some(args.get("--header").unwrap_or(&header)), proof: args.get("--proof"), report, without: args.get("--without") };
             build(&workspace, &roots, &exports, &out)?;
         }
         if has_main {
@@ -103,7 +107,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
         return Ok(())
     }
     let path = args.one()?;
-    let work = project::work(&args)?;
+    let work = project::work(args)?;
     let (roots, workspace) = (&work[0].roots, Workspace::new(args.get("--cache").map(Path::new), work[0].cache())?);
     if args.exports.is_empty() {
         let source = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
@@ -124,7 +128,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
     let obj = args.get("--obj").ok_or("missing --obj")?;
     let exports: Vec<_> = args.exports.iter()
         .map(|&name| Export { entry: path.into(), name, prefix: "", refuse: Box::new(move |message: &str| format!("{path}: {message}")) }).collect();
-    let out = Output { obj, header: args.get("--header"), proof: args.get("--proof"), report };
+    let out = Output { obj, header: args.get("--header"), proof: args.get("--proof"), report, without: args.get("--without") };
     build(&workspace, roots, &exports, &out)
 }
 
@@ -151,7 +155,7 @@ fn build_program(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>,
     Ok(())
 }
 
-struct Output<'a> { obj: &'a str, header: Option<&'a str>, proof: Option<&'a str>, report: Reporting<'a> }
+struct Output<'a> { obj: &'a str, header: Option<&'a str>, proof: Option<&'a str>, report: Reporting<'a>, without: Option<&'a str> }
 
 /// How much of what the optimizer says is printed.
 #[derive(Clone, Copy, PartialEq)]
@@ -170,7 +174,7 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
         if let Some(why) = native::bad_name(short) { return Err(refuse(&format!("cannot compile {name}: {why}"))) }
         names.push(short)
     }
-    let made = native::build(workspace, roots, exports, out.proof.is_some(), out.report != Reporting::Nothing)?;
+    let made = native::build(workspace, roots, exports, native::Wishes { keep_proof: out.proof.is_some(), report: out.report != Reporting::Nothing, without: out.without })?;
     let mut staged = vec![Stage::write(out.obj, &made.object)?];
     for (path, text) in [(out.header, &made.header), (out.proof, &made.proof)] {
         if let Some(out) = path { staged.push(Stage::write(out, text.as_bytes())?) }

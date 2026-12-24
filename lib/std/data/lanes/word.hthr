@@ -113,13 +113,13 @@ namespace Loop {
 // For whoever follows them step by step, as a proof about a program does.
 namespace Lanes<S, T>({ n, m: Nat }, { some: 0 < n }, { fits: m < pow(2, 64) }) {
     theorem next_round({ round: (i: Nat) → i + n <= m → T → T }, t: T, i: u64, there: i.toNat() + n <= m): Loop::run(rounds::loop(n, m, some, fits, round), (t, i)) = Loop::run(rounds::loop(n, m, some, fits, round), (round(i.toNat(), there, t), i + BitVec::ofNat(n))) {
-        Loop::next_is(rounds::loop(n, m, some, fits, round), Refl(), (t, i), (round(i.toNat(), there, t), i + BitVec::ofNat(n)), there, λ h => cong_fn(λ h => ((round(i.toNat(), h, t), i + BitVec::ofNat(n)): Sigma(λ(_: T) => u64)), le_unique(_, _, _, there)))
+        Loop::next_is(rounds::loop(n, m, some, fits, round), Refl(), (t, i), (round(i.toNat(), there, t), i + BitVec::ofNat(n)), there, λ h => cong_fn(λ h => ((round(i.toNat(), h, t), i + BitVec::ofNat(n)): (wide: T, i: u64)), le_unique(_, _, _, there)))
     }
 
     theorem no_round({ round: (i: Nat) → i + n <= m → T → T }, t: T, i: u64, no: ¬(i.toNat() + n <= m)): Loop::run(rounds::loop(n, m, some, fits, round), (t, i)) = (t, i) { Loop::ends(rounds::loop(n, m, some, fits, round), Refl(), (t, i), no) }
 
     theorem next_one({ one: (i: Nat) → S → i < m → S }, i: u64, s: S, there: i.toNat() < m): Loop::run(rounds::loop2(m, fits, one), (i, s)) = Loop::run(rounds::loop2(m, fits, one), (i + 1, one(i.toNat(), s, there))) {
-        Loop::next_is(rounds::loop2(m, fits, one), Refl(), (i, s), (i + 1, one(i.toNat(), s, there)), there, λ h => cong_fn(λ h => ((i + 1, one(i.toNat(), s, h)): Sigma(λ(_: u64) => S)), le_unique(_, _, _, there)))
+        Loop::next_is(rounds::loop2(m, fits, one), Refl(), (i, s), (i + 1, one(i.toNat(), s, there)), there, λ h => cong_fn(λ h => ((i + 1, one(i.toNat(), s, h)): (i: u64, s: S)), le_unique(_, _, _, there)))
     }
 
     theorem no_more({ one: (i: Nat) → S → i < m → S }, i: u64, s: S, no: ¬(i.toNat() < m)): Loop::run(rounds::loop2(m, fits, one), (i, s)) = (i, s) { Loop::ends(rounds::loop2(m, fits, one), Refl(), (i, s), no) }

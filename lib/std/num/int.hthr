@@ -4,7 +4,7 @@ import std::core::condition;
 import std::core::equality;
 import std::core::relation::laws;
 
-inductive Int {
+inductive Int as ℤ {
     OfNat(n: Nat),
     NegSucc(n: Nat)
 }

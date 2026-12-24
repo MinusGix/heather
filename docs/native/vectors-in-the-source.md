@@ -595,6 +595,44 @@ The induction below it (`repeat_ends`) takes any relation, so this would be a se
 
 *One thing for the design of lanes.* If "this on each lane" is an operation that contains an ordinary one, a `rule theorem` about words holds on lanes by one proof for all rules, as long as its conditions are about constants. Then nobody states `x + 0 = x` twice.
 
+**Second answer of the optimizer (2026-12-24): 32 bytes in a round, short lists cost a comparison, and who does what.**
+
+*How many.* [`Lanes::Count<A>`](../../lib/std/data/lanes/count.hthr) says it, a class as the reader proposed, with a number for each type: 32 for `u8`, 16 for `u16`, 8 for `u32`, 4 for `u64`. `A` is what the lanes hold, so a sum of `u32` in a `u64` takes 4. An equation asks for `inst c: Lanes::Count<B>` and says `c.count` and `c.some`.
+That is two registers. It was measured on `Lanes::each_by` with `+`, as compiled by us: cycles for one call, with data in the first cache, where each length is called again and again. "mixed" is a random length up to that number each time.
+
+| Items | `u32`: plain | 4 | **8** | 16 | 32 | `u8`: plain | 16 | **32** | 64 |
+| --- | --: | --: | --: | --: | --: | --: | --: | --: | --: |
+| 0 | 2 | 5 | 5 | 6 | 7 | 2 | 6 | 6 | 7 |
+| 4 | 5 | 6 | 8 | 8 | 10 | 5 | 8 | 9 | 9 |
+| 8 | 8 | 7 | 7 | 24 | 17 | 8 | 18 | 17 | 19 |
+| 16 | 22 | 8 | 8 | 8 | 32 | 20 | 7 | 26 | 31 |
+| 31 | 34 | 28 | 21 | 38 | 41 | 35 | 32 | 41 | 67 |
+| 100 | 105 | 78 | 31 | 24 | 20 | 105 | 25 | 12 | 78 |
+| 1,000 | 969 | 263 | 164 | 160 | 111 | 969 | 110 | 51 | 115 |
+| 4,000 | 3,957 | 1,006 | 630 | 455 | 403 | 3,957 | 259 | 161 | 224 |
+| mixed, up to 8 | 24 | 26 | 24 | 24 | 27 | 20 | 28 | 25 | 26 |
+| mixed, up to 64 | 58 | 51 | 41 | 49 | 56 | 58 | 44 | 55 | 69 |
+| mixed, up to 256 | 130 | 89 | 59 | 70 | 66 | 130 | 63 | 67 | 95 |
+
+- *With words,* 8 lanes lose at most 3 cycles where the list is shorter than a block, and nothing from there on.
+- *With bytes,* 32 lanes lose 5 cycles for mixed lengths up to 16, and up to 13 for a length that is always the same and just below the block. From 64 on they win. 16 lanes would be the better choice for short texts and half as fast for long ones.
+- *What costs on short lists* is probably a jump that is guessed wrong, where the lengths differ, and surely the plain loop at the end, which takes up to a block's items one by one. So a smaller block after the large one would help more than another number here. That isn't built.
+
+*Not measured:* `u16` and `u64`, loops that write, and how these numbers of lanes compare outside of the first cache. [The race](../../bench/results/checksum.md) has 16 lanes of `u32` there: twice as fast as the plain loop with 16 MB.
+
+*What the optimizer does with such a loop.* `Lanes::each_by` compiles to the same code now as a loop over lanes written by hand. The library's loop asks in each round whether a block fits, `16 <= len(xs) && i <= len(xs) - 16`. That is one comparison before the loop, and a list below it goes straight to the plain rest.
+`heather build --report` says `the loop takes 16 words in a round`.
+
+*The border:*
+
+| Who | What |
+| --- | --- |
+| The reader | It finds the operation in a loop, looks for its laws, takes `Lanes::Count` for the number, and reads the right side of the equation. If the operation has no laws, or no instruction does it with all lanes, the plain loop stays, and that is no error |
+| The optimizer | The numbers in `Lanes::Count`, the tests around the loop, and the line in the report |
+| Both | *Why a loop stays plain.* Only the reader knows it: the missing instance, or the operation that no instruction does. If it writes that down beside the code (a list of the place and a sentence), the report prints it |
+
+*What I need for the race's `sum`:* `x.resize(64)` on lanes. The machine code has no operation for it yet, so `Lanes::each_by` over `u32` with a `u64` total is refused today: "no instruction does this with all lanes at once". The processor has one (`punpckldq` with zeros). This is for the machine code session.
+
 **Minus.** Question 290: if a loop stays slow, is a line in the output enough, or should one be able to say in the source that this mustn't happen? *Recommended: the line is enough.* Whoever needs lanes writes `Lanes::fold_list(32, …)`, which always has them. So the language gets no new word.
 
 ## What I am least sure of

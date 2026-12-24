@@ -22,6 +22,10 @@ namespace Native {
     fn small(t: Ty) → Val(t) → Sort {
         match t {
             buffer(_) => |xs| len(xs) < pow(2, 64),
+            owning(k) => match k {
+                block(_) => |xs| len(xs) < pow(2, 64),
+                _ => |_| Unit
+            },
             _ => |_| Unit
         }
     }
@@ -95,19 +99,28 @@ namespace Native {
         }
     }
 
-    // An operation on places gives no buffer.
-    theorem small_owning(o: Owning::Op, v: Val(Owning::gives(o))): small(Owning::gives(o))(v) {
-        match o generalizing (v) {
-            nowhere(r) => small_ref(r, v),
-            step(r, _, _, _, _) => small_ref(r, v),
-            get(r, c) => match c generalizing (v) {
-                word(_) => (),
-                ref(s) => small_ref(Bool::or(r, s), v)
+    theorem small_new_block(w: Width, v: Vals(Owning::takes(Owning::take_block(w))), f: Owning::Fine(Owning::take_block(w))(v)): small(Owning::block_ty(w))(Owning::compute(Owning::take_block(w))(v)) { carry(|n: Nat| n < pow(2, 64), _, _, len_replicate(_, None).symm, f) }
+
+    theorem small_new_place(w: Width, v: Vals(Owning::takes(Owning::write_block(w))), h: small(Owning::block_ty(w))(v.fst)): small(Owning::block_ty(w))(Owning::compute(Owning::write_block(w))(v)) { carry(|n: Nat| n < pow(2, 64), _, _, length_replace(v.fst, _, Some(v.snd.snd.fst)).symm, h) }
+
+    theorem small_part(w: Width, v: Vals(Owning::takes(Owning::part_of_block(w))), h: small(Owning::block_ty(w))(v.fst)): small(Ty::buffer(w))(Owning::compute(Owning::part_of_block(w))(v)) { lt_of_le_lt(_, _, _, Owning::part_few(v.fst, _, _), h) }
+
+    // Of the operations on places and blocks, only those on blocks give something long.
+    theorem small_owning(o: Owning::Op): (v: Vals(Owning::takes(o))) → Owning::Fine(o)(v) → small_all(Owning::takes(o))(v) → small(Owning::gives(o))(Owning::compute(o)(v)) {
+        match o {
+            nowhere(r) => |_, _, _| small_ref(r, _),
+            step(r, _, _, _, _) => |_, _, _| small_ref(r, _),
+            get(r, c) => match c {
+                word(_) => |_, _, _| (),
+                ref(s) => |_, _, _| small_ref(Bool::or(r, s), _)
             },
-            named(r, _) => small_ref(r, v),
-            into(r, _) => small_ref(r, v),
-            out_of(r, _) => small_ref(r, v),
-            _ => ()
+            named(r, _) => |_, _, _| small_ref(r, _),
+            into(r, _) => |_, _, _| small_ref(r, _),
+            out_of(r, _) => |_, _, _| small_ref(r, _),
+            take_block(w) => |v, f, _| small_new_block(w, v, f),
+            write_block(w) => |v, _, h| small_new_place(w, v, h.fst),
+            part_of_block(w) => |v, _, h| small_part(w, v, h.fst),
+            _ => |_, _, _| ()
         }
     }
 
@@ -116,7 +129,7 @@ namespace Native {
         match o {
             data(_, _) => |_, h, _| h,
             store(_) => |v, _, h| carry(|n: Nat| n < pow(2, 64), _, _, length_replace(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst).symm, h.fst),
-            owning(o) => |_, _, _| small_owning(o, _),
+            owning(o) => small_owning(o),
             prefix(_) => |v, f, h| carry(|n: Nat| n < pow(2, 64), _, _, len_take(v.fst, _, f), le_trans(_, _, _, nat_lift_le(_, _, f), h.fst)),
             suffix(_) => |v, _, h| carry(|n: Nat| n < pow(2, 64), _, _, len_drop(v.fst, _).trans(index_sub_is(_, _)).symm, less_left(_, _, _, h.fst)),
             lanes(_, o) => match o {
@@ -185,6 +198,24 @@ namespace Native {
     // A buffer that Linux filled is as long as before.
     theorem small_received(v: Vals(LinuxCall::params(LinuxCall::receive))): small_all(LinuxCall::params(LinuxCall::receive))(v) → small_left(LinuxCall::ways(LinuxCall::receive))(LinuxCall::does(LinuxCall::receive)(v)) { |h| ((), ((), (along(|n: Nat| n < pow(2, 64), Linux::in_buffer_length(_, len(v.snd.fst)), h.snd.fst), ()))) }
 
+    // Asked or not, the buffer is as long as before.
+    theorem small_fetched(v: Vals(LinuxCall::params(LinuxCall::fetch))): small_all(LinuxCall::params(LinuxCall::fetch))(v) → small_left(LinuxCall::ways(LinuxCall::fetch))(LinuxCall::does(LinuxCall::fetch)(v)) {
+        |h| match LinuxCall::allowed(LinuxCall::fetch)(v) {
+            true => ((), ((), (along(|n: Nat| n < pow(2, 64), Linux::in_buffer_length(_, len(v.snd.snd.fst)), h.snd.snd.fst), ()))),
+            false => ((), ((), (h.snd.snd.fst, ())))
+        }
+    }
+
+    theorem small_word(k: LinuxCall, asked: Bool, a, b: Left([[Ty::word(Width::w64), Ty::thing(Lent::disk)]]), x: small_left([[Ty::word(Width::w64), Ty::thing(Lent::disk)]])(a), y: small_left([[Ty::word(Width::w64), Ty::thing(Lent::disk)]])(b)): small_left([[Ty::word(Width::w64), Ty::thing(Lent::disk)]])(match asked {
+        true => a,
+        false => b
+    }) {
+        match asked {
+            true => x,
+            false => y
+        }
+    }
+
     // The answer of a system call is a word, and a copy is as long as before.
     theorem small_gives(f: Routine, v: Vals(f.params), x: Left(f.ways), d: Option<Vals(f.params) → Left(f.ways)>, h: small_all(f.params)(v)): given(f) == d → Gives(f, d, v, x) → small_left(f.ways)(x) {
         match d {
@@ -192,7 +223,10 @@ namespace Native {
             Some(d) => |is, p| along(small_left(f.ways), p, given_each(|f, d| (v: Vals(f.params)) → small_all(f.params)(v) → small_left(f.ways)(d(v)), |c| match c {
                 Given::asks(k) => match k {
                     LinuxCall::write(_) => |_, _| ((), ((), ())),
-                    LinuxCall::receive => |v| small_received(v)
+                    LinuxCall::receive => |v| small_received(v),
+                    LinuxCall::open => |v, _| small_word(LinuxCall::open, LinuxCall::allowed(LinuxCall::open)(v), _, _, ((), ((), ())), ((), ((), ()))),
+                    LinuxCall::fetch => |v| small_fetched(v),
+                    LinuxCall::close => |v, _| small_word(LinuxCall::close, LinuxCall::allowed(LinuxCall::close)(v), _, _, ((), ((), ())), ((), ((), ())))
                 },
                 Given::copy => |v, h| (along(|n: Nat| n < pow(2, 64), copied_length(v.fst, v.snd.fst).symm, h.fst), ())
             }, f, d, is, v, h))

@@ -1,18 +1,18 @@
 # base64: bytes cut into pieces, and four stores in a round
 
-2026-12-24 16:43 UTC, commit 5bda407bb  
+2026-12-24 20:02 UTC, commit fdc6c4a4b  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 Nearly as fast as gcc. The letters are a table in the source, and the code finds it once, before the loop. Six places are computed with an addition each, which could be part of the load or the store. `base64_lent`, which borrows the letters, compiles as well.
 
-Cycles for one byte: the best round, and the worst in brackets.
+Cycles for one byte: the middle of four places for the code, and from the best to the worst place in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 2.01 (2.15) | 1.91 (1.97) | 1.97 (2.26) | 1.31 (1.35) |
-| 131,072 | 2.01 (3.02) | 1.96 (1.96) | 1.96 (3.04) | 1.30 (1.69) |
-| 4,194,304 | 2.35 (3.58) | 2.33 (2.40) | 2.35 (3.87) | 1.72 (1.76) |
+| 4,096 | 2.06 (1.97–2.07) | 2.01 (1.95–2.01) | 2.01 (1.98–2.01) | 1.29 (1.27–1.32) |
+| 131,072 | 2.06 (1.93–2.06) | 2.00 (1.95–2.01) | 2.01 (1.94–2.01) | 1.33 (1.29–1.33) |
+| 4,194,304 | 2.42 (2.28–2.47) | 2.43 (2.35–2.50) | 2.50 (2.42–2.52) | 1.60 (1.47–1.76) |
 | instructions | 13.16 | 12.35 | 12.35 | 9.04 |
 | bytes of code | 514 | 161 | 161 | 178 |
 
@@ -115,16 +115,16 @@ Heather                                           gcc -O2
           pop rdx                                     0.33  shr al,0x6
           (bad)                                       0.33  movsxd rdx,edx
           (bad)                                       0.33  movzx eax,al
-          addr32 push 0x6c6b6a69                      0.33  movzx edx,BYTE PTR [rdx+0x494fc0]
+          addr32 push 0x6c6b6a69                      0.33  movzx edx,BYTE PTR [rdx+0x496020]
           ins DWORD PTR es:[rdi],dx                   0.33  or r8d,eax
-          outs dx,BYTE PTR ds:[rsi]                   0.33  movzx eax,BYTE PTR [r10+0x494fc0]
+          outs dx,BYTE PTR ds:[rsi]                   0.33  movzx eax,BYTE PTR [r10+0x496020]
           outs dx,DWORD PTR ds:[rsi]                  0.33  movsxd r8,r8d
-          jo <base64.before+0x9c>                     0.33  movzx r8d,BYTE PTR [r8+0x494fc0]
+          jo <base64.before+0x9c>                     0.33  movzx r8d,BYTE PTR [r8+0x496020]
           jb <base64.before+0xa0>                     0.33  shl eax,0x8
           je <base64.before+0xa4>                     0.33  or eax,r8d
           jbe <base64.before+0xa8>                    0.33  shl eax,0x8
           js <base64.before+0xac>                     0.33  or eax,edx
-          jp L2                                       0.33  movzx edx,BYTE PTR [r9+0x494fc0]
+          jp L2                                       0.33  movzx edx,BYTE PTR [r9+0x496020]
           xor DWORD PTR [rdx],esi                     0.33  shl eax,0x8
           xor esi,DWORD PTR [rsi*1+0x39383736]        0.33  or eax,edx
           sub ebp,DWORD PTR [rdi]                     0.33  mov DWORD PTR [rdi-0x4],eax

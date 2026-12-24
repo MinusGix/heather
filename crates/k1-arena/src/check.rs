@@ -13,6 +13,8 @@ mod scratch;
 mod value;
 #[path = "judge.rs"]
 mod judge;
+#[path = "recheck.rs"]
+mod recheck;
 #[path = "calls.rs"]
 mod calls;
 #[path = "matching.rs"]
