@@ -1,0 +1,448 @@
+// How fast functions grow, with the constants.
+//
+// A program takes `3 * n ^ 2 + 100 * n + 500` steps. For large `n` only the
+// square matters, up to a factor, and one says that this is `O(n ^ 2)`. Which
+// factor, and how large is large? There is a choice:
+//
+//     3 * n ^ 2 + 100 * n + 500  <=  603 * n ^ 2    from n = 1 on
+//     3 * n ^ 2 + 100 * n + 500  <=    4 * n ^ 2    from n = 105 on
+//
+// `BigO(f, g)` holds such a factor and such a start, and the proof. It is a
+// value like any other. So `big.factor` can be computed, and `big.bound(n, _)`
+// says something about one `n`, not only about large ones. The first line above
+// is what `scale` and `add` make out of the three terms. The second is written by
+// hand. Both are at the end of the file.
+//
+// `LittleO(f, g)` says that `f` is small against `g`: for every `c`, from
+// `start(c)` on, `c * f(n) <= g(n)`. Here are the usual functions. Each is small
+// against the next one, and the last column is from where on it is 100 times
+// smaller:
+//
+//     f(n)           g(n)            start(c)                 start(100)
+//     ------------   ------------    ----------------------   ----------
+//     1              log₂ n          2 ^ c                       2 ^ 100
+//     log₂ n         n               2 ^ (2 * ⌈log₂ c⌉)            16384
+//     n              n * log₂ n      2 ^ c                       2 ^ 100
+//     n * log₂ n     n ^ 2           2 ^ (2 * ⌈log₂ c⌉)            16384
+//     n ^ j          n ^ k, j < k    c                               100
+//     n ^ 2          2 ^ n           c * (3! * 2 ^ 3)               4800
+//     2 ^ n          n!              4 * c                           400
+//
+// These starts are easy to compute, but they aren't the first ones that work:
+// `100 * n ^ 2 <= 2 ^ n` holds from 15 on already.
+import self::log2;
+import self::sums;
+import std::algebra;
+import std::num;
+import std::num::facts;
+
+struct BigO<K: OrderedRing>(f, g: ℕ → K) {
+    factor: K,
+    start: ℕ,
+    nonneg: 0 <= factor,
+    bound: ∀ n: ℕ, start <= n → f(n) <= factor * g(n),
+}
+
+struct LittleO<K: OrderedRing>(f, g: ℕ → K) {
+    start: ℕ → ℕ,
+    bound: ∀ c, n: ℕ, start(c) <= n → K.of_nat(c) * f(n) <= g(n),
+}
+
+// `f` and `g` grow equally fast.
+struct Theta<K: OrderedRing>(f, g: ℕ → K) {
+    upper: BigO(f, g),
+    lower: BigO(g, f),
+}
+
+namespace OrderedRing<K: OrderedRing> {
+    theorem of_nat_pos({ n: ℕ }, h: 0 < n): 0 < K.of_nat(n) { by linarith(K.of_nat_lt(h)) }
+
+    theorem pow_pos({ x: K }, hx: 0 < x, n: ℕ): 0 < x ^ n {
+        match n {
+            0 => K.zero_lt_one,
+            m + 1 with (ih) => K.mul_pos(ih, hx),
+        }
+    }
+
+    theorem le_sum(n: ℕ, { f: ℕ → K }, h: ∀ i: ℕ, i < n → 0 <= f(i), i: ℕ, hi: i < n): f(i) <= ∑ j < n, f(j) {
+        match n generalizing (h, hi) {
+            0 => match (by omega: Empty) {},
+            m + 1 with (ih) => match lt_or_ge(i, m) {
+                Inl(less) => by linarith(ih(λ j hj => h(j, by omega), less), h(m, by omega)),
+                Inr(last) => {
+                    have same: i = m := by omega;
+                    rw(same);
+                    by linarith(K.sum_nonneg(m, λ j hj => h(j, by omega)))
+                },
+            },
+        }
+    }
+}
+
+// Calculating with O
+// ------------------
+
+namespace BigO<K: OrderedRing>({ f, g, h: ℕ → K }) {
+    fn of_le(le: ∀ n: ℕ, f(n) <= g(n)) → BigO(f, g) { BigO { factor: 1, start: 0, nonneg: by linarith, bound: λ n _ => by linarith(le(n)) } }
+
+    fn refl() → BigO(f, f) { of_le(λ n => K.le_refl(_)) }
+
+    fn trans(self: BigO(f, g), next: BigO(g, h)) → BigO(f, h) {
+        BigO {
+            factor: self.factor * next.factor,
+            start: max(self.start, next.start),
+            nonneg: K.mul_nonneg(self.nonneg, next.nonneg),
+            bound: λ n le => by linarith(self.bound(n, by omega), K.mul_le(next.bound(n, by omega), self.nonneg)),
+        }
+    }
+
+    // A function below `g` has every bound that `g` has.
+    fn under(self: BigO(g, h), le: ∀ n: ℕ, f(n) <= g(n)) → BigO(f, h) {
+        BigO { factor: self.factor, start: self.start, nonneg: self.nonneg, bound: λ n late => K.le_trans(le(n), self.bound(n, late)) }
+    }
+
+    fn add(self: BigO(f, h), other: BigO(g, h)) → BigO(λ n => f(n) + g(n), h) {
+        BigO {
+            factor: self.factor + other.factor,
+            start: max(self.start, other.start),
+            nonneg: K.add_nonneg(self.nonneg, other.nonneg),
+            bound: λ n le => by linarith(self.bound(n, by omega), other.bound(n, by omega)),
+        }
+    }
+
+    fn scale(self: BigO(f, g), c: K, hc: 0 <= c) → BigO(λ n => c * f(n), g) {
+        BigO {
+            factor: c * self.factor,
+            start: self.start,
+            nonneg: K.mul_nonneg(hc, self.nonneg),
+            bound: λ n le => by linarith(K.mul_le(self.bound(n, le), hc)),
+        }
+    }
+
+    fn times(self: BigO(f, g), { f2, g2: ℕ → K }, other: BigO(f2, g2), hf: ∀ n: ℕ, 0 <= f(n), hf2: ∀ n: ℕ, 0 <= f2(n)) → BigO(λ n => f(n) * f2(n), λ n => g(n) * g2(n)) {
+        BigO {
+            factor: self.factor * other.factor,
+            start: max(self.start, other.start),
+            nonneg: K.mul_nonneg(self.nonneg, other.nonneg),
+            bound: λ n le => {
+                let first := self.bound(n, by omega);
+                let second := other.bound(n, by omega);
+                by linarith(K.mul_le(first, hf2(n)), K.mul_le(second, K.le_trans(hf(n), first)))
+            },
+        }
+    }
+
+    fn later(self: BigO(f, g), m: ℕ) → BigO(f, g) {
+        BigO { factor: self.factor, start: max(self.start, m), nonneg: self.nonneg, bound: λ n le => self.bound(n, by omega) }
+    }
+
+    // What holds of `f(n)` for large `n` holds of `f(u(n))` once `u(n)` is large.
+    fn after(self: BigO(f, g), u: ℕ → ℕ, m: ℕ, large: ∀ n: ℕ, m <= n → self.start <= u(n)) → BigO(λ n => f(u(n)), λ n => g(u(n))) {
+        BigO { factor: self.factor, start: m, nonneg: self.nonneg, bound: λ n le => self.bound(u(n), large(n, le)) }
+    }
+
+    // A bound for every `n`. The few values before `start` are just added.
+    theorem every(self: BigO(f, g), hf: ∀ n: ℕ, 0 <= f(n), hg: ∀ n: ℕ, 0 <= g(n), n: ℕ): f(n) <= self.factor * g(n) + ∑ i < self.start, f(i) {
+        match lt_or_ge(n, self.start) {
+            Inl(early) => by linarith(K.le_sum(self.start, λ i _ => hf(i), n, early), K.mul_nonneg(self.nonneg, hg(n))),
+            Inr(late) => by linarith(self.bound(n, late), K.sum_nonneg(self.start, λ i _ => hf(i))),
+        }
+    }
+
+    // `n` rounds of at most `g(n)` steps each. The rounds before `start` may take
+    // longer than `g` says, so their steps go into the factor.
+    fn sum(self: BigO(f, g), hf: ∀ n: ℕ, 0 <= f(n), grows: ∀ m, n: ℕ, m <= n → g(m) <= g(n), one: 1 <= g(self.start)) → BigO(λ n => ∑ i < n, f(i), λ n => K.of_nat(n) * g(n)) {
+        BigO {
+            factor: (∑ i < self.start, f(i)) + self.factor,
+            start: max(1, self.start),
+            nonneg: K.add_nonneg(K.sum_nonneg(self.start, λ i _ => hf(i)), self.nonneg),
+            bound: λ n le => {
+                let late := n - self.start;
+                have parts: self.start + late = n := by omega;
+                let split := K.sum_append(self.start, late, f);
+                rw(parts) in split;
+                have least: 1 <= g(n) := K.le_trans(one, grows(self.start, n, by omega));
+                have some: 0 <= g(n) := by linarith(least);
+                let each := K.sum_le_const(late, f := λ i => f(self.start + i), c := self.factor * g(n), λ i hi => {
+                    let more := grows(self.start + i, n, by omega);
+                    by linarith(self.bound(self.start + i, by omega), K.mul_le(more, self.nonneg))
+                });
+                have fewer: K.of_nat(late) <= K.of_nat(n) := K.of_nat_le(by omega);
+                have whole: 1 <= K.of_nat(n) * g(n) := by linarith(K.mul_le(K.of_nat_le((by omega: 1 <= n)), some));
+                by linarith(split, each, K.mul_le(whole, K.sum_nonneg(self.start, λ i _ => hf(i))), K.mul_le(fewer, K.mul_nonneg(self.nonneg, some)))
+            },
+        }
+    }
+}
+
+namespace Theta<K: OrderedRing>({ f, g, h: ℕ → K }) {
+    fn refl() → Theta(f, f) { Theta { upper: BigO::refl(), lower: BigO::refl() } }
+
+    fn symm(self: Theta(f, g)) → Theta(g, f) { Theta { upper: self.lower, lower: self.upper } }
+
+    fn trans(self: Theta(f, g), next: Theta(g, h)) → Theta(f, h) { Theta { upper: self.upper.trans(next.upper), lower: next.lower.trans(self.lower) } }
+}
+
+namespace LittleO<K: OrderedRing>({ f, g, h: ℕ → K }) {
+    fn big_o(self: LittleO(f, g)) → BigO(f, g) {
+        BigO { factor: 1, start: self.start(1), nonneg: by linarith, bound: λ n le => by linarith(self.bound(1, n, le)) }
+    }
+
+    fn trans(self: LittleO(f, g), next: LittleO(g, h)) → LittleO(f, h) {
+        LittleO {
+            start: λ c => max(self.start(c), next.start(1)),
+            bound: λ c n(le: max(self.start(c), next.start(1)) <= n) => by linarith(self.bound(c, n, by omega), next.bound(1, n, by omega)),
+        }
+    }
+
+    fn add(self: LittleO(f, h), other: LittleO(g, h)) → LittleO(λ n => f(n) + g(n), h) {
+        LittleO {
+            start: λ c => max(self.start(c + c), other.start(c + c)),
+            bound: λ c n(le: max(self.start(c + c), other.start(c + c)) <= n) => {
+                have double: K.of_nat(c + c) ≈ 2 * K.of_nat(c) := by ring(K.of_nat_add(c, c));
+                by linarith(self.bound(c + c, n, by omega), other.bound(c + c, n, by omega), K.mul_congr(double, K.refl(f(n))), K.mul_congr(double, K.refl(g(n))))
+            },
+        }
+    }
+
+    fn times(self: LittleO(f, g), hh: ∀ n: ℕ, 0 <= h(n)) → LittleO(λ n => f(n) * h(n), λ n => g(n) * h(n)) {
+        LittleO { start: self.start, bound: λ c n le => by linarith(K.mul_le(self.bound(c, n, le), hh(n))) }
+    }
+
+    // If even `n * f(n)` is at most a multiple of `g(n)`, then `f` is small. `mul` is
+    // `*` in the spelling that computes (`issues/nat-times-sealed-in-refl.md`).
+    fn of_times_n(factor: ℕ, pos: 0 < factor, hf: ∀ n: ℕ, 0 <= f(n), bound: ∀ n: ℕ, K.of_nat(n) * f(n) <= K.of_nat(factor) * g(n)) → LittleO(f, g) {
+        LittleO {
+            start: λ c => mul(c, factor),
+            bound: λ c n(le: mul(c, factor) <= n) => {
+                have times: K.of_nat(c) * K.of_nat(factor) <= K.of_nat(n) := by linarith(K.of_nat_le(le), K.of_nat_mul(c, factor));
+                K.le_of_mul_le(K.of_nat_pos(pos), by linarith(K.mul_le(times, hf(n)), bound(n)))
+            },
+        }
+    }
+
+    // If `f` is small against `g`, then `g` isn't O(`f`). For `n ^ 2 <= 5 * n` to
+    // hold at some `n` from 6 on, `n` would have to be 0.
+    theorem not_back(self: LittleO(f, g), back: BigO(g, f), c: ℕ, hc: back.factor < K.of_nat(c), n: ℕ, late: max(self.start(c), back.start) <= n): f(n) <= 0 {
+        apply K.le_of_not_lt;
+        λ some => {
+            let both := K.le_trans(self.bound(c, n, by omega), back.bound(n, by omega));
+            K.lt_irrefl(0, by linarith(both, K.mul_pos(some, K.sub_pos(hc))))
+        }
+    }
+
+    // `c` is a number above the factor. There is one for every element of `ℤ` and
+    // of `ℚ`, but not in every ordered ring.
+    theorem not_big_o(self: LittleO(f, g), above: ∀ x: K, ∃ c: ℕ, x < K.of_nat(c), hf: ∀ m: ℕ, ∃ n: ℕ, m <= n ∧ 0 < f(n)): ¬BigO(g, f) {
+        λ back => {
+            let ⟨c, hc⟩ := above(back.factor);
+            let ⟨n, late, some⟩ := hf(max(self.start(c), back.start));
+            K.not_lt_of_le(self.not_back(back, c, hc, n, late), some)
+        }
+    }
+}
+
+// The usual functions
+// -------------------
+
+namespace OrderedRing<K: OrderedRing> {
+    fn one_below_log2() → LittleO(λ _ => (1: K), λ n => K.of_nat(n.log2())) {
+        LittleO {
+            start: λ c => 2 ^ c,
+            bound: λ c n le => {
+                let high := Nat::log2_mono(le);
+                let log := Nat::log2_two_pow(c);
+                by linarith(K.of_nat_le((by omega: c <= n.log2())))
+            },
+        }
+    }
+
+    theorem double_le_two_pow(n: ℕ): 2 * K.of_nat(n) <= 2 ^ n {
+        match n {
+            0 => by linarith,
+            m + 1 => by linarith(K.of_nat_le(lt_two_pow(m)), K.of_nat_pow(2, m)),
+        }
+    }
+
+    // Say `c = 2 ^ j` and `log₂ n = j + m`. Then `n` is at least `2 ^ j * 2 ^ m`, and
+    // `log₂ n <= 2 ^ m` as soon as `m >= j`.
+    fn log2_below_n() → LittleO(λ n => K.of_nat(n.log2()), λ n => K.of_nat(n)) {
+        LittleO {
+            start: λ c => 2 ^ (c.log2_up() + c.log2_up()),
+            bound: λ c n le => {
+                let j := c.log2_up();
+                let m := n.log2() - j;
+                let high := Nat::log2_mono(le);
+                let log := Nat::log2_two_pow(j + j);
+                let some := Nat::two_pow_pos(j + j);
+                have parts: n.log2() = j + m := by omega;
+                have whole: 2 ^ (j + m) <= n := {
+                    rw(-parts);
+                    Nat::two_pow_log2_le(by omega)
+                };
+                have factor: K.of_nat(c) <= 2 ^ j := by linarith(K.of_nat_le(Nat::le_two_pow_log2_up(c)), K.of_nat_pow(2, j));
+                have few: K.of_nat(n.log2()) <= 2 ^ m := by linarith(double_le_two_pow(m), K.of_nat_congr(parts), K.of_nat_add(j, m), K.of_nat_le((by omega: j <= m)));
+                by linarith(K.mul_le(factor, K.of_nat_nonneg(n.log2())), K.mul_le(few, K.pow_nonneg(K.le_of_lt(K.two_pos), j)), K.pow_add(2, j, m), K.of_nat_pow(2, j + m), K.of_nat_le(whole))
+            },
+        }
+    }
+
+    fn n_below_n_log2() → LittleO(λ n => K.of_nat(n), λ n => K.of_nat(n) * K.of_nat(n.log2())) {
+        LittleO { start: one_below_log2().start, bound: λ c n le => by linarith(K.mul_le(one_below_log2().bound(c, n, le), K.of_nat_nonneg(n))) }
+    }
+
+    fn n_log2_below_square() → LittleO(λ n => K.of_nat(n) * K.of_nat(n.log2()), λ n => K.of_nat(n) ^ 2) {
+        LittleO { start: log2_below_n().start, bound: λ c n le => by linarith(K.mul_le(log2_below_n().bound(c, n, le), K.of_nat_nonneg(n))) }
+    }
+
+    fn pow_below_pow({ j, k: ℕ }, h: j < k) → LittleO(λ n => K.of_nat(n) ^ j, λ n => K.of_nat(n) ^ k) {
+        LittleO::of_times_n(1, by omega, λ n => K.pow_nonneg(K.of_nat_nonneg(n), j), λ n => match n {
+            0 => by linarith(K.pow_nonneg(K.of_nat_nonneg(0), k)),
+            m + 1 => by linarith(K.of_nat_le(pow_le_pow_r(Succ(m), Succ(j), k, by omega, h)), K.of_nat_pow(Succ(m), Succ(j)), K.of_nat_pow(Succ(m), k)),
+        })
+    }
+
+    theorem of_nat_fact(n: ℕ): K.of_nat(fact(Succ(n))) ≈ K.of_nat(Succ(n)) * K.of_nat(fact(n)) { K.of_nat_mul(Succ(n), fact(n)) }
+
+    theorem succ_pow_le(n, k: ℕ): K.of_nat(Succ(n)) ^ Succ(k) <= K.of_nat(n) ^ Succ(k) + K.of_nat(Succ(k)) * K.of_nat(Succ(n)) ^ k {
+        match k {
+            0 => by linarith,
+            m + 1 with (ih) => by linarith(K.mul_le(ih, K.of_nat_nonneg(Succ(n))), K.pow_le(K.of_nat_nonneg(n), K.of_nat_le((by omega: n <= Succ(n))), Succ(m))),
+        }
+    }
+
+    // `n ^ 2 <= 8 * 2 ^ n`, `n ^ 3 <= 48 * 2 ^ n`, and so on, for every `n`.
+    theorem pow_le_two_pow(k, n: ℕ): K.of_nat(n) ^ k <= K.of_nat(fact(k)) * 2 ^ k * 2 ^ n {
+        match k generalizing (n) {
+            0 => by linarith(K.of_nat_le(Nat::two_pow_pos(n)), K.of_nat_pow(2, n)),
+            j + 1 with (ih) => match n {
+                0 => by linarith(K.mul_nonneg(K.of_nat_nonneg(fact(Succ(j))), K.pow_nonneg(K.le_of_lt(K.two_pos), Succ(j)))),
+                m + 1 with (before) =>
+                    by linarith(before, succ_pow_le(m, j), K.mul_le(ih(Succ(m)), K.of_nat_nonneg(Succ(j))), K.mul_congr(of_nat_fact(j), K.refl(2 ^ j * 2 ^ m))),
+            },
+        }
+    }
+
+    fn pow_below_two_pow(k: ℕ) → LittleO(λ n => K.of_nat(n) ^ k, λ n => (2: K) ^ n) {
+        LittleO::of_times_n(mul(fact(Succ(k)), 2 ^ Succ(k)), mul_pos(_, _, fact_pos(Succ(k)), Nat::two_pow_pos(Succ(k))), λ n => K.pow_nonneg(K.of_nat_nonneg(n), k), λ n => {
+            let factor := K.trans(K.of_nat_mul(fact(Succ(k)), 2 ^ Succ(k)), K.mul_congr(K.refl(_), K.of_nat_pow(2, Succ(k))));
+            by linarith(pow_le_two_pow(Succ(k), n), K.mul_congr(factor, K.refl(2 ^ n)))
+        })
+    }
+
+    theorem two_pow_le_fact(n: ℕ): 2 ^ n <= 2 * K.of_nat(fact(n)) {
+        match n {
+            0 => by linarith,
+            m + 1 with (ih) => match m generalizing (ih) {
+                0 => by linarith,
+                j + 1 => by linarith(ih, K.mul_nonneg(K.of_nat_nonneg(j), K.of_nat_nonneg(fact(Succ(j)))), of_nat_fact(Succ(j))),
+            },
+        }
+    }
+
+    fn two_pow_below_fact() → LittleO(λ n => (2: K) ^ n, λ n => K.of_nat(fact(n))) {
+        LittleO::of_times_n(4, by omega, λ n => K.pow_nonneg(K.le_of_lt(K.two_pos), n), λ n => match n {
+            0 => by linarith,
+            m + 1 => by linarith(K.mul_le(two_pow_le_fact(m), K.of_nat_nonneg(Succ(m))), of_nat_fact(m)),
+        })
+    }
+
+    theorem fact_le_pow(n: ℕ): K.of_nat(fact(n)) <= K.of_nat(n) ^ n {
+        match n {
+            0 => by linarith,
+            m + 1 with (ih) => {
+                let grown := K.pow_le(K.of_nat_nonneg(m), K.of_nat_le((by omega: m <= Succ(m))), m);
+                by linarith(of_nat_fact(m), K.mul_le(K.le_trans(ih, grown), K.of_nat_nonneg(Succ(m))))
+            },
+        }
+    }
+
+    // Rounding a logarithm up or down makes no difference.
+    fn log2_up_log2() → Theta(λ n => K.of_nat(n.log2_up()), λ n => K.of_nat(n.log2())) {
+        Theta {
+            upper: BigO {
+                factor: 2,
+                start: 2,
+                nonneg: by linarith,
+                bound: λ n le => {
+                    let some := Nat::log2_half(le);
+                    by linarith(K.of_nat_le(Nat::log2_up_le_succ_log2(n)), K.of_nat_le((by omega: 1 <= n.log2())))
+                },
+            },
+            lower: BigO::of_le(λ n => K.of_nat_le(Nat::log2_le_log2_up(n))),
+        }
+    }
+
+    // The worst case of merge sort, from `sums.hthr`. It is at least
+    // `n * ⌈log₂ n⌉ - 2 * n`, and that is half of the first term once `⌈log₂ n⌉` is 4.
+    fn sum_log2_up_n_log2_up() → Theta(λ n => ∑ i < n, K.of_nat(Succ(i).log2_up()), λ n => K.of_nat(n) * K.of_nat(n.log2_up())) {
+        Theta {
+            upper: BigO::of_le(λ n => K.sum_log2_up_le(n)),
+            lower: BigO {
+                factor: (2: K),
+                start: 9,
+                nonneg: by linarith,
+                bound: λ n le => {
+                    have deep: 4 <= n.log2_up() := Nat::log2_up_mono(le);
+                    by linarith(K.le_sum_log2_up(n), K.mul_le(K.of_nat_le(deep), K.of_nat_nonneg(n)))
+                },
+            },
+        }
+    }
+
+    // Insertion sort isn't as good as merge sort, whatever the factor.
+    theorem square_not_n_log2(above: ∀ x: K, ∃ c: ℕ, x < K.of_nat(c)): ¬BigO(λ n => K.of_nat(n) ^ 2, λ n => K.of_nat(n) * K.of_nat(n.log2())) {
+        n_log2_below_square().not_big_o(above, λ m => {
+            let some := Nat::log2_mono((by omega: 2 <= m + 2));
+            ⟨m + 2, by omega, K.mul_pos(K.of_nat_pos(by omega), K.of_nat_pos(some))⟩
+        })
+    }
+}
+
+// Every whole number is below some number of steps, so that holds for `ℤ`.
+theorem Int::below_nat(x: Int): ∃ c: ℕ, x < Int::ordered_ring.of_nat(c) {
+    match x {
+        OfNat(n) => ⟨Succ(n), le_refl(_)⟩,
+        NegSucc(n) => ⟨0, negsucc_lt_ofnat(n, 0)⟩,
+    }
+}
+
+theorem Int::square_not_n_log2: ¬BigO(λ n => Int::ordered_ring.of_nat(n) ^ 2, λ n => Int::ordered_ring.of_nat(n) * Int::ordered_ring.of_nat(n.log2())) {
+    OrderedRing::square_not_n_log2::<Int>(Int::below_nat)
+}
+
+// The two bounds at the top
+// -------------------------
+
+fn example_steps<K: OrderedRing>(n: ℕ) → K { 3 * K.of_nat(n) ^ 2 + 100 * K.of_nat(n) + 500 }
+
+// Each term is at most its factor times `n ^ 2`, from 1 on.
+fn example_from_1<K: OrderedRing>() → BigO(example_steps::<K>, λ n => K.of_nat(n) ^ 2) {
+    let square = BigO::refl(f := λ n => K.of_nat(n) ^ 2).scale(3, by linarith);
+    let line = K.pow_below_pow(j := 1, k := 2, by omega).big_o().scale(100, by linarith);
+    let point = K.pow_below_pow(j := 0, k := 2, by omega).big_o().scale(500, by linarith);
+    square.add(line).add(point).under(λ n => by linarith)
+}
+
+fn example_from_105<K: OrderedRing>() → BigO(example_steps::<K>, λ n => K.of_nat(n) ^ 2) {
+    BigO {
+        factor: 4,
+        start: 105,
+        nonneg: by linarith,
+        bound: λ n le => {
+            let large := K.of_nat_le(le);
+            by linarith(large, K.mul_le(large, K.of_nat_nonneg(n)))
+        },
+    }
+}
+
+// These compute, like the starts in the table.
+theorem example_factor: example_from_1::<Int>().factor = 603 ∧ example_from_1::<Int>().start = 1 { ⟨Refl(), Refl()⟩ }
+
+theorem starts_for_100:
+    OrderedRing::log2_below_n::<Int>().start(100) = 16384
+    ∧ (OrderedRing::pow_below_two_pow::<Int>(2)).start(100) = 4800
+    ∧ OrderedRing::two_pow_below_fact::<Int>().start(100) = 400
+{
+    ⟨Refl(), Refl(), Refl()⟩
+}
