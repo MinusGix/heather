@@ -58,9 +58,9 @@ namespace Native {
         Passing::takes(F, [Ty::thing(Sink::lent(k))], |out| (thing(out), ()), _, _, _, |_| Passing::takes(List<BitVec(8)>, [Ty::buffer(Width::w8)], |t| (t, ()), _, _, _, |_| Passing::gives(Pair<u64, F>, _, |r| Inl((r.fst, (thing(r.snd), ()))))))
     }
 
-    fn write_native → Native(Output::write) { NativeCode::mk(sends(Sink::output), passed_on(Sink::output, |out| out.thing), sends_code(Sink::output), |p| Leaves(p, writing(Sink::output)), |p, found, left, out, _, t, _| sends_right(Sink::output, p, found, left, out.thing, t)) }
+    fn write::native → Native(Output::write) { NativeCode::mk(sends(Sink::output), passed_on(Sink::output, |out| out.thing), sends_code(Sink::output), |p| Leaves(p, writing(Sink::output)), |p, found, left, out, _, t, _| sends_right(Sink::output, p, found, left, out.thing, t)) }
 
-    fn write_errors_native → Native(Errors::write) { NativeCode::mk(sends(Sink::errors), passed_on(Sink::errors, |out| out.thing), sends_code(Sink::errors), |p| Leaves(p, writing(Sink::errors)), |p, found, left, out, _, t, _| sends_right(Sink::errors, p, found, left, out.thing, t)) }
+    fn write_errors::native → Native(Errors::write) { NativeCode::mk(sends(Sink::errors), passed_on(Sink::errors, |out| out.thing), sends_code(Sink::errors), |p| Leaves(p, writing(Sink::errors)), |p, found, left, out, _, t, _| sends_right(Sink::errors, p, found, left, out.thing, t)) }
 
     // ## Reading
     // The page goes in, and comes back with what is in it then.
@@ -70,7 +70,7 @@ namespace Native {
 
     fn passes_input → Passing(StandardInput → Pair<u64, StandardInput>, fills.params, fills.ways) { Passing::takes(StandardInput, [Ty::thing(Lent::input), Ty::buffer(Width::w8)], |input| (input.thing, (input.page, ())), _, _, _, |_| Passing::gives(Pair<u64, StandardInput>, _, |r| Inl((r.fst, (r.snd.thing, (r.snd.page, ())))))) }
 
-    fn fill_native → Native(StandardInput::fill) {
+    fn fill::native → Native(StandardInput::fill) {
         let k := Given::asks(LinuxCall::receive);
         NativeCode::mk(fills, passes_input, fills_code, |p| Leaves(p, k), |p, found, left, input, _| {
             let v := (input.thing, (input.page, ()));
@@ -91,9 +91,9 @@ namespace Native {
 
     theorem page_small(page: List<u8>, long: len(page) = 4096): len(page) < pow(2, 64) { by omega }
 
-    register native write_native;
+    register native write::native;
 
-    register native write_errors_native;
+    register native write_errors::native;
 
-    register native fill_native;
+    register native fill::native;
 }

@@ -36,13 +36,13 @@ fn load_before(xs: List<u64>, n, i, j, a: u64, use: Bool, room: n.toNat() <= len
     ys.items
 }
 
-fn one_load_native → Native(one_load) { by read }
+fn one_load::native → Native(one_load) { by read }
 
-fn first_width_native → Native(first_width) { by read }
+fn first_width::native → Native(first_width) { by read }
 
-fn width_at_native → Native(width_at) { by read }
+fn width_at::native → Native(width_at) { by read }
 
-fn load_before_native → Native(load_before) { by read }
+fn load_before::native → Native(load_before) { by read }
 
 // Numbers below `lo`, and those that are above `hi` once their bits are mixed. Both parts of the
 // test lead to the same three operations. The second one costs something, so it has a jump of its
@@ -57,7 +57,7 @@ fn mixed_outside(xs: List<u32>, n: u64, lo, hi: u32, fits: n.toNat() <= len(xs))
     t
 }
 
-fn mixed_outside_native → Native(mixed_outside) { by read }
+fn mixed_outside::native → Native(mixed_outside) { by read }
 
 // Here the second part is one comparison. A jump more could be guessed wrong, so both are computed.
 fn outside(xs: List<u32>, n: u64, lo, hi: u32, fits: n.toNat() <= len(xs)) → u32 {
@@ -70,4 +70,4 @@ fn outside(xs: List<u32>, n: u64, lo, hi: u32, fits: n.toNat() <= len(xs)) → u
     t
 }
 
-fn outside_native → Native(outside) { by read }
+fn outside::native → Native(outside) { by read }

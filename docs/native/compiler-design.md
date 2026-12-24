@@ -314,7 +314,7 @@ operations they are.
 ```heather
 fn mix(a, b: BitVec(64)) → BitVec(64) { BitVec::bxor(BitVec::add(a, b), b) }
 
-fn mix_native → Native(mix) { by read }
+fn mix::native → Native(mix) { by read }
 ```
 
 `Native(f)` holds a routine, how arguments and results are passed, the code, what the code needs of the program it is in, and a proof
@@ -562,7 +562,7 @@ something a user can see in the program. It can't mean "the compiler didn't refu
 out finds each routine by computing, so linking is checked by `Refl()`:
 
 ```heather
-theorem twice_runs: Native::Runs(twice_native, both_of) { … Native::link(…, Refl(), …) … }
+theorem twice_runs: Native::Runs(twice::native, both_of) { … Native::link(…, Refl(), …) … }
 ```
 
 No theorem about a caller looks into the code of what it calls. A program with one routine missing can't be linked.
@@ -576,8 +576,8 @@ No theorem about a caller looks into the code of what it calls. A program with o
 
 ```heather
 // The machine code of a program. `rules` are what the optimizer may use.
-compile_native(target, usual_rules, [part(sum_native)])      // the rules of the library
-compile_native(target, by rules, [part(sum_native)])         // all rules that are in scope
+compile_native(target, usual_rules, [part(sum::native)])      // the rules of the library
+compile_native(target, by rules, [part(sum::native)])         // all rules that are in scope
 ```
 
 `heather build` takes the second: every `rule theorem` in the files that a program imports.
@@ -1181,7 +1181,7 @@ and no memory has changed but this part of the stack and the buffers that `f` wr
 For `sum` this joins up with what the reader proves, and the whole chain is one statement. The `0` is the stack for calls:
 
 ```heather
-theorem sum_right(xs: List<u8>, small: len(xs) < pow(2, 64)): Answers(compile_native(Target::usual, usual_rules, [part(sum_native)]), 0, sum_native.routine, (xs, ()), Inl((sum(xs), ())))
+theorem sum_right(xs: List<u8>, small: len(xs) < pow(2, 64)): Answers(compile_native(Target::usual, usual_rules, [part(sum::native)]), 0, sum::native.routine, (xs, ()), Inl((sum(xs), ())))
 ```
 
 ### The stages, and what each gives the next
@@ -1539,7 +1539,7 @@ fn mix(a, b: u64) → u64 { (a * b) ⊕ (a + b) }
 
 fn twice(a, b: u64) → u64 { let c = mix(a, b); mix(c, c - a) }
 
-theorem twice_right(a, b: u64): Answers(compile_native(Target::usual, usual_rules, [part(twice_native()), part(mix_native())]), 1, twice_native().routine, (a, (b, ())), Inl((twice(a, b), ())))
+theorem twice_right(a, b: u64): Answers(compile_native(Target::usual, usual_rules, [part(twice::native()), part(mix::native())]), 1, twice::native().routine, (a, (b, ())), Inl((twice(a, b), ())))
 ```
 
 `mix` and `twice` lie one after the other in the bytes. The `1` is one word of stack, for the address that `mix` returns to.
@@ -1693,7 +1693,7 @@ changes and comes back. So the choice of registers, the test for separate buffer
 | the thread may read and write there | `Areas`, as for every call |
 | the return address isn't in `to` | the same |
 
-`copy_over` itself has code in the compiler's language, one `Code::call` written by hand with its proof (`copy_native`). It is registered, so the reader calls it like any function with code, and needed no change.
+`copy_over` itself has code in the compiler's language, one `Code::call` written by hand with its proof (`copy_over::native`). It is registered, so the reader calls it like any function with code, and needed no change.
 
 An object file has the code of `copy` once, after the tables of constants and before the routines (`Contents.given`). There its place is known before any routine is compiled, and the distance in a `call` needs that.
 

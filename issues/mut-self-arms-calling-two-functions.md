@@ -42,4 +42,4 @@ a law `push_abs` (a push that answers 1 appends) over it.
 
 ## Log
 
-- 2026-12-24: Closed: done. Arms that call two different functions with &mut check, are read and compile. lib/native/examples/lending.hthr; tried with `inc(&mut x)` and `dbl(&mut x)` in two arms, (compile_native f_native).ok = true
+- 2026-12-24: Closed: done. Arms that call two different functions with &mut check, are read and compile. lib/native/examples/lending.hthr; tried with `inc(&mut x)` and `dbl(&mut x)` in two arms, (compile_native f::native).ok = true

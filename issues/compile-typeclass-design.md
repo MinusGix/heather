@@ -13,11 +13,11 @@ source and several versions of the code.
 
 ```
 fn mix(a, b: u64) → u64 { (a * b) ⊕ (a + b) }
-fn mix_native → Native(mix) { by read }
-register native mix_native;
+fn mix::native → Native(mix) { by read }
+register native mix::native;
 
 fn twice(a, b: u64) → u64 { let c := mix(a, b); mix(c, a) }
-fn twice_native → Native(twice) { by read }        // finds mix_native
+fn twice::native → Native(twice) { by read }        // finds mix::native
 ```
 
 This works today for the compiler's own language: a caller finds the registered `Native(mix)` and its theorem. It doesn't go further. There is no value that
