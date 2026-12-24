@@ -45,8 +45,9 @@ theorem Increasing::nodup<A: Compare>(xs: List<A>): Increasing(xs) → NoDup(xs)
 namespace FinSet<A: Compare, B: Compare> {
     fn product(s: FinSet<A>, t: FinSet<B>) → FinSet<Pair<A, B>> { FinSet::of(list_product(s.elems, t.elems)) }
 
-    theorem has_product(s: FinSet<A>, t: FinSet<B>, a: A, b: B): s.product(t).has((a, b)) = (s.has(a) && t.has(b)) {
-        trans(_, _, _, FinSet::has_of(_, (a, b)), List::has_product(s.elems, t.elems, a, b))
+    theorem has_product(s: FinSet<A>, t: FinSet<B>, a: A, b: B): s.product(t).Has((a, b)) ↔ s.Has(a) ∧ t.Has(b) {
+        have test: s.product(t).has((a, b)) = (s.has(a) && t.has(b)) := trans(_, _, _, FinSet::has_of(_, (a, b)), List::has_product(s.elems, t.elems, a, b));
+        by ground(test)
     }
 
     theorem size_product(s: FinSet<A>, t: FinSet<B>): s.product(t).size() = s.size() * t.size() {
@@ -62,10 +63,10 @@ namespace FinSet<A: Compare, B: Compare> {
 theorem FinSet::le_insert<A: Compare>(x: A, s, u: FinSet<A>): u <= FinSet::single(x) | s ↔ u <= s ∨ (∃ v: FinSet<A>, v <= s ∧ FinSet::single(x) | v = u) {
     ⟨λ h => if there: u.Has(x) {
         let rest := u - FinSet::single(x);
-        have le: rest <= s := λ a m => by ground(h(a), FinSet::has_diff(u, FinSet::single(x), a), FinSet::has_union(FinSet::single(x), s, a));
+        have le: rest <= s := λ a m => by ground(h(a), FinSet::test_diff(u, FinSet::single(x), a), FinSet::has_union(FinSet::single(x), s, a));
         have back: FinSet::single(x) | rest = u := FinSet::ext(λ a => by ground(
             FinSet::has_union(FinSet::single(x), rest, a),
-            FinSet::has_diff(u, FinSet::single(x), a),
+            FinSet::test_diff(u, FinSet::single(x), a),
             FinSet::has_single(x, a),
             A.eq_bit(a, x),
             there,

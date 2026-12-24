@@ -31,11 +31,12 @@ namespace FinSet<A: Compare> {
 
     theorem eq_of_elems({ s, t: FinSet<A> }, h: s.elems = t.elems): s = t { eq_subst_r(λ xs => ∀ i: ∥Increasing(xs)∥, s = FinSet::mk(xs, i), h, λ _ => Refl())(t.increasing) }
 
-    theorem ext({ s, t: FinSet<A> }, same: ∀ a: A, s.has(a) = t.has(a)): s = t {
-        eq_of_elems(Increasing::unique(s.elems, t.elems, Increasing::recover(s.increasing), Increasing::recover(t.increasing), same))
+    theorem ext({ s, t: FinSet<A> }, same: ∀ a: A, s.Has(a) ↔ t.Has(a)): s = t {
+        have bits: (∀ a: A, s.has(a) = t.has(a)) := λ a => by ground(same(a));
+        eq_of_elems(Increasing::unique(s.elems, t.elems, Increasing::recover(s.increasing), Increasing::recover(t.increasing), bits))
     }
 
-    theorem of_elems(s: FinSet<A>): of(s.elems) = s { ext(λ a => has_of(s.elems, a)) }
+    theorem of_elems(s: FinSet<A>): of(s.elems) = s { ext(λ a => by ground(has_of(s.elems, a))) }
 
     fn eq_dec(s, t: FinSet<A>) → s = t ∨ ¬(s = t) {
         match List::eq_dec(s.elems, t.elems) {
@@ -54,7 +55,7 @@ namespace FinSet<A: Compare> {
 
     fn single(x: A) → FinSet<A> { of([x]) }
 
-    theorem has_single(x, a: A): single(x).has(a) = (if a = x { true } else { false }) { has_of([x], a) }
+    theorem has_single(x, a: A): single(x).Has(a) ↔ a = x { by ground(has_of([x], a), A.eq_bit(a, x)) }
 
     fn union(s, t: FinSet<A>) → FinSet<A> { of(append(s.elems, t.elems)) }
 
@@ -71,17 +72,21 @@ namespace FinSet<A: Compare> {
         differ := λ s t => union(diff(s, t), diff(t, s))
     }
 
-    theorem has_union(s, t: FinSet<A>, a: A): (s | t).has(a) = (s.has(a) || t.has(a)) {
-        trans(_, _, _, has_of(_, a), List::has_append(s.elems, t.elems, a))
+    theorem has_union(s, t: FinSet<A>, a: A): (s | t).Has(a) ↔ s.Has(a) ∨ t.Has(a) {
+        have test: (s | t).has(a) = (s.has(a) || t.has(a)) := trans(_, _, _, has_of(_, a), List::has_append(s.elems, t.elems, a));
+        by ground(test)
     }
 
-    theorem has_inter(s, t: FinSet<A>, a: A): (s & t).has(a) = (s.has(a) && t.has(a)) {
-        trans(_, _, _, has_of(_, a), List::has_filter(s.elems, t.has, a))
+    theorem has_inter(s, t: FinSet<A>, a: A): (s & t).Has(a) ↔ s.Has(a) ∧ t.Has(a) {
+        have test: (s & t).has(a) = (s.has(a) && t.has(a)) := trans(_, _, _, has_of(_, a), List::has_filter(s.elems, t.has, a));
+        by ground(test)
     }
 
-    theorem has_diff(s, t: FinSet<A>, a: A): (s - t).has(a) = (s.has(a) && ! t.has(a)) {
+    theorem test_diff(s, t: FinSet<A>, a: A): (s - t).has(a) = (s.has(a) && ! t.has(a)) {
         trans(_, _, _, has_of(_, a), List::has_filter(s.elems, λ a => ! t.has(a), a))
     }
+
+    theorem has_diff(s, t: FinSet<A>, a: A): (s - t).Has(a) ↔ s.Has(a) ∧ ¬t.Has(a) { by ground(test_diff(s, t, a)) }
 
     fn le(s, t: FinSet<A>) → Sort { ∀ a: A, s.Has(a) → t.Has(a) }
 
@@ -95,8 +100,9 @@ namespace FinSet<A: Compare> {
 
 fn FinSet::filter<A: Compare>(s: FinSet<A>, p: A → Bool) → FinSet<A> { FinSet::of(std::data::store::support::filter(s.elems, p)) }
 
-theorem FinSet::has_filter<A: Compare>(s: FinSet<A>, p: A → Bool, a: A): s.filter(p).has(a) = (s.has(a) && p(a)) {
-    trans(_, _, _, FinSet::has_of(_, a), List::has_filter(s.elems, p, a))
+theorem FinSet::has_filter<A: Compare>(s: FinSet<A>, p: A → Bool, a: A): s.filter(p).Has(a) ↔ s.Has(a) ∧ p(a) = true {
+    have test: s.filter(p).has(a) = (s.has(a) && p(a)) := trans(_, _, _, FinSet::has_of(_, a), List::has_filter(s.elems, p, a));
+    by ground(test)
 }
 
 // `s.image(f)` has `f(a)` for each `a` in `s`.
@@ -124,7 +130,7 @@ namespace FinSet<A: Compare> {
 
     theorem union_self(s: FinSet<A>): s | s = s { ext(λ a => by ground(has_union(s, s, a))) }
 
-    theorem empty_union(s: FinSet<A>): empty | s = s { ext(λ a => has_union(empty, s, a)) }
+    theorem empty_union(s: FinSet<A>): empty | s = s { ext(λ a => by ground(has_union(empty, s, a))) }
 
     theorem inter_comm(s, t: FinSet<A>): s & t = t & s { ext(λ a => by ground(has_inter(s, t, a), has_inter(t, s, a))) }
 
@@ -143,10 +149,10 @@ namespace FinSet<A: Compare> {
     }
 
     theorem diff_union(s, t: FinSet<A>): (s - t) | (s & t) = s {
-        ext(λ a => by ground(has_union(s - t, s & t, a), has_diff(s, t, a), has_inter(s, t, a)))
+        ext(λ a => by ground(has_union(s - t, s & t, a), test_diff(s, t, a), has_inter(s, t, a)))
     }
 
-    theorem diff_empty(s: FinSet<A>): s - empty = s { ext(λ a => by ground(has_diff(s, empty, a), has_empty(a))) }
+    theorem diff_empty(s: FinSet<A>): s - empty = s { ext(λ a => by ground(test_diff(s, empty, a), has_empty(a))) }
 
     theorem empty_le(s: FinSet<A>): empty <= s { λ a none => by ground() }
 
@@ -164,7 +170,7 @@ namespace FinSet<A: Compare> {
 
     theorem union_mono({ s, t, u, w: FinSet<A> }, h: s <= u, g: t <= w): s | t <= u | w { λ a m => by ground(has_union(s, t, a), has_union(u, w, a), h(a), g(a)) }
 
-    theorem diff_mono({ s, t: FinSet<A> }, h: s <= t, u: FinSet<A>): s - u <= t - u { λ a m => by ground(has_diff(s, u, a), has_diff(t, u, a), h(a)) }
+    theorem diff_mono({ s, t: FinSet<A> }, h: s <= t, u: FinSet<A>): s - u <= t - u { λ a m => by ground(test_diff(s, u, a), test_diff(t, u, a), h(a)) }
 
     theorem inter_le_left(s, t: FinSet<A>): s & t <= s { λ a h => by ground(has_inter(s, t, a)) }
 

@@ -40,8 +40,8 @@ namespace FinSet<A: Compare> {
     }
 
     theorem size_diff({ s, t: FinSet<A> }, h: s <= t): s.size() + (t - s).size() = t.size() {
-        have parts: s | (t - s) = t := ext(λ a => by ground(has_union(s, t - s, a), has_diff(t, s, a), h(a)));
-        have apart: s & (t - s) = empty := ext(λ a => by ground(has_inter(s, t - s, a), has_diff(t, s, a)));
+        have parts: s | (t - s) = t := ext(λ a => by ground(has_union(s, t - s, a), test_diff(t, s, a), h(a)));
+        have apart: s & (t - s) = empty := ext(λ a => by ground(has_inter(s, t - s, a), test_diff(t, s, a)));
         have total: (s | (t - s)).size() = s.size() + (t - s).size() := size_union(apart);
         rw(parts) in total;
         by omega
@@ -63,7 +63,7 @@ namespace FinSet<A: Compare> {
                 rw(none);
                 by ground()
             };
-            by ground(h(a), has_diff(t, s, a), out)
+            by ground(h(a), test_diff(t, s, a), out)
         })
     }
 
@@ -96,11 +96,11 @@ namespace FinSet<A: Compare, B: Compare> {
     theorem image_union(s, t: FinSet<A>, f: A → B): (s | t).image(f) = s.image(f) | t.image(f) {
         FinSet::le_antisymm(λ b h => {
             let ⟨a, m, e⟩ := (FinSet::has_image(s | t, f, b)).mp(h);
-            rw(-e, FinSet::has_union(s.image(f), t.image(f), f(a)));
-            if left: s.Has(a) { by ground(has_image_of(left, f)) } else {
-                have right: t.Has(a) := by ground(FinSet::has_union(s, t, a));
-                by ground(has_image_of(right, f))
-            }
+            rw(-e);
+            (FinSet::has_union(s.image(f), t.image(f), f(a))).mpr(match (FinSet::has_union(s, t, a)).mp(m) {
+                Inl(left) => Inl(has_image_of(left, f)),
+                Inr(right) => Inr(has_image_of(right, f)),
+            })
         }, FinSet::union_le(image_le(FinSet::le_union_left(s, t), f), image_le(FinSet::le_union_right(s, t), f)))
     }
 

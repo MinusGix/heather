@@ -66,7 +66,7 @@ namespace Code<V: Compare, R: Compare> {
             λ _ _ none => impossible_ft(none),
             λ x ih a here r m => if read: (code.reads(a)).Has(r) { ⟨Nil, read⟩ } else {
                 let after := code.flow().after(x, a);
-                have both: (after.Has(r) ∧ ¬(code.writes(a)).Has(r)) := by ground(m, read, FinSet::has_union(code.reads(a), after - code.writes(a), r), FinSet::has_diff(after, code.writes(a), r));
+                have both: (after.Has(r) ∧ ¬(code.writes(a)).Has(r)) := by ground(m, read, FinSet::has_union(code.reads(a), after - code.writes(a), r), FinSet::test_diff(after, code.writes(a), r));
                 let ⟨b, next, m⟩ := List::has_joined(_, x, r, both.left);
                 let ⟨via, needs⟩ := ih(b, r, m);
                 ⟨[b, ..via], trans(_, _, _, sym(_, _, code.graph.has_next(a, b)), (List::has_iff_mem(_, b)).mpr(next)), both.right, needs⟩
@@ -88,7 +88,7 @@ namespace Code<V: Compare, R: Compare> {
                 let after := code.flow().after(code.live().at, a);
                 have there: after.Has(r) := code.flow().le_after(code.live().at, e, r, ih(b, (code.graph.ends(e)).right, rest));
                 rw(-(code.live_eq(here)));
-                by ground(there, kept, FinSet::has_union(code.reads(a), after - code.writes(a), r), FinSet::has_diff(after, code.writes(a), r))
+                by ground(there, kept, FinSet::has_union(code.reads(a), after - code.writes(a), r), FinSet::test_diff(after, code.writes(a), r))
             }
         }
     }
