@@ -49,7 +49,7 @@ Order:
 2. One hash table. Robin Hood is simpler: `rh_set` and `rh_remove` have no lookup laws
    today. The Swiss table also needs its word functions, which match a tag against
    eight control bytes in one `u64`.
-3. `heap/indexed_heap.hthr`, which `graph/dijkstra.hthr` would use again, and
+3. `heap/priority_queue.hthr`, which Dijkstra's algorithm uses, in an array, and
    `set/sparse.hthr`.
 4. `hash/xor_filter.hthr`.
 

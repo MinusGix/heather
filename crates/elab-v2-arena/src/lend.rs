@@ -436,15 +436,21 @@ impl<'a> Elab<'a, '_> {
     fn member(&mut self, obj: Index, field: &str, d: usize) -> Result<Option<(u32, Option<usize>)>> {
         let (v, ty) = self.infer(obj, d)?;
         if let Some(m) = self.named_method(ty, field, d)? { return Ok(Some((m.id, Some(m.slot)))) }
-        let mut ty = self.a.whnf(self.module, ty, d)?;
-        let mut method = None;
+        let written = ty;
+        let ty = self.a.whnf(self.module, ty, d)?;
         if matches!(self.a.get(ty), Sort(_)) {
-            let Some(pair) = self.bound_receiver(v, field)? else { return Ok(None) };
-            ty = pair.1;
-        } else if matches!(self.a.head_of(ty), Var(_)) {
-            let Some(pair) = self.bound_receiver(ty, field)? else { return Ok(None) };
-            (ty, method) = (pair.1, Some(0));
+            let Some((v, ty)) = self.class_receiver(v, field)? else { return Ok(None) };
+            return self.member_of((v, ty), field, None)
         }
+        if matches!(self.a.head_of(ty), Var(_)) && let Some((v, ty)) = self.bound_receiver(ty, field)? { return self.member_of((v, ty), field, Some(0)) }
+        if let Some(found) = self.member_of((v, ty), field, None)? { return Ok(Some(found)) }
+        let Some((v, ty)) = self.instance_receiver(written, field)? else { return Ok(None) };
+        self.member_of((v, ty), field, Some(0))
+    }
+
+    // `method` is where the value before the dot goes, if it isn't `v`: for an
+    // operation of a class, `v` is the instance.
+    fn member_of(&mut self, (v, ty): (E, E), field: &str, method: Option<usize>) -> Result<Option<(u32, Option<usize>)>> {
         let owner = match self.a.head_of(ty) {
             Global(id, _) => {
                 let Some(f) = self.module.families.get(&id) else { return Ok(None) };
@@ -833,6 +839,11 @@ impl<'a> Elab<'a, '_> {
                 self.gathered(E::NAT, goal, &within(&slots), d)?
             }
         };
+        // The arm `{ t := t + 1; }` is `t + 1`. With the value written twice, `n`
+        // such `if`s in a row would have the first one `2ⁿ` times. The type of the
+        // last value is checked with that of the arm, if they are the same.
+        let goal = self.a.zonk(goal)?;
+        if self.lets[start..].last().is_some_and(|last| (last.2, last.3) == (x, goal)) { self.lets.pop(); }
         let x = self.closed_block(start, x)?;
         self.lets.truncate(start);
         self.guessed.truncate(guesses);

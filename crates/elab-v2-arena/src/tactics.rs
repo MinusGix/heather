@@ -74,7 +74,11 @@ impl Elab<'_, '_> {
         result
     }
     fn call_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
-        self.with_filled(&[goal], |el| el.run_tactic(name, args, goal, d))
+        // `defer` and `apply` put new goals up, and `ground` reads what it's given.
+        if self.arms.is_empty() || matches!(name, "defer" | "apply" | "ground" | "read") {
+            return self.with_filled(&[goal], |el| el.run_tactic(name, args, goal, d))
+        }
+        self.in_arms(goal, |el| el.claims_around(d), |el, goal| el.with_filled(&[goal], |el| el.run_tactic(name, args, goal, d)), d)
     }
     fn run_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         if let Some(producer) = self.module.producers.get(name) {
@@ -113,6 +117,20 @@ impl Elab<'_, '_> {
             let proof = el.tactic(name, goal, args, d)?;
             el.a.proof(el.module, &proof, &mut Default::default(), d)
         })
+    }
+
+    /// The claims in the context, and those of [Self::claims_in_scope].
+    fn claims_around(&mut self, d: usize) -> Result<Vec<(Local, Local)>> {
+        let mut facts = self.claims_in_scope(d)?;
+        let n = self.ctx.len();
+        for i in 0..n {
+            let by = (n - i) as u32;
+            let ty = self.a.shift(self.ctx[i].1, by)?;
+            if self.a.unsolved(ty)? != 0 { continue }
+            let ty = self.a.zonk(ty)?;
+            if self.is_claim(ty, d)? { facts.push((self.a.put(super::solve::Node::Var(by - 1))?, ty)) }
+        }
+        Ok(facts)
     }
 
     /// The names that `let` and `have` gave to proofs about numbers, with what they prove.
@@ -220,7 +238,7 @@ impl Elab<'_, '_> {
 
     #[cold]
     pub(super) fn mismatch(&mut self, mut e: Box<Error>, expected: Local, found: Local) -> Box<Error> {
-        if e.message == "type mismatch" && (!self.module.on_demand() || self.module.format_on_demand) {
+        if e.message == "type mismatch" && self.module.tells_all() {
             let found = self.a.beta(found).unwrap_or(found);
             let [expected, found] = self.format_both(expected, found);
             e.shown = Some(format!("type mismatch\nexpected: {expected}\n   found: {found}").into());
@@ -239,10 +257,6 @@ impl Elab<'_, '_> {
             values.push(self.computed(term, d).map(|v| format!("\n{side}: {v}")));
         }
         if let [Some(l), Some(r)] = &values[..] { text += l; text += r }
-        let sealed = [x, y].into_iter().any(|t| {
-            matches!(self.a.head_of(t), super::solve::Node::Global(id, _) if self.module.arith_op(id) == Some("*"))
-        });
-        if sealed { text += "\nNat `*` does not compute here. Use `by ring`, or `by omega` for literals" }
         e.shown = Some(text.into());
         e
     }
@@ -758,8 +772,7 @@ impl Elab<'_, '_> {
                 };
                 if self.rat_goal(&goal) {
                     let ids = self.rat_ids()?;
-                    let (raw, path) = self.state().omega.as_ref().ok_or_else(||err("missing Nat arithmetic"))?.product();
-                    simp.with_names(&goal, |s, g| s.rat_ring(g, ids, &laws, Some((raw, path))))
+                    simp.with_names(&goal, |s, g| s.rat_ring(g, ids, &laws))
                 } else {
                     simp.with_names(&goal, |s, g| s.nat_ring(g, &laws))
                 }.map_err(ProofError::from)
@@ -1274,7 +1287,7 @@ fn context(goal: &E, proofs: &[E], domains: &[E]) -> Result<Vec<E>> {
 }
 
 // Elaborate the induction proofs in isolation. Inline only closed bodies,
-// about the recursive operations. Then carry each law over to the sealed `*`.
+// about the operations of `omega`.
 // No helper names or axioms enter the caller's module.
 fn ring_laws(laws: &NatArithLemmas) -> Result<Vec<E>> {
     fn inline(t: &E, defs: &[E]) -> k::Result<E> {
@@ -1283,31 +1296,21 @@ fn ring_laws(laws: &NatArithLemmas) -> Result<Vec<E>> {
         }
         Ok(t.map(&mut (), |_, x, _| inline(x, defs), |_, l| Ok(l.clone()))?.expr())
     }
-    // The statement, as a function of the multiplication.
-    fn about(t: &E, raw: u32, depth: u32) -> k::Result<E> {
-        if matches!(**t, Const(i, _) if i == raw) { return Ok(Var(depth).expr()) }
-        Ok(t.map(&mut (), |_, x, d| about(x, raw, depth + d), |_, l| Ok(l.clone()))?.expr())
-    }
-    let (raw, path) = laws.product();
     let mut module = super::Module::default();
     let mut batch = vec![];
     module.extend_with(&s::parse_file(include_str!("ring.hthr")), |d| batch.push(d))?;
     let [add, mul] = ["add", "mul"].map(|name| module.lookup(name));
-    let (mut defs, mut types) = (vec![], vec![]);
+    let mut defs = vec![];
     for (i, decl) in module.reference_batch(0, &batch)?.into_iter().enumerate() {
-        let k::Decl::Def { body, ty, .. } = decl else { return Err(err("expected ring definition")) };
-        types.push(inline(&ty, &defs)?);
+        let k::Decl::Def { body, .. } = decl else { return Err(err("expected ring definition")) };
         defs.push(if Some(i as u32) == add { Const(laws.add, vec![]).expr() }
-            else if Some(i as u32) == mul { Const(raw, vec![]).expr() }
+            else if Some(i as u32) == mul { Const(laws.mul, vec![]).expr() }
             else { inline(&body, &defs)? });
     }
-    let binary = bind(&[Nat.expr(), Nat.expr()], Nat.expr(), false);
-    let same = Id(binary.clone(), Const(raw, vec![]).expr(), var(0)).expr();
     let mut found = vec![Const(laws.add, vec![]).expr(), Const(laws.mul, vec![]).expr()];
     for name in ["az","za","next","aa","ac","mz","ms","ma","mc","dist"] {
         let i = module.lookup(name).ok_or_else(||err("missing ring law"))? as usize;
-        let motive = bind(&[binary.clone(), same.clone()], about(&types[i], raw, 1)?, true);
-        found.push(if name.starts_with(['m', 'd']) { J(motive, defs[i].clone(), path.clone()).expr() } else { defs[i].clone() });
+        found.push(defs[i].clone());
     }
     Ok(found)
 }

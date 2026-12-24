@@ -1,0 +1,53 @@
+// What a thread and the kernel say to each other: which system calls the thread makes, and what each
+// answer leads to. The machine is in Thread/Conversation. For a program, prove `Proceeds` (Thread/Proceeds):
+// `Talks` is what it means for one run. This file is ours.
+import std::core::loop::{ chain };
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Table;
+import x86::Init::Basic;
+import x86::State::Regs;
+import x86::Std::List;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Steps;
+import x86::Thread::SysCall;
+import x86::Thread::SysCallRuns;
+import x86::Thread::Tree;
+import x86::Thread::View;
+
+// What the registers and the memory hold when the thread asks the kernel for something, or when it is back:
+// all that either can tell the other.
+record Sight {
+    gpr: Table<Gpr, Bits(64)>,
+    mem: Bytewise,
+}
+
+// It is the sight of a thread that shows the view `v`. RCX and R11 say nothing.
+record Sight::Of(own: Rights, v: View, s: Sight) {
+    gpr: (g: Gpr, x: Bits(64)) → SysCall::spoils(g) = false → Gprs::get(v.gpr, g) = Some(x) → Table::get(s.gpr, g) = x,
+    mem: (la: Linear) → Rights::Readable(own, la) → s.mem(la) = v.mem(la),
+}
+
+// A system call that was answered.
+record Answered {
+    asked: Sight,
+    answer: Sight,
+}
+
+// The calls of a run so far, the last one first.
+fn History → Sort { List<Answered> }
+
+// What is known of the kernel: the calls that it knows, and with which views a thread may be back from one.
+record Kernel {
+    knows: Views,
+    answers: View → View → Sort,
+}
+
+// From view `v`, after the calls `h`, the thread only makes calls that `Says` allows, and whatever the
+// kernel answers, it goes on that way. If it stops asking, it gets to `Q`.
+inductive Talks(own: Rights, kernel: Kernel, Says: History → Sight → Sort, Q: History → Views): History → View → Sort(1) {
+    done(h: History, v: View, holds: Q(h, v)): Talks(own, kernel, Says, Q, h, v),
+    runs(h: History, v: View, K: Views, gets: Eventually(own, K, v), next: (w: View) → K(w) → Talks(own, kernel, Says, Q, h, w)): Talks(own, kernel, Says, Q, h, v),
+    asks(h: History, v: View, here: SysCall::Here(own, v), known: kernel.knows(v), says: (s: Sight) → Sight::Of(own, v, s) → Says(h, s), next: (w: View, s, s': Sight) → kernel.answers(v, w) → Sight::Of(own, v, s) → Sight::Of(own, w, s') → Talks(own, kernel, Says, Q, Cons(Answered(asked = s, answer = s'), h), w)): Talks(own, kernel, Says, Q, h, v),
+}

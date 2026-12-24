@@ -11,9 +11,6 @@ pub const OPERATOR_PRELUDE: &str = "
     class Ord(A: Sort) { le: A -> A -> Sort }
 ";
 
-/// What each linked operator means: a class and its method.
-pub type Links = HashMap<String, (u32, String)>;
-
 /// How a table row says that only its own module has the operator.
 const PRIVATE: &str = "priv ";
 
@@ -52,15 +49,6 @@ impl Module {
     pub(super) fn keeper(&self, id: u32) -> Option<&str> {
         if self.private.contains(&id) && !self.names.own(id) { self.origin(id) } else { None }
     }
-
-    /// Give the operators these meanings and no others, each with the slot of
-    /// its class. Returns what they meant.
-    pub fn import_links<'r>(&mut self, rows: impl Iterator<Item = (&'r DesignationRow, u32)>) -> std::result::Result<Links, Error> {
-        let old = std::mem::take(&mut self.links);
-        for (row, class) in rows { self.import_designation(row, class)?; }
-        Ok(old)
-    }
-    pub fn restore_links(&mut self, links: Links) { self.links = links; }
 
     /// The operator that a row is about, unless the row is for another table.
     /// The flag says that importers don't get it.
@@ -127,7 +115,7 @@ impl Module {
     /// code of it. An import brings its own rows.
     pub(super) fn mark_spec(&mut self, ast: &s::Ast<'_>, root: s::DeclId) -> Result<()> {
         let s::Item::Fn(h, ..) = &ast[root].kind.item else { return Ok(()) };
-        if self.importing || Self::modifier(ast, root) != Some("spec") { return Ok(()) }
+        if Self::modifier(ast, root) != Some("spec") { return Ok(()) }
         let head = self.qualified(ast[h.name.kind]);
         let decl_id = self.resolve_global(&head, "expected the `spec fn`")?;
         self.registrations.spec.push(decl_id);

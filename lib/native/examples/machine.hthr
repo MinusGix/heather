@@ -8,6 +8,9 @@ import native::examples::buffers;
 import native::examples::buffers::{ sum };
 import native::examples::division;
 import native::examples::sort;
+import native::examples::shapes;
+import native::examples::once;
+import native::examples::choices;
 import native::examples::calls;
 import native::examples::crc32;
 import native::examples::calls::{ twice };
@@ -79,10 +82,31 @@ namespace Native {
     // The arm that doesn't store still has the buffer that it was given.
     theorem first_or_clear_compiles: (compile_native(Target::usual, usual_rules, [part(first_or_clear_native)])).ok = true { Refl() }
 
-    // Without the optimizer these take more steps than the kernel allows for one theorem.
+    // The buffer is sorted in its place.
+    theorem sort_compiles: (compile_native(Target::usual, usual_rules, [part(sort_native)])).ok = true { Refl() }
+
     theorem lower_bound_compiles: (compile_native(Target::usual, usual_rules, [part(lower_bound_native)])).ok = true { Refl() }
 
-    theorem sort_compiles: (compile_native(Target::usual, usual_rules, [part(sort_native)])).ok = true { Refl() }
+    // The arms that store are apart, so each still finds the buffer that it was given.
+    theorem planned_compiles: (compile_native(Target::usual, usual_rules, [part(planned_native)])).ok = true { Refl() }
+
+    // Buffers that two calls change, one after the other.
+    theorem trade_first_compiles: (compile_native(Target::usual, usual_rules, [part(trade_first_native()), part(put_first_native())])).ok = true { Refl() }
+
+    theorem fill_often_compiles: (compile_native(Target::usual, usual_rules, [part(fill_often_native()), part(fill_native())])).ok = true { chain(Refl(), Refl()) }
+
+    theorem fill_twice_compiles: (compile_native(Target::usual, usual_rules, [part(fill_twice_native())])).ok = true { Refl() }
+
+    // Choices that are kept. The first is found before its buffer is changed.
+    theorem found_before_compiles: (compile_native(Target::usual, usual_rules, [part(found_before_native()), part(find_native)])).ok = true { Refl() }
+
+    theorem find_twice_compiles: (compile_native(Target::usual, usual_rules, [part(find_twice_native), part(find_native)])).ok = true { Refl() }
+
+    theorem last_zero_compiles: (compile_native(Target::usual, usual_rules, [part(last_zero_native())])).ok = true { Refl() }
+
+    theorem turn_shape_compiles: (compile_native(Target::usual, usual_rules, [part(turn_shape_native)])).ok = true { Refl() }
+
+    theorem look_up_compiles: (compile_native(Target::usual, usual_rules, [part(look_up_native())])).ok = true { Refl() }
 
     // Narrow words, and several divisions. For one `Refl()` the last two take too many steps.
     // Two of them have the limit of a tactic's proof, which is ten times higher.

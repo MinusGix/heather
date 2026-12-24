@@ -71,7 +71,7 @@ they rest on the fast kernel alone. See [the trust base](../trust-base.md).
 | Comparisons | `==`, unsigned and signed `lt` and `le`, as claims or as `Bool` |
 | Carries | `carry_out`, `borrow_out` |
 | Choices | `match` or `if` on a `Bool`, `umin` |
-| Numbers | `toNat`, `ofNat`, and `+`, `sub`, `mul` by a constant, `div` and `mod` by a power of two, on `Nat` |
+| Numbers | `toNat`, `ofNat`, and `+`, `-`, `*` by a constant, `div` and `mod` by a power of two, on `Nat` |
 | Logic | `Bool` operations, `And`, `Or`, `Not`, `Iff`, `→`, `Empty` |
 
 Other functions are unfolded until one of these appears. That is how it reads the
@@ -90,7 +90,6 @@ separately, because the goal may still be true.
   `BitVec`'s laws.
 - goals that start with a quantifier. Name the variable first.
 - claims about unbounded numbers. Use `omega`.
-- `*` on `Nat`, which is sealed. `mul` works.
 - goals whose refutation is too long for the kernel (below).
 
 **It doesn't look inside** a product of two unknown words, which counts as an

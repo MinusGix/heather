@@ -35,9 +35,9 @@ theorem euclid_computes: euclid(1071, 462) = 21 ∧ Loop::round_count(euclid::lo
 
 theorem width_mod_lt(a, b: ℕ, some: 0 < b, h: b <= a): width(a % b) < width(a) {
     have less: a % b <= a - b := {
-        have again: a = a - b + mul(1, b) := by omega;
+        have again: a = a - b + 1 * b := by omega;
         calc {
-            a % b = (a - b + mul(1, b)) % b := by rw(-again),
+            a % b = (a - b + 1 * b) % b := by rw(-again),
             = (a - b) % b := add_mul_mod(a - b, b, 1, some),
             <= a - b := mod_le(a - b, b),
         }

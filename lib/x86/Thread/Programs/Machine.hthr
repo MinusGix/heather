@@ -36,14 +36,6 @@ import x86::Thread::Tree;
 import x86::Thread::View;
 import x86::Thread::View::{ View };
 
-// At time `t` of a run, some processor is between two instructions of the thread, whose view is `v`.
-record Stands(n: Nat, cfg: Config(n), own: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)), calm: Undisturbed(_, Isa::x86Isa, cfg, own, run), t: Nat, v: View) {
-    home: Home(n),
-    runs: calm.runs(t) == Some(home),
-    ready: Table::get((run.state(t)).processors, home.processor).status == Status::ready,
-    shows: Shows(_, cfg, own, run.state(t), home, v)
-}
-
 namespace Eventually {
     // What the instructions of `v` lead to, the machine gets to.
     theorem on_machine({ n: Nat }, { cfg: Config(n) }, { own, all: Rights }, sub: Rights::Within(own, all), { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) }, { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { Q: Views }, { t: Nat }, { v: View }, at: Stands(n, cfg, all, run, calm, t, v), h: Eventually(own, Q, v)): Arrives(n, cfg, all, run, calm, Keeping(own, v.mem, Q), t) { one_thread(cfg, all, run, calm, Keeping(own, v.mem, Q), t, at.home, v, at.runs, at.ready, at.shows, inside(own := own, all := all, sub, Q := Q, v := v, h)) }

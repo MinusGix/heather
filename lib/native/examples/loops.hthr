@@ -134,3 +134,31 @@ fn character_width(b, c, d: u8) → u64 {
 }
 
 fn character_width_native → Native(character_width) { by read }
+
+// Two places come closer from both ends. `hi <= n` holds at the start, and each round keeps it.
+fn both_ends(xs: List<u64>, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut lo: u64 = 0;
+    let mut hi: u64 = n;
+    let mut s: u64 = 0;
+    while lo < hi && hi <= n {
+        s := s + (xs[lo] ⊕ xs[hi - 1]);
+        lo := lo + 1;
+        hi := hi - 1;
+    }
+    s
+}
+
+fn both_ends_native → Native(both_ends) { by read }
+
+// Here `hi <= n` holds at the start too, but a round doesn't keep it. So the test stays.
+fn wanders(xs: List<u64>, n: u64, fits: n.toNat() <= len(xs)) → u64 {
+    let mut lo: u64 = 0;
+    let mut hi: u64 = n;
+    while lo < n && hi <= n {
+        hi := xs[lo];
+        lo := lo + 1;
+    }
+    lo
+}
+
+fn wanders_native → Native(wanders) { by read }

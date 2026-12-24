@@ -197,3 +197,22 @@ theorem lends_in_proof(n: Nat, below: (m: Nat) → m == n + 1): bump(n) == n + 1
     bump(&mut m);
     below(m)
 }
+
+// # The operation of a class, on a type that has an instance
+class Tally<T> { add: &mut T → Nat → Unit, take: &mut T → Nat }
+
+struct Till { coins: Nat }
+
+instance Tally<Till> { add := λ till n => Till { coins: till.coins + n }, take := λ till => (till.coins, Till { coins: 0 }) }
+
+fn sell(till: &mut Till) → Nat {
+    till.add(2);
+    till.add(3);
+    till.take()
+}
+theorem sell_does: sell(Till { coins: 1 }) = (6, Till { coins: 0 }) { Refl() }
+
+struct Stand { till: Till }
+
+fn Stand::sell(self: &mut Stand) { self.till.add(5); }
+theorem stand_does: { let mut stand := Stand { till: Till { coins: 1 } }; stand.sell(); stand.till.coins = 6 } { Refl() }

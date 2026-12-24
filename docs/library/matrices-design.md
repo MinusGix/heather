@@ -1,0 +1,140 @@
+# Matrices
+
+A design for `lib/std/linear`. The trials are three files in [matrices/](matrices), and all of them pass `check --deny-axioms`. **Checked** means
+that one of them contains it, or, for something that is refused, that I tried it. **Planned** means that nobody has. The trials go when the library has what they show.
+
+## What one writes
+
+```heather
+fn A → Matrix<2, 3, Int> { Matrix::of([[1, 2, 3], [4, 5, 6]]) }
+
+fn B → Matrix<3, 2, Int> { Matrix::of([[1, 2], [3, 4], [5, 6]]) }
+
+theorem example: (A * B).lists = [[22, 28], [49, 64]] { Refl() }
+
+theorem mul_assoc<K: Semiring>({ m, n, p, q: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>, C: Matrix<p, q, K>): (A * B) * C ≈ A * (B * C)
+
+theorem transpose_mul<K: CommSemiring>({ m, n, p: ℕ }, A: Matrix<m, n, K>, B: Matrix<n, p, K>): (A * B)ᵀ ≈ Bᵀ * Aᵀ
+
+theorem dot_transpose<K: CommSemiring>({ m, n: ℕ }, A: Matrix<m, n, K>, x: Vector<n, K>, y: Vector<m, K>): dot(A * x, y) ≈ dot(x, Aᵀ * y)
+```
+
+All of this is checked, apart from the spelling. Today `A * B` is `A.mul(B)` when the sizes differ, and `Aᵀ` is `A.transpose`
+([what is missing](#what-is-missing-in-the-language)). `Matrix::of` takes both sizes from the rows. A row that is too short is an error there, and so is
+`Matrix<2, 4, Int>` for `A`.
+
+No statement and no proof here has a cast. `B` has `n` rows since `A` has `n` columns, and both say `n`.
+
+## What a matrix is
+
+There are two views, and a theorem that connects them.
+
+```heather
+// For proofs. Only entries with `i < m` and `j < n` count.
+struct Matrix<m: ℕ, n: ℕ, K> { entry: ℕ → ℕ → K }
+
+// For programs: row after row in one list.
+struct Rows<m: ℕ, n: ℕ, K> { items: List<K>, full: len(items) = m * n }
+```
+
+Two matrices are the same, `A ≈ B`, when all entries inside are. A product is `∑ k < n, A[i, k] * B[k, j]`, as in a book.
+
+A program with three loops works on `Rows` (`mul_into` in the [third trial](matrices/3-rows.hthr)), and this is its theorem, checked:
+
+```heather
+theorem Rows::mul_into_right(out, R, S): (Rows::mul_into(out, R, S)).matrix ≈ R.matrix * S.matrix
+```
+
+So whoever proves something writes `Matrix`, and never sees where a number is kept. Whoever writes a program takes `Rows`, and what it does is said with
+`.matrix`. After that, every theorem about `*` holds for the program too.
+
+**Why not one of them alone?** A function is computed again at each use. With `F = [[1, 1], [1, 0]]`, the
+12th power runs out of steps as a function, and the 16th is no trouble if each product is kept as rows (checked). The other way round, a proof about `items[i * n + j]` has
+to show each time that places are different. Only `Rows` does that, once, in `set_entry`.
+
+**Why may `entry` be asked about places outside?** The alternative is a function that takes the proofs, `entry: (i, j: ℕ) → i < m → j < n → K`, or `Fin(m) → Fin(n) → K`. The
+[second trial](matrices/2-proofs-inside.hthr) has the first of them:
+
+| | a function of all numbers | with proofs inside |
+| --- | --- | --- |
+| Sums | the ones we have | a second `sum_below`, with all its theorems again: 53 lines |
+| `A` next to `B`, and then `C` | split into cases, and each is `refl` | after the split, the proofs are part of the goal, and `rw` doesn't find the place any more |
+| `A` with `n + m` rows in place of `m + n` | the same function | the proofs have to be changed |
+
+What we lose is that nothing stops `A.entry(7, 9)`. That is what `A[i, j]` is for: it demands `i < m ∧ j < n`, and leaves the proof out of the term. One writes that,
+and `entry` is only for definitions.
+
+## Vectors
+
+A vector is a matrix with one column: `Vector<n, K>` is `Matrix<n, 1, K>`, and `x[i]` is its entry (checked). Then `A * x` is the product that we have,
+`(A * B) * x ≈ A * (B * x)` needs no proof of its own, and `dot(A * x, y) ≈ dot(x, Aᵀ * y)` follows from the theorem about `(A * x)ᵀ` and from `mul_assoc`. Several right
+sides at once are `A * X ≈ B`, and the inverse is one of these.
+
+The price is `A.row(i)` for a row, since `A[i]` with one number is only there for vectors.
+
+## Sizes
+
+| Sizes | Today | Then |
+| --- | --- | --- |
+| `Matrix<2 * 3, …>` and `Matrix<6, …>` | different | the same, once `*` computes ([[nat-times-sealed-in-refl]], decided and being built) |
+| `m + 1`, `1 + m` and `Succ(m)` | `1 + m` is `Succ(m)`, and `m + 1` isn't | all three the same, once `m + 1` is read as `Succ(m)` ([[k1-math-notation]], decided) |
+| `m + n` and `n + m`, or `m + (n + p)` and `(m + n) + p` | different | different, and `↑A` goes from one to the other |
+
+For the last row there is `A.resize(n + m, 2)` in the trial. `omega` proves the sizes equal, and the entries stay the same function: `turned_entry` is `Refl()`. With
+`rw(add_comm(n, m)); A` one gets there too, but the entry of the result doesn't compute.
+
+I propose to write it `↑A`, with the new size taken from the place. That is what [the design for casts](../language/casting-design.md) says of numbers: the step is always
+written, and its target is found. The size is wrong or `omega` proves it, and no kernel has to know that `m + n = n + m`.
+
+Blocks need nothing more. `A.beside(B)` has the size `m × (n + p)`, and `(A.beside(B)).beside(C) ≈ A.beside(B.beside(C))` is a split into three cases (checked).
+
+## What each theorem needs
+
+| | |
+| --- | --- |
+| `Aᵀ`, blocks, rows, `lists` | nothing |
+| `A ≈ B` | `Setoid` |
+| `A + B` and its laws | `AddCommMonoid` |
+| `(A * B) * C`, `1 * A`, `A * (B + C)` | `Semiring`, so also `ℕ`, as for counting paths |
+| `(A * B)ᵀ`, `dot(A * x, y)` | `CommSemiring`, a semiring with `a * b ≈ b * a`. It is new: `CommRing` would leave out `ℕ`. Every `CommRing` has an instance (checked) |
+| `-A` | `Ring` |
+| elimination | `Field`, and a test for zero |
+
+Matrices of size `n × n` are a `Semiring` themselves (checked), so `A + B`, `A ^ 2` and `0` work there, and `A * B` is the same term as the general product.
+
+## Elimination
+
+Planned, for step 3. The answer to `A * x ≈ b` proves itself, whichever it is:
+
+```heather
+inductive Solution<m: ℕ, n: ℕ, K: Field>(A: Matrix<m, n, K>, b: Vector<m, K>) {
+    solved(x: Vector<n, K>, right: A * x ≈ b),
+    none(y: Vector<m, K>, left: Aᵀ * y ≈ 0, apart: ¬(dot(y, b) ≈ 0)),
+}
+```
+
+The second case says why there is no solution. If `A * x ≈ b`, then `dot(y, b) ≈ dot(y, A * x) ≈ dot(Aᵀ * y, x) ≈ 0`, which is `dot_transpose`. Elimination finds such a `y` by doing to a unit
+matrix what it does to the rows of `A`.
+
+The rational numbers and `Mod(p)` can use it. Real numbers can't, since nothing decides whether one is zero. `Rat` is only an `OrderedField` today, so it needs an instance of `Field`.
+
+## What is missing in the language
+
+In the order in which I would like them. I leave all of them to whoever has the elaborator.
+
+1. [[rw-between-two-types]]: `rw(h)` with `h: A ≈ B` in `A * C`. With three different sizes it is refused, and in one case the kernel refuses the finished proof. This is the
+   only one that makes proofs longer.
+2. [[matrix-symbols]]: `A * B` and `c * A` for two types, `Aᵀ`, `A[i, j]`, and goals that show them.
+3. [[sum-body-knows-its-range]]: `∑ k < n, A[i, k]` has to know that `k < n`. The same is refused today for `∑ i < len(xs), xs[i]`.
+4. [[omega-proves-and]]: the bound of `A[i, j]` is `i < m ∧ j < n`.
+5. [[ring-without-commutativity]]: `by ring` for `n × n` matrices.
+
+Step 2 can start without them, with `A.mul(B)` and `A.transpose`. When the symbols come, only the spelling changes.
+
+## Not decided
+
+- `mul_into_right` has 35 lines, and two of its three loops only say "everything up to here is written". That is the same for each program that fills a matrix. One theorem about
+  `out[i, j] := value(i, j)` should do it, as `Written` does for lists. Planned.
+- The compiler: `mul_into` counts with `ℕ`, and `matmul_32` in `bench/programs` with 64-bit words. I haven't tried whether `Rows` compiles, or whether the theorem carries over.
+
+Questions 233 to 235 in [questions.md](../questions.md) are about this page.

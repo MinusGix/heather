@@ -36,19 +36,23 @@ the indexed heap: the priority of a key can change. It is two tree maps, so an
 operation takes a few steps in a tree and no arrays are needed. `Deque` says what is in
 the queue after every operation.
 
-**What lost its heap.** `graph/dijkstra.hthr` is proved right, and finds the next
-vertex by looking through the whole list of candidates. The old one used the
-indexed heap, and could use `PriorityQueue`. `lib/std/sys/regalloc.hthr` proves that no two values share a register at
-the same time, and has lost two theorems: nothing is spilled when at most `k`
-values live at once (`regalloc_zero_spills_of_pressure_le_k`), and the check with an
-interval tree accepts exactly the right answers.
+**Dijkstra's algorithm is done** (2026-12-24). It uses `PriorityQueue` and works on
+the graphs of `lib/std/graph`, for every type of nodes: `Weighted::get_distances` and
+`no_distance` in `graph/shortest.hthr`. It finds distances and not the paths, which would
+be the next thing to add.
+
+**The register allocator is proved from the scan itself** (2026-12-24, `lib/std/sys/regalloc.hthr`).
+Nothing goes to memory when at most `k` values live at once (`no_spill`), and so
+never when any other choice of places does without (`spills_only_if_needed`). The
+allocator has no second check at run time any more, which compared each value with all others.
+What another allocator answers can be checked with `verify_reg`, and `verify_reg_iff` says that
+this accepts exactly the right answers. The one in `lib/native/machine` could get the same theorem.
 
 ## How to divide it
 
-1. `graph/dijkstra.hthr` with `PriorityQueue`.
+1. ~~Dijkstra's algorithm with `PriorityQueue`.~~ Done.
 2. `tree/seg_tree.hthr` and `set/sparse.hthr`.
-
-`regalloc` waits for the interval tree.
+3. ~~The theorem about spills in `regalloc`.~~ Done.
 
 ## Done when
 

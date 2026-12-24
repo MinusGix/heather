@@ -6,7 +6,7 @@
 //! Cache integrity assumes local writers: checksums detect damage, not forgery.
 use heather_trace as trace;
 use heather_k1::hash::{HashMap, HashSet};
-use heather_elab_v2_arena::{Access, BlockForm, Form, Module, Lends, default_tactic, derive_wire};
+use heather_elab_v2_arena::{Access, BlockForm, Form, Learned, LeftOut, Module, Lends, default_tactic, derive_wire};
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::{Path, PathBuf}, sync::OnceLock, time::Duration};
@@ -16,6 +16,7 @@ mod folder;
 pub use folder::folder;
 mod nominal;
 mod lazy;
+mod content;
 mod symbol;
 pub use symbol::Symbol;
 use symbol::{Names, Symbols};
@@ -32,6 +33,7 @@ mod together;
 pub use registry::{
     DesignationRow, InstanceRow, RegistryDelta, RegistryReads, RegistryRow, RegistryView,
 };
+use content::Contents;
 use receipt::Receipt;
 use schedule::Finished;
 use sha::{Sha256, digest};
@@ -85,6 +87,9 @@ pub struct Signature {
     pub name: String,
     pub univ_params: u16,
     pub ty: Expr,
+    /// What was checked under this name. See `content.rs`.
+    pub content: Hash,
+    /// All that an importer sees: the content, and how to call it.
     pub interface: Hash,
     pub unfolding: Option<Hash>,
     pub proof: Option<Hash>,
@@ -103,11 +108,9 @@ fn invalid(e: impl std::fmt::Debug) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("{e:?}"))
 }
 
-/// A rejected source range. The module is the one being built, unless an
-/// import failed while it was replayed for that module.
+/// A rejected source range of the module that is being built.
 #[derive(Debug)]
 struct Refusal {
-    module: Option<String>,
     span: s::Span,
     message: String,
 }
@@ -118,23 +121,16 @@ impl std::fmt::Display for Refusal {
 impl std::error::Error for Refusal {}
 
 fn refuse(span: s::Span, message: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, Refusal { module: None, span, message: message.into() })
+    io::Error::new(io::ErrorKind::InvalidData, Refusal { span, message: message.into() })
 }
 
 fn rejected(e: heather_elab_v2_arena::Error) -> io::Error { refuse(e.span, e.to_string()) }
-
-fn inside(module: &str, mut e: io::Error) -> io::Error {
-    if let Some(r) = e.get_mut().and_then(|e| e.downcast_mut::<Refusal>()) {
-        r.module.get_or_insert_with(|| module.to_owned());
-    }
-    e
-}
 
 // Callers print the result as is, with the location first when there is one.
 fn render(name: &str, e: io::Error, project: &Project<'_>) -> io::Error {
     let at = |unit: &Unit<'_>, r: &Refusal| files::diagnostic(&unit.label, unit.source, r.span, &r.message);
     let message = match e.get_ref().and_then(|e| e.downcast_ref::<Refusal>()) {
-        Some(r) => at(&project[r.module.as_deref().unwrap_or(name)], r),
+        Some(r) => at(&project[name], r),
         None => format!("{}: error: cannot build module: {e}", project.0[name].label),
     };
     io::Error::new(e.kind(), message)
@@ -162,6 +158,7 @@ fn token_bytes(source: &str, tokens: &[s::Token]) -> Vec<u8> {
     bytes
 }
 
+/// Name, kind and frontend facts of a declaration.
 type Row = (String, u8, Hash);
 type Output = Vec<(Decl, Option<Decl>)>;
 
@@ -197,11 +194,10 @@ impl Filter {
     }
 }
 
-/// How to import a root from its checked declarations. With default arguments
-/// it has no shape, and is elaborated again.
+/// How to import a root from its checked declarations.
 enum Shape {
-    /// The form is that of the last one, and with the flag also of the third
-    /// from the end: a function with a measure, and its equation.
+    /// The form is that of the last one. With the flag that is the equation of a
+    /// function with a measure, and the form is also that of the function.
     Terms(Form, bool),
     Block(BlockForm),
 }
@@ -371,7 +367,7 @@ impl<'a> Unit<'a> {
                         digest(&token_bytes(source, tokens))
                     };
                     let (tag, names) = nominal::names(&ast, id)?;
-                    if let Some(form) = BlockForm::of(&ast, &scope, id) { forms.insert(widths.len(), Shape::Block(form)); }
+                    forms.insert(widths.len(), Shape::Block(BlockForm::of(&ast, &scope, id)));
                     widths.push(names.len());
                     for (i, name) in names.into_iter().enumerate() {
                         if hidden { private.insert(format!("{scope}{name}")); }
@@ -423,22 +419,13 @@ impl<'a> Unit<'a> {
                 }
             }
             let loops = rows.len() - before;
-            // A loop takes on the modes of the parameters that it uses.
-            let explicit = h.params.iter().all(|p| p.kind.mode == s::Mode::Explicit);
             let measured = ast.syntax.iter().any(|s| matches!(s, s::Surface::Decreases(root, _) if *root == id));
-            // A default that is a value has to be elaborated again.
-            let given: Vec<_> = h.params.iter().enumerate()
-                .filter_map(|(i, p)| Some((i, defaults.get(&p.kind.ty).map(|&x| default_tactic(&ast, x))?))).collect();
-            let tactics: Vec<_> = given.iter().filter_map(|&(i, t)| Some((i, t?.to_owned()))).collect();
-            if !tactics.is_empty() {
-                runs.push((ast[h.name.kind], tactics.iter().map(|t| t.1.clone()).collect()));
-            }
-            if (loops == 0 || explicit) && given.len() == tactics.len() {
-                let params = if explicit && tactics.is_empty() { vec![] } else {
-                    h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect()
-                };
-                forms.insert(widths.len(), Shape::Terms(Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance: decl.kind.instance, private: hidden, tactics, notation: Module::notation_of(&ast, h) }, measured));
-            }
+            let given = || h.params.iter().filter_map(|p| defaults.get(&p.kind.ty));
+            let tactics: Vec<_> = given().filter_map(|&x| Some(default_tactic(&ast, x)?.to_owned())).collect();
+            if !tactics.is_empty() { runs.push((ast[h.name.kind], tactics)); }
+            let plain = h.params.iter().all(|p| p.kind.mode == s::Mode::Explicit) && given().next().is_none();
+            let params = if plain { vec![] } else { h.params.iter().map(|p| (p.kind.mode, ast[p.kind.name.kind].to_owned())).collect() };
+            forms.insert(widths.len(), Shape::Terms(Form { params, generic: h.params.partition_point(|p| p.kind.generic), lends, instance: decl.kind.instance, private: hidden, notation: Module::notation_of(&ast, h) }, measured));
             if measured {
                 if tag == MODULE_OPAQUE {
                     private.insert(format!("{name}#step"));
@@ -472,10 +459,9 @@ impl<'a> Unit<'a> {
     }
 }
 
-// Preserve tactic dispatch when replaying arithmetic imports. Erasing a
-// triggering proof would lose the lazy installation and can even change
-// which arithmetic constants the elaborator chooses for its signature.
-fn import_signature(ast: &mut s::Ast<'_>, index: usize, phase: u8, sig: &Signature) {
+/// Leave out a proof whose theorem is known. Not if a tactic in it installs the
+/// arithmetic, which can even change what the signature means.
+fn state_checked(ast: &mut s::Ast<'_>, index: usize, phase: u8, sig: &Signature) {
     if sig.proof.is_none() { return }
     let span = ast[ast.roots[index]].span;
     // Once omega is installed, only an order tactic can override its
@@ -534,11 +520,11 @@ fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
 
 // One callback can publish many slots. Export from the pre-extension
 // offset so even unused universe parameters are recovered by slot.
-fn elaborate(m: &mut Module, ast: &mut s::Ast<'_>, imported: bool) -> Result<Output> {
+fn elaborate(m: &mut Module, ast: &mut s::Ast<'_>) -> Result<Output> {
     let start = m.len();
     let mut batch = Vec::new();
-    m.extend_in_place(ast, imported, |d| batch.push(d)).map_err(rejected)?;
-    let _phase = (!imported).then(|| trace::phase("export"));
+    m.extend_in_place(ast, |d| batch.push(d)).map_err(rejected)?;
+    let _phase = trace::phase("export");
     exported(m, start, &batch)
 }
 
@@ -627,10 +613,12 @@ struct Pass {
 }
 
 struct Compiled {
-    /// The imports that were loaded, unless all of them were.
-    touched: Option<Vec<usize>>,
+    /// The imports that were loaded.
+    touched: Vec<usize>,
     restarts: usize,
     output: Output,
+    /// By row, for those that have any.
+    learned: BTreeMap<usize, Learned>,
     layout: Vec<u8>,
     delta: RegistryDelta,
     reads: RegistryReads,
@@ -650,19 +638,6 @@ fn private_slots(deps: &[Import<'_>]) -> Vec<bool> {
         .map(|&i| dep.segment.private.contains(&dep.segment.declarations()[i].name))).collect()
 }
 
-/// The operators that are linked where a root of a module stands. Its imports
-/// link some, and so do the directives before that root.
-fn links_before<'a>(dep: &Import<'a>, ast: &s::Ast<'_>, root: usize) -> impl Iterator<Item = &'a DesignationRow> {
-    let seg = dep.segment;
-    let own = ast.roots[..root].iter().filter(|&&root| matches!(ast[leaf(ast, root).1].kind.item, Item::LinkedDesignation(..))).count();
-    linked(&seg.registry_view).chain(seg.registry_delta.designations.iter().filter(|row| Module::linked_operator(row).is_some()).take(own))
-}
-
-/// The operators that these modules link for others.
-fn linked(view: &RegistryView) -> impl Iterator<Item = &DesignationRow> {
-    view.all_designations().values().flatten().filter(|row| Module::linked_operator(row).is_some_and(|(_, private)| !private))
-}
-
 /// The class of an operator, as the module that linked it meant it. `named`
 /// has all slots with the name of that class.
 fn class_of(deps: &[Import<'_>], slots: &[Symbol], row: &DesignationRow, named: &[usize]) -> Result<usize> {
@@ -670,127 +645,6 @@ fn class_of(deps: &[Import<'_>], slots: &[Symbol], row: &DesignationRow, named: 
         .ok_or_else(|| invalid("unknown designation"))?.segment;
     let class = owner.known_as(&row.class_sym);
     named.iter().copied().find(|&i| Some(&slots[i]) == class).ok_or_else(|| invalid("unknown designation class"))
-}
-
-/// Link these operators, and no others, where all imports are loaded in order.
-fn link_all<'r>(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol], rows: impl Iterator<Item = &'r DesignationRow>) -> Result<()> {
-    let rows = rows.map(|row| {
-        let named: Vec<_> = slots.iter().enumerate().filter(|(_, s)| s.name == row.class_sym).map(|(i, _)| i).collect();
-        Ok((row, class_of(deps, slots, row, &named)? as u32))
-    }).collect::<Result<Vec<_>>>()?;
-    m.import_links(rows.into_iter()).map_err(invalid)?;
-    Ok(())
-}
-
-fn replay_imports(m: &mut Module, deps: &[Import<'_>], slots: &[Symbol], keep_proofs: bool, scoped: bool) -> Result<()> {
-    // Resolve persistent symbols once per import plan, not by scanning
-    // the full namespace for each constant in each declaration.
-    let ids: HashMap<_, _> = slots.iter().enumerate().rev().map(|(i, s)| (s, i as u32)).collect();
-    let private = private_slots(deps);
-    for dep in deps {
-        let seg = dep.segment;
-        m.enter(&seg.name);
-        m.scope_operators(|id| seg.slots.contains(&slots[id as usize]));
-        if scoped {
-            // Replay each source in its own scope, including its private locals.
-            let visible: Symbols = seg.slots.iter().enumerate().filter_map(|(i, sym)| {
-                (i >= seg.import_count() || seg.scope.as_ref().is_none_or(|s| s.contains(sym)))
-                    .then_some(*sym)
-            }).collect();
-            m.import_scope(|id| access(visible.contains(&slots[id as usize]), private[id as usize]));
-        }
-        let link = |term: &Expr| remap(term, |id| {
-            seg.symbol(id).and_then(|s| ids.get(s)).copied().ok_or(k::Error::Unknown(id))
-        });
-        let mut ast = dep.unit.ast();
-        link_all(m, deps, slots, links_before(dep, &ast, dep.roots.start))?;
-        ast.roots = ast.roots[dep.roots.clone()].to_vec();
-        // Generated arithmetic helpers precede the source declaration.
-        let mut rows = dep.rows.iter().map(|&i| &seg.declarations()[i]).peekable();
-        for (i, &width) in dep.unit.widths[dep.roots.clone()].iter().enumerate() {
-            if width != 0 {
-                let mut installs = false;
-                while rows.next_if(|sig| sig.name.starts_with('#')).is_some() {
-                    installs = true;
-                }
-                let sig = rows.nth(width - 1).ok_or_else(|| invalid("import width"))?;
-                if width == 1 && !installs && !keep_proofs { import_signature(&mut ast, i, dep.phase, sig); }
-            }
-        }
-        // A sibling can change instance resolution in a flat namespace.
-        // Check every slot and the exact block against the pinned segment.
-        let rows = elaborate(m, &mut ast, true).map_err(|e| inside(&seg.name, e))?;
-        if keep_proofs && dep.unit.rows.iter().any(|row| row.0 == "bool_taut") {
-            m.register_bool_taut().map_err(invalid)?;
-        }
-        compare(seg, &dep.rows, slots, rows, link)?;
-    }
-    m.scope_operators(|_| true);
-    Ok(())
-}
-
-fn compare(seg: &Segment, locals: &[usize], slots: &[Symbol], rows: Output,
-    link: impl Fn(&Expr) -> Result<Expr> + Copy) -> Result<()> {
-    if rows.len() != locals.len() { return Err(invalid("import width")) }
-    for ((d, block), &i) in rows.into_iter().zip(locals) {
-        let sig = &seg.declarations()[i];
-        let sym = seg.local_symbol(i);
-        let pinned = seg.blocks.get(&i);
-        if block != pinned.map(|b| nominal::map(b, link)).transpose()? {
-            return Err(invalid("nominal import changed during replay"))
-        }
-        let (univ_params, ty, unfolding) = match d {
-            Decl::Axiom { univ_params, ty } => (univ_params, ty, None),
-            Decl::Def { univ_params, ty, body, reducible: true } =>
-                (univ_params, ty, Some(term_hash(&body, slots, univ_params)?)),
-            Decl::Def { univ_params, ty, reducible: false, .. } if sig.proof.is_some() =>
-                (univ_params, ty, None),
-            _ => return Err(invalid("unexpected import")),
-        };
-        if univ_params != sig.univ_params || ty != link(&sig.ty)?
-            || unfolding != sig.unfolding
-        { return Err(invalid(("import changed during replay", sym))) }
-    }
-    Ok(())
-}
-
-fn compile_full(name: &str, unit: &Unit<'_>, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>,
-    view: &RegistryView, scope: Option<&Symbols>) -> Result<(Compiled, Module)>
-{
-    let ast = unit.ast();
-    // Live producers audit transitive assumptions. An inherited prefix
-    // can already contain opaque signatures substituted for proofs.
-    let implied = implied(&ast, deps);
-    let live = view.table("tactic").iter().any(|row| row.tactic()
-        .is_some_and(|(_, name)| { let name = name.rsplit("::").next().unwrap(); ast.symbols.contains(&name) || implied.contains(name) }));
-    let mut m = with_imports(name, deps, slots, prefix.filter(|_| !live), live, view, scope)?;
-    let pass = pass::<()>(unit, 0, &mut m, &mut Everything, None)?;
-    Ok((assemble(unit, pass, None, 0)?, m))
-}
-
-fn with_imports(name: &str, deps: &[Import<'_>], slots: &[Symbol], prefix: Option<Module>, live: bool,
-    view: &RegistryView, scope: Option<&Symbols>) -> Result<Module>
-{
-    let loading = trace::phase_of("load imports", "all");
-    let mut m = if let Some(m) = prefix {
-        m
-    } else {
-        let mut m = Module::with_interning(true);
-        replay_imports(&mut m, deps, slots, live, scope.is_some())?;
-        m
-    };
-    if m.len() != slots.len() { return Err(invalid("import width")) }
-    drop(loading);
-
-    m.enter(name);
-    if let Some(scope) = scope {
-        let private = private_slots(deps);
-        m.import_scope(|id| access(scope.contains(&slots[id as usize]), private[id as usize]));
-    }
-    link_all(&mut m, deps, slots, linked(view))?;
-    m.import_registrations(view).map_err(invalid)?;
-    m.take_registry();
-    Ok(m)
 }
 
 /// What loads the imports of a module.
@@ -802,13 +656,6 @@ trait Load {
     fn slots(&self) -> &[bool];
 }
 
-/// All of them are there.
-struct Everything;
-impl Load for Everything {
-    fn supply(&mut self, _: &mut Module, _: bool) -> Result<bool> { Ok(false) }
-    fn slots(&self) -> &[bool] { &[] }
-}
-
 /// A module on the way through its declarations, for another walker.
 struct Fork {
     module: Module,
@@ -817,12 +664,20 @@ struct Fork {
     next: usize,
 }
 
-/// Do one step. If it asked for more imports, do just that step again.
+/// Do one step. If it asked for more imports, do just that step again, and also
+/// if its error could say more.
 fn attempt<T>(m: &mut Module, load: &mut dyn Load, mut step: impl FnMut(&mut Module) -> Result<T>) -> Result<T> {
     let (start, reads) = (m.len(), m.registry_reads());
+    let mut explain = false;
     loop {
+        m.told_less();
+        if explain { m.set_format_on_demand(true); }
         let result = step(m);
-        if !load.supply(m, m.len() != start)? { return result }
+        if explain { m.set_format_on_demand(false); }
+        if !load.supply(m, m.len() != start)? {
+            if result.is_ok() || !m.told_less() { return result }
+            explain = true;
+        }
         m.restore_reads(reads.clone());
     }
 }
@@ -850,7 +705,7 @@ fn pass<T: Send>(unit: &Unit<'_>, first: usize, m: &mut Module, load: &mut dyn L
             let known = open.map(|w| w.statement(i)).transpose()?;
             state(&mut ast, id, known.as_ref().map(|(params, ty)| (*params, ty)));
         }
-        let rows = attempt(m, load, |m| elaborate(m, &mut ast, false))?;
+        let rows = attempt(m, load, |m| elaborate(m, &mut ast))?;
         ast.roots.clear();
         if turn == Turn::Check && let Some(w) = open && let Some((Decl::Def { univ_params, ty, .. }, _)) = rows.last() {
             w.publish(i, (*univ_params, ty.clone()));
@@ -880,7 +735,7 @@ fn print(rows: &Output) -> Result<Hash> {
     Ok(digest(&wire::encode(&decls).map_err(invalid)?))
 }
 
-fn assemble(unit: &Unit<'_>, pass: Pass, touched: Option<Vec<usize>>, restarts: usize) -> Result<Compiled> {
+fn assemble(unit: &Unit<'_>, pass: Pass, m: &Module, touched: Vec<usize>, restarts: usize) -> Result<Compiled> {
     // Helpers are emitted immediately before the root that requested them.
     // Record their source boundary and kinds, including roots after blocks.
     let mut output = Vec::new();
@@ -902,7 +757,13 @@ fn assemble(unit: &Unit<'_>, pass: Pass, touched: Option<Vec<usize>>, restarts: 
         }
         output.extend(rows);
     }
-    Ok(Compiled { output, layout, delta: pass.delta, reads: pass.reads, touched, restarts })
+    let first = m.len().checked_sub(output.len()).ok_or_else(|| invalid("declaration count"))?;
+    let mut learned = BTreeMap::new();
+    for i in 0..output.len() {
+        let found = m.learned((first + i) as u32).map_err(rejected)?;
+        if found != Learned::default() { learned.insert(i, found); }
+    }
+    Ok(Compiled { output, layout, learned, delta: pass.delta, reads: pass.reads, touched, restarts })
 }
 
 fn remap(term: &Expr, mut slot: impl FnMut(u32) -> k::Result<u32>) -> Result<Expr> {
@@ -928,30 +789,21 @@ fn relocate(owner: &Segment, slots: &[Symbol], term: &Expr) -> Result<Expr> {
 
 // Canonicalize sharing and number references by first use. Bind those
 // numbers to persistent names, so unrelated local slot shifts are invisible.
-fn term_hash(term: &Expr, slots: &[Symbol], arity: u16) -> Result<Hash> {
-    canonical_hash(slots, |slot| Ok(Decl::Axiom { univ_params: arity, ty: remap(term, slot)? }))
-}
-
-fn block_hash(block: &Decl, slots: &[Symbol]) -> Result<Hash> {
-    canonical_hash(slots, |slot| nominal::map(block, |e| remap(e, &mut *slot)))
-}
-
-fn canonical_hash(slots: &[Symbol],
-    link: impl FnOnce(&mut dyn FnMut(u32) -> k::Result<u32>) -> Result<Decl>) -> Result<Hash>
-{
+// Also returns the constants in it.
+fn term_hash(term: &Expr, slots: &[Symbol], arity: u16) -> Result<(Hash, Vec<u32>)> {
     let mut refs = Vec::new();
     let mut indices = HashMap::default();
-    let decl = link(&mut |id| Ok(*indices.entry(id).or_insert_with(|| {
+    let ty = remap(term, |id| Ok(*indices.entry(id).or_insert_with(|| {
         refs.push(id);
         (refs.len() - 1) as u32
     })))?;
-    let mut bytes = wire::encode(&[decl]).map_err(invalid)?;
-    for id in refs {
+    let mut bytes = wire::encode(&[Decl::Axiom { univ_params: arity, ty }]).map_err(invalid)?;
+    for &id in &refs {
         let s = slots.get(id as usize).ok_or_else(|| invalid(id))?;
         field(&mut bytes, s.module.as_bytes());
         field(&mut bytes, s.name.as_bytes());
     }
-    Ok(digest(&bytes))
+    Ok((digest(&bytes), refs))
 }
 
 /// Part of every key in the cache: a hash of the checker's own sources, which
@@ -1132,9 +984,8 @@ fn import_plan<'a>(order: &[String], project: &'a Project<'_>, done: &'a impl Fi
     Ok((slots, deps))
 }
 
-fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finished, dir: &Path,
-    prefix: Option<Module>) -> Result<(Segment, Option<Module>)>
-{
+/// Check one module, or find it in the cache. Tells whether it was checked.
+fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finished, dir: &Path) -> Result<(Segment, bool)> {
     let planning = trace::phase("plan imports");
     let unit = &project[name];
     let order = import_order(&unit.imports, done);
@@ -1221,27 +1072,13 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
             targets.insert(req.target.clone(), hash);
         }
     }
-    // Owner arenas with local unfoldings must be replayed sealed.
-    // Only inherit a sole parent's complete namespace, including
-    // directives with no slots. Siblings require fresh resolution.
-    let prefix = prefix.filter(|_| !selective && matches!(unit.imports.as_slice(),
-        [parent] if done[parent.as_str()].slots == slots && !done[parent.as_str()].rows_opaque()));
     drop(planning);
-    let (mut seg, checked) = storage::materialize(dir, name, unit, context, slots, (order, registry, targets),
-        |slots, view| {
-            let mut restarts = 0;
-            if prefix.is_none() && !slots.is_empty() && unit.derives.is_empty() {
-                let indexing = trace::phase("index imports");
-                let index = lazy::Index::new(&deps, slots, scope.as_ref(), view)?;
-                drop(indexing);
-                if let Ok(result) = index.compile(crew, name, unit) { return Ok(result) }
-                restarts = 1;
-            }
-            // The profile should tell when a module takes twice the time.
-            let _again = (restarts != 0).then(|| trace::phase_of("start over with all imports", name));
-            let (output, m) = compile_full(name, unit, &deps, slots, prefix, view, scope.as_ref())?;
-            Ok((Compiled { restarts, ..output }, m))
-        })?;
+    let (mut seg, checked) = storage::materialize(dir, name, unit, context, &Contents::new(&deps, &slots), (order, registry, targets), |slots, view| {
+        let indexing = trace::phase("index imports");
+        let index = lazy::Index::new(&deps, slots, scope.as_ref(), view)?;
+        drop(indexing);
+        index.compile(crew, name, unit)
+    })?;
     hidden.extend(unit.private.iter().map(|n| symbol(name, n)));
     seg.hidden = hidden;
     seg.scope = scope;

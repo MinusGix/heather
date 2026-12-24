@@ -11,7 +11,7 @@ fn strike(p: ℕ, xs: List<ℕ>) → List<ℕ> { filter(xs, λ x => x % p != 0) 
 fn sieve_from(n: ℕ, xs: List<ℕ>) → List<ℕ> decreases len(xs) {
     match xs {
         Nil => Nil,
-        Cons(p, rest) => if n <= mul(p, p) { Cons(p, rest) } else {
+        Cons(p, rest) => if n <= p * p { Cons(p, rest) } else {
             have shorter: len(strike(p, rest)) <= len(rest) := len_filter(rest, _);
             Cons(p, sieve_from(n, strike(p, rest)))
         },
@@ -97,12 +97,12 @@ namespace Unstruck {
 theorem sieve_from_nil(n: ℕ): sieve_from(n, Nil) = Nil { sieve_from_eq(n, Nil) }
 
 theorem sieve_from_stop(n, p: ℕ, rest: List<ℕ>, h: n <= p * p): sieve_from(n, Cons(p, rest)) = Cons(p, rest) {
-    have stop: n <= mul(p, p) := by omega;
+    have stop: n <= p * p := by omega;
     chain(sieve_from_eq(n, Cons(p, rest)), Condition::taken(stop))
 }
 
 theorem sieve_from_next(n, p: ℕ, rest: List<ℕ>, h: ¬(n <= p * p)): sieve_from(n, Cons(p, rest)) = Cons(p, sieve_from(n, strike(p, rest))) {
-    have more: ¬(n <= mul(p, p)) := by omega;
+    have more: ¬(n <= p * p) := by omega;
     chain(sieve_from_eq(n, Cons(p, rest)), Condition::skipped(more))
 }
 

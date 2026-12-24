@@ -41,6 +41,7 @@ type Proof = std::result::Result<Expr, ProofError>;
 impl Simp<'_> {
     /// Compare open endpoints under the same telescope used to check proofs.
     pub fn convertible(&self, x: &Expr, y: &Expr) -> Result<bool> {
+        if x == y { return Ok(true) }
         self.env.def_eq(
             self.universes,
             &bind(self.ctx, Lam, x.clone()),

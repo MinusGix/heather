@@ -10,8 +10,9 @@ file for arithmetic and check it from the repository root:
 target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 ```
 
-- `Refl()` proves an equality whose sides compute to the same value. Nat `*`
-  does not compute this way. Use `by ring`.
+- `Refl()` proves an equality whose sides compute to the same value, such as
+  `3 * 5 = 15`, also for large numbers. `mul(a, b)` is the same as `a * b`.
+  `a * b = b * a` doesn't compute. Use `by ring`.
 - `by omega` proves linear Nat arithmetic from the hypotheses in scope.
 - `by ring` proves polynomial identities. For `=` it takes no arguments and does
   not accept function applications such as `f(n)` as unknowns. State the identity
@@ -49,6 +50,9 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `have h := lemma(…);` needs no type, since the lemma says it, and `have ⟨x, h⟩ := lemma(…);`
   is the same for an `∃`. With `let ⟨x, h⟩`, the whole call is there once for each part, and
   again in their types. An arm of a `match` changes what a `have` says and not what a `let` says.
+- `let (a, b) := f(x);` in a proof names the parts of a pair or another record: `a` is `f(x).fst`, so what is
+  proved about one is proved about the other. If the goal should say `(a, b)` where it says `f(x)`, take
+  `match f(x) { (a, b) => … }`.
 - `namespace Bound<K: OrderedRing>({ d: K → Sort }) { … }` puts these parameters in
   front of every `fn` and `theorem` inside. `section<…>(…) { … }` does it without a name.
 - A theorem's name can stand where a `∀` is expected, also when calls leave out some
@@ -111,15 +115,18 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   of a part is smaller too: `Cons(a, Cons(b, rest))` may recurse on `rest`.
 - In an arm of `match x { … }`, `x` is what the arm says it is, in the goal and in everything in scope
   that mentions it. With `h: 0 < n`, the first arm of `match n { 0 => …, k + 1 => … }` has `h: 0 < 0`.
-  `match f(n) { true => …, false => … }` does the same for `f(n)`, as far as it is written that way. Three
+  `match f(n) { true => …, false => … }` does the same for `f(n)`, as far as it is written that way. Four
   rules go with it:
   - `match h: f(n) { … }` gives each arm `h: f(n) = true` or `h: f(n) = false`. Use it for a lemma that
-    isn't in scope. A fact in scope says `true` already, and takes `h` too. `if let h: Some(x) = o { … } else { … }`
+    asks for the equation. A fact in scope says `true` already, and takes `h` too. `if let h: Some(x) = o { … } else { … }`
     has `h: o = None` in the `else`.
   - A call in the goal that computes by the value takes its step: in the `true` arm of `match p(k)`,
     `count(Succ(k), p)` is `count(k, p) + 1`. The same goes for `if`, so
     `theorem le_max(a, b: ℕ): a <= max(a, b) { if h: a <= b { h } else { by omega } }` needs no lemma about
     `max`. A lemma that says what the call does finds nothing to rewrite afterwards. Leave it out.
+  - What an arm knows holds for every type in it: if two types don't fit, both take these steps and are
+    compared again. So a fact that comes later fits as well. With `fn place(s, b: ℕ) → ℕ { if b = s { 0 } else { b + 1 } }`,
+    `h(first): a < place(s, b)` proves the goal `a < b + 1` in the `else` of `if first: b = s { … }`, and the other way round.
   - With `k + 1 with (ih)`, `ih` takes the facts about `n` as arguments: `ih(by omega)`. A call of the
     theorem itself, `t(k, by omega)`, reads better.
 - `generalizing (acc)` after the value is only for `with (ih)`, and for something that doesn't mention the
@@ -164,6 +171,10 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   brings the `Setoid` along, and `class OrderedRing<A> extends CommRing<A>, Order<A>`
   gives `Order` the one from the ring. A law about only numbers needs a type,
   `(0: A) < 1`, or it is about `Nat`.
+- With `instance Has<U>`, `U.get(u)` and `u.get` are the operation of the class, and `U.same(u)` its law,
+  as with `A.get(a)` for `<A: Has>`. A theorem `Has::twice<A: Has>` is `U.twice(u)`. After the dot of a value, what `U` has
+  itself comes first. If two classes with an instance at `U` have a `get`, it is an error that names both. Goals
+  show the operation in the same way.
 - `match h {}` proves anything from `h: Empty`.
 - State lemmas about words for any size `n`, and use them at 64, unless
   `by bv_decide` proves them there. With `n` left open,
@@ -198,7 +209,8 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 - A call without any `&mut` is the plain function: `next(3) == (3, 4)`. Goals show calls this way, and you can write them back like that.
 - A method with `self: &mut T` lends what stands before the dot: `app.note()`. `T::note(x)` is the plain function.
 - A class field can lend too: `class Write<W> { write: &mut W → Text → Unit }`. Its type is `W → Text → W`, so an instance is still
-  `Write::mk(|w, t| …)`. With `W: Write`, one calls `w.write(t)`.
+  `Write { write := λ w t => … }`, which gives back the new `w`. With `W: Write`, one calls `w.write(t)`, and with
+  `instance Write<Text>` also `text.write(b"Hello")` for `text: &mut Text`.
 - It works in `if`, `match`, `while` and `for`, and with recursion of both kinds. A value from a branch that lends needs its type:
   `let r: Nat = if b { next(&mut x) } else { 0 };`.
 - **Theorems use the same step.** Statements can stand before the claim, as above. They may change the theorem's parameters, and the claim is about the values at the

@@ -1,5 +1,5 @@
 ---
-title: Importing `std::finite::orders` changes what `a < b` means for words, and `omega` can't read it
+title: With `std::finite::orders` imported, `omega` can't read `a < b` on words
 status: open
 labels: [tactics,library,classes]
 area: tactics
@@ -26,12 +26,20 @@ theorem smaller_is(a, b: u32): (smaller(a, b)).toNat() = min(a.toNat(), b.toNat(
 `orders.hthr` has `BitVec::order`, an instance of `Order`, and `a < b` then goes to it instead of to the usual order of words. `omega` doesn't know it, so `h` is lost without a word. Both print as `a < b`, so the
 hypothesis in the goal looks right. Both compute to `a.toNat() < b.toNat()`.
 
-A program in such a file has the other `<` too, and `heather build` may refuse it for that reason (not tried).
+Recursion on a word fails for the same reason, since `decreases` doesn't get `¬(n < 2)`:
+
+```heather
+import std::word;
+import std::finite::orders;      // without this line, it checks
+fn down(n: u64) → u64 decreases n.toNat() { if n < 2 { n } else { down(n - 1) } }
+```
+
+The same import also took the test of a precondition such as `even(n) == true` out of object files. That is about another instance and has an issue of its own, [[import-takes-the-test-of-a-precondition]].
 
 Seen in [edit_row_is.hthr](../lib/std/text/edit_row_is.hthr): `List::distance` needs `Compare<u8>`, and the program beside it compares words. The way around was to put the program and its facts
 about words into [a file of their own](../lib/std/text/edit_row.hthr).
 
 ## Done when
 
-The example checks. Either `BitVec::order` is made of the same `<` that words have, and the usual one is chosen when both fit, or `omega` reads an order on words by its definition.
+Both examples check. Either `BitVec::order` is made of the same `<` that words have, and the usual one is chosen when both fit, or `omega` reads an order on words by its definition.
 Related: [[decidable-relations-and-comparison]], [[bv-omega-bytes-and-comparisons]].

@@ -24,6 +24,13 @@ namespace Native {
         namespace Graph {
             fn known_bit(p: Property, G: Graph(p), n: Nat) → Option<Bool> { p.only(Ty::bit, known_of(p, Ty::bit, Table::get(G.classes, root(p, G, n)))) }
 
+            fn all_known_true(p: Property, G: Graph(p), ns: List<Nat>) → Bool {
+                match ns {
+                    Nil => true,
+                    Cons(n, _) with (ih) => Bool::and(is_true(known_bit(p, G, n)), ih)
+                }
+            }
+
             fn has_type(p: Property, u: Ty, c: Option<Class(p)>) → Bool {
                 match c {
                     None => false,
@@ -31,9 +38,6 @@ namespace Native {
                 }
             }
         }
-
-        // How many facts deep something is told backwards.
-        fn deep → Nat { 3 }
 
         // The code of one side. It is written when the side is reached.
         fn Side(p: Property, os: Ways()) → Sort { (ts: Scope()) → Graph(p) → Code(os, ts) }

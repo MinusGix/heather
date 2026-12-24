@@ -63,6 +63,24 @@ impl Module {
             .or_else(|| state.omega.as_ref().and_then(|o| of([o.add, o.mul, o.le, o.lt])))
     }
 
+    /// The operator that a function only gives a name to, as `mul` does with
+    /// `fn mul(a, b: Nat) → Nat { a * b }`. A term has the operator then, so that
+    /// `mul(a, b)` and `a * b` are one to whatever looks for terms.
+    pub(super) fn operator_named(&self, id: u32) -> Option<u32> {
+        use k1_arena::Tag as T;
+        let db = self.db.borrow();
+        let pair = |x, tag| db.view(x).filter(|n| n.tag == tag).and_then(|n| { let mut kids = n.children(); Some((kids.next()?, kids.next()?)) });
+        let mut body = (*self.definitions.get(id as usize)?)?;
+        for _ in 0..2 { body = pair(body, T::Lam)?.1; }
+        for i in 0..2 {
+            let (f, x) = pair(body, T::App)?;
+            if !db.view(x).is_some_and(|n| n.tag == T::Var && n.operands[0] == i) { return None }
+            body = f;
+        }
+        let op = db.view(body).filter(|n| n.tag == T::Const)?.operands[0];
+        self.arith_op(op).map(|_| op)
+    }
+
     pub(super) fn kernel_term(&self, t: &k::Expr, params: u16, ast: Option<&s::Ast<'_>>, names: Vec<String>) -> String {
         let mut a = Arena::default();
         a.reset();
@@ -143,7 +161,7 @@ impl Elab<'_, '_> {
         let ctx = &self.ctx[..];
         ctx[..depth].iter().enumerate().map(|(i, &(name, _))| match name.map(|n| (n, self.ast[n])) {
             // An unnamed bound is reached through the type it is on.
-            Some((_, "$bound")) if let App(_, x) = self.a.get(ctx[i].1) && let Var(of) = self.a.get(x)
+            Some((_, "$bound")) if let (_, args) = self.a.head_args(ctx[i].1) && let Some(&x) = args.first() && let Var(of) = self.a.get(x)
                 && let Some((Some(n), _)) = ctx[..i].iter().rev().nth(of as usize) => format!("{BOUND}{}", self.ast[*n]),
             None => match self.starts.iter().rev().find(|s| s.0 == i) {
                 Some(&(_, n)) => self.ast[n].to_owned(),
@@ -366,7 +384,14 @@ impl<'a> Printer<'a> {
     fn global(&mut self, id: u32) -> String {
         let text = match self.name(id) {
             Some(name) => self.m.spelling(id, &name, !name.contains("::") && self.scope.iter().any(|x| **x == *name)),
-            None => format!("#{id}"),
+            // Where a class has the sign `*`, a product is written `mul(a, b)`.
+            None => match self.m.arith_op(id) {
+                Some(op) => {
+                    let name = match op { "+" => "add", "*" => "mul", "<=" => "Le", _ => "Lt" };
+                    self.m.library("std::num::nat", name).map_or_else(|| format!("std::num::nat::{name}"), |id| self.m.spelling(id, name, self.scope.iter().any(|x| **x == *name)))
+                }
+                None => format!("#{id}"),
+            },
         };
         self.write(text)
     }
@@ -836,7 +861,7 @@ impl<'a> Printer<'a> {
             };
             if kind.is_none_or(plain) && (kind.is_some() || m.operator(op).is_none()) { return Some((op, given)) }
         }
-        let (class, field) = self.projection(id)?;
+        let (class, field) = self.m.projection(id)?;
         let f = &m.families[&class];
         if !f.class { return None }
         let given = args.get(f.params.len() + 1..)?.to_vec();
@@ -930,7 +955,7 @@ impl<'a> Printer<'a> {
     /// `(x + x).toNat()` would add in `Byte`.
     fn renamed(&mut self, t: E) -> bool {
         let (Global(id, _), args) = self.a.head_args(t) else { return false };
-        if self.projection(id).is_none() { return false }
+        if self.m.projection(id).is_none() { return false }
         let Some((_, operands)) = self.operation(t) else { return false };
         let Some(&carrier) = args.first() else { return false };
         operands.into_iter().any(|x| self.type_name(x).is_some_and(|name| !matches!(self.a.head_of(carrier), Global(id, _) if id == name)))
@@ -954,7 +979,7 @@ impl<'a> Printer<'a> {
     fn counted(&mut self, t: E) -> Option<String> {
         let x = self.position(t)?;
         let Global(id, _) = self.a.head_of(t) else { return None };
-        if self.full || self.projection(id).is_some() || self.is_number(x) || self.renamed(x) { return None }
+        if self.full || self.m.projection(id).is_some() || self.is_number(x) || self.renamed(x) { return None }
         let name = self.name(id)?;
         let (owner, method) = name.rsplit_once("::")?;
         let signature = self.signature(id)?;
@@ -1056,22 +1081,15 @@ impl<'a> Printer<'a> {
 
     // Records
 
-    /// The record and the position of the field that a projection gives.
-    fn projection(&self, id: u32) -> Option<(u32, usize)> {
-        let &(family, _) = self.m.observations.get(&id)?;
-        // A record has its constructor before the projections.
-        Some((family, (id - family - if self.m.families[&family].co { 1 } else { 2 }) as usize))
-    }
-
     fn record(&mut self, id: u32, args: &[E]) -> Option<(u8, String)> {
         let m = self.m;
-        if let Some((family, field)) = self.projection(id) {
+        if let Some((family, field)) = self.m.projection(id) {
             let f = &m.families[&family];
             let at = f.params.len() + f.indices;
             let base = *args.get(at)?;
             // An instance without a name is found again from the arguments.
-            if let Global(instance, _) = self.a.head_of(base) && self.name(instance).is_some_and(|n| n.starts_with('$')) { return None }
-            let base = self.receiver(base, &f.projections[field]);
+            let unnamed = if let Global(instance, _) = self.a.head_of(base) { self.name(instance).is_some_and(|n| n.starts_with('$')) } else { false };
+            let base = if unnamed { self.term(*args.first().filter(|_| f.class)?, ATOM, false) } else { self.receiver(base, &f.projections[field]) };
             let text = format!("{base}.{}", f.projections[field]);
             let hidden = f.hidden.iter().find(|h| h.0 == field).map_or(&[][..], |h| &h.1);
             let rest: Vec<_> = args[at + 1..].iter().enumerate().filter(|(i, _)| !hidden.get(*i).is_some_and(|&h| h)).map(|(_, &x)| (x, true)).collect();
@@ -1090,7 +1108,7 @@ impl<'a> Printer<'a> {
     // A field of a parent is written as if it were the record's own.
     fn receiver(&mut self, mut x: E, field: &str) -> String {
         while let (Global(id, _), args) = self.a.head_args(x)
-            && let Some((family, at)) = self.projection(id)
+            && let Some((family, at)) = self.m.projection(id)
             && let f = &self.m.families[&family]
             && at < f.parents.len() && !f.projections.iter().any(|p| p == field)
             && args.len() == f.params.len() + 1
@@ -1150,7 +1168,7 @@ impl<'a> Printer<'a> {
     fn kept(&mut self, family: u32, params: &[E], i: usize, x: E) -> Option<E> {
         let (Global(id, _), args) = self.a.head_args(x) else { return None };
         let (&s, own) = args.split_last()?;
-        (self.projection(id)? == (family, i) && own.len() == params.len() && own.iter().zip(params).all(|(&x, &y)| self.same(x, y))).then_some(s)
+        (self.m.projection(id)? == (family, i) && own.len() == params.len() && own.iter().zip(params).all(|(&x, &y)| self.same(x, y))).then_some(s)
     }
 
     // Text and lists
@@ -1253,7 +1271,7 @@ impl<'a> Printer<'a> {
             }
         }
         // A record taken apart.
-        if let (Global(id, _), of) = self.a.head_args(args[0]) && let Some((family, 0)) = self.projection(id)
+        if let (Global(id, _), of) = self.a.head_args(args[0]) && let Some((family, 0)) = self.m.projection(id)
             && let f = &self.m.families[&family] && f.eta && args.len() == f.projections.len()
             && let Some((&base, params)) = of.split_last() && args.iter().enumerate().all(|(i, &x)| self.kept(family, params, i, x).is_some_and(|x| self.same(x, base)))
         {
@@ -1454,7 +1472,7 @@ impl<'a> Printer<'a> {
             // The place of an index, whatever says what it counts.
             (App(f, x), _) if let Var(i) = self.a.get(x) && let (Global(id, _), of) = self.a.head_args(f)
                 && let [_, of] = of[..] && let Var(_) = self.a.get(of)
-                && self.projection(id).is_some_and(|(class, _)| self.m.families[&class].owner == "Operator::Position") => {
+                && self.m.projection(id).is_some_and(|(class, _)| self.m.families[&class].owner == "Operator::Position") => {
                 let i = found.len() - 1 - i as usize;
                 found[i] = Some(t);
                 true
@@ -1490,7 +1508,7 @@ fn escaped(codes: &[u32], quote: char, bytes: bool, most: usize) -> String {
 
 impl Arena {
     /// Apply every function that is written out where it is called.
-    fn beta_inside(&mut self, x: E, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
+    pub(super) fn beta_inside(&mut self, x: E, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
         if let Some(&y) = memo.get(&x) { return Ok(y) }
         self.tick(d)?;
         let old = self.get(x);

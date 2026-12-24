@@ -32,7 +32,7 @@ const DEEP: usize = 3;
 const LEMMAS: &[&str] = &[
     "Ground::and_right", "Ground::apart", "Ground::at_most", "Ground::bit", "Ground::both", "Ground::differ",
     "Ground::distinct", "Ground::divided", "Ground::last", "Ground::more", "Ground::neither",
-    "Ground::not_false", "Ground::not_true", "Ground::or_right", "Ground::positive", "Ground::product",
+    "Ground::not_false", "Ground::not_true", "Ground::or_right", "Ground::positive",
     "Ground::rest", "Ground::word_apart", "Ground::zero_left", "Ground::zero_right", "And", "LawfulEq",
     "DecidableEq", "mul_comm", "BitVec::toNat_inj", "BitVec::toNat_lt_pow", "BitVec::toNat_ofNat_mod",
     "std::num::nat::div_div", "std::num::nat::div_mod_eq_mod_div", "std::num::nat::div_mod_unique",
@@ -85,9 +85,9 @@ enum Known {
     // Bits.
     And, Or, Not, AtMost, Beq,
     // Arithmetic, which is evaluated for literals only.
-    Add, Times, Arithmetic, Over, Rest, Minus, Same,
+    Arithmetic, Over, Rest, Minus, Same,
     /// Sealed orders and operations that `omega` reads.
-    Le, Lt, Plus, Product,
+    Le, Lt, Plus, Times,
     /// The number of a word and the word of a number, which stay together.
     Number, Word,
 }
@@ -217,6 +217,25 @@ impl Elab<'_, '_> {
         // The branch of a `match` comes as a motive applied to a constructor,
         // whose type can mention what the facts replace.
         let goal = self.a.beta(goal)?;
+        if !self.arms.is_empty() && then.is_none() {
+            let failed = match self.tried(|el| el.with_ground(listed.clone(), d, |ground| ground.run(goal, &facts)))? {
+                Ok(proof) => return Ok(proof),
+                Err(e) => e,
+            };
+            let (goal, steps) = self.arm_steps(goal, d)?;
+            let mut any = !steps.is_empty();
+            let mut stepped = vec![];
+            for (proof, ty, back) in facts {
+                let (ty, steps) = self.arm_steps(ty, d)?;
+                any |= !steps.is_empty();
+                stepped.push((self.step_on(proof, &steps)?, ty, back));
+            }
+            if !any { return Err(failed) }
+            return match self.tried(|el| el.with_ground(listed, d, |ground| ground.run(goal, &stepped)))? {
+                Ok(proof) => self.step_back(proof, &steps),
+                Err(_) => Err(failed),
+            }
+        }
         if let (Some(body), [(proof, ty, back)], true) = (then, &facts[..], listed.is_empty())
             && let Some(result) = self.replace_variable(goal, *proof, *ty, *back, body, d)? { return Ok(result) }
         self.with_ground(listed, d, |ground| match then {
@@ -342,7 +361,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let mut known = HashMap::default();
         for (name, k) in [
             ("Bool::and", Known::And), ("Bool::or", Known::Or), ("Bool::not", Known::Not), ("leb", Known::AtMost),
-            ("beq", Known::Beq), ("add", Known::Add), ("mul", Known::Times), ("sub", Known::Minus), ("div", Known::Over), ("mod", Known::Rest),
+            ("beq", Known::Beq), ("sub", Known::Minus), ("div", Known::Over), ("mod", Known::Rest),
             ("pow", Known::Arithmetic), ("same", Known::Same), ("BitVec::toNat", Known::Number), ("BitVec::ofNat", Known::Word),
         ] {
             // The library's own, not a neighbour of the same name.
@@ -350,7 +369,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
             if let Some(id) = id { known.insert(id, k); }
         }
         let laws = el.state().omega.as_ref().ok_or_else(|| err("ground needs Nat arithmetic"))?;
-        for (id, k) in [(laws.add, Known::Plus), (laws.mul, Known::Product), (laws.le, Known::Le), (laws.lt, Known::Lt)] {
+        for (id, k) in [(laws.add, Known::Plus), (laws.mul, Known::Times), (laws.le, Known::Le), (laws.lt, Known::Lt)] {
             known.insert(id, k);
         }
         let truth = [el.a.put(N::Global(no, 0))?, el.a.put(N::Global(yes, 0))?];
@@ -494,10 +513,12 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     /// Make our variables for those of the context, whose claims are facts.
     fn enter_context(&mut self) -> Result<VecDeque<Fact>> {
         let mut queue = VecDeque::new();
+        let unnamed = self.el.unnamed_equations();
         for i in 0..self.el.ctx.len() {
             let ty = self.enter(self.el.ctx[i].1)?;
             let x = self.variable(ty)?;
             self.context.push(x);
+            if unnamed.contains(&i) { continue }
             if self.claims(ty)? { queue.push_back(Fact { prop: ty, proof: x }) } else { self.known_fields(ty, x, 0, &mut queue)? }
         }
         for i in 0..self.el.lets.len() {
