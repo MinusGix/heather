@@ -1257,6 +1257,8 @@ impl Elab<'_, '_> {
         };
         let X::Path(path) = &self.ast[head].kind else { return None };
         let name = self.name(head)?;
+        // `x ≈ y` is not about a type that is called `Same`.
+        if self.has_declared() && self.written_approx(head) { return None }
         self.local(path[0].kind).is_none().then_some(name)
     }
 
