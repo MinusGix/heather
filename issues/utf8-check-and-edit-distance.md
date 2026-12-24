@@ -49,3 +49,7 @@ declaration`. The step alone, about 25 comparisons, is too large ([[self-hosted-
 `git show legacy-final-2026-12:examples/utf8/utf8_check.hthr`, and in `legacy-final-2026-12:examples/owned-native/` the files
 `levenshtein_spec.hthr`, `levenshtein_optimal.hthr`, `levenshtein_bits.hthr` and `levenshtein_proof.hthr`.
 `docs/library/levenshtein-design.md` lists what was still open: patterns longer than 64 bytes, and that the distance is symmetric.
+
+## From merged issues
+
+- [[utf8-example-elegance]]: What Minus found hard to read in the old example (2026-11-18), for the new one: reading bytes by index with a default of 0, tests that return 0 or 1, statements as equations between Bools where a reader wants `↔`, and thirteen cases that pass facts by position. The plan was: the program is Unicode's table of well-formed bytes (Table 3-7), a lead byte is classified once for the program and the decoder, there is one lemma for each length, and the result is like Rust's: valid, or an error with the position up to which the text is fine.

@@ -3,7 +3,7 @@ title: Read a fact inside bars, ∥P∥, when P can be tested
 status: open
 labels: [tactics,ergonomics,proofs]
 area: tactics
-milestone: [nh-ownership]
+milestone: [lang-proof-modularity]
 created: 2026-12-06
 updated: 2026-12-24
 ---

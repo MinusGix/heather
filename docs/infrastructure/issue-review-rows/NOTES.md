@@ -145,3 +145,14 @@ Least sure: import-order-moves-goal-spelling, upcast-projection-conversion-cost,
 New bug: tests-that-lose-their-fact. Audit wrong: L-02 (built), L-11 (refused), L-18, L-30, L-31, L-05, L-07, M-12.
 Candidates: all errors (M); ++ (M; operators, lists, text); early exit and slices (L); decidable_eq gives instance (M; derive_wire.rs, k1-derive); named patterns: refuse (S), build (M; nominal.rs); e? (M); divide (M); Bool in loops (S; condition.rs); name hints (S; files.rs); unused import (M; lazy.rs); record update proves the rest (S); suffixes (S) decimals (M).
 First three: all errors, ++, decidable_eq. Refusing named patterns shouldn't wait.
+
+## C, audit 10 and LIB-C (27: 13 has, 10 part, 2 new, 2 meant)
+New: utf8-check-and-edit-distance, cache-lines-touched. Audit wrong: C15 constant time has a plan (native-constant-time); N-04 lift-obj "wanted, not soon"; C01, C03 (old x86 model); C02 40 of 43 laid records in tests; C12, C14, C16 overstated.
+Candidates: calls (L; lib/native/machine; under way); object file (M; lib/native/object, k1-cli/src/build); tables of constants (M; machine); UTF-8 and edit distance (S-M; lib/std/text; no compiler); SHA-256 (L); programs with main (L); constant time (M; lib/x86/Thread); today's lexer (M; lib/k1/syntax). First 1, 2, 3; 4 and 8 can start now.
+
+## D final (112 of 112, 7 new) and audit 01 (14: 7 has, 5 part, 2 meant)
+Losses: match-arm-equation-k1, match-eqbind-generalizes-passed-hypotheses, fn-recursion-means-the-function / recursion-meaning-check, mutual-recursion-measure-synthesis, nested-inductives-container-fields, indexed-families, named-argument-checking-context-loss, definition-branch-equations, measures-found-again (new), decreases-on-theorems (new), have-destructuring, record-update-indexed-records, strict-conditions, proofs-from-the-context, self-on-a-later-parameter (new), unnamed-fields-and-big-records (new), programs-that-build-code (new). Not losses: statement-ifs-in-a-row-run-out-of-fuel, one-arm-for-several-cases.
+Questions: arms change the hypotheses (yes); rw(f, h) over f::True; List<Rose> by translation; self on a later parameter: refuse now.
+Least sure: unnameable-generated-names, elab-unifier-completeness, equality-orientation-ergonomics, decreases-generalizes-fixed-parameters, proof-bodies-on-the-workers.
+Candidates: equations in arms (M; parser.rs, nominal.rs); arms change hypotheses (S-M; same); a recursive call means the function (M); return/break (M; lex.rs, block.rs, core/loop.hthr); named arguments (S; surface.rs); mutual functions (M; parser.rs, nominal.rs, decreases.rs); List<Rose> (M-L); decreases on theorems (S) and pairs (M); within (library is there).
+For the report: surface-plan.md links the closed list-literal-left-of-append.

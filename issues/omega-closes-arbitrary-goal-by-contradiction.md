@@ -23,6 +23,7 @@ Tried on 2026-12-24, each as a theorem proved `by omega`:
 | `∃ k, a = k + 3 ⊢ 2 < a` | the same |
 | `(leb(a, 8) && leb(b, 8)) = true ⊢ b <= 8` | the same |
 | `(if b { 1 } else { 2 }) < 3` | the same |
+| `(if b { n } else { n + 1 }) < 3 ⊢ n < 3`, also in an arm of `match b` | the same: the `if` isn't computed even when `b` is known |
 | `a, b: Int, a <= b ⊢ a <= b + 1` | "Int order: Unsupported" (`linarith` proves it) |
 | `a, b: Int ⊢ a - b + b = a` | "unsupported" (`ring` proves it) |
 | `omega(h, g)` | "omega takes no arguments" |

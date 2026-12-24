@@ -1,10 +1,10 @@
 ---
 title: Add concise general tactic-composition syntax
-status: open
+status: closed
 labels: [surface,proofs,elaboration,syntax]
 area: tactics
 created: 2026-08-27
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
 Make common proof-tree composition concise without adding solver-specific
@@ -37,3 +37,4 @@ metaprograms, and future tactics uniformly.
 - 2026-10-31: `tac-in-heather` is marked done in docs/roadmap.md (a Heather `split_all` closes the Rust one's goals), so this issue no longer serves it; it stays open in area `tactics` with no milestone.
 - 2026-10-31: 2026-10-31: [[proof-scripts-as-tac-blocks]] proposes absorbing this: once proof scripts are Tac blocks, the concise forms become library combinators rather than grammar.
 - 2026-11-05: gardener: cites a file it shares with [[split-all-revise-hypotheses]] (`docs/tactics/goal-combinators.md`); [[split-all-through-recursive-definitions]] (`docs/tactics/goal-combinators.md`).
+- 2026-12-24: Closed: done. One tactic for every case is match x { _ => by omega } now, also for pairs. docs/language/working-on-goals-design.md, Decided; docs/proof-guide.md, line 78
