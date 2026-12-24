@@ -128,3 +128,4 @@ All of it holds, except for a `designation`, which is about [[x86-import-changes
   - `x ^ n`, `U.get(u)` and `for` follow the rule too.
   - The count above only saw what `lib/` does. Trying `=`, `<` and `<=` on 19 types, with and without the orders, found four more conflicts like that of `Bool`: `if a = b` on words, lists, `Char` and `String`, which
     a program would have hit at once. Their `Compare` tests `=` as the type does without it now (`Compare::testing`), and `the_orders_change_no_comparison` in `crates/k1-cli/tests/meanings.rs` keeps it so.
+- 2026-12-24: question 286 is answered: imports no longer change what a word means, and that stays. `a * b` for two types (`fn Matrix::mul as *`) follows the same rule now, since a second such function in another import changed what `3 * b` was.

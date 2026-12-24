@@ -1,6 +1,6 @@
 ---
 title: A printed statement leaves out a type that only an empty list has
-status: open
+status: closed
 labels: [bug,diagnostics]
 area: language
 created: 2026-12-24
@@ -19,3 +19,7 @@ leaves out the second one, because the values usually tell it. Here they are `re
 ## Done when
 
 The printer writes a type argument if the arguments that are shown don't tell it, as in `ClassValues::of<A, List<B>>(…)`, and `std_reads_back` passes.
+
+## Log
+
+- 2026-12-24: `3ce303af8` repairs it: a printed call that has types in brackets shows the others too. `std_reads_back` passes in the full run.
