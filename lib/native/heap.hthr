@@ -9,6 +9,8 @@ import std::memory::lists;
 import std::memory::heap;
 import std::memory::heap::table;
 import std::memory::heap::pages;
+import std::memory::memory;
+import std::memory::memory::fixed;
 import std::memory::vec::at;
 import self::native::{ Native };
 import self::native;
@@ -58,33 +60,130 @@ theorem calls_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(m
 
 register native calls_new;
 
-fn heap_push(count: u64, v: &mut VecAt, h: &mut Pages(count), x: u64) → Bool { v.push(&mut h, x) }
+// # Blocks of several pages
+fn heap_run(count: u64, h: Pages(count), k: u64) → Option<u64> { h.run(k) }
+
+fn heap_run::native → Native(heap_run) { by read }
+
+register native heap_run::native;
+
+theorem calls_run(count: u64, h: Pages(count), k: u64): Pages::run(h, k) = heap_run(count, h, k) { Refl() }
+
+register native calls_run;
+
+fn heap_take_run(count: u64, h: &mut Pages(count), p, k: u64) {
+    h.take_run(p, k);
+}
+
+fn heap_take_run::native → Native(heap_take_run) { by read }
+
+register native heap_take_run::native;
+
+theorem calls_take_run(count: u64, h: Pages(count), p, k: u64): Pages::take_run(h, p, k) = heap_take_run(count, h, p, k) { Refl() }
+
+register native calls_take_run;
+
+fn heap_give_run(count: u64, h: &mut Pages(count), p, k: u64) {
+    h.give_run(p, k);
+}
+
+fn heap_give_run::native → Native(heap_give_run) { by read }
+
+register native heap_give_run::native;
+
+theorem calls_give_run(count: u64, h: Pages(count), p, k: u64): Pages::give_run(h, p, k) = heap_give_run(count, h, p, k) { Refl() }
+
+register native calls_give_run;
+
+// # A room of its own
+// Nobody moves pages here. So a large block needs free ones side by side, and the code that would
+// move some isn't in the program.
+fn room_take(count: u64, h: &mut Room<Alone(count), count>, n: u64) → Option<u64> {
+    if n <= 512 { h.pages.take(n) } else {
+        if n <= 512 * count {
+            match h.pages.run(whole_pages(n)) {
+                None => None,
+                Some(p) => {
+                    h.pages.take_run(p, whole_pages(n));
+                    Some(512 * p)
+                }
+            }
+        } else { None }
+    }
+}
+
+fn room_take::native → Native(room_take) { by read }
+
+register native room_take::native;
+
+theorem some_page(n: u64): 1 <= (whole_pages(n)).toNat() {
+    rw(whole_pages);
+    by omega
+}
+
+theorem not_gathered<M: Mover, count: u64>(h: Room<M, count>, k: u64, none: ¬(k <= M.most)): Room::gather(h, k) = (None, h) {
+    rw(Room::gather);
+    if yes: k <= h.pages.count_free() && k <= M.most && h.pages.count_away() <= M.most - k { false_elim(none(yes.left.right)) } else { Refl() }
+}
+
+theorem not_none(k: u64, some: 1 <= k.toNat()): ¬(k <= 0) { λ low => by omega }
+
+theorem none_moved(count: u64, h: Room<Alone(count), count>, n: u64): Room::gather(h, whole_pages(n)) = (None, h) { not_gathered(h, whole_pages(n), not_none(_, some_page(n))) }
+
+theorem calls_room_take(count: u64, h: Room<Alone(count), count>, n: u64): Room::take(h, n) = room_take(count, h, n) {
+    rw(Room::take, room_take);
+    if small: n <= 512 { Refl() } else {
+        if fits: n <= 512 * count {
+            match h.pages.run(whole_pages(n)) {
+                None => none_moved(count, h, n),
+                Some(_) => Refl()
+            }
+        } else { Refl() }
+    }
+}
+
+register native calls_room_take;
+
+fn room_give(count: u64, h: &mut Room<Alone(count), count>, b, n: u64) {
+    h.give(b, n);
+}
+
+fn room_give::native → Native(room_give) { by read }
+
+register native room_give::native;
+
+theorem calls_room_give(count: u64, h: Room<Alone(count), count>, b, n: u64): Room::give(h, b, n) = room_give(count, h, b, n) { Refl() }
+
+register native calls_room_give;
+
+fn fixed_copy(count: u64, h: &mut Fixed(count), from, to, n: u64) {
+    copy_words(&mut h, from, to, n);
+}
+
+fn fixed_copy::native → Native(fixed_copy) { by read }
+
+register native fixed_copy::native;
+
+theorem calls_fixed_copy(count: u64, h: Fixed(count), from, to, n: u64): copy_words(h, from, to, n) = fixed_copy(count, h, from, to, n) { Refl() }
+
+register native calls_fixed_copy;
+
+fn heap_push(count: u64, v: &mut VecAt, h: &mut Fixed(count), x: u64) → Bool { v.push(&mut h, x) }
 
 fn heap_push::native → Native(heap_push) { by read }
 
 register native heap_push::native;
 
-theorem calls_push(count: u64, v: VecAt, h: Pages(count), x: u64): VecAt::push(v, h, x) = heap_push(count, v, h, x) { Refl() }
+theorem calls_push(count: u64, v: VecAt, h: Fixed(count), x: u64): VecAt::push(v, h, x) = heap_push(count, v, h, x) { Refl() }
 
 register native calls_push;
 
-// # Blocks
-// `a + b` words, or `None`. More than a word can count is more than there is. A block without places is nowhere.
-fn heap_block(count: u64, h: &mut Pages(count), a, b: u64) → Option<u64> {
-    let n := a + b;
-    if n < a { None } else if n = 0 { Some(0) } else { h.take(n) }
-}
+fn fixed_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(mem), region: Region(count), small: count.toNat() <= pow(2, 53)) → Fixed(count) { Fixed::new(mem, room, region, small) }
 
-fn heap_block::native → Native(heap_block) { by read }
+fn fixed_new::native → Native(fixed_new) { by read }
 
-register native heap_block::native;
+register native fixed_new::native;
 
-fn heap_drop(count: u64, h: &mut Pages(count), b, n: u64) {
-    if n != 0 {
-        h.give(b, n);
-    }
-}
+theorem calls_fixed_new(count: u64, mem: List<u64>, room: 512 * count.toNat() <= len(mem), region: Region(count), small: count.toNat() <= pow(2, 53)): Fixed::new(mem, room, region, small) = fixed_new(count, mem, room, region, small) { Refl() }
 
-fn heap_drop::native → Native(heap_drop) { by read }
-
-register native heap_drop::native;
+register native calls_fixed_new;

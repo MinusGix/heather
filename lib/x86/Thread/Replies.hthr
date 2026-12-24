@@ -95,18 +95,19 @@ namespace Linux {
         }
     }
 
-    // The bytes that a call may have filled.
-    fn Fills::given(f: Fills, word: Gpr → Bits(64), mem: Bytewise) → List<Byte> {
+    // The bytes that a call may have filled, if this was the answer.
+    fn Fills::given(f: Fills, word: Gpr → Bits(64), answer: Bits(64), mem: Bytewise) → List<Byte> {
         match f {
             nothing => Nil,
             some(start, size) => bytes(mem, word(start), size),
-            counted(start, size) => bytes(mem, word(start), Bits::toNat(word(size)))
+            counted(start, size) => bytes(mem, word(start), Bits::toNat(word(size))),
+            fresh(start, size) => if beq(answer, word(start)) { bytes(mem, word(start), Bits::toNat(word(size))) } else { Nil }
         }
     }
 
-    fn filled(call: Option<Service>, word: Gpr → Bits(64), mem: Bytewise) → List<Byte> {
+    fn filled(call: Option<Service>, word: Gpr → Bits(64), answer: Bits(64), mem: Bytewise) → List<Byte> {
         match call {
-            Some(call) => Fills::given(call.fills, word, mem),
+            Some(call) => Fills::given(call.fills, word, answer, mem),
             None => Nil
         }
     }
@@ -114,7 +115,7 @@ namespace Linux {
     // What Linux answered to a call.
     fn reply(c: Answered) → Reply {
         let word := Table::get(c.asked.gpr);
-        Reply { word: Table::get(c.answer.gpr, Gpr::rax), bytes: filled(service(word(Gpr::rax)), word, c.answer.mem) }
+        Reply { word: Table::get(c.answer.gpr, Gpr::rax), bytes: filled(service(word(Gpr::rax)), word, Table::get(c.answer.gpr, Gpr::rax), c.answer.mem) }
     }
 
     // Reading a buffer and laying it over itself changes nothing.
@@ -143,7 +144,8 @@ namespace Linux {
         match f {
             nothing => true,
             some(start, _) => carries(start),
-            counted(start, size) => carries(start) && carries(size)
+            counted(start, size) => carries(start) && carries(size),
+            fresh(start, size) => carries(start) && carries(size)
         }
     }
 
@@ -182,13 +184,21 @@ namespace Linux {
     fn spoilt(w: View) → Spoilt { Spoilt(rcx = w.gpr.rcx, r11 = w.gpr.r11, flags = w.flags) }
 
     // The answer to the call at `v`, if the thread is back at `w`.
-    fn between(call: Service, v, w: View) → Reply { Reply { word: w.gpr.rax, bytes: Fills::given(call.fills, Fills::word(v.gpr), w.mem) } }
+    fn between(call: Service, v, w: View) → Reply { Reply { word: w.gpr.rax, bytes: Fills::given(call.fills, Fills::word(v.gpr), w.gpr.rax, w.mem) } }
 
-    theorem laid(fills: Fills, v, w: View, outside: (la: Linear) → Fills::covers(fills, v.gpr, la) = false → w.mem(la) = v.mem(la), la: Linear): w.mem(la) = Fills::lay(fills, v.gpr, v.mem, Fills::given(fills, Fills::word(v.gpr), w.mem))(la) {
+    theorem laid(fills: Fills, v, w: View, outside: (la: Linear) → Fills::changes(fills, v.gpr, w.gpr.rax, la) = false → w.mem(la) = v.mem(la), la: Linear): w.mem(la) = Fills::lay(fills, v.gpr, v.mem, w.gpr.rax, Fills::given(fills, Fills::word(v.gpr), w.gpr.rax, w.mem))(la) {
         match fills generalizing (outside) {
             nothing => outside(la, Refl()),
             some(start, size) => overlay_same(v.mem, w.mem, Fills::word(v.gpr, start), size, w.mem, outside, λ _ _ => Refl(), la),
-            counted(start, size) => overlay_same(v.mem, w.mem, Fills::word(v.gpr, start), Bits::toNat(Fills::word(v.gpr, size)), w.mem, outside, λ _ _ => Refl(), la)
+            counted(start, size) => overlay_same(v.mem, w.mem, Fills::word(v.gpr, start), Bits::toNat(Fills::word(v.gpr, size)), w.mem, outside, λ _ _ => Refl(), la),
+            fresh(start, size) => {
+                have outside: (la: Linear) → ((beq(w.gpr.rax, Fills::word(v.gpr, start)) && Fills::within(Fills::word(v.gpr, start), Bits::toNat(Fills::word(v.gpr, size)), la)) = false) → w.mem(la) = v.mem(la) := outside;
+                rw(Fills::given, Fills::lay);
+                match beq(w.gpr.rax, Fills::word(v.gpr, start)) generalizing (outside) {
+                    true => overlay_same(v.mem, w.mem, Fills::word(v.gpr, start), Bits::toNat(Fills::word(v.gpr, size)), w.mem, outside, λ _ _ => Refl(), la),
+                    false => outside(la, Refl())
+                }
+            }
         }
     }
 
@@ -218,7 +228,7 @@ namespace Linux {
 
     theorem same_buffer(m, m': Bytewise, start: Linear, size: Nat, same: (la: Linear) → Fills::within(start, size, la) = true → m(la) = m'(la)): bytes(m, start, size) = bytes(m', start, size) { same_bytes(m, m', start, size, λ k small => same(start + bv(k, 64), leb_true(_, _, Range::at(start, size, k, small)))) }
 
-    theorem same_given({ own: Rights }, { v: View }, { s: Sight }, fills: Fills, named: Fills::named(fills) = true, sees: Sight::Of(own, v, s), m, m': Bytewise, same: (la: Linear) → Fills::covers(fills, v.gpr, la) = true → m(la) = m'(la)): Fills::given(fills, Table::get(s.gpr), m) = Fills::given(fills, Fills::word(v.gpr), m') {
+    theorem same_given({ own: Rights }, { v: View }, { s: Sight }, fills: Fills, named: Fills::named(fills) = true, sees: Sight::Of(own, v, s), answer: Bits(64), m, m': Bytewise, same: (la: Linear) → Fills::changes(fills, v.gpr, answer, la) = true → m(la) = m'(la)): Fills::given(fills, Table::get(s.gpr), answer, m) = Fills::given(fills, Fills::word(v.gpr), answer, m') {
         match fills generalizing (named, same) {
             nothing => Refl(),
             some(start, size) => {
@@ -231,17 +241,29 @@ namespace Linux {
                 have buffer := same_buffer(m, m', Fills::word(v.gpr, start), Bits::toNat(Fills::word(v.gpr, size)), same);
                 rw(Fills::given, same_word(sees, start, parts.left), same_word(sees, size, parts.right));
                 buffer
+            },
+            fresh(start, size) => {
+                have parts: (carries(start) = true) ∧ (carries(size) = true) := by ground(named);
+                have same: (la: Linear) → ((beq(answer, Fills::word(v.gpr, start)) && Fills::within(Fills::word(v.gpr, start), Bits::toNat(Fills::word(v.gpr, size)), la)) = true) → m(la) = m'(la) := same;
+                rw(Fills::given, same_word(sees, start, parts.left), same_word(sees, size, parts.right));
+                match beq(answer, Fills::word(v.gpr, start)) generalizing (same) {
+                    true => same_buffer(m, m', Fills::word(v.gpr, start), Bits::toNat(Fills::word(v.gpr, size)), same),
+                    false => Refl()
+                }
             }
         }
     }
 
-    // What is read off the machine is this answer.
-    theorem same_reply({ own: Rights }, { v, w: View }, { asked, answer: Sight }, known: Known(own, v), sees: Sight::Of(own, v, asked), shows: Sight::Of(own, w, answer)): reply(Answered(asked = asked, answer = answer)) = between(known.call, v, w) {
+    // What is read off the machine is this answer, if the thread has what the call may have changed.
+    theorem same_reply({ own, more: Rights }, { v, w: View }, { asked, answer: Sight }, known: Known(own, v), sees: Sight::Of(own, v, asked), shows: Sight::Of(more, w, answer), has: (la: Linear) → Fills::changes(known.call.fills, v.gpr, w.gpr.rax, la) = true → Rights::Readable(more, la)): reply(Answered(asked = asked, answer = answer)) = between(known.call, v, w) {
         have number: Table::get(asked.gpr, Gpr::rax) = v.gpr.rax := sees.gpr(Gpr::rax, _, Refl(), Refl());
         have word: Table::get(answer.gpr, Gpr::rax) = w.gpr.rax := shows.gpr(Gpr::rax, _, Refl(), Refl());
         have found: service(Table::get(asked.gpr, Gpr::rax)) = Some(known.call) := chain(map_eq(service, _, _, number), known.listed);
-        have bytes: Fills::given(known.call.fills, Table::get(asked.gpr), answer.mem) = Fills::given(known.call.fills, Fills::word(v.gpr), w.mem) := same_given(known.call.fills, named(_, _, known.listed), sees, answer.mem, w.mem, λ la at => shows.mem(la, Inr(known.room(la, at))));
-        rw(reply, word, found);
-        map_eq(λ(bytes: List<Byte>) => Reply { word: w.gpr.rax, bytes: bytes }, _, _, bytes)
+        have bytes: Fills::given(known.call.fills, Table::get(asked.gpr), w.gpr.rax, answer.mem) = Fills::given(known.call.fills, Fills::word(v.gpr), w.gpr.rax, w.mem) := same_given(known.call.fills, named(_, _, known.listed), sees, _, answer.mem, w.mem, λ la at => shows.mem(la, has(la, at)));
+        have filled: Linux::filled(service(Table::get(asked.gpr, Gpr::rax)), Table::get(asked.gpr), Table::get(answer.gpr, Gpr::rax), answer.mem) = Fills::given(known.call.fills, Fills::word(v.gpr), w.gpr.rax, w.mem) := {
+            rw(found, word);
+            bytes
+        };
+        cong_args(λ(x: Bits(64))(bytes: List<Byte>) => Reply { word: x, bytes: bytes }, word, filled)
     }
 }

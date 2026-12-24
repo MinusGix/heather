@@ -1,0 +1,442 @@
+// The memory of a program that says nothing about it: when there is no room left, it asks Linux.
+//
+//     let mut h := Growing::new(linux);    // nothing yet
+//     h.take(4)                            // Some(1024): Linux gave it 17 pages just before
+//     h.take(100000)                       // Some(…): and now 204 pages more, for this block
+//
+// What Linux gives is a piece. Each piece is a heap of its own (`std::memory::heap`), with its
+// table at its beginning. All of them lie one behind the other. The first page of all is the
+// list of the pieces: how many there are, and of each where it begins and how many pages it has.
+//
+// A new piece is as large as all others together. So there are few of them, also when the
+// program needs a lot. If Linux doesn't give so much, it is asked for half, and so on, down to
+// what is enough for the block. Only if it says no to that, too, there is no room.
+//
+// To take a block, the newest piece is asked first. To give one back, its piece is looked up in
+// the list. Reading and writing a word doesn't need the list.
+import std::word;
+import std::num;
+import std::core::condition;
+import std::data::list::list;
+import std::data::list::window;
+import std::memory::lists;
+import std::memory::rounds;
+import std::memory::memory;
+import std::memory::space;
+import std::memory::heap;
+import std::memory::heap::table;
+import std::memory::heap::pages;
+import std::memory::heap::contents;
+import std::memory::heap::whole;
+import std::world::thing;
+import self::inside;
+
+// # Code that works on a part of the memory, as on a buffer
+fn first_word(ws: List<u64>, long: len(ws) = (1: u64).toNat()) → u64 { at(ws, 0, by omega) }
+
+fn set_first(ws: List<u64>, x: u64, long: len(ws) = (1: u64).toNat()) → Pair<Unit, List<u64>> { ((), put_at(ws, 0, x, by omega)) }
+
+theorem whole_piece({ count: u64 }, region: Region(count), { ws: List<u64> }, long: len(ws) = (512 * count).toNat()): 512 * count.toNat() <= len(ws) {
+    have fits := region.fits;
+    by omega
+}
+
+fn piece(ws: List<u64>, count: u64, region: Region(count), long: len(ws) = (512 * count).toNat()) → Room<Alone(count), count> { Room::mk(Pages::mk(ws, whole_piece(region, long), region), Alone::mk()) }
+
+fn piece_new(ws: List<u64>, count: u64, region: Region(count), long: len(ws) = (512 * count).toNat()) → Pair<Unit, List<u64>> { ((), (Pages::new(ws, whole_piece(region, long), region)).words) }
+
+fn piece_take(ws: List<u64>, count, n: u64, region: Region(count), long: len(ws) = (512 * count).toNat()) → Pair<Option<u64>, List<u64>> {
+    let (b, room) := Room::take(piece(ws, count, region, long), n);
+    (b, room.pages.words)
+}
+
+fn piece_give(ws: List<u64>, count, b, n: u64, region: Region(count), long: len(ws) = (512 * count).toNat()) → Pair<Unit, List<u64>> { ((), (Room::give(piece(ws, count, region, long), b, n)).pages.words) }
+
+// # None of it changes how long the part is
+namespace Pages({ count: u64 }) {
+    theorem new_long(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count)): len((Pages::new(words, room, region)).words) = len(words) {
+        let blank := Pages::clear(Pages::mk(words, room, region), table_words(count), region.words_in());
+        let drawn := Loop::run(Pages::new::loop, (0, blank));
+        have none: len(blank.words) = len(words) := Loop::words_keep(Pages::clear::loop(Pages::mk(words, room, region), table_words(count), region.words_in()), Refl(), λ s => len(s.words) = len(words), λ i s low so_far => trans(_, _, _, length_replace(_, _, _), so_far), 0, Pages::mk(words, room, region), Refl());
+        have one: blank.KeptBehind(drawn) := Loop::words_rule(Pages::new::loop, Refl(), λ _ s => blank.KeptBehind(s), λ c s low so_far => Pages::kept_both(so_far, s.draw_kept(c, _)), blank, blank.kept_none(_));
+        have two: drawn.KeptBehind(Pages::new(words, room, region)) := Loop::words_rule(Pages::new::loop2, Refl(), λ _ s => drawn.KeptBehind(s), λ p s low so_far => Pages::kept_both(so_far, s.put_page_kept(0, p, _, _, _)), drawn, drawn.kept_none(_));
+        trans(_, _, _, two.long, trans(_, _, _, one.long, none))
+    }
+
+    theorem mark_page_long(s: Pages(count), p: u64): len((Pages::mark_page(s, p)).words) = len(s.words) {
+        rw(Pages::mark_page);
+        if low: p < count { (s.mark_kept(16, 512 * p, true, _, _)).long } else { Refl() }
+    }
+
+    theorem take_run_long(s: Pages(count), p, k: u64): len((Pages::take_run(s, p, k)).words) = len(s.words) { Loop::words_keep(Pages::take_run::loop(p, k), Refl(), λ t => len(t.words) = len(s.words), λ i t low so_far => trans(_, _, _, t.mark_page_long(p + i), so_far), 0, s, Refl()) }
+
+    theorem give_run_long(s: Pages(count), p, k: u64): len((Pages::give_run(s, p, k)).words) = len(s.words) { Loop::words_keep(Pages::give_run::loop(p, k), Refl(), λ t => len(t.words) = len(s.words), λ i t low so_far => trans(_, _, _, (t.give_kept(512 * (p + i), 512)).long, so_far), 0, s, Refl()) }
+
+    theorem put_away_long(s: Pages(count), p: u64, on: Bool): len((Pages::put_away(s, p, on)).words) = len(s.words) {
+        rw(Pages::put_away);
+        if low: p < count { length_replace(_, _, _) } else { Refl() }
+    }
+}
+
+namespace Room<M: Mover, count: u64> {
+    fn long(r: Room<M, count>) → Nat { len(r.pages.words) }
+
+    theorem send_long(r: Room<M, count>, at: Option<u64>, b, i: u64): (Room::send(r, at, b, i)).long = r.long {
+        match at {
+            None => Refl(),
+            Some(at) => trans(_, _, _, M.long_out(r.mover, (Pages::put_away(r.pages, at >> 9, true)).words, at >> 9, b, i), Pages::put_away_long(r.pages, at >> 9, true))
+        }
+    }
+
+    theorem send_out_long(r: Room<M, count>, b, k: u64): (Room::send_out(r, b, k)).long = r.long { Loop::words_keep(Room::send_out::loop(b, k), Refl(), λ t => t.long = r.long, λ i t low so_far => trans(_, _, _, Room::send_long(Room::mk((Pages::take(t.pages, 512)).snd, t.mover), (Pages::take(t.pages, 512)).fst, b, i), trans(_, _, _, (Pages::take_kept(t.pages, 512)).long, so_far)), 0, r, Refl()) }
+
+    theorem fetch_long(r: Room<M, count>, p: Option<u64>, b, i: u64): (Room::fetch(r, p, b, i)).long = r.long {
+        match p {
+            None => Refl(),
+            Some(p) => trans(_, _, _, (Pages::give_kept(_, 512 * p, 512)).long, trans(_, _, _, Pages::put_away_long(_, p, false), M.long_back(r.mover, r.pages.words, b, i, p)))
+        }
+    }
+
+    theorem bring_back_long(r: Room<M, count>, b, k: u64): (Room::bring_back(r, b, k)).long = r.long { Loop::words_keep(Room::bring_back::loop(b, k), Refl(), λ t => t.long = r.long, λ i t low so_far => trans(_, _, _, t.fetch_long(t.pages.some_away, b, i), so_far), 0, r, Refl()) }
+
+    theorem take_long(r: Room<M, count>, n: u64): ((Room::take(r, n)).snd).long = r.long {
+        rw(Room::take);
+        if small: n <= 512 { (Pages::take_kept(r.pages, n)).long } else {
+            if low: n <= 512 * count {
+                match r.pages.run(whole_pages(n)) {
+                    Some(p) => Pages::take_run_long(r.pages, p, whole_pages(n)),
+                    None => {
+                        rw(Room::gather);
+                        let k := whole_pages(n);
+                        if yes: k <= r.pages.count_free() && k <= M.most && r.pages.count_away() <= M.most - k { Room::send_out_long(Room::mk(r.pages, (M.place(r.mover, k)).snd), (M.place(r.mover, k)).fst, k) } else { Refl() }
+                    }
+                }
+            } else { Refl() }
+        }
+    }
+
+    theorem give_long(r: Room<M, count>, b, n: u64): (Room::give(r, b, n)).long = r.long {
+        rw(Room::give);
+        if small: n <= 512 { (Pages::give_kept(r.pages, b, n)).long } else {
+            if low: b < 512 * count { Pages::give_run_long(r.pages, b >> 9, whole_pages(n)) } else { r.bring_back_long(b, whole_pages(n)) }
+        }
+    }
+}
+
+// If `f` leaves as many words as there were, the memory is as long as before.
+theorem Space::on_long<R>(s: Space, start, n: u64, there: Space::Has(s, start, n), f: (ws: List<u64>) → len(ws) = n.toNat() → Pair<R, List<u64>>, keeps: ∀ ws: List<u64>, ∀ long: len(ws) = n.toNat(), len((f(ws, long)).snd) = n.toNat()): len(((Space::on(s, start, n, there, f)).snd).words) = len(s.words) {
+    have fits: start.toNat() + n.toNat() <= len(s.words) := there;
+    have long := keeps(Space::part(s, start, n), Space::part_len(s, start, n, there));
+    List::len_written(s.words, _, start.toNat(), eq_subst_l(λ(k: Nat) => start.toNat() + k <= len(s.words), long, fits))
+}
+
+theorem piece_take_is(ws: List<u64>, count, n: u64, region: Region(count), long: len(ws) = (512 * count).toNat()): piece_take(ws, count, n, region, long) = ((Room::take(piece(ws, count, region, long), n)).fst, ((Room::take(piece(ws, count, region, long), n)).snd).pages.words) {
+    rw(piece_take);
+    match Room::take(piece(ws, count, region, long), n) {
+        (b, room) => Refl()
+    }
+}
+
+theorem piece_take_long(ws: List<u64>, count, n: u64, region: Region(count), long: len(ws) = (512 * count).toNat()): len((piece_take(ws, count, n, region, long)).snd) = (512 * count).toNat() {
+    rw(piece_take_is(ws, count, n, region, long));
+    trans(_, _, _, Room::take_long(piece(ws, count, region, long), n), long)
+}
+
+theorem piece_new_long(ws: List<u64>, count: u64, region: Region(count), long: len(ws) = (512 * count).toNat()): len((piece_new(ws, count, region, long)).snd) = (512 * count).toNat() { trans(_, _, _, Pages::new_long(ws, whole_piece(region, long), region), long) }
+
+theorem piece_give_long(ws: List<u64>, count, b, n: u64, region: Region(count), long: len(ws) = (512 * count).toNat()): len((piece_give(ws, count, b, n, region, long)).snd) = (512 * count).toNat() { trans(_, _, _, Room::give_long(piece(ws, count, region, long), b, n), long) }
+
+// # The memory
+struct Growing {
+    space: Space,
+    // How many words it has from Linux.
+    long: u64,
+    known: long.toNat() = len(space.words),
+    small: long.toNat() <= Space::most
+}
+
+// So many pages would be all that there can be.
+fn most_pages → u64 { 0x2_0000_0000 }
+
+fn most_words → u64 { 0x400_0000_0000 }
+
+// How many pieces the first page has room for.
+fn most_pieces → u64 { 255 }
+
+fn larger(a, b: u64) → u64 { if a < b { b } else { a } }
+
+// How many pages a piece needs, so that it has room for `n` words besides its table.
+fn enough_for(n: u64) → u64 {
+    let pages := larger((n + 511) >> 9, 1);
+    pages + (pages >> 5) + 1
+}
+
+// Whether `count` pages from word `start` on are among the first `long` words.
+fn is_piece(start, count, long: u64) → Bool { 1 <= count && count <= most_pages && inside(start, 512 * count, long) }
+
+theorem one_is_few: (1: u64) <= most_pages { by omega }
+
+theorem first_low({ long: u64 }, none: long = 0): 512 * (1: u64) <= most_words - long {
+    rw(none);
+    by omega
+}
+
+struct PieceThere(start, count, long: u64) {
+    region: Region(count),
+    there: start.toNat() + (512 * count).toNat() <= long.toNat()
+}
+
+theorem region_of(count: u64, some: 1 <= count, few: count <= most_pages): Region(count) { Region::mk(by omega, by omega) }
+
+theorem piece_there({ start, count, long: u64 }, yes: is_piece(start, count, long) = true): PieceThere(start, count, long) {
+    rw(is_piece) in yes;
+    have ⟨both, third⟩ := Bool::and_true_split(_, _, yes);
+    have ⟨first, second⟩ := Bool::and_true_split(_, _, both);
+    PieceThere::mk(region_of(count, le_of_leb(_, _, first), le_of_leb(_, _, second)), inside_is(third))
+}
+
+theorem Growing::has(h: Growing, { start, n: u64 }, there: start.toNat() + n.toNat() <= h.long.toNat()): Space::Has(h.space, start, n) { eq_subst_r(λ(k: Nat) => start.toNat() + n.toNat() <= k, h.known, there) }
+
+namespace Growing {
+    // Nothing yet. `linux` is what the program is lent.
+    fn new(linux: Thing) → Growing { Growing::mk(Space { words: Nil, linux: linux }, 0, Refl(), by omega) }
+
+    // `f` works on the `n` words from `start` on. It has to leave as many as there were.
+    fn on<R>(self: &mut Growing, start, n: u64, there: start.toNat() + n.toNat() <= self.long.toNat(), f: (ws: List<u64>) → len(ws) = n.toNat() → Pair<R, List<u64>>, keeps: ∀ ws: List<u64>, ∀ long: len(ws) = n.toNat(), len((f(ws, long)).snd) = n.toNat()) → R {
+        let done := Space::on(self.space, start, n, self.has(there), f);
+        self := Growing::mk(done.snd, self.long, trans(_, _, _, self.known, sym(_, _, Space::on_long(self.space, start, n, self.has(there), f, keeps))), self.small);
+        done.fst
+    }
+
+    theorem one_there(h: Growing, { i: u64 }, low: i < h.long): Space::Has(h.space, i, 1) {
+        have known := h.known;
+        have there: i.toNat() + (1: u64).toNat() <= len(h.space.words) := by omega;
+        there
+    }
+
+    // Word `i` of the whole memory. The list of the pieces is read with it, too.
+    fn at(h: Growing, i: u64) → u64 {
+        if low: i < h.long { Space::see(h.space, i, 1, h.one_there(low), first_word) } else { 0 }
+    }
+
+    fn put(self: &mut Growing, i, x: u64) {
+        if low: i < self.long {
+            self.on(i, 1, by omega, λ ws long => set_first(ws, x, long), λ ws long => trans(_, _, _, length_replace(_, _, _), long));
+        }
+    }
+
+    // # The pieces
+    fn pieces(h: Growing) → u64 { h.at(0) }
+
+    fn start_of(h: Growing, j: u64) → u64 { h.at(1 + 2 * j) }
+
+    fn count_of(h: Growing, j: u64) → u64 { h.at(2 + 2 * j) }
+
+    fn on_piece(self: &mut Growing, start, count, n: u64, p: PieceThere(start, count, self.long)) → Option<u64> { self.on(start, 512 * count, p.there, λ ws long => piece_take(ws, count, n, p.region, long), λ ws long => piece_take_long(ws, count, n, p.region, long)) }
+
+    // `n` words from the piece that begins at word `start` and has `count` pages.
+    fn take_from(self: &mut Growing, start, count, n: u64) → Option<u64> {
+        if yes: is_piece(start, count, self.long) {
+            match self.on_piece(start, count, n, piece_there(yes)) {
+                None => None,
+                Some(b) => Some(start + b)
+            }
+        } else { None }
+    }
+
+    fn give_piece(self: &mut Growing, start, count, b, n: u64, p: PieceThere(start, count, self.long)) { self.on(start, 512 * count, p.there, λ ws long => piece_give(ws, count, b, n, p.region, long), λ ws long => piece_give_long(ws, count, b, n, p.region, long)) }
+
+    fn give_to(self: &mut Growing, start, count, b, n: u64) {
+        if yes: is_piece(start, count, self.long) {
+            self.give_piece(start, count, b - start, n, piece_there(yes));
+        }
+    }
+
+    // Piece `j` of the list.
+    fn take_in(self: &mut Growing, j, n: u64) → Option<u64> { self.take_from(self.start_of(j), self.count_of(j), n) }
+
+    fn give_in(self: &mut Growing, j, b, n: u64) {
+        self.give_to(self.start_of(j), self.count_of(j), b, n);
+    }
+
+    // `n` words from any of them. The newest one is asked first.
+    fn take_any(self: &mut Growing, n: u64) → Option<u64> {
+        let k := self.pieces();
+        let mut found := false;
+        let mut b: u64 := 0;
+        for i in k {
+            if ! found {
+                match self.take_in(k - 1 - i, n) {
+                    None => {},
+                    Some(at) => {
+                        found := true;
+                        b := at;
+                    }
+                }
+            }
+        }
+        if found { Some(b) } else { None }
+    }
+
+    // The block at `b` is in the newest piece that doesn't begin behind it.
+    fn give_if(self: &mut Growing, found: &mut Bool, j, b, n: u64) {
+        if self.start_of(j) <= b {
+            found := true;
+            self.give_in(j, b, n);
+        }
+    }
+
+    fn give(self: &mut Growing, b, n: u64) {
+        let k := self.pieces();
+        let mut found := false;
+        for i in k {
+            if ! found {
+                self.give_if(&mut found, k - 1 - i, b, n);
+            }
+        }
+    }
+}
+
+theorem longer({ long, count: u64 }, small: long.toNat() <= Space::most, few: count <= most_pages, low: 512 * count <= most_words - long): (long + 512 * count).toNat() = long.toNat() + (512 * count).toNat() ∧ (long + 512 * count).toNat() <= Space::most { ⟨by omega, by omega⟩ }
+
+// What Linux gave, or that it gave nothing.
+fn Gives(s: Space, at, pages: u64, r: Bool, after: Space) → Sort {
+    match r {
+        true => ∃ new: List<u64>, after.words = append(s.words, new) ∧ len(new) = (512 * pages).toNat(),
+        false => after.words = s.words ∧ ¬(((Thing::ask(s.linux, Space::request(at, pages))).fst).word = Space::address(at))
+    }
+}
+
+theorem gives({ s: Space }, { at, pages: u64 }, { r: Bool }, { after: Space }, says: Space::Grew(s, at, pages, r, after)): Gives(s, at, pages, r, after) {
+    match says {
+        yes(new, after, is, long) => ⟨new, is, long⟩,
+        no(after, is, said) => ⟨is, said⟩
+    }
+}
+
+theorem grown_long({ long: u64 }, { count: u64 }, { words, more: List<u64> }, known: long.toNat() = len(words), up: (long + 512 * count).toNat() = long.toNat() + (512 * count).toNat(), new: ∃ new: List<u64>, more = append(words, new) ∧ len(new) = (512 * count).toNat()): (long + 512 * count).toNat() = len(more) {
+    have ⟨new, is, size⟩ := new;
+    rw(is, len_append(words, new));
+    by omega
+}
+
+namespace Growing {
+    // # More from Linux
+    // The answer of Linux, and the memory after it.
+    fn grown(h: Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - h.long, r: Bool, space: Space, says: Gives(h.space, h.long, count, r, space)) → Pair<Bool, Growing> {
+        match r generalizing (says) {
+            true => (true, Growing::mk(space, h.long + 512 * count, grown_long(h.known, (longer(h.small, few, low)).left, says), (longer(h.small, few, low)).right)),
+            false => (false, Growing::mk(space, h.long, trans(_, _, _, h.known, cong(λ(ws: List<u64>) => len(ws), _, _, sym(_, _, says.left))), h.small))
+        }
+    }
+
+    // `count` pages more behind the last one. `false`: Linux said no.
+    fn grow(self: &mut Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - self.long) → Bool {
+        let done := Space::grow(self.space, self.long, count);
+        let (yes, after) := self.grown(count, few, low, done.fst, done.snd, gives(Space::grow_says(self.space, self.long, count)));
+        self := after;
+        yes
+    }
+
+    fn new_piece(self: &mut Growing, start, count: u64, p: PieceThere(start, count, self.long)) { self.on(start, 512 * count, p.there, λ ws long => piece_new(ws, count, p.region, long), λ ws long => piece_new_long(ws, count, p.region, long)) }
+
+    // The words from `start` on become a heap in which everything is free.
+    fn set_table(self: &mut Growing, start, count: u64) {
+        if yes: is_piece(start, count, self.long) {
+            self.new_piece(start, count, piece_there(yes));
+        }
+    }
+
+    // That is piece `k` then.
+    fn set_up(self: &mut Growing, k, start, count: u64) {
+        self.set_table(start, count);
+        self.put(1 + 2 * k, start);
+        self.put(2 + 2 * k, count);
+        self.put(0, k + 1);
+    }
+
+    fn add_pages(self: &mut Growing, count: u64, few: count <= most_pages, low: 512 * count <= most_words - self.long) → Bool {
+        let start := self.long;
+        if self.grow(count, few, low) {
+            self.set_up(self.pieces(), start, count);
+            true
+        } else { false }
+    }
+
+    // One piece more, of `count` pages.
+    fn add(self: &mut Growing, count: u64) → Bool {
+        if few: count <= most_pages {
+            if low: 512 * count <= most_words - self.long { self.add_pages(count, few, low) } else { false }
+        } else { false }
+    }
+
+    fn try_size(self: &mut Growing, size: &mut u64, done: &mut Bool, least: u64) {
+        if self.add(size) {
+            done := true;
+        } else {
+            size := larger(size >> 1, least);
+        }
+    }
+
+    // One more, as large as all so far, or half of that, and so on. It has at least `least` pages.
+    fn add_large(self: &mut Growing, least, tries: u64) → Bool {
+        let mut size := larger(larger(self.long >> 9, 16), least);
+        let mut done := false;
+        for i in tries {
+            if ! done && least < size {
+                self.try_size(&mut size, &mut done, least);
+            }
+        }
+        if done { true } else { self.add(least) }
+    }
+
+    fn first_page(self: &mut Growing, low: 512 * (1: u64) <= most_words - self.long) → Bool {
+        if self.grow(1, one_is_few, low) {
+            self.put(0, 0);
+            true
+        } else { false }
+    }
+
+    // The first page of all, for the list of the pieces. There are none yet.
+    fn begin(self: &mut Growing) → Bool {
+        if none: self.long = 0 { self.first_page(first_low(none)) } else { true }
+    }
+
+    fn take_newest(self: &mut Growing, n: u64) → Option<u64> { self.take_in(self.pieces() - 1, n) }
+
+    fn take_more(self: &mut Growing, n, tries: u64) → Option<u64> {
+        if self.pieces() < most_pieces {
+            if self.add_large(enough_for(n), tries) { self.take_newest(n) } else { None }
+        } else { None }
+    }
+
+    // `n` words from a new piece.
+    fn take_new(self: &mut Growing, n, tries: u64) → Option<u64> {
+        if n <= most_words {
+            if self.begin() { self.take_more(n, tries) } else { None }
+        } else { None }
+    }
+
+    fn take_or_grow(self: &mut Growing, n, tries: u64) → Option<u64> {
+        match self.take_any(n) {
+            Some(b) => Some(b),
+            None => self.take_new(n, tries)
+        }
+    }
+
+    // Half of 32 TiB, and half of that, and so on: after 40 times it is less than a page.
+    fn take(self: &mut Growing, n: u64) → Option<u64> { self.take_or_grow(n, 40) }
+
+    // What `f` says about `n` words.
+    fn see<R>(h: Growing, b, n: u64, f: List<u64> → R) → R {
+        if there: inside(b, n, h.long) { Space::see(h.space, b, n, h.has(inside_is(there)), λ ws _ => f(ws)) } else { f(Nil) }
+    }
+}
+
+instance Memory<Growing> {
+    take := Growing::take,
+    give := Growing::give,
+    word := λ h b i => h.at(b + i),
+    set_word := λ h b i x => Growing::put(h, b + i, x),
+    see := λ R h b n f => h.see(b, n, f)
+}

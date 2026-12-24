@@ -122,7 +122,7 @@ struct Answer {
 const RULES: &str = "    // What the optimizer may use: every `rule theorem` in scope.\n    fn rules → Native::Optimize::Rules() { by rules }\n";
 
 /// `first_own` in `lib/native/outside.hthr`: the number of a routine's first buffer.
-const FIRST_OWN: u8 = 6;
+const FIRST_OWN: u8 = 7;
 
 /// Registered native code, by the number and the name of its constant, with what it calls.
 struct Called {

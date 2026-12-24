@@ -30,7 +30,19 @@ The last line is an equation of two tables, slot by slot. [examples.hthr](exampl
 | [hash_map.hthr](hash_map.hthr) | a finite map, `m.map()` | a hash table that grows and shrinks |
 | [hash.hthr](hash.hthr) | | `Hash<K>`: a word for each key. No seed, so a program does the same each time |
 
-How a `Vec` lies on a heap, and what `push` does there, is in [vec](vec): `Lies::push` in [right.hthr](vec/right.hthr) is the theorem, and [one program](../../../docs/native/program-memory.md) uses it.
+## Where a list lies
+
+A program that is written for any `M: Memory` ([memory.hthr](memory.hthr)) doesn't know what it gets its blocks from. There are three:
+
+| | What it is | When it says no |
+| --- | --- | --- |
+| [growing](memory/growing.hthr) | asks Linux when it has no room left | Linux refused (`Out_of_memory`) |
+| [fixed](memory/fixed.hthr) | a room whose size never changes | the requests need more pages than there are (`Fixed::Short`) |
+| [arena](memory/arena.hthr) | each block right behind the last one, and nothing is given back before the end | all that was ever taken is more than the room |
+
+How a `Vec` lies there, and what `push` does, is in [vec](vec): `Lies::push` in [right.hthr](vec/right.hthr) is the theorem, for any of them. [The primes](examples/primes.hthr) are a program with such a list. In a room of 16 pages it always has enough ([in_room](examples/primes/in_room.hthr)). With Linux it prints all of them, or the beginning, and then Linux refused ([from_linux](examples/primes/from_linux.hthr)).
+
+A program with more than one list needs to know that the others are still there when one grows. [among.hthr](vec/among.hthr) says it: `Now::push`, `Now::give_back`, and `Pushed::other` for another list.
 
 The rest is how the tables are proved. [layout.hthr](layout.hthr) says on lists where each entry goes, [probing.hthr](probing.hthr) goes over the slots and does what the lists say, and [moving.hthr](moving.hthr) moves a table into one of another size.
 
