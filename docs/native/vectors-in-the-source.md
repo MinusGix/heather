@@ -475,6 +475,42 @@ A `while` such as in `memchr` is the harder half. Its test, its step and its sta
 *A loop with several of these in it* is `Loop::each_widened(some, xs, fits, body)` or `Loop::count_widened(some, fits, body)`. The body is made of the parts [above](#one-program): `add` for a total, `write` or `change` for a buffer, and `both` for two of them. All bodies in the table are one such part, so these two would be enough for the first five rows.
 A block on the right is `Lanes::of(n, λ j => …)`, except for the first and the third, which read the list. `of_both`, `of_each`, `of_all`, `of_load`, `of_load_at` and `of_lanes` take it apart.
 
+**Second answer of the reader (2026-12-24): a form can ask for an instance now. And if the parts of a loop are instances too, two equations are enough for the first five rows, with nothing to write down.**
+
+*In the reader.* It is built, and [totals.hthr](../../lib/native/totals.hthr) uses it: `foldr(xs, op, s)` becomes a loop if `op` has the laws. If nothing else can read an expression, the refusal says which instance would have helped ([the design](compiler-design.md#7-reading-a-function), at "A form can ask for laws").
+
+*The parts as instances.* Today whoever uses `Loop::count_widened` writes `Widened::both(Widened::write(…), Widened::add(…))`. The reader would have to find that. But a search that puts rules together is there already, the one for instances. Take a copy with a checksum:
+
+```heather
+for i in m {
+    out[i] := xs[i];
+    check := check ⊕ xs[i];
+}
+```
+
+| Asked for | Found by | Which asks for |
+| --- | --- | --- |
+| `Round(16, m, λ i s h => (s.fst with xs[i] at i, s.snd ⊕ xs[i]), (out, 0))` | `round_both` | the two below |
+| `Round(16, m, λ i out h => out with xs[i] at i, out)` | `round_write` | `Block(16, m, λ i h => xs[i])` |
+| `Round(16, m, λ i check h => check ⊕ xs[i], 0)` | `round_add` with `op := ⊕` | `CommMonoid<u8>(⊕)`, and the same `Block` |
+| `Block(16, m, λ i h => xs[i])` | `block_load` | nothing |
+
+`Round` holds a `Widened`, and `Block` holds a block with its `Gives`. That is all they are, and each instance is one of your theorems. It takes 60 lines, which are [in a test](../../crates/k1-cli/tests/rounds.hthr) for now.
+It finds a plain sum, `total + x.resize(64)`, `total + x.popcount()`, `total + k * x`, `found | (x & mask)`, `total + xs[i] * ys[i]`, two totals in one loop, and the copy above. And it says of the others which part it missed:
+
+```text
+error: there is no instance of `Round<u64>(4, len(xs), |n, x, h| mixed(x, at(xs, n, h)), 0)`
+```
+
+For this the search had to learn one thing. In `Block(n, m, λ i h => ?f(?x(i, h)))` for `λ i h => xs[i].resize(64)`, nothing said what `?f` is. Now `?f` takes what it can't see, which is all that depends on `i`. So it is `λ a. a.resize(64)`.
+
+*What I'd like you to do:*
+
+- **Move `Round` and `Block` into `lib/std/data/lanes`,** in your words. A new kind of part is then one more instance, such as `change`, or two neighbours at a time.
+- **Say how many lanes.** The loop in the source doesn't, and a form may only leave out what the left side or an instance gives. I would use a class: `Lanes::Count<A> { count: Nat, some: 0 < count }`, with 32 for `u8` and 4 for `u64`. Then a faster processor is another instance.
+
+*What I do then:* the two equations in `lib/native`, next to `totals.hthr`, once the compiler has [the operations on lanes](#which-files-change). Without these there is nothing that the right side could be read as. A search is an equation of its own, `Loop::search_in_lanes`, and a `while` that also writes has to wait: its test and its body are one expression.
+
 **Optimizer.** The equation is used when the loop is read, before you see it. A loop that becomes a plain sum only by your work is missed, for instance when a check goes away or a routine is placed inside. The same theorem could be yours, about `Code`, with one round there for 32 here.
 I would begin with the reader, and see in the output which loops are missed.
 *Does your theorem about loops allow 32 rounds for one, or does each round need its partner?*
