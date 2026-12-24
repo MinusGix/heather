@@ -1,6 +1,6 @@
 # From `Vec` to memory
 
-Status: **2026-12-24: the block and the step are built, and nothing about the step is proved.** Minus prefers this way: `Vec` is a type of the library, made of an owned block, and the compiler knows only blocks. [What is built](#what-is-built-and-the-statement) has the statement that is to be proved, for a look before the proof. What the page says about the source is checked in two sketches, [`blocks.hthr`](../../examples/compiler-sketch/blocks.hthr) and [`blocks_in_heap.hthr`](../../examples/compiler-sketch/blocks_in_heap.hthr).
+Status: **2026-12-24: the block and the step are built, and [three pieces of the proof](#the-proof-in-pieces) are done.** The statement itself isn't proved. Minus prefers this way: `Vec` is a type of the library, made of an owned block, and the compiler knows only blocks. [What is built](#what-is-built-and-the-statement) has the statement that is to be proved, for a look before the proof. What the page says about the source is checked in two sketches, [`blocks.hthr`](../../examples/compiler-sketch/blocks.hthr) and [`blocks_in_heap.hthr`](../../examples/compiler-sketch/blocks_in_heap.hthr).
 
 ## In short
 
@@ -76,7 +76,7 @@ trans(…, get_items(_, full, k), …)                                          
 | | |
 | --- | --- |
 | [`owning/op.hthr`](../../lib/native/owning/op.hthr) | the five operations of the compiler's language |
-| [`owning/memory.hthr`](../../lib/native/owning/memory.hthr) | the step, 560 lines. It gives new code, or says why not |
+| [`owning/memory.hthr`](../../lib/native/owning/memory.hthr) | the step, 582 lines. It gives new code, or says why not |
 | [`owning/memory_says.hthr`](../../lib/native/owning/memory_says.hthr) | **the statement: `Step_right` and `Prints_a_beginning`.** Not proved |
 | [`owning/heap_in_code.hthr`](../../lib/native/owning/heap_in_code.hthr) | *proved:* every memory that keeps the class `Remembers` does what the statement asks of a heap, once its four routines are compiled |
 | [`owning/fixed_code.hthr`](../../lib/native/owning/fixed_code.hthr) | *proved:* these four for a room of a size that never changes, blocks of several pages included |
@@ -141,11 +141,28 @@ Writing the statement down and looking for a program that meets it found these. 
 | **The step let a program go back** to what its output was before it printed. Then what was printed isn't a beginning of anything | an output is used once, like a block: `old_output` |
 | The condition "the new program has only routines of the old one" was false for every program, since the heap's routines are new | |
 | The condition "the buffer has fewer than 2⁶⁴ words" was asked of every heap there is | each heap says itself what it needs (`Holds`), and every operation keeps it |
+| **The step let a program run out after it had dropped its output.** Then the new code returned the one from before | refused now: `dropped_output` |
+| A heap was allowed to say yes to more words than a word can count. Then the size of the block is wrong | `Took` says that the size is a word. Every `Remembers` memory keeps it |
 | The condition "after a no nothing has changed" was false for the heap that asks Linux | the heap may be another one with the same blocks |
 | The condition "a routine with a plan has code" was false for a routine with the same number and other types | |
 | The conclusion spoke of *some* block with the same content, and not of the one that was given | |
 
 So three of the conditions couldn't be met by any program. `blocks_met.hthr` can't be written if there is another one like them.
+
+### The proof, in pieces
+
+| | Piece | It says |
+| --- | --- | --- |
+| **done** | [`one_block.hthr`](../../lib/native/owning/proofs/one_block.hthr) | For take, write, read, size and give: what happens to this block, and that every other block of ours still has its name, its place and its words. What isn't ours is as it was |
+| **done** | [`raw_runs.hthr`](../../lib/native/owning/proofs/raw_runs.hthr) | The step writes code without types. If that leaves to a label with some values, so does the code with types that `typed` finds |
+| **done** | [`ends.hthr`](../../lib/native/owning/proofs/ends.hthr) | Rules for a jump, an operation, a branch, a sequence, a loop and a call. Nothing in them knows of blocks |
+| next | in step | Which number of the new code has which value of the old one, and that each of the five keeps this |
+| | control | The step at each kind of code, with the rules above |
+| | calls, whole programs | `Step_right`, and `Prints_a_beginning` |
+
+- **A block's name is the number of the value that has it.** `who(c)` is the name of the block at `c`. So two values can't have the same block, and no theorem has to say it.
+- **One theorem has all changes of the heap in it,** `tidy_put`: something is put at one place that belongs to nobody else, or taken from there. Take, write and give are three uses of it.
+- **A loop is in step with the old one,** or it is left for a reason. A reason that is good in a later round has to be good from the start, which is what "ran out" needs.
 
 ### What isn't in it
 
