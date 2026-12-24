@@ -60,4 +60,4 @@ fn pi::first(sine: ∀ p: Rat, Approx(sin(ofRat(p)))) → Digits(pi, 1) {
     Digits { value: 3 + s.value, near: near_three(ofRat::of_nat(3), s.near, ofRat::add(3, s.value), CReal::halves_succ(1), CReal::field.trans(CReal::halves_succ(0), ofRat::one)) }
 }
 
-inst fn Approx::pi → Approx(pi) { doubling(pi::first(λ p => Approx::sin), λ n _ p => pi::next_digits(λ q => Approx::sin, p)) }
+inst fn Approx::of_pi → Approx(pi) { doubling(pi::first(λ p => Approx::of_sin), λ n _ p => pi::next_digits(λ q => Approx::of_sin, p)) }

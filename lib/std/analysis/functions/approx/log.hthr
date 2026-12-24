@@ -281,13 +281,13 @@ theorem log::two_near<K: OrderedField + Archimedean + CauchyComplete>({ e: K }, 
 fn log::two → Approx(log_of_two) {
     Approx::doubling(
         Digits { value: inv_pow2(1), near: two_near(CReal::field.trans(CReal::halves_succ(0), ofRat::one)) },
-        next_digits(_, λ p => Approx::mul(wx = Approx::numeral, wy = Approx::exp(wx = Approx::rational))),
+        next_digits(_, λ p => Approx::mul(wx = Approx::numeral, wy = Approx::of_exp(wx = Approx::rational))),
     )
 }
 
 // Digits of `log(z)` for `z` near `1`, and then for a positive `x` of any size.
 fn log::near_one({ z: CReal }, way: Approx(z), h: NearOne(z)) → Approx(log(z, h.pos)) {
-    Approx::doubling(first(h), next_digits(h.pos, λ p => Approx::mul(wx = way, wy = Approx::exp(wx = Approx::rational))))
+    Approx::doubling(first(h), next_digits(h.pos, λ p => Approx::mul(wx = way, wy = Approx::of_exp(wx = Approx::rational))))
 }
 
 theorem Approx::Scale::split({ x: CReal }, s: Approx::Scale(x)): ofRat(s.factor) ≈ CReal::field.of_nat(pow(2, s.up)) * ofRat(inv_pow2(s.down)) {
@@ -305,4 +305,4 @@ fn Approx::log_scaled({ x: CReal }, h: 0 < x, way: Approx(x), s: Approx::Scale(x
     of_same(add(wx = z, wy = twos), log_of_scaled(h, near.pos, same))
 }
 
-inst fn Approx::log({ x: CReal }, { h: 0 < x }, inst wx: Approx(x)) → Approx(log(x, h)) { log_scaled(h, wx, scale(wx, h)) }
+inst fn Approx::of_log({ x: CReal }, { h: 0 < x }, inst wx: Approx(x)) → Approx(log(x, h)) { log_scaled(h, wx, scale(wx, h)) }

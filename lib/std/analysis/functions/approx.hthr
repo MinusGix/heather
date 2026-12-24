@@ -241,7 +241,7 @@ namespace Approx {
 
     fn cos_at(q: Rat) → Approx(cos(ofRat(q))) { by_halving(halvings(q), cos_series_at(q), λ p => circle(halvings(q), p, q).cosine, halvings(q) + halvings(q) + 4) }
 
-    inst fn exp({ x: CReal }, inst wx: Approx(x)) → Approx(exp(x)) {
+    inst fn of_exp({ x: CReal }, inst wx: Approx(x)) → Approx(exp(x)) {
         let m := size(wx);
         through(f = exp, wx, exp_at, m + m, λ q n h => {
             have close: |x - ofRat(q)| <= 1 := by linarith(h, CReal::pow2_le_one(n + (m + m)));
@@ -250,11 +250,11 @@ namespace Approx {
         })
     }
 
-    inst fn sin({ x: CReal }, inst wx: Approx(x)) → Approx(sin(x)) {
+    inst fn of_sin({ x: CReal }, inst wx: Approx(x)) → Approx(sin(x)) {
         through(f = sin, wx, sin_at, 0, λ q n h => sin::steady(h).wider(ofRat::le(inv_pow2_antitone(n, n + 0, by omega))))
     }
 
-    inst fn cos({ x: CReal }, inst wx: Approx(x)) → Approx(cos(x)) {
+    inst fn of_cos({ x: CReal }, inst wx: Approx(x)) → Approx(cos(x)) {
         through(f = cos, wx, cos_at, 0, λ q n h => cos::steady(h).wider(ofRat::le(inv_pow2_antitone(n, n + 0, by omega))))
     }
 }
@@ -284,7 +284,7 @@ theorem sqrt::rounded<K: OrderedField>({ s, x, a, r, e: K }, hs: 0 <= s, square:
     by linarith
 }
 
-theorem ofRat::root_floor(q: Rat, n: ℕ): RootBelow(ofRat(rabs(q)), ofRat(root_floor(q, n)), ofRat(inv_pow2(n))) {
+theorem ofRat::root_floor(q: Rat, n: ℕ): RootBelow(ofRat(rabs(q)), ofRat(std::num::rat::root_floor(q, n)), ofRat(inv_pow2(n))) {
     let K := CReal::field;
     let r := std::num::rat::root_floor(q, n);
     let e := inv_pow2(n);
@@ -297,7 +297,7 @@ theorem ofRat::root_floor(q: Rat, n: ℕ): RootBelow(ofRat(rabs(q)), ofRat(root_
     }
 }
 
-inst fn Approx::sqrt({ x: CReal }, { h: 0 <= x }, inst wx: Approx(x)) → Approx(sqrt(x, h)) {
+inst fn Approx::of_sqrt({ x: CReal }, { h: 0 <= x }, inst wx: Approx(x)) → Approx(sqrt(x, h)) {
     Approx {
         at: λ n => root_floor(wx.at((n + 1) + (n + 1)), n + 1),
         near: λ n => {
