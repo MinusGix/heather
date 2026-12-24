@@ -1129,7 +1129,7 @@ inductive Ty {
 
 `takes`, `gives`, `compute` and `Fine` get one line each, which leads to the function of the same name in `owning/op.hthr`. Slices, shapes and whatever comes later then change `owning/op.hthr` and no file of another thread.
 
-I tried this on a copy, and all of `lib/native` checks. Outside of `value.hthr` (77 lines, nearly all of them the types themselves), `op.hthr` (12) and `owning/`, it took **74 lines in 18 files**. The optimizer's say "nothing is known of this", and machine code's say "refused", since neither ever gets such code. With thirteen constructors, the lines about operations would be thirteen
+I tried this on a copy, and all of `lib/native` checks, also with today's `master`. Outside of `value.hthr` (77 lines, nearly all of them the types themselves), `op.hthr` (12) and `owning/`, it took **74 lines in 18 files**. The optimizer's say "nothing is known of this", and machine code's say "refused", since neither ever gets such code. With thirteen constructors, the lines about operations would be thirteen
 times as many. `Width` has to stay in `value.hthr`: the reader asks for it by its full name.
 
 **The table of operations changes before it goes in.** The three threads agreed to [the old one](../native/place-operations.md#what-changed-after-the-answers), so they should look at this:
@@ -1140,10 +1140,11 @@ times as many. `Width` has to stay in `value.hthr`: the reader asks for it by it
 
 #### The order with the other branches
 
-1. **Machine code's `Ty::thing` first.** It changes `value.hthr` and many of the same places as part 3, 43 of 67 when I tried. They are easy to join by hand, but it should be done once. It doesn't change `op.hthr`.
-2. **The optimizer's `cmov` doesn't matter.** It uses `select`, which is there, and none of its changes meets one of part 3. It may come before or after.
-3. **Part 3 is the first step of mine that touches `op.hthr`.** It is one commit, made on the `master` of that day, with a full test. The three threads merge it before they go on. Until then I work on parts 1 and 2, which can start at any time.
-4. **Part 6 is the second,** with `memory` as a type, and a load and a store at an address. These two aren't dull lines: machine code has to prove them. So its thread should say when.
+1. **Machine code's `Ty::thing` is on `master`,** so nothing is left to wait for. I repeated the trial there, and part 3 still takes 74 lines in the same 18 files.
+2. **Part 3 is the first step of mine that touches `op.hthr`.** It is one commit, made on the `master` of that day, with a full test. The other threads merge it before they go on. Until then I work on parts 1 and 2, which can start at any time.
+3. **The optimizer's `cmov` doesn't matter.** It uses `select`, which is there, and none of its changes meets one of part 3. It may come before or after.
+4. **Vectors want `op.hthr` too:** [their design](../native/vectors-in-the-source.md#which-files-change) adds a type and six operations in its third step. That is another line in the same places as part 3, so the two shouldn't happen on the same day. Which is first makes no difference. One constructor `lanes(o: …)` for the six would save them as many lines as it saves here.
+5. **Part 6 is the second time,** with `memory` as a type, and a load and a store at an address. These two aren't dull lines: machine code has to prove them. So its thread should say when.
 
 #### Who does what
 
