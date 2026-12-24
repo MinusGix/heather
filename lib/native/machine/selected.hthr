@@ -34,6 +34,7 @@ import self::facts;
 import self::select;
 import self::shows;
 import self::chosen;
+import self::every_op;
 import self::landed;
 import self::across;
 
