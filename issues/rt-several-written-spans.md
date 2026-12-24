@@ -1,26 +1,66 @@
 ---
-title: rt: a computation that writes several spans, so a runtime fn lends two written windows (split_at_mut)
+title: Lend a part of a buffer, and two parts that don't overlap
 status: open
-labels: [native,runtime,memory]
+labels: [native, runtime, memory, lost-in-cutover]
 area: heather-in-heather
-milestone: [nh-ownership]
+milestone: [nc-ownership]
 created: 2026-11-25
-updated: 2026-11-25
+updated: 2026-12-24
 ---
 
-An `FTm` computation writes one span: its meaning threads one list of bytes (`FTm::Sem`, `lib/native/runtime/rt_file.hthr`), and what the program's computations are answered with says so (`FTm::CallsAgree`, `rt_file_lower.hthr`: a callee leaves `Cons(m.after, rest)`, the rest unchanged). So `split_at_mut` with both halves written cannot be said in a `runtime fn`: the caller can lend two written windows of its span only to a callee that writes two spans, and no `rt` callee does. Below `rt` nothing is missing: FunctionIR's `Lend` puts back every written view in order (`put_views`), `views_apart` decides the pair, and `Loan::view_windows_reads` is stated for any set of windows ([[views-of-one-buffer-apart]], probe `splitting` in `function_ir_lower_views_tests.hthr`).
+A merge sort sorts two halves, and a decoder hands a part of a buffer to a helper.
+Each needs to lend a *part* of a list. That can't be written today:
 
-Found by [[rt-window-of-the-written-span]], whose step 2 this was: its step 1 (a window to read of the written span) needed no change of the meaning, and this one cannot be made in `rt_file*` alone.
+```heather
+fn f(xs: List<u8>) → List<u8> { xs[1..3] }
+```
 
-## What it takes
+```text
+error: unknown name `..`
+```
 
-- **The meaning threads the written spans.** A computation writes its first `w` spans (`FFun.writes`, default 1), and its meaning is over a file of them: `Spans → … → Mutated<Spans, value>`, `Spans` the first `w` spans. `Put` names the span it stores into. `FTm::Lend`'s written views are its first `w'` views, each a window of one of the caller's written spans, and the meaning puts back each window the callee left, in order (`List::put_window` per view, as `put_views` does).
-- **`Sig` or `fsigs` carries the count**, so that `FTm::get` answers a callee at its own number of written spans; `FTm::CallsAgree` states the callee's written spans after and the rest unchanged.
-- **Every consumer of `FTm::Sem` moves with it**: `rt_file_lower` (the once-proofs), `rt_file_loop`, `rt_bytes`, `rt_bytes_loop`, `rt_held`, `rt_held_loop`, the generator (`runtime.hthr`, `runtime_file.hthr`) and its statements (`runs_over`, `FTm::end_of`). Keeping `w = 1` definitionally the old type (a `Spans(1)` that reduces to one list) keeps the existing statements, but every proof at an open signature sees the change.
-- **The reflector** reads a function with several `mut` spans (or a `Mutated` of a tuple of spans), each threaded through its own chain.
+`&mut` lends a variable or a field of it, so a helper that changes the second half
+has to take the whole list with two bounds, and prove that it leaves the rest alone.
 
-This crosses the loop modules [[loops-on-one-combinator]] is moving and the generator, so it waits for those to settle; rung 2 does not need it (`docs/native/rung2-spans-design.md` §6: every customer fits one written span).
+## What should happen
+
+```heather
+let (a, b) = xs.split(m);        // two buffers, both may be changed
+sort(&mut a);
+sort(&mut b);
+// `xs` is back here: a, then b
+```
+
+- Lending a part for reading while another part is changed works as well.
+- The parts are apart because of a fact about numbers, such as `hi <= lo'`. `omega`
+  finds it, or the caller proves it.
+- A read and a write of the same part in one call are refused with a message that
+  names both.
+- In machine code both parts are addresses into one block. Nothing is copied.
+- The theorem says what the whole list is afterwards: the part is replaced, and the
+  rest is what it was. [`window.hthr`](../lib/std/data/list/window.hthr) has the laws of such parts.
+- A function can take several buffers in any order, some to read and some to change.
+
+This is step 5 in [the design for ownership](../docs/language/ownership-k1-design.md) (§4, "Lending an
+element, and two at once"). It is designed, and not in the prototype.
 
 ## Done when
 
-A `runtime fn` that lends two apart windows of its span to a callee that writes both compiles and is stated against its run, with overlapping written windows refused by name as the control.
+Quicksort on two halves compiles and calls itself on parts of one buffer, and
+copying from the first half of a buffer into the second is accepted while
+overlapping halves are refused.
+
+## What it assumes from elsewhere
+
+- **[[ownership-checker]]** owns the check for whole buffers.
+- **[[lending-in-k1]]** owns `&mut xs[i]`. **[[pure-imperative-statements]]** owns the notation `a..b`.
+
+The old toolchain had this (`split_at_mut` with both halves written, 2026-11). See
+`git show legacy-final-2026-12:docs/language/ownership-design.md`.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/rt-several-written-spans.md`.
+
+## From merged issues
+
+- [[ownership-checker-several-objects]]: The check must keep one entry for each buffer in a map, and its cost has to be measured on programs of doubling size. Views stored in data over several statements are given up for now (design §9).
+- [[steps-decider-completeness]]: `xs[i].a` and `xs[j].b` are apart for any `i` and `j`, because the fields differ. Asking for `i ≠ j` there would be a needless question. The old test refused to see it.

@@ -30,3 +30,7 @@ at the start and for the next round. The state's proof isn't there at run time, 
 ## Done when
 
 Binary search over a sorted `List<u32>` is written with one comparison in its test, checks, and is read by `by read`.
+
+## From merged issues
+
+- [[span-caller-of-fact-taking-loop]]: A sort is the case to test: its outer loop calls an inner loop that needs `j <= i` and `i < len(xs)`.

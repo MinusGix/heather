@@ -1,85 +1,66 @@
 ---
-title: owned fn: packed records and enums, after the first slice (mixed widths, jump tables, reach)
+title: Records and choices in buffers, as parameters and in loops
 status: open
-labels: [ownership,native,bytes-level,ergonomics]
+labels: [ownership, native, bytes-level, ergonomics, lost-in-cutover]
 area: heather-in-heather
-milestone: [nh-ownership]
+milestone: [nc-reader, nc-ownership]
 created: 2026-12-05
-updated: 2026-12-15
+updated: 2026-12-24
 ---
 
-What issues/owned-packed-records-and-enums-in-buffers.md left after its
-first slice (flat enums as `u64` tags, multi-arm `match` as a chain of `==`
-tests, and `List<R>` of a record of one word width packed as `R`'s words
-end to end, all in `lib/lang/ownership/owned.hthr`'s reflector over the
-existing word-list placement):
+Real programs hold lists of records and pass choices around: a list of tokens, an
+array of points, a parser state. The new compiler can't store or pass them yet.
 
-1. **Mixed-width records / padding (resolved 2026-12-15).** Generalized
-   `placement*.hthr`'s `Layout::LSeq` to support tightly-packed `LRecord`
-   elements natively alongside word elements, all zero-axiom (`--deny-axioms`):
-   - `lib/lang/ownership/placement.hthr`: added `fields_size`,
-     `Shape::record_fields`, and `Shape::elem_size`; generalized
-     `Shape::layout`, `Kind::layout_of`, `SeqLaid`, and `scaled` (`ShiftLeft`
-     for strides 1/2/4/8, `Mul` for general positive strides such as 9 or 12);
-     `SElem(a)` leaves the active layout at `LRecord(fs)` so a following
-     `SField(k)` adds `fields_offset(fs, k)` directly.
-   - `lib/lang/ownership/placement_{laid,seam,inject,store_shape,fresh,walk,body}.hthr`
-     & `place_complete.hthr`: generalized `Dyn::encode_elem`, `ElemRec`,
-     `elem_located`, `put_through_elem_rec`, `elem_step`, `scaled_mul_runs`,
-     and `pc_elem_walk_not_seq` so `placement_sound.hthr` and
-     `place_complete.hthr` verify end-to-end with zero axioms.
-   - `lib/lang/ownership/owned_spec.hthr`, `spec_auto.hthr`, & `owned.hthr`:
-     extended `Carrier` / `spec_struct` / `spec_laid` / `spec_auto` for
-     `DList(SNamed(r))`; added `RecSeq` reflection (`nth(i).unwrap_or(d)`,
-     `xs[i]`, `xs[i].field`, `xs[i] := r`, `xs[i].field := v`,
-     `xs.update(i, λ r => ...)`, `for t in xs`, polymorphic `List<Pair<u8, T>>`,
-     and `::abi` signed/niche element field tags) while preserving uniform-width
-     `packed_rec` lists (`List<Tok>`).
-   - `crates/cli/src/{owned_image,owned,linked}.rs`: extended `Layout::Seq` to
-     `Seq(SeqElem)` (`Word(u8)` | `Record(Vec<u8>)`), `oc_code` tag `4`,
-     `format_abi_line` (`&[{u32, i64}]` / `&mut [{u32, i64}]`), and
-     `linked::owned_rs` (`#[repr(C)]` when naturally aligned with zero trailing
-     padding, `#[repr(C, packed)]` otherwise, generating `&[sym_param_elem]` /
-     `&mut [sym_param_elem]` safe Rust slice wrappers).
-   - Covered by zero-axiom tests in
-     `lib/_tests/lang/ownership/owned_mixed_record_list_tests.hthr` (`MixTok`,
-     `PairU8U64`, `PairU32I64`, `Mix8`, `PairU32U32`, `PolyTagged<T>`,
-     `placed`, `lowers`, `bytes_level::run`, `meaning`, `spec_laid`, `SpecTotal`,
-     and live `heather compile-owned --run` ELF execution) plus `heather-cli`
-     unit tests.
-2. **Jump tables.** A `match` on an enum is a chain of tests (one per arm
-   not spelled as the default, `_`'s arms merged); a dense enum could
-   dispatch through a table of labels once FunctionIR/bytes_level have an
-   indirect branch with its proof.
-3. **Packed-list reach (resolved 2026-12-14).** Extended `owned.hthr`'s
-   parts-held record (`rv_parts` / `rv_record_parts` / `rv_grouped`)
-   handling so fixed-width word records (`Tok`, etc.) work as:
-   - lifted loop state (`let mut t: Tok` in `while`, `Loop::steps`, and
-     `for` loops, including `if` reassignment via `OutGroup` joins);
-   - return values of an `owned fn` (`→ Tok`, flattened into word results
-     with `rd.parts` and `::abi` field tags);
-   - arguments passed to another `owned fn` (callee specialized on demand
-     with `flat_mask` while standalone callees retain their `&Tok`
-     `LRecord` ABI);
-   - `for t in toks` loops over packed `List<Tok>` (using `packed_count`
-     and `packed_read`).
-   Windows (`toks[a..b]`) and `List::replicate` on packed record lists
-   remain refused by name (`not_packed`).
-   Covered by zero-axiom tests in
-   `lib/_tests/lang/ownership/owned_container_layouts_tests.hthr` and
-   `lib/_tests/lang/ownership/owned_enum_packed_tests.hthr`.
-4. **Enum tests.** A `Bool` function by `match` on an enum
-   (`fn is_word(k) → Bool { match k { … } }`) used as an `if`'s test is
-   not reflected (`conn_of` reads two-armed matches only), and an enum has
-   no `==` unless the program declares one; a `match` reads it today.
-5. **Word literal patterns.** The surface has no literal patterns
-   (`match b { 32 => …, _ => … }`); words are matched by `if`/`else if`
-   (already a chain of tests) or turned into an enum first.
-6. **Runtime cost of a non-power-of-two stride.** A packed list's record
-   count is `len / stride`; for a stride of 2 or 4 it is a shift, otherwise
-   each guarded access pays a `DIV` (`packed_count`). A count hoisted out of
-   a loop, or a capacity carried as a parameter, would drop it.
+```heather
+struct Point { x: u64, y: u64 }
+fn first_x(ps: List<Point>, h: 0 < len(ps)) → u64 { ps[0].x }
 
-## Related
-- [[owned-packed-records-and-enums-in-buffers]]
-- [[owned-ergonomics-and-magick]]
+inductive Color { Red, Green, Blue }
+fn code(c: Color) → u64 { match c { Red => 1, Green => 2, Blue => 3 } }
+```
+
+`by read` refuses both: "`read` can't make code for `arg1`: this is matched on, but it is
+not there at run time. A choice between constructors can't be passed or stored, only
+matched on where it is made."
+
+What works: a record of words as a parameter and as a result, also with fields of
+different sizes, and a choice as a *result* (`→ Color`, `→ Option<u64>`).
+
+## What should happen
+
+- `Color`, `Option<u64>` and other choices are parameters, loop variables, and fields
+  of records. A choice without data is a tag in one word.
+- `List<Point>` is one block. `ps[i].x` is one load, and `ps[i].x := v` one store.
+- Fields of different sizes work, packed without gaps or laid out as C does.
+  [[layout-first-order-description]] says how one chooses.
+- A `match` on a choice is a chain of tests at first. For many constructors it is a jump
+  table. A `Bool` function written with `match` gives a condition, and no 0 or 1 in between.
+- When a value of the field's type is impossible (a null pointer, a word above a bound),
+  the choice needs no extra word for its tag.
+
+## Things that went wrong before
+
+- C packs two narrow fields of a small record into one register, and gives back more
+  than two words through an address. Our own calls use a register for each field. An
+  exported function has to follow C.
+- Reading a tag from memory gives any number. A number that names no constructor
+  must not reach the `match`, so a choice from outside is tested or comes with a proof.
+- The number of elements is the length in bytes divided by the size of a record. For a
+  size such as 12 that is a division, so pass the number of elements.
+- An `if` with a store in one arm has to work in the middle of a function.
+
+## Done when
+
+The two functions above compile, and so does a loop that counts the red points in a
+list of records with a colour, an 8-bit field and a 64-bit field.
+
+The old toolchain had this for `owned fn`:
+`git show legacy-final-2026-12:lib/_tests/lang/ownership/owned_mixed_record_list_tests.hthr`.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/owned-packed-records-followups.md`.
+
+## From merged issues
+
+- [[runtime-record-function-limits]]: A record that is held in memory and changed there: a store in an arm of an `if` in the middle of a function, a function of the record called from a loop that only reads it, a field that is an array, and the old value of a field read after a call that changes the record.
+- [[span-function-several-words]]: A compiled caller of a function that returns a choice or several words, and a loop that ends with several words.
+- [[runtime-reflect-list-match]]: A `match xs { Nil => …, Cons(h, t) => … }` is refused for a buffer with "this takes a buffer or word apart one piece at a time. Use a loop over its places", which is a good message. For a list that is stored as cells it would be the natural code ([[datarepr-separation]]).

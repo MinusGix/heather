@@ -1,42 +1,46 @@
 ---
-title: Return tuples: component views to the checker, single-path collapse, loop join state
+title: Give back a part of an argument without copying, and name the parts of a result
 status: open
-labels: [surface,ownership]
+labels: [surface, ownership, lost-in-cutover]
 area: heather-in-heather
-milestone: [nh-ownership]
+milestone: [lang-sequencing, nc-ownership]
 created: 2026-12-01
-updated: 2026-12-03
+updated: 2026-12-24
 ---
 
-Follow-ups left by [[named-dependent-return-tuples]], which landed the
-surface (`→ (lo: N, hi: N, f: &{line[lo..hi]} L)`, `(e1, e2)`, `let (a, b) =
-e;`), its lowering onto a generated record (`crates/elab/src/return_tuples.rs`),
-and the flat tuple for several `&mut` parameters.
+A parser finds a word in a line. The natural answer is *that part of the line*, with
+no copy. The old toolchain had it, and gave the two bounds beside it:
 
-1. **A component's returned view reaches no checker.** `TupleField::view` is
-   parsed and kept in the surface type (and the module image), but the record
-   the tuple lowers to carries pure types only, and the host's `ReturnView`
-   request reads `Decl::return_view`, which a tuple leaves `None`. The
-   ownership checker (`lib/lang/ownership/owned.hthr`, `checker.hthr`) should
-   see one origin per component — `f`'s `&{line[lo .. hi]}` naming the
-   components `lo`, `hi` — so a returned view paired with its delimiting words
-   is checked as `→ &{…} T` is today.
-2. **One `&mut` parameter and no answer still return `Mutated<T, True>`.** The
-   issue's sketch collapsed `sort(xs: &mut List<u64>)` to pure meaning
-   `List<u64> → List<u64>`. That changes every single-path function's type
-   (and every `.after` in the library, the `Shape::Mutated` loop shapes in
-   `crates/elab/src/loops.rs`, and the native lowerings that recognize
-   `Mutated<span, S>`), so it was left out of the flat-tuple round.
-3. **A statement form's join state still nests `Mutated`.** A carrier loop's
-   or statement `if`'s state over several locals is `Mutated(v₁, Mutated(v₂,
-   …))` (`crates/syntax/src/imperative.rs` `state_expr`, `loops.rs`), which
-   proofs about `Io::surface_while` and the native loop lowerings state
-   directly (`lib/native/runtime/*_loop.hthr`, `linux_world_while.hthr`). A
-   flat record per loop would need a name the parser can write.
-4. **Tree-sitter**: a lone named component `→ (x: A)` reads as an ascription
-   (only two components or more are a `return_tuple` node).
+```heather
+fn next_word(line: &List<u8>, at: u64) → (lo: u64, hi: u64, f: &{line[lo..hi]} List<u8>)
+```
 
-## Log
+Today three things are missing:
 
-- 2026-12-02: Item 1, the host half: the lowering (`return_tuples::lower_decl`) leaves the outermost tuple's components on the declaration as `ReturnView::Components(name, view)` (a variant the parser never writes; in the module image, both encodings bumped), checked by the declaration (`return_tuples::check_component_views`: a place reads parameters and earlier components only, a refusal of that declaration rather than of its module) and answered by the new `ReturnTuple(g)` request (`tactic::return_tuple`, `List<TupleComponent { name, view: ReturnViewInfo }>`). A place numbers what it reads in the call's frame, parameters (in `Modes`' order) then components, so `field(line, k) → (lo, hi, f: &{line[lo..hi]} …)`'s `f` is `#0[#2..#3]`; a component named like a parameter shadows it after itself. `ReturnView(g)` answers `RVNone` for a tuple. Probes in `lib/_tests/std/tactic/decl_info_{source,import}_tests.hthr` (image round trip under `--cache`) and `module_image`'s `a_return_tuples_component_views_survive_the_image`. Left: the checker half, `owned.hthr` building one `Origin` per component from `return_tuple` (`origin_of_rv` per component, with frame atoms past the parameters as the call's results), deferred while `owned.hthr`'s loop work is in flight. Items 2–4 unchanged (item 4 needs a regenerated tree-sitter parser for a reading the grammar's comment already chose).
-- 2026-12-03: Item 1, the checker half: `owned.hthr` reads `tactic::return_tuple` for a function returning a tuple (no `&mut` parameter) and makes each component a result with its own origin (`TuplePlan`): a word `OFresh`, a view the component's place in the checker's frame (a parameter keeps its index, a component is the parameters' count past it plus its result). A window between bounds not both literals (`f: &{line[lo..hi]}`) is `SWindow(lo, n)`, and `n` is no frame atom, so a hidden result before the view carries `hi - lo` (a word the source does not see) and the leaf views the root at `[lo, lo + n)` where the component's term is that window (root the parameter, bounds spelled as the components' terms); any other term is refused naming the component, as is a view of a parameter not lent to read (`Result::ok`). A caller binds the results and reads components by field (`field(line, n, s).hi`) or by `let (lo, hi, _) = …`, one call shared by the reads (`reflect_call_shared`). A tuple beside one `&mut` parameter is refused by name. Tests: `lib/_tests/lang/ownership/owned_multifn_tuples_tests.hthr` §3 (`field`'s signature pinned, checked, placed, run, lowered; `field_width`/`field_first`/`field_span` callers; a scanner's `(kind, next)`; three refusals) and `field_width`/`field_first` compiled natively (crates/cli/tests/native_owned.rs). Left of item 1: a tuple beside `&mut` parameters, and `(kind, next)`'s lowering (issues/bytes-level-planner-limits.md).
+- `&List<u8>` as a parameter: "unknown name `&`". A plain parameter means the same in
+  [the new design](../docs/language/ownership-k1-design.md), so this one isn't needed again.
+- **Names for the parts of a result.** `→ (lo: u64, hi: u64)` says "expected type".
+  `→ Pair<u64, u64>` works, and `let (lo, hi) = e;` takes it apart, but the caller
+  and each theorem have to remember which is which.
+- **A result that is a part of an argument.** `by read` accepts a function that gives
+  back `xs` itself. For a part of it one returns the two bounds, and the caller takes the part.
+
+The new design gives up results that point into an argument, at first (§9): about ten
+of the 25 bugs of the old check were about them. Its question 41 asks whether a
+function may return what it was only lent. The bounds are the way to write it until then.
+
+## Done when
+
+- `→ (lo: u64, hi: u64)` works: the result has fields `lo` and `hi`, `(a, b)` makes it,
+  and a theorem can say `(next_word(line, 0)).hi <= len(line)`. The compiled function
+  returns two registers.
+- Minus has answered question 41, and what it decides about views is written here or in
+  the design. If views come back, the old bugs about them come back as tests.
+
+## What it assumes from elsewhere
+
+- **[[rt-several-written-spans]]** owns lending a part to a call.
+
+The old notation is described in `git show legacy-final-2026-12:docs/language/sequencing-surface-design.md`.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/return-tuple-follow-ups.md`.
