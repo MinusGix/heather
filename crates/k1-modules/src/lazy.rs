@@ -372,6 +372,7 @@ impl<'a> Index<'a> {
         let mut restarts = 0;
         loop {
             // The profile should tell when a module takes twice the time.
+            // `scripts/test` looks for this name there.
             let _again = (restarts != 0).then(|| trace::phase_of("start over", name));
             let mut loaded = Loaded { index: self, slots: vec![false; self.slots.len()], live, grind: needs.grind, facts, restart: None };
             let (first, mut m) = if let Some(Fork { module, slots, next }) = fork.take() {

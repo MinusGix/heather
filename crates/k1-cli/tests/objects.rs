@@ -371,6 +371,11 @@ fn preconditions_are_tested_before_anything_else() {
         at.run("cc", &["-std=c99", "-Wall", "-Wextra", "-Werror", level, "caller.c", "tested.o", "-o", "caller"]);
         at.run("./caller", &[]);
     }
+    // An order on `Bool` is a second way to decide `b == true`, and the test must not get
+    // lost by that (issues/import-takes-the-test-of-a-precondition.md).
+    at.write("ordered.hthr", &format!("{IMPORTS}import std::finite::orders;\nfn yes(b: Bool, h: b == true) → u64 {{ 7 }}\n"));
+    let said = at.ok(&["build", "ordered.hthr", "--obj", "ordered.o", "--header", "ordered.h", "--export", "yes"]);
+    assert!(said.contains("doesn't hold:\n  yes: h: b == true\n"), "{said}");
 }
 
 /// Two files have native code of the same name, and a file calls both. Several functions
