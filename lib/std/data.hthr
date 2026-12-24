@@ -3,6 +3,7 @@ export import self::data::hash::slot_map;
 export import self::data::store::copy;
 export import self::core::fintype;
 export import self::data::list::words;
+export import self::data::vec::array;
 export import self::data::vec::array_dense;
 export import self::data::list::annotate;
 export import self::data::list::pointwise;

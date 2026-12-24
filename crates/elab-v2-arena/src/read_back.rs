@@ -121,6 +121,7 @@ impl Module {
         let (mut found, _) = el.ty(*t, 0)?;
         el.a.finish_statement(self)?;
         el.resolve()?;
+        el.all_filled()?;
         for (_, ty) in std::mem::take(el.ctx).into_iter().rev() { found = el.a.put(Pi(ty, found))?; }
         a.levels.generalize()?;
         a.finish()?;
