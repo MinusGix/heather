@@ -301,8 +301,8 @@ Three that were meant to be good, [rsa](../../lib/std/number/rsa.hthr), [clock](
 | `Mod::of_nat(a)` everywhere | `↑a`, see 411 below | open, [[casting-standard]] |
 | What does the theorem of RSA mean, is there a function? | `PublicKey`, `SecretKey`, `encrypt`, `decrypt` and `decrypt_encrypt` | done |
 | A theorem whose statement runs a program is nice | `let time := clock.now(); was <= time` in [clock.hthr](../../lib/std/world/clock.hthr#L59). It works today, with a block after the colon | done |
-| What is `Operator::Order`? Is there a proper hierarchy? | The class behind `<` and `<=`, without laws. There is no hierarchy, see 414 below | discuss, [[one-order-hierarchy]] |
-| `Monotone(f)` should have a name | In [operators.hthr](../../lib/std/num/operators.hthr#L103), and used in `std/graph`. `Injective(f)` exists, and is written out in full at 7 places in 5 files | done for `Monotone` |
+| What is `Operator::Order`? Is there a proper hierarchy? | The class behind `<` and `<=`, without laws. There was no hierarchy, see 414 below | building, [[one-order-hierarchy]] |
+| `Monotone(f)` should have a name | In [order.hthr](../../lib/std/algebra/order.hthr#L28), and used in `std/graph`. `Injective(f)` exists, and is written out in full at 7 places in 5 files | done for `Monotone` |
 | `have absurd: Empty`, and then a `match` without arms | `False` is a name for it. `false_elim(by omega)` is one step, and later `by omega` alone | `solve.hthr` done, [[omega-closes-any-goal]] |
 | An `if` with one branch closed and one open | All open, or none. 158 places in 101 files | next, [[formatter-keeps-line-breaks]] |
 | `seg_` in front of every name | `SegTree::len` and `t.len()`. `scripts/prefixes` finds 115 such files with 2,301 names | open, [[names-into-namespaces]] |
@@ -322,9 +322,9 @@ Decided (Minus, 2026-12-24):
 - What makes a value and what works on it are written differently: `SegTree::of(op, xs)`, and then `l.join(r)`, not `join(l, r)`.
 - A lemma stands in the file of what it is about. The three about primes behind RSA are in `euler.hthr` now.
 
-To talk about:
+- **414.** One hierarchy of orders, by type: `Preorder`, `PartialOrder`, and today's `Order` as `LinearOrder` later, with joins and meets on top ([[one-order-hierarchy]]).
 
-- **414. One hierarchy of orders.** There are two today, and neither has what a set with `⊆` needs. *Recommended:* `Preorder`, `PartialOrder` and `LinearOrder` by type, with `<=`, and lattices on top of them ([[one-order-hierarchy]]).
+Other things that exist twice are listed in [[classes-made-twice]].
 
 ## Order
 
