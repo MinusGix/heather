@@ -315,8 +315,9 @@ impl Checker<'_> {
         let noted = self.noted();
         let ok = self.same_inner(x, y, ty)? || self.put_off(x, y, noted)?;
         // An attempt that fails forgets what it noted, so such an answer
-        // can't be used again.
-        if self.noted() == noted { self.vm.decided.insert(keys, ok); }
+        // can't be used again. Neither can a no from inside an attempt, which
+        // doesn't say whether the two wait for a hole.
+        if self.noted() == noted && (ok || !self.trying || self.open.is_none()) { self.vm.decided.insert(keys, ok); }
         Ok(ok)
     }
     fn same_inner(&mut self, x: T, y: T, ty: T) -> Result<bool> {

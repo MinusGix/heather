@@ -13,7 +13,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("runtime(Nat) fn f(n: Nat) → Nat { n }", "`runtime fn` is not supported: ownership is not checked yet"),
     ("pkg fn f(n: Nat) → Nat { n }", "`pkg` is not supported. Leave it out, or write `priv` for a name that only this file can use\n"),
     ("register def f: Nat = 3;", "`register def` is not supported. Write `def`\n"),
-    ("spec fn f(n: Nat) → Nat { n }", "`spec` is not supported before a declaration. Leave it out\n"),
+    ("spec def f: Nat = 3;", "only a `fn` can be `spec`, which says that it is for proofs. Leave it out\n"),
     ("evidence theorem t: 3 = 3 { Refl() }", "`evidence` is not supported before a declaration"),
     ("csimp theorem t: 3 = 3 { Refl() }", "`csimp` is not supported before a declaration"),
     ("rule theorem t: 3 = 3 { Refl() }", "`rule` is not supported before a declaration"),

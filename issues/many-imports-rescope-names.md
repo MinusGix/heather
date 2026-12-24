@@ -3,7 +3,7 @@ title: Files with hundreds of imports spend seconds sorting out names
 status: open
 labels: [performance,modules]
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 Checking one file that imports `lib/x86` (320 to 390 modules) takes 2 to 6 seconds even when
@@ -23,3 +23,10 @@ lookup whether the current module sees that one. Switching modules would then co
 
 To reproduce: `scripts/capped target/release/heather check --root lib --cache target/k1-cache FILE`
 twice, where FILE imports `x86::Machine::Step`.
+
+## Log
+
+- 2026-12-24: `heather build` pays this twice for each build with the new compiler: a file with one definition that imports `lib/native` (599 modules, all in the cache)
+  takes 2.1 seconds, against 0.2 when it is in the cache itself. `--timings` gives 2.85 CPU seconds to "read cache" and 2.74 to "plan imports". That is
+  4 of the 7 seconds that a build of `sum`, `memchr`, `memcmp` and `lower_bound` takes. It is also most of the time of `crates/k1-cli/tests/objects.rs`, about a
+  minute with the test profile.

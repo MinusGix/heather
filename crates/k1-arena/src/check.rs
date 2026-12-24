@@ -76,7 +76,7 @@ impl Arena {
                     body = Some(b)
                 }
             }
-            c.db.prefix.push(Entry { params, ty, body });
+            c.db.prefix.push(Entry { params, ty, body })?;
             Ok(id)
         })?;
         self.recognize(id);

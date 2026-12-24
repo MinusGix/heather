@@ -419,6 +419,11 @@ impl Module {
     pub fn arena(&self) -> std::cell::Ref<'_, k1_arena::Arena> {
         self.db.borrow()
     }
+    /// What a declaration computes to, as far as its outermost constructor.
+    pub fn evaluate(&mut self, id: u32, fuel: &mut k::Fuel) -> k::Result<k::Expr> {
+        let universes = self.arity(id);
+        self.db.get_mut().evaluate(universes, &[], &k::Node::Const(id, vec![]).expr(), fuel)
+    }
     pub fn len(&self) -> usize {
         self.count
     }

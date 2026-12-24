@@ -63,8 +63,10 @@ impl Ast<'_> {
             Character(_) | BorrowMut(_) | ImplicitUnit(_) | Record(_) | Definition(_) | Induction(_) | PrefixCapture(_)
             | QuestionHole(_) | Goal(..) | Fills(..) | HaveParts(_) | BindingMatch(_) | Action(..) | RunFirst(..) | Calculation(_) => return None,
 
-            Modifier(_, word) => match self[word.kind] {
+            Modifier(id, word) => match self[word.kind] {
                 "priv" | "interface" => return None,
+                // `heather build` doesn't export one.
+                "spec" if matches!(self[id].kind.item, Item::Fn(..)) => return None,
                 _ => (word.span, self.word(word)),
             },
             GeneratorPrefix(_, call) => {
@@ -133,6 +135,7 @@ impl Ast<'_> {
             "runtime" => format!("`runtime fn` is not supported: {OWNERSHIP}. Write `fn`, which `heather build` can compile"),
             "partial" => "`partial fn` is not supported: every function has to end. Write `fn`, with `decreases` where that isn't clear".into(),
             "pkg" => "`pkg` is not supported. Leave it out, or write `priv` for a name that only this file can use".into(),
+            "spec" => "only a `fn` can be `spec`, which says that it is for proofs. Leave it out".into(),
             "register" => "`register def` is not supported. Write `def`".into(),
             _ => format!("`{word}` is not supported before a declaration. Leave it out"),
         }
