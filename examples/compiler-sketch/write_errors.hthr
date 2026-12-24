@@ -872,6 +872,7 @@ theorem buffer_gives<D: Files, O: Write, E: Write>(disk: D, names: List<Text>, o
                 let ⟨told, shown⟩ := Buffered::given(both.left);
                 match b.close generalizing (told, shown) {
                     (Ok(_), _) => {
+                        // workaround: [[ground-one-value-of-unit]]
                         have fine: Err(why) = Ok(()) := told(Refl());
                         by ground(fine)
                     },
