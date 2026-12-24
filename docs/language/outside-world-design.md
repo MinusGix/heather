@@ -1045,6 +1045,16 @@ One difference to GNU's `cat`: if the line on `errors` can't be written, ours st
 
 **The `cat` in machine code** (`lib/x86/Thread/Programs/Cat`) was written by hand for the old way: it remembers a trouble and goes on to the end. Its theorem speaks in those words, and [`Quietly.hthr`](../../lib/x86/Thread/Quietly.hthr) has them for it alone. Both go when the compiler makes `cat` from its source.
 
+### The status for errors
+
+**Question 165: how does a program say which status an error has?** `hgrep` needs it, since 1 means "not found" there, and so do `diff` and `cmp`. In the proofs it is the field `failed` of `Program`. In the source there is nothing for it yet. *Recommended:* a constant beside `main`, and 1 if there is none:
+
+```heather
+fn main::failed → u8 { 2 }
+```
+
+It is a name like any other, `heather build` looks for it as it looks for `main`, and the theorem about the program says which status it was. Two other ways: every error has the status 2 in all programs, which is less than half of what programs do today. Or `Error` carries a status, and then each place that makes an error has to think of it.
+
 ### What a compiled program needs
 
 *Agreed with the thread of the compiler, 2026-12-24, and built.* `echo` with one argument on each line is a test in `crates/k1-cli/tests/objects.rs`:
@@ -1068,7 +1078,7 @@ What is left:
 
 | What | Who |
 | --- | --- |
-| **The status for errors.** `Program` has `failed`, which is 2 for `hgrep`. A compiled program always says 1. *Question 165:* how does a program say it in the source? | Minus, then the compiler |
+| **The status for errors.** `Program` has `failed`, which is 2 for `hgrep`. A compiled program always says 1. Question 165, below | Minus, then the compiler |
 | **The name in front,** `cat: no space left` (question 158). `run` of `std::world::main` has it, and a compiled program not yet. The name is on the stack in front of the arguments | the compiler and this library |
 | **A loop that doesn't use the output** beside it [can't be left with `return`](../../issues/reader-leaves-a-loop-beside-an-output.md) | the reader |
 | **`print` for anything that can be shown,** as `out.print(n)` for a number | Minus: is it wanted? |
