@@ -44,6 +44,8 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("theorem t(a, b, c: Nat, h: a < b, p: b < c): b < c { rw(h); p }", &["rw takes proofs of `=` and `≈`, and this proves `a < b`"]),
     ("theorem t<K: Order>(f: K → K, a, b, c: K, h: a ≈ b, p: f(b) <= c): f(a) <= c { rw(h); p }",
         &["rw can't change `a` to `b` in `f(a)`: no theorem says that this respects `≈`. One that does can be added with `register rw name;`"]),
+    ("theorem t<A: Setoid, B: Setoid>(f: A → B → A, a, b: A, c: B, h: a ≈ b): f(a, c) ≈ f(b, c) { rw(h); A.refl(_) }",
+        &["rw can't change `a` to `b` in `f(a, c)`: no theorem says that this respects `≈`."]),
     ("register rw Order::le_trans;", &["`Order::le_trans` can't be a rule of `rw`. One says `f(x) ≈ f(y)`, or takes a statement and proves it about other values"]),
     ("register rw Order::le_congruent;", &["unknown register target"]),
     ("theorem t(a, b: Nat, h: a = b, p: b < 3): a < 4 { let q := { rw(h); p }; by omega }", &["`rw` works on a goal, and nothing here says what to prove"]),

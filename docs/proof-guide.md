@@ -83,7 +83,8 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   proves what is left. `rw(-h)` goes from `b` to `a`, and `rw(h, g)` does one after the other.
   `rw(h) in p;` changes the hypothesis `p`. Along `≈` it goes through whatever a theorem says
   respects `≈`: `+`, `*`, `-`, `^`, `∑`, `<`, `<=`, `|x| <= e`, `SeqConverges` and others. Add your own with
-  `register rw name;`. If `ring` or `linarith` proves the goal, use that.
+  `register rw name;`. The parts can have other types than the whole, each with its own `≈`, as in `f(a, c)` with
+  `f: A → B → A`. If `ring` or `linarith` proves the goal, use that.
 - `rw(f); p` with the name of a function puts what `f` does in the place of its calls, and
   `rw(f, Condition::taken(h))` then takes the branch that `h` decides. If `f` calls itself, a call
   changes only when the value it goes down on has a known form, as in `f(Succ(n))`, and the calls
