@@ -64,3 +64,43 @@ fn all_below::native → Native(all_below) { by read }
 fn free_bit(b: u64) → u64 { if b >> 9 < 32 { 393 + 18 * (1 + (b >> 9 >> 6)) + (b >> 9) } else { 0 } }
 
 fn free_bit::native → Native(free_bit) { by read }
+
+// Nothing is said that is plain without it. `fits` is always so, since no buffer is longer. And
+// a loop with a sum in its test has proofs like `i == i` in it, one for each word. With a fact in
+// the test, the optimizer wouldn't make a jump for each part of it.
+fn four_at_once(xs: List<u32>, fits: Fits<u64>(len(xs))) → u32 {
+    let mut t = 0;
+    let mut i: u64 = 0;
+    while i.toNat() + 4 <= len(xs) {
+        t := t + xs[i];
+        i := i + 4;
+    }
+    t
+}
+
+fn four_at_once::native → Native(four_at_once) { by read }
+
+namespace Native {
+    // How many facts are said in the code.
+    fn facts_in({ outs: Ways() }, { ts: Scope() }, c: Code(outs, ts)) → Nat {
+        match c {
+            jump(_, _, _, _, _) => 0,
+            set(_, _, o, _, _) with (rest) => (match o {
+                known => 1,
+                _ => 0
+            }) + rest,
+            branch(_, _, _, _, _) with (yes, no) => yes + no,
+            block(_, _, _, _, _) with (first, then) => first + then,
+            repeat(_, _, _, _, _) with (body) => body,
+            call(_, _, _, _, _) => 0
+        }
+    }
+
+    fn facts_said({ A: Sort }, { f: A }, n: NativeCode(A, f)) → Nat { facts_in(n.code) }
+}
+
+theorem low_byte_says: Native::facts_said(low_byte::native()) = 1 { Refl() }
+
+theorem kept_says: Native::facts_said(kept::native()) = 3 { Refl() }
+
+theorem four_at_once_says: Native::facts_said(four_at_once::native()) = 0 { Refl() }

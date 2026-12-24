@@ -509,12 +509,14 @@ Said right away, `room` alone made the compiler take 13% more steps for a functi
 - `∀ y, y < x → y < 256`, or a bound `x.toNat() < m` for a number `m` that no word holds. No operation can ask it. That is no reason to refuse the function, since it is right without it.
 - `P ∨ Q`. Nothing follows from it for `P` or for `Q`. Every test in the library carries a proof of `P ∨ ¬P`, and that would be written into every loop.
 - What a test on the way has given already. After `if lo < hi && hi <= n`, neither `lo < hi` nor `hi <= n` is said again.
+- What is so anyway: `x == x`, and a test that comes out as a constant, such as `len(xs) < 2^64`. That isn't only for tidiness. The theorem for a test with a sum has such a proof for each word,
+  and with those in the test of a loop, the optimizer didn't make a jump for each part of it. `checksum` in the race took a third more instructions.
 
 *What we decided against:* leaving it to the source, with `if Native::proved(h) { … } else { … }`. That worked, but whether code is good would depend on whether someone thought of it. Saying every fact right away, see above.
 And looking only at the function's own hypotheses and not at those of functions that are read in place. That would save the reader half of its time and the compiler less than 1% of its steps, mostly, but whether
 a helper has a name shouldn't matter for the code.
 
-[proved.hthr](../../lib/native/examples/proved.hthr) has six functions that use this, and [optimized.hthr](../../lib/native/examples/optimized.hthr) says what is left of them.
+[proved.hthr](../../lib/native/examples/proved.hthr) has seven functions about this, with theorems on how many facts are said, and [optimized.hthr](../../lib/native/examples/optimized.hthr) says what is left of them.
 
 **A test with a sum in it.** `i.toNat() + 2 < len(xs)` is about numbers, and no word may be large enough for `i + 2`. If the code added first, a large `i` would wrap around
 and pass the test. So the reader never adds. It takes away, and tests before that:

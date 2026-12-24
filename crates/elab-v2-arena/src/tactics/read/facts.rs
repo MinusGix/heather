@@ -43,6 +43,12 @@ impl Facts {
     }
 
     fn first(&self, at: usize) -> usize { *self.same.get(&at).unwrap_or(&at) }
+
+    /// Whether the bit at this place is written into the code. `len(xs) < 2 ^ 64` is, and `xs` is in it.
+    fn is_constant(&self, at: usize) -> bool {
+        let at = self.first(at);
+        self.tests.iter().any(|((_, xs), &test)| test == at && xs.is_empty())
+    }
 }
 
 impl Reader<'_, '_, '_> {
@@ -125,7 +131,10 @@ impl Reader<'_, '_, '_> {
             self.asking = Asking::Waits(self.key(x)?);
             return Err(err("the code hasn't computed this"))
         }
-        let constant = |place: &Place| matches!(place.1, Key::Fun(f) if f.level == 0);
+        // `x == x` says nothing. The theorems about sums have a proof like that for each word.
+        if self.is_op(op, "Op::compare") && xs[0].0.0 == xs[1].0.0 { return Err(err("this says nothing about the program")) }
+        let facts = line.scope.facts.clone();
+        let constant = |place: &Place| facts.is_constant(place.0.0);
         // Nothing follows for either one, and every test has the proof of `P ∨ ¬P` in it.
         // `¬P` is decided as `¬P || false`, which is no choice.
         if self.is_op(op, "Op::logic") && let (_, args) = self.t.el.a.head_args(op) && self.is_op(args[0], "Logic::or") && !xs.iter().any(constant) {
