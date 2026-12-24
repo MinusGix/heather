@@ -218,6 +218,35 @@ theorem merge::trace_is<A, K: Compare>(key: A → K, xs, ys: List<A>): (merge::t
 
 [trace.hthr](../../examples/loops-sketch/counting/trace.hthr) has it by hand for `merge`, with a bound, and for a `merge` that looks twice.
 
+## 5¾. The general form: a language that somebody makes up
+
+Minus, the same evening: "computational complexity is considering 'compiled to this particular abstract IR', so how do we give a high-value general way to compile particular functions to your custom IR. So then you can do varying sorts of cost-models high above CPU-land?" And: "the mathematical reality is real and functions referenced are real".
+
+**The compiler has no trouble with two texts of one function,** because it never speaks about the text. `Native(merge)` is a value: machine code, with a proof that it computes `merge`. `merge_twice` is the same function, so either code is code for both. The time is a statement about the code.
+
+**Complexity can be said the same way:** *there is a program in this language that computes `merge`, and it costs at most this*. That is about the function, so equal functions may share it, as in the textbooks, where a problem is in P and not a text. The text only helps to find the program.
+
+[languages.hthr](../../examples/loops-sketch/counting/languages.hthr) has it for `merge`, and all of it checks:
+
+```heather
+struct Language { Gives: Type → Type, done: ∀ A: Type, A → Gives(A), then: ∀ A, B: Type, Gives(A) → (A → Gives(B)) → Gives(B) }
+
+fn merge::program<A, K>(L: Language, before: K → K → L.Gives(Bool), key: A → K, xs, ys: List<A>) → L.Gives(List<A>)
+
+theorem merge::program_is<A, K: Compare>(key: A → K, xs, ys: List<A>): merge::program(plain, le, key, xs, ys) = merge(key, xs, ys)
+```
+
+- **One program for every language that has a `before`.** In `plain` it is `merge` itself, and the kernel checks it. In `priced` it gives a number beside the result, in `traced` the list of §5½.
+- **It can't cheat.** `K` has no order here, so the only way to an answer is to ask.
+- **A reduction is a program too.** `earlier` compares two dates with at most two or three questions about numbers. Give it to `merge::program` as its `before`, and the price is in numbers.
+
+**Open:**
+
+1. **What is free?** Here building a list costs nothing. A language has to say what costs, and Heather should name in the statement what was taken as free. Where numbers are the real ℕ, a program could compute `a % b` by itself and not ask.
+2. **`gcd`** ends because `a % b < b`. So an answer has to come with what it means. Not tried.
+3. **Theorems about all programs of a language,** such as "no program needs fewer", want a program as data. `Method` (§5) is that, and leads to every other language. How the two fit together isn't written down.
+4. **Who writes `merge::program`?** `by read` goes through a function in the same way, and what to do with each part is said by theorems of the library (`register native`). It knows one language. Rules for each language would be the general form. That is large, and by hand one can learn first what it has to do.
+
 ## 6. Side by side
 
 | | From outside | Calls as a value | **Heather writes the count** | A method that asks |
@@ -248,7 +277,7 @@ theorem merge::trace_is<A, K: Compare>(key: A → K, xs, ys: List<A>): (merge::t
 
 ## Questions
 
-**204.** Should Heather write the function that counts? *Recommended by the costs session: yes, the third way. The coordinator would rather have the variant of §5½, or nothing for now.* In discussion with Minus.
+**204.** Should Heather write the function that counts? *Recommended by the costs session: yes, the third way. The coordinator would rather have the general form of §5¾, tried by hand first.* In discussion with Minus.
 
 And how should the line read? The words are open. Three that would work:
 
