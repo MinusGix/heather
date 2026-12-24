@@ -1,7 +1,7 @@
 # count_bits: an instruction that not every processor has
 
-2026-12-24 11:13 UTC, commit 50e2567f4  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 15:44 UTC, commit 9df89c43d  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 Each word is counted with masks and a multiplication, in place. gcc calls a function that does the same, since not every processor has `popcnt`. With that instruction it would take 1.2 cycles for a word.
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 4.07 (4.08) | 4.41 (4.84) | 0.30 (0.30) | 2.18 (2.22) |
-| 65,536 | 4.04 (4.04) | 4.42 (5.37) | 0.28 (0.29) | 2.15 (2.19) |
-| 2,097,152 | 4.87 (14.06) | 4.93 (15.38) | 0.99 (6.68) | 3.00 (3.27) |
+| 2,048 | 4.04 (4.23) | 4.59 (4.67) | 0.30 (0.30) | 2.21 (2.22) |
+| 65,536 | 3.94 (4.82) | 4.36 (7.04) | 0.27 (0.30) | 2.15 (2.92) |
+| 2,097,152 | 15.51 (17.53) | 13.60 (15.04) | 0.92 (1.17) | 4.12 (10.56) |
 | instructions | 25.02 | 28.05 | 1.34 | 8.83 |
 | bytes of code | 142 | 74 | 193 | 386 |
 

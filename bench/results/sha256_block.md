@@ -1,7 +1,7 @@
 # sha256_block: eight values that change places, rotations, and too few registers
 
-2026-12-24 11:13 UTC, commit 50e2567f4  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 15:44 UTC, commit 9df89c43d  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 There are more values than registers, so [six moves in a round](../../issues/native-moves-in-sha256-rounds.md) go to the stack and eight reads come back. A rotation is one instruction, as with gcc. The round itself is one loop. The constants come from the caller, and could be a table now.
@@ -10,11 +10,11 @@ Cycles for one byte: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 256 | 13.78 (16.13) | 11.10 (11.97) | 11.54 (11.58) | 12.01 (12.34) |
-| 8,192 | 14.71 (19.89) | 11.50 (12.53) | 11.70 (12.03) | 12.70 (13.05) |
-| 262,144 | 15.80 (22.53) | 11.95 (12.41) | 12.02 (14.62) | 13.29 (13.56) |
-| instructions | 84.00 | 61.50 | 50.19 | 62.38 |
-| bytes of code | 1117 | 568 | 479 | 493 |
+| 256 | 13.55 (13.89) | 11.15 (11.21) | 10.51 (12.26) | 10.83 (13.94) |
+| 8,192 | 14.60 (15.61) | 11.48 (16.39) | 12.34 (18.71) | 13.60 (15.89) |
+| 262,144 | 15.95 (16.38) | 12.18 (16.24) | 12.16 (18.19) | 12.13 (16.91) |
+| instructions | 84.00 | 61.50 | 50.38 | 62.38 |
+| bytes of code | 1117 | 568 | 527 | 493 |
 
 ## Heather
 

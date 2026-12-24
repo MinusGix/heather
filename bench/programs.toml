@@ -126,7 +126,7 @@ asks = "A short loop inside a loop, on one buffer"
 item = "word"
 forms = ["insertion_sort"]
 why = """The inner loop has 8 instructions, as many as gcc's, and the test `j <= i` of the source, which is only there for the proof, is gone. gcc steps a pointer where we have an index."""
-instructions = 139.45
+instructions = 136.64
 
 [quicksort]
 asks = "Recursion, and a partition"
@@ -140,7 +140,7 @@ asks = "Places that double in each round, so no test may wrap"
 item = "word"
 forms = ["heapsort"]
 why = """The test `2 * i + 1 < m` is made in three parts, 10 instructions, so that nothing in it can wrap: `2 * i` fits, 2 <= m, and `2 * i <= m - 2`. It costs little: gcc needs two thirds of the instructions and is only a few percent faster."""
-instructions = 220.01
+instructions = 216.29
 
 [merge]
 asks = "Three buffers, and two places that move by turns"

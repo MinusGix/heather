@@ -9,7 +9,7 @@ Every function on words, buffers, and structs and choices of them is read, with 
 - One rule covers loops, calls, matches and changes of a type: before something would run, look whether the same expression has run. Section 7 of the [design](../docs/native/compiler-design.md#7-reading-a-function) follows it through a program.
 - [once.hthr](../lib/native/examples/once.hthr) and [choices.hthr](../lib/native/examples/choices.hthr) have theorems about how many loops, calls, tests and stores there are. `sum` has one loop, `sort` two.
 - `sort` and `planned` compile. `sum` takes 0.68 ticks for a byte and took 1.43. gcc takes 0.60 to 0.64.
-- In the [race](../bench/results/README.md), all 24 programs compile, and it was 14 of 23. In the middle they take 1.6 times as long as with `gcc -O2`, and it was 4 times. That is with the optimizer.
+- In the [race](../bench/results/README.md), all 24 programs compile, and it was 14 of 23. In the middle they take 1.3 times as long as with `gcc -O2`, and it was 4 times. That is with the optimizer.
 - A test like `i + 2 < len(xs)` or `2 * i + 1 < len(xs)` is read for any sum on either side, with constant factors, and nothing in it can wrap. The code for it has no branch, so the optimizer can make a jump of each part, and move what doesn't change out of a loop: [sums.hthr](../lib/native/sums.hthr), with one theorem. [Heapsort](../bench/programs/heapsort/heapsort.hthr) uses it.
 - A function can have 500 operations in a row, 500 `let`s, or 100 `if`s.
 - `foldr(xs, op, s)` is read as a loop if `op` may be grouped and ordered as one likes: [totals.hthr](../lib/native/totals.hthr). The laws are an instance, and a refusal says which one is missing.

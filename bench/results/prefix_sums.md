@@ -1,7 +1,7 @@
 # prefix_sums: a total that is also stored in each round
 
-2026-12-24 11:13 UTC, commit 50e2567f4  
-Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
+2026-12-24 15:44 UTC, commit 9df89c43d  
+Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
 As fast as gcc -O2, with one loop for the buffer and the total. The load is an instruction of its own, and gcc adds the word straight from memory.
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.00 (1.00) | 1.00 (1.00) | 0.96 (0.99) | 1.00 (1.00) |
-| 131,072 | 0.98 (0.98) | 0.98 (0.98) | 0.97 (0.98) | 0.95 (0.98) |
-| 4,194,304 | 1.09 (1.09) | 1.08 (1.09) | 1.08 (1.20) | 1.05 (1.09) |
+| 4,096 | 1.00 (1.00) | 0.99 (1.00) | 0.95 (1.00) | 0.94 (1.00) |
+| 131,072 | 0.98 (0.98) | 0.93 (0.98) | 0.93 (0.98) | 0.85 (0.98) |
+| 4,194,304 | 1.16 (1.28) | 1.18 (2.05) | 1.23 (3.56) | 1.21 (1.39) |
 | instructions | 6.05 | 5.02 | 5.02 | 2.44 |
 | bytes of code | 77 | 31 | 31 | 127 |
 
