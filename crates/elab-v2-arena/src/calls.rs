@@ -70,6 +70,59 @@ impl Arena {
         }
     }
 
+    /// What the instance says in the place of `Shape(0).Round(f)`, if that is a
+    /// claim and the instance is known. One with a sign, as `x ≈ y`, stays.
+    fn claimed(&mut self, module: &Module, x: E, d: usize) -> Result<Option<E>> {
+        let (Global(field, ls), args) = self.head_args(x) else { return Ok(None) };
+        let Some(&(id, _)) = module.observations.get(&field) else { return Ok(None) };
+        let family = &module.families[&id];
+        let (at, i) = (family.params.len(), (field - id - 2) as usize);
+        if !family.class || !family.eta || args.len() <= at || i < family.parents.len() || family.operators.iter().any(|o| o.1 == i) { return Ok(None) }
+        let ty = module.db.borrow().decl_type(field).map_err(|_| "unknown declaration")?;
+        let mut ty = self.import(module, ty, ls, 0)?;
+        for &x in &args {
+            let Pi(_, rest) = self.get(ty) else { return Ok(None) };
+            ty = self.sub(rest, x)?;
+        }
+        if !matches!(self.get(ty), Sort(_)) { return Ok(None) }
+        let instance = self.whnf(module, args[at], d + 1)?;
+        let (Global(ctor, _), fields) = self.head_args(instance) else { return Ok(None) };
+        if ctor != id + 1 { return Ok(None) }
+        let Some(&value) = fields.get(at + i) else { return Ok(None) };
+        self.apply(value, &args[at + 1..]).map(Some)
+    }
+
+    /// [Self::stated], for a goal that begins with such a field.
+    pub(super) fn said(&mut self, module: &Module, x: E, d: usize) -> Result<E> {
+        let mut head = self.solved(x);
+        while let App(f, _) = self.get(head) { head = self.solved(f); }
+        if !matches!(self.get(head), Global(id, _) if module.observations.contains_key(&id)) { return Ok(x) }
+        let now = self.zonk(x)?;
+        if self.claimed(module, now, d)?.is_none() { return Ok(x) }
+        self.stated(module, now, d)
+    }
+
+    /// A goal with what instances say in the place of [Self::claimed]. The
+    /// steps that are plain to see are done there, and nothing else is.
+    pub(super) fn stated(&mut self, module: &Module, x: E, d: usize) -> Result<E> {
+        let x = self.zonk(x)?;
+        self.stated_in(module, x, &mut heather_k1::hash::HashMap::default(), d)
+    }
+
+    fn stated_in(&mut self, module: &Module, x: E, memo: &mut heather_k1::hash::HashMap<E, E>, d: usize) -> Result<E> {
+        if let Some(&y) = memo.get(&x) { return Ok(y) }
+        self.tick(d)?;
+        let y = if let Some(said) = self.claimed(module, x, d)? {
+            let plain = self.plain(module, said, d + 1)?;
+            self.stated_in(module, plain, memo, d + 1)?
+        } else {
+            let node = self.get(x).map(|c, _| self.stated_in(module, c, memo, d + 1))?;
+            if node == self.get(x) { x } else { let name = self.labelled(x); self.binder(node, name)? }
+        };
+        memo.insert(x, y);
+        Ok(y)
+    }
+
     /// [Self::settle] everywhere in a term.
     pub(super) fn settle_all(&mut self, module: &Module, x: E, memo: &mut heather_k1::hash::HashMap<E, E>, d: usize) -> Result<E> {
         self.tick(d)?;

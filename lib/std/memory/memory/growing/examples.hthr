@@ -1,0 +1,22 @@
+// The memory that asks Linux, with a Linux that says no.
+import std::word;
+import std::num;
+import std::memory::memory;
+import std::memory::space;
+import std::memory::memory::growing;
+import std::world::thing;
+
+fn no → Linux::Reply { Linux::Reply { word: -12, bytes: Nil } }
+
+fn blocks(answers: List<Linux::Reply>, sizes: List<u64>) → List<Option<u64>> {
+    let mut h := Growing::new(Thing { answers: answers, asked: Nil });
+    let mut out := Nil;
+    for n in sizes {
+        let b := h.take(n);
+        out := out ++ [b];
+    }
+    out
+}
+
+// Linux says no at once, and so does the memory.
+theorem none_at_all: blocks([no], [4]) = [None] { Refl() }

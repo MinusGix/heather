@@ -33,6 +33,8 @@ namespace Native {
                 }
             }
 
+            fn known_bit(p: Property, G: Graph(p), n: Nat) → Option<Bool> { p.only(Ty::bit, known_of(p, Ty::bit, Table::get(G.classes, root(p, G, n)))) }
+
             // What is known about these classes.
             fn knows(p: Property, G: Graph(p), us: List<Ty>) → List<Nat> → Each(p, us) {
                 match us {

@@ -532,10 +532,71 @@ impl Problem<'_> {
             out.choices.push(Choice { claim: whole.clone(), proof: proof.clone(), sides: sides.into() });
             return Ok(true)
         }
+        if let Some(parts) = self.denied(&stated, proof, el)? {
+            let mut found = false;
+            for (claim, proof) in parts { found |= self.read(&claim, &proof, out, el)?; }
+            return Ok(found)
+        }
         let Some(claim) = self.relation(&whole, el)? else { return Ok(false) };
         mentioned(&claim, &mut out.unknowns);
         out.known.push(Known { claim, proof: proof.clone() });
         Ok(true)
+    }
+
+    /// What `¬(P ∨ Q)`, `¬(P ∧ Q)` and `¬¬P` say without the `¬` outside.
+    fn denied(&self, claim: &E, proof: &E, el: &Elab<'_, '_>) -> Result<Option<Vec<(E, E)>>> {
+        let Some(inner) = self.negated(claim, el)? else { return Ok(None) };
+        let inner = el.beta(&inner, false, self.domains)?;
+        let not = |p: &E| Pi(p.clone(), Empty(L::zero()).expr()).expr();
+        let law = |name| self.module.library("std::core::condition", name).map(|id| self.at_zero(id));
+        if let Some((p, q)) = self.signature.pair(&inner, self.signature.or) {
+            let (Some(left), Some(right)) = (law("Condition::not_left"), law("Condition::not_right")) else { return Ok(None) };
+            return Ok(Some([(p, left), (q, right)].map(|(part, law)| (not(part), law.apps([p.clone(), q.clone(), proof.clone()]))).to_vec()))
+        }
+        if let Some((p, q)) = self.signature.pair(&inner, self.signature.and) {
+            let (Some(or), Some(law)) = (self.signature.or, law("Condition::not_both")) else { return Ok(None) };
+            let Some(d) = self.decision(p, el)? else { return Ok(None) };
+            return Ok(Some(vec![(self.at_zero(or).apps([not(p), not(q)]), law.apps([p.clone(), q.clone(), d, proof.clone()]))]))
+        }
+        if let Some(p) = self.negated(&inner, el)? {
+            let (Some(law), Some(d)) = (law("Condition::not_not"), self.decision(&p, el)?) else { return Ok(None) };
+            return Ok(Some(vec![(p.clone(), law.apps([p, d, proof.clone()]))]))
+        }
+        Ok(None)
+    }
+
+    /// `P`, for `¬P`.
+    fn negated(&self, t: &E, el: &Elab<'_, '_>) -> Result<Option<E>> {
+        let t = el.beta(t, true, self.domains)?;
+        Ok(match &*t {
+            Pi(p, e) if never(e) || matches!(**e, Const(..)) && never(&el.beta(e, true, &[])?) => Some(p.clone()),
+            _ => None,
+        })
+    }
+
+    fn at_zero(&self, id: u32) -> E { Const(id, vec![L::zero(); usize::from(self.module.arity(id))]).expr() }
+
+    /// The instance of `Decide` for a claim about numbers.
+    fn decision(&self, claim: &E, el: &Elab<'_, '_>) -> Result<Option<E>> {
+        let known = |home: &str, name: &str| self.module.library(home, name).map(|id| self.at_zero(id));
+        let whole = el.beta(claim, false, self.domains)?;
+        for (id, name) in [(self.signature.and, "Decide::and_dec"), (self.signature.or, "Decide::or_dec")] {
+            let Some((p, q)) = self.signature.pair(&whole, id) else { continue };
+            let (Some(law), Some(a), Some(b)) = (known("std::core::bool", name), self.decision(p, el)?, self.decision(q, el)?) else { return Ok(None) };
+            return Ok(Some(law.apps([p.clone(), q.clone(), a, b])))
+        }
+        if let Some(p) = self.negated(&whole, el)? {
+            let (Some(law), Some(d)) = (known("std::core::bool", "Decide::not_dec"), self.decision(&p, el)?) else { return Ok(None) };
+            return Ok(Some(law.apps([p, d])))
+        }
+        let t = el.beta(claim, true, self.domains)?;
+        let numbers = |a: &E, b: &E, name| Ok(known("std::core::condition", name).map(|law| law.apps([a.clone(), b.clone()])));
+        if let Some((a, b)) = self.signature.pair(&t, Some(self.signature.le)) { return numbers(a, b, "Nat::le_decide") }
+        if let Some((a, b)) = self.signature.pair(&t, Some(self.signature.lt)) { return numbers(&Succ(a.clone()).expr(), b, "Nat::le_decide") }
+        match &*t {
+            Id(ty, a, b) if matches!(**ty, Nat) || matches!(*el.beta(ty, true, self.domains)?, Nat) => numbers(a, b, "Nat::eq_decide"),
+            _ => Ok(None),
+        }
     }
 
     /// What a number is in a model that has all of its unknowns.

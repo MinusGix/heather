@@ -31,6 +31,7 @@ import native::owning::proofs::outline_right;
 import native::owning::proofs::check_right;
 import native::owning::proofs::check_allows;
 import native::owning::examples::programs;
+import native::owning::written;
 import native::owning::examples::outlined;
 
 namespace Native {
@@ -50,15 +51,15 @@ namespace Native {
 
             fn writes() → List<Places::Way> { [Places::Way::write, Places::Way::write] }
 
-            fn exchange() → Outlined::Written { Outlined::Written::mk(exchange_is, writes(), Nil, Nil, Outlined::steps([Outlined::swap(0, 1, 2)], Outlined::Raw::jump(0, [3]))) }
+            fn exchange() → Outlined::Written { Outlined::Written::mk(exchange_is, writes(), Nil, Nil, steps([Outlined::swap(0, 1, 2)], Raw::jump(0, [3]))) }
 
-            fn and_back() → Outlined::Written { Outlined::Written::mk(back_is, writes(), Nil, Nil, Outlined::steps(Outlined::lend2(2, 0, 1), Outlined::Raw::block([all()], Outlined::Raw::call(exchange_is, [4, 5, 3], [0]), Outlined::steps([Outlined::after2(2, 6, 0, 1), Outlined::swap(0, 1, 7)], Outlined::Raw::jump(0, [8]))))) }
+            fn and_back() → Outlined::Written { Outlined::Written::mk(back_is, writes(), Nil, Nil, steps(Outlined::lend2(2, 0, 1), Raw::block([all()], Raw::call(exchange_is, [4, 5, 3], [0]), steps([Outlined::after2(2, 6, 0, 1), Outlined::swap(0, 1, 7)], Raw::jump(0, [8]))))) }
 
             theorem passes(): Outlined::says([exchange(), and_back()]) == Outlined::Verdict::fine { Refl() }
 
-            fn exchange_code() → Code(exchange_is.ways, Table::of_list(exchange_is.params)) { code_in(Outlined::typed((exchange()).code)(_, _), ()) }
+            fn exchange_code() → Code(exchange_is.ways, Table::of_list(exchange_is.params)) { code_in(typed((exchange()).code)(_, _), ()) }
 
-            fn back_code() → Code(back_is.ways, Table::of_list(back_is.params)) { code_in(Outlined::typed((and_back()).code)(_, _), ()) }
+            fn back_code() → Code(back_is.ways, Table::of_list(back_is.params)) { code_in(typed((and_back()).code)(_, _), ()) }
 
             fn program() → Program() { Program::with (Program::with (Program::empty, exchange_is, exchange_code()), back_is, back_code()) }
 

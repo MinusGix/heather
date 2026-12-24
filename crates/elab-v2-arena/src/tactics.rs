@@ -93,6 +93,8 @@ impl Elab<'_, '_> {
     }
     fn run_tactic(&mut self, name: &str, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         let (instances, types) = self.set_aside(goal)?;
+        // An instance can fill what is open in the goal.
+        if !self.pending.is_empty() && self.a.unsolved(goal)? != 0 { self.resolve()?; }
         let result = self.without_bars(name, goal, d, |el, goal| el.with_first_proofs(goal, |el, goal| el.run_alone(name, args, goal, d)));
         self.pending.splice(0..0, instances);
         self.inferred.splice(0..0, types);
@@ -175,7 +177,7 @@ impl Elab<'_, '_> {
     }
 
     /// The two halves of a goal that is an `∧`, perhaps by a name for it.
-    fn both_parts(&mut self, goal: Local, d: usize) -> Result<Option<(super::solve::Node, [Local; 2])>> {
+    pub(super) fn both_parts(&mut self, goal: Local, d: usize) -> Result<Option<(super::solve::Node, [Local; 2])>> {
         let orders = self.orders();
         let and = self.module.library("std::core::logic", "And");
         let goal = self.a.beta(goal)?;
@@ -249,6 +251,7 @@ impl Elab<'_, '_> {
         // Any theorem can stand here too. It is used as if there were no `by`.
         let X::Path(p) = &self.ast[h].kind else { return self.check(call, goal, d) };
         let [n] = p.as_slice() else { return self.check(call, goal, d) };
+        let goal = self.a.said(self.module, goal, d)?;
         let name = self.ast[n.kind];
         let m = self.module;
         if !is_tactic(name) && !m.producers.contains_key(name) && !m.registrations.tactics.contains_key(name)

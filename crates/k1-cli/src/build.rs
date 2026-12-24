@@ -45,7 +45,7 @@ pub fn run(flags: &[&str]) -> Result<(), String> {
         &flags,
         &["--report", "--json"],
         &[
-            "--export", "--obj", "--header", "--out", "--proof", "--root", "--cache",
+            "--export", "--obj", "--header", "--out", "--proof", "--root", "--cache", "--without",
         ],
     )
     .map_err(|e| help::hint("build", &e))?;
@@ -93,7 +93,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
         if !exports.is_empty() {
             let made = |ending| files::label(&target.join(format!("{}.{ending}", project.name)));
             let (obj, header) = (made("o"), made("h"));
-            let out = Output { obj: args.get("--obj").unwrap_or(&obj), header: Some(args.get("--header").unwrap_or(&header)), proof: args.get("--proof"), report };
+            let out = Output { obj: args.get("--obj").unwrap_or(&obj), header: Some(args.get("--header").unwrap_or(&header)), proof: args.get("--proof"), report, without: args.get("--without") };
             build(&workspace, &roots, &exports, &out)?;
         }
         if has_main {
@@ -124,7 +124,7 @@ To call functions from C, name them in {}:\n\n[build]\nexports = [\"main::sum\"]
     let obj = args.get("--obj").ok_or("missing --obj")?;
     let exports: Vec<_> = args.exports.iter()
         .map(|&name| Export { entry: path.into(), name, prefix: "", refuse: Box::new(move |message: &str| format!("{path}: {message}")) }).collect();
-    let out = Output { obj, header: args.get("--header"), proof: args.get("--proof"), report };
+    let out = Output { obj, header: args.get("--header"), proof: args.get("--proof"), report, without: args.get("--without") };
     build(&workspace, roots, &exports, &out)
 }
 
@@ -151,7 +151,7 @@ fn build_program(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>,
     Ok(())
 }
 
-struct Output<'a> { obj: &'a str, header: Option<&'a str>, proof: Option<&'a str>, report: Reporting<'a> }
+struct Output<'a> { obj: &'a str, header: Option<&'a str>, proof: Option<&'a str>, report: Reporting<'a>, without: Option<&'a str> }
 
 /// How much of what the optimizer says is printed.
 #[derive(Clone, Copy, PartialEq)]
@@ -170,7 +170,7 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
         if let Some(why) = native::bad_name(short) { return Err(refuse(&format!("cannot compile {name}: {why}"))) }
         names.push(short)
     }
-    let made = native::build(workspace, roots, exports, out.proof.is_some(), out.report != Reporting::Nothing)?;
+    let made = native::build(workspace, roots, exports, native::Wishes { keep_proof: out.proof.is_some(), report: out.report != Reporting::Nothing, without: out.without })?;
     let mut staged = vec![Stage::write(out.obj, &made.object)?];
     for (path, text) in [(out.header, &made.header), (out.proof, &made.proof)] {
         if let Some(out) = path { staged.push(Stage::write(out, text.as_bytes())?) }

@@ -188,29 +188,7 @@ struct UfImage::Right<R>(n: ℕ, v: UfImage<R>, given: List<UfEdge<R>>) {
 
 // The logic of the two cases of `right_join`, with a number for each root: `x` before the
 // union and `x2` after it.
-theorem in_either({ left, right: Bool }, { a, b, j, a2, j2: ℕ }, l: left = true ↔ a = j, r: right = true ↔ b = j, joins: a2 = j2 ↔ a = j ∨ (a = a ∧ j = b) ∨ (a = b ∧ j = a)): either(left, right) = true ↔ a2 = j2 {
-    have simple: (a2 = j2 ↔ a = j ∨ b = j) := ⟨λ e => match joins.mp(e) {
-        Inl(at_a) => Inl(at_a),
-        Inr(Inl(⟨_, at_b⟩)) => Inr(at_b.symm),
-        Inr(Inr(⟨_, at_a⟩)) => Inl(at_a.symm),
-    }, λ h => match h {
-        Inl(at_a) => joins.mpr(Inl(at_a)),
-        Inr(at_b) => joins.mpr(Inr(Inl(⟨Refl(), at_b⟩))),
-    }⟩;
-    match uf_cases(left) {
-        Inl(yes) => {
-            rw(yes);
-            ⟨λ _ => simple.mpr(Inl(l.mp(yes))), λ _ => Refl()⟩
-        },
-        Inr(no) => {
-            rw(no);
-            ⟨λ at_b => simple.mpr(Inr(r.mp(at_b))), λ e => match simple.mp(e) {
-                Inl(at_a) => by ground(no, l.mpr(at_a)),
-                Inr(at_b) => r.mpr(at_b),
-            }⟩
-        },
-    }
-}
+theorem in_either({ left, right: Bool }, { a, b, j, a2, j2: ℕ }, l: left = true ↔ a = j, r: right = true ↔ b = j, joins: a2 = j2 ↔ a = j ∨ (a = a ∧ j = b) ∨ (a = b ∧ j = a)): either(left, right) = true ↔ a2 = j2 { by ground(either, l, r, joins) }
 
 theorem in_same(
     { here: Bool },
@@ -220,13 +198,7 @@ theorem in_same(
     new: i2 = a2 ↔ i = a ∨ (i = a ∧ a = b) ∨ (i = b ∧ a = a),
     old: ¬(i2 = a2)
 ): here = true ↔ i2 = j2
-{
-    ⟨λ yes => joins.mpr(Inl(h.mp(yes))), λ e => match joins.mp(e) {
-        Inl(together) => h.mpr(together),
-        Inr(Inl(⟨with_a, _⟩)) => match old(new.mpr(Inl(with_a))) {},
-        Inr(Inr(⟨with_b, _⟩)) => match old(new.mpr(Inr(Inr(⟨with_b, Refl()⟩)))) {},
-    }⟩
-}
+{ by ground(h, joins, new, old) }
 
 namespace UfImage<R> {
     theorem proof_joined({ n: ℕ }, { v: UfImage<R> }, { given: List<UfEdge<R>> }, right: Right(n, v, given), { a, b, i: ℕ }, reason: R, in_a: a < n, together: uf_find(uf_union(v.forest, a, b), i) = uf_find(uf_union(v.forest, a, b), a)):

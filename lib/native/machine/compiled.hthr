@@ -261,6 +261,21 @@ namespace Native {
     // `r`. It needs `below` words of stack below the routine's own slots.
     fn Answers(c: Compiled, below: Nat, f: Routine, vs: Vals(f.params), r: Left(f.ways)) → Sort(1) { (own: Rights) → (base: Linear) → Rights::Sound(own) → Loaded(own, base, c.bytes) → Serves(own, c.layout, below, base, after_bytes(base, c.layout.start(f)), f, vs, r) }
 
+    // The constants of a program are its first bytes, and then there is a gap.
+    struct TablesFirst(c: Compiled) {
+        after: List<Byte>,
+        is_: c.bytes = append(in_front(c.layout.constants), after)
+    }
+
+    // **`c` is code for this program.** What a routine returns, its bytes return, if it can't come back to
+    // itself. All that comes later needs no more than this, so it doesn't matter who put `c` together:
+    // the compiler in one go (`native_compiles`), or someone from routines that each have a proof of
+    // their own (`pieces_compile`).
+    struct Compiles(c: Compiled, parts: List<Part>) {
+        tables: TablesFirst(c),
+        answers: (f: Routine) → IsPart(parts, f) → no_recursion(c, parts, f) = true → (vs: Vals(f.params)) → (r: Left(f.ways)) → Returns(program_of(parts))(f, vs, r) → Answers(c, room(c, levels(parts))(f), f, vs, r)
+    }
+
     theorem encoded_program(to: Routine → Nat, ms: List<Built>): (at_: Nat) → From_encoder(lines_from(to, ms)(at_)) {
         match ms {
             Nil => λ _ => (),

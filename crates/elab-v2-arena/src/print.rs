@@ -121,7 +121,7 @@ impl Elab<'_, '_> {
 
     /// The same, after the steps that are plain to see.
     pub(super) fn format_plain(&mut self, t: E, depth: usize) -> String {
-        let t = self.a.plain(self.module, t, 0).unwrap_or(t);
+        let t = self.a.stated(self.module, t, 0).and_then(|t| self.a.plain(self.module, t, 0)).unwrap_or(t);
         self.format_local(t, depth)
     }
 
@@ -365,8 +365,7 @@ impl<'a> Printer<'a> {
             Refl(_, x) => self.form("Refl", &[(x, false)]),
             SRefl(_, x) => self.form("SRefl", &[(x, false)]),
             Squash(a) => self.form("Squash", &[(a, false)]),
-            // Without a name, only a search finds it, and that finds it in bars too.
-            MkSquash(_, x) => match self.value(x, 0, false) { x if x == "_" => x, x => format!("Squash::mk({x})") },
+            MkSquash(_, x) => self.form("Squash::mk", &[(x, false)]),
             UnsquashEmpty(x) => self.form("UnsquashEmpty", &[(x, false)]),
             ElimSquash(m, b, p) => self.form("ElimSquash", &[(m, true), (b, true), (p, false)]),
             ElimEmpty(m, p) => self.form("ElimEmpty", &[(m, true), (p, false)]),
@@ -549,7 +548,8 @@ impl<'a> Printer<'a> {
             return Some(self.term(body, power, false))
         }
         let h = self.bind(None, test, true);
-        let text = self.term(body, power, false);
+        // What finds it also finds it in bars.
+        let text = self.term(body, power, false).replace(&format!("Squash::mk({h})"), &h);
         let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '\'' | '?');
         let (mut out, mut rest) = (String::new(), text.as_str());
         while let Some(at) = rest.find(&h) {
@@ -704,7 +704,7 @@ impl<'a> Printer<'a> {
                 (ATOM, self.applied(name, &args.iter().map(|&x| (x, false)).collect::<Vec<_>>()))
             }
             Global(id, ls) => {
-                if let Some(found) = self.record(id, &args).or_else(|| self.list(id, &args, known)).or_else(|| self.array(id, &args)) { return found }
+                if let Some(found) = self.record(t, id, &args).or_else(|| self.list(id, &args, known)).or_else(|| self.array(id, &args)) { return found }
                 if let [p] = args[..] && self.is(id, "std::core::logic", "Not") {
                     let member = self.test(p).unwrap_or(p);
                     if !self.full && let (Global(f, _), given) = self.a.head_args(member) && self.m.symbol_of(f) == Some(sets::MEMBER)
@@ -727,6 +727,8 @@ impl<'a> Printer<'a> {
                     let (x, y) = (self.term(x, l, false), self.term(y, r, false));
                     return (own, format!("{x} × {y}"))
                 }
+                if let [_, plain] = args[..] && !self.full && self.m.library(PAIR, named::NAMED) == Some(id)
+                    && let Ok(Some((names, _))) = self.a.part_names(self.m, t) && let Some(text) = self.named_type(&names, plain) { return (ATOM, text) }
                 if let [ty, family] = args[..] && let Lam(_, body) = self.a.get(family) && self.is(id, "std::core::logic", "Exists") {
                     if let (Global(and, _), parts) = self.a.head_args(body) && let [test, body] = parts[..] && self.m.library("std::core::logic", "And") == Some(and)
                         && let Some(text) = self.each("∃", self.hint(family), ty, test, body, false) { return (0, text) }
@@ -1174,6 +1176,62 @@ impl<'a> Printer<'a> {
         operands.into_iter().any(|x| self.type_name(x).is_some_and(|name| !matches!(self.a.head_of(carrier), Global(id, _) if id == name)))
     }
 
+    /// `(out: A, errors: B)`.
+    fn named_type(&mut self, names: &[String], mut ty: E) -> Option<String> {
+        let mut parts = vec![];
+        for _ in 1..names.len() {
+            let (Global(_, _), args) = self.a.head_args(ty) else { return None };
+            let &[first, rest] = &args[..] else { return None };
+            parts.push(first);
+            ty = rest;
+        }
+        parts.push(ty);
+        let parts: Vec<_> = names.iter().zip(parts).map(|(name, ty)| format!("{name}: {}", self.term(ty, 0, false))).collect();
+        Some(format!("({})", parts.join(", ")))
+    }
+
+    /// `x.out`, for a part of a tuple whose type names its parts.
+    fn part(&mut self, t: E) -> Option<String> {
+        let pair = self.m.library(PAIR, "Pair")?;
+        let (mut x, mut path) = (t, vec![]);
+        while let (Global(id, _), args) = self.a.head_args(x) && let &[_, _, p] = &args[..]
+            && let Some((family, field)) = self.m.projection(id) && family == pair
+        {
+            x = p;
+            path.insert(0, if field == 0 { "fst" } else { "snd" });
+            let Some(ty) = self.type_of(x) else { continue };
+            let Some((names, _)) = self.a.part_names(self.m, ty).ok()? else { continue };
+            let i = (0..names.len()).find(|&i| named::steps(i, names.len()).eq(path.iter().copied()))?;
+            if names[i] == "_" { return None }
+            let x = self.term(x, ATOM, false);
+            return Some(format!("{x}.{}", names[i]))
+        }
+        None
+    }
+
+    /// The type of a variable, a call or a choice, as far as it is plain.
+    fn type_of(&mut self, x: E) -> Option<E> {
+        match self.a.head_args(x) {
+            (Var(i), args) if args.is_empty() => {
+                let ty = *self.types.get(&self.scope.len().checked_sub(i as usize + 1)?)?;
+                self.a.shift(ty, i + 1).ok()
+            }
+            (Global(id, _), args) => {
+                let signature = self.signature(id)?;
+                if args.len() != signature.domains.len() { return None }
+                self.a.instantiate(signature.result, &args).ok()
+            }
+            // An `if` or a `match` says what it gives.
+            (Rec(id, _), args) => {
+                let family = self.m.families.get(self.m.recursors.get(&id)?)?;
+                if Arena::major(self.m, id)? + 1 != args.len() || family.members != 1 { return None }
+                let of = &args[args.len() - family.indices - 1..];
+                self.a.apply(args[family.params.len()], of).and_then(|t| self.a.beta(t)).ok()
+            }
+            _ => None,
+        }
+    }
+
     /// The type of a variable or a call, as it was written.
     fn plain_type(&mut self, x: E) -> Option<E> {
         Some(match self.a.head_args(x) {
@@ -1210,7 +1268,12 @@ impl<'a> Printer<'a> {
     /// Whether this is a proof from what is in scope that `xs[i]` doesn't find.
     /// It takes the oldest that says it.
     fn is_later(&mut self, proof: E) -> bool {
-        let (Var(i), given) = self.a.head_args(proof) else { return false };
+        let (head, given) = self.a.head_args(proof);
+        // For `A[i, j]` there is one proof for each number.
+        if let (Global(id, _), [_, _, row, column]) = (head, &given[..]) && self.is(id, "std::core::logic", "And::mk") {
+            return self.is_later(*row) || self.is_later(*column)
+        }
+        let Var(i) = head else { return false };
         // What a function in scope gives.
         if !given.is_empty() { return true }
         let Some(own) = self.scope.len().checked_sub(i as usize + 1) else { return true };
@@ -1330,12 +1393,19 @@ impl<'a> Printer<'a> {
 
     // Records
 
-    fn record(&mut self, id: u32, args: &[E]) -> Option<(u8, String)> {
+    fn record(&mut self, t: E, id: u32, args: &[E]) -> Option<(u8, String)> {
         let m = self.m;
         if let Some((family, field)) = self.m.projection(id) {
             let f = &m.families[&family];
             let at = f.params.len() + f.indices;
             let base = *args.get(at)?;
+            if !self.full && args.len() >= 3 && self.m.library(PAIR, "Pair") == Some(family) {
+                let head = (0..args.len() - 3).try_fold(t, |t, _| match self.a.get(t) { App(f, _) => Some(f), _ => None })?;
+                if let Some(text) = self.part(head) {
+                    let rest: Vec<_> = args[3..].iter().map(|&x| (x, true)).collect();
+                    return Some((ATOM, self.applied(text, &rest)))
+                }
+            }
             // An instance without a name is found again from the arguments.
             let unnamed = if let Global(instance, _) = self.a.head_of(base) { self.name(instance).is_some_and(|n| n.starts_with('$')) } else { false };
             let base = if unnamed { self.term(*args.first().filter(|_| f.class)?, ATOM, false) } else { self.receiver(base, &f.projections[field]) };
@@ -1348,6 +1418,8 @@ impl<'a> Printer<'a> {
         let f = &m.families[&family];
         let (params, fields) = args.split_at_checked(f.params.len())?;
         if !f.eta || fields.len() != f.projections.len() { return None }
+        // Another first part leaves nothing of a pair to go on from.
+        if self.m.library(PAIR, "Pair") == Some(family) { return None }
         let (base, changes) = self.changes(family, params, fields)?;
         let base = self.term(base, UPDATE, false);
         let changes: Vec<_> = changes.into_iter().map(|(name, x)| format!("{name} = {}", self.term(x, 0, true))).collect();

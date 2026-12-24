@@ -542,6 +542,7 @@ impl Elab<'_, '_> {
                 _ => {}
             }
         }
+        if let Wanted::Pattern(p) = wanted { self.order_parts(p, ty)?; }
         let ty = self.a.whnf(self.module, ty, d)?;
         if let Wanted::Pattern(p) | Wanted::Rest(p, _) = wanted { self.fits_type(p, ty).map_err(|e| e.at(ast[p].span))?; }
         let Some((ctor, labels, fields)) = self.built(x, ty)? else { return Ok(Fit::Open(x, ty)) };
@@ -572,6 +573,7 @@ impl Elab<'_, '_> {
     /// What `⟨a, b, …⟩` asks of each field. The last one takes what is left over.
     fn each_field(&self, p: s::PatId, from: usize, fields: usize) -> Result<Vec<Wanted>> {
         let Pattern::Tuple(ps) = &self.ast[p].kind else { return Err("pattern".into()) };
+        let ps = self.ordered.get(&p).map_or(&ps[..], |parts| parts);
         let given = ps.len() - from;
         ensure(given >= fields && fields > 0 || given == fields, "pattern arity")?;
         let one = |i: usize| Wanted::Pattern(ps[from + i]);

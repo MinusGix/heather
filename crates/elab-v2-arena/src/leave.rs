@@ -261,7 +261,7 @@ impl<'a> Elab<'a, '_> {
             }
             Way::Continue => self.gathered(E::NAT, goal, &target.end, d)?,
             Way::Break => {
-                let state = self.pack(&target.end.slots)?.0;
+                let state = self.pack_named(&target.end.slots)?.0;
                 let result = self.at(target.result.unwrap())?;
                 let x = self.a.put(App(result, state))?;
                 self.a.beta(x)?
@@ -667,11 +667,11 @@ impl<'a> Elab<'a, '_> {
         let (start, before) = (self.lets.len(), self.left_slots());
         self.ctx.push((None, state));
         let mut slots = end.slots.clone();
-        let (mut now, mut value) = (self.a.put(Var(0))?, None);
+        let (mut now, mut value) = ((self.a.put(Var(0))?, self.a.shift(state, 1)?), None);
         if answers {
-            let v = self.a.put(Fst(now))?;
-            value = Some((v, self.at(rest.expected.unwrap())?));
-            now = self.a.put(Snd(now))?;
+            let [v, joined] = self.first_and_rest(now.0, now.1)?;
+            value = Some((v.0, self.at(rest.expected.unwrap())?));
+            now = joined;
         }
         self.unpack(now, inner, &mut slots)?;
         let inside = self.a.shift(goal, 1)?;
@@ -705,7 +705,7 @@ impl<'a> Elab<'a, '_> {
         }
         let mut inner = self.assigned(vec![body], &slots)?;
         inner.retain(|&id| self.shown(id) && self.lets[id].0 != hidden);
-        let state = self.pack(&inner)?.1;
+        let state = self.pack_named(&inner)?.1;
         let [ty, stay, leave] = self.leaving(state, goal, d)?;
         let x = self.library_loop(id, head.unwrap(), body, &inner, Some([ty, stay, leave]), d + 1).map_err(|e| e.at(span))?;
         let y = self.if_stayed(x, [ty, state, goal], &inner, false, &rest, &Ending { slots, ..end.clone() }, d)?;
