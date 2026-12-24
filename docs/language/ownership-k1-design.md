@@ -606,7 +606,9 @@ let y := &*slot;           // refused: `holds_mut(slot)`
 **y                        // the same reference as before, but another number
 ```
 
-The cells under `y` are all as they were, so the theorem was true, but this isn't what one expects of a value. An `&` to something that holds an `&mut` is refused now. That also hits harmless programs, like asking an iterator how much is left with `it: &Iter`. A finer rule is possible: such an `&` would also be a name for what lies behind. And `as_with_copies` is about values that hold no references at all, not even an `&`.
+The cells under `y` are all as they were, so the theorem was true, but this isn't what one expects of a value. An `&` to something that holds an `&mut` is refused now. That also hits harmless programs, like asking an iterator how much is left with `it: &Iter`. A finer rule is possible: such an `&` would also be a name for what lies behind.
+
+**Not proved yet:** the same for an `&` to something that holds an `&`, such as a list of `&u64`. The first theorem speaks of the cells under the place. A write to what lies behind ends the stored `&` too, so I expect that nothing new is needed, but that is an argument and not a theorem. `as_with_copies` is about values that hold no references at all.
 
 **What is lent twice, and what the caller knows then.** After `f(&xs, &xs)` the function's own table says that its two parameters are apart, because it can't know better. The caller doesn't believe that part. So between two results of such a call nothing is known, and one may have to take them again.
 
@@ -737,7 +739,7 @@ The limit is the sum of all that. It took 1,360 lines, more than I expected, bec
 - *An `&` into a list ends when an iterator over it moves on,* if it was taken from what `it.next()` gave out (`reads_over_next`). One takes it again.
 - *Types.* A run on values that makes no sense, like reading a number where a reference is, has no meaning, so the theorem says nothing about it. One such condition was missing in the check and is there now: what a lent thing points to has to be lent too (`along_right`, and `list_not_lent` is refused). In
   Rust this is a lifetime bound. One won't have to write anything: what a lent thing points to goes along by itself. `it.next()` lends the list too.
-- *That nothing is refused needlessly* isn't proved. The rules and the table are compared on 25 examples, and earlier on about 1,000 random programs, without a difference.
+- *That nothing is refused needlessly* isn't proved. The rules and the table are compared on 29 examples, and earlier on about 1,000 random programs, without a difference.
 - *`swap` of trees that hold references* is refused. The rule "what is stored in it points elsewhere and goes along unchanged" is missing.
 - *The run on the machine exists,* but I didn't prove that it is the only one. The machine does one thing at each step, except for which free block it takes.
 - Memory is blocks of words, not bytes.
@@ -896,7 +898,7 @@ The comparison isn't fair yet: §7 says what is missing here. I had expected ran
 
 | | Lines added |
 | --- | ---: |
-| Types with several shapes, `Option<&mut A>` as one word, and `match` | 170, of which 70 are examples |
+| Types with several shapes, `Option<&mut A>` as one word, and `match` | 190, of which 80 are examples |
 | `&T`, and that it means the value | 1,790 |
 
 **So `&T` is over the line, and I looked.** The 1,790 are about
