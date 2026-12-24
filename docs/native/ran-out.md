@@ -146,6 +146,38 @@ But that also forbids something that we want. If nobody uses the second box, its
 I would begin with the first, and take the second when the need is counted (step 6).
 *Can your theorem get this weaker form later without a change to every rule, for instance as a choice for the calls of the heap alone?*
 
+**Answer of the optimizer (2026-12-24): yes, later, and no rule changes. But "it needs no more than before" isn't true of our heap, so the weaker form has to say something else.**
+
+*Why no rule changes.* A rule says that two values are equal, and nothing about what a routine does. So does all that the graph knows. Only three theorems speak about runs: those of the walk, of a program, and of the file.
+
+*It is a pass of its own, though, and not a choice for the calls of the heap.* The walk rests on this: each value of the new code is one that the old code had. Without the second box, the heap that comes back is another one, and every later box is somewhere else. So this would be wrong for most of the code after
+such a call, and not only at the call. A pass that only leaves out boxes has the weaker theorem, the walk keeps its own, and the two are put together at the end. The pass can run before the walk, and again after a routine was placed inside another one. So we don't have to choose one of your two places.
+
+*Why the second half is wrong.* I ran this with the kernel on your heap (commit 140ab7974), with two free pages of 512 words:
+
+```heather
+let x := h.take(256);          // nobody uses x
+let a := h.take(256);
+let b := h.take(256);
+let c := h.take(256);
+h.give(x, 256);
+h.give(a, 256);
+h.take(512)                    // gets a page. Without x, it runs out
+```
+
+With `x`, the first page has `x` and `a`, and is free again at the end. Without `x`, it has `a` and `b`, and `c` is alone on the second page, so no page is free. At each point the program without `x` holds the same or less, and it runs out where the other one doesn't. The same can happen with any pass that leaves out or moves a request.
+
+So the weaker form can only be this: **each of the two returns the same, or it ran out, and the new one never holds more than the old one.** That it doesn't run out follows from what is held, by the theorem about the heap (`served`). A step from "the old one didn't run out" to "the new one doesn't" isn't there.
+Your first place doesn't have this question at all: the source says nothing about memory, so there is no old run to compare with. I would begin with it too.
+
+*What we need to know now, so that this stays possible:*
+
+1. **Which way is "ran out".** Today a way is a number, and the theorem of the pass has to speak about this one. A hint in `Convention` that a way is rare isn't enough for that, since nothing rests on a hint.
+2. **A box isn't a number yet when the pass runs.** With `a` as a `u64`, the program could compute `a ^ b`, and then its result does change with the box that is left out. The pass has to see places, as in [place-operations.md](place-operations.md), where nothing speaks of addresses.
+3. **Theorems about routines say "for every heap"**, as `both_right` does. A caller without a box calls the others with another heap.
+
+*What the walk does today:* it keeps every call, in the order of the source, and returns the same on the same way for every heap that goes in. So it runs out exactly when the old code does, and the line that [question 114](memory-design.md#16-questions-for-minus) wants from each pass costs nothing here.
+
 ## What comes later
 
 | | What it adds | Step |

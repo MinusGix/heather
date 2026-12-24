@@ -33,6 +33,7 @@ import native::machine::target;
 import native::machine::parts;
 import native::machine::program;
 import native::machine::compiled;
+import native::compile;
 import native::machine::no_plan;
 import native::machine::guarded;
 import native::machine::separate;
@@ -154,7 +155,7 @@ namespace Native {
         written: Elf::object(file_code(all, es), functions(all, es)) = Some(file)
     }
 
-    theorem file_made(all: Contents, es: List<Export>, file: List<u8>, all_made: AllMade(file_layout(all), all.placed), ok: file_ok(all, es, file) = true): FileMade(all, es, file) {
+    theorem file_made(rules: Optimize::Rules(), all: Contents, es: List<Export>, file: List<u8>, all_made: AllMade(rules, file_layout(all), all.placed), ok: file_ok(all, es, file) = true): FileMade(all, es, file) {
         let a := both_true(_, _, ok);
         let b := both_true(_, _, a.snd);
         have written: ((made: Option<List<u8>>) → (match made {
@@ -164,12 +165,12 @@ namespace Native {
             None => λ no => impossible_ft(no),
             Some(made) => λ h => map_eq(λ(xs: List<u8>) => Some(xs), _, _, same_line_right(made)(file, h))
         };
-        FileMade::mk(FileFits::mk(all_made, a.fst), b.fst, written(_, b.snd))
+        FileMade::mk(FileFits::mk(rules, all_made, a.fst), b.fst, written(_, b.snd))
     }
 
     // ## In memory
     theorem plain_there(own: Rights, base: Linear, all: Contents, ok: FileFits(all), there: Elf::Loaded(own, base, code_of(all))): FileThere(own, base, all) {
-        FileThere::mk(file_there(own, base, all, ok, there), λ f c found => {
+        FileThere::mk(file_answers(own, base, all, ok, there), λ f c found => {
             let x := found_is(all, f, c, found);
             let at_ := placed_at(own, base, all, ok, there, _, x.x, x.is_);
             low_at(_, _, map_eq(λ(p: Part) => after_bytes(base, (file_layout(all)).start(p.f)), _, _, flip(x.part)), low_first(own, _, _, at_.there))
@@ -418,7 +419,7 @@ namespace Native {
     theorem guarded_at(all: Contents, facts: Facts, f, q: Routine, name: Nat, same_: sub(args_count(q), 6) = sub(args_count(f), 6), ok: GuardOk(all, guard_of(name, q)), own: Rights, at_: Linear, e: Stub, there: StubAt(own, at_, e), below: Nat, more: guard_room(all, facts, guard_of(name, q)) <= below): Guarded(own, facts.layout(all.tables), below, at_, f, q, file_layout(all), name, room_in(file_layout(all), routines(all), len(routines(all)))(guard_of(name, q)), e) { Guarded::mk(enough_places(args_count(f), f.ways), usual_guards(_, guard_of(name, q), args_count(f), f.ways, same_, as_guard(all, guard_of(name, q), ok.guard), ok.changes), Refl(), enough_room(_, _, _, _, more), there) }
 
     // What the guard's code says.
-    theorem guard_serves(own: Rights, base: Linear, all: Contents, h: FileThere(own, base, all), q: Routine, name: Nat, ok: GuardOk(all, guard_of(name, q)), vs: Vals(q.params), b: Bool, says: Returns(program_of(routines(all)))(guard_of(name, q), vs, answered(b))): Serves(own, file_layout(all), room_in(file_layout(all), routines(all), len(routines(all)))(guard_of(name, q)), base, after_bytes(base, (file_layout(all)).start(guard_of(name, q))), guard_of(name, q), vs, answered(b)) { answers_there(own, base, file_layout(all), _, routines(all), h.program, guard_of(name, q), ok.ends, vs, answered(b), says) }
+    theorem guard_serves(own: Rights, base: Linear, all: Contents, h: FileThere(own, base, all), q: Routine, name: Nat, ok: GuardOk(all, guard_of(name, q)), vs: Vals(q.params), b: Bool, says: Returns(program_of(routines(all)))(guard_of(name, q), vs, answered(b))): Serves(own, file_layout(all), room_in(file_layout(all), routines(all), len(routines(all)))(guard_of(name, q)), base, after_bytes(base, (file_layout(all)).start(guard_of(name, q))), guard_of(name, q), vs, answered(b)) { answers_there(own, base, file_layout(all), routines(all), h.answers, guard_of(name, q), ok.ends, vs, answered(b), says) }
 
     // ## The guard for the buffers
     // It has the code that tests just the pairs that could be mixed up. Without such a pair

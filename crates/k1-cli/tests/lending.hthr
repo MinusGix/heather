@@ -164,6 +164,25 @@ theorem same<W>(inst to: Write<W>, w: W): twice(w, 5) == by_name(w, 5) { Refl() 
 
 fn one_over<R: Read, W: Write>(r: &mut R, w: &mut W) { match r.read(1) { None => {}, Some(n) => { w.write(n); } } }
 
+// A class that needs another one about the same two types. The bound says so once.
+class Shop<S, T> { sell: &mut S → Option<T> }
+class Honest<S: Shop<T>, T: Write> { worth: S → Nat, sold: ∀ s: S, worth((S.sell(s)).snd) = worth(s) }
+
+fn sell_twice<T, S: Shop<T>>(s: &mut S) → Option<T> { let _ := s.sell(); s.sell() }
+theorem honest_twice<T: Write, S: Honest<T>>(s: S): { let was := S.worth(s); let _ := sell_twice(&mut s); S.worth(s) = was } {
+    rw(sell_twice, S.sold(_));
+    S.sold(_)
+}
+
+// Only the shop tells what is sold here, so it is asked before the instances of `Write`.
+class Sells<S, T> { sell: &mut S → T }
+inst fn shouting → Write<Bool> { Write::mk(λ w _ => ! w) }
+inst fn sells_numbers → Sells<Nat, Nat> { Sells::mk(λ s => (5, s + 1)) }
+inst fn sells_answers → Sells<Bool, Bool> { Sells::mk(λ s => (true, s)) }
+fn sell_and_write<T: Write, S: Sells<T>>(s: &mut S) { let mut t := s.sell(); t.write(1); }
+theorem sells_a_number(n: Nat): { let was := n; sell_and_write(&mut n); n = was + 1 } { Refl() }
+theorem sells_an_answer(b: Bool): { let was := b; sell_and_write(&mut b); b = was } { Refl() }
+
 // # Theorems
 // Their parameters can change, and the claim is about the values at the end.
 theorem lends_parameter(app: App): let was = app.log; bump(&mut app.log); app.log == was + 1 { Refl() }
@@ -178,3 +197,22 @@ theorem lends_in_proof(n: Nat, below: (m: Nat) → m == n + 1): bump(n) == n + 1
     bump(&mut m);
     below(m)
 }
+
+// # The operation of a class, on a type that has an instance
+class Tally<T> { add: &mut T → Nat → Unit, take: &mut T → Nat }
+
+struct Till { coins: Nat }
+
+instance Tally<Till> { add := λ till n => Till { coins: till.coins + n }, take := λ till => (till.coins, Till { coins: 0 }) }
+
+fn sell(till: &mut Till) → Nat {
+    till.add(2);
+    till.add(3);
+    till.take()
+}
+theorem sell_does: sell(Till { coins: 1 }) = (6, Till { coins: 0 }) { Refl() }
+
+struct Stand { till: Till }
+
+fn Stand::sell(self: &mut Stand) { self.till.add(5); }
+theorem stand_does: { let mut stand := Stand { till: Till { coins: 1 } }; stand.sell(); stand.till.coins = 6 } { Refl() }

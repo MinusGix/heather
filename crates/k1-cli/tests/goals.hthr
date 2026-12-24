@@ -270,6 +270,197 @@ section<K: Order> {
     theorem anything({ a, b, c: K }, h: a < b, g: b <= a): c <= a { by linarith }
 }
 
+// The type can compute to an equation, as here for the case that is known.
+fn Says(o: Option<Nat>, n: Nat) → Sort {
+    match o {
+        None => Unit,
+        Some(m) => m = n,
+    }
+}
+
+theorem by_a_case(m, n: Nat, h: Says(Some(m), n), p: n <= 3): m <= 3 {
+    rw(h);
+    p
+}
+
+// A theorem about a class gives a goal about an operation of the class. The
+// next rule can be about the function that the instance has for it.
+struct Count {
+    n: Nat
+}
+
+fn Count::plus(a, b: Count) → Count { Count { n: a.n + b.n } }
+
+class Plus<A> {
+    plus: A → A → A
+}
+
+instance Plus<Count> { plus := Count::plus }
+
+fn double<A: Plus>(a: A) → A { A.plus(a, a) }
+
+theorem double_is<A: Plus>(a: A): double(a) = A.plus(a, a) { Refl() }
+
+theorem Count::plus_is(a, b: Count): Count::plus(a, b) = Count { n: a.n + b.n } { Refl() }
+
+theorem through_an_instance(a: Count, P: Count → Sort, h: P(Count { n: a.n + a.n })): P(double(a)) {
+    rw(double_is(a), Count::plus_is(a, a));
+    h
+}
+
+// The goal shows `f(n)` once the `match` on `Some(n)` has taken its step.
+theorem in_a_known_case(f: Nat → Option<Nat>, o: Option<Nat>): (match o {
+    None => 0,
+    Some(n) => match f(n) {
+        None => 0,
+        Some(_) => 0,
+    },
+}) = 0 {
+    match o {
+        None => Refl(),
+        Some(n) => match f(n) {
+            None => Refl(),
+            Some(_) => Refl(),
+        },
+    }
+}
+
+// # The name of a function
+// `rw(f)` puts what `f` does in the place of its calls, and `h` decides the branch.
+fn larger(a, b: Nat) → Nat { if a <= b { b } else { a } }
+
+theorem larger_is(a, b: Nat, h: a <= b): larger(a, b) + 1 = b + 1 {
+    rw(larger, Condition::taken(h));
+    Refl()
+}
+
+fn twice(n: Nat) → Nat {
+    match n {
+        Zero => 0,
+        Succ(n) => Succ(Succ(twice(n))),
+    }
+}
+
+// Its calls of itself stay calls. So the next `rw` can be about one of them.
+theorem twice_steps(n: Nat, P: Nat → Sort, h: P(Succ(Succ(twice(n))))): P(twice(Succ(n))) {
+    rw(twice);
+    h
+}
+
+theorem twice_is(n: Nat): twice(n) = n + n {
+    match n {
+        Zero => Refl(),
+        Succ(n) with (ih) => {
+            rw(twice, ih);
+            by omega
+        },
+    }
+}
+
+theorem twice_of_three(P: Nat → Sort, h: P(Succ(Succ(twice(2))))): P(twice(3)) {
+    rw(twice);
+    h
+}
+
+fn counted(xs: List<Nat>, more: Nat) → Nat {
+    match xs {
+        Nil => more,
+        Cons(_, xs) => counted(xs, more + 1),
+    }
+}
+
+theorem count_steps(x: Nat, xs: List<Nat>, P: Nat → Sort, h: P(counted(xs, 1))): P(counted(Cons(x, xs), 0)) {
+    rw(counted);
+    h
+}
+
+// The value can be a function of the next argument, which steps too.
+fn minus(n: Nat) → Nat → Nat {
+    match n {
+        Zero => λ _ => 0,
+        Succ(n) => λ k => match k {
+            Zero => Succ(n),
+            Succ(k) => minus(n, k),
+        },
+    }
+}
+
+theorem minus_steps(n, k: Nat, ih: ∀ k: Nat, minus(n, k) = n - k): minus(Succ(n), Succ(k)) = n - k {
+    rw(minus, ih(k));
+    Refl()
+}
+
+// The rule is about what is shown, after the steps that are plain to see.
+theorem inside_a_match(n: Nat, few: n < 3): {
+    let a: Pair<Option<Nat>, Nat> := (Some(n), 3);
+    let b := match a.fst {
+        Some(n) => if n < a.snd { n } else { 3 },
+        None => 0,
+    };
+    b = n
+} {
+    rw(Condition::taken(few));
+    Refl()
+}
+
+// One with `decreases` changes by its own equation.
+fn down(n: Nat) → Nat decreases n { if h: n = 0 { 0 } else { Succ(down(n - 1)) } }
+
+theorem down_steps(n: Nat, h: ¬(n = 0)): down(n) = Succ(down(n - 1)) {
+    rw(down, Condition::skipped(h));
+    Refl()
+}
+
+// In a hypothesis, and where a class has the function.
+theorem in_a_hypothesis(n: Nat, P: Nat → Sort, h: P(twice(Succ(n)))): P(Succ(Succ(twice(n)))) {
+    rw(twice) in h;
+    h
+}
+
+theorem named_through_an_instance(a: Count, P: Count → Sort, h: P(Count { n: a.n + a.n })): P(double(a)) {
+    rw(double, Count::plus);
+    h
+}
+
+// An arm of a family with an index says what the index is, also in the types of
+// the names that come later.
+inductive Order {
+    one,
+    two
+}
+
+fn amount(o: Order) → Nat {
+    match o {
+        one => 1,
+        two => 2
+    }
+}
+
+inductive Parcel(n: Nat) {
+    parcel
+}
+
+inductive Sent(at: Nat): Order → Sort {
+    known(o: Order, same: amount(o) = amount(o)): Sent(at, o),
+    pair: Sent(at, Order::two),
+}
+
+theorem index_in_a_later_type(
+    P: ∀ n: Nat, Parcel(n) → Nat → Sort,
+    every: ∀ n: Nat, ∀ p: Parcel(n), ∀ at: Nat, P(n, p, at),
+    sent: ∀ at: Nat, ∀ o: Order, Sent(at, o),
+    at: Nat,
+    o: Order,
+    p: Parcel(amount(o)),
+    ok: amount(o) = amount(o),
+): P(amount(o), p, at)
+{
+    match sent(at, o) generalizing (p, ok) {
+        known(o, same) => every(amount(o), p, at),
+        pair => every(_, p, at),
+    }
+}
+
 // `rw` in a goal that binds a proof about the old value. That proof is about the
 // new one then, so nothing is in the way.
 struct Few { items: List<Nat>, few: ∥len(items) <= 3∥ }
@@ -287,3 +478,63 @@ theorem rw_everywhere<A>(x: A, xs, ys: List<A>, h: append(xs, xs) = ys): append(
     rw(h);
     ⟨(Refl(): append(ys, [x]) = append(ys, [x])), Refl()⟩
 }
+
+// `let (a, b) := v` in a proof names the parts of `v`, as `let a := v` names a value.
+theorem parts_of_a_pair(P: Nat → Sort, h: P(1)): P(1) {
+    let (a, _) := (1, 2);
+    have x: P(a) := h;
+    x
+}
+
+theorem parts_of_a_call(f: Nat → Pair<Nat, Pair<Nat, Nat>>, P: Nat → Sort, h: ∀ n: Nat, P(f(n).snd.snd)): P(f(3).snd.snd) {
+    let (_, (_, c)) := f(3);
+    let (_, _, last) := f(3);
+    have x: P(c) := h(3);
+    have y: P(last) := x;
+    y
+}
+
+theorem parts_of_a_variable(p: Pair<Nat, Nat>, P: Nat → Sort, h: ∀ p: Pair<Nat, Nat>, P(p.fst)): P(p.fst) {
+    let (a, _) := p;
+    have x: P(a) := h(p);
+    x
+}
+
+fn swapped(p: Pair<Nat, Nat>) → Pair<Nat, Nat> {
+    let (a, b) := p;
+    (b, a)
+}
+
+theorem parts_in_a_function(f: Nat → Pair<Nat, Nat>, h: f(3).fst = 0): swapped(f(3)) = (f(3).snd, 0) {
+    let (a, _) := f(3);
+    have zero: a = 0 := h;
+    rw(swapped, zero);
+    Refl()
+}
+
+// The operations and laws of a class, for a type that has an instance.
+class Sized<A> {
+    size: A → Nat,
+    some: ∀ a: A, 0 < size(a),
+}
+
+struct Box { width: Nat }
+
+instance Sized<Box> {
+    size := λ box => box.width + 1,
+    some := λ _ => by omega
+}
+
+theorem Sized::twice<A: Sized>(a: A): 0 < A.size(a) + A.size(a) {
+    have some := A.some(a);
+    by omega
+}
+
+theorem size_of_a_box(box: Box): Box.size(box) = box.size ∧ 0 < box.size { ⟨Refl(), Box.some(box)⟩ }
+
+theorem theorem_about_the_class(box: Box): 0 < box.size + box.size { Box.twice(box) }
+
+// What the type has itself comes first after the dot of a value.
+fn Box::some(box: Box) → Nat { box.width }
+
+theorem its_own_first(box: Box): box.some = box.width ∧ 0 < box.size { ⟨Refl(), Box.some(box)⟩ }

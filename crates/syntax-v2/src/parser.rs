@@ -2215,7 +2215,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
                 let capture = if prefix.is_none() && self.kind() == Pipe { Some(self.capture()?) } else { prefix };
                 let yes = self.block()?;
-                let no = if statement && self.kind() != Else && pat.is_none() {
+                let no = if statement && self.kind() != Else {
                     self.push(self.ast[yes].span.start, Expr::Block(vec![], None))
                 } else {
                     self.need(Else, "else")?;
@@ -2484,6 +2484,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
 
     fn destructure(&mut self, start: u32) -> Parsed<ExprId> {
         let at = self.start();
+        // `⟨x, h⟩` is for proofs, and what those say of `x` is all there is.
+        let data = self.kind() == LParen;
         let pat = self.binding_pattern()?;
         let binding = self.bind_arrow();
         if binding && self.bump().kind == Lt { self.bump(); }
@@ -2493,7 +2495,9 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         let body = self.nested(|p| p.statements(p.start()))?;
         let arm = self.node(at, Arm { pat, ih: None, body });
         if binding { return Ok(self.binding_match(start, value, vec![], None, vec![arm], None)); }
-        Ok(self.push(start, Expr::Match(value, vec![], None, vec![arm])))
+        let id = self.push(start, Expr::Match(value, vec![], None, vec![arm]));
+        if data { self.ast.parts.push(id); }
+        Ok(id)
     }
 
     /// `have ⟨x, h⟩ := v; …` gives `v` a name that source text can't use, and
@@ -2739,8 +2743,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     let name = if k == Let && matches!(self.kind(), Hole | Fn | By | Inductive | Where | Theorem) { self.symbol() } else { self.name()? };
                     let ty = if self.eat(Colon) {
                         Some(self.nested(|p| p.pratt(Context::Binding))?)
-                    } else if k == Ident { return self.error("typed `have` requires `: T`"); }
-                    else { None };
+                    } else { None };
                     if k == Let && self.bind_arrow() {
                         tail = Some(self.sequence(start, name, ty)?);
                         break;

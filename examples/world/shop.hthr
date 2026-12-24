@@ -1,0 +1,51 @@
+// A shop on a terminal: each line is an order, and is confirmed. An order is in the log
+// before it is confirmed, so none is lost if the machine stops.
+import std::world;
+import std::core::loop;
+import std::core::source;
+import std::tactic::ground;
+
+fn confirm<L: Write, W: Write>(shop: &mut Logged<L, W>, order: Text) {
+    shop.note(order);
+    shop.write(b"Thank you for " ++ order);
+}
+
+fn serve<R: Read, L: Write, W: Write>(orders: &mut R, shop: &mut Logged<L, W>) {
+    let mut each := Lines::new(orders);
+    for order in &mut each {
+        confirm(&mut shop, order);
+    }
+    orders := each.inner;
+}
+
+theorem two_orders: {
+    let mut orders := [b"tea\nca", b"ke\n"];
+    let mut shop := Logged::new(b"", b"");
+    serve(&mut orders, &mut shop);
+    shop.log = b"tea\ncake\n" ∧ shop.out = b"Thank you for tea\nThank you for cake\n"
+} { ⟨Refl(), Refl()⟩ }
+
+// # Nothing is confirmed that isn't in the log
+fn has(did: Did, order: List<Did>) → Sort {
+    match order {
+        Nil => Empty,
+        Cons(one, before) => one = did ∨ has(did, before),
+    }
+}
+
+// `order` has every moment in it: what was done before that is the rest of the list.
+fn Honest(order: List<Did>) → Sort {
+    match order {
+        Nil => Unit,
+        Cons(did, before) => match did {
+            Did::sent(text) => (∃ item: Text, text = b"Thank you for " ++ item ∧ has(Did::logged(item), before)) ∧ Honest(before),
+            Did::logged(_) => Honest(before),
+        },
+    }
+}
+
+theorem confirm_careful<L: Write, W: Write>(shop: Logged<L, W>, order: Text, h: Honest(shop.order)): Honest((confirm(shop, order)).order) { ⟨⟨order, Refl(), Inl(Refl())⟩, h⟩ }
+
+theorem serve_careful<R: Read, L: Write, W: Write>(orders: R, log: L, out: W): Honest((serve(orders, Logged::new(log, out))).snd.order) {
+    Loop::each_rule(serve::loop, Refl(), λ _ shop => Honest(shop.order), λ order _ shop h => confirm_careful(shop, order, h), coming(Lines::new(orders)), Logged::new(log, out), ())
+}

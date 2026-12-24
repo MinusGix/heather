@@ -45,6 +45,8 @@ fn powers(op: &str) -> (u8, u8, u8) {
         "^" => return (12, PREFIX + 1, 12),
         "⊕" => 7,
         "≫" | "∘" => return (12, PREFIX, PREFIX),
+        // `a ++ b ++ c` is `a ++ (b ++ c)`.
+        "++" => return (10, 11, 10),
         _ => return (COMPARE, COMPARE + 1, COMPARE + 1),
     };
     (own, own, own + 1)
@@ -94,6 +96,12 @@ impl Elab<'_, '_> {
         self.format_named(t, names, LENGTH)
     }
 
+    /// The same, after the steps that are plain to see.
+    pub(super) fn format_plain(&mut self, t: E, depth: usize) -> String {
+        let t = self.a.plain(self.module, t, 0).unwrap_or(t);
+        self.format_local(t, depth)
+    }
+
     /// A term whose type is plain, so that a numeral can stand for itself.
     pub(super) fn format_number(&mut self, t: E) -> String {
         let names = self.context_names(self.ctx.len());
@@ -135,7 +143,7 @@ impl Elab<'_, '_> {
         let ctx = &self.ctx[..];
         ctx[..depth].iter().enumerate().map(|(i, &(name, _))| match name.map(|n| (n, self.ast[n])) {
             // An unnamed bound is reached through the type it is on.
-            Some((_, "$bound")) if let App(_, x) = self.a.get(ctx[i].1) && let Var(of) = self.a.get(x)
+            Some((_, "$bound")) if let (_, args) = self.a.head_args(ctx[i].1) && let Some(&x) = args.first() && let Var(of) = self.a.get(x)
                 && let Some((Some(n), _)) = ctx[..i].iter().rev().nth(of as usize) => format!("{BOUND}{}", self.ast[*n]),
             None => match self.starts.iter().rev().find(|s| s.0 == i) {
                 Some(&(_, n)) => self.ast[n].to_owned(),
@@ -608,6 +616,11 @@ impl<'a> Printer<'a> {
                 let (x, y) = (self.term(x, l, known), self.term(y, r, true));
                 (own, format!("{x} ^ {y}"))
             }
+            notation::JOINED => {
+                let (own, l, r) = powers("++");
+                let (x, y) = (self.term(x, l, known), self.term(y, r, known));
+                (own, format!("{x} ++ {y}"))
+            }
             notation::WITHIN => {
                 let (x, y) = (self.term(x, 0, false), self.term(y, COMPARE + 1, true));
                 (COMPARE, format!("|{x}| <= {y}"))
@@ -1057,8 +1070,8 @@ impl<'a> Printer<'a> {
             let at = f.params.len() + f.indices;
             let base = *args.get(at)?;
             // An instance without a name is found again from the arguments.
-            if let Global(instance, _) = self.a.head_of(base) && self.name(instance).is_some_and(|n| n.starts_with('$')) { return None }
-            let base = self.receiver(base, &f.projections[field]);
+            let unnamed = if let Global(instance, _) = self.a.head_of(base) { self.name(instance).is_some_and(|n| n.starts_with('$')) } else { false };
+            let base = if unnamed { self.term(*args.first().filter(|_| f.class)?, ATOM, false) } else { self.receiver(base, &f.projections[field]) };
             let text = format!("{base}.{}", f.projections[field]);
             let hidden = f.hidden.iter().find(|h| h.0 == field).map_or(&[][..], |h| &h.1);
             let rest: Vec<_> = args[at + 1..].iter().enumerate().filter(|(i, _)| !hidden.get(*i).is_some_and(|&h| h)).map(|(_, &x)| (x, true)).collect();
@@ -1477,7 +1490,7 @@ fn escaped(codes: &[u32], quote: char, bytes: bool, most: usize) -> String {
 
 impl Arena {
     /// Apply every function that is written out where it is called.
-    fn beta_inside(&mut self, x: E, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
+    pub(super) fn beta_inside(&mut self, x: E, memo: &mut HashMap<E, E>, d: usize) -> Result<E> {
         if let Some(&y) = memo.get(&x) { return Ok(y) }
         self.tick(d)?;
         let old = self.get(x);

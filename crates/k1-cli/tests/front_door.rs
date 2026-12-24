@@ -30,7 +30,7 @@ struct Checkout(PathBuf);
 impl Checkout {
     fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("heather-front-door-{}-{name}", std::process::id())).join("heather");
-        for path in ["lib/std", "lib/native", "lib/x86", "examples/first-steps", "examples/compiler-sketch", "examples/tactics-sketch", "book/src/examples", "web/worlds"] {
+        for path in ["lib/std", "lib/native", "lib/x86", "examples/first-steps", "examples/compiler-sketch", "examples/tactics-sketch", "examples/world", "book/src/examples", "web/worlds"] {
             copy(&Path::new(REPO).join(path), &dir.join(path));
         }
         fs::create_dir_all(dir.join("target/release")).unwrap();
@@ -128,11 +128,13 @@ fn working_examples_check() {
         "examples/compiler-sketch/memory_asking.hthr".into(), "examples/compiler-sketch/memory_effects.hthr".into(),
         "examples/compiler-sketch/places.hthr".into(),
         "examples/compiler-sketch/meaning.hthr".into(), "examples/compiler-sketch/lanes.hthr".into()];
-    for entry in fs::read_dir(checkout.0.join("examples/first-steps")).unwrap() {
-        let name = entry.unwrap().file_name().into_string().unwrap();
-        if name.ends_with(".hthr") { files.push(format!("examples/first-steps/{name}")); }
+    for folder in ["examples/first-steps", "examples/world"] {
+        for entry in fs::read_dir(checkout.0.join(folder)).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            if name.ends_with(".hthr") { files.push(format!("{folder}/{name}")); }
+        }
     }
-    assert!(files.len() >= 8, "{files:?}");
+    assert!(files.len() >= 10, "{files:?}");
     for file in files {
         let source = fs::read_to_string(checkout.0.join(&file)).unwrap();
         // A file that is meant to be refused says so.

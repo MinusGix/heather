@@ -1,11 +1,9 @@
 // The compiler's language, the reader that makes code in it, the way from there to
 // machine code and object files, and functions that are read and compiled.
 // docs/native/compiler-design.md explains them.
-import self::constants;
-import self::knowledge;
 import self::native;
 import self::forms;
-import self::machine::compiled;
+import self::compile;
 import self::object::exported;
 import self::object::outcome;
 import self::examples::buffers;
@@ -14,9 +12,13 @@ import self::examples::crc32;
 import self::examples::decided;
 import self::examples::division;
 import self::examples::lending;
+import self::examples::loops;
 import self::examples::machine;
 import self::examples::object;
 import self::examples::operations;
+import self::examples::optimized;
+import self::examples::missing;
 import self::examples::recursion;
+import self::examples::rules;
 import self::examples::shapes;
 import self::examples::sort;

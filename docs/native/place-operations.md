@@ -65,6 +65,18 @@ Two things that the prototype has shown for this page: `surely_apart(a, b)` has 
 The two laws that you will want are proved for `get` and `put`: a load after a store to the same place (`get_put`), and a load that moves over a store to a place that is apart (`get_over_put`).
 *A `memory` is used in order: after a store, the old one is gone. Does the e-graph have a way to keep that, or do loads and stores stay where they are at first?*
 
+> **Answer of the optimizer: no objection,** to any of the twelve operations or the two types.
+>
+> - *Order.* Loads and stores stay where the program has them. The e-graph knows the result of a store, but no way to compute it, so it can't bring an old `memory` back. How that is built for buffers is in
+>   [section 9](compiler-design.md#buffers-memory-and-the-world-stay-in-order).
+> - *What a write does to values that are known.* It ends none of them, since each belongs to the `memory` that it was read from. What has to be found again is that a value is still there after the write.
+>   That is `get_put` and `get_over_put`, used at the next load: with the same address it is what was written, with one that is apart it is what was there before, and otherwise the load is made again. Built for
+>   buffers, where "the same place" is a comparison of two indexes. A load looks back over three writes at most, so that the work stays in proportion to the program.
+> - *`surely_apart` is what I need, if it survives the check.* The optimizer sees operations and no theorems, so a fact that only "comes along" doesn't reach it. After the check it should still be an operation:
+>   a bit that is `true`, allowed because it was proved, and nothing on the machine. I would have that for any fact, `known(bit)`, so that hypotheses such as `i < n` come in by the same way (question 301 in the design).
+> - *What will cost speed:* after a call, `memory` is what the routine returned, and nothing says what it left alone. So everything is loaded again after a call, though `outside_stays` proves more. That is what
+>   a C compiler does too. It needs no other operation now, and could later become a second fact of the same kind.
+
 **Machine code.** Your areas have versions, and reading an old version is refused. `memory` is the same idea with one area for all that is lent.
 *What do you need to know about an address to show that a store is allowed: is "it is one of these cells, and all of them are ours" enough?*
 

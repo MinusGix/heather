@@ -1,0 +1,37 @@
+// Why Linux could not do something. It says so with a number.
+import self::text;
+import std::text::decimal;
+
+struct Error {
+    number: Nat,
+}
+
+namespace Error {
+    fn missing → Error { Error { number: 2 } }
+
+    fn denied → Error { Error { number: 13 } }
+
+    fn exists → Error { Error { number: 17 } }
+
+    fn full → Error { Error { number: 28 } }
+
+    // Not from Linux: it said something that can't be, such as 5000 bytes of 4096.
+    fn impossible → Error { Error { number: 0 } }
+
+    // What to tell a person.
+    fn text(self: Error) → Text {
+        match self.number {
+            0 => b"impossible answer",
+            2 => b"no such file",
+            13 => b"permission denied",
+            17 => b"exists already",
+            21 => b"is a directory",
+            28 => b"no space left",
+            _ => b"error " ++ decimal(self.number),
+        }
+    }
+}
+
+theorem says_missing: Error::missing.text = b"no such file" { Refl() }
+
+theorem says_another: (Error { number: 104 }).text = b"error 104" { Refl() }

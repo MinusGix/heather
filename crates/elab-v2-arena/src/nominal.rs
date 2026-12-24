@@ -1301,7 +1301,7 @@ impl Elab<'_, '_> {
 
     // Only the field's own constructors compete with bare binders once
     // the carrier is known. IHs bypass this test entirely.
-    fn field_constructor(&mut self, mut ty: E, name: &str, d: usize) -> Result<bool> {
+    pub(super) fn field_constructor(&mut self, mut ty: E, name: &str, d: usize) -> Result<bool> {
         let builtin = matches!(name, "Zero" | "Succ");
         if self.a.get(ty) == Nat { return Ok(builtin) }
         ty = self.a.whnf(self.module, ty, d)?;
@@ -1318,8 +1318,10 @@ impl Elab<'_, '_> {
             Var(_) => Ok(false),
             Pi(..) | Sigma(..) | Sort(_) | Unit(_) | Empty(_) | Id(..) | SEq(..) | Squash(_) => Ok(false),
             // A meta or stuck computation may later expose this
-            // constructor. Counting it as a binder would lose a test.
-            _ if builtin || self.module.families.values().any(owns_ctor) =>
+            // constructor. Counting it as a binder would lose a test. A type
+            // that this module can't name doesn't count: it is loaded because
+            // of another one, and then this source is read for that one again.
+            _ if builtin || self.module.families.iter().any(|(&id, family)| owns_ctor(family) && self.module.denotes(&family.owner, id)) =>
                 Err("ambiguous constructor pattern: specify the field type or rename the binder".into()),
             _ => Ok(false),
         }
@@ -1386,7 +1388,8 @@ impl Elab<'_, '_> {
             let h = &ast[name.kind];
             if annotation.is_some() { return Err(tactics::err(format!("`match {h}: …` can't have a type after `as`. Leave out `as`, or `{h}: `")).at(name.span)) }
         }
-        if let X::Tuple(xs) = &self.ast[scrutinee].kind && xs.len() > 1
+        let apart = self.proving && ast.takes_apart(i);
+        if !apart && let X::Tuple(xs) = &self.ast[scrutinee].kind && xs.len() > 1
             && (arms.iter().any(|a| matches!(self.ast[a.kind.pat].kind, Pattern::Tuple(_)))
                 || matches!(&arms[..], [a] if matches!(self.ast[a.kind.pat].kind, Pattern::Wild)))
         {
@@ -1398,6 +1401,7 @@ impl Elab<'_, '_> {
             return self.several(scrutinee, &values, (None, false), arms, expected, d);
         }
         let (x, ty) = self.infer(scrutinee, d)?;
+        if apart && let Some(found) = self.named_parts((x, ty), &arms[0].kind, expected, d)? { return Ok(found) }
         let ty = self.a.whnf(self.module, ty, d)?;
         let name = equation.map(|n| n.kind);
         let expected = if name.is_some() { Some(self.match_goal(expected)?) } else { expected };
@@ -1783,6 +1787,12 @@ impl Elab<'_, '_> {
         Ok(result)
     }
 
+    // `x` with what is known about its holes.
+    pub(super) fn settled(&mut self, x: E) -> Result<E> {
+        if !self.pending.is_empty() { self.resolve_known()?; }
+        self.a.zonk(x)
+    }
+
     // Split the first tested value. Whatever depends on it, and each argument
     // that a recursive call changes, moves into the motive.
     fn split_together(
@@ -1796,9 +1806,16 @@ impl Elab<'_, '_> {
         {
             changed = self.changed_parameters(h, pos, scrutinee, last.kind.body, matrix.arms)?;
         }
+        // An arm of `Kind(o)` says what `o` is, so what comes after it and is about
+        // `o` changes too.
+        let ty = self.a.whnf(self.module, self.ctx[pos].1, d)?;
+        let (head, args) = self.a.head_args(ty);
+        let count = if let Global(id, _) = head { self.module.families.get(&id).map_or(0, |f| f.indices) } else { 0 };
+        let indices: Vec<_> = args[args.len() - count.min(args.len())..].iter()
+            .filter_map(|&x| if let Var(k) = self.a.get(x) { pos.checked_sub(1 + k as usize) } else { None }).collect();
         for i in 0..end {
             if i == pos { continue }
-            for j in (0..i).filter(|&j| j == pos || j < 64 && changed & 1 << j != 0) {
+            for j in (0..i).filter(|&j| j == pos || j < 64 && changed & 1 << j != 0 || i > pos && indices.contains(&j)) {
                 if self.a.depends_on(self.ctx[i].1, (i - j - 1) as u32, d)? {
                     ensure(i < 64, "too many parameters")?;
                     changed |= 1 << i;
@@ -1999,7 +2016,7 @@ impl Elab<'_, '_> {
                     }
                 }
                 Some(Test::Tuple(pat, _)) => {
-                    let single = matches!(self.a.head_of(ty), Global(id, _)
+                    let single = matches!(self.a.get(ty), Sigma(..)) || matches!(self.a.head_of(ty), Global(id, _)
                         if self.module.families.get(&id).is_some_and(|f| f.ctors.len() == 1));
                     if !single {
                         let ty = self.format_local(ty, self.ctx.len());
@@ -2063,6 +2080,28 @@ impl Elab<'_, '_> {
             self.ctx.truncate(self.ctx.len() - 2);
             let step = self.a.bind_arm(&[(None, ty), (None, ih)], self.ctx.len(), step)?;
             return self.a.put(ElimNat(motive, base, step, x));
+        }
+        // The built-in pair. The variables of a loop are one.
+        if let (Sigma(first, second), None) = (self.a.get(ty), annotation) {
+            let body = if matrix.inferred == Some(goal) { self.a.shift(goal, 1)? } else { self.a.abstract_vars(goal, &[x])? };
+            let motive = self.a.put(Lam(ty, body))?;
+            let result = self.a.put(App(motive, x))?;
+            self.equate(result, goal)?;
+            let start = self.ctx.len();
+            self.ctx.push((None, first));
+            let (second, v) = (self.a.shift(second, 1)?, self.a.put(Var(0))?);
+            let second = self.a.supply(self.module, second, v)?;
+            self.ctx.push((None, second));
+            let (whole, u) = (self.a.shift(ty, 2)?, self.a.put(Var(1))?);
+            let value = self.a.put(Pair(whole, u, v))?;
+            let lifted = self.a.shift(motive, 2)?;
+            let expected = self.a.put(App(lifted, value))?;
+            let refined = self.refined(x, start, value, None);
+            let minor = self.collected(&rows, Case { name: "mk", labels: &[], fields: 2, ih: 0 }, refined, expected, below, matrix, d + 1)?;
+            let minor = self.a.bind_arm(&self.ctx[start..], start, minor)?;
+            self.ctx.truncate(start);
+            let (fst, snd) = (self.a.put(Fst(x))?, self.a.put(Snd(x))?);
+            return self.a.apply(minor, &[fst, snd])
         }
         // `match h {}`, where `h` is a contradiction.
         if rows.rows.is_empty() && matches!(self.a.get(ty), Empty(_)) {
@@ -3145,7 +3184,7 @@ impl Arena {
         Ok(None)
     }
 
-    fn projection(&mut self, module: &Module, x: E, ty: E, name: &str) -> Result<(E, E)> {
+    pub(super) fn projection(&mut self, module: &Module, x: E, ty: E, name: &str) -> Result<(E, E)> {
         let (Global(id, ls), args) = self.head_args(ty) else {
             return Err("expected struct".into());
         };

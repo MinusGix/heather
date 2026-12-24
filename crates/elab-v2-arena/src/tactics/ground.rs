@@ -217,6 +217,25 @@ impl Elab<'_, '_> {
         // The branch of a `match` comes as a motive applied to a constructor,
         // whose type can mention what the facts replace.
         let goal = self.a.beta(goal)?;
+        if !self.arms.is_empty() && then.is_none() {
+            let failed = match self.tried(|el| el.with_ground(listed.clone(), d, |ground| ground.run(goal, &facts)))? {
+                Ok(proof) => return Ok(proof),
+                Err(e) => e,
+            };
+            let (goal, steps) = self.arm_steps(goal, d)?;
+            let mut any = !steps.is_empty();
+            let mut stepped = vec![];
+            for (proof, ty, back) in facts {
+                let (ty, steps) = self.arm_steps(ty, d)?;
+                any |= !steps.is_empty();
+                stepped.push((self.step_on(proof, &steps)?, ty, back));
+            }
+            if !any { return Err(failed) }
+            return match self.tried(|el| el.with_ground(listed, d, |ground| ground.run(goal, &stepped)))? {
+                Ok(proof) => self.step_back(proof, &steps),
+                Err(_) => Err(failed),
+            }
+        }
         if let (Some(body), [(proof, ty, back)], true) = (then, &facts[..], listed.is_empty())
             && let Some(result) = self.replace_variable(goal, *proof, *ty, *back, body, d)? { return Ok(result) }
         self.with_ground(listed, d, |ground| match then {
@@ -322,7 +341,7 @@ impl Elab<'_, '_> {
     }
 
     /// The function that a name alone stands for.
-    fn function_named(&self, i: Index) -> Option<u32> {
+    pub(super) fn function_named(&self, i: Index) -> Option<u32> {
         let X::Path(p) = &self.ast[i].kind else { return None };
         if self.local(p[0].kind).is_some() || self.lets.iter().any(|l| l.0 == Some(p[0].kind)) { return None }
         if self.is_own(p) { return None }
@@ -494,10 +513,12 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     /// Make our variables for those of the context, whose claims are facts.
     fn enter_context(&mut self) -> Result<VecDeque<Fact>> {
         let mut queue = VecDeque::new();
+        let unnamed = self.el.unnamed_equations();
         for i in 0..self.el.ctx.len() {
             let ty = self.enter(self.el.ctx[i].1)?;
             let x = self.variable(ty)?;
             self.context.push(x);
+            if unnamed.contains(&i) { continue }
             if self.claims(ty)? { queue.push_back(Fact { prop: ty, proof: x }) } else { self.known_fields(ty, x, 0, &mut queue)? }
         }
         for i in 0..self.el.lets.len() {

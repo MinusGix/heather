@@ -73,7 +73,7 @@ namespace HeapTree<A: Compare> {
     }
 
     theorem join_either(x: A, s, t: HeapTree<A>): t.rank() <= s.rank() ∧ join(x, s, t) = node(Succ(t.rank()), x, s, t) ∨ s.rank() <= t.rank() ∧ join(x, s, t) = node(Succ(s.rank()), x, t, s) {
-        if side: t.rank() <= s.rank() { Inl(⟨side, Condition::taken(side)⟩) } else { Inr(⟨by omega, Condition::skipped(side)⟩) }
+        if side: t.rank() <= s.rank() { Inl(⟨side, Refl()⟩) } else { Inr(⟨by omega, Refl()⟩) }
     }
 }
 

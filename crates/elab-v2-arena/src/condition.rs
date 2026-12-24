@@ -52,7 +52,7 @@ impl Module {
             (&["while"], &["sub"]),
             (&["while"], &["Loop::repeat", "Loop::repeat_unfold", "Loop::repeat_next", "Condition::positive_if", "Condition::positive_unless"]),
             (&["mut"], &["Pair", "Pair::mk"]),
-            (&["for"], &["Loop::count", "Loop::count_unfold", "Loop::count_next", "Loop::count_by", "Loop::count_by_unfold", "Loop::count_by_next", "Operator::Count", "Nat::le_decide", "Loop::each", "Loop::each_unfold", "List"]),
+            (&["for"], &["Loop::count", "Loop::count_unfold", "Loop::count_next", "Loop::count_by", "Loop::count_by_unfold", "Loop::count_by_next", "Operator::Count", "Nat::le_decide", "Loop::each", "Loop::each_unfold", "List", "Operator::Source", "coming", "ended"]),
             (&["!", "!="], &["Bool::not", "Condition::not", "Condition::not_not"]),
             (&["&&"], &["Bool::and", "Condition::and", "Condition::left", "Condition::right", "Condition::not_both", "Or"]),
             (&["||"], &["Or", "Bool::or", "Condition::or", "Condition::not_left", "Condition::not_right"]),
@@ -147,6 +147,11 @@ impl Elab<'_, '_> {
 
     /// Apply a library declaration to its explicit arguments.
     pub(super) fn known_call(&mut self, home: &str, name: &str, given: &[(E, E)]) -> Result<(E, E)> {
+        self.library_call(home, name, given, false)
+    }
+
+    /// The same. With `all`, the other arguments are given too.
+    pub(super) fn library_call(&mut self, home: &str, name: &str, given: &[(E, E)], all: bool) -> Result<(E, E)> {
         let id = self.library(home, name)?;
         let (mut x, mut t) = self.global(id, None)?;
         let modes = self.module.modes.get(&id);
@@ -155,7 +160,7 @@ impl Elab<'_, '_> {
             if given.as_slice().is_empty() { break }
             t = self.a.whnf(self.module, t, 0)?;
             let Pi(dom, cod) = self.a.get(t) else { return Err("library arity".into()) };
-            let arg = if modes.and_then(|m| m.get(i)).is_none_or(|p| p.mode == Mode::Explicit) {
+            let arg = if all || modes.and_then(|m| m.get(i)).is_none_or(|p| p.mode == Mode::Explicit) {
                 let &(value, ty) = given.next().unwrap();
                 if let Err(e) = self.a.attempt(self.module, ty, dom, true) { return Err(self.mismatch(e, dom, ty)) }
                 value
@@ -178,13 +183,13 @@ impl Elab<'_, '_> {
         Ok(h?.0)
     }
 
-    fn truth(&mut self, bool: E, yes: bool) -> Result<E> {
+    pub(super) fn truth(&mut self, bool: E, yes: bool) -> Result<E> {
         let (Global(id, ls), _) = self.a.head_args(bool) else { return Err("expected Bool".into()) };
         let ctor = self.module.families[&id].two_valued(yes);
         self.a.put(Global(ctor, ls))
     }
 
-    fn says(&mut self, c: &Condition, yes: bool) -> Result<E> {
+    pub(super) fn says(&mut self, c: &Condition, yes: bool) -> Result<E> {
         let value = self.truth(c.bool, yes)?;
         self.a.put(Id(c.bool, c.bit, value))
     }
@@ -494,6 +499,7 @@ impl Elab<'_, '_> {
         let says = self.says(c, yes)?;
         let level = self.ctx.len();
         self.ctx.push((None, says));
+        self.arms.push((level, false));
         let c = self.lifted(c, 1)?;
         let e = (self.a.put(Var(0))?, self.a.shift(says, 1)?);
         let mut facts = vec![];
@@ -513,6 +519,7 @@ impl Elab<'_, '_> {
         let lift = 1 + facts.len() as u32;
         let goal = self.a.shift(goal, lift)?;
         let x = self.assuming(&facts, name, |el| body(el, yes, goal))?;
+        self.arms.pop();
         self.ctx.truncate(level);
         Ok(x)
     }
@@ -531,7 +538,9 @@ impl Elab<'_, '_> {
     pub(super) fn choose(&mut self, c: &Condition, goal: E, arms: [Index; 2], name: Option<SymId>,
         body: &mut dyn FnMut(&mut Self, bool, E) -> Result<E>, d: usize) -> Result<E>
     {
-        let [yes, no] = arms.map(|i| self.wants_facts(i));
+        // In a proof, a fact can need the step that this arm allows.
+        let proof = self.proving && self.says_something(goal)? && !self.holds_data(goal, &mut vec![], d)?;
+        let [yes, no] = arms.map(|i| proof || self.wants_facts(i));
         let yes = self.side(c, true, yes, name, goal, body)?;
         let no = self.side(c, false, no, name, goal, body)?;
         self.chosen(c, goal, [yes, no], d)
@@ -547,7 +556,10 @@ impl Elab<'_, '_> {
             // A goal about a function with the same test computes in each arm.
             let shown = self.a.zonk(goal)?;
             let shown = self.written_out(shown, c.bit, d)?;
-            if self.chose(shown, c.bit, &mut |_, arms, _| Ok(arms[0]), d)? != shown {
+            // The test can be in the arm of a `match` on a constructor.
+            let plain = self.a.plain(self.module, shown, d)?;
+            for shown in [shown, plain] {
+                if self.chose(shown, c.bit, &mut |_, arms, _| Ok(arms[0]), d)? == shown { continue }
                 let x = self.chosen_in(&c, shown, name, &mut |el, b, goal| arm(if b { yes } else { no })(el, b, goal), d)?;
                 return Ok((x, goal))
             }
@@ -686,15 +698,22 @@ impl Elab<'_, '_> {
         }, d)
     }
 
+    /// Whether an eliminator in `x` is applied to this value.
+    pub(super) fn chooses_by(&mut self, x: E, value: E, d: usize) -> Result<bool> {
+        let mut found = false;
+        self.replaced(x, value, &mut |_, elim, _| { found = true; Ok(elim) }, d)?;
+        Ok(found)
+    }
+
     /// Put another term for each eliminator applied to this bit. The flag
     /// says whether it is also applied to `Refl()`, for arms with facts.
-    fn replaced(&mut self, x: E, bit: E, with: &mut dyn FnMut(&mut Self, E, bool) -> Result<E>, d: usize) -> Result<E> {
+    pub(super) fn replaced(&mut self, x: E, bit: E, with: &mut dyn FnMut(&mut Self, E, bool) -> Result<E>, d: usize) -> Result<E> {
         self.a.tick(d)?;
         let node = self.a.get(x);
         match node {
             Lam(..) | Pi(..) | Sigma(..) => return Ok(x),
-            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.splits_on(f) && self.a.alike(b, bit)? => return with(self, f, true),
-            App(f, b) if self.splits_on(f) && self.a.alike(b, bit)? => return with(self, f, false),
+            App(f, refl) if let App(f, b) = self.a.get(f) && matches!(self.a.get(refl), Refl(..)) && self.splits_on(f) && self.a.alike_with_universes(b, bit)? => return with(self, f, true),
+            App(f, b) if self.splits_on(f) && self.a.alike_with_universes(b, bit)? => return with(self, f, false),
             _ => {}
         }
         let node = node.map(|child, _| self.replaced(child, bit, with, d + 1))?;
