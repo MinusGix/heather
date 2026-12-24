@@ -65,7 +65,7 @@ def failing(record):
     """One line for each failure: how to run it, and since when it fails."""
     for f in record.get("failures", []):
         since = f"since {f['since'][:12]} {f['title']}" if f.get("since") else None
-        name = f"({f['test']})" if f["command"] == "--checks" else f["test"]
+        name = {"--checks": f"({f['test']})", "--lints": None}.get(f["command"], f["test"])
         run = " ".join(filter(None, ["scripts/test", f["command"], name]))
         yield "  " + "; ".join(filter(None, [run, since, f.get("note")]))
     if "failures" not in record:
@@ -85,6 +85,8 @@ def report(records, by_hand, failed_here, commits_since, now):
             lines += failing(full)
         else:
             lines.append(f"All {passed} tests passed on master at {where(full, now)}.")
+            if full.get("lints") == "FAILED":
+                lines += ["## 🔴 CLIPPY COMPLAINS ON MASTER", *failing(full)]
         if count := commits_since(full["commit"]):
             lines.append(f"Not checked yet: {count} newer commits of master.")
     if latest is not full:
@@ -100,7 +102,7 @@ def report(records, by_hand, failed_here, commits_since, now):
     for test in failed_here:
         if test in on_list:
             lines.append(f"Failed here, and on master too: {test}")
-        elif full and ("failures" in full or not failed):
+        elif full and (full.get("lints") if test == "lints" else "failures" in full or not failed):
             lines.append(f"Failed here, but not on master at {full['commit'][:12]}: {test}")
         else:
             lines.append(f"Failed here, and nobody knows about master: {test}")

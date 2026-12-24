@@ -56,3 +56,7 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/omega-clos
 ## From the audit of 2026-12-24
 
 - The audit counts `omega` 11,771 times in 617 files, and `omega(facts)` 5,921 times in 301 of them. Old code: `crates/elab/src/omega.rs` and `omega_cert.rs`, 10,700 lines together. Taking extra facts is the small part; `<`, `+`, `-` and constant factors on `Int` the medium one.
+
+## Log
+
+- 2026-12-24: Two more rows for `Int`, both "unsupported goal or hypothesis": `(OfNat(n): Int) < OfNat(Succ(n))` and `(NegSucc(n): Int) < OfNat(0)`. Three bugs that look like missing rows have issues: a goal in an arm with braces ([[arm-in-a-block-loses-its-order]]), a `λ` or a pair around a `%` ([[omega-opens-no-redex-with-a-remainder]]), and an argument for an open proposition ([[tactic-under-an-unknown-proposition]]).

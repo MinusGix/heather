@@ -1,0 +1,171 @@
+// A binary counter: counting to `n` flips fewer than `2 * n` bits.
+//
+// To add 1, flip the ones at the end and the zero before them:
+//
+//     0 1 0 1 1  +  1  =  0 1 1 0 0        3 flips
+//
+// The table in `amortized.hthr` shows the flips from 0 to 8, and why every step
+// pays for 2: one flip writes a one, and later another clears it. So the ones in
+// the counter are what is saved.
+//
+// Here the last bit comes first in the list, and `flip` is the operation that is
+// lent. It has to answer with the other bit.
+import self::amortized;
+import self::operation;
+import std::algebra;
+import std::core;
+import std::data::list::list;
+import std::num;
+import std::num::facts;
+
+// What `flip` has to answer.
+fn Flips<F: Operation<Bool, Bool>>() → Sort { ∀ f: F, ∀ bit: Bool, F.call(f, bit).fst = Bool::not(bit) }
+
+fn increment<F: Operation<Bool, Bool>>(flip: &mut F, bits: List<Bool>) → List<Bool> {
+    match bits {
+        Nil => {
+            let one = flip.call(false);
+            [one]
+        },
+        Cons(bit, more) => {
+            let other = flip.call(bit);
+            if bit { Cons(other, increment(&mut flip, more)) } else { Cons(other, more) }
+        },
+    }
+}
+
+fn count_to<F: Operation<Bool, Bool>>(flip: &mut F, n: ℕ) → List<Bool> {
+    let mut bits: List<Bool> = Nil;
+    for i in n {
+        bits := increment(&mut flip, bits);
+    }
+    bits
+}
+
+fn ones(bits: List<Bool>) → ℕ {
+    match bits {
+        Nil => 0,
+        Cons(bit, more) with (rest) => if bit { Succ(rest) } else { rest },
+    }
+}
+
+fn number(bits: List<Bool>) → ℕ {
+    match bits {
+        Nil => 0,
+        Cons(bit, more) with (rest) => if bit { Succ(rest + rest) } else { rest + rest },
+    }
+}
+
+theorem count_to_eight: {
+    let mut flip = Counting { does: Plain { does: Bool::not }, calls: 0 };
+    let bits = count_to(&mut flip, 8);
+    flip.calls = 15 ∧ bits = [false, false, false, true] ∧ number(bits) = 8
+} {
+    ⟨Refl(), Refl(), Refl()⟩
+}
+
+theorem number_increment<F: Operation<Bool, Bool>>(flips: Flips::<F>(), flip: F, bits: List<Bool>): number(increment(flip, bits).fst) = number(bits) + 1 {
+    match bits generalizing (flip) {
+        Nil => cong(λ bit => number([bit]), _, _, flips(flip, false)),
+        Cons(bit, more) with (ih) => match bit {
+            true => {
+                let next = increment(F.call(flip, true).snd, more).fst;
+                let carried := ih(F.call(flip, true).snd);
+                have whole: number(next) + number(next) = Succ(number(more) + number(more)) + 1 := by omega;
+                trans(_, _, _, cong(λ bit => number(Cons(bit, next)), _, _, flips(flip, true)), whole)
+            },
+            false => {
+                have whole: Succ(number(more) + number(more)) = number(more) + number(more) + 1 := by omega;
+                trans(_, _, _, cong(λ bit => number(Cons(bit, more)), _, _, flips(flip, false)), whole)
+            },
+        },
+    }
+}
+
+theorem increment_cost<F: Operation<Bool, Bool>, K: OrderedRing>({ spent: F → K }, { price: K }, meter: Meter(spent, λ _ => price), flips: Flips::<F>(), flip: F, bits: List<Bool>): {
+    let was = spent(flip) + K.of_nat(ones(bits)) * price;
+    let bits = increment(&mut flip, bits);
+    spent(flip) + K.of_nat(ones(bits)) * price <= was + 2 * price
+} {
+    match bits generalizing (flip) {
+        Nil => {
+            let end = F.call(flip, false);
+            have written: ones([end.fst]) = 1 := cong(λ bit => ones([bit]), _, _, flips(flip, false));
+            have paid: spent(end.snd) + K.of_nat(ones([end.fst])) * price <= spent(flip) + K.of_nat(0) * price + 2 * price := {
+                rw(written);
+                by linarith(meter.each(flip, false))
+            };
+            paid
+        },
+        Cons(bit, more) with (ih) => match bit {
+            true => {
+                let end = F.call(flip, true);
+                let rest = increment(end.snd, more);
+                have cleared: ones(Cons(end.fst, rest.fst)) = ones(rest.fst) := cong(λ bit => ones(Cons(bit, rest.fst)), _, _, flips(flip, true));
+                have paid: spent(rest.snd) + K.of_nat(ones(Cons(end.fst, rest.fst))) * price <= spent(flip) + K.of_nat(Succ(ones(more))) * price + 2 * price := {
+                    rw(cleared);
+                    by linarith(meter.each(flip, true), ih(end.snd))
+                };
+                paid
+            },
+            false => {
+                let end = F.call(flip, false);
+                have written: ones(Cons(end.fst, more)) = Succ(ones(more)) := cong(λ bit => ones(Cons(bit, more)), _, _, flips(flip, false));
+                have paid: spent(end.snd) + K.of_nat(ones(Cons(end.fst, more))) * price <= spent(flip) + K.of_nat(ones(more)) * price + 2 * price := {
+                    rw(written);
+                    by linarith(meter.each(flip, false))
+                };
+                paid
+            },
+        },
+    }
+}
+
+theorem number_count_to<F: Operation<Bool, Bool>>(flips: Flips::<F>(), flip: F, n: ℕ): number(count_to(flip, n).fst) = n {
+    Loop::count_rule(
+        count_to::loop(n), Refl(), λ i s => number(s.1) = i,
+        λ i s h so_far => {
+            let next := number_increment(flips, s.0, s.1);
+            (by omega: number(increment(s.0, s.1).fst) = Succ(i))
+        },
+        (flip, Nil), Refl()
+    )
+}
+
+theorem count_to_cost<F: Operation<Bool, Bool>, K: OrderedRing>({ spent: F → K }, { price: K }, meter: Meter(spent, λ _ => price), flips: Flips::<F>(), flip: F, n: ℕ): {
+    let was = spent(flip);
+    let bits = count_to(&mut flip, n);
+    spent(flip) + K.of_nat(ones(bits)) * price <= was + K.of_nat(0) * price + K.of_nat(n) * (2 * price)
+} {
+    let all := Loop::count_amortized(
+        count_to::loop(n), Refl(), λ s => spent(s.0) + K.of_nat(ones(s.1)) * price, λ _ => 2 * price,
+        λ i s h => increment_cost(meter, flips, s.0, s.1),
+        (flip, Nil)
+    );
+    K.le_trans(all, by linarith(K.sum_const(n, 2 * price)))
+}
+
+theorem some_ones(bits: List<Bool>): 0 < number(bits) → 0 < ones(bits) {
+    match bits {
+        Nil => λ h => h,
+        Cons(bit, more) with (ih) => match bit {
+            true => λ _ => by omega,
+            false => λ(h: 0 < number(more) + number(more)) => ih(by omega),
+        },
+    }
+}
+
+// In `ℕ`, for an operation that counts. The last number has a one in it, so the
+// flips are fewer than `2 * n`.
+theorem count_to_flips<F: Operation<Bool, Bool>>(flips: Flips::<F>(), flip: F, n: ℕ, some: 0 < n): {
+    let mut flip = Counting { does: flip, calls: 0 };
+    let _ = count_to(&mut flip, n);
+    flip.calls < 2 * n
+} {
+    let start = Counting { does: flip, calls: 0 };
+    have flips: Flips::<Counting<F>>() := λ f bit => flips(f.does, bit);
+    let all := Counting::amortized(count_to_cost(Counting::meter::<Bool, Bool, F, Int>(), flips, start, n));
+    let same := number_count_to(flips, start, n);
+    let last := some_ones(count_to(start, n).fst, by omega);
+    by omega
+}

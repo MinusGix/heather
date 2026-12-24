@@ -51,6 +51,7 @@ Proofs, library and tests:
 
 - [The proof guide](proof-guide.md): how to write proofs today, with the tactics (read before writing proofs).
 - [Program and proof style](library/program-and-proof-style.md): how definitions, data and proofs about programs should read.
+- [How much work a program does](library/cost-design.md): how a theorem speaks of comparisons, copies and rounds, and the mathematics for it in `lib/std/cost`.
 - [What the surface is getting](library/surface-plan.md): the notation, tactics and names being brought back or improved, and where each stands.
 - [Testing generated terms](testing-generated-terms.md): the axes a test of generated terms varies.
 - [Tests versus theorems](test-value-audit.md): when a claim is a Rust test and when a theorem.
@@ -83,7 +84,7 @@ same is true of older documents that this page doesn't list.
 | `language/classes/` | Traits and instances, operator designations, dispatch, `Decide` |
 | `language/matching/` | The dependent match compiler, nested patterns, equation binding, `if let` |
 | `language/recursion/` | `decreases`, course-of-values, mutual recursion, recursion at the top |
-| `metaprogramming/` | Reflection, meta defs, generators, the host elaboration interface, registered values |
+| `metaprogramming/` | **Start with `tactics-in-heather-design.md`**: six ways to write tactics and generators in Heather, compared on the same problems. The rest is about the previous toolchain: reflection, meta defs, generators, the host elaboration interface, registered values |
 | `tactics/` | `rewrite`, `simp`, `grind`, `omega`, `linarith`, `ring`, `calc`, `norm_num`, `mono`, `induct`, `bv_decide`, `ground` |
 | `native/` | The compiler: program logic, FunctionIR, one compiler, procedures, exports, layout, `runtime fn` setups, datarepr, support library discovery (`support-library-discovery.md`), the emitted code's benchmarks |
 | `itrees/` | Interaction trees and coinductive itrees |
