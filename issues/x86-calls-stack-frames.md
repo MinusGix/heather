@@ -13,10 +13,10 @@ from their source, and only `mix` becomes machine code:
 
 ```
 fn mix(a, b: u64) → u64 { (a * b) ^ (a + b) }
-fn mix_native → Native(mix) { by read }
+fn mix::native → Native(mix) { by read }
 
 fn twice(a, b: u64) → u64 { let c := mix(a, b); mix(c, a) }
-fn twice_native → Native(twice) { by read }
+fn twice::native → Native(twice) { by read }
 ```
 
 Five of the 69 routines in `lib/native/examples` are refused for this reason, `twice` among them
