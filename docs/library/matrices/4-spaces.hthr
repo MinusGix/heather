@@ -74,6 +74,8 @@ theorem combine_congr<K: CommRing, V: Space<K>>(e: List<V>, { x, y: Vector<len(e
     V.sum_congr(len(e), λ j inside => V.scale_congr(V.refl(_), h(j, 0, inside, by omega)))
 }
 
+register rw combine_congr;
+
 theorem combine_zero<K: CommRing, V: Space<K>>(e: List<V>): combine(e, (0: Vector<len(e), K>)) ≈ 0 { V.sum_zero(len(e), λ j _ => V.scale_zero(_)) }
 
 namespace Basis<K: CommRing, V: Space<K>>({ e: List<V> }) {
@@ -95,12 +97,9 @@ theorem Basis::not_longer<K: CommRing + DecidableField, V: Space<K>>({ e, f: Lis
     if more: len(e) < len(f) {
         let A: Matrix<len(e), len(f), K> := he.matrix(f.at);
         have ⟨x, gone, j, inside, one⟩ := A.more_unknowns(more);
-        have nothing: combine(f, x) ≈ 0 := calc {
-            combine(f, x) ≈ combine(e, A.mul(x)) := V.symm(he.matrix_right(f.at, x)),
-            ≈ combine(e, 0) := combine_congr(e, gone),
-            ≈ 0 := combine_zero(e),
-        };
-        have zero: x[j] ≈ 0 := hf.independent(x, nothing, j, 0, inside, by omega);
+        have nothing: combine(e, A.mul(x)) ≈ combine(f, x) := he.matrix_right(f.at, x);
+        rw(gone, combine_zero) in nothing;
+        have zero: x[j] ≈ 0 := hf.independent(x, V.symm(nothing), j, 0, inside, by omega);
         false_elim(K.one_ne_zero(K.trans(K.symm(one), zero)))
     } else { by omega }
 }
