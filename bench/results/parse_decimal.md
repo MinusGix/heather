@@ -1,6 +1,6 @@
 # parse_decimal: short inputs, and an answer with two shapes
 
-2026-12-24 17:58 UTC, commit 43e999a7d with changes  
+2026-12-24 18:47 UTC, commit 47e60d4f3 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one number: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 600 | 38.82 (52.00) | 32.43 (35.93) | 30.63 (35.00) | 24.06 (31.70) |
-| 20,000 | 61.18 (65.95) | 57.10 (70.84) | 57.29 (74.71) | 52.02 (59.84) |
-| 600,000 | 67.26 (77.55) | 64.33 (85.13) | 64.99 (87.08) | 62.05 (76.95) |
+| 600 | 37.54 (38.38) | 32.43 (37.29) | 32.63 (32.99) | 22.49 (31.89) |
+| 20,000 | 62.24 (62.51) | 58.06 (65.41) | 54.87 (57.35) | 51.80 (60.50) |
+| 600,000 | 68.54 (68.98) | 69.04 (85.84) | 66.64 (67.78) | 61.04 (73.91) |
 | instructions | 158.83 | 176.17 | 176.17 | 141.14 |
 | bytes of code | 165 | 113 | 113 | 78 |
 

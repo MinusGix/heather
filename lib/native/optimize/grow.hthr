@@ -550,9 +550,20 @@ namespace Native {
         // ## Making a class
         namespace Graph {
             // Adds the operation if it isn't there. `then` is what happens with a new class.
+            fn with_way(p: Property, way: Cheap, c: Class(p)) → Class(p) { c with { cheap = way.form, cost = way.cost } }
+
+            // When the class was made, nobody could write its arguments, such as the length of a buffer. If
+            // they are at hand now, it can be written too.
+            fn priced(p: Property, G: Graph(p), price: Op → Nat, f: Node, n: Nat) → Graph(p) {
+                match cost(p, G, n) {
+                    Some(_) => G,
+                    None => edit(p, G, n, with_way(p, way(p, G, price, f)))
+                }
+            }
+
             fn make_at(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), then: Nat → Node → Graph(p) → Graph(p), o: Op, ns: List<Nat>, m: Option<Nat>, G: Graph(p)) → Made(p) {
                 match m {
-                    Some(m) => Made::mk(G, m),
+                    Some(m) => Made::mk(priced(p, G, t.price, Node::mk(o, ns), root(p, G, m)), m),
                     None => Made::mk(then(G.classes.size, Node::mk(o, ns))(settle(p, again, G.classes.size, enter(p, G, t.price, o, ns, t.derive.result(o, knows(p, G, takes(o))(ns))))), G.classes.size)
                 }
             }
@@ -565,6 +576,20 @@ namespace Native {
             }
         }
 
+        theorem priced_holds(p: Property, g, vals: Table<Value>, G: Graph(p), h: Holds(p, g, vals, G), price: Op → Nat, f: Node, n: Nat, w: Value, x: Table::get(g, n) == Some(w), i: NodeIs(g, f, w)): Holds(p, g, vals, Graph::priced(p, G, price, f, n)) {
+            let go: (c: Option<Cost>) → Holds(p, g, vals, match c {
+                Some(_) => G,
+                None => Graph::edit(p, G, n, Graph::with_way(p, Graph::way(p, G, price, f)))
+            }) = |c| match c {
+                Some(_) => h,
+                None => edit_holds(p, g, vals, G, h, n, Graph::with_way(p, Graph::way(p, G, price, f)), |c, j| {
+                    let i = carry(NodeIs(g, f), w, _, Option::some_inj(_, _, chain(flip(x), j.here)), i);
+                    ClassIs::mk(j.v, j.here, j.known, j.forms, way_is(p, g, G, price, f, _, i), j.head, j.held, j.ready)
+                })
+            };
+            go(_)
+        }
+
         theorem make_is(p: Property, t: Tools(p), vals: Table<Value>, again: Nat → Graph(p) → Graph(p), k: (n: Nat) → Keeps(p, vals, again(n)), then: Nat → Node → Graph(p) → Graph(p), after: Follows(p, vals, then)): Makes(p, vals, Graph::make(p, t, again, then)) {
             |o, ns0, vs, g, G, h, a0, fine| {
                 let ns = Graph::roots(p, G, ns0);
@@ -572,7 +597,7 @@ namespace Native {
                 let w = Value::mk(gives(o), compute(o)(vs));
                 let go: (m: Option<Nat>) → Graph::find(p, G, o, ns) == m → MadeIs(p, g, vals, w, Graph::make_at(p, t, again, then, o, ns, m, G)) = |m| match m {
                     Some(m) => |q| match find_is(p, g, vals, G, h, o, ns, m, q) {
-                        ⟨u, (y, j)⟩ => MadeIs::mk(Later::mk(g, grows_self(g), h), chain(y, mapped(Some::<Value>, node_gives(g, o, ns, u, j, vs, a))))
+                        ⟨u, (y, j)⟩ => MadeIs::mk(Later::mk(g, grows_self(g), priced_holds(p, g, vals, G, h, t.price, Node::mk(o, ns), Graph::root(p, G, m), u, root_is(p, g, vals, G, h, m, u, y), j)), chain(y, mapped(Some::<Value>, node_gives(g, o, ns, u, j, vs, a))))
                     },
                     None => |_| {
                         let g1 = Table::push(g, w);

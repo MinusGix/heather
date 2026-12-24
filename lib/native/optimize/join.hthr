@@ -70,6 +70,13 @@ namespace Native {
             }
         }
 
+        fn is_length(o: Op) → Bool {
+            match o {
+                size(_) => true,
+                _ => false
+            }
+        }
+
         // A constant. A table isn't one: its place is computed, and stays in a register.
         fn is_constant(o: Op) → Bool {
             match o {

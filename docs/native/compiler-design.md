@@ -642,14 +642,30 @@ a function if such a rule could fit and nobody says what `s` is, with a proof in
 | **The optimizer** | Nothing. It gets the code of the right side, and works on it as on any other |
 | **The report** | "did": the rule, with its place. "would help": the rule and the condition in the source's words. Such a line comes first, before all that saves some cycles in a round: it changes how the time grows with the size |
 
-**The trial.** `Kind::Plain` in the reader's `forms.rs` is a parameter that the call gives. If it doesn't, the trial looks through the context for something of that type, and otherwise leaves the rule out. Those are 20 lines. With `Sorted(xs)` among the parameters, `known` was read as the binary search, and `unknown` beside it as the walk, each with its proof. This is the reader's file, so its
-session builds it. It should also write down the rules that lacked something, since only the reader knows them: a list of the rule's name, the condition and the place, beside the code that `by read` gives.
+**The trial.** `Kind::Plain` in the reader's `forms.rs` is a parameter that the call gives. If it doesn't, the trial looks through the context for something of that type, and otherwise leaves the rule out. With `Sorted(xs)` among the parameters, `known` was read as the binary search, and `unknown` beside it as the walk, each with its proof.
+[known_sorted.hthr](../../examples/loops-sketch/known_sorted.hthr) has both functions and the proof that the walk and the search give the same. The trial itself is this, at the end of `applies`:
+
+```rust
+for i in 0..rule.binders.len() {
+    if found[i].is_some() || !matches!((&rule.binders[i].kind, &rule.does), (Kind::Plain, Does::Same { .. })) { continue }
+    if rule.binders.iter().any(|b| matches!(b.kind, Kind::Holds { x, .. } if x == i)) { continue }
+    let env = self.filled(&found[..i]);
+    let want = self.t.term(&Src { x: rule.binders[i].ty, ..env })?;
+    for k in 0..self.t.ctx.len() {
+        let have = self.t.shift(self.t.ctx[self.t.ctx.len() - 1 - k], k + 1)?;
+        if self.t.el.a.attempt(self.t.el.module, have, want, false).is_ok() { let h = self.t.var(k)?; found[i] = Some(self.t.src(h)); break }
+    }
+    if found[i].is_none() { return Ok(None) }
+}
+```
+
+It is the reader's file, so its session builds it. It should also write down the rules that lacked something, since only the reader knows them: a list of the rule's name, the condition and the place, beside the code that `by read` gives.
 
 **Two rules that fit.** *The costs can't decide this today.* Both forms of `contains` have one loop, and a round of the search costs more than one of the walk. So by the cost of a round, the slower one wins. What counts is how often the loop runs, and that needs the bounds that [the costs](../library/cost-design.md) prove, such as `log2(n)` and `n`. So for now:
 
 1. Whoever writes the rule says with it that the right side is better when the conditions hold. The compiler believes that. It is the only thing it believes, and nothing about what the program returns depends on it.
 2. If several rules fit, the one with the most conditions is taken, since it knows more. `diagonal` is better than `upper triangular` that way only if its rule asks for more, so a library can also write `rule(before = mul_triangular) theorem …`.
-3. If neither decides, the last one that is declared is taken, and the report names both.
+3. If neither decides, the last one that is declared is taken, and the report says so, with the names of both: that two rules fit equally well is for a person to settle.
 
 When both sides have a proved bound, that comes first (question 306).
 
@@ -854,7 +870,7 @@ new side, where whatever is computed from constants costs nothing. So `x % 10` a
 **Do the promises hold?** `scripts/race --gains` leaves out each rule in turn, `heather build --without=RULE`, and measures ([gains.md](../../bench/results/gains.md)). Of 86 pairs of a program and a rule it uses, 57 have the same code without the rule, since another rule does the same or the value isn't needed. For the other 29:
 
 - *The prices are right about dear operations.* They promise 24 cycles for a division by 2, and 16 are saved.
-- *They promise too much for cheap ones.* 2 to 5 cycles in `base64` and `add_big` don't show on the clock, since the processor does them side by side.
+- *They promised too much for cheap ones.* 2 to 5 cycles in `base64` and `add_big` don't show on the clock, since the processor does them side by side. So the report promises nothing now for what is below 5, until a model of the processor says better. The optimizer still chooses by the prices.
 - *They don't see simpler tests.* Where they promise nothing, two rules about tests save about 2 cycles each in a round of `utf8_valid`.
 - *One rule costs something.* [`add_add` makes `heapsort` slower](../../issues/optimizer-places-in-a-heap.md), by 0.6 cycles for a round.
 
@@ -1185,6 +1201,10 @@ such rules. [loops.hthr](../../lib/native/examples/loops.hthr) has `both_ends`, 
 of a word, the tests that it is in and whose answer is known say what follows for their other side ([tell.hthr](../../lib/native/optimize/tell.hthr)). Tests against constants have no such side, so a long row of them costs nothing more. `quicksort` went from 156 to 117 instructions for a word.
 
 **A part of a test that is the same in each round** is tested once, before the loop. In `16 <= n && i <= n - 16` that is the first part.
+
+**What the first round is certain to do** is known before the loop. Whoever comes to a loop does the operations at the start of its body, up to the first test. So each of them is allowed for the values that the loop starts with, and the graph hears that before the loop, without any code (`told_by_first` in [walk.hthr](../../lib/native/optimize/walk.hthr)).
+The library's loops with lanes need this. They ask for `len(xs)` in each round, and a length is only allowed if a word holds it. Now it is asked for once, before the loop, and what is computed from it goes there too: `len(xs) - 16`, and the test `16 <= len(xs)`, on which the loop is split. So a list that is shorter than a block costs one comparison. *Only lengths are written
+before the loop by this.* A load from there would be right as well, but a store may come before it in the round.
 
 *What it costs:* a look through the body for each candidate that is known before the loop. In this look, loops inside don't try guesses of their own, so the work grows with the depth of the loops and doesn't double with each.
 
@@ -2620,7 +2640,7 @@ Mine first where I have a preference.
 
 305. **How does a programmer say that nobody can guess a test?** *Built as recommended,* `if Native::unguessable(xs[m] < c) { … }`: see [a choice in place of a jump](#a-choice-in-place-of-a-jump). Minus agreed on 24 December 2026, and wants the compiler to find
     this out by itself as well, [from a model of the processor](../../issues/optimizer-infers-from-a-processor-model.md).
-306. **Two rules for a whole function fit. Which is taken?** For a diagonal matrix, the rules for triangular ones fit too. *Recommended:* the one with the most conditions, then what a library says with `before`, then the last one declared, and the report names both ([section 9](#rules-on-whole-functions)). The costs decide first as soon as both sides have a
+306. **Two rules for a whole function fit. Which is taken?** For a diagonal matrix, the rules for triangular ones fit too. *Built like this once the reader has such rules* (agreed on 24 December 2026): the one with the most conditions, then what a library says with `before`, then the last one declared, and the report names both ([section 9](#rules-on-whole-functions)). The costs decide first as soon as both sides have a
     proved bound: the cost of a round alone would choose the walk over the binary search.
 
 Settled on 2026-12-22: no new kind of `fn` for asking for code, loops nest, the encoder's proof is ported, e-graphs from the start,

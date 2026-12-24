@@ -481,6 +481,14 @@ namespace Native {
             }
         }
 
+        // A length is allowed if a word holds it. The graph knows that of a buffer once its length was asked for.
+        fn fits_word(most: Option<Nat>) → Bool {
+            match most {
+                None => false,
+                Some(m) => leb(Succ(m), pow(2, 64))
+            }
+        }
+
         fn may_do(o: Op) → Each(facts(), takes(o)) → Bool {
             match o {
                 shift(_, w) => |a| leb(Succ(a.snd.fst.hi), bits(w)),
@@ -488,7 +496,7 @@ namespace Native {
                 bit_of_word(w) => |a| leb(Succ(a.snd.fst.hi), bits(w)),
                 load(_) => |a| leb(Succ(a.snd.fst.hi), a.fst.least),
                 store(_) => |a| leb(Succ(a.snd.fst.hi), a.fst.least),
-                size(_) => |_| false,
+                size(_) => |a| fits_word(a.fst.most),
                 prefix(_) => |a| leb(a.snd.fst.hi, a.fst.least),
                 suffix(_) => |a| leb(a.snd.fst.hi, a.fst.least),
                 data(_, xs) => |_| leb(Succ(len(xs)), pow(2, 64)),
@@ -552,6 +560,13 @@ namespace Native {
             }
         }
 
+        theorem fits_word_right(n: Nat, most: Option<Nat>, a: at_most_some(n, most)): fits_word(most) == true → n < pow(2, 64) {
+            match most generalizing (a) {
+                None => |t| impossible_ft(t),
+                Some(m) => |t| le_trans(_, _, _, nat_lift_le(_, _, a), yes_le(_, _, t))
+            }
+        }
+
         theorem may_do_right(o: Op): (k: Each(facts(), takes(o))) → (v: Vals(takes(o))) → EachIs(facts(), takes(o), k, v) → may_do(o)(k) == true → Fine(o)(v) {
             match o {
                 shift(_, w) => |a, v, i, t| in_word_right(w, v.snd.fst, a.snd.fst, i.snd.fst, t),
@@ -559,7 +574,7 @@ namespace Native {
                 bit_of_word(w) => |a, v, i, t| in_word_right(w, v.snd.fst, a.snd.fst, i.snd.fst, t),
                 load(_) => |a, _, i, t| inside(a.fst, a.snd.fst, _, _, t, i.snd.fst.snd, i.fst.fst),
                 store(_) => |a, _, i, t| inside(a.fst, a.snd.fst, _, _, t, i.snd.fst.snd, i.fst.fst),
-                size(_) => |_, _, _, t| impossible_ft(t),
+                size(_) => |a, v, i, t| fits_word_right(len(v.fst), a.fst.most, i.fst.snd)(t),
                 prefix(_) => |a, _, i, t| le_trans(_, _, _, i.snd.fst.snd, le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
                 suffix(_) => |a, _, i, t| le_trans(_, _, _, i.snd.fst.snd, le_trans(_, _, _, yes_le(_, _, t), i.fst.fst)),
                 data(_, _) => |_, _, _, t| yes_le(_, _, t),

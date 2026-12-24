@@ -37,7 +37,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 Questions 300 to 306 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.
 
 ## Resume
-[Rules on whole functions](../docs/native/compiler-design.md#rules-on-whole-functions) are designed, and the first step is the reader's. Meanwhile: the places in a heap ([[optimizer-places-in-a-heap]]), and overwritten stores past labels and loops. The processor model has another owner, and what a small trial of it gave is in [[optimizer-infers-from-a-processor-model]].
+Lanes in plain loops: the reader finds the loop, and `Lanes::Count`, the tests around it and the report are ready ([the border](../docs/native/vectors-in-the-source.md)). What would help short lists is a smaller block after the large one. [Rules on whole functions](../docs/native/compiler-design.md#rules-on-whole-functions) wait for the reader, with [an example that is proved](../examples/loops-sketch/known_sorted.hthr). Meanwhile: overwritten stores past labels and loops, and `copy_bytes` as `copy_over`. The processor model has another owner ([[optimizer-infers-from-a-processor-model]]).
 
 ## Handoff
 - `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner`, `steps` and `guesses` what it tries, `holding` what is known in every round of a loop, `thin` what leaves things out, with `looks` for buffers that are needed in part, `late` what moves values into the arm that uses them, with `alone` and `waiting`, `choose` what makes a choice of an `if`, `standard` and its neighbours the rules, `missing` the report.

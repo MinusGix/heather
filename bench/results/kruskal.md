@@ -1,6 +1,6 @@
 # kruskal: a whole algorithm: a sort, a union-find, and a buffer that nobody gets back
 
-2026-12-24 17:58 UTC, commit 43e999a7d with changes  
+2026-12-24 18:47 UTC, commit 47e60d4f3 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one road: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 1,024 | 241.70 (265.05) | 224.36 (266.30) | 213.41 (253.15) | 204.79 (246.44) |
-| 32,768 | 414.09 (497.39) | 344.96 (356.12) | 344.53 (485.73) | 309.70 (398.59) |
-| 1,048,576 | 834.16 (1066.46) | 721.59 (853.46) | 736.57 (943.82) | 690.52 (859.23) |
+| 1,024 | 239.13 (244.29) | 225.27 (251.51) | 220.39 (270.60) | 202.50 (233.81) |
+| 32,768 | 373.31 (379.56) | 344.93 (346.58) | 342.93 (422.72) | 310.17 (375.72) |
+| 1,048,576 | 840.94 (867.88) | 783.01 (845.31) | 831.63 (1086.27) | 733.09 (965.61) |
 | instructions | 322.12 | 210.73 | 196.91 | 186.11 |
 | bytes of code | 2995 | 415 | 1166 | 911 |
 

@@ -1,6 +1,6 @@
 # checksum_by_hand: does the library's loop cost anything?
 
-2026-12-24 17:58 UTC, commit 43e999a7d with changes  
+2026-12-24 18:47 UTC, commit 47e60d4f3 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.13 (0.13) | 0.96 (1.00) | 0.15 (0.15) | 0.16 (0.17) |
-| 131,072 | 0.17 (0.18) | 0.98 (0.98) | 0.12 (0.13) | 0.16 (0.17) |
-| 4,194,304 | 0.51 (0.60) | 1.08 (1.18) | 0.51 (0.52) | 0.50 (0.54) |
+| 4,096 | 0.13 (0.13) | 0.94 (1.00) | 0.15 (0.15) | 0.17 (0.18) |
+| 131,072 | 0.17 (0.17) | 0.98 (1.28) | 0.12 (0.13) | 0.17 (0.17) |
+| 4,194,304 | 0.50 (0.51) | 1.04 (4.20) | 0.50 (0.52) | 0.51 (0.56) |
 | instructions | 0.79 | 4.02 | 0.61 | 0.95 |
 | bytes of code | 213 | 35 | 246 | 116 |
 

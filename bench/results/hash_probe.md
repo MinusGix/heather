@@ -1,6 +1,6 @@
 # hash_probe: multiply, mask, and load from memory that isn't in the cache
 
-2026-12-24 17:58 UTC, commit 43e999a7d with changes  
+2026-12-24 18:47 UTC, commit 47e60d4f3 with changes  
 Intel(R) Xeon(R) Processor @ 2.30GHz, family 6 model 167, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,9 +10,9 @@ Cycles for one lookup: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 2,048 | 46.86 (50.11) | 42.41 (45.42) | 42.68 (43.15) | 46.64 (47.28) |
-| 65,536 | 53.09 (58.51) | 44.77 (49.55) | 43.59 (45.57) | 47.07 (48.55) |
-| 2,097,152 | 89.72 (106.49) | 63.75 (87.07) | 62.52 (84.77) | 63.25 (86.64) |
+| 2,048 | 46.61 (49.96) | 42.21 (43.44) | 42.52 (46.71) | 47.51 (47.71) |
+| 65,536 | 51.79 (55.27) | 44.45 (45.00) | 45.29 (50.42) | 47.19 (47.90) |
+| 2,097,152 | 72.87 (75.96) | 60.04 (63.47) | 66.36 (75.51) | 62.89 (68.48) |
 | instructions | 38.41 | 18.91 | 18.91 | 22.78 |
 | bytes of code | 144 | 62 | 61 | 78 |
 
@@ -70,9 +70,9 @@ L1:                                            1.00  movabs rax,0x9e3779b97f4a7c
     1.00  jae L5                                     nop DWORD PTR [rax+0x0]
 L2:                                        L1:
     2.41  cmp r9,rcx                           1.09  cmp rcx,rdx
-    2.41  je L3                                1.09  je L3
+    2.41  je L4                                1.09  je L3
     1.88  cmp r9,0x0                       L2:
-    1.88  je L4                                1.41  add rax,0x1
+    1.88  je L3                                1.41  add rax,0x1
     1.41  add rax,0x1                          1.41  and rax,rsi
     1.41  add rsi,0x1                          1.41  mov rcx,QWORD PTR [rdi+rax*8]
     1.41  mov r8,rax                           1.41  test rcx,rcx
@@ -82,11 +82,11 @@ L2:                                        L1:
     1.41  jb L2                                      xchg ax,ax
           jmp L5
 L3:
-    0.53  mov rax,r8
-    0.53  jmp L6
-L4:
     0.47  mov rax,r8
     0.47  jmp L6
+L4:
+    0.53  mov rax,r8
+    0.53  jmp L6
 L5:
           mov rax,r8
 L6:
