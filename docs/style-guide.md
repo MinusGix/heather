@@ -57,6 +57,8 @@ Agreed with Minus on 2026-12-22. The formatter does not make these changes yet
   `Buffer<A, n>`, `Lanes<u32, 4>`. The same in functions, `<K: Semiring, n: ℕ>`.
   Round brackets are for a type that only has a number, `BitVec(8)`, or that says
   something, `Distance(g, s, a, d)`.
+- A `Vec<A>` grows, an `Array<A, n>` or `[A; n]` has exactly `n` items, and a
+  `Vector<K, n>` is the one of linear algebra.
 - Code in documents, comments and sketches follows these rules too: `a * b` and
   `1`, not `M.mul(a, b)` and `M.one`.
 

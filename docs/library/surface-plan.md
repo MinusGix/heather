@@ -49,7 +49,8 @@ theorem Deriv::sub<K: OrderedField>(hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Der
 | Turning and joining equations | `h.symm` and `h.trans(g)`, one name each. |
 | "For all `i` below `m`" | `∀ i < m, …` ([[bounded-forall]]). |
 | A test in a statement | `g.edge(a, b)` where a proposition is expected means that it is true ([[bool-as-proposition]]). |
-| Parameters of a type | What it holds comes before the sizes, all in `<…>`: `Matrix<K, m, n>`, `Buffer<A, n>`, `Lanes<u32, 4>`, `Vector<A, n>`. Round brackets are for a type that only has a number, `BitVec(8)`, and for one that says something, `Distance(g, s, a, d)`. |
+| Parameters of a type | What it holds comes before the sizes, all in `<…>`: `Matrix<K, m, n>`, `Buffer<A, n>`, `Lanes<u32, 4>`, `Array<A, n>`. Round brackets are for a type that only has a number, `BitVec(8)`, and for one that says something, `Distance(g, s, a, d)`. |
+| Lists with a length | A `Vec<A>` grows. An `Array<A, n>` has exactly `n` items, and `[A; n]` is its short form, as in Rust. A `Vector<K, n>` belongs to linear algebra, with `x + y` and `x.dot(y)` (Minus, 2026-12-24). |
 | An entry | `A[i, j]`, and `x[i]` in a vector. |
 | Code in documents | Follows the same rules as the library, also in sketches: `a * b` and `1`, not `M.mul(a, b)` and `M.one`. |
 
@@ -165,7 +166,7 @@ is the whole list, in three parts.
 
 - Before: [matrix.hthr](../../lib/std/linear/matrix.hthr), as Minus read it.
 - After: [5-after.hthr](matrices/5-after.hthr), the whole file as it would look by these rules. What is open is in
-  [questions 404, 408 and 409](../questions.md#404-408-and-409-how-library-code-is-written). It is a trial. Nothing in `lib/` has changed, and it is **not checked yet**.
+  [questions 404 and 408](../questions.md#404-and-408-how-library-code-is-written). It is a trial. Nothing in `lib/` has changed, and it is **not checked yet**.
 
 Three pieces of it:
 
@@ -245,7 +246,7 @@ name means, and "try" needs types, so a script changes it and the check decides.
 | `cong(f, _, _, h)`, `cong_fn(f, h)` | 827 and 714 | one name, and `rw(h)` where that does it | `rename` | The same |
 | `inst fn` around a dictionary | 253 | `instance`, unless its name is used | `rename` | Yes, the style guide says so already |
 
-`Buffer<A>(n)`, `Lanes(n, A)` and `Matrix<K, m, n>` are three ways to give a type its size, and an older type named `Buffer` has a fourth, `Buffer(A, n)`. All become `Buffer<A, n>`, `Lanes<A, n>` and `Vector<A, n>` (Minus, 2026-12-24).
+`Buffer<A>(n)`, `Lanes(n, A)` and `Matrix<K, m, n>` are three ways to give a type its size, and an older type named `Buffer` has a fourth, `Buffer(A, n)`. All become `Buffer<A, n>` and `Lanes<A, n>` (Minus, 2026-12-24). The list `Vector<A>(n)` becomes `Array<A, n>`.
 
 The newer files have less of this, but not none. What the "files that show the style" have of it:
 

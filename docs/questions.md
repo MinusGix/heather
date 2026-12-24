@@ -24,9 +24,9 @@ theorem lower_bound_time(…): lower_bound_native.time(xs, n, c) <= 9 * (n.log2(
 
 Waits: more programs with a cost, such as hash tables and Dijkstra's algorithm.
 
-### 404, 408 and 409. How library code is written
+### 404 and 408. How library code is written
 
-You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts and your answers to 400 to 407, and [this file](library/matrices/5-after.hthr) shows most of it.
+You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts and your answers to 400 to 407 and 409, and [this file](library/matrices/5-after.hthr) shows most of it.
 
 #### 404. No values for places outside a matrix
 
@@ -66,23 +66,6 @@ theorem t(h: a = b): b = a { h }           // proposed
 - (c) No. One sees each turn.
 
 What it doesn't do: an equation inside of something, as in `∀ x, f(x) = g(x)` or `p ∧ a = b`, still has to be turned by hand.
-
-#### 409. What is a list of exactly `n` items called?
-
-The library has two types with the name `Vector`. Today they look different. With sizes in `<…>` (400) they would look the same:
-
-```heather
-Vector<u8>(4)      Vector<u8, 4>       // a list of exactly 4 items, such as the bytes of a word. 188 uses, in lib/std/data/vec
-Vector<3, Int>     Vector<Int, 3>      // a column of a matrix, with x + y and x.dot(y), in lib/std/linear
-// today           with 400
-```
-
-No file uses both yet. The first one that does gets "ambiguous name".
-
-- (a) The list becomes `Array<A, n>`, with the short form `[A; n]`, as in Rust. `Vector` is the one of mathematics. Then `Vec` grows, an `Array` has a fixed length, and a `Vector` can be added. *Recommended.* There is an old `Array<A>` in `data/vec/array_dense.hthr`, which only one other file uses. It gets another name or goes.
-- (b) The list keeps `Vector`, and the column gets another name, such as `Column<K, n>`.
-
-Nothing changes until you say which. `Buffer` and `Lanes` don't wait for this.
 
 ### Needs some thought, and holds up little
 
