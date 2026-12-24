@@ -112,7 +112,7 @@ private theorem safeResidual (ok : Cut D P) {u} (a : HasType D G S (.Sort u))
     rintro rfl t
     exact ok r (.compare b a (.inr (e.active (.inl t)))) t (h rfl)
 
-private theorem cutAux (ok : Cut D P) (r : Trace D G T) (g : G = []) :
+private theorem cutAux [Bare D] (ok : Cut D P) (r : Trace D G T) (g : G = []) :
     ToNat D T → P := by
   suffices Safe D P G T from this.2 g
   clear g
@@ -156,7 +156,7 @@ private theorem cutAux (ok : Cut D P) (r : Trace D G T) (g : G = []) :
 /-- In a backwards proof one may either stop at the current entry
 or continue from its source with a shorter trace. No decision about
 normalization of the source is necessary. -/
-theorem Trace.natCut (r : Trace D [] .Nat)
+theorem Trace.natCut [Bare D] (r : Trace D [] .Nat)
     (cut : ∀ {S T}, Trace D [] S → IntoNat D S T → ToNat D T → (ToNat D S → P) → P) :
     P :=
   cutAux cut r rfl .done
@@ -165,7 +165,7 @@ end
 
 /-- Any decidable collection of known computations can be skipped
 constructively, retaining a positive witness outside the collection. -/
-theorem Trace.entry_outside (r : Trace D [] .Nat) (known : Expr → Prop)
+theorem Trace.entry_outside [Bare D] (r : Trace D [] .Nat) (known : Expr → Prop)
     [DecidablePred known] (sound : ∀ S, known S → ToNat D S) :
     ∃ S T, Trace D [] S ∧ IntoNat D S T ∧ ToNat D T ∧ ¬ known S := by
   apply r.natCut
@@ -200,13 +200,13 @@ theorem no_trace_nat_iff_no_entry : (¬ Trace D [] .Nat) ↔ ¬ NatEntry D :=
   not_congr trace_nat_iff_entry
 
 theorem no_point_trace_iff_no_entry :
-    (∀ {E : Signature}, (∀ i, E.arity i = none) → ¬ Trace E loops.raw (.Var 2)) ↔
+    (∀ {E : Signature} [Bare E], (∀ i, E.arity i = none) → ¬ Trace E loops.raw (.Var 2)) ↔
       ¬ NatEntry bare :=
   no_point_trace_iff_bare.trans no_trace_nat_iff_no_entry
 
 /-- A single exclusion at the bare signature covers all signatures
 without globals, including those with universe parameters. -/
-theorem exclude_both_of_no_nat_entry (h : ¬ NatEntry bare) (ng : ∀ i, D.arity i = none) :
+theorem exclude_both_of_no_nat_entry [Bare D] (h : ¬ NatEntry bare) (ng : ∀ i, D.arity i = none) :
     (∀ f, ¬ HasType D [] f kSchema) ∧ (∀ f, ¬ HasType D [] f uipSchema) :=
   exclude_both_of_no_point_trace (no_point_trace_iff_no_entry.mpr h ng)
 

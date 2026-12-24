@@ -305,4 +305,6 @@ impl Checker<'_> {
 }
 
 #[cfg(test)]
+mod lean_tests;
+#[cfg(test)]
 mod tests;
