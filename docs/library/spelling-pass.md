@@ -109,6 +109,8 @@ On `claude/costs`, with 12 files of its own in `lib/`, the first run took 7 minu
 
 Without the first step, git sees a conflict in each line that `claude/next` has changed since your last merge. `-X ours` is right only for this one commit. If it brings a call to a proof that your branch has rewritten, the check of `lib/` says so.
 
+If a proof doesn't check after that merge, take the file as it was on your branch, with the old names, and run the script on it again: `git checkout YOUR_OLD_COMMIT -- FILE`. The short form that fits depends on what is around it. This happened once in 28 files, in `outline_right.hthr`. If the small kernel's test names a new proof, see `crates/k1-cli/tests/unfinished/README.md`: `h.trans(g)` can take more steps than `chain(h, g)`.
+
 The library has to check before. A second run changes nothing, and a file that is half converted comes out as if it had been done at once. It writes the files only at the end, so a run that is cut off can simply start again.
 All of `lib/` took 46 minutes with `--jobs 3` and about 6 GB of memory. A folder takes much less, so name the ones that your branch changed. It ends with a
 check of everything together, and names what is still wrong.
