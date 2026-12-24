@@ -284,6 +284,15 @@ namespace Flow<V: Compare, L: Joined> {
         L.le_antisymm(low, high)
     }
 
+    // A table that comes from elsewhere, from a guess or a faster algorithm, is a
+    // solution if one step stays below it. That can be tested.
+    theorem solution_of_step(flow: Flow<V, L>, { x: Table<V, L> }, h: flow.step(x) <= x): flow.Solution(x.at) {
+        λ a here => {
+            rw(-(flow.step_in(x, here)));
+            h(a)
+        }
+    }
+
     // What one finds along a path, from its end to its start. A solution says at least
     // that, for all paths, although there can be infinitely many.
     fn along(flow: Flow<V, L>, a: V, via: List<V>) → L {
