@@ -590,6 +590,7 @@ answers that it got. `calls_so_far` in [`pretend.hthr`](../../lib/std/world/pret
 | [`Linux`](../../lib/x86/Thread/Linux.hthr) | One table with a line for each call: its number, the bytes that Linux may fill, and whether it comes back |
 | [`Outside`](../../lib/x86/Thread/Outside.hthr) | The outside as a list of answers. `Program::Says(main)` is the rule "what `main` asks for next with these answers" |
 | [`Hello`](../../lib/x86/Thread/Programs/Hello.hthr) | `out.send(b"Hello!\n")` as a whole program, from the function in Heather down to the calls on the full machine. The 33 bytes of code were written by hand, and make the same two calls on a real Linux |
+| [`WriteAll`](../../lib/x86/Thread/Programs/WriteAll.hthr) | `File::send_all` as a program: Linux may take a part of the text, be interrupted, or refuse, and what it asks next depends on that. [`SendAll`](../../lib/x86/Thread/SendAll.hthr) says for the function in Heather which calls it makes with which answers |
 | [`Yes`](../../lib/x86/Thread/Programs/Yes.hthr) | A program without an end, which writes `y` in a line again and again. However many calls a run has made, each was that one, and the next one comes |
 
 The first `n` calls are a list of that length, so nothing depends on [question 150](../questions.md). A program with an end makes a last call that is never answered. A server gives a condition that holds again after each round,
@@ -628,4 +629,4 @@ A write to a pipe that nobody reads any more ends the process with SIGPIPE. For 
 - a piece that `read` gave is gone after the next `read`, as its buffer is used again. What a program keeps of it has to be a copy;
 - until ownership is there, a check that no old value of a file is used.
 
-**An order of work that shows something early:** `out.send(b"Hello!\n")` as a whole program (done for code written by hand), then `File::send_all`, which is a loop with short writes and signals, then `run` with `greet`, then `cat`.
+**An order of work that shows something early:** `out.send(b"Hello!\n")` as a whole program, then `File::send_all`, which is a loop with short writes and signals, then `run` with `greet`, then `cat`. The first two are done for code written by hand.
