@@ -12,7 +12,7 @@ Heather’s language server can already tell an editor the goal at the cursor. Z
 Make one editor easy to set up from the release instructions. Try a real lesson from start to finish, including a missing import and a mistake in the proof. Say which features work in each editor.
 
 ## Resume
-Try the binary search example with a clean editor profile. Check the goal before and after an unsaved edit against `crates/lsp/tests/protocol.rs`. Compare the Zed path with the work to wire up the VS Code client before choosing the first walkthrough.
+Try the binary search example with a clean editor profile. Check the goal before and after an unsaved edit against `crates/k1-cli/tests/lsp.rs`. Compare the Zed path with the work to wire up the VS Code client before choosing the first walkthrough.
 
 ## Handoff
-See [[vscode-lsp-client]], [[web-infoview-goals-at-cursor]], `editors/zed/README.md`, `editors/vscode/README.md` and `crates/lsp/src/main.rs`. Check the current server against the setup docs, particularly when edits trigger a check.
+See [[vscode-lsp-client]], [[web-infoview-goals-at-cursor]], `editors/zed/README.md`, `editors/vscode/README.md` and `crates/k1-lsp`. [[lsp-exact-references]] says what names don't have yet. Check the current server against the setup docs, particularly when edits trigger a check.
