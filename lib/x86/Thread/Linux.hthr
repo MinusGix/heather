@@ -11,6 +11,7 @@ import std::core::bool::{ impossible_ft };
 import std::core::loop::{ chain, flip };
 import std::num;
 import std::tactic::ground;
+import std::world::thing;
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Base::Table;
@@ -103,14 +104,6 @@ namespace Linux {
     }
 
     fn kernel(own: Rights) → Kernel { Kernel(knows = Known(own), answers = λ v w => (s: Service) → service(v.gpr.rax) = Some(s) → Returned(s, v, w)) }
-
-    // What the thread asks for, as a program means it.
-    inductive Request {
-        write(file: Bits(64), text: List<Byte>),
-        read(file: Bits(64), room: Nat),
-        exit(status: Bits(64)),
-        other(number: Bits(64), words: List<Bits(64)>),
-    }
 
     fn bytes(mem: Bytewise, start: Linear, size: Nat) → List<Byte> {
         match size generalizing (start) {
