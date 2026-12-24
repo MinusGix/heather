@@ -89,14 +89,14 @@ namespace Holding {
     }
 }
 
-// What `j` learns from the event `e`, which takes memory from `m` to `m'`. The three kinds that it says
-// nothing of are kinds that the thread never asks for.
+// What `j` learns from the event `e`, which takes memory from `m` to `m'`. The kind that it says
+// nothing of is one that the thread never asks for.
 fn Learned(n: Nat, own: Rights, f: Frames, t: Tables, j: Fin(n), m: Memory<Fin(n)>, mem: Bytewise, e: MemEvent, m': Memory<Fin(n)>) → Sort {
     match e {
         load(bytes) => Pair<Holding(_, own, f, t, j, m', mem), Contents::holds(Memory::view(m, Agent::processor(j)), bytes) == true>,
-        store(kind, bytes) => (s: Stored) → kind == StoreKind::plain → bytes == Stored::at(Frames::place(f), s) → Each(|x| own.writes(x.fst) == true, s) → Holding(_, own, f, t, j, m', Stored::after(s, mem)),
+        store(kind, bytes) => (s: Stored) → bytes == Stored::at(Frames::place(f), s) → Each(|x| own.writes(x.fst) == true, s) → Holding(_, own, f, t, j, m', Stored::after(s, mem)),
         rmw(_, _) => Unit,
-        fence(b) => b == Fence::discardRewritten → Holding(_, own, f, t, j, m', mem),
+        fence(_) => Holding(_, own, f, t, j, m', mem),
         fetch(loc, v) => Holding::Fetched(_, own, f, t, j, m', mem, loc, v),
         prefetch(_) => Holding(_, own, f, t, j, m', mem),
         walkRead(_, bytes) => Pair<Holding(_, own, f, t, j, m', mem), (a: PAddr, x, e: PageEntry) → bytes == Bytes::run(a, bytesOf(x)) → t(a) == Some(e) → PageEntry::Agree(x, e)>,
@@ -104,28 +104,18 @@ fn Learned(n: Nat, own: Rights, f: Frames, t: Tables, j: Fin(n), m: Memory<Fin(n
     }
 }
 
-// Which fences the thread may ask for, as a test.
-fn Fence::isDiscard(f: Fence) → Bool {
-    match f {
-        discardRewritten => true,
-        _ => false
-    }
-}
-
 namespace Holding {
-    theorem other_fence<A>(f: Fence, not: Fence::isDiscard(f) == false, h: f == Fence::discardRewritten): A { impossible_tf(eq_subst_r(|b: Fence| Fence::isDiscard(b) == false, h, not)) }
-
     theorem learned({ n: Nat }, { own: Rights }, { f: Frames }, { t: Tables }, { j: Fin(n) }, { m, m': Memory<Fin(n)> }, { mem: Bytewise }, p: Profile, placed: Placed(own, f, t), h: Holding(_, own, f, t, j, m, mem), e: MemEvent, s: Memory::Serve<_>(p, m, Agent::processor(j), e, m')): Learned(_, own, f, t, j, m, mem, e, m') {
         let me = Agent::processor(j);
         match s {
             load(_, _, current) => (h, current),
-            store(kind, bytes) => |s, plain, at, may| eq_subst_l(|kind: StoreKind| Holding(_, own, f, t, j, Memory::noteWrites(Memory::enqueue(m, me, BufferEntry::write(kind, bytes)), me, kind, Bytes::loc(bytes)), Stored::after(s, mem)), plain, eq_subst_l(|bytes: Bytes| Holding(_, own, f, t, j, Memory::noteWrites(Memory::enqueue(m, me, BufferEntry::write(StoreKind::plain, bytes)), me, StoreKind::plain, Bytes::loc(bytes)), Stored::after(s, mem)), at, stores(placed, h, s, may))),
+            store(kind, bytes) => |s, at, may| eq_subst_l(|bytes: Bytes| Holding(_, own, f, t, j, Memory::noteWrites(Memory::enqueue(m, me, BufferEntry::write(kind, bytes)), me, kind, Bytes::loc(bytes)), Stored::after(s, mem)), at, stores(placed, h, kind, s, may)),
             rmw(_, _, _, _) => (),
-            buffered(k) => |is| other_fence(Fence::buffered(k), Refl(), is),
-            lfence(_) => |is| other_fence(Fence::lfence, Refl(), is),
-            drain(_) => |is| other_fence(Fence::drain, Refl(), is),
-            discardPrefetch => |is| other_fence(Fence::discardPrefetch, Refl(), is),
-            discardRewritten => |is| dropped(h, List::filter(|x| (! x.rewritten) || x.streamed, Table::get(m.prefetched, me)), RightCopies::fewer(h.copies, |y, held| Member::of_filter(|x: Prefetched| (! x.rewritten) || x.streamed, Table::get(m.prefetched, me), held).fst)),
+            buffered(k) => waits(placed, h, Nil, (), BufferEntry::fence(k), Refl()),
+            lfence(_) => h,
+            drain(_) => h,
+            discardPrefetch => dropped(h, Nil, |_, _, _, _, _, held, _, _, _| Member::none(held)),
+            discardRewritten => dropped(h, List::filter(|x| (! x.rewritten) || x.streamed, Table::get(m.prefetched, me)), RightCopies::fewer(h.copies, |y, held| Member::of_filter(|x: Prefetched| (! x.rewritten) || x.streamed, Table::get(m.prefetched, me), held).fst)),
             fetch(loc) => fetches(h, Memory::afterFetch(m, me, Nil, Table::get(m.prefetched, me)), dropped(h, List::filter(|x| x.rewritten || x.missed, Table::get(m.prefetched, me)), RightCopies::fewer(h.copies, |y, held| Member::of_filter(|x: Prefetched| x.rewritten || x.missed, Table::get(m.prefetched, me), held).fst)), loc),
             fetchEarly(newer, x, older, bytes, held, _, first) => fetches_early(h, newer, x, older, bytes, held, first),
             fetchKeeping(loc, _) => fetches(h, m, h, loc),

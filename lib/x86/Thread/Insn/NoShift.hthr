@@ -27,3 +27,17 @@ theorem shift_none(sz: Size, op: ShiftOp, a: Bits(Size::bits(sz))): ShiftOp::app
         }
     }
 }
+
+theorem shift_in_none(size: Size16Up, direction: Direction, fill, a: Bits(Size16Up::bits(size))): Direction::shiftIn(a, fill, 0, direction) == a {
+    match size generalizing (fill, a) {
+        b16 => match direction {
+            _ => by bv_decide
+        },
+        b32 => match direction {
+            _ => by bv_decide
+        },
+        b64 => match direction {
+            _ => by bv_decide
+        }
+    }
+}

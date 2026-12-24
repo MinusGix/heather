@@ -3233,6 +3233,14 @@ impl Elab<'_, '_> {
 // Recover the original block on demand. Constructor signatures retain
 // field domains, and recursive applications identify their member.
 impl Module {
+    /// The entries of the block that starts at `first`.
+    pub(super) fn block_entries(&self, first: u32) -> std::ops::Range<u32> {
+        let f = &self.families[&first];
+        // A record ends with its projections, and other types with their recursors.
+        if f.eta { return first..(first + 2..).find(|id| !self.observations.contains_key(id)).unwrap() }
+        first..self.families[&(first + f.members - 1)].rec + 1
+    }
+
     pub(super) fn nominal_block(&self, first: u32) -> k::Result<k::Decl> {
         use k::Node::*;
         let f = &self.families[&first];
