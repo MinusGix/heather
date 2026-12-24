@@ -27,6 +27,7 @@ Compiler:
 
 - [The native compiler](native/compiler-design.md) is the main reference for compilation to x86-64: the design in short, a section for each piece, the order of work and the open questions.
 - [Compilation in Heather](compilation-vision.md): the settled principles of native compilation.
+- [Arithmetic mod a large prime](native/field-arithmetic-design.md): a proposal for `2^255 - 19` and `2^130 - 5` on limbs. The multiplication is proved.
 - [Adopting Rattle's x86 model](native/rattle-x86-model-design.md) says why the compiler is proved against that machine model, and the order of work.
 - [The x86 model in `lib/x86`](native/rattle-x86-port.md) lists what is translated, every difference from upstream, and how it is compared with Rattle's Lean model.
 
