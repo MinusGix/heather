@@ -1,9 +1,9 @@
 # The index is stepped in its own register, and nothing is cleared twice
 .intel_syntax noprefix
-.globl count_bits_by_hand
-.type count_bits_by_hand, @function
+.globl count_bits
+.type count_bits, @function
 .p2align 6
-count_bits_by_hand:
+count_bits:
     mov rax,0x0
     mov rcx,0x0
 .L1:
@@ -36,4 +36,4 @@ count_bits_by_hand:
 .L2:
     mov rax,rcx
     ret
-.size count_bits_by_hand, .-count_bits_by_hand
+.size count_bits, .-count_bits

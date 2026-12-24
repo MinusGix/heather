@@ -1,6 +1,6 @@
 # What would help most
 
-Written on 2026-12-24 for commit 493f883f5, with an Intel Xeon (family 6, model 207). The [last run](results/README.md) may be newer.
+Written on 2026-12-24 for commit a1a8ee2d9, with an Intel Xeon (family 6, model 207). The [last run](results/README.md) may be newer.
 
 **Today the 14 programs that compile take about 4 times as long as with `gcc -O2`, in the middle.** With each loop read once, which is done on the reader's branch, that is 2.4 times, and
 `prefix_sums`, `sha256_block` and `add_big` run too. With the changes 4 to 7, 9 and 10 made by hand it is 1.1 to 1.2 times for these 17. So nothing in the design stands in the way of code as good as gcc's without vectors.
@@ -14,7 +14,7 @@ The order is by how much all 23 programs gain together. "1.3 times" means 1.3 ti
 | 3 | **Vectors** | optimizer, processor's view | `reverse` 2.3 to 6.5 times, `matmul` 6.5, `count_bits` 1.8 to 4.4, `sum` 2.6, `dot` 1.5 to 2.3, all on top of the changes below. The most work of all |
 | 4 | **A loop that copies is `rep movsb`** | optimizer or library | `copy_bytes` 55 times with 16 KB, 18 with 512 KB, 7 with 16 MB |
 | 5 | **Step a place or a pointer, and don't compute it from the counter** | optimizer | `bubble_pass` 2.4 to 3.8 times, `matmul` 2.0 |
-| 6 | **One instruction instead of several**: a shift for `/ 2`, `popcnt`, `ror` | optimizer, machine code | `count_bits` 2.9 to 3.6 times, `lower_bound` 1.3 to 1.5, `sha256_block` 1.2 |
+| 6 | **One instruction instead of several**: a shift for `/ 2`, `ror`, and `popcnt` for [newer processors](../issues/native-processor-levels.md) | optimizer, machine code | `count_bits` 2.9 to 3.6 times, `lower_bound` 1.3 to 1.5, `sha256_block` 1.2 |
 | 7 | **Test first, compute later**: `a && b` as two jumps, and a value only in the arm that uses it | optimizer | `utf8_valid` 1.4 to 2.3 times, `parse_decimal` 1.7 to 2.0, `find_byte` 1.2 to 1.9. No gain in `lower_bound` and `hash_probe` |
 | 8 | **Tables of constants** | machine code, object files | `crc32` and `base64` compile as written, and SHA-256 needn't borrow its constants. [Issue](../issues/native-tables-and-bit-counts.md) |
 | 9 | **Step the index last, in its own register**, and don't clear what is clear | optimizer, machine code | `dot` 1.7 to 1.9 times, `prefix_sums` 1.4, `sum` 1.2 to 1.3, `copy_bytes` 1.2 |

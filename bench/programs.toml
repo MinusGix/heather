@@ -53,8 +53,8 @@ code = "6727151226673927"
 asks = "An instruction that not every processor has"
 item = "word"
 forms = ["count_bits", "count_bits_by_hand"]
-why = """The compiler refuses `popcount`, so the bits are counted with masks and a multiplication, in two loops. The instruction `popcnt` would take 1.2 cycles for a word."""
-code = "9493bd71d0edb345"
+why = """The loop is there twice, and each counts with masks and a multiplication. gcc does the same once, since not every processor has `popcnt`. With that instruction it would take 1.2 cycles for a word."""
+code = "a5649ea6a0b3492e"
 
 [fnv1a]
 asks = "A chain in which each round waits for the last"
