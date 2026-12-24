@@ -17,7 +17,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 
 ## Remaining
 - A fact that is proved in the source counts where the program says `proved(h)`. The reader could add `known` for each hypothesis by itself (question 301).
-- 64-bit divisions by a constant stay divisions. `Op::high_product` is there now, so only the rule is missing. The proofs in `reciprocal.hthr` hold for any width.
+- `x % c == 0` still computes the quotient, and a division by 7 of a `u64` that is known to be small still takes the long form.
 - When `read` makes `prefix` and `suffix` from a program, two rules are worth having: the length of `take(b, n)` is `n`, and a word of it is the word of `b`. No rule has to know them now. For `drop` the first can't be a rule: that its length fits in a word doesn't say so of the whole buffer.
 - Overwritten stores stay if a label or a loop is in between ([[bytes-level-passes]]).
 - The report doesn't name the values of a loop as the source does ([[optimizer-rules-as-theorems]]).
@@ -34,7 +34,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 Questions 300 to 305 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.
 
 ## Resume
-The rule for 64-bit divisions by a constant, and then overwritten stores past labels and loops.
+The page about a processor model ([[optimizer-infers-from-a-processor-model]]), and then overwritten stores past labels and loops.
 
 ## Handoff
 - `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner`, `steps` and `guesses` what it tries, `holding` what is known in every round of a loop, `thin` what leaves things out, with `looks` for buffers that are needed in part, `late` what moves values into the arm that uses them, with `alone` and `waiting`, `choose` what makes a choice of an `if`, `standard` and its neighbours the rules, `missing` the report.
