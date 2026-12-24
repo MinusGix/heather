@@ -41,3 +41,7 @@ It cost me half an hour in `lib/native/machine/frame.hthr`, where a check of the
 ## Done when
 
 The theorem above checks as fast with the import as without it.
+
+## Log
+
+- 2026-12-24: A much smaller case, with `import x86::Base::Bits;`: `16 * i + 16 = 16 * Succ(i)` checks, and `32 * i + 32 = 32 * Succ(i)` stops with "exhausted fuel or structural limit" after 0.8 s. Without the import the one with 64 takes 0.01 s. In a proof with more hypotheses the same step took 15 s (`lib/x86/Thread/Programs/Sha256Blocks.hthr`), and a goal that needs only `Succ(i) + k == n` then fails with a counterexample that treats `Succ(i) + k` as an unknown.
