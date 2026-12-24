@@ -1,0 +1,9 @@
+// Small facts about numbers for operands in parts, stated without the model's operators. This file is
+// ours.
+import std::num;
+
+theorem part_starts(a, k, len, n, p: Nat, some: 0 < len, inside: k + len <= n, h: a + n <= p): a + k < p { by omega }
+
+theorem part_fits(a, k, len, n, p: Nat, inside: k + len <= n, h: a + n <= p): (a + k) + len <= p { by omega }
+
+theorem part_small(k, len, n, p: Nat, inside: k + len <= n, h: n <= p): len <= p { by omega }
