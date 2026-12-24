@@ -12,6 +12,7 @@
 // and `Graph::searched` says that the function does find it.
 export import self::reach;
 import std::core::condition;
+import std::core::loop;
 import std::tactic::ground;
 
 // What a search finds that begins at each node of `todo` and leaves out what it has
@@ -23,7 +24,7 @@ fn Graph::explore<V: Compare>(g: Graph<V>, n: ℕ, seen, todo: List<V>) → List
             Nil => Nil,
             Cons(x, _) with (rest) => if seen.has(x) = true { rest(seen) } else {
                 let below := [x, ..deeper([x, ..seen], g.next(x).elems)];
-                append(rest(append(below, seen)), below)
+                rest(below ++ seen) ++ below
             }
         }
     }
@@ -39,15 +40,15 @@ inductive Search<V: Compare>(g: Graph<V>): List<V> → List<V> → List<V> → S
         x: V,
         new: seen.has(x) = false,
         below: Search(g, [x, ..seen], g.next(x).elems, inner),
-        rest: Search(g, append([x, ..inner], seen), todo, later)
-    ): Search(g, seen, [x, ..todo], append(later, [x, ..inner])),
+        rest: Search(g, [x, ..inner] ++ seen, todo, later)
+    ): Search(g, seen, [x, ..todo], later ++ [x, ..inner]),
 }
 
 namespace Graph<V: Compare> {
     theorem explore_skip(g: Graph<V>, n: ℕ, { seen: List<V> }, { x: V }, h: seen.has(x) = true, todo: List<V>): g.explore(Succ(n), seen, [x, ..todo]) = g.explore(Succ(n), seen, todo) { Condition::taken(h) }
 
     theorem explore_visit(g: Graph<V>, n: ℕ, { seen: List<V> }, { x: V }, h: ¬(seen.has(x) = true), todo: List<V>):
-        g.explore(Succ(n), seen, [x, ..todo]) = append(g.explore(Succ(n), [x, ..append(g.explore(n, [x, ..seen], g.next(x).elems), seen)], todo), [x, ..g.explore(n, [x, ..seen], g.next(x).elems)])
+        g.explore(Succ(n), seen, [x, ..todo]) = g.explore(Succ(n), [x, ..g.explore(n, [x, ..seen], g.next(x).elems) ++ seen], todo) ++ [x, ..g.explore(n, [x, ..seen], g.next(x).elems)]
     {
         Condition::skipped(h)
     }
@@ -58,7 +59,7 @@ namespace Graph<V: Compare> {
 
     // One step deeper, there is one node less to find.
     theorem explored(g: Graph<V>, n: ℕ, seen, todo: List<V>):
-        (g.unseen(seen)).size() < n → (∀ x: V, todo.has(x) = true → g.nodes.has(x) = true) → Search(g, seen, todo, g.explore(n, seen, todo))
+        g.unseen(seen).size() < n → (∀ x: V, todo.has(x) = true → g.nodes.has(x) = true) → Search(g, seen, todo, g.explore(n, seen, todo))
     {
         match n generalizing (seen, todo) {
             0 => λ none => match (by omega: Empty) {},
@@ -71,14 +72,14 @@ namespace Graph<V: Compare> {
                         Search::Skip(seen, t, _, x, old, rest(seen, enough, others))
                     } else {
                         let below := [x, ..g.explore(m, [x, ..seen], g.next(x).elems)];
-                        have less: (g.unseen([x, ..seen])).size() < (g.unseen(seen)).size() := FinSet::size_lt(
+                        have less: g.unseen([x, ..seen]).size() < g.unseen(seen).size() := FinSet::size_lt(
                             λ a m => by ground(g.has_unseen([x, ..seen], a), g.has_unseen(seen, a), V.eq_bit(a, x)),
                             λ all => by ground(all(x), g.has_unseen([x, ..seen], x), g.has_unseen(seen, x), V.eq_bit(x, x)),
                         );
-                        have fewer: (g.unseen(append(below, seen))).size() <= (g.unseen(seen)).size() :=
-                            FinSet::size_le(λ a m => by ground(g.has_unseen(append(below, seen), a), g.has_unseen(seen, a), List::has_append(below, seen, a)));
+                        have fewer: g.unseen(below ++ seen).size() <= g.unseen(seen).size() :=
+                            FinSet::size_le(λ a m => by ground(g.has_unseen(below ++ seen, a), g.has_unseen(seen, a), List::has_append(below, seen, a)));
                         let deep := deeper([x, ..seen], g.next(x).elems, by omega, λ y m => by ground(g.has_next(x, y), g.ends(a := x, b := y)));
-                        let wide := rest(append(below, seen), by omega, others);
+                        let wide := rest(below ++ seen, by omega, others);
                         Search::Visit(seen, t, _, _, x, Condition::is_false(_, old), deep, wide)
                     }
                 }
@@ -90,7 +91,7 @@ namespace Graph<V: Compare> {
     fn search(g: Graph<V>, seen, todo: List<V>) → List<V> { g.explore(g.nodes.size() + 1, seen, todo) }
 
     theorem searched(g: Graph<V>, seen, todo: List<V>, inside: ∀ x: V, todo.has(x) = true → g.nodes.has(x) = true): Search(g, seen, todo, g.search(seen, todo)) {
-        have few: (g.unseen(seen)).size() <= g.nodes.size() := FinSet::size_le(λ a m => by ground(g.has_unseen(seen, a)));
+        have few: g.unseen(seen).size() <= g.nodes.size() := FinSet::size_le(λ a m => by ground(g.has_unseen(seen, a)));
         g.explored(g.nodes.size() + 1, seen, todo, by omega, inside)
     }
 }
@@ -120,9 +121,9 @@ namespace Search<V: Compare> {
             Visit(seen, _, inner, later, x, new, _, _) with (below, rest) => ⟨nodup_append(
                 later,
                 [x, ..inner],
-                λ a m n => by ground(rest.right(a), (List::has_iff_mem(later, a)).mpr(m), (List::has_iff_mem([x, ..inner], a)).mpr(n), List::has_append(inner, seen, a)),
+                λ a m n => by ground(rest.right(a), List::has_iff_mem(later, a).mpr(m), List::has_iff_mem([x, ..inner], a).mpr(n), List::has_append(inner, seen, a)),
                 rest.left,
-                ⟨λ m => by ground(below.right(x), (List::has_iff_mem(inner, x)).mpr(m), V.eq_bit(x, x)), below.left⟩,
+                ⟨λ m => by ground(below.right(x), List::has_iff_mem(inner, x).mpr(m), V.eq_bit(x, x)), below.left⟩,
             ), λ a m => by ground(below.right(a), rest.right(a), List::has_append(later, [x, ..inner], a), List::has_append(inner, seen, a), V.eq_bit(a, x))⟩
         }
     }
@@ -178,7 +179,7 @@ namespace Led<V: Compare> {
         }
     }
 
-    theorem join(g: Graph<V>, xs, ys, seen: List<V>): Led(g, seen, xs) → Led(g, seen, ys) → Led(g, seen, append(xs, ys)) {
+    theorem join(g: Graph<V>, xs, ys, seen: List<V>): Led(g, seen, xs) → Led(g, seen, ys) → Led(g, seen, xs ++ ys) {
         match xs generalizing (seen) {
             Nil => λ _ k => k,
             Cons(x, _) with (ih) => λ h k => ⟨h.left, ih([x, ..seen], h.right, more(g, ys, seen, [x, ..seen], λ _ m => Inr(m), k))⟩
@@ -195,7 +196,7 @@ theorem Led::earlier<V: Compare>(g: Graph<V>, seen, xs: List<V>, b: V):
         Cons(x, t) with (ih) => λ led m new => if here: b = x {
             let ⟨a, there, e⟩ := led.left;
             rw(here);
-            ⟨a, e, Inl((List::has_iff_mem(_, _)).mpr(there))⟩
+            ⟨a, e, Inl(List::has_iff_mem(_, _).mpr(there))⟩
         } else {
             let ⟨a, e, there⟩ := ih([x, ..seen], led.right, by ground(m, V.eq_bit(b, x), here), by ground(new, V.eq_bit(b, x), here));
             ⟨a, e, by ground(there, V.eq_bit(a, x), V.eq_bit(b, x), here)⟩
@@ -232,14 +233,14 @@ namespace Graph<V: Compare> {
         let xs := g.reverse_postorder(s);
         have out: (∀ a, b: V, xs.has(a) = true → g.edge(a, b) = true → xs.has(b) = true) := λ a b m e => by ground(Search::closed_below(search, m, e));
         ⟨λ m => match m {
-            Inl(e) => ⟨Nil, sym(_, _, e)⟩,
-            Inr(m) => Search::reaches(search, b, (List::has_iff_mem(_, b)).mpr(m)),
-        }, λ h => (List::has_iff_mem(xs, b)).mp(Reaches::keeps(λ a => xs.has(a) = true, out, by ground(V.eq_bit(s, s)), h))⟩
+            Inl(e) => ⟨Nil, flip(e)⟩,
+            Inr(m) => Search::reaches(search, b, List::has_iff_mem(_, b).mpr(m)),
+        }, λ h => List::has_iff_mem(xs, b).mp(Reaches::keeps(λ a => xs.has(a) = true, out, by ground(V.eq_bit(s, s)), h))⟩
     }
 
     theorem nodup_reverse_postorder(g: Graph<V>, s: V): NoDup(g.reverse_postorder(s)) {
         let ⟨once, new⟩ := Search::once(g.searched_next(s));
-        ⟨λ again => by ground(new(s), (List::has_iff_mem(_, s)).mpr(again), V.eq_bit(s, s)), once⟩
+        ⟨λ again => by ground(new(s), List::has_iff_mem(_, s).mpr(again), V.eq_bit(s, s)), once⟩
     }
 
     theorem led_reverse_postorder(g: Graph<V>, s: V): ∃ rest: List<V>, g.reverse_postorder(s) = [s, ..rest] ∧ Led(g, [s], rest) {
@@ -254,5 +255,5 @@ namespace Graph<V: Compare> {
 
     theorem nodup_postorder(g: Graph<V>, s: V): NoDup(g.postorder(s)) { List::nodup_rev(g.reverse_postorder(s), g.nodup_reverse_postorder(s)) }
 
-    theorem postorder_last(g: Graph<V>, s: V): ∃ first: List<V>, g.postorder(s) = append(first, [s]) { ⟨_, Refl()⟩ }
+    theorem postorder_last(g: Graph<V>, s: V): ∃ first: List<V>, g.postorder(s) = first ++ [s] { ⟨_, Refl()⟩ }
 }
