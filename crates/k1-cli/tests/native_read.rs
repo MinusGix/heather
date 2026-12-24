@@ -77,7 +77,7 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
 
 /// The same where the function has others in it, or loops.
 const REFUSED_WITHIN: &[(&str, &str, &str, &str)] = &[
-    ("fn pick(xs: List<u8>, i: Nat, h: i < len(xs)) → u8 {\n    let y: u8 = 5;\n    y + xs[i]\n}\n\nfn f(xs: List<u8>, h: 7 < len(xs), i: u8) → u8 {\n    let mut t = i;\n    for j in i { t := t + pick(xs, len(xs) / 2, by omega); }\n    t\n}", "match xs { Nil => 0, Cons(_, _) with (ih) => Succ(ih) }", "y + xs[i]", "used by `pick`"),
+    ("fn pick(xs: List<u8>, i: Nat, h: i < len(xs)) → u8 {\n    let y: u8 = 5;\n    y + xs[i]\n}\n\nfn f(xs: List<u8>, h: 7 < len(xs), i: u8) → u8 {\n    let mut t = i;\n    for j in i { t := t + pick(xs, len(xs) / 2, by omega); }\n    t\n}", "match xs { [] => 0, [_, .._] with (ih) => Succ(ih) }", "y + xs[i]", "used by `pick`"),
     ("struct Range {\n    from: u64,\n    to: u64\n}\n\nfn width(r: Range, n: Nat) → u64 {\n    if r.from < r.to { r.to - r.from } else {\n        let y: u64 = if n == 2 { 1 } else { 2 };\n        r.from * y\n    }\n}\n\nfn f(r: Range, n: Nat, x: u64) → u64 {\n    let once = width(r, n) + x;\n    once * once\n}", "n", "n == 2", "(in `width`, used by `f`)"),
     ("fn f(xs: List<u8>, n: u64, h: n.toNat() <= len(xs), g: u8 → u8) → u8 {\n    let mut t: u8 = 0;\n    for i in n {\n        let x = xs[i];\n        t := t + x;\n        if x < 10 {\n            t := t + g(x);\n        }\n    }\n    t\n}", "g(xs[v6.fst])", "g(x)", "the function that is called here isn't known"),
 ];
