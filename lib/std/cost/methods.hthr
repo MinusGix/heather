@@ -133,7 +133,8 @@ theorem halves_questions(says: ℕ → Bool, lo, hi: ℕ): (halves(lo, hi)).ques
             have digit := Nat::width_lt((by omega: 0 < hi - lo), half.below);
             by omega
         };
-        either_branch(says(m), λ(rest: Method<ℕ, Bool, ℕ>) => Succ(rest.questions(says)) <= width(hi - lo), λ _ => right, λ _ => left)
+        rw(Method::questions);
+        if _ { right } else { left }
     } else {
         (by omega: 0 <= width(hi - lo))
     }
@@ -171,7 +172,7 @@ fn goes<A: Compare>(xs: List<A>, key: A, i: ℕ) → Bool {
 }
 
 // The method asks about the middle `m`, and goes on behind it or before it.
-theorem halves_next<A: Compare>(xs: List<A>, key: A, { lo, hi, m, next: ℕ }, some: lo < hi, is: m = lo + (hi - lo) / 2, after: next = m + 1, here: m < len(xs)): {
+theorem halves_next<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m, next: ℕ }, { here: m < len(xs) }, some: lo < hi, is: m = lo + (hi - lo) / 2, after: next = m + 1): {
     let says := goes(xs, key);
     let GoesOn := λ(rest: Method<ℕ, Bool, ℕ>) => (halves(lo, hi)).result(says) = rest.result(says) ∧ (halves(lo, hi)).questions(says) = (rest.questions(says)) + 1;
     (xs[m] < key → GoesOn(halves(next, hi))) ∧ (¬(xs[m] < key) → GoesOn(halves(lo, m)))
@@ -207,27 +208,22 @@ theorem lower_bound_is_halves<N: Natural, A: Compare>(xs: List<A>, key: A, fits:
     let place := (halves(0, len(xs))).result(says);
     have zero: (N.of(0)).toNat() = 0 := by omega;
     have whole: (N.of(len(xs))).toNat() = len(xs) := N.whole(fits);
-    have over: ∀ lo, hi: ℕ, ¬(lo < hi ∧ hi <= len(xs)) → hi <= len(xs) → hi <= lo := λ lo hi stop inside => if more: lo < hi { false_elim(stop(⟨more, inside⟩)) } else { by omega };
     ⟨{
-        have start: (N.of(len(xs))).toNat() <= len(xs) ∧ (halves((N.of(0)).toNat(), (N.of(len(xs))).toNat())).result(says) = place := {
+        rw(lower_bound);
+        apply Loop::keeps(lower_bound::loop<N, A>(xs, key), λ now => now.hi.toNat() <= len(xs) ∧ (halves(now.lo.toNat(), now.hi.toNat())).result(says) = place);
+        ?start := {
             rw(zero, whole);
             ⟨le_refl(_), Refl()⟩
         };
-        rw(lower_bound);
-        apply Loop::keeps(lower_bound::loop<N, A>(xs, key), λ now => now.hi.toNat() <= len(xs) ∧ (halves(now.lo.toNat(), now.hi.toNat())).result(says) = place, _, Q = λ end => end.lo.toNat() = place, start = start);
         ?round := λ now more so_far => {
-            let (lo, hi) := now;
-            let ⟨is, next⟩ := middle_is(lo, hi, more.left);
-            let mid := middle(lo, hi, more.left);
-            have low: (lo + (hi - lo) / 2).toNat() <= len(xs) := le_trans(_, _, _, le_of_lt(_, _, mid.high), so_far.left);
-            apply either_branch(_, λ(then: (lo: N, hi: N)) => then.hi.toNat() <= len(xs) ∧ (halves(then.lo.toNat(), then.hi.toNat())).result(says) = place);
-            ?yes := λ yes => ⟨so_far.left, ((halves_next(xs, key, more.left, is, next, _)).left((A.lt_test()).reflects.left(yes))).left.symm.trans(so_far.right)⟩;
-            ?no := λ no => ⟨low, ((halves_next(xs, key, more.left, is, next, _)).right((A.lt_test()).reflects.right(no))).left.symm.trans(so_far.right)⟩;
+            let ⟨inside, same⟩ := so_far;
+            let ⟨is, next⟩ := middle_is(now.lo, now.hi, more.left);
+            if less: _ { ⟨inside, (halves_next(more.left, is, next).left(less)).left.symm.trans(same)⟩ } else { ⟨by omega, (halves_next(more.left, is, next).right(less)).left.symm.trans(same)⟩ }
         };
-        ?end := λ now stop so_far => {
-            have same := so_far.right;
-            rw(whole) in stop;
-            rw(halves_over(over(now.lo.toNat(), now.hi.toNat(), stop, so_far.left))) in same;
+        ?end := λ now over so_far => {
+            let ⟨inside, same⟩ := so_far;
+            rw(whole) in over;
+            rw(halves_over((by omega: now.hi.toNat() <= now.lo.toNat()))) in same;
             same
         };
     }, {
@@ -235,23 +231,18 @@ theorem lower_bound_is_halves<N: Natural, A: Compare>(xs: List<A>, key: A, fits:
             rw(zero, whole);
             Refl()
         };
-        have inside_all: (N.of(len(xs))).toNat() <= len(xs) := by omega;
         have rounds: Loop::round_count(lower_bound::loop<N, A>(xs, key), (0, N.of(len(xs)))) = (halves((N.of(0)).toNat(), (N.of(len(xs))).toNat())).questions(says) := {
-            apply Loop::round_count_is(lower_bound::loop<N, A>(xs, key), Refl(), λ now => (halves(now.lo.toNat(), now.hi.toNat())).questions(says), λ now => now.hi.toNat() <= len(xs), start = inside_all);
+            apply Loop::round_count_is(lower_bound::loop<N, A>(xs, key), Refl(), λ now => (halves(now.lo.toNat(), now.hi.toNat())).questions(says), λ now => now.hi.toNat() <= len(xs));
             ?round := λ now more inside => {
-                let (lo, hi) := now;
-                let ⟨is, next⟩ := middle_is(lo, hi, more.left);
-                let mid := middle(lo, hi, more.left);
-                have low: (lo + (hi - lo) / 2).toNat() <= len(xs) := le_trans(_, _, _, le_of_lt(_, _, mid.high), inside);
-                apply either_branch(_, λ(then: (lo: N, hi: N)) => then.hi.toNat() <= len(xs) ∧ (halves(then.lo.toNat(), then.hi.toNat())).questions(says) + 1 = (halves(lo.toNat(), hi.toNat())).questions(says));
-                ?yes := λ yes => ⟨inside, ((halves_next(xs, key, more.left, is, next, _)).left((A.lt_test()).reflects.left(yes))).right⟩;
-                ?no := λ no => ⟨low, ((halves_next(xs, key, more.left, is, next, _)).right((A.lt_test()).reflects.right(no))).right⟩;
+                let ⟨is, next⟩ := middle_is(now.lo, now.hi, more.left);
+                if less: _ { ⟨inside, (halves_next(more.left, is, next).left(less)).right⟩ } else { ⟨by omega, (halves_next(more.left, is, next).right(less)).right⟩ }
             };
-            ?done := λ now stop inside => {
-                rw(whole) in stop;
-                rw(halves_over(over(now.lo.toNat(), now.hi.toNat(), stop, inside)));
+            ?done := λ now over inside => {
+                rw(whole) in over;
+                rw(halves_over((by omega: now.hi.toNat() <= now.lo.toNat())));
                 Refl()
             };
+            ?start := by omega;
         };
         rounds.trans(all)
     }⟩

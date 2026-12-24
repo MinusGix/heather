@@ -100,13 +100,13 @@ theorem Sorted::places<A: Compare>({ xs: List<A> }, h: Sorted(xs), { i, j: ℕ }
 }
 
 // The element in the middle goes before `key`, and so does all that stands before it.
-theorem Found::above<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m, next: ℕ }, sorted: Sorted(xs), known: Found(xs, key, lo, hi), mid: Middle(lo, hi, m, next), here: m < len(xs), less: xs[m] < key): Found(xs, key, next, hi) {
+theorem Found::above<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m, next: ℕ }, { here: m < len(xs) }, known: Found(xs, key, lo, hi), sorted: Sorted(xs), mid: Middle(lo, hi, m, next), less: xs[m] < key): Found(xs, key, next, hi) {
     let ⟨_, high, next_is, _, _⟩ := mid;
     Found { order: by omega, inside: known.inside, left: λ i early => A.lt_of_le_of_lt(Sorted::places(sorted, _, _, by omega), less), right: known.right }
 }
 
 // It doesn't, and neither does what stands after it.
-theorem Found::below<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m, next: ℕ }, sorted: Sorted(xs), known: Found(xs, key, lo, hi), mid: Middle(lo, hi, m, next), here: m < len(xs), no: ¬(xs[m] < key)): Found(xs, key, lo, m) {
+theorem Found::below<A: Compare>({ xs: List<A> }, { key: A }, { lo, hi, m, next: ℕ }, { here: m < len(xs) }, known: Found(xs, key, lo, hi), sorted: Sorted(xs), mid: Middle(lo, hi, m, next), no: ¬(xs[m] < key)): Found(xs, key, lo, m) {
     Found { order: mid.low, inside: le_of_lt(_, _, here), left: known.left, right: λ i h late => A.le_trans(A.le_of_not_lt(no), Sorted::places(sorted, _, _, late)) }
 }
 
@@ -114,24 +114,20 @@ theorem lower_bound_finds<N: Natural, A: Compare>(xs: List<A>, key: A, sorted: S
     let place := (lower_bound(xs, key): N).toNat();
     Found(xs, key, place, place)
 } {
-    have start: Found(xs, key, (N.of(0)).toNat(), (N.of(len(xs))).toNat()) := {
-        rw((by omega: (N.of(0)).toNat() = 0), N.whole(fits));
-        Found { order: by omega, inside: le_refl(_), left: λ i none => match (by omega: Empty) {}, right: λ i h late => match (by omega: Empty) {} }
-    };
     rw(lower_bound);
-    // while lo < hi && hi <= n
-    apply Loop::keeps(lower_bound::loop(xs, key), λ now => Found(xs, key, now.lo.toNat(), now.hi.toNat()), _, Q = λ end => Found(xs, key, end.lo.toNat(), end.lo.toNat()), start = start);
+    apply Loop::keeps(lower_bound::loop(xs, key), λ now => Found(xs, key, now.lo.toNat(), now.hi.toNat()));
+    ?start := {
+        rw((by omega: (N.of(0)).toNat() = 0), N.whole(fits));
+        Found { order: by omega, inside: by omega, left: λ i early => false_elim(by omega), right: λ i here late => false_elim(by omega) }
+    };
     ?round := λ now more known => {
-        let (lo, hi) := now;
-        let mid := middle(lo, hi, more.left);
-        // if xs[m] < key
-        apply either_branch(_, λ(then: (lo: N, hi: N)) => Found(xs, key, then.lo.toNat(), then.hi.toNat()));
-        ?yes := λ yes => Found::above(sorted, known, mid, _, (A.lt_test()).reflects.left(yes));
-        ?no := λ no => Found::below(sorted, known, mid, _, (A.lt_test()).reflects.right(no));
+        let mid := middle(now.lo, now.hi, more.left);
+        if less: _ { known.above(sorted, mid, less) } else { known.below(sorted, mid, less) }
     };
     ?end := λ now over known => {
+        let ⟨order, inside, _, _⟩ := known;
         rw(N.whole(fits)) in over;
-        have met: now.hi.toNat() = now.lo.toNat() := if more: now.lo < now.hi { false_elim(over(⟨more, known.inside⟩)) } else { le_antisym(_, _, by omega, known.order) };
+        have met: now.hi.toNat() = now.lo.toNat() := by omega;
         rw(met) in known;
         known
     };
@@ -144,10 +140,9 @@ theorem lower_bound_rounds<N: Natural, A: Compare>(xs: List<A>, key: A): Loop::r
     have rounds: Loop::round_count(lower_bound::loop<N, A>(xs, key), (0, N.of(len(xs)))) <= left((0, N.of(len(xs)))) := {
         apply Loop::round_count_le(lower_bound::loop(xs, key), Refl(), left, λ _ => 0 = 0, start = Refl());
         ?round := λ now more _ => {
-            let (lo, hi) := now;
-            let mid := middle(lo, hi, more.left);
-            have some: 0 < hi.toNat() - lo.toNat() := by omega;
-            ⟨Refl(), either_branch(_, λ then => left(then) < left((lo, hi)), λ _ => Nat::width_lt(some, mid.above), λ _ => Nat::width_lt(some, mid.below))⟩
+            let mid := middle(now.lo, now.hi, more.left);
+            have some: 0 < now.hi.toNat() - now.lo.toNat() := by omega;
+            if _ { ⟨Refl(), Nat::width_lt(some, mid.above)⟩ } else { ⟨Refl(), Nat::width_lt(some, mid.below)⟩ }
         };
     };
     have most: (N.of(len(xs))).toNat() - (N.of(0)).toNat() <= len(xs) := by omega;

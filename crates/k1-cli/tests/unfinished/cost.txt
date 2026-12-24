@@ -1,7 +1,4 @@
-# std::cost: examples that count in unary or play a loop on the model of a processor, and what rests on the equations of merge_sort and of the loop of lower_bound (issues/small-kernel-repeats-shared-terms.md)
-# std::cost: examples that count in unary, and four that are or rest on equations that Heather writes for functions with several `&mut` (issues/small-kernel-repeats-shared-terms.md)
-std::cost::binary_counter::count_to_eight
-std::cost::binary_search::search_from_place
+# std::cost: examples that count in unary, and what rests on the equations of merge_sort and of the loop of lower_bound (issues/small-kernel-repeats-shared-terms.md)
 std::cost::euclid::euclid_computes
 std::cost::growing_vector::nine_pushes
 std::cost::growth::starts_for_100

@@ -38,7 +38,7 @@ fn lower_bound<A: Compare>(xs: List<A>, key: A) → ℕ {
 }
 ```
 
-The test says `hi <= len(xs)` only because a loop can't say yet what it keeps.
+The test says `hi <= len(xs)` only until Heather finds for itself what a loop keeps ([question 429](../tactics/proofs-that-follow-the-program-design.md#10-questions)). [plain_search.hthr](../../examples/loops-sketch/plain_search.hthr) is this program on ℕ alone.
 
 **2. Why one can't write `cost(lower_bound)`.** A function in Heather is what it computes, and nothing else. Take a search that compares twice:
 
@@ -418,9 +418,18 @@ over numbers is fine! [...] Though not everything needs to be generic over the n
 | `le` and `less` as arguments | gone. The class `Compare` is an order in which one can find out |
 | `n` beside `xs`, with a proof that it is right | gone. `N.of(len(xs))` is never more than `len(xs)`, whatever the limit, and `omega` knows it |
 | `nth(xs, i) = Some(x)` in place of `xs[i]` | gone. A theorem about `xs[m]` takes the proof that `m` is inside as an argument, so it is about any such proof |
-| `hi <= n` in the test | still there, until a loop can say what it keeps ([issue](../../issues/loop-invariant-in-source-k1.md)) |
 | `now.snd.fst` | gone. The state of a loop has the names of its variables, `now.lo` and `now.hi` |
-| `either_branch`, and `A.lt_test().reflects` | still there. The step that a proof takes with `if on: xs[m] < key` doesn't find the program's `if`, since that has another proof inside of `xs[m]`. `if on: _`, "the next test in the goal", is agreed ([issue](../../issues/rules-for-an-if-that-uses-its-test.md)) and would do it. `ground` is no way around: it takes `xs` apart to look for `xs[m]`, and doesn't know that `is_le(key, x) = false` is `x < key` |
+| `either_branch(_, λ then => …, …)` | gone. `if less: _ { … } else { … }` takes the next test from the goal, so the proof has the shape of the program |
+| `hi <= n` in the test | still there. Heather is to find what a loop keeps ([question 429](../tactics/proofs-that-follow-the-program-design.md#10-questions)), and then it goes |
+
+This is the round of the loop in the proof that the place is right:
+
+```heather
+?round := λ now more known => {
+    let mid := middle(now.lo, now.hi, more.left);
+    if less: _ { known.above(sorted, mid, less) } else { known.below(sorted, mid, less) }
+};
+```
 
 **203. Which programs are written like this?** Answered: where it helps, and not everywhere. An algorithm that is used on words and whose growth matters gets `N`. Others say ℕ or `u64`.
 
@@ -461,10 +470,10 @@ A program lent a function, and a theorem lent a counter. It is one `merge` both 
 | Lines, with all proofs | lent | now |
 | --- | ---: | ---: |
 | merge sort | 394 | 255 |
-| binary search, twice before, on ℕ and for any `N` | 427 | 176 |
+| binary search, twice before, on ℕ and for any `N` | 427 | 171 |
 | the vector | 158 | 109 |
 | the counter | 171 | 117 |
-| no method is better than binary search, now for any `N` | 233 | 265 |
+| no method is better than binary search, now for any `N` | 233 | 256 |
 | the class, with its counter and what they promise | 150 | 49, for the class alone |
 
 The same is proved as before. Two sentences changed: the vector copies "at most" and not "fewer than" `2 * n`, and the counter's bound is an equation now.
