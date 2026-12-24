@@ -1,226 +1,196 @@
-"""Offline checks for sentinel evidence and publication boundaries."""
-import contextlib
-from importlib.machinery import SourceFileLoader
-from importlib.util import module_from_spec, spec_from_loader
-import io
+#!/usr/bin/env python3
+"""Runs scripts/sentinel and scripts/master-status on a small repository whose
+scripts/test reads the results from a file."""
 import json
 import os
 from pathlib import Path
-import signal
-import sys
+import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
 
-sys.dont_write_bytecode = True
-loader = SourceFileLoader("sentinel", str(Path(__file__).with_name("sentinel")))
-s = module_from_spec(spec_from_loader(loader.name, loader))
-loader.exec_module(s)
+HERE = Path(__file__).resolve().parent
+# `results` has a line for each test, such as `add FAILED`, or one word: `broken`
+# for a commit that doesn't build, `library` for one that stops at the library check.
+FAKE_TEST = r"""#!/bin/bash
+echo "$(git rev-parse HEAD) $*" >> "$RUNS"
+case $(cat results) in
+  broken) echo 'error: could not compile'; exit 101 ;;
+  library) echo 'error: bad proof'; echo '== stopped at: library check =='; exit 1 ;;
+esac
+if [[ ${1-} == --checks ]]; then exit; fi
+[[ -e crates/a/tests/t.rs ]] || { echo 'error: no test target named `t` in `a` package'; exit 101; }
+echo '     Running tests/t.rs (target/debug/deps/t-1)'
+failed=0 passed=0
+while read -r name result; do
+  if [[ -n ${1-} && " $* " != *" $name "* ]]; then continue; fi
+  # `alone` fails in a full run only.
+  if [[ $name == alone && -n ${1-} ]]; then result=ok; fi
+  echo "test $name ... $result"
+  if [[ $result == ok ]]; then passed=$((passed + 1)); else failed=$((failed + 1)); fi
+done < results
+echo "test result: x. $passed passed; $failed failed; 0 ignored;"
+if ((failed)); then echo "[done  1/1] crates/a/tests/t.rs: FAIL (exit=101, $failed failed, 1 s)"
+else echo '[done  1/1] crates/a/tests/t.rs: PASS (1 s)'; fi
+echo "== suite: $passed passed, $failed failed, 0 ignored =="
+((failed == 0))
+"""
 
-HEAD = "d" * 40
-GREEN = "== suite: 10 passed, 0 failed, 3 ignored =="
-RED = "[done  1/1] tests/example: FAIL (exit=101, 2 failed)\n== suite: 8 passed, 2 failed, 3 ignored =="
-PREVIOUS = dict(commit="a" * 40, date="2026-12-08T08:53:25Z", suite=GREEN)
 
-
-class SentinelTest(unittest.TestCase):
+class Master(unittest.TestCase):
     def setUp(self):
-        stack = contextlib.ExitStack()
-        self.addCleanup(stack.close)
-        root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        stack.enter_context(patch.multiple(s, ROOT=root, OUT=root / "target/sentinel", STORE_ROOT=root / "target"))
-        stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-        self.refs = f"{HEAD}\trefs/heads/master"
-        self.remote = []
-        stack.enter_context(patch.object(s, "git", side_effect=self.git))
-        stack.enter_context(patch.object(s, "fetch_manifest", return_value=PREVIOUS))
-        stack.enter_context(patch.object(s, "seed", return_value=1))
-        self.audit_report = s.audit_report
-        self.audit = stack.enter_context(patch.object(s, "audit_report", return_value=(0, "Audit done.")))
-        stack.enter_context(patch.object(s, "push_status", side_effect=self.save))
-        self.publish = stack.enter_context(patch.object(s, "publish", return_value=True))
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.top = Path(temporary.name).resolve()
+        self.repo = self.top / "repo"
+        self.runs = self.top / "runs"
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env |= dict(RUNS=str(self.runs), GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null",
+                         **{f"GIT_{who}_{what}": "t@example.org" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")})
+        subprocess.run(["git", "init", "--quiet", "--bare", self.top / "origin"], check=True)
+        subprocess.run(["git", "init", "--quiet", "--initial-branch=master", self.repo], check=True)
+        self.git("remote", "add", "origin", str(self.top / "origin"))
+        for name, text in {".gitignore": "/target\n", "crates/a/Cargo.toml": '[package]\nname = "a"\n',
+                           "crates/a/tests/t.rs": "", "docs/infrastructure/master-failures.json": "[]",
+                           "scripts/test": FAKE_TEST, "scripts/sentinel": (HERE / "sentinel").read_text(),
+                           "scripts/master-status": (HERE / "master-status").read_text()}.items():
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+            path.chmod(0o755)
 
-    def git(self, *args, **kwargs):
-        if args == ("rev-parse", "HEAD"):
-            return HEAD
-        if args[0] == "ls-remote":
-            return self.refs
-        if args[0] in ("status", "fetch"):
-            return ""
-        if args == ("rev-parse", "FETCH_HEAD"):
-            return "parent"
-        if args == ("show", "FETCH_HEAD:latest.json"):
-            return json.dumps(self.prior)
-        self.fail(f"unexpected Git command {args}")
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.repo, env=self.env, check=True, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.strip()
 
-    def latest(self):
-        return json.loads((s.OUT / "latest.json").read_text())
+    def commit(self, title, *results):
+        """A commit of master, pushed, with these results."""
+        (self.repo / "results").write_text("\n".join(results) + "\n")
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "--allow-empty", "--message", title)
+        self.git("push", "--quiet", "origin", "master")
+        return self.git("rev-parse", "HEAD")
 
-    def save(self, parent):
-        self.remote.append(self.latest())
-        return "parent"
+    def call(self, script, *args, status=0):
+        done = subprocess.run([self.repo / "scripts" / script, *args], cwd=self.repo, env=self.env, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(done.returncode, status, done.stdout)
+        return done.stdout
 
-    def test_incomplete_evidence(self):
-        for code, output in [
-            (0, ""), (1, "build error"), (1, GREEN), (0, GREEN + "\n" + GREEN),
-            (0, "== suite: 0 passed, 0 failed, 0 ignored =="),
-            (-9, GREEN), (0, "[suite timeout: killed children]\n" + GREEN),
-            (0, "[suite daemon exited unexpectedly: code=none, signal=SIGABRT]\n" + GREEN),
-            (0, "[done  1/1] target: TERMINATED (signal=SIGTERM)\n" + GREEN),
-            (101, "== suite: INCOMPLETE (7 passed before death, 0 failed) =="),
-        ]:
-            with self.subTest(output=output):
-                self.assertEqual(s.verdict(code, output)["state"], "incomplete")
+    def record(self):
+        return json.loads((self.repo / "target/sentinel/latest.json").read_text())
 
-    def test_timeout_keeps_partial_failures_and_skips_bisect(self):
-        output = ("[done  1/4] alpha: FAIL (exit=101, 2 failed)\n"
-                  "[suite timeout: exceeded 1800s wall-clock ceiling]\n"
-                  "[done  2/4] beta: TERMINATED (signal=SIGTERM)\n"
-                  "== suite: INCOMPLETE (7 passed before death, 2 failed) ==")
-        with patch.object(s, "run_suite", return_value=(101, output)), patch.object(s, "bisect") as bisect:
-            self.assertEqual(s.run(), 2)
-        bisect.assert_not_called()
-        self.publish.assert_not_called()
-        self.assertEqual(self.latest()["state"], "incomplete")
-        self.assertEqual(self.latest()["failed"], 2)
-        self.assertEqual(self.latest()["failed_targets"], ["alpha", "beta"])
-        self.assertIn("1800s", self.latest()["reason"])
-        self.assertEqual(self.remote[-1], self.latest())
+    def published(self):
+        return [json.loads(self.git("show", f"{commit}:latest.json")) for commit in
+                self.git("log", "--format=%H", "origin/claude/sentinel-status").split()]
 
-    def test_marker_before_suite_and_interrupt(self):
-        def interrupt(*args, **kwargs):
-            marker = self.latest()
-            self.assertEqual(marker["state"], "running")
-            self.assertEqual(marker["phase"], "suite")
-            self.assertEqual(marker["last_green"], PREVIOUS)
-            self.assertEqual(marker["last_failure"]["failed"], 2)
-            self.assertIn("Unfinished", (s.OUT / "report.md").read_text())
-            (s.OUT / "suite.log").write_text("[done  1/5] example: FAIL (exit=101, 3 failed)\n")
-            signal.raise_signal(signal.SIGTERM)
-        self.refs += f"\nparent\t{s.STATUS_REF}"
-        self.prior = dict(s.verdict(101, RED), commit="b" * 40, last_green=PREVIOUS, master=True)
-        with patch.object(s, "run_suite", side_effect=interrupt):
-            self.assertEqual(s.run(), 2)
-        self.assertIn("SIGTERM", self.latest()["reason"])
-        self.assertEqual(self.latest()["state"], "incomplete")
-        self.assertEqual(self.latest()["failed"], 3)
-        self.assertEqual(self.remote[-1]["last_failure"]["failed"], 2)
+    def test_a_new_failure_has_its_commit(self):
+        green = self.commit("start", "add ok", "mul ok")
+        self.call("sentinel", "run")
+        self.commit("fine", "add ok", "mul ok", "sub ok")
+        culprit = self.commit("breaks mul", "add ok", "mul FAILED", "sub ok")
+        self.commit("does not build", "broken")
+        new = self.commit("adds a failing test", "add ok", "mul FAILED", "sub ok", "div FAILED")
+        head = self.commit("last", "add ok", "mul FAILED", "sub ok", "div FAILED", "alone FAILED")
+        # Whatever is going on in this checkout doesn't matter.
+        (self.repo / "results").write_text("broken\n")
+        text = self.call("sentinel", "run", status=1)
+        mul, div, alone = self.record()["failures"]
+        self.assertEqual((mul["since"], mul["title"]), (culprit, "breaks mul"))
+        self.assertEqual((div["command"], div["test"], div["since"]), ("-p a --test t", "div", new))
+        self.assertIn("one of the 1 commits before it", div["note"])
+        self.assertEqual((alone.get("since"), alone["note"]), (None, "passes when it runs alone"))
+        self.assertIn(f"scripts/test -p a --test t mul; since {culprit[:12]} breaks mul", text)
+        self.assertEqual((self.repo / "results").read_text(), "broken\n")
+        # No commit runs twice for the same target.
+        runs = [line for line in self.runs.read_text().splitlines() if "--exact" in line]
+        self.assertEqual(len(runs), len(set(runs)))
+        self.assertEqual([r["state"] for r in self.published()], ["red", "red", "running", "green", "running"])
+        self.assertEqual(self.published()[2]["last_green"]["commit"], green)
 
-    def test_red_survives_interrupted_bisect(self):
-        with patch.object(s, "run_suite", return_value=(101, RED)), \
-                patch.object(s.Run, "investigate", side_effect=KeyboardInterrupt):
-            self.assertEqual(s.run(), 2)
-        self.assertEqual(self.remote[-2]["phase"], "bisect")
-        self.assertEqual(self.remote[-2]["state"], "red")
-        self.assertEqual(self.latest()["failed_targets"], ["tests/example"])
-        self.assertIn("🔴 ALSO FAILING ON MASTER", (s.OUT / "report.md").read_text())
-        self.publish.assert_not_called()
+        # The next run already knows them.
+        self.runs.write_text("")
+        self.git("checkout", "--quiet", "results")
+        after = self.commit("changes nothing", "add ok", "mul FAILED", "sub ok")
+        self.call("sentinel", "run", status=1)
+        self.assertEqual(self.runs.read_text().splitlines(), [f"{after} "])
+        self.assertEqual([(f["test"], f["since"]) for f in self.record()["failures"]], [("mul", culprit)])
 
-    def test_incomplete_probe_does_not_blame_a_commit(self):
-        with patch.object(s, "git", side_effect=["x y", "master", "", ""]) as git, \
-                patch.object(s, "target_args", return_value=[]), \
-                patch.object(s, "run_suite", return_value=(1, "compiler crashed")):
-            self.assertEqual(s.bisect(["alpha"], "base", HEAD), {})
-        git.assert_called_with("checkout", "--quiet", "master")
+        text = self.call("master-status", "mul", "other")
+        self.assertIn("and on master too: mul", text)
+        self.assertIn(f"not on master at {after[:12]}: other", text)
+        self.commit("fixed", "add ok", "mul ok")
+        self.assertIn("Not checked yet: 1 newer commits", self.call("master-status"))
+        self.call("sentinel", "run", "--local")
+        self.assertIn("All 2 tests passed on master", self.call("master-status"))
+        self.assertNotIn("🔴", self.call("master-status"))
 
-    def test_interrupt_terminates_suite_group(self):
-        with patch.object(s.subprocess, "Popen") as start, patch.object(s.os, "killpg") as kill:
-            child = start.return_value
-            child.poll.return_value = None
-            child.wait.side_effect = [KeyboardInterrupt, -signal.SIGTERM]
-            with self.assertRaises(KeyboardInterrupt):
-                s.run_suite([], s.ROOT / "test.log")
-            self.assertTrue(start.call_args.kwargs["start_new_session"])
-            kill.assert_called_once_with(child.pid, signal.SIGTERM)
+    def test_a_file_that_was_not_there_did_not_fail(self):
+        test = self.repo / "crates/a/tests/t.rs"
+        test.rename(self.top / "t.rs")
+        self.commit("start", "add ok")
+        (self.repo / "target/sentinel").mkdir(parents=True)
+        start = self.git("rev-parse", "HEAD")
+        (self.repo / "target/sentinel/latest.json").write_text(json.dumps(
+            dict(commit=start, date="2026-12-19T12:00:00Z", state="green", suite="== suite: 5 passed, 0 failed, 0 ignored ==")))
+        (self.top / "t.rs").rename(test)
+        added = self.commit("adds the file", "add FAILED")
+        self.commit("last", "add FAILED")
+        self.call("sentinel", "run", "--local", status=1)
+        self.assertEqual(self.record()["failures"][0]["since"], added)
 
-    def test_empty_cpu_and_old_samples(self):
-        path = s.ROOT / "target/test-target-timings-full.tsv"
-        path.parent.mkdir()
-        path.write_text("2026-12-16T20:35:53.248Z\t600.135\told\t10.0\t3277.5\n")
-        start = s.seconds("2026-12-17T00:00:00Z")
-        self.assertEqual(s.target_cpu(start), {})
-        path.write_text("2026-12-17T06:24:40.873Z\t600.135\tkilled\t\t3277.5\n"
-                        "2026-12-17T06:24:40.873Z\t1.0\tfine\t1.234\t23\n")
-        self.assertEqual(s.target_cpu(start), {"fine": 1.234})
+    def test_a_suite_that_stops_early(self):
+        green = self.commit("start", "add ok")
+        self.call("sentinel", "run")
+        self.commit("fine", "add ok")
+        culprit = self.commit("breaks a proof", "library")
+        head = self.commit("last", "library")
+        text = self.call("sentinel", "run", status=2)
+        record = self.record()
+        self.assertEqual((record["state"], record["suite"], record["last_green"]["commit"]), ("incomplete", None, green))
+        self.assertEqual((record["failures"][0]["test"], record["failures"][0]["since"]), ("library check", culprit))
+        self.assertIn("All 1 tests passed", text)
+        self.assertIn(f"The check of {head[:12]}", text)
+        self.assertIn("ended early: stopped at library check / error: bad proof", text)
 
-    def test_success_only_publishes_completed_suite(self):
-        with patch.object(s, "run_suite", return_value=(0, GREEN)):
-            self.assertEqual(s.run(), 0)
-        self.publish.assert_called_once()
-        self.audit.assert_called_once_with(None)
-        self.assertEqual(self.latest()["last_green"]["commit"], HEAD)
-        self.assertEqual([d["phase"] for d in self.remote if d["state"] == "green"], ["done"])
+    def test_what_may_be_published(self):
+        old = self.commit("start", "add ok")
+        self.commit("next", "add ok")
+        self.call("sentinel", "publish", status=3)
+        self.call("sentinel", "run", "--local")
+        self.assertNotIn("sentinel-status", self.git("ls-remote", "origin"))
+        self.call("sentinel", "publish")
+        self.assertEqual([r["state"] for r in self.published()], ["green"])
+        # An older commit can be tested, and doesn't replace the record of a newer one.
+        self.call("sentinel", "run", "--local", old)
+        self.assertIn("about a newer commit", self.call("sentinel", "publish", status=3))
+        self.assertEqual(len(self.published()), 1)
+        self.git("checkout", "--quiet", "-b", "mine")
+        self.git("commit", "--quiet", "--allow-empty", "--message", "mine")
+        self.assertIn("not a commit of master", self.call("sentinel", "run", "--local", "mine", status=3))
 
-    def test_audit_requires_a_comparison_for_the_controlled_edit(self):
-        counts = dict.fromkeys(s.AUDIT_VERDICTS, 0)
-        counts["refused"] = 1
-        with patch.object(s, "relocation_audit", return_value=(counts, [])):
-            self.assertEqual(self.audit_report(None)[0], 2)
-            counts["same"] = 1
-            self.assertEqual(self.audit_report(None)[0], 0)
-        with patch.object(s, "relocation_audit", return_value=(counts, ["bool"])):
-            self.assertEqual(self.audit_report(None)[0], 1)
+    def test_records_cannot_write_to_the_terminal(self):
+        self.commit("start", "add ok")
+        self.call("sentinel", "run", "--local")
+        path = self.repo / "target/sentinel/latest.json"
+        path.write_text(json.dumps(self.record() | dict(suite=None, last_green=None, state="incomplete", reason="\x1b[2J\n== suite: x ==")))
+        text = self.call("master-status")
+        self.assertNotIn("\x1b", text)
+        self.assertIn("No full run of master is recorded", text)
 
-    def test_audit_isolates_library_roots_but_shares_images(self):
-        logic = s.ROOT / "lib/std/core/logic.hthr"
-        logic.parent.mkdir(parents=True)
-        logic.write_text("original")
-        with patch.object(s.subprocess, "run") as run:
-            run.return_value.returncode = 0
-            self.assertIsNotNone(s.relocation_audit(None))
-        work = s.OUT / "relocation-audit"
-        self.assertEqual(logic.read_text(), "original")
-        shifted = (work / "old/lib/std/core/logic.hthr").read_text()
-        self.assertTrue(shifted.startswith("theorem sentinel_shift") and shifted.endswith("original"))
-        old, new = [c for c in run.call_args_list if c.args[0][1] == "check"]
-        for call, lib in [(old, work / "old/lib"), (new, s.ROOT / "lib")]:
-            cmd = call.args[0]
-            self.assertEqual([cmd[i + 1] for i, arg in enumerate(cmd) if arg == "-L"],
-                             [str(lib / "std"), str(lib)])
-            self.assertEqual(call.kwargs["env"]["HEATHER_LIB_DIR"], str(lib))
-            self.assertEqual(cmd[cmd.index("--cache-dir") + 1], str(work / "images"))
-        self.assertNotIn("HEATHER_RELOCATION_AUDIT", old.kwargs["env"])
-        self.assertEqual(new.kwargs["env"]["HEATHER_RELOCATION_AUDIT"], str(work / "audit.tsv"))
-
-    def test_failed_audit_keeps_suite_evidence(self):
-        self.audit.return_value = (2, "check failed")
-        with patch.object(s, "run_suite", return_value=(0, GREEN)):
-            self.assertEqual(s.run(), 2)
-        self.assertEqual(self.latest()["state"], "incomplete")
-        self.assertEqual(self.latest()["phase"], "audit")
-        self.assertEqual(self.latest()["last_green"]["commit"], HEAD)
-        self.assertFalse(self.latest()["last_failure"])
-
-    def test_failed_image_publication_keeps_suite_evidence(self):
-        self.publish.return_value = False
-        with patch.object(s, "run_suite", return_value=(0, GREEN)):
-            self.assertEqual(s.run(), 2)
-        self.assertEqual(self.latest()["state"], "incomplete")
-        self.assertEqual(self.latest()["last_green"]["commit"], HEAD)
-        self.assertIn("publication failed", self.latest()["reason"])
-
-    def test_wrong_revision_cannot_publish(self):
-        self.refs = "other\trefs/heads/master"
-        with patch.object(s, "run_suite") as suite:
-            self.assertEqual(s.run(), 2)
-        suite.assert_not_called()
-        self.publish.assert_not_called()
-        self.assertFalse(json.loads((s.OUT / "local.json").read_text())["master"])
-        self.assertEqual(self.remote, [])
-
-    def test_local_run_uses_exact_policy_without_publishing(self):
-        s.write_checkpoint("latest.json", json.dumps(PREVIOUS))
-        test = s.ROOT / "scripts/test"
-        test.parent.mkdir()
-        test.write_text("#!/bin/sh\nset -e\ntest -z \"$HEATHER_SEMANTIC_IMAGES\"\n"
-                        f"test \"$HEATHER_NO_SEED\" = 1\necho '{GREEN}'\n")
-        test.chmod(0o700)
-        with patch.dict(os.environ, HEATHER_SEMANTIC_IMAGES="accept-stale"):
-            self.assertEqual(s.main(["run", "--local"]), 0)
-        self.assertEqual(self.remote, [])
-        self.publish.assert_not_called()
-        self.assertEqual(self.latest(), PREVIOUS)
-        self.assertFalse(json.loads((s.OUT / "local.json").read_text())["master"])
+    def test_the_footer_of_scripts_test(self):
+        # The real one, up to its first step, so that this suite doesn't start another.
+        begin, marker, _ = (HERE / "test").read_text().partition("suite_started=$SECONDS")
+        self.assertTrue(marker)
+        self.commit("start", "add ok")
+        status = self.repo / "scripts/master-status"
+        status.write_text('#!/bin/sh\necho "status $*"\nexit 5\n')
+        output = "test add ... FAILED\ntest a::sub ... ok\ntest mul - should panic ... FAILED\ntest result: FAILED."
+        for step, code, line in [("", 0, ""), ("", 23, ""), ("library check", 1, "== stopped at: library check ==\n")]:
+            (self.repo / "scripts/test").write_text(
+                f"{begin}step='{step}'\noutput=$(mktemp)\necho '{output}' > $output\nexit {code}\n")
+            done = subprocess.run([self.repo / "scripts/test", "-p", "a"], env=self.env, capture_output=True, text=True)
+            self.assertEqual((done.returncode, done.stdout), (code, line))
+            self.assertIn(f"(focused) exited {code} ==\nstatus --cached -- add mul\n", done.stderr)
 
 
 if __name__ == "__main__":

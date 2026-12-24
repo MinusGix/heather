@@ -1,11 +1,11 @@
 ---
 title: The function compiler's store reloads the byte it stored
-status: open
+status: closed
 labels: [native,compiler,codegen]
 area: heather-in-heather
 milestone: [nh-library]
 created: 2026-11-11
-updated: 2026-11-11
+updated: 2026-12-24
 ---
 
 A `BufferStore` lowered by the function compiler
@@ -36,3 +36,7 @@ load is one dead instruction per store.
 
 The first covers every store whose output is dead, which is every store
 of a byte map. Do it when a byte map's code is measured, not before.
+
+## Log
+
+- 2026-12-24: Closed: done. A store is one instruction, and nothing is loaded after it. lib/native/machine/ins.hthr, store; docs/native/compiler-design.md §10, the table of costs

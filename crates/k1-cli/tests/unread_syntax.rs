@@ -31,7 +31,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("theorem t: 3 = 3 unfolding nosuch { Refl() }", "`unfolding` is not supported. Leave it out\n"),
     ("inductive T(A: Sort) varies A { C(a: A) }", "`varies` is not supported: `A` is the same in every constructor\n"),
     ("class St<C, out H> { get: C → H }", "`out H` is not supported. Write `H`: an instance is found by all of its parameters\n"),
-    ("class M<A> { fn op(x: A) → A }", "a field can't be written as a `fn`. Write `op: A → B` in a class or structure, and `op := λ x => …` in an instance\n"),
+    ("class M<A> { fn op(x: A) → A }", "a field can't be written as a `fn`. Write `op(x: A): B` in a class or structure, and `op := λ x => …` in an instance\n"),
     ("class M<A> { op: A → A } instance M<Nat> { fn op(x: Nat) → Nat { x } }", "a field can't be written as a `fn`"),
     ("struct S { spec a: Nat }", "`spec` is not supported. Write `a` without it\n"),
     ("fn f(move a: Nat) → Nat { a }", "`move` is not supported: ownership is not checked yet. Leave it out\n"),
@@ -40,7 +40,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("fn f(add as +: Nat → Nat → Nat) → Nat { add(1, 2) }", "`as +` has no meaning here. A field of a class can be written as an operator, and so can a function\n"),
     ("mutual { inductive A::T { C(b: Nat) } inductive A::U { D(b: Nat) } }", "Put the block in `namespace A { … }` and write `T`\n"),
     // Tables that nothing reads.
-    ("theorem f: 3 = 3 { Refl() } register simp f;", "`register simp` is not supported: nothing reads it. There are `rw`, `omega`, `grind`, `native` and `tactic`\n"),
+    ("theorem f: 3 = 3 { Refl() } register simp f;", "`register simp` is not supported: nothing reads it. There are `rw`, `positivity`, `omega`, `grind`, `native` and `tactic`\n"),
     ("theorem f: 3 = 3 { Refl() } register nosuch f;", "`register nosuch` is not supported: nothing reads it"),
     ("theorem f(n: Nat, h: n = 3): n = n { Refl() } register grind f;", "`grind` can't use `f`. It takes an equation whose left side is a call of a definition\n"),
     // Statements.

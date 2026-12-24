@@ -12,8 +12,12 @@ pub(super) struct Entries {
     pub native: Vec<u32>,
     /// Theorems about terms that `omega` can use.
     pub facts: Vec<u32>,
-    /// The rules of `rw`, each a theorem or a law of a class.
+    /// The rules of `rw` and `positivity`, each a theorem or a law of a class.
     laws: Vec<Law>,
+    /// What `positivity` knows about its rules.
+    pub signs: std::sync::OnceLock<std::sync::Arc<[tactics::SignRule]>>,
+    /// The rules of `rw` by the function or relation that each is about.
+    pub congruences: std::sync::OnceLock<std::sync::Arc<tactics::Congruences>>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -26,6 +30,7 @@ struct Law {
 
 impl Entries {
     fn insert(&mut self, row: &RegistryRow) -> Result<()> {
+        (self.signs, self.congruences) = Default::default();
         if let Some((kind, target)) = row.tactic() {
             let name = target.rsplit("::").next().unwrap();
             let entry = (kind, row.decl_id);
@@ -90,7 +95,7 @@ impl Module {
             _ => { let id = self.resolve_global(target, "unknown register target")?; (id, id, self.global_name(id)) }
         };
         let ty = self.db.borrow().export(self.db.borrow().decl_type(law)?)?;
-        tactics::rule(tactic, target, &ty)?;
+        self.check_rule(tactic, target, &ty)?;
         self.settled()?;
         let row = RegistryRow { table: tactic.into(), payload_hash: sha::digest(head.as_bytes()), head, decl_id, priority: 0 };
         self.registrations.insert(&row)?;

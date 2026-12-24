@@ -1,10 +1,10 @@
 ---
 title: Info tree: definitions, binder hovers, levels from an empty body
-status: open
+status: closed
 labels: [editor,lsp,wasm]
 area: language
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-23
 ---
 
 The info tree (docs/elaborator/info-tree-design.md) answers "the goal here"
@@ -24,3 +24,8 @@ things an editor asks next are not recorded yet:
   level needs no `?goal` starter; an empty body should parse as a hole in
   its block's result position so that the cursor in it shows the statement
   (`crates/web/src/world.rs`'s default starter is `?goal` today).
+
+## Log
+
+- 2026-12-23: Closed: merged into [[lsp-from-the-meta-layer]]. Jumping to a definition is part of the editor issue
+- 2026-12-23: Closed: merged into [[lsp-from-the-meta-layer]]. Jumping to a definition is part of the editor issue

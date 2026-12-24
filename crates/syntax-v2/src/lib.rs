@@ -140,6 +140,8 @@ pub enum Surface {
     WithinUntyped(ExprId, Name),
     QuestionHole(ExprId),
     Method(Name, Vec<Node<Param>>, ExprId),
+    /// A field written `f(x: A): B`, for `f: ∀ x: A, B`.
+    Signature(Name),
     MetaTarget(DeclId, ExprId),
     CodeBlock(ExprId),
     CodeMatch(ExprId),

@@ -1,11 +1,11 @@
 ---
 title: One native compiler: join write-elf and compile-x86 before exporting
-status: open
+status: closed
 labels: [native,design,compiler,memory]
 area: heather-in-heather
 milestone: [nh-library]
 created: 2026-11-11
-updated: 2026-11-12
+updated: 2026-12-24
 ---
 
 Minus (2026-11-11): "Unify first and then export." `write-elf` and
@@ -140,3 +140,4 @@ case and the same premise, and `Source` has one kind of call.
 - 2026-11-12: Round E's read half is through: after the span export and its controls, the scanner's loop is `scan_token`, linked and called once a token (docs/native/native-library-exports-design.md §6.2). §2.3 of the design is revised for the keyed family (`Fun::GuardedBy`). Still ahead: the write half's export, and step 5d with [[source-buffers-as-views]].
 - 2026-11-12: **After E (PR #551, 2026-11-12): the write half's export, and loops written as loops.** `compile-x86` exports a `runtime fn` that stores into its span (`compiled_returns_written`, `Lending::writing`; `docs/native/native-library-exports-design.md` §7.1), with `raise_span` linked into Rust behind `&mut [u8]`. Master's #579 gave `decreases` companions to a `mut self` call statement and to branches under the loop's test, so the generator's two workarounds are gone: `raise_span` makes its store as a statement, and `clear_from`, `clear_line` and `clear_text` (`runtime_span_tests.hthr`) are a statement store, an exit inside the loop and two calls of its own, each stated at every file. `decreases-mut-call-statement-companions` and `decreases-no-companions-nested-match-calls` are closed. Found on the way and filed: `decreases-self-call-in-method-receiver`.
 - 2026-11-12: Step 5d has its own issue now, [[statement-byte-nodes-on-shared-leaf]], with the scoping of 2026-11-11. Views are built in the function compiler and closed ([[source-buffers-as-views]]); a statement lends through a function, and lending by itself is [[statement-lends-named-buffers]], which decides what a statement's home is and so comes before 5d. U5 is 5a to 5c built, 5d filed.
+- 2026-12-24: Closed: this can't come up any more. There is one path now, which is what Minus asked for before exporting (2026-11-11). Calls and export have their own issues. docs/native/compiler-design.md §2: one path from a function to its bytes; x86-calls-stack-frames, elf64-structured-image

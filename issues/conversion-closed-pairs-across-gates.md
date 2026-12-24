@@ -1,10 +1,10 @@
 ---
 title: The closed-pair table is one gate's: every declaration walks the module's large types once
-status: open
+status: closed
 labels: [kernel,conversion,performance]
 area: kernel
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-24
 ---
 
 [[conversion-closed-pair-memo]] keeps convertible closed pairs for one gate.
@@ -46,3 +46,4 @@ type (numbers in that issue's log).
   that is not an address. Not started; the measurement in Acceptance still
   comes first.
 - 2026-11-10: A neighbouring idea measured and ruled out (2026-11-10, counting build, cold showcase at width one): keeping closed terms' *values* across the queries of a run, as this table keeps verdicts. The per-query closed-value memo (`ValueArena::memo_closed`) computes a closed thunk 650 K times a run over 108 K distinct bodies, so 85% of those evaluations repeat an earlier query's, and one body is evaluated 53 K times. But they are cheap: all of them together are 1.41 M of the machine's 31.7 M loop iterations, and the repeated part is 1.15 M (3.6%). A closed body is nearly always a constant or a reference that evaluates to a glued neutral in a transition or two. The evaluation the gate pays for is of open types, whose values depend on the query's scope. A longer-lived arena for closed values would not pay for its second lifetime.
+- 2026-12-24: Closed: this can't come up any more. The large types were encodings; a declared type is a name now and compares by it. docs/kernel/k1-spec.md §3, docs/kernel/k1-fast-kernel-design.md §7

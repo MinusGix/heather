@@ -1,36 +1,40 @@
 ---
-title: Footprints of effectful functions: Io::Only, its lemmas, and an analysis over ETm
+title: What a program doesn't touch stays as it is, down to its system calls
 status: open
 labels: [effects,proofs,facts]
 area: interaction-trees
-milestone: [nh-effects]
+milestone: [none]
 created: 2026-11-08
-updated: 2026-11-08
+updated: 2026-12-24
 ---
 
-Nothing states which calls an effectful function may make, so a spec or a
-pass cannot use "`f` only writes stdout" (`docs/language/effects-locality-design.md`
-§3 N1, §5.3). The note's appendix probe reads such a fact off the meaning
-by `refl` for one function at a neutral world; this issue makes it a
-predicate with lemmas and a producer.
+"This function only writes to its output, so what another one reads isn't affected." A theorem should say this about a whole program that runs on Linux.
 
-## Scope
+Inside a program the signature says it already. `docs/language/outside-world-design.md` §4 makes each thing a separate value, and a function can only touch what it takes as `&mut`:
 
-- `Io::Only(P, f)` (in the `linux_world_co` family): for every world `io`
-  and every `Returns(f(io), m)`, `m.past` is new exchanges, each satisfying
-  `P`, prepended to `io.past`. Closed under `Io::reads_bind`'s sequencing
-  and `Io::iterate` (a body's footprint is its loop's), and invariant under
-  `Eutt`.
-- A verified analysis over `ETm`/`ELoop` (every `Invoke`'s effect kind and,
-  where the descriptor operand is a literal, the descriptor) whose `True`
-  gives `Io::Only` of the meaning, so a compiled function's footprint costs
-  one evaluation (`docs/compilation-vision.md` §2.3, producer 1).
-- Published as a fact beside `Compile(f)` (`docs/native/facts-on-demand-design.md`),
-  with one consumer: a probe that reorders two calls with disjoint
-  footprints, or a spec that uses it.
+```heather
+fn greet<O: Write>(out: &mut O) { … }   // can't read anything
+```
 
-## What it assumes from elsewhere
+The reason why separate values are honest is proved in a sketch: `apart_is_enough` and `sent_apart` in `examples/compiler-sketch/world.hthr`. For every program and every outside, also one where each answer depends on everything that happened before, there are separate lists of answers that give the same run. So a terminal that echoes is covered: an echo is one more way to come by an input.
 
-- **[[world-separable-frame]]** owns the frame theorem that makes a
-  footprint useful against the environment. Assumed here: nothing.
-- **[[facts-on-demand]]** owns how facts are requested and found.
+## What is missing
+
+1. These two theorems in the library, beside `Read` and `Write`.
+2. The step to real system calls. `main` gets separate values, and the bytes make system calls with descriptors. Which value a call belongs to follows from its descriptor, and one that `open` returned belongs to a path only through the history. The theorem about `main` (§7 there) has to say this.
+3. What relates two things: that `cat` has sent on 1 what it received on 0, together with a function that writes only to 2. That is a statement about one value that holds both, or about the order.
+4. A fact about the compiled code: which calls with which descriptors it can make. An optimizer needs it to swap two calls ([[effect-independence]]).
+
+## A check against overclaiming
+
+Two things that are one to the outside (a file and its copy under another name, or a terminal's two directions) must not become independent by being two values. The theorem that a write doesn't change what a later read gives must fail for them.
+
+## Done when
+
+`cat` followed by a message on descriptor 2 has a theorem about all three descriptors, down to its system calls.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/io-footprint-facts.md`.
+
+## From merged issues
+
+- [[world-separable-frame]]: The old plan named one protocol for each resource, such as "0 gives these chunks" and "1 takes everything", and joined them for resources that are apart. `docs/language/effects-locality-design.md` §5.3 has it.

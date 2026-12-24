@@ -1,10 +1,10 @@
 ---
 title: Track what the generated x86-64 model lacks: AVX-512, SHA, system instructions
-status: open
+status: closed
 labels: [native,x86,generator,upstream]
 area: heather-in-heather
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-24
 ---
 
 The generated x86-64 model (`vendor/sequent-isa/x86isa.hthr`) is Sequent's
@@ -60,3 +60,7 @@ hardware harness, and offer it upstream, so it arrives through the
 generator like everything else; or, last, write it in Heather beside the
 generated module, which gives up the independent validation for that
 family and should be marked as such.
+
+## Log
+
+- 2026-12-24: Closed: done. The new x86 model has every family on the list. lib/x86/Insn/Simd (Opmask, Crypto, FloatEnv), lib/x86/Insn/X87, lib/x86/Insn/Xsave, lib/x86/Insn/System (Cpuid, KernelEntry), and docs/native/rattle-x86-port.md for what was compared with processors. Linux behind SYSCALL is linux-syscall-trace-model.

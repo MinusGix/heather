@@ -1,29 +1,50 @@
 ---
-title: Factor decidable relations from evidence-producing comparison
+title: One way to say that a relation can be tested
 status: open
 labels: [stdlib,mathematics,order,decidability,design]
 area: mathematics
 created: 2026-09-02
-updated: 2026-09-09
+updated: 2026-12-23
 ---
 
-Design the executable layer orthogonal to mathematical relation laws. Compare
-pointwise `Decide<R(x,y)>`, a `DecidableRel(R)` dictionary, and a comparison
-operation returning trichotomy evidence. Determine the eventual role of the
-existing `Cmp` class and migrate nothing until its two consumers are accounted
-for.
+"Can this relation be tested?" and "which laws does it satisfy?" are two
+questions. The library answers the first in several ways that don't know each
+other:
 
-Acceptance should cover Boolean branching, `Nat`/`Int` comparison, generic
-`min`/`max`, and a mathematical linear order deliberately lacking a decider.
+- `Decide<P>` and `DecEq<A>` in `lib/std/core/bool.hthr`;
+- `DataDecEq<A>` in `lib/std/core/fintype.hthr`, a second class for the same
+  thing as `DecEq`, used by the data structures;
+- `DecidableRel<A>(R)` in `lib/std/core/relation/props.hthr`, with instances
+  for `≤` on `Nat` and `Int` in `lib/std/order/order.hthr`;
+- `Cmp<A>` in `lib/std/algebra/algebra.hthr`, an order together with its test,
+  used by `max_of`.
 
-## What it assumes from elsewhere
+So a list of numbers can't be compared with `==` in a program, although
+`DecEq`-like evidence exists for it under another name:
 
-- **[[mathematical-order-hierarchy]]** owns order laws.
-- **[[decide-class]]** owns proposition-level decision and its resolver story.
+```heather
+import std::data;
+fn low(xs: List<Nat>) → Bool { [1, 2] == xs }
+```
 
-## Log
+```
+error: this proposition has no `Decide` instance, so it can't be tested: [1, 2] == xs
+```
 
-- 2026-09-02: Filed so decidability is an optional capability, never an order
-  axiom.
-- 2026-09-09: 2026-09-09: Instance precedence for the case that exists is settled by [[reflection-through-decide-instances]]: candidates keyed at the goal carrier's own head are tried first, so a BitVec-headed Decide<signed_lt(n, a, b)> is built before int::Le::Decide, which also fits by unfolding (docs/tactics/reflection-through-decide-instances-design.md §3, docs/language/classes/decide-class-design.md §6). DecidableRel/Cmp factoring remains this issue's.
-- 2026-11-05: gardener: cites a file it shares with [[derive-decide-instances]] (`docs/tactics/reflection-through-decide-instances-design.md`); [[resolution-candidate-fan-out]] (`docs/tactics/reflection-through-decide-instances-design.md`); [[std-api-waves]] (`docs/language/classes/decide-class-design.md`).
+## What is needed
+
+- One class for deciding equality, and lists, pairs and options as instances
+  that `==` finds.
+- Say what `DecidableRel(R)` adds over `Decide<R(x, y)>` for all `x`, `y`, and
+  keep one of them.
+- Keep the laws apart: a linear order may have no test. `min`, `max` and
+  sorting ask for the test in addition.
+- A comparison that gives back which of the three cases holds
+  ([[trichotomy-proposition]]). `Cmp` then goes, or becomes that.
+
+## Done when
+
+The example above works, and `DataDecEq` and `Cmp` are gone or have a written
+reason to stay.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/decidable-relations-and-comparison.md`.

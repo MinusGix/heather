@@ -1,11 +1,11 @@
 ---
 title: User-defined effects as interfaces over a mut-self carrier, handled by instance
-status: open
+status: closed
 labels: [language,effects,design]
 area: language
 milestone: [nh-effects]
 created: 2026-11-08
-updated: 2026-11-08
+updated: 2026-12-24
 ---
 
 User-defined effects have no surface of their own: `Io` is the one
@@ -46,3 +46,4 @@ the pure, `Io` and buffered handlers working today by `refl`.
 
 - 2026-11-08: - 2026-11-08: Minus (on PR #484): restricted APIs should be the default, with Io only at the top and inside the instances, ideally with a guarantee that code isn't touching Io. So this issue's library is the standard set an ordinary program uses (byte sinks/sources per descriptor, file system, args, exit), not a few examples. Restrictions must be classes over an abstract carrier, since Heather has no private fields to hide a record's Io (docs/language/effects-locality-design.md §5.6).
 - 2026-11-08: [[method-call-on-constrained-carrier]] is built: `c.say(m);` on a constrained carrier variable threads `c` through `Log::say`.
+- 2026-12-24: Closed: merged into [[effects-uniqueness-surface]]. The agreed design has interfaces as classes; the library of them is step 1 of the target

@@ -1,41 +1,26 @@
 ---
-title: "Let decision instances own recursive procedures without public helper names"
+title: "One way to decide a statement: Decide, with no public nat_le_dec"
 status: open
 labels: [design,frontend,traits,stdlib,ergonomics]
 area: language
 created: 2026-08-20
-updated: 2026-08-20
+updated: 2026-12-24
+milestone: [none]
 ---
 
-The standard library currently declares public helpers such as `le_dec` and
-then installs a one-field instance whose body merely calls that helper. Most
-clients should ask for `Decide<P>` or write `if h : P`; naming a carrier's
-specific procedure leaks implementation vocabulary into proofs.
+Whether `n <= m` holds is answered by the class `Decide`. A client writes `if h: n <= m`. The library also has
+the functions that do the work, under names of their own, and proofs call them: `nat_le_dec(n, m)`, `le_decb`, and
+`eq_dec` in `lib/std/num/nat.hthr`. So there are three answers to one question, and `nat_le_dec` gives an
+`Or` in place of a `Decide`.
 
-Inlining is not equivalent today. Nat's deciders recurse, while an instance
-body has no recursive self-name or derived structural implementation. Explore
-one of: named recursive instance bodies, a private/local declaration usable by
-the instance, or derivation of a decision dictionary from the structurally
-recursive relation. Preserve transparent computation at closed inputs: making
-the helper an opaque theorem would break conversion-based proofs.
+- `if h: P` and `decide<P>()` everywhere outside the file that makes the instance.
+- One instance for each relation: `<=`, `<` and `=` on `Nat`, `Int`, `Rat` and words.
+- The function behind it is private, or its body moves into the instance. In the old checker an instance couldn't
+  call itself, so a recursive function needed a name. Try this first.
+- It must still compute: `decide<3 <= 5>()` is a proof by evaluation, so none of this may be opaque.
 
-## Acceptance
+## Done when
 
-- Nat order and equality decisions can be implemented without a separately
-  public `le_dec` / `eq_dec` API name.
-- Bool and Int follow the same client-facing convention.
-- `decide<P>()` and proposition-directed `if` compute at closed inputs exactly
-  as before.
-- Recursive termination and transparency are explicit and kernel-safe; this
-  is not achieved by hiding an unchecked recursive call in resolution.
+No file outside `lib/std/num/nat.hthr` names `nat_le_dec`, `le_decb` or `eq_dec`.
 
-## What it assumes from elsewhere
-
-- [[decide-class]] owns the landed `Decide<P>` interface. This issue changes
-  where its implementation may live, not the meaning of decidability.
-
-## Log
-
-- 2026-08-20: Filed from the standard-library surface review after confirming
-  that nonrecursive instances could inline today but Nat's recursive deciders
-  cannot, so deleting the names mechanically would make the library uneven.
+The text before the move to K1: `git show legacy-final-2026-12:issues/instance-owned-decision-procedures.md`.

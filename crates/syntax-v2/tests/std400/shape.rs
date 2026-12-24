@@ -127,4 +127,4 @@ variants!(Surface, GeneratorCall(d), Cases(s, p), LoopInvariant(s, e), CompoundA
     Generate(d), Varies(d, n), Splice(e, b), Index(e), Range(e, n, c), LoopMeasure(s, e),
     Modifier(d, n), Tactics(d), Class(d, fs), Instance(d), Section(d, ps), Definition(d),
     Designation(d, n), Decreases(d, e), BindingMatch(e), Action(v, x), RunFirst(s, last), EquationMatch(e, n), Calculation(e),
-    Within(e), Qualifier(n, p), Alias(x, y), Output(n), SpecField(n));
+    Within(e), Qualifier(n, p), Signature(n), Alias(x, y), Output(n), SpecField(n));

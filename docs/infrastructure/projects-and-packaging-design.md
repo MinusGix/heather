@@ -228,15 +228,14 @@ If it is somewhere else, set HEATHER_LIB_DIR to the folder that contains `std`.
 - **Few functions can be compiled.** `run` and `build` go through C. A function can
   take and give `Nat`, `Bool` and `List<Nat>`. One that uses `*`, or most uses of
   `decreases`, is refused with a message that says so
-  ([issue](../../issues/c-backend-multiplication-and-memory.md)). Checking has no
+  ([the C path goes away](../../issues/no-c-in-the-build.md)). Checking has no
   such limit.
 - **A function in `target/hello.o` has little memory.** If it recurses on a large
   number it stops the program, where `heather run` gives it more memory and prints
   a reason (same issue). A loop over a list, such as `sum`, isn't affected.
 - **The version means little until there are releases.** It is `0.0.1` in every
   build today, and nothing compares the program with the library beside it.
-- **No release is made.** `scripts/package-release` and `scripts/warm-release-cache`
-  still build the removed crate. The two copies in §2 are all that is needed.
+- **No release is made.** The two copies in §2 are all that is needed.
 
 ## 5. What the previous toolchain had
 

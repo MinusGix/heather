@@ -1,10 +1,10 @@
 ---
 title: "IWf match inversion at a recursive declared index type"
-status: open
+status: closed
 labels: [elaborator,indexed-families]
 area: language
 created: 2026-10-22
-updated: 2026-10-22
+updated: 2026-12-24
 ---
 
 `docs/kernel/iwf-former-design.md` §8.3's tier 1 (a `match` at a
@@ -29,3 +29,4 @@ at `List a`) in the formalization's rules, so no kernel change is expected.
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[indexed-families]] (`docs/kernel/iwf-former-design.md`).
+- 2026-12-24: Closed: merged into [[indexed-families]]. Impossible arms at a list or tree index are its second part

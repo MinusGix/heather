@@ -1,10 +1,10 @@
 ---
 title: Pin surface code analysis of all four Squash constructors
-status: open
+status: closed
 labels: [elaboration,staging,testing,kernel]
 area: language
 created: 2026-08-25
-updated: 2026-08-25
+updated: 2026-12-24
 ---
 
 [[sprop-squash]] deliberately made Squash non-magical across the staging
@@ -37,3 +37,4 @@ live `q : ∥A∥` remains irrelevant.
 
 - 2026-08-25: Filed after the kernel implementation. Structural recursion is
   covered at core syntax; this owns the missing surface reachability test.
+- 2026-12-24: Closed: merged into [[programs-that-build-code]]. A test for the old `match code`

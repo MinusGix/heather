@@ -1,11 +1,11 @@
 ---
 title: A linked program's entries: two roots, entries lent spans, entries of a writer, the stack bound by index
-status: open
+status: closed
 labels: [native,exports,linking]
 area: heather-in-heather
 milestone: [nh-library]
 created: 2026-11-12
-updated: 2026-11-16
+updated: 2026-12-24
 ---
 
 Exports that share callees are one program with several labels since 2026-11-12 (`docs/native/native-library-exports-design.md` §6.3, `compile-x86 --entry`, the fourth column of `crates/linked/generated/EXPORTS.tsv`). What that round left, each refused by name where it applies:
@@ -37,3 +37,4 @@ Each of the four is either built or decided against, with the refusal messages i
 ## Log
 
 - 2026-11-12: A second consumer of "an entry lent a span" (2026-11-12): `sha256_init`, `sha256_update` and `sha256_finish` are three exports over one context, and `sha256_compress` a fourth; each is lent a span, so each is its own program and its own file, and the compression function's code is in `crates/linked` three times (about seventy kilobytes of assembly text each for `update` and `finish`). With entries lent spans they are one program with four labels.
+- 2026-12-24: Closed: merged into [[elf64-structured-image]]. Its open points are about several functions in one file

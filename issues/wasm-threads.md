@@ -1,10 +1,10 @@
 ---
 title: Threads in the WebAssembly build: parallel kernel workers and the tactic machine
-status: open
+status: closed
 labels: [wasm,web,performance]
 area: infrastructure
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-23
 ---
 
 The WebAssembly build is single-threaded (`wasm32-wasip1`): the kernel
@@ -33,3 +33,7 @@ first tactic that ran; the gate is that panic's fix.
    at best.
 
 Neither blocks a tutorial: levels check in milliseconds.
+
+## Log
+
+- 2026-12-23: Closed: merged into [[wasm-build]]. Part of bringing the page back

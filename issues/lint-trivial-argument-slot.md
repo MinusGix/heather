@@ -1,10 +1,10 @@
 ---
 title: "Lint trivial lambdas that have a clear argument-slot spelling"
-status: open
+status: closed
 labels: [tooling,lint,syntax,stdlib,ergonomics]
 area: language
 created: 2026-08-20
-updated: 2026-08-20
+updated: 2026-12-24
 ---
 
 Heather's argument slot gives basic functions and one-use eta wrappers a much
@@ -48,3 +48,4 @@ a name that documents a nontrivial hypothesis merely because it occurs once.
   slot when ordinary eta-reduction already yields the named function;
   constructor sections such as `Inr(·)` remain the case where the slot reads
   better and supplies checking-position construction.
+- 2026-12-24: Closed: merged into [[lint-roadmap]]. A lambda around one call is in its table. The slot `·` does not come back.

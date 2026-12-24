@@ -1,5 +1,8 @@
 # The declaration cache, v1 — design
 
+> **History.** This describes the toolchain before 19 December 2026 (tag `legacy-final-2026-12`).
+> Checked modules are kept as [`crates/k1-modules/README.md`](../../crates/k1-modules/README.md) says.
+
 First concrete slice of `issues/parallel-checking-and-caching.md`, designed and
 implemented 2026-08-06. That issue owns the architecture — the interface-split
 invariant, the Merkle-DAG scheme, the trust ladder, the daemon, the command

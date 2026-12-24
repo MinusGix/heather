@@ -1,20 +1,46 @@
 ---
-title: Move names that belong to a type into its namespace
+title: Library functions as methods, in the namespace of their type
 status: open
-labels: [stdlib,names]
+labels: [stdlib, names, lost-in-cutover]
 area: language
 milestone: [none]
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
-About 10,400 of 15,500 functions and theorems in `lib/std` have no namespace.
-Many belong to one: `calculus_recip_error`, `rle_trans`, `analysis_mul_sub`.
-The `Type_name` spelling is nearly gone. About 30 are left, such as `Has_all`
-and `Within_depth`.
+A function about a type should live on the type. Then it is found by typing a dot, and two types can each have a `map`. For
+`Option` this works, `o.map(f)`. For lists, the type used most, it doesn't:
 
-This needs reading, a file at a time. [[library-browser]] is for marking the
-ones that look wrong, and the `rename` example of `heather-syntax-v2` moves
-them. `camelCase` names (about 450 in `lib/std`) are still to be decided.
+```heather
+import std::core; import std::num; import std::data;
+fn f(xs: List<Nat>) → Nat { xs.map(λ x => x + 1).len() }
+```
+
+```
+error: unknown field or method `map` on `List`
+```
+
+It has to be `len(map(xs, λ x => x + 1))`. The old library had these as methods, about 4,500 functions with a `self`,
+and used the dot everywhere. The files that came over from the K1 library have free functions.
+
+About 10,400 of 15,500 functions and theorems in `lib/std` have no namespace. Many belong to a type:
+`calculus_recip_error`, `rle_trans`, `analysis_mul_sub`.
+
+## The order
+
+1. `List`: `len`, `map`, `filter`, `append`, `take`, `drop`, `rev`, `nth`, `fold`. Everything else copies
+   its style. A function in `namespace List` whose first argument is a list is enough: nothing new is needed in the
+   language.
+2. `Nat`, `Int`, `Rat`, words and strings: `s.len()`, `n.pow(k)`.
+3. Vectors are [[methods-on-the-vector-type]], and maps and sets [[view-class-and-syntax]].
+4. Theorems last, a file at a time. The `rename` example of `heather-syntax-v2` moves a name and its uses.
+   [[library-browser]] is for marking the ones that look wrong.
+
+`camelCase` names (about 450 in `lib/std`) are still to be decided. With step 1, `take(xs, 0) = []` should
+hold by computing or be known to `simp`, since every proof about blocks meets it.
 
 Tracked in `docs/library/surface-plan.md`.
+
+## Done when
+
+`f` above checks, and `lib/std/data/list` has its functions on `List`.

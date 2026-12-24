@@ -4,13 +4,13 @@ This extension recognizes `.hthr` files and provides Tree-sitter highlighting,
 matching brackets, indentation, outline entries, function/type text objects,
 and compiler diagnostics plus names through `heather-lsp`.
 
+> The server and the grammar are for the language before December 2026. The
+> server's crate is gone (it is in the tag `legacy-final-2026-12`), and most of
+> `lib/` doesn't parse with the grammar
+> ([issue](../../issues/tree-sitter-grammar-drift.md)). Editor support is
+> being designed again.
+
 ## Language server
-
-Install the server somewhere on Zed's `PATH`:
-
-```sh
-cargo install --path crates/lsp
-```
 
 The server checks an opened file, including its import closure, from the
 buffer Zed sent rather than from the last saved copy. It checks again when the
@@ -26,7 +26,7 @@ file anywhere under `lib/` can resolve its standard-library imports.
 
 1. Run `npm install` in `tree-sitter-heather`, then run
    `scripts/check-tree-sitter` from the repository root.
-2. Install `heather-lsp` as above, then run `scripts/zed-dev-extension` from
+2. Run `scripts/zed-dev-extension` from
    the repository root (the script itself is independent of its working
    directory, so an absolute invocation works from anywhere). It creates the
    ignored `editors/zed/.dev` extension with a local Git snapshot of the

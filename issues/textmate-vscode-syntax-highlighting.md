@@ -1,10 +1,10 @@
 ---
 title: "Provide a TextMate grammar for VS Code-family editors"
-status: open
+status: closed
 labels: [tooling,editor,syntax,vscode]
 area: language
 created: 2026-08-20
-updated: 2026-08-20
+updated: 2026-12-23
 ---
 
 Provide lightweight Heather syntax highlighting in VS Code and other editors
@@ -38,3 +38,7 @@ defines the TextMate grammar contribution and language registration surface.
   can be reused without making TextMate depend on Tree-sitter at runtime.
 - **[[machine-readable-syntax-manifest]]** owns the keyword, punctuation, and
   operator inventory this regex grammar consumes or validates against.
+
+## Log
+
+- 2026-12-23: Closed: merged into [[tree-sitter-grammar-drift]]. The extension exists; what is left is that it misses today's words

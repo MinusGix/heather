@@ -279,9 +279,11 @@ impl<'a> Index<'a> {
         if uses("ground") { for name in Module::ground_names() { seed(name) } }
         if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Nat(..))) { seed("Operator::Literal"); }
         if ast.exprs.iter().any(|e| matches!(&e.kind, s::Expr::Tuple(xs) if xs.len() == 2)) { seed("Pair::mk"); }
-        if uses("ring") || uses("linarith") { for name in Module::ring_names() { seed(&name) } }
-        if uses("linarith") { for name in Module::order_names() { seed(&name) } }
         let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &unit.source[t.span]).collect();
+        // `positivity` asks `linarith`.
+        let signs = uses("positivity");
+        if uses("ring") || uses("linarith") || signs { for name in Module::ring_names() { seed(&name) } }
+        if uses("linarith") || signs { for name in Module::order_names() { seed(&name) } }
         for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
             if tokens.contains(op) { seed(class); }
         }
@@ -297,6 +299,7 @@ impl<'a> Index<'a> {
         let live = !registered.entries.is_empty();
         // `read` takes whatever is registered for native code.
         if uses("read") { registered.entries.extend(view.table("native").iter().cloned()); }
+        if uses("positivity") { registered.entries.extend(view.table("positivity").iter().cloned()); }
         if uses(":rw") || uses(":rw_in") {
             registered.entries.extend(view.table("rw").iter().cloned());
             wanted.extend(self.named("Setoid::same_of_eq"));

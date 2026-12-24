@@ -1,10 +1,10 @@
 ---
 title: A withheld call unfolds at a function argument that reads a far local variable
-status: open
+status: closed
 labels: [kernel,interfaces]
 area: kernel
 created: 2026-11-16
-updated: 2026-11-16
+updated: 2026-12-24
 ---
 
 A withheld definition is glued to its body only at a saturated call whose
@@ -63,3 +63,7 @@ both moved). Other directions, for whoever owns the head's layout:
   the mask as the hint it is;
 - the closedness walk stops using the mask and forces every entry below the
   bound, which judges more calls open than today.
+
+## Log
+
+- 2026-12-24: Closed: this can't come up any more. A withheld body is never opened outside its module now, so nothing has to decide when it may be. crates/k1-modules/src/lib.rs, MODULE_OPAQUE

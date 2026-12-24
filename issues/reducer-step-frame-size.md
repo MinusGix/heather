@@ -1,10 +1,10 @@
 ---
 title: Split the small-step reducer's step frame so it can share the native depth bound
-status: open
+status: closed
 labels: [kernel,reducer]
 area: kernel
 created: 2026-10-26
-updated: 2026-10-26
+updated: 2026-12-24
 ---
 
 Filed out of [[eval-native-frame-size]], which split the evaluator's and conversion's dispatchers and doubled `NATIVE_DEPTH_LIMIT` to 2048, but left the reducer alone.
@@ -22,3 +22,4 @@ Not urgent: the reducer spells and is the oracle's; the checking path's depth is
 ## Log
 
 - 2026-11-05: gardener: cites a file it shares with [[conversion-typed-eliminator-congruence]] (`crates/kernel/src/reduce.rs`); [[kernel-psi-bound-cache]] (`crates/kernel/src/reduce.rs`).
+- 2026-12-24: Closed: this can't come up any more. There is no step-by-step reducer; the evaluator keeps its stack on the heap. docs/kernel/k1-fast-kernel-design.md §6

@@ -1,68 +1,33 @@
 ---
-title: A model of the kernel's reduction in Heather, for proving its accelerations
+title: Prove the fast kernel's shortcuts against a model of evaluation
 status: open
-labels: [kernel,semantics,proofs,design,metatheory]
+labels: [kernel, semantics, proofs, design, metatheory, lost-in-cutover]
 area: heather-in-heather
 milestone: [hih-kernel-model]
 created: 2026-10-24
-updated: 2026-10-25
+updated: 2026-12-24
 ---
 
-Model the kernel's reduction in Heather and prove, against the model, the
-facts the kernel's accelerations rely on, so that an optimisation that today
-is argued in a comment and checked by the differential suites (and, for the
-caches, by the nightly sentinel) can be promoted to proven. Design and
-ladder: `docs/kernel/kernel-model-design.md`.
+The fast kernel takes shortcuts: it adds, multiplies and compares large numbers at once, works on all bits of a word together, and remembers results. Each has an argument in `docs/kernel/k1-fast-kernel-design.md` and `docs/trust-base.md` and is checked by tests. The need: prove against a model of evaluation that a shortcut gives what the definition gives.
 
-## Acceptance (closes once the Lean recheck of both modules has run)
+The old library had such a model, `lib/kernel_model`, and all of it is gone (`git show legacy-final-2026-12:lib/kernel_model/reduction.hthr`, `runs.hthr`, `whnf.hthr`). It proved, for the old kernel:
 
-- `hih-km-probe`: the fold classifier's probe argument
-  (`crates/kernel/src/eval/probe.rs`) is a theorem over ch. 06's weak-head
-  reduction: done, `lib/kernel_model/kernel_reduction.hthr`.
-- `hih-km-runs`: iterating an affine or synchronous class over a run is the
-  unary fold, with Σ and projections in the model and runs as a value
-  representation: done, `lib/kernel_model/kernel_runs.hthr`
-  (`Tm::fold_affine`, `Tm::fold_affine_peeled`, `Tm::fold_sync`).
-- Both export to Lean with no refusals (done, `kernel_model_exports`) and
-  pass `scripts/export-recheck`'s kernel route (round 1's module did; round
-  2's is not yet run: the cloud box has no Lean and cannot fetch one).
+- `Tm::whnf_inst`: evaluating with a variable and then putting in a value gives what evaluating with the value gives, with no more steps. So trying a function on an unknown can't change a verdict.
+- `Tm::fold_affine` and `Tm::fold_sync`: a function that adds a constant at each successor, or that walks two numbers together, may be computed at once on `n` successors.
+- `Tm::whnf_co`: evaluation as a function that may run forever, with a soundness theorem and no fuel.
 
-## Open questions
+## For K1
 
-- How far the model should follow the kernel's actual machine (closures,
-  glued neutrals, memoized thunks) before the native compiler can take it
-  over as the evaluator (rung 5 of the ladder).
-- Whether `Lc` and `Ground` should become `Bool`s with reflection lemmas
-  once the fragment grows (proof terms for `Lc` of a literal grow with the
-  term).
+1. A model of its terms and of one step of evaluation, with declared data types. `lean/k1` has the rules in Lean. `lib/k1` is the start of a version in Heather.
+2. The shortcuts for `add`, `sub`, `mul`, `div`, `leb` and `same` on numbers written as a count and a rest. The fast kernel checks the defining equations of a function before it uses a shortcut (`crates/k1-arena/src/fast.rs`). So the theorem is: a function with these equations is this function.
+3. The same for words (`words.rs`).
 
-## Log
+Not in the model: arenas and the tables of remembered results. [[kernel-soundness-review]] looks at those.
 
-- 2026-10-24: Filed with the first round. The probe lemma holds in two
-  forms: for values at every unblocked run (`Tm::whnf_inst`), and for any
-  closed instantiation (the kernel's `ih` is a thunk) at settled runs
-  (`Tm::whnf_inst_settled`). Both keep the fuel, which proves `probe.rs`'s
-  second claim, that a probe never manufactures a verdict fuel would have
-  refused. Instantiation by a value is needed only where a run ends at a
-  bare atom. Controls in the tests show each hypothesis is necessary.
-- 2026-10-24: `hih-km-runs`, the second round (design §7). The fragment
-  gained pairs, projections and runs (`NRun(c, t)`, unpacking one successor
-  at a time), and the probe lemma was re-proved over it. Run folds are
-  stated with reduction as a relation, closed under instantiation with no
-  unblocked hypothesis, and the evaluator is sound for it. The probe's tree
-  and synchronous readings are modelled after `read_affine` and
-  `probe_sync` and proved sound, and so are `at` and `compose`. The three
-  theorems: a uniform affine fold over `NRun(c, x)` joins the kernel's
-  built tree at the fold over `x`; peeled, the same over the rest of the
-  run after the innermost step; a synchronous fold applied to a run
-  cancels the common prefix under `q` successors per pair. Open: the Lean
-  recheck of the new module, and (design §7.4) programs and binary
-  powering against unary iteration, and the `WfIh`/`WIh` synchronous heads.
-- 2026-10-25: From `docs/surveys/definitional-inversion-survey.md` §3: injectivity
-  of formers and subject reduction are provable without normalisation
-  (arXiv:2607.13662), so they are not behind the Gödel limit. If the
-  inversions are all that heather-coq's `AlgSound.v` takes from the
-  relation, rung 4's strategy changes can be proved sound against the
-  declarative rules inside Heather. Owned by
-  `definitional-inversion-domain-model`.
-- 2026-11-05: gardener: cites a file it shares with [[bitvec-width-generic-decision]] (`docs/kernel/kernel-model-design.md`); [[definitional-inversion-domain-model]] (`docs/surveys/definitional-inversion-survey.md`); [[generator-ctors-open-types]] (`lib/kernel_model/kernel_reduction.hthr`).
+## Done when
+
+The theorem of point 2 is proved for one number function and one word function, in Heather or in Lean.
+
+For evaluation that may run forever, `CoTree::rec` and its theorems in `lib/std/codata/coitree/rec.hthr` are a base to start from.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/kernel-model.md`.

@@ -5,37 +5,42 @@ labels: [stdlib,mathematics,order,design,classes]
 area: mathematics
 milestone: [math-order-fixpoints,math-classes]
 created: 2026-11-10
-updated: 2026-11-10
+updated: 2026-12-23
 ---
+
+The open sets of a space form an ordered type one universe up: an open set is
+a predicate, so its type is `Sort(1)` and not `Sort`. So the library has two
+order hierarchies. `lib/std/order/order.hthr` and `lattice.hthr` have
+`Preorder`, `PartialOrder` and the lattice classes for small types.
+`lib/std/topology/locale/frame.hthr` has `Preorder1`, `FiniteMeets` and
+`SupLattice` for `A: Sort(1)`. A theorem about meets is proved twice, and a
+Galois connection between a frame and a small lattice can't be stated.
 
 Minus, 2026-11-10: "We should unify the order hierarchy ideally, may need
 language bits but that's fine."
 
-`lib/std/locale/frame.hthr` declares `Preorder1`, `FiniteMeets` and
-`SupLattice` over `A: Type<1>` because opens are predicates and live one
-universe up. `lib/std/algebra/order.hthr` and `lattice.hthr` declare
-`Preorder`, `PartialOrderRel`, `MeetSemilattice` and the rest over
-`A: Type`. A theorem about meets is proved twice, and a Galois connection
-between a frame and a small lattice has no class to be stated against.
+The language part is there now. This checks today:
 
-## To decide (design, for Minus to review)
+```heather
+class P.[u]<A: Sort(u)>(le: A → A → Sort): Sort(max(1, u)) { r: (x: A) → le(x, x) }
+fn a() → P<Nat>(λ x y => x = y) { ⟨λ x => Refl()⟩ }
+fn b() → P<Sort>(λ x y => x → y) { ⟨λ x h => h⟩ }
+```
 
-- The language route: classes polymorphic in the carrier's universe
-  (`class Preorder<A: Type<u>>`), which needs universe-polymorphic class
-  declarations, instance resolution at a level, and section opening
-  across levels. File the language issues this finds; do not work around
-  them in the library.
-- The presentation mismatch: `frame.hthr` is presented by `≤` alone,
-  `lattice.hthr` by `(≈, ≤)` with antisymmetry into `≈`
-  (`docs/library/lattice-structure-design.md`). Decide which the unified classes
-  take, and whether frames gain `≈` as the symmetric part of `≤`.
-- Whether set-indexed joins (`sup: (I: Type) → (I → A) → A`) sit above
-  `JoinSemilattice` in the one hierarchy.
+## To decide, for Minus to review
+
+- Do frames keep `≤` alone, or also an equality `≈` that means both
+  directions? `lattice.hthr` has both, with antisymmetry into `≈`
+  (`docs/library/lattice-structure-design.md`).
+- Do joins over any index type (`sup: (I: Sort) → (I → A) → A`) sit above the
+  two-element joins in the same hierarchy?
 
 ## Done when
 
-A design note settles the three points, and `frame.hthr` extends the
-classes of `order.hthr`/`lattice.hthr` with no `Preorder1`.
+`frame.hthr` uses the classes of `order.hthr` and `lattice.hthr`, and
+`Preorder1` is gone. `nucleus.hthr` then cites the closure operators of
+[[galois-connections-and-checked-fixpoints]].
 
-This is a class-hierarchy shape: the PR that builds it is Minus's to
-merge.
+This is a change to the shape of the classes, so Minus merges it.
+
+The text before the move to K1: `git show legacy-final-2026-12:issues/order-hierarchy-across-universes.md`.

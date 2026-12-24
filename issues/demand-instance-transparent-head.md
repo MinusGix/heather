@@ -1,10 +1,10 @@
 ---
 title: Demand misses Decide<Le> for a transparent Nat::Lt goal
-status: open
+status: closed
 labels: [elaboration,caching,instances]
 area: infrastructure
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-24
 ---
 
 While reducing [[swiss-table-demand-fallback]], a comparison exposed a
@@ -42,3 +42,7 @@ Inspect `demand_instances_for_goal` in `crates/elab/src/resolve.rs`,
 where the preferred head `Lt` narrows the candidates. Demand should
 find instances through transparent heads without pulling in unrelated
 instances. Cover both spellings, a missing instance and shadowing.
+
+## Log
+
+- 2026-12-24: Closed: done. Tried: if 0 < n finds its decision, evaluates, and the second run is a hit. fn f(n: Nat) -> Nat { if 0 < n { 1 } else { 0 } } with f(3) = 1 by Refl() checks with std::core and std::num; crates/k1-modules/src/lazy.rs loads instances by need

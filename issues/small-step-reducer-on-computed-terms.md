@@ -1,10 +1,10 @@
 ---
 title: The elaborator reduces computed records and words with the substitution reducer
-status: open
+status: closed
 labels: [elaboration,performance,kernel]
 area: language
 created: 2026-11-16
-updated: 2026-11-16
+updated: 2026-12-24
 ---
 
 The elaborator still reduces computed terms with the kernel's substitution
@@ -139,3 +139,4 @@ readback this extends), [[elaborator-whnf-probes-on-computing-types]]
   | `omega/sched-expand` | 24.3 → 21.9 | 58.5 M → 1.3 M |
 
   What is left, and why this stays open: the readback still declines an annotated pair and a literal, so a caller that needs the spelling (`absurd`, `whnf_tm` at large) still pays the reducer, and one whose head is past the fuel still fails after seconds. The exact fix is the first lever above: the value has to say which spelling it came from (`Term::Pair`, `Term::PairAt` with its un-reduced annotation, or a vector's unfolding), which is a field in the kernel's `SigAnn`. `Sched::expand` barely moved in seconds although its reducer work fell forty-fold: its cost is now omega's own search and the evaluator, not this reducer.
+- 2026-12-24: Closed: done. The elaborator evaluates with shared values and asks the kernel; its own step-by-step reducer is gone. docs/kernel/k1-fast-kernel-design.md §8; clamp(70, 10, 50) = 50 and 10,000 word steps by Refl(), run on 2026-12-24

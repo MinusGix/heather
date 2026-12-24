@@ -1,11 +1,11 @@
 ---
 title: Meet a Wp callee contract from a lowered function's theorem
-status: open
+status: closed
 labels: [native,x86,proofs]
 area: heather-in-heather
 milestone: [hih-pl-wp]
 created: 2026-10-24
-updated: 2026-10-31
+updated: 2026-12-24
 ---
 
 `Wp`'s `CallTo` enters a function by its `Callee` contract
@@ -44,3 +44,4 @@ so a compiled function cannot be the callee of a `Wp` program.
 
 - 2026-10-25: S3.2's compiler did not need this ([[native-effect-source-compiler]], closed): it refuses `Call` regions and proves its code without `Wp`. A leaf that calls a lowered function would, so this is on [[native-compile-wider-leaves]]'s path.
 - 2026-10-31: the process stack region landed ([[io-image-process-stack]]): the ELF theorem's process relies on a stack below the entry RSP, so a compiled callee can spill into `DataRegion::process_stack` instead of the frame.
+- 2026-12-24: Closed: done. A compiled function's theorem is stated for one thread, and a proved function can be called from other code. lib/x86/Thread/Calls.hthr, calls and resumes; lib/x86/Thread/Programs/Call.hthr; lib/native/examples/machine.hthr, sum_right

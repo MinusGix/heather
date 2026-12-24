@@ -1,12 +1,12 @@
 ---
 title: "Build emitted code with a chained builder that hands out its labels"
-status: open
+status: closed
 thread: Make compiler correctness proofs elegant
 labels: [native,x86,design,ergonomics]
 area: heather-in-heather
 milestone: [hih-program-logic]
 created: 2026-11-17
-updated: 2026-11-17
+updated: 2026-12-24
 ---
 
 Emitted code is nested constructors under a root function, read inside
@@ -59,3 +59,4 @@ Related: [[native-emission-context]], [[native-syscall-model]],
 - 2026-11-17: loops. `Fragment` has `Leave(cc, to)` and `Cycle(names, enter, body)`; the builder has `loop(enter, body)`, `repeat(body)` and `leave(cc, out)`, the loop making and placing its two labels. `Prog::reads` and `Prog::opens` are written whole with it (`Build::read`, `Build::open`), and still build the programs they built: a read's skip on failure is its loop's `enter` leaving. `Prog::path_head`, `path_copy`, `copy_head`, `copy_in`, `read_back` stay only because proofs not yet ported name them.
 - 2026-11-17: the old loop emitters are deleted (`Prog::copy_head`, `copy_in`, `read_back`, `path_head`, `path_copy`): nothing names them since the calls' `within_*` lemmas came from `Fragment::extends`. The builder has `either(cc, taken, straight)`, `load` and `step`. Left: `Prog::args` (written, as `Build::arg`; it renumbers the labels, so the programs built change in their label names only), `Prog::clamp` (the statements' proofs use `goes_clamp`), and the emitters outside the calls.
 - 2026-11-17: `Prog::args` is the builder's (`Build::arg`: `arg_copy`, an `either` on the count, and under it `arg_string`, whose loop repeats `arg_byte`). `Prog::arg_count`, `arg_pointer` and `arg_copy` are deleted. The labels are numbered by the builder (past and after first, then the loop's two, then the skipped store's), so the program's label names change and its bytes do not; the last name used is still `names + 5`.
+- 2026-12-24: Closed: this can't come up any more. It was about writing the old compiler's code by hand with counted labels; labels are placed by one step now. docs/native/compiler-design.md §10, the stages: lib/native/machine/place.hthr gives each label its place

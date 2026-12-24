@@ -68,7 +68,10 @@ impl Module {
         match name {
             "native" => {}
             "grind" => return Err(tactics::err(format!("`grind` can't use `{target}`. It takes an equation whose left side is a call of a definition")).at(table.span)),
-            _ => return Err(tactics::err(format!("`register {name}` is not supported: nothing reads it. There are `rw`, `omega`, `grind`, `native` and `tactic`")).at(table.span)),
+            _ => {
+                let laws: String = registry::LAWS.iter().map(|l| format!("`{l}`, ")).collect();
+                return Err(tactics::err(format!("`register {name}` is not supported: nothing reads it. There are {laws}`omega`, `grind`, `native` and `tactic`")).at(table.span))
+            }
         }
         self.settled()?;
         self.registrations.native.push(id);

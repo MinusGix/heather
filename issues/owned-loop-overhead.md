@@ -1,10 +1,10 @@
 ---
 title: Per-iteration overhead in compiled loops (runtime fn translation, owned flags and joins)
-status: open
+status: closed
 labels: [native,optimizer,ownership,perf]
 area: heather-in-heather
 created: 2026-12-18
-updated: 2026-12-18
+updated: 2026-12-24
 ---
 
 Per-iteration overhead in compiled loops. The starting evidence was
@@ -99,3 +99,4 @@ interface now states turns at all valuations. In order, each a round:
 - 2026-12-18: Parent session's ident_run (matchers.hthr) reproduced on fc19428: the owned path does narrow a table-indexing byte after movzx, jumps over each inline table on every read, and masks an index under its own guard. Added as Next 1 and 5.
 - 2026-12-18: Landed the loop pass `sink_flag_tests` (bytes_level_sink.hthr, registered in owned_plans): a flag's test moves into the flag join's arms, replay prunes it. `count_lower` (`if a <= b && b <= z { n += 1 }`) 84 to 56 bytes, 16 to 11 instructions per matching byte, certificate checked. Gated to a branch on a comparison of a constant-only flag: the first gate also moved static_btree's guarded reads and ran its certificate out of kernel fuel. No checked-in linked kernel changes (scripts/linked --owned: every row certified, uf_* at 12 GiB since their test module needs more than 8 GiB cold, on master as well). A test that ends a pass (`if !(a && b) { break; }`) is not pruned: replay relates turns at every valuation (see perf-and-optimizer-next-areas §3.1). Table placement needs a new Asm item through lib/std/arch and the Rust mirrors; assessed there.
 - 2026-12-18: Still open: the flag test that ends a pass (plan above, several rounds), table placement ([[owned-table-after-routine]]), constant-left compares, the empty-else jump, identity narrowing and masks, and the twice-tested guard.
+- 2026-12-24: Closed: merged into [[machine-code-speed-tools]]. The loop that it measured is the first routine such a script should compare
