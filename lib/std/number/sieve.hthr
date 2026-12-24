@@ -73,8 +73,8 @@ namespace Unstruck {
         }
     }
 
-    theorem strike({ n, p: ℕ }, { rest: List<ℕ> }, h: Unstruck(n, Cons(p, rest))): Unstruck(n, strike(p, rest)) {
-        have inside: ∀ m: ℕ, Mem(m, strike(p, rest)) → Mem(m, rest) ∧ ¬Divides(p, m) := λ m => (mem_strike(p, m, rest)).mp;
+    theorem strike({ n, p: ℕ }, { rest: List<ℕ> }, h: Unstruck(n, Cons(p, rest))): Unstruck(n, std::number::sieve::strike(p, rest)) {
+        have inside: ∀ m: ℕ, Mem(m, std::number::sieve::strike(p, rest)) → Mem(m, rest) ∧ ¬Divides(p, m) := λ m => (mem_strike(p, m, rest)).mp;
         Unstruck {
             rising: pairwise_filter(rest, _, _, h.rising.snd),
             large: λ m g => h.large(m, mem_cons(m, p, rest, (inside(m, g)).left)),

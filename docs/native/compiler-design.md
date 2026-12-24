@@ -11,7 +11,7 @@ Each section in Part 2 is marked:
 - **Open**: needs a decision or an experiment first.
 
 Status on 2026-12-23: the machine model and `bv_decide` are done. The path from a Heather function
-to bytes exists, with one theorem over all of it, except for tables of constants and more than six words of arguments (§10).
+to bytes exists, with one theorem over all of it (§10 lists what is still refused).
 `sum`, `memchr`, `memcmp`, `memcpy`, `lower_bound` and tests of division run as machine code. The optimizer isn't started.
 
 ---
@@ -405,18 +405,12 @@ that nothing reaches. The language's meaning stayed as it was.
 
 ## 8. Results that carry their proofs
 
-**Agreed**, and built for optimizations in [knowledge.hthr](../../lib/native/knowledge.hthr).
+**Agreed.** A stage returns its result, and one theorem about the stage says what is true of every result. For the optimizer:
 
 ```heather
-// New code, and the proof that it leaves as the old code did.
-record Improved(outs, ts, old) {
-    code: Code(outs, ts),
-    keeps: (e) → (r) → Goes(outs, ts, old, e, r) → Goes(outs, ts, code, e, r)
-}
+// However a routine leaves with these values, its new code leaves in the same way.
+theorem improved_goes(…, c: Code(outs, …)): Goes(D, outs, _, c)(start(vs, v), x) → Goes(D, outs, _, improved(…)(c))(start(vs, v), x)
 ```
-
-`after` joins two passes, and their proofs with them. `best` takes whichever result some measure prefers, and
-there is nothing to prove about the measure. `searched` turns any search with a proved test into a pass.
 
 The same shape everywhere else:
 
@@ -460,49 +454,21 @@ No theorem about a caller looks into the code of what it calls. A program with o
 
 ## 9. Optimizations
 
-**Agreed:** they are theorems, anyone can add them, and we go to e-graphs directly. **Proposed:** the rest.
-
-### Small pieces
-
-Most optimizations are simple and local, and should be written that way. **Proposed**, and working in the sketch: nobody writes
-a whole pass. There are three small kinds of piece.
-
-| Piece | It says | It sees |
-| --- | --- | --- |
-| **Property** | something that can be known about *one value*: it is a constant, it lies in a range | one value |
-| **Derivation** | what an operation's result is like, given what its arguments are like | one operation |
-| **Rule** | the same value, computed in another way | one operation, and what is known about its arguments |
+**Agreed:** optimizations are theorems, anyone can add them, and we go to e-graphs directly. **Built** in
+[`lib/native/optimize`](../../lib/native/optimize/walk.hthr): the graph, rules from theorems, facts, and the walk over a program that uses them.
+[`compile_native`](../../lib/native/compile.hthr) runs it on every routine, and there is no way around it. Its theorem says that *the bytes* return what
+*the source* says, so it covers the optimizer. Of the loop optimizations, moving work out, stepping along a line (strength reduction), splitting on a test and writing out a few known rounds are built. `heather build --missing-facts` says which facts would have helped.
 
 ```heather
-// x + 0 is x.
-fn plus_nought → Local(constant()) { … Instead::argument(v0(), …BitVec::add_zero…) … }
-
-fn simple → Knowledge { pieces(constant(), computing(), [plus_nought(), write_out()]) }
+// The machine code of a program. `rules` are what the optimizer may use.
+compile_native(target, usual_rules, [part(sum_native)])      // the rules of the library
+compile_native(target, by rules, [part(sum_native)])         // all rules that are in scope
 ```
 
-None of them mentions scopes, labels, loops or the rest of the program. A rule names only the operation's own arguments: "the first
-one", "the two swapped". `pieces` lifts any list of them to a pass, by one proof for all. A property has a second benefit: `and_also`
-combines any two into one, and a rule can then use both. That is an old idea
-([Lerner, Grove and Chambers, 2002](https://doi.org/10.1145/503272.503298)) with a proof attached.
+`heather build` takes the second: every `rule theorem` in the files that a program imports.
 
-| Optimization | Pieces |
-| --- | --- |
-| Constant folding, dead branches (*in the sketch*) | a property and one rule |
-| `x + 0`, `x * 8` (*the first is in the sketch*) | a rule each |
-| `x - x` | a rule, once rules can ask whether two arguments are the same value. The e-graph knows |
-| Bounds checks, `Nat` to words, narrower words | a property (ranges) and a few rules |
-| Skipping a second null or tag test | a property (which constructor) |
-| Common subexpressions (*in the sketch*) | nothing to write: the e-graph does it |
-
-**Underneath is one general interface**, `Knowledge`: what can be known about all values in scope together, how an
-operation or a test adds to it, and what it improves. One theorem, `walk_goes`, says that walking through code with *any* knowledge
-gives code that does the same. Only a few things need it directly. The e-graph is one, since an equation is about several values, and memory
-(which bytes of which buffer were written) is another. Whoever adds an optimization doesn't see it.
-
-**Rules are safe for values, but buffers and the world need one more thing.** A pass that preserves every value could still bring
-an *old* buffer back to life, since its value is known. That would force a copy, and for the outside world it would be impossible. GHC has
-[had trouble](https://mail.haskell.org/pipermail/ghc-devs/2016-January/011211.html) of this kind with its world token. So operations on
-things that are used once stay in the code in their order, outside the e-graph, and a pass has to show that it uses them once too.
+In a file, each routine is compiled by itself (§12), and so it is improved by itself. `made` runs the optimizer once for a routine, and tests the bytes that come out. How much stack a function needs depends on what it calls, and what those call. This is worked out from the code *before* the optimizer.
+So `made` also tests that the new code [calls only what the old code called](../../lib/native/optimize/calls.hthr). Then it needs no more stack, which is a theorem.
 
 ### Rules
 
@@ -510,11 +476,110 @@ things that are used once stay in the code in their order, outside the e-graph, 
 rule theorem clear_bits(x, y: BitVec(64)): x - (x & y) == x & (x ⊕ y) { by bv_decide }
 ```
 
-This theorem checks today. The word `rule` doesn't exist in K1 yet. The author states a fact about
-*values*. The reader turns both sides into operations, once, when the rule is declared, and refuses there if it
-can't. So nobody writes rules about the intermediate language, unless they want to.
+This is a theorem about values, in the user's own file. With `rule` in front, it is also an optimization. When it is declared, both sides are read into operations, by the
+same reader that reads programs. Nobody writes rules about the intermediate language. More examples are in [rules.hthr](../../lib/native/examples/rules.hthr), and
+[the library's own rules](../../lib/native/optimize/standard.hthr) are written in the same way.
 
-A hypothesis, such as `k < 64`, becomes a question to the knowledge at the place where the rule is tried.
+| A rule can say | How | When it is used |
+| --- | --- | --- |
+| a condition | `h: x < 256` | the optimizer *knows* it at that point, from a range or a test on the way |
+| that something is a constant | `kc: Constant(c)` | the value is known. What the right side computes from constants alone is computed by the compiler |
+| all widths at once | `{ n: Nat }` or `w: Width` | it becomes one rule for each of 8, 16, 32 and 64 bits |
+
+So a division by a power of two is a theorem with three conditions, and `/ 2` gives a shift:
+
+```heather
+rule theorem div_power(w: Width, x, c: BitVec(bits(w)), kc: Constant(c), p: popcount(c) == 1, …): x / c == x >> ctz(c)
+```
+
+**A wrong rule is refused where it is stated**, since it isn't a theorem. A theorem that can't be a rule is refused there too, with the reason:
+
+- the left side isn't an operation on something, so it would fit everywhere
+- the left side doesn't mention one of the variables, so nobody could say what it stands for
+- a side has an `if`, a `match`, a loop, a call or an operation on a buffer
+- a variable isn't a word or a bit, or a condition isn't a test that a program could make
+- no width fulfills the conditions
+
+### Small pieces
+
+**Built**, as in the sketch: nobody writes a whole pass. There are three small kinds of piece ([pieces.hthr](../../lib/native/optimize/pieces.hthr)).
+
+| Piece | It says | It sees |
+| --- | --- | --- |
+| **Property** | something that can be known about *one value*: it lies in a range, it is this bit | one value |
+| **Derivation** | what an operation's result is like, given its arguments. And back: what the arguments are like, given the result | one operation |
+| **Rule** | the same value, computed in another way | an expression, and what is known about its variables |
+
+A rule can also **compute its new side** from the constants. `x / 10` has no shift, and the factor that replaces it differs for each constant. So
+[reciprocal.hthr](../../lib/native/optimize/reciprocal.hthr) has a function that proposes a factor, tests it, and gives an expression with its proof, or none. The proof uses the tests only. How the
+factor was found doesn't matter, and a wrong formula there could only lose the optimization. A `rule theorem` can't say this, since all its conditions are read at once: a shift in the second can't rely
+on the first. So this rule is a value of the type `Equation`, brought in with `register rule`, as any file can.
+
+None of them mentions scopes, labels, loops or the rest of the program. *New against the sketch:* a rule matches through several operations, a derivation goes in both
+directions, and it can say that an operation is *allowed*. The last one is needed since a rule may only bring a shift or a division where it is known to be allowed.
+
+The derivation back is what makes tests useful. After `if i < n { … }` the graph knows that `i < n` is true, and from it that `i` is smaller than the largest `n`, and that
+`n` isn't 0. A second test for the same thing goes away, as does one that follows from the ranges.
+
+| Optimization | What it takes |
+| --- | --- |
+| Constants, dead branches, tests that follow from others | the property `facts` (ranges, bits) |
+| Algebra, `x * 8`, `x / 8`, `x % 8` | a rule each |
+| `x / 10`, `x % 10` for words of up to 32 bits | a rule that computes the factor |
+| Reading a place after a store to it, or beside it | a rule about `load(store(b, i, v), j)` |
+| Common subexpressions, `x - x`, a load that was made before | nothing: the graph does it |
+| Skipping a second null or tag test | a property (which constructor). *Not built: there are no such values yet* |
+
+### The graph
+
+A **class** is a value, and the graph holds all ways that it knows to compute it ([graph.hthr](../../lib/native/optimize/graph.hthr)). What it means that a graph is true is short:
+
+> There is a table `g` with a value for each class. Whatever the graph says about a class is true of that value.
+
+`g` exists only in proofs. The values of the program are in it, wherever they are computed, and so are values that no code computes. So a rule can add an expression to the
+graph without a thought about scopes. That solved what the sketch couldn't do:
+
+- **Rules through several operations**, since the operations in between are classes, whether they are in the code or not.
+- **Joining two values that turn out equal later.** One class then speaks for both. What was computed from the other is looked at again, up to a fixed depth.
+- **Choosing by cost.** Each class knows its cheapest form. The prices are [one function](../../lib/native/optimize/price.hthr) from operations to numbers, and a model of a processor
+  takes its place later.
+
+**One walk uses it** ([walk.hthr](../../lib/native/optimize/walk.hthr)). It goes through the old code once. What the code computes goes into the graph, and nothing is written. Something is written only
+when a value is *needed*: by a jump, a test, a call, or an operation on a buffer. Then its cheapest form is written there, and what that needs before it. So dead code never appears, and a computation
+that only one side of a test needs is written on that side.
+
+*Why it is safe on every path:* a value is written where it is needed, in a way of which the graph knows that it is allowed. Values that several parts need are placed before the
+parts divide. Where, a plan says, and a bad plan makes slow code, never wrong code.
+
+**What came out differently.** We expected `Knowledge`, one interface for everything that can be known about all values in scope. With the graph it has only one user, so it is gone. Scopes were the
+hard part of it, and the graph doesn't have any.
+
+### Buffers, memory and the world stay in order
+
+**An operation on a buffer is written by the walk where the program has it, and nowhere else.** The graph knows its result, but no way to compute it. So the graph can't bring an old buffer back to
+life. It can only drop an operation: a load whose value is at hand isn't made again. The order of loads and stores is the order of the source.
+
+*This answers the question of the ownership thread about `memory` (`place-operations.md` on its branch)*, which is used in order, and where the old one is gone after a store:
+
+- **Loads and stores stay where they are at first.** It takes one line for each new operation, in the function `in_order`. The code after the ownership check needs nothing else from the optimizer.
+- **The two laws come in as rules that never write a load or store** ([stored.hthr](../../lib/native/optimize/stored.hthr), *built* for buffers). `load(store(b, i, v), j)` is `v` if `i` is `j`, and else
+  what `b` has there. A load that the program makes finds its value at hand by this, or stays as it is. No code moves over a store.
+- **A store that nobody reads** is dead code, not a rule. The walk leaves it out if nothing needs the buffer after it. If a later store overwrites it, it still stays: *not built*.
+- **Laws about whole buffers must not become rules**, such as "writing back what is there changes nothing", because its right side is the old buffer. `rule theorem` refuses operations on buffers for this reason.
+
+*Missing:* a theorem which says that code that uses each buffer once still does after the optimizer. The walk keeps it, but only the test in the machine stage says so. The statement depends on how ownership is
+written down for the code after the check, so it comes after that.
+
+### What leaves nothing behind
+
+What nothing uses is left out first, by a pass of its own ([thin.hthr](../../lib/native/optimize/thin.hthr)). It isn't only about operations:
+
+- a value that goes through a label or around a loop, and that nobody reads. A loop index that only counts for itself goes away too
+- a value that is the same at every jump to its label. It is taken from where it was before
+- a loop that gives nothing
+
+**It can't fail:** it is a function on any code, and its theorem has no condition. The walk is the same. No step of the optimizer tests its result and goes back to the old code, except one: writing an operation compares the
+numbers of places with the scope. It is proved that this test always passes where a run comes.
 
 ### Finding facts
 
@@ -526,14 +591,24 @@ the person proving something ask the same question, so there should be one answe
 3. theorems marked for it, `rule theorem`s included, applied up to a limited depth
 4. `omega` and `bv_decide`, with a limit on work
 
-What it finds is kept, with its proof, for as long as its context lasts. "Not found" is kept too. In a source
-proof this is a tactic. In the compiler it is part of the knowledge. Since code means what the source says, a
-fact about source values is a fact about the values in the code.
+The optimizer has the first three. A condition of a rule is asked in this way: it holds if the graph has it as a true test, or if it follows from the ranges of what is in it. As a tactic for source proofs this isn't built.
 
-When an optimization doesn't happen for lack of a fact, the compiler can say which. That turns "why is
-this slow?" into a statement that you can go and prove.
+When an optimization doesn't happen for lack of a fact, the compiler says which. `heather build --missing-facts` prints:
 
-### Rewriting or e-graphs
+```text
+low_byte:
+  `(x + y) & 255` is `x + y`, if this is known: `(x + y) <= 255`
+scaled:
+  `a / b` is computed in every round, and could be before the loop, if this is known: `b != 0`
+```
+
+[`missing.hthr`](../../lib/native/optimize/missing.hthr) goes through the finished code once more with the same graph. At each value it asks which rules fit but for a condition that is neither known nor known to be false, and at each
+loop which operations stay in it since they may not be allowed before it. It is a function on code like the rest, so [an example](../../lib/native/examples/missing.hthr) can state what it says. Normal builds don't pay for it.
+
+What it doesn't have yet: the names of a loop's values (they are `v5`), the place in the source, and the name of the rule. And today the fact has to come from a test in the program. That a *proof* in the source counts
+too is [question 301](#19-open-questions).
+
+### Why an e-graph
 
 An e-graph keeps all the equal forms of a value and picks the best at the end. Plain rewriting picks as it goes.
 
@@ -546,28 +621,91 @@ pass as values are created.
 
 - **Their rules are written by a few experts who make sure they don't fight.** Ours come from anyone.
   With plain rewriting, one library's rule can undo another's, or hide the form a third one needs. An
-  e-graph makes the order of rules irrelevant, and that is worth more to us than the 2%.
+  e-graph makes the order of rules matter much less, and that is worth more to us than the 2%.
 - **We have more to choose between.** Conditional rules with real proofs, several representations, and
   large steps such as `fast == clear`, not only small local rules.
-- **Proof costs little.** What the e-graph must keep true is short: every equation in it holds for all
-  values in scope that fit what is known. With the engine proved, no explanation has to be produced or
+- **Proof costs little.** With the engine proved, no explanation has to be produced or
   replayed. Provers that do replay them [work hard to keep them small](https://arxiv.org/pdf/2209.03398).
 
-So I agree: **e-graph from the start**, as the main `Knowledge`, with the small rules above feeding it. Built like Cranelift's: a value enters the graph when it
-is created, rules apply then, and loops and memory stay in the code around it. We add a
-second round of full search where the cost model says that it matters, with a limit on work.
+Ours is built like Cranelift's: a value enters the graph when it is created, and rules apply then, up to a depth of 3. A second walk over the result is possible, and changed none of the examples.
 
-*What the sketch has:* the core of one, as a `Knowledge`. A value can have several forms, and rules made from theorems add
-them. `x + y` and `y + x` become one value because of the library's `add_comm`. The same rule for
-subtraction is refused where it is stated.
+**The library's [e-graph](../../lib/std/data/egraph.hthr) isn't used.** It has no statement that its equations are true, and its maps are far too slow in the kernel. What we took from it is the idea of
+the cheapest form.
 
-*What it doesn't have:* the small rules above as its input (its rules still mention scopes), rules that match through several operations, choosing by cost, and joining two values that turn
-out equal later. It also searches a plain list, so the kernel managed 40 operations in 0.2 s and ran out of steps at 80. A real one needs
-an index, and places as numbers (§6). The library already has [an e-graph](../../lib/std/data/egraph.hthr) with proofs about
-choosing the cheapest form. It has no statement yet that its equations are true.
+**What it costs.** The work grows in proportion to the program: 25, 50, 100 and 200 operations take 0.9, 1.7, 3.5 and 6.9 million steps of the kernel, with all rules of the library. Without rules it is a quarter of that. The
+sketch, with its list, ran out of steps at 80 operations. Five things keep it straight:
 
-*What no e-graph does:* loops, order, registers. Loops also need care, because a value differs from round
-to round, and `x == x + 0` makes a cycle. Our scopes help, since each round's values are new.
+- Classes are found by number in a [table](../../lib/native/table.hthr), and expressions and rules by a number made from their operation. Nothing is hashed with a random seed.
+- A rule says what each argument has to look like, such as "a constant" or "made by an addition". Most rules are left out by that, before anything is matched.
+- What a joined class touches again has a depth limit.
+- When classes are joined, some forms say the same as others. The old one goes away when the current one arrives, and a class that uses both is looked at once. Else patterns through several operations match each copy.
+- A test tells the graph something, and that tells it more. This stops where nothing is new.
+
+*Tests on one value inside each other* cost more than a straight line, since each new fact about the value looks at all its users again. `character_width` in [loops.hthr](../../lib/native/examples/loops.hthr) has 21
+operations and takes 9 million steps, and `utf8_valid` of the race takes about half of the 100 million that a build may use.
+
+For small functions, the optimizer pays for itself: `sum` with it compiles in fewer steps than `sum` without it, because the stages after it have less to do.
+
+### Tests
+
+A branch on `a && b` becomes one on `a` and then one on `b`, and the same for `a || b` and `!a`. The side that both lead to is then there twice, so this happens where it is small, which it is in the usual case: a jump out of a loop.
+What tests are made of is in the graph, as with every value. [testing.hthr](../../lib/native/optimize/testing.hthr) has this, and the split of a loop, which is the same step.
+
+### Labels
+
+In the intermediate language `a && b` is a block that gives back a bit, and a branch on it. The walk copies a small part behind a label to each jump that leads there. Where the jump
+brings a constant, the test behind the label is then known, and two tests with a bit in between become two branches. The [plan](../../lib/native/optimize/planner.hthr) decides how much is copied:
+up to 8 operations for each jump more than one if there is a test to win, and 2 otherwise. These are guesses, and need no proof.
+
+Where the part is too large for that, single jumps can still go past the label. The plan looks at the code behind it once more for each jump that brings a known value, and if little of it is left, that jump
+gets this little as its own code. So in `while i < n && xs[i] < 10 { … }` each test that fails leaves the loop directly, however long the loop is. `leading_number` in the examples shows it.
+A bit that is known is written as a constant from then on, and its test isn't computed again.
+
+### What it does to the examples
+
+Operations without the constants, which are mostly part of an instruction. The first number is outside the loops, the second one inside.
+[optimized.hthr](../../lib/native/examples/optimized.hthr) says them as theorems, so they can't get worse unseen.
+
+| | before | after | bytes before | after |
+| --- | --- | --- | --- | --- |
+| `sum` | 2 + 8 | 1 + 4 | 92 | 42 |
+| `memchr` | 1 + 8 | 0 + 4 | 124 | 58 |
+| `memcmp` | 5 + 8 | 0 + 7 | 158 | 83 |
+| `memcpy` | 0 + 4 | 0 + 4 | 47 | 39 |
+| `lower_bound` | 0 + 36 | 0 + 8 | 454 | 77 |
+| `sort` | 0 + 56 | 0 + 12 | *refused* | 106 |
+| `crc32` | 2 + 9 | 1 + 10 | | 73, and the table |
+| `fill_sum`, with `a * b + 7` in its loop | 0 + 14 | 2 + 5 | | |
+| `table_sum`, with `y * w + x` in the inner loop | 0 + 36 | 0 + 9 | | |
+| `scaled`, which divides `a / b` in its loop | 0 + 14, with 2 divisions | 2 + 10, one division, before the loop | | |
+| `four_products`, a loop of 4 rounds | 0 + 12 | 15 + 0 | | |
+| `column_sum`, which adds up `xs[k * 32 + j]` | 0 + 12, with 2 products | 0 + 5, no product | | |
+| `leading_number`, with `i < n && xs[i] - 48 < 10` | 0 + 39 | 0 + 8 | | |
+| `digit`, which is `(x / 10, x % 10)` | 2, both divisions | 6, no division | | |
+
+What a loop does once when it ends counts as inside where it stands there. That is why `crc32` seems to get worse: its last operation has moved to the exit.
+A table of constants isn't counted here. Its place is computed once, before the loop.
+
+`sort` had no code because the reader writes a loop once for each of its results, and the copies used an old buffer. The copies compute the same values, so they are the same classes, and all but one go away.
+
+### Next to gcc
+
+Time against `gcc -O2`, version 13, without vectors, on one Xeon of a cloud machine: the best of 300 runs, six times. What counts is the shape. The last digits differ from day to day.
+
+| | instructions, ours and gcc's | time, if gcc takes 1 | before the optimizer | what is left |
+| --- | --- | --- | --- | --- |
+| `sum`, `memchr`, `memcmp` | 10 and 11, 14 and 14, 20 and 26 | 1 | 2.3 to 3 | |
+| `table_sum` | 22 and 23 | about 1 | | |
+| `memcpy` | 10 and 9 | 1.25 | 1.5 | a jump: gcc has the test at the end of a round |
+| `lower_bound` | 20 and 19 | 1.5 | 5.5 | the same, and two moves |
+| `sort` | 25 and 21 | 2.5 | *refused* | gcc walks with a pointer, and this processor forwards a store faster to an address without an index |
+| `scaled` | 25 and 21 | 0.12 | | gcc divides in every round. With `-O3` it splits the loop as we do |
+| `four_products` | 16 and 10 | 0.75 | | gcc keeps the loop at `-O2` |
+
+What is left is in the machine stage: the order of blocks ([question 303](#19-open-questions)), which address to use, and which register a value goes to. CRC-32 is as fast as gcc's, since each byte waits for the load before it.
+
+[The race](../../bench/results/README.md) has more programs, with the machine code of each, and `scripts/race` measures them again. In the middle our code took 4 times as long as that of `gcc -O2` before the optimizer. Now it
+is less than 2, and half of the programs that compile are as fast.
 
 ### Loops
 
@@ -578,26 +716,44 @@ round keeps the relation and both leave together.
 | --- | --- | --- |
 | Buffer fields in registers | those fields as values | writing them back gives the buffer |
 | Strength reduction | one more value `j` | `j = 4 * i` |
-| Work moved out (*in the sketch*) | one more value outside | it is what the round would compute |
+| Work moved out | nothing: it is computed before | it is what the round would compute |
 | A check moved out | nothing | a fact, such as `i <= n` |
 | Unrolling | nothing | one round here is two there |
 | Vectors | wider values | each lane is one round |
 | Two loops into one | both states | each is where it was |
 | Recursion with a result to build | the partial result | joined with the rest, it is the answer |
 
+**The theorem is built**, for a relation of the form "the new loop carries the old values, and more values that are computed from them". It covers strength reduction, work moved out, unrolling, and rounds that stand
+before the loop. The plan says which of them happen. *What came out more general:* the theorem doesn't mention expressions. It takes whatever classes the graph can find from those of a round, as long as their values depend on the
+round's values only. So the values may use what was there before the loop, and other ways to find them need no new theorem about loops.
+
+**Moving work out is built.** The plan looks for values that don't change from round to round, and the walk computes them before the loop. It does so only where the graph knows that the operation is
+allowed there. A round that didn't need the value, or a loop without rounds, then has the work done for
+nothing. That costs a little and changes nothing.
+
+**Splitting on a test is built.** Operations in Heather come with tests that C doesn't have: a division gives a constant for 0, a shift by a word tests that it is small. In a loop the answer is often the same in each
+round, and the test keeps the division inside. So the walk makes the test once, before the loop, and writes the loop for each answer. Each of the two has learnt the answer, so the test is gone, and the division is
+allowed before the loop. It is the same proof as for a branch, with the same code on both sides. The limit is 48 operations for all copies together. Nested loops count with their copies, so code grows by a factor
+and not exponentially.
+
+**A few known rounds are written out.** Where a loop counts from one constant to another, and all its rounds together have at most 48 operations, they stand one after the other, and the graph works out that the last test ends it.
+This uses the rounds that may stand before a loop. The plan only guesses their number. A wrong guess leaves a loop behind the rounds.
+
+**Stepping along a line is built** (strength reduction, [steps.hthr](../../lib/native/optimize/steps.hthr)). If `k` goes up by a constant in each round, so does `k * 32 + j`. The plan finds such lines and has the loop
+carry them. Nothing says how they step: three rules bring constants to the outside, so the graph finds out that `(k + 1) * 32 + j` is `(k * 32 + j) + 32`, and that this is cheaper. It costs a register, so
+the plan does it only for a line that saves a product or two operations, in a loop with no other loop or call in it, and while at most eight values are kept. In the race's `matmul` there are more, so the line stays
+as it was. It would pay there too, if the machine stage saved a register around the loop and not in each round.
+
+The theorem also covers several rounds in one when their number isn't known. No plan asks for it yet, since a model of the processor should say when it pays.
+
 A user can give their own relation. It is an invariant, which is what people prove about loops anyway.
 
-### How the common passes are written
+### How the other passes are written
 
 | Pass | In this design |
 | --- | --- |
-| Constants, copies, common subexpressions, algebra | small pieces, or nothing at all |
-| Dead code | walk backwards with the values still needed. One theorem |
 | Placing calls inside | a `block` around moved code (§6). *Whether* to is a guess and needs no proof |
-| Jumping over a test whose answer is known | knowledge about a label's arguments, then a direct jump |
 | Specializing to a known argument | read the function again with the argument filled in. Heather already computes |
-| Loops | the relation above |
-| Memory: reads after writes, dead writes | knowledge, with facts about which ranges are apart (§13) |
 | Choosing instructions | rules whose right side is an instruction (§10) |
 | `fast == clear` | a rule on whole functions |
 
@@ -640,7 +796,7 @@ and no memory has changed but this part of the stack and the buffers that `f` wr
 For `sum` this joins up with what the reader proves, and the whole chain is one statement. The `0` is the stack for calls:
 
 ```heather
-theorem sum_right(xs: List<u8>, small: len(xs) < pow(2, 64)): Answers(compile_native(Target::usual, [part(sum_native)]), 0, sum_native.routine, (xs, ()), Inl((sum(xs), ())))
+theorem sum_right(xs: List<u8>, small: len(xs) < pow(2, 64)): Answers(compile_native(Target::usual, usual_rules, [part(sum_native)]), 0, sum_native.routine, (xs, ()), Inl((sum(xs), ())))
 ```
 
 ### The stages, and what each gives the next
@@ -820,13 +976,47 @@ With `popcnt` it would be one, on a [newer target](#the-target).
 list says, wherever its words are. So the next operation without an instruction of its own costs a list and a proof about numbers, and nothing about routines or processors. For the ones these proofs are:
 `bv_decide` for each byte of the word, all 256 values of a byte by evaluation, and a sum of eight small numbers.
 
+### Tables of constants
+
+```heather
+fn odds → List<u16> { [1, 3, 5, 7, 65535] }
+fn odd(i: u64, small: i.toNat() < 5) → u16 { odds()[i] }
+```
+
+```
+0:   01 00  03 00  05 00  07 00  ff ff  and 6 bytes to fill up
+16:  lea   rax, [rip - 23]          the address of the table: byte 0
+23:  movzx eax, word [rax + 2*rdi]
+27:  ret
+```
+
+The tables of all routines of a program are one list of bytes in front of the code. Each starts at a multiple of 16, and two equal ones are there once. They come first so that
+everyone knows where they are before there is any code. After the code, a routine's bytes would depend on how long all others are, and one more function in a file would change every one that uses a table.
+
+This is what the stages know:
+
+- **Descriptions.** A table is a buffer like any other: a pointer, a length that is a constant, and an area. **Area 0 is for the program's constants**, and the buffers of the parameters count from 1. So loads from a table, tables as arguments of
+  calls and tables as results all work, and there is no theorem about any of these.
+- **Nothing can write to area 0, because it is code.** The thread's rights say that no byte is both code and writable (`Rights::Sound`). So "the constants are still there" (`Stocked`) holds after every store and every call, by one short theorem, `stocked_later`.
+- **The address is a third kind of step**, `address(d, k)`, next to instructions and calls. It isn't a function of the words and the memory, since it depends on where the program lies, as calls do. In bytes it is a `lea` with the distance from the next instruction.
+  The place of the table and the start of the routine are known beforehand, so there is nothing to go round in circles about.
+- **The bytes.** `constant_lies` says that if the bytes of a table are found among the constants, then the words read from there are the table's. `find_bytes` looks for them, `find_right` says what a found place means, and `constants_there` that every table of the program is found.
+
+Whoever calls the function promises two things more: that the thread may *read* these bytes, not only run them, and that memory has them. With Linux's loader both hold for everything in a program's code.
+
+A table is part of the code's section and not of one for data. That saves the object file a relocation, and costs a line of the instruction cache where the two meet.
+
+*A table can't be changed.* `let mut ys = odds(); ys[1] := x;` wants a new buffer with these words, and there is no place for one until functions can have buffers of their own (§19, question 8). `heather build` says "it writes to a table of constants".
+
+`crc32` over 3,000 buffers of random length gave what a loop over the bits in C gives.
+
 ### A program that is refused
 
 ```heather
-fn both_firsts(xs: List<u8>, some: 0 < len(xs)) → u8 {
+fn first_replaced(xs: List<u8>, some: 0 < len(xs)) → Pair<u8, List<u8>> {
     let mut ys = xs;
     ys[0] := 1;
-    xs[0] + ys[0]
+    (xs[0], ys)
 }
 ```
 
@@ -844,6 +1034,35 @@ if ahead { a[j] := a[j - 1]; go on } else { stop }
 the code for `stop` comes after the store in the listing, but no way leads from one to the other. So for each label, the compiler keeps the areas that may have changed *on the
 way there* (`Marks`), or that no way leads there. Code after a block starts with what may have changed on the ways to it. `Lands` promises this of the label that the code gets to.
 
+### Buffers that may be the same
+
+```heather
+fn first_of(xs, ys: List<u8>, n: u64) → u8 {
+    let zs := if n == 0 { ys } else { xs };
+    if h: 0 < len(zs) { zs[0] } else { 0 }
+}
+```
+
+Which buffer `zs` is depends on `n`. In the bytes that is nothing special: a pointer and a length arrive in two registers, on one way from `xs` and on the other from `ys`. Only the compiler, which counts buffers to know
+what a store changes, has to say something new. So **each buffer that comes to a label gets a number of its own there**, with two lists ([names.hthr](../../lib/native/machine/names.hthr)):
+
+| At the label behind the `if` | Number | May be (`near`) | May be the same as these beside it (`twins`) |
+| --- | --- | --- | --- |
+| `xs` | 1 | | |
+| `ys` | 2 | | |
+| `zs` | 3 | 1, 2 | |
+
+- *A store* through `zs` makes old what may be the same buffer: 1, 2 and 3. A store through `xs` makes 1 and 3 old, and `ys` stays.
+- *A loop* is a label, too. In `(a, b) := (b, a)` the two buffers at the start of a round may each be either one from outside. They aren't twins, as each way there sends two different ones.
+  So a store to `a` in the loop leaves `b` as it is. Merge sort, which writes from one buffer to the other and swaps them, needs this.
+- *A call* gives new numbers to the buffers that come back. Which ones they may be is in the callee's summary, in the callee's numbers, and the caller puts its own in their place.
+- *Recursion* starts from nothing: a routine that nobody has looked at counts as one that never returns. Each round adds the ways to return that it finds, until nothing changes.
+
+*What is proved.* While the program runs, each number means one of the caller's buffers, and which one is a function that the proof carries and the compiler never sees. The lists only have to allow it (`names_fit`), and
+that is what each jump is tested for. If two numbers aren't in each other's lists, they mean different buffers, so a store to one leaves the other. `renamed.hthr` has the theorems.
+
+*What is lost.* The lists speak about each buffer, and not about which way was taken. After `let zs := if b { xs } else { ys }`, a store to `zs` makes `xs` old also where a second test of `b` would show that it can't be `xs`.
+
 ### Calls
 
 ```heather
@@ -851,7 +1070,7 @@ fn mix(a, b: u64) → u64 { (a * b) ⊕ (a + b) }
 
 fn twice(a, b: u64) → u64 { let c = mix(a, b); mix(c, c - a) }
 
-theorem twice_right(a, b: u64): Answers(compile_native(Target::usual, [part(twice_native()), part(mix_native())]), 1, twice_native().routine, (a, (b, ())), Inl((twice(a, b), ())))
+theorem twice_right(a, b: u64): Answers(compile_native(Target::usual, usual_rules, [part(twice_native()), part(mix_native())]), 1, twice_native().routine, (a, (b, ())), Inl((twice(a, b), ())))
 ```
 
 `mix` and `twice` lie one after the other in the bytes. The `1` is one word of stack, for the address that `mix` returns to.
@@ -860,9 +1079,9 @@ The three languages needed nothing new for this. A call is an instruction, and w
 
 - **In words**, `w7, w8 := call f(w1, w2)`. Its meaning is an assumption `D` about routines, the same one that the reader's language has in `Goes(D, …)`. A routine that can
   return in several ways leaves the number of the way in a word more, and tests follow.
-- **Buffers across a call.** Before anything else, the compiler makes a *summary* of each routine: which of its buffers it writes to, and where each buffer that it gives back came from. The caller then knows
+- **Buffers across a call.** Before anything else, the compiler makes a *summary* of each routine: which of its buffers it writes to, and [which ones](#buffers-that-may-be-the-same) each buffer that it gives back may be. The caller then knows
   that the buffers written to have a new version, and that all others are as before. Two buffers in one call must be different ones if either is written to. For routines that call each other, the summaries are made in rounds, until they stay the same.
-  This needs no proof either: at the end each routine is tested against its summary.
+  This needs no proof either: the test of each routine's code looks at its summary, too.
 - **In places**, the arguments must be where the callee's convention wants them, and afterwards every place that it doesn't keep is forgotten, as division does with `rdx`. The plan moves words that are needed later to the stack before the call.
 - **In lines**, `call` with a distance. The lengths of all routines are known before their distances are, since a call always has 5 bytes.
 
@@ -880,8 +1099,31 @@ theorem fibonacci_room(depth: Nat): room(…, depth)(fibonacci) = 2 * depth
 **The caller's and the callee's view of one stack.** The callee has everything below its return address, down to what it needs. For the caller this is the room under its own slots. So `Frame`
 has a part `under`, which the routine never uses itself, and the callee gets a frame of its own inside it. The buffers of the callee are the caller's, with the rights that the caller has.
 
-*What it costs.* The bytes of `fibonacci` are what one would write by hand, but for one thing: a word that lives across a call goes to the stack each time, even in a loop, where a register that the callee keeps would be better (`rbx`, say). The convention allows that, and the plan
-doesn't choose it yet. A call that comes last could also become a jump, so that `add_up` over a list of a million bytes wouldn't need a million return addresses.
+#### Arguments on the stack
+
+C's convention has six registers for arguments, and a buffer takes two. So a function of four lists has two words more, and these go to the stack. This is what lies there during the call of a routine with `n` slots:
+
+| Slot, as the callee counts | Slot, as the caller counts | What is there |
+| --- | --- | --- |
+| 0 to n − 1 | | the callee's own words |
+| n | | the address to return to |
+| n + 1, n + 2, … | 0, 1, … | the arguments from the seventh word on |
+
+There is no new kind of place for them. The two frames overlap: the caller's first slots are also the callee's last ones, and `slots_meet` says that both mean the same bytes. For the caller, "argument 7 goes to slot 0" is a move as any other,
+and the callee finds a word in slot n + 1 at the start as it finds one in `rdi`. It may write there, too, as in C. So the caller forgets what was in these slots, as it does for the registers that a call doesn't keep.
+
+**The return address is a word that must be there again at the end**, in slot n, just as the old value of `rbx` must be in `rbx` again. So it needs no proof of its own that nothing has written over it. It used to: the return address was outside
+the frame, and every buffer had to be apart from it. That is gone, and the theorem about one routine asks for less than before.
+
+The convention is still data. `system_v(words, ways)` lists the places, registers or slots, and `over` is how many of the caller's slots they take. `from_inside(n, v)` is the same convention as the callee sees it. A convention for our own routines may have more
+registers, or fewer.
+
+The plan has to know where the arguments are before it has chosen how many slots it needs, and they are above those slots. So it is made for a routine with very many slots, and afterwards the places above the ones in use move down (`lowered`). That is part of the guess, and the test sees only the result.
+
+Functions of 8 to 11 words that call each other in a loop, with arguments that go from stack to stack in another order, were compared with C for 20,000 random inputs each, compiled with and without optimization.
+
+*What it costs.* The bytes of `fibonacci` are what one would write by hand, but for one thing: a word that lives across a call goes to the stack each time, where a register that the callee keeps would sometimes be better (`rbx`, say). In a loop the plan
+[takes such a register](#words-in-a-loop), and elsewhere not yet. A call that comes last could also become a jump, so that `add_up` over a list of a million bytes wouldn't need a million return addresses.
 
 `fibonacci`, `side` (several results, several ways to call itself), `add_up`, `twice` and two callers were run from C against the same functions there, 200,000 times for `twice`, with all kept registers compared. There was no difference.
 
@@ -889,13 +1131,12 @@ doesn't choose it yet. A call that comes last could also become a jump, so that 
 
 `compile` says `ok = false` for these. For everything else, a plan that doesn't pass is a mistake in the allocator, not in the
 program, and [doesn't matter](#every-test-that-can-still-say-no) for whether it compiles. Of the 69 routines in
-[examples](../../lib/native/examples), 65 compile. The other 4 are `crc32` and `table`
-(tables of constants), and `sort` and `planned`, where the reader reads an old buffer.
+[examples](../../lib/native/examples), 67 compile. The other 2 are `sort` and `planned`, where the reader reads an old buffer.
 
 | Missing | What it needs |
 | --- | --- |
-| tables of constants | bytes after the code, an area that can be read, and an address relative to the instruction |
-| more than six words of arguments, or more than eight of results | places in the caller's frame |
+| changing a table of constants | a buffer in the frame |
+| more than eight words of results | places in the caller's frame, as for arguments. C can't receive them this way, so it is only for calls between our own routines |
 | a function that changes a buffer *and* gives back something else, when it is called | the reader must make one call for both. Today it makes one for each, and the second one wants the old buffer. This is the same change as one loop for all results |
 
 #### Every test that can still say no
@@ -904,20 +1145,21 @@ The aim is that a program is refused only for something that its author can see.
 
 | The test | Who sees it | What it needs |
 | --- | --- | --- |
-| an operation has no instructions yet: tables | nobody should | the instructions |
-| a value of an old buffer is used, or one buffer is given twice to a call that changes it | the author, in the source | ownership (§13). Then a theorem: a program that keeps to it never has a `gone` description |
-| at most 6 words of arguments, 8 of results | nobody should | places in the caller's frame |
+| a store to a table of constants | the author, in the source | buffers in the frame, and then a copy that the author asks for |
+| the table that an operation uses is among the program's, `find_bytes` | nobody | done: `constants_there` |
+| an item of an old buffer is used, or a call that changes a buffer gets two that may be the same. The length of an old buffer is fine, since it can't change | the author, in the source | ownership (§13). Then a theorem: a program that keeps to it never needs a description that is `changed` |
+| at most 8 words of results | nobody should | places in the caller's frame |
 | code and frames below 2 GiB, and fewer than 2³² ways to return | the author | stays, as a condition on sizes |
 | every routine that is called is given to `compile` | the author | stays |
 | the plan for the registers passes, `assign` | nobody | done: `needs_no_plan`, below |
 | the moves into a label's words are in order, `sorted_out` | nobody should | a theorem about `send`, by recursion on the types |
-| what a round changes is within what `see` said before | nobody should | a theorem that `see` and `select_code` find the same areas, by recursion on the code |
-| the summaries of the routines have settled, `settle` | nobody should | each round adds an area or is the last, and there are only as many areas as buffers |
+| what goes to a label fits what is known there: which buffers it may be, and which have changed (`names_fit`) | nobody should | a theorem that `see`, which collects this, and `select_code` find the same, by recursion on the code |
+| the summaries of the routines have settled, `settle` | nobody should | each round adds to a list or is the last, and there are only as many entries as buffers |
 | each routine agrees with its summary | nobody should | follows from the two before |
-| the convention names registers that may be used, `of_regs` and `has_places` | nobody should | one check of the convention itself |
+| the convention names places that may be used, `of_regs` and `has_places` | nobody should | one check of the convention itself |
 | each line has an encoding for the target, `well_encoded` | nobody should | the encoder's theorem for each form of instruction that we emit |
 
-Apart from the first three rows, none of these refuses any of the examples. But that is experience, and not a theorem.
+Apart from the old buffers and the table of constants, none of these refuses any of the examples. But that is experience, and not a theorem.
 
 **A plan can never fail**, because none is needed. `in_slots` makes code without any choice: each word has a slot of its own, an instruction takes its operands to the registers 0
 to 3, computes there, and puts the result back.
@@ -927,23 +1169,58 @@ w7 := w4 + w6      mov rax, [slot 4];  mov rcx, [slot 6];  add eax, ecx;  mov [s
 ```
 
 Moves of several words at once go through a second row of slots, so it doesn't matter which one reads what another one writes. The theorem `in_slots_right` has the same form as `assign_right`, with one
-difference: there is no test of the code in it. Its proof is short because the invariant is one line, "the word `k` is in slot `k`".
+difference: there is no test of the code in it. Its proof is short because the invariant is one line, "the word `k` is in slot `k`", counted from the first slot that calls don't use for arguments.
 
 `finish_with` takes the plan if it passes, and this code otherwise. So the registers are no reason to refuse a routine, and that is a theorem (`needs_no_plan`):
 
 ```heather
-theorem needs_no_plan(p: Plan, params: List<Ty>, ways: Ways(), picked: Picked, chosen: picked.ok = true,
-    few: has_places(system_v(ways), params, ways) = true, calls: all_callable(usual_convention, picked.code) = true):
-    (finish_with(usual_convention, p, system_v(ways), params, ways, picked)).ok = true
+theorem needs_no_plan(p: Planned, params: List<Ty>, ways: Ways(), picked: Picked, chosen: picked.ok = true,
+    few: leb(most_words(ways), 8) = true, calls: calls_few(picked.code) = true):
+    (finish_with(usual_convention, p, system_v(…, ways), params, ways, picked)).ok = true
 ```
 
-It holds for every `p`, so also for a plan that comes from elsewhere and is nonsense. `few` and `calls` say that the routine and the ones that it calls have at most six words of arguments and eight of results.
+It holds for every `p`, so also for a plan that comes from elsewhere and is nonsense. `few` and `calls` say that the routine and the ones that it calls have at most eight words of results.
 
 No example needs this code: all their plans pass. To test it, all of them were compiled with a plan that never passes. The same ones compile, `mix` has 157 bytes in place of
 14, and `sum`, `memchr`, `memcmp`, `memcpy`, `lower_bound` and `sort` gave the right results in 200,000 calls from C.
 
 *Why not prove that the planner is always right?* That would be a theorem about each clever thing that it does, and again after each change. This one is about code that never changes. A plan
 that doesn't pass is still a mistake in the planner, but now it costs speed and not the program.
+
+### Words in a loop
+
+What happens in a loop happens in every round, so the plan looks at a whole loop before it chooses places for its first line. It asks two things of the code in it: how many words wait for their use at the busiest point, and
+whether there is a call.
+
+- **More words than registers.** A word that the loop never reads, and that is only needed after it, goes to a slot *before* the loop, and not in each round. One of these is what the caller has in `rbx`.
+- **A call in the loop.** The words that the loop reads and needs again after the call get registers that the callee keeps. What those held before goes to slots, again before the loop.
+
+In the inner loop of a matrix product, nothing is saved any more. With the change that reads each loop once, and `scripts/race` on one Xeon:
+
+| | instructions before | after | cycles before | after |
+| --- | --: | --: | --: | --: |
+| `matmul_32`, for a product | 23.7 | 17.5 | 4.1 | 3.3 |
+| `sha256_block`, for a byte | 117.6 | 106.9 | 19.3 | 17.9 |
+| `base64`, for a byte | 18.7 | 16.7 | 2.7 | 2.5 |
+| `insertion_sort` of 64 words, for a word | 474 | 443 | 89 | 86 |
+| `merge`, for a word | 20.7 | 18.7 | 3.7 | 4.0 |
+
+`merge` isn't slower because of its places. The same bytes take from 2.9 to 10.2 cycles, [depending on where they start](../../issues/native-loop-placement.md). The other programs are as they were.
+
+All this is only in the plan, so no proof knows of it. A bad choice costs time and can't make the code wrong.
+
+### What a store through a reference will need
+
+The ownership design adds [operations on places](place-operations.md) and asks what machine code has to know of an address before a store to it is allowed. "It is one of these cells, and all of them are ours" is enough, if *cell* and *ours* say this:
+
+- **A cell is a range of bytes**: the address and the number of bytes that the store writes. It doesn't wrap around the end of the addresses.
+- **Ours means that the thread may write each of its bytes, and that none is in the routine's own frame**: not in its slots, and not in the return address. `CanWrite` is exactly this for buffers today. A cell in a frame, for a
+  variable that a reference points to, will be a part of that frame which the slots leave free.
+
+That the store then does the *right* thing needs a little more, and it depends on what `memory` is as a value. If it is bytes by address, a store is the same function in the language and on the machine, and nothing about cells is needed. This is what I would choose. If it
+is a tree of things, the cells must also be apart from each other, or a store to one changes what another shows.
+
+`memory` with its order is one area with versions, as they exist for buffers. It must be apart from the areas of buffers in the same routine that are written to. It is always apart from area 0.
 
 ### The target
 
@@ -968,7 +1245,7 @@ LLVM](../../profiles/llvm) and [the earlier model](performance-models-design.md)
 
 1. **Between equal forms of one operation.** Each is a pair of instructions and a small proof, such as `lea`, `add` or `imul` for a multiplication by 5.
    The model names the cheaper one. Such a choice sees a few instructions, so latency and size are enough.
-2. **In the hints of the plan**: a spill inside a loop costs as many times more as the loop is deep.
+2. **In the hints of the plan**: a spill inside a loop costs as many times more as the loop is deep. Without a model, the plan already [keeps them out of loops](#words-in-a-loop) where it can.
 3. **In the order of instructions**, where ports and dependencies matter. This is a stage of its own, on words, before places. It isn't started, and wide
    processors gain little from it.
 
@@ -1027,7 +1304,7 @@ processors in the tables, and the counts are what this stage makes of the operat
 | divide | a latency of 17 to 102 | takes `rax` and `rdx`, and one or two instructions before it. 8 and 16 bits take two more |
 | a value more than fit in registers | 2 for each use, times the rounds of the loop | |
 
-**Vector instructions** are in the machine model from the start. A vector will be one more type of value, with its own row of 16 places. Nothing here
+**Vector instructions** are in the machine model from the start. A vector will be one more type of value, with its own row of 16 places ([how a program gets them](vectors-in-the-source.md), a proposal). Nothing here
 depends on there being only one row.
 
 ## 11. The machine underneath
@@ -1186,10 +1463,12 @@ relocations, or with a kind of section that isn't described, is refused. Accepti
 **What the linker is assumed to do**, in words: each section that the program has in memory gets an address, its bytes are there, all of it is in the lower half of the
 addresses, and a global symbol's address is the start of its section plus the symbol's value. The code section holds what the thread may run (`Rights::Holds`).
 
-**What the theorem says.** `Exported(file, name, n, facts, tested, stack)`: whoever links and loads this file and calls the address of `name` with any arguments in place gets one of two things.
+**What the theorem says.** `Exported(file, tables, name, n, facts, tested, stack)`: whoever links and loads this file and calls the address of `name` with any arguments in place gets one of two things.
 
 - The call returns the function's result, as in `Answers` (§10).
 - The call stops the program, because a tested precondition doesn't hold, or a buffer that changes has a byte in common with another one. `tested` says which preconditions are tested, and `facts` which buffers change and which ones come back.
+
+`tables` are the bytes of the [tables of constants](#tables-of-constants), with which the code starts.
 
 The three facts that `Answers` asks for, that the bytes are there, that they are in the lower half, and that the call goes to their first byte, come from `Linked`. The others stay with the caller: the stack, the return address,
 and that the buffers are as long as the caller says.
@@ -1224,6 +1503,18 @@ also at `NULL`. Two buffers that are only read may be the same memory.
 **The theorem covers them.** It has no hypothesis that the preconditions hold or that the buffers are separate. If a test fails, the program stops at the `ud2`, and nothing in the buffers has changed. If all of them succeed, the function has the proofs that it asked for.
 A function without anything to test has no extra code, and its name is at its code. `memcpy` has 47 bytes, 32 for the drawing above, and 191 for the two tests.
 
+**The tests take the same arguments as the function**, wherever they are. A test gives back each register that has an argument. Arguments beyond the sixth word stay on the stack, and the test
+reads them there. When it starts, two return addresses lie below them, its own and the function's:
+
+```text
+[rsp + 16]   the seventh word
+[rsp + 8]    where the function returns to
+[rsp]        where the test returns to
+```
+
+So its convention (`looking`) has these places one further away than C's, and says that it gives back what it finds there. Nothing else about it is special: the same compiler makes its code, and
+the same theorem says what a call of it does. A test may use tables of constants, which are the file's, as for any routine.
+
 **What isn't tested is an assumption about the caller, and is listed like an axiom**, in the output of `heather build` and in the header:
 
 ```text
@@ -1243,8 +1534,10 @@ file are finished when it is written, so no linker has to join them. The calls a
 ([placed.hthr](../../lib/native/object/placed.hthr)). For each routine it lists
 
 - where it starts,
-- its facts: the buffers that it changes, those that it gives back, and its words of stack,
+- its facts: the buffers that it changes, which ones each buffer that it gives back may be, and its words of stack,
 - its code, as literal bytes.
+
+The tables of constants of all routines come before the first one.
 
 `made(layout, x)` says that the compiler gives exactly these bytes and facts for `x`, if all others are as listed. Nothing has to be assumed about the order: a routine may call one that
 comes later, or itself. `file_there` takes one such proof for each routine and a cheap test that each starts where the one before it ends. It says that the file, wherever it is loaded, is a program in
@@ -1275,10 +1568,11 @@ So there is one kind of file, and none whose bytes were only computed by a progr
 runs (stage 3 below), that will be a second kind, and the output must say which one it is.
 
 **How the command does it.** First it asks the kernel for the bytes: `Native::outcome` gives the code of a routine or the reason why there is none, and `Native::file_outcome` the file. Nothing rests on these answers.
-All routines that call nothing are in one question, since each question has to load what it mentions. The others come after what they call, because a call has the distance in it.
+The first question of all is `Native::tables_outcome`, for the tables of constants. Then all routines that call nothing and use no table are in one question, since each question has to load what it mentions. The others
+come one by one and after what they call, because a call has the distance in it, and so has the address of a table.
 Then it writes a module with the literal bytes and the theorems above. The file is written only if the kernel accepts that module. `--proof <file>` keeps it, and `heather check` proves it again.
 
-**Tables, more routines and relocations** fit without a new start. A section is a name, a kind, flags and contents, and the writer takes a list of them. A table is one more section. A relocation is
+**More sections and relocations** fit without a new start. A section is a name, a kind, flags and contents, and the writer takes a list of them. Tables could have one of their own, which nobody may run. A relocation is
 one more section that `Elf::read` accepts, and one more sentence in `Linked`: which four bytes the linker changes, and to what. A static program has segments instead of sections. It shares the header and the numbers in it, and has its own reading.
 
 **There is one path.** What this compiler refuses is an error that names the function and the reason, and nothing is written. A function on `Nat` is refused with the advice to use `u64`. A function that is marked `spec fn`, or
@@ -1495,9 +1789,8 @@ Mine first where I have a preference.
 
 1. **How do loops without an end compose** (§14)? The [design](../language/outside-world-design.md#11-the-open-questions-one-by-one) has this and
    others.
-2. **How does a rule on several operations enter the walk** (§9)? A `Local` rule returns one operation today and should
-   return a short piece of code.
-3. **How does the e-graph join two values** that turn out equal later (§9)? Each scope can see only some of them.
+2. *Answered:* a rule on several operations is an expression on each side (§9).
+3. *Answered:* two values that turn out equal later are joined, and scopes don't matter, since a class isn't tied to one (§9).
 4. **Does a representation get its own proof style** (§6), or is "memory represents this value" one more fact in the shared
    library of §13?
 5. **What does a published `Compiled(f)` contain** (§5): bytes, code, or both, so that callers can place it inside?
@@ -1521,6 +1814,18 @@ Mine first where I have a preference.
 12. **Who removes the double loops** (§10)? *Settled:* the reader. It makes [one loop for all the results of a loop](../../issues/native-reader-one-loop-for-all-values.md).
 13. **Do we take a plan from outside?** *Settled:* not now. `compile_with` stays open for one. What is wanted first is a proof about our own planner: a program that the compiler supports
    always gets a plan that passes. The conditions that remain, such as the size limit and the number of words of arguments, should be things that one can see in the program.
+
+**From the optimizer** (§9). None of these holds anything up: the recommendation is what is built, or nothing is.
+
+300. **Do we add an operation for the high half of a product?** `x / 10` on `u32` is a multiplication and a shift today, and on `u64` it stays a `div`, which takes several times as long: the product needs 128 bits. *Recommended:* yes,
+    `Op::high_product(w64)`. The proofs in [reciprocal.hthr](../../lib/native/optimize/reciprocal.hthr) hold for any width, and `mul` gives that half anyway. It needs one case in the machine stage.
+301. **How does a fact that is proved in the source reach the optimizer?** With `fn low(x: u64, h: x < 256) → u64 { x & 255 }`, the reader drops `h`, and the `& 255` stays. *Recommended:* an operation `known(b)` that takes a bit and gives
+    nothing. Its condition is that the bit is `true`, which `h` proves, and on the machine it is nothing. The optimizer learns `b` there as after a test. The proofs that places are apart, from the
+    [operations on places](place-operations.md), could come in the same way. It touches the reader and the operations.
+302. **Is every `rule theorem` in an imported file used?** Today yes, so importing a library can change what a function compiles to, and never what it returns. *Recommended:* keep that. The other way is a list in `heather.toml`, which people would forget.
+303. **Who moves the test of a loop to its end?** `memcpy` has two jumps in each round and gcc's has one. *Recommended:* the machine stage, when it puts blocks in order: it is about where code stands and not about what is computed.
+304. **How large may code get for speed?** A loop is split or written out up to 48 operations in all. *Recommended:* leave such numbers in the [planner](../../lib/native/optimize/planner.hthr) until the model of the processor is
+    back, and give users no switch for them now.
 
 Settled on 2026-12-22: no new kind of `fn` for asking for code, loops nest, the encoder's proof is ported, e-graphs from the start,
 and the kernel starts the compiler, which then runs by itself.

@@ -10,11 +10,11 @@ The compiler can use any instruction that makes ordinary code fast, and a proof 
 - Adding ANDN took ten lines and no proof: a recipe says what it reads, computes and writes, and the rest follows.
 - Checking is linear in the length of the code. 128 instructions with a load in every four took 5.3 million kernel steps before, and take 0.35 million now.
 - 13,396 cases from real processors agree with the model, and none differs.
-- The full test passed on 24 December with `master` 056263f44 merged in: 1,149 passed, 0 failed. `lib/native` of the machine-code branch, as it was that day, checks over the new `lib/x86` without a change.
+- The full test passed on 24 December with `master` 73df5f024 merged in: 1,152 passed, 0 failed. `lib/native` of the machine-code branch, as it was that day, checks over the new `lib/x86` without a change.
 
 ## Remaining
 - No locked forms, AVX-512, x87, FS or GS. [[x86-view-more-instructions]] has the list.
-- The compiler doesn't choose any of the new instructions yet.
+- The compiler doesn't choose any of the new instructions yet. [How a program gets vectors](../docs/native/vectors-in-the-source.md) is a proposal with a checked example, and nothing of it is built.
 - A proof can't change how floating point rounds, or say which floating-point flags were raised.
 - If a proof compares two long vector values in the wrong form, the kernel computes them bit by bit and runs out of steps ([[k1-projection-against-a-slice]]). Stating the fact for any function avoids it.
 

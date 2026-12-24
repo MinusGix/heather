@@ -27,3 +27,16 @@ fn divided_often(a, b, c, d, e, g: u64) → u64 {
 }
 
 fn divided_often_native → Native(divided_often) { by read }
+
+// The compiler divides by a constant with a multiplication.
+fn digit(x: u32) → Pair<u32, u32> { (x / 10, x % 10) }
+
+fn digit_native → Native(digit) { by read }
+
+fn weekday(day: u32) → u32 { day % 7 }
+
+fn weekday_native → Native(weekday) { by read }
+
+fn thousands(x: u16) → u16 { x / 1000 }
+
+fn thousands_native → Native(thousands) { by read }

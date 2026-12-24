@@ -111,7 +111,6 @@ impl Elab<'_, '_> {
 
     /// `λ x => …` over the values at `x`.
     pub(super) fn at_each<const N: usize>(&mut self, (dom, cod): (E, E), given: [(E, bool); N], f: impl FnOnce(&mut Self, [E; N], E) -> Result<E>) -> Result<E> {
-        ensure(self.ctx.len() < 63, "telescope too long")?;
         self.points.push(self.ctx.len());
         self.ctx.push((None, dom));
         let result = (|| {

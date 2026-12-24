@@ -74,7 +74,7 @@ fn fields_and_methods() {
         namespace N {
             struct Box { get: Nat → Nat }
             namespace Box {
-                fn get(b: Box, n: Nat) -> Nat { 0 }
+                fn zero(b: Box, n: Nat) -> Nat { 0 }
                 fn read(b: Box, n: Nat := 1) -> Nat { b.get(n) }
             }
         }
@@ -86,6 +86,7 @@ fn fields_and_methods() {
                 match o { None => e, Some(v) => v }
             }
         }
+        theorem method: N::Box::mk(|n| n).zero(2) = 0 { Refl() }
         theorem picked: Some(3).fallback(2) = 3 { Refl() }
     ",
     )
@@ -136,7 +137,7 @@ fn generated_names_and_diagnostics() {
     )
     .unwrap();
     for (expr, head, form) in [
-        ("0 ++ 1", "Concat", "++"),
+        ("0 ++ 1", "std::data::list::list", "++"),
         ("[Nat; 1]", "Vec", "[T; n]"),
         ("⟨0⟩", "one constructor", "⟨…⟩"),
         ("0 ≈ 1", "Same", "≈"),

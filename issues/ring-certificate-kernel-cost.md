@@ -18,6 +18,10 @@ Two ways in which `ring` gets expensive today:
   entries, and each comparison walks the list. Pairs of unknown and exponent would keep it short. The old `ring` ran out of
   steps on an identity between terms of the exponential series with six reciprocals, and it had to be split by hand.
 
+  The smallest example: on `Nat`, `(k + 5) * (k + 5) = k * k + 10 * k + 25` fails with this message, and `(k + 2) * (k + 3)
+  = k * k + 5 * k + 6` passes. `sin_den::eq` in `lib/std/analysis/functions/rational_points.hthr` proves an identity on
+  `Nat` through its image in a field for this reason.
+
 Measure with `scripts/perf`. The case `ring` in `crates/k1-bench` has only one square on `Nat`; add one in a class with many unknowns.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/ring-certificate-kernel-cost.md`.

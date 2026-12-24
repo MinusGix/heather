@@ -6,6 +6,7 @@ mod fmt;
 mod wrap;
 mod lex;
 mod parser;
+pub mod rules;
 mod section;
 mod readers;
 pub use fmt::{format_ast, format_source, format_width};

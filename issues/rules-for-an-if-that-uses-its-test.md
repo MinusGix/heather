@@ -20,7 +20,7 @@ Such an `if` is a match on the bit of the test, so a rule for it has to speak ab
 | `Condition::if_rule(Q, λ h => …, λ past => …)` | `Q` holds for whichever it is. The second branch doesn't use the test |
 | `Bool::if_both(_, _, _, Q, λ h => …, λ past => …)` | the same if both branches use it |
 
-They have nothing to do with memory, and `std::core::condition` is where one looks.
+`Condition::if_rule` is in [std::core::loop](../lib/std/core/loop.hthr) since 2026-12-24, beside `choose_is`. The others are still there. They have nothing to do with memory, and `std::core::condition` is where one looks.
 
 ## Done when
 

@@ -362,7 +362,7 @@ With effects, the last one can say more: each place where the program may stop i
 Two ways, and I'd take the first:
 
 - **A second way to return.** After a call that may run out there is one test, or one jump that is never taken. The way back gives back what this routine holds, as its normal end does. It is ordinary code, and the compiler already has [routines with several ways to return](compiler-design.md#19-open-questions). It
-  costs a little code for each call.
+  costs a little code for each call. [One page](ran-out.md) follows a small routine through it, with today's bytes.
 - **A jump to the `attempt`,** which frees everything that was taken since. That is less code, but the heap must know "since", and every proof about a call has to know that the call may never come back.
 
 **Which heap a silent `push` uses** is one hidden argument, a pointer in a register. Outside any `attempt` it is the main heap.
@@ -783,7 +783,7 @@ Each step is useful if the next one never comes.
 | | Step | Strong when | Needs |
 | --- | --- | --- | --- |
 | 1 | **The types:** `Vec`, `Buffer(n)`, `Slots(n)` in `lib/std`, with their meaning and theorems. No compiler | a hash table with marks is written and proved with them | nothing. **Done:** [lib/std/memory](../../lib/std/memory/README.md). [Question 120](#16-questions-for-minus) is about its size |
-| 2 | **A second way to return,** "ran out" | a routine calls one that may run out, and both theorems say so | calls in `lib/native/machine` |
+| 2 | **A second way to return,** "ran out" | a routine calls one that may run out, and both theorems say so | nothing, it turned out: the code has it already. [Written down](ran-out.md), with two questions for the others, and proved for [one program](../../examples/compiler-sketch/ran_out.hthr) |
 | 3 | **A heap:** pages, and classes for small blocks, where an empty page goes back to all. Written in Heather and compiled like everything else | it meets the contract `Heap` of the sketch, with real addresses. `classes_right` and `served` hold for it | 2 |
 | 4 | **`push` and giving back** | `Vec` grows in a loop. "Right, or it needs more than there is" and "nothing is lost" hold for the bytes | 3, and ownership: assumptions 1, 3 and 6 |
 | 5 | **`attempt` and `NeverStops`,** with their messages. `attempt_change` too, if it is agreed | the server of §2 compiles, `goes_on` is proved, and its three broken versions are refused with those texts. The import of §11 runs with too little memory and has whole rows, in the form that is agreed by then. One theorem joins the source's `attempt` with the machine's | 4, and ownership: assumption 4, and 7 for `attempt_change` |

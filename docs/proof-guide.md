@@ -46,8 +46,9 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   which one. The proof is checked once, however often `h` is used. That matters most where
   a value contains it, as in `K.inv(c + 1, Inr(pos))`. `let` keeps the value, and each use
   is a copy of it, so take `let` for numbers and functions and `have` for proofs.
-  `have ⟨x, h⟩ := lemma(…);` does this for an `∃`. With
-  `let ⟨x, h⟩`, the whole call is there once for each part, and again in their types.
+  `have h := lemma(…);` needs no type, since the lemma says it, and `have ⟨x, h⟩ := lemma(…);`
+  is the same for an `∃`. With `let ⟨x, h⟩`, the whole call is there once for each part, and
+  again in their types. An arm of a `match` changes what a `have` says and not what a `let` says.
 - `namespace Bound<K: OrderedRing>({ d: K → Sort }) { … }` puts these parameters in
   front of every `fn` and `theorem` inside. `section<…>(…) { … }` does it without a name.
 - A theorem's name can stand where a `∀` is expected, also when calls leave out some
@@ -71,11 +72,18 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   it. Import `native::native` and `native::forms`. Their helpers are under `Native::`, so your own
   names stay free. See
   [what it reads and what it refuses](native/compiler-design.md#7-reading-a-function).
+- `rule theorem name(…): left == right { … }` is a theorem that the compiler also uses: it may compute `right` in place of `left`.
+  Import `native::optimize::rules`. See [examples](../lib/native/examples/rules.hthr) and
+  [which theorems can be rules](native/compiler-design.md#rules).
 - `rw(h); p` changes `a` to `b` everywhere in the goal, where `h: a = b` or `h: a ≈ b`, and `p`
   proves what is left. `rw(-h)` goes from `b` to `a`, and `rw(h, g)` does one after the other.
   `rw(h) in p;` changes the hypothesis `p`. Along `≈` it goes through whatever a theorem says
   respects `≈`: `+`, `*`, `-`, `^`, `∑`, `<`, `<=`, `|x| <= e`, `SeqConverges` and others. Add your own with
   `register rw name;`. If `ring` or `linarith` proves the goal, use that.
+- `rw(f); p` with the name of a function puts what `f` does in the place of its calls, and
+  `rw(f, Condition::taken(h))` then takes the branch that `h` decides. If `f` calls itself, a call
+  changes only when the value it goes down on has a known form, as in `f(Succ(n))`, and the calls
+  inside stay calls of `f`. A function with `decreases` changes by its equation `f_eq`.
 - `by rw(h, k)` proves an equation with equations. What a type is called doesn't matter: a fact
   about `Byte` also rewrites `Bits(8)`.
 - `apply f(…); rest` ends the call early, and `rest` proves the one thing it still needs. If it needs
@@ -212,7 +220,9 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
 
 - `fn f(…) → T decreases m { … }` may call itself wherever `m` goes down. `omega` finds
   that from the hypotheses in scope, and each arm of an `if`, `&&`, `||`, `!` or `match`
-  knows how its test came out.
+  knows how its test came out. Without `decreases`, a function can call itself only in the
+  arms of a `match` on a parameter, if that is the whole body. Its name never means another
+  function: `BitVec::mul` calls the one for numbers as `std::num::nat::mul`.
 - `f_eq(args)` proves that a call equals the body. After it, `Condition::taken(h)` and
   `Condition::skipped(h)` pick the side of an `if` whose test holds or fails:
   `chain(f_eq(i, s), Condition::taken(h))`. `Refl()` can take a step only while the measure
@@ -236,6 +246,7 @@ theorem both_bumps(app: App): let was = app.log; let _ = both(&mut app); app.log
   | `for i in n` | `Loop::count_rule` | the number of the round and the state. It holds for `n` at the end |
   | `for i in w`, with a word `w` | `Loop::count_by_rule` | the same: a number, which the word holds |
   | `for x in xs` | `Loop::each_rule` | the rest of the list and the state. It holds for `Nil` at the end |
+  | `for x in xs` | `Loop::each_same` | nothing: it takes a value of the rest and the state that no round changes, and says that it is the same at the end |
 
 - In a loop without `decreases`, the elaborator takes the distance from the test: `i < n`, `i <= n`,
   `i != n`, or one of the parts of an `&&` or `||`. If it doesn't go down, write
@@ -258,7 +269,7 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 ```
 
 - `u8`, `u16`, `u32` and `u64` are names for `BitVec(8)` and so on. `x.toNat()` is the number that a word holds.
-- `+ - * / %`, `-x`, `& | ^`, `<<`, `>>` and the comparisons work on words, without signs. `x + y` *is*
+- `+ - * / %`, `-x`, `& | ⊕`, `<<`, `>>` and the comparisons work on words, without signs. `x + y` *is*
   `BitVec::add(x, y)`, so theorems about one are about the other. Arithmetic wraps, `x / 0` is the largest word, and
   `x % 0` is `x`. The count of a shift can be a number or a word.
 - **A number takes the type that is expected**, also inside `Some(0)`, `Cons(1, xs)` or `[1, 2]`. In `x + 1` it is the
@@ -271,7 +282,9 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
   i.toNat() < len(xs)`. In `a && xs[i] == 0`, the second part knows that `a` holds.
 - `omega` knows how words count: that `i < n` keeps `i + 1` from wrapping, what `/`, `%`, `&` and shifts bound, and that
   words with the same number are equal. It also uses what you proved before with `have h: i.toNat() < len(xs) := …;`.
-- `for i in n` counts from 0 to a number or a word. In the body it knows `i < n`. `for x in xs` goes over a list.
+- `for i in n` counts from 0 to a number or a word. In the body it knows `i < n`. `for x in xs` goes over a list,
+  and `for x in &mut from` over what something still gives, such as the lines of a file
+  ([std::core::source](../lib/std/core/source.hthr)).
 - `Buffer(A, n)` is a list with room for `n` elements. Use it for a list that a loop writes to: the bound of `out[i]` is
   `i < n` in every round, whatever was stored before.
 
@@ -279,6 +292,8 @@ fn memchr(xs: List<u8>, c: u8, n: u64, fits: n.toNat() <= len(xs)) → u64 {
 `Operator::Add`, `Operator::Literal`, `Operator::Index`, `Operator::Position` for a type that counts something, and
 `Operator::Count` for `for`. The term is what the instance says, with no sign of the class. An operator without one is
 an error that names the class.
+
+A file uses its own instances and those of the modules that it imports, directly or through others, unless they are `priv`.
 
 **To teach `omega` a fact** about a function of yours, prove a theorem and write `register omega name;`. If its conclusion is
 about `f(x)`, `omega` uses it wherever `f(…)` occurs in the goal or a hypothesis. A last assumption between numbers can also say when. It is

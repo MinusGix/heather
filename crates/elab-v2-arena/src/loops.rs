@@ -4,11 +4,12 @@
 //!
 //! The first loop of `f` is `f::loop`, applied to what it uses from around it,
 //! and `f::loop_eq` says what one round of it does.
-use super::{condition::{Condition, is_loop, statements}, *};
+use super::{condition::{Condition, is_loop, statements}, lend, *};
 
 const LOOP: &str = "std::core::loop";
 const RANGE: &str = "std::core::range";
 const LIST: &str = "std::data::list::core";
+pub(super) const SOURCE: &str = "std::core::source";
 
 /// A loop that was elaborated, closed over the context positions in `uses`.
 pub(super) struct Found {
@@ -211,7 +212,7 @@ impl Elab<'_, '_> {
                 let sizes = (self.ctx.len(), self.lets.len(), self.facts.len());
                 match self.decrease(goal, d) {
                     Ok(proof) => { (less, p.chosen, first) = (proof, i, None); break }
-                    Err(e) if e.message == hooks::SYNC || e.message == omega::MISSING_ARITHMETIC => return Err(e),
+                    Err(e) if e.wants_more() => return Err(e),
                     Err(e) => {
                         self.ctx.truncate(sizes.0);
                         self.lets.truncate(sizes.1);
@@ -627,6 +628,39 @@ impl Elab<'_, '_> {
         let Some(x) = x else { return Ok(f) };
         let x = self.a.put(App(f, x))?;
         self.a.beta(x)
+    }
+
+    /// `for x in &mut from`. It goes over the list of all that comes from this
+    /// place, and leaves there what is left then.
+    pub(super) fn source_loop(&mut self, stmt: s::StmtId, from: Index, capture: SymId, body: Index, slots: &mut [usize], d: usize) -> Result<()> {
+        if let Some(i) = lend::user_of(self.ast, from, body) {
+            return Err(tactics::err(format!("this loop takes everything that comes from `{0}`, so its body can't use `{0}`", lend::text(self.ast, from).unwrap_or_default())).at(self.ast[i].span))
+        }
+        let span = self.ast[from].span;
+        let place = self.place(from, slots, d, false).map_err(|e| e.at(span))?;
+        let (value, _) = self.infer(from, d)?;
+        let ty = self.place_type(&place, slots, d)?;
+        let ty = self.a.zonk(ty)?;
+        let sort = self.a.put(Sort(0))?;
+        let item = self.implicit(sort)?;
+        let Some(source) = self.instance_in(SOURCE, "Source", &[ty, item])? else {
+            if self.module.library(SOURCE, "Operator::Source").is_none() {
+                return Err(tactics::err(format!("`for x in &mut …` needs `{SOURCE}`. Import it")).at(self.ast[from].span))
+            }
+            return Err(tactics::err(format!("nothing comes from a `{}`. Say what does with an instance of `Operator::Source`",
+                self.format_local(ty, self.ctx.len()))).at(self.ast[from].span))
+        };
+        let item = self.a.zonk(item)?;
+        let mut sorts = [ty, item];
+        for t in &mut sorts {
+            let level = self.carrier_level(*t, d)?;
+            *t = self.a.put(Sort(level))?;
+        }
+        let given = [(ty, sorts[0]), (item, sorts[1]), source, (value, ty)];
+        let coming = self.library_call(SOURCE, "coming", &given, true)?;
+        let (ended, _) = self.library_call(SOURCE, "ended", &given, true)?;
+        self.update(slots, vec![body], Some(capture), |el, inner, _| el.library_loop(stmt, Head::Each(capture, item, coming), body, inner, d + 1))?;
+        self.give(&place, ended, slots, d)
     }
 
     /// What a `for` goes over: a number, or a list. Other types with the

@@ -24,7 +24,7 @@ pub fn run(function: &str, args: &[&str]) -> Result<(), String> {
         }
     };
     let workspace = Workspace::new(None, work.cache())?;
-    let made = native::make(&workspace, &work.roots, std::slice::from_ref(&export), false)?;
+    let made = native::make(&workspace, &work.roots, std::slice::from_ref(&export), false, false)?;
     println!("{}", answer(function, &made, args)?);
     Ok(())
 }

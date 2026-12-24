@@ -1,0 +1,13 @@
+// Does not check, and that is right: a file can fail, and nobody would hear of it.
+//
+// `greet` takes something that a program can write to without a second thought. A file isn't
+// that. `writer(file)` makes one of it, and `close` and `finish` then say what went wrong:
+//
+//   let mut out := writer(file);
+//   greet(&mut out, name);
+//   match out.close.finish { complete(file, _) => …, failed(file, why, _) => … }
+import std::world;
+
+fn into_a_file<F: Attempts>(file: &mut F, name: Text) → Unit {
+    greet(&mut file, name);
+}

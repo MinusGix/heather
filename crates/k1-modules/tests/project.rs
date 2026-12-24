@@ -1046,6 +1046,23 @@ fn needs_of_a_class_reach_importers() {
     checked(&build(&c.0, &[("app", &app), ("eqv", eqv), ("order", order)]).unwrap(), &["app"]);
 }
 
+/// A proof can say that a type is small, also of one with a bound. After a
+/// mistake all imports are stated again, and it is the mistake that is reported.
+#[test]
+fn small_types_with_bounds_are_stated_again() {
+    let c = Cache::new();
+    let eqv = "class Eqv<A> { same as ≈: A -> A -> Sort, refl: ∀ x: A, x ≈ x }
+        theorem kept({ α: Type }, x: α): x == x { Refl() }
+        theorem narrow<K: Eqv>(x: K): x == x { kept(x) }
+        namespace Both<K: Eqv, I> {
+            theorem any(x: K, i: I): i == i { Refl() }
+            theorem second(x: K, i: I): i == i { kept(i) }
+        }";
+    let app = "import eqv; import base; theorem wrong<K: Eqv>(x: K): x ≈ x { narrow(x) }";
+    let err = build(&c.0, &[("app", app), ("base", "theorem other: 1 == 1 { Refl() }"), ("eqv", eqv)]).unwrap_err();
+    assert!(err.to_string().contains("type mismatch"), "{err}");
+}
+
 #[test]
 fn namespace_cutoff() {
     let c = Cache::new();
@@ -1588,17 +1605,73 @@ fn bounds_before_implicit_values_import() {
     b.verify_project_k1(FUEL).unwrap();
 }
 
+// A function with a measure comes with its form, although two theorems about it
+// follow. One with a loop is elaborated from its source, and its caller doesn't
+// say that this needs the theorems about loops.
+#[test]
+fn measures_and_loops_reach_importers_at_once() {
+    let c = Cache::new();
+    std_project(&c, "client", "import std::core;");
+    fs::write(c.0.join("base.hthr"), "import std::core;
+        class Steps<R> { left: R -> Nat }
+        fn walk<R>(inst steps: Steps<R>, from: R, n: Nat) -> Nat decreases n {
+            match n { Zero => steps.left(from), Succ(k) => walk(from, k) }
+        }
+        fn total(xs: List<Nat>, extra: Nat := 0) -> Nat { let mut n := extra; for x in xs { n := n + x; } n }").unwrap();
+    for (name, src) in [
+        ("walks", "import base; fn far<R: Steps>(from: R) -> Nat { walk(from, 3) }"),
+        ("sums", "import base; import std::core; fn all(xs: List<Nat>) -> Nat { total(xs) }"),
+    ] {
+        let entry = c.0.join(format!("{name}.hthr"));
+        fs::write(&entry, src).unwrap();
+        let b = heather_k1_modules::build_file(&c.0, &entry, Some(&c.0)).unwrap();
+        assert_eq!(b.modules[name].restarts, 0, "{name}");
+    }
+}
+
 // A declaration with a default argument is elaborated from its source, so it
-// can't come late. One restart has to be enough for it.
+// can't come late. One restart has to be enough for it, and none if the text
+// names its type.
 #[test]
 fn late_defaults_restart_once() {
     let cache = Cache::new();
-    let base = "struct Key { n: Nat } fn Key::plus(k: Key, by: Nat := 0) -> Nat { k.n }";
-    let app = "import base; fn first -> Nat { 1 } fn get(k: Key) -> Nat { k.plus() }";
+    let base = "struct Key { n: Nat } fn Key::plus(k: Key, by: Nat := 0) -> Nat { k.n } fn some -> Key { ⟨3⟩ }";
     build(&cache.0, &[("base", base)]).unwrap();
-    let b = build(&cache.0, &[("base", base), ("app", app)]).unwrap();
-    assert_eq!(b.modules["app"].restarts, 1);
-    b.verify_project_k1(FUEL).unwrap();
+    for (get, restarts) in [("get -> Nat { some.plus() }", 1), ("get(k: Key) -> Nat { k.plus() }", 0)] {
+        let app = format!("import base; fn first -> Nat {{ 1 }} fn {get}");
+        let b = build(&cache.0, &[("base", base), ("app", &app)]).unwrap();
+        assert_eq!(b.modules["app"].restarts, restarts, "{get}");
+        b.verify_project_k1(FUEL).unwrap();
+    }
+}
+
+// Nobody asks by name for these, and a module without them is checked twice:
+// a fact about a field, which `omega` finds by its term, and what a loop needs
+// when it is elaborated again.
+#[test]
+fn unnamed_needs_are_loaded() {
+    let facts = "import std::num; import std::data::list::list;
+        struct Row<A>(n: Nat) { items: List<A>, size: len(items) = n }
+        theorem Row::has_size<A>({ n: Nat }, r: Row<A>(n)): len(r.items) = n { r.size }
+        register omega Row::has_size;";
+    let loops = "import std::core; import std::num;
+        fn up({ n: Nat }, f: Nat → Bool, least: n = n) → Nat {
+            let mut i := 0;
+            while i < n && f(i) { i := i + 1; }
+            i
+        }";
+    let cache = Cache::new();
+    for (base, text, app) in [
+        ("facts", facts, "import self::facts; import std::num; theorem below({ n: Nat }, r: Row<Nat>(n), i: Nat, h: i < n): i < len(r.items) { by omega }"),
+        ("loops", loops, "import self::loops; fn high(n: Nat, f: Nat → Bool) → Nat { up(f, Refl(n)) }"),
+    ] {
+        std_project(&cache, base, text);
+        let path = cache.0.join("app.hthr");
+        fs::write(&path, app).unwrap();
+        let b = heather_k1_modules::build_file(&cache.0, &path, Some(&cache.0)).unwrap();
+        let (loaded, all) = (b.modules["app"].hydrated, b.modules.values().map(|m| m.declarations().len()).sum::<usize>());
+        assert!(0 < loaded && loaded < all / 2, "{base}: {loaded} of {all}");
+    }
 }
 
 // The client can load either meaning of a name first. It still has to be told

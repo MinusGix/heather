@@ -46,6 +46,10 @@ namespace Bound<K: OrderedRing> {
         }
     }
 
+    theorem of_square({ x, e: K }, he: 0 <= e, h: x * x <= e * e): |x| <= e {
+        ⟨by linarith(K.le_of_square_le(he, (by linarith: -x * -x <= e * e))), K.le_of_square_le(he, h)⟩
+    }
+
     theorem square_add_one(x: K): |x| <= x ^ 2 + 1 { by linarith(K.square_nonneg(x), K.square_nonneg(x + 1), K.square_nonneg(x - 1)) }
 }
 

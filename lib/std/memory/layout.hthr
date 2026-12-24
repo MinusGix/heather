@@ -246,6 +246,11 @@ namespace List<P: Compare, V> {
         })
     }
 
+    // Nor is it after a first key that comes later.
+    theorem lookup_after({ p: P }, { e: Pair<P, V> }, { t: List<Pair<P, V>> }, new: ¬(p = e.fst), h: p <= e.fst, increasing: Increasing([e, ..t].keys())): t.lookup(p) = None {
+        lookup_below(p, t, λ q later => P.lt_trans(P.lt_of_not_le(λ back => new(P.eq_of_le(h, back))), increasing.fst(q, later)))
+    }
+
     theorem keys_without(p: P, es: List<Pair<P, V>>): ∀ q: P, Mem(q, (es.without(p)).keys()) → Mem(q, es.keys()) {
         match es {
             Nil => λ _ m => m,
@@ -271,17 +276,8 @@ namespace List<P: Compare, V> {
         match es {
             Nil => λ h => h,
             Cons(e, t) with (ih) => λ h => if stop: p <= e.fst {
-                if same: p = e.fst {
-                    rw(without_same(p, e, t, same));
-                    h.snd
-                } else {
-                    rw(without_before(p, e, t, same, stop));
-                    h
-                }
-            } else {
-                rw(without_after(p, e, t, stop));
-                ⟨λ q m => h.fst(q, keys_without(p, t, q, m)), ih(h.snd)⟩
-            }
+                if p = e.fst { h.snd } else { h }
+            } else { ⟨λ q m => h.fst(q, keys_without(p, t, q, m)), ih(h.snd)⟩ }
         }
     }
 
@@ -290,22 +286,18 @@ namespace List<P: Compare, V> {
             Nil => λ _ => by ground(),
             Cons(e, t) with (ih) => λ h => if stop: p <= e.fst {
                 if same: p = e.fst {
-                    rw(without_same(p, e, t, same), same);
+                    rw(same);
                     if here: a = e.fst {
                         rw(here);
                         lookup_below(e.fst, t, h.fst)
                     } else { sym(_, _, Condition::skipped(here)) }
                 } else {
-                    rw(without_before(p, e, t, same, stop));
                     if here: a = p {
                         rw(here);
                         lookup_before(P.lt_of_not_le(λ back => same(P.eq_of_le(stop, back))), h)
                     } else { Refl() }
                 }
-            } else {
-                rw(without_after(p, e, t, stop));
-                by ground(ih(h.snd), P.eq_bit(a, e.fst), P.eq_bit(a, p), apart(stop))
-            }
+            } else { by ground(ih(h.snd), P.eq_bit(a, e.fst), P.eq_bit(a, p), apart(stop)) }
         }
     }
 }
@@ -326,18 +318,10 @@ namespace List<P: Compare, V> {
     theorem len_put(p: P, v: V, es: List<Pair<P, V>>): Increasing(es.keys()) → len(es.put(p, v)) = (if es.lookup(p).is_some() { len(es) } else { Succ(len(es)) }) {
         match es {
             Nil => λ _ => Refl(),
-            Cons(e, t) with (ih) => λ h => if stop: p <= e.fst {
-                if same: p = e.fst {
-                    rw(put_same(p, v, e, t, same));
-                    by ground(P.eq_bit(p, e.fst), same)
-                } else {
-                    rw(put_before(p, v, e, t, same, stop), lookup_before(P.lt_of_not_le(λ back => same(P.eq_of_le(stop, back))), h));
-                    Refl()
-                }
-            } else {
-                rw(put_after(p, v, e, t, stop));
-                by ground(ih(h.snd), P.eq_bit(p, e.fst), apart(stop))
-            }
+            Cons(e, t) with (ih) => λ h => if same: p = e.fst { Refl() } else if stop: p <= e.fst {
+                rw(lookup_after(same, stop, h));
+                Refl()
+            } else { by ground(ih(h.snd)) }
         }
     }
 
@@ -345,15 +329,11 @@ namespace List<P: Compare, V> {
         match es {
             Nil => λ _ => Refl(),
             Cons(e, t) with (ih) => λ h => if stop: p <= e.fst {
-                if same: p = e.fst {
-                    rw(without_same(p, e, t, same));
-                    by ground(P.eq_bit(p, e.fst), same)
-                } else {
-                    rw(without_before(p, e, t, same, stop), lookup_before(P.lt_of_not_le(λ back => same(P.eq_of_le(stop, back))), h));
+                if same: p = e.fst { Refl() } else {
+                    rw(lookup_after(same, stop, h));
                     Refl()
                 }
             } else {
-                rw(without_after(p, e, t, stop));
                 by ground(ih(h.snd), P.eq_bit(p, e.fst), apart(stop))
             }
         }
@@ -524,14 +504,11 @@ namespace List<P: Compare + Home, V> {
     // If neither `p` nor the first entry has its home at `i`, the place stays free.
     theorem put_leaves_gap(p: P, v: V, e: Pair<P, V>, t: List<Pair<P, V>>, { i: Nat }, m: Nat, hp: ¬(P.home(p) <= i), he: ¬(P.home(e.fst) <= i)): lay([e, ..t].put(p, v), Entry::home, i, Succ(m)) = [None, ..lay([e, ..t].put(p, v), Entry::home, Succ(i), m)] {
         if same: p = e.fst {
-            rw(put_same(p, v, e, t, same));
             lay_gap(Entry::home, (p, v), t, m, hp)
         } else {
             if before: p <= e.fst {
-                rw(put_before(p, v, e, t, same, before));
                 lay_gap(Entry::home, (p, v), [e, ..t], m, hp)
             } else {
-                rw(put_after(p, v, e, t, before));
                 lay_gap(Entry::home, e, t.put(p, v), m, he)
             }
         }
@@ -555,11 +532,11 @@ namespace List<P: Compare + Home, V> {
                         have here: P.home(p) <= i := le_trans(_, _, _, P.in_order(stop), first);
                         rw(stop_at(p, i, _, _, e, stop));
                         if same: p = e.fst {
-                            rw(put_same(p, v, e, t, same), lay_first(Entry::home, (p, v), t, m, here));
-                            Condition::taken(same)
+                            rw(lay_first(Entry::home, (p, v), t, m, here));
+                            Refl()
                         } else {
-                            rw(put_before(p, v, e, t, same, stop), lay_first(Entry::home, (p, v), [e, ..t], m, here));
-                            trans(_, _, _, Condition::skipped(same), cong(Cons(Some((p, v))), _, _, shift_in_lay(Entry::home, m, Succ(i), e, t, by omega)))
+                            rw(Condition::taken(stop), lay_first(Entry::home, (p, v), [e, ..t], m, here));
+                            cong(Cons(Some((p, v))), _, _, shift_in_lay(Entry::home, m, Succ(i), e, t, by omega))
                         }
                     } else {
                         rw(pass(p, i, _, _, e, stop), put_after(p, v, e, t, stop), lay_first(Entry::home, e, t.put(p, v), m, first));
@@ -596,9 +573,7 @@ namespace List<P: Compare + Home, V> {
                     rw(lay_first(Entry::home, e, t, m, first));
                     if stop: p <= e.fst {
                         rw(read_stop(p, i, _, e, stop));
-                        if same: p = e.fst {
-                            trans(_, _, _, Condition::taken(same), sym(_, _, Condition::taken(same)))
-                        } else { trans(_, _, _, Condition::skipped(same), sym(_, _, lookup_before(P.lt_of_not_le(λ back => same(P.eq_of_le(stop, back))), increasing))) }
+                        if same: p = e.fst { Refl() } else { sym(_, _, lookup_after(same, stop, increasing)) }
                     } else {
                         rw(read_pass(p, i, _, e, stop), ih(Succ(i), t, (cons_inj(_, _, _, _, fits)).snd, increasing.snd));
                         sym(_, _, Condition::skipped(apart(stop)))
@@ -629,14 +604,11 @@ namespace List<P: Compare + Home, V> {
     theorem without_leaves_gap(p: P, e: Pair<P, V>, t: List<Pair<P, V>>, { i: Nat }, m: Nat, he: ¬(P.home(e.fst) <= i), increasing: Increasing([e, ..t].keys())): lay([e, ..t].without(p), Entry::home, i, Succ(m)) = [None, ..lay([e, ..t].without(p), Entry::home, Succ(i), m)] {
         if stop: p <= e.fst {
             if same: p = e.fst {
-                rw(without_same(p, e, t, same));
                 without_first(e, t, m, he, increasing)
             } else {
-                rw(without_before(p, e, t, same, stop));
                 lay_gap(Entry::home, e, t, m, he)
             }
         } else {
-            rw(without_after(p, e, t, stop));
             lay_gap(Entry::home, e, t.without(p), m, he)
         }
     }
@@ -653,14 +625,13 @@ namespace List<P: Compare + Home, V> {
                     if stop: p <= e.fst {
                         rw(stop_at(p, i, _, _, e, stop));
                         if same: p = e.fst {
-                            rw(without_same(p, e, t, same));
-                            trans(_, _, _, Condition::taken(same), close_up_lay(Entry::home, m, i, t, rest))
+                            close_up_lay(Entry::home, m, i, t, rest)
                         } else {
-                            rw(without_before(p, e, t, same, stop), lay_first(Entry::home, e, t, m, first));
-                            Condition::skipped(same)
+                            rw(lay_first(Entry::home, e, t, m, first));
+                            Refl()
                         }
                     } else {
-                        rw(pass(p, i, _, _, e, stop), without_after(p, e, t, stop), lay_first(Entry::home, e, t.without(p), m, first));
+                        rw(pass(p, i, _, _, e, stop), lay_first(Entry::home, e, t.without(p), m, first));
                         cong(Cons(Some(e)), _, _, ih(Succ(i), t, rest, increasing.snd))
                     }
                 } else {

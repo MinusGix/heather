@@ -45,6 +45,8 @@ fn powers(op: &str) -> (u8, u8, u8) {
         "^" => return (12, PREFIX + 1, 12),
         "⊕" => 7,
         "≫" | "∘" => return (12, PREFIX, PREFIX),
+        // `a ++ b ++ c` is `a ++ (b ++ c)`.
+        "++" => return (10, 11, 10),
         _ => return (COMPARE, COMPARE + 1, COMPARE + 1),
     };
     (own, own, own + 1)
@@ -92,6 +94,12 @@ impl Elab<'_, '_> {
     pub(super) fn format_local(&mut self, t: E, depth: usize) -> String {
         let names = self.context_names(depth);
         self.format_named(t, names, LENGTH)
+    }
+
+    /// The same, after the steps that are plain to see.
+    pub(super) fn format_plain(&mut self, t: E, depth: usize) -> String {
+        let t = self.a.plain(self.module, t, 0).unwrap_or(t);
+        self.format_local(t, depth)
     }
 
     /// A term whose type is plain, so that a numeral can stand for itself.
@@ -608,6 +616,11 @@ impl<'a> Printer<'a> {
                 let (x, y) = (self.term(x, l, known), self.term(y, r, true));
                 (own, format!("{x} ^ {y}"))
             }
+            notation::JOINED => {
+                let (own, l, r) = powers("++");
+                let (x, y) = (self.term(x, l, known), self.term(y, r, known));
+                (own, format!("{x} ++ {y}"))
+            }
             notation::WITHIN => {
                 let (x, y) = (self.term(x, 0, false), self.term(y, COMPARE + 1, true));
                 (COMPARE, format!("|{x}| <= {y}"))
@@ -863,7 +876,7 @@ impl<'a> Printer<'a> {
             let family = &m.families[&class];
             let Some(field) = family.projections.iter().position(|p| p == method) else { continue };
             let ids: Vec<_> = m.instances.candidates(std::iter::once(instance::Head::Global(class))
-                .chain(family.params.iter().map(|_| instance::Head::Any)).collect()).map(|x| x.0).collect();
+                .chain(family.params.iter().map(|_| instance::Head::Any)).collect()).map(|x| x.0).filter(|&id| m.knows(id)).collect();
             for id in ids {
                 let Some((params, operands, term)) = self.method(id, class, field) else { continue };
                 let (Global(head, _), args) = self.a.head_args(term) else { continue };
@@ -1406,7 +1419,7 @@ impl<'a> Printer<'a> {
         let m = self.m;
         if !matches!(self.a.head_of(bit), Global(..)) { return None }
         let class = *self.decide.get_or_insert_with(|| m.families.iter().find(|(_, f)| f.class && f.owner == "Decide").map(|(&id, _)| id));
-        let ids: Vec<_> = m.instances.candidates(vec![instance::Head::Global(class?), instance::Head::Any]).map(|x| x.0).collect();
+        let ids: Vec<_> = m.instances.candidates(vec![instance::Head::Global(class?), instance::Head::Any]).map(|x| x.0).filter(|&id| m.knows(id)).collect();
         for id in ids {
             let Some(&Some(body)) = m.definitions.get(id as usize) else { continue };
             let ty = m.arena().decl_type(id).ok()?;

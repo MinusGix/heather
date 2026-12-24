@@ -53,4 +53,5 @@ Each line prints what the last column asks for, with a test in
 
 ## Log
 
+- 2026-12-24: `no instance` names the class and the type: "no instance of `Write<F>`". Still open: which condition of an instance failed, as in "because it needs `S<Bool>`".
 - 2026-12-24: Two more. `(by omega, h)` for `0 < 1 ∧ n = 3` prints "tactic needs an expected type", and should say that a proof of `∧` is written `⟨by omega, h⟩`. `count::loop(n, a, b)`, where the loop reads only `n`, prints "expected function", like the third row. An error behind a hole is [[hole-hides-another-error]], and an equation without parentheses [[equation-where-the-parser-stops]].

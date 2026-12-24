@@ -56,6 +56,11 @@ impl Segment {
     pub(super) fn local_symbol(&self, i: usize) -> &Symbol {
         &self.slots[self.slots.len() - self.rows.len() + i]
     }
+    /// What a full name in its registrations is about.
+    pub(super) fn known_as(&self, name: &str) -> Option<&Symbol> {
+        let named = || self.slots.iter().filter(|s| s.name == name);
+        named().find(|s| s.module == self.name).or_else(|| named().find(|s| self.scope.as_ref().is_none_or(|scope| scope.contains(s))))
+    }
     pub(super) fn import_count(&self) -> usize { self.slots.len() - self.rows.len() }
     /// Its own rows that are instances, in order.
     fn instance_rows(&self) -> BTreeSet<usize> {
@@ -280,6 +285,13 @@ fn expand(unit: &Unit<'_>, mut layout: &[u8], name: &str, imports: &[Symbol])
         if width == 0 || !kinds.is_empty() { return Err(invalid("helper count")) }
         rows.splice(start..start, generated);
         next = start + width + 1;
+    }
+    // Importers find a declaration by its name. With two of one name, a theorem
+    // about one would be about the other for them. The elaborator refuses these
+    // with a better message.
+    let mut names = HashSet::default();
+    if let Some((twice, ..)) = rows.iter().find(|row| !names.insert(&row.0)) {
+        return Err(invalid(format_args!("`{name}` has two declarations with the name `{twice}`")))
     }
     slots.extend(rows.iter().map(|(id, ..)| symbol(name, id)));
     u32::try_from(slots.len()).map_err(invalid)?;
@@ -1068,4 +1080,19 @@ fn offline_registry_gc() {
     assert!(live.exists() && standalone.exists() && !stale.exists() && !orphan.exists());
     assert_eq!(prune_registry_sidecars(&root).unwrap(), 0);
     fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The elaborator refuses all sources like these. If it ever lets one
+    /// through, no segment comes of it.
+    #[test]
+    fn a_segment_has_each_name_once() {
+        for (source, twice) in [("struct P { x: P } fn P::x(p: P) -> P { p }", "P::x"), ("struct P { mk: P }", "P::mk")] {
+            let error = expand(&Unit::parse(source).unwrap(), &[], "m", &[]).unwrap_err();
+            assert_eq!(error.to_string(), format!("`m` has two declarations with the name `{twice}`"));
+        }
+    }
 }

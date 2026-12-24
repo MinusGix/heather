@@ -49,3 +49,13 @@ fn an_arm_knows_no_more() {
         for reason in *reasons { assert!(text.contains(reason), "{source}\nexpected {reason:?} in\n{text}"); }
     }
 }
+
+/// An arm adds what it knows to what is in scope, and there is no limit to that.
+#[test]
+fn a_long_proof_can_have_any_number_of_names() {
+    let names: Vec<_> = (0..80).map(|i| format!("x{i}")).collect();
+    let source = format!("import std::core;\nimport std::num;\nfn small(n: ℕ) → ℕ {{ if n < 5 {{ 0 }} else {{ n }} }}\n\
+        theorem t(x, m: ℕ, h: small(x) = m): {}0 = m ∨ x = m {{ λ {} => if x < 5 {{ Inl(h) }} else {{ Inr(h) }} }}\n", "ℕ → ".repeat(80), names.join(" "));
+    let (ok, text) = check("many_names", &[source]).remove(0);
+    assert!(ok, "{text}");
+}

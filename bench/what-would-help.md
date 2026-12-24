@@ -5,6 +5,9 @@ Written on 2026-12-24 for commit a1a8ee2d9, with an Intel Xeon (family 6, model 
 **Today the 14 programs that compile take about 4 times as long as with `gcc -O2`, in the middle.** With each loop read once, which is done on the reader's branch, that is 2.4 times, and
 `prefix_sums`, `sha256_block` and `add_big` run too. With the changes 4 to 7, 9 and 10 made by hand it is 1.1 to 1.2 times for these 17. So nothing in the design stands in the way of code as good as gcc's without vectors.
 
+**Since 2026-12-24 much of this is done.** The optimizer has the shift of 6 and most of 7, and writes the copies of 1 only once, unless they are two loops of their own (`parse_decimal`). Tables (8) are in, and of 9 only the clearing is left. [The last run](results/README.md) shows what each program lacks now.
+The list below is as it was measured before that.
+
 The order is by how much all 23 programs gain together. "1.3 times" means 1.3 times as fast. A range is for the three sizes.
 
 | | Change | For | What it brings |

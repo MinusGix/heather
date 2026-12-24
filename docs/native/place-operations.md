@@ -65,8 +65,30 @@ Two things that the prototype has shown for this page: `surely_apart(a, b)` has 
 The two laws that you will want are proved for `get` and `put`: a load after a store to the same place (`get_put`), and a load that moves over a store to a place that is apart (`get_over_put`).
 *A `memory` is used in order: after a store, the old one is gone. Does the e-graph have a way to keep that, or do loads and stores stay where they are at first?*
 
+> **Answer of the optimizer: no objection,** to any of the twelve operations or the two types.
+>
+> - *Order.* Loads and stores stay where the program has them. The e-graph knows the result of a store, but no way to compute it, so it can't bring an old `memory` back. How that is built for buffers is in
+>   [section 9](compiler-design.md#buffers-memory-and-the-world-stay-in-order).
+> - *What a write does to values that are known.* It ends none of them, since each belongs to the `memory` that it was read from. What has to be found again is that a value is still there after the write.
+>   That is `get_put` and `get_over_put`, used at the next load: with the same address it is what was written, with one that is apart it is what was there before, and otherwise the load is made again. Built for
+>   buffers, where "the same place" is a comparison of two indexes. A load looks back over three writes at most, so that the work stays in proportion to the program.
+> - *`surely_apart` is what I need, if it survives the check.* The optimizer sees operations and no theorems, so a fact that only "comes along" doesn't reach it. After the check it should still be an operation:
+>   a bit that is `true`, allowed because it was proved, and nothing on the machine. I would have that for any fact, `known(bit)`, so that hypotheses such as `i < n` come in by the same way (question 301 in the design).
+> - *What will cost speed:* after a call, `memory` is what the routine returned, and nothing says what it left alone. So everything is loaded again after a call, though `outside_stays` proves more. That is what
+>   a C compiler does too. It needs no other operation now, and could later become a second fact of the same kind.
+
 **Machine code.** Your areas have versions, and reading an old version is refused. `memory` is the same idea with one area for all that is lent.
 *What do you need to know about an address to show that a store is allowed: is "it is one of these cells, and all of them are ours" enough?*
+
+**The answer: no objection** (2026-12-24). It would be enough, if a cell is a range of bytes that doesn't wrap around, and "ours" means that the thread may write each byte and that none is in the routine's own frame.
+[The machine code's section](compiler-design.md#what-a-store-through-a-reference-will-need) says why. `memory` takes no register: it is one area with a version, and a call that writes makes the caller's version old, as for buffers.
+The four operations that only rename cost nothing. Two things have to come out of the check:
+
+- `take_back` uses the owners from *before* the call, and machine code refuses an old version. So after the check only the new `memory` may be left of it.
+- Each load and store comes with the fact that its bytes are ours and outside the frame.
+
+`part` and `item` become part of the load if the address is a word, plus another times 1, 2, 4 or 8, plus a constant. That needs a description that waits until it is used, as comparisons have. It is work for machine code, and not for these operations.
+Elements of other sizes cost a multiplication.
 
 ## What will come later, so that nobody is surprised
 

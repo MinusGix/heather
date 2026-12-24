@@ -33,11 +33,13 @@ pub(super) struct Demand {
     loaded: Vec<bool>,
     wanted: RefCell<BTreeSet<u32>>,
     searched: RefCell<heather_k1::hash::HashSet<Vec<instance::Head>>>,
+    /// Nothing from this slot on exists. An import can't mean what comes after it.
+    end: u32,
 }
 
 impl Demand {
     fn want(&self, slot: u32) {
-        if self.loaded.get(slot as usize) == Some(&false) { self.wanted.borrow_mut().insert(slot); }
+        if slot < self.end && self.loaded.get(slot as usize) == Some(&false) { self.wanted.borrow_mut().insert(slot); }
     }
 
     /// Ask even for a name that is known. Another import could have it too,
@@ -59,6 +61,8 @@ pub struct Form {
     pub generic: usize,
     pub lends: Option<Lends>,
     pub instance: bool,
+    /// Whether it is `priv`.
+    pub private: bool,
     /// The tactics that prove parameters which a call leaves out. All of the
     /// parameters are listed then.
     pub tactics: Vec<(usize, String)>,
@@ -68,7 +72,7 @@ pub struct Form {
 
 /// The same for a nominal declaration, and its names.
 #[derive(Debug, Clone)]
-pub struct BlockForm(Vec<MemberForm>);
+pub struct BlockForm { members: Vec<MemberForm>, private: bool }
 
 #[derive(Debug, Clone)]
 struct MemberForm {
@@ -143,7 +147,7 @@ impl BlockForm {
                 _ => unreachable!(),
             }
             Some(form)
-        }).collect::<Option<_>>().map(Self)
+        }).collect::<Option<_>>().map(|members| Self { members, private: Module::modifier(ast, id) == Some("priv") })
     }
 }
 
@@ -169,7 +173,7 @@ impl Module {
     pub fn expect(&mut self, module: &str, runs: Vec<(u32, String)>, slots: usize, offer: Arc<dyn Imports>) {
         assert!(self.is_empty());
         self.names.expect(module, runs, Demand {
-            offer, loaded: vec![false; slots], wanted: Default::default(), searched: Default::default(),
+            offer, loaded: vec![false; slots], wanted: Default::default(), searched: Default::default(), end: slots as u32,
         });
     }
 
@@ -191,7 +195,7 @@ impl Module {
     pub(super) fn facts(&self) -> Vec<u32> {
         let mut out = vec![];
         if let Some(d) = &self.names.demand {
-            d.offer.facts(&|slot| d.loaded[slot as usize], &mut |slot| { d.want(slot); out.push(slot) });
+            d.offer.facts(&|slot| d.loaded[slot as usize], &mut |slot| if slot < d.end { d.want(slot); out.push(slot) });
         }
         out.extend(&self.registrations.facts);
         out
@@ -226,7 +230,9 @@ impl Module {
         let within = (slot as usize) < end;
         if within { self.db.get_mut().open(slot).map_err(|e| Error::kernel(e, "import slot"))? } else { self.db.get_mut().leave(slot) }
         self.count = slot as usize;
+        let outer = self.names.demand.as_mut().map(|d| (std::mem::replace(&mut d.end, slot), d.searched.take()));
         let result = f(self);
+        if let (Some(d), Some((end, searched))) = (&mut self.names.demand, outer) { (d.end, d.searched) = (end, searched.into()); }
         let next = std::mem::replace(&mut self.count, end);
         if within { self.db.get_mut().close().map_err(|e| Error::kernel(e, "import slot"))?; }
         self.count = end.max(next);
@@ -265,6 +271,7 @@ impl Module {
                 m.defaults.insert(id, defaults);
             }
             m.register(name, id, modes);
+            if form.private { m.private.insert(id); }
             if let Some(symbol) = &form.notation { m.import_notation(symbol, id); }
             if let Some(lends) = &form.lends { m.lends.insert(id, lends.clone()); }
             Ok(())
@@ -285,8 +292,9 @@ impl Module {
                     drop(checking);
                     let mut ctor = range.start + b.members.len() as u32;
                     let mut members = vec![];
-                    ensure(form.0.len() == b.members.len(), "import block")?;
-                    for (f, decl) in form.0.iter().zip(&b.members) {
+                    ensure(form.members.len() == b.members.len(), "import block")?;
+                    if form.private { m.private.extend(range.clone()); }
+                    for (f, decl) in form.members.iter().zip(&b.members) {
                         ensure(f.ctors.len() == decl.ctors.len(), "import constructors")?;
                         let params = f.expanded(b.params.len())?;
                         let ty = m.db.borrow().decl_type(ctor).ok();
@@ -309,13 +317,13 @@ impl Module {
                             operators: f.operators.iter().map(|(op, i)| (m.field_operator(op, &decl.ctors[0].fields[*i]).0.to_owned(), *i)).collect(),
                         });
                     }
-                    let lends = form.0.iter().flat_map(|f| f.lends.iter().cloned()).collect();
+                    let lends = form.members.iter().flat_map(|f| f.lends.iter().cloned()).collect();
                     m.register_block(range, b, members, lends, |m, key, id, modes| { m.instances.insert(key, id, modes); });
                 }
                 Checked::Coind(b) => {
                     let _kernel = trace::phase_of(trace::KERNEL, "imports");
                     let range = m.db.get_mut().add_coind(b, GAS).map_err(|e| Error::kernel(e, "invalid import"))?;
-                    let [f] = form.0.as_slice() else { return Err("import block".into()) };
+                    let [f] = form.members.as_slice() else { return Err("import block".into()) };
                     let params = f.expanded(b.params.len())?;
                     m.register_coind(range, b, Member {
                         name: f.name.clone(), class: false, parents: vec![], projections: f.projections.clone(),
@@ -356,7 +364,8 @@ impl Module {
         if !self.families.get(&class).is_some_and(|f| f.projections.iter().any(|p| p == method)) {
             return Err("unknown designation method".into());
         }
-        self.links.insert(row.op.clone(), (class, method.into()));
+        let (op, _) = Self::linked_operator(row).ok_or("unknown designation")?;
+        self.links.insert(op.into(), (class, method.into()));
         Ok(())
     }
 
