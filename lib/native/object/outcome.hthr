@@ -89,10 +89,10 @@ namespace Native {
     }
 
     // For each routine whether it does. Then the numbers of those that the compiler doesn't make,
-    // and how many bytes they have. Then the tables of all routines, each once.
+    // and how many bytes they have, with the entrances after them. Then the tables of all routines, each once.
     fn front_outcome(parts: List<Part>) → Nat {
         let cs := given_calls(parts);
-        answer(append(map(parts, λ x => as_byte(if uses_front(x.code) { 1 } else { 0 })), append(listed_bytes(map(cs, Given::name)), append(Elf::number_bytes(8)(len(given_bytes(cs))), all_constants(parts)(Nil)))))
+        answer(append(map(parts, λ x => as_byte(if uses_front(x.code) { 1 } else { 0 })), append(listed_bytes(map(cs, Given::name)), append(Elf::number_bytes(8)(len(given_bytes(cs)) + entrances_size(entrances_in(parts))), all_constants(parts)(Nil)))))
     }
 
     // ## One routine

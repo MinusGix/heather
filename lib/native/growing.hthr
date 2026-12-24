@@ -17,6 +17,7 @@ import std::memory::memory;
 import std::memory::memory::growing;
 import std::memory::memory::growing::{ first_word };
 import std::memory::memory::growing::pieces;
+import std::memory::vec::at;
 import std::memory::memory::growing::held;
 import std::num::eq_unique;
 import std::world::thing;
@@ -136,13 +137,12 @@ namespace Native {
     fn space_word_code → Code(space_word_routine.ways, Table::of_list(space_word_routine.params)) { Code::call(_, _, Entrance::outside(through(first_word::native, Nil)), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), ()))), (In::here(Nil, _), ())) }
 
     fn space_word::native → Native(space_word) {
-        let e := through(first_word::native, Nil);
         NativeCode::mk(space_word_routine, space_word_types::native.how, space_word_code, Entered(first_word::native, Nil), λ p found needs => λ s _ at_ _ n _ is there => {
             let ws := Space::part(s, at_, n);
             let part_long := Space::part_len(s, at_, n, there);
             let long := one_word(part_long, is);
             let x := first_word(ws, long);
-            one_call(p, space_word_routine, space_word_code, found, e, needs.fst, Refl(), (s, (at_, (n, ()))), _, (s, (at_, (n, ()))), Inl((x, ())), (ws, ()), Inl((x, ())), λ D h => ⟨_, ThroughAs::mk(there, h, (), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, first_word::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), long))
+            one_call(p, space_word_routine, space_word_code, found, through(first_word::native, Nil), needs.fst, Refl(), (s, (at_, (n, ()))), _, (s, (at_, (n, ()))), Inl((x, ())), (ws, ()), Inl((x, ())), λ D h => ⟨_, ThroughAs::mk(there, h, (), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, first_word::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), long))
         })
     }
 
@@ -151,14 +151,13 @@ namespace Native {
     fn space_set_code → Code(space_set_routine.ways, Table::of_list(space_set_routine.params)) { Code::call(_, _, Entrance::outside(through(set_first::native, [w])), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), ())))), (In::here(Nil, _), ())) }
 
     fn space_set::native → Native(space_set) {
-        let e := through(set_first::native, [w]);
         NativeCode::mk(space_set_routine, space_set_types::native.how, space_set_code, Entered(set_first::native, [w]), λ p found needs => λ s _ at_ _ n _ x _ is there => {
             let ws := Space::part(s, at_, n);
             let part_long := Space::part_len(s, at_, n, there);
             let long := one_word(part_long, is);
             let now := (set_first(ws, x, long)).snd;
             have keeps: len(now) = n.toNat() := trans(_, _, _, length_replace(_, _, _), part_long);
-            one_call(p, space_set_routine, space_set_code, found, e, needs.fst, Refl(), (s, (at_, (n, (x, ())))), _, (s, (at_, (n, (x, ())))), Inl((Space::holding(s, at_, now), ())), (ws, (x, ())), Inl((now, ())), λ D h => ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, set_first::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), x, ((), ()), long))
+            one_call(p, space_set_routine, space_set_code, found, through(set_first::native, [w]), needs.fst, Refl(), (s, (at_, (n, (x, ())))), _, (s, (at_, (n, (x, ())))), Inl((Space::holding(s, at_, now), ())), (ws, (x, ())), Inl((now, ())), λ D h => ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, set_first::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), x, ((), ()), long))
         })
     }
 
@@ -167,14 +166,13 @@ namespace Native {
     fn space_new_code → Code(space_new_routine.ways, Table::of_list(space_new_routine.params)) { Code::call(_, _, Entrance::outside(through(piece_new::native, [w])), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), ())))), (In::here(Nil, _), ())) }
 
     fn space_new::native → Native(space_new) {
-        let e := through(piece_new::native, [w]);
         NativeCode::mk(space_new_routine, space_new_types::native.how, space_new_code, Entered(piece_new::native, [w]), λ p found needs => λ s _ at_ _ n _ count _ region is there => {
             let ws := Space::part(s, at_, n);
             let part_long := Space::part_len(s, at_, n, there);
             let long := whole_part(part_long, is);
             let now := (piece_new(ws, count, region, long)).snd;
             have keeps: len(now) = n.toNat() := kept_long(piece_new_long(ws, count, region, long), is);
-            one_call(p, space_new_routine, space_new_code, found, e, needs.fst, Refl(), (s, (at_, (n, (count, ())))), _, (s, (at_, (n, (count, ())))), Inl((Space::holding(s, at_, now), ())), (ws, (count, ())), Inl((now, ())), λ D h => ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, piece_new::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), count, ((), ()), region, long))
+            one_call(p, space_new_routine, space_new_code, found, through(piece_new::native, [w]), needs.fst, Refl(), (s, (at_, (n, (count, ())))), _, (s, (at_, (n, (count, ())))), Inl((Space::holding(s, at_, now), ())), (ws, (count, ())), Inl((now, ())), λ D h => ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, piece_new::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), count, ((), ()), region, long))
         })
     }
 
@@ -183,14 +181,13 @@ namespace Native {
     fn space_take_code → Code(space_take_routine.ways, Table::of_list(space_take_routine.params)) { Code::call(_, _, Entrance::outside(through(piece_take::native, [w, w])), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), (Place::mk(4, Squash::mk(Refl())), ()))))), (In::here(Nil, _), ())) }
 
     fn space_take::native → Native(space_take) {
-        let e := through(piece_take::native, [w, w]);
         NativeCode::mk(space_take_routine, space_take_types::native.how, space_take_code, Entered(piece_take::native, [w, w]), λ p found needs => λ s _ at_ _ n _ count _ k _ region is there => {
             let ws := Space::part(s, at_, n);
             let part_long := Space::part_len(s, at_, n, there);
             let long := whole_part(part_long, is);
             let got := piece_take(ws, count, k, region, long);
             have keeps: len(got.snd) = n.toNat() := kept_long(piece_take_long(ws, count, k, region, long), is);
-            one_call(p, space_take_routine, space_take_code, found, e, needs.fst, Refl(), (s, (at_, (n, (count, (k, ()))))), _, (s, (at_, (n, (count, (k, ()))))), Inl((is_there(got.fst), (or_none(got.fst), (Space::holding(s, at_, got.snd), ())))), (ws, (count, (k, ()))), Inl((is_there(got.fst), (or_none(got.fst), (got.snd, ())))), λ D h => ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, piece_take::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), count, ((), ()), k, ((), ()), region, long))
+            one_call(p, space_take_routine, space_take_code, found, through(piece_take::native, [w, w]), needs.fst, Refl(), (s, (at_, (n, (count, (k, ()))))), _, (s, (at_, (n, (count, (k, ()))))), Inl((is_there(got.fst), (or_none(got.fst), (Space::holding(s, at_, got.snd), ())))), (ws, (count, (k, ()))), Inl((is_there(got.fst), (or_none(got.fst), (got.snd, ())))), λ D h => ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, piece_take::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), count, ((), ()), k, ((), ()), region, long))
         })
     }
 
@@ -199,14 +196,13 @@ namespace Native {
     fn space_give_code → Code(space_give_routine.ways, Table::of_list(space_give_routine.params)) { Code::call(_, _, Entrance::outside(through(piece_give::native, [w, w, w])), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), (Place::mk(4, Squash::mk(Refl())), (Place::mk(5, Squash::mk(Refl())), ())))))), (In::here(Nil, _), ())) }
 
     fn space_give::native → Native(space_give) {
-        let e := through(piece_give::native, [w, w, w]);
         NativeCode::mk(space_give_routine, space_give_types::native.how, space_give_code, Entered(piece_give::native, [w, w, w]), λ p found needs => λ s _ at_ _ n _ count _ b _ k _ region is there => {
             let ws := Space::part(s, at_, n);
             let part_long := Space::part_len(s, at_, n, there);
             let long := whole_part(part_long, is);
             let now := (piece_give(ws, count, b, k, region, long)).snd;
             have keeps: len(now) = n.toNat() := kept_long(piece_give_long(ws, count, b, k, region, long), is);
-            one_call(p, space_give_routine, space_give_code, found, e, needs.fst, Refl(), (s, (at_, (n, (count, (b, (k, ())))))), _, (s, (at_, (n, (count, (b, (k, ())))))), Inl((Space::holding(s, at_, now), ())), (ws, (count, (b, (k, ())))), Inl((now, ())), λ D h => ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, piece_give::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), count, ((), ()), b, ((), ()), k, ((), ()), region, long))
+            one_call(p, space_give_routine, space_give_code, found, through(piece_give::native, [w, w, w]), needs.fst, Refl(), (s, (at_, (n, (count, (b, (k, ())))))), _, (s, (at_, (n, (count, (b, (k, ())))))), Inl((Space::holding(s, at_, now), ())), (ws, (count, (b, (k, ())))), Inl((now, ())), λ D h => ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩, λ D h => ⟨_, (h, Refl())⟩, piece_give::native.right(p, needs.snd.found, needs.snd.needs)(ws, (in_part(there), ()), count, ((), ()), b, ((), ()), k, ((), ()), region, long))
         })
     }
 }
@@ -542,3 +538,40 @@ register native growing_take::native;
 theorem calls_growing_take(h: Growing, n: u64): Growing::take(h, n) = growing_take(h, n) { Refl() }
 
 register native calls_growing_take;
+
+// # A list on it
+fn growing_copy(h: &mut Growing, from, to, n: u64) {
+    copy_words(&mut h, from, to, n);
+}
+
+fn growing_copy::native → Native(growing_copy) { by read }
+
+register native growing_copy::native;
+
+theorem calls_growing_copy(h: Growing, from, to, n: u64): copy_words(h, from, to, n) = growing_copy(h, from, to, n) { Refl() }
+
+register native calls_growing_copy;
+
+fn growing_push(v: &mut VecAt, h: &mut Growing, x: u64) → Bool { v.push(&mut h, x) }
+
+fn growing_push::native → Native(growing_push) { by read }
+
+register native growing_push::native;
+
+theorem calls_growing_push(v: VecAt, h: Growing, x: u64): VecAt::push(v, h, x) = growing_push(v, h, x) { Refl() }
+
+register native calls_growing_push;
+
+// # At the start of a program
+theorem no_words({ s: Space }, none: s.words = Nil): (0: u64).toNat() = len(s.words) {
+    rw(none);
+    Refl()
+}
+
+theorem none_is_few: (0: u64).toNat() <= Space::most { by omega }
+
+// The memory that grows, with nothing in it yet.
+fn begun(memory: Space, none: memory.words = Nil) → Growing { Growing::mk(memory, 0, no_words(none), none_is_few) }
+
+// So it is the one of `Growing::new`.
+theorem begun_is(linux: Thing): begun(Space { words: Nil, linux: linux }, Refl()) = Growing::new(linux) { same_growing(Space { words: Nil, linux: linux }, Space { words: Nil, linux: linux }, Refl(), 0, no_words(Refl()), none_is_few, (Growing::new(linux)).known, (Growing::new(linux)).small) }
