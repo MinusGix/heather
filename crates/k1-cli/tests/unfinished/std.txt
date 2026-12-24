@@ -721,8 +721,6 @@ std::tactic::ground::tests::numbers_multiply
 std::text::edit_distance::List::distance_after
 std::text::edit_row::EditRow::distance
 std::text::edit_row::EditRow::distance::loop2_eq
-std::text::edit_row::EditRow::distance::loop3
-std::text::edit_row::EditRow::distance::loop2_eq
 std::text::edit_row::EditRow::distance::loop3_eq
 std::text::edit_row::EditRow::distance::loop_eq
 std::text::edit_row::EditRow::entry_is
@@ -806,13 +804,8 @@ std::world::lines::Lines::gather#agrees
 std::world::lines::Lines::gather_eq
 std::world::lines::Lines::gathers
 std::world::lines::Lines::next_first
-std::world::lines::cut_append
-std::world::lines::flatten_lines
-std::world::lines::half_a_line
-std::world::lines::lines_cut
-std::world::lines::lines_not_empty
-std::world::lines::lines_of_a_poem
-std::world::lines::whole_lines_cut
+std::world::lines::Text::half_a_line
+std::world::lines::Text::whole_lines_cut
 std::world::linux::File::send_all#agrees
 std::world::linux::File::send_all_eq
 std::world::linux::drop_shorter
