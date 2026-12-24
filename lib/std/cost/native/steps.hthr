@@ -482,53 +482,37 @@ namespace Native {
                 true => bit_holds(no_facts(), None, true, λ _ => all_none(), λ no => impossible_tf(no)),
                 false => bit_holds(None, no_facts(), false, λ no => impossible_ft(no), λ _ => all_none()),
             },
-            data(_, _) => λ xs => nothing_known(_),
             arith(k, w) => λ xs => match k {
                 plus => sum_holds(e, h, xs.fst, xs.snd.fst),
-                minus => nothing_known(_),
                 times => product_holds(e, h, xs.fst, xs.snd.fst),
                 both => no_more(e, h, xs.fst, _, (Word::band_known(bits(w), look(e, xs.fst), look(e, xs.snd.fst))).left),
-                either => nothing_known(_),
-                differ => nothing_known(_),
+                _ => nothing_known(_),
             },
-            unary(_, _) => λ xs => nothing_known(_),
             compare(k, w) => λ xs => match k {
-                equal => nothing_known(_),
                 below => bit_holds(_, _, _, λ is => all_one(_, less_holds(e, xs.fst, xs.snd.fst, le_of_leb(_, _, is))), λ _ => all_none()),
                 at_most => bit_holds(_, _, _, λ _ => all_none(), λ is => all_one(_, less_holds(e, xs.snd.fst, xs.fst, lt_of_not_le(_, _, not_le_of_leb(_, _, is))))),
-                signed_below => nothing_known(_),
+                _ => nothing_known(_),
             },
             shift(k, w) => λ xs => match k {
-                left => nothing_known(_),
                 right => {
                     let known := Word::shift_right_known(bits(w), look(e, xs.fst), (look(e, xs.snd.fst)).toNat());
                     only_most_holds(_, _, most_shifted_right(args, _, _, (look(e, xs.snd.fst)).toNat(), _, _, (note_holds(e, h, xs.snd.fst)).known, known.left, known.right.left, (note_holds(e, h, xs.fst)).most))
                 },
-                signed_right => nothing_known(_),
-                rotate_right => nothing_known(_),
+                _ => nothing_known(_),
             },
             divide(k, w) => λ xs => match k {
                 quotient => quotient_holds(e, h, xs.fst, xs.snd.fst),
-                remainder => nothing_known(_),
-                signed_quotient => nothing_known(_),
-                signed_remainder => nothing_known(_),
+                _ => nothing_known(_),
             },
-            high_product => λ xs => nothing_known(_),
             logic(k) => λ xs => logic_holds(k, _, _, _, _, note_holds(e, h, xs.fst), note_holds(e, h, xs.snd.fst)),
             invert => λ xs => not_holds(_, _, note_holds(e, h, xs.fst)),
             select(_) => λ xs => select_holds(_, _, _, _, _, note_holds(e, h, xs.snd.fst), note_holds(e, h, xs.snd.snd.fst)),
             resize(_, w) => λ xs => no_more(e, h, xs.fst, _, BitVec::toNat_ofNat_le(bits(w), _)),
-            signed_resize(_, _) => λ xs => nothing_known(_),
-            word_of_bit(_) => λ xs => nothing_known(_),
-            bit_of_word(_) => λ xs => nothing_known(_),
-            load(_) => λ xs => nothing_known(_),
             store(_) => λ xs => no_more(e, h, xs.fst, _, no_longer(_, _, _)),
             size(_) => λ xs => no_more(e, h, xs.fst, _, BitVec::toNat_ofNat_le(64, _)),
-            prefix(_) => λ xs => nothing_known(_),
-            suffix(_) => λ xs => nothing_known(_),
-            known => λ xs => nothing_known(_),
             random => λ xs => note_holds(e, h, xs.fst),
-            owning(_) => λ xs => nothing_known(_),
+            // So a new operation of the compiler changes nothing here.
+            _ => λ xs => nothing_known(_),
         }
     }
 }

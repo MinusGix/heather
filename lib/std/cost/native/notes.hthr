@@ -20,13 +20,13 @@ import native::op;
 
 namespace Native {
     // Every value as a number: a word is one, a buffer has its length, and a bit is 0 or 1.
+    // The others are never compared, so they are all 0.
     fn as_number(t: Ty) → Val(t) → ℕ {
         match t {
             word(_) => λ x => x.toNat(),
             bit => λ b => if b { 1 } else { 0 },
             buffer(_) => λ xs => len(xs),
-            thing(_) => λ _ => 0,
-            owning(_) => λ _ => 0,
+            _ => λ _ => 0,
         }
     }
 

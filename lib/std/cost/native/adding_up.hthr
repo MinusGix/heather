@@ -35,7 +35,7 @@ import std::word;
 import native::code;
 import native::forms;
 import native::native;
-import native::op::{ Native::Op, Native::takes };
+import native::op::{ Native::LaneOp, Native::Op, Native::takes };
 import native::owning::op;
 import native::program;
 import native::scope;
@@ -94,6 +94,16 @@ namespace Native {
         }
     }
 
+    // `n` words that lie side by side are in so many lines at most, wherever they begin.
+    fn lane_accesses(n: ℕ, o: LaneOp) → ℕ {
+        match o {
+            load_lanes(w) => n * bytes(w) / 64 + 2,
+            each_lane(_, _) => 0,
+            every_lane(_) => 0,
+            fold_lanes(_, _) => 0,
+        }
+    }
+
     // Every operation is here and above, so that a new one can't be free because nobody thought of
     // it: this file doesn't check then.
     fn uses(o: Op, from: ℕ → ℕ) → Vals(takes(o)) → Uses {
@@ -101,6 +111,7 @@ namespace Native {
             load(w) => λ v => one_line(line_of(w, from, v.snd.fst)),
             store(w) => λ v => one_line(line_of(w, from, v.snd.fst)),
             owning(p) => λ _ => anywhere(accesses(p)),
+            lanes(n, p) => λ _ => anywhere(lane_accesses(n, p)),
             word(_, _) => λ _ => no_memory,
             flag(_) => λ _ => no_memory,
             data(_, _) => λ _ => no_memory,
@@ -145,6 +156,7 @@ namespace Native {
                 load(_) => 200,
                 store(_) => 200,
                 owning(p) => 200 * accesses(p),
+                lanes(n, p) => 200 * lane_accesses(n, p),
                 _ => 0,
             },
             test: 0,
@@ -170,6 +182,7 @@ namespace Native {
                 load(_) => λ v => touch_below(_, _),
                 store(_) => λ v => touch_below(_, _),
                 owning(p) => λ _ => le_refl(200 * accesses(p)),
+                lanes(n, p) => λ _ => le_refl(200 * lane_accesses(n, p)),
                 _ => λ _ => le_refl(0),
             },
             test: le_refl(0)

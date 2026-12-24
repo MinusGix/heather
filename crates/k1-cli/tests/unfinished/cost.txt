@@ -29,5 +29,6 @@ std::cost::merge_sort::merge_rule
 std::cost::merge_sort::merge_sort#agrees
 std::cost::merge_sort::merge_sort_eq
 std::cost::merge_sort::ten_cards
+std::cost::methods::search_from_is
 std::cost::recurrence::the_table
 std::cost::union_find::UnionFind::eight_elements

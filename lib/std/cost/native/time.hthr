@@ -59,6 +59,8 @@ namespace Native {
                     out_of(_, _) => 0,
                     _ => 1,
                 },
+                // As if they were done one after the other. Nobody promises that `n` lanes fit in a register.
+                lanes(n, _) => n,
                 _ => 1,
             },
             test: 0,
