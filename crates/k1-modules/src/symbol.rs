@@ -97,6 +97,20 @@ impl Bits {
     }
 }
 
+/// Where each symbol is in a list that has it once.
+#[derive(Default)]
+pub struct Slots(Vec<u32>);
+
+impl Slots {
+    pub fn of(list: &[Symbol]) -> Self {
+        let mut places = vec![u32::MAX; list.iter().map(|s| s.place as usize + 1).max().unwrap_or(0)];
+        for (i, s) in list.iter().enumerate() { places[s.place as usize] = i as u32; }
+        Self(places)
+    }
+
+    pub fn get(&self, s: &Symbol) -> Option<u32> { self.0.get(s.place as usize).copied().filter(|&i| i != u32::MAX) }
+}
+
 /// Some symbols.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Symbols(Bits);
@@ -182,6 +196,8 @@ fn sets_of_symbols_and_names() {
     assert!(kept.list() == [a] && kept == [a].into_iter().collect());
     kept.remove(&[a].into_iter().collect());
     assert!(kept.is_empty() && kept == Symbols::new());
+    let slots = Slots::of(&[c, a]);
+    assert_eq!([c, a, b].map(|s| slots.get(&s)), [Some(0), Some(1), None]);
     let mut names = Names::new(["x", "a name that nothing has"]);
     assert!(names.contains(&a) && names.contains(&c) && !names.contains(&b) && names.insert(&b) && !names.insert(&b));
 }

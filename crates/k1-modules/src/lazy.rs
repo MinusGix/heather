@@ -587,7 +587,7 @@ impl Load for Loaded<'_, '_> {
 pub struct Client<'a> {
     name: String,
     index: Index<'a>,
-    original: Unit<'a>,
+    original: &'a Unit<'a>,
     /// What the sources so far have loaded.
     kept: RefCell<Option<Kept>>,
 }
@@ -596,15 +596,14 @@ pub struct Client<'a> {
 /// as if it came after the others in one file, whose declarations it can't see.
 struct Kept { start: Start, module: Module, slots: Vec<bool> }
 
-impl Build {
+impl Opened<'_> {
     /// Prepare lookup tables once for a sequence of edits. All source and
     /// segment references come from the same build, even after file replacement.
     pub fn with_client<T>(&self, name: &str, run: impl FnOnce(&Client<'_>) -> Result<T>) -> Result<T> {
         let seg = self.modules.get(name).ok_or_else(|| invalid("missing client"))?;
-        let original = Unit::parse(&seg.source)?;
+        let original = &self.project[name];
         if original.filters.iter().any(|f| f.export) { return Err(invalid("expected non-exporting client")) }
-        let project = units(seg.dependencies.iter().map(|module| (module, &self.modules[module])))?;
-        let (slots, deps) = import_plan(&seg.dependencies, &project, &self.modules)?;
+        let (slots, deps) = import_plan(&seg.dependencies, &self.project, &self.modules)?;
         if slots != seg.slots[..seg.import_count()] { return Err(invalid("stale import plan")) }
         let index = Index::new(&deps, &slots, seg.scope.as_ref(), &seg.registry_view)?;
         run(&Client { name: name.to_owned(), index, original, kept: Default::default() })
@@ -696,8 +695,7 @@ impl Client<'_> {
         }
         let start = self.index.start(source, &unit.ast(), unit.rows.iter().map(|(name, ..)| name.as_str()))?;
         let mut kept = self.kept.borrow_mut();
-        let mut all = self.with(kept.take(), start)?;
-        if Module::uses_tactics(&unit.ast(), s::Span { start: 0, end: u32::MAX }) { all.module.prepare_tactics(); }
+        let all = self.with(kept.take(), start)?;
         let fork = Fork { module: all.module.copy(), slots: all.slots.clone(), next: 0 };
         let all = kept.insert(all);
         let found = self.index.within_start(&self.name, all.start.clone(), Some(fork), |first, m, load| pass::<()>(&unit, first, m, load, None))?;
@@ -797,7 +795,7 @@ mod tests {
         // the walkers can disagree, and then one checks everything again.
         let bounded = |i: usize| format!("{} theorem bounded{i}<α: Plain>(x: α): x == x {{ kept(x) }}", some(i));
         let again = format!("import base;{}", (0..40).map(bounded).collect::<String>());
-        let build = build(&dir, &[("base", base), ("client", &good)]).unwrap();
+        let build = open(&dir, &[("base", base), ("client", &good)]).unwrap();
         build.with_client("client", |client| {
             let find = |crew: &Crew, source| {
                 let _busy = crew.at_work();
@@ -833,7 +831,7 @@ mod tests {
             fn four → Nat { 4 }
             theorem small: three = 3 { Refl() }";
         let same = "import base; theorem same: three = 3 { small }";
-        let build = build(&dir, &[("base", base), ("client", same)]).unwrap();
+        let build = open(&dir, &[("base", base), ("client", same)]).unwrap();
         build.with_client("client", |client| {
             let index = &client.index;
             let find = |index: &Index<'_>, source| {
@@ -863,7 +861,7 @@ mod tests {
     fn a_kept_module_rests_on_the_same() {
         let dir = std::env::temp_dir().join(format!("k1-kept-{}", std::process::id()));
         let written = |base: &str, old: Option<&(Vec<u8>, Vec<Symbol>)>| {
-            let build = build(&dir, &[("base", base), ("client", "import base;")]).unwrap();
+            let build = open(&dir, &[("base", base), ("client", "import base;")]).unwrap();
             build.with_client("client", |client| {
                 let Index { deps, slots, .. } = client.index;
                 let contents = Contents::new(deps, slots);

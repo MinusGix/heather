@@ -1,7 +1,7 @@
 //! Import-scoped registry dependencies for the segment cache.
 use heather_k1::hash::{HashMap, HashSet};
 use super::registry::*;
-use super::{Finished, Hash, Module, Symbol, Unit, digest, field, invalid};
+use super::{Finished, Hash, Module, Slots, Symbol, Unit, digest, field, invalid};
 use std::{collections::BTreeMap, io::Result};
 
 type Hashes = BTreeMap<String, Hash>;
@@ -21,16 +21,14 @@ pub(super) fn registered<'a>(order: &[String], done: &'a impl Finished, slots: &
     -> Result<(Vec<(&'a super::Segment, RegistryDelta)>, RegistryView)>
 {
     let mut deltas = Vec::new();
-    let mut ids = HashMap::default();
+    let mut ids = None;
     for name in order {
         let seg = &done[name.as_str()];
         if seg.registry_delta.is_empty() { continue }
-        if ids.is_empty() {
-            ids.extend(slots.iter().enumerate().map(|(i, sym)| (sym, i as u32)));
-        }
+        let ids = ids.get_or_insert_with(|| Slots::of(slots));
         let relocate = |id| {
             let sym = seg.symbol(id).ok_or_else(|| invalid("registry slot"))?;
-            ids.get(sym).copied().ok_or_else(|| invalid("registry import"))
+            ids.get(sym).ok_or_else(|| invalid("registry import"))
         };
         let mut delta = seg.registry_delta.clone();
         for row in &mut delta.entries { row.decl_id = relocate(row.decl_id)? }

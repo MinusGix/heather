@@ -513,8 +513,7 @@ fn read_registry(data: &mut &[u8], path: &Path, imports: &registry_cache::Import
     -> Result<(RegistryDelta, RegistryReads, Vec<Symbol>, Hash)>
 {
     let mut reads = RegistryReads::default();
-    let mut original = slots.iter().enumerate().filter(|(i, _)| !imports.instances.contains_key(&(*i as u32)))
-        .map(|(_, sym)| *sym).collect::<Vec<_>>();
+    let mut old = vec![];
     let mut expected = [0; 32];
     if data.starts_with(&REGISTRY) {
         take(data, 4)?;
@@ -529,12 +528,23 @@ fn read_registry(data: &mut &[u8], path: &Path, imports: &registry_cache::Import
             }
         }
         imports.validate(&reads, &classes, &tables)?;
-        for _ in 0..number(data)? {
-            let id = number(data)? as usize;
-            if id > original.len() { return Err(invalid("instance slot")) }
-            original.insert(id, Symbol::new(&string(data)?, &string(data)?));
-        }
+        for _ in 0..number(data)? { old.push((number(data)? as usize, Symbol::new(&string(data)?, &string(data)?))); }
     }
+    // Instances can have moved. All others are where they are now.
+    let mut others = Vec::with_capacity(slots.len());
+    let mut from = 0;
+    for &i in imports.instances.keys() {
+        others.extend_from_slice(&slots[from..i as usize]);
+        from = i as usize + 1;
+    }
+    others.extend_from_slice(&slots[from..]);
+    let mut original = Vec::with_capacity(others.len() + old.len());
+    let mut rest = &others[..];
+    for (slot, sym) in old {
+        original.extend(slot.checked_sub(original.len()).and_then(|n| rest.split_off(..n)).ok_or_else(|| invalid("instance slot"))?);
+        original.push(sym);
+    }
+    original.extend(rest);
     let delta = if expected == [0; 32] {
         write_delta(&delta_path(path, expected), &[])?;
         RegistryDelta::default()

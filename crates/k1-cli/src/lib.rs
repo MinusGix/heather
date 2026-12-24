@@ -49,6 +49,10 @@ impl Workspace {
         heather_k1_modules::build_files(self.caches(), files).map_err(|e| e.to_string())
     }
 
+    fn open<'a>(&self, files: &'a [files::Source]) -> Result<heather_k1_modules::Opened<'a>, String> {
+        heather_k1_modules::open_files(self.caches(), files).map_err(|e| e.to_string())
+    }
+
     fn check(&self, files: &[files::Source]) -> Result<heather_k1_modules::Build, String> {
         heather_k1_modules::check_files(self.caches(), files).map_err(|e| e.to_string())
     }
