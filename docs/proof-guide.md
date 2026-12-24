@@ -12,15 +12,34 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
 
 - `Refl()` proves an equality whose sides compute to the same value, such as
   `3 * 5 = 15`, also for large numbers. `mul(a, b)` is the same as `a * b`.
-  `a * b = b * a` doesn't compute. Use `by ring`.
+  `a * b = b * a` doesn't compute. Use `by ring`. `by compute` proves the same as `Refl()`, and
+  can be the default of a parameter: `h: n % 2 = 0 := by compute`.
 - `by omega` proves linear Nat arithmetic from the hypotheses in scope, and `P ∧ Q` if it proves both.
 - `by ring` proves polynomial identities on `Nat` and in any `CommRing`, with numbers of any
   size and powers such as `(a + b) ^ 3`. `f(n)` can be an unknown, and `by ring(h, g)` uses
   the equations `h` and `g`: from `h: a * x ≈ 1` it proves `b * a * x ≈ b`, and
   `sums.hthr` uses the claim for `k`. If it fails, it says by how much
   the sides differ. The rings and ordered fields in `std::algebra::field` are such classes.
+  An instance of `RingExpr::Reads` (`NatExpr::Reads` for ℕ) teaches it an operation of your own,
+  as in `crates/k1-cli/tests/ring.hthr`. `linarith` and `positivity` read terms the same way.
 - `by abel` proves that two sums are the same up to order and brackets, for types that only
   have a commutative `+`, such as multisets and matrices (an `AddCommMonoid`).
+- `by name` works for any theorem or hypothesis: `by Law::comm`, `by swap(h)`, `by swap::<Nat>`. It means
+  what `name` means without `by`: what is left out is found in the goal, in scope or by the default of the
+  parameter. So a tactic can be a theorem that needs the answer of a function.
+  [`by_name.hthr`](../crates/k1-cli/tests/by_name.hthr) has a small one for `++` and one for rings:
+
+  ```heather
+  theorem lists<A>({ xs: List<List<A>> }, { x, y: List<A> }, inst a: Reads<A>(xs, x), inst b: Reads<A>(xs, y),
+      h: OrSay(pieces(a.e) = pieces(b.e), differ(xs, pieces(a.e), pieces(b.e))) := by compute): x = y
+  ```
+
+  `Reads` is a class of that file, with data `e` and a proof that `e` means `x`. One instance says how `x ++ y`
+  is read, and `reads_piece` makes the unknowns: whatever no instance reads goes into the list `xs`.
+  A theorem about `x ≈ y` in any ring also proves `a = b` in `Int`: the ring is found from the type of `a`.
+- `OrSay(P, why)` in `std::tactic::say` is `P`. If a call lacks a proof of it, the message is `why`, worked out for
+  that call. With `h: OrSay(n % 2 = 0, (n, " has to be even")) := by compute`, `half(7)` says
+  "`half` refuses this: 7 has to be even".
 - `by linarith` proves `<`, `<=`, `≈` or a contradiction in any `OrderedRing`, such as
   the fields above, when it follows by adding up what is known. It takes whole
   multiples, and it uses every hypothesis and `have` in scope, also through `∧`,

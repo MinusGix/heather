@@ -1954,7 +1954,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
                 *delimiters -= 1;
                 self.need(RParen, ")")?;
-                self.push(self.ast[f].span.start, Expr::Call(f, args))
+                self.applied(f, |f| Expr::Call(f, args))
             }
             Frame::Angles(f, mut args, scoped) => {
                 args.push(self.node(start, Arg { name:None, value:lhs }));
@@ -1964,7 +1964,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 }
                 self.need(Gt, ">")?;
                 angle_depths.pop();
-                self.push(self.ast[f].span.start, Expr::Generic(f,args,scoped))
+                self.applied(f, |f| Expr::Generic(f,args,scoped))
             }
             Frame::Levels(f, mut levels) => {
                 levels.push(lhs);
@@ -1978,6 +1978,18 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             }
         };
         Ok(Some(value))
+    }
+
+    /// `f` with arguments. In `by f::<Nat>(x)` they belong to `f`, and not to `by f`.
+    fn applied(&mut self, f: ExprId, with: impl FnOnce(ExprId) -> Expr) -> ExprId {
+        let start = self.ast[f].span.start;
+        match self.ast[f].kind {
+            Expr::By(inside) if matches!(self.ast[inside].kind, Expr::Path(_) | Expr::Generic(..)) => {
+                let call = self.push(self.ast[inside].span.start, with(inside));
+                self.push(start, Expr::By(call))
+            }
+            _ => self.push(start, with(f)),
+        }
     }
 
     fn pratt(&mut self, mut context: Context) -> Parsed<ExprId> {
@@ -2096,7 +2108,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                             stack.push(Frame::Call(lhs, Vec::with_capacity(if single { 1 } else { 2 }), None));
                             continue 'operand;
                         }
-                        lhs = self.push(start, Expr::Call(lhs, Vec::new()));
+                        lhs = self.applied(lhs, |f| Expr::Call(f, Vec::new()));
                         continue;
                     }
                     Dot if self.ast[TokId(self.pos.0+1)].kind != Dot => {
@@ -2434,8 +2446,8 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     Expr::By(self.calculation()?)
                 } else {
                     let at = self.start();
-                    let name = self.name()?;
-                    let f = self.push(at, Expr::Path(vec![name]));
+                    let name = self.path()?;
+                    let f = self.push(at, Expr::Path(name));
                     if self.eat(LParen) {
                         let args = self.list(RParen, |p| {
                             let at = p.start();
