@@ -56,9 +56,9 @@ pub(super) struct Cases {
     pub extra: Vec<Src>,
 }
 
-/// What comes after a `let`: a body, whose innermost variable is the value.
-/// Before the end of a block, the value is written out instead, in the `let`s
-/// that follow and in the body.
+/// What comes after a `let`: a body, whose innermost variable is the value. In a
+/// block the value is written out instead, in the `let`s that follow and in the
+/// value of the block, which is then the body.
 #[derive(Clone, Copy)]
 struct Later { value: Option<(Local, Local)>, body: Local }
 
@@ -146,17 +146,17 @@ impl Reader<'_, '_, '_> {
     /// `(λ x: ty. body)(arg)` is `let x = arg; body`. What is there at run time is
     /// computed here, once. The rest is only written down.
     fn open(&mut self, lam: &Src, ty: Local, body: Local, arg: &Src, line: &mut Line) -> Result<Src> {
-        if let N::Unit(_) = self.t.el.a.get(ty) {
-            // The first `let`s of a block. The last is the next argument.
-            let mut arg = arg.clone();
-            while let Some((f, value, rest)) = self.t.el.a.earlier_let(arg.x) && let N::Lam(ty, _) = self.t.el.a.get(f) {
-                self.bound(&self.t.child(&arg, f), ty, &self.t.child(&arg, value), Later { value: Some((value, rest)), body }, line)?;
-                arg = self.t.child(&arg, rest);
-            }
-            if let N::Triv(_) = self.t.el.a.get(arg.x) { return Ok(self.t.bind(lam, body, arg.x)) }
-        }
         let x = self.bound(lam, ty, arg, Later { value: None, body }, line)?;
         Ok(self.t.bind(lam, body, x))
+    }
+
+    /// The `let`s of a block in their order, before its value `end`.
+    fn lets(&mut self, mut at: Src, end: Local, line: &mut Line) -> Result<()> {
+        while let Some((f, value, rest)) = self.t.el.a.a_let(at.x) && let N::Lam(ty, _) = self.t.el.a.get(f) {
+            self.bound(&self.t.child(&at, f), ty, &self.t.child(&at, value), Later { value: Some((value, rest)), body: end }, line)?;
+            at = self.t.child(&at, rest);
+        }
+        Ok(())
     }
 
     /// The value of a `let`, computed if it is there at run time.
@@ -178,13 +178,11 @@ impl Reader<'_, '_, '_> {
         self.held(key)
     }
 
-    /// The values of a row of `let`s and then `body`, each with how many binders
-    /// are around it.
-    fn one_by_one(&self, mut lets: Local, body: Local) -> Vec<(Local, u32)> {
+    /// The values of a row of `let`s, and then what comes after them.
+    fn one_by_one(&self, mut lets: Local, end: Local) -> Vec<Local> {
         let mut out = vec![];
-        while let Some((_, value, rest)) = self.t.el.a.earlier_let(lets) { out.push((value, 0)); lets = rest; }
-        if !matches!(self.t.el.a.get(lets), N::Triv(_)) { out.push((lets, 0)); }
-        out.push((body, 1));
+        while let Some((_, value, rest)) = self.t.el.a.a_let(lets) { out.push(value); lets = rest; }
+        out.push(end);
         out
     }
 
@@ -193,30 +191,30 @@ impl Reader<'_, '_, '_> {
     fn matched_next(&mut self, later: Later) -> Result<bool> {
         let (value, all) = match later.value {
             Some((value, rest)) => (value, self.one_by_one(rest, later.body)),
-            None => (self.t.var(0)?, match self.t.el.a.get(later.body) {
-                N::App(f, lets) if let N::Lam(unit, body) = self.t.el.a.get(f) && let N::Unit(_) = self.t.el.a.get(unit) => self.one_by_one(lets, body),
-                _ => vec![(later.body, 0)],
+            None => (self.t.var(0)?, match self.t.el.a.block(later.body) {
+                Some((lets, end)) => self.one_by_one(lets, end),
+                None => vec![later.body],
             }),
         };
-        let (next, under) = all[0];
-        let (head, args) = self.t.el.a.head_args(next);
+        let (head, args) = self.t.el.a.head_args(all[0]);
         let N::Rec(id, _) = head else { return Ok(false) };
         let family = self.t.el.module.recursors[&id];
         let shape = &self.t.el.module.families[&family];
         let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
         let on = params + 1 + shape.constructor_count() + shape.indices;
-        if args.get(on) != Some(&self.t.shift(value, under as usize)?) { return Ok(false) }
+        if args.get(on) != Some(&value) { return Ok(false) }
         let mut seen = HashMap::default();
-        for (i, &x) in args.iter().enumerate() { if i != on && self.mentions(x, under, value, None, &mut seen)? { return Ok(false) } }
-        for &(x, under) in &all[1..] { if self.mentions(x, under, value, Some(all[0]), &mut seen)? { return Ok(false) } }
+        for (i, &x) in args.iter().enumerate() { if i != on && self.mentions(x, 0, value, None, &mut seen)? { return Ok(false) } }
+        for &x in &all[1..] { if self.mentions(x, 0, value, Some(all[0]), &mut seen)? { return Ok(false) } }
         Ok(true)
     }
 
-    /// Whether `x` has `value` in it, not counting copies of `known`.
-    fn mentions(&mut self, x: Local, under: u32, value: Local, known: Option<(Local, u32)>, seen: &mut HashMap<(Local, u32), bool>) -> Result<bool> {
+    /// Whether `x`, with `under` binders around it, has `value` in it, not counting
+    /// copies of `known`.
+    fn mentions(&mut self, x: Local, under: u32, value: Local, known: Option<Local>, seen: &mut HashMap<(Local, u32), bool>) -> Result<bool> {
         if x == self.t.shift(value, under as usize)? { return Ok(true) }
         if self.t.el.a.is_closed(x) && !self.t.el.a.is_closed(value) { return Ok(false) }
-        if let Some((y, at)) = known && under >= at && x == self.t.shift(y, (under - at) as usize)? { return Ok(false) }
+        if let Some(y) = known && x == self.t.shift(y, under as usize)? { return Ok(false) }
         if let Some(&found) = seen.get(&(x, under)) { return Ok(found) }
         self.t.el.a.tick(0)?;
         let mut kids = vec![];
@@ -260,6 +258,12 @@ impl Reader<'_, '_, '_> {
                         }
                     }
                     let Some(arg) = e.args.pop() else { let x = self.t.term(&head)?; return Ok(View::Opaque(x)) };
+                    // A block: its value, and the `let`s that come before that.
+                    if self.t.el.a.starts_block(head.x) && let Some(lets) = e.args.pop() {
+                        self.lets(lets, arg.x, line)?;
+                        e.head = arg;
+                        continue
+                    }
                     e.head = self.open(&head, ty, body, &arg, line)?;
                 }
                 N::Var(i) => {

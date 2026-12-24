@@ -69,8 +69,7 @@ pub(super) struct Used { pub id: u32, pub by: Option<Rc<Spot>> }
 /// before it. Without a function it is a term that the reader made.
 pub(super) struct Spot { pub of: Of, pub at: Local, pub env: Env, pub up: Option<Rc<Spot>> }
 pub(super) type Env = Option<Rc<Link>>;
-/// `named` counts the binders that aren't only the start of a block.
-pub(super) struct Link { value: (Local, usize), up: Env, len: usize, named: usize }
+pub(super) struct Link { value: (Local, usize), up: Env, len: usize }
 
 /// A source term applied to arguments.
 #[derive(Clone)]
@@ -396,16 +395,15 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
 
     /// The body of a binder, whose variable stands for `x`.
     pub fn bind(&self, s: &Src, body: Local, x: Local) -> Src {
-        let (len, named) = s.env.as_ref().map_or((1, 0), |e| (e.len + 1, e.named));
-        let named = named + usize::from(!matches!(self.el.a.get(s.x), N::Lam(ty, _) if matches!(self.el.a.get(ty), N::Unit(_))));
-        Src { x: body, env: Some(Rc::new(Link { value: (x, self.ctx.len()), up: s.env.clone(), len, named })), level: s.level, of: s.of.clone() }
+        let len = s.env.as_ref().map_or(1, |e| e.len + 1);
+        Src { x: body, env: Some(Rc::new(Link { value: (x, self.ctx.len()), up: s.env.clone(), len })), level: s.level, of: s.of.clone() }
     }
 
     /// Which binder of its function each variable of a source term belongs to,
-    /// from the outside in, without those that only start a block.
+    /// from the outside in.
     pub fn outside(&self, env: &Env) -> Vec<usize> {
         let (mut out, mut env) = (vec![], env);
-        while let Some(e) = env { out.push(e.named.wrapping_sub(1)); env = &e.up; }
+        while let Some(e) = env { out.push(e.len - 1); env = &e.up; }
         out
     }
 

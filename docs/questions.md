@@ -82,15 +82,17 @@ Reasons: [60 to 69](infrastructure/issue-review-2026-12.md#questions-for-minus),
 
 ### 100. May the kernel remember a type by only the variables that its term mentions?
 
-An `if` with a `let` in it doubles the kernel's work each time:
+A `match` that changes a variable doubles the kernel's work each time:
 
 ```heather
-if x == 0 { let u = t * 2; t := u + t; }
-if x == 1 { let u = t * 2; t := u + t; }      // 12 of these check at once, 20 run out of steps
+match o { Some(v) => { t := t + v; }, None => {} }
+match o { Some(v) => { t := t + v; }, None => {} }      // 9 of these check at once, 12 run out of steps
 ```
 
-The `let` becomes a function around the rest of the block, with a new variable. The kernel remembers the type of a term together with *all* variables around it. So inside each `let` it works out the old `t` again, which has such a block in it, and so on.
-It could remember the type with only the variables that the term mentions. It does so already for a term that mentions none.
+A value is written out wherever it is used, so each `match` has the old `t` in both arms. The first arm has a new variable `v` around it, and the second has none. The kernel remembers the type of a term together with *all* variables around it. So it works out the old `t` once for each arm,
+and in it is such a `match` again, and so on. It could remember the type with only the variables that the term mentions: the old `t` doesn't mention `v`. It does so already for a term that mentions no variables.
+
+(An `if` had the same problem when it had a `let` in it or changed two variables. That came from how a block was written, and is repaired without the kernel. But the `v` of an arm has to be there.)
 
 **What makes it right.** The type of a term depends on the variables that it mentions, on those that their types mention, and so on. A key must fix all of them:
 
@@ -103,9 +105,9 @@ This is the sentence to prove or to test before it is built. A test would let th
 
 **What it costs:** for each term, which variables it mentions, and a longer key at each lookup. **What it doesn't bring:** the small kernel, which checks the library a second time, remembers less and still runs out of steps here.
 
-*The other way* is that the elaborator writes blocks so that everything in them is at one depth. That makes proofs longer, and the small kernel gave up on eight more theorems when the previous toolchain did it.
+*The other way* would be that each `match` binds the old `t` to a new variable, so that it is there once. But then an arm no longer knows what `t` is, and proofs in it that need its value fail.
 
-**Recommended:** yes, with the test. [Details](../issues/block-values-under-binders.md). Until then, functions with many such `if`s don't check.
+**Recommended:** yes, with the test. [Details](../issues/block-values-under-binders.md). Until then, functions with more than ten such `match`es in a row don't check.
 
 ### 111. May `attempt` change what it is lent?
 

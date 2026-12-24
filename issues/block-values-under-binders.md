@@ -1,20 +1,20 @@
 ---
-title: A let or a second change inside an if doubles the kernel's work each time
+title: A match that changes a variable doubles the kernel's work each time
 status: open
-labels: [k1,performance,elaborator,sharing]
+labels: [k1,performance,kernel,sharing]
 area: language
 created: 2026-12-24
 updated: 2026-12-24
 ---
 
-An `if` that changes two variables, or has a `let` of its own, doubles the kernel's work each time:
+A `match` whose arm has a variable of its own doubles the kernel's work each time:
 
 ```heather
-fn f(x, y: u64) → u64 {
+fn f(o: Option<u64>, y: u64) → u64 {
     let mut t = y;
-    if x == 0 { let u = t * 2; t := u + t; }
-    if x == 1 { let u = t * 2; t := u + t; }
-    …                                          // 20 of these
+    match o { Some(v) => { t := t + v; }, None => {} }
+    match o { Some(v) => { t := t + v; }, None => {} }
+    …                                          // 12 of these
     t
 }
 ```
@@ -23,30 +23,33 @@ fn f(x, y: u64) → u64 {
 error: the kernel ran out of steps before it could decide this declaration
 ```
 
-12 of them check in no time, 20 don't. The code that the reader makes from it would be small: 20 tests, multiplications and additions.
+9 of them check in no time, 12 don't.
 
 ## Why
 
-The arm is a block, and K1 has no `let`. `closed_block` ([block.rs](../crates/elab-v2-arena/src/block.rs)) writes it as
+K1 has no `let`, so a value is written out at each use. The state after a `match` has the old `t` in both arms:
 
 ```text
-(λ _: u64. t * 2 + t)(t * 2)
+match o { Some(v) => t + v, None => t }
 ```
 
-so that the kernel also looks at values that nobody uses, and the reader sees the `let`s in their order. So the old `t` is there at two depths. The kernel remembers the type of an open term by the environment it is in (`infer_value` in [judge.rs](../crates/k1-arena/src/judge.rs)), and each `λ`
-is a new environment. The old `t` is an `if` with such a block again, and so on: `2ⁿ`.
+In the first arm there is a variable more. The kernel remembers the type of an open term by the environment it is in (`infer_value` in [judge.rs](../crates/k1-arena/src/judge.rs)), and these are two environments. The old `t` is such a `match` again, and so on: `2ⁿ`.
 
-A block that ends with the value of its last `let`, such as `{ t := t + 3; }`, is now just that value. So the most common `if` is no longer a problem, and 100 in a row check. (`depends_on` in the elaborator had the same growth and is fixed too.)
+## What would help
 
-## Two ways out
+**In the kernel,** forget what a term doesn't mention: a key with the values of the variables that occur in the term, and not the whole environment. `t` doesn't mention `v`, so it would be known in both arms. This helps every term under a binder, and costs something at each lookup.
+It is right only if the key also fixes the types of these variables, and whatever those mention. In `k1-arena` it does: `fresh` gives each variable a number that is never used again, and `var_ty` belongs to the number. A key with positions would be wrong.
+The number of keys isn't constant, because a term has another spelling at each depth (`Var(1)` becomes `Var(2)`). That makes `n²` and not `2ⁿ`.
 
-1. **Write the result as one more argument:** `(λ _: Unit. λ z: T. z)(before)(t * 2 + t)`. Then everything in a block is at the depth of the block. It needs the type `T` once per block, which is long for proofs. The previous toolchain wrote it for each `let`, and the small kernel then gave up on eight more theorems. The reader has to take `let z = x; z` as `x`, or calls and loops at the end are no longer at the end.
-2. **In the kernel,** forget what a term doesn't mention: a key with the values of the variables that occur in the term, and not the whole environment. `t` doesn't mention the new variable, so it would be known at each depth. This helps every term under a binder, and costs something at each lookup.
-   It is right only if the key also fixes the types of these variables, and whatever those mention. In `k1-arena` it does: `fresh` gives each variable a number that is never used again, and `var_ty` belongs to the number. A key with positions would be wrong.
-   The number of keys isn't constant, because a term has another spelling at each depth (`Var(1)` becomes `Var(2)`). That makes `n²` and not `2ⁿ`.
+That is [question 100](../docs/questions.md#100-may-the-kernel-remember-a-type-by-only-the-variables-that-its-term-mentions) for Minus, since it changes the trusted kernel. It isn't built before the answer. The growth test has the program as "matches that change it", and says when this is fixed.
 
-I would try the second one first. That is [question 100](../docs/questions.md#100-may-the-kernel-remember-a-type-by-only-the-variables-that-its-term-mentions) for Minus, since it changes the trusted kernel. It isn't built before the answer. The growth test has the program as "lets in ifs", and says when this is fixed.
+**Not:** a variable for the old `t` around each `match`. Then `t` is there once, but the arms don't know its value anymore, and proofs in them that need it fail.
 
 ## Done when
 
-40 such `if`s check, and "lets in ifs" grows like the others.
+40 such `match`es check, and "matches that change it" grows like the others.
+
+## Log
+
+- 2026-12-24: this issue was about blocks first. An `if` with a `let` in it, or one that changes two variables, doubled the work too. The result of a block was one level deeper than the values in it: `(λ _: u64. t * 2 + t)(t * 2)`. Now `closed_block` ([block.rs](../crates/elab-v2-arena/src/block.rs)) writes the result as one more argument,
+  `(λ x: u64. λ _: Unit. x)(t * 2 + t)(lets)`, and 80 in a row check. The growth test has "lets in ifs" and "ifs that change two" for it. The previous toolchain had come to the same form ([its page about blocks](../docs/language/let-and-blocks-design.md), section 11).
