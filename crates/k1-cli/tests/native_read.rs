@@ -64,6 +64,21 @@ const GOALS: &[(&str, &str)] = &[
     ("fn f(x: BitVec(8)) → BitVec(8) { x }\nfn t → Native(f) { by read(f) }", "`read` takes no arguments"),
 ];
 
+/// A `rule theorem` that can't be a rule for the optimizer, and what the message says.
+const RULES: &[(&str, &str)] = &[
+    // It isn't true.
+    ("rule theorem t(x, y: BitVec(64)): x - y == y - x { by bv_decide }", "bv_decide: the goal can be false"),
+    // It is true, and the compiler can't use it.
+    ("rule theorem t(x: BitVec(64)): x & 255 < 256 { by bv_decide }", "a rule is a theorem that ends in `l == r`"),
+    ("rule theorem t(x, y: BitVec(64)): x - x == y - y { by bv_decide }", "the left side of this rule doesn't mention `y`"),
+    ("rule theorem t(x: BitVec(64)): x == x + 0 { by bv_decide }", "the left side of a rule is an operation on something"),
+    ("rule theorem t(x: BitVec(64)): x + 0 == (if x < 5 { x } else { x }) { by bv_decide }", "a side of this rule has an `if`, a `match` or a loop"),
+    ("rule theorem t(xs: List<u8>): len(xs) == len(xs) { Refl() }", "a variable of a rule is a word or a bit"),
+    ("rule theorem t(x: BitVec(64), k: Nat): x << k == x << k { Refl() }", "A width comes before all of those"),
+    ("rule theorem t(x, y: BitVec(64), h: Native::Known(x + y)): x + y == y + x { by bv_decide }", "`Known` takes a variable of the rule"),
+    ("rule theorem t({ n: Nat }, x: BitVec(n), h: n < 8): x + x == x + x { Refl() }", "no widths fulfill the conditions of this rule"),
+];
+
 /// Names that the compiler's own library has too.
 const OWN_NAMES: &str = "struct Left { push: u8 }
 fn left(x: u8) → u8 { x + 1 }
@@ -88,4 +103,14 @@ fn what_has_no_code_is_refused_with_the_expression_at_fault() {
         .filter(|((_, start, why), (ok, text))| *ok || !text.contains(start) || !text.contains(why))
         .map(|((source, start, why), (_, text))| format!("{source}\nexpected `{start}` … `{why}` in\n{text}")).collect();
     assert!(wrong.is_empty(), "{} of {}:\n\n{}", wrong.len(), cases.len(), wrong.join("\n\n"));
+}
+
+#[test]
+fn what_can_not_be_a_rule_is_refused_where_it_is_stated() {
+    let mut sources: Vec<_> = RULES.iter().map(|(rule, _)| format!("import std::tactic::bv_decide;\nimport native::optimize::rules;\n\n{rule}")).collect();
+    sources.push("import std::tactic::bv_decide;\n\nrule theorem t(x: BitVec(64)): x + 0 == x { by bv_decide }".into());
+    let whys = RULES.iter().map(|r| r.1).chain(["a `rule theorem` needs `import native::optimize::rules;`"]);
+    let wrong: Vec<_> = sources.iter().zip(whys).zip(check("rules", &sources)).filter(|((_, why), (ok, text))| *ok || !text.contains(why))
+        .map(|((source, why), (_, text))| format!("{source}\nexpected `{why}` in\n{text}")).collect();
+    assert!(wrong.is_empty(), "{} of {}:\n\n{}", wrong.len(), sources.len(), wrong.join("\n\n"));
 }

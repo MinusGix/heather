@@ -83,7 +83,7 @@ namespace Native {
     }
 
     // The new expression is allowed wherever the old one was, and gives the same.
-    fn Replaces({ vars: List<Ty> }, { t: Ty }, old, new: Terms(vars, [t]), v: Vals(vars)) → Sort { Allowed(old, v) → Pair<Allowed(new, v), worth(new, v) == worth(old, v)> }
+    fn Replaces({ vars, ts: List<Ty> }, old, new: Terms(vars, ts), v: Vals(vars)) → Sort { Allowed(old, v) → Pair<Allowed(new, v), worth(new, v) == worth(old, v)> }
 
     record Instead(p: Property, vars: List<Ty>, t: Ty, old: Terms(vars, [t]), n: Nat, when: Terms(vars, tests(n)), k: Each(p, vars)) {
         new: Terms(vars, [t]),
@@ -103,8 +103,24 @@ namespace Native {
         new: (k: Each(p, vars)) → Option<Instead(p, vars, gives(top), Terms::op(top, Nil, args, Terms::none), n, when, k)>
     }
 
-    // A rule that says it all with its two sides and its tests.
+    // These are the ones that have a single possible value.
+    fn all_constant(p: Property, us: List<Ty>) → List<Bool> → Each(p, us) → Bool {
+        match us {
+            Nil => |_, _| true,
+            Cons(u, _) with (ih) => |bs, k| match bs {
+                Nil => true,
+                Cons(b, bs) => match Bool::and(b, Bool::not(Option::is_some(p.only(u, k.fst)))) {
+                    true => false,
+                    false => ih(bs, k.snd)
+                }
+            }
+        }
+    }
+
+    // A rule that says it all with its two sides and its tests. `known` marks the variables
+    // that have to be constants.
     record Equation {
+        known: List<Bool>,
         vars: List<Ty>,
         top: Op,
         args: Terms(vars, takes(top)),
@@ -114,5 +130,13 @@ namespace Native {
         right: (v: Vals(vars)) → AllTrue(n)(worth(when, v)) → Replaces(Terms::op(top, Nil, args, Terms::none), new, v)
     }
 
-    fn Equation::rule(e: Equation, p: Property) → Rule(p) { Rule::mk(e.vars, e.top, e.args, e.n, e.when, |_| Some(Instead::mk(e.new, |v, _, h| e.right(v, h)))) }
+    // What a `rule theorem` declares: one rule for each choice of its widths.
+    fn Rules → Sort { List<Equation> }
+
+    fn Equation::rule(e: Equation, p: Property) → Rule(p) {
+        Rule::mk(e.vars, e.top, e.args, e.n, e.when, |k| match all_constant(p, e.vars)(e.known, k) {
+            true => Some(Instead::mk(e.new, |v, _, h| e.right(v, h))),
+            false => None
+        })
+    }
 }

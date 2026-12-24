@@ -66,7 +66,11 @@ impl Module {
         if self.register_typed(&table, &head, id)? { return Ok(()) }
         self.settled()?;
         let payload_hash = sha::digest(head.as_bytes());
-        if table == "native" { self.registrations.native.push(id); }
+        match &*table {
+            "native" => self.registrations.native.push(id),
+            "rule" => self.registrations.optimizer.push(id),
+            _ => {}
+        }
         self.delta.entries.push(RegistryRow { table, head, decl_id: id, priority: 0, payload_hash });
         Ok(())
     }

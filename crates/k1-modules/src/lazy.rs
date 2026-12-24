@@ -173,7 +173,7 @@ impl<'a> Index<'a> {
         let mut tactics = HashMap::<_, Vec<_>>::default();
         let mut rules = HashMap::<_, Vec<_>>::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("omega"))
+            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("rule")).chain(view.table("omega"))
             .chain(LAWS.iter().flat_map(|t| view.table(t))) {
             let target = if let Some((_, name)) = row.tactic() {
                 tactics.entry(name.rsplit("::").next().unwrap()).or_default().push(row);
@@ -183,7 +183,7 @@ impl<'a> Index<'a> {
                 rule.lemma
             } else if let Some((name, _)) = row.law() {
                 name
-            } else if row.table == "native" {
+            } else if matches!(&*row.table, "native" | "rule") {
                 row.head.as_str()
             } else if let Some((_, name)) = row.fact() {
                 name
@@ -275,7 +275,8 @@ impl<'a> Index<'a> {
         }
         let implied = implied(&ast, self.deps);
         let uses = |name| ast.symbols.contains(&name) || implied.contains(name);
-        if uses("read") { for name in Module::read_names() { seed(&name) } }
+        if uses("read") || uses("rule") || uses("rules") { for name in Module::read_names() { seed(&name) } }
+        if uses("rule") || uses("rules") { for name in Module::rule_names() { seed(&name) } }
         if uses("ground") { for name in Module::ground_names() { seed(name) } }
         if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Nat(..))) { seed("Operator::Literal"); }
         if ast.exprs.iter().any(|e| matches!(&e.kind, s::Expr::Tuple(xs) if xs.len() == 2)) { seed("Pair::mk"); }
@@ -296,7 +297,7 @@ impl<'a> Index<'a> {
         registered.entries.extend(ast.symbols.iter().chain(&implied).filter_map(|name| self.tactics.get(name)).flatten().copied().cloned());
         let live = !registered.entries.is_empty();
         // `read` takes whatever is registered for native code.
-        if uses("read") { registered.entries.extend(view.table("native").iter().cloned()); }
+        if uses("read") || uses("rule") || uses("rules") { registered.entries.extend(view.table("native").iter().chain(view.table("rule")).cloned()); }
         if uses(":rw") || uses(":rw_in") {
             registered.entries.extend(view.table("rw").iter().cloned());
             wanted.extend(self.named("Setoid::same_of_eq"));

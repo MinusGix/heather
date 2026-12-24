@@ -50,7 +50,7 @@ pub(super) fn constant(e: &E) -> Option<u32> {
 pub(super) fn is_tactic(name: &str) -> bool {
     matches!(name, "decide" | "bv_decide" | "grind" | "abel" | "ring" | "linarith" | "linarith_chain" | "expose" | "unfold_eq" | "ext_pi" | "ext_sigma"
         | "omega" | "le_unique" | "cutsat" | "rw" | "simp" | "finite_cases" | "rewrite_exact"
-        | "ground" | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply" | "read")
+        | "ground" | "frame" | "chain_eq" | "congr_args" | "nat_ring" | "defer" | "apply" | "read" | "rule" | "rules")
 }
 
 pub(super) const SYNC: &str = "tactic needs a synchronized kernel context";
@@ -83,6 +83,8 @@ impl Elab<'_, '_> {
             "bv_decide" => return self.bv_decide(args, goal, d),
             "ground" => return self.ground(args, goal, d),
             "read" => return self.read(args, goal, d),
+            "rule" => return self.optimizer_rules(args, d),
+            "rules" => return self.every_rule(args, d),
             _ => {}
         }
         self.synchronized()?;
@@ -163,7 +165,7 @@ impl Elab<'_, '_> {
         // Ask the owning module to synchronize at a declaration boundary,
         // before elaborating any part of the arithmetic telescope.
         let res = self.by_call(name, args, goal, d);
-        if matches!(name, "defer" | "apply" | "read") {
+        if matches!(name, "defer" | "apply" | "read" | "rule" | "rules") {
             res.map_err(|e| e.at(self.ast[call].span))
         } else {
             res

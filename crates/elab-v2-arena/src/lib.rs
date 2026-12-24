@@ -470,6 +470,7 @@ impl Module {
             return Err(Error { span: e.span, .."parse error".into() });
         }
         if ast.has_sections() { ast.to_mut().splice_sections(); }
+        if ast.has_rules() { ast.to_mut().add_rules(); }
         // Reuse small working sets across incremental edits and namespace
         // boundaries. No scratch ID is visible after the next reset.
         self.grind.begin(ast, self.count);

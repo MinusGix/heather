@@ -6,7 +6,7 @@
 use super::*;
 
 /// The library's names, by the module that declares them.
-const PLACES: &[(&str, &[&str])] = &[
+const PLACES: Listed = &[
     ("native::table", &["Table::mk", "Tree::one", "Tree::node", "Items::none", "Items::more", "Table::empty", "Table::of_list", "Table::push_all"]),
     ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Val", "Value", "Value::mk", "Vals", "bits"]),
     ("native::scope", &["Place", "Places", "Place::mk", "Env", "no_values", "push_vals"]),
@@ -34,12 +34,17 @@ fn full(module: &str, name: &str) -> String {
 
 impl crate::Module {
     /// The names that `read` looks up in any use, to load them from the start.
-    pub fn read_names() -> impl Iterator<Item = String> {
-        // Constructors and fields come with their type.
-        PLACES.iter().flat_map(|&(module, names)| names.iter().flat_map(move |name| {
-            [Some(*name), name.rsplit_once("::").map(|n| n.0)].into_iter().flatten().map(move |name| full(module, name))
-        })).chain(BASICS.iter().map(|&name| name.to_owned()))
-    }
+    pub fn read_names() -> impl Iterator<Item = String> { names(PLACES).chain(BASICS.iter().map(|&name| name.to_owned())) }
+}
+
+/// Library names by the module that declares them.
+pub(super) type Listed = &'static [(&'static str, &'static [&'static str])];
+
+pub(super) fn names(places: Listed) -> impl Iterator<Item = String> {
+    // Constructors and fields come with their type.
+    places.iter().flat_map(|&(module, names)| names.iter().flat_map(move |name| {
+        [Some(*name), name.rsplit_once("::").map(|n| n.0)].into_iter().flatten().map(move |name| full(module, name))
+    }))
 }
 
 /// A source term, and what the variables of its enclosing binders stand for.
@@ -99,26 +104,32 @@ pub(super) struct Terms<'e, 'a, 'b> {
 
 impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     pub fn new(el: &'e mut Elab<'a, 'b>, d: usize) -> Result<Self> {
+        let mut t = Self { el, d, ctx: vec![], parameters: (0, 0), nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), dropped: HashMap::default(), globals: HashMap::default(), lists: HashMap::default() };
+        if let Some(name) = t.also(PLACES) { return Err(err(format!("`read` needs `import native::forms;` (there is no `{name}`)"))) }
+        Ok(t)
+    }
+
+    /// Look up more names, and say which is missing.
+    pub fn also(&mut self, places: Listed) -> Option<String> {
         // Ask for everything before giving up. A compact import loads what was
         // missing and tries again.
-        let (mut globals, mut missing) = (HashMap::default(), None);
-        for &(module, names) in PLACES {
+        let mut missing = None;
+        for &(module, names) in places {
             for &name in names {
-                let found = el.module.lookup(&full(module, name)).or_else(|| {
+                let found = self.el.module.lookup(&full(module, name)).or_else(|| {
                     let (owner, part) = name.rsplit_once("::")?;
-                    let owner = el.module.lookup(&full(module, owner))?;
-                    let family = el.module.families.get(&owner)?;
+                    let owner = self.el.module.lookup(&full(module, owner))?;
+                    let family = self.el.module.families.get(&owner)?;
                     family.named_constructor(part)
                         .or_else(|| family.projections.iter().position(|p| p.rsplit("::").next() == Some(part)).map(|i| owner + 2 + i as u32))
                 });
                 match found {
-                    Some(id) => { globals.insert(name, id); }
+                    Some(id) => { self.globals.insert(name, id); }
                     None => { missing.get_or_insert_with(|| full(module, name)); }
                 }
             }
         }
-        if let Some(name) = missing { return Err(err(format!("`read` needs `import native::forms;` (there is no `{name}`)"))) }
-        Ok(Self { el, d, ctx: vec![], parameters: (0, 0), nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), dropped: HashMap::default(), globals, lists: HashMap::default() })
+        missing
     }
 
     // Terms. Equal ones have equal ids.
@@ -431,7 +442,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
         self.call("Val", &[t])
     }
 
-    fn list_of(&mut self, elem: Local, xs: &[Local]) -> Result<Local> {
+    pub fn list_of(&mut self, elem: Local, xs: &[Local]) -> Result<Local> {
         let family = self.known("List")?;
         let family = &self.el.module.families[&family];
         let (nil, cons) = (family.named_constructor("Nil").unwrap(), family.named_constructor("Cons").unwrap());
