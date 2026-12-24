@@ -88,8 +88,8 @@ namespace Vector<K>({ n: ℕ }) {
 theorem Matrix::mul_on_top<K: Semiring>({ m, n: ℕ }, A: Matrix<K, m, Succ(n)>, first: K, x: Vector<K, n>, i: ℕ, row: i < m):
     (A * Vector::on_top(first, x))[i] ≈ A.first()[i] * first + (A.others() * x)[i]
 {
-    rw(Matrix::apply_at, Matrix::apply_at, Matrix::first, Matrix::column_at, K.below_first);
-    K.add_congr(by rw(Vector::on_top_first), K.below_congr(n, λ j low => by rw(Vector::on_top_next, Matrix::others_at)))
+    rw(Matrix::apply_at, Matrix::apply_at, Matrix::first, Matrix::column_at, K.sum_first);
+    K.add_congr(by rw(Vector::on_top_first), K.sum_congr(n, λ j low => by rw(Vector::on_top_next, Matrix::others_at)))
 }
 
 namespace Solved<K: CommRing>({ m, n: ℕ }) {
@@ -139,7 +139,7 @@ namespace Matrix<K: CommRing>({ m, n: ℕ }) {
 }
 
 theorem sum_take_row<K: CommRing>(n: ℕ, f, g, h: (j: ℕ) → j < n → K, c: K):
-    K.sum_below(n, λ j low => (f(j, low) - c * g(j, low)) * h(j, low)) ≈ K.sum_below(n, λ j low => f(j, low) * h(j, low)) - c * K.sum_below(n, λ j low => g(j, low) * h(j, low))
+    K.sum(n, λ j low => (f(j, low) - c * g(j, low)) * h(j, low)) ≈ K.sum(n, λ j low => f(j, low) * h(j, low)) - c * K.sum(n, λ j low => g(j, low) * h(j, low))
 {
     match n {
         0 => by ring,
@@ -151,7 +151,7 @@ theorem sum_take_row<K: CommRing>(n: ℕ, f, g, h: (j: ℕ) → j < n → K, c: 
 theorem Matrix::take_row_apply<K: CommRing>({ m, n: ℕ }, A: Matrix<K, m, n>, p: ℕ, inside: p < m, c: Vector<K, m>, x: Vector<K, n>): A.take_row(p, inside, c) * x ≈ (A * x).take(p, inside, c) {
     λ i row => {
         rw(Matrix::apply_at, Vector::take_at, Matrix::apply_at, Matrix::apply_at, -sum_take_row(n, λ j low => A[i, j], λ j low => A[p, j], λ j low => x[j], c[i]));
-        K.below_congr(n, λ j low => by rw(Matrix::take_row_at))
+        K.sum_congr(n, λ j low => by rw(Matrix::take_row_at))
     }
 }
 
@@ -161,7 +161,7 @@ fn Vector::single<K: Semiring>({ m: ℕ }, p: ℕ, d: K) → Vector<K, m> { Vect
 theorem Vector::dot_single<K: Semiring>({ m: ℕ }, v: Vector<K, m>, p: ℕ, d: K, inside: p < m): v.dot(Vector::single(p, d)) ≈ v[p] * d {
     let only: Vector<K, m> := Vector::single(p, d);
     calc {
-        v.dot(only) ≈ v[p] * only[p] := K.below_single(p, inside, λ i low other => {
+        v.dot(only) ≈ v[p] * only[p] := K.sum_single(p, inside, λ i low other => {
             rw(Vector::single, Vector::build_at, Condition::skipped(other));
             K.mul_zero
         }),
@@ -179,7 +179,7 @@ fn Vector::put_back<K: CommRing>({ m: ℕ }, y: Vector<K, m>, p: ℕ, c: Vector<
 }
 
 theorem sum_minus<K: CommRing>(m: ℕ, v, y, z: (i: ℕ) → i < m → K):
-    K.sum_below(m, λ i low => v(i, low) * (y(i, low) - z(i, low))) ≈ K.sum_below(m, λ i low => v(i, low) * y(i, low)) - K.sum_below(m, λ i low => v(i, low) * z(i, low))
+    K.sum(m, λ i low => v(i, low) * (y(i, low) - z(i, low))) ≈ K.sum(m, λ i low => v(i, low) * y(i, low)) - K.sum(m, λ i low => v(i, low) * z(i, low))
 {
     match m {
         0 => by ring,
@@ -191,9 +191,9 @@ theorem Vector::dot_put_back<K: CommRing>({ m: ℕ }, v, y: Vector<K, m>, p: ℕ
     let sum := c.dot(y);
     let taken: Vector<K, m> := Vector::single(p, sum);
     calc {
-        v.dot(y.put_back(p, c)) ≈ v.dot(y) - v.dot(taken) := K.trans(K.below_congr(m, λ i low => by rw(Vector::put_back, Vector::build_at)), sum_minus(m, λ i low => v[i], λ i low => y[i], λ i low => taken[i])),
+        v.dot(y.put_back(p, c)) ≈ v.dot(y) - v.dot(taken) := K.trans(K.sum_congr(m, λ i low => by rw(Vector::put_back, Vector::build_at)), sum_minus(m, λ i low => v[i], λ i low => y[i], λ i low => taken[i])),
         ≈ v.dot(y) - v[p] * sum := by ring(Vector::dot_single(v, p, sum, inside)),
-        ≈ v.take(p, inside, c).dot(y) := K.trans(K.symm(sum_take_row(m, λ i low => v[i], λ i low => c[i], λ i low => y[i], v[p])), K.below_congr(m, λ i low => {
+        ≈ v.take(p, inside, c).dot(y) := K.trans(K.symm(sum_take_row(m, λ i low => v[i], λ i low => c[i], λ i low => y[i], v[p])), K.sum_congr(m, λ i low => {
             rw(Vector::take_at);
             by ring
         })),
@@ -266,7 +266,7 @@ namespace Solved<K: CommRing + DecidableField>({ m, n: ℕ }) {
                 λ j column => {
                     rw(Matrix::transpose_apply, Vector::zero_at);
                     K.trans(Vector::dot_put_back(A.column(j), y, p, c, inside), match j {
-                        0 => K.below_zero(m, λ i row => {
+                        0 => K.sum_zero(m, λ i row => {
                             rw(Vector::take_at, Vector::times_at);
                             by ring(inverse)
                         }),

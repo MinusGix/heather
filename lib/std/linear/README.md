@@ -43,7 +43,7 @@ theorem four_at_once<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<K, m, n>, B:
 - `(solve(A, b)).finds(x)` is proved by `Refl()`. For numbers mod 7, `solve` needs `inst fn seven → DecidableField<Mod(7)> { Mod::decidable_field(prime) }`.
 - For matrices of integers or fractions, name the matrices that a theorem is about, `Matrix::mul_assoc(A, B, C)`. With `_` it says "type mismatch"
   ([issue](../../../issues/holes-at-int-and-rat-are-refused.md)). For a variable `K`, `_` is fine.
-- To prove `A ≈ B`, start with `λ i j row column =>`, and use the theorems about sums whose terms know that `k < n`: `K.below_congr`, `K.below_swap`,
-  `K.mul_below`, `K.below_mul`, `K.below_add` and `K.below_single`.
+- To prove `A ≈ B`, start with `λ i j row column =>`, and use the theorems about sums: `K.sum_congr`, `K.sum_swap`, `K.mul_sum`,
+  `K.sum_mul`, `K.sum_add` and `K.sum_single`. In `K.sum_congr(n, λ k low => …)`, `low` proves `k < n`.
 
 [The design](../../../docs/library/matrices-design.md) says why a matrix is one block, what that costs, and what comes next.

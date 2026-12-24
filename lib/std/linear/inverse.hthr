@@ -17,7 +17,7 @@ namespace Matrix<K: Semiring>({ m, n: ℕ }) {
     theorem mul_column({ p: ℕ }, { A: Matrix<K, m, n> }, { X: Matrix<K, n, p> }, { j: ℕ }, { inside: j < p }): (A * X).column(j) ≈ A * X.column(j) {
         λ i row => {
             rw(Matrix::column_at, Matrix::mul_at, Matrix::apply_at);
-            K.below_congr(n, λ k low => by rw(Matrix::column_at))
+            K.sum_congr(n, λ k low => by rw(Matrix::column_at))
         }
     }
 
@@ -119,7 +119,7 @@ theorem Matrix::other_side<K: CommRing + DecidableField>({ n: ℕ }, A, B: Matri
                 have others: (∀ i: ℕ, ∀ row: i < Succ(k), ¬(i = j) → (B * z)[i] ≈ 0) := λ i row other => B.other_rows(j, z, inside, few, i, row, other);
                 have at_j: (B * z)[j] ≈ 0 := calc {
                     (B * z)[j] ≈ (B * z)[j] * y[j] := by ring(one),
-                    ≈ (B * z).dot(y) := K.symm(K.below_single(j, inside, λ i row other => by ring(others(i, row, other)))),
+                    ≈ (B * z).dot(y) := K.symm(K.sum_single(j, inside, λ i row other => by ring(others(i, row, other)))),
                     ≈ z.dot(Bᵀ * y) := Matrix::dot_transpose(B, z, y),
                     ≈ 0 := by rw(gone, Vector::dot_zero),
                 };

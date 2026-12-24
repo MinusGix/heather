@@ -210,45 +210,45 @@ namespace Matrix<K: AddCommMonoid>({ m, n: ℕ }) {
 
 // Row times column. The number of columns of `A` is the number of rows of `B`, and the types say so.
 fn Matrix::mul as *<K: Semiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>) → Matrix<K, m, p> {
-    Matrix::build(λ i j row column => K.sum_below(n, λ k low => A[i, k] * B[k, j]))
+    Matrix::build(λ i j row column => ∑ k < n, A[i, k] * B[k, j])
 }
 
 // Each proof looks at one entry, `λ i j row column =>`, and there it is a theorem about sums.
 namespace Matrix<K: Semiring>({ m, n, p: ℕ }) {
-    theorem mul_at({ A: Matrix<K, m, n> }, { B: Matrix<K, n, p> }, { i, j: ℕ }, { row: i < m }, { column: j < p }): (A * B)[i, j] = K.sum_below(n, λ k low => A[i, k] * B[k, j]) { chain(Matrix::build_at, Refl()) }
+    theorem mul_at({ A: Matrix<K, m, n> }, { B: Matrix<K, n, p> }, { i, j: ℕ }, { row: i < m }, { column: j < p }): (A * B)[i, j] = ∑ k < n, A[i, k] * B[k, j] { chain(Matrix::build_at, Refl()) }
 
     theorem mul_congr({ A, A': Matrix<K, m, n> }, { B, B': Matrix<K, n, p> }, h: A ≈ A', g: B ≈ B'): A * B ≈ A' * B' {
         λ i j row column => {
             rw(Matrix::mul_at, Matrix::mul_at);
-            K.below_congr(n, λ k low => K.mul_congr(h(i, k, row, low), g(k, j, low, column)))
+            K.sum_congr(n, λ k low => K.mul_congr(h(i, k, row, low), g(k, j, low, column)))
         }
     }
 
     theorem mul_add(A: Matrix<K, m, n>, B, C: Matrix<K, n, p>): A * (B + C) ≈ A * B + A * C {
         λ i j row column => {
-            rw(Matrix::add_at, Matrix::mul_at, Matrix::mul_at, Matrix::mul_at, -K.below_add);
-            K.below_congr(n, λ k low => by rw(Matrix::add_at, K.mul_add))
+            rw(Matrix::add_at, Matrix::mul_at, Matrix::mul_at, Matrix::mul_at, -K.sum_add);
+            K.sum_congr(n, λ k low => by rw(Matrix::add_at, K.mul_add))
         }
     }
 
     theorem add_mul(A, B: Matrix<K, m, n>, C: Matrix<K, n, p>): (A + B) * C ≈ A * C + B * C {
         λ i j row column => {
-            rw(Matrix::add_at, Matrix::mul_at, Matrix::mul_at, Matrix::mul_at, -K.below_add);
-            K.below_congr(n, λ k low => by rw(Matrix::add_at, K.add_mul))
+            rw(Matrix::add_at, Matrix::mul_at, Matrix::mul_at, Matrix::mul_at, -K.sum_add);
+            K.sum_congr(n, λ k low => by rw(Matrix::add_at, K.add_mul))
         }
     }
 
     theorem zero_mul(B: Matrix<K, n, p>): (0: Matrix<K, m, n>) * B ≈ 0 {
         λ i j row column => {
             rw(Matrix::mul_at, Matrix::zero_at);
-            K.below_zero(n, λ k low => by rw(Matrix::zero_at, K.zero_mul))
+            K.sum_zero(n, λ k low => by rw(Matrix::zero_at, K.zero_mul))
         }
     }
 
     theorem mul_zero(A: Matrix<K, m, n>): A * (0: Matrix<K, n, p>) ≈ 0 {
         λ i j row column => {
             rw(Matrix::mul_at, Matrix::zero_at);
-            K.below_zero(n, λ k low => by rw(Matrix::zero_at, K.mul_zero))
+            K.sum_zero(n, λ k low => by rw(Matrix::zero_at, K.mul_zero))
         }
     }
 
@@ -256,11 +256,11 @@ namespace Matrix<K: Semiring>({ m, n, p: ℕ }) {
     theorem mul_assoc({ q: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>, C: Matrix<K, p, q>): A * B * C ≈ A * (B * C) {
         λ i j row column => calc {
             (A * B * C)[i, j]
-                ≈ K.sum_below(p, λ l y => (A * B)[i, l] * C[l, j]) := K.same_of_eq(Matrix::mul_at),
-            ≈ K.sum_below(p, λ l y => K.sum_below(n, λ k x => A[i, k] * B[k, l] * C[l, j])) := K.below_congr(p, λ l y => by rw(Matrix::mul_at, K.below_mul)),
-            ≈ K.sum_below(n, λ k x => K.sum_below(p, λ l y => A[i, k] * B[k, l] * C[l, j])) := K.below_swap,
-            ≈ K.sum_below(n, λ k x => K.sum_below(p, λ l y => A[i, k] * (B[k, l] * C[l, j]))) := K.below_congr(n, λ k x => K.below_congr(p, λ l y => K.mul_assoc)),
-            ≈ K.sum_below(n, λ k x => A[i, k] * (B * C)[k, j]) := K.below_congr(n, λ k x => by rw(Matrix::mul_at, K.mul_below)),
+                ≈ ∑ l < p, (A * B)[i, l] * C[l, j] := K.same_of_eq(Matrix::mul_at),
+            ≈ ∑ l < p, ∑ k < n, A[i, k] * B[k, l] * C[l, j] := K.sum_congr(p, λ l y => by rw(Matrix::mul_at, K.sum_mul)),
+            ≈ ∑ k < n, ∑ l < p, A[i, k] * B[k, l] * C[l, j] := K.sum_swap,
+            ≈ ∑ k < n, ∑ l < p, A[i, k] * (B[k, l] * C[l, j]) := K.sum_congr(n, λ k x => K.sum_congr(p, λ l y => K.mul_assoc)),
+            ≈ ∑ k < n, A[i, k] * (B * C)[k, j] := K.sum_congr(n, λ k x => by rw(Matrix::mul_at, K.mul_sum)),
             ≈ (A * (B * C))[i, j] := K.same_of_eq(flip(Matrix::mul_at)),
         }
     }
@@ -273,7 +273,7 @@ register rw Matrix::mul_congr;
 theorem Matrix::transpose_mul<K: CommSemiring>({ m, n, p: ℕ }, A: Matrix<K, m, n>, B: Matrix<K, n, p>): (A * B)ᵀ ≈ Bᵀ * Aᵀ {
     λ i j row column => {
         rw(Matrix::transpose_at, Matrix::mul_at, Matrix::mul_at);
-        K.below_congr(n, λ k low => by rw(Matrix::transpose_at, Matrix::transpose_at, K.mul_comm))
+        K.sum_congr(n, λ k low => by rw(Matrix::transpose_at, Matrix::transpose_at, K.mul_comm))
     }
 }
 
@@ -312,8 +312,8 @@ namespace Matrix<K: Semiring>({ m, n: ℕ }) {
     theorem scalar_mul(c: K, A: Matrix<K, m, n>, i, j: ℕ, row: i < m, column: j < n): (Matrix::scalar(c) * A)[i, j] ≈ c * A[i, j] {
         let C: Matrix<K, m, m> := Matrix::scalar(c);
         calc {
-            (C * A)[i, j] ≈ K.sum_below(m, λ k low => C[i, k] * A[k, j]) := K.same_of_eq(Matrix::mul_at),
-            ≈ C[i, i] * A[i, j] := K.below_single(i, row, λ k low other => by rw(Matrix::scalar_other(λ same => other(flip(same))), K.zero_mul)),
+            (C * A)[i, j] ≈ ∑ k < m, C[i, k] * A[k, j] := K.same_of_eq(Matrix::mul_at),
+            ≈ C[i, i] * A[i, j] := K.sum_single(i, row, λ k low other => by rw(Matrix::scalar_other(λ same => other(flip(same))), K.zero_mul)),
             ≈ c * A[i, j] := by rw(Matrix::scalar_same),
         }
     }
@@ -321,8 +321,8 @@ namespace Matrix<K: Semiring>({ m, n: ℕ }) {
     theorem mul_scalar(c: K, A: Matrix<K, m, n>, i, j: ℕ, row: i < m, column: j < n): (A * Matrix::scalar(c))[i, j] ≈ A[i, j] * c {
         let C: Matrix<K, n, n> := Matrix::scalar(c);
         calc {
-            (A * C)[i, j] ≈ K.sum_below(n, λ k low => A[i, k] * C[k, j]) := K.same_of_eq(Matrix::mul_at),
-            ≈ A[i, j] * C[j, j] := K.below_single(j, column, λ k low other => by rw(Matrix::scalar_other(other), K.mul_zero)),
+            (A * C)[i, j] ≈ ∑ k < n, A[i, k] * C[k, j] := K.same_of_eq(Matrix::mul_at),
+            ≈ A[i, j] * C[j, j] := K.sum_single(j, column, λ k low other => by rw(Matrix::scalar_other(other), K.mul_zero)),
             ≈ A[i, j] * c := by rw(Matrix::scalar_same),
         }
     }

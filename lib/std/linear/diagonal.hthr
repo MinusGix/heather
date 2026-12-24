@@ -16,7 +16,7 @@ namespace Matrix<K: Semiring>({ n: ℕ }) {
     theorem mul_diagonal({ p: ℕ }, A: Matrix<K, n, n>, B: Matrix<K, n, p>, d: A.is_diagonal()): A * B ≈ A.scale_rows(B) {
         λ i j row column => {
             rw(Matrix::mul_at, Matrix::scale_rows_at);
-            K.below_single(i, row, λ k low other => by rw(d(i, k, row, low, λ same => other(flip(same))), K.zero_mul))
+            K.sum_single(i, row, λ k low other => by rw(d(i, k, row, low, λ same => other(flip(same))), K.zero_mul))
         }
     }
 

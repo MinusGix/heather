@@ -36,7 +36,7 @@ theorem Matrix::without_row_at<K>({ m, n: ℕ }, { A: Matrix<K, Succ(m), n> }, {
 
 theorem Matrix::without_row_apply<K: Semiring>({ m, n: ℕ }, A: Matrix<K, Succ(m), n>, p: ℕ, x: Vector<K, n>, i: ℕ, row: i < m, there: skip(p, i) < Succ(m)): (A.without_row(p) * x)[i] ≈ (A * x)[skip(p, i)] {
     rw(Matrix::apply_at, Matrix::apply_at);
-    K.below_congr(n, λ k low => by rw(Matrix::without_row_at))
+    K.sum_congr(n, λ k low => by rw(Matrix::without_row_at))
 }
 
 // What holds for the rows of `A.without_row(p)` holds for all rows of `A` but `p`.

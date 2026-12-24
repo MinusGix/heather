@@ -86,14 +86,14 @@ namespace Matrix<K>({ w, m, n: ℕ }) {
 //     for k in n { total := total + value(k); }
 theorem Loop::sum_rule<K: AddCommMonoid>({ w, size: ℕ }, { n: BitVec(w) }, { value: (k: BitVec(w)) → k < n → K }, l: Loop<Pair<BitVec(w), K>, K>,
     same: l = Loop::count_by(BitVec::op_count(n := w), n, λ k total low => total + value(k, low)), terms: (k: ℕ) → k < size → K,
-    each: ∀ k: BitVec(w), ∀ low: k < n, ∀ inside: k.toNat() < size, value(k, low) ≈ terms(k.toNat(), inside), all: n.toNat() = size := by omega): Loop::run(l, (0, 0)) ≈ K.sum_below(size, terms)
+    each: ∀ k: BitVec(w), ∀ low: k < n, ∀ inside: k.toNat() < size, value(k, low) ≈ terms(k.toNat(), inside), all: n.toNat() = size := by omega): Loop::run(l, (0, 0)) ≈ K.sum(size, terms)
 {
     // It doesn't matter which proof a term gets.
     have any: (∀ k: ℕ, ∀ low: k < size, ∀ low': k < size, terms(k, low) ≈ terms(k, low')) := λ k low low' => K.same_of_eq(same_term(terms, Refl()));
-    have sum := Loop::word_rule(l, same, λ c total => ∀ part: c <= size, total ≈ K.sum_below(c, λ k low => terms(k, (by omega: k < size))), ?next, 0, λ _ => K.refl(0));
-    ?next := λ k total low before part => K.add_congr(K.trans(before(by omega), K.below_congr(k.toNat(), λ c small => any(c, _, _))), K.trans(each(k, low, by omega), any(k.toNat(), _, _)));
+    have sum := Loop::word_rule(l, same, λ c total => ∀ part: c <= size, total ≈ ∑ k < c, terms(k, (by omega: k < size)), ?next, 0, λ _ => K.refl(0));
+    ?next := λ k total low before part => K.add_congr(K.trans(before(by omega), K.sum_congr(k.toNat(), λ c small => any(c, _, _))), K.trans(each(k, low, by omega), any(k.toNat(), _, _)));
     rw(all) in sum;
-    K.trans(sum(le_refl(_)), K.below_congr(size, λ k low => any(k, _, _)))
+    K.trans(sum(le_refl(_)), K.sum_congr(size, λ k low => any(k, _, _)))
 }
 
 // # Two loops that write a matrix

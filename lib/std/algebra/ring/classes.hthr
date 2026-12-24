@@ -6,6 +6,8 @@
 // parameter instead (docs/library/algebra-hierarchy-design.md).
 export import std::core::logic;
 import std::core::relation::equivalence;
+export import std::num::below;
+import std::num::nat;
 
 class Zero<A> {
     zero as 0: A
@@ -70,11 +72,11 @@ class AddCommMonoid<A: Setoid> extends Zero<A>, Add<A> {
 register rw AddCommMonoid::add_congr;
 
 namespace AddCommMonoid<K: AddCommMonoid> {
-    // `f(0) + … + f(n - 1)`.
-    fn sum as ∑(n: Nat, f: Nat → K) → K {
+    // `f(0) + … + f(n - 1)`. A term gets the proof that its number is below `n`.
+    fn sum as ∑(n: ℕ, f: (i: ℕ) → i < n → K) → K {
         match n {
             0 => 0,
-            m + 1 => sum(m, f) + f(m)
+            m + 1 with (before) => before(λ i low => f(i, wider(low))) + f(m, newest(m))
         }
     }
 
@@ -126,10 +128,10 @@ namespace Semiring<K: Semiring> {
         }
     }
 
-    fn prod as ∏(n: Nat, f: Nat → K) → K {
+    fn prod as ∏(n: ℕ, f: (i: ℕ) → i < n → K) → K {
         match n {
             0 => 1,
-            m + 1 => prod(m, f) * f(m)
+            m + 1 with (before) => before(λ i low => f(i, wider(low))) * f(m, newest(m))
         }
     }
 

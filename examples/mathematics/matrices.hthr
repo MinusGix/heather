@@ -101,7 +101,7 @@ theorem lights: solve(buttons(3), all_on(9)).finds([1, 0, 1, 0, 1, 0, 1, 0, 1]) 
 theorem always_one_way: det(buttons(3)) ≈ 1 {
     let found := find_det(buttons(3));
     calc {
-        det(buttons(3)) ≈ found.witness := flip(found.proof),
+        det(buttons(3)) ≈ found.witness := found.proof.symm,
         ≈ 1 := Refl(),
     }
 }

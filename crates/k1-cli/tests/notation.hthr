@@ -59,9 +59,21 @@ theorem gauss<K: CommRing>(n: Nat): 2 * (∑ i <= n, K.of_nat(i)) ≈ K.of_nat(n
 
 theorem three_terms<K: CommRing>(f: Nat → K): ∑ i < 3, f(i) ≈ f(0) + f(1) + f(2) { by ring }
 
-theorem same_sum<K: CommRing>(f: Nat → K, n: Nat): ∑ i < n, f(i) ≈ K.sum(n, f) { K.refl(_) }
+theorem same_sum<K: CommRing>(f: Nat → K, n: Nat): ∑ i < n, f(i) ≈ K.sum(n, λ i _ => f(i)) { K.refl(_) }
 
-theorem constant_product<K: CommRing>(x: K, n: Nat): ∏ i < n, x ≈ x ^ n { K.refl(_) }
+// A term knows that its number is below the bound.
+fn all_added<K: Semiring>(xs: List<K>) → K { ∑ i < len(xs), xs[i] }
+
+fn all_multiplied<K: Semiring>(xs: List<K>) → K { ∏ i < len(xs), xs[i] }
+
+theorem three_numbers: (all_added([1, 2, 4]), all_multiplied([1, 2, 4])) = (7, 8) { Refl() }
+
+theorem constant_product<K: CommRing>(x: K, n: Nat): ∏ i < n, x ≈ x ^ n {
+    match n {
+        0 => K.refl,
+        m + 1 with (ih) => by ring(ih),
+    }
+}
 
 theorem natural_sum: ∑ i < 5, i = 10 { Refl() }
 

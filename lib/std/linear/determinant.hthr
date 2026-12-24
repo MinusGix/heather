@@ -47,7 +47,7 @@ theorem Matrix::minor_same<K: Setoid>({ m, n: ℕ }, { A, B: Matrix<K, Succ(m), 
 fn det<K: CommRing>({ n: ℕ }, A: Matrix<K, n, n>) → K {
     match n generalizing (A) {
         0 => 1,
-        k + 1 with (smaller) => K.sum_below(Succ(k), λ i row => (-1) ^ i * A[i, 0] * smaller(A.minor(i))),
+        k + 1 with (smaller) => ∑ i < Succ(k), (-1) ^ i * A[i, 0] * smaller(A.minor(i)),
     }
 }
 
@@ -61,7 +61,7 @@ theorem det_three: det(([[6, 1, 1], [4, -2, 5], [2, 8, 7]]: Matrix<Int, 3, 3>)) 
 theorem det_congr<K: CommRing>({ n: ℕ }, { A, B: Matrix<K, n, n> }, h: A ≈ B): det(A) ≈ det(B) {
     match n generalizing (A, B, h) {
         0 => K.refl(1),
-        k + 1 with (ih) => K.below_congr(Succ(k), λ i row => K.mul_congr(K.mul_congr(K.refl, h(i, 0, row, by omega)), ih(_, _, Matrix::minor_congr(h)))),
+        k + 1 with (ih) => K.sum_congr(Succ(k), λ i row => K.mul_congr(K.mul_congr(K.refl, h(i, 0, row, by omega)), ih(_, _, Matrix::minor_congr(h)))),
     }
 }
 
@@ -108,9 +108,9 @@ theorem det_linear<K: CommRing>({ n: ℕ }, { A, B, C: Matrix<K, n, n> }, { p: �
                 }
             };
             calc {
-                det(C) ≈ K.sum_below(Succ(k), λ i row => term(A, i, row) * c + term(B, i, row)) := K.below_congr(Succ(k), each),
-                ≈ K.sum_below(Succ(k), λ i row => term(A, i, row) * c) + det(B) := K.below_add(Succ(k), _, _),
-                ≈ det(A) * c + det(B) := K.add_congr(K.symm(K.below_mul(Succ(k), _, c)), K.refl),
+                det(C) ≈ K.sum(Succ(k), λ i row => term(A, i, row) * c + term(B, i, row)) := K.sum_congr(Succ(k), each),
+                ≈ K.sum(Succ(k), λ i row => term(A, i, row) * c) + det(B) := K.sum_add(Succ(k), _, _),
+                ≈ det(A) * c + det(B) := K.add_congr(K.symm(K.sum_mul(Succ(k), _, c)), K.refl),
             }
         },
     }
@@ -146,7 +146,7 @@ theorem det_equal<K: CommRing>({ n: ℕ }, A: Matrix<K, n, n>, p: ℕ, inside: S
                 }
             };
             calc {
-                det(A) ≈ (-1) ^ p * A[p, 0] * det(A.minor(p)) + (-1) ^ Succ(p) * A[Succ(p), 0] * det(A.minor(Succ(p))) := K.below_pair(p, inside, others),
+                det(A) ≈ (-1) ^ p * A[p, 0] * det(A.minor(p)) + (-1) ^ Succ(p) * A[Succ(p), 0] * det(A.minor(Succ(p))) := K.sum_pair(p, inside, others),
                 ≈ 0 := by ring(same(0, by omega), det_congr(minors)),
             }
         },
@@ -510,7 +510,7 @@ namespace Matrix<K: Semiring>({ m, n: ℕ }) {
 
 // Row `r` is `A[r, 0]` times `1, 0, 0, …`, plus the row that begins with 0.
 theorem Alternating::by_first_column<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, Succ(m), Succ(n)> → K }, h: Alternating<K, Succ(m), Succ(n)>(D), A: Matrix<K, Succ(m), Succ(n)>, q: ℕ, enough: q <= Succ(m)):
-    D(A) ≈ K.sum_below(q, λ r low => (-1) ^ r * A[r, 0] * D(A.minor(r).corner())) + D(A.cleared(q))
+    D(A) ≈ (∑ r < q, (-1) ^ r * A[r, 0] * D(A.minor(r).corner())) + D(A.cleared(q))
 {
     match q {
         0 => {
@@ -619,7 +619,7 @@ fn Alternating::corner<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, Succ(m), Succ(
 
 // All of the first column at once. The term for row `r` has `D` of a smaller matrix.
 theorem Alternating::expand<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, Succ(m), Succ(n)> → K }, h: Alternating<K, Succ(m), Succ(n)>(D), A: Matrix<K, Succ(m), Succ(n)>):
-    D(A) ≈ K.sum_below(Succ(m), λ r low => (-1) ^ r * A[r, 0] * D(A.minor(r).corner())) + D(A.others().padded())
+    D(A) ≈ (∑ r < Succ(m), (-1) ^ r * A[r, 0] * D(A.minor(r).corner())) + D(A.others().padded())
 {
     have all: A.cleared(Succ(m)) ≈ A.others().padded() := λ i j row column => K.same_of_eq(A.cleared_below(row));
     by ring(h.by_first_column(A, Succ(m), by omega), h.congr(all))
@@ -639,8 +639,8 @@ theorem Alternating::more_rows<K: CommRing>({ m, n: ℕ }, { D: Matrix<K, m, n> 
                 have rest: D(A.others().padded()) ≈ 0 := ih(Succ(l), λ B => D(B.padded()), h.padded(), by omega, A.others());
                 have minors: (∀ r: ℕ, D(A.minor(r).corner()) ≈ 0) := λ r => ih(l, λ B => D(B.corner()), h.corner(), by omega, A.minor(r));
                 calc {
-                    D(A) ≈ K.sum_below(Succ(l), λ r low => (-1) ^ r * A[r, 0] * D(A.minor(r).corner())) + D(A.others().padded()) := h.expand(A),
-                    ≈ 0 + 0 := K.add_congr(K.below_zero(Succ(l), λ r low => by ring(minors(r))), rest),
+                    D(A) ≈ (∑ r < Succ(l), (-1) ^ r * A[r, 0] * D(A.minor(r).corner())) + D(A.others().padded()) := h.expand(A),
+                    ≈ 0 + 0 := K.add_congr(K.sum_zero(Succ(l), λ r low => by ring(minors(r))), rest),
                     ≈ 0 := by ring,
                 }
             },
@@ -683,9 +683,9 @@ theorem Alternating::is_det<K: CommRing>({ n: ℕ }, { D: Matrix<K, n, n> → K 
             have rest: D(A.others().padded()) ≈ 0 := h.padded().more_rows(by omega, A.others());
             have minors: (∀ r: ℕ, D(A.minor(r).corner()) ≈ det(A.minor(r)) * one) := λ r => K.trans(ih(λ B => D(B.corner()), h.corner(), A.minor(r)), K.mul_congr(K.refl, h.congr(Matrix::identity_corner)));
             calc {
-                D(A) ≈ K.sum_below(Succ(k), λ r low => (-1) ^ r * A[r, 0] * D(A.minor(r).corner())) + D(A.others().padded()) := h.expand(A),
-                ≈ K.sum_below(Succ(k), λ r low => (-1) ^ r * A[r, 0] * det(A.minor(r)) * one) + 0 := K.add_congr(K.below_congr(Succ(k), λ r low => by ring(minors(r))), rest),
-                ≈ det(A) * one := K.trans(K.add_zero, K.symm(K.below_mul(Succ(k), _, one))),
+                D(A) ≈ (∑ r < Succ(k), (-1) ^ r * A[r, 0] * D(A.minor(r).corner())) + D(A.others().padded()) := h.expand(A),
+                ≈ (∑ r < Succ(k), (-1) ^ r * A[r, 0] * det(A.minor(r)) * one) + 0 := K.add_congr(K.sum_congr(Succ(k), λ r low => by ring(minors(r))), rest),
+                ≈ det(A) * one := K.trans(K.add_zero, K.symm(K.sum_mul(Succ(k), _, one))),
             }
         },
     }
@@ -698,16 +698,16 @@ fn Alternating::after<K: CommRing>({ m, n, l: ℕ }, { D: Matrix<K, m, l> → K 
         linear: λ X Y Z p c inside sum => h.linear(inside, λ i j row column => {
             rw(Matrix::mul_at, Matrix::mul_at, Matrix::mul_at);
             ⟨λ here => {
-                rw(K.below_mul, -K.below_add);
-                K.below_congr(n, λ k low => by ring((sum(i, k, row, low)).left(here)))
+                rw(K.sum_mul, -K.sum_add);
+                K.sum_congr(n, λ k low => by ring((sum(i, k, row, low)).left(here)))
             }, λ other => ⟨
-                K.below_congr(n, λ k low => by rw(((sum(i, k, row, low)).right(other)).left)),
-                K.below_congr(n, λ k low => by rw(((sum(i, k, row, low)).right(other)).right)),
+                K.sum_congr(n, λ k low => by rw(((sum(i, k, row, low)).right(other)).left)),
+                K.sum_congr(n, λ k low => by rw(((sum(i, k, row, low)).right(other)).right)),
                 ⟩⟩
         }),
         equal: λ A p inside same => h.equal(A * B, p, inside, λ j column => {
             rw(Matrix::mul_at, Matrix::mul_at);
-            K.below_congr(n, λ k low => by rw(same(k, low)))
+            K.sum_congr(n, λ k low => by rw(same(k, low)))
         }),
     }
 }
@@ -736,7 +736,7 @@ theorem det_one<K: CommRing, n: ℕ>: det(Matrix::identity<K, n>) ≈ 1 {
                 K.same_of_eq(same)
             };
             calc {
-                det(one) ≈ (-1) ^ 0 * one[0, 0] * det(one.minor(0)) := K.below_single(0, by omega, λ i row other => {
+                det(one) ≈ (-1) ^ 0 * one[0, 0] * det(one.minor(0)) := K.sum_single(0, by omega, λ i row other => {
                     have zero: one[i, 0] = 0 := Matrix::scalar_other(other);
                     rw(zero);
                     by ring
@@ -783,9 +783,9 @@ theorem det_column_linear<K: CommRing>({ n: ℕ }, { A, B, C: Matrix<K, n, n> },
                 },
             };
             calc {
-                det(C) ≈ K.sum_below(Succ(k), λ i row => term(A, i, row) * c + term(B, i, row)) := K.below_congr(Succ(k), each),
-                ≈ K.sum_below(Succ(k), λ i row => term(A, i, row) * c) + det(B) := K.below_add(Succ(k), _, _),
-                ≈ det(A) * c + det(B) := K.add_congr(K.symm(K.below_mul(Succ(k), _, c)), K.refl),
+                det(C) ≈ K.sum(Succ(k), λ i row => term(A, i, row) * c + term(B, i, row)) := K.sum_congr(Succ(k), each),
+                ≈ K.sum(Succ(k), λ i row => term(A, i, row) * c) + det(B) := K.sum_add(Succ(k), _, _),
+                ≈ det(A) * c + det(B) := K.add_congr(K.symm(K.sum_mul(Succ(k), _, c)), K.refl),
             }
         },
     }
@@ -806,8 +806,8 @@ theorem det_equal_columns<K: CommRing>({ n: ℕ }, A: Matrix<K, n, n>, p, q: ℕ
             }
         } else { K.same_of_eq(A.same_column(chain(is, Condition::skipped(at_q)))) };
         calc {
-            (A * E)[i, j] ≈ K.sum_below(n, λ l low => A[i, l] * E[l, j]) := K.same_of_eq(Matrix::mul_at),
-            ≈ A[i, from(j)] * E[from(j), j] := K.below_single(from(j), small, λ l low other => by rw(E_at, Condition::skipped(other), K.mul_zero)),
+            (A * E)[i, j] ≈ ∑ l < n, A[i, l] * E[l, j] := K.same_of_eq(Matrix::mul_at),
+            ≈ A[i, from(j)] * E[from(j), j] := K.sum_single(from(j), small, λ l low other => by rw(E_at, Condition::skipped(other), K.mul_zero)),
             ≈ A[i, from(j)] := by rw(E_at, Condition::taken(Refl(from(j))), K.mul_one),
             ≈ A[i, j] := moved(from(j), small, Refl()),
         }
@@ -862,7 +862,7 @@ theorem det_dependent<K: CommRing>({ n: ℕ }, A: Matrix<K, n, n>, y: Vector<K, 
         have here := gone(j, low);
         rw(Matrix::apply_at, Vector::zero_at) in here;
         rw(Matrix::mul_at, -here);
-        K.below_congr(n, λ i row => by rw(Matrix::transpose_at, Matrix::transpose_at, column, K.mul_comm))
+        K.sum_congr(n, λ i row => by rw(Matrix::transpose_at, Matrix::transpose_at, column, K.mul_comm))
     });
     by ring(det_transpose(E), is_one, det_mul(Eᵀ, A), zeros)
 }
@@ -892,7 +892,7 @@ theorem det_eliminate<K: CommRing>({ k: ℕ }, A: Matrix<K, Succ(k), Succ(k)>, p
     let B := A.take_row(p, inside, c.except(p));
     calc {
         det(A) ≈ det(B) := K.symm(det_alternating.take_row(A, p, inside, c)),
-        ≈ (-1) ^ p * B[p, 0] * det(B.minor(p)) := K.below_single(p, inside, λ i row other => {
+        ≈ (-1) ^ p * B[p, 0] * det(B.minor(p)) := K.sum_single(p, inside, λ i row other => {
             have gone: B[i, 0] ≈ 0 := {
                 rw(Matrix::take_row_at, c.except_elsewhere(other), Vector::times_at, Matrix::first, Matrix::column_at);
                 rw(Matrix::first, Matrix::column_at) in inverse;
@@ -919,7 +919,7 @@ fn find_det<K: CommRing + DecidableField>({ n: ℕ }, A: Matrix<K, n, n>) → �
                 have ⟨x, is_x⟩ := K.short((-1) ^ p * A.first()[p] * rest);
                 ⟨x, by ring(is_x, is_rest, det_congr(Matrix::short_same(A := B)), det_eliminate(A, p, inside, d, inverse))⟩
             },
-            Inr(zero) => ⟨0, K.symm(K.below_zero(Succ(k), λ i row => {
+            Inr(zero) => ⟨0, K.symm(K.sum_zero(Succ(k), λ i row => {
                 have first := zero(i, row);
                 rw(Matrix::first, Matrix::column_at, Vector::zero_at) in first;
                 rw(first);

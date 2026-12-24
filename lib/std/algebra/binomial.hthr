@@ -90,9 +90,9 @@ theorem Nat::binomial_choose(a, b, n: Nat): Semiring::binomial<Nat>(a, Succ(n), 
         0 => {
             let f := λ(i: Nat) => mul(nat_choose(0, i), nat_choose(b, sub(n, i)));
             let c := nat_choose(b, n);
-            have none: AddCommMonoid::sum<Nat>(n, λ i => f(Succ(i))) = 0 := AddCommMonoid::sum_zero<Nat>(n, λ i _ => Refl());
+            have none: ∑ i < n, f(Succ(i)) = 0 := AddCommMonoid::sum_zero<Nat>(n, λ i _ => Refl());
             calc {
-                AddCommMonoid::sum<Nat>(Succ(n), f) = mul(1, c) + AddCommMonoid::sum<Nat>(n, λ i => f(Succ(i))) := AddCommMonoid::sum_first<Nat>(n, f),
+                ∑ i < Succ(n), f(i) = mul(1, c) + ∑ i < n, f(Succ(i)) := AddCommMonoid::sum_first<Nat>(n, _),
                 = mul(1, c) + 0 := by rw(none),
                 = c := by omega,
             }

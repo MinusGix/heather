@@ -1,9 +1,9 @@
-// Finite sums. `∑ i < n, f(i)` is `f(0) + … + f(n - 1)`.
-//
-// What holds for any commutative operation is in big_operator.hthr, and
-// `monoid` says that `+` is one.
+// Finite sums. `∑ i < n, f(i)` is `f(0) + … + f(n - 1)`, and each term gets the proof that `i < n`. A term that doesn't need it ignores it.
 export import self::classes;
+export import std::num::below;
 import std::algebra::big_operator;
+import std::core;
+import std::num;
 
 fn AddCommMonoid::monoid<K: AddCommMonoid> → CommMonoidRel<K>(K.same, K.add) {
     CommMonoidRel {
@@ -22,64 +22,152 @@ fn AddCommMonoid::monoid<K: AddCommMonoid> → CommMonoidRel<K>(K.same, K.add) {
 }
 
 namespace AddCommMonoid<K: AddCommMonoid> {
-    theorem sum_congr(n: Nat, { f, g: Nat → K }, h: ∀ i < n, f(i) ≈ g(i)): ∑ i < n, f(i) ≈ ∑ i < n, g(i) {
-        range_cong(K.same, K.add, K.monoid.monoid, n, f, g, h)
+    theorem sum_congr(n: ℕ, { f, g: (k: ℕ) → k < n → K }, h: ∀ k < n, f(k, _) ≈ g(k, _)): ∑ k < n, f(k, _) ≈ ∑ k < n, g(k, _) {
+        match n {
+            0 => K.refl,
+            m + 1 with (ih) => K.add_congr(ih(_, _, λ k low => h(k, _)), h(m, _)),
+        }
     }
 
-    theorem sum_zero(n: Nat, { f: Nat → K }, h: ∀ i < n, f(i) ≈ 0): ∑ i < n, f(i) ≈ 0 {
-        range_unit(K.same, K.add, K.monoid.monoid, n, f, h)
+    theorem sum_zero(n: ℕ, { f: (k: ℕ) → k < n → K }, h: ∀ k < n, f(k, _) ≈ 0): ∑ k < n, f(k, _) ≈ 0 {
+        match n {
+            0 => K.refl,
+            m + 1 with (ih) => K.trans(K.add_congr(ih(_, λ k low => h(k, _)), h(m, _)), K.zero_add),
+        }
     }
 
-    theorem sum_add(n: Nat, f, g: Nat → K): ∑ i < n, f(i) + g(i) ≈ (∑ i < n, f(i)) + ∑ i < n, g(i) {
-        range_op(K.same, K.add, K.monoid, n, f, g)
+    theorem sum_add(n: ℕ, f, g: (k: ℕ) → k < n → K): ∑ k < n, f(k, _) + g(k, _) ≈ (∑ k < n, f(k, _)) + ∑ k < n, g(k, _) {
+        match n {
+            0 => K.symm(K.zero_add),
+            m + 1 with (ih) => K.trans(K.add_congr(ih(_, _), K.refl), K.add_add_comm),
+        }
+    }
+
+    theorem sum_swap(m, n: ℕ, f: (i: ℕ) → i < m → (j: ℕ) → j < n → K):
+        ∑ i < m, ∑ j < n, f(i, _, j, _) ≈ ∑ j < n, ∑ i < m, f(i, _, j, _)
+    {
+        match m {
+            0 => K.symm(K.sum_zero(n, λ _ _ => K.refl)),
+            k + 1 with (ih) => K.trans(K.add_congr(ih(_), K.refl), K.symm(K.sum_add(n, _, _))),
+        }
+    }
+
+    // The first term, and the others.
+    theorem sum_first(n: ℕ, f: (k: ℕ) → k < Succ(n) → K): ∑ k < Succ(n), f(k, _) ≈ f(0, first_low(n)) + ∑ k < n, f(Succ(k), next_low(_)) {
+        match n generalizing (f) {
+            0 => K.trans(K.add_comm(0, _), K.add_congr(K.same_of_eq(same_term(f, Refl())), K.refl)),
+            m + 1 with (ih) => calc {
+                K.sum(Succ(Succ(m)), f)
+                    ≈ f(0, wider(first_low(m))) + K.sum(m, λ k low => f(Succ(k), wider(next_low(low)))) + f(Succ(m), newest(Succ(m))) := K.add_congr(ih(λ k low => f(k, wider(low))), K.refl),
+                ≈ f(0, first_low(Succ(m))) + (K.sum(m, λ k low => f(Succ(k), next_low(wider(low)))) + f(Succ(m), next_low(newest(m)))) := K.trans(K.add_assoc, K.add_congr(K.same_of_eq(same_term(f, Refl())),
+                    K.add_congr(K.sum_congr(m, λ k low => K.same_of_eq(same_term(f, Refl()))), K.same_of_eq(same_term(f, Refl()))))),
+            }
+        }
+    }
+
+    // The first `m` terms, and the others.
+    theorem sum_append(m, n: ℕ, f: (i: ℕ) → i < m + n → K): ∑ i < m + n, f(i, _) ≈ (∑ i < m, f(i, in_front(_))) + ∑ i < n, f(m + i, behind(m, _)) {
+        match m generalizing (f) {
+            0 => K.trans(K.sum_congr(n, λ i low => K.same_of_eq(same_term(f, by omega))), K.symm(K.zero_add)),
+            k + 1 with (rest) => {
+                // It doesn't matter which proof a term gets.
+                have any: ∀ i: ℕ, ∀ low, low': i < Succ(k) + n, f(i, low) ≈ f(i, low') := λ i low low' => K.same_of_eq(same_term(f, Refl()));
+                have others := rest(λ i low => f(Succ(i), next_low(low)));
+                have first := K.trans(K.add_congr(any(0, _, in_front(first_low(k))), K.sum_congr(k, λ i low => any(Succ(i), _, in_front(next_low(low))))), K.symm(K.sum_first(k, λ i low => f(i, in_front(low)))));
+                have last := K.sum_congr(n, λ i low => any(Succ(k + i), _, behind(Succ(k), low)));
+                // `f(0) + (f(1) + … + the last n)`
+                K.trans(K.trans(K.sum_first(k + n, f), K.add_congr(K.refl, others)), K.trans(K.symm(K.add_assoc), K.add_congr(first, last)))
+            },
+        }
     }
 
     // Only the term at `p` isn't 0.
-    theorem sum_single(p: Nat, { n: Nat }, { f: Nat → K }, inside: p < n, others: ∀ i < n, ¬(i = p) → f(i) ≈ 0): ∑ i < n, f(i) ≈ f(p) {
-        range_single(K.same, K.add, K.monoid.monoid, n, f, p, inside, others)
+    theorem sum_single({ n: ℕ }, { f: (k: ℕ) → k < n → K }, p: ℕ, inside: p < n, others: ∀ k < n, ¬(k = p) → f(k, _) ≈ 0): ∑ k < n, f(k, _) ≈ f(p, inside) {
+        match n {
+            0 => false_elim(by omega),
+            m + 1 with (ih) => if last: p = m {
+                K.trans(K.add_congr(K.sum_zero(m, λ k low => others(k, _, by omega)), K.same_of_eq(same_term(f, flip(last)))), K.zero_add)
+            } else {
+                have low: p < m := by omega;
+                calc {
+                    K.sum(Succ(m), f) ≈ f(p, wider(low)) + 0 := K.add_congr(ih(_, low, λ k low other => others(k, _, other)), others(m, _, by omega)),
+                    ≈ f(p, wider(low)) := K.add_zero,
+                    ≈ f(p, inside) := K.same_of_eq(same_term(f, Refl())),
+                }
+            },
+        }
     }
 
-    // The first term apart from the others.
-    theorem sum_first(n: Nat, f: Nat → K): ∑ i < Succ(n), f(i) ≈ f(0) + ∑ i < n, f(Succ(i)) {
-        range_succ_l(K.same, K.add, K.monoid.monoid, n, f)
+    // Only the terms at `p` and `p + 1` aren't 0.
+    theorem sum_pair({ n: ℕ }, { f: (k: ℕ) → k < n → K }, p: ℕ, inside: Succ(p) < n, others: ∀ k < n, ¬(k = p) → ¬(k = Succ(p)) → f(k, _) ≈ 0): ∑ k < n, f(k, _) ≈ f(p, earlier(inside)) + f(Succ(p), inside) {
+        match n {
+            0 => false_elim(by omega),
+            m + 1 with (ih) => if last: Succ(p) = m {
+                have low: p < m := by omega;
+                have one := K.sum_single(p, low, λ k low other => others(k, wider(low), other, by omega));
+                K.add_congr(K.trans(one, K.same_of_eq(same_term(f, Refl()))), K.same_of_eq(same_term(f, flip(last))))
+            } else {
+                have low: Succ(p) < m := by omega;
+                calc {
+                    K.sum(Succ(m), f) ≈ f(p, wider(earlier(low))) + f(Succ(p), wider(low)) + 0 := K.add_congr(ih(_, low, λ k low => others(k, wider(low))), others(m, _, by omega, by omega)),
+                    ≈ f(p, wider(earlier(low))) + f(Succ(p), wider(low)) := K.add_zero,
+                    ≈ f(p, earlier(inside)) + f(Succ(p), inside) := K.add_congr(K.same_of_eq(same_term(f, Refl())), K.same_of_eq(same_term(f, Refl()))),
+                }
+            },
+        }
     }
+}
 
-    theorem sum_append(m, n: Nat, f: Nat → K): ∑ i < m + n, f(i) ≈ (∑ i < m, f(i)) + ∑ i < n, f(m + i) {
-        range_add(K.same, K.add, K.monoid.monoid, m, n, f)
-    }
-
-    theorem sum_swap(m, n: Nat, f: Nat → Nat → K): ∑ i < m, K.sum(n, f(i)) ≈ ∑ j < n, ∑ i < m, f(i, j) {
-        range_swap(K.same, K.add, K.monoid, m, n, f)
+// The fold of big_operator.hthr with `+` is this sum.
+theorem AddCommMonoid::fold_is_sum<K: AddCommMonoid>(n: ℕ, f: ℕ → K): rangeFold(K.add, 0, n, f) = ∑ i < n, f(i) {
+    match n {
+        0 => Refl(),
+        m + 1 with (before) => cong_fn(λ sum => sum + f(m), before),
     }
 }
 
 namespace Semiring<K: Semiring> {
-    theorem mul_sum(c: K, n: Nat, f: Nat → K): c * ∑ i < n, f(i) ≈ ∑ i < n, c * f(i) {
+    theorem mul_sum(c: K, n: ℕ, f: (k: ℕ) → k < n → K): c * ∑ k < n, f(k, _) ≈ ∑ k < n, c * f(k, _) {
         match n {
-            0 => K.mul_zero(c),
-            m + 1 with (ih) => K.trans(K.mul_add(c, ∑ i < m, f(i), f(m)), K.add_congr(ih, K.refl(c * f(m)))),
+            0 => K.mul_zero,
+            m + 1 with (ih) => K.trans(K.mul_add, K.add_congr(ih(_), K.refl)),
         }
     }
 
-    theorem sum_mul(n: Nat, f: Nat → K, c: K): (∑ i < n, f(i)) * c ≈ ∑ i < n, f(i) * c {
+    theorem sum_mul(n: ℕ, f: (k: ℕ) → k < n → K, c: K): (∑ k < n, f(k, _)) * c ≈ ∑ k < n, f(k, _) * c {
         match n {
-            0 => K.zero_mul(c),
-            m + 1 with (ih) => K.trans(K.add_mul(∑ i < m, f(i), f(m), c), K.add_congr(ih, K.refl(f(m) * c))),
+            0 => K.zero_mul,
+            m + 1 with (ih) => K.trans(K.add_mul, K.add_congr(ih(_), K.refl)),
         }
     }
 
-    theorem sum_mul_sum(m, n: Nat, f, g: Nat → K): (∑ i < m, f(i)) * ∑ i < n, g(i) ≈ ∑ i < m, ∑ j < n, f(i) * g(j) {
-        K.trans(K.sum_mul(m, f, ∑ i < n, g(i)), K.sum_congr(m, λ i _ => K.mul_sum(f(i), n, g)))
+    theorem sum_mul_sum(m, n: ℕ, f, g: ℕ → K): (∑ i < m, f(i)) * ∑ j < n, g(j) ≈ ∑ i < m, ∑ j < n, f(i) * g(j) {
+        K.trans(K.sum_mul(m, _, _), K.sum_congr(m, λ i _ => K.mul_sum(f(i), n, _)))
     }
 
     // The products `f(i) * g(j)` with `i + j < n`, by `i + j` and by `i`.
-    theorem sum_cauchy(n: Nat, f, g: Nat → K):
-        ∑ k < n, ∑ i < Succ(k), f(i) * g(sub(k, i)) ≈ ∑ i < n, f(i) * ∑ k < sub(n, i), g(k)
-    {
-        K.trans(
-            range_antidiag(K.same, K.add, K.monoid, n, λ i j => f(i) * g(j)),
-            K.sum_congr(n, λ i _ => K.symm(K.mul_sum(f(i), sub(n, i), g))),
-        )
+    theorem sum_cauchy(n: ℕ, f, g: ℕ → K): ∑ k < n, ∑ i < Succ(k), f(i) * g(k - i) ≈ ∑ i < n, f(i) * ∑ k < n - i, g(k) {
+        match n {
+            0 => K.refl,
+            m + 1 with (before) => {
+                have longer: ∀ i < Succ(m), f(i) * (∑ k < m - i, g(k)) + f(i) * g(m - i) ≈ f(i) * ∑ k < Succ(m) - i, g(k) := λ i low => {
+                    have one_more: Succ(m) - i = Succ(m - i) := range_row_length(m, i, low);
+                    rw(one_more);
+                    K.symm(K.mul_add)
+                };
+                have none: f(m) * ∑ k < m - m, g(k) ≈ 0 := {
+                    rw(sub_self(m));
+                    K.mul_zero
+                };
+                calc {
+                    ∑ k < Succ(m), ∑ i < Succ(k), f(i) * g(k - i)
+                        ≈ (∑ i < m, f(i) * ∑ k < m - i, g(k)) + ∑ i < Succ(m), f(i) * g(m - i) := K.add_congr(before, K.refl),
+                    ≈ (∑ i < Succ(m), f(i) * ∑ k < m - i, g(k)) + ∑ i < Succ(m), f(i) * g(m - i) := K.add_congr(K.symm(K.trans(K.add_congr(K.refl, none), K.add_zero)), K.refl),
+                    ≈ ∑ i < Succ(m), f(i) * (∑ k < m - i, g(k)) + f(i) * g(m - i) := K.symm(K.sum_add(_, _, _)),
+                    ≈ ∑ i < Succ(m), f(i) * ∑ k < Succ(m) - i, g(k) := K.sum_congr(_, longer),
+                }
+            },
+        }
     }
 }
 

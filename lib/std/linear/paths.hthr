@@ -51,8 +51,7 @@ theorem len_ways(n: ℕ, road: ℕ → ℕ → Bool, k, i: ℕ, from: i < n): �
             };
             calc {
                 len(gather(n, last)) = ∑ l < n, len(last(l)) := len_gather(n, last),
-                = AddCommMonoid::sum_below(n, λ l inside => len(last(l))) := AddCommMonoid::sum_is_below(n, _),
-                = AddCommMonoid::sum_below(n, λ l inside => (R ^ k)[i, l] * R[l, j]) := AddCommMonoid::below_congr<ℕ>(n, each),
+                = ∑ l < n, (R ^ k)[i, l] * R[l, j] := AddCommMonoid::sum_congr<ℕ>(n, each),
                 = (R ^ Succ(k))[i, j] := flip(Matrix::mul_at),
             }
         },
