@@ -1122,8 +1122,11 @@ struct Elab<'a, 'b> {
     open_holes: bool,
     /// Nothing else will say what is still unknown, so a tuple is a `Pair`.
     guessing: bool,
-    /// The type expected of the call that is elaborated next.
-    aim: Option<E>,
+    /// The type expected of the call that is elaborated next, if that comes
+    /// before its arguments, and whether that holds for any kind of call.
+    aim: Option<(E, bool)>,
+    /// The call that is read again from its goal. See [Self::led_by_goal].
+    led: Option<Index>,
     children: &'b mut Vec<Child>,
     // The matches around this place, one entry for each constructor.
     splits: Vec<nominal::Split>,
@@ -1213,6 +1216,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             open_holes: false,
             guessing: false,
             aim: None,
+            led: None,
             lets: vec![],
             first: None,
             pending: vec![],
@@ -1307,6 +1311,41 @@ impl<'a> Elab<'a, '_> {
         self.check_now(i, t, d, body)
     }
     fn check_now(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
+        if !matches!(self.ast[i].kind, X::Call(..)) || self.module.forward.get() || self.a.open_head(t) { return self.check_once(i, t, d, body) }
+        let leaves = self.leaves;
+        match self.tried(|el| el.check_once(i, t, d, body))? {
+            Err(e) if self.can_lead(i, t, &e)? => self.led_by_goal((i, t), leaves, d, body)?.map_err(|_| e),
+            found => found,
+        }
+    }
+
+    /// Whether to read a call again that failed. Its arguments said what is left
+    /// out in it, and then the whole or one of them didn't fit.
+    #[cold]
+    fn can_lead(&mut self, i: Index, t: E, e: &Error) -> Result<bool> {
+        if e.message != "type mismatch" { return Ok(false) }
+        let X::Call(_, args) = &self.ast[i].kind else { return Ok(false) };
+        let own = args.iter().map(|a| a.kind.value).chain([i]).any(|x| [x, strip_groups(self.ast, x)].iter().any(|&x| self.ast[x].span == e.span));
+        // A goal with holes can be compared in part. Whether that was right shows
+        // only later, and somebody comes back here then.
+        Ok(own && !(self.again && self.a.unsolved(t)? != 0))
+    }
+
+    /// `f(_, _, h)`, where the goal says what is left out, and then `h` is checked
+    /// against that. With `h: x = y`, a proof of `y <= x` by `le_of_eq(_, _, h)`
+    /// takes `h` turned round, which only the goal can tell.
+    #[cold]
+    fn led_by_goal(&mut self, (i, t): (Index, E), leaves: bool, d: usize, body: bool) -> Result<std::result::Result<E, Box<Error>>> {
+        let outer = self.led.replace(i);
+        let found = self.tried(|el| {
+            el.leaves = leaves;
+            el.check_once(i, t, d, body)
+        });
+        self.led = outer;
+        found
+    }
+
+    fn check_once(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         let (base, leave) = ((self.late.len(), self.guesses.len()), std::mem::take(&mut self.leaves));
         let x = self.check_inner(i, t, d, body).map_err(|e| e.at(self.ast[i].span));
         if let Ok(x) = x { self.wrote(x, i) }
@@ -1951,7 +1990,8 @@ impl<'a> Elab<'a, '_> {
 
     /// Infer what this is, and compare it with what is expected.
     fn check_inferred(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
-        if self.module.forward.get() && matches!(self.ast[i].kind, X::Call(..)) { self.aim = Some(t); }
+        let led = self.led == Some(i);
+        if (led || self.module.forward.get()) && matches!(self.ast[i].kind, X::Call(..)) { self.aim = Some((t, led)); }
         let found = self.infer_open(i, d + 1)?;
         let found = self.with_rest(i, t, found, d)?;
         self.fits_goal(i, found, t, d, body)
