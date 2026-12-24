@@ -121,7 +121,7 @@ namespace Yes {
     }
 
     theorem first({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, start: v.rip = base, there: Linux::Text(own, v.mem, base + bv(26, 64), text)): Eventually(Rights::using(own, features), Asking(own, base), v) {
-        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [22], Asking(own, base), 0, v, chain(start, flip(Linear::plus_zero(base))), λ us => Asking(rip = Refl(), rax = Refl(), ready = Ready(rdi = Refl(), rsi = chain(map_eq(λ(a: Linear) => a + bv(14, 64), _, _, Linear::plus_plus(base, 5, 7)), Linear::plus_plus(base, 12, 14)), rdx = Refl(), text = there)))
+        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [22], Asking(own, base), 0, v, start.trans(Linear::plus_zero(base).symm), λ us => Asking(rip = Refl(), rax = Refl(), ready = Ready(rdi = Refl(), rsi = map_eq(λ(a: Linear) => a + bv(14, 64), _, _, Linear::plus_plus(base, 5, 7)).trans(Linear::plus_plus(base, 12, 14)), rdx = Refl(), text = there)))
     }
 
     theorem again({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, h: Back(own, base, v)): Eventually(Rights::using(own, features), Asking(own, base), v) {
@@ -138,11 +138,11 @@ namespace Yes {
         };
         have about: (o: World) → (o.numbers = Numbers::start(About::apart)) → (o.numbers.about(write) = About::output) := λ o same => map_eq(λ(n: Numbers) => n.about(write), _, _, same);
         match left generalizing (o, numbers, is, always, w, a) {
-            Nil => Proceeds::writes(writing(w, a), about(o, numbers), λ _ => always_more(o, always), λ _ _ some _ => false_elim(nil_cons(chain(flip(is), some)))),
+            Nil => Proceeds::writes(writing(w, a), about(o, numbers), λ _ => always_more(o, always), λ _ _ some _ => false_elim(nil_cons(Eq::trans(is, some)))),
             Cons(answer, left) with (later) => Proceeds::writes(writing(w, a), about(o, numbers), λ _ => always_more(o, always), λ x _ _ u => {
                 let after := World::ask(o, About::output, write);
                 let w' := Linux::behind(w, Linux::Service::write, x, u);
-                have rip: w'.rip = base + bv(24, 64) := chain(map_eq(λ(a: Linear) => a + bv(2, 64), _, _, a.rip), Linear::plus_plus(base, 22, 2));
+                have rip: w'.rip = base + bv(24, 64) := map_eq(λ(a: Linear) => a + bv(2, 64), _, _, a.rip).trans(Linear::plus_plus(base, 22, 2));
                 Proceeds::runs(after, w', Asking(own, base), again(p, w', Back(rip = rip, ready = a.ready)), later(after, numbers, World::takes_one(o.thing(About::output), write, answer, left, is), always_more(o, always)))
             })
         }

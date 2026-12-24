@@ -643,11 +643,11 @@ namespace NatExpr {
             mul: imul,
             same: λ x y => x = y,
             refl: λ x => Refl(),
-            symm: λ x y h => sym(x, y, h),
+            symm: λ x y h => h.symm,
             trans: λ x y z h g => trans(x, y, z, h, g),
             of_nat: OfNat,
             of_nat_zero: Refl(),
-            of_nat_succ: λ n => sym(_, _, iadd_comm(OfNat(n), OfNat(1))),
+            of_nat_succ: λ n => iadd_comm(OfNat(n), OfNat(1)),
             add_congr: λ x x2 y y2 h g => by rw(h, g),
             add_assoc: iadd_assoc,
             add_comm: iadd_comm,
@@ -712,7 +712,7 @@ namespace NatExpr {
 
     // `by ring` on ℕ. The two lists stand for the same atoms.
     theorem same_of_int(xs: List<Nat>, a, b: NatExpr, h: int_value(a, xs) = int_value(b, xs)): value(a, xs) = value(b, xs) {
-        ofnat_inj(_, _, trans(_, _, _, sym(_, _, value_to_int(a, xs)), trans(_, _, _, h, value_to_int(b, xs))))
+        ofnat_inj(_, _, Eq::trans(value_to_int(a, xs), h.trans(value_to_int(b, xs))))
     }
 
     theorem int_of_same(xs: List<Nat>, a, b: NatExpr, h: value(a, xs) = value(b, xs)): int_value(a, xs) = int_value(b, xs) {

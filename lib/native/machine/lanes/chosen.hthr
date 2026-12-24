@@ -277,8 +277,8 @@ namespace Native {
                     let a := answers_there(A, who, n, m, v.fst, at_(0), s, h.fst, t.snd);
                     let more := std::num::nat::sub(count, 1);
                     have is_: Succ(more) = count := one_more(count, le_of_leb(1, count, t.fst));
-                    let r := any_right(f, w, registers_of(at_(0)), more, lanes_in(w), n, s, eq_subst_l(λ(c: Nat) => ShowsMasks(m, bits(w), lanes_in(w), c, v.fst, registers_of(at_(0)), s), is_, a.shows), chain(cong_fn(λ(c: Nat) => mul(c, lanes_in(w)), is_), a.whole), bytes_in(w), in_register(w), eq_subst_l(λ(c: Nat) => Low(registers_of(at_(0)), c, n), is_, a.low));
-                    ChosenRight::mk(ran(A, who, next, r.made), λ at' below => chain(asked_later(n + 2 * more, _, at', below(n + 2 * more, by omega)), r.right), ())
+                    let r := any_right(f, w, registers_of(at_(0)), more, lanes_in(w), n, s, eq_subst_l(λ(c: Nat) => ShowsMasks(m, bits(w), lanes_in(w), c, v.fst, registers_of(at_(0)), s), is_, a.shows), cong_fn(λ(c: Nat) => mul(c, lanes_in(w)), is_).trans(a.whole), bytes_in(w), in_register(w), eq_subst_l(λ(c: Nat) => Low(registers_of(at_(0)), c, n), is_, a.low));
+                    ChosenRight::mk(ran(A, who, next, r.made), λ at' below => asked_later(n + 2 * more, _, at', below(n + 2 * more, by omega)).trans(r.right), ())
                 },
                 lane_bits(to) => {
                     let w := lane_width(at_(0));
@@ -289,14 +289,14 @@ namespace Native {
                             let t := both_true(_, _, ok);
                             let few := both_true(_, _, t.fst);
                             let a := answers_there(A, who, n, m, v.fst, at_(0), s, h.fst, t.snd);
-                            let less := narrowed_right(f, w, registers_of(at_(0)), count, n, s, a.shows, a.low, le_of_eq_nat(_, _, flip(a.whole)), b, e);
+                            let less := narrowed_right(f, w, registers_of(at_(0)), count, n, s, a.shows, a.low, le_of_eq_nat(_, _, a.whole.symm), b, e);
                             let more := std::num::nat::sub(b.count, 1);
                             let t1 := run_all(b.code)(s);
                             have is_: Succ(more) = b.count := one_more(b.count, le_of_leb(1, b.count, few.fst));
                             have small: b.count <= 4 := le_of_leb(b.count, 4, few.snd);
                             let r := bits_right(f, b.at_, more, b.next, by omega, eq_subst_l(λ(c: Nat) => Low(b.at_, c, b.next), is_, less.low), t1, eq_subst_l(λ(c: Nat) => ShowsMasks(m, 8, 16, c, v.fst, b.at_, t1), is_, less.shows), to, eq_subst_l(λ(c: Nat) => m <= mul(c, 16), is_, less.all));
                             let place := bits_place(m, more, b.next);
-                            ChosenRight::mk(ran(A, who, next, made_then(less.made, r.made)), λ at' below => chain(cong_fn(low_part(to), below(place, r.there)), eq_subst_l(λ(t: Mach) => low_part(to, t.at(place)) = Lanes::bits(v.fst), run_append(b.code, bits_code(m, b.at_, more, b.next))(s), r.value)), ())
+                            ChosenRight::mk(ran(A, who, next, made_then(less.made, r.made)), λ at' below => cong_fn(low_part(to), below(place, r.there)).trans(eq_subst_l(λ(t: Mach) => low_part(to, t.at(place)) = Lanes::bits(v.fst), run_append(b.code, bits_code(m, b.at_, more, b.next))(s), r.value)), ())
                         }
                     }
                 }

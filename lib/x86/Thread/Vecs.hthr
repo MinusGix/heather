@@ -111,7 +111,7 @@ namespace Xmm {
 
     theorem number_of(r: VReg, x: Xmm, h: of(r) == Some(x)): number(x) == Bits::toNat(r) { eq_subst_r(|o: Option<Xmm>| Is(o, Bits::toNat(r)), h, at_is(Bits::toNat(r))) }
 
-    theorem reg_of(r: VReg, x: Xmm, h: of(r) == Some(x)): reg(x) == r { chain(map_eq(|n: Nat| bv(n, 5), _, _, number_of(r, x, h)), BitVec::ofNat_toNat(r)) }
+    theorem reg_of(r: VReg, x: Xmm, h: of(r) == Some(x)): reg(x) == r { map_eq(|n: Nat| bv(n, 5), _, _, number_of(r, x, h)).trans(BitVec::ofNat_toNat(r)) }
 
     theorem reg_eq(k, x: Xmm): beq(reg(k), reg(x)) == beq(number(k), number(x)) {
         match x {

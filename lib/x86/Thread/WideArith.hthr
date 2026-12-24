@@ -15,9 +15,9 @@ theorem in_sum(i, m, n: Nat, h: i < m): i < n + m { by omega }
 
 theorem upper_index(h, d, j: Nat, at: h + d == j, b: Nat): mul(8, j) + b == mul(8, h) + (mul(8, d) + b) { eq_subst_r(|j: Nat| mul(8, j) + b == mul(8, h) + (mul(8, d) + b), at, byte_shift(h, d, b)) }
 
-theorem lane_index(h, i, j, b: Nat): mul(mul(8, h), i) + (mul(8, j) + b) == mul(8, mul(h, i) + j) + b { trans(mul(mul(8, h), i) + (mul(8, j) + b), mul(8, mul(h, i)) + (mul(8, j) + b), mul(8, mul(h, i) + j) + b, nunder(|x: Nat| x + (mul(8, j) + b), mul_assoc(8, h, i)), nflip(byte_shift(mul(h, i), j, b))) }
+theorem lane_index(h, i, j, b: Nat): mul(mul(8, h), i) + (mul(8, j) + b) == mul(8, mul(h, i) + j) + b { nunder(|x: Nat| x + (mul(8, j) + b), mul_assoc(8, h, i)).trans(nflip(byte_shift(mul(h, i), j, b))) }
 
-theorem just_once(h: Nat): mul(h, 1) == h { trans(mul(h, 1), mul(1, h), h, mul_comm(h, 1), mul_left_one(h)) }
+theorem just_once(h: Nat): mul(h, 1) == h { mul_comm(h, 1).trans(mul_left_one(h)) }
 
 theorem lower_fits(h, t: Nat, both: h + h == t): 0 + h <= t { by omega }
 

@@ -347,7 +347,7 @@ namespace Native {
             flip_bits(size, x) => map_eq(λ(a: Bits(64)) => put_over(size, a, BitVec::complement(Act::low(size, a))), _, _, h.fst),
             negate(size, x) => map_eq(λ(a: Bits(64)) => put_over(size, a, UnaryOp::apply(Act::low(size, a), UnaryOp::neg)), _, _, h.fst),
             flag(q, x) => cong_args(λ(a: Bits(64))(b: Bool) => put_over(Size::b8, a, Bits::ofBool(8, b)), h.fst, same_ask(q, at_(1), at_(2), w, s, h.snd.fst, h.snd.snd.fst)),
-            choose(q, x, y) => chain(map_eq(λ(b: Bool) => way(b, arg_value(s, at_(1)), arg_value(s, at_(0))), _, _, same_ask(q, at_(2), at_(3), w, s, h.snd.snd.fst, h.snd.snd.snd.fst)), cong_args(λ(a: Bits(64))(b: Bits(64)) => way(ask_holds(q, w), b, a), h.fst, h.snd.fst)),
+            choose(q, x, y) => map_eq(λ(b: Bool) => way(b, arg_value(s, at_(1)), arg_value(s, at_(0))), _, _, same_ask(q, at_(2), at_(3), w, s, h.snd.snd.fst, h.snd.snd.snd.fst)).trans(cong_args(λ(a: Bits(64))(b: Bits(64)) => way(ask_holds(q, w), b, a), h.fst, h.snd.fst)),
             shift(o, size, x, k) => map_eq(λ(a: Bits(64)) => put_over(size, a, ShiftOp::apply(Act::low(size, a), Bits::field(k, 0, Scalar::countBits(size)), o)), _, _, h.fst),
             shift_by(o, size, x, y) => cong_args(λ(a: Bits(64))(b: Bits(64)) => put_over(size, a, ShiftOp::apply(Act::low(size, a), low_count(size, b), o)), h.fst, h.snd.fst),
             extend(sign, from, x) => map_eq(λ(a: Bits(64)) => Sign::extend(64, Act::low(Size32Down::size(from), a), sign), _, _, h.fst),
@@ -405,7 +405,7 @@ namespace Native {
 
     theorem same_arg_right(a, b: Arg, h: same_arg(a, b) = true): a = b {
         match a generalizing (h) {
-            at_(l) => flip(owns_right(b, l, h)),
+            at_(l) => owns_right(b, l, h),
             imm(c) => match b generalizing (h) {
                 at_(_) => impossible_ft(h),
                 imm(d) => map_eq(λ(c: Bits(64)) => Arg::imm(c), c, d, BitVec::eq_of_eq_bit(64, c, d, h))
@@ -445,8 +445,8 @@ namespace Native {
 
     theorem near_right(c: Bits(64), k: Bits(32), is_: near(c) = Some(k)): signed_far(k) = c {
         match bool_dec(short(Size::b64, c)) {
-            Inl(yes) => chain(map_eq(signed_far, _, _, flip(Option::some_inj(_, _, chain(flip(way_true(_, _, _, yes)), is_)))), BitVec::eq_of_eq_bit(64, _, _, yes)),
-            Inr(no) => false_elim(none_is_some(k, chain(flip(way_false(_, _, _, no)), is_)))
+            Inl(yes) => Eq::trans(map_eq(signed_far, _, _, Option::some_inj(_, _, way_true(_, _, _, yes).symm.trans(is_))), BitVec::eq_of_eq_bit(64, _, _, yes)),
+            Inr(no) => false_elim(none_is_some(k, way_false(_, _, _, no).symm.trans(is_)))
         }
     }
 
@@ -469,7 +469,7 @@ namespace Native {
             at_(_) => false_elim(none_is_some(k, is_)),
             imm(c) => match size generalizing (is_) {
                 b16 => false_elim(none_is_some(k, is_)),
-                b32 => map_eq(λ(x: Bits(32)) => put_over(Size::b32, a, product_low(Size::b32, Act::low(Size::b32, a), x)), _, _, chain(map_eq(λ(k: Bits(32)) => Act::low(Size::b32, signed_far(k)), _, _, flip(Option::some_inj(_, _, is_))), low_far(c))),
+                b32 => map_eq(λ(x: Bits(32)) => put_over(Size::b32, a, product_low(Size::b32, Act::low(Size::b32, a), x)), _, _, Eq::trans(map_eq(λ(k: Bits(32)) => Act::low(Size::b32, signed_far(k)), _, _, Option::some_inj(_, _, is_)), low_far(c))),
                 b64 => map_eq(λ(x: Bits(64)) => put_over(Size::b64, a, product_low(Size::b64, Act::low(Size::b64, a), Act::low(Size::b64, x))), _, _, near_right(c, k, is_))
             }
         }
@@ -497,7 +497,7 @@ namespace Native {
             imm(c) => match size generalizing (is_) {
                 b64 => match o generalizing (is_) {
                     add => map_eq(λ(k: Bits(64)) => BitVec::add(a, k), _, _, near_right(c, k, is_)),
-                    sub => chain(map_eq(λ(k: Bits(64)) => BitVec::add(a, k), _, _, near_right(BitVec::neg(c), k, is_)), flip(BitVec::sub_eq_add_neg(a, c))),
+                    sub => map_eq(λ(k: Bits(64)) => BitVec::add(a, k), _, _, near_right(BitVec::neg(c), k, is_)).trans(BitVec::sub_eq_add_neg(a, c).symm),
                     _ => false_elim(none_is_some(k, is_))
                 },
                 _ => false_elim(none_is_some(k, is_))
@@ -664,7 +664,7 @@ namespace Native {
         mem: t.mem = s.mem
     }
 
-    theorem got_set(s: Mach, d: Nat, x, y: Bits(64), p: x = y): Got(s, Mach::set(s, d, x), d, y) { Got::mk(chain(put_same(s.at, d, x), p), λ k no => put_other(s.at, d, k, x, no), Refl()) }
+    theorem got_set(s: Mach, d: Nat, x, y: Bits(64), p: x = y): Got(s, Mach::set(s, d, x), d, y) { Got::mk(put_same(s.at, d, x).trans(p), λ k no => put_other(s.at, d, k, x, no), Refl()) }
 
     theorem test_same(q: Ask, s: Mach, h: is_at(q.left) = true): test_holds(test_for(q), s) = ask_holds(q, s) { map_eq(λ(a: Bits(64)) => Cond::holds(Scalar::compareFlags(Act::low(q.size, a), Act::low(q.size, arg_value(s, q.right)))(no_flags()), q.cond), _, _, at_value(q.left, s, h)) }
 
@@ -681,19 +681,19 @@ namespace Native {
     }
 
     // In place of the word at `d`, the operand that is there.
-    theorem owned(g: Bits(64) → Bits(64), a: Arg, d: Nat, s: Mach, h: owns(a, d) = true): g(s.at(d)) = g(arg_value(s, a)) { map_eq(λ(a: Arg) => g(arg_value(s, a)), Arg::at_(d), a, flip(owns_right(a, d, h))) }
+    theorem owned(g: Bits(64) → Bits(64), a: Arg, d: Nat, s: Mach, h: owns(a, d) = true): g(s.at(d)) = g(arg_value(s, a)) { map_eq(λ(a: Arg) => g(arg_value(s, a)), Arg::at_(d), a, owns_right(a, d, h)) }
 
     theorem alu_emits({ own: Rights }, f: Frame(own), o: AluOp, size: Size, x, y: Arg, d: Nat, s: Mach, far: Option<Bits(32)>, is_: far_sum(o, size, y) = far, ok: has_code(alu_code(o, size, x, y, d, far)) = true): Pair<AllMem(f, or_no_code(alu_code(o, size, x, y, d, far)))(s), Got(s, after_all(or_no_code(alu_code(o, size, x, y, d, far)))(s), d, alu_value(o, size, arg_value(s, x), arg_value(s, y)))> {
         let Good := λ(is_: List<Ins>) => Pair<AllMem(f, is_)(s), Got(s, after_all(is_)(s), d, alu_value(o, size, arg_value(s, x), arg_value(s, y)))>;
         either_code(Good, _, _, _, λ h => (((), ()), got_set(s, d, _, _, owned(λ a => alu_value(o, size, a, arg_value(s, y)), x, d, s, h))), λ ok => match far generalizing (is_, ok) {
-            Some(c) => either_code(Good, _, _, _, λ h => (((), ()), got_set(s, d, _, _, chain(map_eq(λ(a: Bits(64)) => BitVec::add(a, signed_far(c)), _, _, chain(Linear::plus_zero(s.at(place_of(x))), at_value(x, s, h))), far_sum_right(o, size, y, c, arg_value(s, x), s, is_)))), λ bad => impossible_ft(bad), ok),
+            Some(c) => either_code(Good, _, _, _, λ h => (((), ()), got_set(s, d, _, _, map_eq(λ(a: Bits(64)) => BitVec::add(a, signed_far(c)), _, _, Linear::plus_zero(s.at(place_of(x))).trans(at_value(x, s, h))).trans(far_sum_right(o, size, y, c, arg_value(s, x), s, is_)))), λ bad => impossible_ft(bad), ok),
             None => either_code(Good, _, _, _, λ h => {
                 let b := both_true(_, _, h);
-                (((), ()), got_set(s, d, _, _, chain(owned(λ a => alu_value(o, size, a, arg_value(s, x)), y, d, s, b.fst), turned_right(o, size, arg_value(s, x), arg_value(s, y), b.snd))))
+                (((), ()), got_set(s, d, _, _, owned(λ a => alu_value(o, size, a, arg_value(s, x)), y, d, s, b.fst).trans(turned_right(o, size, arg_value(s, x), arg_value(s, y), b.snd))))
             }, λ ok => either_code(Good, _, _, _, λ h => {
                 let b := both_true(_, _, h);
                 let c := both_true(_, _, b.snd);
-                (((), ()), got_set(s, d, _, _, chain(cong_args(λ(a: Bits(64))(b: Bits(64)) => BitVec::add(BitVec::add(a, Act::scaled(b, Scale::x1)), signed_far(BitVec::ofNat(0))), at_value(x, s, c.fst), at_value(y, s, c.snd)), sum_is_address(o, size, _, _, b.fst))))
+                (((), ()), got_set(s, d, _, _, cong_args(λ(a: Bits(64))(b: Bits(64)) => BitVec::add(BitVec::add(a, Act::scaled(b, Scale::x1)), signed_far(BitVec::ofNat(0))), at_value(x, s, c.fst), at_value(y, s, c.snd)).trans(sum_is_address(o, size, _, _, b.fst))))
             }, λ bad => impossible_ft(bad), ok), ok)
         }, ok)
     }
@@ -702,16 +702,16 @@ namespace Native {
         let sz := Size16Up::size(size);
         let Good := λ(is_: List<Ins>) => Pair<AllMem(f, is_)(s), Got(s, after_all(is_)(s), d, times_value(sz, arg_value(s, x), arg_value(s, y)))>;
         // `a` is at `d`, and `b` anywhere.
-        have there: ((a, b: Arg) → owns(a, d) = true → is_at(b) = true → times_value(sz, s.at(d), s.at(place_of(b))) = times_value(sz, arg_value(s, a), arg_value(s, b))) := λ a b h k => chain(owned(λ v => times_value(sz, v, s.at(place_of(b))), a, d, s, h), map_eq(times_value(sz, arg_value(s, a)), _, _, at_value(b, s, k)));
+        have there: ((a, b: Arg) → owns(a, d) = true → is_at(b) = true → times_value(sz, s.at(d), s.at(place_of(b))) = times_value(sz, arg_value(s, a), arg_value(s, b))) := λ a b h k => owned(λ v => times_value(sz, v, s.at(place_of(b))), a, d, s, h).trans(map_eq(times_value(sz, arg_value(s, a)), _, _, at_value(b, s, k)));
         match by_ generalizing (is_, ok) {
-            Some(k) => either_code(Good, _, _, _, λ h => (((), ()), got_set(s, d, _, _, chain(map_eq(λ(a: Bits(64)) => put_over(sz, s.at(d), product_low(sz, Act::low(sz, a), Act::low(sz, signed_far(k)))), _, _, at_value(x, s, h)), factor_right(size, y, k, arg_value(s, x), s.at(d), s, is_)))), λ bad => impossible_ft(bad), ok),
+            Some(k) => either_code(Good, _, _, _, λ h => (((), ()), got_set(s, d, _, _, map_eq(λ(a: Bits(64)) => put_over(sz, s.at(d), product_low(sz, Act::low(sz, a), Act::low(sz, signed_far(k)))), _, _, at_value(x, s, h)).trans(factor_right(size, y, k, arg_value(s, x), s.at(d), s, is_)))), λ bad => impossible_ft(bad), ok),
             None => either_code(Good, _, _, _, λ h => {
                 let b := both_true(_, _, h);
                 (((), ()), got_set(s, d, _, _, there(x, y, b.fst, b.snd)))
             }, λ ok => either_code(Good, _, _, _, λ h => {
                 let b := both_true(_, _, h);
                 let c := both_true(_, _, b.fst);
-                (((), ()), got_set(s, d, _, _, chain(there(y, x, c.fst, c.snd), turned_product(sz, arg_value(s, x), arg_value(s, y), b.snd))))
+                (((), ()), got_set(s, d, _, _, there(y, x, c.fst, c.snd).trans(turned_product(sz, arg_value(s, x), arg_value(s, y), b.snd))))
             }, λ bad => impossible_ft(bad), ok), ok)
         }
     }
@@ -722,23 +722,23 @@ namespace Native {
             times(size, x, y) => times_emits(f, size, x, y, d, s, _, Refl(), ok),
             scan(from, x, y) => {
                 let b := both_true(_, _, ok);
-                (((), ()), got_set(s, d, _, _, chain(owned(λ a => scanned(from, a, s.at(place_of(y))), x, d, s, b.fst), map_eq(λ(c: Bits(64)) => scanned(from, arg_value(s, x), c), _, _, at_value(y, s, b.snd)))))
+                (((), ()), got_set(s, d, _, _, owned(λ a => scanned(from, a, s.at(place_of(y))), x, d, s, b.fst).trans(map_eq(λ(c: Bits(64)) => scanned(from, arg_value(s, x), c), _, _, at_value(y, s, b.snd)))))
             },
             flip_bits(size, x) => (((), ()), got_set(s, d, _, _, owned(λ a => put_over(size, a, BitVec::complement(Act::low(size, a))), x, d, s, ok))),
             negate(size, x) => (((), ()), got_set(s, d, _, _, owned(λ a => put_over(size, a, UnaryOp::apply(Act::low(size, a), UnaryOp::neg)), x, d, s, ok))),
             flag(q, x) => {
                 let b := both_true(_, _, ok);
-                (((), ()), got_set(s, d, _, _, chain(owned(λ a => put_over(Size::b8, a, Bits::ofBool(8, test_holds(test_for(q), s))), x, d, s, b.fst), map_eq(λ(c: Bool) => put_over(Size::b8, arg_value(s, x), Bits::ofBool(8, c)), _, _, test_same(q, s, b.snd)))))
+                (((), ()), got_set(s, d, _, _, owned(λ a => put_over(Size::b8, a, Bits::ofBool(8, test_holds(test_for(q), s))), x, d, s, b.fst).trans(map_eq(λ(c: Bool) => put_over(Size::b8, arg_value(s, x), Bits::ofBool(8, c)), _, _, test_same(q, s, b.snd)))))
             },
             choose(q, x, y) => {
                 let b := both_true(_, _, ok);
                 let c := both_true(_, _, b.snd);
-                (((), ()), got_set(s, d, _, _, chain(owned(λ a => way(test_holds(test_for(q), s), s.at(place_of(y)), a), x, d, s, b.fst), cong_args(λ(c: Bool)(a: Bits(64)) => way(c, a, arg_value(s, x)), test_same(q, s, c.snd), at_value(y, s, c.fst)))))
+                (((), ()), got_set(s, d, _, _, owned(λ a => way(test_holds(test_for(q), s), s.at(place_of(y)), a), x, d, s, b.fst).trans(cong_args(λ(c: Bool)(a: Bits(64)) => way(c, a, arg_value(s, x)), test_same(q, s, c.snd), at_value(y, s, c.fst)))))
             },
             shift(o, size, x, k) => (((), ()), got_set(s, d, _, _, owned(λ a => put_over(size, a, ShiftOp::apply(Act::low(size, a), Bits::field(k, 0, Scalar::countBits(size)), o)), x, d, s, ok))),
             shift_by(o, size, x, y) => {
                 let b := both_true(_, _, ok);
-                (((), ()), got_set(s, d, _, _, chain(owned(λ a => put_over(size, a, ShiftOp::apply(Act::low(size, a), low_count(size, s.at(1)), o)), x, d, s, b.fst), owned(λ c => put_over(size, arg_value(s, x), ShiftOp::apply(Act::low(size, arg_value(s, x)), low_count(size, c), o)), y, 1, s, b.snd))))
+                (((), ()), got_set(s, d, _, _, owned(λ a => put_over(size, a, ShiftOp::apply(Act::low(size, a), low_count(size, s.at(1)), o)), x, d, s, b.fst).trans(owned(λ c => put_over(size, arg_value(s, x), ShiftOp::apply(Act::low(size, arg_value(s, x)), low_count(size, c), o)), y, 1, s, b.snd))))
             },
             extend(sign, from, x) => (((), ()), got_set(s, d, _, _, map_eq(λ(a: Bits(64)) => Sign::extend(64, Act::low(Size32Down::size(from), a), sign), _, _, at_value(x, s, ok)))),
             address(r) => (((), ()), got_set(s, d, _, _, ref_same(r, s, ok))),

@@ -110,12 +110,12 @@ theorem eg_merge_self<Op, R>(g: EGraph<Op, R>, i: Nat, w: EWhy<R>): eg_merge(g, 
 // makes this true even off the end of a partially constructed class table.
 fn eg_classes_agree<Op, R, A>(g: EGraph<Op, R>, den: Nat → A) → Sort { (k: Nat) → den(eg_find(g, k)) == den(k) }
 
-theorem eg_same_class_sound<Op, R, A>(g: EGraph<Op, R>, den: Nat → A, valid: eg_classes_agree<Op, R, A>(g, den), i, j: Nat, h: eg_same_class(g, i, j) == true): den(i) == den(j) { trans<A>(den(i), den(eg_find(g, i)), den(j), data_sym<A>(den(eg_find(g, i)), den(i), valid(i)), trans<A>(den(eg_find(g, i)), den(eg_find(g, j)), den(j), cong<Nat, A>(den, eg_find(g, i), eg_find(g, j), same_sound(eg_find(g, i), eg_find(g, j), h)), valid(j))) }
+theorem eg_same_class_sound<Op, R, A>(g: EGraph<Op, R>, den: Nat → A, valid: eg_classes_agree<Op, R, A>(g, den), i, j: Nat, h: eg_same_class(g, i, j) == true): den(i) == den(j) { Eq::trans(valid(i), cong<Nat, A>(den, eg_find(g, i), eg_find(g, j), same_sound(eg_find(g, i), eg_find(g, j), h)).trans(valid(j))) }
 
 theorem eg_pick_agrees<A>(den: Nat → A, u, v, c: Nat, h: den(u) == den(v), b: Bool): (b == true → c == v) → den(choose(b, u, c)) == den(c) {
     match b {
         false => |p: false == true → c == v| Refl(),
-        true => |p: true == true → c == v| trans(den(u), den(v), den(c), h, cong(den, v, c, data_sym(c, v, p(Refl())))),
+        true => |p: true == true → c == v| h.trans(cong(den, v, c, p(Refl()))),
     }
 }
 
@@ -126,7 +126,7 @@ theorem eg_relabel_agrees<A>(den: Nat → A, u, v, i: Nat, h: den(u) == den(v), 
     }
 }
 
-theorem eg_relabelled_agrees<A>(den: Nat → A, u, v, i: Nat, h: den(u) == den(v), xs: List<Nat>): den(or_pad(nth(map(xs, eg_relabel(u, v)), i), i)) == den(or_pad(nth(xs, i), i)) { trans(den(or_pad(nth(map(xs, eg_relabel(u, v)), i), i)), den(or_pad(map_option(eg_relabel(u, v), nth(xs, i)), i)), den(or_pad(nth(xs, i), i)), cong(|o: Option<Nat>| den(or_pad(o, i)), nth(map(xs, eg_relabel(u, v)), i), map_option(eg_relabel(u, v), nth(xs, i)), nth_map(xs, eg_relabel(u, v), i)), eg_relabel_agrees(den, u, v, i, h, nth(xs, i))) }
+theorem eg_relabelled_agrees<A>(den: Nat → A, u, v, i: Nat, h: den(u) == den(v), xs: List<Nat>): den(or_pad(nth(map(xs, eg_relabel(u, v)), i), i)) == den(or_pad(nth(xs, i), i)) { cong(|o: Option<Nat>| den(or_pad(o, i)), nth(map(xs, eg_relabel(u, v)), i), map_option(eg_relabel(u, v), nth(xs, i)), nth_map(xs, eg_relabel(u, v), i)).trans(eg_relabel_agrees(den, u, v, i, h, nth(xs, i))) }
 
 theorem eg_choose_agrees<Op, R, A>(g, b: EGraph<Op, R>, den: Nat → A, c: Bool, pg: eg_classes_agree<Op, R, A>(g, den), pb: eg_classes_agree(b, den)): eg_classes_agree(choose(c, g, b), den) {
     match c {
@@ -138,9 +138,9 @@ theorem eg_choose_agrees<Op, R, A>(g, b: EGraph<Op, R>, den: Nat → A, c: Bool,
 theorem eg_merge_agrees<Op, R, A>(g: EGraph<Op, R>, den: Nat → A, u, v: Nat, w: EWhy<R>, valid: eg_classes_agree<Op, R, A>(g, den), h: den(u) == den(v)): eg_classes_agree(eg_merge(g, u, v, w), den) {
     let cu := eg_find(g, u);
     let cv := eg_find(g, v);
-    let sound := trans(den(cu), den(u), den(cv), valid(u), trans(den(u), den(v), den(cv), h, data_sym(den(cv), den(v), valid(v))));
+    let sound := valid(u).trans(h.trans(valid(v).symm));
     let b := EGraph::mk(g.nodes, map(g.cls, eg_relabel(cu, cv)), append(g.edges, [EEdge::mk(u, v, w)]));
-    eg_choose_agrees(g, b, den, eg_same_class(g, u, v), valid, |i: Nat| trans(den(eg_find(b, i)), den(eg_find(g, i)), den(i), eg_relabelled_agrees(den, cu, cv, i, sound, g.cls), valid(i)))
+    eg_choose_agrees(g, b, den, eg_same_class(g, u, v), valid, |i: Nat| eg_relabelled_agrees(den, cu, cv, i, sound, g.cls).trans(valid(i)))
 }
 
 theorem eg_union_agrees<Op, R, A>(g: EGraph<Op, R>, den: Nat → A, u, v: Nat, r: R, valid: eg_classes_agree<Op, R, A>(g, den), h: den(u) == den(v)): eg_classes_agree(eg_union(g, u, v, r), den) { eg_merge_agrees(g, den, u, v, EGiven(r), valid, h) }
@@ -208,7 +208,7 @@ theorem eg_congruent_opt_agrees<Op, R, A>(g: EGraph<Op, R>, eq: Op → Op → Bo
                 let xs := eg_finds(g, a.kids);
                 let ys := eg_finds(g, b.kids);
                 let bits := eg_both(eq(a.op, b.op), eg_nats_same(xs, ys), p);
-                law(bits.fst, trans(map(a.kids, den), map(xs, den), map(b.kids, den), data_sym(map(xs, den), map(a.kids, den), eg_kids_agree<Op, R, A>(g, den, valid, a.kids)), trans(map(xs, den), map(ys, den), map(b.kids, den), cong(|ks: List<Nat>| map(ks, den), xs, ys, eg_nats_same_sound(xs, ys, bits.snd)), eg_kids_agree<Op, R, A>(g, den, valid, b.kids))))
+                law(bits.fst, Eq::trans(eg_kids_agree<Op, R, A>(g, den, valid, a.kids), cong(|ks: List<Nat>| map(ks, den), xs, ys, eg_nats_same_sound(xs, ys, bits.snd)).trans(eg_kids_agree<Op, R, A>(g, den, valid, b.kids))))
             },
         },
     }

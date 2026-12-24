@@ -68,7 +68,7 @@ namespace Cat {
             false => Refl(),
             true => {
                 have here: Linux::Fills::within(r'.start, r'.size, a) = true := leb_true(_, _, inside(a, le_of_leb(_, _, one)));
-                impossible_ft(chain(flip(far), here))
+                impossible_ft(far.symm.trans(here))
             }
         }
     }
@@ -92,7 +92,7 @@ namespace Cat {
         λ la may => {
             let ⟨there, same⟩ := first(la, may);
             let ⟨there', same'⟩ := next(la, there);
-            ⟨there', chain(same', same)⟩
+            ⟨there', same'.trans(same)⟩
         }
     }
 
@@ -184,7 +184,7 @@ namespace Cat {
     theorem all_number(s: Sink, ts: List<List<Byte>>): (s.after_all(ts)).number = s.number {
         match ts generalizing (s) {
             Nil => Refl(),
-            Cons(t, _) with (later) => chain(later(s.after(t)), Sink::after_number(s, t))
+            Cons(t, _) with (later) => later(s.after(t)).trans(Sink::after_number(s, t))
         }
     }
 
@@ -195,7 +195,7 @@ namespace Cat {
 
     // The errors were written, and nothing else was asked.
     theorem Stand::told({ files: Nat → List<Linux::Reply> }, { s: Now }, { o, o': World }, h: Stand(files, s, o), name: List<Byte>, trouble: Option<Error>, only: World::Only(About::errors, (s.errors.after_all(complaint(name, trouble))).answers, o.numbers, o, o')): Stand(files, s.told(name, trouble), o') {
-        Stand(disk = chain(only.others(About::disk, Refl()), h.disk), out = chain(only.others(About::output, Refl()), h.out), errors = only.mine, out_number = h.out_number, errors_number = chain(all_number(s.errors, complaint(name, trouble)), h.errors_number), one = {
+        Stand(disk = only.others(About::disk, Refl()).trans(h.disk), out = only.others(About::output, Refl()).trans(h.out), errors = only.mine, out_number = h.out_number, errors_number = all_number(s.errors, complaint(name, trouble)).trans(h.errors_number), one = {
             rw(only.numbers);
             h.one
         }, two = {
@@ -204,7 +204,7 @@ namespace Cat {
         }, sorts = chain(map_eq(λ(n: Numbers) => n.sorts, _, _, only.numbers), h.sorts), count = {
             rw(only.numbers);
             h.count
-        }, others = λ j from => chain(only.others(About::file(3 + j), Refl()), h.others(j, from)))
+        }, others = λ j from => only.others(About::file(3 + j), Refl()).trans(h.others(j, from)))
     }
 
     fn held_of(k: Telling) → Held { Held { rbx: k.rbx, rbp: k.rbp, rsp: k.rsp, r12: k.r12, r14: k.r14, r15: k.r15, mem: k.mem } }
@@ -224,7 +224,7 @@ namespace Cat {
         have speaker: Speaker(own, base, plan, answers, λ errors => (more.saying(errors)).things, o) := Speaker(writes = Writes(program = c.program, places = saying_places(more), other = not_last(c.last, About::errors, Refl())), low = c.low, about = λ t => about_errors(m.stand.sorts, m.stand.two, t));
         Proceeds::mono(λ o' w h => {
             have all: held(w) = (held(v)).told(bit((s.errors.after_all(complaint(name, trouble))).broken), w.mem) := map_eq(held_of, _, _, h.same);
-            have all: held(w) = (s.told(name, trouble)).held(rbx, place, rsp, w.mem) := chain(all, map_eq(λ(k: Held) => k.told(bit((s.errors.after_all(complaint(name, trouble))).broken), w.mem), _, _, m.same));
+            have all: held(w) = (s.told(name, trouble)).held(rbx, place, rsp, w.mem) := all.trans(map_eq(λ(k: Held) => k.told(bit((s.errors.after_all(complaint(name, trouble))).broken), w.mem), _, _, m.same));
             have same: w.gpr.rbx = rbx := map_eq(λ(k: Held) => k.rbx, _, _, all);
             Round(rip = h.rip, mid = Mid(same = eq_subst_l(λ(rbx: Bits(64)) => held(w) = (s.told(name, trouble)).held(rbx, place, rsp, w.mem), same, all), only = Range::Only::then(m.only, Range::Only::wider(inside, h.kept)), stand = m.stand.told(name, trouble, h.only), owes = h.owes))
         }, complains(at := λ errors => (more.saying(errors)).things, speaker, more.errors, name, s.errors, m.stand.errors_number, m.stand.errors, v, rip, flag, found, name_length(c.program.sound, found), there, λ a at => c.room(a, inside(a, at)), m.owes))

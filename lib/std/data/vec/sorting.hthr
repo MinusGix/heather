@@ -7,7 +7,7 @@ fn Sorted<A>(xs: List<A>, r: A → A → Sort) → Sort { Chain(xs, r) }
 
 theorem sorted_tail<A>(r: A → A → Sort, x: A, t: List<A>, h: Sorted(Cons(x, t), r)): Sorted(t, r) { h.snd }
 
-theorem rel_of_eq<A>(r: A → A → Sort, d: Relation::Preorder<A>(r), a, b: A, e: b == a): r(a, b) { J(|x: A, p: a == x| r(a, x), d.rel_refl(a), sym(b, a, e)) }
+theorem rel_of_eq<A>(r: A → A → Sort, d: Relation::Preorder<A>(r), a, b: A, e: b == a): r(a, b) { J(|x: A, p: a == x| r(a, x), d.rel_refl(a), e.symm) }
 
 theorem sorted_below<A>(r: A → A → Sort, tr: (a, b, c: A) → r(a, b) → r(b, c) → r(a, c), h: A, t: List<A>, s: Sorted(Cons(h, t), r), a: A, m: Mem(a, t)): r(h, a) { chain_pairs(Cons(h, t), r, tr, s).fst(a, m) }
 
@@ -136,11 +136,11 @@ theorem insertion_sort_correct<A>(r: A → A → Sort, d: DecidableRel<A>(r), to
 // reduces uniqueness to the shorter sorted tails.
 theorem head_le_of_perm<A>(r: A → A → Sort, d: Relation::Preorder<A>(r), a, b: A, t, u: List<A>, s: Sorted(Cons(a, t), r), p: Perm(A, Cons(a, t), Cons(b, u))): r(a, b) { sorted_le_mem(r, d, a, t, s, b, perm_mem(b, Cons(b, u), Cons(a, t), perm_sym(Cons(a, t), Cons(b, u), p), mem_head(b, u))) }
 
-theorem perm_cons_inv_eq<A>(a, b: A, t, u: List<A>, e: a == b, p: Perm(A, Cons(a, t), Cons(b, u))): Perm(A, t, u) { perm_cons_inv(a, t, u, PTrans(Cons(a, t), Cons(b, u), Cons(a, u), p, perm_eq(Cons(b, u), Cons(a, u), cong_cons(b, a, u, u, sym(a, b, e), Refl())))) }
+theorem perm_cons_inv_eq<A>(a, b: A, t, u: List<A>, e: a == b, p: Perm(A, Cons(a, t), Cons(b, u))): Perm(A, t, u) { perm_cons_inv(a, t, u, PTrans(Cons(a, t), Cons(b, u), Cons(a, u), p, perm_eq(Cons(b, u), Cons(a, u), cong_cons(b, a, u, u, e, Refl())))) }
 
 theorem sorted_perm_eq<A>(r: A → A → Sort, d: Relation::PartialOrder<A>(r), xs, ys: List<A>): Sorted(xs, r) → Sorted(ys, r) → Perm(A, xs, ys) → xs == ys {
     match xs generalizing (ys) {
-        Nil => λ s t p => sym(ys, Nil, empty_size(ys, perm_len(Nil, ys, p))),
+        Nil => λ s t p => empty_size(ys, perm_len(Nil, ys, p)),
         Cons(a, t) with (ih) => match ys {
             Nil => λ s v p => empty_size(Cons(a, t), perm_len(Nil, Cons(a, t), perm_sym(Cons(a, t), Nil, p))),
             Cons(b, u) => λ s v p => {
@@ -182,7 +182,7 @@ theorem filter_cons_cong<A>(p: A → Bool, h: A, ys, zs: List<A>, e: filter(ys, 
 theorem ordered_step_filter<A>(r: A → A → Sort, p: A → Bool, c: FilterChain<A>(r, p), x, h: A, t, u: List<A>, e: filter(u, p) == filter(Cons(x, t), p), cmp: Or<r(x, h), ¬r(x, h)>): filter(ordered_step(x, h, t, u, cmp), p) == filter(Cons(x, Cons(h, t)), p) {
     match cmp {
         Inl(a) => Refl(),
-        Inr(n) => trans(filter(Cons(h, u), p), filter(Cons(h, Cons(x, t)), p), filter(Cons(x, Cons(h, t)), p), filter_cons_cong(p, h, u, Cons(x, t), e), filter_swap(r, p, x, h, t, c, n)),
+        Inr(n) => filter_cons_cong(p, h, u, Cons(x, t), e).trans(filter_swap(r, p, x, h, t, c, n)),
     }
 }
 
@@ -198,7 +198,7 @@ theorem insertion_sort_stable<A>(r: A → A → Sort, d: DecidableRel<A>(r), p: 
         Nil => Refl(),
         Cons(x, t) with (ih) => {
             let u = insertion_sort(r, d, t);
-            trans(filter(insert_ordered(r, d, x, u), p), filter(Cons(x, u), p), filter(Cons(x, t), p), insert_ordered_filter(r, d, p, c, x, u), filter_cons_cong(p, x, u, t, ih))
+            insert_ordered_filter(r, d, p, c, x, u).trans(filter_cons_cong(p, x, u, t, ih))
         },
     }
 }

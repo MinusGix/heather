@@ -87,7 +87,7 @@ namespace Native {
 
         fn near_slot(l: Nat) → Bool { leb(Succ(8 * sub(l, 15)), 2147483648) }
 
-        theorem slot_address_of(l: Nat, h: near_slot(l) = true): slot_address(l) = address_of(Where_at::base(Gpr::rsp), slot_distance(l)) { map_eq(λ(d: Bits(64)) => Does::near(Gpr::rsp, d), _, _, flip(small_far(8 * sub(l, 15), le_of_leb(_, _, h)))) }
+        theorem slot_address_of(l: Nat, h: near_slot(l) = true): slot_address(l) = address_of(Where_at::base(Gpr::rsp), slot_distance(l)) { map_eq(λ(d: Bits(64)) => Does::near(Gpr::rsp, d), _, _, small_far(8 * sub(l, 15), le_of_leb(_, _, h))) }
 
         theorem place_there(size: Size, l: Nat, h: near_slot(l) = true): Place_there(size, place_operand(size, l)) {
             match is_reg(l) {
@@ -150,7 +150,7 @@ namespace Native {
 
         theorem far_is_short(size: Size, k: Bits(32)): short(size, signed_far(k)) = true {
             match size {
-                b64 => chain(map_eq(λ(x: Bits(64)) => BitVec::eq_bit(x, signed_far(k)), _, _, far_again(k)), same_self(BitVec::toNat(signed_far(k)))),
+                b64 => map_eq(λ(x: Bits(64)) => BitVec::eq_bit(x, signed_far(k)), _, _, far_again(k)).trans(same_self(BitVec::toNat(signed_far(k)))),
                 _ => Refl()
             }
         }

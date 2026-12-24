@@ -27,7 +27,7 @@ namespace Lanes({ n: Nat }) {
     fn halved<A>(op: A → A → A, x: Lanes<A, n + n>) → Lanes<A, n> { both(op, lower(x), upper(x)) }
 
     theorem together_halved<A>({ op: A → A → A }, laws: CommMonoid<A>(op), x: Lanes<A, n + n>): together(op, laws.laws.monoid.unit, halved(op, x)) = together(op, laws.laws.monoid.unit, x) {
-        chain(CommMonoid::of_pairwise(laws, _, _, chain((lower(x)).full, flip((upper(x)).full))), chain(flip(CommMonoid::of_append(laws, take(x.items, n), drop(x.items, n))), cong_fn(CommMonoid::total(laws), take_append_drop(x.items, n))))
+        Eq::trans(CommMonoid::of_pairwise(laws, _, _, Eq::trans((lower(x)).full, (upper(x)).full)), CommMonoid::of_append(laws, take(x.items, n), drop(x.items, n)).symm.trans(cong_fn(CommMonoid::total(laws), take_append_drop(x.items, n))))
     }
 
     // `n` items of a list and those after them.
@@ -56,7 +56,7 @@ namespace Lanes({ n: Nat }) {
 // One lane is what is left.
 theorem Lanes::together_one<A>({ op: A → A → A }, laws: CommMonoid<A>(op), x: Lanes<A, 1>, a: A, first: nth(x.items, 0) = Some(a)): Lanes::together(op, laws.laws.monoid.unit, x) = a {
     match x {
-        Lanes::mk(Cons(b, Nil), _) => chain(laws.laws.monoid.unit_r(b), Option::some_inj(b, a, first)),
+        Lanes::mk(Cons(b, Nil), _) => laws.laws.monoid.unit_r(b).trans(Option::some_inj(b, a, first)),
         Lanes::mk(Nil, full) => false_elim(by omega),
         Lanes::mk(Cons(_, Cons(_, _)), full) => false_elim(by omega)
     }

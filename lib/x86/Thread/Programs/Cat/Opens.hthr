@@ -95,7 +95,7 @@ namespace Cat {
         let x := v.gpr.rax;
         Program::run(own := Rights::using(own, features), base := base, lines := code, p, [31, 74, 188], Found(base, held(v), x), 51, v, at, λ us => (λ signal => Found::again(Compare::equal(x, Asm::back(4), signal), Refl(), Refl()), λ real => {
             have real: ¬(x = BitVec::neg(bv(4, 64))) := Compare::unequal(x, Asm::back(4), real);
-            (λ error => Found::none(Answer::of_error(x, real, chain(Answer::error_flags(x), error)), Refl(), Refl(), Refl()), λ number => Found::file(Answer::of_number(x, chain(Answer::error_flags(x), number)), Refl(), Refl(), Refl()))
+            (λ error => Found::none(Answer::of_error(x, real, Answer::error_flags(x).trans(error)), Refl(), Refl(), Refl()), λ number => Found::file(Answer::of_number(x, Answer::error_flags(x).trans(number)), Refl(), Refl(), Refl()))
         }))
     }
 
@@ -167,36 +167,36 @@ namespace Cat {
             Linux::Opening(here = here, number = h.rax, folder = h.rdi, how = h.rdx, there = eq_subst_l(λ(mem: Bytewise) => Linux::Text(mine(own), mem, w.gpr.rsi, name ++ [bv(0, 8)]), mem, text), whole = there.whole)
         };
         match left generalizing (o, is, owes, v, rip, same) {
-            Nil => Proceeds::runs(o, v, Names(base, k), names_for(p, v, rip, same), λ w h => Proceeds::opens(opening(w, h), λ _ => (owes.asks(About::disk, open, _, places(_, _), other)).waits, λ _ _ some _ _ => false_elim(nil_cons(chain(flip(is), some))))),
-            Cons(a, left) with (later) => Proceeds::runs(o, v, Names(base, k), names_for(p, v, rip, same), λ w h => Proceeds::opens(opening(w, h), λ none => false_elim(nil_cons(chain(flip(none), is))), λ x _ got free u => {
-                have one: a = x := (cons_inj(_, _, _, _, chain(flip(is), got))).fst;
+            Nil => Proceeds::runs(o, v, Names(base, k), names_for(p, v, rip, same), λ w h => Proceeds::opens(opening(w, h), λ _ => (owes.asks(About::disk, open, _, places(_, _), other)).waits, λ _ _ some _ _ => false_elim(nil_cons(Eq::trans(is, some))))),
+            Cons(a, left) with (later) => Proceeds::runs(o, v, Names(base, k), names_for(p, v, rip, same), λ w h => Proceeds::opens(opening(w, h), λ none => false_elim(nil_cons(Eq::trans(none, is))), λ x _ got free u => {
+                have one: a = x := (cons_inj(_, _, _, _, is.symm.trans(got))).fst;
                 rw(one) in owes;
                 rw(one);
                 let o1 := World::ask(o, About::disk, Linux::Request::open(Linux::seen(name)));
                 let w1 := Linux::behind(w, Linux::Service::open, x, u);
                 have is1: (o1.thing(About::disk)).answers = left := World::after_ask(o, About::disk, _, a, left, is);
-                have rip1: w1.rip = base + bv(51, 64) := chain(map_eq(λ(a: Linear) => a + bv(2, 64), _, _, h.rip), Linear::plus_plus(base, 49, 2));
+                have rip1: w1.rip = base + bv(51, 64) := map_eq(λ(a: Linear) => a + bv(2, 64), _, _, h.rip).trans(Linear::plus_plus(base, 49, 2));
                 have same1: held(w1) = k := h.same;
                 Proceeds::runs(o1, w1, Found(base, k, x.word), finds_for(p, w1, rip1, same1), λ w2 h => match h {
                     again(signal, rip, same) => {
                         have is_signal: Answer::of(x.word) = Answer::interrupted := map_eq(λ(x: Bits(64)) => Answer::of(x), _, _, signal);
                         rw(Opens::of_signal(name, x, left, is_signal)) in owes;
                         rw(Opens::of_signal(name, x, left, is_signal));
-                        have numbers1: o1.numbers = o.numbers := chain(World::numbers_after(o, About::disk, _, x, left, eq_subst_r(λ(a: Linux::Reply) => (o.thing(About::disk)).answers = Cons(a, left), one, is)), numbers_signal(o.numbers, _, x, is_signal));
+                        have numbers1: o1.numbers = o.numbers := World::numbers_after(o, About::disk, _, x, left, eq_subst_r(λ(a: Linux::Reply) => (o.thing(About::disk)).answers = Cons(a, left), one, is)).trans(numbers_signal(o.numbers, _, x, is_signal));
                         Proceeds::mono(λ o' w h => Looked::after(_, _, numbers1, o', w, h), later(o1, is1, owes.asks(About::disk, _, _, places(_, _), other), w2, rip, same))
                     },
                     file(did, rip, number, same) => {
                         rw(Opens::of_did(name, x, left, _, did)) in owes;
                         rw(Opens::of_did(name, x, left, _, did));
                         have is: (o.thing(About::disk)).answers = Cons(x, left) := eq_subst_r(λ(a: Linux::Reply) => (o.thing(About::disk)).answers = Cons(a, left), one, is);
-                        have way: Opened(base, k, Ok(x.word), w2) := Opened::file(map_eq(λ(x: Bits(64)) => Ok(x), _, _, flip(number)), rip, same);
+                        have way: Opened(base, k, Ok(x.word), w2) := Opened::file(map_eq(λ(x: Bits(64)) => Ok(x), _, _, number), rip, same);
                         Proceeds::ends(o1, w2, Looked(way = way, only = World::Only::one(o, About::disk, _, x, left, is, numbers_file(o.numbers, _, x, _, did)), fresh = fresh_file(o.numbers, _, x, _, did, free), owes = owes.asks(About::disk, _, _, places(_, _), other)))
                     },
                     none(failed, rip, why, same) => {
                         rw(Opens::of_failed(name, x, left, _, failed)) in owes;
                         rw(Opens::of_failed(name, x, left, _, failed));
                         have is: (o.thing(About::disk)).answers = Cons(x, left) := eq_subst_r(λ(a: Linux::Reply) => (o.thing(About::disk)).answers = Cons(a, left), one, is);
-                        have way: Opened(base, k, Err(Error::mk(BitVec::neg(x.word))), w2) := Opened::none(map_eq(λ(x: Bits(64)) => Err(Error::mk(x)), _, _, flip(why)), rip, same);
+                        have way: Opened(base, k, Err(Error::mk(BitVec::neg(x.word))), w2) := Opened::none(map_eq(λ(x: Bits(64)) => Err(Error::mk(x)), _, _, why), rip, same);
                         Proceeds::ends(o1, w2, Looked(way = way, only = World::Only::one(o, About::disk, _, x, left, is, numbers_none(o.numbers, _, x, _, failed)), fresh = (), owes = owes.asks(About::disk, _, _, places(_, _), other)))
                     }
                 })

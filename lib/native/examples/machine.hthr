@@ -105,7 +105,7 @@ namespace Native {
     // Buffers that two calls change, one after the other.
     theorem trade_first_compiles: (compile_native(Target::usual, usual_rules, [part(trade_first::native()), part(put_first::native())])).ok = true { Refl() }
 
-    theorem fill_often_compiles: (compile_native(Target::usual, usual_rules, [part(fill_often::native()), part(fill::native())])).ok = true { chain(Refl(), Refl()) }
+    theorem fill_often_compiles: (compile_native(Target::usual, usual_rules, [part(fill_often::native()), part(fill::native())])).ok = true { Eq::trans(Refl(), Refl()) }
 
     theorem fill_twice_compiles: (compile_native(Target::usual, usual_rules, [part(fill_twice::native())])).ok = true { Refl() }
 
@@ -130,9 +130,9 @@ namespace Native {
 
     theorem remainder_16_compiles: (compile_native(Target::usual, usual_rules, [part(remainder_16::native)])).ok = true { Refl() }
 
-    theorem divided_mix_compiles: (compile_native(Target::usual, usual_rules, [part(divided_mix::native)])).ok = true { chain(Refl(), Refl()) }
+    theorem divided_mix_compiles: (compile_native(Target::usual, usual_rules, [part(divided_mix::native)])).ok = true { Eq::trans(Refl(), Refl()) }
 
-    theorem divided_often_compiles: (compile_native(Target::usual, usual_rules, [part(divided_often::native)])).ok = true { chain(Refl(), Refl()) }
+    theorem divided_often_compiles: (compile_native(Target::usual, usual_rules, [part(divided_often::native)])).ok = true { Eq::trans(Refl(), Refl()) }
 
     // The base processors have no instruction that counts ones, and none for zeros that is right for the word 0.
     theorem popcount_32_compiles: (compile_native(Target::usual, usual_rules, [part(popcount_32::native)])).ok = true { Refl() }
@@ -184,8 +184,8 @@ namespace Native {
             Zero => Refl(),
             Succ(depth) with (ih) => {
                 let each := λ(g: Routine) => Succ(slots(g)) + room_below(calls, slots, depth)(g);
-                have here: each(f) = 2 + 2 * depth := chain(map_eq(λ(n: Nat) => Succ(n) + room_below(calls, slots, depth)(f), _, _, one), map_eq(λ(n: Nat) => 2 + n, _, _, ih));
-                chain(map_eq(λ(gs: List<Routine>) => most(gs, each), _, _, twice_), chain(way_same(_, each(f)), chain(here, two_more(depth))))
+                have here: each(f) = 2 + 2 * depth := map_eq(λ(n: Nat) => Succ(n) + room_below(calls, slots, depth)(f), _, _, one).trans(map_eq(λ(n: Nat) => 2 + n, _, _, ih));
+                map_eq(λ(gs: List<Routine>) => most(gs, each), _, _, twice_).trans(way_same(_, each(f)).trans(here.trans(two_more(depth))))
             }
         }
     }

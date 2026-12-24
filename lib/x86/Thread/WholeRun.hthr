@@ -49,7 +49,7 @@ namespace Linux {
     theorem same_or_not(a, b: Reply): Or::<a = b, ¬(a = b)> {
         if word: a.word = b.word {
             if bytes: a.bytes = b.bytes {
-                Inl(chain(map_eq(λ(w: Bits(64)) => Reply { word: w, bytes: a.bytes }, _, _, word), map_eq(λ(bs: List<Byte>) => Reply { word: b.word, bytes: bs }, _, _, bytes)))
+                Inl(map_eq(λ(w: Bits(64)) => Reply { word: w, bytes: a.bytes }, _, _, word).trans(map_eq(λ(bs: List<Byte>) => Reply { word: b.word, bytes: bs }, _, _, bytes)))
             } else {
                 Inr(λ e => bytes(map_eq(λ(r: Reply) => r.bytes, _, _, e)))
             }
@@ -151,7 +151,7 @@ namespace World {
         match t generalizing (h) {
             Thing::mk(answers, asked) => match answers generalizing (h) {
                 Nil => Refl(),
-                Cons(_, _) => none_some(map_eq(λ(l: List<Linux::Reply>) => List::get_opt(l, 0), _, _, flip(h)))
+                Cons(_, _) => none_some(map_eq(λ(l: List<Linux::Reply>) => List::get_opt(l, 0), _, _, h.symm))
             }
         }
     }
@@ -170,12 +170,12 @@ namespace World {
         have each: (b: Bool) → (About::same(i, j) = b) → ((if b { (Thing::ask(o.thing(j), r)).snd } else { o.thing(i) }).answers = more(i)) := λ b is => match b generalizing (is) {
             true => {
                 have it: i = j := About::same_is(_, _, is);
-                have first: (o.thing(j)).answers = Cons(a, more(j)) := chain(had(j), map_eq(λ(l: List<Linux::Reply>) => l ++ more(j), _, _, mine_same(j, a)));
-                chain(takes_one(o.thing(j), r, a, _, first), map_eq(more, _, _, flip(it)))
+                have first: (o.thing(j)).answers = Cons(a, more(j)) := had(j).trans(map_eq(λ(l: List<Linux::Reply>) => l ++ more(j), _, _, mine_same(j, a)));
+                Eq::trans(takes_one(o.thing(j), r, a, _, first), map_eq(more, _, _, it))
             },
             false => {
                 have none: mine(j, i, a) = Nil := map_eq(λ(b: Bool) => if b { [a] } else { Nil }, _, _, is);
-                chain(had(i), map_eq(λ(l: List<Linux::Reply>) => l ++ more(i), _, _, none))
+                had(i).trans(map_eq(λ(l: List<Linux::Reply>) => l ++ more(i), _, _, none))
             }
         };
         each(_, Refl())
@@ -184,8 +184,8 @@ namespace World {
     // The thing knows one request more, and the others know what they knew.
     theorem one_more(o: World, j: About, r: Linux::Request, i: About): ((ask(o, j, r)).thing(i)).asked = (o.thing(i)).asked ++ mine(j, i, r) {
         have each: (b: Bool) → (About::same(i, j) = b) → ((if b { (Thing::ask(o.thing(j), r)).snd } else { o.thing(i) }).asked = (o.thing(i)).asked ++ (if b { [r] } else { Nil })) := λ b is => match b generalizing (is) {
-            true => chain(asks_one(o.thing(j), r), map_eq(λ(i: About) => (o.thing(i)).asked ++ [r], _, _, flip(About::same_is(_, _, is)))),
-            false => flip(append_nil((o.thing(i)).asked))
+            true => Eq::trans(asks_one(o.thing(j), r), map_eq(λ(i: About) => (o.thing(i)).asked ++ [r], _, _, About::same_is(_, _, is))),
+            false => append_nil((o.thing(i)).asked)
         };
         each(_, Refl())
     }
@@ -201,7 +201,7 @@ namespace World {
 
     theorem goes_along(sorts: Option<Nat> → About, o: World, first: o.numbers = Numbers::start(sorts), h: History, fresh: Fresh(h), more: About → List<Linux::Reply>, starts: (i: About) → (o.thing(i)).answers = answers(sorts, h, i) ++ more(i)): Went(sorts, o, h, more) {
         match h generalizing (fresh, more, starts) {
-            Nil => Went(along = (), left = starts, numbers = first, asked = λ i => flip(append_nil((o.thing(i)).asked))),
+            Nil => Went(along = (), left = starts, numbers = first, asked = λ i => append_nil((o.thing(i)).asked)),
             Cons(c, h) with (before) => {
                 let r := Linux::Sight::request(c.asked);
                 let a := Linux::reply(c);
@@ -210,7 +210,7 @@ namespace World {
                 let had := before(fresh.fst, λ i => one(i) ++ more(i), λ i => chain(starts(i), append_assoc(answers(sorts, h, i), one(i), more(i))));
                 let now := after(o, h);
                 have about: now.numbers.about(r) = j := map_eq(λ(n: Numbers) => n.about(r), _, _, had.numbers);
-                have next: (now.thing(j)).answers = Cons(a, more(j)) := chain(had.left(j), map_eq(λ(l: List<Linux::Reply>) => l ++ more(j), _, _, mine_same(j, a)));
+                have next: (now.thing(j)).answers = Cons(a, more(j)) := had.left(j).trans(map_eq(λ(l: List<Linux::Reply>) => l ++ more(j), _, _, mine_same(j, a)));
                 have given: (Thing::ask(now.thing(j), r)).fst = a := gives_one(_, r, a, _, next);
                 Went(
                     along = (had.along, (eq_subst_l(λ(j: About) => List::get_opt((now.thing(j)).answers, 0) = Some(a), about, map_eq(λ(l: List<Linux::Reply>) => List::get_opt(l, 0), _, _, next)), eq_subst_l(λ(n: Numbers) => n.Free(r, a), had.numbers, free_sorted(sorts, h, r, a, fresh.snd)))),
@@ -265,7 +265,7 @@ namespace Proceeds {
                         Nil => Talks::done(Cons(c, h), w, λ along => none_some(eq_subst_r(λ(l: List<Linux::Reply>) => List::get_opt(l, 0) = Some(Linux::reply(c)), is, (fits(along)).fst))),
                         Cons(a, rest) => match Linux::same_or_not(a, Linux::reply(c)) {
                             Inl(it) => match o.numbers.free_or_not(r, a) {
-                                Inl(unused) => J(λ(w: View) _ => Goal(Cons(c, h), w), later(back.fst, a, rest, is, unused, Linux::spoilt(w), Cons(c, h), then), chain(map_eq(λ(a: Linux::Reply) => Linux::behind(v, asks.known.call, a, Linux::spoilt(w)), _, _, chain(it, reply)), flip(back.snd))),
+                                Inl(unused) => J(λ(w: View) _ => Goal(Cons(c, h), w), later(back.fst, a, rest, is, unused, Linux::spoilt(w), Cons(c, h), then), map_eq(λ(a: Linux::Reply) => Linux::behind(v, asks.known.call, a, Linux::spoilt(w)), _, _, it.trans(reply)).trans(back.snd.symm)),
                                 Inr(used) => Talks::done(Cons(c, h), w, λ along => false_elim(used(eq_subst_l(λ(a: Linux::Reply) => o.numbers.Free(r, a), it, (fits(along)).snd))))
                             },
                             Inr(other) => Talks::done(Cons(c, h), w, λ along => false_elim(other(some_same(eq_subst_r(λ(l: List<Linux::Reply>) => List::get_opt(l, 0) = Some(Linux::reply(c)), is, (fits(along)).fst)))))
@@ -282,16 +282,16 @@ namespace Proceeds {
 theorem Shows::alike({ n: Nat }, { cfg: Config(n) }, { own: Rights }, { s: X86Machine(n) }, { h: Home(n) }, { v, w: View }, alike: View::Alike(v, w), shows: Shows(_, cfg, own, s, h, v)): Shows(_, cfg, own, s, h, w) {
     let b := shows.backed;
     let m := b.holding;
-    let holding := Holding(entries = m.entries, data = λ la reads => chain(m.data(la, reads), alike.mem(la)), code = m.code, others = m.others, pending = m.pending, copies = m.copies);
+    let holding := Holding(entries = m.entries, data = λ la reads => m.data(la, reads).trans(alike.mem(la)), code = m.code, others = m.others, pending = m.pending, copies = m.copies);
     have early: (x: ReadAhead) → ((Table::get(s.processors, h.processor)).readAhead = Some(x)) → EarlyRight(own, h.frames, w.mem, x) := λ x at => {
         let e := b.early(x, at);
-        EarlyRight(marks = e.marks, data = λ y a b la one data byte reads here => chain(e.data(y, a, b, la, one, data, byte, reads, here), alike.mem(la)), code = e.code)
+        EarlyRight(marks = e.marks, data = λ y a b la one data byte reads here => e.data(y, a, b, la, one, data, byte, reads, here).trans(alike.mem(la)), code = e.code)
     };
     Shows(backed = Backed(placed = b.placed, offers = b.offers, mapped = b.mapped, holding = holding, cached = b.cached, early = early), regs = View::registers_alike(alike, shows.regs))
 }
 
 namespace Linux {
-    theorem one_service({ number: Bits(64) }, { a, b: Service }, h: service(number) = Some(a), k: service(number) = Some(b)): a = b { some_same(chain(flip(h), k)) }
+    theorem one_service({ number: Bits(64) }, { a, b: Service }, h: service(number) = Some(a), k: service(number) = Some(b)): a = b { some_same(Eq::trans(h, k)) }
 
     // The bytes of the buffer are the same in the view behind the call.
     theorem given_again(fills: Fills, v, w: View, outside: (la: Linear) → Fills::covers(fills, v.gpr, la) = false → w.mem(la) = v.mem(la)): Fills::given(fills, Fills::word(v.gpr), w.mem) = Fills::given(fills, Fills::word(v.gpr), Fills::lay(fills, v.gpr, v.mem, Fills::given(fills, Fills::word(v.gpr), w.mem))) {
@@ -434,7 +434,7 @@ theorem calls_of_a_program(
             {
                 have it := says(along.along);
                 rw(along.numbers) in it;
-                it(chain(along.left(_), none))
+                it(along.left(_).trans(none))
             }
         }
     };

@@ -86,7 +86,7 @@ namespace Divides {
         let ⟨j, hj⟩ := factor(h);
         let ⟨k, hk⟩ := factor(g);
         rw(hj, hk);
-        of(j - k, sym(_, _, Nat::mul_sub(d, j, k)))
+        of(j - k, Nat::mul_sub(d, j, k).symm)
     }
 
     // What divides a sum and one part of it divides the other part.

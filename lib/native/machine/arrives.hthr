@@ -199,7 +199,7 @@ namespace Native {
             match h {
                 there(o, v, h) => Eventually::now(v, h),
                 on_its_own(o, v, K, _, gets, _) with (later) => Eventually::then(gets, later),
-                calls(_, _, _, may, _, _, _, _, _) => false_elim(impossible_ft(chain(flip(never), may)))
+                calls(_, _, _, may, _, _, _, _, _) => false_elim(impossible_ft(Eq::trans(never, may)))
             }
         }
     }

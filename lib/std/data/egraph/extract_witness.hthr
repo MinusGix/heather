@@ -16,7 +16,7 @@ fn EgMinimum<Op, R>(g: EGraph<Op, R>, w: Op → Nat, i: Nat, x: EChoice<Op>) →
 theorem eg_tree_move<Op, R>(g: EGraph<Op, R>, w: Op → Nat, x: EChoice<Op>, i, j: Nat, e: i == j, h: EgTreeAt(g, w, x, i)): EgTreeAt(g, w, x, j) { J(|k: Nat, p: i == k| EgTreeAt(g, w, x, k), h, e) }
 
 theorem eg_affordable_hit<Op>(t: DataNatMap<EChoice<Op>>, i: Nat, x: EChoice<Op>, n: Nat, hit: nat_map_get(t, i) == Some(x), a: EgAffordable(t, i, n)): x.cost <= n {
-    let eq = lookup_some_injective(a.witness, x, trans(Some(a.witness), nat_map_get(t, i), Some(x), sym(nat_map_get(t, i), Some(a.witness), a.proof.fst), hit));
+    let eq = lookup_some_injective(a.witness, x, Eq::trans(a.proof.fst, hit));
     le_cast(a.witness.cost, x.cost, n, n, cong_fn(|y: EChoice<Op>| y.cost, eq), Refl(), a.proof.snd)
 }
 

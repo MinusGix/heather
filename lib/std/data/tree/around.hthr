@@ -18,7 +18,7 @@ theorem List::lookup_without<K: Compare, V>(xs: List<Pair<K, V>>, k, a: K): xs.w
     by ground()
 }
 
-theorem List::keys_without<K: Compare, V>(xs: List<Pair<K, V>>, k: K): xs.without(k).keys() = filter(xs.keys(), λ a => if a = k { false } else { true }) { sym(_, _, filter_map(xs, _, _)) }
+theorem List::keys_without<K: Compare, V>(xs: List<Pair<K, V>>, k: K): xs.without(k).keys() = filter(xs.keys(), λ a => if a = k { false } else { true }) { filter_map(xs, _, _) }
 
 // The keys from left to right, each one larger than the ones before.
 fn InOrder<K: Compare, V>(xs: List<Pair<K, V>>) → Sort { Increasing(xs.keys()) }
@@ -63,7 +63,7 @@ namespace InOrder<K: Compare, V: Type> {
         match xs {
             Nil => λ _ => Refl(),
             Cons(e, t) with (ih) => λ new => {
-                have other: ¬(e.fst = a) := λ same => new(Inl(sym(_, _, same)));
+                have other: ¬(e.fst = a) := λ same => new(Inl(same.symm));
                 by ground(List::without, ih(λ m => new(Inr(m))), other, K.eq_bit(e.fst, a))
             }
         }

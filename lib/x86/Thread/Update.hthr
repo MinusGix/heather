@@ -62,7 +62,7 @@ theorem origin_view(o: AddrOrigin, v: View): (Act::origin(o)(v)).view == v {
         regs(None, Some(i)) => gpr_view(Gprs::get(v.gpr, i.reg), v),
         regs(Some(b), Some(i)) => {
             let w = (Act::gpr(b)(v)).view;
-            chain(gpr_view(Gprs::get(w.gpr, i.reg), w), gpr_view(Gprs::get(v.gpr, b), v))
+            gpr_view(Gprs::get(w.gpr, i.reg), w).trans(gpr_view(Gprs::get(v.gpr, b), v))
         }
     }
 }
@@ -102,9 +102,9 @@ namespace Follows {
         have store: (la: Linear) → Follows(cx, false, true, code(List::map(Frames::place(cx.frames), Linear::span(la, n))), |_| put(la)) = |la| then(cx := cx, a := false, b := true, c := true, Access::store(List::map(Frames::place(cx.frames), Linear::span(la, n)), x), |_| Sem::pure(old), Act::store(sz, la, x), |_, _| Act::pure(old), stored(cx, b := false, sz, la, x), |_| pure(cx := cx, b := true, old));
         have again: From(cx, false, true, v, Sem::bind(ReadWrite::locateMem(a, n, AccessKind::write), code), |_| Act::storeBack(sz, a, la, x, old)) = {
             let long = Act::bind(Act::address(a), |la'| Act::bind(Act::find(cx.frames, AccessKind::write, la', n), |_| put(la)));
-            covered_from(cx := cx, a := false, b := true, v, Sem::bind(ReadWrite::locateMem(a, n, AccessKind::write), code), |_| long, |_| Act::storeBack(sz, a, la, x, old), |_| covers(long(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), Refl(), |met| eq_subst_r(|at: Linear| Meets(cx.own, append((Act::address(a)(v)).needs, [Need::writes(at, n), Need::writes(la, n)])), here, twice((Act::address(a)(v)).needs, Need::writes(la, n), met))), at_operand_from(cx := cx, c := true, v, a, sz, AccessKind::write, code, |_| put(la), |la', e| eq_subst_r(|at: Linear| From(cx, false, true, (Act::address(a)(v)).view, code(List::map(Frames::place(cx.frames), Linear::span(at, n))), |_| put(la)), chain(here, flip(e)), store(la)((Act::address(a)(v)).view))))
+            covered_from(cx := cx, a := false, b := true, v, Sem::bind(ReadWrite::locateMem(a, n, AccessKind::write), code), |_| long, |_| Act::storeBack(sz, a, la, x, old), |_| covers(long(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), Refl(), |met| eq_subst_r(|at: Linear| Meets(cx.own, append((Act::address(a)(v)).needs, [Need::writes(at, n), Need::writes(la, n)])), here, twice((Act::address(a)(v)).needs, Need::writes(la, n), met))), at_operand_from(cx := cx, c := true, v, a, sz, AccessKind::write, code, |_| put(la), |la', e| eq_subst_r(|at: Linear| From(cx, false, true, (Act::address(a)(v)).view, code(List::map(Frames::place(cx.frames), Linear::span(at, n))), |_| put(la)), here.trans(e.symm), store(la)((Act::address(a)(v)).view))))
         };
-        have once: From(cx, false, true, v, code(loc), |_| Act::storeBack(sz, a, la, x, old)) = covered_from(cx := cx, a := false, b := true, v, code(loc), |_| put(la), |_| Act::storeBack(sz, a, la, x, old), |_| covers(put(la)(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), map_eq(|w: View| (put(la)(w)).view, _, _, flip(address_view(a, v))), |met| each_append((Act::address(a)(v)).needs, _, met).snd), store(la)(v));
+        have once: From(cx, false, true, v, code(loc), |_| Act::storeBack(sz, a, la, x, old)) = covered_from(cx := cx, a := false, b := true, v, code(loc), |_| put(la), |_| Act::storeBack(sz, a, la, x, old), |_| covers(put(la)(v), Act::storeBack(sz, a, la, x, old)(v), Refl(), map_eq(|w: View| (put(la)(w)).view, _, _, address_view(a, v)), |met| each_append((Act::address(a)(v)).needs, _, met).snd), store(la)(v));
         shown(cx := cx, a := false, b := true, Choice::rmwTranslatesTwice, |b| Sem::bind(if b { ReadWrite::locateMem(a, n, AccessKind::write) } else { Sem::pure(loc) }, code), |_| Act::storeBack(sz, a, la, x, old), v, |b| match b {
             true => again,
             false => once
@@ -128,7 +128,7 @@ namespace Follows {
 
     theorem again_needs({ own: Rights }, xs, ys: List<Need>, r, w: Need, e: ys == xs, h: Meets(own, append(xs, [r, w]))): Meets(own, append(xs, append([w], append([r], append(ys, [w]))))) {
         let s = each_append(xs, [r, w], h);
-        have again: Each(Need::Met(own), append(ys, [w])) = each_join(ys, [w], eq_subst_r(|zs: List<Need>| Each(Need::Met(own), zs), flip(e), s.fst), s.snd.snd);
+        have again: Each(Need::Met(own), append(ys, [w])) = each_join(ys, [w], eq_subst_r(|zs: List<Need>| Each(Need::Met(own), zs), e, s.fst), s.snd.snd);
         each_join(xs, append([w], append([r], append(ys, [w]))), s.fst, (s.snd.snd.fst, (s.snd.fst, again)))
     }
 
@@ -145,7 +145,7 @@ namespace Follows {
             let at = (Act::address(a)(v)).value;
             have same: v' == v = address_view(a, v);
             covered_from(cx := cx, a := false, b := true, v, loadThenStoreAt(n, bits, a, f), |_| long, |_| Act::updateMem(sz, a, f), |_| covers(long(v), Act::updateMem(sz, a, f)(v), Refl(), map_eq(|w: View| (Act::store(sz, at, f(Bytewise::word(v'.mem, bits, n, at)))(w)).view, _, _, address_view(a, v')), |met| again_needs((Act::address(a)(v)).needs, (Act::address(a)(v')).needs, Need::reads(at, n), Need::writes(at, n), map_eq(|w: View| (Act::address(a)(w)).needs, _, _, same), met)), at_operand_from(cx := cx, c := true, v, a, sz, AccessKind::write, body, does, |la, here| {
-                have again: la == (Act::address(a)(v')).value = chain(here, map_eq(|w: View| (Act::address(a)(w)).value, _, _, flip(same)));
+                have again: la == (Act::address(a)(v')).value = Eq::trans(here, map_eq(|w: View| (Act::address(a)(w)).value, _, _, same));
                 let loc = List::map(place, Linear::span(la, n));
                 then_from(cx := cx, a := false, b := false, c := true, Access::load(bits, loc), write(loc), Act::load(sz, la), |old, _| Act::storeBack(sz, a, la, f(old), old), v', loaded(cx, sz, la)(v'), |old, _| store_back(cx, sz, a, v', la, again, f(old), old))
             }))
@@ -181,7 +181,7 @@ namespace Follows {
         have saved: (x: Pair<Unit, Regs>, s': Regs, m': Bytewise) → Sigma(|u: Undefined| Good<_>(cx, false, Act::setFlags(g(u))(v with { mem = m }), x, s', m')) → Prog::Runs(cx.own, place, |x, s, m| Prog::Runs(cx.own, place, done, bad, back(x), s, m), bad, keep(x), s', m') = |x, s', m', k| {
             let c = k.snd.clean(Refl());
             let f = x.snd.flags;
-            have now: g(k.fst, v.flags) == f = flip(k.snd.regs.regs.flags);
+            have now: g(k.fst, v.flags) == f = k.snd.regs.regs.flags;
             have post: cx.again(c.view with { flags = f }) = eq_subst_r(|f: Flags| cx.again(c.view with { flags = f }), now, keeps(k.fst, c.view, c.post));
             have regs: View::Registers(c.view with { flags = f }, s' with { flags = f }) = registers_at(c.view with { flags = f }, s' with { flags = f }, user_at(s' with { flags = f }, map_eq(|q: Regs| q with { flags = f }, s', Regs::asUser(s'), c.regs.user.switches), c.regs.user.host), c.regs.gpr, Refl(), c.regs.rip, c.regs.vec, c.regs.kept);
             have again: Ends(cx.again, cx.env.start, s' with { flags = f }, m') = ends_at(cx.again, cx.env.start, s' with { flags = f }, m', c.view with { flags = f }, c.switches, regs, c.mem, post);

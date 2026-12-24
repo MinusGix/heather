@@ -209,6 +209,6 @@ namespace Native {
 
     theorem routine_sized(at_: Site, f: Finished, ways: Ways()): code_size(routine_lines(at_, f, ways)) = routine_size(f, ways) {
         let size := code_size(lines_of(stack_by(AluOp::sub, f.slots)));
-        chain(size_append(_, _), chain(map_eq(λ(n: Nat) => size + n, _, _, size_append(_, _)), chain(add_assoc_r(size, _, _), map_eq(λ(n: Nat) => n + code_size(all_lines(returns(f.slots, many_ways(ways), len(ways))(0))), _, _, flow_sized(at_, f.flow, size, _)))))
+        size_append(_, _).trans(map_eq(λ(n: Nat) => size + n, _, _, size_append(_, _)).trans(add_assoc_r(size, _, _).trans(map_eq(λ(n: Nat) => n + code_size(all_lines(returns(f.slots, many_ways(ways), len(ways))(0))), _, _, flow_sized(at_, f.flow, size, _)))))
     }
 }

@@ -28,7 +28,7 @@ namespace Lanes<A: AddCommMonoid> {
         }
     }
 
-    theorem sum_both({ n: ℕ }, x, y: Lanes<A, n>): (Lanes::both(λ a b => a + b, x, y)).sum() ≈ x.sum() + y.sum() { sum_pairwise(x.items, y.items, chain(x.full, flip(y.full))) }
+    theorem sum_both({ n: ℕ }, x, y: Lanes<A, n>): (Lanes::both(λ a b => a + b, x, y)).sum() ≈ x.sum() + y.sum() { sum_pairwise(x.items, y.items, x.full.trans(y.full.symm)) }
 
     theorem sum_zeros(n: ℕ): (Lanes::all(n, (0: A))).sum() ≈ 0 {
         match n {
