@@ -72,6 +72,29 @@ namespace Lanes<A>(n, t, m: Nat, some: 0 < n, fits: m < pow(2, 64), { op: A → 
     }
 }
 
+// One round of either loop, for whoever follows it step by step.
+namespace Lanes<A>({ n, t, m: Nat }, { some: 0 < n }, { fits: m < pow(2, 64) }, { op: A → A → A }, { gather: Lanes(n, A) → Lanes(t, A) }, { block: (i: Nat) → i + n <= m → Lanes(n, A) }) {
+    theorem next_round(x: Lanes(t, A), i: u64, there: i.toNat() + n <= m): Loop::run(count_gathered::loop(n, t, m, some, fits, op, gather, block), (x, i)) = Loop::run(count_gathered::loop(n, t, m, some, fits, op, gather, block), (both(op, x, gather(block(i.toNat(), there))), i + BitVec::ofNat(n))) {
+        let l := count_gathered::loop(n, t, m, some, fits, op, gather, block);
+        chain(Loop::repeat_unfold(_, _, _, _, _, _, l, Refl(), (x, i)), flip(Condition::choose_is(_, _, _, _, λ h => cong_fn(λ h => Loop::run(l, (both(op, x, gather(block(i.toNat(), h))), i + BitVec::ofNat(n))), le_unique(_, _, there, _)), λ no => false_elim(no(there)))))
+    }
+
+    theorem no_round(x: Lanes(t, A), i: u64, no: ¬(i.toNat() + n <= m)): Loop::run(count_gathered::loop(n, t, m, some, fits, op, gather, block), (x, i)) = (x, i) {
+        chain(Loop::repeat_unfold(_, _, _, _, _, _, count_gathered::loop(n, t, m, some, fits, op, gather, block), Refl(), (x, i)), Condition::choose_no(_, _, _, no))
+    }
+}
+
+namespace Lanes<A>({ m: Nat }, { fits: m < pow(2, 64) }, { op: A → A → A }, { value: (i: Nat) → i < m → A }) {
+    theorem next_one(i: u64, total: A, there: i.toNat() < m): Loop::run(count_gathered::loop2(m, fits, op, value), (i, total)) = Loop::run(count_gathered::loop2(m, fits, op, value), (i + 1, op(total, value(i.toNat(), there)))) {
+        let l := count_gathered::loop2(m, fits, op, value);
+        chain(Loop::repeat_unfold(_, _, _, _, _, _, l, Refl(), (i, total)), flip(Condition::choose_is(_, _, _, _, λ h => cong_fn(λ h => Loop::run(l, (i + 1, op(total, value(i.toNat(), h)))), le_unique(_, _, there, _)), λ no => false_elim(no(there)))))
+    }
+
+    theorem no_more(i: u64, total: A, no: ¬(i.toNat() < m)): Loop::run(count_gathered::loop2(m, fits, op, value), (i, total)) = (i, total) {
+        chain(Loop::repeat_unfold(_, _, _, _, _, _, count_gathered::loop2(m, fits, op, value), Refl(), (i, total)), Condition::choose_no(_, _, _, no))
+    }
+}
+
 // # The two loops with `for`
 namespace Lanes {
     // Going over the numbers below `m`, with `n` totals side by side.
