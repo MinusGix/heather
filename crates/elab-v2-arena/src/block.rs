@@ -51,11 +51,7 @@ impl Elab<'_, '_> {
     pub(super) fn closed_block(&mut self, start: usize, x: E) -> Result<E> {
         // Uses share the actual value. Keep even discarded versions and
         // unused proofs in the term so K1 checks deferred conversions.
-        let mut lets = &self.lets[start..];
-        // `{ t := t + 1; }` is `t + 1`. With the value written twice, `n` such
-        // blocks in a row would have the first one `2ⁿ` times.
-        if let Some((last, before)) = lets.split_last() && last.2 == x { lets = before; }
-        let Some((&(_, _, value, ty), before)) = lets.split_last() else { return Ok(x) };
+        let Some((&(_, _, value, ty), before)) = self.lets[start..].split_last() else { return Ok(x) };
         let mut f = self.a.shift(x, 1)?;
         f = self.a.put(Lam(ty, f))?;
         if !before.is_empty() {
