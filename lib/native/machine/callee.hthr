@@ -59,7 +59,7 @@ namespace Native {
     // The part of the stack for a routine with `n` slots that is called with the frame `f`.
     // Its own slots are below the return address, and that is the first word below the
     // caller's slots. The first `k` of these have its arguments, and are its own as well.
-    fn inner({ own: Rights }, f: Frame(own), n, k: Nat, room: Succ(n) <= f.under, few: k <= f.slots) → Frame(own) { Frame::mk(f.sound, f.low, sub(f.under, Succ(n)), BitVec::add(f.low, BitVec::ofNat(8 * sub(f.under, Succ(n)))), Refl(), Succ(n) + k, λ a in_ => f.writes(a, lt_of_lt_of_le(_, _, _, in_, room_split(n, k, f.under, f.slots, 0, room, few))), below_all(_, _, _, room_split(n, k, f.under, f.slots, 0, room, few), f.small), f.kept, f.asks, f.down) }
+    fn inner({ own: Rights }, f: Frame(own), n, k: Nat, room: Succ(n) <= f.under, few: k <= f.slots) → Frame(own) { Frame::mk(f.sound, f.offers, f.low, sub(f.under, Succ(n)), BitVec::add(f.low, BitVec::ofNat(8 * sub(f.under, Succ(n)))), Refl(), Succ(n) + k, λ a in_ => f.writes(a, lt_of_lt_of_le(_, _, _, in_, room_split(n, k, f.under, f.slots, 0, room, few))), below_all(_, _, _, room_split(n, k, f.under, f.slots, 0, room, few), f.small), f.kept, f.asks, f.down) }
 
     theorem inner_inside({ own: Rights }, f: Frame(own), n, k: Nat, room: Succ(n) <= f.under, few: k <= f.slots): Range::Inside(frame_range(inner(f, n, k, room, few)), frame_range(f)) { λ a in_ => lt_of_lt_of_le(_, _, _, in_, room_split(n, k, f.under, f.slots, 0, room, few)) }
 

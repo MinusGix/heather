@@ -43,6 +43,6 @@ error: elaboration exceeded its limit (fuel). Split the declaration into smaller
 
 So the start and the end have to be known, and the loop has to change something from outside. Then the elaborator seems to run it, and each round doubles the work. The outer loop can be a `while` too, and `decreases` doesn't help.
 
-The same function with the inner loop as a function of its own checks. `Pages::draw` in [pages.hthr](../lib/std/memory/heap/pages.hthr) is one, and called in a loop for all classes it makes `heather build` say "the kernel reached its nesting limit before it could decide this declaration" ([[heap-functions-too-large-to-compile]]).
+The same function with the inner loop as a function of its own checks. `Pages::draw` in [pages.hthr](../lib/std/memory/heap/pages.hthr) is one.
 
 **Done when** the function above checks, and the time doesn't depend on the number.

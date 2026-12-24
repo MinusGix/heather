@@ -30,6 +30,8 @@ pub struct Job {
     /// Each declaration that was elaborated.
     pub declarations: Vec<Declaration>,
     /// What the watched declaration did, once for each time it was elaborated.
+    /// Threads that share a module each check what a theorem states, and one of
+    /// them proves it.
     pub trees: Vec<Tree>,
 }
 #[derive(Clone, Debug, Default)]

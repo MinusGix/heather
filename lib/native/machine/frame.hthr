@@ -38,6 +38,7 @@ import native::table;
 import self::flow;
 import self::laid;
 import self::row;
+import self::target;
 
 namespace Native {
     // ## Registers by number
@@ -132,6 +133,8 @@ namespace Native {
     // slots, where the stack pointer is.
     struct Frame(own: Rights) {
         sound: Rights::Sound(own),
+        // It may use every feature that the target has.
+        offers: Target::Offered(Target::usual, own.features),
         low: Linear,
         under: Nat,
         sp: Linear,

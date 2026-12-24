@@ -176,6 +176,7 @@ namespace Native {
     // its constants. There is stack for the routine and for `below` words more.
     struct Begun(own: Rights, o: Layout, base, la: Linear, f: Routine, below: Nat, by_: Bits(64), v: View) {
         sound: Rights::Sound(own),
+        offers: Target::Offered(Target::usual, own.features),
         at_: v.rip = la,
         call: Lines(own, la, [call_line(by_)]),
         goes: BitVec::add(past_lines(la, [call_line(by_)]), by_) = after_bytes(base, o.start(f)),
@@ -193,7 +194,7 @@ namespace Native {
 
     fn main_frame({ own: Rights }, { o: Layout }, { base, la: Linear }, { f: Routine }, { below: Nat }, { by_: Bits(64) }, { v: View }, h: Begun(own, o, base, la, f, below, by_, v)) → Frame(own) {
         let low := v.gpr.rsp + Asm::back(8 * (below + Succ(o.slots(f))));
-        Frame::mk(h.sound, low, below, BitVec::add(low, BitVec::ofNat(8 * below)), Refl(), Succ(o.slots(f)), h.stack, h.small, v.kept, true, v.flags.df)
+        Frame::mk(h.sound, h.offers, low, below, BitVec::add(low, BitVec::ofNat(8 * below)), Refl(), Succ(o.slots(f)), h.stack, h.small, v.kept, true, v.flags.df)
     }
 
     // The call puts the address to return to in the last slot.
@@ -591,7 +592,7 @@ namespace Native {
             };
             have mine: Rights::Writes(own, Range::mk(w.gpr.rsp, room)) := eq_subst_l(λ(a: Linear) => Rights::Writes(own, Range::mk(a, room)), ready.sp, begins.room(room, second_of(words, room)));
             have text': Linux::Text(own, w.mem, after_bytes(la, front(room)), all) := eq_subst_l(λ(m: Bytewise) => Linux::Text(own, m, after_bytes(la, front(room)), all), ready.mem, text_first(all, gap)(_, text_first(in_front(all), after)(_, text)));
-            (Begun::mk(sound, chain(ready.rip, past_size(la, lines_of(setup(room)))), lines.snd, chain(jump_there(la, size, 5, front(room) + to), flip(after_two(la, front(room), to))), low_at(_, _, after_two(la, front(room), to), low_after(main_start, front(room) + to, fine.start)), low_at(_, _, after_two(la, size, 5), low_after(main_start, size + 5, call_inside(_, _, _, _, _, _, fine.size, whole))), x86::Thread::Program::Program(sound = sound, right = end_right, placed = Code::placed_in(own, _, end_code, append(pad, c.bytes), eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, append(Code::bytes(end_code), append(pad, c.bytes))), after_first, one.snd))), fine.plain, stack_, small_words(_, _, fine.words), (held_parts(own, all, gap)(_, (held_parts(own, in_front(all), after)(_, there)).fst)).fst, text', few), RoomFor::mk(mine, fine.words, ready.passed, fine.places))
+            (Begun::mk(sound, offers, chain(ready.rip, past_size(la, lines_of(setup(room)))), lines.snd, chain(jump_there(la, size, 5, front(room) + to), flip(after_two(la, front(room), to))), low_at(_, _, after_two(la, front(room), to), low_after(main_start, front(room) + to, fine.start)), low_at(_, _, after_two(la, size, 5), low_after(main_start, size + 5, call_inside(_, _, _, _, _, _, fine.size, whole))), x86::Thread::Program::Program(sound = sound, right = end_right, placed = Code::placed_in(own, _, end_code, append(pad, c.bytes), eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, append(Code::bytes(end_code), append(pad, c.bytes))), after_first, one.snd))), fine.plain, stack_, small_words(_, _, fine.words), (held_parts(own, all, gap)(_, (held_parts(own, in_front(all), after)(_, there)).fst)).fst, text', few), RoomFor::mk(mine, fine.words, ready.passed, fine.places))
         }))
     }
 
