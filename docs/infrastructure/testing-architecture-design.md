@@ -17,13 +17,20 @@ images are gone.
 2. The release build of `heather`, and `heather fmt --check lib`.
 3. The check of the library, `lib/std`, `lib/native`, `lib/k1`, `lib/x86` and `lib/c0`,
    without axioms. The tests are built at the same time.
-4. Every test binary, several at once as far as memory allows
+4. Clippy, where every warning is an error.
+5. Every test binary, several at once as far as memory allows
    (`scripts/run-test-binaries`), and the doc tests.
 
-`scripts/test --checks` stops after step 3. If a step before the tests fails, the run
+`scripts/test --checks` stops after step 4. If a step before the tests fails, the run
 ends there and says `== stopped at: … ==`. Otherwise it ends with
 `== suite: N passed, M failed, K ignored ==`. Without that line, or with
 `INCOMPLETE` in it, the suite did not finish, whatever passed before.
+
+Clippy stops nothing. What it says stands above that last line, with
+`== lints: passed ==` or `== lints: FAILED ==`, and a lint makes the run fail even if every
+test passes. `scripts/test --lints` runs clippy alone, in a few seconds after an edit.
+GitHub runs the same with the newest stable Rust, whose clippy often knows more. If yours is
+older, a line says so and gives the command that uses GitHub's.
 
 ## 2. The check of `master`
 
@@ -44,6 +51,8 @@ For each failure that the previous record doesn't have, it then
 3. halves the commits of `master` between the two until it has the one that broke it. Only
    merges and commits made directly on `master` count, so the answer is a merged branch.
    A commit that doesn't build is passed over.
+
+A lint is a failure like the others, and gets its commit too.
 
 It exits with 0 if everything passed, 1 if something failed, 2 if the suite didn't finish
 and 3 if it could not make or publish the record.
@@ -82,7 +91,7 @@ is shown until the next full run of `master`.
 
 ## 4. GitHub
 
-`.github/workflows/web.yml` runs `scripts/test`, the seven tests that need GCC 14.2.0 and
-clippy after a push to `master`, unless it changed only `issues/` or `work/`. A run that has started ends, and of the pushes
-that come meanwhile the newest is next. It uses the newest stable Rust, so a new lint
-can turn it red without a change here. It doesn't write the record of §3.
+`.github/workflows/web.yml` runs `scripts/test` and the seven tests that need GCC 14.2.0
+after a push to `master`, unless it changed only `issues/` or `work/`. A run that has started
+ends, and of the pushes that come meanwhile the newest is next. It uses the newest stable
+Rust, so a new lint can turn it red without a change here. It doesn't write the record of §3.

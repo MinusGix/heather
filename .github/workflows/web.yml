@@ -1,4 +1,4 @@
-# Lints and tests master after each push that can change a result, and any
+# Tests and lints master after each push that can change a result, and any
 # branch that someone starts it on by hand. scripts/sentinel is the other check
 # of master (docs/infrastructure/testing-architecture-design.md). The file has
 # its name from the web page that it built until December 2026.
@@ -33,13 +33,11 @@ jobs:
           echo "$RUNNER_TEMP/k1-tools" >> "$GITHUB_PATH"
           rustup toolchain install stable --profile minimal --component clippy
           rustup default stable
-      # A new lint of a new Rust must not hide what the tests say.
-      - name: Tests
+      # Clippy is part of it. A new lint of a new Rust fails the run, but only
+      # after the tests, and `scripts/test --lints` finds it on any machine.
+      - name: Tests and lints
         run: scripts/test
       # Seven tests that a plain run skips, since few machines have this GCC.
       - name: Tests that need GCC 14.2.0
         if: ${{ !cancelled() }}
         run: scripts/test -p heather-k1-owned -p heather-k1-cli -- --ignored
-      - name: Lints
-        if: ${{ !cancelled() }}
-        run: cargo clippy --keep-going --workspace --exclude heather-core-kernel --no-deps --all-targets -- -D warnings
