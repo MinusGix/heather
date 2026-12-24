@@ -86,7 +86,7 @@ started) or **discuss**.
 | `*` on `ℕ` computes: `3 * 5 = 15 { Refl() }` | done | [[nat-times-sealed-in-refl]] |
 | `∀ i < n, P`, `∃ i <= n, P` and `∀ x ∈ s, P` | done in the language, and in `ring/sums.hthr` | [[bounded-forall]] |
 | `h: g.edge(a, b)` for `h: g.edge(a, b) = true` | done in the language. The library still writes `= true` | [[bool-as-proposition]] |
-| `∈ ∉ ∪ ∩ ∖ ⊆`, `∑ x ∈ s, f(x)`, and `[1, 2]` where a set is expected, as a library declares them | done in the language. `lib/std/finite` doesn't declare them yet | [[finite-set-notation]] |
+| `∈ ∉ ∪ ∩ ∖ ⊆`, `∑ x ∈ s, f(x)`, and `[1, 2]` where a set is expected, as a library declares them | done, for lists, `FinSet` and `Multiset`. `lib/std/finite` and `lib/std/graph` use them | [[finite-set-notation]] |
 | `d ∣ n` for "divides", on any type with an instance of `Divisibility`. `a ≡ b (mod n)` is open | done | [[divides-and-congruence-notation]] |
 | `λ => e` for a function of `Unit` | done | |
 | `A * B` for two types, `Aᵀ` and `A[i, j]`, as a library declares them | done, see [the design](../language/class-notation-design.md). The matrices themselves are [planned](matrices-design.md) | [[matrix-symbols]] |
@@ -249,7 +249,7 @@ before the dot.
 | `append(xs, ys)` | 1,020 in 105 | `xs ++ ys` | `rename` | Yes, and it is the same term |
 | `same(a, b)` as a `Bool` | up to 964 in 151. Some are a local name | `a == b` | `rename` | Yes, and it is the same term: the instance that decides `a = b` on `ℕ` has `same(a, b)` as its answer ([condition.hthr](../../lib/std/core/condition.hthr#L8)) |
 | `same(a, b) = true` in a statement | 72 in 25 | `a = b` | by hand, it says something else | Yes |
-| `s.has(a) = true`, `g.edge(a, b) = true` in a statement | about 840 of 1,970 `= true` | `a ∈ s`, and `g.edge(a, b)` | by a script, since it is the same term | Needs [[bool-as-proposition]], which sorts the rest |
+| `s.has(a) = true`, `g.edge(a, b) = true` in a statement | about 840 of 1,970 `= true` | `a ∈ s`, and `g.edge(a, b)` | by a script, since it is the same term | Yes. Done in `lib/std/finite` and `lib/std/graph`. [[bool-as-proposition]] sorts the rest |
 | `(f(x)).left` | 654 in 119 | `f(x).left` | `fmt` | Yes |
 | `K.add_assoc(_, _, _)` | about 700 with two or more `_` | `K.add_assoc` | try | Yes for theorems, where a proof is expected |
 | `sym(_, _, h)`, `flip(h)` | 1,103 and 229 | `h.symm`, or nothing where both sides are known | `rename` | No, see below |
