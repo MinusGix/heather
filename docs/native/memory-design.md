@@ -232,11 +232,11 @@ The first three heaps are models. The real one is a program in Heather. It hands
 **What it doesn't have:**
 
 - *Bytes.* A block of the real heap has a place in a list of words. That the list is memory, and the place an address, is what the machine code proves for every program.
-- *Results that keep memory.* Each answer is copied out. So `served` isn't yet about the server of §2, whose store grows.
+- *Results that keep memory.* Each answer is copied out. So `served` isn't yet about the server of §2, whose store grows. `lib/std/memory/store` has such a store, proved on the real heap: [a server in 1 MiB](../../lib/std/memory/README.md#a-server-in-1-mib), whose table grows until it answers `busy`. It asks the heap directly and not with `attempt`.
 - *An `attempt` in the middle of a program,* and with it the theorem that joins the two files.
 - References, vectors in vectors, recursion, and threads. Nothing was compiled.
 
-**As machine code.** `take` and `give` of the real heap compile, with the proof about their bytes. That needs the reader of `claude/reader`, which returns `Some` and `None` next to a changed `&mut`. [heap_for_c.hthr](../../examples/compiler-sketch/heap_for_c.hthr) is built and [run from C](../../examples/compiler-sketch/heap_for_c.c): it gives the same blocks as in the checker. For blocks of 3 words:
+**As machine code.** `take` and `give` of the real heap compiled on 2026-12-24, with the proof about their bytes, with the reader of `claude/reader`, which returns `Some` and `None` next to a changed `&mut`. [heap_for_c.hthr](../../examples/compiler-sketch/heap_for_c.hthr) is built and [run from C](../../examples/compiler-sketch/heap_for_c.c): it gives the same blocks as in the checker. For blocks of 3 words:
 
 | | Instructions |
 | --- | --- |
@@ -817,7 +817,7 @@ Each step is useful if the next one never comes.
 | 4 | **`push` and giving back** | `Vec` grows in a loop. "Right, or it needs more than there is" and "nothing is lost" hold for the bytes | 3, and ownership: assumptions 1, 3 and 6 |
 | 5 | **`attempt` and `NeverStops`,** with their messages. `attempt_change` too, if it is agreed | the server of §2 compiles, `goes_on` is proved, and its three broken versions are refused with those texts. The import of §11 runs with too little memory and has whole rows, in the form that is agreed by then. One theorem joins the source's `attempt` with the machine's | 4, and ownership: assumption 4, and 7 for `attempt_change` |
 | 6 | **The need:** `needs` on the code before the optimizer, "it never holds more than before" for each pass, bounds for the library's containers | `fill_needs` for a real `Vec`, in a few lines. `heather build` prints the list | 4. The optimizer [agrees](ran-out.md#who-has-to-look-at-what): today it keeps every call, so there the line costs nothing |
-| 7 | **Programs:** pages and the first stack from Linux, `Backed`, the theorem about `main` | the server runs for a day in 1 MiB, and answers `busy` when it should | 5, and part G |
+| 7 | **Programs:** pages and the first stack from Linux, `Backed`, the theorem about `main` | the server runs for a day in 1 MiB, and answers `busy` when it should. [The program and its theorem](../../lib/std/memory/README.md#a-server-in-1-mib) are there, on lists of words | 5, and part G |
 | 8 | **Arenas,** two heaps, small arrays in the frame, long chains without stack | a parser that never heard of arenas runs in one | 5, and ownership: assumption 2 |
 
 **What would help with a heap in one's own hands,** and is small: `v.push(&mut a, 1) && w.push(&mut b, 2)` is [refused today](../../issues/lending-after-and-or.md), since the second call may not run. It could be read as the `if` that it is.
@@ -921,6 +921,9 @@ Choices: (a) After the last use, so `long_work` has that room. (b) At the closin
 
 *Recommended:* (a). It gives the plainest theorem, `HashMap::ext`. A program that works at a border, or can't afford a move, says how many entries there can be and takes `Table`, which never moves.
 A table in one piece can't have everything: if it is always the same for the same entries, it has to move at some border, in both directions.
+
+*Found with the [server in 1 MiB](../../lib/std/memory/README.md#a-server-in-1-mib):* moving back needs memory too, since both tables are there for a moment. So with (a) or (c) a `remove` can be refused when the heap is nearly full, or the table has to stay large then, and its size does depend on the past.
+In that server the table only grows. Nobody else wants the memory there, and `remove` always works. It is a table of its own, so nothing is decided by it: for `HashMap`, which programs use without thinking of memory, I still recommend (a).
 
 **121. A program with a fixed room: is that one piece of memory, or a number of pages?**
 

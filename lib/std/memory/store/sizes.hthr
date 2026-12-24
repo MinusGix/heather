@@ -1,0 +1,167 @@
+// How large the table is. For a number `q` it has homes for `4 * q` keys, room for `3 * q`
+// entries, and `7 * q` slots, which are `21 * q` words.
+import std::word;
+import std::num;
+import std::data::bitvec::facts;
+import std::memory::heap::contract;
+
+// `q` doubles when the table is full.
+fn power(level: Nat) → Nat {
+    match level {
+        Zero => 1,
+        Succ(_) with (half) => half + half
+    }
+}
+
+// And with it the size of the block.
+fn words_at(level: Nat) → Nat {
+    match level {
+        Zero => 21,
+        Succ(_) with (half) => half + half
+    }
+}
+
+theorem words_are_so(level: Nat): 21 * power(level) = words_at(level) {
+    match level {
+        Zero => by omega,
+        Succ(_) with (half) => by omega
+    }
+}
+
+// What a table at `level` has asked of its heap so far, newest first. It takes the larger block
+// before it gives the smaller one back.
+fn grown(level: Nat) → List<Ask> {
+    match level {
+        Zero => [Ask::took(21)],
+        Succ(level) with (before) => [Ask::gave(words_at(level)), Ask::took(words_at(Succ(level))), ..before]
+    }
+}
+
+// What it has asked when it wants to grow once more.
+fn growing(level: Nat) → List<Ask> { Cons(Ask::took(words_at(Succ(level))), grown(level)) }
+
+// The numbers fit into words if the largest one does.
+fn Fits(q: u64) → Sort { (21 * q).toNat() = 21 * q.toNat() }
+
+namespace Fits({ q: u64 }) {
+    theorem slots(f: Fits(q)): (3 * (7 * q)).toNat() = 3 * (7 * q).toNat() ∧ (21 * q).toNat() = 3 * (7 * q).toNat() {
+        have f: (21 * q).toNat() = 21 * q.toNat() := f;
+        ⟨by omega, by omega⟩
+    }
+
+    theorem parts(f: Fits(q)): (7 * q).toNat() = (4 * q).toNat() + (3 * q).toNat() {
+        have f: (21 * q).toNat() = 21 * q.toNat() := f;
+        by omega
+    }
+
+    theorem homes(f: Fits(q), some: 0 < q.toNat()): 0 < (4 * q).toNat() {
+        have f: (21 * q).toNat() = 21 * q.toNat() := f;
+        by omega
+    }
+
+    theorem room(f: Fits(q)): (3 * q).toNat() = 3 * q.toNat() {
+        have f: (21 * q).toNat() = 21 * q.toNat() := f;
+        by omega
+    }
+
+    // Twice as much.
+    theorem doubled(f: Fits(q)): (q + q).toNat() = q.toNat() + q.toNat() {
+        have f: (21 * q).toNat() = 21 * q.toNat() := f;
+        by omega
+    }
+
+    // If the product is right again after a division, it wasn't cut off.
+    theorem tested(right: 21 * q / 21 = q): Fits(q) {
+        have fits: (21 * q).toNat() = 21 * q.toNat() := by omega;
+        fits
+    }
+
+    theorem test_passes(f: Fits(q)): 21 * q / 21 = q {
+        have f: (21 * q).toNat() = 21 * q.toNat() := f;
+        by omega
+    }
+
+    // More room than what is full.
+    theorem more(f: Fits(q), g: Fits(q + q), some: 0 < q.toNat()): (3 * q).toNat() < (3 * (q + q)).toNat() {
+        have f: (21 * q).toNat() = 21 * q.toNat() := f;
+        have g: (21 * (q + q)).toNat() = 21 * (q + q).toNat() := g;
+        by omega
+    }
+}
+
+theorem first_fits: Fits(1) {
+    have fits: (21 * 1: u64).toNat() = 21 * (1: u64).toNat() := by omega;
+    fits
+}
+
+// # Counting entries
+// Is there room for one more? A key that is there already needs none.
+fn room_for(count, room: u64, there: Bool) → Bool { count < room || there }
+
+theorem room_or_there({ count, room: u64 }, { there: Bool }, yes: room_for(count, room, there) = true): count < room ∨ there = true {
+    if less: count < room { Inl(less) } else { Inr(yes) }
+}
+
+theorem room_if({ count, room: u64 }, there: Bool, less: count.toNat() < room.toNat()): room_for(count, room, there) = true {
+    if low: count < room { Refl() } else { false_elim(low(by omega)) }
+}
+
+theorem no_true(no: true = false): Empty { by ground() }
+
+theorem no_room({ count, room: u64 }, { there: Bool }, no: room_for(count, room, there) = false): room <= count ∧ there = false {
+    if less: count < room { false_elim(no_true(no)) } else { ⟨by omega, no⟩ }
+}
+
+theorem count_more({ count, room: u64 }, { size: Nat }, there: Bool, counted: count.toNat() = size, fits: count < room ∨ there = true): (if there { count } else { count + 1 }).toNat() = (if there { size } else { size + 1 }) {
+    match there {
+        true => counted,
+        false => match fits {
+            Inl(less) => {
+                have next: (count + 1).toNat() = size + 1 := by omega;
+                next
+            },
+            Inr(no) => false_elim(no_true(sym(_, _, no)))
+        }
+    }
+}
+
+theorem count_fewer({ count: u64 }, { size: Nat }, there: Bool, counted: count.toNat() = size, some: there = true → 0 < size): (if there { count - 1 } else { count }).toNat() = (if there { size - 1 } else { size }) {
+    match there {
+        false => counted,
+        true => {
+            have some: 0 < size := some(Refl());
+            have less: (count - 1).toNat() = size - 1 := by omega;
+            less
+        }
+    }
+}
+
+theorem full_so({ count, room: u64 }, { size: Nat }, counted: count.toNat() = size, full: room <= count, fits: size <= room.toNat()): room.toNat() = size { by omega }
+
+// # Small tables
+theorem twenty_one: BitVec::toNat(BitVec::ofNat<64>(21)) = 21 { by omega }
+
+theorem large_word: 86017 <= pow(2, 64) { le_of_leb(_, _, Refl()) }
+
+theorem not_so_large({ x, all: Nat }, p: all <= mul(21, x), large: 86017 <= all, small: x <= 4096): Empty { by omega }
+
+theorem Fits::small({ x: u64 }, small: x.toNat() <= 4096): Fits(x) {
+    match Word::mul_known(64, 21, x) {
+        Inl(whole) => {
+            have is := whole.right;
+            rw(twenty_one) in is;
+            have fits: (21 * x).toNat() = 21 * x.toNat() := by omega;
+            fits
+        },
+        Inr(cut) => false_elim({
+            rw(twenty_one) in cut;
+            not_so_large(cut, large_word, small)
+        })
+    }
+}
+
+// So a table that isn't large can always say twice its size.
+theorem small_fits({ q: u64 }, small: q.toNat() <= 1024): Fits(q + q) {
+    have twice: (q + q).toNat() <= 4096 := by omega;
+    Fits::small(twice)
+}

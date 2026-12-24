@@ -53,6 +53,13 @@ There are two things to do:
    `by ground(at)` doesn't prove `c` either. `Condition::choose_is` and `choose_no` in `lib/std/core/loop.hthr` are about the other form, but take the test, both
    branches and a proof as arguments.
 
+`Condition::if_rule` in `lib/std/core/loop.hthr` covers the form with a proof, when the test is a proposition. For `if h: b { … }` with a `Bool` it doesn't: there the kernel says
+"type mismatch" for the whole theorem. `Store::set` in `lib/std/memory/store/growing.hthr` tests `self.has_room(k) = true` for this reason. In the theorem about it,
+`if room: s.has_room(k) = true { … }` doesn't work either. The goal of the first branch has a proof of its own in it, and not `room`:
+
+    expected: …Store::put(s, k, v, Condition::yes(Compare::eq_test, @2))…
+       found: …Store::put(s, k, v, room)…
+
 If every `if` were `Condition::choose`, with a branch that ignores its proof where it doesn't need it, one lemma would do. Or `Condition::taken` and
 `either_case` take `yes: (h: P) → …` and the elaborator turns the plain form into it.
 
