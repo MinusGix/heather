@@ -7,188 +7,50 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ## Holds up work
 
-### 170. A library function for copying bytes
+### 190. What is the running time of a function?
 
-Programs copy bytes with a loop today:
+You asked on 24 December whether counting questions is the "real" complexity, or whether it should come from the compiler's language. [The answer, with an example](library/cost-design.md#is-that-the-real-complexity): it isn't the real one, and yes.
 
-```heather
-for i in n { out[i] := from[i]; }          // one byte in each round
-out.copy_from(from, n);                    // the proposal: a function of the library
-```
-
-The processor has an instruction that copies a whole piece of memory, `rep movsb`. It is 7 to 55 times as fast as our loop, depending on the size ([measured](../bench/what-would-help.md)). The function would become this instruction.
-A program also gets easier to prove: the loop in [copy_bytes.hthr](../bench/programs/copy_bytes/copy_bytes.hthr) needs a proof of 20 lines, and the function brings its theorem along. That the instruction
-copies is [proved from its bytes](../lib/x86/Thread/Programs/RepMovs.hthr) already.
-
-The compiler should also find such loops by itself, and that is [an issue of its own](../issues/optimizer-loop-that-copies.md). It comes second, because a loop that looks a little different would lose the speed.
-
-- (a) The function now, and loops later. *Recommended.*
-- (b) Only loops.
-
-Waits: `copy_bytes`, and 163 has to come first.
-
-### 163. The direction flag
-
-`rep movsb` can copy upwards or downwards. A switch in the processor says which, the direction flag. If it stood the wrong way, `copy` would write to the memory *before* its target.
-
-Every C compiler on Linux follows one rule here: the flag says "upwards" at each call and at each return. Our theorems about functions don't mention it yet. So a compiled function can't know how the flag stands when it is called.
-
-- (a) The rule goes into what every function is promised and has to keep, next to the rules for the stack and for the registers that a function gives back. No compiled code gets longer. *Recommended.*
-- (b) `copy` sets the flag itself with one more instruction, `cld`. Then nothing is promised.
-
-Waits: 170. It touches the statement about every program in `lib/x86`, so it is a change of its own.
-
-### 190 to 193. How to say how much work a program does
-
-This is about computational complexity: "merge sort needs at most `n * ⌈log₂ n⌉` comparisons". One can't just write `cost(f) <= …`, because two functions that return the same are *equal* in Heather, also if one of them does twice the work:
+- A binary search in a *linked* list asks 20 questions about a million elements, and still walks through the list to get to the middle. So "few questions" isn't "fast".
+- The compiler's language is data, so two programs for the same function can have different times. An operation has a price, and the time is the sum.
+- The program stays as one writes it. The compiler works out the dearest round, 9 operations for `lower_bound`. A person proves only how many rounds there are:
 
 ```heather
-fn once(x: ℕ, slow: ℕ → ℕ) → ℕ { let y = slow(x); y + y }
-fn twice(x: ℕ, slow: ℕ → ℕ) → ℕ { slow(x) + slow(x) }        // once = twice, so cost(once) = cost(twice)
+theorem lower_bound_time(…): lower_bound_native.time(xs, n, c) <= 9 * (n.log2() + 1) + 3
 ```
 
-So the function gets the comparison from outside, and may change it. A program passes an ordinary one. A proof passes one that counts:
-
-```heather
-let mut counting = Counting { does: less, calls: 0 };
-let sorted = merge_sort(&mut counting, xs);
-// the theorem: counting.calls <= len(xs) * len(xs).log2_up()
-```
-
-It is built and proved for [merge sort](../lib/std/cost/merge_sort.hthr), binary search and the list that grows. The [design](library/cost-design.md) compares it with four other ways.
-
-- **190.** Is this the way for the rest of the library? *Recommended: yes.*
-- **191.** Does everybody else get a plain `sort(xs)` that passes an ordinary comparison? *Recommended: yes,* for the few functions where the number of calls matters.
-- **192.** To prove something about a function that calls itself, one follows each way through its body. That rule is written by hand today, 30 lines for `merge`. Should Heather make it? *Recommended: yes.* It helps every proof about such a function, not only those about cost.
-- **193.** Is `⌈log₂ n⌉` written like that, or `n.log2_up()` as now? *Recommended:* as now, until `⌊x⌋` and `⌈x⌉` exist for the real numbers.
+- (a) This is what running time means. Counting what is handed in stays for claims about a method, such as "no sort can do with fewer comparisons". *Recommended,* and a trial with `lower_bound` starts now.
+- (b) Handing in stays the main way.
 
 Waits: more programs with a cost, such as hash tables and Dijkstra's algorithm.
 
-### 400 to 407. How library code is written
+### 404. How library code is written
 
-You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December, and said what looks wonky. Most of it is the same in many files, so each question here is about one spelling for all of `lib/std`. "Today" is
-what the library has now. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts, and [this file](library/matrices/5-after.hthr) is matrix.hthr with the recommended answers to 400 to 404. It isn't checked yet.
+You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts and your answers to 400 to 409, and [this file](library/matrices/5-after.hthr) shows most of it.
 
-Waits: the repair of `lib/std/linear`, and then of the files under "Worth reading". Nothing in `lib/` is rewritten before you answer.
+#### 404. No values for places outside a matrix
 
-#### 407. Saying that a test comes out true
-
-Two things look alike. A *proposition* is something that one proves, such as `a < b`. A *test* computes `true` or `false`, such as `g.edge(a, b)`: is there an edge from `a` to `b` in the graph `g`?
-A theorem speaks about propositions, so a test needs `= true` behind it. You asked why it isn't `s.Has(a)`. The rule of 16 August only says that a relation in a statement is a proposition. It doesn't say how to write that for a test.
+You said: a matrix should ask for proofs that a place is inside, and no junk values. Today an entry is a function of *all* numbers, and says 0 outside:
 
 ```heather
-// today
-theorem ends(g: Graph<V>, { a, b: V }, h: g.edge(a, b) = true): g.nodes.has(a) = true ∧ g.nodes.has(b) = true
-theorem all_iff(s: FinSet<A>, p: A → Bool): s.all(p) = true ↔ (∀ a: A, s.has(a) = true → p(a) = true)
+struct Matrix<K, m, n> { entry: ℕ → ℕ → K }                              // today
+fn of(rows) { Matrix { entry: λ i j => rows.get(i).unwrap_or([]).get(j).unwrap_or(0) } }
 
-// (a) a test, where a proposition is expected, says that it is true
-theorem ends(g: Graph<V>, { a, b: V }, h: g.edge(a, b)): a ∈ g.nodes ∧ b ∈ g.nodes
-theorem all_iff(s: FinSet<A>, p: A → Bool): s.all(p) ↔ (∀ a ∈ s, p(a))
-
-// (b) each test gets a proposition beside it, with a capital letter
-theorem ends(g: Graph<V>, { a, b: V }, h: g.Edge(a, b)): a ∈ g.nodes ∧ b ∈ g.nodes
-theorem all_iff(s: FinSet<A>, p: A → Bool): s.All(p) ↔ (∀ a ∈ s, p(a) = true)
+struct Matrix<K, m, n> { entry: ∀ i < m, ∀ j < n, K }                    // as you want it
+fn of(rows) { Matrix { entry: λ i j => rows[i][j] } }
 ```
 
-- (a) *Recommended.* `if g.edge(a, b) { … }` reads a test like this already, and Lean does it in statements too. `g.edge(a, b)` is then short for `g.edge(a, b) = true`, so no proof changes. Where a proposition exists, one writes that: `a <= b`, `a ∈ s`, and `∧` instead of `&&`. Sets need no `s.Has(a)`, because `s.has(a)` says it.
-- (b) Two names for each test, and a proof that they agree. `p(a)` keeps its `= true`, since `p` can be any function.
-- (c) `= true` stays.
+`A[7, 9]` is refused in both, when it isn't inside. The difference is in definitions and in what a goal can show.
 
-The library has `= true` 1,970 times, and about 840 of them are such tests. [The issue](../issues/bool-as-proposition.md) sorts the rest.
+The second form was tried on 24 December and lost, for three reasons. Two are weaknesses of our tools:
 
-#### 400. Where a type says its size
+1. **Sums.** `∑ k < n, A[i, k] * B[k, j]` needs `k < n` inside of the sum, and the library's sum gives its terms no proof. The trial had a second kind of sum. There should be one kind, and it gives the proof.
+2. **Two proofs of `k < n` are two different things to the checker,** so `A[i, k]` with one isn't `A[i, k]` with the other, and `rw` finds nothing. The kernel has a way out that the trial didn't use: a proposition in bars, `∥k < n∥`, says *that* it holds, and all proofs of it are the same.
+3. **`m + n` rows where `n + m` are expected** needs a step that changes the proofs. That is `↑A` (question 235).
 
-You decided `Matrix<K, m, n>`: first what is in it, then the sizes, all in `<…>`. Three other types have a size, and each writes it in its own way:
+A new trial does the same proofs with one kind of sum and with the bars. It is a guess that this is enough. *Recommended:* if `mul_assoc`, `solve` and the determinant don't get longer, the library changes. Nothing waits for you here, except if you see it differently.
 
-```heather
-Buffer<A>(n)       Buffer<A, n>       // a list with room for at most `n` items
-Lanes(4, u32)      Lanes<u32, 4>      // four numbers side by side, which the processor adds at once
-Vector<A>(n)       Vector<A, n>       // a list of exactly `n` items
-// today           (a)
-```
-
-- (a) All like `Matrix`. Round brackets are then for a type that only has a number, `BitVec(8)`, and for one that says something, `Distance(g, s, a, d)`: "the way from `s` to `a` in `g` has length `d`". *Recommended.*
-- (b) Only `Matrix` and its vectors.
-
-There are two types named `Buffer`, and [the older one](../lib/std/data/list/buffer.hthr) writes `Buffer(A, n)`. It would follow too.
-
-#### 401. Is there a `()` after a proof?
-
-You decided that a call has its `()`: `xs.len()`, `it.next()`. A field has none: `pair.fst`. The third kind is a theorem that takes a proof and gives another. Below, `hg` says that `q` is the derivative of `g`, and `hg.neg` then says that `-q` is the derivative of `-g`.
-
-```heather
-theorem sub(…, hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Deriv(d, f - g, p - q) { hf.add(hg.neg) }      // (a), and today
-theorem sub(…, hf: Deriv(d, f, p), hg: Deriv(d, g, q)): Deriv(d, f - g, p - q) { hf.add(hg.neg()) }    // (b)
-```
-
-You chose `hg.neg` on 23 December. Does that still hold, now that a call has its `()`?
-
-- (a) Yes. Nothing runs in a proof, so there is nothing to call. The checker refuses `xs.len` and `hg.neg()`, and says how to write them. *Recommended.*
-- (b) No. Then there is one rule: only fields go without `()`.
-
-#### 402. A function without parameters
-
-`Vec::new` is the empty list that can grow. It takes nothing, so `()` would hold nothing. The library has both: 221 such functions are declared without `()`, and 496 with.
-
-```heather
-let mut v := Vec::new;       // (a)
-let mut v := Vec::new();     // (b)
-```
-
-- (a) Without. It is the same value each time, like `π` or `Matrix::identity`. I would also call it `Vec::empty`, as in `TreeMap::empty`, since `new` sounds as if something happens. *Recommended.*
-- (b) With, as in Rust.
-
-#### 403. Which functions go behind the dot?
-
-You want `row.len()` and not `len(row)`. The same question comes up for every function on lists. This is from `merge_sort.hthr`, the length of the first half:
-
-```heather
-len(take(xs, len(xs) / 2))        // today: read it from the inside out
-xs.take(xs.len() / 2).len()       // (a): read it from left to right
-```
-
-- (a) Behind the dot goes what is about one thing: `xs.len()`, `xs.map(f)`, `rows.width()`. In front stays what treats two things alike, `gcd(a, b)`, `max(a, b)`, `dot(x, y)`, and what makes something new, `range(n)`, `Matrix::of(rows)`. *Recommended.*
-- (b) Everything goes behind the dot, `a.gcd(b)` too.
-
-#### 404. An item that may not be there
-
-`rows[i]` is item `i` of the list, and it needs a proof that the list is that long. You wrote it for `Matrix::of`, which makes a matrix from lists of numbers. But a matrix there is a function that answers for *every* `i` and `j`, also outside, where it says 0. So there is no proof.
-
-```heather
-or_pad(nth(or_pad(nth(rows, i), Nil), j), 0)        // today
-rows.get(i).unwrap_or([]).get(j).unwrap_or(0)       // (a)
-rows.get_or(i, []).get_or(j, 0)                     // (b)
-```
-
-`get` gives `Some(row)`, or `None` if the list is too short, and `unwrap_or` says what to take for `None`.
-
-- (a) The two steps. `Vec`, `Buffer` and the maps have a `get` like this. `nth` and `or_pad` go. *Recommended.*
-- (b) One function for both steps. It is shorter, and one name more.
-
-#### 405. "For all `i` below `n`"
-
-A sum says it in a short form, `∑ i < n, f(i)`. A statement can't:
-
-```heather
-∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, A[i, j] ≈ B[i, j]       // today: all entries are the same
-∀ i < m, ∀ j < n, A[i, j] ≈ B[i, j]                                // (a)
-```
-
-- (a) Yes, also with `<=`, and `∃ i < n, …` for "there is an `i` below `n`". To the checker it is the same statement, so no proof changes. *Recommended.* [The issue](../issues/bounded-forall.md).
-- (b) No.
-
-#### 406. Turning an equation around
-
-Take `h: a = b` and `g: b = c`. Turning `h` around gives `b = a`. Joining the two gives `a = c`. The library has several names for each:
-
-```heather
-sym(_, _, h)    flip(h)    data_sym(…)       h.symm            // b = a
-trans(_, _, _, h, g)       chain(h, g)       h.trans(g)        // a = c
-// today                                     (a)
-```
-
-- (a) `h.symm` and `h.trans(g)`. For `=` the checker has to learn it, which is a small change. With three or more steps one writes a `calc`. *Recommended.* If 401 is (b), it is `h.symm()`.
-- (b) `flip(h)` and `chain(h, g)`, which work today. The other names go.
+For lists where nobody can know that an item is there, it is `rows.get(i).unwrap_or([])`.
 
 ### Needs some thought, and holds up little
 
@@ -266,16 +128,17 @@ A *fast kernel* checks everything that you write. A *small kernel* is written to
 
 ### Libraries for C, and running programs
 
-A file can be built so that C calls its functions. C knows nothing of our proofs, so the code tests at the border what a theorem needs. [Why, 25 to 30](native/compiler-design.md#questions-about-object-files), and [27 and 28](native/representations-design.md#questions-for-minus).
+A file can be built so that C calls its functions. C knows nothing of our proofs, so the code tests at the border what a theorem needs. [Why, 25 to 31](native/compiler-design.md#questions-about-object-files), and [27 and 28](native/representations-design.md#questions-for-minus).
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
 | **25** | Where are the library's checked modules kept? The first `heather build` checks the compiler's proofs, 41 seconds. With a cache in each project, each new project would wait that long | The library's in one place for all projects, a project's own in its `target/cache` | |
-| **26** | `heather run` checks the proof about the bytes before it starts them, as `heather build` does. Is that worth its time? A run takes about 3 seconds, and [can take less](../issues/compiler-questions-load-the-rules-again.md) | Yes. You want to refuse whatever isn't sure (answer 23) | |
+| **26** | `heather run` checks the proof about the bytes before it starts them, as `heather build` does. Is that worth its time? A run takes about 1.6 seconds | Yes. You want to refuse whatever isn't sure (answer 23) | |
 | **27** | A library can say how a type is kept in words, such as `Option<Handle>` as one pointer where `None` is null. Does a type have one such way, or can each function choose? | One for a type | The first such type |
 | **28** | Who may say it for a type that isn't theirs? Two libraries could both do it for `Option<Handle>` | Only the module that declares one of the types in it, here `Handle` | The first such type |
 | **29** | C calls `memcpy(to, 4, from, 4, 9)`. The code tests `n <= len(to)` first. What happens when that fails? | The program stops there, with "Illegal instruction". Nothing was changed, and nobody can overlook it. An error result would have no room in `memcpy`, and C can forget to look | |
 | **30** | `parse.hthr` has an axiom that `digits` doesn't use. May `digits` be built? | Not for now: a file with an axiom, or one that imports it, is refused. Later the kernel could say which axioms a proof uses | |
+| **31** | A struct has two proofs inside, and code can decide only one of them: `struct Known { value: u64, small: value < 10, xs: List<u8>, all: xs == [1, 2] }`. Is `small` tested when C passes one? | No: half of the proofs don't make a `Known`, so the theorem couldn't say what the test is good for. The output names `all` as the field that is in the way | |
 
 ### What a proof says about the processor
 

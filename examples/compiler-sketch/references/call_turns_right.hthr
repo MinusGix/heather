@@ -200,12 +200,12 @@ namespace Places {
 
         theorem self_le(k: Nat): k <= k { by omega }
 
-        theorem names_call(k: Nat, t: Rows(), c: Call, G: Good(k, t), F: There_all(k, t, c), kind: Name → Kind, T: Turn, open: Nat → Bool): used_call(k, facts(k, t), kind, T, c, open) == used_names(k, facts(k, t), kind, use_of, used_names(k, facts(k, t), kind, along_of, T, each(up(k), along_regs(c, open))), turns(k, t, c, open)) {
+        theorem names_call(k: Nat, t: Rows(), c: Call, G: Good(k, t), F: There_all(k, t, c), kind: Name → Kind, T: Turn, how: Nat → Way): used_call(k, facts(k, t), kind, T, c, how) == used_names(k, facts(k, t), kind, use_of, used_names(k, facts(k, t), kind, along_of, T, each(up(k), along_regs(c, how))), turns(k, t, c, how)) {
             let f = facts(k, t);
-            let A = used_names(k, f, kind, along_of, T, each(up(k), along_regs(c, open)));
-            let first: used_lent(f, kind, along_of, T, c.lent)(|j| Bool::not(open(j))) == A = names_lent(k, f, kind, along_of, T, c.lent)(|j| Bool::not(open(j)));
-            let second: used_lent(f, kind, use_of, A, c.lent)(open) == used_regs(f, kind, A, lent_open(c.lent)(open)) = chain(names_lent(k, f, kind, use_of, A, c.lent)(open), flip(names_regs(k, f, kind, A, _)));
-            let regs: used_regs(f, kind, used_lent(f, kind, use_of, used_lent(f, kind, along_of, T, c.lent)(|j| Bool::not(open(j))), c.lent)(open), c.passed) == used_names(k, f, kind, use_of, A, each(up(k), sent_regs(c, open))) = chain(mapped(|T: Turn| used_regs(f, kind, used_lent(f, kind, use_of, T, c.lent)(open), c.passed), first), chain(mapped(|T: Turn| used_regs(f, kind, T, c.passed), second), chain(flip(regs_append(f, kind, A, c.passed, lent_open(c.lent)(open))), names_regs(k, f, kind, A, _))));
+            let A = used_names(k, f, kind, along_of, T, each(up(k), along_regs(c, how)));
+            let first: used_lent(f, kind, along_of, T, c.lent)(|j| writes_along(how(j))) == A = names_lent(k, f, kind, along_of, T, c.lent)(|j| writes_along(how(j)));
+            let second: used_lent(f, kind, use_of, A, c.lent)(|j| takes_turn(how(j))) == used_regs(f, kind, A, lent_open(c.lent)(|j| takes_turn(how(j)))) = chain(names_lent(k, f, kind, use_of, A, c.lent)(|j| takes_turn(how(j))), flip(names_regs(k, f, kind, A, _)));
+            let regs: used_regs(f, kind, used_lent(f, kind, use_of, used_lent(f, kind, along_of, T, c.lent)(|j| writes_along(how(j))), c.lent)(|j| takes_turn(how(j))), c.passed) == used_names(k, f, kind, use_of, A, each(up(k), sent_regs(c, how))) = chain(mapped(|T: Turn| used_regs(f, kind, used_lent(f, kind, use_of, T, c.lent)(|j| takes_turn(how(j))), c.passed), first), chain(mapped(|T: Turn| used_regs(f, kind, T, c.passed), second), chain(flip(regs_append(f, kind, A, c.passed, lent_open(c.lent)(|j| takes_turn(how(j))))), names_regs(k, f, kind, A, _))));
             chain(mapped(|T: Turn| used_stored(f, kind, c, T, k), regs), chain(names_owners(kind, k, t, c, G, F, _, k)(self_le(k)), flip(names_append(k, f, kind, use_of, A, lent_owners(k, t, c)(k), _))))
         }
 
@@ -498,8 +498,8 @@ namespace Places {
         // ## The whole call
         // What the call needs, over what `Call_fits` says: each reference that is sent is still there
         // when all of them were used, and each result goes to one register.
-        struct Call_turns(k: Nat, t: Rows(), c: Call, open: Nat → Bool) {
-            sent_: (y: Nat) → Listed(each(up(k), sent_regs(c, open)), y) → Here(row_at(use_all(k, use_of, use_all(k, along_of, t, each(up(k), along_regs(c, open))), each(up(k), sent_regs(c, open))), y)),
+        struct Call_turns(k: Nat, t: Rows(), c: Call, how: Nat → Way) {
+            sent_: (y: Nat) → Listed(each(up(k), sent_regs(c, how)), y) → Here(row_at(use_all(k, use_of, use_all(k, along_of, t, each(up(k), along_regs(c, how))), each(up(k), sent_regs(c, how))), y)),
             once: (r, q, l: Nat) → pick(c.back, r) == Some(l) → pick(c.back, q) == Some(l) → r == q
         }
 
@@ -550,15 +550,15 @@ namespace Places {
         // What we believe of the routine's table says the same of whose turn it is.
         theorem turns_believed({ f: Facts }, { c: Call }, { end, v: Rows() }, { E: Turn }, B: Believed(f, c, end, v), Q: Turns(count(c), end, E)): Turns(count(c), v, E) { Turns::mk(|i, h| Q.mine(i, chain(flip(B.mine(i, mine_here(_)(h))), h)), |i, j, no, h, g| chain(Q.free(i, j, no, B.was(i, h), B.was(j, g)), mapped(Bool::not, flip(B.up(i, j, h, g))))) }
 
-        theorem call_turn_right(k: Nat, t: Rows(), c: Call, open, steady: Nat → Bool, end: Rows(), d: Nat, T, E: Turn, G: Good(k, t), F: Call_fits(k, t, c, end, d), R: Turns(k, t, T), Q: Turns(count(c), end, E), N: Call_turns(k, t, c, open), L: Vague(facts(k, t), c, end)): Turns(k, after_routine(k, t, c, end, before_call(k, t, c, open, steady)), returned_turn(k, facts(k, t), used_call(k, facts(k, t), kinds(k, t), T, c, open), c, facts(count(c), end), E)) {
+        theorem call_turn_right(k: Nat, t: Rows(), c: Call, how: Nat → Way, steady: Nat → Bool, end: Rows(), d: Nat, T, E: Turn, G: Good(k, t), F: Call_fits(k, t, c, end, d), R: Turns(k, t, T), Q: Turns(count(c), end, E), N: Call_turns(k, t, c, how), L: Vague(facts(k, t), c, end)): Turns(k, after_routine(k, t, c, end, before_call(k, t, c, how, steady)), returned_turn(k, facts(k, t), used_call(k, facts(k, t), kinds(k, t), T, c, how), c, facts(count(c), end), E)) {
             let f = facts(k, t);
             let m = count(c);
             let g = facts(m, end);
             let js = homes_of(k, t, c);
-            let S = used_call(k, f, kinds(k, t), T, c, open);
-            let P = call_steps(k, t, c, open, steady, end, d, G, F, L);
-            let u = before_call(k, t, c, open, steady);
-            let w = put_all(k, t, c, open, steady, end);
+            let S = used_call(k, f, kinds(k, t), T, c, how);
+            let P = call_steps(k, t, c, how, steady, end, d, G, F, L);
+            let u = before_call(k, t, c, how, steady);
+            let w = put_all(k, t, c, how, steady, end);
             let v = after_routine(k, t, c, end, u);
             let there_ = F.there_;
             let W = P.around.fewer;
@@ -568,15 +568,15 @@ namespace Places {
             let y_ = result(k, t, c, end);
             let V = beside_results(w, end, y_);
             // All that is sent was used.
-            let ys = each(up(k), along_regs(c, open));
+            let ys = each(up(k), along_regs(c, how));
             let A = turn_all(k, along_of, f, kinds(k, t), t, T, G, R, weaker_self(_), kinds_right(k, t), ys)(still_along(k, t, G, ys)(|y, h| {
-                let ⟨a, p, in_⟩ = listed_up(k, y, along_regs(c, open))(h);
-                let ⟨j, is_⟩ = open_lent(c.lent, a)(|j| Bool::not(open(j)), in_);
+                let ⟨a, p, in_⟩ = listed_up(k, y, along_regs(c, how))(h);
+                let ⟨j, is_⟩ = open_lent(c.lent, a)(|j| writes_along(how(j)), in_);
                 along(|y: Nat| Here(row_at(t, y)), p, there_.lent(j, a, is_))
             }));
-            let O = turn_all(k, use_of, f, kinds(k, t), _, _, A.fewer.good, A.turns, A.weaker, A.kinds_, turns(k, t, c, open))(still_append(k, _, A.fewer.good, lent_owners(k, t, c)(k), _, still_regs(k, _, A.fewer.good, _)(N.sent_))(|x, l| owners_low(k, t, c, x, k)(l)));
-            let called = names_call(k, t, c, G, there_, kinds(k, t), T, open);
-            let before: Turns(k, u, S) = turns_fewer(P.dims, along(Turns(k, use_sent(k, t, c, open)), flip(called), O.turns));
+            let O = turn_all(k, use_of, f, kinds(k, t), _, _, A.fewer.good, A.turns, A.weaker, A.kinds_, turns(k, t, c, how))(still_append(k, _, A.fewer.good, lent_owners(k, t, c)(k), _, still_regs(k, _, A.fewer.good, _)(N.sent_))(|x, l| owners_low(k, t, c, x, k)(l)));
+            let called = names_call(k, t, c, G, there_, kinds(k, t), T, how);
+            let before: Turns(k, u, S) = turns_fewer(P.dims, along(Turns(k, use_sent(k, t, c, how)), flip(called), O.turns));
             let frees: Frees(k, t, S.free) = along(Frees(k, t), flip(chain(mapped(|T: Turn| T.free, called), chain(names_free(k, f, kinds(k, t), use_of, _, _), names_free(k, f, kinds(k, t), along_of, T, _)))), R.free);
             let I = put_turns(k, js, left_in(k, t, c, end), u, W.good, |j, i| homes_low(k, t, c, j, i), |j, n, over| came_fresh(k, t, c, row_at(end, j), _, G, F.big, n, along(|m: Nat| m <= n, W.size, over)), m);
             let big: k <= n0 = along(|n: Nat| k <= n, flip(P.size), F.big);

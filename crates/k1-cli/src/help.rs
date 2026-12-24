@@ -71,8 +71,8 @@ the --root directory. Press Ctrl-C to stop.",
     Page {
         name: "run",
         summary: "Call a function and print the answer",
-        text: "heather run <module::function> [<argument>...]
-       heather run <file.hthr>::<function> [<argument>...]
+        text: "heather run [options] <module::function> [<argument>...]
+       heather run [options] <file.hthr>::<function> [<argument>...]
 
 Compiles the function and calls it. An argument is a number, true or false, or
 a list of numbers such as 10,20,12.
@@ -80,6 +80,9 @@ a list of numbers such as 10,20,12.
 A function on machine words, Bool and lists of words, such as u64 and List<u8>,
 gets the same machine code as from `heather build`. Any other is refused, and the
 message says why.
+
+  --timings         Print where the time went
+  --profile <file>  Write every phase and module with its time, as JSON
 
   heather run main::sum 10,20,12",
     },

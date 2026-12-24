@@ -32,3 +32,5 @@ The text before the move to K1: `git show legacy-final-2026-12:issues/cost-aware
 ## Log
 
 - 2026-12-24: Answered by `docs/library/cost-design.md`. The separation is a definition in the library and needs no change to the kernel: what is counted is an operation that is lent to the program (`Operation` in `lib/std/cost/operation.hthr`). The program's behaviour is its run with `Plain`, its cost the run with `Counting`, and one theorem covers both. The examples are merge sort and Euclid, and binary search, a growing vector, a binary counter and union-find beside them. This can be closed when Minus has answered question 190.
+- 2026-12-24: Minus asked whether questions asked are the "real" complexity, and finds the lent form hard to apply to real code. They aren't the running time: `xs[middle]` in a linked list walks. The proposal is now that the running time of a function is the number of operations of
+  its compiled program, `lower_bound_native.time(xs, n, c) <= 9 * (n.log2() + 1) + 3`, for ordinary code ("Is that the real complexity?" in `docs/library/cost-design.md`, question 190). Next: a trial with `lower_bound`.

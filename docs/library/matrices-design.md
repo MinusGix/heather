@@ -67,6 +67,16 @@ What we lose is that nothing stops `A.entry(7, 9)`. That is what `A[i, j]` is fo
 and `entry` is only for definitions. `matrix.hthr` still has `A.at(i, j)` from before `A[i, j]` could be written. It demands the same, but the proofs stay in its term, so
 inside of a sum it has to be `entry`: the terms of a sum are a function of `k` alone.
 
+**This is open again.** Minus, 2026-12-24: "We should perhaps make so Matrix requires proofs you're in bound. I heavily dislike junk values, the proofs can be inferred in context 98% of the times". The three rows of the table are weaknesses of our tools, more than reasons.
+A new trial is to do `mul_assoc`, `beside_assoc`, `solve` and the determinant with
+
+- one kind of sum, which hands `k < n` to its terms ([[sum-body-knows-its-range]], the second kind of access there), and no second set of theorems,
+- the proofs in bars, `entry: (i, j: ℕ) → ∥i < m∥ → ∥j < n∥ → K`. The kernel treats any two proofs of a proposition in bars as the same, so `rw` shouldn't care which one is there. The second trial didn't use this. A value may not be computed from such a proof, and an entry of a list, `rows[i]`, wants the bare proof, so
+  `Matrix::of` has to get one back. `i < m` can be decided, and for such propositions `Squash::recover` does it. Whether that computes well enough is one of the things to find out,
+- a cast for `m + n` where `n + m` is expected.
+
+If the proofs don't get longer and checking doesn't get slower, the library changes. If they do, the trial says at which step, and that becomes an issue. See question 404 in [questions.md](../questions.md).
+
 ## Vectors
 
 A vector is a matrix with one column: `Vector<n, K>` is `Matrix<n, 1, K>`, and `x[i]` is its entry (checked). Then `A * x` is the product that we have,
@@ -74,6 +84,9 @@ A vector is a matrix with one column: `Vector<n, K>` is `Matrix<n, 1, K>`, and `
 sides at once are `A * X ≈ B`, and the inverse is one of these.
 
 The price is `A.row(i)` for a row, since `A[i]` with one number is only there for vectors.
+
+**To be tried: a type of its own.** Minus, 2026-12-24: "so Vector gets its own linear algebra focused type". The list of `n` items is called `Array<A, n>` from now on, so the name `Vector` is free for this one. As a type of its own, `struct Vector<K, n> { entry: … }`, it has no `entry(i, 0)`, no
+`match j` in `Vector::ext`, and goals that say `Vector`. Then `A * x` is a second product, and `(A * B) * x ≈ A * (B * x)` is a second theorem. The next trial shows how much is needed twice.
 
 ## Sizes
 

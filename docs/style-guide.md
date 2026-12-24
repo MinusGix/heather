@@ -46,9 +46,19 @@ Agreed with Minus on 2026-12-22. The formatter does not make these changes yet
 - A signature broken over lines has its `{` on a line of its own. A signature on
   one line ends with it.
 - A function that is called has its `()`, also when there is nothing in it:
-  `it.next()`, `xs.partition()`. A field has none: `p.fst`.
-- What a type holds comes before its sizes: `Matrix<K, m, n>`, and the same in
-  functions, `<K: Semiring, n: ℕ>`.
+  `it.next()`, `xs.partition()`, `Vec::new()`. A field has none: `p.fst`. A
+  theorem without arguments has none either: `h.symm`, `hf.neg`. A proof isn't
+  computed, so there is no work that `()` would point at.
+- What a function is mostly about stands before the dot: `xs.map(f)`, `n.range()`,
+  `x.dot(y)`. For two of the same kind both are fine, `gcd(a, b)` and `a.gcd(b)`.
+  What makes a value of a type is named after the type: `Matrix::of(rows)`.
+- An equation is turned around with `h.symm`, and two are joined with `h.trans(g)`.
+- What a type holds comes before its sizes, all in `<…>`: `Matrix<K, m, n>`,
+  `Buffer<A, n>`, `Lanes<u32, 4>`. The same in functions, `<K: Semiring, n: ℕ>`.
+  Round brackets are for a type that only has a number, `BitVec(8)`, or that says
+  something, `Distance(g, s, a, d)`.
+- A `Vec<A>` grows, an `Array<A, n>` or `[A; n]` has exactly `n` items, and a
+  `Vector<K, n>` is the one of linear algebra.
 - Code in documents, comments and sketches follows these rules too: `a * b` and
   `1`, not `M.mul(a, b)` and `M.one`.
 
