@@ -110,7 +110,7 @@ theorem places_le(m: Method<ℕ, Bool, ℕ>): ∀ q, a, b: ℕ, (∀ k: ℕ, a <
                 Inl(more) => {
                     let ⟨one, _⟩ := h(a, le_refl(a), by omega);
                     let ⟨two, _⟩ := h(a + 1, by omega, more);
-                    have no: a = a + 1 := chain(flip(one), two);
+                    have no: a = a + 1 := Eq::trans(one, two);
                     by omega
                 },
             }
@@ -219,10 +219,7 @@ theorem search_from_is<A, F: Operation<Pair<A, A>, Bool>>(xs: List<A>, key: A, n
                         rw(at_place, at_nth(xs, middle, by omega));
                         Refl()
                     };
-                    chain(
-                        both_ways(answer.fst, λ m => Method::run(Method::asking(m, at_place(xs, key)), answer.snd), ih(answer.snd, middle + 1, more - half, by omega, by omega), ih(answer.snd, low, half, by omega, by omega)),
-                        along(λ x => after((xs[middle], key)) = after(x), here, Refl())
-                    )
+                    both_ways(answer.fst, λ m => Method::run(Method::asking(m, at_place(xs, key)), answer.snd), ih(answer.snd, middle + 1, more - half, by omega, by omega), ih(answer.snd, low, half, by omega, by omega)).trans(along(λ x => after((xs[middle], key)) = after(x), here, Refl()))
                 },
             }
         },

@@ -6,9 +6,9 @@ import self::shows;
 namespace Native {
     theorem byte_place(k, b, n: Nat, h: k < n * b): div(k, b) < n { div_lt_of_lt_mul(k, b, n, eq_subst_r(λ(m: Nat) => k < m, mul_comm(n, b), h)) }
 
-    theorem byte_parts(k, b: Nat): b * div(k, b) + mod(k, b) = k { chain(map_eq(λ(m: Nat) => m + mod(k, b), _, _, mul_comm(b, div(k, b))), div_mul_add_mod(k, b)) }
+    theorem byte_parts(k, b: Nat): b * div(k, b) + mod(k, b) = k { map_eq(λ(m: Nat) => m + mod(k, b), _, _, mul_comm(b, div(k, b))).trans(div_mul_add_mod(k, b)) }
 
-    theorem item_end(b, n, i: Nat, h: i < n): b * i + b <= n * b { eq_subst_r(λ(m: Nat) => m <= n * b, chain(mul_comm(Succ(i), b), chain(mul_succ(b, i), add_comm(b, b * i))), mul_le_mono_r(b, Succ(i), n, h)) }
+    theorem item_end(b, n, i: Nat, h: i < n): b * i + b <= n * b { eq_subst_r(λ(m: Nat) => m <= n * b, mul_comm(Succ(i), b).trans(mul_succ(b, i).trans(add_comm(b, b * i))), mul_le_mono_r(b, Succ(i), n, h)) }
 
     theorem some_bytes(w: Width): 0 < bytes_of(w) {
         match w {
@@ -24,7 +24,7 @@ namespace Native {
         let b := bytes_of(w);
         let k := BitVec::toNat(BitVec::sub(a, p));
         let start_ := BitVec::add(p, BitVec::ofNat(b * div(k, b)));
-        have there: BitVec::add(start_, BitVec::ofNat(mod(k, b))) = a := chain(Linear::plus_plus(p, b * div(k, b), mod(k, b)), chain(map_eq(λ(m: Nat) => BitVec::add(p, BitVec::ofNat(m)), _, _, byte_parts(k, b)), Linear::reach(p, a)));
+        have there: BitVec::add(start_, BitVec::ofNat(mod(k, b))) = a := Linear::plus_plus(p, b * div(k, b), mod(k, b)).trans(map_eq(λ(m: Nat) => BitVec::add(p, BitVec::ofNat(m)), _, _, byte_parts(k, b)).trans(Linear::reach(p, a)));
         eq_subst_r(λ(a: Linear) => Range::Has(element(w, p, div(k, b)), a), there, Range::at(start_, b, mod(k, b), mod_lt(k, b, some_bytes(w))))
     }
 

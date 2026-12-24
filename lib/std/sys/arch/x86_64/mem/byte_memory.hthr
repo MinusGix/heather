@@ -61,12 +61,12 @@ theorem X86Profile::read_at(x: X86Profile, m: X86Memory(x), a: BitVec(64), reada
 theorem X86Profile::read_stored(x: X86Profile, m: X86Memory(x), a: BitVec(64), bytes: List<BitVec(8)>, i: Nat, c: BitVec(8), found: nth(bytes, i) == Some(c), distinct: Space::Distinct(BitVec::space(64), a, len(bytes)), readable: X86Profile::perm(x, m, advance_rip(a, i)).read == true): X86Profile::read(x, X86Profile::store(x, m, a, bytes), advance_rip(a, i)) == Some(c) {
     let stored := X86Profile::store(x, m, a, bytes);
     let target := advance_rip(a, i);
-    trans(X86Profile::read(x, stored, target), Some(stored.cells(target)), Some(c), X86Profile::read_at(x, stored, target, readable), cong(Some<BitVec(8)>, stored.cells(target), c, X86Profile::store_readback(x, m, a, bytes, i, c, found, distinct)))
+    X86Profile::read_at(x, stored, target, readable).trans(cong(Some<BitVec(8)>, stored.cells(target), c, X86Profile::store_readback(x, m, a, bytes, i, c, found, distinct)))
 }
 
 theorem X86Profile::read_outside(x: X86Profile, m: X86Memory(x), a: BitVec(64), bytes: List<BitVec(8)>, b: BitVec(64), outside: Memory::Outside(BitVec::space(64), a, 0, len(bytes), b), readable: X86Profile::perm(x, m, b).read == true): X86Profile::read(x, X86Profile::store(x, m, a, bytes), b) == X86Profile::read(x, m, b) {
     let stored := X86Profile::store(x, m, a, bytes);
-    chain(X86Profile::read_at(x, stored, b, readable), chain(cong(Some<BitVec(8)>, stored.cells(b), m.cells(b), X86Profile::store_outside(x, m, a, bytes, b, outside)), flip(X86Profile::read_at(x, m, b, readable))))
+    X86Profile::read_at(x, stored, b, readable).trans(cong(Some<BitVec(8)>, stored.cells(b), m.cells(b), X86Profile::store_outside(x, m, a, bytes, b, outside)).trans(X86Profile::read_at(x, m, b, readable).symm))
 }
 
 theorem x86_no_offset(i: Nat, h: i < 0): Empty { nat_succ_not_le_zero(i, h) }

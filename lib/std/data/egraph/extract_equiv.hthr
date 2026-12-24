@@ -6,7 +6,7 @@ theorem eg_carry_step<Op>(t: DataNatMap<EChoice<Op>>, i, c: Nat, ne: i == c → 
 }), c) == nat_map_get(t, c) {
     match o {
         None => keeps(t),
-        Some(x) => trans(nat_map_get(f(eg_offer(t, i, x)), c), nat_map_get(eg_offer(t, i, x), c), nat_map_get(t, c), keeps(eg_offer(t, i, x)), eg_offer_other(t, i, x, c, ne)),
+        Some(x) => keeps(eg_offer(t, i, x)).trans(eg_offer_other(t, i, x, c, ne)),
     }
 }
 

@@ -88,7 +88,7 @@ theorem FinSet::sum_le_list<A: Compare>(xs: List<A>, f: A → ℕ): ∀ s: FinSe
             let rest: FinSet<A> := s ∖ [x];
             have parts: s = [x] ∪ rest := FinSet::ext(λ a => by ground(FinSet::has_union(FinSet::of([x]), rest, a), FinSet::has_diff(s, [x], a), FinSet::has_single(x, a), A.eq_bit(a, x), here));
             have new: x ∉ rest := by ground(FinSet::has_diff(s, [x], x), FinSet::has_single(x, x), A.eq_bit(x, x));
-            have total: s.sum(f) = f(x) + rest.sum(f) := chain(cong(λ s => s.sum(f), _, _, parts), FinSet::sum_insert(new, f));
+            have total: s.sum(f) = f(x) + rest.sum(f) := cong(λ s => s.sum(f), _, _, parts).trans(FinSet::sum_insert(new, f));
             have less: rest.sum(f) <= t.sum(f) := ih(rest, λ a m => match all(a, by ground(FinSet::has_diff(s, [x], a), m)) {
                 Inl(same) => by ground(same, new, m),
                 Inr(m) => m,

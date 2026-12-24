@@ -67,7 +67,7 @@ namespace Walk {
             _ => false
         }, reached);
         match or_cases(current) {
-            Inl(global) => impossible_tf(chain(flip(global), local)),
+            Inl(global) => impossible_tf(Eq::trans(global, local)),
             Inr(same) => same
         }
     }
@@ -81,7 +81,7 @@ namespace Walk {
             table(_) => PageLevel::shift(w'.level) + PageLevel::indexBits(w'.level),
             _ => PageLevel::shift(w'.level)
         }, leaf);
-        have tag: beq(Walk::tagOf(r, la, PageLevel::shift(w.level)), Walk::tagOf(r, la, Walk::shift(w'))) == true = eq_subst_l(|k: Nat| beq(Walk::tagOf(r, la, PageLevel::shift(w.level)), Walk::tagOf(r, la, k)) == true, chain(at_page, same_image(PageLevel::shift, level)), self_nat(Walk::tagOf(r, la, PageLevel::shift(w.level))));
+        have tag: beq(Walk::tagOf(r, la, PageLevel::shift(w.level)), Walk::tagOf(r, la, Walk::shift(w'))) == true = eq_subst_l(|k: Nat| beq(Walk::tagOf(r, la, PageLevel::shift(w.level)), Walk::tagOf(r, la, k)) == true, at_page.trans(same_image(PageLevel::shift, level)), self_nat(Walk::tagOf(r, la, PageLevel::shift(w.level))));
         both_true(or_second(Walk::global(w'), table_current(w, r, table, reached, and_left(covers))), tag)
     }
 }
@@ -101,11 +101,11 @@ namespace Mapped {
 }
 
 namespace Below {
-    theorem read_shape({ t: Tables }, w: Walk, table: PhysFrame, la: Linear, h: Below(t, w, Walk::entryAddress(w, table, la)), faults: Bool, e: PageEntry): Tlb::read(faults, Walk::entry(w, table, la), e) == MemEvent::walkRead(faults, Bytes::run(Walk::entryAddress(w, table, la), bytesOf(e))) { chain(same_image(|k: Nat| Tlb::read(faults, List::range'(Walk::entryAddress(w, table, la), k), e), h.eight), same_image(|b: Bytes| MemEvent::walkRead(faults, b), entry_bytes(Walk::entryAddress(w, table, la), e))) }
+    theorem read_shape({ t: Tables }, w: Walk, table: PhysFrame, la: Linear, h: Below(t, w, Walk::entryAddress(w, table, la)), faults: Bool, e: PageEntry): Tlb::read(faults, Walk::entry(w, table, la), e) == MemEvent::walkRead(faults, Bytes::run(Walk::entryAddress(w, table, la), bytesOf(e))) { same_image(|k: Nat| Tlb::read(faults, List::range'(Walk::entryAddress(w, table, la), k), e), h.eight).trans(same_image(|b: Bytes| MemEvent::walkRead(faults, b), entry_bytes(Walk::entryAddress(w, table, la), e))) }
 
     theorem mark_shape({ t: Tables }, w: Walk, table: PhysFrame, la: Linear, h: Below(t, w, Walk::entryAddress(w, table, la)), e: PageEntry, f: PageEntry → PageEntry): Tlb::markEvent(Walk::entry(w, table, la), e, f) == MemEvent::walkUpdate(Loc::change(List::range'(Walk::entryAddress(w, table, la), 8), e, f(e))) { same_image(|k: Nat| Tlb::markEvent(List::range'(Walk::entryAddress(w, table, la), k), e, f), h.eight) }
 
-    theorem told_read({ t: Tables }, w: Walk, table: PhysFrame, la: Linear, h: Below(t, w, Walk::entryAddress(w, table, la)), faults: Bool, e: PageEntry, told: Told(t, Tlb::read(faults, Walk::entry(w, table, la), e))): PageEntry::Agree(e, h.entry) { told(Walk::entryAddress(w, table, la), e, h.entry, chain(same_image(|k: Nat| Loc::place(List::range'(Walk::entryAddress(w, table, la), k), e), h.eight), entry_bytes(Walk::entryAddress(w, table, la), e)), h.here) }
+    theorem told_read({ t: Tables }, w: Walk, table: PhysFrame, la: Linear, h: Below(t, w, Walk::entryAddress(w, table, la)), faults: Bool, e: PageEntry, told: Told(t, Tlb::read(faults, Walk::entry(w, table, la), e))): PageEntry::Agree(e, h.entry) { told(Walk::entryAddress(w, table, la), e, h.entry, same_image(|k: Nat| Loc::place(List::range'(Walk::entryAddress(w, table, la), k), e), h.eight).trans(entry_bytes(Walk::entryAddress(w, table, la), e)), h.here) }
 
     theorem told_mark({ t: Tables }, w: Walk, table: PhysFrame, la: Linear, h: Below(t, w, Walk::entryAddress(w, table, la)), e: PageEntry, g: PageEntry → PageEntry, flags: PageEntry::Agree(g(e), e), told: Told(t, Tlb::markEvent(Walk::entry(w, table, la), e, g))): PageEntry::Agree(e, h.entry) { told(Walk::entryAddress(w, table, la), e, g(e), h.entry, same_image(|k: Nat| Loc::change(List::range'(Walk::entryAddress(w, table, la), k), e, g(e)), h.eight), h.here, flags) }
 

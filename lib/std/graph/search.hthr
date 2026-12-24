@@ -233,7 +233,7 @@ namespace Graph<V: Compare> {
         let xs := g.reverse_postorder(s);
         have out: (∀ a, b: V, xs.has(a) → g.edge(a, b) → xs.has(b)) := λ a b m e => by ground(Search::closed_below(search, m, e));
         ⟨λ m => match m {
-            Inl(e) => ⟨Nil, flip(e)⟩,
+            Inl(e) => ⟨Nil, e.symm⟩,
             Inr(m) => Search::reaches(search, b, List::has_iff_mem(_, b).mpr(m)),
         }, λ h => List::has_iff_mem(xs, b).mp(Reaches::keeps(λ a => xs.has(a), out, by ground(V.eq_bit(s, s)), h))⟩
     }

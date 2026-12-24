@@ -48,9 +48,9 @@ theorem set_expr_agrees<S, A>(d: DecSet<S, A>, env: SetEnv<S, A>(d), x: A, e: Se
         SBin(c, l, r) with (il, ir) => {
             let a := set_denote(d, env, l);
             let b := set_denote(d, env, r);
-            trans(d.has(env.op(c, a, b), x), set_conn_bit(c, d.has(a, x), d.has(b, x)), set_conn_bit(c, set_eval(d, x, l), set_eval(d, x, r)), env.law(c, a, b, x), binary(set_conn_bit(c), d.has(a, x), set_eval(d, x, l), d.has(b, x), set_eval(d, x, r), il, ir))
+            env.law(c, a, b, x).trans(binary(set_conn_bit(c), d.has(a, x), set_eval(d, x, l), d.has(b, x), set_eval(d, x, r), il, ir))
         },
     }
 }
 
-theorem set_solve<S, A>(d: DecSet<S, A>, env: SetEnv<S, A>(d), x: A, e: SetExpr<S>, verdict: set_eval(d, x, e) == true): d.has(set_denote(d, env, e), x) == true { trans(d.has(set_denote(d, env, e), x), set_eval(d, x, e), true, set_expr_agrees(d, env, x, e), verdict) }
+theorem set_solve<S, A>(d: DecSet<S, A>, env: SetEnv<S, A>(d), x: A, e: SetExpr<S>, verdict: set_eval(d, x, e) == true): d.has(set_denote(d, env, e), x) == true { set_expr_agrees(d, env, x, e).trans(verdict) }

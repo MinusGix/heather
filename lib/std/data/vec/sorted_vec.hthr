@@ -29,7 +29,7 @@ theorem all_gt_mem(x, y: Nat, xs: List<Nat>): AllGt(x, xs) → Mem(y, xs) → x 
     match xs {
         Nil => |u: Unit, h: Empty| false_elim(h),
         Cons(z, t) with (ih) => |p: AllGt(x, Cons(z, t)), h: Mem(y, Cons(z, t))| match h {
-            Inl(e) => J(|w: Nat, q: z == w| x < w, p.fst, sym(y, z, e)),
+            Inl(e) => J(|w: Nat, q: z == w| x < w, p.fst, e.symm),
             Inr(m) => ih(p.snd, m),
         },
     }
@@ -379,7 +379,7 @@ theorem not_mem_sorted_remove_same(xs: List<Nat>, x: Nat): StrictlySorted(xs) �
 theorem remove_other_step(x, y, z: Nat, t, rest: List<Nat>, ne: (z == x) → Empty, b: Bool, p: MemberEq(z, rest, t)): same(x, y) == b → MemberEq(z, choose(b, t, Cons(y, rest)), Cons(y, t)) {
     match b {
         false => |e: same(x, y) == false| keep_pair(z, y, rest, t, p),
-        true => |e: same(x, y) == true| ⟨mem_cons(z, y, t), skip_new(y, z, t, |q: z == y| ne(trans(z, y, x, q, sym(x, y, same_sound(x, y, e))))).mp⟩,
+        true => |e: same(x, y) == true| ⟨mem_cons(z, y, t), skip_new(y, z, t, |q: z == y| ne(q.trans(same_sound(x, y, e).symm))).mp⟩,
     }
 }
 
@@ -512,7 +512,7 @@ theorem index_after(i, b, a, x: Nat, e: a == x, h: i < b → a < x): b <= i {
     match order3(i, b) {
         Inl(p) => false_elim(below_distinct(a, x, h(p), e)),
         Inr(q) => match q {
-            Inl(p) => vec_le_eq(b, i, sym(i, b, p)),
+            Inl(p) => vec_le_eq(b, i, p),
             Inr(p) => lt_le(b, i, p)
         },
     }
@@ -527,7 +527,7 @@ theorem lb_member(s: SortedVec, x: Nat, m: vec_Mem(s, x)): nth(s.elems, vec_lowe
     let l = index_after(i, b, vec_at(s, i, w.valid), x, w.value, |t: i < b| lower_bound_below(s, x, i, t, w.valid));
     let p = weaken_lt(b, i, vec_len(s), l, w.valid);
     let e = eq_between(x, vec_at(s, b, p), vec_at(s, i, w.valid), lower_bound_above(s, x, b, vec_refl(b), p), sorted_mono_le(s.elems, s.sorted, b, i, l, p, w.valid), w.value);
-    trans(nth(s.elems, b), Some(vec_at(s, b, p)), Some(x), at_nth(s.elems, b, p), cong(Some<Nat>, vec_at(s, b, p), x, e))
+    at_nth(s.elems, b, p).trans(cong(Some<Nat>, vec_at(s, b, p), x, e))
 }
 
 fn found_number(o: Option<Nat>, x: Nat) → Bool {
@@ -544,6 +544,6 @@ theorem number_hit(o: Option<Nat>, x: Nat): found_number(o, x) == true → o == 
     }
 }
 
-theorem vec_hit(s: SortedVec, x: Nat, m: vec_Mem(s, x)): vec_has(s, x) == true { trans(vec_has(s, x), same(x, x), true, cong(|o: Option<Nat>| found_number(o, x), nth(s.elems, vec_lower_bound(s, x)), Some(x), lb_member(s, x, m)), same_self(x)) }
+theorem vec_hit(s: SortedVec, x: Nat, m: vec_Mem(s, x)): vec_has(s, x) == true { cong(|o: Option<Nat>| found_number(o, x), nth(s.elems, vec_lower_bound(s, x)), Some(x), lb_member(s, x, m)).trans(same_self(x)) }
 
 theorem has_reflects(s: SortedVec, x: Nat): Pair<(vec_has(s, x) == true) → vec_Mem(s, x), (vec_has(s, x) == false) → vec_Mem(s, x) → Empty> { (|e: vec_has(s, x) == true| nth_mem(s.elems, vec_lower_bound(s, x), x, number_hit(nth(s.elems, vec_lower_bound(s, x)), x, e)), |e: vec_has(s, x) == false, m: vec_Mem(s, x)| conflict(vec_has(s, x), e, vec_hit(s, x, m))) }

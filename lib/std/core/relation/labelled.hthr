@@ -165,10 +165,10 @@ theorem Determinate::meet<A, E>(R: A → Option<E> → A → Sort, Same: A → A
     match n {
         Zero => λ m => match m {
             Zero => λ a a2 at at2 same here there e f x y left_unused right_unused => j(there, λ s _ => Same(at, s), j(here, λ s _ => Same(s, a2), same)),
-            Succ(_) => λ a a2 at at2 same here there e f x y emits _ => false_elim(det.event_first(a, a2, x, there.witness, e, same, j(rel_symm(here), λ s _ => R(s, Some(e), x), emits), there.proof.left)),
+            Succ(_) => λ a a2 at at2 same here there e f x y emits _ => false_elim(det.event_first(a, a2, x, there.witness, e, same, j(here.symm, λ s _ => R(s, Some(e), x), emits), there.proof.left)),
         },
         Succ(k) with (ih) => λ m => match m {
-            Zero => λ a a2 at at2 same here there e f x y _ emits => false_elim(det.silent_first(a, a2, here.witness, y, f, same, here.proof.left, j(rel_symm(there), λ s _ => R(s, Some(f), y), emits))),
+            Zero => λ a a2 at at2 same here there e f x y _ emits => false_elim(det.silent_first(a, a2, here.witness, y, f, same, here.proof.left, j(there.symm, λ s _ => R(s, Some(f), y), emits))),
             Succ(k2) => λ a a2 at at2 same here there e f x y left_emits right_emits => ih(k2, here.witness, there.witness, at, at2, det.silent(a, a2, here.witness, there.witness, same, here.proof.left, there.proof.left), here.proof.right, there.proof.right, e, f, x, y, left_emits, right_emits),
         },
     }
@@ -323,7 +323,7 @@ theorem TraceStarDiagram::backward_silent<A, B, E, I>(S: A → Option<E> → A �
                         // The target cannot step silently where it emits, so the event
                         // lies after its silent step.
                         let ahead: Star<B>(Silent<B, E>(T), b2, at) = match Star::cases<B>(Silent<B, E>(T), b, at, path.left) {
-                            Inl(same) => false_elim(det.event_first(at, b, emits.witness, b2, e, rel_symm(same), emits.proof.left, target)),
+                            Inl(same) => false_elim(det.event_first(at, b, emits.witness, b2, e, same.symm, emits.proof.left, target)),
                             Inr(plus) => Plus::determined_step<B>(Silent<B, E>(T), silent_det, b, b2, at, target, plus),
                         };
                         ⟨index, Inl(⟨b3, ⟨at, ahead, emits⟩, reaction.right⟩)⟩
@@ -346,7 +346,7 @@ theorem TraceStarDiagram::backward_event<A, B, E, I>(S: A → Option<E> → A �
                     match reaction.left {
                         Inl(plus) => never(plus),
                         Inr(stutter) => match Star::cases<B>(Silent<B, E>(T), b, b3, stutter.left) {
-                            Inl(same) => ⟨index, Inr(⟨stutter.right, j(rel_symm(same), λ x _ => Match(index, a2, x), reaction.right), rel_self(None<E>)⟩)⟩,
+                            Inl(same) => ⟨index, Inr(⟨stutter.right, j(same.symm, λ x _ => Match(index, a2, x), reaction.right), rel_self(None<E>)⟩)⟩,
                             Inr(plus) => never(plus),
                         },
                     }
@@ -360,7 +360,7 @@ theorem TraceStarDiagram::backward_event<A, B, E, I>(S: A → Option<E> → A �
                         let emits = path.right;
                         match Star::cases<B>(Silent<B, E>(T), b, at, path.left) {
                             Inl(same) => {
-                                let met = det.event(at, b, emits.witness, b2, e, f, rel_symm(same), emits.proof.left, target, agree(e, Refl()));
+                                let met = det.event(at, b, emits.witness, b2, e, f, same.symm, emits.proof.left, target, agree(e, Refl()));
                                 ⟨index, Inl(⟨b3, j(met.right, λ x _ => Star<B>(Silent<B, E>(T), x, b3), emits.proof.right), reaction.right, rel_cong(|x: E| Some(x), met.left)⟩)⟩
                             },
                             Inr(plus) => false_elim(det.silent_first(b, b, plus.witness, b2, f, Refl(), plus.proof.left, target)),

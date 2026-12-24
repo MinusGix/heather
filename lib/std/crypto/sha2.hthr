@@ -178,9 +178,9 @@ namespace Sha2 {
     fn sha384() → Sha2 { family512([0xcbbb9d5dc1059ed8, 0x629a292a367cd507, 0x9159015a3070dd17, 0x152fecd8f70e5939, 0x67332667ffc00b31, 0x8eb44a8768581511, 0xdb0c2e0d64f98fa7, 0x47b5481dbefa4fa4], 6) }
 
     // Composition of proofs of individual stages, without normalizing a full block.
-    theorem chain<A>(implicit x: A, implicit y: A, implicit z: A, a: x == y, b: y == z): x == z { trans(x, y, z, a, b) }
+    theorem chain<A>(implicit x: A, implicit y: A, implicit z: A, a: x == y, b: y == z): x == z { a.trans(b) }
 
-    theorem backwards<A>(implicit x: A, implicit y: A, a: x == y): y == x { sym(x, y, a) }
+    theorem backwards<A>(implicit x: A, implicit y: A, a: x == y): y == x { a }
 
     theorem plus_succ(x, y: Nat): x + Succ(y) == Succ(x + y) { by omega }
 
@@ -239,7 +239,7 @@ namespace Sha2 {
 
     theorem len_schedule(p: Sha2, block: List<BitVec(width(p))>, full: len(block) == 16, enough: 16 <= rounds(p)): len(schedule(p, block)) == rounds(p) {
         let n := sub(rounds(p), 16);
-        chain(rev_len(extend(p, n, rev(block))), chain(len_extend(p, n, rev(block)), chain(cong_fn(add(n), chain(rev_len(block), full)), sub_add_cancel(16, rounds(p), enough))))
+        rev_len(extend(p, n, rev(block))).trans(len_extend(p, n, rev(block)).trans(cong_fn(add(n), rev_len(block).trans(full)).trans(sub_add_cancel(16, rounds(p), enough))))
     }
 
     theorem compress_split(p: Sha2, h: Sha2State(width(p)), block: List<BitVec(width(p))>, a, b: Nat, split: rounds(p) == a + b): compress(p, h, block) == Sha2State::plus(h, run(p, schedule(p, block), a, b, run(p, schedule(p, block), 0, a, h))) {
@@ -247,5 +247,5 @@ namespace Sha2 {
         compress_of(p, h, run(p, ws, a, b, run(p, ws, 0, a, h)), block, ws, a + b, Refl(), split, run_add(p, ws, 0, a, h, b))
     }
 
-    theorem hash_append(p: Sha2, message: List<BitVec(8)>, xs, ys: List<List<BitVec(width(p))>>, split: blocks(p, message) == append(xs, ys)): hash(p, message) == foldl(ys, compress(p), foldl(xs, compress(p), start(p))) { chain(cong_fn(|bs: List<List<BitVec(width(p))>>| foldl(bs, compress(p), start(p)), split), foldl_append(xs, ys, compress(p), start(p))) }
+    theorem hash_append(p: Sha2, message: List<BitVec(8)>, xs, ys: List<List<BitVec(width(p))>>, split: blocks(p, message) == append(xs, ys)): hash(p, message) == foldl(ys, compress(p), foldl(xs, compress(p), start(p))) { cong_fn(|bs: List<List<BitVec(width(p))>>| foldl(bs, compress(p), start(p)), split).trans(foldl_append(xs, ys, compress(p), start(p))) }
 }

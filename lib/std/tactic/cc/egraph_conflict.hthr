@@ -185,7 +185,7 @@ theorem ecore_accept_sound<A>(check: A → Bool, candidate, c: A, v: Bool): chec
         false => |b: check(candidate) == false, bad: None<A> == Some(c)| false_elim(lookup_none_ne_some(c, bad)),
         true => |b: check(candidate) == true, hit: Some(candidate) == Some(c)| {
             let e := lookup_some_injective(candidate, c, hit);
-            trans(check(c), check(candidate), true, cong(check, c, candidate, sym(candidate, c, e)), b)
+            cong(check, c, candidate, e).trans(b)
         },
     }
 }

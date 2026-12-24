@@ -30,7 +30,7 @@ theorem first_from_first(test: ℕ → Bool, from, tries, k: ℕ, low: from <= k
                     ?apart := {
                         have other: ¬(from = j) := λ same => {
                             rw(same) in no;
-                            impossible_tf(trans(_, _, _, sym(_, _, g), no))
+                            impossible_tf(Eq::trans(g, no))
                         };
                         by omega
                     };

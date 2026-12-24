@@ -1627,7 +1627,7 @@ namespace Places {
         let ⟨n, h⟩ = m.room;
         ⟨n + Succ(b), |x, le| {
             let two = above_both(n, b, x, le);
-            chain(mapped(|y: Bool| Bool::or(y, m.used(x)), by_reg(x, b, |y| y == false, |e| false_elim(two.snd(e)), |_| Refl())), h(x, two.fst))
+            mapped(|y: Bool| Bool::or(y, m.used(x)), by_reg(x, b, |y| y == false, |e| false_elim(two.snd(e)), |_| Refl())).trans(h(x, two.fst))
         }⟩
     }
 
@@ -1645,7 +1645,7 @@ namespace Places {
             false => Refl()
         };
         let ⟨n, h⟩ = m.room;
-        ⟨n, |x, le| chain(mapped(Bool::and(Bool::not(same(x, b))), h(x, le)), none_(_))⟩
+        ⟨n, |x, le| mapped(Bool::and(Bool::not(same(x, b))), h(x, le)).trans(none_(_))⟩
     }
 
     fn free(m: Memory, b: Nat) → Memory { Memory::mk(given_back(m, b), m.at, room_again(m, b)) }

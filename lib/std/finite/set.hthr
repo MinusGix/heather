@@ -63,15 +63,15 @@ namespace FinSet<A: Compare> {
     fn diff as ∖(s, t: FinSet<A>) → FinSet<A> { of(filter(s.elems, λ a => ! t.has(a))) }
 
     theorem has_union(s, t: FinSet<A>, a: A): (s ∪ t).has(a) = (s.has(a) || t.has(a)) {
-        chain(has_of(_, a), List::has_append(s.elems, t.elems, a))
+        has_of(_, a).trans(List::has_append(s.elems, t.elems, a))
     }
 
     theorem has_inter(s, t: FinSet<A>, a: A): (s ∩ t).has(a) = (s.has(a) && t.has(a)) {
-        chain(has_of(_, a), List::has_filter(s.elems, t.has, a))
+        has_of(_, a).trans(List::has_filter(s.elems, t.has, a))
     }
 
     theorem has_diff(s, t: FinSet<A>, a: A): (s ∖ t).has(a) = (s.has(a) && ! t.has(a)) {
-        chain(has_of(_, a), List::has_filter(s.elems, λ a => ! t.has(a), a))
+        has_of(_, a).trans(List::has_filter(s.elems, λ a => ! t.has(a), a))
     }
 
     fn le as ⊆(s, t: FinSet<A>) → Sort { ∀ a ∈ s, a ∈ t }
@@ -82,7 +82,7 @@ namespace FinSet<A: Compare> {
 fn FinSet::filter<A: Compare>(s: FinSet<A>, p: A → Bool) → FinSet<A> { FinSet::of(std::data::store::support::filter(s.elems, p)) }
 
 theorem FinSet::has_filter<A: Compare>(s: FinSet<A>, p: A → Bool, a: A): s.filter(p).has(a) = (s.has(a) && p(a)) {
-    chain(FinSet::has_of(_, a), List::has_filter(s.elems, p, a))
+    FinSet::has_of(_, a).trans(List::has_filter(s.elems, p, a))
 }
 
 // `s.image(f)` has `f(a)` for each `a` in `s`.

@@ -59,4 +59,4 @@ fn eg_combine_tags(a, b: Option<ETagWitness>) → Result<Option<ETagWitness>, ET
     }
 }
 
-theorem eg_tags_agree(x, y: ETagWitness, h: x.tag == y.tag): eg_combine_tags(Some(x), Some(y)) == Ok<Option<ETagWitness>, ETagClash>(Some(x)) { cong(|b: Bool| choose(b, Ok<Option<ETagWitness>, ETagClash>(Some(x)), Err<Option<ETagWitness>, ETagClash>(ETagClash::mk(x, y))), same(x.tag, y.tag), true, trans(same(x.tag, y.tag), same(y.tag, y.tag), true, cong(|n: Nat| same(n, y.tag), x.tag, y.tag, h), same_self(y.tag))) }
+theorem eg_tags_agree(x, y: ETagWitness, h: x.tag == y.tag): eg_combine_tags(Some(x), Some(y)) == Ok<Option<ETagWitness>, ETagClash>(Some(x)) { cong(|b: Bool| choose(b, Ok<Option<ETagWitness>, ETagClash>(Some(x)), Err<Option<ETagWitness>, ETagClash>(ETagClash::mk(x, y))), same(x.tag, y.tag), true, cong(|n: Nat| same(n, y.tag), x.tag, y.tag, h).trans(same_self(y.tag))) }

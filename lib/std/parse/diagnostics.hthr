@@ -137,7 +137,7 @@ theorem no_total_progress(a, b, c: Nat, first: a < b â†’ Empty, second: b < c â†
 // If the first prefix made no progress, its endpoints coincide.
 theorem commit_chain<T>(source: List<T>, a, b, c: Nat, ab: a <= b, bc: b <= c, error: ParserFailure<T>(source)): commit_offsets(source, a, b, commit_offsets(source, b, c, error)) == commit_offsets(source, a, c, error) {
     match nat_le_dec(Succ(a), b) {
-        Inl(first) => trans(committed(source, commit_offsets(source, b, c, error)), committed(source, error), commit_offsets(source, a, c, error), commit_absorbs(source, b, c, error), sym(commit_offsets(source, a, c, error), committed(source, error), commit_later(source, a, c, error, lt_of_lt_of_le(a, b, c, first, bc)))),
+        Inl(first) => commit_absorbs(source, b, c, error).trans(commit_later(source, a, c, error, lt_of_lt_of_le(a, b, c, first, bc)).symm),
         Inr(stayed) => J(|k: Nat, eq: a == k| commit_offsets(source, k, c, error) == commit_offsets(source, a, c, error), Refl(), le_antisym(a, b, ab, le_of_not_lt(a, b, stayed))),
     }
 }
