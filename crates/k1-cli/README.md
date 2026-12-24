@@ -108,6 +108,8 @@ In a project, `heather build` without a file compiles the functions in `exports`
 header to `target`. The first build in a new cache checks `lib/native`, which takes about a minute.
 
 - The output names the processors that the code is for: every 64-bit x86 processor, on Linux.
+- An exported function can call others, and itself. A function that is called needs `register native` for its code in Heather. The header says how many bytes of stack a function
+  uses, unless it calls itself, since then that depends on the arguments.
 - A list is passed as a pointer and a number of items. `NULL` is fine for an empty one. A `Bool` argument is a `uint64_t` that is 0 or 1.
 - A result with several constructors is a struct: `way` is the constructor's number. The comments in the header say what each one is.
 - C can't pass proofs, so the caller has to meet the preconditions that the header lists. The proof says nothing about other calls.
@@ -115,8 +117,8 @@ header to `target`. The first build in a new cache checks `lib/native`, which ta
 - [What the proof rests on](../../docs/trust-base.md#object-files) is short, and worth reading.
 - An export with the name of a C library function, such as `memchr`, replaces it in the whole program. Compile the callers with
   `-fno-builtin`, or choose another name.
-- If one function can't be compiled, nothing is written, and the message names it and says why. Not yet: calls and recursion, tables of
-  constants, counting bits, more than six words of arguments, results that C can't receive in two registers, and very long functions.
+- If one function can't be compiled, nothing is written, and the message names it and says why. Not yet: tables of
+  constants, more than six words of arguments, results that C can't receive in two registers, and very long functions.
 
 ### Functions on `Nat`
 

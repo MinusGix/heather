@@ -1,0 +1,180 @@
+// Dividing by a constant without dividing: `n / d` is `n * m / s` for a fraction `m / s`
+// that is a little above `1 / d`. With a power of two for `s` that is a product and a
+// shift. The idea is from Granlund and Montgomery, "Division by invariant integers using
+// multiplication" (1994).
+export import self::integers;
+
+// `m / s` is `1 / d` and an error of `e / (s * d)`. As long as `e * n < s`, the error in
+// `n * m / s` is less than `1 / d`, and that never reaches the next whole number.
+// `div_by_reciprocal` in `std::data::bitvec::reciprocal` is this for `e = m * d - s`.
+theorem div_by_multiplying({ n, d, m, s, e: ℕ }, parts: m * d = s + e, small: e * n < s): n * m / s = n / d {
+    have pos: 0 < d := lt_of_not_le(0, d, λ none => {
+        have zero: d = 0 := by omega;
+        rw(zero) in parts;
+        by omega
+    });
+    let ⟨q, r, divided, rest⟩ := Nat::divide(n, d, pos);
+    rw((Nat::div_mod_unique(divided, rest)).left);
+    have whole: d * (n * m) = s * n + e * n := calc {
+        d * (n * m) = n * (m * d) := by ring,
+        _ = n * (s + e) := by rw(parts),
+        _ = s * n + e * n := by ring,
+    };
+    have next: d * (q + 1) = d * q + d := by ring;
+    Nat::div_eq(?low, ?high);
+    ?low := Nat::le_of_mul_le(pos, calc {
+        d * (s * q) = s * (d * q) := by ring,
+        _ <= s * n := Nat::mul_le(le_refl(s), by omega),
+        _ <= d * (n * m) := by omega,
+    });
+    ?high := Nat::lt_of_mul_lt(calc {
+        d * (n * m) < s * n + s := by omega,
+        _ = s * (n + 1) := by ring,
+        _ <= s * (d * (q + 1)) := Nat::mul_le(le_refl(s), by omega),
+        _ = d * (s * (q + 1)) := by ring,
+    });
+}
+
+// One multiplier `m` and one shift `k` for every `n` below `limit`.
+fn Reciprocal(d, limit, m, k: ℕ) → Sort { 2 ^ k <= mul(m, d) ∧ mul(mul(m, d) - 2 ^ k, limit) <= 2 ^ k }
+
+theorem Reciprocal::div({ d, limit, m, k, n: ℕ }, h: Reciprocal(d, limit, m, k), small: n < limit): n * m / 2 ^ k = n / d {
+    let ⟨low, close⟩ := h;
+    have pos: 0 < 2 ^ k := pow_two_pos(k);
+    let e: ℕ := mul(m, d) - 2 ^ k;
+    have parts: m * d = 2 ^ k + e := by omega;
+    rw(-Nat::mul_eq(e, limit)) in close;
+    div_by_multiplying(parts, Nat::mul_lt_of_mul_le(close, pos, small))
+}
+
+// Rounding `2 ^ k / d` up is good enough once `2 ^ k` is `limit * d` or more.
+theorem Reciprocal::of_large({ d, limit, k: ℕ }, pos: 0 < d, large: limit * d <= 2 ^ k): Reciprocal(d, limit, 2 ^ k / d + 1, k) {
+    let ⟨q, r, parts, small⟩ := Nat::divide(2 ^ k, d, pos);
+    rw((Nat::div_mod_unique(parts, small)).left);
+    have product: mul(q + 1, d) = d * q + d := calc {
+        mul(q + 1, d) = (q + 1) * d := by omega,
+        _ = d * q + d := by ring,
+    };
+    have least: (mul(q + 1, d) - 2 ^ k) * limit <= d * limit := Nat::mul_le(by omega, le_refl(limit));
+    have swap: d * limit = limit * d := by ring;
+    ⟨by omega, by omega⟩
+}
+
+// Halve `m` and the power of two for as long as the result is still good.
+fn Reciprocal::shrink(d, limit, m, k: ℕ) → Pair<ℕ, ℕ> {
+    match k {
+        0 => (m, 0),
+        j + 1 => if Reciprocal(d, limit, m / 2, j) { shrink(d, limit, m / 2, j) } else { (m, k) },
+    }
+}
+
+// The multiplier and the shift for dividing words of `w` bits by `d`.
+fn reciprocal(d, w: ℕ) → Pair<ℕ, ℕ> {
+    let k: ℕ := w + width(d);
+    Reciprocal::shrink(d, 2 ^ w, 2 ^ k / d + 1, k)
+}
+
+theorem Reciprocal::shrink_good(d, limit, m, k: ℕ, h: Reciprocal(d, limit, m, k)): Reciprocal(d, limit, shrink(d, limit, m, k).fst, shrink(d, limit, m, k).snd) {
+    match k generalizing (h) {
+        0 => h,
+        j + 1 => if good: Reciprocal(d, limit, m / 2, j) {
+            have step: shrink(d, limit, m, Succ(j)) = shrink(d, limit, m / 2, j) := Condition::taken(good);
+            rw(step);
+            shrink_good(d, limit, m / 2, j, good)
+        } else {
+            have stop: shrink(d, limit, m, Succ(j)) = (m, Succ(j)) := Condition::skipped(good);
+            rw(stop);
+            h
+        },
+    }
+}
+
+theorem reciprocal_good({ d: ℕ }, pos: 0 < d, w: ℕ): Reciprocal(d, 2 ^ w, reciprocal(d, w).fst, reciprocal(d, w).snd) {
+    Reciprocal::shrink_good(_, _, _, _, Reciprocal::of_large(pos, ?large));
+    ?large := calc {
+        2 ^ w * d <= 2 ^ w * 2 ^ width(d) := Nat::mul_le(le_refl(2 ^ w), le_of_lt(d, 2 ^ width(d), lt_pow_width(d))),
+        _ = 2 ^ (w + width(d)) := by rw(Nat::pow_sum(2, w, width(d))),
+    };
+}
+
+// Dividing by `d` is one product and one shift, for every word of `w` bits.
+theorem div_by_constant(d: ℕ, pos: 0 < d, { w, n: ℕ }, small: n < 2 ^ w): n * reciprocal(d, w).fst / 2 ^ reciprocal(d, w).snd = n / d {
+    Reciprocal::div(reciprocal_good(pos, w), small)
+}
+
+theorem Reciprocal::shrink_le(d, limit, m, k: ℕ): (shrink(d, limit, m, k)).fst <= m {
+    match k {
+        0 => le_refl(m),
+        j + 1 => if good: Reciprocal(d, limit, m / 2, j) {
+            have step: shrink(d, limit, m, Succ(j)) = shrink(d, limit, m / 2, j) := Condition::taken(good);
+            rw(step);
+            calc {
+                shrink(d, limit, m / 2, j).fst <= m / 2 := shrink_le(d, limit, m / 2, j),
+                _ <= m := div_le(m, 2),
+            }
+        } else {
+            have stop: shrink(d, limit, m, Succ(j)) = (m, Succ(j)) := Condition::skipped(good);
+            rw(stop);
+            le_refl(m)
+        },
+    }
+}
+
+// The multiplier has at most one binary digit more than a word.
+theorem reciprocal_le({ d: ℕ }, pos: 0 < d, w: ℕ): reciprocal(d, w).fst <= 2 * 2 ^ w + 1 {
+    let k: ℕ := w + width(d);
+    have swap: ∀ x: ℕ, x * (d + d) = d * (2 * x) := λ x => by ring;
+    have high: 2 ^ k <= d * (2 * 2 ^ w) := calc {
+        2 ^ k = 2 ^ w * 2 ^ width(d) := Nat::pow_sum(2, w, width(d)),
+        _ <= 2 ^ w * (d + d) := Nat::mul_le(le_refl(2 ^ w), pow_width_le(d, pos)),
+        _ = d * (2 * 2 ^ w) := swap(2 ^ w),
+    };
+    have quotient: 2 ^ k / d <= 2 * 2 ^ w := Nat::div_le_of_le_mul(pos, high);
+    calc {
+        reciprocal(d, w).fst <= 2 ^ k / d + 1 := Reciprocal::shrink_le(d, 2 ^ w, 2 ^ k / d + 1, k),
+        _ <= 2 * 2 ^ w + 1 := by omega,
+    }
+}
+
+theorem by_three: reciprocal(3, 32) = (0xAAAAAAAB, 33) { Refl() }
+
+theorem by_seven: reciprocal(7, 32) = (0x124924925, 35) { Refl() }
+
+theorem by_ten: reciprocal(10, 32) = (0xCCCCCCCD, 35) { Refl() }
+
+theorem by_three_wide: reciprocal(3, 64) = (0xAAAAAAAAAAAAAAAB, 65) { Refl() }
+
+theorem by_seven_wide: reciprocal(7, 64) = (0x12492492492492493, 67) { Refl() }
+
+theorem by_ten_wide: reciprocal(10, 64) = (0xCCCCCCCCCCCCCCCD, 67) { Refl() }
+
+// A power of two needs the shift only.
+theorem by_eight: reciprocal(8, 32) = (1, 3) { Refl() }
+
+theorem div_by_ten({ n: ℕ }, h: n < 2 ^ 32): n * 0xCCCCCCCD / 2 ^ 35 = n / 10 { div_by_constant(10, by omega, h) }
+
+// A number that is a multiple of `d` needs no shift: with an inverse of `d` mod `r`, one
+// product mod `r` divides it. A power of two for `r` allows every odd `d`.
+theorem exact_division({ d, r, inverse, n: ℕ }, pos: 0 < d, h: (d * inverse) % r = 1 % r, g: Divides(d, n), small: n < r): (n * inverse) % r = n / d {
+    have ⟨k, hk⟩ := Divides::factor(g);
+    have parts: n = d * k + 0 := by omega;
+    have value: n / d = k := (Nat::div_mod_unique(parts, pos)).left;
+    have least: 1 * k <= d * k := Nat::mul_le(pos, le_refl(k));
+    have swap: d * k * inverse = d * inverse * k := by ring;
+    rw(value, hk);
+    calc {
+        (d * k * inverse) % r = (d * inverse * k) % r := by rw(swap),
+        _ = (1 * k) % r := Nat::mod_eq_mul(h, k),
+        _ = 1 * k := mod_of_lt(1 * k, r, by omega),
+        _ = k := by omega,
+    }
+}
+
+// `3 * 171 = 2 * 256 + 1`
+theorem exact_by_three({ n: ℕ }, g: Divides(3, n), small: n < 256): (n * 171) % 256 = n / 3 {
+    have inverse: (3 * 171) % 256 = 1 % 256 := {
+        rw(Nat::mul_eq(3, 171));
+        Refl()
+    };
+    exact_division(by omega, inverse, g, small)
+}

@@ -34,3 +34,9 @@ Multiplication modulo 2²⁵⁵ − 19 is made this way, compiled, and proved eq
 the prime, and the vectors of RFC 7748 pass.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/field-arithmetic-language.md`.
+
+## Log
+
+- 2026-12-24: [limbs.hthr](../lib/std/number/limbs.hthr) has the multiplication with one theorem for every modulus of this shape, and its bounds by
+  evaluation. The proposal for the rest, with questions, is
+  [field-arithmetic-design.md](../docs/native/field-arithmetic-design.md).

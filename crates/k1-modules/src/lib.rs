@@ -10,6 +10,7 @@ use heather_elab_v2_arena::{Access, BlockForm, Form, Module, Lends, default_tact
 use heather_k1::{self as k, Decl, Expr, Node, wire};
 use heather_syntax_v2::{self as s, Item};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, Result}, path::Path, sync::OnceLock, time::Duration};
+pub mod editor;
 pub mod files;
 mod nominal;
 mod lazy;
@@ -164,10 +165,26 @@ fn symbol(module: &str, name: &str) -> Symbol {
 // Stored as an opaque definition, opened only for the owner's own checks.
 const MODULE_OPAQUE: u8 = 6;
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Filter {
     export: bool,
     selection: Option<BTreeSet<String>>,
+}
+
+impl Filter {
+    /// What an import statement lets through.
+    fn of(ast: &s::Ast<'_>, id: s::DeclId) -> Self {
+        let selection = ast.selections.iter().find(|(root, _)| *root == id).map(|(_, names)| {
+            names.iter().map(|name| {
+                let prefix = ast.syntax.iter().find_map(|item| match item {
+                    s::Surface::Qualifier(n, path) if n == name => Some(path.as_slice()),
+                    _ => None,
+                }).unwrap_or_default();
+                prefix.iter().chain([name]).map(|n| ast[n.kind]).collect::<Vec<_>>().join("::")
+            }).collect()
+        });
+        Self { export: ast[id].kind.public, selection }
+    }
 }
 
 /// How to import a root from its checked declarations. With default arguments
@@ -178,6 +195,8 @@ enum Shape {
     Terms(Form, bool),
     Block(BlockForm),
 }
+
+const LATE_IMPORT: &str = "imports must come before the first declaration";
 
 struct Unit<'a> {
     label: String,
@@ -200,13 +219,16 @@ struct Unit<'a> {
 
 /// The tactics that calls in this source can run without mentioning them.
 fn implied<'a>(ast: &s::Ast<'_>, deps: &'a [Import<'_>]) -> HashSet<&'a str> {
+    implied_by(ast, deps.iter().flat_map(|d| &d.unit.runs).map(|r| (r.0, &r.1)))
+}
+
+fn implied_by<'a>(ast: &s::Ast<'_>, runs: impl Iterator<Item = (&'a str, &'a Vec<String>)>) -> HashSet<&'a str> {
+    let mut runs = runs.peekable();
     let mut found = HashSet::default();
-    if deps.iter().all(|d| d.unit.runs.is_empty()) { return found }
+    if runs.peek().is_none() { return found }
     let mut names: HashSet<_> = ast.symbols.iter().copied().collect();
     if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Binary(s::Binary::Div, ..))) { names.insert("/"); }
-    for (_, tactics) in deps.iter().flat_map(|d| &d.unit.runs).filter(|r| names.contains(r.0)) {
-        found.extend(tactics.iter().map(String::as_str));
-    }
+    for (_, tactics) in runs.filter(|r| names.contains(r.0)) { found.extend(tactics.iter().map(String::as_str)); }
     found
 }
 
@@ -276,17 +298,8 @@ impl<'a> Unit<'a> {
             let hidden = modifier == Some("priv");
             let (h, tag) = match &decl.kind.item {
                 Item::Import(p) => {
-                    if !scope.is_empty() || !widths.is_empty() { return Err(refuse(decl.span, "imports must come before the first declaration")) }
-                    let selection = ast.selections.iter().find(|(root, _)| *root == id).map(|(_, names)| {
-                        names.iter().map(|name| {
-                            let prefix = ast.syntax.iter().find_map(|item| match item {
-                                s::Surface::Qualifier(n, path) if n == name => Some(path.as_slice()),
-                                _ => None,
-                            }).unwrap_or_default();
-                            prefix.iter().chain([name]).map(|n| ast[n.kind]).collect::<Vec<_>>().join("::")
-                        }).collect()
-                    });
-                    filters.push(Filter { export: decl.kind.public, selection });
+                    if !scope.is_empty() || !widths.is_empty() { return Err(refuse(decl.span, LATE_IMPORT)) }
+                    filters.push(Filter::of(&ast, id));
                     import_spans.push(decl.span);
                     imports.push(p.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"));
                     continue
@@ -886,7 +899,7 @@ fn canonical_hash(slots: &[Symbol],
 
 /// Part of every key in the cache. It changes when the elaborator may
 /// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules13/ground-values";
+const KEY: &[u8] = b"K1DB/modules13/ground-values-2";
 
 /// The files of a project. Each is parsed when it is first needed.
 struct Project<'a>(BTreeMap<String, File<'a>>);
@@ -944,22 +957,39 @@ fn select_family(done: &impl Finished, sym: &Symbol, selected: &mut HashSet<Symb
 fn visibility(unit: &Unit<'_>, done: &impl Finished, slots: &[Symbol])
     -> Result<(Option<HashSet<Symbol>>, HashSet<Symbol>)>
 {
-    let facade = unit.filters.iter().any(|f| f.export);
+    let own: HashSet<&str> = unit.rows.iter().map(|r| r.0.as_str()).collect();
+    let mut errors = Vec::new();
+    let out = visibility_of(&unit.imports, &unit.filters, &unit.import_spans, &own, done, slots, &mut errors);
+    if let Some((span, msg)) = errors.into_iter().next() {
+        return Err(refuse(span, msg));
+    }
+    Ok(out)
+}
+
+fn visibility_of(
+    imports: &[String],
+    filters: &[Filter],
+    import_spans: &[s::Span],
+    own: &HashSet<&str>,
+    done: &impl Finished,
+    slots: &[Symbol],
+    errors: &mut Vec<(s::Span, String)>,
+) -> (Option<HashSet<Symbol>>, HashSet<Symbol>) {
+    let facade = filters.iter().any(|f| f.export);
     let source = |s: &&Symbol| !s.name.starts_with(['#', '$']);
-    let own: HashSet<_> = unit.rows.iter().map(|r| r.0.as_str()).collect();
     // Importing a module gives each name the meaning it has there, so its
     // own declaration also hides an import of that name from its importers.
     let shadowed = || slots.iter().filter(source).filter(|s| own.contains(s.name.as_str())).cloned();
     let mut names = HashSet::default();
-    if !facade && unit.filters.iter().all(|f| f.selection.is_none())
-        && unit.imports.iter().all(|dep| done[dep.as_str()].hidden.is_empty() && done[dep.as_str()].scope.is_none())
+    if !facade && filters.iter().all(|f| f.selection.is_none())
+        && imports.iter().all(|dep| done[dep.as_str()].hidden.is_empty() && done[dep.as_str()].scope.is_none())
         && slots.iter().filter(source).all(|s| names.insert(s.name.as_str()))
-    { return Ok((None, shadowed().collect())) }
+    { return (None, shadowed().collect()) }
     let mut chosen = HashSet::default();
     let mut scope = HashSet::default();
     let mut hidden: HashSet<_> = slots.iter().cloned().collect();
     let mut globs = HashSet::default();
-    for ((dep, filter), &span) in unit.imports.iter().zip(&unit.filters).zip(&unit.import_spans) {
+    for ((dep, filter), &span) in imports.iter().zip(filters).zip(import_spans) {
         let parent = &done[dep.as_str()];
         let mut missing = filter.selection.clone().unwrap_or_default();
         let public = parent.slots.iter().filter(|s| !parent.hidden.contains(*s));
@@ -982,8 +1012,8 @@ fn visibility(unit: &Unit<'_>, done: &impl Finished, slots: &[Symbol])
             scope.insert(*sym);
             if !facade || filter.export { hidden.remove(sym); }
         }
-        if let Some(name) = missing.first() {
-            return Err(refuse(span, format!("module `{dep}` has no importable name `{name}` (it is private or unknown)")))
+        for name in missing {
+            errors.push((span, format!("module `{dep}` has no importable name `{name}` (it is private or unknown)")));
         }
     }
     // Selecting a name settles which module supplies it here.
@@ -994,19 +1024,31 @@ fn visibility(unit: &Unit<'_>, done: &impl Finished, slots: &[Symbol])
         keep
     });
     // A glob loses to an explicit name or another origin with that name.
-    let mut taken: HashSet<_> = unit.rows.iter().map(|r| &r.0).chain(scope.iter().map(|s| &s.name)).collect();
+    let mut taken: HashSet<_> = own.iter().copied().chain(scope.iter().map(|s| s.name.as_str())).collect();
     let mut clashes = HashSet::default();
     for sym in &globs {
-        if !taken.insert(&sym.name) { clashes.insert(&sym.name); }
+        if !taken.insert(sym.name.as_str()) { clashes.insert(sym.name.as_str()); }
     }
     for sym in globs {
-        if !clashes.contains(&sym.name) || scope.contains(sym) {
+        if !clashes.contains(sym.name.as_str()) || scope.contains(sym) {
             hidden.remove(sym);
             scope.insert(*sym);
         }
     }
     hidden.extend(shadowed());
-    Ok((Some(scope), hidden))
+    (Some(scope), hidden)
+}
+
+/// The modules behind these imports, each after those that it uses.
+fn import_order<'n>(imports: impl IntoIterator<Item = &'n String>, done: &impl Finished) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut order = Vec::new();
+    for dep in imports {
+        for module in done[dep.as_str()].dependencies.iter().chain([dep]) {
+            if seen.insert(module.clone()) { order.push(module.clone()) }
+        }
+    }
+    order
 }
 
 fn import_plan<'a>(order: &[String], project: &'a Project<'_>, done: &'a impl Finished)
@@ -1039,8 +1081,7 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
 {
     let planning = trace::phase("plan imports");
     let unit = &project[name];
-    let mut seen = BTreeSet::new();
-    let mut order = Vec::new();
+    let order = import_order(&unit.imports, done);
     // Declaration flags record the local tactic installations seen so far.
     let mut context = KEY.to_vec();
     field(&mut context, name.as_bytes());
@@ -1051,11 +1092,7 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
             context.extend((names.len() as u64).to_le_bytes());
             for name in names { field(&mut context, name.as_bytes()); }
         }
-        let seg = &done[dep.as_str()];
         field(&mut context, dep.as_bytes());
-        for module in seg.dependencies.iter().chain([dep]) {
-            if seen.insert(module) { order.push(module.clone()) }
-        }
     }
     let (slots, deps) = import_plan(&order, project, done)?;
     context.extend((deps.len() as u64).to_le_bytes());

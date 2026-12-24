@@ -51,7 +51,7 @@ missing already in the old grammar.
 Notation is changing now ([the plan](../docs/library/surface-plan.md)), so the test is
 worth more than one more update by hand.
 
-`scripts/check-tree-sitter-inventory.js` compares the words with the parser. It stops at once, because it opens `crates/syntax/src/parser.rs`. Pointing it to `crates/syntax-v2/src/lex.rs` and `parser.rs` is a small first step, before the list is written by the crate. `editors/zed/extension.toml` also names a commit of the grammar that is months old, and starts `heather-lsp`, which is gone.
+`scripts/check-tree-sitter-inventory.js` compares the words with the parser. It stops at once, because it opens `crates/syntax/src/parser.rs`. Pointing it to `crates/syntax-v2/src/lex.rs` and `parser.rs` is a small first step, before the list is written by the crate. `editors/zed/extension.toml` also names a commit of the grammar that is months old.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/tree-sitter-grammar-drift.md`.
 

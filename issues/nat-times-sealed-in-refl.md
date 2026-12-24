@@ -1,7 +1,7 @@
 ---
 title: Nat `*` still refuses to compute under `Refl()`, though the kernel multiplies directly
 status: open
-labels: [frontend, elaboration, ask-minus]
+labels: [frontend, elaboration]
 area: tactics
 created: 2026-12-21
 updated: 2026-12-24
@@ -19,3 +19,10 @@ directly, also when the function arrives as a value, so the reason is mostly gon
 Decide whether `*` should compute. If so, check what `ring`, `omega` and `simp` rely
 on, since they match on the sealed operator (`arith_op` in
 `crates/elab-v2-arena/src/tactics.rs`).
+
+## Log
+
+- 2026-12-24: Writing [lib/std/number](../lib/std/number/README.md) needed both products. A function that should be evaluated has to say `mul(a, b)`,
+  its theorem says `a * b`, and `rw(Nat::mul_eq(a, b))` goes between them, on 29 lines. `/`, `%` and `^` compute, and so does `*` from
+  `Semiring<Nat>`, so `x ^ (a * b)` and `x ^ mul(a, b)` are different to `ring`. With one product all of this goes away.
+- 2026-12-24: Minus decided: one product, and `*` computes. The thread of the notation builds it, before the spelling pass.

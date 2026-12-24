@@ -8,39 +8,18 @@ updated: 2026-12-24
 milestone: [none]
 ---
 
-Today an editor can only colour Heather. To see a goal you write `?goal`, save, and
-run `heather check` in a terminal:
+`heather lsp` gives an editor errors while you type, the goal and the types under the
+mouse, definitions, uses, an outline, completion, formatting and the removal of unused
+imports. The design is in `docs/infrastructure/editor-design.md`, the code in
+`crates/k1-lsp` and `crates/k1-modules/src/editor.rs`. Zed starts it. VS Code doesn't yet
+([[vscode-lsp-client]]).
 
-```heather
-import std::core;
-theorem same(n: Nat, h: n = 3): n = 3 { ?goal }
-```
-
-The old `heather-lsp` answered the editor directly. It did
-- errors and warnings on open, change and save, also for unsaved text of other files,
-- the type and the goal under the mouse, and on an `import` why it is needed,
-- `heather/goal`: the goal at the cursor as data, `{ goal, context, range, rendered }`,
-- an outline, and names in the whole project,
-- completion after `Type::`, after a dot and from the expected type,
-- quick fixes that remove unused imports,
-- stopping a check when the text changes.
-
-It had no jump to a definition, no uses, and no formatting.
-
-## Wanted
-
-First errors and the goal at the cursor, since those are what someone proving
-something needs all day. Then types, a jump to the definition, completion and the
-outline. A design is being written on the branch `claude/editor`
-(`docs/infrastructure/editor-design.md`): one command `heather lsp`, a child process
-under a memory limit, and copies of the module's state so that an edit rechecks little.
-It also lists what in `crates/k1-modules` can be used: `Client::check` (`lazy.rs`) checks edits of
-one file and publishes nothing. What it can't do yet:
-- go on after an error ([[check-reports-every-error]]). On any error it also loads all imports and starts over, so a wrong edit is slower than a right one;
-- a file that has `export import` ("expected non-exporting client");
-- an edit of the import list ("imports changed");
-- unsaved text of a second file.
-`heather watch` could use it before there is a server. Today it starts a new process for each save.
+Left to do:
+- an answer before a slow proof further down is done ([[lsp-errors-before-the-slow-proof]]),
+- binders, and exact uses ([[lsp-exact-references]]),
+- a goal while the proof has a syntax error. The parser drops the whole declaration then, so
+  there is nothing to elaborate, as in `match n { Zero => , Succ(k) => 1 }`,
+- the help on an `import` says where the file is, but not what is used from it.
 
 Things that the old one taught:
 - Print goals and types only when asked. Printing them all while checking cost half
@@ -57,7 +36,6 @@ Reusable: `git show legacy-final-2026-12:crates/lsp/src/main.rs`,
 `git show legacy-final-2026-12:docs/elaborator/info-tree-design.md`.
 Its ten tests are worth taking over first (`git show legacy-final-2026-12:crates/lsp/tests/protocol.rs`): unsaved text of an
 imported file wins over the cache, and columns count UTF-16 units, as the protocol wants.
-Clients: [[vscode-lsp-client]]; `editors/zed` still tries to start `heather-lsp`.
 
 ## Done when
 

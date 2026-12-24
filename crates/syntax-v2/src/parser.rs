@@ -2421,7 +2421,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 if !named || p.ast[TokId(p.pos.0+1)].kind != Nat { return p.error("=>, or a name before `+` and a number after it, as in `m + 1`") }
                 let plus = p.bump().span;
                 let n = p.symbol();
-                let count: u32 = p.ast[n.kind].parse().ok().filter(|n| (1..=64).contains(n)).ok_or_else(|| Error { span: n.span, expected: "a number from 1 to 64", found: Nat })?;
+                let count: u32 = p.ast[n.kind].parse().ok().filter(|n| (1..=64).contains(n)).ok_or(Error { span: n.span, expected: "a number from 1 to 64", found: Nat })?;
                 for _ in 0..count {
                     let next = p.intern_name(plus, "Succ");
                     p.ast.patterns.push(p.node(start, Pattern::Path(vec![next], Some(vec![id]))));
