@@ -298,6 +298,7 @@ The function comes straight from those rules, so nothing here says again what `p
 - `lane_op` chooses the instruction for one of the compiler's operations and the width of a lane, and `lane_op_right` says that it does that operation on each lane. PAND, POR and PXOR go by lanes of 64 bits and are right for every width (`bitwise_lanes`). Of the products, SSE2 only has the one of 16 bits.
 - `each_code_shows`: so "this on each lane" is `count` instructions, and the result shows `Lanes::both(f, x, y)`, where `f` is the operation as the source has it.
 - `load_code_shows`: `count` loads, 16 bytes apart, show `Lanes::load(xs, i, n)` for a buffer `xs` that lies in memory as the compiler says it does (`Lies`), whatever the width of its words.
+- `all_code_shows`: one word in every lane takes `movd` or `movq` and one shuffle. 8 and 16 bits are doubled first, with `punpcklbw` and `punpcklwd`. One register does for the whole value.
 - `together_code_shows`: `together` of a full register is `2 * log2 n` instructions, and the lowest lane is the result. Each step moves the upper half down and adds it to the lower one. It is one induction for every width of a word and every operation that `lane_op` has and that has the laws.
 
 ### Types and operations
@@ -318,7 +319,7 @@ inductive Ty {
 | `Op` | Its meaning | On x86-64 |
 | --- | --- | --- |
 | `each(n, o)` | `o` on each lane, for an `o` that takes and gives words or bits | one instruction for each register, or the sequence below |
-| `all(n, k)` | the same word in each lane | `movd` or `movq`, then `pshufd`. A byte is multiplied by `0x0101…` first |
+| `all(n, k)` | the same word in each lane | `movd` or `movq`, then `pshufd`. 8 and 16 bits are doubled first |
 | `load(n, w)` | `Lanes::load(xs, i, n, …)`. It may run if `i + n <= len(xs)` | `movdqu` |
 | `store(n, w)` | the `n` words go to `out` from `i` on, with the same condition | `movdqu` |
 | `together(n, k, w)` | `Lanes::together`, for `+`, `*`, `&`, `\|` and `⊕` | half of the lanes on the other half, `log2 n` times |
@@ -396,6 +397,8 @@ The first two steps are done, and the other lines are guesses. `Ty::thing`, a ty
 - **A frame says now that the thread may use what the target offers** (`Frame.offers`). A routine's proof needs it for each vector instruction, and the start of a program and each call hand it on.
 - **`sse2` belongs to the target** (`Target::features`). So the theorem about a compiled program asks that the system has switched SSE on, also for a program without vectors. System V passes floating-point numbers in these registers, so it is on wherever such a program can run.
 - **A list of copies can hold both kinds.** A copy that has a vector register on either side takes both halves, and any other takes one word. So labels, loops and calls needed nothing new.
+
+**For the third step,** `each` for the operations of `Arith`, `all`, `load` and `together` are proved from what they mean in the source to their word code, in `second_row.hthr`. What it still needs is the type in `value` and `op`, a description of a value of lanes in `Desc`, and the arms of `select` and `landed` that use these theorems. Comparisons, shifts by a constant and values wider than one register for `together` are open too.
 
 ## Recommendation
 

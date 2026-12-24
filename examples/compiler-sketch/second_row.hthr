@@ -439,5 +439,107 @@ namespace Native {
             WordIns::vector(VecIns::vec_def(28, VecOp::vec_two(VecTwo::two_lanes(PackedOp::padd, Size::b32), 24, 26)))
         ]
         { Refl() }
+
+        // ## One word in every lane
+        fn mixed(l: Lane, a: Bits(128)) → Bits(128) { two_value(VecTwo::two_mixed(Half::low, l), a, a) }
+
+        // The lowest word goes to every lane. A narrow one fills 32 bits first.
+        theorem spread_four(a: Bits(128)): ShuffleOp::apply(BitVec::ofNat(0), a, ShuffleOp::pshufd) = Shuffle::replicate(128, Bits::zext(32, a)) { by bv_decide }
+
+        theorem spread_two(x: Bits(64)): ShuffleOp::apply(BitVec::ofNat(68), Bits::zext(128, x), ShuffleOp::pshufd) = Shuffle::replicate(128, x) { by bv_decide }
+
+        theorem whole_32(x: Bits(64)): Bits::zext(32, Bits::zext(128, x)) = Bits::zext(32, x) { by bv_decide }
+
+        theorem two_of_16(x: Bits(64)): Bits::zext(32, mixed(Lane::b16, Bits::zext(128, x))) = Shuffle::replicate(32, Bits::zext(16, x)) { by bv_decide }
+
+        theorem four_of_8(x: Bits(64)): Bits::zext(32, mixed(Lane::b16, mixed(Lane::b8, Bits::zext(128, x)))) = Shuffle::replicate(32, Bits::zext(8, x)) { by bv_decide }
+
+        // A copy of copies has the same word in each lane.
+        theorem copy_of_copies({ w: Nat }, h: Nat, v: Bits(w), i, r, j: Nat, parts: 32 = w * h, place: mul(i, h) + r = j, block: i < 4, lane: r < h, few: r < 32 / w): Bits::lane(Shuffle::replicate(128, Shuffle::replicate(32, v)), w, j) = v {
+            chain(cong_fn(Bits::lane(Shuffle::replicate(128, Shuffle::replicate(32, v)), w), chain(flip(place), cong_fn(λ a => a + r, mul_comm(i, h)))), chain(flip(Lanes::inner(Shuffle::replicate(128, Shuffle::replicate(32, v)), 32, w, h, i, r, parts, lane)), chain(cong_fn(λ(z: Bits(32)) => Bits::lane(z, w, r), Lanes::copies(128, Shuffle::replicate(32, v), i, block)), Lanes::copies(32, v, r, few))))
+        }
+
+        fn everywhere(w: Width, x: Bits(64)) → Bits(128) {
+            let a: Bits(128) := Bits::zext(128, x);
+            match w {
+                w8 => ShuffleOp::apply(BitVec::ofNat(0), mixed(Lane::b16, mixed(Lane::b8, a)), ShuffleOp::pshufd),
+                w16 => ShuffleOp::apply(BitVec::ofNat(0), mixed(Lane::b16, a), ShuffleOp::pshufd),
+                w32 => ShuffleOp::apply(BitVec::ofNat(0), a, ShuffleOp::pshufd),
+                w64 => ShuffleOp::apply(BitVec::ofNat(68), a, ShuffleOp::pshufd)
+            }
+        }
+
+        theorem by_four({ w: Nat }, { a: Bits(128) }, { v: Bits(w) }, j: Nat, e: Bits::zext(32, a) = Shuffle::replicate(32, v), there: Bits::lane(Shuffle::replicate(128, Shuffle::replicate(32, v)), w, j) = v): Bits::lane(ShuffleOp::apply(BitVec::ofNat(0), a, ShuffleOp::pshufd), w, j) = v {
+            chain(cong_fn(λ(z: Bits(128)) => Bits::lane(z, w, j), chain(spread_four(a), cong_fn(λ(z: Bits(32)) => Shuffle::replicate(128, z), e))), there)
+        }
+
+        theorem everywhere_is(w: Width, x: Bits(64)): ∀ j: Nat, j < 128 / bits(w) → Bits::lane(everywhere(w, x), bits(w), j) = low_part(w, x) {
+            match w {
+                w8 => λ j less => {
+                    let i := std::num::nat::div(j, 4);
+                    let r := std::num::nat::mod(j, 4);
+                    have place: mul(i, 4) + r = j := std::num::nat::div_mul_add_mod(j, 4);
+                    have lane: r < 4 := std::num::nat::mod_lt(j, 4, le_of_leb(_, _, Refl()));
+                    by_four(j, four_of_8(x), copy_of_copies(4, Bits::zext(8, x), i, r, j, Refl(), place, by omega, lane, lane))
+                },
+                w16 => λ j less => {
+                    let i := std::num::nat::div(j, 2);
+                    let r := std::num::nat::mod(j, 2);
+                    have place: mul(i, 2) + r = j := std::num::nat::div_mul_add_mod(j, 2);
+                    have lane: r < 2 := std::num::nat::mod_lt(j, 2, le_of_leb(_, _, Refl()));
+                    by_four(j, two_of_16(x), copy_of_copies(2, Bits::zext(16, x), i, r, j, Refl(), place, by omega, lane, lane))
+                },
+                w32 => λ j less => chain(cong_fn(λ(z: Bits(128)) => Bits::lane(z, 32, j), chain(spread_four(Bits::zext(128, x)), cong_fn(λ(z: Bits(32)) => Shuffle::replicate(128, z), whole_32(x)))), Lanes::copies(128, Bits::zext(32, x), j, less)),
+                w64 => λ j less => chain(cong_fn(λ(z: Bits(128)) => Bits::lane(z, 64, j), spread_two(x)), Lanes::copies(128, x, j, less))
+            }
+        }
+
+        // One register does for the whole value. The words from `d` on are free.
+        fn all_code(w: Width, x: Arg, d: Nat) → List<WordIns> {
+            let first := WordIns::vector(VecIns::vec_def(d, VecOp::vec_from(x)));
+            match w {
+                w8 => [first, WordIns::vector(VecIns::vec_def(d + 2, VecOp::vec_two(VecTwo::two_mixed(Half::low, Lane::b8), d, d))), WordIns::vector(VecIns::vec_def(d + 4, VecOp::vec_two(VecTwo::two_mixed(Half::low, Lane::b16), d + 2, d + 2))), WordIns::vector(VecIns::vec_def(d + 6, VecOp::vec_shuffle(d + 4, 0)))],
+                w16 => [first, WordIns::vector(VecIns::vec_def(d + 2, VecOp::vec_two(VecTwo::two_mixed(Half::low, Lane::b16), d, d))), WordIns::vector(VecIns::vec_def(d + 4, VecOp::vec_shuffle(d + 2, 0)))],
+                w32 => [first, WordIns::vector(VecIns::vec_def(d + 2, VecOp::vec_shuffle(d, 0)))],
+                w64 => [first, WordIns::vector(VecIns::vec_def(d + 2, VecOp::vec_shuffle(d, 68)))]
+            }
+        }
+
+        fn all_place(w: Width, d: Nat) → Nat {
+            match w {
+                w8 => d + 6,
+                w16 => d + 4,
+                _ => d + 2
+            }
+        }
+
+        // A step that reads what the step before it made.
+        theorem then_shuffled({ s: Mach }, { d, e, which: Nat }, { a: Bits(128) }, h: both_at(s.at, d) = a): both_at((put_both(s, e, vec_value(VecOp::vec_shuffle(d, which), s))).at, e) = ShuffleOp::apply(BitVec::ofNat(which), a, ShuffleOp::pshufd) {
+            chain(Wide::both_there(s, e, _), chain(shuffled(d, which, s), cong_fn(λ a => ShuffleOp::apply(BitVec::ofNat(which), a, ShuffleOp::pshufd), h)))
+        }
+
+        theorem then_mixed({ s: Mach }, { d, e: Nat }, { l: Lane }, { a: Bits(128) }, h: both_at(s.at, d) = a): both_at((put_both(s, e, vec_value(VecOp::vec_two(VecTwo::two_mixed(Half::low, l), d, d), s))).at, e) = mixed(l, a) {
+            chain(Wide::both_there(s, e, _), chain(two_there(VecTwo::two_mixed(Half::low, l), d, d, s), cong_fn(mixed(l), h)))
+        }
+
+        theorem all_code_is(w: Width, x: Arg, d: Nat, s: Mach): both_at((run_all(all_code(w, x, d))(s)).at, all_place(w, d)) = everywhere(w, arg_value(s, x)) {
+            have first: both_at((put_both(s, d, vec_value(VecOp::vec_from(x), s))).at, d) = Bits::zext(128, arg_value(s, x)) := Wide::both_there(s, d, _);
+            match w {
+                w8 => then_shuffled(then_mixed(then_mixed(first))),
+                w16 => then_shuffled(then_mixed(first)),
+                w32 => then_shuffled(first),
+                w64 => then_shuffled(first)
+            }
+        }
+
+        theorem all_code_shows(w: Width, x: Arg, d, n, p, count: Nat, s: Mach, all: mul(count, p) <= n, room: p <= 128 / bits(w)): Shows(n, bits(w), p, count, std::data::lanes::core::Lanes::all(n, low_part(w, arg_value(s, x))), λ _ => all_place(w, d), run_all(all_code(w, x, d))(s)) {
+            λ q less j below => {
+                have inside: mul(q, p) + j < n := {
+                    have next: p + mul(q, p) <= mul(count, p) := mul_le_mono_r(p, Succ(q), count, less);
+                    by omega
+                };
+                chain(nth_replicate(low_part(w, arg_value(s, x)), n, mul(q, p) + j, inside), cong_fn(λ v => Some(v), flip(chain(cong_fn(λ(z: Bits(128)) => Bits::lane(z, bits(w), j), all_code_is(w, x, d, s)), everywhere_is(w, arg_value(s, x), j, by omega)))))
+            }
+        }
     }
 }
