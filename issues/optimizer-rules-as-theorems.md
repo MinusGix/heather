@@ -35,7 +35,7 @@ Minus agreed on the form, the report and the direction on 2026-11-16.
 `docs/native/compiler-design.md` §9 has the design today. Its open question 2 belongs here: how does a rule whose
 result is several operations enter the walk?
 
-Until then, a prefix that nothing reads should at least be refused.
+Until then the word should be refused, as [[partial-fn-means-fn]] asks.
 
 ## Done when
 
