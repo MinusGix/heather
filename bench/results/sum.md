@@ -1,18 +1,18 @@
 # sum: one loop and one running total
 
-2026-12-24 03:29 UTC, commit aaa56536a  
+2026-12-24 03:54 UTC, commit 5882ac112  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The loop is there twice: once for the index and once for the total. Each round also copies the index, and clears the upper half of a word that is clear already. gcc's vectors bring another 2.5 times. **This was written for older machine code.**
+Each round copies the index twice and clears the upper half of a word that is clear already, 9 instructions for gcc's 5. gcc's vectors bring another 2.5 times.
 
 Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 1.25 (1.41) | 0.94 (1.00) | 0.38 (0.39) | 0.35 (0.37) |
-| 131,072 | 1.60 (1.92) | 0.94 (1.08) | 0.36 (0.37) | 0.35 (0.35) |
-| 4,194,304 | 2.32 (5.21) | 1.13 (1.81) | 0.64 (0.69) | 0.78 (0.83) |
+| 4,096 | 1.37 (1.50) | 1.00 (1.00) | 0.36 (0.39) | 0.34 (0.37) |
+| 131,072 | 1.50 (1.52) | 0.98 (0.98) | 0.36 (0.38) | 0.34 (0.35) |
+| 4,194,304 | 2.19 (2.57) | 1.13 (1.20) | 0.54 (0.82) | 0.64 (0.81) |
 | instructions | 9.02 | 5.02 | 1.23 | 2.32 |
 | bytes of code | 50 | 35 | 297 | 119 |
 

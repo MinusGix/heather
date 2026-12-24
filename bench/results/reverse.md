@@ -1,6 +1,6 @@
 # reverse: two places that move towards each other
 
-2026-12-24 03:29 UTC, commit aaa56536a  
+2026-12-24 03:54 UTC, commit 5882ac112  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
@@ -10,11 +10,11 @@ Cycles for one word: the best round, and the worst in brackets.
 
 | size | Heather | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|--:|
-| 4,096 | 0.99 (1.02) | 0.99 (1.01) | 0.14 (0.15) | 0.99 (1.02) |
-| 131,072 | 1.04 (1.04) | 1.04 (1.16) | 0.22 (0.24) | 1.03 (1.19) |
-| 4,194,304 | 1.18 (1.62) | 1.20 (1.49) | 0.49 (0.52) | 1.40 (1.57) |
-| instructions | 6.55 | 4.03 | 0.74 | 5.03 |
-| bytes of code | 90 | 48 | 418 | 76 |
+| 4,096 | 0.99 (1.01) | 0.99 (1.02) | 0.14 (0.15) | 0.96 (0.99) |
+| 131,072 | 1.04 (1.20) | 0.99 (1.13) | 0.24 (0.24) | 0.98 (1.15) |
+| 4,194,304 | 1.18 (1.22) | 1.25 (1.38) | 0.48 (0.60) | 1.20 (1.57) |
+| instructions | 6.57 | 4.03 | 0.74 | 5.03 |
+| bytes of code | 120 | 48 | 418 | 76 |
 
 ## Heather
 
@@ -56,32 +56,41 @@ In front of each instruction is how often it runs for one word. A dot stands for
 
 ```
 Heather                                     gcc -O2
-       ·  mov rcx,0x2                              ·  mov rdx,rsi
-       ·  mov r8,rdx                               ·  shr rdx,1
-       ·  mov rax,rdx                              ·  je L2
-       ·  mov rdx,0x0                              ·  lea rax,[rdi+rsi*4-0x4]
-       ·  div rcx                                  ·  lea rsi,[rdi+rdx*4]
-       ·  mov rdx,r8                               ·  nop DWORD PTR [rax+0x0]
-       ·  mov rcx,0x0                       L1:
-L1:                                             0.50  mov ecx,DWORD PTR [rax]
-    0.50  cmp rcx,rax                           0.50  mov edx,DWORD PTR [rdi]
-    0.50  jae L2                                0.50  add rdi,0x4
-    0.50  mov r8,rcx                            0.50  sub rax,0x4
-    0.50  add r8,0x1                            0.50  mov DWORD PTR [rdi-0x4],ecx
-    0.50  mov r9d,DWORD PTR [rdi+rcx*4]         0.50  mov DWORD PTR [rax+0x4],edx
-    0.50  mov r10,rdx                           0.50  cmp rdi,rsi
-    0.50  sub r10,0x1                           0.50  jne L1
-    0.50  sub r10,rcx                       L2:
-    0.50  mov r11d,DWORD PTR [rdi+r10*4]           ·  ret
+       ·  call 40216a <reverse+0x6a>               ·  mov rdx,rsi
+       ·  cmp eax,0x0                              ·  shr rdx,1
+       ·  jne L1                                   ·  je L2
+          ud2                                      ·  lea rax,[rdi+rsi*4-0x4]
+L1:                                                ·  lea rsi,[rdi+rdx*4]
+       ·  mov rcx,0x2                              ·  nop DWORD PTR [rax+0x0]
+       ·  mov r8,rdx                        L1:
+       ·  mov rax,rdx                           0.50  mov ecx,DWORD PTR [rax]
+       ·  mov rdx,0x0                           0.50  mov edx,DWORD PTR [rdi]
+       ·  div rcx                               0.50  add rdi,0x4
+       ·  mov rdx,r8                            0.50  sub rax,0x4
+       ·  mov rcx,0x0                           0.50  mov DWORD PTR [rdi-0x4],ecx
+L2:                                             0.50  mov DWORD PTR [rax+0x4],edx
+    0.50  cmp rcx,rax                           0.50  cmp rdi,rsi
+    0.50  jae L3                                0.50  jne L1
+    0.50  mov r8,rcx                        L2:
+    0.50  add r8,0x1                               ·  ret
+    0.50  mov r9d,DWORD PTR [rdi+rcx*4]
+    0.50  mov r10,rdx
+    0.50  sub r10,0x1
+    0.50  sub r10,rcx
+    0.50  mov r11d,DWORD PTR [rdi+r10*4]
     0.50  mov DWORD PTR [rdi+rcx*4],r11d
     0.50  mov DWORD PTR [rdi+r10*4],r9d
     0.50  mov rcx,r8
-    0.50  jmp L1
-L2:
+    0.50  jmp L2
+L3:
        ·  mov rax,rdi
        ·  mov rdx,rsi
        ·  ret
-          nop WORD PTR [rax+rax*1+0x0]
+       ·  mov rax,0x0
+       ·  cmp rdx,rsi
+       ·  setbe al
+       ·  ret
+          nop DWORD PTR [rax+rax*1+0x0]
 ```
 
-`code` in bench/programs.toml is `07ea85623efdd531` for this machine code.
+`code` in bench/programs.toml is `2c577231cfc5feb6` for this machine code.

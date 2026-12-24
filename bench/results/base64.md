@@ -1,18 +1,18 @@
 # base64: bytes cut into pieces, and four stores in a round
 
-2026-12-24 03:29 UTC, commit aaa56536a  
+2026-12-24 03:54 UTC, commit 5882ac112  
 Intel(R) Xeon(R) Processor @ 2.10GHz, family 6 model 207, 4 processors  
 gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0, rustc 1.97.0 (2d8144b78 2026-07-07)
 
-The table of letters is refused. The second form borrows the letters, and there the test `i.toNat() + 2 < len(xs)` is a sum that can't be read.
+The table of letters is refused. The second form borrows the letters. Its loop asks for the length of the buffer that it fills, and the compiler takes that for a use of the old buffer.
 
 Cycles for one byte: the best round, and the worst in brackets.
 
 | size | gcc -O2 | gcc -O3 -march=native | rustc -O |
 |--:|--:|--:|--:|
-| 4,096 | 1.97 (2.73) | 1.96 (2.02) | 1.30 (1.41) |
-| 131,072 | 1.96 (3.82) | 1.86 (3.15) | 1.67 (2.02) |
-| 4,194,304 | 3.66 (4.16) | 2.34 (4.04) | 2.33 (4.11) |
+| 4,096 | 1.97 (2.13) | 1.96 (2.07) | 1.35 (1.38) |
+| 131,072 | 1.95 (3.01) | 1.96 (2.70) | 1.30 (2.42) |
+| 4,194,304 | 2.55 (3.61) | 2.48 (3.36) | 2.08 (2.85) |
 | instructions | 12.35 | 12.35 | 9.04 |
 | bytes of code | 161 | 161 | 178 |
 
@@ -25,7 +25,7 @@ it has a table of constants
 The compiler refuses `base64_lent`:
 
 ```
-`read` can't make code for `match v8.snd.fst as (|n: Nat, _: BitVec(n)| Nat) { BNil => 0, BCons(_, bit, _) with (ih) => #1061(#1061(ih, ih), of_bit(bit)) }`: this is a match on a number, which no word holds. Test a word instead (in `?`, used by `Nat::le_decide`, used by `Loop::repeat`, used by `base64_lent::loop`, used by `base64_lent`)
+it needs a buffer as it was before it changed, in a loop or after a call
 ```
 
 ## Heather
