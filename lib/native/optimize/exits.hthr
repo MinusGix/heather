@@ -98,6 +98,27 @@ namespace Native {
 
         theorem exit_now_ends(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, x: Exit(p, os), v: Vals(us), a: ExitEnds(p, D, os, g, Q, us, x, v), ts: Scope(), e: Env(ts), G: Graph(p), ns: List<Nat>, h: Holds(p, g, e.vals, G), b: HeldAll(g, us)(ns, v)): Ends(D, os, ts, exit_now(p, os, x, ts, G, ns))(e, Q) { ends_map(D, os, ts, _, e, Through(os, os, own(os), Q), Q, |r, t| carry(Q, t.witness, r, chain(flip(route_own(os)(t.witness)), t.proof.fst), t.proof.snd))(a(os, own(os), g, ts, e, G, ns, grows_self(g), h, b)) }
 
+        // One of two exits. What the graph knows at the jump decides.
+        fn exit_if(p: Property, os: Ways(), test: Graph(p) → List<Nat> → Bool, x, y: Exit(p, os)) → Exit(p, os) {
+            |ps, ls, ts, G, ns| match test(G, ns) {
+                true => x(ps, ls, ts, G, ns),
+                false => y(ps, ls, ts, G, ns)
+            }
+        }
+
+        theorem exit_if_ends(p: Property, D: Does(), os: Ways(), g: Table<Value>, Q: Left(os) → Sort, us: List<Ty>, test: Graph(p) → List<Nat> → Bool, x, y: Exit(p, os), v: Vals(us), a: ExitEnds(p, D, os, g, Q, us, x, v), b: ExitEnds(p, D, os, g, Q, us, y, v)): ExitEnds(p, D, os, g, Q, us, exit_if(p, os, test, x, y), v) {
+            |ps, ls, h, ts, e, G, ns, more, i, k| {
+                let go: (b: Bool) → Ends(D, ps, ts, match b {
+                    true => x(ps, ls, ts, G, ns),
+                    false => y(ps, ls, ts, G, ns)
+                })(e, Through(ps, os, ls, Q)) = |c| match c {
+                    true => a(ps, ls, h, ts, e, G, ns, more, i, k),
+                    false => b(ps, ls, h, ts, e, G, ns, more, i, k)
+                };
+                go(_)
+            }
+        }
+
         // ## Leaving to a label of the new code
         fn exit_to(p: Property, os: Ways(), us: List<Ty>, l: In<List<Ty>>(os, us)) → Exit(p, os) { |ps, ls, ts, G, ns| need_all(p, ps, ns)(ts, G, |ts, G, ms| jump_at(ps, ts, us, pick(ps, os, us, l)(ls), ms)) }
 

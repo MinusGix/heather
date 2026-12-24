@@ -61,12 +61,22 @@ namespace Native {
                 }
             }
 
+            // A constant goes to the outside, where it meets others. What a loop computes from a counter
+            // is then what it was in the round before, and a constant.
+            rule theorem add_later(w: Width, x, c, y: BitVec(bits(w)), kc: Constant(c)): (x + c) + y == (x + y) + c {
+                match w generalizing (x, c, y) {
+                    _ => by bv_decide
+                }
+            }
+
             // ## Multiplying and dividing
             rule theorem mul_zero(w: Width, x: BitVec(bits(w))): x * 0 == 0 { BitVec::mul_zero(x) }
 
             rule theorem mul_one(w: Width, x: BitVec(bits(w))): x * 1 == x { BitVec::mul_one(x) }
 
             rule theorem mul_mul(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x * b) * c == x * (b * c) { BitVec::mul_assoc(x, b, c) }
+
+            rule theorem mul_add(w: Width, x, b, c: BitVec(bits(w)), kb: Constant(b), kc: Constant(c)): (x + b) * c == x * c + b * c { BitVec::add_mul_distr(x, b, c) }
 
             // A power of two is a word with a single bit, and has `ctz(c)` zeros below it.
             theorem has_bits(w: Width): 0 < bits(w) {
@@ -188,6 +198,14 @@ namespace Native {
             rule theorem shift_none(w: Width, x: BitVec(bits(w))): x << 0 == x { Refl() }
 
             rule theorem shift_right_none(w: Width, x: BitVec(bits(w))): x >> 0 == x { Refl() }
+
+            theorem shifted_sum(n: Nat, x, y: BitVec(n), k: Nat): (x + y) << k == (x << k) + (y << k) {
+                let a = mapped(|a: BitVec(n)| a + y * (1 << k), mul_shifted(x, k));
+                let b = mapped(|b: BitVec(n)| (x << k) + b, mul_shifted(y, k));
+                chain(flip(mul_shifted(x + y, k)), chain(BitVec::add_mul_distr(x, y, 1 << k), chain(a, b)))
+            }
+
+            rule theorem shift_add(w: Width, x, b, k: BitVec(bits(w)), kb: Constant(b), kk: Constant(k), h: BitVec::toNat(k) < bits(w)): (x + b) << BitVec::toNat(k) == (x << BitVec::toNat(k)) + (b << BitVec::toNat(k)) { shifted_sum(bits(w), x, b, _) }
 
             rule theorem down_and_up(w: Width, x, k: BitVec(bits(w)), kk: Constant(k), h: BitVec::toNat(k) < bits(w)): (x >> BitVec::toNat(k)) << BitVec::toNat(k) == x & BitVec::complement((1 << BitVec::toNat(k)) - 1) { chain(BitVec::shift_right_shift_left(_, _, x), mapped(|m: BitVec(bits(w))| x & BitVec::complement(m), low_bits(bits(w), _, h))) }
 

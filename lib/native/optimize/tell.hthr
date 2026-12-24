@@ -115,16 +115,29 @@ namespace Native {
                 }
             }
 
+            // Whether `k` says more about the class than the graph knows.
+            fn is_news(p: Property, t: Ty, k: p.About(t), c: Option<Class(p)>) → Bool {
+                match c {
+                    None => false,
+                    Some(c) => match same_ty(t, c.ty) {
+                        None => false,
+                        Some(q) => p.more(c.ty, p.both(c.ty, c.known, carry(p.About, t, c.ty, q, k)), c.known)
+                    }
+                }
+            }
+
+            // What isn't news is told no further. Otherwise the work would be the number of forms
+            // of a class to the power of `depth`.
             fn tell(p: Property, t: Tools(p), again: Nat → Graph(p) → Graph(p), depth: Nat) → Teller(p) {
                 match depth {
                     Zero => |n, t, k, G| learn(p, again, n, t, k, G),
-                    Succ(_) with (less) => |n, u, k, G| {
+                    Succ(_) with (less) => |n, u, k, G| one_of(is_news(p, u, k, Table::get(G.classes, root(p, G, n))), {
                         let G = learn(p, again, root(p, G, n), u, k, G);
                         match Table::get(G.classes, root(p, G, n)) {
                             None => G,
                             Some(c) => for_each(p, tell_args(p, t, again, less, n), c.forms)(G)
                         }
-                    }
+                    }, G)
                 }
             }
         }
@@ -173,7 +186,7 @@ namespace Native {
                         }
                     };
                     let m = go(_, Refl());
-                    Later::mk(m.now, grows_after(g, _, _, l.more, m.more), m.holds)
+                    one_of_is(Later(p, g, vals), Graph::is_news(p, u, k, Table::get(G.classes, Graph::root(p, G, n))), _, G, Later::mk(m.now, grows_after(g, _, _, l.more, m.more), m.holds), later_self(p, g, vals, G, h))
                 }
             }
         }

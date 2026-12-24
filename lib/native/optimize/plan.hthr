@@ -22,6 +22,11 @@ namespace Native {
             args: List<Nat>
         }
 
+        // The values that a jump brings, as numbers where they are known.
+        struct Arrival {
+            values: List<Option<Nat>>
+        }
+
         inductive Plan {
             simple,
             // An operation.
@@ -31,8 +36,9 @@ namespace Native {
             sides(needs: List<Nat>, twice: Pair<Bool, Bool>, yes, no: Plan),
             // The second part stands where the first jumps to it.
             inline(first, then: Plan),
-            // The second part is a label. Before that, `needs` are computed.
-            label(needs: List<Nat>, first, then: Plan),
+            // The second part is a label. Before that, `needs` are computed. For a jump that brings
+            // what one of `known` says, the second part stands there too, since little is left of it.
+            label(needs: List<Nat>, known: List<Arrival>, first, then: Plan),
             // Before the loop, `early` are computed: what is the same in every round. There is a
             // loop for each answer to the tests `splits`, which are among those. The new loop
             // carries `plus` too. `peel` rounds stand before it, and one round of it
@@ -83,7 +89,7 @@ namespace Native {
                     step(a) => a,
                     sides(_, _, a, _) => a,
                     inline(a, _) => a,
-                    label(_, a, _) => a,
+                    label(_, _, a, _) => a,
                     loop(_, _, _, _, _, _, _, a) => a,
                     simple => Plan::simple
                 }
@@ -93,7 +99,7 @@ namespace Native {
                 match p {
                     sides(_, _, _, b) => b,
                     inline(_, b) => b,
-                    label(_, _, b) => b,
+                    label(_, _, _, b) => b,
                     _ => Plan::simple
                 }
             }
@@ -101,8 +107,15 @@ namespace Native {
             fn needs(p: Plan) → List<Nat> {
                 match p {
                     sides(ns, _, _, _) => ns,
-                    label(ns, _, _) => ns,
+                    label(ns, _, _, _) => ns,
                     loop(_, ns, _, _, _, _, _, _) => ns,
+                    _ => Nil
+                }
+            }
+
+            fn known(p: Plan) → List<Arrival> {
+                match p {
+                    label(_, ks, _, _) => ks,
                     _ => Nil
                 }
             }

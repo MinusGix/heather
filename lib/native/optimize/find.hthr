@@ -151,6 +151,32 @@ namespace Native {
             }
         }
 
+        fn without(f: Node, fs: List<Node>) → List<Node> {
+            match fs {
+                Nil => Nil,
+                Cons(e, _) with (ih) => match is_found(same_node(f, e)) {
+                    true => ih,
+                    false => Cons(e, ih)
+                }
+            }
+        }
+
+        theorem without_are(g: Table<Value>, f: Node, w: Value, fs: List<Node>): NodesAre(g, fs, w) → NodesAre(g, without(f, fs), w) {
+            match fs {
+                Nil => |a| a,
+                Cons(e, fs) with (ih) => |a| {
+                    let go: (b: Bool) → NodesAre(g, match b {
+                        true => without(f, fs),
+                        false => Cons(e, without(f, fs))
+                    }, w) = |b| match b {
+                        true => ih(a.snd),
+                        false => (a.fst, ih(a.snd))
+                    };
+                    go(_)
+                }
+            }
+        }
+
         theorem has_node_is(g: Table<Value>, f: Node, w: Value, fs: List<Node>): has_node(f, fs) == true → NodesAre(g, fs, w) → NodeIs(g, f, w) {
             match fs {
                 Nil => |q, _| impossible_ft(q),

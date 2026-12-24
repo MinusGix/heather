@@ -106,14 +106,18 @@ namespace Native {
             args: AllBelow(n, f.args)
         }
 
-        // The value of class `n` is in scope, or older classes give it. So code can always have it.
+        // Older classes give the value of class `n`, or it is in scope. So code can always have it.
         fn Ready(g: Table<Value>, n: Nat, first: Option<Node>, held: Option<Nat>, w: Value) → Sort {
-            match held {
-                Some(_) => Unit,
-                None => match first {
-                    None => Empty,
-                    Some(f) => Earlier(g, n, f, w)
-                }
+            match first {
+                Some(f) => Earlier(g, n, f, w),
+                None => Has(held)
+            }
+        }
+
+        theorem ready_held(g: Table<Value>, n: Nat, first: Option<Node>, held: Option<Nat>, m: Nat, w: Value, i: Ready(g, n, first, held, w)): Ready(g, n, first, Some(m), w) {
+            match first generalizing (i) {
+                Some(_) => i,
+                None => ()
             }
         }
 
@@ -180,12 +184,9 @@ namespace Native {
         }
 
         theorem ready_grows(g, h: Table<Value>, m: Grows(g, h), n: Nat, first: Option<Node>, held: Option<Nat>, w: Value): Ready(g, n, first, held, w) → Ready(h, n, first, held, w) {
-            match held {
-                Some(_) => |_| (),
-                None => match first {
-                    None => |a| a,
-                    Some(f) => |a| Earlier::mk(node_grows(g, h, m, f, w, a.is), a.args)
-                }
+            match first {
+                Some(f) => |a| Earlier::mk(node_grows(g, h, m, f, w, a.is), a.args),
+                None => |a| a
             }
         }
 

@@ -95,6 +95,30 @@ namespace Native {
         // Two loads, two bytes made wide, a shift, and three additions, one of them for `i + 1`.
         theorem get_less: (before(work, get_native), after(work, get_native)) == ((9, 0), (8, 0)) { Refl() }
 
+        fn products(o: Op) → Bool {
+            match o {
+                arith(k, _) => match k {
+                    times => true,
+                    _ => false
+                },
+                shift(_, _) => true,
+                _ => false
+            }
+        }
+
+        // A test, a load, and three additions, one of which steps to the next row. The product
+        // is gone.
+        theorem column_sum_less: (before(work, column_sum_native), after(work, column_sum_native)) == ((0, 12), (0, 5)) { chain(Refl(), Refl()) }
+
+        theorem column_sum_steps: (before(products, column_sum_native), after(products, column_sum_native)) == ((0, 2), (0, 0)) { chain(Refl(), Refl()) }
+
+        // Both tests leave the loop directly, so neither answer is ever made into a value.
+        theorem leading_number_less: (before(work, leading_number_native), after(work, leading_number_native)) == ((0, 39), (0, 8)) { Refl() }
+
+        // The optimizer took a time that grew exponentially with tests inside each other. This one
+        // has 21 operations.
+        theorem character_width_less: (before(work, character_width_native), after(work, character_width_native)) == ((21, 0), (18, 0)) { chain(Refl(), Refl()) }
+
         theorem swapped_less: (before(work, swapped_native), after(work, swapped_native)) == ((8, 0), (6, 0)) { Refl() }
 
         theorem digit_less: (before(work, digit_native), after(work, digit_native)) == ((2, 0), (6, 0)) { Refl() }

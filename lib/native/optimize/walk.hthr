@@ -364,32 +364,82 @@ namespace Native {
         }
 
         // ## Blocks
-        // The jumps to the label go to the new label.
-        fn walk_label(p: Property, outs: Ways(), vs: List<Ty>, first: Walk(p, Cons(vs, outs)), then: Walk(p, outs)) → Walk(p, outs) {
+        namespace Graph {
+            fn known_value(p: Property, t: Ty) → Option<Val(t)> → Option<Nat> {
+                match t {
+                    bit => |v| match v {
+                        None => None,
+                        Some(b) => Some(one_of(b, 1, 0))
+                    },
+                    word(_) => |v| match v {
+                        None => None,
+                        Some(x) => Some(BitVec::toNat(x))
+                    },
+                    buffer(_) => |_| None
+                }
+            }
+
+            // The value of a class as a number, if the graph knows it. `true` is 1.
+            fn known_number(p: Property, c: Option<Class(p)>) → Option<Nat> {
+                match c {
+                    None => None,
+                    Some(c) => known_value(p, c.ty)(p.only(c.ty, c.known))
+                }
+            }
+
+            // Whether the classes have the values that are known of an arrival.
+            fn has_values(p: Property, G: Graph(p), vs: List<Option<Nat>>) → List<Nat> → Bool {
+                match vs {
+                    Nil => |_| true,
+                    Cons(v, _) with (ih) => |ns| match ns {
+                        Nil => true,
+                        Cons(n, ns) => match v {
+                            None => ih(ns),
+                            Some(v) => match known_number(p, Table::get(G.classes, root(p, G, n))) {
+                                None => false,
+                                Some(k) => one_of(same(k, v), ih(ns), false)
+                            }
+                        }
+                    }
+                }
+            }
+
+            fn has_any(p: Property, ks: List<Arrival>) → Graph(p) → List<Nat> → Bool {
+                match ks {
+                    Nil => |_, _| false,
+                    Cons(k, _) with (ih) => |G, ns| Bool::or(has_values(p, G, k.values)(ns), ih(G, ns))
+                }
+            }
+        }
+
+        // The jumps to the label go to the new label, except those of which the plan says that the
+        // second part stands there.
+        fn walk_label(p: Property, outs: Ways(), vs: List<Ty>, known: List<Arrival>, first: Walk(p, Cons(vs, outs)), then: Walk(p, outs)) → Walk(p, outs) {
             |to, os, L, ts, G| {
                 let qs = Cons(vs, os);
                 let A = Graph::incoming(p, vs)(ts.size, G);
-                Code::block(os, ts, vs, first(to, qs, (exit_to(p, qs, vs, In::here(os, vs)), exits_inside(p, outs, os, qs, past_label(vs, os))(L)), ts, G), then(Table::push_all(A.ns)(to), os, L, Table::push_all(vs)(ts), A.graph))
+                let L2 = exits_inside(p, outs, os, qs, past_label(vs, os))(L);
+                Code::block(os, ts, vs, first(to, qs, (exit_if(p, qs, Graph::has_any(p, known), then_exit(p, outs, qs, to, L2, then), exit_to(p, qs, vs, In::here(os, vs))), L2), ts, G), then(Table::push_all(A.ns)(to), os, L, Table::push_all(vs)(ts), A.graph))
             }
         }
 
-        fn walk_block(p: Property, outs: Ways(), vs: List<Ty>, inline_: Bool, first: Walk(p, Cons(vs, outs)), then: Walk(p, outs)) → Walk(p, outs) {
+        fn walk_block(p: Property, outs: Ways(), vs: List<Ty>, inline_: Bool, known: List<Arrival>, first: Walk(p, Cons(vs, outs)), then: Walk(p, outs)) → Walk(p, outs) {
             |to, os, L, ts, G| match inline_ {
                 true => first(to, os, (then_exit(p, outs, os, to, L, then), L), ts, G),
-                false => walk_label(p, outs, vs, first, then)(to, os, L, ts, G)
+                false => walk_label(p, outs, vs, known, first, then)(to, os, L, ts, G)
             }
         }
 
-        theorem walk_label_ends(p: Property, D: Does(), outs: Ways(), us: Scope(), vs: List<Ty>, first: Walk(p, Cons(vs, outs)), then: Walk(p, outs), oldfirst: Env(us) → Left(Cons(vs, outs)) → Sort, oldthen: Env(Table::push_all(vs)(us)) → Left(outs) → Sort, a: WalkEnds(p, D, Cons(vs, outs), us, oldfirst, first), b: WalkEnds(p, D, outs, Table::push_all(vs)(us), oldthen, then)): WalkEnds(p, D, outs, us, OldBlock(outs, us, vs, oldfirst, oldthen), walk_label(p, outs, vs, first, then)) {
+        theorem walk_label_ends(p: Property, D: Does(), outs: Ways(), us: Scope(), vs: List<Ty>, known: List<Arrival>, first: Walk(p, Cons(vs, outs)), then: Walk(p, outs), oldfirst: Env(us) → Left(Cons(vs, outs)) → Sort, oldthen: Env(Table::push_all(vs)(us)) → Left(outs) → Sort, a: WalkEnds(p, D, Cons(vs, outs), us, oldfirst, first), b: WalkEnds(p, D, outs, Table::push_all(vs)(us), oldthen, then)): WalkEnds(p, D, outs, us, OldBlock(outs, us, vs, oldfirst, oldthen), walk_label(p, outs, vs, known, first, then)) {
             |to, os, L, ts, e, G, g, d, x, Q, h, named, old, exits| {
                 let qs = Cons(vs, os);
-                let here = exit_to(p, qs, vs, In::here(os, vs));
                 let L2 = exits_inside(p, outs, os, qs, past_label(vs, os))(L);
+                let here = exit_if(p, qs, Graph::has_any(p, known), then_exit(p, outs, qs, to, L2, then), exit_to(p, qs, vs, In::here(os, vs)));
                 let A = Graph::incoming(p, vs)(ts.size, G);
                 let go: (z: Or<Vals(vs), Left(outs)>) → oldfirst(d, z) → After(z, |v| oldthen(push_vals(vs)(us, d, v), x), x) → Ends(D, os, ts, Code::block(os, ts, vs, first(to, qs, (here, L2), ts, G), then(Table::push_all(A.ns)(to), os, L, Table::push_all(vs)(ts), A.graph)))(e, Q) = |z| match z {
                     Inl(v) => |was, next| {
                         let To: Vals(vs) → Sort = |s| v == s;
-                        block_ends(D, os, ts, vs, _, _, e, To, Q, a(to, qs, (here, L2), ts, e, G, g, d, Inl(v), Splits(vs, os, To, Q), h, named, was, exit_to_ends(p, D, qs, g, Splits(vs, os, To, Q), vs, In::here(os, vs), v, Refl())), |s, i| {
+                        block_ends(D, os, ts, vs, _, _, e, To, Q, a(to, qs, (here, L2), ts, e, G, g, d, Inl(v), Splits(vs, os, To, Q), h, named, was, exit_if_ends(p, D, qs, g, Splits(vs, os, To, Q), vs, _, _, _, v, then_exit_ends(p, D, outs, us, vs, oldthen, then, b, to, g, d, named, v, x, next, qs, L2, Splits(vs, os, To, Q), exits_inside_end(p, D, os, qs, past_label(vs, os), g, Q, Splits(vs, os, To, Q), past_label_splits(vs, os, To, Q), outs)(L, x, exits)), exit_to_ends(p, D, qs, g, Splits(vs, os, To, Q), vs, In::here(os, vs), v, Refl()))), |s, i| {
                             let e2 = push_vals(vs)(ts, e, s);
                             let r = incoming_are(p, e2.vals, vs)(ts.size, v, g, G, holds_later(p, g, e.vals, e2.vals, push_all_grows(vs)(ts, e, s), G, h), carry(From(e2.vals, vs)(ts.size), s, v, flip(i), pushed_from(vs)(ts, e, s)));
                             goes_on(p, D, outs, us, vs, oldthen, then, b, to, g, r.later.now, r.later.more, d, named, v, x, next, os, L, Q, exits_later(p, D, os, g, r.later.now, r.later.more, Q, outs)(L, x, exits), _, e2, A.graph, A.ns, r.later.holds, r.here)
@@ -404,9 +454,9 @@ namespace Native {
             }
         }
 
-        theorem walk_block_ends(p: Property, D: Does(), outs: Ways(), us: Scope(), vs: List<Ty>, inline_: Bool, first: Walk(p, Cons(vs, outs)), then: Walk(p, outs), oldfirst: Env(us) → Left(Cons(vs, outs)) → Sort, oldthen: Env(Table::push_all(vs)(us)) → Left(outs) → Sort, a: WalkEnds(p, D, Cons(vs, outs), us, oldfirst, first), b: WalkEnds(p, D, outs, Table::push_all(vs)(us), oldthen, then)): WalkEnds(p, D, outs, us, OldBlock(outs, us, vs, oldfirst, oldthen), walk_block(p, outs, vs, inline_, first, then)) {
+        theorem walk_block_ends(p: Property, D: Does(), outs: Ways(), us: Scope(), vs: List<Ty>, inline_: Bool, known: List<Arrival>, first: Walk(p, Cons(vs, outs)), then: Walk(p, outs), oldfirst: Env(us) → Left(Cons(vs, outs)) → Sort, oldthen: Env(Table::push_all(vs)(us)) → Left(outs) → Sort, a: WalkEnds(p, D, Cons(vs, outs), us, oldfirst, first), b: WalkEnds(p, D, outs, Table::push_all(vs)(us), oldthen, then)): WalkEnds(p, D, outs, us, OldBlock(outs, us, vs, oldfirst, oldthen), walk_block(p, outs, vs, inline_, known, first, then)) {
             match inline_ {
-                false => walk_label_ends(p, D, outs, us, vs, first, then, oldfirst, oldthen, a, b),
+                false => walk_label_ends(p, D, outs, us, vs, known, first, then, oldfirst, oldthen, a, b),
                 true => |to, os, L, ts, e, G, g, d, x, Q, h, named, old, exits| {
                     let go: (z: Or<Vals(vs), Left(outs)>) → oldfirst(d, z) → After(z, |v| oldthen(push_vals(vs)(us, d, v), x), x) → Ends(D, os, ts, first(to, os, (then_exit(p, outs, os, to, L, then), L), ts, G))(e, Q) = |z| match z {
                         Inl(v) => |was, next| a(to, os, (then_exit(p, outs, os, to, L, then), L), ts, e, G, g, d, Inl(v), Q, h, named, was, then_exit_ends(p, D, outs, us, vs, oldthen, then, b, to, g, d, named, v, x, next, os, L, Q, exits)),
@@ -422,52 +472,74 @@ namespace Native {
         fn round_exits(p: Property, vs: List<Ty>, outs, os: Ways(), next: Exit(p, os), L: Exits(p, outs, os)) → Exits(p, Cons(vs, outs), os) { (next, L) }
 
         // The jump to the next round of the new loop, with all that it carries.
-        fn next_round(p: Property, w: Worker(p), os: Ways(), vs: List<Ty>, plus: More(vs)) → Exit(p, Cons(with_more(vs, plus), os)) {
+        fn next_round(p: Property, os: Ways(), vs: List<Ty>, plus: Extra(p, vs)) → Exit(p, Cons(with_extra(p, vs, plus), os)) {
             |ps, ls, ts, G, ns| {
-                let A = Graph::carried_on(p, w.make, vs, plus, ns, G);
-                exit_to(p, Cons(with_more(vs, plus), os), with_more(vs, plus), In::here(os, with_more(vs, plus)))(ps, ls, ts, A.graph, A.ns)
+                let A = Graph::carried_on(p, vs, plus, ns, G);
+                exit_to(p, Cons(with_extra(p, vs, plus), os), with_extra(p, vs, plus), In::here(os, with_extra(p, vs, plus)))(ps, ls, ts, A.graph, A.ns)
             }
         }
 
-        theorem next_round_ends(p: Property, D: Does(), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), os: Ways(), vs: List<Ty>, plus: More(vs), g: Table<Value>, v: Vals(vs), Q: Left(Cons(with_more(vs, plus), os)) → Sort, k: Q(Inl(all_worth(vs, plus, v)))): ExitEnds(p, D, Cons(with_more(vs, plus), os), g, Q, vs, next_round(p, w, os, vs, plus), v) {
+        theorem next_round_ends(p: Property, D: Does(), os: Ways(), vs: List<Ty>, plus: Extra(p, vs), worth: Vals(vs) → Vals(plus.ts), g: Table<Value>, right: Right(p, g, vs, plus, worth), v: Vals(vs), Q: Left(Cons(with_extra(p, vs, plus), os)) → Sort, k: Q(Inl(all_worth(p, vs, plus, worth, v)))): ExitEnds(p, D, Cons(with_extra(p, vs, plus), os), g, Q, vs, next_round(p, os, vs, plus), v) {
             |ps, ls, h, ts, e, G, ns, more, i, a| {
-                let c = carried_on_is(p, e.vals, w.make, (works(e.vals)).make, vs, plus, ns, v, h, G, i, a);
-                exit_to_ends(p, D, Cons(with_more(vs, plus), os), g, Q, with_more(vs, plus), In::here(os, with_more(vs, plus)), all_worth(vs, plus, v), k)(ps, ls, c.later.now, ts, e, _, _, grows_after(g, h, _, more, c.later.more), c.later.holds, c.here)
+                let c = carried_on_is(p, e.vals, vs, plus, worth, g, h, right, more, ns, v, G, i, a);
+                exit_to_ends(p, D, Cons(with_extra(p, vs, plus), os), g, Q, with_extra(p, vs, plus), In::here(os, with_extra(p, vs, plus)), all_worth(p, vs, plus, worth, v), k)(ps, ls, c.later.now, ts, e, _, _, grows_after(g, h, _, more, c.later.more), c.later.holds, c.here)
             }
         }
 
         // At the end of a round of the new loop: the jump to the next. Before that there can
         // stand some more rounds of the old one.
-        fn turn(p: Property, w: Worker(p), outs, os: Ways(), vs: List<Ty>, plus: More(vs), body: Walk(p, Cons(vs, outs)), to: Table<Nat>, L: Exits(p, outs, Cons(with_more(vs, plus), os)), n: Nat) → Exit(p, Cons(with_more(vs, plus), os)) {
+        fn turn(p: Property, outs, os: Ways(), vs: List<Ty>, plus: Extra(p, vs), body: Walk(p, Cons(vs, outs)), to: Table<Nat>, L: Exits(p, outs, Cons(with_extra(p, vs, plus), os)), n: Nat) → Exit(p, Cons(with_extra(p, vs, plus), os)) {
             match n {
-                Zero => next_round(p, w, os, vs, plus),
-                Succ(_) with (next) => then_exit(p, Cons(vs, outs), Cons(with_more(vs, plus), os), to, round_exits(p, vs, outs, Cons(with_more(vs, plus), os), next, L), body)
+                Zero => next_round(p, os, vs, plus),
+                Succ(_) with (next) => then_exit(p, Cons(vs, outs), Cons(with_extra(p, vs, plus), os), to, round_exits(p, vs, outs, Cons(with_extra(p, vs, plus), os), next, L), body)
             }
         }
 
         // The loop, for a start with these values.
-        fn loop_exit(p: Property, w: Worker(p), outs, os: Ways(), vs: List<Ty>, plus: More(vs), turns: Nat, body: Walk(p, Cons(vs, outs)), to: Table<Nat>, L: Exits(p, outs, os)) → Exit(p, os) {
+        fn loop_exit(p: Property, outs, os: Ways(), vs: List<Ty>, plus: Extra(p, vs), turns: Nat, body: Walk(p, Cons(vs, outs)), to: Table<Nat>, L: Exits(p, outs, os)) → Exit(p, os) {
             |ps, ls, ts, G, ns| {
-                let ws = with_more(vs, plus);
-                let A = Graph::carried_on(p, w.make, vs, plus, ns, G);
+                let ws = with_extra(p, vs, plus);
+                let A = Graph::carried_on(p, vs, plus, ns, G);
                 need_all(p, ps, A.ns)(ts, A.graph, |ts, G, ms| {
                     let qs = Cons(ws, ps);
                     let L = exits_inside(p, outs, ps, qs, past_label(ws, ps))(exits_inside(p, outs, os, ps, ls)(L));
-                    let B = Graph::arrive(p, w.make, vs, plus, ts.size, G);
-                    repeat_at(ps, ts, ws, ms, body(Table::push_all(B.ns)(to), qs, round_exits(p, vs, outs, qs, turn(p, w, outs, ps, vs, plus, body, to, L, turns), L), Table::push_all(ws)(ts), B.graph))
+                    let B = Graph::arrive(p, vs, plus, ts.size, G);
+                    repeat_at(ps, ts, ws, ms, body(Table::push_all(B.ns)(to), qs, round_exits(p, vs, outs, qs, turn(p, outs, ps, vs, plus, body, to, L, turns), L), Table::push_all(ws)(ts), B.graph))
                 })
             }
         }
 
         // Some rounds stand before the loop.
-        fn enter(p: Property, w: Worker(p), outs, os: Ways(), vs: List<Ty>, plus: More(vs), turns: Nat, body: Walk(p, Cons(vs, outs)), to: Table<Nat>, L: Exits(p, outs, os), n: Nat) → Exit(p, os) {
+        fn enter(p: Property, outs, os: Ways(), vs: List<Ty>, plus: Extra(p, vs), turns: Nat, body: Walk(p, Cons(vs, outs)), to: Table<Nat>, L: Exits(p, outs, os), n: Nat) → Exit(p, os) {
             match n {
-                Zero => loop_exit(p, w, outs, os, vs, plus, turns, body, to, L),
+                Zero => loop_exit(p, outs, os, vs, plus, turns, body, to, L),
                 Succ(_) with (next) => then_exit(p, Cons(vs, outs), os, to, round_exits(p, vs, outs, os, next, L), body)
             }
         }
 
-        fn walk_loop(p: Property, w: Worker(p), outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), plus: More(vs), peel, turns: Nat, body: Walk(p, Cons(vs, outs))) → Walk(p, outs) { |to, os, L, ts, G| exit_now(p, os, enter(p, w, outs, os, vs, plus, turns, body, to, L, peel), ts, G, args(vs, us, to)(start)) }
+        // More values for the loop, where the places of the old program that they need are there.
+        fn extra_here(p: Property, w: Worker(p), us: Scope(), vs: List<Ty>, m: More(vs), to: Table<Nat>) → Extra(p, vs) {
+            match places_at(us, m.cs)(m.from) {
+                None => no_extra(p, vs),
+                Some(ps) => extra_of(p, w.make, vs, m, args(m.cs, us, to)(ps))
+            }
+        }
+
+        theorem extra_here_right(p: Property, w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), us: Scope(), d: Env(us), vs: List<Ty>, m: More(vs), to: Table<Nat>, g: Table<Value>, named: Named(to, g, d.vals)): Exists<Vals(vs) → Vals((extra_here(p, w, us, vs, m, to)).ts)>(|f| Right(p, g, vs, extra_here(p, w, us, vs, m, to), f)) {
+            let go: (o: Option<Places(us, m.cs)>) → {
+                let E: Extra(p, vs) = match o {
+                    None => no_extra(p, vs),
+                    Some(ps) => extra_of(p, w.make, vs, m, args(m.cs, us, to)(ps))
+                };
+                Exists<Vals(vs) → Vals(E.ts)>(|f| Right(p, g, vs, E, f))
+            } = |o| match o {
+                None => ⟨(|_| ()), (|vals, h, G, _, _, _, i, _| PlacedIs::mk(later_self(p, h, vals, G, i), ()))⟩,
+                Some(ps) => ⟨_, extra_of_right(p, w.make, |vals| (works(vals)).make, vs, m, _, read(m.cs, d)(ps), g, args_are(m.cs, us, to, g, d, named)(ps))⟩
+            };
+            go(_)
+        }
+
+        fn walk_loop(p: Property, w: Worker(p), outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), more: More(vs), peel, turns: Nat, body: Walk(p, Cons(vs, outs))) → Walk(p, outs) { |to, os, L, ts, G| exit_now(p, os, enter(p, outs, os, vs, extra_here(p, w, us, vs, more, to), turns, body, to, L, peel), ts, G, args(vs, us, to)(start)) }
 
         // The way out of a round, and that its exits are right.
         theorem round_exits_end(p: Property, D: Does(), outs, os: Ways(), vs: List<Ty>, round: Vals(vs) → Or<Vals(vs), Left(outs)> → Sort, x: Left(outs), n: Nat, v: Vals(vs), g: Table<Value>, Q: Left(os) → Sort, next: Exit(p, os), L: Exits(p, outs, os), a: (m: Nat) → (u: Vals(vs)) → m < n → Took(Vals(vs), Left(outs), round, x, m)(u) → ExitEnds(p, D, os, g, Q, vs, next, u), b: ExitsEnd(p, D, os, g, Q, outs)(L, x)): Took(Vals(vs), Left(outs), round, x, n)(v) → Exists<Or<Vals(vs), Left(outs)>>(|z| Pair<round(v, z), ExitsEnd(p, D, os, g, Q, Cons(vs, outs))(round_exits(p, vs, outs, os, next, L), z)>) {
@@ -486,29 +558,30 @@ namespace Native {
         theorem less_two(a, b, c: Nat, h: a < b, g: b < c): a < c { by omega }
 
         // What the values of the new loop have to do with those of the old, with `n` rounds to go.
-        fn Related(vs: List<Ty>, plus: More(vs), took: Nat → Vals(vs) → Sort) → Nat → Vals(with_more(vs, plus)) → Sort { |n, s| Exists<Vals(vs)>(|v| Pair<took(n, v), all_worth(vs, plus, v) == s>) }
+        fn Related(p: Property, vs: List<Ty>, plus: Extra(p, vs), worth: Vals(vs) → Vals(plus.ts), took: Nat → Vals(vs) → Sort) → Nat → Vals(with_extra(p, vs, plus)) → Sort { |n, s| Exists<Vals(vs)>(|v| Pair<took(n, v), all_worth(p, vs, plus, worth, v) == s>) }
 
-        theorem turn_ends(p: Property, D: Does(), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs, os: Ways(), us: Scope(), vs: List<Ty>, plus: More(vs), old: Env(Table::push_all(vs)(us)) → Left(Cons(vs, outs)) → Sort, body: Walk(p, Cons(vs, outs)), ih: WalkEnds(p, D, Cons(vs, outs), Table::push_all(vs)(us), old, body), to: Table<Nat>, g: Table<Value>, d: Env(us), named: Named(to, g, d.vals), x: Left(outs), Q: Left(os) → Sort, L: Exits(p, outs, Cons(with_more(vs, plus), os)), n: Nat, b: ExitsEnd(p, D, Cons(with_more(vs, plus), os), g, Splits(with_more(vs, plus), os, Fewer(with_more(vs, plus), Related(vs, plus, |n| Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, n)), n), Q), outs)(L, x), k: Nat): (m: Nat) → (v: Vals(vs)) → m < n → Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, m)(v) → ExitEnds(p, D, Cons(with_more(vs, plus), os), g, Splits(with_more(vs, plus), os, Fewer(with_more(vs, plus), Related(vs, plus, |n| Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, n)), n), Q), vs, turn(p, w, outs, os, vs, plus, body, to, L, k), v) {
+        theorem turn_ends(p: Property, D: Does(), outs, os: Ways(), us: Scope(), vs: List<Ty>, plus: Extra(p, vs), worth: Vals(vs) → Vals(plus.ts), old: Env(Table::push_all(vs)(us)) → Left(Cons(vs, outs)) → Sort, body: Walk(p, Cons(vs, outs)), ih: WalkEnds(p, D, Cons(vs, outs), Table::push_all(vs)(us), old, body), to: Table<Nat>, g: Table<Value>, d: Env(us), named: Named(to, g, d.vals), right: Right(p, g, vs, plus, worth), x: Left(outs), Q: Left(os) → Sort, L: Exits(p, outs, Cons(with_extra(p, vs, plus), os)), n: Nat, b: ExitsEnd(p, D, Cons(with_extra(p, vs, plus), os), g, Splits(with_extra(p, vs, plus), os, Fewer(with_extra(p, vs, plus), Related(p, vs, plus, worth, |n| Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, n)), n), Q), outs)(L, x), k: Nat): (m: Nat) → (v: Vals(vs)) → m < n → Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, m)(v) → ExitEnds(p, D, Cons(with_extra(p, vs, plus), os), g, Splits(with_extra(p, vs, plus), os, Fewer(with_extra(p, vs, plus), Related(p, vs, plus, worth, |n| Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, n)), n), Q), vs, turn(p, outs, os, vs, plus, body, to, L, k), v) {
             match k {
-                Zero => |m, v, low, r| next_round_ends(p, D, w, works, os, vs, plus, g, v, _, ⟨m, (low, ⟨v, (r, Refl())⟩)⟩),
-                Succ(k) with (less) => |m, v, low, r| round_ends(p, D, outs, Cons(with_more(vs, plus), os), us, vs, old, body, ih, to, g, d, named, x, _, turn(p, w, outs, os, vs, plus, body, to, L, k), L, m, v, |m2, u, low2| less(m2, u, less_two(m2, m, n, low2, low)), b, r)
+                Zero => |m, v, low, r| next_round_ends(p, D, os, vs, plus, worth, g, right, v, _, ⟨m, (low, ⟨v, (r, Refl())⟩)⟩),
+                Succ(k) with (less) => |m, v, low, r| round_ends(p, D, outs, Cons(with_extra(p, vs, plus), os), us, vs, old, body, ih, to, g, d, named, x, _, turn(p, outs, os, vs, plus, body, to, L, k), L, m, v, |m2, u, low2| less(m2, u, less_two(m2, m, n, low2, low)), b, r)
             }
         }
 
-        theorem loop_exit_ends(p: Property, D: Does(), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs, os: Ways(), us: Scope(), vs: List<Ty>, plus: More(vs), turns: Nat, old: Env(Table::push_all(vs)(us)) → Left(Cons(vs, outs)) → Sort, body: Walk(p, Cons(vs, outs)), ih: WalkEnds(p, D, Cons(vs, outs), Table::push_all(vs)(us), old, body), to: Table<Nat>, g: Table<Value>, d: Env(us), named: Named(to, g, d.vals), x: Left(outs), Q: Left(os) → Sort, L: Exits(p, outs, os), b: ExitsEnd(p, D, os, g, Q, outs)(L, x), n: Nat, v: Vals(vs), r: Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, n)(v)): ExitEnds(p, D, os, g, Q, vs, loop_exit(p, w, outs, os, vs, plus, turns, body, to, L), v) {
+        theorem loop_exit_ends(p: Property, D: Does(), outs, os: Ways(), us: Scope(), vs: List<Ty>, plus: Extra(p, vs), worth: Vals(vs) → Vals(plus.ts), turns: Nat, old: Env(Table::push_all(vs)(us)) → Left(Cons(vs, outs)) → Sort, body: Walk(p, Cons(vs, outs)), ih: WalkEnds(p, D, Cons(vs, outs), Table::push_all(vs)(us), old, body), to: Table<Nat>, g: Table<Value>, d: Env(us), named: Named(to, g, d.vals), right: Right(p, g, vs, plus, worth), x: Left(outs), Q: Left(os) → Sort, L: Exits(p, outs, os), b: ExitsEnd(p, D, os, g, Q, outs)(L, x), n: Nat, v: Vals(vs), r: Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, n)(v)): ExitEnds(p, D, os, g, Q, vs, loop_exit(p, outs, os, vs, plus, turns, body, to, L), v) {
             |ps, ls, h, ts, e, G, ns, more, i, a| {
-                let ws = with_more(vs, plus);
+                let ws = with_extra(p, vs, plus);
                 let P = Through(ps, os, ls, Q);
                 let took = |n: Nat| Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, n);
-                let c = carried_on_is(p, e.vals, w.make, (works(e.vals)).make, vs, plus, ns, v, h, G, i, a);
+                let c = carried_on_is(p, e.vals, vs, plus, worth, g, h, right, more, ns, v, G, i, a);
                 let g2 = c.later.now;
                 let up = grows_after(g, h, g2, more, c.later.more);
                 let named2 = named_now(to, g, g2, d.vals, named, up);
-                need_all_ends(p, D, ps, g2, P, ws, _, all_worth(vs, plus, v), c.here, ts, e, _, _, c.later.holds, |ts2, e2, G2, ms, _, h2, b2| {
+                let right2 = right_later(p, g, g2, up, vs, plus, worth, right);
+                need_all_ends(p, D, ps, g2, P, ws, _, all_worth(p, vs, plus, worth, v), c.here, ts, e, _, _, c.later.holds, |ts2, e2, G2, ms, _, h2, b2| {
                     let qs = Cons(ws, ps);
                     let L1 = exits_inside(p, outs, os, ps, ls)(L);
                     let L2 = exits_inside(p, outs, ps, qs, past_label(ws, ps))(L1);
-                    let State = Related(vs, plus, took);
+                    let State = Related(p, vs, plus, worth, took);
                     let b1: ExitsEnd(p, D, ps, g2, P, outs)(L1, x) = exits_later(p, D, ps, g, g2, up, P, outs)(L1, x, exits_inside_end(p, D, os, ps, ls, g, Q, P, |_, t| t, outs)(L, x, b));
                     repeat_ends(D, ps, ts2, ws, ms, _, e2, State, P, |n, s, was| {
                         let N = Splits(ws, ps, Fewer(ws, State, n), P);
@@ -516,28 +589,31 @@ namespace Native {
                         match was {
                             ⟨u, (r, same_)⟩ => {
                                 let e3 = push_vals(ws)(ts2, e2, s);
-                                let i3 = arrive_is(p, e3.vals, w.make, (works(e3.vals)).make, vs, plus, ts2.size, u, g2, G2, holds_later(p, g2, e2.vals, e3.vals, push_all_grows(ws)(ts2, e2, s), G2, h2), carry(From(e3.vals, ws)(ts2.size), s, _, flip(same_), pushed_from(ws)(ts2, e2, s)));
-                                let next = turn(p, w, outs, ps, vs, plus, body, to, L2, turns);
-                                let z = round_exits_end(p, D, outs, qs, vs, OldRound(outs, us, vs, old, d), x, n, u, g2, N, next, L2, turn_ends(p, D, w, works, outs, ps, us, vs, plus, old, body, ih, to, g2, d, named2, x, P, L2, n, b3, turns), b3)(r);
+                                let i3 = arrive_is(p, e3.vals, vs, plus, worth, g2, g2, right2, grows_self(g2), ts2.size, u, G2, holds_later(p, g2, e2.vals, e3.vals, push_all_grows(ws)(ts2, e2, s), G2, h2), carry(From(e3.vals, ws)(ts2.size), s, _, flip(same_), pushed_from(ws)(ts2, e2, s)));
+                                let next = turn(p, outs, ps, vs, plus, body, to, L2, turns);
+                                let z = round_exits_end(p, D, outs, qs, vs, OldRound(outs, us, vs, old, d), x, n, u, g2, N, next, L2, turn_ends(p, D, outs, ps, us, vs, plus, worth, old, body, ih, to, g2, d, named2, right2, x, P, L2, n, b3, turns), b3)(r);
                                 goes_on(p, D, Cons(vs, outs), us, vs, old, body, ih, to, g2, i3.later.now, i3.later.more, d, named2, u, z.witness, z.proof.fst, qs, round_exits(p, vs, outs, qs, next, L2), N, exits_later(p, D, qs, g2, i3.later.now, i3.later.more, N, Cons(vs, outs))(_, z.witness, z.proof.snd), _, e3, _, _, i3.later.holds, i3.here)
                             }
                         }
-                    }, n, all_worth(vs, plus, v), b2, ⟨v, (r, Refl())⟩)
+                    }, n, all_worth(p, vs, plus, worth, v), b2, ⟨v, (r, Refl())⟩)
                 })
             }
         }
 
-        theorem enter_ends(p: Property, D: Does(), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs, os: Ways(), us: Scope(), vs: List<Ty>, plus: More(vs), turns: Nat, old: Env(Table::push_all(vs)(us)) → Left(Cons(vs, outs)) → Sort, body: Walk(p, Cons(vs, outs)), ih: WalkEnds(p, D, Cons(vs, outs), Table::push_all(vs)(us), old, body), to: Table<Nat>, g: Table<Value>, d: Env(us), named: Named(to, g, d.vals), x: Left(outs), Q: Left(os) → Sort, L: Exits(p, outs, os), b: ExitsEnd(p, D, os, g, Q, outs)(L, x), k: Nat): (n: Nat) → (v: Vals(vs)) → Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, n)(v) → ExitEnds(p, D, os, g, Q, vs, enter(p, w, outs, os, vs, plus, turns, body, to, L, k), v) {
+        theorem enter_ends(p: Property, D: Does(), outs, os: Ways(), us: Scope(), vs: List<Ty>, plus: Extra(p, vs), worth: Vals(vs) → Vals(plus.ts), turns: Nat, old: Env(Table::push_all(vs)(us)) → Left(Cons(vs, outs)) → Sort, body: Walk(p, Cons(vs, outs)), ih: WalkEnds(p, D, Cons(vs, outs), Table::push_all(vs)(us), old, body), to: Table<Nat>, g: Table<Value>, d: Env(us), named: Named(to, g, d.vals), right: Right(p, g, vs, plus, worth), x: Left(outs), Q: Left(os) → Sort, L: Exits(p, outs, os), b: ExitsEnd(p, D, os, g, Q, outs)(L, x), k: Nat): (n: Nat) → (v: Vals(vs)) → Took(Vals(vs), Left(outs), OldRound(outs, us, vs, old, d), x, n)(v) → ExitEnds(p, D, os, g, Q, vs, enter(p, outs, os, vs, plus, turns, body, to, L, k), v) {
             match k {
-                Zero => |n, v, r| loop_exit_ends(p, D, w, works, outs, os, us, vs, plus, turns, old, body, ih, to, g, d, named, x, Q, L, b, n, v, r),
-                Succ(k) with (less) => |n, v, r| round_ends(p, D, outs, os, us, vs, old, body, ih, to, g, d, named, x, Q, enter(p, w, outs, os, vs, plus, turns, body, to, L, k), L, n, v, |m, u, _| less(m, u), b, r)
+                Zero => |n, v, r| loop_exit_ends(p, D, outs, os, us, vs, plus, worth, turns, old, body, ih, to, g, d, named, right, x, Q, L, b, n, v, r),
+                Succ(k) with (less) => |n, v, r| round_ends(p, D, outs, os, us, vs, old, body, ih, to, g, d, named, x, Q, enter(p, outs, os, vs, plus, turns, body, to, L, k), L, n, v, |m, u, _| less(m, u), b, r)
             }
         }
 
-        theorem walk_loop_ends(p: Property, D: Does(), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), plus: More(vs), peel, turns: Nat, body: Walk(p, Cons(vs, outs)), old: Env(Table::push_all(vs)(us)) → Left(Cons(vs, outs)) → Sort, ih: WalkEnds(p, D, Cons(vs, outs), Table::push_all(vs)(us), old, body)): WalkEnds(p, D, outs, us, |d, x| Rounds::<Vals(vs), Left(outs)>(OldRound(outs, us, vs, old, d), read(vs, d)(start), x), walk_loop(p, w, outs, us, vs, start, plus, peel, turns, body)) {
+        theorem walk_loop_ends(p: Property, D: Does(), w: Worker(p), works: (vals: Table<Value>) → Works(p, vals, w), outs: Ways(), us: Scope(), vs: List<Ty>, start: Places(us, vs), more: More(vs), peel, turns: Nat, body: Walk(p, Cons(vs, outs)), old: Env(Table::push_all(vs)(us)) → Left(Cons(vs, outs)) → Sort, ih: WalkEnds(p, D, Cons(vs, outs), Table::push_all(vs)(us), old, body)): WalkEnds(p, D, outs, us, |d, x| Rounds::<Vals(vs), Left(outs)>(OldRound(outs, us, vs, old, d), read(vs, d)(start), x), walk_loop(p, w, outs, us, vs, start, more, peel, turns, body)) {
             |to, os, L, ts, e, G, g, d, x, Q, h, named, was, exits| {
                 let r = rounds_took::<Vals(vs), Left(outs)>(OldRound(outs, us, vs, old, d), read(vs, d)(start), x, was);
-                exit_now_ends(p, D, os, g, Q, vs, enter(p, w, outs, os, vs, plus, turns, body, to, L, peel), read(vs, d)(start), enter_ends(p, D, w, works, outs, os, us, vs, plus, turns, old, body, ih, to, g, d, named, x, Q, L, exits, peel)(r.witness, _, r.proof), ts, e, G, _, h, args_are(vs, us, to, g, d, named)(start))
+                let plus = extra_here(p, w, us, vs, more, to);
+                match extra_here_right(p, w, works, us, d, vs, more, to, g, named) {
+                    ⟨worth, right⟩ => exit_now_ends(p, D, os, g, Q, vs, enter(p, outs, os, vs, plus, turns, body, to, L, peel), read(vs, d)(start), enter_ends(p, D, outs, os, us, vs, plus, worth, turns, old, body, ih, to, g, d, named, right, x, Q, L, exits, peel)(r.witness, _, r.proof), ts, e, G, _, h, args_are(vs, us, to, g, d, named)(start))
+                }
             }
         }
 
@@ -610,7 +686,7 @@ namespace Native {
                 jump(outs, us, vs, l, xs) => |_| walk_jump(p, outs, us, vs, l, xs),
                 set(outs, us, o, xs, _) with (rest) => |n| walk_set(p, t, w, outs, us, o, xs, rest(Plan::first(n))),
                 branch(outs, us, c, _, _) with (yes, no) => |n| compute_first(p, outs, |to, G| Bool::not(is_found(Graph::known_bit(p, G, number_in(to, c.n)))), Plan::needs(n), walk_branch(p, t, w, outs, c.n, Plan::twice(n), yes(Plan::first(n)), no(Plan::second(n)))),
-                block(outs, us, vs, _, _) with (first, then) => |n| compute_first(p, outs, |_, _| true, Plan::needs(n), walk_block(p, outs, vs, Plan::is_inline(n), first(Plan::first(n)), then(Plan::second(n)))),
+                block(outs, us, vs, _, _) with (first, then) => |n| compute_first(p, outs, |_, _| true, Plan::needs(n), walk_block(p, outs, vs, Plan::is_inline(n), Plan::known(n), first(Plan::first(n)), then(Plan::second(n)))),
                 repeat(outs, us, vs, start, _) with (body) => |n| compute_first(p, outs, |_, _| true, Plan::needs(n), split_on(p, t, w, outs, us, Plan::early(n), Plan::splits(n), compute_early(p, t, w, outs, us, Plan::early(n), walk_loop(p, w, outs, us, vs, start, Plan::carried(n, vs), Plan::peel(n), Plan::turns(n), body(Plan::first(n)))))),
                 call(outs, us, f, xs, ls) => |_| walk_call(p, outs, us, f, xs, ls)
             }
@@ -621,7 +697,7 @@ namespace Native {
                 jump(outs, us, vs, l, xs) => |_| walk_jump_ends(p, D, outs, us, vs, l, xs),
                 set(outs, us, o, xs, rest) with (ih) => |n| walk_set_ends(p, D, t, w, works, outs, us, o, xs, walk(p, t, w, outs, _, rest)(Plan::first(n)), Goes(D, outs, _, rest), ih(Plan::first(n))),
                 branch(outs, us, c, yes, no) with (a, b) => |n| compute_first_ends(p, D, outs, us, _, _, _, _, walk_branch_ends(p, D, t, w, works, outs, us, c, Plan::twice(n), walk(p, t, w, outs, us, yes)(Plan::first(n)), walk(p, t, w, outs, us, no)(Plan::second(n)), Goes(D, outs, us, yes), Goes(D, outs, us, no), a(Plan::first(n)), b(Plan::second(n)))),
-                block(outs, us, vs, first, then) with (a, b) => |n| compute_first_ends(p, D, outs, us, _, _, _, _, walk_block_ends(p, D, outs, us, vs, Plan::is_inline(n), walk(p, t, w, _, us, first)(Plan::first(n)), walk(p, t, w, outs, _, then)(Plan::second(n)), Goes(D, _, us, first), Goes(D, outs, _, then), a(Plan::first(n)), b(Plan::second(n)))),
+                block(outs, us, vs, first, then) with (a, b) => |n| compute_first_ends(p, D, outs, us, _, _, _, _, walk_block_ends(p, D, outs, us, vs, Plan::is_inline(n), Plan::known(n), walk(p, t, w, _, us, first)(Plan::first(n)), walk(p, t, w, outs, _, then)(Plan::second(n)), Goes(D, _, us, first), Goes(D, outs, _, then), a(Plan::first(n)), b(Plan::second(n)))),
                 repeat(outs, us, vs, start, body) with (a) => |n| compute_first_ends(p, D, outs, us, _, _, _, _, split_on_ends(p, D, t, w, works, outs, us, _, _, _, _, compute_early_ends(p, D, t, w, works, outs, us, _, _, _, walk_loop_ends(p, D, w, works, outs, us, vs, start, Plan::carried(n, vs), Plan::peel(n), Plan::turns(n), walk(p, t, w, _, _, body)(Plan::first(n)), Goes(D, _, _, body), a(Plan::first(n)))))),
                 call(outs, us, f, xs, ls) => |_| walk_call_ends(p, D, outs, us, f, xs, ls)
             }

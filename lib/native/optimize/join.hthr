@@ -267,11 +267,11 @@ namespace Native {
         }
 
         theorem ready_or_else(g: Table<Value>, n: Nat, first: Option<Node>, a, b: Option<Nat>, w: Value, i: Ready(g, n, first, a, w)): Ready(g, n, first, or_else(a, b), w) {
-            match a generalizing (i) {
-                Some(_) => (),
-                None => match b {
-                    None => i,
-                    Some(_) => ()
+            match first generalizing (i) {
+                Some(_) => i,
+                None => match a generalizing (i) {
+                    Some(_) => (),
+                    None => false_elim(i)
                 }
             }
         }
