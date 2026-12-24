@@ -28,13 +28,13 @@ In the words of [the design for tactics](../metaprogramming/tactics-in-heather-d
 This is the goal of `cat_does`, printed by today's `rw(cat)`. The other two parts of it are left out:
 
 ```
-goal: O.text(Loop::run(cat::loop<R, D, O, E>, (names, (disk, (out, (errors, true))))).snd.fst) == O.text(out) ++ joined(map(…, shown)) ∧ …
+goal: O.text(Loop::run(cat::loop<R, D, O, E>, (names, (disk, (out, (errors, true))))).snd.fst) == O.text(out) ++ (map(…, shown)).flatten ∧ …
 ```
 
 It is all there: the loop, where it starts, and what the goal wants of its end. One can't read it, since `.snd.fst` is `out`, and `cat::loop` is a name that nobody wrote. After `follow` (sketch):
 
 ```
-goal: now.out.text = out.text ++ joined(map(files, shown)) ∧ now.errors.text = … ∧ now.fine = all_bit(files, well)
+goal: now.out.text = out.text ++ (map(files, shown)).flatten ∧ now.errors.text = … ∧ now.fine = all_bit(files, well)
 where now is the end of
     for name in names                    // cat.hthr:44
     from (disk: disk, out: out, errors: errors, fine: true)
@@ -238,13 +238,13 @@ Union-find. `Walk` says that the walk is still below the same top, and that the 
 ```heather
 {
     have ⟨_, all⟩ := Loop::each_reads(cat::loop<R, D, O, E>, Refl(), λ now => now.fst, reads<R, D>, λ files now => match now {
-        (_, out_now, errors_now, fine) => out_now.text = out.text ++ joined(map(files, shown)) ∧ errors_now.text = errors.text ++ joined(map(files, complaint)) ∧ fine = all_bit(files, well)
+        (_, out_now, errors_now, fine) => out_now.text = out.text ++ (map(files, shown)).flatten ∧ errors_now.text = errors.text ++ (map(files, complaint)).flatten ∧ fine = all_bit(files, well)
     }, names, (disk, (out, (errors, true))), start = ⟨flip(append_nil(O.text(out))), flip(append_nil(E.text(errors))), Refl()⟩, round = ?round);
     ?round := λ files name now so_far => match now {
         (disk, out_now, errors_now, fine) => {
             let ⟨shows, says, fine_is⟩ := so_far;
-            rw(map_append, map_append, joined_append, joined_append, all_bit_append, -append_assoc(O.text(out), _, _), -append_assoc(E.text(errors), _, _), -shows, -says, -fine_is);
-            by ground(one_does(disk, name, out_now, errors_now), reads, append_nil, joined, all_bit)
+            rw(map_append, map_append, List::flatten_append, List::flatten_append, all_bit_append, -append_assoc(O.text(out), _, _), -append_assoc(E.text(errors), _, _), -shows, -says, -fine_is);
+            by ground(one_does(disk, name, out_now, errors_now), reads, append_nil, List::flatten, all_bit)
         }
     };
     all

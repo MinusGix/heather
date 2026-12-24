@@ -22,12 +22,12 @@ Minus, 2026-12-24, about [cat.hthr](../examples/world/cat.hthr):
 let same := Loop::each_same(cat::loop<R, D, O, E>, Refl(), λ names now => match now {
     (disk, out, errors, fine) => {
         let left := (Files::found(disk, names)).fst;
-        (O.text(out) ++ joined(map(left, shown)), (E.text(errors) ++ joined(map(left, complaint)), fine && all_bit(left, well)))
+        (O.text(out) ++ (map(left, shown)).flatten, (E.text(errors) ++ (map(left, complaint)).flatten, fine && all_bit(left, well)))
     }
 }, λ name rest now => match now {
-    (disk, out, errors, fine) => by ground(Files::found_eq(disk, Cons(name, rest)), joined, one_does(disk, name, out, errors), append_assoc)
+    (disk, out, errors, fine) => by ground(Files::found_eq(disk, Cons(name, rest)), List::flatten, one_does(disk, name, out, errors), append_assoc)
 }, names, (disk, (out, (errors, true))));
-by ground(same, cat, append_nil, joined, Files::found_eq<D, R>(_, Nil))
+by ground(same, cat, append_nil, List::flatten, Files::found_eq<D, R>(_, Nil))
 ```
 
 Four things make it hard to read:

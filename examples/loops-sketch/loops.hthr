@@ -24,13 +24,6 @@ fn List::through<A, B, D>(xs: List<A>, world: D, step: D → A → Pair<B, D>) �
     }
 }
 
-theorem joined_append(xs, ys: List<Text>): joined(xs ++ ys) = joined(xs) ++ joined(ys) {
-    match xs {
-        Nil => Refl(),
-        Cons(x, rest) with (ih) => by ground(ih, joined, append_assoc),
-    }
-}
-
 namespace Loop {
     // # What stays true
     // What is true before each round is true at the end.
@@ -89,15 +82,15 @@ namespace Loop {
     }): {
         let (read, after) := xs.through(world(s), step);
         let end := Loop::run(l, (xs, s));
-        world(end) = after ∧ seen(end) = seen(s) ++ joined(map(read, adds))
+        world(end) = after ∧ seen(end) = seen(s) ++ (map(read, adds)).flatten
     } {
-        apply each_reads(l, same, world, step, λ read now => seen(now) = seen(s) ++ joined(map(read, adds)), xs, s);
+        apply each_reads(l, same, world, step, λ read now => seen(now) = seen(s) ++ (map(read, adds)).flatten, xs, s);
         ?start := flip(append_nil(seen(s)));
         ?round := λ read x now so_far => {
             let ⟨after, more⟩ := round(x, now);
-            have all: seen(body(x, now)) = seen(s) ++ joined(map(read ++ [(step(world(now), x)).fst], adds)) := {
-                rw(map_append, joined_append, -append_assoc(seen(s), _, _), -so_far);
-                by ground(more, joined, append_nil)
+            have all: seen(body(x, now)) = seen(s) ++ (map(read ++ [(step(world(now), x)).fst], adds)).flatten := {
+                rw(map_append, List::flatten_append, -append_assoc(seen(s), _, _), -so_far);
+                by ground(more, List::flatten, append_nil)
             };
             ⟨after, all⟩
         };
@@ -160,11 +153,11 @@ namespace Kept {
     // What is seen at `seen` grows by `adds` of what each round reads.
     fn adds<A, B, D, S>({ body: A → S → S }, { world: S → D }, { step: D → A → Pair<B, D> }, { s: S }, seen: S → Text, adds: B → Text, each: ∀ x: A, ∀ now: S, seen(body(x, now)) = seen(now) ++ adds((step(world(now), x)).fst)) → Kept(body, world, step, s) {
         Kept {
-            says: λ read now => seen(now) = seen(s) ++ joined(map(read, adds)),
+            says: λ read now => seen(now) = seen(s) ++ (map(read, adds)).flatten,
             start: flip(append_nil(seen(s))),
             round: λ read x now so_far => {
-                rw(map_append, joined_append, -append_assoc(seen(s), _, _), -so_far);
-                by ground(each(x, now), joined, append_nil)
+                rw(map_append, List::flatten_append, -append_assoc(seen(s), _, _), -so_far);
+                by ground(each(x, now), List::flatten, append_nil)
             },
         }
     }

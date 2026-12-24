@@ -115,16 +115,16 @@ theorem cat_does<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, names: Li
     let says := errors.text;
     let files := (names.through(disk, reads<R, D>)).fst;
     let fine := cat(&mut disk, names, &mut out, &mut errors);
-    out.text = shows ++ joined(map(files, shown)) ∧ errors.text = says ++ joined(map(files, complaint)) ∧ fine = all_bit(files, well)
+    out.text = shows ++ (map(files, shown)).flatten ∧ errors.text = says ++ (map(files, complaint)).flatten ∧ fine = all_bit(files, well)
 } {
     have ⟨_, all⟩ := Loop::each_reads(cat::loop<R, D, O, E>, Refl(), λ now => now.fst, reads<R, D>, λ files now => match now {
-        (_, out_now, errors_now, fine) => out_now.text = out.text ++ joined(map(files, shown)) ∧ errors_now.text = errors.text ++ joined(map(files, complaint)) ∧ fine = all_bit(files, well)
+        (_, out_now, errors_now, fine) => out_now.text = out.text ++ (map(files, shown)).flatten ∧ errors_now.text = errors.text ++ (map(files, complaint)).flatten ∧ fine = all_bit(files, well)
     }, names, (disk, (out, (errors, true))), start = ⟨flip(append_nil(O.text(out))), flip(append_nil(E.text(errors))), Refl()⟩, round = ?round);
     ?round := λ files name now so_far => match now {
         (disk, out_now, errors_now, fine) => {
             let ⟨shows, says, fine_is⟩ := so_far;
-            rw(map_append, map_append, joined_append, joined_append, all_bit_append, -append_assoc(O.text(out), _, _), -append_assoc(E.text(errors), _, _), -shows, -says, -fine_is);
-            by ground(one_does(disk, name, out_now, errors_now), reads, append_nil, joined, all_bit)
+            rw(map_append, map_append, List::flatten_append, List::flatten_append, all_bit_append, -append_assoc(O.text(out), _, _), -append_assoc(E.text(errors), _, _), -shows, -says, -fine_is);
+            by ground(one_does(disk, name, out_now, errors_now), reads, append_nil, List::flatten, all_bit)
         }
     };
     all
@@ -136,7 +136,7 @@ theorem cat_does_too<R: Fetch, D: Files<R>, O: Writes, E: Writes>(disk: D, names
     let says := errors.text;
     let files := (names.through(disk, reads<R, D>)).fst;
     let fine := cat(&mut disk, names, &mut out, &mut errors);
-    out.text = shows ++ joined(map(files, shown)) ∧ errors.text = says ++ joined(map(files, complaint)) ∧ fine = all_bit(files, well)
+    out.text = shows ++ (map(files, shown)).flatten ∧ errors.text = says ++ (map(files, complaint)).flatten ∧ fine = all_bit(files, well)
 } {
     have ⟨_, all⟩ := Loop::each_keeping(cat::loop<R, D, O, E>, Refl(), λ now => now.fst, reads<R, D>, names, (disk, (out, (errors, true))), ?moves,
         Kept::and(Kept::adds(λ now => O.text(now.snd.fst), shown, ?out), Kept::and(Kept::adds(λ now => E.text(now.snd.snd.fst), complaint, ?errors), Kept::all(λ now => now.snd.snd.snd, well, Refl(), ?fine))));

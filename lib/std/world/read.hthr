@@ -21,26 +21,16 @@ fn contents<R: Read>(from: R) → Text { (coming(from)).flatten }
 // And what is left of the input then, which can tell why it stopped.
 fn drained<R: Read>(from: R) → R { ended<R, Text>(from) }
 
-theorem flatten_next<R: Read>(got: Pair<Option<Text>, R>): List::flatten<u8>(match got {
-    (None, _) => Nil,
-    (Some(t), after) => Cons(t, coming(after)),
-}) = match got {
-    (None, _) => b"",
-    (Some(t), after) => t ++ contents(after),
-} {
-    match got {
-        (None, _) => Refl(),
-        (Some(_), _) => Refl(),
-    }
-}
-
 // What comes is what `next` gives, and then the rest.
 theorem contents_next<R: Read>(from: R): contents(from) = match R.next(from) {
     (None, _) => b"",
     (Some(t), after) => t ++ contents(after),
 } {
-    rw(coming_next(from));
-    flatten_next(R.next(from))
+    rw(contents, coming_next(from));
+    match R.next(from) {
+        (None, _) => Refl(),
+        (Some(_), _) => Refl(),
+    }
 }
 
 theorem drained_next<R: Read>(from: R): drained(from) = match R.next(from) {
