@@ -1,6 +1,6 @@
 ---
 title: Three statements of lib/native are shown with another type than they have
-status: open
+status: closed
 labels: [elaborator, tests, regression]
 area: heather-in-heather
 created: 2026-12-24
@@ -28,3 +28,7 @@ theorem near_sub(x, y: Bits(64), …): x - y = signed_far(Bits::zext(32, x - y))
 files belong to the sessions that work on the compiler.
 
 `Bits(64)` and `BitVec(64)` are the same type, so no proof is wrong. [[type-names-in-finished-calls]] is another case of two names for one type.
+
+## Log
+
+- 2026-12-24: Mended: near_sub and multiple_right by the machine code session, filled_or in b2a6e182c. native_reads_back passes.
