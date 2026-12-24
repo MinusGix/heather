@@ -14,34 +14,52 @@ pub(super) struct Imports<'a> {
     tables: Hashes,
 }
 
+/// What these modules register, in the numbering of `slots`, by module and as
+/// one view.
+pub(super) fn registered<'a>(order: &[String], done: &'a impl Finished, slots: &[Symbol])
+    -> Result<(Vec<(&'a super::Segment, RegistryDelta)>, RegistryView)>
+{
+    let mut deltas = Vec::new();
+    let mut ids = HashMap::default();
+    for name in order {
+        let seg = &done[name.as_str()];
+        if seg.registry_delta.is_empty() { continue }
+        if ids.is_empty() {
+            ids.extend(slots.iter().enumerate().map(|(i, sym)| (sym, i as u32)));
+        }
+        let relocate = |id| {
+            let sym = seg.symbol(id).ok_or_else(|| invalid("registry slot"))?;
+            ids.get(sym).copied().ok_or_else(|| invalid("registry import"))
+        };
+        let mut delta = seg.registry_delta.clone();
+        for row in &mut delta.entries { row.decl_id = relocate(row.decl_id)? }
+        for row in &mut delta.instances { row.decl_id = relocate(row.decl_id)? }
+        deltas.push((seg, delta));
+    }
+    let view = RegistryView::merge(&deltas.iter().map(|d| &d.1).collect::<Vec<_>>());
+    for rows in view.all_designations().values() {
+        if let [a, b, ..] = rows.as_slice() && !heather_elab_v2_arena::Module::declares(a) {
+            return Err(invalid(format_args!("imported modules give `{}` two meanings, `{}` and `{}`",
+                a.op, a.method_sym, b.method_sym)))
+        }
+    }
+    Ok((deltas, view))
+}
+
 impl<'a> Imports<'a> {
     pub fn collect(order: &[String], done: &'a impl Finished, slots: &[Symbol], unit: &Unit<'_>,
         context: &mut Vec<u8>) -> Result<Self>
     {
-        let mut deltas = Vec::new();
+        let (deltas, view) = registered(order, done, slots)?;
         let mut instances = BTreeMap::new();
         let mut classes = BTreeMap::<String, Vec<u8>>::new();
-        let mut ids = HashMap::default();
-        for name in order {
-            let seg = &done[name.as_str()];
-            if seg.registry_delta.is_empty() { continue }
-            if ids.is_empty() {
-                ids.extend(slots.iter().enumerate().map(|(i, sym)| (sym, i as u32)));
-            }
-            let relocate = |id| {
-                let sym = seg.symbol(id).ok_or_else(|| invalid("registry slot"))?;
-                ids.get(sym).copied().ok_or_else(|| invalid("registry import"))
-            };
-            let mut delta = seg.registry_delta.clone();
-            for row in &mut delta.entries { row.decl_id = relocate(row.decl_id)? }
-            for row in &mut delta.instances {
-                let id = relocate(row.decl_id)?;
-                let sym = &slots[id as usize];
-                let local = (row.decl_id as usize).checked_sub(seg.import_count())
+        for (seg, delta) in &deltas {
+            for (row, own) in delta.instances.iter().zip(&seg.registry_delta.instances) {
+                let sym = &slots[row.decl_id as usize];
+                let local = (own.decl_id as usize).checked_sub(seg.import_count())
                     .ok_or_else(|| invalid("nonlocal instance"))?;
                 let sig = &seg.declarations()[local];
-                instances.insert(id, sym.name.clone());
-                row.decl_id = id;
+                instances.insert(row.decl_id, sym.name.clone());
                 // Tie order, types and reducible bodies matter even when head keys agree.
                 let bytes = classes.entry(row.class_sym.clone()).or_default();
                 field(bytes, sym.module.as_bytes());
@@ -49,14 +67,12 @@ impl<'a> Imports<'a> {
                 bytes.extend(sig.interface);
                 if let Some(value) = sig.unfolding { bytes.extend(value) }
             }
-            deltas.push(delta);
         }
-        let view = RegistryView::merge(&deltas.iter().collect::<Vec<_>>());
         // The view uses replay IDs. Hash class-local ordinals instead so
         // an earlier unrelated instance cannot perturb a queried class.
         let mut normalized = RegistryDelta::default();
         let mut ordinals = BTreeMap::new();
-        for row in deltas.into_iter().flat_map(|d| d.instances) {
+        for row in deltas.into_iter().flat_map(|d| d.1.instances) {
             let next = ordinals.entry(row.class_sym.clone()).or_insert(0);
             normalized.instances.push(InstanceRow { decl_id: *next, ..row });
             *next += 1;
@@ -78,10 +94,6 @@ impl<'a> Imports<'a> {
         }
         context.extend((view.all_designations().len() as u64).to_le_bytes());
         for rows in view.all_designations().values() {
-            if let [a, b, ..] = rows.as_slice() && !heather_elab_v2_arena::Module::declares(a) {
-                return Err(invalid(format_args!("imported modules give `{}` two meanings, `{}` and `{}`",
-                    a.op, a.method_sym, b.method_sym)))
-            }
             for row in rows {
                 field(context, row.op.as_bytes());
                 field(context, row.method_sym.as_bytes());

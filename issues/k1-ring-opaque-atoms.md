@@ -31,3 +31,5 @@ What isn't `+`, `*`, `^` or a number should be an unknown, the same term twice b
 ## Log
 
 - 2026-12-24: Met again in `lib/std/finite/product.hthr`: `len(ys) + len(t) * len(ys) = Succ(len(t)) * len(ys)` is refused, and is proved for variables first (`List::len_pairs`).
+- 2026-12-24: `by ring(h)` works on `Int` once `std::num::int::ring` is imported, and on `Mod(n)`. That `ring` takes only letters on `Nat`
+  led to lemmas in [lib/std/number](../lib/std/number/README.md) such as `times_comm` and `mul_next`, which only state a line of algebra.

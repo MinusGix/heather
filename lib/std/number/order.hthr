@@ -1,0 +1,89 @@
+// The order of a number mod `n`: the least `k` from `1` on with `x ^ k = 1`.
+export import self::euler;
+import std::core::loop;
+
+// The first `k` from `from` on that passes `test`, looking at `tries` numbers.
+fn first_from(test: ℕ → Bool, from, tries: ℕ) → ℕ {
+    match tries {
+        0 => from,
+        t + 1 => if test(from) { from } else { first_from(test, from + 1, t) },
+    }
+}
+
+struct First(test: ℕ → Bool, from, k: ℕ) {
+    passes: test(k) = true,
+    low: from <= k,
+    least: ∀ j: ℕ, from <= j → test(j) = true → k <= j,
+}
+
+theorem first_from_first(test: ℕ → Bool, from, tries, k: ℕ, low: from <= k, high: k < from + tries, h: test(k) = true): First(test, from, first_from(test, from, tries)) {
+    match tries generalizing (from, low, high) {
+        0 => false_elim(by omega),
+        t + 1 => {
+            have cases: ∀ b: Bool, test(from) = b → First(test, from, choose(b, from, first_from(test, from + 1, t))) := λ b => match b {
+                true => λ yes => ⟨yes, le_refl(from), λ j below _ => below⟩,
+                false => λ no => {
+                    have apart: ∀ j: ℕ, from <= j → test(j) = true → from + 1 <= j := λ j below g => ?apart;
+                    have rest: First(test, from + 1, first_from(test, from + 1, t)) := first_from_first(test, from + 1, t, k, apart(k, low, h), by omega, h);
+                    have above: from + 1 <= first_from(test, from + 1, t) := rest.low;
+                    ⟨rest.passes, by omega, λ j below g => rest.least(j, apart(j, below, g), g)⟩;
+                    ?apart := {
+                        have other: ¬(from = j) := λ same => {
+                            rw(same) in no;
+                            impossible_tf(trans(_, _, _, sym(_, _, g), no))
+                        };
+                        by omega
+                    };
+                },
+            };
+            cases(test(from), Refl())
+        },
+    }
+}
+
+fn order({ n: ℕ }, x: Mod(n)) → ℕ { first_from(λ k => x ^ k = 1, 1, totient(n)) }
+
+theorem order_computes: order((2: Mod(7))) = 3 { Refl() }
+
+theorem order_first({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)): First(λ k => x ^ k = 1, 1, order(x)) {
+    first_from_first(_, 1, totient(n), totient(n), totient_pos(pos), by omega, decide_bit_of(Mod::decide, euler(h)))
+}
+
+theorem order_pos({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)): 0 < order(x) { (order_first(pos, h)).low }
+
+theorem pow_order({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)): x ^ order(x) = 1 {
+    Condition::yes(Mod::decide, (order_first(pos, h)).passes)
+}
+
+// If `x ^ k = 1`, then the remainder of `k` by the order is a smaller such number, so it
+// is `0`.
+theorem order_divides({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x), k: ℕ): x ^ k = 1 ↔ Divides(order(x), k) {
+    let d := order(x);
+    have one: x ^ d = 1 := pow_order(pos, h);
+    ⟨λ same => ?divides, λ g => ?power⟩;
+    ?divides := {
+        have ⟨q, r, parts, small⟩ := Nat::divide(k, d, order_pos(pos, h));
+        rw(parts, pow_rest(one, q, r)) in same;
+        have none: r = 0 := match eq_dec(r, 0) {
+            Inl(none) => none,
+            Inr(some) => {
+                have least: d <= r := (order_first(pos, h)).least(r, by omega, decide_bit_of(Mod::decide, same));
+                by omega
+            },
+        };
+        Divides::of(q, by omega)
+    };
+    ?power := {
+        have ⟨q, hq⟩ := Divides::factor(g);
+        have rest: x ^ (d * q + 0) = x ^ 0 := pow_rest(one, q, 0);
+        have parts: k = d * q + 0 := by omega;
+        rw(parts, rest);
+        Refl()
+    };
+}
+
+theorem order_divides_totient({ n: ℕ }, pos: 0 < n, { x: Mod(n) }, h: Invertible(x)): Divides(order(x), totient(n)) {
+    (order_divides(pos, h, totient(n))).mp(euler(h))
+}
+
+theorem order_of_two: order((2: Mod(101))) = 100 { Refl() }

@@ -52,7 +52,7 @@ fn combine(a: &Map, x: i128, b: &Map, y: i128) -> Result<Map> {
     loop {
         let (i, k) = match (left.peek().copied(), right.peek().copied()) {
             (None, None) => return Ok(Map(out)),
-            (Some((i, k)), Some((j, w))) if i == j => { (left.next(), right.next()); (i, plus(times(k, x)?, times(w, y)?)?) }
+            (Some((i, k)), Some((j, w))) if i == j => { left.next(); right.next(); (i, plus(times(k, x)?, times(w, y)?)?) }
             (Some((i, k)), other) if other.is_none_or(|(j, _)| i < j) => { left.next(); (i, times(k, x)?) }
             (_, Some((j, w))) => { right.next(); (j, times(w, y)?) }
             (Some(_), None) => unreachable!(),

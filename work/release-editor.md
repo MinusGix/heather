@@ -6,13 +6,13 @@ reviewed: 2026-12-23
 You can open the first example in an editor, put the cursor in a proof and see what you know and what’s left to show. Break a line and fix it, and the error disappears without restarting anything.
 
 ## Evidence
-The language server went away with the previous toolchain on 2026-12-21, so no editor can show a goal or an error today. What's left is coloring: a grammar for VS Code and one for Zed. On the command line, `?goal` prints the goal and what you know, and `heather watch` checks again after each change.
+`heather lsp` shows errors while you type, and the goal at the cursor when you hover. Zed starts it. In the first example an answer takes about a millisecond. Both editors color only the syntax from before December.
 
 ## Remaining
-Build a language server on today's checker. Make one editor easy to set up from the release instructions. Try a real lesson from start to finish, including a missing import and a mistake in the proof. Say which features work in each editor.
+Make one editor easy to set up from the release instructions. Try a real lesson from start to finish, including a missing import and a mistake in the proof. Say which features work in each editor.
 
 ## Resume
-Another session is designing the server, so ask for its branch first. Until it lands, the useful experiment is the information itself: check `examples/first-steps/hole.hthr`, compare what `?goal` prints with what a reader needs at the cursor, and time a second check of a file that imports `std::std`.
+Open `examples/first-steps/hole.hthr` in Zed with a clean profile, as in `editors/zed/README.md`. Go through the lesson and write down what a new user would miss.
 
 ## Handoff
-See [[lsp-from-the-meta-layer]] and [[vscode-lsp-client]]. `editors/zed/README.md` still describes the removed server. The old one is `git show legacy-final-2026-12:crates/lsp/src/main.rs`, and `crates/lsp/tests/protocol.rs` in the same tag is a good list of what it could answer.
+See [[lsp-from-the-meta-layer]] and [[vscode-lsp-client]]. What is left to build is in `work/editor-support.md`. The old server is `git show legacy-final-2026-12:crates/lsp/src/main.rs`, and `crates/lsp/tests/protocol.rs` in the same tag is a good list of what it could answer.
