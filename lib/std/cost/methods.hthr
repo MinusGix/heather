@@ -1,7 +1,7 @@
 // What no program can do better.
 //
-// `search` asks at most `log₂ n + 1` questions (binary_search.hthr). Is there a cleverer way?
-// A theorem about `search` can't say. One needs a theorem about every way there is, and so a
+// `lower_bound` compares at most `log₂ n + 1` times (lower_bound.hthr). Is there a cleverer way?
+// A theorem about `lower_bound` can't say. One needs a theorem about every way there is, and so a
 // way of asking has to be a value: a `Method`. It is done, or it asks a question and goes on
 // with the answer. This is the one of binary search, for three elements:
 //
@@ -13,21 +13,24 @@
 //
 // Each question at most doubles the number of places that can come out. There are `n + 1`
 // places, so whatever the method, some key needs `log₂ n + 1` questions, rounded down
-// (`search_needs`). And `search` is this method: whatever it is lent, it asks the same questions
-// in the same order (`search_is_halves`). So nobody finds a better one.
+// (`search_needs`). And `lower_bound` is this method: it finds the same place, and makes a round
+// for each question (`lower_bound_is_halves`). So nobody finds a better one.
 //
 // This is about questions, and about a list that nobody has touched before. A hash table finds a
 // key faster, since it asks something else: not "does it go before?" but "what is its hash?".
-import self::binary_search;
 import self::log2;
-import self::operation;
+import self::lower_bound;
+import self::rounds;
 import self::run;
 import std::core;
+import std::core::loop;
+import std::data::list::facts;
+import std::data::list::list;
+import std::finite::compare;
+import std::loop;
 import std::num;
 import std::num::facts;
-import std::algebra;
-import std::data::list::list;
-import std::data::list::facts;
+import std::num::natural;
 import std::tactic::ground;
 
 inductive Method<Q, A, R> {
@@ -50,36 +53,16 @@ namespace Method<Q, A, R> {
             ask(q, _) with (then) => Succ(then(says(q))),
         }
     }
-
-    // The same method, where a question `q` is put as `f(q)`.
-    fn asking<P>(m: Method<Q, A, R>, f: Q → P) → Method<P, A, R> {
-        match m {
-            done(r) => Method::done(r),
-            ask(q, _) with (then) => Method::ask(f(q), then),
-        }
-    }
-
-    // As a program that is lent the operation which answers.
-    fn run<F: Operation<Q, A>>(m: Method<Q, A, R>, f: F) → Pair<R, F> {
-        match m generalizing (f) {
-            done(r) => (r, f),
-            ask(q, _) with (then) => {
-                let answer = F.call(f, q);
-                then(answer.fst, answer.snd)
-            },
-        }
-    }
 }
 
 // ## Binary search as a method
-// It asks for a place `i` whether the element there goes before the key.
-fn halves(low, size: ℕ) → Method<ℕ, Bool, ℕ> decreases size {
-    match size {
-        0 => Method::done(low),
-        more + 1 => {
-            let half = more / 2;
-            Method::ask(low + half, λ before => if before { halves(low + half + 1, more - half) } else { halves(low, half) })
-        },
+// It asks for a place `m` whether the element there goes before the key.
+fn halves(lo, hi: ℕ) → Method<ℕ, Bool, ℕ> decreases hi - lo {
+    if lo < hi {
+        let m := lo + (hi - lo) / 2;
+        Method::ask(m, λ before => if before { halves(m + 1, hi) } else { halves(lo, m) })
+    } else {
+        Method::done(lo)
     }
 }
 
@@ -135,45 +118,35 @@ theorem places_le(m: Method<ℕ, Bool, ℕ>): ∀ q, a, b: ℕ, (∀ k: ℕ, a <
 }
 
 // ## Binary search is the best one
-theorem halves_questions(says: ℕ → Bool, n: ℕ): ∀ low, size: ℕ, size < n → (halves(low, size)).questions(says) <= width(size) {
-    match n {
-        0 => λ low size h => match (by omega: Empty) {},
-        m + 1 with (ih) => λ low size h => {
-            apply along(λ m => Method::questions(m, says) <= width(size), halves_eq(low, size));
-            match size generalizing (h) {
-                0 => le_refl(0),
-                more + 1 => {
-                    let half = more / 2;
-                    have fewer: ∀ low, rest: ℕ, 2 * rest <= Succ(more) → Succ((halves(low, rest)).questions(says)) <= width(Succ(more)) := λ low rest small => {
-                        let some := ih(low, rest, by omega);
-                        let digit := Nat::width_lt((by omega: 0 < Succ(more)), small);
-                        by omega
-                    };
-                    either_branch(says(low + half), λ(m: Method<ℕ, Bool, ℕ>) => Succ(m.questions(says)) <= width(Succ(more)), λ _ => fewer(low + half + 1, more - half, by omega), λ _ => fewer(low, half, by omega))
-                },
-            }
-        },
+theorem halves_questions(says: ℕ → Bool, lo, hi: ℕ): (halves(lo, hi)).questions(says) <= width(hi - lo) decreases hi - lo {
+    rw(halves);
+    if some: lo < hi {
+        let m := lo + (hi - lo) / 2;
+        let half := halfway(lo, hi, some);
+        have right: Succ((halves(m + 1, hi)).questions(says)) <= width(hi - lo) := {
+            have ih := halves_questions(says, m + 1, hi);
+            have digit := Nat::width_lt((by omega: 0 < hi - lo), half.above);
+            by omega
+        };
+        have left: Succ((halves(lo, m)).questions(says)) <= width(hi - lo) := {
+            have ih := halves_questions(says, lo, m);
+            have digit := Nat::width_lt((by omega: 0 < hi - lo), half.below);
+            by omega
+        };
+        either_branch(says(m), λ(rest: Method<ℕ, Bool, ℕ>) => Succ(rest.questions(says)) <= width(hi - lo), λ _ => right, λ _ => left)
+    } else {
+        (by omega: 0 <= width(hi - lo))
     }
 }
 
-theorem halves_place(k, n: ℕ): ∀ low, size: ℕ, low <= k → k <= low + size → size < n → (halves(low, size)).result(belongs_at(k)) = k {
-    match n {
-        0 => λ low size from to h => match (by omega: Empty) {},
-        m + 1 with (ih) => λ low size from to h => {
-            apply along(λ m => Method::result(m, belongs_at(k)) = k, halves_eq(low, size));
-            match size generalizing (to, h) {
-                0 => (by omega: low = k),
-                more + 1 => {
-                    let half = more / 2;
-                    let middle = low + half;
-                    let right = λ(yes: Bool) => Method::result(if yes { halves(middle + 1, more - half) } else { halves(low, half) }, belongs_at(k)) = k;
-                    match lt_or_ge(middle, k) {
-                        Inl(before) => along(right, goes_before(middle, k, before), ih(middle + 1, more - half, by omega, by omega, by omega)),
-                        Inr(after) => along(right, goes_after(middle, k, after), ih(low, half, from, after, by omega)),
-                    }
-                },
-            }
-        },
+theorem halves_place(k, lo, hi: ℕ, from: lo <= k, to: k <= hi): (halves(lo, hi)).result(belongs_at(k)) = k decreases hi - lo {
+    rw(halves);
+    if some: lo < hi {
+        let m := lo + (hi - lo) / 2;
+        let right := λ(yes: Bool) => Method::result(if yes { halves(m + 1, hi) } else { halves(lo, m) }, belongs_at(k)) = k;
+        if before: m < k { along(right, goes_before(m, k, before), halves_place(k, m + 1, hi, by omega, to)) } else { along(right, goes_after(m, k, by omega), halves_place(k, lo, m, from, by omega)) }
+    } else {
+        (by omega: lo = k)
     }
 }
 
@@ -181,7 +154,7 @@ theorem halves_place(k, n: ℕ): ∀ low, size: ℕ, low <= k → k <= low + siz
 fn Finds(m: Method<ℕ, Bool, ℕ>, n, q: ℕ) → Sort { ∀ k: ℕ, k <= n → m.result(belongs_at(k)) = k ∧ m.questions(belongs_at(k)) <= q }
 
 // `width(n)` is `log₂ n + 1`, rounded down.
-theorem halves_finds(n: ℕ): Finds(halves(0, n), n, width(n)) { λ k le => ⟨halves_place(k, _, 0, n, by omega, by omega, le_refl(_)), halves_questions(_, _, 0, n, le_refl(_))⟩ }
+theorem halves_finds(n: ℕ): Finds(halves(0, n), n, width(n)) { λ k le => ⟨halves_place(k, 0, n, by omega, le), halves_questions(_, 0, n)⟩ }
 
 theorem search_needs({ m: Method<ℕ, Bool, ℕ> }, { n, q: ℕ }, h: Finds(m, n, q)): width(n) <= q {
     let all := places_le(m)(q, 0, n + 1, λ k _ lt => h(k, by omega));
@@ -189,45 +162,104 @@ theorem search_needs({ m: Method<ℕ, Bool, ℕ> }, { n, q: ℕ }, h: Finds(m, n
 }
 
 // ## The program is the method
-// The element at place `i`, and the key.
-fn at_place<A>(xs: List<A>, key: A, i: ℕ) → Pair<A, A> { (Option::unwrap_or(nth(xs, i), key), key) }
-
-theorem both_ways<T, U>(test: Bool, { p, q: T }, { r, s: U }, g: U → T, yes: p = g(r), no: q = g(s)): (if test { p } else { q }) = g(if test { r } else { s }) {
-    match test {
-        true => yes,
-        false => no,
+// Whether the element at place `i` goes before the key.
+fn goes<A: Compare>(xs: List<A>, key: A, i: ℕ) → Bool {
+    match nth(xs, i) {
+        None => false,
+        Some(x) => if x < key { true } else { false },
     }
 }
 
-theorem search_from_is<A, F: Operation<Pair<A, A>, Bool>>(xs: List<A>, key: A, n: ℕ): ∀ before: F, ∀ low, size: ℕ, ∀ inside: low + size <= len(xs), size < n → search_from(before, xs, key, low, size, inside) = ((halves(low, size)).asking(at_place(xs, key))).run(before) {
-    match n {
-        0 => λ before low size inside h => match (by omega: Empty) {},
-        m + 1 with (ih) => λ before low size inside h => {
-            rw(search_from_eq(before, xs, key, low, size, inside), halves_eq(low, size));
-            match size generalizing (inside, h) {
-                0 => Refl(),
-                more + 1 => {
-                    let half = more / 2;
-                    let middle = low + half;
-                    // What happens once `x` is asked.
-                    let after = λ(x: Pair<A, A>) => {
-                        let answer = F.call(before, x);
-                        Method::run(Method::asking(if answer.fst { halves(middle + 1, more - half) } else { halves(low, half) }, at_place(xs, key)), answer.snd)
-                    };
-                    let answer = F.call(before, (xs[middle], key));
-                    have here: at_place(xs, key, middle) = (xs[middle], key) := {
-                        rw(at_place, at_nth(xs, middle, by omega));
-                        Refl()
-                    };
-                    chain(
-                        both_ways(answer.fst, λ m => Method::run(Method::asking(m, at_place(xs, key)), answer.snd), ih(answer.snd, middle + 1, more - half, by omega, by omega), ih(answer.snd, low, half, by omega, by omega)),
-                        along(λ x => after((xs[middle], key)) = after(x), here, Refl())
-                    )
-                },
-            }
-        },
-    }
+// The method asks about the middle `m`, and goes on behind it or before it.
+theorem halves_next<A: Compare>(xs: List<A>, key: A, { lo, hi, m, next: ℕ }, some: lo < hi, is: m = lo + (hi - lo) / 2, after: next = m + 1, here: m < len(xs)): {
+    let says := goes(xs, key);
+    let GoesOn := λ(rest: Method<ℕ, Bool, ℕ>) => (halves(lo, hi)).result(says) = rest.result(says) ∧ (halves(lo, hi)).questions(says) = (rest.questions(says)) + 1;
+    (xs[m] < key → GoesOn(halves(next, hi))) ∧ (¬(xs[m] < key) → GoesOn(halves(lo, m)))
+} {
+    let says := goes(xs, key);
+    let then := λ(before: Bool) => if before { halves(next, hi) } else { halves(lo, m) };
+    have asks: halves(lo, hi) = Method::ask(m, then) := {
+        rw(after, is);
+        chain(halves_eq(lo, hi), Condition::taken(some))
+    };
+    have goes_on: ∀ answer: Bool, says(m) = answer → (halves(lo, hi)).result(says) = (then(answer)).result(says) ∧ (halves(lo, hi)).questions(says) = ((then(answer)).questions(says)) + 1 := λ answer known => {
+        rw(asks, -known);
+        ⟨Refl(), (by omega: Succ((then(says(m))).questions(says)) = ((then(says(m))).questions(says)) + 1)⟩
+    };
+    ⟨λ less => goes_on(true, {
+        rw(goes, at_nth(xs, m, here));
+        Condition::taken(less)
+    }), λ not_less => goes_on(false, {
+        rw(goes, at_nth(xs, m, here));
+        Condition::skipped(not_less)
+    })⟩
 }
 
-// For everything that may be lent, so also for what writes down each question.
-theorem search_is_halves<A, F: Operation<Pair<A, A>, Bool>>(before: F, xs: List<A>, key: A): search(before, xs, key) = ((halves(0, len(xs))).asking(at_place(xs, key))).run(before) { search_from_is(xs, key, Succ(len(xs)), before, 0, len(xs), le_refl(_), le_refl(_)) }
+theorem halves_over({ lo, hi: ℕ }, none: hi <= lo): halves(lo, hi) = Method::done(lo) { chain(halves_eq(lo, hi), Condition::skipped((by omega: ¬(lo < hi)))) }
+
+// The program returns the place that the method gives, and makes a round for each of its questions. This is so for every
+// kind of number that has the length of the list.
+theorem lower_bound_is_halves<N: Natural, A: Compare>(xs: List<A>, key: A, fits: Fits<N>(len(xs))): {
+    let method := halves(0, len(xs));
+    (lower_bound(xs, key): N).toNat() = method.result(goes(xs, key)) ∧ Loop::round_count(lower_bound::loop<N, A>(xs, key), (0, N.of(len(xs)))) = method.questions(goes(xs, key))
+} {
+    let says := goes(xs, key);
+    let place := (halves(0, len(xs))).result(says);
+    have zero: (N.of(0)).toNat() = 0 := by omega;
+    have whole: (N.of(len(xs))).toNat() = len(xs) := N.whole(fits);
+    have over: ∀ lo, hi: ℕ, ¬(lo < hi ∧ hi <= len(xs)) → hi <= len(xs) → hi <= lo := λ lo hi stop inside => if more: lo < hi { false_elim(stop(⟨more, inside⟩)) } else { by omega };
+    ⟨{
+        have start: (N.of(len(xs))).toNat() <= len(xs) ∧ (halves((N.of(0)).toNat(), (N.of(len(xs))).toNat())).result(says) = place := {
+            rw(zero, whole);
+            ⟨le_refl(_), Refl()⟩
+        };
+        rw(lower_bound);
+        apply Loop::keeps(lower_bound::loop<N, A>(xs, key), λ now => now.snd.toNat() <= len(xs) ∧ (halves(now.fst.toNat(), now.snd.toNat())).result(says) = place, _, Q = λ end => end.fst.toNat() = place, start = start);
+        ?round := λ now more so_far => {
+            let (lo, hi) := now;
+            let ⟨is, next⟩ := middle_is(lo, hi, more.left);
+            let mid := middle(lo, hi, more.left);
+            have low: (lo + (hi - lo) / 2).toNat() <= len(xs) := le_trans(_, _, _, le_of_lt(_, _, mid.high), so_far.left);
+            apply either_branch(_, λ(then: Sigma(λ(_: N) => N)) => then.snd.toNat() <= len(xs) ∧ (halves(then.fst.toNat(), then.snd.toNat())).result(says) = place);
+            ?yes := λ yes => ⟨so_far.left, chain(flip(((halves_next(xs, key, more.left, is, next, _)).left((A.lt_test()).reflects.left(yes))).left), so_far.right)⟩;
+            ?no := λ no => ⟨low, chain(flip(((halves_next(xs, key, more.left, is, next, _)).right((A.lt_test()).reflects.right(no))).left), so_far.right)⟩;
+        };
+        ?end := λ now stop so_far => {
+            have same := so_far.right;
+            rw(whole) in stop;
+            rw(halves_over(over(now.fst.toNat(), now.snd.toNat(), stop, so_far.left))) in same;
+            same
+        };
+    }, {
+        have all: (halves((N.of(0)).toNat(), (N.of(len(xs))).toNat())).questions(says) = (halves(0, len(xs))).questions(says) := {
+            rw(zero, whole);
+            Refl()
+        };
+        have inside_all: (N.of(len(xs))).toNat() <= len(xs) := by omega;
+        have rounds: Loop::round_count(lower_bound::loop<N, A>(xs, key), (0, N.of(len(xs)))) = (halves((N.of(0)).toNat(), (N.of(len(xs))).toNat())).questions(says) := {
+            apply Loop::round_count_is(lower_bound::loop<N, A>(xs, key), Refl(), λ now => (halves(now.fst.toNat(), now.snd.toNat())).questions(says), λ now => now.snd.toNat() <= len(xs), start = inside_all);
+            ?round := λ now more inside => {
+                let (lo, hi) := now;
+                let ⟨is, next⟩ := middle_is(lo, hi, more.left);
+                let mid := middle(lo, hi, more.left);
+                have low: (lo + (hi - lo) / 2).toNat() <= len(xs) := le_trans(_, _, _, le_of_lt(_, _, mid.high), inside);
+                apply either_branch(_, λ(then: Sigma(λ(_: N) => N)) => then.snd.toNat() <= len(xs) ∧ (halves(then.fst.toNat(), then.snd.toNat())).questions(says) + 1 = (halves(lo.toNat(), hi.toNat())).questions(says));
+                ?yes := λ yes => ⟨inside, flip(((halves_next(xs, key, more.left, is, next, _)).left((A.lt_test()).reflects.left(yes))).right)⟩;
+                ?no := λ no => ⟨low, flip(((halves_next(xs, key, more.left, is, next, _)).right((A.lt_test()).reflects.right(no))).right)⟩;
+            };
+            ?done := λ now stop inside => {
+                rw(whole) in stop;
+                rw(halves_over(over(now.fst.toNat(), now.snd.toNat(), stop, inside)));
+                Refl()
+            };
+        };
+        chain(rounds, all)
+    }⟩
+}
+
+// So the search on words goes the way of the search on ℕ, round for round, and none of its numbers was ever too large.
+theorem lower_bound_as_in_nat<N: Natural, A: Compare>(xs: List<A>, key: A, fits: Fits<N>(len(xs))): (lower_bound(xs, key): N).toNat() = lower_bound(xs, key) {
+    let ⟨in_n, _⟩ := lower_bound_is_halves<N, A>(xs, key, fits);
+    let ⟨in_nat, _⟩ := lower_bound_is_halves<ℕ, A>(xs, key, ());
+    chain(in_n, flip(in_nat))
+}

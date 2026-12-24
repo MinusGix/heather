@@ -65,13 +65,19 @@ theorem halfway(lo, hi: ℕ, some: lo < hi): {
     Middle { low: by omega, high: by omega, next_is: Refl(), above: by omega, below: by omega }
 }
 
+// The middle in `N` is the middle in ℕ, and nothing on the way to it was too large.
+theorem middle_is<N: Natural>(lo, hi: N, some: lo < hi): {
+    let m := lo + (hi - lo) / 2;
+    m.toNat() = lo.toNat() + (hi.toNat() - lo.toNat()) / 2 ∧ (m + 1).toNat() = m.toNat() + 1
+} {
+    ⟨by omega, by omega⟩
+}
+
 theorem middle<N: Natural>(lo, hi: N, some: lo < hi): {
     let m := lo + (hi - lo) / 2;
     Middle(lo.toNat(), hi.toNat(), m.toNat(), (m + 1).toNat())
 } {
-    let m := lo + (hi - lo) / 2;
-    have is: m.toNat() = lo.toNat() + (hi.toNat() - lo.toNat()) / 2 := by omega;
-    have next: (m + 1).toNat() = m.toNat() + 1 := by omega;
+    let ⟨is, next⟩ := middle_is(lo, hi, some);
     rw(next, is);
     halfway(lo.toNat(), hi.toNat(), some)
 }

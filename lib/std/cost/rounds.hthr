@@ -140,6 +140,38 @@ theorem Loop::round_count_le<S, R>(
     )
 }
 
+// Or exactly how many rounds are left in each state.
+theorem Loop::round_count_is<S, R>(
+    { m: S → ℕ }, { P: S → Sort }, { test: ∀ s: S, Decide<P(s)> }, { after: ∀ s: S, P(s) → S }, { less: ∀ s: S, ∀ h: P(s), m(after(s, h)) < m(s) }, { result: S → R },
+    l: Loop<S, R>, same: l = Loop::repeat(m, P, test, after, less, result), left: S → ℕ, I: S → Sort,
+    round: ∀ s: S, ∀ h: P(s), I(s) → I(after(s, h)) ∧ left(after(s, h)) + 1 = left(s),
+    done: ∀ s: S, ¬P(s) → I(s) → left(s) = 0,
+    s: S, start: I(s)
+): Loop::round_count(l, s) = left(s)
+{
+    rw(same);
+    let all := left(s);
+    Loop::watched_rule(
+        Loop::repeat(m, P, test, after, less, result), λ _ seen => Succ(seen),
+        λ t seen => I(t) ∧ seen + left(t) = all, λ _ seen => seen = all,
+        λ t seen h => Pass::when_bit_keeps(
+            m, t, test(t), after(t), less(t), result(t), λ t => I(t) ∧ Succ(seen) + left(t) = all, λ _ => seen = all,
+            λ yes => {
+                let ⟨kept, one_less⟩ := round(t, yes, h.left);
+                let so_far := h.right;
+                ⟨kept, by omega⟩
+            },
+            λ no => {
+                have none := done(t, no, h.left);
+                let so_far := h.right;
+                by omega
+            },
+            test(t).bit, Refl()
+        ),
+        s, 0, ⟨start, by omega⟩
+    )
+}
+
 // The same for what the rounds cost.
 theorem Loop::work_le<S, R, K: OrderedRing>(
     { m: S → ℕ }, { P: S → Sort }, { test: ∀ s: S, Decide<P(s)> }, { after: ∀ s: S, P(s) → S }, { less: ∀ s: S, ∀ h: P(s), m(after(s, h)) < m(s) }, { result: S → R },

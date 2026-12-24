@@ -1,0 +1,49 @@
+// Something that one can call, and that may remember something from one call to the next.
+//
+// A function `X → Y` answers the same question the same way each time, so a program that is lent
+// one learns nothing new by asking twice. A source of random numbers, a cache or a log is different:
+// each call changes it. `Callable<X, Y>` is for programs whose user may lend such a thing. In Rust it is
+// `FnMut(X) -> Y`.
+//
+//     numbers.map_with(&mut total, …)      // `total` remembers the sum so far
+//
+// It isn't for counting how often a program calls something. A program shouldn't have to know that it
+// is counted, and `std::cost` does it from outside.
+import std::core;
+import std::data::list::list;
+import std::num::nat;
+
+class Callable<F, X, Y> {
+    call: &mut F → X → Y
+}
+
+// A function, which remembers nothing.
+struct Function<X, Y> {
+    does: X → Y
+}
+
+instance<X, Y> Callable<Function<X, Y>, X, Y> { call := λ f x => (f.does(x), f) }
+
+fn List::map_with<X, Y, F: Callable<X, Y>>(xs: List<X>, f: &mut F) → List<Y> {
+    let mut ys: List<Y> := [];
+    for x in xs {
+        let y := f.call(x);
+        ys := ys ++ [y];
+    }
+    ys
+}
+
+// Adds what it is given, and answers with the sum so far.
+struct Total {
+    sum: ℕ
+}
+
+instance Callable<Total, ℕ, ℕ> { call := λ total n => (total.sum + n, Total { sum: total.sum + n }) }
+
+theorem running_total: {
+    let mut total := Total { sum: 0 };
+    let sums := [3, 1, 4, 1, 5].map_with(&mut total);
+    sums = [3, 4, 8, 9, 14] ∧ total.sum = 14
+} {
+    ⟨Refl(), Refl()⟩
+}

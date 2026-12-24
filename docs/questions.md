@@ -93,6 +93,7 @@ A theorem can say how long a compiled program takes at most, such as `(13 * n + 
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
+| **204** | How often does a sort compare? The sort says `if key(x) <= key(y)` and nothing about counting, and [a second function with the same branches](library/cost-design.md#4-a-function-beside-the-program) gives the number. Should Heather write that one? | Yes, from the text of the program, together with a version of it that carries a counter, and the proof that this one gives the same result. [By hand all three check](../examples/loops-sketch/counted.hthr). What to write for it, such as `count merge_sort { K.le } as comparisons;`, is open | Nothing. Until then one writes the second function by hand |
 
 ### Libraries for C, and running programs
 

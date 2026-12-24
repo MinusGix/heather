@@ -47,3 +47,7 @@ And in binary search, `if on: xs[m] < c` doesn't fit even without that: the proo
 ## Done when
 
 The goal has `low` where the program has it, and `some_pick` checks as it is. Then the rules in `lists.hthr` and `Condition::either` in `bits.hthr` can go, if nothing else needs them.
+
+## Log
+
+- 2026-12-24: 2026-12-24, from the plain binary search in [lower_bound.hthr](../lib/std/cost/lower_bound.hthr): `ground` is no way around it. One can state both cases for any proof that `m` is inside, `∀ here: m < len(xs), xs[m] < key → Found(…)`, and `by ground(above, below)` should split the program's `if` and use them. It fails for two reasons. It learns `is_le(key, xs[m]) = false` and doesn't know that this is `xs[m] < key`, already for a plain `x < key`. And it takes `xs` apart to look for `xs[m]`, until it runs out of steps. So `if on: _` is what is missing. Until then `either_branch` in `std::cost::run` takes the test from the goal, and `(A.lt_test()).reflects` turns it into `xs[m] < key`.
