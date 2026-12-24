@@ -344,13 +344,13 @@ impl Questions {
 
     /// What the optimizer says about the exported functions, and then about those that they call.
     fn reports(&self, client: &Client<'_>, functions: &[Compiled<'_>], code: &Code) -> Vec<Result<Report, String>> {
-        let own: String = functions.iter().map(|f| natives(f, code)).collect();
+        // Each question has only the function that it is about, or it would be read once for every other one.
         let mut all: Vec<_> = functions.iter().map(|f| {
             let params: Vec<_> = f.params.iter().map(|p| p.name.as_str()).collect();
-            self.report(client, &own, &f.path, &f.part(), &f.value_names(), &params)
+            self.report(client, &natives(f, code), &f.path, &f.part(), &f.value_names(), &params)
         }).collect();
         // Nobody asked for the names of these parameters. The source has them where a place is found.
-        for c in &code.called { if !functions.iter().any(|f| f.path == c.of) { all.push(self.report(client, &own, &c.of, &c.part(), "[]", &[])) } }
+        for c in &code.called { if !functions.iter().any(|f| f.path == c.of) { all.push(self.report(client, "", &c.of, &c.part(), "[]", &[])) } }
         all
     }
 

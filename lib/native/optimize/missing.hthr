@@ -85,6 +85,7 @@ namespace Native {
                             None => false,
                             Some(f) => match f.op {
                                 load(_) => true,
+                                lanes(_, _) => true,
                                 compare(k, w) => one_of(Bool::and(is_order(k), same(bits(w), 64)), holds_for_one(f.args, ih), true),
                                 _ => holds_for_one(f.args, ih)
                             }

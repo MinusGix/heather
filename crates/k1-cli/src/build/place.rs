@@ -10,7 +10,8 @@ use heather_syntax_v2::{Ast, Binary, Expr, ExprId, Item, Span, Stmt, Unary, pars
 pub(super) struct Place { pub span: Option<Span>, pub names: Vec<(String, String)> }
 
 /// The names of the parameters in the source, and which of them the text uses. `v0` up to
-/// `v{count}` in the text are parameters too, and no other number is, unless it changes.
+/// `v{count}` in the text are parameters too. No other value is one, such as `v8_3`, which part 3 of
+/// the code brings, unless the parameter changes.
 #[derive(Clone, Copy)]
 pub(super) struct Params<'a> { pub source: &'a [String], pub used: &'a [&'a str], pub count: usize }
 
@@ -85,6 +86,9 @@ fn shape<'a>(ast: &'a Ast<'_>, at: ExprId) -> Shape<'a> {
 
 const RESIZE: &str = "resize";
 
+/// Whether an operation gives the same with its arguments the other way round.
+fn turns(f: &str) -> bool { matches!(f, "+" | "*" | "&" | "|" | "⊕" | "==") }
+
 /// The operations that have a name and a sign.
 fn operation(name: &str) -> &str {
     match name {
@@ -113,8 +117,11 @@ impl Search<'_, '_, '_> {
         // `_`, and `v5` for a value that a loop or a test gives.
         let any = match &old_shape { Shape::Other => true, Shape::Name(n) => !known(n), _ => false };
         if any {
-            let number = match &old_shape { Shape::Name(n) => n.strip_prefix('v').and_then(|n| n.parse::<usize>().ok()), _ => None };
-            let Some(number) = number else { return Some(0) };
+            let number = match &old_shape {
+                Shape::Name(n) if n.contains('_') && *n != "_" => usize::MAX,
+                Shape::Name(n) => match n.strip_prefix('v').and_then(|n| n.parse().ok()) { Some(n) => n, None => return Some(0) },
+                _ => return Some(0),
+            };
             let fits = match shape(self.file, at) {
                 Shape::Name(name) if self.params.source.iter().any(|p| p == name) && self.stands_for(name, at).is_none() => number < self.params.count || self.changes(name, 0),
                 _ => number >= self.params.count,
@@ -137,7 +144,7 @@ impl Search<'_, '_, '_> {
             (Shape::Number(a), Shape::Number(b)) => (value(a)? == value(b)?).then_some(2),
             (Shape::Made(f, xs), Shape::Made(g, ys)) if f == g && xs.len() == ys.len() => {
                 let all = |ys: &mut dyn Iterator<Item = ExprId>| xs.iter().zip(ys).try_fold(1, |n, (&x, y)| Some(n + self.like(x, y, depth + 1)?));
-                let turned = if matches!(f, "+" | "*" | "&" | "|" | "⊕" | "==") { all(&mut ys.iter().rev().copied()) } else { None };
+                let turned = if turns(f) { all(&mut ys.iter().rev().copied()) } else { None };
                 all(&mut ys.iter().copied()).max(turned)
             }
             _ => None,
@@ -150,11 +157,17 @@ impl Search<'_, '_, '_> {
         match (shape(self.shown, old), shape(self.file, at)) {
             (Shape::Name(v), Shape::Name(name)) if !self.params.used.contains(&v) => if v != name && !found.iter().any(|f| f.0 == v) { found.push((v.to_owned(), name.to_owned())) },
             (_, Shape::Name(name)) => if let Some((value, false)) = self.stands_for(name, at) { self.names(old, value, depth + 1, found) },
-            (Shape::Made(_, xs), Shape::Made(_, mut ys)) => {
+            (Shape::Made(f, xs), Shape::Made(_, ys)) => {
                 let alike = |ys: &[ExprId]| xs.iter().zip(ys).try_fold(0, |n, (&x, &y)| Some(n + self.like(x, y, depth + 1)?));
+                let each = |ys: &[ExprId]| { let mut names = vec![]; for (&x, &y) in xs.iter().zip(ys) { self.names(x, y, depth + 1, &mut names) } names };
                 let turned: Vec<_> = ys.iter().rev().copied().collect();
-                if alike(&turned) > alike(&ys) { ys = turned }
-                for (&x, y) in xs.iter().zip(ys) { self.names(x, y, depth + 1, found) }
+                let mut names = each(&ys);
+                // `v8 + v4` is like `i + j` in both orders, and then nobody knows which is which.
+                if turns(f) {
+                    let (one, other) = (alike(&ys), alike(&turned));
+                    if other > one { names = each(&turned) } else if other == one { let other = each(&turned); names.retain(|n| other.contains(n)) }
+                }
+                for n in names { if !found.iter().any(|f| f.0 == n.0) { found.push(n) } }
             }
             _ => {}
         }

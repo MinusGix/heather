@@ -822,8 +822,8 @@ The report shows where the compiler succeeds and where it falters. It has three 
 ```text
                   a round          what saved most                                                                         left in a round
 lower_bound       9 → 7            `(hi - lo) / 2` is `(hi - lo) >> 1` (line 9), and 1 smaller                             1 load, 2 tests
-insertion_sort    9 → 5            `v10 <= v3` always holds                                                                1 load, 1 store, 2 tests
-partition         12 → 10          `lo <= i && i <= j && j < hi -…` has a jump for each part (line 13)                     2 loads, 2 stores, 4 tests
+insertion_sort    9 → 5            `j <= i` always holds (line 10)                                                         1 load, 1 store, 2 tests
+partition         12 → 8           `i <= j` always holds (line 13), and 1 smaller                                          2 loads, 2 stores, 2 tests
 ```
 
 A round is the dearest way through a round of the innermost loop, counted in operations, before the optimizer and after. `--report=NAME` prints all about one function:
@@ -876,7 +876,8 @@ All of it is a function on code, so examples state it ([steps](../../lib/native/
 **A rule has the name of its theorem.** `by rules` writes it into the rules, so nobody states it, and code can ask for it too. The name isn't a part of any proof.
 
 **The place is found from the words.** The code has no positions, and giving it some would mean that every pass has to keep them. But the words of the report are an expression again. So `heather build` looks for one like it in the
-function's source, where a name counts as the value that it stands for, and a changed variable or a value of a loop fits any of the report's `v5`. If two different expressions fit as well, it names no place, since a wrong one is worse than none. The body counts, and not the signature: a precondition isn't computed. `v1` is a parameter by its number, and `v7` can't be one unless it changes, so `v1 <= v7` is `lo <= i` and not `i <= j`.
+function's source, where a name counts as the value that it stands for, and a changed variable or a value of a loop fits any of the report's `v5`. If two different expressions fit as well, it names no place, since a wrong one is worse than none. The body counts, and not the signature: a precondition isn't computed. `v1` is a parameter by its number, and `v7` can't be one unless it changes, so `v1 <= v7` is `lo <= i` and not `i <= j`. A value of a loop or a label also has the number of the part of the code that brings it, as in `v8_3`. So a name that one line finds is right in every other line, and `v8 == 0` is `j == 0`, though the source has `j > 0`. Where two names fit equally well, as in a sum, the line keeps `v8`. *Not solved:* the code of a function
+that is read in place is looked for in the caller, so the place can be one that looks alike there.
 
 The same comparison says what the report's `v5` is there, so a line with a place has the names of the source.
 
