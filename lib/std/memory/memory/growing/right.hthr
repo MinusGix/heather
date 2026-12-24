@@ -1,0 +1,316 @@
+// The memory that asks Linux keeps what it is given, and it says no only if Linux does.
+import std::word;
+import std::num;
+import std::core::condition;
+import std::data::list::list;
+import std::data::list::window;
+import std::memory::lists;
+import std::memory::rounds;
+import std::memory::middle;
+import std::memory::memory;
+import std::memory::space;
+import std::memory::heap;
+import std::memory::heap::table;
+import std::memory::heap::blocks;
+import std::memory::heap::pages;
+import std::memory::heap::contents;
+import std::memory::heap::numbers;
+import std::memory::heap::needs;
+import std::memory::heap::sums;
+import std::memory::heap::right;
+import std::memory::heap::runs;
+import std::memory::heap::limit;
+import std::memory::heap::setup;
+import std::memory::heap::finds;
+import std::memory::heap::whole;
+import std::memory::heap::in_place;
+import std::memory::memory::inside;
+import std::memory::memory::fixed;
+import std::memory::memory::growing;
+import std::world::thing;
+import self::pieces;
+import self::held;
+import self::taking;
+import self::adding;
+
+
+// # The first page
+struct Began(h: Growing, ps: List<Piece>, after: Growing) {
+    held: Held(after.space.words, after.long.toNat(), ps),
+    long: after.long.toNat() <= h.long.toNat() + 512,
+    later: Later(h.space.linux, after.space.linux)
+}
+
+fn BeginSays(h: Growing, ps: List<Piece>, r: Bool, after: Growing) → Type {
+    match r {
+        true => Began(h, ps, after),
+        false => NoPiece(h, 1, after)
+    }
+}
+
+// An empty list of pieces.
+theorem no_pieces({ words: List<u64> }, number: nth(words, 0) = Some(0)): Held(words, 512, Nil) { Held::mk((), Refl(), by omega, number, λ i j p at _ => nil_nth(at)) }
+
+theorem first_long({ a, l, n: Nat }, zero: a = 0, is: l = a + 512 * n, one: n = 1): l = 512 { by omega }
+
+theorem some_below({ l: Nat }, is: l = 512): (0: u64).toNat() < l { by omega }
+
+theorem up_to_page({ l, a: Nat }, is: l = 512): l <= a + 512 { by omega }
+
+theorem Growing::first_page_right(h: Growing, low: 512 * (1: u64) <= most_words - h.long, none: h.long = 0): BeginSays(h, Nil, (Growing::first_page(h, low)).fst, (Growing::first_page(h, low)).snd) {
+    have says := h.grow_says(1, one_is_few, low);
+    rw(Growing::first_page);
+    match did: (Growing::grow(h, 1, one_is_few, low)).fst {
+        false => NoPiece::mk(Unchanged::mk(says.words, says.long, says.later), Inl(says.said)),
+        true => {
+            let more: More(h, 1, (Growing::grow(h, 1, one_is_few, low)).snd) := says;
+            let g := (Growing::grow(h, 1, one_is_few, low)).snd;
+            have zero: h.long.toNat() = 0 := cong(λ(x: u64) => x.toNat(), _, _, none);
+            have long: g.long.toNat() = 512 := first_long(zero, more.long, Refl());
+            let p := g.put_right(0, 0, some_below(long));
+            have long2: (Growing::put(g, 0, 0)).long.toNat() = 512 := trans(_, _, _, cong(λ(x: u64) => x.toNat(), _, _, p.long), long);
+            Began {
+                held: {
+                    rw(long2);
+                    no_pieces(p.here)
+                },
+                long: up_to_page(long2),
+                later: eq_subst_l(λ(t: Thing) => Later(h.space.linux, t), p.linux, more.later)
+            }
+        }
+    }
+}
+
+theorem Growing::begin_right(h: Growing, ps: List<Piece>, holds: Has_pieces(h, ps)): BeginSays(h, ps, (Growing::begin(h)).fst, (Growing::begin(h)).snd) {
+    rw(Growing::begin);
+    match holds {
+        Inl(nothing) => {
+            rw(nothing.none);
+            if none: h.long = 0 { h.first_page_right(_, none) } else { false_elim(none(nothing.long)) }
+        },
+        Inr(held) => {
+            have low := in_order_end(ps, held.order);
+            have end := held.end;
+            if none: h.long = 0 { false_elim(by omega) } else { Began::mk(held, by omega, Later::now) }
+        }
+    }
+}
+
+// # How much is enough
+theorem shifted(n: u64, small: n.toNat() <= Space::most): ((n + 511) >> 9).toNat() = (n.toNat() + 511) / 512 {
+    have sum: (n + 511).toNat() = n.toNat() + 511 := by omega;
+    by omega
+}
+
+theorem few_block_pages({ n, w: Nat }, is: w = (n + 511) / 512, small: n <= Space::most): w <= 0x2_0000_0000 ∧ 512 * w <= n + 511 { ⟨by omega, by omega⟩ }
+
+theorem with_table_pages(w: u64, few: w.toNat() <= 0x2_0000_0000): (w + (w >> 5) + 1).toNat() = w.toNat() + w.toNat() / 32 + 1 {
+    have part: (w >> 5).toNat() = w.toNat() / 32 := by omega;
+    by omega
+}
+
+// Between what is needed and about twice of it.
+struct EnoughFor(n: u64, w: Nat) {
+    all: whole(n.toNat()) <= w,
+    some: 1 <= w,
+    is: (enough_for(n)).toNat() = w + w / 32 + 1,
+    most: 512 * w <= n.toNat() + 512
+}
+
+fn enough_for_is(n: u64, small: n.toNat() <= Space::most) → EnoughFor(n, (larger((n + 511) >> 9, 1)).toNat()) {
+    have size := shifted(n, small);
+    have ⟨few, least⟩ := few_block_pages(size, small);
+    have one: (1: u64).toNat() = 1 := Refl();
+    have is: (larger((n + 511) >> 9, 1)).toNat() <= 0x2_0000_0000 ∧ 512 * (larger((n + 511) >> 9, 1)).toNat() <= n.toNat() + 512 ∧ whole(n.toNat()) <= (larger((n + 511) >> 9, 1)).toNat() ∧ 1 <= (larger((n + 511) >> 9, 1)).toNat() := {
+        rw(larger, whole);
+        if none: (n + 511) >> 9 < 1 { ⟨by omega, by omega, by omega, by omega⟩ } else { ⟨by omega, by omega, by omega, by omega⟩ }
+    };
+    have ⟨low, most, all, some⟩ := is;
+    EnoughFor::mk(all, some, {
+        rw(enough_for);
+        with_table_pages(_, low)
+    }, most)
+}
+
+// # A block from a new piece
+theorem enough_pages(n, count: u64, small: n.toNat() <= Space::most, enough: enough_for(n) <= count): table_pages(count.toNat()) + whole(n.toNat()) <= count.toNat() ∧ table_pages(count.toNat()) < count.toNat() {
+    let e := enough_for_is(n, small);
+    let w := (larger((n + 511) >> 9, 1)).toNat();
+    have is := e.is;
+    have large: w + w / 32 + 1 <= count.toNat() := eq_subst_r(λ(m: Nat) => m <= count.toNat(), is, enough);
+    have fits := enough_right(count.toNat(), w, large);
+    have all := e.all;
+    have some := e.some;
+    ⟨by omega, by omega⟩
+}
+
+theorem newest_number({ k: u64 }, { size: Nat }, is: k.toNat() = Succ(size)): 0 + (k - 1).toNat() + 1 = Succ(size) { by omega }
+
+// There is always room for `n` words in it.
+struct FromNewest(ps: List<Piece>, n: u64, r: Option<u64>, after: Growing) {
+    b: u64,
+    some: r = Some(b),
+    block: Block(ps, n.toNat(), b, after)
+}
+
+theorem Block::older({ q: Piece }, { ps: List<Piece> }, { n: Nat }, { b: u64 }, { after: Growing }, t: Block(Cons(q, ps), n, b, after), order: InOrder(Cons(q, ps)), none: ∀ c: Nat, q.heap.block(c) = None): Block(ps, n, b, after) {
+    have ⟨start, before⟩ := order;
+    have same := look_more(q, ps, before, start, none);
+    Block {
+        qs: t.qs,
+        held: t.held,
+        found: t.found,
+        size: t.size,
+        free: trans(_, _, _, sym(_, _, same(b.toNat())), t.free),
+        blocks: λ c => trans(_, _, _, t.blocks(c), match eq_dec(c, b.toNat()) {
+            Inl(is) => {
+                rw(is);
+                trans(_, _, _, Contents::here(_, _, Some(t.found)), sym(_, _, Contents::here(_, _, Some(t.found))))
+            },
+            Inr(not) => trans(_, _, _, Contents::other(_, _, Some(t.found), not), trans(_, _, _, same(c), sym(_, _, Contents::other(_, _, Some(t.found), not))))
+        })
+    }
+}
+
+theorem Growing::take_newest_right(h: Growing, ps: List<Piece>, n: u64, small: n.toNat() <= Space::most, l: LargePiece(ps, enough_for(n), h)): FromNewest(ps, n, (Growing::take_newest(h, n)).fst, (Growing::take_newest(h, n)).snd) {
+    let q := l.piece.q;
+    let all := Cons(q, ps);
+    let held := l.piece.held;
+    have ⟨fits, some⟩ := enough_pages(n, l.count, small, l.enough);
+    have k: (h.pieces()).toNat() = Succ(len(ps)) := Has_pieces::pieces(h, all, Inr(held));
+    have says := h.take_in_right(all, held, 0, h.pieces() - 1, q, Refl(), newest_number(k), n);
+    rw(Growing::take_newest);
+    match got: (Growing::take_in(h, h.pieces() - 1, n)).fst {
+        None => false_elim(l.piece.serves(n.toNat(), fits, some)(says.snd)),
+        Some(b) => {
+            let g: Gave(h, all, 0, q, n.toNat(), b, (Growing::take_in(h, h.pieces() - 1, n)).snd) := says;
+            FromNewest::mk(b, Refl(), Block::older(Gave::block(held.order, Refl(), g), held.order, l.piece.none))
+        }
+    }
+}
+
+// Why there is no room for `n` words.
+inductive No_more(linux: Thing, long: u64, pieces: Nat, n: u64): Sort {
+    // Linux was asked for so many pages more, and it said no. That is not more than the block needs
+    // together with the table of a new piece.
+    refused(at, pages: u64, needed: pages <= enough_for(n), said: Said_no(linux, at, pages)),
+    // The memory would be larger than any that there is.
+    large(over: Space::most < long.toNat() + 2 * n.toNat() + 2048),
+    // The first page has no room for one more piece.
+    many(full: 255 <= pieces)
+}
+
+struct NoNew(h: Growing, ps: List<Piece>, n: u64, after: Growing) {
+    holds: Has_pieces(after, ps),
+    later: Later(h.space.linux, after.space.linux),
+    why: No_more(h.space.linux, h.long, len(ps), n)
+}
+
+fn NewSays(h: Growing, ps: List<Piece>, n: u64, r: Option<u64>, after: Growing) → Type {
+    match r {
+        None => NoNew(h, ps, n, after),
+        Some(b) => Block(ps, n.toNat(), b, after)
+    }
+}
+
+struct NotFrom(h: Growing, ps: List<Piece>, n: u64, after: Growing) {
+    still: Unchanged(h, after),
+    why: Cant(h.space.linux, h.long, enough_for(n)) ∨ 255 <= len(ps)
+}
+
+fn MoreSays(h: Growing, ps: List<Piece>, n: u64, r: Option<u64>, after: Growing) → Type {
+    match r {
+        None => NotFrom(h, ps, n, after),
+        Some(b) => Block(ps, n.toNat(), b, after)
+    }
+}
+
+theorem from_newest_says(h: Growing, ps: List<Piece>, n: u64, r: Option<u64>, after: Growing, f: FromNewest(ps, n, r, after)): MoreSays(h, ps, n, r, after) {
+    have is := f.some;
+    rw(is);
+    f.block
+}
+
+theorem below_most({ k: u64 }, { size: Nat }, is: k.toNat() = size, few: k < most_pieces): size < 255 { by omega }
+
+theorem not_below_most({ k: u64 }, { size: Nat }, is: k.toNat() = size, many: ¬(k < most_pieces)): 255 <= size { by omega }
+
+theorem Growing::take_more_right(h: Growing, ps: List<Piece>, held: Held(h.space.words, h.long.toNat(), ps), n, tries: u64, small: n.toNat() <= Space::most): MoreSays(h, ps, n, (Growing::take_more(h, n, tries)).fst, (Growing::take_more(h, n, tries)).snd) {
+    have k: (h.pieces()).toNat() = len(ps) := Has_pieces::pieces(h, ps, Inr(held));
+    have some: 1 <= enough_for(n) := {
+        let e := enough_for_is(n, small);
+        have is := e.is;
+        by omega
+    };
+    rw(Growing::take_more);
+    if few: h.pieces() < most_pieces {
+        have says := h.add_large_right(ps, held, enough_for(n), tries, some, below_most(k, few));
+        match did: (Growing::add_large(h, enough_for(n), tries)).fst {
+            false => {
+                let no: NoPiece(h, enough_for(n), (Growing::add_large(h, enough_for(n), tries)).snd) := says;
+                NotFrom::mk(no.still, Inl(no.why))
+            },
+            true => from_newest_says(h, ps, n, _, _, Growing::take_newest_right((Growing::add_large(h, enough_for(n), tries)).snd, ps, n, small, says))
+        }
+    } else { NotFrom::mk(Unchanged::mk(Refl(), Refl(), Later::now), Inr(not_below_most(k, few))) }
+}
+
+theorem over_twice({ long, long2, n, w, e, most: Nat }, over: most < long2 + 512 * e, near: long2 <= long + 512, is: e = w + w / 32 + 1, up: 512 * w <= n + 512): most < long + 2 * n + 2048 { by omega }
+
+theorem over_page({ long, n, most: Nat }, over: most < long + 512 * (1: u64).toNat()): most < long + 2 * n + 2048 {
+    have one: (1: u64).toNat() = 1 := Refl();
+    by omega
+}
+
+theorem over_block({ long, n, most: Nat }, over: ¬(n <= most)): most < long + 2 * n + 2048 { by omega }
+
+theorem small_page(n: u64, small: n.toNat() <= Space::most): 1 <= enough_for(n) {
+    let e := enough_for_is(n, small);
+    have is := e.is;
+    have one: (1: u64).toNat() = 1 := Refl();
+    by omega
+}
+
+theorem Unchanged::holds({ h, after: Growing }, a: Unchanged(h, after), { ps: List<Piece> }, holds: Has_pieces(h, ps)): Has_pieces(after, ps) {
+    match holds {
+        Inl(nothing) => Inl(Nothing_yet::mk(trans(_, _, _, a.long, nothing.long), nothing.none)),
+        Inr(held) => Inr(a.held(held))
+    }
+}
+
+theorem new_after(h, g: Growing, ps: List<Piece>, n: u64, small: n.toNat() <= Space::most, b: Began(h, ps, g), r: Option<u64>, after: Growing, says: MoreSays(g, ps, n, r, after)): NewSays(h, ps, n, r, after) {
+    match r generalizing (says) {
+        Some(_) => says,
+        None => {
+            let no: NotFrom(g, ps, n, after) := says;
+            let e := enough_for_is(n, small);
+            NoNew::mk(no.still.holds(Inr(b.held)), b.later.then(no.still.later), match no.why {
+                Inl(cant) => match cant {
+                    Inl(said) => No_more::refused(g.long, enough_for(n), le_refl(_), said.sooner(b.later)),
+                    Inr(over) => No_more::large(over_twice(over, b.long, e.is, e.most))
+                },
+                Inr(full) => No_more::many(full)
+            })
+        }
+    }
+}
+
+theorem Growing::take_new_right(h: Growing, ps: List<Piece>, holds: Has_pieces(h, ps), n, tries: u64): NewSays(h, ps, n, (Growing::take_new(h, n, tries)).fst, (Growing::take_new(h, n, tries)).snd) {
+    rw(Growing::take_new);
+    if small: n <= most_words {
+        have b := h.begin_right(ps, holds);
+        match did: (Growing::begin(h)).fst {
+            false => {
+                let no: NoPiece(h, 1, (Growing::begin(h)).snd) := b;
+                NoNew::mk(no.still.holds(holds), no.still.later, match no.why {
+                    Inl(said) => No_more::refused(h.long, 1, small_page(n, small), said),
+                    Inr(over) => No_more::large(over_page(over))
+                })
+            },
+            true => {
+                let b: Began(h, ps, (Growing::begin(h)).snd) := b;
+                new_after(h, _, ps, n, small, b, _, _, Growing::take_more_right((Growing::begin(h)).snd, ps, b.held, n, tries, small))
+            }
+        }
+    } else { NoNew::mk(holds, Later::now, No_more::large(over_block(small))) }
+}

@@ -174,6 +174,13 @@ fn enough_for(n: u64) → u64 {
 // Whether `count` pages from word `start` on are among the first `long` words.
 fn is_piece(start, count, long: u64) → Bool { 1 <= count && count <= most_pages && inside(start, 512 * count, long) }
 
+theorem one_is_few: (1: u64) <= most_pages { by omega }
+
+theorem first_low({ long: u64 }, none: long = 0): 512 * (1: u64) <= most_words - long {
+    rw(none);
+    by omega
+}
+
 struct PieceThere(start, count, long: u64) {
     region: Region(count),
     there: start.toNat() + (512 * count).toNat() <= long.toNat()
@@ -376,33 +383,42 @@ namespace Growing {
         if done { true } else { self.add(least) }
     }
 
-    // The first page of all, for the list of the pieces. There are none yet.
-    fn begin(self: &mut Growing) → Bool {
-        if none: self.long = 0 {
-            if self.grow(1, by omega, by omega) {
-                self.put(0, 0);
-                true
-            } else { false }
-        } else { true }
+    fn first_page(self: &mut Growing, low: 512 * (1: u64) <= most_words - self.long) → Bool {
+        if self.grow(1, one_is_few, low) {
+            self.put(0, 0);
+            true
+        } else { false }
     }
 
-    // `n` words from a new piece.
-    fn take_new(self: &mut Growing, n: u64) → Option<u64> {
-        if n <= most_words {
-            if self.begin() {
-                if self.pieces() < most_pieces {
-                    if self.add_large(enough_for(n), 40) { self.take_in(self.pieces() - 1, n) } else { None }
-                } else { None }
-            } else { None }
+    // The first page of all, for the list of the pieces. There are none yet.
+    fn begin(self: &mut Growing) → Bool {
+        if none: self.long = 0 { self.first_page(first_low(none)) } else { true }
+    }
+
+    fn take_newest(self: &mut Growing, n: u64) → Option<u64> { self.take_in(self.pieces() - 1, n) }
+
+    fn take_more(self: &mut Growing, n, tries: u64) → Option<u64> {
+        if self.pieces() < most_pieces {
+            if self.add_large(enough_for(n), tries) { self.take_newest(n) } else { None }
         } else { None }
     }
 
-    fn take(self: &mut Growing, n: u64) → Option<u64> {
+    // `n` words from a new piece.
+    fn take_new(self: &mut Growing, n, tries: u64) → Option<u64> {
+        if n <= most_words {
+            if self.begin() { self.take_more(n, tries) } else { None }
+        } else { None }
+    }
+
+    fn take_or_grow(self: &mut Growing, n, tries: u64) → Option<u64> {
         match self.take_any(n) {
             Some(b) => Some(b),
-            None => self.take_new(n)
+            None => self.take_new(n, tries)
         }
     }
+
+    // Half of 32 TiB, and half of that, and so on: after 40 times it is less than a page.
+    fn take(self: &mut Growing, n: u64) → Option<u64> { self.take_or_grow(n, 40) }
 
     // What `f` says about `n` words.
     fn see<R>(h: Growing, b, n: u64, f: List<u64> → R) → R {
