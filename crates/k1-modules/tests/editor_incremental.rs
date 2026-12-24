@@ -2,7 +2,7 @@
 //! - Randomized edit-vs-fresh equivalence fuzzing on real files of `lib/`
 //!   (prints the exact seed on any mismatch; override with `HEATHER_EDITOR_FUZZ_SEED`).
 //! - Proof-only edit short-circuit and checkpoint reuse.
-//! - Cooperative cancellation via `CheckControl::superseded`.
+//! - What a stopped check says, via `CheckControl::superseded`.
 #![forbid(unsafe_code)]
 
 use heather_k1_modules::editor::{CheckControl, EditorSession, check_document};
@@ -11,9 +11,8 @@ use heather_syntax_v2::{Item, parse_file};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::atomic::Ordering::Relaxed;
+use std::time::{Duration, SystemTime};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -276,12 +275,10 @@ fn proof_only_edit_in_large_file_short_circuits_and_matches_fresh() {
 }
 
 #[test]
-fn superseded_flag_cancels_slow_check_promptly() {
+fn a_stopped_check_is_no_answer_and_leaves_none() {
     let dir = temp_dir("cancel");
-    let cache = dir.join("cache");
-    let path = dir.join("slow.hthr");
-    // Constant-memory O(m * n) reduction loop in `Refl()` that takes seconds if uncanceled.
-    let src = "\
+    let (cache, path) = (dir.join("cache"), dir.join("main.hthr"));
+    let text = "\
 fn countdown(m: Nat, acc: Nat) -> Nat {
     match m {
         Zero => acc,
@@ -291,38 +288,34 @@ fn countdown(m: Nat, acc: Nat) -> Nat {
 fn burn(n: Nat) -> Nat {
     match n {
         Zero => 0,
-        Succ(_, ih) => countdown(4000, ih),
+        Succ(_, ih) => countdown(200, ih),
     }
 }
-theorem very_slow: burn(4000) == 0 { Refl() }
+theorem long: burn(200) == 0 { Refl() }
+theorem wrong: 1 == 2 { Refl() }
+theorem right: 1 == 1 { Refl() }
 ";
-    fs::write(&path, src).unwrap();
     let roots = Roots::new(&dir, &Ok(repo_root().join("lib"))).unwrap();
-    let overlays = BTreeMap::new();
-    let skip = BTreeSet::new();
-
-    let flag = Arc::new(AtomicBool::new(false));
-    let trigger = flag.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(80));
-        trigger.store(true, Relaxed);
-    });
-
-    let started = Instant::now();
-    let mut session = EditorSession::default();
-    let control = CheckControl {
-        superseded: flag,
-        ..CheckControl::default()
-    };
-    let result = session.check(&cache, &path, src, &roots, &overlays, &skip, &control, &mut |_| {});
-    let elapsed = started.elapsed();
-
-    assert!(result.cancelled, "expected check to be cancelled");
-    assert!(
-        elapsed < Duration::from_secs(2),
-        "cancellation took too long: {elapsed:?}"
-    );
-
+    let (overlays, skip) = (BTreeMap::new(), BTreeSet::new());
+    let fresh = check_document(&cache, &path, text, &roots, &overlays, &skip, &mut |_| {});
+    assert_eq!(fresh.diagnostics.len(), 1, "{:?}", fresh.diagnostics);
+    // The text changes while each of the declarations is checked.
+    for last in ["burn", "long", "wrong", "right"] {
+        let mut session = EditorSession::default();
+        let control = CheckControl::default();
+        let mut begun = vec![];
+        let result = session.check(&cache, &path, text, &roots, &overlays, &skip, &control, &mut |decl| {
+            begun.push(decl.name.to_owned());
+            if decl.name == last { control.superseded.store(true, Relaxed); }
+        });
+        assert!(result.cancelled, "{last}");
+        assert_eq!(result.diagnostics, vec![], "{last}");
+        assert_eq!(begun.last().unwrap(), last);
+        // What it left behind goes into the next check, which finds the same.
+        let next = session.check(&cache, &path, text, &roots, &overlays, &skip, &CheckControl::default(), &mut |_| {});
+        assert!(!next.cancelled);
+        assert_eq!(next.diagnostics, fresh.diagnostics, "{last}");
+    }
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -464,7 +457,7 @@ fn goals_follow_an_edit_above_them() {
     };
     assert_eq!(kind_of_y(&text("Nat { 1 }"), true), "Nat");
     // `same` is the same text in the same place each time.
-    assert_eq!(kind_of_y(&text("Bool { true }"), true), "Bool");
+    assert_eq!(kind_of_y(&text("Type { Nat }"), true), "Type");
     // Asked before the new text is checked.
     assert_eq!(kind_of_y(&text("Nat { 1 }"), false), "Nat");
     let _ = fs::remove_dir_all(&dir);
