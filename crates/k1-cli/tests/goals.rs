@@ -51,6 +51,9 @@ const REFUSED: &[(&str, &[&str])] = &[
         &["expected `match f(x) { … }`, since there is no induction along a function yet and only a variable can follow `induct`, found `induct`"]),
     ("theorem t<K: Ring>(n: Nat, f, g: Nat → K, c: K, h: ∀ i: Nat, f(i) ≈ g(i), p: c ≈ ∑ i < n, g(i)): c ≈ ∑ i < n, f(i) { rw(h); p }",
         &["rw found no `f(_)` in the goal\n", "One is there about the variable of a binder, as in `∑ i < n, f(i)`, and `rw` can't change that. Use the theorem about what binds it, as in `apply K.sum_congr;`"]),
+    // `xs[i] := v` uses what is in scope, so the goal shows a name and no long proof.
+    ("import std::memory::marked;
+        theorem t({ n: Nat }, s: Marked<Nat>(n), i: Nat, h: i < n): { s[i] := 3; s.get(i) = Some(3) } { ?g }", &["\ngoal: Marked::get(Marked::set(s, i, 3, h), i) == Some(3)\n"]),
     // A chain of an order has no sums, so the message doesn't mention them.
     ("theorem t<K: Order>(x, y, z: K, h: x <= y, g: y <= z): x < z { by linarith }",
         &["linarith failed: no chain of these gives x < z\n", "\n  x <= y\n  y <= z\n"]),

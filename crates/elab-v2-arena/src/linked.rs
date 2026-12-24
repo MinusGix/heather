@@ -62,16 +62,20 @@ impl Module {
         let id = self.resolve_global(&target, "unknown register target")?;
         self.db.get_mut().decl_type(id).map_err(|_| "untyped register target")?;
         let head = self.global_name(id);
-        let table = ast[table.kind].to_owned();
-        if self.register_typed(&table, &head, id)? { return Ok(()) }
-        self.settled()?;
-        let payload_hash = sha::digest(head.as_bytes());
-        match &*table {
-            "native" => self.registrations.native.push(id),
-            "rule" => self.registrations.optimizer.push(id),
-            _ => {}
+        let name = ast[table.kind];
+        if self.register_typed(name, &head, id)? { return Ok(()) }
+        // A new table needs a reader first.
+        match name {
+            "native" | "rule" => {}
+            "grind" => return Err(tactics::err(format!("`grind` can't use `{target}`. It takes an equation whose left side is a call of a definition")).at(table.span)),
+            _ => {
+                let laws: String = registry::LAWS.iter().map(|l| format!("`{l}`, ")).collect();
+                return Err(tactics::err(format!("`register {name}` is not supported: nothing reads it. There are {laws}`omega`, `grind`, `native` and `tactic`")).at(table.span))
+            }
         }
-        self.delta.entries.push(RegistryRow { table, head, decl_id: id, priority: 0, payload_hash });
+        self.settled()?;
+        if name == "rule" { self.registrations.optimizer.push(id) } else { self.registrations.native.push(id) }
+        self.delta.entries.push(RegistryRow { table: name.to_owned(), payload_hash: sha::digest(head.as_bytes()), head, decl_id: id, priority: 0 });
         Ok(())
     }
 

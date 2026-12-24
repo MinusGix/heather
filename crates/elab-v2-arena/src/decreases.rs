@@ -472,6 +472,7 @@ impl Module {
         self.register(&eq_name, fn_id + 2, modes.clone());
         self.register(&name, fn_id, modes);
         if let Some(lends) = Lends::of(ast, &h.params, ret_expr) { self.lends.insert(fn_id, lends); }
+        self.declare_notation(ast, h, fn_id)?;
         Ok(())
     }
 

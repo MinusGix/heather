@@ -23,7 +23,10 @@ Then goals print the same way, and the old spellings stop parsing. Of 399
 `.hthr` files outside `lib/`, 367 need formatting and 18 don't parse, so
 `fmt --check` should cover them, and the code in the docs, afterwards.
 
-The pass over `lib/` is one commit, at a moment agreed with Minus.
+The pass over `lib/` happens at a moment agreed with Minus.
+[The plan](../docs/library/spelling-pass.md) says which rewrites are in it, which tool does
+each, and how `scripts/same-terms` shows that no file says something else. A trial on a copy
+of `lib/` worked.
 
 ## From the audit of 2026-12-24
 

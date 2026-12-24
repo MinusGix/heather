@@ -88,10 +88,18 @@ impl Elab<'_, '_> {
     fn power(&mut self, x: Index, n: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
         let (x, t) = if self.only_numbers(x) { let t = expected.unwrap_or(E::NAT); (self.check(x, t, d)?, t) } else { self.infer(x, d)? };
         let t = self.a.zonk(t)?;
+        let n = self.check(n, E::NAT, d)?;
+        Ok((self.power_at(x, n, t, d)?, t))
+    }
+
+    /// For a function this is the power of its values.
+    fn power_at(&mut self, x: E, n: E, t: E, d: usize) -> Result<E> {
+        if let Pi(dom, cod) = self.a.get(t) {
+            return self.at_each((dom, cod), [(x, false), (n, true)], |el, [x, n], cod| el.power_at(x, n, cod, d))
+        }
         let t = if self.is_nat(t, d)? { E::NAT } else { t };
         let f = self.symbol_at(POWER, t, d)?;
-        let n = self.check(n, E::NAT, d)?;
-        Ok((self.a.apply(f, &[x, n])?, t))
+        self.a.apply(f, &[x, n])
     }
 
     /// `∑ i < n, f(i)`, where `i <= n` counts one more.

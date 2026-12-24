@@ -48,10 +48,12 @@ pub struct Declared {
 impl Declared {
     fn of(ast: &s::Ast<'_>) -> Self {
         let mut found = Self::default();
-        for decl in &ast.decls {
+        for (i, decl) in ast.decls.iter().enumerate() {
             match &decl.kind.item {
                 Item::Import(_) | Item::Namespace(..) | Item::Mutual(_) | Item::Register(..)
                 | Item::LinkedDesignation(..) => continue,
+                // `generate ext(P);` has the syntax of an axiom. The kernel checks what it makes.
+                Item::Axiom(..) if !matches!(derive_wire::request(ast, s::DeclId(i as u32)), Ok(None)) => {}
                 Item::Axiom(h, _) => found.axioms.push(ast[h.name.kind].to_owned()),
                 _ => {}
             }
@@ -280,6 +282,7 @@ impl<'a> Unit<'a> {
         if let Some(e) = ast.errors.first() {
             return Err(refuse(e.span, e.describe(source)))
         }
+        if let Some((span, message)) = ast.unread() { return Err(refuse(span, message)) }
         let mut import_spans = Vec::new();
         let mut imports = Vec::new();
         let mut filters = Vec::new();
@@ -488,19 +491,30 @@ fn state(ast: &mut s::Ast<'_>, id: s::DeclId, known: Option<(u16, &Expr)>) {
     if let Some((univ_params, mut ty)) = known && let Item::Theorem(h, ..) | Item::Fn(h, ..) = &ast[id].kind.item {
         let mut arity = h.universes.len();
         let mut small = Vec::new();
-        for p in &h.params {
+        for (i, p) in h.params.iter().enumerate() {
             let Node::Pi(domain, rest) = &**ty else { return };
             ty = rest;
+            // `M` in `<M: Monoid>` is a type too, and its universe can't be
+            // written beside the class. In `<n: Nat>` the domain is no sort.
+            if p.kind.generic && p.kind.mode == s::Mode::Annotated && matches!(&**domain, Node::Sort(_)) { return }
             if matches!(ast[p.kind.ty].kind, s::Expr::InferredSort) {
                 if matches!(&**domain, Node::Sort(l) if *l == k::LevelExpr::zero()) {
-                    small.push(p.kind.ty);
+                    small.push(i);
                 } else {
                     arity += 1;
                 }
             }
         }
         if usize::from(univ_params) != arity { return }
-        for i in small { ast.exprs[i.0 as usize].kind = s::Expr::Sort(None) }
+        // Declarations of one `namespace` or `section` share the syntax of its
+        // parameters, so this one gets a type of its own.
+        for i in small {
+            let own = s::ExprId(ast.exprs.len() as u32);
+            let (Item::Theorem(h, ..) | Item::Fn(h, ..)) = &mut ast.decls[id.0 as usize].kind.item else { unreachable!() };
+            let span = h.params[i].span;
+            h.params[i].kind.ty = own;
+            ast.exprs.push(s::Node { span, kind: s::Expr::Sort(None) });
+        }
     }
     let item = &mut ast.decls[id.0 as usize].kind.item;
     if let Item::Theorem(h, t, _) | Item::Fn(h, t, _) = item {
@@ -900,7 +914,7 @@ fn canonical_hash(slots: &[Symbol],
 
 /// Part of every key in the cache. It changes when the elaborator may
 /// produce something else for the same text.
-const KEY: &[u8] = b"K1DB/modules12/optimizer-5";
+const KEY: &[u8] = b"K1DB/modules19/optimizer-6";
 
 /// The folders of a cache.
 const SEGMENTS: &str = "segments";
