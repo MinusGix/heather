@@ -91,35 +91,22 @@ namespace Native {
         λ x => chain(Row::row_from(first_wide(), regs, λ x => TwoWords::lower(Ymm::low(Vecs::get(v.vec, x))), λ x => TwoWords::upper(Ymm::low(Vecs::get(v.vec, x))), x), TwoWords::again(Ymm::low(Vecs::get(v.vec, x))))
     }
 
-    // Vector registers for any state. What their upper halves have doesn't matter.
-    fn row_of(at_: Nat → Bits(64)) → Vecs {
-        let r := λ(x: Xmm) => Ymm::halves(both_at(at_, wide_place(x)), BitVec::ofNat(0));
-        Vecs(y0 = r(Xmm::x0), y1 = r(Xmm::x1), y2 = r(Xmm::x2), y3 = r(Xmm::x3), y4 = r(Xmm::x4), y5 = r(Xmm::x5), y6 = r(Xmm::x6), y7 = r(Xmm::x7), y8 = r(Xmm::x8), y9 = r(Xmm::x9), y10 = r(Xmm::x10), y11 = r(Xmm::x11), y12 = r(Xmm::x12), y13 = r(Xmm::x13), y14 = r(Xmm::x14), y15 = r(Xmm::x15))
-    }
+    // Another view with the same vector registers.
+    theorem row_seen({ at_: Nat → Bits(64) }, { v, w: View }, h: Second(at_, v), same_: w.vec = v.vec): Second(at_, w) { λ r => chain(h(r), cong_fn(λ vec => Ymm::low(Vecs::get(vec, r)), flip(same_))) }
 
-    theorem row_of_there(at_: Nat → Bits(64), v: View): Second(at_, v with { vec = row_of(at_) }) {
-        λ x => match x {
-            x0 => Refl(),
-            x1 => Refl(),
-            x2 => Refl(),
-            x3 => Refl(),
-            x4 => Refl(),
-            x5 => Refl(),
-            x6 => Refl(),
-            x7 => Refl(),
-            x8 => Refl(),
-            x9 => Refl(),
-            x10 => Refl(),
-            x11 => Refl(),
-            x12 => Refl(),
-            x13 => Refl(),
-            x14 => Refl(),
-            x15 => Refl()
+    // ## The registers for a state
+    // Every state is the state of some thread.
+    fn vecs_from(k: Xmm → Ymm) → Vecs { Vecs::mk(k(Xmm::x0), k(Xmm::x1), k(Xmm::x2), k(Xmm::x3), k(Xmm::x4), k(Xmm::x5), k(Xmm::x6), k(Xmm::x7), k(Xmm::x8), k(Xmm::x9), k(Xmm::x10), k(Xmm::x11), k(Xmm::x12), k(Xmm::x13), k(Xmm::x14), k(Xmm::x15)) }
+
+    theorem get_from_vecs(k: Xmm → Ymm, x: Xmm): Vecs::get(vecs_from(k), x) = k(x) {
+        match x {
+            _ => Refl()
         }
     }
 
-    // Another view with the same vector registers.
-    theorem row_seen({ at_: Nat → Bits(64) }, { v, w: View }, h: Second(at_, v), same_: w.vec = v.vec): Second(at_, w) { λ r => chain(h(r), cong_fn(λ vec => Ymm::low(Vecs::get(vec, r)), flip(same_))) }
+    fn row_of(at_: Nat → Bits(64)) → Vecs { vecs_from(λ x => Ymm::halves(both_at(at_, wide_place(x)), BitVec::ofNat(0))) }
+
+    theorem row_shows(at_: Nat → Bits(64), v: View, h: v.vec = row_of(at_)): Second(at_, v) { λ x => flip(map_eq(Ymm::low, _, _, chain(cong_fn(λ vec => Vecs::get(vec, x), h), get_from_vecs(λ x => Ymm::halves(both_at(at_, wide_place(x)), BitVec::ofNat(0)), x)))) }
 
     theorem next_wide(a, b: Nat): a <= Succ(a + b) { by omega }
 

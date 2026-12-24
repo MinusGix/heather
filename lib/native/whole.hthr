@@ -1,8 +1,8 @@
 // A whole program: from a function in Heather to a file that Linux starts.
 //
-// The function is lent the output of the program, its errors, or both, and gives them back. The
-// file has its bytes. The theorem is about the machine that runs the file, and says that it asks
-// Linux for what the function asks for.
+// The function is lent things of the program, such as its input and its output, and gives them
+// back. The file has its bytes. The theorem is about the machine that runs the file, and says that
+// it asks Linux for what the function asks for.
 // docs/native/compiler-design.md, section 10, "System calls", explains it.
 import std::core;
 import std::num::nat;
@@ -37,39 +37,40 @@ import self::optimize::program;
 
 namespace Native {
     // The parts of a program, the name of its `main`, what that is lent, and whether it says the
-    // exit status.
+    // exit status. If `buffer` isn't 0, `main` first gets a buffer of so many bytes to work with.
     struct Standalone {
         target: Target,
         rules: Optimize::Rules(),
         parts: List<Part>,
         name: Nat,
+        buffer: Nat,
         lent: List<Lent>,
         status: Bool
     }
 
     namespace Standalone {
-        fn routine(self: Standalone) → Routine { main_routine(self.name, self.lent, self.status) }
+        fn routine(self: Standalone) → Routine { main_routine(self.name, self.buffer, self.lent, self.status) }
 
         fn compiled(self: Standalone) → Compiled { compile_native(self.target, self.rules, self.parts) }
 
         // The words of stack for the routines that it calls.
         fn below(self: Standalone) → Nat { room(self.compiled, levels(self.parts))(self.routine) }
 
-        fn file(self: Standalone) → Executable { main_program(self.compiled, self.below, self.routine, self.status) }
+        fn file(self: Standalone) → Executable { main_program(self.compiled, self.below, self.buffer, self.routine, self.status) }
 
         // What is tested, once for each program. Without recursion that is enough stack for
         // everything that it is ever asked to write.
-        fn ok(self: Standalone) → Bool { (self.compiled).ok && no_recursion(self.compiled, self.parts, self.routine) && main_ok(self.compiled, self.below, self.routine, self.status) && keeps_rest(self.lent, changing(((self.compiled).layout.sums(self.routine)).wrote)) }
+        fn ok(self: Standalone) → Bool { (self.compiled).ok && no_recursion(self.compiled, self.parts, self.routine) && main_ok(self.compiled, self.below, self.buffer, self.routine, self.status) && keeps_rest(self.lent, changing(((self.compiled).layout.sums(self.routine)).wrote)) }
 
         theorem all_of_it(a, b, c, d: Bool, h: (a && b && c && d) = true): Pair<a = true, Pair<b = true, Pair<c = true, d = true>>> { by ground(h) }
 
         // What a `main` in Heather says: the status, and how the things are afterwards.
         fn Main(self: Standalone) → Sort { World → Vals(back_types(self.status, self.lent)) }
 
-        // The routine does what `main` says.
+        // The routine does what `main` says, whatever is in its buffer at first.
         struct Does(self: Standalone, main: self.Main) {
             there: IsPart(self.parts, self.routine),
-            returns: (o: World) → Returns(program_of(self.parts))(self.routine, lent_from(o, self.lent), Inl(main(o)))
+            returns: (o: World) → (xs: List<BitVec(8)>) → len(xs) = self.buffer → Returns(program_of(self.parts))(self.routine, main_given(self.buffer, self.lent, xs, o), Inl(main(o)))
         }
 
         // It asks for what `main` asks for, and then for its end.
@@ -79,7 +80,7 @@ namespace Native {
         theorem works(self: Standalone, main: self.Main, does: self.Does(main), ok: self.ok = true, command: Command): self.file.Works(command, λ answers o => World::Within(self.plan(main), answers, World::all_asked(o))) {
             let t := all_of_it(_, _, _, _, ok);
             let conv := usual_convention;
-            main_works(self.target, conv, choose_plan(conv), Optimize::improved_parts(self.rules, self.parts), self.below, self.name, self.lent, self.status, t.snd.snd.fst, main, λ o => native_answers(self.target, self.rules, self.parts, self.routine, does.there, self.below, t.fst, t.snd.fst, Refl(), _, _, does.returns(o)), λ answers o => World::Within(self.plan(main), answers, World::all_asked(o)), λ answers => fits_main(self.lent, self.status, main, _, t.snd.snd.snd, answers), command)
+            main_works(self.target, conv, choose_plan(conv), Optimize::improved_parts(self.rules, self.parts), self.below, self.name, self.buffer, self.lent, self.status, t.snd.snd.fst, main, λ o xs long => native_answers(self.target, self.rules, self.parts, self.routine, does.there, self.below, t.fst, t.snd.fst, Refl(), _, _, does.returns(o, xs, long)), λ answers o => World::Within(self.plan(main), answers, World::all_asked(o)), λ answers => fits_main(self.lent, self.status, main, _, t.snd.snd.snd, answers), command)
         }
 
         // **On the full machine.** Linux started the file. Then its calls are those that `main`
@@ -88,7 +89,7 @@ namespace Native {
 
         // ## The bytes of the file
         // One segment, right after the headers, and it is there to be run.
-        fn contents(self: Standalone) → Elf::Program { Elf::one_part(main_bytes(self.compiled, self.routine, self.status)) }
+        fn contents(self: Standalone) → Elf::Program { Elf::one_part(main_bytes(self.compiled, self.buffer, self.routine, self.status)) }
 
         fn elf(self: Standalone) → Option<List<u8>> { Elf::program_file(self.contents) }
 

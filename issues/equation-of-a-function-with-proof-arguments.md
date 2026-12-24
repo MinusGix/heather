@@ -11,12 +11,12 @@ updated: 2026-12-24
 ```heather
 import std::memory::moving;
 
-axiom slot_fits<K: Hash + Compare, V>({ homes, room, n: Nat }, t: Table<K, V>(homes, room), slots: Marked<Pair<Pair<Nat, K>, V>>(n), i: Nat, fits: t.count + List::used(drop(slots.list(), i)) <= room): t.count + List::used([(Marked::take(slots, i)).fst]) <= room;
+axiom slot_fits<K: Hash + Compare, V, homes: Nat, room: Nat, n: Nat>(t: Table<K, V, homes, room>, slots: Marked<Pair<Pair<Nat, K>, V>, n>, i: Nat, fits: t.count + List::used(drop(slots.list(), i)) <= room): t.count + List::used([(Marked::take(slots, i)).fst]) <= room;
 
-axiom rest_fits<K: Hash + Compare, V>({ homes, room, n: Nat }, t: Table<K, V>(homes, room), slots: Marked<Pair<Pair<Nat, K>, V>>(n), i: Nat, fits: t.count + List::used(drop(slots.list(), i)) <= room):
+axiom rest_fits<K: Hash + Compare, V, homes: Nat, room: Nat, n: Nat>(t: Table<K, V, homes, room>, slots: Marked<Pair<Pair<Nat, K>, V>, n>, i: Nat, fits: t.count + List::used(drop(slots.list(), i)) <= room):
     (t.with_slot((Marked::take(slots, i)).fst, slot_fits(t, slots, i, fits))).count + List::used(drop((Marked::take(slots, i)).snd.list(), i + 1)) <= room;
 
-fn pour<K: Hash + Compare, V>({ homes, room, n: Nat }, t: Table<K, V>(homes, room), slots: Marked<Pair<Pair<Nat, K>, V>>(n), i: Nat, fits: t.count + List::used(drop(slots.list(), i)) <= room) → Table<K, V>(homes, room) decreases n - i {
+fn pour<K: Hash + Compare, V, homes: Nat, room: Nat, n: Nat>(t: Table<K, V, homes, room>, slots: Marked<Pair<Pair<Nat, K>, V>, n>, i: Nat, fits: t.count + List::used(drop(slots.list(), i)) <= room) → Table<K, V, homes, room> decreases n - i {
     if i < n { pour(t.with_slot((Marked::take(slots, i)).fst, slot_fits(t, slots, i, fits)), (Marked::take(slots, i)).snd, i + 1, rest_fits(t, slots, i, fits)) } else { t }
 }
 // error: cannot prove pour_eq: tactic kernel: ran out of steps before deciding the goal

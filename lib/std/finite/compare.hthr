@@ -4,7 +4,8 @@
 //
 // Finite sets, multisets and maps ask it of their elements and keys. A type gets
 // it from `Compare::of`, with a proof that says which of `x < y`, `x = y` and
-// `y < x` holds, or from `Compare::along`, which numbers its values.
+// `y < x` holds, or from `Compare::along`, which numbers its values. If `if x = y`
+// worked for the type before, `Compare::testing` keeps it as it was.
 export import std::algebra::order;
 import std::core;
 import std::core::condition;

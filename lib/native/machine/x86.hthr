@@ -158,17 +158,17 @@ namespace Native {
                 let ok := both_true(_, _, fine.fst);
                 one_runs(f, v, la, _, extend_plain(sign, from, d, l), s, _, at_, h, there, λ v h => extend_does(h, sign, from, d, l, reg_ok(d, ok.fst), frame_ok(f, l, ok.snd)))
             },
-            sum(d, l, a) => {
+            address(d, r) => {
                 let ok := both_true(_, _, fine.fst);
-                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => sum_does(h, d, l, a, reg_ok(d, ok.fst), reg_ok(l, ok.snd)))
+                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => address_does(h, d, r, reg_ok(d, ok.fst), ref_is_ok(r, ok.snd)))
             },
             load(size, d, r) => {
                 let ok := both_true(_, _, fine.fst);
                 one_runs(f, v, la, _, load_plain(size, d, _), s, _, at_, h, there, λ v h => load_does(h, size, d, r, reg_ok(d, ok.fst), ref_is_ok(r, ok.snd), fine.snd))
             },
-            store(size, r, l) => {
+            store(size, r, a) => {
                 let ok := both_true(_, _, fine.fst);
-                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => store_does(h, size, r, l, reg_ok(l, ok.fst), ref_is_ok(r, ok.snd), fine.snd))
+                one_runs(f, v, la, _, Refl(), s, _, at_, h, there, λ v h => store_does(h, size, r, a, ok.fst, ref_is_ok(r, ok.snd), fine.snd))
             },
             pair(k, l) => pair_runs(f, v, la, k, l, s, fine.fst, fine.snd, at_, h, there),
             wide(w) => one_runs(f, v, la, _, Wide::wide_plain(w), s, _, at_, h, there, λ v h => Wide::wide_does(h, f.offers(Feature::sse2, Refl()), w, fine.fst, fine.snd))

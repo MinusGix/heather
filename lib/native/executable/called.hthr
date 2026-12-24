@@ -118,7 +118,7 @@ namespace Elf {
         have runs: Native::Runs_(own, f, give_words(ws), seen(x)) := Native::Runs_::mk(Refl(), ((), ((), ((), ((), ((), ((), ())))))));
         let y := Native::upwards(x, Native::after_bytes(la, 1));
         let has := seen_holds(h);
-        have now: Native::Holds(own, f, seen(x), y) := Native::Holds::mk(has.regs, has.sp, has.slots, has.mem, has.kept, has.row);
+        have now: Native::Holds(own, f, seen(x), y) := Native::Holds::mk(has.regs, has.sp, has.slots, has.mem, has.kept, has.row, λ _ => Refl());
         let parts := Native::lines_append(own, la, Native::clear_lines, ins_lines(give_words(ws)), one.fst);
         Native::clear_first(own, h.sound, Q, x, la, at_, parts.fst, Eventually::then(ins_run(f, give_words(ws))(Native::after_bytes(la, 1), seen(x), y, runs, now, Refl(), parts.snd), λ w g_ => {
             have here: w.rip = Native::after_bytes(la, n) := chain(g_.snd, Native::after_two(la, 1, _));

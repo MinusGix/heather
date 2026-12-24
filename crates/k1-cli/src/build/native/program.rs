@@ -58,6 +58,7 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
             rules: rules,
             parts: [{}],
             name: main_native.routine.name,
+            buffer: 0,
             lent: [{}],
             status: {},
         }}
@@ -142,7 +143,7 @@ namespace Proof {{
         }}
     }}
 
-    theorem does: whole.Does(main) {{ Native::Standalone::Does::mk(⟨_, Refl()⟩, λ o => {runs}) }}
+    theorem does: whole.Does(main) {{ Native::Standalone::Does::mk(⟨_, Refl()⟩, λ o _ _ => {runs}) }}
 
     fn file → List<u8> {{ {} }}
 

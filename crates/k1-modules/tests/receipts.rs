@@ -104,12 +104,12 @@ const VERSIONS: &[(&str, &[&str])] = &[
         "fn f(x: Nat) → Nat { missing }\n",
     ]),
     ("class", &[
-        "class Point<A> { point: A }\nfn point<A: Point>(x: A) → A { A.point }\ninstance: Point<Nat> { point := 0 }\n",
-        "class Point<A> { point: A }\nfn point<A: Point>(x: A) → A { A.point }\ninstance: Point<Nat> { point := 1 }\n",
+        "class Point<A> { point: A }\nfn point<A: Point>(x: A) → A { A.point }\ninstance Point<Nat> { point := 0 }\n",
+        "class Point<A> { point: A }\nfn point<A: Point>(x: A) → A { A.point }\ninstance Point<Nat> { point := 1 }\n",
         "class Point<A> { point: A }\nfn point<A: Point>(x: A) → A { A.point }\n",
-        "class Point<A> { point: A }\nfn point<A: Point>(x: A) → A { A.point }\ninstance: Point<Nat> { point := 0 }\ninstance: Point<Unit> { point := tt }\n",
-        "class Point<A> { point: A }\nfn point<A: Point>(x: A) → A { A.point }\nclass Mark<A> { mark: A }\nfn mark<A: Mark>(x: A) → A { A.mark }\ninstance: Mark<Nat> { mark := 0 }\ninstance: Point<Nat> { point := mark(0) }\n",
-        "class Point<A> { point: A }\nfn point<A: Point>(x: A) → A { A.point }\nclass Mark<A> { mark: A }\nfn mark<A: Mark>(x: A) → A { A.mark }\ninstance: Mark<Nat> { mark := 1 }\ninstance: Point<Nat> { point := mark(0) }\n",
+        "class Point<A> { point: A }\nfn point<A: Point>(x: A) → A { A.point }\ninstance Point<Nat> { point := 0 }\ninstance Point<Unit> { point := tt }\n",
+        "class Point<A> { point: A }\nfn point<A: Point>(x: A) → A { A.point }\nclass Mark<A> { mark: A }\nfn mark<A: Mark>(x: A) → A { A.mark }\ninstance Mark<Nat> { mark := 0 }\ninstance Point<Nat> { point := mark(0) }\n",
+        "class Point<A> { point: A }\nfn point<A: Point>(x: A) → A { A.point }\nclass Mark<A> { mark: A }\nfn mark<A: Mark>(x: A) → A { A.mark }\ninstance Mark<Nat> { mark := 1 }\ninstance Point<Nat> { point := mark(0) }\n",
     ]),
     ("mid", &[
         "import base;\nfn g(x: Nat) → Nat { f(f(x)) }\ntheorem p(x: Nat): x == x { Refl() }\n",
@@ -167,4 +167,73 @@ fn receipts_and_segments_change_no_answer() {
         }
     }
     assert!(accepted > 100 && refused.len() > 8 && skipped > 300, "{accepted} accepted, {skipped} skipped, refused: {refused:#?}");
+}
+
+/// Of two instances that are the same, the older one is taken. How old they are
+/// depends on what their modules import, which `top` doesn't say. So an import
+/// anywhere above can change what `top` is made of, and the cache has to see it.
+#[test]
+fn the_cache_knows_which_instance_is_older() {
+    let p = Project::new("older");
+    let other = "import class;\ninstance Point<Nat> { point := Succ(0) }\n";
+    let versions: &[(&str, &[&str])] = &[
+        ("empty", &["fn nothing → Nat { 0 }\n"]),
+        ("class", &["class Point<A> { point: A }\nfn point<A: Point>(x: A) → A { A.point }\n"]),
+        ("one", &["import class;\ninst fn a → Point<Nat> { Point { point: 1 } }\n", "import class;\nimport empty;\ninst fn a → Point<Nat> { Point { point: 1 } }\n",
+            "import class;\ninst fn a → Point<Nat> { Point { point: 2 } }\n", "import class;\npriv inst fn a → Point<Nat> { Point { point: 1 } }\n"]),
+        ("two", &["import class;\ninst fn b → Point<Nat> { Point { point: 1 } }\n", "import class;\nimport empty;\ninst fn b → Point<Nat> { Point { point: 1 } }\n", "import class;\n", other]),
+        ("mid", &["import one;\nimport two;\n", "import two;\nimport one;\n", "import one;\n", "import two;\n", "export import one;\nexport import two;\n"]),
+        ("top", &["import class;\nimport mid;\nfn found → Nat { point(0) }\n", "import mid;\nimport class;\nfn found → Nat { point(0) }\n",
+            "import class;\nimport mid;\ninst fn own → Point<Nat> { Point { point: 1 } }\nfn found → Nat { point(0) }\n"]),
+    ];
+    let content = |b: &Build| b.modules.iter().map(|(name, m)| format!("{name}: {:?}", m.declarations().iter().map(|s| (&s.name, s.content)).collect::<Vec<_>>())).collect::<Vec<_>>();
+    let check = |cache| p.run(|dir, files| build_files(dir, files), cache, "top").map(|b| content(&b));
+    let top = |all: &Vec<String>| all.iter().find(|m| m.starts_with("top")).unwrap().clone();
+    for (name, texts) in versions { p.write(name, texts[0]) }
+    let from_one = top(&check("cache").unwrap());
+    p.write("one", versions[2].1[1]);
+    let from_two = top(&check("cache").unwrap());
+    assert_ne!(from_one, from_two);
+    p.write("two", versions[3].1[1]);
+    assert_eq!(from_one, top(&check("cache").unwrap()));
+
+    let mut seen = [BTreeSet::new(), BTreeSet::new()];
+    let mut at = 7usize;
+    for _ in 0..150 {
+        at = at * 1_103_515_245 % 2_147_483_647;
+        let (name, texts) = versions[2 + at / 64 % 4];
+        p.write(name, texts[at / 1024 % texts.len()]);
+        let _ = fs::remove_dir_all(p.0.join("none"));
+        let [none, some] = ["none", "cache"].map(check);
+        assert_eq!(none, some);
+        match some { Ok(content) => seen[0].insert(top(&content)), Err(e) => seen[1].insert(e.lines().next().unwrap().to_owned()) };
+    }
+    let [found, refused] = seen;
+    assert!(found.len() > 3 && found.contains(&from_one) && found.contains(&from_two), "{found:#?}");
+    assert!(refused.iter().any(|e| e.contains("two instances of `Point<Nat>` fit here, `b` from `two` and `a` from `one`, and")), "{refused:#?}");
+}
+
+/// Whoever has `T` has both instances here, so they are no conflict. If `kind`
+/// stops importing one of them, they are, and nothing else says so.
+#[test]
+fn the_cache_knows_what_comes_with_a_type() {
+    let p = Project::new("comes-with");
+    p.write("empty", "fn nothing → Nat { 0 }\n");
+    p.write("class", "class Size<A> { size: A → Nat }\nfn size<A: Size>(x: A) → Nat { A.size(x) }\n");
+    p.write("one", "import class;\ninst fn a<A> → Size<A> { Size { size: λ x => 1 } }\n");
+    p.write("two", "import class;\ninst fn b<A> → Size<A> { Size { size: λ x => 2 } }\n");
+    let kind = |other| p.write("kind", &format!("import one;\nimport {other};\nstruct T {{ x: Nat }}\n"));
+    p.write("mid", "import kind;\nimport two;\nimport empty;\n");
+    p.write("top", "import class;\nimport mid;\nimport kind;\nfn found(t: T) → Nat { size(t) }\n");
+    let check = |cache| {
+        let found = if cache == "built" { p.run(|dir, files| build_files(dir, files), cache, "top") } else { p.run(|dir, files| check_files(dir, files), cache, "top") };
+        found.map(|b| b.checked)
+    };
+    kind("two");
+    for cache in ["cache", "built"] { assert!(check(cache).unwrap().contains("top")); }
+    kind("empty");
+    let conflict = "two instances of `Size<T>` fit here, `b` from `two` and `a` from `one`";
+    for cache in ["none", "cache", "built"] { let e = check(cache).unwrap_err(); assert!(e.contains(conflict), "{e}"); }
+    kind("two");
+    assert!(check("cache").unwrap().is_empty());
 }

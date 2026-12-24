@@ -611,7 +611,7 @@ and `Checked.empty_needs` in `Finite.lean` for what the kernel checks):
 > `Empty`.
 
 [What it doesn't say](#what-this-theorem-doesnt-say) is as important, above all that nothing
-connects it to the Rust kernels.
+connects it to the Rust kernels. A [checker in Lean](../../lean/k1/README.md#a-checker-that-runs) is connected to it.
 
 The proof gives each type a set and shows that every rule is true of sets. `Empty` is the
 empty set, so nothing is in it.
@@ -652,7 +652,7 @@ typed term has well-behaved parts (`Fits`): in `f a`, the value of `f` is a func
 set that contains the value of `a`. For a λ that set must be its own domain, by
 `piSet_domain`. No rule needed a condition that K1 doesn't have. The bound on universes is
 now the only difference between the rules in `Model.lean` and in `Typing.lean`, which
-the checker in `CheckSound` is proved to follow.
+the [checker in Lean](../../lean/k1/README.md#a-checker-that-runs) is proved to follow.
 
 **Step 2, done.** `Declare.lean` has the generated types of families, constructors, recursors,
 projections and `Corec`, and the reductions. `Step` got one new case, "a reduction that the
@@ -715,13 +715,13 @@ may only use those, for example all levels up to 2.
   fixed bound works, at one more universe of Lean each. One proof for all bounds needs the other
   model, `K1.RawConv`. It covers all levels, but no definitions at all. Adding definitions
   and data types there is a second project, probably larger than this one. The library
-  writes nothing above `Sort(1)`. I didn't measure which levels its generic definitions are
-  used at.
+  doesn't need more: at the levels where its generic definitions are used, nothing is above `Sort(2)`
+  (`crates/k1-cli/tests/universes.rs`).
 - **That K isn't provable.** In sets, any two proofs of an equality are equal.
 - **That checking always ends**, or that reduction preserves types.
-- **That the Rust kernels follow the rules.** `CheckSound` has a checker in Lean for the core. It
-  would need data types too, perhaps 1,000 lines. After that, that checker could check the
-  library itself, which says more than a comparison of Rust with Rust.
+- **That the Rust kernels follow the rules.** But a [checker in Lean](../../lean/k1/README.md#a-checker-that-runs) does,
+  by a proof, with data types too. It checks declarations of the library itself, which says more than a
+  comparison of Rust with Rust.
 
 ## Lean 4 twin and trust boundary
 
@@ -772,7 +772,7 @@ machine with explicit errors. Suggested files and obligations follow.
 6. `K1/Model.lean` — validate declarative rules at bounded instances
    first, with an explicit tower interface, then prove the no-empty
    corollary. Keep split groupoid validation and independence separate.
-7. `K1/CheckSound.lean` — induct on successful machine runs and declaration
+7. A refinement proof for `crates/k1` — induct on successful machine runs and declaration
    lists. For a valid Δ prove successful infer gives typing, successful
    checked whnf (including `whnf_in` after telescope validation) preserves
    type and equality, `def_eq = Ok(true)` gives a common type and equality,

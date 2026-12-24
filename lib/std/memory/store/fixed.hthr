@@ -78,7 +78,7 @@ theorem region256: Region(256) {
     Region::mk(by omega, trans(_, _, _, cong(λ(x: u64) => x.toNat(), _, _, product), trans(_, _, _, number, words256(pages256))))
 }
 
-namespace Store<M: Moves>({ s0: State<M>(256) }) {
+namespace Store<M: Moves>({ s0: State<M, 256> }) {
     // If the heap was new when the table came, the table is stuck only with 6144 entries or
     // more.
     theorem full_only(s: Store(heap(256), s0), new: ∀ log: List<Ask>, s0.Short(log) → 256 < table_pages(256) + new_pages(λ _ => 0, in_pages(log)), enough: 256 <= M.most, stuck: s.Stuck()): 6144 <= s.map().size() {
@@ -99,10 +99,10 @@ namespace Store<M: Moves>({ s0: State<M>(256) }) {
 
 // # The server
 // What the memory holds before doesn't matter.
-fn new_heap<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= len(words), mover: M, begin: 512 * (256: u64).toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0) → State<M>(256) { State::new(words, room, region256, mover, begin, none) }
+fn new_heap<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= len(words), mover: M, begin: 512 * (256: u64).toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0) → State<M, 256> { State::new(words, room, region256, mover, begin, none) }
 
 // The first block is never refused.
-theorem never_refused<M: Moves>(s0: State<M>(256), new: ∀ log: List<Ask>, s0.Short(log) → 256 < table_pages(256) + new_pages(λ _ => 0, in_pages(log)), enough: 256 <= M.most): ¬(s0.Refused(21)) {
+theorem never_refused<M: Moves>(s0: State<M, 256>, new: ∀ log: List<Ask>, s0.Short(log) → 256 < table_pages(256) + new_pages(λ _ => 0, in_pages(log)), enough: 256 <= M.most): ¬(s0.Refused(21)) {
     λ why => {
         have little := State::refused_little(s0, Nil, s0, Heard::begins, 21, why);
         have short: s0.Short([Ask::took(21)]) := s0.short_of(enough, little);
@@ -111,14 +111,14 @@ theorem never_refused<M: Moves>(s0: State<M>(256), new: ∀ log: List<Ask>, s0.S
 }
 
 // A table on a heap that has a block for it.
-fn begin<M: Moves>(s0: State<M>(256), first: ¬(s0.Refused(21))) → Store(heap(256), s0) {
+fn begin<M: Moves>(s0: State<M, 256>, first: ¬(s0.Refused(21))) → Store(heap(256), s0) {
     match Store::new(heap(256), s0) {
         refused(why) => false_elim(first(why)),
         begun(s, _) => s
     }
 }
 
-theorem begins_empty<M: Moves>(s0: State<M>(256), first: ¬(s0.Refused(21))): (begin(s0, first)).map() = FinMap::empty {
+theorem begins_empty<M: Moves>(s0: State<M, 256>, first: ¬(s0.Refused(21))): (begin(s0, first)).map() = FinMap::empty {
     match Store::new(heap(256), s0) {
         refused(why) => false_elim(first(why)),
         begun(s, empty) => empty
@@ -129,14 +129,14 @@ theorem new_room<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= l
 
 // Answers the requests one after the other, with all of its memory in `words`. At the end it
 // gives its block back.
-fn server<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= len(words), mover: M, begins: 512 * (256: u64).toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, enough: 256 <= M.most, requests: List<Request>) → Pair<List<Reply>, State<M>(256)> {
+fn server<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() <= len(words), mover: M, begins: 512 * (256: u64).toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, enough: 256 <= M.most, requests: List<Request>) → Pair<List<Reply>, State<M, 256>> {
     let s0 := new_heap(words, room, mover, begins, none);
     let mut s := begin(s0, never_refused(s0, new_room(words, room, mover, begins, none), enough));
     let replies := s.serve(requests);
     (replies, s.close())
 }
 
-theorem served_from<M: Moves>(s0: State<M>(256), s: Store(heap(256), s0), empty: s.map() = FinMap::empty, new: ∀ log: List<Ask>, s0.Short(log) → 256 < table_pages(256) + new_pages(λ _ => 0, in_pages(log)), enough: 256 <= M.most, requests: List<Request>): Served(6144, FinMap::empty, requests, (Store::serve(s, requests)).fst, (Store::serve(s, requests)).snd.map()) { eq_subst_r(λ(m: FinMap<u64, u64>) => Served(6144, m, requests, (Store::serve(s, requests)).fst, (Store::serve(s, requests)).snd.map()), empty, Store::serve_right(6144, λ t stuck => t.full_only(new, enough, stuck), requests, s)) }
+theorem served_from<M: Moves>(s0: State<M, 256>, s: Store(heap(256), s0), empty: s.map() = FinMap::empty, new: ∀ log: List<Ask>, s0.Short(log) → 256 < table_pages(256) + new_pages(λ _ => 0, in_pages(log)), enough: 256 <= M.most, requests: List<Request>): Served(6144, FinMap::empty, requests, (Store::serve(s, requests)).fst, (Store::serve(s, requests)).snd.map()) { eq_subst_r(λ(m: FinMap<u64, u64>) => Served(6144, m, requests, (Store::serve(s, requests)).fst, (Store::serve(s, requests)).snd.map()), empty, Store::serve_right(6144, λ t stuck => t.full_only(new, enough, stuck), requests, s)) }
 
 // Every reply is what a finite map says. A new key is refused only when there are 6144 entries
 // or more. And at the end the heap has every block back.

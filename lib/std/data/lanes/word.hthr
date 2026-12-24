@@ -61,14 +61,14 @@ namespace Loop {
 // # Writing
 namespace Lanes {
     // `out[i] := value(i, out[i])` for all places.
-    fn write_by<A>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), value: (i: Nat) → i < m → A → A, block: (i: Nat) → i + n <= m → Lanes(n, A) → Lanes(n, A), out: Buffer(A, m)) → Buffer(A, m) {
+    fn write_by<A>(n, m: Nat, some: 0 < n, fits: m < pow(2, 64), value: (i: Nat) → i < m → A → A, block: (i: Nat) → i + n <= m → Lanes<A, n> → Lanes<A, n>, out: Buffer(A, m)) → Buffer(A, m) {
         rounds(n, m, some, fits, λ i there out => store(out, i, block(i, there, present(n, out, i, there)), there), λ out => out, λ i out h => Buffer::set(m, out, i, value(i, h, Buffer::get(m, out, i, h)), h), out)
     }
 }
 
 namespace Lanes {
     // The new values for `n` places, one lane at a time. A compiler takes this apart with the equations about `of`.
-    fn change<A>(n, m: Nat, value: (i: Nat) → i < m → A → A, i: Nat, there: i + n <= m, now: Lanes(n, A)) → Lanes(n, A) { of(n, λ j less => value(i + j, in_block(there, less), now.lane(j, less))) }
+    fn change<A>(n, m: Nat, value: (i: Nat) → i < m → A → A, i: Nat, there: i + n <= m, now: Lanes<A, n>) → Lanes<A, n> { of(n, λ j less => value(i + j, in_block(there, less), now.lane(j, less))) }
 
     theorem change_gives<A>(n, m: Nat, value: (i: Nat) → i < m → A → A): GivesNew(n, m, value, change(n, m, value)) {
         λ b i j there h less => {

@@ -111,7 +111,7 @@ struct FarBlock(o: Places, x: Nat, n: u64) {
     held: o.held(x) = whole(n.toNat())
 }
 
-struct Whole<M: Moves>(count: u64, room: Room<M>(count), live, mine, far: Blocks()) {
+struct Whole<M: Moves>(count: u64, room: Room<M, count>, live, mine, far: Blocks()) {
     tidy: Tidy(count, room.pages, live, mine),
     begin: 512 * count.toNat() <= (elsewhere(room)).begin,
     total: (elsewhere(room)).all = how_many_away(room.pages),
@@ -125,7 +125,7 @@ fn took_pages(n: Nat) → List<Ask> { if n <= 512 { [Ask::took(n)] } else { time
 fn gave_pages(n: Nat) → List<Ask> { if n <= 512 { [Ask::gave(n)] } else { times(whole(n), Ask::gave(512)) } }
 
 // The room after something was done with the block at `b`.
-struct After<M: Moves>(count: u64, s, after: Room<M>(count), live, mine, far: Blocks(), b: Nat, asks: List<Ask>) {
+struct After<M: Moves>(count: u64, s, after: Room<M, count>, live, mine, far: Blocks(), b: Nat, asks: List<Ask>) {
     live2: Blocks(),
     mine2: Blocks(),
     far2: Blocks(),
@@ -136,22 +136,22 @@ struct After<M: Moves>(count: u64, s, after: Room<M>(count), live, mine, far: Bl
     words: ∀ x: Nat, ¬(x = b) → (elsewhere(after)).words(x) = (elsewhere(s)).words(x)
 }
 
-struct TookBlock<M: Moves>(count: u64, s, after: Room<M>(count), live, mine, far: Blocks(), n: u64, b: Nat) {
+struct TookBlock<M: Moves>(count: u64, s, after: Room<M, count>, live, mine, far: Blocks(), n: u64, b: Nat) {
     step: After(count, s, after, live, mine, far, b, took_pages(n.toNat())),
     was: far(b) = None ∧ mine(b) = None,
     now: (step.far2(b) = Some(n) ∧ n.toNat() <= len((elsewhere(after)).words(b))) ∨ (step.far2(b) = None ∧ step.mine2(b) = Some(n))
 }
 
-struct GaveBlock<M: Moves>(count: u64, s, after: Room<M>(count), live, mine, far: Blocks(), n: u64, b: Nat) {
+struct GaveBlock<M: Moves>(count: u64, s, after: Room<M, count>, live, mine, far: Blocks(), n: u64, b: Nat) {
     step: After(count, s, after, live, mine, far, b, gave_pages(n.toNat())),
     now: step.far2(b) = None ∧ step.mine2(b) = None
 }
 
 // Why a request is refused: the pages are used up, or those that Linux moves for the heap.
-fn Refusal<M: Moves>({ count: u64 }, s: Room<M>(count), live: Blocks(), n: u64) → Type { (n.toNat() <= 512 ∧ Full(count.toNat(), table_pages(count.toNat()), over(s.pages, live), n)) ∨ (512 < n.toNat() ∧ (unused(s.pages, live) < whole(n.toNat()) ∨ (M.most).toNat() < how_many_away(s.pages) + whole(n.toNat()))) }
+fn Refusal<M: Moves, count: u64>(s: Room<M, count>, live: Blocks(), n: u64) → Type { (n.toNat() <= 512 ∧ Full(count.toNat(), table_pages(count.toNat()), over(s.pages, live), n)) ∨ (512 < n.toNat() ∧ (unused(s.pages, live) < whole(n.toNat()) ∨ (M.most).toNat() < how_many_away(s.pages) + whole(n.toNat()))) }
 
 // The answer to a request.
-fn Answered<M: Moves>(count: u64, s: Room<M>(count), live, mine, far: Blocks(), n: u64, r: Option<u64>, after: Room<M>(count)) → Type {
+fn Answered<M: Moves>(count: u64, s: Room<M, count>, live, mine, far: Blocks(), n: u64, r: Option<u64>, after: Room<M, count>) → Type {
     match r {
         None => after = s ∧ Refusal(s, live, n),
         Some(b) => TookBlock(count, s, after, live, mine, far, n, b.toNat())
@@ -178,7 +178,7 @@ theorem gave_large(n: Nat, large: 512 < n): gave_pages(n) = times(whole(n), Ask:
 
 theorem in_heap({ b, c, begin: Nat }, low: b < c, begins: c <= begin, far: begin <= b): Empty { by omega }
 
-namespace Whole<M: Moves>({ count: u64 }, { room: Room<M>(count) }, { live, mine, far: Blocks() }) {
+namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, far: Blocks() }) {
     // Nothing that lies elsewhere begins in the heap.
     theorem not_far(w: Whole(count, room, live, mine, far), b: Nat, low: b < 512 * count.toNat()): far(b) = None {
         have at: (∀ o: Option<u64>, far(b) = o → o = None) := λ o => match o {
@@ -200,7 +200,7 @@ theorem end_low({ b, n, c: Nat }, inside: b + n <= c, some: 1 <= n): b < c { by 
 
 theorem page_low({ b, c: Nat }, page: b / 512 < c): b < 512 * c { by omega }
 
-namespace Whole<M: Moves>({ count: u64 }, { room: Room<M>(count) }, { live, mine, far: Blocks() }) {
+namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, far: Blocks() }) {
     // A block of at most a page.
     fn took_words(w: Whole(count, room, live, mine, far), n: u64, small: n.toNat() <= 512, b: u64, taken: Pages(count), r: Taken(count, room.pages, taken, table_pages(count.toNat()), over(room.pages, live), b, n), kept: room.pages.KeptBehind(taken)) → TookBlock(count, room, Room::mk(taken, room.mover), live, mine, far, n, b.toNat()) {
         have not: NotAway(room.pages, b.toNat()) := w.tidy.free_here(b.toNat(), r.added.was);
@@ -256,7 +256,7 @@ theorem counts_alike({ count: u64 }, { live, now, after: Blocks() }, { asks: Lis
 
 theorem page_at(p, i: Nat): (512 * p + 512 * i) / 512 = p + i { (page_of_run(p, i)).left }
 
-namespace Whole<M: Moves>({ count: u64 }, { room: Room<M>(count) }, { live, mine, far: Blocks() }) {
+namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, far: Blocks() }) {
     // A block of several pages that lie side by side.
     fn took_run(w: Whole(count, room, live, mine, far), n: u64, large: 512 < n.toNat(), p: u64, e: room.pages.EmptyRun(over(room.pages, live), p.toNat(), whole(n.toNat()))) → TookBlock(count, room, Room::mk(Pages::take_run(room.pages, p, whole_pages(n)), room.mover), live, mine, far, n, (512 * p).toNat()) {
         let k := whole(n.toNat());
@@ -330,11 +330,11 @@ theorem whole_enough(n: Nat): n <= 512 * whole(n) {
 
 theorem FarBlock::still({ s, after: Places }, { x: Nat }, { n: u64 }, f: FarBlock(s, x, n), begin: after.begin = s.begin, held: after.held(x) = s.held(x)): FarBlock(after, x, n) { FarBlock::mk(f.large, f.place, eq_subst_l(λ(b: Nat) => b <= x, begin, f.behind), trans(_, _, _, held, f.held)) }
 
-fn gathered<M: Moves>({ count: u64 }, s: Room<M>(count), k: u64) → Room<M>(count) { Room::send_out(Room::mk(s.pages, (M.place(s.mover, k)).snd), (M.place(s.mover, k)).fst, k) }
+fn gathered<M: Moves, count: u64>(s: Room<M, count>, k: u64) → Room<M, count> { Room::send_out(Room::mk(s.pages, (M.place(s.mover, k)).snd), (M.place(s.mover, k)).fst, k) }
 
 theorem total_more({ a, b, c, x, y, k: Nat }, moved: a = b, placed: b = c + k, was: c = x, marks: y = x + k): a = y { by omega }
 
-namespace Whole<M: Moves>({ count: u64 }, { room: Room<M>(count) }, { live, mine, far: Blocks() }) {
+namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, far: Blocks() }) {
     // What the program has in the heap lies before the end of it.
     theorem mine_low(w: Whole(count, room, live, mine, far), b: Nat, high: 512 * count.toNat() <= b): mine(b) = None {
         have at: (∀ o: Option<u64>, mine(b) = o → o = None) := λ o => match o {
@@ -429,7 +429,7 @@ theorem count_fits({ a, k, r, c, n: Nat }, marks: a <= 64 * r, few: r <= c, many
 
 theorem more_than_all({ u, c, n, k: Nat }, few: u <= c, more: 512 * c < n, is: k = (n + 511) / 512): u < k { by omega }
 
-namespace Whole<M: Moves>({ count: u64 }, { room: Room<M>(count) }, { live, mine, far: Blocks() }) {
+namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, far: Blocks() }) {
     fn answer_words(w: Whole(count, room, live, mine, far), n: u64, small: n.toNat() <= 512, r: Option<u64>, taken: Pages(count), kept: room.pages.KeptBehind(taken)) → TakeRight(count, room.pages, table_pages(count.toNat()), over(room.pages, live), n, r, taken) → Answered(count, room, live, mine, far, n, r, Room::mk(taken, room.mover)) {
         match r {
             None => λ no => ⟨cong(λ(p: Pages(count)) => Room::mk(p, room.mover), _, _, no.left), match no.right {
@@ -484,7 +484,7 @@ theorem run_place_low({ b, i, n, c: Nat }, inside: b + 512 * i + n <= 512 * c, s
 
 theorem total_less({ a, b, c, x, y, k: Nat }, left: a + k = b, stays: b = c, was: c = x, marks: x = y + k): a = y { by omega }
 
-namespace Whole<M: Moves>({ count: u64 }, { room: Room<M>(count) }, { live, mine, far: Blocks() }) {
+namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, far: Blocks() }) {
     fn gave_words(w: Whole(count, room, live, mine, far), b, n: u64, small: n.toNat() <= 512, none: far(b.toNat()) = None, had: mine(b.toNat()) = Some(n)) → GaveBlock(count, room, Room::mk(Pages::give(room.pages, b, n), room.mover), live, mine, far, n, b.toNat()) {
         let B := b.toNat();
         let after := Pages::give(room.pages, b, n);
@@ -558,9 +558,9 @@ namespace Whole<M: Moves>({ count: u64 }, { room: Room<M>(count) }, { live, mine
     }
 }
 
-fn returned<M: Moves>({ count: u64 }, s: Room<M>(count), b, k: u64) → Room<M>(count) { Room::mk((Room::bring_back(s, b, k)).pages, M.done((Room::bring_back(s, b, k)).mover, b, k)) }
+fn returned<M: Moves, count: u64>(s: Room<M, count>, b, k: u64) → Room<M, count> { Room::mk((Room::bring_back(s, b, k)).pages, M.done((Room::bring_back(s, b, k)).mover, b, k)) }
 
-namespace Whole<M: Moves>({ count: u64 }, { room: Room<M>(count) }, { live, mine, far: Blocks() }) {
+namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, far: Blocks() }) {
     fn gave_far(w: Whole(count, room, live, mine, far), b, n: u64, had: far(b.toNat()) = Some(n)) → GaveBlock(count, room, returned(room, b, whole_pages(n)), live, mine, far, n, b.toNat()) {
         let B := b.toNat();
         let k := whole(n.toNat());
@@ -616,7 +616,7 @@ theorem past_end_of({ b, m, c: Nat }, far: ¬(b < m), fits: m = 512 * c): 512 * 
 
 fn Has(mine, far: Blocks(), b: Nat, n: u64) → Type { far(b) = Some(n) ∨ (far(b) = None ∧ mine(b) = Some(n)) }
 
-namespace Whole<M: Moves>({ count: u64 }, { room: Room<M>(count) }, { live, mine, far: Blocks() }) {
+namespace Whole<M: Moves, count: u64>({ room: Room<M, count> }, { live, mine, far: Blocks() }) {
     // What `Room::give` does.
     fn give(w: Whole(count, room, live, mine, far), b, n: u64, had: Has(mine, far, b.toNat(), n)) → GaveBlock(count, room, Room::give(room, b, n), live, mine, far, n, b.toNat()) {
         have fits: (512 * count).toNat() = 512 * count.toNat() := room.pages.region.fits;
@@ -684,7 +684,7 @@ namespace Pages({ count: u64 }) {
 
 theorem none_left({ h, a: Nat }, part: h <= a, none: a = 0): h = 0 { by omega }
 
-theorem Whole::new<M: Moves>({ count: u64 }, words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), mover: M, begin: 512 * count.toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0): Whole(count, Room::mk(Pages::new(words, room, region), mover), λ _ => None, λ _ => None, λ _ => None) {
+theorem Whole::new<M: Moves, count: u64>(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), mover: M, begin: 512 * count.toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0): Whole(count, Room::mk(Pages::new(words, room, region), mover), λ _ => None, λ _ => None, λ _ => None) {
     let s := Pages::new(words, room, region);
     have off := Pages::new_away(words, room, region);
     have right: Right(count, s, table_pages(count.toNat()), λ _ => None) := Pages::new_right(words, room, region);

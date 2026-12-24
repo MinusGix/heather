@@ -41,6 +41,7 @@ import self::divide;
 import self::dividing;
 import self::constants;
 import self::names;
+import self::ahead;
 
 namespace Native {
     // A buffer in memory: where it starts, and how many words it has. Every buffer lies
@@ -311,12 +312,50 @@ namespace Native {
         }
     }
 
+    // ## Parts of a buffer
+    // They lie in the area of the buffer, and are as old as it is. The first `i` words start
+    // where it starts, so no code is needed.
+    fn first_part(b: Buf, i: Arg) → Buf { Buf::mk(b.ptr, i, b.area, b.version) }
+
+    fn scale_shift(w: Width) → Bits(8) {
+        match w {
+            w8 => BitVec::ofNat(0),
+            w16 => BitVec::ofNat(1),
+            w32 => BitVec::ofNat(2),
+            w64 => BitVec::ofNat(3)
+        }
+    }
+
+    // How many bytes `i` words have.
+    fn in_bytes(w: Width, i: Arg, n: Nat) → Settled {
+        match w {
+            w8 => Settled::mk(Nil, i, n),
+            _ => Settled::mk([WordIns::def(n, WordOp::shift(ShiftOp::shl, Size::b64, i, scale_shift(w)))], Arg::at_(n), n + 1)
+        }
+    }
+
+    // What comes after the first `i` words.
+    fn second_part(ok: Bool, w: Width, b: Buf, i: Arg, n: Nat) → Chosen {
+        let k := in_bytes(w, i, n);
+        Chosen::mk(ok, append(k.code, [WordIns::def(k.next, WordOp::alu(AluOp::add, Size::b64, b.ptr, k.arg)), WordIns::def(k.next + 1, WordOp::alu(AluOp::sub, Size::b64, b.size, i))]), Desc::buffer(Buf::mk(Arg::at_(k.next), Arg::at_(k.next + 1), b.area, b.version)), k.next + 1 + 1, Nil)
+    }
+
     // A longer word is the same word, if it is clear there already.
     fn must_clear(v, w: Width, d: Desc) → Bool { and_then(narrower(v, w), narrower(v, high_of(d))) }
 
-    // `can` says through which buffers a store may go, and `touch` which numbers may mean the
-    // same one.
-    fn choose_op(can: Nat → Bool, touch: Nat → List<Nat>, o: Op, at_: Nat → Desc, now: Versions(), n: Nat) → Chosen {
+    // The address `r` in a new word, and then `c`, which uses that word.
+    fn there_first(r: At, n: Nat, c: Chosen) → Chosen { c with { code = Cons(WordIns::def(n, WordOp::address(r)), c.code) } }
+
+    // The address that is in a word.
+    fn at_word(n: Nat) → At { At::mk(Arg::at_(n), None, BitVec::ofNat(0)) }
+
+    fn load_from(ok: Bool, w: Width, r: At, n: Nat) → Chosen { word_is(ok, n, WordOp::load(size_of(w), r)) }
+
+    fn store_to(ok: Bool, w: Width, r: At, x: Arg, d: Desc, n: Nat, ws: List<Nat>) → Chosen { Chosen::mk(ok, [WordIns::store(size_of(w), r, x)], d, n, ws) }
+
+    // `ahead` says whether an address is worked out before it is used (`self::ahead`). `can` says
+    // through which buffers a store may go, and `touch` which numbers may mean the same one.
+    fn choose_op(ahead: Bool, can: Nat → Bool, touch: Nat → List<Nat>, o: Op, at_: Nat → Desc, now: Versions(), n: Nat) → Chosen {
         let x := word_arg(at_(0));
         let y := word_arg(at_(1));
         let one := is_word(at_(0));
@@ -342,6 +381,7 @@ namespace Native {
             logic(k) => two_bits(k, at_(0), at_(1), n),
             invert => just(is_bit(at_(0)), invert_desc(at_(0)), n),
             known => just(true, Desc::known(true), n),
+            random => just(is_bit(at_(0)), at_(0), n),
             select(w) => {
                 let c := select_word(at_(0), y, word_arg(at_(2)), n);
                 Chosen::mk(and_then(and_then(is_word(at_(1)), is_word(at_(2))), c.ok), c.code, c.desc, c.next, c.wrote)
@@ -353,12 +393,21 @@ namespace Native {
                 Chosen::mk(is_bit(at_(0)), b.code, Desc::narrow(b.arg, Width::w8), b.next, Nil)
             },
             bit_of_word(w) => Chosen::mk(two, [WordIns::def(n, WordOp::shift_by(ShiftOp::shr, size_of(w), x, y)), WordIns::def(n + 1, WordOp::alu(AluOp::and, Size::b64, Arg::at_(n), Arg::imm(BitVec::ofNat(1))))], Desc::held(Arg::at_(n + 1)), n + 1 + 1, Nil),
-            load(w) => word_is(and_then(is_buffer(at_(0)), is_word(at_(1))), n, WordOp::load(size_of(w), place_in(w, buf_of(at_(0)).ptr, y))),
+            load(w) => {
+                let ok := and_then(is_buffer(at_(0)), is_word(at_(1)));
+                let r := place_in(w, buf_of(at_(0)).ptr, y);
+                way(ahead, there_first(r, n, load_from(ok, w, at_word(n), n + 1)), load_from(ok, w, r, n))
+            },
             store(w) => {
                 let b := buf_of(at_(0));
-                Chosen::mk(and_then(and_then(is_buffer(at_(0)), and_then(can(b.area), arg_below(b.ptr, n))), and_then(is_word(at_(1)), is_word(at_(2)))), [WordIns::store(size_of(w), place_in(w, b.ptr, y), word_arg(at_(2)))], Desc::buffer(Buf::mk(b.ptr, b.size, b.area, version_of(bump_all(now, touch(b.area)), b.area))), n, touch(b.area))
+                let ok := and_then(and_then(is_buffer(at_(0)), and_then(can(b.area), arg_below(b.ptr, n))), and_then(is_word(at_(1)), is_word(at_(2))));
+                let d := Desc::buffer(Buf::mk(b.ptr, b.size, b.area, version_of(bump_all(now, touch(b.area)), b.area)));
+                let r := place_in(w, b.ptr, y);
+                way(ahead, there_first(r, n, store_to(ok, w, at_word(n), word_arg(at_(2)), d, n + 1, touch(b.area))), store_to(ok, w, r, word_arg(at_(2)), d, n, touch(b.area)))
             },
-            size(_) => just(has_size(at_(0)), Desc::word(size_arg(at_(0))), n)
+            size(_) => just(has_size(at_(0)), Desc::word(size_arg(at_(0))), n),
+            prefix(_) => just(and_then(is_buffer(at_(0)), is_word(at_(1))), Desc::buffer(first_part(buf_of(at_(0)), y)), n),
+            suffix(w) => second_part(and_then(is_buffer(at_(0)), is_word(at_(1))), w, buf_of(at_(0)), y, n)
         }
     }
 }
@@ -647,13 +696,6 @@ namespace Native {
                 buffer(_) => Cons(buf_of(or_gone(Table::get(ds, xs.fst.n))).area, rest(xs.snd)),
                 _ => rest(xs.snd)
             }
-        }
-    }
-
-    fn label_number({ outs: Ways() }, { us: List<Ty> }, l: In<List<Ty>>(outs, us)) → Nat {
-        match l {
-            here(_, _) => 0,
-            there(_, _, _, _) with (ih) => Succ(ih)
         }
     }
 
@@ -1020,24 +1062,24 @@ namespace Native {
         }
     }
 
-    // `n` is the first word that is still free, `k` the first number for a buffer, and `ways`
+    // `ahead` belongs to the innermost loop. `n` is the first word that is still free, `k` the first number for a buffer, and `ways`
     // says where each label wants its parameters. `all` are the constants of the program.
-    fn select_code({ outs: Ways() }, { ts: Scope() }, sums: Routine → Summary, few: Nat, may: Nat → Bool, all: List<BitVec(8)>, c: Native::Code(outs, ts)) → Nat → Nat → Names() → Table<Desc> → Versions() → (Nat → Way) → Picked {
+    fn select_code({ outs: Ways() }, { ts: Scope() }, sums: Routine → Summary, few: Nat, may: Nat → Bool, all: List<BitVec(8)>, c: Native::Code(outs, ts)) → Ahead → Nat → Nat → Names() → Table<Desc> → Versions() → (Nat → Way) → Picked {
         match c {
-            jump(outs, ts, us, l, xs) => λ n k names ds now ways => go_to(names, us, l, place_descs(us, ds, now)(xs), ways(label_number(l)), n),
-            set(outs, ts, o, xs, _) with (rest) => λ n k names ds now ways => with_op(constant_of(o), choose_op(may_through(few, may, names), contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), all, n, ds, now, λ n ds now => rest(n, k, names, ds, now, ways)),
-            branch(outs, ts, c, _, _) with (left_, right_) => λ n k names ds now ways => two_ways(desc_at(ds, now, c.n), left_(n, k, names, ds, now, ways), right_(n, k, names, ds, now, ways)),
-            block(outs, ts, us, first, _) with (one, two) => λ n k names ds now ways => {
+            jump(outs, ts, us, l, xs) => λ ahead n k names ds now ways => go_to(names, us, l, place_descs(us, ds, now)(xs), ways(label_number(l)), n),
+            set(outs, ts, o, xs, _) with (rest) => λ ahead n k names ds now ways => with_op(constant_of(o), choose_op(is_ahead(ahead, o, spot_of(o)(xs)), may_through(few, may, names), contacts(names), o, place_descs(takes(o), ds, now)(xs), now, n), all, n, ds, now, λ n ds now => rest(ahead, n, k, names, ds, now, ways)),
+            branch(outs, ts, c, _, _) with (left_, right_) => λ ahead n k names ds now ways => two_ways(desc_at(ds, now, c.n), left_(ahead, n, k, names, ds, now, ways), right_(ahead, n, k, names, ds, now, ways)),
+            block(outs, ts, us, first, _) with (one, two) => λ ahead n k names ds now ways => {
                 let m := after_params(us)(n);
                 let x := exit_to(see(sums, first)(ds, names, k))(0);
                 let to := names_with(names, k, homes_of(x));
-                let a := one(m, k, names, ds, now, with_way(Way::mk(n, k, to), ways));
+                let a := one(ahead, m, k, names, ds, now, with_way(Way::mk(n, k, to), ways));
                 let mark := mark_at(a.wrote)(0);
                 let later := bump_all(now, only_below(k, areas_in(mark)));
-                let b := if_seen(x, mark, two(m, k + buffers_in(us), to, push_params(us, later)(ds, n, own_areas(us)(k)), later, ways));
+                let b := if_seen(x, mark, two(ahead, m, k + buffers_in(us), to, push_params(us, later)(ds, n, own_areas(us)(k)), later, ways));
                 Picked::mk(and_then(a.ok, b.ok), and_then(a.fits, b.fits), Native::Flow::block(a.code, b.code), marks_either(marks_out(a.wrote))(marks_then(mark, marks_below(k, b.wrote))))
             },
-            repeat(outs, ts, us, begin_, body) with (round) => λ n k names ds now ways => {
+            repeat(outs, ts, us, begin_, body) with (round) => λ ahead n k names ds now ways => {
                 let m := after_params(us)(n);
                 let at_ := place_descs(us, ds, now)(begin_);
                 let sent := sent_areas(us)(at_);
@@ -1047,11 +1089,11 @@ namespace Native {
                 let to := names_with(names, k, look.fst);
                 let wrote := only_below(k, wrote_of(exit_to(look.snd)(0)));
                 let later := bump_all(now, wrote);
-                let a := round(m, next, to, push_params(us, later)(ds, n, own), later, with_way(Way::mk(n, k, to), ways));
+                let a := round(ahead_in(ts.size, body), m, next, to, push_params(us, later)(ds, n, own), later, with_way(Way::mk(n, k, to), ways));
                 hand_over(send(us)(at_, n, m), Picked::mk(a.ok, and_then(and_then(names_fit(names, to, k, sent, sent)(0), all_within(only_below(k, areas_in(mark_at(a.wrote)(0))), wrote)), a.fits), Native::Flow::repeat(a.code), marks_after(wrote, marks_below(k, marks_out(a.wrote)))))
             },
             // The arguments get words of their own, and the results come after them.
-            call(outs, ts, f, xs, ls) => λ n k names ds now ways => {
+            call(outs, ts, f, xs, ls) => λ ahead n k names ds now ways => {
                 let us := f.params;
                 let it := sums(f);
                 let at_ := place_descs(us, ds, now)(xs);

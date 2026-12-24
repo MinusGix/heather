@@ -43,16 +43,41 @@ namespace Native {
         }
     }
 
+    // What is in a buffer of `n` bytes that Linux filled. It says all of them, also those that it
+    // left as they were. So the program sees the buffer as an answer, whatever was in it.
+    fn buffer_filled(bytes: List<BitVec(8)>, n: Nat) → List<BitVec(8)> {
+        match n generalizing (bytes) {
+            Zero => Nil,
+            Succ(_) with (rest) => match bytes {
+                Nil => Cons(BitVec::ofNat(0), rest(Nil)),
+                Cons(b, bytes) => Cons(b, rest(bytes))
+            }
+        }
+    }
+
+    theorem buffer_filled_length(bytes: List<BitVec(8)>, n: Nat): len(buffer_filled(bytes, n)) == n {
+        match n generalizing (bytes) {
+            Zero => Refl(),
+            Succ(_) with (rest) => match bytes {
+                Nil => mapped(|k: Nat| Succ(k), rest(Nil)),
+                Cons(_, bytes) => mapped(|k: Nat| Succ(k), rest(bytes))
+            }
+        }
+    }
+
     inductive Given {
         // `out.send(text)`
-        write(to: Sink)
+        write(to: Sink),
+        // `input.receive()`, into a buffer that the program has
+        receive
     }
 
     namespace Given {
         // The other routines have the digests of their names, which are far larger.
         fn name(c: Given) → Nat {
             match c {
-                write(k) => Sink::file(k)
+                write(k) => Sink::file(k),
+                receive => 3
             }
         }
 
@@ -60,33 +85,48 @@ namespace Native {
             match n {
                 1 => Some(Given::write(Sink::output)),
                 2 => Some(Given::write(Sink::errors)),
+                3 => Some(Given::receive),
                 _ => None
             }
         }
 
         // All of them.
-        fn all → List<Given> { [Given::write(Sink::output), Given::write(Sink::errors)] }
+        fn all → List<Given> { [Given::write(Sink::output), Given::write(Sink::errors), Given::receive] }
 
         fn params(c: Given) → List<Ty> {
             match c {
-                write(k) => [Ty::thing(Sink::lent(k)), Ty::buffer(Width::w8)]
+                write(k) => [Ty::thing(Sink::lent(k)), Ty::buffer(Width::w8)],
+                receive => [Ty::thing(Lent::input), Ty::buffer(Width::w8)]
             }
         }
 
         // First what a function returns, and then what its `&mut` arguments are afterwards.
         fn ways(c: Given) → Ways() {
             match c {
-                write(k) => [[Ty::word(Width::w64), Ty::thing(Sink::lent(k))]]
+                write(k) => [[Ty::word(Width::w64), Ty::thing(Sink::lent(k))]],
+                receive => [[Ty::word(Width::w64), Ty::thing(Lent::input), Ty::buffer(Width::w8)]]
             }
         }
 
         fn routine(c: Given) → Routine { Routine::mk(name(c), params(c), ways(c)) }
 
+        // What Linux is asked. It fills all of the buffer, if it wants to.
+        fn request(c: Given) → Vals(params(c)) → Linux::Request {
+            match c {
+                write(k) => |v| Linux::Request::write(BitVec::ofNat(Sink::file(k)), v.snd.fst),
+                receive => |v| Linux::Request::read(BitVec::ofNat(0), len(v.snd.fst))
+            }
+        }
+
         fn does(c: Given) → Vals(params(c)) → Left(ways(c)) {
             match c {
                 write(k) => |v| {
-                    let got = Thing::ask(v.fst, Linux::Request::write(BitVec::ofNat(Sink::file(k)), v.snd.fst));
+                    let got = Thing::ask(v.fst, request(Given::write(k))(v));
                     Inl((got.fst.word, (got.snd, ())))
+                },
+                receive => |v| {
+                    let got = Thing::ask(v.fst, request(Given::receive)(v));
+                    Inl((got.fst.word, (got.snd, (buffer_filled(got.fst.bytes, len(v.snd.fst)), ()))))
                 }
             }
         }
@@ -133,7 +173,8 @@ namespace Native {
             write(k) => match k {
                 Sink::output => Refl(),
                 Sink::errors => Refl()
-            }
+            },
+            receive => Refl()
         }
     }
 
@@ -164,6 +205,7 @@ namespace Native {
         match n generalizing (h) {
             1 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
             2 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
+            3 => mapped(|o: Option<Given>| Given::name(if_meant(o, c)), flip(h)),
             _ => Option::none_ne_some(c, h)(_)
         }
     }

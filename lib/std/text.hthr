@@ -8,8 +8,7 @@ export import self::text::regex::longest;
 export import self::text::decimal;
 export import self::text::edit_distance;
 export import self::text::edit_row;
-// `edit_row_is.hthr`, the proof about `edit_row.hthr`, isn't here. It imports `std::finite::orders`, and
-// with those the compiler no longer tests some preconditions: [[finite-orders-change-less-than-on-words]].
+// `edit_row_is.hthr`, the proof about `edit_row.hthr`, isn't here, since it brings the orders of `std::finite` along.
 export import self::text::utf8;
 export import self::text::utf8_check;
 export import self::text::regex::utf8;

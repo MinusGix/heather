@@ -181,7 +181,10 @@ namespace Native {
                     load(_) => joined([nth_text(xs, 0), b"[", nth_text(xs, 1), b"]"]),
                     store(_) => called(b"store", xs),
                     size(_) => called(b"len", xs),
-                    known => called(b"known", xs)
+                    prefix(_) => called(b"take", xs),
+                    suffix(_) => called(b"drop", xs),
+                    known => called(b"known", xs),
+                    random => nth_text(xs, 0)
                 }
             }
 
