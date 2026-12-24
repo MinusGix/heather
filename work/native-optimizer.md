@@ -17,7 +17,7 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 ## Remaining
 - A fact that is proved in the source counts where the program says `proved(h)`. The reader could add `known` for each hypothesis by itself (question 301).
 - 64-bit divisions by a constant stay divisions (question 300).
-- Overwritten stores stay ([[bytes-level-passes]]).
+- Overwritten stores stay if a label or a loop is in between ([[bytes-level-passes]]).
 - The report doesn't name rules, or the place in the source ([[optimizer-rules-as-theorems]]).
 - Two equal loops, one after the other, don't become one (`parse_decimal`).
 - The planner keeps eight values in a loop. Inside another loop it would pay to save a register for more (`matmul`).
@@ -27,10 +27,10 @@ On the test programs, compiled code does everything that `gcc -O2` does without 
 Questions 300 to 304 at the end of [the design](../docs/native/compiler-design.md#19-open-questions), each with a recommendation.
 
 ## Resume
-Stores that are overwritten, and then names and places in the report.
+Names and places in the report.
 
 ## Handoff
-- `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner`, `steps` and `guesses` what it tries, `holding` what is known in every round of a loop, `standard` and its neighbours the rules, `missing` the report.
+- `lib/native/optimize/`: `graph` to `grow` are the e-graph, `walk` the one pass with its theorem, `planner`, `steps` and `guesses` what it tries, `holding` what is known in every round of a loop, `thin` what leaves things out, with `looks` for buffers that are needed in part, `standard` and its neighbours the rules, `missing` the report.
 - `crates/elab-v2-arena/src/tactics/read/rule.rs` makes a rule from a theorem.
 - [[omega-fails-while-an-import-is-asked-for]] is why two small theorems stand in `powers.hthr`.
 - [[wire-writes-equal-terms]] makes `print` hang on files with equal functions, and [[read-two-divisions-of-words]] came up on the way.

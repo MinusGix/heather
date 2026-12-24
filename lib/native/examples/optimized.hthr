@@ -12,6 +12,7 @@ import self::division;
 import self::loops;
 import self::proved;
 import self::sort;
+import self::stores;
 
 namespace Native {
     namespace Examples {
@@ -48,6 +49,13 @@ namespace Native {
                 flag(_) => false,
                 data(_, _) => false,
                 _ => true
+            }
+        }
+
+        fn stores(o: Op) → Bool {
+            match o {
+                store(_) => true,
+                _ => false
             }
         }
 
@@ -98,6 +106,18 @@ namespace Native {
 
         // Here it holds only in the first one.
         theorem wanders_tests: (before(compares, wanders_native), after(compares, wanders_native)) == ((0, 6), (0, 2)) { Refl() }
+
+        // Three of the four zeros are overwritten before anyone reads them.
+        theorem filled_stores: (before(stores, filled_native), after(stores, filled_native)) == ((7, 0), (4, 0)) { Refl() }
+
+        // What is read before the second store is at another index.
+        theorem between_stores: (before(stores, between_native), after(stores, between_native)) == ((2, 0), (1, 0)) { Refl() }
+
+        // One in each arm.
+        theorem chosen_stores: (before(stores, chosen_native), after(stores, chosen_native)) == ((3, 0), (2, 0)) { Refl() }
+
+        // The load can be at the same index, so the first store has to stay.
+        theorem seen_stores: (before(stores, seen_native), after(stores, seen_native)) == ((2, 0), (2, 0)) { Refl() }
 
         theorem crc32_less: (before(work, crc_native), after(work, crc_native)) == ((2, 9), (1, 10)) { Refl() }
 
