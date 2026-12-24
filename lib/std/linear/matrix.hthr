@@ -51,7 +51,8 @@ namespace Matrix {
 
     fn from_rows<K: Semiring>({ m, n: ℕ }, rows: List<List<K>>) → Matrix<m, n, K> { Matrix { entry: λ i j => or_pad(nth(or_pad(nth(rows, i), []), j), 0) } }
 
-    // The rows have to be equally long.
+    // The rows have to be equally long. With very large fractions in them, write `Matrix::of(rows, Refl())`:
+    // workaround: [[ground-computes-what-the-goal-doesnt-need]].
     fn of<K: Semiring>(rows: List<List<K>>, equal: all_long(rows, width(rows)) = true := by ground) → Matrix<len(rows), width(rows), K> { from_rows(rows) }
 
     fn rows<K>({ m, n: ℕ }, A: Matrix<m, n, K>) → List<List<K>> { List::tabulate(m, λ i => List::tabulate(n, A.entry(i))) }

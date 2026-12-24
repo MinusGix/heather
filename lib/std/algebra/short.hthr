@@ -1,0 +1,13 @@
+// The same number, written as short as possible. `Rat` reduces its fractions here. Without that, a program that adds many fractions
+// soon works with very long numbers.
+export import std::algebra::ring::classes;
+import std::algebra::ring::naturals;
+import std::num::int::ring;
+
+class Short<K: Setoid> {
+    short: ∀ x: K, ∃ y: K, y ≈ x,
+}
+
+inst fn Nat::short → Short<ℕ> { Short { short: λ n => ⟨n, Refl()⟩ } }
+
+inst fn Int::short → Short<Int> { Short { short: λ x => ⟨x, Refl()⟩ } }

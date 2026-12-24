@@ -29,6 +29,8 @@ fn Mod::field({ p: ℕ }, h: Prime(p)) → Field<Mod(p)> {
     }
 }
 
+inst fn Mod::short({ n: ℕ }) → Short<Mod(n)> { Short { short: λ x => ⟨x, Refl()⟩ } }
+
 // For a program that has to find out whether a number is 0, such as `solve` in `std::linear`.
 fn Mod::decidable_field({ p: ℕ }, h: Prime(p)) → DecidableField<Mod(p)> {
     DecidableField {

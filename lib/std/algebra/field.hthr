@@ -1,5 +1,6 @@
 // Ordered fields. An inverse takes a proof that the number is below or above
 // zero, since nothing decides whether a real number is zero.
+export import self::short;
 export import std::algebra::ordered_ring;
 
 class OrderedField<A> extends OrderedRing<A> {
@@ -13,11 +14,9 @@ class Archimedean<A: OrderedField> {
 }
 
 // A field in which a program can divide: it finds the inverse of a number, or that the number is 0. The real numbers aren't one.
-class DecidableField<K: CommRing> {
+class DecidableField<K: CommRing> extends Short<K> {
     one_ne_zero: ¬((1: K) ≈ 0),
     inverse: ∀ x: K, x ≈ 0 ∨ ∃ y: K, x * y ≈ 1,
-    // The same number, written as short as possible. A fraction is reduced here.
-    short: ∀ x: K, ∃ y: K, y ≈ x,
 }
 
 fn half<K: OrderedField>(x: K) → K { x * K.inv(2, Inr(K.two_pos)) }

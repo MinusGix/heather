@@ -7,6 +7,7 @@
 // is right. If a system has no solution, `solve` proves that. It works for every system over a field in which a program can tell whether
 // a number is 0, such as the rational numbers or the numbers mod a prime. The examples are at the end.
 export import self::matrix;
+export import self::power;
 import std::algebra::ring;
 export import std::algebra::field;
 import std::number::fractions;
@@ -170,23 +171,6 @@ namespace Solved<K: CommRing>({ m, n: ℕ }) {
                 Solved::none(y, gone', one')
             },
         }
-    }
-}
-
-// # Writing the numbers down
-
-// A matrix is a function, so it computes an entry each time that somebody asks. `A.kept` has computed all of them, writes them as short as
-// possible, and looks them up.
-fn Matrix::kept<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<m, n, K>) → Matrix<m, n, K> {
-    Matrix::from_rows(List::tabulate(m, λ i => List::tabulate(n, λ j => (K.short(A.entry(i, j))).witness)))
-}
-
-theorem Matrix::kept_same<K: CommRing + DecidableField>({ m, n: ℕ }, A: Matrix<m, n, K>): A.kept ≈ A {
-    let entry: ℕ → ℕ → K := λ i j => (K.short(A.entry(i, j))).witness;
-    λ i j row column => {
-        rw(Matrix::kept, Matrix::from_rows, List::nth_tabulate(m, λ i => List::tabulate(n, entry(i)), i, row));
-        rw(or_pad, List::nth_tabulate(n, entry(i), j, column));
-        (K.short(A[i, j])).proof
     }
 }
 

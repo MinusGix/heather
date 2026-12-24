@@ -1,5 +1,6 @@
 // Linear algebra. `lib/std/linear/README.md` shows what is here.
 export import self::linear::matrix;
+export import self::linear::power;
 export import self::linear::paths;
 export import self::linear::solve;
 export import self::linear::unknowns;
