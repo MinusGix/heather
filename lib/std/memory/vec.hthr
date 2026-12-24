@@ -18,7 +18,7 @@ struct Vec<A> {
 }
 
 namespace Vec<A> {
-    fn new → Vec<A> { Vec { items: Nil } }
+    fn new() → Vec<A> { Vec { items: Nil } }
 
     // Takes room for `n` items at once. It is the empty vector, like `new`.
     fn with_room(n: Nat) → Vec<A> { new }
@@ -31,7 +31,7 @@ namespace Vec<A> {
     fn get(self: Vec<A>, i: Nat) → Option<A> { nth(self.items, i) }
 
     fn push(self: &mut Vec<A>, x: A) {
-        self.items := append(self.items, [x]);
+        self.items := self.items ++ [x];
     }
 
     // Takes the last item away.
@@ -42,7 +42,7 @@ namespace Vec<A> {
     }
 
     fn extend(self: &mut Vec<A>, xs: List<A>) {
-        self.items := append(self.items, xs);
+        self.items := self.items ++ xs;
     }
 
     // Keeps the first `n` items, and the room.
@@ -67,7 +67,7 @@ instance<A, I: Operator::Position> Operator::Store<Vec<A>, I, A> {
 }
 
 // # Room can't be seen
-theorem Vec::with_room_is_new<A>(n: Nat): Vec::with_room(n) = Vec::new<A> { Refl() }
+theorem Vec::with_room_is_new<A>(n: Nat): Vec::with_room(n) = Vec::new<A>() { Refl() }
 
 theorem Vec::reserve_keeps<A>(v: Vec<A>, n: Nat): let was := v; v.reserve(n); v = was { Refl() }
 
@@ -84,7 +84,7 @@ theorem Vec::pop_push<A>(v: Vec<A>, x: A): let was := v; v.push(x); let last := 
     ⟨cong(λ s => s.snd, _, _, split), cong(λ s => Vec::mk(s.fst), _, _, split)⟩
 }
 
-theorem Vec::pop_new<A>: Vec::pop(Vec::new<A>) = (None, Vec::new) { Refl() }
+theorem Vec::pop_new<A>: Vec::pop(Vec::new<A>()) = (None, Vec::new()) { Refl() }
 
 theorem Vec::get_set<A>(v: Vec<A>, i: Nat, x: A, h: i < v.len(), j: Nat): {
     let was := v;
