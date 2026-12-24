@@ -41,7 +41,7 @@ namespace Native {
     // Why this routine has no code, if the reason is in the routine. Area 0 is the program's
     // constants.
     fn unfit(sums: Routine → Summary, x: Part) → Option<List<u8>> {
-        if within(0, all_seen(see(sums, x.code)(param_descs(edges_for(usual_convention(x.f), x.f.params), x.f.params)))) { Some(b"it writes to a table of constants") } else { if leb(most_words(x.f.ways), 8) { None } else { Some(b"its results take more than eight words") } }
+        if within(0, all_seen(seen_of(usual_convention, sums, x))) { Some(b"it writes to a table of constants") } else { if leb(most_words(x.f.ways), 8) { None } else { Some(b"its results take more than eight words") } }
     }
 
     fn first_unfit(sums: Routine → Summary, parts: List<Part>) → Option<List<u8>> {
@@ -53,7 +53,7 @@ namespace Native {
 
     // The first part is the function itself, and the others are what it calls.
     fn refusal(sums: Routine → Summary, parts: List<Part>) → List<u8> {
-        let other := b"it needs a buffer as it was before it changed, or one of two buffers, depending on a test";
+        let other := b"it needs a buffer as it was before it changed, or calls a function that changes a buffer with two that may be the same";
         match parts {
             Nil => other,
             Cons(x, called) => match unfit(sums, x) {

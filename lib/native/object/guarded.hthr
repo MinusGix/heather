@@ -201,14 +201,14 @@ namespace Native {
         λ i _ => (chain(map_eq(λ(ps: List<Nat>) => nth_place(ps)(i), _, _, flip(all)), nth_inside(0, v.args)(i)), nth_given(k, v.args, (both_true(_, _, usual_regs(words, ways))).fst)(i))
     }
 
-    theorem back_from(v: Convention, k: Nat): (i: Nat) → all_may(gives_back(v), places_from(k)(15 + i)) = true {
+    theorem back_from(v: Convention, k: Nat): (i: Nat) → each_is(gives_back(v), places_from(k)(15 + i)) = true {
         match k {
             Zero => λ _ => Refl(),
             Succ(k) with (ih) => λ i => both_hold(_, _, way_true(_, _, _, leb_true(_, _, slot_first(i))), ih(Succ(i)))
         }
     }
 
-    theorem usual_back(words: Nat, ways: Ways()): all_may(gives_back(looking(words, [[Ty::bit]])), append((system_v(words, ways)).kept, (system_v(words, ways)).args)) = true { back_from(looking(words, [[Ty::bit]]), sub(words, 6))(0) }
+    theorem usual_back(words: Nat, ways: Ways()): each_is(gives_back(looking(words, [[Ty::bit]])), append((system_v(words, ways)).kept, (system_v(words, ways)).args)) = true { back_from(looking(words, [[Ty::bit]]), sub(words, 6))(0) }
 
     theorem over_fits(words: Nat, h: Or<Pair<sub(words, 6) = 0, way(leb(words, 6), 0, sub(words, 5)) = 0>, way(leb(words, 6), 0, sub(words, 5)) = Succ(sub(words, 6))>): way(leb(words, 6), 0, sub(words, 5)) <= Succ(sub(words, 6)) {
         match h {
@@ -221,7 +221,7 @@ namespace Native {
     theorem usual_guards(o: Layout, g: Routine, words, count: Nat, ways: Ways(), same_: count = words, conv: o.conv(g) = looking(count, [[Ty::bit]]), many: args_count(g) = count, changes: (o.sums(g)).wrote = Nil, plain: o.constants = Nil): Guards(o, g, system_v(words, ways)) {
         have is_: o.conv(g) = looking(words, [[Ty::bit]]) := chain(conv, map_eq(λ(n: Nat) => looking(n, [[Ty::bit]]), _, _, same_));
         let at_ := λ(P: Convention → Sort)(h: P(looking(words, [[Ty::bit]]))) => eq_subst_l(P, is_, h);
-        Guards::mk(Looks::mk(at_(λ v => of_regs(v) = true, guard_regs(words)), at_(λ v => (i: Nat) → i < v.over → within(15 + i, v.kept) = true, guard_stays(words)), changes, plain), at_(λ v => v.over <= Succ(sub(words, 6)), over_fits(words, over_is(words))), eq_subst_l(λ(n: Nat) => SameArgs(n, system_v(words, ways), o.conv(g)), chain(many, same_), at_(λ v => SameArgs(words, system_v(words, ways), v), usual_same(words, ways))), at_(λ v => nth_place(v.results)(0) = 0, Refl()), at_(λ v => all_may(gives_back(v), append((system_v(words, ways)).kept, (system_v(words, ways)).args)) = true, usual_back(words, ways)), usual_regs(words, ways))
+        Guards::mk(Looks::mk(at_(λ v => of_regs(v) = true, guard_regs(words)), at_(λ v => (i: Nat) → i < v.over → within(15 + i, v.kept) = true, guard_stays(words)), changes, plain), at_(λ v => v.over <= Succ(sub(words, 6)), over_fits(words, over_is(words))), eq_subst_l(λ(n: Nat) => SameArgs(n, system_v(words, ways), o.conv(g)), chain(many, same_), at_(λ v => SameArgs(words, system_v(words, ways), v), usual_same(words, ways))), at_(λ v => nth_place(v.results)(0) = 0, Refl()), at_(λ v => each_is(gives_back(v), append((system_v(words, ways)).kept, (system_v(words, ways)).args)) = true, usual_back(words, ways)), usual_regs(words, ways))
     }
 
     // ## In memory

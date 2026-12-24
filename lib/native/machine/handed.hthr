@@ -95,7 +95,7 @@ namespace Native {
     theorem span_exact(at_: Nat → Range, w: Width, a, k, v: Nat, xs: List<BitVec(bits(w))>, { words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), n: Nat, e: a = c + n, g: BufShows(at_, w, Buf::mk(Arg::at_(a), Arg::at_(a + 1), k, v), xs, s)): span_range(words, Span::mk(n, w)) = Range::mk(s.at(a), len(xs) * bytes_of(w)) { cong_args(Range::mk, flip(handed_at(h, e)), size_right(words, Span::mk(n, w), len(xs), chain(flip(handed_at(h, one_further(a, c, n, 1, e))), g.size), g.lies.small)) }
 
     // The caller has said of an area that has them all what it says of these bytes.
-    theorem spans_inside({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), { words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), us: List<Ty>): (vs: Vals(us)) → (a, n, k: Nat) → a = c + n → ParamsAt(A, us)(vs)(a)(own_areas(us)(k))(s) → (i, m: Nat) → m = k + i → Range::Inside(span_ranges(words, spans(us)(n))(i), A.at_(m)) {
+    theorem spans_inside({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), { words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), us: List<Ty>): (vs: Vals(us)) → (a, n, k: Nat) → a = c + n → ParamsAt(A.at_, us)(vs)(a)(own_areas(us)(k))(s) → (i, m: Nat) → m = k + i → Range::Inside(span_ranges(words, spans(us)(n))(i), A.at_(m)) {
         match us {
             Nil => λ _ _ _ _ _ _ _ _ _ x in_ => false_elim(below_zero(_, in_)),
             Cons(u, us) with (ih) => match u {
@@ -110,7 +110,7 @@ namespace Native {
     }
 
     // The arguments are the same when each buffer is exactly those bytes.
-    theorem given_exactly({ own: Rights }, { f: Frame(own) }, { may, may': Nat → Bool }, A: Areas(own, f, may), B: Areas(own, f, may'), { words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), us: List<Ty>): (vs: Vals(us)) → (a, n, k: Nat) → a = c + n → ((i, m: Nat) → m = k + i → B.at_(m) = span_ranges(words, spans(us)(n))(i)) → ParamsAt(A, us)(vs)(a)(own_areas(us)(k))(s) → ParamsAt(B, us)(vs)(a)(own_areas(us)(k))(s) {
+    theorem given_exactly({ own: Rights }, { f: Frame(own) }, { may, may': Nat → Bool }, A: Areas(own, f, may), B: Areas(own, f, may'), { words: Nat → Bits(64) }, { c: Nat }, { s: Mach }, h: Handed(words, c, s), us: List<Ty>): (vs: Vals(us)) → (a, n, k: Nat) → a = c + n → ((i, m: Nat) → m = k + i → B.at_(m) = span_ranges(words, spans(us)(n))(i)) → ParamsAt(A.at_, us)(vs)(a)(own_areas(us)(k))(s) → ParamsAt(B.at_, us)(vs)(a)(own_areas(us)(k))(s) {
         match us {
             Nil => λ _ _ _ _ _ _ _ => (),
             Cons(u, us) with (ih) => match u {
@@ -249,14 +249,14 @@ namespace Native {
 
     theorem word_after(c, i: Nat): c + 1 + i = c + Succ(i) { by omega }
 
-    theorem raw_params({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), s: Mach, n: Nat): (at_: Nat → Bits(64)) → (c: Nat) → (areas: List<Nat>) → ((i: Nat) → s.at(c + i) = at_(i)) → ParamsAt(A, words(n))(given_words(n)(at_))(c)(areas)(s) {
+    theorem raw_params(area: Nat → Range, s: Mach, n: Nat): (at_: Nat → Bits(64)) → (c: Nat) → (areas: List<Nat>) → ((i: Nat) → s.at(c + i) = at_(i)) → ParamsAt(area, words(n))(given_words(n)(at_))(c)(areas)(s) {
         match n {
             Zero => λ _ _ _ _ => (),
             Succ(_) with (ih) => λ at_ c areas h => (chain(map_eq(s.at, _, _, flip(no_step(c))), h(0)), ih(λ i => at_(Succ(i)), c + 1, _, λ i => chain(map_eq(s.at, _, _, word_after(c, i)), h(Succ(i)))))
         }
     }
 
-    theorem raw_given({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), o: Layout, g: Routine, n: Nat, regs: Nat → Bits(64), m: Bytewise): GivenInside(A, o.slots(g), o.conv(g), words(n), given_words(n)(passed(f, o, g, regs, m)), entered(f, regs, m)) { raw_params(A, _, n)(_, _, _, handed_words(f, o, g, regs, m)) }
+    theorem raw_given({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), o: Layout, g: Routine, n: Nat, regs: Nat → Bits(64), m: Bytewise): GivenInside(A, o.slots(g), o.conv(g), words(n), given_words(n)(passed(f, o, g, regs, m)), entered(f, regs, m)) { raw_params(A.at_, _, n)(_, _, _, handed_words(f, o, g, regs, m)) }
 
     // What the code of a guard for `g` has to say.
     fn Tells(own: Rights, o: Layout, g: Routine, n: Nat, p: Layout, name, more: Nat, at_: Linear) → Sort(1) { (at': Nat → Bits(64)) → Serves(own, p, more, at_, at_, guard_of(name, raw(n)), given_words(n)(at'), answered(pairs_apart(at', mixable(o, g)))) }

@@ -90,23 +90,23 @@ namespace Native {
         }
     }
 
-    theorem one_ran({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), n: Nat, o: WordOp, s: Mach, mem: OpMem(f, o, s)): Ran(own, f, may, A, n, [WordIns::def(n, o)], Succ(n), Nil, s) { Ran::mk((mem, ()), by omega, λ k low => put_other(s.at, n, k, op_value(o, s), above(k, n, low)), wrote_none(A, Nil, s.mem), none_may(may)) }
+    theorem one_ran({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, n: Nat, o: WordOp, s: Mach, mem: OpMem(f, o, s)): Ran(own, f, may, A, who, next, n, [WordIns::def(n, o)], Succ(n), Nil, s) { Ran::mk((mem, ()), by omega, λ k low => put_other(s.at, n, k, op_value(o, s), above(k, n, low)), wrote_none(A, who, next, Nil, s.mem)) }
 
-    struct SequenceRight(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), x: Arg, n: Nat, os: List<WordOp>, k, m: Nat, xs: Nat → Bits(64), s: Mach) {
-        ran: Ran(own, f, may, A, m, sequence(x, n, os)(m), past(os)(m), Nil, s),
+    struct SequenceRight(own: Rights, f: Frame(own), may: Nat → Bool, A: Areas(own, f, may), who: Nat → Nat, next: Nat, x: Arg, n: Nat, os: List<WordOp>, k, m: Nat, xs: Nat → Bits(64), s: Mach) {
+        ran: Ran(own, f, may, A, who, next, m, sequence(x, n, os)(m), past(os)(m), Nil, s),
         has: SoFar(x, n, past(os)(k), past(os)(m), outcomes(s.mem, os)(k)(xs), run_all(sequence(x, n, os)(m))(s))
     }
 
-    theorem sequence_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), x: Arg, n: Nat, os: List<WordOp>): (k, m: Nat) → (xs: Nat → Bits(64)) → (s: Mach) → m = n + k → in_order(os)(k) = true → SoFar(x, n, k, m, xs, s) → SequenceRight(own, f, may, A, x, n, os, k, m, xs, s) {
+    theorem sequence_right({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next: Nat, x: Arg, n: Nat, os: List<WordOp>): (k, m: Nat) → (xs: Nat → Bits(64)) → (s: Mach) → m = n + k → in_order(os)(k) = true → SoFar(x, n, k, m, xs, s) → SequenceRight(own, f, may, A, who, next, x, n, os, k, m, xs, s) {
         match os {
-            Nil => λ k m xs s place ok h => SequenceRight::mk(ran_nothing(A, m, s), h),
+            Nil => λ k m xs s place ok h => SequenceRight::mk(ran_nothing(A, who, next, m, s), h),
             Cons(o, os) with (ih) => λ k m xs s place ok h => {
                 let b := both_true(_, _, ok);
                 let c := both_true(_, _, b.fst);
                 have value: op_value(placed_op(x, n, o), s) = op_value(o, Mach::mk(xs, s.mem)) := op_same(o, _, Mach::mk(xs, s.mem), s, Refl(), args_agree(x, n, k, xs, s, h(s.at, λ _ _ => Refl()), op_args(o), c.snd));
                 have now: SoFar(x, n, Succ(k), Succ(m), put(xs, Succ(k), op_value(o, Mach::mk(xs, s.mem))), Mach::set(s, m, op_value(placed_op(x, n, o), s))) := eq_subst_l(λ(v: Bits(64)) => SoFar(x, n, Succ(k), Succ(m), put(xs, Succ(k), op_value(o, Mach::mk(xs, s.mem))), Mach::set(s, m, v)), value, one_further(x, n, k, m, xs, s, place, h, _));
                 let rest := ih(Succ(k), Succ(m), _, _, next_place(n, k, m, place), b.snd, now);
-                SequenceRight::mk(ran_then(one_ran(A, m, placed_op(x, n, o), s, memory_unused(f, o, _, s, c.fst)), rest.ran), rest.has)
+                SequenceRight::mk(ran_then(one_ran(A, who, next, m, placed_op(x, n, o), s, memory_unused(f, o, _, s, c.fst)), rest.ran), rest.has)
             }
         }
     }

@@ -17,6 +17,7 @@ import native::code;
 import self::flow;
 import self::laid;
 import self::frame;
+import self::names;
 
 namespace Native {
     // ## The convention
@@ -88,23 +89,6 @@ namespace Native {
         }
     }
 
-    fn nth_place(ps: List<Nat>) → Nat → Nat {
-        match ps {
-            Nil => λ _ => 0,
-            Cons(p, _) with (rest) => λ k => match k {
-                Zero => p,
-                Succ(k) => rest(k)
-            }
-        }
-    }
-
-    fn within(a: Nat, xs: List<Nat>) → Bool {
-        match xs {
-            Nil => false,
-            Cons(x, _) with (rest) => way(same(x, a), true, rest)
-        }
-    }
-
     // ## Calls
     // The arguments in words of their own, one after another.
     fn args_count(f: Routine) → Nat { after_params(f.params)(0) }
@@ -138,29 +122,25 @@ namespace Native {
     fn from_inside(n: Nat, v: Convention) → Convention { Convention::mk(all_inside(n, v.args), v.results, Cons(15 + n, all_inside(n, v.kept)), v.over) }
 
     // What a caller has to know of a routine besides its types: the buffers that it may
-    // change, and the ones that each way to return gives back. The buffers among its
-    // parameters are numbered in order, from 1. Number 0 is the constants of the program.
+    // change, and for each way to return, which ones it may give back. The buffers among its
+    // parameters are numbered in order, from 1. Number 0 is the constants of the program. A
+    // way that has nothing here is one that it never returns by.
     struct Summary {
         wrote: List<Nat>,
-        back: Nat → List<Nat>
+        back: Nat → Option<Homes()>
     }
 
-    // `areas` says for each buffer among the arguments in which area of the caller it lies.
+    // `areas` has the caller's number for each buffer among the arguments. The numbers below
+    // `next` mean something there, and `names` says what is known of them.
     struct Call {
         f: Routine,
-        areas: List<Nat>
+        areas: List<Nat>,
+        names: Names(),
+        next: Nat
     }
 
-    // The caller's area for each number that the called routine has.
+    // The caller's number for each number that the called routine has.
     fn numbered(areas: List<Nat>) → List<Nat> { Cons(0, areas) }
-
-    // The caller's areas of the buffers with these numbers.
-    fn as_called(areas: List<Nat>, xs: List<Nat>) → List<Nat> {
-        match xs {
-            Nil => Nil,
-            Cons(x, _) with (rest) => Cons(nth_place(areas)(x), rest)
-        }
-    }
 
     // An instruction, a call, or the address of a constant: `d` gets the place that is `k`
     // bytes into the program's constants. What the last two do depends on the program.

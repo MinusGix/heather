@@ -28,6 +28,7 @@ import self::ins;
 import self::x86;
 import self::words;
 import self::select;
+import self::names;
 import self::know;
 import self::calling;
 import self::assign;
@@ -40,12 +41,11 @@ namespace Native {
     // from `out` on the results.
     struct Edges {
         first: Nat,
-        out: Nat,
-        areas: List<Nat>
+        out: Nat
     }
 
     // With `first` kept places.
-    fn edges(first: Nat, params: List<Ty>) → Edges { Edges::mk(first, after_params(params)(first), own_areas(params)(1)) }
+    fn edges(first: Nat, params: List<Ty>) → Edges { Edges::mk(first, after_params(params)(first)) }
 
     // The return address counts as a kept place, besides those of the convention.
     fn edges_for(v: Convention, params: List<Ty>) → Edges { edges(Succ(len(v.kept)), params) }
@@ -59,12 +59,42 @@ namespace Native {
     // The buffers with these numbers may change.
     fn changing(areas: List<Nat>) → Nat → Bool { λ i => within(i, areas) }
 
-    fn param_descs(x: Edges, params: List<Ty>) → Table<Desc> { push_params(params, Nil)(Table::empty(), x.first, x.areas) }
+    fn param_descs(x: Edges, params: List<Ty>) → Table<Desc> { push_params(params, Nil)(Table::empty(), x.first, own_areas(params)(1)) }
 
-    // Where each way to return has its words, and the areas of the buffers it gives back.
-    fn ways_back(sums: Routine → Summary, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Nat → Way { λ l => Way::mk(x.out, sent_to(see(sums, code)(param_descs(x, params)), l)) }
+    // The buffers among the parameters have the numbers from 1 on. This is the first one after
+    // them.
+    fn few_of(params: List<Ty>) → Nat { Succ(buffers_in(params)) }
 
-    fn select_all(sums: Routine → Summary, may: Nat → Bool, all: List<BitVec(8)>, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Picked { select_code(sums, may, all, code)(x.out + most_words(ways), param_descs(x, params), Nil, ways_back(sums, x, params, ways, code)) }
+    fn homes_told(o: Option<Homes()>) → Homes() {
+        match o {
+            None => Nil,
+            Some(homes) => homes
+        }
+    }
+
+    // Where each way to return has its words, and what is known of the buffers there: what
+    // the callers were told.
+    fn ways_back(out, few: Nat, told: Nat → Option<Homes()>) → Nat → Way { λ l => Way::mk(out, few, names_with(Nil, few, homes_told(told(l)))) }
+
+    // The first `n` ways: if the callers were told that the routine never returns by one, it
+    // doesn't.
+    fn as_told(n: Nat) → (Nat → Option<Homes()>) → (Nat → Option<List<Nat>>) → Bool {
+        match n {
+            Zero => λ _ _ => true,
+            Succ(_) with (rest) => λ told marks => and_then(match told(0) {
+                None => is_none(marks(0)),
+                Some(_) => true
+            }, rest(λ l => told(Succ(l)), λ l => marks(Succ(l))))
+        }
+    }
+
+    // `may` and `told` are what the callers were told of the routine: the buffers that it may
+    // change, and those that it gives back.
+    fn select_all(sums: Routine → Summary, may: Nat → Bool, told: Nat → Option<Homes()>, all: List<BitVec(8)>, x: Edges, params: List<Ty>, ways: Ways(), code: Native::Code(ways, Table::of_list(params))) → Picked {
+        let few := few_of(params);
+        let p := select_code(sums, few, may, all, code)(x.out + most_words(ways), few, Nil, param_descs(x, params), Nil, ways_back(x.out, few, told));
+        Picked::mk(and_then(p.ok, as_told(len(ways))(told, mark_at(p.wrote))), p.code, p.wrote)
+    }
 
     // The flow for a routine, with its plan tested.
     struct Finished {
