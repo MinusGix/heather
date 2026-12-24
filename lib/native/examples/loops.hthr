@@ -23,7 +23,9 @@ fn table_sum(xs: List<u64>, h, w: u64) → u64 {
     for y in h {
         for x in w {
             let k: u64 = y * w + x;
-            if k < 1000 { s := s + k; }
+            if k < 1000 {
+                s := s + k;
+            }
         }
     }
     s

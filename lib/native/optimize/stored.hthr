@@ -23,11 +23,11 @@ namespace Native {
             fn only(vars: List<Ty>, o: Op, args: Terms(vars, takes(o))) → Terms(vars, [gives(o)]) { Terms::op(o, Nil, args, Terms::none) }
 
             // These variables, one after another.
-            fn one(vars: List<Ty>, t: Ty, x: In<Ty>(vars, t)) → Terms(vars, [t]) { Terms::var(t, Nil, x, Terms::none) }
+            fn one(vars: List<Ty>, t: Ty, x: In<Ty>(vars, t)) → Terms(vars, [t]) { Terms::var (t, Nil, x, Terms::none) }
 
-            fn two(vars: List<Ty>, t, u: Ty, x: In<Ty>(vars, t), y: In<Ty>(vars, u)) → Terms(vars, [t, u]) { Terms::var(t, _, x, one(vars, u, y)) }
+            fn two(vars: List<Ty>, t, u: Ty, x: In<Ty>(vars, t), y: In<Ty>(vars, u)) → Terms(vars, [t, u]) { Terms::var (t, _, x, one(vars, u, y)) }
 
-            fn three(vars: List<Ty>, t, u, r: Ty, x: In<Ty>(vars, t), y: In<Ty>(vars, u), z: In<Ty>(vars, r)) → Terms(vars, [t, u, r]) { Terms::var(t, _, x, two(vars, u, r, y, z)) }
+            fn three(vars: List<Ty>, t, u, r: Ty, x: In<Ty>(vars, t), y: In<Ty>(vars, u), z: In<Ty>(vars, r)) → Terms(vars, [t, u, r]) { Terms::var (t, _, x, two(vars, u, r, y, z)) }
 
             fn first(t: Ty, us: List<Ty>) → In<Ty>(Cons(t, us), t) { In::here(us, t) }
 
@@ -78,7 +78,7 @@ namespace Native {
 
             fn old(w: Width) → Terms(places(w), takes(Op::load(w))) { Terms::op(Op::store(w), _, three(places(w), Ty::buffer(w), Ty::word(Width::w64), Ty::word(w), first(Ty::buffer(w), _), second(_, Ty::word(Width::w64), _), third(_, _, Ty::word(w), _)), one(places(w), Ty::word(Width::w64), fourth(_, _, _, Ty::word(Width::w64), _))) }
 
-            fn new(w: Width) → Terms(places(w), [Ty::word(w)]) { only(places(w), Op::select(w), Terms::op(Op::compare(Compare::equal, Width::w64), _, met(w), Terms::var(Ty::word(w), _, third(_, _, Ty::word(w), _), before(w)))) }
+            fn new(w: Width) → Terms(places(w), [Ty::word(w)]) { only(places(w), Op::select(w), Terms::op(Op::compare(Compare::equal, Width::w64), _, met(w), Terms::var (Ty::word(w), _, third(_, _, Ty::word(w), _), before(w)))) }
 
             // `store(b, i, v)` read at `j` is `v` if `i` is `j`, and else what `b` has there.
             fn load_stored(w: Width) → Equation {

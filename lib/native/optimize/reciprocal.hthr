@@ -131,7 +131,9 @@ namespace Native {
             // `let x <- a; …` goes on with what `a` found.
             fn bind<A, B>(o: Option<A>, next: A → Option<B>) → Option<B> { Option::and_then(o, next) }
 
-            record Shown(P: Sort) { is: P }
+            record Shown(P: Sort) {
+                is: P
+            }
 
             // The fact, if the test says so.
             fn sure(b: Bool) → Option<Shown(b == true)> {
