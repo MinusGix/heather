@@ -1,6 +1,7 @@
 // What to tell a person when Linux could not do something.
 import self::text;
 export import self::answer;
+import std::core::result;
 import std::text::decimal;
 
 namespace Error {
@@ -32,5 +33,13 @@ theorem says_number(number: Nat, a: ¬(number = 0), b: ¬(number = 2), c: ¬(num
         21 => false_elim(e(Refl())),
         28 => false_elim(f(Refl())),
         _ => Refl(),
+    }
+}
+
+// `Ok`, if there was no trouble.
+fn ok_unless(trouble: Option<Error>) → Result<Unit, Error> {
+    match trouble {
+        None => Ok(()),
+        Some(why) => Err(why),
     }
 }
