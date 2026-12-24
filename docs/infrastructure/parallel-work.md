@@ -56,7 +56,7 @@ When a thread finishes, the next one in this list starts that isn't waiting for 
 | --- | --- | --- |
 | 145 | ARM: the model, and the view of one thread | nothing. Given to the thread of the race, for when that is done |
 | 146 | Several threads: whoever holds a lock can reason as if alone | step 4 of [ownership](../language/ownership-k1-design.md#12-the-order-of-work-and-the-questions) |
-| 149 | Tactics written in Heather | the design waits for nothing, building it for the editor |
+| 149 | Tactics written in Heather | the comparison of designs, on `claude/tactic-design` by the thread of the editor |
 
 A library thread first finishes one file for Minus to read. The others are written like it.
 
