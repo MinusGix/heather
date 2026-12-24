@@ -241,7 +241,7 @@ namespace Elf {
             low,
             flip(chain(map_eq(λ(a: Linear) => BitVec::add(a, bv(8 * room, 64)), _, _, flip(BitVec::sub_eq_add_neg(v.gpr.rsp, bv(8 * room, 64)))), BitVec::sub_add_cancel(v.gpr.rsp, bv(8 * room, 64)))),
             begins.room(8 * room, le_refl(_)),
-            λ s one a below inside => none_some(chain(flip(begins.apart(a, begins.below(8 * room, le_refl(_), a, below))), (here(program, ordered, s, one, a, inside)).there))
+            λ s one a below inside => none_some(chain(flip(begins.apart(a, stack.under(a, begins.below(8 * room, le_refl(_), a, below)))), (here(program, ordered, s, one, a, inside)).there))
         )
     }
 }

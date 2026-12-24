@@ -716,7 +716,7 @@ In words: `cat` is a process of this program, started with any command, and unti
 | Every byte of the file's parts is in memory at its address. The program may read them, and run or write those of which the file says so | gABI, `PT_LOAD` and `p_flags` |
 | The stack is somewhere else, below 2^47, and isn't code. There is as much of it below RSP as the program needs, up to 8 MiB unless Linux is told otherwise | elf(5), `PT_GNU_STACK`; execve(2); getrlimit(2) |
 | RSP is a multiple of 16 | System V ABI for AMD64, 3.4.1 |
-| RSP points at the number of words of the command. Then come their addresses and a zero, then the addresses of the settings (the environment) and a zero. At each address is the text, with a zero at its end and none inside | the same, "Initial Process Stack" |
+| RSP points at the number of words of the command. Then come their addresses and a zero, then the addresses of the settings (the environment) and a zero. At each address is the text, with a zero at its end and none inside. All of this is in the stack from RSP on, so nothing that a program writes below RSP changes it | the same, "Initial Process Stack" |
 | `SYSCALL` works: EFER.SCE is on, with a proper address in LSTAR, and FRED is off, which would send it elsewhere (`Switches::calls`) | the same, A.2.1 |
 | The files 0, 1 and 2 are open. A file that Linux opens later gets a number that no open file has (`Process.numbers`) | what a shell does, dup2(2); open(2) |
 

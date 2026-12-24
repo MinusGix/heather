@@ -37,16 +37,16 @@ namespace Started {
 
     fn view(v: View) → View { v with { rip = bv(0x4000B0, 64), gpr = v.gpr with { rsp = bv(stack.top, 64) }, mem = mem } }
 
-    fn own → Rights { Hello::program.rights(stack) }
-
-    theorem moved({ i, n, end: Nat }, top: Nat, h: i + n <= end): (top + i) + n <= top + end { by omega }
+    fn own → Rights { stack.given }
 
     theorem from_file(la: Linear, use: Use, b: Byte, here: (Hello::program.image).at(la) = Some((use, b))): mem(la) = b {
         rw(mem, here);
         Refl()
     }
 
-    theorem reads(i, n: Nat, fits: ble(i + n, 96) = true): Rights::Reads(own, Range(start = bv(stack.top + i, 64), size = n)) { λ a at => Inr(Stack::writes(Hello::program, stack, le_of_leb(_, _, Refl()), stack.top + i, n, further(i, from_start(stack.low, stack.below)), moved(stack.top, le_of_leb(_, _, fits)))(a, at)) }
+    theorem moved({ i, n, end: Nat }, top: Nat, h: i + n <= end): (top + i) + n <= top + end { by omega }
+
+    theorem reads(i, n: Nat, fits: ble(i + n, 96) = true): Rights::Reads(own, Range(start = bv(stack.top + i, 64), size = n)) { stack.given_reads(le_of_leb(_, _, Refl()), stack.top + i, n, from_start(stack.top, i), moved(stack.top, le_of_leb(_, _, fits))) }
 
     theorem word_at(i, x: Nat, fits: ble(i + 8, 96) = true, is: Bytewise::word(mem, 64, 8, bv(stack.top + i, 64)) = bv(x, 64)): Linux::Word(own, mem, bv(stack.top + i, 64), bv(x, 64)) { Linux::Word(may = reads(i, 8, fits), is = is) }
 
