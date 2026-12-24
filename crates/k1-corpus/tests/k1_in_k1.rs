@@ -120,7 +120,7 @@ fn quote(ty: &Expr) -> String {
 }
 
 fn exercise() {
-    let (mut module, mut replay) = load("k1/elab/pipeline.hthr", 17, (424, 62));
+    let (mut module, mut replay) = load("k1/elab/pipeline.hthr", 17, (425, 62));
     // Rust supplies both the parser outcome and the size of the checked
     // signature. None and Some(0) distinguish rejection from an empty file.
     for (i, (src, valid)) in [

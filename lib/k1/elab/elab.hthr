@@ -8,7 +8,7 @@ import self::rewrite;
 // even if nothing uses it, so the kernel checks its annotation.
 fn block_term(t, v, u, x: Expr) → Expr {
     let unit := EUnit(Lit(0));
-    match both(expr_eq(x, v), expr_eq(u, t)) {
+    match expr_eq(x, v) {
         true => App(Lam(t, Var(0)), v),
         false => App(App(Lam(u, Lam(unit, Var(1))), x), App(App(Lam(t, Lam(unit, Var(0))), v), ETriv(Lit(0)))),
     }
