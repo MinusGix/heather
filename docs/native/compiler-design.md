@@ -1717,17 +1717,18 @@ fn main(out: &mut Output) { greet(&mut out) }       // a call of `write`
 of its own in front:
 
 ```
-lea  rsp, [rsp - 4096]     room for a buffer, if the program wants one
-mov  rdi, rsp              where it is
-mov  esi, 4096             and how long
+mov  edi, 0x10000000       where its memory is, if it has some
+mov  esi, 4096             and how many words
 call main
 movzx edi, al              the exit status, or `xor edi, edi` if `main` returns none
 mov  eax, 231              the number of `exit_group`
 syscall
 ```
 
-`Standalone` says what such a program is: its routines, which one is `main`, how large its buffer is, which things of the outside it is lent, and whether it returns the exit status. `main` is an ordinary function from the things before to the things afterwards. What was in the buffer at first isn't known, so the theorem
+`Standalone` says what such a program is: its routines, which one is `main`, what memory it has (`Room`), which things of the outside it is lent, and whether it returns the exit status. `main` is an ordinary function from the things before to the things afterwards. What was in the memory at first isn't known, so the theorem
 about `main` has to hold for whatever is in it (`Standalone::Does`). `ok` tests the program, also that nothing in it calls itself. So the stack that it takes is one number for all runs.
+
+*The memory* is a row of words at a fixed address. It is a part of the file that has only a size: Linux makes it, all zeros, before the first instruction ([`room`](../../lib/native/machine/room.hthr)). It has nothing to do with the stack, so it can be up to 32 GiB, and it is where a program has its [heap](program-memory.md).
 
 `heather build main.hthr` writes such a program from its source, with this proof (`crates/k1-cli/src/build/native/program.rs`). `Standalone::Made` is the theorem about the file, and [`hello`](../../lib/native/examples/hello.hthr) shows the steps in one place. *Example:* `fn main() → u8 { 42 }` ends with 42.
 

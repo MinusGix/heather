@@ -335,7 +335,7 @@ plain C. It is there to check these assumptions.
 file, the program gets to the system call that writes the function's result, or it stops because a precondition doesn't hold. It uses no axioms. Instead of a linker, a caller and a header, it rests on these:
 
 - **Linux starts a program as the format says** (`Elf::Started`). Our description of the format is [`Elf::read_program`](../lib/native/executable/format.hthr). Linux puts each segment in memory at its address
-  and with its rights, starts at the entry, and `rsp` points to the end of a stack that is apart from the segments. Nothing is assumed about the other registers. That this *can* hold for each such program is proved (`can_be_started`).
+  and with its rights, fills it up with zeros if it is larger there than in the file, starts at the entry, and `rsp` points to the end of a stack that is apart from the segments. Nothing is assumed about the other registers. That this *can* hold for each such program is proved (`can_be_started`).
 - **There is enough stack.** The theorem names the number of words, except for functions that call themselves.
 - **Linux writes the bytes that it is asked to write**, and the command shows them as the right value. The theorem ends at the system call, and Rust code does the rest.
 
