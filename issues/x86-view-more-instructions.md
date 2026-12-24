@@ -12,7 +12,7 @@ milestone: [nc-way-down]
 `Need::never`, so nothing can be proved about code that has it.
 
 [The list of what is covered](../docs/native/x86-instructions.md#what-is-covered) has grown by the bit instructions, MULX, ADCX and
-ADOX, double shifts, vectors of 128 and 256 bits, SHA, AES, PCLMULQDQ and floating point.
+ADOX, double shifts, vectors of 128 and 256 bits, SHA, AES, PCLMULQDQ, floating point, and MOVS and STOS with REP.
 
 ## Still missing
 
@@ -31,6 +31,8 @@ Needing something new in the view:
 - AVX-512: ZMM registers, XMM16 to XMM31 and the masks
 - x87 and MMX: the register stack
 - non-temporal stores: they are a different event in memory
+- LODS, CMPS and SCAS, which load into a register or stop at a comparison
+- MOVS and STOS downwards, and MOVS between ranges that overlap. The proof lets the stores of a batch happen in any order
 
 For later work on several threads: locked forms, and XCHG and XADD with memory.
 

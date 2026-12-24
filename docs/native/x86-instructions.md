@@ -12,6 +12,7 @@ Which instructions a proof about machine code can use, and how to add one. The v
 | Arithmetic | ADD, ADC, SUB, SBB, AND, OR, XOR, CMP, TEST, INC, DEC, NEG, NOT, MUL, IMUL, DIV, IDIV, MULX, ADCX, ADOX, and CLC, STC, CMC, CLD, STD, SAHF |
 | Bits | SHL, SHR, SAR, ROL, ROR, SHLX, SHRX, SARX, RORX, SHLD, SHRD, BSF, BSR, TZCNT, LZCNT, POPCNT, BT, BTS, BTR, BTC, ANDN, BEXTR, BZHI, BLSR, BLSI, BLSMSK, PDEP, PEXT, CRC32, SETcc |
 | Jumps | JMP, Jcc, CALL, RET, and jumps through a register or memory |
+| Strings | MOVS and STOS in all four sizes, alone and with REP |
 | Vectors | with SSE and VEX, 128 and 256 bits: loads and stores, moves, integer arithmetic and logic, comparisons, PTEST, PMOVMSKB, shuffles, shifts, blends, inserts and extracts |
 | Cryptography | SHA-1 and SHA-256, AES, PCLMULQDQ, GFNI, VZEROUPPER |
 | Floating point | single and double precision: arithmetic, FMA, comparisons, rounding, conversions |
@@ -24,6 +25,7 @@ it, and nothing wrong either.
 - Locked forms, and XCHG and XADD with memory. Other threads can see these, so they belong to the work on several threads.
 - RCL and RCR, LEAVE, POP to memory, JRCXZ and LOOP, LAHF.
 - FS and GS, 32-bit addresses, and the APX forms.
+- LODS, CMPS and SCAS. MOVS and STOS downwards (DF set), and MOVS between ranges that overlap.
 - 16-bit BSWAP, and SHLD and SHRD by more than the width: the result is undefined.
 - AVX-512, MMX, x87, gathers, masked moves, non-temporal stores, PCMPESTRI and its relatives.
 - Some SSE forms with an operand in memory (PUNPCKL and PUNPCKH, shifts by a count, MOVDDUP), VPBROADCAST from memory and
@@ -66,6 +68,25 @@ function, and the proof is one of the general theorems in
 (a new kind of operand, for example) needs a case in the files above, once. A step may stop halfway only if it is the last one
 or nothing before it has changed anything, and `recipe_fits` computes whether that holds.
 
+## String instructions
+
+A processor may stop a `rep movsb` between any two bytes for an interrupt, with RCX, RSI, RDI and memory partly advanced, and go on
+later. It may work in batches and store the bytes of a batch in any order that the model allows. A program proof sees none
+of that. The instruction is one step, like any other:
+
+| | Asks for | Afterwards |
+| --- | --- | --- |
+| MOVS | DF is clear, the target is writable, the source readable, and they don't overlap | RSI and RDI are past the ranges, RCX is 0 with REP, the bytes are copied |
+| STOS | DF is clear, the target is writable | RDI is past the range, RCX is 0 with REP, the bytes are those of AL to RAX |
+
+So the proof of [`memcpy` with `rep movsb`](../../lib/x86/Thread/Programs/RepMovs.hthr) has no loop and no induction, and its cost doesn't
+depend on the length.
+
+`Strings::gets_there` ([`StringSteps`](../../lib/x86/Thread/Insn/StringSteps.hthr)) shows that every run gets to the end, by
+induction on what is left. A processor may also stop before it has done anything new, but then it sets RF, and not twice in a row.
+The assumption that instructions aren't interrupted forever counts an instruction as done only when it has finished, not when it stopped
+halfway.
+
 ## What checking costs
 
 For code without jumps, in thousands of steps:
@@ -106,4 +127,5 @@ Each is proved from its bytes to the full machine, in [`Programs`](../../lib/x86
 | [`MulRow`](../../lib/x86/Thread/Programs/MulRow.hthr) | two carry chains at once, with MULX, ADCX and ADOX |
 | [`MemchrAvx`](../../lib/x86/Thread/Programs/MemchrAvx.hthr) | 32 bytes at a time, with two loops |
 | [`Sha256Rounds`](../../lib/x86/Thread/Programs/Sha256Rounds.hthr) | four rounds of SHA-256, against the library's specification |
+| [`RepMovs`](../../lib/x86/Thread/Programs/RepMovs.hthr), [`RepStos`](../../lib/x86/Thread/Programs/RepStos.hthr) | `memcpy` and `memset` in one repeated instruction |
 | [`MulAdd`](../../lib/x86/Thread/Programs/MulAdd.hthr) | `a * b + c` on doubles, for every rounding mode |

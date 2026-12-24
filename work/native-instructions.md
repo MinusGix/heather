@@ -6,7 +6,7 @@ reviewed: 2026-12-24
 The compiler can use any instruction that makes ordinary code fast, and a proof about it is as easy as one about ADD.
 
 ## Evidence
-- `memchr` with AVX2 looks at 32 bytes at a time, and is proved from its bytes to the full machine. So are four rounds of SHA-256 with the SHA instructions, two carry chains at once with ADCX and ADOX, a population count, and `a * b + c` on doubles.
+- `memchr` with AVX2 looks at 32 bytes at a time, and is proved from its bytes to the full machine. So are four rounds of SHA-256 with the SHA instructions, two carry chains at once with ADCX and ADOX, a population count, `a * b + c` on doubles, and `memcpy` with one `rep movsb`, which may be interrupted at any byte.
 - Adding ANDN took ten lines and no proof: a recipe says what it reads, computes and writes, and the rest follows.
 - Checking is linear in the length of the code. 128 instructions with a load in every four took 5.3 million kernel steps before, and take 0.35 million now.
 - 13,396 cases from real processors agree with the model, and none differs.

@@ -1077,7 +1077,8 @@ bytes that we emit.
     accessed or dirty.
   - After an interrupt or a page fault the kernel brings the thread back with the same view. It may be on another
     processor, in other physical memory, with other page tables.
-  - The kernel doesn't interrupt the same instruction forever.
+  - The kernel doesn't interrupt the same instruction forever. A `rep movsb` may stop halfway as often as it likes, but
+    has to finish at some point.
   - Processors keep running.
 
 **How this fits a real Linux process:**
@@ -1109,7 +1110,7 @@ bytes that we emit.
 **Instructions.** One function, [`Act`](../../lib/x86/Thread/Act.hthr), says what each instruction does to a view, using the model's own
 arithmetic. One theorem says that the full model does the same (`Insn/Run`). It covers the 64-bit integer
 instructions in all four sizes with BMI1, BMI2 and ADX, vectors of 128 and 256 bits with SSE and AVX, SHA, AES,
-PCLMULQDQ, and scalar and packed floating point. [The list](x86-instructions.md#what-is-covered) also says what is missing:
+PCLMULQDQ, scalar and packed floating point, and MOVS and STOS with REP. [The list](x86-instructions.md#what-is-covered) also says what is missing:
 above all locked forms, FS and GS, AVX-512 and x87. If the code generator uses one of these, the proof asks for something
 false.
 
