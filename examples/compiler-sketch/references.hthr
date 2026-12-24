@@ -7,8 +7,8 @@
 // In order: places, the meaning and the machine, the check of one operation, calls, whose turn
 // it is, loops and joins, the whole check, and programs, some of them refused. The theorems to
 // look at are `never_stuck` (the check has an answer for every program), `references_right`
-// (what passes is right), `references_apart` (two references that may be used are apart, unless
-// one was taken from the other), and `append_in_place` (one program, down to memory).
+// (what passes is right), `one_at_a_time` (two references are apart, or using one ends the other), and
+// `append_in_place` (one program, down to memory).
 //
 // Left out: shared references, types with several shapes, ranges of an array, owners that are
 // local to a function, generics with traits, threads, freeing memory and running out of it.
@@ -2956,9 +2956,9 @@ namespace Places {
     }
 
     // # Whose turn it is
-    // Rust's rule: of two names for the same memory only one may be used, unless one was taken
-    // from the other. Using a name ends the others. Nothing above needs this for addresses. It
-    // is here so that two references that may be used are always apart: `two_names`.
+    // Rust's rule: if two names may lead to the same memory, using one of them ends the other.
+    // Only the name that it was taken from stays. Nothing above needs this for addresses. It is
+    // here for the sentence itself: `one_at_a_time`.
     //
     // `free(x, y)`: `x` wasn't taken from `y`. An owner that isn't `open` was only lent because
     // something points into it. One can't take a reference to it.
@@ -2982,9 +2982,11 @@ namespace Places {
         }
     }
 
-    // `y` is used. That ends every name that may mean the same memory, except those that `y` was
-    // taken from.
-    fn used(f: Facts, T: Turn, y: Name) → Turn { Turn::mk(|x| Bool::and(T.mine(x), Bool::or(same_name(x, y), Bool::or(clear(f, x, y), Bool::not(T.free(y, x))))), T.free, T.open) }
+    // Does `x` stay when `y` is used? If `y` was taken from `x`, and `x` surely not from `y`. After
+    // two ways with opposite answers neither is known, and then it doesn't.
+    fn stays(f: Facts, free: Name → Name → Bool, x, y: Name) → Bool { Bool::or(same_name(x, y), Bool::or(clear(f, x, y), Bool::and(Bool::not(free(y, x)), free(x, y)))) }
+
+    fn used(f: Facts, T: Turn, y: Name) → Turn { Turn::mk(|x| Bool::and(T.mine(x), stays(f, T.free, x, y)), T.free, T.open) }
 
     // A new name in the register `d`.
     fn new_name(T: Turn, d: Nat, mine: Bool, free: Name → Bool) → Turn { Turn::mk(|x| on_side(is_reg(d, x), mine, T.mine(x)), |x, y| on_side(is_reg(d, x), free(y), on_side(is_reg(d, y), true, T.free(x, y))), T.open) }
@@ -2999,10 +3001,10 @@ namespace Places {
         }
     }
 
-    fn may(k, width: Nat, f: Facts, T: Turn, x: Name) → Bool { Bool::and(Bool::and(T.mine(x), alone(f, x)), every(k + width, |i| Bool::or(Bool::not(T.mine(name(k, i))), Bool::or(same_name(x, name(k, i)), Bool::or(clear(f, x, name(k, i)), Bool::not(Bool::and(T.free(x, name(k, i)), T.free(name(k, i), x)))))))) }
+    fn may(f: Facts, T: Turn, x: Name) → Bool { Bool::and(T.mine(x), alone(f, x)) }
 
     // `f` is what is known before the operation, and `g` after it.
-    fn next_turn(k, width: Nat, f, g: Facts, T: Turn, o: Op) → Turn {
+    fn next_turn(k: Nat, f, g: Facts, T: Turn, o: Op) → Turn {
         match o {
             word(d, _, _) => new_name(T, d, true, |_| true),
             lend(d, _, goes) => on_side(goes, new_name(T, d, false, |_| true), used(g, new_name(T, d, true, |_| true), Name::reg(d))),
@@ -3012,7 +3014,7 @@ namespace Places {
             load_word(d, r) => new_name(used(f, T, Name::reg(r)), d, true, |_| true),
             load_ref(d, r, _) => {
                 let T = used(f, T, Name::reg(r));
-                used(g, new_name(T, d, every(k, |j| Bool::or(not_in(f, r, j), may(k, width, f, T, Name::root(j)))), |y| every(k, |j| Bool::or(not_in(f, r, j), free_from(T, Name::root(j), y)))), Name::reg(d))
+                used(g, new_name(T, d, every(k, |j| Bool::or(not_in(f, r, j), may(f, T, Name::root(j)))), |y| every(k, |j| Bool::or(not_in(f, r, j), free_from(T, Name::root(j), y)))), Name::reg(d))
             },
             store_word(r, _) => used(f, T, Name::reg(r)),
             store_ref(r, x) => {
@@ -3055,11 +3057,11 @@ namespace Places {
     fn used_call(k: Nat, f: Facts, T: Turn, c: Call, open: Nat → Bool) → Turn { used_stored(f, c, used_regs(f, used_lent(f, T, c.lent)(open), c.passed), k) }
 
     // What the routine may use at its start.
-    fn lifted_turn(k, width: Nat, f: Facts, T: Turn, c: Call) → Turn {
+    fn lifted_turn(k: Nat, f: Facts, T: Turn, c: Call) → Turn {
         Turn::mk(|x| match x {
-            reg(r) => from_arg(arg(c.passed, r), true, |a| may(k, width, f, T, Name::reg(a))),
-            root(j) => from_arg(arg(c.lent, j), true, |a| every(k, |i| Bool::or(not_in(f, a, i), may(k, width, f, T, Name::root(i)))))
-        }, |_, _| true, |j| from_arg(arg(c.lent, j), false, |a| may(k, width, f, T, Name::reg(a))))
+            reg(r) => from_arg(arg(c.passed, r), true, |a| may(f, T, Name::reg(a))),
+            root(j) => from_arg(arg(c.lent, j), true, |a| every(k, |i| Bool::or(not_in(f, a, i), may(f, T, Name::root(i)))))
+        }, |_, _| true, |j| from_arg(arg(c.lent, j), false, |a| may(f, T, Name::reg(a))))
     }
 
     fn sent_free(k: Nat, f: Facts, T: Turn, z: Source, a: Nat, y: Name) → Bool {
@@ -3089,14 +3091,7 @@ namespace Places {
         }, T.open)
     }
 
-    // ## Two names that may be used are apart
-    theorem not_off(b: Bool): Bool::not(b) == true → b == false {
-        match b {
-            true => |h| impossible_ft(h),
-            false => |_| Refl()
-        }
-    }
-
+    // ## One at a time
     theorem clear_right({ k: Nat }, { s0: State }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, f, s, m, at_), x, y: Name, p, q: Path(), differ: same_name(x, y) == false, one: Holds(s, x, p), two: Holds(s, y, q)): clear(f, x, y) == true → Apart(p, q) {
         match x generalizing (differ, one) {
             reg(a) => match y generalizing (differ, two) {
@@ -3110,67 +3105,219 @@ namespace Places {
         }
     }
 
-    // The rule: of two names that may be used, one was taken from the other, or what they hold is
-    // apart. `i` is the number of `y`.
-    theorem two_names({ k: Nat }, { s0: State }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, f, s, m, at_), width: Nat, T: Turn, x: Name, i: Nat, low: i < k + width, one: may(k, width, f, T, x) == true, two: may(k, width, f, T, name(k, i)) == true, differ: same_name(x, name(k, i)) == false, p, q: Path(), h: Holds(s, x, p), g: Holds(s, name(k, i), q)): Or<Apart(p, q), Bool::and(T.free(x, name(k, i)), T.free(name(k, i), x)) == false> {
-        let y = name(k, i);
-        let mine = (and_parts_(_, _, (and_parts_(_, _, two)).fst)).fst;
-        let ok = every_one(k + width, |i| Bool::or(Bool::not(T.mine(name(k, i))), Bool::or(same_name(x, name(k, i)), Bool::or(clear(f, x, name(k, i)), Bool::not(Bool::and(T.free(x, name(k, i)), T.free(name(k, i), x)))))), (and_parts_(_, _, one)).snd, i, low);
-        match either(_, _, or_right(_, _, differ, or_right(_, _, mapped(Bool::not, mine), ok))) {
-            Inl(h2) => Inl(clear_right(w, x, y, p, q, differ, h, g, h2)),
-            Inr(h2) => Inr(not_off(_, h2))
-        }
-    }
-
-    theorem side_self(c: Bool, { b: Bool }, h: b == true): on_side(c, true, b) == true {
-        match c {
-            true => Refl(),
-            false => h
-        }
-    }
-
-    // `taken` is what the check wrote down, so this says when it does: only for the name that an
-    // operation makes from another one, or for an owner in which it stores one.
-    fn takes(o: Op, x: Name) → Bool {
-        match o {
-            same(d, _) => is_reg(d, x),
-            step(d, _, _, _) => is_reg(d, x),
-            load_ref(d, _, _) => is_reg(d, x),
-            store_ref(_, _) => match x {
-                reg(_) => false,
-                root(_) => true
-            },
-            _ => false
-        }
-    }
-
-    theorem only_taken(k, width: Nat, f, g: Facts, T: Turn, o: Op, x, y: Name, free: T.free(x, y) == true): takes(o, x) == false → (next_turn(k, width, f, g, T, o)).free(x, y) == true {
-        let made: (d: Nat) → (b: Bool) → is_reg(d, x) == false → on_side(is_reg(d, x), b, on_side(is_reg(d, y), true, T.free(x, y))) == true = |d, _, h| chain(side_false(_, _, _, h), side_self(_, free));
-        let fresh: (d: Nat) → on_side(is_reg(d, x), true, on_side(is_reg(d, y), true, T.free(x, y))) == true = |d| side_self(_, side_self(_, free));
-        match o {
-            word(d, _, _) => |_| fresh(d),
-            lend(d, _, goes) => |_| match goes {
-                true => fresh(d),
-                false => fresh(d)
-            },
-            same(d, r) => made(d, _),
-            step(d, r, _, _) => made(d, _),
-            full(d, _) => |_| fresh(d),
-            load_word(d, _) => |_| fresh(d),
-            load_ref(d, _, _) => made(d, _),
-            store_word(_, _) => |_| free,
-            store_ref(r, z) => {
-                let go: (x: Name) → T.free(x, y) == true → takes(Op::store_ref(r, z), x) == false → (next_turn(k, width, f, g, T, Op::store_ref(r, z))).free(x, y) == true = |x| match x {
-                    reg(_) => |free, _| free,
-                    root(_) => |_, h| impossible_tf(h)
-                };
-                go(x, free)
+    theorem not_both(a, b: Bool): Or<Bool::and(Bool::not(a), b) == false, Bool::and(Bool::not(b), a) == false> {
+        match a {
+            true => Inl(Refl()),
+            false => match b {
+                true => Inr(Refl()),
+                false => Inl(Refl())
             }
         }
     }
 
+    theorem neither(a, b: Bool, one: a == false, two: b == false): Bool::or(a, b) == false {
+        match a generalizing (one) {
+            true => impossible_tf(one),
+            false => two
+        }
+    }
+
+    // Of two names, what they hold is apart, or using one ends the other.
+    theorem one_ends({ k: Nat }, { s0: State }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, f, s, m, at_), T: Turn, x, y: Name, differ: same_name(x, y) == false, back: same_name(y, x) == false, p, q: Path(), h: Holds(s, x, p), g: Holds(s, y, q)): Or<Apart(p, q), Or<stays(f, T.free, x, y) == false, stays(f, T.free, y, x) == false>> {
+        match told_bool(clear(f, x, y)) {
+            Inl(yes) => Inl(clear_right(w, x, y, p, q, differ, h, g, yes)),
+            Inr(no) => match told_bool(clear(f, y, x)) {
+                Inl(yes) => Inl(apart_flip(clear_right(w, y, x, q, p, back, g, h, yes))),
+                Inr(no2) => Inr(match not_both(T.free(y, x), T.free(x, y)) {
+                    Inl(a) => Inl(neither(_, _, differ, neither(_, _, no, a))),
+                    Inr(a) => Inr(neither(_, _, back, neither(_, _, no2, a)))
+                })
+            }
+        }
+    }
+
+    // Which references an operation uses, and which name it gives something new.
+    fn uses(o: Op) → List<Nat> {
+        match o {
+            full(_, r) => [r],
+            load_word(_, r) => [r],
+            load_ref(_, r, _) => [r],
+            store_word(r, _) => [r],
+            store_ref(r, x) => [r, x],
+            _ => Nil
+        }
+    }
+
+    fn makes(o: Op, y: Name) → Bool {
+        match o {
+            word(d, _, _) => is_reg(d, y),
+            lend(d, _, _) => is_reg(d, y),
+            same(d, _) => is_reg(d, y),
+            step(d, _, _, _) => is_reg(d, y),
+            full(d, _) => is_reg(d, y),
+            load_word(d, _) => is_reg(d, y),
+            load_ref(d, _, _) => is_reg(d, y),
+            store_word(_, _) => false,
+            store_ref(_, _) => Bool::not(is_a_reg(y))
+        }
+    }
+
+    // Afterwards `y` may only be used if it could be before, and if it stays for each of `xs`.
+    struct Kept_mine(f: Facts, T: Turn, xs: List<Nat>, y: Name) {
+        before: T.mine(y) == true,
+        stays_: (n, r: Nat) → arg(xs, n) == Some(r) → stays(f, T.free, y, Name::reg(r)) == true
+    }
+
+    theorem used_keeps(f: Facts, T: Turn, z, y: Name, h: (used(f, T, z)).mine(y) == true): Pair<T.mine(y) == true, stays(f, T.free, y, z) == true> { and_parts_(_, _, h) }
+
+    theorem new_keeps(d: Nat, y: Name, { a, b: Bool }, other: is_reg(d, y) == false, h: on_side(is_reg(d, y), a, b) == true): b == true { chain(flip(side_false(_, _, _, other)), h) }
+
+    theorem no_uses(f: Facts, T: Turn, y: Name, h: T.mine(y) == true): Kept_mine(f, T, Nil, y) { Kept_mine::mk(h, |_, r, no| Option::none_ne_some(r, no, _)) }
+
+    theorem one_use(f: Facts, T: Turn, r: Nat, y: Name, h: (used(f, T, Name::reg(r))).mine(y) == true): Kept_mine(f, T, [r], y) {
+        let two = used_keeps(f, T, Name::reg(r), y, h);
+        Kept_mine::mk(two.fst, |n, a, is_| match n generalizing (is_) {
+            Zero => along(|a: Nat| stays(f, T.free, y, Name::reg(a)) == true, Option::some_inj(_, _, is_), two.snd),
+            Succ(_) => Option::none_ne_some(a, is_, _)
+        })
+    }
+
+    // Using a reference ends the names that don't stay, whatever the operation does besides.
+    theorem op_keeps(k: Nat, f, g: Facts, T: Turn, o: Op, y: Name): makes(o, y) == false → (next_turn(k, f, g, T, o)).mine(y) == true → Kept_mine(f, T, uses(o), y) {
+        match o {
+            word(d, _, _) => |other, h| no_uses(f, T, y, new_keeps(d, y, other, h)),
+            lend(d, _, goes) => match goes {
+                true => |other, h| no_uses(f, T, y, new_keeps(d, y, other, h)),
+                false => |other, h| no_uses(f, T, y, new_keeps(d, y, other, (used_keeps(g, new_name(T, d, true, |_| true), Name::reg(d), y, h)).fst))
+            },
+            same(d, r) => |other, h| no_uses(f, T, y, new_keeps(d, y, other, (used_keeps(g, new_name(T, d, true, free_from(T, Name::reg(r))), Name::reg(d), y, h)).fst)),
+            step(d, r, _, _) => |other, h| no_uses(f, T, y, new_keeps(d, y, other, (used_keeps(g, new_name(T, d, true, free_from(T, Name::reg(r))), Name::reg(d), y, h)).fst)),
+            full(d, r) => |other, h| one_use(f, T, r, y, new_keeps(d, y, other, h)),
+            load_word(d, r) => |other, h| one_use(f, T, r, y, new_keeps(d, y, other, h)),
+            load_ref(d, r, _) => |other, h| one_use(f, T, r, y, new_keeps(d, y, other, (used_keeps(g, new_name(used(f, T, Name::reg(r)), d, _, _), Name::reg(d), y, h)).fst)),
+            store_word(r, _) => |_, h| one_use(f, T, r, y, h),
+            store_ref(r, x) => match y {
+                reg(a) => |_, h| {
+                    let two = used_keeps(f, used(f, T, Name::reg(r)), Name::reg(x), Name::reg(a), h);
+                    let one = one_use(f, T, r, Name::reg(a), two.fst);
+                    Kept_mine::mk(one.before, |n, b, is_| match n generalizing (is_) {
+                        Zero => one.stays_(0, b, is_),
+                        Succ(n) => match n generalizing (is_) {
+                            Zero => along(|b: Nat| stays(f, T.free, Name::reg(a), Name::reg(b)) == true, Option::some_inj(_, _, is_), two.snd),
+                            Succ(_) => Option::none_ne_some(b, is_, _)
+                        }
+                    })
+                },
+                root(_) => |other, _| impossible_tf(other)
+            }
+        }
+    }
+
+    // ## ... and at a call
+    theorem regs_free(f: Facts, T: Turn, xs: List<Nat>): (used_regs(f, T, xs)).free == T.free {
+        match xs {
+            Nil => Refl(),
+            Cons(_, _) with (ih) => ih
+        }
+    }
+
+    theorem lent_free(f: Facts, T: Turn, xs: List<Nat>): (open: Nat → Bool) → (used_lent(f, T, xs)(open)).free == T.free {
+        match xs {
+            Nil => |_| Refl(),
+            Cons(a, xs) with (ih) => |open| {
+                let rest: Nat → Bool = |j| open(Succ(j));
+                let go: (b: Bool) → (on_side(b, used(f, used_lent(f, T, xs)(rest), Name::reg(a)), used_lent(f, T, xs)(rest))).free == T.free = |b| match b {
+                    true => ih(rest),
+                    false => ih(rest)
+                };
+                go(open(0))
+            }
+        }
+    }
+
+    theorem regs_keep(f: Facts, T: Turn, y: Name, xs: List<Nat>): (used_regs(f, T, xs)).mine(y) == true → Kept_mine(f, T, xs, y) {
+        match xs {
+            Nil => |h| no_uses(f, T, y, h),
+            Cons(a, xs) with (ih) => |h| {
+                let two = used_keeps(f, used_regs(f, T, xs), Name::reg(a), y, h);
+                let rest = ih(two.fst);
+                Kept_mine::mk(rest.before, |n, r, is_| match n generalizing (is_) {
+                    Zero => along(|a: Nat| stays(f, T.free, y, Name::reg(a)) == true, Option::some_inj(_, _, is_), along(|free: Name → Name → Bool| stays(f, free, y, Name::reg(a)) == true, regs_free(f, T, xs), two.snd)),
+                    Succ(n) => rest.stays_(n, r, is_)
+                })
+            }
+        }
+    }
+
+    theorem lent_keep(f: Facts, T: Turn, y: Name, xs: List<Nat>): (open: Nat → Bool) → (used_lent(f, T, xs)(open)).mine(y) == true → Pair<T.mine(y) == true, (n, r: Nat) → arg(xs, n) == Some(r) → open(n) == true → stays(f, T.free, y, Name::reg(r)) == true> {
+        match xs {
+            Nil => |_, h| (h, |_, r, no, _| Option::none_ne_some(r, no, _)),
+            Cons(a, xs) with (ih) => |open, h| {
+                let rest: Nat → Bool = |j| open(Succ(j));
+                let go: (b: Bool) → open(0) == b → (on_side(b, used(f, used_lent(f, T, xs)(rest), Name::reg(a)), used_lent(f, T, xs)(rest))).mine(y) == true → Pair<T.mine(y) == true, (n, r: Nat) → arg(Cons(a, xs), n) == Some(r) → open(n) == true → stays(f, T.free, y, Name::reg(r)) == true> = |b| match b {
+                    true => |_, h| {
+                        let two = used_keeps(f, used_lent(f, T, xs)(rest), Name::reg(a), y, h);
+                        let more = ih(rest, two.fst);
+                        (more.fst, |n, r, is_, o| match n generalizing (is_, o) {
+                            Zero => along(|a: Nat| stays(f, T.free, y, Name::reg(a)) == true, Option::some_inj(_, _, is_), along(|free: Name → Name → Bool| stays(f, free, y, Name::reg(a)) == true, lent_free(f, T, xs, rest), two.snd)),
+                            Succ(n) => more.snd(n, r, is_, o)
+                        })
+                    },
+                    false => |no, h| {
+                        let more = ih(rest, h);
+                        (more.fst, |n, r, is_, o| match n generalizing (is_, o) {
+                            Zero => impossible_ft(chain(flip(no), o)),
+                            Succ(n) => more.snd(n, r, is_, o)
+                        })
+                    }
+                };
+                go(open(0), Refl(), h)
+            }
+        }
+    }
+
+    theorem stored_keep(f: Facts, c: Call, T: Turn, y: Name, k: Nat): (used_stored(f, c, T, k)).mine(y) == true → T.mine(y) == true {
+        match k {
+            Zero => |h| h,
+            Succ(i) with (ih) => {
+                let go: (b: Bool) → (on_side(b, used_stored(f, c, T, i), used(f, used_stored(f, c, T, i), Name::root(i)))).mine(y) == true → T.mine(y) == true = |b| match b {
+                    true => |h| ih(h),
+                    false => |h| ih((used_keeps(f, used_stored(f, c, T, i), Name::root(i), y, h)).fst)
+                };
+                go(_)
+            }
+        }
+    }
+
+    fn is_some(o: Option<Nat>) → Bool {
+        match o {
+            None => false,
+            Some(_) => true
+        }
+    }
+
+    fn call_makes(c: Call, y: Name) → Bool {
+        match y {
+            reg(r) => is_some(pick(c.back, r)),
+            root(_) => false
+        }
+    }
+
+    theorem call_keeps(k: Nat, f: Facts, T: Turn, c: Call, g: Facts, U: Turn, y: Name): call_makes(c, y) == false → (returned_turn(k, f, T, c, g, U)).mine(y) == true → T.mine(y) == true {
+        match y {
+            reg(r) => {
+                let go: (o: Option<Nat>) → is_some(o) == false → from_arg(o, T.mine(Name::reg(r)), |l| U.mine(Name::reg(l))) == true → T.mine(Name::reg(r)) == true = |o| match o {
+                    None => |_, h| h,
+                    Some(_) => |no, _| impossible_tf(no)
+                };
+                go(pick(c.back, r))
+            },
+            root(i) => |_, h| (and_parts_(_, _, h)).fst
+        }
+    }
+
     // The same for two places that are stored in one owner, like a list of references.
-    theorem two_stored({ k: Nat }, { s0: State }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, f, s, m, at_), width: Nat, T: Turn, i: Nat, one: may(k, width, f, T, Name::root(i)) == true, c, e, p, q: Path(), differ: c == e → Empty, a: Under(c, [i]), b: Under(e, [i]), h: s.tree(c) == Cell::ref(p), g: s.tree(e) == Cell::ref(q)): Apart(p, q) { w.split(i, i, c, e, p, q, (and_parts_(_, _, (and_parts_(_, _, one)).fst)).snd, differ, a, b, h, g) }
+    theorem two_stored({ k: Nat }, { s0: State }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, f, s, m, at_), T: Turn, i: Nat, one: may(f, T, Name::root(i)) == true, c, e, p, q: Path(), differ: c == e → Empty, a: Under(c, [i]), b: Under(e, [i]), h: s.tree(c) == Cell::ref(p), g: s.tree(e) == Cell::ref(q)): Apart(p, q) { w.split(i, i, c, e, p, q, (and_parts_(_, _, one)).snd, differ, a, b, h, g) }
 
     // # Control
     inductive Code {
@@ -3346,6 +3493,8 @@ namespace Places {
             }
         }
     }
+
+    theorem make_mine(k, width: Nat, f: Facts, T: Turn, y: Name): (turn(k, make(k, width, f, T))).mine(y) == true → T.mine(y) == true { by_arg(number(k, y), |b: Bool| b == true → T.mine(y) == true, false, flag(make(k, width, f, T), 0, 1), |_, h| impossible_ft(h), |i, e, h| chain(mapped(T.mine, flip(name_number(k, y, i, e))), at_true(k + width, |i| T.mine(name(k, i)), i, h))) }
 
     // ## Joins and loops
     // Something the check can know less and less of. `d` is what it knows of nothing, and
@@ -3714,10 +3863,10 @@ namespace Places {
         }
     }
 
-    fn first_ended(k, width: Nat, f: Facts, T: Turn, rs: List<Nat>) → Option<Why> {
+    fn first_ended(f: Facts, T: Turn, rs: List<Nat>) → Option<Why> {
         match rs {
             Nil => None,
-            Cons(r, _) with (ih) => on_side(may(k, width, f, T, Name::reg(r)), ih, Some(Why::ended(r)))
+            Cons(r, _) with (ih) => on_side(may(f, T, Name::reg(r)), ih, Some(Why::ended(r)))
         }
     }
 
@@ -3778,7 +3927,7 @@ namespace Places {
 
     fn goes_along(k: Nat, f: Facts, c: Call) → Bool { Bool::and(all_of(c.passed, |r| stays_inside(k, f, c.lent, Name::reg(r))), all_of(c.lent, |a| every(k, |j| Bool::or(not_in(f, a, j), stays_inside(k, f, c.lent, Name::root(j)))))) }
 
-    fn check_call(k, width: Nat, f: Facts, T: Turn, firm: Nat → Bool, g: Signature, c: Call) → Option<Why> { first_of(first_stale(f, c.lent), first_of(first_overlap(f, c.lent), first_of(first_ended(k, width, f, T, append(c.passed, lent_open(c.lent)((turn(count(c), g.start)).open))), on_side(Bool::and(same(count(c), g.count), le_table(g.start, make(count(c), g.width, lifted(k, f, c), lifted_turn(k, width, f, T, c)))), on_side(keeps_firm(k, f, c, at_or(g.steady, false), firm), on_side(Bool::or(g.empty, goes_along(k, f, c)), None, Some(Why::escapes(c))), Some(Why::unsteady(c))), Some(Why::asks(c)))))) }
+    fn check_call(k: Nat, f: Facts, T: Turn, firm: Nat → Bool, g: Signature, c: Call) → Option<Why> { first_of(first_stale(f, c.lent), first_of(first_overlap(f, c.lent), first_of(first_ended(f, T, append(c.passed, lent_open(c.lent)((turn(count(c), g.start)).open))), on_side(Bool::and(same(count(c), g.count), le_table(g.start, make(count(c), g.width, lifted(k, f, c), lifted_turn(k, f, T, c)))), on_side(keeps_firm(k, f, c, at_or(g.steady, false), firm), on_side(Bool::or(g.empty, goes_along(k, f, c)), None, Some(Why::escapes(c))), Some(Why::unsteady(c))), Some(Why::asks(c)))))) }
 
     fn after_call(k: Nat, f: Facts, T: Turn, c: Call, g: Signature) → Turn { returned_turn(k, f, used_call(k, f, T, c, (turn(count(c), g.start)).open), c, read(count(c), g.finish), turn(count(c), g.finish)) }
 
@@ -3885,8 +4034,8 @@ namespace Places {
     fn flow(G: Nat → Signature, k, width: Nat, firm: Nat → Bool, c: Code) → Table → Found {
         match c {
             skip => |t| Found::ok(Some(t), Nil),
-            op(o) => |t| unless(first_of(first_stale(read(k, t), needs(o)), first_of(first_ended(k, width, read(k, t), turn(k, t), needs(o)), closed_owner(turn(k, t), o))), Found::ok(Some(make(k, width, after(k, read(k, t), o), next_turn(k, width, read(k, t), after(k, read(k, t), o), turn(k, t), o))), Nil)),
-            call(c) => |t| unless(check_call(k, width, read(k, t), turn(k, t), firm, G(c.routine), c), Found::ok(Some(make(k, width, returned(k, read(k, t), c, read(count(c), (G(c.routine)).finish), at_or((G(c.routine)).steady, false)), after_call(k, read(k, t), turn(k, t), c, G(c.routine)))), Nil)),
+            op(o) => |t| unless(first_of(first_stale(read(k, t), needs(o)), first_of(first_ended(read(k, t), turn(k, t), needs(o)), closed_owner(turn(k, t), o))), Found::ok(Some(make(k, width, after(k, read(k, t), o), next_turn(k, read(k, t), after(k, read(k, t), o), turn(k, t), o))), Nil)),
+            call(c) => |t| unless(check_call(k, read(k, t), turn(k, t), firm, G(c.routine), c), Found::ok(Some(make(k, width, returned(k, read(k, t), c, read(count(c), (G(c.routine)).finish), at_or((G(c.routine)).steady, false)), after_call(k, read(k, t), turn(k, t), c, G(c.routine)))), Nil)),
             seq(_, _) with (first, then) => |t| and_then(first(t), then),
             branch(_, _, _) with (yes, no) => |t| both_ways(yes(t), no(t)),
             block(_) with (body) => |t| closed(body(t)),
@@ -4570,7 +4719,7 @@ namespace Places {
     }
 
     // The world of a routine, with the number of its owners read from its signature.
-    theorem call_right({ k: Nat }, { s0: State }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, width: Nat, firm: Nat → Bool, w: World(k, s0, f, s, m, at_), T: Turn, c: Call, g: Signature, ok: check_call(k, width, f, T, firm, g, c) == None, sent: Sent(g.empty, c, s), D: State → State → Sort, A: Machine → Machine → Sort, good: Good(g, D, A), u: State, run: D(enter(c, s))(u)): Went(k, s0, firm, read(k, make(k, width, returned(k, f, c, read(count(c), g.finish), firm_of(g)), after_call(k, f, T, c, g))), s, m, at_, leave(c, s, u), |x| Exists<Machine>(|v| Pair<A(enter_machine(c, m))(v), x == leave_machine(c, m, v)>)) {
+    theorem call_right({ k: Nat }, { s0: State }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, width: Nat, firm: Nat → Bool, w: World(k, s0, f, s, m, at_), T: Turn, c: Call, g: Signature, ok: check_call(k, f, T, firm, g, c) == None, sent: Sent(g.empty, c, s), D: State → State → Sort, A: Machine → Machine → Sort, good: Good(g, D, A), u: State, run: D(enter(c, s))(u)): Went(k, s0, firm, read(k, make(k, width, returned(k, f, c, read(count(c), g.finish), firm_of(g)), after_call(k, f, T, c, g))), s, m, at_, leave(c, s, u), |x| Exists<Machine>(|v| Pair<A(enter_machine(c, m))(v), x == leave_machine(c, m, v)>)) {
         let ⟨use_, ok⟩ = none_first(_, _, ok);
         let ⟨apart_, ok⟩ = none_first(_, _, ok);
         let ⟨_, ok⟩ = none_first(_, _, ok);
@@ -4999,7 +5148,7 @@ namespace Places {
     }
 
     theorem ops_right({ s0: State }, G: Nat → Routine, d, k, width: Nat, firm: Nat → Bool, o: Op, t: Table, D: Language(State), A: Language(Machine), is_op: (s, u: State) → D.op(o)(s)(u) → Does(o, s, u), does: (m, x: Machine) → Acts(o, m, x) → A.op(o)(m)(x)): Both(k, s0, firm, D, A, Code::op(o), t, flow(sigs(G), k, width, firm, Code::op(o))(t)) {
-        unless_right(first_of(first_stale(read(k, t), needs(o)), first_of(first_ended(k, width, read(k, t), turn(k, t), needs(o)), closed_owner(turn(k, t), o))), _, |ok| step_right(t, _, |s, u| D.op(o)(s)(u), |m, x| A.op(o)(m)(x), |s, m, at_, w, u, run| {
+        unless_right(first_of(first_stale(read(k, t), needs(o)), first_of(first_ended(read(k, t), turn(k, t), needs(o)), closed_owner(turn(k, t), o))), _, |ok| step_right(t, _, |s, u| D.op(o)(s)(u), |m, x| A.op(o)(m)(x), |s, m, at_, w, u, run| {
             let went = op_right(firm, o, s, u, is_op(s, u, run), w, not_stale(_, _, (none_first(_, _, ok)).fst));
             Went::mk(went.machine, went.to, does(m, went.machine, went.acts), world_weaker(make_weaker(k, width, _, _), went.world), went.kept)
         }))
@@ -5019,11 +5168,88 @@ namespace Places {
     // says, and the rest of memory is as it was.
     theorem references_right(G: Nat → Routine, pass: (i: Nat) → Passes(G, G(i)), d, i: Nat): Good((G(i)).sig, Routine_does(G, Meaning(G, d))((G(i)).body), Routine_acts(G, Machinery(G, d))((G(i)).body)) { body_right(G, d, (G(i)).sig, (G(i)).body, pass(i), |s0, c, g, t| all_right(G, pass, d, s0, g.count, g.width, firm_of(g), c, t)) }
 
-    // What a program knows at its end holds of the places in its registers and its owners. Each
-    // beginning of a program is a program, so this says it for every point of one.
-    theorem references_apart(G: Nat → Routine, pass: (i: Nat) → Passes(G, G(i)), d, k, width: Nat, firm: Nat → Bool, c: Code, t, u: Table, xs: List<Option<Table>>, checks: flow(sigs(G), k, width, firm, c)(t) == Found::ok(Some(u), xs), s, s2: State, m: Machine, at_: Path() → Adr, w: World(k, s, read(k, t), s, m, at_), run: Runs(Meaning(G, d), c)(s)(None)(s2), x: Name, i: Nat, low: i < k + width, one: may(k, width, read(k, u), turn(k, u), x) == true, two: may(k, width, read(k, u), turn(k, u), name(k, i)) == true, differ: same_name(x, name(k, i)) == false, p, q: Path(), h: Holds(s2, x, p), g: Holds(s2, name(k, i), q)): Or<Apart(p, q), Bool::and((turn(k, u)).free(x, name(k, i)), (turn(k, u)).free(name(k, i), x)) == false> {
-        let right: Sound(k, s, firm, Runs(Meaning(G, d), c), Runs(Machinery(G, d), c), t, Found::ok(Some(u), xs)) = along(|r: Found| Sound(k, s, firm, Runs(Meaning(G, d), c), Runs(Machinery(G, d), c), t, r), checks, all_right(G, pass, d, s, k, width, firm, c, t));
-        two_names((right(s, m, at_, w, None, s2, run)).world, width, turn(k, u), x, i, low, one, two, differ, p, q, h, g)
+    // ## One at a time
+    // The references that a step of a program uses, and the names that it gives something new.
+    fn Uses(G: Nat → Signature, c: Code, x: Nat) → Sort {
+        match c {
+            op(o) => Exists<Nat>(|n| arg(uses(o), n) == Some(x)),
+            call(c) => Or<Exists<Nat>(|n| arg(c.passed, n) == Some(x)), Exists<Nat>(|n| Pair<arg(c.lent, n) == Some(x), (turn(count(c), (G(c.routine)).start)).open(n) == true>)>,
+            _ => Empty
+        }
+    }
+
+    fn makes_new(c: Code, y: Name) → Bool {
+        match c {
+            op(o) => makes(o, y),
+            call(c) => call_makes(c, y),
+            _ => true
+        }
+    }
+
+    // After a step that uses `x`, `y` may not be used, unless that step makes a new `y`.
+    fn Ends(G: Nat → Signature, k, width: Nat, t: Table, x: Nat, y: Name) → Sort { (c: Code) → (firm: Nat → Bool) → (u: Table) → (xs: List<Option<Table>>) → flow(G, k, width, firm, c)(t) == Found::ok(Some(u), xs) → Uses(G, c, x) → makes_new(c, y) == false → (turn(k, u)).mine(y) == false }
+
+    fn found_table(r: Found) → Table {
+        match r {
+            ok(n, _) => match n {
+                Some(t) => t,
+                None => Table::mk(Nil, Nil)
+            },
+            _ => Table::mk(Nil, Nil)
+        }
+    }
+
+    theorem not_refused(w: Option<Why>, t, u: Table, xs: List<Option<Table>>): unless(w, Found::ok(Some(t), Nil)) == Found::ok(Some(u), xs) → t == u {
+        match w {
+            None => |h| mapped(found_table, h),
+            Some(_) => |h| impossible_ft(mapped(|r: Found| match r {
+                ok(_, _) => true,
+                _ => false
+            }, h))
+        }
+    }
+
+    theorem use_ends(G: Nat → Signature, k, width: Nat, t: Table, x: Nat, y: Name, goes: stays(read(k, t), (turn(k, t)).free, y, Name::reg(x)) == false): Ends(G, k, width, t, x, y) {
+        |c, firm, u, xs, checks, used_, other| not_true(_, |yes| match c generalizing (checks, used_, other) {
+            op(o) => {
+                let is_ = not_refused(_, _, u, xs, checks);
+                let ⟨n, there⟩ = used_;
+                let kept = op_keeps(k, read(k, t), after(k, read(k, t), o), turn(k, t), o, y, other, make_mine(k, width, _, _, y, along(|u: Table| (turn(k, u)).mine(y) == true, flip(is_), yes)));
+                impossible_ft(chain(flip(goes), kept.stays_(n, x, there)))
+            },
+            call(c) => {
+                let is_ = not_refused(_, _, u, xs, checks);
+                let f = read(k, t);
+                let T = turn(k, t);
+                let g = G(c.routine);
+                let open = (turn(count(c), g.start)).open;
+                let all = call_keeps(k, f, used_call(k, f, T, c, open), c, read(count(c), g.finish), turn(count(c), g.finish), y, other, make_mine(k, width, _, _, y, along(|u: Table| (turn(k, u)).mine(y) == true, flip(is_), yes)));
+                let regs_ = regs_keep(f, used_lent(f, T, c.lent)(open), y, c.passed, stored_keep(f, c, _, y, k, all));
+                impossible_ft(chain(flip(goes), match used_ {
+                    Inl(p) => {
+                        let ⟨n, there⟩ = p;
+                        along(|free: Name → Name → Bool| stays(f, free, y, Name::reg(x)) == true, lent_free(f, T, c.lent, open), regs_.stays_(n, x, there))
+                    },
+                    Inr(l) => {
+                        let ⟨n, there, open_⟩ = l;
+                        (lent_keep(f, T, y, c.lent, open, regs_.before)).snd(n, x, there, open_)
+                    }
+                }))
+            },
+            _ => false_elim(used_)
+        })
+    }
+
+    // The sentence: what two references mean is apart, or using one of them ends the other. It
+    // holds wherever the check has come to. `references_right` says that the table is true there.
+    theorem one_at_a_time(G: Nat → Signature, k, width: Nat, t: Table, s0, s: State, m: Machine, at_: Path() → Adr, w: World(k, s0, read(k, t), s, m, at_), x, y: Nat, differ: x == y → Empty, p, q: Path(), h: s.regs(x) == Cell::ref(p), g: s.regs(y) == Cell::ref(q)): Or<Apart(p, q), Or<Ends(G, k, width, t, y, Name::reg(x)), Ends(G, k, width, t, x, Name::reg(y))>> {
+        match one_ends(w, turn(k, t), Name::reg(x), Name::reg(y), not_true(_, |e| false_elim(differ(flip(same_eq(_, _, e))))), not_true(_, |e| false_elim(differ(same_eq(_, _, e)))), p, q, h, g) {
+            Inl(a) => Inl(a),
+            Inr(ends) => Inr(match ends {
+                Inl(e) => Inl(use_ends(G, k, width, t, y, Name::reg(x), e)),
+                Inr(e) => Inr(use_ends(G, k, width, t, x, Name::reg(y), e))
+            })
+        }
     }
 
     // # Programs
@@ -5079,16 +5305,6 @@ namespace Places {
     fn call(i: Nat, lent, passed: List<Nat>, back: List<Pair<Nat, Nat>>) → Code { Code::call(Call::mk(i, lent, passed, back)) }
 
     fn table_of(rs: List<Routine>) → Nat → Routine { at_or(rs, Routine::mk(swap_sig(), Body::swap)) }
-
-    fn found_table(r: Found) → Table {
-        match r {
-            ok(n, _) => match n {
-                Some(t) => t,
-                None => Table::mk(Nil, Nil)
-            },
-            _ => Table::mk(Nil, Nil)
-        }
-    }
 
     // `finish` needn't be written: it is what the check finds.
     fn routine(rs: List<Routine>, count, width: Nat, steady: List<Bool>, open: Nat → Bool, start: Facts, c: Code) → Routine { Routine::mk(Signature::mk(count, width, steady, start_table(count, width, start, open), found_table(flow(sigs(table_of(rs)), count, width, at_or(steady, false), c)(start_table(count, width, start, open))), false), Body::code(c)) }
@@ -5239,6 +5455,10 @@ namespace Places {
     // ## Refused
     // let b = a; *b = 5; *a = 5; *b = 5;
     theorem used_in_between(): tries(1, 9, [let_(4, 5), lend(1, 0), same_(2, 1), store(2, 4), store(1, 4), store(2, 4)]) == Answer::no(Why::ended(2)) { Refl() }
+
+    // let b = a; if … { a = &mut *b; } else { b = &mut *a; } *a = 5; *b = 5;
+    // Which one was taken from the other? That depends on the way, so neither outlives the other.
+    theorem both_from_each_other(): tries(1, 9, [let_(4, 5), let_(6, 0), lend(1, 0), same_(2, 1), Code::branch(6, same_(1, 2), same_(2, 1)), store(1, 4), store(2, 4)]) == Answer::no(Why::ended(2)) { Refl() }
 
     // let a = &mut xs[i]; let b = &mut xs[k]; *b = 5; let n = *a;
     // Nothing would go wrong here. It is refused all the same, unless `i ≠ k` is known.
