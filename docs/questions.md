@@ -52,7 +52,6 @@ A yes takes the recommendation. The link has the reasons.
 | **202** | Should Dijkstra's and Kruskal's algorithms get the graphs of `lib/std/graph`? Today each has its own type, and [two files](../lib/std/graph/README.md#what-should-be-replaced-later) say what their results mean | Yes, by the thread that has maps and trees, which owns `lib/std/data/graph` | |
 | **231** | May one write `x ^ r` for a real exponent `r`? Today it is `power(x, r)`, and `x ^ n` takes a natural number | Yes, where the type of `r` is known. A number like the `2` in `x ^ 2` stays natural | |
 | **232** | Is `π` a name for `pi`? | Yes, like `ℕ` for `Nat`, and `heather fmt` writes it | |
-| **233** | An entry of a matrix: `A[i, j]`, or `A[i][j]`? [Design](library/matrices-design.md) | `A[i, j]`, as in a book. `x[i]` is the entry of a vector, and a row is `A.row(i)` | Step 2, for the spelling |
 | **234** | Is a vector a matrix with one column? | Yes. Then `(A * B) * x ≈ A * (B * x)` is the theorem about three matrices, and `A * X ≈ B` solves for many right sides at once | Step 2 |
 | **235** | A matrix with `m + n` rows where `n + m` are expected: may one write `↑A`? `omega` proves that the sizes are equal, and nothing about the entries changes | Yes. It is the same rule as for `↑n`: the step is always written, and its target is found | |
 | **251** | In a pattern with braces, how does a field get another name? `P { a := x }` is written like `C(a := x)` and a call. `P { a: x }` would be like making one, `P { a: 3 }`. `P { a, .. }` works either way | `:=`, as it is now. The colon says a type nearly everywhere else | |
@@ -224,7 +223,7 @@ Files that show the style of new library code. The others will be written like t
 - [write.hthr](../lib/std/world/write.hthr): writing, buffers and failures, and
   [grep.hthr](../examples/world/grep.hthr), a program down to Linux
 - [multiset.hthr](../lib/std/finite/multiset.hthr): finite things
-- [matrix.hthr](../lib/std/linear/matrix.hthr): matrices, and [its README](../lib/std/linear/README.md). Questions 233 to 235 are about how they are written
+- [matrix.hthr](../lib/std/linear/matrix.hthr): matrices, and [its README](../lib/std/linear/README.md). Questions 234 and 235 are about how they are written
 - [shortest.hthr](../lib/std/graph/shortest.hthr): Dijkstra's algorithm on any graph
 - [Hello.hthr](../lib/x86/Thread/Programs/Hello.hthr): a whole program for Linux, from `out.send(b"Hello!\n")` to its bytes
 

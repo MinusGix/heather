@@ -74,8 +74,7 @@ started) or **discuss**.
 | `*` on `ℕ` computes: `3 * 5 = 15 { Refl() }` | done | [[nat-times-sealed-in-refl]] |
 | `d ∣ n` for "divides", on any type with an instance of `Divisibility`. `a ≡ b (mod n)` is open | done | [[divides-and-congruence-notation]] |
 | `λ => e` for a function of `Unit` | done | |
-| `A * B` for two types and `Aᵀ`, as a library declares them | done, see [the design](../language/class-notation-design.md). The matrices themselves are [planned](matrices-design.md) | [[matrix-symbols]] |
-| `A[i, j]` for an entry. Today it is `A[(i, j)]` | built, and waits for question 233 | [[matrix-symbols]] |
+| `A * B` for two types, `Aᵀ` and `A[i, j]`, as a library declares them | done, see [the design](../language/class-notation-design.md). The matrices themselves are [planned](matrices-design.md) | [[matrix-symbols]] |
 | The body of `∑ i < n` knows that `i < n` | done. Whether `∑ i < len(xs), xs[i]` should write its own `else 0` is a question for Minus | [[sum-body-knows-its-range]] |
 | `(a, b)` for `Pair<A, B>` | open | [[k1-anonymous-constructor-literals]] |
 | `∃ x, P(x)` without writing the type | open | [[proposition-operators]] |
@@ -270,7 +269,7 @@ The newer files have less of this, but not none. What the "files that show the s
 ### What comes next
 
 1. The answers to 400 to 406.
-2. A cloud session checks the trial, with `claude/matrix-entries` merged.
+2. A cloud session checks the trial.
 3. The repair of `lib/std/linear`, after `claude/matrices` is merged: that branch changes the same lines and has four more files in the same style.
 4. The other files that show the style, then lists as a whole with `rename`, a folder at a time.
 

@@ -1,6 +1,5 @@
 // Trial 5: lib/std/linear/matrix.hthr as it would look with the recommended answers to questions 400 to 404 of
 // docs/questions.md. It isn't part of the library, and it goes when matrix.hthr looks like this. **Not checked yet.**
-// It needs `A[i, j]` from the branch `claude/matrix-entries`.
 //
 // What it doesn't have, because the language can't do it yet, is in docs/library/surface-plan.md, "Minus's reading of
 // matrix.hthr".
