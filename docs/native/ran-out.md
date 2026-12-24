@@ -207,6 +207,8 @@ So with 2 pages the first program was lucky. What stays true after a box is left
 - **What the count says is enough, is enough** (`region_enough` in [memory.hthr](../../examples/compiler-sketch/memory.hthr)). So a theorem "100 pages are enough" is still true after the pass, and that is the theorem that people prove.
 - **What may change:** a program that has less than its count, and got through.
 
+**Which way is "ran out"** is therefore said in two places. The list of rare ways in `Convention` is a hint, as machine code wants it, and may be wrong. The theorem of a pass that leaves out boxes names the way itself, as the optimizer wants it, and there it can't be wrong.
+
 **Is there a heap where leaving out a box never hurts?** Two that I know: an arena, where nothing comes back, and a heap where a page stays with the class that first got it. Both have the trap that this heap was built to avoid: [all memory is free again, and one can't have it](memory-design.md#6-how-much-is-enough). As soon as an empty page goes back to all, it matters which blocks are together on a page. I wouldn't give that up for the stronger sentence.
 
 ## What I am least sure of
