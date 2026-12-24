@@ -183,14 +183,14 @@ namespace Native {
     // ## All routines
     // Why a routine returned: its code did, or it is a system call.
     inductive RanBy(D: native::code::Native::Does(), f: Routine, body: Option<Native::Code(f.ways, Table::of_list(f.params))>, vs: Vals(f.params), r: Left(f.ways)) {
-        made(c: Native::Code(f.ways, Table::of_list(f.params)), found: body = Some(c), goes_: Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r)),
-        given(none: body = None, gives_: Gives(f, native::given::Native::given(f), vs, r))
+        by_code(c: Native::Code(f.ways, Table::of_list(f.params)), found: body = Some(c), goes_: Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, vs), r)),
+        by_hand(none: body = None, gives_: Gives(f, native::given::Native::given(f), vs, r))
     }
 
     theorem ran_once(D: native::code::Native::Does(), f: Routine, body: Option<Native::Code(f.ways, Table::of_list(f.params))>, vs: Vals(f.params), r: Left(f.ways), h: RunsOnce(D, f, body, vs, r)): RanBy(D, f, body, vs, r) {
         match body generalizing (h) {
-            None => RanBy::given(Refl(), h),
-            Some(c) => RanBy::made(c, Refl(), h)
+            None => RanBy::by_hand(Refl(), h),
+            Some(c) => RanBy::by_code(c, Refl(), h)
         }
     }
 
@@ -229,8 +229,8 @@ namespace Native {
                 let below := room_in(o, parts, depth);
                 let room := λ(g: Routine) => Succ(o.slots(g)) + below(g);
                 part_reached(own, base, o, plans, parts, h, _, f, c, found, vs, r, routine_serves(own, base, o, plans, parts, h, RunsTo(p, Succ(depth)), below, f, c, found, λ g in_ vs r d => match ran_once(RunsTo(p, depth), g, program_of(parts)(g), vs, r, d) {
-                    RanBy::made(c, found, goes_) => ih(g, c, found, vs, r, goes_),
-                    RanBy::given(none, gives_) => call_reached(own, base, o, plans, parts, h, below(g), f, c, found, g, in_, none, vs, r, gives_)
+                    RanBy::by_code(c, found, goes_) => ih(g, c, found, vs, r, goes_),
+                    RanBy::by_hand(none, gives_) => call_reached(own, base, o, plans, parts, h, below(g), f, c, found, g, in_, none, vs, r, gives_)
                 }, most(calls(f), room), λ g in_ _ _ _ => most_right(calls(f), room, g, eq_subst_l(λ(gs: List<Routine>) => Member(g, gs), callees_are(parts, f, c, found), in_)), vs, r, goes))
             }
         }
