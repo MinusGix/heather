@@ -18,8 +18,8 @@ theorem four_at_once<K: Semiring>({ m, n, p, q, r: ℕ }, A: Matrix<m, n, K>, B:
 | [paths.hthr](paths.hthr) | The powers of a matrix count the ways through a graph |
 
 - Write `A ≈ B`, not `A = B`. It says that all entries are the same.
-- `A.at(i, j)` and `x[i]` ask for a position inside. The body of `∑ k < n` knows that `k < n`, so they work there too.
-  `A.entry(i, k)` doesn't ask, and is what a goal shows.
+- `A.at(i, j)` and `x[i]` ask for a position inside. In a sum, `x[k]` works, since the body of `∑ k < n` knows that `k < n`.
+  For a matrix write `A.entry(i, k)` there. `at` is a function that keeps the proof, and a sum needs a term for every `k`.
 - `A * B` is the product for all sizes that fit, and `Aᵀ` the transpose. `A ^ k` is for square matrices.
 - `rw(h)` with `h: A ≈ B` works inside products. Each `Matrix::mul_assoc` in `by rw(…)` regroups one product.
 - To prove `A ≈ B`, start with `λ i j row column =>`, and use the theorems about sums: `K.sum_congr`, `K.sum_swap`, `K.mul_sum`,
