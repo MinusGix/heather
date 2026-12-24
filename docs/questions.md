@@ -19,8 +19,12 @@ You asked on 24 December whether counting questions is the "real" complexity, or
 theorem lower_bound_time(…): lower_bound_native.time(xs, n, c) <= 9 * (n.log2() + 1) + 3
 ```
 
-- (a) This is what running time means. Counting what is handed in stays for claims about a method, such as "no sort can do with fewer comparisons". *Recommended,* and a trial with `lower_bound` starts now.
+- (a) This is what running time means. Counting what is handed in stays for claims about a method, such as "no sort can do with fewer comparisons". *Recommended.*
 - (b) Handing in stays the main way.
+
+The trial is done, and that theorem is [proved](../lib/std/cost/native/examples.hthr), with 9 lines and 9 more for "each half is smaller". `memcpy`, `memchr`, insertion sort and the sieve have one too. [What it says](library/cost-design.md#what-the-trial-says): statements are what one wants to write, and proofs are short. But one doesn't see what is left to show, loops that only count up should need no proof at all, and programs that call others aren't covered yet.
+
+If (a): the folder moves from `std/cost/native` to `lib/native`, and those three come next.
 
 Waits: more programs with a cost, such as hash tables and Dijkstra's algorithm.
 

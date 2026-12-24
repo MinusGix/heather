@@ -168,7 +168,7 @@ theorem lower_bound_less: (before(work, lower_bound_native), after(work, lower_b
 theorem lower_bound_rounds(…): Loop::round_count(lower_bound::loop, …) <= n.log2() + 1        // each round leaves at most half
 ```
 
-**3. Both together,** which isn't built:
+**3. Both together:**
 
 ```heather
 theorem lower_bound_time(…): lower_bound_native.time(xs, n, c) <= 9 * (n.log2() + 1) + 3      // the last test has 3
@@ -176,13 +176,58 @@ theorem lower_bound_time(…): lower_bound_native.time(xs, n, c) <= 9 * (n.log2(
 
 For a million elements that is at most 183 operations. With a price list in place of "1 for each", it is another number of the same kind. A list that says 1 for a load and 0 for everything else counts how often memory is read, and one that only has a price for `< u32` counts comparisons. So this also gives the first kind of number, for a program that nobody had to rewrite.
 
-### What has to be built
+### What the trial says
 
-1. `time` for the compiler's language, beside [`Goes`](../../lib/native/code.hthr), which says what code does. Each operation adds its price, a test adds the way that is taken, a loop adds up its rounds, a call adds the time of what is called.
-2. One theorem for all loops: the time is at most *rounds × the dearest round + the rest*. The dearest round is computed from the code. For a loop in a loop the inner time is part of the price of an outer round, and may depend on it, so there it is a sum.
-3. The link between a loop in the source and its loop in the code: they make the same rounds. The reader makes one loop for one loop, but its proof only speaks of results today. *This is the uncertain part.* If it is hard, the rounds are proved about the code's loop, with the same measure.
-4. The optimizer: a theorem for each pass that the time doesn't grow. Until then one can ask for the time of the code after the optimizer, which has other loops if it unrolled some.
-5. Later: at most `k` machine instructions for each operation, so that the bound holds for the bytes.
+*24 December 2026, in [lib/std/cost/native](../../lib/std/cost/native/examples.hthr). Question 190 is still open.*
+
+**It works.** This is all of it, about the `lower_bound` that the compiler reads, with nothing lent and nothing rewritten:
+
+```heather
+theorem lower_bound_time: lower_bound_native.time_le(operations, λ xs c n _ => 9 * (n.toNat().log2() + 1) + 3) {
+    lower_bound_native.time_by(λ xs _ c _ n _ _ => Account {
+        says: (rounds(n.toNat().log2() + 1, λ lo hi => width((hi - lo).toNat())), done),     // how many rounds are left at lo and hi
+        holds: λ _ _ => ⟨width_at_first(n), λ lo hi => ⟨λ on => {                             // at the start, and after each round
+            let half := halves(lo, hi, n, on);
+            ⟨λ _ => half.left, λ _ => half.right⟩                                            // if xs[m] < c, and if not
+        }, λ _ => ()⟩⟩,
+        bound: le_refl(_)                                                                    // 9 and 3 are computed from the code
+    })
+}
+```
+
+`width(k)` is how many binary digits `k` has. `halves` is the idea of binary search: both halves of a part have fewer digits than the part. It has 5 lines, and `width_at_first` has 4. A search that asks twice gets other numbers here, since its code is different.
+
+| Program | At most | Lines of the proof | Lines of its own lemmas |
+| --- | --- | --- | --- |
+| `memcpy` | `4 * n + 1` | 6 | 0 |
+| `memchr` | `5 * n + 5` | 9 | 0 |
+| `lower_bound` | `9 * (log2(n) + 1) + 3` | 9 | 9 |
+| insertion sort | `(13 * n + 8) * n + 1` | 9 | 0 |
+| [sieve](../../lib/std/cost/native/sieve.hthr), from the race | `(6 * n + 15) * n + 6` | 10 | 9 |
+| insertion sort, [after the optimizer](../../lib/std/cost/native/optimized.hthr) | `(9 * n + 8) * n + 1` | 24 | 0 |
+
+I wrote the sieve last, with everything else finished, to see what a new program costs. The proof took a few tries. The first one failed for a good reason: the sieve starts at 2, and `n - 2` on words is huge for `n = 1`. `matmul_32` went through at once with 333,921 operations. It isn't in the library, because [reading it takes 6 seconds](../../issues/native-reader-runs-loops-with-fixed-bounds.md).
+
+**Would I write this for ten programs?** For programs with loops over arrays, yes. The statement is what one wants to say. The proof has one idea in it, how many rounds are left, and the rest is filled in along the code. It is far from the 394 lines of [merge_sort.hthr](../../lib/std/cost/merge_sort.hthr). Three things annoyed me, and I'd want the first two gone before anybody writes many more:
+
+1. **One doesn't see what is left to show.** `holds` is a pair for each loop and each test, in the order of the code, and `?goal` prints code of the compiler there and not `n - (i + 1) < n - i`. The same goes for the bound: if the 9 is wrong, the error doesn't say what is right. ([issue](../../issues/compute-a-goal-on-request.md))
+2. **Loops that count up should need no proof.** For `for i in n` all of `says` and `holds` could be written by a tactic, since Heather already knows why such a loop ends. Then `memcpy`, insertion sort and `matmul_32` would be one line each, and in the others only the real idea would be left. Today it fails on something small: `omega` knows words but doesn't read a test, `ground` reads a test but doesn't know words. ([issue](../../issues/omega-closes-arbitrary-goal-by-contradiction.md))
+3. **All rounds count as much as the dearest.** That is right for matrices, and twice too much for insertion sort. For the sieve it gives `n²`, and the truth is about `n * log(log(n))`. A second theorem that adds up the rounds would do it, with the [sums](../../lib/std/cost/sums.hthr) that we have.
+
+### How it is made
+
+1. **The time is a number computed from a run.** [`Goes`](../../lib/native/code.hthr) says that code goes from these values to that end. A proof of it has every value and every round in it, so [`time`](../../lib/std/cost/native/time.hthr) goes through the proof and adds up prices. It isn't a function of the arguments, so the theorem speaks of every run: `time_le` says that however the code gets to an end, it takes no longer.
+2. **The bill comes from the code alone.** [`dearest`](../../lib/std/cost/native/bill.hthr) computes "3 once, and 9 for a round". The rounds are put in at the very end. My first version put them in at once, and then a loop with two ways out had the bound `max(5 * n, 5 * n)`, which doesn't compute for a variable `n`. [`bound.hthr`](../../lib/std/cost/native/bound.hthr) proves that no run costs more than the bill, once for all code.
+3. **The rounds are those of the code's loop.** I looked for the link to the source's loop, and it can't be made from outside. The reader's proof says only that the results are the same, and a proof that is finished can't be taken apart in K1. The reader would have to hand out one more fact for each loop: that a round of the code goes where a round of the source goes. It has that inside. But nothing here needed it. The measure is the same one, about the same `lo` and `hi`. What one loses is that a theorem about `Loop::round_count` can't be used again.
+4. **After the optimizer** the same theorem holds for the new code: `code_time_le` takes any code. Insertion sort goes from 13 operations a round to 9. But the elaborator can't compute that code in the time that it has, only the kernel can, so what has to be shown is written out by hand (point 1 above). A theorem "the optimizer never makes a run longer" would be better, and isn't true as it stands: work that it moves in front of a loop is done even if the loop makes no round.
+
+**What isn't there:**
+
+- *Calls.* A call has its place in the bill, but `time_le` knows nothing about the function that is called. So no program with a call has a bound yet, and neither has a function that calls itself. That needs the time by the depth of the calls, as `RunsTo` in [program.hthr](../../lib/native/program.hthr) has the results.
+- *Machine code.* An operation of the code is one or a few instructions, and nothing says so yet. Then the bound would hold for the bytes.
+- *A processor.* A load from memory counts as much as an addition. `Prices` can say something else for each operation, but not that the second load from the same place is cheap.
+
+**What it costs to keep.** The five files of the tool have 980 lines, and nearly half of them are the proof in `bound.hthr`. `std` now imports `native` in this one folder. If this becomes what running time means, the folder belongs into `lib/native`. The small kernel doesn't check it, as with everything about `native`.
 
 **What it can't do.** A function that isn't compiled has no running time. That is most of the library today: everything on ℕ and on linked lists. I think that is honest, because whether `xs[i]` is one step depends on how `xs` is kept. For such functions there are only the rounds of their loops and the calls of what they are handed. Functions that call themselves
 need a recurrence, which can be made from the code as in §4, and there with a proof.
