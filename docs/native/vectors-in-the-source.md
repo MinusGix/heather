@@ -238,6 +238,12 @@ So an equation with an instance has to be tried before one without, or `each_cou
 
 A `while` such as in `memchr` is the harder half. Its test, its step and its state are one expression, and an equation has to match all three. I would begin with `for`.
 
+**Both changes are made (2026-12-24)**, in [`lanes/word.hthr`](../../lib/std/data/lanes/word.hthr). [The section about one program](#one-program) shows them. For the reader:
+
+- `Loop::each_in_lanes` and `Loop::count_in_lanes` have `op` and what is added apart, and count with a `u64`. The file imports the instances, and `⊕`, `|`, `&` and the larger of two have theirs now.
+- **Look for `op` before you look for its laws.** The elaborator didn't. With `op` left out, the search took the first instance for `u64`, which is `+`, and `h ⊕ x` ended in a bare `type mismatch`. It works now for the nine loops in [`lanes.hthr`](../../crates/k1-cli/tests/lanes.hthr), and `mixed` gets the sentence with its name.
+- In `Loop::count_in_lanes` a block is a rule for each lane, `Lanes::of(32, λ j => value(i + j))`. `Lanes::of_both`, `of_each`, `of_all` and `of_load` turn it into operations, from the outside in. They have the same shape as your forms for words.
+
 **Optimizer.** The equation is used when the loop is read, before you see it. A loop that becomes a plain sum only by your work is missed, for instance when a check goes away or a routine is placed inside. The same theorem could be yours, about `Code`, with one round there for 32 here.
 I would begin with the reader, and see in the output which loops are missed.
 *Does your theorem about loops allow 32 rounds for one, or does each round need its partner?*
