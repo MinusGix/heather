@@ -39,3 +39,7 @@ The proofs about decimal digits and about word arithmetic modulo `2^64` need thi
 Search that is complete for whole numbers: [[omega-dark-grey-shadows]].
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/omega-div-mod-goal-cost.md`.
+
+## Log
+
+- 2026-12-24: A row where the divisor is an unknown, from `width_mod_lt` in `lib/std/cost/euclid.hthr`: `0 < b, b <= a ⊢ a % b + a % b < a` gives the false counterexample `a % b = 1, a = 2, b = 2`. `omega` knows `a % b < b` and `a % b <= a`. It also needs `a = q * b + a % b` with `1 <= q`, so that `b + a % b <= a`. That last fact is linear and could be given for every `a % b` when `b <= a` is known.

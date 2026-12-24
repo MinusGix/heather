@@ -32,6 +32,10 @@ A yes takes the recommendation. The link has the reasons.
 | **270** | ARM: on x86, the view that one thread has is proved from a machine with several processors. May it be an assumption on ARM at first? | Yes. A model with several processors comes with threads | Step 2 of ARM |
 | **271** | May `lib/arm64` be under BSD 3-Clause? It would be a rewriting of Sequent's model, arm64-hol. The licence says nothing about patents | Yes. The models under Apache-2.0 lack division, and have no recorded answers of a processor | Step 2 of ARM |
 | **272** | May a test be started by hand on GitHub's ARM machines? They cost nothing for a public repository | Yes. It is the only real ARM processor that we can reach | |
+| **190** | May a program be lent what its cost counts, as in `merge_sort(&mut before, xs)`? A proof lends a counter, so "at most `n * ⌈log₂ n⌉` comparisons" is about the function that one runs. Loops are counted without any change to the program. [The design](library/cost-design.md) compares this with four other ways | Yes | |
+| **191** | Does such a function also get a plain version, `sort(xs)`, that lends an ordinary comparison? [Example](library/cost-design.md#questions-for-minus) | Yes, for the few functions where the number of calls matters | |
+| **192** | Should Heather make the induction rule of a function that calls itself, so that a proof only says what happens on each way through the body? By hand the two rules are a quarter of [merge_sort.hthr](../lib/std/cost/merge_sort.hthr) | Yes | |
+| **193** | Is `⌈log₂ n⌉` written like that, or `n.log2_up()` as now? | As now, until `⌊x⌋` and `⌈x⌉` exist for the reals. Then all of them together | |
 | **240** | Should `heather verify` check a whole project again with the small kernel, without a cache? | Yes | |
 | **241** | May a theorem be used above the place where it is written? You decided yes on 13 December, for the old toolchain | Inside one file, for theorems. Circles between files later, if packages need them | |
 | **242** | Should `scripts/test --changed` run only the crates that depend on a change? | Yes, and the full run stays the last check | |
