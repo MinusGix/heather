@@ -53,7 +53,7 @@ namespace Native {
     // The words that a routine starts with, one for each of these places.
     fn first_words(ps: List<Nat>, s: Mach) → Mach { Mach::mk(λ k => s.at(nth_place(ps)(k)), s.mem) }
 
-    theorem nothing_yet({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, s: Mach, h: Stocked(A, s.mem.bytes)): Rel(own, f, may, A, who, next, n, Table::empty(), Table::empty(), Nil, no_values(), s) { Rel::mk(Refl(), λ k v p => nothing_there::<Value>(k, v, p, _), λ _ => (), h) }
+    theorem nothing_yet({ own: Rights }, { f: Frame(own) }, { may: Nat → Bool }, A: Areas(own, f, may), who: Nat → Nat, next, n: Nat, s: Mach, h: Stocked(A, s.mem.bytes), common: Common(next, who)): Rel(own, f, may, A, who, next, n, Table::empty(), Table::empty(), Nil, no_values(), s) { Rel::mk(Refl(), λ k v p => nothing_there::<Value>(k, v, p, _), λ _ => (), h, common) }
 
     // The routine leaves by way `l`. What its callers were told of the buffers there is true.
     struct AsTold(few: Nat, told: Nat → Option<Homes()>, ways: Ways(), l: Nat, who: Nat → Nat) {
@@ -84,7 +84,7 @@ namespace Native {
         let few := few_of(params);
         let back := ways_back(x.out, few, told);
         let more := at_most_sum(x.out, most_words(ways));
-        eq_subst_r(λ(all: List<BitVec(8)>) => Good(select_all(sums, may, told, all, x, params, ways, code)) → Leaves(word_machine(f, calls_of(A, few, D, sums)), A, few, λ i => i, few, (select_all(sums, may, told, all, x, params, ways, code)).code, (select_all(sums, may, told, all, x, params, ways, code)).wrote, ways, r, back, w), same_, λ ok => code_right(A, few, some_numbers(buffers_in(params)), D, sums, code)(no_access, n, few, Nil, param_descs(x, params), Nil, back, start(params, vs), r, w, λ i => i, Good::mk(ok.ok, (both_true(_, _, ok.fits)).fst), λ l => Reaches::mk(more, le_refl(few), le_refl(few), agree_with(few, Nil, homes_told(told(l)))), means_first(few, own_after(buffers_in(params))), le_refl(few), rel_params(A, λ i => i, few, n, Nil, w, params)(Table::empty(), Table::empty(), x.first, first_own, no_values(), vs, nothing_yet(A, λ i => i, few, n, w, stocked), given, eq_subst_r(λ(k: Nat) => k <= n, out, more), le_refl(few)), goes), ok)
+        eq_subst_r(λ(all: List<BitVec(8)>) => Good(select_all(sums, may, told, all, x, params, ways, code)) → Leaves(word_machine(f, calls_of(A, few, D, sums)), A, few, λ i => i, few, (select_all(sums, may, told, all, x, params, ways, code)).code, (select_all(sums, may, told, all, x, params, ways, code)).wrote, ways, r, back, w), same_, λ ok => code_right(A, few, some_numbers(buffers_in(params)), D, sums, code)(no_access, n, few, Nil, param_descs(x, params), Nil, back, start(params, vs), r, w, λ i => i, Good::mk(ok.ok, (both_true(_, _, ok.fits)).fst), λ l => Reaches::mk(more, le_refl(few), le_refl(few), agree_with(few, Nil, homes_told(told(l)))), means_first(few, own_after(buffers_in(params))), le_refl(few), rel_params(A, λ i => i, few, n, Nil, w, params)(Table::empty(), Table::empty(), x.first, first_own, no_values(), vs, nothing_yet(A, λ i => i, few, n, w, stocked, Common::mk(own_after(buffers_in(params)), Refl())), given, eq_subst_r(λ(k: Nat) => k <= n, out, more), le_refl(few)), goes), ok)
     }
 
     theorem returns_some(o: Option<Homes()>, mark: Option<List<Nat>>, ok: (match o {

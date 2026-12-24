@@ -135,7 +135,7 @@ fn rules(without: Option<&str>) -> String {
 }
 
 /// `first_own` in `lib/native/outside.hthr`: the number of a routine's first buffer.
-const FIRST_OWN: u8 = 6;
+const FIRST_OWN: u8 = 7;
 
 /// Registered native code, by the number and the name of its constant, with what it calls.
 struct Called {

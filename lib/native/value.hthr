@@ -57,7 +57,7 @@ namespace Native {
             word(w) => BitVec(bits(w)),
             bit => Bool,
             buffer(w) => List<BitVec(bits(w))>,
-            thing(_) => Thing,
+            thing(k) => Lent::Val(k),
             owning(k) => Owning::Held(k),
             lanes(n, k) => Lanes<In_lane(k), n>
         }
@@ -116,26 +116,6 @@ namespace Native {
             bit => match l {
                 bit => Some(Refl()),
                 _ => None
-            }
-        }
-    }
-
-    fn at_next(n, m: Nat, p: Option<n == m>) → Option<Succ(n) == Succ(m)> {
-        match p {
-            None => None,
-            Some(p) => Some(J(|x: Nat, _: n == x| Succ(n) == Succ(x), Refl(), p))
-        }
-    }
-
-    fn same_count(n: Nat) → (m: Nat) → Option<n == m> {
-        match n {
-            Zero => |m| match m {
-                Zero => Some(Refl()),
-                Succ(_) => None
-            },
-            Succ(n) with (ih) => |m| match m {
-                Zero => None,
-                Succ(m) => at_next(n, m, ih(m))
             }
         }
     }
@@ -199,13 +179,6 @@ namespace Native {
         match k {
             word(a) => cong(at_lane_ty(a, a), same_width(a, a), Some(Refl()), same_width_self(a)),
             bit => Refl()
-        }
-    }
-
-    theorem same_count_self(n: Nat): same_count(n)(n) == Some(Refl()) {
-        match n {
-            Zero => Refl(),
-            Succ(n) with (ih) => cong(at_next(n, n), same_count(n)(n), Some(Refl()), ih)
         }
     }
 

@@ -238,6 +238,7 @@ namespace Cat {
             process => Refl(),
             disk => append_assoc(a.disk, o.asks, l.disk),
             clock => Refl(),
+            memory => Refl(),
             file(_) => Refl()
         }
     }
@@ -247,6 +248,7 @@ namespace Cat {
             process => Refl(),
             disk => Refl(),
             clock => Refl(),
+            memory => Refl(),
             file(n) => match n {
                 0 => Refl(),
                 1 => Refl(),
@@ -277,6 +279,7 @@ namespace Cat {
             process => Refl(),
             disk => Refl(),
             clock => Refl(),
+            memory => Refl(),
             file(n) => match n {
                 0 => Refl(),
                 1 => append_assoc(a.out, s.out.asks_all(r.pieces), l.out),
@@ -431,6 +434,7 @@ namespace Cat {
             process => map_eq(λ(x: Bits(64)) => [Linux::Request::exit(x)], _, _, status_is(fine, out.trouble)),
             disk => append_nil(_),
             clock => Refl(),
+            memory => Refl(),
             file(n) => match n {
                 0 => Refl(),
                 1 => append_nil(_),
@@ -446,6 +450,7 @@ namespace Cat {
             process => Refl(),
             disk => Refl(),
             clock => Refl(),
+            memory => Refl(),
             file(n) => match n {
                 0 => Refl(),
                 1 => Refl(),

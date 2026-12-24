@@ -1,0 +1,150 @@
+// **What the step refuses, and for which reason.** Nobody should make it more generous later without noticing.
+//
+// Each program here is one that the compiler has, with the right types, and before the step it does something. After it, it
+// would read or write a block that has changed, or that belongs to somebody else. Beside each there is a twin that differs in
+// one number and that the step takes. So a step that refuses too much is noticed as well.
+//
+// `gone(v, by, at)`: the value `at` uses `v`, and `by` has changed `v` or got it.
+import std::std;
+import std::num::nat;
+import std::word;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::native;
+import native::program;
+import native::lent;
+import native::examples::primes::in_room;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory;
+import self::blocks;
+import self::blocks_print;
+
+namespace Native {
+    namespace Owning {
+        namespace Blocks {
+            // What the step says: `None` if the types are wrong, and otherwise its reason, or `None` if it takes the program.
+            fn why(o: InHeap::Out) → Option<InHeap::Refused> {
+                match o {
+                    no(w) => Some(w),
+                    ok(_) => None
+                }
+            }
+
+            // `change(b: gets it, c: reads it) → u64 { b[0] := 5; c[0] }`
+            fn change_is → Native::Routine { Native::Routine::mk(106, [B, B, W], [[W]]) }
+
+            fn with_change → InHeap::Plans() { |n| on_side(same(n, 106), Some([true, false, false]), plans(n)) }
+
+            fn step_says(f: Native::Routine, c: Raw) → Option<Option<InHeap::Refused>> { Option::map(typed(c)(f.ways, Table::of_list(f.params)), |c| why(InHeap::routine(H_, with_change, f, Nil, c))) }
+
+            fn refused(f: Native::Routine, c: Raw, w: InHeap::Refused) → Sort { step_says(f, c) == Some(Some(w)) }
+
+            fn taken(f: Native::Routine, c: Raw) → Sort { step_says(f, c) == Some(None) }
+
+            fn one_word → Native::Routine { Native::Routine::mk(105, [], [[W]]) }
+
+            // Each program below begins with a block of one place that holds a 7, and that is number 4.
+            // 0: 0, 1: 1, 2: the block when it is new, 3: 7, 4: the block with the 7.
+            fn seven(more: List<Pair<Native::Op, List<Nat>>>, then: Raw) → Raw { steps(append([let_(0), let_(1), new_(0, 1), let_(7), write(2, 0, 3)], more), then) }
+
+            // # The old one after a change
+            // let old = b; b[0] := 5; old[0]
+            // 5: 5, 6: the block with the 5, 7: what is read
+            fn read_after(v: Nat) → Raw { seven([let_(5), write(4, 0, 5), read_(v, 0)], Raw::jump(0, [7])) }
+
+            theorem uses_the_old: refused(one_word, read_after(4), InHeap::Refused::gone(4, 6, 7)) { Refl() }
+
+            theorem uses_the_new: taken(one_word, read_after(6)) { Refl() }
+
+            // let old = b; b[0] := 5; old[0] := 5
+            fn write_after(v: Nat) → Raw { seven([let_(5), write(4, 0, 5), write(v, 0, 5)], Raw::jump(0, [5])) }
+
+            theorem writes_the_old: refused(one_word, write_after(4), InHeap::Refused::gone(4, 6, 7)) { Refl() }
+
+            theorem writes_the_new: taken(one_word, write_after(6)) { Refl() }
+
+            // # A vector after `push`
+            // let old = v; v.push(1); old[0]
+            // 5: what `push` returns, 6: its length, 7: what is read
+            fn read_pushed(v: Nat) → Raw { seven(Nil, Raw::block([B, W], Raw::call(push_is, [4, 1, 1], [0]), steps([read_(v, 0)], Raw::jump(0, [7])))) }
+
+            theorem used_after_push: refused(one_word, read_pushed(4), InHeap::Refused::gone(4, 5, 7)) { Refl() }
+
+            theorem used_what_push_gave: taken(one_word, read_pushed(5)) { Refl() }
+
+            // v.push(1), and then the old one is pushed to again
+            fn push_twice(v: Nat) → Raw { seven(Nil, Raw::block([B, W], Raw::call(push_is, [4, 1, 1], [0]), Raw::block([B, W], Raw::call(push_is, [v, 1, 1], [0]), Raw::jump(0, [8])))) }
+
+            theorem pushed_to_the_old: refused(one_word, push_twice(4), InHeap::Refused::gone(4, 5, 7)) { Refl() }
+
+            theorem pushed_to_the_new: taken(one_word, push_twice(5)) { Refl() }
+
+            // # The same block twice
+            // `change(b, c)`. A second block is number 5, and 6 when it holds the 7.
+            fn change_with(v: Nat) → Raw { seven([new_(0, 1), write(5, 0, 3)], Raw::block([W], Raw::call(change_is, [4, v, 0], [0]), Raw::jump(0, [7]))) }
+
+            theorem same_twice: refused(one_word, change_with(4), InHeap::Refused::gone(4, 7, 7)) { Refl() }
+
+            theorem two_blocks: taken(one_word, change_with(6)) { Refl() }
+
+            // (b, b)
+            fn both_of(v: Nat) → Raw { seven([new_(0, 1), write(5, 0, 3)], Raw::jump(0, [4, v])) }
+
+            fn two_vectors → Native::Routine { Native::Routine::mk(105, [], [[B, B]]) }
+
+            theorem returned_twice: refused(two_vectors, both_of(4), InHeap::Refused::gone(4, 7, 7)) { Refl() }
+
+            theorem returned_both: taken(two_vectors, both_of(6)) { Refl() }
+
+            // # What is only lent
+            // `peek(b, i)` reads its block. Here it writes to it, or returns it. 0: the block, 1: `i`
+            theorem writes_what_is_lent: refused(peek_is, steps([write(0, 1, 1), read_(2, 1)], Raw::jump(0, [3])), InHeap::Refused::only_lent(0, 2)) { Refl() }
+
+            theorem reads_what_is_lent: taken(peek_is, steps([read_(0, 1)], Raw::jump(0, [2]))) { Refl() }
+
+            fn keep_is → Native::Routine { Native::Routine::mk(105, [B], [[B]]) }
+
+            theorem returns_what_is_lent: refused(keep_is, Raw::jump(0, [0]), InHeap::Refused::only_lent(0, 1)) { Refl() }
+
+            // # The next round
+            // The block is from before the loop, and each round writes to it. In the second round it isn't there any more.
+            theorem gone_next_round: refused(one_word, steps([let_(0), let_(1), new_(0, 1)], Raw::repeat([W], [0], steps([write(2, 0, 1)], Raw::jump(0, [1])))), InHeap::Refused::gone(2, 4, 5)) { Refl() }
+
+            // Each round gets it from the one before. 3: the word, 4: the block, 5: the block when it was changed
+            theorem handed_round: taken(one_word, steps([let_(0), let_(1), new_(0, 1)], Raw::repeat([W, B], [0, 2], steps([write(4, 0, 1)], Raw::jump(0, [1, 5]))))) { Refl() }
+
+            // # An output from before
+            // Prints 7, and returns an output. 0: the output, 1: the number, 2: the output with what was printed
+            fn return_output(v: Nat) → Raw { Raw::block([T], Raw::call(number::native.routine, [0, 1], [0]), Raw::jump(0, [v])) }
+
+            theorem old_output: refused(primes_is, return_output(0), InHeap::Refused::gone(0, 2, 3)) { Refl() }
+
+            theorem new_output: taken(primes_is, return_output(2)) { Refl() }
+
+            // Two of them, and nobody could say which one is the newest.
+            theorem two_outputs: refused(Native::Routine::mk(107, [T, T], [[T]]), Raw::jump(0, [0]), InHeap::Refused::two_of_a_kind) { Refl() }
+
+            // Prints 7 and drops the output. Then it asks for memory. If there is none, it would have to return an output, and it
+            // has only the one from before. 0: the output, 1: the number
+            fn drop_output(more: List<Pair<Native::Op, List<Nat>>>) → Raw { Raw::block([], Raw::block([T], Raw::call(number::native.routine, [0, 1], [0]), Raw::jump(0, [])), steps(more, Raw::jump(0, [1]))) }
+
+            fn drops_is → Native::Routine { Native::Routine::mk(107, [T, W], [[W]]) }
+
+            theorem dropped_output: refused(drops_is, drop_output([new_(1, 1)]), InHeap::Refused::gone(0, 2, 2)) { Refl() }
+
+            theorem dropped_and_done: taken(drops_is, drop_output(Nil)) { Refl() }
+
+            // # Not built yet
+            // A block of words of 32 bits.
+            theorem other_words: refused(one_word, steps([let_(1), (Native::Op::owning(Op::take_block(Width::w32)), [0, 0])], Raw::jump(0, [0])), InHeap::Refused::not_yet) { Refl() }
+
+            // Reading a part of a block as a buffer.
+            theorem no_parts: refused(peek_is, steps([(Native::Op::owning(Op::part_of_block(Width::w64)), [0, 1, 1])], Raw::jump(0, [1])), InHeap::Refused::not_yet) { Refl() }
+        }
+    }
+}
