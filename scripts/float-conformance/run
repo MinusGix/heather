@@ -1,81 +1,147 @@
-#!/bin/bash
-# Check lib/std/num/float against what processors compute. See README.md here
-# and issues/float-conformance-vectors.md.
-#
-#   run host <workdir>
-#       Compiles host_vectors.c and writes <workdir>/host.tsv: the edge grid
-#       of every operation, computed by this machine's SSE, FMA and F16C
-#       instructions under the four rounding modes. Needs an x86-64 with
-#       those extensions and a C compiler.
-#   run corpus <cases.json> <workdir>
-#       Writes <workdir>/corpus.tsv from x86-hol's hardware observations
-#       (cases.json is what `scripts/hol-import/run replay` leaves in its
-#       work directory under x86/).
-#   run sweep <vectors.tsv> <outdir> [stride]
-#       Evaluates the library on every stride-th vector (default 1) and
-#       reports agreement. Untrusted evaluation: it finds disagreements, it
-#       proves nothing. PER sets the vectors per file (default 8: the
-#       evaluator keeps what a file's vectors allocate until the file ends),
-#       JOBS the parallelism. A file that already has an answer is not run
-#       again.
-#   run probes <workdir>
-#       Rewrites lib/_tests/std/num/float/hardware_tests.hthr, the
-#       kernel-checked sample, from <workdir>/host.tsv.
-#   run env <workdir> [emulator command...]
-#       Compiles env_vectors.c (static) and writes <workdir>/here.tsv and
-#       here_daz.tsv: results and MXCSR status flags of each operation as
-#       this machine computes them. With an emulator command (for example
-#       `qemu-x86_64 -cpu max`) it runs the same binary under it too and
-#       reports where the two differ. No Heather involved: this compares
-#       environments with each other.
-set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd)
-repo=$(cd "$here/../.." && pwd)
-JOBS=${JOBS:-3}
-HEATHER=${HEATHER:-$repo/target/release/heather}
-py() { python3 -I -B "$@"; }
+#!/usr/bin/env python3
+"""Compare lib/std/float with what this processor computes. See README.md.
 
-# The kernel-checked sample: this many host vectors of each operation, format and kind of outcome.
-PROBE_SAMPLE=${PROBE_SAMPLE:-4}
+    run host DIR              write DIR/host.tsv: 80,416 answers of this machine
+    run sweep DIR [EVERY]     compute them with the library and report who agrees.
+                              EVERY = 100 takes one in a hundred
+    run env DIR [COMMAND...]  write DIR/here.tsv and here_daz.tsv: results and
+                              status flags. With a command such as
+                              `qemu-x86_64 -cpu max`, compare it with running
+                              the same program under that
 
-tier=${1:-}; [ $# -gt 0 ] && shift
-case $tier in
-  host)
-    W=$1; mkdir -p "$W"
-    ${CC:-cc} -O1 -msse4.1 -mfma -mf16c -o "$W/host_vectors" "$here/host_vectors.c"
-    "$W/host_vectors" > "$W/host.tsv"
-    echo "$(wc -l < "$W/host.tsv") vectors in $W/host.tsv"
-    ;;
-  corpus)
-    mkdir -p "$2"
-    py "$here/corpus_vectors.py" "$1" "$2/corpus.tsv"
-    ;;
-  sweep)
-    vectors=$1 out=$2 stride=${3:-1}
-    mkdir -p "$out"
-    awk -v n="$stride" 'NR % n == 1 || n == 1' "$vectors" > "$out/vectors.tsv"
-    py "$here/gen_probes.py" eval "$out/vectors.tsv" "$out" "${PER:-8}"
-    (cd "$repo" && ls "$out"/sweep_*.hthr | while read -r f; do grep -q '^\[' "${f%.hthr}.out" 2>/dev/null || echo "$f"; done |
-      xargs -P "$JOBS" -I{} sh -c 'f={}; "$0" eval "$f" out --limits "$1" -L lib --cache --accept-stale-images > "${f%.hthr}.out" 2>&1 || true' "$HEATHER" "${LIMITS:-dev,cpu=120,memory=3G}")
-    py "$here/gen_probes.py" report "$out/vectors.tsv" "$out"
-    ;;
-  env)
-    W=$1; shift; mkdir -p "$W"
-    ${CC:-cc} -O1 -msse4.1 -static -o "$W/env_vectors" "$here/env_vectors.c"
-    "$W/env_vectors" > "$W/here.tsv"; "$W/env_vectors" daz > "$W/here_daz.tsv"
-    echo "$(wc -l < "$W/here.tsv") rows in $W/here.tsv, and as many with DAZ and FTZ set in $W/here_daz.tsv"
-    if [ $# -gt 0 ]; then
-      "$@" "$W/env_vectors" > "$W/other.tsv"; "$@" "$W/env_vectors" daz > "$W/other_daz.tsv"
-      echo "== DAZ and FTZ clear"; py "$here/env_diff.py" "$W/here.tsv" "$W/other.tsv" here other
-      echo "== DAZ and FTZ set"; py "$here/env_diff.py" "$W/here_daz.tsv" "$W/other_daz.tsv" here other
-    fi
-    ;;
-  probes)
-    W=$1
-    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-    py "$here/gen_probes.py" sample "$W/host.tsv" "$PROBE_SAMPLE" > "$tmp/sample.tsv"
-    py "$here/gen_probes.py" theorems "$tmp/sample.tsv" "$repo/lib/_tests/std/num/float/hardware_tests.hthr" "$here/probes_header.txt"
-    echo "$(wc -l < "$tmp/sample.tsv") theorems; next: heather check --review and scripts/fmt on the file"
-    ;;
-  *) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
-esac
+`host` needs an x86-64 with FMA and F16C and a C compiler. `sweep` needs
+`cargo build --release -p heather-k1-cli` and
+`cargo build --release -p heather-k1-arena --example evaluate`.
+"""
+
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+# Bits of the fraction and of the exponent.
+FORMATS = dict(b16=(10, 5, "binary16()"), b32=(23, 8, "binary32()"), b64=(52, 11, "binary64()"))
+MODES = dict(ne="NearestEven", dn="TowardNeg", up="TowardPos", tz="TowardZero")
+PER_FILE = 1000
+
+# How to read the bits is what this trusts beside the processor and the evaluator.
+# The library has one NaN, so a NaN matches any other.
+PRELUDE = """import std::float;
+
+fn number(F: Format, neg: Bool, mag, bexp: Nat, ok: Truth(canonical(F, mag, bexp))) → Float(F) {
+    FFin(Finite::mk(neg, mag, bexp, ok))
+}
+
+fn agree(F: Format, x, y: Float(F)) → Bool {
+    match x {
+        FFin(a) => match y {
+            FFin(b) => Bool::and(Bool::not(Bool::xor(a.neg, b.neg)), Bool::and(same(a.mag, b.mag), same(a.bexp, b.bexp))),
+            Inf(_, _) => false,
+            NaN(_) => false
+        },
+        Inf(m, _) => match y { FFin(_) => false, Inf(n, _) => Bool::not(Bool::xor(m, n)), NaN(_) => false },
+        NaN(_) => match y { FFin(_) => false, Inf(_, _) => false, NaN(_) => true }
+    }
+}
+
+fn shown(b: Bool) → Nat { select(b, 1, 2) }
+"""
+
+
+def compiled(name, folder, *flags):
+    folder.mkdir(parents=True, exist_ok=True)
+    subprocess.run([os.environ.get("CC", "cc"), "-O1", "-msse4.1", *flags, "-o", folder / name, HERE / f"{name}.c"], check=True)
+    return folder / name
+
+
+def value(kind, digits):
+    """The library's value for the bits of an IEEE 754 number."""
+    fraction, exponent, name = FORMATS[kind]
+    bits = int(digits, 16)
+    neg = "true" if bits >> (fraction + exponent) else "false"
+    e, f = (bits >> fraction) & ((1 << exponent) - 1), bits & ((1 << fraction) - 1)
+    if e == (1 << exponent) - 1:
+        return f"(NaN(Triv): Float({name}))" if f else f"(Inf({neg}, Triv): Float({name}))"
+    # Subnormal numbers have the exponent of the smallest normal ones.
+    mag, bexp = (f + (1 << fraction), e - 1) if e else (f, 0)
+    return f"number({name}, {neg}, {mag}, {bexp}, Triv)"
+
+
+def question(vector):
+    """The term that says whether the library agrees about one line of host.tsv."""
+    _, op, kind, mode, *operands, expected = vector.split("\t")
+    source, _, target = kind.partition(">")
+    target = target or source
+    of, to, m = FORMATS[source][2], FORMATS[target][2], MODES[mode]
+    args = [value(source, x) for x in operands if x != "-"]
+    if op == "convert":
+        args += [to, m, "Triv"]
+    else:
+        args += [m, "Triv"] if op in ("div", "sqrt") else [m]
+    return f"shown(agree({to}, float_{op}({of}, {', '.join(args)}), {value(target, expected)}))"
+
+
+def capped(program, *args):
+    env = dict(os.environ, MEMORY_GIB="4", CPU_SECONDS="600")
+    done = subprocess.run([REPO / "scripts/capped", REPO / "target/release" / program, *args], capture_output=True, text=True, env=env)
+    if done.returncode:
+        sys.exit(f"{program} {args[0]}:\n{done.stdout[-1500:]}{done.stderr[-1500:]}")
+    return done.stdout
+
+
+def sweep(folder, every):
+    vectors = [line for line in (folder / "host.tsv").read_text().splitlines() if not line.startswith("#")][::every]
+    work = folder / "sweep"
+    work.mkdir(exist_ok=True)
+
+    def answers(start):
+        part = vectors[start:start + PER_FILE]
+        file = work / f"part{start}.hthr"
+        file.write_text(PRELUDE + "".join(f"fn answer{i} → Nat {{ {question(v)} }}\n" for i, v in enumerate(part)))
+        wire = file.with_suffix(".k1")
+        capped("heather", "check", str(file), "--root", str(REPO / "lib"), "--cache", str(REPO / "target/k1-cache"),
+               "--deny-axioms", "--wire-out", str(wire))
+        return capped("examples/evaluate", str(wire), str(len(part))).split("\n")[:len(part)]
+
+    with ThreadPoolExecutor(int(os.environ.get("JOBS", 3))) as pool:
+        found = [a for part in pool.map(answers, range(0, len(vectors), PER_FILE)) for a in part]
+    groups = Counter()
+    for vector, answer in zip(vectors, found, strict=True):
+        op, kind = vector.split("\t")[1:3]
+        groups[op, kind, {"1": "agree", "2": "differ"}.get(answer, "have no answer")] += 1
+        if answer != "1":
+            print(f"{answer if answer != '2' else 'differs'}: {vector}")
+    for (op, kind, what), count in sorted(groups.items()):
+        print(f"{op:8} {kind:8} {count:6} {what}")
+    return 0 if set(found) == {"1"} else 1
+
+
+def main():
+    if len(sys.argv) < 3 or sys.argv[1] not in ("host", "sweep", "env"):
+        sys.exit(__doc__)
+    command, folder, rest = sys.argv[1], Path(sys.argv[2]).resolve(), sys.argv[3:]
+    if command == "sweep":
+        return sweep(folder, int(rest[0]) if rest else 1)
+    if command == "host":
+        program = compiled("host_vectors", folder, "-mfma", "-mf16c")
+        with (folder / "host.tsv").open("w") as out:
+            subprocess.run([program], stdout=out, check=True)
+        return 0
+    program = compiled("env_vectors", folder, "-static")
+    for name, prefix in [("here", [])] + ([("other", rest)] if rest else []):
+        for suffix, args in [("", []), ("_daz", ["daz"])]:
+            with (folder / f"{name}{suffix}.tsv").open("w") as out:
+                subprocess.run([*prefix, program, *args], stdout=out, check=True)
+    if rest:
+        for title, suffix in [("DAZ and FTZ clear", ""), ("DAZ and FTZ set", "_daz")]:
+            print(f"== {title}", flush=True)
+            subprocess.run([sys.executable, HERE / "env_diff.py", folder / f"here{suffix}.tsv", folder / f"other{suffix}.tsv", "here", "other"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

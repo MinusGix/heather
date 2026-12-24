@@ -7,7 +7,7 @@ milestone: [math-float, float-bits]
 For a floating-point addition, you can start from the bits in two registers and prove which bits the CPU model puts back, even for a halfway rounding case or a tiny result.
 
 ## Evidence
-Heather has a rounding theory. In one hardware comparison all 15,840 division and square-root examples agreed with the library. That still leaves untested inputs.
+Heather has a rounding theory. On an Intel Xeon, all 80,416 results that `scripts/float-conformance` compares (`+`, `-`, `*`, `/`, square root, fused multiply-add and conversions) agreed with the library. That still leaves untested inputs.
 
 ## Remaining
 Start by adding two finite numbers. Prove how reading the bits, rounding the answer and writing the bits back fit together. Say which CPU settings matter and what happens to exceptional results.
