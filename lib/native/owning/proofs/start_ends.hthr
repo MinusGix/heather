@@ -1,23 +1,29 @@
 // What the start of a program with a heap does, on lists of values. So it is for any things that `main` is lent.
 import native::lent;
+import native::sending;
+import native::read;
+import std::world::tell;
 import self::prints_right;
 import native::owning::fixed_in_program;
+
+// The line and the status of a program that has no memory left.
+fn Errors::out_of_memory::native → Native::NativeCode(_, Errors::out_of_memory) { by read }
+
+register native Errors::out_of_memory::native;
 
 namespace Native {
     namespace Owning {
         namespace InHeap {
             fn Buf → Ty { Ty::buffer(Width::w64) }
 
-            fn no_memory_text → List<u8> { b"out of memory\n" }
-
             // 0: the room, then the n things, n + 1: how many pages, n + 2: the heap. What `main` returns comes behind n + 3, the heap as it is
             // then. `at_` says which of the things are the errors.
             fn did_end(n: Nat) → Raw { Raw::jump(1, Outline::from_on(n + 4, Succ(n))) }
 
-            // The things are n + 4 and so on. Then come the text, what Linux said, the errors, and 71.
+            // The things are n + 4 and so on. Then come the status and the errors.
             fn ran_end(n, at_: Nat) → Raw {
                 let m = n + 4 + n;
-                Raw::set(Native::Op::data(Width::w8, no_memory_text), Nil, Raw::block([w64_, Ty::thing(Lent::errors)], Raw::call(write_errors::native.routine, [n + 4 + at_, m], [0]), Raw::set(Native::Op::word(Width::w8, 71), Nil, Raw::jump(0, Cons(m + 3, replace(Outline::from_on(n + 4, n), at_, m + 2))))))
+                Raw::block([Ty::word(Width::w8), Ty::thing(Lent::errors)], Raw::call(Errors::out_of_memory::native.routine, [n + 4 + at_], [0]), Raw::jump(0, Cons(m, replace(Outline::from_on(n + 4, n), at_, m + 1))))
             }
 
             // # What it does, on lists of values
@@ -104,37 +110,29 @@ namespace Native {
                 }
             }
 
-            // It ran out, and `e` is what the errors are then.
-            fn ran_ends(D: Does(), mem: List<u64>, vs: List<Value>, count: u64, words, after: List<u64>, ts: List<Value>, long: len(ts) == len(vs), at_: Nat, e, e2, got: Value, there: nth(ts, at_) == Some(e), f: Native::Routine, us, ws: List<Ty>, does_: Does_so(D, f, Cons(count_value(count), Cons(words_value(words), vs)), 1, Cons(words_value(after), ts)), writes: Does_so(D, write_errors::native.routine, [e, Value::mk(Ty::buffer(Width::w8), no_memory_text)], 0, [got, e2])) → Ends(D, Raw::block(us, Raw::block(ws, Raw::call(f, Cons(len(vs) + 1, Cons(len(vs) + 2, Outline::from_on(1, len(vs)))), [0, 1]), did_end(len(vs))), ran_end(len(vs), at_)), heap_table(mem, vs, count, words), |k, zs| Pair<k == 0, zs == Cons(Value::mk(Ty::word(Width::w8), 71), replace(ts, at_, e2))>) {
+            // It ran out. `e` are the errors then, and `out_of_memory` returned `bad` and `e2`.
+            fn ran_ends(D: Does(), mem: List<u64>, vs: List<Value>, count: u64, words, after: List<u64>, ts: List<Value>, long: len(ts) == len(vs), at_: Nat, e, e2, bad: Value, there: nth(ts, at_) == Some(e), f: Native::Routine, us, ws: List<Ty>, does_: Does_so(D, f, Cons(count_value(count), Cons(words_value(words), vs)), 1, Cons(words_value(after), ts)), writes: Does_so(D, Errors::out_of_memory::native.routine, [e], 0, [bad, e2])) → Ends(D, Raw::block(us, Raw::block(ws, Raw::call(f, Cons(len(vs) + 1, Cons(len(vs) + 2, Outline::from_on(1, len(vs)))), [0, 1]), did_end(len(vs))), ran_end(len(vs), at_)), heap_table(mem, vs, count, words), |k, zs| Pair<k == 0, zs == Cons(bad, replace(ts, at_, e2))>) {
                 let n = len(vs);
                 let m = n + 4 + n;
                 let h = heap_there(mem, vs, count, words);
                 let t2 = heap_table(mem, vs, count, words);
                 let th = Table::push(t2, words_value(after));
                 let t3 = Table::push_all(ts)(th);
-                let text = Value::mk(Ty::buffer(Width::w8), no_memory_text);
-                let t4 = Table::push(t3, text);
-                let t5 = Table::push(Table::push(t4, got), e2);
-                let bad = Value::mk(Ty::word(Width::w8), 71);
-                let t6 = Table::push(t5, bad);
+                let t4 = Table::push(t3, bad);
+                let t5 = Table::push(t4, e2);
                 let xs = Outline::from_on(n + 4, n);
                 have sh: th.size == n + 4 = and_one(3, h.size);
                 have s3: t3.size == m = (size_all(ts)(th)).trans(both_numbers(|a: Nat, b: Nat| a + b, sh, long));
                 have s4: t4.size == m + 1 = mapped(|k: Nat| k + 1, s3);
-                have s5: (Table::push(t4, got)).size == m + 2 = and_one(1, s4);
-                have s6: t5.size == m + 3 = and_one(2, s5);
                 have things: vals_at(t3, xs) == Some(ts) = (both_numbers(|a: Nat, b: Nat| vals_at(t3, Outline::from_on(a, b)), sh.symm, long.symm)).trans(newest_all(ts)(th));
                 have low: at_ < n = carry(|k: Nat| at_ < k, _, _, long, nth_some_below(ts, at_, e, there));
                 have e_there: Table::get(t3, n + 4 + at_) == Some(e) = value_at(t3, xs)(ts, things, at_, e, n + 4 + at_, there, nth_from(n)(n + 4, at_, low));
-                have text_there: Table::get(t4, m) == Some(text) = (mapped(Table::get(t4), s3.symm)).trans(Table::get_newest(t3, text));
-                let g6 = |x: Nat, y: Value, is: Table::get(t4, x) == Some(y)| grows_one(t5, bad)(x, y, grows_one(Table::push(t4, got), e2)(x, y, grows_one(t4, got)(x, y, is)));
-                have e2_there: Table::get(t6, m + 2) == Some(e2) = grows_one(t5, bad)(m + 2, e2, (mapped(Table::get(t5), s5.symm)).trans(Table::get_newest(Table::push(t4, got), e2)));
-                have bad_there: Table::get(t6, m + 3) == Some(bad) = (mapped(Table::get(t6), s6.symm)).trans(Table::get_newest(t5, bad));
-                have back: vals_at(t6, replace(xs, at_, m + 2)) == Some(replace(ts, at_, e2)) = values_replaced(t6, m + 2, e2, e2_there, xs)(ts, at_, vals_grow(|x, y, is| g6(x, y, grows_one(t3, text)(x, y, is)), xs)(ts, things));
+                have e2_there: Table::get(t5, m + 1) == Some(e2) = (mapped(Table::get(t5), s4.symm)).trans(Table::get_newest(t4, e2));
+                have bad_there: Table::get(t5, m) == Some(bad) = grows_one(t4, e2)(m, bad, (mapped(Table::get(t4), s3.symm)).trans(Table::get_newest(t3, bad)));
+                have back: vals_at(t5, replace(xs, at_, m + 1)) == Some(replace(ts, at_, e2)) = values_replaced(t5, m + 1, e2, e2_there, xs)(ts, at_, vals_grow(|x, y, is| grows_one(t4, e2)(x, y, grows_one(t3, bad)(x, y, is)), xs)(ts, things));
                 let Q = |k: Nat, zs: List<Value>| Pair<k == 0, zs == Cons(bad, replace(ts, at_, e2))>;
-                let last: Ends(D, Raw::jump(0, Cons(m + 3, replace(xs, at_, m + 2))), t6, Q) = ends_jump(D, 0, Cons(m + 3, replace(xs, at_, m + 2)), Cons(bad, replace(ts, at_, e2)), vals_cons(bad_there, back), (Refl(), Refl()));
-                let write: Ends(D, _, t4, Q) = ends_block(D, [w64_, Ty::thing(Lent::errors)], ends_call(D, write_errors::native.routine, [n + 4 + at_, m], [0], [e, text], vals_cons(grows_one(t3, text)(n + 4 + at_, e, e_there), vals_cons(text_there, Refl())), 0, 0, [got, e2], writes, Refl(), ends_set(D, Native::Op::word(Width::w8, 71), Nil, (), Refl(), (), last)));
-                ends_block(D, us, ends_block(D, ws, ends_call(D, f, _, [0, 1], _, h.args, 1, 1, Cons(words_value(after), ts), does_, Refl(), ends_set(D, Native::Op::data(Width::w8, no_memory_text), Nil, (), Refl(), le_of_leb(15, pow(2, 64), Refl()), write))))
+                let last: Ends(D, Raw::jump(0, Cons(m, replace(xs, at_, m + 1))), t5, Q) = ends_jump(D, 0, Cons(m, replace(xs, at_, m + 1)), Cons(bad, replace(ts, at_, e2)), vals_cons(bad_there, back), (Refl(), Refl()));
+                ends_block(D, us, ends_block(D, ws, ends_call(D, f, _, [0, 1], _, h.args, 1, 1, Cons(words_value(after), ts), does_, Refl(), ends_block(D, [Ty::word(Width::w8), Ty::thing(Lent::errors)], ends_call(D, Errors::out_of_memory::native.routine, [n + 4 + at_], [0], [e], vals_cons(e_there, Refl()), 0, 0, [bad, e2], writes, Refl(), last)))))
             }
         }
     }

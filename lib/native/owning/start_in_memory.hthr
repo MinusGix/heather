@@ -94,13 +94,13 @@ namespace Native {
 
             // # What the program does
             // It ran out. `ts` are the things as they were at that point, and each is a beginning of what `x` says. Then the
-            // text is written to the errors, `e`, and the status is 71.
+            // line `out of memory` is written to the errors, `e`, and the status is 71.
             struct Ends_early(ks: List<Lent>, at_: Nat, x: Left([back_types(true, ks)]), r: Vals(back_types(true, ks))) {
                 ts: List<Value>,
                 begins: (i: Nat) → (a, b: Value) → nth(ts, i) == Some(a) → nth((returned([back_types(true, ks)])(x)).snd, Succ(i)) == Some(b) → Earlier(a, b),
                 e: Lent::Val(Lent::errors),
                 there: nth(ts, at_) == Some(Value::mk(Ty::thing(Lent::errors), e)),
-                is_: listed(back_types(true, ks))(r) == Cons(Value::mk(Ty::word(Width::w8), 71), replace(ts, at_, Value::mk(Ty::thing(Lent::errors), ((Errors::write(Errors::mk(e), no_memory_text)).snd).thing)))
+                is_: listed(back_types(true, ks))(r) == Cons(Value::mk(Ty::word(Width::w8), 71), replace(ts, at_, Value::mk(Ty::thing(Lent::errors), ((Errors::out_of_memory(Errors::mk(e))).snd).thing)))
             }
 
             // What has to be known of the new program.
@@ -108,7 +108,8 @@ namespace Native {
                 errors: nth(ks, at_) == Some(Lent::errors),
                 heap: Has_heap(q),
                 new_: LinkedCode(_, _, fixed_new::native, q),
-                write: LinkedCode(_, _, write_errors::native, q),
+                // What it does if there is no room left.
+                last_words: (e: Lent::Val(Lent::errors)) → Returns(q)(Errors::out_of_memory::native.routine, (e, ()), Inl((71, (((Errors::out_of_memory(Errors::mk(e))).snd).thing, ())))),
                 code_: Code((start_is(name, ks)).ways, Table::of_list((start_is(name, ks)).params)),
                 typed_: typed(start_raw(count, main, ks, at_))((start_is(name, ks)).ways, Table::of_list((start_is(name, ks)).params)) == Some(code_),
                 found: q(start_is(name, ks)) == Some(code_)
@@ -154,15 +155,13 @@ namespace Native {
 
             // It ran out.
             theorem start_ran(q: Program(), count: u64, main, name: Nat, ks: List<Lent>, at_: Nat, s: Starts(q, count, main, name, ks, at_), mem, words, after: List<u64>, v: Vals(lent_types(ks)), ts: List<Value>, long: len(ts) == len(ks), e: Lent::Val(Lent::errors), there: nth(ts, at_) == Some(Value::mk(Ty::thing(Lent::errors), e)), made: Does_so(Returns(q), fixed_new::native.routine, [count_value(count), words_value(mem)], 0, [words_value(words)]),
-                does_: Does_so(Returns(q), routine_with(fixed_code, main_is(main, ks)), Cons(count_value(count), Cons(words_value(words), listed(lent_types(ks))(v))), 1, Cons(words_value(after), ts))): Exists<Vals(back_types(true, ks))>(|r| Pair<Returns(q)(start_is(name, ks), (mem, v), Inl(r)), listed(back_types(true, ks))(r) == Cons(Value::mk(Ty::word(Width::w8), 71), replace(ts, at_, Value::mk(Ty::thing(Lent::errors), ((Errors::write(Errors::mk(e), no_memory_text)).snd).thing)))>)
+                does_: Does_so(Returns(q), routine_with(fixed_code, main_is(main, ks)), Cons(count_value(count), Cons(words_value(words), listed(lent_types(ks))(v))), 1, Cons(words_value(after), ts))): Exists<Vals(back_types(true, ks))>(|r| Pair<Returns(q)(start_is(name, ks), (mem, v), Inl(r)), listed(back_types(true, ks))(r) == Cons(Value::mk(Ty::word(Width::w8), 71), replace(ts, at_, Value::mk(Ty::thing(Lent::errors), ((Errors::out_of_memory(Errors::mk(e))).snd).thing)))>)
             {
                 let vs = listed(lent_types(ks))(v);
-                let wrote = Errors::write(Errors::mk(e), no_memory_text);
-                let e2 = Value::mk(Ty::thing(Lent::errors), (wrote.snd).thing);
+                let e2 = Value::mk(Ty::thing(Lent::errors), ((Errors::out_of_memory(Errors::mk(e))).snd).thing);
                 let ys = Cons(Value::mk(Ty::word(Width::w8), 71), replace(ts, at_, e2));
                 let Q = |k: Nat, zs: List<Value>| Pair<k == 0, zs == ys>;
-                have small: len(no_memory_text) < pow(2, 64) = le_of_leb(15, pow(2, 64), Refl());
-                have writes: Does_so(Returns(q), write_errors::native.routine, [Value::mk(Ty::thing(Lent::errors), e), Value::mk(Ty::buffer(Width::w8), no_memory_text)], 0, [Value::mk(Ty::word(Width::w64), wrote.fst), e2]) = ⟨(e, (no_memory_text, ())), ⟨Inl((wrote.fst, ((wrote.snd).thing, ()))), ((Refl(), Refl()), runs(write_errors::native, q, s.write)(Errors::mk(e), ((), ()), no_memory_text, (small, ())))⟩⟩;
+                have writes: Does_so(Returns(q), Errors::out_of_memory::native.routine, [Value::mk(Ty::thing(Lent::errors), e)], 0, [Value::mk(Ty::word(Width::w8), 71), e2]) = ⟨(e, ()), ⟨Inl((71, (((Errors::out_of_memory(Errors::mk(e))).snd).thing, ()))), ((Refl(), Refl()), s.last_words(e))⟩⟩;
                 let ends = made_heap(Returns(q), Q, mem, vs, count, words, made, main_ends(ks, len(vs), at_, main_is(main, ks)), ran_ends(Returns(q), mem, vs, count, words, after, ts, long.trans((listed_long(lent_types(ks), v)).trans(types_count(ks)).symm), at_, _, e2, _, there, routine_with(fixed_code, main_is(main, ks)), Cons(Buf, lent_types(ks)), Cons(Buf, back_types(true, ks)), does_, writes));
                 start_returns(q, count, main, name, ks, at_, s, mem, v, ys, ends)
             }

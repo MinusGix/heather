@@ -4,7 +4,6 @@ import self::blocks_print;
 import self::whole;
 import native::owning::program_in_memory;
 import native::whole;
-import native::optimize::standard;
 
 namespace Native {
     namespace Owning {
@@ -21,23 +20,25 @@ namespace Native {
             fn coded(f: Native::Routine, c: Raw, some: Option::IsSome(typed(c)(f.ways, Table::of_list(f.params)))) → Part { Part::mk(f, Whole::code_in(typed(c)(f.ways, Table::of_list(f.params)), some)) }
 
             // With blocks.
-            fn olds → List<Part> { [part(write::native), part(write_errors::native), part(digit::native), part(number::native), coded(Blocks::push_is, Blocks::push_(), ()), coded(Blocks::primes_is, Blocks::print_primes(), ()), coded(main_, main_raw, ())] }
+            fn olds → List<Part> { [part(write::native), part(write_errors::native), part(Errors::send_all::native), part(Errors::out_of_memory::native), part(digit::native), part(number::native), coded(Blocks::push_is, Blocks::push_(), ()), coded(Blocks::primes_is, Blocks::print_primes(), ()), coded(main_, main_raw, ())] }
+
+            // `write` to the errors, `send_all` and `out_of_memory` are there.
+            theorem last_words: LinkedCode(_, _, Errors::out_of_memory::native, program_of(olds)) { link(Errors::out_of_memory::native, program_of(olds), Refl(), (link(Errors::send_all::native, program_of(olds), Refl(), (link(write_errors::native, program_of(olds), Refl(), Refl()), ())), ())) }
 
             fn plans → InHeap::Plans() { InHeap::plans_of(olds) }
 
             // `push` gets its block for good. `primes_is` and `main` only call something that needs a heap, and the others don't.
             theorem plans_are: map([18, 100, 107, 140], plans) == [None, Some([true, false, false]), Some(Nil), Some(Nil)] { Refl() }
 
-            theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl()) }
+            theorem passes: InHeap::Passes(there, plans, olds) { InHeap::Passes::mk(Refl(), Refl(), Refl(), Refl(), last_words, Refl()) }
 
             // With a heap of 16 pages.
             fn news → List<Part> { InHeap::memory_parts(there, plans, olds) }
 
-            theorem how_many: len(news) == 22 { Refl() }
+            theorem how_many: len(news) == 24 { Refl() }
 
-            fn program → Standalone { Standalone::in_one(Target::usual, usual_rules, news, 141, Room::mk(Width::w64, 8192), [Lent::output, Lent::errors], true) }
-
-            theorem same_start: program.routine == InHeap::start_is(141, [Lent::output, Lent::errors]) { Refl() }
+            // The program that Linux starts, for whatever the compiler makes of its routines.
+            fn program(code: Compiled) → Standalone { InHeap::program_with(there, plans, olds, 8191, code) }
         }
     }
 }
