@@ -4,6 +4,8 @@ use Kind::*;
 
 type Parsed<T> = Result<T, Error>;
 
+const RESULT: &str = "{ after the value of `match`. Write `as` before a type for its result";
+
 fn error_at<T>(Token { span, kind }: Token, expected: &'static str) -> Parsed<T> {
     Err(Error { span, expected, found: kind })
 }
@@ -2188,7 +2190,12 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             }
             If => {
                 self.bump();
+                let mut equation = None;
                 let pat = if self.eat(Let) {
+                    if self.kind() == Ident && self.ast[TokId(self.pos.0+1)].kind == Colon {
+                        equation = Some(self.symbol());
+                        self.bump();
+                    }
                     let pat = self.pattern()?;
                     if !self.eat(Define) { self.need(Assign, ":= or = after pattern")?; }
                     Some(pat)
@@ -2214,6 +2221,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 if let Some(pat) = pat {
                     let wild = PatId(self.ast.patterns.len() as u32);
                     self.ast.patterns.push(Node { span: self.ast[no].span, kind: Pattern::Wild });
+                    if let Some(name) = equation { self.ast.equations.push((ExprId(self.ast.exprs.len() as u32), name)); }
                     let arm = |pat, body: ExprId| Node { span: self.ast[body].span, kind: Arm { pat, ih: None, body } };
                     Expr::Match(cond, vec![], None, vec![arm(pat, yes), arm(wild, no)])
                 } else {
@@ -2229,6 +2237,13 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                 if binding && self.bump().kind == Lt { self.bump(); }
                 let code = !binding && self.word() == "code" && self.ast[TokId(self.pos.0+1)].kind == Ident
                     && &self.source[self.ast[TokId(self.pos.0+1)].span] != "as" && self.eat(Ident);
+                // `match h: value` gives each arm the equation `h`.
+                let equation = if self.kind() == Ident && self.ast[TokId(self.pos.0+1)].kind == Colon {
+                    let name = self.symbol();
+                    self.bump();
+                    if self.kind() == Pipe { return self.error(RESULT) }
+                    Some(name)
+                } else { None };
                 let scrutinee = if self.kind() == By && self.ast[TokId(self.pos.0+1)].kind == LBrace {
                     let name = self.symbol();
                     self.push(name.span.start, Expr::Path(vec![name]))
@@ -2238,24 +2253,17 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     if self.kind() == RParen { return self.error("local name"); }
                     self.list(RParen, Self::name)?
                 } else { Vec::new() };
-                // A colon alone retains the original motive grammar. In
-                // `match h: value as motive` the first name binds the equation.
-                let annotation = self.annotation()?;
+                if self.kind() == Colon { return self.error(RESULT) }
                 let motive = if self.keyword("as") { Some(self.type_expr()?) } else { None };
-                let (scrutinee, equation) = if let (Some(value), Some(_)) = (annotation, motive) {
-                    let Expr::Path(path) = &self.ast[scrutinee].kind else { return self.error("match equation name"); };
-                    let [name] = path.as_slice() else { return self.error("match equation name"); };
-                    (value, Some(*name))
-                } else { (scrutinee, None) };
                 self.need(LBrace, "{")?;
                 let arms = self.list(RBrace, Self::arm)?;
                 let id = ExprId(self.ast.exprs.len() as u32);
                 if code { self.ast.syntax.push(Surface::CodeMatch(id)); }
                 if binding {
-                    return Ok(self.binding_match(start, scrutinee, generalizing, motive.or(annotation), arms, equation));
+                    return Ok(self.binding_match(start, scrutinee, generalizing, motive, arms, equation));
                 }
-                if let Some(name) = equation { self.ast.syntax.push(Surface::EquationMatch(id, name)); }
-                Expr::Match(scrutinee, generalizing, motive.or(annotation), arms)
+                if let Some(name) = equation { self.ast.equations.push((id, name)); }
+                Expr::Match(scrutinee, generalizing, motive, arms)
             }
             Corec => {
                 self.bump();
@@ -2515,7 +2523,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
         self.inferred_param(&mut params, name);
         let x = self.push_node(Node { span, kind: Expr::Path(vec![name]) });
         let body = self.push(start, Expr::Match(x, names, motive, arms));
-        if let Some(n) = equation { self.ast.syntax.push(Surface::EquationMatch(body, n)); }
+        if let Some(n) = equation { self.ast.equations.push((body, n)); }
         let cont = self.push(start, Expr::Lambda(params, body));
         let f = self.bind_head(span);
         let id = self.call(start, f, &[value, cont]);

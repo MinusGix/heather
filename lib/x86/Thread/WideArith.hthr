@@ -1,0 +1,28 @@
+// Small facts about numbers for operands in parts, stated without the model's operators. This file is
+// ours.
+import std::num;
+import x86::Thread::Arith;
+
+theorem part_starts(a, k, len, n, p: Nat, some: 0 < len, inside: k + len <= n, h: a + n <= p): a + k < p { by omega }
+
+theorem part_fits(a, k, len, n, p: Nat, inside: k + len <= n, h: a + n <= p): (a + k) + len <= p { by omega }
+
+theorem part_small(k, len, n, p: Nat, inside: k + len <= n, h: n <= p): len <= p { by omega }
+
+theorem bit_inside(h, j, b, n: Nat, half: n == mul(8, h), at: j < h, small: b < 8): mul(8, j) + b < n { eq_subst_r(|x: Nat| mul(8, j) + b < x, nflip(half), byte_before(j, h, b, at, small)) }
+
+theorem in_sum(i, m, n: Nat, h: i < m): i < n + m { by omega }
+
+theorem upper_index(h, d, j: Nat, at: h + d == j, b: Nat): mul(8, j) + b == mul(8, h) + (mul(8, d) + b) { eq_subst_r(|j: Nat| mul(8, j) + b == mul(8, h) + (mul(8, d) + b), at, byte_shift(h, d, b)) }
+
+theorem lane_index(h, i, j, b: Nat): mul(mul(8, h), i) + (mul(8, j) + b) == mul(8, mul(h, i) + j) + b { trans(mul(mul(8, h), i) + (mul(8, j) + b), mul(8, mul(h, i)) + (mul(8, j) + b), mul(8, mul(h, i) + j) + b, nunder(|x: Nat| x + (mul(8, j) + b), mul_assoc(8, h, i)), nflip(byte_shift(mul(h, i), j, b))) }
+
+theorem just_once(h: Nat): mul(h, 1) == h { trans(mul(h, 1), mul(1, h), h, mul_comm(h, 1), mul_left_one(h)) }
+
+theorem lower_fits(h, t: Nat, both: h + h == t): 0 + h <= t { by omega }
+
+theorem upper_fits(h, t: Nat, both: h + h == t): h + h <= t { by omega }
+
+theorem rest_of(h, d, j, t: Nat, both: h + h == t, at: h + d == j, l: j < t): d < h { by omega }
+
+theorem last_inside(k, len, n, l: Nat, inside: k + len <= n, h: l < len): k + l < n { by omega }

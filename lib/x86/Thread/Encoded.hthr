@@ -1,0 +1,73 @@
+// The bytes of a whole program encode its instructions on every processor that has some features.
+// The encoder lists the bytes, and its theorem says that they are read as the instruction. This file
+// is ours.
+import std::core::bool::{ impossible_ft };
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Decode::Encodable;
+import x86::Encode::Portable;
+import x86::Init::Basic;
+import x86::Proofs::Encode::RoundTrip;
+import x86::Proofs::Laws;
+import x86::State::Mode;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::Instr;
+import x86::Thread::Decoded;
+import x86::Thread::Features;
+import x86::Thread::Fetch;
+import x86::Thread::Path;
+import x86::Thread::Placed;
+
+theorem List::member_of<A>(inst d: DecidableEq<A>, inst l: LawfulEq<A>, x: A, xs: List<A>, h: List::any(xs, |y| beq(x, y)) == true): Member<_>(x, xs) {
+    match xs generalizing (h) {
+        Nil => impossible_ft(h),
+        Cons(y, rest) => {
+            have either: (c: Bool) → beq(x, y) == c → (c || List::any(rest, |y| beq(x, y))) == true → Member<_>(x, Cons(y, rest)) = |c| match c {
+                true => |e, _| eq_subst_r(|z: A| Member<_>(x, Cons(z, rest)), l.sound(x, y, e), Member::head(rest)),
+                false => |_, h| Member::tail(y, rest, member_of(x, rest, h))
+            };
+            either(beq(x, y), Refl(), h)
+        }
+    }
+}
+
+namespace AsmLine {
+    // The encoder gives these bytes for the instruction, if a processor has just these features.
+    fn encoded(features: List<Feature>, l: AsmLine) → Bool { someBytes(l) && List::any(Portable::portableEncodings(Portable::baseline(Mode::long64, features), l.instr), |bytes| beq(l.bytes, bytes)) }
+
+    fn version(x: Nat, has, second: Bool) → Nat { if has { max(x, if second { 2 } else { 0 }) } else { 0 } }
+
+    theorem version_grows(x: Nat, a, b, c, d: Bool, first: a == true → c == true, more: b == true → d == true): Le(version(0, a, b), version(x, c, d)) {
+        match a generalizing (first) {
+            true => match b generalizing (more) {
+                true => eq_subst_r(|c: Bool| Le(2, version(x, c, d)), flip(first(Refl())), eq_subst_r(|d: Bool| Le(2, version(x, true, d)), flip(more(Refl())), le_max_r(x, 2))),
+                false => le_of_leb(0, version(x, c, d), Refl())
+            },
+            false => le_of_leb(0, version(x, c, d), Refl())
+        }
+    }
+
+    theorem avx10_grows(features: List<Feature>, cpu: CpuModel, has: CpuModel::HasAll(cpu, features)): Le(CpuModel::avx10Version((Portable::baseline(Mode::long64, features)).cpu), CpuModel::avx10Version(cpu)) { version_grows(Bits::field((cpu.cpuid(0x24, 0)).ebx, 0, 8), List::contains(features, Feature::avx10), List::contains(features, Feature::avx10v2), CpuModel::has(cpu, Feature::avx10), CpuModel::has(cpu, Feature::avx10v2), has(Feature::avx10), has(Feature::avx10v2)) }
+
+    theorem extends(features: List<Feature>, cpu: CpuModel, apx: Bool, has: CpuModel::HasAll(cpu, features)): Dialect::Extends(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), Portable::baseline(Mode::long64, features)) { Dialect::Extends::mk(Refl(), |h| h, has, avx10_grows(features, cpu, has), |h| impossible_ft(h)) }
+
+    theorem encoded_right(features: List<Feature>, l: AsmLine, h: encoded(features, l) == true): RightWith(features, l) {
+        let both = Bool::and_true_split(_, _, h);
+        RightWith(some = le_of_leb(1, size(l), both.left), decodes = |cpu, apx, has| RoundTrip::portableEncodingsDecode(Portable::baseline(Mode::long64, features), _, l.instr, l.bytes, extends(features, cpu, apx, has), List::member_of(l.bytes, _, both.right)))
+    }
+}
+
+namespace Code {
+    // For a given program, `h` is `Refl`.
+    theorem encoded(features: List<Feature>, lines: List<AsmLine>, h: List::map(AsmLine::encoded(features), lines) == List::map(|_| true, lines)): RightWith(features, lines) {
+        match lines generalizing (h) {
+            Nil => (),
+            Cons(l, rest) => (AsmLine::encoded_right(features, l, map_eq(headOr(false), _, _, h)), encoded(features, rest, map_eq(others, _, _, h)))
+        }
+    }
+}

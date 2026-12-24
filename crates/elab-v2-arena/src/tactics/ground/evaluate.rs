@@ -41,6 +41,8 @@ enum Entered {
 /// Definitions this small are read as their bodies.
 const SMALL: usize = 90;
 const WRAPPER: usize = 24;
+/// Evaluation needs less stack for a level than other nested calls do.
+const LEVELS: usize = 12;
 const FEW: usize = 6;
 
 impl Ground<'_, '_, '_> {
@@ -48,7 +50,18 @@ impl Ground<'_, '_, '_> {
     pub(super) fn value(&mut self, x: Local) -> Result<Local> {
         if let Some(&y) = self.values.get(&x) { return Ok(y) }
         self.el.a.tick(self.d)?;
-        let y = match self.el.a.get(x) {
+        crate::ensure(self.inside < LEVELS * heather_k1::nesting::limit(), "depth")?;
+        self.inside += 1;
+        let y = self.normal(x);
+        self.inside -= 1;
+        let y = y?;
+        self.values.insert(x, y);
+        self.values.insert(y, y);
+        Ok(y)
+    }
+
+    fn normal(&mut self, x: Local) -> Result<Local> {
+        Ok(match self.el.a.get(x) {
             N::App(..) | N::Global(..) | N::Rec(..) | N::Fst(_) | N::Snd(_) | N::ElimNat(..) | N::J(..) => self.head(x)?,
             N::Zero => self.el.a.put(N::Lit(0))?,
             N::Succ(n) => {
@@ -73,10 +86,7 @@ impl Ground<'_, '_, '_> {
                 let node = node.map(|y, _| self.value(y))?;
                 self.el.a.put(node)?
             }
-        };
-        self.values.insert(x, y);
-        self.values.insert(y, y);
-        Ok(y)
+        })
     }
 
     fn body(&mut self, id: u32, levels: u32) -> Result<Option<Local>> {

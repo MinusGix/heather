@@ -21,10 +21,31 @@ import x86::Std::Nat;
 import x86::Thread::Machine::Lists;
 import x86::Thread::Tree;
 
+// The memory that a program may look at, and the addresses that it may load from. A program that is
+// known to load only from some of them can run while the others change.
+record Seen {
+    mem: Bytewise,
+    sure: Linear → Sort
+}
+
+namespace Seen {
+    fn all(m: Bytewise) → Seen { Seen(mem = m, sure = |_| Unit) }
+
+    // For a program that loads nothing.
+    fn none → Seen { Seen(mem = |_| bv(0, 8), sure = |_| Empty) }
+
+    // What `see` lets a program load, `see'` does too, and it is the same.
+    fn Within(see, see': Seen) → Sort { (la: Linear) → see.sure(la) → Pair<see'.sure(la), see'.mem(la) == see.mem(la)> }
+
+    theorem none_within(see: Seen): Within(none, see) { |_, h| false_elim(h) }
+
+    theorem all_within(see: Seen): Within(see, all(see.mem)) { |_, _| ((), Refl()) }
+}
+
 namespace Prog {
-    // Every way to run `t` with memory `m` only looks, and gives a result for which `done` holds or
-    // an exception for which `fault` holds.
-    fn Quiet<α>(own: Rights, place: Placement, m: Bytewise, fault: Exception → Sort, done: α → Sort, t: Prog<α>) → Sort {
+    // Every way to run `t` with the memory of `see` only looks, and gives a result for which `done`
+    // holds or an exception for which `fault` holds.
+    fn Looks<α>(own: Rights, place: Placement, see: Seen, fault: Exception → Sort, done: α → Sort, t: Prog<α>) → Sort {
         match t {
             ret(a) => done(a),
             exit(x) => match x {
@@ -35,9 +56,28 @@ namespace Prog {
                 any(bound) => (n: Nat) → Le(n, bound) → rec(n),
                 choice(_) => (b: Bool) → rec(b),
                 translate(la, acc) => Pair<Pair<acc == Access(kind = acc.kind, privilege = Privilege::user, width = Size32Up::b64), Rights::Permits(own, acc.kind, la)>, Pair<rec(Translation::ok(place(la))), (c: PageFaultCause) → rec(Translation::pageFault(c))>>,
-                load(loc) => Sigma(|las: List<Linear>| Pair<Pair<loc == List::map(place, las), Each(Rights::Readable(own), las)>, rec(Bits::ofBytes(8 * List::length(loc), List::map(m, las)))>),
+                load(loc) => Sigma(|las: List<Linear>| Pair<Pair<loc == List::map(place, las), Each(|la| Pair<Rights::Readable(own, la), see.sure(la)>, las)>, rec(Bits::ofBytes(8 * List::length(loc), List::map(see.mem, las)))>),
                 _ => Empty
             }
+        }
+    }
+
+    // The same with no word about where it may load from.
+    fn Quiet<α>(own: Rights, place: Placement, m: Bytewise, fault: Exception → Sort, done: α → Sort, t: Prog<α>) → Sort { Looks(own, place, Seen::all(m), fault, done, t) }
+
+    theorem cons_eq<α>({ x, a: α }, { xs, ys: List<α> }, h: x == a, g: xs == ys): Cons(x, xs) == Cons(a, ys) { by rw(h, g) }
+
+    theorem each_mono<A>({ P, Q: A → Sort }, f: (x: A) → P(x) → Q(x), xs: List<A>, h: Each(P, xs)): Each(Q, xs) {
+        match xs generalizing (h) {
+            Nil => (),
+            Cons(x, rest) => (f(x, h.fst), each_mono(f, rest, h.snd))
+        }
+    }
+
+    theorem each_same(m, m': Bytewise, xs: List<Linear>, h: Each(|la| m(la) == m'(la), xs)): List::map(m, xs) == List::map(m', xs) {
+        match xs generalizing (h) {
+            Nil => Refl(),
+            Cons(x, rest) => cons_eq(h.fst, each_same(m, m', rest, h.snd))
         }
     }
 
@@ -52,13 +92,35 @@ namespace Prog {
                 any(bound) => |n, le| rec(n, h(n, le)),
                 choice(_) => |b| rec(b, h(b)),
                 translate(la, acc) => (h.fst, (rec(_, h.snd.fst), |c| rec(_, h.snd.snd(c)))),
-                load(loc) => (h.fst, (h.snd.fst, rec(_, h.snd.snd))),
+                load(loc) => (h.fst, ((h.snd.fst.fst, each_mono(|_, k| k.fst, _, h.snd.fst.snd)), rec(_, h.snd.snd))),
                 _ => false_elim(h)
             }
         }
     }
 
-    theorem quiet_mono<α>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, { done, done': α → Sort }, onDone: (a: α) → done(a) → done'(a), t: Prog<α>, h: Quiet(own, place, m, fault, done, t)): Quiet(own, place, m, fault, done', t) {
+    // It may be known to load from more.
+    theorem looks_within<α>({ own: Rights }, { place: Placement }, see, see': Seen, { fault: Exception → Sort }, { done: α → Sort }, more: Seen::Within(see, see'), t: Prog<α>, h: Looks(own, place, see, fault, done, t)): Looks(own, place, see', fault, done, t) {
+        match t generalizing (h) {
+            ret(a) => h,
+            exit(x) => match x generalizing (h) {
+                raise(e) => h,
+                _ => h
+            },
+            ask(q, k) with (rec) => match q generalizing (k, rec, h) {
+                any(bound) => |n, le| rec(n, h(n, le)),
+                choice(_) => |b| rec(b, h(b)),
+                translate(la, acc) => (h.fst, (rec(_, h.snd.fst), |c| rec(_, h.snd.snd(c)))),
+                load(loc) => {
+                    let las = h.fst;
+                    have same: List::map(see.mem, las) == List::map(see'.mem, las) = each_same(see.mem, see'.mem, las, each_mono(|la, k| flip(more(la, k.snd).snd), _, h.snd.fst.snd));
+                    (las, ((h.snd.fst.fst, each_mono(|la, k| (k.fst, more(la, k.snd).fst), _, h.snd.fst.snd)), eq_subst_r(|bs: List<Byte>| Looks(own, place, see', fault, done, k(Bits::ofBytes(8 * List::length(loc), bs))), same, rec(_, h.snd.snd))))
+                },
+                _ => h
+            }
+        }
+    }
+
+    theorem looks_mono<α>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { done, done': α → Sort }, onDone: (a: α) → done(a) → done'(a), t: Prog<α>, h: Looks(own, place, see, fault, done, t)): Looks(own, place, see, fault, done', t) {
         match t generalizing (h) {
             ret(a) => onDone(a, h),
             exit(x) => match x generalizing (h) {
@@ -75,7 +137,7 @@ namespace Prog {
         }
     }
 
-    theorem quiet_bind<α, β>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, { done: β → Sort }, f: α → Prog<β>, t: Prog<α>, h: Quiet(own, place, m, fault, |a| Quiet(own, place, m, fault, done, f(a)), t)): Quiet(own, place, m, fault, done, bind(t, f)) {
+    theorem looks_bind<α, β>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { done: β → Sort }, f: α → Prog<β>, t: Prog<α>, h: Looks(own, place, see, fault, |a| Looks(own, place, see, fault, done, f(a)), t)): Looks(own, place, see, fault, done, bind(t, f)) {
         match t generalizing (h) {
             ret(a) => h,
             exit(x) => match x generalizing (h) {
@@ -93,22 +155,22 @@ namespace Prog {
     }
 
     // The step rule: first `t`, whose results `mid` describes, then `f`.
-    theorem quiet_then<α, β>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, { mid: α → Sort }, { done: β → Sort }, f: α → Prog<β>, t: Prog<α>, first: Quiet(own, place, m, fault, mid, t), next: (a: α) → mid(a) → Quiet(own, place, m, fault, done, f(a))): Quiet(own, place, m, fault, done, bind(t, f)) { quiet_bind(f, t, quiet_mono(next, t, first)) }
+    theorem looks_then<α, β>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { mid: α → Sort }, { done: β → Sort }, f: α → Prog<β>, t: Prog<α>, first: Looks(own, place, see, fault, mid, t), next: (a: α) → mid(a) → Looks(own, place, see, fault, done, f(a))): Looks(own, place, see, fault, done, bind(t, f)) { looks_bind(f, t, looks_mono(next, t, first)) }
 
-    theorem quiet_anyUpTo({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, { done: Nat → Sort }, bound: Nat, h: (n: Nat) → Le(n, bound) → done(n)): Quiet(own, place, m, fault, done, anyUpTo(bound)) {
+    theorem looks_anyUpTo({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { done: Nat → Sort }, bound: Nat, h: (n: Nat) → Le(n, bound) → done(n)): Looks(own, place, see, fault, done, anyUpTo(bound)) {
         match bound generalizing (h) {
             Zero => h(0, le_refl(0)),
             Succ(b) => h
         }
     }
 
-    theorem quiet_anyBool({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, { done: Bool → Sort }, h: (b: Bool) → done(b)): Quiet(own, place, m, fault, done, anyBool) { |n, _| h(bne(n, 0)) }
+    theorem looks_anyBool({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { done: Bool → Sort }, h: (b: Bool) → done(b)): Looks(own, place, see, fault, done, anyBool) { |n, _| h(bne(n, 0)) }
 
     // The results of a list of trees are those of a list, one by one.
-    theorem quiet_mapM<α, β>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, f: α → Prog<β>, value: α → β, xs: List<α>, each: (x: α) → Member<_>(x, xs) → Quiet(own, place, m, fault, |b| b == value(x), f(x))): Quiet(own, place, m, fault, |ys| ys == List::map(value, xs), mapM(f, xs)) {
+    theorem looks_mapM<α, β>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, f: α → Prog<β>, value: α → β, xs: List<α>, each: (x: α) → Member<_>(x, xs) → Looks(own, place, see, fault, |b| b == value(x), f(x))): Looks(own, place, see, fault, |ys| ys == List::map(value, xs), mapM(f, xs)) {
         match xs generalizing (each) {
             Nil => Refl(),
-            Cons(x, rest) => quiet_then(_, f(x), each(x, Member::head(rest)), |b, hb| quiet_then(_, mapM(f, rest), quiet_mapM(f, value, rest, |y, hy| each(y, Member::tail(x, rest, hy))), |bs, hbs| by rw(hb, hbs)))
+            Cons(x, rest) => looks_then(_, f(x), each(x, Member::head(rest)), |b, hb| looks_then(_, mapM(f, rest), looks_mapM(f, value, rest, |y, hy| each(y, Member::tail(x, rest, hy))), |bs, hbs| by rw(hb, hbs)))
         }
     }
 
@@ -116,7 +178,7 @@ namespace Prog {
     theorem runs_look<α, β>({ own: Rights }, { place: Placement }, { m: Bytewise }, { mid: α → Sort }, { done: β → Regs → Bytewise → Sort }, { fault: Exception → Regs → Bytewise → Sort }, r: Regs, f: α → Prog<β>, t: Prog<α>, look: Quiet(own, place, m, |e| fault(e, r, m), mid, t), next: (a: α) → mid(a) → Runs(own, place, done, fault, f(a), r, m)): Runs(own, place, done, fault, bind(t, f), r, m) { runs_bind(f, t, r, m, quiet_runs(r, next, |e, h| h, t, look)) }
 
     // ## Mixtures
-    theorem quiet_overtake<β, γ>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, { mid: β → Sort }, { done: γ → Sort }, resume: Prog<β> → Prog<γ>, later: (u: Prog<β>) → Quiet(own, place, m, fault, mid, u) → Quiet(own, place, m, fault, done, resume(u)), u: Prog<β>, h: Quiet(own, place, m, fault, mid, u)): Quiet(own, place, m, fault, done, overtake(resume, u)) {
+    theorem looks_overtake<β, γ>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { mid: β → Sort }, { done: γ → Sort }, resume: Prog<β> → Prog<γ>, later: (u: Prog<β>) → Looks(own, place, see, fault, mid, u) → Looks(own, place, see, fault, done, resume(u)), u: Prog<β>, h: Looks(own, place, see, fault, mid, u)): Looks(own, place, see, fault, done, overtake(resume, u)) {
         match u generalizing (h) {
             ret(b) => later(Prog::ret(b), h),
             exit(x) => match x generalizing (h) {
@@ -139,14 +201,14 @@ namespace Prog {
         }
     }
 
-    theorem quiet_interleave<α, β>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, { left: α → Sort }, { right: β → Sort }, t: Prog<α>, u: Prog<β>, h: Quiet(own, place, m, fault, left, t), g: Quiet(own, place, m, fault, right, u)): Quiet(own, place, m, fault, |p| Pair<left(p.fst), right(p.snd)>, interleave(t, u)) {
+    theorem looks_interleave<α, β>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { left: α → Sort }, { right: β → Sort }, t: Prog<α>, u: Prog<β>, h: Looks(own, place, see, fault, left, t), g: Looks(own, place, see, fault, right, u)): Looks(own, place, see, fault, |p| Pair<left(p.fst), right(p.snd)>, interleave(t, u)) {
         match t generalizing (u, h, g) {
-            ret(a) => quiet_then(_, u, g, |b, hb| (h, hb)),
+            ret(a) => looks_then(_, u, g, |b, hb| (h, hb)),
             exit(x) => match x generalizing (h) {
-                raise(e) => quiet_overtake(|_| Prog::exit(Exit::raise(e)), |_, _| h, u, g),
+                raise(e) => looks_overtake(|_| Prog::exit(Exit::raise(e)), |_, _| h, u, g),
                 _ => false_elim(h)
             },
-            ask(q, k) with (rec) => quiet_overtake(|rest| Prog::ask(q, |a| interleave(k(a), rest)), |u, g| match q generalizing (k, rec, h) {
+            ask(q, k) with (rec) => looks_overtake(|rest| Prog::ask(q, |a| interleave(k(a), rest)), |u, g| match q generalizing (k, rec, h) {
                 any(bound) => |n, le| rec(n, u, h(n, le), g),
                 choice(_) => |b| rec(b, u, h(b), g),
                 translate(la, acc) => (h.fst, (rec(_, u, h.snd.fst, g), |c| rec(_, u, h.snd.snd(c), g))),
@@ -156,15 +218,13 @@ namespace Prog {
         }
     }
 
-    theorem cons_eq<α>({ x, a: α }, { xs, ys: List<α> }, h: x == a, g: xs == ys): Cons(x, xs) == Cons(a, ys) { by rw(h, g) }
-
     // Two trees with known results, in any mixture or in sequence.
-    theorem quiet_parAll2<α>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, d: Choice, { a, b: α }, t, u: Prog<α>, h: Quiet(own, place, m, fault, |x| x == a, t), g: Quiet(own, place, m, fault, |x| x == b, u)): Quiet(own, place, m, fault, |xs| xs == [a, b], parAll(d, [t, u])) {
-        have inTurn: Quiet(own, place, m, fault, |xs| xs == [b], mapM(|t| t, [u])) = quiet_then(_, u, g, |y, hy| cons_eq(hy, Refl()));
-        have mixed: Quiet(own, place, m, fault, |xs| xs == [b], interleaveAll([u])) = quiet_then(_, interleave(u, pure(Nil)), quiet_interleave(right := |xs| xs == Nil, u, pure(Nil), g, Refl()), |p, hp| cons_eq(hp.fst, hp.snd));
+    theorem looks_parAll2<α>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, d: Choice, { a, b: α }, t, u: Prog<α>, h: Looks(own, place, see, fault, |x| x == a, t), g: Looks(own, place, see, fault, |x| x == b, u)): Looks(own, place, see, fault, |xs| xs == [a, b], parAll(d, [t, u])) {
+        have inTurn: Looks(own, place, see, fault, |xs| xs == [b], mapM(|t| t, [u])) = looks_then(_, u, g, |y, hy| cons_eq(hy, Refl()));
+        have mixed: Looks(own, place, see, fault, |xs| xs == [b], interleaveAll([u])) = looks_then(_, interleave(u, pure(Nil)), looks_interleave(right := |xs| xs == Nil, u, pure(Nil), g, Refl()), |p, hp| cons_eq(hp.fst, hp.snd));
         |b| match b {
-            false => quiet_then(_, t, h, |x, hx| quiet_then(_, mapM(|t| t, [u]), inTurn, |ys, hys| cons_eq(hx, hys))),
-            true => quiet_then(_, interleave(t, interleaveAll([u])), quiet_interleave(t, interleaveAll([u]), h, mixed), |p, hp| cons_eq(hp.fst, hp.snd))
+            false => looks_then(_, t, h, |x, hx| looks_then(_, mapM(|t| t, [u]), inTurn, |ys, hys| cons_eq(hx, hys))),
+            true => looks_then(_, interleave(t, interleaveAll([u])), looks_interleave(t, interleaveAll([u]), h, mixed), |p, hp| cons_eq(hp.fst, hp.snd))
         }
     }
 
@@ -204,24 +264,24 @@ namespace Prog {
         }⟩
     }
 
-    theorem quiet_reorder<α>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, passes: (later, earlier: α) → Bool, xs: List<α>): Quiet(own, place, m, fault, |ys| SameMembers(ys, xs), reorder(passes, xs)) {
+    theorem looks_reorder<α>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, passes: (later, earlier: α) → Bool, xs: List<α>): Looks(own, place, see, fault, |ys| SameMembers(ys, xs), reorder(passes, xs)) {
         match xs {
             Nil => |x| ⟨λ h => h, λ h => h⟩,
-            Cons(a, rest) => quiet_then(_, reorder(passes, rest), quiet_reorder(passes, rest), |later, h| quiet_then(_, anyUpTo(List::length(List::takeWhile(|x| passes(x, a), later))), quiet_anyUpTo(done := |_| Unit, _, |_, _| ()), |i, _| |x| ⟨λ g => same_members_cons(a, h)(x).mp(member_insert(x, a, i, later).mp(g)), λ g => member_insert(x, a, i, later).mpr(same_members_cons(a, h)(x).mpr(g))⟩))
+            Cons(a, rest) => looks_then(_, reorder(passes, rest), looks_reorder(passes, rest), |later, h| looks_then(_, anyUpTo(List::length(List::takeWhile(|x| passes(x, a), later))), looks_anyUpTo(done := |_| Unit, _, |_, _| ()), |i, _| |x| ⟨λ g => same_members_cons(a, h)(x).mp(member_insert(x, a, i, later).mp(g)), λ g => member_insert(x, a, i, later).mpr(same_members_cons(a, h)(x).mpr(g))⟩))
         }
     }
 
-    theorem quiet_shuffle<α>({ own: Rights }, { place: Placement }, { m: Bytewise }, { fault: Exception → Sort }, d: Choice, xs: List<α>): Quiet(own, place, m, fault, |ys| SameMembers(ys, xs), shuffle(d, xs)) {
-        have mixed: Quiet(own, place, m, fault, |ys| SameMembers(ys, xs), permute(xs)) = quiet_reorder(own := own, place := place, m := m, fault := fault, |later: α, earlier: α| true, xs);
-        have pick: (b: Bool) → Quiet(own, place, m, fault, |ys| SameMembers(ys, xs), if b { permute(xs) } else { pure(xs) }) = |b| match b {
+    theorem looks_shuffle<α>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, d: Choice, xs: List<α>): Looks(own, place, see, fault, |ys| SameMembers(ys, xs), shuffle(d, xs)) {
+        have mixed: Looks(own, place, see, fault, |ys| SameMembers(ys, xs), permute(xs)) = looks_reorder(own := own, place := place, see := see, fault := fault, |later: α, earlier: α| true, xs);
+        have pick: (b: Bool) → Looks(own, place, see, fault, |ys| SameMembers(ys, xs), if b { permute(xs) } else { pure(xs) }) = |b| match b {
             true => mixed,
             false => |x| ⟨λ h => h, λ h => h⟩
         };
-        have asks: (b: Bool) → Quiet(own, place, m, fault, |_| Unit, if b { pure(false) } else { shows(d) }) = |b| match b {
+        have asks: (b: Bool) → Looks(own, place, see, fault, |_| Unit, if b { pure(false) } else { shows(d) }) = |b| match b {
             true => (),
             false => |_| ()
         };
-        have asked: Quiet(own, place, m, fault, |_| Unit, reorders(d, xs)) = asks(ble(List::length(xs), 1));
-        quiet_then(_, reorders(d, xs), asked, |b, _| pick(b))
+        have asked: Looks(own, place, see, fault, |_| Unit, reorders(d, xs)) = asks(ble(List::length(xs), 1));
+        looks_then(_, reorders(d, xs), asked, |b, _| pick(b))
     }
 }

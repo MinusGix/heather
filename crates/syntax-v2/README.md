@@ -232,7 +232,7 @@ excluded. Throughput uses decimal MB and each input's actual byte length.
 
 - A zero-parameter header may omit `()`. Both `fn f -> Nat` and
   `fn f() -> Nat` produce an empty parameter list.
-- `match x : |y: Nat| y == y { ... }` stores the optional motive as an
+- `match x as |y: Nat| y == y { ... }` stores the optional motive as an
   expression ID between the scrutinee and arms.
 - `@f.[u](T, x)` applies universes to the explicit path, then calls it.
   Universe arguments and sort levels are ordinary expression IDs.

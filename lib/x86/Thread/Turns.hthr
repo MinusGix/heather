@@ -1,0 +1,122 @@
+// Two parts of an instruction whose accesses may mix: `Sem::parUnder`, and `Order::inTurnUnder`, where
+// a fault of the second part waits until the first is done. This file is ours.
+import std::core::logic;
+import std::core::loop::{ chain, flip };
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Choice;
+import x86::Init::Basic;
+import x86::Machine::Prog;
+import x86::Machine::Request;
+import x86::Sem::Interleave;
+import x86::Sem::Order;
+import x86::Sem::Sem;
+import x86::State::Interrupt;
+import x86::State::Mode;
+import x86::State::Regs;
+import x86::State::Translation;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Std::Sum;
+import x86::Thread::Fills;
+import x86::Thread::Machine::Lists;
+import x86::Thread::Quiet;
+import x86::Thread::Tree;
+
+namespace Prog {
+    // What an attempt returns: a fault, or a result.
+    fn Tried<α>(fault: Exception → Sort, done: α → Sort, x: Sum<Exception, α>) → Sort {
+        match x {
+            inl(e) => fault(e),
+            inr(a) => done(a)
+        }
+    }
+
+    // ## Programs that only look
+    theorem looks_attempt<α>({ own: Rights }, { place: Placement }, { see: Seen }, { fault, fault': Exception → Sort }, { done: α → Sort }, t: Prog<α>, h: Looks(own, place, see, fault, done, t)): Looks(own, place, see, fault', |x| Tried(fault, done, x), attempt(t)) {
+        match t generalizing (h) {
+            ret(a) => h,
+            exit(x) => match x generalizing (h) {
+                raise(e) => h,
+                _ => false_elim(h)
+            },
+            ask(q, k) with (rec) => match q generalizing (k, rec, h) {
+                any(bound) => |n, le| rec(n, h(n, le)),
+                choice(_) => |b| rec(b, h(b)),
+                translate(la, acc) => (h.fst, (rec(_, h.snd.fst), |c| rec(_, h.snd.snd(c)))),
+                load(loc) => (h.fst, (h.snd.fst, rec(_, h.snd.snd))),
+                _ => false_elim(h)
+            }
+        }
+    }
+
+    theorem looks_par<α, β>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { left: α → Sort }, { right: β → Sort }, d: Choice, t: Prog<α>, u: Prog<β>, h: Looks(own, place, see, fault, left, t), g: Looks(own, place, see, fault, right, u)): Looks(own, place, see, fault, |p| Pair<left(p.fst), right(p.snd)>, par(d, t, u)) {
+        |mixed| match mixed {
+            true => looks_interleave(t, u, h, g),
+            false => looks_then(|a| bind(u, |b| pure((a, b))), t, h, |a, ha| looks_then(|b| pure((a, b)), u, g, |b, hb| (ha, hb)))
+        }
+    }
+
+    // The result of an instruction part without its registers.
+    theorem looks_detached<α>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { done: α → Sort }, x: Sem(α), env: Env, r: Regs, h: Looks(own, place, see, fault, |p| done(p.fst), x(env, r))): Looks(own, place, see, fault, done, bind(x(env, r), |p| Prog::ret(p.fst))) { looks_then(|p| Prog::ret(p.fst), x(env, r), h, |_, k| k) }
+
+    theorem looks_parUnder<α, β>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { left: α → Sort }, { right: β → Sort }, order: Choice, x: Sem(α), y: Sem(β), env: Env, r: Regs, h: Looks(own, place, see, fault, |p| left(p.fst), x(env, r)), g: Looks(own, place, see, fault, |p| right(p.fst), y(env, r))): Looks(own, place, see, fault, |p| Pair<Pair<left(p.fst.fst), right(p.fst.snd)>, p.snd == r>, Sem::parUnder(order, x, y)(env, r)) { looks_then(|p| Prog::ret((p, r)), par(order, bind(x(env, r), |p| Prog::ret(p.fst)), bind(y(env, r), |p| Prog::ret(p.fst))), looks_par(left := left, right := right, order, _, _, looks_detached(done := left, x, env, r, h), looks_detached(done := right, y, env, r, g)), |_, k| (k, Refl())) }
+
+    theorem looks_inTurnUnder<α, β>({ own: Rights }, { place: Placement }, { see: Seen }, { fault: Exception → Sort }, { left: α → Sort }, { right: β → Sort }, order, d: Choice, x: Sem(α), y: Sem(β), env: Env, r: Regs, h: Looks(own, place, see, fault, |p| left(p.fst), x(env, r)), g: Looks(own, place, see, fault, |p| right(p.fst), y(env, r))): Looks(own, place, see, fault, |p| Pair<Pair<left(p.fst.fst), right(p.fst.snd)>, p.snd == r>, Order::inTurnUnder(order, d, x, y)(env, r)) {
+        have tried: Looks(own, place, see, fault, |p| Tried(fault, right, p.fst), Sem::attempt(y)(env, r)) = looks_then(|s| Prog::ret((s, r)), attempt(bind(y(env, r), |p| Prog::ret(p.fst))), looks_attempt(done := right, _, looks_detached(done := right, y, env, r, g)), |_, k| k);
+        have finish: (a: α, s: Sum<Exception, β>, r': Regs) → left(a) → Tried(fault, right, s) → r' == r → Looks(own, place, see, fault, |p| Pair<Pair<left(p.fst.fst), right(p.fst.snd)>, p.snd == r>, (match s {
+            inl(e) => Sem::raise(e),
+            inr(b) => Sem::pure((a, b))
+        })(env, r')) = |a, s, r', ha, hs, e| match s generalizing (hs) {
+            inl(e) => hs,
+            inr(b) => ((ha, hs), e)
+        };
+        |free| match free {
+            true => looks_parUnder(left := left, right := right, order, x, y, env, r, h, g),
+            false => looks_then(_, Sem::parUnder(order, x, Sem::attempt(y))(env, r), looks_parUnder(left := left, right := Tried(fault, right), order, x, Sem::attempt(y), env, r, h, tried), |p, k| finish(p.fst.fst, p.fst.snd, p.snd, k.fst.fst, k.fst.snd, k.snd))
+        }
+    }
+
+    // ## Programs that fill in a memory
+    theorem fills_attempt<α>({ f: Fill }, { fault, fault': Exception → Sort }, { done: α → List<Linear> → Sort }, t: Prog<α>, wrote: List<Linear>, h: Fills(f, fault, done, t, wrote)): Fills(f, fault', |x, wrote| Tried(fault, |a| done(a, wrote), x), attempt(t), wrote) {
+        match t generalizing (wrote, h) {
+            ret(a) => h,
+            exit(x) => match x generalizing (h) {
+                raise(e) => h,
+                _ => false_elim(h)
+            },
+            ask(q, k) with (rec) => match q generalizing (k, rec, h) {
+                any(bound) => |n, le| rec(n, wrote, h(n, le)),
+                choice(_) => |b| rec(b, wrote, h(b)),
+                translate(la, acc) => (h.fst, (rec(_, wrote, h.snd.fst), |c| rec(_, wrote, h.snd.snd(c)))),
+                load(loc) => (h.fst, (h.snd.fst, rec(_, wrote, h.snd.snd))),
+                store(kind, bytes) => (h.fst, (h.snd.fst, rec((), _, h.snd.snd))),
+                _ => false_elim(h)
+            }
+        }
+    }
+
+    theorem fills_detached<α>({ f: Fill }, { fault: Exception → Sort }, { done: α → List<Linear> → Sort }, x: Sem(α), env: Env, r: Regs, wrote: List<Linear>, h: Fills(f, fault, |p, wrote| done(p.fst, wrote), x(env, r), wrote)): Fills(f, fault, done, bind(x(env, r), |p| Prog::ret(p.fst)), wrote) { fills_then(|p| Prog::ret(p.fst), x(env, r), wrote, h, |_, _, k| k) }
+
+    theorem fills_parUnder<α, β>({ f: Fill }, { fault: Exception → Sort }, { left: α → List<Linear> → Sort }, { right: β → List<Linear> → Sort }, rises: Rising(left), rises': Rising(right), order: Choice, x: Sem(α), y: Sem(β), env: Env, r: Regs, wrote: List<Linear>, h: Fills(f, fault, |p, wrote| left(p.fst, wrote), x(env, r), wrote), g: Fills(f, fault, |p, wrote| right(p.fst, wrote), y(env, r), wrote)): Fills(f, fault, |p, wrote| Pair<Pair<left(p.fst.fst, wrote), right(p.fst.snd, wrote)>, p.snd == r>, Sem::parUnder(order, x, y)(env, r), wrote) { fills_then(|p| Prog::ret((p, r)), par(order, bind(x(env, r), |p| Prog::ret(p.fst)), bind(y(env, r), |p| Prog::ret(p.fst))), wrote, fills_par(left := left, right := right, rises, rises', order, _, _, wrote, fills_detached(done := left, x, env, r, wrote, h), fills_detached(done := right, y, env, r, wrote, g)), |_, _, k| (k, Refl())) }
+
+    theorem fills_inTurnUnder<α, β>({ f: Fill }, { fault: Exception → Sort }, { left: α → List<Linear> → Sort }, { right: β → List<Linear> → Sort }, rises: Rising(left), rises': Rising(right), order, d: Choice, x: Sem(α), y: Sem(β), env: Env, r: Regs, wrote: List<Linear>, h: Fills(f, fault, |p, wrote| left(p.fst, wrote), x(env, r), wrote), g: Fills(f, fault, |p, wrote| right(p.fst, wrote), y(env, r), wrote)): Fills(f, fault, |p, wrote| Pair<Pair<left(p.fst.fst, wrote), right(p.fst.snd, wrote)>, p.snd == r>, Order::inTurnUnder(order, d, x, y)(env, r), wrote) {
+        have tried: Fills(f, fault, |p, wrote| Tried(fault, |b| right(b, wrote), p.fst), Sem::attempt(y)(env, r), wrote) = fills_then(|s| Prog::ret((s, r)), attempt(bind(y(env, r), |p| Prog::ret(p.fst))), wrote, fills_attempt(done := right, _, wrote, fills_detached(done := right, y, env, r, wrote, g)), |_, _, k| k);
+        have rises_tried: Rising(|s: Sum<Exception, β>, wrote: List<Linear>| Tried(fault, |b| right(b, wrote), s)) = |s, xs, ys, more, k| match s generalizing (k) {
+            inl(e) => k,
+            inr(b) => rises'(b, xs, ys, more, k)
+        };
+        have finish: (a: α, s: Sum<Exception, β>, r': Regs, wrote: List<Linear>) → left(a, wrote) → Tried(fault, |b| right(b, wrote), s) → r' == r → Fills(f, fault, |p, wrote| Pair<Pair<left(p.fst.fst, wrote), right(p.fst.snd, wrote)>, p.snd == r>, (match s {
+            inl(e) => Sem::raise(e),
+            inr(b) => Sem::pure((a, b))
+        })(env, r'), wrote) = |a, s, r', wrote, ha, hs, e| match s generalizing (hs) {
+            inl(e) => hs,
+            inr(b) => ((ha, hs), e)
+        };
+        |free| match free {
+            true => fills_parUnder(left := left, right := right, rises, rises', order, x, y, env, r, wrote, h, g),
+            false => fills_then(_, Sem::parUnder(order, x, Sem::attempt(y))(env, r), wrote, fills_parUnder(left := left, right := |s, wrote| Tried(fault, |b| right(b, wrote), s), rises, rises_tried, order, x, Sem::attempt(y), env, r, wrote, h, tried), |p, wrote, k| finish(p.fst.fst, p.fst.snd, p.snd, wrote, k.fst.fst, k.fst.snd, k.snd))
+        }
+    }
+}
