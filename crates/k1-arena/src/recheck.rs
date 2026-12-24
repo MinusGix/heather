@@ -10,14 +10,20 @@ const AGAIN: u64 = 1 << 28;
 
 impl Checker<'_> {
     /// `t` was remembered for the open term `e`. Infer its type once in each
-    /// context, as if nothing had been remembered from another one.
+    /// context, as if nothing had been remembered from another one. That goes for
+    /// calls too: with a wrong one on both sides, a wrong type could look right.
     pub(super) fn recheck(&mut self, e: E, t: T) {
         let place = (e, self.vm.env());
         if self.db.node(e).loose_bvars == 0 || !self.vm.rechecked.insert(place) { return }
         // None of this may count, or note anything about holes.
         let limits = std::mem::replace(&mut self.f, Fuel::new(1 << 32));
         let (count, open, trying) = (self.count.take(), self.open.take(), std::mem::take(&mut self.trying));
+        let remembered = (std::mem::take(&mut self.vm.open), std::mem::take(&mut self.vm.spelled));
+        // This can be inside of another recheck, which then goes on in its own way.
+        let whole = std::mem::replace(&mut self.vm.whole, true);
         let again = self.infer_node(self.db.node(e)).and_then(|t| self.spell(t));
+        self.vm.whole = whole;
+        (self.vm.open, self.vm.spelled) = remembered;
         assert_eq!(again, self.spell(t), "a remembered type is another one here");
         (self.f, self.count, self.open, self.trying) = (limits, count, open, trying);
         if let Some(n) = &mut self.db.doubts { n.types += 1; }
