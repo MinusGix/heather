@@ -2351,4 +2351,107 @@ namespace Places {
             }
         }
     }
+
+    // # What goes along with a call
+    theorem use_at(f: Facts, rs: List<Nat>): All_use(f, rs) → (j, a: Nat) → arg(rs, j) == Some(a) → f.use_(Name::reg(a)) == true {
+        match rs {
+            Nil => |_, _, a, h| Option::none_ne_some(a, h, _),
+            Cons(r, rs) with (ih) => |all, j, a| match j {
+                Zero => |h| along(|r: Nat| f.use_(Name::reg(r)) == true, Option::some_inj(_, _, h), all.fst),
+                Succ(j) => |h| ih(all.snd, j, a, h)
+            }
+        }
+    }
+
+    theorem all_at(xs: List<Nat>, p: Nat → Bool): all_of(xs, p) == true → (j, a: Nat) → arg(xs, j) == Some(a) → p(a) == true {
+        match xs {
+            Nil => |_, _, a, h| Option::none_ne_some(a, h, _),
+            Cons(x, xs) with (ih) => |all, j, a| {
+                let both = and_parts_(_, _, all);
+                match j {
+                    Zero => |h| along(|x: Nat| p(x) == true, Option::some_inj(_, _, h), both.fst),
+                    Succ(j) => |h| ih(both.snd, j, a, h)
+                }
+            }
+        }
+    }
+
+    theorem lent_whole(k: Nat, f: Facts, i: Nat, xs: List<Nat>): all_lent(k, f, xs, i) == true → Exists<Nat>(|j| Exists<Nat>(|a| Pair<arg(xs, j) == Some(a), is_all_of(k, f, a, i) == true>)) {
+        match xs {
+            Nil => |h| impossible_ft(h),
+            Cons(x, xs) with (ih) => |h| match either(_, _, h) {
+                Inl(h) => ⟨0, ⟨x, (Refl(), h)⟩⟩,
+                Inr(h) => {
+                    let ⟨j, a, is_, whole⟩ = ih(h);
+                    ⟨Succ(j), ⟨a, (is_, whole)⟩⟩
+                }
+            }
+        }
+    }
+
+    theorem inner_there(n: Nat, ps: Nat → Path(), p: Path(), j: Nat, low: j < n, u: Under(p, ps(j))): Exists<Path()>(|c| inner(n, ps, p) == Some(c)) {
+        let go: (o: Option<Path()>) → Inner(n, ps, p, o) → Exists<Path()>(|c| o == Some(c)) = |o, h| match h {
+            lent(c, _, _) => ⟨c, Refl()⟩,
+            elsewhere(no) => false_elim(no(j, low, u))
+        };
+        go(_, inner_right(n, ps, p))
+    }
+
+    // A good place that `stays_inside` lies in something that is lent.
+    theorem inside_right({ k: Nat }, { s0: State }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, f, s, m, at_), c: Call, use_: All_use(f, c.lent), lends: Lends(c, s), x: Name, p: Path(), holds: Holds(s, x, p), there: There(s.tree, p), h: every(k, |i| Bool::or(is_apart(f.know(x, Name::root(i))), all_lent(k, f, c.lent, i))) == true): Covered(count(c), spots(s, c), Cell::ref(p)) {
+        let ⟨i, low, under⟩ = under_root(w.lies, p, there);
+        match either(_, _, every_one(k, |i| Bool::or(is_apart(f.know(x, Name::root(i))), all_lent(k, f, c.lent, i)), h, i, low)) {
+            Inl(e) => false_elim(surely_apart_(_, p, [i], e, w.known(x, Name::root(i), p, [i], holds, Refl()), under)),
+            Inr(e) => {
+                let ⟨j, a, is_, whole⟩ = lent_whole(k, f, i, c.lent, e);
+                let ⟨q, at_a⟩ = lends(j, a, is_);
+                let all_ = whole_is(w, a, i, q, at_a, (w.live(a, q, use_at(f, c.lent, use_, j, a, is_), at_a)).fst, whole);
+                let spot: spots(s, c)(j) == [i] = chain(chain(mapped(lent_place(s.regs), is_), mapped(place_of, at_a)), all_);
+                inner_there(count(c), spots(s, c), p, j, arg_low(c.lent, j, a, is_), along(Under(p), flip(spot), under))
+            }
+        }
+    }
+
+    // The test at a call does what it is for.
+    theorem along_right({ k: Nat }, { s0: State }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, f, s, m, at_), c: Call, use_: All_use(f, c.lent), lends: Lends(c, s), h: goes_along(k, f, c) == true): Fit(c, s) {
+        let ⟨regs, trees⟩ = and_parts_(_, _, h);
+        let ps = spots(s, c);
+        Fit::mk(lends, |r, a, is_| {
+            let ⟨good, inside_⟩ = and_parts_(_, _, all_at(c.passed, |r| stays_inside(k, f, c.lent, Name::reg(r)), regs, r, a, is_));
+            let go: (v: Cell) → s.regs(a) == v → Covered(count(c), ps, v) = |v| match v {
+                ref(p) => |e| inside_right(w, c, use_, lends, Name::reg(a), p, e, (w.live(a, p, good, e)).fst, inside_),
+                none => |_| (),
+                num(_) => |_| (),
+                node(_) => |_| ()
+            };
+            go(s.regs(a), Refl())
+        }, |z, in_| {
+            let ⟨a, is_⟩ = arg_there(c.lent, in_.j, in_.low);
+            let ⟨q, at_a⟩ = lends(in_.j, a, is_);
+            let spot: ps(in_.j) == q = chain(mapped(lent_place(s.regs), is_), mapped(place_of, at_a));
+            let ⟨j, low, under⟩ = under_root(w.lies, q, (w.live(a, q, use_at(f, c.lent, use_, in_.j, a, is_), at_a)).fst);
+            let below_: Under(outer(ps)(z), [j]) = under_trans(_, q, _, along(Under(outer(ps)(z)), spot, outer_under(ps, in_)), under);
+            let test = every_one(k, |j| Bool::or(not_in(f, a, j), stays_inside(k, f, c.lent, Name::root(j))), all_at(c.lent, |a| every(k, |j| Bool::or(not_in(f, a, j), stays_inside(k, f, c.lent, Name::root(j)))), trees, in_.j, a, is_), j, low);
+            let go: (v: Cell) → s.tree(outer(ps)(z)) == v → Covered(count(c), ps, v) = |v| match v {
+                ref(p) => |e| match either(_, _, test) {
+                    Inl(no) => false_elim(surely_apart_(_, q, [j], no, w.known(Name::reg(a), Name::root(j), q, [j], at_a, Refl()), under)),
+                    Inr(yes) => {
+                        let ⟨good, inside_⟩ = and_parts_(_, _, yes);
+                        inside_right(w, c, use_, lends, Name::root(j), p, ⟨outer(ps)(z), (below_, e)⟩, (w.stored(j, _, p, good, below_, e)).fst, inside_)
+                    }
+                },
+                none => |_| (),
+                num(_) => |_| (),
+                node(_) => |_| ()
+            };
+            go(s.tree(outer(ps)(z)), Refl())
+        })
+    }
+
+    theorem sent_right({ k: Nat }, { s0: State }, { f: Facts }, { s: State }, { m: Machine }, { at_: Path() → Adr }, w: World(k, s0, f, s, m, at_), c: Call, use_: All_use(f, c.lent), empty: Bool): Sent(empty, c, s) → Bool::or(empty, goes_along(k, f, c)) == true → Fit(c, s) {
+        match empty {
+            true => |fit, _| fit,
+            false => |lends, h| along_right(w, c, use_, lends, h)
+        }
+    }
 }

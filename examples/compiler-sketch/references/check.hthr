@@ -462,14 +462,74 @@ namespace Places {
 
         fn swap_sig() → Signature { Signature::mk(2, Nil, Nil, begins(2, Nil, Nil), begins(2, Nil, Nil), false) }
 
+        // # Is it in order?
+        // What a signature says is written by a person or a program. So it is checked once that the
+        // rows fit together.
+        fn know_same(a, b: Know) → Bool { Bool::and(le_know(a, b), le_know(b, a)) }
+
+        fn bit_same(a, b: Bool) → Bool { Bool::and(le_bit(a, b), le_bit(b, a)) }
+
+        fn says_same(s, r: Says) → Bool { Bool::and(know_same(s.to, r.to), Bool::and(know_same(s.back, r.back), Bool::and(bit_same(s.up, r.up), Bool::and(bit_same(s.down, r.down), bit_same(s.both, r.both))))) }
+
+        fn all_below(n: Nat, xs: List<Near>) → Bool {
+            match xs {
+                Nil => true,
+                Cons(e, _) with (ih) => Bool::and(leb(Succ(e.who), n), ih)
+            }
+        }
+
+        // `r` is the row number `i`.
+        fn row_test(k: Nat, t: Rows(), i: Nat, r: Row) → Bool {
+            match r {
+                gone(_) => Bool::not(leb(Succ(i), k)),
+                here(_, _, near, _) => {
+                    let own = about(near, i);
+                    let it_ = Bool::and(own.up, Bool::and(Bool::not(own.down), know_same(own.back, own.to)));
+                    let alone = Bool::or(leb(Succ(i), k), says_same(own, itself()));
+                    let pairs = every(t.size, |j| Bool::or(same(i, j), Bool::or(Bool::not(there(row_at(t, j))), says_same(about(near, j), flipped(about(near_of(row_at(t, j)), i))))));
+                    Bool::and(all_below(t.size, near), Bool::and(it_, Bool::and(alone, pairs)))
+                }
+            }
+        }
+
+        fn row_good(k: Nat, t: Rows(), i: Nat) → Bool { row_test(k, t, i, row_at(t, i)) }
+
+        fn name_good(k: Nat, p: Known, r: Nat) → Bool { Bool::and(leb(Succ(up(k, now(p)(r))), p.rows.size), every(len(p.now), |q| Bool::or(same(r, q), Bool::or(same(now(p)(r), 0), Bool::not(same(now(p)(r), now(p)(q))))))) }
+
+        fn in_order(k: Nat, p: Known) → Bool { Bool::and(Bool::and(leb(Succ(k), p.rows.size), Bool::not(there(row_at(p.rows, k)))), Bool::and(every(p.rows.size, row_good(k, p.rows)), every(len(p.now), name_good(k, p)))) }
+
         // # Whole programs
         struct Program {
             sig: Signature,
             body: Body
         }
 
-        fn routines(P: Nat → Program) → Nat → Routine { |i| Routine::mk((P(i)).sig.empty, (P(i)).body) }
+        // The two that are built in have the signatures above, whatever is written there.
+        fn sig_of(p: Program) → Signature {
+            match p.body {
+                code(_) => p.sig,
+                fresh(_) => fresh_sig(),
+                swap => swap_sig()
+            }
+        }
 
-        fn sigs(P: Nat → Program) → Nat → Signature { |i| (P(i)).sig }
+        fn sigs(P: Nat → Program) → Nat → Signature { |i| sig_of(P(i)) }
+
+        fn routines(P: Nat → Program) → Nat → Routine { |i| Routine::mk((sig_of(P(i))).empty, (P(i)).body) }
+
+        fn is_ok(r: Found) → Bool {
+            match r {
+                refused(_) => false,
+                ok(_, _) => true
+            }
+        }
+
+        // The whole check of one routine, with the signatures of all that it may call.
+        fn passes_check(P: Nat → Program, p: Program) → Bool {
+            match p.body {
+                code(c) => Bool::and(Bool::and(in_order(p.sig.count, p.sig.start), in_order(p.sig.count, p.sig.finish)), is_ok(check_code(sigs(P), p.sig, c))),
+                _ => true
+            }
+        }
     }
 }
