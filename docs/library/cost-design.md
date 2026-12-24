@@ -13,8 +13,8 @@ Status: built 2026-12-24, in [lib/std/cost](../../lib/std/cost/README.md). What 
 
 | Proved about the function that one runs | |
 | --- | --- |
-| [merge sort](../../lib/std/cost/merge_sort.hthr) | at most `n * ⌈log₂ n⌉` comparisons |
-| [binary search](../../lib/std/cost/binary_search.hthr) | at most `log₂ n + 1` comparisons |
+| [merge sort](../../lib/std/cost/merge_sort.hthr) | the result is sorted, has the same elements, and takes at most `n * ⌈log₂ n⌉` comparisons |
+| [binary search](../../lib/std/cost/binary_search.hthr) | what is in the list is found, with at most `log₂ n + 1` comparisons |
 | [a growing vector](../../lib/std/cost/growing_vector.hthr) | `n` pushes copy fewer than `2 * n` elements |
 | [a binary counter](../../lib/std/cost/binary_counter.hthr) | counting to `n` flips fewer than `2 * n` bits |
 | [Euclid's algorithm](../../lib/std/cost/euclid.hthr) | at most as many rounds as the two numbers have binary digits together |
@@ -94,14 +94,31 @@ theorem merge_sort_cost<A, F: Operation<Pair<A, A>, Bool>, K: OrderedRing>(…, 
 
 **4. In whole numbers,** for a counter that starts at 0, this is the sentence that one wants to read: `counting.calls <= len(xs) * len(xs).log2_up()`. For ten cards that is 40, and it was 23.
 
-**5. Counting changes nothing.** Two operations that give the same answers sort to the same list, whatever each remembers (`merge_sort_same`). So what one proves about the result with one of them holds with the other.
+**5. Counting changes nothing.** `merge_sort(Counting { does: before, calls: 0 }, xs).fst = merge_sort(before, xs).fst`, for every `before` (`merge_sort_counted`). More generally, two operations are `Alike` if
+they answer every list of questions in the same way. Then they sort to the same list, and are alike afterwards.
 
-The proofs are short once one has a rule that says "to show something of every run of `merge`, show it of each of the four ways that a run goes on". Then the length, the cost and `merge_same` are three uses of one rule.
+"In the same way, in every state" would be too much to ask. The state of a `Plain` is its function, so that would say that all functions are equal. The first version of this theorem asked for
+it, and said nothing about `Plain`.
+
+**6. The result is right.** Here the operation has to promise something about its answers. `Answers(before, less)` says that it answers every list of questions `xs` with `map(xs, less)`, whatever it remembers. `Comparison(le, less)` says
+that `less` compares by the order `le`:
+
+```heather
+theorem sorted_merge_sort<A, F: Operation<Pair<A, A>, Bool>>({ le: A → A → Sort }, { less: Pair<A, A> → Bool }, order: Comparison(le, less), before: F, answers: Answers(before, less), xs: List<A>):
+    Pairwise(merge_sort(before, xs).fst, le)
+
+theorem perm_merge_sort<A, F: Operation<Pair<A, A>, Bool>>(before: F, xs: List<A>): Perm(A, xs, merge_sort(before, xs).fst)
+```
+
+The second has no assumption at all. Also an operation that answers at random gets its own elements back. `le` needn't be the order of the numbers. `Comparison::along(age)` sorts people by age, where two may be equally old.
+
+The proofs are short once one has a rule that says "to show something of every run of `merge`, show it of each of the four ways that a run goes on". Then the length, the cost, the same elements and the order are four uses of one rule.
 Today that rule is written by hand, about 30 lines for `merge` and 20 for `merge_sort`. Heather could make it from the function (question 192).
 
 ### Binary search, and the vector
 
 *Binary search* has the same type of operation, one call in each round, and halves what is left. `log₂ n + 1` comes out of the induction at once.
+If the list is sorted and the operation answers like its order, the result is the place where `key` belongs: all before it goes before `key`, and nothing from there on does (`search_place`). So a `key` that is in the list is found (`search_finds`).
 
 *The vector* is lent the copying of one element. `push` makes room if the buffer is full, and `larger` copies:
 
@@ -217,7 +234,7 @@ It is the cleanest of the four on paper. The cost is part of the program, and th
 
 **What it does better:** a function that is handed another function has the cost of its argument in the type. In §2 one lends the argument, which says the same in more words.
 
-**Its two views exist here without a new kernel rule.** `Plain` is the view without cost and `Counting` the one with it, for one program. That behaviour doesn't depend on cost is a theorem for each function, like `merge_sort_same`, and not one rule for all.
+**Its two views exist here without a new kernel rule.** `Plain` is the view without cost and `Counting` the one with it, for one program. That behaviour doesn't depend on cost is a theorem for each function, like `merge_sort_counted`, and not one rule for all.
 I see no reason here to change the decision against effects.
 
 That answers the three points of [cost-aware-semantics](../../issues/cost-aware-semantics.md): the two views need no new rule, a cost theorem speaks of every operation that can be lent and every input, and merge sort is the worked example.
@@ -293,7 +310,9 @@ All of it is in `lib/std/cost` and doesn't depend on §2. It holds in any ordere
 
 ## What is left
 
-- **That the results are right.** For merge sort only the length and "counting changes nothing" are proved, and not that the list is sorted. For the vector, that it holds what was pushed is shown by an example.
+- **What the vector holds.** That it holds what was pushed is shown by an example, and not proved.
+- **`merge_sort(before, xs).fst = xs.sort()`,** where `sort` is the one of `std::finite`, which isn't on `master` yet. With `Comparison` for every `A: Compare` it follows from `List::sort_unique`, `perm_merge_sort` and `sorted_merge_sort` in one line. I checked that against its branch.
+- **That equal elements keep their order.** `merge` takes from the left list unless it has to take from the right one, so they do. It isn't proved.
 - **Long sequences in a union-find.** Each `find` climbs at most `log₂ n` steps. Because `find` shortens the way for later ones, many of them need far fewer together. That proof is long and isn't here.
 - **Compiled programs** (§6). It waits for `Cost(model, code, values)`, and for a compiler that reads calls of something lent.
 - **The rules of functions that call themselves** are written by hand (question 192).
