@@ -61,6 +61,8 @@ A yes takes the recommendation. The link has the reasons.
 | **283** | Does today's `Tac<Expr>` go away when requests with typed answers exist? No file in `lib` runs one | Yes, and nothing is added to it until then | |
 | **284** | Should the type of a tactic say whether "no" means "it is false" or "I didn't find it"? | Yes, two types: `Answer` and `Step` | |
 | **285** | When a solver is compiled one day, does its answer count as a proof? | No. It finds, and the kernel checks | |
+| **151** | Going through an input reads `for line in &mut input { … }`, as in Rust. Afterwards `input` is what is left. Is that the spelling? | Yes. `for line in input` stays for a list, which doesn't change | |
+| **152** | Does `main` get its things by the names of its parameters? `fn main(args: List<Text>, input: &mut R, out: &mut W, errors: &mut E) → u8`. The names would be `args`, `input`, `out`, `errors`, `disk` and `clock`, in any order, and the answer is the exit status | Yes. A type can't say which it is, since `out` and `errors` are both `Write`. A name that isn't one of these is an error | Step 7 of [the outside world](language/outside-world-design.md#12-what-to-build) |
 
 Reasons: [60 to 69](infrastructure/issue-review-2026-12.md#questions-for-minus),
 [160 and 161](native/x86-vectors.md#floating-point-and-mxcsr), [162 and 163](native/x86-instructions.md#string-instructions),
@@ -126,6 +128,18 @@ Waits: the lost proofs about trees, maps and heaps would be written with it from
 They answer different questions. *Recommended:* `Run` for a `while` that needn't end, such as a server, and `CoTree` for a `partial fn` that calls itself and returns a value.
 Read: [programs that may never end](language/outside-world-design.md#9-programs-that-may-never-end).
 
+### 150. Is a server a loop that ends?
+
+A server's loop is `for request in &mut input { … }`, an ordinary function, although nobody knows when the requests end. This is honest because the theorem about `main` speaks of the first `n` system calls,
+for every `n`. After a year, a server has made some number of calls. Take the input that gives the answers of that year and then ends: `main` makes the same calls with it.
+So what is proved about the calls of `main`, for every input that ends, holds at every moment of a run without an end.
+
+- (a) This way. `Run` (question 67) is only for a `while` that waits for nothing, and there `yes | head` needs a word about an output that fails some day. *Recommended.* The library is written like this, and all seven programs are ordinary functions.
+- (b) `Run` for every program that may not end. Then a loop over a terminal has another type than a loop over a file, and so has everything that calls it.
+
+Read: [programs that may never end](language/outside-world-design.md#9-programs-that-may-never-end), at "Perhaps `Run` isn't needed", and [the statement about `main`](language/outside-world-design.md#7-what-we-assume-about-linux).
+Waits: the theorem about `main`.
+
 ### 280. How does one write a tactic?
 
 As a function whose type says that the answer is right. This one decides every equation of its kind, and both answers carry their proof:
@@ -160,6 +174,8 @@ Files that show the style of new library code. The others will be written like t
 - [derivative.hthr](https://github.com/MinusGix/heather/blob/claude/build-notation/lib/std/analysis/calculus/derivative.hthr): calculus with `f * g` and `hf.add(hg)`
 - [vec.hthr](../lib/std/memory/vec.hthr): the list that grows, as programs will use it
 - [merge_sort.hthr](../lib/std/cost/merge_sort.hthr) and [growth.hthr](../lib/std/cost/growth.hthr): how much work a program does
+- [write.hthr](../lib/std/world/write.hthr): writing, buffers and failures, and
+  [grep.hthr](../examples/world/grep.hthr), a program down to Linux
 - [multiset.hthr](../lib/std/finite/multiset.hthr): finite things
 
 ## For later

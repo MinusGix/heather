@@ -1783,6 +1783,12 @@ impl Elab<'_, '_> {
         Ok(result)
     }
 
+    // `x` with what is known about its holes.
+    pub(super) fn settled(&mut self, x: E) -> Result<E> {
+        if !self.pending.is_empty() { self.resolve_known()?; }
+        self.a.zonk(x)
+    }
+
     // Split the first tested value. Whatever depends on it, and each argument
     // that a recursive call changes, moves into the motive.
     fn split_together(
@@ -1796,9 +1802,16 @@ impl Elab<'_, '_> {
         {
             changed = self.changed_parameters(h, pos, scrutinee, last.kind.body, matrix.arms)?;
         }
+        // An arm of `Kind(o)` says what `o` is, so what comes after it and is about
+        // `o` changes too.
+        let ty = self.a.whnf(self.module, self.ctx[pos].1, d)?;
+        let (head, args) = self.a.head_args(ty);
+        let count = if let Global(id, _) = head { self.module.families.get(&id).map_or(0, |f| f.indices) } else { 0 };
+        let indices: Vec<_> = args[args.len() - count.min(args.len())..].iter()
+            .filter_map(|&x| if let Var(k) = self.a.get(x) { pos.checked_sub(1 + k as usize) } else { None }).collect();
         for i in 0..end {
             if i == pos { continue }
-            for j in (0..i).filter(|&j| j == pos || j < 64 && changed & 1 << j != 0) {
+            for j in (0..i).filter(|&j| j == pos || j < 64 && changed & 1 << j != 0 || i > pos && indices.contains(&j)) {
                 if self.a.depends_on(self.ctx[i].1, (i - j - 1) as u32, d)? {
                     ensure(i < 64, "too many parameters")?;
                     changed |= 1 << i;
@@ -1999,7 +2012,7 @@ impl Elab<'_, '_> {
                     }
                 }
                 Some(Test::Tuple(pat, _)) => {
-                    let single = matches!(self.a.head_of(ty), Global(id, _)
+                    let single = matches!(self.a.get(ty), Sigma(..)) || matches!(self.a.head_of(ty), Global(id, _)
                         if self.module.families.get(&id).is_some_and(|f| f.ctors.len() == 1));
                     if !single {
                         let ty = self.format_local(ty, self.ctx.len());
@@ -2063,6 +2076,28 @@ impl Elab<'_, '_> {
             self.ctx.truncate(self.ctx.len() - 2);
             let step = self.a.bind_arm(&[(None, ty), (None, ih)], self.ctx.len(), step)?;
             return self.a.put(ElimNat(motive, base, step, x));
+        }
+        // The built-in pair. The variables of a loop are one.
+        if let (Sigma(first, second), None) = (self.a.get(ty), annotation) {
+            let body = if matrix.inferred == Some(goal) { self.a.shift(goal, 1)? } else { self.a.abstract_vars(goal, &[x])? };
+            let motive = self.a.put(Lam(ty, body))?;
+            let result = self.a.put(App(motive, x))?;
+            self.equate(result, goal)?;
+            let start = self.ctx.len();
+            self.ctx.push((None, first));
+            let (second, v) = (self.a.shift(second, 1)?, self.a.put(Var(0))?);
+            let second = self.a.supply(self.module, second, v)?;
+            self.ctx.push((None, second));
+            let (whole, u) = (self.a.shift(ty, 2)?, self.a.put(Var(1))?);
+            let value = self.a.put(Pair(whole, u, v))?;
+            let lifted = self.a.shift(motive, 2)?;
+            let expected = self.a.put(App(lifted, value))?;
+            let refined = self.refined(x, start, value, None);
+            let minor = self.collected(&rows, Case { name: "mk", labels: &[], fields: 2, ih: 0 }, refined, expected, below, matrix, d + 1)?;
+            let minor = self.a.bind_arm(&self.ctx[start..], start, minor)?;
+            self.ctx.truncate(start);
+            let (fst, snd) = (self.a.put(Fst(x))?, self.a.put(Snd(x))?);
+            return self.a.apply(minor, &[fst, snd])
         }
         // `match h {}`, where `h` is a contradiction.
         if rows.rows.is_empty() && matches!(self.a.get(ty), Empty(_)) {

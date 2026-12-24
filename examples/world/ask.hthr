@@ -1,0 +1,87 @@
+// Asks until the answer is a number.
+import std::world;
+import std::text::decimal;
+import std::tactic::ground;
+
+// `None` if no more lines come.
+fn ask<R: Read, W: Write>(from: &mut R, out: &mut W, question: Text) → Option<Nat> decreases R.left(from) {
+    out.write(question);
+    match pull(from) {
+        none(after) => {
+            from := after;
+            None
+        },
+        some(line, after, _) => {
+            from := after;
+            match number(line) {
+                Some(n) => Some(n),
+                None => {
+                    out.write(b"Please type a number.\n");
+                    ask(&mut from, &mut out, question)
+                },
+            }
+        },
+    }
+}
+
+fn next_year<R: Read, W: Write>(lines: &mut R, out: &mut W) {
+    match ask(&mut lines, &mut out, b"How old are you? ") {
+        None => (),
+        Some(n) => {
+            out.write(b"Next year you will be ");
+            out.write(decimal(n + 1));
+            out.write(b".\n");
+        },
+    }
+}
+
+theorem talk: {
+    let mut lines := Lines::new([b"ol", b"d\n4", b"1\nbye\n"]);
+    let mut out := b"";
+    next_year(&mut lines, &mut out);
+    out = b"How old are you? Please type a number.\nHow old are you? Next year you will be 42.\n" ∧ lines.text = b"bye\n"
+} { ⟨Refl(), Refl()⟩ }
+
+// # What it does
+// The first line that is a number, and the lines after it.
+fn answer(lines: List<Text>) → Option<Pair<Nat, List<Text>>> {
+    match lines {
+        Nil => None,
+        Cons(line, rest) => match number(line) {
+            None => answer(rest),
+            Some(n) => Some((n, rest)),
+        },
+    }
+}
+
+theorem answer_next(line: Text, rest: List<Text>): answer(Cons(line, rest)) = match number(line) {
+    None => answer(rest),
+    Some(n) => Some((n, rest)),
+} { Refl() }
+
+// The answer is the first line that is a number. The lines after it are still to come, for
+// whoever asks next.
+theorem ask_answers<R: Read, W: Write>(from: R, out: W, question: Text): {
+    let typed := coming(from);
+    match ask(&mut from, &mut out, question) {
+        None => answer(typed) = None,
+        Some(n) => answer(typed) = Some((n, coming(from))),
+    }
+} {
+    Read::induct(λ(from: R) => ∀ out: W, match ask(from, out, question) {
+        (None, _) => answer(coming(from)) = None,
+        (Some(n), (after, _)) => answer(coming(from)) = Some((n, coming(after))),
+    }, λ from later out => {
+        rw(ask_eq(from, out, question), pull_is(from, _, _), coming_next(from));
+        match R.next(from) {
+            (None, _) => Refl(),
+            (Some(line), after) => {
+                rw(answer_next(line, coming(after)));
+                match number(line) {
+                    None => later(_),
+                    Some(_) => Refl(),
+                }
+            },
+        }
+    }, from, out)
+}

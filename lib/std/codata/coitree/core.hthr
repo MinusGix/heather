@@ -242,11 +242,7 @@ theorem CoTree::bind_ret_l<A, B>(E: Events, a: A, h: A → CoTree<B>(E)): Bisim(
 }
 
 theorem CoTree::bind_return_step<S, R>(E: Events, p: CoPosition<S, R>(E)): CoTree::bind_step::<S, R, R>(E, λ a => CRet(E, a), Inl(p)) = Obs::map::<CoPosition<S, R>(E), BindState<S, R, R>(E, λ a => CRet(E, a)), R>(E, CoPosition::step(E, p), λ q => Inl(q)) {
-    match CoPosition::step(E, p) {
-        ORet(_) => Refl(),
-        OTau(_) => Refl(),
-        OVis(_, _) => Refl()
-    }
+    Refl()
 }
 
 theorem CoTree::bind_ret_r<R>(E: Events, t: CoTree<R>(E)): Bisim(E, CoTree::bind(E, t, λ a => CRet(E, a)), t) {

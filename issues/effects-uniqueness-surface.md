@@ -12,29 +12,22 @@ Someone writes `cat`, `wc` or a small server. The program should be an ordinary 
 what it may use, so that its type says what it can do:
 
 ```heather
-fn main<F: Files, O: Write>(files: &mut F, out: &mut O, args: List<Text>) → Status
+fn main<R: Fetch, D: Files<R>, O: Write, E: Write>(args: List<Text>, out: &mut O, errors: &mut E, disk: &mut D) → u8
 ```
 
-[Programs and the outside world](../docs/language/outside-world-design.md) is agreed in outline (Minus,
-2026-12-22), and `cat`, `greet`, `buffered` and a server that logs are written and proved in
-[`world.hthr`](../examples/compiler-sketch/world.hthr). But it is a sketch that nothing imports. The
-library has no `Write`, no files, no arguments and no `main`, and nothing compiles such a program.
+[Programs and the outside world](../docs/language/outside-world-design.md) is agreed in outline (Minus, 2026-12-22). The library is built (2026-12-24, `lib/std/world`), with `cat`, `wc`, `grep`, a safe copy and three more programs in
+[`examples/world`](../examples/world). These four are proved down to the calls of Linux. Nothing compiles such a program yet.
 The old toolchain compiled `cat`, `tr`, `wc -c`, `untab` and a UTF-8 checker from their source.
 
-## What to build
+## What is left
 
-1. **In the library:** the classes to read, to write and to open files, each with a version in memory for
-   tests and proofs. Beside them a buffer in front of a writer, two things in one order (`Both`), a writer
-   that may fail, and a logger. A restricted version that a user writes (only standard output, only
-   one directory) is an ordinary instance. Minus wants such narrow interfaces to be the usual way.
-2. **For Linux:** instances whose operations are system calls. `args` comes from the start of the process, and
-   `untab -t 4 file` is the test for flags and names of files.
-3. **In the compiler:** a function that calls others which use the same file, a file inside a record (a
-   buffer in front of it), and a call that gives the bytes just read to a function on buffers.
-4. **A refusal** for a program that copies a file or forgets to close it, with both places in the message.
-   Closing can fail, so it is never done silently.
+1. **In the compiler:** [what machine code has to give](../docs/language/outside-world-design.md#14-what-machine-code-has-to-give), a file inside a record (a buffer in front of it), and a call that gives the bytes just read to a
+   function on buffers.
+2. **A refusal** for a program that copies a file or forgets to close it, with both places in the message.
+3. **In the library:** flags such as `untab -t 4 file`, and narrow interfaces that a user writes (only standard output, only one directory) as ordinary instances. Minus wants those to be the usual way.
 
-A write that fails, as to `/dev/full`, gives an exit status that isn't 0.
+What the language made harder than it should be: [[let-pair-in-a-proof-forgets-its-values]], [[class-operations-of-a-named-type]], [[goals-show-class-operations-as-numbers]], [[omega-tests-of-an-if-from-hypotheses]],
+[[function-of-a-type-calls-itself-by-its-name]], [[struct-literal-field-with-its-own-name]], [[question-mark-leaves-early]], [[loop-state-is-a-kernel-pair]] and [[match-arm-equation-k1]].
 
 ## Done when
 

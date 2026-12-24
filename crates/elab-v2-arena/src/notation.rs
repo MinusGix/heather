@@ -4,6 +4,7 @@
 //! fn pow as ^(x: K, n: Nat) → K { … }
 //! fn sum as ∑(n: Nat, f: Nat → K) → K { … }
 //! fn Bound as |_| <=(x, e: K) → Sort { … }
+//! fn append as ++<A>(xs, ys: List<A>) → List<A> { … }
 //! ```
 //!
 //! `x ^ n` is then `pow(x, n)`, and there is no second operation. Several
@@ -17,7 +18,11 @@ const POWER: &str = "^";
 pub(super) const WITHIN: &str = "|_| <=";
 /// What the parser calls `|x|`.
 const BARS: &str = "|x|";
-const SYMBOLS: [&str; 4] = [POWER, "∑", "∏", WITHIN];
+/// `xs ++ ys` is a call of the function, so the values say what its types are.
+pub(super) const JOINED: &str = "++";
+/// What the parser calls `xs ++ ys`.
+pub(super) const CONCAT: &str = "Concat";
+const SYMBOLS: [&str; 5] = [POWER, "∑", "∏", WITHIN, JOINED];
 
 /// Something written with one of the symbols that isn't an operator elsewhere.
 #[derive(Clone, Copy)]
@@ -33,7 +38,7 @@ impl Module {
         let given = h.params.iter().filter(|p| !p.kind.generic && p.kind.mode == Mode::Explicit).count();
         let refuse = |e: String| Err(tactics::err(e).at(op.span));
         let Some(symbol) = SYMBOLS.into_iter().find(|s| *s == ast[op.kind]) else {
-            return refuse(format!("a function can't be written as `{}`. A class can declare operators such as `+`, and a function `^`, `∑`, `∏` or `|_| <=`", ast[op.kind]))
+            return refuse(format!("a function can't be written as `{}`. A class can declare operators such as `+`, and a function `^`, `∑`, `∏`, `++` or `|_| <=`", ast[op.kind]))
         };
         if given != 2 { return refuse(format!("`{symbol}` takes two values, and this function takes {given}")) }
         self.notations.push((symbol, id));
@@ -52,6 +57,16 @@ impl Module {
 
     pub(super) fn import_notation(&mut self, symbol: &str, id: u32) {
         if let Some(symbol) = SYMBOLS.into_iter().find(|s| *s == symbol) { self.notations.push((symbol, id)); }
+    }
+
+    /// The function that `xs ++ ys` calls.
+    pub(super) fn joined(&self) -> Result<u32> {
+        let mut ids = self.notations.iter().filter(|n| n.0 == JOINED && self.knows(n.1)).map(|n| n.1);
+        match (ids.next(), ids.next()) {
+            (Some(id), None) => Ok(id),
+            (None, _) => Err(tactics::err("`++` has no meaning here. `import std::data::list::list;` has the one on lists")),
+            (Some(a), Some(b)) => Err(tactics::err(format!("`++` has two meanings here, `{}` and `{}`", self.global_name(a), self.global_name(b)))),
+        }
     }
 
     /// The symbol to print for a function.
