@@ -2,7 +2,7 @@
 
 Status: **proposed, 2026-12-24, please object.** Nothing of it is built. It is for the sessions that work on the reader, on memory and on ownership. [Who does what](#who-does-what) has the borders.
 
-Today somebody has to write by hand what a program does with its memory: [`main_on`](../../lib/native/examples/primes/on_heap.hthr) for the primes, and [its proof](../../lib/native/examples/primes/right.hthr). `heather build` should do that.
+Today somebody has to write by hand what a program does with its memory: [`main_on`](../../lib/native/examples/primes/in_room.hthr) for the primes, and [its proof](../../lib/std/memory/examples/primes/right.hthr). `heather build` should do that.
 
 ## In short
 
@@ -161,7 +161,7 @@ The requests are only needed for "is there enough", so they can be a theorem of 
 1. The type and the operations. A program written in code, by hand, with one list. Everything that reads operations takes `owning(o)` as a whole, so this touches the files in `lib/native/owning` and few others.
 2. The step, and what it makes of `remember`, compared by running both.
 3. The proof, against the contract. First for one routine with a loop, then for calls.
-4. With the reader: `remember` from its source. Then the primes, and `on_heap.hthr` and `right.hthr` are deleted.
+4. With the reader: `remember` from its source. Then the primes, and `in_room.hthr` and `right.hthr` are deleted.
 
 **It is done when** `heather build` takes `primes.hthr` as it is, without the files beside it, and the theorem about the file is the one that is there now, plus "or it ran out".
 

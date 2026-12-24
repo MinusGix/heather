@@ -28,6 +28,11 @@ parts as they are. So three quarters is choosing registers and making bytes, whi
 **What didn't help.** `take` and `give` have a large piece in common (`mark`, 50 million). As a routine of its own it is
 compiled once. The four together still take 149 million, since they take the number of pages as an argument then.
 
+**With `VecAt::push` for any memory** and blocks of more than a page, it has 20 routines, 6,630 bytes and 303 million steps. Then the
+fast kernel can't even *compute* the file: it stops at 2^26 cells for one evaluation (`MAX_CELLS` in `crates/k1-arena/src/value.rs`),
+with "Overflow". Each routine alone is fine. With 2^28 it took 12.6 s, and the program ran. So the bytes have to be computed in
+pieces, too, and not only proved.
+
 ## How it could be cut
 
 `compile_with` is `map(parts, build(conv, sums, constants, plans))`, and then the lines one after another. Of a routine that is
