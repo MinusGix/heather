@@ -1,0 +1,35 @@
+---
+title: "`∀ i < n, P(i)`, as in `∑ i < n, f(i)`"
+status: open
+labels: [syntax,notation,ergonomics]
+area: language
+created: 2026-12-24
+updated: 2026-12-24
+---
+
+"For all `i` below `n`" is what most statements about positions, sums and matrices say. It has to be written in two parts, and `lib/std` does it in three ways, about 230 times:
+
+```heather
+∀ i: ℕ, i < n → f(i) ≈ g(i)                 // theorems about sums
+(i: Nat) → i < n → f(i) < n                 // older files
+∀ i, j: ℕ, ∀ row: i < m, ∀ column: j < n, A[i, j] ≈ B[i, j]      // where the body needs the proof
+```
+
+A sum has a form for it already, `∑ i < n, f(i)`. The same for `∀`:
+
+```heather
+theorem t(f, g: ℕ → ℕ, n: ℕ, same: ∀ i < n, f(i) = g(i)): ∑ i < n, f(i) = ∑ i < n, g(i)
+same: λ A B => ∀ i < m, ∀ j < n, A[i, j] ≈ B[i, j],
+```
+
+- `∀ i < n, P` is `∀ i: ℕ, i < n → P`, the same term. So nothing that is proved changes, and a proof is still `λ i inside => …`.
+- `<=` works too. `i` has the type of `n`.
+- The body knows `i < n`, as the body of `∑ i < n` does ([[sum-body-knows-its-range]]). So `A[i, j]` finds its proofs.
+- `∃ i < n, P` is `∃ i: ℕ, i < n ∧ P`.
+- Goals show it this way.
+
+It goes with `∀ x ∈ xs, P(x)` in [[list-membership-notation]]. Minus is asked in question 405 of `docs/questions.md`.
+
+## Done when
+
+The two lines above check, and `lib/std/algebra/ring/sums.hthr` states its theorems this way.

@@ -45,6 +45,12 @@ Agreed with Minus on 2026-12-22. The formatter does not make these changes yet
 - `let` and `have` use `:=`, and so does assignment in a loop.
 - A signature broken over lines has its `{` on a line of its own. A signature on
   one line ends with it.
+- A function that is called has its `()`, also when there is nothing in it:
+  `it.next()`, `xs.partition()`. A field has none: `p.fst`.
+- What a type holds comes before its sizes: `Matrix<K, m, n>`, and the same in
+  functions, `<K: Semiring, n: ℕ>`.
+- Code in documents, comments and sketches follows these rules too: `a * b` and
+  `1`, not `M.mul(a, b)` and `M.one`.
 
 [The surface plan](library/surface-plan.md) lists the notation that is still
 missing, and where each piece stands.
