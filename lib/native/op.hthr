@@ -7,6 +7,7 @@ import std::data::bitvec::core;
 import std::data::bitvec::div;
 import std::data::bitvec::count;
 import std::data::bitvec::resize;
+import std::data::bitvec::rotate;
 import std::data::list::words;
 import self::value;
 
@@ -38,7 +39,8 @@ namespace Native {
     inductive Shift {
         left,
         right,
-        signed_right
+        signed_right,
+        rotate_right
     }
 
     inductive Divide {
@@ -172,7 +174,8 @@ namespace Native {
         match k {
             left => BitVec::shift_left(x, BitVec::toNat(by_)),
             right => BitVec::shift_right(x, BitVec::toNat(by_)),
-            signed_right => BitVec::arithmetic_shift_right(x, BitVec::toNat(by_))
+            signed_right => BitVec::arithmetic_shift_right(x, BitVec::toNat(by_)),
+            rotate_right => BitVec::rotr(x, BitVec::toNat(by_))
         }
     }
 

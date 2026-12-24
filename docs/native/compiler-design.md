@@ -644,6 +644,8 @@ The derivation back is what makes tests useful. After `if i < n { … }` the gra
 | Constants, dead branches, tests that follow from others | the property `facts` (ranges, bits) |
 | Algebra, `x * 8`, `x / 8`, `x % 8` | a rule each |
 | `x / 10`, `x % 10` for words of up to 32 bits | a rule that computes the factor |
+| Turning a word: `(x >> k) \| (x << m)` | a rule whose condition is that `k + m` is the width. `Op::shift` turns too, and the library's `rotr` is read as that, by any count |
+| Fewer steps on bits: `(e & f) ⊕ (~e & g)` as in SHA-256 | a rule each |
 | Reading a place after a store to it, or beside it | a rule about `load(store(b, i, v), j)` |
 | Common subexpressions, `x - x`, a load that was made before | nothing: the graph does it |
 | Skipping a second null or tag test | a property (which constructor). *Not built: there are no such values yet* |
@@ -942,6 +944,9 @@ round's values only. So the values may use what was there before the loop, and o
 **Moving work out is built.** The plan looks for values that don't change from round to round, and the walk computes them before the loop. It does so only where the graph knows that the operation is
 allowed there. A round that didn't need the value, or a loop without rounds, then has the work done for
 nothing. That costs a little and changes nothing.
+
+**In general:** whatever a loop computes from values that don't change in it is computed once, before it. That goes for each operation that is allowed there, and for what is computed from such values in turn. The next paragraph is about a test
+that has such a value in it, but not as the program wrote it.
 
 **A test can be asked the other way round.** A loop with a step has to say that the step doesn't wrap around, as in `while j < n && step < n - j { …; j := j + step; }`. The right side of the second test is new in every round. But
 the test asks the same as `j < n - step`, and there it isn't. So the plan has `n - step` computed before the loop, and two rules do the rest. If the graph knows `step <= n` and `j <= n`, they write the test this way. And if it knows `j < n - step`, then `j + step < n`
