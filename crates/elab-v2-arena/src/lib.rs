@@ -1289,6 +1289,18 @@ impl<'a> Elab<'a, '_> {
     /// Match the sides noted since `base`, as far as they are still open. Those
     /// for outer calls come last and say more about the holes.
     fn guess(&mut self, base: usize) -> Result<()> {
+        if self.guesses.len() > base && !self.module.certain && !self.module.explaining {
+            // If this fills only some holes, matching the sides costs more than before.
+            let filled = self.tried(|el| {
+                ensure(el.a.presume_functions(el.module)?, "nothing to presume")?;
+                for i in base..el.guesses.len() {
+                    let (_, x, y) = el.guesses[i];
+                    ensure(el.a.unsolved(x)? + el.a.unsolved(y)? == 0, "open sides")?;
+                }
+                Ok(())
+            })?;
+            if filled.is_ok() { self.module.presumed.set(true); }
+        }
         for (scope, x, y) in self.guesses.split_off(base).into_iter().rev() {
             if self.a.unsolved(x)? + self.a.unsolved(y)? == 0 { continue }
             if trace::watched() {
