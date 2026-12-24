@@ -1043,14 +1043,35 @@ namespace Native {
         }
     }
 
-    // The words that code uses, and not only passes on. Some are in it several times.
-    fn reads(c: WordFlow()) → List<Nat> → List<Nat> {
+    // Labels in a part that can also go to `here`.
+    fn or_here(here: Bool, goal: Nat → Bool) → Nat → Bool {
+        λ l => match l {
+            Zero => here,
+            Succ(l) => goal(l)
+        }
+    }
+
+    // Can this code go to a label of these?
+    fn comes_to(c: WordFlow()) → (Nat → Bool) → Bool {
         match c {
-            go(_) => λ ks => ks,
-            run(i, _) with (rest) => λ ks => words_among(step_reads(i), rest(ks)),
-            branch(q, _, _) with (yes, no) => λ ks => words_among([q.left, q.right], yes(no(ks))),
-            block(_, _) with (first, then) => λ ks => first(then(ks)),
-            repeat(_) with (body) => body
+            go(l) => λ goal => goal(l),
+            run(_, _) with (rest) => rest,
+            branch(_, _, _) with (yes, no) => λ goal => either(yes(goal), no(goal)),
+            block(_, _) with (first, then) => λ goal => first(or_here(then(goal), goal)),
+            repeat(_) with (body) => λ goal => body(or_here(false, goal))
+        }
+    }
+
+    // The words that code uses, and not only passes on, on its way to a label of these. Some
+    // are in it several times. The code after a loop can stand in the loop, where it is left,
+    // and what is used there isn't used in a round.
+    fn reads(c: WordFlow()) → (Nat → Bool) → List<Nat> → List<Nat> {
+        match c {
+            go(_) => λ _ ks => ks,
+            run(i, next) with (rest) => λ goal ks => way(comes_to(next)(goal), words_among(step_reads(i), rest(goal)(ks)), ks),
+            branch(q, a, b) with (yes, no) => λ goal ks => way(either(comes_to(a)(goal), comes_to(b)(goal)), words_among([q.left, q.right], yes(goal)(no(goal)(ks))), ks),
+            block(_, b) with (first, then) => λ goal ks => first(or_here(comes_to(b)(goal), goal))(then(goal)(ks)),
+            repeat(a) with (body) => λ goal ks => way(comes_to(a)(or_here(false, goal)), body(or_here(true, goal))(ks), ks)
         }
     }
 
@@ -1059,7 +1080,7 @@ namespace Native {
     // before it starts. One of these is what the caller has in `rbx`. The words that the
     // loop uses, and that have to live through a call in it, get the registers that calls keep.
     fn in_loop(again: Needs(), a: Later, body: WordFlow(), hs: Know()) → Nat → Liking {
-        let used := reads(body)(Nil);
+        let used := reads(body)(or_here(true, λ _ => false))(Nil);
         let has_register := λ(k: Nat) => match place_for(hs, Arg::at_(k)) {
             None => false,
             Some(p) => is_reg(p)
