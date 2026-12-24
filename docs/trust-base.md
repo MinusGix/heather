@@ -96,7 +96,7 @@ Lean proofs in [`lean/k1`](../lean/k1/README.md) cover part of it:
 | The core rules can't prove falsehood, in the lowest universes | higher universes in that same proof |
 | The same for all universes, when there are no earlier definitions | the two combined |
 | A checker written in Lean follows the core rules | the two Rust kernels |
-| Some facts about data type declarations | **that data types keep the logic consistent** |
+| Some facts about data type declarations, and sets that behave like them | **that data types keep the logic consistent** ([plan](kernel/k1-metatheory.md#plan-data-types-keep-the-logic-consistent)) |
 
 The last row matters most: nearly all of the library uses data types. Their rules
 are standard, but we haven't proved that ours are safe.
@@ -298,4 +298,5 @@ On 2026-12-21, by reading the code and running it:
   kernel caught them.
 - A cache file with one flipped bit was noticed and rebuilt.
 
-The Lean results are taken from that folder's README. The Lean proofs were not re-run.
+On 2026-12-24 all Lean proofs were built again with Lean 4.19.0, and the checks for axioms
+and gaps in that folder's README passed.
