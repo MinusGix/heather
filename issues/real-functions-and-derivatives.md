@@ -35,7 +35,7 @@ replaces the products of series in the previous library.
 - **Fewer intervals in the calculus.** `Deriv(Interval(a, b), f, p)` is what the mean value
   theorem and the integrals use, and `HasDeriv(f, p)` is the same on the whole line. A
   function with a condition, such as `log`, has `DerivOn` as a third form. One notion with a
-  domain would do.
+  domain would do ([question 230](../docs/questions.md)).
 - The older `lib/std/analysis/real/{exp,log,log_law}.hthr` prove a part of this for `exp_series`
   at rational numbers. They can go when nothing uses them.
 

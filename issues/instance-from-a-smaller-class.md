@@ -26,6 +26,9 @@ Field {
 
 `Field { ..R, inv: …, mul_inv: …, one_ne_zero: … }` would say it. See `Mod::field` in `lib/std/number/field.hthr`, and `lib/std/num/rat/field.hthr`.
 
+`FieldLaws` in [algebra/field/laws.hthr](../lib/std/algebra/field/laws.hthr) is about the same wish: it has the laws that a new ordered field must prove, and
+`FieldLaws::field` lists the whole `OrderedField` once more to add the ones that follow. The real numbers use it. Fields of a class with a default value would make it superfluous.
+
 ## Done when
 
 `Mod::field` has four lines.
