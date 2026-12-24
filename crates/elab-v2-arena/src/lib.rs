@@ -2,6 +2,7 @@
 //! Declaration-local, elaboration experiment.
 mod blame;
 mod block;
+mod leave;
 mod condition;
 mod loops;
 mod lend;
@@ -298,6 +299,8 @@ pub struct Module {
     generating: Option<u32>,
     tactics: Option<Box<omega::State>>,
     guesses: std::cell::RefCell<guess::Guesses>,
+    /// The classes that say how a term is read, taken apart.
+    ways: std::cell::RefCell<HashMap<u32, std::sync::Arc<tactics::reading::Ways>>>,
     intern: bool,
     auto_intern: bool,
     scratch: Option<Box<Scratch>>,
@@ -396,6 +399,7 @@ impl Module {
             producers: Default::default(),
             tactics: None,
             guesses: Default::default(),
+            ways: Default::default(),
             intern,
             auto_intern: false,
             // A de Bruijn index is syntax. Its type is still checked in
@@ -1126,7 +1130,10 @@ struct Elab<'a, 'b> {
     // The `&mut` arguments and the head of the call that is running.
     open: Vec<Index>,
     // How the arms of the matches around this place end.
-    ends: Vec<(Index, std::rc::Rc<lend::Ending>)>,
+    ends: Vec<(Index, std::rc::Rc<leave::Ended<'a>>)>,
+    // What this place can leave: the function, and the loops in it that can
+    // end early. Nothing in a function without `return` or `?`.
+    targets: Vec<leave::Target>,
     // Where a match put a variable that it generalized, by context position.
     moved: Vec<(usize, usize)>,
     // The names of the equations in `match h: x { … }` around this place.
@@ -1192,6 +1199,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             ran: vec![],
             open: vec![],
             ends: vec![],
+            targets: vec![],
             moved: vec![],
             equations: vec![],
             arms: vec![],
@@ -1493,7 +1501,7 @@ impl<'a> Elab<'a, '_> {
     ) -> Result<std::result::Result<T, Box<Error>>> {
         let mark = self.a.mark();
         // `f` can take entries off these, as well as add some.
-        let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone());
+        let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone(), self.targets.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
             self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len(), self.facts.len()];
         let written = self.module.written.borrow().as_ref().map_or(0, |w| w.len());
@@ -1506,7 +1514,7 @@ impl<'a> Elab<'a, '_> {
         }
         if result.as_ref().is_err_and(|e| e.is_resource_error()) { return result.map(Ok) }
         if undone {
-            (self.pending, self.inferred, self.late, self.unfilled, self.guesses) = kept;
+            (self.pending, self.inferred, self.late, self.unfilled, self.guesses, self.targets) = kept;
             self.ctx.truncate(sizes[0]);
             self.lets.truncate(sizes[1]);
             self.locals.truncate(sizes[2]);
@@ -1671,7 +1679,7 @@ impl<'a> Elab<'a, '_> {
             X::Hole(None) => return Err(self.hole(None, t)),
             &X::Hole(Some(name)) => { self.pass_hole(name.kind, t, i)?; return self.a.fresh(self.ctx, t) }
             // This call ran before its statement.
-            X::Call(..) if self.ran.iter().any(|r| r.0 == i) => {}
+            X::Call(..) | X::Try(_) if self.ran.iter().any(|r| r.0 == i) => {}
             &X::Group(x) => {
                 if self.is_named_goal(i, x) { self.only_a_proof(i, t)?; }
                 return self.check_at(x, t, d + 1, body)
@@ -1761,7 +1769,7 @@ impl<'a> Elab<'a, '_> {
                 }
                 let compared = if open { self.match_sides(scope, x, y) } else if self.module.explaining { self.equate(x, y) } else { Ok(()) };
                 if compared.is_err_and(|e| e.message == "type mismatch") {
-                    return Err(self.unequal(t, x, y, d));
+                    return Err(self.unequal("Refl()", t, x, y, d));
                 }
                 // K1 decides endpoint conversion, including transparent global unfolding.
                 // Either end will do. The other may be a long computation, which K1
@@ -1807,7 +1815,7 @@ impl<'a> Elab<'a, '_> {
                     }
                     goal = cod;
                 }
-                let mut x = self.check(*body, goal, d + 1)?;
+                let mut x = self.own_body(*body, goal, d + 1)?;
                 for &(name, dom) in self.ctx[start..].iter().rev() { x = self.a.binder(Lam(dom, x), name)?; }
                 self.ctx.truncate(start);
                 self.locals.retain(|&i| i < start);
@@ -2120,13 +2128,14 @@ impl<'a> Elab<'a, '_> {
     fn infer_inner(&mut self, i: Index, d: usize) -> Result<(E, E)> {
         self.a.tick(d)?;
         let d = d + 1;
-        if matches!(self.ast[i].kind, X::Call(..)) {
+        if matches!(self.ast[i].kind, X::Call(..) | X::Try(_)) {
             if !self.ran.is_empty() && let Some(answer) = self.answered(i)? { return Ok(answer) }
             if let Some(place) = self.marked(i) { return self.lent_here(i, place, d) }
         }
         let (x, t) = match &self.ast[i].kind {
             X::By(block) => return self.by_alone(*block, d),
             X::Hole(_) => return Err("unsolved hole (its type is not known here)".into()),
+            X::Try(_) => return Err(self.cannot_leave("?")),
             &X::Group(x) => {
                 let found = self.infer_open(x, d)?;
                 if self.is_named_goal(i, x) { self.only_a_proof(i, found.1)?; }
@@ -2209,7 +2218,7 @@ impl<'a> Elab<'a, '_> {
             X::Lambda(ps, b) => {
                 let n = self.ctx.len();
                 self.params(ps, d)?;
-                let (mut x, mut t) = self.infer(*b, d)?;
+                let (mut x, mut t) = self.outside(|el| el.infer(*b, d))?;
                 for &(name, a) in self.ctx[n..].iter().rev() {
                     x = self.a.binder(Lam(a, x), name)?;
                     t = self.a.binder(Pi(a, t), name)?;

@@ -126,15 +126,15 @@ namespace Trie<V: Type> {
     fn filter_map<W>(t: Trie<V>, f: V → Option<W>) → Trie<W> {
         match t {
             leaf => Trie::leaf,
-            node(o, _, _) with (left, right) => Trie::branch(o.and_then(f), left, right),
+            node(o, _, _) with (left, right) => Trie::branch(o.bind(f), left, right),
         }
     }
 
-    theorem get_filter_map<W>(t: Trie<V>, f: V → Option<W>, p: List<Bool>): t.filter_map(f).get(p) = t.get(p).and_then(f) {
+    theorem get_filter_map<W>(t: Trie<V>, f: V → Option<W>, p: List<Bool>): t.filter_map(f).get(p) = t.get(p).bind(f) {
         match t generalizing (p) {
             leaf => by ground(Trie::get_leaf<V>(p), Trie::get_leaf<W>(p)),
             node(o, l, r) with (left, right) => match p {
-                Nil => Trie::here_branch(o.and_then(f), _, _),
+                Nil => Trie::here_branch(o.bind(f), _, _),
                 Cons(b, q) => trans(_, _, _, cong(λ x => Trie::get(x, q), _, _, Trie::down_branch(_, _, _, b)), match b {
                     false => left(q),
                     true => right(q)

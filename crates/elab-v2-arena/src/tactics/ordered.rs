@@ -357,7 +357,7 @@ impl Elab<'_, '_> {
 
     /// Prove the goal by a sum of facts.
     fn summed(&mut self, o: &Order, r: &mut Reader, goal: Goal, facts: &[Fact], d: usize) -> Result<Local> {
-        (r.unfold, r.expand, r.atoms, r.known) = (false, true, vec![], vec![]);
+        r.start_over(false);
         if let Some(proof) = self.sum(o, r, goal, facts, d)? { return Ok(proof) }
         if let Some(Some(proof)) = self.unfolding(r, |el, r| el.sum(o, r, goal, facts, d)) { return Ok(proof) }
         Err(self.not_shown(goal, facts, "sum"))
@@ -456,12 +456,8 @@ impl Elab<'_, '_> {
         let S::Pi(same, _) = self.a.get(rest) else { return Err(err("sum of facts arity")) };
         let same = self.a.beta(same)?;
         let Some((_, left, right)) = self.sides(same)? else { return Err(err("sum of facts")) };
-        r.atoms.clear();
-        r.known.clear();
-        r.expand = false;
-        let same = self.ring_term(r, left, right, &[], d);
-        r.expand = true;
-        let Ok(same) = same? else { return Ok(None) };
+        r.start_over(r.unfolds());
+        let Ok(same) = self.ring_term(r, left, right, &[], d)? else { return Ok(None) };
         let proof = self.a.put(S::App(f, same))?;
         let Some((relation, x, y)) = instead else { return Ok(Some(proof)) };
         let goal = self.a.apply(relation, &[x, y])?;
@@ -471,7 +467,7 @@ impl Elab<'_, '_> {
     }
 
     fn difference(&mut self, r: &mut Reader, left: Local, right: Local, d: usize) -> Result<Poly> {
-        let (low, high) = (self.read_ring(r, left, d)?.1, self.read_ring(r, right, d)?.1);
+        let (low, high) = (self.read_ring(r, left, d)?.poly, self.read_ring(r, right, d)?.poly);
         high.sub(&low).ok_or_else(|| err("linarith failed: a coefficient is too large"))
     }
 
