@@ -54,7 +54,7 @@ back is more Rust.
 whose type says that its answer is right, and requests like the ones here, with typed answers, are for the goals that no small language covers. Nothing should be added to `Tac<Expr>` before that is decided.
 Two more things found on the way: a tactic that calls `fail` gives "expected natural number", whatever the reason (`fn never → Tac<Expr> { fail<Expr>(NotRecord) }`). And a small tactic for `and` proves `(p ∧ q) ∧ r`, but
 ends with "live tactic: Fuel" on `r ∧ (r ∧ r)` (`examples/tactics-sketch/today.hthr`).
-Smaller ones: [[instances-for-function-types]], and [[ambiguous-name-changes-an-import]], which is repaired.
+Smaller ones, both repaired: [[instances-for-function-types]] and [[ambiguous-name-changes-an-import]].
 
 ## First step
 
