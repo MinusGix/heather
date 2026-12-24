@@ -264,12 +264,22 @@ The numbers are cycles for one item, with data that fits in the first cache. A p
 |---|---|--:|--:|--:|--:|--:|---|
 """ + "\n".join(rows) + "\n")
     for p, f in found.items(): (RESULTS / f"{p}.md").write_text(page(p, programs[p], f, facts))
+    last = json.loads((RESULTS / "results.json").read_text())["programs"] if (RESULTS / "results.json").exists() else {}
+    changed = "; ".join(filter(None, (difference(p, last.get(p), f) for p, f in found.items() if last))) or "nothing"
     kept = {p: {**f, "versions": {v: {k: x for k, x in r.items() if k != "counts"} for v, r in f["versions"].items()}} for p, f in found.items()}
     (RESULTS / "results.json").write_text(json.dumps({**about, "programs": kept}, indent=1, ensure_ascii=False) + "\n")
     history = RESULTS / "history.md"
-    if not history.exists(): history.write_text("# Each full run\n\n| date | commit | processor | programs that compile | Heather ÷ gcc -O2, in the middle |\n|---|---|---|--:|--:|\n")
-    with history.open("a") as out: out.write(f"| {about['date']} | {commit} | {about['processor']} | {len(compiled)} of {len(found)} | {middle:.2f} |\n")
-    print(f"\nwrote {(RESULTS / 'README.md').relative_to(ROOT)}")
+    if not history.exists(): history.write_text("# Each full run\n\n| date | commit | processor | programs that compile | Heather ÷ gcc -O2, in the middle | instructions for one item, where they changed |\n|---|---|---|--:|--:|---|\n")
+    with history.open("a") as out: out.write(f"| {about['date']} | {commit} | {about['processor']} | {len(compiled)} of {len(found)} | {middle:.2f} | {changed} |\n")
+    print(f"\nchanged since the last run: {changed}\nwrote {(RESULTS / 'README.md').relative_to(ROOT)}")
+
+
+def difference(name, before, now):
+    """What happened to our machine code since the last run. Counts of instructions are exact, so any difference is a change of the code."""
+    a, b = ((f or {}).get("versions", {}).get("heather") for f in (before, now))
+    if not a or not b: return f"{name} compiles now" if b else f"**{name} is refused now**" if a else ""
+    a, b = a["instructions"], b["instructions"]
+    return "" if abs(a - b) < 0.005 else f"{name} {a:.2f} to {b:.2f}" if b < a else f"**{name} {a:.2f} to {b:.2f}**"
 
 
 def speed(f, version): return f["versions"][version]["sizes"][0]["cycles"]

@@ -5,7 +5,7 @@ asks a compiler one question. `scripts/race` compiles them, checks that all vers
 
 - [The last full run](results/README.md): a table, and a page for each program with its source, our machine code next to gcc's, and the reason for the difference
 - [What would help most](what-would-help.md): the changes to the compiler, in order
-- [Each full run](results/history.md) since the first
+- [Each full run](results/history.md) since the first, with the programs whose machine code got shorter, or longer (in bold)
 
 ## Running it
 
@@ -18,7 +18,7 @@ This takes one to two minutes, and about two more after a change of the compiler
 | | |
 | --- | --- |
 | `scripts/race sum crc32` | only these programs, and only printed |
-| `scripts/race --check` | compile, and compare the answers. `scripts/test` runs this |
+| `scripts/race --check` | does everything that compiled in the last full run still compile, and are the answers those of C? `scripts/test` runs this |
 | `scripts/race --with branch=bench/what-if/branch` | also machine code that somebody wrote by hand, or that another version of the compiler made |
 | `scripts/race --rounds 9 --ms 100 sum` | more patience |
 
