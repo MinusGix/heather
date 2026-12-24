@@ -16,7 +16,8 @@ others keeps this up to date, merges tested branches into `master` and pushes it
 | **The outside world** | `lib/std/world/`, and its [design](../language/outside-world-design.md) | files and terminal | Nobody else changes them |
 | **The processor's view** | `lib/x86/Thread/Act.hthr`, `Eager.hthr`, `Touches.hthr`, `Insn/` | more instructions | the same. Machine code only uses them |
 | **Measuring compiled code** | `bench/` | race against C and Rust | It changes nothing in `lib/native`, and tells the thread whose part is slow |
-| **Kernels** | `crates/k1`, `crates/k1-arena` | kernel review | Nobody else changes them |
+| **Kernels** | `crates/k1`, `crates/k1-arena`, `lean/` | kernel review, now proving that data types keep the logic consistent | Nobody else changes them |
+| **Tactics for numbers and words** | `crates/k1-omega`, `ground` | speed | Others file an issue |
 | **New mathematics** | `lib/std/number/`; `lib/std/cost/`; `lib/std/finite/` and `lib/std/graph/` | number theory; costs; finite things and graphs | One folder or two for each thread, all of it new. What is missing in existing files goes on a list, and small additions there are fine |
 | **Library** | the rest of `lib/std` | nobody yet | Waits for the spelling pass. Then it is split by folder |
 | **Records** | `issues/`, `work/`, `docs/roadmap.md` | issue cleanup | Others touch only the issues of their own work |
@@ -32,11 +33,15 @@ A small change in another area is fine if you say so in the commit. For a large 
 - **`docs/native/compiler-design.md`**: change only the section of your part. Longer text goes into a document of its own, with a link.
 - **`work/native-way-down.md`** belongs to machine code. The others keep a note of their own.
 - **The cache key** in `crates/k1-modules/src/lib.rs`: two branches can choose the same one without a conflict. Take a new one after merging `master`.
+  `claude/cache-key` will compute it from the sources, and then nobody chooses one.
 
 ## Order
 
-1. Machine code, reader, optimizer. The kernel review goes in whenever it is ready. (Object files are in.)
-2. The third step of the notation, then the editor, then repairs to language features that the change of kernels lost.
+Object files, the kernel review and the ownership design are in. `claude/next` holds what is being tested together before it goes to
+`master`: the third step of the notation, and calls in machine code.
+
+1. The cache key from the sources, then reader, optimizer, and object files without C.
+2. The editor, then repairs to language features that the change of kernels lost.
 3. The spelling pass over `lib/`. No other branch may have open changes there.
 4. Library work, many threads at once, one folder each.
 
@@ -47,7 +52,7 @@ When a thread finishes, the next one in this list starts that isn't waiting for 
 | | Work | Waits for |
 | --- | --- | --- |
 | 145 | ARM: the model, and the view of one thread | calls in `lib/native/machine` |
-| 146 | Several threads: whoever holds a lock can reason as if alone | the ownership design |
+| 146 | Several threads: whoever holds a lock can reason as if alone | Minus's answers on the ownership design |
 | 147 | `exp`, `log`, `sin`, `cos` and `sqrt` on the reals again | the third step of the notation |
 | 148 | The lost proofs about trees, maps, heaps and union-find | the list of what was lost |
 | 149 | Tactics written in Heather | the design waits for nothing, building it for the editor |
