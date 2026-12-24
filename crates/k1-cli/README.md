@@ -138,7 +138,8 @@ In a project, `heather run` starts `main` of `src/main.hthr`, and `heather build
 - It decides what happens if Linux can't write. The program above ends with 1 if its disk is full.
 - The proof (`--proof <file>` keeps it) covers the whole file: when Linux starts it, the program asks for exactly what `main` asks for and then for its end, whatever Linux answers.
   [What it rests on](../../docs/trust-base.md#programs-that-heather-run-starts) is what is written down about Linux and the processor.
-- Not there yet: the arguments of the command line, and files. A function that calls itself is refused, since no number says how much stack it needs.
+- `args: List<Text>` has the arguments of the command line, without the name of the program. *Example:* `fn main(args: List<Text>, out: &mut Output) { for a in args { let _ := File::send_all(&mut out, a); } }`.
+- Not there yet: files. A function that calls itself is refused, since no number says how much stack it needs.
 
 ## Building a C-callable object
 

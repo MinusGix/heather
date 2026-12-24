@@ -32,7 +32,7 @@ import self::on_heap;
 import self::right;
 
 namespace Native {
-    fn heap_words → Room { Room::mk(Width::w64, 8192) }
+    fn heap_words → Room { Room::mk(Width::w64, 8192, false) }
 
     fn primes_program → Standalone { Standalone { target: Target::usual, rules: usual_rules, parts: [part(write::native), part(write_errors::native), part(heap_mark::native), part(heap_take::native), part(heap_give::native), part(new_heap::native), part(new16::native), part(heap_push::native), part(divided_on::native), part(digit::native), part(number::native), part(print_primes::native), part(main_on::native)], name: main_on::native.routine.name, room: heap_words, lent: [Lent::output, Lent::errors], status: true } }
 
@@ -78,11 +78,11 @@ namespace Native {
     // For any function `f` on the output. So nobody tries to run `main` here.
     fn ending(f: Output → Output, o: World) → Vals(back_types(true, [Lent::output, Lent::errors])) { (0, ((f(Output::mk(o.thing(About::output)))).thing, (o.thing(About::errors), ()))) }
 
-    theorem does_what(f: Output → Output, right: ∀ xs: List<u64>, ∀ long: len(xs) = 8192, ∀ out: Output, ∀ errors: Errors, main_on(xs, long, out, errors) = (0, (f(out), errors))): primes_program.Does(ending(f)) { Standalone::Does::mk(⟨_, Refl()⟩, λ o xs long => eq_subst_r(Comes(xs, o), right(xs, long, _, _), main_on_comes(xs, long, o))) }
+    theorem does_what(f: Output → Output, right: ∀ xs: List<u64>, ∀ long: len(xs) = 8192, ∀ out: Output, ∀ errors: Errors, main_on(xs, long, out, errors) = (0, (f(out), errors))): primes_program.Does(λ _ => ending(f)) { Standalone::Does::mk(⟨_, Refl()⟩, λ o _ m => eq_subst_r(Comes(m.xs, o), right(m.xs, m.long, _, _), main_on_comes(m.xs, m.long, o))) }
 
     // What `main` in `primes.hthr` says: the status is 0, the output is as it leaves it, and
     // nothing is written to the errors.
-    fn primes_main → primes_program.Main { ending(main) }
+    fn primes_main → primes_program.Main { λ _ => ending(main) }
 
     // The compiled `main_on` gives what `main` says, whatever is in the memory.
     theorem primes_does: primes_program.Does(primes_main) { does_what(main, main_on_right) }

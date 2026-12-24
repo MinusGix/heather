@@ -15,10 +15,13 @@ import std::num::nat;
 import std::num::nat::{ sub };
 import std::word;
 import std::tactic::bv_decide;
+import std::tactic::ground;
 import x86::Base::Bits;
 import x86::Std::BitVec;
 import x86::Std::List;
+import x86::Thread::Asm;
 import x86::Thread::Calls;
+import x86::Thread::Image;
 import x86::Thread::Compare;
 import x86::Thread::Locate;
 import x86::Thread::Linux;
@@ -94,29 +97,18 @@ namespace Native {
 
     theorem bytes_count(m: Bytewise, p: Linear, n: Nat): len(bytes_at(m, p, n)) = n { items_count(Width::w8, m, p, n) }
 
-    // Byte `j` of the word at `i`.
-    theorem byte_of_word(m: Bytewise, p: Linear, n: Nat, i, j: Nat, k: u64, here: k.toNat() = i + j, inside: i + j < n, low: j < 8): Arguments::byte(bytes_at(m, p, n), k) = BitVec::resize(Bits::lane(Bytewise::word(m, 64, 8, p + bv(i, 64)), 8, j), 64) {
-        let xs := bytes_at(m, p, n);
-        have in_: k.toNat() < len(xs) := {
-            rw(bytes_count(m, p, n), here);
-            inside
-        };
-        have there: at(xs, k.toNat(), in_) = m(p + bv(i + j, 64)) := at_of_nth(_, _, _, _, chain(map_eq(nth(xs), _, _, here), nth_byte(m, n)(p, i + j, inside)));
-        have same: Bits::lane(Bytewise::word(m, 64, 8, p + bv(i, 64)), 8, j) = m(p + bv(i + j, 64)) := chain(Bytewise::word_lane(m, 64, 8, p + bv(i, 64), Refl(), j, low), map_eq(m, _, _, Linear::plus_plus(p, i, j)));
-        chain(Arguments::byte_is(xs, k, in_), map_eq(λ(b: Byte) => (BitVec::resize(b, 64): u64), _, _, chain(there, flip(same))))
-    }
-
     fn lane_of(x: Bits(64), j: Nat) → u64 { BitVec::resize(Bits::lane(x, 8, j), 64) }
 
     theorem lanes_of(x: Bits(64)): x = Arguments::joined(lane_of(x, 0), lane_of(x, 1), lane_of(x, 2), lane_of(x, 3), lane_of(x, 4), lane_of(x, 5), lane_of(x, 6), lane_of(x, 7)) { by bv_decide }
-
-    theorem few_bytes(i, n: Nat, inside: i + 8 <= n, small: n <= pow(2, 47)): i + 8 < 2 ^ 64 { by omega }
 
     theorem inside_too(i, j, n: Nat, inside: i + 8 <= n, low: j < 8): i + j < n { by omega }
 
     theorem word_there(m: Bytewise, p: Linear, n: Nat, i: u64, inside: i.toNat() + 8 <= n, small: n <= pow(2, 47)): Arguments::word(bytes_at(m, p, n), i) = Bytewise::word(m, 64, 8, p + bv(i.toNat(), 64)) {
         let x := Bytewise::word(m, 64, 8, p + bv(i.toNat(), 64));
-        have lanes := Arguments::word_is(bytes_at(m, p, n), i, lane_of(x), few_bytes(_, _, inside, small), λ j low k here => byte_of_word(m, p, n, i.toNat(), j, k, here, inside_too(_, _, _, inside, low), low));
+        have long := bytes_count(m, p, n);
+        have room: i.toNat() + 8 <= len(bytes_at(m, p, n)) := by omega;
+        have few: len(bytes_at(m, p, n)) < 2 ^ 64 := by omega;
+        have lanes := Arguments::word_is(bytes_at(m, p, n), i, λ j => Bits::lane(x, 8, j), room, few, λ j low => chain(nth_byte(m, n)(p, i.toNat() + j, inside_too(_, _, _, inside, low)), map_eq(λ(b: Byte) => Some(b), _, _, flip(chain(Bytewise::word_lane(m, 64, 8, p + bv(i.toNat(), 64), Refl(), j, low), map_eq(m, _, _, Linear::plus_plus(p, i.toNat(), j)))))));
         chain(lanes, flip(lanes_of(x)))
     }
 
@@ -282,4 +274,31 @@ namespace Native {
         have few: 8 * n + 8 <= stack.above := by omega;
         AllOnStack { small: by omega, count: begins.count.is, few: few, each: λ i t there => eq_subst_r(λ(i: Nat) => OnStack(v.mem, v.gpr.rsp, stack.above, i, t), (by omega: 0 + i = i), all.snd(i, t, there)) }
     }
+
+    // ## Whose bytes these are
+    theorem above_place({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), la: Linear, inside: Range::Has(Range::mk(v.gpr.rsp, stack.above), la)): Pair<stack.top <= Bits::toNat(la), Bits::toNat(la) < stack.end> {
+        let h := Range::place(begins.ends, stack.top, stack.above, le_refl(_), la, eq_subst_r(λ(start: Linear) => Range::Has(Range::mk(start, stack.above), la), begins.top, inside));
+        (h.left, h.right)
+    }
+
+    theorem both_bits({ a, b: Bool }, h: a = true, g: b = true): (a && b) = true { by ground(h, g) }
+
+    theorem above_covered({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), la: Linear, inside: Range::Has(Range::mk(v.gpr.rsp, stack.above), la)): stack.covers(la) = true {
+        let h := above_place(begins, la, inside);
+        have low: stack.low <= Bits::toNat(la) := le_trans(_, _, _, (by omega: stack.low <= stack.top), h.fst);
+        both_bits(leb_true(_, _, low), leb_true(_, _, h.snd))
+    }
+
+    theorem above_writes({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v)): Rights::Writes(program.rights(stack), Range::mk(v.gpr.rsp, stack.above)) { λ a in_ => program.image.stack_writes(stack, program.features, a, above_covered(begins, a, in_)) }
+
+    // The part below the stack pointer is another one.
+    theorem above_apart({ program: Executable }, { command: Command }, { stack: Stack }, { v: View }, begins: Linux::Begins(program, command, stack, v), n: Nat, few: n <= program.room): Range::Apart(Range::mk(v.gpr.rsp + Asm::back(n), n), Range::mk(v.gpr.rsp, stack.above)) {
+        λ a down up => {
+            have low := (begins.below(n, few, a, down)).right;
+            have high := (above_place(begins, a, up)).fst;
+            by omega
+        }
+    }
+
+    theorem fewer_bytes(p: Linear, k, n: Nat, h: k <= n): Range::Inside(Range::mk(p, k), Range::mk(p, n)) { λ a in_ => lt_of_lt_of_le(_, _, _, in_, h) }
 }

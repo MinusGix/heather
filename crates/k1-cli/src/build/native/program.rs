@@ -2,7 +2,7 @@
 //! about the whole program (`Standalone` in lib/native/whole.hthr).
 use super::*;
 
-const PROGRAM: [&[&str]; 5] = [&["std", "world", "read"], &["std", "world", "input"], &["native", "lent"], &["native", "sending"], &["native", "whole"]];
+const PROGRAM: [&[&str]; 6] = [&["native", "arguments"], &["std", "world", "read"], &["std", "world", "input"], &["native", "lent"], &["native", "sending"], &["native", "whole"]];
 
 /// The bytes that an input can hold at a time (`zero_page` in lib/native/lent.hthr).
 const PAGE: usize = 4096;
@@ -33,39 +33,58 @@ impl Lent {
 /// Whether a parameter is a type to read from, as in `R: Read`.
 fn is_reader(param: &str) -> bool { param.split_once(": ").is_some_and(|(_, class)| short(class) == "Read") }
 
-/// How `main` is called, and what comes back.
-struct Shape { lent: Vec<Lent>, status: bool }
+/// Whether a parameter is for the arguments of the program.
+fn is_arguments(param: &str) -> bool { param.split_once(": ").is_some_and(|(_, ty)| matches!(ty.split_once('<'), Some(("List", "Text>" | "List<u8>>")))) }
+
+/// How `main` is called, and what comes back. `args` is the place of the arguments among its parameters.
+struct Shape { args: Option<usize>, lent: Vec<Lent>, status: bool }
 
 impl Shape {
     /// A program has memory for the page of an input.
     fn page(&self) -> usize { if self.lent.contains(&Lent::Input) { PAGE } else { 0 } }
     /// The same as Heather writes it.
-    fn room(&self) -> String { match self.page() { 0 => "Native::Room::none".into(), count => format!("Native::Room::mk(Native::Width::w8, {count})") } }
+    fn room(&self) -> String {
+        match (self.page(), self.args.is_some()) { (0, false) => "Native::Room::none".into(), (count, args) => format!("Native::Room::mk(Native::Width::w8, {count}, {args})") }
+    }
+    /// Whether Linux starts a function of its own, and not `main`.
+    fn is_wrapped(&self) -> bool { self.page() > 0 || self.args.is_some() }
+    /// What `started` gets in front of all that `main` is lent.
+    fn first(&self, page: &str, args: &str) -> String {
+        let page = if self.page() > 0 { format!("{page}, ") } else { String::new() };
+        if self.args.is_some() { page + args + ", " } else { page }
+    }
 
-    /// What Linux starts. That is `main` itself, if it has no input. Else the input gets its page
-    /// first, and the page is filled with zeros, so that nothing depends on what was there.
+    /// What Linux starts. That is `main` itself, if it has no input and takes no arguments. Else an
+    /// input gets its page first, filled with zeros, so that nothing depends on what was there. And
+    /// the arguments are read from the stack.
     fn starts(&self, path: &str) -> (String, String) {
-        if self.page() == 0 { return (String::new(), path.to_owned()) }
-        let names: Vec<_> = self.lent.iter().map(|k| k.names().1).collect();
+        if !self.is_wrapped() { return (String::new(), path.to_owned()) }
+        let nested = |all: Vec<String>, open: &str, close: &str, none: &str| all.into_iter().rev().reduce(|rest, one| format!("{open}{one}, {rest}{close}")).unwrap_or_else(|| none.into());
         let types: Vec<_> = self.lent.iter().map(|k| k.raw()).collect();
-        let nested = |all: Vec<String>, open: &str, close: &str| all.into_iter().rev().reduce(|rest, one| format!("{open}{one}, {rest}{close}")).unwrap_or_default();
-        let params: String = names.iter().zip(&types).map(|(name, ty)| format!(", {name}: {ty}")).collect();
-        let result = nested([if self.status { vec!["u8".into()] } else { vec![] }, types].concat(), "Pair<", ">");
+        let lent: Vec<_> = self.lent.iter().zip(&types).map(|(k, ty)| format!("{}: {ty}", k.names().1)).collect();
+        let result = nested([if self.status { vec!["u8".into()] } else { vec![] }, types].concat(), "Pair<", ">", "Unit");
         let owned: String = self.lent.iter().map(|k| match k {
             Lent::Input => "        let mut input := std::world::read::Input::new(std::world::linux::File { raw: std::world::input::StandardInput { thing: input.thing, page: page } });\n".into(),
             other => format!("        let mut {0} := {0};\n", other.names().1),
         }).collect();
-        let passed: Vec<_> = names.iter().map(|name| format!("&mut {name}")).collect();
+        let mut passed: Vec<_> = self.lent.iter().map(|k| format!("&mut {}", k.names().1)).collect();
+        if let Some(i) = self.args { passed.insert(i, "args".into()) }
         let call = format!("{path}({})", passed.join(", "));
         let mut back = if self.status { vec!["status".to_owned()] } else { vec![] };
         back.extend(self.lent.iter().map(|k| if *k == Lent::Input { "Native::Unread { thing: input.inner.raw.thing }".into() } else { k.names().1.to_owned() }));
-        let call = if self.status { format!("let status := {call}") } else { call };
-        let back = nested(back, "(", ")");
-        (format!("    // `main` with a page for its input.
-    fn started(page: List<u8>{params}) → {result} {{\n{owned}        {call};\n        {back}\n    }}
-
-    // Linux gives the page with unknown bytes in it, so zeros come first.
-    fn start(page: List<u8>{params}) → {result} {{ started(std::data::list::copied::copy_over(page, Native::zero_page), {}) }}\n\n", names.join(", ")), "start".into())
+        // A call that changes nothing has to be given a name.
+        let call = if self.status { format!("let status := {call}") } else if self.lent.is_empty() { format!("let _ := {call}") } else { call };
+        let back = nested(back, "(", ")", "()");
+        let list = |first: String| -> String { first.split_terminator(", ").map(str::to_owned).chain(lent.iter().cloned()).collect::<Vec<_>>().join(", ") };
+        let names: String = self.lent.iter().map(|k| k.names().1).collect::<Vec<_>>().join(", ");
+        let page = if self.page() > 0 { "\n    // Linux gives the page with unknown bytes in it, so zeros come first." } else { "" };
+        let stack = if self.args.is_some() { "\n    // The arguments are on the stack, which begins at `from`." } else { "" };
+        (format!("    // `main` with all that it gets.
+    fn started({}) → {result} {{\n{owned}        {call};\n        {back}\n    }}
+{page}{stack}
+    fn start({}) → {result} {{ started({}{names}) }}\n\n",
+            list(self.first("page: List<u8>", "args: List<List<u8>>")), list(self.first("page: List<u8>", "from: u64, stack: List<u8>")),
+            self.first("std::data::list::copied::copy_over(page, Native::zero_page)", "arguments(from, stack)")).replace(", )", ")"), "start".into())
     }
 }
 
@@ -139,10 +158,14 @@ impl Questions {
         let path = format!("{module}::{}", export.name);
         let (signature, params) = self.source(export, module)?;
         // The parameters say all that a program has to know, so nothing else is asked first.
-        let mut lent = Vec::new();
+        let (mut args, mut lent) = (None, Vec::new());
         for (_, text) in params.iter().filter(|p| !is_reader(&p.1)) {
+            if is_arguments(text) {
+                if args.replace(lent.len()).is_some() { return Err(refuse("it takes a `List<Text>` twice, and a program has one list of arguments")) }
+                continue
+            }
             let Some(k) = Lent::of(text, &params) else {
-                return Err(refuse(&format!("a program has nothing to pass for `{text}`. It can lend `input: &mut Input<File<StandardInput>>`, `out: &mut Output` and `errors: &mut Errors`")))
+                return Err(refuse(&format!("a program has nothing to pass for `{text}`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `out: &mut Output` and `errors: &mut Errors`")))
             };
             if lent.contains(&k) { return Err(refuse(&format!("it takes `&mut {}` twice, and a program has one", k.names().0))) }
             lent.push(k);
@@ -153,7 +176,7 @@ impl Questions {
             Some("u8") => true,
             Some(ty) => return Err(refuse(&format!("it returns `{ty}`, and a program can only return its exit status, a `u8`"))),
         };
-        let shape = Shape { lent, status };
+        let shape = Shape { args, lent, status };
         let (before, path) = shape.starts(&path);
         let said = |e: io::Error| e.to_string().replace(&format!("{module}::"), "");
         let mut trial = client.elaborate(&self.question(&format!("{before}    fn code → Native({path}) {{ by read }}\n"))).map_err(|e| refuse(&said(e)))?;
@@ -175,19 +198,30 @@ fn proof(head: &str, definitions: &str, main: &Compiled<'_>, shape: &Shape, code
         format!("({at}{}, ", if i == 0 && shape.status { "" } else { ".thing" })
     }).collect();
     let back = format!("{back}(){}", ")".repeat(count));
-    let page = shape.page() > 0;
-    let call = |page: &str| if given.is_empty() { main.path.clone() } else if page.is_empty() { format!("{}({})", main.path, given.join(", ")) } else { format!("started({page}, {})", given.join(", ")) };
+    let wrapped = shape.is_wrapped();
+    let call = |page: &str, args: &str| {
+        if wrapped { return format!("started({}{})", shape.first(page, args), given.join(", ")).replace(", )", ")") }
+        if given.is_empty() { main.path.clone() } else { format!("{}({})", main.path, given.join(", ")) }
+    };
     let runs = format!("Native::runs(main::native, program, Native::link(main::native, program, Refl(), {}))", linked(&main.calls));
-    let passed: Vec<_> = page.then(|| "xs, (Native::page_small(xs, long), ())".to_owned()).into_iter().chain(given.iter().map(|g| format!("{g}, ((), ())"))).collect();
+    let mut passed = vec![];
+    if shape.page() > 0 { passed.push("m.xs, (Native::page_small(m.xs, m.long), ())".to_owned()) }
+    if shape.args.is_some() { passed.push("m.from, ((), ()), m.stack, (m.few, ())".to_owned()) }
+    passed.extend(given.iter().map(|g| format!("{g}, ((), ())")));
     let runs = if passed.is_empty() { runs } else { format!("{runs}({})", passed.join(", ")) };
-    // With zeros in the page it does the same, whatever was there.
-    let returns = if page {
-        format!("λ o xs long => Native::along(λ(page: List<u8>) => Native::Returns(program)(whole.routine, Native::main_given(whole.room, whole.lent, xs, o), Inl({{
+    // What the routine gives, if `main` gets this page and these arguments.
+    let gives = |page: &str, args: &str| format!("Native::Returns(program)(whole.routine, Native::main_given(whole.room, whole.lent, m, o), Inl({{
             let after := {};
             {back}
-        }})), Native::zeros_over(xs, long), {})", call("page"), runs)
-    } else { format!("λ o _ _ => {runs}") };
-    let call = call(if page { "Native::zero_page" } else { "" });
+        }}))", call(page, args));
+    let zeros = "Native::zero_page";
+    // With zeros in the page it does the same, whatever was there.
+    let mut returns = runs;
+    if shape.page() > 0 { returns = format!("Native::along(λ(page: List<u8>) => {}, Native::zeros_over(m.xs, m.long), {returns})", gives("page", "arguments(m.from, m.stack)")) }
+    // And what is on the stack are the arguments.
+    if shape.args.is_some() { returns = format!("Native::along(λ(args: List<List<u8>>) => {}, m.has, {returns})", gives(zeros, "args")) }
+    let (returns, call) = (format!("λ o {} {} => {returns}", if shape.args.is_some() { "args" } else { "_" }, if wrapped { "m" } else { "_" }), call(zeros, "args"));
+    let args = if shape.args.is_some() { "args" } else { "_" };
     format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.
 {head}
@@ -196,7 +230,7 @@ namespace Proof {{
 {}
     // The status that `main` returns, and how the things of the program are then.
     fn main → whole.Main {{
-        λ o => {{
+        λ {args} o => {{
             let after := {call};
             {back}
         }}

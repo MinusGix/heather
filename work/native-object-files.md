@@ -19,13 +19,14 @@ reviewed: 2026-12-24
 - Small wrong files are refused, and a file with a symbol at the wrong place is proved to break the claim (`lib/native/examples/object.hthr`).
 - `fn main(out: &mut Output) → u8` becomes a program without a linker: `heather build main.hthr` writes it, `heather run main.hthr` starts it, and its proof goes from the first instruction to the exit status. A test starts one with an output that is full, and it ends with the status that `main` gives for that.
 - `fn main<R: Read>(input: &mut R, out: &mut Output)` with `for piece in &mut input { … }` becomes a program too, a small `cat`. Tests give it an empty input, a page, several pages, a slow pipe and a directory.
+- `fn main(args: List<Text>, out: &mut Output)` gets the arguments of the command line, and nothing is copied. Tests give it none, empty ones, one of 100,000 bytes, and 3000 of them.
 
 ## Remaining
 - A file has one section, the code, with the tables of constants in front of it. There are no relocations.
 - A debugger shows the names of all routines, but no lines of the source. There are no tables for unwinding (`.eh_frame`), so it guesses who called one.
 - A called function needs `register native` in Heather first, as the reader says.
 - `heather run` takes 1.5 seconds and a build of five functions 4. Most of it is opening all modules and loading the model of x86: [[proof-loads-what-it-mentions]]. The first one of a user takes about a minute.
-- When `heather run` calls a function, the theorem ends at the system call that writes the answer. A `main` has the whole way, but no arguments and no files yet: [[executables-without-a-linker]].
+- When `heather run` calls a function, the theorem ends at the system call that writes the answer. A `main` has the whole way, but no files yet: [[executables-without-a-linker]].
 - `heather build` compiles a program in one step, so a long one may take more steps than a proof may. An object file is made routine by routine (`object/placed`).
 - Heather can't call C yet: [[c-functions-are-axioms]].
 

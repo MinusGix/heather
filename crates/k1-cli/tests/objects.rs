@@ -1170,13 +1170,76 @@ fn a_program_reads_its_input_to_the_end() {
     assert_eq!(start("lines", fs::File::open(at.0.join("text")).unwrap().into()).status.code(), Some(1234 % 256));
 }
 
+/// Prints each argument on a line of its own.
+const SAYS: &str = r#"import std::std;
+import std::world::linux;
+import std::world::output;
+import std::world::text;
+
+fn main(args: List<Text>, out: &mut Output) {
+    for a in args {
+        let _ := File::send_all(&mut out, a);
+        let _ := File::send_all(&mut out, b"\n");
+    }
+}
+"#;
+
+#[test]
+fn a_program_gets_its_arguments() {
+    let at = Place::new("arguments");
+    at.write("says.hthr", SAYS);
+    at.beside(&["build", "says.hthr", "--proof", "proof.hthr"]);
+    at.beside(&["check", "proof.hthr", "--deny-axioms"]);
+    let long = "x".repeat(100_000);
+    let many: Vec<_> = (0..3000).map(|i| i.to_string()).collect();
+    // The texts lie in any order for the program, and nobody says where the last one ends.
+    let cases: [&[&str]; 5] = [&[], &["a", "bc", "", "three words", "\u{e4}\n", ""], &["", "", ""], &[&long, "short"], &many.iter().map(String::as_str).collect::<Vec<_>>()];
+    for args in cases {
+        for clear in [false, true] {
+            let mut says = Command::new(at.0.join("says"));
+            if clear { says.env_clear(); }
+            let out = says.args(args).output().unwrap();
+            assert!(out.status.success() && out.stdout == args.iter().map(|a| format!("{a}\n")).collect::<String>().into_bytes(), "{} arguments: {}", args.len(), out.status);
+        }
+    }
+    // With all else that a program can get, in another order. Its own memory comes first in the call then.
+    let imports = SAYS.split("fn main").next().unwrap().trim_end();
+    at.write("all.hthr", &format!("{imports}
+import std::world::read;
+
+fn main<R: Read>(errors: &mut Errors, input: &mut R, args: List<Text>, out: &mut Output) → u8 {{
+    for a in args {{ let _ := errors.write(a); }}
+    for piece in &mut input {{ let _ := File::send_all(&mut out, piece); }}
+    BitVec::ofNat(len(args))
+}}
+"));
+    at.beside(&["build", "all.hthr"]);
+    at.write("text", "from the input\n");
+    let out = Command::new(at.0.join("all")).args(["one", "two"]).stdin(fs::File::open(at.0.join("text")).unwrap()).output().unwrap();
+    assert_eq!((out.status.code(), &*out.stdout, &*out.stderr), (Some(2), &b"from the input\n"[..], &b"onetwo"[..]));
+}
+
+/// A name that no `import` takes.
+#[test]
+fn a_file_can_be_called_like_a_word_of_the_language() {
+    let at = Place::new("names");
+    for name in ["by", "match", "two words"] {
+        at.write(&format!("{name}.hthr"), "import std::word;\nfn main() → u8 { 7 }\n");
+        at.beside(&["build", &format!("{name}.hthr")]);
+        assert_eq!(Command::new(at.0.join(name)).status().unwrap().code(), Some(7));
+    }
+    let (good, said) = at.heather(&["build", "by.hthr", "--proof", "p.hthr"]);
+    assert!(!good && said.contains("it needs a name that `import` takes"), "{said}");
+}
+
 #[test]
 fn a_main_that_no_program_can_start_is_refused_with_the_reason() {
     let at = Place::new("mains");
     let again = "fn again(out: &mut Output, n: u64) → Unit decreases n.toNat() { if n = 0 { () } else { let _ := out.send(b\".\"); again(&mut out, n - 1) } }\nfn again::native → Native(again) { by read }\nregister native again::native;\n";
     for (before, main, args, why) in [
-        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It can lend `input: &mut Input<File<StandardInput>>`, `out: &mut Output` and `errors: &mut Errors`"),
+        ("", "fn main(n: u64) {}", &[][..], "a program has nothing to pass for `n: u64`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `out: &mut Output` and `errors: &mut Errors`"),
         ("", "fn main(a: &mut Output, b: &mut Output) { let _ := a.send(b\"a\"); }", &[], "it takes `&mut Output` twice"),
+        ("import std::world::text;\n", "fn main(a: List<Text>, b: List<Text>) {}", &[], "it takes a `List<Text>` twice"),
         ("import std::world::read;\n", "fn main<R: Read>(a: &mut R, b: &mut R) { let _ := a.next(); }", &[], "it takes `&mut Input<File<StandardInput>>` twice"),
         ("", "fn main() → u64 { 42 }", &[], "it returns `u64`, and a program can only return its exit status, a `u8`"),
         (again, "fn main(out: &mut Output) { again(&mut out, 5) }", &[], "it calls itself, or a function that it calls does. So no number says how much stack is enough"),

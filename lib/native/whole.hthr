@@ -7,6 +7,7 @@
 import std::core;
 import std::num::nat;
 import std::data::list::list;
+import std::world::text;
 import std::world::thing;
 import x86::Config::Config;
 import x86::Thread::Image;
@@ -65,9 +66,9 @@ namespace Native {
 
     theorem room_is(r: Room): map(map(room_stored(r), Elf::Stored::segment), Part::of) = room_part(r) {
         match r {
-            Room::mk(w, count) => match count {
+            Room::mk(w, count, args) => match count {
                 Zero => Refl(),
-                Succ(n) => map_eq(λ(bytes: List<u8>) => [x86::Thread::Image::Part { start: room_at, use: Use::write, bytes: bytes }], _, _, only_zeros((Room::mk(w, Succ(n))).bytes))
+                Succ(n) => map_eq(λ(bytes: List<u8>) => [x86::Thread::Image::Part { start: room_at, use: Use::write, bytes: bytes }], _, _, only_zeros((Room::mk(w, Succ(n), args)).bytes))
             }
         }
     }
@@ -88,28 +89,29 @@ namespace Native {
 
         theorem all_of_it(a, b, c, d: Bool, h: (a && b && c && d) = true): Pair<a = true, Pair<b = true, Pair<c = true, d = true>>> { by ground(h) }
 
-        // What a `main` in Heather says: the status, and how the things are afterwards.
-        fn Main(self: Standalone) → Sort { World → Vals(back_types(self.status, self.lent)) }
+        // What a `main` in Heather says of its arguments and of the world: the status, and how the
+        // things are afterwards. A program that doesn't take its arguments doesn't look at them here.
+        fn Main(self: Standalone) → Sort { List<Text> → World → Vals(back_types(self.status, self.lent)) }
 
-        // The routine does what `main` says, whatever is in its memory at first.
+        // The routine does what `main` says, for all arguments, and whatever else is in its memory.
         struct Does(self: Standalone, main: self.Main) {
             there: IsPart(self.parts, self.routine),
-            returns: (o: World) → (xs: List<BitVec(bits(self.room.width))>) → len(xs) = self.room.count → Returns(program_of(self.parts))(self.routine, main_given(self.room, self.lent, xs, o), Inl(main(o)))
+            returns: (o: World) → (args: List<Text>) → (m: Filled(self.room, args)) → Returns(program_of(self.parts))(self.routine, main_given(self.room, self.lent, m, o), Inl(main(args, o)))
         }
 
         // It asks for what `main` asks for, and then for its end.
-        fn plan(self: Standalone, main: self.Main) → World::Plan { main_plan(self.lent, self.status, main) }
+        fn plan(self: Standalone, main: self.Main, args: List<Text>) → World::Plan { main_plan(self.lent, self.status, main(args)) }
 
         // The file works, whatever Linux answers and whatever arguments it gets.
-        theorem works(self: Standalone, main: self.Main, does: self.Does(main), ok: self.ok = true, command: Command): self.file.Works(command, λ answers o => World::Within(self.plan(main), answers, World::all_asked(o))) {
+        theorem works(self: Standalone, main: self.Main, does: self.Does(main), ok: self.ok = true, command: Command): self.file.Works(command, λ answers o => World::Within(self.plan(main, command.args), answers, World::all_asked(o))) {
             let t := all_of_it(_, _, _, _, ok);
             let conv := usual_convention;
-            main_works(self.target, conv, choose_plan(conv), Optimize::improved_parts(self.rules, self.parts), self.below, self.name, self.room, self.lent, self.status, t.snd.snd.fst, main, λ o xs long => native_answers(self.target, self.rules, self.parts, self.routine, does.there, self.below, t.fst, t.snd.fst, Refl(), _, _, does.returns(o, xs, long)), λ answers o => World::Within(self.plan(main), answers, World::all_asked(o)), λ answers => fits_main(self.lent, self.status, main, _, t.snd.snd.snd, answers), command)
+            main_works(self.target, conv, choose_plan(conv), Optimize::improved_parts(self.rules, self.parts), self.below, self.name, self.room, self.lent, self.status, t.snd.snd.fst, command, main(command.args), λ o m => native_answers(self.target, self.rules, self.parts, self.routine, does.there, self.below, t.fst, t.snd.fst, Refl(), _, _, does.returns(o, command.args, m)), λ answers o => World::Within(self.plan(main, command.args), answers, World::all_asked(o)), λ answers => fits_main(self.lent, self.status, main(command.args), _, t.snd.snd.snd, answers))
         }
 
         // **On the full machine.** Linux started the file. Then its calls are those that `main`
         // makes and then the end of the program, and it gets to each of them.
-        theorem on_machine(self: Standalone, main: self.Main, does: self.Does(main), ok: self.ok = true, { n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, self.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(self.plan(main)), calls, u) { started.follows_plan(Refl(), self.plan(main), self.works(main, does, ok, command), did) }
+        theorem on_machine(self: Standalone, main: self.Main, does: self.Does(main), ok: self.ok = true, { n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, self.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(self.plan(main, command.args)), calls, u) { started.follows_plan(Refl(), self.plan(main, command.args), self.works(main, does, ok, command), did) }
 
         // ## The bytes of the file
         // One segment, right after the headers, and it is there to be run. If the program has
@@ -135,7 +137,7 @@ namespace Native {
         // It is this program, and on each machine where Linux started it, it does what `main` says.
         struct Made(self: Standalone, main: self.Main, bytes: List<u8>) {
             is_: Elf::Is(bytes, self.file.image),
-            runs: (n: Nat) → (cfg: Config(n)) → (command: Command) → (started: Process(n, cfg, self.file, command)) → (calls: History) → (u: Nat) → started.Did(calls, u) → started.Next(World::Planned(self.plan(main)), calls, u)
+            runs: (n: Nat) → (cfg: Config(n)) → (command: Command) → (started: Process(n, cfg, self.file, command)) → (calls: History) → (u: Nat) → started.Did(calls, u) → started.Next(World::Planned(self.plan(main, command.args)), calls, u)
         }
 
         // The test of the program and that of its bytes in one, so that the kernel runs the compiler once.

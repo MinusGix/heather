@@ -21,6 +21,7 @@ import std::tactic::bv_decide;
 import std::world::text;
 import self::forms;
 import self::native;
+import native::native::{ Native };
 import self::read;
 import self::value;
 
@@ -31,13 +32,26 @@ namespace Arguments {
     // Eight bytes as one word, the lowest first.
     fn joined(b0, b1, b2, b3, b4, b5, b6, b7: u64) → u64 { b0 | (b1 << 8) | (b2 << 16) | (b3 << 24) | (b4 << 32) | (b5 << 40) | (b6 << 48) | (b7 << 56) }
 
-    // The word from byte `i` on.
-    fn word(stack: Text, i: u64) → u64 { joined(byte(stack, i), byte(stack, i + 1), byte(stack, i + 2), byte(stack, i + 3), byte(stack, i + 4), byte(stack, i + 5), byte(stack, i + 6), byte(stack, i + 7)) }
+    // Byte `i` as a word.
+    fn wide(stack: Text, i: ℕ, here: i < len(stack)) → u64 { BitVec::resize(at(stack, i, here), 64) }
 
-    // `part(j)` is byte `j` of it.
-    theorem word_is(stack: Text, i: u64, part: ℕ → u64, small: i.toNat() + 8 < 2 ^ 64, each: ∀ j: ℕ, j < 8 → ∀ k: u64, k.toNat() = i.toNat() + j → byte(stack, k) = part(j)): word(stack, i) = joined(part(0), part(1), part(2), part(3), part(4), part(5), part(6), part(7)) {
-        rw(word, each(0, by omega, i, by omega), each(1, by omega, i + 1, by omega), each(2, by omega, i + 2, by omega), each(3, by omega, i + 3, by omega), each(4, by omega, i + 4, by omega), each(5, by omega, i + 5, by omega), each(6, by omega, i + 6, by omega), each(7, by omega, i + 7, by omega));
-        Refl()
+    // The word from byte `i` on, and 0 if there aren't eight bytes any more.
+    fn word(stack: Text, i: u64) → u64 {
+        if room: i < BitVec::ofNat(len(stack)) && 8 <= BitVec::ofNat(len(stack)) - i {
+            joined(wide(stack, i.toNat(), by omega), wide(stack, (i + 1).toNat(), by omega), wide(stack, (i + 2).toNat(), by omega), wide(stack, (i + 3).toNat(), by omega), wide(stack, (i + 4).toNat(), by omega), wide(stack, (i + 5).toNat(), by omega), wide(stack, (i + 6).toNat(), by omega), wide(stack, (i + 7).toNat(), by omega))
+        } else { 0 }
+    }
+
+    theorem wide_is(stack: Text, i: ℕ, here: i < len(stack), b: u8, there: nth(stack, i) = Some(b)): wide(stack, i, here) = BitVec::resize(b, 64) { map_eq(λ(b: u8) => (BitVec::resize(b, 64): u64), _, _, at_of_nth(stack, i, here, b, there)) }
+
+    // `bytes(j)` is byte `j` of it.
+    theorem word_is(stack: Text, i: u64, bytes: ℕ → u8, inside: i.toNat() + 8 <= len(stack), small: len(stack) < 2 ^ 64, each: ∀ j: ℕ, j < 8 → nth(stack, i.toNat() + j) = Some(bytes(j))): word(stack, i) = joined(BitVec::resize(bytes(0), 64), BitVec::resize(bytes(1), 64), BitVec::resize(bytes(2), 64), BitVec::resize(bytes(3), 64), BitVec::resize(bytes(4), 64), BitVec::resize(bytes(5), 64), BitVec::resize(bytes(6), 64), BitVec::resize(bytes(7), 64)) {
+        have one: ∀ j: ℕ, j < 8 → ∀ k: ℕ, k = i.toNat() + j → ∀ here: k < len(stack), wide(stack, k, here) = BitVec::resize(bytes(j), 64) := λ j low k is here => wide_is(stack, k, here, bytes(j), chain(map_eq(nth(stack), _, _, is), each(j, low)));
+        rw(word);
+        if room: i < BitVec::ofNat(len(stack)) && 8 <= BitVec::ofNat(len(stack)) - i {
+            rw(one(0, by omega, i.toNat(), by omega), one(1, by omega, (i + 1).toNat(), by omega), one(2, by omega, (i + 2).toNat(), by omega), one(3, by omega, (i + 3).toNat(), by omega), one(4, by omega, (i + 4).toNat(), by omega), one(5, by omega, (i + 5).toNat(), by omega), one(6, by omega, (i + 6).toNat(), by omega), one(7, by omega, (i + 7).toNat(), by omega));
+            Refl()
+        } else { false_elim(room(⟨by omega, by omega⟩)) }
     }
 
     // Up to the first zero byte.
@@ -163,8 +177,8 @@ fn arguments(from: u64, stack: Text) → List<Text> { List::tabulate((Arguments:
 namespace Arguments {
     theorem counted(from: u64, stack: Text): (count(stack)).toNat() == len(arguments(from, stack)) { flip(List::len_tabulate((count(stack)).toNat(), λ i => text(from, stack, BitVec::ofNat(i)))) }
 
-    // The same as a word.
-    theorem counted_word(from: u64, stack: Text): BitVec::ofNat(len(arguments(from, stack)), n := 64) == count(stack) { chain(map_eq(λ(n: ℕ) => BitVec::ofNat(n, n := 64), _, _, flip(counted(from, stack))), BitVec::ofNat_toNat(count(stack))) }
+    // The same as a word of any size.
+    theorem counted_word(w: Native::Width, from: u64, stack: Text): BitVec::ofNat(len(arguments(from, stack)), n := Native::bits(w)) == BitVec::resize(count(stack), Native::bits(w)) { map_eq(λ(n: ℕ) => BitVec::ofNat(n, n := Native::bits(w)), _, _, flip(counted(from, stack))) }
 
     theorem each(from: u64, stack: Text, i: u64, n: ℕ, h: n < len(arguments(from, stack)), p: i.toNat() == n): at(arguments(from, stack), n, h) == text(from, stack, i) {
         have all := counted(from, stack);
@@ -181,3 +195,8 @@ register native Arguments::counted;
 register native Arguments::counted_word;
 
 register native Arguments::each;
+
+// One routine finds a text, wherever a program asks for one.
+fn Arguments::text::native → Native(Arguments::text) { by read }
+
+register native Arguments::text::native;

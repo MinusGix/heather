@@ -3,6 +3,7 @@ import std::core;
 import std::num::nat;
 import std::world::linux::{ Send };
 import std::world::output;
+import std::world::text;
 import std::world::thing;
 import x86::Config::Config;
 import x86::Thread::Proceeds;
@@ -42,7 +43,7 @@ namespace Native {
 
     // What the function says about the things of the program: only the output is another one
     // afterwards.
-    fn hello_main → hello_program.Main { λ o => ((hello(Output { thing: o.thing(About::output) })).thing, ()) }
+    fn hello_main → hello_program.Main { λ _ o => ((hello(Output { thing: o.thing(About::output) })).thing, ()) }
 
     // The code does that.
     theorem hello_does: hello_program.Does(hello_main) {
@@ -55,8 +56,8 @@ namespace Native {
     // **From `out.send(b"Hello!\n")` to the machine.** Linux started the file with whatever
     // arguments, and gives whatever answers. Then the program asks it to write "Hello!\n" to
     // the output, and after that for its end. It gets to both.
-    theorem hello_on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, hello_program.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(hello_program.plan(hello_main)), calls, u) { hello_program.on_machine(hello_main, hello_does, hello_ok, started, did) }
+    theorem hello_on_machine({ n: Nat }, { cfg: Config(n) }, { command: Command }, started: Process(n, cfg, hello_program.file, command), { calls: History }, { u: Nat }, did: started.Did(calls, u)): started.Next(World::Planned(hello_program.plan(hello_main, command.args)), calls, u) { hello_program.on_machine(hello_main, hello_does, hello_ok, started, did) }
 
     // This is all that it asks for, if these are the answers.
-    theorem hello_asks(answers: About → List<Linux::Reply>): hello_program.plan(hello_main).asks(answers, About::output) = [Linux::Request::write(1, b"Hello!\n")] { World::asks_one(World::start(answers).thing(About::output), Linux::Request::write(1, b"Hello!\n")) }
+    theorem hello_asks(args: List<Text>, answers: About → List<Linux::Reply>): hello_program.plan(hello_main, args).asks(answers, About::output) = [Linux::Request::write(1, b"Hello!\n")] { World::asks_one(World::start(answers).thing(About::output), Linux::Request::write(1, b"Hello!\n")) }
 }
