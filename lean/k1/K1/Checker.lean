@@ -1,4 +1,5 @@
 import K1.Thin
+import K1.Count
 import Std.Data.DHashMap
 import Std.Data.HashSet
 
@@ -38,6 +39,8 @@ structure Memo (D : Signature) where
   same : DHashMap (Ctx × Expr × Expr × Expr) fun k => PLift (Conv D k.1 k.2.1 k.2.2.1 k.2.2.2) := {}
   /-- Comparisons that failed, and those that are open. So a question that comes up again below itself fails there. -/
   apart : HashSet (Ctx × Expr × Expr × Expr) := {}
+  /-- What is known about functions on numbers. -/
+  quick : DHashMap Nat fun i => Option (Count.Quick D i) := {}
 
 /-- A failure keeps the memo. -/
 abbrev M (D : Signature) := ExceptT Stop (StateM (Memo D))
@@ -53,6 +56,18 @@ def attempt {α : Type} (x : M D α) : M D (Option α) :=
   tryCatch (some <$> x) fun
     | .refused _ => return none
     | .late => throw .late
+
+/-- Nothing if this fails or takes more than `n` steps. -/
+def limited {α : Type} (n : Nat) (x : M D α) : M D (Option α) := do
+  let before ← get
+  modify fun m => { m with steps := min n m.steps }
+  let r ← tryCatch (some <$> x) fun _ => return none
+  modify fun m => { m with steps := before.steps - (min n before.steps - m.steps), apart := before.apart }
+  return r
+
+/-- A term without variables. -/
+def fixed (e : Expr) : M D (PLift (Count.Fixed e)) :=
+  if h : e.looseBvars = 0 then return ⟨Count.fixed h⟩ else refuse "a variable"
 
 def tick : M D _root_.Unit := do
   if (← get).steps = 0 then throw .late
@@ -117,6 +132,148 @@ def waits (D : Signature) (f : Expr) : Bool :=
   match f.spine with
   | (.Const i _, args) => D.target i == some args.length
   | _ => false
+
+/-! ## Functions on numbers
+
+`Count.lean` has a theorem for each kind of function. These find out whether its equations hold. The terms in them that are read
+off are only guesses. -/
+
+/-- What they need from the checker. -/
+structure Tools (D : Signature) where
+  same : ∀ (G : Ctx) (T a b : Expr), M D (PLift (Conv D G T a b))
+  verify : ∀ (G : Ctx) (e A : Expr), M D (PLift (HasType D G e A))
+  value : Ctx → (T e : Expr) → M D Expr
+  /-- The value after the first definition is unfolded, where the next one stops it. -/
+  opened : Ctx → (T e : Expr) → M D Expr
+  typeOf : Expr → M D Expr
+  quick : ∀ i, M D (Option (Count.Quick D i))
+
+namespace Tools
+open Count (Law Two One Quick Fixed X Y call fixed_nat fixed_const)
+variable (t : Tools D) (c : D.Closed) (i : Nat)
+
+private abbrev unknown : Ctx := .replicate 2 .Nat
+private abbrev self := Expr.Const i []
+
+def law (A l r : Expr) : M D (PLift (Law D A l r)) := t.same _ A l r
+
+def closed (e A : Expr) : M D (PLift (∀ G, HasType D G e A)) := do
+  let ⟨fe⟩ ← fixed e
+  let ⟨fA⟩ ← fixed A
+  let ⟨h⟩ ← t.verify [] e A
+  return ⟨fun _ => Count.everywhere c fe fA h⟩
+
+def add (f : Two D (self i) .Nat) : M D (Quick D i) := do
+  let ⟨z⟩ ← t.law .Nat (call (self i) .Zero Y) Y
+  let ⟨s⟩ ← t.law .Nat (call (self i) (.Succ X) Y) (.Succ (call (self i) X Y))
+  return .add f (Count.add c f z s)
+
+def sub (f : Two D (self i) .Nat) : M D (Quick D i) := do
+  let ⟨z⟩ ← t.law .Nat (call (self i) X .Zero) X
+  let ⟨zs⟩ ← t.law .Nat (call (self i) .Zero (.Succ Y)) .Zero
+  let ⟨ss⟩ ← t.law .Nat (call (self i) (.Succ X) (.Succ Y)) (call (self i) X Y)
+  return .other _ _ fixed_nat f (Count.sub c f z zs ss)
+
+def mul (f : Two D (self i) .Nat) : M D (Quick D i) := do
+  let ⟨z⟩ ← t.law .Nat (call (self i) .Zero Y) .Zero
+  let .App (.App (.Const g []) _) _ ← t.opened unknown .Nat (call (self i) (.Succ X) Y) | refuse "not a product"
+  let some (.add tg sum) ← t.quick g | refuse "not a sum"
+  let ⟨s⟩ ← t.law .Nat (call (self i) (.Succ X) Y) (call (.Const g []) Y (call (self i) X Y))
+  return .mul f (Count.mul c f tg (fixed_const g []) sum z s)
+
+def pow (f : Two D (self i) .Nat) : M D (Quick D i) := do
+  let ⟨z⟩ ← t.law .Nat (call (self i) X .Zero) (.Succ .Zero)
+  let .App (.App (.Const g []) _) _ ← t.opened unknown .Nat (call (self i) X (.Succ Y)) | refuse "not a power"
+  let some (.mul tg product) ← t.quick g | refuse "not a product"
+  let ⟨s⟩ ← t.law .Nat (call (self i) X (.Succ Y)) (call (.Const g []) (call (self i) X Y) X)
+  return .pow f (Count.pow c f tg (fixed_const g []) product z s)
+
+variable (R : Expr) (hR : Fixed R)
+include hR
+
+def leb (f : Two D (self i) R) : M D (Quick D i) := do
+  let T ← t.value unknown R (call (self i) .Zero Y)
+  let F ← t.value unknown R (call (self i) (.Succ X) .Zero)
+  let ⟨hT⟩ ← fixed T
+  let ⟨hF⟩ ← fixed F
+  let ⟨z⟩ ← t.law R (call (self i) .Zero Y) T
+  let ⟨sz⟩ ← t.law R (call (self i) (.Succ X) .Zero) F
+  let ⟨ss⟩ ← t.law R (call (self i) (.Succ X) (.Succ Y)) (call (self i) X Y)
+  return .leb R T F hR hT hF f (Count.leb c hR hT hF f z sz ss)
+
+def equal (f : Two D (self i) R) : M D (Quick D i) := do
+  let T ← t.value unknown R (call (self i) .Zero .Zero)
+  let F ← t.value unknown R (call (self i) .Zero (.Succ Y))
+  let ⟨hT⟩ ← fixed T
+  let ⟨hF⟩ ← fixed F
+  let ⟨zz⟩ ← t.law R (call (self i) .Zero .Zero) T
+  let ⟨zs⟩ ← t.law R (call (self i) .Zero (.Succ Y)) F
+  let ⟨sz⟩ ← t.law R (call (self i) (.Succ X) .Zero) F
+  let ⟨ss⟩ ← t.law R (call (self i) (.Succ X) (.Succ Y)) (call (self i) X Y)
+  return .other _ _ hR f (Count.same c hR hT hF f zz zs sz ss)
+
+def divmod (f : Two D (self i) R) : M D (Quick D i) := do
+  let .App (.App P _) _ ← t.value unknown R (call (self i) .Zero Y) | refuse "not a pair"
+  let ⟨hP⟩ ← fixed P
+  let ⟨tP⟩ ← t.closed c P (.Pi .Nat (.Pi .Nat R))
+  let ⟨z⟩ ← t.law R (call (self i) .Zero Y) (call P .Zero .Zero)
+  let ⟨sz⟩ ← t.law R (call (self i) (.Succ X) .Zero) (call P .Zero (.Succ X))
+  let .App (.App K _) _ ← t.opened unknown R (call (self i) (.Succ X) (.Succ Y)) | refuse "not a division"
+  let ⟨hK⟩ ← fixed K
+  let ⟨tK⟩ ← t.closed c K (.Pi .Nat (.Pi R R))
+  let ⟨ss⟩ ← t.law R (call (self i) (.Succ X) (.Succ Y)) (call K Y (call (self i) X (.Succ Y)))
+  let .App (.App (.App S (.App (.App (.Const g []) _) _)) _) _ ←
+    t.opened (.replicate 3 .Nat) R (call K (.Var 2) (call P (.Var 1) (.Var 0))) | refuse "not a division"
+  let some (.leb B T F _ hT hF _ le) ← t.quick g | refuse "not a comparison"
+  let ⟨hS⟩ ← fixed S
+  let ⟨tS⟩ ← t.closed c S (.Pi B (.Pi R (.Pi R R)))
+  let ⟨k⟩ ← t.same _ _ _ _
+  let ⟨yes⟩ ← t.law R (.App (call S T (call P (.Succ X) .Zero)) (call P X (.Succ Y))) (call P (.Succ X) .Zero)
+  let ⟨no⟩ ← t.law R (.App (call S F (call P (.Succ X) .Zero)) (call P X (.Succ Y))) (call P X (.Succ Y))
+  return .other _ _ hR f (Count.divmod c hR hP hK hS (fixed_const g []) hT hF f tP tK tS le z sz ss k yes no)
+
+def digit (f : One D (self i) R) : M D (Quick D i) := do
+  let .App (.App P _) F ← t.value unknown R (.App (self i) .Zero) | refuse "not a pair"
+  let .App K _ ← t.opened unknown R (.App (self i) (.Succ X)) | refuse "not a step"
+  let .App _ T ← t.value unknown R (.App K (call P X F)) | refuse "not a pair"
+  let B ← t.typeOf F
+  let ⟨hP⟩ ← fixed P
+  let ⟨hK⟩ ← fixed K
+  let ⟨hT⟩ ← fixed T
+  let ⟨hF⟩ ← fixed F
+  let ⟨hB⟩ ← fixed B
+  let ⟨tP⟩ ← t.closed c P (.Pi .Nat (.Pi B R))
+  let ⟨tK⟩ ← t.closed c K (.Pi R R)
+  let ⟨tF⟩ ← t.closed c F B
+  let ⟨z⟩ ← t.law R (.App (self i) .Zero) (call P .Zero F)
+  let ⟨s⟩ ← t.law R (.App (self i) (.Succ X)) (.App K (.App (self i) X))
+  let ⟨even⟩ ← t.law R (.App K (call P X F)) (call P X T)
+  let ⟨odd⟩ ← t.law R (.App K (call P X T)) (call P (.Succ X) F)
+  return .one _ _ hR f fun _ => Count.digit c hR hB hP hK hT hF f tP tK tF z s even odd
+omit hR
+
+/-- The first that works. -/
+def first {α : Type} : List (M D α) → M D α
+  | [] => refuse "none of these"
+  | x :: xs => do
+    if let some r ← attempt x then return r
+    first xs
+
+def recognize (h : InstanceOf D i []) : M D (Quick D i) := do
+  match eq : D.typeAt i [] with
+  | .Pi .Nat (.Pi .Nat .Nat) =>
+    let f : Two D (self i) .Nat := fun _ => eq ▸ .direct (.const h)
+    first [t.add c i f, t.sub c i f, t.mul c i f, t.pow c i f]
+  | .Pi .Nat (.Pi .Nat R) =>
+    let ⟨hR⟩ ← fixed R
+    let f : Two D (self i) R := fun _ => eq ▸ .direct (.const h)
+    first [t.leb c i R hR f, t.equal c i R hR f, t.divmod c i R hR f]
+  | .Pi .Nat R =>
+    let ⟨hR⟩ ← fixed R
+    t.digit c i R hR fun _ => eq ▸ .direct (.const h)
+  | _ => refuse "not a function on numbers"
+
+end Tools
 
 /-! ## Types, values and comparisons -/
 
@@ -294,6 +451,11 @@ partial def compute (G : Ctx) (T e : Expr) (h : HasType D G e T) : M D { t // Co
     let ⟨r, q⟩ ← next t ht
     return ⟨r, p.trans q⟩
   if (contract D e).isSome then return ← next e h
+  if let some ⟨(R, t), p⟩ ← counted G e then
+    if eq : R = T then return ⟨t, eq ▸ p⟩
+    let ⟨_, q⟩ ← sameType G R T
+    let ⟨ht⟩ ← verify G t T
+    return ⟨t, .single h ht (.change q p)⟩
   match e with
   | .App f a =>
     let ⟨.Pi A B, hf⟩ ← view G f | refuse "not a function"
@@ -332,6 +494,56 @@ partial def compute (G : Ctx) (T e : Expr) (h : HasType D G e T) : M D { t // Co
     let ⟨k, c⟩ ← whnf G _ n hn
     try' _ h (.ElimNat m b s k) ⟨_, .elimNat (.nil (.direct hm)) (.nil hb) (.nil hs) c⟩
   | e => return ⟨e, .nil h⟩
+
+/-- Work out a function on known numbers. -/
+partial def counted (G : Ctx) (e : Expr) : M D (Option { r : Expr × Expr // Conv D G r.1 e r.2 }) := do
+  unless e.free = 0 do return none
+  match e with
+  | .App (.App (.Const i []) x) y =>
+    let some q ← quick i | return none
+    let some ⟨a, hx⟩ ← known G x | return none
+    let some ⟨b, hy⟩ ← known G y | return none
+    return q.at2 a b hx hy
+  | .App (.Const i []) x =>
+    let some q ← quick i | return none
+    let some ⟨a, hx⟩ ← known G x | return none
+    return q.at1 a hx
+  | _ => return none
+
+partial def known (G : Ctx) (e : Expr) : M D (Option { n // Conv D G .Nat e (.NatLit n) }) := do
+  let some ⟨h⟩ ← attempt (verify G e .Nat) | return none
+  match ← whnf G .Nat e h with
+  | ⟨.NatLit n, p⟩ => return some ⟨n, p⟩
+  | ⟨.Zero, p⟩ => return some ⟨0, p.trans Count.lit_zero.symm⟩
+  | ⟨.Succ x, p⟩ =>
+    let some ⟨n, q⟩ ← known G x | return none
+    return some ⟨n+1, p.trans (q.succ.trans (Count.lit_succ n).symm)⟩
+  | _ => return none
+
+/-- Whether the definition `i` is a function on numbers that `Count.lean` has a theorem about. -/
+partial def quick (i : Nat) : M D (Option (Count.Quick D i)) := do
+  if let some r := (← get).quick.get? i then return r
+  -- Below, it computes as any other definition.
+  modify fun m => { m with quick := m.quick.insert i none }
+  let some ⟨c⟩ := (← get).closed | return none
+  if h : InstanceOf D i [] then
+    if Count.shape D i then
+      let t : Tools D := {
+        same := sameTerm
+        verify := verify
+        value := fun G T e => do
+          let ⟨h⟩ ← verify G e T
+          return (← whnf G T e h).1
+        opened := fun G T e => do
+          let some ⟨e, _⟩ := unfold? D e | refuse "not a definition"
+          let ⟨h⟩ ← verify G e T
+          return (← force G T e h).1
+        typeOf := fun e => return (← infer [] e).1
+        quick := fun i => quick i }
+      let r ← limited 10000 (t.recognize c i h)
+      modify fun m => { m with quick := m.quick.insert i r }
+      return r
+  return none
 
 /-- Unfold definitions too. -/
 partial def whnf (G : Ctx) (T e : Expr) (h : HasType D G e T) : M D { t // Conv D G T e t } := do
@@ -668,5 +880,59 @@ private def transport (b : Expr) :=
 #guard convertAt nothing [.SEmpty .zero, .SEmpty .zero] .Nat
   (.ElimSEmpty (.Lam (.SEmpty .zero) .Nat) (.Var 0)) (.ElimSEmpty (.Lam (.SEmpty .zero) .Nat) (.Var 1))
 #guard convertAt aliasSig [] (.Const 0 []) .Zero (.NatLit 0)
+
+/-! Functions on numbers. `sums` has addition, then `f` with `f 0 y = zero` and `f (x+1) y = y + f x y`, then `leb`. -/
+
+private def sums (zero : Expr) : List (Expr × Expr) :=
+  let N := Expr.Nat
+  let N2 := Expr.Pi N (.Pi N N)
+  let rec' (b s : Expr) := Expr.Lam N (.Lam N (.ElimNat (.Lam N N) b (.Lam N (.Lam N s)) (.Var 1)))
+  let bool := Expr.Sigma N N
+  let yes := Expr.Pair bool (.NatLit 1) (.NatLit 0)
+  let no := Expr.Pair bool (.NatLit 0) (.NatLit 1)
+  [(N2, rec' (.Var 0) (.Succ (.Var 0))),
+   (N2, rec' zero (.App (.App (.Const 0 []) (.Var 2)) (.Var 0))),
+   (.Pi N (.Pi N bool), .Lam N (.Lam N (.App (.ElimNat (.Lam N (.Pi N bool)) (.Lam N yes)
+      (.Lam N (.Lam (.Pi N bool) (.Lam N (.ElimNat (.Lam N bool) no (.Lam N (.Lam bool (.App (.Var 3) (.Var 1)))) (.Var 0)))))
+      (.Var 1)) (.Var 0))))]
+
+private def sumSig (zero : Expr) : Signature where
+  universes := 0
+  arity i := (sums zero)[i]?.map fun _ => 0
+  typeAt i _ := ((sums zero)[i]?.map (·.1)).getD .Nat
+  bodyAt i _ := (sums zero)[i]?.map (·.2)
+
+private theorem sumSig_closed (zero : Expr) (h : ∀ p ∈ sums zero, p.1.looseBvars = 0 ∧ p.2.looseBvars = 0) : (sumSig zero).Closed where
+  type {i ls} _ _ := by
+    simp only [sumSig]
+    cases e : (sums zero)[i]? with
+    | none => rfl
+    | some p => exact (h p (List.mem_of_getElem? e)).1
+  body {i ls b} _ _ eq := by
+    simp only [sumSig, Option.map_eq_some'] at eq
+    obtain ⟨p, e, rfl⟩ := eq
+    exact (h p (List.mem_of_getElem? e)).2
+  rule _ _ _ _ _ _ e := nomatch e
+  struct _ _ _ _ _ e := nomatch e
+
+/-- Whether `f a b` is `c` at the type `T`, in few steps. -/
+private def calls (zero : Expr) (f a b : Nat) (T c : Expr) : Bool :=
+  if h : ∀ p ∈ sums zero, p.1.looseBvars = 0 ∧ p.2.looseBvars = 0 then
+    let x : M (sumSig zero) _ := sameTerm [] T (.App (.App (.Const f []) (.NatLit a)) (.NatLit b)) c
+    (x.run.run { steps := 1500, closed := some ⟨sumSig_closed zero h⟩ }).1 matches .ok _
+  else false
+
+private def big := 10^30
+#guard calls .Zero 0 big big .Nat (.NatLit (2 * big))
+#guard !calls .Zero 0 big big .Nat (.NatLit (2 * big + 1))
+#guard calls .Zero 1 big big .Nat (.NatLit (big * big))
+#guard !calls .Zero 1 big big .Nat (.NatLit (big * big + 1))
+#guard calls .Zero 2 big (big+1) (.Sigma .Nat .Nat) (.Pair (.Sigma .Nat .Nat) (.NatLit 1) (.NatLit 0))
+#guard calls .Zero 2 (big+1) big (.Sigma .Nat .Nat) (.Pair (.Sigma .Nat .Nat) (.NatLit 0) (.NatLit 1))
+#guard !calls .Zero 2 (big+1) big (.Sigma .Nat .Nat) (.Pair (.Sigma .Nat .Nat) (.NatLit 1) (.NatLit 0))
+-- `1 + x * y` isn't multiplication. It computes step by step.
+#guard calls (.NatLit 1) 1 3 5 .Nat (.NatLit 16)
+#guard !calls (.NatLit 1) 1 3 5 .Nat (.NatLit 15)
+#guard !calls (.NatLit 1) 1 big big .Nat (.NatLit (big * big + 1))
 
 end K1.Checker

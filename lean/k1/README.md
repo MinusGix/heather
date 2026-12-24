@@ -1,7 +1,7 @@
 # K1 in Lean 4
 
-Run these commands here with Lean 4.19.0 and Bash. All 63 modules
-use only Lean and Std. The audit lists all 1,678 explicitly named public theorems.
+Run these commands here with Lean 4.19.0 and Bash. All 64 modules
+use only Lean and Std. The audit lists all 1,711 explicitly named public theorems.
 
 ```sh
 lake clean && lake build
@@ -29,7 +29,7 @@ lake clean && lake build
   awk '/^namespace / {ns=ns $2 "."}
        /^end / {sub($2 "\\.$","",ns)}
        /^theorem / {sub(/\.\{.*/, "", $2); n=ns $2; sub(/.*_root_\./, "", n); print "#print axioms " n}' \
-    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,Declare,Generated,Telescope,Family,Block,Values,Recursor,Admit,Structures,Records,Corec,Signatures,Natural,Once,Finite,Rename,Thin,Checker,Accept,Read,Write,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen,GpdRawRelease}.lean
+    K1/{Level,Syntax,Typing,Conv,Sets,Model,Nominal,Declare,Generated,Telescope,Family,Block,Values,Recursor,Admit,Structures,Records,Corec,Signatures,Natural,Once,Finite,Rename,Thin,Count,Checker,Accept,Read,Write,Gpd,GpdBase,GpdInterp,GpdFull,GpdSpine,GpdReject,GpdInvariant,GpdSlot,GpdNat,Raw,RawSubst,RawSound,RawElim,RawObserve,RawConv,RawEntry,RawTrace,GpdRaw,GpdRawTest,GpdRawSound,GpdRawUniv,GpdRawUnivSound,GpdRawUnivConv,GpdRawTransport,GpdRawData,GpdRawInterp,GpdRawCoherence,GpdRawMain,RawOpen,RawOpenSound,RawOpenElim,RawOpenObserve,RawOpenConv,GpdRawOpen,GpdRawRelease}.lean
 } | lake env lean --stdin
 ```
 
@@ -146,24 +146,24 @@ J whose path computes to the loop slot. All three cases remain open.
 A separate [unbounded raw interpretation](#unbounded-raw-interpretation)
 excludes closed terms of Empty in every signature without globals.
 
-All 1,678 public theorems are checked without admitted proofs or project axioms.
+All 1,711 public theorems are checked without admitted proofs or project axioms.
 The Lean 4.19.0 audit gives these exact dependency sets.
 
 | Axioms | All public theorems | K1.Gpd | K1.Gpd.Univ | K1.Raw | K1.RawOpen | K1.GpdRaw | K1.Nominal |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| None | 60 | 37 | 6 | 0 | 0 | 4 | 4 |
-| `Quot.sound` | 23 | 21 | 5 | 1 | 1 | 0 | 0 |
-| `propext` | 34 | 3 | 2 | 0 | 0 | 5 | 0 |
-| `propext`, `Quot.sound` | 1,292 | 234 | 13 | 136 | 89 | 584 | 19 |
+| None | 66 | 37 | 6 | 0 | 0 | 4 | 4 |
+| `Quot.sound` | 25 | 21 | 5 | 1 | 1 | 0 | 0 |
+| `propext` | 35 | 3 | 2 | 0 | 0 | 5 | 0 |
+| `propext`, `Quot.sound` | 1,316 | 234 | 13 | 136 | 89 | 584 | 19 |
 | `propext`, `Classical.choice` | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `Classical.choice`, `Quot.sound` | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `propext`, `Classical.choice`, `Quot.sound` | 267 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Total | 1,678 | 295 | 26 | 137 | 90 | 593 | 23 |
+| Total | 1,711 | 295 | 26 | 137 | 90 | 593 | 23 |
 
 On 2026-12-24 the consistency proof got [data types](#data-types), in ten new modules, and three more
 connect it with [what the kernel checks](#one-check-for-all-levels). A [checker that runs](#a-checker-that-runs) replaced
 the one for the core rules. Both audits above
-passed with Lean 4.19.0, over 16,379 declarations in 63 modules. `K1.Sets`, `K1.Model`, `K1.Rename`, `K1.Accept` and the new modules
+passed with Lean 4.19.0, over 17,067 declarations in 64 modules. `K1.Sets`, `K1.Model`, `K1.Rename`, `K1.Accept` and the new modules
 of the consistency proof use choice. The 1,138 public theorems and 8,409 declarations in the 36 Gpd*, Raw* and Nominal modules don't.
 
 Wave 12 adds 11 public GpdRaw theorems, including three previously
@@ -442,7 +442,8 @@ BZ2 results use `propext` and `Quot.sound`.
 | K1.Model.ZFSet | `streamSet_mem_ULevel`, `stream_destruct`, `stream_final` |
 | K1.Model.ZFSet | `list_nil`, `list_cons`, `listSet_mem_ULevel`, `list_initial` |
 | K1.Model.ZFSet | `w_sup`, `wSet_mem_ULevel`, `w_initial` |
-| K1 | `Direct.rename`, `Conv.rename`, `HasType.rename`, `Signature.Closed.extend`, `Signature.Closed.declare` |
+| K1 | `Conv.put`, `Direct.rename`, `Conv.rename`, `HasType.rename`, `Signature.Closed.extend`, `Signature.Closed.declare` |
+| K1.Count | `at_known`, `add`, `mul`, `pow`, `sub`, `leb`, `same`, `digit`, `divmod` |
 | K1.Thin | `up_down`, `typed`, `equal`, `becomes` |
 | K1.Checker | `push_signature`, `append_signature`, `good_all` |
 | K1.Checker.Dev | `good_empty`, `good_push`, `good_append` |
@@ -3843,6 +3844,12 @@ that a question doesn't use, answers it there, and keeps that answer for all suc
 context too: a derivation stays one when its variables get other names, if the declarations are closed. `Tidy.add` checks that for each
 declaration. If one weren't closed, the checker would work as before, with long contexts.
 
+**Known numbers** (`Count.lean`). By the rules, `1000 * 2345` takes 1000 steps, each with an addition. The checker does it in one, where the
+definition has the right equations. For multiplication they are `f 0 y = 0` and `f (x+1) y = y + f x y`. It checks them once in each declaration that needs
+them, on unknown `x` and `y`. `Conv.put` proves that they then hold for all numbers, and `Count.mul` concludes `f 1000 2345 = 2345000` by induction.
+There are theorems for `+`, `*`, `-`, powers, `≤`, `=`, division with remainder, and halving. The fast Rust kernel uses equations of this
+kind too, but there the last conclusion is an argument on paper. Here it is a proof, so it adds nothing to trust.
+
 **Compared with the small Rust kernel.** On 19,000 damaged declarations of `std/core` the two gave the same answer, except for 17 where the
 Rust kernel ran out of steps and this one refused.
 
@@ -3851,11 +3858,11 @@ is installed (`crates/k1-cli/tests/lean_checker.rs`), and says so where it isn't
 
 | Steps for each | Accepted | Not finished | Refused | Rest only on accepted ones |
 | ---: | ---: | ---: | ---: | ---: |
-| 100,000 | 20,284 | 214 | 0 | 19,906 |
-| 1,000,000 for those 214 | 20,348 | 150 | 0 | 20,208 |
+| 100,000 | 20,372 | 126 | 0 | 20,155 |
+| 1,000,000 for those 126 | 20,414 | 84 | 0 | 20,300 |
 
-The first row takes 14 minutes of computing time. Without short contexts, 920 didn't finish. Nearly all of the 150 compute
-with words or large numbers: [the list by cause](../../issues/k1-lean-checker-too-slow.md).
+The first row takes about 15 minutes of computing time. With long contexts 920 didn't finish, and 214 before the theorems about
+numbers. Most of the 84 compute with machine words: [the list by cause](../../issues/k1-lean-checker-too-slow.md).
 
 The `#guard` examples at the end of these files run during the build. They include declarations that it has to refuse.
 

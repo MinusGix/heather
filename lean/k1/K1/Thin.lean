@@ -127,7 +127,7 @@ def thin : (G : Ctx) → (m : Nat) → Thin G m
           · exact Nat.lt_succ_of_lt (t.low ..)
           · exact Nat.lt_succ_self _
         renames := by
-          have same : place (t.ups.push t.downs.size) (t.downs.push t.ups.size).size = under (place t.ups t.downs.size) := by
+          have same : place (t.ups.push t.downs.size) (t.downs.push t.ups.size).size = next (place t.ups t.downs.size) := by
             funext i
             rw [Array.size_push]
             cases i with
