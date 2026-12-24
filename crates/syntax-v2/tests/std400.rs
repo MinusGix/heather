@@ -20,6 +20,34 @@ fn lambda_type_pipe_preserves_the_first_parse() {
     round_trip("fn f -> T { |h: And<P, Q>| h }");
 }
 
+/// `λ (a, b) => e` is a `λ` whose body takes its parameter apart.
+#[test]
+fn a_lambda_can_take_its_parameters_apart() {
+    for (written, printed) in [
+        ("λ (a, b) => a", "λ ⟨a, b⟩ => a"), ("λ ⟨u, ⟨v, _⟩, h⟩ => g(u)", "λ ⟨u, (v, _), h⟩ => g(u)"),
+        ("λ x ⟨a, b⟩ (c, d) y => a", "λ (x: _) ⟨a, b⟩ ⟨c, d⟩ (y: _) => a"), ("λ (x, y: A) ⟨a⟩ {z} => a", "λ (x, y: A) ⟨a⟩ ({z: _}) => a"),
+        ("λ { a, b := (c, d), .. } => c", "λ { a, b := (c, d), .. } => c"),
+        ("λ Refl() => x", "λ Refl() => x"), ("λ n (a, b) => a", "λ (n: _) ⟨a, b⟩ => a"), ("f(λ ⟨a, b⟩ => λ ⟨c, d⟩ => a, b)", "f(λ ⟨a, b⟩ => λ ⟨c, d⟩ => a, b)"),
+        ("g::<λ (a, b) => G(a)>(x)", "λ ⟨a, b⟩ => G(a)"), ("λ [x, ..rest] => x", "λ [x, ..rest] => x"), ("λ 0 => x", "λ 0 => x"),
+        // A name is still a name, and `(a: A, b: B)` are two parameters.
+        ("λ(a, b)", "λ(a, b)"), ("λ[i]", "λ[i]"), ("λ (a: A, b: B) => a", "|a: A, b: B| a"), ("if λ(a, b) { x } else { y }", "if λ(a, b) {"),
+    ] {
+        let source = format!("fn f -> T {{ {written} }}");
+        let text = format_ast(&round_trip(&source));
+        assert!(text.contains(printed), "{written}: {text}");
+    }
+    round_trip("fn f -> T { λ ⟨a, b⟩ => { let c := a; c } }");
+    round_trip("fn f -> T { λ (a, b) => f((<- a), b) }");
+    for (written, kept) in [
+        ("λ (a,b)n (c , d) (x: A) {y} => a", "λ (a, b) n (c, d) (x: A) { y } => a"), ("λ ⟨a,⟨b,c⟩⟩=>a", "λ ⟨a, ⟨b, c⟩⟩ => a"), ("λ Some(x) => x", "λ Some(x) => x"),
+        ("λ (x: A) (y: B) => x", "λ(x: A)(y: B) => x"),
+    ] {
+        let text = format_source(&format!("fn f → T {{ {written} }}\n")).unwrap();
+        assert!(text.contains(kept), "{written}: {text}");
+        assert_eq!(format_source(&text).unwrap(), text);
+    }
+}
+
 #[test]
 fn defaults_belong_to_parameter_slots() {
     let first = round_trip("fn f(x: T := a, y: T) -> T { x }");
@@ -110,7 +138,7 @@ fn malformed_forms_do_not_escape_into_the_next_declaration() {
         "record R { x: T := }", "codata T { K(x:) }", "axiom a: $;",
         "axiom a: ${};", "axiom a: ∑ i < n, ;", "axiom a: x << ;",
         "axiom a: x[];", "axiom a: 'ab';", r"axiom a: '\u{D800}';",
-        "fn f -> T { g(?n); ?n := ; }", "fn f -> T { λ Refl() => x }",
+        "fn f -> T { g(?n); ?n := ; }", "fn f -> T { λ (x) => x }", "fn f -> T { λ (a: A, ⟨b, c⟩) => x }",
     ] {
         assert!(parse_decl(bad).is_err(), "{bad}");
         let src = format!("{bad}\nrecord Next {{ x: T }}");

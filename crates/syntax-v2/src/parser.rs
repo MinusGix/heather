@@ -80,6 +80,8 @@ struct Parser<'s, const ANGLES: bool> {
     angles: Vec<usize>,
     // Actions written inside the expression being read, in the order they run.
     lifts: Vec<Lift>,
+    /// The parameters of a `λ` that were written as patterns.
+    taken_apart: Vec<(SymId, PatId)>,
     /// Each `?name` so far, and whether a proof for it followed.
     goals: Vec<(Name, ExprId, bool)>,
     /// The first of them in this block.
@@ -154,7 +156,7 @@ impl<'s, const ANGLES: bool> Parser<'s, ANGLES> {
             tokens, ..Ast::default()
         };
         Self { source, ast, frames: Vec::new(), angles: Vec::new(), given: None, end_above: false, leading: None, ascii: [None; 128], recent: [None; 128], intern: HashMap::with_capacity_and_hasher(items, Default::default()),
-            pos: TokId(0), depth: 0, no_gt_end: 0, namespaces: 0, diamonds: vec![], last_close: None, lifts: Vec::new(), goals: Vec::new(), block_goals: 0 }
+            pos: TokId(0), depth: 0, no_gt_end: 0, namespaces: 0, diamonds: vec![], last_close: None, lifts: Vec::new(), taken_apart: Vec::new(), goals: Vec::new(), block_goals: 0 }
     }
 
     fn items(&mut self, namespace: bool) -> Vec<DeclId> {
@@ -1405,17 +1407,85 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
     // Keep λ usable as an ordinary identifier, including calls like λ(x).
     fn lambda_start(&self) -> bool {
         let next = self.ast[TokId(self.pos.0+1)].kind;
-        matches!(next, Ident | By | Pub | Hole | LParen | LBrace | FatArrow)
+        matches!(next, Ident | By | Pub | Hole | LParen | LBrace | LAngle | LBracket | Nat | FatArrow)
             && matches!(&self.source[self.ast[self.pos].span], "λ" | "fun")
-            && (!matches!(next, LParen | LBrace) || self.binder_start(2)
+            && (!matches!(next, LParen | LBrace | LAngle | LBracket | Nat) || self.binder_start(2)
                 || next == LBrace && matches!(&self.ast.tokens[self.pos.0 as usize+2..],
                     [Token { kind: Ident, .. }, Token { kind: RBrace, .. },
-                     Token { kind: Ident | Hole | LBrace | FatArrow, .. }, ..]))
+                     Token { kind: Ident | Hole | LBrace | FatArrow, .. }, ..])
+                || self.lambda_ahead())
     }
 
-    fn lambda_binders(&mut self, params: &mut Vec<Node<Param>>) -> Parsed<()> {
-        while matches!(self.kind(), LParen | LBrace | Ident | By | Pub | Hole) {
-            if self.eat(LBrace) {
+    /// Whether names, patterns and binders lead from here to a `=>`.
+    fn lambda_ahead(&self) -> bool {
+        let mut at = self.pos.0 as usize + 1;
+        loop {
+            match self.ast.tokens[at].kind {
+                FatArrow => return true,
+                Ident | By | Pub | Hole | Nat => at += 1,
+                LParen | LBrace | LAngle | LBracket => match self.group_at(at) { Some((_, end)) => at = end, None => return false },
+                _ => return false,
+            }
+        }
+    }
+
+    /// Whether the group that opens at `at` has a `:` of its own, and what is after it.
+    fn group_at(&self, at: usize) -> Option<(bool, usize)> {
+        let (mut depth, mut typed) = (0usize, false);
+        for (i, t) in self.ast.tokens[at..].iter().enumerate() {
+            match t.kind {
+                LParen | LBrace | LAngle | LBracket => depth += 1,
+                RParen | RBrace | RAngle | RBracket => {
+                    depth -= 1;
+                    if depth == 0 { return Some((typed, at + i + 1)) }
+                }
+                Colon if depth == 1 => typed = true,
+                Eof => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Whether a parameter of a `λ` is a pattern, as in `λ (a, b) => a + b`.
+    fn parameter_pattern(&self) -> bool {
+        let at = self.pos.0 as usize;
+        let untyped = |at| self.group_at(at).is_some_and(|(typed, _)| !typed);
+        match self.kind() {
+            LAngle | LBracket | Nat => true,
+            // `({x: A})` declares `x` too.
+            LParen => untyped(at) && !(self.ast.tokens[at + 1].kind == LBrace && !untyped(at + 1)),
+            LBrace => untyped(at) && !matches!(&self.ast.tokens[at + 1..], [Token { kind: Ident, .. }, Token { kind: RBrace, .. }, ..]),
+            // `n (a, b)` are two parameters.
+            Ident => matches!(self.ast.tokens[at..], [Token { span: name, .. }, Token { kind: LParen, span: open }, ..] if name.end == open.start) && untyped(at + 1),
+            _ => false,
+        }
+    }
+
+    /// `λ (a, b) => e` is `λ p => match p { (a, b) => e }`, for a name `p` that no
+    /// source text can have.
+    fn lambda(&mut self, start: u32, params: Vec<Node<Param>>, mut body: ExprId) -> ExprId {
+        for p in params.iter().rev() {
+            let name = p.kind.name;
+            if let Some(i) = self.taken_apart.iter().rposition(|x| x.0 == name.kind) {
+                let pat = self.taken_apart.remove(i).1;
+                let whole = self.push_node(Node { span: name.span, kind: Expr::Path(vec![name]) });
+                let arm = Node { span: name.span, kind: Arm { pat, ih: None, body } };
+                body = self.push(name.span.start, Expr::Match(whole, vec![], None, vec![arm]));
+            }
+        }
+        self.push(start, Expr::Lambda(params, body))
+    }
+
+    fn lambda_binders(&mut self, patterns: bool, params: &mut Vec<Node<Param>>) -> Parsed<()> {
+        while matches!(self.kind(), LParen | LBrace | Ident | By | Pub | Hole) || patterns && self.parameter_pattern() {
+            if patterns && self.parameter_pattern() {
+                let pat = if self.kind() == LParen { self.binding_pattern()? } else { self.pattern()? };
+                let name = Node { span: self.ast[pat].span, kind: SymId(self.ast.symbols.len() as u32) };
+                self.ast.symbols.push(PART);
+                self.taken_apart.push((name.kind, pat));
+                self.inferred_param(params, name);
+            } else if self.eat(LBrace) {
                 if self.kind() == RBrace { return self.error("lambda parameter"); }
                 if self.kind() == Ident && self.ast[TokId(self.pos.0+1)].kind == RBrace {
                     let name = self.symbol();
@@ -1740,7 +1810,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     } else {
                         // Only a single group can introduce a Pi domain.
                         let pi = if matches!(self.kind(), LParen | Ident | Hole | Turnstile) {
-                            self.lambda_binders(&mut params)?;
+                            self.lambda_binders(false, &mut params)?;
                             self.need(Turnstile, "⊢ after proof binders")?;
                             None
                         } else {
@@ -1775,7 +1845,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             }
             Ident | Hole if self.proof_binders() => {
                 let mut params = Vec::new();
-                self.lambda_binders(&mut params)?;
+                self.lambda_binders(false, &mut params)?;
                 self.need(Turnstile, "⊢ after proof binders")?;
                 stack.push(Frame::Binder(start, params, None));
                 return Ok(Operand::More);
@@ -1789,14 +1859,14 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
                     let ty = self.head(sign, "Unit");
                     params.push(Node { span: sign, kind: Param { generic: false, braced: false, mode: Mode::Explicit, name, ty } });
                 }
-                self.lambda_binders(&mut params)?;
+                self.lambda_binders(true, &mut params)?;
                 self.need(FatArrow, "=> after lambda parameters")?;
                 if matches!(stack.last(), Some(Frame::Angles(..))) {
                     stack.push(Frame::Binder(start, params, None));
                     return Ok(Operand::More);
                 }
                 let body = self.scoped(Self::type_expr)?;
-                self.push(start, Expr::Lambda(params, body))
+                self.lambda(start, params, body)
             }
             Ident if self.ast[TokId(self.pos.0+1)].kind == Ident && self.keyword("induct") => {
                 let word = self.ast[TokId(self.pos.0-1)];
@@ -1917,7 +1987,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             Frame::Binder(at, params, pi) => {
                 let inside = self.lifts.partition_point(|l| l.name.span.start < at);
                 let lhs = self.run_first(inside, lhs);
-                let family = self.push(at, Expr::Lambda(params, lhs));
+                let family = self.lambda(at, params, lhs);
                 if let Some(f) = pi { self.call(at, f, &[family]) } else { family }
             }
             Frame::Prefix(at, op) => self.push(at, Expr::Unary(op, lhs)),
@@ -2041,7 +2111,7 @@ impl<const ANGLES: bool> Parser<'_, ANGLES> {
             // active as well. Count that frame only while reading the prefix.
             let mut lhs = if let Some(lhs) = given.take() { lhs } else if self.kind() == Ident && match self.ast[TokId(self.pos.0+1)].kind {
                 Ident | Hole | By | Pub | Turnstile | LBrace | LBracket | Assign | Define => false,
-                LParen | FatArrow => !matches!(self.word(), "λ" | "fun"),
+                LParen | LAngle | Nat | FatArrow => !matches!(self.word(), "λ" | "fun"),
                 _ => true,
             } {
                 // An ordinary name with no contextual prefix or argument label.

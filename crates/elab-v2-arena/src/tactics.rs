@@ -571,7 +571,8 @@ impl Elab<'_, '_> {
         for (idx, name) in names.into_iter().enumerate() {
             if self.ctx[idx].0.is_none() { continue }
             let ty = self.format_plain(self.ctx[idx].1, idx);
-            lines.push((name.ends_with('✝'), name, ty));
+            // The parser gives names that begin with `#` to what has none.
+            lines.push((name.ends_with('✝') || name.starts_with('#'), name, ty));
         }
         for id in 0..self.lets.len() {
             let Some(sym) = self.lets[id].0 else { continue };

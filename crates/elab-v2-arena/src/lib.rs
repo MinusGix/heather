@@ -178,6 +178,7 @@ type Result<T> = std::result::Result<T, Box<Error>>;
 const PAIR: &str = "std::core::pair";
 /// `A × B`, the type of a pair. The parser makes it a call.
 const PRODUCT: &str = "×";
+const MISSING: &str = "missing arm";
 const NOT_A_PART: &str = "expected recursive child";
 
 fn strip_groups(ast: &s::Ast<'_>, mut id: Index) -> Index {

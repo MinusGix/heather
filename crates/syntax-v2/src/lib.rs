@@ -17,6 +17,10 @@ pub use parser::{parse_decl, parse_file, parse_imports};
 
 use std::ops::Index;
 
+/// The name of a parameter that was written as a pattern, as in `λ (a, b) => a + b`.
+/// The body takes it apart.
+pub const PART: &str = "#part";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
     pub start: u32,

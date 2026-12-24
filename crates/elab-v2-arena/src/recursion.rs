@@ -488,7 +488,7 @@ impl Elab<'_, '_> {
                 }
             }
         }
-        Err("missing arm".into())
+        Err(MISSING.into())
     }
 
     /// The body of an arm, where its pattern gives names to values.

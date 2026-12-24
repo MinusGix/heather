@@ -100,6 +100,10 @@ target/release/heather check --deny-axioms examples/first-steps/sums.hthr
   `∧`, and `let ⟨x, hx, hy⟩ := h;` takes one apart. What is left over for the last
   field builds that field, so `∃ x: Nat, P(x) ∧ Q(x)` takes three values. `(a, b)`
   is for plain pairs.
+- A `λ` can take its parameters apart in the same way: `λ ⟨x, hx, hy⟩ => ⟨x, hy, hx⟩` proves
+  `(∃ x: Nat, P(x) ∧ Q(x)) → ∃ x: Nat, Q(x) ∧ P(x)`, and `map(ps, λ (a, b) => a + b)` adds up pairs.
+  The pattern has to fit every value. What has several cases needs a `match`, and the message
+  names a case that is left. `λ n (a, b) => …` has two parameters, and `λ Some(x) => …` one.
 - `∀ x, y: Nat, P(x, y)` and `∃ x, y: Nat, P(x, y)` bind several names of one type.
 - `by decide` computes the answer of a question without variables, such as `7 < 100 ∧ ¬([1, 2] = [1, 3])`. It
   uses the test that `if` uses, and says whether the claim is false or has no test.
