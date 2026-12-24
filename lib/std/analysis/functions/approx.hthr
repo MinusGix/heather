@@ -218,12 +218,25 @@ inst fn Approx::sqrt({ x: CReal }, { h: 0 <= x }, inst wx: Approx(x)) → Approx
     }
 }
 
-// An inequality between two numbers follows by computing them, when `n` is large enough
-// to tell them apart: `approx::lt(2, Refl())` proves `exp(1) < 3`.
-theorem approx::lt({ x, y: CReal }, n: ℕ, inst wx: Approx(x), inst wy: Approx(y), check: lt_bool(approx(x, n) + inv_pow2(n), approx(y, n) - inv_pow2(n)) = true): x < y {
+// Whether `n` places are enough to see that `x` is below `y`.
+fn approx::below(x, y: CReal, inst wx: Approx(x), inst wy: Approx(y), n: ℕ) → Bool { lt_bool(approx(x, n) + inv_pow2(n), approx(y, n) - inv_pow2(n)) }
+
+theorem approx::lt_of_below({ x, y: CReal }, inst wx: Approx(x), inst wy: Approx(y), { n: ℕ }, check: below(x, y, n) = true): x < y {
     let e := inv_pow2(n);
     Bound::apart(near(x, n), near(y, n), ofRat::lt(lt_of_bool(_, _, check)), ofRat::add(approx(x, n), e), ofRat::sub(approx(y, n), e))
 }
+
+// Looks for enough places: `n`, or `2 * n`, or `4 * n`, and so on.
+fn approx::places(x, y: CReal, inst wx: Approx(x), inst wy: Approx(y), tries: ℕ) → ℕ → ℕ {
+    match tries {
+        0 => λ n => n,
+        t + 1 with (later) => λ n => if below(x, y, n) { n } else { later(n + n) },
+    }
+}
+
+// An inequality between two numbers follows by computing them, with more and more places
+// until they tell the numbers apart: `approx::lt(Refl())` proves `exp(1) < 3`.
+theorem approx::lt({ x, y: CReal }, inst wx: Approx(x), inst wy: Approx(y), check: below(x, y, places(x, y, 12, 1)) = true): x < y { lt_of_below(check) }
 
 // `1, 2, 4, 8, …`
 fn doubled(k: ℕ) → ℕ {
