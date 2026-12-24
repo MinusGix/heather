@@ -7,7 +7,7 @@ milestone: [nc-optimizer, nc-way-down]
 When Heather chooses how to arrange instructions or use registers, you can see how much faster the program ran, how big it got and how much longer the proof took.
 
 ## Evidence
-[The race](../bench/results/README.md) measures 30 programs next to C and Rust. In the middle ours take as long as `gcc -O2`'s, and 1.1 times as long as with `gcc -O3 -march=native`. [A model of the processor](../docs/native/processor-model-design.md) is built and compared with all of them. The compiler's choices still follow fixed rules.
+[The race](../bench/results/README.md) measures 38 programs next to C and Rust. Seven are larger: an interpreter, LZ4, a scanner for JSON, a radix sort, a hash table, a search and a regular expression. [What would help them most](../bench/what-would-help.md) has four changes, each measured by hand, and what the compiler refused. In the middle ours take as long as `gcc -O2`'s, and 1.1 times as long as with `gcc -O3 -march=native`. [A model of the processor](../docs/native/processor-model-design.md) is built and compared with all of them. The compiler's choices still follow fixed rules.
 
 ## Remaining
 Connect the model, first for [a jump or a choice](../issues/optimizer-infers-from-a-processor-model.md). Compare the choices on a lookup, a scanner, a sort and an allocator. Include inputs large enough to stop fitting in the CPU cache.

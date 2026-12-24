@@ -163,6 +163,7 @@ These are measured, and not repaired:
 - **A test that never fails** costs up to 0.9 cycles in each round of quicksort. Both models say nearly 0. It is the jump and not the comparison. In a short loop of its own the same jump costs less than half a cycle, and nothing if the other jumps are easy to guess. I don't know the reason.
 - **A merge that nobody can guess.** The small model says 13 with a jump and 9 with a choice, and the replay 14.9 and 10.0. On the processor there is no difference (10.9 and 11.2). A merge has a jump by default, so the decision is right anyway. With the mark on it, a choice would win nothing.
 - `merge` with 4,096 words (the replay is 1.2 to 1.5 times too slow, in all three languages), `utf8_valid` (1.3) and Rust's `parse_decimal` (1.5).
+- **A long row of jumps**, as in our `interpreter` (1.5 in all sizes), and [small inputs that the processor learns by heart](../../bench/clock/README.md#where-it-is-wrong).
 
 I don't correct a number to make one program of the race fit. Such a number would be wrong for the next program.
 
