@@ -72,7 +72,7 @@ fn letter_of<M: CommMonoid>(xs: List<M>, x: M, i: Nat) → Ask<Reads<M>(xs, x)> 
 fn read<M: CommMonoid>(xs: List<M>, fuel: Nat, x: M) → Ask<Reads<M>(xs, x)> {
     match fuel generalizing (x) {
         Zero => fail("too deep"),
-        Succ(_) with (next) => factors(M, M.one, M.mul, x, λ shape => match shape {
+        Succ(_) with (next) => factors(M, 1, M.mul, x, λ shape => match shape {
             nothing(e) => done(Reads::mk(unit, e)),
             product(a, b, e) => then(next(a), λ p => then(next(b), λ q =>
                 done(Reads::mk(times(p.word, q.word), chain(cong_args(M.mul, p.means, q.means), e))))),
@@ -81,7 +81,7 @@ fn read<M: CommMonoid>(xs: List<M>, fuel: Nat, x: M) → Ask<Reads<M>(xs, x)> {
     }
 }
 
-// a · (1 · b) = b · a, and every other equation between products.
+// a * (1 * b) = b * a, and every other equation between products.
 fn by_monoid<M: CommMonoid>(xs: List<M>, fuel: Nat, x, y: M) → Ask<x = y> {
     then(read(xs, fuel, x), λ a => then(read(xs, fuel, y), λ b => match solve(Equation::mk(a.word, b.word)) {
         always(proof) => done(calc { x = value(letters(xs), a.word) := flip(a.means), = value(letters(xs), b.word) := balanced_holds(letters(xs), Equation::mk(a.word, b.word), proof), = y := b.means, }),

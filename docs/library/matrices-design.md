@@ -67,7 +67,7 @@ Minus, 2026-12-24: "We should perhaps make so Matrix requires proofs you're in b
 struct Matrix<K, m, n> { entry: (i: ℕ) → ∥i < m∥ → (j: ℕ) → ∥j < n∥ → K }
 ```
 
-**It works, and I recommend it, after three repairs of our tools.** The bars are what was missing in the trial before this one: the kernel treats any two proofs of `∥i < m∥` as the same.
+**It works, and it needs three repairs of our tools.** It is the form to compare [the next one](#one-type-kept-as-it-is-in-memory) with. The bars are what was missing in the trial before this one: the kernel treats any two proofs of `∥i < m∥` as the same.
 
 - **One kind of sum is enough.** `K.sum_below(n, f)` hands `∥k < n∥` to `f`. The sum of the library is the same one, for an `f` that doesn't look at the proof (`sum_is_below`).
 - **It computes.** `Matrix::of` gets the bare proof of `i < m` back, since `i < m` can be tested. Products and `solve` for small systems are `Refl()`, as today. A product of lists with 8 or 10 rows takes about twice
@@ -96,6 +96,49 @@ The repairs, in the order in which they help:
 3. [[sum-body-knows-its-range]]: `∑ k < n, …` hands its proof on, with the one kind of sum.
 
 Two smaller ones are [[rw-changes-a-proof-in-bars]] and [[nat-plus-depends-on-imports]]. Before the three, the change would make each definition longer, and it would have to be done twice.
+
+## One type, kept as it is in memory
+
+Minus, 2026-12-24: "having separate `Rows` for matrix in memory is imo wonky. Ideally we'd either have our computational representation the standard version; or we make so `Matrix` compiles sanely in the first place."
+
+**Proposed: the first one.** It is not built or checked yet.
+
+```heather
+struct Matrix<K, m, n> { items: Array<K, m * n> }
+
+// Each entry is computed once.
+fn Matrix::build(f: ∀ i < m, ∀ j < n, K) → Matrix<K, m, n>
+
+theorem Matrix::build_at(f, i, j): (Matrix::build(f))[i, j] = f(i, j)
+theorem Matrix::ext({ A, B: Matrix<K, m, n> }, same: ∀ i < m, ∀ j < n, A[i, j] = B[i, j]): A = B
+
+fn Matrix::mul as *(A: Matrix<K, m, n>, B: Matrix<K, n, p>) → Matrix<K, m, p> {
+    Matrix::build(λ i j => ∑ k < n, A[i, k] * B[k, j])
+}
+```
+
+It is how `List` works already: a proof sees the list of mathematics, compiled code keeps an address and a length, and there is no second type for programs.
+
+| | A function (today) | One block |
+| --- | --- | --- |
+| Outside | a value that means nothing | nothing is there |
+| `A = B` | can't be proved, even if all entries are the same. So there is `A ≈ B`, and a theorem for each function that it respects `≈` | is proved from the entries. `rw` works everywhere, and one matrix may replace another in a program |
+| `(A * B) * C` | computes entries of `A * B` again at each use, unless someone keeps them | `A * B` is computed once |
+| `(A * B)[i, j]` is the sum | by computing | by `build_at`. So a proof has one more `rw`, or `ground` does it |
+| `i * n + j` | isn't there | is in `build_at` and `ext`, and nowhere else. The two theorems about places are in `Rows` today |
+| `Aᵀ`, a column | nothing is computed | copies, until a program can look at a part of a matrix in place. A row is a slice of the block |
+
+`≈` stays for a `K` where equal numbers can be written in two ways, such as real numbers.
+
+**Why not the second one, a function that the compiler keeps as a table?** Then nobody sees in the source when a matrix is computed: `(A * B)[0, 0]` could be one sum or `m * p` of them. And `A = B` still can't be proved.
+
+**How the product runs** is a second function, and a theorem says that it is the same. So there is one `*`, whoever writes it:
+
+```heather
+rule theorem Matrix::mul_by_loops(A: Matrix<K, m, n>, B: Matrix<K, n, p>): A * B = A.mul_loops(B)
+```
+
+`rule theorem` exists for operations on words ([the compiler's design](../native/compiler-design.md)). For whole functions it is planned there and not built.
 
 ## Vectors
 

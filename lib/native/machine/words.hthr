@@ -61,7 +61,8 @@ namespace Native {
         shift(o: ShiftOp, size: Size, x: Arg, k: Bits(8)),
         shift_by(o: ShiftOp, size: Size, x, y: Arg),
         extend(sign: Sign, from: Size32Down, x: Arg),
-        sum(x: Arg, a: Bits(64)),
+        // An address, and nothing is read there.
+        address(r: At),
         load(size: Size, r: At)
     }
 
@@ -123,7 +124,7 @@ namespace Native {
             shift(o, size, x, k) => put_over(size, arg_value(s, x), ShiftOp::apply(Act::low(size, arg_value(s, x)), Bits::field(k, 0, Scalar::countBits(size)), o)),
             shift_by(o, size, x, y) => put_over(size, arg_value(s, x), ShiftOp::apply(Act::low(size, arg_value(s, x)), low_count(size, arg_value(s, y)), o)),
             extend(sign, from, x) => Sign::extend(64, Act::low(Size32Down::size(from), arg_value(s, x)), sign),
-            sum(x, a) => BitVec::add(arg_value(s, x), a),
+            address(r) => at_address(s, r),
             load(size, r) => Bits::zext(64, Bytewise::word(s.mem.bytes, Size::bits(size), Size::bytes(size), at_address(s, r)))
         }
     }
@@ -276,7 +277,7 @@ namespace Native {
             shift(o, size, _, k) => WordOp::shift(o, size, at_(0), k),
             shift_by(o, size, _, _) => WordOp::shift_by(o, size, at_(0), at_(1)),
             extend(sign, from, _) => WordOp::extend(sign, from, at_(0)),
-            sum(_, a) => WordOp::sum(at_(0), a),
+            address(r) => WordOp::address(at_with(r, at_(0), at_(1))),
             load(size, r) => WordOp::load(size, at_with(r, at_(0), at_(1)))
         }
     }
@@ -303,7 +304,7 @@ namespace Native {
             shift(_, _, x, _) => [x],
             shift_by(_, _, x, y) => [x, y],
             extend(_, _, x) => [x],
-            sum(x, _) => [x],
+            address(r) => at_args(r),
             load(_, r) => at_args(r)
         }
     }
@@ -349,7 +350,7 @@ namespace Native {
             shift(o, size, x, k) => map_eq(λ(a: Bits(64)) => put_over(size, a, ShiftOp::apply(Act::low(size, a), Bits::field(k, 0, Scalar::countBits(size)), o)), _, _, h.fst),
             shift_by(o, size, x, y) => cong_args(λ(a: Bits(64))(b: Bits(64)) => put_over(size, a, ShiftOp::apply(Act::low(size, a), low_count(size, b), o)), h.fst, h.snd.fst),
             extend(sign, from, x) => map_eq(λ(a: Bits(64)) => Sign::extend(64, Act::low(Size32Down::size(from), a), sign), _, _, h.fst),
-            sum(x, a) => map_eq(λ(b: Bits(64)) => BitVec::add(b, a), _, _, h.fst),
+            address(r) => same_at_address(r, at_(0), λ j => at_(Succ(j)), w, s, h.fst, h.snd),
             load(size, r) => cong_args(λ(m: Memory)(a: Linear) => Bits::zext(64, Bytewise::word(m.bytes, Size::bits(size), Size::bytes(size), a)), mem, same_at_address(r, at_(0), λ j => at_(Succ(j)), w, s, h.fst, h.snd))
         }
     }
@@ -500,7 +501,7 @@ namespace Native {
             shift(_, _, x, _) => owns(x, d),
             shift_by(_, _, x, y) => and_then(owns(x, d), owns(y, 1)),
             extend(_, _, x) => is_at(x),
-            sum(x, _) => is_at(x),
+            address(r) => at_ok(r),
             load(_, r) => at_ok(r)
         }
     }
@@ -509,7 +510,7 @@ namespace Native {
         match o {
             alu(o, size, x, y) => match far_sum(o, size, y) {
                 None => [Ins::alu(o, size, d, y)],
-                Some(c) => way(owns(x, d), [Ins::alu(o, size, d, y)], [Ins::sum(d, place_of(x), c)])
+                Some(c) => way(owns(x, d), [Ins::alu(o, size, d, y)], [Ins::address(d, Ref::mk(place_of(x), None, c))])
             },
             times(size, _, y) => [Ins::times(size, d, place_of(y))],
             scan(from, _, y) => [Ins::scan(from, d, place_of(y))],
@@ -520,7 +521,7 @@ namespace Native {
             shift(o, size, _, k) => [Ins::shift(o, size, d, Some(k))],
             shift_by(o, size, _, _) => [Ins::shift(o, size, d, None)],
             extend(sign, from, x) => [Ins::extend(sign, from, d, place_of(x))],
-            sum(x, a) => [Ins::sum(d, place_of(x), a)],
+            address(r) => [Ins::address(d, ref_for(r))],
             load(size, r) => [Ins::load(size, d, ref_for(r))]
         }
     }
@@ -574,7 +575,7 @@ namespace Native {
         } = true;
         let code := λ(far: Option<Bits(64)>) => match far {
             None => [Ins::alu(o, size, d, y)],
-            Some(c) => way(owns(x, d), [Ins::alu(o, size, d, y)], [Ins::sum(d, place_of(x), c)])
+            Some(c) => way(owns(x, d), [Ins::alu(o, size, d, y)], [Ins::address(d, Ref::mk(place_of(x), None, c))])
         };
         let Good := λ(is_: List<Ins>) => Pair<AllMem(f, is_)(s), Got(s, after_all(is_)(s), d, value(arg_value(s, x)))>;
         have there: owns(x, d) = true → Good([Ins::alu(o, size, d, y)]) := λ h => (((), ()), got_set(s, d, _, _, owned(value, x, d, s, h)));
@@ -583,7 +584,7 @@ namespace Native {
             None => there(ok'),
             Some(c) => match bool_dec(owns(x, d)) {
                 Inl(e) => eq_subst_l(Good, way_true(_, _, _, e), there(e)),
-                Inr(e) => eq_subst_l(Good, way_false(_, _, _, e), (((), ()), got_set(s, d, _, _, chain(map_eq(λ(a: Bits(64)) => BitVec::add(a, c), _, _, at_value(x, s, ok')), far_sum_right(o, size, y, c, arg_value(s, x), s, is_)))))
+                Inr(e) => eq_subst_l(Good, way_false(_, _, _, e), (((), ()), got_set(s, d, _, _, chain(map_eq(λ(a: Bits(64)) => BitVec::add(a, c), _, _, chain(Linear::plus_zero(s.at(place_of(x))), at_value(x, s, ok'))), far_sum_right(o, size, y, c, arg_value(s, x), s, is_)))))
             }
         };
         eq_subst_l(λ(far: Option<Bits(64)>) => Good(code(far)), is_, good)
@@ -617,7 +618,7 @@ namespace Native {
                 (((), ()), got_set(s, d, _, _, chain(owned(λ a => put_over(size, a, ShiftOp::apply(Act::low(size, a), low_count(size, s.at(1)), o)), x, d, s, b.fst), owned(λ c => put_over(size, arg_value(s, x), ShiftOp::apply(Act::low(size, arg_value(s, x)), low_count(size, c), o)), y, 1, s, b.snd))))
             },
             extend(sign, from, x) => (((), ()), got_set(s, d, _, _, map_eq(λ(a: Bits(64)) => Sign::extend(64, Act::low(Size32Down::size(from), a), sign), _, _, at_value(x, s, ok)))),
-            sum(x, a) => (((), ()), got_set(s, d, _, _, map_eq(λ(b: Bits(64)) => BitVec::add(b, a), _, _, at_value(x, s, ok)))),
+            address(r) => (((), ()), got_set(s, d, _, _, ref_same(r, s, ok))),
             load(size, r) => ((eq_subst_l(λ(a: Linear) => CanRead(f, Range::mk(a, Size::bytes(size))), ref_same(r, s, ok), mem), ()), got_set(s, d, _, _, map_eq(λ(a: Linear) => Bits::zext(64, Bytewise::word(s.mem.bytes, Size::bits(size), Size::bytes(size), a)), _, _, ref_same(r, s, ok))))
         }
     }

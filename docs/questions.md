@@ -28,30 +28,29 @@ Waits: more programs with a cost, such as hash tables and Dijkstra's algorithm.
 
 You read [matrix.hthr](../lib/std/linear/matrix.hthr) on 24 December. [The whole list](library/surface-plan.md#minuss-reading-of-matrixhthr-2026-12-24) has counts and your answers to 400 to 409, and [this file](library/matrices/5-after.hthr) shows most of it.
 
-#### 404. No values for places outside a matrix
+#### 404. One type for a matrix, kept as it is in memory
 
-You said: a matrix should ask for proofs that a place is inside, and no junk values. Today an entry is a function of *all* numbers, and says 0 outside:
+You said two things about matrices: no junk values outside, and that a second type `Rows` for programs is wonky. One change can do both:
 
 ```heather
-struct Matrix<K, m, n> { entry: ℕ → ℕ → K }                              // today
-fn of(rows) { Matrix { entry: λ i j => rows.get(i).unwrap_or([]).get(j).unwrap_or(0) } }
+// today: a function for proofs, and a second type for programs
+struct Matrix<K, m, n> { entry: ℕ → ℕ → K }                 // says 0 outside
+struct Rows<K, m, n> { items: List<K>, full: m * n <= len(items) }
 
-struct Matrix<K, m, n> { entry: ∀ i < m, ∀ j < n, K }                    // as you want it
-fn of(rows) { Matrix { entry: λ i j => rows[i][j] } }
+// proposed: one type, row after row in one block
+struct Matrix<K, m, n> { items: Array<K, m * n> }           // there is nothing outside
+
+fn Matrix::mul as *(A: Matrix<K, m, n>, B: Matrix<K, n, p>) → Matrix<K, m, p> {
+    Matrix::build(λ i j => ∑ k < n, A[i, k] * B[k, j])
+}
+theorem Matrix::build_at(f, i, j): (Matrix::build(f))[i, j] = f(i, j)
 ```
 
-`A[7, 9]` is refused in both, when it isn't inside. The difference is in definitions and in what a goal can show.
+`build` computes each entry once and keeps it. A proof uses `build_at` and never sees where an entry lies. [The design](library/matrices-design.md#one-type-kept-as-it-is-in-memory) has what is won and lost.
 
-The second form was tried twice on 24 December. The first trial lost. [The second](library/matrices/6-no-junk.hthr) works, from `Matrix::of` to `solve`, with two changes:
+*Recommended:* this one, if the trial shows that `mul_assoc`, `solve` and the determinant don't get longer. Nothing waits for you here, except if you see it differently.
 
-- **One kind of sum**, which gives `k < n` to its terms. The sum that we have is the same one, for terms that don't need the proof.
-- **The proofs are in bars**, `∥k < n∥`. That says *that* it holds, and all proofs of it are the same to the kernel.
-
-The proofs are as long as today's, and some are shorter. The definitions are longer for now, since three of our tools don't know the bars yet: one writes `A.entry(i, row, k, low)` for `A[i, k]`. With a rough repair of the three in a scratch build, one writes `∑ k < n, A[i, k] * B[k, j]`, as you want it. Checking takes about 1.7 times as long. [The numbers and the three issues](library/matrices-design.md#no-entries-outside).
-
-*Recommended:* yes, and first the three repairs, since without them every definition would have to be written twice.
-
-**Vectors.** The same trial has `Vector<K, n>` as a type of its own beside a matrix with one column. It costs 28 lines, once, and the theorems about `A * x` still come from those about matrices, in a line each. In exchange, nobody meets column 0 and a proof of `0 < 1` any more. *Recommended:* its own type. [Both side by side](library/matrices-design.md#vectors).
+To compare: a function that asks for proofs, `entry: ∀ i < m, ∀ j < n, K`, [works](library/matrices/6-no-junk.hthr), from `Matrix::of` to `solve`. Its proofs are as long as today's, and some are shorter. Its definitions are longer until three of our tools know proofs in bars, and checking takes about 1.7 times as long ([the numbers](library/matrices-design.md#no-entries-outside)). `Vector<K, n>` as a type of its own is worth it: 28 lines, once, and nobody meets column 0 any more.
 
 For lists where nobody can know that an item is there, it is `rows.get(i).unwrap_or([])`.
 

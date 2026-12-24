@@ -49,25 +49,40 @@ match Diagonal::find(A) {
 }
 ```
 
-The first is the base. The other two lead to it: from a proof or a test one gets a `Diagonal`, and the theorem says that the result is the same.
+The first is needed where memory counts. For everything else the next section is better.
 
-## The question behind it
+## Rules that rewrite the source
 
-Even without a fact, `A * B * x` is cheaper as `A * (B * x)`, and `Matrix::mul_assoc` is the proof. So one writes the mathematics, and something looks for a cheaper program with
-the same meaning. Who does it?
+Minus, 2026-12-24:
 
-- **a tactic** in the source, for example `by cheaper`: one sees what it chose, and it can use every theorem in the library;
-- **the optimizer**: nobody has to ask for it. But it sees loops and words, and no longer that this was a matrix;
-- **the types alone**: there is nothing to search, and nothing surprising. `A * B * x` stays as it was written.
+> some of that could possibly be smart rules if we can somehow rewrite at the high-level. So you can just write a matmul and it tries to find if there's a proof of it being Diagonal in context and rewrites it to the proven diagonal specific mul
 
-To compare two programs it needs to know what each costs, for sizes that are only known when it runs. [The design of costs](../docs/library/cost-design.md) is about that.
+```heather
+rule theorem Matrix::mul_diagonal(A: Matrix<K, n, n>, B: Matrix<K, n, p>, d: A.is_diagonal): A * B = A.scale_rows(B)
+```
 
-For numbers that round, as floats do, `(A * B) * x` and `A * (B * x)` differ. A choice that needs a law of `K` has to ask for it. Leaving out the zeros of a
-diagonal matrix needs a law too: `0 * x = 0` is false for floats, if `x` is infinite.
+One writes `A * B`. Before the compiler opens `*`, it looks for a proof of `A.is_diagonal`: first in the context, then by instances, as for the product of two diagonal matrices. If it finds one, it
+takes `A.scale_rows(B)`. The rule is a theorem, so nothing new has to be trusted, and what the function returns stays the same.
+
+`rule theorem` exists for operations on words, with conditions such as `popcount(c) == 1`. It refuses calls and loops, and it asks for conditions that a program could test. New would be:
+
+- **The left side is a call of a named function,** and the rule is tried before that function is opened. Later there are only loops, and nobody can see that they were a product.
+- **A condition is any proposition,** and its proof is found when compiling.
+- **`A * B = …` with `=`.** A program can't replace a matrix by one that is only `≈` to it. As functions, two matrices with the same entries can't be proved equal, so this needs [one type kept as it is in memory](../docs/library/matrices-design.md#one-type-kept-as-it-is-in-memory).
+
+What can go wrong:
+
+- **A rule doesn't fire, and nobody notices.** The proof was one function further out. So the compiler has to say which rules it used, and one needs a way to demand it: if `A * B` isn't the cheap product here, it is an error.
+- **Two rules fit.** Then the costs decide, or an order that is written down.
+- **The search gets slow.** It should look only for the conditions of rules whose left side is there.
+
+`A * B * x` into `A * (B * x)` is such a rule without a condition. But which side is cheaper depends on the sizes, so it needs [the design of costs](../docs/library/cost-design.md), for sizes that are only known when it runs too.
+
+For numbers that round, as floats do, `(A * B) * x` and `A * (B * x)` differ, and leaving out the zeros of a diagonal matrix is wrong if `x` is infinite. There the theorem can't be proved, so there is no such rule.
 
 ## Done when
 
-`Diagonal`, `Triangular` and a permutation have their product with its theorem, `(D * E) * B` picks the cheap one without a word from whoever writes it, and a design says who
+A program that writes `A * B` and has a proof that `A` is diagonal compiles to the cheap product, and one can see that it did. The same for triangular matrices and permutations. A design says who
 puts `A * B * x` in the better order.
 
-It comes after the trial of [question 404](../docs/questions.md#404-how-library-code-is-written) and after the product for any size and any `K` in `lib/std/linear/rows.hthr`. See also [[linked-views]] and [[finite-linear-algebra]].
+It comes after the trial of [question 404](../docs/questions.md#404-how-library-code-is-written) and after the product for any size and any `K`. See also [[linked-views]] and [[finite-linear-algebra]].

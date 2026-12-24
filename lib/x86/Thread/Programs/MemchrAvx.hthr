@@ -196,7 +196,8 @@ namespace MemchrAvx {
         mess: Mess,
         left: i + k == Bits::toNat(v.gpr.rdx),
         none: (j: Nat) → Lt(j, i) → v.mem(v.gpr.rdi + bv(j, 64)) == Memchr::byte(v) → Empty,
-        at: w == head(v, base, place, bv(i, 64), mess)
+        at: w == head(v, base, place, bv(i, 64), mess),
+        up: mess.flags.df == false
     }
 
     // After the first loop: it has returned, or fewer than 32 bytes are left.
@@ -219,29 +220,29 @@ namespace MemchrAvx {
         }
     }
 
-    theorem wide({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Memchr::Given(own, v), k, i: Nat, s: Mess, left: i + k == Bits::toNat(v.gpr.rdx), none: (j: Nat) → Lt(j, i) → v.mem(v.gpr.rdi + bv(j, 64)) == Memchr::byte(v) → Empty): Eventually(Rights::using(own, features), Eventually::Around(Scanned(v, base, 11), Ended(v, base), k), head(v, base, 11, bv(i, 64), s)) {
+    theorem wide({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Memchr::Given(own, v), k, i: Nat, s: Mess, up: s.flags.df == false, left: i + k == Bits::toNat(v.gpr.rdx), none: (j: Nat) → Lt(j, i) → v.mem(v.gpr.rdi + bv(j, 64)) == Memchr::byte(v) → Empty): Eventually(Rights::using(own, features), Eventually::Around(Scanned(v, base, 11), Ended(v, base), k), head(v, base, 11, bv(i, 64), s)) {
         let n = Bits::toNat(v.gpr.rdx);
         let p' = v.gpr.rdi;
         let old = Ymm::bits(s.ymm1);
         let found = Bits::zext(32, mask(v, i, old));
         have within: Le(i, n) = turns_done(i, k, n, left);
-        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [11, 58], Eventually::Around(Scanned(v, base, 11), Ended(v, base), k), 11, head(v, base, 11, bv(i, 64), s), Refl(), |us| (|_| Eventually::Around::left(Ended::few(k, Scanned(i = i, mess = _, left = left, none = none, at = Refl()))), |more| {
+        Program::run(own := Rights::using(own, features), base := base, lines := code, p, [11, 58], Eventually::Around(Scanned(v, base, 11), Ended(v, base), k), 11, head(v, base, 11, bv(i, 64), s), Refl(), |us| (|_| Eventually::Around::left(Ended::few(k, Scanned(i = i, mess = _, left = left, none = none, at = Refl(), up = chain(Refl(), up)))), |more| {
             have fits: Le(i + 32, n) = room(i, v.gpr.rdx, within, chain(flip(Compare::below64(v.gpr.rdx - bv(i, 64), bv(32, 64))), more));
             (Rights::reading(p' + bv(i, 64), 32, |a, at| g.buffer(a, Range::part(p', n, i, 32, fits, a, at))), (|hit| {
                 have some: beq(found & found, bv(0, 32)) == false = not_true(hit);
                 have first: LowestBit(32, found, Lanes::trailingZeros(found)) = Bits::test_some(found, some);
                 let t = Lanes::trailingZeros(found);
                 have here: v.mem(p' + bv(i + t, 64)) == Memchr::byte(v) = flip(BitVec::toNat_inj(_, _, same_sound(_, _, chain(flip(low_mask_is(v, i, old, t, first.inside)), first.set))));
-                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Ended::back(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl()), Refl()), Memchr::First::found(i + t, inside(i, t, n, fits, first.inside), here, none_before(v, i, t, old, le_of_lt(t, 32, first.inside), none, first.below), found_at(i, t, first.inside, p')))))))
+                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(Ended::back(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = chain(Refl(), up)), Refl()), Memchr::First::found(i + t, inside(i, t, n, fits, first.inside), here, none_before(v, i, t, old, le_of_lt(t, 32, first.inside), none, first.below), found_at(i, t, first.inside, p')))))))
             }, |miss| {
                 have clear: (q: Nat) → Lt(q, 32) → Bits::bit(found, q) == false = |q, _| Bits::test_none(found, not_false(miss), q);
-                Eventually::Around::turned((k - 32), down32(i, k, n, left, fits), Scanned(i = i + 32, mess = _, left = kept32(i, k, n, left, fits), none = none_before(v, i, 32, old, le_refl(32), none, clear), at = head_at(v, base, flip(BitVec::ofNat_add(64, i, 32)))))
+                Eventually::Around::turned((k - 32), down32(i, k, n, left, fits), Scanned(i = i + 32, mess = _, left = kept32(i, k, n, left, fits), none = none_before(v, i, 32, old, le_refl(32), none, clear), at = head_at(v, base, flip(BitVec::ofNat_add(64, i, 32))), up = chain(Refl(), up)))
             }))
         }))
     }
 
     // One of the bytes that are left.
-    theorem single({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Memchr::Given(own, v), k, i: Nat, s: Mess, left: i + k == Bits::toNat(v.gpr.rdx), none: (j: Nat) → Lt(j, i) → v.mem(v.gpr.rdi + bv(j, 64)) == Memchr::byte(v) → Empty): Eventually(Rights::using(own, features), Eventually::Around(Scanned(v, base, 58), Memchr::Done(v), k), head(v, base, 58, bv(i, 64), s)) {
+    theorem single({ own: Rights }, { base: Linear }, p: Program(Rights::using(own, features), base, code), v: View, g: Memchr::Given(own, v), k, i: Nat, s: Mess, up: s.flags.df == false, left: i + k == Bits::toNat(v.gpr.rdx), none: (j: Nat) → Lt(j, i) → v.mem(v.gpr.rdi + bv(j, 64)) == Memchr::byte(v) → Empty): Eventually(Rights::using(own, features), Eventually::Around(Scanned(v, base, 58), Memchr::Done(v), k), head(v, base, 58, bv(i, 64), s)) {
         let m = v.mem;
         let n = Bits::toNat(v.gpr.rdx);
         let p' = v.gpr.rdi;
@@ -249,15 +250,15 @@ namespace MemchrAvx {
         have within: Le(i, n) = turns_done(i, k, n, left);
         Program::run(own := Rights::using(own, features), base := base, lines := code, p, [58], Eventually::Around(Scanned(v, base, 58), Memchr::Done(v), k), 58, head(v, base, 58, bv(i, 64), s), Refl(), |us| (|end| {
             have all: i == n = Bits::counted(i, v.gpr.rdx, within, Compare::equal(bv(i, 64), v.gpr.rdx, end));
-            (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl()), Refl()), Memchr::First::absent(eq_subst_r(|n: Nat| (j: Nat) → Lt(j, n) → m(p' + bv(j, 64)) == Memchr::byte(v) → Empty, all, none), Bits::cleared(bv(i, 64)))))))
+            (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = chain(Refl(), up)), Refl()), Memchr::First::absent(eq_subst_r(|n: Nat| (j: Nat) → Lt(j, n) → m(p' + bv(j, 64)) == Memchr::byte(v) → Empty, all, none), Bits::cleared(bv(i, 64)))))))
         }, |more| {
             have some: Lt(i, n) = turns_left(i, k, n, left, |e| Compare::unequal(bv(i, 64), v.gpr.rdx, more, chain(map_eq(|j: Nat| bv(j, 64), _, _, e), BitVec::ofNat_toNat(v.gpr.rdx))));
             (Rights::reading(here, 1, |a, at| g.buffer(a, Range::byte(p', n, i, some, a, at))), (|hit| {
                 have same: m(here) == Memchr::byte(v) = chain(flip(Bytewise::one_byte(m, here)), Compare::equal(Bytewise::word(m, 8, 1, here), Memchr::byte(v), hit));
-                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl()), Refl()), Memchr::First::found(i, some, same, none, BitVec::add_comm(bv(i, 64), p'))))))
+                (Rights::reading(v.gpr.rsp, 8, g.call.readable), (g.call.lands, Eventually::Around::left(((HasReturned(rip = Refl(), rsp = Refl(), saved = Refl(), kept = Refl(), up = chain(Refl(), up)), Refl()), Memchr::First::found(i, some, same, none, BitVec::add_comm(bv(i, 64), p'))))))
             }, |miss| {
                 have none': (j: Nat) → Lt(j, Succ(i)) → m(p' + bv(j, 64)) == Memchr::byte(v) → Empty = |j, below, e| none(j, last_or_before(j, i, below, |at| Compare::unequal(Bytewise::word(m, 8, 1, here), Memchr::byte(v), miss, chain(Bytewise::one_byte(m, here), chain(map_eq(|j: Nat| m(p' + bv(j, 64)), _, _, flip(at)), e)))), e);
-                Eventually::Around::turned(k - 1, turn_down(i, k, n, left, some), Scanned(i = Succ(i), mess = _, left = turn_kept(i, k, n, left, some), none = none', at = head_at(v, base, Bits::count_up(i))))
+                Eventually::Around::turned(k - 1, turn_down(i, k, n, left, some), Scanned(i = Succ(i), mess = _, left = turn_kept(i, k, n, left, some), none = none', at = head_at(v, base, Bits::count_up(i)), up = chain(Refl(), up)))
             }))
         }))
     }
@@ -268,11 +269,11 @@ namespace MemchrAvx {
         let n = Bits::toNat(v.gpr.rdx);
         let Inv = Scanned(v, base, 11);
         let Rest = Scanned(v, base, 58);
-        let first = Program::run(own := mine, base := base, lines := code, p, [11, 58], Inv(n), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| Scanned(i = 0, mess = _, left = Refl(), none = |j, below, _| false_elim(no_index(j, below)), at = head_at(v, base, Bits::cleared(v.gpr.rax))));
-        have blocks: Eventually(mine, Ended(v, base), v) = Eventually::then(own := mine, P := Inv(n), Q := Ended(v, base), v := v, first, |w, h| Eventually::loop(own := mine, Inv, Q := Ended(v, base), |k, w, h| Eventually::along(own := mine, Q := Eventually::Around(Inv, Ended(v, base), k), flip(h.at), wide(own := own, base := base, p, v, g, k, h.i, h.mess, h.left, h.none)), n, w, h));
+        let first = Program::run(own := mine, base := base, lines := code, p, [11, 58], Inv(n), 0, v, chain(start, flip(Linear::plus_zero(base))), |us| Scanned(i = 0, mess = _, left = Refl(), none = |j, below, _| false_elim(no_index(j, below)), at = head_at(v, base, Bits::cleared(v.gpr.rax)), up = g.call.up));
+        have blocks: Eventually(mine, Ended(v, base), v) = Eventually::then(own := mine, P := Inv(n), Q := Ended(v, base), v := v, first, |w, h| Eventually::loop(own := mine, Inv, Q := Ended(v, base), |k, w, h| Eventually::along(own := mine, Q := Eventually::Around(Inv, Ended(v, base), k), flip(h.at), wide(own := own, base := base, p, v, g, k, h.i, h.mess, h.up, h.left, h.none)), n, w, h));
         Eventually::then(own := mine, P := Ended(v, base), Q := Memchr::Done(v), v := v, blocks, |w, h| match h {
             back(done) => Eventually::now(w, done),
-            few(k, there) => Eventually::loop(own := mine, Rest, Q := Memchr::Done(v), |k, w, h| Eventually::along(own := mine, Q := Eventually::Around(Rest, Memchr::Done(v), k), flip(h.at), single(own := own, base := base, p, v, g, k, h.i, h.mess, h.left, h.none)), k, w, there)
+            few(k, there) => Eventually::loop(own := mine, Rest, Q := Memchr::Done(v), |k, w, h| Eventually::along(own := mine, Q := Eventually::Around(Rest, Memchr::Done(v), k), flip(h.at), single(own := own, base := base, p, v, g, k, h.i, h.mess, h.up, h.left, h.none)), k, w, there)
         })
     }
 }
