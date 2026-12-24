@@ -116,6 +116,8 @@ struct Reader<'e, 'a, 'b> {
     to_nat: u32,
     /// The types of what a program is lent, where they are in scope.
     lent: [(Option<u32>, Lent); 4],
+    /// The type of the memory that Linux has given to the program.
+    space: Option<u32>,
     /// The type inside of them.
     thing: Option<u32>,
     /// `false_elim`, which is a theorem and so has no definition to open.
@@ -170,9 +172,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let (no_case, lanes) = (t.known("false_elim")?, t.id("Lanes"));
         let lent = [("std::world::output", "Output", Lent::Output), ("std::world::output", "Errors", Lent::Errors), ("std::world::input", "StandardInput", Lent::Input), ("native::lent", "Native::Unread", Lent::Input)]
             .map(|(home, name, k)| (t.el.module.library(home, name), k));
-        let thing = t.el.module.library("std::world::thing", "Thing");
+        let (thing, space) = (t.el.module.library("std::world::thing", "Thing"), t.el.module.library("std::memory::space", "Space"));
         let mut reader = Self { t, known: HashMap::default(), log: vec![], placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            called: vec![], facts: vec![], recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, word, lanes, to_nat, lent, thing, no_case };
+            called: vec![], facts: vec![], recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, word, lanes, to_nat, lent, space, thing, no_case };
         reader.load()?;
         Ok(reader)
     }
@@ -254,7 +256,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 (Some(Ty::Bit), Some(n)) if n > 0 => Some(Ty::Answers(n)),
                 _ => None,
             }
-        } else { None })
+        } else if self.space == Some(id) { Some(Ty::Thing(Lent::Memory)) } else { None })
     }
 
     fn width(&mut self, n: Local) -> Result<Option<Width>> {

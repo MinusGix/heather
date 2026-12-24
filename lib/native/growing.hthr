@@ -1,0 +1,106 @@
+// The memory that asks Linux for more, in machine code (`std/memory/memory/growing`).
+//
+// The code of a heap works on a buffer. Here the buffer is a part of the memory that Linux gave. So each
+// routine is called through its second entrance (`native/entrance`), and all that is written here is
+// this call.
+import std::core::loop;
+import std::word;
+import std::num;
+import std::data::bitvec::core;
+import std::data::list::list;
+import std::memory::space;
+import std::memory::heap;
+import std::memory::heap::table;
+import std::memory::memory;
+import std::memory::memory::growing;
+import std::memory::memory::growing::pieces;
+import std::memory::memory::growing::held;
+import self::native::{ Native };
+import self::native;
+import self::forms;
+import self::heap;
+import self::table;
+import self::value;
+import self::scope;
+import self::op;
+import self::code;
+import self::given;
+import self::outside;
+import self::entrance;
+import self::program;
+
+fn piece_take::native → Native(piece_take) { by read }
+
+register native piece_take::native;
+
+theorem in_part({ s: Space }, { start, n: u64 }, there: Space::Has(s, start, n)): len(Space::part(s, start, n)) < pow(2, 64) {
+    rw(Space::part_len(s, start, n, there));
+    by omega
+}
+
+theorem whole_part({ ws: List<u64> }, { n, count: u64 }, long: len(ws) = n.toNat(), is: n = 512 * count): len(ws) = (512 * count).toNat() { trans(_, _, _, long, cong(λ(n: u64) => n.toNat(), _, _, is)) }
+
+fn space_take(s: &mut Space, start, n, count, k: u64, region: Region(count), is: n = 512 * count, there: Space::Has(s, start, n)) → Option<u64> { s.on(start, n, there, λ ws long => piece_take(ws, count, k, region, whole_part(long, is))) }
+
+// Its types, as `read` has them.
+fn space_take_types(s: &mut Space, start, n, count, k: u64, region: Region(count), is: n = 512 * count, there: Space::Has(s, start, n)) → Option<u64> { None }
+
+fn space_take_types::native → Native(space_take_types) { by read }
+
+namespace Native {
+    // The entrance of the routine behind this code.
+    fn through({ A: Sort }, { f: A }, n: NativeCode(A, f), rest: List<Ty>) → Entrance { Entrance::mk(n.routine.name, rest, n.routine.ways) }
+
+    fn w → Ty { Ty::word(Width::w64) }
+
+    fn take_through → Entrance { through(piece_take::native, [w, w]) }
+
+    fn take_routine → Routine { Routine::mk(2000, space_take_types::native.routine.params, space_take_types::native.routine.ways) }
+
+    fn take_code → Code(take_routine.ways, Table::of_list(take_routine.params)) { Code::call(_, _, Entrance::outside(take_through), (Place::mk(0, Squash::mk(Refl())), (Place::mk(1, Squash::mk(Refl())), (Place::mk(2, Squash::mk(Refl())), (Place::mk(3, Squash::mk(Refl())), (Place::mk(4, Squash::mk(Refl())), ()))))), (In::here(Nil, _), ())) }
+
+    theorem take_inside(p: Program(), needs: LinkedCode(_, _, piece_take::native, p), ws: List<u64>, few: len(ws) < pow(2, 64), count, k: u64, region: Region(count), long: len(ws) = (512 * count).toNat()): Returns(p)(Entrance::inside(take_through), (ws, (count, (k, ()))), Inl((match (piece_take(ws, count, k, region, long)).fst {
+        None => false,
+        Some(_) => true
+    }, (match (piece_take(ws, count, k, region, long)).fst {
+        None => 0,
+        Some(b) => b
+    }, ((piece_take(ws, count, k, region, long)).snd, ()))))) { piece_take::native.right(p, needs.found, needs.needs)(ws, (few, ()), count, ((), ()), k, ((), ()), region, long) }
+
+    theorem take_opens(D: Does(), s: Space, start, n, count, k: u64, there: Space::Has(s, start, n), b: Bool, x: u64, ws: List<u64>, keeps: len(ws) = n.toNat(), h: D(Entrance::inside(take_through), (Space::part(s, start, n), (count, (k, ()))), Inl((b, (x, (ws, ())))))): Opens(D, Entrance::outside(take_through), (s, (start, (n, (count, (k, ()))))), Inl((b, (x, (Space::holding(s, start, ws), ()))))) { ⟨_, ThroughAs::mk(there, h, (keeps, ()), Refl())⟩ }
+
+    fn is_there(r: Option<u64>) → Bool {
+        match r {
+            None => false,
+            Some(_) => true
+        }
+    }
+
+    fn or_none(r: Option<u64>) → u64 {
+        match r {
+            None => 0,
+            Some(b) => b
+        }
+    }
+
+    theorem take_no_call: native::given::Native::given(Entrance::outside(take_through)) = None { Refl() }
+
+    theorem take_goes(D: Does(), s: Space, at_, n, count, k: u64, b: Bool, x: u64, t: Space, h: D(Entrance::outside(take_through), (s, (at_, (n, (count, (k, ()))))), Inl((b, (x, (t, ())))))): Goes(D, take_routine.ways, Table::of_list(take_routine.params), take_code)(start(take_routine.params, (s, (at_, (n, (count, (k, ())))))), Inl((b, (x, (t, ()))))) { ⟨_, (h, Refl())⟩ }
+
+    theorem take_is(s: Space, at_, n, count, k: u64, region: Region(count), is: n = 512 * count, there: Space::Has(s, at_, n)): space_take(s, at_, n, count, k, region, is, there) = ((piece_take(Space::part(s, at_, n), count, k, region, whole_part(Space::part_len(s, at_, n, there), is))).fst, Space::holding(s, at_, (piece_take(Space::part(s, at_, n), count, k, region, whole_part(Space::part_len(s, at_, n, there), is))).snd)) { Refl() }
+
+    fn take_out(r: Pair<Option<u64>, Space>) → Left(take_routine.ways) { Inl((is_there(r.fst), (or_none(r.fst), (r.snd, ())))) }
+
+    theorem take_returns(p: Program(), none: p(Entrance::outside(take_through)) = None, needs: LinkedCode(_, _, piece_take::native, p), s: Space, at_, n, count, k: u64, region: Region(count), is: n = 512 * count, there: Space::Has(s, at_, n)): Returns(p)(Entrance::outside(take_through), (s, (at_, (n, (count, (k, ()))))), take_out(space_take(s, at_, n, count, k, region, is, there))) {
+        let ws := Space::part(s, at_, n);
+        let long := whole_part(Space::part_len(s, at_, n, there), is);
+        let got := piece_take(ws, count, k, region, long);
+        have keeps: len(got.snd) = n.toNat() := trans(_, _, _, piece_take_long(ws, count, k, region, long), cong(λ(n: u64) => n.toNat(), _, _, flip(is)));
+        let e := take_through;
+        have same_: Returns(p)(Entrance::outside(e), (s, (at_, (n, (count, (k, ()))))), Inl((is_there(got.fst), (or_none(got.fst), (Space::holding(s, at_, got.snd), ()))))) := opened_returns(p, Entrance::outside(e), none, take_no_call, _, _, Entrance::inside(e), (ws, (count, (k, ()))), Inl((is_there(got.fst), (or_none(got.fst), (got.snd, ())))), λ D h => take_opens(D, s, at_, n, count, k, there, is_there(got.fst), or_none(got.fst), got.snd, keeps, h), take_inside(p, needs, ws, in_part(there), count, k, region, long));
+        eq_subst_l(λ(r: Pair<Option<u64>, Space>) => Returns(p)(Entrance::outside(e), (s, (at_, (n, (count, (k, ()))))), take_out(r)), take_is(s, at_, n, count, k, region, is, there), same_)
+    }
+
+    // The routine is this call.
+    fn space_take::native → Native(space_take) { NativeCode::mk(take_routine, space_take_types::native.how, take_code, λ p => Pair<p(Entrance::outside(take_through)) = None, LinkedCode(_, _, piece_take::native, p)>, λ p found needs => λ s _ at_ _ n _ count _ k _ region is there => returns_right(p, take_routine, take_code, found, _, _, take_goes(Returns(p), s, at_, n, count, k, _, _, _, take_returns(p, needs.fst, needs.snd, s, at_, n, count, k, region, is, there)))) }
+}
