@@ -312,7 +312,7 @@ theorem very_slow: burn(4000) == 0 { Refl() }
     let mut session = EditorSession::default();
     let control = CheckControl {
         superseded: flag,
-        decl_timeout: None,
+        ..CheckControl::default()
     };
     let result = session.check(&cache, &path, src, &roots, &overlays, &skip, &control, &mut |_| {});
     let elapsed = started.elapsed();
@@ -352,8 +352,8 @@ theorem after_slow: 1 == 2 { Refl() }
     let overlays = BTreeMap::new();
     let skip = BTreeSet::new();
     let control = CheckControl {
-        superseded: Arc::new(AtomicBool::new(false)),
         decl_timeout: Some(Duration::from_millis(200)),
+        ..CheckControl::default()
     };
 
     let mut session = EditorSession::default();
@@ -371,5 +371,41 @@ theorem after_slow: 1 == 2 { Refl() }
         result.diagnostics[1]
     );
 
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn what_a_proof_is_first_to_use_is_there_as_on_a_fresh_open() {
+    let dir = temp_dir("first-use");
+    let cache = dir.join("cache");
+    let path = dir.join("main.hthr");
+    let base = "\
+import std::algebra::ring::classes;
+import std::num::nat;
+import std::data::list::list;
+theorem used(a, b: Nat, h: a <= b): a <= b + 1 { by omega }
+theorem same<K: AddCommMonoid>(x, y, z: K, h: x ≈ y): z + x ≈ z + x { K.refl(z + x) }
+";
+    // The checker looks for these in the text before it begins.
+    let uses = [
+        "theorem along<K: AddCommMonoid>({ x, y: K }, z: K, h: x ≈ y): z + x ≈ z + y { rw(h); K.refl(z + y) }",
+        "fn pair(x: Nat) -> Pair<Nat, Nat> { (x, x) }",
+        "theorem number<K: AddCommMonoid>(x: K): 0 + x ≈ x { K.zero_add(x) }",
+        "theorem product(a, b: Nat): a * b + b == b + b * a { by ring }",
+        "theorem turned(a, b: Nat, h: a == b): b == a { by grind }",
+        "fn two(x: Nat) -> List<Nat> { [x, x] }",
+    ];
+    let roots = Roots::new(&dir, &Ok(repo_root().join("lib"))).unwrap();
+    let (overlays, skip, control) = (BTreeMap::new(), BTreeSet::new(), CheckControl::default());
+    for used in uses {
+        let mut session = EditorSession::default();
+        let first = session.check(&cache, &path, base, &roots, &overlays, &skip, &control, &mut |_| {});
+        assert_eq!(first.diagnostics, vec![]);
+        let text = format!("{base}{used}\n");
+        let edited = session.check(&cache, &path, &text, &roots, &overlays, &skip, &control, &mut |_| {});
+        let fresh = check_document(&cache, &path, &text, &roots, &overlays, &skip, &mut |_| {});
+        assert_eq!(edited.diagnostics, fresh.diagnostics, "{used}");
+        assert_eq!(fresh.diagnostics, vec![], "{used}");
+    }
     let _ = fs::remove_dir_all(&dir);
 }

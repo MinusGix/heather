@@ -121,6 +121,72 @@ pub(super) struct Index<'a> {
     scope: Option<&'a HashSet<Symbol>>,
 }
 
+/// What has to be there before the first declaration of a text, besides the
+/// names that it mentions. A declaration that needs one of those can still ask
+/// for it. All of this can't come later, so an editor that goes on from an
+/// earlier check compares it.
+#[derive(PartialEq, Eq)]
+pub(super) struct Needs {
+    /// What its notation and its tactics use.
+    names: BTreeSet<String>,
+    /// The tokens that an import links to a class.
+    operators: Vec<String>,
+    /// The rows of the operators that a class declares.
+    declared: BTreeSet<&'static str>,
+    /// What an import registers under the name of a tactic.
+    tactics: Vec<String>,
+    /// Registrations to load as a whole.
+    tables: Vec<&'static str>,
+    pub(super) grind: bool,
+    helpers: bool,
+}
+
+impl Needs {
+    pub(super) fn of(source: &str, ast: &s::Ast<'_>, implied: &HashSet<&str>, view: &RegistryView) -> Self {
+        let mut names = BTreeSet::new();
+        let mut tables = vec![];
+        let mut add = |name: &str| { names.insert(name.to_owned()); };
+        let uses = |name| ast.symbols.contains(&name) || implied.contains(name);
+        if uses("read") { Module::read_names().for_each(|name| add(&name)); }
+        if uses("ground") { Module::ground_names().for_each(&mut add); }
+        if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Nat(..))) { add("Operator::Literal"); }
+        if ast.exprs.iter().any(|e| matches!(&e.kind, s::Expr::Tuple(xs) if xs.len() == 2)) { add("Pair::mk"); }
+        if uses("ring") || uses("linarith") { Module::ring_names().for_each(|name| add(&name)); }
+        if uses("linarith") { Module::order_names().for_each(|name| add(&name)); }
+        let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &source[t.span]).collect();
+        for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
+            if tokens.contains(op) { add(class); }
+        }
+        // The lexer leaves the two halves of a shift apart.
+        let shifts = [("<", "<<"), (">", ">>")].into_iter().filter(|(half, _)| tokens.contains(half)).map(|s| s.1);
+        let known = |op: &&str| !view.designations(op).is_empty();
+        let operators = tokens.iter().copied().chain(shifts).filter(known).map(str::to_owned).collect();
+        let declared = tokens.iter().flat_map(|token| Module::declared_rows(token)).filter(known).collect();
+        // `read` takes whatever is registered for native code.
+        if uses("read") { tables.push("native"); }
+        if uses(":rw") || uses(":rw_in") {
+            tables.push("rw");
+            add("Setoid::same_of_eq");
+        }
+        let arithmetic = ast.exprs.iter().any(|e| matches!(e.kind,
+            s::Expr::Binary(s::Binary::Add | s::Binary::Mul | s::Binary::Lt | s::Binary::Le
+                | s::Binary::Gt | s::Binary::Ge, ..)));
+        // A measured function or loop finds proofs about what its conditions say.
+        let measured = ["decreases", "while", "for"].iter().any(|t| tokens.contains(t));
+        if measured { Module::condition_names(|t| tokens.contains(t)).for_each(&mut add); }
+        // What a function that lends returns.
+        if tokens.contains("mut") { Module::condition_names(|t| t == "mut").for_each(&mut add); }
+        let helpers = arithmetic || measured || !implied.is_empty() || Module::uses_tactics(ast, s::Span { start: 0, end: u32::MAX });
+        let registered: HashSet<_> = view.table("tactic").iter().filter_map(|row| row.tactic()?.1.rsplit("::").next()).collect();
+        let tactics = ast.symbols.iter().chain(implied).filter(|name| registered.contains(*name)).map(|&name| name.to_owned()).collect();
+        Self { names, operators, declared, tactics, tables, grind: uses("grind"), helpers }
+    }
+
+    /// Whether a tactic written in Heather can run. It looks at the proofs of
+    /// what it uses.
+    pub(super) fn live(&self) -> bool { !self.tactics.is_empty() }
+}
+
 /// The imports of one module so far.
 struct Loaded<'i, 'a> {
     index: &'i Index<'a>,
@@ -262,69 +328,40 @@ impl<'a> Index<'a> {
     /// Run something in a module that has just the imports it asks for. It
     /// begins at the fork, or at the first declaration.
     fn within<T>(&self, name: &str, unit: &Unit<'_>, fork: Option<Fork>, run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<Found<T>> {
-        let ast = unit.ast();
-        let row_names: Vec<&str> = unit.rows.iter().map(|(n, ..)| n.as_str()).collect();
-        self.within_ast(name, unit.source, &ast, &row_names, fork, run)
+        let rows = unit.rows.iter().map(|(name, ..)| name.as_str());
+        self.within_text(name, unit.source, &unit.ast(), rows, fork, run)
     }
 
-    pub(super) fn within_ast<T>(
-        &self, name: &str, source: &str, ast: &s::Ast<'_>, row_names: &[&str],
-        mut fork: Option<Fork>, run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>,
-    ) -> Result<Found<T>> {
+    /// The same for a text that an editor has, which may have errors.
+    pub(super) fn within_text<'n, T>(&self, name: &str, source: &str, ast: &s::Ast<'_>, rows: impl Iterator<Item = &'n str>,
+        mut fork: Option<Fork>, run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<Found<T>>
+    {
         let view = self.view;
+        let needs = Needs::of(source, ast, &implied(ast, self.deps), view);
         let mut wanted = BTreeSet::new();
         let mut seed = |name: &str| wanted.extend(self.named(name));
         for name in &ast.symbols { seed(name); }
-        for &name in row_names { seed(name); }
+        for name in rows { seed(name); }
         for expr in &ast.exprs {
             if let s::Expr::Path(path) = &expr.kind && path.len() > 1 {
                 seed(&path.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"));
             }
         }
-        let implied = implied(ast, self.deps);
-        let uses = |name| ast.symbols.contains(&name) || implied.contains(name);
-        if uses("read") { for name in Module::read_names() { seed(&name) } }
-        if uses("ground") { for name in Module::ground_names() { seed(&name) } }
-        if ast.exprs.iter().any(|e| matches!(e.kind, s::Expr::Nat(..))) { seed("Operator::Literal"); }
-        if ast.exprs.iter().any(|e| matches!(&e.kind, s::Expr::Tuple(xs) if xs.len() == 2)) { seed("Pair::mk"); }
-        if uses("ring") || uses("linarith") { for name in Module::ring_names() { seed(&name) } }
-        if uses("linarith") { for name in Module::order_names() { seed(&name) } }
-        let tokens: BTreeSet<_> = ast.tokens.iter().map(|t| &source[t.span]).collect();
-        for (op, class) in [("!", "Not"), ("&&", "And"), ("||", "Or"), ("<=", "Ord"), ("∧", "And"), ("∨", "Or"), ("↔", "Iff")] {
-            if tokens.contains(op) { seed(class); }
-        }
-        // The lexer leaves the two halves of a shift apart.
-        let shifts = [("<", "<<"), (">", ">>")].into_iter().filter(|(half, _)| tokens.contains(half)).map(|s| s.1);
-        let links = tokens.iter().copied().chain(shifts).flat_map(|op| view.designations(op))
+        for name in &needs.names { seed(name); }
+        let links = needs.operators.iter().flat_map(|op| view.designations(op))
             .map(|row| Ok((row, self.class_of(row)?))).collect::<Result<Vec<_>>>()?;
         wanted.extend(links.iter().map(|l| l.1));
-        wanted.extend(self.operator_classes(tokens.iter().copied(), view)?);
-        let tactics = !implied.is_empty() || Module::uses_tactics(ast, s::Span { start: 0, end: u32::MAX });
+        for row in needs.declared.iter().flat_map(|op| view.designations(op)) { wanted.insert(self.class_of(row)?); }
         let mut registered = RegistryDelta::default();
-        registered.entries.extend(ast.symbols.iter().chain(&implied).filter_map(|name| self.tactics.get(name)).flatten().copied().cloned());
+        registered.entries.extend(needs.tactics.iter().filter_map(|name| self.tactics.get(name.as_str())).flatten().copied().cloned());
         let live = !registered.entries.is_empty();
-        // `read` takes whatever is registered for native code.
-        if uses("read") { registered.entries.extend(view.table("native").iter().cloned()); }
-        if uses(":rw") || uses(":rw_in") {
-            registered.entries.extend(view.table("rw").iter().cloned());
-            wanted.extend(self.named("Setoid::same_of_eq"));
-        }
+        for table in &needs.tables { registered.entries.extend(view.table(table).iter().cloned()); }
         wanted.extend(registered.entries.iter().map(|r| r.decl_id as usize));
-        let arithmetic = ast.exprs.iter().any(|e| matches!(e.kind,
-            s::Expr::Binary(s::Binary::Add | s::Binary::Mul | s::Binary::Lt | s::Binary::Le
-                | s::Binary::Gt | s::Binary::Ge, ..)));
-        // A measured function or loop finds proofs about what its conditions say.
-        let measured = ["decreases", "while", "for"].iter().any(|t| tokens.contains(t));
-        if measured { wanted.extend(Module::condition_names(|t| tokens.contains(t)).flat_map(|name| self.named(name))); }
-        // What a function that lends returns.
-        if tokens.contains("mut") { wanted.extend(Module::condition_names(|t| t == "mut").flat_map(|name| self.named(name))); }
-        if tactics || arithmetic || measured {
-            wanted.extend(self.helpers.iter().copied());
-        }
+        if needs.helpers { wanted.extend(self.helpers.iter().copied()); }
         let mut wanted: Vec<_> = wanted.into_iter().collect();
         let mut restarts = 0;
         loop {
-            let mut loaded = Loaded { index: self, sources: HashMap::default(), slots: vec![false; self.slots.len()], live, grind: uses("grind"), restart: None };
+            let mut loaded = Loaded { index: self, sources: HashMap::default(), slots: vec![false; self.slots.len()], live, grind: needs.grind, restart: None };
             let (first, mut m) = if let Some(Fork { module, slots, next }) = fork.take() {
                 loaded.slots = slots;
                 (next, module)

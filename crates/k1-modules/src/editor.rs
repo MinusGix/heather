@@ -1,23 +1,22 @@
-//! Incremental, declaration-by-declaration checking for an editor buffer.
+//! Checking an open file again after every edit.
 //!
-//! - Pinned upstream segments and import metadata are reused across edits while
-//!   imports and imported buffers do not change; upstream source files are not
-//!   re-parsed unless an edit demands a previously unloaded import slot.
-//! - Periodic `Module::copy` checkpoints (including checkpoint 0 right after
-//!   initial imports are loaded) let edits skip untouched prefix declarations.
-//! - Untouched theorems in a fast-forwarded prefix are restated via `state()`
-//!   (preserving proof-inferred universe specialization) rather than re-proved.
-//! - A proof-only edit to a theorem (including polymorphic `<α>` theorems whose
-//!   elaborated statement `(univ_params, ty)` is unchanged) stops immediately
-//!   after that theorem and reuses cached diagnostics for everything after it.
-//! - Cooperative cancellation (`heather_k1::cancel`) stops out-of-date checks
-//!   without corrupting the previous completed session state.
+//! What this finds is what `heather check` finds, except that it goes on after
+//! an error. It uses the same parts: [files] for the imports, `build_files` for
+//! the modules behind them, [lazy::Needs] for what has to be loaded at the
+//! start, and [attempt] for each declaration. It adds three shortcuts:
+//!
+//! - The modules behind the imports stay in memory while their texts are the same.
+//! - Copies of the module between two declarations let a check begin near the
+//!   first change. Theorems on the way there are stated, not proved.
+//! - After an edit to a proof, everything behind it keeps its result, if the
+//!   theorem still says the same.
+//!
+//! A session is a value: checking works on a copy, which a server keeps or
+//! drops. So a check that nobody waits for any more can't spoil anything.
 use super::*;
 use heather_elab_v2_arena::{Checked, InfoItem};
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::time::{Duration, Instant};
+use std::{path::PathBuf, sync::{Arc, Mutex, atomic::AtomicBool}, time::Instant};
+pub use heather_elab_v2_arena::Stop;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Severity {
@@ -33,79 +32,104 @@ pub struct Diagnostic {
     pub message: String,
 }
 
+impl Diagnostic {
+    fn error(span: s::Span, message: impl Into<String>) -> Self {
+        Self { span, severity: Severity::Error, message: message.into() }
+    }
+}
+
+const START: s::Span = s::Span { start: 0, end: 0 };
+
 #[derive(Clone, Debug, Default)]
 pub struct CheckResult {
     pub diagnostics: Vec<Diagnostic>,
     pub unused_imports: Vec<(String, s::Span)>,
     pub checked_decls: usize,
-    pub direct_imports: Vec<PathBuf>,
-    /// True if checking was stopped early by an external cancellation flag.
+    /// The files behind this one, however far. It has to be checked again
+    /// when one of them changes.
+    pub upstream: BTreeSet<PathBuf>,
+    /// Someone asked for it to stop, so the rest says nothing.
     pub cancelled: bool,
 }
 
-/// Reported right before elaborating each declaration root so a supervisor can
-/// identify which declaration caused an out-of-memory abort or timeout.
+/// Reported right before each declaration, so that a supervisor can tell which
+/// one took all the memory or time.
 pub struct DeclNotice<'a> {
     pub hash: Hash,
     pub name: &'a str,
     pub span: s::Span,
 }
 
-/// Per-file cancellation & timeout controls for `EditorSession::check`.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct CheckControl {
-    /// Set externally when a newer edit arrives.
+    /// Set by whoever has a newer text. It is looked at between declarations
+    /// and while one is elaborated, but not while the kernel checks one.
     pub superseded: Arc<AtomicBool>,
-    /// Per-declaration wall-clock timeout (None for no timeout).
+    /// How long one declaration may take.
     pub decl_timeout: Option<Duration>,
-}
-
-impl Default for CheckControl {
-    fn default() -> Self {
-        Self {
-            superseded: Arc::new(AtomicBool::new(false)),
-            decl_timeout: None,
-        }
-    }
+    /// The session as it is after a part of the file, now and then. Whoever
+    /// doesn't wait for the end can go on from it.
+    pub progress: Arc<Mutex<Option<EditorSession>>>,
 }
 
 const CHECKPOINT_STRIDE: usize = 8;
 const MAX_CHECKPOINTS: usize = 32;
+/// A declaration that takes this long gets a checkpoint of its own.
+const SLOW: Duration = Duration::from_millis(10);
+const PROGRESS: Duration = Duration::from_millis(500);
 
+/// The modules behind the imports of a file.
 struct PinnedUpstream {
     module_name: String,
-    import_key: Vec<(String, bool, Option<BTreeSet<String>>)>,
-    upstream_fingerprint: Hash,
-    discovery_errors: Vec<(s::Span, String)>,
-    upstream: Vec<files::Source>,
-    direct_imports: Vec<(String, s::Span)>,
-    direct_import_paths: Vec<PathBuf>,
+    imports: Vec<(String, Filter)>,
+    fingerprint: Hash,
+    files: Vec<files::Source>,
     build: Build,
     order: Vec<String>,
     slots: Vec<Symbol>,
     slot_names: HashSet<String>,
     view: RegistryView,
-    tactic_names: BTreeSet<String>,
-    implied_runs: Vec<(String, Vec<String>)>,
+    /// The declarations whose calls can run a tactic, and which.
+    runs: Vec<(String, Vec<String>)>,
 }
 
+/// What a check began with. Checkpoints of a text that needs something else
+/// at the start are of no use.
+#[derive(PartialEq)]
+struct Start {
+    needs: lazy::Needs,
+    scope: Option<HashSet<Symbol>>,
+    /// Names of imports that the file declares itself.
+    shadowed: BTreeSet<String>,
+    derives: bool,
+    /// It registers a tactic written in Heather.
+    producer: bool,
+    skip: BTreeSet<Hash>,
+}
+
+impl Start {
+    /// Nothing looks at an earlier proof, so editing one changes nothing else.
+    fn proofs_are_private(&self) -> bool {
+        !self.needs.grind && !self.needs.live() && !self.producer && !self.derives
+    }
+}
+
+/// The module right before a root.
 struct Checkpoint {
-    /// State right BEFORE elaborating declaration root `root_index`.
-    root_index: usize,
-    module: Module,
-    loaded_slots: Vec<bool>,
-    broken_names: BTreeSet<String>,
-    has_bool_taut: bool,
+    root: usize,
+    module: Mutex<Module>,
+    slots: Vec<bool>,
+    broken: BTreeSet<String>,
+    bool_taut: bool,
+    /// How long it took to get here.
+    spent: Duration,
 }
 
-#[derive(Clone)]
-struct RelativeDiagnostic {
-    start_offset: u32,
-    end_offset: u32,
-    severity: Severity,
-    message: String,
+impl Checkpoint {
+    fn module(&self) -> Module { self.module.lock().unwrap().copy() }
 }
 
+/// What a check found out about one root. The diagnostics are relative to it.
 #[derive(Clone)]
 struct CachedRoot {
     token_hash: Hash,
@@ -117,931 +141,289 @@ struct CachedRoot {
     failed: bool,
     slot_delta: usize,
     loaded_changed: bool,
-    diagnostics: Vec<RelativeDiagnostic>,
+    diagnostics: Vec<Diagnostic>,
 }
 
+/// How far a check came. After an interrupted one, `roots` are only the first.
 struct FileState {
-    header_key: Hash,
-    can_short_circuit_proofs: bool,
-    uses_grind: bool,
-    skip: BTreeSet<Hash>,
-    checkpoints: Vec<Checkpoint>,
+    start: Arc<Start>,
+    checkpoints: Vec<Arc<Checkpoint>>,
     roots: Vec<CachedRoot>,
 }
 
-/// Incremental checking state for one open editor buffer.
-#[derive(Default)]
+/// What is known about one open file. A copy costs next to nothing.
+#[derive(Clone, Default)]
 pub struct EditorSession {
-    upstream: Option<PinnedUpstream>,
-    state: Option<FileState>,
-    info_cache: Option<(usize, Hash, Vec<InfoItem>)>,
+    upstream: Option<Arc<PinnedUpstream>>,
+    /// The imports of the last text, and where it has them.
+    imports: Vec<(String, s::Span)>,
+    state: Option<Arc<FileState>>,
+    info: Option<(usize, Hash, Arc<Vec<InfoItem>>)>,
 }
 
-/// One-shot stateless check (fresh open, no retained checkpoints).
-pub fn check_document(
-    cache: &Path,
-    path: &Path,
-    text: &str,
-    roots: &files::Roots,
-    overlays: &BTreeMap<PathBuf, String>,
-    skip: &BTreeSet<Hash>,
-    on_decl: &mut dyn FnMut(DeclNotice<'_>),
-) -> CheckResult {
-    let mut session = EditorSession::default();
-    session.check(cache, path, text, roots, overlays, skip, &CheckControl::default(), on_decl)
+/// Check a text without using or keeping anything.
+pub fn check_document(cache: &Path, path: &Path, text: &str, roots: &files::Roots,
+    overlays: &BTreeMap<PathBuf, String>, skip: &BTreeSet<Hash>, on_decl: &mut dyn FnMut(DeclNotice<'_>)) -> CheckResult
+{
+    EditorSession::default().check(cache, path, text, roots, overlays, skip, &CheckControl::default(), on_decl)
 }
 
-/// Fast `Load` used when resuming from a checkpoint without rebuilding `lazy::Index`:
-/// if no declaration demands an unloaded slot, zero upstream files are parsed.
+/// Goes on from a checkpoint without the lookup tables for imports. Making
+/// those takes long, and few edits ask for an import that isn't loaded.
 struct DemandProbe {
     slots: Vec<bool>,
-    needed_index: bool,
+    asked: bool,
 }
 
 impl Load for DemandProbe {
     fn slots(&self) -> &[bool] { &self.slots }
     fn supply(&mut self, m: &mut Module, _published: bool) -> Result<bool> {
-        let wanted = m.take_wanted();
-        if wanted.is_empty() {
-            return Ok(false);
-        }
-        self.needed_index = true;
-        Err(invalid("need index"))
+        if m.take_wanted().is_empty() { return Ok(false) }
+        self.asked = true;
+        Err(invalid("needs the lookup tables"))
+    }
+}
+
+impl PinnedUpstream {
+    /// Check these files and prepare what all checks of their user need.
+    fn new(cache: &Path, module_name: String, imports: Vec<(String, Filter)>, fingerprint: Hash, files: Vec<files::Source>) -> Result<Self> {
+        let build = if files.is_empty() { Build::default() } else { build_files(cache, &files)? };
+        let order = import_order(imports.iter().map(|i| &i.0), &build.modules);
+        let mut pinned = Self { module_name, imports, fingerprint, files, build, order,
+            slots: vec![], slot_names: HashSet::default(), view: RegistryView::default(), runs: vec![] };
+        let (slots, view, runs) = {
+            let project = pinned.project()?;
+            let (slots, deps) = import_plan(&pinned.order, &project, &pinned.build.modules)?;
+            let (_, view) = registry_cache::registered(&pinned.order, &pinned.build.modules, &slots)?;
+            let runs = deps.iter().flat_map(|d| &d.unit.runs).map(|(name, tactics)| ((*name).to_owned(), tactics.clone())).collect();
+            (slots, view, runs)
+        };
+        pinned.slot_names = slots.iter().filter(|s| !s.name.starts_with('#')).map(|s| s.text().to_owned()).collect();
+        (pinned.slots, pinned.view, pinned.runs) = (slots, view, runs);
+        Ok(pinned)
+    }
+
+    fn project(&self) -> Result<Project<'_>> {
+        let project = project(&self.files)?;
+        project.0.values().try_for_each(|file| file.parse().map(drop))?;
+        Ok(project)
+    }
+
+    /// Run something with the lookup tables for imports, from a fork or from
+    /// the first declaration.
+    fn within<T>(&self, text: &str, ast: &s::Ast<'_>, rows: &[String], scope: Option<&HashSet<Symbol>>, fork: Option<Fork>,
+        run: impl Fn(usize, &mut Module, &mut dyn Load) -> Result<T>) -> Result<T>
+    {
+        let project = self.project()?;
+        let (slots, deps) = import_plan(&self.order, &project, &self.build.modules)?;
+        let index = lazy::Index::new(&deps, &slots, scope, &self.view)?;
+        Ok(index.within_text(&self.module_name, text, ast, rows.iter().map(String::as_str), fork, run)?.value)
     }
 }
 
 impl EditorSession {
-    /// Drop cached checkpoints and pinned imports (e.g. on close or config change).
-    pub fn clear(&mut self) {
-        self.upstream = None;
-        self.state = None;
-        self.info_cache = None;
-    }
+    /// The files behind the imports, as the last check read them.
+    pub fn upstream_sources(&self) -> &[files::Source] { self.upstream.as_ref().map_or(&[], |p| &p.files) }
 
-    /// Upstream module sources pinned by the latest check (for hover docs and navigation).
-    pub fn upstream_sources(&self) -> &[files::Source] {
-        self.upstream.as_ref().map_or(&[], |p| &p.upstream)
-    }
-
-    /// Resolved direct imports `(module_name, span, path)` from the latest check.
+    /// The imports of the last checked text, with their files.
     pub fn direct_import_targets(&self) -> Vec<(String, s::Span, PathBuf)> {
-        let Some(p) = &self.upstream else { return Vec::new() };
-        p.direct_imports
-            .iter()
-            .filter_map(|(name, span)| {
-                let src = p.upstream.iter().find(|s| s.name == *name)?;
-                Some((name.clone(), *span, src.path.clone()))
-            })
-            .collect()
+        let files = self.upstream_sources();
+        self.imports.iter().filter_map(|(name, span)| {
+            Some((name.clone(), *span, files.iter().find(|s| s.name == *name)?.path.clone()))
+        }).collect()
     }
 
-    /// Collect on-demand info items (goals, types, block scopes) for the
-    /// declaration containing UTF-8 byte offset `pos`. Re-elaborates only that
-    /// single declaration from its preceding checkpoint and caches the result
-    /// until that declaration's text changes.
-    pub fn info_at(&mut self, text: &str, pos: u32) -> &[InfoItem] {
-        let mut decl_ast = scoped_ast(text);
-        decl_ast.errors.clear();
-        let decl_roots: Vec<s::DeclId> = decl_ast
-            .roots
-            .iter()
-            .copied()
-            .filter(|&r| !matches!(decl_ast[leaf(&decl_ast, r).1].kind.item, Item::Import(_)))
-            .collect();
-        decl_ast.roots = decl_roots.clone();
-
-        let Some(k) = decl_roots.iter().position(|&r| {
-            let sp = decl_ast[r].span;
-            sp.start <= pos && pos <= sp.end
-        }) else {
-            return &[];
-        };
-        let target_span = decl_ast[decl_roots[k]].span;
-        let raw_hash = digest(text[target_span].as_bytes());
-        if self
-            .info_cache
-            .as_ref()
-            .is_some_and(|(idx, h, _)| *idx == k && *h == raw_hash)
-        {
-            return &self.info_cache.as_ref().unwrap().2;
-        }
-
-        let Some(st) = &self.state else { return &[] };
-        let max_cp = if st.uses_grind { 0 } else { k };
-        let Some(cp) = st.checkpoints.iter().rfind(|cp| cp.root_index <= max_cp) else {
-            return &[];
-        };
-
-        let items = self.elaborate_single_with_info(text, &decl_ast, &decl_roots, k, cp);
-        self.info_cache = Some((k, raw_hash, items));
-        &self.info_cache.as_ref().unwrap().2
-    }
-
-    fn elaborate_single_with_info(
-        &self,
-        text: &str,
-        decl_ast: &s::Ast<'_>,
-        decl_roots: &[s::DeclId],
-        target_k: usize,
-        cp: &Checkpoint,
-    ) -> Vec<InfoItem> {
-        let Some(st) = &self.state else { return Vec::new() };
-        let mut work_ast = decl_ast.clone();
-        let mut m = cp.module.copy();
-        let mut probe = DemandProbe {
-            slots: cp.loaded_slots.clone(),
-            needed_index: false,
-        };
-        if let Ok(items) = run_single_info(
-            &mut work_ast,
-            decl_ast,
-            decl_roots,
-            cp.root_index,
-            target_k,
-            st,
-            &mut m,
-            &mut probe,
-        ) {
-            return items;
-        }
-        if !probe.needed_index {
-            return Vec::new();
-        }
-        // Fallback if the declaration demanded an unloaded import slot.
-        let Some(pinned) = &self.upstream else { return Vec::new() };
-        let Ok(upstream_project) = pinned
-            .upstream
-            .iter()
-            .map(|src| {
-                let mut u = Unit::parse(&src.text)?;
-                u.label = files::label(&src.path);
-                u.imports.clone_from(&src.imports);
-                Ok((src.name.clone(), u))
-            })
-            .collect::<Result<Project<'_>>>()
-        else {
-            return Vec::new();
-        };
-        let Ok((slots, deps)) = import_plan(&pinned.order, &upstream_project, &pinned.build.modules) else {
-            return Vec::new();
-        };
-        let Ok(idx) = lazy::Index::new(&deps, &slots, None, &pinned.view) else {
-            return Vec::new();
-        };
-        let fork = Fork {
-            module: cp.module.copy(),
-            slots: cp.loaded_slots.clone(),
-            next: cp.root_index,
-        };
-        idx.within_ast(&pinned.module_name, text, decl_ast, &[], Some(fork), |start, m, load| {
-            let mut w = decl_ast.clone();
-            run_single_info(&mut w, decl_ast, decl_roots, start, target_k, st, m, load)
-        })
-        .map(|f| f.value)
-        .unwrap_or_default()
-    }
-
-    /// Check `text` incrementally against pinned imports and checkpoints.
-    pub fn check(
-        &mut self,
-        cache: &Path,
-        path: &Path,
-        text: &str,
-        roots: &files::Roots,
-        overlays: &BTreeMap<PathBuf, String>,
-        skip: &BTreeSet<Hash>,
-        control: &CheckControl,
-        on_decl: &mut dyn FnMut(DeclNotice<'_>),
-    ) -> CheckResult {
-        let mut diagnostics = Vec::new();
-        if control.superseded.load(Relaxed) {
-            return CheckResult { cancelled: true, ..Default::default() };
-        }
-        if text.len() > u32::MAX as usize {
-            diagnostics.push(Diagnostic {
-                span: s::Span { start: 0, end: 0 },
-                severity: Severity::Error,
-                message: "source exceeds 32-bit span limit".into(),
-            });
-            return CheckResult { diagnostics, ..Default::default() };
-        }
-
-        let full_ast = scoped_ast(text);
-        let discovery = match files::discover_for_editor_ast(path, text, &full_ast, roots, overlays) {
-            Ok(d) => d,
-            Err(msg) => {
-                diagnostics.push(Diagnostic {
-                    span: s::Span { start: 0, end: 0 },
-                    severity: Severity::Error,
-                    message: msg,
-                });
-                return CheckResult { diagnostics, ..Default::default() };
+    /// What the declaration at a byte of the text says about its parts: goals,
+    /// types and what is in scope. Just that one is elaborated again, from the
+    /// checkpoint before it.
+    pub fn info_at(&mut self, text: &str, pos: u32, stop: &Stop) -> Arc<Vec<InfoItem>> {
+        let mut ast = scoped_ast(text);
+        ast.errors.clear();
+        let mut roots = std::mem::take(&mut ast.roots);
+        roots.retain(|&r| !matches!(ast[leaf(&ast, r).1].kind.item, Item::Import(_)));
+        let Some(k) = roots.iter().position(|&r| ast[r].span.start <= pos && pos <= ast[r].span.end) else { return Arc::default() };
+        let hash = digest(text[ast[roots[k]].span].as_bytes());
+        if let Some((at, old, items)) = &self.info && *at == k && *old == hash { return items.clone() }
+        let (Some(state), Some(upstream)) = (&self.state, &self.upstream) else { return Arc::default() };
+        let infos: Vec<_> = roots[..=k].iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
+        if state.start.skip.contains(&infos[k].token_hash) { return Arc::default() }
+        // The text can be newer than the check.
+        let same = first_change(&state.roots, &infos);
+        let latest = if state.start.needs.grind { 0 } else { k.min(same) };
+        let Some(from) = state.checkpoints.iter().rfind(|cp| cp.root <= latest) else { return Arc::default() };
+        let run = |first: usize, m: &mut Module, load: &mut dyn Load| {
+            let mut walk = Walk::new(text, &ast, &roots, &infos, m, load, stop.clone());
+            for i in first..k {
+                walk.pass_by(i, state.roots.get(i).filter(|_| i < same), &state.start)?;
+                if stop.asked() { return Ok(vec![]) }
             }
+            walk.m.set_recording_info(true);
+            let result = walk.root(k, false, stop);
+            let items = walk.m.take_info();
+            walk.m.set_recording_info(false);
+            // What a failed declaration recorded is the most useful.
+            result.map(|_| items)
         };
-
-        let direct_import_paths: Vec<PathBuf> = discovery
-            .direct_imports
-            .iter()
-            .filter_map(|(name, _)| discovery.upstream.iter().find(|s| s.name == *name).map(|s| s.path.clone()))
-            .collect();
-
-        for (span, message) in &discovery.errors {
-            diagnostics.push(Diagnostic { span: *span, severity: Severity::Error, message: message.clone() });
+        let mut probe = DemandProbe { slots: from.slots.clone(), asked: false };
+        let mut found = run(from.root, &mut from.module(), &mut probe);
+        if probe.asked && !stop.asked() {
+            let fork = Fork { module: from.module(), slots: from.slots.clone(), next: from.root };
+            let mut ast = ast.clone();
+            ast.roots.clone_from(&roots);
+            found = upstream.within(text, &ast, &[], state.start.scope.as_ref(), Some(fork), run);
         }
+        let items = Arc::new(found.unwrap_or_default());
+        if !stop.asked() { self.info = Some((k, hash, items.clone())); }
+        items
+    }
 
-        for err in &full_ast.errors {
-            diagnostics.push(Diagnostic {
-                span: err.span,
-                severity: Severity::Error,
-                message: err.describe(text),
-            });
+    /// Check a text, using what the last check left.
+    #[allow(clippy::too_many_arguments)]
+    pub fn check(&mut self, cache: &Path, path: &Path, text: &str, roots: &files::Roots, overlays: &BTreeMap<PathBuf, String>,
+        skip: &BTreeSet<Hash>, control: &CheckControl, on_decl: &mut dyn FnMut(DeclNotice<'_>)) -> CheckResult
+    {
+        let mut result = CheckResult::default();
+        if let Err(found) = self.check_into(&mut result, cache, path, text, roots, overlays, skip, control, on_decl) {
+            result.diagnostics.push(found);
         }
-
-        let mut import_filters: BTreeMap<(u32, u32), Filter> = BTreeMap::new();
-        let mut decl_roots = Vec::new();
-        let mut seen_decl = false;
-        for &root in &full_ast.roots {
-            let (scope, id) = leaf(&full_ast, root);
-            let decl = &full_ast[id];
-            if let Item::Import(_) = &decl.kind.item {
-                if !scope.is_empty() || seen_decl {
-                    diagnostics.push(Diagnostic {
-                        span: decl.span,
-                        severity: Severity::Error,
-                        message: "imports must come before the first declaration".into(),
-                    });
-                } else {
-                    let selection = full_ast.selections.iter().find(|(r, _)| *r == id).map(|(_, names)| {
-                        names.iter().map(|name| {
-                            let prefix = full_ast.syntax.iter().find_map(|item| match item {
-                                s::Surface::Qualifier(n, path) if n == name => Some(path.as_slice()),
-                                _ => None,
-                            }).unwrap_or_default();
-                            prefix.iter().chain([name]).map(|n| full_ast[n.kind]).collect::<Vec<_>>().join("::")
-                        }).collect()
-                    });
-                    import_filters.insert((decl.span.start, decl.span.end), Filter { export: decl.kind.public, selection });
-                }
-            } else {
-                seen_decl = true;
-                decl_roots.push(root);
-            }
+        if control.superseded.load(std::sync::atomic::Ordering::Relaxed) {
+            return CheckResult { cancelled: true, upstream: result.upstream, ..Default::default() }
         }
+        result.diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
+        result
+    }
 
-        let mut import_key = Vec::with_capacity(discovery.direct_imports.len());
-        let mut valid_filters_by_span = BTreeMap::new();
-        for (dep, span) in &discovery.direct_imports {
-            let f = import_filters
-                .remove(&(span.start, span.end))
-                .unwrap_or(Filter { export: false, selection: None });
-            import_key.push((dep.clone(), f.export, f.selection.clone()));
-            valid_filters_by_span.insert((span.start, span.end), f);
-        }
-        let upstream_fingerprint = fingerprint_upstream(&discovery.upstream);
+    /// An error here is one that nothing after it can be checked without.
+    #[allow(clippy::too_many_arguments)]
+    fn check_into(&mut self, result: &mut CheckResult, cache: &Path, path: &Path, text: &str, roots: &files::Roots, overlays: &BTreeMap<PathBuf, String>,
+        skip: &BTreeSet<Hash>, control: &CheckControl, on_decl: &mut dyn FnMut(DeclNotice<'_>)) -> std::result::Result<(), Diagnostic>
+    {
+        let at_start = |e: io::Error| Diagnostic::error(START, e.to_string());
+        let stop = Stop { flag: control.superseded.clone(), deadline: None };
+        if text.len() > u32::MAX as usize { return Err(Diagnostic::error(START, "source exceeds 32-bit span limit")) }
+        let mut ast = scoped_ast(text);
+        let found = files::discover_for_editor_ast(path, text, &ast, roots, overlays).map_err(|e| Diagnostic::error(START, e))?;
+        result.upstream = found.upstream.iter().map(|f| f.path.clone()).collect();
+        let errors = &mut result.diagnostics;
+        errors.extend(found.errors.iter().map(|(span, message)| Diagnostic::error(*span, message)));
+        errors.extend(ast.errors.iter().map(|e| Diagnostic::error(e.span, e.describe(text))));
 
-        let reuse_upstream = self.upstream.as_ref().is_some_and(|pinned| {
-            pinned.module_name == discovery.module_name
-                && pinned.import_key == import_key
-                && pinned.upstream_fingerprint == upstream_fingerprint
-                && pinned.discovery_errors == discovery.errors
+        let mut filters = BTreeMap::new();
+        let mut roots = std::mem::take(&mut ast.roots);
+        let mut first = true;
+        roots.retain(|&root| {
+            let (scope, id) = leaf(&ast, root);
+            if !matches!(ast[id].kind.item, Item::Import(_)) { first = false; return true }
+            let span = ast[id].span;
+            if first && scope.is_empty() { filters.insert(span.start, Filter::of(&ast, id)); } else { errors.push(Diagnostic::error(span, LATE_IMPORT)); }
+            false
         });
-
-        if !reuse_upstream {
-            self.state = None;
-            let built = if discovery.upstream.is_empty() {
-                Ok(Build::default())
-            } else {
-                let _guard = heather_k1::cancel::scope(control.superseded.clone(), None);
-                build_files(cache, &discovery.upstream)
-            };
-            if control.superseded.load(Relaxed) {
-                return CheckResult { cancelled: true, direct_imports: direct_import_paths, ..Default::default() };
-            }
-            let build = match built {
-                Ok(b) => b,
-                Err(err) => {
-                    self.upstream = None;
-                    let span = discovery
-                        .direct_imports
-                        .first()
-                        .map_or(s::Span { start: 0, end: 0 }, |(_, s)| *s);
-                    diagnostics.push(Diagnostic {
-                        span,
-                        severity: Severity::Error,
-                        message: err.to_string(),
-                    });
-                    return CheckResult {
-                        diagnostics,
-                        unused_imports: Vec::new(),
-                        checked_decls: 0,
-                        direct_imports: direct_import_paths,
-                        cancelled: false,
-                    };
-                }
-            };
-            let pinned = match build_pinned_upstream(
-                discovery,
-                import_key,
-                upstream_fingerprint,
-                direct_import_paths.clone(),
-                build,
-            ) {
-                Ok(p) => p,
-                Err((span, msg)) => {
-                    self.upstream = None;
-                    diagnostics.push(Diagnostic { span, severity: Severity::Error, message: msg });
-                    return CheckResult { diagnostics, direct_imports: direct_import_paths, ..Default::default() };
-                }
-            };
-            self.upstream = Some(pinned);
-        } else if let Some(pinned) = &mut self.upstream {
-            pinned.direct_imports = discovery.direct_imports;
+        let (names, spans): (Vec<_>, Vec<_>) = found.direct_imports.iter().filter(|(_, span)| filters.contains_key(&span.start)).cloned().unzip();
+        let filters: Vec<_> = spans.iter().map(|span: &s::Span| filters[&span.start].clone()).collect();
+        let imports: Vec<_> = names.iter().cloned().zip(filters.iter().cloned()).collect();
+        self.imports = names.iter().cloned().zip(spans.iter().copied()).collect();
+        let fingerprint = fingerprint(&found.upstream);
+        if self.upstream.as_ref().is_none_or(|p| p.module_name != found.module_name || p.imports != imports || p.fingerprint != fingerprint) {
+            (self.state, self.info, self.upstream) = (None, None, None);
+            let built = PinnedUpstream::new(cache, found.module_name, imports, fingerprint, found.upstream);
+            self.upstream = Some(Arc::new(built.map_err(|e| Diagnostic::error(spans.first().copied().unwrap_or(START), e.to_string()))?));
         }
+        let upstream = self.upstream.clone().unwrap();
+        if stop.asked() { return Ok(()) }
 
-        let pinned = self.upstream.as_ref().unwrap();
-        let mut valid_imports = Vec::new();
-        let mut valid_filters = Vec::new();
-        let mut valid_spans = Vec::new();
-        for (dep, span) in &pinned.direct_imports {
-            if !pinned.build.modules.contains_key(dep.as_str()) {
-                continue;
-            }
-            valid_imports.push(dep.clone());
-            valid_spans.push(*span);
-            valid_filters.push(
-                valid_filters_by_span
-                    .remove(&(span.start, span.end))
-                    .unwrap_or(Filter { export: false, selection: None }),
-            );
-        }
+        let own: Vec<_> = roots.iter().flat_map(|&root| { let (scope, id) = leaf(&ast, root); declared_names(&ast, &scope, id) }).collect();
+        let mut hidden = vec![];
+        let (scope, _) = visibility_of(&names, &filters, &spans, &own.iter().map(String::as_str).collect(), &upstream.build.modules, &upstream.slots, &mut hidden);
+        errors.extend(hidden.into_iter().map(|(span, message)| Diagnostic::error(span, message)));
 
-        let mut own_names_owned = Vec::new();
-        let mut has_derives = false;
-        for &root in &decl_roots {
-            let (scope, id) = leaf(&full_ast, root);
-            if matches!(full_ast[id].kind.item, Item::Axiom(..))
-                && matches!(derive_wire::request(&full_ast, id), Ok(Some(_)))
-            {
-                has_derives = true;
-            }
-            collect_declared_names(&full_ast, &scope, id, &mut own_names_owned);
-        }
-        let own_set: HashSet<&str> = own_names_owned.iter().map(String::as_str).collect();
-        let mut vis_errors = Vec::new();
-        let (scope, _hidden) = visibility_of(
-            &valid_imports,
-            &valid_filters,
-            &valid_spans,
-            &own_set,
-            &pinned.build.modules,
-            &pinned.slots,
-            &mut vis_errors,
-        );
-        for (span, message) in vis_errors {
-            diagnostics.push(Diagnostic { span, severity: Severity::Error, message });
-        }
-
-        let mut decl_ast = full_ast;
-        decl_ast.errors.clear();
-        decl_ast.roots = decl_roots.clone();
-
-        let root_infos: Vec<RootInfo> = decl_roots
-            .iter()
-            .map(|&root| compute_root_info(text, &decl_ast, root))
-            .collect();
-
-        let use_lazy = !pinned.slots.is_empty() && !has_derives;
-        let (header_key, uses_grind_or_custom, uses_grind) =
-            compute_header_key(pinned, text, &decl_ast, &own_names_owned, use_lazy, has_derives, scope.as_ref());
-        let can_short_circuit = !uses_grind_or_custom && !has_derives;
-
-        let prev_state = self.state.take();
-        let usable = prev_state.as_ref().is_some_and(|st| {
-            st.header_key == header_key
-                && st.skip == *skip
-                && !st.checkpoints.is_empty()
+        ast.errors.clear();
+        ast.roots.clone_from(&roots);
+        let implied = implied_by(&ast, upstream.runs.iter().map(|(name, tactics)| (name.as_str(), tactics)));
+        let start = Arc::new(Start {
+            needs: lazy::Needs::of(text, &ast, &implied, &upstream.view),
+            scope,
+            shadowed: own.iter().filter(|name| upstream.slot_names.contains(*name)).cloned().collect(),
+            derives: roots.iter().any(|&root| {
+                let id = leaf(&ast, root).1;
+                matches!(ast[id].kind.item, Item::Axiom(..)) && matches!(derive_wire::request(&ast, id), Ok(Some(_)))
+            }),
+            producer: ast.decls.iter().any(|d| matches!(d.kind.item, Item::Register(table, _) if ast[table.kind] == "tactic")),
+            skip: skip.clone(),
         });
-
-        let plan = if usable {
-            let st = prev_state.as_ref().unwrap();
-            let first_diff = find_first_diff(&st.roots, &root_infos);
-            let proof_only = can_short_circuit
-                && st.can_short_circuit_proofs
-                && root_infos.len() == st.roots.len()
-                && first_diff < root_infos.len()
-                && st.roots[first_diff + 1..]
-                    .iter()
-                    .zip(&root_infos[first_diff + 1..])
-                    .all(|(old, new)| root_unchanged(old, new))
-                && st.roots[first_diff].is_theorem
-                && root_infos[first_diff].is_theorem
-                && st.roots[first_diff].sig_hash == root_infos[first_diff].sig_hash
-                && st.roots[first_diff].stmt_hash.is_some()
-                && st.roots[first_diff].slot_delta == 1
-                && !st.roots[first_diff].loaded_changed
-                && !skip.contains(&st.roots[first_diff].token_hash)
-                && !skip.contains(&root_infos[first_diff].token_hash);
-
-            let max_cp_idx = if uses_grind || st.uses_grind { 0 } else { first_diff };
-            let cp_pos = st
-                .checkpoints
-                .iter()
-                .rposition(|cp| cp.root_index <= max_cp_idx);
-            cp_pos.map(|pos| ResumePlan {
-                cp_pos: pos,
-                first_diff,
-                proof_only,
-            })
-        } else {
-            None
+        let infos: Vec<_> = roots.iter().map(|&root| RootInfo::of(text, &ast, root)).collect();
+        let old = self.state.clone().filter(|old| old.start == start);
+        let plan = old.as_deref().and_then(|old| Resume::plan(old, &infos));
+        let on_decl = std::cell::RefCell::new(on_decl);
+        let save = |state: FileState| {
+            let state = Some(Arc::new(state));
+            *control.progress.lock().unwrap() = Some(Self { upstream: self.upstream.clone(), imports: self.imports.clone(), state, info: None });
         };
-
-        let on_decl_cell = std::cell::RefCell::new(on_decl);
-
-        // Fast path: when resuming from a checkpoint, try elaborating directly
-        // against `cp.module.copy()` without re-parsing any upstream files.
-        // Only if a declaration demands an unloaded import slot do we build
-        // `upstream_project` + `lazy::Index`.
-        let mut fast_result: Option<Result<IncrementalPass>> = None;
-        if let (Some(st), Some(p)) = (prev_state.as_ref(), plan.as_ref()) {
-            let cp = &st.checkpoints[p.cp_pos];
-            let mut m = cp.module.copy();
-            if use_lazy {
-                let mut probe = DemandProbe {
-                    slots: cp.loaded_slots.clone(),
-                    needed_index: false,
-                };
-                let res = elaborate_incremental(
-                    text,
-                    &decl_ast,
-                    &root_infos,
-                    &mut m,
-                    &mut probe,
-                    true,
-                    skip,
-                    control,
-                    can_short_circuit,
-                    uses_grind,
-                    Some(st),
-                    Some(p),
-                    &mut |notice| (on_decl_cell.borrow_mut())(notice),
-                );
-                if !probe.needed_index {
-                    fast_result = Some(res);
-                }
-            } else {
-                fast_result = Some(elaborate_incremental(
-                    text,
-                    &decl_ast,
-                    &root_infos,
-                    &mut m,
-                    &mut Everything,
-                    false,
-                    skip,
-                    control,
-                    can_short_circuit,
-                    uses_grind,
-                    Some(st),
-                    Some(p),
-                    &mut |notice| (on_decl_cell.borrow_mut())(notice),
-                ));
-            }
-        }
-
-        let run_result: Result<IncrementalPass> = match fast_result {
-            Some(res) => res,
-            None => {
-                // Full path: parse pinned upstream units to construct `deps` and `lazy::Index`.
-                let upstream_project: Project<'_> = match pinned
-                    .upstream
-                    .iter()
-                    .map(|src| {
-                        let mut u = Unit::parse(&src.text)?;
-                        u.label = files::label(&src.path);
-                        u.imports.clone_from(&src.imports);
-                        Ok((src.name.clone(), u))
-                    })
-                    .collect::<Result<_>>()
-                {
-                    Ok(p) => p,
-                    Err(err) => {
-                        self.state = prev_state;
-                        diagnostics.push(Diagnostic {
-                            span: s::Span { start: 0, end: 0 },
-                            severity: Severity::Error,
-                            message: err.to_string(),
-                        });
-                        return CheckResult { diagnostics, direct_imports: pinned.direct_import_paths.clone(), ..Default::default() };
-                    }
-                };
-                let (slots, deps) = match import_plan(&pinned.order, &upstream_project, &pinned.build.modules) {
-                    Ok(pl) => pl,
-                    Err(err) => {
-                        self.state = prev_state;
-                        diagnostics.push(Diagnostic {
-                            span: s::Span { start: 0, end: 0 },
-                            severity: Severity::Error,
-                            message: err.to_string(),
-                        });
-                        return CheckResult { diagnostics, direct_imports: pinned.direct_import_paths.clone(), ..Default::default() };
-                    }
-                };
-                let row_name_refs: Vec<&str> = own_names_owned.iter().map(String::as_str).collect();
-                if use_lazy {
-                    lazy::Index::new(&deps, &slots, scope.as_ref(), &pinned.view).and_then(|idx| {
-                        let fork = plan.as_ref().map(|p| {
-                            let cp = &prev_state.as_ref().unwrap().checkpoints[p.cp_pos];
-                            Fork {
-                                module: cp.module.copy(),
-                                slots: cp.loaded_slots.clone(),
-                                next: cp.root_index,
-                            }
-                        });
-                        idx.within_ast(
-                            &pinned.module_name,
-                            text,
-                            &decl_ast,
-                            &row_name_refs,
-                            fork,
-                            |start_root, m, load| {
-                                let active_plan = plan.as_ref().filter(|p| {
-                                    let st = prev_state.as_ref().unwrap();
-                                    start_root == st.checkpoints[p.cp_pos].root_index
-                                });
-                                elaborate_incremental(
-                                    text,
-                                    &decl_ast,
-                                    &root_infos,
-                                    m,
-                                    load,
-                                    true,
-                                    skip,
-                                    control,
-                                    can_short_circuit,
-                                    uses_grind,
-                                    prev_state.as_ref(),
-                                    active_plan,
-                                    &mut |notice| (on_decl_cell.borrow_mut())(notice),
-                                )
-                            },
-                        )
-                        .map(|found| found.value)
-                    })
-                } else {
-                    let implied_tactics = implied(&decl_ast, &deps);
-                    let live = pinned.view.table("tactic").iter().any(|row| {
-                        row.tactic().is_some_and(|(_, name)| {
-                            let name = name.rsplit("::").next().unwrap();
-                            decl_ast.symbols.contains(&name) || implied_tactics.contains(name)
-                        })
-                    });
-                    with_imports(&pinned.module_name, &deps, &slots, None, live, &pinned.view, scope.as_ref())
-                        .and_then(|mut m| {
-                            elaborate_incremental(
-                                text,
-                                &decl_ast,
-                                &root_infos,
-                                &mut m,
-                                &mut Everything,
-                                false,
-                                skip,
-                                control,
-                                can_short_circuit,
-                                uses_grind,
-                                None,
-                                None,
-                                &mut |notice| (on_decl_cell.borrow_mut())(notice),
-                            )
-                        })
-                }
-            }
+        let run = |m: &mut Module, load: &mut dyn Load, plan: Option<&Resume<'_>>| {
+            let mut walk = Walk::new(text, &ast, &roots, &infos, m, load, stop.clone());
+            walk.check(&start, plan, control.decl_timeout, &mut |notice| (on_decl.borrow_mut())(notice), &save)
         };
-
-        match run_result {
-            Ok(pass) => {
-                if pass.cancelled {
-                    self.state = prev_state;
-                    return CheckResult {
-                        cancelled: true,
-                        direct_imports: pinned.direct_import_paths.clone(),
-                        ..Default::default()
-                    };
-                }
-                let mut new_checkpoints = Vec::new();
-                if let (Some(mut st), Some(p)) = (prev_state, plan)
-                    && !pass.restarted
-                {
-                    let keep_until = p.cp_pos + 1;
-                    st.checkpoints.truncate(keep_until);
-                    new_checkpoints = st.checkpoints;
-                }
-                for cp in pass.new_checkpoints {
-                    if new_checkpoints.last().is_none_or(|last| last.root_index < cp.root_index) {
-                        new_checkpoints.push(cp);
-                    }
-                }
-                trim_checkpoints(&mut new_checkpoints);
-                self.state = Some(FileState {
-                    header_key,
-                    can_short_circuit_proofs: can_short_circuit,
-                    uses_grind,
-                    skip: skip.clone(),
-                    checkpoints: new_checkpoints,
-                    roots: pass.cached_roots,
-                });
-                diagnostics.extend(pass.diagnostics);
-                diagnostics.sort_by_key(|d| (d.span.start, d.span.end));
-                let unused_imports = if diagnostics.is_empty() && !valid_imports.is_empty() {
-                    detect_unused_imports(
-                        text,
-                        &decl_ast,
-                        pinned,
-                        &valid_imports,
-                        &valid_filters,
-                        &valid_spans,
-                    )
-                } else {
-                    Vec::new()
-                };
-                CheckResult {
-                    diagnostics,
-                    unused_imports,
-                    checked_decls: pass.checked_decls,
-                    direct_imports: pinned.direct_import_paths.clone(),
-                    cancelled: false,
-                }
-            }
-            Err(err) => {
-                self.state = prev_state;
-                diagnostics.push(Diagnostic {
-                    span: s::Span { start: 0, end: 0 },
-                    severity: Severity::Error,
-                    message: err.to_string(),
-                });
-                CheckResult {
-                    diagnostics,
-                    unused_imports: Vec::new(),
-                    checked_decls: 0,
-                    direct_imports: pinned.direct_import_paths.clone(),
-                    cancelled: false,
-                }
-            }
+        // Only what derives something needs all imports.
+        let on_demand = !upstream.slots.is_empty() && !start.derives;
+        let mut done = None;
+        if let Some(plan) = &plan {
+            let mut probe = DemandProbe { slots: plan.from.slots.clone(), asked: false };
+            let load: &mut dyn Load = if on_demand { &mut probe } else { &mut Everything };
+            let result = run(&mut plan.from.module(), load, Some(plan));
+            if !probe.asked { done = Some(result); }
         }
+        let done = match done {
+            Some(done) => done,
+            None if stop.asked() => return Ok(()),
+            None if on_demand => {
+                let fork = plan.as_ref().map(|p| Fork { module: p.from.module(), slots: p.from.slots.clone(), next: p.from.root });
+                // A fork that has to begin again begins at the first declaration.
+                let forked = std::cell::Cell::new(fork.is_some());
+                upstream.within(text, &ast, &own, start.scope.as_ref(), fork, |_, m, load| run(m, load, plan.as_ref().filter(|_| forked.replace(false))))
+            }
+            None => upstream.project().and_then(|project| {
+                let (slots, deps) = import_plan(&upstream.order, &project, &upstream.build.modules)?;
+                let mut m = with_imports(&upstream.module_name, &deps, &slots, None, start.needs.live(), &upstream.view, start.scope.as_ref())?;
+                run(&mut m, &mut Everything, None)
+            }),
+        };
+        let outcome = done.map_err(at_start)?;
+        // An interrupted check that began at a change in a proof knows less
+        // than the one before it, which says what follows from that proof.
+        if !outcome.stopped || !plan.as_ref().is_some_and(|p| p.proof_only) { self.state = Some(Arc::new(outcome.state)); }
+        if outcome.stopped { return Ok(()) }
+        result.diagnostics.extend(outcome.diagnostics);
+        result.checked_decls = outcome.checked;
+        if result.diagnostics.is_empty() {
+            result.unused_imports = detect_unused_imports(text, &ast, &upstream.build, &names, &filters, &spans);
+        }
+        Ok(())
     }
 }
 
-/// Fast-forward `start..target_k` without recording, then elaborate `target_k`
-/// with `record_info` enabled and return its harvested `InfoItem`s.
-#[allow(clippy::too_many_arguments)]
-fn run_single_info(
-    work_ast: &mut s::Ast<'_>,
-    base_ast: &s::Ast<'_>,
-    decl_roots: &[s::DeclId],
-    start: usize,
-    target_k: usize,
-    st: &FileState,
-    m: &mut Module,
-    load: &mut dyn Load,
-) -> Result<Vec<InfoItem>> {
-    for i in start..target_k {
-        let root = decl_roots[i];
-        let (_, id) = leaf(work_ast, root);
-        if let Some(old) = st.roots.get(i)
-            && st.can_short_circuit_proofs
-            && old.is_theorem
-            && !old.failed
-            && old.slot_delta == 1
-        {
-            let known = old.stmt_known.as_ref().map(|(u, ty)| (*u, ty));
-            state(work_ast, id, known);
-            work_ast.roots.clear();
-            work_ast.roots.push(root);
-            if attempt_elab(m, load, work_ast, false)?.is_ok() {
-                continue;
-            }
-            work_ast.decls[id.0 as usize] = base_ast.decls[id.0 as usize].clone();
-        }
-        work_ast.roots.clear();
-        work_ast.roots.push(root);
-        if attempt_elab(m, load, work_ast, false)?.is_err()
-            && matches!(work_ast[id].kind.item, Item::Theorem(..))
-        {
-            state(work_ast, id, None);
-            work_ast.roots.clear();
-            work_ast.roots.push(root);
-            let _ = attempt_elab(m, load, work_ast, false)?;
-        }
-    }
-    let target_root = decl_roots[target_k];
-    work_ast.roots.clear();
-    work_ast.roots.push(target_root);
-    m.set_recording_info(true);
-    let res = attempt_elab(m, load, work_ast, false);
-    let items = m.take_info();
-    m.set_recording_info(false);
-    // Propagate restarts (`Err(io::Error)`), but keep harvested info on elab failure!
-    let _ = res?;
-    Ok(items)
+/// What a check starts from instead of the first declaration.
+struct Resume<'a> {
+    old: &'a FileState,
+    from: &'a Checkpoint,
+    /// The first root that changed.
+    first: usize,
+    /// Nothing else changed than the proof of that one.
+    proof_only: bool,
 }
 
-fn build_pinned_upstream(
-    discovery: files::OverlayDiscovery,
-    import_key: Vec<(String, bool, Option<BTreeSet<String>>)>,
-    upstream_fingerprint: Hash,
-    direct_import_paths: Vec<PathBuf>,
-    build: Build,
-) -> std::result::Result<PinnedUpstream, (s::Span, String)> {
-    let upstream_project: Project<'_> = discovery
-        .upstream
-        .iter()
-        .map(|src| {
-            let mut u = Unit::parse(&src.text)?;
-            u.label = files::label(&src.path);
-            u.imports.clone_from(&src.imports);
-            Ok((src.name.clone(), u))
-        })
-        .collect::<Result<_>>()
-        .map_err(|e| (s::Span { start: 0, end: 0 }, e.to_string()))?;
-
-    let mut seen_mods = BTreeSet::new();
-    let mut order = Vec::new();
-    for (dep, _) in &discovery.direct_imports {
-        let Some(seg) = build.modules.get(dep.as_str()) else { continue };
-        for module in seg.dependencies.iter().chain([dep]) {
-            if seen_mods.insert(module.clone()) {
-                order.push(module.clone());
-            }
-        }
+impl<'a> Resume<'a> {
+    fn plan(old: &'a FileState, new: &[RootInfo]) -> Option<Self> {
+        let first = first_change(&old.roots, new);
+        let from = old.checkpoints.iter().rfind(|cp| cp.root <= if old.start.needs.grind { 0 } else { first })?;
+        let proof_only = old.start.proofs_are_private() && old.roots.len() == new.len() && first < new.len()
+            && old.roots[first + 1..].iter().zip(&new[first + 1..]).all(|(old, new)| unchanged(old, new))
+            && {
+                let (was, now) = (&old.roots[first], &new[first]);
+                was.is_theorem && now.is_theorem && was.sig_hash == now.sig_hash && was.stmt_hash.is_some()
+                    && was.slot_delta == 1 && !was.loaded_changed
+                    && !old.start.skip.contains(&was.token_hash) && !old.start.skip.contains(&now.token_hash)
+            };
+        Some(Self { old, from, first, proof_only })
     }
-
-    let (slots, deps) = import_plan(&order, &upstream_project, &build.modules)
-        .map_err(|e| (s::Span { start: 0, end: 0 }, e.to_string()))?;
-    let view = collect_registry_view(&order, &build.modules, &slots).map_err(|msg| {
-        let span = discovery
-            .direct_imports
-            .first()
-            .map_or(s::Span { start: 0, end: 0 }, |(_, s)| *s);
-        (span, msg)
-    })?;
-
-    let slot_names: HashSet<String> = slots
-        .iter()
-        .filter(|s| !s.name.starts_with('#'))
-        .map(|s| s.text().to_owned())
-        .collect();
-    let tactic_names: BTreeSet<String> = view
-        .table("tactic")
-        .iter()
-        .filter_map(|row| Some(row.tactic()?.1.rsplit("::").next()?.to_owned()))
-        .collect();
-    let implied_runs: Vec<(String, Vec<String>)> = deps
-        .iter()
-        .flat_map(|d| d.unit.runs.iter().map(|(k, v)| ((*k).to_owned(), v.clone())))
-        .collect();
-
-    drop(deps);
-    drop(upstream_project);
-
-    Ok(PinnedUpstream {
-        module_name: discovery.module_name,
-        import_key,
-        upstream_fingerprint,
-        discovery_errors: discovery.errors,
-        upstream: discovery.upstream,
-        direct_imports: discovery.direct_imports,
-        direct_import_paths,
-        build,
-        order,
-        slots,
-        slot_names,
-        view,
-        tactic_names,
-        implied_runs,
-    })
-}
-
-fn compute_header_key(
-    pinned: &PinnedUpstream,
-    source: &str,
-    ast: &s::Ast<'_>,
-    own_names: &[String],
-    use_lazy: bool,
-    has_derives: bool,
-    scope: Option<&HashSet<Symbol>>,
-) -> (Hash, bool, bool) {
-    let mut implied_tactics: HashSet<&str> = HashSet::default();
-    if !pinned.implied_runs.is_empty() {
-        let syms: HashSet<&str> = ast.symbols.iter().copied().collect();
-        for (name, tactics) in &pinned.implied_runs {
-            if syms.contains(name.as_str()) {
-                implied_tactics.extend(tactics.iter().map(String::as_str));
-            }
-        }
-    }
-    let uses = |name: &str| ast.symbols.contains(&name) || implied_tactics.contains(name);
-    let tokens: BTreeSet<&str> = ast.tokens.iter().map(|t| &source[t.span]).collect();
-    let shifts = [("<", "<<"), (">", ">>")]
-        .into_iter()
-        .filter(|(half, _)| tokens.contains(half))
-        .map(|s| s.1);
-    let mut link_keys: BTreeSet<(&str, &str, &str)> = BTreeSet::new();
-    for op in tokens.iter().copied().chain(shifts) {
-        for row in pinned.view.designations(op) {
-            link_keys.insert((row.op.as_str(), row.method_sym.as_str(), row.class_sym.as_str()));
-        }
-    }
-    for op in tokens.iter().copied().flat_map(Module::declared_rows) {
-        for row in pinned.view.designations(op) {
-            link_keys.insert((row.op.as_str(), row.method_sym.as_str(), row.class_sym.as_str()));
-        }
-    }
-    let tactics = !implied_tactics.is_empty()
-        || Module::uses_tactics(ast, s::Span { start: 0, end: u32::MAX });
-    let mut used_tactics: BTreeSet<&str> = BTreeSet::new();
-    for &name in ast.symbols.iter().chain(&implied_tactics) {
-        if pinned.tactic_names.contains(name) {
-            used_tactics.insert(name);
-        }
-    }
-    let live = !used_tactics.is_empty();
-    let uses_read = uses("read");
-    let arithmetic = ast.exprs.iter().any(|e| {
-        matches!(
-            e.kind,
-            s::Expr::Binary(
-                s::Binary::Add
-                    | s::Binary::Mul
-                    | s::Binary::Lt
-                    | s::Binary::Le
-                    | s::Binary::Gt
-                    | s::Binary::Ge,
-                ..
-            )
-        )
-    });
-    let measured = ["decreases", "while", "for"].iter().any(|t| tokens.contains(t));
-    let uses_mut = tokens.contains("mut");
-    let uses_grind = uses("grind");
-    let registers_tactic = ast
-        .decls
-        .iter()
-        .any(|d| matches!(d.kind.item, Item::Register(t, _) if ast[t.kind] == "tactic"));
-    let uses_grind_or_custom = uses_grind || live || registers_tactic;
-
-    let mut bytes = Vec::new();
-    for flag in [
-        use_lazy,
-        has_derives,
-        uses_read,
-        uses("ground"),
-        uses("ring"),
-        uses("linarith"),
-        tactics,
-        arithmetic,
-        measured,
-        uses_mut,
-        live,
-        uses_grind,
-        registers_tactic,
-    ] {
-        bytes.push(flag as u8);
-    }
-    for op in ["!", "&&", "||", "<=", "∧", "∨", "↔"] {
-        bytes.push(tokens.contains(op) as u8);
-    }
-    bytes.extend((link_keys.len() as u64).to_le_bytes());
-    for (op, m, c) in link_keys {
-        field(&mut bytes, op.as_bytes());
-        field(&mut bytes, m.as_bytes());
-        field(&mut bytes, c.as_bytes());
-    }
-    bytes.extend((used_tactics.len() as u64).to_le_bytes());
-    for t in used_tactics {
-        field(&mut bytes, t.as_bytes());
-    }
-    let mut shadowed: BTreeSet<&str> = BTreeSet::new();
-    for name in own_names {
-        if pinned.slot_names.contains(name) {
-            shadowed.insert(name.as_str());
-        }
-    }
-    bytes.extend((shadowed.len() as u64).to_le_bytes());
-    for name in shadowed {
-        field(&mut bytes, name.as_bytes());
-    }
-    if let Some(scope) = scope {
-        bytes.push(1);
-        let mut syms: Vec<(&str, &str)> = scope.iter().map(|s| (s.module.as_str(), s.name.as_str())).collect();
-        syms.sort_unstable();
-        bytes.extend((syms.len() as u64).to_le_bytes());
-        for (m, n) in syms {
-            field(&mut bytes, m.as_bytes());
-            field(&mut bytes, n.as_bytes());
-        }
-    } else {
-        bytes.push(0);
-    }
-    (digest(&bytes), uses_grind_or_custom, uses_grind)
 }
 
 struct RootInfo {
@@ -1054,316 +436,212 @@ struct RootInfo {
     is_theorem: bool,
 }
 
-struct ResumePlan {
-    cp_pos: usize,
-    first_diff: usize,
-    proof_only: bool,
-}
-
-struct IncrementalPass {
+struct Outcome {
+    state: FileState,
     diagnostics: Vec<Diagnostic>,
-    checked_decls: usize,
-    cached_roots: Vec<CachedRoot>,
-    new_checkpoints: Vec<Checkpoint>,
-    restarted: bool,
-    cancelled: bool,
+    checked: usize,
+    stopped: bool,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn elaborate_incremental(
-    source: &str,
-    base_ast: &s::Ast<'_>,
-    root_infos: &[RootInfo],
-    m: &mut Module,
-    load: &mut dyn Load,
-    on_demand: bool,
-    skip: &BTreeSet<Hash>,
-    control: &CheckControl,
-    can_short_circuit: bool,
-    uses_grind: bool,
-    prev_state: Option<&FileState>,
-    plan: Option<&ResumePlan>,
-    on_decl: &mut dyn FnMut(DeclNotice<'_>),
-) -> Result<IncrementalPass> {
-    let mut work_ast = base_ast.clone();
-    let roots = std::mem::take(&mut work_ast.roots);
-    let mut diagnostics = Vec::new();
-    let mut cached_roots: Vec<CachedRoot> = Vec::with_capacity(roots.len());
-    let mut new_checkpoints: Vec<Checkpoint> = Vec::new();
-    let mut checked_decls = 0usize;
+type Answer = std::result::Result<Vec<Checked>, heather_elab_v2_arena::Error>;
 
-    let (start_idx, first_diff, mut broken_names, mut has_bool_taut, restarted) = match (prev_state, plan) {
-        (Some(st), Some(p)) => {
-            let cp = &st.checkpoints[p.cp_pos];
-            for i in 0..p.first_diff {
-                let old = &st.roots[i];
-                let info = &root_infos[i];
-                diagnostics.extend(reanchor_diagnostics(&old.diagnostics, info.span.start));
-                if !old.failed {
-                    checked_decls += 1;
-                }
-                cached_roots.push(old.clone());
-            }
-            (cp.root_index, p.first_diff, cp.broken_names.clone(), cp.has_bool_taut, false)
-        }
-        _ => {
-            new_checkpoints.push(Checkpoint {
-                root_index: 0,
-                module: m.copy(),
-                loaded_slots: load.slots().to_vec(),
-                broken_names: BTreeSet::new(),
-                has_bool_taut: false,
-            });
-            (0, 0, BTreeSet::new(), false, true)
-        }
-    };
+/// On the way through the declarations of a text.
+struct Walk<'w> {
+    text: &'w str,
+    ast: &'w s::Ast<'w>,
+    /// The same with one root, and with theorems that are only stated.
+    work: s::Ast<'w>,
+    roots: &'w [s::DeclId],
+    infos: &'w [RootInfo],
+    m: &'w mut Module,
+    load: &'w mut dyn Load,
+    /// Names of declarations that failed and have no statement.
+    broken: BTreeSet<String>,
+    bool_taut: bool,
+    stop: Stop,
+}
 
-    // Fast-forward untouched declarations `start_idx .. first_diff`.
-    if let (Some(st), Some(p)) = (prev_state, plan) {
-        for i in start_idx..p.first_diff {
-            if control.superseded.load(Relaxed) {
-                return Ok(cancelled_pass());
-            }
-            let root = roots[i];
-            let (_, id) = leaf(&work_ast, root);
-            let old = &st.roots[i];
-            let info = &root_infos[i];
-            if info.name == "bool_taut" {
-                has_bool_taut = true;
-            }
-            if skip.contains(&info.token_hash) {
-                let _ = recover_failed_root(&mut work_ast, root, &info.scope, id, m, load, &mut broken_names)?;
-                continue;
-            }
-            if can_short_circuit && old.is_theorem && !old.failed && old.slot_delta == 1 {
-                let known = old.stmt_known.as_ref().map(|(u, ty)| (*u, ty));
-                state(&mut work_ast, id, known);
-                work_ast.roots.clear();
-                work_ast.roots.push(root);
-                let _guard = heather_k1::cancel::scope(control.superseded.clone(), None);
-                match attempt_elab(m, load, &mut work_ast, false)? {
-                    Ok(_) => continue,
-                    Err(e) if e.message == "cancelled" && control.superseded.load(Relaxed) => {
-                        return Ok(cancelled_pass());
-                    }
-                    Err(_) => {
-                        // Restore original item if stating failed unexpectedly.
-                        work_ast.decls[id.0 as usize] = base_ast.decls[id.0 as usize].clone();
-                    }
-                }
-            }
-            work_ast.roots.clear();
-            work_ast.roots.push(root);
-            let _guard = heather_k1::cancel::scope(control.superseded.clone(), None);
-            match attempt_elab(m, load, &mut work_ast, false)? {
-                Ok(_) => {}
-                Err(e) if e.message == "cancelled" && control.superseded.load(Relaxed) => {
-                    return Ok(cancelled_pass());
-                }
-                Err(_) => {
-                    let _ = recover_failed_root(&mut work_ast, root, &info.scope, id, m, load, &mut broken_names)?;
-                }
-            }
-        }
+impl<'w> Walk<'w> {
+    fn new(text: &'w str, ast: &'w s::Ast<'w>, roots: &'w [s::DeclId], infos: &'w [RootInfo], m: &'w mut Module, load: &'w mut dyn Load, stop: Stop) -> Self {
+        Self { text, ast, work: ast.clone(), roots, infos, m, load, broken: BTreeSet::new(), bool_taut: false, stop }
     }
 
-    // Elaborate from `first_diff` onward.
-    let mut last_cp_root = if restarted { 0 } else { start_idx };
-    for i in first_diff..roots.len() {
-        if control.superseded.load(Relaxed) {
-            return Ok(cancelled_pass());
-        }
-        if !uses_grind && i > last_cp_root && (i - last_cp_root) >= CHECKPOINT_STRIDE {
-            new_checkpoints.push(Checkpoint {
-                root_index: i,
-                module: m.copy(),
-                loaded_slots: load.slots().to_vec(),
-                broken_names: broken_names.clone(),
-                has_bool_taut,
-            });
-            last_cp_root = i;
-        }
-
-        let root = roots[i];
-        let (_, id) = leaf(&work_ast, root);
-        let info = &root_infos[i];
-        if info.name == "bool_taut" {
-            has_bool_taut = true;
-        }
-        on_decl(DeclNotice {
-            hash: info.token_hash,
-            name: &info.name,
-            span: info.span,
+    /// Elaborate one root as it is in `work`. An error that isn't the answer
+    /// means that the walk can't go on like this.
+    fn root(&mut self, i: usize, explain: bool, stop: &Stop) -> Result<Answer> {
+        self.work.roots.clear();
+        self.work.roots.push(self.roots[i]);
+        self.m.stop_when(Some(stop.clone()));
+        self.m.set_format_on_demand(explain);
+        let answer = attempt(self.m, self.load, |m| {
+            let mut batch = vec![];
+            Ok(m.extend_in_place(&mut self.work, false, |d| batch.push(d)).map(|()| batch))
         });
+        self.m.set_format_on_demand(false);
+        self.m.stop_when(None);
+        answer
+    }
 
-        let len_before = m.len();
-        let loaded_before = load.slots().to_vec();
-        let started = Instant::now();
-        let mut root_diags: Vec<Diagnostic> = Vec::new();
-        let mut failed = false;
-        let published_batch: Vec<Checked>;
+    fn id(&self, i: usize) -> s::DeclId { leaf(self.ast, self.roots[i]).1 }
 
-        if skip.contains(&info.token_hash) {
-            failed = true;
-            root_diags.push(Diagnostic {
-                span: info.span,
-                severity: Severity::Error,
-                message: format!(
-                    "checking `{}` hit the memory or time limit; edit it to try again",
-                    info.name
-                ),
-            });
-            published_batch = recover_failed_root(&mut work_ast, root, &info.scope, id, m, load, &mut broken_names)?;
+    /// Go over a root whose errors are known, or don't matter.
+    fn pass_by(&mut self, i: usize, old: Option<&CachedRoot>, start: &Start) -> Result<()> {
+        let stop = self.stop.clone();
+        self.bool_taut |= self.infos[i].name == "bool_taut";
+        if start.skip.contains(&self.infos[i].token_hash) { return self.leave_out(i).map(drop) }
+        if let Some(old) = old && start.proofs_are_private() && old.is_theorem && !old.failed && old.slot_delta == 1 {
+            let id = self.id(i);
+            state(&mut self.work, id, old.stmt_known.as_ref().map(|(params, ty)| (*params, ty)));
+            if self.root(i, false, &stop)?.is_ok() { return Ok(()) }
+            self.work.decls[id.0 as usize] = self.ast.decls[id.0 as usize].clone();
+        }
+        if self.root(i, false, &stop)?.is_err() { self.leave_out(i)?; }
+        Ok(())
+    }
+
+    /// Go on without a root that failed. Those after it can still use what a
+    /// theorem says.
+    fn leave_out(&mut self, i: usize) -> Result<Vec<Checked>> {
+        let id = self.id(i);
+        if matches!(self.work[id].kind.item, Item::Theorem(..)) {
+            state(&mut self.work, id, None);
+            let stop = self.stop.clone();
+            if let Ok(batch) = self.root(i, false, &stop)? { return Ok(batch) }
+        }
+        for name in declared_names(self.ast, &self.infos[i].scope, id) {
+            self.broken.insert(name.rsplit("::").next().unwrap().to_owned());
+            self.broken.insert(name);
+        }
+        Ok(vec![])
+    }
+
+    fn checkpoint(&self, root: usize, spent: Duration) -> Arc<Checkpoint> {
+        Arc::new(Checkpoint { root, module: self.m.copy().into(), slots: self.load.slots().to_vec(), broken: self.broken.clone(), bool_taut: self.bool_taut, spent })
+    }
+
+    fn check(&mut self, start: &Arc<Start>, plan: Option<&Resume<'_>>, limit: Option<Duration>, on_decl: &mut dyn FnMut(DeclNotice<'_>), save: &dyn Fn(FileState)) -> Result<Outcome> {
+        let mut state = FileState { start: start.clone(), checkpoints: vec![], roots: Vec::with_capacity(self.roots.len()) };
+        let mut diagnostics = Vec::new();
+        let mut spent = Duration::ZERO;
+        let mut first = 0;
+        if let Some(plan) = plan {
+            (self.broken, self.bool_taut, spent, first) = (plan.from.broken.clone(), plan.from.bool_taut, plan.from.spent, plan.first);
+            state.checkpoints.extend(plan.old.checkpoints.iter().take_while(|cp| cp.root <= plan.from.root).cloned());
+            self.keep(&mut state.roots, &mut diagnostics, plan.old, 0..first);
+            for i in plan.from.root..first {
+                if self.stop.asked() { return Ok(Outcome { state, diagnostics, checked: 0, stopped: true }) }
+                self.pass_by(i, Some(&plan.old.roots[i]), start)?;
+            }
         } else {
-            work_ast.roots.clear();
-            work_ast.roots.push(root);
-            let deadline = control.decl_timeout.map(|d| Instant::now() + d);
-            let outcome = {
-                let _guard = heather_k1::cancel::scope(control.superseded.clone(), deadline);
-                attempt_elab(m, load, &mut work_ast, false)?
+            state.checkpoints.push(self.checkpoint(0, spent));
+        }
+        let mut saved = Instant::now();
+        for i in first..self.roots.len() {
+            // `grind` can use everything before it, so no checkpoint will do.
+            let after = state.checkpoints.last().unwrap().root;
+            if !start.needs.grind && i > after && (i - after >= CHECKPOINT_STRIDE || spent > state.checkpoints.last().unwrap().spent + SLOW) {
+                state.checkpoints.push(self.checkpoint(i, spent));
+            }
+            if saved.elapsed() > PROGRESS && plan.is_none_or(|p| !p.proof_only) {
+                save(FileState { start: start.clone(), checkpoints: state.checkpoints.clone(), roots: state.roots.clone() });
+                saved = Instant::now();
+            }
+            let began = Instant::now();
+            let info = &self.infos[i];
+            on_decl(DeclNotice { hash: info.token_hash, name: &info.name, span: info.span });
+            let Some(root) = self.judge(i, start, limit)? else {
+                thin(&mut state.checkpoints);
+                return Ok(Outcome { state, diagnostics, checked: 0, stopped: true })
             };
-            match outcome {
-                Ok(batch) => {
-                    checked_decls += 1;
-                    published_batch = batch;
-                }
-                Err(mut err) => {
-                    if err.message == "cancelled" {
-                        if control.superseded.load(Relaxed) {
-                            return Ok(cancelled_pass());
-                        }
-                        failed = true;
-                        root_diags.push(Diagnostic {
-                            span: info.span,
-                            severity: Severity::Error,
-                            message: format!(
-                                "checking `{}` hit the time limit; edit it to try again",
-                                info.name
-                            ),
-                        });
-                        published_batch =
-                            recover_failed_root(&mut work_ast, root, &info.scope, id, m, load, &mut broken_names)?;
-                    } else {
-                        failed = true;
-                        if on_demand
-                            && !err.is_resource_error()
-                            && (err.message == "type mismatch" && err.to_string() == "type mismatch"
-                                || err.message == "K1 rejected declaration")
-                        {
-                            work_ast.roots.clear();
-                            work_ast.roots.push(root);
-                            let _guard = heather_k1::cancel::scope(control.superseded.clone(), deadline);
-                            if let Err(formatted) = attempt_elab(m, load, &mut work_ast, true)? {
-                                if formatted.message == "cancelled" && control.superseded.load(Relaxed) {
-                                    return Ok(cancelled_pass());
-                                }
-                                err = formatted;
-                            }
-                        }
-                        let err_span = if err.span.end == 0 { info.span } else { err.span };
-                        let err_msg = err.to_string();
-                        if let Some(broken) =
-                            mentions_broken(source, &work_ast, info.span, err_span, &err_msg, &broken_names)
-                        {
-                            root_diags.push(Diagnostic {
-                                span: err_span,
-                                severity: Severity::Hint,
-                                message: format!("depends on broken declaration `{broken}`"),
-                            });
-                        } else {
-                            root_diags.push(Diagnostic {
-                                span: err_span,
-                                severity: Severity::Error,
-                                message: err_msg,
-                            });
-                        }
-                        published_batch =
-                            recover_failed_root(&mut work_ast, root, &info.scope, id, m, load, &mut broken_names)?;
-                    }
-                }
+            spent += began.elapsed();
+            diagnostics.extend(moved(&root.diagnostics, info.span.start));
+            state.roots.push(root);
+            // Nothing after an edited proof can depend on it, as long as the
+            // theorem says the same.
+            if let Some(plan) = plan && plan.proof_only && i == plan.first
+                && let (old, new) = (&plan.old.roots[i], &state.roots[i])
+                && new.slot_delta == 1 && !new.loaded_changed && new.stmt_hash.is_some() && new.stmt_hash == old.stmt_hash
+            {
+                self.keep(&mut state.roots, &mut diagnostics, plan.old, i + 1..self.roots.len());
+                state.checkpoints.extend(plan.old.checkpoints.iter().filter(|cp| cp.root > i).cloned());
+                break
             }
         }
+        if self.bool_taut { let _ = attempt(self.m, self.load, |m| m.register_bool_taut().map_err(invalid)); }
+        thin(&mut state.checkpoints);
+        let checked = state.roots.iter().filter(|r| !r.failed).count();
+        Ok(Outcome { state, diagnostics, checked, stopped: self.stop.asked() })
+    }
 
-        let elapsed = started.elapsed();
-        let slot_delta = m.len().saturating_sub(len_before);
-        let loaded_changed = load.slots() != loaded_before.as_slice();
-        let (stmt_known, stmt_hash) = if info.is_theorem && slot_delta == 1 {
-            extract_theorem_statement(m, &published_batch)
-        } else {
-            (None, None)
+    /// Take over what an earlier check found for these roots.
+    fn keep(&self, roots: &mut Vec<CachedRoot>, diagnostics: &mut Vec<Diagnostic>, old: &FileState, which: std::ops::Range<usize>) {
+        for i in which {
+            diagnostics.extend(moved(&old.roots[i].diagnostics, self.infos[i].span.start));
+            roots.push(old.roots[i].clone());
+        }
+    }
+
+    /// Check one root and find its errors, or nothing if it was interrupted.
+    fn judge(&mut self, i: usize, start: &Start, limit: Option<Duration>) -> Result<Option<CachedRoot>> {
+        let infos = self.infos;
+        let info = &infos[i];
+        self.bool_taut |= info.name == "bool_taut";
+        let (count, loaded) = (self.m.len(), self.load.slots().to_vec());
+        let limited = Stop { deadline: limit.map(|d| Instant::now() + d), ..self.stop.clone() };
+        let too_long = |what: &str| Diagnostic::error(info.span, format!("checking `{}` hit the {what} limit; edit it to try again", info.name));
+        let answer = if start.skip.contains(&info.token_hash) { Err(too_long("memory or time")) } else {
+            let mut answer = self.root(i, false, &limited)?;
+            // The first run doesn't print terms, since most failures there
+            // only mean that an import is missing.
+            if let Err(e) = &answer && !e.is_resource_error() && !limited.asked()
+                && (e.message == "type mismatch" && e.to_string() == "type mismatch" || e.message == "K1 rejected declaration")
+            {
+                let again = self.root(i, true, &limited)?;
+                if again.is_err() { answer = again; }
+            }
+            // Look at this first: a stopped elaboration fails in any way.
+            answer.map_err(|e| if limited.asked() { too_long("time") } else { self.explain(info, &e) })
         };
-        let rel_diags = relativize_diagnostics(&root_diags, info.span.start);
-        diagnostics.extend(root_diags);
-        cached_roots.push(CachedRoot {
-            token_hash: info.token_hash,
-            raw_hash: info.raw_hash,
-            sig_hash: info.sig_hash,
-            is_theorem: info.is_theorem,
-            stmt_known,
-            stmt_hash,
-            failed,
-            slot_delta,
-            loaded_changed,
-            diagnostics: rel_diags,
-        });
-
-        if !uses_grind && elapsed >= Duration::from_millis(10) && i + 1 < roots.len() {
-            new_checkpoints.push(Checkpoint {
-                root_index: i + 1,
-                module: m.copy(),
-                loaded_slots: load.slots().to_vec(),
-                broken_names: broken_names.clone(),
-                has_bool_taut,
-            });
-            last_cp_root = i + 1;
-        }
-
-        // Proof-only edit short-circuit: works for both monomorphic and
-        // polymorphic `<α>` theorems whenever the elaborated statement
-        // `(univ_params, ty)` matches the previous check's statement hash.
-        if let (Some(st), Some(p)) = (prev_state, plan)
-            && p.proof_only
-            && i == p.first_diff
-            && slot_delta == 1
-            && !loaded_changed
-            && stmt_hash.is_some()
-            && stmt_hash == st.roots[i].stmt_hash
-        {
-            for j in (i + 1)..roots.len() {
-                let old = &st.roots[j];
-                let later = &root_infos[j];
-                diagnostics.extend(reanchor_diagnostics(&old.diagnostics, later.span.start));
-                if !old.failed {
-                    checked_decls += 1;
-                }
-                cached_roots.push(old.clone());
-            }
-            return Ok(IncrementalPass {
-                diagnostics,
-                checked_decls,
-                cached_roots,
-                new_checkpoints,
-                restarted,
-                cancelled: false,
-            });
-        }
+        if self.stop.asked() { return Ok(None) }
+        let (batch, found) = match answer {
+            Ok(batch) => (batch, None),
+            Err(found) => (self.leave_out(i)?, Some(found)),
+        };
+        if self.stop.asked() { return Ok(None) }
+        let slot_delta = self.m.len().saturating_sub(count);
+        let (stmt_known, stmt_hash) = if info.is_theorem && slot_delta == 1 { statement(self.m, &batch) } else { (None, None) };
+        Ok(Some(CachedRoot {
+            token_hash: info.token_hash, raw_hash: info.raw_hash, sig_hash: info.sig_hash, is_theorem: info.is_theorem,
+            stmt_known, stmt_hash, slot_delta,
+            failed: found.is_some(),
+            loaded_changed: self.load.slots() != loaded.as_slice(),
+            diagnostics: found.into_iter().map(|d| Diagnostic {
+                span: s::Span { start: d.span.start.saturating_sub(info.span.start), end: d.span.end.saturating_sub(info.span.start) }, ..d
+            }).collect(),
+        }))
     }
 
-    if has_bool_taut {
-        let _ = attempt(m, load, |m| m.register_bool_taut().map_err(invalid));
+    /// The error of a root, or a hint if it only follows from an earlier one.
+    fn explain(&self, info: &RootInfo, e: &heather_elab_v2_arena::Error) -> Diagnostic {
+        let span = if e.span.end == 0 { info.span } else { e.span };
+        let message = e.to_string();
+        match mentions_broken(self.text, &self.work, info.span, span, &message, &self.broken) {
+            Some(broken) => Diagnostic { span, severity: Severity::Hint, message: format!("depends on broken declaration `{broken}`") },
+            None => Diagnostic::error(span, message),
+        }
     }
-
-    Ok(IncrementalPass {
-        diagnostics,
-        checked_decls,
-        cached_roots,
-        new_checkpoints,
-        restarted,
-        cancelled: false,
-    })
 }
 
-fn extract_theorem_statement(m: &Module, batch: &[Checked]) -> (Option<(u16, Expr)>, Option<Hash>) {
+/// Leave out checkpoints where that costs the least time later.
+fn thin(checkpoints: &mut Vec<Arc<Checkpoint>>) {
+    while checkpoints.len() > MAX_CHECKPOINTS {
+        let gap = |i: usize| (checkpoints[i + 1].spent - checkpoints[i - 1].spent, checkpoints[i + 1].root - checkpoints[i - 1].root);
+        let least = (1..checkpoints.len() - 1).min_by_key(|&i| gap(i)).unwrap();
+        checkpoints.remove(least);
+    }
+}
+
+fn statement(m: &Module, batch: &[Checked]) -> (Option<(u16, Expr)>, Option<Hash>) {
     let [Checked::Term(term)] = batch else { return (None, None) };
     let Some(last) = m.len().checked_sub(1) else { return (None, None) };
     let id = last as u32;
@@ -1378,168 +656,39 @@ fn extract_theorem_statement(m: &Module, batch: &[Checked]) -> (Option<(u16, Exp
     (Some((term.univ_params, exported)), hash)
 }
 
-fn cancelled_pass() -> IncrementalPass {
-    IncrementalPass {
-        diagnostics: Vec::new(),
-        checked_decls: 0,
-        cached_roots: Vec::new(),
-        new_checkpoints: Vec::new(),
-        restarted: false,
-        cancelled: true,
+fn unchanged(old: &CachedRoot, new: &RootInfo) -> bool {
+    // An error can be at a place that depends on spaces.
+    old.token_hash == new.token_hash && (old.diagnostics.is_empty() || old.raw_hash == new.raw_hash)
+}
+
+fn first_change(old: &[CachedRoot], new: &[RootInfo]) -> usize { old.iter().zip(new).take_while(|(old, new)| unchanged(old, new)).count() }
+
+fn moved(diagnostics: &[Diagnostic], by: u32) -> impl Iterator<Item = Diagnostic> {
+    diagnostics.iter().map(move |d| Diagnostic { span: s::Span { start: d.span.start + by, end: d.span.end + by }, ..d.clone() })
+}
+
+impl RootInfo {
+    fn of(text: &str, ast: &s::Ast<'_>, root: s::DeclId) -> Self {
+        let (scope, id) = leaf(ast, root);
+        let span = ast[root].span;
+        let token_hash = root_hash(text, ast, &scope, span);
+        let (is_theorem, sig_hash) = match &ast[id].kind.item {
+            Item::Theorem(_, ty, _) if !ast[id].kind.instance =>
+                (true, root_hash(text, ast, &scope, s::Span { start: span.start, end: ast[*ty].span.end.max(span.start) })),
+            _ => (false, token_hash),
+        };
+        let name = decl_display_name(ast, &scope, id);
+        Self { scope, name, span, token_hash, raw_hash: digest(text[span].as_bytes()), sig_hash, is_theorem }
     }
 }
 
-fn root_unchanged(old: &CachedRoot, new: &RootInfo) -> bool {
-    if old.token_hash != new.token_hash {
-        return false;
-    }
-    if !old.diagnostics.is_empty() && old.raw_hash != new.raw_hash {
-        return false;
-    }
-    true
-}
-
-fn find_first_diff(old: &[CachedRoot], new: &[RootInfo]) -> usize {
-    old.iter()
-        .zip(new)
-        .take_while(|(o, n)| root_unchanged(o, n))
-        .count()
-}
-
-fn relativize_diagnostics(diags: &[Diagnostic], root_start: u32) -> Vec<RelativeDiagnostic> {
-    diags
-        .iter()
-        .map(|d| RelativeDiagnostic {
-            start_offset: d.span.start.saturating_sub(root_start),
-            end_offset: d.span.end.saturating_sub(root_start),
-            severity: d.severity,
-            message: d.message.clone(),
-        })
-        .collect()
-}
-
-fn reanchor_diagnostics(diags: &[RelativeDiagnostic], root_start: u32) -> Vec<Diagnostic> {
-    diags
-        .iter()
-        .map(|d| Diagnostic {
-            span: s::Span {
-                start: root_start.saturating_add(d.start_offset),
-                end: root_start.saturating_add(d.end_offset),
-            },
-            severity: d.severity,
-            message: d.message.clone(),
-        })
-        .collect()
-}
-
-fn trim_checkpoints(cps: &mut Vec<Checkpoint>) {
-    if cps.len() <= MAX_CHECKPOINTS {
-        return;
-    }
-    while cps.len() > MAX_CHECKPOINTS {
-        let mid = cps.len() / 2;
-        cps.remove(mid);
-    }
-}
-
-fn compute_root_info(source: &str, ast: &s::Ast<'_>, root: s::DeclId) -> RootInfo {
-    let (scope, id) = leaf(ast, root);
-    let span = ast[root].span;
-    let name = decl_display_name(ast, &scope, id);
-    let token_hash = root_hash(source, ast, &scope, span);
-    let raw_hash = digest(source[span].as_bytes());
-    let (is_theorem, sig_hash) = match &ast[id].kind.item {
-        Item::Theorem(_, ty, _) if !ast[id].kind.instance => {
-            let sig_span = s::Span {
-                start: span.start,
-                end: ast[*ty].span.end.max(span.start),
-            };
-            (true, root_hash(source, ast, &scope, sig_span))
-        }
-        _ => (false, token_hash),
-    };
-    RootInfo {
-        scope,
-        name,
-        span,
-        token_hash,
-        raw_hash,
-        sig_hash,
-        is_theorem,
-    }
-}
-
-fn fingerprint_upstream(upstream: &[files::Source]) -> Hash {
+fn fingerprint(files: &[files::Source]) -> Hash {
     let mut bytes = Vec::new();
-    bytes.extend((upstream.len() as u64).to_le_bytes());
-    for src in upstream {
-        field(&mut bytes, src.name.as_bytes());
-        field(&mut bytes, src.text.as_bytes());
+    for file in files {
+        field(&mut bytes, file.name.as_bytes());
+        field(&mut bytes, file.text.as_bytes());
     }
     digest(&bytes)
-}
-
-/// Run one declaration root, retrying if `load.supply` fills a vacant import.
-/// Propagates `Err(io::Error)` only on a restart ("begin again") or `DemandProbe` miss.
-fn attempt_elab(
-    m: &mut Module,
-    load: &mut dyn Load,
-    ast: &mut s::Ast<'_>,
-    format_on_demand: bool,
-) -> Result<std::result::Result<Vec<Checked>, heather_elab_v2_arena::Error>> {
-    let (start, reads) = (m.len(), m.registry_reads());
-    m.set_format_on_demand(format_on_demand);
-    loop {
-        let mut batch = Vec::new();
-        let result = m.extend_in_place(ast, false, |d| batch.push(d));
-        if result.as_ref().is_err_and(|e| e.message == "cancelled") {
-            m.set_format_on_demand(false);
-            return Ok(Err(result.unwrap_err()));
-        }
-        let supplied = load.supply(m, m.len() != start);
-        match supplied {
-            Ok(true) => {
-                m.restore_reads(reads.clone());
-                continue;
-            }
-            Ok(false) => {
-                m.set_format_on_demand(false);
-                return Ok(result.map(|()| batch));
-            }
-            Err(restart) => {
-                m.set_format_on_demand(false);
-                return Err(restart);
-            }
-        }
-    }
-}
-
-fn recover_failed_root(
-    work_ast: &mut s::Ast<'_>,
-    root: s::DeclId,
-    scope: &str,
-    id: s::DeclId,
-    m: &mut Module,
-    load: &mut dyn Load,
-    broken_names: &mut BTreeSet<String>,
-) -> Result<Vec<Checked>> {
-    if matches!(work_ast[id].kind.item, Item::Theorem(..)) {
-        state(work_ast, id, None);
-        work_ast.roots.clear();
-        work_ast.roots.push(root);
-        if let Ok(batch) = attempt_elab(m, load, work_ast, false)? {
-            return Ok(batch);
-        }
-    }
-    let mut names = Vec::new();
-    collect_declared_names(work_ast, scope, id, &mut names);
-    for full in names {
-        if let Some(short) = full.rsplit("::").next() {
-            broken_names.insert(short.to_owned());
-        }
-        broken_names.insert(full);
-    }
-    Ok(Vec::new())
 }
 
 fn mentions_broken<'a>(
@@ -1604,35 +753,32 @@ fn decl_display_name(ast: &s::Ast<'_>, scope: &str, id: s::DeclId) -> String {
     }
 }
 
-fn collect_declared_names(ast: &s::Ast<'_>, scope: &str, id: s::DeclId, out: &mut Vec<String>) {
-    match &ast[id].kind.item {
+/// The names that a declaration adds. A [Unit] has the same ones as its rows,
+/// but only if the whole text is without errors.
+fn declared_names(ast: &s::Ast<'_>, scope: &str, id: s::DeclId) -> Vec<String> {
+    let decl = &ast[id].kind;
+    let names = match &decl.item {
         Item::Fn(h, ..) | Item::Theorem(h, ..) | Item::Axiom(h, ..) => {
             let name = ast[h.name.kind];
-            if !(ast[id].kind.instance && name == "instance") {
-                out.push(format!("{scope}{name}"));
+            if decl.instance && name == "instance" { return vec![] }
+            let mut names = vec![name.to_owned()];
+            if let Item::Fn(_, _, body) = &decl.item && !decl.instance {
+                names.extend(Module::loop_names(ast, *body).into_iter().map(|inner| format!("{name}::{inner}")));
             }
-        }
-        Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..) | Item::Mutual(_) => {
-            if let Ok((_, names)) = nominal::names(ast, id) {
-                for name in names {
-                    out.push(format!("{scope}{name}"));
-                }
+            if ast.syntax.iter().any(|s| matches!(s, s::Surface::Decreases(root, _) if *root == id)) {
+                names.extend(["#step", "#agrees", "_eq"].map(|end| format!("{name}{end}")));
             }
+            names
         }
-        _ => {}
-    }
+        Item::Inductive(..) | Item::Struct(..) | Item::Coinductive(..) | Item::Mutual(_) => nominal::names(ast, id).map_or(vec![], |n| n.1),
+        _ => vec![],
+    };
+    names.into_iter().map(|name| format!("{scope}{name}")).collect()
 }
 
 /// Conservatively detect direct imports that contribute no referenced names,
 /// operators, instances, tactics, or exports to the current clean file.
-fn detect_unused_imports(
-    source: &str,
-    ast: &s::Ast<'_>,
-    pinned: &PinnedUpstream,
-    valid_imports: &[String],
-    valid_filters: &[Filter],
-    valid_spans: &[s::Span],
-) -> Vec<(String, s::Span)> {
+fn detect_unused_imports(source: &str, ast: &s::Ast<'_>, build: &Build, imports: &[String], filters: &[Filter], spans: &[s::Span]) -> Vec<(String, s::Span)> {
     let tokens: BTreeSet<&str> = ast.tokens.iter().map(|t| &source[t.span]).collect();
     let syms: BTreeSet<&str> = ast.symbols.iter().copied().collect();
     let uses_tactics = Module::uses_tactics(ast, s::Span { start: 0, end: u32::MAX });
@@ -1662,11 +808,11 @@ fn detect_unused_imports(
     }
 
     let mut unused = Vec::new();
-    for ((dep, filter), &span) in valid_imports.iter().zip(valid_filters).zip(valid_spans) {
+    for ((dep, filter), &span) in imports.iter().zip(filters).zip(spans) {
         if filter.export {
             continue;
         }
-        let Some(seg) = pinned.build.modules.get(dep.as_str()) else { continue };
+        let Some(seg) = build.modules.get(dep.as_str()) else { continue };
         // Check if any public symbol exported by `dep` (or its transitive chain) is mentioned.
         let mut used = false;
         for sym in &seg.slots {
@@ -1691,7 +837,7 @@ fn detect_unused_imports(
         }
         // Check registries (operators, instances, tactics, omega/grind rules) in `dep` and its deps.
         for mod_name in std::iter::once(dep).chain(seg.dependencies.iter()) {
-            let Some(mseg) = pinned.build.modules.get(mod_name.as_str()) else { continue };
+            let Some(mseg) = build.modules.get(mod_name.as_str()) else { continue };
             let delta = &mseg.registry_delta;
             if delta.designations.iter().any(|d| tokens.contains(d.op.as_str())) {
                 used = true;
@@ -1717,42 +863,29 @@ fn detect_unused_imports(
     unused
 }
 
-fn collect_registry_view(
-    order: &[String],
-    done: &impl Finished,
-    slots: &[Symbol],
-) -> std::result::Result<RegistryView, String> {
-    let mut deltas = Vec::new();
-    let mut ids = HashMap::default();
-    for name in order {
-        let seg = &done[name.as_str()];
-        if seg.registry_delta.is_empty() {
-            continue;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_declares_the_same_names_in_both_paths() {
+        let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+        let mut folders: Vec<_> = ["std/core", "std/num", "std/data", "std/algebra", "native/machine"].iter().map(|f| lib.join(f)).collect();
+        let mut seen = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() { folders.push(path); continue }
+                if path.extension().is_none_or(|e| e != "hthr") { continue }
+                let source = fs::read_to_string(&path).unwrap();
+                let ast = scoped_ast(&source);
+                let own: BTreeSet<_> = ast.roots.iter().flat_map(|&root| { let (scope, id) = leaf(&ast, root); declared_names(&ast, &scope, id) }).collect();
+                let unit = Unit::parse(&source).unwrap();
+                let rows: BTreeSet<_> = unit.rows.iter().map(|row| row.0.clone()).filter(|name| !name.starts_with("$instance")).collect();
+                assert_eq!(own, rows, "{}", path.display());
+                seen += rows.len();
+            }
         }
-        if ids.is_empty() {
-            ids.extend(slots.iter().enumerate().map(|(i, sym)| (sym, i as u32)));
-        }
-        let relocate = |id| {
-            let sym = seg.symbol(id).ok_or_else(|| "registry slot".to_owned())?;
-            ids.get(sym).copied().ok_or_else(|| "registry import".to_owned())
-        };
-        let mut delta = seg.registry_delta.clone();
-        for row in &mut delta.entries {
-            row.decl_id = relocate(row.decl_id)?;
-        }
-        for row in &mut delta.instances {
-            row.decl_id = relocate(row.decl_id)?;
-        }
-        deltas.push(delta);
+        assert!(seen > 1000, "{seen}");
     }
-    let view = RegistryView::merge(&deltas.iter().collect::<Vec<_>>());
-    for rows in view.all_designations().values() {
-        if let [a, b, ..] = rows.as_slice() && !Module::declares(a) {
-            return Err(format!(
-                "imported modules give `{}` two meanings, `{}` and `{}`",
-                a.op, a.method_sym, b.method_sym
-            ));
-        }
-    }
-    Ok(view)
 }

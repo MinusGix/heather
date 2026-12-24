@@ -165,10 +165,26 @@ fn symbol(module: &str, name: &str) -> Symbol {
 // Stored as an opaque definition, opened only for the owner's own checks.
 const MODULE_OPAQUE: u8 = 6;
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Filter {
     export: bool,
     selection: Option<BTreeSet<String>>,
+}
+
+impl Filter {
+    /// What an import statement lets through.
+    fn of(ast: &s::Ast<'_>, id: s::DeclId) -> Self {
+        let selection = ast.selections.iter().find(|(root, _)| *root == id).map(|(_, names)| {
+            names.iter().map(|name| {
+                let prefix = ast.syntax.iter().find_map(|item| match item {
+                    s::Surface::Qualifier(n, path) if n == name => Some(path.as_slice()),
+                    _ => None,
+                }).unwrap_or_default();
+                prefix.iter().chain([name]).map(|n| ast[n.kind]).collect::<Vec<_>>().join("::")
+            }).collect()
+        });
+        Self { export: ast[id].kind.public, selection }
+    }
 }
 
 /// How to import a root from its checked declarations. With default arguments
@@ -179,6 +195,8 @@ enum Shape {
     Terms(Form, bool),
     Block(BlockForm),
 }
+
+const LATE_IMPORT: &str = "imports must come before the first declaration";
 
 struct Unit<'a> {
     label: String,
@@ -201,12 +219,15 @@ struct Unit<'a> {
 
 /// The tactics that calls in this source can run without mentioning them.
 fn implied<'a>(ast: &s::Ast<'_>, deps: &'a [Import<'_>]) -> HashSet<&'a str> {
+    implied_by(ast, deps.iter().flat_map(|d| &d.unit.runs).map(|r| (r.0, &r.1)))
+}
+
+fn implied_by<'a>(ast: &s::Ast<'_>, runs: impl Iterator<Item = (&'a str, &'a Vec<String>)>) -> HashSet<&'a str> {
+    let mut runs = runs.peekable();
     let mut found = HashSet::default();
-    if deps.iter().all(|d| d.unit.runs.is_empty()) { return found }
+    if runs.peek().is_none() { return found }
     let names: HashSet<_> = ast.symbols.iter().copied().collect();
-    for (_, tactics) in deps.iter().flat_map(|d| &d.unit.runs).filter(|r| names.contains(r.0)) {
-        found.extend(tactics.iter().map(String::as_str));
-    }
+    for (_, tactics) in runs.filter(|r| names.contains(r.0)) { found.extend(tactics.iter().map(String::as_str)); }
     found
 }
 
@@ -276,17 +297,8 @@ impl<'a> Unit<'a> {
             let hidden = modifier == Some("priv");
             let (h, tag) = match &decl.kind.item {
                 Item::Import(p) => {
-                    if !scope.is_empty() || !widths.is_empty() { return Err(refuse(decl.span, "imports must come before the first declaration")) }
-                    let selection = ast.selections.iter().find(|(root, _)| *root == id).map(|(_, names)| {
-                        names.iter().map(|name| {
-                            let prefix = ast.syntax.iter().find_map(|item| match item {
-                                s::Surface::Qualifier(n, path) if n == name => Some(path.as_slice()),
-                                _ => None,
-                            }).unwrap_or_default();
-                            prefix.iter().chain([name]).map(|n| ast[n.kind]).collect::<Vec<_>>().join("::")
-                        }).collect()
-                    });
-                    filters.push(Filter { export: decl.kind.public, selection });
+                    if !scope.is_empty() || !widths.is_empty() { return Err(refuse(decl.span, LATE_IMPORT)) }
+                    filters.push(Filter::of(&ast, id));
                     import_spans.push(decl.span);
                     imports.push(p.iter().map(|n| ast[n.kind]).collect::<Vec<_>>().join("::"));
                     continue
@@ -1018,6 +1030,18 @@ fn visibility_of(
     (Some(scope), hidden)
 }
 
+/// The modules behind these imports, each after those that it uses.
+fn import_order<'n>(imports: impl IntoIterator<Item = &'n String>, done: &impl Finished) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut order = Vec::new();
+    for dep in imports {
+        for module in done[dep.as_str()].dependencies.iter().chain([dep]) {
+            if seen.insert(module.clone()) { order.push(module.clone()) }
+        }
+    }
+    order
+}
+
 fn import_plan<'a>(order: &[String], project: &'a Project<'_>, done: &'a impl Finished)
     -> Result<(Vec<Symbol>, Vec<Import<'a>>)>
 {
@@ -1048,8 +1072,7 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
 {
     let planning = trace::phase("plan imports");
     let unit = &project[name];
-    let mut seen = BTreeSet::new();
-    let mut order = Vec::new();
+    let order = import_order(&unit.imports, done);
     // Declaration flags record the local tactic installations seen so far.
     let mut context = KEY.to_vec();
     field(&mut context, name.as_bytes());
@@ -1060,11 +1083,7 @@ fn build_one(crew: &Crew, name: &str, project: &Project<'_>, done: &impl Finishe
             context.extend((names.len() as u64).to_le_bytes());
             for name in names { field(&mut context, name.as_bytes()); }
         }
-        let seg = &done[dep.as_str()];
         field(&mut context, dep.as_bytes());
-        for module in seg.dependencies.iter().chain([dep]) {
-            if seen.insert(module) { order.push(module.clone()) }
-        }
     }
     let (slots, deps) = import_plan(&order, project, done)?;
     context.extend((deps.len() as u64).to_le_bytes());
