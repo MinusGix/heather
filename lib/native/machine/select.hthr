@@ -511,6 +511,12 @@ namespace Native {
         Chosen::mk(and_then(Spread::whole(m, w), has_answers(m, at_(0), n)), c.code, Desc::lanes(c.at_, w), c.next, Nil)
     }
 
+    fn choose_shorter(m: Nat, from, to: Width, at_: Nat → Desc, n: Nat) → Chosen {
+        let a := registers_of(at_(0));
+        let c := Spread::shorter_cut(m, from, to, a, n);
+        Chosen::mk(and_then(and_then(leb(Succ(Spread::steps(from)), Spread::steps(to)), Spread::whole(m, to)), and_then(is_lanes(at_(0)), Spread::low_registers(a, registers_for(m, from), n))), c.code, Desc::lanes(c.at_, to), c.next, Nil)
+    }
+
     fn choose_lanes(can: Nat → Bool, touch: Nat → List<Nat>, m: Nat, o: LaneOp, at_: Nat → Desc, now: Versions(), n: Nat) → Chosen {
         match o {
             each_lane(k, w) => choose_each(m, k, w, at_, n),
@@ -518,6 +524,7 @@ namespace Native {
             load_lanes(w) => choose_load(m, w, at_, n),
             store_lanes(w) => choose_store(can, touch, m, w, at_, now, n),
             pair_lanes(w) => choose_pairs(m, w, at_, n),
+            shorter_lanes(from, to) => choose_shorter(m, from, to, at_, n),
             shift_lanes(k, c, w) => choose_shift(m, k, c, w, at_, n),
             lane_at(i, w) => choose_lane_at(m, i, w, at_, n),
             gather_lanes(w) => choose_gather(m, w, at_, n),

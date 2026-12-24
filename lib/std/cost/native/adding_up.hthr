@@ -109,6 +109,7 @@ namespace Native {
             lane_bits(_) => 0,
             mask_lanes(_) => 0,
             pair_lanes(_) => 0,
+            shorter_lanes(_, _) => 0,
             shift_lanes(_, _, _) => 0,
             lane_at(_, _) => 0,
             gather_lanes(_) => 0,

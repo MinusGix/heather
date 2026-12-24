@@ -125,6 +125,28 @@ namespace Native {
         // The sign goes to the bits above it when it is turned over and taken off again.
         fn sign_at(v: Width, m: Nat) → BitVec(m) { BitVec::ofNat(pow(2, bits(v) - 1)) }
 
+        // The highest bit doesn't matter if none is added.
+        theorem signed_the_same(v, w: Width, h: leb(bits(w), bits(v)) == true, x: BitVec(bits(v))): signed_resized(bits(w), x) == resized(bits(w), x) {
+            match v generalizing (h, x) {
+                w8 => match w generalizing (h) {
+                    w8 => by bv_decide,
+                    _ => impossible_ft(h)
+                },
+                w16 => match w generalizing (h) {
+                    w8 => by bv_decide,
+                    w16 => by bv_decide,
+                    _ => impossible_ft(h)
+                },
+                w32 => match w generalizing (h) {
+                    w64 => impossible_ft(h),
+                    _ => by bv_decide
+                },
+                w64 => match w {
+                    _ => by bv_decide
+                }
+            }
+        }
+
         theorem signed_is(v, w: Width, h: leb(Succ(bits(v)), bits(w)) == true, x: BitVec(bits(v))): signed_resized(bits(w), x) == BitVec::sub(BitVec::bxor(resized(bits(w), x), sign_at(v, bits(w))), sign_at(v, bits(w))) {
             match v generalizing (h, x) {
                 w8 => match w generalizing (h) {

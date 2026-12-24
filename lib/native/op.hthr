@@ -86,6 +86,8 @@ namespace Native {
         store_lanes(w: Width),
         // A lane of each side becomes one that is twice as wide, the first one low.
         pair_lanes(w: Width),
+        // The lower bits of each lane. `to` is shorter, or this isn't chosen.
+        shorter_lanes(from, to: Width),
         // Each lane shifted by the same number of bits, which is known.
         shift_lanes(k: Shift, by_: Nat, w: Width),
         // Lane `i` as a word.
@@ -161,6 +163,7 @@ namespace Native {
             mask_lanes(_) => [Ty::lanes(n, LaneTy::bit)],
             store_lanes(w) => [Ty::buffer(w), Ty::word(Width::w64), Ty::lanes(n, LaneTy::word(w))],
             pair_lanes(w) => [Ty::lanes(n, LaneTy::word(w)), Ty::lanes(n, LaneTy::word(w))],
+            shorter_lanes(from, _) => [Ty::lanes(n, LaneTy::word(from))],
             shift_lanes(_, _, w) => [Ty::lanes(n, LaneTy::word(w))],
             lane_at(_, w) => [Ty::lanes(n, LaneTy::word(w))],
             gather_lanes(w) => replicate(n, Ty::word(w))
@@ -181,6 +184,7 @@ namespace Native {
             mask_lanes(w) => Ty::lanes(n, LaneTy::word(w)),
             store_lanes(w) => Ty::buffer(w),
             pair_lanes(w) => Ty::lanes(n, LaneTy::word(wider(w))),
+            shorter_lanes(_, to) => Ty::lanes(n, LaneTy::word(to)),
             shift_lanes(_, _, w) => Ty::lanes(n, LaneTy::word(w)),
             lane_at(_, w) => Ty::word(w),
             gather_lanes(w) => Ty::lanes(n, LaneTy::word(w))
@@ -381,6 +385,7 @@ namespace Native {
             mask_lanes(w) => |v| Lanes::each(mask_of(bits(w)), v.fst),
             store_lanes(_) => |v| stored(v.fst, BitVec::toNat(v.snd.fst), v.snd.snd.fst.items),
             pair_lanes(w) => |v| Lanes::both(pair_of(bits(wider(w))), v.fst, v.snd.fst),
+            shorter_lanes(_, to) => |v| Lanes::each(|a| BitVec::resize(a, bits(to)), v.fst),
             shift_lanes(k, c, _) => |v| Lanes::each(|a| shifted(k, a, c), v.fst),
             lane_at(i, _) => |v| word_at(v.fst.items, i),
             gather_lanes(w) => |v| Lanes::mk(listed_words(w, n)(v), len_listed_words(w, n)(v))

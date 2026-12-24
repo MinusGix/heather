@@ -322,6 +322,10 @@ namespace Native {
                     pair_lanes(w) => same_one(LaneOp::pair_lanes, widths(v, w)),
                     _ => None
                 },
+                shorter_lanes(u, v) => match b {
+                    shorter_lanes(t, w) => same_with(LaneOp::shorter_lanes, widths(u, t), widths(v, w)),
+                    _ => None
+                },
                 shift_lanes(k, c, v) => match b {
                     shift_lanes(l, d, w) => same_shifts(same_lane_ty(shift_number, shift_back, shift_right, k, l), same_count(c)(d), widths(v, w)),
                     _ => None
@@ -454,6 +458,7 @@ namespace Native {
                 mask_lanes(w) => 170 + width_number(w),
                 store_lanes(w) => 76 + width_number(w),
                 pair_lanes(w) => 84 + width_number(w),
+                shorter_lanes(v, w) => 200 + mul(4, width_number(v)) + width_number(w),
                 gather_lanes(w) => 94 + width_number(w),
                 lane_at(i, w) => 190 + mul(8, i) + width_number(w),
                 shift_lanes(k, c, w) => 180 + mul(16, c) + mul(4, shift_number(k)) + width_number(w)

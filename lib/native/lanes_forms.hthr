@@ -16,7 +16,7 @@ import self::table;
 import self::value;
 import self::op;
 import self::code;
-import self::lanes_words::{ Native::Form::all_asked, Native::Form::at_most, Native::Form::at_most_twice, Native::Form::complement_is, Native::Form::is_one, Native::Form::neg_is, Native::Form::one_or_zero, Native::Form::resized, Native::Form::resized_by, Native::Form::picked_answer, Native::Form::picked_is, Native::Form::picked_or_zero, Native::Form::zero_or_picked, Native::Form::resized_is, Native::Form::shifted_left, Native::Form::shifted_right, Native::Form::signed_shifted_right, Native::Form::sign_at, Native::Form::signed_is, Native::Form::signed_resized, Native::Form::top_bit, Native::Form::turned_over };
+import self::lanes_words::{ Native::Form::all_asked, Native::Form::at_most, Native::Form::at_most_twice, Native::Form::complement_is, Native::Form::is_one, Native::Form::neg_is, Native::Form::one_or_zero, Native::Form::resized, Native::Form::resized_by, Native::Form::picked_answer, Native::Form::picked_is, Native::Form::picked_or_zero, Native::Form::zero_or_picked, Native::Form::resized_is, Native::Form::shifted_left, Native::Form::shifted_right, Native::Form::signed_shifted_right, Native::Form::sign_at, Native::Form::signed_is, Native::Form::signed_the_same, Native::Form::signed_resized, Native::Form::top_bit, Native::Form::turned_over };
 import self::read;
 
 namespace Native {
@@ -127,6 +127,11 @@ namespace Native {
         theorem lanes::much_longer(n: Nat, w: Width, m: Nat, x: Lanes<BitVec(bits(w)), n>, h: leb(Succ(bits(wider(w))), m) == true): Lanes::each(resized(m), x) == Lanes::each(resized(m), Lanes::each(resized(bits(wider(w))), x)) {
             chain(Lanes::apart::alike_one(_, _, |a| resized_by(bits(w), bits(wider(w)), m, at_most_twice(w), a), x), Lanes::apart::one_of_one(resized(m), resized(bits(wider(w))), x))
         }
+
+        // Only the lower bits are left.
+        theorem lanes::shorter(n: Nat, v, w: Width, x: Lanes<BitVec(bits(v)), n>, h: leb(Succ(bits(w)), bits(v)) == true): Computes(Op::lanes(n, LaneOp::shorter_lanes(v, w)), (x, ()), Lanes::each(resized(bits(w)), x)) { ((), Refl()) }
+
+        theorem lanes::signed_shorter(n: Nat, v, w: Width, x: Lanes<BitVec(bits(v)), n>, h: leb(bits(w), bits(v)) == true): Lanes::each(signed_resized(bits(w)), x) == Lanes::each(resized(bits(w)), x) { Lanes::apart::alike_one(_, _, signed_the_same(v, w, h), x) }
 
         theorem lanes::signed_longer(n: Nat, v, w: Width, x: Lanes<BitVec(bits(v)), n>, h: leb(Succ(bits(v)), bits(w)) == true):
             Lanes::each(signed_resized(bits(w)), x) == Lanes::both(BitVec::sub, Lanes::both(BitVec::bxor, Lanes::each(resized(bits(w)), x), Lanes::all(n, sign_at(v, bits(w)))), Lanes::all(n, sign_at(v, bits(w))))
@@ -243,6 +248,10 @@ namespace Native {
     register native Form::lanes::much_longer;
 
     register native Form::lanes::signed_longer;
+
+    register native Form::lanes::shorter;
+
+    register native Form::lanes::signed_shorter;
 
     register native Form::lanes::lane;
 

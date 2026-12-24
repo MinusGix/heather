@@ -128,6 +128,48 @@ namespace Native {
             }), None)
         }
 
+        // ## Shorter lanes
+        // PACK doesn't change a value that fits. So each lane gets copies of the highest bit that stays.
+        fn fit_recipe(from: Width, k: Nat) → List<Step> {
+            let l := match from {
+                w32 => Size16Up::b32,
+                _ => Size16Up::b16
+            };
+            [shift_by(Shift::left, l, k, Input::given(0)), shift_by(Shift::signed_right, l, k, Input::from_step(0))]
+        }
+
+        // There is no PACK for lanes of 64 bits, but PSHUFD puts the lower halves of a register side by side.
+        fn lower_halves → List<Step> { [Step::step_turn(8, Input::given(0)), Step::step_turn(8, Input::given(1)), Step::step_two(VecTwo::two_mixed(Half::low, Lane::b64), Input::from_step(0), Input::from_step(1))] }
+
+        // Registers 0, 2, 4 and so on, or 1, 3, 5 and so on.
+        fn every_other(a: Registers, i: Nat) → Registers { Registers::mk(register(a, i), 2 * a.step) }
+
+        fn shorter_code(from, to: Width, a: Registers, count, d: Nat) → Cut {
+            let ts := fit_recipe(from, sub(bits(from), bits(to)));
+            let r := cut_down(sub(steps(to), steps(from)))(from)(recipe_place(d, count, ts))(count)(step_base(d, count, len(ts)));
+            Cut::mk(append(recipe_code(λ _ => a, d, count, ts)(0), r.code), r.at_, r.count, r.next)
+        }
+
+        // From lanes of any width to shorter ones.
+        fn shorter_cut(m: Nat, from, to: Width, a: Registers, d: Nat) → Cut {
+            match from {
+                w64 => {
+                    let count := registers_for(m, Width::w32);
+                    let first_ := recipe_code(every_other(a), d, count, lower_halves())(0);
+                    let place := recipe_place(d, count, lower_halves());
+                    let next_ := step_base(d, count, 3);
+                    let r := shorter_code(Width::w32, to, place, count, next_);
+                    let then := Cut::mk(append(first_, r.code), r.at_, r.count, r.next);
+                    match to {
+                        w8 => then,
+                        w16 => then,
+                        _ => Cut::mk(first_, place, count, next_)
+                    }
+                },
+                _ => shorter_code(from, to, a, registers_for(m, from), d)
+            }
+        }
+
         // ## When it is right
         // SSE2 has the instructions, and a step only takes what is there: one of `takes` values, or what an
         // earlier step made.

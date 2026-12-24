@@ -164,4 +164,22 @@ namespace BitVec {
     theorem resize_neg(n, m: Nat, fits: n <= m, x: BitVec(m)): resize(neg(x), n) = neg(resize(x, n)) {
         (J(λ(v: Nat, e: n + bv_extra(m, n) = v) => (y: BitVec(v)) → (resize(neg(y), n) = neg(resize(y, n))), λ y => resize_neg_extra(n, bv_extra(m, n), y), le_add(n, m, fits)))(x)
     }
+
+    // Copies of the sign change nothing about the number.
+    theorem toInt_sresize({ n: Nat }, x: BitVec(n), m: Nat, le: n <= m): toInt(sresize(x, m)) = toInt(x) {
+        let y := sresize(x, m);
+        have same_: sign_bit(y) = sign_bit(x) := sign_bit_sresize(x, m, le);
+        have small: toNat(x) < bv_limit(n) := toNat_lt_pow(x);
+        have small': toNat(y) < bv_limit(m) := toNat_lt_pow(y);
+        have sizes: toNat(y) + Bool::select(sign_bit(x), bv_limit(n), 0) = toNat(x) + Bool::select(sign_bit(x), bv_limit(m), 0) := widen_bits_toNat(x, m, sign_bit(x), le);
+        match e: sign_bit(x) generalizing (same_, sizes) {
+            false => chain(toInt_eq_of_sign_false(m, y, same_), chain(cong_fn(λ(k: Nat) => OfNat(k), (by omega: toNat(y) = toNat(x))), flip(toInt_eq_of_sign_false(n, x, e)))),
+            true => {
+                have known: toNat(y) + bv_limit(n) = toNat(x) + bv_limit(m) := sizes;
+                chain(chain(toInt_eq_of_sign_true(m, y, same_), bv_sub_negative(_, _, small')), chain(cong_fn(negOfNat, (by omega: std::num::nat::sub(bv_limit(m), toNat(y)) = std::num::nat::sub(bv_limit(n), toNat(x)))), flip(chain(toInt_eq_of_sign_true(n, x, e), bv_sub_negative(_, _, small)))))
+            }
+        }
+    }
+
+    theorem sresize_self(n: Nat, x: BitVec(n)): sresize(x, n) = x { toInt_inj(n, toInt_sresize(x, n, le_refl(n))) }
 }
