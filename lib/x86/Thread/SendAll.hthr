@@ -156,7 +156,7 @@ namespace SendAll {
     theorem no_error(k: Nat, h: (k = 0) ∨ (4095 < k)): Bool::and(leb(1, k), leb(k, 4095)) = false { by ground(h) }
 
     // The errors are the highest numbers. So an answer below the length of a text isn't one.
-    theorem not_an_error(x: Bits(64), n: Nat, h: Bits::toNat(x) < n, small: n < 4294967296): Answer::of(x) = Answer::did(Bits::toNat(x)) {
+    theorem not_an_error(x: Bits(64), n: Nat, h: Bits::toNat(x) < n, small: n < 140737488355329): Answer::of(x) = Answer::did(Bits::toNat(x)) {
         have number := BitVec::toNat_neg_cases(x);
         have far: (Bits::toNat(BitVec::neg(x)) = 0) ∨ (4095 < Bits::toNat(BitVec::neg(x))) := match number {
             Inl(zero) => Inl(zero.left),
@@ -194,7 +194,7 @@ namespace SendAll {
         } else { Refl() }
     }
 
-    theorem took(x: Bits(64), t: List<Byte>, some: 0 < Bits::toNat(x), part: Bits::toNat(x) < len(t), small: len(t) < 4294967296): left(x, t) = drop(t, Bits::toNat(x)) {
+    theorem took(x: Bits(64), t: List<Byte>, some: 0 < Bits::toNat(x), part: Bits::toNat(x) < len(t), small: len(t) < 140737488355329): left(x, t) = drop(t, Bits::toNat(x)) {
         have whole: Bits::toNat(x) <= len(t) := by omega;
         rw(left, not_an_error(x, len(t), part, small));
         fits(Bits::toNat(x), t, some, whole)

@@ -1,0 +1,252 @@
+// What comes of a whole text, a whole file or a name, if Linux gives these answers: which calls are made, and
+// what is left then. A signal means that a call is made again. This file is ours.
+import std::core::bool::{ impossible_ft };
+import std::core::loop::{ chain };
+import std::core::result::{ Result };
+import std::data::list::list;
+import std::num;
+import x86::Base::Bits;
+import x86::Init::Basic;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::Linux;
+import x86::Thread::Outside;
+import x86::Thread::Proceeds;
+import x86::Thread::SendAll;
+import x86::Thread::SystemCalls;
+
+// # Writing texts
+// Something that takes texts: the answers that it still gets, and whether one couldn't be written. Then nothing
+// more is written to it.
+struct Sink {
+    number: Bits(64),
+    answers: List<Linux::Reply>,
+    broken: Bool,
+}
+
+namespace Sink {
+    // Whether this answer to writing `t` ends the attempt, without all of `t` written.
+    fn breaks(x: Bits(64), t: List<Byte>) → Bool {
+        match Answer::of(x) {
+            Answer::interrupted => false,
+            Answer::failed(_) => true,
+            Answer::did(n) => if 0 < n { if n <= len(t) { false } else { true } } else { true }
+        }
+    }
+
+    // After an attempt to write all of `t`.
+    fn sent(number: Bits(64), answers: List<Linux::Reply>, t: List<Byte>) → Sink {
+        match answers generalizing (t) {
+            Nil => match t {
+                Nil => Sink { number: number, answers: Nil, broken: false },
+                Cons(_, _) => Sink { number: number, answers: Nil, broken: true }
+            },
+            Cons(a, rest) with (later) => match t {
+                Nil => Sink { number: number, answers: Cons(a, rest), broken: false },
+                Cons(_, _) => if breaks(a.word, t) { Sink { number: number, answers: rest, broken: true } } else { later(SendAll::left(a.word, t)) }
+            }
+        }
+    }
+
+    fn after(s: Sink, t: List<Byte>) → Sink { if s.broken { s } else { sent(s.number, s.answers, t) } }
+
+    // The calls for `t`.
+    fn asks(s: Sink, t: List<Byte>) → List<Linux::Request> { if s.broken { Nil } else { SendAll::calls(s.number, s.answers, t) } }
+
+    // The same for some texts, one after the other.
+    fn after_all(s: Sink, ts: List<List<Byte>>) → Sink {
+        match ts generalizing (s) {
+            Nil => s,
+            Cons(t, _) with (later) => later(s.after(t))
+        }
+    }
+
+    fn asks_all(s: Sink, ts: List<List<Byte>>) → List<Linux::Request> {
+        match ts generalizing (s) {
+            Nil => Nil,
+            Cons(t, _) with (later) => s.asks(t) ++ later(s.after(t))
+        }
+    }
+}
+
+namespace Sink {
+    // # One answer at a time
+    theorem asks_next(number: Bits(64), a: Linux::Reply, rest: List<Linux::Reply>, t: List<Byte>, some: ¬(t = Nil)): (Sink { number: number, answers: Cons(a, rest), broken: false }).asks(t) = Cons(Linux::Request::write(number, t), (Sink { number: number, answers: rest, broken: breaks(a.word, t) }).asks(SendAll::left(a.word, t))) {
+        match t generalizing (some) {
+            Nil => false_elim(some(Refl())),
+            Cons(b, t) => {
+                let t := Cons(b, t);
+                have none: (answer: Answer<Nat>) → ((match answer {
+                    Answer::interrupted => false,
+                    Answer::failed(_) => true,
+                    Answer::did(n) => if 0 < n { if n <= len(t) { false } else { true } } else { true }
+                }) = true) → (SendAll::rest(answer, t) = Nil) := λ answer ends => match answer generalizing (ends) {
+                    Answer::interrupted => impossible_ft(ends),
+                    Answer::failed(_) => Refl(),
+                    Answer::did(n) => if c: 0 < n { if d: n <= len(t) { impossible_ft(ends) } else { Refl() } } else { Refl() }
+                };
+                match ends: breaks(a.word, t) {
+                    false => {
+                        rw(Sink::asks);
+                        Refl()
+                    },
+                    true => {
+                        have none: SendAll::left(a.word, t) = Nil := none(Answer::of(a.word), ends);
+                        map_eq(λ(l: List<Linux::Request>) => Cons(Linux::Request::write(number, t), l), _, _, chain(map_eq(SendAll::calls(number, rest), _, _, none), SendAll::no_calls(number, rest)))
+                    }
+                }
+            }
+        }
+    }
+
+    theorem asks_none(number: Bits(64), t: List<Byte>, some: ¬(t = Nil)): (Sink { number: number, answers: Nil, broken: false }).asks(t) = [Linux::Request::write(number, t)] {
+        match t generalizing (some) {
+            Nil => false_elim(some(Refl())),
+            Cons(_, _) => Refl()
+        }
+    }
+
+    // It is broken, or there is nothing to write.
+    theorem idle(s: Sink, t: List<Byte>, why: (s.broken = true) ∨ (t = Nil)): s.after(t) = s ∧ s.asks(t) = Nil {
+        match s generalizing (why) {
+            Sink::mk(number, answers, broken) => match broken generalizing (why) {
+                true => ⟨Refl(), Refl()⟩,
+                false => match why {
+                    Inl(no) => impossible_ft(no),
+                    Inr(none) => match answers {
+                        Nil => {
+                            rw(none);
+                            ⟨Refl(), Refl()⟩
+                        },
+                        Cons(_, _) => {
+                            rw(none);
+                            ⟨Refl(), Refl()⟩
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    theorem after_next(number: Bits(64), a: Linux::Reply, rest: List<Linux::Reply>, t: List<Byte>, some: ¬(t = Nil)): (Sink { number: number, answers: Cons(a, rest), broken: false }).after(t) = (Sink { number: number, answers: rest, broken: breaks(a.word, t) }).after(SendAll::left(a.word, t)) {
+        match t generalizing (some) {
+            Nil => false_elim(some(Refl())),
+            Cons(b, t) => {
+                match ends: breaks(a.word, Cons(b, t)) {
+                    false => Refl(),
+                    true => Refl()
+                }
+            }
+        }
+    }
+}
+
+namespace Sink {
+    // # What an answer means, as a number
+    theorem breaks_signal(x: Bits(64), t: List<Byte>, h: x = BitVec::neg(bv(4, 64))): breaks(x, t) = false { map_eq(λ(x: Bits(64)) => breaks(x, t), _, _, h) }
+
+    // It took some, and maybe all.
+    theorem did_some(x: Bits(64), t: List<Byte>, some: 0 < Bits::toNat(x), whole: Bits::toNat(x) <= len(t), small: len(t) < 140737488355328): breaks(x, t) = false ∧ SendAll::left(x, t) = drop(t, Bits::toNat(x)) {
+        have did: Answer::of(x) = Answer::did(Bits::toNat(x)) := SendAll::not_an_error(x, Succ(len(t)), by omega, by omega);
+        have breaks: breaks(x, t) = false := {
+            rw(breaks, did);
+            if a: 0 < Bits::toNat(x) { if b: Bits::toNat(x) <= len(t) { Refl() } else { false_elim(b(whole)) } } else { false_elim(a(some)) }
+        };
+        have left: SendAll::left(x, t) = drop(t, Bits::toNat(x)) := {
+            rw(SendAll::left, did);
+            SendAll::fits(Bits::toNat(x), t, some, whole)
+        };
+        ⟨breaks, left⟩
+    }
+
+    // It took none, or it is an error, or it can't be true.
+    theorem did_not(x: Bits(64), t: List<Byte>, real: ¬(x = BitVec::neg(bv(4, 64))), h: (Bits::toNat(x) = 0) ∨ (len(t) < Bits::toNat(x))): breaks(x, t) = true ∧ SendAll::left(x, t) = Nil {
+        have left := SendAll::gives_up(x, t, real, match h {
+            Inl(zero) => Inl(zero),
+            Inr(large) => Inr(by omega)
+        });
+        let k := Bits::toNat(BitVec::neg(x));
+        let n := Bits::toNat(x);
+        let ends := λ(answer: Answer<Nat>) => match answer {
+            Answer::interrupted => false,
+            Answer::failed(_) => true,
+            Answer::did(n) => if 0 < n { if n <= len(t) { false } else { true } } else { true }
+        };
+        have number: ends(Answer::did(n)) = true := if a: 0 < n {
+            if b: n <= len(t) {
+                false_elim(match h {
+                    Inl(zero) => by omega,
+                    Inr(large) => by omega
+                })
+            } else { Refl() }
+        } else { Refl() };
+        have each: (error: Bool) → ends(if error { if k = 4 { Answer::interrupted } else { Answer::failed(Error { number: k }) } } else { Answer::did(n) }) = true := λ error => match error {
+            true => if four: k = 4 { false_elim(real(SendAll::is_four(x, four))) } else { Refl() },
+            false => number
+        };
+        have breaks: breaks(x, t) = true := {
+            rw(breaks, Answer::of);
+            each(Bool::and(leb(1, k), leb(k, 4095)))
+        };
+        ⟨breaks, left⟩
+    }
+}
+
+// # Reading a file to its end
+struct Reads {
+    // How often it is read.
+    asks: List<Linux::Request>,
+    pieces: List<List<Byte>>,
+    trouble: Option<Error>,
+}
+
+namespace Reads {
+    fn read(number: Bits(64)) → Linux::Request { Linux::Request::read(number, In::room) }
+
+    // The first of these calls got this answer, and `later` is what comes of the others.
+    fn once(number: Bits(64), answer: Answer<List<Byte>>, later: Reads) → Reads {
+        match answer {
+            Answer::did(t) => match t {
+                Nil => Reads { asks: [read(number)], pieces: Nil, trouble: None },
+                Cons(_, _) => Reads { asks: Cons(read(number), later.asks), pieces: Cons(t, later.pieces), trouble: later.trouble }
+            },
+            Answer::interrupted => Reads { asks: Cons(read(number), later.asks), pieces: later.pieces, trouble: later.trouble },
+            Answer::failed(why) => Reads { asks: [read(number)], pieces: Nil, trouble: Some(why) }
+        }
+    }
+
+    // If there is no answer, it asks once and waits.
+    fn of(number: Bits(64), answers: List<Linux::Reply>) → Reads {
+        match answers {
+            Nil => Reads { asks: [read(number)], pieces: Nil, trouble: None },
+            Cons(a, _) with (later) => once(number, In::answer(a), later)
+        }
+    }
+}
+
+// # Opening a file
+struct Opens {
+    asks: List<Linux::Request>,
+    // The number of the file, or why there is none.
+    got: Result<Bits(64), Error>,
+    left: List<Linux::Reply>,
+}
+
+namespace Opens {
+    fn open(name: List<Byte>) → Linux::Request { Linux::Request::open(Linux::seen(name)) }
+
+    fn once(name: List<Byte>, a: Linux::Reply, answer: Answer<Nat>, left: List<Linux::Reply>, later: Opens) → Opens {
+        match answer {
+            Answer::did(_) => Opens { asks: [open(name)], got: Ok(a.word), left: left },
+            Answer::interrupted => Opens { asks: Cons(open(name), later.asks), got: later.got, left: later.left },
+            Answer::failed(why) => Opens { asks: [open(name)], got: Err(why), left: left }
+        }
+    }
+
+    fn of(name: List<Byte>, answers: List<Linux::Reply>) → Opens {
+        match answers {
+            Nil => Opens { asks: [open(name)], got: Ok(bv(0, 64)), left: Nil },
+            Cons(a, rest) with (later) => once(name, a, Answer::of(a.word), rest, later)
+        }
+    }
+}

@@ -95,7 +95,7 @@ namespace WriteAll {
         sized: Bits::toNat(size) = len(r),
         there: Linux::Text(own, mem, start, r),
         some: ¬(r = Nil),
-        small: len(r) < 4294967296,
+        small: len(r) < 140737488355329,
     }
 
     fn LeftAt(own: Rights, r: List<Byte>) → Views { λ w => Left(own, r, w.gpr.rdi, w.gpr.rsi, w.gpr.rdx, w.mem) }
@@ -163,7 +163,7 @@ namespace WriteAll {
                 have some: 0 < n := not_zero(x, some);
                 have part: (! blt(n, Bits::toNat(size))) = false := chain(map_eq(λ(b: Bool) => ! b, _, _, flip(Compare::below64(x, size))), part);
                 have part: n < len(r) := only_a_part(n, Bits::toNat(size), len(r), part, b.sized);
-                have small: len(r) < 4294967296 := b.small;
+                have small: len(r) < 140737488355329 := b.small;
                 have less := SendAll::len_left(r, n, by omega);
                 have word: bv(n, 64) = x := BitVec::ofNat_toNat(x);
                 have some': ¬(drop(r, n) = Nil) := λ none => {

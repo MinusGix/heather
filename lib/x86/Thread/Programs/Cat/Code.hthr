@@ -1,0 +1,191 @@
+// The machine code of `cat`, written by hand. This file is ours.
+import std::data::list::list;
+import std::num;
+import std::tactic;
+import x86::Arith::Scalar;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Init::Basic;
+import x86::State::Regs;
+import x86::State::Segment;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Syntax::General::{ Sign };
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Asm;
+import x86::Thread::Compare;
+import x86::Thread::Conversation;
+import x86::Thread::Encoded;
+import x86::Thread::Image;
+import x86::Thread::Linux;
+import x86::Thread::Outside;
+import x86::Thread::Path;
+import x86::Thread::Placed;
+import x86::Thread::Proceeds;
+import x86::Thread::SendAll;
+import x86::Thread::Start;
+import x86::Thread::SysCall;
+import x86::Thread::SysCallRuns;
+import x86::Thread::SystemCalls;
+import x86::Thread::View::{ View };
+import x86::Thread::View;
+
+namespace Cat {
+    // RBX is the name, RBP where the next one is, R10 the file and R9 what went wrong with it: the number of an
+    // error, or 4096. R12 is 1 if the output couldn't be written, R14 the same for the errors, and R15 if a file
+    // couldn't be read. The buffer is the 4096 bytes below the stack.
+    //
+    // A text is written at 503: RDI says where, RSI and RDX what, and R8 is 1 if that can't be written any more.
+    // R13 has the place to go on. So nothing has to be put on the stack.
+    fn code → Code {
+        [
+            asm([0x48, 0x8D, 0x6C, 0x24, 0x10], Instr::move(Move::lea(Size16Up::b64, Gpr::rbp, Address(seg = Seg::ss, origin = AddrOrigin::regs(Some(Gpr::rsp), None), disp = bv(16, 64), addressSize = Size16Up::b64)))),
+            asm([0x45, 0x31, 0xE4], Asm::alu(AluOp::xor, Size::b32, Gpr::r12, Gpr::r12)),
+            asm([0x45, 0x31, 0xF6], Asm::alu(AluOp::xor, Size::b32, Gpr::r14, Gpr::r14)),
+            asm([0x45, 0x31, 0xFF], Asm::alu(AluOp::xor, Size::b32, Gpr::r15, Gpr::r15)),
+            asm([0x48, 0x8B, 0x5D, 0x00], Asm::load(Size::b64, Gpr::rbx, Address(seg = Seg::ss, origin = AddrOrigin::regs(Some(Gpr::rbp), None), disp = bv(0, 64), addressSize = Size16Up::b64))), // 14: next
+            asm([0x48, 0x85, 0xDB], Asm::test(Size::b64, Gpr::rbx, Gpr::rbx)),
+            asm([0x0F, 0x84, 0xCF, 0x01, 0x00, 0x00], Asm::jcc(Cond::equal, bv(463, 64))),
+            asm([0x48, 0x83, 0xC5, 0x08], Asm::aluImm(AluOp::add, Size::b64, Gpr::rbp, 8)),
+            asm([0xB8, 0x01, 0x01, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rax, 257)), // 31: open
+            asm([0xBF, 0x9C, 0xFF, 0xFF, 0xFF], Asm::movImm(Size::b32, Gpr::rdi, 4294967196)),
+            asm([0x48, 0x89, 0xDE], Asm::mov(Size::b64, Gpr::rsi, Gpr::rbx)),
+            asm([0xBA, 0x00, 0x00, 0x08, 0x00], Asm::movImm(Size::b32, Gpr::rdx, 524288)),
+            asm([0x0F, 0x05], SysCall::instr), // 49: opens
+            asm([0x48, 0x83, 0xF8, 0xFC], Instr::arithmetic(Arithmetic::cmp(Size::b64, TwoOperands::reg(Reg::low(Size::b64, Gpr::rax), RegMemImm::imm(Asm::back(4)))))),
+            asm([0x74, 0xE6], Asm::jcc(Cond::equal, Asm::back(26))),
+            asm([0x49, 0x89, 0xC2], Asm::mov(Size::b64, Gpr::r10, Gpr::rax)),
+            asm([0x49, 0x89, 0xC1], Asm::mov(Size::b64, Gpr::r9, Gpr::rax)),
+            asm([0x49, 0xF7, 0xD9], Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, Size::b64, Ndd::inPlace(RmwDest::reg(Reg::low(Size::b64, Gpr::r9))), FlagEffect::set))),
+            asm([0x48, 0x3D, 0x01, 0xF0, 0xFF, 0xFF], Instr::arithmetic(Arithmetic::cmp(Size::b64, TwoOperands::reg(Reg::low(Size::b64, Gpr::rax), RegMemImm::imm(Asm::back(4095)))))),
+            asm([0x73, 0x72], Asm::jcc(Cond::aboveOrEqual, bv(114, 64))),
+            asm([0x31, 0xC0], Asm::alu(AluOp::xor, Size::b32, Gpr::rax, Gpr::rax)), // 74: read
+            asm([0x4C, 0x89, 0xD7], Asm::mov(Size::b64, Gpr::rdi, Gpr::r10)),
+            asm([0x48, 0x8D, 0xB4, 0x24, 0x00, 0xF0, 0xFF, 0xFF], Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Address(seg = Seg::ss, origin = AddrOrigin::regs(Some(Gpr::rsp), None), disp = Asm::back(4096), addressSize = Size16Up::b64)))),
+            asm([0xBA, 0x00, 0x10, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rdx, 4096)),
+            asm([0x0F, 0x05], SysCall::instr), // 92: reads
+            asm([0x48, 0x83, 0xF8, 0xFC], Instr::arithmetic(Arithmetic::cmp(Size::b64, TwoOperands::reg(Reg::low(Size::b64, Gpr::rax), RegMemImm::imm(Asm::back(4)))))),
+            asm([0x74, 0xE6], Asm::jcc(Cond::equal, Asm::back(26))),
+            asm([0x41, 0xB9, 0x00, 0x10, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::r9, 4096)),
+            asm([0x48, 0x85, 0xC0], Asm::test(Size::b64, Gpr::rax, Gpr::rax)),
+            asm([0x74, 0x36], Asm::jcc(Cond::equal, bv(54, 64))),
+            asm([0x48, 0x3D, 0x00, 0x10, 0x00, 0x00], Asm::cmpImm(Size::b64, Gpr::rax, 4096)),
+            asm([0x77, 0x1C], Asm::jcc(Cond::above, bv(28, 64))),
+            asm([0x48, 0x89, 0xC2], Asm::mov(Size::b64, Gpr::rdx, Gpr::rax)),
+            asm([0xBF, 0x01, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rdi, 1)),
+            asm([0x4D, 0x89, 0xE0], Asm::mov(Size::b64, Gpr::r8, Gpr::r12)),
+            asm([0x4C, 0x8D, 0x2D, 0x05, 0x00, 0x00, 0x00], Instr::move(Move::lea(Size16Up::b64, Gpr::r13, Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(5, 64), addressSize = Size16Up::b64)))),
+            asm([0xE9, 0x69, 0x01, 0x00, 0x00], Asm::jmp(bv(361, 64))),
+            asm([0x4D, 0x89, 0xC4], Asm::mov(Size::b64, Gpr::r12, Gpr::r8)), // 142: shown
+            asm([0xEB, 0xB7], Asm::jmp(Asm::back(73))),
+            asm([0x49, 0x89, 0xC1], Asm::mov(Size::b64, Gpr::r9, Gpr::rax)), // 147: failed
+            asm([0x49, 0xF7, 0xD9], Instr::arithmetic(Arithmetic::unary(UnaryOp::neg, Size::b64, Ndd::inPlace(RmwDest::reg(Reg::low(Size::b64, Gpr::r9))), FlagEffect::set))),
+            asm([0x49, 0x81, 0xF9, 0x00, 0x10, 0x00, 0x00], Asm::cmpImm(Size::b64, Gpr::r9, 4096)),
+            asm([0x72, 0x03], Asm::jcc(Cond::below, bv(3, 64))),
+            asm([0x45, 0x31, 0xC9], Asm::alu(AluOp::xor, Size::b32, Gpr::r9, Gpr::r9)),
+            asm([0xB8, 0x03, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rax, 3)), // 165: close
+            asm([0x4C, 0x89, 0xD7], Asm::mov(Size::b64, Gpr::rdi, Gpr::r10)),
+            asm([0x0F, 0x05], SysCall::instr), // 173: closes
+            asm([0x49, 0x81, 0xF9, 0x00, 0x10, 0x00, 0x00], Asm::cmpImm(Size::b64, Gpr::r9, 4096)),
+            asm([0x0F, 0x84, 0x52, 0xFF, 0xFF, 0xFF], Asm::jcc(Cond::equal, Asm::back(174))),
+            asm([0x41, 0xBF, 0x01, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::r15, 1)), // 188: complain
+            asm([0xBF, 0x02, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rdi, 2)),
+            asm([0x4D, 0x89, 0xF0], Asm::mov(Size::b64, Gpr::r8, Gpr::r14)),
+            asm([0x48, 0x8D, 0x35, 0x58, 0x01, 0x00, 0x00], Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(344, 64), addressSize = Size16Up::b64)))),
+            asm([0xBA, 0x05, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rdx, 5)),
+            asm([0x4C, 0x8D, 0x2D, 0x05, 0x00, 0x00, 0x00], Instr::move(Move::lea(Size16Up::b64, Gpr::r13, Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(5, 64), addressSize = Size16Up::b64)))),
+            asm([0xE9, 0x15, 0x01, 0x00, 0x00], Asm::jmp(bv(277, 64))),
+            asm([0x48, 0x89, 0xDE], Asm::mov(Size::b64, Gpr::rsi, Gpr::rbx)), // 226: said1
+            asm([0x31, 0xD2], Asm::alu(AluOp::xor, Size::b32, Gpr::rdx, Gpr::rdx)),
+            asm([0x80, 0x3C, 0x16, 0x00], Instr::arithmetic(Arithmetic::cmp(Size::b8, TwoOperands::mem(Asm::index(Gpr::rsi, Gpr::rdx, Scale::x1), RegImm::imm(bv(0, 8)))))), // 231: count
+            asm([0x74, 0x06], Asm::jcc(Cond::equal, bv(6, 64))),
+            asm([0x48, 0x83, 0xC2, 0x01], Asm::aluImm(AluOp::add, Size::b64, Gpr::rdx, 1)),
+            asm([0xEB, 0xF4], Asm::jmp(Asm::back(12))),
+            asm([0x4C, 0x8D, 0x2D, 0x05, 0x00, 0x00, 0x00], Instr::move(Move::lea(Size16Up::b64, Gpr::r13, Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(5, 64), addressSize = Size16Up::b64)))), // 243: named
+            asm([0xE9, 0xF8, 0x00, 0x00, 0x00], Asm::jmp(bv(248, 64))),
+            asm([0x48, 0x8D, 0x35, 0x28, 0x01, 0x00, 0x00], Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(296, 64), addressSize = Size16Up::b64)))), // 255: said2
+            asm([0xBA, 0x02, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rdx, 2)),
+            asm([0x4C, 0x8D, 0x2D, 0x05, 0x00, 0x00, 0x00], Instr::move(Move::lea(Size16Up::b64, Gpr::r13, Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(5, 64), addressSize = Size16Up::b64)))),
+            asm([0xE9, 0xE0, 0x00, 0x00, 0x00], Asm::jmp(bv(224, 64))),
+            asm([0x48, 0x8D, 0x35, 0x13, 0x01, 0x00, 0x00], Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(275, 64), addressSize = Size16Up::b64)))), // 279: said3
+            asm([0xBA, 0x11, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rdx, 17)),
+            asm([0x4D, 0x85, 0xC9], Asm::test(Size::b64, Gpr::r9, Gpr::r9)),
+            asm([0x0F, 0x84, 0x98, 0x00, 0x00, 0x00], Asm::jcc(Cond::equal, bv(152, 64))),
+            asm([0x48, 0x8D, 0x35, 0x0F, 0x01, 0x00, 0x00], Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(271, 64), addressSize = Size16Up::b64)))),
+            asm([0xBA, 0x0C, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rdx, 12)),
+            asm([0x49, 0x83, 0xF9, 0x02], Asm::cmpImm(Size::b64, Gpr::r9, 2)),
+            asm([0x0F, 0x84, 0x82, 0x00, 0x00, 0x00], Asm::jcc(Cond::equal, bv(130, 64))),
+            asm([0x48, 0x8D, 0x35, 0x05, 0x01, 0x00, 0x00], Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(261, 64), addressSize = Size16Up::b64)))),
+            asm([0xBA, 0x11, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rdx, 17)),
+            asm([0x49, 0x83, 0xF9, 0x0D], Asm::cmpImm(Size::b64, Gpr::r9, 13)),
+            asm([0x74, 0x70], Asm::jcc(Cond::equal, bv(112, 64))),
+            asm([0x48, 0x8D, 0x35, 0x04, 0x01, 0x00, 0x00], Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(260, 64), addressSize = Size16Up::b64)))),
+            asm([0xBA, 0x0E, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rdx, 14)),
+            asm([0x49, 0x83, 0xF9, 0x11], Asm::cmpImm(Size::b64, Gpr::r9, 17)),
+            asm([0x74, 0x5E], Asm::jcc(Cond::equal, bv(94, 64))),
+            asm([0x48, 0x8D, 0x35, 0x00, 0x01, 0x00, 0x00], Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(256, 64), addressSize = Size16Up::b64)))),
+            asm([0xBA, 0x0E, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rdx, 14)),
+            asm([0x49, 0x83, 0xF9, 0x15], Asm::cmpImm(Size::b64, Gpr::r9, 21)),
+            asm([0x74, 0x4C], Asm::jcc(Cond::equal, bv(76, 64))),
+            asm([0x48, 0x8D, 0x35, 0xFC, 0x00, 0x00, 0x00], Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(252, 64), addressSize = Size16Up::b64)))),
+            asm([0xBA, 0x0D, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rdx, 13)),
+            asm([0x49, 0x83, 0xF9, 0x1C], Asm::cmpImm(Size::b64, Gpr::r9, 28)),
+            asm([0x74, 0x3A], Asm::jcc(Cond::equal, bv(58, 64))),
+            asm([0x4C, 0x89, 0xC8], Asm::mov(Size::b64, Gpr::rax, Gpr::r9)),
+            asm([0x48, 0x8D, 0x74, 0x24, 0xF8], Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Address(seg = Seg::ss, origin = AddrOrigin::regs(Some(Gpr::rsp), None), disp = Asm::back(8), addressSize = Size16Up::b64)))),
+            asm([0xB9, 0x0A, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rcx, 10)),
+            asm([0x31, 0xD2], Asm::alu(AluOp::xor, Size::b32, Gpr::rdx, Gpr::rdx)), // 407: digit
+            asm([0x48, 0xF7, 0xF1], Instr::arithmetic(Arithmetic::div(Sign::unsigned, Size::b64, RegMem::reg(Reg::low(Size::b64, Gpr::rcx)), FlagEffect::set))),
+            asm([0x83, 0xC2, 0x30], Asm::aluImm(AluOp::add, Size::b32, Gpr::rdx, 48)),
+            asm([0x48, 0x83, 0xEE, 0x01], Asm::aluImm(AluOp::sub, Size::b64, Gpr::rsi, 1)),
+            asm([0x88, 0x16], Asm::store(Size::b8, Asm::at(Gpr::rsi), Gpr::rdx)),
+            asm([0x48, 0x85, 0xC0], Asm::test(Size::b64, Gpr::rax, Gpr::rax)),
+            asm([0x75, 0xED], Asm::jcc(Cond::notEqual, Asm::back(19))),
+            asm([0x48, 0xB8, 0x00, 0x00, 0x65, 0x72, 0x72, 0x6F, 0x72, 0x20], Asm::movImm(Size::b64, Gpr::rax, 2338053693894885376)),
+            asm([0x48, 0x89, 0x46, 0xF8], Asm::store(Size::b64, Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(Gpr::rsi), None), disp = Asm::back(8), addressSize = Size16Up::b64), Gpr::rax)),
+            asm([0x48, 0x83, 0xEE, 0x06], Asm::aluImm(AluOp::sub, Size::b64, Gpr::rsi, 6)),
+            asm([0x48, 0x8D, 0x54, 0x24, 0xF8], Instr::move(Move::lea(Size16Up::b64, Gpr::rdx, Address(seg = Seg::ss, origin = AddrOrigin::regs(Some(Gpr::rsp), None), disp = Asm::back(8), addressSize = Size16Up::b64)))),
+            asm([0x48, 0x29, 0xF2], Asm::alu(AluOp::sub, Size::b64, Gpr::rdx, Gpr::rsi)),
+            asm([0x4C, 0x8D, 0x2D, 0x02, 0x00, 0x00, 0x00], Instr::move(Move::lea(Size16Up::b64, Gpr::r13, Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(2, 64), addressSize = Size16Up::b64)))), // 452: why
+            asm([0xEB, 0x2A], Asm::jmp(bv(42, 64))),
+            asm([0x48, 0x8D, 0x35, 0x5C, 0x00, 0x00, 0x00], Instr::move(Move::lea(Size16Up::b64, Gpr::rsi, Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(92, 64), addressSize = Size16Up::b64)))), // 461: said4
+            asm([0xBA, 0x01, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rdx, 1)),
+            asm([0x4C, 0x8D, 0x2D, 0x02, 0x00, 0x00, 0x00], Instr::move(Move::lea(Size16Up::b64, Gpr::r13, Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = bv(2, 64), addressSize = Size16Up::b64)))),
+            asm([0xEB, 0x15], Asm::jmp(bv(21, 64))),
+            asm([0x4D, 0x89, 0xC6], Asm::mov(Size::b64, Gpr::r14, Gpr::r8)), // 482: said5
+            asm([0xE9, 0x24, 0xFE, 0xFF, 0xFF], Asm::jmp(Asm::back(476))),
+            asm([0xB8, 0xE7, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rax, 231)), // 490: end
+            asm([0x4C, 0x89, 0xFF], Asm::mov(Size::b64, Gpr::rdi, Gpr::r15)),
+            asm([0x4C, 0x09, 0xE7], Asm::alu(AluOp::or, Size::b64, Gpr::rdi, Gpr::r12)),
+            asm([0x0F, 0x05], SysCall::instr), // 501: ends
+            asm([0x4D, 0x85, 0xC0], Asm::test(Size::b64, Gpr::r8, Gpr::r8)), // 503: write
+            asm([0x75, 0x2A], Asm::jcc(Cond::notEqual, bv(42, 64))),
+            asm([0x48, 0x85, 0xD2], Asm::test(Size::b64, Gpr::rdx, Gpr::rdx)), // 508: again
+            asm([0x74, 0x25], Asm::jcc(Cond::equal, bv(37, 64))),
+            asm([0xB8, 0x01, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::rax, 1)),
+            asm([0x0F, 0x05], SysCall::instr), // 518: writes
+            asm([0x48, 0x83, 0xF8, 0xFC], Instr::arithmetic(Arithmetic::cmp(Size::b64, TwoOperands::reg(Reg::low(Size::b64, Gpr::rax), RegMemImm::imm(Asm::back(4)))))),
+            asm([0x74, 0xEE], Asm::jcc(Cond::equal, Asm::back(18))),
+            asm([0x48, 0x85, 0xC0], Asm::test(Size::b64, Gpr::rax, Gpr::rax)),
+            asm([0x74, 0x0D], Asm::jcc(Cond::equal, bv(13, 64))),
+            asm([0x48, 0x39, 0xD0], Asm::cmp(Size::b64, Gpr::rax, Gpr::rdx)),
+            asm([0x77, 0x08], Asm::jcc(Cond::above, bv(8, 64))),
+            asm([0x48, 0x01, 0xC6], Asm::alu(AluOp::add, Size::b64, Gpr::rsi, Gpr::rax)),
+            asm([0x48, 0x29, 0xC2], Asm::alu(AluOp::sub, Size::b64, Gpr::rdx, Gpr::rax)),
+            asm([0xEB, 0xDC], Asm::jmp(Asm::back(36))),
+            asm([0x41, 0xB8, 0x01, 0x00, 0x00, 0x00], Asm::movImm(Size::b32, Gpr::r8, 1)), // 544: bad
+            asm([0x41, 0xFF, 0xE5], Instr::branch(Branch::jmpIndirect(Tracking::tracked, Size16Up::b64, RegMem::reg(Reg::low(Size::b64, Gpr::r13))))) // 550: back
+        ]
+    }
+
+    // At 553.
+    fn texts → List<Byte> { b"cat: " ++ b": " ++ b"\n" ++ b"impossible answer" ++ b"no such file" ++ b"permission denied" ++ b"exists already" ++ b"is a directory" ++ b"no space left" }
+
+    fn features → List<Feature> { [Feature::syscall] }
+
+    theorem right: Code::RightWith(features, code) { Code::encoded(features, code, Refl()) }
+}
