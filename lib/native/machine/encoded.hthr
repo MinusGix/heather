@@ -76,7 +76,7 @@ namespace Native {
             Nil => impossible_ft(h),
             Cons(xs, all) with (ih) => match bool_dec(same_line(bytes)(xs)) {
                 Inl(p) => eq_subst_l(λ(b: List<Byte>) => Member(b, Cons(xs, all)), same_line_right(bytes)(xs, p), Member::head(all)),
-                Inr(p) => Member::tail(xs, all, ih(chain(flip(map_eq(λ(b: Bool) => way(b, true, one_of(bytes, all)), _, _, p)), h)))
+                Inr(p) => Member::tail(xs, all, ih(map_eq(λ(b: Bool) => way(b, true, one_of(bytes, all)), _, _, p).symm.trans(h)))
             }
         }
     }
@@ -265,21 +265,21 @@ namespace Native {
                 let b := both_true(_, _, h);
                 let c := begins_right(l.bytes, lines_give(t, ls), ys, b.snd);
                 let d := ih(c.snd.left_, c.snd.on);
-                (both_hold(_, _, both_hold(_, _, c.fst, b.fst), d.fst), chain(map_eq(append(l.bytes), _, _, d.snd), c.snd.is_))
+                (both_hold(_, _, both_hold(_, _, c.fst, b.fst), d.fst), map_eq(append(l.bytes), _, _, d.snd).trans(c.snd.is_))
             }
         }
     }
 
     theorem some_encoded(i: Instr, bytes: List<Byte>, is_: bytes = or_none(encoded(i)), h: has_bytes(bytes) = true): encoded(i) = Some(bytes) {
         match encoded(i) generalizing (is_) {
-            None => impossible_ft(chain(flip(map_eq(has_bytes, _, _, is_)), h)),
-            Some(ys) => map_eq(λ(b: List<Byte>) => Some(b), _, _, flip(is_))
+            None => impossible_ft(map_eq(has_bytes, _, _, is_).symm.trans(h)),
+            Some(ys) => map_eq(λ(b: List<Byte>) => Some(b), _, _, is_)
         }
     }
 
     theorem line_decodes(t: Target, l: AsmLine, made: Or<by_hand(l.instr) = true, l.bytes = or_none(encoded(l.instr))>, some: has_bytes(l.bytes) = true, h: line_ok(t, l) = true, cpu: CpuModel, apx: Bool, has: CpuModel::HasAll(cpu, Target::features(t)), usual: CpuModel::HasAll(cpu, Target::features(Target::usual))): Encodable::decodeBytes(Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false), l.bytes) = Some(l.instr) {
         match made {
-            Inl(hand) => RoundTrip::portableEncodingsDecode(Target::least(t), _, l.instr, l.bytes, any_processor(t, cpu, apx, has), one_of_right(l.bytes, _, chain(flip(way_true(_, _, _, hand)), h))),
+            Inl(hand) => RoundTrip::portableEncodingsDecode(Target::least(t), _, l.instr, l.bytes, any_processor(t, cpu, apx, has), one_of_right(l.bytes, _, way_true(_, _, _, hand).symm.trans(h))),
             Inr(is_) => RoundTrip::encodePortablyDecodes(Target::least(Target::usual), _, l.instr, l.bytes, any_processor(Target::usual, cpu, apx, usual), some_encoded(l.instr, l.bytes, is_, some))
         }
     }
@@ -319,7 +319,7 @@ namespace Native {
             Nil => λ la h => ((), eq_subst_l(λ(a: Linear) => Rights::Holds(own, a, ys), Linear::plus_zero(la), h)),
             Cons(_, xs) with (ih) => λ la h => {
                 let two := ih(_, h.snd);
-                ((h.fst, two.fst), eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, ys), chain(Linear::plus_plus(la, 1, List::length(xs)), map_eq(λ(n: Nat) => BitVec::add(la, BitVec::ofNat(n)), _, _, one_more(List::length(xs)))), two.snd))
+                ((h.fst, two.fst), eq_subst_r(λ(a: Linear) => Rights::Holds(own, a, ys), Linear::plus_plus(la, 1, List::length(xs)).trans(map_eq(λ(n: Nat) => BitVec::add(la, BitVec::ofNat(n)), _, _, one_more(List::length(xs)))), two.snd))
             }
         }
     }

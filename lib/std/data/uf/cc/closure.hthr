@@ -29,8 +29,8 @@ namespace Follows {
         match h {
             Given(e, m) => all(e, m),
             Same(a) => Refl(),
-            Back(a, b, h) with (ih) => sym(_, _, ih),
-            Then(a, b, c, h, more) with (ih, im) => trans(_, _, _, ih, im),
+            Back(a, b, h) with (ih) => ih,
+            Then(a, b, c, h, more) with (ih, im) => ih.trans(im),
             Alike(a, b, x, y, is_x, is_y, fns, args) with (one, two) => {
                 rw(model(a, x, is_x), model(b, y, is_y), one, two);
                 Refl()
@@ -160,26 +160,26 @@ namespace IncrementalCC {
                     let ⟨in_i, in_l, in_r⟩ := table.inside(i, x, is);
                     let ⟨in_j, in_f, in_a⟩ := table.inside(j, y, is_y);
                     have settled: (find(j) = find(i) → Right(n, s, given, todo)) := λ one => with_table(right, table.done(λ z is_z => {
-                        have same: x = z := Option::some_inj(_, _, trans(_, _, _, sym(_, _, is), is_z));
+                        have same: x = z := Option::some_inj(_, _, is.trans(is_z));
                         rw(-same);
                         Inr(⟨j, hit, one⟩)
                     }));
-                    if one: i = j { ⟨settled(cong(find, _, _, sym(_, _, one))), step_none(n, s)⟩ } else {
-                        rw(merge_matched(right, derive, i, j, is, is_y, in_l, in_r, in_f, in_a, sym(_, _, at_f), sym(_, _, at_a)));
+                    if one: i = j { ⟨settled(cong(find, _, _, one)), step_none(n, s)⟩ } else {
+                        rw(merge_matched(right, derive, i, j, is, is_y, in_l, in_r, in_f, in_a, at_f, at_a));
                         if together: find(i) = find(j) {
                             rw(union_known(right, derive(CCCong::mk(i, j, x, y)), in_i, in_j, together));
-                            ⟨settled(sym(_, _, together)), step_none(n, s)⟩
+                            ⟨settled(together), step_none(n, s)⟩
                         } else {
                             rw(union_joined(right, derive(CCCong::mk(i, j, x, y)), in_i, in_j, together));
                             let move := UnionFind::union_moves(right.made, in_i, in_j, together);
                             let joined := right_join(right, derive(CCCong::mk(i, j, x, y)), in_i, in_j, together, λ e m => m, λ e m => {
                                 let ⟨in_x, in_y, one⟩ := right.holds(e, m);
                                 ⟨in_x, in_y, Inl(one)⟩
-                            }, Alike(i, j, x, y, is, is_y, right.sound(_, _, in_l, in_f, sym(_, _, at_f)), right.sound(_, _, in_r, in_a, sym(_, _, at_a))));
+                            }, Alike(i, j, x, y, is, is_y, right.sound(_, _, in_l, in_f, at_f), right.sound(_, _, in_r, in_a, at_a)));
                             let now := (UnionFind::union_joins(right.made, in_i, in_j, in_j, in_i)).mpr(Inr(Inr(⟨Refl(), Refl()⟩)));
                             ⟨with_table(joined, joined.tabled.done(λ z is_z => {
                                 have still: s.tables.app(i) = Some(z) := is_z;
-                                have same: x = z := Option::some_inj(_, _, trans(_, _, _, sym(_, _, is), still));
+                                have same: x = z := Option::some_inj(_, _, is.trans(still));
                                 rw(-same);
                                 table.moved_settles(move, is, hit, now)
                             })), Step::mk(Refl(), Inr(move.fewer()))⟩
@@ -191,7 +191,7 @@ namespace IncrementalCC {
     }
 
     theorem step_then<R>({ n: ℕ }, { s, t, u: IncrementalCC<R> }, first: Step(n, s, t), second: Step(n, t, u)): Step(n, s, u) {
-        Step::mk(trans(_, _, _, second.apps, first.apps), {
+        Step::mk(second.apps.trans(first.apps), {
             match first.fewer {
                 Inl(⟨work, count⟩) => {
                     rw(-work, -count);
@@ -270,7 +270,7 @@ namespace IncrementalCC {
                         },
                         Inr(fewer) => {
                             let ⟨done, same, none⟩ := ih(cc_round(s, derive), after, by omega);
-                            ⟨done, trans(_, _, _, same, apps), none⟩
+                            ⟨done, same.trans(apps), none⟩
                         },
                     }
                 },
@@ -303,9 +303,9 @@ namespace IncrementalCC {
     theorem alike<R>({ n: ℕ }, { s: IncrementalCC<R> }, { given: List<UfEdge<R>> }, right: Right(n, s, given, Nil), none: s.tables.pending = Nil, { a, b: ℕ }, { x, y: CCApp }, is_x: s.tables.app(a) = Some(x), is_y: s.tables.app(b) = Some(y), fns: s.root(x.fn_id) = s.root(y.fn_id), args: s.root(x.arg) = s.root(y.arg)): s.root(a) = s.root(b) {
         let ⟨j, at_x, one⟩ := all_settled(right, none, is_x);
         let ⟨k, at_y, two⟩ := all_settled(right, none, is_y);
-        have same: j = k := Option::some_inj(_, _, trans(_, _, _, sym(_, _, at_x), trans(_, _, _, cong(λ f => s.tables.lookup(f, s.root(x.arg)), _, _, fns), trans(_, _, _, cong(λ f => s.tables.lookup(s.root(y.fn_id), f), _, _, args), at_y))));
+        have same: j = k := Option::some_inj(_, _, Eq::trans(at_x, cong(λ f => s.tables.lookup(f, s.root(x.arg)), _, _, fns).trans(cong(λ f => s.tables.lookup(s.root(y.fn_id), f), _, _, args).trans(at_y))));
         rw(same) in one;
-        trans(_, _, _, sym(_, _, one), two)
+        Eq::trans(one, two)
     }
 
     // So the classes are a model of all applications, which is what `grind` counts on
@@ -317,7 +317,7 @@ namespace IncrementalCC {
                 None => 0,
                 Some(k) => uf_find(s.uf(), k),
             };
-            sym(_, _, trans(_, _, _, cong(read, _, _, hit), one))
+            cong(read, _, _, hit).trans(one)
         }
     }
 
@@ -325,8 +325,8 @@ namespace IncrementalCC {
         match h {
             Given(e, m) => (right.holds(e, m)).right.right,
             Same(a) => Refl(),
-            Back(a, b, h) with (ih) => sym(_, _, ih),
-            Then(a, b, c, h, more) with (ih, im) => trans(_, _, _, ih, im),
+            Back(a, b, h) with (ih) => ih,
+            Then(a, b, c, h, more) with (ih, im) => ih.trans(im),
             Alike(a, b, x, y, is_x, is_y, fns, args) with (one, two) => alike(right, none, is_x, is_y, one, two),
         }
     }
@@ -345,11 +345,11 @@ namespace IncrementalCC {
     theorem right_new<R>(atoms: ℕ): Right(atoms, cc_new<R>(atoms), Nil, Nil) {
         have none: (∀ i: ℕ, nat_map_get(MEmpty<CCApp>, i) = None) := λ i => nat_map_get_empty<CCApp>(i);
         have free: (∀ l, r: ℕ, (cc_new<R>(atoms)).tables.lookup(l, r) = None) := λ l r => {
-            trans(_, _, _, cong(λ(o: Option<DataNatMap<ℕ>>) => nat_map_get(Option::unwrap_or(o, MEmpty), r), _, _, nat_map_get_empty<DataNatMap<ℕ>>(l)), nat_map_get_empty<ℕ>(r))
+            cong(λ(o: Option<DataNatMap<ℕ>>) => nat_map_get(Option::unwrap_or(o, MEmpty), r), _, _, nat_map_get_empty<DataNatMap<ℕ>>(l)).trans(nat_map_get_empty<ℕ>(r))
         };
-        have no_app: (∀ i: ℕ, ∀ x: CCApp, (cc_new<R>(atoms)).tables.app(i) = Some(x) → Empty) := λ i x is_x => Option::none_ne_some(x, trans(_, _, _, sym(_, _, none(i)), is_x), Empty);
-        Right::mk(UnionFind::New(atoms), Tabled::mk(λ i x is_x => false_elim(no_app(i, x, is_x)), λ i x is_x => false_elim(no_app(i, x, is_x)), λ l r j hit => Option::none_ne_some(j, trans(_, _, _, sym(_, _, free(l, r)), hit), _), λ i x is_x => false_elim(no_app(i, x, is_x))), λ e m => false_elim(m), λ i j in_i in_j same => {
-            have one: i = j := trans(_, _, _, sym(_, _, uf_new_find(atoms, i, in_i)), trans(_, _, _, same, uf_new_find(atoms, j, in_j)));
+        have no_app: (∀ i: ℕ, ∀ x: CCApp, (cc_new<R>(atoms)).tables.app(i) = Some(x) → Empty) := λ i x is_x => Option::none_ne_some(x, Eq::trans(none(i), is_x), Empty);
+        Right::mk(UnionFind::New(atoms), Tabled::mk(λ i x is_x => false_elim(no_app(i, x, is_x)), λ i x is_x => false_elim(no_app(i, x, is_x)), λ l r j hit => Option::none_ne_some(j, Eq::trans(free(l, r), hit), _), λ i x is_x => false_elim(no_app(i, x, is_x))), λ e m => false_elim(m), λ i j in_i in_j same => {
+            have one: i = j := Eq::trans(uf_new_find(atoms, i, in_i), same.trans(uf_new_find(atoms, j, in_j)));
             rw(one);
             Same(j)
         })
@@ -418,11 +418,11 @@ namespace IncrementalCC {
             rw(kept(a, in_a), kept(b, in_b)) in made;
             made
         };
-        have wider: (∀ i: ℕ, ∀ x: CCApp, nat_map_get(s.tables.apps, i) = Some(x) → nat_map_get(tables.apps, i) = Some(x)) := λ i x is_x => trans(_, _, _, nat_map_get_set_other(s.tables.apps, n, app, i, λ e => {
+        have wider: (∀ i: ℕ, ∀ x: CCApp, nat_map_get(s.tables.apps, i) = Some(x) → nat_map_get(tables.apps, i) = Some(x)) := λ i x is_x => nat_map_get_set_other(s.tables.apps, n, app, i, λ e => {
             let ⟨in_i, _⟩ := right.tabled.inside(i, x, is_x);
             rw(-e) in in_i;
             lt_irrefl(n, in_i)
-        }), is_x);
+        }).trans(is_x);
         have yes_a: uf_inside(s.uf(), a) = true := leb_true(Succ(a), _, by omega);
         have yes_b: uf_inside(s.uf(), b) = true := leb_true(Succ(b), _, by omega);
         have made: cc_push_app(s, a, b) = Some((after, n)) := {

@@ -62,7 +62,7 @@ namespace Wrong {
     // Reading past the return address isn't allowed.
     theorem unreadable(a: Linear, h: blt(Bits::toNat(a - bv(0x2000, 64)), 8) == false, g: Rights::Readable(own, a)): Empty {
         match g {
-            Inl(x) => impossible_ft(chain(flip(h), x)),
+            Inl(x) => impossible_ft(Eq::trans(h, x)),
             Inr(x) => impossible_ft(x)
         }
     }
@@ -95,7 +95,7 @@ namespace Wrong {
         let given = Memcpy::Given(call = called(0), reads = |a, at| false_elim(no_index(_, at)), writes = |a, at| false_elim(no_index(_, at)), apart = |a, _, at| no_index(_, at), below = |a, _, at| no_index(_, at));
         let path = claim(own, bv(0x1000, 64), before(0), given, Refl())(|_| Undefined::zeros);
         let done = (path.fst(Refl())).snd.snd;
-        impossible_ft(chain(flip(different), map_eq(|x: Bits(64)| beq(x, bv(0x3000, 64)), _, _, done.result)))
+        impossible_ft(different.trans(map_eq(|x: Bits(64)| beq(x, bv(0x3000, 64)), _, _, done.result)))
     }
 
     // A call with DF set, so that string instructions go down.

@@ -19,27 +19,27 @@ import x86::Thread::Vecs;
 
 theorem half_in(k, j: Nat, at: k == 128 + j, h: k < 256): j < 128 { by omega }
 
-theorem swapped(h, l: Nat): h * pow(2, 128) + l == l + pow(2, 128) * h { chain(add_comm(h * pow(2, 128), l), map_eq(|x: Nat| l + x, _, _, mul_comm(h, pow(2, 128)))) }
+theorem swapped(h, l: Nat): h * pow(2, 128) + l == l + pow(2, 128) * h { add_comm(h * pow(2, 128), l).trans(map_eq(|x: Nat| l + x, _, _, mul_comm(h, pow(2, 128)))) }
 
-theorem digit_is(h: Bits(128), j: Nat, in': Lt(j, 128)): Nat::digitAt(Bits::toNat(h), j) == Bits::bit(h, j) { chain(flip(Nat::bit_ofNat(128, Bits::toNat(h), j, in')), map_eq(|x: Bits(128)| Bits::bit(x, j), _, _, BitVec::ofNat_toNat(h))) }
+theorem digit_is(h: Bits(128), j: Nat, in': Lt(j, 128)): Nat::digitAt(Bits::toNat(h), j) == Bits::bit(h, j) { Eq::trans(Nat::bit_ofNat(128, Bits::toNat(h), j, in'), map_eq(|x: Bits(128)| Bits::bit(x, j), _, _, BitVec::ofNat_toNat(h))) }
 
-theorem append_low(h, l: Bits(128), i: Nat, in': Lt(i, 128)): Bits::bit(BitVec::append(h, l), i) == Bits::bit(l, i) { chain(Nat::bit_ofNat(256, Bits::toNat(h) * pow(2, 128) + Bits::toNat(l), i, lt_of_lt_of_le(i, 128, 256, in', le_of_leb(128, 256, Refl()))), chain(map_eq(|x: Nat| Nat::digitAt(x, i), _, _, swapped(Bits::toNat(h), Bits::toNat(l))), Nat::digit_low(l, Bits::toNat(h), i, in'))) }
+theorem append_low(h, l: Bits(128), i: Nat, in': Lt(i, 128)): Bits::bit(BitVec::append(h, l), i) == Bits::bit(l, i) { Nat::bit_ofNat(256, Bits::toNat(h) * pow(2, 128) + Bits::toNat(l), i, lt_of_lt_of_le(i, 128, 256, in', le_of_leb(128, 256, Refl()))).trans(map_eq(|x: Nat| Nat::digitAt(x, i), _, _, swapped(Bits::toNat(h), Bits::toNat(l))).trans(Nat::digit_low(l, Bits::toNat(h), i, in'))) }
 
-theorem append_high(h, l: Bits(128), k, j: Nat, at: k == 128 + j, in': Lt(k, 256)): Bits::bit(BitVec::append(h, l), k) == Bits::bit(h, j) { chain(Nat::bit_ofNat(256, Bits::toNat(h) * pow(2, 128) + Bits::toNat(l), k, in'), chain(map_eq(|x: Nat| Nat::digitAt(x, k), _, _, swapped(Bits::toNat(h), Bits::toNat(l))), chain(map_eq(Nat::digitAt(Bits::toNat(l) + pow(2, 128) * Bits::toNat(h)), _, _, at), chain(Nat::digit_high(l, Bits::toNat(h), j), digit_is(h, j, half_in(k, j, at, in')))))) }
+theorem append_high(h, l: Bits(128), k, j: Nat, at: k == 128 + j, in': Lt(k, 256)): Bits::bit(BitVec::append(h, l), k) == Bits::bit(h, j) { Nat::bit_ofNat(256, Bits::toNat(h) * pow(2, 128) + Bits::toNat(l), k, in').trans(map_eq(|x: Nat| Nat::digitAt(x, k), _, _, swapped(Bits::toNat(h), Bits::toNat(l))).trans(map_eq(Nat::digitAt(Bits::toNat(l) + pow(2, 128) * Bits::toNat(h)), _, _, at).trans(Nat::digit_high(l, Bits::toNat(h), j).trans(digit_is(h, j, half_in(k, j, at, in')))))) }
 
-theorem whole_high(x: Bits(256), k, j: Nat, at: k == 128 + j, in': Lt(k, 256)): Bits::bit(x, k) == Bits::bit(Bits::slice(x, 128, 128), j) { chain(map_eq(Bits::bit(x), _, _, at), flip(Bits::slice_bit(x, 128, 128, j, half_in(k, j, at, in')))) }
+theorem whole_high(x: Bits(256), k, j: Nat, at: k == 128 + j, in': Lt(k, 256)): Bits::bit(x, k) == Bits::bit(Bits::slice(x, 128, 128), j) { map_eq(Bits::bit(x), _, _, at).trans(Bits::slice_bit(x, 128, 128, j, half_in(k, j, at, in')).symm) }
 
 namespace Ymm {
     theorem bits_low(y: Ymm, i: Nat, in': Lt(i, 128)): Bits::bit(bits(y), i) == Bits::bit(low(y), i) {
         match y {
-            whole(x) => flip(Bits::zext_bit(128, x, i, in')),
+            whole(x) => Bits::zext_bit(128, x, i, in'),
             halves(low, high) => append_low(high, low, i, in')
         }
     }
 
     theorem bits_high(y: Ymm, k, j: Nat, at: k == 128 + j, in': Lt(k, 256)): Bits::bit(bits(y), k) == Bits::bit(high(y), j) {
         match y {
-            whole(x) => chain(whole_high(x, k, j, at, in'), map_eq(|z: Bits(128)| Bits::bit(z, j), _, _, flip(high_whole(x)))),
+            whole(x) => whole_high(x, k, j, at, in').trans(map_eq(|z: Bits(128)| Bits::bit(z, j), _, _, high_whole(x).symm)),
             halves(low, high) => append_high(high, low, k, j, at, in')
         }
     }
@@ -49,25 +49,25 @@ namespace Ymm {
 theorem by_halves(a, b: Bits(256), low: (i: Nat) → Lt(i, 128) → Bits::bit(a, i) == Bits::bit(b, i), high: (k, j: Nat) → k == 128 + j → Lt(k, 256) → Bits::bit(a, k) == Bits::bit(b, k)): a == b {
     BitVec::ext_bit_at(256, a, b, |i, h| match lt_or_ge(i, 128) {
         Inl(l) => low(i, l),
-        Inr(g) => high(i, i - 128, flip(split_at(128, i, g)), h)
+        Inr(g) => high(i, i - 128, split_at(128, i, g), h)
     })
 }
 
-theorem halves_eq(a: Bits(256), low, high: Bits(128), l: (i: Nat) → Lt(i, 128) → Bits::bit(a, i) == Bits::bit(low, i), h: (k, j: Nat) → k == 128 + j → Lt(k, 256) → Bits::bit(a, k) == Bits::bit(high, j)): a == Ymm::bits(Ymm::halves(low, high)) { by_halves(a, Ymm::bits(Ymm::halves(low, high)), |i, in'| chain(l(i, in'), flip(append_low(high, low, i, in'))), |k, j, at, in'| chain(h(k, j, at, in'), flip(append_high(high, low, k, j, at, in')))) }
+theorem halves_eq(a: Bits(256), low, high: Bits(128), l: (i: Nat) → Lt(i, 128) → Bits::bit(a, i) == Bits::bit(low, i), h: (k, j: Nat) → k == 128 + j → Lt(k, 256) → Bits::bit(a, k) == Bits::bit(high, j)): a == Ymm::bits(Ymm::halves(low, high)) { by_halves(a, Ymm::bits(Ymm::halves(low, high)), |i, in'| l(i, in').trans(append_low(high, low, i, in').symm), |k, j, at, in'| h(k, j, at, in').trans(append_high(high, low, k, j, at, in').symm)) }
 
 // ## Reads
 namespace Ymm {
     // The machine's register `r` holds `y`.
     fn Held(r: Bits(512), y: Ymm) → Sort { Bits::zext(256, r) == bits(y) }
 
-    theorem low_of(y: Ymm): Bits::zext(128, bits(y)) == low(y) { BitVec::ext_bit_at(128, _, _, |i, h| chain(Bits::zext_bit(128, bits(y), i, h), bits_low(y, i, h))) }
+    theorem low_of(y: Ymm): Bits::zext(128, bits(y)) == low(y) { BitVec::ext_bit_at(128, _, _, |i, h| Bits::zext_bit(128, bits(y), i, h).trans(bits_low(y, i, h))) }
 
     // The low `n` bits.
-    theorem reads(n: Nat, small: Le(n, 256), r: Bits(512), y: Ymm, h: Held(r, y)): Bits::zext(n, r) == Bits::zext(n, bits(y)) { chain(flip(BitVec::resize_narrowed(n, 256, small, r)), map_eq(|x: Bits(256)| Bits::zext(n, x), _, _, h)) }
+    theorem reads(n: Nat, small: Le(n, 256), r: Bits(512), y: Ymm, h: Held(r, y)): Bits::zext(n, r) == Bits::zext(n, bits(y)) { Eq::trans(BitVec::resize_narrowed(n, 256, small, r), map_eq(|x: Bits(256)| Bits::zext(n, x), _, _, h)) }
 
-    theorem reads_low(r: Bits(512), y: Ymm, h: Held(r, y)): Bits::zext(128, r) == low(y) { chain(reads(128, le_of_leb(128, 256, Refl()), r, y, h), low_of(y)) }
+    theorem reads_low(r: Bits(512), y: Ymm, h: Held(r, y)): Bits::zext(128, r) == low(y) { reads(128, le_of_leb(128, 256, Refl()), r, y, h).trans(low_of(y)) }
 
-    theorem reads_part(n: Nat, small: Le(n, 128), r: Bits(512), y: Ymm, h: Held(r, y)): Bits::zext(n, r) == Bits::zext(n, low(y)) { chain(flip(BitVec::resize_narrowed(n, 128, small, r)), map_eq(|x: Bits(128)| Bits::zext(n, x), _, _, reads_low(r, y, h))) }
+    theorem reads_part(n: Nat, small: Le(n, 128), r: Bits(512), y: Ymm, h: Held(r, y)): Bits::zext(n, r) == Bits::zext(n, low(y)) { Eq::trans(BitVec::resize_narrowed(n, 128, small, r), map_eq(|x: Bits(128)| Bits::zext(n, x), _, _, reads_low(r, y, h))) }
 }
 
 // ## Writes
@@ -82,10 +82,10 @@ theorem from_nothing(i: Nat): 0 + i == i { by omega }
 
 // The low bits are those of `x`.
 theorem stored_bit(r: Bits(512), wide: Bool, x: Bits(512), i: Nat, h: Lt(i, 256)): Bits::bit(stored_in(r, wide, x), i) == Bits::bit(x, i) {
-    have at: Lt(0 + i, 512) = eq_subst_r(|k: Nat| Lt(k, 512), flip(from_nothing(i)), within_512(i, h));
+    have at: Lt(0 + i, 512) = eq_subst_r(|k: Nat| Lt(k, 512), from_nothing(i), within_512(i, h));
     match wide {
-        true => chain(map_eq(Bits::bit(stored_in(r, true, x)), _, _, flip(from_nothing(i))), chain(Bits::splice_in(r, 0, Bits::zext(512, x), i, within_512(i, h), at), Bits::zext_bit(512, x, i, within_512(i, h)))),
-        false => chain(map_eq(Bits::bit(stored_in(r, false, x)), _, _, flip(from_nothing(i))), chain(Bits::splice_in(r, 0, Bits::zext(256, x), i, h, at), Bits::zext_bit(256, x, i, h)))
+        true => map_eq(Bits::bit(stored_in(r, true, x)), _, _, from_nothing(i)).trans(Bits::splice_in(r, 0, Bits::zext(512, x), i, within_512(i, h), at).trans(Bits::zext_bit(512, x, i, within_512(i, h)))),
+        false => map_eq(Bits::bit(stored_in(r, false, x)), _, _, from_nothing(i)).trans(Bits::splice_in(r, 0, Bits::zext(256, x), i, h, at).trans(Bits::zext_bit(256, x, i, h)))
     }
 }
 
@@ -96,14 +96,14 @@ namespace Ymm {
     // What is above a 128-bit result: an SSE instruction keeps it, and any other clears it.
     fn above(keep: Bool, y: Ymm) → Bits(128) { if keep { high(y) } else { bv(0, 128) } }
 
-    theorem spliced_low({ m: Nat }, upper: Bits(512), x: Bits(m), i: Nat, in': Lt(i, m), h: Lt(i, 512)): Bits::bit(Bits::splice(upper, 0, x), i) == Bits::bit(x, i) { chain(map_eq(Bits::bit(Bits::splice(upper, 0, x)), _, _, flip(from_nothing(i))), Bits::splice_in(upper, 0, x, i, in', eq_subst_r(|k: Nat| Lt(k, 512), flip(from_nothing(i)), h))) }
+    theorem spliced_low({ m: Nat }, upper: Bits(512), x: Bits(m), i: Nat, in': Lt(i, m), h: Lt(i, 512)): Bits::bit(Bits::splice(upper, 0, x), i) == Bits::bit(x, i) { map_eq(Bits::bit(Bits::splice(upper, 0, x)), _, _, from_nothing(i)).trans(Bits::splice_in(upper, 0, x, i, in', eq_subst_r(|k: Nat| Lt(k, 512), from_nothing(i), h))) }
 
-    theorem spliced_above({ m: Nat }, upper: Bits(512), x: Bits(m), i: Nat, above': Le(m, i), h: Lt(i, 512)): Bits::bit(Bits::splice(upper, 0, x), i) == Bits::bit(upper, i) { chain(map_eq(Bits::bit(Bits::splice(upper, 0, x)), _, _, flip(from_nothing(i))), chain(Bits::splice_above(upper, 0, x, i, above', eq_subst_r(|k: Nat| Lt(k, 512), flip(from_nothing(i)), h)), map_eq(Bits::bit(upper), _, _, from_nothing(i)))) }
+    theorem spliced_above({ m: Nat }, upper: Bits(512), x: Bits(m), i: Nat, above': Le(m, i), h: Lt(i, 512)): Bits::bit(Bits::splice(upper, 0, x), i) == Bits::bit(upper, i) { map_eq(Bits::bit(Bits::splice(upper, 0, x)), _, _, from_nothing(i)).trans(Bits::splice_above(upper, 0, x, i, above', eq_subst_r(|k: Nat| Lt(k, 512), from_nothing(i), h)).trans(map_eq(Bits::bit(upper), _, _, from_nothing(i)))) }
 
     theorem kept_above(keep: Bool, r: Bits(512), y: Ymm, h: Held(r, y), k, j: Nat, at: k == 128 + j, in': Lt(k, 256)): Bits::bit(kept(keep, r), k) == Bits::bit(above(keep, y), j) {
         match keep {
-            true => chain(Bits::zext_bit(512, r, k, within_512(k, in')), chain(flip(Bits::zext_bit(256, r, k, in')), chain(map_eq(|x: Bits(256)| Bits::bit(x, k), _, _, h), bits_high(y, k, j, at, in')))),
-            false => chain(BitVec::bit_at_ofNat_zero(512, k), flip(BitVec::bit_at_ofNat_zero(128, j)))
+            true => Bits::zext_bit(512, r, k, within_512(k, in')).trans(Eq::trans(Bits::zext_bit(256, r, k, in'), map_eq(|x: Bits(256)| Bits::bit(x, k), _, _, h).trans(bits_high(y, k, j, at, in')))),
+            false => BitVec::bit_at_ofNat_zero(512, k).trans(BitVec::bit_at_ofNat_zero(128, j).symm)
         }
     }
 
@@ -112,13 +112,13 @@ namespace Ymm {
         let to = Bits::splice(kept(keep, r), 0, x);
         halves_eq(_, x, above(keep, y), |i, in'| {
             have in256: Lt(i, 256) = lt_of_lt_of_le(i, 128, 256, in', le_of_leb(128, 256, Refl()));
-            chain(Bits::zext_bit(256, stored_in(r, wide, to), i, in256), chain(stored_bit(r, wide, to, i, in256), spliced_low(kept(keep, r), x, i, in', within_512(i, in256))))
-        }, |k, j, at, in'| chain(Bits::zext_bit(256, stored_in(r, wide, to), k, in'), chain(stored_bit(r, wide, to, k, in'), chain(spliced_above(kept(keep, r), x, k, up_from(k, j, at), within_512(k, in')), kept_above(keep, r, y, h, k, j, at, in')))))
+            Bits::zext_bit(256, stored_in(r, wide, to), i, in256).trans(stored_bit(r, wide, to, i, in256).trans(spliced_low(kept(keep, r), x, i, in', within_512(i, in256))))
+        }, |k, j, at, in'| Bits::zext_bit(256, stored_in(r, wide, to), k, in').trans(stored_bit(r, wide, to, k, in').trans(spliced_above(kept(keep, r), x, k, up_from(k, j, at), within_512(k, in')).trans(kept_above(keep, r, y, h, k, j, at, in')))))
     }
 
     // A 256-bit result.
     theorem writes_whole(r: Bits(512), wide, keep: Bool, x: Bits(256)): Held(stored_in(r, wide, Bits::splice(kept(keep, r), 0, x)), whole(x)) {
         let to = Bits::splice(kept(keep, r), 0, x);
-        BitVec::ext_bit_at(256, _, x, |i, in'| chain(Bits::zext_bit(256, stored_in(r, wide, to), i, in'), chain(stored_bit(r, wide, to, i, in'), spliced_low(kept(keep, r), x, i, in', within_512(i, in')))))
+        BitVec::ext_bit_at(256, _, x, |i, in'| Bits::zext_bit(256, stored_in(r, wide, to), i, in').trans(stored_bit(r, wide, to, i, in').trans(spliced_low(kept(keep, r), x, i, in', within_512(i, in')))))
     }
 }

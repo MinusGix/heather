@@ -19,4 +19,4 @@ fn moved_pointers(sh: List<Pointer>, dst, src: Loc, n: Nat) → List<Pointer> {
     }
 }
 
-theorem SpanCopy::bytes<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M, dst, src: Loc, n: Nat, copy: SpanCopy<M>(data, spans, before, after, dst, src, n), i: Nat, short: i < n, b: BitVec(8), present: copy_read(data, spans, before, src, i) == Some(b)): copy_read(data, spans, after, dst, i) == Some(b) { chain(copy.moved(i, short), present) }
+theorem SpanCopy::bytes<M>(data: ByteReadAccess<M>, spans: Spans, before, after: M, dst, src: Loc, n: Nat, copy: SpanCopy<M>(data, spans, before, after, dst, src, n), i: Nat, short: i < n, b: BitVec(8), present: copy_read(data, spans, before, src, i) == Some(b)): copy_read(data, spans, after, dst, i) == Some(b) { copy.moved(i, short).trans(present) }

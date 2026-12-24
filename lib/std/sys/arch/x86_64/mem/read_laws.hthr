@@ -3,33 +3,33 @@ import self::operand;
 // A load observes only the erased state. Its result on that state already
 // carries erased flags. Comparisons instead replace all six flags.
 theorem read_effect_same<A, S>(read: S → Option<A>, run: A → S → S, x, y: S, a, b: A, equal: x == y, p: read(x) == Some(a), q: read(y) == Some(b)): run(a, x) == run(b, y) {
-    let v := Option::some_inj(a, b, chain(flip(p), chain(cong_fn(read, equal), q)));
+    let v := Option::some_inj(a, b, Eq::trans(p, cong_fn(read, equal).trans(q)));
     by rw(v, equal)
 }
 
 theorem byte_load_respects_defined<M>(access: ByteReadAccess<M>, op: ByteLoad, x, y, u, w: MachineState<M>, a, b: BitVec(8), same: SameDefinedState<M>(x, y), l: ByteLoadStep<M>(access, op, a, x, u), r: ByteLoadStep<M>(access, op, b, y, w)): SameDefinedState<M>(u, w) {
     let h := read_effect_same<BitVec(8), MachineState<M>>(|s: MachineState<M>| access.read(s.memory, read_gpr(op.base, s.gprs)), |v: BitVec(8)| |s: MachineState<M>| byte_load_after(op, v, s), erase_undefined(x), erase_undefined(y), a, b, same, l.present, r.present);
-    chain(cong_fn(erase_undefined<M>, l.execution), chain(h, flip(cong_fn(erase_undefined<M>, r.execution))))
+    cong_fn(erase_undefined<M>, l.execution).trans(h.trans(cong_fn(erase_undefined<M>, r.execution).symm))
 }
 
 theorem half_load_respects_defined<M>(access: ByteReadAccess<M>, op: HalfLoad, x, y, u, w: MachineState<M>, a, b: BitVec(16), same: SameDefinedState<M>(x, y), l: HalfLoadStep<M>(access, op, a, x, u), r: HalfLoadStep<M>(access, op, b, y, w)): SameDefinedState<M>(u, w) {
     let h := read_effect_same<BitVec(16), MachineState<M>>(|s: MachineState<M>| read_half(access, s.memory, read_gpr(op.base, s.gprs)), |v: BitVec(16)| |s: MachineState<M>| half_load_after(op, v, s), erase_undefined(x), erase_undefined(y), a, b, same, l.present, r.present);
-    chain(cong_fn(erase_undefined<M>, l.execution), chain(h, flip(cong_fn(erase_undefined<M>, r.execution))))
+    cong_fn(erase_undefined<M>, l.execution).trans(h.trans(cong_fn(erase_undefined<M>, r.execution).symm))
 }
 
 theorem dword_load_respects_defined<M>(access: ByteReadAccess<M>, op: DwordLoad, x, y, u, w: MachineState<M>, a, b: BitVec(32), same: SameDefinedState<M>(x, y), l: DwordLoadStep<M>(access, op, a, x, u), r: DwordLoadStep<M>(access, op, b, y, w)): SameDefinedState<M>(u, w) {
     let h := read_effect_same<BitVec(32), MachineState<M>>(|s: MachineState<M>| read_dword(access, s.memory, read_gpr(op.base, s.gprs)), |v: BitVec(32)| |s: MachineState<M>| dword_load_after(op, v, s), erase_undefined(x), erase_undefined(y), a, b, same, l.present, r.present);
-    chain(cong_fn(erase_undefined<M>, l.execution), chain(h, flip(cong_fn(erase_undefined<M>, r.execution))))
+    cong_fn(erase_undefined<M>, l.execution).trans(h.trans(cong_fn(erase_undefined<M>, r.execution).symm))
 }
 
 theorem word_load_respects_defined<M>(access: ByteReadAccess<M>, op: WordLoad, x, y, u, w: MachineState<M>, a, b: BitVec(64), same: SameDefinedState<M>(x, y), l: WordLoadStep<M>(access, op, a, x, u), r: WordLoadStep<M>(access, op, b, y, w)): SameDefinedState<M>(u, w) {
     let h := read_effect_same<BitVec(64), MachineState<M>>(|s: MachineState<M>| read_word(access, s.memory, read_gpr(op.base, s.gprs)), |v: BitVec(64)| |s: MachineState<M>| word_load_after(op, v, s), erase_undefined(x), erase_undefined(y), a, b, same, l.present, r.present);
-    chain(cong_fn(erase_undefined<M>, l.execution), chain(h, flip(cong_fn(erase_undefined<M>, r.execution))))
+    cong_fn(erase_undefined<M>, l.execution).trans(h.trans(cong_fn(erase_undefined<M>, r.execution).symm))
 }
 
 theorem indexed_byte_load_respects_defined<M>(access: ByteReadAccess<M>, op: IndexedByteLoad, x, y, u, w: MachineState<M>, a, b: BitVec(8), same: SameDefinedState<M>(x, y), l: IndexedByteLoadStep<M>(access, op, a, x, u), r: IndexedByteLoadStep<M>(access, op, b, y, w)): SameDefinedState<M>(u, w) {
     let h := read_effect_same<BitVec(8), MachineState<M>>(|s: MachineState<M>| access.read(s.memory, indexed_byte_address(op, s.gprs)), |v: BitVec(8)| |s: MachineState<M>| indexed_byte_load_after(op, v, s), erase_undefined(x), erase_undefined(y), a, b, same, l.present, r.present);
-    chain(cong_fn(erase_undefined<M>, l.execution), chain(h, flip(cong_fn(erase_undefined<M>, r.execution))))
+    cong_fn(erase_undefined<M>, l.execution).trans(h.trans(cong_fn(erase_undefined<M>, r.execution).symm))
 }
 
 theorem erased_read_step<A, S>(read: S → Option<A>, run: A → S → S, erase: S → S, commute: (a: A) → (x: S) → erase(run(a, x)) == run(a, erase(x)), x, y, u, w: S, a, b: A, same: erase(x) == erase(y), p: read(erase(x)) == Some(a), q: read(erase(y)) == Some(b), l: u == run(a, x), r: w == run(b, y)): erase(u) == erase(w) {
@@ -46,7 +46,7 @@ theorem memory_respects_defined<M>(access: ByteReadAccess<M>, op: MemoryForm, x,
 }
 
 theorem load_preserves(dst, reg: Gpr, value: BitVec(64), g: Gprs, distinct: Gpr::beq(dst, reg) == false): read_gpr(reg, write_gpr(dst, value, g)) == read_gpr(reg, g) {
-    chain(read_gpr_write(dst, reg, value, g), cong_fn(|b: Bool| match b {
+    read_gpr_write(dst, reg, value, g).trans(cong_fn(|b: Bool| match b {
         false => read_gpr(reg, g),
         true => value
     }, distinct))

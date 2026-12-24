@@ -38,7 +38,7 @@ namespace Native {
     theorem changed_up(given: Flags, c: FlagChange, h: Keeps_up(sets(c))): Keeps_up(Act::effected(given, c, FlagEffect::set)) {
         match c generalizing (h) {
             exact(_) => h,
-            leaving(set, xs, _, _, _) => λ f => chain(Flags::undefined_df(given, xs, set(f)), h(f))
+            leaving(set, xs, _, _, _) => λ f => Flags::undefined_df(given, xs, set(f)).trans(h(f))
         }
     }
 

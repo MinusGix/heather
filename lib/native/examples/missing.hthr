@@ -31,8 +31,8 @@ namespace Native {
 
         theorem small_low_byte_missing: Optimize::Report::would_help(usual_rules, [b"x", b"y"], part(small_low_byte::native)) = [] { Refl() }
 
-        theorem scaled_missing: Optimize::Report::would_help(usual_rules, [b"xs", b"n", b"a", b"b"], part(scaled::native)) = [] { chain(Refl(), Refl()) }
+        theorem scaled_missing: Optimize::Report::would_help(usual_rules, [b"xs", b"n", b"a", b"b"], part(scaled::native)) = [] { Eq::trans(Refl(), Refl()) }
 
-        theorem scaled_hashes_missing: Optimize::Report::would_help(usual_rules, [b"xs", b"n", b"a", b"b"], part(scaled_hashes::native)) = [b"`a / b` is computed in every round, and could be before the loop, if this is known: `b != 0`. That would save about 25 cycles in each round"] { chain(Refl(), Refl()) }
+        theorem scaled_hashes_missing: Optimize::Report::would_help(usual_rules, [b"xs", b"n", b"a", b"b"], part(scaled_hashes::native)) = [b"`a / b` is computed in every round, and could be before the loop, if this is known: `b != 0`. That would save about 25 cycles in each round"] { Eq::trans(Refl(), Refl()) }
     }
 }

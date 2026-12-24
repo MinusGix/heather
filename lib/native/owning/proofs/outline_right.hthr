@@ -34,7 +34,7 @@ namespace Native {
                 }
             }
 
-            theorem three_lists(a, b: List<Places::Code>, c, d: Places::Code): append(a, append(b, [c, d])) == append(append(a, append(b, [c])), [d]) { flip(chain(append_assoc(a, append(b, [c]), [d]), Places::mapped(append(a), append_assoc(b, [c], [d])))) }
+            theorem three_lists(a, b: List<Places::Code>, c, d: Places::Code): append(a, append(b, [c, d])) == append(append(a, append(b, [c])), [d]) { append_assoc(a, append(b, [c]), [d]).trans(Places::mapped(append(a), append_assoc(b, [c], [d]))) }
 
             theorem call_follows(Z: Setting, outs: Ways(), ts: Scope(), f: Native::Routine, xs: Native::Places(ts, f.params), to: Routes(outs, f.ways), known: Z.known(f)): Follows_code(Z, outs, ts, Code::call(outs, ts, f, xs, to)) {
                 |ls, a, code, ends, fit, d, e, s, r, sh, allowed, goes| {
@@ -66,8 +66,8 @@ namespace Native {
                                     let fine2 = Places::along(|cs: List<Places::Code>| All_allowed(L, Z.at_calls, cs)(s), three_lists(passed(us)(size, ns), l.code, the_call, A.code), fine);
                                     let last = (allowed_on(L, Z.at_calls, front, [A.code])(s, C.t, fine2, C.runs)).fst;
                                     let zero: (n: Nat) → n + 0 == n = |n| first_sum(n);
-                                    let W = ways_right(Z, f, front, held(e), s, K, vs, size, free, back_, k, C, le_trans(_, _, _, first_le(size, len(us)), first_le(size + len(us), len(K.refs))), Succ(total(f.ways)), outs, ls, fit, f.ways)(to, 0, 0, C.t, Refl(), C.low, C.which, |i, lt| chain(Places::mapped(|m: Nat| C.t.regs(m + i), zero(Succ(Succ(free)))), C.results(i, lt)), back_, C.left, A.code, A.inner, last, Places::along(|m: Nat| ways_on(ls, K, f.ways)(routes(outs, f.ways)(to), 0, m, free) == Drawn::ok(A.code, A.inner), flip(zero(Succ(Succ(free)))), A.first));
-                                    let run = Places::along(|cs: List<Places::Code>| Places::Runs(L, one_after(cs))(s, W.x, W.t), flip(three_lists(passed(us)(size, ns), l.code, the_call, A.code)), through_then(L, front, A.code)(s, C.t, W.t, W.x, C.runs, W.runs));
+                                    let W = ways_right(Z, f, front, held(e), s, K, vs, size, free, back_, k, C, le_trans(_, _, _, first_le(size, len(us)), first_le(size + len(us), len(K.refs))), Succ(total(f.ways)), outs, ls, fit, f.ways)(to, 0, 0, C.t, Refl(), C.low, C.which, |i, lt| Places::mapped(|m: Nat| C.t.regs(m + i), zero(Succ(Succ(free)))).trans(C.results(i, lt)), back_, C.left, A.code, A.inner, last, Places::along(|m: Nat| ways_on(ls, K, f.ways)(routes(outs, f.ways)(to), 0, m, free) == Drawn::ok(A.code, A.inner), zero(Succ(Succ(free))), A.first));
+                                    let run = Places::along(|cs: List<Places::Code>| Places::Runs(L, one_after(cs))(s, W.x, W.t), three_lists(passed(us)(size, ns), l.code, the_call, A.code).symm, through_then(L, front, A.code)(s, C.t, W.t, W.x, C.runs, W.runs));
                                     reaches_as(A.then, Places::along(|r: Left(outs)| Reaches(L, one_after(append(passed(us)(size, ns), append(l.code, [the_call, A.code]))), ls, A.inner, held(e), s, outs, r), did.snd, Reaches::mk(W.x, W.t, run, W.arrives)))
                                 }
                             };
@@ -122,14 +122,14 @@ namespace Native {
                 let E = enters_right(Z.speaks, g, us)(G(f.name), 0, 0, vs, s, b.places, b.words);
                 let t = Places::State::mk(E.regs, s.tree);
                 let back = given_back_right(us, g)(from_on(0, len(us)), vs, args_from(g, us)(0, vs, |i| start_is(us, vs, i)));
-                let sh: Shown(a, (Table::of_list(us)).size, g, t) = Shown::mk(chain(pushed_size(params_are(us)(0))(Table::empty()), chain(as_many_params(us)(0), flip(size))), |n, high| chain(start_is(us, vs, n), no_more_there(us)(vs, n, eq_subst_l(|m: Nat| m <= n, flip(size), high))), |n, v, e| {
-                    have is_: is_at(a, n) == Places::at_or(params_are(us)(0), Is::other)(n) := chain(is_pushed(params_are(us)(0))(Table::empty(), n), Places::mapped(Places::at_or(params_are(us)(0), Is::other), minus_none(n)));
+                let sh: Shown(a, (Table::of_list(us)).size, g, t) = Shown::mk(Eq::trans(pushed_size(params_are(us)(0))(Table::empty()), Eq::trans(as_many_params(us)(0), size)), |n, high| start_is(us, vs, n).trans(no_more_there(us)(vs, n, eq_subst_l(|m: Nat| m <= n, size.symm, high))), |n, v, e| {
+                    have is_: is_at(a, n) == Places::at_or(params_are(us)(0), Is::other)(n) := is_pushed(params_are(us)(0))(Table::empty(), n).trans(Places::mapped(Places::at_or(params_are(us)(0), Is::other), minus_none(n)));
                     rw(is_);
-                    E.right(n, v, chain(flip(start_is(us, vs, n)), e))
+                    E.right(n, v, start_is(us, vs, n).symm.trans(e))
                 }, owners_at_start(g, s.tree, _, _, back, b.owners));
                 let ways: Are_ways(label_at(ls), o, Succ(total(f.ways)), f.ways, 0, 1) = |_| Refl();
                 let fit = ways_fit(label_at(ls), o, Succ(total(f.ways)), (Table::of_list(us)).size, first_known(us)(0, _, eq_subst_l(|m: Nat| 0 + len(us) <= m, size, le_refl(len(us)))), f.ways)(0, 1, ways, le_refl(_), le_refl(_));
-                let fine: Allowed(L, Z.at_calls, one_after(append(enters(us)(G(f.name), 0, 0), [A.code])))(s) = Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(s), flip((same_code(A.then)).fst), allowed);
+                let fine: Allowed(L, Z.at_calls, one_after(append(enters(us)(G(f.name), 0, 0), [A.code])))(s) = Places::along(|c: Places::Code| Allowed(L, Z.at_calls, c)(s), (same_code(A.then)).fst.symm, allowed);
                 let R = code_follows(Z, f.ways, Table::of_list(us), c)(covers, ls, a, A.code, A.inner, fit, A.first, start(us, vs), t, r, sh, allowed_then(L, Z.at_calls, enters(us)(G(f.name), 0, 0), A.code)(s, t, fine, E.runs), goes);
                 let W = leaves_by(label_at(ls), Places::at_or(A.inner, None), o, Succ(total(f.ways)), g, t, R.x, R.t, f.ways)(0, 1, ways, r, R.arrives);
                 let body = through_then(L, enters(us)(G(f.name), 0, 0), A.code)(s, t, R.t, R.x, E.runs, R.runs);
@@ -207,7 +207,7 @@ namespace Native {
                     Nil => |_, _, _| (),
                     Cons(u_, us) with (ih) => |j, vs| {
                         let on: (b: Bool) → Places::on_side(b, Pair<Pair<place_in(Value::mk(u_, vs.fst)) == Some([j]), Places::There(t, [j])>, Own_places(t, us)(Succ(j), vs.snd)>, Own_places(t, us)(j, vs.snd)) → Places::on_side(b, Pair<Pair<place_in(Value::mk(u_, vs.fst)) == Some([j]), Places::There(u, [j])>, Own_places(u, us)(Succ(j), vs.snd)>, Own_places(u, us)(j, vs.snd)) = |b| match b {
-                            true => |h| ((h.fst.fst, |e| h.fst.snd(chain(flip(same_([j])), e))), ih(Succ(j), vs.snd, h.snd)),
+                            true => |h| ((h.fst.fst, |e| h.fst.snd(Eq::trans(same_([j]), e))), ih(Succ(j), vs.snd, h.snd)),
                             false => ih(j, vs.snd)
                         };
                         on(is_ref(u_))
@@ -217,7 +217,7 @@ namespace Native {
 
             theorem begins_own(us: List<Ty>, vs: Vals(us), n: Nat, s: Places::State, B: Begins(us, vs, s)): Begins(us, vs, Places::with_own(n, 0, s)) {
                 let same_: (c: Places::Path()) → (Places::with_own(n, 0, s)).tree(c) == s.tree(c) = |c| Places::side_false(_, _, _, no_own_cell(n, c));
-                Begins::mk(B.words, own_places_on(s.tree, _, same_, us)(0, vs, B.places), |o, e, c| chain(same_(c), B.owners(o, e, c)))
+                Begins::mk(B.words, own_places_on(s.tree, _, same_, us)(0, vs, B.places), |o, e, c| same_(c).trans(B.owners(o, e, c)))
             }
 
             fn Answers(p: Program(), P: Nat → Places::Routine, hows: Nat → List<Places::Way>, d: Nat) → Sort { (f: Native::Routine) → Has(p, f) → (vs: Vals(f.params)) → (r: Left(f.ways)) → RunsTo(p, d)(f, vs, r) → (c: Places::Call) → (s: Places::State) → c.routine == Succ(Succ(f.name)) → c.slices == Nil<Nat> → Places::Lends(c, s) → Fine_calls(P, hows, Succ(d))(c, s) → Begins(f.params, vs, Places::enter(c, s)) → Exists<Places::State>(|v| Pair<(Places::Meaning(P, Succ(d))).call(c)(s)(Places::leave(c, s, Places::without_own(Places::count(c), v))), Left_by(Succ(total(f.ways)), first_owners(f.params)(from_on(0, len(f.params))), start_values(f.params, vs), v, f.ways)(0, 1, r)>) }

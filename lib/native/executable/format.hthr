@@ -51,7 +51,7 @@ namespace Elf {
     theorem with_zeros_length(bytes: List<u8>, zeros: Nat): len(with_zeros(bytes, zeros)) = len(bytes) + zeros {
         match zeros {
             Zero => by omega,
-            Succ(zeros) => chain(len_append(bytes, _), map_eq(λ(n: Nat) => len(bytes) + n, _, _, len_replicate(Succ(zeros), (0: u8))))
+            Succ(zeros) => len_append(bytes, _).trans(map_eq(λ(n: Nat) => len(bytes) + n, _, _, len_replicate(Succ(zeros), (0: u8))))
         }
     }
 
@@ -240,7 +240,7 @@ namespace Elf {
 
     theorem enough_room(n, m: Nat): n <= n + m { by omega }
 
-    theorem nothing_there(file: List<u8>): slice(file, 0, 0) = Some(Nil) { chain(passed(leb(0 + 0, len(file)), _, leb_true(_, _, enough_room(0, len(file)))), map_eq(λ(xs: List<u8>) => Some(xs), _, _, take_zero(drop(file, 0)))) }
+    theorem nothing_there(file: List<u8>): slice(file, 0, 0) = Some(Nil) { passed(leb(0 + 0, len(file)), _, leb_true(_, _, enough_room(0, len(file)))).trans(map_eq(λ(xs: List<u8>) => Some(xs), _, _, take_zero(drop(file, 0)))) }
 
     // Its bytes are in the file where its row says.
     theorem bytes_there(bytes, front, rest: List<u8>, address: Nat, may: May, zeros: Nat): slice(append(front, append(bytes, rest)), (Stored::mk(address, may, bytes, zeros)).place_of(len(front)), len(bytes)) = Some(bytes) {
@@ -252,7 +252,7 @@ namespace Elf {
 
     theorem segment_read(s: Stored, end: Nat, front, rest: List<u8>, placed: well_placed(s.place_of(len(front)), s.address, s.size, end) = true): read_segment(append(front, append(s.bytes, rest)), end, segment_row(s, s.place_of(len(front)))) = Some(s.segment) {
         have sizes: (leb(len(s.bytes), s.size) && true) = true := map_eq(λ(b: Bool) => b && true, _, _, leb_true(_, _, enough_room(len(s.bytes), s.zeros)));
-        chain(passed(_, _, sizes), chain(passed(_, _, placed), chain(found(_, _, _, may_read(s.may)), chain(found(_, _, _, bytes_there(s.bytes, front, rest, s.address, s.may, s.zeros)), map_eq(λ(z: Nat) => Some(Segment::mk(s.address, s.may, with_zeros(s.bytes, z))), _, _, zeros_left(len(s.bytes), s.zeros))))))
+        passed(_, _, sizes).trans(passed(_, _, placed).trans(found(_, _, _, may_read(s.may)).trans(found(_, _, _, bytes_there(s.bytes, front, rest, s.address, s.may, s.zeros)).trans(map_eq(λ(z: Nat) => Some(Segment::mk(s.address, s.may, with_zeros(s.bytes, z))), _, _, zeros_left(len(s.bytes), s.zeros))))))
     }
 
     theorem segments_read(ss: List<Stored>): (front: List<u8>) → (at_, end: Nat) → len(front) = at_ → all_placed(ss)(at_, end) = true → read_segments(append(front, segment_bytes(ss)), segment_rows(ss)(at_))(end) = Some(map(ss, Stored::segment)) {
@@ -265,7 +265,7 @@ namespace Elf {
                 have next: len(append(front, s.bytes)) = at_ + len(s.bytes) := by rw(len_append(front, s.bytes), there);
                 have others: read_segments(file, segment_rows(ss)(at_ + len(s.bytes)))(s.address + s.size) = Some(map(ss, Stored::segment)) := eq_subst_r(λ(f: List<u8>) => read_segments(f, segment_rows(ss)(at_ + len(s.bytes)))(s.address + s.size) = Some(map(ss, Stored::segment)), append_assoc(front, s.bytes, segment_bytes(ss)), ih(append(front, s.bytes), _, _, next, t.snd));
                 have others: read_segments(file, segment_rows(ss)(at_ + len(s.bytes)))(s.address + len((s.segment).content)) = Some(map(ss, Stored::segment)) := eq_subst_l(λ(n: Nat) => read_segments(file, segment_rows(ss)(at_ + len(s.bytes)))(s.address + n) = Some(map(ss, Stored::segment)), with_zeros_length(s.bytes, s.zeros), others);
-                chain(found(_, _, _, first), found(_, _, _, others))
+                found(_, _, _, first).trans(found(_, _, _, others))
             }
         }
     }
@@ -278,11 +278,11 @@ namespace Elf {
     }
 
     // The steps of `read_program`, one after another.
-    theorem program_steps(file, rest: List<u8>, row: Row(header_widths), entry, count: Nat, all, rows: List<Row(segment_widths)>, segments: List<Segment>, h: read_row(header_widths)(file) = Some((row, rest)), h': program_header(row) = Some((entry, count)), g: read_rows(segment_widths, count)(rest) = Some(all), g': after_stack(all) = Some(rows), k: read_segments(file, rows)(0) = Some(segments)): read_program(file) = Some(Program::mk(entry, segments)) { chain(found(_, _, _, h), chain(found(_, _, _, h'), chain(found(_, _, _, g), chain(found(_, _, _, g'), found(_, _, _, k))))) }
+    theorem program_steps(file, rest: List<u8>, row: Row(header_widths), entry, count: Nat, all, rows: List<Row(segment_widths)>, segments: List<Segment>, h: read_row(header_widths)(file) = Some((row, rest)), h': program_header(row) = Some((entry, count)), g: read_rows(segment_widths, count)(rest) = Some(all), g': after_stack(all) = Some(rows), k: read_segments(file, rows)(0) = Some(segments)): read_program(file) = Some(Program::mk(entry, segments)) { found(_, _, _, h).trans(found(_, _, _, h').trans(found(_, _, _, g).trans(found(_, _, _, g').trans(found(_, _, _, k))))) }
 
     theorem table_count(ss: List<Stored>): len(table_of(ss)) = Succ(len(ss)) { map_eq(λ(k: Nat) => Succ(k), _, _, segment_rows_count(ss)(_)) }
 
-    theorem table_size(ss: List<Stored>): len(rows_bytes(segment_widths, table_of(ss))) = mul(Succ(len(ss)), 56) { chain(rows_size(segment_widths, table_of(ss)), map_eq(λ(k: Nat) => mul(k, 56), _, _, table_count(ss))) }
+    theorem table_size(ss: List<Stored>): len(rows_bytes(segment_widths, table_of(ss))) = mul(Succ(len(ss)), 56) { rows_size(segment_widths, table_of(ss)).trans(map_eq(λ(k: Nat) => mul(k, 56), _, _, table_count(ss))) }
 
     theorem table_there(ss: List<Stored>, fits: rows_fit(segment_widths, table_of(ss)) = true): read_rows(segment_widths, Succ(len(ss)))(append(rows_bytes(segment_widths, table_of(ss)), segment_bytes(ss))) = Some(table_of(ss)) { eq_subst_r(λ(k: Nat) => read_rows(segment_widths, k)(append(rows_bytes(segment_widths, table_of(ss)), segment_bytes(ss))) = Some(table_of(ss)), table_count(ss), rows_read(segment_widths, table_of(ss), segment_bytes(ss))(fits)) }
 
@@ -315,7 +315,7 @@ namespace Elf {
     // The format says of a file that it is the program that was written.
     theorem written_reads(w: Written, file: List<u8>, written: written_file(w) = Some(file)): read_program(file) = Some(w.program) {
         let made := when_written(_, _, _, written);
-        chain(map_eq(read_program, _, _, flip(made.snd)), written_there(w, can_store_parts(w, made.fst)))
+        Eq::trans(map_eq(read_program, _, _, made.snd), written_there(w, can_store_parts(w, made.fst)))
     }
 
     theorem same_segments(ss: List<Segment>): map(map(ss, Segment::stored), Stored::segment) = ss {
@@ -325,5 +325,5 @@ namespace Elf {
         }
     }
 
-    theorem program_reads(p: Program, file: List<u8>, written: program_file(p) = Some(file)): read_program(file) = Some(p) { chain(written_reads(p.written, file, written), map_eq(λ(ss: List<Segment>) => Some(Program::mk(p.entry, ss)), _, _, same_segments(p.segments))) }
+    theorem program_reads(p: Program, file: List<u8>, written: program_file(p) = Some(file)): read_program(file) = Some(p) { written_reads(p.written, file, written).trans(map_eq(λ(ss: List<Segment>) => Some(Program::mk(p.entry, ss)), _, _, same_segments(p.segments))) }
 }

@@ -46,7 +46,7 @@ theorem enumerate_image_eq<A, B>(xs: SetTree<A>, f: A → B): enumerate_tree(tre
     match xs {
         SetVacant => Refl(),
         SetItem(x) => Refl(),
-        SetJoin(l, r) with (il, ir) => trans(append(enumerate_tree(tree_image(f, l)), enumerate_tree(tree_image(f, r))), append(map(enumerate_tree(l), f), map(enumerate_tree(r), f)), map(append(enumerate_tree(l), enumerate_tree(r)), f), binary(append<B>, enumerate_tree(tree_image(f, l)), map(enumerate_tree(l), f), enumerate_tree(tree_image(f, r)), map(enumerate_tree(r), f), il, ir), sym(map(append(enumerate_tree(l), enumerate_tree(r)), f), append(map(enumerate_tree(l), f), map(enumerate_tree(r), f)), map_append(enumerate_tree(l), enumerate_tree(r), f))),
+        SetJoin(l, r) with (il, ir) => binary(append<B>, enumerate_tree(tree_image(f, l)), map(enumerate_tree(l), f), enumerate_tree(tree_image(f, r)), map(enumerate_tree(r), f), il, ir).trans(map_append(enumerate_tree(l), enumerate_tree(r), f).symm),
     }
 }
 

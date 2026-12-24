@@ -31,9 +31,9 @@ namespace First(m: Nat, test: (i: Nat) → i < m → Bool) {
         have on: i <= m := p.within;
         have on': k <= m := q.within;
         if less: i < k {
-            false_elim(impossible_ft(chain(flip(q.before(i, by omega, p.from, less)), p.here(by omega))))
+            false_elim(impossible_ft(Eq::trans(q.before(i, by omega, p.from, less), p.here(by omega))))
         } else if more: k < i {
-            false_elim(impossible_ft(chain(flip(p.before(k, by omega, q.from, more)), q.here(by omega))))
+            false_elim(impossible_ft(Eq::trans(p.before(k, by omega, q.from, more), q.here(by omega))))
         } else { by omega }
     }
 
@@ -42,12 +42,12 @@ namespace First(m: Nat, test: (i: Nat) → i < m → Bool) {
         ?keeps := λ i more so_far => {
             have inside: i < m := Condition::yes(Nat::le_decide(), Condition::also_left(_, _, more));
             ⟨by omega, by omega, λ k h from less => if same: k = i {
-                chain(same_test(m, test, same, h, _), data_flip_yes(_, Condition::also_right(_, _, more)))
+                same_test(m, test, same, h, _).trans(data_flip_yes(_, Condition::also_right(_, _, more)))
             } else { so_far.right.right(k, h, from, by omega) }⟩
         };
         ?done := λ i stop so_far => First(from = so_far.left, within = so_far.right.left, before = so_far.right.right, here = λ h => {
             have ⟨h', no⟩ := Condition::also_fails(_, _, stop, decide_bit_of(Nat::le_decide(), h));
-            chain(same_test(m, test, Refl(), h, _), data_flip_no(_, no))
+            same_test(m, test, Refl(), h, _).trans(data_flip_no(_, no))
         });
     }
 
@@ -70,7 +70,7 @@ namespace Lanes {
         have split: k = i + j := by omega;
         have inside: i + j < m := by omega;
         have fails: test(i + j, inside) = false := any_bit_refute(_, _, none, _, nth_mem(_, j, _, gives(i, j, there, inside, by omega)));
-        chain(First::same_test(m, test, split, h, inside), fails)
+        First::same_test(m, test, split, h, inside).trans(fails)
     }
 
     theorem first_same(n, m: Nat, { test: (i: Nat) → i < m → Bool }, { block: (i: Nat) → i + n <= m → Lanes<Bool, n> }, gives: Gives(n, m, test, block)): first(n, m, test, block) = first_from(m, test, 0) {
@@ -101,7 +101,7 @@ namespace NoneBefore({ m: Nat }, { test: (i: Nat) → i < m → Bool }) {
     theorem start: NoneBefore(m, test, 0) { NoneBefore(within = by omega, before = λ _ _ less => false_elim(by omega)) }
 
     theorem one({ i: Nat }, so_far: NoneBefore(m, test, i), inside: i < m, no: test(i, inside) = false): NoneBefore(m, test, i + 1) {
-        NoneBefore(within = by omega, before = λ k h less => if same: k = i { chain(First::same_test(m, test, same, h, inside), no) } else { so_far.before(k, h, by omega) })
+        NoneBefore(within = by omega, before = λ k h less => if same: k = i { First::same_test(m, test, same, h, inside).trans(no) } else { so_far.before(k, h, by omega) })
     }
 
     theorem lanes({ n, i: Nat }, { block: (i: Nat) → i + n <= m → Lanes<Bool, n> }, gives: Gives(n, m, test, block), so_far: NoneBefore(m, test, i), there: i + n <= m, none: Lanes::any(block(i, there)) = false): NoneBefore(m, test, i + n) {
@@ -110,7 +110,7 @@ namespace NoneBefore({ m: Nat }, { test: (i: Nat) → i < m → Bool }) {
 
     // The place where the loop stops is the first one that passes, or there is none.
     theorem here({ i: Nat }, so_far: NoneBefore(m, test, i), inside: i < m, yes: test(i, inside) = true): First(m, test, 0, i) {
-        First(from = by omega, within = so_far.within, before = λ k h _ less => so_far.before(k, h, less), here = λ h => chain(First::same_test(m, test, Refl(), h, inside), yes))
+        First(from = by omega, within = so_far.within, before = λ k h _ less => so_far.before(k, h, less), here = λ h => First::same_test(m, test, Refl(), h, inside).trans(yes))
     }
 
     theorem nowhere({ i: Nat }, so_far: NoneBefore(m, test, i), over: ¬(i < m)): First(m, test, 0, i) {
@@ -119,13 +119,13 @@ namespace NoneBefore({ m: Nat }, { test: (i: Nat) → i < m → Bool }) {
 
     theorem in_lanes({ n, i, k: Nat }, { block: (i: Nat) → i + n <= m → Lanes<Bool, n> }, gives: Gives(n, m, test, block), so_far: NoneBefore(m, test, i), there: i + n <= m, lane: Lanes::FirstLane(n, block(i, there), k)): First(m, test, 0, i + k) {
         have in_it: k < n := lane.there;
-        have is: ∀ j: Nat, ∀ less: j < n, ∀ h: i + j < m, ∀ b: Bool, nth((block(i, there)).items, j) = Some(b) → (test(i + j, h) = b) := λ j less h b at => Option::some_inj(_, _, chain(flip(gives(i, j, there, h, less)), at));
+        have is: ∀ j: Nat, ∀ less: j < n, ∀ h: i + j < m, ∀ b: Bool, nth((block(i, there)).items, j) = Some(b) → (test(i + j, h) = b) := λ j less h b at => Option::some_inj(_, _, Eq::trans(gives(i, j, there, h, less), at));
         have last: i + k < m := by omega;
         First(from = by omega, within = by omega, before = λ q h _ less => if early: q < i { so_far.before(q, h, early) } else {
             let j := q - i;
             have split: q = i + j := by omega;
             have inside: i + j < m := by omega;
-            chain(First::same_test(m, test, split, h, inside), is(j, by omega, inside, false, lane.before(j, by omega)))
+            First::same_test(m, test, split, h, inside).trans(is(j, by omega, inside, false, lane.before(j, by omega)))
         }, here = λ h => is(k, in_it, h, true, lane.here))
     }
 }
@@ -167,7 +167,7 @@ namespace Lanes({ n: Nat }) {
     theorem of_load_at<A>(xs: List<A>, m: Nat, fits: m < pow(2, 64), within: m <= len(xs), i: u64, there: i.toNat() + n <= m, { one: ∀ j: Nat, j < n → (i + BitVec::ofNat(j)).toNat() < len(xs) }): of(n, λ j h => at(xs, (i + BitVec::ofNat(j)).toNat(), one(j, h))) = load(xs, i.toNat(), n, le_trans(_, _, _, there, within)) {
         of_is(_, _, λ j h => {
             have place: i.toNat() + j = (i + BitVec::ofNat(j)).toNat() := by omega;
-            chain(nth_load(xs, i.toNat(), n, le_trans(_, _, _, there, within), j, h), chain(cong_fn(nth(xs), place), at_nth(xs, _, one(j, h))))
+            nth_load(xs, i.toNat(), n, le_trans(_, _, _, there, within), j, h).trans(cong_fn(nth(xs), place).trans(at_nth(xs, _, one(j, h))))
         })
     }
 }
@@ -175,7 +175,7 @@ namespace Lanes({ n: Nat }) {
 namespace Loop<R>({ measure: u64 → Nat }, { m: Nat }, { go: (i: u64) → There(m, i) = true → Bool }, { less: ∀ i: u64, Condition::also(There(m, i), go(i)) = true → measure(i + 1) < measure(i) }, { result: u64 → R }) {
     theorem search_next(i: u64, there: There(m, i) = true, goes: go(i, there) = true): Loop::run(search(m, go, less := less, result), i) = Loop::run(search(m, go, less := less, result), i + 1) {
         have on: Condition::also(There(m, i), go(i)) = true := Condition::also_yes(_, go(i), there, goes);
-        chain(Loop::repeat_next(measure, _, _, _, less, result, search(m, go, less := less, result), Refl(), i, i + 1, λ _ => Refl()), cong_fn(λ b => Bool::select(b, Loop::run(search(m, go, less := less, result), i + 1), result(i)), on))
+        Loop::repeat_next(measure, _, _, _, less, result, search(m, go, less := less, result), Refl(), i, i + 1, λ _ => Refl()).trans(cong_fn(λ b => Bool::select(b, Loop::run(search(m, go, less := less, result), i + 1), result(i)), on))
     }
 
     // `k` rounds, one after the other.
@@ -185,7 +185,7 @@ namespace Loop<R>({ measure: u64 → Nat }, { m: Nat }, { go: (i: u64) → There
             Succ(k) with (before) => {
                 have next: i + BitVec::ofNat(k) + 1 = i + BitVec::ofNat(Succ(k)) := by omega;
                 have inside: There(m, i + BitVec::ofNat(k)) = true := There::yes(by omega);
-                chain(before(by omega, λ j below => goes(j, by omega)), chain(search_next(_, inside, goes(k, by omega, inside)), cong_fn(Loop::run(search(m, go, less := less, result)), next)))
+                before(by omega, λ j below => goes(j, by omega)).trans(search_next(_, inside, goes(k, by omega, inside)).trans(cong_fn(Loop::run(search(m, go, less := less, result)), next)))
             }
         }
     }
@@ -202,11 +202,11 @@ namespace Loop {
             have inside: i.toNat() < m := Condition::yes(Nat::le_decide(), there);
             have next: (i + 1).toNat() = i.toNat() + 1 := by omega;
             rw(next);
-            NoneBefore::one(so_far, inside, data_flip_yes(_, chain(flip(goes(i, _, inside)), Condition::also_right(There(m, i), go(i), more))))
+            NoneBefore::one(so_far, inside, data_flip_yes(_, Eq::trans(goes(i, _, inside), Condition::also_right(There(m, i), go(i), more))))
         };
         ?done := λ i stop so_far => found(i, if inside: i.toNat() < m {
             have ⟨there, no⟩ := Condition::also_fails(_, _, stop, decide_bit_of(Nat::le_decide(), inside));
-            NoneBefore::here(so_far, inside, data_flip_no(_, chain(flip(goes(i, there, inside)), no)))
+            NoneBefore::here(so_far, inside, data_flip_no(_, Eq::trans(goes(i, there, inside), no)))
         } else { NoneBefore::nowhere(so_far, inside) });
     }
 
@@ -219,9 +219,9 @@ namespace Loop {
         ?keeps := λ i more h => {
             have there: i.toNat() + n <= m := Condition::yes(Nat::le_decide(), Condition::also_left(_, _, more));
             have none: Lanes::any(Lanes::stops(n, m, fits, go, i, there)) = false := data_flip_yes(_, Condition::also_right(_, _, more));
-            chain(h, search_on(i, n, there, fits, λ j less h => {
+            h.trans(search_on(i, n, there, fits, λ j less h => {
                 have one: (! go(i + BitVec::ofNat(j), There::yes(by omega))) = false := any_bit_refute(_, _, none, _, nth_mem(_, j, _, nth_list_of(n, _, j, less)));
-                chain(cong_fn(go(i + BitVec::ofNat(j)), Bool::yes_unique(h, _)), data_flip_no(_, one))
+                cong_fn(go(i + BitVec::ofNat(j)), Bool::yes_unique(h, _)).trans(data_flip_no(_, one))
             }))
         };
     }

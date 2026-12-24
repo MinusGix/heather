@@ -182,16 +182,16 @@ namespace Native {
                     let go: (b: Bool) → same(l.n, old.size) == b → P(one_of(b, looks_before(old.size, ls), Cons(Look::mk(l.n, s), looks_before(old.size, ls))), one_of(b, Cons(s, looks_at(old.size, ls)), looks_at(old.size, ls))) = |b| match b {
                         true => |q, a, c| (|x, i| {
                             let e = same_sound(l.n, old.size, q);
-                            let is: w == x = Option::some_inj(w, x, chain(flip(Table::get_newest(old, w)), chain(mapped(Table::get(g), flip(e)), i)));
+                            let is: w == x = Option::some_inj(w, x, Eq::trans(Table::get_newest(old, w), mapped(Table::get(g), e.symm).trans(i)));
                             let r = serves_less(new, m, Sees(s, old), Sees(l.s, g), |j| below_sees(old, w, j, l.s), w, c.fst);
-                            carry(|n: Nat| Serves(new, n, Sees(l.s, g), x), _, _, flip(number_newest(to, m, l.n, chain(e, flip(size)))), carry(Serves(new, m, Sees(l.s, g)), w, x, is, r))
+                            carry(|n: Nat| Serves(new, n, Sees(l.s, g), x), _, _, number_newest(to, m, l.n, Eq::trans(e, size)), carry(Serves(new, m, Sees(l.s, g)), w, x, is, r))
                         }, ih(a, c.snd)),
                         false => |q, a, c| (|x, i| match split(l.n, old.size, Table::get_below(g, l.n, x, i)) {
                             before(low) => {
-                                let r = serves_less(new, _, Sees(s, old), Sees(l.s, g), |j| below_sees(old, w, j, l.s), x, a.fst(x, chain(flip(Table::get_older(old, w, l.n, low)), i)));
-                                carry(|n: Nat| Serves(new, n, Sees(l.s, g), x), _, _, flip(number_older(to, m, l.n, carry(|k: Nat| l.n < k, _, _, flip(size), low))), r)
+                                let r = serves_less(new, _, Sees(s, old), Sees(l.s, g), |j| below_sees(old, w, j, l.s), x, a.fst(x, Table::get_older(old, w, l.n, low).symm.trans(i)));
+                                carry(|n: Nat| Serves(new, n, Sees(l.s, g), x), _, _, number_older(to, m, l.n, carry(|k: Nat| l.n < k, _, _, size, low)), r)
                             },
-                            last(e) => impossible_ft(chain(flip(q), chain(mapped(same(l.n), flip(e)), same_self(l.n))))
+                            last(e) => impossible_ft(Eq::trans(q, mapped(same(l.n), e.symm).trans(same_self(l.n))))
                         }, ih(a.snd, c))
                     };
                     go(_, Refl())
@@ -297,7 +297,7 @@ namespace Native {
 
         theorem hide_sees(g: Table<Value>, i: Line, v: BitVec(64), h: Line::Gives(g, i, v), m: Nat, no: m == v.toNat() → Empty, s: Seen): Sees(s, g, m) → Sees(Seen::hide(i, s), g, m) {
             match s {
-                but(ls) => |a| (|x| no(chain(flip(x.proof.snd), mapped(|x: BitVec(64)| x.toNat(), line_is(g, i, x.witness, v)(x.proof.fst, h)))), few_too(g, m, ls)(hidden_enough, a)),
+                but(ls) => |a| (|x| no(Eq::trans(x.proof.snd, mapped(|x: BitVec(64)| x.toNat(), line_is(g, i, x.witness, v)(x.proof.fst, h)))), few_too(g, m, ls)(hidden_enough, a)),
                 only(_) => |a| a,
                 none => |a| a
             }
@@ -305,23 +305,23 @@ namespace Native {
 
         // A store to both.
         theorem near_store(w: Width, S, T: Nat → Sort, xs, ys: List<BitVec(bits(w))>, i: Nat, x: BitVec(bits(w)), low: i < len(ys), f: (m: Nat) → (m == i → Empty) → T(m) → S(m), a: Near(Ty::buffer(w), S)(xs, ys)): Near(Ty::buffer(w), T)(replace(xs, i, x), replace(ys, i, x)) {
-            (chain(length_replace(xs, i, x), chain(a.fst, flip(length_replace(ys, i, x)))), |m, t| match eq_dec(m, i) {
-                Inl(e) => carry(|m: Nat| nth(replace(xs, i, x), m) == nth(replace(ys, i, x), m), i, m, flip(e), chain(std::data::list::words::written(xs, i, x, carry(|n: Nat| i < n, _, _, flip(a.fst), low)), flip(std::data::list::words::written(ys, i, x, low)))),
-                Inr(no) => chain(unchanged(xs, i, m, x, no), chain(a.snd(m, f(m, no, t)), flip(unchanged(ys, i, m, x, no))))
+            (Eq::trans(length_replace(xs, i, x), Eq::trans(a.fst, length_replace(ys, i, x))), |m, t| match eq_dec(m, i) {
+                Inl(e) => carry(|m: Nat| nth(replace(xs, i, x), m) == nth(replace(ys, i, x), m), i, m, e, Eq::trans(std::data::list::words::written(xs, i, x, carry(|n: Nat| i < n, _, _, a.fst.symm, low)), std::data::list::words::written(ys, i, x, low))),
+                Inr(no) => Eq::trans(unchanged(xs, i, m, x, no), Eq::trans(a.snd(m, f(m, no, t)), unchanged(ys, i, m, x, no)))
             })
         }
 
         // A store that isn't looked at.
-        theorem near_skip(w: Width, S: Nat → Sort, xs, ys: List<BitVec(bits(w))>, i: Nat, x: BitVec(bits(w)), f: (m: Nat) → S(m) → m == i → Empty, a: Near(Ty::buffer(w), S)(xs, ys)): Near(Ty::buffer(w), S)(xs, replace(ys, i, x)) { (chain(a.fst, flip(length_replace(ys, i, x))), |m, t| chain(a.snd(m, t), flip(unchanged(ys, i, m, x, f(m, t))))) }
+        theorem near_skip(w: Width, S: Nat → Sort, xs, ys: List<BitVec(bits(w))>, i: Nat, x: BitVec(bits(w)), f: (m: Nat) → S(m) → m == i → Empty, a: Near(Ty::buffer(w), S)(xs, ys)): Near(Ty::buffer(w), S)(xs, replace(ys, i, x)) { (a.fst.trans(length_replace(ys, i, x).symm), |m, t| a.snd(m, t).trans(unchanged(ys, i, m, x, f(m, t)).symm)) }
 
-        theorem one_value(t: Ty, u, v: Val(t), h: Some(Value::mk(t, u)) == Some(Value::mk(t, v))): u == v { Option::some_inj(u, v, chain(flip(Value::as_own(t, u)), chain(mapped(|o: Option<Value>| val_of(o, t), h), Value::as_own(t, v)))) }
+        theorem one_value(t: Ty, u, v: Val(t), h: Some(Value::mk(t, u)) == Some(Value::mk(t, v))): u == v { Option::some_inj(u, v, Eq::trans(Value::as_own(t, u), mapped(|o: Option<Value>| val_of(o, t), h).trans(Value::as_own(t, v)))) }
 
         theorem hidden_nears(to: Table<Nat>, g, h: Table<Value>, b: Nat, i: Line, w: Width, ys: List<BitVec(bits(w))>, at_b: Table::get(g, b) == Some(Value::mk(Ty::buffer(w), ys)), v: BitVec(64), at_i: Line::Gives(g, i, v), x: BitVec(bits(w)), low: v.toNat() < len(ys), xs: List<BitVec(bits(w))>, is: Table::get(h, number_in(to, b)) == Some(Value::mk(Ty::buffer(w), xs)), ss: List<Seen>): Looks(to, g, h, looks_of(b, Seen::hide(i), ss)) → NearAll(Ty::buffer(w), g, replace(xs, v.toNat(), x), replace(ys, v.toNat(), x), ss) {
             match ss {
                 Nil => |_| (),
                 Cons(s, _) with (ih) => |a| {
                     let r = a.fst(_, at_b);
-                    let same_: r.witness == xs = one_value(Ty::buffer(w), _, _, chain(flip(r.proof.fst), is));
+                    let same_: r.witness == xs = one_value(Ty::buffer(w), _, _, Eq::trans(r.proof.fst, is));
                     let near = carry(|xs: List<BitVec(bits(w))>| Near(Ty::buffer(w), Sees(Seen::hide(i, s), g))(xs, ys), _, _, same_, r.proof.snd);
                     (near_store(w, Sees(Seen::hide(i, s), g), Sees(s, g), xs, ys, v.toNat(), x, low, |m, no| hide_sees(g, i, v, at_i, m, no, s), near), ih(a.snd))
                 }
@@ -339,7 +339,7 @@ namespace Native {
                         let there = a.each(j, same_first(j), _, held.snd.fst);
                         let us: Vals(takes(Op::load(w))) = (r.witness, (vs.snd.fst, ()));
                         let same_: compute(Op::load(w))(us) == compute(Op::load(w))(vs) = mapped(native::op::Native::or_zero::<bits(w)>, r.proof.snd.snd(_, ⟨vs.snd.fst, (line_at_right(cs, g, are, j, vs.snd.fst, held.snd.fst), Refl())⟩));
-                        ⟨us, AsGood::mk((r.proof.fst, (there, ())), carry(|n: Nat| vs.snd.fst.toNat() < n, _, _, flip(r.proof.snd.fst), fine), carry(|x: BitVec(bits(w))| NearAll(Ty::word(w), g, x, compute(Op::load(w))(vs), ss), _, _, flip(same_), near_all_same(Ty::word(w), g, _, ss)))⟩
+                        ⟨us, AsGood::mk((r.proof.fst, (there, ())), carry(|n: Nat| vs.snd.fst.toNat() < n, _, _, r.proof.snd.fst, fine), carry(|x: BitVec(bits(w))| NearAll(Ty::word(w), g, x, compute(Op::load(w))(vs), ss), _, _, same_, near_all_same(Ty::word(w), g, _, ss)))⟩
                     },
                     _ => |a, _| all_asked(Op::load(w), _, ss, to, g, h, vs, held, fine, a)
                 },
@@ -350,7 +350,7 @@ namespace Native {
                             let r = l.fst(_, held.fst);
                             let us: Vals(takes(Op::store(w))) = (r.witness, vs.snd);
                             let rest = moved_held(_, to, g, h, a, [index, Ty::word(w)])([i, v], |_, h| h, vs.snd, held.snd);
-                            ⟨us, AsGood::mk((r.proof.fst, rest), carry(|n: Nat| vs.snd.fst.toNat() < n, _, _, flip(r.proof.snd.fst), fine), hidden_nears(to, g, h, b, line_at(cs, i), w, vs.fst, held.fst, vs.snd.fst, line_at_right(cs, g, are, i, vs.snd.fst, held.snd.fst), vs.snd.snd.fst, fine, r.witness, r.proof.fst, Cons(s, ss))(l))⟩
+                            ⟨us, AsGood::mk((r.proof.fst, rest), carry(|n: Nat| vs.snd.fst.toNat() < n, _, _, r.proof.snd.fst, fine), hidden_nears(to, g, h, b, line_at(cs, i), w, vs.fst, held.fst, vs.snd.fst, line_at_right(cs, g, are, i, vs.snd.fst, held.snd.fst), vs.snd.snd.fst, fine, r.witness, r.proof.fst, Cons(s, ss))(l))⟩
                         }
                     },
                     _ => |a, _| all_asked(Op::store(w), _, ss, to, g, h, vs, held, fine, a)
@@ -360,7 +360,7 @@ namespace Native {
                         let r = l.fst(_, held.fst);
                         let us: Vals(takes(Op::size(w))) = (r.witness, ());
                         let same_: compute(Op::size(w))(us) == compute(Op::size(w))(vs) = mapped(|n: Nat| BitVec::ofNat(n, n := 64), r.proof.snd.fst);
-                        ⟨us, AsGood::mk((r.proof.fst, ()), carry(|n: Nat| n < pow(2, 64), _, _, flip(r.proof.snd.fst), fine), carry(|x: BitVec(64)| NearAll(index, g, x, compute(Op::size(w))(vs), ss), _, _, flip(same_), near_all_same(index, g, _, ss)))⟩
+                        ⟨us, AsGood::mk((r.proof.fst, ()), carry(|n: Nat| n < pow(2, 64), _, _, r.proof.snd.fst, fine), carry(|x: BitVec(64)| NearAll(index, g, x, compute(Op::size(w))(vs), ss), _, _, same_, near_all_same(index, g, _, ss)))⟩
                     },
                     _ => |a, _| all_asked(Op::size(w), _, ss, to, g, h, vs, held, fine, a)
                 },
@@ -404,8 +404,8 @@ namespace Native {
 
         theorem skips_right(g: Table<Value>, i: Line, v: BitVec(64), h: Line::Gives(g, i, v), m: Nat, s: Seen): Seen::skips(i, s) == true → Sees(s, g, m) → m == v.toNat() → Empty {
             match s {
-                but(ls) => |q, a, e| none_at_has(g, i, m, ⟨v, (h, flip(e))⟩, ls, q, a),
-                only(l) => |q, a, e| line_apart_right(g, i, l, v, h, carry(Line::Gives(g, l), _, _, BitVec::toNat_inj(_, _, chain(a.proof.snd, e)), a.proof.fst), q),
+                but(ls) => |q, a, e| none_at_has(g, i, m, ⟨v, (h, e)⟩, ls, q, a),
+                only(l) => |q, a, e| line_apart_right(g, i, l, v, h, carry(Line::Gives(g, l), _, _, BitVec::toNat_inj(_, _, a.proof.snd.trans(e)), a.proof.fst), q),
                 none => |_, a, _| a
             }
         }
@@ -459,7 +459,7 @@ namespace Native {
         theorem not_seen(g, h: Table<Value>, n: Nat, w: Value, ss: List<Seen>, no: is_seen(ss) == false): ServesAll(g, h, n, w, ss) {
             match ss generalizing (no) {
                 Nil => (),
-                Cons(_, _) => impossible_ft(flip(no))
+                Cons(_, _) => impossible_ft(no)
             }
         }
 
@@ -488,16 +488,16 @@ namespace Native {
             }
         }
 
-        theorem serves_whole(new: Table<Value>, n: Nat, w: Value, a: Serves(new, n, |_| Unit, w)): Table::get(new, n) == Some(w) { chain(a.proof.fst, mapped(|v: Val(w.ty)| Some(Value::mk(w.ty, v)), near_whole(w.ty)(_, _, a.proof.snd))) }
+        theorem serves_whole(new: Table<Value>, n: Nat, w: Value, a: Serves(new, n, |_| Unit, w)): Table::get(new, n) == Some(w) { a.proof.fst.trans(mapped(|v: Val(w.ty)| Some(Value::mk(w.ty, v)), near_whole(w.ty)(_, _, a.proof.snd))) }
 
         // One more old value, at place `m`, where it serves everyone.
         theorem seen_push(live: List<Nat>, ls: List<Look>, to: Table<Nat>, old, new: Table<Value>, k: Nat, size: old.size == k, w: Value, m: Nat, a: Shown(Places::below(k, live), to, old, new), l: Looks(to, old, new, looks_before(k, ls)), serves: ServesAll(old, new, m, w, seen_at(k, live, ls))): Pair<Shown(live, Table::push(to, m), Table::push(old, w), new), Looks(Table::push(to, m), Table::push(old, w), new, ls)> {
             let go: (b: Bool) → Places::has(k, live) == b → ServesAll(old, new, m, w, one_of(b, Cons(Seen::but(Nil), looks_at(k, ls)), looks_at(k, ls))) → Pair<Places::has(k, live) == true → Table::get(new, m) == Some(w), ServesAll(old, new, m, w, looks_at(k, ls))> = |b| match b {
                 true => |_, s| (|_| serves_whole(new, m, w, s.fst), s.snd),
-                false => |q, s| (|h| impossible_ft(chain(flip(q), h)), s)
+                false => |q, s| (|h| impossible_ft(Eq::trans(q, h)), s)
             };
             let r = go(_, Refl(), serves);
-            (shown_push(live, to, old, new, w, m, shown_below(live, k, to, old, new, size, a), |h| r.fst(carry(|n: Nat| Places::has(n, live) == true, _, _, size, h))), looks_push(to, old, new, a.size, w, m, ls)(carry(|k: Nat| Looks(to, old, new, looks_before(k, ls)), _, _, flip(size), l), carry(|k: Nat| ServesAll(old, new, m, w, looks_at(k, ls)), _, _, flip(size), r.snd)))
+            (shown_push(live, to, old, new, w, m, shown_below(live, k, to, old, new, size, a), |h| r.fst(carry(|n: Nat| Places::has(n, live) == true, _, _, size, h))), looks_push(to, old, new, a.size, w, m, ls)(carry(|k: Nat| Looks(to, old, new, looks_before(k, ls)), _, _, size, l), carry(|k: Nat| ServesAll(old, new, m, w, looks_at(k, ls)), _, _, size, r.snd)))
         }
     }
 }

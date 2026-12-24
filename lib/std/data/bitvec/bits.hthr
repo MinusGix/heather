@@ -22,7 +22,7 @@ namespace BitVec {
     theorem ext_bit_at(n: Nat, x, y: BitVec(n), h: (i: Nat) → i < n → bit_at(x, i) == bit_at(y, i)): x == y {
         let f = |i: Nat| bit_at(x, i);
         let g = |i: Nat| bit_at(y, i);
-        trans(x, tabulate(n, f), y, sym(tabulate(n, f), x, tabulate_bits(n, x)), trans(tabulate(n, f), tabulate(n, g), y, tabulate_eq(n, f, g, h), tabulate_bits(n, y)))
+        Eq::trans(tabulate_bits(n, x), tabulate_eq(n, f, g, h).trans(tabulate_bits(n, y)))
     }
 
     fn single_bit(n, b: Nat) → BitVec(n) { tabulate(n, |i: Nat| same(i, b)) }
@@ -33,15 +33,15 @@ namespace BitVec {
 
     fn lowbit({ n: Nat }, x: BitVec(n)) → BitVec(n) { band(x, sub(zero(n := n), x)) }
 
-    theorem bit_at_single_same(n, b: Nat, h: b < n): bit_at(single_bit(n, b), b) == true { trans(bit_at(single_bit(n, b), b), same(b, b), true, bit_at_tabulate(n, |i: Nat| same(i, b), b, h), same_self(b)) }
+    theorem bit_at_single_same(n, b: Nat, h: b < n): bit_at(single_bit(n, b), b) == true { bit_at_tabulate(n, |i: Nat| same(i, b), b, h).trans(same_self(b)) }
 
-    theorem bit_at_mask_ge_lt(n, b, i: Nat, h: i < n, p: i < b): bit_at(mask_ge(n, b), i) == false { trans(bit_at(mask_ge(n, b), i), leb(b, i), false, bit_at_tabulate(n, leb(b), i, h), leb_false(b, i, p)) }
+    theorem bit_at_mask_ge_lt(n, b, i: Nat, h: i < n, p: i < b): bit_at(mask_ge(n, b), i) == false { bit_at_tabulate(n, leb(b), i, h).trans(leb_false(b, i, p)) }
 
-    theorem bit_at_mask_ge_ge(n, b, i: Nat, h: i < n, p: b <= i): bit_at(mask_ge(n, b), i) == true { trans(bit_at(mask_ge(n, b), i), leb(b, i), true, bit_at_tabulate(n, leb(b), i, h), leb_true(b, i, p)) }
+    theorem bit_at_mask_ge_ge(n, b, i: Nat, h: i < n, p: b <= i): bit_at(mask_ge(n, b), i) == true { bit_at_tabulate(n, leb(b), i, h).trans(leb_true(b, i, p)) }
 
-    theorem bit_at_mask_le_gt(n, b, i: Nat, h: i < n, p: b < i): bit_at(mask_le(n, b), i) == false { trans(bit_at(mask_le(n, b), i), leb(i, b), false, bit_at_tabulate(n, |v: Nat| leb(v, b), i, h), leb_false(i, b, p)) }
+    theorem bit_at_mask_le_gt(n, b, i: Nat, h: i < n, p: b < i): bit_at(mask_le(n, b), i) == false { bit_at_tabulate(n, |v: Nat| leb(v, b), i, h).trans(leb_false(i, b, p)) }
 
-    theorem bit_at_mask_le_le(n, b, i: Nat, h: i < n, p: i <= b): bit_at(mask_le(n, b), i) == true { trans(bit_at(mask_le(n, b), i), leb(i, b), true, bit_at_tabulate(n, |v: Nat| leb(v, b), i, h), leb_true(i, b, p)) }
+    theorem bit_at_mask_le_le(n, b, i: Nat, h: i < n, p: i <= b): bit_at(mask_le(n, b), i) == true { bit_at_tabulate(n, |v: Nat| leb(v, b), i, h).trans(leb_true(i, b, p)) }
 
     theorem mask_le_eq_low_mask(n, b: Nat): mask_le(n, b) == low_mask(Succ(b), n := n) { Refl() }
 }
@@ -179,7 +179,7 @@ namespace BitVec {
 
     theorem bits_from_zero(n: Nat, x: BitVec(n)): bits_from(x, 0, n := n) == x { tabulate_bits(n, x) }
 
-    theorem bits_from_shift(n: Nat, x: BitVec(n), k: Nat): bits_from(x, k, n := n) == shift_right(x, k) { ext_bit_at(n, bits_from(x, k, n := n), shift_right(x, k), λ i h => trans(bit_at(bits_from(x, k, n := n), i), bit_at(x, k + i), bit_at(shift_right(x, k), i), bit_at_bits_from(n, n, x, k, i, h), sym(bit_at(shift_right(x, k), i), bit_at(x, k + i), bit_at_shift_right(n, x, k, i)))) }
+    theorem bits_from_shift(n: Nat, x: BitVec(n), k: Nat): bits_from(x, k, n := n) == shift_right(x, k) { ext_bit_at(n, bits_from(x, k, n := n), shift_right(x, k), λ i h => bit_at_bits_from(n, n, x, k, i, h).trans(bit_at_shift_right(n, x, k, i).symm)) }
 }
 
 // Pointwise Boolean operations. Rebuilding the right operand exposes its
@@ -190,7 +190,7 @@ namespace BitVec {
             BNil => λ h => false_elim(nat_succ_not_le_zero(i, h)),
             BCons(k, b, t) with (ih) => match i {
                 Zero => λ h => map_eq(|v: BitVec(Succ(k))| f(b, bit_at(v, 0)), rebuild(y), y, rebuild_eq(y)),
-                Succ(j) => λ h => trans(bit_at(zip_with(f, t, tail_bits(y)), j), f(bit_at(t, j), bit_at(tail_bits(y), j)), f(bit_at(t, j), bit_at(y, Succ(j))), ih(tail_bits(y), j, nat_lower_le(Succ(j), k, h)), map_eq(|v: BitVec(Succ(k))| f(bit_at(t, j), bit_at(v, Succ(j))), rebuild(y), y, rebuild_eq(y))),
+                Succ(j) => λ h => ih(tail_bits(y), j, nat_lower_le(Succ(j), k, h)).trans(map_eq(|v: BitVec(Succ(k))| f(bit_at(t, j), bit_at(v, Succ(j))), rebuild(y), y, rebuild_eq(y))),
             },
         }
     }
@@ -324,8 +324,8 @@ namespace BitVec {
 namespace BitVec {
     theorem xor_bit_comm(a, b: Bool): Bool::xor(a, b) == Bool::xor(b, a) {
         match a {
-            false => sym(Bool::xor(b, false), b, Bool::xor_false_r(b)),
-            true => sym(Bool::xor(b, true), Bool::not(b), Bool::xor_true_r(b)),
+            false => Bool::xor_false_r(b),
+            true => Bool::xor_true_r(b),
         }
     }
 
@@ -440,7 +440,7 @@ namespace BitVec {
         })
     }
 
-    theorem band_zero_l(n: Nat, x: BitVec(n)): band(zero(n := n), x) == zero(n := n) { trans(band(zero(n := n), x), band(x, zero(n := n)), zero(n := n), band_comm(n, zero(n := n), x), band_zero_r(n, x)) }
+    theorem band_zero_l(n: Nat, x: BitVec(n)): band(zero(n := n), x) == zero(n := n) { band_comm(n, zero(n := n), x).trans(band_zero_r(n, x)) }
 
     theorem bor_zero_r(n: Nat, x: BitVec(n)): bor(x, zero(n := n)) == x {
         ext_bit_at(n, bor(x, zero(n := n)), x, λ i h => {
@@ -451,7 +451,7 @@ namespace BitVec {
         })
     }
 
-    theorem bor_zero_l(n: Nat, x: BitVec(n)): bor(zero(n := n), x) == x { trans(bor(zero(n := n), x), bor(x, zero(n := n)), x, bor_comm(zero(n := n), x), bor_zero_r(n, x)) }
+    theorem bor_zero_l(n: Nat, x: BitVec(n)): bor(zero(n := n), x) == x { bor_comm(zero(n := n), x).trans(bor_zero_r(n, x)) }
 
     theorem bxor_zero_r(n: Nat, x: BitVec(n)): bxor(x, zero(n := n)) == x {
         ext_bit_at(n, bxor(x, zero(n := n)), x, λ i h => {
@@ -462,7 +462,7 @@ namespace BitVec {
         })
     }
 
-    theorem bxor_zero_l(n: Nat, x: BitVec(n)): bxor(zero(n := n), x) == x { trans(bxor(zero(n := n), x), bxor(x, zero(n := n)), x, bxor_comm(n, zero(n := n), x), bxor_zero_r(n, x)) }
+    theorem bxor_zero_l(n: Nat, x: BitVec(n)): bxor(zero(n := n), x) == x { bxor_comm(n, zero(n := n), x).trans(bxor_zero_r(n, x)) }
 
     theorem complement_complement(n: Nat, x: BitVec(n)): complement(complement(x)) == x {
         ext_bit_at(n, complement(complement(x)), x, λ i h => {
@@ -504,12 +504,12 @@ namespace BitVec {
 }
 
 namespace BitVec {
-    theorem eq_zero_of_bits_false(n: Nat, x: BitVec(n), bits: (i: Nat) → i < n → bit_at(x, i) == false): x == zero(n := n) { ext_bit_at(n, x, zero(n := n), λ i h => trans(bit_at(x, i), false, bit_at(zero(n := n), i), bits(i, h), sym(bit_at(zero(n := n), i), false, bit_at_zero(n, i)))) }
+    theorem eq_zero_of_bits_false(n: Nat, x: BitVec(n), bits: (i: Nat) → i < n → bit_at(x, i) == false): x == zero(n := n) { ext_bit_at(n, x, zero(n := n), λ i h => bits(i, h).trans(bit_at_zero(n, i).symm)) }
 
     theorem bit_at_lt_of_true(n: Nat, x: BitVec(n), i: Nat, h: bit_at(x, i) == true): i < n {
         match lt_or_ge(i, n) {
             Inl(p) => p,
-            Inr(q) => impossible_tf(trans(true, bit_at(x, i), false, sym(bit_at(x, i), true, h), bit_at_ge(n, x, i, q))),
+            Inr(q) => impossible_tf(Eq::trans(h, bit_at_ge(n, x, i, q))),
         }
     }
 
@@ -517,31 +517,31 @@ namespace BitVec {
         λ p => {
             let f = bit_at_zero(n, i);
             let q: bit_at(x, i) == false = by rw(p, f);
-            impossible_tf(trans(true, bit_at(x, i), false, sym(bit_at(x, i), true, h), q))
+            impossible_tf(Eq::trans(h, q))
         }
     }
 
     theorem trailing_zeros_le_of_bit_true(n: Nat, x: BitVec(n), i: Nat, h: bit_at(x, i) == true): trailing_zeros(x) <= i {
         match lt_or_ge(i, trailing_zeros(x)) {
-            Inl(p) => impossible_tf(trans(true, bit_at(x, i), false, sym(bit_at(x, i), true, h), bit_at_under_trailing_zeros(n, x, i, p))),
+            Inl(p) => impossible_tf(Eq::trans(h, bit_at_under_trailing_zeros(n, x, i, p))),
             Inr(q) => q,
         }
     }
 
     theorem bit_at_single_other(n, b, i: Nat, ne: i == b → Empty): bit_at(single_bit(n, b), i) == false {
         match lt_or_ge(i, n) {
-            Inl(h) => trans(bit_at(single_bit(n, b), i), same(i, b), false, bit_at_tabulate(n, |v: Nat| same(v, b), i, h), reflected_false(same(i, b), same_reflects(i, b), ne)),
+            Inl(h) => bit_at_tabulate(n, |v: Nat| same(v, b), i, h).trans(reflected_false(same(i, b), same_reflects(i, b), ne)),
             Inr(h) => bit_at_ge(n, single_bit(n, b), i, h),
         }
     }
 
-    theorem band_all_ones_l(n: Nat, x: BitVec(n)): band(all_ones(n := n), x) == x { trans(band(all_ones(n := n), x), band(x, all_ones(n := n)), x, band_comm(n, all_ones(n := n), x), band_all_ones_r(n, x)) }
+    theorem band_all_ones_l(n: Nat, x: BitVec(n)): band(all_ones(n := n), x) == x { band_comm(n, all_ones(n := n), x).trans(band_all_ones_r(n, x)) }
 
     theorem lowbit_zero(n: Nat): lowbit(zero(n := n)) == zero(n := n) { band_zero_l(n, sub(zero(n := n), zero(n := n))) }
 
     theorem low_mask_zero(n: Nat): low_mask(0, n := n) == zero(n := n) { eq_zero_of_bits_false(n, low_mask(0, n := n), λ i h => bit_at_low_mask(n, 0, i, h)) }
 
-    theorem mask_ge_zero(n: Nat): mask_ge(n, 0) == all_ones(n := n) { ext_bit_at(n, mask_ge(n, 0), all_ones(n := n), λ i h => trans(bit_at(mask_ge(n, 0), i), true, bit_at(all_ones(n := n), i), bit_at_mask_ge_ge(n, 0, i, h, nonneg(i)), sym(bit_at(all_ones(n := n), i), true, bit_at_all_ones(n, i, h)))) }
+    theorem mask_ge_zero(n: Nat): mask_ge(n, 0) == all_ones(n := n) { ext_bit_at(n, mask_ge(n, 0), all_ones(n := n), λ i h => bit_at_mask_ge_ge(n, 0, i, h, nonneg(i)).trans(bit_at_all_ones(n, i, h).symm)) }
 
     theorem split_bit(a, b: Bool): Bool::or(Bool::and(a, Bool::not(b)), Bool::and(a, b)) == a {
         match a {
@@ -576,7 +576,7 @@ namespace BitVec {
         let j = unshift_index(i, k);
         let e = le_add(k, i, p);
         let q = lt_congr_iff(k + j, i, n, n, e, Refl()).mpr(h);
-        trans(bit_at(shift_left(x, k), i), bit_at(shift_left(x, k), k + j), bit_at(x, j), shift_read_cong(n, shift_left(x, k), i, k + j, nflip(e)), bit_at_shift_left_add(n, x, k, j, q))
+        shift_read_cong(n, shift_left(x, k), i, k + j, nflip(e)).trans(bit_at_shift_left_add(n, x, k, j, q))
     }
 
     theorem shift_right_shift_left(n, k: Nat, x: BitVec(n)): shift_left(shift_right(x, k), k) == band(x, complement(low_mask(k, n := n))) {
@@ -638,7 +638,7 @@ namespace BitVec {
                 let a = head_bit(y);
                 let v = BCons(k, b, t);
                 let f = |z: BitVec(Succ(k))| toNat(band(v, z)) + toNat(band(v, complement(z)));
-                nchain(map_eq(f, y, rebuild(y), sym(rebuild(y), y, rebuild_eq(y))), mask_partition_step(toNat(band(t, u)), toNat(band(t, complement(u))), toNat(t), of_bit(Bool::and(b, a)), of_bit(Bool::and(b, Bool::not(a))), of_bit(b), ih(u), of_bit_and_split(b, a)))
+                nchain(map_eq(f, y, rebuild(y), rebuild_eq(y)), mask_partition_step(toNat(band(t, u)), toNat(band(t, complement(u))), toNat(t), of_bit(Bool::and(b, a)), of_bit(Bool::and(b, Bool::not(a))), of_bit(b), ih(u), of_bit_and_split(b, a)))
             },
         }
     }

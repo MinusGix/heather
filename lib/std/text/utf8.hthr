@@ -164,7 +164,7 @@ namespace Utf8 {
     fn char(x: u32) → Char { if h: Scalar(x) { Char::mk(x.toNat(), scalar_number(x, h)) } else { Char::mk(0xfffd, Triv) } }
 
     theorem char_is(x: u32, c: Char, scalar: Scalar(x), same: c.code = x.toNat()): char(x) = c {
-        sym(_, _, Condition::choose_is(_, _, _, _, λ h => code_injective(c, Char::mk(x.toNat(), scalar_number(x, h)), same), λ no => false_elim(no(scalar))))
+        Condition::choose_is(_, _, _, _, λ h => code_injective(c, Char::mk(x.toNat(), scalar_number(x, h)), same), λ no => false_elim(no(scalar))).symm
     }
 
     theorem word_char(x: u32, h: Scalar(x)): word(char(x)) = x {
@@ -172,7 +172,7 @@ namespace Utf8 {
         BitVec::ofNat_toNat(x)
     }
 
-    theorem char_word(c: Char): char(word(c)) = c { char_is(word(c), c, word_scalar(c), sym(_, _, word_code(c))) }
+    theorem char_word(c: Char): char(word(c)) = c { char_is(word(c), c, word_scalar(c), word_code(c)) }
 }
 
 // # Texts
@@ -227,11 +227,11 @@ namespace Utf8 {
         let ⟨some, few⟩ := size;
         have room: len(bs) = len(own) + len(rest) := len_append(own, rest);
         have front: take(bs, len(own)) = own := take_append_len(own, rest);
-        have starts: own = take([at(bs, 0), at(bs, 1), at(bs, 2), at(bs, 3)], len(own)) := trans(_, _, _, sym(_, _, front), sym(_, _, take_at(bs, len(own), few, by omega)));
+        have starts: own = take([at(bs, 0), at(bs, 1), at(bs, 2), at(bs, 3)], len(own)) := Eq::trans(front, take_at(bs, len(own), few, by omega).symm);
         have found: (width_at(bs).toNat() = len(own) ∧ read_at(bs) = word(c)) := read_write(word(c), word_scalar(c), at(bs, 0), at(bs, 1), at(bs, 2), at(bs, 3), starts);
         let ⟨wide, value⟩ := found;
         have good: (0 < width_at(bs) ∧ width_at(bs).toNat() <= len(bs)) := ⟨by omega, by omega⟩;
-        trans(_, _, _, Condition::taken(good), {
+        Eq::trans(Condition::taken(good), {
             rw(value, char_word(c), wide, window_drop_prefix(own, rest));
             Refl()
         })
@@ -241,14 +241,14 @@ namespace Utf8 {
     theorem encode_decode_char({ bs: List<u8> }, { c: Char }, { rest: List<u8> }, h: decode_char(bs) = Some((c, rest))): append(encode_char(c), rest) = bs {
         if good: 0 < width_at(bs) ∧ width_at(bs).toNat() <= len(bs) {
             let n := width_at(bs).toNat();
-            have same: (char(read_at(bs)), drop(bs, n)) = (c, rest) := Option::some_inj(_, _, trans(_, _, _, sym(_, _, Condition::taken(good)), h));
+            have same: (char(read_at(bs)), drop(bs, n)) = (c, rest) := Option::some_inj(_, _, Condition::taken(good).symm.trans(h));
             have value: word(char(read_at(bs))) = read_at(bs) := word_char(read_at(bs), read_scalar(_, _, _, _, good.left));
-            have written: encode_char(char(read_at(bs))) = take(bs, n) := trans(_, _, _, cong(write, _, _, value), trans(_, _, _, write_read(_, _, _, _, good.left), take_at(bs, n, width_small(_, _, _, _), good.right)));
+            have written: encode_char(char(read_at(bs))) = take(bs, n) := cong(write, _, _, value).trans(write_read(_, _, _, _, good.left).trans(take_at(bs, n, width_small(_, _, _, _), good.right)));
             have is_c: char(read_at(bs)) = c := cong(λ(p: Pair<Char, List<u8>>) => p.fst, _, _, same);
             have is_rest: drop(bs, n) = rest := cong(λ(p: Pair<Char, List<u8>>) => p.snd, _, _, same);
             rw(-is_c, -is_rest, written);
             take_append_drop(bs, n)
-        } else { Option::none_ne_some(_, trans(_, _, _, sym(_, _, Condition::skipped(good)), h), _) }
+        } else { Option::none_ne_some(_, Condition::skipped(good).symm.trans(h), _) }
     }
 
     theorem rest_shorter({ bs: List<u8> }, { c: Char }, { rest: List<u8> }, h: decode_char(bs) = Some((c, rest))): len(rest) < len(bs) {
@@ -295,7 +295,7 @@ namespace Utf8 {
     theorem encode_decode_last({ bs: List<u8> }, { cs: List<Char> }, last: decode_char(bs) = None, h: decode_chars(bs) = Some(cs)): encode_chars(cs) = bs {
         rw(decode_chars_eq(bs), last) in h;
         match bs {
-            Nil => cong(encode_chars, _, _, sym(_, _, Option::some_inj(_, _, h))),
+            Nil => cong(encode_chars, _, _, Option::some_inj(_, _, h)),
             Cons(_, _) => Option::none_ne_some(_, h, _),
         }
     }
@@ -316,7 +316,7 @@ namespace Utf8 {
                         None => Option::none_ne_some(_, h, _),
                         Some(ds) => {
                             rw(-(Option::some_inj(_, _, h)));
-                            trans(_, _, _, cong(append(encode_char(c)), _, _, ih(rest, ds, by omega, later)), encode_decode_char(now))
+                            cong(append(encode_char(c)), _, _, ih(rest, ds, by omega, later)).trans(encode_decode_char(now))
                         },
                     }
                 },
@@ -369,7 +369,7 @@ namespace Utf8 {
     theorem encode_chars_append(xs, ys: List<Char>): encode_chars(append(xs, ys)) = append(encode_chars(xs), encode_chars(ys)) {
         match xs {
             Nil => Refl(),
-            Cons(c, r) with (ih) => trans(_, _, _, cong(append(encode_char(c)), _, _, ih), sym(_, _, append_assoc(encode_char(c), encode_chars(r), encode_chars(ys)))),
+            Cons(c, r) with (ih) => cong(append(encode_char(c)), _, _, ih).trans(append_assoc(encode_char(c), encode_chars(r), encode_chars(ys)).symm),
         }
     }
 
@@ -392,7 +392,7 @@ namespace Utf8 {
                 match ds generalizing (same, first) {
                     Nil => Option::none_ne_some(_, first, _),
                     Cons(d, more) => {
-                        have both: Some((d, encode_chars(more))) = Some((c, append(encode_chars(r), bs))) := trans(_, _, _, sym(_, _, decode_encode_char(d, encode_chars(more))), first);
+                        have both: Some((d, encode_chars(more))) = Some((c, append(encode_chars(r), bs))) := Eq::trans(decode_encode_char(d, encode_chars(more)), first);
                         ih(⟨more, cong(λ(p: Pair<Char, List<u8>>) => p.snd, _, _, Option::some_inj(_, _, both))⟩)
                     },
                 }

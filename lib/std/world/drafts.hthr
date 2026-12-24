@@ -67,7 +67,7 @@ namespace Disk {
 
 theorem named_itself(name, text: Text): is_named(name, (name, text)) = true { (reflects_true_iff(_, same_lists(name, name))).mpr(Refl()) }
 
-theorem named_other(name, other, text: Text, h: ¬(other = name)): is_named(other, (name, text)) = false { (reflects_false_iff(_, same_lists(name, other))).mpr(λ is => h(flip(is))) }
+theorem named_other(name, other, text: Text, h: ¬(other = name)): is_named(other, (name, text)) = false { (reflects_false_iff(_, same_lists(name, other))).mpr(λ is => h(is)) }
 
 instance Drafts<Disk, Text> {
     draft := λ disk _ => (Ok(b""), disk),

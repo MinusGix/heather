@@ -26,7 +26,7 @@ fn Rows::matrix<K: Semiring, m: ℕ, n: ℕ>(R: Rows<K, m, n>) → Matrix<K, m, 
 
 // `p` is how the program finds the place.
 theorem Rows::item_is_entry<K: Semiring, m: ℕ, n: ℕ>(R: Rows<K, m, n>, p, i, j: ℕ, { inside: p < len(R.items) }, place: p = i * n + j): at(R.items, p, inside) = R.matrix().entry(i, j) {
-    rw(Rows::matrix, flip(place), read_index(R.items, p, inside).found);
+    rw(Rows::matrix, place.symm, read_index(R.items, p, inside).found);
     Refl()
 }
 
@@ -80,7 +80,7 @@ theorem Rows::fill_rule<K: Semiring>({ w, size, M, N: ℕ }, { m, n: BitVec(w) }
     ?row := λ i out low before => {
         have row := Loop::word_rule(Loop::count_by(BitVec::op_count(n := w), n, store(i, low)), Refl(), λ j => Done(i.toNat() * N + j), ?entry, out, λ k l inside less => before(k, l, inside, by omega));
         ?entry := λ j out left before k l inside less => if here: k * N + l = place(i, j) {
-            have same := Rows::same_place(inside, by omega, trans(_, _, _, here, places(i, j, low, left)));
+            have same := Rows::same_place(inside, by omega, here.trans(places(i, j, low, left)));
             rw(here, Buffer::set_here(out, place(i, j), value(i, j, low, left), there(i, j, low, left)), same.left, same.right);
             values(i, j, low, left)
         } else {

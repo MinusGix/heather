@@ -33,7 +33,7 @@ theorem later_in_page({ x, p: Nat }, page: x / 512 = p, other: ¬(x = 512 * p)):
 theorem no_place({ n: Nat }, none: leb(1, n) = false): n = 0 {
     match n {
         Zero => Refl(),
-        Succ(n) => false_elim(clash(trans(_, _, _, sym(_, _, none), leb_true(1, Succ(n), by omega))))
+        Succ(n) => false_elim(clash(Eq::trans(none, leb_true(1, Succ(n), by omega))))
     }
 }
 
@@ -54,16 +54,16 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks() }) {
             at(_, Refl())
         };
         have bare: (∀ x: Nat, x / 512 = p → live(x) = None) := λ x same => match eq_dec(x, 512 * p) {
-            Inl(is) => trans(_, _, _, cong(live, _, _, is), (t.no_live(p, low, on)).right),
-            Inr(not) => trans(_, _, _, sym(_, _, over_at(s, live, x, λ start => false_elim(not(trans(_, _, _, word_of_page(x, start), cong(λ(p: Nat) => 512 * p, _, _, same)))))), only(x, same, not))
+            Inl(is) => cong(live, _, _, is).trans((t.no_live(p, low, on)).right),
+            Inr(not) => Eq::trans(over_at(s, live, x, λ start => false_elim(not(word_of_page(x, start).trans(cong(λ(p: Nat) => 512 * p, _, _, same))))), only(x, same, not))
         };
         ⟨
             some_of_none(512, _, λ j under => cong(λ(o: Option<u64>) => o.map(kind_of), _, _, bare(_, (parts_512(p, j, under)).left))),
-            trans(_, _, _, cong(kind(L), _, _, sym(_, _, page)), kind_here(L, 512 * p, 512, here, λ y m same there => match eq_dec(y, 512 * p) {
-                Inl(is) => cong(kind_of, _, _, Option::some_inj(_, _, trans(_, _, _, sym(_, _, there), trans(_, _, _, cong(L, _, _, is), here)))),
-                Inr(not) => none_or_some(trans(_, _, _, sym(_, _, only(y, trans(_, _, _, same, page), not)), there))
+            Eq::trans(cong(kind(L), _, _, page), kind_here(L, 512 * p, 512, here, λ y m same there => match eq_dec(y, 512 * p) {
+                Inl(is) => cong(kind_of, _, _, Option::some_inj(_, _, Eq::trans(there, cong(L, _, _, is).trans(here)))),
+                Inr(not) => none_or_some(Eq::trans(only(y, same.trans(page), not), there))
             })),
-            eq_subst_l(λ(q: Nat) => table_pages(count.toNat()) <= q, sym(_, _, page), first)
+            eq_subst_l(λ(q: Nat) => table_pages(count.toNat()) <= q, page, first)
             ⟩
     }
 }
@@ -80,14 +80,14 @@ theorem away_only_low({ count: u64 }, s: Pages(count), only: ∀ p: Nat, p < 64 
         Inr(more) => more
     };
     have split: m = n + (m - n) := split_at(more);
-    have tail: sum(n + (m - n), λ p => one(s.away(p))) = sum(n, λ p => one(s.away(p))) := sum_rest(n, λ p => one(s.away(p)), m - n, λ p from to => cong(one, _, _, not_true(_, λ on => not_below_itself(p, lt_of_lt_of_le(_, _, _, only(p, eq_subst_r(λ(m: Nat) => p < m, sym(_, _, split), to), on), from)))));
-    trans(_, _, _, cong(λ(m: Nat) => sum(m, λ p => one(s.away(p))), _, _, split), tail)
+    have tail: sum(n + (m - n), λ p => one(s.away(p))) = sum(n, λ p => one(s.away(p))) := sum_rest(n, λ p => one(s.away(p)), m - n, λ p from to => cong(one, _, _, not_true(_, λ on => not_below_itself(p, lt_of_lt_of_le(_, _, _, only(p, eq_subst_r(λ(m: Nat) => p < m, split, to), on), from)))));
+    cong(λ(m: Nat) => sum(m, λ p => one(s.away(p))), _, _, split).trans(tail)
 }
 
 namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks() }) {
     theorem marks_low(t: Tidy(count, s, live, mine)): how_many_away(s) = how_many(count.toNat(), s.away) { away_only_low(s, λ p low on => (t.no_live(p, low, on)).left) }
 
-    theorem page_as_it_is(t: Tidy(count, s, live, mine), p: Nat, off: s.away(p) = false): kind(over(s, live), p) = kind(live, p) ∧ (∀ c: Nat, places(over(s, live), c, p) = places(live, c, p)) { same_page(live, over(s, live), p, λ x page => over_at(s, live, x, λ _ => trans(_, _, _, cong(s.away, _, _, page), off))) }
+    theorem page_as_it_is(t: Tidy(count, s, live, mine), p: Nat, off: s.away(p) = false): kind(over(s, live), p) = kind(live, p) ∧ (∀ c: Nat, places(over(s, live), c, p) = places(live, c, p)) { same_page(live, over(s, live), p, λ x page => over_at(s, live, x, λ _ => cong(s.away, _, _, page).trans(off))) }
 
     // The pages that nobody has, and those that are elsewhere, are the ones without a block that
     // a program sees.
@@ -104,7 +104,7 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks() }) {
             };
             at(_, Refl())
         };
-        trans(_, _, _, cong(λ(n: Nat) => unused(s, live) + n, _, _, t.marks_low()), trans(_, _, _, sym(_, _, sum_both(count.toNat(), λ p => one(is_free(first, over(s, live), p)), λ p => one(s.away(p)))), sum_same(count.toNat(), _, _, each)))
+        cong(λ(n: Nat) => unused(s, live) + n, _, _, t.marks_low()).trans(Eq::trans(sum_both(count.toNat(), λ p => one(is_free(first, over(s, live), p)), λ p => one(s.away(p))), sum_same(count.toNat(), _, _, each)))
     }
 
     theorem spare_as_it_is(t: Tidy(count, s, live, mine), c: Nat): free_of(count.toNat(), over(s, live), c) = free_of(count.toNat(), live, c) {
@@ -113,14 +113,14 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks() }) {
             have at: (∀ b: Bool, s.away(p) = b → places_in(over(s, live), c, p) = places_in(live, c, p)) := λ b => match b {
                 true => λ on => {
                     have ⟨bare, known, _⟩ := t.away_page(p, small, on);
-                    trans(_, _, _, match eq_dec(c, 16) {
+                    Eq::trans(match eq_dec(c, 16) {
                         Inl(is) => {
                             rw(is);
                             have none: is_open(over(s, live), 16, p) = false := no_open(count.toNat(), table_pages(count.toNat()), over(s, live), t.fits.right.lie)(p, low);
-                            trans(_, _, _, place_yes(over(s, live), 16, p, trans(_, _, _, class_at(over(s, live), 16, p, _, known), is_same(16))), no_place(trans(_, _, _, sym(_, _, cong(λ(o: Option<Nat>) => is_class(o, 16) && leb(1, places(over(s, live), 16, p)), _, _, known)), none)))
+                            place_yes(over(s, live), 16, p, class_at(over(s, live), 16, p, _, known).trans(is_same(16))).trans(no_place(cong(λ(o: Option<Nat>) => is_class(o, 16) && leb(1, places(over(s, live), 16, p)), _, _, known).symm.trans(none)))
                         },
-                        Inr(not) => place_no(over(s, live), c, p, trans(_, _, _, class_at(over(s, live), c, p, _, known), is_other(16, c, not)))
-                    }, sym(_, _, place_no(live, c, p, class_at(live, c, p, _, bare))))
+                        Inr(not) => place_no(over(s, live), c, p, class_at(over(s, live), c, p, _, known).trans(is_other(16, c, not)))
+                    }, place_no(live, c, p, class_at(live, c, p, _, bare)))
                 },
                 false => λ off => {
                     have ⟨kinds, all⟩ := t.page_as_it_is(p, off);
@@ -134,7 +134,7 @@ namespace Tidy({ count: u64 }, { s: Pages(count) }, { live, mine: Blocks() }) {
     theorem used_up(t: Tidy(count, s, live, mine)): unused(s, live) + how_many_away(s) <= count.toNat() { le_eq(t.free_with_away(), at_most(is_free(table_pages(count.toNat()), live), count.toNat())) }
 }
 
-theorem word_again(n: Nat, m: u64, is: n = m.toNat()): as_word(n) = m { trans(_, _, _, cong(as_word, _, _, is), BitVec::ofNat_toNat(m)) }
+theorem word_again(n: Nat, m: u64, is: n = m.toNat()): as_word(n) = m { cong(as_word, _, _, is).trans(BitVec::ofNat_toNat(m)) }
 
 theorem not_enough({ u, a, k, n, most: Nat }, over: most < a + k, all: u + a <= n, few: n <= most): u < k { by omega }
 
@@ -166,7 +166,7 @@ namespace State<M: Moves, count: u64> {
 
     theorem wrote_tally(s: State<M, count>, { s0: State<M, count> }, { log: List<Ask> }, t: s0.Tallied(log, s), b: Nat, old, xs: List<u64>, had: s.block(b) = Some(old), long: len(xs) = len(old)): s0.Tallied(log, s.store(b, xs)) {
         have ⟨m, there, size⟩ := s.size_of_block(b, old, had);
-        s.storing_is(b, xs, m, trans(_, _, _, long, size), λ after => s0.Tallied(log, after), λ has fits => match has {
+        s.storing_is(b, xs, m, long.trans(size), λ after => s0.Tallied(log, after), λ has fits => match has {
             Inl(_) => t,
             Inr(here) => t.alike(λ x => over_same(s.room.pages, _, s.live, x, λ _ => s.room.pages.same_away(_, s.room.pages.write_front(b, xs, _, behind_table(count.toNat(), b, (s.near_inside(b, m, here.right)).left)), _)))
         }, s.size_at(b), Refl(), there)
@@ -184,7 +184,7 @@ namespace State<M: Moves, count: u64> {
     theorem short_for(s0, s: State<M, count>, log: List<Ask>, t: s0.Tallied(log, s), n: Nat, large: 512 < n, few: s.free() < whole(n)): s0.Short(Cons(Ask::took(n), log)) {
         have next: whole(n) = Succ(whole(n) - 1) := one_before(whole_some(n, large));
         have less := t.refused_pages(s.whole.tidy.fits.right.lie, whole(n) - 1, eq_subst_r(λ(k: Nat) => s.free() < k, next, few));
-        eq_subst_l(λ(asks: List<Ask>) => s0.free() < new_pages(s0.spare, append(asks, in_pages(log))), trans(_, _, _, took_large(n, large), cong(λ(k: Nat) => times(k, Ask::took(512)), _, _, next)), less)
+        eq_subst_l(λ(asks: List<Ask>) => s0.free() < new_pages(s0.spare, append(asks, in_pages(log))), took_large(n, large).trans(cong(λ(k: Nat) => times(k, Ask::took(512)), _, _, next)), less)
     }
 
     theorem refused_little(s0: State<M, count>, log: List<Ask>, s: State<M, count>, heard: Heard(heap<M>(count), s0, log, s), n: Nat, no: s.Refused(n)): s0.Little(Cons(Ask::took(n), log)) {
@@ -231,10 +231,10 @@ theorem page_not_large({ n: Nat }, one: n = (512: u64).toNat(), large: 512 < n):
 // A block of more than a page is none that is elsewhere.
 theorem large_is_mine({ count: u64 }, s: Pages(count), mine: Blocks(), b: Nat, n: u64, large: 512 < n.toNat(), had: over(s, mine)(b) = Some(n)): mine(b) = Some(n) {
     have not: NotAway(s, b) := λ start => not_true(_, λ on => {
-        have one: n = 512 := Option::some_inj(_, _, trans(_, _, _, sym(_, _, had), trans(_, _, _, cong(over(s, mine), _, _, word_of_page(b, start)), over_here(s, mine, b / 512, on))));
+        have one: n = 512 := Option::some_inj(_, _, Eq::trans(had, cong(over(s, mine), _, _, word_of_page(b, start)).trans(over_here(s, mine, b / 512, on))));
         page_not_large(cong(λ(n: u64) => n.toNat(), _, _, one), large)
     });
-    trans(_, _, _, sym(_, _, over_at(s, mine, b, not)), had)
+    Eq::trans(over_at(s, mine, b, not), had)
 }
 
 namespace State<M: Moves, count: u64> {
@@ -266,15 +266,15 @@ namespace State<M: Moves, count: u64> {
         have goes: (∀ s, t: State<M, count>, t.block(b) = s.block(b) → ∀ m: u64, s.size_at(b) = Some(m) → t.size_at(b) = Some(m)) := λ s t is m there => {
             have ⟨xs, had⟩ := some(s, t, is, m, there);
             have ⟨k, here, long⟩ := s.size_of_block(b, xs, had);
-            have ⟨n, now, too⟩ := t.size_of_block(b, xs, trans(_, _, _, is, had));
-            have one: k = m := Option::some_inj(_, _, trans(_, _, _, sym(_, _, here), there));
-            have two: n = k := BitVec::toNat_inj(n, k, trans(_, _, _, sym(_, _, too), long));
-            trans(_, _, _, now, cong(λ(n: u64) => Some(n), _, _, trans(_, _, _, two, one)))
+            have ⟨n, now, too⟩ := t.size_of_block(b, xs, is.trans(had));
+            have one: k = m := Option::some_inj(_, _, Eq::trans(here, there));
+            have two: n = k := BitVec::toNat_inj(n, k, Eq::trans(too, long));
+            now.trans(cong(λ(n: u64) => Some(n), _, _, two.trans(one)))
         };
         have at: (∀ o, p: Option<u64>, s.size_at(b) = o → after.size_at(b) = p → p = o) := λ o p => match (o, p) {
             (None, None) => λ _ _ => Refl(),
-            (Some(m), _) => λ there is => trans(_, _, _, sym(_, _, is), goes(s, after, same(b), m, there)),
-            (None, Some(m)) => λ no yes => none_or_some(trans(_, _, _, sym(_, _, no), goes(after, s, sym(_, _, same(b)), m, yes)))
+            (Some(m), _) => λ there is => Eq::trans(is, goes(s, after, same(b), m, there)),
+            (None, Some(m)) => λ no yes => none_or_some(Eq::trans(no, goes(after, s, same(b), m, yes)))
         };
         at(_, _, Refl(), Refl())
     }
@@ -285,57 +285,57 @@ namespace State<M: Moves, count: u64> {
             Inl(low) => {
                 have ⟨none, near⟩ := s.size_near(b, low);
                 have ⟨none2, near2⟩ := after.size_near(b, low);
-                ⟨trans(_, _, _, sym(_, _, near2), trans(_, _, _, is, near)), trans(_, _, _, none2, sym(_, _, none))⟩
+                ⟨Eq::trans(near2, is.trans(near)), none2.trans(none.symm)⟩
             },
             Inr(high) => {
                 have ⟨none, far⟩ := s.size_far(b, high);
                 have ⟨none2, far2⟩ := after.size_far(b, high);
-                ⟨trans(_, _, _, none2, sym(_, _, none)), trans(_, _, _, sym(_, _, far2), trans(_, _, _, is, far))⟩
+                ⟨none2.trans(none.symm), Eq::trans(far2, is.trans(far))⟩
             }
         }
     }
 
     theorem same_held(s, after: State<M, count>, far: ∀ b: Nat, after.far(b) = s.far(b), x: Nat): (elsewhere(after.room)).held(x) = (elsewhere(s.room)).held(x) {
         have at: (∀ o: Option<u64>, s.far(x) = o → (elsewhere(after.room)).held(x) = (elsewhere(s.room)).held(x)) := λ o => match o {
-            None => λ none => trans(_, _, _, after.whole.near(x, trans(_, _, _, far(x), none)), sym(_, _, s.whole.near(x, none))),
-            Some(n) => λ there => trans(_, _, _, (after.whole.far(x, n, trans(_, _, _, far(x), there))).held, sym(_, _, (s.whole.far(x, n, there)).held))
+            None => λ none => after.whole.near(x, far(x).trans(none)).trans(s.whole.near(x, none).symm),
+            Some(n) => λ there => (after.whole.far(x, n, far(x).trans(there))).held.trans((s.whole.far(x, n, there)).held.symm)
         };
         at(_, Refl())
     }
 
-    theorem same_marks(s, after: State<M, count>, far: ∀ b: Nat, after.far(b) = s.far(b)): how_many_away(after.room.pages) = how_many_away(s.room.pages) { trans(_, _, _, sym(_, _, after.whole.total), trans(_, _, _, M.same(s.room.mover, after.room.mover, s.same_held(after, far)), s.whole.total)) }
+    theorem same_marks(s, after: State<M, count>, far: ∀ b: Nat, after.far(b) = s.far(b)): how_many_away(after.room.pages) = how_many_away(s.room.pages) { Eq::trans(after.whole.total, M.same(s.room.mover, after.room.mover, s.same_held(after, far)).trans(s.whole.total)) }
 
     // What the table has of the blocks that a program sees.
     theorem live_goes(s, after: State<M, count>, mine: ∀ b: Nat, after.mine(b) = s.mine(b), x: Nat, m: u64, there: s.live(x) = Some(m)): after.live(x) = Some(m) {
         let t := s.whole.tidy;
         let u := after.whole.tidy;
         have not: NotAway(s.room.pages, x) := λ start => not_true(_, λ on => match lt_or_ge(x / 512, 64 * (rows(count)).toNat()) {
-            Inl(small) => none_or_some(trans(_, _, _, sym(_, _, (t.no_live(x / 512, small, on)).right), trans(_, _, _, cong(s.live, _, _, sym(_, _, word_of_page(x, start))), there))),
-            Inr(past) => clash(trans(_, _, _, sym(_, _, s.room.pages.away_past(x / 512, past)), on))
+            Inl(small) => none_or_some(Eq::trans((t.no_live(x / 512, small, on)).right, cong(s.live, _, _, word_of_page(x, start).symm).trans(there))),
+            Inr(past) => clash(Eq::trans(s.room.pages.away_past(x / 512, past), on))
         });
-        have known: s.known(x) = Some(m) := trans(_, _, _, over_at(s.room.pages, s.live, x, not), there);
-        have full: (∀ b: Nat, ∀ n: u64, after.mine(b) = Some(n) → over(after.room.pages, after.mine)(b) = Some(n)) := λ b n is => trans(_, _, _, over_at(after.room.pages, after.mine, b, u.not_away(b, n, is)), is);
+        have known: s.known(x) = Some(m) := over_at(s.room.pages, s.live, x, not).trans(there);
+        have full: (∀ b: Nat, ∀ n: u64, after.mine(b) = Some(n) → over(after.room.pages, after.mine)(b) = Some(n)) := λ b n is => over_at(after.room.pages, after.mine, b, u.not_away(b, n, is)).trans(is);
         match t.fits.all(x, m, known) {
             Inl(own) => {
-                have now: after.mine(x) = Some(m) := trans(_, _, _, mine(x), trans(_, _, _, sym(_, _, over_at(s.room.pages, s.mine, x, not)), own));
+                have now: after.mine(x) = Some(m) := mine(x).trans(Eq::trans(over_at(s.room.pages, s.mine, x, not), own));
                 have ⟨small, _, _, _⟩ := t.fits.right.lie.placed(x, m, known);
                 match u.fits.holds(x, m, full(x, m, now)) {
-                    Inl(one) => trans(_, _, _, sym(_, _, over_at(after.room.pages, after.live, x, u.not_away(x, m, now))), one.right),
+                    Inl(one) => Eq::trans(over_at(after.room.pages, after.live, x, u.not_away(x, m, now)), one.right),
                     Inr(long) => false_elim(too_large(_, small, long.large))
                 }
             },
             Inr(p) => {
                 have own: s.mine(p.b) = Some(p.n) := large_is_mine(s.room.pages, s.mine, p.b, p.n, p.large, p.had);
-                have now: after.mine(p.b) = Some(p.n) := trans(_, _, _, mine(p.b), own);
+                have now: after.mine(p.b) = Some(p.n) := mine(p.b).trans(own);
                 have here: over(s.room.pages, s.mine)(p.b) = Some(p.n) := p.had;
                 have size: m = 512 := match t.fits.holds(p.b, p.n, here) {
                     Inl(one) => false_elim(too_large(_, one.left, p.large)),
-                    Inr(long) => Option::some_inj(_, _, trans(_, _, _, sym(_, _, known), trans(_, _, _, cong(s.known, _, _, p.at), long.pages(p.i, p.low))))
+                    Inr(long) => Option::some_inj(_, _, Eq::trans(known, cong(s.known, _, _, p.at).trans(long.pages(p.i, p.low))))
                 };
                 rw(p.at, size);
                 match u.fits.holds(p.b, p.n, full(p.b, p.n, now)) {
                     Inl(one) => false_elim(too_large(_, one.left, p.large)),
-                    Inr(long) => trans(_, _, _, sym(_, _, over_at(after.room.pages, after.live, _, u.pages_not_away(p.b, p.n, now, p.large, p.i, p.low))), long.pages(p.i, p.low))
+                    Inr(long) => Eq::trans(over_at(after.room.pages, after.live, _, u.pages_not_away(p.b, p.n, now, p.large, p.i, p.low)), long.pages(p.i, p.low))
                 }
             }
         }
@@ -345,8 +345,8 @@ namespace State<M: Moves, count: u64> {
         λ x => {
             have at: (∀ o, p: Option<u64>, s.live(x) = o → after.live(x) = p → p = o) := λ o p => match (o, p) {
                 (None, None) => λ _ _ => Refl(),
-                (Some(m), _) => λ there is => trans(_, _, _, sym(_, _, is), s.live_goes(after, mine, x, m, there)),
-                (None, Some(m)) => λ no yes => none_or_some(trans(_, _, _, sym(_, _, no), after.live_goes(s, λ b => sym(_, _, mine(b)), x, m, yes)))
+                (Some(m), _) => λ there is => Eq::trans(is, s.live_goes(after, mine, x, m, there)),
+                (None, Some(m)) => λ no yes => none_or_some(Eq::trans(no, after.live_goes(s, λ b => mine(b), x, m, yes)))
             };
             at(_, _, Refl(), Refl())
         }
@@ -357,7 +357,7 @@ namespace State<M: Moves, count: u64> {
         have live := s.same_live(after, λ b => (blocks(b)).left);
         have ⟨room, _, spare⟩ := same_counts(live, count.toNat(), table_pages(count.toNat()));
         have free: after.free() = s.free() := same_when_marked(s.whole.tidy.free_with_away(), after.whole.tidy.free_with_away(), room, s.same_marks(after, λ b => (blocks(b)).right));
-        have needs: new_pages(after.spare, in_pages(log)) = new_pages(s.spare, in_pages(log)) := sum_same(17, _, _, λ c _ => cong(λ(n: Nat) => pages_for(c, most(in_pages(log), c) - n), _, _, trans(_, _, _, after.whole.tidy.spare_as_it_is(c), trans(_, _, _, spare(c), sym(_, _, s.whole.tidy.spare_as_it_is(c))))));
+        have needs: new_pages(after.spare, in_pages(log)) = new_pages(s.spare, in_pages(log)) := sum_same(17, _, _, λ c _ => cong(λ(n: Nat) => pages_for(c, most(in_pages(log), c) - n), _, _, after.whole.tidy.spare_as_it_is(c).trans(spare(c).trans(s.whole.tidy.spare_as_it_is(c).symm))));
         eq_subst_r(λ(n: Nat) => n < new_pages(s.spare, in_pages(log)), free, eq_subst_r(λ(n: Nat) => after.free() < n, needs, little))
     }
 
@@ -382,8 +382,8 @@ theorem pages_behind(first: Nat): ∀ n: Nat, sum(n, λ p => one(leb(first, p)))
     λ n => match n {
         Zero => zero_less(first),
         Succ(m) with (ih) => match lt_or_ge(m, first) {
-            Inl(before) => trans(_, _, _, cong(λ(b: Bool) => one(b) + sum(m, λ p => one(leb(first, p))), _, _, leb_false(first, m, before)), none_yet(ih, before)),
-            Inr(after) => trans(_, _, _, cong(λ(b: Bool) => one(b) + sum(m, λ p => one(leb(first, p))), _, _, leb_true(first, m, after)), one_behind(ih, after))
+            Inl(before) => cong(λ(b: Bool) => one(b) + sum(m, λ p => one(leb(first, p))), _, _, leb_false(first, m, before)).trans(none_yet(ih, before)),
+            Inr(after) => cong(λ(b: Bool) => one(b) + sum(m, λ p => one(leb(first, p))), _, _, leb_true(first, m, after)).trans(one_behind(ih, after))
         }
     }
 }
@@ -392,13 +392,13 @@ namespace State<M: Moves, count: u64> {
     // Its pages are free, but for those of the table.
     theorem new_free(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), mover: M, begin: 512 * count.toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0): (State::new(words, room, region, mover, begin, none)).free() = count.toNat() - table_pages(count.toNat()) {
         have ⟨same, _, _⟩ := same_counts(Pages::nothing_away(words, room, region), count.toNat(), table_pages(count.toNat()));
-        trans(_, _, _, same, trans(_, _, _, sum_same(count.toNat(), _, _, λ p _ => cong(one, _, _, trans(_, _, _, cong(λ(o: Option<Nat>) => leb(table_pages(count.toNat()), p) && o.is_none(), _, _, nothing_kind(p)), Bool::and_true_r(_)))), pages_behind(table_pages(count.toNat()), count.toNat())))
+        same.trans(sum_same(count.toNat(), _, _, λ p _ => cong(one, _, _, cong(λ(o: Option<Nat>) => leb(table_pages(count.toNat()), p) && o.is_none(), _, _, nothing_kind(p)).trans(Bool::and_true_r(_)))).trans(pages_behind(table_pages(count.toNat()), count.toNat())))
     }
 
     // And no class has a page.
     theorem new_spare(words: List<u64>, room: 512 * count.toNat() <= len(words), region: Region(count), mover: M, begin: 512 * count.toNat() <= (M.seen(mover)).begin, none: (M.seen(mover)).all = 0, c: Nat): (State::new(words, room, region, mover, begin, none)).spare(c) = 0 {
         have ⟨_, _, same⟩ := same_counts(Pages::nothing_away(words, room, region), count.toNat(), table_pages(count.toNat()));
-        trans(_, _, _, same(c), sum_none(count.toNat(), _, λ p _ => place_no(λ _ => None, c, p, cong(λ(o: Option<Nat>) => is_class(o, c), _, _, nothing_kind(p)))))
+        same(c).trans(sum_none(count.toNat(), _, λ p _ => place_no(λ _ => None, c, p, cong(λ(o: Option<Nat>) => is_class(o, c), _, _, nothing_kind(p)))))
     }
 
     // So for a new heap the need is a number that one can compute: the pages for `log` and those

@@ -62,13 +62,13 @@ namespace Bits {
     // A number that is at most some word's is itself a word.
     theorem small(i: Nat, x: Bits(64), h: Le(i, toNat(x))): toNat(bv(i, 64)) == i { BitVec::toNat_ofNat(64, i, within(i, toNat(x), _, h, BitVec::toNat_lt_pow(x))) }
 
-    theorem counted(i: Nat, x: Bits(64), h: Le(i, toNat(x)), e: bv(i, 64) == x): i == toNat(x) { chain(flip(small(i, x, h)), map_eq(|y: Bits(64)| toNat(y), _, _, e)) }
+    theorem counted(i: Nat, x: Bits(64), h: Le(i, toNat(x)), e: bv(i, 64) == x): i == toNat(x) { Eq::trans(small(i, x, h), map_eq(|y: Bits(64)| toNat(y), _, _, e)) }
 
-    theorem count_up(i: Nat): bv(i, 64) + bv(1, 64) == bv(Succ(i), 64) { chain(flip(BitVec::ofNat_add(64, i, 1)), map_eq(|k: Nat| bv(k, 64), _, _, plus_one(i))) }
+    theorem count_up(i: Nat): bv(i, 64) + bv(1, 64) == bv(Succ(i), 64) { Eq::trans(BitVec::ofNat_add(64, i, 1), map_eq(|k: Nat| bv(k, 64), _, _, plus_one(i))) }
 }
 
 namespace Bytewise {
-    theorem one_byte(m: Bytewise, la: Linear): word(m, 8, 1, la) == m(la) { chain(flip(Bits::only_lane(word(m, 8, 1, la))), chain(word_lane(m, 8, 1, la, Refl(), 0, le_refl(1)), map_eq(m, _, _, Linear::plus_zero(la)))) }
+    theorem one_byte(m: Bytewise, la: Linear): word(m, 8, 1, la) == m(la) { Eq::trans(Bits::only_lane(word(m, 8, 1, la)), word_lane(m, 8, 1, la, Refl(), 0, le_refl(1)).trans(map_eq(m, _, _, Linear::plus_zero(la)))) }
 }
 
 theorem eight_fits: Le(8, pow(2, 64)) { le_of_leb(8, pow(2, 64), Refl()) }
@@ -105,7 +105,7 @@ record Resumed(v: View, back: Linear, w: View) {
 
 namespace View {
     // A caller that may write the 8 bytes below its stack gives its function what `Called` says.
-    theorem calls({ own: Rights }, v: View, back, to: Linear, room: Rights::Writes(own, Range::mk(down(v), 8)), lands: Lt(Bits::toNat(back), pow(2, 47)), up: v.flags.df == false): Called(own, called(v, back, to)) { Called(readable = |a, at| Inr(room(a, at)), lands = eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), flip(called_returns(v, back, to)), lands), up = up) }
+    theorem calls({ own: Rights }, v: View, back, to: Linear, room: Rights::Writes(own, Range::mk(down(v), 8)), lands: Lt(Bits::toNat(back), pow(2, 47)), up: v.flags.df == false): Called(own, called(v, back, to)) { Called(readable = |a, at| Inr(room(a, at)), lands = eq_subst_r(|a: Linear| Lt(Bits::toNat(a), pow(2, 47)), called_returns(v, back, to), lands), up = up) }
 
-    theorem resumes(v: View, back, to: Linear, w: View, h: HasReturned(called(v, back, to), w)): Resumed(v, back, w) { Resumed(rip = chain(h.rip, called_returns(v, back, to)), rsp = chain(h.rsp, Bits::down_up(v.gpr.rsp)), saved = h.saved, kept = h.kept, up = h.up) }
+    theorem resumes(v: View, back, to: Linear, w: View, h: HasReturned(called(v, back, to), w)): Resumed(v, back, w) { Resumed(rip = h.rip.trans(called_returns(v, back, to)), rsp = h.rsp.trans(Bits::down_up(v.gpr.rsp)), saved = h.saved, kept = h.kept, up = h.up) }
 }

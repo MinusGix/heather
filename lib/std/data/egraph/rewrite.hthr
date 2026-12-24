@@ -187,6 +187,6 @@ theorem eg_finish_agrees<Op, R, D, A>(g, b: EGraph<Op, R>, den: Nat → A, base:
         EStopped(c) => base,
         EBlocked(t, h) => base,
         EUnhelpful(x, y) => base,
-        EImproved(t, x, y) => J(|v: EGraph<Op, R>, h: b == v| eg_classes_agree<Op, R, A>(v, den), branch, data_sym(t, b, spec.fst)),
+        EImproved(t, x, y) => J(|v: EGraph<Op, R>, h: b == v| eg_classes_agree<Op, R, A>(v, den), branch, spec.fst.symm),
     }
 }

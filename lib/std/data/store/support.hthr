@@ -62,7 +62,7 @@ theorem data_trans<A>(x, y, z: A, h: x == y, g: y == z): x == z {
     h
 }
 
-theorem binary<A, B, C>(op: A → B → C, x, y: A, a, b: B, h: x == y, k: a == b): op(x, a) == op(y, b) { trans(op(x, a), op(y, a), op(y, b), cong(|v: A| op(v, a), x, y, h), cong(op(y), a, b, k)) }
+theorem binary<A, B, C>(op: A → B → C, x, y: A, a, b: B, h: x == y, k: a == b): op(x, a) == op(y, b) { cong(|v: A| op(v, a), x, y, h).trans(cong(op(y), a, b, k)) }
 
 fn split_onto<A>(cut: Bool, x: A, pieces: List<List<A>>) → List<List<A>> {
     choose(cut, Cons(Nil, pieces), match pieces {

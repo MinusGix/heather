@@ -37,20 +37,20 @@ fn widen_float(F: Format, j, c: Nat, r: Float(fwindow(F, j, c)), fb: Float(F)) â
     }
 }
 
-theorem win_add_swap(a, b, c: Int): iadd(iadd(a, b), c) == iadd(iadd(a, c), b) = int_chain(iadd_assoc(a, b, c), int_chain(under(iadd(a), iadd_comm(b, c)), int_flip(iadd_assoc(a, c, b))));
+theorem win_add_swap(a, b, c: Int): iadd(iadd(a, b), c) == iadd(iadd(a, c), b) = iadd_assoc(a, b, c).trans(under(iadd(a), iadd_comm(b, c)).trans(iadd_assoc(a, c, b).symm));
 
 theorem window_qmin(F: Format, j, c: Nat): qmin(fwindow(F, j, c)) == iadd(qmin(F), OfNat(j)) = win_add_swap(F.emin, OfNat(j), int_neg(OfNat(F.frac)));
 
-theorem window_q(F: Format, j, c, b: Nat): iadd(qmin(fwindow(F, j, c)), OfNat(b)) == iadd(qmin(F), OfNat(b + j)) = int_chain(under(|v: Int| iadd(v, OfNat(b)), window_qmin(F, j, c)), int_chain(win_add_swap(qmin(F), OfNat(j), OfNat(b)), iadd_assoc(qmin(F), OfNat(b), OfNat(j))));
+theorem window_q(F: Format, j, c, b: Nat): iadd(qmin(fwindow(F, j, c)), OfNat(b)) == iadd(qmin(F), OfNat(b + j)) = under(|v: Int| iadd(v, OfNat(b)), window_qmin(F, j, c)).trans(win_add_swap(qmin(F), OfNat(j), OfNat(b)).trans(iadd_assoc(qmin(F), OfNat(b), OfNat(j))));
 
 theorem win_same(m, e, k: Int, h: e == k): rSame(drat(Dyadic::mk(m, e)), drat(Dyadic::mk(m, k))) {
     rw(-h);
     same_refl(drat(Dyadic::mk(m, e)))
 }
 
-theorem win_up_val(F: Format, j, c: Nat, g: Finite(fwindow(F, j, c)), ok: Truth(canonical(F, g.mag, g.bexp + j))): rSame(fval(F, win_up(F, j, c, g, ok)), fval(fwindow(F, j, c), g)) = win_same(fsigned(fwindow(F, j, c), g), fq(F, win_up(F, j, c, g, ok)), fq(fwindow(F, j, c), g), int_flip(window_q(F, j, c, g.bexp)));
+theorem win_up_val(F: Format, j, c: Nat, g: Finite(fwindow(F, j, c)), ok: Truth(canonical(F, g.mag, g.bexp + j))): rSame(fval(F, win_up(F, j, c, g, ok)), fval(fwindow(F, j, c), g)) = win_same(fsigned(fwindow(F, j, c), g), fq(F, win_up(F, j, c, g, ok)), fq(fwindow(F, j, c), g), window_q(F, j, c, g.bexp));
 
-theorem win_down_val(F: Format, j, c: Nat, g: Finite(F), jb: j <= g.bexp, ok: Truth(canonical(fwindow(F, j, c), g.mag, sub(g.bexp, j)))): rSame(fval(fwindow(F, j, c), win_down(F, j, c, g, ok)), fval(F, g)) = win_same(fsigned(F, g), fq(fwindow(F, j, c), win_down(F, j, c, g, ok)), fq(F, g), int_chain(window_q(F, j, c, sub(g.bexp, j)), under(iadd(qmin(F)), cong_ofnat(sub(g.bexp, j) + j, g.bexp, sub_add_cancel(j, g.bexp, jb)))));
+theorem win_down_val(F: Format, j, c: Nat, g: Finite(F), jb: j <= g.bexp, ok: Truth(canonical(fwindow(F, j, c), g.mag, sub(g.bexp, j)))): rSame(fval(fwindow(F, j, c), win_down(F, j, c, g, ok)), fval(F, g)) = win_same(fsigned(F, g), fq(fwindow(F, j, c), win_down(F, j, c, g, ok)), fq(F, g), window_q(F, j, c, sub(g.bexp, j)).trans(under(iadd(qmin(F)), cong_ofnat(sub(g.bexp, j) + j, g.bexp, sub_add_cancel(j, g.bexp, jb)))));
 
 theorem lead_ok(F: Format, b: Nat, p: b <= F.span): Truth(canonical(F, fhalf(F), b)) = flead(F, b, p).ok;
 
@@ -67,7 +67,7 @@ theorem units_lt_lead(F: Format, m, b, k: Nat, fits: Succ(m) <= ftop(F), p: b < 
 theorem win_grid(F: Format, j, c: Nat, n: Int): rSame(fgrid(fwindow(F, j, c), n), fgrid(F, dscale(n, j))) {
     let q = isub(qmin(F), OfNat(1));
     let w = isub(qmin(fwindow(F, j, c)), OfNat(1));
-    let eq = int_chain(win_add_swap(qmin(F), int_neg(OfNat(1)), OfNat(j)), under(|v: Int| isub(v, OfNat(1)), int_flip(window_qmin(F, j, c))));
+    let eq = win_add_swap(qmin(F), int_neg(OfNat(1)), OfNat(j)).trans(under(|v: Int| isub(v, OfNat(1)), window_qmin(F, j, c).symm));
     same_sym(fgrid(F, dscale(n, j)), fgrid(fwindow(F, j, c), n), dalign_at(n, q, j, w, eq))
 }
 

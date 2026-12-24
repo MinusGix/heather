@@ -200,7 +200,7 @@ theorem Word::div_by_constant({ w: ℕ }, x: BitVec(w), v, d: ℕ, pos: 0 < d, w
 theorem u32_div_ten(x: u32): (x.as_u64() * 0xCCCCCCCD >> 35).as_u32() = x / 10 {
     have fits: x.toNat() * 0xCCCCCCCD < 2 ^ 64 := calc {
         x.toNat() * 0xCCCCCCCD < 2 ^ 32 * 2 ^ 32 := Nat::mul_lt_both(Word::below(32, x), by omega),
-        _ = 2 ^ 64 := sym(_, _, Nat::pow_sum(2, 32, 32)),
+        _ = 2 ^ 64 := Nat::pow_sum(2, 32, 32),
     };
     have value: (x.as_u64() * 0xCCCCCCCD >> 35).toNat() = x.toNat() / 10 := Word::div_by_constant(x, 64, 10, by omega, by omega, fits);
     have quotient: (x / 10).toNat() = x.toNat() / 10 := BitVec::toNat_udiv(x, 10, by omega);
@@ -212,7 +212,7 @@ theorem u32_div_ten(x: u32): (x.as_u64() * 0xCCCCCCCD >> 35).as_u32() = x / 10 {
 theorem u64_div_ten(x: u64): (x.resize(128) * 0xCCCCCCCCCCCCCCCD >> 67).toNat() = x.toNat() / 10 {
     have fits: x.toNat() * 0xCCCCCCCCCCCCCCCD < 2 ^ 128 := calc {
         x.toNat() * 0xCCCCCCCCCCCCCCCD < 2 ^ 64 * 2 ^ 64 := Nat::mul_lt_both(Word::below(64, x), by omega),
-        _ = 2 ^ 128 := sym(_, _, Nat::pow_sum(2, 64, 64)),
+        _ = 2 ^ 128 := Nat::pow_sum(2, 64, 64),
     };
     Word::div_by_constant(x, 128, 10, by omega, by omega, fits)
 }
@@ -247,7 +247,7 @@ theorem u32_product(a, b: u32, left: a.toNat() < 998244353, right: b.toNat() < 9
     have value: (Word::wide(a) * Word::wide(b)).toNat() = a.toNat() * b.toNat() := Word::wide_mul(a, b);
     have small: a.toNat() * b.toNat() < 2 ^ 29 * 2 ^ 32 := calc {
         a.toNat() * b.toNat() < 2 ^ 30 * 2 ^ 31 := Nat::mul_lt_both(by omega, by omega),
-        _ = 2 ^ 61 := sym(_, _, Nat::pow_sum(2, 30, 31)),
+        _ = 2 ^ 61 := Nat::pow_sum(2, 30, 31),
         _ = 2 ^ 29 * 2 ^ 32 := Nat::pow_sum(2, 29, 32),
     };
     // workaround: [[omega-large-literals]].
