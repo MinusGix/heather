@@ -293,6 +293,9 @@ impl Elab<'_, '_> {
         for v in 0..n as u32 { needed = needed || self.a.depends_on(shown, v, d)?; }
         if follow {
             for i in 0..outer {
+                // A call of the function itself passes what its parameters ask
+                // for, and those are about the value as it was written.
+                if self.ctx[i].0.is_none() && self.children.iter().any(|c| c.ih == i) { continue }
                 let ty = self.a.zonk(self.ctx[i].1)?;
                 let ty = self.a.shift(ty, (outer - i) as u32)?;
                 let ty = self.through(ty, &new, d)?;

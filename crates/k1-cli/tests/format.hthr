@@ -1,0 +1,158 @@
+// Texts with values in them. `issues/format-strings.md` explains them.
+import std::core;
+import std::world;
+import std::tactic::ground;
+
+// A program and the theorem about it say the same words.
+fn complain<E: Write>(errors: &mut E, name: Text, why: Error) {
+    errors.write(f"cat: {name}: {why}\n");
+}
+
+theorem complain_adds<E: Writes>(errors: E, name: Text, why: Error):
+    E.text(complain(errors, name, why)) = E.text(errors) ++ f"cat: {name}: {why}\n"
+{
+    E.adds(errors, _)
+}
+
+// It means its parts joined.
+theorem joined(name: Text, n: Nat, w: u8): f"cat: {name} {n}{w}" = b"cat: " ++ name ++ b" " ++ decimal(n) ++ decimal(w.toNat()) { Refl() }
+
+theorem nothing_in_it: f"" = b"" { Refl() }
+
+theorem numbers: f"{3 + 4}, {48879.hex(8)}, {(0: u8)}, {true}" = b"7, 0000beef, 0, true" { Refl() }
+
+// A brace is written twice, and the rest is as in `b"…"`.
+theorem braces: f"{{{1}}} {{}}\n\"{2}\"" = b"{1} {}\n\"2\"" { Refl() }
+
+// Any expression, also one with braces and texts of its own.
+fn told(found: Option<Nat>, words: List<Text>) → Text {
+    f"{match found { Some(n) => f"{n + 1}{{", None => b"none" }} of {len(words)}{if len(words) == 1 { b"" } else { b"s" }}"
+}
+
+theorem told_both: And(told(Some(2), [b"a"]) = b"3{ of 1", told(None, []) = b"none of 0s") { ⟨Refl(), Refl()⟩ }
+
+// Types of one's own.
+inductive Color {
+    Red,
+    Green
+}
+
+generate show(Color);
+
+struct Point {
+    x: Nat,
+    y: u8
+}
+
+generate show(Point);
+
+theorem parts(p: Point): f"at {p}" = f"at Point {{ x: {p.x}, y: {p.y} }}" { Refl() }
+
+theorem parts_too(p: Point): f"at {p}" = f"at Point {{ x: {p.x}, y: {p.y} }}" { by ground }
+
+inductive Shape {
+    Dot,
+    Circle(size: Nat, at: Point),
+    Both(left: Shape, right: Shape, how: Color)
+}
+
+generate show(Shape);
+
+theorem as_written: f"{Both(Dot, Circle(3, Point { x: 4, y: 5 }), Green)}" = b"Both(Dot, Circle(3, Point { x: 4, y: 5 }), Green)" { Refl() }
+
+inductive Tree<A> {
+    Leaf,
+    Node(left: Tree<A>, value: A, right: Tree<A>)
+}
+
+generate show(Tree);
+
+theorem tree: f"{Node(Leaf, Red, Node(Leaf, Green, Leaf))}" = b"Node(Leaf, Red, Node(Leaf, Green, Leaf))" { Refl() }
+
+// A proof isn't part of the text.
+struct Even {
+    n: Nat,
+    half: Nat,
+    is: n = 2 * half
+}
+
+generate show(Even);
+
+theorem without_proof: f"{(Even { n: 4, half: 2, is: Refl() })}" = b"Even { n: 4, half: 2 }" { Refl() }
+
+struct Nothing {}
+
+generate show(Nothing);
+
+theorem empty: f"{Nothing::mk}" = b"Nothing {}" { Refl() }
+
+namespace Drawn {
+    inductive Red {
+        Dark,
+        Light(by: Nat)
+    }
+
+    generate show(Red);
+}
+
+theorem in_a_namespace: f"{Drawn::Red::Dark} {Drawn::Red::Light(3)}" = b"Dark Light(3)" { Refl() }
+
+// Or with a text that one chooses.
+struct Money {
+    cents: Nat
+}
+
+instance Show<Money> { shown := λ m => f"{m.cents / 100}.{m.cents % 100} EUR" }
+
+theorem chosen: f"it costs {(Money { cents: 1234 })}" = b"it costs 12.34 EUR" { Refl() }
+
+// Whatever has a text.
+fn quoted<A: Show>(x: A) → Text { f"<{x}>" }
+
+theorem quoted_name(name: Text): quoted(name) = f"<{name}>" { Refl() }
+
+theorem quoted_both(name: Text, n: Nat): quoted(name) ++ quoted(n) = f"<{name}><{n}>" { by ground(quoted, append_assoc) }
+
+theorem known(c: Color, h: c = Red): f"{c}!" = b"Red!" { by rw(h) }
+
+// Calls in the braces are calls like others, also of the function itself.
+fn down(n: Nat) → Text {
+    match n {
+        0 => b".",
+        Succ(k) => f"{n} {down(k)}",
+    }
+}
+
+theorem down_next(k: Nat): down(Succ(k)) = f"{Succ(k)} {down(k)}" { Refl() }
+
+fn halves(n: Nat) → Text { if n == 0 { b"." } else { f"{n} {halves(n / 2)}" } }
+
+theorem halves_of_ten: halves(10) = b"10 5 2 1 ." { by decide }
+
+fn even(n: Nat) → Text {
+    match n {
+        0 => b"e",
+        Succ(k) => f"{odd(k)}",
+    }
+}
+
+fn odd(n: Nat) → Text {
+    match n {
+        0 => b"o",
+        Succ(k) => f"<{even(k)}>",
+    }
+}
+
+theorem odd_four: odd(4) = b"<<o>>" { by decide }
+
+fn listed(xs: List<Nat>) → Text {
+    let mut out := b"";
+    let mut n := 0;
+    for x in xs {
+        out := f"{out}{x};";
+        n := n + 1;
+    }
+    f"{n}: {out}"
+}
+
+theorem listed_two: listed([4, 5]) = b"2: 4;5;" { Refl() }
