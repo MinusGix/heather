@@ -1,0 +1,392 @@
+// A routine that calls itself last goes back to its start.
+//
+//   place(free, sum) = … place(free & (free - 1), here)
+//
+//   the routine      repeat (free, sum)
+//                        …
+//                        again with (free & (free - 1), here)
+//
+// So there is one frame for all these rounds, and the plan of the registers sees a loop. "Last" says
+// that whatever the call returns, the routine returns that. The theorem is `looped_runs`: with
+// calls that go as deep as before, each routine still returns what it did.
+// docs/native/compiler-design.md, section 9, explains it.
+import std::core;
+import std::core::bool::{ impossible_ft };
+import std::num::nat;
+import native::table;
+import native::value;
+import native::scope;
+import native::scope::{ Native::Alike };
+import native::op;
+import native::code;
+import native::code::{ Native::Does };
+import native::entrance;
+import native::move;
+import native::program;
+import native::program::{ Native::Within };
+import self::join;
+import self::straight;
+
+namespace Native {
+    namespace Optimize {
+        // ## What a routine gets
+        // The places of the values that were named last.
+        fn these(vs: List<Ty>) → (ts: Scope()) → Places(Table::push_all(vs)(ts), vs) {
+            match vs {
+                Nil => λ _ => (),
+                Cons(u, us) with (ih) => λ ts => (over(us)(Table::push(ts, u), u, newest()), ih(Table::push(ts, u)))
+            }
+        }
+
+        theorem read_these(vs: List<Ty>): (ts: Scope()) → (e: Env(ts)) → (s: Vals(vs)) → read(vs, push_vals(vs)(ts, e, s))(these(vs)(ts)) == s {
+            match vs {
+                Nil => λ _ _ _ => Refl(),
+                Cons(u, us) with (ih) => λ ts e s => both_same(look_over(us)(Table::push(ts, u), u, newest(), push(e, s.fst), s.snd).trans(look_newest(e, s.fst)), ih(Table::push(ts, u), push(e, s.fst), s.snd))
+            }
+        }
+
+        // ## The same types in only one way
+        theorem only_refl<A>(same_one: (a, b: A) → Option<a == b>, self_: (a: A) → same_one(a, a) == Some(Refl()), a, b: A, p: a == b): same_one(a, b) == Some(p) { J(λ(b: A)(p: a == b) => same_one(a, b) == Some(p), self_(a), p) }
+
+        theorem same_types_once(us: List<Ty>, p: us == us): p == Refl() { Option::some_inj(_, _, (only_refl(same_all(same_ty), λ us => same_all_self(same_ty, same_ty_self, us), us, us, p)).symm.trans(same_all_self(same_ty, same_ty_self, us))) }
+
+        theorem carried_same(us: List<Ty>, p: us == us, v: Vals(us)): carry(Vals, us, us, p, v) == v { mapped(λ(p: us == us) => carry(Vals, us, us, p, v), same_types_once(us, p)) }
+
+        // ## The same label
+        fn LeadsOn(outs: Ways(), us: List<Ty>) → Onward(outs, us) → (Vals(us) → Left(outs)) → Sort {
+            match outs {
+                Nil => λ _ _ => Unit,
+                Cons(o, os) => λ x leaves => match x {
+                    None => Exists<us == o>(λ p => (v: Vals(us)) → leaves(v) == Inl(carry(Vals, us, o, p, v))),
+                    Some(l) => (v: Vals(us)) → leaves(v) == Inr(leave(os, us, l)(v))
+                }
+            }
+        }
+
+        theorem leads_on(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)): LeadsOn(outs, us)(onward(outs, us, l), leave(outs, us, l)) {
+            match l {
+                here(_, _) => ⟨Refl(), λ _ => Refl()⟩,
+                there(_, _, _, _) => λ _ => Refl()
+            }
+        }
+
+        theorem same_leaves(outs: Ways(), us: List<Ty>, l: In<List<Ty>>(outs, us)): (m: In<List<Ty>>(outs, us)) → same_label(outs, us, l)(us, m) == true → (v: Vals(us)) → leave(outs, us, m)(v) == leave(outs, us, l)(v) {
+            match l {
+                here(ts, t) => λ m => {
+                    let go: (x: Option<In<List<Ty>>(ts, t)>) → LeadsOn(Cons(t, ts), t)(x, leave(Cons(t, ts), t, m)) → Bool::not(is_found(x)) == true → (v: Vals(t)) → leave(Cons(t, ts), t, m)(v) == Inl(v) := λ x => match x {
+                        None => λ i _ v => i.proof(v).trans(mapped(λ(v: Vals(t)) => Or::Inl::<Vals(t), Left(ts)>(v), carried_same(t, i.witness, v))),
+                        Some(_) => λ _ q => impossible_ft(q)
+                    };
+                    go(_, leads_on(Cons(t, ts), t, m))
+                },
+                there(ts, t, u, x) with (ih) => λ m => {
+                    let go: (y: Option<In<List<Ty>>(ts, t)>) → LeadsOn(Cons(u, ts), t)(y, leave(Cons(u, ts), t, m)) → (match y {
+                        None => false,
+                        Some(m) => same_label(ts, t, x)(t, m)
+                    }) == true → (v: Vals(t)) → leave(Cons(u, ts), t, m)(v) == Inr(leave(ts, t, x)(v)) := λ y => match y {
+                        None => λ _ q => impossible_ft(q),
+                        Some(m) => λ i q v => i(v).trans(mapped(λ(z: Left(ts)) => Or::Inr::<Vals(u), Left(ts)>(z), ih(m, q, v)))
+                    };
+                    go(_, leads_on(Cons(u, ts), t, m))
+                }
+            }
+        }
+
+        // Whether each way to return leads to the same label.
+        fn same_routes(outs, os: Ways()) → Routes(outs, os) → Routes(outs, os) → Bool {
+            match os {
+                Nil => λ _ _ => true,
+                Cons(o, _) with (ih) => λ ks ls => one_of(same_label(outs, o, ls.fst)(o, ks.fst), ih(ks.snd, ls.snd), false)
+            }
+        }
+
+        theorem same_routes_is(outs, os: Ways()): (ks, ls: Routes(outs, os)) → same_routes(outs, os)(ks, ls) == true → (x: Left(os)) → route(outs, os)(ks, x) == route(outs, os)(ls, x) {
+            match os {
+                Nil => λ _ _ _ x => false_elim(x),
+                Cons(o, _) with (ih) => λ ks ls h x => {
+                    let two := both_true(_, _, h);
+                    match x {
+                        Inl(v) => same_leaves(outs, o, ls.fst)(ks.fst, two.fst, v),
+                        Inr(y) => ih(ks.snd, ls.snd, two.snd, y)
+                    }
+                }
+            }
+        }
+
+        // ## A last call
+        // The arguments of a call, if it is for the routine with this name, these parameters and these ways
+        // to return, and each of them leads where the routine itself returns.
+        fn typed_args(us: Scope(), os: Ways(), a, b: List<Ty>, u, w: Ways(), p: Option<a == b>, q: Option<u == w>, xs: Places(us, a), ks: Routes(os, u), ups: Routes(os, w)) → Option<Places(us, b)> {
+            match p {
+                None => None,
+                Some(p) => match q {
+                    None => None,
+                    Some(q) => match same_routes(os, w)(carry(λ(w: Ways()) => Routes(os, w), u, w, q, ks), ups) {
+                        false => None,
+                        true => Some(carry(λ(b: List<Ty>) => Places(us, b), a, b, p, xs))
+                    }
+                }
+            }
+        }
+
+        fn last_args(f, g: Routine, us: Scope(), os: Ways(), xs: Places(us, g.params), ks: Routes(os, g.ways), ups: Routes(os, f.ways)) → Option<Places(us, f.params)> {
+            match same(g.name, f.name) {
+                false => None,
+                true => typed_args(us, os, g.params, f.params, g.ways, f.ways, same_all(same_ty, g.params)(f.params), same_all(same_all(same_ty), g.ways)(f.ways), xs, ks, ups)
+            }
+        }
+
+        // What the routine returns for these arguments is what the call leaves with.
+        fn Instead(D: Does(), f: Routine, os: Ways(), ups: Routes(os, f.ways), r: Left(os), v: Vals(f.params)) → Sort { Exists<Left(f.ways)>(λ y => Pair<D(f, v, y), route(os, f.ways)(ups, y) == r>) }
+
+        fn InsteadIf(D: Does(), f: Routine, us: Scope(), d: Env(us), os: Ways(), ups: Routes(os, f.ways), r: Left(os), args: Option<Places(us, f.params)>) → Sort {
+            match args {
+                None => Unit,
+                Some(xs) => Instead(D, f, os, ups, r, read(f.params, d)(xs))
+            }
+        }
+
+        theorem typed_instead(D: Does(), name: Nat, us: Scope(), d: Env(us), os: Ways(), a, b: List<Ty>, u, w: Ways(), p: Option<a == b>, q: Option<u == w>, xs: Places(us, a), ks: Routes(os, u), ups: Routes(os, w), r: Left(os), x: Left(u), did: D(Routine::mk(name, a, u), read(a, d)(xs), x), leads: route(os, u)(ks, x) == r): InsteadIf(D, Routine::mk(name, b, w), us, d, os, ups, r, typed_args(us, os, a, b, u, w, p, q, xs, ks, ups)) {
+            match p {
+                None => (),
+                Some(p) => match q {
+                    None => (),
+                    Some(q) => J(λ(b: List<Ty>)(p: a == b) => InsteadIf(D, Routine::mk(name, b, w), us, d, os, ups, r, typed_args(us, os, a, b, u, w, Some(p), Some(q), xs, ks, ups)), J(λ(w: Ways())(q: u == w) => (ups: Routes(os, w)) → InsteadIf(D, Routine::mk(name, a, w), us, d, os, ups, r, typed_args(us, os, a, a, u, w, Some(Refl()), Some(q), xs, ks, ups)), λ ups => {
+                        let go: (t: Bool) → same_routes(os, u)(ks, ups) == t → InsteadIf(D, Routine::mk(name, a, u), us, d, os, ups, r, match t {
+                            false => None,
+                            true => Some(xs)
+                        }) := λ t => match t {
+                            false => λ _ => (),
+                            true => λ h => ⟨x, (did, (same_routes_is(os, u)(ks, ups, h, x)).symm.trans(leads))⟩
+                        };
+                        go(_, Refl())
+                    }, q)(ups), p)
+                }
+            }
+        }
+
+        theorem last_instead(D: Does(), f, g: Routine, us: Scope(), d: Env(us), os: Ways(), xs: Places(us, g.params), ks: Routes(os, g.ways), ups: Routes(os, f.ways), r: Left(os), x: Left(g.ways), did: D(g, read(g.params, d)(xs), x), leads: route(os, g.ways)(ks, x) == r): InsteadIf(D, f, us, d, os, ups, r, last_args(f, g, us, os, xs, ks, ups)) {
+            let go: (t: Bool) → same(g.name, f.name) == t → InsteadIf(D, f, us, d, os, ups, r, match t {
+                false => None,
+                true => typed_args(us, os, g.params, f.params, g.ways, f.ways, same_all(same_ty, g.params)(f.params), same_all(same_all(same_ty), g.ways)(f.ways), xs, ks, ups)
+            }) := λ t => match t {
+                false => λ _ => (),
+                true => λ h => typed_instead(D, f.name, us, d, os, _, _, _, _, _, _, xs, ks, ups, r, x, carry(λ(n: Nat) => D(Routine::mk(n, g.params, g.ways), read(g.params, d)(xs), x), g.name, f.name, same_sound(_, _, h), did), leads)
+            };
+            go(_, Refl())
+        }
+
+        // ## The loop
+        // Whether there is such a call. `ups` are the ways to return, seen from inside of some labels.
+        fn calls_last(f: Routine, os: Ways(), us: Scope(), c: Code(os, us)) → Routes(os, f.ways) → Bool {
+            match c {
+                jump(_, _, _, _, _) => λ _ => false,
+                set(_, _, _, _, _) with (rest) => rest,
+                branch(_, _, _, _, _) with (yes, no) => λ ups => one_of(yes(ups), true, no(ups)),
+                block(os, _, vs, _, _) with (first, then) => λ ups => one_of(first(inner(vs, os, f.ways)(ups)), true, then(ups)),
+                repeat(os, _, vs, _, _) with (body) => λ ups => body(inner(vs, os, f.ways)(ups)),
+                call(os, us, g, xs, ks) => λ ups => is_found(last_args(f, g, us, os, xs, ks, ups))
+            }
+        }
+
+        // The code moved, with a jump to `again` in the place of each last call.
+        fn rounds_in(f: Routine, os: Ways(), us: Scope(), c: Code(os, us)) → Routes(os, f.ways) → (outs: Ways()) → (ts: Scope()) → Routes(outs, os) → Moves(us, ts) → In<List<Ty>>(outs, f.params) → Code(outs, ts) {
+            match c {
+                jump(os, us, vs, l, xs) => λ _ outs ts ls m _ => Code::jump(outs, ts, vs, pick(outs, os, vs, l)(ls), move_places(m, vs)(xs)),
+                set(os, us, o, xs, _) with (rest) => λ ups outs ts ls m again => Code::set(outs, ts, o, move_places(m, takes(o))(xs), rest(ups, outs, Table::push(ts, gives(o)), ls, lift(m), again)),
+                branch(os, us, c, _, _) with (yes, no) => λ ups outs ts ls m again => Code::branch(outs, ts, move_place(m, c), yes(ups, outs, ts, ls, m, again), no(ups, outs, ts, ls, m, again)),
+                block(os, us, vs, _, _) with (first, then) => λ ups outs ts ls m again => Code::block(outs, ts, vs, first(inner(vs, os, f.ways)(ups), Cons(vs, outs), ts, under_label(vs, outs, os, ls), m, In::there(outs, f.params, vs, again)), then(ups, outs, Table::push_all(vs)(ts), ls, lift_all(vs)(us, ts, m), again)),
+                repeat(os, us, vs, begin_, _) with (body) => λ ups outs ts ls m again => Code::repeat(outs, ts, vs, move_places(m, vs)(begin_), body(inner(vs, os, f.ways)(ups), Cons(vs, outs), Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m), In::there(outs, f.params, vs, again))),
+                call(os, us, g, xs, ks) => λ ups outs ts ls m again => match last_args(f, g, us, os, xs, ks, ups) {
+                    None => Code::call(outs, ts, g, move_places(m, g.params)(xs), both_routes(outs, os, ls, g.ways)(ks)),
+                    Some(args) => Code::jump(outs, ts, f.params, again, move_places(m, f.params)(args))
+                }
+            }
+        }
+
+        // It leaves as before, or it goes back to the start with arguments for which the routine returns the same.
+        fn AgainOr(D: Does(), f: Routine, os, outs: Ways(), ups: Routes(os, f.ways), ls: Routes(outs, os), again: In<List<Ty>>(outs, f.params), r: Left(os), z: Left(outs)) → Sort { Or<z == route(outs, os)(ls, r), Exists<Vals(f.params)>(λ v => Pair<z == leave(outs, f.params, again)(v), Instead(D, f, os, ups, r, v)>)> }
+
+        fn GoesOn(D: Does(), f: Routine, os, outs: Ways(), ups: Routes(os, f.ways), ls: Routes(outs, os), again: In<List<Ty>>(outs, f.params), r: Left(os), goes: Left(outs) → Sort) → Sort { Exists<Left(outs)>(λ z => Pair<goes(z), AgainOr(D, f, os, outs, ups, ls, again, r, z)>) }
+
+        // The same from inside of one more label: the first part of a block, or a round.
+        fn Passed<V, R, Q>(A: R → Q → Sort, x: Or<V, R>, z: Or<V, Q>) → Sort {
+            match x {
+                Inl(v) => z == Inl(v),
+                Inr(r) => Exists<Q>(λ y => Pair<z == Inr(y), A(r, y)>)
+            }
+        }
+
+        theorem passed(D: Does(), f: Routine, os, outs: Ways(), ups: Routes(os, f.ways), ls: Routes(outs, os), again: In<List<Ty>>(outs, f.params), vs: List<Ty>, x: Or<Vals(vs), Left(os)>, z: Or<Vals(vs), Left(outs)>): AgainOr(D, f, Cons(vs, os), Cons(vs, outs), inner(vs, os, f.ways)(ups), under_label(vs, outs, os, ls), In::there(outs, f.params, vs, again), x, z) → Passed(AgainOr(D, f, os, outs, ups, ls, again), x, z) {
+            λ h => match h {
+                Inl(p) => match x {
+                    Inl(v) => p,
+                    Inr(r) => ⟨route(outs, os)(ls, r), (p.trans(route_inner(vs, outs, os)(ls, r)), Inl(Refl()))⟩
+                },
+                Inr(b) => {
+                    let v := b.witness;
+                    let y := b.proof.snd.witness;
+                    let to: Inr::<Vals(vs), Left(os)>(route(os, f.ways)(ups, y)) == x := (route_inner(vs, os, f.ways)(ups, y)).symm.trans(b.proof.snd.proof.snd);
+                    J(λ(x: Or<Vals(vs), Left(os)>)(_: Inr::<Vals(vs), Left(os)>(route(os, f.ways)(ups, y)) == x) => Passed(AgainOr(D, f, os, outs, ups, ls, again), x, z), ⟨leave(outs, f.params, again)(v), (b.proof.fst, Inr(⟨v, (Refl(), ⟨y, (b.proof.snd.proof.fst, Refl())⟩)⟩))⟩, to)
+                }
+            }
+        }
+
+        theorem rounds_passed<S, R, Q>(A: R → Q → Sort, a: S → Or<S, R> → Sort, b: S → Or<S, Q> → Sort, f: (s: S) → (x: Or<S, R>) → a(s, x) → Exists<Or<S, Q>>(λ z => Pair<b(s, z), Passed(A, x, z)>), s: S, r: R, h: Rounds<S, R>(a, s, r)): Exists<Q>(λ y => Pair<Rounds<S, Q>(b, s, y), A(r, y)>) {
+            match h {
+                last(s, r, h) => {
+                    let one := f(s, Inr(r), h);
+                    let two := one.proof.snd;
+                    ⟨two.witness, (Rounds::last(s, two.witness, along(b(s), two.proof.fst, one.proof.fst)), two.proof.snd)⟩
+                },
+                next(s, t, r, h, _) with (ih) => {
+                    let one := f(s, Inl(t), h);
+                    ⟨ih.witness, (Rounds::next(s, t, ih.witness, along(b(s), one.proof.snd, one.proof.fst), ih.proof.fst), ih.proof.snd)⟩
+                }
+            }
+        }
+
+        theorem rounds_in_goes(D, E: Does(), w: Native::Within(D, E), f: Routine, os: Ways(), us: Scope(), c: Code(os, us)): (ups: Routes(os, f.ways)) → (outs: Ways()) → (ts: Scope()) → (ls: Routes(outs, os)) → (m: Moves(us, ts)) → (again: In<List<Ty>>(outs, f.params)) → (e: Env(ts)) → (d: Env(us)) → Alike(m, e, d) → (r: Left(os)) → Goes(D, os, us, c)(d, r) → GoesOn(D, f, os, outs, ups, ls, again, r, Goes(E, outs, ts, rounds_in(f, os, us, c)(ups, outs, ts, ls, m, again))(e)) {
+            match c {
+                jump(os, us, vs, l, xs) => λ ups outs ts ls m again e d p r h => ⟨route(outs, os)(ls, r), (mapped(leave(outs, vs, pick(outs, os, vs, l)(ls)), same_read(m, e, d, p, vs)(xs)).trans(route_leave(outs, os, vs, l)(ls, _).trans(mapped(route(outs, os)(ls), h))), Inl(Refl()))⟩,
+                set(os, us, o, xs, _) with (rest) => λ ups outs ts ls m again e d p r h => {
+                    let q := same_read(m, e, d, p, takes(o))(xs);
+                    let v := compute(o)(read(takes(o), e)(move_places(m, takes(o))(xs)));
+                    let w := compute(o)(read(takes(o), d)(xs));
+                    let same: v == w := mapped(compute(o), q);
+                    let more := rest(ups, outs, Table::push(ts, gives(o)), ls, lift(m), again, push(e, v), push(d, w), along(λ w => Alike(lift::<us, ts, gives(o)>(m), push(e, v), push(d, w)), same, same_lift(m, e, d, p, v)), r, h.snd);
+                    ⟨more.witness, ((along(Fine(o), q, h.fst), more.proof.fst), more.proof.snd)⟩
+                },
+                branch(os, us, c, a, b) with (yes, no) => λ ups outs ts ls m again e d p r => {
+                    let one := yes(ups, outs, ts, ls, m, again, e, d, p, r);
+                    let two := no(ups, outs, ts, ls, m, again, e, d, p, r);
+                    let go: (x, y: Bool) → x == y → Taken(x, Goes(D, os, us, a)(d, r), Goes(D, os, us, b)(d, r)) → GoesOn(D, f, os, outs, ups, ls, again, r, λ z => Taken(y, Goes(E, outs, ts, rounds_in(f, os, us, a)(ups, outs, ts, ls, m, again))(e, z), Goes(E, outs, ts, rounds_in(f, os, us, b)(ups, outs, ts, ls, m, again))(e, z))) := λ x y same => J(λ(y: Bool)(_: x == y) => Taken(x, Goes(D, os, us, a)(d, r), Goes(D, os, us, b)(d, r)) → GoesOn(D, f, os, outs, ups, ls, again, r, λ z => Taken(y, Goes(E, outs, ts, rounds_in(f, os, us, a)(ups, outs, ts, ls, m, again))(e, z), Goes(E, outs, ts, rounds_in(f, os, us, b)(ups, outs, ts, ls, m, again))(e, z))), match x {
+                        true => one,
+                        false => two
+                    }, same);
+                    go(_, _, (p(Ty::bit, c)).symm)
+                },
+                block(os, us, vs, a, b) with (first, then) => λ ups outs ts ls m again e d p r h => {
+                    let old := Goes(D, os, Table::push_all(vs)(us), b);
+                    let new := Goes(E, outs, Table::push_all(vs)(ts), rounds_in(f, os, Table::push_all(vs)(us), b)(ups, outs, Table::push_all(vs)(ts), ls, lift_all(vs)(us, ts, m), again));
+                    let start_ := Goes(E, Cons(vs, outs), ts, rounds_in(f, Cons(vs, os), us, a)(inner(vs, os, f.ways)(ups), Cons(vs, outs), ts, under_label(vs, outs, os, ls), m, In::there(outs, f.params, vs, again)))(e);
+                    let one := first(inner(vs, os, f.ways)(ups), Cons(vs, outs), ts, under_label(vs, outs, os, ls), m, In::there(outs, f.params, vs, again), e, d, p, h.witness, h.proof.fst);
+                    let go: (x: Or<Vals(vs), Left(os)>) → (z: Or<Vals(vs), Left(outs)>) → start_(z) → Passed(AgainOr(D, f, os, outs, ups, ls, again), x, z) → After(x, λ v => old(push_vals(vs)(us, d, v), r), r) → GoesOn(D, f, os, outs, ups, ls, again, r, λ y => Exists<Or::<Vals(vs), Left(outs)>>(λ x => Pair<start_(x), After(x, λ v => new(push_vals(vs)(ts, e, v), y), y)>)) := λ x => match x {
+                        Inl(v) => λ z g i after => {
+                            let more := then(ups, outs, Table::push_all(vs)(ts), ls, lift_all(vs)(us, ts, m), again, push_vals(vs)(ts, e, v), push_vals(vs)(us, d, v), same_lift_all(vs)(us, ts, m, e, d, p, v), r, after);
+                            ⟨more.witness, (⟨Inl(v), (along(start_, i, g), more.proof.fst)⟩, more.proof.snd)⟩
+                        },
+                        Inr(y) => λ z g i after => ⟨i.witness, (⟨Inr(i.witness), (along(start_, i.proof.fst, g), Refl())⟩, along(λ(r: Left(os)) => AgainOr(D, f, os, outs, ups, ls, again, r, i.witness), after, i.proof.snd))⟩
+                    };
+                    go(h.witness, one.witness, one.proof.fst, passed(D, f, os, outs, ups, ls, again, vs, h.witness, one.witness)(one.proof.snd), h.proof.snd)
+                },
+                repeat(os, us, vs, begin_, b) with (body) => λ ups outs ts ls m again e d p r h => {
+                    let round := λ(s: Vals(vs))(x: Or<Vals(vs), Left(outs)>) => Goes(E, Cons(vs, outs), Table::push_all(vs)(ts), rounds_in(f, Cons(vs, os), Table::push_all(vs)(us), b)(inner(vs, os, f.ways)(ups), Cons(vs, outs), Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m), In::there(outs, f.params, vs, again)))(push_vals(vs)(ts, e, s), x);
+                    let all := rounds_passed(AgainOr(D, f, os, outs, ups, ls, again), λ s x => Goes(D, Cons(vs, os), Table::push_all(vs)(us), b)(push_vals(vs)(us, d, s), x), round, λ s x h => {
+                        let one := body(inner(vs, os, f.ways)(ups), Cons(vs, outs), Table::push_all(vs)(ts), under_label(vs, outs, os, ls), lift_all(vs)(us, ts, m), In::there(outs, f.params, vs, again), push_vals(vs)(ts, e, s), push_vals(vs)(us, d, s), same_lift_all(vs)(us, ts, m, e, d, p, s), x, h);
+                        ⟨one.witness, (one.proof.fst, passed(D, f, os, outs, ups, ls, again, vs, x, one.witness)(one.proof.snd))⟩
+                    }, read(vs, d)(begin_), r, h);
+                    ⟨all.witness, (along(λ(s: Vals(vs)) => Rounds<Vals(vs), Left(outs)>(round, s, all.witness), (same_read(m, e, d, p, vs)(begin_)).symm, all.proof.fst), all.proof.snd)⟩
+                },
+                call(os, us, g, xs, ks) => λ ups outs ts ls m again e d p r h => {
+                    let go: (o: Option<Places(us, f.params)>) → InsteadIf(D, f, us, d, os, ups, r, o) → GoesOn(D, f, os, outs, ups, ls, again, r, Goes(E, outs, ts, match o {
+                        None => Code::call(outs, ts, g, move_places(m, g.params)(xs), both_routes(outs, os, ls, g.ways)(ks)),
+                        Some(args) => Code::jump(outs, ts, f.params, again, move_places(m, f.params)(args))
+                    })(e)) := λ o => match o {
+                        None => λ _ => ⟨route(outs, os)(ls, r), (⟨h.witness, (w(g, _, h.witness, along(λ v => D(g, v, h.witness), (same_read(m, e, d, p, g.params)(xs)).symm, h.proof.fst)), route_both(outs, os, ls, g.ways)(ks, h.witness).trans(mapped(route(outs, os)(ls), h.proof.snd)))⟩, Inl(Refl()))⟩,
+                        Some(args) => λ i => ⟨leave(outs, f.params, again)(read(f.params, d)(args)), (mapped(leave(outs, f.params, again), same_read(m, e, d, p, f.params)(args)), Inr(⟨read(f.params, d)(args), (Refl(), i)⟩))⟩
+                    };
+                    go(_, last_instead(D, f, g, us, d, os, xs, ks, ups, r, h.witness, h.proof.fst, h.proof.snd))
+                }
+            }
+        }
+
+        // ## The routine
+        fn RoundCode(f: Routine) → Sort { Code(Cons(f.params, f.ways), Table::push_all(f.params)(Table::of_list(f.params))) }
+
+        // The arguments take the place of those from before the loop.
+        fn as_round(f: Routine) → Moves(Table::of_list(f.params), Table::push_all(f.params)(Table::of_list(f.params))) { lift_all(f.params)(Table::empty(), Table::of_list(f.params), nowhere(Table::of_list(f.params))) }
+
+        fn round_ways(f: Routine) → Routes(Cons(f.params, f.ways), f.ways) { inner(f.params, f.ways, f.ways)(own(f.ways)) }
+
+        fn round_code(f: Routine, c: Code(f.ways, Table::of_list(f.params))) → RoundCode(f) { rounds_in(f, f.ways, _, c)(own(f.ways), Cons(f.params, f.ways), _, round_ways(f), as_round(f), In::here(f.ways, f.params)) }
+
+        // A routine that never calls itself last stays as it is.
+        fn looped(f: Routine, c: Code(f.ways, Table::of_list(f.params))) → Code(f.ways, Table::of_list(f.params)) {
+            match calls_last(f, f.ways, _, c)(own(f.ways)) {
+                false => c,
+                true => Code::repeat(f.ways, Table::of_list(f.params), f.params, these(f.params)(Table::empty()), round_code(f, c))
+            }
+        }
+
+        // One round. `e` has the arguments of the first one, which nothing uses any more.
+        fn Round(E: Does(), f: Routine, c: Code(f.ways, Table::of_list(f.params)), e: Env(Table::of_list(f.params))) → Vals(f.params) → Or<Vals(f.params), Left(f.ways)> → Sort { λ s x => Goes(E, Cons(f.params, f.ways), _, round_code(f, c))(push_vals(f.params)(Table::of_list(f.params), e, s), x) }
+
+        theorem route_round(f: Routine, x: Left(f.ways)): route(Cons(f.params, f.ways), f.ways)(round_ways(f), x) == Inr(x) { route_inner(f.params, f.ways, f.ways)(own(f.ways), x).trans(mapped(λ(x: Left(f.ways)) => Or::Inr::<Vals(f.params), Left(f.ways)>(x), route_own(f.ways)(x))) }
+
+        theorem routine_rounds(D, E: Does(), w: Native::Within(D, E), f: Routine, c: Code(f.ways, Table::of_list(f.params)), e: Env(Table::of_list(f.params)), calls: (v: Vals(f.params)) → (x: Left(f.ways)) → D(f, v, x) → Rounds(Round(E, f, c, e), v, x), v: Vals(f.params), x: Left(f.ways), h: Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, v), x)): Rounds(Round(E, f, c, e), v, x) {
+            let ts := Table::of_list(f.params);
+            let one := rounds_in_goes(D, E, w, f, f.ways, ts, c)(own(f.ways), Cons(f.params, f.ways), Table::push_all(f.params)(ts), round_ways(f), as_round(f), In::here(f.ways, f.params), push_vals(f.params)(ts, e, v), start(f.params, v), same_lift_all(f.params)(Table::empty(), ts, nowhere(ts), e, no_values(), same_nowhere(ts, e, no_values()), v), x, h);
+            match one.proof.snd {
+                Inl(out) => Rounds::last(v, x, along(Round(E, f, c, e)(v), out.trans(route_round(f, x)), one.proof.fst)),
+                Inr(back) => {
+                    let did := back.proof.snd;
+                    let same: did.witness == x := (route_own(f.ways)(did.witness)).symm.trans(did.proof.snd);
+                    Rounds::next(v, back.witness, x, along(Round(E, f, c, e)(v), back.proof.fst, one.proof.fst), calls(back.witness, x, along(D(f, back.witness), same, did.proof.fst)))
+                }
+            }
+        }
+
+        theorem looped_goes(D, E: Does(), w: Native::Within(D, E), f: Routine, c: Code(f.ways, Table::of_list(f.params)), v: Vals(f.params), x: Left(f.ways), rounds: Rounds(Round(E, f, c, start(f.params, v)), v, x), h: Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, v), x)): Goes(E, f.ways, Table::of_list(f.params), looped(f, c))(start(f.params, v), x) {
+            let go: (b: Bool) → Goes(E, f.ways, Table::of_list(f.params), match b {
+                false => c,
+                true => Code::repeat(f.ways, Table::of_list(f.params), f.params, these(f.params)(Table::empty()), round_code(f, c))
+            })(start(f.params, v), x) := λ b => match b {
+                false => goes_within(D, E, w, f.ways, Table::of_list(f.params), c)(start(f.params, v), x, h),
+                true => along(λ(s: Vals(f.params)) => Rounds(Round(E, f, c, start(f.params, v)), s, x), (read_these(f.params)(Table::empty(), no_values(), v)).symm, rounds)
+            };
+            go(_)
+        }
+
+        // ## The program
+        fn then_some<A, B>(f: A → B, x: Option<A>) → Option<B> {
+            match x {
+                None => None,
+                Some(x) => Some(f(x))
+            }
+        }
+
+        fn looped_all(p: Program()) → Program() { λ f => then_some(looped(f), p(f)) }
+
+        // What is true for calls that go at most this deep: each routine does what it did, and does it in rounds.
+        struct LoopedTo(p: Program(), depth: Nat) {
+            same: Native::Within(RunsTo(p, depth), RunsTo(looped_all(p), depth)),
+            rounds: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → p(f) == Some(c) → (e: Env(Table::of_list(f.params))) → (v: Vals(f.params)) → (x: Left(f.ways)) → RunsTo(p, depth)(f, v, x) → Rounds(Round(RunsTo(looped_all(p), depth), f, c, e), v, x)
+        }
+
+        theorem looped_to(p: Program(), depth: Nat): LoopedTo(p, depth) {
+            match depth {
+                Zero => LoopedTo::mk(λ _ _ _ h => h, λ _ _ _ _ _ _ h => false_elim(h)),
+                Succ(depth) with (ih) => {
+                    let q := looped_all(p);
+                    let D := RunsTo(p, depth);
+                    let E := RunsTo(q, depth);
+                    let in_rounds: (f: Routine) → (c: Code(f.ways, Table::of_list(f.params))) → p(f) == Some(c) → (e: Env(Table::of_list(f.params))) → (v: Vals(f.params)) → (x: Left(f.ways)) → Goes(D, f.ways, Table::of_list(f.params), c)(start(f.params, v), x) → Rounds(Round(E, f, c, e), v, x) := λ f c found e v x h => routine_rounds(D, E, ih.same, f, c, e, ih.rounds(f, c, found, e), v, x, h);
+                    LoopedTo::mk(λ f v x => {
+                        let go: (o: Option<Code(f.ways, Table::of_list(f.params))>) → p(f) == o → RunsOnce(D, f, o, v, x) → RunsOnce(E, f, then_some(looped(f), o), v, x) := λ o => match o {
+                            None => λ _ h => match h {
+                                Inl(gives) => Inl(gives),
+                                Inr(opens) => Inr((opens.fst, opens_within(D, E, ih.same, f, v, x)(opens.snd)))
+                            },
+                            Some(c) => λ found h => looped_goes(D, E, ih.same, f, c, v, x, in_rounds(f, c, found, start(f.params, v), v, x, h), h)
+                        };
+                        go(_, Refl())
+                    }, λ f c found e v x h => rounds_same(Round(E, f, c, e), Round(RunsTo(q, Succ(depth)), f, c, e), λ s y => goes_within(E, RunsTo(q, Succ(depth)), runs_next(q, depth), Cons(f.params, f.ways), _, round_code(f, c))(push_vals(f.params)(Table::of_list(f.params), e, s), y), v, x, in_rounds(f, c, found, e, v, x, along(λ(o: Option<Code(f.ways, Table::of_list(f.params))>) => RunsOnce(D, f, o, v, x), found, h))))
+                }
+            }
+        }
+
+        // With calls that go as deep as before, each routine returns what it did.
+        theorem looped_runs(p: Program(), depth: Nat): Native::Within(RunsTo(p, depth), RunsTo(looped_all(p), depth)) { (looped_to(p, depth)).same }
+    }
+}

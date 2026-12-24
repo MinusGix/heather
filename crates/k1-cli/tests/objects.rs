@@ -350,6 +350,8 @@ fn the_report_has_three_forms() {
     let json: serde_json::Value = serde_json::from_str(&at.answer(&[&build[..], &["--report", "--json"]].concat())).unwrap();
     let of = |name: &str| json.as_array().unwrap().iter().find(|f| f["function"].as_str().unwrap().ends_with(name)).unwrap();
     assert_eq!(json.as_array().unwrap().len(), 5);
+    // Each has the steps that its proof takes, and none of these comes near the limit, so the short form is silent.
+    assert!(json.as_array().unwrap().iter().all(|f| (1..75_000_000).contains(&f["steps"].as_u64().unwrap())) && !short.contains("million steps"), "{json}");
     let step = &of("half")["lines"][0];
     assert_eq!((step["kind"].as_str(), step["what"].as_str(), step["saves"].as_u64(), step["place"]["column"].as_u64()), (Some("step"), Some("(hi - lo) / 2"), Some(24), Some(17)));
 

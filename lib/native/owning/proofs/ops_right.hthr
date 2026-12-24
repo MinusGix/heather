@@ -198,7 +198,7 @@ namespace Native {
 
             theorem not_take(o: Native::Op, plain: is_block_op(o) == false, w: Width, is: o == Native::Op::owning(Op::take_block(w))): Empty { impossible_tf((mapped(is_block_op, is)).symm.trans(plain)) }
 
-            theorem ordinary_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), o: Native::Op, xs: Native::Places(ts, native::op::Native::takes(o)), rest: Code(outs, Table::push(ts, native::op::Native::gives(o))), b: Right_for(A, outs, Table::push(ts, native::op::Native::gives(o)), rest), plain: is_block_op(o) == false): Right_for(A, outs, ts, Code::set(outs, ts, o, xs, rest)) {
+            theorem ordinary_right<X>({ C: Heap_code }, { D: Does() }, A: Around::<X>(C, D), outs: Ways(), ts: Scope(), o: Native::Op, xs: Native::Places(ts, native::op::Native::takes(o)), rest: Code(outs, Table::push(ts, native::op::Native::gives(o))), b: Right_for(A, outs, Table::push(ts, native::op::Native::gives(o)), rest), plain: is_block_op(o) == false): Right_at(A, outs, ts, Code::set(outs, ts, o, xs, rest), set_step(A, outs, ts, o, xs, rest)) {
                 |ls, long, now, d, is, e, t, m, s, fits, gets| {
                     let now1 = at_value(ts.size, now);
                     let s1 = at_step(s, ts.size);

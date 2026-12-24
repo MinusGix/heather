@@ -13,7 +13,7 @@ use heather_trace as trace;
 /// What the compiler assumes about the processor.
 const TARGET: &str = "Compiling for x86-64 (x86-64-v1), which every 64-bit x86 processor since 2003 can run.";
 /// What one proof by evaluation may take. The elaborator has the same limit.
-const STEPS: u64 = 100_000_000;
+pub(super) const STEPS: u64 = 100_000_000;
 /// The module that questions are asked in, and that the proof is checked in. No
 /// file of a project has a space in its name.
 const QUESTIONS: &str = "the questions";
@@ -156,6 +156,10 @@ impl Called {
     fn part(&self) -> String { format!("Native::part({})", self.name) }
 }
 
+/// The function that a report is about, and the names of its parameters, for the compiler and
+/// from the source.
+struct About<'a> { path: &'a str, part: &'a str, names: &'a str, params: &'a [&'a str] }
+
 /// A routine, with its code as soon as the compiler has made it.
 #[derive(Default)]
 struct Routine {
@@ -176,6 +180,8 @@ struct Routine {
     front: bool,
     /// Whether it only tests something for another one.
     guard: bool,
+    /// What the kernel needed to compile it, of [`STEPS`].
+    steps: u64,
     /// Where it starts, and how many bytes before that are left out, so that no short loop is in two lines of 64 bytes.
     start: usize,
     unused: usize,
@@ -357,14 +363,15 @@ impl Questions {
         // Each question has only the function that it is about, or it would be read once for every other one.
         let mut all: Vec<_> = functions.iter().map(|f| {
             let params: Vec<_> = f.params.iter().map(|p| p.name.as_str()).collect();
-            self.report(client, &natives(f, code), &f.path, &f.part(), &f.value_names(), &params)
+            self.report(client, code, &natives(f, code), About { path: &f.path, part: &f.part(), names: &f.value_names(), params: &params })
         }).collect();
         // Nobody asked for the names of these parameters. The source has them where a place is found.
-        for c in &code.called { if !functions.iter().any(|f| f.path == c.of) { all.push(self.report(client, "", &c.of, &c.part(), "[]", &[])) } }
+        for c in &code.called { if !functions.iter().any(|f| f.path == c.of) { all.push(self.report(client, code, "", About { path: &c.of, part: &c.part(), names: "[]", params: &[] })) } }
         all
     }
 
-    fn report(&self, client: &Client<'_>, own: &str, path: &str, part: &str, names: &str, params: &[&str]) -> Result<Report, String> {
+    fn report(&self, client: &Client<'_>, code: &Code, own: &str, about: About<'_>) -> Result<Report, String> {
+        let About { path, part, names, params } = about;
         let question = format!("{own}{rules}    fn report → Nat {{ Native::answer(Native::Optimize::Report::everything(rules, {names}, {part})) }}\n", rules = self.rules);
         let said = ask(client, "say what the optimizer did", &self.question(&question)).map_err(|e| e.to_string()).and_then(|mut trial| { let last = trial.len() - 1; text(&mut trial, last) });
         let source = self.files.iter().find_map(|file| Some((file, path.strip_prefix(&file.name)?.strip_prefix("::")?)));
@@ -384,9 +391,10 @@ impl Questions {
             });
             Some(report::Found { at, names: found.names })
         };
+        let steps = code.routines.iter().find(|r| r.part == part).map_or(0, |r| r.steps);
         // A file outside the import root has a name that only the questions use.
         let path = if self.unnamed.iter().any(|u| path.strip_prefix(&u.0).is_some_and(|rest| rest.starts_with("::"))) { short(path) } else { path };
-        said.and_then(|said| Report::read(path, &String::from_utf8_lossy(&said), find).ok_or_else(|| "it gave no answer".into()))
+        said.and_then(|said| Report::read(path, steps, &String::from_utf8_lossy(&said), find).ok_or_else(|| "it gave no answer".into()))
             .map_err(|why| format!("{path}: can't say what the optimizer did: {why}"))
     }
 
@@ -404,7 +412,9 @@ impl Questions {
         let first = trial.len() - routines.len();
         for (i, mut routine) in routines.into_iter().enumerate() {
             let refuse = |why: &str| refusal(&exports[routine.of], &format!("{}{why}", routine.trouble));
-            match &text(&mut trial, first + i).map_err(|e| refuse(&e))?[..] {
+            let (answer, steps) = text_and_steps(&mut trial, first + i).map_err(|e| refuse(&e))?;
+            routine.steps = steps;
+            match &answer[..] {
                 [0, why @ ..] => return Err(refuse(&String::from_utf8_lossy(why))),
                 [1, rest @ ..] => routine.fill(rest),
                 _ => None,
@@ -759,8 +769,12 @@ fn too_long(what: &str) -> String {
 }
 
 /// The bytes that a number stands for. It starts with a 1 for those that begin with zeros.
-fn text(trial: &mut Elaborated<'_>, i: usize) -> Result<Vec<u8>, String> {
-    let value = trial.value(i, &mut Fuel::new(STEPS)).map_err(|e| match e {
+fn text(trial: &mut Elaborated<'_>, i: usize) -> Result<Vec<u8>, String> { Ok(text_and_steps(trial, i)?.0) }
+
+/// The same, with the steps that the kernel needed for it.
+fn text_and_steps(trial: &mut Elaborated<'_>, i: usize) -> Result<(Vec<u8>, u64), String> {
+    let mut fuel = Fuel::new(STEPS);
+    let value = trial.value(i, &mut fuel).map_err(|e| match e {
         heather_k1::Error::Fuel => too_long("this one"),
         e => format!("the kernel can't run the compiler on it ({e:?})"),
     })?;
@@ -774,7 +788,7 @@ fn text(trial: &mut Elaborated<'_>, i: usize) -> Result<Vec<u8>, String> {
     while bytes.last() == Some(&0) { bytes.pop(); }
     bytes.pop();
     bytes.reverse();
-    Ok(bytes)
+    Ok((bytes, STEPS - fuel.remaining()))
 }
 
 // ## What a call passes
