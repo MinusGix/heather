@@ -142,6 +142,8 @@ theorem piece_take_long(ws: List<u64>, count, n: u64, region: Region(count), lon
     trans(_, _, _, Room::take_long(piece(ws, count, region, long), n), long)
 }
 
+theorem piece_new_long(ws: List<u64>, count: u64, region: Region(count), long: len(ws) = (512 * count).toNat()): len((piece_new(ws, count, region, long)).snd) = (512 * count).toNat() { trans(_, _, _, Pages::new_long(ws, whole_piece(region, long), region), long) }
+
 theorem piece_give_long(ws: List<u64>, count, b, n: u64, region: Region(count), long: len(ws) = (512 * count).toNat()): len((piece_give(ws, count, b, n, region, long)).snd) = (512 * count).toNat() { trans(_, _, _, Room::give_long(piece(ws, count, region, long), b, n), long) }
 
 // # The memory
@@ -153,8 +155,6 @@ struct Growing {
     small: long.toNat() <= Space::most
 }
 
-fn larger(a, b: u64) → u64 { if a < b { b } else { a } }
-
 // So many pages would be all that there can be.
 fn most_pages → u64 { 0x2_0000_0000 }
 
@@ -163,9 +163,11 @@ fn most_words → u64 { 0x400_0000_0000 }
 // How many pieces the first page has room for.
 fn most_pieces → u64 { 255 }
 
+fn larger(a, b: u64) → u64 { if a < b { b } else { a } }
+
 // How many pages a piece needs, so that it has room for `n` words besides its table.
 fn enough_for(n: u64) → u64 {
-    let pages := ((n - 1) >> 9) + 1;
+    let pages := larger((n + 511) >> 9, 1);
     pages + (pages >> 5) + 1
 }
 
@@ -322,12 +324,18 @@ namespace Growing {
         yes
     }
 
-    // The words from `start` on become piece `k`, a heap in which everything is free.
-    fn set_up(self: &mut Growing, k, start, count: u64) {
+    fn new_piece(self: &mut Growing, start, count: u64, p: PieceThere(start, count, self.long)) { self.on(start, 512 * count, p.there, λ ws long => piece_new(ws, count, p.region, long), λ ws long => piece_new_long(ws, count, p.region, long)) }
+
+    // The words from `start` on become a heap in which everything is free.
+    fn set_table(self: &mut Growing, start, count: u64) {
         if yes: is_piece(start, count, self.long) {
-            let p := piece_there(yes);
-            self.on(start, 512 * count, p.there, λ ws long => piece_new(ws, count, p.region, long), λ ws long => trans(_, _, _, Pages::new_long(ws, whole_piece(p.region, long), p.region), long));
+            self.new_piece(start, count, piece_there(yes));
         }
+    }
+
+    // That is piece `k` then.
+    fn set_up(self: &mut Growing, k, start, count: u64) {
+        self.set_table(start, count);
         self.put(1 + 2 * k, start);
         self.put(2 + 2 * k, count);
         self.put(0, k + 1);
