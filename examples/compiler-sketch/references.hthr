@@ -4,15 +4,14 @@
 //
 // A reference means a place: a path in the value of its owner. On the machine it is an address.
 //
-// In order: places, the meaning and the machine, the check of one operation, calls, loops and
-// joins, the whole check, and programs, some of them refused. The theorems to look at are
-// `never_stuck` (the check has an answer for every program), `references_right` (what passes is
-// right), and `append_in_place` (one program, down to memory).
+// In order: places, the meaning and the machine, the check of one operation, calls, whose turn
+// it is, loops and joins, the whole check, and programs, some of them refused. The theorems to
+// look at are `never_stuck` (the check has an answer for every program), `references_right`
+// (what passes is right), `references_apart` (two references that may be used are apart, unless
+// one was taken from the other), and `append_in_place` (one program, down to memory).
 //
 // Left out: shared references, types with several shapes, ranges of an array, owners that are
 // local to a function, generics with traits, threads, freeing memory and running out of it.
-// That what goes along with a call lies in what is lent (`Fit`) is a part of the meaning here.
-// The check doesn't look at it: that is for the types.
 import std::core;
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::num::nat;
@@ -3120,6 +3119,53 @@ namespace Places {
         match either(_, _, or_right(_, _, differ, or_right(_, _, mapped(Bool::not, mine), ok))) {
             Inl(h2) => Inl(clear_right(w, x, y, p, q, differ, h, g, h2)),
             Inr(h2) => Inr(not_off(_, h2))
+        }
+    }
+
+    theorem side_self(c: Bool, { b: Bool }, h: b == true): on_side(c, true, b) == true {
+        match c {
+            true => Refl(),
+            false => h
+        }
+    }
+
+    // `taken` is what the check wrote down, so this says when it does: only for the name that an
+    // operation makes from another one, or for an owner in which it stores one.
+    fn takes(o: Op, x: Name) → Bool {
+        match o {
+            same(d, _) => is_reg(d, x),
+            step(d, _, _, _) => is_reg(d, x),
+            load_ref(d, _, _) => is_reg(d, x),
+            store_ref(_, _) => match x {
+                reg(_) => false,
+                root(_) => true
+            },
+            _ => false
+        }
+    }
+
+    theorem only_taken(k, width: Nat, f, g: Facts, T: Turn, o: Op, x, y: Name, free: T.free(x, y) == true): takes(o, x) == false → (next_turn(k, width, f, g, T, o)).free(x, y) == true {
+        let made: (d: Nat) → (b: Bool) → is_reg(d, x) == false → on_side(is_reg(d, x), b, on_side(is_reg(d, y), true, T.free(x, y))) == true = |d, _, h| chain(side_false(_, _, _, h), side_self(_, free));
+        let fresh: (d: Nat) → on_side(is_reg(d, x), true, on_side(is_reg(d, y), true, T.free(x, y))) == true = |d| side_self(_, side_self(_, free));
+        match o {
+            word(d, _, _) => |_| fresh(d),
+            lend(d, _, goes) => |_| match goes {
+                true => fresh(d),
+                false => fresh(d)
+            },
+            same(d, r) => made(d, _),
+            step(d, r, _, _) => made(d, _),
+            full(d, _) => |_| fresh(d),
+            load_word(d, _) => |_| fresh(d),
+            load_ref(d, _, _) => made(d, _),
+            store_word(_, _) => |_| free,
+            store_ref(r, z) => {
+                let go: (x: Name) → T.free(x, y) == true → takes(Op::store_ref(r, z), x) == false → (next_turn(k, width, f, g, T, Op::store_ref(r, z))).free(x, y) == true = |x| match x {
+                    reg(_) => |free, _| free,
+                    root(_) => |_, h| impossible_tf(h)
+                };
+                go(x, free)
+            }
         }
     }
 
