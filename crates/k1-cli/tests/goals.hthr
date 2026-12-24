@@ -818,6 +818,45 @@ theorem signs_is(a, b, c: Nat): signs(a, b, c) <= a + b {
     } else { by omega }
 }
 
+// A part of a test that needs the parts before it, taken one at a time.
+fn ends_with(xs: List<Nat>, i, x: Nat) → Bool { if 0 < i && i <= len(xs) && xs[i - 1] = x { true } else { false } }
+
+theorem nothing_ends(xs: List<Nat>, i, x: Nat, none: i = 0): ends_with(xs, i, x) = false {
+    rw(ends_with);
+    if some: 0 < i { false_elim(by omega) } else { Refl() }
+}
+
+theorem ends_with_is(xs: List<Nat>, i, x: Nat, some: 0 < i, fits: i <= len(xs)): ends_with(xs, i, x) ↔ xs[i - 1] = x {
+    rw(ends_with);
+    if 0 < i {
+        if i <= len(xs) {
+            if same: xs[i - 1] = x { ⟨λ _ => same, λ _ => Refl()⟩ } else { ⟨λ h => false_elim(impossible_ft(h)), λ h => false_elim(same(h))⟩ }
+        } else { false_elim(by omega) }
+    } else { false_elim(by omega) }
+}
+
+theorem ends_with_by_tests(xs: List<Nat>, i, x: Nat, none: i = 0): ends_with(xs, i, x) = false {
+    rw(ends_with);
+    if some: _ {
+        have first: 0 < i := by omega;
+        false_elim(by omega)
+    } else { Refl() }
+}
+
+// The same where the function that is called takes the proof.
+fn with_proof(b: Bool, n: Nat, h: b = true → 0 < n) → Bool { b }
+
+theorem with_proof_of(i, n: Nat, h: (if i = 0 { true } else { false }) = true → 0 < n): with_proof(if i = 0 { true } else { false }, n, h) ↔ i = 0 {
+    if zero: i = 0 { ⟨λ _ => zero, λ _ => Refl()⟩ } else { ⟨λ h => false_elim(impossible_ft(h)), λ h => false_elim(zero(h))⟩ }
+}
+
+// Here the proof is no function.
+fn below(n, i: Nat, h: i < n) → Nat { i }
+
+theorem below_of(i, n: Nat, h: (if i = 0 { 1 } else { i }) < n): 0 < below(n, if i = 0 { 1 } else { i }, h) {
+    if i = 0 { by decide } else { by omega }
+}
+
 fn of_bit(b: Bool) → Nat { if b { 1 } else { 0 } }
 
 theorem of_bit_is(b: Bool): b = true → of_bit(b) = 1 {
