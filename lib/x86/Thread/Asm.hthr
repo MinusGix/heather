@@ -7,8 +7,12 @@ import x86::Std::BitVec;
 import x86::Std::List;
 import x86::Syntax::General;
 import x86::Syntax::Instr;
+import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Syntax::VecShape;
 import x86::Thread::Path;
+import x86::Thread::Vecs::{ Xmm };
 
 // A line of a program: its bytes, and what they mean.
 fn asm(bytes: List<Nat>, i: Instr) → AsmLine { AsmLine(bytes = List::map(|x| bv(x, 8), bytes), instr = i) }
@@ -58,4 +62,25 @@ namespace Asm {
     fn call(by': Bits(64)) → Instr { Instr::branch(Branch::call(Size16Up::b64, by')) }
 
     fn ret → Instr { Instr::branch(Branch::ret(Size16Up::b64, bv(0, 16))) }
+
+    fn aluImm(op: AluOp, sz: Size, dst: Gpr, x: Nat) → Instr { Instr::arithmetic(Arithmetic::alu(op, sz, Ndd::inPlace(RmwOperands::reg(Reg::low(sz, dst), RegMemImm::imm(bv(x, Size::bits(sz))))), FlagEffect::set)) }
+
+    fn cmpImm(sz: Size, a: Gpr, x: Nat) → Instr { Instr::arithmetic(Arithmetic::cmp(sz, TwoOperands::reg(Reg::low(sz, a), RegMemImm::imm(bv(x, Size::bits(sz)))))) }
+
+    fn test(sz: Size, a, b: Gpr) → Instr { Instr::arithmetic(Arithmetic::test(sz, RegMem::reg(Reg::low(sz, a)), RegImm::reg(Reg::low(sz, b)))) }
+
+    fn tzcnt(size: Size16Up, dst, src: Gpr) → Instr { Instr::bitOps(BitOps::countZeros(Half::low, size, dst, RegMem::reg(Reg::low(Size16Up::size(size), src)), FlagEffect::set)) }
+
+    // ## AVX
+    // VMOVD and VMOVQ from a general register.
+    fn vmov(size: Size16Up, dst: Xmm, src: Gpr) → Instr { Instr::simdMove(SimdMove::movFromInt(Encoding::vex, size, Xmm::reg(dst), GprMem::reg(src))) }
+
+    // VPBROADCASTB and the like, from the lowest lane of a register.
+    fn vpbroadcast(l: VexLength, lane: Lane, dst, src: Xmm) → Instr { Instr::simdShuffle(SimdShuffle::vbroadcast(lane, Unary::vex(l, Xmm::reg(dst), VecMem::reg(Xmm::reg(src))))) }
+
+    fn vpcmpeq(l: VexLength, lane: Size, dst, left: Xmm, right: VecMem) → Instr { Instr::simdCompare(SimdCompare::pcmpeq(lane, OrMmx::vec(Packed::vex(l, Xmm::reg(dst), Xmm::reg(left), right)))) }
+
+    fn vpmovmskb(l: VexLength, dst: Gpr, src: Xmm) → Instr { Instr::simdMove(SimdMove::pmovmskb(VecForm::vex(l), dst, Xmm::reg(src))) }
+
+    fn vzeroupper → Instr { Instr::state(StateInstr::vzeroupper) }
 }
