@@ -262,6 +262,26 @@ theorem lower_bound::time: lower_bound::native.time_le(operations, λ xs c n _ =
 | Good for | "binary search takes `log₂ n` steps", comparing two methods | "is this faster?", and what the optimizer goes by. The default |
 | Exists | yes: `operations` in [time.hthr](../../lib/std/cost/native/time.hthr) | no. The [model of the old compiler](../native/performance-models-design.md) comes back |
 
+**Perhaps the two shouldn't be one thing.** Minus, 2026-12-24:
+
+> counting on compiled code does have issue that it changes with language and can depend on the optimizer. This makes some sense, things that we are more guarding *against* it being quadratic or whatnot. [...] It is worse via a computational complexity view, where we're in some sense trying to get at the fundamental. Especially since optimizations can directly change the implemented algorithm. It may be we simply separate them?
+
+This is open. There seem to be two questions, and each wants another kind of theorem:
+
+| | **A guard** | **The complexity of a method** |
+| --- | --- | --- |
+| Asks | does this program do what I expect in practice? | how much work does this way of doing it need? |
+| Says | a number, `9 * (log₂ n + 1) + 3` | how it grows, `O(log n)`, or an exact count of one thing, such as comparisons |
+| About | the compiled code | the method as it is written down |
+| When the compiler changes | the number may change, and the check is made again. That is its purpose | nothing may change |
+| Proof | mostly inferred | a person's idea |
+
+The row about the compiler is the test for any design. The abstract model above fails it in one way: it counts what the reader makes of the source, so `9` becomes `8` if the reader gets better. How it grows stays the same, as long as the reader only
+follows the source. An optimizer may not promise that: it can turn a loop that adds up `1` to `n` into `n * (n + 1) / 2`, and then `O(n)` is `O(1)`. So a theorem about a method can't be about optimized code.
+
+One theorem may give both. The number is computed from the code, and "there is a constant `c` with `time <= c * (log₂ n + 1)`" follows from it. A better reader changes the first and not the second. Whether that is enough for the fundamental view,
+or whether a method needs a language of its own, is for the trial to show.
+
 **Anybody can define another one.** With a price for `< u32` alone it counts comparisons, with a price for loads alone it counts how often memory is read. Today such a model is a list of prices. That isn't enough for a processor, where the price
 depends on what came before: the second load from the same 64 bytes is cheap. So a model has a state, and a list of prices is the case without one:
 
