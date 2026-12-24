@@ -12,6 +12,9 @@ import std::memory::memory::inside;
 import std::memory::vec::at;
 import std::memory::examples::primes;
 import std::memory::examples::primes::on_memory;
+import std::memory::examples::primes::right::{ Began };
+import std::memory::examples::primes::from_linux;
+import std::world::thing;
 import std::world::output;
 import native::table;
 import native::value;
@@ -77,7 +80,9 @@ theorem calls_divides(primes: VecAt, h: Growing, n: u64): one_divides(primes, h,
 
 register native calls_divides;
 
-fn growing_copy(h: &mut Growing, from, to, n: u64) { copy_words(&mut h, from, to, n); }
+fn growing_copy(h: &mut Growing, from, to, n: u64) {
+    copy_words(&mut h, from, to, n);
+}
 
 fn growing_copy::native → Native(growing_copy) { by read }
 
@@ -109,8 +114,13 @@ theorem no_words({ s: Space }, none: s.words = Nil): (0: u64).toNat() = len(s.wo
     Refl()
 }
 
+theorem none_is_few: (0: u64).toNat() <= Space::most { by omega }
+
+// The memory that grows, with nothing in it yet.
+fn begun(memory: Space, none: memory.words = Nil) → Growing { Growing::mk(memory, 0, no_words(none), none_is_few) }
+
 fn main_until(memory: &mut Space, none: memory.words = Nil, out: &mut Output, errors: &mut Errors, limit: u64) → u8 {
-    let mut h := Growing::mk(memory, 0, no_words(none), by omega);
+    let mut h := begun(memory, none);
     let fine := print_on_linux(&mut h, &mut out, limit);
     memory := h.space;
     if fine { 0 } else {
@@ -122,3 +132,39 @@ fn main_until(memory: &mut Space, none: memory.words = Nil, out: &mut Output, er
 fn main_on_linux(memory: &mut Space, none: memory.words = Nil, out: &mut Output, errors: &mut Errors) → u8 { main_until(&mut memory, none, &mut out, &mut errors, 500) }
 
 fn main_on_linux::native → Native(main_on_linux) { by read }
+
+// # What it does
+// How it ends: with all primes, or with the beginning of them.
+fn ended(r: Pair<Bool, Pair<Growing, Output>>, errors: Errors) → Pair<u8, Pair<Space, Pair<Output, Errors>>> {
+    if r.fst { (0, (r.snd.fst.space, (r.snd.snd, errors))) } else { (71, (r.snd.fst.space, (r.snd.snd, (Errors::write(errors, b"out of memory\n")).snd))) }
+}
+
+theorem begun_is(linux: Thing): begun(Space { words: Nil, linux: linux }, Refl()) = Growing::new(linux) { same_growing(Space { words: Nil, linux: linux }, Space { words: Nil, linux: linux }, Refl(), 0, no_words(Refl()), none_is_few, (Growing::new(linux)).known, (Growing::new(linux)).small) }
+
+theorem main_until_is(linux: Thing, out: Output, errors: Errors, limit: u64): main_until(Space { words: Nil, linux: linux }, Refl(), out, errors, limit) = ended(print_primes_on(Growing::new(linux), out, limit), errors) { cong(λ(h: Growing) => ended(print_primes_on(h, out, limit), errors), _, _, begun_is(linux)) }
+
+// **The status is 0, and all primes are printed. Or it is 71, the primes stop somewhere, the errors say "out of
+// memory", and Linux had refused to give more.**
+fn Ends(linux: Thing, all: Output, errors0: Errors, r: Pair<u8, Pair<Space, Pair<Output, Errors>>>) → Sort { (r.fst = 0 ∧ r.snd.snd.fst = all ∧ r.snd.snd.snd = errors0) ∨ (r.fst = 71 ∧ Began(r.snd.snd.fst, all) ∧ r.snd.snd.snd = (Errors::write(errors0, b"out of memory\n")).snd ∧ ∃ n: u64, Linux_refused(linux, n)) }
+
+theorem main_on_linux_says(linux: Thing, out: Output, errors: Errors): Ends(linux, main(out), errors, main_on_linux(Space { words: Nil, linux: linux }, Refl(), out, errors)) {
+    let r := print_primes_on(Growing::new(linux), out, 500);
+    have both: ∀ r: Pair<Bool, Pair<Growing, Output>>, ∀ all: Output, (r.fst = true ∧ r.snd.snd = all) ∨ (r.fst = false ∧ Began(r.snd.snd, all) ∧ ∃ n: u64, Linux_refused(linux, n)) → Ends(linux, all, errors, ended(r, errors)) := λ r all h => match r generalizing (h) {
+        (fine, rest) => match h {
+            Inl(yes) => {
+                have ⟨is, same⟩ := yes;
+                have is: fine = true := is;
+                rw(is);
+                Inl(⟨Refl(), same, Refl()⟩)
+            },
+            Inr(no) => {
+                have ⟨is, began, refused⟩ := no;
+                have is: fine = false := is;
+                rw(is);
+                Inr(⟨Refl(), began, Refl(), refused⟩)
+            }
+        }
+    };
+    have is := main_until_is(linux, out, errors, 500);
+    eq_subst_l(Ends(linux, main(out), errors), is, both(_, main(out), all_or_refused(linux, 500, out)))
+}
