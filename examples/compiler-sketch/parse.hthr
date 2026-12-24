@@ -1,6 +1,9 @@
 // How `lib/std/parse` could read: what a parser is (core.hthr), what it promises
 // (contracts.hthr), and with that two parsers one after the other, and the next item.
 //
+// There are two kinds of promise, and most parsers have both. `p.Reads(word, a, more)`: in front of
+// `word`, `p` does read `a`. `p.Only(W)`: whatever `p` reads is a word of `W`, with its value.
+//
 // A promise speaks of what is left to read before and after, and never of places in a text.
 // So promises can be joined without a word about the text that they are about.
 import std::core;
@@ -12,70 +15,82 @@ import std::num::nat;
 import std::text::string;
 import std::tactic::ground;
 
-// Where a list goes on with `x`. (This belongs beside `drop`.)
-theorem List::drop_starts<A>({ x: A }, { more: List<A> }, xs: List<A>, n: ℕ): drop(xs, n) = [x, ..more] ↔ nth(xs, n) = Some(x) ∧ drop(xs, Succ(n)) = more {
+// # What a parser is
+
+// (This belongs beside `drop`.)
+theorem List::drop_more<A>({ x: A }, { more: List<A> }, xs: List<A>, n: ℕ, h: drop(xs, n) = [x, ..more]): drop(xs, n + 1) = more {
     match xs generalizing (n) {
-        [] => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
+        [] => by ground(h),
         [_, ..rest] with (ih) => match n {
-            0 => ⟨λ h => by ground(h, drop_zero(rest)), λ h => by ground(h, drop_zero(rest))⟩,
-            k + 1 => ih(k),
+            0 => by ground(h, drop_zero(rest)),
+            k + 1 => ih(k, h),
         },
     }
 }
 
-// # What a parser is
-
-// A place in `text`.
+// A place in `text`: how far it is, and what is left to read there. The offset stands beside the
+// rest, though it could be computed, since `many` asks after each item whether something was read.
 struct Cursor<T>(text: List<T>) {
     offset: ℕ,
-    within: ∥offset <= len(text)∥,
+    rest: List<T>,
+    left: ∥drop(text, offset) = rest∥,
+    all: ∥len(rest) + offset = len(text)∥,
 }
 
-fn Cursor::start<T>(text: List<T>) → Cursor(text) { Cursor { offset: 0, within: by omega } }
+fn Cursor::start<T>(text: List<T>) → Cursor(text) { Cursor { offset: 0, rest: text, left: Squash::mk(drop_zero(text)), all: by omega } }
 
 namespace Cursor<T>({ text: List<T> }) {
     // The next item, if the text doesn't end here.
-    fn item(c: Cursor(text)) → Option<T> { nth(text, c.offset) }
-
-    // Behind the next item. At the end of the text it stays there.
-    fn next(c: Cursor(text)) → Cursor(text) { Cursor { offset: min(c.offset + 1, len(text)), within: by omega } }
-
-    theorem next_later(c: Cursor(text)): c.offset <= c.next().offset {
-        have inside := c.within;
-        (by omega: c.offset <= min(c.offset + 1, len(text)))
+    fn item(c: Cursor(text)) → Option<T> {
+        match c.rest {
+            [] => None,
+            [x, .._] => Some(x),
+        }
     }
 
-    // What is left to read. Programs look at `item`, and what is said about them is about this.
-    fn rest(c: Cursor(text)) → List<T> { drop(text, c.offset) }
+    // Behind the next item. At the end of the text it stays there.
+    fn next(c: Cursor(text)) → Cursor(text) {
+        have left := c.left;
+        have all := c.all;
+        match here: c.rest {
+            [] => c,
+            [_, ..more] => {
+                have one: len(c.rest) = len(more) + 1 := by ground(here, len);
+                Cursor { offset: c.offset + 1, rest: more, left: squash_map(left, λ h => List::drop_more(text, c.offset, h.trans(here))), all: by omega }
+            },
+        }
+    }
 
-    theorem len_rest(c: Cursor(text)): len(c.rest()) + c.offset = len(text) {
-        have inside := c.within;
-        rw(rest);
-        by omega
+    theorem next_later(c: Cursor(text)): c.offset <= c.next().offset {
+        match c {
+            Cursor { offset, rest, .. } => match rest {
+                [] => le_refl(_),
+                [_, .._] => (by omega: offset <= offset + 1),
+            }
+        }
     }
 
     // Whoever has less left is further on.
-    theorem further({ a, b: Cursor(text) }, less: len(b.rest()) < len(a.rest())): a.offset < b.offset {
-        have before := a.len_rest;
-        have after := b.len_rest;
+    theorem further({ a, b: Cursor(text) }, less: len(b.rest) < len(a.rest)): a.offset < b.offset {
+        have before := a.all;
+        have after := b.all;
         by omega
     }
 
-    theorem rest_iff({ c: Cursor(text) }, { x: T }, { more: List<T> }): c.rest() = [x, ..more] ↔ c.item() = Some(x) ∧ c.next().rest() = more {
-        have step: c.offset < len(text) → c.next().rest() = drop(text, Succ(c.offset)) := λ inside => cong(λ n => drop(text, n), _, _, (by omega: min(c.offset + 1, len(text)) = Succ(c.offset)));
-        ⟨λ h => {
-            have all := c.len_rest;
-            have one: len(c.rest()) = len(more) + 1 := by ground(h, len);
-            have ⟨here, later⟩ := (List::drop_starts(text, c.offset)).mp(h);
-            ⟨here, step(by omega).trans(later)⟩
-        }, λ h => (List::drop_starts(text, c.offset)).mpr(⟨h.left, (step(nth_some_below(_, _, _, h.left))).symm.trans(h.right)⟩)⟩
+    theorem rest_iff({ c: Cursor(text) }, { x: T }, { more: List<T> }): c.rest = [x, ..more] ↔ c.item() = Some(x) ∧ c.next().rest = more {
+        match c {
+            Cursor { rest, .. } => match rest {
+                [] => ⟨λ h => by ground(h), λ h => by ground(h.left)⟩,
+                [_, .._] => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
+            }
+        }
     }
 
-    theorem rest_empty_iff({ c: Cursor(text) }): c.rest() = [] ↔ c.item() = None {
-        have there: c.item() = nth(c.rest(), 0) := nth_drop(text, c.offset);
-        match here: c.rest() {
-            [] => ⟨λ _ => by ground(there, here), λ _ => Refl()⟩,
-            [_, .._] => ⟨λ h => by ground(h), λ h => by ground(h, there, here)⟩,
+    theorem rest_empty_iff({ c: Cursor(text) }): c.rest = [] ↔ c.item() = None {
+        rw(item);
+        match c.rest {
+            [] => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            [_, .._] => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
         }
     }
 }
@@ -133,7 +148,7 @@ fn Parser::Spec(T, A: Type) → Sort(1) { List<T> → A → List<T> → Type }
 namespace Parser<T, A> {
     fn Meets({ text: List<T> }, { begin: Cursor(text) }, r: Reply(begin, A), spec: Spec(T, A)) → Type {
         match r {
-            Ok(s) => spec(begin.rest(), s.value, s.end.rest()),
+            Ok(s) => spec(begin.rest, s.value, s.end.rest),
             Err(_) => Unit,
         }
     }
@@ -145,14 +160,14 @@ namespace Parser<T, A> {
     fn Consumes(p: Parser<T, A>, n: ℕ) → Type { p.Sound(λ before _ after => len(after) + n <= len(before)) }
 
     // A promise that says less.
-    theorem Meets::mono({ text: List<T> }, { begin: Cursor(text) }, { r: Reply(begin, A) }, { P, Q: Spec(T, A) }, h: Meets(r, P), less: ∀ a: A, ∀ after: List<T>, P(begin.rest(), a, after) → Q(begin.rest(), a, after)): Meets(r, Q) {
+    theorem Meets::mono({ text: List<T> }, { begin: Cursor(text) }, { r: Reply(begin, A) }, { P, Q: Spec(T, A) }, h: Meets(r, P), less: ∀ a: A, ∀ after: List<T>, P(begin.rest, a, after) → Q(begin.rest, a, after)): Meets(r, Q) {
         match r {
-            Ok(s) => less(s.value, s.end.rest(), h),
+            Ok(s) => less(s.value, s.end.rest, h),
             Err(_) => (),
         }
     }
 
-    theorem Sound::mono({ p: Parser<T, A> }, { P, Q: Spec(T, A) }, h: p.Sound(P), less: ∀ before: List<T>, ∀ a: A, ∀ after: List<T>, P(before, a, after) → Q(before, a, after)): p.Sound(Q) { λ text begin => Meets::mono(h(text, begin), less(begin.rest())) }
+    theorem Sound::mono({ p: Parser<T, A> }, { P, Q: Spec(T, A) }, h: p.Sound(P), less: ∀ before: List<T>, ∀ a: A, ∀ after: List<T>, P(before, a, after) → Q(before, a, after)): p.Sound(Q) { λ text begin => Meets::mono(h(text, begin), less(begin.rest)) }
 
     theorem Consumes::less({ p: Parser<T, A> }, { m, n: ℕ }, h: p.Consumes(n), fewer: m <= n): p.Consumes(m) { Sound::mono(h, λ _ _ _ _ => by omega) }
 
@@ -160,9 +175,9 @@ namespace Parser<T, A> {
         λ _ begin => match p.run(begin) {
             Ok(s) => {
                 have later := s.forward;
-                have here := begin.len_rest;
-                have there := s.end.len_rest;
-                (by omega: len(s.end.rest()) + 0 <= len(begin.rest()))
+                have here := begin.all;
+                have there := s.end.all;
+                (by omega: len(s.end.rest) + 0 <= len(begin.rest))
             },
             Err(_) => (),
         }
@@ -306,12 +321,12 @@ namespace Parser<T> {
     // The other direction: from a place where `word` is followed by `more`, `p` does read `a`,
     // and it stops in front of `more`.
     fn Reads<A>(p: Parser<T, A>, word: List<T>, a: A, more: List<T>) → Type {
-        ∀ text: List<T>, ∀ begin: Cursor(text), begin.rest() = word ++ more → ∃ s: Success(text, begin), p.run(begin) = Ok(s) ∧ s.value = a ∧ s.end.rest() = more
+        ∀ text: List<T>, ∀ begin: Cursor(text), begin.rest = word ++ more → ∃ s: Success(text, begin), p.run(begin) = Ok(s) ∧ s.value = a ∧ s.end.rest = more
     }
 
     // In front of `more`, `p` fails, and a choice may go on with its other branch.
     fn Refuses<A>(p: Parser<T, A>, more: List<T>) → Type {
-        ∀ text: List<T>, ∀ begin: Cursor(text), begin.rest() = more → ∃ e: Failure(text), p.run(begin) = Err(e) ∧ e.retry = Retryable
+        ∀ text: List<T>, ∀ begin: Cursor(text), begin.rest = more → ∃ e: Failure(text), p.run(begin) = Err(e) ∧ e.retry = Retryable
     }
 
     theorem pure_reads<A>(a: A, more: List<T>): pure(a).Reads([], a, more) { λ _ begin here => ⟨_, Refl(), Refl(), here⟩ }
@@ -405,11 +420,12 @@ namespace Parser<T> {
     }
 
     // As many as there are, one after the other. It stops where `p` fails or reads nothing.
-    fn many_from<A>(p: Parser<T, A>, { text: List<T> }, begin: Cursor(text)) → Reply(begin, List<A>) decreases len(text) - begin.offset {
+    fn many_from<A>(p: Parser<T, A>, { text: List<T> }, begin: Cursor(text)) → Reply(begin, List<A>) decreases len(begin.rest) {
         let none: Reply(begin, List<A>) = pure([]).run(begin);
         match p.run(begin) {
             Ok(s) => if further: begin.offset < s.end.offset {
-                have inside := s.end.within;
+                have before := begin.all;
+                have after := s.end.all;
                 from(s.forward, Reply::map(many_from(p, s.end), λ others => [s.value, ..others]))
             } else { none },
             Err(e) => match e.retry {
@@ -477,14 +493,6 @@ namespace Parser<T> {
 
 // # Items of a kind
 
-// Whether the first item is such a one. (This belongs beside `List::all`.)
-fn List::starts<A>(xs: List<A>, p: A → Bool) → Bool {
-    match xs {
-        [] => false,
-        [x, .._] => p(x),
-    }
-}
-
 namespace Parser<T> {
     fn one_of(takes: T → Bool, expected: String) → Parser<T, T> { recognize(λ x => if takes(x) { Some(x) } else { None }, expected) }
 
@@ -508,8 +516,185 @@ namespace Parser<T> {
     }
 
     theorem parse_reads<A>({ p: Parser<T, A> }, { text: List<T> }, { a: A }, h: p.Reads(text, a, [])): p.parse(text) = Ok(a) {
-        have ⟨_, run, value, _⟩ := h(text, Cursor::start(text), (drop_zero(text)).trans((append_nil(text)).symm));
+        have ⟨_, run, value, _⟩ := h(text, Cursor::start(text), (append_nil(text)).symm);
         by ground(run, value, parse)
+    }
+}
+
+// # Nothing else is read
+
+namespace Parser<T> {
+    // The mirror of `Reads`: whatever `p` reads is a word of `W`, with its value.
+    fn Only<A>(p: Parser<T, A>, W: List<T> → A → Type) → Type { p.Sound(λ before a after => ∃ word: List<T>, before = word ++ after ∧ W(word, a)) }
+
+    theorem Only::mono<A>({ p: Parser<T, A> }, { V, W: List<T> → A → Type }, h: p.Only(V), less: ∀ word: List<T>, ∀ a: A, V(word, a) → W(word, a)): p.Only(W) {
+        Sound::mono(h, λ _ a _ h => {
+            have ⟨word, same, so⟩ := h;
+            ⟨word, same, less(word, a, so)⟩
+        })
+    }
+
+    theorem pure_only<A>(a: A): ((pure(a): Parser<T, A>)).Only(λ word b => word = [] ∧ b = a) { λ _ _ => ⟨[], Refl(), Refl(), Refl()⟩ }
+
+    theorem bind_only<A, B>({ p: Parser<T, A> }, { next: A → Parser<T, B> }, { V: List<T> → A → Type }, { W: A → List<T> → B → Type }, h: p.Only(V), each: ∀ a: A, next(a).Only(W(a))): p.bind(next).Only(λ word b => ∃ a: A, ∃ u, v: List<T>, word = u ++ v ∧ V(u, a) ∧ W(a)(v, b)) {
+        bind_sound(h, each, λ _ _ _ a _ first second => {
+            have ⟨u, one, left⟩ := first;
+            have ⟨v, two, right⟩ := second;
+            ⟨u ++ v, by ground(one, two, append_assoc), a, u, v, Refl(), left, right⟩
+        })
+    }
+
+    theorem one_only({ takes: T → Bool }, expected: String): (one_of(takes, expected)).Only(λ word x => word = [x] ∧ takes(x)) {
+        Sound::mono(recognize_sound(_, expected), λ _ x _ h => {
+            have ⟨y, same, picked⟩ := h;
+            match taken: takes(y) {
+                true => ⟨[y], same, by ground(picked, taken), by ground(picked, taken)⟩,
+                false => by ground(picked, taken),
+            }
+        })
+    }
+
+    theorem or_only<A>({ p, q: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W), k: q.Only(W)): p.or(q).Only(W) {
+        λ text begin => {
+            have first := h(text, begin);
+            have second := k(text, begin);
+            rw(or);
+            match p.run(begin) {
+                Ok(_) => first,
+                Err(e) => match e.retry {
+                    Committed => (),
+                    Retryable => match q.run(begin) {
+                        Ok(_) => second,
+                        Err(_) => (),
+                    },
+                },
+            }
+        }
+    }
+
+    // A word of `W` for each value, one after the other.
+    fn Each<A>(W: List<T> → A → Type, word: List<T>, values: List<A>) → Type {
+        match values {
+            [] => word = [],
+            [a, ..others] => ∃ u, v: List<T>, word = u ++ v ∧ W(u, a) ∧ Each(W, v, others),
+        }
+    }
+
+    theorem many_from_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W), { text: List<T> }, begin: Cursor(text)): Meets(many_from(p, begin), λ before a after => ∃ word: List<T>, before = word ++ after ∧ Each(W, word, a)) decreases len(begin.rest) {
+        have first := h(text, begin);
+        rw(many_from);
+        match p.run(begin) {
+            Ok(s) => if further: _ {
+                have before := begin.all;
+                have after := s.end.all;
+                have ⟨u, one, left⟩ := (first: ∃ u: List<T>, begin.rest = u ++ s.end.rest ∧ W(u, s.value));
+                have others := many_from_only(h, s.end);
+                match many_from(p, s.end) {
+                    Ok(more) => {
+                        have ⟨v, two, right⟩ := (others: ∃ v: List<T>, s.end.rest = v ++ more.end.rest ∧ Each(W, v, more.value));
+                        ⟨u ++ v, by ground(one, two, append_assoc), u, v, Refl(), left, right⟩
+                    },
+                    Err(_) => (),
+                }
+            } else { ⟨[], Refl(), Refl()⟩ },
+            Err(e) => match e.retry {
+                Committed => (),
+                Retryable => ⟨[], Refl(), Refl()⟩,
+            },
+        }
+    }
+
+    theorem many_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W)): p.many().Only(Each(W)) { λ _ begin => many_from_only(h, begin) }
+
+    theorem parse_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, { text: List<T> }, { a: A }, h: p.Only(W), read: p.parse(text) = Ok(a)): ∃ word, rest: List<T>, text = word ++ rest ∧ W(word, a) {
+        have sound := h(text, Cursor::start(text));
+        rw(parse) in read;
+        match p.run(Cursor::start(text)) {
+            Ok(s) => {
+                have ⟨word, same, is⟩ := (sound: ∃ word: List<T>, text = word ++ s.end.rest ∧ W(word, s.value));
+                have value: s.value = a := by ground(read);
+                rw(value) in is;
+                ⟨word, s.end.rest, same, is⟩
+            },
+            Err(_) => by ground(read),
+        }
+    }
+
+    // The last step of most parsers, which only puts together what was read.
+    theorem last_only<A, B>({ p: Parser<T, A> }, { W: List<T> → A → Type }, f: A → B, h: p.Only(W)): p.bind(λ x => pure(f(x))).Only(λ word b => ∃ a: A, b = f(a) ∧ W(word, a)) {
+        λ text begin => {
+            have first := h(text, begin);
+            rw(bind);
+            match p.run(begin) {
+                Ok(s) => {
+                    have ⟨u, same, so⟩ := (first: ∃ u: List<T>, begin.rest = u ++ s.end.rest ∧ W(u, s.value));
+                    ⟨u, same, s.value, Refl(), so⟩
+                },
+                Err(_) => (),
+            }
+        }
+    }
+
+    theorem before_only<A, B>({ p: Parser<T, A> }, { q: Parser<T, B> }, { V: List<T> → A → Type }, { W: List<T> → B → Type }, h: p.Only(V), k: q.Only(W)): p.before(q).Only(λ word a => ∃ u, v: List<T>, word = u ++ v ∧ V(u, a) ∧ ∃ b: B, W(v, b)) {
+        Only::mono(bind_only(h, λ a => last_only(λ _ => a, k)), λ _ _ so => {
+            have ⟨a, u, v, same, left, b, value, right⟩ := so;
+            rw(value);
+            ⟨u, v, same, left, b, right⟩
+        })
+    }
+
+    theorem then_only<A, B>({ p: Parser<T, A> }, { q: Parser<T, B> }, { V: List<T> → A → Type }, { W: List<T> → B → Type }, h: p.Only(V), k: q.Only(W)): p.then(q).Only(λ word b => ∃ u, v: List<T>, word = u ++ v ∧ (∃ a: A, V(u, a)) ∧ W(v, b)) {
+        Only::mono(bind_only(h, λ _ => k), λ _ _ so => {
+            have ⟨a, u, v, same, left, right⟩ := so;
+            ⟨u, v, same, ⟨a, left⟩, right⟩
+        })
+    }
+
+    // The first value belongs to `V`, and each of the others to `W`.
+    fn First<A>(V, W: List<T> → A → Type, word: List<T>, values: List<A>) → Type {
+        match values {
+            [] => Empty,
+            [a, ..others] => ∃ u, v: List<T>, word = u ++ v ∧ V(u, a) ∧ Each(W, v, others),
+        }
+    }
+
+    theorem first_only<A>({ p, q: Parser<T, A> }, { V, W: List<T> → A → Type }, h: p.Only(V), k: q.Only(W)): p.bind(λ a => q.many().bind(λ others => pure([a, ..others]))).Only(First(V, W)) {
+        Only::mono(bind_only(h, λ a => last_only(λ others => [a, ..others], many_only(k))), λ _ _ so => {
+            have ⟨a, u, v, same, left, others, value, right⟩ := so;
+            rw(value);
+            ⟨u, v, same, left, right⟩
+        })
+    }
+
+    theorem some_only<A>({ p: Parser<T, A> }, { W: List<T> → A → Type }, h: p.Only(W)): p.some().Only(First(W, W)) { first_only(h, h) }
+
+    // Nothing, or a first one and others with a `comma` in front.
+    fn Separated<A>(V, W: List<T> → A → Type, word: List<T>, values: List<A>) → Type { (word = [] ∧ values = []) ∨ First(V, W, word, values) }
+
+    theorem separated_only<A, B>({ p: Parser<T, A> }, { comma: Parser<T, B> }, { V, W: List<T> → A → Type }, h: p.Only(V), k: comma.then(p).Only(W)): (p.separated(comma)).Only(Separated(V, W)) {
+        or_only(Only::mono(first_only(h, k), λ _ _ => Inr), Only::mono(pure_only([]), λ _ _ => Inl))
+    }
+
+    // Items of a kind, one after the other, are the word itself.
+    theorem each_item({ takes: T → Bool }, word, values: List<T>, h: Each(λ w x => w = [x] ∧ takes(x), word, values)): word = values ∧ values.all(takes) {
+        match values {
+            [] => ⟨h, Refl()⟩,
+            [x, ..others] => {
+                have ⟨u, v, same, one, later⟩ := h;
+                have rest := each_item(v, others, later);
+                ⟨by ground(same, one, rest, append), by ground(one, rest, List::all)⟩
+            },
+        }
+    }
+
+    theorem some_items_only({ takes: T → Bool }, { word, values: List<T> }, h: First(λ w x => w = [x] ∧ takes(x), λ w x => w = [x] ∧ takes(x), word, values)): ¬(values = []) ∧ word = values ∧ values.all(takes) {
+        match values {
+            [] => match h {},
+            [_, .._] => {
+                have ⟨same, all⟩ := each_item(word, _, h);
+                ⟨λ no => by ground(no), same, all⟩
+            },
+        }
     }
 }
 
@@ -528,7 +713,7 @@ namespace Parser<T> {
 
     // `body` gets the parser that it makes, for the parts inside. If it reads something before
     // each of them, there can't be more of them inside each other than there are items.
-    fn recursive<A>(body: Parser<T, A> → Parser<T, A>) → Parser<T, A> { Parser { run: λ text begin => (nested(body, len(text) - begin.offset + 1)).run(begin) } }
+    fn recursive<A>(body: Parser<T, A> → Parser<T, A>) → Parser<T, A> { Parser { run: λ text begin => (nested(body, len(begin.rest) + 1)).run(begin) } }
 
     // If `body` keeps a promise that its parts keep, so does the whole.
     theorem recursive_sound<A>({ body: Parser<T, A> → Parser<T, A> }, { spec: Spec(T, A) }, step: ∀ p: Parser<T, A>, p.Sound(spec) → body(p).Sound(spec)): recursive(body).Sound(spec) {

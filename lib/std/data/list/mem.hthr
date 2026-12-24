@@ -78,6 +78,21 @@ namespace List {
         }
     }
 
+    // Whether the first element is such a one. An empty list has none.
+    fn starts<A>(xs: List<A>, p: A → Bool) → Bool {
+        match xs {
+            [] => false,
+            [x, .._] => p(x),
+        }
+    }
+
+    theorem all_append<A>(xs, ys: List<A>, p: A → Bool): (xs ++ ys).all(p) = (xs.all(p) && ys.all(p)) {
+        match xs {
+            [] => Refl(),
+            [_, ..rest] => by ground(all_append(rest, ys, p), all),
+        }
+    }
+
     theorem all_iff<A>({ xs: List<A> }, { p: A → Bool }): xs.all(p) ↔ ∀ x ∈ xs, p(x) {
         match xs {
             [] => ⟨λ _ _ m => match m {}, λ _ => Refl()⟩,
