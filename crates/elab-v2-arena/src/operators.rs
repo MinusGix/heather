@@ -17,7 +17,8 @@ pub(super) const OPERATORS: [(&str, &str, &str); 13] = [
     ("<<", "Shift", "left"), (">>", "Shift", "right"), ("neg", "Neg", "neg"),
 ];
 
-fn meaning(symbol: &str) -> (&'static str, &'static str) {
+pub(super) fn meaning(symbol: &str) -> (&'static str, &'static str) {
+    let symbol = if symbol == declared::NEGATE { "neg" } else { symbol };
     let (_, class, method) = OPERATORS.iter().find(|o| o.0 == symbol).unwrap();
     (class, method)
 }
@@ -102,13 +103,22 @@ impl Elab<'_, '_> {
 
     /// The same for one that is declared in another module.
     pub(super) fn instance_in(&mut self, home: &str, class: &str, args: &[E]) -> Result<Option<(E, E)>> {
+        Ok(self.instance_in_from(home, class, args)?.map(|(x, class, _)| (x, class)))
+    }
+
+    /// The same, with the instances that it is made of.
+    pub(super) fn operator_instance_from(&mut self, class: &str, args: &[E]) -> Result<Option<(E, E, Vec<u32>)>> {
+        self.instance_in_from(HOME, class, args)
+    }
+
+    fn instance_in_from(&mut self, home: &str, class: &str, args: &[E]) -> Result<Option<(E, E, Vec<u32>)>> {
         let Some(id) = self.module.library(home, &format!("Operator::{class}")) else { return Ok(None) };
         let ls = self.a.levels.fresh_args(self.module.arity(id))?;
         let head = self.a.put(Global(id, ls))?;
         let goal = self.a.apply(head, args)?;
         let mark = self.a.mark();
-        match self.algebra_instance(goal) {
-            Ok(found) => Ok(Some((found, self.a.zonk(goal)?))),
+        match self.instance_from(goal) {
+            Ok((found, by)) => Ok(Some((found, self.a.zonk(goal)?, by))),
             Err(e) if e.is_resource_error() => Err(e),
             Err(_) => { self.a.rollback(mark); Ok(None) }
         }
@@ -227,8 +237,10 @@ impl Elab<'_, '_> {
     pub(super) fn operate(&mut self, symbol: &str, carrier: E, given: [E; 2], b: Index, d: usize) -> Result<(E, E)> {
         let ty = if symbol.starts_with('<') { self.a.put(Sort(0))? } else { carrier };
         if carrier == E::NAT && let Some(x) = self.nat_arithmetic(symbol, given, b, d)? { return Ok((x, ty)) }
-        if carrier != E::NAT && let Some(found) = self.declared_operation(symbol, carrier, &given)? { return Ok(found) }
-        if symbol == "/" && let Some(found) = self.quotient(given, carrier, b, d)? { return Ok(found) }
+        let mut found = if carrier == E::NAT { None } else { self.meaning_of(symbol, carrier, d)? };
+        if let Some(m) = &mut found { m.apply(self, &given)?; }
+        if symbol == "/" { found = self.quotient(found, given, carrier, b, d)?; }
+        if let Some(m) = found { return Ok((m.f, ty)) }
         self.operated(symbol, carrier, given, d).map(|x| (x, ty))
     }
 
@@ -324,8 +336,10 @@ impl Elab<'_, '_> {
 
     pub(super) fn negation(&mut self, x: E, t: E, d: usize) -> Result<(E, E)> {
         if let Some(f) = self.negated_function(x, t, d)? { return Ok((f, t)) }
-        if let Some(found) = self.declared_operation(declared::NEGATE, t, &[x])? { return Ok(found) }
-        if let Some(x) = self.operator_at("Neg", "neg", t, &[x], d)? { return Ok((x, t)) }
+        if let Some(mut m) = self.meaning_of(declared::NEGATE, t, d)? {
+            m.apply(self, &[x])?;
+            return Ok((m.f, t))
+        }
         if self.has_algebra() {
             let (f, _) = self.algebra_op(t, "neg")?.ok_or("missing negation instance")?;
             return Ok((self.a.put(App(f, x))?, t))
@@ -354,19 +368,26 @@ impl Elab<'_, '_> {
     pub(super) fn literal_of(&mut self, text: &str, t: E, d: usize) -> Result<Option<E>> {
         let head = self.a.whnf(self.module, t, d)?;
         if self.a.open_head(head) || self.a.get(head) == Nat { return Ok(None) }
-        if matches!(text, "0" | "1") && let Some((x, ty)) = self.declared(text, t)? {
-            self.a.attempt(self.module, ty, t, true)?;
-            return Ok(Some(x))
-        }
-        // Every other numeral is the class's function from `Nat`, used at it.
-        if let Some((f, ty)) = self.declared(declared::NUMERAL, t)? {
+        let mut found = if matches!(text, "0" | "1") { self.declared_by(text, t)? } else { None };
+        // Every numeral can be the class's function from `Nat`, used at it.
+        if found.as_ref().is_none_or(|m| m.is_instance()) && let Some(mut m) = self.declared_numeral(text, t)? {
             let n = literal(text)?;
-            self.has_room(text, &n, t, d)?;
-            let n = self.a.number(n)?;
-            let n = self.a.put(n)?;
-            let (x, ty) = self.apply_declared(f, ty, &[n])?;
-            self.a.attempt(self.module, ty, t, true)?;
-            return self.opened(x, d).map(Some)
+            match self.has_room(text, &n, t, d) {
+                Ok(()) => {
+                    let n = self.a.number(n)?;
+                    let n = self.a.put(n)?;
+                    m.apply(self, &[n])?;
+                    m.f = self.opened(m.f, d)?;
+                    found = Some(match found { None => m, Some(own) => self.one_meaning(text, t, own, m)? });
+                }
+                // A ring has a `1` also where nobody knows whether it is `0`.
+                Err(e) if found.is_none() || e.is_resource_error() => return Err(e),
+                Err(_) => {}
+            }
+        }
+        if let Some(m) = found {
+            self.a.attempt(self.module, m.ty, t, true)?;
+            return Ok(Some(m.f))
         }
         if self.has_algebra() && matches!(text, "0" | "1") && self.a.is_ground(t)
             && let Some((v, ty)) = self.algebra_op(t, if text == "0" { "zero" } else { "one" })? {
