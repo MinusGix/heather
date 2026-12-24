@@ -9,7 +9,7 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ### Answered on 24 December
 
-Nothing waits at the moment. 415: what follows `i < n` always knows it, after `∀`, `∃`, `∑` and `∏` ([the `∃`](../issues/bounded-forall.md), [the sum](../issues/sum-body-knows-its-range.md)). 416: a pair has the type [`A × B`](../issues/product-type-sign.md), and `Pair<A, B>` goes away. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
+103: the small kernel may see that two whole terms are written the same, "though make sure to test it well". 157: forgetting to close a file is [an error](../issues/defer-and-results-that-nobody-looks-at.md), and `defer` goes on as recommended. 155: errors are a `Result` everywhere, also from `write` and `print`, and nothing panics. 156: [format strings](../issues/format-strings.md), `f"cat: {name}: {why}\n"`, with any expression in the braces. 415: what follows `i < n` always knows it, after `∀`, `∃`, `∑` and `∏` ([the `∃`](../issues/bounded-forall.md), [the sum](../issues/sum-body-knows-its-range.md)). 416: a pair has the type [`A × B`](../issues/product-type-sign.md), and `Pair<A, B>` goes away. 99 is a yes, and more: a session may change what its work needs outside its area. 190 (running time) and 404 (one type for a matrix) are answered: see [several cost models](library/cost-design.md#several-cost-models) and
 [one type for a matrix](library/matrices-design.md#one-type-kept-as-it-is-in-memory). With them goes 234: a vector is a type of its own.
 
 ### Needs some thought, and holds up little
@@ -86,6 +86,20 @@ A *fast kernel* checks everything that you write. A *small kernel* is written to
 | **290** | The compiler will do a loop over bytes 32 at a time where it can prove that this is the same. Where it can't, as in a hash, the output has a line: `hash: one word at a time: there is no instance of CommMonoid<u64>(mixed)`. Is that enough, or should one be able to say in the source that a loop must be fast? | The line is enough. Whoever needs it writes `Lanes::fold_list(32, …)`, which always goes 32 at a time. So the language gets no new word | |
 | **302** | A `rule theorem` is a theorem that the optimizer may use: `x - (x & y) == x & (x ⊕ y)`. If a file has such rules, does everybody who imports it get them? Then an import can change which code is made, and never what it returns | Yes. The other way is a list in `heather.toml`, which people would forget | |
 
+### How much work a program does
+
+A theorem can say how long a compiled program takes at most, such as `(13 * n + 8) * n + 1` operations for insertion sort. For loops that count up, Heather finds the number by itself. The number belongs to the compiled code, so it changes with the compiler.
+[The reasons for each](library/cost-design.md#a-guard-and-the-complexity-of-a-method), with an example and what a textbook does.
+
+| | Question | Recommended | Waits |
+| --- | --- | --- | --- |
+| **194** | You wondered whether two things should be separate: a guard against a program that got slow, and how much work a method needs in principle. Are they? | Yes. The guard is about compiled code, and mostly inferred. The method is counted by lending it what is counted, such as the comparison, and no compiler is in that. Both are built. New is [a third kind](../lib/std/cost/methods.hthr), about every method: nobody finds a place in a sorted list with fewer questions than binary search | |
+| **195** | On numbers of 64 bits every program that ends is O(1), and [Heather proves it](../lib/std/cost/native/examples.hthr) for insertion sort. What does one claim then? | The number itself, never only how it grows | |
+| **196** | What does an addition in ℕ cost, where numbers can have a million digits? | No price. When ℕ is compiled, `+` is a loop over words and has its own theorem | |
+| **197** | What do `n` words of new memory cost: 1, or `n`? | `1 + n`, since somebody clears them | Nothing, until programs that ask for memory are compiled |
+| **198** | Is a division as dear as an addition? | Yes, in the abstract model. Who cares about divisions counts them with prices of their own, which is one line. The model of the processor has the real price | |
+| **199** | What does a call cost? | 1, and the time of what is called | |
+
 ### Libraries for C, and running programs
 
 A file can be built so that C calls its functions. C knows nothing of our proofs, so the code tests at the border what a theorem needs. [Why, 25 to 31](native/compiler-design.md#questions-about-object-files), and [27 and 28](native/representations-design.md#questions-for-minus).
@@ -123,8 +137,6 @@ A program gets the things outside of it as arguments, and changes them through `
 | **152** | Does `main` get its things by the names of its parameters? `fn main(args: List<Text>, input: &mut R, out: &mut W, errors: &mut E) → u8`. The names would be `args`, `input`, `out`, `errors`, `disk`, `clock` and `terminal`, in any order, and the answer is the exit status | Yes. A type can't say which it is, since `out` and `errors` are both `Write`. A name that isn't one of these is an error | Step 7 of [the outside world](language/outside-world-design.md#12-what-to-build) |
 | **153** | Who closes a file: the file itself, or the disk that it came from? `disk.close(file)` gives it back to the disk. With `file.close()`, whose answer is `Unit`, nothing in the program's meaning says that it was closed: a theorem couldn't ask for it, and a compiler could leave it out | The disk, as `remove` and `rename` do already. It is built so | |
 | **154** | What is the `terminal` that a `main` gets? A program that asks "How old are you?" writes the question and reads the answer. That can be the input and the output, taken as one thing, or `/dev/tty`, the window that the program runs in. With the first, `echo 41 \| ask > note` works, and the question lands in `note`. With the second, `ask` still asks the person | The input and the output. Tests and scripts can then use such a program. `/dev/tty` can come later for passwords, as a file that one opens | The machine side of `terminal`, not the library |
-| **155** | How does a program hear that a write failed? Today `out.write(t)` returns nothing. The first failure is remembered, nothing more is written, and the exit status can't be 0. Whoever has to act at once asks `file.attempt(t)`. In Rust each write returns a `Result`, and one writes `out.write(t)?` | As today for writing: a program that prints can do nothing about it, and here it can't be forgotten. In Rust `println!` panics, and a `BufWriter` that is dropped keeps the error for itself. **For all else as in Rust:** `open`, `copy` and what reads return a `Result`, and `?` passes it on ([needed](../issues/question-mark-leaves-early.md)). [How `cat` looks then](library/cat-after.hthr) | |
-| **156** | May one write [`f"cat: {name}: {why}\n"`](../issues/format-strings.md)? In braces stands any expression whose type can be shown | Yes. It is a text like any other, so the theorem says it in the same words. No second language for widths: `{n.hex(8)}` and not `{n:08x}` | |
 
 ### Memory
 

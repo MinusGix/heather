@@ -368,6 +368,9 @@ pub(super) struct Arena {
     pub(super) expectant: bool,
     /// Whether the declaration has a `let`.
     pub(super) has_lets: bool,
+    /// The function that is being defined by a measure, and how many arguments
+    /// it takes besides the proof that the measure goes down.
+    pub(super) itself: Option<(String, usize)>,
     /// If a hole sees a variable and also gets it as an argument, take the argument.
     presuming: bool,
     /// Comparing the sides of a proof by evaluation. Its calls are there to be
@@ -583,6 +586,7 @@ impl Arena {
         self.misfits.clear();
         self.stated = 0;
         self.has_lets = false;
+        self.itself = None;
         // A declaration's cost must not depend on the ones before it.
         self.shared.clear();
         self.shared.shrink_to(1 << 12);

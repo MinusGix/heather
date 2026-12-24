@@ -41,7 +41,10 @@ All of the above, also with `∈`. `crates/k1-cli/tests/ranges.hthr` has it in t
 - One name for each range: `∀ i < n, ∀ j < n, …`. `∀ i, j < n, …` is refused and the message says that.
 - `∀ x ∈ xs` takes the type of `x` from the function that has the sign `∈`.
 
-What is left is the library, about 230 places in three spellings.
+What is left is the library, about 230 places in three spellings. `lib/std/finite` and `lib/std/graph` have it, in 53 places. Two shapes stay as they were there:
+
+- Two names at once, as in `∀ a, b: V, a ∈ s → g.edge(a, b) → b ∈ s`. `∀ a ∈ s, ∀ b: V, …` is another statement, since the proof of `a ∈ s` comes before `b` in it.
+- A bound from below, `∀ a: K, k <= a → …`. There is no `∀ a >= k, …`.
 
 ## Done when
 

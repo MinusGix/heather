@@ -16,7 +16,7 @@ const REFUSED: &[(&str, &[&str])] = &[
     // It is written out where `p(1)` would be the test itself, or where a sign for tests would come first.
     ("theorem t(p: ℕ → Bool, h: (p(1) = true) = (2 = 2), g: (p(1) && p(2)) = true, k: p(1) = false): 1 = 2 { ?goal }",
         &["\n  h: (p(1) == true) == (2 == 2)\n", "\n  g: (p(1) && p(2)) == true\n", "\n  k: p(1) == false"]),
-    ("theorem t(xs: List<ℕ>, s: FinSet<ℕ>, h: s.has(1)): s.has(2) = false { h }", &["\nexpected: FinSet::has(s, 2) == false\n   found: FinSet::has(s, 1) == true"]),
+    ("theorem t(xs: List<ℕ>, s: FinSet<ℕ>, h: s.has(1)): s.has(2) = false { h }", &["\nexpected: (2 ∈ s) == false\n   found: (1 ∈ s) == true"]),
     // There is one way to say "both", "one of them" and "not".
     ("theorem t(p: ℕ → Bool, h: p(1) && p(2)): p(1) { h.left }", &["a proposition is expected here, and `&&` is for tests. Write `∧`\n"]),
     ("theorem t(p: ℕ → Bool): 1 = 1 ∧ (p(1) || p(2)) { ?goal }", &["a proposition is expected here, and `||` is for tests. Write `∨`\n"]),
@@ -25,7 +25,7 @@ const REFUSED: &[(&str, &[&str])] = &[
     ("fn f(a, b: Bool) → Bool { (a ∨ b) }", &["a test is expected here, and `∨` is for propositions. Write `||`\n"]),
     // `f(a = b)` gives the parameter `a` a value. An equation has its own parentheses.
     ("fn holds(P: Sort) → Sort { P }\nfn f(a, b: ℕ) → Sort { holds(a = b) }",
-        &["no parameter here is named `a`. An equation as an argument has its own parentheses, as in `f((a = b))`\n"]),
+        &["there is no parameter `a` here. If this argument is an equation, write it in parentheses: `(a = …)`\n"]),
     // Other values are still no propositions.
     ("theorem t(n: ℕ): n + 1 { ?goal }", &["expected type\n"]),
     ("theorem t(n: ℕ): 1 = 1 ∧ n { ?goal }", &["`∧` joins propositions, and this is a `Nat`\n"]),

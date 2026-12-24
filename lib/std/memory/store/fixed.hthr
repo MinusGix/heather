@@ -9,6 +9,8 @@ import std::memory::heap::numbers;
 import std::memory::heap::needs;
 import std::memory::heap::many;
 import std::memory::heap::mover;
+import std::memory::heap::places;
+import std::memory::heap::shelves;
 import std::memory::heap::state;
 import std::memory::heap::limit;
 import self::sizes;
@@ -146,3 +148,15 @@ theorem server_right<M: Moves>(words: List<u64>, room: 512 * (256: u64).toNat() 
     have empty: s.map() = FinMap::empty := begins_empty(s0, never_refused(s0, new_room(words, room, mover, begins, none), enough));
     ⟨⟨(Store::serve(s, requests)).snd.map(), served_from(s0, s, empty, new_room(words, room, mover, begins, none), enough, requests)⟩, λ b => Store::close_right((Store::serve(s, requests)).snd, b)⟩
 }
+
+// # On Linux
+// With 1 MiB of its own for the heap, a table of 4 KiB, and addresses for 16 MiB where pages are moved
+// to. Those take memory only for a page that Linux refuses to move.
+fn shelving256 → Shelving(256, 7) { Shelving::mk(by omega, by omega, le_refl(_)) }
+
+fn shelves<L: PageCalls>(linux: L, table, places: List<u64>, numbers: 512 <= len(table), behind: 512 * row_of(256, 8) <= len(places)) → Shelves<L, 256, 7> { Shelves::new(linux, table, places, shelving256, numbers, behind) }
+
+fn linux_server<L: PageCalls>(linux: L, words, table, places: List<u64>, room: 512 * (256: u64).toNat() <= len(words), numbers: 512 <= len(table), behind: 512 * row_of(256, 8) <= len(places), requests: List<Request>) → List<Reply> { (server(words, room, shelves(linux, table, places, numbers, behind), le_refl(_), Shelves::new_empty(linux, table, places, shelving256, numbers, behind), le_refl(_), requests)).fst }
+
+// Whatever Linux answers, as long as a call changes no page but those that it names.
+theorem linux_server_right<L: PageCalls>(linux: L, words, table, places: List<u64>, room: 512 * (256: u64).toNat() <= len(words), numbers: 512 <= len(table), behind: 512 * row_of(256, 8) <= len(places), requests: List<Request>): ∃ last: FinMap<u64, u64>, Served(6144, FinMap::empty, requests, linux_server(linux, words, table, places, room, numbers, behind, requests), last) { (server_right(words, room, shelves(linux, table, places, numbers, behind), le_refl(_), Shelves::new_empty(linux, table, places, shelving256, numbers, behind), le_refl(_), requests)).left }

@@ -31,8 +31,8 @@ pub(super) struct Unfilled {
     pub name: Option<String>,
 }
 
-/// A name in scope, with what it stands for and its type. `None` is what has
-/// no name, as the proof of `i < n` after `∀ i < n`.
+/// Something in scope, with its value and its type. The condition of an `if`
+/// or a loop has no name, nor has the proof of `i < n` after `∀ i < n`.
 #[derive(Clone, Copy)]
 struct Known {
     name: Option<SymId>,
@@ -40,13 +40,10 @@ struct Known {
     ty: E,
 }
 
-/// The name of a hypothesis, and what it stands for.
-type Picked = (Option<SymId>, E);
-
 struct Search<'s> {
     open: &'s [Unfilled],
     /// The hypothesis that each of them got.
-    picked: Vec<Option<Picked>>,
+    picked: Vec<Option<SymId>>,
     tries: usize,
     /// Whether the statements matter, and not only the values in functions.
     stated: bool,
@@ -65,7 +62,7 @@ pub(super) enum Found {
     One,
     None(Option<(usize, String)>),
     /// Two hypotheses for one of the holes, which say different things.
-    Many(usize, Option<SymId>, Option<SymId>),
+    Many(usize, SymId, SymId),
 }
 
 /// What a tactic has to do without.
@@ -250,7 +247,7 @@ impl Elab<'_, '_> {
             if self.peeked(|el| el.search(&mut second))? {
                 let differs = |i: &usize| first.picked[*i].is_some() && second.picked[*i].is_some() && first.picked[*i] != second.picked[*i];
                 if let Some(i) = (0..open.len()).find(differs) && let (Some(a), Some(b)) = (first.picked[i], second.picked[i]) {
-                    return Ok(Found::Many(i, a.0, b.0))
+                    return Ok(Found::Many(i, a, b))
                 }
             }
             first = start();
@@ -313,7 +310,7 @@ impl Elab<'_, '_> {
                     el.equate(k.ty, goal)?;
                     el.equate(x.hole, k.value)?;
                     fits = true;
-                    s.picked[i] = Some((k.name, k.value));
+                    s.picked[i] = k.name;
                     ensure(el.search(s)?, "type mismatch")
                 })?;
                 if result.is_ok() { return Ok(true) }
@@ -321,6 +318,16 @@ impl Elab<'_, '_> {
             }
         }
         s.picked[i] = None;
+        // `len(xs) = ?n` says itself what `n` is.
+        if x.tactic.is_some() && !fits && let Id(ty, a, b) = self.a.get(goal) && self.a.open_head(a) != self.a.open_head(b) {
+            let result = self.tried(|el| {
+                el.equate(a, b)?;
+                let proof = el.a.put(Refl(ty, a))?;
+                el.equate(x.hole, proof)?;
+                ensure(el.search(s)?, "type mismatch")
+            })?;
+            if result.is_ok() { return Ok(true) }
+        }
         let Some(tactic) = x.tactic.as_deref().filter(|_| unknown == 0 && !fits) else { return Ok(false) };
         let result = self.tried(|el| {
             let proof = el.run_default(x, goal, tactic).inspect_err(|e| {
@@ -357,7 +364,18 @@ impl Elab<'_, '_> {
         }
     }
 
-    /// What can be written at a hole. For a theorem the nearest comes first. In
+    /// Whether nothing can write this name.
+    fn nameless(&self, name: SymId) -> bool { self.ast[name] == "_" || self.ast[name].starts_with('$') }
+
+    /// Whether the variable with `depth - 1` others outside of it lost its name
+    /// to a later one.
+    pub(super) fn renamed(&self, depth: usize) -> bool {
+        let Some(name) = self.ctx[depth - 1].0.filter(|name| !self.nameless(*name)) else { return false };
+        self.ctx[depth..].iter().any(|c| c.0 == Some(name)) || self.visible(name).is_some_and(|id| self.lets[id].1 >= depth)
+    }
+
+    /// What can stand at a hole, what has no name after the others. If a tactic
+    /// is the other choice, both are in one order. For a theorem the nearest comes first. In
     /// a function the proof is a part of the value, so there the oldest does,
     /// and what is added later changes nothing.
     fn known_names(&mut self, x: &Unfilled) -> Result<Vec<Known>> {
@@ -371,19 +389,17 @@ impl Elab<'_, '_> {
                 if at == depth && self.visible(name) == Some(id) { found.push((Some(name), value, ty, (n - depth) as u32)); }
             }
             if depth == 0 { break }
+            if self.renamed(depth) { continue }
             let (name, ty) = x.ctx[depth - 1];
+            let hidden = name.is_some_and(|name| self.ast[name].starts_with('$'));
+            let name = name.filter(|name| !self.nameless(*name));
+            if hidden && x.tactic.is_none() { continue }
             let by = (n - depth) as u32;
-            let Some(name) = name.filter(|&name| self.ast[name] != "_") else {
-                unnamed.push((None, self.a.put(Var(0))?, self.a.shift(ty, 1)?, by));
-                continue
-            };
-            let hidden = x.ctx[depth..].iter().any(|c| c.0 == Some(name)) || self.visible(name).is_some_and(|id| x.lets[id].1 >= depth);
-            if hidden || self.ast[name].starts_with('$') { continue }
-            found.push((Some(name), self.a.put(Var(0))?, self.a.shift(ty, 1)?, by));
+            let last = name.is_none() && x.tactic.is_none();
+            (if last { &mut unnamed } else { &mut found }).push((name, self.a.put(Var(0))?, self.a.shift(ty, 1)?, by));
         }
         (*self.ctx, self.lets) = (kept, lets);
         if !x.proof { found.reverse(); unnamed.reverse(); }
-        // A name was given to be used, so those come first.
         found.into_iter().chain(unnamed).map(|(name, value, ty, by)| {
             // What comes out of `∃ m, P(m)` has the type `(λ m => P(m))(m)`.
             let ty = self.a.shift(ty, by)?;
@@ -669,11 +685,11 @@ impl Elab<'_, '_> {
         Ok(false)
     }
 
-    fn both_fit(&mut self, x: &Unfilled, a: Option<SymId>, b: Option<SymId>) -> Box<Error> {
-        let [a, b] = [a, b].map(|x| x.map_or("a hypothesis without a name".to_owned(), |x| format!("`{}`", self.ast[x])));
+    fn both_fit(&mut self, x: &Unfilled, a: SymId, b: SymId) -> Box<Error> {
+        let (a, b) = (self.ast[a], self.ast[b]);
         let what = if matches!(self.ast[x.source].kind, X::Hole(_)) { "`_`".to_owned() } else { format!("what `{}` leaves out", self.head_text(x.source)) };
         let why = if x.proof { "what follows depends on which it is" } else { "they say different things, which changes this value" };
-        tactics::err(format!("both {a} and {b} fit {what}, and {why}. Write the one that you mean")).at(self.ast[x.source].span)
+        tactics::err(format!("both `{a}` and `{b}` fit {what}, and {why}. Write the one that you mean")).at(self.ast[x.source].span)
     }
 
     /// A callee as it is written.

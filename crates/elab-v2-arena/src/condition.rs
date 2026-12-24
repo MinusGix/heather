@@ -165,7 +165,7 @@ impl Elab<'_, '_> {
         while let Some(i) = todo.pop() {
             if matches!(self.ast[i].kind, X::By(_) | X::Hole(_)) || self.unbound_tactic(i).is_some() || self.element(i).is_some() { return true }
             if let (X::Path(p), Some(m)) = (&self.ast[i].kind, self.measured)
-                && let [name] = p.as_slice() && name.kind == m.header.name.kind { return true }
+                && p.last().is_some_and(|n| n.kind == m.header.name.kind) && (p.len() == 1 || self.is_own(p)) { return true }
             if self.has_own_tactic(i) { return true }
             parts(self.ast, i, &mut todo, &mut stmts);
             if stmts.iter().any(|&id| matches!(self.ast[id].kind, s::Stmt::While(..))) { return true }
@@ -230,6 +230,23 @@ impl Elab<'_, '_> {
         let h = self.known_call(HOME, "Condition::yes", &[decision, e]);
         self.ctx.pop();
         Ok(h?.0)
+    }
+
+    /// A proof of a proposition whose `Decide` instance says `true`.
+    pub(super) fn proof_by_test(&mut self, goal: E, d: usize) -> Result<E> {
+        let level = self.carrier_level(goal, d)?;
+        let sort = self.a.put(Sort(level))?;
+        let c = self.tested(goal, sort, d)?;
+        let answer = self.a.whnf(self.module, c.bit, d)?;
+        if answer != self.truth(c.bool, true)? {
+            let shown = self.format_local(goal, self.ctx.len());
+            return Err(tactics::err(if answer == self.truth(c.bool, false)? { format!("this is false: {shown}") }
+                else { format!("`decide` has to compute whether this is true, and that depends on something unknown: {shown}") }))
+        }
+        let claim = self.claim(&c)?;
+        let proof = self.yes(&c, claim)?;
+        let same = self.a.put(Refl(c.bool, c.bit))?;
+        self.a.sub(proof, same)
     }
 
     pub(super) fn truth(&mut self, bool: E, yes: bool) -> Result<E> {
@@ -364,14 +381,28 @@ impl Elab<'_, '_> {
             }
         };
         let (_, goal) = self.decided((claim, claim))?;
-        let decision = find(self, goal).map_err(|e| {
+        let found = find(self, goal);
+        let part = if found.is_err() { self.untested(claim, find)? } else { claim };
+        let decision = found.map_err(|e| {
             if e.is_resource_error() { return e }
-            let claim = self.format_local(claim, self.ctx.len());
+            let claim = self.format_local(part, self.ctx.len());
             let why = if e.message == instance::DEEP { format!("no `Decide` instance was found for this proposition, since {}", instance::DEEP) }
                 else { "this proposition has no `Decide` instance, so it can't be tested".to_owned() };
             tactics::err(format!("{why}: {claim}"))
         })?;
         self.by_instance(claim, decision, goal, d)
+    }
+
+    /// The part of a claim with `∧` and `∨` that has no test, for a message.
+    #[cold]
+    fn untested(&mut self, claim: E, find: &mut dyn FnMut(&mut Self, E) -> Result<E>) -> Result<E> {
+        let (Global(id, _), parts) = self.a.head_args(claim) else { return Ok(claim) };
+        if !["And", "Or"].iter().any(|name| self.module.known(name) == Some(id)) { return Ok(claim) }
+        for part in parts {
+            let (_, goal) = self.decided((part, part))?;
+            if find(self, goal).is_err() { return self.untested(part, find) }
+        }
+        Ok(claim)
     }
 
     /// The condition that an instance of `Decide` decides. `goal` is its type.

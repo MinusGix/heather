@@ -1,5 +1,6 @@
 import self::option;
 import self::result;
+import self::equality;
 
 // Between `Option` and `Result`: a module of its own, so that neither of
 // the two imports the other.
@@ -16,3 +17,5 @@ fn Option::ok_or<A, E>(o: Option<A>, e: E) → Result<A, E> {
 theorem Option::ok_or_some<A, E>(v: A, e: E): Option::ok_or(Some(v), e) = Ok<A, E>(v) { Refl() }
 
 theorem Option::ok_or_none<A, E>(e: E): Option::ok_or(None<A>, e) = Err<A, E>(e) { Refl() }
+
+generate decidable_eq(Result);

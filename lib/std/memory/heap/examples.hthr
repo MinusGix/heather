@@ -52,9 +52,15 @@ fn scattered<M: Mover>(old: u64, mover: M) → List<Option<u64>> {
     [both, more]
 }
 
-// If somebody moves pages, the two are a block behind the heap, at word 188416. If nobody does,
+// Places for a heap of 4 pages: 4 places of 2 pages, and 2 of 4.
+fn four_pages<L: PageCalls>(linux: L) → Shelves<L, 4, 1> { Shelves::new(linux, replicate(8, 9), replicate(8192, 9), Shelving::mk(by omega, by omega, by omega), by omega, by omega) }
+
+// If somebody moves pages, the two are a block behind the heap, at word 2048. If nobody does,
 // they are too far from each other.
-theorem scattered_are: scattered(9, Shelf::empty()) = [Some(188416), None] { Refl() }
+theorem scattered_are: scattered(9, four_pages(Willing::mk())) = [Some(2048), None] { Refl() }
+
+// If Linux refuses to move them, the block is there all the same, and the program takes two pages more.
+theorem scattered_refused: scattered(9, four_pages(Refusing::mk())) = [Some(2048), None] { Refl() }
 
 theorem too_far: scattered(9, (Alone::mk(): Alone(4))) = [None, Some(512)] { Refl() }
 

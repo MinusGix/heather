@@ -211,14 +211,23 @@ fn decreases_rejects_unsupported_forms() {
     assert!(m.lookup("bad_m").is_none());
     assert!(m.is_empty());
 
-    // decreases on theorem.
-    let src2 = "theorem bad_t(n: Nat): n == n decreases n = Refl();";
+    // An instance has no name to call.
+    let src2 = "class C<A> { c: A -> Nat } inst fn bad_i(n: Nat) -> C<Nat> decreases n { C { c: |x| n } }";
     let parsed2 = parse_file(src2);
     assert!(parsed2.errors.is_empty(), "{:?}", parsed2.errors);
-    let mut m2 = Module::default();
-    let err2 = m2.extend(&parsed2).unwrap_err();
-    assert!(err2.message.contains("theorem"), "{}", err2.message);
-    assert!(m2.is_empty());
+    let err2 = Module::default().extend(&parsed2).unwrap_err();
+    assert!(err2.message.contains("instance decreases is not supported"), "{}", err2.message);
+}
+
+/// A theorem is one opaque declaration, without a step or an equation.
+#[test]
+fn a_theorem_can_have_a_measure() {
+    let parsed = parse_file("theorem t(n: Nat): n == n decreases n { match n { 0 => Refl(), Succ(k) => { have h := t(k); Refl() } } }");
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    let mut m = Module::default();
+    m.extend(&parsed).unwrap();
+    assert_eq!(m.lookup("t"), Some(m.len() as u32 - 1));
+    for name in ["t_eq", "t#step", "t#agrees"] { assert!(m.lookup(name).is_none(), "{name}"); }
 }
 
 #[test]
@@ -301,7 +310,7 @@ fn an_equation_collision_is_atomic() {
     let mut batch = vec![];
     let dup = parse_file("fn keep(n: Nat) -> Nat decreases n { n }");
     let err = m.extend_with(&dup,|d| batch.push(d)).unwrap_err();
-    assert!(err.message.contains("generates the equation `keep_eq`"),"{err:?}");
+    assert!(err.message.contains("comes with the equation `keep_eq`"),"{err:?}");
     assert!(batch.is_empty());
     assert_eq!(m.len(),before);
     assert!(m.lookup("keep#step").is_none());
