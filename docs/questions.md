@@ -9,6 +9,8 @@ goes on with the recommendation, since it can be undone later. Look there only f
 
 ### Answered on 24 December
 
+165: `.` and `[^a]` are whole characters, and `\d`, `\w` and `\b` know ASCII for now. [Unicode for all of them](../issues/unicode-in-patterns.md) comes later, "in due time though! Important." The parser library takes [its new shape](../examples/compiler-sketch/parse.hthr). 164 leans to a type around `Regex`, but first a third way is tried: a `Regex` over any letters, in which a boundary is a letter too.
+
 204: Heather writes no function that counts, for now. With [an elaborator in Heather](library/counting-design.md#what-connects-a-program-with-its-function) a text is a value, and "this text compares at most so often" is a theorem about it, which is neater.
 
 431: a `λ` may take a pattern that always fits, `λ ⟨u, v⟩ => …`. "Though sometimes that much tearing apart is a sign of weirdness" ([what to do then](library/program-and-proof-style.md#5-what-a-finished-file-reads-like)).
@@ -204,7 +206,6 @@ A number mod `2^255 - 19` is too long for one word, so a program keeps it in fiv
 
 | | Question | Recommended | Waits |
 | --- | --- | --- | --- |
-| **165** | What is a letter when one searches a text that isn't ASCII? Does `b.r` find `bär`, and `\w+` all of `bär`? | `.` and `[^a]` are whole characters, so `b.r` finds it. `\d`, `\w` and `\b` know only ASCII, as `rg --no-unicode`. All of Unicode, as in plain `rg`, needs its tables and can come later. [More](library/text-search-design.md#6-questions) | |
 | **241** | May a theorem be used above the place where it is written? You decided yes on 13 December, for the old toolchain | Inside one file, for theorems. Circles between files later, if packages need them | |
 | **251** | In a pattern with braces, how does a field get another name? `P { a := x }` is written like `C(a := x)` and a call. `P { a: x }` would be like making one, `P { a: 3 }`. `P { a, .. }` works either way | `:=`, as it is now. The colon says a type nearly everywhere else | |
 | **250** | Do all maps get one class, so that a program can be written for any of them? It would have `get`, `insert`, `remove` and `to_map`, and the laws that say what they do | Yes, but after the tries. Until then every map has the same names and the same statements as `FinMap`, which [`TreeMap`](../lib/std/data/tree/tree_map.hthr) shows | |
