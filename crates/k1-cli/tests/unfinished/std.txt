@@ -950,6 +950,7 @@ std::memory::table::Table::seek_list
 std::memory::table::Table::size_put
 std::memory::table::Table::size_without
 std::memory::table::Table::written
+# std::memory::vec: a list on the blocks of the heap, for the same reason as std::memory::heap
 std::memory::vec::examples::after::loop_eq
 std::memory::vec::examples::places_are
 std::memory::vec::examples::six::loop_eq

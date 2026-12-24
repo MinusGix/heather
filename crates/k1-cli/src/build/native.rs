@@ -342,7 +342,7 @@ impl Questions {
     }
 
     fn report(&self, client: &Client<'_>, own: &str, path: &str, part: &str, names: &str, params: &[&str]) -> Result<Report, String> {
-        let question = format!("{own}{RULES}    fn report → Nat {{ 1 * native::object::outcome::Native::as_number(Native::Optimize::Report::everything(rules, {names}, {part}))(1) }}\n");
+        let question = format!("{own}{RULES}    fn report → Nat {{ Native::answer(Native::Optimize::Report::everything(rules, {names}, {part})) }}\n");
         let said = client.elaborate(&self.question(&question)).map_err(|e| e.to_string()).and_then(|mut trial| { let last = trial.len() - 1; text(&mut trial, last) });
         let source = self.files.iter().find_map(|file| Some((file, path.strip_prefix(&file.name)?.strip_prefix("::")?)));
         let source = source.and_then(|(file, name)| { let ast = parse_file(&file.text); Some((file, ast[function(&ast, name)?].span, ast)) });
