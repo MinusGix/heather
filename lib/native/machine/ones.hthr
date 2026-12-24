@@ -105,11 +105,9 @@ namespace Native {
 
     theorem next_le(n: Nat, h: n <= 255): Succ(n) <= 256 { by omega }
 
-    theorem below_all(n: Nat, h: n <= 255): n < pow(2, 64) { le_trans(_, _, _, next_le(n, h), le_of_leb(256, pow(2, 64), Refl())) }
-
     theorem small_add(u, v: BitVec(64), a, b, l, m: Nat, h: Small(u, a, l), g: Small(v, b, m), fits: leb(l + m, 255) = true): Small(BitVec::add(u, v), a + b, l + m) {
         have small: a + b <= l + m := small_sum(a, b, l, m, h.snd, g.snd);
-        have less: a + b < pow(2, 64) := below_all(_, le_trans(_, _, _, small, le_of_leb(_, _, fits)));
+        have less: a + b < pow(2, 64) := le_trans(_, _, _, next_le(_, le_trans(_, _, _, small, le_of_leb(_, _, fits))), le_of_leb(256, pow(2, 64), Refl()));
         (chain(BitVec::toNat_add_mod(u, v), chain(cong_args(λ(a: Nat)(b: Nat) => mod(a + b, pow(2, 64)), h.fst, g.fst), mod_of_lt(_, _, less))), small)
     }
 

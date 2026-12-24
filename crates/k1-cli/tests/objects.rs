@@ -282,7 +282,7 @@ fn functions_that_call_others_have_them_in_their_code() {
 /// ones reach the compiler, and the others stop at the reader.
 const REFUSED: &[(&str, &str)] = &[
     ("fn small → List<u16> { [5, 6, 65535] }\nfn f(i: u64, h: i.toNat() < 3) → u16 { small()[i] }", "it has a table of constants"),
-    ("fn small → List<u16> { [5, 6, 65535] }\nfn at(i: u64, h: i.toNat() < 3) → u16 { small()[i] }\nfn at_native → Native(at) { by read }\nregister native at_native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(x) + 1 }", "it calls a function without machine code: it has a table of constants"),
+    ("fn small → List<u16> { [5, 6, 65535] }\nfn at(i: u64, h: i.toNat() < 3) → u16 { small()[i] }\nfn at_native → Native(at) { by read }\nregister native at_native;\nfn f(x: u64, h: x.toNat() < 3) → u16 { at(x, h) + 1 }", "it calls a function without machine code: it has a table of constants"),
     ("fn f(a, b, c, d: List<u8>) → u64 { BitVec::ofNat(1) }", "its arguments take more than six words"),
     ("fn f(x: u64) → Option<Pair<u64, u64>> { Some(Pair::mk(x, x)) }", "and C can receive two words in all"),
     ("fn f(x: BitVec(24)) → BitVec(24) { x }", "no register or buffer holds it"),
