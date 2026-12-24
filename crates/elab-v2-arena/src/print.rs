@@ -247,6 +247,8 @@ pub(super) struct Printer<'a> {
     full: bool,
     /// For a message: `f * g` for `λ x => f(x) * g(x)`.
     message: bool,
+    /// For a text that says the same when it is read again.
+    statement: bool,
     /// The next term stands where nothing says that it is a proposition, so
     /// `p(a) = true` can't be written `p(a)`.
     in_full: bool,
@@ -254,7 +256,7 @@ pub(super) struct Printer<'a> {
 
 impl<'a> Printer<'a> {
     pub(super) fn new(m: &'a Module, a: &'a mut Arena, ast: Option<&'a s::Ast<'a>>, scope: Vec<String>) -> Self {
-        Self { m, a, ast, scope, types: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, in_full: false }
+        Self { m, a, ast, scope, types: HashMap::default(), signatures: HashMap::default(), names: HashMap::default(), decide: None, shows: None, meanings: None, left: 0, deep: 0, max: 0, full: false, message: false, statement: false, in_full: false }
     }
 
     /// The text of a term. If it is longer than `length`, leave out what is
@@ -279,7 +281,7 @@ impl<'a> Printer<'a> {
     /// `instance` says which of them stand for an instance.
     pub(super) fn statement(&mut self, mut t: E, instance: impl Fn(usize) -> bool) -> String {
         (self.a.levels.fuel, self.a.next_ask) = (FUEL, usize::MAX);
-        (self.left, self.max) = (usize::MAX, k::nesting::limit());
+        (self.left, self.max, self.statement) = (usize::MAX, k::nesting::limit(), true);
         let mut params = vec![];
         while let Pi(a, b) = self.a.get(t) && (self.a.get(b) != Empty(0) || !matches!(self.a.get(a), Id(..))) {
             let ty = self.term(a, 0, false);
@@ -363,7 +365,8 @@ impl<'a> Printer<'a> {
             Refl(_, x) => self.form("Refl", &[(x, false)]),
             SRefl(_, x) => self.form("SRefl", &[(x, false)]),
             Squash(a) => self.form("Squash", &[(a, false)]),
-            MkSquash(_, x) => self.form("Squash::mk", &[(x, false)]),
+            // Without a name, only a search finds it, and that finds it in bars too.
+            MkSquash(_, x) => match self.value(x, 0, false) { x if x == "_" => x, x => format!("Squash::mk({x})") },
             UnsquashEmpty(x) => self.form("UnsquashEmpty", &[(x, false)]),
             ElimSquash(m, b, p) => self.form("ElimSquash", &[(m, true), (b, true), (p, false)]),
             ElimEmpty(m, p) => self.form("ElimEmpty", &[(m, true), (p, false)]),
@@ -660,8 +663,8 @@ impl<'a> Printer<'a> {
         let number = self.is_number(x);
         let (p, q) = (x, y);
         let (mut x, mut y) = (self.value(p, COMPARE + 1, number), self.value(q, COMPARE + 1, !number));
-        // `x == x` would hide what is different.
-        if x == y && !self.full && self.left > 0 && !self.same(p, q) {
+        // `x == x` would hide what is different, unless that is only a proof in bars.
+        if x == y && !self.full && self.left > 0 && !self.same(p, q) && !read_back::differing(self.m, self.a, p, q).is_empty() {
             self.full = true;
             (x, y) = (self.value(p, COMPARE + 1, number), self.value(q, COMPARE + 1, !number));
             self.full = false;
@@ -843,8 +846,8 @@ impl<'a> Printer<'a> {
 
     fn applied(&mut self, head: String, args: &[(E, bool)]) -> String {
         if args.is_empty() { return head }
-        // Any proof in bars does as well as another, and `_` finds one.
-        let hidden = |p: &Self, x| !p.full && !matches!(p.a.get(p.a.solved(x)), Meta(_)) && p.a.in_bars(p.m, x);
+        // Any proof in bars does as well as another. Whoever reads a statement again needs one that is found.
+        let hidden = |p: &Self, x| !p.full && !p.statement && !matches!(p.a.get(p.a.solved(x)), Meta(_)) && p.a.in_bars(p.m, x);
         let args: Vec<_> = args.iter().map(|&(x, known)| if hidden(self, x) { "_".into() } else { self.value(x, 0, known) }).collect();
         format!("{head}({})", args.join(", "))
     }

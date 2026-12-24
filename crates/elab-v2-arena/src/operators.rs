@@ -537,7 +537,6 @@ impl Elab<'_, '_> {
         let value = self.infer(xs, d)?;
         let (found, _) = self.access("Index", ["within", "get"], value, xs, i, d)?;
         let proof = self.inside(found.bound, i, d)?;
-        let proof = self.a.put(MkSquash(found.bound, proof))?;
         let x = self.a.put(App(found.run, proof))?;
         Ok((self.a.beta(x)?, found.item))
     }
@@ -552,15 +551,12 @@ impl Elab<'_, '_> {
         let now = self.infer(xs, d)?;
         if now.0 != old.0 { (found, _) = self.access("Store", names, now, xs, i, d)?; }
         let proof = self.inside(found.bound, i, d)?;
-        let proof = self.a.put(MkSquash(found.bound, proof))?;
         let x = self.a.apply(found.run, &[v, proof])?;
         self.a.beta(x)
     }
 
-    /// A proof that there is such a place. It becomes a part of the value, and
-    /// goals show it, so a hypothesis that says this comes before `omega`. It
-    /// is the one that `xs.at(i)` finds for an argument that is left out: the
-    /// oldest, so that one that is added later changes nothing.
+    /// A proof in bars that there is such a place. A hypothesis that says this,
+    /// with or without bars, is a shorter term than what `omega` finds.
     fn inside(&mut self, bound: E, i: Index, d: usize) -> Result<E> {
         let bound = self.a.zonk(bound)?;
         if self.a.unsolved(bound)? == 0 {
@@ -568,13 +564,18 @@ impl Elab<'_, '_> {
                 if self.renamed(depth) { continue }
                 let ty = self.ctx[depth - 1].1;
                 let k = (self.ctx.len() - depth) as u32;
+                let (ty, barred) = if let Squash(claim) = self.a.get(self.a.solved(ty)) { (claim, true) } else { (ty, false) };
                 if !self.same_relation(ty, bound) || self.a.unsolved(ty)? != 0 { continue }
                 let ty = self.a.shift(ty, k + 1)?;
                 let ty = self.a.zonk(ty)?;
-                if ty == bound || self.peeked(|el| Ok(el.equate(ty, bound).is_ok()))? { return self.a.put(Var(k)) }
+                if ty == bound || self.peeked(|el| Ok(el.equate(ty, bound).is_ok()))? {
+                    let proof = self.a.put(Var(k))?;
+                    return if barred { Ok(proof) } else { self.a.put(MkSquash(bound, proof)) }
+                }
             }
         }
-        self.in_range(bound, i, d)
+        let proof = self.in_range(bound, i, d)?;
+        self.a.put(MkSquash(bound, proof))
     }
 
     fn in_range(&mut self, bound: E, i: Index, d: usize) -> Result<E> {

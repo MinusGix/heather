@@ -91,7 +91,10 @@ namespace Array<A, n: ℕ> {
 namespace Array<A, n: ℕ> {
     theorem inside(v: [A; n], { i: ℕ }, h: i < n): i < len(v.value) { lt_cast(i, i, n, len(v.value), Refl(), sym(len(v.value), n, v.len_value), h) }
 
-    fn at(v: [A; n], i: ℕ, h: ∥i < n∥ := by omega) → A { std::data::list::words::at(v.value, i, squash_map(h, λ h => v.inside(h))) }
+    fn at(v: [A; n], i: ℕ, h: ∥i < n∥ := by omega) → A {
+        have here: ∥i < len(v.value)∥ := squash_map(h, λ h => v.inside(h));
+        v.value[i]
+    }
 
     // The item at `i`, or `other` behind the end.
     fn get_or(v: [A; n], i: ℕ, other: A) → A { or_pad(nth(v.value, i), other) }

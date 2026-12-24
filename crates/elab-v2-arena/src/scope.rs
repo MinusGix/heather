@@ -608,7 +608,9 @@ impl Elab<'_, '_> {
             let x = &open[i];
             (*self.ctx, self.lets) = (x.ctx.clone(), x.lets.clone());
             if let Some(e) = self.says_why(x)? { return Ok(e) }
-            let (ty, name) = (self.format_local(x.ty, x.ctx.len()), self.head_text(x.source));
+            // Whoever proves this gives a proof without bars.
+            let ty = if let Squash(claim) = self.a.get(self.a.solved(x.ty)) { claim } else { x.ty };
+            let (ty, name) = (self.format_local(ty, x.ctx.len()), self.head_text(x.source));
             let tactic = x.tactic.as_deref().unwrap_or("");
             return Ok(tactics::err(format!("`{name}` needs `{ty}`. Nothing in scope proves it, nor does `by {tactic}`:\n{why}")).at(self.ast[x.source].span))
         }
