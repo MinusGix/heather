@@ -566,7 +566,7 @@ fn capabilities() -> Value {
             "documentSymbolProvider": true,
             "workspaceSymbolProvider": true,
             "completionProvider": {
-                "triggerCharacters": [".", ":"]
+                "triggerCharacters": [".", ":", "\\"]
             },
             "documentFormattingProvider": true,
             "codeActionProvider": {

@@ -634,6 +634,10 @@ impl<'a> Printer<'a> {
         // Everything but the two values has to follow from them.
         let signature = self.signature(id)?;
         if args.len() != signature.domains.len() { return None }
+        if symbol == notation::TRANSPOSED {
+            let x = self.term(*args.last()?, ATOM, false);
+            return Some((ATOM, format!("{x}ᵀ")))
+        }
         let &[.., x, y] = args else { return None };
         Some(match symbol {
             "^" => {
@@ -642,9 +646,16 @@ impl<'a> Printer<'a> {
                 (own, format!("{x} ^ {y}"))
             }
             notation::JOINED => {
-                let (own, l, r) = powers("++");
+                let (own, l, r) = powers(symbol);
                 let (x, y) = (self.term(x, l, known), self.term(y, r, known));
-                (own, format!("{x} ++ {y}"))
+                (own, format!("{x} {symbol} {y}"))
+            }
+            two_types::TIMES => {
+                let (own, l, r) = powers(symbol);
+                // The matrix in `2 * A` tells what type the 2 has.
+                let [p, q] = [x, y].map(|x| self.is_number(x));
+                let (x, y) = (self.term(x, l, p), self.term(y, r, q));
+                (own, format!("{x} {symbol} {y}"))
             }
             notation::WITHIN => {
                 let (x, y) = (self.term(x, 0, false), self.term(y, COMPARE + 1, true));
@@ -835,6 +846,8 @@ impl<'a> Printer<'a> {
                 plain(kind).then_some(op)
             } else if self.is(id, "std::num::nat", "sub") && plain(Binary::Sub) && !matches!(self.a.get(y), Lit(1)) {
                 Some("-")
+            } else if self.is(id, "std::num::nat", "Divides") || self.is(id, "std::num::int", "iDivides") {
+                Some("∣")
             } else if self.is(id, "std::core::bool", "Bool::and") && plain(Binary::And) {
                 Some("&&")
             } else if self.is(id, "std::core::bool", "Bool::or") && plain(Binary::Or) {

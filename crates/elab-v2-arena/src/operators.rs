@@ -27,10 +27,14 @@ fn arithmetic(op: Binary) -> Option<(&'static str, bool)> {
     Some(match op {
         Binary::Add => ("+", false), Binary::Sub => ("-", false), Binary::Mul => ("*", false),
         Binary::Div => ("/", false), Binary::Rem => ("%", false),
+        Binary::Divides => ("∣", false),
         Binary::Lt => ("<", false), Binary::Le => ("<=", false), Binary::Gt => ("<", true), Binary::Ge => ("<=", true),
         _ => return None,
     })
 }
+
+/// Whether this operator of [arithmetic] makes a proposition.
+pub(super) fn relates(symbol: &str) -> bool { symbol.starts_with('<') || symbol == "∣" }
 
 /// What `xs[i]` or `xs[i] := v` comes to, from an instance.
 struct Access { item: E, bound: E, run: E }
@@ -66,7 +70,7 @@ impl Elab<'_, '_> {
     /// The operands of an operator that gives a number. If the flag is set, the
     /// second one is a count with a type of its own.
     pub(super) fn number_operator(&self, i: Index) -> Option<(bool, Index, Index)> {
-        if let X::Binary(op, a, b) = self.ast[i].kind { return arithmetic(op).filter(|(s, _)| !s.starts_with('<')).map(|_| (false, a, b)) }
+        if let X::Binary(op, a, b) = self.ast[i].kind { return arithmetic(op).filter(|(s, _)| !relates(s)).map(|_| (false, a, b)) }
         if let Some(notation::Written::Power(x, n)) = self.notated(i) { return Some((true, x, n)) }
         self.bit_operator(i).map(|(s, a, b)| (s.len() == 2, a, b))
     }
@@ -78,7 +82,7 @@ impl Elab<'_, '_> {
         match self.ast[i].kind {
             X::Group(x) | X::Unary(s::Unary::Not, x) => self.compares(x),
             X::Binary(Binary::And | Binary::Or, a, b) => self.compares(a) || self.compares(b),
-            X::Binary(op, ..) => matches!(op, Binary::Eq | Binary::Ne | Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge),
+            X::Binary(op, ..) => matches!(op, Binary::Eq | Binary::Ne | Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge | Binary::Divides),
             _ => false,
         }
     }
@@ -175,6 +179,13 @@ impl Elab<'_, '_> {
             return Ok((self.check(a, t, d)?, self.check(b, t, d)?, t))
         }
         let (first, second) = if numbers[0] { (b, a) } else { (a, b) };
+        let (x, t) = self.first_operand(first, expected, d)?;
+        let y = self.other_operand(first, t, second, None, d)?;
+        Ok(if numbers[0] { (y, x, t) } else { (x, y, t) })
+    }
+
+    /// The operand that says what the type is.
+    pub(super) fn first_operand(&mut self, first: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
         // Some terms only elaborate for a type that is known. Nested operators
         // would try all of this again.
         let nested = matches!(self.ast[super::strip_groups(self.ast, first)].kind, X::Binary(..));
@@ -188,22 +199,27 @@ impl Elab<'_, '_> {
             }
         };
         let t = self.a.zonk(t)?;
-        let t = if self.is_nat(t, d)? { E::NAT } else { t };
-        // The other operand can tell the type of a number.
-        let y = if t == E::NAT && self.guess_of(first).is_some() && !self.only_numbers(second) && self.guess_of(second).is_none()
-            && let Ok((y, other)) = self.tried(|el| el.infer(second, d))?
+        Ok((x, if self.is_nat(t, d)? { E::NAT } else { t }))
+    }
+
+    /// The operand that has the type `t` of `first`. It can be there already.
+    pub(super) fn other_operand(&mut self, first: Index, t: E, second: Index, known: Option<(E, E)>, d: usize) -> Result<E> {
+        // It can tell the type of a number.
+        if t == E::NAT && self.guess_of(first).is_some() && !self.only_numbers(second) && self.guess_of(second).is_none()
+            && let Some((y, other)) = match known { None => self.tried(|el| el.infer(second, d))?.ok(), known => known }
         {
             self.reconsider(first, other, d)?;
             self.a.attempt(self.module, other, t, true).map_err(|e| e.at(self.ast[second].span))?;
-            y
-        } else { self.check(second, t, d)? };
-        Ok(if numbers[0] { (y, x, t) } else { (x, y, t) })
+            return Ok(y)
+        }
+        if let Some((y, other)) = known && self.tried(|el| el.a.attempt(el.module, other, t, true))?.is_ok() { return Ok(y) }
+        self.check(second, t, d)
     }
 
     /// `+ - * / %` and the comparisons.
     pub(super) fn arithmetic(&mut self, op: Binary, a: Index, b: Index, expected: Option<E>, d: usize) -> Result<(E, E)> {
         let (symbol, swap) = arithmetic(op).ok_or("unsupported expression")?;
-        let relation = symbol.starts_with('<');
+        let relation = relates(symbol);
         let (low, high) = if swap { (b, a) } else { (a, b) };
         if symbol == "<=" && let Some(x) = self.bars(low) { return self.within(x, high, d) }
         if self.module.operations().is_none() && !self.has_algebra() && !self.has_declared() && matches!(symbol, "*" | "<" | "<=") {
@@ -215,7 +231,9 @@ impl Elab<'_, '_> {
                 .at(self.ast[a].span))
         }
         if let Some(found) = self.pointwise(symbol, [a, b], expected, d)? { return Ok(found) }
-        let (x, y, carrier) = self.operands(a, b, expected.filter(|_| !relation), d)?;
+        let (x, y, carrier) = if symbol != two_types::TIMES { self.operands(a, b, expected.filter(|_| !relation), d)? } else {
+            match self.factors(a, b, expected, d)? { Ok(found) => return Ok(found), Err(operands) => operands }
+        };
         self.operate(symbol, carrier, if swap { [y, x] } else { [x, y] }, b, d)
     }
 
@@ -225,9 +243,9 @@ impl Elab<'_, '_> {
     }
 
     pub(super) fn operate(&mut self, symbol: &str, carrier: E, given: [E; 2], b: Index, d: usize) -> Result<(E, E)> {
-        let ty = if symbol.starts_with('<') { self.a.put(Sort(0))? } else { carrier };
+        let ty = if relates(symbol) { self.a.put(Sort(0))? } else { carrier };
         if carrier == E::NAT && let Some(x) = self.nat_arithmetic(symbol, given, b, d)? { return Ok((x, ty)) }
-        if carrier != E::NAT && let Some(found) = self.declared_operation(symbol, carrier, &given)? { return Ok(found) }
+        if (carrier != E::NAT || symbol == "∣") && let Some(found) = self.declared_operation(symbol, carrier, &given)? { return Ok(found) }
         if symbol == "/" && let Some(found) = self.quotient(given, carrier, b, d)? { return Ok(found) }
         self.operated(symbol, carrier, given, d).map(|x| (x, ty))
     }
@@ -273,6 +291,13 @@ impl Elab<'_, '_> {
 
     /// An operator on a type other than `Nat`.
     fn operated(&mut self, symbol: &str, carrier: E, given: [E; 2], d: usize) -> Result<E> {
+        if symbol == "∣" {
+            let ty = self.format_local(carrier, self.ctx.len());
+            return Err(tactics::err(match self.module.library(NAT, "Divisibility") {
+                None => format!("`∣` needs `import {NAT};`"),
+                Some(_) => format!("`∣` has no meaning on `{ty}`. Give it one with an instance of `Divisibility` from `{NAT}`"),
+            }))
+        }
         let (class, method) = meaning(symbol);
         if let Some(x) = self.operator_at(class, method, carrier, &given, d)? { return Ok(x) }
         let field = if matches!(method, "add" | "mul" | "le" | "lt" | "sub") { Some(method) } else { None };
@@ -287,6 +312,9 @@ impl Elab<'_, '_> {
             return self.meaningless(if symbol == "neg" { "-" } else { symbol }, carrier)
         }
         let ty = self.format_local(carrier, self.ctx.len());
+        if symbol == "|" && self.declared("∣", carrier).is_ok_and(|found| found.is_some()) {
+            return tactics::err(format!("`|` joins bits, and `{ty}` has none. For \"divides\" write `∣` (U+2223)"))
+        }
         tactics::err(format!("`{symbol}` has no meaning on `{ty}`. Give it one with an instance of `Operator::{class}` from `{HOME}`"))
     }
 
@@ -468,7 +496,9 @@ impl Elab<'_, '_> {
     }
 
     fn in_range(&mut self, bound: E, i: Index, d: usize) -> Result<E> {
-        let bound = self.a.zonk(bound)?;
+        let mut bound = self.a.zonk(bound)?;
+        // Of `(i, j).fst < m`, only `i < m` is worth telling.
+        if matches!(self.ast[i].kind, X::Tuple(_)) { bound = self.a.plain(self.module, bound, d)?; }
         self.by_call("omega", &[], bound, d).map_err(|mut e| {
             if e.message.starts_with("omega: ") { e.message = format!("nothing here shows that this position is in range: {}", &e.message[7..]) }
             e.at(self.ast[i].span)

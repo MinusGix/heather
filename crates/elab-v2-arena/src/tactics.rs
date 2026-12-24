@@ -111,10 +111,13 @@ impl Elab<'_, '_> {
         }
         self.synchronized()?;
         self.resolve()?;
-        let failed = match self.tactic(name, goal, args, d) {
+        // What a rule leaves open would stand in the way of the next try.
+        let result = if name == "rw" { self.tried(|el| el.tactic(name, goal, args, d))? } else { self.tactic(name, goal, args, d) };
+        let failed = match result {
             Ok(proof) => return self.a.proof(self.module, &proof, &mut Default::default(), d),
             Err(e) => e,
         };
+        if name == "rw" && !failed.is_resource_error() && let Some(proof) = self.rw_similar(args, goal, d)? { return Ok(proof) }
         if name != "omega" || failed.is_resource_error() { return Err(failed) }
         // What was proved with a name before can be what is missing.
         let facts = self.claims_in_scope(d)?;
